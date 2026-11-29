@@ -11,7 +11,8 @@ from export_public import event, git, snapshot, stage
 from version import format_version, parse
 
 
-HEADINGS = ("## 概览", "## 主要变化", "## 修复", "## 升级与兼容", "## 验证")
+HEADINGS = ("## 概览", "## 主要变化", "## 修复", "## 升级与兼容")
+FORBIDDEN_HEADINGS = ("## 验证",)
 
 
 def gh(*args, binary=False, missing_ok=False):
@@ -26,8 +27,11 @@ def gh(*args, binary=False, missing_ok=False):
 
 
 def validate_notes(text):
-    if not all(heading in text.splitlines() for heading in HEADINGS):
+    lines = text.splitlines()
+    if not all(heading in lines for heading in HEADINGS):
         raise ValueError("release notes are missing required headings")
+    if any(heading in lines for heading in FORBIDDEN_HEADINGS):
+        raise ValueError("release notes must not include forbidden headings")
 
 
 def asset_names(tag):

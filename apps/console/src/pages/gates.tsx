@@ -170,7 +170,7 @@ export function GatesPage() {
       ]} />
       <div className="mt-[var(--weir-gap-25)] flex flex-wrap items-center justify-between gap-3">
         <Segmented aria-label="节点视图" value={view} onValueChange={setView} options={[["vps", `VPS ${gates.data.length}`], ["nodes", `全部节点 ${nodes.data.length}`]]} />
-        <span className="text-meta text-[var(--weir-ink-3)]">{view === "vps" ? "点开文件夹快速管理协议与流量额度；完整诊断与 Laya 在详情里打开" : "按异常或协议筛选自有节点，并查看跨来源统一目录"}</span>
+        <span className="text-meta text-[var(--weir-ink-3)]">{view === "vps" ? "点开文件夹快速管理协议与流量额度；完整诊断在详情里打开，Laya 统一在系统设置管理" : "按异常或协议筛选自有节点，并查看跨来源统一目录"}</span>
       </div>
       {view === "vps" ? (
         <>
