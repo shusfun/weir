@@ -10,6 +10,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
@@ -236,7 +237,7 @@ func TestExitUsageViewRecognizesAppliedBindingStatus(t *testing.T) {
 }
 
 func TestDisabledLayaCompatibilityAndCertExpiryNotices(t *testing.T) {
-	s, _ := newInstalledServer(t)
+	s, _, n := readyDeployedNode(t, "ss2022")
 	ctx := t.Context()
 	compat := s.currentLayaCompatibility(ctx, layaSettings{Enabled: false, Mode: "center"})
 	if compat.Code != "laya_disabled" || compat.EnableBackground {
@@ -255,5 +256,23 @@ func TestDisabledLayaCompatibilityAndCertExpiryNotices(t *testing.T) {
 	ns := s.certExpiryNotices(ctx)
 	if len(ns) != 1 || ns[0].Level != "warn" {
 		t.Fatalf("expected 1 expiring cert notice, got %+v", ns)
+	}
+	crit := defaultObservationCriteria("security")
+	if _, hasUnknown := crit["unknown"]; hasUnknown || crit["normal"] == "" || crit["suspicious"] == "" {
+		t.Fatalf("security criteria should be crisp binary normal/suspicious, got %+v", crit)
+	}
+	now := time.Now()
+	remote := s.Store.Ent.Gate.GetX(ctx, n.GateID)
+	if err := s.recordWorkerResources(ctx, remote.ID, contracts.WorkerResources{
+		Concurrency: 1,
+		Components: map[string]contracts.ComponentObservation{
+			"laya": {State: "available", Version: "0.18.0", ObservedAt: now},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	summaries := s.gateLayaSummaries(ctx, []*ent.Gate{remote})
+	if summaries[remote.ID]["state"] != "idle" || summaries[remote.ID]["deployed"] != true || summaries[remote.ID]["version"] != "0.18.0" {
+		t.Fatalf("expected idle/deployed gate laya summary, got %+v", summaries[remote.ID])
 	}
 }

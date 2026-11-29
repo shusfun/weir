@@ -267,7 +267,7 @@
   /* 按下整块缩一点（与按钮同一套按压参数） */
   .weir-folder, .weir-folder-slot, .weir-route-card { transition: scale var(--weir-press) var(--weir-ease); }
   .weir-folder:active, .weir-folder-slot:active, .weir-route-card:active { scale: var(--weir-press-scale); }
-  .weir-folder-file-kind { font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); color: var(--weir-ink-3); }
+  .weir-folder-file-kind { display: inline-flex; align-items: center; gap: 5px; font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); color: var(--weir-ink-3); }
   .weir-folder-file[data-chained="true"] { border-color: var(--weir-accent); box-shadow: inset 0 1px 0 var(--weir-accent-soft), 0 9px 21px var(--weir-shade-paper); }
   .weir-folder-file[data-chained="true"] .weir-folder-file-kind { color: var(--weir-accent-text); font-weight: var(--weir-weight-semibold); }
   .weir-folder-file-title { font-weight: var(--weir-weight-bold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/nodeprobe"
@@ -122,8 +123,20 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int) {
 		proxies = append(proxies, c.proxy)
 	}
 	results, err := batchNodeProbe(ctx, nodeprobe.BatchOptions{Binary: bin, Run: driver.Run, Check: driver.Check, Proxies: proxies, Target: contracts.GroupProbeURL})
+	finishedAt := time.Now().UTC()
+	allTimedOut := len(proxies) >= 2 && err == nil
+	if allTimedOut {
+		for _, p := range proxies {
+			check, ok := results[fmt.Sprint(p["name"])]
+			if !ok || check.Status != "failed" || (!strings.Contains(check.Why, "超时") && !strings.Contains(strings.ToLower(check.Why), "timeout")) {
+				allTimedOut = false
+				break
+			}
+		}
+	}
 	for _, c := range candidates {
 		r := c.result
+		r.At = finishedAt
 		if c.proxy != nil {
 			if err != nil {
 				r.Why = safeCheckOutput(err.Error())
@@ -138,6 +151,9 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int) {
 						r.Status = "ok"
 					case "failed":
 						r.Status = "failed"
+						if allTimedOut {
+							r.Why += "（本轮全部远程节点均超时，可能是中心本机出站网络或安全组受限，可在节点详情切换其他 VPS 实测）"
+						}
 					}
 				}
 			}

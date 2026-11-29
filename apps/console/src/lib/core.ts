@@ -37,6 +37,7 @@ export interface Gate {
   // Gate 最近一次上报的主机观测；字段缺失表示没读到（未知）。
   host?: GateHost | null;
   kernel_events?: KernelEvent[];
+  laya?: { state: "active" | "idle" | "stopped" | "none"; deployed: boolean; active: boolean; version?: string } | null;
 }
 
 export interface KernelEvent {

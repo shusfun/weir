@@ -75,7 +75,10 @@ function GlassFolder({
       <span className="weir-folder-back" data-hue={hue} aria-hidden />
       {shown.map((file, i) => (
         <span key={file.id} className="weir-folder-file" data-chained={file.chained || undefined} style={{ "--i": String(i), "--tilt": `${tilts[i]}deg` } as CSSProperties} aria-hidden>
-          <span className="weir-folder-file-kind">{file.kind ?? "节点"}</span>
+          <span className="weir-folder-file-kind">
+            {file.tone && <StatusLamp tone={file.tone} size="sm" />}
+            <span>{file.kind ?? "节点"}</span>
+          </span>
           <span className="weir-folder-file-title">{file.title == null || file.title === "" ? "未知" : file.title}</span>
           {file.meta != null && file.meta !== "" && <span className="weir-folder-file-meta">{file.meta}</span>}
         </span>
