@@ -60,13 +60,16 @@ export function GateLayaHosting({ gateId, onUse, defaultOpen = false }: { gateId
     setError("");
     await run("enable", async (track) => {
       await api("/admin/defense/laya", "PUT", { mode: "gate", gate_id: gateId, enabled: false, url: "", model, warmup_seconds: warmup, key: "" });
-      const res = (await api("/admin/defense/laya/test-async", "POST", undefined, track)) as { verdict: { category: string; confidence: number } };
+      const res = (await api("/admin/defense/laya/test-async", "POST", undefined, track)) as { verdict: { category: string; confidence: number; code?: string; threshold?: number } };
       if (res.verdict.category === "unknown") {
         await client.invalidateQueries({ queryKey: ["laya"] });
+        if (res.verdict.code === "low_confidence") {
+          throw new Error(`模型已正常推理，但置信度 ${Math.round(res.verdict.confidence * 100)}% 低于当前阈值 ${Math.round((res.verdict.threshold ?? 0.6) * 100)}%，已保存推理位置但未自动启用判断`);
+        }
         throw new Error("实测返回「未知」，已保存推理位置但未自动启用判断，请查看运行观测或重试");
       }
       await api("/admin/defense/laya", "PUT", { mode: "gate", gate_id: gateId, enabled: true, url: "", model, warmup_seconds: warmup, key: "" });
-      await Promise.all([client.invalidateQueries({ queryKey: ["laya"] }), client.invalidateQueries({ queryKey: ["observe-system-health"] }), client.invalidateQueries({ queryKey: ["notices"] })]);
+      await Promise.all([client.invalidateQueries({ queryKey: ["laya"] }), client.invalidateQueries({ queryKey: ["observe-system-health"] }), client.invalidateQueries({ queryKey: ["notices"] }), client.invalidateQueries({ queryKey: ["gates"] })]);
       onUse?.();
       return res;
     }, `已在「${gateName}」启用 Laya 判断`, {

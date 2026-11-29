@@ -18,11 +18,34 @@ import { NodeDetail } from "../components/node-detail";
 import { GateEdit } from "../components/gate-edit";
 const emptyNodes: NodeItem[] = [];
 
-// 文件夹右上角的状态标签：只在有事时出现，写最要紧的一件（稿子「DNS 被污染」「宿主机抢 CPU」）。
-function gateFolderStatus(g: Gate, tone: LampTone): FolderStatus | null {
+// 文件夹右上角的状态标签：优先展示故障/离线/待生效，其次提示 7 天内到期的证书。
+function gateFolderStatus(g: Gate): FolderStatus | null {
   const [label, stateTone] = objectStatus(g.object_state);
-  if (stateTone === "ok") return null;
-  return { tone: stateTone === "bad" ? "bad" : stateTone === "warn" ? "warn" : "neutral", text: label };
+  if (stateTone !== "ok") {
+    return { tone: stateTone === "bad" ? "bad" : stateTone === "warn" ? "warn" : "neutral", text: label };
+  }
+  const certDays = g.host?.health?.cert_days;
+  if (typeof certDays === "number" && Number.isFinite(certDays) && certDays <= 7) {
+    return certDays <= 0
+      ? { tone: "bad", text: "证书已过期" }
+      : { tone: "warn", text: `证书剩 ${certDays} 天` };
+  }
+  return null;
+}
+
+function gateLayaBadge(g: Gate): { tone: "ok" | "warn" | "neutral"; text: string } | null {
+  switch (g.laya?.state) {
+    case "active": return { tone: "ok", text: "Laya 推理中" };
+    case "idle": return { tone: "warn", text: "Laya 未启用" };
+    case "stopped": return { tone: "neutral", text: "Laya 已停止" };
+    default: return null;
+  }
+}
+
+function compactGiB(bytes?: number | null) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
+  const gib = bytes / (1024 ** 3);
+  return gib >= 10 ? `${Math.round(gib)}G` : `${gib.toFixed(1)}G`;
 }
 import { GateDetail } from "../components/gate-detail";
 import { api } from "../api";
@@ -97,8 +120,8 @@ export function GatesPage() {
   const header = (
     <PageHeader
       size="hero"
-      title={listed.length === 0 ? "还没有 VPS" : <>{onlineCount} 台 VPS 在线{attention > 0 && <><br />{attention} 件事要处理</>}</>}
-      description={<>{attention > 0 ? (failed[0] || pending[0] || offline[0]) : listed.length === 0 ? "用 SSH 一键接入 VPS 后，建节点、配证书与托管 Laya 都在这里完成。" : null} <SyncLine /></>}
+      title={gates.isPending ? "正在加载 VPS" : listed.length === 0 ? "还没有 VPS" : <>{onlineCount} 台 VPS 在线{attention > 0 && <><br />{attention} 件事要处理</>}</>}
+      description={<>{gates.isPending ? null : attention > 0 ? (failed[0] || pending[0] || offline[0]) : listed.length === 0 ? "用 SSH 一键接入 VPS 后，建节点、配证书与托管 Laya 都在这里完成。" : null} <SyncLine /></>}
       actions={
         <>
           <Button data-tour="new-node" variant="outline" disabled={!gates.data?.some((g) => g.status === "active")} onClick={() => setWizard("any")}><Plus />新建节点</Button>
@@ -153,16 +176,33 @@ export function GatesPage() {
         <>
           <FolderGrid expandedId={expanded ? String(expanded) : null} onExpandedChange={setExpanded} onMotion={recordFolderMotion} items={gates.data.map((g, i) => {
             const folderNodes = grouped.get(g.id) ?? emptyNodes;
-            const tone: LampTone = g.status !== "active" ? "off" : !g.online || g.state === "failed" ? "bad" : g.state === "pending" ? "warn" : "ok";
             const cpu = g.host?.cpu_percent;
             const steal = g.host?.health?.cpu_steal;
             const memPct = g.online && g.host?.mem_total && g.host.mem_used != null ? Math.round((g.host.mem_used / g.host.mem_total) * 100) : null;
-            const folderStatus = gateFolderStatus(g, tone);
-            const chainedRoutes = folderNodes.map((n) => nodeChainRoute(n, nodes.data, gates.data)).filter((c): c is NonNullable<typeof c> => !!c);
-            const caption = [cpu == null ? "CPU 未知" : `CPU ${Math.round(cpu)}%`, steal != null && steal >= 5 ? `steal ${Math.round(steal)}%` : null, `${folderNodes.length} 个节点`, chainedRoutes.length > 0 ? `${chainedRoutes.length} 条链式` : null].filter(Boolean).join(" · ");
+            const memDetail = g.online && g.host?.mem_total && g.host.mem_used != null ? `内存 ${compactGiB(g.host.mem_used)}/${compactGiB(g.host.mem_total)}` : "内存";
+            const diskPct = g.online && g.host?.disk_total && g.host.disk_used != null ? Math.round((g.host.disk_used / g.host.disk_total) * 100) : null;
+            const folderStatus = gateFolderStatus(g);
+            const layaBadge = gateLayaBadge(g);
+            const okNodes = folderNodes.filter((n) => nodeStatus(n, g)[1] === "ok").length;
+            const badNodes = folderNodes.filter((n) => {
+              const t = nodeStatus(n, g)[1];
+              return t === "bad" || t === "warn";
+            }).length;
+            const nodeSummary = folderNodes.length === 0
+              ? "无节点"
+              : badNodes > 0
+                ? `${okNodes}/${folderNodes.length} 可用 · ${badNodes} 异常`
+                : `${okNodes}/${folderNodes.length} 可用`;
+            const caption = [
+              cpu == null ? "CPU 未知" : `CPU ${Math.round(cpu)}%`,
+              steal != null && steal >= 5 ? `steal ${Math.round(steal)}%` : null,
+              nodeSummary,
+              diskPct != null && diskPct >= 75 ? `磁盘 ${diskPct}%` : null,
+              folderStatus && layaBadge ? layaBadge.text : null,
+            ].filter(Boolean).join(" · ");
             return {
               id: String(g.id), label: g.name,
-              folder: (open: boolean) => <GlassFolder expanded={open} controls={`folder-content-${g.id}`} hue={(i % 2) as 0 | 1} name={g.name} address={g.public_host || null} status={folderStatus} headEnd={!folderStatus && chainedRoutes.length > 0 ? <Badge variant="soft" tone="info">{chainedRoutes.length === 1 ? `⇢ ${chainedRoutes[0].target}` : `⇢ ${chainedRoutes.length} 条链式`}</Badge> : undefined} cpu={cpu} caption={caption} metric={memPct} metricUnit="%" metricLabel="内存" onClick={() => setExpanded(open ? null : String(g.id))} files={folderNodes.slice(0, 3).map((n) => {
+              folder: (open: boolean) => <GlassFolder expanded={open} controls={`folder-content-${g.id}`} hue={(i % 2) as 0 | 1} name={g.name} address={g.public_host || null} status={folderStatus} headEnd={!folderStatus && layaBadge ? <Badge variant="soft" tone={layaBadge.tone}>{layaBadge.text}</Badge> : undefined} cpu={cpu} caption={caption} metric={memPct} metricUnit="%" metricLabel={memDetail} onClick={() => setExpanded(open ? null : String(g.id))} files={folderNodes.slice(0, 3).map((n) => {
                 const chain = nodeChainRoute(n, nodes.data, gates.data);
                 const portMeta = n.port ? String(n.port) + (n.network === "udp" ? "/udp" : "") : "";
                 return {

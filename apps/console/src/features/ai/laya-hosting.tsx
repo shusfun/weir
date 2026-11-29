@@ -82,9 +82,12 @@ export function LayaHosting({ onUse, onActivated }: { onUse: (url: string, model
     setNotice("");
     await run("enable", async (track) => {
       await api("/admin/defense/laya", "PUT", { mode: "center", gate_id: 0, enabled: false, url, model, warmup_seconds: warmup, key: "" });
-      const res = (await api("/admin/defense/laya/test-async", "POST", undefined, track)) as { verdict: { category: string; confidence: number } };
+      const res = (await api("/admin/defense/laya/test-async", "POST", undefined, track)) as { verdict: { category: string; confidence: number; code?: string; threshold?: number } };
       if (res.verdict.category === "unknown") {
         await client.invalidateQueries({ queryKey: ["laya"] });
+        if (res.verdict.code === "low_confidence") {
+          throw new Error(`模型已正常推理，但置信度 ${Math.round(res.verdict.confidence * 100)}% 低于当前阈值 ${Math.round((res.verdict.threshold ?? 0.6) * 100)}%，已保存中心地址但未自动启用判断`);
+        }
         throw new Error("实测返回「未知」，已保存中心地址但未自动启用判断，请查看运行观测或重试");
       }
       await api("/admin/defense/laya", "PUT", { mode: "center", gate_id: 0, enabled: true, url, model, warmup_seconds: warmup, key: "" });
@@ -92,6 +95,7 @@ export function LayaHosting({ onUse, onActivated }: { onUse: (url: string, model
         client.invalidateQueries({ queryKey: ["laya"] }),
         client.invalidateQueries({ queryKey: ["observe-system-health"] }),
         client.invalidateQueries({ queryKey: ["notices"] }),
+        client.invalidateQueries({ queryKey: ["gates"] }),
       ]);
       onActivated?.();
       return res;

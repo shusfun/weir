@@ -584,7 +584,7 @@ func (s *Server) testLaya(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(context.WithValue(c.Request.Context(), layaTestRevisionKey{}, revision), time.Duration(layaWarmupSeconds(l))*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
-	v, err := s.classify(ctx, l, "Synthetic test event: repeated-login-failure; scope: authentication; failed logins from the same source within 10 minutes: 12")
+	v, err := s.classify(ctx, l, "repeated-login-failure in authentication: 25 consecutive failed password login attempts from a single source IP within 10 minutes, triggering brute-force rate limit")
 	if err != nil {
 		// An unsuccessful or cancelled test must not invalidate a newer result.
 		code := "laya_unavailable"

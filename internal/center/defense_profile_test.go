@@ -20,6 +20,7 @@ func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
 	cfg := profile.Effective.Observations["security"]
 	cfg.Confidence = .85
 	cfg.Question = "Host supplied security judgment"
+	cfg.Criteria = map[string]string{"normal": "ordinary", "suspicious": "abuse", "unknown": "insufficient evidence"}
 	profile.Document.Site.Observations = map[string]observationConfig{"security": cfg}
 	if err = s.saveAIProfile(t.Context(), profile.Document, profile.Revision, 1); err != nil {
 		t.Fatal(err)

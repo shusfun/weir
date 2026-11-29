@@ -48,7 +48,14 @@ export function WaitText({ wait }: { wait: Pending | null }) {
       <span className="min-w-0 truncate" title={text}>{text}</span>
       {j && (
         <>
-          <Button size="xs" variant="ghost" className="shrink-0" onClick={() => setOpen(true)}>详情</Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="shrink-0"
+            render={<a href="#job-detail" onClick={(e) => { e.preventDefault(); setOpen(true); }} />}
+          >
+            详情
+          </Button>
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent size="lg">
               <DialogTitle>{j.title}</DialogTitle>

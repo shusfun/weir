@@ -11,6 +11,7 @@ import (
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/packages/laya"
 )
 
 func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
@@ -74,16 +75,75 @@ func (s *Server) gateParam(c *gin.Context) (*ent.Gate, bool) {
 	return g, true
 }
 
+func (s *Server) gateLayaSummaries(ctx context.Context, gates []*ent.Gate) map[int]gin.H {
+	out := make(map[int]gin.H, len(gates))
+	configured, _, cfgErr := s.readLayaSettings(ctx)
+	now := time.Now()
+	hasColocated := false
+	for _, g := range gates {
+		if colocated(g) {
+			hasColocated = true
+			break
+		}
+	}
+	centerDeployed, centerStopped, centerVersion := false, false, ""
+	if hasColocated {
+		if doc, err := s.layaHostDeployment(); err == nil {
+			centerVersion = doc.Version
+			probeCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+			st, callErr := s.layaHostCall(probeCtx, doc, "status")
+			cancel()
+			if callErr == nil && st.Status.State == laya.StateRunning {
+				centerDeployed = true
+			} else if callErr == nil {
+				centerStopped = true
+			}
+		}
+	}
+	for _, g := range gates {
+		deployed, active, stopped, version := false, false, false, ""
+		if colocated(g) {
+			deployed, stopped, version = centerDeployed, centerStopped, centerVersion
+			active = cfgErr == nil && configured.Enabled && configured.Mode != "gate"
+		} else if gateOnline(g) {
+			obs, obsErr := s.gateLayaObservation(ctx, g.ID)
+			if obsErr == nil && freshObservation(obs.ObservedAt, now, 2*time.Minute) {
+				version = firstNonEmpty(obs.Version, obs.DeploymentVersion)
+				if obs.State == "available" {
+					deployed = true
+				} else if obs.DeploymentVersion != "" || obs.ImageDigest != "" {
+					stopped = true
+				}
+			}
+			active = cfgErr == nil && configured.Enabled && configured.Mode == "gate" && configured.GateID == g.ID
+		}
+		state := "none"
+		switch {
+		case deployed && active:
+			state = "active"
+		case deployed:
+			state = "idle"
+		case stopped:
+			state = "stopped"
+		}
+		out[g.ID] = gin.H{"state": state, "deployed": deployed, "active": active, "version": version}
+	}
+	return out
+}
+
 func (s *Server) listGates(c *gin.Context) {
-	items, err := s.Store.Ent.Gate.Query().Order(ent.Asc(gate.FieldID)).All(c.Request.Context())
+	ctx := c.Request.Context()
+	items, err := s.Store.Ent.Gate.Query().Order(ent.Asc(gate.FieldID)).All(ctx)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	layaSummaries := s.gateLayaSummaries(ctx, items)
 	out := make([]gin.H, 0, len(items))
 	for _, g := range items {
 		view := gateView(g)
-		view["kernel_events"] = s.kernelEvents(c.Request.Context(), g.ID)
+		view["kernel_events"] = s.kernelEvents(ctx, g.ID)
+		view["laya"] = layaSummaries[g.ID]
 		out = append(out, view)
 	}
 	c.JSON(200, gin.H{"items": out})
@@ -94,8 +154,10 @@ func (s *Server) getGate(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ctx := c.Request.Context()
 	view := gateView(g)
-	view["kernel_events"] = s.kernelEvents(c.Request.Context(), g.ID)
+	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
+	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
 	c.JSON(200, view)
 }
 
