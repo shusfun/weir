@@ -62,17 +62,26 @@ func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) 
 	}
 	v.Status, v.Label, v.Reason, v.Next = "unknown", "未知", "还没有当前配置的外部连接结果", []string{"test"}
 	r, ok := s.loadReach(ctx, n.ID)
+	if colocated(g) {
+		if ok && !r.At.IsZero() {
+			v.ObservedAt = &r.At
+		}
+		v.Label = "本机未外测"
+		v.Reason = "中心与这台 VPS 在同一台机器上，无法由中心验证外部连接；可在其他 VPS 上实测"
+		v.Next = []string{"test", "details"}
+		return v
+	}
 	if !ok {
 		return v
 	}
 	v.ObservedAt = &r.At
-	if r.At.IsZero() || time.Since(r.At) > 5*time.Minute {
+	if r.At.IsZero() || time.Since(r.At) > 15*time.Minute {
 		v.Status, v.Reason = "stale", "外部连接观测已过期，请重新实测"
 		return v
 	}
 	switch r.Status {
 	case "ok":
-		v.Status, v.Label, v.Reason = "partial", "端口可达", "中心 TCP 端口检查通过；协议握手和 UDP 尚不能据此确认"
+		v.Status, v.Label, v.Reason = "partial", "可达", "中心协议延迟检查通过；完整下载与 UDP 能力以路径实测为准"
 	case "failed":
 		v.Status, v.Label, v.Reason = "failed", "连不上", "中心外部连接失败："+r.Why
 	default:

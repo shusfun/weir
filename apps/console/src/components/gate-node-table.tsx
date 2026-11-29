@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { Badge, Card, Segmented, SectionHeader, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
 import { nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
 import { bytes, date } from "../lib/models";
-import { nodeChainRoute } from "./node-summary";
+import { nodeChainRoute, nodeTitle } from "./node-summary";
 
 type Filter = "all" | "chained" | "attention" | "tcp";
 
@@ -64,7 +64,7 @@ export function GateNodeTable({ gates, nodes, openNode }: { gates: Gate[]; nodes
                 {group.list.map(({ n, label, tone, udp, chain }) => (
                   <TableRow key={n.id} onClick={() => openNode(n)}>
                     <TableCell>
-                      <b>{n.name}</b>
+                      <b>{nodeTitle(n)}</b>
                       <small className="block text-fine text-[var(--weir-ink-3)]">{[protocolNames[n.protocol] ?? n.protocol, securityNames[n.security], n.port ? `${n.port}${n.network === "udp" ? "/udp" : ""}` : null].filter(Boolean).join(" · ")}</small>
                     </TableCell>
                     <TableCell>{chain ? <Badge variant="soft" tone="info">经 {chain.target}</Badge> : <span className="text-meta text-[var(--weir-ink-3)]">直连</span>}</TableCell>

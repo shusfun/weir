@@ -66,7 +66,7 @@ export function GateLayaHosting({ gateId, onUse, defaultOpen = false }: { gateId
         throw new Error("实测返回「未知」，已保存推理位置但未自动启用判断，请查看运行观测或重试");
       }
       await api("/admin/defense/laya", "PUT", { mode: "gate", gate_id: gateId, enabled: true, url: "", model, warmup_seconds: warmup, key: "" });
-      await Promise.all([client.invalidateQueries({ queryKey: ["laya"] }), client.invalidateQueries({ queryKey: ["observe-system-health"] })]);
+      await Promise.all([client.invalidateQueries({ queryKey: ["laya"] }), client.invalidateQueries({ queryKey: ["observe-system-health"] }), client.invalidateQueries({ queryKey: ["notices"] })]);
       onUse?.();
       return res;
     }, `已在「${gateName}」启用 Laya 判断`, {

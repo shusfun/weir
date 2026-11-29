@@ -6,7 +6,7 @@ import { Activity, Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useQuery } from "../lib/query";
 import { bytes } from "../lib/models";
-import type { ExitItem, ExitSpec, Gate, NodeItem } from "../lib/core";
+import { objectStatus, relativeTime, type ExitItem, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem } from "../lib/core";
 import { exitChoices, exitInput, exitTitle, useExitCatalog } from "../lib/exits";
 import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
@@ -69,6 +69,25 @@ export function ProxiesPage() {
 
 interface ExitDeletePreview { preview: string[]; removes: { type: "node" | "chain" | "route"; id: number; name: string }[]; blocked_by_exits: number[]; preview_token: string }
 
+function latestProbeSummary(exit: ExitItem): { tone: "neutral" | "bad"; text: string } | null {
+  if (exit.kind === "blackhole") return null;
+  const all: ExitProbeSample[] = [
+    ...(exit.probes ?? []),
+    ...(exit.probe ? [exit.probe] : []),
+    ...(exit.uses ?? []).flatMap((u) => (u.probe ? [u.probe] : [])),
+  ].filter((p) => !!p?.at);
+  if (!all.length) return { tone: "neutral", text: "尚未实测" };
+  all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const latest = all[0];
+  if (latest.ok) {
+    const parts = ["最近实测通过", latest.latency_ms ? `${latest.latency_ms} ms` : undefined, relativeTime(latest.at)].filter(Boolean);
+    return { tone: "neutral", text: parts.join(" · ") };
+  }
+  const err = latest.error?.trim() || "连接失败";
+  const brief = err.length > 72 ? `${err.slice(0, 71)}…` : err;
+  return { tone: "bad", text: `最近实测失败 · ${relativeTime(latest.at)} · ${brief}` };
+}
+
 function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -78,6 +97,10 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem
   const referenceCount = exit.references.length;
   const uses = exit.uses ?? [];
   const busy = action.isBusy(exit.id);
+  const [statusLabel, statusTone, statusReason] = objectStatus(exit.object_state);
+  const badgeTone = statusTone === "off" || statusTone === "unknown" ? "neutral" : statusTone;
+  const showStateReason = !!exit.object_state && exit.object_state.status !== "ok" && exit.object_state.status !== "disabled" && !!statusReason;
+  const probeSummary = latestProbeSummary(exit);
   const address = exit.address && exit.port ? `${exit.address.includes(":") ? `[${exit.address.replace(/^\[|\]$/g, "")}]` : exit.address}:${exit.port}` : exit.address;
   const metadata = [exit.label, address === title ? undefined : address, exit.udp === "unsupported" ? "仅 TCP" : undefined].filter(Boolean).join(" · ");
 
@@ -120,9 +143,11 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
           <strong className="min-w-0 break-all text-body">{title}</strong>
-          {!exit.enabled && <Badge variant="soft" tone="neutral">已停用</Badge>}
+          {!exit.enabled ? <Badge variant="soft" tone="neutral">已停用</Badge> : exit.object_state && <Badge variant="status" tone={badgeTone} title={statusReason}>{statusLabel}</Badge>}
         </div>
         <div className="break-all text-meta text-[var(--weir-ink-3)]">{metadata}</div>
+        {showStateReason && <div className={`text-meta ${statusTone === "bad" ? "text-[var(--weir-bad-ink)]" : statusTone === "warn" ? "text-[var(--weir-warn-ink)]" : "text-[var(--weir-ink-3)]"}`}>{statusReason}</div>}
+        {probeSummary && !(showStateReason && probeSummary.text === "尚未实测" && statusReason.includes("实测")) && <div className={`break-words text-meta ${probeSummary.tone === "bad" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]"}`}>{probeSummary.text}</div>}
       </div>
       <ActionGroup wrap={false}>
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>

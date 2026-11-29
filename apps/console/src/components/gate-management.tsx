@@ -12,7 +12,7 @@ import { NodeEdit } from "./node-edit";
 import { NodeWizard } from "./node-wizard";
 import { NodeDetail } from "./node-detail";
 import { ObjectLink, useDialogParam } from "./object-link";
-import { nodeChainRoute } from "./node-summary";
+import { nodeChainRoute, nodeTitle } from "./node-summary";
 import { GateTraffic } from "./gate-traffic";
 import { GateEdit } from "./gate-edit";
 import { GateLifecycle } from "./gate-delete";
@@ -31,7 +31,7 @@ export function GateManagement({ gate, nodes, details = false, compact = false }
   const mine = nodes.filter(n => n.gate_id === gate.id);
   useConsoleContext({ object: { type: "gate", id: gate.id, name: gate.name } });
   const remove = async (n: NodeItem) => {
-    if (await confirm({ title: `删除节点「${n.name}」？`, description: `使用此节点的 ${n.credentials} 份凭据将失效，订阅将移除此节点；其他节点不受影响。被用作出口的节点需先解除引用。`, confirmText: "删除节点", tone: "danger" })) {
+    if (await confirm({ title: `删除节点「${nodeTitle(n)}」？`, description: `使用此节点的 ${n.credentials} 份凭据将失效，订阅将移除此节点；其他节点不受影响。被用作出口的节点需先解除引用。`, confirmText: "删除节点", tone: "danger" })) {
       await run(n.id, track => api(`/admin/nodes/${n.id}`, "DELETE", undefined, track), "节点已删除");
     }
   };
@@ -51,20 +51,22 @@ export function GateManagement({ gate, nodes, details = false, compact = false }
     {!gate.online && <Notice tone="warn">VPS 离线。配置可以保存，待重新连接后应用；实测暂不可用。</Notice>}
     {mine.length === 0 ? <small className="text-[var(--weir-ink-3)]">这台 VPS 还没有节点，点右上角「新建节点」创建。</small> : <div className="divide-y divide-[var(--weir-line-soft)]">
       {mine.map(n => {
+        const label = nodeTitle(n);
+        const [statusLabel, statusTone, statusReason] = nodeStatus(n, gate);
         const chain = nodeChainRoute(n, nodes, [gate]);
         return <div className="weir-set-row weir-node-management-row py-3" key={n.id}>
         <div className="weir-node-management-summary space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Chip tone={nodeStatus(n, gate)[1]} onClick={() => detail.open(n.id)}>{n.name}</Chip>
-            <small className="font-mono text-[var(--weir-ink-2)]">{protocolNames[n.protocol] ?? n.protocol} · {n.port} · {nodeStatus(n, gate)[0]}</small>
+            <Chip tone={statusTone} onClick={() => detail.open(n.id)}>{label}</Chip>
+            <small className="font-mono text-[var(--weir-ink-2)]">{protocolNames[n.protocol] ?? n.protocol} · {n.port} · {statusLabel}</small>
             {chain ? <Badge variant="soft" tone="info">{chain.tag} ⇢ {chain.ref ? <ObjectLink to={chain.ref} /> : chain.target}</Badge> : <small className="text-[var(--weir-ink-3)]">直连</small>}
           </div>
-          {nodeStatus(n, gate)[2] && <small className="block text-[var(--weir-ink-3)]">{nodeStatus(n, gate)[2]}</small>}
+          {statusReason && <small className="block text-[var(--weir-ink-3)]">{statusReason}</small>}
         </div>
         <ActionGroup wrap={false}>
           <Button size="sm" variant="ghost" onClick={() => detail.open(n.id)}>详情</Button>
-          <Button size="icon-sm" variant="ghost" title="编辑节点" aria-label={`编辑 ${n.name}`} disabled={isBusy()} onClick={() => setEditing(n)}><Pencil /></Button>
-          <Button size="icon-sm" variant="ghost" title="删除节点" aria-label={`删除 ${n.name}`} disabled={isBusy()} busy={isBusy(n.id)} onClick={() => void remove(n)}><Trash2 /></Button>
+          <Button size="icon-sm" variant="ghost" title="编辑节点" aria-label={`编辑 ${label}`} disabled={isBusy()} onClick={() => setEditing(n)}><Pencil /></Button>
+          <Button size="icon-sm" variant="ghost" title="删除节点" aria-label={`删除 ${label}`} disabled={isBusy()} busy={isBusy(n.id)} onClick={() => void remove(n)}><Trash2 /></Button>
         </ActionGroup>
         {waitFor(n.id) && <div className="weir-node-management-wait"><ActionsWait wait={waitFor(n.id)} /></div>}
       </div>;

@@ -510,7 +510,7 @@ func (s *Server) exitUsageView(ctx context.Context, e *ent.Exit) ([]gin.H, []exi
 		}
 		item := gin.H{"gate_id": gid, "name": name, "status": "unknown", "reason": "这台 VPS 还没有验证通过的生效配置"}
 		if b != nil {
-			item["status"] = b.Status
+			item["status"] = string(b.Status)
 			item["reason"] = b.Reason
 			if b.Status == exitbinding.StatusApplied && b.Reason == "" {
 				item["reason"] = "已替换为当前连接参数"

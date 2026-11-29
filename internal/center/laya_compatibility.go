@@ -25,6 +25,10 @@ func (s *Server) currentLayaCompatibility(ctx context.Context, configured layaSe
 	if err != nil {
 		return layaCompatibilityStatus{Code: "configuration_unavailable", Reason: "兼容档案不可用；后台分析已暂停"}
 	}
+	if !configured.Enabled {
+		cfg := *profile.Effective.LayaCompatibility
+		return layaCompatibilityStatus{VerifiedRange: cfg.VerifiedRange, OutOfRange: cfg.OutOfRange, Code: "laya_disabled", Reason: "Laya 尚未启用；启用并实测后开始校验运行版本"}
+	}
 	var version string
 	if configured.Mode == "gate" {
 		version, _ = s.gateLayaVersion(ctx, configured.GateID)
