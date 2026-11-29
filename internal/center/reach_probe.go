@@ -16,6 +16,12 @@ import (
 var batchNodeProbe = nodeprobe.Batch
 
 func (s *Server) checkReachabilities(ctx context.Context, ids []int) {
+	s.checkStaleReachabilities(ctx, ids, 0)
+}
+
+// checkStaleReachabilities 持锁后再次复检每个节点的新鲜度与配置指纹，
+// 避免并发排队的自动检查在前一轮刚测完后立即重复拉起 mihomo。
+func (s *Server) checkStaleReachabilities(ctx context.Context, ids []int, maxAge time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	select {
@@ -25,14 +31,14 @@ func (s *Server) checkReachabilities(ctx context.Context, ids []int) {
 		return
 	}
 	if err := s.Store.Lock.Do(ctx, "internal-node-probes", func(ctx context.Context) error {
-		s.checkReachabilitiesNow(ctx, ids)
+		s.checkReachabilitiesNow(ctx, ids, maxAge)
 		return ctx.Err()
 	}); err != nil && ctx.Err() == nil {
 		slog.Error("外部检查排队失败", "err", redact(err.Error()))
 	}
 }
 
-func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int) {
+func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge time.Duration) {
 	trace, _ := ctx.Value(httpTraceKey{}).(httpTrace)
 	if trace.ID == "" {
 		trace = newHTTPTrace("")
@@ -59,6 +65,11 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int) {
 		binding, err := s.probeFingerprint(ctx, n, g)
 		if err != nil {
 			continue
+		}
+		if maxAge > 0 {
+			if existing, valid := s.loadReach(ctx, id); valid && existing.Binding == binding && time.Since(existing.At) < maxAge {
+				continue
+			}
 		}
 		r := reachResult{Status: "unknown", At: time.Now().UTC(), Revision: g.ConfigRevision, Host: g.PublicHost, Port: n.Port, Binding: binding, TraceID: trace.ID}
 		c := candidate{n: n, g: g, result: r}
@@ -106,6 +117,9 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int) {
 		}
 		candidates = append(candidates, c)
 	}
+	if len(candidates) == 0 {
+		return
+	}
 	gateErrors := map[int]error{}
 	for i := range candidates {
 		c := &candidates[i]
@@ -122,7 +136,13 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int) {
 		}
 		proxies = append(proxies, c.proxy)
 	}
-	results, err := batchNodeProbe(ctx, nodeprobe.BatchOptions{Binary: bin, Run: driver.Run, Check: driver.Check, Proxies: proxies, Target: contracts.GroupProbeURL})
+	var (
+		results map[string]nodeprobe.Check
+		err     error
+	)
+	if len(proxies) > 0 {
+		results, err = batchNodeProbe(ctx, nodeprobe.BatchOptions{Binary: bin, Run: driver.Run, Check: driver.Check, Proxies: proxies, Target: contracts.GroupProbeURL})
+	}
 	finishedAt := time.Now().UTC()
 	allTimedOut := len(proxies) >= 2 && err == nil
 	if allTimedOut {

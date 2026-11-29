@@ -221,7 +221,7 @@ func (s *Server) refreshGateReachability(gid int) {
 					}
 					// 内部测试授权会推进应用版本；只有业务配置改变才需要再次检查，避免循环发放凭据。
 					if len(stale) > 0 {
-						s.checkReachabilities(ctx, stale)
+						s.checkStaleReachabilities(ctx, stale, 9*time.Minute)
 					}
 				}
 				s.notifyConsole("gate", itoa(gid))
@@ -332,7 +332,7 @@ func (s *Server) CheckReachabilityAll(ctx context.Context, now time.Time) {
 			case <-bg.Done():
 			}
 		}()
-		s.checkReachabilities(bg, ids)
+		s.checkStaleReachabilities(bg, ids, 5*time.Minute)
 	}()
 }
 

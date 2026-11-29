@@ -71,7 +71,11 @@ func TestUnverifiedDSHVersionKeepsBasicPresetAndPausesAnalysis(t *testing.T) {
 	if !verified || label != "内置插件 1.0.0" || dir == "" || note != "" {
 		t.Fatalf("verified = %v %q %q %q", verified, dir, label, note)
 	}
-	skills, err := s.writeDSHSkills()
+	profile, err := s.aiProfile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skills, err := s.writeDSHSkills(profile)
 	if err != nil {
 		t.Fatal(err)
 	}

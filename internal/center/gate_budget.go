@@ -64,7 +64,7 @@ func maxInt64(a, b int64) int64 {
 // planBudgets 是纯计算：给出每台 Gate 的新累计额度。规则：
 //   - 只有一台 Gate：剩余额度整份给它（中心断线多久都不影响，也不会超额）。
 //   - 多台 Gate：每块按该 Gate 上的使用速度估算约 24 小时用量，最少 32 MiB；
-//     剩余不足四分之一块时补满一块，持有超过一块时收回到一块。
+//     剩余不足四分之一块时补满一块，持有超过两倍块时收回到一块（避免速率自然衰减期间每 30 秒反复下发微调）。
 //   - Gate 尚未确认的变化按较大的一边占用（下调前的旧值，或已下发的上调）；各 Gate 占用合计不超过剩余额度。
 //   - stale 里的 Gate 已超过 reclaimAfter 没有心跳：不再按旧值占用、也不再加额度，只保留它已上报的用量与新值中较小者；
 //     它离线期间按旧额度多用的部分，回来上报后照实计入用户用量。
@@ -89,7 +89,7 @@ func planBudgets(remaining int64, rows []*ent.Budget, stale map[int]bool) map[in
 			chunk = remaining
 		}
 		head := r.Allocated - r.Used
-		if head < chunk/4 || head > chunk {
+		if head < chunk/4 || head/2 > chunk {
 			out[r.GateID] = r.Used + chunk
 		} else {
 			out[r.GateID] = r.Allocated

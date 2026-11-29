@@ -124,3 +124,22 @@ func TestPlanReclaimsFromLongOfflineGate(t *testing.T) {
 		t.Fatalf("allocated %d > remaining", total)
 	}
 }
+
+func TestPlanHighWaterHysteresisAvoidsDecayChurn(t *testing.T) {
+	const mib = int64(1 << 20)
+	// Gate 1 持有 150 MiB，当前速率对应 chunk = 100 MiB（在 [chunk, 2*chunk] 滞回区内），不应触发回收抖动。
+	rows := []*ent.Budget{
+		budgetRow(1, 150*mib, 150*mib, 0, float64(100*mib)/86400),
+		budgetRow(2, 32*mib, 32*mib, 0, 0),
+	}
+	plan := planBudgets(10<<30, rows, nil)
+	if plan[1] != 150*mib {
+		t.Fatalf("gate 1 shrunk inside hysteresis band: got %d MiB, want 150 MiB", plan[1]>>20)
+	}
+	// 当速率进一步衰减到 chunk = 60 MiB（持有 150 MiB > 2*60 MiB），应回收至一块（60 MiB）。
+	rows[0].Rate = float64(60*mib) / 86400
+	plan = planBudgets(10<<30, rows, nil)
+	if plan[1] < 59*mib || plan[1] > 61*mib {
+		t.Fatalf("gate 1 did not reclaim above 2x chunk: got %d MiB, want ~60 MiB", plan[1]>>20)
+	}
+}
