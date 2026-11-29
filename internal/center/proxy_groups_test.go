@@ -500,6 +500,9 @@ func TestIdleMeterAndLiveUnknown(t *testing.T) {
 func TestGroupRulesPresetInheritanceAndStrictReject(t *testing.T) {
 	s, admin, gate := setupGate(t)
 	ctx := t.Context()
+	t.Cleanup(func() { subCheckBinary, subCheckRun = defaultSubCheckBinary, runSubCheck })
+	subCheckBinary = func(*Server, context.Context, string) (string, string, error) { return "checker", "group-rules-test", nil }
+	subCheckRun = func(context.Context, string, string, string, []byte) ([]byte, error) { return nil, nil }
 	n1 := int(mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "name": "直连甲", "skip_probe": true}, 200)["id"].(float64))
 	n2 := int(mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "name": "直连乙", "skip_probe": true}, 200)["id"].(float64))
 	n3 := int(mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "name": "兜底丙", "skip_probe": true}, 200)["id"].(float64))
