@@ -142,6 +142,7 @@ func (s *Server) layaHostingRoutes(admin *gin.RouterGroup) {
 	admin.GET("/gates/:id/laya", s.getGateLaya)
 	admin.POST("/gates/:id/laya/preview", s.previewGateLaya)
 	admin.POST("/gates/:id/laya/:preview/confirm", s.confirmGateLaya)
+	admin.GET("/defense/laya/targets", s.listLayaTargets)
 	admin.GET("/defense/laya/hosting", s.getLayaHosting)
 	admin.POST("/defense/laya/hosting/preview", s.previewLayaHosting)
 	admin.POST("/defense/laya/hosting/:id/confirm", s.confirmLayaHosting)

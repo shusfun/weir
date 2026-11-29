@@ -2,7 +2,7 @@ import { GateBrowserTest } from "./browser-test";
 import { GateManagement } from "./gate-management";
 import { GateTraffic } from "./gate-traffic";
 import { PendingExits } from "./pending-exits";
-import { GateLayaHosting } from "../features/ai/laya-gate-hosting";
+import { GateLayaStatus } from "../features/ai/laya-gate-hosting";
 
 const kernelEventKind: Record<string, string> = {
   start: "启动",
@@ -124,7 +124,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               </div>
             </TabsPanel>
             <TabsPanel value="laya" className="stack">
-              <GateLayaHosting gateId={gate.id} defaultOpen />
+              <GateLayaStatus gateId={gate.id} colocated={Boolean(gate.colocated)} />
             </TabsPanel>
             <TabsPanel value="timeline" className="stack">
               <KernelTimeline events={gate.kernel_events} />

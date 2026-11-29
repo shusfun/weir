@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/laya"
 )
 
 func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
@@ -103,5 +104,28 @@ func TestInvalidAIProfilePausesPreviouslyVerifiedAnalysis(t *testing.T) {
 	}
 	if s.dsh.verified || s.dsh.pluginNote == "" {
 		t.Fatal("unsafe cached compatibility status")
+	}
+}
+
+func TestLayaPrefersChoiceProbabilityOverEntropyConfidence(t *testing.T) {
+	s, _ := newInstalledServer(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			_, _ = w.Write([]byte(`{"version":"0.18.0"}`))
+		case "/api/show":
+			_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
+		default:
+			_, _ = w.Write([]byte(`{"answers":{"category":{"type":"choice","choice":"suspicious","probabilities":{"normal":0.14,"suspicious":0.86},"confidence":0.41}}}`))
+		}
+	}))
+	defer srv.Close()
+
+	v, err := s.classify(t.Context(), layaSettings{URL: srv.URL, Model: "fixture"}, "repeated-login-failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Category != "suspicious" || v.Outcome != "needed" || v.Confidence < 0.85 || v.Confidence > 0.87 || v.Code != "" {
+		t.Fatalf("unexpected verdict: %+v", v)
 	}
 }

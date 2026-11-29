@@ -8,7 +8,7 @@ import unittest
 from export_public import git
 
 
-NOTES = "\n".join(("## 概览", "release", "## 主要变化", "product", "## 修复", "fix", "## 升级与兼容", "none", "## 验证", "tests")) + "\n"
+NOTES = "\n".join(("## 概览", "release", "## 主要变化", "product", "## 修复", "fix", "## 升级与兼容", "none")) + "\n"
 
 
 def write(repo, name, data):

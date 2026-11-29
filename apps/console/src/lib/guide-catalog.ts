@@ -4,7 +4,7 @@ export type GuideStep = { id: string; title: string; text: string; target?: stri
 export type Guide = { id: string; version: number; title: string; steps: GuideStep[] };
 export type GuideIdentity = { id: string; role: "admin" | "user" | "guest" };
 // 未列出的教程为首版。内容变更只提升对应页面、标签或弹窗的版本。
-const versions: Record<string, number> = { "page:/rules": 3, "page:/exits": 5, "page:/proxies": 8, "page:/proxy": 7, "page:/system": 7, "page:/system:备份与数据": 4, "page:/kernels": 5, "page:/kernels:版本": 4, "page:/subscriptions": 4, "page:/groups": 4, "page:/groups:订阅组": 5, "page:/pages": 4, "page:/ops/observe:订阅链路": 5, "page:/users": 7, "dialog:创建用户": 2, "page:/links": 4, "page:/codes": 2, "page:/codes:兑换码": 2, "page:/codes:套餐预设": 1, "page:/accounts": 4, "dialog:新建套餐": 2, "dialog:编辑套餐": 2, "dialog:生成邀请码": 2, "dialog:生成兑换码": 2, "page:/system:版本与通知": 3, "page:/system:注册与账号": 8, "page:/system:AI": 11, "page:/gates": 15, "dialog:新建节点": 4, "dialog:添加 VPS": 2, "getting-started": 3, "page:/ops/audit": 3, "page:/overview": 4, "page:/ops/observe": 8, "page:/ops/observe:总览": 6, "page:/ops/observe:Laya 明细": 3, "page:/ops/observe:安全": 5, "page:/ops/observe:注册兑换": 3, "page:/ops/observe:系统状态": 7, "page:/ops/observe:策略版本": 4, "page:/security": 2, "page:/system:我的账号": 2, "page:/system:安全": 2, "page:/system:节点与下载": 2 };
+const versions: Record<string, number> = { "page:/rules": 3, "page:/exits": 5, "page:/proxies": 8, "page:/proxy": 7, "page:/system": 7, "page:/system:备份与数据": 4, "page:/kernels": 5, "page:/kernels:版本": 4, "page:/subscriptions": 4, "page:/groups": 4, "page:/groups:订阅组": 5, "page:/pages": 4, "page:/ops/observe:订阅链路": 5, "page:/users": 7, "dialog:创建用户": 2, "page:/links": 4, "page:/codes": 2, "page:/codes:兑换码": 2, "page:/codes:套餐预设": 1, "page:/accounts": 4, "dialog:新建套餐": 2, "dialog:编辑套餐": 2, "dialog:生成邀请码": 2, "dialog:生成兑换码": 2, "page:/system:版本与通知": 3, "page:/system:注册与账号": 8, "page:/system:AI": 12, "page:/gates": 16, "dialog:新建节点": 4, "dialog:添加 VPS": 2, "getting-started": 3, "page:/ops/audit": 3, "page:/overview": 4, "page:/ops/observe": 8, "page:/ops/observe:总览": 6, "page:/ops/observe:Laya 明细": 3, "page:/ops/observe:安全": 5, "page:/ops/observe:注册兑换": 3, "page:/ops/observe:系统状态": 7, "page:/ops/observe:策略版本": 4, "page:/security": 2, "page:/system:我的账号": 2, "page:/system:安全": 2, "page:/system:节点与下载": 2 };
 const target = (id: string) => `[data-tour="${id}"]`;
 const step = (id: string, title: string, text: string, anchor?: string): GuideStep => ({ id, title, text, target: anchor ? target(anchor) : undefined });
 const overview = (id: string, title: string, text: string, detail: string): Guide => ({ id, version: 1, title, steps: [step("overview", title, text, "page-header"), step("work", "在这里操作", detail, "page-content")] });
@@ -15,7 +15,7 @@ const pages: Record<string, [string, string, string]> = {
   "/proxies": ["代理", "集中管理全部代理，按归属查看。每条记录直接标出当前状态、最近实测结果和引用它的 VPS，展开可以跳到具体节点、链式代理或规则。", "添加后直接保存，可以从中心或指定 VPS 测试。删除前会列出要一并删除的节点、链式代理和规则，确认后一起删除。"],
   "/rules": ["规则", "按 VPS 维护服务端分流规则，流量按优先级匹配到指定代理。", "每条服务端规则单独读取原生出口计数，近 30 天用量不参与用户额度扣费；缺失或过期观测明确标出。用户个人分流清单在「客户端分流」中维护。"],
   "/groups": ["外部订阅组", "订阅组只保存来源和挑选条件，每次按机场最新的节点重新挑选，套用规则模板后分配给用户或匿名分享。", "每行列出节点数、用户数和分享状态，主操作是「用户」和「分享」，编辑、查看生成的配置、实测和删除在「更多」里。也可以在用户详情的「订阅组」分区勾选分配；已分配的订阅地址保持不变。到期后拒绝下载并返回 403。"],
-  "/gates": ["VPS 与节点", "VPS 是运行代理的服务器，节点是它提供的一种连接方式。上方切换「VPS」与「全部节点」两个视图。", "每个 VPS 文件夹直接标出节点纸片状态灯、可用/异常计数、内存实数、证书到期预警以及 Laya 部署与推理归属；点开文件夹快速管理节点与流量额度，完整诊断与 Laya 操作在详情弹窗里完成。"],
+  "/gates": ["VPS 与节点", "VPS 是运行代理的服务器，节点是它提供的一种连接方式。上方切换「VPS」与「全部节点」两个视图。", "每个 VPS 文件夹直接标出节点纸片状态灯、可用/异常计数、内存实数、证书到期预警以及 Laya 部署与推理归属；点开文件夹快速管理节点与流量额度，完整诊断在详情弹窗里查看，Laya 部署与切换统一在「系统设置 → Laya」管理。"],
   "/exits": ["出口与分流", "出口决定流量从哪里出去，分流决定哪些网站使用哪个出口。按归属汇总代理资料，并列出实际使用它的 VPS；同地址但凭据或安全参数不同会提示冲突。", "可使用直连、代理、单条节点或订阅源节点。先独立保存资料，引用到节点或规则时再由对应 VPS 验证；共享出口修改后，验证失败的 VPS 保留原配置，删除前先解除引用。"],
   "/users": ["用户", "为朋友创建账户时，一次设好节点范围、额度和到期时间。保存后会自动创建一条订阅链接。", "「需要处理」只收中心给出异常结论的用户；链接列显示链接名称。勾选后可批量续期或停用，停用前会列出将受影响的用户再确认。点用户查看链接、用量和套餐；不限制流量需显式打开「不限额度」，关闭时 0 为没有流量。"],
   "/codes": ["兑换码", "签发与管理一次性兑换码和注册邀请码；切到「套餐预设」可维护发码时复用的流量、时长与节点模板。", "兑换码须选择启用的套餐预设；邀请码用于注册，可不附带套餐。明文仅生成时提供一次，请立即复制或导出。修改套餐预设不改变已签发的码，列表会标出「签发后预设已修改」；领用人显示用户名，可点开查看。"],
@@ -136,7 +136,7 @@ function resolveGuide(path: string, context: CtxLayer, identity: GuideIdentity):
   if (dialog) {
     const detail = dialog === "VPS 详情" && context.dialog?.step;
     if (detail) {
-      const help: Record<string, string> = { "概览": "查看流量额度、CPU、内存、流量历史、防火墙、已占用端口及浏览器路径测试；缺少数据保持未知。", "节点与出口": "核对这台 VPS 的入站与实际出口关系，点节点可查看端口及完整实测。候选出口验证通过后才应用。", "内核": "可为这台 VPS 锁定内核版本，不锁定时使用默认版本。诊断查看真实运行结果；重启或切换后等待配置回执。", "证书": "管理此 VPS 的代理节点证书，核对域名、有效期和续签状态。控制台 HTTPS 证书由反代单独配置。", "体检": "每次心跳随主机观测上报体检项，不自动改系统或重启内核。", "Laya": "在这台 VPS 上准备并安装官方 Laya 容器，就绪后可直接点「设为推理 VPS 并实测启用」。" };
+      const help: Record<string, string> = { "概览": "查看流量额度、CPU、内存、流量历史、防火墙、已占用端口及浏览器路径测试；缺少数据保持未知。", "节点与出口": "核对这台 VPS 的入站与实际出口关系，点节点可查看端口及完整实测。候选出口验证通过后才应用。", "内核": "可为这台 VPS 锁定内核版本，不锁定时使用默认版本。诊断查看真实运行结果；重启或切换后等待配置回执。", "证书": "管理此 VPS 的代理节点证书，核对域名、有效期和续签状态。控制台 HTTPS 证书由反代单独配置。", "体检": "每次心跳随主机观测上报体检项，不自动改系统或重启内核。", "Laya": "本页仅展示这台 VPS 的 Laya 部署与运行状态；部署、切换与实测启用请点「前往 Laya 设置」统一管理。" };
       return { id: `dialog:vps:${detail}`, version: 1, title: `VPS 详情 · ${detail}`, steps: [step("tab", detail, help[detail] ?? "核对当前分区说明与实际状态。", "tab-panel")] };
     }
     const steps = dialogs[dialog];

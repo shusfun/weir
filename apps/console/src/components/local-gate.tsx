@@ -34,7 +34,7 @@ export function LocalGateControl() {
    <div className="actions">
     {d.can_enable && <Button size="sm" variant="outline" disabled={busy || !!running} busy={busy} onClick={()=>void enable()}>{d.state==="pending"?"检查并恢复本机执行端":"启用本机节点能力"}</Button>}
     {d.gate_id>0 && <><Button size="sm" variant="outline" render={<Link to={`/gates/${d.gate_id}`}/>}>本机 VPS 与组件</Button><Button size="sm" disabled={d.state!=="enabled"} render={<Link to={`/gates?new=${d.gate_id}`}/>}>创建本机节点</Button></>}
-    <Button size="sm" variant="ghost" render={<Link to="/system?tab=ai"/>}>部署 Laya</Button>
+    <Button size="sm" variant="ghost" render={<Link to="/system?setting=laya&host=center"/>}>管理 Laya</Button>
    </div>
    {d.operation && <HostOperation operation={d.operation}/>}
   </>}

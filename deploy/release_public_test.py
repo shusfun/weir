@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from public_test_support import NOTES
-from release_public import asset_names, create_draft, find_release, marker, parse_checksums, publish, remote_assets, verify_remote
+from release_public import asset_names, create_draft, find_release, marker, parse_checksums, publish, remote_assets, validate_notes, verify_remote
 
 
 class ReleaseTests(unittest.TestCase):
@@ -82,6 +82,11 @@ class ReleaseTests(unittest.TestCase):
     def test_checksum_path_injection_rejected(self):
         with self.assertRaisesRegex(ValueError, "invalid release checksums"):
             parse_checksums(("a" * 64 + "  ../file\n").encode(), self.tag)
+
+    def test_validate_notes_rejects_verification_heading(self):
+        validate_notes(NOTES)
+        with self.assertRaisesRegex(ValueError, "forbidden headings"):
+            validate_notes(NOTES + "## 验证\ntests\n")
 
 
 if __name__ == "__main__":

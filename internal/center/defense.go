@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -657,6 +658,18 @@ func layaEndpoint(raw string) (string, error) {
 	return base, nil
 }
 
+func layaChoiceConfidence(v laya.Answer) (float64, bool) {
+	// Ollaya 的 confidence 是归一化香农熵（1 - H(p)/ln K），在二分类下即使模型已给出 86% 概率也会被压成 41%。
+	// 当上游返回各选项的校准概率时，以所选类别概率作为判定置信度；未返回 probabilities 时回退使用 confidence。
+	if p, ok := v.Probabilities[v.Choice]; ok && !math.IsNaN(p) && !math.IsInf(p, 0) && p >= 0 && p <= 1 {
+		return p, true
+	}
+	if v.Confidence != nil && !math.IsNaN(*v.Confidence) && !math.IsInf(*v.Confidence, 0) && *v.Confidence >= 0 && *v.Confidence <= 1 {
+		return *v.Confidence, true
+	}
+	return 0, false
+}
+
 // classify 让 Laya 判断一个事件。事件文字只用固定词汇，不含来源地址、账号或日志原文。
 func (s *Server) classify(ctx context.Context, l layaSettings, event string) (*Verdict, error) {
 	profile, err := s.aiProfile(ctx)
@@ -771,7 +784,7 @@ func (s *Server) classifyConfigured(ctx context.Context, l layaSettings, event s
 		if err == nil {
 			jobStep(ctx, "校验推理响应", budget)
 			v := doc.Answers["category"]
-			if v.Confidence == nil || (v.Choice != "normal" && v.Choice != "suspicious" && v.Choice != "unknown") {
+			if _, ok := layaChoiceConfidence(v); !ok || (v.Choice != "normal" && v.Choice != "suspicious" && v.Choice != "unknown") {
 				err = errors.New("Laya 响应无效")
 			}
 		}
@@ -817,12 +830,13 @@ func (s *Server) classifyConfigured(ctx context.Context, l layaSettings, event s
 	default:
 		return nil, errors.New("Laya 响应无效")
 	}
-	if v.Confidence == nil || *v.Confidence < 0 || *v.Confidence > 1 {
+	conf, ok := layaChoiceConfidence(v)
+	if !ok {
 		return nil, errors.New("Laya 响应无效")
 	}
 	outcome := "unknown"
 	category := v.Choice
-	if *v.Confidence >= cfg.Confidence {
+	if conf >= cfg.Confidence {
 		switch category {
 		case "normal":
 			outcome = "not_needed"
@@ -832,8 +846,8 @@ func (s *Server) classifyConfigured(ctx context.Context, l layaSettings, event s
 	} else {
 		category = "unknown"
 	}
-	verdict.Category, verdict.Confidence, verdict.Outcome = category, *v.Confidence, outcome
-	if *v.Confidence < cfg.Confidence {
+	verdict.Category, verdict.Confidence, verdict.Outcome = category, conf, outcome
+	if conf < cfg.Confidence {
 		verdict.Code = "low_confidence"
 	} else if category == "unknown" {
 		verdict.Code = "insufficient_evidence"

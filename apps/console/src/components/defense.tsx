@@ -1,19 +1,21 @@
 // 安全防御：Laya 判断安全事件 → 可疑事件交给 dsh 分析 → dsh 只能提交防御草稿，由 Weir 弹窗确认后封禁。
 // 规则防线（限流、失败登录计数）不依赖任何模型；Laya 或 dsh 不可用时事件照常记录，判断显示为「未知」。
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
-import { ActionGroup, Badge, Button, Field, Form, FormGrid, Input, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PasswordInput } from "@weir/ui";
+import { ActionGroup, Badge, Button, Collapsible, Field, Form, FormGrid, Input, Notice, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PasswordInput, useConfirm } from "@weir/ui";
 import { api } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { ActionsWait } from "./wait";
-import { date } from "../lib/models";
+import { bytes, date } from "../lib/models";
 import { State } from "./feedback";
 import { Section } from "./system-settings";
 import { useConsoleContext } from "../lib/console-context";
 import { useDraft, useUnsavedChanges } from "../lib/dirty";
 import { LayaHosting } from "../features/ai/laya-hosting";
 import { GateLayaHosting } from "../features/ai/laya-gate-hosting";
+import { layaTargetTone, type LayaTarget, type LayaTargetsResponse } from "../features/ai/laya-targets";
 import { OpsRecords } from "../features/ai/ops-records";
 import { LayaDiscovery } from "../features/ai/laya-discovery";
 
@@ -40,29 +42,46 @@ function layaUnknownMessage(v: Verdict["verdict"], savedTarget: string) {
 
 export function LayaCard({ hosting = true }: { hosting?: boolean }) {
   const client = useQueryClient();
+  const confirm = useConfirm();
+  const [params] = useSearchParams();
+  const initialHost = params.get("host") || "";
+  const [managedId, setManagedId] = useState(initialHost);
+  useEffect(() => {
+    if (initialHost) setManagedId(initialHost);
+  }, [initialHost]);
+
   const q = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<LayaView> });
+  const targetsQ = useQuery({ queryKey: ["laya-targets"], queryFn: () => api("/admin/defense/laya/targets") as Promise<LayaTargetsResponse>, enabled: hosting, refetchInterval: 5000 });
   const draft = useDraft({ mode: q.data?.mode ?? "center", gate_id: q.data?.gate_id ?? 0, enabled: q.data?.enabled ?? false, url: q.data?.url ?? "", model: q.data?.model || "laya:multilingual", warmup_seconds: q.data?.warmup_seconds ?? 300 });
   const setDraft = draft.set;
   const [key, setKey] = useState("");
+  const [lastRunKey, setLastRunKey] = useState<string>("");
   const v = draft.value;
-  const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as { id: number; name: string; online: boolean }[] });
   useUnsavedChanges(key !== "");
-  useConsoleContext({ notices: ["Laya 接入设置；判断规则在 AI 外置配置中版本化维护。"], form: [{ key: "laya_key", label: "Laya API Key", secret: true, filled: key !== "" }] });
-  const save = useFormAction(() => api("/admin/defense/laya", "PUT", { mode: v?.mode, gate_id: v?.gate_id, enabled: v?.enabled, url: v?.url, model: v?.model, warmup_seconds: v?.warmup_seconds ?? 300, key }), {
+  useConsoleContext({ notices: ["Laya 部署、切换与启用统一在此管理；判断规则在 AI 偏好中维护。"], form: [{ key: "laya_key", label: "Laya API Key", secret: true, filled: key !== "" }] });
+
+  const refreshAll = () => {
+    void q.refetch();
+    void targetsQ.refetch();
+    void client.invalidateQueries({ queryKey: ["observe-system-health"] });
+    void client.invalidateQueries({ queryKey: ["notices"] });
+    void client.invalidateQueries({ queryKey: ["gates"] });
+  };
+
+  const save = useFormAction(() => api("/admin/defense/laya", "PUT", { mode: "center", gate_id: 0, enabled: v?.enabled, url: v?.url, model: v?.model, warmup_seconds: v?.warmup_seconds ?? 300, key }), {
     ok: "已保存",
     fields: { invalid_laya_url: "url", invalid_laya_gate: "gate_id", invalid_laya_settings: "model" },
     onSuccess: () => {
       draft.commit();
       setKey("");
-      void q.refetch();
-      void client.invalidateQueries({ queryKey: ["observe-system-health"] });
-      void client.invalidateQueries({ queryKey: ["notices"] });
-      void client.invalidateQueries({ queryKey: ["gates"] });
+      refreshAll();
     },
   });
-  const { run, isBusy, waitFor } = useRowAction();
-  const test = () =>
-    run("test", async (track) => { const result = await api("/admin/defense/laya/test-async", "POST", undefined, track); void q.refetch(); return result; }, (r) => {
+  const { run, isBusy, waitFor } = useRowAction<string>();
+
+  const test = () => {
+    setLastRunKey("test");
+    return run("test", async (track) => { const result = await api("/admin/defense/laya/test-async", "POST", undefined, track); refreshAll(); return result; }, (r) => {
       const { verdict } = r as Verdict;
       return `${verdict.category === "unknown" ? "Laya 判断未达阈值" : "Laya 测试通过"}：测试事件判为「${verdicts[verdict.category] ?? verdict.category}」`;
     }, { detail: (r) => {
@@ -72,61 +91,182 @@ export function LayaCard({ hosting = true }: { hosting?: boolean }) {
       }
       return verdict.category === "unknown" ? "判断未知，请查看活动记录" : `置信度 ${Math.round(verdict.confidence * 100)}%`;
     }, fail: "Laya 测试未通过", wait: { label: "正在请 Laya 判断测试事件", max: v?.warmup_seconds ?? 300 } });
-  const saveAndEnable = () => {
+  };
+
+  const toggleEnabled = (on: boolean) => {
+    if (!q.data) return;
+    setLastRunKey("toggle");
+    void run("toggle", async () => {
+      await api("/admin/defense/laya", "PUT", {
+        mode: q.data.mode ?? "center",
+        gate_id: q.data.gate_id ?? 0,
+        enabled: on,
+        url: q.data.url ?? "",
+        model: q.data.model || "laya:multilingual",
+        warmup_seconds: q.data.warmup_seconds ?? 300,
+        key: "",
+      });
+      draft.reset();
+      refreshAll();
+    }, on ? "已开启 Laya 判断" : "已暂停 Laya 判断", { fail: "切换启用状态失败" });
+  };
+
+  const activateTarget = async (target: LayaTarget) => {
+    const model = target.model || q.data?.model || "laya:multilingual";
+    const warmup = q.data?.warmup_seconds ?? 300;
+    const isGate = target.mode === "gate";
+    const url = isGate ? "" : (target.endpoint || q.data?.url || "http://127.0.0.1:11435");
+    if (!await confirm({
+      title: `切换全局 Laya 到「${target.name}」并实测启用？`,
+      description: `中心会先把推理位置保存到「${target.name}」（模型 ${model}），随即派发测试事件做预热实测（时限 ${warmup} 秒），通过后立即开启全局 Laya 判断。`,
+      confirmText: "切换并实测启用",
+    })) return;
+    const runKey = `activate:${target.id}`;
+    setLastRunKey(runKey);
+    await run(runKey, async (track) => {
+      const payload = { mode: target.mode, gate_id: isGate ? (target.gate_id ?? 0) : 0, url, model, warmup_seconds: warmup, key: "" };
+      await api("/admin/defense/laya", "PUT", { ...payload, enabled: false });
+      const result = (await api("/admin/defense/laya/test-async", "POST", undefined, track)) as Verdict;
+      if (result.verdict.category === "unknown") {
+        refreshAll();
+        throw new Error(layaUnknownMessage(result.verdict, `已将推理位置指向「${target.name}」但未启用判断`));
+      }
+      await api("/admin/defense/laya", "PUT", { ...payload, enabled: true });
+      draft.reset();
+      setKey("");
+      refreshAll();
+      return result;
+    }, `已切换到「${target.name}」并启用 Laya 判断`, {
+      detail: (r) => `测试事件判为「${verdicts[(r as Verdict).verdict.category] ?? (r as Verdict).verdict.category}」（${Math.round((r as Verdict).verdict.confidence * 100)}%）`,
+      fail: "切换或实测启用未完成",
+      wait: { label: `正在让「${target.name}」预热模型并实测推理`, max: warmup },
+    });
+  };
+
+  const saveAndEnableExternal = () => {
     if (!v) return;
-    const payload = { mode: v.mode, gate_id: v.gate_id, url: v.url, model: v.model, warmup_seconds: v.warmup_seconds ?? 300 };
-    void run("enable", async (track) => {
+    const payload = { mode: "center" as const, gate_id: 0, url: v.url, model: v.model, warmup_seconds: v.warmup_seconds ?? 300 };
+    setLastRunKey("enable-external");
+    void run("enable-external", async (track) => {
       await api("/admin/defense/laya", "PUT", { ...payload, enabled: false, key });
       setKey("");
       const result = (await api("/admin/defense/laya/test-async", "POST", undefined, track)) as Verdict;
       if (result.verdict.category === "unknown") {
-        await q.refetch();
-        throw new Error(layaUnknownMessage(result.verdict, "已保存当前接入配置但未启用判断"));
+        refreshAll();
+        throw new Error(layaUnknownMessage(result.verdict, "已保存外部实例地址但未启用判断"));
       }
       await api("/admin/defense/laya", "PUT", { ...payload, enabled: true, key: "" });
-      setDraft({ ...v, enabled: true });
-      await Promise.all([q.refetch(), client.invalidateQueries({ queryKey: ["observe-system-health"] }), client.invalidateQueries({ queryKey: ["notices"] }), client.invalidateQueries({ queryKey: ["gates"] })]);
+      draft.reset();
+      refreshAll();
       return result;
-    }, "Laya 实测通过并已启用判断", {
+    }, "外部 Laya 实例实测通过并已启用", {
       detail: (r) => `测试事件判为「${verdicts[(r as Verdict).verdict.category] ?? (r as Verdict).verdict.category}」（${Math.round((r as Verdict).verdict.confidence * 100)}%）`,
       fail: "保存或实测启用未完成",
-      wait: { label: "正在保存配置并请 Laya 预热实测", max: v.warmup_seconds ?? 300 },
+      wait: { label: "正在保存外部地址并请 Laya 预热实测", max: v.warmup_seconds ?? 300 },
     });
   };
-  const canQuickEnable = !!v && !v.enabled && Boolean(v.model.trim()) && (v.mode === "gate" ? (v.gate_id ?? 0) > 0 : Boolean(v.url.trim()));
+
+  const targets = targetsQ.data?.targets ?? [];
+  const activeTarget = targets.find((t) => t.active);
+  const externalInfo = targetsQ.data?.external;
+  const allBusy = save.busy || isBusy();
+  const currentWait = waitFor("test") || (lastRunKey ? waitFor(lastRunKey) : null) || waitFor("enable-external");
+  const canExternalEnable = !!v && Boolean(v.model.trim()) && Boolean(v.url.trim());
+
   return (
-    <Section title="Laya 安全与运维判断" description="接入官方 ollaya 原生接口。中心可直连已有实例；VPS 模式通过任务通道在指定 VPS 上判断，离线时显示未知。判断问题与可见置信度由 AI 偏好管理。">
+    <Section title="Laya 安全与运维判断" description="统一查看本机与全部 VPS 的部署资格和运行状态；部署、切换与实测启用全部在此完成，判断问题与阈值由 AI 偏好管理。">
       {q.isPending || q.error || !v ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : (
         <div className="stack">
-          <Form busy={save.busy || isBusy()} errors={save.errors} onSubmit={() => void save.submit()}>
-            <div className="settings-group">
-              <SwitchField placement="end" label="启用 Laya 判断" checked={v.enabled} disabled={!v.enabled && (!q.data?.verified || draft.changed || key !== "")} onCheckedChange={(on) => setDraft({ ...v, enabled: on })} />
-              {!v.enabled && <small>可直接点下方「保存并实测启用」一步完成验证与开启；也可以先单独保存、测试后再开启。</small>}
+          <div className="settings-group">
+            <SwitchField
+              placement="end"
+              label="启用全局 Laya 判断"
+              checked={!!q.data?.enabled}
+              disabled={allBusy || (!q.data?.enabled && !q.data?.verified)}
+              onCheckedChange={toggleEnabled}
+            />
+            <small>
+              {q.data?.enabled
+                ? activeTarget
+                  ? `当前由「${activeTarget.name}」承担全局判断（模型 ${q.data.model}）。`
+                  : externalInfo
+                    ? `当前由外部实例 ${externalInfo.url} 承担全局判断（模型 ${q.data.model}）。`
+                    : `全局 Laya 判断已开启（模型 ${q.data.model}）。`
+                : "在下方选择任意已就绪机器点「切换并实测启用」即可一步完成验证与开启。"}
+            </small>
+          </div>
+          {q.data?.enabled && <Notice tone={q.data.compatibility?.enable_background ? "info" : "warn"}>实际版本：{q.data.compatibility?.installed_version ?? "未知"}；已验证范围：{q.data.compatibility?.verified_range ?? "未知"}。{q.data.compatibility?.enable_background ? "版本已验证，后台分析仍受总开关和权限限制。" : q.data.compatibility?.reason ?? "版本状态未知，后台分析暂停。"}</Notice>}
+
+          {hosting && (
+            <div className="stack">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-body">推理位置与部署总览</strong>
+                <Button size="xs" variant="ghost" disabled={targetsQ.isFetching} onClick={() => void targetsQ.refetch()}>刷新机器状态</Button>
+              </div>
+              {targetsQ.isPending || targetsQ.error ? <State loading={targetsQ.isPending} error={targetsQ.error} onRetry={() => targetsQ.refetch()} /> : (
+                <ul className="divide-y divide-[var(--weir-line-soft)] rounded-[var(--weir-radius-card)] border border-[var(--weir-line)] bg-[var(--weir-panel)]">
+                  {targets.map((t) => {
+                    const specs = [t.host, t.mem_total ? `${bytes(t.mem_total)} 内存` : "", t.disk_free ? `剩余 ${bytes(t.disk_free)}` : "", t.arch].filter(Boolean).join(" · ");
+                    const isManaged = managedId === t.id;
+                    return (
+                      <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong>{t.name}</strong>
+                            <Badge variant="soft" tone={layaTargetTone(t.status)}>{t.status_label}</Badge>
+                            {t.version && <code className="text-fine text-[var(--weir-ink-3)]">{t.version}</code>}
+                          </div>
+                          {specs && <div className="text-fine text-[var(--weir-ink-3)]">{specs}</div>}
+                          {t.reason && <div className="text-meta text-[var(--weir-ink-2)]">{t.reason}</div>}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {t.active && (
+                            <Button size="sm" variant="outline" disabled={allBusy} busy={isBusy("test")} busyText="正在实测…" onClick={() => void test()}>重新实测</Button>
+                          )}
+                          {!t.active && t.can_activate && (
+                            <Button size="sm" disabled={allBusy} busy={isBusy(`activate:${t.id}`)} busyText="正在实测启用…" onClick={() => void activateTarget(t)}>切换并实测启用</Button>
+                          )}
+                          {t.can_deploy && (
+                            <Button size="sm" variant={t.active || t.can_activate ? "ghost" : "outline"} onClick={() => setManagedId(isManaged ? "" : t.id)}>
+                              {isManaged ? "收起管理" : t.deployed ? "管理" : t.prepared ? "安装 / 启动" : "部署"}
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <ActionsWait wait={currentWait} />
+              {managedId === "center" && <LayaHosting onChanged={refreshAll} />}
+              {managedId.startsWith("gate:") && Number(managedId.slice(5)) > 0 && (
+                <GateLayaHosting key={managedId} gateId={Number(managedId.slice(5))} onChanged={refreshAll} />
+              )}
             </div>
-            {q.data?.enabled && <Notice tone={q.data.compatibility?.enable_background ? "info" : "warn"}>实际版本：{q.data.compatibility?.installed_version ?? "未知"}；已验证范围：{q.data.compatibility?.verified_range ?? "未知"}。{q.data.compatibility?.enable_background ? "版本已验证，后台分析仍受总开关和权限限制。" : q.data.compatibility?.reason ?? "版本状态未知，后台分析暂停。"}</Notice>}
-            <FormGrid>
-              <Field label="推理位置" name="mode"><Select value={v.mode ?? "center"} onValueChange={(mode) => setDraft({ ...v, enabled: false, mode: mode as "center" | "gate" })}><SelectTrigger aria-label="推理位置"><SelectValue>{v.mode === "gate" ? "指定 VPS" : "中心接入或托管"}</SelectValue></SelectTrigger><SelectContent><SelectItem value="center">中心接入或托管</SelectItem><SelectItem value="gate">指定 VPS</SelectItem></SelectContent></Select></Field>
-              <Field label="模型" name="model" required><Input required placeholder="laya:multilingual" value={v.model} onChange={(e) => setDraft({ ...v, enabled: false, model: e.target.value })} /></Field>
-              <Field label="预热与手动测试时限（秒）" name="warmup_seconds" hint="30 至 1800 秒，默认 300 秒；手动测试包含排队与推理，后台判断仍使用短超时。"><Input required type="number" min={30} max={1800} value={v.warmup_seconds ?? 300} onChange={e => setDraft({ ...v, warmup_seconds: Number(e.target.value) })} /></Field>
-            </FormGrid>
-            {v.mode === "gate" ? <>
-              {gates.isPending || gates.error ? <State loading={gates.isPending} error={gates.error} onRetry={() => gates.refetch()} /> : <Field label="执行 VPS" name="gate_id" required hint="目标需完成 Laya 部署批准与模型安装；不会自动改派到其他 VPS。"><Select value={v.gate_id ? String(v.gate_id) : ""} onValueChange={(id) => setDraft({ ...v, enabled: false, gate_id: Number(id) })}><SelectTrigger aria-label="执行 VPS"><SelectValue placeholder="选择 VPS">{gates.data?.find(g => g.id === v.gate_id)?.name ?? "选择 VPS"}</SelectValue></SelectTrigger><SelectContent>{gates.data.map((g) => <SelectItem key={g.id} value={String(g.id)}>{g.name}{!g.online && "（离线）"}</SelectItem>)}</SelectContent></Select></Field>}
-            </> : <>
-              <Field label="Laya 地址" name="url" required hint="HTTPS；本机回环允许 HTTP，自动补上 /v1/systemone。"><Input required type="url" placeholder="http://127.0.0.1:11435" value={v.url} onChange={(e) => setDraft({ ...v, enabled: false, url: e.target.value })} /></Field>
-              <Field label="API Key" hint={q.data?.key_set ? "已保存；留空则沿用。" : "可选；官方回环实例可以不填。加密保存，不会再显示。"}>
-                <PasswordInput autoComplete="off" value={key} onChange={(e) => { setKey(e.target.value); setDraft({ ...v, enabled: false }); }} />
-              </Field>
-            </>}
-            <ActionGroup>
-              {!v.enabled && <Button type="button" disabled={save.busy || isBusy() || !canQuickEnable} busy={isBusy("enable")} busyText="正在实测启用…" onClick={saveAndEnable}>保存并实测启用</Button>}
-              <Button type="submit" variant={v.enabled ? "default" : "outline"} disabled={save.busy || isBusy()} busy={save.busy} busyText="正在保存…">保存</Button>
-              <Button type="button" variant="outline" disabled={isBusy() || save.busy || draft.changed || key !== ""} onClick={() => void test()} busy={isBusy("test")} busyText="正在测试…">仅测试</Button>
-              {(draft.changed || key !== "") && v.enabled && <small>已修改配置，请先保存。</small>}
-            </ActionGroup>
-          </Form>
-          <ActionsWait wait={waitFor("enable") || waitFor("test")} />
-          {save.error && <Notice tone="bad">{save.error}</Notice>}
-          {hosting && (v.mode !== "gate" ? <><LayaDiscovery url={v.url} model={v.model} apiKey={key} onAttached={() => { draft.reset(); setKey(""); void q.refetch(); }} /><LayaHosting onUse={(url, model) => setDraft({ ...v, url, model, enabled: false })} onActivated={() => { draft.reset(); setKey(""); void q.refetch(); }} /></> : v.gate_id ? <GateLayaHosting key={v.gate_id} gateId={v.gate_id} defaultOpen onUse={() => { draft.reset(); void q.refetch(); }} /> : null)}
+          )}
+
+          <Collapsible title="外部 Laya 实例与高级参数" summary={externalInfo ? externalInfo.url : `模型 ${v.model} · 时限 ${v.warmup_seconds ?? 300}s`} defaultOpen={!!externalInfo || !hosting}>
+            <div className="stack">
+              <Form busy={allBusy} errors={save.errors} onSubmit={() => void save.submit()}>
+                <FormGrid>
+                  <Field label="外部 Laya 地址" name="url" required hint="HTTPS；本机回环允许 HTTP，自动补上 /v1/systemone。"><Input required type="url" placeholder="http://127.0.0.1:11435" value={v.url} onChange={(e) => setDraft({ ...v, mode: "center", gate_id: 0, enabled: false, url: e.target.value })} /></Field>
+                  <Field label="模型" name="model" required><Input required placeholder="laya:multilingual" value={v.model} onChange={(e) => setDraft({ ...v, enabled: false, model: e.target.value })} /></Field>
+                  <Field label="预热与手动测试时限（秒）" name="warmup_seconds" hint="30 至 1800 秒，默认 300 秒；后台判断仍使用短超时。"><Input required type="number" min={30} max={1800} value={v.warmup_seconds ?? 300} onChange={(e) => setDraft({ ...v, warmup_seconds: Number(e.target.value) })} /></Field>
+                  <Field label="API Key" hint={q.data?.key_set ? "已保存；留空则沿用。" : "可选；官方回环实例可以不填。加密保存，不会再显示。"}>
+                    <PasswordInput autoComplete="off" value={key} onChange={(e) => { setKey(e.target.value); setDraft({ ...v, enabled: false }); }} />
+                  </Field>
+                </FormGrid>
+                <ActionGroup>
+                  <Button type="button" disabled={allBusy || !canExternalEnable} busy={isBusy("enable-external")} busyText="正在实测启用…" onClick={saveAndEnableExternal}>保存并实测启用</Button>
+                  <Button type="submit" variant="outline" disabled={allBusy} busy={save.busy} busyText="正在保存…">仅保存</Button>
+                  <Button type="button" variant="outline" disabled={allBusy || draft.changed || key !== ""} onClick={() => void test()} busy={isBusy("test")} busyText="正在测试…">仅测试当前配置</Button>
+                </ActionGroup>
+              </Form>
+              {save.error && <Notice tone="bad">{save.error}</Notice>}
+              {hosting && <LayaDiscovery url={v.url} model={v.model} apiKey={key} onAttached={() => { draft.reset(); setKey(""); refreshAll(); }} />}
+            </div>
+          </Collapsible>
+
           <OpsRecords />
         </div>
       )}
