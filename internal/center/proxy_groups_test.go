@@ -496,3 +496,147 @@ func TestIdleMeterAndLiveUnknown(t *testing.T) {
 	}
 	_, _ = json.Marshal(frames)
 }
+
+func TestGroupRulesPresetInheritanceAndStrictReject(t *testing.T) {
+	s, admin, gate := setupGate(t)
+	ctx := t.Context()
+	n1 := int(mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "name": "直连甲", "skip_probe": true}, 200)["id"].(float64))
+	n2 := int(mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "name": "直连乙", "skip_probe": true}, 200)["id"].(float64))
+	n3 := int(mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "name": "兜底丙", "skip_probe": true}, 200)["id"].(float64))
+	refs := []string{"node:" + itoa(n1), "node:" + itoa(n2)}
+
+	initView := mustJSON(t, admin, "GET", "/api/v1/proxy", nil, 200)
+	var githubDomains []string
+	for _, item := range initView["presets"].([]any) {
+		m := item.(map[string]any)
+		if m["key"] == "github" {
+			for _, d := range m["domains"].([]any) {
+				githubDomains = append(githubDomains, d.(string))
+			}
+		}
+	}
+	if len(githubDomains) < 5 {
+		t.Fatalf("缺少 GitHub 快捷预设：%v", initView["presets"])
+	}
+
+	gCreated := mustJSON(t, admin, "POST", "/api/v1/proxy/groups", map[string]any{"revision": 0, "name": "GitHub直连", "kind": "url-test", "members": refs}, 200)
+	gid := int(gCreated["id"].(float64))
+	rev := int(gCreated["policy"].(map[string]any)["revision"].(float64))
+
+	appended := mustJSON(t, admin, "POST", "/api/v1/proxy/custom/append", map[string]any{
+		"revision": rev,
+		"source":   strings.Join(githubDomains, "\n"),
+		"target":   "group:" + itoa(gid),
+	}, 200)
+	rev = int(appended["policy"].(map[string]any)["revision"].(float64))
+	appended = mustJSON(t, admin, "POST", "/api/v1/proxy/custom/append", map[string]any{
+		"revision": rev,
+		"source":   "auto-pool.example.com",
+		"target":   "auto",
+	}, 200)
+	rev = int(appended["policy"].(map[string]any)["revision"].(float64))
+
+	// 验证命中测试与 used_by 统计
+	matchGH := mustJSON(t, admin, "POST", "/api/v1/proxy/custom/test", map[string]any{"revision": rev, "target": "api.github.com"}, 200)
+	if matchGH["match"].(map[string]any)["policy"] != "GitHub直连" {
+		t.Fatalf("GitHub 未命中固定分组：%v", matchGH)
+	}
+	matchAuto := mustJSON(t, admin, "POST", "/api/v1/proxy/custom/test", map[string]any{"revision": rev, "target": "auto-pool.example.com"}, 200)
+	if matchAuto["match"].(map[string]any)["policy"] != "自动选择" {
+		t.Fatalf("auto 规则未命中自动选择：%v", matchAuto)
+	}
+	adminGroupView := appended["groups"].([]any)[0].(map[string]any)
+	if len(adminGroupView["used_by"].([]any)) != len(githubDomains) {
+		t.Fatalf("分组 used_by 未统计关联规则：%v", adminGroupView["used_by"])
+	}
+	activeVer := s.Store.Ent.ProxyGroupVersion.Query().Where(proxygroupversion.GroupIDEQ(gid), proxygroupversion.ValidUntilIsNil()).OnlyX(ctx)
+	if len(activeVer.Snapshot.Rules) != len(githubDomains) {
+		t.Fatalf("拉链表快照未记录分组规则：%+v", activeVer.Snapshot.Rules)
+	}
+
+	// 普通用户具备两条授权成员时，同时继承分组与分组绑定的规则（不继承非分组的 auto 规则）
+	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{
+		"email": "dev@example.test", "password": "DevUser2026", "all_nodes": false, "node_ids": []int{n1, n2, n3},
+	}, 200)
+	member := login(t, s, "dev@example.test", "DevUser2026")
+	mView := mustJSON(t, member, "GET", "/api/v1/proxy", nil, 200)
+	mGroups := mView["groups"].([]any)
+	if len(mGroups) != 1 {
+		t.Fatalf("普通用户未继承分组：%v", mGroups)
+	}
+	localGID := int(mGroups[0].(map[string]any)["group"].(map[string]any)["id"].(float64))
+	mEntries := mView["custom"].(map[string]any)["entries"].([]any)
+	if len(mEntries) != len(githubDomains) {
+		t.Fatalf("普通用户继承规则数不符：got=%d want=%d (%v)", len(mEntries), len(githubDomains), mEntries)
+	}
+	var ghEntryID, ghcrEntryID string
+	for _, raw := range mEntries {
+		e := raw.(map[string]any)
+		if e["target"] != "group:"+itoa(localGID) {
+			t.Fatalf("继承规则未映射到用户本地分组编号：%v", e)
+		}
+		if e["value"] == "github.com" {
+			ghEntryID = e["id"].(string)
+		}
+		if e["value"] == "ghcr.io" {
+			ghcrEntryID = e["id"].(string)
+		}
+	}
+
+	links := mustJSON(t, member, "GET", "/api/v1/me/links", nil, 200)["items"].([]any)
+	subToken := links[0].(map[string]any)["token"].(string)
+	clashSub := member.do("GET", "/sub/"+subToken+"?target=clash", nil, nil).Body.String()
+	if !strings.Contains(clashSub, "DOMAIN-SUFFIX,github.com,GitHub直连") {
+		t.Fatalf("普通用户 Clash 订阅缺少继承分组规则：\n%s", clashSub)
+	}
+
+	// 普通用户修改一条继承规则（转本地）、删除一条继承规则（记拒绝），管理员再新增一条规则时互不干扰
+	mRev := int(mView["policy"].(map[string]any)["revision"].(float64))
+	mView = mustJSON(t, member, "PATCH", "/api/v1/proxy/custom/entries/"+ghEntryID, map[string]any{"revision": mRev, "target": "direct"}, 200)
+	mRev = int(mView["policy"].(map[string]any)["revision"].(float64))
+	mView = mustJSON(t, member, "DELETE", "/api/v1/proxy/custom/entries/"+ghcrEntryID, map[string]any{"revision": mRev}, 200)
+
+	appended = mustJSON(t, admin, "POST", "/api/v1/proxy/custom/append", map[string]any{
+		"revision": rev, "source": "git.io", "target": "group:" + itoa(gid),
+	}, 200)
+	rev = int(appended["policy"].(map[string]any)["revision"].(float64))
+
+	mView = mustJSON(t, member, "GET", "/api/v1/proxy", nil, 200)
+	byVal := map[string]map[string]any{}
+	for _, raw := range mView["custom"].(map[string]any)["entries"].([]any) {
+		e := raw.(map[string]any)
+		byVal[e["value"].(string)] = e
+	}
+	if byVal["github.com"]["target"] != "direct" || byVal["ghcr.io"] != nil || byVal["git.io"] == nil || byVal["git.io"]["target"] != "group:"+itoa(localGID) {
+		t.Fatalf("本地覆盖、拒绝记录与增量继承未同时生效：%v", byVal)
+	}
+
+	// 停用组内全部节点时（仍保留兜底节点 n3 可输出订阅），固定分组规则严格输出 REJECT 并下发告警
+	mustJSON(t, admin, "PATCH", "/api/v1/admin/nodes/"+itoa(n1), map[string]any{"enabled": false}, 200)
+	mustJSON(t, admin, "PATCH", "/api/v1/admin/nodes/"+itoa(n2), map[string]any{"enabled": false}, 200)
+	emptyGroupView := mustJSON(t, admin, "GET", "/api/v1/proxy", nil, 200)
+	firstAdminRule := emptyGroupView["custom"].(map[string]any)["entries"].([]any)[0].(map[string]any)
+	if firstAdminRule["effective_target"] != "reject" || firstAdminRule["warning"] == nil {
+		t.Fatalf("空组规则未标出拒绝告警：%v", firstAdminRule)
+	}
+	adminLinks := mustJSON(t, admin, "GET", "/api/v1/me/links", nil, 200)["items"].([]any)
+	adminToken := adminLinks[0].(map[string]any)["token"].(string)
+	adminClash := admin.do("GET", "/sub/"+adminToken+"?target=clash", nil, nil).Body.String()
+	if !strings.Contains(adminClash, "DOMAIN-SUFFIX,github.com,REJECT") || strings.Contains(adminClash, "DOMAIN-SUFFIX,github.com,PROXY") {
+		t.Fatalf("空组规则未严格输出 REJECT：\n%s", adminClash)
+	}
+
+	// 删除分组时：管理员本地规则停用并保留提示；普通用户未改动的继承规则移除、已改动的本地规则保留
+	rev = int(emptyGroupView["policy"].(map[string]any)["revision"].(float64))
+	afterDel := mustJSON(t, admin, "DELETE", "/api/v1/proxy/groups/"+itoa(gid), map[string]any{"revision": rev}, 200)
+	delRule := afterDel["custom"].(map[string]any)["entries"].([]any)[0].(map[string]any)
+	notice, _ := delRule["notice"].(string)
+	if delRule["enabled"] != false || !strings.Contains(notice, "已删除") {
+		t.Fatalf("删组后本地规则未停用并写明原因：%v", delRule)
+	}
+	mAfterDel := mustJSON(t, member, "GET", "/api/v1/proxy", nil, 200)
+	mRemaining := mAfterDel["custom"].(map[string]any)["entries"].([]any)
+	if len(mRemaining) != 1 || mRemaining[0].(map[string]any)["value"] != "github.com" || mRemaining[0].(map[string]any)["target"] != "direct" {
+		t.Fatalf("管理员删组后普通用户规则清理异常：%v", mRemaining)
+	}
+}

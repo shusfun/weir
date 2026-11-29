@@ -22,6 +22,8 @@ type RuleCategory struct {
 }
 
 var ruleCategories = []RuleCategory{
+	{Key: "github", Label: "GitHub", Hint: "GitHub 网页、API、Raw、Release 与容器镜像", Domains: []string{
+		"github.com", "github.io", "githubusercontent.com", "githubassets.com", "githubstatus.com", "ghcr.io"}},
 	{Key: "ai", Label: "AI 服务", Hint: "ChatGPT、Claude、Gemini、Copilot 等", Domains: aiDomains()},
 	{Key: "streaming", Label: "流媒体", Hint: "Netflix、YouTube、Disney+、Spotify 等", Domains: []string{
 		"netflix.com", "netflix.net", "nflxvideo.net", "nflximg.net", "nflxext.com", "nflxso.net",

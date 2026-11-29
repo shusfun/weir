@@ -5,7 +5,7 @@ import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { Button, DialogFooter } from "@weir/ui";
 import { date } from "../lib/models";
 
-type Status = { kind: "ok"; at: number; text: string } | { kind: "bad"; message: string } | null;
+type Status = { kind: "ok"; at: Date; text: string } | { kind: "bad"; message: string } | null;
 
 // 成功文案：行操作在提交参数里带 ok，表单操作放在 meta.ok；按结果生成的文案或没有文案时写「已完成」。
 function okText(variables: unknown, meta: Record<string, unknown> | undefined) {
@@ -23,7 +23,7 @@ export function useSaveStatus() {
     if (event.type !== "updated" || event.action.type !== "success" && event.action.type !== "error") return;
     if (event.mutation.state.submittedAt < opened.current) return;
     if (event.action.type === "success") {
-      setStatus({ kind: "ok", at: Date.now(), text: okText(event.mutation.state.variables, event.mutation.options.meta) });
+      setStatus({ kind: "ok", at: new Date(), text: okText(event.mutation.state.variables, event.mutation.options.meta) });
       void client.invalidateQueries({ type: "active" });
     } else {
       const error = event.mutation.state.error;

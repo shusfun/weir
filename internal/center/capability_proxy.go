@@ -20,7 +20,7 @@ var _ = func() bool {
 }()
 
 const (
-	targetHint = "proxy（走 PROXY）、direct（直连）"
+	targetHint = "proxy（走 PROXY）、auto（自动选择直连池）、direct（直连）、group:<编号>（指定客户端分组，见 get_proxy 的 groups）"
 	typesHint  = "类型的 key，多个用英文逗号分隔（见 get_proxy 的 types）；空字符串表示全部放进订阅"
 )
 
@@ -127,7 +127,7 @@ var proxyDraftCaps = []Capability{
 		Kind: "draft", Risk: "normal", Object: "user", Params: proxyParams(),
 		op: &opSpec{kind: "update", method: "PUT", handler: func(s *Server) gin.HandlerFunc { return func(c *gin.Context) { s.putProxy(c, true) } }, path: userPath, pathKeys: []string{"user_id"},
 			self: "user_id", load: loadProxy, full: true, body: proxyBody}},
-	{Name: "proxy.custom_rules", Title: "修改自定义清单", Purpose: "修改用户全部订阅共用的有序清单。先读 get_proxy，保持现有条目的 id，用 list.revision 与 list.entries 提交；条目包含 kind、value、target（direct / proxy）、enabled。按顺序优先匹配，随后是局域网、国内域名与国内 IP，最后走 PROXY。保存前检查完整候选配置；明确失败保留有效清单。客户端下次定时或手动更新完整订阅时生效。只能提交草稿，确认后应用。",
+	{Name: "proxy.custom_rules", Title: "修改自定义清单", Purpose: "修改用户全部订阅共用的有序清单。先读 get_proxy，保持现有条目的 id，用 list.revision 与 list.entries 提交；条目包含 kind、value、target（direct / proxy / auto / group:<分组编号>）、enabled。按顺序优先匹配，随后是局域网、国内域名与国内 IP，最后走 PROXY；目标分组或自动选择直连池当前无可用兼容节点时按拒绝连接输出，不退回 PROXY。保存前检查完整候选配置；明确失败保留有效清单。客户端下次定时或手动更新完整订阅时生效。只能提交草稿，确认后应用。",
 		Kind: "draft", Risk: "normal", Object: "user", Params: []Param{
 			{Key: "user_id", Label: "用户", Kind: "ref", Ref: "user", Required: true},
 			{Key: "list", Label: "清单", Kind: "object", Required: true, Hint: "{revision, entries}；保留已有条目的 id，只修改用户要求的条目。新增项 id 留空由中心生成；最多 5000 条"},

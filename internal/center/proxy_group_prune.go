@@ -109,6 +109,12 @@ func (s *Server) pruneUserGroupMembers(ctx context.Context, uid int, dropped map
 			return nil
 		}
 		p.Groups = groups
+		for _, dg := range deleted {
+			if updatedEntries, changed := detachDeletedGroupRules(p.Custom.Entries, dg.ID, dg.Name); changed {
+				p.Custom.Entries = updatedEntries
+				p.Custom.Revision++
+			}
+		}
 		p.Revision++
 		tx, err := s.Store.Ent.Tx(ctx)
 		if err != nil {
@@ -117,7 +123,7 @@ func (s *Server) pruneUserGroupMembers(ctx context.Context, uid int, dropped map
 		defer tx.Rollback()
 		if u.Role == user.RoleAdmin {
 			for _, group := range edited {
-				if err := writeGroupVersion(ctx, tx, uid, group, false); err != nil {
+				if err := writeGroupVersion(ctx, tx, uid, groupWithBoundRules(p, group), false); err != nil {
 					return err
 				}
 			}

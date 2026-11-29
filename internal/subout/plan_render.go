@@ -37,6 +37,22 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 		report.ExcludedNodes = append(report.ExcludedNodes, plan.ExcludedNodes...)
 	}
 	filtered := FilterPlanForCompatibility(plan, &report)
+	if filtered != nil && target != "" && target != "base64" && !slices.ContainsFunc(items, func(item Item) bool { return item.Direct }) {
+		rejectAuto := func(rules []Rule) []Rule {
+			out := make([]Rule, 0, len(rules))
+			for _, rule := range rules {
+				if rule.Target == "auto" {
+					name := ruleRuleName(rule)
+					report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: "当前没有可用的直连节点，已改为拒绝连接"})
+					rule.Target = "reject"
+				}
+				out = append(out, rule)
+			}
+			return out
+		}
+		filtered.Custom = rejectAuto(filtered.Custom)
+		filtered.Rules = rejectAuto(filtered.Rules)
+	}
 	if len(items) == 0 {
 		return nil, "", report, fmt.Errorf("no compatible nodes for %s", report.Target)
 	}
@@ -169,6 +185,7 @@ func FilterPlanForCompatibility(plan *Plan, report *CompatibilityReport) *Plan {
 	for _, node := range report.ExcludedNodes {
 		excluded[node.Ref] = true
 	}
+	keptGroups := make(map[string]bool, len(plan.Groups))
 	filtered.Groups = make([]contracts.ProxyGroup, 0, len(plan.Groups))
 	for _, group := range plan.Groups {
 		members := make([]string, 0, len(group.Members))
@@ -197,6 +214,7 @@ func FilterPlanForCompatibility(plan *Plan, report *CompatibilityReport) *Plan {
 			excluded[fmt.Sprintf("group:%d:auto", group.ID)] = true
 			continue
 		}
+		keptGroups[fmt.Sprintf("group:%d", group.ID)] = true
 		group.Members = members
 		filtered.Groups = append(filtered.Groups, group)
 	}
@@ -209,13 +227,10 @@ func FilterPlanForCompatibility(plan *Plan, report *CompatibilityReport) *Plan {
 	filterRules := func(rules []Rule) []Rule {
 		out := make([]Rule, 0, len(rules))
 		for _, rule := range rules {
-			if excluded[rule.Target] {
-				name := rule.Label
-				if name == "" {
-					name = rule.ID
-				}
-				report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: "引用不可用节点或分组，已移除该规则"})
-				continue
+			if excluded[rule.Target] || (strings.HasPrefix(rule.Target, "group:") && !keptGroups[rule.Target]) {
+				name := ruleRuleName(rule)
+				report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: "目标分组当前无可用兼容节点，已改为拒绝连接"})
+				rule.Target = "reject"
 			}
 			out = append(out, rule)
 		}
@@ -224,6 +239,16 @@ func FilterPlanForCompatibility(plan *Plan, report *CompatibilityReport) *Plan {
 	filtered.Custom = filterRules(plan.Custom)
 	filtered.Rules = filterRules(plan.Rules)
 	return &filtered
+}
+
+func ruleRuleName(rule Rule) string {
+	if len(rule.Values) > 0 && rule.Label == "" {
+		return strings.Join(rule.Values, ", ")
+	}
+	if rule.Label != "" {
+		return rule.Label
+	}
+	return rule.ID
 }
 
 func reservedNames(plan *Plan, extra ...string) map[string]bool {

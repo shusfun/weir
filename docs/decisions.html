@@ -42,6 +42,7 @@
 <tr><td><a href="#d0034">0034</a></td><td>订阅源经 Gate 拉取并检测，按源设置首选 Gate 与刷新间隔</td><td>订阅源、Gate、订阅组</td><td><span class="tag pass">已接受</span></td><td>2026-11-19</td></tr>
 <tr><td><a href="#d0035">0035</a></td><td>管理员唯一初始化、客户端分组继承与受限发码</td><td>权限、代理分组、兑换码</td><td><span class="tag partial">部分已取代（0036）</span></td><td>2026-11-20</td></tr>
 <tr><td><a href="#d0036">0036</a></td><td>指定节点授权也可继承客户端分组</td><td>节点授权、客户端分组、订阅</td><td><span class="tag pass">已接受</span></td><td>2026-11-23</td></tr>
+<tr><td><a href="#d0037">0037</a></td><td>客户端分流支持固定分组与自动选择走向，空组严格拒绝并随分组继承规则</td><td>客户端分流、代理分组、订阅输出</td><td><span class="tag pass">已接受</span></td><td>2026-11-29</td></tr>
 </tbody></table></div></section>
 
 <section><h2>记录</h2>
@@ -338,5 +339,13 @@
 <dt>决定</dt><dd>指定分配自有节点的用户按授权取管理员组的成员交集。组内至少两个可输出成员时显示该组，保留管理员的成员顺序和自动或主备策略。内置「自动选择」按用户订阅里的直连节点生成。继承分组的成员仍可在 PROXY 第一层单选，并可用于创建个人组。</dd>
 <dt>版本与授权</dt><dd>管理员分组的现行版本以 <code>proxy_group_versions</code> 拉链表为准。业务字段变化才写新版本，历史版本继续保留。用户沿用稳定本地编号，成员按当前授权计算。用户修改继承组后拥有本地版本，删除后记录拒绝。个人组和本地同名覆盖优先。</dd>
 <dt>依据</dt><dd>用户明确要求指定授权达到两个成员即可继承管理员组，用户仍可单选第一层节点并自建分组，分组数据使用拉链表。</dd>
+</dl></div>
+<div class="card" id="d0037"><h3>0037 客户端分流支持固定分组与自动选择走向，空组严格拒绝并随分组继承规则 <span class="tag pass">已接受</span></h3><dl>
+<dt>日期</dt><dd>2026-11-29</dd><dt>flows</dt><dd>proxy.custom_rules、proxy.group.version、proxy.group.inherit、proxy.group.prune、subscription.deliver</dd>
+<dt>背景</dt><dd>客户端主代理组选择链式节点时，上游出口抖动会影响 GitHub 等高频开发站点，而国内本机直连又无法访问，需要让全局清单规则直接指定固定客户端分组或内置直连自动选择组。</dd>
+<dt>决定</dt><dd>全局清单条目的走向除 <code>proxy</code>、<code>direct</code> 外，支持当前用户的客户端分组 <code>group:&lt;编号&gt;</code> 与内置直连节点池 <code>auto</code>，内置快捷预设补充 <code>GitHub</code>。目标分组或直连池在当前订阅格式下无可用兼容节点时，该规则严格输出为拒绝连接（<code>REJECT</code>）并在控制台与兼容报告标出告警，不静默移除规则退回 <code>PROXY</code>。分组被删除或因成员删空清理时，指向它的本地规则自动停用并提示重新选择走向。管理员指向分组的启用规则随分组快照写入 <code>proxy_group_versions</code> 拉链表；普通用户在实际继承对应分组时同步继承其关联规则，保留本地规则优先、修改转本地与删除记拒绝的三态语义。</dd>
+<dt>放弃的方案</dt><dd>空组时删除规则回落 <code>PROXY</code> 会造成意外串流；新建独立规则继承表会拆分版本快照与现有分组继承边界；在控制台堆叠覆盖开关、跨页签按钮或暴露内部继承字段会破坏既有视图契约。</dd>
+<dt>影响</dt><dd>无需修改数据库表结构，保留既有对象编号、节点凭据、订阅令牌与已保存配置。后端通过既有 <code>effective_target</code>、<code>warning</code>、<code>notice</code> 与 <code>used_by</code> 视图字段下发结论；规则或分组结构调整后，客户端更新完整主订阅生效。</dd>
+<dt>依据</dt><dd>用户要求支持将指定站点固定指派到客户端分组解决本机 GitHub 连接问题，并明确确认采用空组严格拒绝防串流、管理员分组规则随分组默认继承给普通用户、同时开放内置自动选择直连池，且要求前端严格沿用项目既有架构。</dd>
 </dl></div>
 </main></body></html>
