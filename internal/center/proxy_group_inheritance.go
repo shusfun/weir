@@ -2,8 +2,10 @@ package center
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,6 +100,11 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 		return nil, err
 	}
 	before := slices.Clone(policy.Groups)
+	beforeEntries := slices.Clone(policy.Custom.Entries)
+	oldGroupNames := make(map[int]string, len(before))
+	for _, g := range before {
+		oldGroupNames[g.ID] = g.Name
+	}
 	tracked := make(map[int]bool, len(policy.GroupInheritance))
 	for _, binding := range policy.GroupInheritance {
 		if binding.State != groupCustomized {
@@ -106,6 +113,11 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 	}
 	policy.Groups = slices.DeleteFunc(policy.Groups, func(group contracts.ProxyGroup) bool { return tracked[group.ID] })
 	minimum := inheritedGroupMinMembers(account)
+	type inheritedGroupRules struct {
+		ownerID, groupID, localID int
+		rules                     []contracts.GroupRule
+	}
+	var activeInherited []inheritedGroupRules
 	for _, source := range sourceVersions {
 		group := source.Snapshot
 		if len(group.Members) < minimum || len(policy.Groups) >= contracts.MaxProxyGroups || groupNameTaken(policy.Groups, group.Name) {
@@ -126,11 +138,88 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 				OwnerID: source.OwnerID, GroupID: source.GroupID, LocalID: group.ID,
 			})
 		}
+		if len(group.Rules) > 0 {
+			activeInherited = append(activeInherited, inheritedGroupRules{
+				ownerID: source.OwnerID, groupID: source.GroupID, localID: group.ID, rules: slices.Clone(group.Rules),
+			})
+		}
+		group.Rules = nil
 		policy.Groups = append(policy.Groups, group)
 	}
 	slices.SortFunc(policy.Groups, func(left, right contracts.ProxyGroup) int { return left.ID - right.ID })
-	if slices.EqualFunc(before, policy.Groups, sameProxyGroup) {
+
+	keptGroups := make(map[int]bool, len(policy.Groups))
+	for _, g := range policy.Groups {
+		keptGroups[g.ID] = true
+	}
+	prevInheritedID := map[contracts.RejectedInheritedRule]string{}
+	for _, e := range beforeEntries {
+		if e.Inherited != nil {
+			prevInheritedID[contracts.RejectedInheritedRule{OwnerID: e.Inherited.OwnerID, GroupID: e.Inherited.GroupID, Kind: e.Kind, Value: e.Value}] = e.ID
+		}
+	}
+	rejectedSet := make(map[contracts.RejectedInheritedRule]bool, len(policy.RejectedRules))
+	for _, r := range policy.RejectedRules {
+		rejectedSet[r] = true
+	}
+	nextEntries := make([]contracts.CustomEntry, 0, len(beforeEntries))
+	seenRules := map[customRule]bool{}
+	for _, e := range beforeEntries {
+		if e.Inherited != nil {
+			continue
+		}
+		if strings.HasPrefix(e.Target, "group:") {
+			if gid, convErr := strconv.Atoi(strings.TrimPrefix(e.Target, "group:")); convErr == nil && !keptGroups[gid] {
+				name := firstNonEmpty(oldGroupNames[gid], e.Target)
+				e.Enabled = false
+				e.Target = "proxy"
+				e.Notice = fmt.Sprintf("原目标分组「%s」已不可用，规则已停用，请重新选择走向", name)
+			}
+		}
+		seenRules[customRule{e.Kind, e.Value}] = true
+		nextEntries = append(nextEntries, e)
+	}
+	type ruleCandidate struct {
+		ownerID, groupID, localID int
+		rule                      contracts.GroupRule
+	}
+	var candidates []ruleCandidate
+	for _, ig := range activeInherited {
+		for _, r := range ig.rules {
+			candidates = append(candidates, ruleCandidate{ownerID: ig.ownerID, groupID: ig.groupID, localID: ig.localID, rule: r})
+		}
+	}
+	slices.SortFunc(candidates, func(a, b ruleCandidate) int {
+		if a.rule.Order != b.rule.Order {
+			return a.rule.Order - b.rule.Order
+		}
+		return a.groupID - b.groupID
+	})
+	for _, c := range candidates {
+		rk := customRule{c.rule.Kind, c.rule.Value}
+		rejKey := contracts.RejectedInheritedRule{OwnerID: c.ownerID, GroupID: c.groupID, Kind: c.rule.Kind, Value: c.rule.Value}
+		if rejectedSet[rejKey] || seenRules[rk] || len(nextEntries) >= customMaxRules {
+			continue
+		}
+		seenRules[rk] = true
+		id := prevInheritedID[rejKey]
+		if id == "" {
+			id = "inh-" + digest(fmt.Sprintf("%d:%d:%s:%s", c.ownerID, c.groupID, c.rule.Kind, c.rule.Value))[:20]
+		}
+		nextEntries = append(nextEntries, contracts.CustomEntry{
+			ID: id, Kind: c.rule.Kind, Value: c.rule.Value, Target: "group:" + itoa(c.localID), Enabled: true,
+			Inherited: &contracts.InheritedRuleRef{OwnerID: c.ownerID, GroupID: c.groupID},
+		})
+	}
+
+	groupsSame := slices.EqualFunc(before, policy.Groups, sameProxyGroup)
+	entriesSame := slices.EqualFunc(beforeEntries, nextEntries, sameCustomEntry)
+	if groupsSame && entriesSame {
 		return account, nil
+	}
+	if !entriesSame {
+		policy.Custom.Entries = nextEntries
+		policy.Custom.Revision++
 	}
 	policy.Revision++
 	if !persist {
@@ -161,9 +250,23 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 	return updated.Unwrap(), nil
 }
 
+func sameInheritedRef(left, right *contracts.InheritedRuleRef) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func sameCustomEntry(left, right contracts.CustomEntry) bool {
+	return left.ID == right.ID && left.Kind == right.Kind && left.Value == right.Value &&
+		left.Target == right.Target && left.Enabled == right.Enabled && left.Notice == right.Notice &&
+		sameInheritedRef(left.Inherited, right.Inherited)
+}
+
 func sameProxyGroup(left, right contracts.ProxyGroup) bool {
 	return left.ID == right.ID && left.Name == right.Name && left.Kind == right.Kind &&
-		left.IntervalSeconds == right.IntervalSeconds && left.ToleranceMS == right.ToleranceMS && slices.Equal(left.Members, right.Members)
+		left.IntervalSeconds == right.IntervalSeconds && left.ToleranceMS == right.ToleranceMS &&
+		slices.Equal(left.Members, right.Members) && slices.Equal(left.Rules, right.Rules)
 }
 
 func (s *Server) activeGroupVersions(ctx context.Context, account *ent.User) ([]*ent.ProxyGroupVersion, error) {

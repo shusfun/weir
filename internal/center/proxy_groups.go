@@ -19,13 +19,20 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-func validProxyTarget(target string) bool { return target == "direct" || target == "proxy" }
+func policyTargetSet(p contracts.ProxyPolicy) map[string]bool {
+	out := map[string]bool{"direct": true, "proxy": true, "auto": true}
+	for _, g := range p.Groups {
+		out["group:"+itoa(g.ID)] = true
+	}
+	return out
+}
 
 // 只转换内存；首次实际写入时与业务改动一起保存。
 func migrateProxyTargets(p contracts.ProxyPolicy) contracts.ProxyPolicy {
 	if p.Version >= 3 {
 		return p
 	}
+	valid := policyTargetSet(p)
 	old := len(p.Groups) > 0 || len(p.Custom.Entries) > 0 || p.Custom.Pending != nil || p.Custom.Source != ""
 	convert := func(entries []contracts.CustomEntry) []contracts.CustomEntry {
 		entries = slices.Clone(entries)
@@ -34,7 +41,7 @@ func migrateProxyTargets(p contracts.ProxyPolicy) contracts.ProxyPolicy {
 			if e.Target == "reject" {
 				e.Enabled = false
 				e.Notice = "已不支持拒绝"
-			} else if e.Target != "direct" {
+			} else if e.Target != "direct" && e.Target != "proxy" && !(p.Custom.Version != 2 && valid[e.Target]) {
 				e.Target = "proxy"
 			}
 		}
@@ -183,22 +190,60 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User) ([]proxyLine, erro
 	return lines, nil
 }
 
-func proxyTargetSet(lines []proxyLine, p contracts.ProxyPolicy) map[string]bool {
-	return map[string]bool{"direct": true, "proxy": true}
+func proxyTargetSet(_ []proxyLine, p contracts.ProxyPolicy) map[string]bool {
+	return policyTargetSet(p)
 }
 
-func (s *Server) proxyTargets(ctx context.Context, u *ent.User, p contracts.ProxyPolicy) (map[string]bool, error) {
-	lines, err := s.proxyLines(ctx, u)
-	if err != nil {
-		return nil, err
+func (s *Server) proxyTargets(_ context.Context, _ *ent.User, p contracts.ProxyPolicy) (map[string]bool, error) {
+	return policyTargetSet(p), nil
+}
+
+func groupWithBoundRules(p contracts.ProxyPolicy, g contracts.ProxyGroup) contracts.ProxyGroup {
+	target := "group:" + itoa(g.ID)
+	var rules []contracts.GroupRule
+	for i, e := range p.Custom.Entries {
+		if e.Enabled && e.Target == target {
+			rules = append(rules, contracts.GroupRule{Kind: e.Kind, Value: e.Value, Order: i})
+		}
 	}
-	return proxyTargetSet(lines, p), nil
+	g.Rules = rules
+	return g
 }
 
-func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine) []gin.H {
+func detachDeletedGroupRules(entries []contracts.CustomEntry, groupID int, groupName string) ([]contracts.CustomEntry, bool) {
+	target := "group:" + itoa(groupID)
+	changed := false
+	out := make([]contracts.CustomEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.Target != target {
+			out = append(out, e)
+			continue
+		}
+		changed = true
+		if e.Inherited != nil {
+			continue
+		}
+		e.Enabled = false
+		e.Target = "proxy"
+		e.Notice = fmt.Sprintf("原目标分组「%s」已删除，规则已停用，请重新选择走向", groupName)
+		out = append(out, e)
+	}
+	return out, changed
+}
+
+func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int) []gin.H {
 	byRef := map[string]proxyLine{}
 	for _, l := range lines {
 		byRef[l.Ref] = l
+	}
+	usedBy := map[int][]string{}
+	for _, e := range p.Custom.Entries {
+		if !strings.HasPrefix(e.Target, "group:") {
+			continue
+		}
+		if gid, err := strconv.Atoi(strings.TrimPrefix(e.Target, "group:")); err == nil && gid > 0 {
+			usedBy[gid] = append(usedBy[gid], e.Value)
+		}
 	}
 	out := []gin.H{}
 	for _, g := range p.Groups {
@@ -215,11 +260,16 @@ func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine) []gin.H {
 			}
 			members = append(members, gin.H{"ref": ref, "line": l, "available": ok && l.Available, "reason": why})
 		}
-		out = append(out, gin.H{"group": g, "members": members, "valid_members": valid, "used_by": []string{}, "effective_target": func() string {
-			if valid > 0 {
+		used := usedBy[g.ID]
+		if used == nil {
+			used = []string{}
+		}
+		minimum := max(1, minimums[g.ID])
+		out = append(out, gin.H{"group": g, "members": members, "valid_members": valid, "used_by": used, "effective_target": func() string {
+			if valid >= minimum {
 				return "group:" + itoa(g.ID)
 			}
-			return ""
+			return "reject"
 		}()})
 	}
 	return out
@@ -349,9 +399,19 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 		if c.Request.Method == "DELETE" {
 			p.Groups = slices.Delete(p.Groups, i, i+1)
 			markInheritedGroup(&p, id, groupRejected)
+			if updatedEntries, changed := detachDeletedGroupRules(p.Custom.Entries, id, result.Name); changed {
+				p.Custom.Entries = updatedEntries
+				p.Custom.Revision++
+			}
 		} else if id > 0 {
 			p.Groups[i] = result
 			markInheritedGroup(&p, id, groupCustomized)
+			target := "group:" + itoa(id)
+			for idx := range p.Custom.Entries {
+				if p.Custom.Entries[idx].Target == target && p.Custom.Entries[idx].Inherited != nil {
+					p.Custom.Entries[idx].Inherited = nil
+				}
+			}
 		} else {
 			result.ID = allocateProxyGroupID(&p)
 			p.Groups = append(p.Groups, result)
@@ -363,7 +423,7 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 		}
 		defer tx.Rollback()
 		if latest.Role == user.RoleAdmin {
-			if e = writeGroupVersion(ctx, tx, latest.ID, result, c.Request.Method == "DELETE"); e != nil {
+			if e = writeGroupVersion(ctx, tx, latest.ID, groupWithBoundRules(p, result), c.Request.Method == "DELETE"); e != nil {
 				return e
 			}
 		}

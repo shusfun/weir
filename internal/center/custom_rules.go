@@ -325,18 +325,53 @@ func customPlanRules(lines []string) []subout.Rule {
 	return out
 }
 
-func customView(c contracts.CustomRules) gin.H {
+func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int) gin.H {
+	c := pol.Custom
 	entries := c.Entries
 	if entries == nil {
 		entries = []contracts.CustomEntry{}
 	}
-	active := 0
-	for _, e := range entries {
-		if e.Enabled {
-			active++
+	byRef := make(map[string]proxyLine, len(lines))
+	hasDirect := false
+	for _, l := range lines {
+		byRef[l.Ref] = l
+		if l.Available && !l.Chained {
+			hasDirect = true
 		}
 	}
-	return gin.H{"version": c.Version, "revision": c.Revision, "entries": entries, "pending": c.Pending, "active_count": active, "source": c.Source, "check": c.Check, "result": parseCustomEntries(c.Source)}
+	groupValid := make(map[string]bool, len(pol.Groups))
+	for _, g := range pol.Groups {
+		valid := 0
+		for _, ref := range g.Members {
+			if l, ok := byRef[ref]; ok && l.Available {
+				valid++
+			}
+		}
+		groupValid["group:"+itoa(g.ID)] = valid >= max(1, minimums[g.ID])
+	}
+	active := 0
+	entryViews := make([]gin.H, 0, len(entries))
+	for _, e := range entries {
+		ev := gin.H{"id": e.ID, "kind": e.Kind, "value": e.Value, "target": e.Target, "enabled": e.Enabled}
+		if e.Notice != "" {
+			ev["notice"] = e.Notice
+		}
+		if e.Enabled {
+			active++
+			switch {
+			case e.Target == "auto" && !hasDirect:
+				ev["effective_target"] = "reject"
+				ev["warning"] = "当前没有可用的直连节点，客户端将拒绝连接以防串流"
+			case strings.HasPrefix(e.Target, "group:") && !groupValid[e.Target]:
+				ev["effective_target"] = "reject"
+				ev["warning"] = "目标分组当前无可用节点，客户端将拒绝连接以防串流"
+			default:
+				ev["effective_target"] = e.Target
+			}
+		}
+		entryViews = append(entryViews, ev)
+	}
+	return gin.H{"version": c.Version, "revision": c.Revision, "entries": entryViews, "pending": c.Pending, "active_count": active, "source": c.Source, "check": c.Check, "result": parseCustomEntries(c.Source)}
 }
 
 type customRequest struct {
@@ -420,6 +455,12 @@ func (s *Server) putCustomRules(c *gin.Context, admin bool) {
 	if !ok {
 		return
 	}
+	var err error
+	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
 	var req customRequest
 	if !bind(c, &req) {
 		return
@@ -445,6 +486,12 @@ func customTestTarget(raw string) string {
 func (s *Server) testCustomRules(c *gin.Context, admin bool) {
 	u, ok := s.proxySubject(c, admin)
 	if !ok {
+		return
+	}
+	var err error
+	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	var req struct {

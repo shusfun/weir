@@ -7,7 +7,7 @@ import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { useUnsavedChanges } from "../lib/dirty";
 import { proxyURL } from "../lib/proxy-targets";
-import type { ProxyGroup, ProxyView } from "../lib/core";
+import type { ProxyGroup, ProxyGroupView, ProxyView } from "../lib/core";
 import { dataObject, ObjectLink, useDialogParam, useStringDialogParam } from "./object-link";
 import { State } from "./feedback";
 
@@ -47,12 +47,16 @@ export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; vi
   };
   const toggle = (ref: string, on: boolean) => action.run(ref, () => apply(api(proxyURL(base), "PUT", { ...view.policy, hidden_lines: on ? [...hidden].filter((x) => x !== ref) : [...hidden, ref] }) as Promise<ProxyView>));
   useConsoleContext({ list: { total: root?.members?.length ?? 0, items: view.groups.map(({ group: g }) => ({ type: "proxy_group", key: `${view.user_id}:${g.id}`, name: g.name, owner: view.user_id })) } });
-  const groupActions = (g: ProxyGroup) => <ActionGroup wrap={false}>
-    <Button size="sm" variant="outline" aria-label={`编辑${g.name}`} onClick={() => edit.open(g)}><Pencil />配置成员</Button>
-    <Button size="icon-sm" variant="ghost" aria-label={`删除${g.name}`} disabled={action.isBusy()} busy={action.isBusy(`group:${g.id}`)} onClick={async () => {
-      if (await confirm({ title: `删除分组「${g.name}」？`, description: "组内节点恢复各自原有的单独显示状态。", confirmText: "删除", tone: "danger" })) await action.run(`group:${g.id}`, () => apply(api(proxyURL(base, "/groups/" + g.id), "DELETE", { revision: view.policy.revision }) as Promise<ProxyView>));
-    }}><Trash2 /></Button>
-  </ActionGroup>;
+  const groupActions = (item: ProxyGroupView) => {
+    const g = item.group;
+    const usedNote = item.used_by.length > 0 ? ` 指向它的 ${item.used_by.length} 条清单规则将自动停用，需重新选择走向。` : "";
+    return <ActionGroup wrap={false}>
+      <Button size="sm" variant="outline" aria-label={`编辑${g.name}`} onClick={() => edit.open(g)}><Pencil />配置成员</Button>
+      <Button size="icon-sm" variant="ghost" aria-label={`删除${g.name}`} disabled={action.isBusy()} busy={action.isBusy(`group:${g.id}`)} onClick={async () => {
+        if (await confirm({ title: `删除分组「${g.name}」？`, description: "组内节点恢复各自原有的单独显示状态。" + usedNote, confirmText: "删除", tone: "danger" })) await action.run(`group:${g.id}`, () => apply(api(proxyURL(base, "/groups/" + g.id), "DELETE", { revision: view.policy.revision }) as Promise<ProxyView>));
+      }}><Trash2 /></Button>
+    </ActionGroup>;
+  };
   return <>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
       <InsetGroup title="客户端 PROXY 选项" description="决定客户端主代理组里出现哪些分组与单节点。" actions={<Button size="sm" disabled={view.groups.length >= 20} onClick={() => create.open("1")}><Plus />新建分组</Button>}>
@@ -71,7 +75,7 @@ export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; vi
                       <Badge variant="soft" tone="info">{ways[group.group.kind]} · {group.valid_members} 节点</Badge>
                       {group.group.members.length > group.valid_members && <Badge variant="soft" tone="warn">{group.group.members.length - group.valid_members} 条不可用</Badge>}
                     </span>
-                    {groupActions(group.group)}
+                    {groupActions(group)}
                   </div>
                   <p className="m-0 truncate text-meta text-[var(--weir-ink-3)]" title={memberNames.join("、")}>成员：{memberNames.join("、")}</p>
                 </InsetRow>
@@ -124,7 +128,7 @@ export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; vi
           <p className="m-0 text-meta text-[var(--weir-ink-3)]">当前没有隐藏节点或失效分组。若觉得客户端节点列表太长，可在左侧关闭单节点的「单独显示」，只保留分组入口。</p>
         ) : (
           <InsetRows>
-            {emptyGroups.map((g) => <InsetRow key={g.group.id} className="space-y-2" {...dataObject({ type: "proxy_group", key: view.user_id + ":" + g.group.id, owner: view.user_id })}><div className="flex items-center justify-between gap-2"><ObjectLink to={{ type: "proxy_group", key: view.user_id + ":" + g.group.id, owner: view.user_id, name: g.group.name }} />{groupActions(g.group)}</div><Notice tone="warn">暂无可用成员：{g.members.map((m) => m.reason).filter(Boolean).join("；") || "原成员已失效"}</Notice></InsetRow>)}
+            {emptyGroups.map((g) => <InsetRow key={g.group.id} className="space-y-2" {...dataObject({ type: "proxy_group", key: view.user_id + ":" + g.group.id, owner: view.user_id })}><div className="flex items-center justify-between gap-2"><ObjectLink to={{ type: "proxy_group", key: view.user_id + ":" + g.group.id, owner: view.user_id, name: g.group.name }} />{groupActions(g)}</div><Notice tone="warn">暂无可用成员：{g.members.map((m) => m.reason).filter(Boolean).join("；") || "原成员已失效"}</Notice></InsetRow>)}
             {omitted.map((l) => <InsetRow key={l.ref} className="flex items-center justify-between gap-3" {...dataObject({ type: l.chain_id ? "chain" : "node", id: l.chain_id || l.node_id, owner: view.user_id })}><div className="min-w-0 space-y-0.5"><ObjectLink href={admin ? undefined : "/proxy?tab=nodes&focus=" + encodeURIComponent((l.chain_id ? "chain:" : "node:") + (l.chain_id || l.node_id))} to={{ type: l.chain_id ? "chain" : "node", id: l.chain_id || l.node_id, owner: view.user_id, name: l.name }} /><small className="block text-[var(--weir-ink-3)]">{!l.available ? l.why || "线路不可输出" : `${l.gate_name} · 已隐藏单独显示`}</small></div><label className="inline-flex min-h-[var(--weir-tap-touch)] shrink-0 cursor-pointer items-center"><Switch aria-label={l.name + " 单独显示"} checked={!hidden.has(l.ref)} disabled={action.isBusy() || !l.available} onCheckedChange={(on) => void toggle(l.ref, on)} /></label></InsetRow>)}
           </InsetRows>
         )}

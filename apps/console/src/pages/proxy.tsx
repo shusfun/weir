@@ -136,6 +136,7 @@ function ProxyBoard({ base, view, admin, onSaved, onUpdated, onJumpTab }: { base
     if (!raw) return "未知";
     if (targetMap.has(raw)) return targetMap.get(raw)!;
     if (raw === "direct" || raw === "DIRECT") return "直连";
+    if (raw === "auto") return "自动选择";
     if (raw === "proxy" || raw === "PROXY") return "PROXY";
     if (raw === "reject" || raw === "REJECT") return "拒绝";
     return raw;
@@ -176,15 +177,16 @@ function ProxyBoard({ base, view, admin, onSaved, onUpdated, onJumpTab }: { base
         <Card className="overflow-hidden p-0">
           <div className="weir-set-row"><b>客户端流量走向</b><span className="flex flex-wrap items-center gap-1"><Button size="sm" variant="ghost" onClick={() => onJumpTab("rules")}>编辑全局清单（{activeCustom.length}）</Button>{admin && <Button size="sm" variant="ghost" render={<Link to="/rules" />}>服务端规则</Button>}</span></div>
           {shownCustom.map((entry) => {
-            const label = formatTarget(entry.effective_target || entry.target);
-            const isDirect = label === "直连";
+            const effective = entry.effective_target || entry.target;
+            const label = formatTarget(effective);
+            const tone = effective === "reject" || effective === "REJECT" ? "bad" : label === "直连" ? "neutral" : "info";
             return (
               <div key={entry.id} className="weir-set-row">
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate font-mono text-meta">{entry.value}</span>
                   <span className="shrink-0 text-fine text-[var(--weir-ink-3)]">{ruleKindShort[entry.kind]}</span>
                 </span>
-                <Badge variant="soft" tone={isDirect ? "neutral" : "info"}>{label}</Badge>
+                <Badge variant="soft" tone={tone}>{label}</Badge>
               </div>
             );
           })}

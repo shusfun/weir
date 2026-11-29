@@ -52,8 +52,9 @@ func migrateAdministrator(ctx context.Context, st *store.Store) (err error) {
 			return err
 		}
 		if !seeded {
-			for _, group := range loadPolicy(primary).Groups {
-				if err := writeGroupVersion(ctx, tx, primary.ID, group, false); err != nil {
+			pol := loadPolicy(primary)
+			for _, group := range pol.Groups {
+				if err := writeGroupVersion(ctx, tx, primary.ID, groupWithBoundRules(pol, group), false); err != nil {
 					return err
 				}
 			}

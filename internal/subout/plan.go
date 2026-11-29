@@ -185,6 +185,7 @@ func (p *Plan) layout(names []string, items []Item) layout {
 	var custom, automatic []group
 	automaticNames := p.automaticGroupNames(names)
 	grouped := map[string]bool{}
+	groupNames := map[string]string{}
 	for _, g := range p.Groups {
 		members, memberRefs := []string{}, []string{}
 		seen := map[string]bool{}
@@ -205,6 +206,7 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		}
 		ref := fmt.Sprintf("group:%d", g.ID)
 		name := CleanLabel(g.Name)
+		groupNames[ref] = name
 		provider := fmt.Sprintf("group-%d", g.ID)
 		selection := group{Ref: ref, Name: name, Kind: "select", Members: members, MemberRefs: memberRefs, Provider: provider}
 		if g.Kind != "select" {
@@ -217,10 +219,27 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		custom = append(custom, selection)
 	}
 	policy := func(target string) string {
-		if target == "direct" {
+		switch target {
+		case "direct":
 			return "DIRECT"
+		case "reject":
+			return "REJECT"
+		case "auto":
+			if len(auto) > 0 {
+				return GroupAuto
+			}
+			return "REJECT"
+		case "", "proxy":
+			return GroupProxy
+		default:
+			if strings.HasPrefix(target, "group:") {
+				if name, ok := groupNames[target]; ok {
+					return name
+				}
+				return "REJECT"
+			}
+			return GroupProxy
 		}
-		return GroupProxy
 	}
 	out := layout{Final: GroupProxy}
 	root := group{Ref: "proxy", Name: GroupProxy, Kind: "select", Provider: SingleProvider, Root: true, Members: []string{}, MemberRefs: []string{}}

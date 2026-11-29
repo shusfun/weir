@@ -71,12 +71,17 @@ export function clock(value: string) {
   const d = new Date(value);
   return Number.isNaN(+d) ? value : d.toLocaleTimeString("zh-CN", { hour12: false });
 }
-export function date(value: string | number | undefined) {
-  if (!value || String(value).startsWith("0001")) return "尚无记录";
-  const d = new Date(typeof value === "number" ? value * 1000 : value);
+export function date(value: string | Date | undefined) {
+  if (!value || (typeof value === "string" && value.startsWith("0001"))) return "尚无记录";
+  const d = value instanceof Date ? value : new Date(value);
   return Number.isNaN(+d)
     ? "未知"
     : d.toLocaleString("zh-CN", { hour12: false });
+}
+// 上游 Subscription-Userinfo 的秒级 Unix 时间戳；不放进 date() 避免与 JS 毫秒时间戳混用
+export function unixSeconds(value: number | undefined) {
+  if (!value || !Number.isFinite(value) || value <= 0) return "尚无记录";
+  return date(new Date(value * 1000));
 }
 export const labels: Record<string, string> = {
   active:"运行中",inactive:"已停止",unknown:"未知",

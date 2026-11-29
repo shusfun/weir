@@ -218,8 +218,9 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User) (gin.H, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups := proxyGroupsView(pol, lines)
-	custom := customView(pol.Custom)
+	minimums := groupInheritanceMinimums(u, pol)
+	groups := proxyGroupsView(pol, lines, minimums)
+	custom := customView(pol, lines, minimums)
 	custom["revision"] = pol.Revision
 	names, planItems := []string{}, []subout.Item{}
 	usedNames := map[string]bool{}
@@ -242,7 +243,7 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User) (gin.H, error) {
 		names = append(names, name)
 		planItems = append(planItems, subout.Item{Ref: line.Ref, Direct: !line.Chained, Auto: !line.Chained && line.Health != "down"})
 	}
-	plan := subout.Plan{Groups: pol.Groups, InheritedGroupMinimums: groupInheritanceMinimums(u, pol), HiddenLines: pol.HiddenLines}
+	plan := subout.Plan{Groups: pol.Groups, InheritedGroupMinimums: minimums, HiddenLines: pol.HiddenLines}
 	layout, _ := plan.Layout(names, planItems)
 	presets := []gin.H{}
 	for _, rc := range ruleCategories {

@@ -9,7 +9,7 @@ import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { WaitText } from "./wait";
-import { date } from "../lib/models";
+import { date, unixSeconds } from "../lib/models";
 import type { InspectedNode, Source, SourceHealth, SourceInspection } from "../lib/subscriptions";
 import { OperatorEditor, type Operator } from "./operator-editor";
 import { State } from "./feedback";
@@ -101,7 +101,7 @@ export function SourcesPanel() {
                     </div>
                     {topRegions(s.health).length > 0 && <div className="flex flex-wrap gap-1">{topRegions(s.health).map((r) => <Badge key={r.region} variant="tag">{r.region} {r.alive}/{r.total}</Badge>)}</div>}
                     <TrafficUsage used={used} quota={ui?.total} />
-                    {ui?.expire ? <small className="text-[var(--weir-ink-3)]">{date(ui.expire)} 到期</small> : null}
+                    {ui?.expire ? <small className="text-[var(--weir-ink-3)]">{unixSeconds(ui.expire)} 到期</small> : null}
                     <small className="text-[var(--weir-ink-3)]">{s.refreshing ? "正在拉取…" : refreshLine(s)}</small>
                     {s.last_route_reason && <small className="text-[var(--weir-warn-ink)]">{s.last_route_reason}</small>}
                     {s.last_error && <small className="text-[var(--weir-bad-ink)]">{s.last_error}</small>}
@@ -171,7 +171,7 @@ export function SourceDetail({ id }: { id: string }) {
       {source.last_error ? <Notice tone="bad">{source.last_error}</Notice> : source.last_route_reason ? <Notice tone="warn">{source.last_route_reason}</Notice> : null}
       <div className="grid gap-3 sm:grid-cols-3">
         <Readout label="可用节点" value={source.health ? `${source.health.alive} / ${source.health.total}` : null} caption={source.health?.reason || (source.health?.checked_at ? `${date(source.health.checked_at)} 检测` : "未检测")} />
-        <Readout label="用量" value={trafficReading({ used, quota: ui?.total }).text} caption={ui?.expire ? `到期 ${date(ui.expire)}` : "到期未知"} />
+        <Readout label="用量" value={trafficReading({ used, quota: ui?.total }).text} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
         <Readout label="拉取" value={source.gate?.name ?? "自动"} caption={source.last_attempt_at ? `上次由 ${source.last_location_label || "未知"} 拉取` : "还没有拉取"} />
         <Readout label="自动刷新" value={source.effective_refresh_hours ? refreshText(source.effective_refresh_hours) : "不自动刷新"} caption={source.next_refresh_at ? `下次 ${date(source.next_refresh_at)}` : source.refresh_hours ? "" : "跟随默认设置"} />
         <Readout label="节点变化" value={changeText(source.change) || null} caption={source.change?.samples?.slice(0, 3).join("、")} />
@@ -200,7 +200,7 @@ function InspectionResult({ r }: { r: SourceInspection }) {
   return <div className="stack-tight">
     <div className="grid gap-3 sm:grid-cols-3">
       <Readout label="可用节点" value={`${h.alive} / ${h.total}`} caption={h.reason || (h.unchecked ? `${h.unchecked} 个未检测` : "全部已检测")} />
-      <Readout label="用量" value={trafficReading({ used, quota: ui?.total }).text} caption={ui?.expire ? `到期 ${date(ui.expire)}` : "到期未知"} />
+      <Readout label="用量" value={trafficReading({ used, quota: ui?.total }).text} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
       <Readout label="拉取位置" value={r.location_label || "未知"} caption={r.route_reason || undefined} />
     </div>
     {topRegions(h, 8).length > 0 && <div className="flex flex-wrap gap-1">{topRegions(h, 8).map((x) => <Badge key={x.region} variant="tag">{x.region} {x.alive}/{x.total}</Badge>)}</div>}

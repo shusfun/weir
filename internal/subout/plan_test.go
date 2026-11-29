@@ -196,8 +196,8 @@ func TestRenderPlanDetailedFiltersIncompatibleNodesAndReferences(t *testing.T) {
 	if len(report.AffectedRules) != 2 || report.AffectedRules[0].ID != "custom-1" {
 		t.Fatalf("rule impacts = %+v", report.AffectedRules)
 	}
-	if strings.Contains(string(body), "203.0.113.2") || strings.Contains(string(body), "unsupported-only") || strings.Contains(string(body), "blocked.example") {
-		t.Fatalf("filtered reference leaked into output: %s", body)
+	if strings.Contains(string(body), "203.0.113.2") || strings.Contains(string(body), "unsupported-only") || !strings.Contains(string(body), "DOMAIN, blocked.example, REJECT") || !strings.Contains(string(body), "DOMAIN, group.example, REJECT") {
+		t.Fatalf("filtered reference leaked or failed to reject: %s", body)
 	}
 }
 

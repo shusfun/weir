@@ -18,6 +18,7 @@ type ProxyPolicy struct {
 	Groups             []ProxyGroup            `json:"groups,omitempty"`
 	NextGroupID        int                     `json:"next_group_id,omitempty"`
 	GroupInheritance   []ProxyGroupInheritance `json:"group_inheritance,omitempty"`
+	RejectedRules      []RejectedInheritedRule `json:"rejected_rules,omitempty"`
 	TargetMigration    []string                `json:"target_migration,omitempty"`
 	MigrationConfirmed bool                    `json:"migration_confirmed"`
 	Custom             CustomRules             `json:"custom"`
@@ -28,12 +29,32 @@ const DefaultGroupIntervalSeconds = 30
 
 // ProxyGroup 的创建顺序与 Members 顺序稳定，不受观测变化影响。
 type ProxyGroup struct {
-	ID              int      `json:"id"`
-	Name            string   `json:"name"`
-	Kind            string   `json:"kind"`
-	Members         []string `json:"members"`
-	IntervalSeconds int      `json:"interval_seconds"`
-	ToleranceMS     int      `json:"tolerance_ms"`
+	ID              int         `json:"id"`
+	Name            string      `json:"name"`
+	Kind            string      `json:"kind"`
+	Members         []string    `json:"members"`
+	IntervalSeconds int         `json:"interval_seconds"`
+	ToleranceMS     int         `json:"tolerance_ms"`
+	Rules           []GroupRule `json:"rules,omitempty"`
+}
+
+// GroupRule 记录管理员分组版本快照关联的有序清单规则。
+type GroupRule struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+	Order int    `json:"order"`
+}
+
+type InheritedRuleRef struct {
+	OwnerID int `json:"owner_id"`
+	GroupID int `json:"group_id"`
+}
+
+type RejectedInheritedRule struct {
+	OwnerID int    `json:"owner_id"`
+	GroupID int    `json:"group_id"`
+	Kind    string `json:"kind"`
+	Value   string `json:"value"`
 }
 
 type ProxyGroupInheritance struct {
@@ -53,12 +74,13 @@ type CustomRules struct {
 	Check    *CustomCheck     `json:"check,omitempty"`
 }
 type CustomEntry struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Value   string `json:"value"`
-	Target  string `json:"target"`
-	Enabled bool   `json:"enabled"`
-	Notice  string `json:"notice,omitempty"`
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"`
+	Value     string            `json:"value"`
+	Target    string            `json:"target"`
+	Enabled   bool              `json:"enabled"`
+	Notice    string            `json:"notice,omitempty"`
+	Inherited *InheritedRuleRef `json:"inherited,omitempty"`
 }
 type CustomCandidate struct {
 	Entries []CustomEntry `json:"entries"`

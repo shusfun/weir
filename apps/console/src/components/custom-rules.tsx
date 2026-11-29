@@ -3,10 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { proxyTargets, proxyURL } from "../lib/proxy-targets";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Pencil, Plus, Route, Search, Trash2, Unplug } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import {
   ActionButton, Badge, Button, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle,
-  Field, Form, Input, InsetGroup, InsetRow, InsetRows, Notice, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, Textarea, useConfirm,
+  Field, Form, Input, InsetGroup, InsetRow, InsetRows, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, Textarea, useConfirm,
   type ActionState,
 } from "@weir/ui";
 import { api, ApiError } from "../api";
@@ -63,7 +63,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
   const markSaved = useUnsavedChanges(dialog === "add" ? !!source : !!editing && JSON.stringify(editing) !== JSON.stringify(dialog));
   const closeDialog = async () => { if (!busy && (!(dialog === "add" ? !!source : !!editing && JSON.stringify(editing) !== JSON.stringify(dialog)) || await confirm({title:"放弃未保存修改？",description:"清单修改尚未保存。",confirmText:"放弃修改",tone:"danger"}))) {markSaved();setDialog(null);setEditing(null);setParams((p)=>{p.delete("rule");return p;});} };
   const targets: Target[] = proxyTargets(view);
-  const targetText = (target: string) => targets.find(([key]) => key === target)?.[1] ?? "已不支持拒绝，请先选择新走向";
+  const targetText = (target: string) => target === "reject" ? "拒绝" : targets.find(([key]) => key === target)?.[1] ?? "已不支持拒绝，请先选择新走向";
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; timers.current.forEach(clearTimeout); };
@@ -151,12 +151,9 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
     }
   >
     {view.presets.length > 0 && (
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-fine text-[var(--weir-ink-3)]">快速导入：</span>
-          {view.presets.map((p)=><Button key={p.key} size="xs" variant="outline" disabled={busy} onClick={()=>{setSource(p.domains.join("\n"));setDialog("add");setEditingRevision(c.revision);setParams((q)=>{q.set("rule","new");return q;});}}>+{p.label}</Button>)}
-        </div>
-        <Segmented size="sm" aria-label="默认导入走向" value={addTarget} onValueChange={setAddTarget} options={targets} />
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-fine text-[var(--weir-ink-3)]">快速导入：</span>
+        {view.presets.map((p) => <Button key={p.key} size="xs" variant="outline" disabled={busy} onClick={() => { setSource(p.domains.join("\n")); setDialog("add"); setEditingRevision(c.revision); setParams((q) => { q.set("rule", "new"); return q; }); }}>+{p.label}</Button>)}
       </div>
     )}
     {c.migration && <Notice tone="warn">{c.migration}</Notice>}
@@ -168,6 +165,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
       <InsetRows>
         {c.entries.map((e, index) => {
           const rowActive = Object.keys(states).some((key) => key.endsWith(":" + e.id));
+          const shownTarget = e.effective_target || e.target;
           return (
             <InsetRow key={e.id} data-entry-id={e.id} data-removing={removing === e.id || undefined} data-disabled={!e.enabled || undefined} className="weir-rule-row stack gap-1.5">
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -177,8 +175,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
                   <span className="shrink-0 text-fine text-[var(--weir-ink-3)]">{kinds[e.kind]}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={e.value + " 的操作"}>
-                  <Badge variant="soft" tone={!e.enabled ? "neutral" : e.target === "direct" ? "neutral" : "info"}>{e.enabled ? targetText(e.target) : "已停用"}</Badge>
-                  <ActionButton size="icon-sm" variant="ghost" disabled={busy} state={state("route:" + e.id)} title={e.target === "direct" ? "改走代理" : "改为直连"} aria-label={e.value + (e.target === "direct" ? " 改走代理" : " 改为直连")} onClick={() => void change(e, "route:" + e.id, { target: e.target === "direct" ? "proxy" : "direct" })}>{e.target === "direct" ? <Unplug /> : <Route />}</ActionButton>
+                  <Badge variant="soft" tone={!e.enabled ? "neutral" : shownTarget === "reject" ? "bad" : shownTarget === "direct" ? "neutral" : "info"}>{e.enabled ? targetText(shownTarget) : "已停用"}</Badge>
                   {c.entries.length > 1 && (
                     <>
                       <ActionButton size="icon-sm" variant="ghost" disabled={busy || index === 0} state={state("up:" + e.id)} title="上移" aria-label={"上移 " + e.value} onClick={() => void change(e, "up:" + e.id, { position: index - 1 })}><ArrowUp /></ActionButton>

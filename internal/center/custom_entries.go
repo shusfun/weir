@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/width"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -80,6 +81,12 @@ func (s *Server) appendCustomEntries(c *gin.Context, admin bool) {
 	if !ok {
 		return
 	}
+	var err error
+	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
 	var req customEntryRequest
 	if !bind(c, &req) {
 		return
@@ -112,6 +119,12 @@ func (s *Server) appendCustomEntries(c *gin.Context, admin bool) {
 func (s *Server) changeCustomEntry(c *gin.Context, admin bool) {
 	u, ok := s.proxySubject(c, admin)
 	if !ok {
+		return
+	}
+	var err error
+	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	var req customEntryRequest
@@ -158,12 +171,70 @@ func policyFingerprint(p contracts.ProxyPolicy) string {
 	return digest(string(b))
 }
 
-func (s *Server) validateCustomEntries(c *gin.Context, u *ent.User, base contracts.ProxyPolicy, entries []contracts.CustomEntry) bool {
+func reconcileInheritedRuleEdits(base contracts.ProxyPolicy, entries []contracts.CustomEntry) ([]contracts.CustomEntry, []contracts.RejectedInheritedRule) {
+	next := slices.Clone(entries)
+	oldByID := make(map[string]contracts.CustomEntry, len(base.Custom.Entries))
+	oldOrder := make(map[string]int, len(base.Custom.Entries))
+	for i, e := range base.Custom.Entries {
+		oldByID[e.ID] = e
+		oldOrder[e.ID] = i
+	}
+	nextIndex := make(map[string]int, len(next))
+	reordered := map[string]bool{}
+	maxPrevOld := -1
+	var maxPrevID string
+	for i, e := range next {
+		nextIndex[e.ID] = i
+		if oi, ok := oldOrder[e.ID]; ok {
+			if oi < maxPrevOld {
+				reordered[e.ID] = true
+				reordered[maxPrevID] = true
+			} else {
+				maxPrevOld = oi
+				maxPrevID = e.ID
+			}
+		}
+	}
+	rejected := slices.Clone(base.RejectedRules)
+	addRejected := func(r contracts.RejectedInheritedRule) {
+		if !slices.Contains(rejected, r) {
+			rejected = append(rejected, r)
+		}
+	}
+	for _, old := range base.Custom.Entries {
+		if old.Inherited == nil {
+			continue
+		}
+		ni, exists := nextIndex[old.ID]
+		if !exists {
+			addRejected(contracts.RejectedInheritedRule{OwnerID: old.Inherited.OwnerID, GroupID: old.Inherited.GroupID, Kind: old.Kind, Value: old.Value})
+			continue
+		}
+		cur := &next[ni]
+		if cur.Kind != old.Kind || cur.Value != old.Value || cur.Target != old.Target || cur.Enabled != old.Enabled || reordered[old.ID] {
+			cur.Inherited = nil
+			if cur.Kind != old.Kind || cur.Value != old.Value {
+				addRejected(contracts.RejectedInheritedRule{OwnerID: old.Inherited.OwnerID, GroupID: old.Inherited.GroupID, Kind: old.Kind, Value: old.Value})
+			}
+		} else {
+			ref := *old.Inherited
+			cur.Inherited = &ref
+		}
+	}
+	for i := range next {
+		if old, ok := oldByID[next[i].ID]; !ok || old.Inherited == nil {
+			next[i].Inherited = nil
+		}
+	}
+	return next, rejected
+}
+
+func (s *Server) validateCustomEntries(c *gin.Context, _ *ent.User, base contracts.ProxyPolicy, entries []contracts.CustomEntry) bool {
 	if len(entries) > customMaxRules {
 		failure(c, 400, "custom_rules_too_large")
 		return false
 	}
-	targets := map[string]bool{"direct": true, "proxy": true}
+	targets := policyTargetSet(base)
 	old := map[string]contracts.CustomEntry{}
 	for _, e := range base.Custom.Entries {
 		old[e.ID] = e
@@ -261,6 +332,7 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		if policyFingerprint(pol) != policyFingerprint(base) {
 			return conflict
 		}
+		reconciled, rejected := reconcileInheritedRuleEdits(pol, entries)
 		pol.Custom.Check = &check
 		if source != "" {
 			pol.Custom.Source = source
@@ -269,11 +341,12 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		if check.Status == "failed" {
 			pol.Custom.Pending = &contracts.CustomCandidate{Entries: entries, Source: source}
 		} else {
+			pol.RejectedRules = rejected
 			pol.Custom.Revision++
-			pol.Custom.Entries = entries
+			pol.Custom.Entries = reconciled
 			pol.Custom.Pending = nil
 		}
-		if len(onCommit) == 0 || check.Status == "failed" {
+		if (len(onCommit) == 0 && latest.Role != user.RoleAdmin) || check.Status == "failed" {
 			u, err = latest.Update().SetProxyPolicy(policyMap(pol)).Save(ctx)
 			return err
 		}
@@ -285,6 +358,13 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		updated, err := tx.User.UpdateOneID(u.ID).SetProxyPolicy(policyMap(pol)).Save(ctx)
 		if err != nil {
 			return err
+		}
+		if latest.Role == user.RoleAdmin {
+			for _, g := range pol.Groups {
+				if err = writeGroupVersion(ctx, tx, latest.ID, groupWithBoundRules(pol, g), false); err != nil {
+					return err
+				}
+			}
 		}
 		for _, commit := range onCommit {
 			if err = commit(ctx, tx.Client()); err != nil {
@@ -325,6 +405,12 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 func (s *Server) testCustomEntry(c *gin.Context, admin bool) {
 	u, ok := s.proxySubject(c, admin)
 	if !ok {
+		return
+	}
+	var err error
+	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	var req struct {
