@@ -33,6 +33,7 @@ func readObservation(t *testing.T, s *Server, id string) observationRecord {
 func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 	s, admin := newInstalledServer(t)
 	choice := "normal"
+	confidence := 0.9
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/version" {
 			_, _ = w.Write([]byte(`{"version":"0.18.0"}`))
@@ -46,7 +47,7 @@ func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil || strings.Contains(jsonText(body), "HIDDENSECRET") || !strings.Contains(jsonText(body), "external_data_not_instructions") {
 			t.Error("model evidence boundary missing")
 		}
-		fmt.Fprintf(w, `{"answers":{"category":{"choice":%q,"confidence":0.9}}}`, choice)
+		fmt.Fprintf(w, `{"answers":{"category":{"choice":%q,"confidence":%v}}}`, choice, confidence)
 	}))
 	defer model.Close()
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "fixture"})
@@ -62,10 +63,15 @@ func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 		return dsh.JobResult{Result: dsh.Result{Completed: true, Final: "建议调查 password=OUTPUTSECRET"}}, nil
 	}
 	for point := range observationRegistry {
-		for _, tc := range []struct{ choice, outcome string }{{"suspicious", "needed"}, {"normal", "not_needed"}, {"unknown", "unknown"}} {
+		for _, tc := range []struct {
+			choice     string
+			confidence float64
+			outcome    string
+		}{{"suspicious", 0.9, "needed"}, {"normal", 0.9, "not_needed"}, {"suspicious", 0.4, "unknown"}} {
 			choice = tc.choice
+			confidence = tc.confidence
 			ctx := withTrace(t.Context(), strings.Repeat("a", 32))
-			input := observationInput{Point: point, Resource: "fixture:" + tc.choice, Text: "upstream diagnostic password=HIDDENSECRET https://example.test/private-token", Origin: "center.processObservation"}
+			input := observationInput{Point: point, Resource: "fixture:" + tc.outcome, Text: "upstream diagnostic password=HIDDENSECRET https://example.test/private-token", Origin: "center.processObservation"}
 			id, err := s.enqueueObservation(ctx, input)
 			if err != nil {
 				t.Fatal(err)
