@@ -49,6 +49,7 @@ export function LayaCard({ hosting = true }: { hosting?: boolean }) {
       setKey("");
       void q.refetch();
       void client.invalidateQueries({ queryKey: ["observe-system-health"] });
+      void client.invalidateQueries({ queryKey: ["notices"] });
     },
   });
   const { run, isBusy, waitFor } = useRowAction();
@@ -70,7 +71,7 @@ export function LayaCard({ hosting = true }: { hosting?: boolean }) {
       }
       await api("/admin/defense/laya", "PUT", { ...payload, enabled: true, key: "" });
       setDraft({ ...v, enabled: true });
-      await Promise.all([q.refetch(), client.invalidateQueries({ queryKey: ["observe-system-health"] })]);
+      await Promise.all([q.refetch(), client.invalidateQueries({ queryKey: ["observe-system-health"] }), client.invalidateQueries({ queryKey: ["notices"] })]);
       return result;
     }, "Laya 实测通过并已启用判断", {
       detail: (r) => `合成事件判为「${verdicts[(r as Verdict).verdict.category] ?? (r as Verdict).verdict.category}」（${Math.round((r as Verdict).verdict.confidence * 100)}%）`,
@@ -109,7 +110,7 @@ export function LayaCard({ hosting = true }: { hosting?: boolean }) {
           </ActionGroup>
           <ActionsWait wait={waitFor("enable") || waitFor("test")} />
           {save.error && <Notice tone="bad">{save.error}</Notice>}
-          {hosting && (v.mode !== "gate" ? <><LayaDiscovery url={v.url} model={v.model} apiKey={key} onAttached={() => { draft.reset(); setKey(""); void q.refetch(); }} /><LayaHosting onUse={(url, model) => setDraft({ ...v, url, model, enabled: false })} /></> : v.gate_id ? <GateLayaHosting key={v.gate_id} gateId={v.gate_id} defaultOpen onUse={() => { draft.reset(); void q.refetch(); }} /> : null)}
+          {hosting && (v.mode !== "gate" ? <><LayaDiscovery url={v.url} model={v.model} apiKey={key} onAttached={() => { draft.reset(); setKey(""); void q.refetch(); }} /><LayaHosting onUse={(url, model) => setDraft({ ...v, url, model, enabled: false })} onActivated={() => { draft.reset(); setKey(""); void q.refetch(); }} /></> : v.gate_id ? <GateLayaHosting key={v.gate_id} gateId={v.gate_id} defaultOpen onUse={() => { draft.reset(); void q.refetch(); }} /> : null)}
           <OpsRecords />
         </Form>
       )}

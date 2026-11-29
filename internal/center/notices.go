@@ -16,7 +16,9 @@ import (
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/selfupdate"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/laya"
 )
 
 // 管理员通知：中心按当前状态算出要处理的问题，只给管理员看。问题解决后自然消失；
@@ -225,11 +227,115 @@ func (s *Server) notices(ctx context.Context) []Notice {
 	if check.Error != "" {
 		out = append(out, Notice{ID: "weir-update-check", Level: "warn", Title: "版本检查失败", Detail: check.Error, Action: &NoticeAction{Kind: "update", Label: "查看并重试"}})
 	}
+	out = append(out, s.certExpiryNotices(ctx)...)
+	out = append(out, s.layaIdleNotices(ctx)...)
 	out = append(out, s.tasks.notices()...)
 	if free, ok := diskFree(s.dataDir()); ok && free < 1<<30 {
 		out = append(out, Notice{ID: fmt.Sprintf("disk-low:%d", free>>28), Level: "warn", Title: "数据目录剩余空间不足 1 GB", Detail: fmt.Sprintf("%s 还剩 %.1f GB；内核缓存与备份需要空间。", s.dataDir(), float64(free)/(1<<30))})
 	}
 	return out
+}
+
+func (s *Server) certExpiryNotices(ctx context.Context) (out []Notice) {
+	certs, err := s.Store.Ent.Certificate.Query().All(ctx)
+	if err != nil {
+		return nil
+	}
+	now := time.Now()
+	for _, c := range certs {
+		name := firstNonEmpty(c.Name, c.Domain, "证书 #"+itoa(c.ID))
+		health := certHealth(c, now)
+		target := "/gates?certs=1&focus=cert:" + itoa(c.ID)
+		switch health {
+		case "expired":
+			out = append(out, Notice{
+				ID:     "cert-expired:" + itoa(c.ID),
+				Level:  "warn",
+				Title:  fmt.Sprintf("证书「%s」已过期", name),
+				Detail: firstNonEmpty(c.LastError, "关联节点可能无法完成 TLS 握手，请及时续签或替换。"),
+				Action: &NoticeAction{Kind: "open", Label: "管理证书", To: target},
+			})
+		case "failed":
+			out = append(out, Notice{
+				ID:     "cert-failed:" + itoa(c.ID),
+				Level:  "warn",
+				Title:  fmt.Sprintf("证书「%s」续签失败", name),
+				Detail: firstNonEmpty(c.LastError, "上次自动续签未成功，请查看证书状态并重试。"),
+				Action: &NoticeAction{Kind: "open", Label: "管理证书", To: target},
+			})
+		default:
+			if c.NotAfter != nil && c.NotAfter.Sub(now) <= 7*24*time.Hour {
+				days := int(c.NotAfter.Sub(now) / (24 * time.Hour))
+				if days < 1 {
+					days = 1
+				}
+				out = append(out, Notice{
+					ID:     fmt.Sprintf("cert-expiring:%d:%s", c.ID, c.NotAfter.UTC().Format("2006-01-02")),
+					Level:  "warn",
+					Title:  fmt.Sprintf("证书「%s」将在 %d 天内到期", name, days),
+					Detail: fmt.Sprintf("到期时间 %s；请确认自动续签状态。", c.NotAfter.In(time.Local).Format("2006-01-02 15:04")),
+					Action: &NoticeAction{Kind: "open", Label: "管理证书", To: target},
+				})
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
+	configured, _, err := s.readLayaSettings(ctx)
+	if err != nil || configured.Enabled {
+		return nil
+	}
+	now := time.Now()
+	var readyNames []string
+	var firstGateID int
+	centerRunning := false
+	if doc, err := s.layaHostDeployment(); err == nil {
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		st, callErr := s.layaHostCall(probeCtx, doc, "status")
+		cancel()
+		if callErr == nil && st.Status.State == laya.StateRunning {
+			centerRunning = true
+			readyNames = append(readyNames, "中心本机")
+		}
+	}
+	if gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).All(ctx); err == nil {
+		for _, g := range gates {
+			if !gateOnline(g) || colocated(g) {
+				continue
+			}
+			obs, obsErr := s.gateLayaObservation(ctx, g.ID)
+			if obsErr == nil && freshObservation(obs.ObservedAt, now, 2*time.Minute) && obs.State == "available" {
+				readyNames = append(readyNames, "VPS「"+g.Name+"」")
+				if firstGateID == 0 {
+					firstGateID = g.ID
+				}
+			}
+		}
+	}
+	if len(readyNames) == 0 {
+		return nil
+	}
+	level := "info"
+	detail := fmt.Sprintf("检测到 %s 已有运行中的 Laya，但尚未在接入设置中实测启用。", strings.Join(readyNames, "、"))
+	if s.dshSettings(ctx).AutoAnalyze {
+		level = "warn"
+		detail = fmt.Sprintf("检测到 %s 已有运行中的 Laya，但尚未实测启用；dsh 自动分析正在等待 Laya 初筛结果。", strings.Join(readyNames, "、"))
+	}
+	to := "/system?setting=laya"
+	label := "去实测启用"
+	if !centerRunning && firstGateID > 0 {
+		to = fmt.Sprintf("/gates?gate=%d&detail_tab=laya", firstGateID)
+		label = "去 VPS 实测启用"
+	}
+	return []Notice{{
+		ID:     "laya-deployed-disabled",
+		Level:  level,
+		Title:  "Laya 已部署运行，但尚未启用",
+		Detail: detail,
+		Action: &NoticeAction{Kind: "open", Label: label, To: to},
+	}}
 }
 
 // Recommendation 是推荐版本与理由。

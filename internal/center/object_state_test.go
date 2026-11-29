@@ -8,6 +8,7 @@ import (
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 )
 
@@ -171,5 +172,88 @@ func TestObjectStateSourceCacheIsNotConnectivity(t *testing.T) {
 				t.Fatalf("state: %+v", v)
 			}
 		})
+	}
+}
+
+func TestColocatedNodeAndReachFreshnessWindow(t *testing.T) {
+	s, _, n := readyDeployedNode(t, "ss2022")
+	ctx := t.Context()
+	g := s.Store.Ent.Gate.GetX(ctx, n.GateID)
+	binding, err := s.probeFingerprint(ctx, n, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveReach := func(at time.Time, status string) {
+		t.Helper()
+		raw, _ := json.Marshal(reachResult{Status: status, At: at, Binding: binding, Revision: g.ConfigRevision})
+		if err := s.Store.KV.Set(ctx, reachKey(n.ID), string(raw), time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 12 分钟在 10 分钟定时巡检的 15 分钟有效窗口内，不应误判过期
+	saveReach(time.Now().Add(-12*time.Minute), "ok")
+	if v := s.nodeObjectState(ctx, n, g); v.Status != "partial" {
+		t.Fatalf("12m reach should remain fresh, got %+v", v)
+	}
+	saveReach(time.Now().Add(-16*time.Minute), "ok")
+	if v := s.nodeObjectState(ctx, n, g); v.Status != "stale" {
+		t.Fatalf("16m reach should be stale, got %+v", v)
+	}
+	// 同机 VPS 无法由中心外测，不应落成 stale 催促重测
+	g.CenterURL = "http://127.0.0.1:22341"
+	if v := s.nodeObjectState(ctx, n, g); v.Status != "unknown" || v.Label != "本机未外测" {
+		t.Fatalf("colocated node should stay unknown without stale loop, got %+v", v)
+	}
+}
+
+func TestExitUsageViewRecognizesAppliedBindingStatus(t *testing.T) {
+	s, _, n := readyDeployedNode(t, "ss2022")
+	ctx := t.Context()
+	e := s.Store.Ent.Exit.Create().
+		SetKind("http").
+		SetTag("exit-shared-test").
+		SetRemark("家宽").
+		SetAddress("203.0.113.10").
+		SetPort(8080).
+		SetEnabled(true).
+		SaveX(ctx)
+	s.Store.Ent.Node.UpdateOne(n).SetExitID(e.ID).ExecX(ctx)
+	s.Store.Ent.ExitBinding.Create().
+		SetExitID(e.ID).
+		SetGateID(n.GateID).
+		SetKind("http").
+		SetAddress("203.0.113.10").
+		SetPort(8080).
+		SetStatus(exitbinding.StatusApplied).
+		SaveX(ctx)
+	_, _, st, err := s.exitUsageView(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Status != "ok" || st.Label != "已生效" {
+		t.Fatalf("applied binding should yield ok/已生效, got %+v", st)
+	}
+}
+
+func TestDisabledLayaCompatibilityAndCertExpiryNotices(t *testing.T) {
+	s, _ := newInstalledServer(t)
+	ctx := t.Context()
+	compat := s.currentLayaCompatibility(ctx, layaSettings{Enabled: false, Mode: "center"})
+	if compat.Code != "laya_disabled" || compat.EnableBackground {
+		t.Fatalf("disabled laya compatibility = %+v", compat)
+	}
+	soon := time.Now().Add(3 * 24 * time.Hour)
+	s.Store.Ent.Certificate.Create().
+		SetName("测试即将到期证书").
+		SetDomain("expiring.example.test").
+		SetSource("acme").
+		SetStatus("ready").
+		SetCertPem("test-cert").
+		SetKeyPem("test-key").
+		SetNotAfter(soon).
+		SaveX(ctx)
+	ns := s.certExpiryNotices(ctx)
+	if len(ns) != 1 || ns[0].Level != "warn" {
+		t.Fatalf("expected 1 expiring cert notice, got %+v", ns)
 	}
 }

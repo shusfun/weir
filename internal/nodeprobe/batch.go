@@ -114,6 +114,7 @@ wait:
 	}
 	for _, proxy := range o.Proxies {
 		name, _ := proxy["name"].(string)
+		beforeLogs := logs.String()
 		query := url.Values{"url": {o.Target}, "timeout": {"8000"}}
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://"+address+"/proxies/"+url.PathEscape(name)+"/delay?"+query.Encode(), nil)
 		if err != nil {
@@ -139,6 +140,9 @@ wait:
 			results[name] = Check{Status: "passed", LatencyMS: *result.Delay}
 		} else {
 			why := result.Message
+			if detail := latestLogDetail(beforeLogs, logs.String()); detail != "" && (why == "" || strings.EqualFold(strings.TrimSpace(why), "An error occurred in the delay test")) {
+				why = detail
+			}
 			if why == "" {
 				why = fmt.Sprintf("mihomo 返回 HTTP %d", resp.StatusCode)
 			}
@@ -146,6 +150,31 @@ wait:
 		}
 	}
 	return results, nil
+}
+
+func latestLogDetail(before, after string) string {
+	delta := after
+	if strings.HasPrefix(after, before) {
+		delta = after[len(before):]
+	}
+	lines := strings.Split(strings.TrimSpace(delta), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "level=warning") || strings.Contains(lower, "level=error") || strings.Contains(lower, "err=") || strings.Contains(lower, "error") {
+			if idx := strings.Index(line, "msg="); idx >= 0 {
+				line = strings.Trim(strings.TrimSpace(line[idx+4:]), `"`)
+			}
+			if len(line) > 200 {
+				line = line[:200]
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 func publicBatch(ctx context.Context, o BatchOptions, results map[string]Check, controller, secret string, mixed int, hc *http.Client) (map[string]Check,error) {

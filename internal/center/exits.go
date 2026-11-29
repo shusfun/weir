@@ -263,7 +263,10 @@ func (s *Server) exitReferences(ctx context.Context, id int) ([]gin.H, error) {
 		return nil, err
 	}
 	for _, n := range ns {
-		refs = append(refs, gin.H{"type": "node", "id": n.ID, "name": n.Name, "enabled": n.Enabled})
+		g, _ := s.Store.Ent.Gate.Get(ctx, n.GateID)
+		choice := s.nodeChoice(ctx, n, g, nil)
+		name, _ := choice["display_name"].(string)
+		refs = append(refs, gin.H{"type": "node", "id": n.ID, "name": firstNonEmpty(name, n.Name), "enabled": n.Enabled})
 	}
 	cs, err := s.Store.Ent.Chain.Query().Where(chain.ExitIDEQ(id)).All(ctx)
 	if err != nil {

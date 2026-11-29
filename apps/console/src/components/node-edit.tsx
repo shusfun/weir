@@ -9,6 +9,7 @@ import { useConsoleContext } from "../lib/console-context";
 import { useQuery } from "../lib/query";
 import { useFormGuard } from "../lib/dirty";
 import type { Preset } from "../lib/core";
+import { nodeTitle } from "./node-summary";
 import { AdvancedFields } from "./node-wizard";
 import { ExitSelector } from "./exit-selector";
 import { exitErrorFields } from "./chain-exit";
@@ -28,7 +29,7 @@ export function NodeEdit({node,nodes,close}:{node:NodeItem;nodes:NodeItem[];clos
     onSuccess:(updated:NodeItem | {pending:PendingExit})=>{if (!("pending" in updated)) client.setQueryData<NodeItem[]>(["nodes"],old=>old?.map(n=>n.id===updated.id?updated:n));void client.invalidateQueries({queryKey:["gates"]});void client.invalidateQueries({queryKey:["topology"]});void client.invalidateQueries({queryKey:["pending-exits"]});guard.commit();close();},
   });
   const guard=useFormGuard({name,port,exitId,exit,settings,target},close,save.busy);
-  useConsoleContext({object:{type:"node",id:node.id,name:node.name},dialog:{title:"编辑节点"}});
+  useConsoleContext({object:{type:"node",id:node.id,name:nodeTitle(node)},dialog:{title:"编辑节点"}});
   return <Dialog open onOpenChange={v=>!v&&void guard.close()}><DialogContent size="lg"><DialogTitle className="flex flex-wrap items-center gap-2"><span>编辑节点</span><Badge variant="soft" tone="neutral">{node.protocol.toUpperCase()}</Badge></DialogTitle><DialogDescription>修改监听端口或协议参数会触发这台 VPS 的内核平滑应用或重启。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={()=>void save.submit()}>
     <FormSection title="基本监听">
       <div className="grid min-w-0 gap-x-[var(--weir-space-3)] gap-y-[var(--weir-gap-9)] sm:grid-cols-[minmax(0,1fr)_151px]">

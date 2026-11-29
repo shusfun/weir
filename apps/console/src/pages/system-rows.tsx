@@ -189,6 +189,7 @@ export function AIRows({ open }: { open: Open }) {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["dsh"], queryFn: () => api("/admin/dsh") as Promise<DshView> });
   const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean; verified?: boolean; mode?: string; gate_id?: number; url: string; model: string; warmup_seconds?: number }> });
+  const notices = useQuery({ queryKey: ["notices"], queryFn: () => api("/admin/notices") as Promise<{ notices: { id: string }[] }> });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function toggleDsh(patch: Partial<DshView["settings"]>) {
@@ -222,9 +223,10 @@ export function AIRows({ open }: { open: Open }) {
   const dshState = read(q, (data) => data.settings.enabled && !data.ready
     ? data.status.state === "failed" ? { text: "启动失败", tone: "bad" } : plain("正在启动")
     : !data.settings.version ? plain("未下载") : null);
-  const layaState = read(laya, (data) => data.enabled || data.verified ? null : plain("未实测"));
+  const layaIdle = !!notices.data?.notices?.some((n) => n.id === "laya-deployed-disabled");
+  const layaState = read(laya, (data) => data.enabled ? null : layaIdle ? warn("已部署 · 未启用") : data.verified ? warn("已实测 · 未启用") : plain("未启用"));
   const dshBlocked = settings && !settings.enabled && !settings.domain ? "先在「dsh 服务与版本」里下载并填写地址" : "";
-  const layaBlocked = laya.data && !laya.data.enabled && !laya.data.verified ? "先在「Laya 推理与部署」保存并通过实测" : "";
+  const layaBlocked = laya.data && !laya.data.enabled && !laya.data.verified ? (layaIdle ? "已检测到运行中的 Laya，点下方「Laya 推理与部署」一键实测启用" : "先在「Laya 推理与部署」保存并通过实测") : "";
   return <>
     {q.error ? <Notice tone="bad">读取 dsh 状态失败：{clause(q.error)}</Notice> : null}
     {laya.error ? <Notice tone="bad">读取 Laya 状态失败：{clause(laya.error)}</Notice> : null}
@@ -233,7 +235,7 @@ export function AIRows({ open }: { open: Open }) {
     <ValueRow setting="dsh" state={dshState} onOpen={() => open("dsh")} />
     <SwitchField placement="end" label="启用 Laya 自动初筛" description={layaBlocked || "初筛安全事件与 VPS 运维异常"} checked={!!laya.data?.enabled} disabled={busy || !laya.data || !!layaBlocked} onCheckedChange={(on) => void toggleLaya(on)} />
     <ValueRow setting="laya" state={layaState} onOpen={() => open("laya")} />
-    <SwitchField placement="end" label="Laya 判为可疑的事件自动交给 dsh 分析" checked={!!settings?.auto_analyze} disabled={busy || !settings || !settings.enabled} onCheckedChange={(on) => void toggleDsh({ auto_analyze: on })} />
+    <SwitchField placement="end" label="Laya 判为可疑的事件自动交给 dsh 分析" description={settings?.auto_analyze && laya.data && !laya.data.enabled ? "当前 Laya 未启用，需先启用 Laya 自动初筛才会触发" : undefined} checked={!!settings?.auto_analyze} disabled={busy || !settings || !settings.enabled} onCheckedChange={(on) => void toggleDsh({ auto_analyze: on })} />
     <ValueRow setting="ai-profile" state={null} onOpen={() => open("ai-profile")} />
   </>;
 }

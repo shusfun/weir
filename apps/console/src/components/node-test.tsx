@@ -7,6 +7,7 @@ import { queryClient } from "../lib/query";
 import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Job } from "../lib/jobs";
 import { date } from "../lib/models";
 import type { Gate, NodeItem, NodeTest, NodeTestCheck } from "../lib/core";
+import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
 
 type RequestState = { submitting?: boolean; jobId?: string; startedAt?: number; error?: string };
@@ -61,10 +62,11 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
   const disabledReason = nodeTestBlocked(node, gate);
   const r = t.result;
   const tone = t.error || r?.status === "failed" ? "text-[var(--weir-bad-ink)]" : r?.status === "passed" ? "text-[var(--weir-ok-ink)]" : "text-[var(--weir-ink-3)]";
+  const title = nodeTitle(node);
   return (
     <div className={"flex min-w-0 items-start gap-2 " + (detail ? "w-full" : "")}>
-      <Button className="order-last" size={detail ? "sm" : "icon-sm"} variant={detail ? "outline" : "ghost"} busy={t.busy} busyText={`正在测试 ${node.name}`} disabled={!!disabledReason}
-        title={disabledReason || "实测节点"} aria-label={`实测节点 ${node.name}`} onClick={() => void t.run()}>{detail ? <><FlaskConical />实测</> : <FlaskConical />}</Button>
+      <Button className="order-last" size={detail ? "sm" : "icon-sm"} variant={detail ? "outline" : "ghost"} busy={t.busy} busyText={`正在测试 ${title}`} disabled={!!disabledReason}
+        title={disabledReason || "实测节点"} aria-label={`实测节点 ${title}`} onClick={() => void t.run()}>{detail ? <><FlaskConical />实测</> : <FlaskConical />}</Button>
       <div className={"grid min-h-24 min-w-0 flex-1 content-center text-meta " + tone} role="status" aria-live="polite" aria-atomic="true">
         {detail && <ProbeLocation value={executionGate} change={setExecutionGate} disabled={t.busy} />}
         <span className="block truncate">{t.busy ? "正在实测…" : t.error ? "实测未完成" : !r ? "尚未实测" : r.status === "pending" ? "已保存 · 待实测" : r.status === "passed" ? "实测通过" : r.status === "failed" ? "实测失败" : "实测未知"}

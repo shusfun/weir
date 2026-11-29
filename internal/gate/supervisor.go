@@ -84,7 +84,16 @@ type Supervisor struct {
 	procs map[string]*proc
 	// onLife 在进程真正起来、意外退出或自动拉起时调用。调用方不得再锁 supervisor。
 	onLife func(name, kind string, pid *int)
+	// stopGrace / killWait / terminate 供测试覆盖，默认先 SIGTERM 等 2 秒再 SIGKILL 兜底。
+	stopGrace time.Duration
+	killWait  time.Duration
+	terminate func(*os.Process) bool
 }
+
+const (
+	defaultStopGrace = 2 * time.Second
+	defaultKillWait  = 8 * time.Second
+)
 
 func NewSupervisor(p Paths) *Supervisor { return &Supervisor{p: p, procs: map[string]*proc{}} }
 
@@ -187,23 +196,47 @@ func (s *Supervisor) collect(pr *proc, r io.Reader) {
 	}
 }
 
-// Stop 停止内核且不再自动拉起。
+// Stop 停止内核且不再自动拉起。先发 SIGTERM 给内核宽限时间发送关闭帧，超时再 SIGKILL 兜底。
 func (s *Supervisor) Stop(name string) {
 	s.mu.Lock()
 	pr := s.procs[name]
+	var proc *os.Process
 	if pr != nil {
 		pr.stopped = true
-		if pr.cmd != nil && pr.cmd.Process != nil {
-			_ = pr.cmd.Process.Kill()
+		if pr.cmd != nil {
+			proc = pr.cmd.Process
 		}
 		delete(s.procs, name)
 	}
+	grace := s.stopGrace
+	if grace <= 0 {
+		grace = defaultStopGrace
+	}
+	killWait := s.killWait
+	if killWait <= 0 {
+		killWait = defaultKillWait
+	}
+	terminate := s.terminate
+	if terminate == nil {
+		terminate = signalTerminate
+	}
 	s.mu.Unlock()
-	if pr != nil {
-		select {
-		case <-pr.done:
-		case <-time.After(10 * time.Second):
+	if pr == nil {
+		return
+	}
+	if proc != nil {
+		if terminate(proc) {
+			select {
+			case <-pr.done:
+				return
+			case <-time.After(grace):
+			}
 		}
+		_ = proc.Kill()
+	}
+	select {
+	case <-pr.done:
+	case <-time.After(killWait):
 	}
 }
 
