@@ -209,6 +209,12 @@ func (s *Server) StartBackground(ctx context.Context) {
 	_ = s.geoDB()
 	s.startUpdateChecks(ctx, updateCheckInterval)
 	go func() {
+		// 错开冷启动峰值（升级重启后先让 Gate 重连与核心服务稳定，再清理旧安装包缓存）。
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
 		s.releaseFilesMu.Lock()
 		defer s.releaseFilesMu.Unlock()
 		s.pruneReleaseCache(ctx, nil)
@@ -231,6 +237,8 @@ func (s *Server) maintenance(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	report := &s.tasks
+	// 全量凭据与授权对账改由变更事件即时触发，定时兜底每 10 分钟跑一次；启动后延迟 2 分钟错开冷启动峰值。
+	lastFullReconcile := time.Now().Add(-8 * time.Minute)
 	for {
 		select {
 		case <-ctx.Done():
@@ -246,10 +254,13 @@ func (s *Server) maintenance(ctx context.Context) {
 						s.ensureKernelDefault(ctx, kernel)
 					}
 					// 各任务互不影响：一项失败不阻止其他项。
-					report.note("admin-all-nodes", s.EnsureAdminsAllNodes(ctx))
 					report.note("reset-usage", s.ResetDueUsage(ctx, now))
-					report.note("account-grant-sync", s.ReconcileAccountGrants(ctx))
-					report.note("credential-reconcile", s.SyncAll(ctx))
+					if now.Sub(lastFullReconcile) >= 10*time.Minute {
+						report.note("admin-all-nodes", s.EnsureAdminsAllNodes(ctx))
+						report.note("account-grant-sync", s.ReconcileAccountGrants(ctx))
+						report.note("credential-reconcile", s.SyncAll(ctx))
+						lastFullReconcile = now
+					}
 
 					report.note("internal-test-credentials", s.cleanupProbeCredentials(ctx, now, false))
 					report.note("refresh-sources", s.RefreshSources(ctx, now))

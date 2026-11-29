@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -94,6 +95,10 @@ func runCenter(args []string) int {
 		if cfg, err = center.LoadConfig(*path); err != nil {
 			return fatal(err)
 		}
+	}
+	// 默认限制 Go 堆软上限以平滑周期分配后的内存锯齿（不影响 mmap 的 GeoIP 数据，也尊重用户显式配置的 GOMEMLIMIT）。
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(384 << 20)
 	}
 	assets, _ := fs.Sub(embedded, "static")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

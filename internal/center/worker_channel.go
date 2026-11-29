@@ -423,9 +423,10 @@ func (s *Server) enqueueWorkerTask(ctx context.Context, gid int, kind string, pa
 }
 
 func (s *Server) workerMaintenance(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	var lastPrune time.Time
+	// 各类保留期清理每 10 分钟执行一次；启动后延迟约 3 分钟，与冷启动及 maintenance 全量对账错峰。
+	lastPrune := time.Now().Add(-7 * time.Minute)
 	for {
 		select {
 		case <-ctx.Done():
@@ -443,7 +444,7 @@ func (s *Server) workerMaintenance(ctx context.Context) {
 					maintenanceErr = errors.Join(maintenanceErr, err)
 					s.tasks.note(name, err)
 				}
-				if time.Since(lastPrune) >= time.Minute {
+				if time.Since(lastPrune) >= 10*time.Minute {
 					doc, policyErr := s.retentionPolicy(ctx)
 					note("retention-policy", policyErr)
 					if policyErr == nil {

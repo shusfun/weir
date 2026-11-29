@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/audit"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 func TestBudgetExecutionReclaimAndUnlimitedTransitions(t *testing.T) {
@@ -95,5 +97,42 @@ func TestBudgetMeterCommitDuringRebalanceDoesNotGrantTwice(t *testing.T) {
 	}
 	if r := s.Store.Ent.Budget.GetX(ctx, row.ID); r.Allocated != 1000 {
 		t.Fatalf("meter commit changed grant to %d", r.Allocated)
+	}
+}
+
+func TestApplyUnchangedAccountingDoesNotSpamAudit(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	ctx := t.Context()
+	g := pairFakeGate(t, admin)
+	gateRow := s.Store.Ent.Gate.GetX(ctx, int(g.id))
+	if err := s.publishExecution(ctx, int(g.id)); err != nil {
+		t.Fatal(err)
+	}
+	execution, err := s.loadExecution(ctx, int(g.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := g.call("POST", "/api/v1/agent/state", contracts.GateState{
+		AppliedRevision: gateRow.AppliedRevision,
+		ExecutionSeq:    execution.Seq,
+		Apply:           &contracts.ApplyReport{Mode: contracts.ApplyUnchanged, Reason: "accounting"},
+	})
+	if code != 200 {
+		t.Fatalf("agent state = %d %s", code, body)
+	}
+	n := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("gate.config.apply"), audit.TargetEQ(itoa(int(g.id)))).CountX(ctx)
+	if n != 0 {
+		t.Fatalf("accounting ApplyUnchanged wrote %d audit rows, want 0", n)
+	}
+	code, body = g.call("POST", "/api/v1/agent/state", contracts.GateState{
+		AppliedRevision: gateRow.AppliedRevision,
+		Apply:           &contracts.ApplyReport{Mode: contracts.ApplyRestart, Reason: "config"},
+	})
+	if code != 200 {
+		t.Fatalf("real apply state = %d %s", code, body)
+	}
+	n = s.Store.Ent.Audit.Query().Where(audit.ActionEQ("gate.config.apply"), audit.TargetEQ(itoa(int(g.id)))).CountX(ctx)
+	if n != 1 {
+		t.Fatalf("real apply audit count = %d, want 1", n)
 	}
 }

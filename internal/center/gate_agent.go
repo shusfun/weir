@@ -134,7 +134,8 @@ func (s *Server) agentState(c *gin.Context) {
 			return
 		}
 	}
-	if advanced || st.FailedRevision > 0 || st.ConflictPort > 0 || (st.Apply != nil && st.Apply.Mode != "") {
+	// 纯记账回执（ApplyUnchanged）没有改动内核配置，不写入配置应用审计，避免 30 秒周期刷屏。
+	if advanced || st.FailedRevision > 0 || st.ConflictPort > 0 || (st.Apply != nil && st.Apply.Mode != "" && st.Apply.Mode != contracts.ApplyUnchanged) {
 		result := "ok"
 		if st.FailedRevision > 0 || st.ConflictPort > 0 {
 			result = "failed"

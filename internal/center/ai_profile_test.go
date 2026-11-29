@@ -103,7 +103,7 @@ func TestAIProfileDraftApprovalHistoryAndRollback(t *testing.T) {
 	if _, _, _, verified := s.activePlugin("0.3.0"); !verified {
 		t.Fatal("external compatibility range not applied")
 	}
-	skills, err := s.writeDSHSkills()
+	skills, err := s.writeDSHSkills(after)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,14 +141,14 @@ func TestAIProfileDraftApprovalHistoryAndRollback(t *testing.T) {
 	if restored.Revision != before.Revision {
 		t.Fatal("rollback did not restore prior content")
 	}
-	activeSkills, err := s.writeDSHSkills()
+	activeSkills, err := s.writeDSHSkills(restored)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(activeSkills, "weir-security", "SKILL.md"), []byte("unexpected modification"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.writeDSHSkills(); err == nil {
+	if _, err = s.writeDSHSkills(restored); err == nil {
 		t.Fatal("modified immutable skill accepted")
 	}
 }

@@ -197,10 +197,10 @@ func (s *Server) wakeDSH() {
 	}
 }
 
-// superviseDSH 每 15 秒（或设置变化时）让 dsh 进程与设置一致：启用且版本已安装就运行，否则停止。
+// superviseDSH 每 60 秒兜底（设置变化时由 wakeDSH 即时唤醒）让 dsh 进程与设置一致：启用且版本已安装就运行，否则停止。
 func (s *Server) superviseDSH(ctx context.Context) {
 	s.wakeDSH()
-	tick := time.NewTicker(15 * time.Second)
+	tick := time.NewTicker(60 * time.Second)
 	defer tick.Stop()
 	defer s.stopAgent()
 	for {
@@ -259,7 +259,7 @@ func (s *Server) reconcileDSH(ctx context.Context) {
 		var verified bool
 		want.PluginDir, want.PluginLabel, note, verified = s.activePlugin(set.Version)
 		if verified {
-			want.SkillsDir, err = s.writeDSHSkills()
+			want.SkillsDir, err = s.writeDSHSkills(profile)
 			if err != nil {
 				s.pauseDSHAnalysis("无法生成生效 skills，后台分析暂停")
 				s.dshLogNote().note("dsh-skills", err)
@@ -905,12 +905,9 @@ func (s *Server) dshTicketCheck(c *gin.Context) {
 var dshSkillsFS embed.FS
 
 // writeDSHSkills 把随程序发布的 skill 写到 control/skills/（dsh 只读），返回目录。
-func (s *Server) writeDSHSkills() (string, error) {
-	profile, err := s.aiProfile(context.Background())
-	if err != nil {
-		return "", err
-	}
+func (s *Server) writeDSHSkills(profile aiProfileView) (string, error) {
 	root := filepath.Join(s.dshLayout().Control(), "skills")
+	var err error
 	if err = dsh.SharedDir(root); err != nil {
 		return "", err
 	}

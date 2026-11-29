@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -409,5 +410,41 @@ func TestDeployedNodeTestCancelDiscardsLateSuccess(t *testing.T) {
 	}
 	if job, _ := s.jobs.Get(j.ID); job.Status != jobCancelled {
 		t.Fatalf("cancelled task status = %s", job.Status)
+	}
+}
+
+func TestCheckStaleReachabilitiesSkipsFreshNodesUnderLock(t *testing.T) {
+	s, _, n := readyDeployedNode(t, "ss2022")
+	ctx := t.Context()
+	g := s.Store.Ent.Gate.GetX(ctx, n.GateID)
+	now := time.Now().UTC()
+	s.Store.Ent.Gate.UpdateOne(g).SetPublicHost("203.0.113.10").SetLastSeenAt(now).SetAppliedRevision(g.ConfigRevision).ExecX(ctx)
+	g = s.Store.Ent.Gate.GetX(ctx, n.GateID)
+
+	stubDeployedProbe(t, nil)
+	var calls atomic.Int32
+	batchNodeProbe = func(_ context.Context, opts nodeprobe.BatchOptions) (map[string]nodeprobe.Check, error) {
+		calls.Add(1)
+		out := map[string]nodeprobe.Check{}
+		for _, p := range opts.Proxies {
+			out[fmt.Sprint(p["name"])] = nodeprobe.Check{Status: "passed", LatencyMS: 12}
+		}
+		return out, nil
+	}
+
+	// 首次强制探测写入新鲜结果与指纹。
+	s.checkReachabilities(ctx, []int{n.ID})
+	if calls.Load() != 1 {
+		t.Fatalf("initial batch calls = %d, want 1", calls.Load())
+	}
+	// 在新鲜窗口内再次执行后台检查，持锁复检应跳过，不再重复拉起 mihomo。
+	s.checkStaleReachabilities(ctx, []int{n.ID}, 5*time.Minute)
+	if calls.Load() != 1 {
+		t.Fatalf("stale check re-ran fresh node: calls = %d, want 1", calls.Load())
+	}
+	// 手动强制检查（maxAge=0）仍应立即执行。
+	s.checkReachabilities(ctx, []int{n.ID})
+	if calls.Load() != 2 {
+		t.Fatalf("forced check calls = %d, want 2", calls.Load())
 	}
 }
