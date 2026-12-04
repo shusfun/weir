@@ -198,7 +198,7 @@ func (s *Server) finishLinkMap(ctx context.Context, m *linkMap, admin bool, gate
 		if g == nil || !admin && !mine[n.ID] || admin && !n.Enabled && !entry[n.GateID] {
 			continue
 		}
-		mn := mapNode{ID: n.ID, Name: n.Name, Protocol: n.Protocol, Network: n.Network, Security: n.Security, Port: n.Port, Enabled: n.Enabled}
+		mn := mapNode{ID: n.ID, Role: string(n.Role), Name: n.Name, Protocol: n.Protocol, Network: n.Network, Security: n.Security, Port: nodePort(n), Enabled: n.Enabled}
 		if admin {
 			mn.Kernel, mn.Ports, mn.Users = n.Kernel, nodePorts(n, entGates[n.GateID]), len(nodeUsers[n.ID])
 			if r, ok := s.loadReach(ctx, n.ID); ok {

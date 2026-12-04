@@ -31,6 +31,21 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
+func nodePort(n *ent.Node) int {
+	if n == nil || n.Port == nil {
+		return 0
+	}
+	return *n.Port
+}
+
+func isRelayNode(n *ent.Node) bool {
+	return n != nil && n.Role == node.RoleRelay
+}
+
+func clientAuthorizableNode(n *ent.Node) bool {
+	return n != nil && n.Role != node.RoleRelay
+}
+
 func (s *Server) nodeRoutes(admin *gin.RouterGroup) {
 	admin.GET("/presets", func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -86,6 +101,7 @@ type chainCtx struct {
 	userID int
 	admin  bool
 	gate   *ent.Gate // 入口 VPS（订阅源出口按它的内核筛成员）
+	exitID int
 }
 
 var errGateOffline = errors.New("gate_offline")
@@ -95,7 +111,23 @@ func (s *Server) gateProbe(ctx context.Context, g *ent.Gate, kind string, payloa
 	if g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
 		return nil, errGateOffline
 	}
-	a, err := s.enqueueAction(ctx, g.ID, kind, payload, timeout)
+	var a *ent.GateAction
+	var err error
+	if eid := probeExitIDFrom(ctx); eid > 0 && kind == contracts.ActionChainProbe {
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(eid), func(lockCtx context.Context) error {
+			e, getErr := s.Store.Ent.Exit.Get(lockCtx, eid)
+			if getErr != nil {
+				return getErr
+			}
+			if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
+				return policyErr
+			}
+			a, getErr = s.enqueueAction(lockCtx, g.ID, kind, payload, timeout)
+			return getErr
+		})
+	} else {
+		a, err = s.enqueueAction(ctx, g.ID, kind, payload, timeout)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +187,7 @@ func (s *Server) nodeView(ctx context.Context, n *ent.Node) gin.H {
 	creds, _ := s.Store.Ent.Credential.Query().Where(credential.NodeIDEQ(n.ID), credential.InternalEQ(false), credential.ProbeParentIDIsNil()).Count(ctx)
 	view := gin.H{
 		"object_state": s.nodeObjectState(ctx, n, g),
-		"id":           n.ID, "gate_id": n.GateID, "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
+		"id":           n.ID, "gate_id": n.GateID, "role": string(n.Role), "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
 		"port": n.Port, "network": n.Network, "security": n.Security, "settings": n.Settings, "cert_id": n.CertID,
 		"enabled": n.Enabled, "credentials": creds, "created_at": n.CreatedAt,
 		"exit_id": n.ExitID,
@@ -342,7 +374,18 @@ func (s *Server) resolveExitSpec(ctx context.Context, self int, spec ExitSpec, p
 		if cc.gate != nil && cc.gate.ID == exit.GateID {
 			return resolvedExit{}, errors.New("exit_same_gate")
 		}
-		if cc.gate == nil || !s.uotCapability(ctx, cc.gate.ID) || !s.uotCapability(ctx, exit.GateID) {
+		if cc.gate == nil {
+			return resolvedExit{}, errors.New("链路两端必须支持原生 UDP over TCP")
+		}
+		entryCap, capErr := s.uotCapability(ctx, cc.gate.ID)
+		if capErr != nil {
+			return resolvedExit{}, capErr
+		}
+		exitCap, capErr := s.uotCapability(ctx, exit.GateID)
+		if capErr != nil {
+			return resolvedExit{}, capErr
+		}
+		if !entryCap || !exitCap {
 			return resolvedExit{}, errors.New("链路两端必须支持原生 UDP over TCP")
 		}
 		// 出口节点自身也走链时可能成环：最多追 8 跳。
@@ -369,7 +412,7 @@ func (s *Server) resolveExitSpec(ctx context.Context, self int, spec ExitSpec, p
 		if err != nil || eg.PublicHost == "" {
 			return resolvedExit{}, errors.New("chain_exit_no_address")
 		}
-		o := contracts.Outbound{Protocol: "shadowsocks", Address: eg.PublicHost, Port: exit.Port, Username: uotMethod, Password: "probe", Settings: map[string]any{"udp_over_tcp": true}}
+		o := contracts.Outbound{Protocol: "shadowsocks", Address: eg.PublicHost, Port: nodePort(exit), Username: uotMethod, Password: "probe", Settings: map[string]any{"udp_over_tcp": true}}
 		return resolvedExit{Outbound: o, Names: []string{exit.Name}, TestNodeID: exit.ID}, nil
 	}
 	return resolvedExit{}, errors.New("invalid_chain")
@@ -386,6 +429,7 @@ func (s *Server) validateExitSpec(ctx context.Context, entry *ent.Gate, self int
 	if err != nil {
 		return nil, err
 	}
+	ex.ExitID = cc.exitID
 	if ex.Outbound.Protocol == "group" {
 		if err = s.checkGroupSupport(ctx, entry, cc.kernel); err != nil {
 			return nil, fmt.Errorf("group_unsupported: %v", err)
@@ -500,6 +544,7 @@ func (s *Server) checkSettings(ctx context.Context, g *ent.Gate, kernel, protoco
 func (s *Server) createNodeNow(c *gin.Context) {
 	var req struct {
 		GateID        int            `json:"gate_id"`
+		Role          string         `json:"role"`
 		Preset        string         `json:"preset"`
 		Name          string         `json:"name"`
 		Port          int            `json:"port"`
@@ -516,9 +561,152 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	role := strings.TrimSpace(req.Role)
+	if role == "" {
+		role = string(node.RoleClient)
+	}
+	if role != string(node.RoleClient) && role != string(node.RoleRelay) {
+		failure(c, 400, "invalid_node_role")
+		return
+	}
 	g, err := s.Store.Ent.Gate.Get(ctx, req.GateID)
 	if err != nil || g.Status != gate.StatusActive {
 		failure(c, 404, "gate_not_found")
+		return
+	}
+	if role == string(node.RoleRelay) {
+		if req.Port != 0 || strings.TrimSpace(req.Preset) != "" || req.CertID != 0 || strings.TrimSpace(req.RealityTarget) != "" || len(req.Settings) > 0 {
+			failDetail(c, 400, "relay_node_no_public_listener", "中转节点不监听公网端口或客户端协议参数", nil)
+			return
+		}
+		if len(req.UserIDs) > 0 {
+			failDetail(c, 400, "relay_node_not_authorizable", "中转节点不面向客户端开放，不能分配给用户", nil)
+			return
+		}
+		if g.PublicHost == "" {
+			failDetail(c, 422, "gate_no_public_host", "请先确认并保存这台 VPS 的连接地址（供入口 VPS 连接中转）", gin.H{"hint": publicHostHint(g)})
+			return
+		}
+		hasUoT, capErr := s.uotCapability(ctx, g.ID)
+		if capErr != nil {
+			failInternal(c, 503, "capabilities_unavailable", capErr)
+			return
+		}
+		if !hasUoT {
+			failDetail(c, 422, "relay_requires_uot", "这台 VPS 当前能力档案不支持原生 UDP over TCP，无法作为中转节点", nil)
+			return
+		}
+		jobTitle(ctx, "在 "+g.Name+" 上新建中转节点")
+		selected, spec, probe, err := s.validateExitSelection(ctx, g, 0, nil, req.ExitID, req.Exit, false, true, "sing-box")
+		if err != nil {
+			if s.deferExitChange(c, err) {
+				return
+			}
+			failWithPinError(c, 422, err)
+			return
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			name = fmt.Sprintf("%s 中转", g.Name)
+		}
+		if len(name) > 100 {
+			failure(c, 400, "invalid_name")
+			return
+		}
+		tested := gin.H{"done": false, "pending": false, "status": "unknown", "why": "中转节点通过内部加密 UoT 承载流量，无需公网探活"}
+		if c.GetBool(dryRunKey) {
+			dryRun(c, dryResult{Pin: map[string]any{}, Preview: []string{fmt.Sprintf("在 %s 上新建隐藏中转节点「%s」（无公网入站，仅内部 UoT 承载）", g.Name, name)}})
+			return
+		}
+		if !jobCommit(c) {
+			return
+		}
+		jobStep(ctx, "正在保存并下发给 "+g.Name, 0)
+		newExit := selected == nil
+		var n *ent.Node
+		commitRelay := func(runCtx context.Context) error {
+			tx, txErr := s.Store.Ent.Tx(runCtx)
+			if txErr != nil {
+				return txErr
+			}
+			defer tx.Rollback()
+			if txErr = lockActiveGates(runCtx, tx.Client(), g.ID); txErr != nil {
+				return txErr
+			}
+			if selected != nil && selected.Tag != "direct" {
+				freshExit, gErr := tx.Exit.Get(runCtx, selected.ID)
+				if gErr != nil {
+					return gErr
+				}
+				if !freshExit.Enabled {
+					return errors.New("exit_not_allowed")
+				}
+				if pErr := checkExitPinPolicy(freshExit, g.ID); pErr != nil {
+					return pErr
+				}
+			}
+			curSelected := selected
+			if curSelected == nil {
+				curSelected, txErr = s.persistExit(runCtx, tx.Client(), g.ID, nil, "", spec, nil)
+			}
+			if txErr == nil {
+				txErr = s.bindApplied(runCtx, tx.Client(), curSelected.ID, g.ID, spec, probe)
+			}
+			if txErr != nil {
+				return txErr
+			}
+			created, txErr := tx.Node.Create().
+				SetGateID(g.ID).
+				SetRole(node.RoleRelay).
+				SetName(name).
+				SetPreset("").
+				SetKernel("").
+				SetProtocol("").
+				SetNetwork("").
+				SetSecurity("").
+				SetSettings(map[string]any{}).
+				SetExitID(curSelected.ID).
+				Save(runCtx)
+			if txErr != nil {
+				return txErr
+			}
+			if txErr = tx.Commit(); txErr != nil {
+				return txErr
+			}
+			selected = curSelected
+			n = created
+			return nil
+		}
+		if selected != nil && selected.ID > 0 && selected.Tag != "direct" {
+			err = s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), commitRelay)
+		} else {
+			err = commitRelay(ctx)
+		}
+		if err != nil {
+			var pe *exitPinError
+			if errors.As(err, &pe) {
+				failWithPinError(c, pe.Status, err)
+				return
+			}
+			failInternal(c, 409, "node_conflict", err)
+			return
+		}
+		warnings := []string{}
+		if newExit || probe != nil {
+			if err = s.refreshExit(ctx, selected, probe); err != nil {
+				warnings = append(warnings, "出口观测尚未更新，请在节点详情核对")
+			}
+		}
+		if err = s.afterNodeChange(WithRevisionCause(ctx, "node.create", c.GetInt("user_id")), n); err != nil {
+			warnings = append(warnings, "配置尚未下发，请重试应用")
+		}
+		s.audit(c, "node.create", "node:"+itoa(n.ID), "ok")
+		view := s.nodeView(ctx, n)
+		view["tested"] = tested
+		view["saved"] = true
+		view["warnings"] = warnings
+		view["shares"] = []gin.H{}
+		c.JSON(200, view)
 		return
 	}
 	p, ok := s.presetByID(ctx, req.Preset)
@@ -623,7 +811,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		if s.deferExitChange(c, err) {
 			return
 		}
-		failErr(c, 422, err)
+		failWithPinError(c, 422, err)
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -656,40 +844,68 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		return
 	}
 	jobStep(ctx, "正在保存并下发给 "+g.Name, 0)
-	tx, err := s.Store.Ent.Tx(ctx)
-	if err != nil {
-		failInternal(c, 500, "create_failed", err)
-		return
-	}
-	defer tx.Rollback()
 	newExit := selected == nil
-	if err = lockActiveGates(ctx, tx.Client(), g.ID); err != nil {
-		failInternal(c, 409, "gate_not_active", err)
-		return
+	var n *ent.Node
+	commitNode := func(runCtx context.Context) error {
+		tx, txErr := s.Store.Ent.Tx(runCtx)
+		if txErr != nil {
+			return txErr
+		}
+		defer tx.Rollback()
+		if txErr = lockActiveGates(runCtx, tx.Client(), g.ID); txErr != nil {
+			return txErr
+		}
+		currentGate, txErr := tx.Gate.Get(runCtx, g.ID)
+		if txErr == nil {
+			txErr = s.checkPortDB(runCtx, tx.Client(), currentGate, req.Port, 0)
+		}
+		if txErr != nil {
+			return txErr
+		}
+		curSelected := selected
+		if curSelected != nil && curSelected.Tag != "direct" {
+			freshExit, gErr := tx.Exit.Get(runCtx, curSelected.ID)
+			if gErr != nil {
+				return gErr
+			}
+			if !freshExit.Enabled {
+				return errors.New("exit_not_allowed")
+			}
+			if pErr := checkExitPinPolicy(freshExit, g.ID); pErr != nil {
+				return pErr
+			}
+		}
+		if curSelected == nil {
+			curSelected, txErr = s.persistExit(runCtx, tx.Client(), g.ID, nil, "", spec, nil)
+		}
+		if txErr == nil {
+			txErr = s.bindApplied(runCtx, tx.Client(), curSelected.ID, g.ID, spec, probe)
+		}
+		if txErr != nil {
+			return txErr
+		}
+		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetNillableCertID(certID).SetExitID(curSelected.ID).Save(runCtx)
+		if txErr != nil {
+			return txErr
+		}
+		if txErr = tx.Commit(); txErr != nil {
+			return txErr
+		}
+		selected = curSelected
+		n = created
+		return nil
 	}
-	currentGate, err := tx.Gate.Get(ctx, g.ID)
-	if err == nil {
-		err = s.checkPortDB(ctx, tx.Client(), currentGate, req.Port, 0)
+	if selected != nil && selected.ID > 0 && selected.Tag != "direct" {
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), commitNode)
+	} else {
+		err = commitNode(ctx)
 	}
 	if err != nil {
-		failInternal(c, 409, "node_conflict", err)
-		return
-	}
-	if selected == nil {
-		selected, err = s.persistExit(ctx, tx.Client(), g.ID, nil, "", spec, nil)
-	}
-	if err == nil {
-		err = s.bindApplied(ctx, tx.Client(), selected.ID, g.ID, spec, probe)
-	}
-	if err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
-	}
-	n, err := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetNillableCertID(certID).SetExitID(selected.ID).Save(ctx)
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
+		var pe *exitPinError
+		if errors.As(err, &pe) {
+			failWithPinError(c, pe.Status, err)
+			return
+		}
 		failInternal(c, 409, "node_conflict", err)
 		return
 	}
@@ -845,6 +1061,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		return
 	}
 	var req struct {
+		Role          *string        `json:"role"`
 		Name          *string        `json:"name"`
 		Enabled       *bool          `json:"enabled"`
 		Port          *int           `json:"port"`
@@ -856,6 +1073,10 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		SkipProbe     bool           `json:"skip_probe"`
 	}
 	if !bind(c, &req) {
+		return
+	}
+	if req.Role != nil && strings.TrimSpace(*req.Role) != string(n.Role) {
+		failDetail(c, 409, "node_role_immutable", "节点创建后不能更改角色，请删除后重建", nil)
 		return
 	}
 	ctx := c.Request.Context()
@@ -872,8 +1093,12 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 			return
 		}
 	}
-	port := n.Port
-	if req.Port != nil && *req.Port != n.Port {
+	if isRelayNode(n) && ((req.Port != nil && *req.Port != 0) || (req.CertID != nil && *req.CertID != 0) || (req.RealityTarget != nil && strings.TrimSpace(*req.RealityTarget) != "") || len(req.Settings) > 0) {
+		failDetail(c, 400, "relay_node_no_public_listener", "中转节点不监听公网端口或客户端协议参数", nil)
+		return
+	}
+	port := nodePort(n)
+	if !isRelayNode(n) && req.Port != nil && *req.Port != port {
 		if err = s.checkPort(ctx, g, *req.Port, n.ID); err != nil {
 			failure(c, 409, err.Error())
 			return
@@ -884,46 +1109,48 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	for k, v := range n.Settings {
 		st[k] = v
 	}
-	for k, v := range req.Settings {
-		if v == nil {
-			delete(st, k)
-		} else {
-			st[k] = v
+	if !isRelayNode(n) {
+		for k, v := range req.Settings {
+			if v == nil {
+				delete(st, k)
+			} else {
+				st[k] = v
+			}
 		}
-	}
-	if req.RealityTarget != nil {
-		target := strings.TrimSpace(*req.RealityTarget)
-		if n.Security != "reality" || !probeHostPattern(target) {
-			failure(c, 400, "invalid_reality_target")
+		if req.RealityTarget != nil {
+			target := strings.TrimSpace(*req.RealityTarget)
+			if n.Security != "reality" || !probeHostPattern(target) {
+				failure(c, 400, "invalid_reality_target")
+				return
+			}
+			if target != nodeSetting(st, "reality_server_names") && !c.GetBool(dryRunKey) {
+				res, probeErr := s.gateProbe(ctx, g, contracts.ActionRealityProbe, map[string]any{"targets": []any{target}}, 50*time.Second)
+				if probeErr != nil || realityBest(res) != target {
+					failDetail(c, 422, "reality_probe_failed", "VPS 未能验证所选伪装目标", nil)
+					return
+				}
+			}
+			st["reality_dest"], st["reality_server_names"] = target+":443", target
+		}
+		if req.CertID != nil {
+			if *req.CertID == 0 {
+				if n.Security == "tls" {
+					failure(c, 400, "cert_required")
+					return
+				}
+			} else {
+				ct, err := s.Store.Ent.Certificate.Get(ctx, *req.CertID)
+				if err != nil {
+					failure(c, 404, "cert_not_found")
+					return
+				}
+				st["tls_sni"] = ct.Domain
+			}
+		}
+		if err = s.checkSettings(ctx, g, n.Kernel, n.Protocol, n.Network, n.Security, port, st); err != nil {
+			failSettings(c, err)
 			return
 		}
-		if target != nodeSetting(st, "reality_server_names") && !c.GetBool(dryRunKey) {
-			res, probeErr := s.gateProbe(ctx, g, contracts.ActionRealityProbe, map[string]any{"targets": []any{target}}, 50*time.Second)
-			if probeErr != nil || realityBest(res) != target {
-				failDetail(c, 422, "reality_probe_failed", "VPS 未能验证所选伪装目标", nil)
-				return
-			}
-		}
-		st["reality_dest"], st["reality_server_names"] = target+":443", target
-	}
-	if req.CertID != nil {
-		if *req.CertID == 0 {
-			if n.Security == "tls" {
-				failure(c, 400, "cert_required")
-				return
-			}
-		} else {
-			ct, err := s.Store.Ent.Certificate.Get(ctx, *req.CertID)
-			if err != nil {
-				failure(c, 404, "cert_not_found")
-				return
-			}
-			st["tls_sni"] = ct.Domain
-		}
-	}
-	if err = s.checkSettings(ctx, g, n.Kernel, n.Protocol, n.Network, n.Security, port, st); err != nil {
-		failSettings(c, err)
-		return
 	}
 	var selected *ent.Exit
 	var spec ExitSpec
@@ -941,18 +1168,30 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 			}
 			id = *req.ExitID
 		}
-		selected, spec, probe, err = s.validateExitSelection(ctx, g, n.ID, nil, id, req.Exit, id == n.ExitID, true, n.Kernel)
+		kernel := n.Kernel
+		if isRelayNode(n) {
+			kernel = "sing-box"
+		}
+		selected, spec, probe, err = s.validateExitSelection(ctx, g, n.ID, nil, id, req.Exit, id == n.ExitID, true, kernel)
 		if err != nil {
 			if s.deferExitChange(c, err) {
 				return
 			}
-			failErr(c, 422, err)
+			failWithPinError(c, 422, err)
 			return
 		}
 	}
 	if req.Enabled != nil && *req.Enabled && req.ExitID == nil && req.Exit == nil {
 		e, eerr := s.Store.Ent.Exit.Get(ctx, n.ExitID)
-		if eerr != nil || !e.Enabled {
+		if eerr != nil {
+			failure(c, 409, "exit_not_allowed")
+			return
+		}
+		if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
+			failWithPinError(c, 409, policyErr)
+			return
+		}
+		if !e.Enabled {
 			failure(c, 409, "exit_not_allowed")
 			return
 		}
@@ -963,54 +1202,105 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	if !jobCommit(c) {
 		return
 	}
-	tx, err := s.Store.Ent.Tx(ctx)
-	if err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
-	}
-	defer tx.Rollback()
-	if err = lockActiveGates(ctx, tx.Client(), g.ID); err == nil {
-		var current *ent.Gate
-		current, err = tx.Gate.Get(ctx, g.ID)
-		if err == nil {
-			err = s.checkPortDB(ctx, tx.Client(), current, port, n.ID)
-		}
-	}
-	if err != nil {
-		failInternal(c, 409, "node_conflict", err)
-		return
-	}
 	exitChanged := selected != nil || req.Exit != nil || req.ExitID != nil
 	newExit := exitChanged && selected == nil
 	exitID := n.ExitID
-	if newExit {
-		selected, err = s.persistExit(ctx, tx.Client(), g.ID, nil, "", spec, nil)
-	}
-	if err == nil && exitChanged {
-		exitID = selected.ID
-		err = s.bindApplied(ctx, tx.Client(), selected.ID, g.ID, spec, probe)
-	}
-	if err == nil {
-		m := tx.Node.UpdateOneID(n.ID).SetPort(port).SetSettings(st).SetExitID(exitID)
-		if req.Name != nil {
-			m.SetName(strings.TrimSpace(*req.Name))
+	var revokeRecorded bool
+	updateCommit := func(runCtx context.Context) error {
+		tx, txErr := s.Store.Ent.Tx(runCtx)
+		if txErr != nil {
+			return txErr
 		}
-		if req.Enabled != nil {
-			m.SetEnabled(*req.Enabled)
+		defer tx.Rollback()
+		if txErr = lockActiveGates(runCtx, tx.Client(), g.ID); txErr == nil && !isRelayNode(n) {
+			var current *ent.Gate
+			current, txErr = tx.Gate.Get(runCtx, g.ID)
+			if txErr == nil {
+				txErr = s.checkPortDB(runCtx, tx.Client(), current, port, n.ID)
+			}
 		}
-		if req.CertID != nil && *req.CertID > 0 {
-			m.SetCertID(*req.CertID)
-		} else if req.CertID != nil {
-			m.ClearCertID()
+		if txErr != nil {
+			return txErr
 		}
-		n, err = m.Save(ctx)
+		curSelected := selected
+		if exitChanged && curSelected != nil && curSelected.Tag != "direct" {
+			freshExit, gErr := tx.Exit.Get(runCtx, curSelected.ID)
+			if gErr != nil {
+				return gErr
+			}
+			if !freshExit.Enabled {
+				return errors.New("exit_not_allowed")
+			}
+			if pErr := checkExitPinPolicy(freshExit, g.ID); pErr != nil {
+				return pErr
+			}
+		}
+		if newExit {
+			curSelected, txErr = s.persistExit(runCtx, tx.Client(), g.ID, nil, "", spec, nil)
+		}
+		if txErr == nil && exitChanged {
+			exitID = curSelected.ID
+			txErr = s.bindApplied(runCtx, tx.Client(), curSelected.ID, g.ID, spec, probe)
+		}
+		var savedNode *ent.Node
+		if txErr == nil {
+			m := tx.Node.UpdateOneID(n.ID).SetSettings(st).SetExitID(exitID)
+			if isRelayNode(n) {
+				m.ClearPort()
+			} else {
+				m.SetPort(port)
+			}
+			if req.Name != nil {
+				m.SetName(strings.TrimSpace(*req.Name))
+			}
+			if req.Enabled != nil {
+				m.SetEnabled(*req.Enabled)
+			}
+			if req.CertID != nil && *req.CertID > 0 {
+				m.SetCertID(*req.CertID)
+			} else if req.CertID != nil {
+				m.ClearCertID()
+			}
+			savedNode, txErr = m.Save(runCtx)
+		}
+		recorded := false
+		if txErr == nil && previous.ExitID > 0 && previous.ExitID != exitID {
+			ug, gErr := tx.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Save(runCtx)
+			if gErr != nil {
+				txErr = gErr
+			} else if rErr := recordExitRevokePendingTx(runCtx, tx, previous.ExitID, g.ID, ug.ConfigRevision); rErr != nil {
+				txErr = rErr
+			} else {
+				recorded = true
+			}
+		}
+		if txErr == nil {
+			txErr = tx.Commit()
+		}
+		if txErr != nil {
+			return txErr
+		}
+		selected = curSelected
+		n = savedNode
+		revokeRecorded = recorded
+		return nil
 	}
-	if err == nil {
-		err = tx.Commit()
+	if exitChanged && selected != nil && selected.ID > 0 && selected.Tag != "direct" {
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), updateCommit)
+	} else {
+		err = updateCommit(ctx)
 	}
 	if err != nil {
+		var pe *exitPinError
+		if errors.As(err, &pe) {
+			failWithPinError(c, pe.Status, err)
+			return
+		}
 		failInternal(c, 409, "node_conflict", err)
 		return
+	}
+	if revokeRecorded {
+		s.publishOperationRevision(ctx, g.ID)
 	}
 	if newExit || probe != nil {
 		if err = s.refreshExit(ctx, selected, probe); err != nil {
@@ -1019,13 +1309,13 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		}
 	}
 
-	if n.Port != previous.Port || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID) {
+	if nodePort(n) != nodePort(previous) || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID) {
 		if err = s.invalidateDependentExitProbes(ctx, n.ID); err != nil {
 			failInternal(c, 500, "save_failed", err)
 			return
 		}
 	}
-	if n.Protocol != previous.Protocol {
+	if n.Protocol != previous.Protocol && !isRelayNode(n) {
 		if err = s.rewriteProbeSecret(ctx, n); err != nil {
 			failInternal(c, 500, "probe_credential_failed", err)
 			return
@@ -1036,7 +1326,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		warnings = append(warnings, "配置尚未下发，请在节点详情重试应用")
 	}
 	s.audit(c, "node.update", "node:"+itoa(n.ID), "ok")
-	if n.Port != previous.Port || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID) {
+	if !isRelayNode(n) && (nodePort(n) != nodePort(previous) || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID)) {
 		if n.Enabled && !req.SkipProbe {
 			if e := s.queueNodeProbe(ctx, n, c.GetInt("user_id")); e != nil {
 				warnings = append(warnings, "实测排队失败，请在节点详情重试")
@@ -1125,8 +1415,29 @@ func (s *Server) deleteNodeTransaction(ctx context.Context, c *gin.Context, n *e
 		dryRun(c, dryResult{Preview: preview})
 		return 0, false, nil
 	}
+	nodeRoutes, err := tx.Route.Query().Where(route.NodeIDEQ(n.ID)).All(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	droppedExits := []int{n.ExitID}
+	for _, ch := range chains {
+		droppedExits = append(droppedExits, ch.ExitID)
+	}
+	for _, rt := range nodeRoutes {
+		droppedExits = append(droppedExits, rt.ExitID)
+	}
 	if err = removeNodeTx(ctx, tx, n, chains); err == nil {
 		err = advanceRevocations(ctx, tx, []int{n.GateID})
+	}
+	if err == nil {
+		var ug *ent.Gate
+		if ug, err = tx.Gate.Get(ctx, n.GateID); err == nil {
+			for _, eid := range dedupeSortedInts(droppedExits) {
+				if err = recordExitRevokePendingTx(ctx, tx, eid, n.GateID, ug.ConfigRevision); err != nil {
+					break
+				}
+			}
+		}
 	}
 	if err != nil {
 		return 0, false, err

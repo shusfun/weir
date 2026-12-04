@@ -16,11 +16,12 @@ type Node struct{ ent.Schema }
 func (Node) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int("gate_id"),
+		field.Enum("role").Values("client", "relay").Default("client"),
 		field.String("name").MaxLen(100),
 		field.String("preset").MaxLen(64).Default(""),
 		field.String("kernel").MaxLen(16),
 		field.String("protocol").MaxLen(32),
-		field.Int("port"),
+		field.Int("port").Optional().Nillable(),
 		field.String("network").MaxLen(16).Default("tcp"),
 		field.String("security").MaxLen(16).Default("none"),
 		field.JSON("settings", map[string]any{}).Optional(),

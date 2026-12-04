@@ -55,7 +55,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 	bin, driver, binaryErr := deployedProbeBinary(s, ctx, "mihomo")
 	for _, id := range ids {
 		n, err := s.Store.Ent.Node.Get(ctx, id)
-		if err != nil || !n.Enabled {
+		if err != nil || !n.Enabled || isRelayNode(n) {
 			continue
 		}
 		g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
@@ -71,7 +71,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 				continue
 			}
 		}
-		r := reachResult{Status: "unknown", At: time.Now().UTC(), Revision: g.ConfigRevision, Host: g.PublicHost, Port: n.Port, Binding: binding, TraceID: trace.ID}
+		r := reachResult{Status: "unknown", At: time.Now().UTC(), Revision: g.ConfigRevision, Host: g.PublicHost, Port: nodePort(n), Binding: binding, TraceID: trace.ID}
 		c := candidate{n: n, g: g, result: r}
 		switch {
 		case colocated(g):

@@ -107,8 +107,8 @@ func (s *Server) testNodeWith(ctx context.Context, n *ent.Node, settings map[str
 		// 节点可能尚未保存（建节点前实测）：短时允许该 Gate 下载这张证书。
 		_ = s.Store.KV.Set(ctx, fmt.Sprintf("cert-grant:%d:%d", g.ID, cert.ID), "1", nodeTestTimeout+time.Minute)
 	}
-	probe := *n
-	probe.Settings, probe.Port = settings, 1
+	probe, probePort := *n, 1
+	probe.Settings, probe.Port = settings, &probePort
 	link, err := shareLink(&probe, "127.0.0.1", &ent.Credential{ID: 1, UUID: id, Password: password}, "test", cert)
 	if err != nil {
 		return nil, err

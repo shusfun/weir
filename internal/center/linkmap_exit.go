@@ -55,6 +55,7 @@ func (s *Server) fillExit(ctx context.Context, e *mapExit, address, probeOwner, 
 func redactExit(e *mapExit) {
 	e.Address, e.Members, e.Link = "", nil, ""
 	e.Place.IP, e.Place.Org, e.Place.ASN = "", "", 0
+	e.ToGate = 0
 	if e.Probe != nil {
 		p := *e.Probe
 		p.ExitIP, p.Error = "", ""

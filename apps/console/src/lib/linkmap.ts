@@ -17,11 +17,12 @@ export interface GeoPlace {
 }
 export interface MapNode {
   id: number;
+  role?: "client" | "relay";
   name: string;
   protocol: string;
   network: string;
   security: string;
-  port: number;
+  port: number | null;
   kernel?: string;
   enabled: boolean;
   ports?: PortNeed[];

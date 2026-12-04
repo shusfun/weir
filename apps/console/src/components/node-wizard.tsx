@@ -13,8 +13,8 @@ import { api, ApiError } from "../api";
 import { useFormAction } from "../lib/action";
 import { WaitText } from "./wait";
 import { field, useConsoleContext } from "../lib/console-context";
-import type { ExitSpec, Gate, NodeItem, Preset, PresetField } from "../lib/core";
-import { nodeReachSettled } from "../lib/core";
+import type { ExitSpec, Gate, NodeItem, NodeRole, Preset, PresetField } from "../lib/core";
+import { isRelayNode, nodeReachSettled } from "../lib/core";
 import { useCerts } from "./cert-manager";
 import { State } from "./feedback";
 import { exitErrorFields, exitKindName, probeText } from "./chain-exit";
@@ -56,6 +56,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   const presets = useStrictQuery({ queryKey: ["presets", gateId ?? 0, gate?.public_host ?? ""], queryFn: async ({ signal }) => (await api("/admin/presets?gate_id=" + gateId, "GET", undefined, { traceId, signal })).items as Preset[], enabled: !!gateId, staleTime: 0 });
   const me = useQuery({ queryKey: ["me-account"], queryFn: () => api("/me") as Promise<{ id: number }>, enabled: open });
   const certs = useCerts();
+  const [role, setRole] = useState<NodeRole>("client");
   const [preset, setPreset] = useState("vless-reality");
   const [certId, setCertId] = useState(0);
   const [exitId,setExitId]=useState(0);
@@ -70,21 +71,26 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   const [candidate, setCandidate] = useState<PendingExit | null>(null);
   const chosen = presets.data?.find((p) => p.id === preset);
   const chainExit = new Set((presets.data ?? []).filter((p) => p.chain_exit).map((p) => p.id));
-  const exits = nodes.filter((n) => n.enabled && n.gate_id !== gateId && chainExit.has(n.preset));
-  const exitFields = exitId ? { exit_not_allowed: "exit_id" } : exitErrorFields(chain.kind);
+  const exits = nodes.filter((n) => n.enabled && n.gate_id !== gateId && (isRelayNode(n) || chainExit.has(n.preset)));
+  const exitFields = exitId ? { exit_not_allowed: "exit_id", exit_pending_rebind: "exit_id", exit_pinned_to_other_gate: "exit_id" } : exitErrorFields(chain.kind);
   const errorFields: Record<string, string> = { port_in_use: "port", invalid_port: "port", no_free_port: "port", invalid_reality_target: "target", reality_probe_failed: "target", invalid_node_settings: "advanced", cert_unavailable: "cert",
-    gate_no_public_host: "gate", ...exitFields };
+    gate_no_public_host: "gate", relay_requires_uot: "gate", relay_node_no_public_listener: "gate", invalid_name: "name", ...exitFields };
   // 错误落在「高级」里的字段时自动展开，否则看不到。
   const [more, setMore] = useState(false);
   const save = useFormAction(
     (track) =>
-      api("/admin/nodes", "POST", {
-        gate_id: gateId, preset, name: name.trim(), port: Number(port) || 0, cert_id: certId || 0,
+      api("/admin/nodes", "POST", role === "relay" ? {
+        gate_id: gateId,
+        role: "relay",
+        name: name.trim(),
+        ...(exitId ? { exit_id: exitId } : { exit: chain }),
+      } : {
+        gate_id: gateId, role: "client", preset, name: name.trim(), port: Number(port) || 0, cert_id: certId || 0,
         reality_target: target.trim(), ...(exitId ? {exit_id:exitId}:{exit:chain}),
         settings: advanced, user_ids: me.data ? [me.data.id] : [],
       }, { ...track, traceId }) as Promise<(NodeItem & { shares?: Share[] }) | { pending: PendingExit }>,
     {
-      wait: () => ({ label: `正在 ${gate?.name ?? "VPS"} 上新建 ${chosen?.name ?? ""} 节点` }),
+      wait: () => ({ label: role === "relay" ? `正在 ${gate?.name ?? "VPS"} 上新建隐藏中转节点` : `正在 ${gate?.name ?? "VPS"} 上新建 ${chosen?.name ?? ""} 节点` }),
       fields: errorFields,
       onError: (e) => {
         const f = e instanceof ApiError ? errorFields[e.code] : undefined;
@@ -112,14 +118,14 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     },
   );
   const addressNeeded = !!gate && !gate.public_host;
-  const dirty = !shares && !candidate && (hostDraft !== null || preset !== "vless-reality" || name !== "" || port !== "" || target !== "" || certId !== 0 || exitId !== 0 || chain.kind !== "freedom" || Object.keys(advanced).length > 0);
+  const dirty = !shares && !candidate && (hostDraft !== null || role !== "client" || preset !== "vless-reality" || name !== "" || port !== "" || target !== "" || certId !== 0 || exitId !== 0 || chain.kind !== "freedom" || Object.keys(advanced).length > 0);
   const clearDirty = useUnsavedChanges(dirty);
   const discard = async () => !dirty || await confirm({ title: "放弃未保存修改？", description: "已保存的公网地址会保留，尚未创建的节点填写内容会丢失。", confirmText: "放弃修改", tone: "danger" });
   const changeGate = async (id: number) => {
     if (id === gateId || hostSaving.current || save.busy || !await discard()) return;
     clearDirty();
     setHostDraft(null); setSavedGate(null); address.reset(); save.reset();
-    setPreset("vless-reality"); setAdvanced({}); setCertId(0); setChain({ kind: "freedom" }); setExitId(0);
+    setRole("client"); setPreset("vless-reality"); setAdvanced({}); setCertId(0); setChain({ kind: "freedom" }); setExitId(0);
     setName(""); setPort(""); setTarget(""); setMore(false);
     setGateId(id);
   };
@@ -130,6 +136,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   };
   const reset = () => {
     setMore(false);
+    setRole("client");
     setChain({ kind: "freedom" });setExitId(0);
     setName("");
     setPort("");
@@ -151,11 +158,14 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     dialog: { title: "新建节点" },
     object: gate ? { type: "gate", name: gate.name, id: gate.id } : undefined,
     form: [
-      field("preset", "协议方案", chosen?.name), field("gate", "VPS", gate?.name), field("public_host", "公网地址", gate?.public_host || host), field("chain", "出口", exitKindName[chain.kind]),
+      field("role", "节点类型", role === "relay" ? "隐藏中转节点" : "客户端入口节点"),
+      ...(role === "client" ? [field("preset", "协议方案", chosen?.name)] : []),
+      field("gate", "VPS", gate?.name), field("public_host", "公网地址", gate?.public_host || host), field("chain", "出口", exitKindName[chain.kind]),
       ...(["socks5", "http", "https"].includes(chain.kind) ? [field("chain_address", "代理地址", chain.address), field("chain_port", "代理端口", chain.port), field("chain_password", "代理密码", chain.password, true)] : []),
       ...(chain.kind === "link" ? [field("chain_link", "节点链接", chain.link, true)] : []),
-      field("name", "节点名称", name), field("port", "端口", port), field("target", "伪装目标", target),
-      ...Object.entries(advanced).map(([k, v]) => field("set." + k, chosen?.fields?.find((f) => f.key === k)?.label ?? k, v)),
+      field("name", "节点名称", name),
+      ...(role === "client" ? [field("port", "端口", port), field("target", "伪装目标", target),
+        ...Object.entries(advanced).map(([k, v]) => field("set." + k, chosen?.fields?.find((f) => f.key === k)?.label ?? k, v))] : []),
     ],
   } : null);
   if (candidate) return <Dialog open={open} onOpenChange={(o) => !o && reset()}><DialogContent size="lg">
@@ -168,8 +178,12 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     return (
       <Dialog open={open} onOpenChange={(o) => !o && reset()}>
         <DialogContent size="lg">
-          <DialogTitle>节点已创建</DialogTitle>
-          <DialogDescription>VPS 应用配置约需数秒。已进入你和「全部节点」用户的订阅；其他用户到 <Link className="underline" to="/users" onClick={reset}>用户</Link> 里分配。</DialogDescription>
+          <DialogTitle>{isRelayNode(created) ? "隐藏中转节点已创建" : "节点已创建"}</DialogTitle>
+          <DialogDescription>
+            {isRelayNode(created)
+              ? "无公网监听端口，也不进入任何用户订阅；VPS 应用配置约需数秒。接下来可在其他入口节点中选用它作为落地。"
+              : <>VPS 应用配置约需数秒。已进入你和「全部节点」用户的订阅；其他用户到 <Link className="underline" to="/users" onClick={reset}>用户</Link> 里分配。</>}
+          </DialogDescription>
           {created && <CreatedAccess node={created} />}
           {created && created.exit.kind !== "freedom" && <small className="text-[var(--weir-ink-3)]">出口 {exitKindName[created.exit.kind]}：{probeText(created.exit.probe)}</small>}
           {shares.length > 0 && <ShareList shares={shares} leave={reset} />}
@@ -179,7 +193,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     );
   }
   const gateReady = !!gate?.public_host;
-  const protocolReady = gateReady && !presets.isPending && !presets.isFetching && !presets.error && !!chosen && chosen.available !== false;
+  const protocolReady = role === "relay" ? gateReady : (gateReady && !presets.isPending && !presets.isFetching && !presets.error && !!chosen && chosen.available !== false);
   const blocked = !protocolReady || address.busy || (chain.kind === "node" && exits.length === 0) || (chain.kind === "source" && (!chain.source_id || !chain.match));
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) void requestClose(); }}>
@@ -213,12 +227,42 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               <Input required value={host} onChange={(e) => { setHostDraft(e.target.value); address.reset(); }} placeholder="公网 IP 或域名" />
             </Field>
           )}
-          <Field label="协议" data-tour="node-preset">
-            <PresetChoice presets={presets} value={preset} onChange={(v) => { setPreset(v); setAdvanced({}); }} />
+          <Field label="节点类型" name="role">
+            <RadioGroup aria-label="节点类型" value={role} onValueChange={(v) => setRole(String(v) as NodeRole)} className="grid gap-2 sm:grid-cols-2">
+              <ChoiceCard selected={role === "client"} render={<label />} className="min-w-0 cursor-pointer">
+                <span className="flex items-center gap-2">
+                  <Radio value="client" />
+                  <strong className="truncate">客户端入口节点</strong>
+                </span>
+                <small className="text-[var(--weir-ink-3)]">分配公网端口与协议凭据，可分配给用户订阅</small>
+              </ChoiceCard>
+              <ChoiceCard selected={role === "relay"} render={<label />} className="min-w-0 cursor-pointer">
+                <span className="flex items-center gap-2">
+                  <Radio value="relay" />
+                  <strong className="truncate">隐藏中转落地节点</strong>
+                </span>
+                <small className="text-[var(--weir-ink-3)]">不开放公网入站、不进订阅，专供入口 VPS 经内部 UoT 转发</small>
+              </ChoiceCard>
+            </RadioGroup>
           </Field>
-          {chosen?.note && <Notice tone="warn">{chosen.note}</Notice>}
-          <ExitSelector gateId={gateId ?? 0} exitId={exitId} onExitId={id=>setExitId(id??0)} value={chain} onChange={setChain} admin sourcePath="/admin/chain-sources" nodes={exits} nodeHint="先在另一台 VPS 上创建 VLESS / VMess / Trojan 节点后即可选作中转落地。" />
+          {role === "client" ? (
+            <>
+              <Field label="协议" data-tour="node-preset">
+                <PresetChoice presets={presets} value={preset} onChange={(v) => { setPreset(v); setAdvanced({}); }} />
+              </Field>
+              {chosen?.note && <Notice tone="warn">{chosen.note}</Notice>}
+            </>
+          ) : (
+            <div className="stack">
+              <Notice tone="info">隐藏中转节点不监听公网端口、不生成客户端订阅链接，可作为多台入口 VPS 共享落地目标，通过内部加密 sing-box UoT 承载 TCP / UDP。</Notice>
+              <Field label="节点名称" name="name" hint="留空自动命名">
+                <Input maxLength={100} value={name} placeholder={gate ? `${gate.name} 中转` : ""} onChange={(e) => setName(e.target.value)} />
+              </Field>
+            </div>
+          )}
+          <ExitSelector gateId={gateId ?? 0} exitId={exitId} onExitId={id=>setExitId(id??0)} value={chain} onChange={setChain} admin sourcePath="/admin/chain-sources" nodes={exits} nodeHint="先在另一台 VPS 上创建节点或中转节点后即可选作中转落地。" />
           <small className="text-[var(--weir-ink-3)]">按网站分流在 <Link className="underline" to={gateId ? `/rules?gate=${gateId}` : "/rules"}>规则</Link> 配置；单个用户自己的链式出口在 <Link className="underline" to="/proxy">客户端分流</Link>。</small>
+          {role === "client" && (
           <div data-tour="node-options"><Collapsible key={more ? "more" : "less"} title="高级：名称、端口、证书" defaultOpen={more}>
             <div className="grid gap-[var(--weir-gap-9)] pt-1">
               <FormGrid>
@@ -254,6 +298,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               )}
             </div>
           </Collapsible></div>
+          )}
           <DialogFooter error={address.error || save.error} status={save.wait && <WaitText wait={save.wait} />}>
             <Button type="button" variant="ghost" disabled={save.busy || address.busy} onClick={() => void requestClose()}>取消</Button>
             {addressNeeded
@@ -278,6 +323,14 @@ function CreatedAccess({ node }: { node: NodeItem }) {
     refetchInterval: (query) => (checked(query.state.data) && query.state.data?.test?.status !== "pending" || Date.now() - since > 100_000 ? false : 2000),
   });
   const n = q.data ?? node;
+  if (isRelayNode(n)) {
+    return (
+      <div className="stack">
+        <Notice tone="ok">隐藏中转节点已保存，内部加密 UoT 将随 VPS 配置同步就绪，无需公网探活。</Notice>
+        {n.warnings?.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
+      </div>
+    );
+  }
   const done = checked(n);
   const reach = n.readiness?.state === "credentials" ? { status: "unknown" as const, why: n.readiness.why } : done ? n.reach : { status: "unknown" as const, why: Date.now() - since > 100_000 ? n.readiness?.why || "100 秒内没有得到检查结果，稍后在节点详情里查看" : "正在检查：等 VPS 应用新配置后从中心连接一次" };
   return <div className="stack"><Notice tone="ok">节点已保存，端口 {n.port}。配置{n.application?.state === "applied" ? "已应用" : n.application?.state === "failed" ? "应用失败" : "待应用"}，实测会在后台进行。</Notice>{n.warnings?.map(w => <Notice key={w} tone="warn">{w}</Notice>)}<NodeAccess ports={n.ports} reach={reach} /><NodeTestControl node={n} detail /></div>;

@@ -23,6 +23,9 @@ type pendingNodeProbe struct {
 const pendingNodeProbePrefix = "pending-node-probe:"
 
 func (s *Server) queueNodeProbe(ctx context.Context, n *ent.Node, actor int) error {
+	if isRelayNode(n) {
+		return nil
+	}
 	g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
 	if err != nil {
 		return err

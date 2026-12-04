@@ -65,7 +65,7 @@ func TestPendingNodeProbeRestoresDeduplicatesAndInvalidates(t *testing.T) {
 	if err := s.queueNodeProbe(ctx, n, 1); err != nil {
 		t.Fatal(err)
 	}
-	s.Store.Ent.Node.UpdateOne(n).SetPort(n.Port + 100).ExecX(ctx)
+	s.Store.Ent.Node.UpdateOne(n).SetPort(nodePort(n) + 100).ExecX(ctx)
 	s.resumePendingNodeProbes(ctx)
 	if _, ok, _ := s.Store.KV.Get(ctx, key); ok || calls.Load() != 1 {
 		t.Fatal("配置变化后旧队列未失效")

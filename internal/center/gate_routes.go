@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/shusfun/weir/internal/store/ent"
-	"github.com/shusfun/weir/internal/store/ent/credential"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/route"
 	"github.com/shusfun/weir/packages/contracts"
@@ -16,23 +15,6 @@ const (
 	adminRouteBase = 1000
 	nodeRouteBase  = 1_000_000
 )
-
-// exitFor 生成「经另一节点出去」的出口：出口节点必须启用、所在 Gate 有公网地址、内部凭据已生成。
-func (s *Server) exitFor(ctx context.Context, tag string, exitID int, key string) (contracts.Outbound, error) {
-	exit, err := s.Store.Ent.Node.Get(ctx, exitID)
-	if err != nil || !exit.Enabled {
-		return contracts.Outbound{}, fmt.Errorf("出口节点 %d 不可用", exitID)
-	}
-	eg, err := s.Store.Ent.Gate.Get(ctx, exit.GateID)
-	if err != nil {
-		return contracts.Outbound{}, err
-	}
-	cred, err := s.Store.Ent.Credential.Query().Where(credential.StatsKeyEQ(key), credential.NodeIDEQ(exitID)).Only(ctx)
-	if err != nil {
-		return contracts.Outbound{}, fmt.Errorf("出口节点 %d 的内部凭据尚未生成", exitID)
-	}
-	return nodeExit(tag, exit, eg.PublicHost, cred)
-}
 
 // fixedExit 生成填写的出口（SOCKS5 / HTTP / HTTPS 代理或单条节点链接）；凭据与链接是加密保存的。
 func (s *Server) fixedExit(kind, address string, port int, username, sealedPassword, sealedLink string) (contracts.Outbound, error) {
@@ -55,10 +37,11 @@ func (s *Server) fixedExit(kind, address string, port int, username, sealedPassw
 }
 
 // compileRoutes 的优先级是用户链路、管理员选择性分流、节点默认出口。
-func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.GateConfig, nodes []*ent.Node, chainKeys map[int][]string) error {
+// 它同时返回每个启用节点的入站专属路由映射（供 UoT 接收器复用到 client 与 relay 节点）。
+func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.GateConfig, nodes []*ent.Node, chainKeys map[int][]string) (map[int][]contracts.Route, error) {
 	used, err := s.exitsUsedOnGate(ctx, g.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ids := []int{}
 	for id := range used {
@@ -68,7 +51,7 @@ func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.
 	if len(ids) > 0 {
 		es, err = s.Store.Ent.Exit.Query().Where(entexit.IDIn(ids...)).Order(ent.Asc(entexit.FieldID)).All(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	byID := map[int]*ent.Exit{}
@@ -96,7 +79,7 @@ func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.
 		keys := chainKeys[id]
 		ch, err := s.Store.Ent.Chain.Get(ctx, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		e := byID[ch.ExitID]
 		if e == nil || broken[ch.ExitID] != nil {
@@ -121,12 +104,17 @@ func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.
 	}
 	rules, err := s.Store.Ent.Route.Query().Where(route.GateIDEQ(g.ID), route.EnabledEQ(true)).Order(ent.Asc(route.FieldPriority), ent.Asc(route.FieldID)).All(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	nodeByID := map[int]*ent.Node{}
+	for _, n := range nodes {
+		nodeByID[n.ID] = n
+	}
+	nodeRoutes := map[int][]contracts.Route{}
 	for _, r := range rules {
 		e := byID[r.ExitID]
 		if e == nil {
-			return fmt.Errorf("分流规则 %d 的出口不可用", r.ID)
+			return nil, fmt.Errorf("分流规则 %d 的出口不可用", r.ID)
 		}
 		// Each rule owns an execution outlet, including direct and group members.
 		// Reusing the exit tag would charge its full traffic to every referencing rule.
@@ -146,7 +134,16 @@ func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.
 			base.InboundTag = nodeTag(*r.NodeID)
 		}
 		if r.UserID == nil {
+			if r.NodeID != nil {
+				nodeRoutes[*r.NodeID] = append(nodeRoutes[*r.NodeID], base)
+				if !clientAuthorizableNode(nodeByID[*r.NodeID]) {
+					continue
+				}
+			}
 			add(base)
+			continue
+		}
+		if r.NodeID != nil && !clientAuthorizableNode(nodeByID[*r.NodeID]) {
 			continue
 		}
 		for _, c := range cfg.Credentials {
@@ -160,11 +157,15 @@ func (s *Server) compileRoutes(ctx context.Context, g *ent.Gate, cfg *contracts.
 	for _, n := range nodes {
 		e := byID[n.ExitID]
 		if e == nil {
-			return fmt.Errorf("节点 %d 的出口不可用", n.ID)
+			return nil, fmt.Errorf("节点 %d 的出口不可用", n.ID)
 		}
 		if e.Tag != "direct" {
-			add(contracts.Route{InboundTag: nodeTag(n.ID), OutboundTag: e.Tag, Priority: nodeRouteBase})
+			nr := contracts.Route{InboundTag: nodeTag(n.ID), OutboundTag: e.Tag, Priority: nodeRouteBase}
+			nodeRoutes[n.ID] = append(nodeRoutes[n.ID], nr)
+			if clientAuthorizableNode(n) {
+				add(nr)
+			}
 		}
 	}
-	return nil
+	return nodeRoutes, nil
 }

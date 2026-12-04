@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
@@ -48,7 +49,9 @@ func (s *Server) userNodeIDs(ctx context.Context, u *ent.User) (map[int]*ent.Nod
 	}
 	out := make(map[int]*ent.Node, len(nodes))
 	for _, n := range nodes {
-		out[n.ID] = n
+		if clientAuthorizableNode(n) {
+			out[n.ID] = n
+		}
 	}
 	return out, nil
 }
@@ -325,15 +328,25 @@ func (s *Server) gatesOf(ctx context.Context, nodeIDs map[int]bool) ([]int, erro
 	return out, nil
 }
 
-// syncInternalLocked 维护链式代理出口节点上的系统内部凭据：节点链（nodex-）与用户链（chainx-）。
+// syncInternalLocked 维护链式代理出口节点上的系统内部凭据：节点链（nodex-）、共享 UoT 凭据（exitx-*-n*-g*）与用户链（chainx-）。
 func (s *Server) syncInternalLocked(ctx context.Context) ([]int, error) {
 	desired := map[string]int{} // stats key → 出口节点
 	es, err := s.Store.Ent.Exit.Query().Where(entexit.KindEQ(entexit.KindNode), entexit.EnabledEQ(true), entexit.ExitNodeIDNotNil()).All(ctx)
 	if err != nil {
 		return nil, err
 	}
+	uotGates, uotCreds, err := s.syncUoT(ctx, es)
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range es {
-		desired[exitCredentialKey(e.ID)] = *e.ExitNodeID
+		exitNode, getErr := s.Store.Ent.Node.Get(ctx, *e.ExitNodeID)
+		if getErr == nil && !isRelayNode(exitNode) {
+			desired[exitCredentialKey(e.ID)] = *e.ExitNodeID
+		}
+	}
+	for k, nid := range uotCreds {
+		desired[k] = nid
 	}
 	existing, err := s.Store.Ent.Credential.Query().Where(credential.InternalEQ(true), credential.PurposeNEQ("probe")).All(ctx)
 	if err != nil {
@@ -345,17 +358,40 @@ func (s *Server) syncInternalLocked(ctx context.Context) ([]int, error) {
 			delete(desired, c.StatsKey)
 			continue
 		}
+		if strings.HasPrefix(c.StatsKey, "exitx-") {
+			deleted, err := s.deleteUnusedUoTCredential(ctx, c)
+			if err != nil {
+				return nil, err
+			}
+			if deleted {
+				touched[c.NodeID] = true
+			}
+			continue
+		}
 		if err = s.Store.Ent.Credential.DeleteOne(c).Exec(ctx); err != nil {
 			return nil, err
 		}
 		touched[c.NodeID] = true
 	}
 	for key, exitID := range desired {
+		if strings.HasPrefix(key, "exitx-") {
+			exists, err := s.Store.Ent.Credential.Query().Where(credential.NodeIDEQ(exitID), credential.StatsKeyEQ(key), credential.InternalEQ(true)).Exist(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if exists {
+				continue
+			}
+		}
 		exit, err := s.Store.Ent.Node.Get(ctx, exitID)
 		if err != nil {
 			continue // 出口节点已删除：编译配置时该链会被撤下并提示
 		}
-		id, password := newSecret(exit.Protocol)
+		proto := exit.Protocol
+		if proto == "" {
+			proto = "shadowsocks"
+		}
+		id, password := newSecret(proto)
 		if _, err = s.Store.Ent.Credential.Create().SetNodeID(exitID).SetStatsKey(key).SetUUID(id).SetPassword(password).SetInternal(true).Save(ctx); err != nil {
 			return nil, err
 		}
@@ -365,8 +401,7 @@ func (s *Server) syncInternalLocked(ctx context.Context) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	uotGates, err := s.syncUoT(ctx, es)
-	return append(gates, uotGates...), err
+	return append(gates, uotGates...), nil
 }
 
 // reconcileCredentialJournal also covers deleted users whose last revocation

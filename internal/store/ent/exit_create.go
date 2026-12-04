@@ -198,6 +198,90 @@ func (_c *ExitCreate) SetNillablePolicyType(v *string) *ExitCreate {
 	return _c
 }
 
+// SetPinMode sets the "pin_mode" field.
+func (_c *ExitCreate) SetPinMode(v exit.PinMode) *ExitCreate {
+	_c.mutation.SetPinMode(v)
+	return _c
+}
+
+// SetNillablePinMode sets the "pin_mode" field if the given value is not nil.
+func (_c *ExitCreate) SetNillablePinMode(v *exit.PinMode) *ExitCreate {
+	if v != nil {
+		_c.SetPinMode(*v)
+	}
+	return _c
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (_c *ExitCreate) SetPinnedGateID(v int) *ExitCreate {
+	_c.mutation.SetPinnedGateID(v)
+	return _c
+}
+
+// SetNillablePinnedGateID sets the "pinned_gate_id" field if the given value is not nil.
+func (_c *ExitCreate) SetNillablePinnedGateID(v *int) *ExitCreate {
+	if v != nil {
+		_c.SetPinnedGateID(*v)
+	}
+	return _c
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (_c *ExitCreate) SetPinnedGateName(v string) *ExitCreate {
+	_c.mutation.SetPinnedGateName(v)
+	return _c
+}
+
+// SetNillablePinnedGateName sets the "pinned_gate_name" field if the given value is not nil.
+func (_c *ExitCreate) SetNillablePinnedGateName(v *string) *ExitCreate {
+	if v != nil {
+		_c.SetPinnedGateName(*v)
+	}
+	return _c
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (_c *ExitCreate) SetPolicyVersion(v int64) *ExitCreate {
+	_c.mutation.SetPolicyVersion(v)
+	return _c
+}
+
+// SetNillablePolicyVersion sets the "policy_version" field if the given value is not nil.
+func (_c *ExitCreate) SetNillablePolicyVersion(v *int64) *ExitCreate {
+	if v != nil {
+		_c.SetPolicyVersion(*v)
+	}
+	return _c
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (_c *ExitCreate) SetExpiresAt(v time.Time) *ExitCreate {
+	_c.mutation.SetExpiresAt(v)
+	return _c
+}
+
+// SetNillableExpiresAt sets the "expires_at" field if the given value is not nil.
+func (_c *ExitCreate) SetNillableExpiresAt(v *time.Time) *ExitCreate {
+	if v != nil {
+		_c.SetExpiresAt(*v)
+	}
+	return _c
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (_c *ExitCreate) SetBillingNote(v string) *ExitCreate {
+	_c.mutation.SetBillingNote(v)
+	return _c
+}
+
+// SetNillableBillingNote sets the "billing_note" field if the given value is not nil.
+func (_c *ExitCreate) SetNillableBillingNote(v *string) *ExitCreate {
+	if v != nil {
+		_c.SetBillingNote(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *ExitCreate) SetCreatedAt(v time.Time) *ExitCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -339,6 +423,22 @@ func (_c *ExitCreate) defaults() {
 		v := exit.DefaultPolicyType
 		_c.mutation.SetPolicyType(v)
 	}
+	if _, ok := _c.mutation.PinMode(); !ok {
+		v := exit.DefaultPinMode
+		_c.mutation.SetPinMode(v)
+	}
+	if _, ok := _c.mutation.PinnedGateName(); !ok {
+		v := exit.DefaultPinnedGateName
+		_c.mutation.SetPinnedGateName(v)
+	}
+	if _, ok := _c.mutation.PolicyVersion(); !ok {
+		v := exit.DefaultPolicyVersion
+		_c.mutation.SetPolicyVersion(v)
+	}
+	if _, ok := _c.mutation.BillingNote(); !ok {
+		v := exit.DefaultBillingNote
+		_c.mutation.SetBillingNote(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := exit.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -405,6 +505,33 @@ func (_c *ExitCreate) check() error {
 	if v, ok := _c.mutation.PolicyType(); ok {
 		if err := exit.PolicyTypeValidator(v); err != nil {
 			return &ValidationError{Name: "policy_type", err: fmt.Errorf(`ent: validator failed for field "Exit.policy_type": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.PinMode(); !ok {
+		return &ValidationError{Name: "pin_mode", err: errors.New(`ent: missing required field "Exit.pin_mode"`)}
+	}
+	if v, ok := _c.mutation.PinMode(); ok {
+		if err := exit.PinModeValidator(v); err != nil {
+			return &ValidationError{Name: "pin_mode", err: fmt.Errorf(`ent: validator failed for field "Exit.pin_mode": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.PinnedGateName(); !ok {
+		return &ValidationError{Name: "pinned_gate_name", err: errors.New(`ent: missing required field "Exit.pinned_gate_name"`)}
+	}
+	if v, ok := _c.mutation.PinnedGateName(); ok {
+		if err := exit.PinnedGateNameValidator(v); err != nil {
+			return &ValidationError{Name: "pinned_gate_name", err: fmt.Errorf(`ent: validator failed for field "Exit.pinned_gate_name": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.PolicyVersion(); !ok {
+		return &ValidationError{Name: "policy_version", err: errors.New(`ent: missing required field "Exit.policy_version"`)}
+	}
+	if _, ok := _c.mutation.BillingNote(); !ok {
+		return &ValidationError{Name: "billing_note", err: errors.New(`ent: missing required field "Exit.billing_note"`)}
+	}
+	if v, ok := _c.mutation.BillingNote(); ok {
+		if err := exit.BillingNoteValidator(v); err != nil {
+			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Exit.billing_note": %w`, err)}
 		}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
@@ -492,6 +619,30 @@ func (_c *ExitCreate) createSpec() (*Exit, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.PolicyType(); ok {
 		_spec.SetField(exit.FieldPolicyType, field.TypeString, value)
 		_node.PolicyType = value
+	}
+	if value, ok := _c.mutation.PinMode(); ok {
+		_spec.SetField(exit.FieldPinMode, field.TypeEnum, value)
+		_node.PinMode = value
+	}
+	if value, ok := _c.mutation.PinnedGateID(); ok {
+		_spec.SetField(exit.FieldPinnedGateID, field.TypeInt, value)
+		_node.PinnedGateID = &value
+	}
+	if value, ok := _c.mutation.PinnedGateName(); ok {
+		_spec.SetField(exit.FieldPinnedGateName, field.TypeString, value)
+		_node.PinnedGateName = value
+	}
+	if value, ok := _c.mutation.PolicyVersion(); ok {
+		_spec.SetField(exit.FieldPolicyVersion, field.TypeInt64, value)
+		_node.PolicyVersion = value
+	}
+	if value, ok := _c.mutation.ExpiresAt(); ok {
+		_spec.SetField(exit.FieldExpiresAt, field.TypeTime, value)
+		_node.ExpiresAt = &value
+	}
+	if value, ok := _c.mutation.BillingNote(); ok {
+		_spec.SetField(exit.FieldBillingNote, field.TypeString, value)
+		_node.BillingNote = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(exit.FieldCreatedAt, field.TypeTime, value)
@@ -829,6 +980,102 @@ func (u *ExitUpsert) UpdatePolicyType() *ExitUpsert {
 	return u
 }
 
+// SetPinMode sets the "pin_mode" field.
+func (u *ExitUpsert) SetPinMode(v exit.PinMode) *ExitUpsert {
+	u.Set(exit.FieldPinMode, v)
+	return u
+}
+
+// UpdatePinMode sets the "pin_mode" field to the value that was provided on create.
+func (u *ExitUpsert) UpdatePinMode() *ExitUpsert {
+	u.SetExcluded(exit.FieldPinMode)
+	return u
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (u *ExitUpsert) SetPinnedGateID(v int) *ExitUpsert {
+	u.Set(exit.FieldPinnedGateID, v)
+	return u
+}
+
+// UpdatePinnedGateID sets the "pinned_gate_id" field to the value that was provided on create.
+func (u *ExitUpsert) UpdatePinnedGateID() *ExitUpsert {
+	u.SetExcluded(exit.FieldPinnedGateID)
+	return u
+}
+
+// AddPinnedGateID adds v to the "pinned_gate_id" field.
+func (u *ExitUpsert) AddPinnedGateID(v int) *ExitUpsert {
+	u.Add(exit.FieldPinnedGateID, v)
+	return u
+}
+
+// ClearPinnedGateID clears the value of the "pinned_gate_id" field.
+func (u *ExitUpsert) ClearPinnedGateID() *ExitUpsert {
+	u.SetNull(exit.FieldPinnedGateID)
+	return u
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (u *ExitUpsert) SetPinnedGateName(v string) *ExitUpsert {
+	u.Set(exit.FieldPinnedGateName, v)
+	return u
+}
+
+// UpdatePinnedGateName sets the "pinned_gate_name" field to the value that was provided on create.
+func (u *ExitUpsert) UpdatePinnedGateName() *ExitUpsert {
+	u.SetExcluded(exit.FieldPinnedGateName)
+	return u
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (u *ExitUpsert) SetPolicyVersion(v int64) *ExitUpsert {
+	u.Set(exit.FieldPolicyVersion, v)
+	return u
+}
+
+// UpdatePolicyVersion sets the "policy_version" field to the value that was provided on create.
+func (u *ExitUpsert) UpdatePolicyVersion() *ExitUpsert {
+	u.SetExcluded(exit.FieldPolicyVersion)
+	return u
+}
+
+// AddPolicyVersion adds v to the "policy_version" field.
+func (u *ExitUpsert) AddPolicyVersion(v int64) *ExitUpsert {
+	u.Add(exit.FieldPolicyVersion, v)
+	return u
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (u *ExitUpsert) SetExpiresAt(v time.Time) *ExitUpsert {
+	u.Set(exit.FieldExpiresAt, v)
+	return u
+}
+
+// UpdateExpiresAt sets the "expires_at" field to the value that was provided on create.
+func (u *ExitUpsert) UpdateExpiresAt() *ExitUpsert {
+	u.SetExcluded(exit.FieldExpiresAt)
+	return u
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (u *ExitUpsert) ClearExpiresAt() *ExitUpsert {
+	u.SetNull(exit.FieldExpiresAt)
+	return u
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (u *ExitUpsert) SetBillingNote(v string) *ExitUpsert {
+	u.Set(exit.FieldBillingNote, v)
+	return u
+}
+
+// UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
+func (u *ExitUpsert) UpdateBillingNote() *ExitUpsert {
+	u.SetExcluded(exit.FieldBillingNote)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -1123,6 +1370,118 @@ func (u *ExitUpsertOne) SetPolicyType(v string) *ExitUpsertOne {
 func (u *ExitUpsertOne) UpdatePolicyType() *ExitUpsertOne {
 	return u.Update(func(s *ExitUpsert) {
 		s.UpdatePolicyType()
+	})
+}
+
+// SetPinMode sets the "pin_mode" field.
+func (u *ExitUpsertOne) SetPinMode(v exit.PinMode) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPinMode(v)
+	})
+}
+
+// UpdatePinMode sets the "pin_mode" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdatePinMode() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePinMode()
+	})
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (u *ExitUpsertOne) SetPinnedGateID(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPinnedGateID(v)
+	})
+}
+
+// AddPinnedGateID adds v to the "pinned_gate_id" field.
+func (u *ExitUpsertOne) AddPinnedGateID(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddPinnedGateID(v)
+	})
+}
+
+// UpdatePinnedGateID sets the "pinned_gate_id" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdatePinnedGateID() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePinnedGateID()
+	})
+}
+
+// ClearPinnedGateID clears the value of the "pinned_gate_id" field.
+func (u *ExitUpsertOne) ClearPinnedGateID() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.ClearPinnedGateID()
+	})
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (u *ExitUpsertOne) SetPinnedGateName(v string) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPinnedGateName(v)
+	})
+}
+
+// UpdatePinnedGateName sets the "pinned_gate_name" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdatePinnedGateName() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePinnedGateName()
+	})
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (u *ExitUpsertOne) SetPolicyVersion(v int64) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPolicyVersion(v)
+	})
+}
+
+// AddPolicyVersion adds v to the "policy_version" field.
+func (u *ExitUpsertOne) AddPolicyVersion(v int64) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddPolicyVersion(v)
+	})
+}
+
+// UpdatePolicyVersion sets the "policy_version" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdatePolicyVersion() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePolicyVersion()
+	})
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (u *ExitUpsertOne) SetExpiresAt(v time.Time) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetExpiresAt(v)
+	})
+}
+
+// UpdateExpiresAt sets the "expires_at" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdateExpiresAt() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateExpiresAt()
+	})
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (u *ExitUpsertOne) ClearExpiresAt() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.ClearExpiresAt()
+	})
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (u *ExitUpsertOne) SetBillingNote(v string) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetBillingNote(v)
+	})
+}
+
+// UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdateBillingNote() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateBillingNote()
 	})
 }
 
@@ -1586,6 +1945,118 @@ func (u *ExitUpsertBulk) SetPolicyType(v string) *ExitUpsertBulk {
 func (u *ExitUpsertBulk) UpdatePolicyType() *ExitUpsertBulk {
 	return u.Update(func(s *ExitUpsert) {
 		s.UpdatePolicyType()
+	})
+}
+
+// SetPinMode sets the "pin_mode" field.
+func (u *ExitUpsertBulk) SetPinMode(v exit.PinMode) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPinMode(v)
+	})
+}
+
+// UpdatePinMode sets the "pin_mode" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdatePinMode() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePinMode()
+	})
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (u *ExitUpsertBulk) SetPinnedGateID(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPinnedGateID(v)
+	})
+}
+
+// AddPinnedGateID adds v to the "pinned_gate_id" field.
+func (u *ExitUpsertBulk) AddPinnedGateID(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddPinnedGateID(v)
+	})
+}
+
+// UpdatePinnedGateID sets the "pinned_gate_id" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdatePinnedGateID() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePinnedGateID()
+	})
+}
+
+// ClearPinnedGateID clears the value of the "pinned_gate_id" field.
+func (u *ExitUpsertBulk) ClearPinnedGateID() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.ClearPinnedGateID()
+	})
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (u *ExitUpsertBulk) SetPinnedGateName(v string) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPinnedGateName(v)
+	})
+}
+
+// UpdatePinnedGateName sets the "pinned_gate_name" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdatePinnedGateName() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePinnedGateName()
+	})
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (u *ExitUpsertBulk) SetPolicyVersion(v int64) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetPolicyVersion(v)
+	})
+}
+
+// AddPolicyVersion adds v to the "policy_version" field.
+func (u *ExitUpsertBulk) AddPolicyVersion(v int64) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddPolicyVersion(v)
+	})
+}
+
+// UpdatePolicyVersion sets the "policy_version" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdatePolicyVersion() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdatePolicyVersion()
+	})
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (u *ExitUpsertBulk) SetExpiresAt(v time.Time) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetExpiresAt(v)
+	})
+}
+
+// UpdateExpiresAt sets the "expires_at" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdateExpiresAt() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateExpiresAt()
+	})
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (u *ExitUpsertBulk) ClearExpiresAt() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.ClearExpiresAt()
+	})
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (u *ExitUpsertBulk) SetBillingNote(v string) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetBillingNote(v)
+	})
+}
+
+// UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdateBillingNote() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateBillingNote()
 	})
 }
 

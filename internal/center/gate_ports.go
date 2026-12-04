@@ -31,7 +31,9 @@ func (s *Server) gateOwnPortsDB(ctx context.Context, db *ent.Client, g *ent.Gate
 		return nil, err
 	}
 	for _, n := range nodes {
-		own[n.Port] = true
+		if p := nodePort(n); p > 0 {
+			own[p] = true
+		}
 	}
 	managed, err := s.gateManagedPortsDB(ctx, db, g)
 	if err != nil {
@@ -245,12 +247,25 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 		if p.Port, err = pickPort(own, taken); err != nil {
 			return err
 		}
-		p.Ready, p.ReceiverRevision = false, g.ConfigRevision+1
+		if p.Probe {
+			if err = db.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+				return err
+			}
+			return db.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(ctx)
+		}
+		entryGates := map[int]bool{}
+		for i := range p.Entries {
+			p.Entries[i].Ready = false
+			p.Entries[i].ReceiverRevision = g.ConfigRevision + 1
+			entryGates[p.Entries[i].EntryID] = true
+		}
 		if err = db.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
 			return err
 		}
-		if err = db.Gate.UpdateOneID(p.EntryID).AddConfigRevision(1).Exec(ctx); err != nil {
-			return err
+		for entryID := range entryGates {
+			if err = db.Gate.UpdateOneID(entryID).AddConfigRevision(1).Exec(ctx); err != nil && !ent.IsNotFound(err) {
+				return err
+			}
 		}
 		return db.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(ctx)
 	}

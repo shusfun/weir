@@ -167,7 +167,7 @@ func TestGatePairConfigMeterAndRevoke(t *testing.T) {
 	done := make(chan contracts.GateConfig, 1)
 	go func() { done <- g.config(cfg.Revision) }()
 	time.Sleep(200 * time.Millisecond)
-	if w := admin.do("PATCH", "/api/v1/admin/gates/"+itoa(int(g.id)), map[string]string{"name": "HK-01"}, nil); w.Code != 200 {
+	if w := admin.do("PATCH", "/api/v1/admin/gates/"+itoa(int(g.id)), map[string]string{"name": "HK-01", "public_host": "203.0.113.250"}, nil); w.Code != 200 {
 		t.Fatalf("update gate = %d", w.Code)
 	}
 	select {
@@ -226,7 +226,7 @@ func TestGatePairConfigMeterAndRevoke(t *testing.T) {
 	// Gate 报告端口被占用：中心给节点换端口并提高配置版本。
 	before := s.Store.Ent.Gate.GetX(ctx, gate.ID).ConfigRevision
 	g.call("POST", "/api/v1/agent/state", contracts.GateState{AppliedRevision: cfg.Revision, ConflictPort: port})
-	if moved := s.Store.Ent.Node.GetX(ctx, n.ID).Port; moved == port {
+	if moved := nodePort(s.Store.Ent.Node.GetX(ctx, n.ID)); moved == port {
 		t.Fatal("conflicting node port not reassigned")
 	}
 	if after := s.Store.Ent.Gate.GetX(ctx, gate.ID).ConfigRevision; after <= before {

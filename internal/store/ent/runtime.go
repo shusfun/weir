@@ -270,8 +270,24 @@ func init() {
 	exit.DefaultPolicyType = exitDescPolicyType.Default.(string)
 	// exit.PolicyTypeValidator is a validator for the "policy_type" field. It is called by the builders before save.
 	exit.PolicyTypeValidator = exitDescPolicyType.Validators[0].(func(string) error)
+	// exitDescPinnedGateName is the schema descriptor for pinned_gate_name field.
+	exitDescPinnedGateName := exitFields[16].Descriptor()
+	// exit.DefaultPinnedGateName holds the default value on creation for the pinned_gate_name field.
+	exit.DefaultPinnedGateName = exitDescPinnedGateName.Default.(string)
+	// exit.PinnedGateNameValidator is a validator for the "pinned_gate_name" field. It is called by the builders before save.
+	exit.PinnedGateNameValidator = exitDescPinnedGateName.Validators[0].(func(string) error)
+	// exitDescPolicyVersion is the schema descriptor for policy_version field.
+	exitDescPolicyVersion := exitFields[17].Descriptor()
+	// exit.DefaultPolicyVersion holds the default value on creation for the policy_version field.
+	exit.DefaultPolicyVersion = exitDescPolicyVersion.Default.(int64)
+	// exitDescBillingNote is the schema descriptor for billing_note field.
+	exitDescBillingNote := exitFields[19].Descriptor()
+	// exit.DefaultBillingNote holds the default value on creation for the billing_note field.
+	exit.DefaultBillingNote = exitDescBillingNote.Default.(string)
+	// exit.BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
+	exit.BillingNoteValidator = exitDescBillingNote.Validators[0].(func(string) error)
 	// exitDescCreatedAt is the schema descriptor for created_at field.
-	exitDescCreatedAt := exitFields[14].Descriptor()
+	exitDescCreatedAt := exitFields[20].Descriptor()
 	// exit.DefaultCreatedAt holds the default value on creation for the created_at field.
 	exit.DefaultCreatedAt = exitDescCreatedAt.Default.(func() time.Time)
 	exitbindingFields := schema.ExitBinding{}.Fields()
@@ -386,8 +402,14 @@ func init() {
 	gateDescMeterSeq := gateFields[23].Descriptor()
 	// gate.DefaultMeterSeq holds the default value on creation for the meter_seq field.
 	gate.DefaultMeterSeq = gateDescMeterSeq.Default.(int64)
+	// gateDescBillingNote is the schema descriptor for billing_note field.
+	gateDescBillingNote := gateFields[25].Descriptor()
+	// gate.DefaultBillingNote holds the default value on creation for the billing_note field.
+	gate.DefaultBillingNote = gateDescBillingNote.Default.(string)
+	// gate.BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
+	gate.BillingNoteValidator = gateDescBillingNote.Validators[0].(func(string) error)
 	// gateDescCreatedAt is the schema descriptor for created_at field.
-	gateDescCreatedAt := gateFields[24].Descriptor()
+	gateDescCreatedAt := gateFields[26].Descriptor()
 	// gate.DefaultCreatedAt holds the default value on creation for the created_at field.
 	gate.DefaultCreatedAt = gateDescCreatedAt.Default.(func() time.Time)
 	gateactionFields := schema.GateAction{}.Fields()
@@ -475,41 +497,41 @@ func init() {
 	nodeFields := schema.Node{}.Fields()
 	_ = nodeFields
 	// nodeDescName is the schema descriptor for name field.
-	nodeDescName := nodeFields[1].Descriptor()
+	nodeDescName := nodeFields[2].Descriptor()
 	// node.NameValidator is a validator for the "name" field. It is called by the builders before save.
 	node.NameValidator = nodeDescName.Validators[0].(func(string) error)
 	// nodeDescPreset is the schema descriptor for preset field.
-	nodeDescPreset := nodeFields[2].Descriptor()
+	nodeDescPreset := nodeFields[3].Descriptor()
 	// node.DefaultPreset holds the default value on creation for the preset field.
 	node.DefaultPreset = nodeDescPreset.Default.(string)
 	// node.PresetValidator is a validator for the "preset" field. It is called by the builders before save.
 	node.PresetValidator = nodeDescPreset.Validators[0].(func(string) error)
 	// nodeDescKernel is the schema descriptor for kernel field.
-	nodeDescKernel := nodeFields[3].Descriptor()
+	nodeDescKernel := nodeFields[4].Descriptor()
 	// node.KernelValidator is a validator for the "kernel" field. It is called by the builders before save.
 	node.KernelValidator = nodeDescKernel.Validators[0].(func(string) error)
 	// nodeDescProtocol is the schema descriptor for protocol field.
-	nodeDescProtocol := nodeFields[4].Descriptor()
+	nodeDescProtocol := nodeFields[5].Descriptor()
 	// node.ProtocolValidator is a validator for the "protocol" field. It is called by the builders before save.
 	node.ProtocolValidator = nodeDescProtocol.Validators[0].(func(string) error)
 	// nodeDescNetwork is the schema descriptor for network field.
-	nodeDescNetwork := nodeFields[6].Descriptor()
+	nodeDescNetwork := nodeFields[7].Descriptor()
 	// node.DefaultNetwork holds the default value on creation for the network field.
 	node.DefaultNetwork = nodeDescNetwork.Default.(string)
 	// node.NetworkValidator is a validator for the "network" field. It is called by the builders before save.
 	node.NetworkValidator = nodeDescNetwork.Validators[0].(func(string) error)
 	// nodeDescSecurity is the schema descriptor for security field.
-	nodeDescSecurity := nodeFields[7].Descriptor()
+	nodeDescSecurity := nodeFields[8].Descriptor()
 	// node.DefaultSecurity holds the default value on creation for the security field.
 	node.DefaultSecurity = nodeDescSecurity.Default.(string)
 	// node.SecurityValidator is a validator for the "security" field. It is called by the builders before save.
 	node.SecurityValidator = nodeDescSecurity.Validators[0].(func(string) error)
 	// nodeDescEnabled is the schema descriptor for enabled field.
-	nodeDescEnabled := nodeFields[10].Descriptor()
+	nodeDescEnabled := nodeFields[11].Descriptor()
 	// node.DefaultEnabled holds the default value on creation for the enabled field.
 	node.DefaultEnabled = nodeDescEnabled.Default.(bool)
 	// nodeDescCreatedAt is the schema descriptor for created_at field.
-	nodeDescCreatedAt := nodeFields[12].Descriptor()
+	nodeDescCreatedAt := nodeFields[13].Descriptor()
 	// node.DefaultCreatedAt holds the default value on creation for the created_at field.
 	node.DefaultCreatedAt = nodeDescCreatedAt.Default.(func() time.Time)
 	passkeyFields := schema.Passkey{}.Fields()

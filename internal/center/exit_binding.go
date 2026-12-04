@@ -278,12 +278,12 @@ func (s *Server) catalogSpec(ctx context.Context, spec ExitSpec, owner *int, adm
 	}
 }
 
-func (s *Server) verifyExitOnGate(ctx context.Context, g *ent.Gate, self int, owner *int, spec ExitSpec, admin, probe bool, kernel string) (*exitProbe, error) {
-	cc := chainCtx{kernel: kernel, admin: admin, gate: g}
+func (s *Server) verifyExitOnGate(ctx context.Context, g *ent.Gate, exitID int, owner *int, spec ExitSpec, admin, probe bool, kernel string) (*exitProbe, error) {
+	cc := chainCtx{kernel: kernel, admin: admin, gate: g, exitID: exitID}
 	if owner != nil {
 		cc.userID = *owner
 	}
-	return s.validateExitSpec(ctx, g, self, spec, owner != nil, probe, cc)
+	return s.validateExitSpec(ctx, g, 0, spec, owner != nil, probe, cc)
 }
 
 func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, spec ExitSpec, admin bool) (result exitApplyResult) {
@@ -291,6 +291,11 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 	var outcome error
 	finish := operationStage(ctx, "exit.apply", "exit.id", e.ID, "gate.id", g.ID)
 	defer func() { finish(outcome) }()
+	if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
+		outcome = policyErr
+		result.Status, result.Reason = "failed", exitVerificationReason(redact(policyErr.Error()))
+		return
+	}
 	current, err := s.exitBinding(ctx, e.ID, g.ID)
 	if err != nil {
 		outcome = err
@@ -325,10 +330,35 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 			return
 		}
 	}
+	var oldNodeID, oldTargetGateID int
+	if current != nil && current.Kind == exitbinding.KindNode && current.ExitNodeID != nil && *current.ExitNodeID > 0 && *current.ExitNodeID != spec.NodeID {
+		oldNodeID = *current.ExitNodeID
+		if oldNode, gErr := s.Store.Ent.Node.Get(ctx, oldNodeID); gErr == nil {
+			oldTargetGateID = oldNode.GateID
+		}
+	}
 	if err := s.checkGateKernels(ctx, g, spec); err != nil {
 		return fail(err)
 	}
-	p, err := s.verifyExitOnGate(ctx, g, 0, e.OwnerUserID, spec, admin, true, "")
+	var newTargetGateID int
+	var cleanupUoT func()
+	uotCommitted := false
+	if spec.Kind == "node" && spec.NodeID > 0 {
+		if targetNode, gErr := s.Store.Ent.Node.Get(ctx, spec.NodeID); gErr == nil {
+			newTargetGateID = targetNode.GateID
+		}
+		var uotErr error
+		cleanupUoT, uotErr = s.ensureUoTEntryReady(ctx, e, g, spec.NodeID)
+		if uotErr != nil {
+			return fail(uotErr)
+		}
+		defer func() {
+			if !uotCommitted && cleanupUoT != nil {
+				cleanupUoT()
+			}
+		}()
+	}
+	p, err := s.verifyExitOnGate(ctx, g, e.ID, e.OwnerUserID, spec, admin, true, "")
 	if err != nil {
 		return fail(err)
 	}
@@ -336,9 +366,30 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 	if err != nil {
 		return fail(err)
 	}
+	lockIDs := []int{g.ID}
+	if oldTargetGateID > 0 && oldTargetGateID != g.ID {
+		lockIDs = append(lockIDs, oldTargetGateID)
+	}
+	if newTargetGateID > 0 && newTargetGateID != g.ID {
+		lockIDs = append(lockIDs, newTargetGateID)
+	}
+	if err = lockActiveGates(ctx, tx.Client(), lockIDs...); err != nil {
+		return fail(errors.Join(err, tx.Rollback()))
+	}
+	freshGate, err := tx.Gate.Get(ctx, g.ID)
+	if err != nil {
+		return fail(errors.Join(err, tx.Rollback()))
+	}
+	switchRevision := freshGate.ConfigRevision + 1
 	// 绑定、解析快照与配置版本一起提交；任一步失败，Gate 仍读取旧版本。
 	if err = s.bindApplied(ctx, tx.Client(), e.ID, g.ID, spec, p); err == nil {
-		err = tx.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(ctx)
+		err = tx.Gate.UpdateOneID(g.ID).SetConfigRevision(switchRevision).Exec(ctx)
+	}
+	if err == nil && oldNodeID > 0 {
+		err = s.markUoTEntryDrainTx(ctx, tx, e.ID, oldNodeID, g.ID, switchRevision)
+	}
+	if err == nil && spec.Kind == "node" && spec.NodeID > 0 {
+		err = s.clearUoTEntryProvisioningTx(ctx, tx, e.ID, spec.NodeID, g.ID)
 	}
 	if err != nil {
 		return fail(errors.Join(err, tx.Rollback()))
@@ -346,7 +397,8 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 	if err = tx.Commit(); err != nil {
 		return fail(err)
 	}
-	s.recordRevision(ctx, g.ID, g.ConfigRevision, g.ConfigRevision+1)
+	uotCommitted = true
+	s.recordRevision(ctx, g.ID, freshGate.ConfigRevision, switchRevision)
 	s.waiters.notify(g.ID)
 	if err = s.Store.Notifications.Publish(ctx, "gate:"+itoa(g.ID)); err != nil {
 		s.tasks.note("exit-notify-"+itoa(g.ID), err)
@@ -405,6 +457,9 @@ func (s *Server) probeExitFromCenter(ctx context.Context, spec ExitSpec, publicO
 	}
 	if len(proxies) == 0 {
 		return nil, errors.New("出口缺少可实测的客户端配置")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	finish := operationStage(ctx, "exit.probe.measure", "location", "center", "echo", probeHost(s.probeTarget(ctx)), "download", s.probeDownload(ctx) != "")
 	measured, err := measureExitProxy(ctx, nodeprobe.MeasureOptions{

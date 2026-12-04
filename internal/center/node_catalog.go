@@ -287,6 +287,9 @@ func (s *Server) nodeCatalog(ctx context.Context, subject *ent.User, all bool) (
 		devices[g.ID] = g
 	}
 	for _, n := range nodes {
+		if !clientAuthorizableNode(n) {
+			continue
+		}
 		authorized := subject != nil && (subject.AllNodes || containsInt(subject.NodeIds, n.ID))
 		if !all && !authorized {
 			continue

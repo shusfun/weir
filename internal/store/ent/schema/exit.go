@@ -27,6 +27,12 @@ func (Exit) Fields() []ent.Field {
 		field.Bool("enabled").Default(true),
 		field.String("tag").MaxLen(64),
 		field.String("policy_type").MaxLen(64).Default(""),
+		field.Enum("pin_mode").Values("unrestricted", "pinned", "pending_rebind").Default("unrestricted"),
+		field.Int("pinned_gate_id").Optional().Nillable(),
+		field.String("pinned_gate_name").MaxLen(100).Default(""),
+		field.Int64("policy_version").Default(1),
+		field.Time("expires_at").Optional().Nillable(),
+		field.String("billing_note").MaxRuneLen(200).Default(""),
 		field.Time("created_at").Default(time.Now).Immutable(),
 	}
 }
@@ -36,5 +42,10 @@ func (Exit) Edges() []ent.Edge {
 }
 
 func (Exit) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("gate_id", "tag").Unique(), index.Fields("owner_user_id", "policy_type")}
+	return []ent.Index{
+		index.Fields("gate_id", "tag").Unique(),
+		index.Fields("owner_user_id", "policy_type"),
+		index.Fields("pinned_gate_id"),
+		index.Fields("expires_at"),
+	}
 }

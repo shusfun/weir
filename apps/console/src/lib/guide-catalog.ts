@@ -4,7 +4,7 @@ export type GuideStep = { id: string; title: string; text: string; target?: stri
 export type Guide = { id: string; version: number; title: string; steps: GuideStep[] };
 export type GuideIdentity = { id: string; role: "admin" | "user" | "guest" };
 // 未列出的教程为首版。内容变更只提升对应页面、标签或弹窗的版本。
-const versions: Record<string, number> = { "page:/rules": 3, "page:/exits": 5, "page:/proxies": 8, "page:/proxy": 7, "page:/system": 7, "page:/system:备份与数据": 4, "page:/kernels": 5, "page:/kernels:版本": 4, "page:/subscriptions": 4, "page:/groups": 4, "page:/groups:订阅组": 5, "page:/pages": 4, "page:/ops/observe:订阅链路": 5, "page:/users": 7, "dialog:创建用户": 2, "page:/links": 4, "page:/codes": 2, "page:/codes:兑换码": 2, "page:/codes:套餐预设": 1, "page:/accounts": 4, "dialog:新建套餐": 2, "dialog:编辑套餐": 2, "dialog:生成邀请码": 2, "dialog:生成兑换码": 2, "page:/system:版本与通知": 3, "page:/system:注册与账号": 8, "page:/system:AI": 12, "page:/gates": 16, "dialog:新建节点": 4, "dialog:添加 VPS": 2, "getting-started": 3, "page:/ops/audit": 3, "page:/overview": 4, "page:/ops/observe": 8, "page:/ops/observe:总览": 6, "page:/ops/observe:Laya 明细": 3, "page:/ops/observe:安全": 5, "page:/ops/observe:注册兑换": 3, "page:/ops/observe:系统状态": 7, "page:/ops/observe:策略版本": 4, "page:/security": 2, "page:/system:我的账号": 2, "page:/system:安全": 2, "page:/system:节点与下载": 2 };
+const versions: Record<string, number> = { "page:/rules": 3, "page:/exits": 5, "page:/proxies": 9, "page:/proxy": 7, "page:/system": 7, "page:/system:备份与数据": 4, "page:/kernels": 5, "page:/kernels:版本": 4, "page:/subscriptions": 4, "page:/groups": 4, "page:/groups:订阅组": 5, "page:/pages": 4, "page:/ops/observe:订阅链路": 5, "page:/users": 7, "dialog:创建用户": 2, "page:/links": 4, "page:/codes": 2, "page:/codes:兑换码": 2, "page:/codes:套餐预设": 1, "page:/accounts": 4, "dialog:新建套餐": 2, "dialog:编辑套餐": 2, "dialog:生成邀请码": 2, "dialog:生成兑换码": 2, "page:/system:版本与通知": 4, "page:/system:注册与账号": 8, "page:/system:AI": 12, "page:/gates": 17, "dialog:新建节点": 5, "dialog:添加 VPS": 2, "getting-started": 3, "page:/ops/audit": 3, "page:/overview": 4, "page:/ops/observe": 8, "page:/ops/observe:总览": 6, "page:/ops/observe:Laya 明细": 3, "page:/ops/observe:安全": 5, "page:/ops/observe:注册兑换": 3, "page:/ops/observe:系统状态": 7, "page:/ops/observe:策略版本": 4, "page:/security": 2, "page:/system:我的账号": 2, "page:/system:安全": 2, "page:/system:节点与下载": 2 };
 const target = (id: string) => `[data-tour="${id}"]`;
 const step = (id: string, title: string, text: string, anchor?: string): GuideStep => ({ id, title, text, target: anchor ? target(anchor) : undefined });
 const overview = (id: string, title: string, text: string, detail: string): Guide => ({ id, version: 1, title, steps: [step("overview", title, text, "page-header"), step("work", "在这里操作", detail, "page-content")] });
@@ -12,10 +12,10 @@ const overview = (id: string, title: string, text: string, detail: string): Guid
 const pages: Record<string, [string, string, string]> = {
   "/overview": ["概览", "这里汇总需要动手处理的事：VPS 离线或应用失败、到期或续签失败的证书、已部署未启用的 Laya，以及异常的节点、账户和订阅源。还没有观测结论的对象只在页头计数，不算待办。", "按分类筛选，点对象名或提醒直接前往处理。管理库存提供各分类入口，更多运行热点在「运行观测」查看。"],
   "/my/nodes": ["我的节点", "在「节点」查看已授权的节点，在「链路」查看流量从哪里进、从哪里出。", "可从本页前往「我的代理」设置客户端分组和链式代理，或到「我的订阅」取得地址。"],
-  "/proxies": ["代理", "集中管理全部代理，按归属查看。每条记录直接标出当前状态、最近实测结果和引用它的 VPS，展开可以跳到具体节点、链式代理或规则。", "添加后直接保存，可以从中心或指定 VPS 测试。删除前会列出要一并删除的节点、链式代理和规则，确认后一起删除。"],
+  "/proxies": ["代理", "集中管理全部代理，按归属查看。支持单源入口锁定（避免静态住宅代理多机并发触发风控）及到期时间、仅管理员可见的财务备注；到期信息改动不触发重载。", "添加后直接保存；开启单源锁定后只能在指定入口 VPS 使用与实测，原 VPS 删除后凭据与备注保留，转为待重绑。删除前会列出要一并删除的对象，确认后一起删除。"],
   "/rules": ["规则", "按 VPS 维护服务端分流规则，流量按优先级匹配到指定代理。", "每条服务端规则单独读取原生出口计数，近 30 天用量不参与用户额度扣费；缺失或过期观测明确标出。用户个人分流清单在「客户端分流」中维护。"],
   "/groups": ["外部订阅组", "订阅组只保存来源和挑选条件，每次按机场最新的节点重新挑选，套用规则模板后分配给用户或匿名分享。", "每行列出节点数、用户数和分享状态，主操作是「用户」和「分享」，编辑、查看生成的配置、实测和删除在「更多」里。也可以在用户详情的「订阅组」分区勾选分配；已分配的订阅地址保持不变。到期后拒绝下载并返回 403。"],
-  "/gates": ["VPS 与节点", "VPS 是运行代理的服务器，节点是它提供的一种连接方式。上方切换「VPS」与「全部节点」两个视图。", "每个 VPS 文件夹直接标出节点纸片状态灯、可用/异常计数、内存实数、证书到期预警以及 Laya 部署与推理归属；点开文件夹快速管理节点与流量额度，完整诊断在详情弹窗里查看，Laya 部署与切换统一在「系统设置 → Laya」管理。"],
+  "/gates": ["VPS 与节点", "VPS 是运行代理的服务器，节点分为客户端入口节点与不开放公网的隐藏中转节点。上方切换「VPS」与「全部节点」视图。", "每个 VPS 文件夹直接标出节点状态、证书与 VPS 到期预警及 Laya 状态；点开快速管理节点、修改到期日期与仅管理员可见的财务备注。隐藏中转节点仅经内部加密 UoT 承载流量，不分配给用户。"],
   "/exits": ["出口与分流", "出口决定流量从哪里出去，分流决定哪些网站使用哪个出口。按归属汇总代理资料，并列出实际使用它的 VPS；同地址但凭据或安全参数不同会提示冲突。", "可使用直连、代理、单条节点或订阅源节点。先独立保存资料，引用到节点或规则时再由对应 VPS 验证；共享出口修改后，验证失败的 VPS 保留原配置，删除前先解除引用。"],
   "/users": ["用户", "为朋友创建账户时，一次设好节点范围、额度和到期时间。保存后会自动创建一条订阅链接。", "「需要处理」只收中心给出异常结论的用户；链接列显示链接名称。勾选后可批量续期或停用，停用前会列出将受影响的用户再确认。点用户查看链接、用量和套餐；不限制流量需显式打开「不限额度」，关闭时 0 为没有流量。"],
   "/codes": ["兑换码", "签发与管理一次性兑换码和注册邀请码；切到「套餐预设」可维护发码时复用的流量、时长与节点模板。", "兑换码须选择启用的套餐预设；邀请码用于注册，可不附带套餐。明文仅生成时提供一次，请立即复制或导出。修改套餐预设不改变已签发的码，列表会标出「签发后预设已修改」；领用人显示用户名，可点开查看。"],
@@ -67,7 +67,7 @@ const tabs: Record<string, Record<string, [string, string]>> = {
     "节点与下载": ["节点与下载", "节点证书一行显示有几张过期或续签失败；证书用于代理节点，与控制台域名证书不同。下载来源决定内核与更新包从哪里取。"],
     "AI": ["AI", "先决定要不要用：AI 助手 dsh 与 Laya 自动初筛各有一个开关，缺少前置步骤时开关会写明先做什么。dsh 弹窗未启用时只问要不要使用，打开后按步骤下载、填地址；反代片段、版本与插件收在高级选项。AI 偏好弹窗先选要开的观察点，时区、兼容策略、置信度阈值、取值来源和完整 JSON 在高级选项里，修改均走完整差异预演与管理员确认。"],
     "备份与数据": ["备份与数据", "备份只有一个入口「立即备份」：已保存 WebDAV 时上传到 WebDAV，否则下载到本机，右侧菜单也可单独下载；正在编辑的设置不影响它。WebDAV 自动备份和从文件恢复各自折叠。恢复先解析预览，核对新增和跳过清单，再验证身份并确认。保留策略缩短后无法恢复已删除历史；API 令牌只授予需要的访问，不要放到公开页面。"],
-    "版本与通知": ["版本与通知", "当前版本一行在有新版本、检查失败或结果过期时提醒。中心每 15 分钟检查正式版，安装仍需确认，Gate 随后跟随中心版本。Telegram 通知未开启时离线提醒不可用；保存设置不等于已经送达，用测试操作核对。"],
+    "版本与通知": ["版本与通知", "当前版本一行在有新版本、检查失败或结果过期时提醒。中心每 15 分钟检查正式版，安装仍需确认，Gate 随后跟随中心版本。Telegram 通知支持配置 VPS 与外部出口到期前提醒天数（只发编号与日期，不含财务备注）；保存设置不等于已经送达，用测试操作核对。"],
   },
   "/ops/observe": {
     "总览": ["先看运行概况", "从三组读数查看 VPS 在线比例、已过期或 7 天内到期的证书，以及近 15 分钟的运行热点。查看下方异常并打开对象；没有采样、样本不足、读取失败或过期不会计为正常。健康环概括三类状态。"],
@@ -99,9 +99,9 @@ const dialogs: Record<string, GuideStep[]> = {
   "VPS 详情": [step("state", "核对服务器与配置", "查看心跳、配置回执及主机观测；心跳在线不代表每个节点都可用。缺少观测显示未知，请检查真实失败原因。", "dialog")],
   "节点详情": [step("access", "端口与实测", "查看需要放行的 TCP / UDP 端口和本机防火墙。云安全组需要自行核对，再点完整实测查看最终结果。配置已加载和端口可达不等于真实客户端已连通。", "dialog"), step("exit", "出口与凭据", "核对实际出口及用户授权。改出口、端口或凭据后旧实测失效，重新检查；重放教程不会改动节点。", "dialog")],
   "新建节点": [
-    step("preset", "先选 VPS 和协议", "只有一台可用 VPS 时会自动选好。缺少连接地址时，在本窗口核对识别的 IP 或填写公网 IP／直连域名，点「保存地址并继续」；已填的节点内容保留。地址保存后选择协议，暂不可用的方案会显示原因。", "node-preset"),
-    step("advanced", "高级选项可以先不改", "端口可由系统选择。伪装目标留空时，由这台 VPS 用 DoH 解析候选后再选。展开高级可修改具体字段。创建后按结果放行安全组和防火墙端口，不能只看保存成功。", "node-options"),
-    { ...step("save", "由你确认创建", "点「创建」保存并下发配置，再由后台队列实测。保存成功后查看应用和实测状态；实测失败保留节点与端口，放行防火墙后重试，不要重复创建。教程不会自动提交。", "node-submit"), wait: { method: "POST", path: "/admin/nodes", exact: true } },
+    step("preset", "先选 VPS 和节点类型", "可选择开放公网的客户端入口节点，或无公网监听端口、专供入口 VPS 经内部 UoT 转发的隐藏中转落地节点。缺少连接地址时可在本窗口保存后继续。", "node-preset"),
+    step("advanced", "高级选项可以先不改", "客户端节点可由系统选端口并自选或测速伪装目标；隐藏中转节点不设公网端口、证书与订阅凭据，直接选择直连或外部代理作为落地即可。", "node-options"),
+    { ...step("save", "由你确认创建", "点「创建」保存并下发配置，客户端节点会在后台队列实测；隐藏中转节点直接随 VPS 同步。教程不会自动提交。", "node-submit"), wait: { method: "POST", path: "/admin/nodes", exact: true } },
   ],
   "创建用户": [
     step("account", "填写账户", "用邮箱作为账号，备注方便识别。初始密码留空可自动生成，只显示一次，请自行保管。", "form"),

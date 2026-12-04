@@ -286,6 +286,34 @@ func (_c *GateCreate) SetNillableMeterSeq(v *int64) *GateCreate {
 	return _c
 }
 
+// SetExpiresAt sets the "expires_at" field.
+func (_c *GateCreate) SetExpiresAt(v time.Time) *GateCreate {
+	_c.mutation.SetExpiresAt(v)
+	return _c
+}
+
+// SetNillableExpiresAt sets the "expires_at" field if the given value is not nil.
+func (_c *GateCreate) SetNillableExpiresAt(v *time.Time) *GateCreate {
+	if v != nil {
+		_c.SetExpiresAt(*v)
+	}
+	return _c
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (_c *GateCreate) SetBillingNote(v string) *GateCreate {
+	_c.mutation.SetBillingNote(v)
+	return _c
+}
+
+// SetNillableBillingNote sets the "billing_note" field if the given value is not nil.
+func (_c *GateCreate) SetNillableBillingNote(v *string) *GateCreate {
+	if v != nil {
+		_c.SetBillingNote(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *GateCreate) SetCreatedAt(v time.Time) *GateCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -391,6 +419,10 @@ func (_c *GateCreate) defaults() {
 		v := gate.DefaultMeterSeq
 		_c.mutation.SetMeterSeq(v)
 	}
+	if _, ok := _c.mutation.BillingNote(); !ok {
+		v := gate.DefaultBillingNote
+		_c.mutation.SetBillingNote(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := gate.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -466,6 +498,14 @@ func (_c *GateCreate) check() error {
 	}
 	if _, ok := _c.mutation.MeterSeq(); !ok {
 		return &ValidationError{Name: "meter_seq", err: errors.New(`ent: missing required field "Gate.meter_seq"`)}
+	}
+	if _, ok := _c.mutation.BillingNote(); !ok {
+		return &ValidationError{Name: "billing_note", err: errors.New(`ent: missing required field "Gate.billing_note"`)}
+	}
+	if v, ok := _c.mutation.BillingNote(); ok {
+		if err := gate.BillingNoteValidator(v); err != nil {
+			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Gate.billing_note": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "Gate.created_at"`)}
@@ -592,6 +632,14 @@ func (_c *GateCreate) createSpec() (*Gate, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.MeterSeq(); ok {
 		_spec.SetField(gate.FieldMeterSeq, field.TypeInt64, value)
 		_node.MeterSeq = value
+	}
+	if value, ok := _c.mutation.ExpiresAt(); ok {
+		_spec.SetField(gate.FieldExpiresAt, field.TypeTime, value)
+		_node.ExpiresAt = &value
+	}
+	if value, ok := _c.mutation.BillingNote(); ok {
+		_spec.SetField(gate.FieldBillingNote, field.TypeString, value)
+		_node.BillingNote = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(gate.FieldCreatedAt, field.TypeTime, value)
@@ -1018,6 +1066,36 @@ func (u *GateUpsert) UpdateMeterSeq() *GateUpsert {
 // AddMeterSeq adds v to the "meter_seq" field.
 func (u *GateUpsert) AddMeterSeq(v int64) *GateUpsert {
 	u.Add(gate.FieldMeterSeq, v)
+	return u
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (u *GateUpsert) SetExpiresAt(v time.Time) *GateUpsert {
+	u.Set(gate.FieldExpiresAt, v)
+	return u
+}
+
+// UpdateExpiresAt sets the "expires_at" field to the value that was provided on create.
+func (u *GateUpsert) UpdateExpiresAt() *GateUpsert {
+	u.SetExcluded(gate.FieldExpiresAt)
+	return u
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (u *GateUpsert) ClearExpiresAt() *GateUpsert {
+	u.SetNull(gate.FieldExpiresAt)
+	return u
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (u *GateUpsert) SetBillingNote(v string) *GateUpsert {
+	u.Set(gate.FieldBillingNote, v)
+	return u
+}
+
+// UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
+func (u *GateUpsert) UpdateBillingNote() *GateUpsert {
+	u.SetExcluded(gate.FieldBillingNote)
 	return u
 }
 
@@ -1497,6 +1575,41 @@ func (u *GateUpsertOne) AddMeterSeq(v int64) *GateUpsertOne {
 func (u *GateUpsertOne) UpdateMeterSeq() *GateUpsertOne {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateMeterSeq()
+	})
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (u *GateUpsertOne) SetExpiresAt(v time.Time) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetExpiresAt(v)
+	})
+}
+
+// UpdateExpiresAt sets the "expires_at" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateExpiresAt() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateExpiresAt()
+	})
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (u *GateUpsertOne) ClearExpiresAt() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearExpiresAt()
+	})
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (u *GateUpsertOne) SetBillingNote(v string) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetBillingNote(v)
+	})
+}
+
+// UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateBillingNote() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateBillingNote()
 	})
 }
 
@@ -2142,6 +2255,41 @@ func (u *GateUpsertBulk) AddMeterSeq(v int64) *GateUpsertBulk {
 func (u *GateUpsertBulk) UpdateMeterSeq() *GateUpsertBulk {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateMeterSeq()
+	})
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (u *GateUpsertBulk) SetExpiresAt(v time.Time) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetExpiresAt(v)
+	})
+}
+
+// UpdateExpiresAt sets the "expires_at" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateExpiresAt() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateExpiresAt()
+	})
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (u *GateUpsertBulk) ClearExpiresAt() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearExpiresAt()
+	})
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (u *GateUpsertBulk) SetBillingNote(v string) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetBillingNote(v)
+	})
+}
+
+// UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateBillingNote() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateBillingNote()
 	})
 }
 

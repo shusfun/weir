@@ -2,9 +2,12 @@ package center
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 )
 
 func gateObjectState(g *ent.Gate) objectState {
@@ -50,7 +53,13 @@ func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) 
 		if state == "pending" {
 			v.Status, v.Label = "pending", "待生效"
 		}
+		if state == "uot_unsupported" {
+			v.Status, v.Label = "failed", "不支持"
+		}
 		return v
+	}
+	if isRelayNode(n) {
+		return objectState{Status: "ok", Label: "就绪", Reason: "中转节点通过内部加密 UoT 承载流量，已就绪", ObservedAt: g.LastSeenAt, Next: []string{"details"}}
 	}
 	for _, p := range nodePorts(n, g) {
 		if p.Firewall == "blocked" {
@@ -130,6 +139,13 @@ func userObjectState(u *ent.User) objectState {
 }
 
 func exitUsageState(e *ent.Exit, applied, kept, unknown int, centerOK bool, centerAt *time.Time) objectState {
+	if e != nil && e.PinMode == entexit.PinModePendingRebind {
+		reason := "原绑定入口 VPS 已删除，请重新绑定入口 VPS 或解除单源绑定"
+		if trimmed := strings.TrimSpace(e.PinnedGateName); trimmed != "" {
+			reason = fmt.Sprintf("原绑定入口 VPS「%s」已删除，请重新绑定入口 VPS 或解除单源绑定", trimmed)
+		}
+		return objectState{Status: "warning", Label: "待重新绑定", Reason: reason, Next: []string{"rebind", "details"}}
+	}
 	if e != nil && !e.Enabled {
 		return objectState{Status: "disabled", Label: "已停用", Reason: "出口已停用", Next: []string{"enable", "details"}}
 	}

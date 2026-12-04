@@ -155,6 +155,26 @@ func GateIDLTE(v int) predicate.Node {
 	return predicate.Node(sql.FieldLTE(FieldGateID, v))
 }
 
+// RoleEQ applies the EQ predicate on the "role" field.
+func RoleEQ(v Role) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldRole, v))
+}
+
+// RoleNEQ applies the NEQ predicate on the "role" field.
+func RoleNEQ(v Role) predicate.Node {
+	return predicate.Node(sql.FieldNEQ(FieldRole, v))
+}
+
+// RoleIn applies the In predicate on the "role" field.
+func RoleIn(vs ...Role) predicate.Node {
+	return predicate.Node(sql.FieldIn(FieldRole, vs...))
+}
+
+// RoleNotIn applies the NotIn predicate on the "role" field.
+func RoleNotIn(vs ...Role) predicate.Node {
+	return predicate.Node(sql.FieldNotIn(FieldRole, vs...))
+}
+
 // NameEQ applies the EQ predicate on the "name" field.
 func NameEQ(v string) predicate.Node {
 	return predicate.Node(sql.FieldEQ(FieldName, v))
@@ -453,6 +473,16 @@ func PortLT(v int) predicate.Node {
 // PortLTE applies the LTE predicate on the "port" field.
 func PortLTE(v int) predicate.Node {
 	return predicate.Node(sql.FieldLTE(FieldPort, v))
+}
+
+// PortIsNil applies the IsNil predicate on the "port" field.
+func PortIsNil() predicate.Node {
+	return predicate.Node(sql.FieldIsNull(FieldPort))
+}
+
+// PortNotNil applies the NotNil predicate on the "port" field.
+func PortNotNil() predicate.Node {
+	return predicate.Node(sql.FieldNotNull(FieldPort))
 }
 
 // NetworkEQ applies the EQ predicate on the "network" field.

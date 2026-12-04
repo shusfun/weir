@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
@@ -37,10 +38,23 @@ type NotifySettings struct {
 	UserQuota    int    `json:"user_quota_percent"` // 用户用量达到该百分比时提醒，0 关闭
 	UserExpiry   int    `json:"user_expiry_days"`   // 用户到期前若干天提醒，0 关闭
 	SourceExpiry int    `json:"source_expiry_days"` // 订阅源（机场）到期前若干天提醒，0 关闭
+	GateExpiry   *int   `json:"gate_expiry_days"`   // VPS 到期前若干天提醒，nil 默认 3，0 关闭
+	ExitExpiry   *int   `json:"exit_expiry_days"`   // 外部出口到期前若干天提醒，nil 默认 3，0 关闭
 }
 
 func defaultNotify() NotifySettings {
-	return NotifySettings{APIBase: "https://api.telegram.org", GateOffline: true, UserQuota: 90, UserExpiry: 3, SourceExpiry: 3}
+	return NotifySettings{
+		APIBase: "https://api.telegram.org", GateOffline: true,
+		UserQuota: 90, UserExpiry: 3, SourceExpiry: 3,
+		GateExpiry: intPtr(3), ExitExpiry: intPtr(3),
+	}
+}
+
+func effectiveNotifyDays(v *int, fallback int) int {
+	if v == nil {
+		return fallback
+	}
+	return *v
 }
 
 func (s *Server) notifyRoutes(admin *gin.RouterGroup) {
@@ -66,6 +80,8 @@ func notifyView(cfg NotifySettings) gin.H {
 	v := toMap(cfg)
 	delete(v, "bot_token")
 	v["token_set"] = cfg.BotToken != ""
+	v["gate_expiry_days"] = effectiveNotifyDays(cfg.GateExpiry, 3)
+	v["exit_expiry_days"] = effectiveNotifyDays(cfg.ExitExpiry, 3)
 	return v
 }
 
@@ -94,8 +110,11 @@ func (s *Server) putNotify(c *gin.Context) {
 		failure(c, 400, "invalid_notify_settings")
 		return
 	}
+	gateExpiryDays := effectiveNotifyDays(cfg.GateExpiry, 3)
+	exitExpiryDays := effectiveNotifyDays(cfg.ExitExpiry, 3)
 	if len(cfg.ChatID) > 64 || strings.ContainsAny(cfg.ChatID, " /?&#\r\n") || cfg.UserQuota < 0 || cfg.UserQuota > 100 || cfg.UserExpiry < 0 || cfg.UserExpiry > 60 ||
-		cfg.SourceExpiry < 0 || cfg.SourceExpiry > 60 || len(cfg.BotToken) > 256 || strings.ContainsAny(cfg.BotToken, "/?#\r\n ") {
+		cfg.SourceExpiry < 0 || cfg.SourceExpiry > 60 || gateExpiryDays < 0 || gateExpiryDays > 60 || exitExpiryDays < 0 || exitExpiryDays > 60 ||
+		len(cfg.BotToken) > 256 || strings.ContainsAny(cfg.BotToken, "/?#\r\n ") {
 		failure(c, 400, "invalid_notify_settings")
 		return
 	}
@@ -171,14 +190,26 @@ func (s *Server) CheckAlerts(ctx context.Context, now time.Time) error {
 	if err != nil || !cfg.Enabled {
 		return err
 	}
-	if cfg.GateOffline {
+	gateExpiryDays := effectiveNotifyDays(cfg.GateExpiry, 3)
+	if cfg.GateOffline || gateExpiryDays > 0 {
 		gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).All(ctx)
 		if err != nil {
 			return err
 		}
 		for _, g := range gates {
-			if g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) > 5*time.Minute {
+			if cfg.GateOffline && g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) > 5*time.Minute {
 				s.notifyOnce(ctx, fmt.Sprintf("gate-offline:%d:%d", g.ID, g.LastSeenAt.Unix()), fmt.Sprintf("VPS「%s」已离线，最近心跳 %s。", g.Name, g.LastSeenAt.Local().Format("01-02 15:04")))
+			}
+			if gateExpiryDays > 0 && g.ExpiresAt != nil {
+				status, daysLeft := computeExpiry(g.ExpiresAt, now)
+				if daysLeft != nil && *daysLeft <= gateExpiryDays {
+					dateStr := formatExpiryDate(g.ExpiresAt)
+					msg := fmt.Sprintf("VPS #%d 将于 %s 到期。", g.ID, dateStr)
+					if status == "expired" {
+						msg = fmt.Sprintf("VPS #%d 已于 %s 到期。", g.ID, dateStr)
+					}
+					s.notifyOnce(ctx, fmt.Sprintf("gate-expiry:%d:%s", g.ID, dateStr), msg)
+				}
 			}
 		}
 	}
@@ -206,6 +237,23 @@ func (s *Server) CheckAlerts(ctx context.Context, now time.Time) error {
 				if exp.After(now) && exp.Sub(now) <= time.Duration(cfg.SourceExpiry)*24*time.Hour {
 					s.notifyOnce(ctx, fmt.Sprintf("source-expiry:%d:%d", src.ID, ui["expire"]), fmt.Sprintf("订阅源「%s」将于 %s 到期。", firstNonEmpty(src.Name, src.Title, "未命名"), exp.Local().Format("2006-01-02")))
 				}
+			}
+		}
+	}
+	if exitExpiryDays := effectiveNotifyDays(cfg.ExitExpiry, 3); exitExpiryDays > 0 {
+		exits, err := s.Store.Ent.Exit.Query().Where(entexit.EnabledEQ(true), entexit.OwnerUserIDIsNil(), entexit.ExpiresAtNotNil(), entexit.KindNotIn(entexit.KindFreedom, entexit.KindBlackhole, entexit.KindNode)).All(ctx)
+		if err != nil {
+			return err
+		}
+		for _, e := range exits {
+			status, daysLeft := computeExpiry(e.ExpiresAt, now)
+			if daysLeft != nil && *daysLeft <= exitExpiryDays {
+				dateStr := formatExpiryDate(e.ExpiresAt)
+				msg := fmt.Sprintf("出口 #%d 将于 %s 到期。", e.ID, dateStr)
+				if status == "expired" {
+					msg = fmt.Sprintf("出口 #%d 已于 %s 到期。", e.ID, dateStr)
+				}
+				s.notifyOnce(ctx, fmt.Sprintf("exit-expiry:%d:%s", e.ID, dateStr), msg)
 			}
 		}
 	}

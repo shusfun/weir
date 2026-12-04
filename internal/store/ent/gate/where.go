@@ -134,6 +134,16 @@ func MeterSeq(v int64) predicate.Gate {
 	return predicate.Gate(sql.FieldEQ(FieldMeterSeq, v))
 }
 
+// ExpiresAt applies equality check predicate on the "expires_at" field. It's identical to ExpiresAtEQ.
+func ExpiresAt(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldExpiresAt, v))
+}
+
+// BillingNote applies equality check predicate on the "billing_note" field. It's identical to BillingNoteEQ.
+func BillingNote(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldBillingNote, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.Gate {
 	return predicate.Gate(sql.FieldEQ(FieldCreatedAt, v))
@@ -1102,6 +1112,121 @@ func MeterSeqLT(v int64) predicate.Gate {
 // MeterSeqLTE applies the LTE predicate on the "meter_seq" field.
 func MeterSeqLTE(v int64) predicate.Gate {
 	return predicate.Gate(sql.FieldLTE(FieldMeterSeq, v))
+}
+
+// ExpiresAtEQ applies the EQ predicate on the "expires_at" field.
+func ExpiresAtEQ(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldExpiresAt, v))
+}
+
+// ExpiresAtNEQ applies the NEQ predicate on the "expires_at" field.
+func ExpiresAtNEQ(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldNEQ(FieldExpiresAt, v))
+}
+
+// ExpiresAtIn applies the In predicate on the "expires_at" field.
+func ExpiresAtIn(vs ...time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldIn(FieldExpiresAt, vs...))
+}
+
+// ExpiresAtNotIn applies the NotIn predicate on the "expires_at" field.
+func ExpiresAtNotIn(vs ...time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldNotIn(FieldExpiresAt, vs...))
+}
+
+// ExpiresAtGT applies the GT predicate on the "expires_at" field.
+func ExpiresAtGT(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldGT(FieldExpiresAt, v))
+}
+
+// ExpiresAtGTE applies the GTE predicate on the "expires_at" field.
+func ExpiresAtGTE(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldGTE(FieldExpiresAt, v))
+}
+
+// ExpiresAtLT applies the LT predicate on the "expires_at" field.
+func ExpiresAtLT(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldLT(FieldExpiresAt, v))
+}
+
+// ExpiresAtLTE applies the LTE predicate on the "expires_at" field.
+func ExpiresAtLTE(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldLTE(FieldExpiresAt, v))
+}
+
+// ExpiresAtIsNil applies the IsNil predicate on the "expires_at" field.
+func ExpiresAtIsNil() predicate.Gate {
+	return predicate.Gate(sql.FieldIsNull(FieldExpiresAt))
+}
+
+// ExpiresAtNotNil applies the NotNil predicate on the "expires_at" field.
+func ExpiresAtNotNil() predicate.Gate {
+	return predicate.Gate(sql.FieldNotNull(FieldExpiresAt))
+}
+
+// BillingNoteEQ applies the EQ predicate on the "billing_note" field.
+func BillingNoteEQ(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldBillingNote, v))
+}
+
+// BillingNoteNEQ applies the NEQ predicate on the "billing_note" field.
+func BillingNoteNEQ(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldNEQ(FieldBillingNote, v))
+}
+
+// BillingNoteIn applies the In predicate on the "billing_note" field.
+func BillingNoteIn(vs ...string) predicate.Gate {
+	return predicate.Gate(sql.FieldIn(FieldBillingNote, vs...))
+}
+
+// BillingNoteNotIn applies the NotIn predicate on the "billing_note" field.
+func BillingNoteNotIn(vs ...string) predicate.Gate {
+	return predicate.Gate(sql.FieldNotIn(FieldBillingNote, vs...))
+}
+
+// BillingNoteGT applies the GT predicate on the "billing_note" field.
+func BillingNoteGT(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldGT(FieldBillingNote, v))
+}
+
+// BillingNoteGTE applies the GTE predicate on the "billing_note" field.
+func BillingNoteGTE(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldGTE(FieldBillingNote, v))
+}
+
+// BillingNoteLT applies the LT predicate on the "billing_note" field.
+func BillingNoteLT(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldLT(FieldBillingNote, v))
+}
+
+// BillingNoteLTE applies the LTE predicate on the "billing_note" field.
+func BillingNoteLTE(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldLTE(FieldBillingNote, v))
+}
+
+// BillingNoteContains applies the Contains predicate on the "billing_note" field.
+func BillingNoteContains(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldContains(FieldBillingNote, v))
+}
+
+// BillingNoteHasPrefix applies the HasPrefix predicate on the "billing_note" field.
+func BillingNoteHasPrefix(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldHasPrefix(FieldBillingNote, v))
+}
+
+// BillingNoteHasSuffix applies the HasSuffix predicate on the "billing_note" field.
+func BillingNoteHasSuffix(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldHasSuffix(FieldBillingNote, v))
+}
+
+// BillingNoteEqualFold applies the EqualFold predicate on the "billing_note" field.
+func BillingNoteEqualFold(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldEqualFold(FieldBillingNote, v))
+}
+
+// BillingNoteContainsFold applies the ContainsFold predicate on the "billing_note" field.
+func BillingNoteContainsFold(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldContainsFold(FieldBillingNote, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

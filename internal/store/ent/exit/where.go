@@ -115,6 +115,31 @@ func PolicyType(v string) predicate.Exit {
 	return predicate.Exit(sql.FieldEQ(FieldPolicyType, v))
 }
 
+// PinnedGateID applies equality check predicate on the "pinned_gate_id" field. It's identical to PinnedGateIDEQ.
+func PinnedGateID(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPinnedGateID, v))
+}
+
+// PinnedGateName applies equality check predicate on the "pinned_gate_name" field. It's identical to PinnedGateNameEQ.
+func PinnedGateName(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPinnedGateName, v))
+}
+
+// PolicyVersion applies equality check predicate on the "policy_version" field. It's identical to PolicyVersionEQ.
+func PolicyVersion(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPolicyVersion, v))
+}
+
+// ExpiresAt applies equality check predicate on the "expires_at" field. It's identical to ExpiresAtEQ.
+func ExpiresAt(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldExpiresAt, v))
+}
+
+// BillingNote applies equality check predicate on the "billing_note" field. It's identical to BillingNoteEQ.
+func BillingNote(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldBillingNote, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.Exit {
 	return predicate.Exit(sql.FieldEQ(FieldCreatedAt, v))
@@ -803,6 +828,296 @@ func PolicyTypeEqualFold(v string) predicate.Exit {
 // PolicyTypeContainsFold applies the ContainsFold predicate on the "policy_type" field.
 func PolicyTypeContainsFold(v string) predicate.Exit {
 	return predicate.Exit(sql.FieldContainsFold(FieldPolicyType, v))
+}
+
+// PinModeEQ applies the EQ predicate on the "pin_mode" field.
+func PinModeEQ(v PinMode) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPinMode, v))
+}
+
+// PinModeNEQ applies the NEQ predicate on the "pin_mode" field.
+func PinModeNEQ(v PinMode) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldPinMode, v))
+}
+
+// PinModeIn applies the In predicate on the "pin_mode" field.
+func PinModeIn(vs ...PinMode) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldPinMode, vs...))
+}
+
+// PinModeNotIn applies the NotIn predicate on the "pin_mode" field.
+func PinModeNotIn(vs ...PinMode) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldPinMode, vs...))
+}
+
+// PinnedGateIDEQ applies the EQ predicate on the "pinned_gate_id" field.
+func PinnedGateIDEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPinnedGateID, v))
+}
+
+// PinnedGateIDNEQ applies the NEQ predicate on the "pinned_gate_id" field.
+func PinnedGateIDNEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldPinnedGateID, v))
+}
+
+// PinnedGateIDIn applies the In predicate on the "pinned_gate_id" field.
+func PinnedGateIDIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldPinnedGateID, vs...))
+}
+
+// PinnedGateIDNotIn applies the NotIn predicate on the "pinned_gate_id" field.
+func PinnedGateIDNotIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldPinnedGateID, vs...))
+}
+
+// PinnedGateIDGT applies the GT predicate on the "pinned_gate_id" field.
+func PinnedGateIDGT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldPinnedGateID, v))
+}
+
+// PinnedGateIDGTE applies the GTE predicate on the "pinned_gate_id" field.
+func PinnedGateIDGTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldPinnedGateID, v))
+}
+
+// PinnedGateIDLT applies the LT predicate on the "pinned_gate_id" field.
+func PinnedGateIDLT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldPinnedGateID, v))
+}
+
+// PinnedGateIDLTE applies the LTE predicate on the "pinned_gate_id" field.
+func PinnedGateIDLTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldPinnedGateID, v))
+}
+
+// PinnedGateIDIsNil applies the IsNil predicate on the "pinned_gate_id" field.
+func PinnedGateIDIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldPinnedGateID))
+}
+
+// PinnedGateIDNotNil applies the NotNil predicate on the "pinned_gate_id" field.
+func PinnedGateIDNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldPinnedGateID))
+}
+
+// PinnedGateNameEQ applies the EQ predicate on the "pinned_gate_name" field.
+func PinnedGateNameEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameNEQ applies the NEQ predicate on the "pinned_gate_name" field.
+func PinnedGateNameNEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameIn applies the In predicate on the "pinned_gate_name" field.
+func PinnedGateNameIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldPinnedGateName, vs...))
+}
+
+// PinnedGateNameNotIn applies the NotIn predicate on the "pinned_gate_name" field.
+func PinnedGateNameNotIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldPinnedGateName, vs...))
+}
+
+// PinnedGateNameGT applies the GT predicate on the "pinned_gate_name" field.
+func PinnedGateNameGT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameGTE applies the GTE predicate on the "pinned_gate_name" field.
+func PinnedGateNameGTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameLT applies the LT predicate on the "pinned_gate_name" field.
+func PinnedGateNameLT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameLTE applies the LTE predicate on the "pinned_gate_name" field.
+func PinnedGateNameLTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameContains applies the Contains predicate on the "pinned_gate_name" field.
+func PinnedGateNameContains(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContains(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameHasPrefix applies the HasPrefix predicate on the "pinned_gate_name" field.
+func PinnedGateNameHasPrefix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasPrefix(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameHasSuffix applies the HasSuffix predicate on the "pinned_gate_name" field.
+func PinnedGateNameHasSuffix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasSuffix(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameEqualFold applies the EqualFold predicate on the "pinned_gate_name" field.
+func PinnedGateNameEqualFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEqualFold(FieldPinnedGateName, v))
+}
+
+// PinnedGateNameContainsFold applies the ContainsFold predicate on the "pinned_gate_name" field.
+func PinnedGateNameContainsFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContainsFold(FieldPinnedGateName, v))
+}
+
+// PolicyVersionEQ applies the EQ predicate on the "policy_version" field.
+func PolicyVersionEQ(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldPolicyVersion, v))
+}
+
+// PolicyVersionNEQ applies the NEQ predicate on the "policy_version" field.
+func PolicyVersionNEQ(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldPolicyVersion, v))
+}
+
+// PolicyVersionIn applies the In predicate on the "policy_version" field.
+func PolicyVersionIn(vs ...int64) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldPolicyVersion, vs...))
+}
+
+// PolicyVersionNotIn applies the NotIn predicate on the "policy_version" field.
+func PolicyVersionNotIn(vs ...int64) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldPolicyVersion, vs...))
+}
+
+// PolicyVersionGT applies the GT predicate on the "policy_version" field.
+func PolicyVersionGT(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldPolicyVersion, v))
+}
+
+// PolicyVersionGTE applies the GTE predicate on the "policy_version" field.
+func PolicyVersionGTE(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldPolicyVersion, v))
+}
+
+// PolicyVersionLT applies the LT predicate on the "policy_version" field.
+func PolicyVersionLT(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldPolicyVersion, v))
+}
+
+// PolicyVersionLTE applies the LTE predicate on the "policy_version" field.
+func PolicyVersionLTE(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldPolicyVersion, v))
+}
+
+// ExpiresAtEQ applies the EQ predicate on the "expires_at" field.
+func ExpiresAtEQ(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldExpiresAt, v))
+}
+
+// ExpiresAtNEQ applies the NEQ predicate on the "expires_at" field.
+func ExpiresAtNEQ(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldExpiresAt, v))
+}
+
+// ExpiresAtIn applies the In predicate on the "expires_at" field.
+func ExpiresAtIn(vs ...time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldExpiresAt, vs...))
+}
+
+// ExpiresAtNotIn applies the NotIn predicate on the "expires_at" field.
+func ExpiresAtNotIn(vs ...time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldExpiresAt, vs...))
+}
+
+// ExpiresAtGT applies the GT predicate on the "expires_at" field.
+func ExpiresAtGT(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldExpiresAt, v))
+}
+
+// ExpiresAtGTE applies the GTE predicate on the "expires_at" field.
+func ExpiresAtGTE(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldExpiresAt, v))
+}
+
+// ExpiresAtLT applies the LT predicate on the "expires_at" field.
+func ExpiresAtLT(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldExpiresAt, v))
+}
+
+// ExpiresAtLTE applies the LTE predicate on the "expires_at" field.
+func ExpiresAtLTE(v time.Time) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldExpiresAt, v))
+}
+
+// ExpiresAtIsNil applies the IsNil predicate on the "expires_at" field.
+func ExpiresAtIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldExpiresAt))
+}
+
+// ExpiresAtNotNil applies the NotNil predicate on the "expires_at" field.
+func ExpiresAtNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldExpiresAt))
+}
+
+// BillingNoteEQ applies the EQ predicate on the "billing_note" field.
+func BillingNoteEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldBillingNote, v))
+}
+
+// BillingNoteNEQ applies the NEQ predicate on the "billing_note" field.
+func BillingNoteNEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldBillingNote, v))
+}
+
+// BillingNoteIn applies the In predicate on the "billing_note" field.
+func BillingNoteIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldBillingNote, vs...))
+}
+
+// BillingNoteNotIn applies the NotIn predicate on the "billing_note" field.
+func BillingNoteNotIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldBillingNote, vs...))
+}
+
+// BillingNoteGT applies the GT predicate on the "billing_note" field.
+func BillingNoteGT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldBillingNote, v))
+}
+
+// BillingNoteGTE applies the GTE predicate on the "billing_note" field.
+func BillingNoteGTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldBillingNote, v))
+}
+
+// BillingNoteLT applies the LT predicate on the "billing_note" field.
+func BillingNoteLT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldBillingNote, v))
+}
+
+// BillingNoteLTE applies the LTE predicate on the "billing_note" field.
+func BillingNoteLTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldBillingNote, v))
+}
+
+// BillingNoteContains applies the Contains predicate on the "billing_note" field.
+func BillingNoteContains(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContains(FieldBillingNote, v))
+}
+
+// BillingNoteHasPrefix applies the HasPrefix predicate on the "billing_note" field.
+func BillingNoteHasPrefix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasPrefix(FieldBillingNote, v))
+}
+
+// BillingNoteHasSuffix applies the HasSuffix predicate on the "billing_note" field.
+func BillingNoteHasSuffix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasSuffix(FieldBillingNote, v))
+}
+
+// BillingNoteEqualFold applies the EqualFold predicate on the "billing_note" field.
+func BillingNoteEqualFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEqualFold(FieldBillingNote, v))
+}
+
+// BillingNoteContainsFold applies the ContainsFold predicate on the "billing_note" field.
+func BillingNoteContainsFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContainsFold(FieldBillingNote, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

@@ -182,7 +182,7 @@ func TestInternalProbeCredentialLifecycle(t *testing.T) {
 	if got := s.loadNodeTest(ctx, n); got == nil || got.Status != "passed" {
 		t.Fatal("轮换实测凭据不应使已有结果失效")
 	}
-	s.Store.Ent.Node.UpdateOne(n).SetPort(n.Port + 1).ExecX(ctx)
+	s.Store.Ent.Node.UpdateOne(n).SetPort(nodePort(n) + 1).ExecX(ctx)
 	if got := s.loadNodeTest(ctx, s.Store.Ent.Node.GetX(ctx, n.ID)); got == nil || got.Status != "unknown" {
 		t.Fatal("业务变化未失效")
 	}
@@ -344,7 +344,7 @@ func TestDeployedNodeTestQueueCancelAndChangedConfiguration(t *testing.T) {
 	if r := finishNodeTest(t, s, queued); r.Status != "unknown" || r.TCP.Status != "unknown" || r.External != "unknown" {
 		t.Fatalf("cancel retained positive result: %+v", r)
 	}
-	s.Store.Ent.Node.UpdateOne(nodes[0]).SetPort(nodes[0].Port + 200).ExecX(ctx)
+	s.Store.Ent.Node.UpdateOne(nodes[0]).SetPort(nodePort(nodes[0]) + 200).ExecX(ctx)
 	close(release)
 	for i, j := range jobs {
 		r := finishNodeTest(t, s, j)

@@ -17,6 +17,7 @@ import (
 type topoNode struct {
 	ID    string `json:"id"`
 	Kind  string `json:"kind"` // user / node / route / exit
+	Role  string `json:"role,omitempty"`
 	Label string `json:"label"`
 	Sub   string `json:"sub,omitempty"`
 	// Link 是点击后去的地方：users?user=、gates?gate=、gates?node=（节点所在行）、subscriptions、routing（出口与分流）。
@@ -57,11 +58,14 @@ func (s *Server) gateTopology(c *gin.Context) {
 	}
 	for _, n := range nodes {
 		nid := "node-" + itoa(n.ID)
-		sub := n.Protocol + " :" + itoa(n.Port)
+		sub := n.Protocol + " :" + itoa(nodePort(n))
+		if isRelayNode(n) {
+			sub = "中转节点 · UoT"
+		}
 		if !n.Enabled {
 			sub += " · 停用"
 		}
-		add(topoNode{ID: nid, Kind: "node", Label: n.Name, Sub: sub, Link: "/gates?node=" + itoa(n.ID)})
+		add(topoNode{ID: nid, Kind: "node", Role: string(n.Role), Label: n.Name, Sub: sub, Link: "/gates?node=" + itoa(n.ID)})
 		creds, _ := s.Store.Ent.Credential.Query().Where(credential.NodeIDEQ(n.ID), credential.InternalEQ(false), credential.UserIDNotNil(), credential.ProbeParentIDIsNil()).All(ctx)
 		users := map[int]int{}
 		for _, cr := range creds {

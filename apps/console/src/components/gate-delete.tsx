@@ -13,7 +13,7 @@ import { State } from "./feedback";
 interface DeleteObject { id: number; name: string }
 interface DeletePreview {
   preview_token: string;
-  impact: { nodes: DeleteObject[]; chains: DeleteObject[]; exits: DeleteObject[]; blocked_exits: DeleteObject[]; routes: number[]; users: number[]; links: number[]; credentials: number[]; certificates: DeleteObject[]; laya: boolean };
+  impact: { nodes: DeleteObject[]; chains: DeleteObject[]; exits: DeleteObject[]; blocked_exits: DeleteObject[]; pinned_exits?: DeleteObject[]; routes: number[]; users: number[]; links: number[]; credentials: number[]; certificates: DeleteObject[]; laya: boolean };
 }
 
 export function GateLifecycle({ gate }: { gate: Gate }) {
@@ -54,6 +54,7 @@ function GateDelete({ gate, close }: { gate: Gate; close: () => void }) {
       {p.certificates.length > 0 && <div><SectionHeader title="保留证书并解除 VPS 绑定" /><Notice tone="warn">保留证书编号、材料与其他节点的引用。原 VPS 的申请、续签和本机私钥访问停止。</Notice>{p.certificates.map(cert => <p key={cert.id}><ObjectLink to={{ type: "cert", id: cert.id }}>{cert.name}</ObjectLink></p>)}</div>}
       {p.laya && <Notice tone="warn">Laya 当前使用这台 VPS，删除时将停用 Laya 并解除设备绑定。重新选择设备并验证后才能启用。</Notice>}
       {p.blocked_exits.length > 0 && <div><SectionHeader title="其他 VPS 上的落地引用" /><Notice tone="warn">以下出口保留编号，改为拦截全部匹配流量。请另行选择可用落地。</Notice>{p.blocked_exits.map(e => <p key={e.id}><ObjectLink to={{ type: "exit", id: e.id }}>{e.name}</ObjectLink></p>)}</div>}
+      {(p.pinned_exits?.length ?? 0) > 0 && <div><SectionHeader title="保留单源出口并转为待重绑" /><Notice tone="warn">以下单源出口将保留编号、凭据、到期时间与财务备注，解除与本 VPS 的绑定并自动停用；重新绑定其他入口 VPS 或改为不限制后即可恢复使用。</Notice>{p.pinned_exits!.map(e => <p key={e.id}><ObjectLink to={{ type: "exit", id: e.id }}>{e.name}</ObjectLink></p>)}</div>}
       {p.users.length > 0 && <p>受影响用户：{p.users.map(id => <ObjectLink key={id} to={{ type: "user", id }}>#{id} </ObjectLink>)}</p>}
       {p.links.length > 0 && <p>受影响订阅：{p.links.map(id => <ObjectLink key={id} to={{ type: "link", id }}>#{id} </ObjectLink>)}</p>}
     </div>}

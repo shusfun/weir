@@ -380,7 +380,10 @@ func TestAllPresetsCreationAndTraffic(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		client := contracts.NodeTestClient{Target: "node-test", XHTTP: &contracts.XHTTPProbeClient{Server: "127.0.0.1", Port: n.Port, UUID: id, SNI: "127.0.0.1", Host: "127.0.0.1", Path: fmt.Sprint(n.Settings["xhttp_path"]), Mode: fmt.Sprint(n.Settings["xhttp_mode"])}}
+		if n.Port == nil {
+			t.Fatal("xhttp node missing port")
+		}
+		client := contracts.NodeTestClient{Target: "node-test", XHTTP: &contracts.XHTTPProbeClient{Server: "127.0.0.1", Port: *n.Port, UUID: id, SNI: "127.0.0.1", Host: "127.0.0.1", Path: fmt.Sprint(n.Settings["xhttp_path"]), Mode: fmt.Sprint(n.Settings["xhttp_mode"])}}
 		probe := func(c contracts.NodeTestClient, timeout time.Duration) (nodeprobe.Result, error) {
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()

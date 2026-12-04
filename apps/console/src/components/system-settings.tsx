@@ -152,7 +152,7 @@ function SMTPForm({ value, saved }: { value: SMTPView; saved: () => void }) {
   );
 }
 
-interface NotifyView { enabled: boolean; token_set: boolean; chat_id: string; api_base: string; gate_offline: boolean; user_quota_percent: number; user_expiry_days: number; source_expiry_days: number }
+interface NotifyView { enabled: boolean; token_set: boolean; chat_id: string; api_base: string; gate_offline: boolean; user_quota_percent: number; user_expiry_days: number; source_expiry_days: number; gate_expiry_days: number; exit_expiry_days: number }
 
 export function NotifyCard() {
   const q = useQuery({ queryKey: ["notify-settings"], queryFn: () => api("/admin/settings/notify") as Promise<NotifyView> });
@@ -171,7 +171,7 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
   const set = (p: Partial<typeof f>) => setF(previous => ({ ...previous, ...p }));
   const save = useFormAction(() => api("/admin/settings/notify", "PUT", f), { ok: "已保存", onSuccess: () => { draft.commit(); saved(); } });
   const { run, isBusy, waitFor } = useRowAction();
-  const num = (k: "user_quota_percent" | "user_expiry_days" | "source_expiry_days", label: string, hint: string, max?: number) => (
+  const num = (k: "user_quota_percent" | "user_expiry_days" | "source_expiry_days" | "gate_expiry_days" | "exit_expiry_days", label: string, hint: string, max?: number) => (
     <Field label={label} hint={hint} customError={String(f[k]) === "" ? "请输入数值" : max !== undefined && Number(f[k]) > max ? `不能大于 ${max}` : ""}>
       <Input inputMode="numeric" value={String(f[k])} disabled={!f.enabled} onChange={(e) => { const raw = e.target.value.replace(/\D/g, ""); set({ [k]: (raw === "" ? "" : Number(raw)) } as Partial<typeof f>); }} />
     </Field>
@@ -189,6 +189,8 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
           {num("user_quota_percent", "用户用量提醒（%）", "0 表示不提醒。", 100)}
           {num("user_expiry_days", "用户到期前提醒（天）", "0 表示不提醒。")}
           {num("source_expiry_days", "订阅源到期前提醒（天）", "按机场报告的到期时间。")}
+          {num("gate_expiry_days", "VPS 到期前提醒（天）", "0 表示不提醒，只发 VPS 编号与到期日期（不含财务备注）。")}
+          {num("exit_expiry_days", "外部出口到期前提醒（天）", "0 表示不提醒，只发出口编号与到期日期（不含财务备注）。")}
         </FormGrid>
         <div className="settings-group">
           <SwitchField placement="end" label="VPS 离线超过 5 分钟时提醒" checked={f.gate_offline} onCheckedChange={(gate_offline) => set({ gate_offline })} />

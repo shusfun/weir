@@ -6,7 +6,7 @@ import { Button, CheckboxField, Dialog, DialogContent, DialogDescription, Dialog
 import { api, clause } from "../api";
 import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
-import { fromLocalInput, fromUnits, localInput, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
+import { fromLocalInput, fromUnits, isRelayNode, localInput, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
 import { useQuery } from "../lib/query";
 
 // nodesState：节点列表还在读取或读取失败时写明原因，不能显示成「还没有节点」
@@ -17,6 +17,7 @@ export function UserForm({ value, nodes, nodesState, close, saved }: { value: Us
 }
 
 function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: UserItem | "new"; nodes: NodeItem[]; nodesState: NodesState; close: () => void; saved: (u: UserItem) => void }) {
+  const clientNodes = nodes.filter((n) => !isRelayNode(n));
   const isNew = value === "new";
   const u = isNew ? undefined : value;
   const [initQuota, initUnit] = toUnits(u?.quota ?? 0);
@@ -59,7 +60,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
     form: [
       field("email", "邮箱", email), field("name", "备注名", name), field("password", "密码", password, true),
       field("quota", "额度", unlimited ? "不限" : `${quota} ${unit}`), field("unlimited", "不限额度", unlimited ? "是" : "否"), field("expires_at", "到期", expiry || "长期"), field("monthly_reset", "按月重置", monthly ? "是" : "否"),
-      field("all_nodes", "全部节点", all ? "是" : "否"), field("node_ids", "选中的节点", nodes.filter((n) => picked.includes(n.id)).map(nodeTitle).join("、")),
+      field("all_nodes", "全部节点", all ? "是" : "否"), field("node_ids", "选中的节点", clientNodes.filter((n) => picked.includes(n.id)).map(nodeTitle).join("、")),
       field("allow_chain", "允许自建链式代理", chain ? "是" : "否"), field("enabled", "启用", enabled ? "是" : "否"),
     ],
   });
@@ -129,19 +130,19 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
             {!all && u?.role !== "admin" && (
               <div className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-fine font-semibold text-[var(--weir-ink-2)]">可用节点（已选 {picked.length}{nodesState.loading ? "" : ` / ${nodes.length}`}）</span>
-                  {nodes.length > 0 && (
+                  <span className="text-fine font-semibold text-[var(--weir-ink-2)]">可用节点（已选 {picked.length}{nodesState.loading ? "" : ` / ${clientNodes.length}`}）</span>
+                  {clientNodes.length > 0 && (
                     <button
                       type="button"
                       className="weir-press cursor-pointer border-0 bg-transparent p-0 text-fine font-semibold text-[var(--weir-accent-text)] hover:underline"
-                      onClick={() => setPicked(picked.length === nodes.length ? [] : nodes.map((n) => n.id))}
+                      onClick={() => setPicked(picked.length === clientNodes.length ? [] : clientNodes.map((n) => n.id))}
                     >
-                      {picked.length === nodes.length ? "清空" : "全选"}
+                      {picked.length === clientNodes.length ? "清空" : "全选"}
                     </button>
                   )}
                 </div>
                 <div className="grid max-h-44 gap-2 overflow-y-auto">
-                  {nodesState.error ? <small className="text-[var(--weir-bad-ink)]">读取节点失败：{clause(nodesState.error)}</small> : nodesState.loading ? <small className="text-[var(--weir-ink-3)]">正在读取节点…</small> : nodes.length === 0 ? <small className="text-[var(--weir-ink-3)]">还没有节点。</small> : nodes.map((n) => (
+                  {nodesState.error ? <small className="text-[var(--weir-bad-ink)]">读取节点失败：{clause(nodesState.error)}</small> : nodesState.loading ? <small className="text-[var(--weir-ink-3)]">正在读取节点…</small> : clientNodes.length === 0 ? <small className="text-[var(--weir-ink-3)]">还没有可分配的客户端节点。</small> : clientNodes.map((n) => (
                     <CheckboxField
                       key={n.id}
                       label={<NodeSummary node={n} />}

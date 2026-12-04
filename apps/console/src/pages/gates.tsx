@@ -18,7 +18,7 @@ import { NodeDetail } from "../components/node-detail";
 import { GateEdit } from "../components/gate-edit";
 const emptyNodes: NodeItem[] = [];
 
-// 文件夹右上角的状态标签：优先展示故障/离线/待生效，其次提示 7 天内到期的证书。
+// 文件夹右上角的状态标签：优先展示故障/离线/待生效，其次提示 7 天内到期的证书与 VPS 到期状态。
 function gateFolderStatus(g: Gate): FolderStatus | null {
   const [label, stateTone] = objectStatus(g.object_state);
   if (stateTone !== "ok") {
@@ -29,6 +29,12 @@ function gateFolderStatus(g: Gate): FolderStatus | null {
     return certDays <= 0
       ? { tone: "bad", text: "证书已过期" }
       : { tone: "warn", text: `证书剩 ${certDays} 天` };
+  }
+  if (g.expiry_status === "expired") {
+    return { tone: "bad", text: "VPS 已到期" };
+  }
+  if (g.expiry_status === "expiring") {
+    return { tone: "warn", text: g.expiry_days_left === 0 ? "今日到期" : g.expiry_days_left != null ? `剩 ${g.expiry_days_left} 天` : "即将到期" };
   }
   return null;
 }
@@ -54,7 +60,7 @@ import { InviteGate } from "../components/invite-gate";
 import { CertManager } from "../components/cert-manager";
 import { NodeWizard } from "../components/node-wizard";
 import { useConsoleContext } from "../lib/console-context";
-import { objectStatus, nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
+import { isRelayNode, objectStatus, nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
 import { GettingStarted } from "../components/getting-started";
 import { GateNodeTable } from "../components/gate-node-table";
 import { confidenceText, reopenDrafts, useDrafts } from "../components/draft-confirm";
@@ -203,13 +209,14 @@ export function GatesPage() {
             return {
               id: String(g.id), label: g.name,
               folder: (open: boolean) => <GlassFolder expanded={open} controls={`folder-content-${g.id}`} hue={(i % 2) as 0 | 1} name={g.name} address={g.public_host || null} status={folderStatus} headEnd={!folderStatus && layaBadge ? <Badge variant="soft" tone={layaBadge.tone}>{layaBadge.text}</Badge> : undefined} cpu={cpu} caption={caption} metric={memPct} metricUnit="%" metricLabel={memDetail} onClick={() => setExpanded(open ? null : String(g.id))} files={folderNodes.slice(0, 3).map((n) => {
+                const relay = isRelayNode(n);
                 const chain = nodeChainRoute(n, nodes.data, gates.data);
-                const portMeta = n.port ? String(n.port) + (n.network === "udp" ? "/udp" : "") : "";
+                const portMeta = relay ? "内部 UoT" : n.port ? String(n.port) + (n.network === "udp" ? "/udp" : "") : "";
                 return {
                   id: String(n.id),
                   chained: !!chain,
-                  kind: chain ? `${chain.tag} ⇢` : "节点",
-                  title: protocolNames[n.protocol] ?? n.name,
+                  kind: chain ? `${chain.tag} ⇢` : relay ? "中转" : "节点",
+                  title: relay ? "隐藏中转" : (protocolNames[n.protocol] ?? n.name),
                   meta: chain ? `→ ${chain.target}` : portMeta || null,
                   tone: nodeStatus(n, g)[1],
                 };

@@ -43,6 +43,9 @@
 <tr><td><a href="#d0035">0035</a></td><td>管理员唯一初始化、客户端分组继承与受限发码</td><td>权限、代理分组、兑换码</td><td><span class="tag partial">部分已取代（0036）</span></td><td>2026-11-20</td></tr>
 <tr><td><a href="#d0036">0036</a></td><td>指定节点授权也可继承客户端分组</td><td>节点授权、客户端分组、订阅</td><td><span class="tag pass">已接受</span></td><td>2026-11-23</td></tr>
 <tr><td><a href="#d0037">0037</a></td><td>客户端分流支持固定分组与自动选择走向，空组严格拒绝并随分组继承规则</td><td>客户端分流、代理分组、订阅输出</td><td><span class="tag pass">已接受</span></td><td>2026-11-29</td></tr>
+<tr><td><a href="#d0038">0038</a></td><td>内部落地节点角色与多入口共享 UoT 中转隧道</td><td>节点、中转、Gate、订阅输出</td><td><span class="tag partial">待确认</span></td><td>2026-12-04</td></tr>
+<tr><td><a href="#d0039">0039</a></td><td>出口可选单源 IP 锁定与删机待改绑保护</td><td>出口、代理、VPS、实测</td><td><span class="tag partial">待确认</span></td><td>2026-12-04</td></tr>
+<tr><td><a href="#d0040">0040</a></td><td>VPS 与外购代理到期日事实及免重启续费提醒</td><td>VPS、出口、通知</td><td><span class="tag partial">待确认</span></td><td>2026-12-04</td></tr>
 </tbody></table></div></section>
 
 <section><h2>记录</h2>
@@ -347,5 +350,30 @@
 <dt>放弃的方案</dt><dd>空组时删除规则回落 <code>PROXY</code> 会造成意外串流；新建独立规则继承表会拆分版本快照与现有分组继承边界；在控制台堆叠覆盖开关、跨页签按钮或暴露内部继承字段会破坏既有视图契约。</dd>
 <dt>影响</dt><dd>无需修改数据库表结构，保留既有对象编号、节点凭据、订阅令牌与已保存配置。后端通过既有 <code>effective_target</code>、<code>warning</code>、<code>notice</code> 与 <code>used_by</code> 视图字段下发结论；规则或分组结构调整后，客户端更新完整主订阅生效。</dd>
 <dt>依据</dt><dd>用户要求支持将指定站点固定指派到客户端分组解决本机 GitHub 连接问题，并明确确认采用空组严格拒绝防串流、管理员分组规则随分组默认继承给普通用户、同时开放内置自动选择直连池，且要求前端严格沿用项目既有架构。</dd>
+</dl></div>
+<div class="card" id="d0038"><h3>0038 内部落地节点角色与多入口共享 UoT 中转隧道 <span class="tag pass">已接受</span></h3><dl>
+<dt>日期</dt><dd>2026-12-04</dd><dt>flows</dt><dd>node.create、proxy.uot.sync、proxy.uot.receiver-applied、node.authorize</dd>
+<dt>背景</dt><dd>海外落地 VPS 若被分配给国内客户端直连或开放公网代理协议端口，极易暴露给探测或触发封锁。同时原有 UoT 中转端点仅保存单个入口 Gate，多台入口 VPS 共享同一落地出口时第二台无法自动唤醒，删除第一台入口还会破坏第二台隧道。</dd>
+<dt>决定</dt><dd><ul><li><code>Node</code> 新增角色 <code>client</code>（客户端入口，旧节点默认）与 <code>relay</code>（内部落地）：<code>relay</code> 节点不设公网协议、预设、证书与 REALITY 参数，公网端口为 <code>NULL</code> 且不占用每台 VPS 非空端口唯一索引，Gate 不为其监听公网入站与开放公网防火墙，中心跳过其公网协议探活；已存在的 <code>client</code> 节点禁止原地改为 <code>relay</code>。</li><li>所有授权视图、用户目录、订阅与内置直连选择统一以 <code>role == client</code> 过滤，<code>relay</code> 节点仅供管理员作为内部中转目标。</li><li>现有防火墙契约仅约束端口与协议、不含来源 CIDR 限制；节点隐身承诺明确限于不下发客户端、不监听公网代理协议端口，不宣称来源 IP 级防火墙隔离。</li><li>UoT 中转接收端按「Exit 与当前生效目标 Node」共享单端口多用户（各入口独立加密凭据、<code>Credential.ID</code>、<code>StatsKey</code> 与就绪版本）；更换落地目标期间保留旧成员至入口回执切换完成后再回收；已有就绪入口重复实测直接复用正式 UoT 通道，不在该环节改配置重启在线内核；因上游 <code>sing-box</code> 无用户热增删接口，同一接收端增删入口成员或配置变化时仍按正常配置重启（<code>ApplyRestart</code>）应用，旧入口在切换或排水完成后再清理。同时移除已废弃的旧 <code>nodeExit</code> 与 <code>exitFor</code> 实现。</li></ul></dd>
+<dt>放弃的方案</dt><dd><ul><li>仅加隐藏开关但继续建假公网节点并开放公网端口：后端端口仍暴露且扭曲节点模型。</li><li>在 Gate 间自建 Go 用户态全流量代理协议：在入口端增加本地回环拷贝并重复造分流/UDP/计量轮子。</li></ul></dd>
+<dt>影响</dt><dd>需要数据库增量迁移（保留既有对象 ID、凭据、计量与令牌，原位升级现有 UoT 端点）；前端支持区分内部落地节点并保持普通用户链路图脱敏。</dd>
+<dt>依据</dt><dd>用户确认采用纯两层架构与隐藏后端落地方案，并参考独立方案审查结论。</dd>
+</dl></div>
+<div class="card" id="d0039"><h3>0039 出口可选单源 IP 锁定与删机待改绑保护 <span class="tag pass">已接受</span></h3><dl>
+<dt>日期</dt><dd>2026-12-04</dd><dt>关系</dt><dd>扩展 <a href="#d0028">0028</a>：在保留默认自由共享与独立测试的前提下，为明确锁定的代理补充单源出站保护例外。</dd>
+<dt>flows</dt><dd>exit.save、exit.probe、exit.switch.clearance、gate.delete</dd>
+<dt>背景</dt><dd>静态住宅/ISP 等外购代理服务商普遍限制同一时刻仅允许单个来源 IP 连接。原有机制下同一出口可被中心测试或多台 VPS 同时探测绑定，极易引发风控断流。</dd>
+<dt>决定</dt><dd><ul><li><code>Exit</code> 新增独立锁定字段（<code>pin_mode</code>：<code>unrestricted</code> / <code>pinned</code> / <code>pending_rebind</code>、<code>pinned_gate_id</code>、<code>pinned_gate_name</code>、<code>policy_version</code>），不复用 <code>Exit.gate_id</code>；已有代理默认为 <code>unrestricted</code>。</li><li>处于 <code>pinned</code> 状态时，严禁中心实测、严禁非锁定 VPS 探测/绑定/后台订阅源刷新与路由下发。</li><li>改锁或切换目标 VPS 需在策略锁内核对全量引用、旧机撤回应用回执及持久化 <code>GateAction</code> 在途探测终态；旧机离线未知时须显式确认风险方可启用新来源。</li><li>撤销 VPS 时保留代理锁定与凭据并立即可拒新调度；删除被锁定的 VPS 时保留代理记录与凭据，事务内原子转为 <code>pending_rebind</code> 并停用，待显式改绑活跃 VPS 或解除限制后方可重新启用。保护单位为受管 Exit 对象编号。</li></ul></dd>
+<dt>放弃的方案</dt><dd><ul><li>复用 <code>Exit.gate_id</code>：与系统 <code>direct</code> 出口和删机级联删除语义冲突。</li><li>删除 VPS 时直接阻断删机或自动恢复全局共享：前者阻塞清理已撤销机器，后者会在未确认前意外恢复多源访问。</li></ul></dd>
+<dt>影响</dt><dd>全部入口（手动操作、分流规则、类型出口、定时订阅源刷新、待重试队列与 <code>dsh</code> 草稿）共用同一单源门禁与策略版本校验。</dd>
+<dt>依据</dt><dd>用户确认保留单源 IP 家宽锁定保护与删机保留凭据，并参考独立方案审查结论。</dd>
+</dl></div>
+<div class="card" id="d0040"><h3>0040 VPS 与外购代理到期日事实及免重启续费提醒 <span class="tag pass">已接受</span></h3><dl>
+<dt>日期</dt><dd>2026-12-04</dd><dt>flows</dt><dd>gate.update、exit.save、notices.list、alerts.check</dd>
+<dt>背景</dt><dd>原有模型仅记录 VPS 月流量额度（<a href="#d0020">0020</a>），缺少 VPS 与外购代理的租期到期日与续费备注，且编辑 VPS 元数据时无差别推进 <code>ConfigRevision</code> 触发配置应用。</dd>
+<dt>决定</dt><dd><ul><li>在 <code>Gate</code> 与非 <code>direct</code>/<code>blackhole</code>/<code>node</code> 的外部 <code>Exit</code> 主表直接增加可选 <code>expires_at</code> 与 <code>billing_note</code>（限长 200）；<code>NULL</code> 明确表示「未设置」，不沿用账户无限期语义，也不作为运行期停机开关。</li><li>到期状态（<code>unset</code>/<code>ok</code>/<code>expiring</code>/<code>expired</code>）与剩余天数由后端按统一业务时区推算；站内管理员通知与 Telegram 推送分别防重与脱敏，站内仅统计管理员系统代理，Telegram 正文仅含对象类型、编号与到期日期，绝不输出名称或续费备注；<code>dsh</code> 工具与模型视图剥离 <code>billing_note</code>。</li><li>仅修改 VPS 名称或续费字段不递增配置版本；仅修改代理备注或续费字段不触发连接重验证与绑定重试。</li></ul></dd>
+<dt>放弃的方案</dt><dd>将到期时间分散存放到通用 <code>Resource</code> 键值扩展表或由前端各自推算天数。</dd>
+<dt>影响</dt><dd>通知设置新增 VPS 与系统代理到期提前提醒天数（指针整数区分未设置与显式 0 关闭），站内提醒独立于 Telegram 开关。</dd>
+<dt>依据</dt><dd>用户确认在 Weir 记录 VPS 与代理到期提醒，并依据数据模型与独立审查结论。</dd>
 </dl></div>
 </main></body></html>

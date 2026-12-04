@@ -5,6 +5,7 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // Gate 是一台已配对的执行端。config_revision 是中心最新期望配置的版本，
@@ -41,6 +42,12 @@ func (Gate) Fields() []ent.Field {
 		field.Int("singbox_stats_port").Default(0),
 		field.String("meter_epoch").Default(""),
 		field.Int64("meter_seq").Default(0),
+		field.Time("expires_at").Optional().Nillable(),
+		field.String("billing_note").MaxRuneLen(200).Default(""),
 		field.Time("created_at").Default(time.Now).Immutable(),
 	}
+}
+
+func (Gate) Indexes() []ent.Index {
+	return []ent.Index{index.Fields("expires_at")}
 }

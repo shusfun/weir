@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
-import { ActionGroup, Badge, Button, Card, CardContent, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, InsetGroup, InsetRow, InsetRows, LaneMap, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Badge, Button, Card, CardContent, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, LaneMap, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
 import { Activity, Pencil, Plus, Trash2 } from "lucide-react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { bytes } from "../lib/models";
-import { objectStatus, relativeTime, type ExitItem, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem } from "../lib/core";
-import { exitChoices, exitInput, exitTitle, useExitCatalog } from "../lib/exits";
+import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem } from "../lib/core";
+import { buildExitPayload, exitChoices, exitInput, exitPinErrorFields, exitSpecConnectionChanged, exitTitle, useExitCatalog } from "../lib/exits";
 import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { PendingExits } from "../components/pending-exits";
 import { DomainCandidates } from "../components/domain-candidates";
 import { ExitFields, exitErrorFields } from "../components/chain-exit";
+import { ExitPinBadge, ExitPinFields } from "../components/exit-pin";
+import { ExpiryBadge, ExpiryFields } from "../components/expiry-fields";
 import { ObjectLink, dataObject, useDialogParam } from "../components/object-link";
 import { State } from "../components/feedback";
 import { SyncLine } from "../components/sync-line";
@@ -31,7 +33,7 @@ export function ProxiesPage() {
   const [probe, setProbe] = useState<ExitItem | null>(null);
   const edit = creating ? "new" : detail.current;
   const nodes = useQuery({ queryKey: ["nodes"], enabled: !!edit, queryFn: async () => (await api("/admin/nodes")).items as NodeItem[] });
-  const gates = useQuery({ queryKey: ["gates"], enabled: !!probe, queryFn: async () => (await api("/admin/gates")).items as Gate[] });
+  const gates = useQuery({ queryKey: ["gates"], enabled: !!edit || !!probe, queryFn: async () => (await api("/admin/gates")).items as Gate[] });
   const owners = new Map<number | null, NonNullable<typeof catalog.data>["directory"]>();
   for (const group of catalog.data?.directory ?? []) {
     const groups = owners.get(group.owner_user_id) ?? [];
@@ -62,7 +64,7 @@ export function ProxiesPage() {
         ))}
     </div>
     <PendingExits all />
-    {edit && <ExitEditor key={edit === "new" ? "new" : edit.id} value={edit} nodes={nodes.data ?? []} close={closeEditor} saved={closeEditor} />}
+    {edit && <ExitEditor key={edit === "new" ? "new" : edit.id} value={edit} nodes={nodes.data ?? []} gates={gates.data ?? []} gatesLoading={gates.isPending} gatesError={gates.error} onRetryGates={() => void gates.refetch()} close={closeEditor} saved={closeEditor} />}
     {probe && <ExitProbe exit={probe} base="/admin" gates={gates.data ?? []} loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} close={() => setProbe(null)} saved={() => void refresh()} />}
   </div>;
 }
@@ -144,12 +146,16 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem
         <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
           <strong className="min-w-0 break-all text-body">{title}</strong>
           {!exit.enabled ? <Badge variant="soft" tone="neutral">已停用</Badge> : exit.object_state && <Badge variant="status" tone={badgeTone} title={statusReason}>{statusLabel}</Badge>}
+          <ExitPinBadge exit={exit} />
+          <ExpiryBadge status={exit.expiry_status} daysLeft={exit.expiry_days_left} expiresAt={exit.expires_at} expiresDate={exit.expires_date} showActive />
         </div>
         <div className="break-all text-meta text-[var(--weir-ink-3)]">{metadata}</div>
+        {exit.billing_note && <div className="break-words text-meta text-[var(--weir-ink-3)]">财务备注：{exit.billing_note}</div>}
         {showStateReason && <div className={`text-meta ${statusTone === "bad" ? "text-[var(--weir-bad-ink)]" : statusTone === "warn" ? "text-[var(--weir-warn-ink)]" : "text-[var(--weir-ink-3)]"}`}>{statusReason}</div>}
         {probeSummary && !(showStateReason && probeSummary.text === "尚未实测" && statusReason.includes("实测")) && <div className={`break-words text-meta ${probeSummary.tone === "bad" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]"}`}>{probeSummary.text}</div>}
       </div>
       <ActionGroup wrap={false}>
+        {exit.pin_mode === "pending_rebind" && <Button size="sm" variant="outline" disabled={busy} onClick={onEdit}>重新绑定</Button>}
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>
         {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="实测" aria-label={`实测 ${title}`} disabled={busy} onClick={onProbe}><Activity aria-hidden /></Button>}
         <Button size="icon-sm" variant="ghost" title="删除" aria-label={`删除 ${title}`} busy={busy || preparing} busyText={preparing ? "正在读取影响" : "正在删除"} onClick={() => void remove()}><Trash2 aria-hidden /></Button>
@@ -211,14 +217,117 @@ function ExitLanes({ routes, exits, known, failed, onRetry }: { routes: RouteIte
     </Card>
   );
 }
-function ExitEditor({value,nodes,close,saved}:{value:ExitItem|"new";nodes:NodeItem[];close:()=>void;saved:()=>void}) {
-  const old=value==="new"?undefined:value;
-  const [spec,setSpec]=useState<ExitSpec>(old?exitInput(old):{kind:"socks5"});
-  const [enabled,setEnabled]=useState(old?.enabled??true), confirm=useConfirm();
-  const [applications,setApplications]=useState<ExitItem["applications"]>();
-  const save=useFormAction(async track=>{if(old?.references.length && !await confirm({title:"确认修改共享代理？",description:"以下对象都会受影响："+old.references.map(r=>r.name).join("、"),confirmText:"保存并影响全部引用"}))return false;return api(old?`/admin/exits/${old.id}`:"/admin/exits",old?"PATCH":"POST",{...spec,enabled},track);},{onDetach:close,fields:{...exitErrorFields(spec.kind),invalid_remark:"remark",exit_gate_rejected:"kind"},invalidate:[["exits"]],onSuccess:r=>{if(r&&typeof r==="object"&&"applications" in r)setApplications((r as ExitItem).applications);if(r!==false && !(r as ExitItem|undefined)?.applications?.some(item=>item.status!=="applied"))saved();}});
-  useConsoleContext({dialog:{title:old?"编辑代理":"添加代理"}});
-  return <Dialog open onOpenChange={o=>!o&&!save.busy&&close()}><DialogContent size="lg"><DialogTitle>{old?"编辑代理":"添加代理"}</DialogTitle><DialogDescription>保存可供节点与分流规则复用的连接资料；已被引用时，关联 VPS 验证通过后才替换生效配置。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={()=>void save.submit()}><ExitFields savedSecrets={old?.kind===spec.kind ? {password:old.has_password,link:old.has_link} : undefined} admin={!old?.owner_user_id} sourcePath={old?.owner_user_id?`/admin/users/${old.owner_user_id}/chain-sources`:"/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点"/>{old&&<ExitCredentials exit={old}/>}<SwitchGroup><SwitchField placement="end" label="启用此代理" description="关闭后不可被新建节点与分流规则选用" checked={enabled} onCheckedChange={setEnabled}/></SwitchGroup>{old?.references.length? <Notice>影响对象：{old.references.map(r=>r.name).join("、")}</Notice>:null}{applications?.length?<Notice>{applications.map(item=>`${item.name??`VPS ${item.gate_id}`}：${item.status==="applied"?"已替换":item.status==="waiting"?"等待重试":item.status==="kept"?"保留原配置":"未应用"}${item.reason?`，${item.reason}`:""}`).join("；")}</Notice>:null}<DialogFooter error={save.error} status={<WaitText wait={save.wait}/>}><Button type="button" variant="ghost" onClick={close} disabled={save.busy}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></DialogFooter></Form></DialogContent></Dialog>;
+function ExitEditor({
+  value,
+  nodes,
+  gates,
+  gatesLoading,
+  gatesError,
+  onRetryGates,
+  close,
+  saved,
+}: {
+  value: ExitItem | "new";
+  nodes: NodeItem[];
+  gates: Gate[];
+  gatesLoading: boolean;
+  gatesError: unknown;
+  onRetryGates: () => void;
+  close: () => void;
+  saved: () => void;
+}) {
+  const old = value === "new" ? undefined : value;
+  const [spec, setSpec] = useState<ExitSpec>(old ? exitInput(old) : { kind: "socks5" });
+  const [enabled, setEnabled] = useState(old?.enabled ?? true), confirm = useConfirm();
+  const [pinMode, setPinMode] = useState<ExitPinMode>(old?.pin_mode || "unrestricted");
+  const [pinnedGateId, setPinnedGateId] = useState<number | null>(old?.pinned_gate_id ?? null);
+  const [needsOfflineConfirm, setNeedsOfflineConfirm] = useState(false);
+  const [confirmOffline, setConfirmOffline] = useState(false);
+  const initExp = expiryDateInput(old);
+  const [expiresAt, setExpiresAt] = useState(initExp);
+  const [billingNote, setBillingNote] = useState(old?.billing_note ?? "");
+  const [applications, setApplications] = useState<ExitItem["applications"]>();
+  const supportsPin = spec.kind !== "blackhole" && spec.kind !== "freedom";
+  const supportsExpiry = supportsPin && spec.kind !== "node";
+  const specChanged = !old || exitSpecConnectionChanged(old, spec);
+  const enabledChanged = !old || enabled !== old.enabled;
+  const pinChanged = supportsPin && pinMode !== "pending_rebind" && (
+    pinMode !== (old?.pin_mode || "unrestricted") ||
+    (pinMode === "pinned" ? pinnedGateId : null) !== (old?.pinned_gate_id ?? null)
+  );
+  const affectsReferences = Boolean(old?.references.length && (specChanged || enabledChanged || pinChanged));
+  const save = useFormAction(async (track) => {
+    if (affectsReferences && !await confirm({ title: "确认修改共享代理？", description: "以下对象都会受影响：" + old!.references.map(r => r.name).join("、"), confirmText: "保存并影响全部引用" })) return false;
+    const payload = buildExitPayload({
+      old,
+      spec,
+      enabled,
+      supportsPin,
+      pinMode,
+      pinnedGateId,
+      confirmOffline,
+      expiry: supportsExpiry ? { expiresAt, initExpiresAt: initExp, billingNote } : undefined,
+    });
+    return api(old ? `/admin/exits/${old.id}` : "/admin/exits", old ? "PATCH" : "POST", payload, track);
+  }, {
+    onDetach: close,
+    fields: {
+      ...exitErrorFields(spec.kind),
+      invalid_remark: "remark",
+      exit_gate_rejected: "kind",
+      ...exitPinErrorFields,
+      invalid_expires_at: "expires_at",
+      invalid_billing_note: "billing_note",
+    },
+    invalidate: [["exits"], ["notices"]],
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === "exit_pin_confirm_offline") {
+        setNeedsOfflineConfirm(true);
+      }
+    },
+    onSuccess: (r) => {
+      if (r && typeof r === "object" && "applications" in r) setApplications((r as ExitItem).applications);
+      if (r !== false && !(r as ExitItem | undefined)?.applications?.some(item => item.status !== "applied")) saved();
+    },
+  });
+  useConsoleContext({ dialog: { title: old ? "编辑代理" : "添加代理" } });
+  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{old ? "编辑代理" : "添加代理"}</DialogTitle><DialogDescription>保存可供节点与分流规则复用的连接资料；仅改到期或备注不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}><ExitFields savedSecrets={old?.kind === spec.kind ? { password: old.has_password, link: old.has_link } : undefined} admin={!old?.owner_user_id} sourcePath={old?.owner_user_id ? `/admin/users/${old.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点" />{old && <ExitCredentials exit={old} />}
+    {supportsPin && (
+      <FormSection title="单源入口锁定">
+        <ExitPinFields
+          pinMode={pinMode}
+          pinnedGateId={pinnedGateId}
+          pinnedGateName={old?.pinned_gate_name}
+          gates={gates}
+          gatesLoading={gatesLoading}
+          gatesError={gatesError}
+          onRetryGates={onRetryGates}
+          onChange={(mode, gid) => {
+            setPinMode(mode);
+            setPinnedGateId(gid);
+            setNeedsOfflineConfirm(false);
+            setConfirmOffline(false);
+            if (old?.pin_mode === "pending_rebind" && !enabled) setEnabled(true);
+          }}
+          needsOfflineConfirm={needsOfflineConfirm}
+          confirmOffline={confirmOffline}
+          onConfirmOffline={setConfirmOffline}
+          disabled={save.busy}
+        />
+      </FormSection>
+    )}
+    {supportsExpiry && (
+      <FormSection title="到期与财务备注">
+        <ExpiryFields
+          expiresAt={expiresAt}
+          onExpiresAt={setExpiresAt}
+          billingNote={billingNote}
+          onBillingNote={setBillingNote}
+          disabled={save.busy}
+        />
+      </FormSection>
+    )}
+    <SwitchGroup><SwitchField placement="end" label="启用此代理" description="关闭后不可被新建节点与分流规则选用" checked={enabled} onCheckedChange={setEnabled} /></SwitchGroup>{affectsReferences ? <Notice>影响对象：{old!.references.map(r => r.name).join("、")}</Notice> : null}{applications?.length ? <Notice>{applications.map(item => `${item.name ?? `VPS ${item.gate_id}`}：${item.status === "applied" ? "已替换" : item.status === "waiting" ? "等待重试" : item.status === "kept" ? "保留原配置" : "未应用"}${item.reason ? `，${item.reason}` : ""}`).join("；")}</Notice> : null}<DialogFooter error={save.error} status={<WaitText wait={save.wait} />}><Button type="button" variant="ghost" onClick={close} disabled={save.busy}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></DialogFooter></Form></DialogContent></Dialog>;
 }
 function Routes({gate,exits}:{gate:Gate;exits:ExitItem[]}) {
   const base=`/admin/gates/${gate.id}/routes`;

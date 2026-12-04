@@ -62,6 +62,10 @@ const (
 	FieldMeterEpoch = "meter_epoch"
 	// FieldMeterSeq holds the string denoting the meter_seq field in the database.
 	FieldMeterSeq = "meter_seq"
+	// FieldExpiresAt holds the string denoting the expires_at field in the database.
+	FieldExpiresAt = "expires_at"
+	// FieldBillingNote holds the string denoting the billing_note field in the database.
+	FieldBillingNote = "billing_note"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// Table holds the table name of the gate in the database.
@@ -95,6 +99,8 @@ var Columns = []string{
 	FieldSingboxStatsPort,
 	FieldMeterEpoch,
 	FieldMeterSeq,
+	FieldExpiresAt,
+	FieldBillingNote,
 	FieldCreatedAt,
 }
 
@@ -141,6 +147,10 @@ var (
 	DefaultMeterEpoch string
 	// DefaultMeterSeq holds the default value on creation for the "meter_seq" field.
 	DefaultMeterSeq int64
+	// DefaultBillingNote holds the default value on creation for the "billing_note" field.
+	DefaultBillingNote string
+	// BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
+	BillingNoteValidator func(string) error
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 )
@@ -262,6 +272,16 @@ func ByMeterEpoch(opts ...sql.OrderTermOption) OrderOption {
 // ByMeterSeq orders the results by the meter_seq field.
 func ByMeterSeq(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldMeterSeq, opts...).ToFunc()
+}
+
+// ByExpiresAt orders the results by the expires_at field.
+func ByExpiresAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExpiresAt, opts...).ToFunc()
+}
+
+// ByBillingNote orders the results by the billing_note field.
+func ByBillingNote(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBillingNote, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

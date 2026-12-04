@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 )
 
 // 候选与已生效资源分开保存；密文中包含请求，公开状态不包含出口凭据。
@@ -198,6 +199,22 @@ func (s *Server) exitChangeBinding(ctx context.Context, p pendingExit) (string, 
 				return "", e
 			}
 			v = append(v, cs)
+			seenExits := map[int]bool{}
+			var typeExitIDs []int
+			for _, ch := range cs {
+				if !seenExits[ch.ExitID] {
+					seenExits[ch.ExitID] = true
+					typeExitIDs = append(typeExitIDs, ch.ExitID)
+				}
+			}
+			if len(typeExitIDs) > 0 {
+				sort.Ints(typeExitIDs)
+				exs, e := s.Store.Ent.Exit.Query().Where(entexit.IDIn(typeExitIDs...)).Order(ent.Asc(entexit.FieldID)).All(ctx)
+				if e != nil {
+					return "", e
+				}
+				v = append(v, exs)
+			}
 			ts, e := s.userTypes(ctx, u)
 			if e != nil {
 				return "", e

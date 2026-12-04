@@ -43,6 +43,8 @@ type Param struct {
 	Max      *float64    `json:"max,omitempty"`
 	// TagRef：值是出口标签，也可以写 "$名字" 引用同一份草稿里新建的出口。
 	TagRef bool `json:"tag_ref,omitempty"`
+	// MemberRefs：值是逗号分隔的分组线路成员，可写 "node:$名字" / "chain:$名字" 引用同草稿新建对象。
+	MemberRefs bool `json:"member_refs,omitempty"`
 }
 
 // Capability 是目录里的一项能力。
@@ -179,6 +181,23 @@ func (s *Server) checkValue(ctx context.Context, p *planCtx, pa Param, v any) er
 		if name, isRef := strings.CutPrefix(str, "$"); isRef && pa.TagRef && p.refs[name] != "exit" {
 			return fmt.Errorf("引用的 %s 不是前面步骤新建的出口", str)
 		}
+		if pa.MemberRefs {
+			for _, tok := range strings.Split(str, ",") {
+				tok = strings.TrimSpace(tok)
+				if tok == "" {
+					continue
+				}
+				if alias, isRef := strings.CutPrefix(tok, "node:$"); isRef {
+					if p.refs[alias] != "node" {
+						return fmt.Errorf("引用的 %s 不是前面步骤新建的节点", tok)
+					}
+				} else if alias, isRef := strings.CutPrefix(tok, "chain:$"); isRef {
+					if p.refs[alias] != "chain" {
+						return fmt.Errorf("引用的 %s 不是前面步骤新建的链式代理", tok)
+					}
+				}
+			}
+		}
 	case "text":
 		str, ok := v.(string)
 		if !ok || len(str) > 256<<10 {
@@ -286,7 +305,7 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 		if err != nil {
 			return "", fmt.Errorf("节点 %d 不存在", id)
 		}
-		p.versions[key] = version([]any{n.Name, n.Enabled, n.Port, n.Settings, n.CertID, n.ExitID})
+		p.versions[key] = version([]any{n.Name, n.Enabled, nodePort(n), n.Settings, n.CertID, n.ExitID})
 		return n.Name, nil
 	case "gate":
 		g, err := s.Store.Ent.Gate.Get(ctx, id)
@@ -417,6 +436,18 @@ func (s *Server) display(ctx context.Context, p *planCtx, pa Param, v any) strin
 	if str, _ := v.(string); pa.TagRef && strings.HasPrefix(str, "$") {
 		return firstNonEmpty(p.names[str[1:]], str)
 	}
+	if str, _ := v.(string); pa.MemberRefs {
+		parts := strings.Split(str, ",")
+		for i, part := range parts {
+			tok := strings.TrimSpace(part)
+			if alias, isRef := strings.CutPrefix(tok, "node:$"); isRef {
+				parts[i] = firstNonEmpty(p.names[alias], tok)
+			} else if alias, isRef := strings.CutPrefix(tok, "chain:$"); isRef {
+				parts[i] = firstNonEmpty(p.names[alias], tok)
+			}
+		}
+		return strings.Join(parts, "、")
+	}
 	switch pa.Kind {
 	case "text":
 		str, _ := v.(string)
@@ -515,7 +546,7 @@ var readCaps = []Capability{
 			out := []map[string]any{}
 			for _, g := range gs {
 				v := gateView(g)
-				out = append(out, map[string]any{"id": g.ID, "name": g.Name, "public_host": g.PublicHost, "public_host_hint": v["public_host_hint"], "colocated": v["colocated"], "online": v["online"], "state": v["state"], "last_error": g.LastError, "kernels_running": g.KernelsRunning, "panel": g.Panel})
+				out = append(out, map[string]any{"id": g.ID, "name": g.Name, "public_host": g.PublicHost, "public_host_hint": v["public_host_hint"], "colocated": v["colocated"], "online": v["online"], "state": v["state"], "last_error": g.LastError, "kernels_running": g.KernelsRunning, "panel": g.Panel, "expires_at": v["expires_at"], "expiry_status": v["expiry_status"]})
 			}
 			return out, err
 		}},
@@ -530,7 +561,7 @@ var readCaps = []Capability{
 			}
 			out := []map[string]any{}
 			for _, n := range nodes {
-				out = append(out, map[string]any{"id": n.ID, "name": n.Name, "vps": names[n.GateID], "gate_id": n.GateID, "kernel": n.Kernel, "protocol": n.Protocol, "network": n.Network, "security": n.Security, "port": n.Port, "enabled": n.Enabled})
+				out = append(out, map[string]any{"id": n.ID, "role": string(n.Role), "name": n.Name, "vps": names[n.GateID], "gate_id": n.GateID, "kernel": n.Kernel, "protocol": n.Protocol, "network": n.Network, "security": n.Security, "port": n.Port, "enabled": n.Enabled})
 			}
 			return out, err
 		}},
@@ -541,7 +572,7 @@ var readCaps = []Capability{
 			if err != nil {
 				return nil, errors.New("节点不存在")
 			}
-			state := map[string]any{"node_id": n.ID, "name": n.Name, "kernel": n.Kernel, "protocol": n.Protocol, "network": n.Network, "security": n.Security, "port": n.Port, "enabled": n.Enabled,
+			state := map[string]any{"node_id": n.ID, "role": string(n.Role), "name": n.Name, "kernel": n.Kernel, "protocol": n.Protocol, "network": n.Network, "security": n.Security, "port": n.Port, "enabled": n.Enabled,
 				"settings": ai.Redact(n.Settings), "editable_fields": editableFields}
 			if g, err := s.Store.Ent.Gate.Get(ctx, n.GateID); err == nil {
 				state["vps"], state["vps_last_error"] = g.Name, g.LastError

@@ -50,6 +50,20 @@ func (_u *NodeUpdate) AddGateID(v int) *NodeUpdate {
 	return _u
 }
 
+// SetRole sets the "role" field.
+func (_u *NodeUpdate) SetRole(v node.Role) *NodeUpdate {
+	_u.mutation.SetRole(v)
+	return _u
+}
+
+// SetNillableRole sets the "role" field if the given value is not nil.
+func (_u *NodeUpdate) SetNillableRole(v *node.Role) *NodeUpdate {
+	if v != nil {
+		_u.SetRole(*v)
+	}
+	return _u
+}
+
 // SetName sets the "name" field.
 func (_u *NodeUpdate) SetName(v string) *NodeUpdate {
 	_u.mutation.SetName(v)
@@ -124,6 +138,12 @@ func (_u *NodeUpdate) SetNillablePort(v *int) *NodeUpdate {
 // AddPort adds value to the "port" field.
 func (_u *NodeUpdate) AddPort(v int) *NodeUpdate {
 	_u.mutation.AddPort(v)
+	return _u
+}
+
+// ClearPort clears the value of the "port" field.
+func (_u *NodeUpdate) ClearPort() *NodeUpdate {
+	_u.mutation.ClearPort()
 	return _u
 }
 
@@ -267,6 +287,11 @@ func (_u *NodeUpdate) ExecX(ctx context.Context) {
 
 // check runs all checks and user-defined validators on the builder.
 func (_u *NodeUpdate) check() error {
+	if v, ok := _u.mutation.Role(); ok {
+		if err := node.RoleValidator(v); err != nil {
+			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "Node.role": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Name(); ok {
 		if err := node.NameValidator(v); err != nil {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Node.name": %w`, err)}
@@ -327,6 +352,9 @@ func (_u *NodeUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AddedGateID(); ok {
 		_spec.AddField(node.FieldGateID, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.Role(); ok {
+		_spec.SetField(node.FieldRole, field.TypeEnum, value)
+	}
 	if value, ok := _u.mutation.Name(); ok {
 		_spec.SetField(node.FieldName, field.TypeString, value)
 	}
@@ -344,6 +372,9 @@ func (_u *NodeUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedPort(); ok {
 		_spec.AddField(node.FieldPort, field.TypeInt, value)
+	}
+	if _u.mutation.PortCleared() {
+		_spec.ClearField(node.FieldPort, field.TypeInt)
 	}
 	if value, ok := _u.mutation.Network(); ok {
 		_spec.SetField(node.FieldNetwork, field.TypeString, value)
@@ -441,6 +472,20 @@ func (_u *NodeUpdateOne) AddGateID(v int) *NodeUpdateOne {
 	return _u
 }
 
+// SetRole sets the "role" field.
+func (_u *NodeUpdateOne) SetRole(v node.Role) *NodeUpdateOne {
+	_u.mutation.SetRole(v)
+	return _u
+}
+
+// SetNillableRole sets the "role" field if the given value is not nil.
+func (_u *NodeUpdateOne) SetNillableRole(v *node.Role) *NodeUpdateOne {
+	if v != nil {
+		_u.SetRole(*v)
+	}
+	return _u
+}
+
 // SetName sets the "name" field.
 func (_u *NodeUpdateOne) SetName(v string) *NodeUpdateOne {
 	_u.mutation.SetName(v)
@@ -515,6 +560,12 @@ func (_u *NodeUpdateOne) SetNillablePort(v *int) *NodeUpdateOne {
 // AddPort adds value to the "port" field.
 func (_u *NodeUpdateOne) AddPort(v int) *NodeUpdateOne {
 	_u.mutation.AddPort(v)
+	return _u
+}
+
+// ClearPort clears the value of the "port" field.
+func (_u *NodeUpdateOne) ClearPort() *NodeUpdateOne {
+	_u.mutation.ClearPort()
 	return _u
 }
 
@@ -671,6 +722,11 @@ func (_u *NodeUpdateOne) ExecX(ctx context.Context) {
 
 // check runs all checks and user-defined validators on the builder.
 func (_u *NodeUpdateOne) check() error {
+	if v, ok := _u.mutation.Role(); ok {
+		if err := node.RoleValidator(v); err != nil {
+			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "Node.role": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Name(); ok {
 		if err := node.NameValidator(v); err != nil {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Node.name": %w`, err)}
@@ -748,6 +804,9 @@ func (_u *NodeUpdateOne) sqlSave(ctx context.Context) (_node *Node, err error) {
 	if value, ok := _u.mutation.AddedGateID(); ok {
 		_spec.AddField(node.FieldGateID, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.Role(); ok {
+		_spec.SetField(node.FieldRole, field.TypeEnum, value)
+	}
 	if value, ok := _u.mutation.Name(); ok {
 		_spec.SetField(node.FieldName, field.TypeString, value)
 	}
@@ -765,6 +824,9 @@ func (_u *NodeUpdateOne) sqlSave(ctx context.Context) (_node *Node, err error) {
 	}
 	if value, ok := _u.mutation.AddedPort(); ok {
 		_spec.AddField(node.FieldPort, field.TypeInt, value)
+	}
+	if _u.mutation.PortCleared() {
+		_spec.ClearField(node.FieldPort, field.TypeInt)
 	}
 	if value, ok := _u.mutation.Network(); ok {
 		_spec.SetField(node.FieldNetwork, field.TypeString, value)

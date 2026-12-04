@@ -18,6 +18,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/route"
 	"github.com/shusfun/weir/packages/contracts"
@@ -182,7 +183,7 @@ func (s *Server) validateExitSelection(ctx context.Context, g *ent.Gate, self in
 		if err != nil {
 			return nil, v, nil, errors.New("exit_not_found")
 		}
-		if exitGateID(e) != 0 && exitGateID(e) != g.ID || !reflect.DeepEqual(e.OwnerUserID, owner) || !e.Enabled {
+		if exitGateID(e) != 0 && exitGateID(e) != g.ID || !reflect.DeepEqual(e.OwnerUserID, owner) {
 			return nil, v, nil, errors.New("exit_not_allowed")
 		}
 		if e.Tag == "direct" && exitGateID(e) != g.ID {
@@ -193,6 +194,12 @@ func (s *Server) validateExitSelection(ctx context.Context, g *ent.Gate, self in
 			if err != nil || s.typeIndex(ctx).of(n).Key != e.PolicyType {
 				return nil, v, nil, errors.New("exit_not_allowed")
 			}
+		}
+		if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
+			return nil, v, nil, policyErr
+		}
+		if !e.Enabled {
+			return nil, v, nil, errors.New("exit_not_allowed")
 		}
 		if v, err = s.exitSpec(e); err != nil {
 			return nil, v, nil, err
@@ -225,6 +232,9 @@ func (s *Server) validateExitSelection(ctx context.Context, g *ent.Gate, self in
 		}
 	}
 	cc := chainCtx{kernel: kernel, admin: admin, gate: g}
+	if e != nil {
+		cc.exitID = e.ID
+	}
 	if owner != nil {
 		cc.userID = *owner
 	}
@@ -329,6 +339,8 @@ func (s *Server) exitResourceView(ctx context.Context, e *ent.Exit) (gin.H, erro
 	delete(v, "password")
 	delete(v, "link")
 	v["id"], v["gate_id"], v["owner_user_id"], v["tag"], v["enabled"], v["policy_type"], v["created_at"] = e.ID, e.GateID, e.OwnerUserID, e.Tag, e.Enabled, e.PolicyType, e.CreatedAt
+	v["pin_mode"], v["pinned_gate_id"], v["pinned_gate_name"], v["policy_version"] = string(e.PinMode), e.PinnedGateID, e.PinnedGateName, e.PolicyVersion
+	applyExpiryViewFields(v, e.ExpiresAt, e.BillingNote, time.Now())
 	v["label"] = exitKindLabel(string(e.Kind))
 	v["references"], err = s.exitReferences(ctx, e.ID)
 	if err != nil {
@@ -359,6 +371,11 @@ func (s *Server) exitResourceView(ctx context.Context, e *ent.Exit) (gin.H, erro
 	return v, nil
 }
 
+func stripNonAdminExitFields(v gin.H) gin.H {
+	delete(v, "billing_note")
+	return v
+}
+
 func (s *Server) exitRoutes(auth, admin *gin.RouterGroup) {
 	auth.POST("/me/exit-link-preview", s.previewExitLink)
 	admin.POST("/exits/:eid/credentials", s.revealExitCredentials)
@@ -377,6 +394,9 @@ func (s *Server) exitRoutes(auth, admin *gin.RouterGroup) {
 				if err != nil {
 					failInternal(c, 503, "query_failed", err)
 					return
+				}
+				if !a {
+					stripNonAdminExitFields(v)
 				}
 				c.JSON(200, v)
 			}
@@ -439,6 +459,9 @@ func (s *Server) listExits(c *gin.Context, admin bool) {
 		if err != nil {
 			failInternal(c, 503, "query_failed", err)
 			return
+		}
+		if !admin {
+			stripNonAdminExitFields(v)
 		}
 		items = append(items, v)
 	}
@@ -522,10 +545,311 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			return
 		}
 	}
+	pureMetadataReq := old != nil && len(req) > 0
+	if pureMetadataReq {
+		for k := range req {
+			switch k {
+			case "remark", "expires_at", "billing_note":
+			default:
+				pureMetadataReq = false
+			}
+		}
+	}
+	if pureMetadataReq {
+		var remarkVal string
+		_, hasRemark := req["remark"]
+		if hasRemark {
+			if json.Unmarshal(req["remark"], &remarkVal) != nil {
+				outcome = errors.New("invalid_chain")
+				failure(c, 400, "invalid_chain")
+				return
+			}
+			remarkVal = strings.TrimSpace(remarkVal)
+			if utf8.RuneCountInString(remarkVal) > 100 {
+				outcome = errors.New("invalid_remark")
+				failure(c, 400, "invalid_remark")
+				return
+			}
+		}
+		hasExp, parsedExp, expErr := parseExpiryInput(req, "expires_at")
+		if expErr != nil {
+			outcome = expErr
+			failErr(c, 400, expErr)
+			return
+		}
+		var billingNoteVal string
+		rawNote, hasNote := req["billing_note"]
+		if hasNote {
+			if !admin {
+				outcome = errors.New("forbidden")
+				failDetail(c, 403, "forbidden", "财务备注仅管理员可设置", nil)
+				return
+			}
+			if strings.TrimSpace(string(rawNote)) != "null" {
+				var noteInput string
+				if json.Unmarshal(rawNote, &noteInput) != nil {
+					outcome = errors.New("invalid_billing_note")
+					failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
+					return
+				}
+				note, noteErr := validateBillingNote(noteInput)
+				if noteErr != nil {
+					outcome = noteErr
+					failErr(c, 400, noteErr)
+					return
+				}
+				billingNoteVal = note
+			}
+		}
+		if hasExp && parsedExp != nil && (old.Kind == entexit.KindFreedom || old.Kind == entexit.KindBlackhole || old.Kind == entexit.KindNode) {
+			outcome = errors.New("invalid_expiry_target")
+			failDetail(c, 400, "invalid_expiry_target", "直连、拦截与内部节点出口不单独设置到期时间", nil)
+			return
+		}
+		if dryRun(c, dryResult{Preview: []string{"保存出口备注与到期资料；不触发重测或配置重载"}}) {
+			return
+		}
+		if !jobCommit(c) {
+			return
+		}
+		var saved *ent.Exit
+		err := s.Store.Lock.Do(ctx, exitPolicyLockKey(old.ID), func(lockCtx context.Context) error {
+			tx, txErr := s.Store.Ent.Tx(lockCtx)
+			if txErr != nil {
+				return txErr
+			}
+			defer tx.Rollback()
+			freshOld, getErr := tx.Exit.Get(lockCtx, old.ID)
+			if getErr != nil {
+				if ent.IsNotFound(getErr) {
+					return newExitPinError(404, "exit_not_found", "出口不存在")
+				}
+				return getErr
+			}
+			if hasExp && parsedExp != nil && (freshOld.Kind == entexit.KindFreedom || freshOld.Kind == entexit.KindBlackhole || freshOld.Kind == entexit.KindNode) {
+				return newExitPinError(400, "invalid_expiry_target", "直连、拦截与内部节点出口不单独设置到期时间")
+			}
+			upd := tx.Exit.UpdateOneID(freshOld.ID)
+			if hasRemark {
+				upd.SetRemark(remarkVal)
+			}
+			if hasExp {
+				if parsedExp != nil {
+					upd.SetExpiresAt(*parsedExp)
+				} else {
+					upd.ClearExpiresAt()
+				}
+			}
+			if hasNote {
+				upd.SetBillingNote(billingNoteVal)
+			}
+			u, saveErr := upd.Save(lockCtx)
+			if saveErr != nil {
+				return saveErr
+			}
+			if cErr := tx.Commit(); cErr != nil {
+				return cErr
+			}
+			saved = u
+			return nil
+		})
+		if err != nil {
+			outcome = err
+			var pe *exitPinError
+			if errors.As(err, &pe) {
+				failWithPinError(c, pe.Status, err)
+				return
+			}
+			failInternal(c, 500, "save_failed", err)
+			return
+		}
+		s.audit(c, "exit.save", exitOwner(saved.ID), "ok")
+		v, qErr := s.exitResourceView(ctx, saved)
+		if qErr != nil {
+			outcome = qErr
+			failInternal(c, 503, "query_failed", qErr)
+			return
+		}
+		if !admin {
+			stripNonAdminExitFields(v)
+		}
+		v["applications"] = []exitApplyResult{}
+		c.JSON(200, v)
+		return
+	}
+	if spec.Kind == "freedom" || spec.Kind == "blackhole" {
+		if b, ok := req["pin_mode"]; ok {
+			var pm string
+			if json.Unmarshal(b, &pm) == nil && strings.TrimSpace(pm) != "" && strings.TrimSpace(pm) != string(entexit.PinModeUnrestricted) {
+				outcome = errors.New("invalid_pin_policy")
+				failDetail(c, 400, "invalid_pin_policy", "系统直连或拦截出口不支持单源入口绑定", nil)
+				return
+			}
+		}
+		if b, ok := req["pinned_gate_id"]; ok && strings.TrimSpace(string(b)) != "null" {
+			outcome = errors.New("invalid_pin_policy")
+			failDetail(c, 400, "invalid_pin_policy", "系统直连或拦截出口不支持单源入口绑定", nil)
+			return
+		}
+	}
 	if spec.Kind == "freedom" {
 		outcome = errors.New("system_exit")
 		failure(c, 409, "system_exit")
 		return
+	}
+	pinMode := entexit.PinModeUnrestricted
+	var pinnedGateID *int
+	pinnedGateName := ""
+	if old != nil {
+		if old.PinMode != "" {
+			pinMode = old.PinMode
+		}
+		if old.PinnedGateID != nil {
+			v := *old.PinnedGateID
+			pinnedGateID = &v
+		}
+		pinnedGateName = old.PinnedGateName
+	}
+	var rawPinMode *string
+	if b, ok := req["pin_mode"]; ok {
+		var pm string
+		if json.Unmarshal(b, &pm) != nil {
+			outcome = errors.New("invalid_pin_mode")
+			failure(c, 400, "invalid_pin_mode")
+			return
+		}
+		pm = strings.TrimSpace(pm)
+		rawPinMode = &pm
+	}
+	hasPinnedGateField := false
+	var parsedPinnedGateID *int
+	if b, ok := req["pinned_gate_id"]; ok {
+		hasPinnedGateField = true
+		if strings.TrimSpace(string(b)) != "null" {
+			var gid int
+			if json.Unmarshal(b, &gid) != nil || gid <= 0 {
+				outcome = errors.New("invalid_pinned_gate")
+				failure(c, 400, "invalid_pinned_gate")
+				return
+			}
+			parsedPinnedGateID = &gid
+		}
+	}
+	confirmOfflineSwitch := false
+	if b, ok := req["confirm_offline_switch"]; ok {
+		if json.Unmarshal(b, &confirmOfflineSwitch) != nil {
+			outcome = errors.New("invalid_request")
+			failure(c, 400, "invalid_request")
+			return
+		}
+	}
+	if rawPinMode != nil {
+		switch entexit.PinMode(*rawPinMode) {
+		case entexit.PinModeUnrestricted:
+			if hasPinnedGateField && parsedPinnedGateID != nil {
+				outcome = errors.New("invalid_pin_policy")
+				failDetail(c, 400, "invalid_pin_policy", "解除单源绑定时不能同时指定绑定入口 VPS", nil)
+				return
+			}
+			pinMode = entexit.PinModeUnrestricted
+			pinnedGateID = nil
+			pinnedGateName = ""
+		case entexit.PinModePinned:
+			pinMode = entexit.PinModePinned
+		default:
+			outcome = errors.New("invalid_pin_mode")
+			failDetail(c, 400, "invalid_pin_mode", "不支持的单源绑定状态", nil)
+			return
+		}
+	}
+	if hasPinnedGateField {
+		if rawPinMode == nil && pinMode == entexit.PinModeUnrestricted && parsedPinnedGateID != nil {
+			outcome = errors.New("invalid_pin_policy")
+			failDetail(c, 400, "invalid_pin_policy", "请同时将 pin_mode 设为 pinned 才能绑定入口 VPS", nil)
+			return
+		}
+		pinnedGateID = parsedPinnedGateID
+		if parsedPinnedGateID == nil {
+			pinnedGateName = ""
+		}
+	}
+	if pinMode == entexit.PinModePinned {
+		if pinnedGateID == nil || *pinnedGateID <= 0 {
+			outcome = errors.New("invalid_pinned_gate")
+			failDetail(c, 400, "invalid_pinned_gate", "单源绑定必须指定一个有效的入口 VPS", nil)
+			return
+		}
+		if !admin {
+			if err := s.userMayProbeGate(ctx, c.GetInt("user_id"), *pinnedGateID); err != nil {
+				outcome = err
+				failErr(c, 403, err)
+				return
+			}
+		}
+		tg, gerr := s.Store.Ent.Gate.Get(ctx, *pinnedGateID)
+		if gerr != nil {
+			outcome = gerr
+			failure(c, 404, "gate_not_found")
+			return
+		}
+		if tg.Status != gate.StatusActive {
+			outcome = errors.New("gate_revoked")
+			failDetail(c, 409, "gate_revoked", "目标入口 VPS 已被吊销，无法绑定", nil)
+			return
+		}
+		pinnedGateName = tg.Name
+	}
+	if pinMode == entexit.PinModePendingRebind && enabled {
+		outcome = errors.New("exit_pending_rebind")
+		failDetail(c, 409, "exit_pending_rebind", "原绑定入口 VPS 已删除，请先重新绑定新入口 VPS 或改为不限制后才能启用", nil)
+		return
+	}
+	var expiresAt *time.Time
+	billingNote := ""
+	if old != nil {
+		if old.ExpiresAt != nil {
+			t := *old.ExpiresAt
+			expiresAt = &t
+		}
+		billingNote = old.BillingNote
+	}
+	hasExp, parsedExp, expErr := parseExpiryInput(req, "expires_at")
+	if expErr != nil {
+		outcome = expErr
+		failErr(c, 400, expErr)
+		return
+	}
+	if hasExp {
+		expiresAt = parsedExp
+	}
+	if expiresAt != nil && (spec.Kind == "freedom" || spec.Kind == "blackhole" || spec.Kind == "node") {
+		outcome = errors.New("invalid_expiry_target")
+		failDetail(c, 400, "invalid_expiry_target", "直连、拦截与内部节点出口不单独设置到期时间", nil)
+		return
+	}
+	if rawNote, hasNote := req["billing_note"]; hasNote {
+		if !admin {
+			outcome = errors.New("forbidden")
+			failDetail(c, 403, "forbidden", "财务备注仅管理员可设置", nil)
+			return
+		}
+		if strings.TrimSpace(string(rawNote)) == "null" {
+			billingNote = ""
+		} else {
+			var noteInput string
+			if json.Unmarshal(rawNote, &noteInput) != nil {
+				outcome = errors.New("invalid_billing_note")
+				failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
+				return
+			}
+			note, noteErr := validateBillingNote(noteInput)
+			if noteErr != nil {
+				outcome = noteErr
+				failErr(c, 400, noteErr)
+				return
+			}
+			billingNote = note
+		}
 	}
 	var err error
 	refs := []gin.H{}
@@ -608,34 +932,197 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		failure(c, 400, "invalid_remark")
 		return
 	}
+	policyChanged := old != nil && (old.PinMode != pinMode || !intPtrEqual(old.PinnedGateID, pinnedGateID))
+	if old != nil && policyChanged && pinMode == entexit.PinModePinned && pinnedGateID != nil {
+		if err = checkExitSwitchClearance(ctx, s.Store.Ent, old, *pinnedGateID, confirmOfflineSwitch); err != nil {
+			outcome = err
+			failWithPinError(c, 409, err)
+			return
+		}
+	}
 	if dryRun(c, dryResult{Preview: []string{"保存出口资料；已使用的 VPS 验证通过后才替换生效配置"}}) {
 		return
 	}
 	if !jobCommit(c) {
 		return
 	}
-	tx, err := s.Store.Ent.Tx(ctx)
+	var e *ent.Exit
+	var notifiedGates []int
+	metadataOnly := false
+	saveCommit := func(runCtx context.Context, revokeGateIDs []int) error {
+		tx, txErr := s.Store.Ent.Tx(runCtx)
+		if txErr != nil {
+			return txErr
+		}
+		defer tx.Rollback()
+		var lockIDs []int
+		lockIDs = append(lockIDs, revokeGateIDs...)
+		if pinMode == entexit.PinModePinned && pinnedGateID != nil {
+			lockIDs = append(lockIDs, *pinnedGateID)
+		}
+		var lockedGates map[int]*ent.Gate
+		if len(lockIDs) > 0 {
+			lockedGates, txErr = lockGatesAnyStatus(runCtx, tx.Client(), lockIDs...)
+			if txErr != nil {
+				return txErr
+			}
+		}
+		if pinMode == entexit.PinModePinned && pinnedGateID != nil {
+			tg := lockedGates[*pinnedGateID]
+			if tg == nil {
+				return newExitPinError(404, "gate_not_found", "目标入口 VPS 不存在")
+			}
+			if tg.Status != gate.StatusActive {
+				return newExitPinError(409, "gate_revoked", "目标入口 VPS 已被吊销，无法绑定")
+			}
+			pinnedGateName = tg.Name
+		}
+		var curOld *ent.Exit
+		if old != nil {
+			curOld, txErr = tx.Exit.Get(runCtx, old.ID)
+			if txErr != nil {
+				if ent.IsNotFound(txErr) {
+					return newExitPinError(404, "exit_not_found", "出口不存在")
+				}
+				return txErr
+			}
+		}
+		if curOld != nil && curOld.PinMode == entexit.PinModePendingRebind && pinMode == entexit.PinModePendingRebind && enabled {
+			return newExitPinError(409, "exit_pending_rebind", "原绑定入口 VPS 已删除，请先重新绑定新入口 VPS 或改为不限制后才能启用")
+		}
+		freshPolicyChanged := curOld != nil && (curOld.PinMode != pinMode || !intPtrEqual(curOld.PinnedGateID, pinnedGateID))
+		freshDisabling := curOld != nil && curOld.Enabled && !enabled
+		if curOld != nil && freshPolicyChanged && pinMode == entexit.PinModePinned && pinnedGateID != nil {
+			if clrErr := checkExitSwitchClearance(runCtx, tx.Client(), curOld, *pinnedGateID, confirmOfflineSwitch); clrErr != nil {
+				return clrErr
+			}
+		}
+		freshMetaOnly := curOld != nil && !changed && curOld.Enabled == enabled && !freshPolicyChanged
+		var savedExit *ent.Exit
+		var bumped []int
+		if freshMetaOnly {
+			upd := tx.Exit.UpdateOneID(curOld.ID).SetRemark(spec.Remark).SetBillingNote(billingNote)
+			if expiresAt != nil {
+				upd.SetExpiresAt(*expiresAt)
+			} else {
+				upd.ClearExpiresAt()
+			}
+			savedExit, txErr = upd.Save(runCtx)
+			if txErr != nil {
+				return txErr
+			}
+		} else {
+			savedExit, txErr = s.persistExit(runCtx, tx.Client(), 0, owner, "", spec, curOld)
+			if txErr != nil {
+				return txErr
+			}
+			upd := tx.Exit.UpdateOne(savedExit).SetEnabled(enabled).SetPinMode(pinMode).SetPinnedGateName(pinnedGateName).SetBillingNote(billingNote)
+			if expiresAt != nil {
+				upd.SetExpiresAt(*expiresAt)
+			} else {
+				upd.ClearExpiresAt()
+			}
+			if pinnedGateID != nil {
+				upd.SetPinnedGateID(*pinnedGateID)
+			} else {
+				upd.ClearPinnedGateID()
+			}
+			if curOld == nil {
+				upd.SetPolicyVersion(1)
+			} else if freshPolicyChanged {
+				upd.AddPolicyVersion(1)
+			}
+			savedExit, txErr = upd.Save(runCtx)
+			if txErr != nil {
+				return txErr
+			}
+			if curOld != nil && freshPolicyChanged && pinMode == entexit.PinModePinned && pinnedGateID != nil {
+				if _, txErr = tx.ExitBinding.Delete().Where(exitbinding.ExitIDEQ(savedExit.ID), exitbinding.GateIDNEQ(*pinnedGateID)).Exec(runCtx); txErr != nil {
+					return txErr
+				}
+			}
+			if freshDisabling && len(revokeGateIDs) > 0 {
+				for _, gid := range revokeGateIDs {
+					lg := lockedGates[gid]
+					if lg == nil || lg.Status != gate.StatusActive {
+						continue
+					}
+					ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(runCtx)
+					if gErr != nil {
+						return gErr
+					}
+					if rErr := recordExitRevokePendingTx(runCtx, tx, savedExit.ID, gid, ug.ConfigRevision); rErr != nil {
+						return rErr
+					}
+					bumped = append(bumped, gid)
+				}
+			}
+		}
+		if txErr = tx.Commit(); txErr != nil {
+			return txErr
+		}
+		e = savedExit
+		notifiedGates = bumped
+		metadataOnly = freshMetaOnly
+		return nil
+	}
+	if old != nil {
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(old.ID), func(lockCtx context.Context) error {
+			freshPre, getErr := s.Store.Ent.Exit.Get(lockCtx, old.ID)
+			if getErr != nil {
+				if ent.IsNotFound(getErr) {
+					return newExitPinError(404, "exit_not_found", "出口不存在")
+				}
+				return getErr
+			}
+			var revokeGateIDs []int
+			if freshPre.Enabled && !enabled {
+				bs, bErr := s.Store.Ent.ExitBinding.Query().Where(exitbinding.ExitIDEQ(freshPre.ID)).All(lockCtx)
+				if bErr != nil {
+					return bErr
+				}
+				refIDs, rErr := referencingGatesWithDB(lockCtx, s.Store.Ent, freshPre.ID)
+				if rErr != nil {
+					return rErr
+				}
+				seenGates := make([]int, 0, len(bs)+len(refIDs))
+				for _, b := range bs {
+					seenGates = append(seenGates, b.GateID)
+				}
+				seenGates = append(seenGates, refIDs...)
+				seenGates = dedupeSortedInts(seenGates)
+				if len(seenGates) > 0 {
+					gs, gErr := s.Store.Ent.Gate.Query().Where(gate.IDIn(seenGates...), gate.StatusEQ(gate.StatusActive)).All(lockCtx)
+					if gErr != nil {
+						return gErr
+					}
+					for _, g := range gs {
+						revokeGateIDs = append(revokeGateIDs, g.ID)
+					}
+					revokeGateIDs = dedupeSortedInts(revokeGateIDs)
+				}
+			}
+			return saveCommit(lockCtx, revokeGateIDs)
+		})
+	} else {
+		err = saveCommit(ctx, nil)
+	}
 	if err != nil {
 		outcome = err
+		var pe *exitPinError
+		if errors.As(err, &pe) {
+			failWithPinError(c, pe.Status, err)
+			return
+		}
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
-	defer tx.Rollback()
-	e, err := s.persistExit(ctx, tx.Client(), 0, owner, "", spec, old)
-	if err == nil {
-		e, err = tx.Exit.UpdateOne(e).SetEnabled(enabled).Save(ctx)
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		outcome = err
-		failInternal(c, 500, "save_failed", err)
-		return
+	for _, gid := range notifiedGates {
+		s.publishOperationRevision(ctx, gid)
 	}
 	applications := []exitApplyResult{}
-	needApply := changed && len(refs) > 0
-	if !needApply {
+	needApply := enabled && changed && len(refs) > 0
+	if enabled && !needApply && !metadataOnly {
 		needApply, err = s.bindingsNeedApply(ctx, e, spec)
 		if err != nil {
 			outcome = err
@@ -667,6 +1154,9 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		outcome = err
 		failInternal(c, 503, "query_failed", err)
 		return
+	}
+	if !admin {
+		stripNonAdminExitFields(v)
 	}
 	v["applications"] = applications
 	c.JSON(200, v)
@@ -833,7 +1323,14 @@ func (s *Server) probeSavedExit(c *gin.Context, admin bool) {
 	}
 	var p *exitProbe
 	if center {
-		p, err = s.probeExitFromCenter(ctx, spec, e.OwnerUserID != nil)
+		probeCtx, stopProbe, policyErr := beginCenterExitProbe(ctx, s.Store.Lock, s.Store.Ent, e.ID)
+		if policyErr != nil {
+			outcome = policyErr
+			failWithPinError(c, 409, policyErr)
+			return
+		}
+		defer stopProbe()
+		p, err = s.probeExitFromCenter(probeCtx, spec, e.OwnerUserID != nil)
 	} else {
 		if !admin {
 			if err = s.userMayProbeGate(ctx, c.GetInt("user_id"), req.GateID); err != nil {
@@ -848,11 +1345,16 @@ func (s *Server) probeSavedExit(c *gin.Context, admin bool) {
 			failure(c, 404, "gate_not_found")
 			return
 		}
-		p, err = s.verifyExitOnGate(ctx, g, 0, e.OwnerUserID, spec, admin, true, "")
+		if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
+			outcome = policyErr
+			failWithPinError(c, 409, policyErr)
+			return
+		}
+		p, err = s.verifyExitOnGate(ctx, g, e.ID, e.OwnerUserID, spec, admin, true, "")
 	}
 	if err != nil {
 		outcome = err
-		failErr(c, 422, err)
+		failWithPinError(c, 422, err)
 		return
 	}
 	location := "gate"
@@ -919,6 +1421,9 @@ func (s *Server) compileExitForGate(ctx context.Context, e *ent.Exit, gateID int
 	if e.Tag == "direct" {
 		return s.compileExit(ctx, e)
 	}
+	if err := checkExitPinPolicy(e, gateID); err != nil {
+		return contracts.Outbound{}, err
+	}
 	b, err := s.exitBinding(ctx, e.ID, gateID)
 	if err != nil {
 		return contracts.Outbound{}, err
@@ -927,6 +1432,9 @@ func (s *Server) compileExitForGate(ctx context.Context, e *ent.Exit, gateID int
 		return contracts.Outbound{}, fmt.Errorf("出口 %d 在这台 VPS 上还没有验证通过的生效配置", e.ID)
 	}
 	applied := appliedExit(e, b)
+	if applied.Kind == entexit.KindNode {
+		return s.uotOutboundForEntry(ctx, applied, gateID)
+	}
 	if applied.Kind == entexit.KindSource {
 		var v storedExit
 		if err := json.Unmarshal(b.Resolved, &v); err != nil || v.Outbound.Protocol == "" {

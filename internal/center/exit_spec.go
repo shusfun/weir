@@ -36,6 +36,7 @@ type resolvedExit struct {
 	Links      []string           // 每个成员的节点链接，与成员一一对应
 	Skipped    []string           // 订阅源里匹配但不能作出口的节点及原因
 	TestNodeID int                // 另一节点使用短时内部授权完成协议实测
+	ExitID     int                // 已保存出口 ID（非零时用于 UoT 复用及换锁审计）
 }
 
 func (r resolvedExit) members() []contracts.Outbound {
@@ -274,8 +275,11 @@ func (s *Server) loadExitProbe(ctx context.Context, owner string) (exitProbe, bo
 
 // probeExit 不把端口可达当作协议实测成功。
 func (s *Server) probeExit(ctx context.Context, entry *ent.Gate, ex resolvedExit, publicOnly bool) (*exitProbe, error) {
+	if ex.ExitID > 0 {
+		ctx = withProbeExitID(ctx, ex.ExitID)
+	}
 	if ex.TestNodeID != 0 {
-		return s.probeUoT(ctx, entry, ex.TestNodeID, publicOnly)
+		return s.probeUoT(ctx, entry, ex.TestNodeID, ex.ExitID, publicOnly)
 	}
 	kernels, profiles, err := s.gateKernels(ctx, entry, map[string]bool{"mihomo": true})
 	if err != nil {

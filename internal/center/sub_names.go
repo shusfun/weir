@@ -90,7 +90,7 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 		if err != nil || g.Status != "active" {
 			continue
 		}
-		e := subscriptionEntry{Entry: Entry{NodeID: n.ID, Protocol: n.Protocol, Type: typ, Host: g.PublicHost, Port: n.Port, UUID: c.UUID, Password: c.Password}, node: n, gate: g, credential: c}
+		e := subscriptionEntry{Entry: Entry{NodeID: n.ID, Protocol: n.Protocol, Type: typ, Host: g.PublicHost, Port: nodePort(n), UUID: c.UUID, Password: c.Password}, node: n, gate: g, credential: c}
 		eid := n.ExitID
 		if c.ChainID != nil {
 			if !u.AllowChain {

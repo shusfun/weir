@@ -23,7 +23,7 @@ func TestRuleMeterIsolatedLabelsReplayAndBilling(t *testing.T) {
 	r1 := s.Store.Ent.Route.Create().SetGateID(gate.ID).SetExitID(exit.ID).SetDomain("domain:first.test").SetPriority(7).SaveX(ctx)
 	r2 := s.Store.Ent.Route.Create().SetGateID(gate.ID).SetExitID(exit.ID).SetDomain("domain:second.test").SetPriority(9).SaveX(ctx)
 	cfg := contracts.GateConfig{Meta: map[string]string{}}
-	if err = s.compileRoutes(ctx, gate, &cfg, []*ent.Node{n}, nil); err != nil {
+	if _, err = s.compileRoutes(ctx, gate, &cfg, []*ent.Node{n}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(cfg.Routes) != 2 || cfg.Routes[0].OutboundTag == cfg.Routes[1].OutboundTag || cfg.Routes[0].Priority != adminRouteBase+7 || cfg.Routes[1].Priority != adminRouteBase+9 {

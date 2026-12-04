@@ -16,6 +16,7 @@ import (
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/selfupdate"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/laya"
@@ -134,6 +135,7 @@ func (s *Server) githubOnce(ctx context.Context, key string, run func(context.Co
 // notices 计算当前要处理的问题。
 func (s *Server) notices(ctx context.Context) []Notice {
 	out := s.gateTrafficNotices(ctx)
+	out = append(out, s.expiryNotices(ctx)...)
 	d := s.drivers(ctx)
 	// 通知列表要快：访问 GitHub 的查询在后台进行，这里最多等 10 秒；没等到就写「正在查询」，不当成失败。
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -336,6 +338,59 @@ func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
 		Detail: detail,
 		Action: &NoticeAction{Kind: "open", Label: label, To: to},
 	}}
+}
+
+func (s *Server) expiryNotices(ctx context.Context) []Notice {
+	now := time.Now()
+	var out []Notice
+	if gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive), gate.ExpiresAtNotNil()).Order(gate.ByID()).All(ctx); err == nil {
+		for _, g := range gates {
+			status, daysLeft := computeExpiry(g.ExpiresAt, now)
+			dateStr := formatExpiryDate(g.ExpiresAt)
+			if status == "expired" {
+				out = append(out, Notice{
+					ID:     fmt.Sprintf("gate-expiry:%d:%s", g.ID, dateStr),
+					Level:  "warn",
+					Title:  fmt.Sprintf("VPS「%s」已到期", g.Name),
+					Detail: fmt.Sprintf("到期日期 %s，请尽快续费或检查是否需要迁移节点。", dateStr),
+					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/gates?edit=" + itoa(g.ID)},
+				})
+			} else if status == "expiring" && daysLeft != nil {
+				out = append(out, Notice{
+					ID:     fmt.Sprintf("gate-expiry:%d:%s", g.ID, dateStr),
+					Level:  "warn",
+					Title:  fmt.Sprintf("VPS「%s」将于 %s 到期", g.Name, dateStr),
+					Detail: fmt.Sprintf("距离到期还有 %d 天，请提前确认续费计划。", *daysLeft),
+					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/gates?edit=" + itoa(g.ID)},
+				})
+			}
+		}
+	}
+	if exits, err := s.Store.Ent.Exit.Query().Where(entexit.EnabledEQ(true), entexit.OwnerUserIDIsNil(), entexit.ExpiresAtNotNil(), entexit.KindNotIn(entexit.KindFreedom, entexit.KindBlackhole, entexit.KindNode)).Order(entexit.ByID()).All(ctx); err == nil {
+		for _, e := range exits {
+			status, daysLeft := computeExpiry(e.ExpiresAt, now)
+			dateStr := formatExpiryDate(e.ExpiresAt)
+			label := firstNonEmpty(e.Remark, exitKindLabel(string(e.Kind))+" #"+itoa(e.ID))
+			if status == "expired" {
+				out = append(out, Notice{
+					ID:     fmt.Sprintf("exit-expiry:%d:%s", e.ID, dateStr),
+					Level:  "warn",
+					Title:  fmt.Sprintf("出口「%s」已到期", label),
+					Detail: fmt.Sprintf("到期日期 %s，请及时续费或替换引用它的线路。", dateStr),
+					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/proxies?exit=" + itoa(e.ID)},
+				})
+			} else if status == "expiring" && daysLeft != nil {
+				out = append(out, Notice{
+					ID:     fmt.Sprintf("exit-expiry:%d:%s", e.ID, dateStr),
+					Level:  "warn",
+					Title:  fmt.Sprintf("出口「%s」将于 %s 到期", label, dateStr),
+					Detail: fmt.Sprintf("距离到期还有 %d 天，请提前处理以免影响落地。", *daysLeft),
+					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/proxies?exit=" + itoa(e.ID)},
+				})
+			}
+		}
+	}
+	return out
 }
 
 // Recommendation 是推荐版本与理由。

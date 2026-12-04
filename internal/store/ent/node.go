@@ -21,6 +21,8 @@ type Node struct {
 	ID int `json:"id,omitempty"`
 	// GateID holds the value of the "gate_id" field.
 	GateID int `json:"gate_id,omitempty"`
+	// Role holds the value of the "role" field.
+	Role node.Role `json:"role,omitempty"`
 	// Name holds the value of the "name" field.
 	Name string `json:"name,omitempty"`
 	// Preset holds the value of the "preset" field.
@@ -30,7 +32,7 @@ type Node struct {
 	// Protocol holds the value of the "protocol" field.
 	Protocol string `json:"protocol,omitempty"`
 	// Port holds the value of the "port" field.
-	Port int `json:"port,omitempty"`
+	Port *int `json:"port,omitempty"`
 	// Network holds the value of the "network" field.
 	Network string `json:"network,omitempty"`
 	// Security holds the value of the "security" field.
@@ -82,7 +84,7 @@ func (*Node) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case node.FieldID, node.FieldGateID, node.FieldPort, node.FieldCertID, node.FieldExitID:
 			values[i] = new(sql.NullInt64)
-		case node.FieldName, node.FieldPreset, node.FieldKernel, node.FieldProtocol, node.FieldNetwork, node.FieldSecurity:
+		case node.FieldRole, node.FieldName, node.FieldPreset, node.FieldKernel, node.FieldProtocol, node.FieldNetwork, node.FieldSecurity:
 			values[i] = new(sql.NullString)
 		case node.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -113,6 +115,12 @@ func (_m *Node) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.GateID = int(value.Int64)
 			}
+		case node.FieldRole:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field role", values[i])
+			} else if value.Valid {
+				_m.Role = node.Role(value.String)
+			}
 		case node.FieldName:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field name", values[i])
@@ -141,7 +149,8 @@ func (_m *Node) assignValues(columns []string, values []any) error {
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field port", values[i])
 			} else if value.Valid {
-				_m.Port = int(value.Int64)
+				_m.Port = new(int)
+				*_m.Port = int(value.Int64)
 			}
 		case node.FieldNetwork:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -232,6 +241,9 @@ func (_m *Node) String() string {
 	builder.WriteString("gate_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.GateID))
 	builder.WriteString(", ")
+	builder.WriteString("role=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Role))
+	builder.WriteString(", ")
 	builder.WriteString("name=")
 	builder.WriteString(_m.Name)
 	builder.WriteString(", ")
@@ -244,8 +256,10 @@ func (_m *Node) String() string {
 	builder.WriteString("protocol=")
 	builder.WriteString(_m.Protocol)
 	builder.WriteString(", ")
-	builder.WriteString("port=")
-	builder.WriteString(fmt.Sprintf("%v", _m.Port))
+	if v := _m.Port; v != nil {
+		builder.WriteString("port=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("network=")
 	builder.WriteString(_m.Network)

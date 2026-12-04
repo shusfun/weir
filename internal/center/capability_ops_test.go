@@ -59,7 +59,7 @@ func TestComposedDraftCreatesNodeUserLinkAndRollsBack(t *testing.T) {
 	}
 	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d["id"].(string)+"/apply", nil, 200)
 	n, err := s.Store.Ent.Node.Query().Only(ctx)
-	if err != nil || n.Port != 443 || n.Settings["reality_dest"] != "www.apple.com:443" {
+	if err != nil || nodePort(n) != 443 || n.Settings["reality_dest"] != "www.apple.com:443" {
 		t.Fatalf("node = %+v %v", n, err)
 	}
 	if _, queued, err := s.Store.KV.Get(ctx, pendingNodeProbePrefix+itoa(n.ID)); err != nil {
@@ -362,5 +362,183 @@ func TestReadToolRefsAcceptStringIDsAndExplainErrors(t *testing.T) {
 	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d["id"].(string)+"/apply", nil, 200)
 	if s.mustGateName(t, int(g.id)) != "HK-9" {
 		t.Fatal("gate not renamed")
+	}
+}
+
+func TestDshMultiStepRelayDraftPinExpiryAndBillingRedaction(t *testing.T) {
+	s, admin, entry := setupGate(t)
+	ctx := t.Context()
+	backend := pairFakeGate(t, admin)
+	if code, _ := backend.sendHeartbeat(contracts.Heartbeat{NodeTestVersion: 3, Version: "test", Hostname: "backend", Arch: "amd64"}); code != 200 {
+		t.Fatalf("backend heartbeat = %d", code)
+	}
+	for _, gid := range []int{int(entry.id), int(backend.id)} {
+		if err := s.Store.Tasks.SetCapabilities(ctx, gid, contracts.CapabilityDocument{
+			Protocol: contracts.AgentProtocol, Version: "test", Arch: "amd64",
+			Tasks:          map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion, contracts.ActionChainProbe: 1},
+			ConfigFeatures: map[string]int{contracts.ConfigUoT: 1, contracts.ConfigOutboundBridges: 1, contracts.ConfigFirewall: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	followGateApply(t, s, backend)
+	serveUoTProbeTasks(t, entry)
+
+	// 设置账务备注与到期时间，验证 dsh 只读工具严格剥离 billing_note 且保留 expires_at。
+	mustJSON(t, admin, "PATCH", "/api/v1/admin/gates/"+itoa(int(entry.id)), map[string]any{
+		"expires_at":   "2028-04-15",
+		"billing_note": "PRIVATE_GATE_BILLING",
+	}, 200)
+	seededExit := mustJSON(t, admin, "POST", "/api/v1/admin/exits", map[string]any{
+		"kind":           "socks5",
+		"remark":         "PinnedExit",
+		"address":        "203.0.113.50",
+		"port":           1080,
+		"pin_mode":       "pinned",
+		"pinned_gate_id": int(entry.id),
+		"expires_at":     "2028-05-20",
+		"billing_note":   "PRIVATE_EXIT_BILLING",
+	}, 200)
+	_ = seededExit
+
+	m, _ := s.ensureMCP()
+	h := s.mcpHandler(m)
+
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_gates", map[string]any{}},
+		{"get_gate", map[string]any{"gate_id": int(entry.id)}},
+		{"list_exits", map[string]any{}},
+	} {
+		text, isErr := toolText(t, h, m.webToken, call.tool, call.args)
+		if isErr {
+			t.Fatalf("%s error = %s", call.tool, text)
+		}
+		if strings.Contains(text, "billing_note") || strings.Contains(text, "PRIVATE_GATE_BILLING") || strings.Contains(text, "PRIVATE_EXIT_BILLING") {
+			t.Fatalf("%s leaked billing_note: %s", call.tool, text)
+		}
+		if !strings.Contains(text, "expires_at") {
+			t.Fatalf("%s missing expires_at: %s", call.tool, text)
+		}
+	}
+
+	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "grp@example.test", "password": "Passw0rd", "all_nodes": true}, 200)
+	uid := int(u["id"].(float64))
+
+	// 一份草稿串联：relay 落地节点 -> node 出口 -> client 入口节点 -> proxy.group_create(node:$entry)。
+	text, isErr := toolText(t, h, m.webToken, "submit_draft", map[string]any{
+		"explain": "一键配双跳与客户端分组",
+		"steps": []any{
+			map[string]any{"action": "node.create", "as": "r", "args": map[string]any{"gate_id": int(backend.id), "role": "relay", "name": "US-Relay"}},
+			map[string]any{"action": "exit.create", "as": "ex", "args": map[string]any{"kind": "node", "node_id": "$r", "remark": "经美西落地", "pin_mode": "pinned", "pinned_gate_id": int(entry.id)}},
+			map[string]any{"action": "node.create", "as": "entry", "args": map[string]any{"gate_id": int(entry.id), "preset": "ss2022", "name": "HK-Entry", "exit_id": "$ex"}},
+			map[string]any{"action": "proxy.group_create", "args": map[string]any{"user_id": uid, "revision": 0, "name": "高速双跳", "kind": "fallback", "members": "node:$entry"}},
+		},
+	})
+	if isErr {
+		t.Fatalf("submit multi-step draft = %s", text)
+	}
+	drafts := mustJSON(t, admin, "GET", "/api/v1/admin/ai/drafts", nil, 200)["drafts"].([]any)
+	did := drafts[len(drafts)-1].(map[string]any)["id"].(string)
+	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+did+"/apply", nil, 200)
+
+	nodes, err := s.Store.Ent.Node.Query().Order(entnode.ByID()).All(ctx)
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("created nodes = %d %v", len(nodes), err)
+	}
+	if nodes[0].Role != entnode.RoleRelay || nodes[1].Role != entnode.RoleClient {
+		t.Fatalf("roles = %s, %s", nodes[0].Role, nodes[1].Role)
+	}
+	entryID := nodes[1].ID
+	uRow := s.Store.Ent.User.GetX(ctx, uid)
+	pol := loadPolicy(uRow)
+	if len(pol.Groups) != 1 || len(pol.Groups[0].Members) != 1 || pol.Groups[0].Members[0] != "node:"+itoa(entryID) {
+		t.Fatalf("proxy groups = %+v (want node:%d)", pol.Groups, entryID)
+	}
+
+	// 验证 list_nodes / get_node_state 返回 role，且 dsh gate.update 仅改 expires_at 不递增 ConfigRevision。
+	if nodesText, isErr := toolText(t, h, m.webToken, "list_nodes", map[string]any{}); isErr || !strings.Contains(nodesText, `"role": "relay"`) {
+		t.Fatalf("list_nodes = %v %s", isErr, nodesText)
+	}
+	revBefore := s.Store.Ent.Gate.GetX(ctx, int(entry.id)).ConfigRevision
+	if text, isErr := toolText(t, h, m.webToken, "submit_draft", map[string]any{
+		"explain": "只改 VPS 到期日",
+		"steps":   []any{map[string]any{"action": "gate.update", "args": map[string]any{"gate_id": int(entry.id), "expires_at": "2029-01-01"}}},
+	}); isErr {
+		t.Fatal(text)
+	}
+	drafts = mustJSON(t, admin, "GET", "/api/v1/admin/ai/drafts", nil, 200)["drafts"].([]any)
+	did = drafts[len(drafts)-1].(map[string]any)["id"].(string)
+	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+did+"/apply", nil, 200)
+	if got := s.Store.Ent.Gate.GetX(ctx, int(entry.id)).ConfigRevision; got != revBefore {
+		t.Fatalf("dsh gate.update expires_at bumped revision: %d -> %d", revBefore, got)
+	}
+}
+
+func TestDshExitUnrestrictedAndExpiryUndoSnapshots(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+	m, _ := s.ensureMCP()
+	h := s.mcpHandler(m)
+
+	// Setup: g initially has NO expires_at; exit has a pinned gate and an explicit RFC3339 expires_at.
+	origExp := time.Date(2028, 7, 15, 16, 30, 0, 0, time.UTC)
+	ex := mustJSON(t, admin, "POST", "/api/v1/admin/exits", map[string]any{
+		"kind":           "socks5",
+		"remark":         "Undo-Target",
+		"address":        "198.51.100.160",
+		"port":           1080,
+		"pin_mode":       "pinned",
+		"pinned_gate_id": int(g.id),
+		"expires_at":     origExp.Format(time.RFC3339),
+	}, 200)
+	eid := int(ex["id"].(float64))
+
+	// 1. exit.update setting pin_mode="unrestricted" without specifying pinned_gate_id succeeds cleanly.
+	if text, isErr := toolText(t, h, m.webToken, "submit_draft", map[string]any{
+		"explain": "解除单源绑定",
+		"steps":   []any{map[string]any{"action": "exit.update", "args": map[string]any{"exit_id": eid, "pin_mode": "unrestricted"}}},
+	}); isErr {
+		t.Fatalf("unrestricted exit.update draft failed = %s", text)
+	}
+	drafts := mustJSON(t, admin, "GET", "/api/v1/admin/ai/drafts", nil, 200)["drafts"].([]any)
+	did := drafts[len(drafts)-1].(map[string]any)["id"].(string)
+	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+did+"/apply", nil, 200)
+	afterUnpin := s.Store.Ent.Exit.GetX(ctx, eid)
+	if afterUnpin.PinMode != "unrestricted" || afterUnpin.PinnedGateID != nil {
+		t.Fatalf("expected unrestricted after dsh exit.update, got pin=%s gate=%v", afterUnpin.PinMode, afterUnpin.PinnedGateID)
+	}
+
+	// 2. Multi-step draft mutating gate.expires_at (from nil) & exit.expires_at (from origExp) then failing on execution (duplicate user) -> undo must restore nil and exact origExp!
+	if text, isErr := toolText(t, h, m.webToken, "submit_draft", map[string]any{
+		"explain": "测试到期撤回",
+		"steps": []any{
+			map[string]any{"action": "gate.update", "args": map[string]any{"gate_id": int(g.id), "expires_at": "2030-01-02"}},
+			map[string]any{"action": "exit.update", "args": map[string]any{"exit_id": eid, "expires_at": "2030-02-03"}},
+			map[string]any{"action": "user.create", "args": map[string]any{"email": "dup-undo@example.test"}},
+			map[string]any{"action": "user.create", "args": map[string]any{"email": "dup-undo@example.test"}},
+		},
+	}); isErr {
+		t.Fatalf("undo draft submit = %s", text)
+	}
+	drafts = mustJSON(t, admin, "GET", "/api/v1/admin/ai/drafts", nil, 200)["drafts"].([]any)
+	did = drafts[len(drafts)-1].(map[string]any)["id"].(string)
+	w := admin.do("POST", "/api/v1/admin/ai/drafts/"+did+"/apply", nil, nil)
+	if w.Code == 202 {
+		initial := decode(t, w)
+		_ = waitJob(t, admin, initial["job"].(map[string]any)["id"].(string))
+	} else if w.Code < 400 {
+		t.Fatalf("expected apply failure to trigger rollback, got %d %s", w.Code, w.Body.String())
+	}
+
+	restoredGate := s.Store.Ent.Gate.GetX(ctx, int(g.id))
+	if restoredGate.ExpiresAt != nil {
+		t.Fatalf("expected gate.expires_at restored to nil on rollback, got %v", restoredGate.ExpiresAt)
+	}
+	restoredExit := s.Store.Ent.Exit.GetX(ctx, eid)
+	if restoredExit.ExpiresAt == nil || !restoredExit.ExpiresAt.Equal(origExp) {
+		t.Fatalf("expected exit.expires_at restored to exact %v, got %v", origExp, restoredExit.ExpiresAt)
 	}
 }

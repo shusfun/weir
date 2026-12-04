@@ -6820,44 +6820,52 @@ func (m *CredentialMutation) ResetEdge(name string) error {
 // ExitMutation represents an operation that mutates the Exit nodes in the graph.
 type ExitMutation struct {
 	config
-	op               Op
-	typ              string
-	id               *int
-	gate_id          *int
-	addgate_id       *int
-	owner_user_id    *int
-	addowner_user_id *int
-	remark           *string
-	kind             *exit.Kind
-	address          *string
-	port             *int
-	addport          *int
-	username         *string
-	password         *string
-	link             *string
-	exit_node_id     *int
-	addexit_node_id  *int
-	source           *map[string]interface{}
-	enabled          *bool
-	tag              *string
-	policy_type      *string
-	created_at       *time.Time
-	clearedFields    map[string]struct{}
-	nodes            map[int]struct{}
-	removednodes     map[int]struct{}
-	clearednodes     bool
-	chains           map[int]struct{}
-	removedchains    map[int]struct{}
-	clearedchains    bool
-	routes           map[int]struct{}
-	removedroutes    map[int]struct{}
-	clearedroutes    bool
-	bindings         map[int]struct{}
-	removedbindings  map[int]struct{}
-	clearedbindings  bool
-	done             bool
-	oldValue         func(context.Context) (*Exit, error)
-	predicates       []predicate.Exit
+	op                Op
+	typ               string
+	id                *int
+	gate_id           *int
+	addgate_id        *int
+	owner_user_id     *int
+	addowner_user_id  *int
+	remark            *string
+	kind              *exit.Kind
+	address           *string
+	port              *int
+	addport           *int
+	username          *string
+	password          *string
+	link              *string
+	exit_node_id      *int
+	addexit_node_id   *int
+	source            *map[string]interface{}
+	enabled           *bool
+	tag               *string
+	policy_type       *string
+	pin_mode          *exit.PinMode
+	pinned_gate_id    *int
+	addpinned_gate_id *int
+	pinned_gate_name  *string
+	policy_version    *int64
+	addpolicy_version *int64
+	expires_at        *time.Time
+	billing_note      *string
+	created_at        *time.Time
+	clearedFields     map[string]struct{}
+	nodes             map[int]struct{}
+	removednodes      map[int]struct{}
+	clearednodes      bool
+	chains            map[int]struct{}
+	removedchains     map[int]struct{}
+	clearedchains     bool
+	routes            map[int]struct{}
+	removedroutes     map[int]struct{}
+	clearedroutes     bool
+	bindings          map[int]struct{}
+	removedbindings   map[int]struct{}
+	clearedbindings   bool
+	done              bool
+	oldValue          func(context.Context) (*Exit, error)
+	predicates        []predicate.Exit
 }
 
 var _ ent.Mutation = (*ExitMutation)(nil)
@@ -7597,6 +7605,289 @@ func (m *ExitMutation) ResetPolicyType() {
 	m.policy_type = nil
 }
 
+// SetPinMode sets the "pin_mode" field.
+func (m *ExitMutation) SetPinMode(em exit.PinMode) {
+	m.pin_mode = &em
+}
+
+// PinMode returns the value of the "pin_mode" field in the mutation.
+func (m *ExitMutation) PinMode() (r exit.PinMode, exists bool) {
+	v := m.pin_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPinMode returns the old "pin_mode" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldPinMode(ctx context.Context) (v exit.PinMode, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPinMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPinMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPinMode: %w", err)
+	}
+	return oldValue.PinMode, nil
+}
+
+// ResetPinMode resets all changes to the "pin_mode" field.
+func (m *ExitMutation) ResetPinMode() {
+	m.pin_mode = nil
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (m *ExitMutation) SetPinnedGateID(i int) {
+	m.pinned_gate_id = &i
+	m.addpinned_gate_id = nil
+}
+
+// PinnedGateID returns the value of the "pinned_gate_id" field in the mutation.
+func (m *ExitMutation) PinnedGateID() (r int, exists bool) {
+	v := m.pinned_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPinnedGateID returns the old "pinned_gate_id" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldPinnedGateID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPinnedGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPinnedGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPinnedGateID: %w", err)
+	}
+	return oldValue.PinnedGateID, nil
+}
+
+// AddPinnedGateID adds i to the "pinned_gate_id" field.
+func (m *ExitMutation) AddPinnedGateID(i int) {
+	if m.addpinned_gate_id != nil {
+		*m.addpinned_gate_id += i
+	} else {
+		m.addpinned_gate_id = &i
+	}
+}
+
+// AddedPinnedGateID returns the value that was added to the "pinned_gate_id" field in this mutation.
+func (m *ExitMutation) AddedPinnedGateID() (r int, exists bool) {
+	v := m.addpinned_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearPinnedGateID clears the value of the "pinned_gate_id" field.
+func (m *ExitMutation) ClearPinnedGateID() {
+	m.pinned_gate_id = nil
+	m.addpinned_gate_id = nil
+	m.clearedFields[exit.FieldPinnedGateID] = struct{}{}
+}
+
+// PinnedGateIDCleared returns if the "pinned_gate_id" field was cleared in this mutation.
+func (m *ExitMutation) PinnedGateIDCleared() bool {
+	_, ok := m.clearedFields[exit.FieldPinnedGateID]
+	return ok
+}
+
+// ResetPinnedGateID resets all changes to the "pinned_gate_id" field.
+func (m *ExitMutation) ResetPinnedGateID() {
+	m.pinned_gate_id = nil
+	m.addpinned_gate_id = nil
+	delete(m.clearedFields, exit.FieldPinnedGateID)
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (m *ExitMutation) SetPinnedGateName(s string) {
+	m.pinned_gate_name = &s
+}
+
+// PinnedGateName returns the value of the "pinned_gate_name" field in the mutation.
+func (m *ExitMutation) PinnedGateName() (r string, exists bool) {
+	v := m.pinned_gate_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPinnedGateName returns the old "pinned_gate_name" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldPinnedGateName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPinnedGateName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPinnedGateName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPinnedGateName: %w", err)
+	}
+	return oldValue.PinnedGateName, nil
+}
+
+// ResetPinnedGateName resets all changes to the "pinned_gate_name" field.
+func (m *ExitMutation) ResetPinnedGateName() {
+	m.pinned_gate_name = nil
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (m *ExitMutation) SetPolicyVersion(i int64) {
+	m.policy_version = &i
+	m.addpolicy_version = nil
+}
+
+// PolicyVersion returns the value of the "policy_version" field in the mutation.
+func (m *ExitMutation) PolicyVersion() (r int64, exists bool) {
+	v := m.policy_version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyVersion returns the old "policy_version" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldPolicyVersion(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyVersion: %w", err)
+	}
+	return oldValue.PolicyVersion, nil
+}
+
+// AddPolicyVersion adds i to the "policy_version" field.
+func (m *ExitMutation) AddPolicyVersion(i int64) {
+	if m.addpolicy_version != nil {
+		*m.addpolicy_version += i
+	} else {
+		m.addpolicy_version = &i
+	}
+}
+
+// AddedPolicyVersion returns the value that was added to the "policy_version" field in this mutation.
+func (m *ExitMutation) AddedPolicyVersion() (r int64, exists bool) {
+	v := m.addpolicy_version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPolicyVersion resets all changes to the "policy_version" field.
+func (m *ExitMutation) ResetPolicyVersion() {
+	m.policy_version = nil
+	m.addpolicy_version = nil
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (m *ExitMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *ExitMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldExpiresAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (m *ExitMutation) ClearExpiresAt() {
+	m.expires_at = nil
+	m.clearedFields[exit.FieldExpiresAt] = struct{}{}
+}
+
+// ExpiresAtCleared returns if the "expires_at" field was cleared in this mutation.
+func (m *ExitMutation) ExpiresAtCleared() bool {
+	_, ok := m.clearedFields[exit.FieldExpiresAt]
+	return ok
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *ExitMutation) ResetExpiresAt() {
+	m.expires_at = nil
+	delete(m.clearedFields, exit.FieldExpiresAt)
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (m *ExitMutation) SetBillingNote(s string) {
+	m.billing_note = &s
+}
+
+// BillingNote returns the value of the "billing_note" field in the mutation.
+func (m *ExitMutation) BillingNote() (r string, exists bool) {
+	v := m.billing_note
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBillingNote returns the old "billing_note" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldBillingNote(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBillingNote is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBillingNote requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBillingNote: %w", err)
+	}
+	return oldValue.BillingNote, nil
+}
+
+// ResetBillingNote resets all changes to the "billing_note" field.
+func (m *ExitMutation) ResetBillingNote() {
+	m.billing_note = nil
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *ExitMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -7883,7 +8174,7 @@ func (m *ExitMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ExitMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 21)
 	if m.gate_id != nil {
 		fields = append(fields, exit.FieldGateID)
 	}
@@ -7926,6 +8217,24 @@ func (m *ExitMutation) Fields() []string {
 	if m.policy_type != nil {
 		fields = append(fields, exit.FieldPolicyType)
 	}
+	if m.pin_mode != nil {
+		fields = append(fields, exit.FieldPinMode)
+	}
+	if m.pinned_gate_id != nil {
+		fields = append(fields, exit.FieldPinnedGateID)
+	}
+	if m.pinned_gate_name != nil {
+		fields = append(fields, exit.FieldPinnedGateName)
+	}
+	if m.policy_version != nil {
+		fields = append(fields, exit.FieldPolicyVersion)
+	}
+	if m.expires_at != nil {
+		fields = append(fields, exit.FieldExpiresAt)
+	}
+	if m.billing_note != nil {
+		fields = append(fields, exit.FieldBillingNote)
+	}
 	if m.created_at != nil {
 		fields = append(fields, exit.FieldCreatedAt)
 	}
@@ -7965,6 +8274,18 @@ func (m *ExitMutation) Field(name string) (ent.Value, bool) {
 		return m.Tag()
 	case exit.FieldPolicyType:
 		return m.PolicyType()
+	case exit.FieldPinMode:
+		return m.PinMode()
+	case exit.FieldPinnedGateID:
+		return m.PinnedGateID()
+	case exit.FieldPinnedGateName:
+		return m.PinnedGateName()
+	case exit.FieldPolicyVersion:
+		return m.PolicyVersion()
+	case exit.FieldExpiresAt:
+		return m.ExpiresAt()
+	case exit.FieldBillingNote:
+		return m.BillingNote()
 	case exit.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -8004,6 +8325,18 @@ func (m *ExitMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldTag(ctx)
 	case exit.FieldPolicyType:
 		return m.OldPolicyType(ctx)
+	case exit.FieldPinMode:
+		return m.OldPinMode(ctx)
+	case exit.FieldPinnedGateID:
+		return m.OldPinnedGateID(ctx)
+	case exit.FieldPinnedGateName:
+		return m.OldPinnedGateName(ctx)
+	case exit.FieldPolicyVersion:
+		return m.OldPolicyVersion(ctx)
+	case exit.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	case exit.FieldBillingNote:
+		return m.OldBillingNote(ctx)
 	case exit.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	}
@@ -8113,6 +8446,48 @@ func (m *ExitMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetPolicyType(v)
 		return nil
+	case exit.FieldPinMode:
+		v, ok := value.(exit.PinMode)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPinMode(v)
+		return nil
+	case exit.FieldPinnedGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPinnedGateID(v)
+		return nil
+	case exit.FieldPinnedGateName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPinnedGateName(v)
+		return nil
+	case exit.FieldPolicyVersion:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyVersion(v)
+		return nil
+	case exit.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	case exit.FieldBillingNote:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBillingNote(v)
+		return nil
 	case exit.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -8140,6 +8515,12 @@ func (m *ExitMutation) AddedFields() []string {
 	if m.addexit_node_id != nil {
 		fields = append(fields, exit.FieldExitNodeID)
 	}
+	if m.addpinned_gate_id != nil {
+		fields = append(fields, exit.FieldPinnedGateID)
+	}
+	if m.addpolicy_version != nil {
+		fields = append(fields, exit.FieldPolicyVersion)
+	}
 	return fields
 }
 
@@ -8156,6 +8537,10 @@ func (m *ExitMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedPort()
 	case exit.FieldExitNodeID:
 		return m.AddedExitNodeID()
+	case exit.FieldPinnedGateID:
+		return m.AddedPinnedGateID()
+	case exit.FieldPolicyVersion:
+		return m.AddedPolicyVersion()
 	}
 	return nil, false
 }
@@ -8193,6 +8578,20 @@ func (m *ExitMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddExitNodeID(v)
 		return nil
+	case exit.FieldPinnedGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPinnedGateID(v)
+		return nil
+	case exit.FieldPolicyVersion:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPolicyVersion(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Exit numeric field %s", name)
 }
@@ -8212,6 +8611,12 @@ func (m *ExitMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(exit.FieldSource) {
 		fields = append(fields, exit.FieldSource)
+	}
+	if m.FieldCleared(exit.FieldPinnedGateID) {
+		fields = append(fields, exit.FieldPinnedGateID)
+	}
+	if m.FieldCleared(exit.FieldExpiresAt) {
+		fields = append(fields, exit.FieldExpiresAt)
 	}
 	return fields
 }
@@ -8238,6 +8643,12 @@ func (m *ExitMutation) ClearField(name string) error {
 		return nil
 	case exit.FieldSource:
 		m.ClearSource()
+		return nil
+	case exit.FieldPinnedGateID:
+		m.ClearPinnedGateID()
+		return nil
+	case exit.FieldExpiresAt:
+		m.ClearExpiresAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Exit nullable field %s", name)
@@ -8288,6 +8699,24 @@ func (m *ExitMutation) ResetField(name string) error {
 		return nil
 	case exit.FieldPolicyType:
 		m.ResetPolicyType()
+		return nil
+	case exit.FieldPinMode:
+		m.ResetPinMode()
+		return nil
+	case exit.FieldPinnedGateID:
+		m.ResetPinnedGateID()
+		return nil
+	case exit.FieldPinnedGateName:
+		m.ResetPinnedGateName()
+		return nil
+	case exit.FieldPolicyVersion:
+		m.ResetPolicyVersion()
+		return nil
+	case exit.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	case exit.FieldBillingNote:
+		m.ResetBillingNote()
 		return nil
 	case exit.FieldCreatedAt:
 		m.ResetCreatedAt()
@@ -9938,6 +10367,8 @@ type GateMutation struct {
 	meter_epoch           *string
 	meter_seq             *int64
 	addmeter_seq          *int64
+	expires_at            *time.Time
+	billing_note          *string
 	created_at            *time.Time
 	clearedFields         map[string]struct{}
 	done                  bool
@@ -11147,6 +11578,91 @@ func (m *GateMutation) ResetMeterSeq() {
 	m.addmeter_seq = nil
 }
 
+// SetExpiresAt sets the "expires_at" field.
+func (m *GateMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *GateMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the Gate entity.
+// If the Gate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateMutation) OldExpiresAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (m *GateMutation) ClearExpiresAt() {
+	m.expires_at = nil
+	m.clearedFields[gate.FieldExpiresAt] = struct{}{}
+}
+
+// ExpiresAtCleared returns if the "expires_at" field was cleared in this mutation.
+func (m *GateMutation) ExpiresAtCleared() bool {
+	_, ok := m.clearedFields[gate.FieldExpiresAt]
+	return ok
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *GateMutation) ResetExpiresAt() {
+	m.expires_at = nil
+	delete(m.clearedFields, gate.FieldExpiresAt)
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (m *GateMutation) SetBillingNote(s string) {
+	m.billing_note = &s
+}
+
+// BillingNote returns the value of the "billing_note" field in the mutation.
+func (m *GateMutation) BillingNote() (r string, exists bool) {
+	v := m.billing_note
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBillingNote returns the old "billing_note" field's value of the Gate entity.
+// If the Gate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateMutation) OldBillingNote(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBillingNote is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBillingNote requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBillingNote: %w", err)
+	}
+	return oldValue.BillingNote, nil
+}
+
+// ResetBillingNote resets all changes to the "billing_note" field.
+func (m *GateMutation) ResetBillingNote() {
+	m.billing_note = nil
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *GateMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -11217,7 +11733,7 @@ func (m *GateMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GateMutation) Fields() []string {
-	fields := make([]string, 0, 25)
+	fields := make([]string, 0, 27)
 	if m.name != nil {
 		fields = append(fields, gate.FieldName)
 	}
@@ -11290,6 +11806,12 @@ func (m *GateMutation) Fields() []string {
 	if m.meter_seq != nil {
 		fields = append(fields, gate.FieldMeterSeq)
 	}
+	if m.expires_at != nil {
+		fields = append(fields, gate.FieldExpiresAt)
+	}
+	if m.billing_note != nil {
+		fields = append(fields, gate.FieldBillingNote)
+	}
 	if m.created_at != nil {
 		fields = append(fields, gate.FieldCreatedAt)
 	}
@@ -11349,6 +11871,10 @@ func (m *GateMutation) Field(name string) (ent.Value, bool) {
 		return m.MeterEpoch()
 	case gate.FieldMeterSeq:
 		return m.MeterSeq()
+	case gate.FieldExpiresAt:
+		return m.ExpiresAt()
+	case gate.FieldBillingNote:
+		return m.BillingNote()
 	case gate.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -11408,6 +11934,10 @@ func (m *GateMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldMeterEpoch(ctx)
 	case gate.FieldMeterSeq:
 		return m.OldMeterSeq(ctx)
+	case gate.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	case gate.FieldBillingNote:
+		return m.OldBillingNote(ctx)
 	case gate.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	}
@@ -11587,6 +12117,20 @@ func (m *GateMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetMeterSeq(v)
 		return nil
+	case gate.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	case gate.FieldBillingNote:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBillingNote(v)
+		return nil
 	case gate.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -11723,6 +12267,9 @@ func (m *GateMutation) ClearedFields() []string {
 	if m.FieldCleared(gate.FieldSelfUpdate) {
 		fields = append(fields, gate.FieldSelfUpdate)
 	}
+	if m.FieldCleared(gate.FieldExpiresAt) {
+		fields = append(fields, gate.FieldExpiresAt)
+	}
 	return fields
 }
 
@@ -11760,6 +12307,9 @@ func (m *GateMutation) ClearField(name string) error {
 		return nil
 	case gate.FieldSelfUpdate:
 		m.ClearSelfUpdate()
+		return nil
+	case gate.FieldExpiresAt:
+		m.ClearExpiresAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Gate nullable field %s", name)
@@ -11840,6 +12390,12 @@ func (m *GateMutation) ResetField(name string) error {
 		return nil
 	case gate.FieldMeterSeq:
 		m.ResetMeterSeq()
+		return nil
+	case gate.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	case gate.FieldBillingNote:
+		m.ResetBillingNote()
 		return nil
 	case gate.FieldCreatedAt:
 		m.ResetCreatedAt()
@@ -15128,6 +15684,7 @@ type NodeMutation struct {
 	id            *int
 	gate_id       *int
 	addgate_id    *int
+	role          *node.Role
 	name          *string
 	preset        *string
 	kernel        *string
@@ -15303,6 +15860,42 @@ func (m *NodeMutation) ResetGateID() {
 	m.addgate_id = nil
 }
 
+// SetRole sets the "role" field.
+func (m *NodeMutation) SetRole(n node.Role) {
+	m.role = &n
+}
+
+// Role returns the value of the "role" field in the mutation.
+func (m *NodeMutation) Role() (r node.Role, exists bool) {
+	v := m.role
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRole returns the old "role" field's value of the Node entity.
+// If the Node object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeMutation) OldRole(ctx context.Context) (v node.Role, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRole is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRole requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRole: %w", err)
+	}
+	return oldValue.Role, nil
+}
+
+// ResetRole resets all changes to the "role" field.
+func (m *NodeMutation) ResetRole() {
+	m.role = nil
+}
+
 // SetName sets the "name" field.
 func (m *NodeMutation) SetName(s string) {
 	m.name = &s
@@ -15465,7 +16058,7 @@ func (m *NodeMutation) Port() (r int, exists bool) {
 // OldPort returns the old "port" field's value of the Node entity.
 // If the Node object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *NodeMutation) OldPort(ctx context.Context) (v int, err error) {
+func (m *NodeMutation) OldPort(ctx context.Context) (v *int, err error) {
 	if !m.op.Is(OpUpdateOne) {
 		return v, errors.New("OldPort is only allowed on UpdateOne operations")
 	}
@@ -15497,10 +16090,24 @@ func (m *NodeMutation) AddedPort() (r int, exists bool) {
 	return *v, true
 }
 
+// ClearPort clears the value of the "port" field.
+func (m *NodeMutation) ClearPort() {
+	m.port = nil
+	m.addport = nil
+	m.clearedFields[node.FieldPort] = struct{}{}
+}
+
+// PortCleared returns if the "port" field was cleared in this mutation.
+func (m *NodeMutation) PortCleared() bool {
+	_, ok := m.clearedFields[node.FieldPort]
+	return ok
+}
+
 // ResetPort resets all changes to the "port" field.
 func (m *NodeMutation) ResetPort() {
 	m.port = nil
 	m.addport = nil
+	delete(m.clearedFields, node.FieldPort)
 }
 
 // SetNetwork sets the "network" field.
@@ -15863,9 +16470,12 @@ func (m *NodeMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *NodeMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 14)
 	if m.gate_id != nil {
 		fields = append(fields, node.FieldGateID)
+	}
+	if m.role != nil {
+		fields = append(fields, node.FieldRole)
 	}
 	if m.name != nil {
 		fields = append(fields, node.FieldName)
@@ -15913,6 +16523,8 @@ func (m *NodeMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case node.FieldGateID:
 		return m.GateID()
+	case node.FieldRole:
+		return m.Role()
 	case node.FieldName:
 		return m.Name()
 	case node.FieldPreset:
@@ -15948,6 +16560,8 @@ func (m *NodeMutation) OldField(ctx context.Context, name string) (ent.Value, er
 	switch name {
 	case node.FieldGateID:
 		return m.OldGateID(ctx)
+	case node.FieldRole:
+		return m.OldRole(ctx)
 	case node.FieldName:
 		return m.OldName(ctx)
 	case node.FieldPreset:
@@ -15987,6 +16601,13 @@ func (m *NodeMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetGateID(v)
+		return nil
+	case node.FieldRole:
+		v, ok := value.(node.Role)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRole(v)
 		return nil
 	case node.FieldName:
 		v, ok := value.(string)
@@ -16141,6 +16762,9 @@ func (m *NodeMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *NodeMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(node.FieldPort) {
+		fields = append(fields, node.FieldPort)
+	}
 	if m.FieldCleared(node.FieldSettings) {
 		fields = append(fields, node.FieldSettings)
 	}
@@ -16161,6 +16785,9 @@ func (m *NodeMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *NodeMutation) ClearField(name string) error {
 	switch name {
+	case node.FieldPort:
+		m.ClearPort()
+		return nil
 	case node.FieldSettings:
 		m.ClearSettings()
 		return nil
@@ -16177,6 +16804,9 @@ func (m *NodeMutation) ResetField(name string) error {
 	switch name {
 	case node.FieldGateID:
 		m.ResetGateID()
+		return nil
+	case node.FieldRole:
+		m.ResetRole()
 		return nil
 	case node.FieldName:
 		m.ResetName()

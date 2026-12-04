@@ -43,6 +43,18 @@ const (
 	FieldTag = "tag"
 	// FieldPolicyType holds the string denoting the policy_type field in the database.
 	FieldPolicyType = "policy_type"
+	// FieldPinMode holds the string denoting the pin_mode field in the database.
+	FieldPinMode = "pin_mode"
+	// FieldPinnedGateID holds the string denoting the pinned_gate_id field in the database.
+	FieldPinnedGateID = "pinned_gate_id"
+	// FieldPinnedGateName holds the string denoting the pinned_gate_name field in the database.
+	FieldPinnedGateName = "pinned_gate_name"
+	// FieldPolicyVersion holds the string denoting the policy_version field in the database.
+	FieldPolicyVersion = "policy_version"
+	// FieldExpiresAt holds the string denoting the expires_at field in the database.
+	FieldExpiresAt = "expires_at"
+	// FieldBillingNote holds the string denoting the billing_note field in the database.
+	FieldBillingNote = "billing_note"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// EdgeNodes holds the string denoting the nodes edge name in mutations.
@@ -102,6 +114,12 @@ var Columns = []string{
 	FieldEnabled,
 	FieldTag,
 	FieldPolicyType,
+	FieldPinMode,
+	FieldPinnedGateID,
+	FieldPinnedGateName,
+	FieldPolicyVersion,
+	FieldExpiresAt,
+	FieldBillingNote,
 	FieldCreatedAt,
 }
 
@@ -142,6 +160,16 @@ var (
 	DefaultPolicyType string
 	// PolicyTypeValidator is a validator for the "policy_type" field. It is called by the builders before save.
 	PolicyTypeValidator func(string) error
+	// DefaultPinnedGateName holds the default value on creation for the "pinned_gate_name" field.
+	DefaultPinnedGateName string
+	// PinnedGateNameValidator is a validator for the "pinned_gate_name" field. It is called by the builders before save.
+	PinnedGateNameValidator func(string) error
+	// DefaultPolicyVersion holds the default value on creation for the "policy_version" field.
+	DefaultPolicyVersion int64
+	// DefaultBillingNote holds the default value on creation for the "billing_note" field.
+	DefaultBillingNote string
+	// BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
+	BillingNoteValidator func(string) error
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 )
@@ -172,6 +200,33 @@ func KindValidator(k Kind) error {
 		return nil
 	default:
 		return fmt.Errorf("exit: invalid enum value for kind field: %q", k)
+	}
+}
+
+// PinMode defines the type for the "pin_mode" enum field.
+type PinMode string
+
+// PinModeUnrestricted is the default value of the PinMode enum.
+const DefaultPinMode = PinModeUnrestricted
+
+// PinMode values.
+const (
+	PinModeUnrestricted  PinMode = "unrestricted"
+	PinModePinned        PinMode = "pinned"
+	PinModePendingRebind PinMode = "pending_rebind"
+)
+
+func (pm PinMode) String() string {
+	return string(pm)
+}
+
+// PinModeValidator is a validator for the "pin_mode" field enum values. It is called by the builders before save.
+func PinModeValidator(pm PinMode) error {
+	switch pm {
+	case PinModeUnrestricted, PinModePinned, PinModePendingRebind:
+		return nil
+	default:
+		return fmt.Errorf("exit: invalid enum value for pin_mode field: %q", pm)
 	}
 }
 
@@ -246,6 +301,36 @@ func ByTag(opts ...sql.OrderTermOption) OrderOption {
 // ByPolicyType orders the results by the policy_type field.
 func ByPolicyType(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPolicyType, opts...).ToFunc()
+}
+
+// ByPinMode orders the results by the pin_mode field.
+func ByPinMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPinMode, opts...).ToFunc()
+}
+
+// ByPinnedGateID orders the results by the pinned_gate_id field.
+func ByPinnedGateID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPinnedGateID, opts...).ToFunc()
+}
+
+// ByPinnedGateName orders the results by the pinned_gate_name field.
+func ByPinnedGateName(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPinnedGateName, opts...).ToFunc()
+}
+
+// ByPolicyVersion orders the results by the policy_version field.
+func ByPolicyVersion(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPolicyVersion, opts...).ToFunc()
+}
+
+// ByExpiresAt orders the results by the expires_at field.
+func ByExpiresAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExpiresAt, opts...).ToFunc()
+}
+
+// ByBillingNote orders the results by the billing_note field.
+func ByBillingNote(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBillingNote, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

@@ -90,6 +90,12 @@ func (s *Server) agentState(c *gin.Context) {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
+	if g.AppliedRevision > 0 {
+		if err = clearExitRevokeOnAck(ctx, s.Store.Ent, g.ID, g.AppliedRevision); err != nil {
+			failInternal(c, 500, "save_failed", err)
+			return
+		}
+	}
 	if st.ConflictPort > 0 {
 		if err = s.resolvePortConflict(ctx, g, st.ConflictPort); err != nil {
 			_ = g.Update().SetLastError("端口冲突无法自动解决：" + err.Error()).Exec(ctx)

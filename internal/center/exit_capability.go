@@ -1,7 +1,7 @@
 package center
 
 func exitBody(args map[string]any) map[string]any {
-	return pick(args, "gate_id", "remark", "kind", "address", "port", "username", "password", "link", "source_id", "profile_id", "mode", "match", "node_id", "enabled")
+	return pick(args, "gate_id", "remark", "kind", "address", "port", "username", "password", "link", "source_id", "profile_id", "mode", "match", "node_id", "enabled", "pin_mode", "pinned_gate_id", "confirm_offline_switch", "expires_at")
 }
 
 func exitKindOptions() [][2]string {

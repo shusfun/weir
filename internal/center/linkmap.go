@@ -25,6 +25,7 @@ type mapGate struct {
 
 type mapNode struct {
 	ID       int          `json:"id"`
+	Role     string       `json:"role,omitempty"`
 	Name     string       `json:"name"`
 	Protocol string       `json:"protocol"`
 	Network  string       `json:"network"`

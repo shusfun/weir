@@ -167,7 +167,7 @@ func (s *Server) applyPlan(ctx context.Context, m *ent.UserMutation, p planReque
 	if p.NodeIDs != nil {
 		ids := dedupe(*p.NodeIDs)
 		if len(ids) > 0 {
-			n, err := s.Store.Ent.Node.Query().Where(node.IDIn(ids...)).Count(ctx)
+			n, err := s.Store.Ent.Node.Query().Where(node.IDIn(ids...), node.RoleNEQ(node.RoleRelay)).Count(ctx)
 			if err != nil || n != len(ids) {
 				return errors.New("unknown_node")
 			}
@@ -906,6 +906,7 @@ func (s *Server) chainViews(ctx context.Context, u *ent.User) ([]gin.H, error) {
 		if err != nil {
 			return nil, err
 		}
+		stripNonAdminExitFields(ev)
 		entry, err := s.Store.Ent.Node.Get(ctx, ch.EntryNodeID)
 		if err != nil {
 			return nil, err
@@ -1006,7 +1007,7 @@ func (s *Server) createChainNow(c *gin.Context, admin bool) {
 		}
 		// 校验或 Gate 实测失败也写审计：操作者、目标用户与失败结果。
 		s.audit(c, "chain.create", "user:"+itoa(u.ID), "failed")
-		failErr(c, 422, err)
+		failWithPinError(c, 422, err)
 		return
 	}
 	if dryRun(c, dryResult{Preview: []string{"创建链式代理「" + name + "」"}}) {
@@ -1015,33 +1016,59 @@ func (s *Server) createChainNow(c *gin.Context, admin bool) {
 	if !jobCommit(c) {
 		return
 	}
-	tx, err := s.Store.Ent.Tx(ctx)
-	if err != nil {
-		failInternal(c, 500, "create_failed", err)
-		return
-	}
-	defer tx.Rollback()
 	eid := req.ExitID
-	if eid == 0 {
-		e, err := s.persistExit(ctx, tx.Client(), entry.GateID, &u.ID, "", req.Exit, nil)
-		if err != nil {
-			failInternal(c, 500, "save_failed", err)
-			return
+	var ch *ent.Chain
+	createChainCommit := func(runCtx context.Context) error {
+		tx, txErr := s.Store.Ent.Tx(runCtx)
+		if txErr != nil {
+			return txErr
 		}
-		eid = e.ID
-		if err = s.bindApplied(ctx, tx.Client(), eid, entry.GateID, req.Exit, probe); err != nil {
-			failInternal(c, 500, "save_failed", err)
-			return
+		defer tx.Rollback()
+		if eid == 0 {
+			e, pErr := s.persistExit(runCtx, tx.Client(), entry.GateID, &u.ID, "", req.Exit, nil)
+			if pErr != nil {
+				return pErr
+			}
+			eid = e.ID
+			if bErr := s.bindApplied(runCtx, tx.Client(), eid, entry.GateID, req.Exit, probe); bErr != nil {
+				return bErr
+			}
+		} else {
+			freshExit, gErr := tx.Exit.Get(runCtx, eid)
+			if gErr != nil {
+				return gErr
+			}
+			if !freshExit.Enabled {
+				return errors.New("exit_not_allowed")
+			}
+			if pErr := checkExitPinPolicy(freshExit, entry.GateID); pErr != nil {
+				return pErr
+			}
+			if bErr := s.bindApplied(runCtx, tx.Client(), eid, entry.GateID, ExitSpec{}, probe); bErr != nil {
+				return bErr
+			}
 		}
-	} else if err = s.bindApplied(ctx, tx.Client(), eid, entry.GateID, ExitSpec{}, probe); err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
+		created, cErr := tx.Chain.Create().SetUserID(u.ID).SetEntryNodeID(entry.ID).SetName(name).SetExitID(eid).Save(runCtx)
+		if cErr == nil {
+			cErr = tx.Commit()
+		}
+		if cErr != nil {
+			return cErr
+		}
+		ch = created
+		return nil
 	}
-	ch, err := tx.Chain.Create().SetUserID(u.ID).SetEntryNodeID(entry.ID).SetName(name).SetExitID(eid).Save(ctx)
-	if err == nil {
-		err = tx.Commit()
+	if req.ExitID > 0 {
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(req.ExitID), createChainCommit)
+	} else {
+		err = createChainCommit(ctx)
 	}
 	if err != nil {
+		var pe *exitPinError
+		if errors.As(err, &pe) {
+			failWithPinError(c, pe.Status, err)
+			return
+		}
 		failInternal(c, 500, "create_failed", err)
 		return
 	}
@@ -1167,7 +1194,7 @@ func (s *Server) updateChainNow(c *gin.Context, admin bool) {
 				return
 			}
 			s.audit(c, "chain.update", "chain:"+itoa(ch.ID), "failed")
-			failErr(c, 422, err)
+			failWithPinError(c, 422, err)
 			return
 		}
 		if req.Exit != nil {
@@ -1175,7 +1202,17 @@ func (s *Server) updateChainNow(c *gin.Context, admin bool) {
 		}
 	} else if enabled {
 		ex, err := s.Store.Ent.Exit.Get(ctx, eid)
-		if err != nil || !ex.Enabled {
+		if err != nil {
+			failure(c, 409, "exit_not_allowed")
+			return
+		}
+		if entryNode, nErr := s.Store.Ent.Node.Get(ctx, entryID); nErr == nil {
+			if policyErr := checkExitPinPolicy(ex, entryNode.GateID); policyErr != nil {
+				failWithPinError(c, 409, policyErr)
+				return
+			}
+		}
+		if !ex.Enabled {
 			failure(c, 409, "exit_not_allowed")
 			return
 		}
@@ -1186,37 +1223,80 @@ func (s *Server) updateChainNow(c *gin.Context, admin bool) {
 	if !jobCommit(c) {
 		return
 	}
-	tx, err := s.Store.Ent.Tx(ctx)
-	if err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
-	}
-	defer tx.Rollback()
-	if req.Exit != nil {
-		ex, e := s.persistExit(ctx, tx.Client(), entry.GateID, &u.ID, "", *req.Exit, nil)
-		if e != nil {
-			failInternal(c, 500, "save_failed", e)
-			return
+	var notifiedGateID int
+	updateChainCommit := func(runCtx context.Context) error {
+		tx, txErr := s.Store.Ent.Tx(runCtx)
+		if txErr != nil {
+			return txErr
 		}
-		eid = ex.ID
-	}
-	if changed && entry != nil {
-		spec := ExitSpec{}
+		defer tx.Rollback()
+		oldEntry, _ := tx.Node.Get(runCtx, ch.EntryNodeID)
 		if req.Exit != nil {
-			spec = *req.Exit
+			ex, e := s.persistExit(runCtx, tx.Client(), entry.GateID, &u.ID, "", *req.Exit, nil)
+			if e != nil {
+				return e
+			}
+			eid = ex.ID
+		} else if changed && entry != nil {
+			freshExit, gErr := tx.Exit.Get(runCtx, eid)
+			if gErr != nil {
+				return gErr
+			}
+			if !freshExit.Enabled {
+				return errors.New("exit_not_allowed")
+			}
+			if pErr := checkExitPinPolicy(freshExit, entry.GateID); pErr != nil {
+				return pErr
+			}
 		}
-		if err = s.bindApplied(ctx, tx.Client(), eid, entry.GateID, spec, probe); err != nil {
-			failInternal(c, 500, "save_failed", err)
-			return
+		if changed && entry != nil {
+			spec := ExitSpec{}
+			if req.Exit != nil {
+				spec = *req.Exit
+			}
+			if txErr = s.bindApplied(runCtx, tx.Client(), eid, entry.GateID, spec, probe); txErr != nil {
+				return txErr
+			}
 		}
+		if _, txErr = tx.Chain.UpdateOneID(ch.ID).SetName(name).SetEntryNodeID(entryID).SetExitID(eid).SetEnabled(enabled).Save(runCtx); txErr != nil {
+			return txErr
+		}
+		droppedGateID := 0
+		if oldEntry != nil && ch.ExitID > 0 && (eid != ch.ExitID || entryID != ch.EntryNodeID) {
+			if txErr = lockActiveGates(runCtx, tx.Client(), oldEntry.GateID); txErr != nil {
+				return txErr
+			}
+			ug, gErr := tx.Gate.UpdateOneID(oldEntry.GateID).AddConfigRevision(1).Save(runCtx)
+			if gErr != nil {
+				return gErr
+			}
+			if txErr = recordExitRevokePendingTx(runCtx, tx, ch.ExitID, oldEntry.GateID, ug.ConfigRevision); txErr != nil {
+				return txErr
+			}
+			droppedGateID = oldEntry.GateID
+		}
+		if txErr = tx.Commit(); txErr != nil {
+			return txErr
+		}
+		notifiedGateID = droppedGateID
+		return nil
 	}
-	_, err = tx.Chain.UpdateOneID(ch.ID).SetName(name).SetEntryNodeID(entryID).SetExitID(eid).SetEnabled(enabled).Save(ctx)
-	if err == nil {
-		err = tx.Commit()
+	if changed && req.Exit == nil && eid > 0 {
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(eid), updateChainCommit)
+	} else {
+		err = updateChainCommit(ctx)
 	}
 	if err != nil {
+		var pe *exitPinError
+		if errors.As(err, &pe) {
+			failWithPinError(c, pe.Status, err)
+			return
+		}
 		failInternal(c, 500, "save_failed", err)
 		return
+	}
+	if notifiedGateID > 0 {
+		s.publishOperationRevision(ctx, notifiedGateID)
 	}
 	if changed {
 		ex, e := s.Store.Ent.Exit.Get(ctx, eid)
@@ -1276,6 +1356,15 @@ func (s *Server) deleteChain(c *gin.Context, admin bool) {
 		}
 		if err = advanceRevocations(ctx, tx, gates); err != nil {
 			return err
+		}
+		if entry != nil && current.ExitID > 0 {
+			ug, gErr := tx.Gate.Get(ctx, entry.GateID)
+			if gErr != nil {
+				return gErr
+			}
+			if err = recordExitRevokePendingTx(ctx, tx, current.ExitID, entry.GateID, ug.ConfigRevision); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	})
