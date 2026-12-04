@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
@@ -272,6 +273,116 @@ func (_u *ExitUpdate) SetNillablePolicyType(v *string) *ExitUpdate {
 	return _u
 }
 
+// SetPinMode sets the "pin_mode" field.
+func (_u *ExitUpdate) SetPinMode(v exit.PinMode) *ExitUpdate {
+	_u.mutation.SetPinMode(v)
+	return _u
+}
+
+// SetNillablePinMode sets the "pin_mode" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillablePinMode(v *exit.PinMode) *ExitUpdate {
+	if v != nil {
+		_u.SetPinMode(*v)
+	}
+	return _u
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (_u *ExitUpdate) SetPinnedGateID(v int) *ExitUpdate {
+	_u.mutation.ResetPinnedGateID()
+	_u.mutation.SetPinnedGateID(v)
+	return _u
+}
+
+// SetNillablePinnedGateID sets the "pinned_gate_id" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillablePinnedGateID(v *int) *ExitUpdate {
+	if v != nil {
+		_u.SetPinnedGateID(*v)
+	}
+	return _u
+}
+
+// AddPinnedGateID adds value to the "pinned_gate_id" field.
+func (_u *ExitUpdate) AddPinnedGateID(v int) *ExitUpdate {
+	_u.mutation.AddPinnedGateID(v)
+	return _u
+}
+
+// ClearPinnedGateID clears the value of the "pinned_gate_id" field.
+func (_u *ExitUpdate) ClearPinnedGateID() *ExitUpdate {
+	_u.mutation.ClearPinnedGateID()
+	return _u
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (_u *ExitUpdate) SetPinnedGateName(v string) *ExitUpdate {
+	_u.mutation.SetPinnedGateName(v)
+	return _u
+}
+
+// SetNillablePinnedGateName sets the "pinned_gate_name" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillablePinnedGateName(v *string) *ExitUpdate {
+	if v != nil {
+		_u.SetPinnedGateName(*v)
+	}
+	return _u
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (_u *ExitUpdate) SetPolicyVersion(v int64) *ExitUpdate {
+	_u.mutation.ResetPolicyVersion()
+	_u.mutation.SetPolicyVersion(v)
+	return _u
+}
+
+// SetNillablePolicyVersion sets the "policy_version" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillablePolicyVersion(v *int64) *ExitUpdate {
+	if v != nil {
+		_u.SetPolicyVersion(*v)
+	}
+	return _u
+}
+
+// AddPolicyVersion adds value to the "policy_version" field.
+func (_u *ExitUpdate) AddPolicyVersion(v int64) *ExitUpdate {
+	_u.mutation.AddPolicyVersion(v)
+	return _u
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (_u *ExitUpdate) SetExpiresAt(v time.Time) *ExitUpdate {
+	_u.mutation.SetExpiresAt(v)
+	return _u
+}
+
+// SetNillableExpiresAt sets the "expires_at" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableExpiresAt(v *time.Time) *ExitUpdate {
+	if v != nil {
+		_u.SetExpiresAt(*v)
+	}
+	return _u
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (_u *ExitUpdate) ClearExpiresAt() *ExitUpdate {
+	_u.mutation.ClearExpiresAt()
+	return _u
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (_u *ExitUpdate) SetBillingNote(v string) *ExitUpdate {
+	_u.mutation.SetBillingNote(v)
+	return _u
+}
+
+// SetNillableBillingNote sets the "billing_note" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableBillingNote(v *string) *ExitUpdate {
+	if v != nil {
+		_u.SetBillingNote(*v)
+	}
+	return _u
+}
+
 // AddNodeIDs adds the "nodes" edge to the Node entity by IDs.
 func (_u *ExitUpdate) AddNodeIDs(ids ...int) *ExitUpdate {
 	_u.mutation.AddNodeIDs(ids...)
@@ -480,6 +591,21 @@ func (_u *ExitUpdate) check() error {
 			return &ValidationError{Name: "policy_type", err: fmt.Errorf(`ent: validator failed for field "Exit.policy_type": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PinMode(); ok {
+		if err := exit.PinModeValidator(v); err != nil {
+			return &ValidationError{Name: "pin_mode", err: fmt.Errorf(`ent: validator failed for field "Exit.pin_mode": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.PinnedGateName(); ok {
+		if err := exit.PinnedGateNameValidator(v); err != nil {
+			return &ValidationError{Name: "pinned_gate_name", err: fmt.Errorf(`ent: validator failed for field "Exit.pinned_gate_name": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.BillingNote(); ok {
+		if err := exit.BillingNoteValidator(v); err != nil {
+			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Exit.billing_note": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -566,6 +692,36 @@ func (_u *ExitUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.PolicyType(); ok {
 		_spec.SetField(exit.FieldPolicyType, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PinMode(); ok {
+		_spec.SetField(exit.FieldPinMode, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.PinnedGateID(); ok {
+		_spec.SetField(exit.FieldPinnedGateID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedPinnedGateID(); ok {
+		_spec.AddField(exit.FieldPinnedGateID, field.TypeInt, value)
+	}
+	if _u.mutation.PinnedGateIDCleared() {
+		_spec.ClearField(exit.FieldPinnedGateID, field.TypeInt)
+	}
+	if value, ok := _u.mutation.PinnedGateName(); ok {
+		_spec.SetField(exit.FieldPinnedGateName, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PolicyVersion(); ok {
+		_spec.SetField(exit.FieldPolicyVersion, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedPolicyVersion(); ok {
+		_spec.AddField(exit.FieldPolicyVersion, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.ExpiresAt(); ok {
+		_spec.SetField(exit.FieldExpiresAt, field.TypeTime, value)
+	}
+	if _u.mutation.ExpiresAtCleared() {
+		_spec.ClearField(exit.FieldExpiresAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.BillingNote(); ok {
+		_spec.SetField(exit.FieldBillingNote, field.TypeString, value)
 	}
 	if _u.mutation.NodesCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1009,6 +1165,116 @@ func (_u *ExitUpdateOne) SetNillablePolicyType(v *string) *ExitUpdateOne {
 	return _u
 }
 
+// SetPinMode sets the "pin_mode" field.
+func (_u *ExitUpdateOne) SetPinMode(v exit.PinMode) *ExitUpdateOne {
+	_u.mutation.SetPinMode(v)
+	return _u
+}
+
+// SetNillablePinMode sets the "pin_mode" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillablePinMode(v *exit.PinMode) *ExitUpdateOne {
+	if v != nil {
+		_u.SetPinMode(*v)
+	}
+	return _u
+}
+
+// SetPinnedGateID sets the "pinned_gate_id" field.
+func (_u *ExitUpdateOne) SetPinnedGateID(v int) *ExitUpdateOne {
+	_u.mutation.ResetPinnedGateID()
+	_u.mutation.SetPinnedGateID(v)
+	return _u
+}
+
+// SetNillablePinnedGateID sets the "pinned_gate_id" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillablePinnedGateID(v *int) *ExitUpdateOne {
+	if v != nil {
+		_u.SetPinnedGateID(*v)
+	}
+	return _u
+}
+
+// AddPinnedGateID adds value to the "pinned_gate_id" field.
+func (_u *ExitUpdateOne) AddPinnedGateID(v int) *ExitUpdateOne {
+	_u.mutation.AddPinnedGateID(v)
+	return _u
+}
+
+// ClearPinnedGateID clears the value of the "pinned_gate_id" field.
+func (_u *ExitUpdateOne) ClearPinnedGateID() *ExitUpdateOne {
+	_u.mutation.ClearPinnedGateID()
+	return _u
+}
+
+// SetPinnedGateName sets the "pinned_gate_name" field.
+func (_u *ExitUpdateOne) SetPinnedGateName(v string) *ExitUpdateOne {
+	_u.mutation.SetPinnedGateName(v)
+	return _u
+}
+
+// SetNillablePinnedGateName sets the "pinned_gate_name" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillablePinnedGateName(v *string) *ExitUpdateOne {
+	if v != nil {
+		_u.SetPinnedGateName(*v)
+	}
+	return _u
+}
+
+// SetPolicyVersion sets the "policy_version" field.
+func (_u *ExitUpdateOne) SetPolicyVersion(v int64) *ExitUpdateOne {
+	_u.mutation.ResetPolicyVersion()
+	_u.mutation.SetPolicyVersion(v)
+	return _u
+}
+
+// SetNillablePolicyVersion sets the "policy_version" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillablePolicyVersion(v *int64) *ExitUpdateOne {
+	if v != nil {
+		_u.SetPolicyVersion(*v)
+	}
+	return _u
+}
+
+// AddPolicyVersion adds value to the "policy_version" field.
+func (_u *ExitUpdateOne) AddPolicyVersion(v int64) *ExitUpdateOne {
+	_u.mutation.AddPolicyVersion(v)
+	return _u
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (_u *ExitUpdateOne) SetExpiresAt(v time.Time) *ExitUpdateOne {
+	_u.mutation.SetExpiresAt(v)
+	return _u
+}
+
+// SetNillableExpiresAt sets the "expires_at" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableExpiresAt(v *time.Time) *ExitUpdateOne {
+	if v != nil {
+		_u.SetExpiresAt(*v)
+	}
+	return _u
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (_u *ExitUpdateOne) ClearExpiresAt() *ExitUpdateOne {
+	_u.mutation.ClearExpiresAt()
+	return _u
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (_u *ExitUpdateOne) SetBillingNote(v string) *ExitUpdateOne {
+	_u.mutation.SetBillingNote(v)
+	return _u
+}
+
+// SetNillableBillingNote sets the "billing_note" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableBillingNote(v *string) *ExitUpdateOne {
+	if v != nil {
+		_u.SetBillingNote(*v)
+	}
+	return _u
+}
+
 // AddNodeIDs adds the "nodes" edge to the Node entity by IDs.
 func (_u *ExitUpdateOne) AddNodeIDs(ids ...int) *ExitUpdateOne {
 	_u.mutation.AddNodeIDs(ids...)
@@ -1230,6 +1496,21 @@ func (_u *ExitUpdateOne) check() error {
 			return &ValidationError{Name: "policy_type", err: fmt.Errorf(`ent: validator failed for field "Exit.policy_type": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PinMode(); ok {
+		if err := exit.PinModeValidator(v); err != nil {
+			return &ValidationError{Name: "pin_mode", err: fmt.Errorf(`ent: validator failed for field "Exit.pin_mode": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.PinnedGateName(); ok {
+		if err := exit.PinnedGateNameValidator(v); err != nil {
+			return &ValidationError{Name: "pinned_gate_name", err: fmt.Errorf(`ent: validator failed for field "Exit.pinned_gate_name": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.BillingNote(); ok {
+		if err := exit.BillingNoteValidator(v); err != nil {
+			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Exit.billing_note": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -1333,6 +1614,36 @@ func (_u *ExitUpdateOne) sqlSave(ctx context.Context) (_node *Exit, err error) {
 	}
 	if value, ok := _u.mutation.PolicyType(); ok {
 		_spec.SetField(exit.FieldPolicyType, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PinMode(); ok {
+		_spec.SetField(exit.FieldPinMode, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.PinnedGateID(); ok {
+		_spec.SetField(exit.FieldPinnedGateID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedPinnedGateID(); ok {
+		_spec.AddField(exit.FieldPinnedGateID, field.TypeInt, value)
+	}
+	if _u.mutation.PinnedGateIDCleared() {
+		_spec.ClearField(exit.FieldPinnedGateID, field.TypeInt)
+	}
+	if value, ok := _u.mutation.PinnedGateName(); ok {
+		_spec.SetField(exit.FieldPinnedGateName, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PolicyVersion(); ok {
+		_spec.SetField(exit.FieldPolicyVersion, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedPolicyVersion(); ok {
+		_spec.AddField(exit.FieldPolicyVersion, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.ExpiresAt(); ok {
+		_spec.SetField(exit.FieldExpiresAt, field.TypeTime, value)
+	}
+	if _u.mutation.ExpiresAtCleared() {
+		_spec.ClearField(exit.FieldExpiresAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.BillingNote(); ok {
+		_spec.SetField(exit.FieldBillingNote, field.TypeString, value)
 	}
 	if _u.mutation.NodesCleared() {
 		edge := &sqlgraph.EdgeSpec{

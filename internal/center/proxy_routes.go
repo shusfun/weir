@@ -270,6 +270,7 @@ func (s *Server) chainExitView(ctx context.Context, ch *ent.Chain) gin.H {
 	if entry, err := s.Store.Ent.Node.Get(ctx, ch.EntryNodeID); err == nil {
 		s.attachMatchingProbe(ctx, v, e.ID, entry.GateID)
 	}
+	stripNonAdminExitFields(v)
 	return v
 }
 
@@ -414,6 +415,18 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		return
 	}
 	ctx := c.Request.Context()
+	existingPre, err := s.policyChains(ctx, u.ID, t.Key)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	var existingExits []*ent.Exit
+	for _, ch := range existingPre {
+		ex, eerr := s.Store.Ent.Exit.Get(ctx, ch.ExitID)
+		if eerr == nil {
+			existingExits = append(existingExits, ex)
+		}
+	}
 	type planned struct {
 		node  *ent.Node
 		probe *exitProbe
@@ -422,13 +435,19 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		if req.Exit.Kind == "node" && req.Exit.NodeID == n.ID {
 			continue
 		}
+		for _, ex := range existingExits {
+			if policyErr := checkExitPinPolicy(ex, n.GateID); policyErr != nil {
+				failWithPinError(c, 409, policyErr)
+				return
+			}
+		}
 		g, e := s.Store.Ent.Gate.Get(ctx, n.GateID)
 		if e != nil {
 			failInternal(c, 503, "query_failed", e)
 			return
 		}
 		if _, _, _, e = s.validateExitSelection(ctx, g, n.ID, &u.ID, 0, &req.Exit, true, c.MustGet("account").(*ent.User).Role == "admin", n.Kernel); e != nil {
-			failErr(c, 422, e)
+			failWithPinError(c, 422, e)
 			return
 		}
 	}
@@ -526,14 +545,43 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		}
 		keep[ch.ID] = true
 	}
+	droppedRevokes := map[int][]int{}
 	for _, ch := range existing {
 		if !keep[ch.ID] {
+			entryNode, nerr := tx.Node.Get(ctx, ch.EntryNodeID)
 			if _, err = tx.Credential.Delete().Where(credential.ChainIDEQ(ch.ID)).Exec(ctx); err == nil {
 				err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
 			}
 			if err != nil {
 				failInternal(c, 500, "save_failed", err)
 				return
+			}
+			if nerr == nil && ch.ExitID > 0 {
+				droppedRevokes[entryNode.GateID] = append(droppedRevokes[entryNode.GateID], ch.ExitID)
+			}
+		}
+	}
+	var bumpedDropped []int
+	for gid := range droppedRevokes {
+		bumpedDropped = append(bumpedDropped, gid)
+	}
+	bumpedDropped = dedupeSortedInts(bumpedDropped)
+	if len(bumpedDropped) > 0 {
+		if err = lockActiveGates(ctx, tx.Client(), bumpedDropped...); err != nil {
+			failInternal(c, 500, "save_failed", err)
+			return
+		}
+		for _, gid := range bumpedDropped {
+			ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
+			if gErr != nil {
+				failInternal(c, 500, "sync_failed", gErr)
+				return
+			}
+			for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {
+				if err = recordExitRevokePendingTx(ctx, tx, eid, gid, ug.ConfigRevision); err != nil {
+					failInternal(c, 500, "save_failed", err)
+					return
+				}
 			}
 		}
 	}
@@ -546,6 +594,9 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 	if err = tx.Commit(); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
+	}
+	for _, gid := range bumpedDropped {
+		s.publishOperationRevision(ctx, gid)
 	}
 	if shared != nil {
 		if err = s.refreshExit(ctx, shared, nil); err != nil {
@@ -623,13 +674,42 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 		return
 	}
 	defer tx.Rollback()
+	droppedRevokes := map[int][]int{}
 	for _, ch := range chains {
+		entryNode, nerr := tx.Node.Get(ctx, ch.EntryNodeID)
 		if _, err = tx.Credential.Delete().Where(credential.ChainIDEQ(ch.ID)).Exec(ctx); err == nil {
 			err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
 		}
 		if err != nil {
 			failInternal(c, 500, "delete_failed", err)
 			return
+		}
+		if nerr == nil && ch.ExitID > 0 {
+			droppedRevokes[entryNode.GateID] = append(droppedRevokes[entryNode.GateID], ch.ExitID)
+		}
+	}
+	var bumpedDropped []int
+	for gid := range droppedRevokes {
+		bumpedDropped = append(bumpedDropped, gid)
+	}
+	bumpedDropped = dedupeSortedInts(bumpedDropped)
+	if len(bumpedDropped) > 0 {
+		if err = lockActiveGates(ctx, tx.Client(), bumpedDropped...); err != nil {
+			failInternal(c, 500, "delete_failed", err)
+			return
+		}
+		for _, gid := range bumpedDropped {
+			ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
+			if gErr != nil {
+				failInternal(c, 500, "sync_failed", gErr)
+				return
+			}
+			for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {
+				if err = recordExitRevokePendingTx(ctx, tx, eid, gid, ug.ConfigRevision); err != nil {
+					failInternal(c, 500, "delete_failed", err)
+					return
+				}
+			}
 		}
 	}
 	pol := loadPolicy(u)
@@ -641,6 +721,9 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 	if err = tx.Commit(); err != nil {
 		failInternal(c, 500, "delete_failed", err)
 		return
+	}
+	for _, gid := range bumpedDropped {
+		s.publishOperationRevision(ctx, gid)
 	}
 	if err = s.afterChainChange(ctx, u.ID); err != nil {
 		failInternal(c, 500, "sync_failed", err)

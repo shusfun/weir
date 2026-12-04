@@ -169,7 +169,7 @@ function AdminLinks({ user, stats, query, attention }: { user: number | null; st
   if (users.isPending || nodes.isPending || users.error || nodes.error)
     return <State loading={users.isPending || nodes.isPending} error={users.error ?? nodes.error} onRetry={() => { void users.refetch(); void nodes.refetch(); }} skeleton={<SkeletonCards count={2} lines={2} />} />;
   const optionsFor = (u: UserItem): NodeOption[] =>
-    nodes.data.filter((n) => n.enabled && (u.all_nodes || (u.node_ids ?? []).includes(n.id)));
+    nodes.data.filter((n) => n.enabled && n.role !== "relay" && (u.all_nodes || (u.node_ids ?? []).includes(n.id)));
   const list = user ? users.data.filter((u) => u.id === user) : users.data;
   if (list.length === 0) return <State empty={user ? "这个用户已不存在" : "还没有用户"} />;
   return (

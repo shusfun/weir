@@ -69,8 +69,9 @@ func pathOf(pairs ...string) gin.Params {
 
 var nodeCreateParams = []Param{
 	{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate", Required: true},
-	{Key: "preset", Label: "协议方案", Kind: "string", Required: true, Hint: "方案编号，见 list_presets（如 vless-reality、hysteria2、ss2022）"},
-	{Key: "name", Label: "节点名称", Kind: "string", Hint: "不填时用「VPS 名 + 方案名」"},
+	{Key: "role", Label: "节点角色", Kind: "enum", Options: [][2]string{{"client", "面向客户端入站"}, {"relay", "隐藏落地节点（不开放公网入站，只接内部 UoT）"}}},
+	{Key: "preset", Label: "协议方案", Kind: "string", Hint: "面向客户端节点必填，方案编号见 list_presets（如 vless-reality、hysteria2、ss2022）；relay 中转节点留空"},
+	{Key: "name", Label: "节点名称", Kind: "string", Hint: "不填时用「VPS 名 + 方案名」（中转节点为「VPS 名 中转」）"},
 	{Key: "port", Label: "端口", Kind: "int", Min: num(1024), Max: num(65535), Hint: "不填时自动分配（REALITY 优先 443）；先用 check_port 确认没被占用"},
 	{Key: "reality_target", Label: "伪装目标", Kind: "string", Hint: "只用于 REALITY 方案，如 www.microsoft.com；不填时由目标 VPS 用 DoH 解析内置候选，再取 TLS 1.3、h2 且握手最快的。DoH 失败不算合适"},
 	{Key: "cert_id", Label: "证书", Kind: "ref", Ref: "cert", Hint: "只用于需要证书的方案；不填时由中心为这台 VPS 准备"},
@@ -92,7 +93,7 @@ var nodeCreateParams = []Param{
 }
 
 func nodeCreateBody(args map[string]any) map[string]any {
-	body := pick(args, "gate_id", "preset", "name", "port", "reality_target", "cert_id", "settings", "exit_id")
+	body := pick(args, "gate_id", "role", "preset", "name", "port", "reality_target", "cert_id", "settings", "exit_id")
 	switch kind, _ := args["chain_kind"].(string); kind {
 	case "node":
 		body["exit"] = map[string]any{"kind": "node", "node_id": args["chain_node_id"]}
@@ -144,6 +145,12 @@ func nodeCreateNeeds(args map[string]any) []string {
 
 func nodeCreateTitle(ctx context.Context, s *Server, p *planCtx, args map[string]any) string {
 	gate, _ := s.refName(ctx, p, "gate", args["gate_id"])
+	if role, _ := args["role"].(string); role == "relay" {
+		if name, _ := args["name"].(string); name != "" {
+			return fmt.Sprintf("在 %s 上新建中转节点 %s", gate, name)
+		}
+		return fmt.Sprintf("在 %s 上新建隐藏中转节点", gate)
+	}
 	preset, _ := args["preset"].(string)
 	if pr, ok := s.presetByID(ctx, preset); ok {
 		preset = pr.Name
@@ -165,7 +172,11 @@ func loadGate(ctx context.Context, s *Server, args map[string]any) (map[string]a
 	for k, v := range g.KernelPins {
 		pins[k] = v
 	}
-	return map[string]any{"name": g.Name, "public_host": g.PublicHost, "kernel_pins": pins}, nil
+	out := map[string]any{"name": g.Name, "public_host": g.PublicHost, "kernel_pins": pins, "expires_at": nil}
+	if g.ExpiresAt != nil {
+		out["expires_at"] = g.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	return out, nil
 }
 
 // —— 出口与分流规则 ——
@@ -185,9 +196,17 @@ func exitParams(update bool) []Param {
 		{Key: "source_id", Label: "订阅源", Kind: "ref", Ref: "source"},
 		{Key: "mode", Label: "选择方式", Kind: "enum", Options: [][2]string{{"node", "指定一个节点"}, {"filter", "按名称筛选一组，由内核自动选择"}}},
 		{Key: "match", Label: "节点名称或筛选", Kind: "string", Hint: "指定节点时填完整名称；筛选时填正则，如 ^HK"},
+		{Key: "node_id", Label: "目标节点", Kind: "ref", Ref: "node", Hint: "类型为 node（经另一台 VPS 上的节点）时填写，可引用同草稿新建节点（如 $relay）"},
+		{Key: "pin_mode", Label: "单源绑定", Kind: "enum", Options: [][2]string{{"unrestricted", "不限制入口"}, {"pinned", "锁定单一入口 VPS"}}, Hint: "静态家宽等只允许一个来源 IP 的出口建议设为 pinned"},
+		{Key: "pinned_gate_id", Label: "绑定入口 VPS", Kind: "ref", Ref: "gate", Hint: "pin_mode 为 pinned 时必填"},
+		{Key: "expires_at", Label: "到期时间", Kind: "string", Hint: "仅外部出口可用，YYYY-MM-DD 或 RFC3339，空串清除"},
 	}
 	if update {
-		ps = append(ps, Param{Key: "remark", Label: "备注", Kind: "string"}, Param{Key: "enabled", Label: "启用", Kind: "bool"})
+		ps = append(ps,
+			Param{Key: "remark", Label: "备注", Kind: "string"},
+			Param{Key: "enabled", Label: "启用", Kind: "bool"},
+			Param{Key: "confirm_offline_switch", Label: "确认强制离线切换", Kind: "bool", Hint: "仅原绑定入口已离线/吊销且管理员明确确认时设为 true"},
+		)
 	}
 	return ps
 }
@@ -227,6 +246,15 @@ func loadExit(ctx context.Context, s *Server, args map[string]any) (map[string]a
 	v := map[string]any{}
 	_ = json.Unmarshal(raw, &v)
 	v["enabled"] = o.Enabled
+	v["pin_mode"] = string(o.PinMode)
+	v["pinned_gate_id"] = nil
+	if o.PinnedGateID != nil {
+		v["pinned_gate_id"] = *o.PinnedGateID
+	}
+	v["expires_at"] = nil
+	if o.ExpiresAt != nil {
+		v["expires_at"] = o.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
 	return v, nil
 }
 
@@ -425,11 +453,12 @@ var opDraftCaps = []Capability{
 		Kind: "draft", Risk: "danger", Object: "node", Last: true,
 		Params: []Param{{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node", Required: true}, {Key: "force", Label: "一并删除依赖它的用户链式代理", Kind: "bool"}},
 		op:     &opSpec{kind: "delete", method: "DELETE", handler: h(func(s *Server) gin.HandlerFunc { return s.deleteNode }), path: keys("node_id", "id"), pathKeys: []string{"node_id"}, query: forceQuery, self: "node_id"}},
-	{Name: "gate.update", Title: "修改 VPS", Purpose: "修改 VPS 的名称、公网地址（客户端连接节点用；保存前检查格式与解析）或内核版本锁定。",
+	{Name: "gate.update", Title: "修改 VPS", Purpose: "修改 VPS 的名称、公网地址（客户端连接节点用；保存前检查格式与解析）、内核版本锁定或到期时间（仅改名称或到期时间不递增配置版本）。",
 		Kind: "draft", Risk: "normal", Object: "gate",
 		Params: []Param{{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate", Required: true}, {Key: "name", Label: "名称", Kind: "string"},
 			{Key: "public_host", Label: "公网地址", Kind: "string", Hint: "域名或公网 IP，不带协议与端口"},
-			{Key: "kernel_pins", Label: "内核版本锁定", Kind: "object", Hint: "如 {\"xray\": \"26.3.27\"}；不写某个内核表示跟随默认版本"}},
+			{Key: "kernel_pins", Label: "内核版本锁定", Kind: "object", Hint: "如 {\"xray\": \"26.3.27\"}；不写某个内核表示跟随默认版本"},
+			{Key: "expires_at", Label: "到期时间", Kind: "string", Hint: "YYYY-MM-DD 或 RFC3339，空串清除"}},
 		op: &opSpec{kind: "update", method: "PATCH", handler: h(func(s *Server) gin.HandlerFunc { return s.updateGate }), path: keys("gate_id", "id"), pathKeys: []string{"gate_id"}, self: "gate_id", load: loadGate}},
 
 	{Name: "exit.create", Title: "新建出口", Purpose: "单独保存公共出口资料，不选择入口 VPS，也不要求实测通过。类型包括代理、节点链接、订阅源、另一台 VPS 和拦截；直连由系统创建。某台 VPS 引用它时才检查是否支持、是否连通。",
@@ -602,6 +631,7 @@ var opReadCaps = []Capability{
 				return nil, errors.New("VPS 不存在")
 			}
 			v, _ := toModel(gateView(g)).(map[string]any)
+			delete(v, "billing_note")
 			v["nodes"], _ = s.Store.Ent.Node.Query().Where(entnode.GateIDEQ(g.ID)).Count(ctx)
 			v["outbounds"], _ = s.Store.Ent.Exit.Query().Where(entexit.GateIDEQ(g.ID)).Count(ctx)
 			v["routes"], _ = s.Store.Ent.Route.Query().Where(route.GateIDEQ(g.ID)).Count(ctx)
@@ -736,6 +766,7 @@ var opReadCaps = []Capability{
 				if err != nil {
 					return map[string]any{"id": o.ID, "error": "出口状态未知"}
 				}
+				delete(v, "billing_note")
 				return v
 			}), err
 		}},

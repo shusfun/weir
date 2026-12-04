@@ -19,6 +19,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/predicate"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/route"
@@ -48,6 +49,7 @@ type gateDeletePlan struct {
 	Chains                                    []gateDeleteObject `json:"chains"`
 	Exits                                     []gateDeleteObject `json:"exits"`
 	BlockedExits                              []gateDeleteObject `json:"blocked_exits"`
+	PinnedExits                               []gateDeleteObject `json:"pinned_exits"`
 	Routes                                    []int              `json:"routes"`
 	Users                                     []int              `json:"users"`
 	Links                                     []int              `json:"links"`
@@ -57,7 +59,7 @@ type gateDeletePlan struct {
 	certificates                              []*ent.Certificate
 	laya                                      *ent.Setting
 	Revision                                  string `json:"-"`
-	nodeIDs, chainIDs, exitIDs, affectedGates []int
+	nodeIDs, chainIDs, exitIDs, blockedExitIDs, pinnedExitIDs, affectedGates []int
 	users                                     []*ent.User
 	links                                     []*ent.Link
 }
@@ -72,7 +74,7 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int) (*gateDelete
 	if g.Status != gate.StatusRevoked && g.LastSeenAt != nil {
 		return nil, errGateDeleteActive
 	}
-	p := &gateDeletePlan{Gate: gateDeleteObject{g.ID, g.Name}, Nodes: []gateDeleteObject{}, Chains: []gateDeleteObject{}, Exits: []gateDeleteObject{}, BlockedExits: []gateDeleteObject{}, Routes: []int{}, Users: []int{}, Links: []int{}, Credentials: []int{}, Certificates: []gateDeleteObject{}}
+	p := &gateDeletePlan{Gate: gateDeleteObject{g.ID, g.Name}, Nodes: []gateDeleteObject{}, Chains: []gateDeleteObject{}, Exits: []gateDeleteObject{}, BlockedExits: []gateDeleteObject{}, PinnedExits: []gateDeleteObject{}, Routes: []int{}, Users: []int{}, Links: []int{}, Credentials: []int{}, Certificates: []gateDeleteObject{}}
 	nodes, err := db.Node.Query().Where(node.GateIDEQ(gid)).Order(ent.Asc(node.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
@@ -95,6 +97,7 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int) (*gateDelete
 			p.exitIDs = append(p.exitIDs, e.ID)
 		} else if e.ExitNodeID != nil {
 			p.BlockedExits = append(p.BlockedExits, gateDeleteObject{e.ID, name})
+			p.blockedExitIDs = append(p.blockedExitIDs, e.ID)
 			bound, berr := db.ExitBinding.Query().Where(exitbinding.ExitIDEQ(e.ID)).All(ctx)
 			if berr != nil {
 				return nil, berr
@@ -106,6 +109,21 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int) (*gateDelete
 				}
 			}
 		}
+	}
+	pinnedExits, err := db.Exit.Query().Where(entexit.PinnedGateIDEQ(gid)).Order(ent.Asc(entexit.FieldID)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range pinnedExits {
+		if slices.Contains(p.exitIDs, e.ID) || slices.Contains(p.blockedExitIDs, e.ID) {
+			continue
+		}
+		name := e.Remark
+		if name == "" {
+			name = exitKindLabel(string(e.Kind)) + " #" + itoa(e.ID)
+		}
+		p.PinnedExits = append(p.PinnedExits, gateDeleteObject{e.ID, name})
+		p.pinnedExitIDs = append(p.pinnedExitIDs, e.ID)
 	}
 	chains, err := db.Chain.Query().Where(chain.Or(chain.EntryNodeIDIn(p.nodeIDs...), chain.ExitIDIn(p.exitIDs...))).Order(ent.Asc(chain.FieldID)).All(ctx)
 	if err != nil {
@@ -122,11 +140,22 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int) (*gateDelete
 	if p.Routes == nil {
 		p.Routes = []int{}
 	}
-	internalKeys := []string{}
-	for _, eid := range p.exitIDs {
-		internalKeys = append(internalKeys, exitCredentialKey(eid))
+	internalPreds := []predicate.Credential{
+		credential.And(credential.StatsKeyHasPrefix("exitx-"), credential.StatsKeyHasSuffix(uotEntryCredentialSuffix(gid))),
 	}
-	creds, err := db.Credential.Query().Where(credential.Or(credential.NodeIDIn(p.nodeIDs...), credential.ChainIDIn(p.chainIDs...), credential.And(credential.InternalEQ(true), credential.StatsKeyIn(internalKeys...)))).Order(ent.Asc(credential.FieldID)).All(ctx)
+	if len(p.exitIDs) > 0 {
+		internalKeys := make([]string, 0, len(p.exitIDs))
+		for _, eid := range p.exitIDs {
+			internalKeys = append(internalKeys, exitCredentialKey(eid))
+			internalPreds = append(internalPreds, credential.StatsKeyHasPrefix(uotExitCredentialPrefix(eid)))
+		}
+		internalPreds = append(internalPreds, credential.StatsKeyIn(internalKeys...))
+	}
+	creds, err := db.Credential.Query().Where(credential.Or(
+		credential.NodeIDIn(p.nodeIDs...),
+		credential.ChainIDIn(p.chainIDs...),
+		credential.And(credential.InternalEQ(true), credential.PurposeNEQ("probe"), credential.Or(internalPreds...)),
+	)).Order(ent.Asc(credential.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +229,7 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int) (*gateDelete
 	for _, l := range p.links {
 		selections["link:"+itoa(l.ID)] = []any{l.NodeIds, l.ChainIds}
 	}
-	p.Revision = version([]any{p, g.Status, g.LastSeenAt, g.ConfigRevision, nodes, exits, chains, selections, certs, p.laya})
+	p.Revision = version([]any{p, g.Status, g.LastSeenAt, g.ConfigRevision, nodes, exits, pinnedExits, chains, selections, certs, p.laya})
 	return p, nil
 }
 
@@ -373,7 +402,19 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 		}
 	}
 	for _, e := range p.BlockedExits {
-		if err := tx.Exit.UpdateOneID(e.ID).SetKind(entexit.KindBlackhole).ClearExitNodeID().SetEnabled(true).SetRemark("原落地 VPS 已删除，流量已拦截").Exec(ctx); err != nil {
+		if err := tx.Exit.UpdateOneID(e.ID).SetKind(entexit.KindBlackhole).ClearExitNodeID().SetEnabled(true).SetPinMode(entexit.PinModeUnrestricted).ClearPinnedGateID().SetPinnedGateName("").SetRemark("原落地 VPS 已删除，流量已拦截").Exec(ctx); err != nil {
+			return err
+		}
+	}
+	if len(p.pinnedExitIDs) > 0 {
+		if _, err := tx.Exit.Update().
+			Where(entexit.IDIn(p.pinnedExitIDs...)).
+			SetPinMode(entexit.PinModePendingRebind).
+			ClearPinnedGateID().
+			SetPinnedGateName(p.Gate.Name).
+			SetEnabled(false).
+			AddPolicyVersion(1).
+			Save(ctx); err != nil {
 			return err
 		}
 	}
@@ -434,30 +475,17 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(gateTrafficKind, gateTrafficConfigKind), resource.KeyEQ(itoa(gid))).Exec(ctx); err != nil {
 		return err
 	}
-	if _, err := tx.Resource.Delete().Where(resource.KindIn(ruleMeterKind, ruleDailyKind, domainDailyKind, domainBaselineKind, domainCoverageKind, browserConfigKind, browserSessionKind), resource.OwnerIDEQ(gid)).Exec(ctx); err != nil {
+	if _, err := tx.Resource.Delete().Where(resource.KindIn(ruleMeterKind, ruleDailyKind, domainDailyKind, domainBaselineKind, domainCoverageKind, browserConfigKind, browserSessionKind, exitRevokeKind), resource.OwnerIDEQ(gid)).Exec(ctx); err != nil {
 		return err
 	}
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(outboundBridgeKind, domainObserverKind), resource.KeyEQ(itoa(gid))).Exec(ctx); err != nil {
 		return err
 	}
-	uotRows, err := tx.Resource.Query().Where(resource.KindEQ(uotResourceKind)).All(ctx)
+	uotAffected, err := s.pruneUoTOnGateDeleteTx(ctx, tx, gid, p.nodeIDs, p.exitIDs)
 	if err != nil {
 		return err
 	}
-	for _, row := range uotRows {
-		var transport uotEndpoint
-		if err = decodeResource(row, &transport); err != nil {
-			return err
-		}
-		if transport.GateID == gid || transport.EntryID == gid || slices.Contains(p.nodeIDs, transport.NodeID) || slices.Contains(p.exitIDs, transport.ExitID) {
-			if err = tx.Resource.DeleteOne(row).Exec(ctx); err != nil {
-				return err
-			}
-			if transport.GateID != gid {
-				p.affectedGates = append(p.affectedGates, transport.GateID)
-			}
-		}
-	}
+	p.affectedGates = append(p.affectedGates, uotAffected...)
 	if err := advanceRevocations(ctx, tx, p.affectedGates); err != nil {
 		return err
 	}
@@ -499,4 +527,44 @@ func lockActiveGates(ctx context.Context, db *ent.Client, ids ...int) error {
 		}
 	}
 	return nil
+}
+
+// lockGateAnyStatus 在事务内锁定 Gate 行（无论活跃或已吊销），避免回收分支被已吊销状态阻断。
+func lockGateAnyStatus(ctx context.Context, db *ent.Client, id int) (*ent.Gate, error) {
+	for range 2 {
+		g, err := db.Gate.Get(ctx, id)
+		if ent.IsNotFound(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		n, err := db.Gate.Update().Where(gate.IDEQ(id), gate.StatusEQ(g.Status)).SetStatus(g.Status).Save(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if n == 1 {
+			return db.Gate.Get(ctx, id)
+		}
+	}
+	return nil, errors.New("gate_lock_conflict")
+}
+
+func lockGatesAnyStatus(ctx context.Context, db *ent.Client, ids ...int) (map[int]*ent.Gate, error) {
+	ids = dedupe(ids)
+	slices.Sort(ids)
+	out := make(map[int]*ent.Gate, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		g, err := lockGateAnyStatus(ctx, db, id)
+		if err != nil {
+			return nil, err
+		}
+		if g != nil {
+			out[id] = g
+		}
+	}
+	return out, nil
 }

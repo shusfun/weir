@@ -135,6 +135,10 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 		failDetail(c, 422, "node_test_failed", "节点已停用", nil)
 		return
 	}
+	if isRelayNode(n) {
+		failDetail(c, 400, "relay_node_no_public_probe", "中转节点没有公网客户端入口，请通过出口探测从入口 VPS 验证链路", nil)
+		return
+	}
 	var execution struct {
 		GateID int `json:"gate_id"`
 	}

@@ -244,6 +244,19 @@ type storedExit struct {
 // probe 为真时（定时刷新用户出口）成员变化后先经 Gate 实测：订阅源里的域名可能已改指内网，字面检查拦不住。
 // 实测不过保留上一次可用的出口，和保存时的规则一致。保存路径已经实测过，传 false。
 func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, sp sourceSpec, publicOnly, probe bool) error {
+	exitID := parseExitOwnerID(owner)
+	if exitID > 0 {
+		ctx = withProbeExitID(ctx, exitID)
+		e, err := s.Store.Ent.Exit.Get(ctx, exitID)
+		if err != nil {
+			return err
+		}
+		if gid > 0 {
+			if err = checkExitPinPolicy(e, gid); err != nil {
+				return err
+			}
+		}
+	}
 	sp, err := s.bindStoredSourceIdentity(ctx, owner, gid, sp)
 	if err != nil {
 		return err
@@ -264,6 +277,9 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 	if err != nil {
 		return err
 	}
+	if exitID > 0 {
+		ex.ExitID = exitID
+	}
 	if g != nil && ex.Outbound.Protocol == "group" {
 		if err := s.checkGroupSupport(ctx, g, kernels...); err != nil {
 			return err
@@ -279,6 +295,9 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 		binding, err = s.exitBinding(ctx, atoiOr(strings.TrimPrefix(owner, "exit:")), gid)
 		if err != nil {
 			return err
+		}
+		if probe && exitID > 0 && binding == nil {
+			return errors.New("binding_missing")
 		}
 		if binding != nil && len(binding.Resolved) > 0 {
 			if err := json.Unmarshal(binding.Resolved, &prev); err != nil {
@@ -307,6 +326,18 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 			return err
 		}
 		defer tx.Rollback()
+		if exitID > 0 {
+			freshExit, err := tx.Exit.Get(ctx, exitID)
+			if err != nil {
+				return err
+			}
+			if !freshExit.Enabled {
+				return errors.New("exit_disabled")
+			}
+			if err = checkExitPinPolicy(freshExit, gid); err != nil {
+				return err
+			}
+		}
 		if err = tx.ExitBinding.UpdateOneID(binding.ID).SetResolved(raw).SetSource(sp.toMap()).Exec(ctx); err != nil {
 			return err
 		}
@@ -472,7 +503,7 @@ func (s *Server) RefreshSourceExits(ctx context.Context) {
 			s.tasks.note("source-exit-"+itoa(binding.ExitID), err)
 			continue
 		}
-		if !e.Enabled {
+		if !e.Enabled || checkExitPinPolicy(e, binding.GateID) != nil {
 			continue
 		}
 		// 刷新该 VPS 正在使用的来源；未通过的新期望配置不能借周期刷新替换旧快照。

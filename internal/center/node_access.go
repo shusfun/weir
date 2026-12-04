@@ -38,10 +38,14 @@ func nodeProtos(protocol string) []string {
 
 // nodePorts 列出节点要放行的端口，并对照 Gate 上报的本机防火墙。
 func nodePorts(n *ent.Node, g *ent.Gate) []portNeed {
+	if isRelayNode(n) || nodePort(n) == 0 {
+		return nil
+	}
 	var out []portNeed
+	port := nodePort(n)
 	for _, proto := range nodeProtos(n.Protocol) {
-		p := portNeed{Port: n.Port, Proto: proto}
-		p.Firewall, p.Why = firewallAllows(g, n.Port, proto)
+		p := portNeed{Port: port, Proto: proto}
+		p.Firewall, p.Why = firewallAllows(g, port, proto)
 		out = append(out, p)
 	}
 	return out
@@ -134,6 +138,19 @@ func (s *Server) nodeReadiness(ctx context.Context, n *ent.Node, g *ent.Gate) (s
 	if g == nil {
 		return "unknown", "VPS 状态未知"
 	}
+	if isRelayNode(n) {
+		hasUoT, err := s.uotCapability(ctx, g.ID)
+		if err != nil {
+			return "unknown", "无法读取 VPS 能力状态"
+		}
+		if !hasUoT {
+			return "uot_unsupported", "VPS 当前内核不支持内部加密中转（UDP over TCP）"
+		}
+		if g.AppliedRevision < g.ConfigRevision {
+			return "pending", "等待 VPS 应用中转配置"
+		}
+		return "ready", ""
+	}
 	cfg := contracts.GateConfig{Budgets: map[string]contracts.GateBudget{}}
 	_, err := s.addCredentials(ctx, g, &cfg, []int{n.ID})
 	if err != nil {
@@ -167,7 +184,7 @@ func (s *Server) nodeReadiness(ctx context.Context, n *ent.Node, g *ent.Gate) (s
 		return "kernel", "节点内核未运行，请查看内核诊断"
 	}
 	for _, p := range g.ListeningPorts {
-		if fmt.Sprint(p["port"]) == strconv.Itoa(n.Port) {
+		if fmt.Sprint(p["port"]) == strconv.Itoa(nodePort(n)) {
 			return "ready", ""
 		}
 	}

@@ -2,7 +2,7 @@
 // 协议并进名称下方的小字；UDP 只在出口不支持或实测失败时出现；状态正常时只是一句灰字，有事才用状态标签。
 import { Fragment, useState } from "react";
 import { Badge, Card, Segmented, SectionHeader, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
-import { nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
+import { isRelayNode, nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
 import { bytes, date } from "../lib/models";
 import { nodeChainRoute, nodeTitle } from "./node-summary";
 
@@ -65,7 +65,11 @@ export function GateNodeTable({ gates, nodes, openNode }: { gates: Gate[]; nodes
                   <TableRow key={n.id} onClick={() => openNode(n)}>
                     <TableCell>
                       <b>{nodeTitle(n)}</b>
-                      <small className="block text-fine text-[var(--weir-ink-3)]">{[protocolNames[n.protocol] ?? n.protocol, securityNames[n.security], n.port ? `${n.port}${n.network === "udp" ? "/udp" : ""}` : null].filter(Boolean).join(" · ")}</small>
+                      <small className="block text-fine text-[var(--weir-ink-3)]">
+                        {isRelayNode(n)
+                          ? "隐藏中转 · 内部 UoT"
+                          : [protocolNames[n.protocol] ?? n.protocol, securityNames[n.security], n.port ? `${n.port}${n.network === "udp" ? "/udp" : ""}` : null].filter(Boolean).join(" · ")}
+                      </small>
                     </TableCell>
                     <TableCell>{chain ? <Badge variant="soft" tone="info">经 {chain.target}</Badge> : <span className="text-meta text-[var(--weir-ink-3)]">直连</span>}</TableCell>
                     <TableCell><UsageCell n={n} /></TableCell>

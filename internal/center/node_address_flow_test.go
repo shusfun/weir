@@ -63,7 +63,7 @@ func TestNodeAddressSetupTrace(t *testing.T) {
 		t.Fatal("creation lost durable trace", err, raw)
 	}
 	stored := s.Store.Ent.Node.GetX(ctx, id)
-	if stored.Port != 23457 || stored.Name != "address flow" || s.Store.Ent.Node.Query().CountX(ctx) != before+1 {
+	if nodePort(stored) != 23457 || stored.Name != "address flow" || s.Store.Ent.Node.Query().CountX(ctx) != before+1 {
 		t.Fatal("node draft changed or duplicated")
 	}
 	for _, value := range n["ports"].([]any) {

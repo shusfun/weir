@@ -66,6 +66,10 @@ type Gate struct {
 	MeterEpoch string `json:"meter_epoch,omitempty"`
 	// MeterSeq holds the value of the "meter_seq" field.
 	MeterSeq int64 `json:"meter_seq,omitempty"`
+	// ExpiresAt holds the value of the "expires_at" field.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// BillingNote holds the value of the "billing_note" field.
+	BillingNote string `json:"billing_note,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt    time.Time `json:"created_at,omitempty"`
 	selectValues sql.SelectValues
@@ -80,9 +84,9 @@ func (*Gate) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case gate.FieldID, gate.FieldConfigRevision, gate.FieldAppliedRevision, gate.FieldFailedRevision, gate.FieldXrayStatsPort, gate.FieldSingboxStatsPort, gate.FieldMeterSeq:
 			values[i] = new(sql.NullInt64)
-		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch:
+		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch, gate.FieldBillingNote:
 			values[i] = new(sql.NullString)
-		case gate.FieldLastSeenAt, gate.FieldCreatedAt:
+		case gate.FieldLastSeenAt, gate.FieldExpiresAt, gate.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -264,6 +268,19 @@ func (_m *Gate) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.MeterSeq = value.Int64
 			}
+		case gate.FieldExpiresAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field expires_at", values[i])
+			} else if value.Valid {
+				_m.ExpiresAt = new(time.Time)
+				*_m.ExpiresAt = value.Time
+			}
+		case gate.FieldBillingNote:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field billing_note", values[i])
+			} else if value.Valid {
+				_m.BillingNote = value.String
+			}
 		case gate.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -379,6 +396,14 @@ func (_m *Gate) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("meter_seq=")
 	builder.WriteString(fmt.Sprintf("%v", _m.MeterSeq))
+	builder.WriteString(", ")
+	if v := _m.ExpiresAt; v != nil {
+		builder.WriteString("expires_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("billing_note=")
+	builder.WriteString(_m.BillingNote)
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

@@ -1,7 +1,7 @@
 import { ExitSummary, NodeSummary } from "./node-summary";
 import { useEffect, useState } from "react";
 import { ChoiceCard, Field, Input, Notice, Radio, RadioGroup, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@weir/ui";
-import { exitChoices, useExitCatalog } from "../lib/exits";
+import { exitAllowedOnGate, exitChoices, useExitCatalog } from "../lib/exits";
 import { ExitFields } from "./chain-exit";
 import { State } from "./feedback";
 
@@ -10,7 +10,13 @@ type TopMode = "direct" | "relay" | "external";
 export function ExitSelector(props: Parameters<typeof ExitFields>[0] & { gateId: number; exitId?: number; onExitId: (id: number | undefined) => void; ownerUserId?: number }) {
   const { gateId, exitId, onExitId, ownerUserId, ...fields } = props;
   const exits = useExitCatalog(fields.admin || !!ownerUserId);
-  const items = exitChoices(exits.data?.items ?? [], gateId, ownerUserId ?? (fields.admin ? null : undefined));
+  const ownerFilter = ownerUserId ?? (fields.admin ? null : undefined);
+  const items = exitChoices(exits.data?.items ?? [], gateId, ownerFilter);
+  const hiddenPinnedCount = (exits.data?.items ?? []).filter((e) =>
+    e.kind !== "freedom" && e.kind !== "blackhole"
+    && (ownerFilter === undefined || e.owner_user_id === ownerFilter)
+    && !exitAllowedOnGate(e, gateId)
+  ).length;
   const currentSaved = exitId ? items.find((e) => e.id === exitId) : undefined;
   const externalSaved = items.filter((e) => e.kind !== "freedom" && e.kind !== "blackhole" && e.kind !== "node");
 
@@ -174,6 +180,9 @@ export function ExitSelector(props: Parameters<typeof ExitFields>[0] & { gateId:
             </Field>
           ) : (
             <ExitFields {...fields} hideNodeOption />
+          )}
+          {hiddenPinnedCount > 0 && (
+            <small className="text-[var(--weir-ink-3)]">已隐藏 {hiddenPinnedCount} 条待重绑或单源锁定在其他 VPS 的出口，可在代理管理中重新绑定。</small>
           )}
         </div>
       )}

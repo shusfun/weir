@@ -496,6 +496,22 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   uninstall_mode_refused: "卸载范围无效。",
   uninstall_scope_confirmation_required: "移除内核或清除数据需要再次确认。",
   uninstall_request_failed: "卸载请求没有写入，请稍后重试。",
+  invalid_node_role: "节点角色无效。",
+  node_role_immutable: "节点创建后不能修改角色，请删除后重建。",
+  relay_node_no_public_listener: "中转节点不监听公网端口或客户端协议参数。",
+  relay_node_not_authorizable: "中转节点不面向客户端开放，不能分配给用户。",
+  relay_requires_uot: "这台 VPS 当前能力档案不支持原生 UDP over TCP，无法作为中转节点。",
+  invalid_pin_mode: "单源入口绑定模式无效。",
+  invalid_pin_policy: "单源绑定策略配置冲突，请核对入口选择。",
+  invalid_pinned_gate: "请选择一个有效的单源绑定入口 VPS。",
+  gate_revoked: "目标入口 VPS 已被吊销，无法绑定。",
+  exit_pending_rebind: "原绑定入口 VPS 已删除，请先重新绑定新入口 VPS 或改为不限制。",
+  exit_pinned_to_other_gate: "这个出口已锁定单源出口 IP，不能在其他入口 VPS 或控制中心使用与实测。",
+  exit_in_use_by_other_gates: "仍有其他入口 VPS 引用这个出口，请先停用或切换那些引用后再绑定。",
+  exit_switch_waiting_clear: "原入口 VPS 仍在确认撤回旧配置或执行在途探测，请稍候再切换。",
+  exit_pin_confirm_offline: "原入口 VPS 当前离线或已吊销，请确认旧机已停用并勾选强制切换。",
+  invalid_expiry_target: "直连、拦截与内部节点出口不单独设置到期时间。",
+  invalid_billing_note: "财务备注最多 200 个字符。",
 };
 // 保留错误码与 HTTP 状态，调用方可按冲突码分支；toString 只返回中文文案，兼容 String(e) 的旧用法。
 export class ApiError extends Error {

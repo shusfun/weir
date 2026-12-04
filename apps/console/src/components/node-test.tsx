@@ -6,7 +6,7 @@ import { api } from "../api";
 import { queryClient } from "../lib/query";
 import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Job } from "../lib/jobs";
 import { date } from "../lib/models";
-import type { Gate, NodeItem, NodeTest, NodeTestCheck } from "../lib/core";
+import { isRelayNode, type Gate, type NodeItem, type NodeTest, type NodeTestCheck } from "../lib/core";
 import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
 
@@ -50,6 +50,7 @@ const checkText = (c: NodeTestCheck) => ({ passed: "通过", failed: "失败", u
 
 // nodeTestBlocked 返回现在不能实测的原因；VPS 数据还没取到时写「VPS 状态未知」，不当作离线。
 export function nodeTestBlocked(node: NodeItem, gate?: Gate) {
+  if (isRelayNode(node)) return "中转节点无公网入站，不单独实测";
   if (!node.enabled) return "节点已停用";
   if (!gate) return "VPS 状态未知";
   if (gate.status !== "active") return "VPS 已撤销";

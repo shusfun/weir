@@ -8,6 +8,10 @@ export function objectStatus(state?: ObjectState): [string, Exclude<LampTone, "a
   return [state.label || "未知", tone[state.status] || "unknown", state.reason];
 }
 
+export type NodeRole = "client" | "relay";
+export type ExpiryStatus = "unset" | "ok" | "expiring" | "expired";
+export type ExitPinMode = "unrestricted" | "pinned" | "pending_rebind";
+
 export interface Gate {
 	object_state?: ObjectState;
   id: number;
@@ -38,6 +42,11 @@ export interface Gate {
   host?: GateHost | null;
   kernel_events?: KernelEvent[];
   laya?: { state: "active" | "idle" | "stopped" | "none"; deployed: boolean; active: boolean; version?: string } | null;
+  expires_at?: string | null;
+  expires_date?: string;
+  billing_note?: string;
+  expiry_status?: ExpiryStatus;
+  expiry_days_left?: number | null;
 }
 
 export interface KernelEvent {
@@ -55,7 +64,8 @@ export interface ProcessSample { observed_at: string; state: "running" | "stoppe
 export interface GateHealth { dns?: string; congestion?: string; udp_buffer?: number; cpu_steal?: number; ipv6?: boolean; mtu?: number; conntrack_free?: number; file_handles_free?: number; cert_days?: number; cert_id?: number; cert_expires_at?: string; cert_observed_at?: string }
 export interface GateHost { observed_at?: string; observation_id?: string; cpu_percent?: number; load1?: number; mem_used?: number; mem_total?: number; disk_used?: number; disk_total?: number; net_rx_bytes?: number; net_tx_bytes?: number; uptime_secs?: number; processes?: Record<string, ProcessSample>; health?: GateHealth | null }
 export interface DisplaySummary { name: string; kind: string; region: string }
-export interface NodeChoice { id: number; name: string; display_name?: string; protocol?: string; network?: string; security?: string; gate_id?: number; gate_name?: string; host?: string; port?: number; exit_summary?: DisplaySummary }
+export interface NodeChoice { id: number; role?: NodeRole; name: string; display_name?: string; protocol?: string; network?: string; security?: string; gate_id?: number; gate_name?: string; host?: string; port?: number | null; exit_summary?: DisplaySummary }
+export const isRelayNode = (n?: Pick<NodeChoice, "role"> | null) => n?.role === "relay";
 
 // GateSelfUpdate：state 为 downloading 时 done / total / source 是下载进度与当前来源；replacing 是正在替换程序；
 // failed（或只有 error）是失败原因，失败后 10 分钟内 Gate 不自动重试，手动更新不受限。
@@ -190,13 +200,14 @@ export interface NodeItem extends NodeChoice {
 	object_state?: ObjectState;
   id: number;
   gate_id: number;
+  role?: NodeRole;
   gate_name?: string;
   host?: string;
   name: string;
   preset: string;
   kernel: string;
   protocol: string;
-  port: number;
+  port: number | null;
   network: string;
   security: string;
   enabled: boolean;
@@ -482,6 +493,21 @@ export function fromLocalInput(v: string) {
   return v ? new Date(v).toISOString() : null;
 }
 
+// dateInput 将服务端业务日期（YYYY-MM-DD）或时间字符串规范为 YYYY-MM-DD，优先避免跨时区漂移。
+export function dateInput(iso?: string | null) {
+  if (!iso) return "";
+  const trimmed = iso.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (Number.isNaN(+d)) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function expiryDateInput(item?: { expires_date?: string; expires_at?: string | null } | null) {
+  return dateInput(item?.expires_date || item?.expires_at);
+}
+
 export const protocolNames: Record<string, string> = {
   vless: "VLESS",
   vmess: "VMess",
@@ -514,6 +540,8 @@ export interface ExitItem extends ExitSpec {
  has_password?: boolean; has_link?: boolean;
  summary?: DisplaySummary;
  id: number; gate_id?: number | null; owner_user_id: number | null; tag: string; label: string; enabled: boolean; policy_type: string;
+ pin_mode?: ExitPinMode; pinned_gate_id?: number | null; pinned_gate_name?: string; policy_version?: number;
+ expires_at?: string | null; expires_date?: string; billing_note?: string; expiry_status?: ExpiryStatus; expiry_days_left?: number | null;
  references: ExitReference[]; probe?: ExitProbe; probes?: ExitProbe[]; uses?: ExitUse[]; udp?: "supported" | "unsupported" | "unknown";
  source?: {source_id?:number;profile_id?:number;mode?:"node"|"filter";match?:string;identity?:string;insecure_identities?:string[]};
  resolved?: SourceResolved; place?: {known:boolean;country?:string;city?:string;ip?:string;why?:string};

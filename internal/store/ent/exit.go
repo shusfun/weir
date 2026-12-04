@@ -46,6 +46,18 @@ type Exit struct {
 	Tag string `json:"tag,omitempty"`
 	// PolicyType holds the value of the "policy_type" field.
 	PolicyType string `json:"policy_type,omitempty"`
+	// PinMode holds the value of the "pin_mode" field.
+	PinMode exit.PinMode `json:"pin_mode,omitempty"`
+	// PinnedGateID holds the value of the "pinned_gate_id" field.
+	PinnedGateID *int `json:"pinned_gate_id,omitempty"`
+	// PinnedGateName holds the value of the "pinned_gate_name" field.
+	PinnedGateName string `json:"pinned_gate_name,omitempty"`
+	// PolicyVersion holds the value of the "policy_version" field.
+	PolicyVersion int64 `json:"policy_version,omitempty"`
+	// ExpiresAt holds the value of the "expires_at" field.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// BillingNote holds the value of the "billing_note" field.
+	BillingNote string `json:"billing_note,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -114,11 +126,11 @@ func (*Exit) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case exit.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case exit.FieldID, exit.FieldGateID, exit.FieldOwnerUserID, exit.FieldPort, exit.FieldExitNodeID:
+		case exit.FieldID, exit.FieldGateID, exit.FieldOwnerUserID, exit.FieldPort, exit.FieldExitNodeID, exit.FieldPinnedGateID, exit.FieldPolicyVersion:
 			values[i] = new(sql.NullInt64)
-		case exit.FieldRemark, exit.FieldKind, exit.FieldAddress, exit.FieldUsername, exit.FieldPassword, exit.FieldLink, exit.FieldTag, exit.FieldPolicyType:
+		case exit.FieldRemark, exit.FieldKind, exit.FieldAddress, exit.FieldUsername, exit.FieldPassword, exit.FieldLink, exit.FieldTag, exit.FieldPolicyType, exit.FieldPinMode, exit.FieldPinnedGateName, exit.FieldBillingNote:
 			values[i] = new(sql.NullString)
-		case exit.FieldCreatedAt:
+		case exit.FieldExpiresAt, exit.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -230,6 +242,44 @@ func (_m *Exit) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.PolicyType = value.String
 			}
+		case exit.FieldPinMode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field pin_mode", values[i])
+			} else if value.Valid {
+				_m.PinMode = exit.PinMode(value.String)
+			}
+		case exit.FieldPinnedGateID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field pinned_gate_id", values[i])
+			} else if value.Valid {
+				_m.PinnedGateID = new(int)
+				*_m.PinnedGateID = int(value.Int64)
+			}
+		case exit.FieldPinnedGateName:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field pinned_gate_name", values[i])
+			} else if value.Valid {
+				_m.PinnedGateName = value.String
+			}
+		case exit.FieldPolicyVersion:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field policy_version", values[i])
+			} else if value.Valid {
+				_m.PolicyVersion = value.Int64
+			}
+		case exit.FieldExpiresAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field expires_at", values[i])
+			} else if value.Valid {
+				_m.ExpiresAt = new(time.Time)
+				*_m.ExpiresAt = value.Time
+			}
+		case exit.FieldBillingNote:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field billing_note", values[i])
+			} else if value.Valid {
+				_m.BillingNote = value.String
+			}
 		case exit.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -337,6 +387,28 @@ func (_m *Exit) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("policy_type=")
 	builder.WriteString(_m.PolicyType)
+	builder.WriteString(", ")
+	builder.WriteString("pin_mode=")
+	builder.WriteString(fmt.Sprintf("%v", _m.PinMode))
+	builder.WriteString(", ")
+	if v := _m.PinnedGateID; v != nil {
+		builder.WriteString("pinned_gate_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("pinned_gate_name=")
+	builder.WriteString(_m.PinnedGateName)
+	builder.WriteString(", ")
+	builder.WriteString("policy_version=")
+	builder.WriteString(fmt.Sprintf("%v", _m.PolicyVersion))
+	builder.WriteString(", ")
+	if v := _m.ExpiresAt; v != nil {
+		builder.WriteString("expires_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("billing_note=")
+	builder.WriteString(_m.BillingNote)
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

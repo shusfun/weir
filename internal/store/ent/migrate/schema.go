@@ -232,6 +232,12 @@ var (
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "tag", Type: field.TypeString, Size: 64},
 		{Name: "policy_type", Type: field.TypeString, Size: 64, Default: ""},
+		{Name: "pin_mode", Type: field.TypeEnum, Enums: []string{"unrestricted", "pinned", "pending_rebind"}, Default: "unrestricted"},
+		{Name: "pinned_gate_id", Type: field.TypeInt, Nullable: true},
+		{Name: "pinned_gate_name", Type: field.TypeString, Size: 100, Default: ""},
+		{Name: "policy_version", Type: field.TypeInt64, Default: 1},
+		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
+		{Name: "billing_note", Type: field.TypeString, Size: 200, Default: ""},
 		{Name: "created_at", Type: field.TypeTime},
 	}
 	// ExitsTable holds the schema information for the "exits" table.
@@ -249,6 +255,16 @@ var (
 				Name:    "exit_owner_user_id_policy_type",
 				Unique:  false,
 				Columns: []*schema.Column{ExitsColumns[2], ExitsColumns[14]},
+			},
+			{
+				Name:    "exit_pinned_gate_id",
+				Unique:  false,
+				Columns: []*schema.Column{ExitsColumns[16]},
+			},
+			{
+				Name:    "exit_expires_at",
+				Unique:  false,
+				Columns: []*schema.Column{ExitsColumns[19]},
 			},
 		},
 	}
@@ -326,6 +342,8 @@ var (
 		{Name: "singbox_stats_port", Type: field.TypeInt, Default: 0},
 		{Name: "meter_epoch", Type: field.TypeString, Default: ""},
 		{Name: "meter_seq", Type: field.TypeInt64, Default: 0},
+		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
+		{Name: "billing_note", Type: field.TypeString, Size: 200, Default: ""},
 		{Name: "created_at", Type: field.TypeTime},
 	}
 	// GatesTable holds the schema information for the "gates" table.
@@ -333,6 +351,13 @@ var (
 		Name:       "gates",
 		Columns:    GatesColumns,
 		PrimaryKey: []*schema.Column{GatesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "gate_expires_at",
+				Unique:  false,
+				Columns: []*schema.Column{GatesColumns[25]},
+			},
+		},
 	}
 	// GateActionsColumns holds the columns for the "gate_actions" table.
 	GateActionsColumns = []*schema.Column{
@@ -419,11 +444,12 @@ var (
 	NodesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "role", Type: field.TypeEnum, Enums: []string{"client", "relay"}, Default: "client"},
 		{Name: "name", Type: field.TypeString, Size: 100},
 		{Name: "preset", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "kernel", Type: field.TypeString, Size: 16},
 		{Name: "protocol", Type: field.TypeString, Size: 32},
-		{Name: "port", Type: field.TypeInt},
+		{Name: "port", Type: field.TypeInt, Nullable: true},
 		{Name: "network", Type: field.TypeString, Size: 16, Default: "tcp"},
 		{Name: "security", Type: field.TypeString, Size: 16, Default: "none"},
 		{Name: "settings", Type: field.TypeJSON, Nullable: true},
@@ -440,7 +466,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "nodes_exits_nodes",
-				Columns:    []*schema.Column{NodesColumns[13]},
+				Columns:    []*schema.Column{NodesColumns[14]},
 				RefColumns: []*schema.Column{ExitsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -449,7 +475,7 @@ var (
 			{
 				Name:    "node_gate_id_port",
 				Unique:  true,
-				Columns: []*schema.Column{NodesColumns[1], NodesColumns[6]},
+				Columns: []*schema.Column{NodesColumns[1], NodesColumns[7]},
 			},
 		},
 	}

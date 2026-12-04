@@ -468,7 +468,7 @@ func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 			if err != nil {
 				return errors.New("节点所在 VPS 不存在")
 			}
-			if err = s.checkSettings(ctx, g, n.Kernel, n.Protocol, n.Network, n.Security, n.Port, after); err != nil {
+			if err = s.checkSettings(ctx, g, n.Kernel, n.Protocol, n.Network, n.Security, nodePort(n), after); err != nil {
 				return fmt.Errorf("参数无法生成配置：%v", err)
 			}
 			res, err := s.testNode(ctx, n, after)

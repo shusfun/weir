@@ -3,6 +3,7 @@
 package node
 
 import (
+	"fmt"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -16,6 +17,8 @@ const (
 	FieldID = "id"
 	// FieldGateID holds the string denoting the gate_id field in the database.
 	FieldGateID = "gate_id"
+	// FieldRole holds the string denoting the role field in the database.
+	FieldRole = "role"
 	// FieldName holds the string denoting the name field in the database.
 	FieldName = "name"
 	// FieldPreset holds the string denoting the preset field in the database.
@@ -57,6 +60,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldGateID,
+	FieldRole,
 	FieldName,
 	FieldPreset,
 	FieldKernel,
@@ -106,6 +110,32 @@ var (
 	DefaultCreatedAt func() time.Time
 )
 
+// Role defines the type for the "role" enum field.
+type Role string
+
+// RoleClient is the default value of the Role enum.
+const DefaultRole = RoleClient
+
+// Role values.
+const (
+	RoleClient Role = "client"
+	RoleRelay  Role = "relay"
+)
+
+func (r Role) String() string {
+	return string(r)
+}
+
+// RoleValidator is a validator for the "role" field enum values. It is called by the builders before save.
+func RoleValidator(r Role) error {
+	switch r {
+	case RoleClient, RoleRelay:
+		return nil
+	default:
+		return fmt.Errorf("node: invalid enum value for role field: %q", r)
+	}
+}
+
 // OrderOption defines the ordering options for the Node queries.
 type OrderOption func(*sql.Selector)
 
@@ -117,6 +147,11 @@ func ByID(opts ...sql.OrderTermOption) OrderOption {
 // ByGateID orders the results by the gate_id field.
 func ByGateID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldGateID, opts...).ToFunc()
+}
+
+// ByRole orders the results by the role field.
+func ByRole(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRole, opts...).ToFunc()
 }
 
 // ByName orders the results by the name field.

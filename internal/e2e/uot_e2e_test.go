@@ -243,3 +243,124 @@ func TestNativeUoTUpdateRestartDeleteAndPortConflict(t *testing.T) {
 		t.Fatal("deleted receiver leaked to direct", err)
 	}
 }
+
+func TestNativeUoTRelayMultiEntryZeroDowntime(t *testing.T) {
+	bin := os.Getenv("WEIR_E2E_SINGBOX")
+	if bin == "" {
+		t.Fatal("sing-box fixture required")
+	}
+	dir := t.TempDir()
+	p := gate.Paths{CoresDir: filepath.Join(dir, "cores"), KernelsDir: filepath.Join(dir, "kernels")}
+	if err := os.MkdirAll(p.KernelsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(p.KernelsDir, "sing-box-fixture"), binary, 0755); err != nil {
+		t.Fatal(err)
+	}
+	builtins := kernels.Builtin()
+	_, driver, err := kernelconf.Resolve(builtins["sing-box-1.12"], func(key string) (string, bool) { v, ok := builtins[key]; return v, ok })
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freePort(t)
+	drop, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drop.Close()
+	var datagrams atomic.Int64
+	go func() {
+		buf := make([]byte, 65536)
+		for {
+			if _, _, err := drop.ReadFrom(buf); err != nil {
+				return
+			}
+			datagrams.Add(1)
+		}
+	}()
+
+	const serverPass = "AAAAAAAAAAAAAAAAAAAAAA=="
+	const entry1Pass = "BBBBBBBBBBBBBBBBBBBBBA=="
+	const entry2Pass = "CCCCCCCCCCCCCCCCCCCCCA=="
+	cfg := contracts.GateConfig{
+		Drivers: map[string]string{"sing-box": driver},
+		Ports:   contracts.PortPlan{SingboxStats: freePort(t)},
+		Inbounds: []contracts.Inbound{{
+			ID: 1, Tag: "weir-uot-1-10", Kernel: "sing-box", Protocol: "shadowsocks", Network: "tcp", Port: port,
+			Settings: map[string]any{"ss_method": "2022-blake3-aes-128-gcm", "ss_password": serverPass, "tcp_only": true},
+		}},
+		Credentials: []contracts.Credential{
+			{ID: 1, InboundID: 1, StatsKey: "exitx-1-10-e1", Internal: true, UserKey: "entry-1", Password: entry1Pass},
+			{ID: 2, InboundID: 1, StatsKey: "exitx-1-10-e2", Internal: true, UserKey: "entry-2", Password: entry2Pass},
+		},
+	}
+	helper := gate.NewHelper(p)
+	defer helper.Sup.Stop("sing-box")
+	applyCfg := func(cur contracts.GateConfig) {
+		t.Helper()
+		out, err := kernelconf.Build(cur, kernelconf.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := helper.Apply(t.Context(), gate.ApplyRequest{Kernels: map[string]string{"sing-box": "fixture"}, Configs: map[string][]byte{"sing-box": out.Singbox}, Args: out.Args, StatsPorts: map[string]int{"sing-box": cur.Ports.SingboxStats}, Ports: []int{cur.Ports.SingboxStats}}); !res.OK {
+			t.Fatal(res.Error)
+		}
+	}
+	clientFor := func(userPass string) int {
+		t.Helper()
+		view := contracts.GateConfig{
+			Drivers: cfg.Drivers,
+			Ports:   contracts.PortPlan{SingboxStats: freePort(t)},
+			Outbounds: []contracts.Outbound{{
+				ID: 2, Tag: "uot", Protocol: "shadowsocks", Address: "127.0.0.1", Port: port,
+				Username: "2022-blake3-aes-128-gcm", Password: serverPass + ":" + userPass,
+				Settings: map[string]any{"udp_over_tcp": true},
+			}},
+			Bridges: []contracts.OutboundBridge{{FromKernel: "xray", Kernel: "sing-box", OutboundTag: "uot", Port: freePort(t), Username: "probe-user", Password: "probe-password-at-least-24"}},
+		}
+		generated, err := kernelconf.Build(view, kernelconf.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Outbounds []map[string]any `json:"outbounds"`
+		}
+		if err = json.Unmarshal(generated.Singbox, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range doc.Outbounds {
+			if o["type"] == "shadowsocks" {
+				return (&env{t: t, dir: dir}).runSingboxClient(bin, o)
+			}
+		}
+		t.Fatal("native outbound missing")
+		return 0
+	}
+
+	applyCfg(cfg)
+	echo := udpEcho(t)
+	payload := []byte("multi-entry-uot-zero-downtime")
+	c1 := clientFor(entry1Pass)
+	c2 := clientFor(entry2Pass)
+	if data, _, err := socks5UDP(c1, echo.addr, payload, 3*time.Second); err != nil || string(data) != string(payload) || datagrams.Load() != 0 {
+		t.Fatal("entry 1 failed", err)
+	}
+	if data, _, err := socks5UDP(c2, echo.addr, payload, 3*time.Second); err != nil || string(data) != string(payload) || datagrams.Load() != 0 {
+		t.Fatal("entry 2 failed", err)
+	}
+
+	// Prune entry 2 while keeping entry 1 intact: entry 1 keeps passing, entry 2 fails closed.
+	cfg.Credentials = cfg.Credentials[:1]
+	applyCfg(cfg)
+	if data, _, err := socks5UDP(c1, echo.addr, payload, 3*time.Second); err != nil || string(data) != string(payload) || datagrams.Load() != 0 {
+		t.Fatal("entry 1 failed after pruning entry 2", err)
+	}
+	before := echo.count.Load()
+	if _, _, err := socks5UDP(c2, echo.addr, payload, time.Second); err == nil || echo.count.Load() != before || datagrams.Load() != 0 {
+		t.Fatal("pruned entry 2 remained open")
+	}
+}

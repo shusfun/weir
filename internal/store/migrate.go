@@ -19,14 +19,14 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const schemaVersion = "2026112001"
+const schemaVersion = "2026120401"
 
-//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go
+//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go
 var schemaInputs embed.FS
 
 func schemaChecksum() string {
 	h := sha256.New()
-	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go"} {
+	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go"} {
 		b, _ := schemaInputs.ReadFile(path)
 		h.Write([]byte(path))
 		h.Write([]byte(strings.ReplaceAll(string(b), "\r\n", "\n")))
@@ -73,6 +73,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 			{"workers", func(ctx context.Context) error { return migrateWorkerTables(ctx, s.DB) }},
 			{"subscription-cache", s.migrateSubscriptionCache},
 			{"exit-bindings", s.migrateExitBindings},
+			{"uot-endpoints", s.migrateUoTEndpoints},
 		}
 		for _, stage := range stages {
 			if err = s.recordSchemaStage(ctx, stage.name, "running"); err != nil {

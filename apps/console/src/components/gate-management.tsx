@@ -6,7 +6,8 @@ import { ArrowUpRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { ActionGroup, Badge, Button, Chip, Notice, SectionHeader, useConfirm } from "@weir/ui";
 import { api } from "../api";
 import { useRowAction } from "../lib/action";
-import { nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
+import { isRelayNode, nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
+import { ExpiryBadge } from "./expiry-fields";
 import { useConsoleContext } from "../lib/console-context";
 import { NodeEdit } from "./node-edit";
 import { NodeWizard } from "./node-wizard";
@@ -49,16 +50,26 @@ export function GateManagement({ gate, nodes, details = false, compact = false }
       }
     />
     {!gate.online && <Notice tone="warn">VPS 离线。配置可以保存，待重新连接后应用；实测暂不可用。</Notice>}
+    {(gate.expires_at || gate.billing_note) && (
+      <div className="flex flex-wrap items-center gap-2 text-meta text-[var(--weir-ink-2)]">
+        <ExpiryBadge status={gate.expiry_status} daysLeft={gate.expiry_days_left} expiresAt={gate.expires_at} expiresDate={gate.expires_date} showActive />
+        {gate.billing_note && <span className="break-words text-[var(--weir-ink-3)]">{gate.billing_note}</span>}
+      </div>
+    )}
     {mine.length === 0 ? <small className="text-[var(--weir-ink-3)]">这台 VPS 还没有节点，点右上角「新建节点」创建。</small> : <div className="divide-y divide-[var(--weir-line-soft)]">
       {mine.map(n => {
         const label = nodeTitle(n);
+        const relay = isRelayNode(n);
         const [statusLabel, statusTone, statusReason] = nodeStatus(n, gate);
         const chain = nodeChainRoute(n, nodes, [gate]);
         return <div className="weir-set-row weir-node-management-row py-3" key={n.id}>
         <div className="weir-node-management-summary space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Chip tone={statusTone} onClick={() => detail.open(n.id)}>{label}</Chip>
-            <small className="font-mono text-[var(--weir-ink-2)]">{protocolNames[n.protocol] ?? n.protocol} · {n.port} · {statusLabel}</small>
+            {relay && <Badge variant="soft" tone="info">隐藏中转</Badge>}
+            <small className="font-mono text-[var(--weir-ink-2)]">
+              {relay ? `内部 UoT · ${statusLabel}` : `${protocolNames[n.protocol] ?? n.protocol} · ${n.port ?? "—"} · ${statusLabel}`}
+            </small>
             {chain ? <Badge variant="soft" tone="info">{chain.tag} ⇢ {chain.ref ? <ObjectLink to={chain.ref} /> : chain.target}</Badge> : <small className="text-[var(--weir-ink-3)]">直连</small>}
           </div>
           {statusReason && <small className="block text-[var(--weir-ink-3)]">{statusReason}</small>}

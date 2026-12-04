@@ -18,6 +18,7 @@ import (
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/route"
 )
 
@@ -88,7 +89,11 @@ func exitDeletionPlan(ctx context.Context, db *ent.Client, e *ent.Exit) (*exitDe
 	for _, rule := range p.routes {
 		p.gateIDs = append(p.gateIDs, rule.GateID)
 	}
-	credentials, err := db.Credential.Query().Where(credential.Or(credential.NodeIDIn(nodeIDs...), credential.ChainIDIn(chainIDs...), credential.And(credential.InternalEQ(true), credential.StatsKeyEQ(exitCredentialKey(e.ID))))).Order(ent.Asc(credential.FieldID)).All(ctx)
+	credentials, err := db.Credential.Query().Where(credential.Or(
+		credential.NodeIDIn(nodeIDs...),
+		credential.ChainIDIn(chainIDs...),
+		credential.And(credential.InternalEQ(true), credential.PurposeNEQ("probe"), credential.Or(credential.StatsKeyEQ(exitCredentialKey(e.ID)), credential.StatsKeyHasPrefix(uotExitCredentialPrefix(e.ID)))),
+	)).Order(ent.Asc(credential.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -146,9 +151,17 @@ func (p *exitDeletion) apply(ctx context.Context, tx *ent.Tx) (err error) {
 	if _, err = tx.ExitBinding.Delete().Where(exitbinding.ExitIDEQ(p.exit.ID)).Exec(ctx); err != nil {
 		return err
 	}
-	if _, err = tx.Credential.Delete().Where(credential.InternalEQ(true), credential.StatsKeyEQ(exitCredentialKey(p.exit.ID))).Exec(ctx); err != nil {
+	if _, err = tx.Resource.Delete().Where(resource.KindEQ(exitRevokeKind), resource.KeyHasPrefix("exit:"+itoa(p.exit.ID)+":")).Exec(ctx); err != nil {
 		return err
 	}
+	if _, err = tx.Credential.Delete().Where(credential.InternalEQ(true), credential.PurposeNEQ("probe"), credential.Or(credential.StatsKeyEQ(exitCredentialKey(p.exit.ID)), credential.StatsKeyHasPrefix(uotExitCredentialPrefix(p.exit.ID)))).Exec(ctx); err != nil {
+		return err
+	}
+	uotAffected, err := deleteUoTForExitTx(ctx, tx, p.exit.ID)
+	if err != nil {
+		return err
+	}
+	p.gateIDs = append(p.gateIDs, uotAffected...)
 	if err = tx.Exit.DeleteOne(p.exit).Exec(ctx); err != nil {
 		return err
 	}

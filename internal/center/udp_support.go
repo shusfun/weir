@@ -127,6 +127,9 @@ func (s *Server) exitUDPOnGate(ctx context.Context, id, gateID int, seen map[int
 	if err != nil || !e.Enabled {
 		return false, false
 	}
+	if gateID > 0 && checkExitPinPolicy(e, gateID) != nil {
+		return false, false
+	}
 	if e.Tag != "direct" {
 		b, err := s.exitBinding(ctx, id, gateID)
 		if err != nil || b == nil {
@@ -151,7 +154,11 @@ func (s *Server) exitUDPOnGate(ctx context.Context, id, gateID int, seen map[int
 		}
 		return groupExitUDP(stored.Outbound)
 	case entexit.KindNode:
-		if _, err := s.uotOutbound(ctx, e); err != nil {
+		if gateID > 0 {
+			if _, err := s.uotOutboundForEntry(ctx, e, gateID); err != nil {
+				return false, false
+			}
+		} else if _, err := s.uotOutbound(ctx, e); err != nil {
 			return false, false
 		}
 		if e.ExitNodeID == nil {

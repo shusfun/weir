@@ -68,7 +68,7 @@ func shareLink(n *ent.Node, host string, cred *ent.Credential, name string, cert
 		return "", fmt.Errorf("VPS 没有公网地址")
 	}
 	st := n.Settings
-	addr := net.JoinHostPort(host, strconv.Itoa(n.Port))
+	addr := net.JoinHostPort(host, strconv.Itoa(nodePort(n)))
 	q := url.Values{}
 	frag := "#" + url.PathEscape(name)
 	pin, spki := "", ""
@@ -119,7 +119,7 @@ func shareLink(n *ent.Node, host string, cred *ent.Credential, name string, cert
 		transport()
 		return "trojan://" + url.PathEscape(cred.Password) + "@" + addr + "?" + q.Encode() + frag, nil
 	case "vmess":
-		doc := map[string]string{"v": "2", "ps": name, "add": host, "port": strconv.Itoa(n.Port), "id": cred.UUID, "aid": "0", "scy": "auto", "net": n.Network, "type": "none",
+		doc := map[string]string{"v": "2", "ps": name, "add": host, "port": strconv.Itoa(nodePort(n)), "id": cred.UUID, "aid": "0", "scy": "auto", "net": n.Network, "type": "none",
 			"path": nodeSetting(st, "ws_path"), "host": nodeSetting(st, "ws_host"), "tls": "", "sni": "", "alpn": ""}
 		if n.Security == "tls" {
 			doc["tls"], doc["sni"], doc["alpn"] = "tls", nodeSetting(st, "tls_sni"), nodeSetting(st, "tls_alpn")

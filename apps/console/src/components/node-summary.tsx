@@ -1,4 +1,4 @@
-import type { DisplaySummary, ExitItem, Gate, NodeChoice, NodeItem } from "../lib/core";
+import { isRelayNode, type DisplaySummary, type ExitItem, type Gate, type NodeChoice, type NodeItem } from "../lib/core";
 import type { ObjectRef } from "../lib/objects";
 
 export const nodeTitle = (node: NodeChoice) => node.display_name || node.name?.trim() || "地区未知";
@@ -53,12 +53,22 @@ export function ExitSummary({ exit, summary, expanded = false }: { exit?: Partia
 }
 
 export function NodeSummary({ node, compact = false }: { node: NodeChoice; compact?: boolean }) {
-  const protocol = [node.protocol?.toUpperCase(), node.network && node.network !== "tcp" ? node.network.toUpperCase() : "", node.security === "reality" ? "REALITY" : ""].filter(Boolean).join(" + ");
+  const relay = isRelayNode(node);
+  const protocol = relay
+    ? "隐藏中转 · 内部 UoT"
+    : [node.protocol?.toUpperCase(), node.network && node.network !== "tcp" ? node.network.toUpperCase() : "", node.security === "reality" ? "REALITY" : ""].filter(Boolean).join(" + ");
+  const endpoint = relay
+    ? ""
+    : node.host
+      ? `${node.host.includes(":") ? `[${node.host}]` : node.host}${node.port ? `:${node.port}` : ""}`
+      : node.port
+        ? `:${node.port}`
+        : "";
   return <span className="min-w-0 break-words">
     <span className="font-medium">{nodeTitle(node)}</span>
     <small className={(compact ? " " : "block ") + "text-[var(--weir-ink-3)]"}>
       {node.name && node.name !== nodeTitle(node) ? ` · 节点 ${node.name}` : ""}
-      {[protocol, node.gate_name, node.host ? `${node.host.includes(":") ? `[${node.host}]` : node.host}${node.port ? `:${node.port}` : ""}` : node.port ? `:${node.port}` : ""].filter(Boolean).map((v, i) => <span key={i}> · {v}</span>)}
+      {[protocol, node.gate_name, endpoint].filter(Boolean).map((v, i) => <span key={i}> · {v}</span>)}
       {node.exit_summary && <span> · {node.exit_summary.kind === "freedom" ? "" : "链式 → "}<ExitSummary summary={node.exit_summary} /></span>}
     </small>
   </span>;

@@ -408,13 +408,19 @@ func (s *Server) enqueueWorkerTask(ctx context.Context, gid int, kind string, pa
 		return nil, err
 	}
 	// The operation row keeps its stable ID and never contains the task body or credentials.
-	a, err := s.Store.Ent.GateAction.Create().SetGateID(gid).SetKind(kind).SetPayload(map[string]any{"protocol": contracts.AgentProtocol}).SetStatus(gateaction.StatusRunning).SetExpiresAt(time.Now().Add(ttl)).Save(ctx)
+	meta := map[string]any{"protocol": contracts.AgentProtocol}
+	if eid := probeExitIDFrom(ctx); eid > 0 {
+		meta["exit_id"] = eid
+	}
+	a, err := s.Store.Ent.GateAction.Create().SetGateID(gid).SetKind(kind).SetPayload(meta).SetStatus(gateaction.StatusRunning).SetExpiresAt(time.Now().Add(ttl)).Save(ctx)
 	if err != nil {
 		return nil, err
 	}
 	_, err = s.Store.Tasks.Enqueue(ctx, taskqueue.Request{Kind: kind, TraceID: taskTrace(ctx), Key: "legacy:" + itoa(a.ID), Payload: raw, Requirements: contracts.TaskRequirements{TargetGateID: gid}, Candidates: []int{gid}, Deadline: a.ExpiresAt, LegacyID: a.ID}, sealed, time.Now())
 	if err != nil {
-		_ = s.Store.Ent.GateAction.UpdateOneID(a.ID).SetStatus(gateaction.StatusFailed).SetError("task_enqueue_failed").Exec(ctx)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = s.Store.Ent.GateAction.UpdateOneID(a.ID).SetStatus(gateaction.StatusFailed).SetError("task_enqueue_failed").Exec(cleanupCtx)
 		return nil, err
 	}
 	_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(gid))
@@ -469,6 +475,7 @@ func (s *Server) workerMaintenance(ctx context.Context) {
 				note("worker-communication", s.flushCommunication(ctx, time.Now(), false))
 				_, expireErr := s.Store.Ent.GateAction.Update().Where(gateaction.StatusEQ(gateaction.StatusPending), gateaction.ExpiresAtLT(time.Now())).SetStatus(gateaction.StatusExpired).Save(ctx)
 				note("legacy-action-expiry", expireErr)
+				note("legacy-running-orphan-reconcile", s.reconcileOrphanRunningActions(ctx, time.Now()))
 				changed, err := s.Store.Tasks.SweepTransitions(ctx, time.Now())
 				note("worker-leases", err)
 				if len(changed) > 0 {
@@ -492,4 +499,41 @@ func (s *Server) workerMaintenance(ctx context.Context) {
 			s.state.RUnlock()
 		}
 	}
+}
+
+// reconcileOrphanRunningActions 核对已超期但仍为 running 的 GateAction 与 WorkerTask，防止无主孤儿持续阻塞出口换绑。
+func (s *Server) reconcileOrphanRunningActions(ctx context.Context, now time.Time) error {
+	rows, err := s.Store.Ent.GateAction.Query().
+		Where(gateaction.StatusEQ(gateaction.StatusRunning), gateaction.ExpiresAtLT(now)).
+		All(ctx)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	var outErr error
+	for _, a := range rows {
+		rec, lErr := s.Store.Tasks.Legacy(ctx, a.ID)
+		if errors.Is(lErr, taskqueue.ErrNotFound) {
+			if uErr := s.Store.Ent.GateAction.UpdateOneID(a.ID).SetStatus(gateaction.StatusExpired).SetError("orphan_task_missing").Exec(ctx); uErr != nil {
+				outErr = errors.Join(outErr, uErr)
+			}
+			continue
+		}
+		if lErr != nil {
+			outErr = errors.Join(outErr, lErr)
+			continue
+		}
+		switch rec.Status {
+		case "succeeded", "failed", "expired", "canceled":
+			if pErr := s.projectLegacyTask(ctx, rec.Task.ID); pErr != nil {
+				outErr = errors.Join(outErr, pErr)
+			}
+			fresh, gErr := s.Store.Ent.GateAction.Get(ctx, a.ID)
+			if gErr == nil && fresh.Status == gateaction.StatusRunning {
+				if uErr := s.Store.Ent.GateAction.UpdateOneID(a.ID).SetStatus(gateaction.StatusExpired).SetError("orphan_terminal_task").Exec(ctx); uErr != nil {
+					outErr = errors.Join(outErr, uErr)
+				}
+			}
+		}
+	}
+	return outErr
 }

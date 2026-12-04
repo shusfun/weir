@@ -89,6 +89,16 @@ func pendingRefs(params []Param, args map[string]any) []string {
 		case "string":
 			if pa.TagRef && isRef(v) {
 				out = append(out, pa.Key)
+			} else if pa.MemberRefs {
+				if str, ok := v.(string); ok {
+					for _, tok := range strings.Split(str, ",") {
+						tok = strings.TrimSpace(tok)
+						if strings.HasPrefix(tok, "node:$") || strings.HasPrefix(tok, "chain:$") {
+							out = append(out, pa.Key)
+							break
+						}
+					}
+				}
 			}
 		case "refs":
 			list, _ := v.([]any)
@@ -126,6 +136,21 @@ func resolveRefs(x *execCtx, params []Param, args map[string]any) map[string]any
 				if tag, ok := x.tags[str[1:]]; ok {
 					out[pa.Key] = tag
 				}
+			} else if ok && pa.MemberRefs {
+				parts := strings.Split(str, ",")
+				for i, part := range parts {
+					tok := strings.TrimSpace(part)
+					if alias, has := strings.CutPrefix(tok, "node:$"); has {
+						if id, ok := x.created[alias]; ok {
+							parts[i] = "node:" + itoa(id)
+						}
+					} else if alias, has := strings.CutPrefix(tok, "chain:$"); has {
+						if id, ok := x.created[alias]; ok {
+							parts[i] = "chain:" + itoa(id)
+						}
+					}
+				}
+				out[pa.Key] = strings.Join(parts, ",")
 			}
 		case "refs":
 			if list, ok := v.([]any); ok {
@@ -220,6 +245,18 @@ func merged(base, over map[string]any) map[string]any {
 	return out
 }
 
+func mergeFullArgs(capName string, before, args map[string]any) map[string]any {
+	eff := merged(before, args)
+	if capName == "exit.update" {
+		if pm, _ := args["pin_mode"].(string); strings.TrimSpace(pm) == "unrestricted" {
+			if _, hasGate := args["pinned_gate_id"]; !hasGate {
+				eff["pinned_gate_id"] = nil
+			}
+		}
+	}
+	return eff
+}
+
 // planOp 是声明式能力的试运行：显示改前 / 改后，调用处理函数的试运行，记下系统定下的值。
 func planOp(c Capability) func(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
 	return func(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
@@ -274,7 +311,7 @@ func planOp(c Capability) func(ctx context.Context, s *Server, p *planCtx, st *D
 		}
 		eff := st.Args
 		if o.full && before != nil {
-			eff = merged(before, st.Args)
+			eff = mergeFullArgs(c.Name, before, st.Args)
 		}
 		missing := missingSecrets(c, eff)
 		st.Fields = relevantSecrets(c, eff, missing, st.Fields)
@@ -333,7 +370,7 @@ func planOp(c Capability) func(ctx context.Context, s *Server, p *planCtx, st *D
 			}
 			if pinned {
 				if eff = st.Args; o.full && before != nil {
-					eff = merged(before, st.Args)
+					eff = mergeFullArgs(c.Name, before, st.Args)
 				}
 				st.Fields = relevantSecrets(c, eff, missing, s.fields(ctx, p, c.Params, st.Args))
 				if _, _, _, h, err = request(eff); err != nil {
@@ -361,7 +398,7 @@ func execOp(c Capability) func(ctx context.Context, s *Server, x *execCtx, st *D
 		}
 		eff := args
 		if o.full && before != nil {
-			eff = merged(before, args)
+			eff = mergeFullArgs(c.Name, before, args)
 		}
 		params, err := o.path(ctx, s, eff)
 		if err != nil {
@@ -538,6 +575,9 @@ func modelSafe(v any) any {
 		out := make(map[string]any, len(t))
 		for k, item := range t {
 			lk := strings.ToLower(k)
+			if lk == "billing_note" {
+				continue
+			}
 			switch {
 			case (ai.IsSecret(k) || strings.HasSuffix(lk, "_key") || lk == "key_pem") && !isBool(item):
 				if item != nil && item != "" {

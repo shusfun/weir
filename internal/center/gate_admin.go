@@ -2,6 +2,9 @@ package center
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +49,7 @@ func gateView(g *ent.Gate) gin.H {
 	case g.AppliedRevision < g.ConfigRevision:
 		state = "pending"
 	}
-	return gin.H{
+	view := gin.H{
 		"object_state": gateObjectState(g),
 		"id":           g.ID, "name": g.Name, "status": g.Status, "online": online, "last_seen_at": g.LastSeenAt,
 		"public_host": g.PublicHost, "version": g.Version, "hostname": g.Hostname, "arch": g.Arch,
@@ -59,6 +62,8 @@ func gateView(g *ent.Gate) gin.H {
 		// （version / state / done / total / source / error / at，见 contracts.SelfUpdateStatus）
 		"center_version": buildinfo.Version, "self_update": g.SelfUpdate,
 	}
+	applyExpiryViewFields(view, g.ExpiresAt, g.BillingNote, time.Now())
+	return view
 }
 
 func (s *Server) gateParam(c *gin.Context) (*ent.Gate, bool) {
@@ -233,40 +238,98 @@ func (s *Server) updateGate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Name       *string           `json:"name"`
-		PublicHost *string           `json:"public_host"`
-		KernelPins map[string]string `json:"kernel_pins"`
-	}
+	var req map[string]json.RawMessage
 	if !bind(c, &req) {
 		return
 	}
-	upd := g.Update().AddConfigRevision(1)
-	if req.Name != nil {
-		if n := strings.TrimSpace(*req.Name); n != "" && len(n) <= 100 {
+	upd := g.Update()
+	configChanged := false
+	if rawName, hasName := req["name"]; hasName {
+		var name string
+		if json.Unmarshal(rawName, &name) != nil {
+			failure(c, 400, "invalid_name")
+			return
+		}
+		if n := strings.TrimSpace(name); n != "" && len(n) <= 100 && n != g.Name {
 			upd.SetName(n)
 		}
 	}
-	if req.PublicHost != nil {
-		h := strings.TrimSpace(*req.PublicHost)
+	if rawHost, hasHost := req["public_host"]; hasHost {
+		var host string
+		if json.Unmarshal(rawHost, &host) != nil {
+			failure(c, 400, "invalid_public_host")
+			return
+		}
+		h := strings.TrimSpace(host)
 		if h != "" {
-			var ok bool
-			if h, ok = checkPublicHost(c, h); !ok {
+			var hostOK bool
+			if h, hostOK = checkPublicHost(c, h); !hostOK {
 				return
 			}
 		}
-		upd.SetPublicHost(h)
+		if h != g.PublicHost {
+			upd.SetPublicHost(h)
+			configChanged = true
+		}
 	}
-	if req.KernelPins != nil {
+	if rawPins, hasPins := req["kernel_pins"]; hasPins && strings.TrimSpace(string(rawPins)) != "null" {
+		var reqPins map[string]string
+		if json.Unmarshal(rawPins, &reqPins) != nil {
+			failure(c, 400, "invalid_kernel_pins")
+			return
+		}
 		pins := map[string]string{}
-		for k, v := range req.KernelPins {
+		for k, v := range reqPins {
 			if (k == "xray" || k == "sing-box") && strings.TrimSpace(v) != "" {
 				pins[k] = strings.TrimSpace(v)
 			}
 		}
-		upd.SetKernelPins(pins)
+		existingPins := map[string]string{}
+		for k, v := range g.KernelPins {
+			if (k == "xray" || k == "sing-box") && strings.TrimSpace(v) != "" {
+				existingPins[k] = strings.TrimSpace(v)
+			}
+		}
+		if !reflect.DeepEqual(pins, existingPins) {
+			upd.SetKernelPins(pins)
+			configChanged = true
+		}
 	}
-	if dryRun(c, dryResult{Preview: []string{"保存后这台 VPS 按新设置重新生成配置"}}) {
+	hasExp, expVal, expErr := parseExpiryInput(req, "expires_at")
+	if expErr != nil {
+		failErr(c, 400, expErr)
+		return
+	}
+	if hasExp {
+		if expVal != nil {
+			upd.SetExpiresAt(*expVal)
+		} else {
+			upd.ClearExpiresAt()
+		}
+	}
+	if rawNote, hasNote := req["billing_note"]; hasNote {
+		if strings.TrimSpace(string(rawNote)) == "null" {
+			upd.SetBillingNote("")
+		} else {
+			var noteInput string
+			if json.Unmarshal(rawNote, &noteInput) != nil {
+				failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
+				return
+			}
+			note, noteErr := validateBillingNote(noteInput)
+			if noteErr != nil {
+				failErr(c, 400, noteErr)
+				return
+			}
+			upd.SetBillingNote(note)
+		}
+	}
+	previewMsg := "更新 VPS 备忘与到期信息（不下发也不重启内核）"
+	if configChanged {
+		upd.AddConfigRevision(1)
+		previewMsg = "保存后这台 VPS 按新设置重新生成配置"
+	}
+	if dryRun(c, dryResult{Preview: []string{previewMsg}}) {
 		return
 	}
 	g, err := upd.Save(c.Request.Context())
@@ -274,8 +337,10 @@ func (s *Server) updateGate(c *gin.Context) {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
-	s.waiters.notify(g.ID)
-	_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))
+	if configChanged {
+		s.waiters.notify(g.ID)
+		_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))
+	}
 	s.audit(c, "gate.update", strconv.Itoa(g.ID), "ok")
 	// 写入返回的是持久化字段；重新查询才能合并瞬时心跳和主机观测。
 	g, err = s.Store.Ent.Gate.Get(c.Request.Context(), g.ID)
@@ -300,6 +365,9 @@ func (s *Server) revokeGate(c *gin.Context) {
 	if err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
+	}
+	if _, credErr := s.RequestCredSync(c.Request.Context()); credErr != nil {
+		s.tasks.note("revoke-cred-sync-"+itoa(g.ID), credErr)
 	}
 	s.waiters.notify(g.ID)
 	_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))

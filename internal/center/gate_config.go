@@ -43,16 +43,23 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 	if err != nil {
 		return cfg, err
 	}
-	need, byID, ids, certs := map[string]bool{}, map[int]*ent.Node{}, []int{}, map[int]bool{}
+	need, byID, nodeRejectUDP, ids, certs := map[string]bool{}, map[int]*ent.Node{}, map[int]bool{}, []int{}, map[int]bool{}
 	for _, n := range nodes {
+		byID[n.ID] = n
+		if supported, known := s.nodeUDP(ctx, n); known && !supported {
+			nodeRejectUDP[n.ID] = true
+		}
+		if !clientAuthorizableNode(n) {
+			continue
+		}
 		settings := map[string]any{}
 		for k, v := range n.Settings {
 			settings[k] = v
 		}
-		if supported, known := s.nodeUDP(ctx, n); known && !supported {
+		if nodeRejectUDP[n.ID] {
 			settings["reject_udp"] = true
 		}
-		in := contracts.Inbound{ID: int64(n.ID), Tag: nodeTag(n.ID), Kernel: n.Kernel, Protocol: n.Protocol, Port: n.Port, Network: n.Network, Security: n.Security, Settings: settings}
+		in := contracts.Inbound{ID: int64(n.ID), Tag: nodeTag(n.ID), Kernel: n.Kernel, Protocol: n.Protocol, Port: nodePort(n), Network: n.Network, Security: n.Security, Settings: settings}
 		if n.CertID != nil {
 			in.CertID = int64(*n.CertID)
 			if !certs[*n.CertID] {
@@ -70,7 +77,7 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 			}
 		}
 		cfg.Inbounds = append(cfg.Inbounds, in)
-		need[n.Kernel], byID[n.ID] = true, n
+		need[n.Kernel] = true
 		ids = append(ids, n.ID)
 	}
 	chainKeys := map[int][]string{}
@@ -79,10 +86,11 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 			return cfg, err
 		}
 	}
-	if err = s.compileRoutes(ctx, g, &cfg, nodes, chainKeys); err != nil {
+	nodeRoutes, err := s.compileRoutes(ctx, g, &cfg, nodes, chainKeys)
+	if err != nil {
 		return cfg, err
 	}
-	if err = s.compileUoTReceivers(ctx, g, &cfg, need); err != nil {
+	if err = s.compileUoTReceiversWithNodes(ctx, g, &cfg, need, byID, nodeRoutes, nodeRejectUDP); err != nil {
 		return cfg, err
 	}
 	if err = s.compileOutboundBridges(ctx, g, &cfg, need); err != nil {

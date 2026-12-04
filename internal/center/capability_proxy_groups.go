@@ -15,7 +15,7 @@ func proxyGroupParams(existing bool) []Param {
 	return append(ps, Param{Key: "name", Label: "名称", Kind: "string", Required: !existing},
 		Param{Key: "revision", Label: "并发版本", Kind: "int", Required: true},
 		Param{Key: "kind", Label: "方式", Kind: "enum", Options: [][2]string{{"fallback", "掉线自动切换"}, {"url-test", "选延迟最低的"}, {"select", "自己选择"}}},
-		Param{Key: "members", Label: "有序线路", Kind: "string", Required: !existing, Hint: "用英文逗号分隔 node:编号、chain:编号，只能引用已授权且启用的具体线路；不能引用其他组；1 至 50 个，主用在前"},
+		Param{Key: "members", Label: "有序线路", Kind: "string", Required: !existing, MemberRefs: true, Hint: "用英文逗号分隔 node:编号、chain:编号（也可用 node:$别名、chain:$别名 引用同草稿新建线路），只能引用已授权且启用的具体线路；不能引用其他组；1 至 50 个，主用在前"},
 		Param{Key: "tolerance_ms", Label: "延迟容差", Kind: "int", Min: num(0), Max: num(10000), Unit: "毫秒", Hint: "默认50，仅延迟最低使用"},
 		Param{Key: "interval_seconds", Label: "探测间隔", Kind: "int", Min: num(30), Max: num(86400), Unit: "秒", Hint: "默认 60 秒"})
 }

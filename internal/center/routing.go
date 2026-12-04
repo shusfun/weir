@@ -137,7 +137,15 @@ func (s *Server) saveRoute(c *gin.Context) {
 		return
 	}
 	e, err := s.Store.Ent.Exit.Get(ctx, req.ExitID)
-	if err != nil || e.OwnerUserID != nil || !e.Enabled || e.Tag == "direct" && exitGateID(e) != g.ID {
+	if err != nil || e.OwnerUserID != nil || e.Tag == "direct" && exitGateID(e) != g.ID {
+		failure(c, 400, "exit_not_allowed")
+		return
+	}
+	if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
+		failWithPinError(c, 409, policyErr)
+		return
+	}
+	if !e.Enabled {
 		failure(c, 400, "exit_not_allowed")
 		return
 	}
@@ -175,7 +183,7 @@ func (s *Server) saveRoute(c *gin.Context) {
 			failErr(c, 422, err)
 			return
 		}
-		p, probeErr := s.verifyExitOnGate(ctx, g, 0, nil, spec, true, true, "")
+		p, probeErr := s.verifyExitOnGate(ctx, g, e.ID, nil, spec, true, true, "")
 		if probeErr != nil {
 			failErr(c, 422, probeErr)
 			return
@@ -186,53 +194,97 @@ func (s *Server) saveRoute(c *gin.Context) {
 		return
 	}
 	var saved *ent.Route
-	err = nil
-	tx, err := s.Store.Ent.Tx(ctx)
-	if err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
-	}
-	defer tx.Rollback()
-	txdb := tx.Client()
-	if rid == 0 {
-		saved, err = txdb.Route.Create().SetGateID(g.ID).SetNillableNodeID(req.NodeID).SetNillableUserID(req.UserID).
-			SetExitID(req.ExitID).SetDomain(domain).SetIP(ip).SetPriority(req.Priority).SetNillableEnabled(req.Enabled).Save(ctx)
-	} else {
-		old, gerr := txdb.Route.Query().Where(route.IDEQ(rid), route.GateIDEQ(g.ID)).Only(ctx)
-		if gerr != nil {
-			failure(c, 404, "route_not_found")
-			return
+	var updatedGate *ent.Gate
+	saveRouteCommit := func(runCtx context.Context) (int, string, error) {
+		tx, txErr := s.Store.Ent.Tx(runCtx)
+		if txErr != nil {
+			return 500, "save_failed", txErr
 		}
-		upd := old.Update().SetExitID(req.ExitID).SetDomain(domain).SetIP(ip).SetPriority(req.Priority).ClearNodeID().ClearUserID().
-			SetNillableNodeID(req.NodeID).SetNillableUserID(req.UserID)
-		if req.Enabled != nil {
-			upd.SetEnabled(*req.Enabled)
+		defer tx.Rollback()
+		txdb := tx.Client()
+		if e.Tag != "direct" {
+			freshExit, gErr := txdb.Exit.Get(runCtx, e.ID)
+			if gErr != nil {
+				return 404, "exit_not_found", gErr
+			}
+			if !freshExit.Enabled {
+				return 409, "exit_not_allowed", errors.New("exit_disabled")
+			}
+			if pErr := checkExitPinPolicy(freshExit, g.ID); pErr != nil {
+				return 409, "", pErr
+			}
 		}
-		saved, err = upd.Save(ctx)
+		oldExitID := 0
+		if rid == 0 {
+			saved, txErr = txdb.Route.Create().SetGateID(g.ID).SetNillableNodeID(req.NodeID).SetNillableUserID(req.UserID).
+				SetExitID(req.ExitID).SetDomain(domain).SetIP(ip).SetPriority(req.Priority).SetNillableEnabled(req.Enabled).Save(runCtx)
+		} else {
+			old, gerr := txdb.Route.Query().Where(route.IDEQ(rid), route.GateIDEQ(g.ID)).Only(runCtx)
+			if gerr != nil {
+				return 404, "route_not_found", gerr
+			}
+			oldExitID = old.ExitID
+			upd := old.Update().SetExitID(req.ExitID).SetDomain(domain).SetIP(ip).SetPriority(req.Priority).ClearNodeID().ClearUserID().
+				SetNillableNodeID(req.NodeID).SetNillableUserID(req.UserID)
+			if req.Enabled != nil {
+				upd.SetEnabled(*req.Enabled)
+			}
+			saved, txErr = upd.Save(runCtx)
+		}
+		if txErr != nil {
+			return 500, "save_failed", txErr
+		}
+		if e.Tag != "direct" {
+			if txErr = s.bindApplied(runCtx, txdb, e.ID, g.ID, routeSpec, measured); txErr != nil {
+				return 500, "save_failed", txErr
+			}
+		}
+		updatedGate, txErr = tx.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Save(runCtx)
+		if txErr != nil {
+			return 500, "sync_failed", txErr
+		}
+		if rid != 0 && oldExitID > 0 && oldExitID != req.ExitID {
+			if txErr = recordExitRevokePendingTx(runCtx, tx, oldExitID, g.ID, updatedGate.ConfigRevision); txErr != nil {
+				return 500, "save_failed", txErr
+			}
+		}
+		if txErr = tx.Commit(); txErr != nil {
+			return 500, "save_failed", txErr
+		}
+		return 0, "", nil
 	}
-	if err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
-	}
+	var failStatus int
+	var failCode string
 	if e.Tag != "direct" {
-		if err = s.bindApplied(ctx, txdb, e.ID, g.ID, routeSpec, measured); err != nil {
-			failInternal(c, 500, "save_failed", err)
+		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(e.ID), func(lockCtx context.Context) error {
+			var e2 error
+			failStatus, failCode, e2 = saveRouteCommit(lockCtx)
+			return e2
+		})
+	} else {
+		failStatus, failCode, err = saveRouteCommit(ctx)
+	}
+	if err != nil {
+		var pe *exitPinError
+		if errors.As(err, &pe) {
+			failWithPinError(c, pe.Status, err)
 			return
 		}
-	}
-	if err = tx.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(ctx); err != nil {
-		failInternal(c, 500, "sync_failed", err)
+		if failStatus == 404 || failStatus == 409 {
+			failure(c, failStatus, failCode)
+			return
+		}
+		if failCode == "" {
+			failCode = "save_failed"
+		}
+		failInternal(c, failStatus, failCode, err)
 		return
 	}
-	if err = tx.Commit(); err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
+	s.recordRevision(ctx, g.ID, updatedGate.ConfigRevision-1, updatedGate.ConfigRevision)
+	if _, credErr := s.RequestCredSync(ctx); credErr != nil {
+		s.tasks.note("route-cred-sync-"+itoa(g.ID), credErr)
 	}
-	s.recordRevision(ctx, g.ID, g.ConfigRevision, g.ConfigRevision+1)
-	s.waiters.notify(g.ID)
-	if err = s.Store.Notifications.Publish(ctx, "gate:"+itoa(g.ID)); err != nil {
-		s.tasks.note("route-notify-"+itoa(g.ID), err)
-	}
+	s.publishOperationRevision(ctx, g.ID)
 	s.audit(c, "route.save", "route:"+itoa(saved.ID), "ok")
 	c.JSON(200, routeView(saved))
 }
@@ -255,12 +307,39 @@ func (s *Server) deleteRoute(c *gin.Context) {
 		dryRun(c, dryResult{Preview: []string{"删除 " + g.Name + " 上的这条分流规则"}})
 		return
 	}
-	n, err := s.Store.Ent.Route.Delete().Where(route.IDEQ(rid), route.GateIDEQ(g.ID)).Exec(ctx)
-	if err != nil || n == 0 {
+	tx, err := s.Store.Ent.Tx(ctx)
+	if err != nil {
+		failInternal(c, 500, "delete_failed", err)
+		return
+	}
+	defer tx.Rollback()
+	old, err := tx.Route.Query().Where(route.IDEQ(rid), route.GateIDEQ(g.ID)).Only(ctx)
+	if err != nil {
 		failure(c, 404, "route_not_found")
 		return
 	}
-	_, _ = s.bumpGate(ctx, g.ID)
+	if err = tx.Route.DeleteOneID(old.ID).Exec(ctx); err != nil {
+		failInternal(c, 500, "delete_failed", err)
+		return
+	}
+	updatedGate, err := tx.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Save(ctx)
+	if err != nil {
+		failInternal(c, 500, "sync_failed", err)
+		return
+	}
+	if err = recordExitRevokePendingTx(ctx, tx, old.ExitID, g.ID, updatedGate.ConfigRevision); err != nil {
+		failInternal(c, 500, "delete_failed", err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		failInternal(c, 500, "delete_failed", err)
+		return
+	}
+	s.recordRevision(ctx, g.ID, updatedGate.ConfigRevision-1, updatedGate.ConfigRevision)
+	s.publishOperationRevision(ctx, g.ID)
+	if _, credErr := s.RequestCredSync(ctx); credErr != nil {
+		s.tasks.note("route-cred-sync-"+itoa(g.ID), credErr)
+	}
 	s.audit(c, "route.delete", "route:"+itoa(rid), "ok")
 	c.Status(204)
 }

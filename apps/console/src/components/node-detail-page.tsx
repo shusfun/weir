@@ -1,14 +1,14 @@
 // 节点详情页（设计稿 BNodeDetail）：对象页头 + 右侧「最近实测」卡；标签页：链路三段、凭据、出口、端口与防火墙、记录。
 // 实测数据缺失时写未知；链路三段只写真实数据（用户数、入口 VPS、出口），读不到的写未知。
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Badge, Button, Card, ObjectHeader, SwitchField, Tabs, TabsList, TabsPanel, TabsTab } from "@weir/ui";
+import { Button, Card, Notice, ObjectHeader, SwitchField, Tabs, TabsList, TabsPanel, TabsTab } from "@weir/ui";
 import { ExitSummary } from "./node-summary";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
 import { NodeTestControl, nodeTestBlocked, useNodeTest } from "./node-test";
 import { PendingExits } from "./pending-exits";
 import { UsageRanking } from "./usage-ranking";
-import { nodeStatus, protocolNames, type Gate, type NodeItem, type NodeTestCheck } from "../lib/core";
+import { isRelayNode, nodeStatus, protocolNames, type Gate, type NodeItem, type NodeTestCheck } from "../lib/core";
 import { rateText } from "../lib/linkmap";
 import { bytes, date } from "../lib/models";
 
@@ -62,9 +62,12 @@ export function NodeDetailPage({ node: n, gate: g, onEdit, onToggle, onDelete, b
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const tab = params.get(tabKey) || "chain";
+  const relay = isRelayNode(n);
   const [label, tone] = nodeStatus(n, g);
   const tcpOnly = n.exit?.udp === "unsupported";
-  const tags = [protocolNames[n.protocol] ?? n.protocol, securityNames[n.security], String(n.port)].filter(Boolean);
+  const tags = relay
+    ? ["隐藏中转", "内部 UoT"]
+    : [protocolNames[n.protocol] ?? n.protocol, securityNames[n.security], n.port ? String(n.port) : null].filter(Boolean) as string[];
   const exitName = !n.exit || n.exit.kind === "freedom" ? "直连" : n.exit.summary?.name || n.exit.label || exitKindName[n.exit.kind] || "未知";
   const test = useNodeTest(n, 0);
   const testBlocked = nodeTestBlocked(n, g);
@@ -74,13 +77,13 @@ export function NodeDetailPage({ node: n, gate: g, onEdit, onToggle, onDelete, b
       <ObjectHeader
         back={<Link to="/gates">VPS 与节点</Link>}
         crumb={<><Link className="text-[var(--weir-accent-text)] no-underline" to={`/gates/${n.gate_id}`}>{g?.name ?? "未知 VPS"}</Link><span className="mx-[var(--weir-gap-7)] font-normal text-[var(--weir-ink-3)]">/</span>{n.name}</>}
-        actions={<><Button variant="outline" onClick={onEdit}>编辑</Button><Button busy={test.busy} busyText="正在实测" disabled={!!testBlocked} title={testBlocked || "实测这个节点"} onClick={() => { setParams((p) => { p.set(tabKey, "chain"); return p; }, { replace: true }); void test.run(); }}>实测</Button></>}
+        actions={<><Button variant="outline" onClick={onEdit}>编辑</Button>{!relay && <Button busy={test.busy} busyText="正在实测" disabled={!!testBlocked} title={testBlocked || "实测这个节点"} onClick={() => { setParams((p) => { p.set(tabKey, "chain"); return p; }, { replace: true }); void test.run(); }}>实测</Button>}</>}
         tone={tone}
         status={[label, tcpOnly ? "仅 TCP" : null].filter(Boolean).join(" · ")}
         title={n.name}
         meta={<span className="weir-tags">{tags.map((t) => <span key={t}>{t}</span>)}</span>}
-        banner={<p className="m-0 max-w-[521px] text-lead text-[var(--weir-ink-2)]">客户端经 {g?.name ?? "未知 VPS"} 进来，{exitName === "直连" ? "直接出去" : `再从${exitName}出去`}。{usageLine}</p>}
-        aside={<TestCard node={n} />}
+        banner={<p className="m-0 max-w-[521px] text-lead text-[var(--weir-ink-2)]">{relay ? `入口 VPS 经加密 UoT 转到 ${g?.name ?? "未知 VPS"}，` : `客户端经 ${g?.name ?? "未知 VPS"} 进来，`}{exitName === "直连" ? "直接出去" : `再从${exitName}出去`}。{relay ? "不直接面向用户订阅。" : usageLine}</p>}
+        aside={relay ? <Card className="px-[var(--weir-gap-21)] py-[var(--weir-gap-21)]"><b>内部中转</b><p className="mt-2 mb-0 text-meta text-[var(--weir-ink-3)]">隐藏落地节点不开放公网客户端入站，仅经原生 SS-2022 UoT 承载入口 VPS 转发流量。</p></Card> : <TestCard node={n} />}
       />
       <Tabs value={tab} onValueChange={(v) => setParams((p) => { p.set(tabKey, String(v)); return p; }, { replace: true })}>
         <TabsList aria-label="节点详情">
@@ -93,21 +96,21 @@ export function NodeDetailPage({ node: n, gate: g, onEdit, onToggle, onDelete, b
         </TabsList>
         <TabsPanel value="chain" className="stack">
           <div className="weir-chain">
-            <Segment index={0} kind="客户端" title={n.credentials ? `${n.credentials} 份凭据` : "还没有凭据"} sub={n.rate?.minutes ? `共 ${rateText(n.rate.p90_bps)} · 订阅里叫「${n.name}」` : `订阅里叫「${n.name}」`} />
+            <Segment index={0} kind={relay ? "入口来源" : "客户端"} title={relay ? "由入口 VPS 转发" : n.credentials ? `${n.credentials} 份凭据` : "还没有凭据"} sub={relay ? "经内部加密 UoT 通道" : n.rate?.minutes ? `共 ${rateText(n.rate.p90_bps)} · 订阅里叫「${n.name}」` : `订阅里叫「${n.name}」`} />
             <span className="weir-chain-dots" aria-hidden><i /><i /><i /></span>
-            <Segment index={1} kind="入口 VPS" title={g?.name ?? "未知"} sub={tags.join(" · ")} />
+            <Segment index={1} kind={relay ? "中转 VPS" : "入口 VPS"} title={g?.name ?? "未知"} sub={tags.join(" · ")} />
             <span className="weir-chain-dots" aria-hidden><i /><i /><i /></span>
             <Segment index={2} kind="出口" title={exitName} sub={[n.exit?.address, n.exit?.place?.city].filter(Boolean).join(" · ") || "地址未知"} tone={tcpOnly ? "warn" : undefined} />
           </div>
           <Card className="overflow-hidden p-0">
-            <div className="weir-set-row"><div><b>伪装目标</b><div className="text-meta text-[var(--weir-ink-3)]">{String(n.settings?.reality_dest ?? n.settings?.tls_sni ?? "未知")}</div></div><Button size="sm" variant="ghost" onClick={onEdit}>换一个</Button></div>
-            <div className="weir-set-row"><div><b>实测</b><div className="text-meta text-[var(--weir-ink-3)]">短期内部凭据；不扣用户额度，配置变化后结果失效</div></div><div className="w-[341px] max-w-full"><NodeTestControl node={n} gate={g} /></div></div>
+            {!relay && <div className="weir-set-row"><div><b>伪装目标</b><div className="text-meta text-[var(--weir-ink-3)]">{String(n.settings?.reality_dest ?? n.settings?.tls_sni ?? "未知")}</div></div><Button size="sm" variant="ghost" onClick={onEdit}>换一个</Button></div>}
+            {!relay && <div className="weir-set-row"><div><b>实测</b><div className="text-meta text-[var(--weir-ink-3)]">短期内部凭据；不扣用户额度，配置变化后结果失效</div></div><div className="w-[341px] max-w-full"><NodeTestControl node={n} gate={g} /></div></div>}
             <div className="weir-set-row"><div><b>UDP 处理</b><div className="text-meta text-[var(--weir-ink-3)]">{tcpOnly ? "服务端拒绝 UDP，不退回入口直出" : n.exit?.udp === "supported" ? "出口支持 UDP" : "出口的 UDP 支持未知"}</div></div></div>
-            <div className="weir-set-row"><div><b>启用</b><div className="text-meta text-[var(--weir-ink-3)]">停用后这个节点不在任何订阅里，VPS 上也不再监听</div></div><SwitchField label="启用" className="[&_label]:sr-only" checked={n.enabled} disabled={busy} onCheckedChange={onToggle} /></div>
+            <div className="weir-set-row"><div><b>启用</b><div className="text-meta text-[var(--weir-ink-3)]">{relay ? "停用后引用它的入口 VPS 将无法经此节点转发" : "停用后这个节点不在任何订阅里，VPS 上也不再监听"}</div></div><SwitchField label="启用" className="[&_label]:sr-only" checked={n.enabled} disabled={busy} onCheckedChange={onToggle} /></div>
           </Card>
         </TabsPanel>
         <TabsPanel value="credentials" className="stack">
-          <p className="m-0 text-body text-[var(--weir-ink-2)]">每条订阅链接一份凭据，共 {n.credentials} 份。凭据原文在 <Link to="/users">用户</Link> 的链接里查看。</p>
+          <p className="m-0 text-body text-[var(--weir-ink-2)]">{relay ? "隐藏中转节点不生成客户端凭据，也不向用户发放订阅；仅由入口 VPS 使用系统内部 UoT 凭据连接。" : <>每条订阅链接一份凭据，共 {n.credentials} 份。凭据原文在 <Link to="/users">用户</Link> 的链接里查看。</>}</p>
         </TabsPanel>
         <TabsPanel value="exit" className="stack">
           <div className="text-body"><ExitSummary exit={n.exit} expanded /></div>
@@ -115,7 +118,7 @@ export function NodeDetailPage({ node: n, gate: g, onEdit, onToggle, onDelete, b
           <PendingExits all nodeId={n.id} />
           <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => navigate("/proxies")}>管理代理</Button><Button variant="outline" onClick={() => navigate(`/rules?gate=${n.gate_id}`)}>服务端分流规则</Button></div>
         </TabsPanel>
-        <TabsPanel value="ports" className="stack"><NodeAccess ports={n.ports} reach={n.reach} /></TabsPanel>
+        <TabsPanel value="ports" className="stack">{relay ? <Notice tone="info">隐藏中转节点无固定公网客户端入站端口，仅按内部 UoT 接收器承载入口 VPS 转发流量。</Notice> : <NodeAccess ports={n.ports} reach={n.reach} />}</TabsPanel>
         <TabsPanel value="traffic" className="stack"><UsageRanking path={`/admin/nodes/${n.id}/usage`} byUser /></TabsPanel>
         <TabsPanel value="log" className="stack">
           <p className="m-0 text-body text-[var(--weir-ink-2)]">这个节点的操作记录在 <Link to={`/ops/audit?q=node:${n.id}`}>操作审计</Link>。</p>

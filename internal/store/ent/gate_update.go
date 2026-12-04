@@ -406,6 +406,40 @@ func (_u *GateUpdate) AddMeterSeq(v int64) *GateUpdate {
 	return _u
 }
 
+// SetExpiresAt sets the "expires_at" field.
+func (_u *GateUpdate) SetExpiresAt(v time.Time) *GateUpdate {
+	_u.mutation.SetExpiresAt(v)
+	return _u
+}
+
+// SetNillableExpiresAt sets the "expires_at" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableExpiresAt(v *time.Time) *GateUpdate {
+	if v != nil {
+		_u.SetExpiresAt(*v)
+	}
+	return _u
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (_u *GateUpdate) ClearExpiresAt() *GateUpdate {
+	_u.mutation.ClearExpiresAt()
+	return _u
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (_u *GateUpdate) SetBillingNote(v string) *GateUpdate {
+	_u.mutation.SetBillingNote(v)
+	return _u
+}
+
+// SetNillableBillingNote sets the "billing_note" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableBillingNote(v *string) *GateUpdate {
+	if v != nil {
+		_u.SetBillingNote(*v)
+	}
+	return _u
+}
+
 // Mutation returns the GateMutation object of the builder.
 func (_u *GateUpdate) Mutation() *GateMutation {
 	return _u.mutation
@@ -458,6 +492,11 @@ func (_u *GateUpdate) check() error {
 	if v, ok := _u.mutation.CenterURL(); ok {
 		if err := gate.CenterURLValidator(v); err != nil {
 			return &ValidationError{Name: "center_url", err: fmt.Errorf(`ent: validator failed for field "Gate.center_url": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.BillingNote(); ok {
+		if err := gate.BillingNoteValidator(v); err != nil {
+			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Gate.billing_note": %w`, err)}
 		}
 	}
 	return nil
@@ -599,6 +638,15 @@ func (_u *GateUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedMeterSeq(); ok {
 		_spec.AddField(gate.FieldMeterSeq, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.ExpiresAt(); ok {
+		_spec.SetField(gate.FieldExpiresAt, field.TypeTime, value)
+	}
+	if _u.mutation.ExpiresAtCleared() {
+		_spec.ClearField(gate.FieldExpiresAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.BillingNote(); ok {
+		_spec.SetField(gate.FieldBillingNote, field.TypeString, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -998,6 +1046,40 @@ func (_u *GateUpdateOne) AddMeterSeq(v int64) *GateUpdateOne {
 	return _u
 }
 
+// SetExpiresAt sets the "expires_at" field.
+func (_u *GateUpdateOne) SetExpiresAt(v time.Time) *GateUpdateOne {
+	_u.mutation.SetExpiresAt(v)
+	return _u
+}
+
+// SetNillableExpiresAt sets the "expires_at" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableExpiresAt(v *time.Time) *GateUpdateOne {
+	if v != nil {
+		_u.SetExpiresAt(*v)
+	}
+	return _u
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (_u *GateUpdateOne) ClearExpiresAt() *GateUpdateOne {
+	_u.mutation.ClearExpiresAt()
+	return _u
+}
+
+// SetBillingNote sets the "billing_note" field.
+func (_u *GateUpdateOne) SetBillingNote(v string) *GateUpdateOne {
+	_u.mutation.SetBillingNote(v)
+	return _u
+}
+
+// SetNillableBillingNote sets the "billing_note" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableBillingNote(v *string) *GateUpdateOne {
+	if v != nil {
+		_u.SetBillingNote(*v)
+	}
+	return _u
+}
+
 // Mutation returns the GateMutation object of the builder.
 func (_u *GateUpdateOne) Mutation() *GateMutation {
 	return _u.mutation
@@ -1063,6 +1145,11 @@ func (_u *GateUpdateOne) check() error {
 	if v, ok := _u.mutation.CenterURL(); ok {
 		if err := gate.CenterURLValidator(v); err != nil {
 			return &ValidationError{Name: "center_url", err: fmt.Errorf(`ent: validator failed for field "Gate.center_url": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.BillingNote(); ok {
+		if err := gate.BillingNoteValidator(v); err != nil {
+			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Gate.billing_note": %w`, err)}
 		}
 	}
 	return nil
@@ -1221,6 +1308,15 @@ func (_u *GateUpdateOne) sqlSave(ctx context.Context) (_node *Gate, err error) {
 	}
 	if value, ok := _u.mutation.AddedMeterSeq(); ok {
 		_spec.AddField(gate.FieldMeterSeq, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.ExpiresAt(); ok {
+		_spec.SetField(gate.FieldExpiresAt, field.TypeTime, value)
+	}
+	if _u.mutation.ExpiresAtCleared() {
+		_spec.ClearField(gate.FieldExpiresAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.BillingNote(); ok {
+		_spec.SetField(gate.FieldBillingNote, field.TypeString, value)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &Gate{config: _u.config}

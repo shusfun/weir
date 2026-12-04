@@ -109,7 +109,7 @@ func (s *Server) nodeChoice(ctx context.Context, n *ent.Node, g *ent.Gate, ch *e
 		eid = ch.ExitID
 	}
 	e, _ := s.Store.Ent.Exit.Get(ctx, eid)
-	v := map[string]any{"id": n.ID, "name": n.Name, "display_name": s.nodeDisplayName(ctx, n, g, e, ch), "protocol": n.Protocol, "network": n.Network, "security": n.Security, "preset": n.Preset, "gate_id": n.GateID, "port": n.Port}
+	v := map[string]any{"id": n.ID, "role": string(n.Role), "name": n.Name, "display_name": s.nodeDisplayName(ctx, n, g, e, ch), "protocol": n.Protocol, "network": n.Network, "security": n.Security, "preset": n.Preset, "gate_id": n.GateID, "port": n.Port}
 	if g != nil {
 		v["gate_name"], v["host"] = g.Name, g.PublicHost
 	}

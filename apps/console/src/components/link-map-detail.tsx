@@ -95,7 +95,7 @@ function GateDetail({ m, g, store }: { m: LinkMap; g: MapGate; store: LiveStore 
                   <strong className="text-meta">{m.admin ? <ObjectLink to={{ type: "node", id: n.id, name: n.name }} /> : n.name}</strong>
                   <small className="tabular-nums">{store.stale(g.id) ? unknown : rateText(r)}</small>
                 </span>
-                <small className="text-[var(--weir-ink-3)]">{n.protocol} · {n.network}{n.security !== "none" ? " · " + n.security : ""} · 端口 {n.port}{n.kernel ? ` · ${n.kernel}` : ""}{n.users !== undefined ? ` · ${n.users} 个用户` : ""}{!n.enabled ? " · 已停用" : ""}</small>
+                <small className="text-[var(--weir-ink-3)]">{n.role === "relay" || !n.port ? "隐藏中转 · 内部 UoT" : `${n.protocol} · ${n.network}${n.security !== "none" ? " · " + n.security : ""} · 端口 ${n.port}`}{n.kernel ? ` · ${n.kernel}` : ""}{n.users !== undefined ? ` · ${n.users} 个用户` : ""}{!n.enabled ? " · 已停用" : ""}</small>
                 {m.admin && <NodeAccess ports={n.ports} reach={n.reach} compact />}
               </li>
             );

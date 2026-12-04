@@ -29,6 +29,20 @@ func (_c *NodeCreate) SetGateID(v int) *NodeCreate {
 	return _c
 }
 
+// SetRole sets the "role" field.
+func (_c *NodeCreate) SetRole(v node.Role) *NodeCreate {
+	_c.mutation.SetRole(v)
+	return _c
+}
+
+// SetNillableRole sets the "role" field if the given value is not nil.
+func (_c *NodeCreate) SetNillableRole(v *node.Role) *NodeCreate {
+	if v != nil {
+		_c.SetRole(*v)
+	}
+	return _c
+}
+
 // SetName sets the "name" field.
 func (_c *NodeCreate) SetName(v string) *NodeCreate {
 	_c.mutation.SetName(v)
@@ -64,6 +78,14 @@ func (_c *NodeCreate) SetProtocol(v string) *NodeCreate {
 // SetPort sets the "port" field.
 func (_c *NodeCreate) SetPort(v int) *NodeCreate {
 	_c.mutation.SetPort(v)
+	return _c
+}
+
+// SetNillablePort sets the "port" field if the given value is not nil.
+func (_c *NodeCreate) SetNillablePort(v *int) *NodeCreate {
+	if v != nil {
+		_c.SetPort(*v)
+	}
 	return _c
 }
 
@@ -189,6 +211,10 @@ func (_c *NodeCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *NodeCreate) defaults() {
+	if _, ok := _c.mutation.Role(); !ok {
+		v := node.DefaultRole
+		_c.mutation.SetRole(v)
+	}
 	if _, ok := _c.mutation.Preset(); !ok {
 		v := node.DefaultPreset
 		_c.mutation.SetPreset(v)
@@ -215,6 +241,14 @@ func (_c *NodeCreate) defaults() {
 func (_c *NodeCreate) check() error {
 	if _, ok := _c.mutation.GateID(); !ok {
 		return &ValidationError{Name: "gate_id", err: errors.New(`ent: missing required field "Node.gate_id"`)}
+	}
+	if _, ok := _c.mutation.Role(); !ok {
+		return &ValidationError{Name: "role", err: errors.New(`ent: missing required field "Node.role"`)}
+	}
+	if v, ok := _c.mutation.Role(); ok {
+		if err := node.RoleValidator(v); err != nil {
+			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "Node.role": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.Name(); !ok {
 		return &ValidationError{Name: "name", err: errors.New(`ent: missing required field "Node.name"`)}
@@ -247,9 +281,6 @@ func (_c *NodeCreate) check() error {
 		if err := node.ProtocolValidator(v); err != nil {
 			return &ValidationError{Name: "protocol", err: fmt.Errorf(`ent: validator failed for field "Node.protocol": %w`, err)}
 		}
-	}
-	if _, ok := _c.mutation.Port(); !ok {
-		return &ValidationError{Name: "port", err: errors.New(`ent: missing required field "Node.port"`)}
 	}
 	if _, ok := _c.mutation.Network(); !ok {
 		return &ValidationError{Name: "network", err: errors.New(`ent: missing required field "Node.network"`)}
@@ -310,6 +341,10 @@ func (_c *NodeCreate) createSpec() (*Node, *sqlgraph.CreateSpec) {
 		_spec.SetField(node.FieldGateID, field.TypeInt, value)
 		_node.GateID = value
 	}
+	if value, ok := _c.mutation.Role(); ok {
+		_spec.SetField(node.FieldRole, field.TypeEnum, value)
+		_node.Role = value
+	}
 	if value, ok := _c.mutation.Name(); ok {
 		_spec.SetField(node.FieldName, field.TypeString, value)
 		_node.Name = value
@@ -328,7 +363,7 @@ func (_c *NodeCreate) createSpec() (*Node, *sqlgraph.CreateSpec) {
 	}
 	if value, ok := _c.mutation.Port(); ok {
 		_spec.SetField(node.FieldPort, field.TypeInt, value)
-		_node.Port = value
+		_node.Port = &value
 	}
 	if value, ok := _c.mutation.Network(); ok {
 		_spec.SetField(node.FieldNetwork, field.TypeString, value)
@@ -441,6 +476,18 @@ func (u *NodeUpsert) AddGateID(v int) *NodeUpsert {
 	return u
 }
 
+// SetRole sets the "role" field.
+func (u *NodeUpsert) SetRole(v node.Role) *NodeUpsert {
+	u.Set(node.FieldRole, v)
+	return u
+}
+
+// UpdateRole sets the "role" field to the value that was provided on create.
+func (u *NodeUpsert) UpdateRole() *NodeUpsert {
+	u.SetExcluded(node.FieldRole)
+	return u
+}
+
 // SetName sets the "name" field.
 func (u *NodeUpsert) SetName(v string) *NodeUpsert {
 	u.Set(node.FieldName, v)
@@ -504,6 +551,12 @@ func (u *NodeUpsert) UpdatePort() *NodeUpsert {
 // AddPort adds v to the "port" field.
 func (u *NodeUpsert) AddPort(v int) *NodeUpsert {
 	u.Add(node.FieldPort, v)
+	return u
+}
+
+// ClearPort clears the value of the "port" field.
+func (u *NodeUpsert) ClearPort() *NodeUpsert {
+	u.SetNull(node.FieldPort)
 	return u
 }
 
@@ -663,6 +716,20 @@ func (u *NodeUpsertOne) UpdateGateID() *NodeUpsertOne {
 	})
 }
 
+// SetRole sets the "role" field.
+func (u *NodeUpsertOne) SetRole(v node.Role) *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetRole(v)
+	})
+}
+
+// UpdateRole sets the "role" field to the value that was provided on create.
+func (u *NodeUpsertOne) UpdateRole() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateRole()
+	})
+}
+
 // SetName sets the "name" field.
 func (u *NodeUpsertOne) SetName(v string) *NodeUpsertOne {
 	return u.Update(func(s *NodeUpsert) {
@@ -737,6 +804,13 @@ func (u *NodeUpsertOne) AddPort(v int) *NodeUpsertOne {
 func (u *NodeUpsertOne) UpdatePort() *NodeUpsertOne {
 	return u.Update(func(s *NodeUpsert) {
 		s.UpdatePort()
+	})
+}
+
+// ClearPort clears the value of the "port" field.
+func (u *NodeUpsertOne) ClearPort() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.ClearPort()
 	})
 }
 
@@ -1077,6 +1151,20 @@ func (u *NodeUpsertBulk) UpdateGateID() *NodeUpsertBulk {
 	})
 }
 
+// SetRole sets the "role" field.
+func (u *NodeUpsertBulk) SetRole(v node.Role) *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetRole(v)
+	})
+}
+
+// UpdateRole sets the "role" field to the value that was provided on create.
+func (u *NodeUpsertBulk) UpdateRole() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateRole()
+	})
+}
+
 // SetName sets the "name" field.
 func (u *NodeUpsertBulk) SetName(v string) *NodeUpsertBulk {
 	return u.Update(func(s *NodeUpsert) {
@@ -1151,6 +1239,13 @@ func (u *NodeUpsertBulk) AddPort(v int) *NodeUpsertBulk {
 func (u *NodeUpsertBulk) UpdatePort() *NodeUpsertBulk {
 	return u.Update(func(s *NodeUpsert) {
 		s.UpdatePort()
+	})
+}
+
+// ClearPort clears the value of the "port" field.
+func (u *NodeUpsertBulk) ClearPort() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.ClearPort()
 	})
 }
 

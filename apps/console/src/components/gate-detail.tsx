@@ -41,7 +41,8 @@ import { useQuery } from "../lib/query";
 import { Badge, Button, Card, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, Timeline, TimelineItem, useConfirm } from "@weir/ui";
 import { GateHealthList, healthItems } from "./gate-health";
 import { confidenceText, reopenDrafts, useDrafts } from "./draft-confirm";
-import { objectStatus, protocolNames, relativeTime } from "../lib/core";
+import { isRelayNode, objectStatus, protocolNames, relativeTime } from "../lib/core";
+import { ExpiryBadge } from "./expiry-fields";
 import { api } from "../api";
 import { useRowAction } from "../lib/action";
 import { GateUpdateLine, gateLags } from "./gate-version";
@@ -86,7 +87,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
   const [diag, setDiag] = useState<{ kernel: string; result: Record<string, unknown> } | null>(null);
   const h = freshHost(gate.host,gate.online) ?? {};
   // 本项目自己的端口：节点端口与两个内核的统计端口（只监听回环）。
-  const own = new Set([...nodes.filter((n) => n.gate_id === gate.id).map((n) => n.port), gate.xray_stats_port ?? 0, gate.singbox_stats_port ?? 0]);
+  const own = new Set([...nodes.filter((n) => n.gate_id === gate.id && n.port != null).map((n) => n.port as number), gate.xray_stats_port ?? 0, gate.singbox_stats_port ?? 0]);
   const foreign = (gate.listening_ports ?? []).filter((p) => !own.has(p.port));
   const { run, isBusy, waitFor } = useRowAction<string>();
   const mine = nodes.filter((n) => n.gate_id === gate.id);
@@ -140,6 +141,12 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               <div><span>网卡累计</span><strong>↓ {size(h.net_rx_bytes)} · ↑ {size(h.net_tx_bytes)}</strong></div>
             </div>
           </div>
+          {(gate.expires_at || gate.billing_note) && (
+            <div className="flex flex-wrap items-center gap-2 text-meta">
+              <ExpiryBadge status={gate.expiry_status} daysLeft={gate.expiry_days_left} expiresAt={gate.expires_at} expiresDate={gate.expires_date} showActive />
+              {gate.billing_note && <span className="break-words text-[var(--weir-ink-3)]">财务备注：{gate.billing_note}</span>}
+            </div>
+          )}
           <GateTraffic gateID={gate.id} />
           <SectionHeader flush title="流量与主机曲线" />
           <HistoryCharts path={`/admin/gates/${gate.id}/history`} host />
@@ -212,7 +219,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
           title={gate.name}
           meta={[gate.public_host || "等待上报地址", gate.arch || "架构未知"].join(" · ")}
           banner={gateDraft && <InsightBanner title={gateDraft.steps?.[0]?.title || gateDraft.explain || "有待确认的草稿"} confidence={confidenceText(gateDraft)} progress={`影响这台的 ${mine.length} 个节点 · 草稿已生成`} action={<Button onClick={reopenDrafts}>去确认</Button>} />}
-          aside={<GlassFolder name={<span className="text-body font-normal text-[var(--weir-ink-2)]">{mine.length} 个节点 · {new Set(mine.map((n) => n.exit_id)).size} 个出口</span>} cpu={h.cpu_percent} headEnd={<span className="font-[family-name:var(--weir-mono)] text-meta">CPU {typeof h.cpu_percent === "number" ? `${Math.round(h.cpu_percent)}%` : "未知"} · 延迟未知</span>} files={mine.slice(0, 3).map((n) => ({ id: String(n.id), title: protocolNames[n.protocol] ?? n.name, meta: n.port ? String(n.port) : null }))} className="weir-folder-compact" />}
+          aside={<GlassFolder name={<span className="text-body font-normal text-[var(--weir-ink-2)]">{mine.length} 个节点 · {new Set(mine.map((n) => n.exit_id)).size} 个出口</span>} cpu={h.cpu_percent} headEnd={<span className="font-[family-name:var(--weir-mono)] text-meta">CPU {typeof h.cpu_percent === "number" ? `${Math.round(h.cpu_percent)}%` : "未知"} · 延迟未知</span>} files={mine.slice(0, 3).map((n) => ({ id: String(n.id), title: isRelayNode(n) ? "隐藏中转" : (protocolNames[n.protocol] ?? n.name), meta: isRelayNode(n) ? "内部 UoT" : (n.port ? String(n.port) : null) }))} className="weir-folder-compact" />}
         />
         {body}
       </div>
