@@ -74,6 +74,8 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 		r := reachResult{Status: "unknown", At: time.Now().UTC(), Revision: g.ConfigRevision, Host: g.PublicHost, Port: nodePort(n), Binding: binding, TraceID: trace.ID}
 		c := candidate{n: n, g: g, result: r}
 		switch {
+		case n.EdgeMode == "edge":
+			c.result.Why = "节点仅启用优选入口，直连可达性未测"
 		case colocated(g):
 			c.result.Why = "中心与这台 VPS 在同一台机器上，无法验证外部连接"
 		case !externalProbeSupported():
@@ -99,7 +101,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 					break
 				}
 			}
-			link, err := shareLink(n, g.PublicHost, credential, "probe-"+itoa(n.ID), cert)
+			link, err := shareLink(n, subscriptionDial{server: g.PublicHost}, credential, "probe-"+itoa(n.ID), cert)
 			if err != nil {
 				c.result.Why = safeCheckOutput(err.Error())
 				break

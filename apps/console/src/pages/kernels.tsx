@@ -1,4 +1,3 @@
-import { PendingExits } from "../components/pending-exits";
 // 版本档案与中心二进制缓存分开显示，VPS 优先按固定档案直接下载。
 // 分区记在地址栏 ?tab=（版本 / 驱动 / 订阅检查）。
 import { useState } from "react";
@@ -63,7 +62,7 @@ export function KernelsPage() {
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab");
   const tab = tabs.some((t) => t.key === rawTab) ? rawTab! : "versions";
-  useConsoleContext({ page: "内核", tab: tabs.find((t) => t.key === tab)?.label });
+  useConsoleContext({ page: "内核与驱动", tab: tabs.find((t) => t.key === tab)?.label });
   if (rawTab === "dsh") return <Navigate to="/system?tab=ai&setting=dsh" replace />;
   return (
     <div className="stack">
@@ -78,7 +77,6 @@ export function KernelsPage() {
         <TabsPanel value="drivers" className="stack"><DriversPanel /></TabsPanel>
         <TabsPanel value="checks" className="stack"><SubChecks /></TabsPanel>
       </Tabs>
-      <PendingExits all />
     </div>
   );
 }
@@ -89,7 +87,7 @@ function KernelHeader() {
   return (
     <PageHeader
       size="data"
-      title="内核"
+      title="内核与驱动"
       description={<span className="weir-sum"><span><b>{gates.data?.length ?? "未知"}</b> 台 VPS</span><span>升级内核不需要更新 Weir</span></span>}
     />
   );

@@ -17,10 +17,12 @@ import (
 
 type securityRunKey struct{}
 type securityRunGrant struct {
-	RunID   string    `json:"run_id"`
-	EventID int       `json:"event_id"`
-	TraceID string    `json:"trace_id"`
-	Until   time.Time `json:"until"`
+	RunID       string    `json:"run_id"`
+	EventID     int       `json:"event_id"`
+	TraceID     string    `json:"trace_id"`
+	Until       time.Time `json:"until"`
+	Automatic   bool      `json:"automatic,omitempty"`
+	Observation bool      `json:"observation,omitempty"`
 }
 
 func (s *Server) securityRunForToken(ctx context.Context, token string) (securityRunGrant, bool) {

@@ -22,6 +22,11 @@ var refNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
 
 // submitActionDraft 校验并试运行一份草稿；不通过返回原因，通过后保存等管理员确认。
 func (s *Server) submitActionDraft(ctx context.Context, source, explain string, steps []DraftStep) (*Draft, error) {
+	if ctx.Value(automaticDraftKey{}) != nil {
+		if _, enabled := s.automaticAI(ctx); !enabled {
+			return nil, errors.New("自动运维已关闭")
+		}
+	}
 	explain = strings.TrimSpace(explain)
 	if explain == "" || len(explain) > 2000 {
 		return nil, errors.New("explain 必须是一句不超过 2000 字的说明")
@@ -29,7 +34,7 @@ func (s *Server) submitActionDraft(ctx context.Context, source, explain string, 
 	if len(steps) == 0 || len(steps) > maxDraftSteps {
 		return nil, fmt.Errorf("一份草稿要有 1 到 %d 步", maxDraftSteps)
 	}
-	d := &Draft{ID: randomToken(12), Kind: "actions", Source: source, Explain: explain, CreatedAt: time.Now().UTC(), Steps: steps}
+	d := &Draft{ID: randomToken(12), Kind: "actions", Source: source, Explain: explain, CreatedAt: time.Now().UTC(), Steps: steps, TraceID: taskTrace(ctx)}
 	if source == "dsh" {
 		_, d.Drawer, _ = s.activeContext(ctx)
 	}
@@ -45,6 +50,11 @@ func (s *Server) submitActionDraft(ctx context.Context, source, explain string, 
 		return nil, err
 	} else if applied {
 		return d, nil
+	}
+	if ctx.Value(automaticDraftKey{}) != nil {
+		if _, enabled := s.automaticAI(ctx); !enabled {
+			return nil, errors.New("自动运维已关闭")
+		}
 	}
 	d.Status = "passed"
 	if err := s.saveDraft(ctx, d); err != nil {
@@ -107,6 +117,32 @@ func (s *Server) planDraft(ctx context.Context, d *Draft, confirm bool) error {
 			p.names[st.As] = firstNonEmpty(email, name, tag, c.Title)
 		}
 		d.Danger = d.Danger || c.Risk == "danger"
+	}
+	if draftActionPrefix("edge.")(d) {
+		seen := map[int]bool{}
+		for i := range d.Steps {
+			if !strings.HasPrefix(d.Steps[i].Action, "edge.") {
+				return errors.New("优选调整草稿只包含优选步骤，以便按入口复测和回退")
+			}
+			for _, id := range d.Steps[i].EdgeBefore.NodeIDs {
+				if seen[id] {
+					return errors.New("同一节点的一次优选调整需要独立复测")
+				}
+				seen[id] = true
+			}
+		}
+		n, err := s.Store.Ent.Node.Get(ctx, intArg(d.Steps[0].Args, "node_id"))
+		if err != nil {
+			return err
+		}
+		d.GateID = n.GateID
+	} else if d.Source == "analysis" {
+		for _, st := range d.Steps {
+			if id := intArg(st.Args, "gate_id"); id > 0 {
+				d.GateID = id
+				break
+			}
+		}
 	}
 	d.Versions = p.versions
 	return nil
@@ -215,6 +251,17 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 			return
 		}
 	}
+	judged := d.Source == "analysis" || d.OpsStatus != "" || draftActionPrefix("edge.")(d)
+	if judged {
+		reason, blocked := s.rejudgeOpsDraft(ctx, d)
+		if blocked {
+			d.OpsStatus = "blocked"
+			_ = s.saveDraft(ctx, d)
+			s.markOpsRecord(ctx, d, "blocked", reason)
+			failDetail(c, 409, "draft_blocked", reason, gin.H{"ops_status": "blocked"})
+			return
+		}
+	}
 	// 开始执行后不再接受取消：做了一半的步骤要么做完，要么按失败撤回
 	if !jobCommit(c) {
 		return
@@ -267,9 +314,7 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 		capb, _ := findCap(d.Source, st.Action)
 		steps = append(steps, map[string]any{"action": st.Action, "title": st.Title, "args": withoutSecrets(capb.Params, st.Args), "edited": st.Edited})
 	}
-	_, _ = s.Store.Ent.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("ai.apply").SetTarget("dsh 草稿 · 管理员确认 " + d.ID).SetResult("ok").SetIP(c.ClientIP()).
-		SetDetail(map[string]any{"source": d.Source, "explain": d.Explain, "steps": steps, "trace_id": taskTrace(ctx), "request_id": c.GetString("request_id")}).Save(ctx)
-	if d.Source == "analysis" || d.OpsStatus != "" {
+	if judged {
 		reason, blocked := s.retestOpsDraft(ctx, d)
 		if blocked {
 			bg := context.WithoutCancel(ctx)
@@ -287,16 +332,19 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 				msg += "。无法撤回：" + strings.Join(kept, "、")
 			}
 			if len(failed) > 0 {
-				msg += "。撤回出错：" + strings.Join(failed, "；")
+				d.OpsStatus = "rollback_failed"
+				msg = "执行后复测未通过，回退未完成：" + reason + "。" + strings.Join(failed, "；")
 			}
 			s.recordDraft(bg, d, draftFailed, msg, nil, nil)
-			s.markOpsRecord(bg, d, "rolled_back", msg)
-			failDetail(c, 422, "draft_retest_failed", msg, gin.H{"ops_status": "rolled_back"})
+			s.markOpsRecord(bg, d, d.OpsStatus, msg)
+			failDetail(c, 422, "draft_retest_failed", msg, gin.H{"ops_status": d.OpsStatus})
 			return
 		}
 		d.OpsStatus = "applied"
 		s.markOpsRecord(ctx, d, "applied", "已执行，复测有改善")
 	}
+	_, _ = s.Store.Ent.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("ai.apply").SetTarget("dsh 草稿 · 管理员确认 " + d.ID).SetResult("ok").SetIP(c.ClientIP()).
+		SetDetail(map[string]any{"source": d.Source, "explain": d.Explain, "steps": steps, "trace_id": taskTrace(ctx), "request_id": c.GetString("request_id")}).Save(ctx)
 	s.recordDraft(ctx, d, draftApplied, "", x.nodes, x.gates)
 	c.JSON(200, gin.H{"applied": len(d.Steps), "outputs": x.outputs, "node_ids": x.nodes, "gate_ids": x.gates, "ops_status": d.OpsStatus})
 }

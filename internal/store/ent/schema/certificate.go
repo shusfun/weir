@@ -19,7 +19,7 @@ func (Certificate) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("name").MaxLen(100),
 		field.String("domain").MaxLen(255),
-		field.Enum("source").Values("upload", "self_signed", "acme", "panel", "edge").Default("upload"),
+		field.Enum("source").Values("upload", "self_signed", "acme", "panel", "edge", "cf_dns").Default("upload"),
 		// gate_id：属于哪台 VPS（自签 / 1Panel / IP 证书）；上传与节点证书域名为空。
 		field.Int("gate_id").Optional().Nillable(),
 		// status：ready 可用；pending 正在申请；failed 申请或续签失败（last_error）。过期由 not_after 判断。

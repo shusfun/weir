@@ -43,7 +43,7 @@ export function NodesPanel() {
   return (
     <section className="stack">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-meta text-[var(--weir-ink-3)]">{q.data ? `共 ${q.data.items.length} 个手动节点` : "单独导入的节点链接，可加入任意外部订阅组"}</span>
+        <span className="text-meta text-[var(--weir-ink-3)]">{q.data ? `共 ${q.data.items.length} 个手动节点` : "单独导入的节点链接，可加入任意机场订阅组"}</span>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => setImporting(true)}><Upload />批量导入</Button>
           <Button size="sm" onClick={() => setEdit("new")}><Plus />添加节点</Button>
@@ -57,7 +57,7 @@ export function NodesPanel() {
           skeleton={<SkeletonList rows={3} lines={2} className="stack" rowClassName="flex items-center justify-between gap-2" />}
         />
       ) : q.data.items.length === 0 ? (
-        <State empty="还没有手动节点" detail="可粘贴单条节点链接、Base64 或 Clash 配置导入，与订阅源一起放进外部订阅组。" />
+        <State empty="还没有手动节点" detail="可粘贴单条节点链接、Base64 或 Clash 配置导入，与订阅源一起放进订阅组。" />
       ) : (
         groups.map((g) => (
           <InsetGroup

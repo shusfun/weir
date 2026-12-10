@@ -59,6 +59,11 @@ func NodeID(v int) predicate.Credential {
 	return predicate.Credential(sql.FieldEQ(FieldNodeID, v))
 }
 
+// EdgeEntryID applies equality check predicate on the "edge_entry_id" field. It's identical to EdgeEntryIDEQ.
+func EdgeEntryID(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldEQ(FieldEdgeEntryID, v))
+}
+
 // LinkID applies equality check predicate on the "link_id" field. It's identical to LinkIDEQ.
 func LinkID(v int) predicate.Credential {
 	return predicate.Credential(sql.FieldEQ(FieldLinkID, v))
@@ -172,6 +177,81 @@ func NodeIDLT(v int) predicate.Credential {
 // NodeIDLTE applies the LTE predicate on the "node_id" field.
 func NodeIDLTE(v int) predicate.Credential {
 	return predicate.Credential(sql.FieldLTE(FieldNodeID, v))
+}
+
+// EdgeEntryIDEQ applies the EQ predicate on the "edge_entry_id" field.
+func EdgeEntryIDEQ(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldEQ(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDNEQ applies the NEQ predicate on the "edge_entry_id" field.
+func EdgeEntryIDNEQ(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldNEQ(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDIn applies the In predicate on the "edge_entry_id" field.
+func EdgeEntryIDIn(vs ...string) predicate.Credential {
+	return predicate.Credential(sql.FieldIn(FieldEdgeEntryID, vs...))
+}
+
+// EdgeEntryIDNotIn applies the NotIn predicate on the "edge_entry_id" field.
+func EdgeEntryIDNotIn(vs ...string) predicate.Credential {
+	return predicate.Credential(sql.FieldNotIn(FieldEdgeEntryID, vs...))
+}
+
+// EdgeEntryIDGT applies the GT predicate on the "edge_entry_id" field.
+func EdgeEntryIDGT(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldGT(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDGTE applies the GTE predicate on the "edge_entry_id" field.
+func EdgeEntryIDGTE(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldGTE(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDLT applies the LT predicate on the "edge_entry_id" field.
+func EdgeEntryIDLT(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldLT(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDLTE applies the LTE predicate on the "edge_entry_id" field.
+func EdgeEntryIDLTE(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldLTE(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDContains applies the Contains predicate on the "edge_entry_id" field.
+func EdgeEntryIDContains(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldContains(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDHasPrefix applies the HasPrefix predicate on the "edge_entry_id" field.
+func EdgeEntryIDHasPrefix(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldHasPrefix(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDHasSuffix applies the HasSuffix predicate on the "edge_entry_id" field.
+func EdgeEntryIDHasSuffix(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldHasSuffix(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDIsNil applies the IsNil predicate on the "edge_entry_id" field.
+func EdgeEntryIDIsNil() predicate.Credential {
+	return predicate.Credential(sql.FieldIsNull(FieldEdgeEntryID))
+}
+
+// EdgeEntryIDNotNil applies the NotNil predicate on the "edge_entry_id" field.
+func EdgeEntryIDNotNil() predicate.Credential {
+	return predicate.Credential(sql.FieldNotNull(FieldEdgeEntryID))
+}
+
+// EdgeEntryIDEqualFold applies the EqualFold predicate on the "edge_entry_id" field.
+func EdgeEntryIDEqualFold(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldEqualFold(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDContainsFold applies the ContainsFold predicate on the "edge_entry_id" field.
+func EdgeEntryIDContainsFold(v string) predicate.Credential {
+	return predicate.Credential(sql.FieldContainsFold(FieldEdgeEntryID, v))
 }
 
 // LinkIDEQ applies the EQ predicate on the "link_id" field.

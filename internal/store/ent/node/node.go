@@ -37,6 +37,10 @@ const (
 	FieldSettings = "settings"
 	// FieldCertID holds the string denoting the cert_id field in the database.
 	FieldCertID = "cert_id"
+	// FieldEdgePoolID holds the string denoting the edge_pool_id field in the database.
+	FieldEdgePoolID = "edge_pool_id"
+	// FieldEdgeMode holds the string denoting the edge_mode field in the database.
+	FieldEdgeMode = "edge_mode"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
 	// FieldExitID holds the string denoting the exit_id field in the database.
@@ -70,6 +74,8 @@ var Columns = []string{
 	FieldSecurity,
 	FieldSettings,
 	FieldCertID,
+	FieldEdgePoolID,
+	FieldEdgeMode,
 	FieldEnabled,
 	FieldExitID,
 	FieldCreatedAt,
@@ -104,6 +110,10 @@ var (
 	DefaultSecurity string
 	// SecurityValidator is a validator for the "security" field. It is called by the builders before save.
 	SecurityValidator func(string) error
+	// DefaultEdgeMode holds the default value on creation for the "edge_mode" field.
+	DefaultEdgeMode string
+	// EdgeModeValidator is a validator for the "edge_mode" field. It is called by the builders before save.
+	EdgeModeValidator func(string) error
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
 	DefaultEnabled bool
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
@@ -192,6 +202,16 @@ func BySecurity(opts ...sql.OrderTermOption) OrderOption {
 // ByCertID orders the results by the cert_id field.
 func ByCertID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCertID, opts...).ToFunc()
+}
+
+// ByEdgePoolID orders the results by the edge_pool_id field.
+func ByEdgePoolID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEdgePoolID, opts...).ToFunc()
+}
+
+// ByEdgeMode orders the results by the edge_mode field.
+func ByEdgeMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEdgeMode, opts...).ToFunc()
 }
 
 // ByEnabled orders the results by the enabled field.

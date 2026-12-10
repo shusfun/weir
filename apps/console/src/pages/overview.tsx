@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, InsetRow, InsetRows, MetricStrip, PageHeader, SectionHeader, Segmented, TextLink } from "@weir/ui";
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { api } from "../api";
+import { Link, useNavigate } from "react-router-dom";
+import { api, translateErrorCode } from "../api";
 import { State } from "../components/feedback";
+import { GettingStarted } from "../components/getting-started";
 import { nodeTitle } from "../components/node-summary";
 import { ObjectLink } from "../components/object-link";
+import { sourceLabel } from "../components/subscription-sources";
 import { useConsoleContext } from "../lib/console-context";
 import { objectStatus, type Cert, type Gate, type NodeItem, type ObjectState, type UserItem } from "../lib/core";
 import type { ObjectRef } from "../lib/objects";
@@ -83,6 +85,7 @@ function certWorkItem(cert: Cert, nowMs: number): WorkItem | null {
 }
 
 export function OverviewPage() {
+  const navigate = useNavigate();
   const [category, setCategory] = useState<Category>("all");
   const [limit, setLimit] = useState(rowLimit);
   const gates = useQuery({ ...readOptions, queryKey: ["gates"], queryFn: async ({ signal }) => ((await api("/admin/gates", "GET", undefined, { signal }))?.items ?? []) as Gate[] });
@@ -145,10 +148,15 @@ export function OverviewPage() {
     ...sourceList.flatMap(source => {
       if (!source.enabled) return [];
       const state = source.object_state;
-      const object = { type: "source" as const, id: source.id, name: source.name };
-      if (source.last_error) return [workItem("source", "订阅源", object, state, 0, "刷新失败")];
+      const name = sourceLabel(source);
+      const object = { type: "source" as const, id: source.id, name };
+      if (source.last_error) {
+        const item = workItem("source", "订阅源", object, state, 0, "刷新失败");
+        return [{ ...item, title: name, reason: translateErrorCode(item.reason || source.last_error) }];
+      }
       if (state?.status === "partial" || state?.status === "ok") return [];
-      return [workItem("source", "订阅源", object, state, state?.status === "stale" ? 1 : undefined)];
+      const item = workItem("source", "订阅源", object, state, state?.status === "stale" ? 1 : undefined);
+      return [{ ...item, title: name, reason: translateErrorCode(item.reason) }];
     }),
   ].sort((first, second) => first.rank - second.rank);
   const selectedQueries = category === "all"
@@ -161,11 +169,12 @@ export function OverviewPage() {
   const unobserved = attention.length - actionable;
   const incomplete = [...opsQueries, ...inventory].filter(item => !item.query.isSuccess).length;
   const empty = inventory.every(item => item.count === 0) && gates.isSuccess && gateList.length === 0;
-  const conclusion = actionable ? actionable + " 项需要处理" : incomplete ? "待办尚未核对完整" : empty ? "还没有纳管对象" : "暂无需要处理的事";
+  const conclusion = actionable ? actionable + " 项需要处理" : incomplete ? "待办尚未核对完整" : empty ? "还没有添加 VPS 或节点" : "暂无需要处理的事";
   const summary = [unobserved ? unobserved + " 项还没有观测结论，不算待办" : "", incomplete ? incomplete + " 个分类读取失败或仍在读取" : ""].filter(Boolean).join(" · ");
   useConsoleContext({ page: "概览", list: { filters: { 分类: categories.find(([key]) => key === category)![1] }, total: visible.length, items: visible.slice(0, 20).flatMap(item => item.object ? [item.object] : []) } });
   return <div className="stack">
     <PageHeader eyebrow="管理工作台" title={conclusion} description={summary || undefined} className="weir-workbench-heading" />
+    {gates.isSuccess && nodes.isSuccess && <GettingStarted gates={gateList} nodes={nodeList} addGate={() => navigate("/gates?invite=1")} addNode={() => navigate("/gates?new=any")} />}
     <div className="grid min-w-0 items-start gap-[var(--weir-space-6)] xl:grid-cols-[minmax(0,1fr)_minmax(0,321px)]">
       <section className="stack min-w-0" data-tour="overview-attention">
         <SectionHeader title="待办事项" flush />
@@ -182,7 +191,7 @@ export function OverviewPage() {
             </div>
             <Badge variant="status" tone={rank === 0 ? "bad" : rank === 1 ? "warn" : "neutral"}>{label}</Badge>
           </InsetRow>)}
-        </InsetRows> : selectedQueries.every(item => item.query.isSuccess) && <State empty={empty && category === "all" ? "该范围尚无纳管对象" : "该范围没有需要处理的事"} />}
+        </InsetRows> : selectedQueries.every(item => item.query.isSuccess) && <State empty={empty && category === "all" ? "还没有添加 VPS 或节点" : "该范围没有需要处理的事"} />}
         {visible.length > limit && <Button size="sm" variant="outline" className="w-fit" onClick={() => setLimit(limit + rowLimit)}>显示更多（还有 {visible.length - limit} 项）</Button>}
       </section>
       <aside className="stack min-w-0" data-tour="overview-inventory">
@@ -190,6 +199,7 @@ export function OverviewPage() {
         <MetricStrip items={inventory.map(item => ({ label: item.label, value: item.count }))} />
         <div className="flex flex-wrap gap-x-[var(--weir-space-4)] gap-y-[var(--weir-space-2)]">
           <TextLink render={<Link to="/gates" />}>管理 VPS</TextLink>
+          <TextLink render={<Link to="/edge-pools" />}>管理优选入口池</TextLink>
           {inventory.map(item => <TextLink key={item.key} render={<Link to={routes[item.key]} />}>{item.manage}</TextLink>)}
           <TextLink render={<Link to="/ops/observe" />}>查看运行观测</TextLink>
         </div>

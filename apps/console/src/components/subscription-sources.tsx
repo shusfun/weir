@@ -6,10 +6,10 @@ import { useFormGuard } from "../lib/dirty";
 import { useSources } from "../lib/subscription-sources";
 import { Badge, Button, Card, CardContent, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, Notice, PageState, Readout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonTable, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, TrafficUsage, trafficReading, useConfirm, useToast } from "@weir/ui";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { api } from "../api";
+import { api, translateErrorCode } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { WaitText } from "./wait";
-import { date, unixSeconds } from "../lib/models";
+import { date, bytes, unixSeconds } from "../lib/models";
 import type { InspectedNode, Source, SourceHealth, SourceInspection } from "../lib/subscriptions";
 import { OperatorEditor, type Operator } from "./operator-editor";
 import { State } from "./feedback";
@@ -17,6 +17,49 @@ import { dataObject, ObjectLink, useDialogParam } from "./object-link";
 import { field, useConsoleContext } from "../lib/console-context";
 import { objectStatus } from "../lib/core";
 import { refreshChoices, refreshText, SourceGateSelect } from "./source-gate";
+
+function decodeBase64Title(raw?: string | null): string {
+  const value = (raw ?? "").trim();
+  if (!value) return "";
+  if (!value.toLowerCase().startsWith("base64:")) return value;
+  const payload = value.slice(7).trim().replace(/-/g, "+").replace(/_/g, "/");
+  if (!payload) return "";
+  try {
+    const padded = payload + "=".repeat((4 - (payload.length % 4)) % 4);
+    const bin = atob(padded);
+    const buf = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buf).trim();
+    if (!decoded || /[\u0000-\u001f\u007f]/.test(decoded)) return "";
+    return decoded;
+  } catch {
+    return "";
+  }
+}
+
+function urlHost(raw?: string | null): string {
+  if (!raw) return "";
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return "";
+  }
+}
+
+export function sourceLabel(s: Partial<Pick<Source, "id" | "name" | "title" | "url">>): string {
+  return (
+    decodeBase64Title(s.name) ||
+    decodeBase64Title(s.title) ||
+    urlHost(s.url) ||
+    (s.id ? `订阅源 #${s.id}` : "未命名订阅源")
+  );
+}
+
+function sourceTrafficText(used: number | null, total?: number | null): string {
+  if (total != null && Number.isFinite(total) && total > 0) {
+    return trafficReading({ used, quota: total }).text;
+  }
+  return used == null ? "流量未知 · 未提供额度" : `已用 ${bytes(used)} · 未提供额度`;
+}
 
 // 可用数一句话：未检测的单独说，不算进不可用
 function healthText(h: SourceHealth | null | undefined, nodeCount: number, fetched: boolean) {
@@ -50,9 +93,9 @@ function useRefresh(refetch: () => unknown) {
   const refresh = (s: Source) => row.run("refresh:" + s.id, async () => {
     const r = await api(`/admin/subscriptions/sources/${s.id}/refresh`, "POST", {}) as { source: Source };
     const h = r.source.health;
-    if (r.source.last_error) toast("刷新没有成功", { tone: "bad", description: r.source.last_error });
+    if (r.source.last_error) toast("刷新没有成功", { tone: "bad", description: translateErrorCode(r.source.last_error) });
     else toast("已刷新", { tone: "ok", description: healthText(h, r.source.node_count, true) });
-  }, undefined, { wait: { label: `正在拉取并检测「${s.name || s.url}」` } });
+  }, undefined, { wait: { label: `正在拉取并检测「${sourceLabel(s)}」` } });
   return { ...row, refresh };
 }
 
@@ -63,10 +106,10 @@ export function SourcesPanel() {
   const [edit, setEdit] = useState<Source | "new" | null>(null);
   const { refresh, run, isBusy, waitFor } = useRefresh(q.refetch);
   async function remove(s: Source) {
-    if (!(await confirm({ title: `删除订阅源「${s.name || s.url}」？`, description: "订阅组中的引用会一并移除。", confirmText: "删除", tone: "danger" }))) return;
+    if (!(await confirm({ title: `删除订阅源「${sourceLabel(s)}」？`, description: "订阅组中的引用会一并移除。", confirmText: "删除", tone: "danger" }))) return;
     await run("del:" + s.id, () => api("/admin/subscriptions/sources/" + s.id, "DELETE"), "订阅源已删除");
   }
-  useConsoleContext({ tab: "订阅源", list: { total: q.data?.items.length ?? 0, items: (q.data?.items ?? []).slice(0, 20).map((s) => ({ type: "source", name: s.name, id: s.id })) } });
+  useConsoleContext({ tab: "订阅源", list: { total: q.data?.items.length ?? 0, items: (q.data?.items ?? []).slice(0, 20).map((s) => ({ type: "source", name: sourceLabel(s), id: s.id })) } });
   return (
     <section className="stack">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -78,12 +121,17 @@ export function SourcesPanel() {
       {q.isPending || q.error ? (
         <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} skeleton={<SkeletonTable card={false} columns={["名称", "可用", "用量", "刷新", ""]} rows={4} lines={2} />} />
       ) : q.data.items.length === 0 ? (
-        <State empty="还没有订阅源" detail="添加后会立即用 VPS 拉取并检测节点，再到「外部订阅组」按地区、倍率挑选，分给用户。" />
+        <State empty="还没有订阅源" detail="添加后会立即用 VPS 拉取并检测节点，再到「订阅组」按地区、倍率挑选，分给用户。" />
       ) : (
         <>
-          {q.data.traffic.sources > 0 && <TrafficUsage used={q.data.traffic.used} quota={q.data.traffic.total} />}
+          {q.data.traffic.sources > 0 && (
+            q.data.traffic.total > 0
+              ? <TrafficUsage used={q.data.traffic.used} quota={q.data.traffic.total} />
+              : <span className="text-meta tabular-nums text-[var(--weir-ink-2)]">已用 {bytes(q.data.traffic.used)} · 未提供总额度</span>
+          )}
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {[...q.data.items].sort((a, b) => Number(!!b.last_error) - Number(!!a.last_error)).map((s) => {
+              const labelText = sourceLabel(s);
               const ui = s.user_info;
               const used = ui?.upload != null && ui.download != null ? ui.upload + ui.download : null;
               const [label, tone] = objectStatus(s.object_state);
@@ -93,23 +141,31 @@ export function SourcesPanel() {
                 <Card key={s.id} className={s.last_error ? "border-[var(--weir-bad)]" : undefined} {...dataObject({ type: "source", id: s.id })}>
                   <CardContent className="stack">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <strong><ObjectLink to={{ type: "source", id: s.id, name: s.name || s.title || "未命名" }} /></strong>
+                      <div className="min-w-0 flex-1">
+                        <strong className="block min-w-0 truncate" title={labelText}>
+                          <ObjectLink className="block max-w-full min-w-0 truncate" to={{ type: "source", id: s.id, name: labelText }}>
+                            <span className="block truncate">{labelText}</span>
+                          </ObjectLink>
+                        </strong>
                         <small className="block text-[var(--weir-ink-2)]">{healthText(s.health, s.node_count, !!s.fetched_at)}{change ? ` · ${change}` : ""}</small>
                       </div>
                       {tone !== "ok" && <Badge variant="status" tone={tone === "bad" ? "bad" : tone === "warn" ? "warn" : "neutral"}>{label}</Badge>}
                     </div>
                     {topRegions(s.health).length > 0 && <div className="flex flex-wrap gap-1">{topRegions(s.health).map((r) => <Badge key={r.region} variant="tag">{r.region} {r.alive}/{r.total}</Badge>)}</div>}
-                    <TrafficUsage used={used} quota={ui?.total} />
+                    {ui?.total != null && ui.total > 0 ? (
+                      <TrafficUsage used={used} quota={ui.total} />
+                    ) : (
+                      <span className="text-meta tabular-nums text-[var(--weir-ink-2)]">{sourceTrafficText(used, ui?.total)}</span>
+                    )}
                     {ui?.expire ? <small className="text-[var(--weir-ink-3)]">{unixSeconds(ui.expire)} 到期</small> : null}
                     <small className="text-[var(--weir-ink-3)]">{s.refreshing ? "正在拉取…" : refreshLine(s)}</small>
                     {s.last_route_reason && <small className="text-[var(--weir-warn-ink)]">{s.last_route_reason}</small>}
-                    {s.last_error && <small className="text-[var(--weir-bad-ink)]">{s.last_error}</small>}
+                    {s.last_error && <small className="text-[var(--weir-bad-ink)]">{translateErrorCode(s.last_error)}</small>}
                     {wait && <WaitText wait={wait} />}
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button size="sm" variant="outline" busy={isBusy("refresh:" + s.id)} busyText="正在刷新" onClick={() => void refresh(s)}><RefreshCw />刷新</Button>
-                      <Button size="icon-sm" variant="ghost" title="编辑" aria-label={"编辑 " + (s.name || s.url)} onClick={() => setEdit(s)}><Pencil /></Button>
-                      <Button size="icon-sm" variant="ghost" title="删除" aria-label={"删除 " + (s.name || s.url)} busy={isBusy("del:" + s.id)} busyText="正在删除" onClick={() => void remove(s)}><Trash2 /></Button>
+                      <Button size="icon-sm" variant="ghost" title="编辑" aria-label={"编辑 " + labelText} onClick={() => setEdit(s)}><Pencil /></Button>
+                      <Button size="icon-sm" variant="ghost" title="删除" aria-label={"删除 " + labelText} busy={isBusy("del:" + s.id)} busyText="正在删除" onClick={() => void remove(s)}><Trash2 /></Button>
                     </div>
                   </CardContent>
                 </Card>
@@ -118,7 +174,7 @@ export function SourcesPanel() {
           </div>
         </>
       )}
-      {detail.current && <Dialog open onOpenChange={o => !o && detail.close()}><DialogContent size="xl"><DialogTitle>{detail.current.name || detail.current.title || "订阅源"}</DialogTitle><DialogDescription>{healthText(detail.current.health, detail.current.node_count, !!detail.current.fetched_at)}</DialogDescription><SourceDetail key={detail.current.id} id={String(detail.current.id)} /></DialogContent></Dialog>}
+      {detail.current && <Dialog open onOpenChange={o => !o && detail.close()}><DialogContent size="xl"><DialogTitle>{sourceLabel(detail.current)}</DialogTitle><DialogDescription>{healthText(detail.current.health, detail.current.node_count, !!detail.current.fetched_at)}</DialogDescription><SourceDetail key={detail.current.id} id={String(detail.current.id)} /></DialogContent></Dialog>}
       {edit && <SourceForm value={edit} close={() => setEdit(null)} saved={() => { setEdit(null); void q.refetch(); }} />}
     </section>
   );
@@ -147,7 +203,7 @@ export function SourceDetail({ id }: { id: string }) {
   const [edit, setEdit] = useState(false);
   const { refresh, run, isBusy, waitFor } = useRefresh(q.refetch);
   const item = q.data?.items.find((s) => String(s.id) === id);
-  useConsoleContext({ object: item ? { type: "source", id: item.id, name: item.name } : undefined, dialog: { title: "订阅源详情" } });
+  useConsoleContext({ object: item ? { type: "source", id: item.id, name: sourceLabel(item) } : undefined, dialog: { title: "订阅源详情" } });
   if (q.isPending) return <State loading />;
   if (q.error) return <State error={q.error} onRetry={() => void q.refetch()} />;
   if (!item) return <PageState kind="empty" title="没有这个订阅源" detail="它可能已被删除，或你没有权限查看。" action={<Link to="/subscriptions?tab=sources">返回订阅源</Link>} />;
@@ -155,7 +211,7 @@ export function SourceDetail({ id }: { id: string }) {
   const ui = source.user_info;
   const used = ui?.upload != null && ui.download != null ? ui.upload + ui.download : null;
   async function remove() {
-    if (!(await confirm({ title: `删除订阅源「${source.name || source.url}」？`, description: "订阅组中的引用会一并移除。", confirmText: "删除", tone: "danger" }))) return;
+    if (!(await confirm({ title: `删除订阅源「${sourceLabel(source)}」？`, description: "订阅组中的引用会一并移除。", confirmText: "删除", tone: "danger" }))) return;
     const removed = await run("del:" + source.id, () => api("/admin/subscriptions/sources/" + source.id, "DELETE"), "订阅源已删除");
     if (removed) navigate("/subscriptions?tab=sources");
   }
@@ -168,10 +224,10 @@ export function SourceDetail({ id }: { id: string }) {
         <Button size="sm" variant="ghost" busy={isBusy("del:" + source.id)} busyText="正在删除" onClick={() => void remove()}><Trash2 />删除</Button>
       </div>
       {wait && <WaitText wait={wait} />}
-      {source.last_error ? <Notice tone="bad">{source.last_error}</Notice> : source.last_route_reason ? <Notice tone="warn">{source.last_route_reason}</Notice> : null}
+      {source.last_error ? <Notice tone="bad">{translateErrorCode(source.last_error)}</Notice> : source.last_route_reason ? <Notice tone="warn">{source.last_route_reason}</Notice> : null}
       <div className="grid gap-3 sm:grid-cols-3">
         <Readout label="可用节点" value={source.health ? `${source.health.alive} / ${source.health.total}` : null} caption={source.health?.reason || (source.health?.checked_at ? `${date(source.health.checked_at)} 检测` : "未检测")} />
-        <Readout label="用量" value={trafficReading({ used, quota: ui?.total }).text} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
+        <Readout label="用量" value={sourceTrafficText(used, ui?.total)} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
         <Readout label="拉取" value={source.gate?.name ?? "自动"} caption={source.last_attempt_at ? `上次由 ${source.last_location_label || "未知"} 拉取` : "还没有拉取"} />
         <Readout label="自动刷新" value={source.effective_refresh_hours ? refreshText(source.effective_refresh_hours) : "不自动刷新"} caption={source.next_refresh_at ? `下次 ${date(source.next_refresh_at)}` : source.refresh_hours ? "" : "跟随默认设置"} />
         <Readout label="节点变化" value={changeText(source.change) || null} caption={source.change?.samples?.slice(0, 3).join("、")} />
@@ -193,14 +249,14 @@ const flags = [
 
 // 试拉结果就地显示：先看清能用多少、在哪些地区、用量到期，再决定保存
 function InspectionResult({ r }: { r: SourceInspection }) {
-  if (!r.ok) return <Notice tone="bad">没拉到：{r.error}{r.route_reason ? `（${r.route_reason}）` : ""}</Notice>;
+  if (!r.ok) return <Notice tone="bad">没拉到：{r.error ? translateErrorCode(r.error) : "未知原因"}{r.route_reason ? `（${r.route_reason}）` : ""}</Notice>;
   const h = r.summary!;
   const ui = r.user_info;
   const used = ui?.upload != null && ui.download != null ? ui.upload + ui.download : null;
   return <div className="stack-tight">
     <div className="grid gap-3 sm:grid-cols-3">
       <Readout label="可用节点" value={`${h.alive} / ${h.total}`} caption={h.reason || (h.unchecked ? `${h.unchecked} 个未检测` : "全部已检测")} />
-      <Readout label="用量" value={trafficReading({ used, quota: ui?.total }).text} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
+      <Readout label="用量" value={sourceTrafficText(used, ui?.total)} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
       <Readout label="拉取位置" value={r.location_label || "未知"} caption={r.route_reason || undefined} />
     </div>
     {topRegions(h, 8).length > 0 && <div className="flex flex-wrap gap-1">{topRegions(h, 8).map((x) => <Badge key={x.region} variant="tag">{x.region} {x.alive}/{x.total}</Badge>)}</div>}

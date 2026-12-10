@@ -4,7 +4,7 @@ import { State } from "./feedback";
 // 账户结论由中心统一提供，只在标题说一次；用量环在不限额度时画成未知。
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Avatar, Button, Card, CheckboxField, TrafficRing, trafficReading, ObjectHeader, SectionHeader, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
+import { Avatar, Button, Card, CheckboxField, TrafficRing, ObjectHeader, SectionHeader, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
 import { useQuery } from "../lib/query";
 import { api } from "../api";
 import { bytes, date } from "../lib/models";
@@ -29,7 +29,6 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState(false);
-  const granting = useStringDialogParam("grant");
   const catalog = useQuery({ queryKey: ["node-catalog", user.id], queryFn: async () => await api(`/admin/users/${user.id}/node-catalog`) as { items: CatalogNode[]; revision: string } });
   const nodes = useQuery({ queryKey: ["nodes"], queryFn: async () => (await api("/admin/nodes")).items as NodeItem[] });
   const tab = params.get("detail_tab") || "overview";
@@ -64,7 +63,7 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
         <TabsPanel value="overview">
           <div className="weir-user-detail-columns">
             <div>
-              <SectionHeader title="能用的节点" actions={<Button size="sm" variant="ghost" onClick={() => granting.open(String(user.id))}>调整授权</Button>} />
+              <SectionHeader title="能用的节点" actions={<Button size="sm" variant="ghost" onClick={() => setEditing(true)}>调整授权</Button>} />
               {nodes.error ? <State error={nodes.error} onRetry={() => void nodes.refetch()} /> : mine.length === 0 ? <p className="m-0 text-meta text-[var(--weir-ink-3)]">{nodes.isPending ? "正在读取节点" : "还没有分配节点"}</p> : (
                 <div className="grid gap-[var(--weir-gap-13)] sm:grid-cols-3">
                   {mine.map((n) => (
@@ -96,7 +95,6 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
         <TabsPanel value="log"><p className="m-0 text-body text-[var(--weir-ink-2)]">这个用户的操作记录在 <Link to={`/ops/audit?q=user:${user.id}`}>操作审计</Link>。</p></TabsPanel>
       </Tabs>
       <UserForm value={editing ? user : null} nodes={nodes.data ?? []} nodesState={{ loading: nodes.isPending, error: nodes.error }} close={() => setEditing(false)} saved={(updated) => { client.setQueryData<UserItem[]>(["users"], old => old?.map(u => u.id === updated.id ? { ...u, ...updated } : u)); void client.invalidateQueries({ queryKey: ["users"] }); setEditing(false); }} />
-      {granting.value === String(user.id) && <CatalogGrants user={user} close={granting.close} />}
     </div>
   );
 }
@@ -118,9 +116,9 @@ function UserGroups({ user }: { user: UserItem }) {
   const note = (g: UserGroupItem) => [!g.enabled ? "已停用" : "", g.expires_at ? `到期 ${date(g.expires_at)}` : "", g.granted ? (g.last_used_at ? `最近更新 ${date(g.last_used_at)}` : "还没更新过") : ""].filter(Boolean).join(" · ") || undefined;
   return (
     <div className="stack mt-[var(--weir-gap-29)]">
-      <SectionHeader title="订阅组" actions={<Link to="/groups?tab=profiles">管理订阅组</Link>} />
+      <SectionHeader title="机场订阅组" actions={<Link to="/subscriptions?tab=profiles">管理订阅组</Link>} />
       {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} /> : items.length === 0 ? (
-        <p className="m-0 text-meta text-[var(--weir-ink-3)]">还没有订阅组，先到 <Link to="/groups?tab=profiles&create=profile">外部订阅组</Link> 新建。</p>
+        <p className="m-0 text-meta text-[var(--weir-ink-3)]">还没有订阅组，先到 <Link to="/subscriptions?tab=profiles&create=profile">机场订阅</Link> 新建。</p>
       ) : (
         <Card className="overflow-hidden p-0">
           {items.map((g) => (

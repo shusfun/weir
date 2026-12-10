@@ -177,7 +177,7 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
     </Field>
   );
   return (
-    <Section title="Telegram 通知" description="提醒只包含名称与数值，不含订阅地址或凭据；同一事件 24 小时内只提醒一次。">
+    <Section title="Telegram 通知" description="提醒只包含名称与数值，不含订阅地址或凭据；同一事件 24 小时内只提醒一次。各事件通道开关请在「提醒规则矩阵」中配置。">
       <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
         <div className="settings-group">
           <SwitchField placement="end" label="开启 Telegram 通知" checked={f.enabled} onCheckedChange={(enabled) => set({ enabled })} />

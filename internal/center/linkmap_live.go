@@ -113,13 +113,16 @@ func (s *Server) linkMapLive(c *gin.Context, admin bool) {
 		}
 		return rc.Flush() == nil
 	}
-	if !send("hello", 0, gin.H{"version": m.Version, "stale_ms": liveStale.Milliseconds(), "every_ms": 2000}) {
+	states := s.ensureLive(ctx, m.liveGates())
+	if !send("hello", 0, gin.H{"version": m.Version, "stale_ms": liveStale.Milliseconds(), "every_ms": 2000, "live_states": states}) {
 		return
 	}
-	s.ensureLive(ctx, m.index.gates)
 	flush := func() bool {
 		latest := since
-		for _, gid := range m.index.gates {
+		for _, gid := range m.liveGates() {
+			if states[gid].State == "offline" || states[gid].State == "unsupported" {
+				continue
+			}
 			for _, f := range s.live.frames(gid, since) {
 				if !send("frame", f.At.UnixMilli(), m.eventFor(gid, f)) {
 					return false
@@ -161,11 +164,40 @@ func (s *Server) linkMapLive(c *gin.Context, admin bool) {
 				}
 				m = next
 			}
-			s.ensureLive(ctx, m.index.gates)
+			states = s.ensureLive(ctx, m.liveGates())
+			if !send("state", 0, gin.H{"live_states": states}) {
+				return
+			}
 		case <-wait:
+			changed := false
+			s.live.mu.Lock()
+			for _, gid := range m.liveGates() {
+				st := states[gid]
+				g := s.live.gates[gid]
+				if st.State != "receiving" && st.State != "offline" && st.State != "unsupported" && g != nil &&
+					len(g.frames) > 0 && time.Since(g.frames[len(g.frames)-1].At) < liveStale {
+					states[gid] = LiveGateState{State: "receiving"}
+					changed = true
+				}
+			}
+			s.live.mu.Unlock()
+			if changed && !send("state", 0, gin.H{"live_states": states}) {
+				return
+			}
 			if !flush() {
 				return
 			}
 		}
 	}
+}
+
+func (m *linkMap) liveGates() []int {
+	if !m.Admin {
+		return m.index.gates
+	}
+	ids := make([]int, 0, len(m.Gates))
+	for _, g := range m.Gates {
+		ids = append(ids, g.ID)
+	}
+	return ids
 }

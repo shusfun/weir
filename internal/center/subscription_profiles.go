@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"strings"
 	"time"
 
@@ -837,7 +836,16 @@ func (s *Server) writeGroup(c *gin.Context, p *ent.SubProfile, forced string) {
 		failure(c, 403, "subscription_no_authorized_nodes")
 		return
 	}
-	body, ct, err := s.renderGroup(ctx, p, list, target, s.renderOptions(p, g, ua, c.Request.URL.RawQuery, managed), tpl)
+	brand, err := s.readBrand(ctx)
+	if err != nil {
+		runErr = err
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	meta := brand.forSubscription(p.Name)
+	options := s.renderOptions(p, g, ua, c.Request.URL.RawQuery, managed)
+	options.FileName = meta.ImportName
+	body, ct, err := s.renderGroup(ctx, p, list, target, options, tpl)
 	if err != nil {
 		runErr = err
 		failure(c, 422, "format_conversion_failed")
@@ -846,10 +854,8 @@ func (s *Server) writeGroup(c *gin.Context, p *ent.SubProfile, forced string) {
 	_ = p.Update().AddDownloads(1).Exec(ctx)
 	s.recordSubCheck(withTrace(ctx, c.GetString("request_id")), "profile-"+itoa(p.ID), "订阅组 · "+p.Name, target, body)
 	c.Header("Profile-Update-Interval", itoa(g.UpdateInterval))
-	c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+urlPathEscape(p.Name))
+	meta.headers(c, managed)
 	runErr = writeSubscriptionBody(c, ctx, p.ID, ct, body)
 }
 
 func userIDIn(ids []int) predicate.User { return user.IDIn(ids...) }
-
-func urlPathEscape(s string) string { return url.PathEscape(s) }

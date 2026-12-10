@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -232,28 +233,34 @@ func (q *Queue) SweepTransitions(ctx context.Context, now time.Time) (changed []
 		if err != nil {
 			return err
 		}
-		all, err := records(rows)
-		if err != nil {
-			return err
-		}
-		for _, r := range all {
+		var rowErrors error
+		for _, row := range rows {
+			r, err := record(row)
+			if err != nil || len(r.Candidates) == 0 {
+				if err == nil {
+					err = errors.New("missing candidates")
+				}
+				rowErrors = errors.Join(rowErrors, fmt.Errorf("worker task %s: decode transition: %w", row.ID, err))
+				continue
+			}
 			if r.Status == "pending" && r.Task.Deadline.After(now) && (!contracts.Relocatable(r.Task.Kind) || len(r.Candidates) < 2) {
 				continue
 			}
-			moved, e := q.sweepOne(ctx, r, now)
+			moved, e := q.sweepOne(ctx, r, row.CandidateAt, now)
 			if e != nil {
-				return e
+				rowErrors = errors.Join(rowErrors, fmt.Errorf("worker task %s: sweep transition: %w", row.ID, e))
+				continue
 			}
 			if moved {
 				changed = append(changed, r.Task.ID)
 			}
 		}
-		return nil
+		return rowErrors
 	})
 	return changed, err
 }
 
-func (q *Queue) sweepOne(ctx context.Context, r Record, now time.Time) (moved bool, err error) {
+func (q *Queue) sweepOne(ctx context.Context, r Record, candidateAt int64, now time.Time) (moved bool, err error) {
 	status := "unknown"
 	candidates := r.Candidates
 	switch {
@@ -268,7 +275,7 @@ func (q *Queue) sweepOne(ctx context.Context, r Record, now time.Time) (moved bo
 	b, _ := json.Marshal(candidates)
 	err = q.withTx(ctx, func(tx *ent.Tx) error {
 		n, e := tx.WorkerTask.Update().
-			Where(workertask.ID(r.Task.ID), workertask.Status(r.Status), workertask.LeaseUntil(r.Task.LeaseUntil.UnixMilli()), workertask.CandidateAt(r.CandidateAt.UnixMilli())).
+			Where(workertask.ID(r.Task.ID), workertask.Status(r.Status), workertask.LeaseUntil(r.Task.LeaseUntil.UnixMilli()), workertask.CandidateAt(candidateAt)).
 			SetStatus(status).SetCandidates(string(b)).SetCandidateAt(now.UnixMilli()).Save(ctx)
 		if e != nil || n != 1 {
 			return e

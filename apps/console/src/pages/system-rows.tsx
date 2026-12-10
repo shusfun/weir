@@ -1,5 +1,4 @@
-// 设置页的行：开关立刻保存，要填的项打开同名弹窗。
-// 行尾只写需要关注的状态（未配置的必要项、失败、待处理）；一切正常时只给一句灰字或不写，读取失败写明原因。
+// 设置页的行：按 9 个分区排布。开关立刻保存，要填的项打开同名弹窗；行尾只写需要关注的状态。
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Badge, Notice, SwitchField, useConfirm } from "@weir/ui";
@@ -7,14 +6,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, clause, formError } from "../api";
 import { useQuery } from "../lib/query";
 import { pushAccountAppearance, readAppearance, writeAppearance } from "../appearance";
+import { useBrandQuery } from "../lib/brand";
 import { useLogo } from "../components/brand-mark";
 import type { DshView } from "../components/dsh";
 import { useCerts } from "../components/cert-manager";
+import { useCloudflareSettings } from "../components/cloudflare-settings";
 import { useUpdateStatus } from "../components/update-watcher";
+import { alertKinds, normalizeAlertRules, type AlertRulesConfig } from "../components/alert-rules";
+import { client as clientApi } from "../lib/client";
+import { date } from "../lib/models";
 import { systemSettingItems } from "../shell/navigation";
 
 type Open = (key: string) => void;
-// 行尾状态：plain 为灰字，warn / bad 为需要关注的标签；没有值时行尾不显示
+// 行尾状态：plain 为灰字，warn / bad / ok 为状态标签；没有值时行尾不显示
 export type RowState = { text: string; tone?: "plain" | "warn" | "bad" | "ok" } | null;
 
 const plain = (text: string): RowState => ({ text, tone: "plain" });
@@ -36,11 +40,12 @@ function ValueRow({ setting, label, detail, state, onOpen }: { setting?: string;
   return <button type="button" className="weir-set-row settings-value" onClick={onOpen}>
     <span className="min-w-0"><strong>{label ?? title(setting ?? "")}</strong>{detail ? <small className="block text-[var(--weir-ink-3)]">{detail}</small> : null}</span>
     {state && (state.tone === "plain"
-      ? <span className="shrink-0 text-meta text-[var(--weir-ink-3)]">{state.text}</span>
-      : <Badge variant="status" tone={state.tone}>{state.text}</Badge>)}
+      ? <span className="shrink-0 tabular-nums text-meta text-[var(--weir-ink-3)]">{state.text}</span>
+      : <Badge variant="status" tone={state.tone} className="shrink-0 tabular-nums">{state.text}</Badge>)}
   </button>;
 }
 
+// 1. me：我的账号
 export function AccountRows({ open }: { open: Open }) {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean }> });
   const keys = useQuery({ queryKey: ["self-passkeys"], queryFn: () => api("/security/passkeys") as Promise<{ items: { id: number }[] }> });
@@ -86,50 +91,31 @@ function AppearanceRows({ open }: { open: Open }) {
   </>;
 }
 
-export function LoginRows({ open }: { open: Open }) {
-  const client = useQueryClient();
-  const security = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<Record<string, boolean>> });
-  const smtp = useQuery({ queryKey: ["smtp-settings"], queryFn: () => api("/admin/settings/smtp") as Promise<{ configured: boolean; host?: string }> });
+// 2. site：站点与分发
+export function SiteRows({ open }: { open: Open }) {
+  const brand = useBrandQuery();
   const logo = useLogo();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const flags = security.data;
-  async function toggle(key: string, on: boolean) {
-    if (!flags) return;
-    setBusy(true);
-    setError("");
-    try {
-      await api("/admin/settings/security", "PUT", { ...flags, [key]: on });
-      await client.invalidateQueries({ queryKey: ["security-settings"] });
-    } catch (e) {
-      setError(formError(e, {}).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const mailReason = !smtp.data?.configured ? "需要先配置邮件服务" : !flags?.registration_enabled ? "需要先允许自助注册" : "";
-  // 邮件服务只在需要它的功能打开时才算缺口
-  const mail = read(smtp, (data) => data.configured ? null : flags?.email_verification ? warn("未配置，邮箱验证无法发码") : plain("未配置，登录页不提供找回密码"));
+  const catalog = useQuery({ queryKey: ["client-catalog-admin"], queryFn: () => clientApi.catalog(true) });
+  const announcement = useQuery({ queryKey: ["announcement-admin"], queryFn: () => api("/admin/announcement") as Promise<{ announcement: { enabled: boolean; title: string } }> });
+  const brandState = read(brand, (data) => {
+    const iconState = logo.data?.configured ? "已传图标" : "默认图标";
+    return plain(`${data.name} · ${iconState}`);
+  });
   return <>
-    {security.error ? <Notice tone="bad">读取登录与注册开关失败：{clause(security.error)}</Notice> : null}
-    {error && <Notice tone="bad">{error}</Notice>}
-    <SwitchField placement="end" label="允许自助注册" description="未附带套餐的新用户没有流量与节点" checked={!!flags?.registration_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("registration_enabled", on)} />
-    <SwitchField placement="end" label="注册时验证邮箱" description={mailReason || "注册时向邮箱发送验证码"} checked={!!flags?.email_verification} disabled={busy || !flags || !!mailReason} onCheckedChange={(on) => void toggle("email_verification", on)} />
-    <ValueRow setting="accounts" detail="邀请码、兑换码、邮箱后缀与发信限额" state={null} onOpen={() => open("accounts")} />
-    <ValueRow setting="smtp" state={mail} onOpen={() => open("smtp")} />
-    <ValueRow setting="logo" state={read(logo, (data) => data.configured ? null : plain("使用默认标识"))} onOpen={() => open("logo")} />
+    <ValueRow setting="logo" detail="站点名称、支持地址与登录页/控制台图标" state={brandState} onOpen={() => open("logo")} />
+    <ValueRow setting="clients" detail="订阅一键导入页提供的各平台客户端目录" state={read(catalog, (data) => plain(`${data.clients.filter((c) => c.enabled).length} 个已启用`))} onOpen={() => open("clients")} />
+    <ValueRow setting="announcements" detail="面向登录用户或公开页面的全局横幅通知" state={read(announcement, (data) => data.announcement.enabled ? plain(data.announcement.title || "已发布") : plain("未开启"))} onOpen={() => open("announcements")} />
   </>;
 }
 
-export function DefenseRows({ open }: { open: Open }) {
-  const navigate = useNavigate();
+// 3. login：注册与登录
+export function LoginRows({ open }: { open: Open }) {
   const client = useQueryClient();
   const confirm = useConfirm();
   const security = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<Record<string, boolean>> });
+  const smtp = useQuery({ queryKey: ["smtp-settings"], queryFn: () => api("/admin/settings/smtp") as Promise<{ configured: boolean; host?: string }> });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean }> });
   const turnstile = useQuery({ queryKey: ["turnstile-settings"], queryFn: () => api("/admin/settings/turnstile") as Promise<{ configured?: boolean }> });
-  const policy = useQuery({ queryKey: ["protection-policy"], queryFn: () => api("/admin/defense/policy") as Promise<{ policy?: { effective?: { enabled?: boolean } }; hourly_used?: number; hourly_limit?: number }> });
-  const events = useQuery({ queryKey: ["defense-events"], queryFn: () => api("/admin/defense/events") as Promise<{ events: { status: string }[] }> });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const flags = security.data;
@@ -147,44 +133,178 @@ export function DefenseRows({ open }: { open: Open }) {
       setBusy(false);
     }
   }
-  const pending = read(events, (data) => {
-    const n = data.events.filter((e) => e.status === "new").length;
-    return n > 0 ? warn(`${n} 条待处理`) : null;
-  });
-  const guardrail = read(policy, (data) => !data.policy ? plain("未配置，只生成草稿") : data.policy.effective?.enabled
-    ? data.hourly_used != null && data.hourly_limit != null && data.hourly_used >= data.hourly_limit ? warn(`本小时已用满 ${data.hourly_limit} 次`) : null
-    : plain("只生成草稿"));
+  const mailReason = !smtp.data?.configured ? "需要先在「通知与提醒」配置邮件服务" : !flags?.registration_enabled ? "需要先允许自助注册" : "";
   return <>
-    {security.error ? <Notice tone="bad">读取登录方式开关失败：{clause(security.error)}</Notice> : null}
+    {security.error ? <Notice tone="bad">读取登录与注册开关失败：{clause(security.error)}</Notice> : null}
     {error && <Notice tone="bad">{error}</Notice>}
+    <SwitchField placement="end" label="允许自助注册" description="未附带套餐的新用户没有流量与节点" checked={!!flags?.registration_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("registration_enabled", on)} />
+    <SwitchField placement="end" label="注册时验证邮箱" description={mailReason || "注册时向邮箱发送验证码"} checked={!!flags?.email_verification} disabled={busy || !flags || !!mailReason} onCheckedChange={(on) => void toggle("email_verification", on)} />
+    <ValueRow setting="accounts" detail="邀请码、兑换码、邮箱后缀与发信限额" state={null} onOpen={() => open("accounts")} />
     <SwitchField placement="end" label="允许两步验证" description="关闭后已绑定用户仍可使用现有验证器" checked={!!flags?.totp_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("totp_enabled", on)} />
     <SwitchField placement="end" label="允许通行密钥登录" description="关闭后不能绑定或用通行密钥登录" checked={!!flags?.passkey_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("passkey_enabled", on)} />
     <SwitchField placement="end" label="管理员必须开启两步验证" description={flags && !flags.totp_enabled ? "需要先允许两步验证" : undefined} checked={!!flags?.require_admin_mfa} disabled={busy || !flags || !flags.totp_enabled} onCheckedChange={(on) => void toggle("require_admin_mfa", on)} />
-    <ValueRow setting="turnstile" detail="注册、发码、找回密码与连续登录失败时要求验证" state={read(turnstile, (data) => data.configured ? null : plain("未配置"))} onOpen={() => open("turnstile")} />
-    <ValueRow setting="protection" detail="临时收紧上限、保护网段与域名" state={guardrail} onOpen={() => open("protection")} />
-    <ValueRow label="安全事件与封禁名单" state={pending} onOpen={() => navigate("/ops/observe?tab=security")} />
+    <ValueRow setting="security" detail="完整登录与注册策略配置" state={null} onOpen={() => open("security")} />
+    <ValueRow setting="turnstile" detail="注册、发码、找回密码与连续登录失败时要求验证" state={read(turnstile, (data) => data.configured ? { text: "已配置", tone: "ok" } : plain("未配置"))} onOpen={() => open("turnstile")} />
   </>;
 }
 
-export function NodeRows({ open }: { open: Open }) {
+// 4. domain：域名与证书
+export function DomainRows({ open }: { open: Open }) {
   const certs = useCerts();
-  const sources = useQuery({ queryKey: ["github-sources-admin"], queryFn: () => api("/admin/github-sources") as Promise<{ sources?: unknown[] }> });
-  // 证书只说是否正常：有过期或续签失败的写数量，其次是待续签；全部正常不写
+  const cf = useCloudflareSettings(true);
+  const cfState = read(cf, (data) => {
+    if (data.last_error) return { text: "最近操作有报错", tone: "bad" };
+    if (!data.enabled && !data.token_set) return plain("未配置");
+    if (!data.enabled) return plain("已保存凭据 · 未启用");
+    const certBad = data.wildcard_cert_health === "failed" || data.wildcard_cert_health === "expired";
+    if (certBad) return { text: `${data.zone_name || "已启用"} · 泛域名证书异常`, tone: "bad" };
+    const certWarn = data.wildcard_cert_health === "renewing" || !data.wildcard_cert_id;
+    const summary = [data.zone_name || "已配置", data.wildcard_cert_id ? "泛域名已签发" : "未签泛域名证书"].join(" · ");
+    return certWarn ? warn(summary) : { text: summary, tone: "ok" };
+  });
+  // 四段健康汇总：异常（failed/expired）、即将到期/待续签（renewing）、自签降级（degraded/self_signed）、正常（ready 且非 degraded）
   const certState = read(certs, (items) => {
+    if (!items.length) return plain("还没有证书");
     const bad = items.filter((c) => c.health === "failed" || c.health === "expired").length;
-    if (bad) return { text: `${bad} 张过期或续签失败`, tone: "bad" };
-    const unknown = items.filter((c) => !c.health || c.health === "unknown").length;
-    if (unknown) return warn(`${unknown} 张状态未知`);
     const renewing = items.filter((c) => c.health === "renewing").length;
-    if (renewing) return plain(`${renewing} 张待续签`);
-    return items.length ? { text: `${items.length} 张正常`, tone: "ok" } : plain("还没有证书");
+    const degraded = items.filter((c) => c.health !== "failed" && c.health !== "expired" && c.health !== "renewing" && (c.degraded || c.source === "self_signed")).length;
+    const unknown = items.filter((c) => !c.degraded && c.source !== "self_signed" && (!c.health || c.health === "unknown" || c.health === "pending")).length;
+    const ok = items.filter((c) => c.health === "ready" && !c.degraded && c.source !== "self_signed").length;
+    const parts = [
+      bad > 0 ? `${bad} 异常` : "",
+      renewing > 0 ? `${renewing} 即将到期` : "",
+      degraded > 0 ? `${degraded} 自签降级` : "",
+      unknown > 0 ? `${unknown} 待确认` : "",
+      ok > 0 ? `${ok} 正常` : "",
+    ].filter(Boolean);
+    const tone: "bad" | "warn" | "ok" | "plain" = bad > 0 ? "bad" : (renewing > 0 || degraded > 0 || unknown > 0) ? "warn" : "ok";
+    return { text: parts.join(" · "), tone };
   });
   return <>
-    <ValueRow setting="certs" state={certState} onOpen={() => open("certs")} />
-    <ValueRow setting="github" state={read(sources, (data) => data.sources?.length ? null : plain("使用默认来源"))} onOpen={() => open("github")} />
+    <ValueRow setting="cloudflare" detail="Cloudflare API 凭据、自动 DNS 与泛域名证书" state={cfState} onOpen={() => open("cloudflare")} />
+    <ValueRow setting="certs" detail="节点 TLS 证书、兜底域名与 ACME 签发配置" state={certState} onOpen={() => open("certs")} />
   </>;
 }
 
+// 5. notify：通知与提醒
+export function NotifyRows({ open }: { open: Open }) {
+  const client = useQueryClient();
+  const notify = useQuery({
+    queryKey: ["notify-settings"],
+    queryFn: () => api("/admin/settings/notify") as Promise<{
+      enabled?: boolean;
+      token_set?: boolean;
+      chat_id?: string;
+      user_quota_percent?: number;
+      user_expiry_days?: number;
+      gate_expiry_days?: number;
+      exit_expiry_days?: number;
+      [k: string]: unknown;
+    }>,
+  });
+  const smtp = useQuery({ queryKey: ["smtp-settings"], queryFn: () => api("/admin/settings/smtp") as Promise<{ configured: boolean; host?: string }> });
+  const security = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<Record<string, boolean>> });
+  const alertRules = useQuery({ queryKey: ["alert-rules"], queryFn: () => api("/admin/settings/alert-rules") as Promise<AlertRulesConfig> });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function toggleTelegram(on: boolean) {
+    if (!notify.data) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/admin/settings/notify", "PUT", { ...notify.data, bot_token: "", enabled: on });
+      await client.invalidateQueries({ queryKey: ["notify-settings"] });
+    } catch (e) {
+      setError(formError(e, {}).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tg = notify.data;
+  const tgBlocked = tg && !tg.enabled && !tg.token_set ? "需要先在下方填写 Bot Token 与 Chat ID" : "";
+  const tgThresholds = tg
+    ? [
+        tg.user_quota_percent ? `用户流量 ≥${tg.user_quota_percent}%` : "",
+        tg.user_expiry_days ? `用户到期前 ${tg.user_expiry_days} 天` : "",
+        tg.gate_expiry_days ? `VPS 到期前 ${tg.gate_expiry_days} 天` : "",
+        tg.exit_expiry_days ? `出口到期前 ${tg.exit_expiry_days} 天` : "",
+      ].filter(Boolean).join(" · ")
+    : "";
+  const notifyState = read(notify, (d) => !d.enabled ? plain("未开启") : !d.token_set ? warn("缺少 Bot Token") : { text: "已开启", tone: "ok" });
+  const mail = read(smtp, (data) => data.configured ? { text: data.host ? `已配置 · ${data.host}` : "已配置", tone: "ok" } : security.data?.email_verification ? warn("未配置，邮箱验证无法发码") : plain("未配置，登录页不提供找回密码"));
+
+  const normalizedRules = alertRules.data ? normalizeAlertRules(alertRules.data) : null;
+  const alertDetail = normalizedRules
+    ? `VPS 流量预警 ${normalizedRules.vps_traffic_warn_percent}% / ${normalizedRules.vps_traffic_crit_percent}% · ${normalizedRules.recovery_notify ? "含恢复通知" : "无恢复通知"}`
+    : "按事件配置铃铛与 Telegram 通道、VPS 流量阈值与恢复通知";
+  const alertState = read(alertRules, (raw) => {
+    const cfg = normalizeAlertRules(raw);
+    const bellCount = alertKinds.filter((k) => cfg.rules[k].bell).length;
+    const tgCount = alertKinds.filter((k) => cfg.rules[k].telegram).length;
+    return plain(`铃铛 ${bellCount}/${alertKinds.length} · TG ${tgCount}/${alertKinds.length}`);
+  });
+
+  return <>
+    {notify.error ? <Notice tone="bad">读取 Telegram 通知设置失败：{clause(notify.error)}</Notice> : null}
+    {error && <Notice tone="bad">{error}</Notice>}
+    <SwitchField
+      placement="end"
+      label="开启 Telegram 通知"
+      description={tgBlocked || "启用后按提醒规则矩阵推送，不含订阅地址或节点凭据"}
+      checked={!!tg?.enabled}
+      disabled={busy || !tg || !!tgBlocked}
+      onCheckedChange={(on) => void toggleTelegram(on)}
+    />
+    <ValueRow setting="notify" detail={tgThresholds || "Bot Token、Chat ID 与到期/用量通知阈值"} state={notifyState} onOpen={() => open("notify")} />
+    <ValueRow setting="smtp" state={mail} onOpen={() => open("smtp")} />
+    <ValueRow setting="alert-rules" detail={alertDetail} state={alertState} onOpen={() => open("alert-rules")} />
+  </>;
+}
+
+// 6. update：版本与下载
+export function UpdateRows({ open }: { open: Open }) {
+  const status = useUpdateStatus();
+  const localGate = useQuery({
+    queryKey: ["local-gate"],
+    queryFn: () => api("/admin/center/local-gate") as Promise<{ state: string; reason?: string; gate_id?: number; can_enable?: boolean }>,
+  });
+  const sources = useQuery({ queryKey: ["github-sources-admin"], queryFn: () => api("/admin/github-sources") as Promise<{ sources?: unknown[] }> });
+  const version = read(status, (data) => {
+    const current = data.current || "版本未知";
+    if (data.update_status === "available") return warn(`${current} → ${data.latest?.version ?? "新版本"}`);
+    if (data.update_status === "failed") return { text: `${current} · 检查更新失败`, tone: "bad" };
+    if (data.update_status === "stale") return warn(`${current} · 检查结果已过期`);
+    if (data.update_status === "unavailable") return warn(`${current} · 新发布不可用`);
+    return plain(current);
+  });
+  const localGateState = read(localGate, (data) => {
+    switch (data.state) {
+      case "enabled":
+        return { text: "已启用", tone: "ok" };
+      case "retired":
+        return warn("已移除 · 可重新启用");
+      case "pending":
+        return warn("等待上线");
+      case "conflict":
+        return { text: "身份冲突", tone: "bad" };
+      case "disabled":
+        return plain("未启用");
+      case "unavailable":
+        return plain("此环境不支持");
+      default:
+        return plain("未知");
+    }
+  });
+  return <>
+    <ValueRow setting="update" state={version} onOpen={() => open("update")} />
+    <ValueRow setting="local-gate" detail="在中心主机上启用或退役后重新启用本机执行端，查看中心资源占用" state={localGateState} onOpen={() => open("local-gate")} />
+    <ValueRow setting="github" detail="内核与更新包的 GitHub 下载加速来源" state={read(sources, (data) => data.sources?.length ? plain(`已配 ${data.sources.length} 项`) : plain("使用默认来源"))} onOpen={() => open("github")} />
+  </>;
+}
+
+// 7. ai：AI
 export function AIRows({ open }: { open: Open }) {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["dsh"], queryFn: () => api("/admin/dsh") as Promise<DshView> });
@@ -240,51 +360,45 @@ export function AIRows({ open }: { open: Open }) {
   </>;
 }
 
-export function DataRows({ open }: { open: Open }) {
-  const retention = useQuery({ queryKey: ["retention-policy"], queryFn: () => api("/admin/settings/retention") as Promise<{ policy?: { observation_days?: number } }> });
-  const webdav = useQuery({ queryKey: ["webdav"], queryFn: () => api("/admin/backup/webdav") as Promise<{ url?: string; auto?: boolean; last_error?: string }> });
-  const tokens = useQuery({ queryKey: ["api-tokens"], queryFn: async () => (await api("/admin/api-tokens")).items as unknown[] });
-  const backup = read(webdav, (data) => data.last_error ? { text: "上次自动备份失败", tone: "bad" } : !data.url ? plain("只能手动导出") : !data.auto ? plain("未开启自动备份") : null);
+// 8. defense：安全护栏
+export function DefenseRows({ open }: { open: Open }) {
+  const navigate = useNavigate();
+  const policy = useQuery({ queryKey: ["protection-policy"], queryFn: () => api("/admin/defense/policy") as Promise<{ policy?: { effective?: { enabled?: boolean } }; hourly_used?: number; hourly_limit?: number }> });
+  const events = useQuery({ queryKey: ["defense-events"], queryFn: () => api("/admin/defense/events") as Promise<{ events: { status: string }[] }> });
+  const pending = read(events, (data) => {
+    const n = data.events.filter((e) => e.status === "new").length;
+    return n > 0 ? warn(`${n} 条待处理`) : null;
+  });
+  const guardrail = read(policy, (data) => !data.policy ? plain("未配置，只生成草稿") : data.policy.effective?.enabled
+    ? data.hourly_used != null && data.hourly_limit != null && data.hourly_used >= data.hourly_limit ? warn(`本小时已用满 ${data.hourly_limit} 次`) : { text: "已开启", tone: "ok" }
+    : plain("只生成草稿"));
   return <>
-    <ValueRow setting="backup" state={backup} onOpen={() => open("backup")} />
-    <ValueRow setting="retention" state={read(retention, (data) => data.policy?.observation_days == null ? null : plain(`观测保留 ${data.policy.observation_days} 天`))} onOpen={() => open("retention")} />
-    <ValueRow setting="api" state={read(tokens, (items) => items.length ? plain(`${items.length} 个`) : null)} onOpen={() => open("api")} />
+    <ValueRow setting="protection" detail="临时收紧上限、保护网段与域名" state={guardrail} onOpen={() => open("protection")} />
+    <ValueRow label="安全事件与封禁名单" detail="前往运行观测处理可疑来源与临时封禁" state={pending} onOpen={() => navigate("/ops/observe?tab=security")} />
   </>;
 }
 
-export function UpdateRows({ open }: { open: Open }) {
-  const client = useQueryClient();
-  const status = useUpdateStatus();
-  const notify = useQuery({ queryKey: ["notify-settings"], queryFn: () => api("/admin/settings/notify") as Promise<Record<string, unknown>> });
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function toggle(on: boolean) {
-    if (!notify.data) return;
-    setBusy(true);
-    setError("");
-    try {
-      await api("/admin/settings/notify", "PUT", { ...notify.data, bot_token: "", gate_offline: on });
-      await client.invalidateQueries({ queryKey: ["notify-settings"] });
-    } catch (e) {
-      setError(formError(e, {}).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const version = read(status, (data) => {
-    const current = data.current || "版本未知";
-    if (data.update_status === "available") return warn(`${current} → ${data.latest?.version ?? "新版本"}`);
-    if (data.update_status === "failed") return { text: `${current} · 检查更新失败`, tone: "bad" };
-    if (data.update_status === "stale") return warn(`${current} · 检查结果已过期`);
-    if (data.update_status === "unavailable") return warn(`${current} · 新发布不可用`);
-    return plain(current);
+// 9. data：数据
+export function DataRows({ open }: { open: Open }) {
+  const retention = useQuery({ queryKey: ["retention-policy"], queryFn: () => api("/admin/settings/retention") as Promise<{ policy?: { observation_days?: number } }> });
+  const webdav = useQuery({
+    queryKey: ["webdav"],
+    queryFn: () => api("/admin/backup/webdav") as Promise<{ url?: string; auto?: boolean; hours?: number; last_run_at?: string | null; last_error?: string }>,
   });
-  const data = notify.data;
-  const notifyState = read(notify, (d) => !d.enabled ? plain("未开启") : !d.token_set ? warn("缺少 Bot Token") : null);
+  const tokens = useQuery({ queryKey: ["api-tokens"], queryFn: async () => (await api("/admin/api-tokens")).items as { id: number }[] });
+  const backup = read(webdav, (data) => {
+    if (data.last_error) return { text: "上次自动备份失败", tone: "bad" };
+    if (!data.url) return plain("只能手动导出");
+    if (!data.auto) return plain("未开启自动备份");
+    const period = `每 ${data.hours || 24} 小时`;
+    if (data.last_run_at && !data.last_run_at.startsWith("0001")) {
+      return plain(`上次 ${date(data.last_run_at)} · ${period}`);
+    }
+    return plain(`等待首次备份 · ${period}`);
+  });
   return <>
-    {error && <Notice tone="bad">{error}</Notice>}
-    <ValueRow setting="update" state={version} onOpen={() => open("update")} />
-    <ValueRow setting="notify" detail="提醒不含订阅地址或凭据" state={notifyState} onOpen={() => open("notify")} />
-    <SwitchField placement="end" label="VPS 离线超过 5 分钟时提醒" description={data && !data.enabled ? "需要先开启 Telegram 通知" : undefined} checked={!!data?.gate_offline} disabled={busy || !data || !data.enabled} onCheckedChange={(on) => void toggle(on)} />
+    <ValueRow setting="retention" state={read(retention, (data) => data.policy?.observation_days == null ? null : plain(`观测保留 ${data.policy.observation_days} 天`))} onOpen={() => open("retention")} />
+    <ValueRow setting="backup" state={backup} onOpen={() => open("backup")} />
+    <ValueRow setting="api" state={read(tokens, (items) => items.length ? plain(`${items.length} 个`) : null)} onOpen={() => open("api")} />
   </>;
 }

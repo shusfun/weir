@@ -22,6 +22,7 @@ import { IconTile, CopyButton, Notice,
 } from "@weir/ui";
 import { api } from "../api";
 import { State } from "../components/feedback";
+import { useBrand, useDocumentTitle } from "../lib/brand";
 import "./public-page.css";
 
 import {PublishedAnnouncement,type PublishedNotice} from "../components/published-announcement";
@@ -52,13 +53,8 @@ export function PublicPage() {
     [error, setError] = useState("");
   const page = !query.isError ? query.data : undefined;
   const pageURL = location.origin + "/p/" + encodeURIComponent(slug);
-  useEffect(() => {
-    const previous = document.title;
-    document.title = page?.title ?? "公开页面 · Weir";
-    return () => {
-      document.title = previous;
-    };
-  }, [page?.title]);
+  const brand = useBrand();
+  useDocumentTitle(page?.title || "公开页面");
   useEffect(() => {
     if (!copied) return;
     const timeout = setTimeout(() => setCopied(false), 2500);
@@ -164,7 +160,7 @@ export function PublicPage() {
               </section>
             )}
             {page.guestbook?.enabled&&<PublicGuestbook slug={slug}/>}
-<footer className="published-footer">Weir · 公开内容</footer>
+<footer className="published-footer">{brand.name} · 公开内容</footer>
           </>
         )
       )}

@@ -12,6 +12,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	entsample "github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/packages/contracts"
@@ -260,6 +261,30 @@ func (s *Server) applyMeterRows(ctx context.Context, g *ent.Gate, rep contracts.
 }
 
 // addBudgetUsage 累加额度用量并更新使用速度（指数平滑），速度决定多 Gate 时的分块大小。
+// recordRate 记下这条凭据这次上报窗口的下载量；纪元变化（内核重启）、间隔异常、没有下载时不记。
+func (s *Server) recordRate(ctx context.Context, cred *ent.Credential, epoch string, down int64, now time.Time) error {
+	if cred.Internal || cred.UserID == nil || cred.MeterAt == nil || cred.MeterEpoch != epoch || down < cred.MeterDown {
+		return nil
+	}
+	gap := now.Sub(*cred.MeterAt)
+	bytes := down - cred.MeterDown
+	if bytes <= 0 || gap < rateMinGap || gap > rateMaxGap {
+		return nil
+	}
+	chainID := 0
+	if cred.ChainID != nil {
+		chainID = *cred.ChainID
+	}
+	create := s.Store.Ent.RateSample.Create().SetUserID(*cred.UserID).SetNodeID(cred.NodeID).SetChainID(chainID).SetAt(minuteOf(now))
+	if cred.EdgeEntryID != nil {
+		create.SetEdgeEntryID(*cred.EdgeEntryID)
+	}
+	return create.
+		SetBytes(bytes).SetSeconds(gap.Seconds()).
+		OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldEdgeEntryID, ratesample.FieldAt).
+		AddBytes(bytes).AddSeconds(gap.Seconds()).Exec(ctx)
+}
+
 func (s *Server) addBudgetUsage(ctx context.Context, uid, gid int, delta int64, now time.Time) error {
 	b, err := s.Store.Ent.Budget.Query().Where(budget.UserIDEQ(uid), budget.GateIDEQ(gid)).Only(ctx)
 	if ent.IsNotFound(err) {

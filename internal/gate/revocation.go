@@ -3,9 +3,12 @@ package gate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 var errGateRevoked = errors.New("gate identity revoked")
@@ -41,9 +44,28 @@ func (h *Helper) disable(w http.ResponseWriter, r *http.Request) {
 	for _, name := range installableKernels {
 		h.Sup.Stop(name)
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+	defer cancel()
+	if firewallErr := h.revokeFirewall(ctx); firewallErr != nil {
+		log.Printf("revocation firewall cleanup failed: %v", firewallErr)
+		err = errors.Join(err, fmt.Errorf("firewall cleanup: %w", firewallErr))
+	}
 	if err != nil {
 		writeJSON(w, 500, ApplyResult{Error: err.Error()})
 		return
 	}
 	writeJSON(w, 200, ApplyResult{OK: true})
+}
+
+// StopInstalledLaya asks the colocated Gate helper to stop its approved installation.
+func StopInstalledLaya(ctx context.Context) error {
+	paths := DefaultPaths()
+	deployment, err := readLayaDeployment(filepath.Join(paths.Root, "laya"))
+	if err != nil {
+		return err
+	}
+	helper := newHelperClient(paths.Socket)
+	defer helper.http.CloseIdleConnections()
+	_, err = helper.Laya(ctx, "stop", deployment.Spec.Digest, deployment.Version)
+	return err
 }

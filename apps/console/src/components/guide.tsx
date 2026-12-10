@@ -6,6 +6,7 @@ import { BookOpen, RotateCcw, X } from "lucide-react";
 import { snapshot, subscribeContext, type CtxLayer } from "../lib/console-context";
 import { contextGuide, onboarding, type Guide, type GuideIdentity } from "../lib/guide-catalog";
 import { beginGuide, endGuide, guideStage, guideStep, onGuideRequest } from "../lib/guide-events";
+import { useBrand } from "../lib/brand";
 
 type GuideService = { current: Guide | null; beginner?: Guide; seen: boolean; updated: boolean; active: boolean; welcome: boolean; start: (guide?: Guide) => void; dismissWelcome: () => void; identify: (identity: GuideIdentity) => void };
 const GuideContext = createContext<GuideService | null>(null);
@@ -221,7 +222,8 @@ export function GuideButton({ standalone = false }: { standalone?: boolean }) {
 }
 export function GuideWelcome() {
   const guide = useGuide();
+  const brand = useBrand();
   if (!guide.welcome || guide.active || !guide.current) return null;
-  return <Card className="guide-welcome"><CardContent className="guide-welcome-content"><div><strong>第一次使用 Weir？</strong><p>跟着页面一步步操作，随时按 Esc 跳过，也可以从右上角重新开始。</p></div><div className="actions"><Button variant="ghost" size="sm" onClick={guide.dismissWelcome}>暂时不用</Button><Button size="sm" onClick={() => guide.start(guide.beginner)}>开始教程</Button></div></CardContent></Card>;
+  return <Card className="guide-welcome"><CardContent className="guide-welcome-content"><div><strong>第一次使用 {brand.name}？</strong><p>跟着页面一步步操作，随时按 Esc 跳过，也可以从右上角重新开始。</p></div><div className="actions"><Button variant="ghost" size="sm" onClick={guide.dismissWelcome}>暂时不用</Button><Button size="sm" onClick={() => guide.start(guide.beginner)}>开始教程</Button></div></CardContent></Card>;
 }
 export function StartGuideButton() { const guide = useGuide(); return <Button variant="outline" size="sm" onClick={() => guide.start(onboarding)}><RotateCcw />跟着教程操作</Button>; }

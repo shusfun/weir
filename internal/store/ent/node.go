@@ -41,6 +41,10 @@ type Node struct {
 	Settings map[string]interface{} `json:"settings,omitempty"`
 	// CertID holds the value of the "cert_id" field.
 	CertID *int `json:"cert_id,omitempty"`
+	// EdgePoolID holds the value of the "edge_pool_id" field.
+	EdgePoolID *int `json:"edge_pool_id,omitempty"`
+	// EdgeMode holds the value of the "edge_mode" field.
+	EdgeMode string `json:"edge_mode,omitempty"`
 	// Enabled holds the value of the "enabled" field.
 	Enabled bool `json:"enabled,omitempty"`
 	// ExitID holds the value of the "exit_id" field.
@@ -82,9 +86,9 @@ func (*Node) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case node.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case node.FieldID, node.FieldGateID, node.FieldPort, node.FieldCertID, node.FieldExitID:
+		case node.FieldID, node.FieldGateID, node.FieldPort, node.FieldCertID, node.FieldEdgePoolID, node.FieldExitID:
 			values[i] = new(sql.NullInt64)
-		case node.FieldRole, node.FieldName, node.FieldPreset, node.FieldKernel, node.FieldProtocol, node.FieldNetwork, node.FieldSecurity:
+		case node.FieldRole, node.FieldName, node.FieldPreset, node.FieldKernel, node.FieldProtocol, node.FieldNetwork, node.FieldSecurity, node.FieldEdgeMode:
 			values[i] = new(sql.NullString)
 		case node.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -178,6 +182,19 @@ func (_m *Node) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.CertID = new(int)
 				*_m.CertID = int(value.Int64)
+			}
+		case node.FieldEdgePoolID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field edge_pool_id", values[i])
+			} else if value.Valid {
+				_m.EdgePoolID = new(int)
+				*_m.EdgePoolID = int(value.Int64)
+			}
+		case node.FieldEdgeMode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field edge_mode", values[i])
+			} else if value.Valid {
+				_m.EdgeMode = value.String
 			}
 		case node.FieldEnabled:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -274,6 +291,14 @@ func (_m *Node) String() string {
 		builder.WriteString("cert_id=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
+	builder.WriteString(", ")
+	if v := _m.EdgePoolID; v != nil {
+		builder.WriteString("edge_pool_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("edge_mode=")
+	builder.WriteString(_m.EdgeMode)
 	builder.WriteString(", ")
 	builder.WriteString("enabled=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Enabled))

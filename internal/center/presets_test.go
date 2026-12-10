@@ -1,7 +1,9 @@
 package center
 
 import (
+	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -113,5 +115,40 @@ func TestNewPresetsAdvancedFieldsAndChosenUsers(t *testing.T) {
 		if in.ID == stID && (in.Settings["ss_password"] == nil || in.Settings["tls_sni"] == nil) {
 			t.Fatalf("shadowtls inbound settings = %v", in.Settings)
 		}
+	}
+}
+
+func TestPresetsPreviewWithCandidatePublicHost(t *testing.T) {
+	s, admin, g := setupGate(t)
+	if err := s.Store.Ent.Gate.UpdateOneID(int(g.id)).SetPublicHost("").Exec(context.Background()); err != nil {
+		t.Fatalf("clear public_host: %v", err)
+	}
+
+	withoutHost := mustJSON(t, admin, "GET", fmt.Sprintf("/api/v1/admin/presets?gate_id=%d", g.id), nil, 200)
+	for _, raw := range withoutHost["items"].([]any) {
+		p := raw.(map[string]any)
+		if p["id"] == "vless-reality" && p["available"] != false {
+			t.Fatalf("expected vless-reality unavailable without public_host: %+v", p)
+		}
+	}
+
+	withCandidate := mustJSON(t, admin, "GET", fmt.Sprintf("/api/v1/admin/presets?gate_id=%d&public_host=203.0.113.10", g.id), nil, 200)
+	foundAvailable := false
+	for _, raw := range withCandidate["items"].([]any) {
+		p := raw.(map[string]any)
+		if p["id"] == "vless-reality" && p["available"] == true {
+			foundAvailable = true
+		}
+	}
+	if !foundAvailable {
+		t.Fatalf("expected vless-reality available with candidate public_host: %+v", withCandidate["items"])
+	}
+
+	reloaded, err := s.Store.Ent.Gate.Get(context.Background(), int(g.id))
+	if err != nil {
+		t.Fatalf("reload gate: %v", err)
+	}
+	if reloaded.PublicHost != "" {
+		t.Fatalf("expected DB public_host to remain empty, got %q", reloaded.PublicHost)
 	}
 }

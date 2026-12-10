@@ -4,11 +4,11 @@ import { hasUnsavedChanges, useUnsavedChanges } from "../lib/dirty";
 import { useId, useState } from "react";
 import { useQuery } from "../lib/query";
 import {
-  Button, CodeBlock, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, Input, Notice, PasswordInput, Segmented, Step, Steps,
+  Button, CodeBlock, Collapsible, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, Input, Notice, PasswordInput, Segmented, Step, Steps,
   SwitchField, SwitchGroup, Textarea, useConfirm,
 } from "@weir/ui";
 import { ShieldCheck } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, clause } from "../api";
 import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
@@ -65,6 +65,7 @@ function NameField({ name, setName }: { name: string; setName: (v: string) => vo
 
 // SSHInstall：填写 → 核对指纹 → 安装中 / 结果。三步在同一个位置切换，按钮不移动。
 export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost = "" }: { name: string; setName: (v: string) => void; close: () => void; done: () => void; gateId?: number; initialHost?: string }) {
+  const navigate = useNavigate();
   const [host, setHost] = useState(initialHost);
   const [initialName] = useState(name);
   const [prepareLaya, setPrepareLaya] = useState(gateId > 0);
@@ -103,7 +104,7 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
       <Step index={0} label="连接方式" status={step > 1 ? "complete" : "current"} />
       <Step index={1} label="SSH 登录" status={step > 2 ? "complete" : step === 2 ? "current" : "upcoming"} />
       <Step index={2} label="安装与上线" status={step > 3 ? "complete" : step === 3 ? "current" : "upcoming"} />
-      <Step index={3} label="选择用途" status={step === 4 ? "current" : "upcoming"} caption="可安装 Laya、创建节点或稍后配置" />
+      <Step index={3} label="选择用途" status={step === 4 ? "current" : "upcoming"} caption="创建首个节点或稍后配置" />
     </Steps>
   );
   if (job) {
@@ -112,11 +113,18 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
       <div className="stack">
         {steps}
         <JobByID id={job.id} initial={job} openLogs onFinish={(j) => { setResult(j); if (j.status === "done") done(); }} />
-        {result?.status === "done" && <Notice tone="ok">执行端已就绪。{gid ? <Link className="underline" to={objectHref({ type: "gate", id: gid })} onClick={close}>打开这台 VPS</Link> : null}。可以安装 Laya，也可以创建节点。</Notice>}
+        {result?.status === "done" && <Notice tone="ok">执行端已就绪。{gid ? <Link className="underline" to={objectHref({ type: "gate", id: gid })} onClick={close}>打开这台 VPS</Link> : null}，接下来可以在这台 VPS 上创建首个节点。</Notice>}
         {result && result.status !== "done" && <Notice tone="warn">操作未完成：{result.error}。可以改登录信息后重试，或换「复制安装命令」自己执行。</Notice>}
         <DialogFooter>
           {result && result.status !== "done" && <Button variant="outline" onClick={restart}>重新填写</Button>}
-          <Button variant={result ? "default" : "outline"} onClick={close}>{result ? "完成" : "在后台继续"}</Button>
+          {result?.status === "done" && gid > 0 ? (
+            <>
+              <Button variant="outline" onClick={close}>稍后配置</Button>
+              <Button onClick={() => { close(); navigate(`/gates?new=${gid}`); }}>去新建节点</Button>
+            </>
+          ) : (
+            <Button variant={result ? "default" : "outline"} onClick={close}>{result ? "完成" : "在后台继续"}</Button>
+          )}
         </DialogFooter>
       </div>
     );
@@ -145,9 +153,11 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
       ) : (
         <>
           <NameField name={name} setName={setName} />
-          <SwitchGroup>
-            <SwitchField placement="end" label="同时准备 Laya 部署环境" description="上线后可直接作推理节点，不要求先建代理节点" checked={prepareLaya} onCheckedChange={setPrepareLaya} />
-          </SwitchGroup>
+          <Collapsible title="高级选项">
+            <SwitchGroup>
+              <SwitchField placement="end" label="同时准备 Laya 部署环境" description="上线后可直接作推理节点，不要求先建代理节点" checked={prepareLaya} onCheckedChange={setPrepareLaya} />
+            </SwitchGroup>
+          </Collapsible>
         </>
       )}
       <div className="grid min-w-0 gap-x-[var(--weir-space-3)] gap-y-[var(--weir-gap-9)] sm:grid-cols-[minmax(0,1fr)_101px_141px]">
@@ -241,6 +251,7 @@ type Pairing = { state: "waiting" | "paired" | "online" | "expired" | "removed";
 // 按凭证的摘要查询（凭证本身不出现在网址里）；事件流连着时配对与第一次心跳由中心提醒，断开时每 3 秒查一次。
 // 等了 2 分钟还没有配对，提示在 VPS 上确认它能用 HTTPS 连到中心：连不上中心时这里不会有任何变化。
 function PairingProgress({ digest, command, close, done }: { digest: string; command: string; close: () => void; done: () => void }) {
+  const navigate = useNavigate();
   const live = useLive();
   const [since] = useState(() => Date.now());
   const q = useQuery({
@@ -257,7 +268,12 @@ function PairingProgress({ digest, command, close, done }: { digest: string; com
   if (st === "online")
     return (
       <Notice tone="ok" role="status">
-        「{q.data?.name}」已上线。<Link className="underline" to={objectHref({ type: "gate", id: q.data!.gate_id! })} onClick={() => { done(); close(); }}>打开这台 VPS</Link>。可以安装 Laya，也可以创建节点。
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            「{q.data?.name}」已上线。<Link className="underline" to={objectHref({ type: "gate", id: q.data!.gate_id! })} onClick={() => { done(); close(); }}>打开这台 VPS</Link>。
+          </span>
+          <Button size="xs" onClick={() => { done(); close(); navigate(`/gates?new=${q.data!.gate_id!}`); }}>去新建节点</Button>
+        </div>
       </Notice>
     );
   if (st === "expired") return <Notice tone="warn" role="status">这条命令已过期或已经用掉，没有配出 VPS。点「重新生成」换一条。</Notice>;

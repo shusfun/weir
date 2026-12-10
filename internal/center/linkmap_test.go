@@ -102,7 +102,8 @@ func TestLinkMapScopesAndLiveRates(t *testing.T) {
 	w := httptest.NewRecorder()
 	alice.router.ServeHTTP(w, req)
 	body := w.Body.String()
-	if !strings.Contains(body, "event: hello") || !strings.Contains(body, "event: frame") || strings.Contains(body, `"net"`) {
+	if !strings.Contains(body, "event: hello") || !strings.Contains(body, "event: frame") ||
+		!strings.Contains(body, `"live_states":{"`+itoa(gid)+`":{"state":"receiving"`) || strings.Contains(body, `"net"`) {
 		t.Fatalf("sse = %s", body)
 	}
 	if n, _ := s.Store.Ent.GateAction.Query().Count(ctx); n == 0 {

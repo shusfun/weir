@@ -50,6 +50,26 @@ func (_u *CredentialUpdate) AddNodeID(v int) *CredentialUpdate {
 	return _u
 }
 
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (_u *CredentialUpdate) SetEdgeEntryID(v string) *CredentialUpdate {
+	_u.mutation.SetEdgeEntryID(v)
+	return _u
+}
+
+// SetNillableEdgeEntryID sets the "edge_entry_id" field if the given value is not nil.
+func (_u *CredentialUpdate) SetNillableEdgeEntryID(v *string) *CredentialUpdate {
+	if v != nil {
+		_u.SetEdgeEntryID(*v)
+	}
+	return _u
+}
+
+// ClearEdgeEntryID clears the value of the "edge_entry_id" field.
+func (_u *CredentialUpdate) ClearEdgeEntryID() *CredentialUpdate {
+	_u.mutation.ClearEdgeEntryID()
+	return _u
+}
+
 // SetLinkID sets the "link_id" field.
 func (_u *CredentialUpdate) SetLinkID(v int) *CredentialUpdate {
 	_u.mutation.ResetLinkID()
@@ -356,6 +376,16 @@ func (_u *CredentialUpdate) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *CredentialUpdate) check() error {
+	if v, ok := _u.mutation.EdgeEntryID(); ok {
+		if err := credential.EdgeEntryIDValidator(v); err != nil {
+			return &ValidationError{Name: "edge_entry_id", err: fmt.Errorf(`ent: validator failed for field "Credential.edge_entry_id": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *CredentialUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *CredentialUpdate {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -363,6 +393,9 @@ func (_u *CredentialUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *Cre
 }
 
 func (_u *CredentialUpdate) sqlSave(ctx context.Context) (_node int, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(credential.Table, credential.Columns, sqlgraph.NewFieldSpec(credential.FieldID, field.TypeInt))
 	if ps := _u.mutation.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
@@ -376,6 +409,12 @@ func (_u *CredentialUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if value, ok := _u.mutation.AddedNodeID(); ok {
 		_spec.AddField(credential.FieldNodeID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.EdgeEntryID(); ok {
+		_spec.SetField(credential.FieldEdgeEntryID, field.TypeString, value)
+	}
+	if _u.mutation.EdgeEntryIDCleared() {
+		_spec.ClearField(credential.FieldEdgeEntryID, field.TypeString)
 	}
 	if value, ok := _u.mutation.LinkID(); ok {
 		_spec.SetField(credential.FieldLinkID, field.TypeInt, value)
@@ -495,6 +534,26 @@ func (_u *CredentialUpdateOne) SetNillableNodeID(v *int) *CredentialUpdateOne {
 // AddNodeID adds value to the "node_id" field.
 func (_u *CredentialUpdateOne) AddNodeID(v int) *CredentialUpdateOne {
 	_u.mutation.AddNodeID(v)
+	return _u
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (_u *CredentialUpdateOne) SetEdgeEntryID(v string) *CredentialUpdateOne {
+	_u.mutation.SetEdgeEntryID(v)
+	return _u
+}
+
+// SetNillableEdgeEntryID sets the "edge_entry_id" field if the given value is not nil.
+func (_u *CredentialUpdateOne) SetNillableEdgeEntryID(v *string) *CredentialUpdateOne {
+	if v != nil {
+		_u.SetEdgeEntryID(*v)
+	}
+	return _u
+}
+
+// ClearEdgeEntryID clears the value of the "edge_entry_id" field.
+func (_u *CredentialUpdateOne) ClearEdgeEntryID() *CredentialUpdateOne {
+	_u.mutation.ClearEdgeEntryID()
 	return _u
 }
 
@@ -817,6 +876,16 @@ func (_u *CredentialUpdateOne) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *CredentialUpdateOne) check() error {
+	if v, ok := _u.mutation.EdgeEntryID(); ok {
+		if err := credential.EdgeEntryIDValidator(v); err != nil {
+			return &ValidationError{Name: "edge_entry_id", err: fmt.Errorf(`ent: validator failed for field "Credential.edge_entry_id": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *CredentialUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder)) *CredentialUpdateOne {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -824,6 +893,9 @@ func (_u *CredentialUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder)) *
 }
 
 func (_u *CredentialUpdateOne) sqlSave(ctx context.Context) (_node *Credential, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(credential.Table, credential.Columns, sqlgraph.NewFieldSpec(credential.FieldID, field.TypeInt))
 	id, ok := _u.mutation.ID()
 	if !ok {
@@ -854,6 +926,12 @@ func (_u *CredentialUpdateOne) sqlSave(ctx context.Context) (_node *Credential, 
 	}
 	if value, ok := _u.mutation.AddedNodeID(); ok {
 		_spec.AddField(credential.FieldNodeID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.EdgeEntryID(); ok {
+		_spec.SetField(credential.FieldEdgeEntryID, field.TypeString, value)
+	}
+	if _u.mutation.EdgeEntryIDCleared() {
+		_spec.ClearField(credential.FieldEdgeEntryID, field.TypeString)
 	}
 	if value, ok := _u.mutation.LinkID(); ok {
 		_spec.SetField(credential.FieldLinkID, field.TypeInt, value)

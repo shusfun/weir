@@ -19,6 +19,8 @@ const (
 	FieldNodeID = "node_id"
 	// FieldChainID holds the string denoting the chain_id field in the database.
 	FieldChainID = "chain_id"
+	// FieldEdgeEntryID holds the string denoting the edge_entry_id field in the database.
+	FieldEdgeEntryID = "edge_entry_id"
 	// FieldAt holds the string denoting the at field in the database.
 	FieldAt = "at"
 	// FieldBytes holds the string denoting the bytes field in the database.
@@ -37,6 +39,7 @@ var Columns = []string{
 	FieldUserID,
 	FieldNodeID,
 	FieldChainID,
+	FieldEdgeEntryID,
 	FieldAt,
 	FieldBytes,
 	FieldSeconds,
@@ -56,6 +59,10 @@ func ValidColumn(column string) bool {
 var (
 	// DefaultChainID holds the default value on creation for the "chain_id" field.
 	DefaultChainID int
+	// DefaultEdgeEntryID holds the default value on creation for the "edge_entry_id" field.
+	DefaultEdgeEntryID string
+	// EdgeEntryIDValidator is a validator for the "edge_entry_id" field. It is called by the builders before save.
+	EdgeEntryIDValidator func(string) error
 	// DefaultBytes holds the default value on creation for the "bytes" field.
 	DefaultBytes int64
 	// DefaultSeconds holds the default value on creation for the "seconds" field.
@@ -85,6 +92,11 @@ func ByNodeID(opts ...sql.OrderTermOption) OrderOption {
 // ByChainID orders the results by the chain_id field.
 func ByChainID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldChainID, opts...).ToFunc()
+}
+
+// ByEdgeEntryID orders the results by the edge_entry_id field.
+func ByEdgeEntryID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEdgeEntryID, opts...).ToFunc()
 }
 
 // ByAt orders the results by the at field.

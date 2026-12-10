@@ -1,7 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { useQueries } from "@tanstack/react-query";
-import { ActionGroup, Badge, Button, Card, CardContent, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, LaneMap, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Badge, Button, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
 import { Activity, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
@@ -11,7 +9,6 @@ import { buildExitPayload, exitChoices, exitInput, exitPinErrorFields, exitSpecC
 import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { PendingExits } from "../components/pending-exits";
-import { DomainCandidates } from "../components/domain-candidates";
 import { ExitFields, exitErrorFields } from "../components/chain-exit";
 import { ExitPinBadge, ExitPinFields } from "../components/exit-pin";
 import { ExpiryBadge, ExpiryFields } from "../components/expiry-fields";
@@ -22,6 +19,7 @@ import { ExitSummary } from "../components/node-summary";
 import { WaitText } from "../components/wait";
 import { ExitProbe } from "../components/exit-probe";
 import { ExitCredentials } from "../components/exit-credentials";
+import { MainlineBar } from "../components/mainline-bar";
 
 interface RouteItem {id:number;gate_id:number;exit_id:number;domain:string;ip:string;priority:number;enabled:boolean;node_id?:number;user_id?:number;usage?:{bytes:number|null;observed_at:string|null;coverage:string;reason:string}}
 
@@ -46,13 +44,14 @@ export function ProxiesPage() {
     detail.close();
   };
 
-  useConsoleContext({ page: "代理", list: { total: items?.length ?? 0, items: (items ?? []).slice(0, 20).map((exit) => ({ type: "exit", id: exit.id, name: exitTitle(exit) })) } });
+  useConsoleContext({ page: "落地代理", list: { total: items?.length ?? 0, items: (items ?? []).slice(0, 20).map((exit) => ({ type: "exit", id: exit.id, name: exitTitle(exit) })) } });
 
   return <div className="stack">
-    <PageHeader size="data" title="代理" description={<span className="weir-sum"><span><b>{items?.length ?? "未知"}</b> 条代理记录</span><SyncLine /></span>} actions={<Button data-tour="add-proxy" onClick={() => setCreating(true)}><Plus aria-hidden />添加代理</Button>} />
+    <PageHeader size="data" title="落地代理" description={<span className="weir-sum"><span><b>{items?.length ?? "未知"}</b> 条可复用出口资料</span><SyncLine /></span>} actions={<Button data-tour="add-proxy" onClick={() => setCreating(true)}><Plus aria-hidden />添加落地代理</Button>} />
+    <MainlineBar current="proxies" />
     <div className="stack" data-tour="proxy-library">
       {catalog.isError && <State error={catalog.error} onRetry={refresh} />}
-      {!catalog.data ? !catalog.isError && <State loading /> : !owners.size ? <State empty="还没有代理" /> :
+      {!catalog.data ? !catalog.isError && <State loading /> : !owners.size ? <State empty="还没有落地代理" detail="家宽 SOCKS5、静态 ISP 或外部节点存到这里，可被多台 VPS 与链式线路复用。" /> :
         [...owners.entries()].sort(([left], [right]) => (left ?? 0) - (right ?? 0)).map(([owner, groups]) => (
           <InsetGroup key={owner ?? "system"} title={owner == null ? "系统共享" : <ObjectLink to={{ type: "user", id: owner, name: `用户 #${owner}` }} />}>
             <InsetRows as="ul">
@@ -177,46 +176,6 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem
   </InsetRow>;
 }
 
-export function RulesPage() {
-  const [params, setParams] = useSearchParams();
-  const gateId = Number(params.get("gate")) || undefined;
-  const exits = useExitCatalog(true, gateId);
-  const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as Gate[] });
-  const visible = (gates.data ?? []).filter((gate) => !gateId || gate.id === gateId);
-  const routeQueries = useQueries({ queries: visible.map((gate) => ({ queryKey: ["routes", gate.id], queryFn: async () => (await api(`/admin/gates/${gate.id}/routes`)).items as RouteItem[] })) });
-  const routes = routeQueries.flatMap((query) => query.data ?? []);
-  const routesKnown = gates.isSuccess && routeQueries.every((query) => query.isSuccess);
-  useConsoleContext({ page: "规则", list: { total: routes.length, items: routes.slice(0, 20).map((route) => ({ type: "route", id: route.id, name: route.domain || route.ip })) } });
-
-  return <div className="stack">
-    <PageHeader size="data" title="规则" description={<span className="weir-sum"><span><b>{routesKnown ? routes.length : "未知"}</b> 条分流规则</span></span>} actions={
-      <Select value={gateId ? String(gateId) : "all"} onValueChange={(value) => setParams(value === "all" ? {} : { gate: String(value) })}>
-        <SelectTrigger aria-label="入口 VPS" className="min-w-[161px]"><SelectValue>{gates.data?.find((gate) => gate.id === gateId)?.name ?? "全部 VPS"}</SelectValue></SelectTrigger>
-        <SelectContent><SelectItem value="all">全部 VPS</SelectItem>{gates.data?.map((gate) => <SelectItem key={gate.id} value={String(gate.id)}>{gate.name}</SelectItem>)}</SelectContent>
-      </Select>
-    } />
-    {gates.isPending || gates.error ? <State loading={gates.isPending && !gates.error} error={gates.error} onRetry={() => void gates.refetch()} /> : routes.length > 0 &&
-      <ExitLanes routes={routes} exits={exits.data?.items ?? []} known={routesKnown} failed={routeQueries.some((query) => query.isError)} onRetry={() => routeQueries.forEach((query) => void query.refetch())} />}
-    {visible.map((gate) => <Routes key={gate.id} gate={gate} exits={exits.data?.items.filter((exit) => exit.owner_user_id == null && (exit.gate_id == null || exit.gate_id === gate.id)) ?? []} />)}
-    <DomainCandidates gateId={gateId} />
-  </div>;
-}
-function ExitLanes({ routes, exits, known, failed, onRetry }: { routes: RouteItem[]; exits: ExitItem[]; known: boolean; failed: boolean; onRetry: () => void }) {
-  if (failed) return <Card><CardContent><State error="分流规则没有读全" onRetry={onRetry} /></CardContent></Card>;
-  if (!known) return <Card><CardContent><State loading /></CardContent></Card>;
-  const lanes = routes.filter((r) => r.enabled).map((r) => {
-    const found = exits.find((e) => e.id === r.exit_id);
-    return { id: String(r.id), from: (r.domain || r.ip || "未命名规则").split("\n")[0], to: found ? exitTitle(found) : "出口 " + r.exit_id };
-  });
-  return (
-    <Card>
-      <CardContent className="stack">
-        <div className="flex flex-wrap items-center justify-between gap-2"><strong>每类流量沿轨道流向它的出口</strong><small className="text-[var(--weir-ink-3)]">顺序由规则优先级决定，在下面的分流里改</small></div>
-        <LaneMap label="分流轨道" lanes={lanes} empty="还没有启用的分流规则" />
-      </CardContent>
-    </Card>
-  );
-}
 function ExitEditor({
   value,
   nodes,
@@ -257,7 +216,7 @@ function ExitEditor({
   );
   const affectsReferences = Boolean(old?.references.length && (specChanged || enabledChanged || pinChanged));
   const save = useFormAction(async (track) => {
-    if (affectsReferences && !await confirm({ title: "确认修改共享代理？", description: "以下对象都会受影响：" + old!.references.map(r => r.name).join("、"), confirmText: "保存并影响全部引用" })) return false;
+    if (affectsReferences && !await confirm({ title: "确认修改共享落地代理？", description: "以下对象都会受影响：" + old!.references.map(r => r.name).join("、"), confirmText: "保存并影响全部引用" })) return false;
     const payload = buildExitPayload({
       old,
       spec,
@@ -290,8 +249,8 @@ function ExitEditor({
       if (r !== false && !(r as ExitItem | undefined)?.applications?.some(item => item.status !== "applied")) saved();
     },
   });
-  useConsoleContext({ dialog: { title: old ? "编辑代理" : "添加代理" } });
-  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{old ? "编辑代理" : "添加代理"}</DialogTitle><DialogDescription>保存可供节点与分流规则复用的连接资料；仅改到期或备注不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}><ExitFields savedSecrets={old?.kind === spec.kind ? { password: old.has_password, link: old.has_link } : undefined} admin={!old?.owner_user_id} sourcePath={old?.owner_user_id ? `/admin/users/${old.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点" />{old && <ExitCredentials exit={old} />}
+  useConsoleContext({ dialog: { title: old ? "编辑落地代理" : "添加落地代理" } });
+  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{old ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期或备注不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}><ExitFields savedSecrets={old?.kind === spec.kind ? { password: old.has_password, link: old.has_link } : undefined} admin={!old?.owner_user_id} sourcePath={old?.owner_user_id ? `/admin/users/${old.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点" />{old && <ExitCredentials exit={old} />}
     {supportsPin && (
       <FormSection title="单源入口锁定">
         <ExitPinFields
@@ -327,14 +286,16 @@ function ExitEditor({
         />
       </FormSection>
     )}
-    <SwitchGroup><SwitchField placement="end" label="启用此代理" description="关闭后不可被新建节点与分流规则选用" checked={enabled} onCheckedChange={setEnabled} /></SwitchGroup>{affectsReferences ? <Notice>影响对象：{old!.references.map(r => r.name).join("、")}</Notice> : null}{applications?.length ? <Notice>{applications.map(item => `${item.name ?? `VPS ${item.gate_id}`}：${item.status === "applied" ? "已替换" : item.status === "waiting" ? "等待重试" : item.status === "kept" ? "保留原配置" : "未应用"}${item.reason ? `，${item.reason}` : ""}`).join("；")}</Notice> : null}<DialogFooter error={save.error} status={<WaitText wait={save.wait} />}><Button type="button" variant="ghost" onClick={close} disabled={save.busy}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></DialogFooter></Form></DialogContent></Dialog>;
+    <SwitchGroup><SwitchField placement="end" label="启用此落地代理" description="关闭后不可被新建节点与分流规则选用" checked={enabled} onCheckedChange={setEnabled} /></SwitchGroup>{affectsReferences ? <Notice>影响对象：{old!.references.map(r => r.name).join("、")}</Notice> : null}{applications?.length ? <Notice>{applications.map(item => `${item.name ?? `VPS ${item.gate_id}`}：${item.status === "applied" ? "已替换" : item.status === "waiting" ? "等待重试" : item.status === "kept" ? "保留原配置" : "未应用"}${item.reason ? `，${item.reason}` : ""}`).join("；")}</Notice> : null}<DialogFooter error={save.error} status={<WaitText wait={save.wait} />}><Button type="button" variant="ghost" onClick={close} disabled={save.busy}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></DialogFooter></Form></DialogContent></Dialog>;
 }
-function Routes({gate,exits}:{gate:Gate;exits:ExitItem[]}) {
+export function GateServerRoutes({gate}:{gate:Gate}) {
+  const catalog=useExitCatalog(true, gate.id);
+  const exits=catalog.data?.items.filter((exit)=>exit.owner_user_id==null&&(exit.gate_id==null||exit.gate_id===gate.id))??[];
   const base=`/admin/gates/${gate.id}/routes`;
   const q=useQuery({queryKey:["routes",gate.id],queryFn:async()=>(await api(base)).items as RouteItem[]});
   const [edit,setEdit]=useState<RouteItem|"new"|null>(null), confirm=useConfirm();
   const action=useRowAction<number>({refetch:()=>q.refetch(),invalidate:[["exits"]]});
-  return <InsetGroup title={gate.name} actions={<Button size="sm" variant="outline" onClick={()=>setEdit("new")}><Plus />添加规则</Button>}>{!q.data?<State loading={q.isPending} error={q.error} onRetry={()=>q.refetch()}/>:!q.data.length?<State empty="还没有分流规则"/>:<InsetRows>{q.data.map(r=><InsetRow key={r.id} {...dataObject({type:"route",id:r.id})} className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 space-y-1 break-words"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-meta text-[var(--weir-ink-3)]">#{r.priority}</span><strong className="font-mono text-body">{[r.domain, r.ip].filter(Boolean).join(" · ")}</strong><Badge variant="soft" tone={r.enabled ? "info" : "neutral"}>⇢ {exits.find(e=>e.id===r.exit_id)?exitTitle(exits.find(e=>e.id===r.exit_id)!):`代理 #${r.exit_id}`}{!r.enabled&&" · 停用"}</Badge></div><small className="block text-[var(--weir-ink-3)]" title={r.usage?.reason}>近 30 天 {r.usage?.bytes == null ? "用量未知" : bytes(r.usage.bytes)} · {r.usage?.coverage === "native" ? "原生计数" : r.usage?.coverage === "partial" ? "部分覆盖" : "尚无观测"}{r.usage?.observed_at && ` · ${new Date(r.usage.observed_at).toLocaleString()}`}</small></div><ActionGroup wrap={false}><Button size="sm" variant="outline" onClick={()=>setEdit(r)}><Pencil />编辑</Button><Button size="icon-sm" variant="ghost" aria-label={`删除规则 #${r.priority}`} onClick={async()=>{if(await confirm({title:"删除分流规则？",tone:"danger",confirmText:"删除"}))void action.run(r.id,()=>api(`${base}/${r.id}`,"DELETE"),"已删除");}}><Trash2 /></Button></ActionGroup></InsetRow>)}</InsetRows>}{edit&&<RouteEditor value={edit} base={base} gateId={gate.id} close={()=>setEdit(null)} saved={()=>{setEdit(null);void q.refetch();}}/>}</InsetGroup>;
+  return <InsetGroup title="服务端出站路由" description="仅在直接分享裸节点链接、或需要在服务端封堵黑洞目标时使用。" actions={<Button size="sm" variant="outline" onClick={()=>setEdit("new")}><Plus />添加规则</Button>}>{!q.data?<State loading={q.isPending} error={q.error} onRetry={()=>q.refetch()}/>:!q.data.length?<State empty="还没有服务端路由规则"/>:<InsetRows>{q.data.map(r=><InsetRow key={r.id} {...dataObject({type:"route",id:r.id})} className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 space-y-1 break-words"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-meta text-[var(--weir-ink-3)]">#{r.priority}</span><strong className="font-mono text-body">{[r.domain, r.ip].filter(Boolean).join(" · ")}</strong><Badge variant="soft" tone={r.enabled ? "info" : "neutral"}>⇢ {exits.find(e=>e.id===r.exit_id)?exitTitle(exits.find(e=>e.id===r.exit_id)!):`出口 #${r.exit_id}`}{!r.enabled&&" · 停用"}</Badge></div><small className="block text-[var(--weir-ink-3)]" title={r.usage?.reason}>近 30 天 {r.usage?.bytes == null ? "用量未知" : bytes(r.usage.bytes)} · {r.usage?.coverage === "native" ? "原生计数" : r.usage?.coverage === "partial" ? "部分覆盖" : "尚无观测"}{r.usage?.observed_at && ` · ${new Date(r.usage.observed_at).toLocaleString()}`}</small></div><ActionGroup wrap={false}><Button size="sm" variant="outline" onClick={()=>setEdit(r)}><Pencil />编辑</Button><Button size="icon-sm" variant="ghost" aria-label={`删除规则 #${r.priority}`} onClick={async()=>{if(await confirm({title:"删除服务端路由规则？",tone:"danger",confirmText:"删除"}))void action.run(r.id,()=>api(`${base}/${r.id}`,"DELETE"),"已删除");}}><Trash2 /></Button></ActionGroup></InsetRow>)}</InsetRows>}{edit&&<RouteEditor value={edit} base={base} gateId={gate.id} close={()=>setEdit(null)} saved={()=>{setEdit(null);void q.refetch();}}/>}</InsetGroup>;
 }
 function RouteEditor({value,base,gateId,close,saved}:{value:RouteItem|"new";base:string;gateId:number;close:()=>void;saved:()=>void}) {
   const catalog = useExitCatalog(true);
@@ -342,6 +303,6 @@ function RouteEditor({value,base,gateId,close,saved}:{value:RouteItem|"new";base
   const old=value==="new"?undefined:value;
   const [v,setV]=useState({exit_id:old?.exit_id??0,domain:old?.domain??"",ip:old?.ip??"",priority:old?.priority??0,enabled:old?.enabled??true,node_id:old?.node_id,user_id:old?.user_id});
   const save=useFormAction(()=>api(old?`${base}/${old.id}`:base,old?"PATCH":"POST",v),{fields:{exit_not_allowed:"exit_id",invalid_route_match:"domain",invalid_priority:"priority"},invalidate:[["exits"]],onSuccess:saved});
-  useConsoleContext({dialog:{title:"分流规则"}});
-  return <Dialog open onOpenChange={o=>!o&&!save.busy&&close()}><DialogContent size="md"><DialogTitle>{old ? "编辑分流规则" : "添加分流规则"}</DialogTitle><DialogDescription>域名或 IP 至少填一项（每行一条）；整个节点的默认出口请在节点编辑中设置。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={()=>void save.submit()}><div className="grid min-w-0 gap-x-[var(--weir-space-3)] gap-y-[var(--weir-gap-9)] sm:grid-cols-[minmax(0,1fr)_131px]"><Field label="目标出口" name="exit_id" required><Select required value={v.exit_id?String(v.exit_id):""} onValueChange={id=>setV({...v,exit_id:Number(id)})}><SelectTrigger><SelectValue>{exits.find(e=>e.id===v.exit_id)?<ExitSummary exit={exits.find(e=>e.id===v.exit_id)!} />:"请选择"}</SelectValue></SelectTrigger><SelectContent>{exits.map(e=><SelectItem key={e.id} value={String(e.id)}><ExitSummary exit={e} /></SelectItem>)}</SelectContent></Select></Field><Field label="优先级" name="priority" hint="越小越优先"><Input type="number" min={0} max={100000} value={v.priority} onChange={e=>setV({...v,priority:Number(e.target.value)})}/></Field></div>{!catalog.data ? <State loading={catalog.isPending} error={catalog.error} onRetry={()=>catalog.refetch()}/> : !exits.length && <State empty="没有可选的出口" detail="请先在「代理」页添加并启用出口。"/>}<FormGrid><Field label="匹配域名" name="domain" hint="例如 openai.com" customError={!v.domain.trim()&&!v.ip.trim()?"域名或 IP 至少填一项":""}><Textarea rows={4} mono value={v.domain} onChange={e=>setV({...v,domain:e.target.value})}/></Field><Field label="匹配 IP / CIDR" name="ip" hint="例如 1.1.1.0/24"><Textarea rows={4} mono value={v.ip} onChange={e=>setV({...v,ip:e.target.value})}/></Field></FormGrid><SwitchGroup><SwitchField placement="end" label="启用此规则" checked={v.enabled} onCheckedChange={enabled=>setV({...v,enabled})}/></SwitchGroup><DialogFooter error={save.error}><Button type="button" variant="ghost" onClick={close}>取消</Button><Button type="submit" busy={save.busy}>保存</Button></DialogFooter></Form></DialogContent></Dialog>;
+  useConsoleContext({dialog:{title:"服务端路由规则"}});
+  return <Dialog open onOpenChange={o=>!o&&!save.busy&&close()}><DialogContent size="md"><DialogTitle>{old ? "编辑服务端路由规则" : "添加服务端路由规则"}</DialogTitle><DialogDescription>域名或 IP 至少填一项（每行一条）；整个节点的默认出口请在节点编辑中设置。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={()=>void save.submit()}><div className="grid min-w-0 gap-x-[var(--weir-space-3)] gap-y-[var(--weir-gap-9)] sm:grid-cols-[minmax(0,1fr)_131px]"><Field label="目标出口" name="exit_id" required><Select required value={v.exit_id?String(v.exit_id):""} onValueChange={id=>setV({...v,exit_id:Number(id)})}><SelectTrigger><SelectValue>{exits.find(e=>e.id===v.exit_id)?<ExitSummary exit={exits.find(e=>e.id===v.exit_id)!} />:"请选择"}</SelectValue></SelectTrigger><SelectContent>{exits.map(e=><SelectItem key={e.id} value={String(e.id)}><ExitSummary exit={e} /></SelectItem>)}</SelectContent></Select></Field><Field label="优先级" name="priority" hint="越小越优先"><Input type="number" min={0} max={100000} value={v.priority} onChange={e=>setV({...v,priority:Number(e.target.value)})}/></Field></div>{!catalog.data ? <State loading={catalog.isPending} error={catalog.error} onRetry={()=>catalog.refetch()}/> : !exits.length && <State empty="没有可选的出口" detail="请先在「落地代理」页添加并启用出口。"/>}<FormGrid><Field label="匹配域名" name="domain" hint="例如 openai.com" customError={!v.domain.trim()&&!v.ip.trim()?"域名或 IP 至少填一项":""}><Textarea rows={4} mono value={v.domain} onChange={e=>setV({...v,domain:e.target.value})}/></Field><Field label="匹配 IP / CIDR" name="ip" hint="例如 1.1.1.0/24"><Textarea rows={4} mono value={v.ip} onChange={e=>setV({...v,ip:e.target.value})}/></Field></FormGrid><SwitchGroup><SwitchField placement="end" label="启用此规则" checked={v.enabled} onCheckedChange={enabled=>setV({...v,enabled})}/></SwitchGroup><DialogFooter error={save.error}><Button type="button" variant="ghost" onClick={close}>取消</Button><Button type="submit" busy={save.busy}>保存</Button></DialogFooter></Form></DialogContent></Dialog>;
 }

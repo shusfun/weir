@@ -3,11 +3,13 @@ package center
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	neturl "net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/subscription"
@@ -391,4 +393,116 @@ func TestCreateNodeWithoutKernelReportsKernelUnavailable(t *testing.T) {
 	if w.Code != 409 || !strings.Contains(w.Body.String(), `"kernel_unavailable"`) || !strings.Contains(w.Body.String(), "xray") {
 		t.Fatalf("create without kernel = %d %s", w.Code, w.Body.String())
 	}
+}
+
+func TestNodeListeningPortPreflight(t *testing.T) {
+	s, admin, g := setupGate(t)
+	gid := int(g.id)
+	occupied := 23123
+	s.Store.Ent.Gate.UpdateOneID(gid).SetListeningPorts([]map[string]any{{"port": occupied, "proto": "tcp", "process": "nginx"}}).ExecX(t.Context())
+	path := "/api/v1/admin/nodes"
+	request := map[string]any{"gate_id": gid, "preset": "ss2022", "port": occupied, "skip_probe": true}
+	w := admin.do("POST", path, request, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "port_in_use_on_gate") {
+		t.Fatalf("create occupied port: %d %s", w.Code, w.Body.String())
+	}
+	request["port"] = 23124
+	created := mustJSON(t, admin, "POST", path, request, 200)
+	id := itoa(int(created["id"].(float64)))
+	w = admin.do("PATCH", path+"/"+id, map[string]any{"port": occupied, "skip_probe": true}, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "port_in_use_on_gate") {
+		t.Fatalf("update occupied port: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestNodeEdgePortAllocationAndConflictRecovery(t *testing.T) {
+	s, admin, fake := setupGate(t)
+	ctx := t.Context()
+	g := s.Store.Ent.Gate.GetX(ctx, int(fake.id))
+	cert := s.Store.Ent.Certificate.Create().SetName("test cert").SetDomain("origin.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
+	pool := s.Store.Ent.EdgePool.Create().SetName("优选池").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
+	const path = "/api/v1/admin/nodes"
+	mustJSON(t, admin, "POST", path, map[string]any{"gate_id": g.ID, "preset": "ss2022", "port": 2053, "skip_probe": true}, 200)
+	g.Update().SetListeningPorts([]map[string]any{{"port": 8443}}).ExecX(ctx)
+	req := map[string]any{"gate_id": g.ID, "preset": "vless-grpc-tls", "cert_id": cert.ID, "port": 443, "skip_probe": true,
+		"edge_mode": "edge+direct", "edge_pool_id": pool.ID, "settings": map[string]any{"cdn_host": "cdn.example.test"}}
+	if out := mustJSON(t, admin, "POST", path, req, 409); !strings.Contains(jsonText(out), `"invalid_port"`) {
+		t.Fatal(out)
+	}
+	delete(req, "port")
+	created := mustJSON(t, admin, "POST", path, req, 200)
+	id := int(created["id"].(float64))
+	if n := s.Store.Ent.Node.GetX(ctx, id); nodePort(n) != 2083 {
+		t.Fatalf("auto-assigned port = %d, want 2083", nodePort(n))
+	}
+	if out := mustJSON(t, admin, "PATCH", path+"/"+itoa(id), map[string]any{"port": 443, "skip_probe": true}, 409); !strings.Contains(jsonText(out), `"invalid_port"`) {
+		t.Fatal(out)
+	}
+	if err := s.resolvePortConflict(ctx, g, 2083); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Store.Ent.Node.GetX(ctx, id); nodePort(n) != 2087 {
+		t.Fatalf("conflict recovery port = %d, want 2087", nodePort(n))
+	}
+	g.Update().SetListeningPorts([]map[string]any{{"port": 8443}, {"port": 2083}, {"port": 2096}}).ExecX(ctx)
+	if out := mustJSON(t, admin, "POST", path, req, 422); !strings.Contains(jsonText(out), `"edge_no_free_port"`) {
+		t.Fatal(out)
+	}
+	if err := s.resolvePortConflict(ctx, g, 2087); !errors.Is(err, errEdgeNoFreePort) {
+		t.Fatalf("exhausted conflict recovery: %v", err)
+	}
+	if n := s.Store.Ent.Node.GetX(ctx, id); nodePort(n) != 2087 {
+		t.Fatalf("failed conflict recovery updated port to %d", nodePort(n))
+	}
+}
+
+func TestNodeLegacyEdgePortCanBeDisabledAndMigrated(t *testing.T) {
+	s, admin, fake := setupGate(t)
+	ctx := t.Context()
+	cert := s.Store.Ent.Certificate.Create().SetName("test cert").SetDomain("origin.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
+	pool := s.Store.Ent.EdgePool.Create().SetName("旧优选池").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
+	to := s.Store.Ent.EdgePool.Create().SetName("另一个优选池").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
+	const nodes = "/api/v1/admin/nodes"
+	created := mustJSON(t, admin, "POST", nodes, map[string]any{"gate_id": int(fake.id), "preset": "vless-grpc-tls", "cert_id": cert.ID, "port": 2053, "skip_probe": true,
+		"edge_mode": "edge+direct", "edge_pool_id": pool.ID, "settings": map[string]any{"cdn_host": "cdn.example.test"}}, 200)
+	id := int(created["id"].(float64))
+	path := nodes + "/" + itoa(id)
+	s.Store.Ent.Node.UpdateOneID(id).SetPort(443).ExecX(ctx)
+	mustJSON(t, admin, "PATCH", path, map[string]any{"enabled": false}, 200)
+	check := func(t *testing.T, enabled bool, port int, mode string, poolID int) {
+		t.Helper()
+		got := s.Store.Ent.Node.GetX(ctx, id)
+		if got.Enabled != enabled || nodePort(got) != port || got.EdgeMode != mode || got.CertID == nil || *got.CertID != cert.ID ||
+			nodeSetting(got.Settings, "cdn_host") != "cdn.example.test" ||
+			(poolID == 0 && got.EdgePoolID != nil || poolID > 0 && (got.EdgePoolID == nil || *got.EdgePoolID != poolID)) {
+			t.Fatalf("node state: %+v", got)
+		}
+	}
+	check(t, false, 443, "edge+direct", pool.ID)
+	mustJSON(t, admin, "PATCH", path, map[string]any{"enabled": false, "port": 443, "edge_mode": "edge+direct", "edge_pool_id": pool.ID,
+		"cert_id": cert.ID, "settings": map[string]any{"cdn_host": "cdn.example.test"}}, 200)
+	for _, change := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"reenable", map[string]any{"enabled": true}},
+		{"port", map[string]any{"port": 12345}},
+		{"mode", map[string]any{"edge_mode": "edge"}},
+		{"pool", map[string]any{"edge_pool_id": to.ID}},
+		{"settings", map[string]any{"settings": map[string]any{"cdn_host": "other.example.test"}}},
+		{"cert", map[string]any{"cert_id": s.Store.Ent.Certificate.Create().SetName("second test cert").SetDomain(cert.Domain).SetSource(certificate.SourceUpload).
+			SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx).ID}},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			if out := mustJSON(t, admin, "PATCH", path, change.body, 422); !strings.Contains(jsonText(out), `"edge_invalid_port"`) {
+				t.Fatal(out)
+			}
+			check(t, false, 443, "edge+direct", pool.ID)
+		})
+	}
+	mustJSON(t, admin, "PATCH", path, map[string]any{"port": 2053, "enabled": true}, 200)
+	check(t, true, 2053, "edge+direct", pool.ID)
+	s.Store.Ent.Node.UpdateOneID(id).SetPort(443).ExecX(ctx)
+	mustJSON(t, admin, "PATCH", path, map[string]any{"edge_mode": "off"}, 200)
+	check(t, true, 443, "off", 0)
 }

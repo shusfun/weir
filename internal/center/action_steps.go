@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +17,277 @@ import (
 	"github.com/shusfun/weir/internal/ai"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/link"
+	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/user"
+	"github.com/shusfun/weir/packages/contracts"
 )
+
+type edgeDraftKey struct{}
+
+var errEdgeDraftStale = errors.New("优选入口或关联节点已变更")
+
+type edgeDraftSnapshot struct {
+	PoolRevision int                       `json:"pool_revision"`
+	Entries      []contracts.EdgePoolEntry `json:"entries"`
+	NodeVersion  string                    `json:"node_version"`
+	NodeIDs      []int                     `json:"node_ids"`
+	Mode         string                    `json:"mode"`
+	CDNHost      any                       `json:"cdn_host,omitempty"`
+}
+
+type edgeDraftGuard struct {
+	poolID, poolRevision int
+	nodeID               int
+	nodeVersion          string
+	nodeIDs              []int
+	checkMembership      bool
+	savedPool            *ent.EdgePool
+	savedNode            *ent.Node
+}
+
+func edgeNodeVersion(n *ent.Node) string {
+	return version([]any{n.ID, n.GateID, n.Name, n.Enabled, n.Role, n.Protocol, n.Kernel, nodePort(n), n.Settings, n.CertID, n.ExitID, n.EdgeMode, n.EdgePoolID})
+}
+
+func edgeNodeIDs(ctx context.Context, db *ent.Client, id int) ([]int, error) {
+	return db.Node.Query().Where(node.EdgePoolIDEQ(id)).Order(node.ByID()).IDs(ctx)
+}
+
+func (g *edgeDraftGuard) checkNode(ctx context.Context, db *ent.Client, id int) error {
+	n, err := db.Node.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	p, err := db.EdgePool.Get(ctx, g.poolID)
+	if err != nil {
+		return err
+	}
+	if g.nodeVersion != edgeNodeVersion(n) || g.poolRevision != p.Revision {
+		return errEdgeDraftStale
+	}
+	return nil
+}
+
+func (g *edgeDraftGuard) checkPool(ctx context.Context, db *ent.Client, id, revision int) error {
+	if g.poolID != id || g.poolRevision != revision {
+		return errEdgeDraftStale
+	}
+	if g.checkMembership {
+		ids, err := edgeNodeIDs(ctx, db, id)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(ids, g.nodeIDs) {
+			return errEdgeDraftStale
+		}
+		n, err := db.Node.Get(ctx, g.nodeID)
+		if err != nil {
+			return err
+		}
+		if edgeNodeVersion(n) != g.nodeVersion {
+			return errEdgeDraftStale
+		}
+	}
+	return nil
+}
+
+func edgeStepTarget(st *DraftStep) (nodeID, poolID int, entryID string) {
+	entryID, _ = st.Args["edge_entry_id"].(string)
+	return intArg(st.Args, "node_id"), intArg(st.Args, "edge_pool_id"), entryID
+}
+
+func edgeDraftEntries(st *DraftStep, p *ent.EdgePool) ([]contracts.EdgePoolEntry, error) {
+	_, _, entryID := edgeStepTarget(st)
+	entry, ok := edgeEntry(p, entryID)
+	if !ok || !entry.Enabled {
+		return nil, errors.New("入口不存在或已停用")
+	}
+	entries := slices.Clone(p.Entries)
+	for i := range entries {
+		if entries[i].ID == entryID {
+			entries[i].Enabled = false
+			break
+		}
+	}
+	if st.Action == "edge.replace_entry" {
+		addr, _ := st.Args["addr"].(string)
+		addr = normalizeEdgeAddr(addr)
+		if addr == "" || addr == entry.Addr {
+			return nil, errors.New("替换入口须使用不同的公网地址")
+		}
+		known := false
+		for i := range entries {
+			if entries[i].Addr == addr {
+				if entries[i].Enabled {
+					return nil, errors.New("替换地址已在入口池启用")
+				}
+				entries[i].Enabled, known = true, true
+				break
+			}
+		}
+		if !known {
+			entries = append(entries, contracts.EdgePoolEntry{Addr: addr, Label: entry.Label, Enabled: true})
+		}
+	}
+	if enabledEdgeCount(entries) == 0 {
+		return nil, errors.New("入口池至少要保留一个启用的入口")
+	}
+	return entries, nil
+}
+
+func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
+	nodeID, poolID, _ := edgeStepTarget(st)
+	if p.edgeTargets[poolID] {
+		return errors.New("一份草稿中同一优选入口池只能调整一次")
+	}
+	if p.edgeTargets == nil {
+		p.edgeTargets = map[int]bool{}
+	}
+	p.edgeTargets[poolID] = true
+	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	if !n.Enabled || !supportsNodeEdge(n) {
+		return errors.New("节点未启用或协议不支持 Cloudflare 优选")
+	}
+	pool, err := s.Store.Ent.EdgePool.Get(ctx, poolID)
+	if err != nil {
+		return err
+	}
+	actor, err := s.systemActor(ctx)
+	if err != nil {
+		return err
+	}
+	before := &edgeDraftSnapshot{PoolRevision: pool.Revision, Entries: pool.Entries, NodeVersion: edgeNodeVersion(n), Mode: n.EdgeMode, CDNHost: n.Settings["cdn_host"]}
+	guard := &edgeDraftGuard{poolID: pool.ID, poolRevision: pool.Revision, nodeID: n.ID, nodeVersion: before.NodeVersion}
+	actor.Request = actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, guard))
+	if st.Action == "edge.enable" {
+		if n.EdgePoolID != nil || n.EdgeMode != "" && n.EdgeMode != "off" || enabledEdgeCount(pool.Entries) == 0 {
+			return errors.New("仅能为尚未启用优选的节点绑定有可用入口的池")
+		}
+		before.NodeIDs = []int{nodeID}
+		body := map[string]any{"edge_mode": "edge+direct", "edge_pool_id": poolID, "settings": map[string]any{"cdn_host": st.Args["cdn_host"]}, "skip_probe": true}
+		if code, out := call(actor, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, true); code >= 400 {
+			return handlerError(code, out)
+		}
+	} else {
+		if n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "" {
+			return errors.New("节点未使用所选优选入口池")
+		}
+		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
+		if err != nil {
+			return err
+		}
+		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
+		entries, err := edgeDraftEntries(st, pool)
+		if err != nil {
+			return err
+		}
+		if code, out := call(actor, s.saveEdgePool, "PATCH", pathOf("id", itoa(poolID)), nil, edgePoolRequest{Entries: &entries}, true); code >= 400 {
+			return handlerError(code, out)
+		}
+	}
+	if p.confirm && st.EdgeBefore != nil && (st.EdgeBefore.NodeVersion != before.NodeVersion || st.EdgeBefore.PoolRevision != before.PoolRevision || !slices.Equal(st.EdgeBefore.NodeIDs, before.NodeIDs)) {
+		return errEdgeDraftStale
+	}
+	st.EdgeBefore = before
+	st.Preview = []string{fmt.Sprintf("入口池 #%d，版本 %d，涉及 %d 个节点；复测未确认改善时回退", poolID, pool.Revision, len(before.NodeIDs))}
+	for i := range st.Fields {
+		f := &st.Fields[i]
+		if f.Key == "edge_entry_id" {
+			entryID, _ := st.Args["edge_entry_id"].(string)
+			if entry, ok := edgeEntry(pool, entryID); ok {
+				f.Before = entry.Label + " · " + entry.Addr
+			}
+		}
+	}
+	return nil
+}
+
+func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
+	nodeID, poolID, _ := edgeStepTarget(st)
+	before := st.EdgeBefore
+	if before == nil {
+		return nil, errEdgeDraftStale
+	}
+	finish := operationStage(ctx, "edge.draft.apply", "node_id", nodeID, "edge_pool_id", poolID)
+	guard := &edgeDraftGuard{poolID: poolID, poolRevision: before.PoolRevision, nodeID: nodeID, nodeVersion: before.NodeVersion, nodeIDs: before.NodeIDs, checkMembership: st.Action != "edge.enable"}
+	actor := x.actor.Copy()
+	actor.Request = x.actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, guard))
+	apply := func(c *gin.Context) (int, map[string]any) {
+		if st.Action == "edge.enable" {
+			body := map[string]any{"edge_mode": "edge+direct", "edge_pool_id": poolID, "settings": map[string]any{"cdn_host": st.Args["cdn_host"]}, "skip_probe": true}
+			return call(c, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, false)
+		}
+		entries, err := edgeDraftEntries(st, &ent.EdgePool{Entries: before.Entries})
+		if err != nil {
+			return 422, map[string]any{"error": map[string]any{"code": err.Error()}}
+		}
+		return call(c, s.saveEdgePool, "PATCH", pathOf("id", itoa(poolID)), nil, edgePoolRequest{Entries: &entries}, false)
+	}
+	code, out := apply(actor)
+	undo := func(ctx context.Context) (err error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		finish := operationStage(ctx, "edge.draft.rollback", "node_id", nodeID, "edge_pool_id", poolID)
+		defer func() { finish(err) }()
+		restore := &edgeDraftGuard{poolID: poolID, poolRevision: guard.poolRevision}
+		actor := x.actor.Copy()
+		actor.Request = x.actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, restore))
+		var code int
+		var out map[string]any
+		if guard.savedNode != nil {
+			restore.nodeVersion = edgeNodeVersion(guard.savedNode)
+			body := map[string]any{"edge_mode": firstNonEmpty(before.Mode, "off"), "settings": map[string]any{"cdn_host": before.CDNHost}, "skip_probe": true}
+			code, out = call(actor, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, false)
+		} else if guard.savedPool != nil {
+			restore.poolRevision = guard.savedPool.Revision
+			restore.nodeID, restore.nodeVersion = nodeID, before.NodeVersion
+			restore.nodeIDs, restore.checkMembership = before.NodeIDs, guard.checkMembership
+			code, out = call(actor, s.saveEdgePool, "PATCH", pathOf("id", itoa(poolID)), nil, edgePoolRequest{Entries: &before.Entries}, false)
+		}
+		if code >= 400 {
+			return handlerError(code, out)
+		}
+		return nil
+	}
+	if code >= 400 {
+		err := errors.Join(handlerError(code, out), undo(context.WithoutCancel(ctx)))
+		finish(err)
+		return nil, err
+	}
+	st.edgeAfter = guard
+	finish(nil)
+	return undo, nil
+}
+
+func proposeEdgeChange(ctx context.Context, s *Server, source string, args map[string]any) (any, error) {
+	action, _ := args["action"].(string)
+	explain, _ := args["explain"].(string)
+	if strings.TrimSpace(explain) == "" {
+		return nil, errors.New("请填写起草理由")
+	}
+	stepArgs := map[string]any{}
+	for k, v := range args {
+		if k != "action" && k != "explain" && k != "dry_run" {
+			stepArgs[k] = v
+		}
+	}
+	step := DraftStep{Action: action, Args: stepArgs}
+	if args["dry_run"] == false {
+		d, err := s.submitActionDraft(ctx, source, explain, []DraftStep{step})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"draft_id": d.ID, "status": "pending_confirmation", "dry_run": false}, nil
+	}
+	d := &Draft{Source: source, Steps: []DraftStep{step}}
+	if err := s.planDraft(ctx, d, false); err != nil {
+		return nil, err
+	}
+	return map[string]any{"dry_run": true, "preview": d.Steps[0].Preview}, nil
+}
 
 // invoke 以确认者的身份调用手动操作的处理函数：同一份校验、同一份写入、同一条审计。
 // 请求只在进程内构造，不经过路由，外部无法伪造。

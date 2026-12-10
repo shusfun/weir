@@ -1,14 +1,17 @@
 package center
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 var countryShortNames = map[string]string{
@@ -46,6 +49,8 @@ type subscriptionEntry struct {
 	credential *ent.Credential
 	chain      *ent.Chain
 	exit       *ent.Exit
+	edge       *contracts.EdgePoolEntry
+	edgeOrder  int
 }
 
 func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]subscriptionEntry, error) {
@@ -74,6 +79,7 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 		}
 	}
 	out := []subscriptionEntry{}
+	pools := map[int]*ent.EdgePool{}
 	for _, c := range creds {
 		if authorized[c.NodeID] == nil {
 			continue
@@ -91,6 +97,29 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 			continue
 		}
 		e := subscriptionEntry{Entry: Entry{NodeID: n.ID, Protocol: n.Protocol, Type: typ, Host: g.PublicHost, Port: nodePort(n), UUID: c.UUID, Password: c.Password}, node: n, gate: g, credential: c}
+		if id := edgeID(c); id != "" {
+			pool, loaded := pools[n.ID]
+			if !loaded {
+				pool, err = s.nodeEdgePool(ctx, n)
+				if err != nil {
+					return nil, err
+				}
+				pools[n.ID] = pool
+			}
+			line, ok := edgeEntry(pool, id)
+			if !ok || !line.Enabled {
+				continue
+			}
+			e.edge, e.EdgeEntryID, e.Host = &line, id, line.Addr
+			for rank, candidate := range pool.Entries {
+				if candidate.ID == id {
+					e.edgeOrder = rank + 1
+					break
+				}
+			}
+		} else if n.EdgeMode == "edge" {
+			continue
+		}
 		eid := n.ExitID
 		if c.ChainID != nil {
 			if !u.AllowChain {
@@ -114,6 +143,9 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 		if e.chain != nil && ex.PolicyType == "" {
 			e.Ref = "chain:" + itoa(e.ChainID)
 		}
+		if e.EdgeEntryID != "" {
+			e.Ref += ":edge:" + e.EdgeEntryID
+		}
 		e.exit = ex
 		supported, known := s.exitUDPOnGate(ctx, eid, n.GateID, map[int]bool{})
 		if e.chain == nil {
@@ -128,19 +160,60 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 		e.Chained = ex.Kind != "freedom"
 		out = append(out, e)
 	}
+	slices.SortStableFunc(out, func(a, b subscriptionEntry) int {
+		if a.NodeID != b.NodeID {
+			return cmp.Compare(a.NodeID, b.NodeID)
+		}
+		if a.ChainID != b.ChainID {
+			return cmp.Compare(a.ChainID, b.ChainID)
+		}
+		return cmp.Compare(a.edgeOrder, b.edgeOrder)
+	})
 	return out, nil
 }
 
 func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionEntry) {
+	type nodeKey struct {
+		gateID, nodeID int
+		node           *ent.Node
+	}
+	defaultByNode := map[nodeKey]bool{}
+	defaultCount := map[int]int{}
+	defaultNames := make([]bool, len(es))
+	for i, e := range es {
+		if e.gate == nil || e.node == nil || e.chain != nil || e.Chained || e.exit != nil && e.exit.Kind != "freedom" {
+			continue
+		}
+		key := nodeKey{gateID: e.gate.ID, nodeID: e.node.ID}
+		if key.nodeID == 0 {
+			key.node = e.node
+		}
+		defaultName, seen := defaultByNode[key]
+		if !seen {
+			defaultName = s.isDefaultDirectNodeName(ctx, e.node, e.gate, e.exit)
+			defaultByNode[key] = defaultName
+			if defaultName {
+				defaultCount[e.gate.ID]++
+			}
+		}
+		defaultNames[i] = defaultName
+	}
 	counts := map[string]int{}
 	for i := range es {
 		e := &es[i]
-		prefix := "[直连] "
-		if e.Chained {
-			prefix = "[链式] "
+		defaultName := defaultNames[i]
+		if e.chain != nil || e.Chained {
+			defaultName = s.isDefaultDirectNodeName(ctx, e.node, e.gate, e.exit)
 		}
-		label := s.nodeDisplayName(ctx, e.node, e.gate, e.exit, e.chain)
-		e.Name = prefix + label
+		e.Name = s.nodeDisplayNameWithDefault(ctx, e.node, e.gate, e.exit, e.chain, defaultName)
+		if defaultNames[i] && defaultCount[e.gate.ID] > 1 {
+			if tag := nodeShortTransportTag(e.node); tag != "" {
+				e.Name += " · " + tag
+			}
+		}
+		if e.edge != nil {
+			e.Name += " · " + e.edge.Label
+		}
 		counts[e.Name]++
 	}
 	seq := map[string]int{}
@@ -167,7 +240,7 @@ func (s *Server) renderSubscriptionEntries(ctx context.Context, es []subscriptio
 			}
 		}
 		if e.Error == "" {
-			e.URI, err = shareLink(e.node, e.gate.PublicHost, e.credential, e.Name, cert)
+			e.URI, err = shareLink(e.node, nodeEdgeDial(e.node, e.gate, e.edge), e.credential, e.Name, cert)
 			if err != nil {
 				e.Error = err.Error()
 			}

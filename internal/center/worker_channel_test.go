@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -199,5 +200,74 @@ func TestWorkerChannelStrictEnvelope(t *testing.T) {
 		if code != 400 {
 			t.Fatalf("invalid envelope: %d %s", code, body)
 		}
+	}
+}
+
+func TestWorkerProjectionSettlesDeletedAction(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	g := pairFakeGate(t, admin)
+	ctx := t.Context()
+	for _, directDelete := range []bool{false, true} {
+		a, err := s.enqueueAction(ctx, int(g.id), contracts.ActionLiveStart, map[string]any{"seconds": 30}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.Store.Tasks.Legacy(ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Store.Ent.WorkerTask.UpdateOneID(r.Task.ID).SetStatus("succeeded").SetResult(`{}`).ExecX(ctx)
+		if directDelete {
+			s.Store.Ent.GateAction.DeleteOneID(a.ID).ExecX(ctx)
+		} else if err = s.pruneLiveActions(ctx, []int{a.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.projectLegacyTask(ctx, r.Task.ID); err != nil {
+			t.Fatal(err)
+		}
+		got := s.Store.Ent.WorkerTask.GetX(ctx, r.Task.ID)
+		if got.ProjectionAfter != -1 || got.Error != "" {
+			t.Fatalf("orphan projection: %+v", got)
+		}
+	}
+}
+
+func TestWorkerPermanentProjectionDeadLetter(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	g := pairFakeGate(t, admin)
+	ctx := t.Context()
+	sealed, err := s.Crypto.Encrypt("null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ result, code string }{
+		{`{}`, "task_result_not_sealed"},
+		{`{"sealed":"invalid"}`, "task_result_decrypt_failed"},
+		{jsonText(map[string]string{"sealed": sealed}), "task_result_not_object"},
+	} {
+		a, err := s.enqueueAction(ctx, int(g.id), contracts.ActionLiveStart, map[string]any{"seconds": 30}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.Store.Tasks.Legacy(ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Store.Ent.WorkerTask.UpdateOneID(r.Task.ID).SetStatus("succeeded").SetResult(test.result).ExecX(ctx)
+		for range 4 {
+			if err := s.projectLegacyTask(ctx, r.Task.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := s.Store.Ent.WorkerTask.GetX(ctx, r.Task.ID)
+		if got.ProjectionAfter != -2 || !strings.Contains(got.Error, test.code) {
+			t.Fatalf("dead letter: %+v", got)
+		}
+		if got := s.Store.Ent.GateAction.GetX(ctx, a.ID); got.Status != gateaction.StatusFailed || got.Error != test.code {
+			t.Fatalf("action dead letter: %+v", got)
+		}
+	}
+	if got := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("worker.projection.dead_letter")).CountX(ctx); got != 3 {
+		t.Fatalf("dead letter observations: %d", got)
 	}
 }

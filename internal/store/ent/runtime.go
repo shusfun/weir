@@ -12,6 +12,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -192,38 +193,80 @@ func init() {
 	chain.DefaultCreatedAt = chainDescCreatedAt.Default.(func() time.Time)
 	credentialFields := schema.Credential{}.Fields()
 	_ = credentialFields
+	// credentialDescEdgeEntryID is the schema descriptor for edge_entry_id field.
+	credentialDescEdgeEntryID := credentialFields[1].Descriptor()
+	// credential.EdgeEntryIDValidator is a validator for the "edge_entry_id" field. It is called by the builders before save.
+	credential.EdgeEntryIDValidator = credentialDescEdgeEntryID.Validators[0].(func(string) error)
 	// credentialDescUUID is the schema descriptor for uuid field.
-	credentialDescUUID := credentialFields[5].Descriptor()
+	credentialDescUUID := credentialFields[6].Descriptor()
 	// credential.DefaultUUID holds the default value on creation for the uuid field.
 	credential.DefaultUUID = credentialDescUUID.Default.(string)
 	// credentialDescPassword is the schema descriptor for password field.
-	credentialDescPassword := credentialFields[6].Descriptor()
+	credentialDescPassword := credentialFields[7].Descriptor()
 	// credential.DefaultPassword holds the default value on creation for the password field.
 	credential.DefaultPassword = credentialDescPassword.Default.(string)
 	// credentialDescInternal is the schema descriptor for internal field.
-	credentialDescInternal := credentialFields[7].Descriptor()
+	credentialDescInternal := credentialFields[8].Descriptor()
 	// credential.DefaultInternal holds the default value on creation for the internal field.
 	credential.DefaultInternal = credentialDescInternal.Default.(bool)
 	// credentialDescPurpose is the schema descriptor for purpose field.
-	credentialDescPurpose := credentialFields[8].Descriptor()
+	credentialDescPurpose := credentialFields[9].Descriptor()
 	// credential.DefaultPurpose holds the default value on creation for the purpose field.
 	credential.DefaultPurpose = credentialDescPurpose.Default.(string)
 	// credentialDescMeterEpoch is the schema descriptor for meter_epoch field.
-	credentialDescMeterEpoch := credentialFields[11].Descriptor()
+	credentialDescMeterEpoch := credentialFields[12].Descriptor()
 	// credential.DefaultMeterEpoch holds the default value on creation for the meter_epoch field.
 	credential.DefaultMeterEpoch = credentialDescMeterEpoch.Default.(string)
 	// credentialDescMeterUp is the schema descriptor for meter_up field.
-	credentialDescMeterUp := credentialFields[12].Descriptor()
+	credentialDescMeterUp := credentialFields[13].Descriptor()
 	// credential.DefaultMeterUp holds the default value on creation for the meter_up field.
 	credential.DefaultMeterUp = credentialDescMeterUp.Default.(int64)
 	// credentialDescMeterDown is the schema descriptor for meter_down field.
-	credentialDescMeterDown := credentialFields[13].Descriptor()
+	credentialDescMeterDown := credentialFields[14].Descriptor()
 	// credential.DefaultMeterDown holds the default value on creation for the meter_down field.
 	credential.DefaultMeterDown = credentialDescMeterDown.Default.(int64)
 	// credentialDescCreatedAt is the schema descriptor for created_at field.
-	credentialDescCreatedAt := credentialFields[15].Descriptor()
+	credentialDescCreatedAt := credentialFields[16].Descriptor()
 	// credential.DefaultCreatedAt holds the default value on creation for the created_at field.
 	credential.DefaultCreatedAt = credentialDescCreatedAt.Default.(func() time.Time)
+	edgepoolFields := schema.EdgePool{}.Fields()
+	_ = edgepoolFields
+	// edgepoolDescName is the schema descriptor for name field.
+	edgepoolDescName := edgepoolFields[0].Descriptor()
+	// edgepool.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	edgepool.NameValidator = func() func(string) error {
+		validators := edgepoolDescName.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(name string) error {
+			for _, fn := range fns {
+				if err := fn(name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgepoolDescRevision is the schema descriptor for revision field.
+	edgepoolDescRevision := edgepoolFields[2].Descriptor()
+	// edgepool.DefaultRevision holds the default value on creation for the revision field.
+	edgepool.DefaultRevision = edgepoolDescRevision.Default.(int)
+	// edgepoolDescPosition is the schema descriptor for position field.
+	edgepoolDescPosition := edgepoolFields[3].Descriptor()
+	// edgepool.DefaultPosition holds the default value on creation for the position field.
+	edgepool.DefaultPosition = edgepoolDescPosition.Default.(int)
+	// edgepoolDescCreatedAt is the schema descriptor for created_at field.
+	edgepoolDescCreatedAt := edgepoolFields[4].Descriptor()
+	// edgepool.DefaultCreatedAt holds the default value on creation for the created_at field.
+	edgepool.DefaultCreatedAt = edgepoolDescCreatedAt.Default.(func() time.Time)
+	// edgepoolDescUpdatedAt is the schema descriptor for updated_at field.
+	edgepoolDescUpdatedAt := edgepoolFields[5].Descriptor()
+	// edgepool.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	edgepool.DefaultUpdatedAt = edgepoolDescUpdatedAt.Default.(func() time.Time)
+	// edgepool.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	edgepool.UpdateDefaultUpdatedAt = edgepoolDescUpdatedAt.UpdateDefault.(func() time.Time)
 	exitFields := schema.Exit{}.Fields()
 	_ = exitFields
 	// exitDescRemark is the schema descriptor for remark field.
@@ -526,12 +569,18 @@ func init() {
 	node.DefaultSecurity = nodeDescSecurity.Default.(string)
 	// node.SecurityValidator is a validator for the "security" field. It is called by the builders before save.
 	node.SecurityValidator = nodeDescSecurity.Validators[0].(func(string) error)
+	// nodeDescEdgeMode is the schema descriptor for edge_mode field.
+	nodeDescEdgeMode := nodeFields[12].Descriptor()
+	// node.DefaultEdgeMode holds the default value on creation for the edge_mode field.
+	node.DefaultEdgeMode = nodeDescEdgeMode.Default.(string)
+	// node.EdgeModeValidator is a validator for the "edge_mode" field. It is called by the builders before save.
+	node.EdgeModeValidator = nodeDescEdgeMode.Validators[0].(func(string) error)
 	// nodeDescEnabled is the schema descriptor for enabled field.
-	nodeDescEnabled := nodeFields[11].Descriptor()
+	nodeDescEnabled := nodeFields[13].Descriptor()
 	// node.DefaultEnabled holds the default value on creation for the enabled field.
 	node.DefaultEnabled = nodeDescEnabled.Default.(bool)
 	// nodeDescCreatedAt is the schema descriptor for created_at field.
-	nodeDescCreatedAt := nodeFields[13].Descriptor()
+	nodeDescCreatedAt := nodeFields[15].Descriptor()
 	// node.DefaultCreatedAt holds the default value on creation for the created_at field.
 	node.DefaultCreatedAt = nodeDescCreatedAt.Default.(func() time.Time)
 	passkeyFields := schema.Passkey{}.Fields()
@@ -564,16 +613,22 @@ func init() {
 	ratesampleDescChainID := ratesampleFields[2].Descriptor()
 	// ratesample.DefaultChainID holds the default value on creation for the chain_id field.
 	ratesample.DefaultChainID = ratesampleDescChainID.Default.(int)
+	// ratesampleDescEdgeEntryID is the schema descriptor for edge_entry_id field.
+	ratesampleDescEdgeEntryID := ratesampleFields[3].Descriptor()
+	// ratesample.DefaultEdgeEntryID holds the default value on creation for the edge_entry_id field.
+	ratesample.DefaultEdgeEntryID = ratesampleDescEdgeEntryID.Default.(string)
+	// ratesample.EdgeEntryIDValidator is a validator for the "edge_entry_id" field. It is called by the builders before save.
+	ratesample.EdgeEntryIDValidator = ratesampleDescEdgeEntryID.Validators[0].(func(string) error)
 	// ratesampleDescBytes is the schema descriptor for bytes field.
-	ratesampleDescBytes := ratesampleFields[4].Descriptor()
+	ratesampleDescBytes := ratesampleFields[5].Descriptor()
 	// ratesample.DefaultBytes holds the default value on creation for the bytes field.
 	ratesample.DefaultBytes = ratesampleDescBytes.Default.(int64)
 	// ratesampleDescSeconds is the schema descriptor for seconds field.
-	ratesampleDescSeconds := ratesampleFields[5].Descriptor()
+	ratesampleDescSeconds := ratesampleFields[6].Descriptor()
 	// ratesample.DefaultSeconds holds the default value on creation for the seconds field.
 	ratesample.DefaultSeconds = ratesampleDescSeconds.Default.(float64)
 	// ratesampleDescCreatedAt is the schema descriptor for created_at field.
-	ratesampleDescCreatedAt := ratesampleFields[6].Descriptor()
+	ratesampleDescCreatedAt := ratesampleFields[7].Descriptor()
 	// ratesample.DefaultCreatedAt holds the default value on creation for the created_at field.
 	ratesample.DefaultCreatedAt = ratesampleDescCreatedAt.Default.(func() time.Time)
 	recoverycodeFields := schema.RecoveryCode{}.Fields()

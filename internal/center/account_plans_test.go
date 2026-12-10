@@ -186,9 +186,15 @@ func TestUserAccessCodeIssuerAuthorization(t *testing.T) {
 	pid := int(plan["id"].(float64))
 	userJSON := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "issuer@example.test", "password": "Passw0rd"}, 200)
 	uid := int(userJSON["id"].(float64))
-	mustJSON(t, admin, "PATCH", "/api/v1/admin/users/"+itoa(uid), map[string]any{"code_issuer_plan_ids": []int{pid}, "code_issuer_daily_limit": 1}, 200)
 	client := &testClient{t: t, router: s.Router()}
 	mustJSON(t, client, "POST", "/api/v1/auth/login", map[string]any{"email": "issuer@example.test", "password": "Passw0rd"}, 200)
+	if me := mustJSON(t, client, "GET", "/api/v1/me", nil, 200); me["can_issue_codes"] != false {
+		t.Fatalf("default can_issue_codes = %v", me["can_issue_codes"])
+	}
+	mustJSON(t, admin, "PATCH", "/api/v1/admin/users/"+itoa(uid), map[string]any{"code_issuer_plan_ids": []int{pid}, "code_issuer_daily_limit": 1}, 200)
+	if me := mustJSON(t, client, "GET", "/api/v1/me", nil, 200); me["can_issue_codes"] != true {
+		t.Fatalf("authorized can_issue_codes = %v", me["can_issue_codes"])
+	}
 	mustJSON(t, client, "GET", "/api/v1/me/access-code-plans", nil, 200)
 	issued := mustJSON(t, client, "POST", "/api/v1/me/access-codes", map[string]any{"kind": "redeem", "count": 1, "plan_id": pid}, 201)
 	codeID := int(issued["items"].([]any)[0].(map[string]any)["id"].(float64))

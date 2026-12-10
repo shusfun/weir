@@ -48,6 +48,20 @@ func (_c *RateSampleCreate) SetNillableChainID(v *int) *RateSampleCreate {
 	return _c
 }
 
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (_c *RateSampleCreate) SetEdgeEntryID(v string) *RateSampleCreate {
+	_c.mutation.SetEdgeEntryID(v)
+	return _c
+}
+
+// SetNillableEdgeEntryID sets the "edge_entry_id" field if the given value is not nil.
+func (_c *RateSampleCreate) SetNillableEdgeEntryID(v *string) *RateSampleCreate {
+	if v != nil {
+		_c.SetEdgeEntryID(*v)
+	}
+	return _c
+}
+
 // SetAt sets the "at" field.
 func (_c *RateSampleCreate) SetAt(v time.Time) *RateSampleCreate {
 	_c.mutation.SetAt(v)
@@ -135,6 +149,10 @@ func (_c *RateSampleCreate) defaults() {
 		v := ratesample.DefaultChainID
 		_c.mutation.SetChainID(v)
 	}
+	if _, ok := _c.mutation.EdgeEntryID(); !ok {
+		v := ratesample.DefaultEdgeEntryID
+		_c.mutation.SetEdgeEntryID(v)
+	}
 	if _, ok := _c.mutation.Bytes(); !ok {
 		v := ratesample.DefaultBytes
 		_c.mutation.SetBytes(v)
@@ -159,6 +177,14 @@ func (_c *RateSampleCreate) check() error {
 	}
 	if _, ok := _c.mutation.ChainID(); !ok {
 		return &ValidationError{Name: "chain_id", err: errors.New(`ent: missing required field "RateSample.chain_id"`)}
+	}
+	if _, ok := _c.mutation.EdgeEntryID(); !ok {
+		return &ValidationError{Name: "edge_entry_id", err: errors.New(`ent: missing required field "RateSample.edge_entry_id"`)}
+	}
+	if v, ok := _c.mutation.EdgeEntryID(); ok {
+		if err := ratesample.EdgeEntryIDValidator(v); err != nil {
+			return &ValidationError{Name: "edge_entry_id", err: fmt.Errorf(`ent: validator failed for field "RateSample.edge_entry_id": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.At(); !ok {
 		return &ValidationError{Name: "at", err: errors.New(`ent: missing required field "RateSample.at"`)}
@@ -210,6 +236,10 @@ func (_c *RateSampleCreate) createSpec() (*RateSample, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ChainID(); ok {
 		_spec.SetField(ratesample.FieldChainID, field.TypeInt, value)
 		_node.ChainID = value
+	}
+	if value, ok := _c.mutation.EdgeEntryID(); ok {
+		_spec.SetField(ratesample.FieldEdgeEntryID, field.TypeString, value)
+		_node.EdgeEntryID = value
 	}
 	if value, ok := _c.mutation.At(); ok {
 		_spec.SetField(ratesample.FieldAt, field.TypeTime, value)
@@ -330,6 +360,18 @@ func (u *RateSampleUpsert) UpdateChainID() *RateSampleUpsert {
 // AddChainID adds v to the "chain_id" field.
 func (u *RateSampleUpsert) AddChainID(v int) *RateSampleUpsert {
 	u.Add(ratesample.FieldChainID, v)
+	return u
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (u *RateSampleUpsert) SetEdgeEntryID(v string) *RateSampleUpsert {
+	u.Set(ratesample.FieldEdgeEntryID, v)
+	return u
+}
+
+// UpdateEdgeEntryID sets the "edge_entry_id" field to the value that was provided on create.
+func (u *RateSampleUpsert) UpdateEdgeEntryID() *RateSampleUpsert {
+	u.SetExcluded(ratesample.FieldEdgeEntryID)
 	return u
 }
 
@@ -486,6 +528,20 @@ func (u *RateSampleUpsertOne) AddChainID(v int) *RateSampleUpsertOne {
 func (u *RateSampleUpsertOne) UpdateChainID() *RateSampleUpsertOne {
 	return u.Update(func(s *RateSampleUpsert) {
 		s.UpdateChainID()
+	})
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (u *RateSampleUpsertOne) SetEdgeEntryID(v string) *RateSampleUpsertOne {
+	return u.Update(func(s *RateSampleUpsert) {
+		s.SetEdgeEntryID(v)
+	})
+}
+
+// UpdateEdgeEntryID sets the "edge_entry_id" field to the value that was provided on create.
+func (u *RateSampleUpsertOne) UpdateEdgeEntryID() *RateSampleUpsertOne {
+	return u.Update(func(s *RateSampleUpsert) {
+		s.UpdateEdgeEntryID()
 	})
 }
 
@@ -816,6 +872,20 @@ func (u *RateSampleUpsertBulk) AddChainID(v int) *RateSampleUpsertBulk {
 func (u *RateSampleUpsertBulk) UpdateChainID() *RateSampleUpsertBulk {
 	return u.Update(func(s *RateSampleUpsert) {
 		s.UpdateChainID()
+	})
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (u *RateSampleUpsertBulk) SetEdgeEntryID(v string) *RateSampleUpsertBulk {
+	return u.Update(func(s *RateSampleUpsert) {
+		s.SetEdgeEntryID(v)
+	})
+}
+
+// UpdateEdgeEntryID sets the "edge_entry_id" field to the value that was provided on create.
+func (u *RateSampleUpsertBulk) UpdateEdgeEntryID() *RateSampleUpsertBulk {
+	return u.Update(func(s *RateSampleUpsert) {
+		s.UpdateEdgeEntryID()
 	})
 }
 

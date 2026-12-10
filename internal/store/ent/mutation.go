@@ -20,6 +20,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -69,6 +70,7 @@ const (
 	TypeCertificate            = "Certificate"
 	TypeChain                  = "Chain"
 	TypeCredential             = "Credential"
+	TypeEdgePool               = "EdgePool"
 	TypeExit                   = "Exit"
 	TypeExitBinding            = "ExitBinding"
 	TypeGate                   = "Gate"
@@ -5334,6 +5336,7 @@ type CredentialMutation struct {
 	id                 *int
 	node_id            *int
 	addnode_id         *int
+	edge_entry_id      *string
 	link_id            *int
 	addlink_id         *int
 	chain_id           *int
@@ -5513,6 +5516,55 @@ func (m *CredentialMutation) AddedNodeID() (r int, exists bool) {
 func (m *CredentialMutation) ResetNodeID() {
 	m.node_id = nil
 	m.addnode_id = nil
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (m *CredentialMutation) SetEdgeEntryID(s string) {
+	m.edge_entry_id = &s
+}
+
+// EdgeEntryID returns the value of the "edge_entry_id" field in the mutation.
+func (m *CredentialMutation) EdgeEntryID() (r string, exists bool) {
+	v := m.edge_entry_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEdgeEntryID returns the old "edge_entry_id" field's value of the Credential entity.
+// If the Credential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CredentialMutation) OldEdgeEntryID(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEdgeEntryID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEdgeEntryID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEdgeEntryID: %w", err)
+	}
+	return oldValue.EdgeEntryID, nil
+}
+
+// ClearEdgeEntryID clears the value of the "edge_entry_id" field.
+func (m *CredentialMutation) ClearEdgeEntryID() {
+	m.edge_entry_id = nil
+	m.clearedFields[credential.FieldEdgeEntryID] = struct{}{}
+}
+
+// EdgeEntryIDCleared returns if the "edge_entry_id" field was cleared in this mutation.
+func (m *CredentialMutation) EdgeEntryIDCleared() bool {
+	_, ok := m.clearedFields[credential.FieldEdgeEntryID]
+	return ok
+}
+
+// ResetEdgeEntryID resets all changes to the "edge_entry_id" field.
+func (m *CredentialMutation) ResetEdgeEntryID() {
+	m.edge_entry_id = nil
+	delete(m.clearedFields, credential.FieldEdgeEntryID)
 }
 
 // SetLinkID sets the "link_id" field.
@@ -6291,9 +6343,12 @@ func (m *CredentialMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CredentialMutation) Fields() []string {
-	fields := make([]string, 0, 16)
+	fields := make([]string, 0, 17)
 	if m.node_id != nil {
 		fields = append(fields, credential.FieldNodeID)
+	}
+	if m.edge_entry_id != nil {
+		fields = append(fields, credential.FieldEdgeEntryID)
 	}
 	if m.link_id != nil {
 		fields = append(fields, credential.FieldLinkID)
@@ -6350,6 +6405,8 @@ func (m *CredentialMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case credential.FieldNodeID:
 		return m.NodeID()
+	case credential.FieldEdgeEntryID:
+		return m.EdgeEntryID()
 	case credential.FieldLinkID:
 		return m.LinkID()
 	case credential.FieldChainID:
@@ -6391,6 +6448,8 @@ func (m *CredentialMutation) OldField(ctx context.Context, name string) (ent.Val
 	switch name {
 	case credential.FieldNodeID:
 		return m.OldNodeID(ctx)
+	case credential.FieldEdgeEntryID:
+		return m.OldEdgeEntryID(ctx)
 	case credential.FieldLinkID:
 		return m.OldLinkID(ctx)
 	case credential.FieldChainID:
@@ -6436,6 +6495,13 @@ func (m *CredentialMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetNodeID(v)
+		return nil
+	case credential.FieldEdgeEntryID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEdgeEntryID(v)
 		return nil
 	case credential.FieldLinkID:
 		v, ok := value.(int)
@@ -6659,6 +6725,9 @@ func (m *CredentialMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *CredentialMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(credential.FieldEdgeEntryID) {
+		fields = append(fields, credential.FieldEdgeEntryID)
+	}
 	if m.FieldCleared(credential.FieldLinkID) {
 		fields = append(fields, credential.FieldLinkID)
 	}
@@ -6691,6 +6760,9 @@ func (m *CredentialMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *CredentialMutation) ClearField(name string) error {
 	switch name {
+	case credential.FieldEdgeEntryID:
+		m.ClearEdgeEntryID()
+		return nil
 	case credential.FieldLinkID:
 		m.ClearLinkID()
 		return nil
@@ -6719,6 +6791,9 @@ func (m *CredentialMutation) ResetField(name string) error {
 	switch name {
 	case credential.FieldNodeID:
 		m.ResetNodeID()
+		return nil
+	case credential.FieldEdgeEntryID:
+		m.ResetEdgeEntryID()
 		return nil
 	case credential.FieldLinkID:
 		m.ResetLinkID()
@@ -6815,6 +6890,687 @@ func (m *CredentialMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *CredentialMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Credential edge %s", name)
+}
+
+// EdgePoolMutation represents an operation that mutates the EdgePool nodes in the graph.
+type EdgePoolMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *int
+	name          *string
+	entries       *[]contracts.EdgePoolEntry
+	appendentries []contracts.EdgePoolEntry
+	revision      *int
+	addrevision   *int
+	position      *int
+	addposition   *int
+	created_at    *time.Time
+	updated_at    *time.Time
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*EdgePool, error)
+	predicates    []predicate.EdgePool
+}
+
+var _ ent.Mutation = (*EdgePoolMutation)(nil)
+
+// edgepoolOption allows management of the mutation configuration using functional options.
+type edgepoolOption func(*EdgePoolMutation)
+
+// newEdgePoolMutation creates new mutation for the EdgePool entity.
+func newEdgePoolMutation(c config, op Op, opts ...edgepoolOption) *EdgePoolMutation {
+	m := &EdgePoolMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeEdgePool,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withEdgePoolID sets the ID field of the mutation.
+func withEdgePoolID(id int) edgepoolOption {
+	return func(m *EdgePoolMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *EdgePool
+		)
+		m.oldValue = func(ctx context.Context) (*EdgePool, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().EdgePool.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withEdgePool sets the old EdgePool of the mutation.
+func withEdgePool(node *EdgePool) edgepoolOption {
+	return func(m *EdgePoolMutation) {
+		m.oldValue = func(context.Context) (*EdgePool, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m EdgePoolMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m EdgePoolMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *EdgePoolMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *EdgePoolMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().EdgePool.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetName sets the "name" field.
+func (m *EdgePoolMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *EdgePoolMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *EdgePoolMutation) ResetName() {
+	m.name = nil
+}
+
+// SetEntries sets the "entries" field.
+func (m *EdgePoolMutation) SetEntries(cpe []contracts.EdgePoolEntry) {
+	m.entries = &cpe
+	m.appendentries = nil
+}
+
+// Entries returns the value of the "entries" field in the mutation.
+func (m *EdgePoolMutation) Entries() (r []contracts.EdgePoolEntry, exists bool) {
+	v := m.entries
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEntries returns the old "entries" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldEntries(ctx context.Context) (v []contracts.EdgePoolEntry, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEntries is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEntries requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEntries: %w", err)
+	}
+	return oldValue.Entries, nil
+}
+
+// AppendEntries adds cpe to the "entries" field.
+func (m *EdgePoolMutation) AppendEntries(cpe []contracts.EdgePoolEntry) {
+	m.appendentries = append(m.appendentries, cpe...)
+}
+
+// AppendedEntries returns the list of values that were appended to the "entries" field in this mutation.
+func (m *EdgePoolMutation) AppendedEntries() ([]contracts.EdgePoolEntry, bool) {
+	if len(m.appendentries) == 0 {
+		return nil, false
+	}
+	return m.appendentries, true
+}
+
+// ResetEntries resets all changes to the "entries" field.
+func (m *EdgePoolMutation) ResetEntries() {
+	m.entries = nil
+	m.appendentries = nil
+}
+
+// SetRevision sets the "revision" field.
+func (m *EdgePoolMutation) SetRevision(i int) {
+	m.revision = &i
+	m.addrevision = nil
+}
+
+// Revision returns the value of the "revision" field in the mutation.
+func (m *EdgePoolMutation) Revision() (r int, exists bool) {
+	v := m.revision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRevision returns the old "revision" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldRevision(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRevision is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRevision requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRevision: %w", err)
+	}
+	return oldValue.Revision, nil
+}
+
+// AddRevision adds i to the "revision" field.
+func (m *EdgePoolMutation) AddRevision(i int) {
+	if m.addrevision != nil {
+		*m.addrevision += i
+	} else {
+		m.addrevision = &i
+	}
+}
+
+// AddedRevision returns the value that was added to the "revision" field in this mutation.
+func (m *EdgePoolMutation) AddedRevision() (r int, exists bool) {
+	v := m.addrevision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRevision resets all changes to the "revision" field.
+func (m *EdgePoolMutation) ResetRevision() {
+	m.revision = nil
+	m.addrevision = nil
+}
+
+// SetPosition sets the "position" field.
+func (m *EdgePoolMutation) SetPosition(i int) {
+	m.position = &i
+	m.addposition = nil
+}
+
+// Position returns the value of the "position" field in the mutation.
+func (m *EdgePoolMutation) Position() (r int, exists bool) {
+	v := m.position
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPosition returns the old "position" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldPosition(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPosition is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPosition requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPosition: %w", err)
+	}
+	return oldValue.Position, nil
+}
+
+// AddPosition adds i to the "position" field.
+func (m *EdgePoolMutation) AddPosition(i int) {
+	if m.addposition != nil {
+		*m.addposition += i
+	} else {
+		m.addposition = &i
+	}
+}
+
+// AddedPosition returns the value that was added to the "position" field in this mutation.
+func (m *EdgePoolMutation) AddedPosition() (r int, exists bool) {
+	v := m.addposition
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPosition resets all changes to the "position" field.
+func (m *EdgePoolMutation) ResetPosition() {
+	m.position = nil
+	m.addposition = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *EdgePoolMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *EdgePoolMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *EdgePoolMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *EdgePoolMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *EdgePoolMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *EdgePoolMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// Where appends a list predicates to the EdgePoolMutation builder.
+func (m *EdgePoolMutation) Where(ps ...predicate.EdgePool) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the EdgePoolMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *EdgePoolMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.EdgePool, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *EdgePoolMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *EdgePoolMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (EdgePool).
+func (m *EdgePoolMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *EdgePoolMutation) Fields() []string {
+	fields := make([]string, 0, 6)
+	if m.name != nil {
+		fields = append(fields, edgepool.FieldName)
+	}
+	if m.entries != nil {
+		fields = append(fields, edgepool.FieldEntries)
+	}
+	if m.revision != nil {
+		fields = append(fields, edgepool.FieldRevision)
+	}
+	if m.position != nil {
+		fields = append(fields, edgepool.FieldPosition)
+	}
+	if m.created_at != nil {
+		fields = append(fields, edgepool.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, edgepool.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *EdgePoolMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case edgepool.FieldName:
+		return m.Name()
+	case edgepool.FieldEntries:
+		return m.Entries()
+	case edgepool.FieldRevision:
+		return m.Revision()
+	case edgepool.FieldPosition:
+		return m.Position()
+	case edgepool.FieldCreatedAt:
+		return m.CreatedAt()
+	case edgepool.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *EdgePoolMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case edgepool.FieldName:
+		return m.OldName(ctx)
+	case edgepool.FieldEntries:
+		return m.OldEntries(ctx)
+	case edgepool.FieldRevision:
+		return m.OldRevision(ctx)
+	case edgepool.FieldPosition:
+		return m.OldPosition(ctx)
+	case edgepool.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case edgepool.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown EdgePool field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgePoolMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case edgepool.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case edgepool.FieldEntries:
+		v, ok := value.([]contracts.EdgePoolEntry)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEntries(v)
+		return nil
+	case edgepool.FieldRevision:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRevision(v)
+		return nil
+	case edgepool.FieldPosition:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPosition(v)
+		return nil
+	case edgepool.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case edgepool.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgePool field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *EdgePoolMutation) AddedFields() []string {
+	var fields []string
+	if m.addrevision != nil {
+		fields = append(fields, edgepool.FieldRevision)
+	}
+	if m.addposition != nil {
+		fields = append(fields, edgepool.FieldPosition)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *EdgePoolMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case edgepool.FieldRevision:
+		return m.AddedRevision()
+	case edgepool.FieldPosition:
+		return m.AddedPosition()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgePoolMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case edgepool.FieldRevision:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRevision(v)
+		return nil
+	case edgepool.FieldPosition:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPosition(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgePool numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *EdgePoolMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *EdgePoolMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *EdgePoolMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown EdgePool nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *EdgePoolMutation) ResetField(name string) error {
+	switch name {
+	case edgepool.FieldName:
+		m.ResetName()
+		return nil
+	case edgepool.FieldEntries:
+		m.ResetEntries()
+		return nil
+	case edgepool.FieldRevision:
+		m.ResetRevision()
+		return nil
+	case edgepool.FieldPosition:
+		m.ResetPosition()
+		return nil
+	case edgepool.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case edgepool.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgePool field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *EdgePoolMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *EdgePoolMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *EdgePoolMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *EdgePoolMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *EdgePoolMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *EdgePoolMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *EdgePoolMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown EdgePool unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *EdgePoolMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown EdgePool edge %s", name)
 }
 
 // ExitMutation represents an operation that mutates the Exit nodes in the graph.
@@ -15679,31 +16435,34 @@ func (m *LinkMutation) ResetEdge(name string) error {
 // NodeMutation represents an operation that mutates the Node nodes in the graph.
 type NodeMutation struct {
 	config
-	op            Op
-	typ           string
-	id            *int
-	gate_id       *int
-	addgate_id    *int
-	role          *node.Role
-	name          *string
-	preset        *string
-	kernel        *string
-	protocol      *string
-	port          *int
-	addport       *int
-	network       *string
-	security      *string
-	settings      *map[string]interface{}
-	cert_id       *int
-	addcert_id    *int
-	enabled       *bool
-	created_at    *time.Time
-	clearedFields map[string]struct{}
-	exit          *int
-	clearedexit   bool
-	done          bool
-	oldValue      func(context.Context) (*Node, error)
-	predicates    []predicate.Node
+	op              Op
+	typ             string
+	id              *int
+	gate_id         *int
+	addgate_id      *int
+	role            *node.Role
+	name            *string
+	preset          *string
+	kernel          *string
+	protocol        *string
+	port            *int
+	addport         *int
+	network         *string
+	security        *string
+	settings        *map[string]interface{}
+	cert_id         *int
+	addcert_id      *int
+	edge_pool_id    *int
+	addedge_pool_id *int
+	edge_mode       *string
+	enabled         *bool
+	created_at      *time.Time
+	clearedFields   map[string]struct{}
+	exit            *int
+	clearedexit     bool
+	done            bool
+	oldValue        func(context.Context) (*Node, error)
+	predicates      []predicate.Node
 }
 
 var _ ent.Mutation = (*NodeMutation)(nil)
@@ -16301,6 +17060,112 @@ func (m *NodeMutation) ResetCertID() {
 	delete(m.clearedFields, node.FieldCertID)
 }
 
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (m *NodeMutation) SetEdgePoolID(i int) {
+	m.edge_pool_id = &i
+	m.addedge_pool_id = nil
+}
+
+// EdgePoolID returns the value of the "edge_pool_id" field in the mutation.
+func (m *NodeMutation) EdgePoolID() (r int, exists bool) {
+	v := m.edge_pool_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEdgePoolID returns the old "edge_pool_id" field's value of the Node entity.
+// If the Node object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeMutation) OldEdgePoolID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEdgePoolID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEdgePoolID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEdgePoolID: %w", err)
+	}
+	return oldValue.EdgePoolID, nil
+}
+
+// AddEdgePoolID adds i to the "edge_pool_id" field.
+func (m *NodeMutation) AddEdgePoolID(i int) {
+	if m.addedge_pool_id != nil {
+		*m.addedge_pool_id += i
+	} else {
+		m.addedge_pool_id = &i
+	}
+}
+
+// AddedEdgePoolID returns the value that was added to the "edge_pool_id" field in this mutation.
+func (m *NodeMutation) AddedEdgePoolID() (r int, exists bool) {
+	v := m.addedge_pool_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearEdgePoolID clears the value of the "edge_pool_id" field.
+func (m *NodeMutation) ClearEdgePoolID() {
+	m.edge_pool_id = nil
+	m.addedge_pool_id = nil
+	m.clearedFields[node.FieldEdgePoolID] = struct{}{}
+}
+
+// EdgePoolIDCleared returns if the "edge_pool_id" field was cleared in this mutation.
+func (m *NodeMutation) EdgePoolIDCleared() bool {
+	_, ok := m.clearedFields[node.FieldEdgePoolID]
+	return ok
+}
+
+// ResetEdgePoolID resets all changes to the "edge_pool_id" field.
+func (m *NodeMutation) ResetEdgePoolID() {
+	m.edge_pool_id = nil
+	m.addedge_pool_id = nil
+	delete(m.clearedFields, node.FieldEdgePoolID)
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (m *NodeMutation) SetEdgeMode(s string) {
+	m.edge_mode = &s
+}
+
+// EdgeMode returns the value of the "edge_mode" field in the mutation.
+func (m *NodeMutation) EdgeMode() (r string, exists bool) {
+	v := m.edge_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEdgeMode returns the old "edge_mode" field's value of the Node entity.
+// If the Node object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeMutation) OldEdgeMode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEdgeMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEdgeMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEdgeMode: %w", err)
+	}
+	return oldValue.EdgeMode, nil
+}
+
+// ResetEdgeMode resets all changes to the "edge_mode" field.
+func (m *NodeMutation) ResetEdgeMode() {
+	m.edge_mode = nil
+}
+
 // SetEnabled sets the "enabled" field.
 func (m *NodeMutation) SetEnabled(b bool) {
 	m.enabled = &b
@@ -16470,7 +17335,7 @@ func (m *NodeMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *NodeMutation) Fields() []string {
-	fields := make([]string, 0, 14)
+	fields := make([]string, 0, 16)
 	if m.gate_id != nil {
 		fields = append(fields, node.FieldGateID)
 	}
@@ -16503,6 +17368,12 @@ func (m *NodeMutation) Fields() []string {
 	}
 	if m.cert_id != nil {
 		fields = append(fields, node.FieldCertID)
+	}
+	if m.edge_pool_id != nil {
+		fields = append(fields, node.FieldEdgePoolID)
+	}
+	if m.edge_mode != nil {
+		fields = append(fields, node.FieldEdgeMode)
 	}
 	if m.enabled != nil {
 		fields = append(fields, node.FieldEnabled)
@@ -16543,6 +17414,10 @@ func (m *NodeMutation) Field(name string) (ent.Value, bool) {
 		return m.Settings()
 	case node.FieldCertID:
 		return m.CertID()
+	case node.FieldEdgePoolID:
+		return m.EdgePoolID()
+	case node.FieldEdgeMode:
+		return m.EdgeMode()
 	case node.FieldEnabled:
 		return m.Enabled()
 	case node.FieldExitID:
@@ -16580,6 +17455,10 @@ func (m *NodeMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldSettings(ctx)
 	case node.FieldCertID:
 		return m.OldCertID(ctx)
+	case node.FieldEdgePoolID:
+		return m.OldEdgePoolID(ctx)
+	case node.FieldEdgeMode:
+		return m.OldEdgeMode(ctx)
 	case node.FieldEnabled:
 		return m.OldEnabled(ctx)
 	case node.FieldExitID:
@@ -16672,6 +17551,20 @@ func (m *NodeMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCertID(v)
 		return nil
+	case node.FieldEdgePoolID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEdgePoolID(v)
+		return nil
+	case node.FieldEdgeMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEdgeMode(v)
+		return nil
 	case node.FieldEnabled:
 		v, ok := value.(bool)
 		if !ok {
@@ -16710,6 +17603,9 @@ func (m *NodeMutation) AddedFields() []string {
 	if m.addcert_id != nil {
 		fields = append(fields, node.FieldCertID)
 	}
+	if m.addedge_pool_id != nil {
+		fields = append(fields, node.FieldEdgePoolID)
+	}
 	return fields
 }
 
@@ -16724,6 +17620,8 @@ func (m *NodeMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedPort()
 	case node.FieldCertID:
 		return m.AddedCertID()
+	case node.FieldEdgePoolID:
+		return m.AddedEdgePoolID()
 	}
 	return nil, false
 }
@@ -16754,6 +17652,13 @@ func (m *NodeMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddCertID(v)
 		return nil
+	case node.FieldEdgePoolID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddEdgePoolID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Node numeric field %s", name)
 }
@@ -16770,6 +17675,9 @@ func (m *NodeMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(node.FieldCertID) {
 		fields = append(fields, node.FieldCertID)
+	}
+	if m.FieldCleared(node.FieldEdgePoolID) {
+		fields = append(fields, node.FieldEdgePoolID)
 	}
 	return fields
 }
@@ -16793,6 +17701,9 @@ func (m *NodeMutation) ClearField(name string) error {
 		return nil
 	case node.FieldCertID:
 		m.ClearCertID()
+		return nil
+	case node.FieldEdgePoolID:
+		m.ClearEdgePoolID()
 		return nil
 	}
 	return fmt.Errorf("unknown Node nullable field %s", name)
@@ -16834,6 +17745,12 @@ func (m *NodeMutation) ResetField(name string) error {
 		return nil
 	case node.FieldCertID:
 		m.ResetCertID()
+		return nil
+	case node.FieldEdgePoolID:
+		m.ResetEdgePoolID()
+		return nil
+	case node.FieldEdgeMode:
+		m.ResetEdgeMode()
 		return nil
 	case node.FieldEnabled:
 		m.ResetEnabled()
@@ -18275,6 +19192,7 @@ type RateSampleMutation struct {
 	addnode_id    *int
 	chain_id      *int
 	addchain_id   *int
+	edge_entry_id *string
 	at            *time.Time
 	bytes         *int64
 	addbytes      *int64
@@ -18553,6 +19471,42 @@ func (m *RateSampleMutation) ResetChainID() {
 	m.addchain_id = nil
 }
 
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (m *RateSampleMutation) SetEdgeEntryID(s string) {
+	m.edge_entry_id = &s
+}
+
+// EdgeEntryID returns the value of the "edge_entry_id" field in the mutation.
+func (m *RateSampleMutation) EdgeEntryID() (r string, exists bool) {
+	v := m.edge_entry_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEdgeEntryID returns the old "edge_entry_id" field's value of the RateSample entity.
+// If the RateSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateSampleMutation) OldEdgeEntryID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEdgeEntryID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEdgeEntryID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEdgeEntryID: %w", err)
+	}
+	return oldValue.EdgeEntryID, nil
+}
+
+// ResetEdgeEntryID resets all changes to the "edge_entry_id" field.
+func (m *RateSampleMutation) ResetEdgeEntryID() {
+	m.edge_entry_id = nil
+}
+
 // SetAt sets the "at" field.
 func (m *RateSampleMutation) SetAt(t time.Time) {
 	m.at = &t
@@ -18771,7 +19725,7 @@ func (m *RateSampleMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RateSampleMutation) Fields() []string {
-	fields := make([]string, 0, 7)
+	fields := make([]string, 0, 8)
 	if m.user_id != nil {
 		fields = append(fields, ratesample.FieldUserID)
 	}
@@ -18780,6 +19734,9 @@ func (m *RateSampleMutation) Fields() []string {
 	}
 	if m.chain_id != nil {
 		fields = append(fields, ratesample.FieldChainID)
+	}
+	if m.edge_entry_id != nil {
+		fields = append(fields, ratesample.FieldEdgeEntryID)
 	}
 	if m.at != nil {
 		fields = append(fields, ratesample.FieldAt)
@@ -18807,6 +19764,8 @@ func (m *RateSampleMutation) Field(name string) (ent.Value, bool) {
 		return m.NodeID()
 	case ratesample.FieldChainID:
 		return m.ChainID()
+	case ratesample.FieldEdgeEntryID:
+		return m.EdgeEntryID()
 	case ratesample.FieldAt:
 		return m.At()
 	case ratesample.FieldBytes:
@@ -18830,6 +19789,8 @@ func (m *RateSampleMutation) OldField(ctx context.Context, name string) (ent.Val
 		return m.OldNodeID(ctx)
 	case ratesample.FieldChainID:
 		return m.OldChainID(ctx)
+	case ratesample.FieldEdgeEntryID:
+		return m.OldEdgeEntryID(ctx)
 	case ratesample.FieldAt:
 		return m.OldAt(ctx)
 	case ratesample.FieldBytes:
@@ -18867,6 +19828,13 @@ func (m *RateSampleMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetChainID(v)
+		return nil
+	case ratesample.FieldEdgeEntryID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEdgeEntryID(v)
 		return nil
 	case ratesample.FieldAt:
 		v, ok := value.(time.Time)
@@ -19016,6 +19984,9 @@ func (m *RateSampleMutation) ResetField(name string) error {
 		return nil
 	case ratesample.FieldChainID:
 		m.ResetChainID()
+		return nil
+	case ratesample.FieldEdgeEntryID:
+		m.ResetEdgeEntryID()
 		return nil
 	case ratesample.FieldAt:
 		m.ResetAt()

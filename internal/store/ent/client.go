@@ -22,6 +22,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -74,6 +75,8 @@ type Client struct {
 	Chain *ChainClient
 	// Credential is the client for interacting with the Credential builders.
 	Credential *CredentialClient
+	// EdgePool is the client for interacting with the EdgePool builders.
+	EdgePool *EdgePoolClient
 	// Exit is the client for interacting with the Exit builders.
 	Exit *ExitClient
 	// ExitBinding is the client for interacting with the ExitBinding builders.
@@ -150,6 +153,7 @@ func (c *Client) init() {
 	c.Certificate = NewCertificateClient(c.config)
 	c.Chain = NewChainClient(c.config)
 	c.Credential = NewCredentialClient(c.config)
+	c.EdgePool = NewEdgePoolClient(c.config)
 	c.Exit = NewExitClient(c.config)
 	c.ExitBinding = NewExitBindingClient(c.config)
 	c.Gate = NewGateClient(c.config)
@@ -278,6 +282,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Certificate:            NewCertificateClient(cfg),
 		Chain:                  NewChainClient(cfg),
 		Credential:             NewCredentialClient(cfg),
+		EdgePool:               NewEdgePoolClient(cfg),
 		Exit:                   NewExitClient(cfg),
 		ExitBinding:            NewExitBindingClient(cfg),
 		Gate:                   NewGateClient(cfg),
@@ -333,6 +338,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Certificate:            NewCertificateClient(cfg),
 		Chain:                  NewChainClient(cfg),
 		Credential:             NewCredentialClient(cfg),
+		EdgePool:               NewEdgePoolClient(cfg),
 		Exit:                   NewExitClient(cfg),
 		ExitBinding:            NewExitBindingClient(cfg),
 		Gate:                   NewGateClient(cfg),
@@ -392,7 +398,7 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.Credential, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV,
+		c.Credential, c.EdgePool, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV,
 		c.KernelDriver, c.Link, c.Node, c.Passkey, c.ProxyGroupVersion, c.RateSample,
 		c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting,
 		c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
@@ -408,7 +414,7 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.Credential, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV,
+		c.Credential, c.EdgePool, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV,
 		c.KernelDriver, c.Link, c.Node, c.Passkey, c.ProxyGroupVersion, c.RateSample,
 		c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting,
 		c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
@@ -436,6 +442,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Chain.mutate(ctx, m)
 	case *CredentialMutation:
 		return c.Credential.mutate(ctx, m)
+	case *EdgePoolMutation:
+		return c.EdgePool.mutate(ctx, m)
 	case *ExitMutation:
 		return c.Exit.mutate(ctx, m)
 	case *ExitBindingMutation:
@@ -1443,6 +1451,139 @@ func (c *CredentialClient) mutate(ctx context.Context, m *CredentialMutation) (V
 		return (&CredentialDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown Credential mutation op: %q", m.Op())
+	}
+}
+
+// EdgePoolClient is a client for the EdgePool schema.
+type EdgePoolClient struct {
+	config
+}
+
+// NewEdgePoolClient returns a client for the EdgePool from the given config.
+func NewEdgePoolClient(c config) *EdgePoolClient {
+	return &EdgePoolClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgepool.Hooks(f(g(h())))`.
+func (c *EdgePoolClient) Use(hooks ...Hook) {
+	c.hooks.EdgePool = append(c.hooks.EdgePool, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgepool.Intercept(f(g(h())))`.
+func (c *EdgePoolClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgePool = append(c.inters.EdgePool, interceptors...)
+}
+
+// Create returns a builder for creating a EdgePool entity.
+func (c *EdgePoolClient) Create() *EdgePoolCreate {
+	mutation := newEdgePoolMutation(c.config, OpCreate)
+	return &EdgePoolCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgePool entities.
+func (c *EdgePoolClient) CreateBulk(builders ...*EdgePoolCreate) *EdgePoolCreateBulk {
+	return &EdgePoolCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgePoolClient) MapCreateBulk(slice any, setFunc func(*EdgePoolCreate, int)) *EdgePoolCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgePoolCreateBulk{err: fmt.Errorf("calling to EdgePoolClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgePoolCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgePoolCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgePool.
+func (c *EdgePoolClient) Update() *EdgePoolUpdate {
+	mutation := newEdgePoolMutation(c.config, OpUpdate)
+	return &EdgePoolUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgePoolClient) UpdateOne(_m *EdgePool) *EdgePoolUpdateOne {
+	mutation := newEdgePoolMutation(c.config, OpUpdateOne, withEdgePool(_m))
+	return &EdgePoolUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgePoolClient) UpdateOneID(id int) *EdgePoolUpdateOne {
+	mutation := newEdgePoolMutation(c.config, OpUpdateOne, withEdgePoolID(id))
+	return &EdgePoolUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgePool.
+func (c *EdgePoolClient) Delete() *EdgePoolDelete {
+	mutation := newEdgePoolMutation(c.config, OpDelete)
+	return &EdgePoolDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgePoolClient) DeleteOne(_m *EdgePool) *EdgePoolDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgePoolClient) DeleteOneID(id int) *EdgePoolDeleteOne {
+	builder := c.Delete().Where(edgepool.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgePoolDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgePool.
+func (c *EdgePoolClient) Query() *EdgePoolQuery {
+	return &EdgePoolQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgePool},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgePool entity by its id.
+func (c *EdgePoolClient) Get(ctx context.Context, id int) (*EdgePool, error) {
+	return c.Query().Where(edgepool.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgePoolClient) GetX(ctx context.Context, id int) *EdgePool {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *EdgePoolClient) Hooks() []Hook {
+	return c.hooks.EdgePool
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgePoolClient) Interceptors() []Interceptor {
+	return c.inters.EdgePool
+}
+
+func (c *EdgePoolClient) mutate(ctx context.Context, m *EdgePoolMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgePoolCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgePoolUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgePoolUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgePoolDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgePool mutation op: %q", m.Op())
 	}
 }
 
@@ -5418,20 +5559,20 @@ func (c *WorkerTaskClient) mutate(ctx context.Context, m *WorkerTaskMutation) (V
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential, Exit,
-		ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node, Passkey,
-		ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
-		Sample, Setting, SubGrant, SubNode, SubProfile, SubPull, SubSource,
-		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
-		WorkerCommunication, WorkerTask []ent.Hook
+		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
+		EdgePool, Exit, ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node,
+		Passkey, ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route,
+		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
+		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
+		WorkerCapability, WorkerCommunication, WorkerTask []ent.Hook
 	}
 	inters struct {
-		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential, Exit,
-		ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node, Passkey,
-		ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
-		Sample, Setting, SubGrant, SubNode, SubProfile, SubPull, SubSource,
-		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
-		WorkerCommunication, WorkerTask []ent.Interceptor
+		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
+		EdgePool, Exit, ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node,
+		Passkey, ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route,
+		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
+		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
+		WorkerCapability, WorkerCommunication, WorkerTask []ent.Interceptor
 	}
 )
 

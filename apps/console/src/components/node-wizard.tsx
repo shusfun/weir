@@ -1,27 +1,270 @@
 import { NodeTestControl } from "./node-test";
-// 建节点：一页选 VPS、协议、出口就能创建。伪装、传输参数由内置方案给出，名称、端口、证书与方案字段都在「高级」里；
+// 建节点：一页选 VPS、协议、出口（以及合规协议的 CF CDN 优选接入）就能创建。
+// 伪装、传输参数由内置方案给出，名称、端口、证书与方案字段都在「高级」里；
 // REALITY 目标由 VPS 实测选择；证书由系统按 VPS 准备；这台 VPS 现在用不了的方案标出原因。
-// 保存后显示要放行的端口（对照本机防火墙）与出口实测结果，再给出管理员本人的链接与二维码；谁能用节点在用户页分配。
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery as useStrictQuery, useQueryClient } from "@tanstack/react-query";
 import { useUnsavedChanges } from "../lib/dirty";
 import { useQuery } from "../lib/query";
-import { Badge, Button, ChoiceCard, Collapsible, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Radio, RadioGroup, Step, Steps, SwitchField, useConfirm } from "@weir/ui";
+import {
+  Badge,
+  Button,
+  Chip,
+  ChoiceCard,
+  Collapsible,
+  CopyField,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+  Field,
+  Form,
+  FormGrid,
+  Input,
+  Notice,
+  Radio,
+  RadioGroup,
+  Segmented,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Step,
+  Steps,
+  SwitchField,
+  TextLink,
+  useConfirm,
+} from "@weir/ui";
 import { QRCodeSVG } from "qrcode.react";
 import { ExitSelector } from "./exit-selector";
 import { api, ApiError } from "../api";
 import { useFormAction } from "../lib/action";
 import { WaitText } from "./wait";
 import { field, useConsoleContext } from "../lib/console-context";
-import type { ExitSpec, Gate, NodeItem, NodeRole, Preset, PresetField } from "../lib/core";
-import { isRelayNode, nodeReachSettled } from "../lib/core";
+import type { Cert, ExitSpec, Gate, NodeItem, NodeRole, Preset, PresetField } from "../lib/core";
+import { isRelayNode, nodeReachSettled, protocolNames } from "../lib/core";
 import { useCerts } from "./cert-manager";
 import { State } from "./feedback";
 import { exitErrorFields, exitKindName, probeText } from "./chain-exit";
-import { NodeAccess } from "./node-access";
 import { Link } from "react-router-dom";
 import { objectHref } from "../lib/objects";
 import { PendingExits, type PendingExit } from "./pending-exits";
+import { NodeAccess } from "./node-access";
+import { useCloudflareSettings, type CloudflareSettings } from "./cloudflare-settings";
+import { useEdgePools, type EdgePool } from "../pages/edge-pools";
+
+export type EdgeMode = "off" | "edge" | "edge+direct";
+
+export interface GateListeningPort {
+  port: number;
+  proto: string;
+  process?: string;
+}
+
+export type GateWithCdn = Gate & {
+  cf_dns_hostname?: string;
+  listening_ports?: GateListeningPort[];
+};
+
+export type PresetWithTransport = Preset & {
+  network?: string;
+  security?: string;
+};
+
+export const CF_HTTPS_PORTS = [2053, 8443, 2083, 2087, 2096] as const;
+
+export function inferPresetTransport(preset?: PresetWithTransport): { network: string; security: string } {
+  if (!preset) return { network: "", security: "" };
+  const id = preset.id.toLowerCase();
+  const network =
+    preset.network ||
+    (id.includes("-ws-") || id.endsWith("-ws")
+      ? "ws"
+      : id.includes("-xhttp-") || id.endsWith("-xhttp")
+        ? "xhttp"
+        : id.includes("-grpc-") || id.endsWith("-grpc")
+          ? "grpc"
+          : ["hysteria2", "tuic", "wireguard"].includes(preset.protocol)
+            ? "udp"
+            : "tcp");
+  const security =
+    preset.security ||
+    (id.includes("reality")
+      ? "reality"
+      : id.includes("tls") || ["anytls", "hysteria2", "tuic"].includes(preset.protocol)
+        ? "tls"
+        : "none");
+  return { network, security };
+}
+
+export function cdnEligibility(params: {
+  role: NodeRole;
+  protocol?: string;
+  network?: string;
+  security?: string;
+  certMode?: Preset["cert"];
+  certSource?: Cert["source"];
+}): { eligible: boolean; reason: string } {
+  const { role, protocol = "", network = "", security = "", certMode, certSource } = params;
+  if (role === "relay") {
+    return { eligible: false, reason: "隐藏中转节点不开放公网客户端入站，不支持 CDN 优选接入。" };
+  }
+  if (security === "reality") {
+    return { eligible: false, reason: "REALITY 依赖原生 TCP TLS 握手特征与直接回源，不支持经 Cloudflare CDN 中转。" };
+  }
+  if (!["vless", "vmess", "trojan"].includes(protocol)) {
+    const label = protocolNames[protocol] ?? (protocol ? protocol.toUpperCase() : "当前协议");
+    return { eligible: false, reason: `${label} 不支持 Cloudflare HTTPS CDN 中转；仅 VLESS / VMess / Trojan（WS / XHTTP / gRPC + TLS）支持。` };
+  }
+  if (security !== "tls") {
+    return { eligible: false, reason: "当前传输安全层未使用 TLS，Cloudflare CDN 回源要求完整 TLS 加密。" };
+  }
+  if (!["ws", "xhttp", "grpc"].includes(network)) {
+    const netLabel = network ? network.toUpperCase() : "TCP";
+    return { eligible: false, reason: `当前传输层为 ${netLabel}（如 TCP+TLS），Cloudflare CDN 仅支持 WebSocket / XHTTP / gRPC 传输。` };
+  }
+  if (certSource === "self_signed" || certMode === "self_signed_ok") {
+    return { eligible: false, reason: "当前选用自签证书，Cloudflare CDN 回源不支持非受信任自签证书，请改用受信任证书或系统准备。" };
+  }
+  return { eligible: true, reason: "" };
+}
+
+export function gateSuggestedCdnHost(gate?: GateWithCdn, cf?: CloudflareSettings): string {
+  if (!gate) return "";
+  if (gate.cf_dns_hostname?.trim()) return gate.cf_dns_hostname.trim();
+  const fromRecord = cf?.managed_records?.[String(gate.id)]?.hostname?.trim();
+  if (fromRecord) return fromRecord;
+  return "";
+}
+
+export function analyzeGatePorts(
+  gate: GateWithCdn | undefined,
+  nodes: NodeItem[],
+  excludeNodeId?: number,
+) {
+  const listening = gate?.listening_ports ?? [];
+  const occupiedMap = new Map<number, string>();
+  for (const p of listening) {
+    if (!p.port) continue;
+    const prev = occupiedMap.get(p.port);
+    const label = p.process ? `${p.process}（${p.proto}）` : p.proto.toUpperCase();
+    occupiedMap.set(p.port, prev ? `${prev} / ${label}` : label);
+  }
+  for (const n of nodes) {
+    if (!gate || n.gate_id !== gate.id || !n.port || n.id === excludeNodeId) continue;
+    if (!occupiedMap.has(n.port)) {
+      occupiedMap.set(n.port, `已有节点「${n.name}」`);
+    }
+  }
+  const webBusy = !!gate?.colocated || occupiedMap.has(443) || occupiedMap.has(80);
+  const candidates: readonly number[] = CF_HTTPS_PORTS;
+  const freePort = candidates.find((p) => !occupiedMap.has(p));
+  const hasFreeCdnPort = freePort !== undefined;
+  const recommendedPort = freePort ?? 2053;
+  return { occupiedMap, webBusy, recommendedPort, hasFreeCdnPort };
+}
+
+export function CdnPortHint({
+  portValue,
+  onSelectPort,
+  gate,
+  nodes,
+  excludeNodeId,
+  cdnActive,
+}: {
+  portValue: string;
+  onSelectPort: (nextPort: string) => void;
+  gate?: GateWithCdn;
+  nodes: NodeItem[];
+  excludeNodeId?: number;
+  cdnActive: boolean;
+}) {
+  const { occupiedMap, webBusy, recommendedPort, hasFreeCdnPort } = useMemo(
+    () => analyzeGatePorts(gate, nodes, excludeNodeId),
+    [gate, nodes, excludeNodeId],
+  );
+  const numericPort = Number(portValue) || 0;
+  const occupiedBy = numericPort > 0 ? occupiedMap.get(numericPort) : undefined;
+  const inWhitelist = numericPort > 0 && (CF_HTTPS_PORTS as readonly number[]).includes(numericPort);
+
+  return (
+    <div className="stack-tight">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <small className="text-[var(--weir-ink-3)]">CF 支持的 HTTPS 端口：</small>
+        {CF_HTTPS_PORTS.map((p) => {
+          const busyBy = occupiedMap.get(p);
+          const isCurrent = numericPort === p;
+          const isRec = p === recommendedPort && !busyBy;
+          return (
+            <Chip
+              key={p}
+              selected={isCurrent}
+              tone={busyBy ? "bad" : isRec ? "ok" : undefined}
+              meta={busyBy ? "已占用" : isRec ? "推荐" : undefined}
+              disabled={!!busyBy}
+              onClick={() => onSelectPort(String(p))}
+            >
+              <span className="font-[family-name:var(--weir-mono)] tabular-nums">{p}</span>
+            </Chip>
+          );
+        })}
+      </div>
+
+      {webBusy && hasFreeCdnPort && (
+        <Notice tone="info">
+          {gate?.colocated
+            ? "目标 VPS 与中心同机部署，通常由反代 / OpenResty 占用 80/443；"
+            : "目标 VPS 已上报占用 443 或 80 端口（如 OpenResty / 反代）；"}
+          已主动推荐端口 <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{recommendedPort}</strong>
+          {numericPort !== recommendedPort && !occupiedBy && (
+            <>
+              {" "}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => onSelectPort(String(recommendedPort))}
+              >
+                改用 {recommendedPort}
+              </Button>
+            </>
+          )}
+          。
+        </Notice>
+      )}
+
+      {occupiedBy && (
+        <Notice tone="bad">
+          端口 <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{numericPort}</strong> 已被{" "}
+          {occupiedBy} 占用，保存将会冲突。
+          {hasFreeCdnPort ? (
+            <>
+              请改选未占用的白名单端口（推荐{" "}
+              <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{recommendedPort}</strong>）。
+            </>
+          ) : (
+            "当前所有 Cloudflare HTTPS 支持端口（2053 / 2083 / 2087 / 2096 / 8443）均已被占用，请先释放端口。"
+          )}
+        </Notice>
+      )}
+
+      {cdnActive && !hasFreeCdnPort && !occupiedBy && (
+        <Notice tone="bad">
+          这台 VPS 的 Cloudflare HTTPS 支持端口（2053 / 2083 / 2087 / 2096 / 8443）均已被占用，请先释放端口后再开启优选。
+        </Notice>
+      )}
+
+      {cdnActive && numericPort > 0 && !occupiedBy && !inWhitelist && (
+        <Notice tone="warn">
+          端口 <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{numericPort}</strong> 不在 Cloudflare
+          标准 HTTPS 回源白名单（2053 / 2083 / 2087 / 2096 / 8443）内，优选节点仅支持上述非特权端口。
+        </Notice>
+      )}
+    </div>
+  );
+}
 
 // 默认只列最常用的三个，其余收在「更多协议」里。
 const recommended = ["vless-reality", "hysteria2", "ss2022"];
@@ -45,50 +288,162 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   const [gateId, setGateId] = useState<number | null>(initialGate ?? (active.length === 1 ? active[0].id : null));
   const [savedGate, setSavedGate] = useState<Gate | null>(null);
   const currentGate = active.find((g) => g.id === gateId);
-  const gate = savedGate && currentGate && savedGate.id === currentGate.id && savedGate.config_revision >= currentGate.config_revision ? savedGate : currentGate;
+  const gate = (savedGate && currentGate && savedGate.id === currentGate.id && savedGate.config_revision >= currentGate.config_revision
+    ? savedGate
+    : currentGate) as GateWithCdn | undefined;
   const [hostDraft, setHostDraft] = useState<string | null>(null);
   const host = hostDraft ?? gate?.public_host_hint ?? "";
   const [traceId] = useState(() => crypto.randomUUID().replaceAll("-", ""));
   const client = useQueryClient();
   const confirm = useConfirm();
   const hostSaving = useRef(false);
+  const effectiveHost = (gate?.public_host || host).trim();
+  const [queryHost, setQueryHost] = useState(effectiveHost);
+  useEffect(() => {
+    if (!effectiveHost || gate?.public_host) {
+      setQueryHost(effectiveHost);
+      return;
+    }
+    const timer = setTimeout(() => setQueryHost(effectiveHost), 200);
+    return () => clearTimeout(timer);
+  }, [effectiveHost, gate?.public_host]);
   // 地址是方案可用性的前置条件；刷新失败不能沿用旧成功结果解锁创建。
-  const presets = useStrictQuery({ queryKey: ["presets", gateId ?? 0, gate?.public_host ?? ""], queryFn: async ({ signal }) => (await api("/admin/presets?gate_id=" + gateId, "GET", undefined, { traceId, signal })).items as Preset[], enabled: !!gateId, staleTime: 0 });
+  const presets = useStrictQuery({
+    queryKey: ["presets", gateId ?? 0, gate?.public_host ?? "", queryHost],
+    queryFn: async ({ signal }) => {
+      const qs = gate?.public_host || !queryHost ? "" : `&public_host=${encodeURIComponent(queryHost)}`;
+      return (await api(`/admin/presets?gate_id=${gateId}${qs}`, "GET", undefined, { traceId, signal })).items as PresetWithTransport[];
+    },
+    enabled: !!gateId,
+    staleTime: 0,
+  });
   const me = useQuery({ queryKey: ["me-account"], queryFn: () => api("/me") as Promise<{ id: number }>, enabled: open });
   const certs = useCerts();
+  const edgePools = useEdgePools(open);
+  const cfSettings = useCloudflareSettings(open);
+
   const [role, setRole] = useState<NodeRole>("client");
   const [preset, setPreset] = useState("vless-reality");
   const [certId, setCertId] = useState(0);
-  const [exitId,setExitId]=useState(0);
+  const [exitId, setExitId] = useState(0);
   const [chain, setChain] = useState<ExitSpec>({ kind: "freedom" });
   const [name, setName] = useState("");
   const [port, setPort] = useState("");
   const [target, setTarget] = useState("");
+  const [edgeMode, setEdgeMode] = useState<EdgeMode>("off");
+  const [edgePoolId, setEdgePoolId] = useState(0);
+  const [cdnHost, setCdnHost] = useState("");
   // 高级字段（只放改过的）；保存成功后显示管理员本人的链接。
   const [advanced, setAdvanced] = useState<Record<string, string | number | boolean>>({});
   const [shares, setShares] = useState<Share[] | null>(null);
   const [created, setCreated] = useState<NodeItem | null>(null);
   const [candidate, setCandidate] = useState<PendingExit | null>(null);
+
   const chosen = presets.data?.find((p) => p.id === preset);
+  const selectedCert = certs.data?.find((c) => c.id === certId);
+  const transport = inferPresetTransport(chosen);
+  const eligibility = cdnEligibility({
+    role,
+    protocol: chosen?.protocol,
+    network: transport.network,
+    security: transport.security,
+    certMode: chosen?.cert,
+    certSource: selectedCert?.source,
+  });
+
+  const activeEdgeMode: EdgeMode = eligibility.eligible ? edgeMode : "off";
+  const cdnActive = activeEdgeMode !== "off";
+  const suggestedHost = gateSuggestedCdnHost(gate, cfSettings.data);
+  const { occupiedMap, recommendedPort } = useMemo(
+    () => analyzeGatePorts(gate, nodes),
+    [gate, nodes],
+  );
+  const numericPort = Number(port) || 0;
+  const portOccupiedError = numericPort > 0 && occupiedMap.has(numericPort)
+    ? `端口 ${numericPort} 已被 ${occupiedMap.get(numericPort)} 占用`
+    : undefined;
+
+  const poolList: EdgePool[] = edgePools.data ?? [];
+
+  const handleToggleCdn = (enabled: boolean) => {
+    if (!eligibility.eligible) return;
+    if (!enabled) {
+      setEdgeMode("off");
+      return;
+    }
+    setEdgeMode((prev) => (prev === "off" ? "edge" : prev));
+    if (!edgePoolId && poolList.length > 0) {
+      setEdgePoolId(poolList[0].id);
+    }
+    if (!cdnHost.trim() && suggestedHost) {
+      setCdnHost(suggestedHost);
+    }
+    const currentPort = Number(port) || 0;
+    if (!currentPort || !(CF_HTTPS_PORTS as readonly number[]).includes(currentPort)) {
+      setPort(String(recommendedPort));
+    }
+  };
+
   const chainExit = new Set((presets.data ?? []).filter((p) => p.chain_exit).map((p) => p.id));
   const exits = nodes.filter((n) => n.enabled && n.gate_id !== gateId && (isRelayNode(n) || chainExit.has(n.preset)));
   const exitFields = exitId ? { exit_not_allowed: "exit_id", exit_pending_rebind: "exit_id", exit_pinned_to_other_gate: "exit_id" } : exitErrorFields(chain.kind);
-  const errorFields: Record<string, string> = { port_in_use: "port", invalid_port: "port", no_free_port: "port", invalid_reality_target: "target", reality_probe_failed: "target", invalid_node_settings: "advanced", cert_unavailable: "cert",
-    gate_no_public_host: "gate", relay_requires_uot: "gate", relay_node_no_public_listener: "gate", invalid_name: "name", ...exitFields };
+  const errorFields: Record<string, string> = {
+    port_in_use: "port",
+    port_in_use_on_gate: "port",
+    invalid_port: "port",
+    no_free_port: "port",
+    edge_invalid_port: "port",
+    edge_no_free_port: "port",
+    invalid_reality_target: "target",
+    reality_probe_failed: "target",
+    invalid_node_settings: "advanced",
+    cert_unavailable: "cert",
+    gate_no_public_host: "gate",
+    relay_requires_uot: "gate",
+    relay_node_no_public_listener: "gate",
+    invalid_name: "name",
+    edge_pool_not_found: "edge_pool_id",
+    invalid_edge_pool: "edge_pool_id",
+    invalid_edge_domain: "cdn_host",
+    invalid_cdn_host: "cdn_host",
+    edge_invalid_cdn_host: "cdn_host",
+    ...exitFields,
+  };
   // 错误落在「高级」里的字段时自动展开，否则看不到。
   const [more, setMore] = useState(false);
+
   const save = useFormAction(
-    (track) =>
-      api("/admin/nodes", "POST", role === "relay" ? {
-        gate_id: gateId,
-        role: "relay",
-        name: name.trim(),
-        ...(exitId ? { exit_id: exitId } : { exit: chain }),
-      } : {
-        gate_id: gateId, role: "client", preset, name: name.trim(), port: Number(port) || 0, cert_id: certId || 0,
-        reality_target: target.trim(), ...(exitId ? {exit_id:exitId}:{exit:chain}),
-        settings: advanced, user_ids: me.data ? [me.data.id] : [],
-      }, { ...track, traceId }) as Promise<(NodeItem & { shares?: Share[] }) | { pending: PendingExit }>,
+    (track) => {
+      const mergedSettings: Record<string, string | number | boolean> = { ...advanced };
+      if (cdnActive && cdnHost.trim()) {
+        mergedSettings.cdn_host = cdnHost.trim();
+      }
+      const payload =
+        role === "relay"
+          ? {
+              gate_id: gateId,
+              role: "relay",
+              name: name.trim(),
+              ...(exitId ? { exit_id: exitId } : { exit: chain }),
+            }
+          : {
+              gate_id: gateId,
+              role: "client",
+              preset,
+              name: name.trim(),
+              port: Number(port) || 0,
+              cert_id: certId || 0,
+              reality_target: target.trim(),
+              ...(exitId ? { exit_id: exitId } : { exit: chain }),
+              edge_mode: activeEdgeMode,
+              edge_pool_id: cdnActive ? edgePoolId || null : null,
+              settings: mergedSettings,
+              user_ids: me.data ? [me.data.id] : [],
+            };
+      return api("/admin/nodes", "POST", payload, { ...track, traceId }) as Promise<
+        (NodeItem & { shares?: Share[] }) | { pending: PendingExit }
+      >;
+    },
     {
       wait: () => ({ label: role === "relay" ? `正在 ${gate?.name ?? "VPS"} 上新建隐藏中转节点` : `正在 ${gate?.name ?? "VPS"} 上新建 ${chosen?.name ?? ""} 节点` }),
       fields: errorFields,
@@ -98,7 +453,10 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
       },
       onSuccess: (n) => {
         done();
-        if ("pending" in n) { setCandidate(n.pending); return; }
+        if ("pending" in n) {
+          setCandidate(n.pending);
+          return;
+        }
         setCreated(n);
         setShares(n.shares ?? []);
       },
@@ -111,37 +469,87 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
       onSuccess: async (updated) => {
         setSavedGate(updated);
         setHostDraft(null);
-        client.setQueryData<Gate[]>(["gates"], (items) => items?.map((g) => g.id === updated.id ? updated : g));
-        await client.invalidateQueries({ queryKey: ["presets", updated.id] });
+        client.setQueryData<Gate[]>(["gates"], (items) => items?.map((g) => (g.id === updated.id ? updated : g)));
+        void client.invalidateQueries({ queryKey: ["presets", updated.id] });
         done();
       },
     },
   );
   const addressNeeded = !!gate && !gate.public_host;
-  const dirty = !shares && !candidate && (hostDraft !== null || role !== "client" || preset !== "vless-reality" || name !== "" || port !== "" || target !== "" || certId !== 0 || exitId !== 0 || chain.kind !== "freedom" || Object.keys(advanced).length > 0);
+  const dirty =
+    !shares &&
+    !candidate &&
+    (hostDraft !== null ||
+      role !== "client" ||
+      preset !== "vless-reality" ||
+      name !== "" ||
+      port !== "" ||
+      target !== "" ||
+      certId !== 0 ||
+      exitId !== 0 ||
+      chain.kind !== "freedom" ||
+      edgeMode !== "off" ||
+      edgePoolId !== 0 ||
+      cdnHost !== "" ||
+      Object.keys(advanced).length > 0);
   const clearDirty = useUnsavedChanges(dirty);
-  const discard = async () => !dirty || await confirm({ title: "放弃未保存修改？", description: "已保存的公网地址会保留，尚未创建的节点填写内容会丢失。", confirmText: "放弃修改", tone: "danger" });
+  const discard = async () =>
+    !dirty ||
+    (await confirm({
+      title: "放弃未保存修改？",
+      description: "已保存的公网地址会保留，尚未创建的节点填写内容会丢失。",
+      confirmText: "放弃修改",
+      tone: "danger",
+    }));
   const changeGate = async (id: number) => {
-    if (id === gateId || hostSaving.current || save.busy || !await discard()) return;
+    if (id === gateId || hostSaving.current || save.busy || !(await discard())) return;
     clearDirty();
-    setHostDraft(null); setSavedGate(null); address.reset(); save.reset();
-    setRole("client"); setPreset("vless-reality"); setAdvanced({}); setCertId(0); setChain({ kind: "freedom" }); setExitId(0);
-    setName(""); setPort(""); setTarget(""); setMore(false);
+    setHostDraft(null);
+    setSavedGate(null);
+    address.reset();
+    save.reset();
+    setRole("client");
+    setPreset("vless-reality");
+    setAdvanced({});
+    setCertId(0);
+    setChain({ kind: "freedom" });
+    setExitId(0);
+    setName("");
+    setPort("");
+    setTarget("");
+    setEdgeMode("off");
+    setEdgePoolId(0);
+    setCdnHost("");
+    setMore(false);
     setGateId(id);
   };
-  const saveAddress = async () => {
-    if (hostSaving.current || !host.trim()) return;
-    hostSaving.current = true;
-    try { await address.submit(); } finally { hostSaving.current = false; }
+  const submitWizard = async () => {
+    if (addressNeeded) {
+      if (hostSaving.current || !host.trim()) return;
+      hostSaving.current = true;
+      let ok = false;
+      try {
+        ok = await address.submit();
+      } finally {
+        hostSaving.current = false;
+      }
+      if (!ok) return;
+    }
+    if (save.busy) return;
+    await save.submit();
   };
   const reset = () => {
     setMore(false);
     setRole("client");
-    setChain({ kind: "freedom" });setExitId(0);
+    setChain({ kind: "freedom" });
+    setExitId(0);
     setName("");
     setPort("");
     setTarget("");
     setCertId(0);
+    setEdgeMode("off");
+    setEdgePoolId(0);
+    setCdnHost("");
     setAdvanced({});
     setShares(null);
     setCreated(null);
@@ -151,52 +559,107 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   };
   const requestClose = async () => {
     if (hostSaving.current || (save.busy && !save.detachable)) return;
-    if (save.busy || await discard()) { clearDirty(); save.leave(); reset(); }
+    if (save.busy || (await discard())) {
+      clearDirty();
+      save.leave();
+      reset();
+    }
   };
   // 页面感知：向导进行到第几步、未保存的填写内容（SOCKS5 密码只标已填 / 未填）。须在下面显示链接的提前返回之前调用。
-  useConsoleContext(open && !shares ? {
-    dialog: { title: "新建节点" },
-    object: gate ? { type: "gate", name: gate.name, id: gate.id } : undefined,
-    form: [
-      field("role", "节点类型", role === "relay" ? "隐藏中转节点" : "客户端入口节点"),
-      ...(role === "client" ? [field("preset", "协议方案", chosen?.name)] : []),
-      field("gate", "VPS", gate?.name), field("public_host", "公网地址", gate?.public_host || host), field("chain", "出口", exitKindName[chain.kind]),
-      ...(["socks5", "http", "https"].includes(chain.kind) ? [field("chain_address", "代理地址", chain.address), field("chain_port", "代理端口", chain.port), field("chain_password", "代理密码", chain.password, true)] : []),
-      ...(chain.kind === "link" ? [field("chain_link", "节点链接", chain.link, true)] : []),
-      field("name", "节点名称", name),
-      ...(role === "client" ? [field("port", "端口", port), field("target", "伪装目标", target),
-        ...Object.entries(advanced).map(([k, v]) => field("set." + k, chosen?.fields?.find((f) => f.key === k)?.label ?? k, v))] : []),
-    ],
-  } : null);
-  if (candidate) return <Dialog open={open} onOpenChange={(o) => !o && reset()}><DialogContent size="lg">
-    <DialogTitle>出口已保存，等待验证</DialogTitle>
-    <DialogDescription>节点尚未创建，验证通过后自动创建并下发。可以关闭窗口，稍后在 VPS 或出口页面查看任务。</DialogDescription>
-    <PendingExits candidate={candidate.id} />
-    <DialogFooter><Button onClick={reset}>完成</Button></DialogFooter>
-  </DialogContent></Dialog>;
+  useConsoleContext(
+    open && !shares
+      ? {
+          dialog: { title: "新建节点" },
+          object: gate ? { type: "gate", name: gate.name, id: gate.id } : undefined,
+          form: [
+            field("role", "节点类型", role === "relay" ? "隐藏中转节点" : "客户端入口节点"),
+            ...(role === "client" ? [field("preset", "协议方案", chosen?.name)] : []),
+            field("gate", "VPS", gate?.name),
+            field("public_host", "公网地址", gate?.public_host || host),
+            field("chain", "出口", exitKindName[chain.kind]),
+            ...(["socks5", "http", "https"].includes(chain.kind)
+              ? [field("chain_address", "代理地址", chain.address), field("chain_port", "代理端口", chain.port), field("chain_password", "代理密码", chain.password, true)]
+              : []),
+            ...(chain.kind === "link" ? [field("chain_link", "节点链接", chain.link, true)] : []),
+            field("name", "节点名称", name),
+            ...(role === "client"
+              ? [
+                  field("port", "端口", port),
+                  field("target", "伪装目标", target),
+                  field("edge_mode", "CDN 优选模式", activeEdgeMode),
+                  ...(cdnActive ? [field("edge_pool_id", "优选入口池", edgePoolId), field("cdn_host", "CDN 回源域名", cdnHost)] : []),
+                  ...Object.entries(advanced).map(([k, v]) => field("set." + k, chosen?.fields?.find((f) => f.key === k)?.label ?? k, v)),
+                ]
+              : []),
+          ],
+        }
+      : null,
+  );
+  if (candidate)
+    return (
+      <Dialog open={open} onOpenChange={(o) => !o && reset()}>
+        <DialogContent size="lg">
+          <DialogTitle>出口已保存，等待验证</DialogTitle>
+          <DialogDescription>节点尚未创建，验证通过后自动创建并下发。可以关闭窗口，稍后在 VPS 或出口页面查看任务。</DialogDescription>
+          <PendingExits candidate={candidate.id} />
+          <DialogFooter>
+            <Button onClick={reset}>完成</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   if (shares) {
     return (
       <Dialog open={open} onOpenChange={(o) => !o && reset()}>
         <DialogContent size="lg">
           <DialogTitle>{isRelayNode(created) ? "隐藏中转节点已创建" : "节点已创建"}</DialogTitle>
           <DialogDescription>
-            {isRelayNode(created)
-              ? "无公网监听端口，也不进入任何用户订阅；VPS 应用配置约需数秒。接下来可在其他入口节点中选用它作为落地。"
-              : <>VPS 应用配置约需数秒。已进入你和「全部节点」用户的订阅；其他用户到 <Link className="underline" to="/users" onClick={reset}>用户</Link> 里分配。</>}
+            {isRelayNode(created) ? (
+              "无公网监听端口，也不进入任何用户订阅；VPS 应用配置约需数秒。接下来可在其他入口节点中选用它作为落地。"
+            ) : (
+              <>
+                VPS 应用配置约需数秒。已进入你和「全部节点」用户的订阅；其他用户到{" "}
+                <Link className="underline" to="/users" onClick={reset}>
+                  用户
+                </Link>{" "}
+                里分配。
+              </>
+            )}
           </DialogDescription>
           {created && <CreatedAccess node={created} />}
-          {created && created.exit.kind !== "freedom" && <small className="text-[var(--weir-ink-3)]">出口 {exitKindName[created.exit.kind]}：{probeText(created.exit.probe)}</small>}
+          {created && created.exit.kind !== "freedom" && (
+            <small className="text-[var(--weir-ink-3)]">
+              出口 {exitKindName[created.exit.kind]}：{probeText(created.exit.probe)}
+            </small>
+          )}
           {shares.length > 0 && <ShareList shares={shares} leave={reset} />}
-          <DialogFooter><Button onClick={reset}>完成</Button></DialogFooter>
+          <DialogFooter>
+            <Button onClick={reset}>完成</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     );
   }
-  const gateReady = !!gate?.public_host;
-  const protocolReady = role === "relay" ? gateReady : (gateReady && !presets.isPending && !presets.isFetching && !presets.error && !!chosen && chosen.available !== false);
-  const blocked = !protocolReady || address.busy || (chain.kind === "node" && exits.length === 0) || (chain.kind === "source" && (!chain.source_id || !chain.match));
+  const gateReady = !!effectiveHost;
+  const protocolReady =
+    role === "relay"
+      ? gateReady
+      : gateReady && queryHost === effectiveHost && !presets.isPending && !presets.isFetching && !presets.error && !!chosen && chosen.available !== false;
+  const cdnInvalid = role === "client" && cdnActive && (!edgePoolId || !cdnHost.trim());
+  const blocked =
+    !protocolReady ||
+    address.busy ||
+    !!portOccupiedError ||
+    cdnInvalid ||
+    (chain.kind === "node" && exits.length === 0) ||
+    (chain.kind === "source" && (!chain.source_id || !chain.match));
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) void requestClose(); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) void requestClose();
+      }}
+    >
       <DialogContent size="lg">
         <DialogTitle>新建节点</DialogTitle>
         <Steps orientation="horizontal" aria-label="新建节点">
@@ -206,16 +669,27 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
           <Step index={3} label="创建" status="upcoming" />
         </Steps>
         <DialogDescription>创建后显示端口并后台实测，失败保留节点，可放行防火墙后重试；链式出口验证通过后才启用。</DialogDescription>
-        <Form busy={save.busy || address.busy} errors={{ ...save.errors, ...address.errors }} onSubmit={() => { if (addressNeeded) void saveAddress(); else if (!blocked) void save.submit(); }}>
+        <Form
+          busy={save.busy || address.busy}
+          errors={{ ...save.errors, ...address.errors }}
+          onSubmit={() => {
+            if (!blocked) void submitWizard();
+          }}
+        >
           {active.length === 0 ? (
             <State empty="还没有已连接的 VPS" detail="先在列表页添加 VPS 并执行安装命令。" />
           ) : (
             <Field label="VPS" name="gate" required>
               <Select required value={gateId ? String(gateId) : ""} onValueChange={(v) => void changeGate(Number(v))}>
-                <SelectTrigger><SelectValue>{gate ? gate.name : "请选择"}</SelectValue></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue>{gate ? gate.name : "请选择"}</SelectValue>
+                </SelectTrigger>
                 <SelectContent>
                   {active.map((g) => (
-                    <SelectItem key={g.id} value={String(g.id)}>{g.name}{g.online ? "" : "（离线）"}</SelectItem>
+                    <SelectItem key={g.id} value={String(g.id)}>
+                      {g.name}
+                      {g.online ? "" : "（离线）"}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -223,8 +697,26 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
           )}
           {gate && !gate.online && <Notice tone="warn">这台 VPS 当前离线，无法实测伪装目标与链式代理。</Notice>}
           {addressNeeded && (
-            <Field label="节点连接地址" name="public_host" required data-tour="node-public-host" hint={gate.public_host_hint ? "已填入本机识别的公网 IP，请核对后保存；也可以改为其他公网 IP 或直连域名。" : "填写客户端连接这台 VPS 的公网 IP 或直连域名。保存后可在此继续创建节点。"}>
-              <Input required value={host} onChange={(e) => { setHostDraft(e.target.value); address.reset(); }} placeholder="公网 IP 或域名" />
+            <Field
+              label="节点连接地址"
+              name="public_host"
+              required
+              data-tour="node-public-host"
+              hint={
+                gate.public_host_hint
+                  ? "已填入本机识别的公网 IP，请核对后直接点「保存地址并创建节点」；也可改为其他公网 IP 或直连域名。"
+                  : "填写客户端连接这台 VPS 的公网 IP 或直连域名，将随节点一并保存。"
+              }
+            >
+              <Input
+                required
+                value={host}
+                onChange={(e) => {
+                  setHostDraft(e.target.value);
+                  address.reset();
+                }}
+                placeholder="公网 IP 或域名"
+              />
             </Field>
           )}
           <Field label="节点类型" name="role">
@@ -248,7 +740,14 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
           {role === "client" ? (
             <>
               <Field label="协议" data-tour="node-preset">
-                <PresetChoice presets={presets} value={preset} onChange={(v) => { setPreset(v); setAdvanced({}); }} />
+                <PresetChoice
+                  presets={presets}
+                  value={preset}
+                  onChange={(v) => {
+                    setPreset(v);
+                    setAdvanced({});
+                  }}
+                />
               </Field>
               {chosen?.note && <Notice tone="warn">{chosen.note}</Notice>}
             </>
@@ -260,50 +759,246 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               </Field>
             </div>
           )}
-          <ExitSelector gateId={gateId ?? 0} exitId={exitId} onExitId={id=>setExitId(id??0)} value={chain} onChange={setChain} admin sourcePath="/admin/chain-sources" nodes={exits} nodeHint="先在另一台 VPS 上创建节点或中转节点后即可选作中转落地。" />
-          <small className="text-[var(--weir-ink-3)]">按网站分流在 <Link className="underline" to={gateId ? `/rules?gate=${gateId}` : "/rules"}>规则</Link> 配置；单个用户自己的链式出口在 <Link className="underline" to="/proxy">客户端分流</Link>。</small>
+
+          <div className="stack rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-fill-4)] p-[var(--weir-space-3)]">
+            <SwitchField
+              placement="end"
+              label="开启 CF CDN 优选接入"
+              description={
+                eligibility.eligible
+                  ? "使用 Cloudflare 优选 IP / 域名入口分担中转，需配合可信证书及 CF 支持的 HTTPS 端口。"
+                  : "当前选择的节点类型或协议暂不支持 Cloudflare CDN 中转。"
+              }
+              disabled={!eligibility.eligible}
+              checked={cdnActive}
+              onCheckedChange={handleToggleCdn}
+            />
+            {!eligibility.eligible && (
+              <Notice tone="info">{eligibility.reason}</Notice>
+            )}
+            {cdnActive && (
+              <div className="stack border-t border-[var(--weir-line-soft)] pt-[var(--weir-space-3)]">
+                <Field label="接入模式" name="edge_mode">
+                  <Segmented
+                    aria-label="CDN 接入模式"
+                    value={activeEdgeMode}
+                    onValueChange={(v) => setEdgeMode(v as EdgeMode)}
+                    options={[
+                      ["edge", "仅优选线路"],
+                      ["edge+direct", "优选与直连并存"],
+                    ]}
+                  />
+                </Field>
+
+                <FormGrid>
+                  <Field
+                    label="全局优选入口池"
+                    name="edge_pool_id"
+                    required
+                    customError={!edgePoolId ? "请选择一个 CF 优选入口池" : ""}
+                    hint={
+                      <>
+                        单个节点最多启用前 8 条。
+                        <TextLink render={<Link to="/edge-pools" onClick={() => { clearDirty(); reset(); }} />}>管理优选入口池</TextLink>
+                      </>
+                    }
+                  >
+                    {edgePools.isPending || edgePools.error ? (
+                      <State loading={edgePools.isPending} error={edgePools.error} onRetry={() => void edgePools.refetch()} />
+                    ) : (
+                      <Select value={edgePoolId ? String(edgePoolId) : ""} onValueChange={(v) => setEdgePoolId(Number(v))}>
+                        <SelectTrigger>
+                          <SelectValue>
+                            {poolList.find((p) => p.id === edgePoolId)?.name ?? (poolList.length === 0 ? "暂无优选池，请先新建" : "请选择入口池")}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {poolList.map((p) => {
+                            const onCount = (p.entries ?? []).filter((e) => e.enabled).length;
+                            return (
+                              <SelectItem key={p.id} value={String(p.id)}>
+                                {p.name}（{onCount}/{(p.entries ?? []).length} 条可用）
+                              </SelectItem>
+                            );
+                          })}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </Field>
+
+                  <Field
+                    label="CDN 回源 / 托管域名（cdn_host）"
+                    name="cdn_host"
+                    required
+                    customError={cdnActive && !cdnHost.trim() ? "请填写 Cloudflare 代理域名" : ""}
+                    hint={
+                      suggestedHost ? (
+                        <>
+                          已绑定或建议使用 VPS 托管域名{" "}
+                          <Button type="button" size="xs" variant="ghost" onClick={() => setCdnHost(suggestedHost)}>
+                            填入 {suggestedHost}
+                          </Button>
+                        </>
+                      ) : cfSettings.data?.enabled && cfSettings.data.zone_name ? (
+                        <>
+                          已开启 CF 托管（{cfSettings.data.subdomain_prefix ? `*.${cfSettings.data.subdomain_prefix}.` : "*."}
+                          {cfSettings.data.zone_name}），可在 VPS 详情绑定或手动输入子域名。
+                        </>
+                      ) : (
+                        <>
+                          填写已开启橙云代理的域名，或前往{" "}
+                          <TextLink render={<Link to="/system?setting=cloudflare" onClick={() => { clearDirty(); reset(); }} />}>Cloudflare 设置</TextLink>{" "}
+                          开启托管。
+                        </>
+                      )
+                    }
+                  >
+                    <Input
+                      required={cdnActive}
+                      autoComplete="off"
+                      placeholder={suggestedHost || "例如 edge-node.example.com"}
+                      value={cdnHost}
+                      onChange={(e) => setCdnHost(e.target.value)}
+                    />
+                  </Field>
+                </FormGrid>
+
+                <Field
+                  label="CDN 回源监听端口"
+                  name="port"
+                  customError={portOccupiedError}
+                  hint="留空或点击下方白名单端口标签快速预设；将同步应用到高级端口字段。"
+                >
+                  <Input
+                    inputMode="numeric"
+                    className="font-[family-name:var(--weir-mono)] tabular-nums"
+                    placeholder={`推荐 ${recommendedPort}`}
+                    value={port}
+                    onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))}
+                  />
+                </Field>
+                <CdnPortHint
+                  portValue={port}
+                  onSelectPort={setPort}
+                  gate={gate}
+                  nodes={nodes}
+                  cdnActive={cdnActive}
+                />
+              </div>
+            )}
+          </div>
+
+          <ExitSelector
+            gateId={gateId ?? 0}
+            exitId={exitId}
+            onExitId={(id) => setExitId(id ?? 0)}
+            value={chain}
+            onChange={setChain}
+            admin
+            sourcePath="/admin/chain-sources"
+            nodes={exits}
+            nodeHint="先在另一台 VPS 上创建节点或中转节点后即可选作中转落地。"
+          />
+          <small className="text-[var(--weir-ink-3)]">
+            按网站分流或配置用户自己的链式线路，请在{" "}
+            <Link className="underline" to="/proxy">
+              分组与分流
+            </Link>{" "}
+            中设置。
+          </small>
           {role === "client" && (
-          <div data-tour="node-options"><Collapsible key={more ? "more" : "less"} title="高级：名称、端口、证书" defaultOpen={more}>
-            <div className="grid gap-[var(--weir-gap-9)] pt-1">
-              <FormGrid>
-                <Field label="节点名称" hint="留空自动命名">
-                  <Input maxLength={100} value={name} placeholder={gate && chosen ? `${gate.name} ${chosen.name}` : ""} onChange={(e) => setName(e.target.value)} />
-                </Field>
-                <Field label="监听端口" name="port" hint="留空自动分配空闲端口">
-                  <Input inputMode="numeric" placeholder="自动分配" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} />
-                </Field>
-              </FormGrid>
-              {chosen?.id === "vless-reality" && (
-                <Field label="伪装目标" name="target" hint="留空由这台 VPS 用 DoH 探测 TLS 1.3 / h2 最快目标站点">
-                  <Input value={target} placeholder="www.microsoft.com" onChange={(e) => setTarget(e.target.value)} />
-                </Field>
-              )}
-              {chosen && chosen.cert !== "none" && (
-                <Field label="证书" name="cert" hint={chosen.cert === "required" ? "默认由系统准备或复用「系统设置 → 节点证书」域名" : "默认共用本机自签证书并固定订阅指纹"}>
-                  <Select value={String(certId)} onValueChange={(v) => setCertId(Number(v))}>
-                    <SelectTrigger><SelectValue>{certs.data?.find((c) => c.id === certId)?.domain ?? "由系统准备"}</SelectValue></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="0">由系统准备</SelectItem>
-                      {(certs.data ?? []).filter((c) => !c.gate_id || c.gate_id === gateId).map((c) => (
-                        <SelectItem key={c.id} value={String(c.id)}>{c.domain}（{c.name}）</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              )}
-              {chosen && !!chosen.fields?.length && (
-                <Field label="方案字段" name="advanced" hint="留空使用方案默认值">
-                  <AdvancedFields fields={chosen.fields} value={advanced} onChange={setAdvanced} />
-                </Field>
-              )}
+            <div data-tour="node-options">
+              <Collapsible key={more ? "more" : "less"} title="高级：名称、端口、证书" defaultOpen={more}>
+                <div className="grid gap-[var(--weir-gap-9)] pt-1">
+                  <FormGrid>
+                    <Field label="节点名称" hint="留空自动命名">
+                      <Input
+                        maxLength={100}
+                        value={name}
+                        placeholder={gate && chosen ? `${gate.name} ${chosen.name}` : ""}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </Field>
+                    {!cdnActive ? (
+                      <Field label="监听端口" name="port" customError={portOccupiedError} hint="留空自动分配空闲端口">
+                        <Input
+                          inputMode="numeric"
+                          className="font-[family-name:var(--weir-mono)] tabular-nums"
+                          placeholder="自动分配"
+                          value={port}
+                          onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))}
+                        />
+                      </Field>
+                    ) : (
+                      <Field label="监听端口" hint="已在上方「CF CDN 优选接入」中统一设置回源监听端口。">
+                        <Input
+                          readOnly
+                          aria-label="监听端口（已在上方 CF CDN 区设置）"
+                          className="font-[family-name:var(--weir-mono)] tabular-nums text-[var(--weir-ink-3)]"
+                          value={port || `推荐 ${recommendedPort}`}
+                        />
+                      </Field>
+                    )}
+                  </FormGrid>
+                  {!cdnActive && (
+                    <CdnPortHint
+                      portValue={port}
+                      onSelectPort={setPort}
+                      gate={gate}
+                      nodes={nodes}
+                      cdnActive={false}
+                    />
+                  )}
+                  {chosen?.id === "vless-reality" && (
+                    <Field label="伪装目标" name="target" hint="留空由这台 VPS 用 DoH 探测 TLS 1.3 / h2 最快目标站点">
+                      <Input value={target} placeholder="www.microsoft.com" onChange={(e) => setTarget(e.target.value)} />
+                    </Field>
+                  )}
+                  {chosen && chosen.cert !== "none" && (
+                    <Field
+                      label="证书"
+                      name="cert"
+                      hint={chosen.cert === "required" ? "默认由系统准备或复用「系统设置 → 节点证书」域名" : "默认共用本机自签证书并固定订阅指纹"}
+                    >
+                      <Select value={String(certId)} onValueChange={(v) => setCertId(Number(v))}>
+                        <SelectTrigger>
+                          <SelectValue>{certs.data?.find((c) => c.id === certId)?.domain ?? "由系统准备"}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="0">由系统准备</SelectItem>
+                          {(certs.data ?? [])
+                            .filter((c) => !c.gate_id || c.gate_id === gateId)
+                            .map((c) => (
+                              <SelectItem key={c.id} value={String(c.id)}>
+                                {c.domain}（{c.name}）
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  )}
+                  {chosen && !!chosen.fields?.length && (
+                    <Field label="方案字段" name="advanced" hint="留空使用方案默认值">
+                      <AdvancedFields fields={chosen.fields} value={advanced} onChange={setAdvanced} />
+                    </Field>
+                  )}
+                </div>
+              </Collapsible>
             </div>
-          </Collapsible></div>
           )}
           <DialogFooter error={address.error || save.error} status={save.wait && <WaitText wait={save.wait} />}>
-            <Button type="button" variant="ghost" disabled={save.busy || address.busy} onClick={() => void requestClose()}>取消</Button>
-            {addressNeeded
-              ? <Button data-tour="node-address-submit" type="submit" disabled={!host.trim()} busy={address.busy} busyText="正在保存地址…">保存地址并继续</Button>
-              : <Button data-tour="node-submit" type="submit" disabled={blocked} busy={save.busy} busyText="正在保存并下发…">创建节点</Button>}
+            <Button type="button" variant="ghost" disabled={save.busy || address.busy} onClick={() => void requestClose()}>
+              取消
+            </Button>
+            <Button
+              data-tour="node-submit"
+              type="submit"
+              disabled={blocked}
+              busy={address.busy || save.busy}
+              busyText={address.busy ? "正在保存地址…" : "正在保存并下发…"}
+            >
+              {addressNeeded ? "保存地址并创建节点" : "创建节点"}
+            </Button>
           </DialogFooter>
         </Form>
       </DialogContent>
@@ -332,12 +1027,40 @@ function CreatedAccess({ node }: { node: NodeItem }) {
     );
   }
   const done = checked(n);
-  const reach = n.readiness?.state === "credentials" ? { status: "unknown" as const, why: n.readiness.why } : done ? n.reach : { status: "unknown" as const, why: Date.now() - since > 100_000 ? n.readiness?.why || "100 秒内没有得到检查结果，稍后在节点详情里查看" : "正在检查：等 VPS 应用新配置后从中心连接一次" };
-  return <div className="stack"><Notice tone="ok">节点已保存，端口 {n.port}。配置{n.application?.state === "applied" ? "已应用" : n.application?.state === "failed" ? "应用失败" : "待应用"}，实测会在后台进行。</Notice>{n.warnings?.map(w => <Notice key={w} tone="warn">{w}</Notice>)}<NodeAccess ports={n.ports} reach={reach} /><NodeTestControl node={n} detail /></div>;
+  const reach =
+    n.readiness?.state === "credentials"
+      ? { status: "unknown" as const, why: n.readiness.why }
+      : done
+        ? n.reach
+        : { status: "unknown" as const, why: Date.now() - since > 100_000 ? n.readiness?.why || "100 秒内没有得到检查结果，稍后在节点详情里查看" : "正在检查：等 VPS 应用新配置后从中心连接一次" };
+  return (
+    <div className="stack">
+      <Notice tone="ok">
+        节点已保存，端口 {n.port}。配置
+        {n.application?.state === "applied" ? "已应用" : n.application?.state === "failed" ? "应用失败" : "待应用"}
+        ，实测会在后台进行。
+      </Notice>
+      {n.warnings?.map((w) => (
+        <Notice key={w} tone="warn">
+          {w}
+        </Notice>
+      ))}
+      <NodeAccess ports={n.ports} reach={reach} />
+      <NodeTestControl node={n} detail />
+    </div>
+  );
 }
 
 // AdvancedFields 按方案给出的字段说明渲染；只记改过的字段，留空即用默认值。
-export function AdvancedFields({ fields, value, onChange }: { fields: PresetField[]; value: Record<string, string | number | boolean>; onChange: (v: Record<string, string | number | boolean>) => void }) {
+export function AdvancedFields({
+  fields,
+  value,
+  onChange,
+}: {
+  fields: PresetField[];
+  value: Record<string, string | number | boolean>;
+  onChange: (v: Record<string, string | number | boolean>) => void;
+}) {
   const set = (key: string, v: string | number | boolean | undefined) => {
     const next = { ...value };
     if (v === undefined || v === "") delete next[key];
@@ -356,10 +1079,16 @@ export function AdvancedFields({ fields, value, onChange }: { fields: PresetFiel
             return (
               <Field key={f.key} label={label} hint={f.hint}>
                 <Select value={v === undefined ? "__default" : String(v)} onValueChange={(x) => (x === "__default" ? set(f.key, undefined) : onChange({ ...value, [f.key]: String(x) }))}>
-                  <SelectTrigger><SelectValue>{v === undefined ? "方案默认" : f.options?.find(([o]) => o === v)?.[1] ?? String(v)}</SelectValue></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue>{v === undefined ? "方案默认" : f.options?.find(([o]) => o === v)?.[1] ?? String(v)}</SelectValue>
+                  </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__default">方案默认</SelectItem>
-                    {(f.options ?? []).map(([o, text]) => <SelectItem key={o || "none"} value={o}>{text}</SelectItem>)}
+                    {(f.options ?? []).map(([o, text]) => (
+                      <SelectItem key={o || "none"} value={o}>
+                        {text}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </Field>
@@ -367,7 +1096,15 @@ export function AdvancedFields({ fields, value, onChange }: { fields: PresetFiel
           case "number":
             return (
               <Field key={f.key} label={label} hint={f.hint}>
-                <Input inputMode="numeric" placeholder="方案默认" value={v === undefined ? "" : String(v)} onChange={(e) => { const d = e.target.value.replace(/\D/g, ""); set(f.key, d ? Number(d) : undefined); }} />
+                <Input
+                  inputMode="numeric"
+                  placeholder="方案默认"
+                  value={v === undefined ? "" : String(v)}
+                  onChange={(e) => {
+                    const d = e.target.value.replace(/\D/g, "");
+                    set(f.key, d ? Number(d) : undefined);
+                  }}
+                />
               </Field>
             );
           default:
@@ -389,24 +1126,44 @@ function ShareList({ shares, leave }: { shares: Share[]; leave: () => void }) {
     <ul className="stack">
       {shares.map((s) => (
         <li key={s.user_id} className="rounded-[var(--weir-radius)] border border-[var(--weir-line)] p-3">
-          <Link to={objectHref({ type: "user", id: s.user_id })} onClick={leave} className="text-body font-semibold weir-hit relative text-[var(--weir-accent-text)] underline-offset-4 transition-opacity hover:underline active:opacity-60">{s.name ? `${s.name}（${s.email}）` : s.email}</Link>
+          <Link
+            to={objectHref({ type: "user", id: s.user_id })}
+            onClick={leave}
+            className="text-body font-semibold weir-hit relative text-[var(--weir-accent-text)] underline-offset-4 transition-opacity hover:underline active:opacity-60"
+          >
+            {s.name ? `${s.name}（${s.email}）` : s.email}
+          </Link>
           {s.error ? (
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <small className="text-[var(--weir-warn-ink)]">{s.error}</small>
-              <Button size="xs" variant="outline" render={<Link to={objectHref({ type: "user", id: s.user_id })} onClick={leave} />}>去用户详情加上</Button>
+              <Button size="xs" variant="outline" render={<Link to={objectHref({ type: "user", id: s.user_id })} onClick={leave} />}>
+                去用户详情加上
+              </Button>
             </div>
-          ) : s.links.map((l) => (
-            <div key={l.link + l.uri} className="mt-2 stack">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="soft" tone="neutral">{l.link}</Badge>
-                {l.uri ? (
-                  <Button size="xs" variant="outline" aria-expanded={qr === l.uri} onClick={() => setQr(qr === l.uri ? "" : l.uri)}>二维码</Button>
-                ) : <small className="text-[var(--weir-bad-ink)]">{l.error || "暂时生成不了链接"}</small>}
+          ) : (
+            s.links.map((l) => (
+              <div key={l.link + l.uri} className="mt-2 stack">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="soft" tone="neutral">
+                    {l.link}
+                  </Badge>
+                  {l.uri ? (
+                    <Button size="xs" variant="outline" aria-expanded={qr === l.uri} onClick={() => setQr(qr === l.uri ? "" : l.uri)}>
+                      二维码
+                    </Button>
+                  ) : (
+                    <small className="text-[var(--weir-bad-ink)]">{l.error || "暂时生成不了链接"}</small>
+                  )}
+                </div>
+                {l.uri && <CopyField label="节点链接" value={l.uri} />}
+                {qr === l.uri && l.uri && (
+                  <div className="qr-code mx-auto">
+                    <QRCodeSVG value={l.uri} size={200} title="节点二维码" />
+                  </div>
+                )}
               </div>
-              {l.uri && <CopyField label="节点链接" value={l.uri} />}
-              {qr === l.uri && l.uri && <div className="qr-code mx-auto"><QRCodeSVG value={l.uri} size={200} title="节点二维码" /></div>}
-            </div>
-          ))}
+            ))
+          )}
         </li>
       ))}
     </ul>
@@ -414,9 +1171,9 @@ function ShareList({ shares, leave }: { shares: Share[]; leave: () => void }) {
 }
 
 // PresetChoice：常用的三个直接列出，其余折叠；选中的不在常用里时展开。这台 VPS 用不了的方案不能选，写明原因。
-function PresetChoice({ presets, value, onChange }: { presets: ReturnType<typeof useQuery<Preset[]>>; value: string; onChange: (v: string) => void }) {
+function PresetChoice({ presets, value, onChange }: { presets: ReturnType<typeof useQuery<PresetWithTransport[]>>; value: string; onChange: (v: string) => void }) {
   if (presets.isPending || presets.error) return <State loading={presets.isPending} error={presets.error} onRetry={() => presets.refetch()} />;
-  const card = (p: Preset) => {
+  const card = (p: PresetWithTransport) => {
     const off = p.available === false;
     return (
       <ChoiceCard key={p.id} selected={p.id === value} render={<label />} className={off ? "opacity-55" : "cursor-pointer"}>

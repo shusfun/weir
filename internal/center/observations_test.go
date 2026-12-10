@@ -8,14 +8,181 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shusfun/weir/internal/diagnostic"
+	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/dsh"
 	"github.com/shusfun/weir/packages/laya"
 )
+
+func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
+	for _, mode := range []string{"laya-off", "dsh-off", "auto-off"} {
+		t.Run(mode, func(t *testing.T) {
+			s, admin, n, pool := edgeDraftFixture(t)
+			ctx := t.Context()
+			var calls atomic.Int32
+			reference := opsLaya(t, "suspicious")
+			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(reference.URL, "http://")
+				r.RequestURI = ""
+				resp, err := reference.Client().Do(r)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer resp.Body.Close()
+				var out json.RawMessage
+				_ = json.NewDecoder(resp.Body).Decode(&out)
+				_, _ = w.Write(out)
+			}))
+			defer model.Close()
+			if mode != "laya-off" {
+				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+			}
+			calls.Store(0)
+			if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: mode != "dsh-off", AutoAnalyze: mode != "auto-off"}); err != nil {
+				t.Fatal(err)
+			}
+			s.dsh.jobRunner = func(context.Context, dsh.JobRequest) (dsh.JobResult, error) {
+				t.Error("automatic analysis ran while disabled")
+				return dsh.JobResult{}, nil
+			}
+			entry := pool.Entries[0]
+			seedEdgeDraftProbe(t, s, n, entry, "failed", 0)
+			now := time.Now().UTC()
+			for _, id := range []string{"", entry.ID} {
+				for i := range 2 {
+					r := nodeTestResult{At: now.Add(time.Duration(i) * time.Millisecond), Status: "failed", External: "failed", TCP: nodeprobe.Check{Status: "failed"}}
+					if err := s.recordPathProbe(ctx, n, id, "fixture", r); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := s.processObservation(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.triggerOps(ctx, n.GateID, "node.test", "failed")
+			rows := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationKind)).AllX(ctx)
+			if len(rows) != 2 {
+				t.Fatalf("observations: %d", len(rows))
+			}
+			for _, row := range rows {
+				r := readObservation(t, s, row.Key)
+				if r.Verdict.Outcome != "unknown" || r.DSHStatus == "queued" {
+					t.Fatal(r)
+				}
+			}
+			if drafts, err := s.pendingDrafts(ctx); err != nil || len(drafts) > 0 || calls.Load() > 0 {
+				t.Fatal("muted observation dispatched", calls.Load(), drafts, err)
+			}
+		})
+	}
+}
+
+func TestObservationPathRatesRequiresBothHalvesAndOnlinePresence(t *testing.T) {
+	s, _, n, pool := edgeDraftFixture(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	for idx, e := range pool.Entries {
+		for _, period := range []time.Duration{3 * time.Hour, 15 * time.Hour} {
+			for minute := range pathObservationSamples {
+				s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(n.ID).SetEdgeEntryID(e.ID).SetAt(minuteOf(now.Add(-period - time.Minute*time.Duration(minute)))).
+					SetBytes(int64(2+6*idx) * rateMinMinuteBytes).SetSeconds(30).ExecX(ctx)
+			}
+		}
+	}
+	if err := s.EvaluateObservations(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	row := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationPendingKind)).OnlyX(ctx)
+	var observation observationRecord
+	if err := decodeStrict(row.Data, &observation); err != nil || observation.Point != "edge.entry" || !strings.HasSuffix(observation.Resource, pool.Entries[0].ID) {
+		t.Fatalf("observation: %+v %v", observation, err)
+	}
+	if err := s.evaluatePathRates(ctx, minuteOf(now.Add(90*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	if count := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationPendingKind)).CountX(ctx); count != 1 {
+		t.Fatalf("offline path produced %d records", count)
+	}
+}
+
+func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
+	s, admin, n, pool := edgeDraftFixture(t)
+	ctx := t.Context()
+	model := opsLaya(t, "suspicious")
+	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	s.dsh.jobRunner = func(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
+		called = true
+		if req.Profile != "automatic-observe" || req.ToolToken == "" {
+			t.Error("automatic analysis missing its scoped tool grant")
+		}
+		if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true}); err != nil {
+			return dsh.JobResult{}, err
+		}
+		text, failed := toolText(t, s.mcpHandler(&mcpServer{}), req.ToolToken, "draft_edge_change", map[string]any{"action": "edge.disable_entry", "node_id": n.ID,
+			"edge_pool_id": pool.ID, "edge_entry_id": pool.Entries[0].ID, "explain": "入口实测失败", "dry_run": false})
+		if !failed || !strings.Contains(text, "自动运维已关闭") {
+			t.Errorf("automatic tool remained active: %s", text)
+		}
+		return dsh.JobResult{Result: dsh.Result{Completed: true}}, nil
+	}
+	_, err := s.enqueueObservation(ctx, observationInput{Point: "edge.entry", Resource: "node:" + itoa(n.ID), Text: "外部实测连续失败"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processObservation(ctx); err != nil {
+		t.Fatal(err)
+	}
+	drafts, err := s.pendingDrafts(ctx)
+	if !called || err != nil || len(drafts) != 0 {
+		t.Fatal(called, drafts, err)
+	}
+}
+
+func TestObservationAIAlertsDoNotSendOrRecoverWhileMuted(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	ctx, now := t.Context(), time.Now().UTC()
+	model := opsLaya(t, "normal")
+	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	var pushes atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		pushes.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer sink.Close()
+	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/notify", map[string]any{"enabled": true, "bot_token": "fixture", "chat_id": "7", "api_base": sink.URL}, 200)
+	notify, err := s.notifySettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alert := newAlert(now, alertAI, "warning", "laya", 0, "Laya", "AI 服务异常", "", "")
+	rules := defaultAlertRules()
+	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.deliverAlerts(ctx, now, rules, notify, []alertCondition{alert}); err != nil || pushes.Load() != 1 {
+		t.Fatal(pushes.Load(), err)
+	}
+	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, severity := range []string{"", "critical"} {
+		alert.Severity = severity
+		if err := s.deliverAlerts(ctx, now, rules, notify, []alertCondition{alert}); err != nil || pushes.Load() != 1 {
+			t.Fatal(pushes.Load(), err)
+		}
+	}
+}
 
 func readObservation(t *testing.T, s *Server, id string) observationRecord {
 	t.Helper()
@@ -51,7 +218,7 @@ func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 	}))
 	defer model.Close()
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "fixture"})
-	if err := s.saveDSHSettings(t.Context(), DSHSettings{AutoAnalyze: true}); err != nil {
+	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
 	dshCalls := 0

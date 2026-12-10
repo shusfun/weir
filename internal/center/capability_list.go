@@ -591,6 +591,39 @@ func listOf[T any](items []T, view func(T) any) []any {
 	return out
 }
 
+var edgeSources = []string{"dsh", "analysis", "observation"}
+
+var edgeNodeParam = Param{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node", Required: true}
+var edgePoolParam = Param{Key: "edge_pool_id", Label: "优选入口池", Kind: "ref", Ref: "edge_pool", Required: true}
+var edgeEntryParam = Param{Key: "edge_entry_id", Label: "入口编号", Kind: "string", Required: true}
+var edgeAddrParam = Param{Key: "addr", Label: "替换入口公网地址", Kind: "string", Required: true}
+var edgeHostParam = Param{Key: "cdn_host", Label: "Cloudflare 代理域名", Kind: "string", Required: true}
+
+func edgeCapabilities() []Capability {
+	return []Capability{
+		{Name: "edge_pools", Title: "优选入口池", Purpose: "列出全局入口池编号、名称、条数和关联节点数。", Kind: "read", Sources: edgeSources,
+			read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) { return s.modelEdgePools(ctx) }},
+		{Name: "edge_entry_stats", Title: "优选入口实测与速率", Purpose: "按节点查询直连和分入口的 TCP、UDP 实测、延迟及最近 24 小时 P90 速率，缺样本为未知。", Kind: "read", Sources: edgeSources,
+			Params: []Param{edgeNodeParam, {Key: "edge_entry_id", Label: "入口编号", Kind: "string"}},
+			read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				entryID, _ := args["edge_entry_id"].(string)
+				return s.edgeEntryStats(ctx, intArg(args, "node_id"), entryID)
+			}},
+		{Name: "draft_edge_change", Title: "起草 Cloudflare 优选调整", Purpose: "默认仅试运行。明确传 dry_run=false 才保存待管理员确认的草稿。启用需填写节点、入口池和代理域名；停用或替换需填写所属节点、入口池和入口编号；替换另填公网地址。", Kind: "proposal", Sources: edgeSources,
+			Params: []Param{
+				{Key: "action", Label: "操作", Kind: "enum", Required: true, Options: [][2]string{{"edge.enable", "启用"}, {"edge.disable_entry", "停用入口"}, {"edge.replace_entry", "替换入口"}}},
+				{Key: "explain", Label: "说明", Kind: "string", Required: true}, {Key: "dry_run", Label: "仅试运行", Kind: "bool"}, edgeNodeParam, edgePoolParam,
+				{Key: "edge_entry_id", Label: "入口编号", Kind: "string"}, {Key: "addr", Label: "替换入口公网地址", Kind: "string"}, {Key: "cdn_host", Label: "Cloudflare 代理域名", Kind: "string"},
+			}, propose: proposeEdgeChange},
+		{Name: "edge.enable", Title: "启用优选并保留直连", Purpose: "为节点启用优选入口池，同时保留已有直连。", Kind: "draft", Object: "node", Sources: edgeSources,
+			Params: []Param{edgeNodeParam, edgePoolParam, edgeHostParam}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.disable_entry", Title: "停用优选入口", Purpose: "停用全局池内的一条入口，其他关联节点也会受影响；复测剩余入口。", Kind: "draft", Object: "edge_pool", Sources: edgeSources,
+			Params: []Param{edgeNodeParam, edgePoolParam, edgeEntryParam}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.replace_entry", Title: "替换优选入口", Purpose: "停用原入口并加入一个新地址，保留原有入口编号与历史计量，复测新入口。", Kind: "draft", Object: "edge_pool", Sources: edgeSources,
+			Params: []Param{edgeNodeParam, edgePoolParam, edgeEntryParam, edgeAddrParam}, plan: planEdgeChange, exec: execEdgeChange},
+	}
+}
+
 var opReadCaps = []Capability{
 	{Name: "list_domain_candidates", Title: "国内域名优化候选", Purpose: "近 30 天原生连接快照的已观测流量、日趋势、主要节点及覆盖状态；人数为识别下限，不参与额度扣费。可供管理员在控制台核对并加入订阅直连规则。", Kind: "read",
 		Params: []Param{{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate"}},

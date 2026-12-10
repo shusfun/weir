@@ -43,10 +43,11 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	keep := s.Store.Ent.Credential.Create().SetUserID(u.ID).SetLinkID(l.ID).SetNodeID(peer.ID).SetStatsKey("keep-me").SetUUID("keep-uuid").SaveX(ctx)
 	s.Store.Ent.Route.Create().SetGateID(gid).SetNodeID(n.ID).SetExitID(direct.ID).SetDomain("example.test").SaveX(ctx)
 	base := "/api/v1/admin/gates/" + itoa(gid)
-	mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 409)
-	mustJSON(t, admin, "POST", base+"/revoke", map[string]any{}, 200)
 	preview := mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 200)
 	p := preview["impact"].(map[string]any)
+	if p["online"] != true || p["ever_seen"] != true || p["require_confirm_name"] != true || p["will_revoke"] != true {
+		t.Fatal(p)
+	}
 	if len(p["nodes"].([]any)) != 1 || len(p["blocked_exits"].([]any)) != 1 || len(p["links"].([]any)) != 1 {
 		t.Fatal(p)
 	}
@@ -56,7 +57,7 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	if strings.Contains(jsonText(p), "retained-sealed-key") {
 		t.Fatal("preview exposed certificate key")
 	}
-	confirm := map[string]any{"preview_token": preview["preview_token"]}
+	confirm := map[string]any{"preview_token": preview["preview_token"], "confirm_name": p["gate"].(map[string]any)["name"]}
 	// The same number of nodes with different configuration is still stale.
 	s.Store.Ent.Node.UpdateOneID(n.ID).SetName("changed-after-preview").ExecX(ctx)
 	mustJSON(t, admin, "DELETE", base, confirm, 409)
@@ -115,7 +116,7 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	if code, body := fg.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{Protocol: contracts.AgentProtocol}); code != 403 || !strings.Contains(string(body), "gate_revoked") {
 		t.Fatalf("old identity: %d %s", code, body)
 	}
-	mustJSON(t, admin, "POST", "/api/v1/agent/challenge", map[string]any{"gate_id": gid}, 403)
+	mustJSON(t, admin, "POST", "/api/v1/agent/challenge", map[string]any{"gate_id": gid}, 200)
 	mustJSON(t, admin, "DELETE", base, confirm, 404)
 }
 
@@ -216,6 +217,45 @@ func TestGateDeletionRollsBackOnAuditFailure(t *testing.T) {
 	}
 	if l := s.Store.Ent.Setting.Query().Where(setting.KeyEQ("laya")).OnlyX(ctx); l.Value["enabled"] != true {
 		t.Fatal("Laya change escaped transaction")
+	}
+}
+
+func TestGateDeletionColocatedOffersReadOnlyVerification(t *testing.T) {
+	for _, state := range []string{"online", "offline", "never_seen"} {
+		t.Run(state, func(t *testing.T) {
+			s, admin := newInstalledServer(t)
+			fg := pairFakeGate(t, admin)
+			update := s.Store.Ent.Gate.UpdateOneID(int(fg.id)).SetCenterURL("http://127.0.0.1:22341")
+			switch state {
+			case "online":
+				update.SetLastSeenAt(time.Now())
+			case "offline":
+				update.SetLastSeenAt(time.Now().Add(-time.Hour))
+			}
+			g := update.SaveX(t.Context())
+			base := "/api/v1/admin/gates/" + itoa(g.ID)
+			preview := mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 200)
+			impact := preview["impact"].(map[string]any)
+			checkImpact := func(v map[string]any) {
+				t.Helper()
+				notes := v["notes"].([]any)
+				_, logCommandPresent := v["verify_log_command"]
+				if v["colocated"] != true || v["online"] != (state == "online") || v["uninstall_command"] != "" ||
+					v["verify_stop_command"] != "systemctl status weir-helper.service --no-pager" ||
+					logCommandPresent || len(notes) != 1 ||
+					notes[0] != "单机版托管内核运行在 weir-helper.service 进程树内，切勿执行整机卸载以免删掉控制中心与本地数据；需要恢复时可前往「系统设置 → 本机执行端」重新启用本机执行端。" {
+					t.Fatal(v)
+				}
+			}
+			checkImpact(impact)
+			req := map[string]any{"preview_token": preview["preview_token"], "confirm_name": g.Name}
+			result := mustJSON(t, admin, "DELETE", base, req, 200)
+			if result["uninstall_command"] != "" || result["verify_stop_command"] != impact["verify_stop_command"] || result["verify_log_command"] != "" ||
+				result["waiting_confirm"] != (state != "never_seen") || strings.Contains(jsonText(result), "uninstall --purge") {
+				t.Fatal(result)
+			}
+			checkImpact(result["impact"].(map[string]any))
+		})
 	}
 }
 

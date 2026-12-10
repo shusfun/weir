@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"math/big"
+	"slices"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/node"
@@ -16,7 +17,8 @@ const (
 	portMax = 60000
 )
 
-// reservedPorts 永不分配：SSH、网站、常见面板与中心默认端口。
+// reservedPorts 避免 pickPort（20000–60000）的随机端口与默认保留端口冲突。
+// Cloudflare 优选回源使用 cfEdgePorts（2053、8443、2083、2087、2096），其中 8443 仅对普通随机分配保留。
 var reservedPorts = map[int]bool{22: true, 80: true, 443: true, 8080: true, 8443: true, 19810: true}
 
 // gateOwnPorts 是本项目在该 Gate 上已分配的端口（节点入站 + 统计端口）。
@@ -141,6 +143,35 @@ func pickPort(taken ...map[int]bool) (int, error) {
 // AllocateNodePort 为新节点在指定 Gate 上分配端口。
 func (s *Server) AllocateNodePort(ctx context.Context, g *ent.Gate) (int, error) {
 	return s.allocateNodePort(ctx, g, false)
+}
+
+var cfEdgePorts = []int{2053, 8443, 2083, 2087, 2096}
+
+var errEdgeNoFreePort = errors.New("edge_no_free_port")
+
+func isCFEdgePort(port int) bool {
+	return slices.Contains(cfEdgePorts, port)
+}
+
+func pickEdgePort(taken ...map[int]bool) (int, error) {
+next:
+	for _, port := range cfEdgePorts {
+		for _, set := range taken {
+			if set[port] {
+				continue next
+			}
+		}
+		return port, nil
+	}
+	return 0, errEdgeNoFreePort
+}
+
+func (s *Server) allocateEdgePort(ctx context.Context, g *ent.Gate) (int, error) {
+	own, err := s.gateOwnPorts(ctx, g)
+	if err != nil {
+		return 0, err
+	}
+	return pickEdgePort(own, foreignPorts(g, own))
 }
 
 // allocateNodePort：REALITY 节点在 443 空闲时优先用 443（伪装更自然）。是否空闲只看 Gate 上报的实际占用
@@ -323,7 +354,11 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 	if err != nil {
 		return err
 	}
-	next, err := pickPort(own, taken)
+	pick := pickPort
+	if n.EdgeMode != "" && n.EdgeMode != "off" {
+		pick = pickEdgePort
+	}
+	next, err := pick(own, taken)
 	if err != nil {
 		return err
 	}

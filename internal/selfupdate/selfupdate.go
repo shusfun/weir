@@ -72,11 +72,12 @@ var safeVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}$`)
 // Request 是中心写入的请求：Action 为 update（到 Version）或 rollback（切回本机保留的上一版本）。
 // Sources 是下载来源的顺序（只有直连与镜像）；旧版中心不写时用 ghrelease.DefaultSources()。
 type Request struct {
-	ID      string             `json:"id"`
-	Action  string             `json:"action"`
-	Version string             `json:"version,omitempty"`
-	Sources []ghrelease.Source `json:"sources,omitempty"`
-	TraceID string             `json:"trace_id,omitempty"`
+	ID        string             `json:"id"`
+	Action    string             `json:"action"`
+	Version   string             `json:"version,omitempty"`
+	Sources   []ghrelease.Source `json:"sources,omitempty"`
+	TraceID   string             `json:"trace_id,omitempty"`
+	LocalGate *LocalGateIdentity `json:"local_gate,omitempty"`
 }
 
 // maxSources 与中心「GitHub 加速」的上限一致。
@@ -105,6 +106,9 @@ type Status struct {
 
 // Valid 检查请求：中心不可信，只接受固定的动作与版本号格式。
 func (r Request) Valid() error {
+	if r.LocalGate != nil && (r.Action != "enable-local-gate" || !r.LocalGate.valid()) {
+		return errLocalGateConflict
+	}
 	if r.TraceID != "" {
 		b, e := hex.DecodeString(r.TraceID)
 		if e != nil || len(b) != 16 {
@@ -219,7 +223,7 @@ func Apply(ctx context.Context) error {
 	w.log("开始固定操作 " + req.Action + " operation=" + req.ID + " trace=" + req.TraceID)
 	switch req.Action {
 	case "enable-local-gate":
-		err = w.enableLocalGate(ctx)
+		err = w.enableLocalGate(ctx, req.LocalGate)
 	case "prepare-laya":
 		err = w.prepareLaya(ctx)
 	case "update":

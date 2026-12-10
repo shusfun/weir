@@ -279,10 +279,20 @@ func (s *Server) subscriptionSourceView(ctx context.Context, v *ent.SubSource) g
 	if v.GateID > 0 {
 		gateView = gin.H{"id": v.GateID, "name": s.gateLabel(ctx, v.GateID)}
 	}
+	var userInfo map[string]any
+	if parsed := parseUserInfo(v.UserInfo); parsed != nil {
+		userInfo = make(map[string]any, len(parsed))
+		for key, value := range parsed {
+			userInfo[key] = value
+		}
+		if parsed["total"] == 0 {
+			userInfo["total"] = nil
+		}
+	}
 	return gin.H{"id": v.ID, "name": v.Name, "url": v.URL, "enabled": v.Enabled, "user_agent": v.UserAgent, "filter_include": v.FilterInclude,
 		"filter_exclude": v.FilterExclude, "operators": v.Operators, "plus_as_space": v.PlusAsSpace, "node_cache": v.NodeCache,
 		"exclude_traffic": v.ExcludeTraffic, "website": v.Website, "remark": v.Remark, "position": v.Position, "node_count": v.NodeCount,
-		"user_info": parseUserInfo(v.UserInfo), "title": v.Title, "last_error": v.LastError, "fetched_at": v.FetchedAt, "object_state": state,
+		"user_info": userInfo, "title": v.Title, "last_error": v.LastError, "fetched_at": v.FetchedAt, "object_state": state,
 		"gate_id": v.GateID, "gate": gateView, "refresh_hours": v.RefreshHours, "effective_refresh_hours": interval,
 		"next_refresh_at": sourceNextRefresh(v, interval), "last_attempt_at": v.LastAttemptAt,
 		"last_location": v.LastLocation, "last_location_label": s.locationLabel(ctx, v.LastLocation), "last_route_reason": v.LastRouteReason,

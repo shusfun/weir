@@ -12,6 +12,7 @@ import laneAccounts from "../../scan/lane-accounts.json";
 import { api, ApiError, fieldErrors, formError, type FormError } from "../api";
 import { HumanVerification, type HumanVerificationHandle } from "../components/human-verification";
 import { BrandMark } from "../components/brand-mark";
+import { isHttpUrl, useBrand, useDocumentTitle } from "../lib/brand";
 import { accountPasswordError } from "../password";
 import { conditionalPasskey } from "../lib/passkey";
 
@@ -65,6 +66,7 @@ export function LoginPage({ done }: { done: () => void }) {
   const raw = params.get("auth");
   const mode: Mode =
     raw === "verify" ? "register" : raw === "reset" || raw === "register" ? raw : "login";
+  const brand = useBrand();
   useConsoleContext({ page: "登录", tab: titles[mode] });
   const policy = useQuery({
     queryKey: ["auth-policy"],
@@ -89,6 +91,7 @@ export function LoginPage({ done }: { done: () => void }) {
   const human = useRef<HumanVerificationHandle>(null);
   const [humanRequired, setHumanRequired] = useState(false);
   const [website, setWebsite] = useState("");
+  useDocumentTitle(challenge ? "验证身份" : titles[mode]);
   const needsHuman = !challenge && (mode !== "login" || humanRequired || !!policy.data?.human_login_required);
   const humanFail = (e: unknown) => {
     if (e instanceof ApiError && (e.code === "human_verification_required" || e.code === "human_verification_invalid")) setHumanRequired(true);
@@ -227,12 +230,16 @@ export function LoginPage({ done }: { done: () => void }) {
     <main className="auth-screen">
       <GlobeBackground demo centerLon={-35} />
       <div className="auth-container">
-        <a href="/" className="auth-brand" aria-label="Weir 首页">
+        <a href="/" className="auth-brand" aria-label={`${brand.name} 首页`}>
           <BrandMark />
         </a>
         <h1 className="auth-title">{challenge ? "验证你的身份" : titles[mode]}</h1>
         <p className="auth-subtitle">
-          {challenge ? "输入身份验证器中的六位验证码，或使用一枚未使用的恢复码。" : hints[mode]}
+          {challenge
+            ? "输入身份验证器中的六位验证码，或使用一枚未使用的恢复码。"
+            : mode === "login"
+              ? `登录 ${brand.name}，管理你的节点与订阅。`
+              : hints[mode]}
         </p>
         <Card className="auth-card" size="lg">
           <CardContent>
@@ -446,6 +453,16 @@ export function LoginPage({ done }: { done: () => void }) {
                     </Button>
                   )}
                 </>
+              )}
+              {isHttpUrl(brand.support_url) && (
+                <a
+                  href={brand.support_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-meta text-[var(--weir-ink-3)] underline underline-offset-4 hover:text-[var(--weir-ink)]"
+                >
+                  帮助与支持
+                </a>
               )}
             </nav>
           </CardContent>

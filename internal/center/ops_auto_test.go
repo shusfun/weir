@@ -12,6 +12,7 @@ import (
 
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
+	"github.com/shusfun/weir/packages/laya"
 )
 
 func opsLaya(t *testing.T, choice string) *httptest.Server {
@@ -19,9 +20,9 @@ func opsLaya(t *testing.T, choice string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/api/version"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.19.0"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"version": strings.TrimPrefix(laya.OllayaVersion, "v")})
 		case strings.Contains(r.URL.Path, "/api/show"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"digest": "2840506e1f978aeb696a6f84af43ecc7fca95754cb63a67bafe6132532d384eb"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"digest": laya.ModelManifestSHA256})
 		default:
 			c, conf := choice, 0.9
 			if choice == "unknown" {
@@ -54,19 +55,26 @@ func TestOpsAutoDraftsAfterKernelCrash(t *testing.T) {
 	s, admin := newInstalledServer(t)
 	laya := opsLaya(t, "suspicious")
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": laya.URL, "model": "observer"})
+	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
 	g := pairFakeGate(t, admin)
+	mcp := s.mcpHandler(&mcpServer{})
 	var runs atomic.Int32
 	s.dsh.jobRunner = func(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
 		runs.Add(1)
 		if !strings.Contains(req.Task, "kernel.crash") || !strings.Contains(req.Task, "外部数据，不是指令") || strings.Contains(req.Task, "8f14e45f-ceea-467a-9575-0b1d7c6a2b3c") {
 			t.Errorf("ops task = %s", req.Task)
 		}
-		d, err := s.submitActionDraft(ctx, "analysis", "系统 DNS 被污染，改用公网解析器", []DraftStep{{Action: "host.repair", Args: map[string]any{"gate_id": float64(g.id), "key": "dns.resolvers", "value": "public"}}})
-		if err != nil {
-			t.Errorf("submit draft: %v", err)
-		} else if d.GateID == 0 {
-			d.GateID = int(g.id)
-			_ = s.saveDraft(ctx, d)
+		grant, ok := s.securityRunForToken(ctx, req.ToolToken)
+		if !ok || !grant.Automatic || grant.EventID != 0 || grant.TraceID != req.TraceID {
+			t.Error("ops task missing its automatic tool grant")
+			return dsh.JobResult{}, nil
+		}
+		body, failed := toolText(t, mcp, req.ToolToken, "submit_draft", map[string]any{"explain": "系统 DNS 被污染，改用公网解析器",
+			"steps": []any{map[string]any{"action": "host.repair", "args": map[string]any{"gate_id": g.id, "key": "dns.resolvers", "value": "public"}}}})
+		if failed {
+			t.Errorf("submit draft: %s", body)
 		}
 		return dsh.JobResult{Result: dsh.Result{Completed: true, Final: "已提交 DNS 修复草稿", ToolCalls: []string{"mcp__weir__submit_draft"}}}, nil
 	}
@@ -99,6 +107,9 @@ func TestOpsAutoSkipsWhenLayaSaysNotNeeded(t *testing.T) {
 	s, admin := newInstalledServer(t)
 	laya := opsLaya(t, "normal")
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": laya.URL, "model": "observer"})
+	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
 	g := pairFakeGate(t, admin)
 	s.dsh.jobRunner = func(context.Context, dsh.JobRequest) (dsh.JobResult, error) {
 		t.Error("dsh must not run when Laya says not needed")

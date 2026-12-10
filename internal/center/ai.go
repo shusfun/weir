@@ -91,7 +91,7 @@ func (s *Server) testNodeWith(ctx context.Context, n *ent.Node, settings map[str
 		profiles[k] = text
 	}
 	id, password := newSecret(n.Protocol)
-	in := contracts.Inbound{ID: 1, Tag: "test", Kernel: n.Kernel, Protocol: n.Protocol, Network: n.Network, Security: n.Security, Settings: settings}
+	in := contracts.Inbound{ID: 1, Tag: "test", Kernel: n.Kernel, Protocol: n.Protocol, Network: n.Network, Security: n.Security, Settings: kernelNodeSettings(settings)}
 	cfg := contracts.GateConfig{Kernels: kernels, Drivers: profiles, Inbounds: []contracts.Inbound{in},
 		Credentials: []contracts.Credential{{ID: 1, InboundID: 1, StatsKey: "test", UserKey: "test", UUID: id, Password: password, Internal: true}}, Budgets: map[string]contracts.GateBudget{"test": {Unlimited: true}}}
 	var cert *ent.Certificate
@@ -109,7 +109,7 @@ func (s *Server) testNodeWith(ctx context.Context, n *ent.Node, settings map[str
 	}
 	probe, probePort := *n, 1
 	probe.Settings, probe.Port = settings, &probePort
-	link, err := shareLink(&probe, "127.0.0.1", &ent.Credential{ID: 1, UUID: id, Password: password}, "test", cert)
+	link, err := shareLink(&probe, subscriptionDial{server: "127.0.0.1"}, &ent.Credential{ID: 1, UUID: id, Password: password}, "test", cert)
 	if err != nil {
 		return nil, err
 	}
@@ -279,18 +279,6 @@ func (s *Server) applyDraft(c *gin.Context) {
 	if d.Status != "passed" {
 		failure(c, 409, "draft_not_passed")
 		return
-	}
-	if d.Source == "analysis" || d.OpsStatus != "" {
-		reason, blocked := s.rejudgeOpsDraft(c.Request.Context(), d)
-		if blocked {
-			d.OpsStatus = "blocked"
-			_ = s.saveDraft(c.Request.Context(), d)
-			s.markOpsRecord(c.Request.Context(), d, "blocked", reason)
-			failDetail(c, 409, "draft_blocked", reason, gin.H{"ops_status": "blocked"})
-			return
-		}
-		d.OpsStatus = "executing"
-		_ = s.saveDraft(c.Request.Context(), d)
 	}
 	// 确认在后台任务里执行，可能要几分钟：期间同一份草稿不能再确认一次（如刷新页面后确认窗又弹出来）
 	key := draftApplying + d.ID

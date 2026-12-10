@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,21 +25,22 @@ import (
 // CA 是测试用的最小 ACME 服务：校验 JWS 签名与 nonce；HTTP-01 验证时调用 Fetch 去取验证路径的内容
 // （模拟 CA 访问 http://<标识>/.well-known/acme-challenge/<token>）。
 type CA struct {
-	t       testing.TB
-	Fetch   func(identifier, token string) (string, error)
-	srv     *httptest.Server
-	mu      sync.Mutex
-	nonces  map[string]bool
-	key     *ecdsa.PublicKey
-	thumb   string
-	profile string
-	ident   map[string]string
-	token   string
-	valid   bool
-	fetched bool
-	cert    []byte
-	caKey   *ecdsa.PrivateKey
-	caCert  *x509.Certificate
+	t        testing.TB
+	Fetch    func(identifier, token string) (string, error)
+	FetchTXT func(name string) (string, error)
+	srv      *httptest.Server
+	mu       sync.Mutex
+	nonces   map[string]bool
+	key      *ecdsa.PublicKey
+	thumb    string
+	profile  string
+	ident    map[string]string
+	token    string
+	valid    bool
+	fetched  bool
+	cert     []byte
+	caKey    *ecdsa.PrivateKey
+	caCert   *x509.Certificate
 }
 
 // New 启动假 CA；Directory() 是它的目录地址。
@@ -123,6 +125,7 @@ func (f *CA) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.Unmarshal(payload, &req)
 		f.ident, f.profile = req.Identifiers[0], req.Profile
+		f.valid, f.fetched = false, false
 		w.Header().Set("Location", f.url("/o/1"))
 		w.WriteHeader(201)
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "pending", "authorizations": []string{f.url("/authz/1")}, "finalize": f.url("/finalize/1")})
@@ -133,13 +136,25 @@ func (f *CA) handle(w http.ResponseWriter, r *http.Request) {
 		} else if f.ident != nil && f.fetched {
 			status = "invalid"
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "challenges": []map[string]any{{"type": "http-01", "url": f.url("/chall/1"), "token": f.token, "status": status}}})
-	case "/chall/1":
-		// CA 去访问验证路径：内容必须是 token.指纹。
+		challenges := []map[string]any{}
+		if !strings.HasPrefix(f.ident["value"], "*.") && f.Fetch != nil {
+			challenges = append(challenges, map[string]any{"type": "http-01", "url": f.url("/chall/1"), "token": f.token, "status": status})
+		}
+		if f.ident["type"] == "dns" && f.FetchTXT != nil {
+			challenges = append(challenges, map[string]any{"type": "dns-01", "url": f.url("/dns/1"), "token": f.token, "status": status})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "challenges": challenges})
+	case "/chall/1", "/dns/1":
 		f.fetched = true
-		got, err := f.Fetch(f.ident["value"], f.token)
-		// 内容不对时授权变为无效（和真实 CA 一样，由客户端轮询时看到失败）。
-		f.valid = err == nil && got == f.token+"."+f.thumb
+		want := f.token + "." + f.thumb
+		if r.URL.Path == "/dns/1" {
+			got, err := f.FetchTXT("_acme-challenge." + strings.TrimPrefix(f.ident["value"], "*."))
+			digest := sha256.Sum256([]byte(want))
+			f.valid = err == nil && got == base64.RawURLEncoding.EncodeToString(digest[:])
+		} else {
+			got, err := f.Fetch(f.ident["value"], f.token)
+			f.valid = err == nil && got == want
+		}
 		_, _ = io.WriteString(w, `{"status":"processing"}`)
 	case "/finalize/1":
 		var req struct{ CSR string }

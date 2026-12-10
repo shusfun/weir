@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
- "entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/index"
 )
 
@@ -26,6 +26,8 @@ func (Node) Fields() []ent.Field {
 		field.String("security").MaxLen(16).Default("none"),
 		field.JSON("settings", map[string]any{}).Optional(),
 		field.Int("cert_id").Optional().Nillable(),
+		field.Int("edge_pool_id").Optional().Nillable(),
+		field.String("edge_mode").MaxLen(16).Default("off"),
 		field.Bool("enabled").Default(true),
 		field.Int("exit_id"),
 		field.Time("created_at").Default(time.Now).Immutable(),
@@ -33,7 +35,9 @@ func (Node) Fields() []ent.Field {
 }
 
 func (Node) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("gate_id", "port").Unique()}
+	return []ent.Index{index.Fields("gate_id", "port").Unique(), index.Fields("edge_pool_id")}
 }
 
-func (Node) Edges() []ent.Edge { return []ent.Edge{edge.From("exit", Exit.Type).Ref("nodes").Field("exit_id").Unique().Required()} }
+func (Node) Edges() []ent.Edge {
+	return []ent.Edge{edge.From("exit", Exit.Type).Ref("nodes").Field("exit_id").Unique().Required()}
+}

@@ -11,6 +11,7 @@ import { Pencil, Plus, Route, Server, Sparkles, Trash2 } from "lucide-react";
 import { openDsh } from "./dsh";
 import { ObjectLink, dataObject, useDialogParam } from "./object-link";
 import { exitKindName, probeText } from "./chain-exit";
+import { GateLifecycle } from "./gate-delete";
 import { NodeAccess } from "./node-access";
 import { NodeTestControl } from "./node-test";
 
@@ -94,6 +95,7 @@ const navigate=useNavigate();
                   <Button size="sm" variant="outline" onClick={() => onDetail(g)}>详情</Button>
                   <Button size="sm" variant="outline" onClick={() => navigate(`/rules?gate=${g.id}`)}><Route />分流规则</Button>
                   <Button size="sm" variant="outline" onClick={() => onEdit(g)}><Pencil />编辑</Button>
+                  <GateLifecycle gate={g} size="sm" />
                 </span>
               </div>
               <dl className="m-0 grid grid-cols-[auto_1fr_1fr] gap-x-4 gap-y-0.5 text-sm tabular-nums sm:flex sm:flex-wrap sm:gap-x-6">

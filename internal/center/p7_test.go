@@ -152,6 +152,15 @@ func TestKernelJobsArchesRecommendationAndNotices(t *testing.T) {
 	if rec["version"] != "25.1.30" || rec["latest"] != "26.10.17" || rec["latest_driver"] != "xray-26.10" {
 		t.Fatalf("recommended = %v", rec)
 	}
+	// 通知只消费后台快照。冷启动时的非阻塞路径另由 TestNoticeColdRecommendationReturnsImmediately 覆盖。
+	snapshot, err := s.recommended(ctx, "xray")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := s.recommendationRuntime()
+	state.mu.Lock()
+	state.snapshots["xray"] = recommendationSnapshot{Rec: snapshot, CheckedAt: time.Now()}
+	state.mu.Unlock()
 	// 通知：arm64 还没有任何 Xray / sing-box 版本；mihomo 一个都没有；有新的 Weir 版本（测试构建不提示更新）。
 	notices := mustJSON(t, admin, "GET", "/api/v1/admin/notices", nil, 200)["notices"].([]any)
 	ids := map[string]map[string]any{}

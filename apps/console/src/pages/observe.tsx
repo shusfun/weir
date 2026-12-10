@@ -1,12 +1,13 @@
 // 运行观测：按「有什么问题」组织。每个分区先列失败、待处理的条目，正常条目在后；
 // 原始结果码映射成中文，trace、版本号、模型等内部字段和外部数据原文收进每条的「详情」。
-import { useSources } from "../lib/subscription-sources";
 import { useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Badge, Button, Checkbox, CodeBlock, Collapsible, Tabs, TabsList, TabsPanel, TabsTab, Timeline, TimelineItem, TraceSheet, useToast } from "@weir/ui";
 import { X } from "lucide-react";
 import { OpsOverview } from "../features/observability/ops-overview";
 import { HealthOverview, HotspotDetails } from "../features/observability/health-overview";
+import { sourceLabel } from "../components/subscription-sources";
+import { useSources } from "../lib/subscription-sources";
 import { api } from "../api";
 import { useQuery, queryClient } from "../lib/query";
 import { State } from "../components/feedback";
@@ -22,23 +23,13 @@ import { WorkerStatistics, type WorkerStatisticsData } from "../features/observa
 
 type WorkerTask = { task: { id: string; kind: string; trace_id: string; attempt: number; deadline: string }; status: string; gate_id: number; candidates: number[]; error?: { code: string; origin: string } };
 type Gate = { id: number; name: string; online: boolean; last_seen_at?: string; version?: string; host?: Record<string, unknown> };
-type Audit = { id: number; action: string; action_label: string; target_name: string; result: string; created_at: string };
 type SubscriptionRun = { id: string; trace_id: string; profile_id: number; started: string; finished: string; outcome: string; complete: boolean; stages?: { profile_id: number; source_id?: number; operation: string; started: string; finished: string; outcome: string; error_code?: string; origin: string; cache_fallback?: boolean }[] };
 type Timeline = { records: { task_id: string; trace_id: string; kind: string; attempt: number; stage: string; started: string; finished: string; outcome: string; error_code?: string; origin: string }[]; collected_at: string; complete: boolean; missing_reason?: string };
 type Analysis = { id: string; trace_id: string; snapshot_id: string; profile_version: string; dsh_version: string; items: string[]; tool_calls: string[] | null; status: string; code?: string; created_at: string; external_data_not_instructions: { conclusion: string } };
 type Observation = { id: string; point: string; resource: string; trace_id: string; created_at: string; profile_version: string; dsh_status: string; dsh_code?: string; verdict?: { outcome: string; confidence: number; threshold: number; question: string; code?: string; attempts: number; model?: string; model_version?: string; runtime_version?: string; execution?: string; gate_id?: number }; external_data_not_instructions: { text: string; conclusion?: string } };
 type ObservationDay = { day: string; timezone: string; point: string; counts: Record<string, number> };
 
-// 分区按「先看哪里有问题」排序；label 同时是教程与 dsh 上下文的键，不随意改名
-const tabs = [
-  { key: "overview", label: "总览" },
-  { key: "security", label: "安全" },
-  { key: "subscriptions", label: "订阅链路" },
-  { key: "system", label: "系统状态" },
-  { key: "accounts", label: "注册兑换" },
-  { key: "laya", label: "Laya 明细" },
-  { key: "policy", label: "策略版本" },
-] as const;
+const legacyTabMap: Record<string, string> = { overview: "system", policy: "system" };
 
 const known = (value?: string) => value && value !== "unknown" ? value : "未知";
 const taskKind: Record<string, string> = { "subscription.fetch": "订阅拉取", "release.query": "发布查询", "laya.classify": "Laya 判断", "laya.install": "Laya 安装", "laya.remove": "Laya 移除", "trace.read": "读取 Gate 时间线", "core.restart": "重启内核", "core.install": "安装固定版本内核", "asset.fetch": "文件兜底中转" };
@@ -49,7 +40,6 @@ const analysisCode: Record<string, string> = { analysis_capacity: "后台分析�
 const pointLabel: Record<string, string> = { security: "安全", "subscription.health": "订阅源健康", "node.test": "节点实测", "gate.kernel": "VPS 与内核", "kernel.release": "内核更新说明", "content.spam": "内容审核" };
 const decisionLabel: Record<string, string> = { needed: "需要分析", not_needed: "无需分析", unknown: "未知" };
 const dshStatusLabel: Record<string, string> = { ...taskStatus, running: "分析中", queued: "等待分析", not_requested: "未调用", not_applicable: "不调用 dsh", paused: "已暂停" };
-const auditResult: Record<string, [string, "ok" | "bad" | "warn" | "neutral"]> = { ok: ["成功", "ok"], denied: ["被拒绝", "bad"], failed: ["失败", "bad"], queued: ["已排队", "warn"] };
 const originLabel: Record<string, string> = {
   center: "中心", gate: "VPS", upstream: "上游", client: "客户端", dsh: "dsh", laya: "Laya", layahost: "Laya 宿主", kernels: "内核",
   "center.dispatchWorkerTask": "中心任务调度",
@@ -195,21 +185,37 @@ function StatusBadge({ status, labels = taskStatus }: { status: string; labels?:
   return <Badge variant="status" tone={statusTone[status] ?? "neutral"}>{labels[status] ?? "未知"}</Badge>;
 }
 
-function SubscriptionRunStages({ id, profileName }: { id: string; profileName: (id: number) => string }) {
+function SubscriptionRunStages({ id, profileName, sourceName }: { id: string; profileName: (id: number) => string; sourceName: (id: number) => string }) {
   const [open, setOpen] = useState(false);
   const q = useQuery({ queryKey: ["observe-subscription-run", id], enabled: open, queryFn: () => api(`/admin/subscriptions/runs/${id}`) as Promise<SubscriptionRun> });
   return <Collapsible title="处理阶段" open={open} onOpenChange={setOpen}>
-    {open && (q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : <ol className="stack">{q.data.stages?.map((stage, index) => <li key={index} className="stack">
+    {open && (q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : <ol className="stack">{q.data.stages?.map((stage, index) => {
+      const targetName = stage.profile_id ? profileName(stage.profile_id) : stage.source_id ? sourceName(stage.source_id) : "订阅调度";
+      return <li key={index} className="stack">
       <div className="flex flex-wrap items-center gap-2"><strong>{stageNames[stage.operation] ?? "其他阶段"}</strong><StatusBadge status={stage.outcome} /><small>{ms(stage.started, stage.finished)}</small>{stage.cache_fallback && <Badge variant="soft" tone="warn">使用保护性缓存</Badge>}</div>
-      <small className="flex flex-wrap items-center gap-1.5 break-all"><span>{stage.profile_id ? profileName(stage.profile_id) : "未指定订阅组"} · 出错位置 {formatOrigin(stage.origin)}{stage.error_code ? ` · ${subscriptionErrorLabel[stage.error_code] ?? "处理失败"}` : ""}</span>{stage.error_code && <Badge variant="soft" tone="neutral">{stage.error_code}</Badge>}</small>
-    </li>)}</ol>)}
+      <small className="flex flex-wrap items-center gap-1.5 break-all"><span className="min-w-0 truncate" title={targetName}>{targetName}</span><span> · 出错位置 {formatOrigin(stage.origin)}{stage.error_code ? ` · ${subscriptionErrorLabel[stage.error_code] ?? "处理失败"}` : ""}</span>{stage.error_code && <Badge variant="soft" tone="neutral">{stage.error_code}</Badge>}</small>
+    </li>;
+    })}</ol>)}
   </Collapsible>;
 }
 
 export function ObservePage() {
   const [params, setParams] = useSearchParams();
   const toast = useToast();
-  const tab = tabs.some((item) => item.key === params.get("tab")) ? params.get("tab")! : "overview";
+  const rawTab = params.get("tab") ?? "";
+  const normalizedRawTab = legacyTabMap[rawTab] ?? rawTab;
+  const layaSetting = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
+  const observationFilter = params.get("outcome") === "not_needed" ? "not_needed" : "";
+  const analyses = useQuery({ queryKey: ["observe-analyses"], refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/analyses")).items as Analysis[], refetchInterval: normalizedRawTab === "laya" ? 5000 : false });
+  const observations = useQuery({ queryKey: ["observe-observations", observationFilter], refetchIntervalInBackground: false, queryFn: async () => (await api(`/admin/workers/observations${observationFilter ? "?outcome=not_needed" : ""}`)).items as Observation[], refetchInterval: normalizedRawTab === "laya" ? 10000 : false });
+  const showLaya = !!(layaSetting.data?.enabled || (observations.data?.length ?? 0) > 0 || (analyses.data?.length ?? 0) > 0 || rawTab === "laya");
+  const visibleTabs = [
+    { key: "system", label: "系统与任务" },
+    { key: "security", label: "安全事件" },
+    { key: "subscriptions", label: "订阅流水" },
+    ...(showLaya ? [{ key: "laya", label: "AI 判断" }] : []),
+  ];
+  const tab = visibleTabs.some((item) => item.key === normalizedRawTab) ? normalizedRawTab : "system";
   const [selected, setSelected] = useState<DiagnosticSelection[]>([]);
   // 已选条目的显示名：跨分区勾选时列出名称，不只给计数
   const [names, setNames] = useState<Record<string, string>>({});
@@ -221,21 +227,23 @@ export function ObservePage() {
   const statistics = useQuery({ queryKey: ["observe-task-statistics"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: () => api("/admin/workers/statistics?range=24h") as Promise<WorkerStatisticsData>, refetchInterval: 15000 });
   const gates = useQuery({ queryKey: ["observe-gates"], enabled: tab === "system" || tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/gates")).items as Gate[], refetchInterval: 15000 });
   const dsh = useDsh(tab === "security");
-  const audits = useQuery({ queryKey: ["observe-account-audits"], enabled: tab === "accounts", queryFn: async () => (await api("/admin/audit?page=1&page_size=50&scope=accounts")).items as Audit[] });
-  const sources = useSources(tab === "subscriptions");
   const runs = useQuery({ queryKey: ["observe-subscription-runs"], enabled: tab === "subscriptions", queryFn: async () => (await api("/admin/subscriptions/runs")).items as SubscriptionRun[], refetchInterval: 15000 });
+  const sources = useSources(tab === "subscriptions");
   const profiles = useQuery({ queryKey: ["subscription-profiles"], enabled: tab === "subscriptions", queryFn: async () => (await api("/admin/subscriptions/profiles")).items as { id: number; name: string }[] });
-  const profile = useQuery({ queryKey: ["observe-ai-profile"], enabled: tab === "policy", queryFn: () => api("/admin/ai/profile") as Promise<{ revision: string; effective: { observations?: Record<string, { enabled: boolean; confidence: number }> } }> });
-  const accountPolicy = useQuery({ queryKey: ["observe-account-policy"], enabled: tab === "policy", queryFn: () => api("/admin/settings/account-policy") as Promise<{ revision: string; sources: Record<string, string> }> });
+  const profile = useQuery({ queryKey: ["observe-ai-profile"], enabled: tab === "system", queryFn: () => api("/admin/ai/profile") as Promise<{ revision: string; effective: { observations?: Record<string, { enabled: boolean; confidence: number }> } }> });
+  const accountPolicy = useQuery({ queryKey: ["observe-account-policy"], enabled: tab === "system", queryFn: () => api("/admin/settings/account-policy") as Promise<{ revision: string; sources: Record<string, string> }> });
   const communication = useQuery({ queryKey: ["observe-communication"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => await api("/admin/workers/communication?range=24h") as { items: { gate_id: number; route: string; requests: number; received_body_bytes: number; sent_body_bytes: number; errors: number }[]; complete: boolean }, refetchInterval: 60000 });
-  const analyses = useQuery({ queryKey: ["observe-analyses"], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/analyses")).items as Analysis[], refetchInterval: 5000 });
-  const observationFilter = params.get("outcome") === "not_needed" ? "not_needed" : "";
-  const observations = useQuery({ queryKey: ["observe-observations", observationFilter], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api(`/admin/workers/observations${observationFilter ? "?outcome=not_needed" : ""}`)).items as Observation[], refetchInterval: 10000 });
   const observationDays = useQuery({ queryKey: ["observe-observation-days"], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/observations/daily")).items as ObservationDay[], refetchInterval: 60000 });
-  useConsoleContext({ page: "运行观测", tab: tabs.find((item) => item.key === tab)?.label, list: { filters: { 分区: tabs.find((item) => item.key === tab)?.label ?? "总览", 已选: selected.map((item) => names[selectionKey(item)] ?? item.id).join("、") }, total: selected.length } });
+  useConsoleContext({ page: "运行观测", tab: visibleTabs.find((item) => item.key === tab)?.label, list: { filters: { 分区: visibleTabs.find((item) => item.key === tab)?.label ?? "系统与任务", 已选: selected.map((item) => names[selectionKey(item)] ?? item.id).join("、") }, total: selected.length } });
+
+  if (rawTab === "accounts") return <Navigate to="/ops/audit" replace />;
 
   const gateName = (id?: number) => !id ? "未分配 VPS" : gates.data?.find((g) => g.id === id)?.name ?? (gates.isPending ? "正在读取 VPS" : "已删除的 VPS");
   const profileName = (id: number) => profiles.data?.find((p) => p.id === id)?.name ?? (profiles.isPending ? "正在读取订阅组" : "已删除的订阅组");
+  const sourceName = (id: number) => {
+    const item = sources.data?.items.find((s) => s.id === id);
+    return item ? sourceLabel(item) : sources.isPending ? "正在读取订阅源" : `订阅源 #${id}`;
+  };
 
   async function readTimeline(task: WorkerTask) {
     setTimelineId(task.task.id);
@@ -272,28 +280,27 @@ export function ObservePage() {
       <ul className="flex flex-wrap gap-2">{selected.map((item) => { const key = selectionKey(item); return <li key={key}><Badge variant="outline" className="gap-1">{names[key] ?? item.id}<Button size="icon-xs" variant="ghost" aria-label={`移除${names[key] ?? item.id}`} onClick={() => unselect(key)}><X /></Button></Badge></li>; })}</ul>
     </section>}
     <Tabs value={tab} onValueChange={(value) => setParams((previous) => { previous.set("tab", String(value)); return previous; }, { replace: true })}>
-      <TabsList aria-label="运行观测分区">{tabs.map((item) => <TabsTab key={item.key} value={item.key}>{item.label}</TabsTab>)}</TabsList>
-      <TabsPanel value="overview" className="stack">
-        {tab === "overview" && <HealthOverview />}
-      </TabsPanel>
+      <TabsList aria-label="运行观测分区">{visibleTabs.map((item) => <TabsTab key={item.key} value={item.key}>{item.label}</TabsTab>)}</TabsList>
       <TabsPanel value="security" className="stack">
         <EventsCard dshReady={!!dsh.data?.ready} pick={(id, name) => pick("event", id, name)} />
         <ProtectionActions pick={(id, name) => pick("protection-action", id, name)} />
         <BlocksCard />
       </TabsPanel>
       <TabsPanel value="subscriptions" className="stack">
-        <section className="stack"><h2>订阅源</h2>
-          {loadError(sources) ?? <>{(sources.data?.items ?? []).length === 0 ? <State empty="还没有订阅源" /> : problemsFirst(sources.data?.items ?? [], (source) => !!source.last_error).map((source) => <div key={source.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--weir-line)] py-2">{pick("source", source.id, `订阅源 ${source.name}`)}<span className="min-w-0 flex-1"><strong>{source.name}</strong><small className="block">最近取得数据 {source.fetched_at ? date(source.fetched_at) : "还没有成功拉取过"}</small>{source.last_error && <small className="block break-words text-[var(--weir-bad-ink)]">{source.last_error}</small>}</span>{source.last_error ? <Badge variant="status" tone="bad">拉取失败</Badge> : !source.enabled ? <Badge variant="status" tone="neutral">已停用</Badge> : null}</div>)}</>}
-        </section>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-meta text-[var(--weir-ink-3)]">展示最近的机场订阅与订阅组拉取合成流水；订阅源配置与节点筛选请在机场订阅页面查看。</p>
+          <Link to="/subscriptions"><Button size="sm" variant="outline">管理机场订阅</Button></Link>
+        </div>
         <section className="stack"><h2>最近处理</h2>
           {loadError(runs) ?? ((runs.data ?? []).length === 0 ? <State empty="还没有订阅处理记录" detail="生成或预览订阅组后记录各阶段；不保留订阅正文和节点凭据。" /> : problemsFirst(runs.data!, (run) => problem(run.outcome) || !run.complete).map((run) => { const name = run.profile_id ? profileName(run.profile_id) : "订阅源刷新"; return <div key={run.id} className="stack border-b border-[var(--weir-line)] py-2">
-            <div className="flex flex-wrap items-center gap-3">{pick("subscription-run", run.id, `订阅处理 · ${name}`)}<strong>{name}</strong><StatusBadge status={run.outcome} />{!run.complete && <Badge variant="soft" tone="warn">阶段记录不完整</Badge>}<small>{date(run.started)} · 用时 {ms(run.started, run.finished)}</small></div>
-            <SubscriptionRunStages id={run.id} profileName={profileName} />
+            <div className="flex flex-wrap items-center gap-3">{pick("subscription-run", run.id, `订阅处理 · ${name}`)}<strong className="min-w-0 truncate" title={name}>{name}</strong><StatusBadge status={run.outcome} />{!run.complete && <Badge variant="soft" tone="warn">阶段记录不完整</Badge>}<small>{date(run.started)} · 用时 {ms(run.started, run.finished)}</small></div>
+            <SubscriptionRunStages id={run.id} profileName={profileName} sourceName={sourceName} />
             <Details lines={[`关联编号 ${run.trace_id}`, `记录编号 ${run.id}`]} />
           </div>; }))}
         </section>
       </TabsPanel>
       <TabsPanel value="system" className="stack">
+        {tab === "system" && <HealthOverview />}
         {tab === "system" && <HotspotDetails />}
         <SystemHealth active={tab === "system"} pick={pick} taskLabels={taskKind} />
         {loadError(gates) ?? loadError(tasks) ?? loadError(communication) ?? <>
@@ -313,11 +320,16 @@ export function ObservePage() {
         </>}
         <WorkerStatistics data={statistics.data} loading={statistics.isPending} error={statistics.error} onRetry={() => { void statistics.refetch(); }} labels={taskKind} />
         <WorkerPolicy />
+        <Collapsible variant="section" title="诊断包附加策略快照">
+          <div className="stack">
+            <label className="row-wrap">{pick("protection-policy", "current", "自动安全护栏")}自动安全护栏</label>
+            <label className="row-wrap">{pick("worker-policy", "current", "VPS 后台任务预算")}VPS 后台任务预算</label>
+            {loadError(accountPolicy) ?? <div className="flex flex-wrap items-center justify-between gap-3">{pick("account-policy", "current", "账户验证码与发信策略")}<strong className="flex-1">账户验证码与发信策略</strong><Details lines={[`版本 ${accountPolicy.data?.revision ?? "未知"}`]} /></div>}
+            {loadError(profile) ?? <><div className="flex flex-wrap items-center justify-between gap-3">{pick("profile", "current", "AI 生效配置")}<strong className="flex-1">AI 生效配置</strong><Details lines={[`版本 ${profile.data?.revision ?? "未知"}`]} /></div><div className="divide-y divide-[var(--weir-line)]">{Object.entries(profile.data?.effective.observations ?? {}).map(([name, config]) => <div key={name} className="flex flex-wrap items-center justify-between gap-3 py-2"><span>{pointLabel[name] ?? name}<small className="block">置信度下限 {config.confidence}</small></span>{!config.enabled && <Badge variant="status" tone="neutral">已停用</Badge>}</div>)}</div><Button variant="outline" onClick={() => { void queryClient.invalidateQueries({ queryKey: ["observe-ai-profile"] }); }}>重新读取</Button></>}
+          </div>
+        </Collapsible>
       </TabsPanel>
-      <TabsPanel value="accounts" className="stack">
-        {loadError(audits) ?? <>{(audits.data ?? []).length === 0 ? <State empty="没有账户相关的操作记录" /> : problemsFirst(audits.data ?? [], (item) => (auditResult[item.result.split(" ")[0]]?.[1] ?? "bad") === "bad").map((item) => { const [text, tone] = auditResult[item.result.split(" ")[0]] ?? ["其他结果", "neutral"]; return <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--weir-line)] py-2">{pick("audit", item.id, `${item.action_label} · ${item.target_name || "未指定对象"}`)}<span className="min-w-0 flex-1"><strong>{item.action_label}</strong><small className="block">{item.target_name || "未指定对象"} · {date(item.created_at)}</small></span><Badge variant="status" tone={tone}>{text}</Badge></div>; })}</>}
-      </TabsPanel>
-      <TabsPanel value="laya" className="stack">
+      {showLaya && <TabsPanel value="laya" className="stack">
         {tab === "laya" && <OpsOverview />}
         <section id="observations" className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><h2>最近观察点判断</h2><label className="flex items-center gap-2 touch:min-h-11"><Checkbox aria-label="只看无需分析" checked={Boolean(observationFilter)} onCheckedChange={(value) => setParams((previous) => { if (value) previous.set("outcome", "not_needed"); else previous.delete("outcome"); return previous; }, { replace: true })} />只看无需分析</label></div>{loadError(observations) ?? ((observations.data ?? []).length === 0 ? <State empty="没有匹配的观察点记录" /> : problemsFirst(observations.data!, (item) => item.verdict?.outcome === "needed").map((item) => { const point = pointLabel[item.point] ?? "其他观察点"; const verdict = item.verdict; return <div key={item.id} className="stack border-b border-[var(--weir-line)] py-2">
           <div className="flex flex-wrap items-center gap-3">{pick("observation", item.id, `${point} · ${item.resource}`)}<strong>{point}</strong><span className="min-w-0 flex-1 break-all">{item.resource}</span><Badge variant="status" tone={verdict?.outcome === "needed" ? "warn" : verdict?.outcome === "not_needed" ? "ok" : "neutral"}>{verdict ? decisionLabel[verdict.outcome] ?? "未知" : "未判断"}</Badge></div>
@@ -335,13 +347,7 @@ export function ObservePage() {
           <Details lines={[`关联编号 ${item.trace_id}`, `上下文 ${item.items.join("、")}`, `dsh 版本 ${known(item.dsh_version)} · 配置 ${item.profile_version || "未知"}`, `工具调用 ${item.tool_calls?.length ? item.tool_calls.join("、") : item.status === "succeeded" ? "未调用" : "未知"}（模型内部过程不可观测）`, item.code && `原因码 ${item.code}`]} />
         </div>))}</section>
         <section className="stack" data-tour="observation-days"><h2>观察点每日汇总</h2><small>按判定完成时的站点时区归档；内容审核的「需要分析」表示建议审核内容。</small>{loadError(observationDays) ?? ((observationDays.data ?? []).length === 0 ? <State empty="还没有已完成的观察点判断" /> : observationDays.data!.map((item) => <div key={`${item.timezone}-${item.day}-${item.point}`} className="flex flex-wrap justify-between gap-3 border-b border-[var(--weir-line)] py-2"><span>{item.day} · {pointLabel[item.point] ?? "其他观察点"}</span><small>需要分析 {item.counts.needed ?? "未知"} · 无需分析 {item.counts.not_needed ?? "未知"} · 未判断 {item.counts.unknown ?? "未知"}</small></div>))}</section>
-      </TabsPanel>
-      <TabsPanel value="policy" className="stack">
-        <label className="row-wrap">{pick("protection-policy", "current", "自动安全护栏")}自动安全护栏</label>
-        <label className="row-wrap">{pick("worker-policy", "current", "VPS 后台任务预算")}VPS 后台任务预算</label>
-        {loadError(accountPolicy) ?? <div className="flex flex-wrap items-center justify-between gap-3">{pick("account-policy", "current", "账户验证码与发信策略")}<strong className="flex-1">账户验证码与发信策略</strong><Details lines={[`版本 ${accountPolicy.data?.revision ?? "未知"}`]} /></div>}
-        {loadError(profile) ?? <><div className="flex flex-wrap items-center justify-between gap-3">{pick("profile", "current", "AI 生效配置")}<strong className="flex-1">AI 生效配置</strong><Details lines={[`版本 ${profile.data?.revision ?? "未知"}`]} /></div><div className="divide-y divide-[var(--weir-line)]">{Object.entries(profile.data?.effective.observations ?? {}).map(([name, config]) => <div key={name} className="flex flex-wrap items-center justify-between gap-3 py-2"><span>{pointLabel[name] ?? name}<small className="block">置信度下限 {config.confidence}</small></span>{!config.enabled && <Badge variant="status" tone="neutral">已停用</Badge>}</div>)}</div><Button variant="outline" onClick={() => { void queryClient.invalidateQueries({ queryKey: ["observe-ai-profile"] }); }}>重新读取</Button></>}
-      </TabsPanel>
+      </TabsPanel>}
     </Tabs>
   </div>;
 }

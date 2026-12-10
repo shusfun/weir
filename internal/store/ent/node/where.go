@@ -100,6 +100,16 @@ func CertID(v int) predicate.Node {
 	return predicate.Node(sql.FieldEQ(FieldCertID, v))
 }
 
+// EdgePoolID applies equality check predicate on the "edge_pool_id" field. It's identical to EdgePoolIDEQ.
+func EdgePoolID(v int) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldEdgePoolID, v))
+}
+
+// EdgeMode applies equality check predicate on the "edge_mode" field. It's identical to EdgeModeEQ.
+func EdgeMode(v string) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldEdgeMode, v))
+}
+
 // Enabled applies equality check predicate on the "enabled" field. It's identical to EnabledEQ.
 func Enabled(v bool) predicate.Node {
 	return predicate.Node(sql.FieldEQ(FieldEnabled, v))
@@ -673,6 +683,121 @@ func CertIDIsNil() predicate.Node {
 // CertIDNotNil applies the NotNil predicate on the "cert_id" field.
 func CertIDNotNil() predicate.Node {
 	return predicate.Node(sql.FieldNotNull(FieldCertID))
+}
+
+// EdgePoolIDEQ applies the EQ predicate on the "edge_pool_id" field.
+func EdgePoolIDEQ(v int) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldEdgePoolID, v))
+}
+
+// EdgePoolIDNEQ applies the NEQ predicate on the "edge_pool_id" field.
+func EdgePoolIDNEQ(v int) predicate.Node {
+	return predicate.Node(sql.FieldNEQ(FieldEdgePoolID, v))
+}
+
+// EdgePoolIDIn applies the In predicate on the "edge_pool_id" field.
+func EdgePoolIDIn(vs ...int) predicate.Node {
+	return predicate.Node(sql.FieldIn(FieldEdgePoolID, vs...))
+}
+
+// EdgePoolIDNotIn applies the NotIn predicate on the "edge_pool_id" field.
+func EdgePoolIDNotIn(vs ...int) predicate.Node {
+	return predicate.Node(sql.FieldNotIn(FieldEdgePoolID, vs...))
+}
+
+// EdgePoolIDGT applies the GT predicate on the "edge_pool_id" field.
+func EdgePoolIDGT(v int) predicate.Node {
+	return predicate.Node(sql.FieldGT(FieldEdgePoolID, v))
+}
+
+// EdgePoolIDGTE applies the GTE predicate on the "edge_pool_id" field.
+func EdgePoolIDGTE(v int) predicate.Node {
+	return predicate.Node(sql.FieldGTE(FieldEdgePoolID, v))
+}
+
+// EdgePoolIDLT applies the LT predicate on the "edge_pool_id" field.
+func EdgePoolIDLT(v int) predicate.Node {
+	return predicate.Node(sql.FieldLT(FieldEdgePoolID, v))
+}
+
+// EdgePoolIDLTE applies the LTE predicate on the "edge_pool_id" field.
+func EdgePoolIDLTE(v int) predicate.Node {
+	return predicate.Node(sql.FieldLTE(FieldEdgePoolID, v))
+}
+
+// EdgePoolIDIsNil applies the IsNil predicate on the "edge_pool_id" field.
+func EdgePoolIDIsNil() predicate.Node {
+	return predicate.Node(sql.FieldIsNull(FieldEdgePoolID))
+}
+
+// EdgePoolIDNotNil applies the NotNil predicate on the "edge_pool_id" field.
+func EdgePoolIDNotNil() predicate.Node {
+	return predicate.Node(sql.FieldNotNull(FieldEdgePoolID))
+}
+
+// EdgeModeEQ applies the EQ predicate on the "edge_mode" field.
+func EdgeModeEQ(v string) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldEdgeMode, v))
+}
+
+// EdgeModeNEQ applies the NEQ predicate on the "edge_mode" field.
+func EdgeModeNEQ(v string) predicate.Node {
+	return predicate.Node(sql.FieldNEQ(FieldEdgeMode, v))
+}
+
+// EdgeModeIn applies the In predicate on the "edge_mode" field.
+func EdgeModeIn(vs ...string) predicate.Node {
+	return predicate.Node(sql.FieldIn(FieldEdgeMode, vs...))
+}
+
+// EdgeModeNotIn applies the NotIn predicate on the "edge_mode" field.
+func EdgeModeNotIn(vs ...string) predicate.Node {
+	return predicate.Node(sql.FieldNotIn(FieldEdgeMode, vs...))
+}
+
+// EdgeModeGT applies the GT predicate on the "edge_mode" field.
+func EdgeModeGT(v string) predicate.Node {
+	return predicate.Node(sql.FieldGT(FieldEdgeMode, v))
+}
+
+// EdgeModeGTE applies the GTE predicate on the "edge_mode" field.
+func EdgeModeGTE(v string) predicate.Node {
+	return predicate.Node(sql.FieldGTE(FieldEdgeMode, v))
+}
+
+// EdgeModeLT applies the LT predicate on the "edge_mode" field.
+func EdgeModeLT(v string) predicate.Node {
+	return predicate.Node(sql.FieldLT(FieldEdgeMode, v))
+}
+
+// EdgeModeLTE applies the LTE predicate on the "edge_mode" field.
+func EdgeModeLTE(v string) predicate.Node {
+	return predicate.Node(sql.FieldLTE(FieldEdgeMode, v))
+}
+
+// EdgeModeContains applies the Contains predicate on the "edge_mode" field.
+func EdgeModeContains(v string) predicate.Node {
+	return predicate.Node(sql.FieldContains(FieldEdgeMode, v))
+}
+
+// EdgeModeHasPrefix applies the HasPrefix predicate on the "edge_mode" field.
+func EdgeModeHasPrefix(v string) predicate.Node {
+	return predicate.Node(sql.FieldHasPrefix(FieldEdgeMode, v))
+}
+
+// EdgeModeHasSuffix applies the HasSuffix predicate on the "edge_mode" field.
+func EdgeModeHasSuffix(v string) predicate.Node {
+	return predicate.Node(sql.FieldHasSuffix(FieldEdgeMode, v))
+}
+
+// EdgeModeEqualFold applies the EqualFold predicate on the "edge_mode" field.
+func EdgeModeEqualFold(v string) predicate.Node {
+	return predicate.Node(sql.FieldEqualFold(FieldEdgeMode, v))
+}
+
+// EdgeModeContainsFold applies the ContainsFold predicate on the "edge_mode" field.
+func EdgeModeContainsFold(v string) predicate.Node {
+	return predicate.Node(sql.FieldContainsFold(FieldEdgeMode, v))
 }
 
 // EnabledEQ applies the EQ predicate on the "enabled" field.

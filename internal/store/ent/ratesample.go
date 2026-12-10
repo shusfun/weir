@@ -23,6 +23,8 @@ type RateSample struct {
 	NodeID int `json:"node_id,omitempty"`
 	// ChainID holds the value of the "chain_id" field.
 	ChainID int `json:"chain_id,omitempty"`
+	// EdgeEntryID holds the value of the "edge_entry_id" field.
+	EdgeEntryID string `json:"edge_entry_id,omitempty"`
 	// At holds the value of the "at" field.
 	At time.Time `json:"at,omitempty"`
 	// Bytes holds the value of the "bytes" field.
@@ -43,6 +45,8 @@ func (*RateSample) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullFloat64)
 		case ratesample.FieldID, ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldBytes:
 			values[i] = new(sql.NullInt64)
+		case ratesample.FieldEdgeEntryID:
+			values[i] = new(sql.NullString)
 		case ratesample.FieldAt, ratesample.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
 		default:
@@ -83,6 +87,12 @@ func (_m *RateSample) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field chain_id", values[i])
 			} else if value.Valid {
 				_m.ChainID = int(value.Int64)
+			}
+		case ratesample.FieldEdgeEntryID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field edge_entry_id", values[i])
+			} else if value.Valid {
+				_m.EdgeEntryID = value.String
 			}
 		case ratesample.FieldAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -152,6 +162,9 @@ func (_m *RateSample) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("chain_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ChainID))
+	builder.WriteString(", ")
+	builder.WriteString("edge_entry_id=")
+	builder.WriteString(_m.EdgeEntryID)
 	builder.WriteString(", ")
 	builder.WriteString("at=")
 	builder.WriteString(_m.At.Format(time.ANSIC))

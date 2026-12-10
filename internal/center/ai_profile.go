@@ -37,6 +37,8 @@ var observationRegistry = map[string]observationDefinition{
 	"subscription.health": {Skill: "weir-ops"},
 	"node.test":           {Skill: "weir-node"},
 	"gate.kernel":         {Skill: "weir-ops"},
+	"gate.direct":         {Skill: "weir-edge"},
+	"edge.entry":          {Skill: "weir-edge"},
 	"kernel.release":      {Skill: "weir-driver"},
 	"content.spam":        {ContentOnly: true},
 }
@@ -60,6 +62,12 @@ func defaultObservationCriteria(name string) map[string]string {
 		return map[string]string{
 			"normal":     "routine login or ordinary user traffic",
 			"suspicious": "brute-force login attempts, repeated authentication failures, rate-limit abuse, or unauthorized access",
+		}
+	}
+	if name == "gate.direct" || name == "edge.entry" {
+		return map[string]string{
+			"normal":     "recent external probes pass with no sustained severe performance deficit; explicitly unknown data cannot establish a problem",
+			"suspicious": "external path repeatedly fails despite an online VPS, or both 12-hour halves show a material P90 deficit against comparable paths; for a proposed change require objective evidence that the target path needs improvement",
 		}
 	}
 	return map[string]string{

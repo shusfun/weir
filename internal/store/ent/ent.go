@@ -20,6 +20,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -116,6 +117,7 @@ func checkColumn(t, c string) error {
 			certificate.Table:            certificate.ValidColumn,
 			chain.Table:                  chain.ValidColumn,
 			credential.Table:             credential.ValidColumn,
+			edgepool.Table:               edgepool.ValidColumn,
 			exit.Table:                   exit.ValidColumn,
 			exitbinding.Table:            exitbinding.ValidColumn,
 			gate.Table:                   gate.ValidColumn,

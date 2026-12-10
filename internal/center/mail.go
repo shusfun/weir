@@ -153,7 +153,8 @@ func (s *Server) putSMTP(c *gin.Context) {
 // testSMTP 给当前管理员自己发一封测试邮件。
 func (s *Server) testSMTP(c *gin.Context) {
 	u := c.MustGet("account").(*ent.User)
-	if err := s.sendMail(c.Request.Context(), u.Email, "Weir 测试邮件", "这是一封测试邮件，说明邮件服务设置可用。"); err != nil {
+	ctx := c.Request.Context()
+	if err := s.sendMail(ctx, u.Email, s.brandName(ctx)+" 测试邮件", "这是一封测试邮件，说明邮件服务设置可用。"); err != nil {
 		failDetail(c, 502, "smtp_failed", err.Error(), nil)
 		return
 	}
@@ -272,9 +273,10 @@ func (s *Server) sendEmailCode(c *gin.Context) {
 	// 找回密码只发给已存在的账号；注册只发给未注册的邮箱。不满足时静默成功。
 	if exists == (req.Purpose == "reset") {
 		minutes := strconv.Itoa(policy.LifetimeSeconds / 60)
-		subject, body := "Weir 找回密码", "你的验证码是 "+code+"，"+minutes+" 分钟内有效。如果不是你本人操作，请忽略这封邮件。"
+		brand := s.brandName(ctx)
+		subject, body := brand+" 找回密码", "你的验证码是 "+code+"，"+minutes+" 分钟内有效。如果不是你本人操作，请忽略这封邮件。"
 		if req.Purpose != "reset" {
-			subject, body = "Weir 注册验证", "你的注册验证码是 "+code+"，"+minutes+" 分钟内有效。"
+			subject, body = brand+" 注册验证", "你的注册验证码是 "+code+"，"+minutes+" 分钟内有效。"
 		}
 		if err = s.sendMail(ctx, email, subject, body); err != nil {
 			s.audit(c, "auth.email", req.Purpose, "failed")

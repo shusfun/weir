@@ -215,6 +215,9 @@ func assertDSHDenied(t *testing.T, w *httptest.ResponseRecorder, what string) {
 
 func TestDefenseLayaThenDraftThenConfirmedBlock(t *testing.T) {
 	s, admin := newInstalledServer(t)
+	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	var layaBodies []string
 	laya := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

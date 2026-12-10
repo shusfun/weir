@@ -20,7 +20,7 @@ const opsOriginLabel: Record<string, string> = { "gate.offline": "VPS 离线", "
 export function SetRow({ title, description, end, id }: { title: ReactNode; description?: ReactNode; end?: ReactNode; id?: string }) {
   return (
     <InsetRow className="weir-observe-row" id={id} tabIndex={id ? -1 : undefined}>
-      <div className="min-w-0"><b className="block truncate">{title}</b>{description && <div className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)]">{description}</div>}</div>
+      <div className="min-w-0"><b className="block min-w-0 truncate" title={typeof title === "string" ? title : undefined}>{title}</b>{description && <div className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)]">{description}</div>}</div>
       {end}
     </InsetRow>
   );

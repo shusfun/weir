@@ -69,6 +69,11 @@ func ChainID(v int) predicate.RateSample {
 	return predicate.RateSample(sql.FieldEQ(FieldChainID, v))
 }
 
+// EdgeEntryID applies equality check predicate on the "edge_entry_id" field. It's identical to EdgeEntryIDEQ.
+func EdgeEntryID(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldEQ(FieldEdgeEntryID, v))
+}
+
 // At applies equality check predicate on the "at" field. It's identical to AtEQ.
 func At(v time.Time) predicate.RateSample {
 	return predicate.RateSample(sql.FieldEQ(FieldAt, v))
@@ -207,6 +212,71 @@ func ChainIDLT(v int) predicate.RateSample {
 // ChainIDLTE applies the LTE predicate on the "chain_id" field.
 func ChainIDLTE(v int) predicate.RateSample {
 	return predicate.RateSample(sql.FieldLTE(FieldChainID, v))
+}
+
+// EdgeEntryIDEQ applies the EQ predicate on the "edge_entry_id" field.
+func EdgeEntryIDEQ(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldEQ(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDNEQ applies the NEQ predicate on the "edge_entry_id" field.
+func EdgeEntryIDNEQ(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldNEQ(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDIn applies the In predicate on the "edge_entry_id" field.
+func EdgeEntryIDIn(vs ...string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldIn(FieldEdgeEntryID, vs...))
+}
+
+// EdgeEntryIDNotIn applies the NotIn predicate on the "edge_entry_id" field.
+func EdgeEntryIDNotIn(vs ...string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldNotIn(FieldEdgeEntryID, vs...))
+}
+
+// EdgeEntryIDGT applies the GT predicate on the "edge_entry_id" field.
+func EdgeEntryIDGT(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldGT(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDGTE applies the GTE predicate on the "edge_entry_id" field.
+func EdgeEntryIDGTE(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldGTE(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDLT applies the LT predicate on the "edge_entry_id" field.
+func EdgeEntryIDLT(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldLT(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDLTE applies the LTE predicate on the "edge_entry_id" field.
+func EdgeEntryIDLTE(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldLTE(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDContains applies the Contains predicate on the "edge_entry_id" field.
+func EdgeEntryIDContains(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldContains(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDHasPrefix applies the HasPrefix predicate on the "edge_entry_id" field.
+func EdgeEntryIDHasPrefix(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldHasPrefix(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDHasSuffix applies the HasSuffix predicate on the "edge_entry_id" field.
+func EdgeEntryIDHasSuffix(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldHasSuffix(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDEqualFold applies the EqualFold predicate on the "edge_entry_id" field.
+func EdgeEntryIDEqualFold(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldEqualFold(FieldEdgeEntryID, v))
+}
+
+// EdgeEntryIDContainsFold applies the ContainsFold predicate on the "edge_entry_id" field.
+func EdgeEntryIDContainsFold(v string) predicate.RateSample {
+	return predicate.RateSample(sql.FieldContainsFold(FieldEdgeEntryID, v))
 }
 
 // AtEQ applies the EQ predicate on the "at" field.

@@ -598,7 +598,7 @@ func (s *Server) ipCertFor(ctx context.Context, g *ent.Gate) (*ent.Certificate, 
 	}
 	var why []string
 	ip := net.ParseIP(g.PublicHost)
-	if ip == nil {
+	if ip == nil || cloudflareIP(ip) {
 		return nil, []string{"VPS 还没有公网 IP"}
 	}
 	if ok, reason := panelReady(g); ok {
@@ -635,7 +635,10 @@ func (s *Server) certBlocker(ctx context.Context, g *ent.Gate) string {
 	if s.nodeCertSettings(ctx).EdgeDomain != "" {
 		return ""
 	}
-	if net.ParseIP(g.PublicHost) == nil {
+	if c, _ := s.cfCertForGate(ctx, g.ID); c != nil {
+		return ""
+	}
+	if ip := net.ParseIP(g.PublicHost); ip == nil || cloudflareIP(ip) {
 		return "公网地址不是 IP，也没有设置节点证书域名"
 	}
 	ok, reason := panelReady(g)
@@ -686,6 +689,9 @@ func (s *Server) panelCert(ctx context.Context, g *ent.Gate, ip string) (*ent.Ce
 
 // issueIPCert 由中心运行 ACME（shortlived profile），Gate 临时在 80 端口应答验证。
 func (s *Server) issueIPCert(ctx context.Context, g *ent.Gate, ip string) (string, string, error) {
+	if addr := net.ParseIP(ip); addr == nil || cloudflareIP(addr) {
+		return "", "", errors.New("IP 证书需要 VPS 源站 IP，不能使用 Cloudflare 代理地址")
+	}
 	client, err := s.acmeClient(ctx)
 	if err != nil {
 		return "", "", err
@@ -773,6 +779,11 @@ func (s *Server) trustedCert(ctx context.Context, g *ent.Gate) (*ent.Certificate
 
 // certForNode 为新节点准备证书（建节点时没有手动选择证书）。返回证书与写进节点的 SNI。
 func (s *Server) certForNode(ctx context.Context, g *ent.Gate, mode string) (*ent.Certificate, string, error) {
+	if mode == "required" || mode == "self_signed_ok" {
+		if c, host := s.cfCertForGate(ctx, g.ID); c != nil {
+			return c, host, nil
+		}
+	}
 	switch mode {
 	case "self_signed_ok":
 		if c, why := s.trustedCert(ctx, g); c != nil {
@@ -814,7 +825,7 @@ func (s *Server) RenewCerts(ctx context.Context, now time.Time) error {
 	if ok, err := s.Store.KV.SetNX(ctx, "cert-renew-scan", "1", 10*time.Minute); err != nil || !ok {
 		return err
 	}
-	list, err := s.Store.Ent.Certificate.Query().Where(certificate.SourceIn(certificate.SourceAcme, certificate.SourceEdge)).All(ctx)
+	list, err := s.Store.Ent.Certificate.Query().Where(certificate.SourceIn(certificate.SourceAcme, certificate.SourceEdge, certificate.SourceCfDNS)).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -861,6 +872,15 @@ func (s *Server) renewCert(ctx context.Context, c *ent.Certificate) error {
 		}
 	case certificate.SourceEdge:
 		certPEM, keyPEM, err = s.issueEdgeCert(ctx, c.Domain)
+	case certificate.SourceCfDNS:
+		err = s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+			a, err := s.readCFAccount(ctx)
+			if err != nil {
+				return err
+			}
+			certPEM, keyPEM, err = s.issueCFDNSCert(ctx, a, c.Domain)
+			return err
+		})
 	default:
 		return nil
 	}

@@ -123,7 +123,7 @@ var (
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "name", Type: field.TypeString, Size: 100},
 		{Name: "domain", Type: field.TypeString, Size: 255},
-		{Name: "source", Type: field.TypeEnum, Enums: []string{"upload", "self_signed", "acme", "panel", "edge"}, Default: "upload"},
+		{Name: "source", Type: field.TypeEnum, Enums: []string{"upload", "self_signed", "acme", "panel", "edge", "cf_dns"}, Default: "upload"},
 		{Name: "gate_id", Type: field.TypeInt, Nullable: true},
 		{Name: "status", Type: field.TypeEnum, Enums: []string{"ready", "pending", "failed"}, Default: "ready"},
 		{Name: "last_error", Type: field.TypeString, Default: ""},
@@ -176,6 +176,7 @@ var (
 	CredentialsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "node_id", Type: field.TypeInt},
+		{Name: "edge_entry_id", Type: field.TypeString, Nullable: true, Size: 64},
 		{Name: "link_id", Type: field.TypeInt, Nullable: true},
 		{Name: "chain_id", Type: field.TypeInt, Nullable: true},
 		{Name: "user_id", Type: field.TypeInt, Nullable: true},
@@ -199,21 +200,37 @@ var (
 		PrimaryKey: []*schema.Column{CredentialsColumns[0]},
 		Indexes: []*schema.Index{
 			{
-				Name:    "credential_node_id",
+				Name:    "credential_node_id_edge_entry_id",
 				Unique:  false,
-				Columns: []*schema.Column{CredentialsColumns[1]},
+				Columns: []*schema.Column{CredentialsColumns[1], CredentialsColumns[2]},
 			},
 			{
 				Name:    "credential_link_id",
 				Unique:  false,
-				Columns: []*schema.Column{CredentialsColumns[2]},
+				Columns: []*schema.Column{CredentialsColumns[3]},
 			},
 			{
 				Name:    "credential_user_id",
 				Unique:  false,
-				Columns: []*schema.Column{CredentialsColumns[4]},
+				Columns: []*schema.Column{CredentialsColumns[5]},
 			},
 		},
+	}
+	// EdgePoolsColumns holds the columns for the "edge_pools" table.
+	EdgePoolsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "name", Type: field.TypeString, Unique: true, Size: 100},
+		{Name: "entries", Type: field.TypeJSON},
+		{Name: "revision", Type: field.TypeInt, Default: 1},
+		{Name: "position", Type: field.TypeInt, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// EdgePoolsTable holds the schema information for the "edge_pools" table.
+	EdgePoolsTable = &schema.Table{
+		Name:       "edge_pools",
+		Columns:    EdgePoolsColumns,
+		PrimaryKey: []*schema.Column{EdgePoolsColumns[0]},
 	}
 	// ExitsColumns holds the columns for the "exits" table.
 	ExitsColumns = []*schema.Column{
@@ -454,6 +471,8 @@ var (
 		{Name: "security", Type: field.TypeString, Size: 16, Default: "none"},
 		{Name: "settings", Type: field.TypeJSON, Nullable: true},
 		{Name: "cert_id", Type: field.TypeInt, Nullable: true},
+		{Name: "edge_pool_id", Type: field.TypeInt, Nullable: true},
+		{Name: "edge_mode", Type: field.TypeString, Size: 16, Default: "off"},
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "exit_id", Type: field.TypeInt},
@@ -466,7 +485,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "nodes_exits_nodes",
-				Columns:    []*schema.Column{NodesColumns[14]},
+				Columns:    []*schema.Column{NodesColumns[16]},
 				RefColumns: []*schema.Column{ExitsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -476,6 +495,11 @@ var (
 				Name:    "node_gate_id_port",
 				Unique:  true,
 				Columns: []*schema.Column{NodesColumns[1], NodesColumns[7]},
+			},
+			{
+				Name:    "node_edge_pool_id",
+				Unique:  false,
+				Columns: []*schema.Column{NodesColumns[12]},
 			},
 		},
 	}
@@ -536,6 +560,7 @@ var (
 		{Name: "user_id", Type: field.TypeInt},
 		{Name: "node_id", Type: field.TypeInt},
 		{Name: "chain_id", Type: field.TypeInt, Default: 0},
+		{Name: "edge_entry_id", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "at", Type: field.TypeTime},
 		{Name: "bytes", Type: field.TypeInt64, Default: 0},
 		{Name: "seconds", Type: field.TypeFloat64, Default: 0},
@@ -550,17 +575,17 @@ var (
 			{
 				Name:    "ratesample_user_id_node_id_chain_id_at",
 				Unique:  true,
-				Columns: []*schema.Column{RateSamplesColumns[1], RateSamplesColumns[2], RateSamplesColumns[3], RateSamplesColumns[4]},
+				Columns: []*schema.Column{RateSamplesColumns[1], RateSamplesColumns[2], RateSamplesColumns[3], RateSamplesColumns[4], RateSamplesColumns[5]},
 			},
 			{
 				Name:    "ratesample_node_id_at",
 				Unique:  false,
-				Columns: []*schema.Column{RateSamplesColumns[2], RateSamplesColumns[4]},
+				Columns: []*schema.Column{RateSamplesColumns[2], RateSamplesColumns[5]},
 			},
 			{
 				Name:    "ratesample_at",
 				Unique:  false,
-				Columns: []*schema.Column{RateSamplesColumns[4]},
+				Columns: []*schema.Column{RateSamplesColumns[5]},
 			},
 		},
 	}
@@ -1010,6 +1035,7 @@ var (
 		CertificatesTable,
 		ChainsTable,
 		CredentialsTable,
+		EdgePoolsTable,
 		ExitsTable,
 		ExitBindingsTable,
 		GatesTable,

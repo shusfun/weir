@@ -161,11 +161,11 @@ export function ProfileDetail({ id, tab }: { id: string; tab: string }) {
   useConsoleContext({ object: item ? { type: "profile", id: item.id, name: item.name } : undefined, dialog: { title: "订阅组详情" } });
   if (q.isPending) return <State loading />;
   if (q.error) return <State error={q.error} onRetry={() => void q.refetch()} />;
-  if (!item) return <PageState kind="empty" title="没有这个订阅组" detail="它可能已被删除，或你没有权限查看。" action={<Link to="/groups?tab=profiles">返回订阅组</Link>} />;
+  if (!item) return <PageState kind="empty" title="没有这个订阅组" detail="它可能已被删除，或你没有权限查看。" action={<Link to="/subscriptions?tab=profiles">返回订阅组</Link>} />;
   async function remove() {
     if (!(await confirm({ title: `删除订阅组「${item!.name}」？`, description: "分配给用户的地址与分享地址都会失效。", confirmText: "删除", tone: "danger" }))) return;
     const removed = await run(item!.id, () => api("/admin/subscriptions/profiles/" + item!.id, "DELETE"), "订阅组已删除");
-    if (removed) navigate("/groups?tab=profiles");
+    if (removed) navigate("/subscriptions?tab=profiles");
   }
   const members = item.members?.length ?? ((item.source_ids?.length ?? 0) + (item.node_ids?.length ?? 0));
   return (
@@ -313,7 +313,12 @@ function ProfileForm({ value, close, saved }: { value: Profile | "new"; close: (
               </FormSection>
               <Collapsible variant="section" title="高级" summary={advancedCount ? `${advancedCount} 项自定义` : "沿用默认"} defaultOpen={settings.engine === "external"}>
                 <div className="stack">
-                  <Field label="转换引擎" name="engine">{settings.engine === "external" && <Notice tone="warn">外部转换已移除；请明确选择内置转换或继承默认值后保存。</Notice>}<Segmented aria-label="转换引擎" value={settings.engine ?? "__inherit"} onValueChange={(v) => setS({ engine: v === "__inherit" ? undefined : v })} options={[["__inherit", "默认"], ["builtin", "内置"]] as const} /></Field>
+                  {settings.engine === "external" && (
+                    <Field label="转换引擎" name="engine">
+                      <Notice tone="warn">外部转换已移除；请明确选择内置转换或继承默认值后保存。</Notice>
+                      <Segmented aria-label="转换引擎" value={settings.engine ?? "__inherit"} onValueChange={(v) => setS({ engine: v === "__inherit" ? undefined : v })} options={[["__inherit", "默认"], ["builtin", "内置"]] as const} />
+                    </Field>
+                  )}
                   <Field label="正则只保留（每行一条）" name="filter_include"><Textarea rows={2} value={settings.filter_include ?? ""} onChange={(e) => setS({ filter_include: e.target.value || undefined })} /></Field>
                   <Field label="正则排除（每行一条）" name="filter_exclude"><Textarea rows={2} value={settings.filter_exclude ?? ""} onChange={(e) => setS({ filter_exclude: e.target.value || undefined })} /></Field>
                   <FormGrid>

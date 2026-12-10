@@ -22,18 +22,18 @@ export const objectLabels: Record<ObjectType, string> = {
   account_plan: "套餐预设",
   access_code: "兑换码",
   center: "中心",
-  proxy_group: "我的分组",
-  exit: "代理",
-  route: "分流规则",
+  proxy_group: "策略分组",
+  exit: "落地代理",
+  route: "服务端路由",
   gate: "VPS",
   node: "节点",
   user: "用户",
   link: "订阅链接",
-  chain: "链式代理",
+  chain: "链式线路",
   driver: "内核驱动",
   kernel: "内核版本",
-  source: "订阅源",
-  profile: "订阅组",
+  source: "机场订阅源",
+  profile: "机场订阅组",
   page: "公开页面",
   cert: "证书",
   audit: "审计记录",
@@ -62,11 +62,11 @@ export function objectHref(ref: ObjectRef): string {
       return `/proxy?user=${owner}&proxy_group=${local}`;
     }
     case "center":
-      return "/gates?center=1";
+      return "/system?setting=local-gate";
     case "exit":
       return `/proxies?exit=${k}`;
     case "route":
-      return `/rules?${focus}`;
+      return `/gates?${focus}`;
     case "gate":
       return `/gates?gate=${k}`;
     case "node":
@@ -85,7 +85,7 @@ export function objectHref(ref: ObjectRef): string {
     case "source":
       return `/subscriptions?tab=sources&source=${k}`;
     case "profile":
-      return `/groups?tab=profiles&profile_detail=${k}`;
+      return `/subscriptions?tab=profiles&profile_detail=${k}`;
     case "page":
       return `/pages?tab=pages&page=${k}`;
     case "cert":
