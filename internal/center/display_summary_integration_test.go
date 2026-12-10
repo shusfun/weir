@@ -18,8 +18,7 @@ func TestUserNodeSummaryUsesEffectiveExitAndKeepsAdminEndpointPrivate(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 链式线路的显示名是「入口 VPS > 代理」，代理摘要本身只写代理名。
-	line := func(name string) string { return gateName.Name + " > " + name }
+	line := func(name string) string { return "地区未知 · " + gateName.Name + " → " + name }
 	check := func(name string) {
 		t.Helper()
 		w := u.do("GET", "/api/v1/me/nodes", nil, nil)
@@ -41,7 +40,7 @@ func TestUserNodeSummaryUsesEffectiveExitAndKeepsAdminEndpointPrivate(t *testing
 		t.Helper()
 		info := mustJSON(t, u, "GET", "/api/v1/sub-info/"+token, nil, 200)
 		for _, item := range info["nodes"].([]any) {
-			if got := item.(map[string]any)["name"]; got != "[链式] "+line(name) {
+			if got := item.(map[string]any)["name"]; got != line(name) {
 				t.Fatalf("subscription=%v", got)
 			}
 		}

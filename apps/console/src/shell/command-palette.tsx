@@ -18,7 +18,7 @@ interface Entry {
   icon: LucideIcon;
 }
 
-export function CommandPalette({ open, onOpenChange, admin }: { open: boolean; onOpenChange: (v: boolean) => void; admin: boolean }) {
+export function CommandPalette({ open, onOpenChange, admin, canIssueCodes = false }: { open: boolean; onOpenChange: (v: boolean) => void; admin: boolean; canIssueCodes?: boolean }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -42,7 +42,7 @@ export function CommandPalette({ open, onOpenChange, admin }: { open: boolean; o
     const text = actionsOnly ? q.slice(1).trim() : q;
     const match = (value: string) => !text || value.toLowerCase().includes(text);
     const list: Entry[] = navigation
-      .filter((item) => visibleFor(item, admin) && match(`${item.label} ${item.group}`))
+      .filter((item) => visibleFor(item, admin, { canIssueCodes }) && match(`${item.label} ${item.group}`))
       .map((item) => ({ id: "nav:" + item.key, group: "页面", label: item.label, hint: item.group, to: item.path, icon: item.icon }));
     if (admin) {
       for (const s of systemSettingItems) {
@@ -70,7 +70,7 @@ export function CommandPalette({ open, onOpenChange, admin }: { open: boolean; o
           list.push({ id: "draft:" + draft.id, group: "待处理", label: draft.steps?.[0]?.title || "确认草稿", hint: "运行观测", run: reopenDrafts, icon: Search });
     }
     return list.slice(0, 40);
-  }, [query, admin, devices.data, nodeList.data, sourceList.data, users.data, drafts.data]);
+  }, [query, admin, canIssueCodes, devices.data, nodeList.data, sourceList.data, users.data, drafts.data]);
 
   useEffect(() => setActive(0), [query]);
 

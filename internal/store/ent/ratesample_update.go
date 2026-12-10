@@ -92,6 +92,20 @@ func (_u *RateSampleUpdate) AddChainID(v int) *RateSampleUpdate {
 	return _u
 }
 
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (_u *RateSampleUpdate) SetEdgeEntryID(v string) *RateSampleUpdate {
+	_u.mutation.SetEdgeEntryID(v)
+	return _u
+}
+
+// SetNillableEdgeEntryID sets the "edge_entry_id" field if the given value is not nil.
+func (_u *RateSampleUpdate) SetNillableEdgeEntryID(v *string) *RateSampleUpdate {
+	if v != nil {
+		_u.SetEdgeEntryID(*v)
+	}
+	return _u
+}
+
 // SetAt sets the "at" field.
 func (_u *RateSampleUpdate) SetAt(v time.Time) *RateSampleUpdate {
 	_u.mutation.SetAt(v)
@@ -180,6 +194,16 @@ func (_u *RateSampleUpdate) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *RateSampleUpdate) check() error {
+	if v, ok := _u.mutation.EdgeEntryID(); ok {
+		if err := ratesample.EdgeEntryIDValidator(v); err != nil {
+			return &ValidationError{Name: "edge_entry_id", err: fmt.Errorf(`ent: validator failed for field "RateSample.edge_entry_id": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *RateSampleUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *RateSampleUpdate {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -187,6 +211,9 @@ func (_u *RateSampleUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *Rat
 }
 
 func (_u *RateSampleUpdate) sqlSave(ctx context.Context) (_node int, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(ratesample.Table, ratesample.Columns, sqlgraph.NewFieldSpec(ratesample.FieldID, field.TypeInt))
 	if ps := _u.mutation.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
@@ -212,6 +239,9 @@ func (_u *RateSampleUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if value, ok := _u.mutation.AddedChainID(); ok {
 		_spec.AddField(ratesample.FieldChainID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.EdgeEntryID(); ok {
+		_spec.SetField(ratesample.FieldEdgeEntryID, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.At(); ok {
 		_spec.SetField(ratesample.FieldAt, field.TypeTime, value)
@@ -310,6 +340,20 @@ func (_u *RateSampleUpdateOne) SetNillableChainID(v *int) *RateSampleUpdateOne {
 // AddChainID adds value to the "chain_id" field.
 func (_u *RateSampleUpdateOne) AddChainID(v int) *RateSampleUpdateOne {
 	_u.mutation.AddChainID(v)
+	return _u
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (_u *RateSampleUpdateOne) SetEdgeEntryID(v string) *RateSampleUpdateOne {
+	_u.mutation.SetEdgeEntryID(v)
+	return _u
+}
+
+// SetNillableEdgeEntryID sets the "edge_entry_id" field if the given value is not nil.
+func (_u *RateSampleUpdateOne) SetNillableEdgeEntryID(v *string) *RateSampleUpdateOne {
+	if v != nil {
+		_u.SetEdgeEntryID(*v)
+	}
 	return _u
 }
 
@@ -414,6 +458,16 @@ func (_u *RateSampleUpdateOne) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *RateSampleUpdateOne) check() error {
+	if v, ok := _u.mutation.EdgeEntryID(); ok {
+		if err := ratesample.EdgeEntryIDValidator(v); err != nil {
+			return &ValidationError{Name: "edge_entry_id", err: fmt.Errorf(`ent: validator failed for field "RateSample.edge_entry_id": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *RateSampleUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder)) *RateSampleUpdateOne {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -421,6 +475,9 @@ func (_u *RateSampleUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder)) *
 }
 
 func (_u *RateSampleUpdateOne) sqlSave(ctx context.Context) (_node *RateSample, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(ratesample.Table, ratesample.Columns, sqlgraph.NewFieldSpec(ratesample.FieldID, field.TypeInt))
 	id, ok := _u.mutation.ID()
 	if !ok {
@@ -463,6 +520,9 @@ func (_u *RateSampleUpdateOne) sqlSave(ctx context.Context) (_node *RateSample, 
 	}
 	if value, ok := _u.mutation.AddedChainID(); ok {
 		_spec.AddField(ratesample.FieldChainID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.EdgeEntryID(); ok {
+		_spec.SetField(ratesample.FieldEdgeEntryID, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.At(); ok {
 		_spec.SetField(ratesample.FieldAt, field.TypeTime, value)

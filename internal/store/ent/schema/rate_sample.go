@@ -18,6 +18,7 @@ func (RateSample) Fields() []ent.Field {
 		field.Int("user_id"),
 		field.Int("node_id"),
 		field.Int("chain_id").Default(0),
+		field.String("edge_entry_id").MaxLen(64).Default(""),
 		field.Time("at"), // 分钟起点（UTC）
 		field.Int64("bytes").Default(0),
 		field.Float("seconds").Default(0),
@@ -26,5 +27,5 @@ func (RateSample) Fields() []ent.Field {
 }
 
 func (RateSample) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("user_id", "node_id", "chain_id", "at").Unique(), index.Fields("node_id", "at"), index.Fields("at")}
+	return []ent.Index{index.Fields("user_id", "node_id", "chain_id", "edge_entry_id", "at").Unique().StorageKey("ratesample_user_id_node_id_chain_id_at"), index.Fields("node_id", "at"), index.Fields("at")}
 }

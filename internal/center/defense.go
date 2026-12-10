@@ -165,8 +165,7 @@ func (s *Server) ObserveSecurity(ctx context.Context, now time.Time) error {
 	if err != nil || len(audits) == 0 {
 		return err
 	}
-	laya, layaOK := s.layaConfig(ctx)
-	auto := s.dshSettings(ctx).AutoAnalyze
+	laya, layaOK := s.automaticAI(ctx)
 	for _, a := range audits {
 		eventCtx := ctx
 		if id, ok := a.Detail["trace_id"].(string); ok && validTraceHex(id, 32) {
@@ -193,8 +192,13 @@ func (s *Server) ObserveSecurity(ctx context.Context, now time.Time) error {
 		if err := s.recordSecurityObservation(eventCtx, e); err != nil {
 			return err
 		}
-		if auto && e.Laya != nil && e.Laya.Outcome == "needed" && e.Laya.BackgroundAllowed != nil && *e.Laya.BackgroundAllowed {
-			go s.analyzeEvent(withTrace(context.Background(), e.TraceID), e.ID)
+		if layaOK && e.Laya != nil && e.Laya.Outcome == "needed" && e.Laya.BackgroundAllowed != nil && *e.Laya.BackgroundAllowed {
+			go func() {
+				bg := withTrace(context.Background(), e.TraceID)
+				if _, enabled := s.automaticAI(bg); enabled {
+					_ = s.analyzeEvent(context.WithValue(bg, automaticDraftKey{}, true), e.ID)
+				}
+			}()
 		}
 	}
 	return s.Store.Ent.Setting.Create().SetKey("defense-cursor").SetValue(map[string]any{"audit_id": cursor}).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)

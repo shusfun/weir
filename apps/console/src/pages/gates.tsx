@@ -3,19 +3,18 @@ import { SyncLine } from "../components/sync-line";
 import { GateManagement } from "../components/gate-management";
 // VPS 与节点：上方切换「VPS」（玻璃文件夹 + 紧凑协议行）与「全部节点」（自有节点筛选表 + 跨来源统一目录）。
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "../lib/query";
 import {
   Badge, Button, FolderGrid, FolderSlot, GlassFolder,
-  InsightBanner, MetricStrip, PageHeader, SectionHeader, Segmented, SkeletonCards, useToast, type FolderStatus, type LampTone,
+  InsightBanner, MetricStrip, PageHeader, Segmented, SkeletonCards, useToast, type FolderStatus, type LampTone,
 } from "@weir/ui";
 import { Plus, Server } from "lucide-react";
 import { useDialogParam } from "../components/object-link";
 import { nodeChainRoute } from "../components/node-summary";
-import { ExternalNodeCatalog } from "../components/node-catalog";
-import { CenterResources } from "../components/resource-usage";
 import { NodeDetail } from "../components/node-detail";
 import { GateEdit } from "../components/gate-edit";
+import { MainlineBar } from "../components/mainline-bar";
 const emptyNodes: NodeItem[] = [];
 
 // 文件夹右上角的状态标签：优先展示故障/离线/待生效，其次提示 7 天内到期的证书与 VPS 到期状态。
@@ -39,10 +38,10 @@ function gateFolderStatus(g: Gate): FolderStatus | null {
   return null;
 }
 
-function gateLayaBadge(g: Gate): { tone: "ok" | "warn" | "neutral"; text: string } | null {
+function gateLayaBadge(g: Gate, layaEnabled: boolean): { tone: "ok" | "warn" | "neutral"; text: string } | null {
   switch (g.laya?.state) {
     case "active": return { tone: "ok", text: "Laya 推理中" };
-    case "idle": return { tone: "warn", text: "Laya 未启用" };
+    case "idle": return layaEnabled ? { tone: "warn", text: "Laya 未启用" } : null;
     case "stopped": return { tone: "neutral", text: "Laya 已停止" };
     default: return null;
   }
@@ -71,6 +70,8 @@ export function GatesPage() {
     // 有 VPS 在自更新时刷新快一些，进度才连得上
     refetchInterval: (q) => ((q.state.data ?? []).some((g) => g.self_update?.state === "downloading" || g.self_update?.state === "replacing") ? 2000 : 10_000) });
   const nodes = useQuery({ queryKey: ["nodes"], queryFn: async () => (await api("/admin/nodes")).items as NodeItem[], refetchInterval: 10_000 });
+  const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
+  const localGate = useQuery({ queryKey: ["local-gate"], queryFn: () => api("/admin/center/local-gate") as Promise<{ state: string }> });
   const [invite, setInvite] = useState(false);
   // wizard：建节点向导；数字是从某台 VPS 的「＋ 协议」打开的（这台 VPS 已选好）
   const [wizard, setWizard] = useState<number | "any" | null>(null);
@@ -83,12 +84,17 @@ export function GatesPage() {
   const view = params.get("view") === "nodes" || focusParam.startsWith("node:") ? "nodes" : "vps";
   const setView = (next: string) => setParams(p => { if (next === "nodes") p.set("view", "nodes"); else p.delete("view"); return p; }, { replace: true });
   useEffect(() => {
-    const id = Number(params.get("new"));
+    const newParam = params.get("new");
     const editId = Number(params.get("edit"));
-    if (id > 0 && gates.data?.some(g => g.id === id)) setWizard(id);
+    if (newParam === "any") setWizard("any");
+    else {
+      const id = Number(newParam);
+      if (id > 0 && gates.data?.some(g => g.id === id)) setWizard(id);
+    }
+    if (params.get("invite") === "1") setInvite(true);
     if (editId > 0) { const target = gates.data?.find(g => g.id === editId); if (target) setEdit(target); }
   }, [params, gates.data]);
-  const clearAction = () => setParams(p => { p.delete("new"); p.delete("edit"); return p; }, { replace: true });
+  const clearAction = () => setParams(p => { p.delete("new"); p.delete("edit"); p.delete("invite"); return p; }, { replace: true });
   const detailParam = useDialogParam("gate", gates.data, gates.isSuccess);
   const nodeParam = useDialogParam("node", nodes.data, nodes.isSuccess);
   const detail = detailParam.current;
@@ -117,6 +123,17 @@ export function GatesPage() {
   const drafts = useDrafts();
   const listed = gates.data ?? [];
   const activeGates = listed.filter((g) => g.status === "active");
+  const hasColocatedGate = listed.some((g) => Boolean(g.colocated));
+  const showLocalGateEntry =
+    gates.isSuccess &&
+    !hasColocatedGate &&
+    Boolean(localGate.data && localGate.data.state !== "unavailable");
+  const localGateActionLabel =
+    localGate.data?.state === "retired"
+      ? "重新启用本机执行端"
+      : localGate.data?.state === "conflict"
+        ? "排查本机执行端"
+        : "本机执行端";
   const onlineCount = activeGates.filter((g) => g.online).length;
   const attention = activeGates.filter((g) => !g.online || g.state === "failed" || g.state === "pending").length;
   const dayAgo = Date.now() - 86400_000;
@@ -130,6 +147,11 @@ export function GatesPage() {
       description={<>{gates.isPending ? null : attention > 0 ? (failed[0] || pending[0] || offline[0]) : listed.length === 0 ? "用 SSH 一键接入 VPS 后，建节点、配证书与托管 Laya 都在这里完成。" : null} <SyncLine /></>}
       actions={
         <>
+          {showLocalGateEntry && (
+            <Button variant="outline" render={<Link to="/system?setting=local-gate" />}>
+              {localGateActionLabel}
+            </Button>
+          )}
           <Button data-tour="new-node" variant="outline" disabled={!gates.data?.some((g) => g.status === "active")} onClick={() => setWizard("any")}><Plus />新建节点</Button>
           <Button onClick={() => setInvite(true)}><Server />添加 VPS</Button>
         </>
@@ -139,7 +161,7 @@ export function GatesPage() {
   const gateOf = (n: NodeItem) => gates.data?.find((g) => g.id === n.gate_id);
   const dialogs = (
     <>
-      <InviteGate open={invite} close={() => setInvite(false)} done={() => void gates.refetch()} />
+      <InviteGate open={invite} close={() => { setInvite(false); clearAction(); }} done={() => void gates.refetch()} />
       <CertManager open={certs} close={() => setCerts(false)} />
       {detail && <GateDetail gate={detail} nodes={nodes.data ?? []} close={detailParam.close} />}
       {nodeParam.current && <NodeDetail node={nodeParam.current} gate={gateOf(nodeParam.current)} nodes={nodes.data ?? []} close={nodeParam.close} changed={() => void refresh()} />}
@@ -159,7 +181,7 @@ export function GatesPage() {
     return (
       <div className="stack">
         {header}
-        <CenterResources />
+        <MainlineBar current="gates" />
         <State loading={gates.isPending || nodes.isPending} error={gates.error ?? nodes.error} onRetry={refresh} skeleton={<SkeletonCards count={2} lines={2} />} />
         {dialogs}
       </div>
@@ -167,6 +189,7 @@ export function GatesPage() {
   return (
     <div className="stack" data-tour-online={gates.data.some(g => g.status === "active" && g.online)} data-tour-has-nodes={nodes.data.length > 0}>
       {header}
+      <MainlineBar current="gates" />
       {drafts.data && drafts.data.length > 0 && <InsightBanner className="mt-[var(--weir-gap-25)]" title={drafts.data[0].steps?.[0]?.title || drafts.data[0].explain || "有待确认的草稿"} confidence={confidenceText(drafts.data[0])} progress={`${drafts.data[0].source === "analysis" ? "dsh 已起草" : "dsh 对话起草"} · 待你确认`} more={Math.max(0, drafts.data.length - 1)} action={<Button onClick={reopenDrafts}>去确认</Button>} />}
       <MetricStrip items={[
         { label: "在线 VPS", value: `${onlineCount} / ${activeGates.length}` },
@@ -176,7 +199,7 @@ export function GatesPage() {
       ]} />
       <div className="mt-[var(--weir-gap-25)] flex flex-wrap items-center justify-between gap-3">
         <Segmented aria-label="节点视图" value={view} onValueChange={setView} options={[["vps", `VPS ${gates.data.length}`], ["nodes", `全部节点 ${nodes.data.length}`]]} />
-        <span className="text-meta text-[var(--weir-ink-3)]">{view === "vps" ? "点开文件夹快速管理协议与流量额度；完整诊断在详情里打开，Laya 统一在系统设置管理" : "按异常或协议筛选自有节点，并查看跨来源统一目录"}</span>
+        <span className="text-meta text-[var(--weir-ink-3)]">{view === "vps" ? "点开文件夹快速管理节点与流量额度，完整诊断在详情里查看" : "按异常或协议筛选自有节点"}</span>
       </div>
       {view === "vps" ? (
         <>
@@ -188,17 +211,20 @@ export function GatesPage() {
             const memDetail = g.online && g.host?.mem_total && g.host.mem_used != null ? `内存 ${compactGiB(g.host.mem_used)}/${compactGiB(g.host.mem_total)}` : "内存";
             const diskPct = g.online && g.host?.disk_total && g.host.disk_used != null ? Math.round((g.host.disk_used / g.host.disk_total) * 100) : null;
             const folderStatus = gateFolderStatus(g);
-            const layaBadge = gateLayaBadge(g);
-            const okNodes = folderNodes.filter((n) => nodeStatus(n, g)[1] === "ok").length;
-            const badNodes = folderNodes.filter((n) => {
-              const t = nodeStatus(n, g)[1];
-              return t === "bad" || t === "warn";
+            const layaBadge = gateLayaBadge(g, Boolean(laya.data?.enabled));
+            const okNodes = folderNodes.filter((n) => n.object_state?.status === "ok").length;
+            const badNodes = folderNodes.filter((n) => n.object_state?.status === "failed").length;
+            const pendingNodes = folderNodes.filter((n) => {
+              const st = n.object_state?.status;
+              return !st || st === "partial" || st === "unknown" || st === "pending" || st === "stale" || st === "warning";
             }).length;
             const nodeSummary = folderNodes.length === 0
               ? "无节点"
-              : badNodes > 0
-                ? `${okNodes}/${folderNodes.length} 可用 · ${badNodes} 异常`
-                : `${okNodes}/${folderNodes.length} 可用`;
+              : [
+                  `${okNodes}/${folderNodes.length} 可用`,
+                  badNodes > 0 ? `${badNodes} 异常` : "",
+                  pendingNodes > 0 ? `${pendingNodes} 待实测` : "",
+                ].filter(Boolean).join(" · ");
             const caption = [
               cpu == null ? "CPU 未知" : `CPU ${Math.round(cpu)}%`,
               steal != null && steal >= 5 ? `steal ${Math.round(steal)}%` : null,
@@ -227,13 +253,10 @@ export function GatesPage() {
             <FolderSlot title="添加 VPS" caption="用 SSH 一次装好" onClick={() => setInvite(true)} />
           </FolderGrid>
           <GettingStarted gates={gates.data} nodes={nodes.data} addGate={() => setInvite(true)} addNode={() => setWizard("any")} />
-          <SectionHeader flush className="mt-[var(--weir-gap-33)]" title="中心" />
-          <CenterResources />
         </>
       ) : (
         <>
           <GateNodeTable gates={gates.data} nodes={nodes.data} openNode={openNode} />
-          <ExternalNodeCatalog />
         </>
       )}
       {dialogs}

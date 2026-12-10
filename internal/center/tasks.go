@@ -1,8 +1,10 @@
 package center
 
 import (
+	"errors"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,6 +15,7 @@ import (
 type taskLog struct {
 	mu      sync.Mutex
 	failing map[string]taskFailure
+	healthy map[string]time.Time
 }
 
 type taskFailure struct {
@@ -22,6 +25,17 @@ type taskFailure struct {
 
 // taskLabels 是要进通知的周期任务（没有别的地方显示它们的结果）。
 var taskLabels = map[string]string{
+	"worker.maintenance":              "VPS 任务维护",
+	"maintenance":                     "中心周期维护",
+	"worker-projection":               "同步 VPS 任务结果",
+	"worker-leases":                   "回收 VPS 任务租约",
+	"legacy-action-expiry":            "处理已超时的 VPS 动作",
+	"legacy-running-orphan-reconcile": "对账失去关联的 VPS 动作",
+	"worker-retention":                "清理 VPS 任务历史",
+	"worker-communication":            "保存 VPS 通信统计",
+	"retention-policy":                "读取运维保留策略",
+	"expired-kv":                      "清理过期键值",
+	"credential-reconcile":            "对账节点凭据",
 	"automatic-protection-notify":     "通知管理员安全临时收紧",
 	"subscription-timeline":           "保存订阅处理时间线",
 	"subscription-cache-invalidation": "更新订阅组缓存版本",
@@ -46,6 +60,12 @@ func (t *taskLog) note(task string, err error) {
 		t.failing = map[string]taskFailure{}
 	}
 	prev, failing := t.failing[task]
+	if err == nil {
+		if t.healthy == nil {
+			t.healthy = map[string]time.Time{}
+		}
+		t.healthy[task] = time.Now()
+	}
 	switch {
 	case err == nil && failing:
 		delete(t.failing, task)
@@ -81,4 +101,41 @@ func (t *taskLog) notices() []Notice {
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i].ID < out[k].ID })
 	return out
+}
+
+type maintenanceSteps struct {
+	report *taskLog
+	failed []string
+	err    error
+}
+
+func (s *maintenanceSteps) note(name string, err error) {
+	s.report.note(name, err)
+	if err != nil {
+		s.failed = append(s.failed, name)
+		s.err = errors.Join(s.err, err)
+	}
+}
+
+func (s *maintenanceSteps) failedSteps() slog.Value {
+	if len(s.failed) == 0 {
+		return slog.AnyValue([]string{})
+	}
+	return slog.AnyValue(s.failed)
+}
+
+func (t *taskLog) taskRecovered(alertID string, since time.Time) bool {
+	name := strings.TrimPrefix(alertID, alertTask+":task:")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, failing := t.failing[name]
+	return !failing && !t.healthy[name].Before(since)
+}
+
+func workerMaintenanceStep(name string) bool {
+	switch name {
+	case "worker-projection", "worker-leases", "legacy-action-expiry", "legacy-running-orphan-reconcile", "worker-retention", "worker-communication", "retention-policy":
+		return true
+	}
+	return false
 }

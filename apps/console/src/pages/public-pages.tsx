@@ -1,9 +1,9 @@
 import { useFormGuard } from "../lib/dirty";
 // 公开页面：匿名可访问的介绍页（/p/<slug>），展示已分享的订阅组卡片与留言板。
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "../lib/query";
-import { Badge, Button, Card, CardContent, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PageHeader, PageState, PhoneFrame, Readout, SectionHeader, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, Tabs, TabsList, TabsPanel, TabsTab, useToast, useConfirm } from "@weir/ui";
+import { Badge, Button, Card, CardContent, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PageHeader, PageState, PhoneFrame, Readout, SectionHeader, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, useToast, useConfirm } from "@weir/ui";
 import { ArrowUpRight, MessageSquare, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -12,10 +12,6 @@ import { GuestbookManager } from "../components/guestbook";
 import type { Profile } from "../lib/subscriptions";
 import { dataObject, useStringDialogParam } from "../components/object-link";
 import { field, useConsoleContext } from "../lib/console-context";
-import { distributionSections } from "../shell/navigation";
-import { ClientCatalogEditor } from "../components/client-catalog";
-import { AnnouncementEditor } from "../components/global-announcement";
-import { SettingsDialogProvider } from "../components/system-settings";
 
 interface PageCard {
   profile_id: number;
@@ -46,7 +42,7 @@ const targets = [["clash", "Clash"], ["singbox", "sing-box"], ["surge", "Surge"]
 
 export function PublicPagesPage() {
   const [params, setParams] = useSearchParams();
-  const tab = distributionSections.some((s) => s.key === params.get("tab")) ? params.get("tab")! : distributionSections[0].key;
+  const rawTab = params.get("tab");
   const detail = useStringDialogParam("page");
   const confirm = useConfirm();
   const toast = useToast();
@@ -59,13 +55,12 @@ export function PublicPagesPage() {
     if (!(await confirm({ title: `删除页面「${p.data.title}」？`, description: "它的留言会一并删除。", confirmText: "删除", tone: "danger" }))) return;
     await run(p.id, () => api("/admin/public-pages/" + p.id, "DELETE"), "页面已删除", { fail: "删除失败" });
   }
-  useConsoleContext({ page: "公开页面", tab: distributionSections.find((s) => s.key === tab)?.label, list: tab === "pages" ? { total: q.data?.length ?? 0, items: (q.data ?? []).slice(0, 20).map((p) => ({ type: "page", name: p.data.title, key: p.slug })) } : undefined });
+  useConsoleContext({ page: "公开页面", list: { total: q.data?.length ?? 0, items: (q.data ?? []).slice(0, 20).map((p) => ({ type: "page", name: p.data.title, key: p.slug })) } });
+  if (rawTab === "clients") return <Navigate to="/system?setting=clients" replace />;
+  if (rawTab === "announcements") return <Navigate to="/system?setting=announcements" replace />;
   return (
     <div className="stack">
-      <PageHeader size="data" title="公开页面" description={tab === "pages" && q.data ? `${q.data.filter((p) => p.data.enabled).length} 个已发布 · ${q.data.filter((p) => !p.data.enabled).length} 个草稿` : "管理匿名介绍页、客户端目录和登录后显示的全局公告。"} actions={tab === "pages" ? <Button onClick={() => setEdit("new")}><Plus />新建公开页</Button> : undefined} />
-      <Tabs value={tab} onValueChange={(v) => setParams({ tab: String(v) }, { replace: true })}>
-        <TabsList aria-label="公开页面分区">{distributionSections.map((s) => <TabsTab key={s.key} value={s.key}>{s.label}</TabsTab>)}</TabsList>
-        <TabsPanel value="pages" className="stack">
+      <PageHeader size="data" title="公开页面" description={q.data ? `${q.data.filter((p) => p.data.enabled).length} 个已发布 · ${q.data.filter((p) => !p.data.enabled).length} 个草稿` : "管理不用登录就能看的介绍页、分享卡片与留言板。"} actions={<Button onClick={() => setEdit("new")}><Plus />新建公开页</Button>} />
       {q.isPending || q.error ? (
         <State
           loading={q.isPending}
@@ -78,10 +73,6 @@ export function PublicPagesPage() {
       ) : (
         <PageBoard pages={q.data} selected={q.data.find((p) => p.id === preview) ?? q.data.find((p) => p.data.enabled) ?? q.data[0]} onSelect={setPreview} onEdit={setEdit} onGuestbook={setGuestbook} onRemove={(p) => void remove(p)} busy={isBusy} />
       )}
-        </TabsPanel>
-        <TabsPanel value="clients" className="stack"><SettingsDialogProvider value={true}><ClientCatalogEditor /></SettingsDialogProvider></TabsPanel>
-        <TabsPanel value="announcements" className="stack"><SettingsDialogProvider value={true}><AnnouncementEditor /></SettingsDialogProvider></TabsPanel>
-      </Tabs>
       {detail.value && <Dialog open onOpenChange={o => !o && detail.close()}><DialogContent size="xl"><DialogTitle>公开页面</DialogTitle><DialogDescription>管理页面内容、分享与留言。</DialogDescription><Segmented aria-label="公开页详情分区" value={params.get("detail_tab") || "content"} onValueChange={value => setParams(p => { p.set("detail_tab", value); return p; }, { replace: true })} options={[["content", "内容"], ["share", "分享"]]} /><PublicPageDetailView key={detail.value} id={detail.value} tab={params.get("detail_tab") || "content"} /></DialogContent></Dialog>}
       {edit && <PageForm value={edit} close={() => setEdit(null)} saved={() => { setEdit(null); toast("已保存", { tone: "ok" }); void q.refetch(); }} />}
       {guestbook && <GuestbookManager page={{ id: guestbook.id, data: { ...guestbook.data } }} close={() => setGuestbook(null)} />}
@@ -297,7 +288,7 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
 
           <FormSection
             title={`公开订阅卡片（${cards.length} / 24）`}
-            description="仅展示仍在匿名分享期内的外部订阅组"
+            description="仅展示仍在匿名分享期内的机场订阅组"
             actions={
               <Button type="button" size="xs" variant="outline" disabled={cards.length >= 24 || !profiles.data || profiles.data.length === 0} onClick={() => set({ cards: [...cards, { profile_id: (shared[0] ?? profiles.data?.[0])?.id ?? 0, target: "clash", title: "" }] })}>
                 <Plus />添加卡片
@@ -333,7 +324,7 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
             )}
             {(profiles.data ?? []).length > 0 && shared.length === 0 && (
               <small className="text-[var(--weir-ink-3)]">
-                当前还没有开启匿名分享的订阅组；请先前往 <Link className="weir-hit relative text-[var(--weir-accent-text)] underline-offset-4 transition-opacity hover:underline active:opacity-60" to="/groups?tab=profiles" target="_blank">外部订阅组</Link> 开启分享。
+                当前还没有开启匿名分享的订阅组；请先前往 <Link className="weir-hit relative text-[var(--weir-accent-text)] underline-offset-4 transition-opacity hover:underline active:opacity-60" to="/subscriptions?tab=profiles" target="_blank">机场订阅组</Link> 开启分享。
               </small>
             )}
           </FormSection>

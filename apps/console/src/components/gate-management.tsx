@@ -42,7 +42,7 @@ export function GateManagement({ gate, nodes, details = false, compact = false }
       title={`节点（${mine.length}）`}
       actions={
         <ActionGroup wrap>
-          {!compact && <GateLifecycle gate={gate} />}
+          <GateLifecycle gate={gate} size="sm" />
           {details && <Button size="sm" variant="outline" render={<Link to={`/gates?gate=${gate.id}`} />}>详情</Button>}
           <Button size="sm" variant="outline" disabled={gate.status !== "active"} onClick={() => setEditGate(true)}><Pencil />编辑 VPS</Button>
           <Button size="sm" disabled={gate.status !== "active"} onClick={() => setWizard(true)}><Plus />新建节点</Button>
@@ -88,7 +88,7 @@ export function GateManagement({ gate, nodes, details = false, compact = false }
     {details && compact && (
       <ActionGroup>
         <Button size="sm" variant="outline" render={<Link to={`/gates?gate=${gate.id}&detail_tab=health`} />}>主机体检</Button>
-        <Button size="sm" variant="outline" render={<Link to={`/gates?gate=${gate.id}&detail_tab=laya`} />}>Laya 推理托管</Button>
+        {Boolean(gate.laya?.state && gate.laya.state !== "idle") && <Button size="sm" variant="outline" render={<Link to={`/gates?gate=${gate.id}&detail_tab=laya`} />}>Laya 推理托管</Button>}
       </ActionGroup>
     )}
     {detail.current && <NodeDetail node={detail.current} gate={gate} nodes={nodes} close={detail.close} changed={() => void refresh()} />}

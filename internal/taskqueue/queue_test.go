@@ -310,3 +310,25 @@ func TestTaskCannotReturnBothResultAndError(t *testing.T) {
 		t.Fatal(got.Status)
 	}
 }
+
+func TestSweepTransitionsContinuesAfterMalformedRow(t *testing.T) {
+	s := openStore(t)
+	ctx, now := t.Context(), time.Now()
+	bad, err := s.Tasks.Enqueue(ctx, request(contracts.ActionCoreRestart, "bad-row", now), "sealed", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := s.Tasks.Enqueue(ctx, request(contracts.ActionCoreRestart, "good-row", now), "sealed", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Ent.WorkerTask.UpdateOneID(bad.Task.ID).SetCandidates("null").ExecX(ctx)
+	s.Ent.WorkerTask.UpdateOneID(good.Task.ID).SetCandidateAt(0).ExecX(ctx)
+	changed, err := s.Tasks.SweepTransitions(ctx, now.Add(2*time.Hour))
+	if err == nil || len(changed) != 1 || changed[0] != good.Task.ID {
+		t.Fatalf("changed %v, error %v", changed, err)
+	}
+	if got := s.Ent.WorkerTask.GetX(ctx, good.Task.ID); got.Status != "expired" {
+		t.Fatalf("healthy row state: %s", got.Status)
+	}
+}

@@ -304,6 +304,9 @@ func (h *Helper) persistFirewall(plan *contracts.FirewallPlan) error {
 }
 
 func (h *Helper) bootFirewall() error {
+	if h.disabled() {
+		return errGateRevoked
+	}
 	b, err := os.ReadFile(h.firewallPlanPath())
 	if os.IsNotExist(err) {
 		return nil
@@ -319,4 +322,34 @@ func (h *Helper) bootFirewall() error {
 	defer cancel()
 	_, err = h.prepareFirewall(ctx, &plan)
 	return err
+}
+
+// revokeFirewall removes all managed rules, continuing after individual failures.
+// Successful removals must remain revoked even if another rule cannot be removed.
+func (h *Helper) revokeFirewall(ctx context.Context) error {
+	run := h.firewallRunner()
+	status := detectFirewall(ctx, run)
+	if status.Error != "" {
+		return errors.New(status.Error)
+	}
+	if status.Tool == "none" {
+		return nil
+	}
+	ports, err := readManagedFirewall(ctx, run, status.Tool)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, p := range ports {
+		for _, command := range firewallCommands(status.Tool, p, false) {
+			_, err := run(ctx, command.name, command.args...)
+			if err != nil {
+				failed = errors.Join(failed, err)
+			}
+		}
+	}
+	h.fwMu.Lock()
+	h.fw = nil
+	h.fwMu.Unlock()
+	return failed
 }

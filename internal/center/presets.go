@@ -200,8 +200,9 @@ func realityKeyPair() (string, string, error) {
 // GatePreset 是一个协议方案在某台 VPS 上现在能不能用。
 type GatePreset struct {
 	Preset
-	Available bool   `json:"available"`
-	Why       string `json:"why,omitempty"`
+	Available     bool   `json:"available"`
+	Why           string `json:"why,omitempty"`
+	EdgeSupported bool   `json:"edge_supported"`
 }
 
 // presetsForGate 不做任何写入与申请，只按已有状态判断；REALITY 能否握手要实测，这里不算不可用。
@@ -210,7 +211,7 @@ func (s *Server) presetsForGate(ctx context.Context, g *ent.Gate) []GatePreset {
 	out := make([]GatePreset, 0, len(base))
 	certWhy, certKnown := "", false
 	for _, p := range base {
-		item := GatePreset{Preset: p, Available: true}
+		item := GatePreset{Preset: p, Available: true, EdgeSupported: supportsEdgeTransport(p.Protocol, p.Network, p.Security)}
 		switch {
 		case g.PublicHost == "":
 			item.Available, item.Why = false, "请先确认并保存这台 VPS 的节点连接地址"

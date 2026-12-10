@@ -8,6 +8,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/internal/store/ent/predicate"
 	"github.com/shusfun/weir/internal/store/ent/workeractivity"
 	"github.com/shusfun/weir/internal/store/ent/workerattempt"
@@ -31,6 +32,9 @@ func (q *Queue) PruneObservations(ctx context.Context, now time.Time, retention 
 	cutoff := now.Add(-retention).UnixMilli()
 	return q.Lock.Do(ctx, "worker-retention", func(ctx context.Context) error {
 		return q.withTx(ctx, func(tx *ent.Tx) error {
+			if err := tx.WorkerTask.Update().Where(pruneOrphanLegacy(batch)).SetProjectionAfter(-1).Exec(ctx); err != nil {
+				return err
+			}
 			// 先按时间删除过期记录，再按条数上限删除最旧的记录，每步最多 batch 行。
 			for _, w := range []window{{cutoff: cutoff}, {offset: maxRecords}} {
 				if _, err := tx.WorkerActivity.Delete().Where(pruneActivity(w, batch)).Exec(ctx); err != nil {
@@ -123,4 +127,21 @@ func tupleIn(columns []string, sub *entsql.Selector) *entsql.Predicate {
 		b.WriteOp(entsql.OpIn)
 		b.Wrap(func(b *entsql.Builder) { b.Join(sub) })
 	})
+}
+
+// Resolve historical references whose action was removed before retention updated both rows together.
+func pruneOrphanLegacy(batch int) predicate.WorkerTask {
+	return func(s *entsql.Selector) {
+		d := entsql.Dialect(s.Dialect())
+		t, a := d.Table(workertask.Table).As("t"), d.Table(gateaction.Table).As("a")
+		id := t.C(workertask.FieldID)
+		missing := d.Select(a.C(gateaction.FieldID)).From(a).
+			Where(entsql.ColumnsEQ(a.C(gateaction.FieldID), t.C(workertask.FieldLegacyID)))
+		sub := d.Select(id).From(t).Where(entsql.And(
+			entsql.GT(t.C(workertask.FieldLegacyID), 0),
+			entsql.GTE(t.C(workertask.FieldProjectionAfter), 0),
+			entsql.NotExists(missing),
+		)).OrderBy(id).Limit(batch)
+		s.Where(entsql.In(s.C(workertask.FieldID), sub))
+	}
 }

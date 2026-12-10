@@ -256,3 +256,62 @@ func TestPreUpgradeNodesPortAndUoTMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestEdgePoolIncrementalMigration(t *testing.T) {
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			ctx := t.Context()
+			const rateIndex = "ratesample_user_id_node_id_chain_id_at"
+			statements := []string{
+				"DROP INDEX " + rateIndex,
+				"ALTER TABLE rate_samples DROP COLUMN edge_entry_id",
+				"CREATE UNIQUE INDEX " + rateIndex + " ON rate_samples (user_id, node_id, chain_id, at)",
+				"DROP INDEX node_edge_pool_id",
+				"ALTER TABLE nodes DROP COLUMN edge_pool_id",
+				"ALTER TABLE nodes DROP COLUMN edge_mode",
+				"DROP INDEX credential_node_id_edge_entry_id",
+				"ALTER TABLE credentials DROP COLUMN edge_entry_id",
+				"DROP TABLE edge_pools",
+				"UPDATE schema_migrations SET version='2026120401',checksum='previous-release'",
+			}
+			for _, stmt := range statements {
+				if _, err := s.DB.ExecContext(ctx, stmt); err != nil {
+					t.Fatalf("%s: %v", stmt, err)
+				}
+			}
+			g := s.Ent.Gate.Create().SetName("old").SetPublicKey("old").SaveX(ctx)
+			ex := s.Ent.Exit.Create().SetGateID(g.ID).SetKind("freedom").SetTag("direct").SaveX(ctx)
+			at := time.Now().UTC().Truncate(time.Minute)
+			var nodeID, credID int
+			if err := s.DB.QueryRowContext(ctx, `INSERT INTO nodes (gate_id,name,kernel,protocol,exit_id,created_at) VALUES ($1,'old','xray','vless',$2,$3) RETURNING id`, g.ID, ex.ID, at).Scan(&nodeID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DB.QueryRowContext(ctx, `INSERT INTO credentials (node_id,stats_key,uuid,created_at) VALUES ($1,'old','historic-uuid',$2) RETURNING id`, nodeID, at).Scan(&credID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO rate_samples (user_id,node_id,at,bytes,seconds,created_at) VALUES (1,$1,$2,999,30,$2)`, nodeID, at); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				if err := s.migrate(ctx, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := s.Ent.Node.GetX(ctx, nodeID)
+			cr := s.Ent.Credential.GetX(ctx, credID)
+			old := s.Ent.RateSample.Query().OnlyX(ctx)
+			if n.EdgeMode != "off" || n.EdgePoolID != nil || cr.EdgeEntryID != nil || cr.UUID != "historic-uuid" || old.EdgeEntryID != "" || old.Bytes != 999 {
+				t.Fatalf("原有数据迁移错误: node=%+v cred=%+v rate=%+v", n, cr, old)
+			}
+			for _, id := range []string{"aabbccddeeff", "bbccddeeffaa"} {
+				if _, err := s.Ent.RateSample.Create().SetUserID(1).SetNodeID(nodeID).SetAt(old.At).SetEdgeEntryID(id).Save(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Ent.RateSample.Create().SetUserID(1).SetNodeID(nodeID).SetAt(old.At).Save(ctx); err == nil {
+				t.Fatal("相同入口和分钟应保持唯一")
+			}
+		})
+	}
+}

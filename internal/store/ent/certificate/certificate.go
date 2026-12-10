@@ -102,6 +102,7 @@ const (
 	SourceAcme       Source = "acme"
 	SourcePanel      Source = "panel"
 	SourceEdge       Source = "edge"
+	SourceCfDNS      Source = "cf_dns"
 )
 
 func (s Source) String() string {
@@ -111,7 +112,7 @@ func (s Source) String() string {
 // SourceValidator is a validator for the "source" field enum values. It is called by the builders before save.
 func SourceValidator(s Source) error {
 	switch s {
-	case SourceUpload, SourceSelfSigned, SourceAcme, SourcePanel, SourceEdge:
+	case SourceUpload, SourceSelfSigned, SourceAcme, SourcePanel, SourceEdge, SourceCfDNS:
 		return nil
 	default:
 		return fmt.Errorf("certificate: invalid enum value for source field: %q", s)

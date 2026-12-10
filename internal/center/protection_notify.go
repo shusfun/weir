@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
@@ -15,6 +14,9 @@ import (
 // The action itself is the notification outbox. A crash after delivery can
 // cause a duplicate notification, but never another policy modification.
 func (s *Server) retryProtectionNotifications(ctx context.Context, now time.Time) error {
+	if _, enabled := s.automaticAI(ctx); !enabled {
+		return nil
+	}
 	actions, err := s.protectionActions(ctx)
 	if err != nil {
 		return err
@@ -67,7 +69,7 @@ func (s *Server) deliverProtectionNotification(ctx context.Context, id string) e
 			return err
 		}
 		sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		deliveryErr := s.Notify(sendCtx, fmt.Sprintf("Weir 安全临时收紧记录 %s 已产生。请在观测 → 安全核对当前状态，可撤销；临时处置最长 24 小时自动失效。", id))
+		deliveryErr := s.notifySecurityTighten(sendCtx)
 		cancel()
 		err = s.Store.Lock.Do(ctx, "automatic-protection", func(ctx context.Context) error {
 			row, err := s.Store.Ent.Resource.Query().Where(resource.KindIn(protectionActionKind, "protection-permanent"), resource.KeyEQ(id)).Only(ctx)

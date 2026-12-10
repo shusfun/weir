@@ -49,10 +49,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 						t.Fatalf("parse %s nodes: %v", target, err)
 					}
 					p := parsed.Nodes[0]
-					want := "[直连] " + remark
-					if target != "singbox" {
-						want = "直连 " + remark
-					}
+					want := "地区未知 · " + remark
 					if p.Remark != want || p.Address == "" || p.Port != int(n["port"].(float64)) || p.Password != "test-only-password:client-test-password" {
 						t.Fatalf("%s name or connection parameters changed", target)
 					}
@@ -69,7 +66,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 					}
 					found := false
 					for _, p := range parsed {
-						if p.Remark == "[直连] "+remark {
+						if p.Remark == "地区未知 · "+remark {
 							found = true
 							if p.Address == "" || p.Port != int(n["port"].(float64)) {
 								t.Fatalf("connection changed: %+v", p)
@@ -103,7 +100,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if len(doc.Proxies) != 1 || doc.Proxies[0].Name != "[直连] "+remark {
+					if len(doc.Proxies) != 1 || doc.Proxies[0].Name != "地区未知 · "+remark {
 						t.Fatalf("clash names=%v", doc.Proxies)
 					}
 					allowed := map[string]bool{"DIRECT": true, "REJECT": true, "自动选择": true}
@@ -132,7 +129,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 					tags := map[string]bool{}
 					for _, o := range doc.Outbounds {
 						tags[o.Tag] = true
-						found = found || o.Tag == "[直连] "+remark
+						found = found || o.Tag == "地区未知 · "+remark
 					}
 					if !found {
 						t.Fatalf("tag missing: %s", body)
@@ -170,7 +167,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 						known := map[string]bool{"DIRECT": true, "REJECT": true}
 						for _, proxy := range doc.Proxies {
 							for _, p := range proxy {
-								if p.Name != "[直连] "+remark || p.Server == "" || p.Port != int(n["port"].(float64)) || p.Password != "test-only-password:client-test-password" {
+								if p.Name != "地区未知 · "+remark || p.Server == "" || p.Port != int(n["port"].(float64)) || p.Password != "test-only-password:client-test-password" {
 									t.Fatal("Egern name or connection parameters changed")
 								}
 								known[p.Name] = true
@@ -203,7 +200,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 			})
 		}
 		info := mustJSON(t, admin, "GET", "/api/v1/sub-info/"+token, nil, 200)
-		if name := info["nodes"].([]any)[0].(map[string]any)["name"]; name != "[直连] "+remark {
+		if name := info["nodes"].([]any)[0].(map[string]any)["name"]; name != "地区未知 · "+remark {
 			t.Fatalf("preview=%v", name)
 		}
 		reports, ok := info["compatibility"].([]any)

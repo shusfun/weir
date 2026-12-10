@@ -124,7 +124,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
               {u?.role !== "admin" && (
                 <SwitchField placement="end" label="授权全部节点" description="后续新建节点自动加入；关闭后按列表勾选" checked={all} onCheckedChange={setAll} />
               )}
-              <SwitchField placement="end" label="允许自建链式代理" description="允许该用户在「我的代理」中挂载自己的落地代理" checked={chain} onCheckedChange={setChain} />
+              <SwitchField placement="end" label="允许自建链式线路" description="允许该用户在「分组与分流」中挂载自己的落地代理" checked={chain} onCheckedChange={setChain} />
               {!isNew && <SwitchField placement="end" label="账户启用" description="停用后所有订阅链接与连接立即暂停" checked={enabled} onCheckedChange={setEnabled} />}
             </SwitchGroup>
             {!all && u?.role !== "admin" && (

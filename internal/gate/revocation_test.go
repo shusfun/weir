@@ -1,11 +1,13 @@
 package gate
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,6 +34,7 @@ func TestRevocationPersistsAcrossHelperAndAgentRestart(t *testing.T) {
 	dir := t.TempDir()
 	p := Paths{KernelsDir: filepath.Join(dir, "kernels"), CoresDir: filepath.Join(dir, "configs")}
 	h := NewHelper(p)
+	h.firewallExec = func(context.Context, string, ...string) (string, error) { return "", errNotInstalled }
 	w := httptest.NewRecorder()
 	h.disable(w, httptest.NewRequest(http.MethodPost, "/disable", nil))
 	if w.Code != 200 || !NewHelper(p).disabled() {
@@ -86,5 +89,36 @@ func TestMeterSharedCredentialHasIndependentKernelBaseline(t *testing.T) {
 	st.absorbKernel("xray", 1, "x1", map[string]Counter{"same": {Up: 140}})
 	if st.Totals["same"].Up != 180 {
 		t.Fatal("one restart reset the other baseline", st.Totals)
+	}
+}
+
+func TestRevocationRemovesManagedFirewallOnlyAndNeverBootsRevoked(t *testing.T) {
+	p := Paths{KernelsDir: filepath.Join(t.TempDir(), "kernels"), CoresDir: filepath.Join(t.TempDir(), "config")}
+	h := NewHelper(p)
+	var removed []string
+	h.firewallExec = func(_ context.Context, tool string, args ...string) (string, error) {
+		if tool != "ufw" {
+			return "", errNotInstalled
+		}
+		switch strings.Join(args, " ") {
+		case "status":
+			return "Status: active\n", nil
+		case "show added":
+			return "ufw allow 8443/tcp comment 'weir:tcp:8443'\nufw allow 8444/tcp comment 'weir:tcp:8444'\nufw allow 22/tcp\n", nil
+		default:
+			removed = append(removed, strings.Join(args, " "))
+			if slices.Contains(args, "8443") {
+				return "", errors.New("permission denied")
+			}
+			return "", nil
+		}
+	}
+	w := httptest.NewRecorder()
+	h.disable(w, httptest.NewRequest(http.MethodPost, "/disable", nil))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "firewall cleanup") || !h.disabled() || len(removed) != 2 || strings.Contains(strings.Join(removed, " "), "port 22 ") {
+		t.Fatalf("disable=%d %s marker=%t removes=%v", w.Code, w.Body.String(), h.disabled(), removed)
+	}
+	if err := h.bootFirewall(); !errors.Is(err, errGateRevoked) || len(removed) != 2 {
+		t.Fatalf("revoked boot=%v commands=%v", err, removed)
 	}
 }

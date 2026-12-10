@@ -49,6 +49,7 @@ type Server struct {
 	// state 保护 Config / Store 的切换：普通请求持读锁，安装完成的切换持写锁。
 	state      sync.RWMutex
 	installMu  sync.Mutex
+	cfAPIBase  string
 	storeReady chan struct{}
 	// waiters 唤醒配置长轮询；actionWaiters 唤醒动作长轮询；actionDone 唤醒等待动作结果的管理请求。
 	waiters       gateWaiters
@@ -229,6 +230,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 		go s.watchInstallation(ctx)
 	}
 	go s.maintenance(ctx)
+	s.StartRecommendationRefresher(ctx)
 	go s.superviseDSH(ctx)
 }
 
@@ -247,32 +249,37 @@ func (s *Server) maintenance(ctx context.Context) {
 			s.state.RLock()
 			ready := s.Config.Installed && s.Store != nil
 			if ready {
+				steps := maintenanceSteps{report: &s.tasks}
 				err := s.Store.Lock.Do(ctx, "maintenance", func(ctx context.Context) error {
+					ctx = s.hotspotContext(ctx)
+					finish := s.maintenanceStage(ctx, "maintenance", &steps)
+					defer finish()
+					note := steps.note
 					now := time.Now()
-					report.note("expired-kv", s.Store.Maintain(ctx))
+					note("expired-kv", s.Store.Maintain(ctx))
 					for _, kernel := range kernels.Names {
 						s.ensureKernelDefault(ctx, kernel)
 					}
 					// 各任务互不影响：一项失败不阻止其他项。
-					report.note("reset-usage", s.ResetDueUsage(ctx, now))
+					note("reset-usage", s.ResetDueUsage(ctx, now))
 					if now.Sub(lastFullReconcile) >= 10*time.Minute {
-						report.note("admin-all-nodes", s.EnsureAdminsAllNodes(ctx))
-						report.note("account-grant-sync", s.ReconcileAccountGrants(ctx))
-						report.note("credential-reconcile", s.SyncAll(ctx))
+						note("admin-all-nodes", s.EnsureAdminsAllNodes(ctx))
+						note("account-grant-sync", s.ReconcileAccountGrants(ctx))
+						note("credential-reconcile", s.SyncAll(ctx))
 						lastFullReconcile = now
 					}
 
-					report.note("internal-test-credentials", s.cleanupProbeCredentials(ctx, now, false))
-					report.note("refresh-sources", s.RefreshSources(ctx, now))
+					note("internal-test-credentials", s.cleanupProbeCredentials(ctx, now, false))
+					note("refresh-sources", s.RefreshSources(ctx, now))
 					s.RefreshSourceExits(ctx)
-					report.note("auto-backup", s.AutoBackup(ctx, now))
-					report.note("check-alerts", s.CheckAlerts(ctx, now))
-					report.note("gate-presence-checkpoint", s.CheckpointOfflineGates(ctx, now))
-					report.note("observe-security", s.ObserveSecurity(ctx, now))
-					report.note("automatic-protection-notify", s.retryProtectionNotifications(ctx, now))
-					report.note("reclaim-budgets", s.ReclaimStaleBudgets(ctx, now))
-					report.note("renew-certs", s.RenewCerts(ctx, now))
-					report.note("prune-samples", s.PruneSamples(ctx, now))
+					note("auto-backup", s.AutoBackup(ctx, now))
+					note("check-alerts", s.CheckAlerts(ctx, now))
+					note("gate-presence-checkpoint", s.CheckpointOfflineGates(ctx, now))
+					note("observe-security", s.ObserveSecurity(ctx, now))
+					note("automatic-protection-notify", s.retryProtectionNotifications(ctx, now))
+					note("reclaim-budgets", s.ReclaimStaleBudgets(ctx, now))
+					note("renew-certs", s.RenewCerts(ctx, now))
+					note("prune-samples", s.PruneSamples(ctx, now))
 					s.CheckReachabilityAll(ctx, now)
 					go s.resumePendingNodeProbes(context.WithoutCancel(ctx))
 					go s.resumePendingExits(context.WithoutCancel(ctx))
@@ -403,6 +410,7 @@ func (s *Server) Router() *gin.Engine {
 	s.installRoutes(r)
 	api := r.Group("/api/v1")
 	api.GET("/logo", s.getLogo)
+	api.GET("/brand", s.getBrand)
 	api.GET("/setup/status", s.setupStatus)
 	api.POST("/setup/verify", s.setupGuard, func(c *gin.Context) { c.JSON(200, gin.H{"valid": true}) })
 	api.POST("/setup/detect-store", s.setupGuard, s.detectStoreHandler)
@@ -448,6 +456,10 @@ func (s *Server) Router() *gin.Engine {
 	s.retentionPolicyRoutes(admin)
 	admin.PUT("/settings/logo", s.putLogo)
 	admin.DELETE("/settings/logo", s.deleteLogo)
+	admin.GET("/settings/brand", s.getBrand)
+	admin.PUT("/settings/brand", s.putBrand)
+	s.cloudflareRoutes(admin)
+	s.edgePoolRoutes(admin)
 	s.gateRoutes(ready, auth, admin)
 	s.userRoutes(auth, admin)
 	s.accountPlanRoutes(auth, admin)

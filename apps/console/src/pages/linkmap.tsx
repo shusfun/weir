@@ -8,7 +8,7 @@ import { LinkMapCanvas } from "../components/link-map-canvas";
 import { LinkMapDetail } from "../components/link-map-detail";
 import { field, useConsoleContext } from "../lib/console-context";
 import { bytes } from "../lib/models";
-import { placeText, rateText, useLinkMap } from "../lib/linkmap";
+import { liveReasonText, placeText, rateText, useLinkMap } from "../lib/linkmap";
 
 export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embedded?: boolean }) {
   const { map: m, error, store, reload } = useLinkMap(admin);
@@ -36,7 +36,16 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
     <PageHeader
       size="hero"
       title={m ? (() => { const paths = m.paths.filter(p => (user === undefined || p.user_id === user) && (gate === undefined || p.gate_id === gate)); const unknown = paths.some(p => store.stale(p.gate_id) || store.smooth(store.paths.get(p.id)) == null); const active = paths.filter((p) => !store.stale(p.gate_id) && (store.smooth(store.paths.get(p.id)) ?? 0) > 0).length; return active > 0 ? <>{active} 条链路<br />正在使用</> : <>{paths.length} 条链路<br />{unknown ? "实时流量未知" : "此刻没有流量"}</>; })() : "链路"}
-      description="从左到右：用户 → 入口 VPS → 实际出口；点击任一链路可查看节点与流量明细。"
+      description={(() => {
+        const base = "从左到右：用户 → 入口 VPS → 实际出口；点击任一链路可查看节点与流量明细。";
+        if (!m) return base;
+        const gateIds = [...new Set(m.paths.filter((p) => (user === undefined || p.user_id === user) && (gate === undefined || p.gate_id === gate)).map((p) => p.gate_id))];
+        const reasons = [...new Set(gateIds.filter((gid) => store.stale(gid)).map((gid) => {
+          const gObj = m.gates.find((y) => y.id === gid);
+          return `${gObj?.name ?? `VPS #${gid}`}：${liveReasonText(store, gid, gObj?.online)}`;
+        }))];
+        return reasons.length ? `${base} ${reasons.slice(0, 2).join("；")}${reasons.length > 2 ? "…" : ""}` : base;
+      })()}
     />
   );
   if (!m) return <div className="stack">{header}<State loading={!error} error={error} onRetry={() => void reload()} /></div>;
@@ -48,12 +57,13 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
   const tooltip = (id: string) => {
     if (id.startsWith("g:")) {
       const g = m.gates.find((y) => "g:" + y.id === id);
-      return g ? `${g.name}\n${placeText(g.place)}${g.online ? "" : " · 离线"}` : "";
+      return g ? `${g.name}\n${placeText(g.place)}${g.online ? "" : " · 离线"}\n实时状态：${liveReasonText(store, g.id, g.online)}` : "";
     }
     const x = m.exits.find((y) => "x:" + y.id === id);
     if (!x) return "";
+    const fromGate = m.gates.find((y) => y.id === x.from_gate);
     const v = store.stale(x.from_gate) ? null : store.smooth(store.exits.get(x.id));
-    return `${x.label}\n${placeText(x.place)}\n实时 ${rateText(v)}`;
+    return `${x.label}\n${placeText(x.place)}\n实时 ${v === null ? `未知（${liveReasonText(store, x.from_gate, fromGate?.online)}）` : rateText(v)}`;
   };
   return (
     <div className="stack">
@@ -85,13 +95,14 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
             const g = m.gates.find((y) => y.id === p.gate_id);
             const v = store.stale(p.gate_id) ? null : store.smooth(store.paths.get(p.id));
             const level = v == null ? 0 : Math.min(1, Math.log10(1 + v / 1024) / 4);
+            const liveText = v === null ? liveReasonText(store, p.gate_id, g?.online) : rateText(v);
             return (
               <button key={p.id} type="button" className="weir-route-card" aria-pressed={selected === p.id} onClick={() => set({ sel: p.id })}>
                 <span className="min-w-0 text-left"><b className="block truncate">{admin ? `${p.user} · ${p.node}` : p.node}</b><small>{p.today_bytes === null ? "今天未知" : `今天 ${bytes(p.today_bytes)}`}</small></span>
                 <span className="weir-route-stream" style={{ "--level": String(level) } as React.CSSProperties} aria-hidden />
                 <span className="min-w-0 text-center"><b className="block truncate">{g?.name ?? "未知 VPS"}</b><small>{p.route === "chain" ? `自建 · ${p.chain ?? ""}` : p.node}</small></span>
                 <span className="weir-route-stream" style={{ "--level": String(level) } as React.CSSProperties} aria-hidden />
-                <span className="min-w-0 text-right"><b className="block truncate">{x?.label ?? "未知"}{x?.place?.city ? ` · ${x.place.city}` : ""}</b><small className="font-[family-name:var(--weir-mono)]">{rateText(v)}</small></span>
+                <span className="min-w-0 text-right"><b className="block truncate">{x?.label ?? "未知"}{x?.place?.city ? ` · ${x.place.city}` : ""}</b><small className="block truncate font-[family-name:var(--weir-mono)] tabular-nums" title={liveText}>{liveText}</small></span>
               </button>
             );
           })}
@@ -140,15 +151,19 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
                 <TableBody>
                   {visible.map((p) => {
                     const x = m.exits.find((e) => e.id === p.exit_id);
+                    const g = m.gates.find((y) => y.id === p.gate_id);
                     const v = store.stale(p.gate_id) ? null : store.smooth(store.paths.get(p.id));
                     const on = selected === p.id;
+                    const reason = v === null ? liveReasonText(store, p.gate_id, g?.online) : "";
                     return (
                       <TableRow key={p.id} tabIndex={0} aria-selected={on} className={on ? "bg-[var(--weir-accent-soft)]" : "cursor-pointer"}
                         onClick={() => set({ sel: p.id })} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), set({ sel: p.id }))}>
                         {admin && <TableCell>{p.user}</TableCell>}
-                        <TableCell>{m.gates.find((g) => g.id === p.gate_id)?.name} · {p.node}</TableCell>
+                        <TableCell>{g?.name} · {p.node}</TableCell>
                         <TableCell>{x?.label ?? "未知"}{p.route === "chain" && <Badge variant="soft" tone="info" className="ml-1">自建</Badge>}</TableCell>
-                        <TableCell className="whitespace-nowrap tabular-nums">{rateText(v)}</TableCell>
+                        <TableCell className="tabular-nums" title={reason || undefined}>
+                          {v === null ? <span className="text-[var(--weir-ink-3)]">未知 · {reason}</span> : rateText(v)}
+                        </TableCell>
                         <TableCell className="whitespace-nowrap tabular-nums">{p.today_bytes === null ? "未知" : bytes(p.today_bytes)}</TableCell>
                       </TableRow>
                     );

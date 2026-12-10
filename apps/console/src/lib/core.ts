@@ -33,6 +33,7 @@ export interface Gate {
   // 单机安装时建议的公网地址（本机网卡上的公网 IP）；colocated：中心与这台 VPS 在同一台机器上。
   public_host_hint?: string;
   colocated?: boolean;
+  cf_dns_hostname?: string;
   config_revision: number;
   applied_revision: number;
   // center_version：中心的版本，Gate 与它不同时会自更新；self_update 是 Gate 随心跳上报的自更新进度或失败原因（成功或同版本时为空）
@@ -240,6 +241,7 @@ export interface Cert {
   fingerprint: string;
   // ready / renewing / pending / failed / expired / unknown
   health?: string;
+  degraded?: boolean;
   last_error?: string;
   renewed_at?: string;
 }
@@ -457,6 +459,7 @@ export interface UserItem {
   code_issuer_plan_ids?: number[];
   code_issuer_daily_limit?: number;
   links: number;
+  link_names?: string[];
   chains: number;
   created_at?: string;
   password?: string;

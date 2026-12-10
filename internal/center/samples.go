@@ -6,8 +6,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/internal/store/ent/sample"
+	"github.com/shusfun/weir/internal/store/ent/workertask"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -80,12 +82,32 @@ func (s *Server) PruneSamples(ctx context.Context, now time.Time) error {
 	// 链路页每 30 秒续一次实时上报：这类动作只在当时有用，一小时后删掉，不留在动作记录里。
 	actions, aerr := s.Store.Ent.GateAction.Query().Where(gateaction.KindEQ(contracts.ActionLiveStart), gateaction.CreatedAtLT(now.Add(-time.Hour))).Limit(s.Config.Store.Maintenance.Effective().RecordBatch).IDs(ctx)
 	if aerr == nil && len(actions) > 0 {
-		_, aerr = s.Store.Ent.GateAction.Delete().Where(gateaction.IDIn(actions...)).Exec(ctx)
+		aerr = s.pruneLiveActions(ctx, actions)
 	}
 	if err == nil {
 		err = aerr
 	}
 	return err
+}
+
+func (s *Server) pruneLiveActions(ctx context.Context, ids []int) error {
+	tx, err := s.Store.Ent.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := resolveDeletedActions(ctx, tx, ids); err != nil {
+		return err
+	}
+	if _, err := tx.GateAction.Delete().Where(gateaction.IDIn(ids...)).Exec(ctx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func resolveDeletedActions(ctx context.Context, tx *ent.Tx, ids []int) error {
+	return tx.WorkerTask.Update().Where(workertask.LegacyIDIn(ids...), workertask.ProjectionAfterGTE(0)).
+		SetProjectionAfter(-1).Exec(ctx)
 }
 
 // Point 是图表上的一个点；指针为空表示这段时间没有数据（未知）。

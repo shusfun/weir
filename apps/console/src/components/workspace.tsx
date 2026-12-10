@@ -4,6 +4,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { IconTile, Button, Drawer, DrawerContent, GlobeBackground, ScrollArea, Kbd, Menu, MenuTrigger, MenuContent, MenuItem, MenuSeparator, MenuToggle, Tooltip, TooltipProvider } from "@weir/ui";
 import { PanelLeftClose, PanelLeftOpen, LogOut, ShieldCheck, Link2, Search, ChevronsUpDown } from "lucide-react";
 import { BrandMark } from "./brand-mark";
+import { useBrand, useDocumentTitle } from "../lib/brand";
 import { ThemeControl } from "../theme";
 import { navigation, navGroups, currentNav, visibleFor } from "../shell/navigation";
 import { CommandPalette } from "../shell/command-palette";
@@ -57,14 +58,16 @@ function AccountMenu({ admin, email, onLogout }: { admin: boolean; email: string
   );
 }
 
-export function Workspace({ admin, email, children, onLogout }: { admin: boolean; email: string; children: ReactNode; onLogout: () => void }) {
+export function Workspace({ admin, email, canIssueCodes = false, children, onLogout }: { admin: boolean; email: string; canIssueCodes?: boolean; children: ReactNode; onLogout: () => void }) {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [drawer, setDrawer] = useState(false);
   const drawerTrigger = useRef<HTMLButtonElement>(null);
   const [palette, setPalette] = useState(false);
   const [globe, setGlobe] = useState(readGlobe);
+  const brand = useBrand();
   const current = currentNav(location.pathname, admin);
+  useDocumentTitle(current?.label);
 
   useEffect(() => {
     try {
@@ -93,7 +96,7 @@ export function Workspace({ admin, email, children, onLogout }: { admin: boolean
   // 管理员的个人页面收进左下角个人中心；单个条目的收尾组（如系统 → 设置）不重复打印组头小字
   const nav = (compact: boolean) => {
     const visibleGroups = navGroups
-      .map((group) => ({ group, items: navigation.filter((item) => item.group === group && visibleFor(item, admin)) }))
+      .map((group) => ({ group, items: navigation.filter((item) => item.group === group && visibleFor(item, admin, { canIssueCodes })) }))
       .filter((g) => g.items.length > 0);
     return visibleGroups.map(({ group, items }, idx) => (
       <div className="rail-group" key={group} data-headless={items.length === 1 || visibleGroups.length === 1 || undefined}>
@@ -151,9 +154,9 @@ export function Workspace({ admin, email, children, onLogout }: { admin: boolean
       <div className="shell" data-collapsed={collapsed}>
         {globe && <GlobeBackground nodes={globeNodes} links={globeLinks} />}
         <aside className="rail">
-          <NavLink to={admin ? "/overview" : "/my/nodes"} className="rail-brand weir-press" aria-label="Weir 首页">
+          <NavLink to={admin ? "/overview" : "/links"} className="rail-brand weir-press" aria-label={`${brand.name} 首页`}>
             <BrandMark className="rail-mark" />
-            <strong>Weir</strong>
+            <strong className="min-w-0 truncate" title={brand.name}>{brand.name}</strong>
           </NavLink>
           <ScrollArea className="rail-nav" viewportClassName="rail-nav-viewport">
             <nav aria-label="主导航">{nav(collapsed)}</nav>
@@ -176,7 +179,7 @@ export function Workspace({ admin, email, children, onLogout }: { admin: boolean
             </Button>
             {/* 窄屏才显示；页面标题（h1）在 PageHeader，窄屏下留给读屏，所以这里对读屏隐藏 */}
             <div className="topbar-title" aria-hidden="true">
-              <span>{current?.label ?? "Weir"}</span>
+              <span>{current?.label ?? brand.name}</span>
             </div>
             {/* 设计稿 .v-cmd：搜索框在左，状态与工具在右 */}
             <button type="button" className="command-trigger weir-key" onClick={() => setPalette(true)} aria-label="搜索、跳转或执行操作">
@@ -197,11 +200,11 @@ export function Workspace({ admin, email, children, onLogout }: { admin: boolean
           {children}
         </div>
         <Drawer open={drawer} onOpenChange={setDrawer}>
-          <DrawerContent title="Weir" footer={<AccountMenu admin={admin} email={email} onLogout={onLogout} />}>
+          <DrawerContent title={brand.name} footer={<AccountMenu admin={admin} email={email} onLogout={onLogout} />}>
             <nav aria-label="移动导航">{nav(false)}</nav>
           </DrawerContent>
         </Drawer>
-        <CommandPalette open={palette} onOpenChange={setPalette} admin={admin} />
+        <CommandPalette open={palette} onOpenChange={setPalette} admin={admin} canIssueCodes={canIssueCodes} />
         {admin && <DshWindow />}
         {admin && <DraftConfirm />}
         {admin && <JobWatcher />}

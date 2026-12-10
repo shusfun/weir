@@ -149,7 +149,7 @@ func mcpToolsFor(source string) []mcpTool {
 	}
 	var actions []string
 	for _, c := range catalog(source) {
-		if c.Kind == "read" {
+		if c.Kind == "read" || c.Kind == "proposal" {
 			tools = append(tools, mcpTool{c.Name, c.Purpose, paramsSchema(c.Params)})
 		} else {
 			actions = append(actions, c.Name+"（"+c.Title+"）")
@@ -179,6 +179,9 @@ func (s *Server) mcpHandler(m *mcpServer) http.Handler {
 		Name: "weir", Version: "1", Instructions: mcpInstructions,
 		Authenticate: func(r *http.Request) (string, bool) {
 			if grant, ok := r.Context().Value(securityRunKey{}).(securityRunGrant); ok && grant.Until.After(time.Now()) {
+				if grant.Observation {
+					return "observation", true
+				}
 				return "analysis", true
 			}
 			auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -227,6 +230,9 @@ func (s *Server) mcpHandler(m *mcpServer) http.Handler {
 		ctx := context.WithValue(withTrace(r.Context(), trace.ID), httpTraceKey{}, trace)
 		if grantOK {
 			ctx = context.WithValue(ctx, securityRunKey{}, grant)
+			if grant.Automatic {
+				ctx = context.WithValue(ctx, automaticDraftKey{}, true)
+			}
 		}
 		handler.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -311,11 +317,12 @@ func taskTrace(ctx context.Context) string {
 // callTool 执行一个工具，返回给模型的文本与是否出错。
 func (s *Server) callTool(ctx context.Context, source, name string, raw json.RawMessage) (string, bool) {
 	s.state.RLock()
-	ready := s.Store != nil
-	s.state.RUnlock()
-	if !ready {
-		return "Weir 尚未初始化", true
+	if s.Store == nil {
+		name := s.brandName(ctx)
+		s.state.RUnlock()
+		return name + " 尚未初始化", true
 	}
+	s.state.RUnlock()
 	args := map[string]any{}
 	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
 		return "参数不是有效的 JSON 对象", true
@@ -386,11 +393,18 @@ func (s *Server) callTool(ctx context.Context, source, name string, raw json.Raw
 		return fmt.Sprintf("试运行通过，已弹窗请管理员确认（草稿编号 %s，只用于 withdraw_draft；对管理员用标题称呼它，不要报编号）：%s。在管理员确认前不会生效；结果下一轮从 get_console_context 的 drafts 读取。", d.ID, strings.Join(titles, "；")), false
 	}
 	c, ok := findCap(source, name)
-	if !ok || c.Kind != "read" {
+	if !ok || c.Kind != "read" && c.Kind != "proposal" {
 		return "未知工具 " + name, true
 	}
 	if err := s.checkArgs(ctx, newPlanCtx(source), c.Params, args); err != nil {
 		return err.Error(), true
+	}
+	if c.Kind == "proposal" {
+		v, err := c.propose(ctx, s, source, args)
+		if err != nil {
+			return err.Error(), true
+		}
+		return jsonText(v), false
 	}
 	v, err := c.read(ctx, s, args)
 	if c.Probe {

@@ -23,7 +23,7 @@ export function MyNodesPage({ linkMap }: { linkMap: ReactNode }) {
     setParams(next);
   };
   return <div className="stack">
-    <PageHeader size="data" title="我的节点" description={q.data ? `${q.data.items.length} 个已授权节点` : undefined} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" render={<Link to="/proxy" />}>我的代理</Button><Button render={<Link to="/links" />}>我的订阅</Button></div>} />
+    <PageHeader size="data" title="我的节点" description={q.data ? `${q.data.items.length} 个已授权节点` : undefined} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" render={<Link to="/proxy" />}>分组与分流</Button><Button render={<Link to="/links" />}>我的订阅</Button></div>} />
     <Tabs value={tab} onValueChange={selectTab}>
       <TabsList aria-label="我的节点视图" data-tour="my-node-tabs">
         <TabsTab value="nodes">节点</TabsTab>

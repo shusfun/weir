@@ -8,8 +8,10 @@ import { GlobalAnnouncement } from "./components/global-announcement";
 import { lazyPage, PageSwitch, preloadWhenIdle, SlowHint, type Loader } from "./shell/page-switch";
 import { api, ApiError } from "./api";
 import { syncAccountAppearance } from "./appearance";
+import { useDocumentTitle } from "./lib/brand";
 import "./style.css";
 import { GuideProvider, GuideButton, GuideIdentitySync } from "./components/guide";
+import { GateDeleteHost, closeGateDelete } from "./components/gate-delete";
 
 // 升级后旧标签页里的入口脚本还指向已删除的分块，按需加载会 404：整页重新加载一次换到新版本；
 // 30 秒内已重新加载过仍失败就交给 LoadBoundary 显示错误，避免反复刷新
@@ -38,7 +40,7 @@ class LoadBoundary extends Component<{ children: ReactNode }, { error: Error | n
   }
 }
 const ProxiesPage = page(() => import("./pages/exits"), "ProxiesPage");
-const RulesPage = page(() => import("./pages/exits"), "RulesPage");
+const EdgePoolsPage = page(() => import("./pages/edge-pools"), "EdgePoolsPage");
 const OverviewPage = page(() => import("./pages/overview"), "OverviewPage");
 const MyNodesPage = page(() => import("./pages/my-nodes"), "MyNodesPage");
 const GatesPage = page(() => import("./pages/gates"), "GatesPage");
@@ -80,8 +82,7 @@ const consolePages: Record<string, Loader> = {
   "/overview": OverviewPage.loader,
   "/my/nodes": MyNodesPage.loader,
   "/proxies": ProxiesPage.loader,
-  "/rules": RulesPage.loader,
-  "/groups": SubscriptionsPage.loader,
+  "/edge-pools": EdgePoolsPage.loader,
   "/gates": GatesPage.loader,
   "/exits": ProxiesPage.loader,
   "/users": UsersPage.loader,
@@ -103,8 +104,12 @@ const consolePages: Record<string, Loader> = {
 };
 const matchPage = (pathname: string) => consolePages[pathname.replace(/\/+$/, "") || "/"];
 
-type Account = { id?: number; email?: string; role?: string };
+type Account = { id?: number; email?: string; role?: string; allow_chain?: boolean; can_issue_codes?: boolean };
 const loading = (title: string) => <PageState kind="loading" title={title} />;
+function BrandTitle({ title }: { title?: string }) {
+  useDocumentTitle(title);
+  return null;
+}
 
 function Console() {
   const queryClient = useQueryClient();
@@ -138,6 +143,7 @@ function Console() {
     if (status === "ready") return preloadWhenIdle(Object.values(consolePages));
   }, [status]);
   const loginRequired = () => {
+    closeGateDelete();
     queryClient.clear();
     setStatus("login");
   };
@@ -150,10 +156,11 @@ function Console() {
     loginRequired();
   }
 
-  if (status === "loading") return <div className="auth">{loading("正在连接控制中心…")}</div>;
+  if (status === "loading") return <div className="auth"><BrandTitle />{loading("正在连接控制中心…")}</div>;
   if (status === "error")
     return (
       <div className="auth">
+        <BrandTitle title="连接失败" />
         <PageState kind="error" title="无法连接控制中心" detail={failure} action={<Button onClick={boot}>重试</Button>} />
       </div>
     );
@@ -161,11 +168,12 @@ function Console() {
     return <><GuideIdentitySync id="anonymous" role="guest" /><GuideButton standalone /><div data-tour="auth-content"><Suspense fallback={<div className="auth">{loading("正在加载账户页面…")}</div>}>{status === "setup" ? <SetupPage done={boot} /> : <LoginPage done={boot} />}</Suspense></div></>;
 
   const admin = me.role === "admin";
-  const home = admin ? "/overview" : "/my/nodes";
+  const home = admin ? "/overview" : "/links";
   const guard = (node: ReactNode) => (admin ? node : <Navigate to="/links" replace />);
   return (
-    <Workspace admin={admin} email={me.email ?? ""} onLogout={logout}>
+    <Workspace admin={admin} email={me.email ?? ""} canIssueCodes={!!me.can_issue_codes} onLogout={logout}>
       <GuideIdentitySync id={String(me.id ?? "anonymous")} role={admin ? "admin" : "user"} />
+      <GateDeleteHost />
       <main className="shell-main">
         <SlowHint>正在加载页面…</SlowHint>
         <div className="stack">
@@ -179,9 +187,10 @@ function Console() {
               <Route path="/overview" element={guard(<OverviewPage />)} />
               <Route path="/my/nodes" element={<MyNodesPage linkMap={<LinkMapPage admin={false} embedded />} />} />
               <Route path="/proxies" element={guard(<ProxiesPage />)} />
-              <Route path="/rules" element={guard(<RulesPage />)} />
-              <Route path="/groups" element={guard(<SubscriptionsPage groups />)} />
-              <Route path="/exits" element={<Navigate to={admin ? (location.search.includes("exit") ? "/proxies" + location.search : "/rules" + location.search) : "/proxy"} replace />} />
+              <Route path="/edge-pools" element={guard(<EdgePoolsPage />)} />
+              <Route path="/rules" element={<Navigate to={admin && new URLSearchParams(location.search).get("gate") ? "/gates?gate=" + encodeURIComponent(new URLSearchParams(location.search).get("gate")!) + "&detail_tab=nodes" : "/proxy?tab=rules"} replace />} />
+              <Route path="/groups" element={<Navigate to={"/subscriptions?" + (() => { const p = new URLSearchParams(location.search); if (!p.get("tab")) p.set("tab", "profiles"); return p.toString(); })()} replace />} />
+              <Route path="/exits" element={<Navigate to={admin && location.search.includes("exit") ? "/proxies" + location.search : "/proxy?tab=rules"} replace />} />
               <Route path="/gates" element={guard(<GatesPage />)} />
               <Route path="/gates/:id" element={guard(<GateDetailPage />)} />
               <Route path="/nodes/:id" element={guard(<NodeDetailPage />)} />

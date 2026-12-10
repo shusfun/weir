@@ -15,6 +15,8 @@ const (
 	FieldID = "id"
 	// FieldNodeID holds the string denoting the node_id field in the database.
 	FieldNodeID = "node_id"
+	// FieldEdgeEntryID holds the string denoting the edge_entry_id field in the database.
+	FieldEdgeEntryID = "edge_entry_id"
 	// FieldLinkID holds the string denoting the link_id field in the database.
 	FieldLinkID = "link_id"
 	// FieldChainID holds the string denoting the chain_id field in the database.
@@ -53,6 +55,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldNodeID,
+	FieldEdgeEntryID,
 	FieldLinkID,
 	FieldChainID,
 	FieldUserID,
@@ -81,6 +84,8 @@ func ValidColumn(column string) bool {
 }
 
 var (
+	// EdgeEntryIDValidator is a validator for the "edge_entry_id" field. It is called by the builders before save.
+	EdgeEntryIDValidator func(string) error
 	// DefaultUUID holds the default value on creation for the "uuid" field.
 	DefaultUUID string
 	// DefaultPassword holds the default value on creation for the "password" field.
@@ -110,6 +115,11 @@ func ByID(opts ...sql.OrderTermOption) OrderOption {
 // ByNodeID orders the results by the node_id field.
 func ByNodeID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldNodeID, opts...).ToFunc()
+}
+
+// ByEdgeEntryID orders the results by the edge_entry_id field.
+func ByEdgeEntryID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEdgeEntryID, opts...).ToFunc()
 }
 
 // ByLinkID orders the results by the link_id field.

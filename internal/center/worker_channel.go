@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/store/ent/workertask"
 	"github.com/shusfun/weir/internal/taskqueue"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -59,6 +61,13 @@ func (s *Server) agentPoll(c *gin.Context) {
 			return
 		}
 		if err := s.Store.Lock.Do(ctx, "gate-capabilities:"+itoa(g.ID), func(ctx context.Context) (err error) {
+			current, err := s.Store.Ent.Gate.Get(ctx, g.ID)
+			if err != nil {
+				return err
+			}
+			if current.Status != gate.StatusActive {
+				return errors.New("gate_revoked")
+			}
 			previous, err := s.Store.Tasks.Capabilities(ctx, g.ID)
 			invalid := errors.Is(err, taskqueue.ErrInvalidCapabilities)
 			finished := operationStage(ctx, "worker.capabilities.refresh", "gate_id", g.ID, "previous_invalid", invalid)
@@ -101,6 +110,9 @@ func (s *Server) agentPoll(c *gin.Context) {
 		configWake := s.waiters.wait(g.ID)
 		taskWake := s.actionWaiters.wait(g.ID)
 		cur, err := s.Store.Ent.Gate.Get(ctx, g.ID)
+		if ent.IsNotFound(err) && s.rejectDeletedGate(c, g.ID) {
+			return
+		}
 		if err != nil {
 			failInternal(c, 503, "worker_unavailable", err)
 			return
@@ -318,6 +330,10 @@ func (s *Server) projectLegacyTask(ctx context.Context, id string) error {
 			return err
 		}
 		if err = s.applyWorkerProjection(ctx, id); err != nil {
+			var permanent *projectionError
+			if errors.As(err, &permanent) {
+				return s.recordProjectionFailure(ctx, id, permanent)
+			}
 			return errors.Join(err, s.Store.Tasks.ResolveProjection(ctx, id, time.Now().Add(time.Minute)))
 		}
 		return s.Store.Tasks.ResolveProjection(ctx, id, time.Time{})
@@ -339,6 +355,9 @@ func (s *Server) applyWorkerProjection(ctx context.Context, id string) error {
 		return nil
 	}
 	legacy, err := s.Store.Ent.GateAction.Get(ctx, r.LegacyID)
+	if ent.IsNotFound(err) {
+		return s.Store.Tasks.ResolveProjection(ctx, id, time.Time{})
+	}
 	if err != nil {
 		return err
 	}
@@ -365,31 +384,88 @@ func (s *Server) applyWorkerProjection(ctx context.Context, id string) error {
 	if len(r.Result) > 0 {
 		body, e := s.workerResult(r.Result)
 		if e != nil {
-			return e
+			return &projectionError{code: e.Error(), legacyID: r.LegacyID}
 		}
-		if err = json.Unmarshal(body, &result); err != nil {
-			return err
+		if err = json.Unmarshal(body, &result); err != nil || result == nil {
+			return &projectionError{code: "task_result_not_object", legacyID: r.LegacyID}
 		}
 	}
 	err = s.Store.Ent.GateAction.UpdateOneID(r.LegacyID).SetStatus(status).SetError(message).SetResult(result).SetFinishedAt(time.Now()).Exec(ctx)
+	if ent.IsNotFound(err) {
+		return s.Store.Tasks.ResolveProjection(ctx, id, time.Time{})
+	}
 	if err == nil {
 		s.actionDone.notify(r.LegacyID)
 	}
 	return err
 }
 
+type projectionError struct {
+	code     string
+	legacyID int
+}
+
+func (e *projectionError) Error() string { return e.code }
+
+func (s *Server) recordProjectionFailure(ctx context.Context, id string, fault *projectionError) error {
+	key := "worker-projection-failures:" + id
+	attempts, err := s.Store.KV.Incr(ctx, key, 24*time.Hour)
+	if err != nil {
+		return err
+	}
+	if attempts < 3 {
+		return s.Store.Tasks.ResolveProjection(ctx, id, time.Now().Add(time.Minute))
+	}
+
+	finish := operationStage(ctx, "worker.projection.dead_letter", "task_id", id, "legacy_id", fault.legacyID, "reason", fault.code, "attempts", attempts)
+	err = s.deadLetterProjection(ctx, id, fault)
+	finish(err)
+	return err
+}
+
+func (s *Server) deadLetterProjection(ctx context.Context, id string, fault *projectionError) error {
+	tx, err := s.Store.Ent.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	raw, err := json.Marshal(contracts.TaskError{Code: fault.code, Origin: "worker.projection"})
+	if err != nil {
+		return err
+	}
+	changed, err := tx.WorkerTask.Update().Where(workertask.ID(id), taskqueue.ProjectionPending()).
+		SetProjectionAfter(-2).SetError(string(raw)).Save(ctx)
+	if err != nil || changed == 0 {
+		return err
+	}
+	if err := tx.GateAction.Update().Where(gateaction.IDEQ(fault.legacyID),
+		gateaction.StatusIn(gateaction.StatusPending, gateaction.StatusRunning)).
+		SetStatus(gateaction.StatusFailed).SetError(fault.code).SetFinishedAt(time.Now()).Exec(ctx); err != nil {
+		return err
+	}
+	if err := tx.Audit.Create().SetAction("worker.projection.dead_letter").SetTarget("task:" + id).
+		SetResult("failed").SetDetail(map[string]any{"reason": fault.code, "trace_id": taskTrace(ctx)}).Exec(ctx); err != nil {
+		return fmt.Errorf("record worker projection observation: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.actionDone.notify(fault.legacyID)
+	return nil
+}
+
 func (s *Server) workerResult(raw json.RawMessage) (json.RawMessage, error) {
 	var envelope struct {
 		Sealed string `json:"sealed"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, err
-	}
-	if envelope.Sealed == "" {
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Sealed == "" {
 		return nil, errors.New("task_result_not_sealed")
 	}
 	body, err := s.Crypto.Decrypt(envelope.Sealed)
-	return json.RawMessage(body), err
+	if err != nil {
+		return nil, errors.New("task_result_decrypt_failed")
+	}
+	return json.RawMessage(body), nil
 }
 
 func (s *Server) enqueueWorkerTask(ctx context.Context, gid int, kind string, payload map[string]any, ttl time.Duration) (*ent.GateAction, error) {
@@ -407,6 +483,22 @@ func (s *Server) enqueueWorkerTask(ctx context.Context, gid int, kind string, pa
 	if err != nil {
 		return nil, err
 	}
+	var action *ent.GateAction
+	err = s.Store.Lock.Do(ctx, "gate-capabilities:"+itoa(gid), func(ctx context.Context) error {
+		active, err := s.Store.Ent.Gate.Query().Where(gate.IDEQ(gid), gate.StatusEQ(gate.StatusActive)).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return errors.New("gate_not_active")
+		}
+		action, err = s.createWorkerAction(ctx, gid, kind, raw, sealed, ttl)
+		return err
+	})
+	return action, err
+}
+
+func (s *Server) createWorkerAction(ctx context.Context, gid int, kind string, raw json.RawMessage, sealed string, ttl time.Duration) (*ent.GateAction, error) {
 	// The operation row keeps its stable ID and never contains the task body or credentials.
 	meta := map[string]any{"protocol": contracts.AgentProtocol}
 	if eid := probeExitIDFrom(ctx); eid > 0 {
@@ -442,14 +534,11 @@ func (s *Server) workerMaintenance(ctx context.Context) {
 			if s.Store != nil {
 				ctx := s.hotspotContext(ctx)
 				candidates, projected := 0, 0
-				finish := operationStage(ctx, "worker.maintenance",
+				steps := maintenanceSteps{report: &s.tasks}
+				finish := s.maintenanceStage(ctx, "worker.maintenance", &steps,
 					"projection_candidates", stageValue(func() slog.Value { return slog.IntValue(candidates) }),
 					"projected", stageValue(func() slog.Value { return slog.IntValue(projected) }))
-				var maintenanceErr error
-				note := func(name string, err error) {
-					maintenanceErr = errors.Join(maintenanceErr, err)
-					s.tasks.note(name, err)
-				}
+				note := steps.note
 				if time.Since(lastPrune) >= 10*time.Minute {
 					doc, policyErr := s.retentionPolicy(ctx)
 					note("retention-policy", policyErr)
@@ -494,7 +583,12 @@ func (s *Server) workerMaintenance(ctx context.Context) {
 					}
 				}
 				note("worker-projection", projectionErr)
-				finish(maintenanceErr)
+				var workerErr error
+				if steps.err != nil {
+					workerErr = fmt.Errorf("%s: %w", strings.Join(steps.failed, ", "), steps.err)
+				}
+				s.tasks.note("worker.maintenance", workerErr)
+				finish()
 			}
 			s.state.RUnlock()
 		}

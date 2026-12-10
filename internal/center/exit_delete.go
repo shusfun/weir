@@ -143,10 +143,15 @@ func (p *exitDeletion) apply(ctx context.Context, tx *ent.Tx) (err error) {
 			return err
 		}
 	}
+	var poolIDs []int
 	for _, n := range p.nodes {
 		if err = removeNodeTx(ctx, tx, n, p.nodeChain[n.ID]); err != nil {
 			return err
 		}
+		poolIDs = append(poolIDs, edgeMembershipPoolID(n))
+	}
+	if err = bumpEdgePoolRevisions(ctx, tx.Client(), poolIDs...); err != nil {
+		return err
 	}
 	if _, err = tx.ExitBinding.Delete().Where(exitbinding.ExitIDEQ(p.exit.ID)).Exec(ctx); err != nil {
 		return err

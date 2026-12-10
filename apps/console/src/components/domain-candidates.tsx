@@ -20,14 +20,14 @@ interface Candidates {
   coverage: { gate_id: number; engine: string; status: string; stale: boolean; reason: string; observed_at: string | null }[];
 }
 
-export function DomainCandidates({ gateId }: { gateId?: number }) {
+export function DomainCandidates({ gateId, defaultUserId }: { gateId?: number; defaultUserId?: number }) {
   const [showIgnored, setShowIgnored] = useState(false);
   const dialog = useStringDialogParam("domain");
   const q = useQuery({ queryKey: ["domain-candidates", gateId], queryFn: () => api(`/admin/domain-candidates${gateId ? `?gate=${gateId}` : ""}`) as Promise<Candidates>, refetchInterval: 30000 });
   const selected = useQuery({ queryKey: ["domain-candidate", dialog.value, gateId], queryFn: () => api(`/admin/domain-candidates?domain=${encodeURIComponent(dialog.value!)}${gateId ? `&gate=${gateId}` : ""}`) as Promise<Candidates>, enabled: !!dialog.value });
   const items = q.data?.items.filter(d => showIgnored || !d.ignored) ?? [];
   return <section className="stack" data-tour="domain-candidates">
-    <SectionHeader flush title="国内域名优化" description="核对已观测流量，再决定是否加入订阅直连规则。" actions={<SwitchField label="显示已忽略" checked={showIgnored} onCheckedChange={setShowIgnored} />} />
+    <SectionHeader flush title="国内误判域名优化" description="核对已观测到误走代理的国内域名，一键加入订阅直连规则。" actions={<SwitchField label="显示已忽略" checked={showIgnored} onCheckedChange={setShowIgnored} />} />
     {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : <>
       <Notice>{q.data.reason}</Notice>
       <Card><CardContent className="stack">
@@ -36,12 +36,12 @@ export function DomainCandidates({ gateId }: { gateId?: number }) {
       {items.length === 0 ? <State empty="暂无可核对的国内域名" detail="未观测到不代表流量为零。" /> : <Card><CardContent><Table><TableHeader><TableRow><TableHead>域名</TableHead><TableHead>已观测流量</TableHead><TableHead>已识别人数下限</TableHead><TableHead>最近观测</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map(d => <TableRow key={d.domain}><TableCell>{d.domain}{d.ignored && "（已忽略）"}</TableCell><TableCell>{bytes(d.bytes)}</TableCell><TableCell>{d.users ?? "未知"}</TableCell><TableCell>{date(d.observed_at)}</TableCell><TableCell><Button variant="outline" onClick={() => dialog.open(d.domain)}>趋势与直连</Button></TableCell></TableRow>)}</TableBody></Table></CardContent></Card>}
       {q.data.total > q.data.items.length && <Notice>显示流量最高的 {q.data.items.length} 个域名，共 {q.data.total} 个。</Notice>}
     </>}
-    {dialog.value && (selected.data?.items[0] ? <CandidateDetail key={dialog.value} value={selected.data.items[0]} close={dialog.close} /> : <Dialog open onOpenChange={o => !o && dialog.close()}><DialogContent><DialogTitle>国内域名观测</DialogTitle><DialogDescription>查看近期已观测流量与覆盖范围。</DialogDescription><State loading={selected.isPending} error={selected.error} onRetry={() => selected.refetch()} empty={!selected.isPending && !selected.error ? "该域名已不在当前观测范围" : undefined} /></DialogContent></Dialog>)}
+    {dialog.value && (selected.data?.items[0] ? <CandidateDetail key={dialog.value} value={selected.data.items[0]} defaultUserId={defaultUserId} close={dialog.close} /> : <Dialog open onOpenChange={o => !o && dialog.close()}><DialogContent><DialogTitle>国内域名观测</DialogTitle><DialogDescription>查看近期已观测流量与覆盖范围。</DialogDescription><State loading={selected.isPending} error={selected.error} onRetry={() => selected.refetch()} empty={!selected.isPending && !selected.error ? "该域名已不在当前观测范围" : undefined} /></DialogContent></Dialog>)}
   </section>;
 }
 
-function CandidateDetail({ value: d, close }: { value: Candidate; close: () => void }) {
-  const [userId, setUserId] = useState("");
+function CandidateDetail({ value: d, defaultUserId, close }: { value: Candidate; defaultUserId?: number; close: () => void }) {
+  const [userId, setUserId] = useState(defaultUserId ? String(defaultUserId) : "");
   const confirm = useConfirm();
   const users = useQuery({ queryKey: ["users"], queryFn: async () => (await api("/admin/users")).items as { id: number; email: string }[] });
   const policy = useQuery({ queryKey: ["proxy", userId], queryFn: () => api(`/proxy?user=${userId}`) as Promise<{ custom: { revision: number } }>, enabled: !!userId });

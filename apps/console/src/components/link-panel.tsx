@@ -510,8 +510,8 @@ export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
   const name = (id?: number | null) => { const n = nodes.find((n) => n.id === id); return n ? nodeTitle(n) : "节点已删除"; };
   return (
     <InsetGroup
-        title="链式代理"
-        description="经入口节点再从订阅节点、代理或另一节点出去；流量只在入口计量一次。"
+        title="链式线路"
+        description="经入口节点再从订阅节点、落地代理或另一节点出去；流量只在入口计量一次。"
         actions={
           chains.data.allow_chain && (
             <Button

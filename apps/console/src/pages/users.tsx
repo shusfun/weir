@@ -45,14 +45,23 @@ async function bulkDisable(ids: number[], users: UserItem[], confirm: ReturnType
   return true;
 }
 
-// 链接列显示链接名称：列表接口只给数量，名称按需从用户详情读取（与详情窗共用缓存）
+// 链接列直接消费列表接口下发的 link_names 与 links 总数，不再逐行请求用户详情。
 function LinkNames({ user }: { user: UserItem }) {
-  const q = useQuery({ queryKey: ["user", user.id], enabled: user.links > 0, queryFn: () => api(`/admin/users/${user.id}`) as Promise<{ link_items?: { id: number; name: string }[] }> });
-  if (!user.links) return <span className="text-meta text-[var(--weir-ink-3)]">没有链接</span>;
-  if (q.error) return <span className="text-meta text-[var(--weir-bad-ink)]" title={clause(q.error)}>读取失败</span>;
-  if (q.isPending) return <span className="text-meta text-[var(--weir-ink-3)]">正在读取</span>;
-  const names = (q.data.link_items ?? []).map((l) => l.name || "未命名链接");
-  return <span className="block max-w-[181px] truncate" title={names.join("、")}>{names.slice(0, 2).join("、")}{names.length > 2 ? ` 等 ${names.length} 条` : ""}</span>;
+  const names = (user.link_names ?? []).map((n) => n.trim() || "未命名链接");
+  if (!user.links && names.length === 0) return <span className="text-meta text-[var(--weir-ink-3)]">没有链接</span>;
+  if (names.length === 0) return <span className="tabular-nums text-meta text-[var(--weir-ink-2)]">{user.links} 条链接</span>;
+  const shown = names.slice(0, 2);
+  const rest = Math.max(0, (user.links || names.length) - shown.length);
+  return (
+    <div className="flex min-w-0 max-w-[220px] items-center gap-1" title={names.join("、")}>
+      {shown.map((name, idx) => (
+        <Badge key={`${name}-${idx}`} variant="soft" tone="neutral" className="min-w-0 max-w-[112px]">
+          <span className="min-w-0 truncate">{name}</span>
+        </Badge>
+      ))}
+      {rest > 0 && <Badge variant="outline" className="shrink-0 tabular-nums">+{rest}</Badge>}
+    </div>
+  );
 }
 
 export function UsersPage() {

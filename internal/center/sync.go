@@ -152,9 +152,41 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 	}
 	type want struct {
 		linkID, nodeID, chainID int
-		protocol                string
+		protocol, edge          string
 	}
 	desired := map[string]want{}
+	pools := map[int]*ent.EdgePool{}
+	for id, n := range nodes {
+		p, err := s.nodeEdgePool(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		pools[id] = p
+	}
+	existing, err := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.InternalEQ(false)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	existingKeys := map[string]bool{}
+	for _, c := range existing {
+		if c.ProbeParentID == nil {
+			existingKeys[userCredentialKey(c)] = true
+		}
+	}
+	add := func(lid, cid int, n *ent.Node) {
+		base := credKey(lid, n.ID, cid)
+		if n.EdgeMode != "edge" {
+			desired[base] = want{lid, n.ID, cid, n.Protocol, ""}
+		}
+		if p := pools[n.ID]; p != nil {
+			for _, e := range p.Entries {
+				key := base + "/" + e.ID
+				if e.Enabled || existingKeys[key] {
+					desired[key] = want{lid, n.ID, cid, n.Protocol, e.ID}
+				}
+			}
+		}
+	}
 	// WireGuard 没有按用户的流量统计，Gate 无法执行额度：只给不限额度的用户发凭据。
 	wgBlocked := func(protocol string) bool { return protocol == "wireguard" && !u.Unlimited }
 	for _, l := range links {
@@ -163,7 +195,7 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 				continue
 			}
 			if l.AllNodes || contains(l.NodeIds, id) {
-				desired[credKey(l.ID, id, 0)] = want{l.ID, id, 0, n.Protocol}
+				add(l.ID, 0, n)
 			}
 		}
 		for _, ch := range chains {
@@ -173,12 +205,8 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 			if !ok || wgBlocked(entry.Protocol) || !(l.AllNodes || picked) {
 				continue
 			}
-			desired[credKey(l.ID, ch.EntryNodeID, ch.ID)] = want{l.ID, ch.EntryNodeID, ch.ID, entry.Protocol}
+			add(l.ID, ch.ID, entry)
 		}
-	}
-	existing, err := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.InternalEQ(false)).All(ctx)
-	if err != nil {
-		return nil, err
 	}
 	// Allowance changes travel through execution budgets. WireGuard allowance
 	// eligibility is already represented by the desired credential set below.
@@ -199,7 +227,11 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 	sort.Ints(ids)
 	for _, id := range ids {
 		n := nodes[id]
-		nodeProjection = append(nodeProjection, []any{n.ID, n.GateID, n.Protocol})
+		part := []any{n.ID, n.GateID, n.Protocol}
+		if p := pools[id]; p != nil {
+			part = append(part, n.EdgeMode, p.ID, p.Revision)
+		}
+		nodeProjection = append(nodeProjection, part)
 	}
 	projection = version([]any{projection, linkProjection, chainProjection, nodeProjection})
 	stateKey := itoa(uid)
@@ -224,28 +256,8 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		return nil, err
 	}
 	for _, c := range existing {
-		lid, cid := 0, 0
-		if c.LinkID != nil {
-			lid = *c.LinkID
-		}
-		if c.ChainID != nil {
-			cid = *c.ChainID
-		}
-		if _, wanted := desired[credKey(lid, c.NodeID, cid)]; !wanted || c.ProbeParentID != nil {
+		if _, wanted := desired[userCredentialKey(c)]; !wanted || c.ProbeParentID != nil {
 			touched[c.NodeID] = true
-		}
-	}
-	existingKeys := map[string]bool{}
-	for _, c := range existing {
-		lid, cid := 0, 0
-		if c.LinkID != nil {
-			lid = *c.LinkID
-		}
-		if c.ChainID != nil {
-			cid = *c.ChainID
-		}
-		if c.ProbeParentID == nil {
-			existingKeys[credKey(lid, c.NodeID, cid)] = true
 		}
 	}
 	for key, w := range desired {
@@ -271,14 +283,7 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 			touched[c.NodeID] = true
 			continue
 		}
-		lid, cid := 0, 0
-		if c.LinkID != nil {
-			lid = *c.LinkID
-		}
-		if c.ChainID != nil {
-			cid = *c.ChainID
-		}
-		key := credKey(lid, c.NodeID, cid)
+		key := userCredentialKey(c)
 		if _, ok := desired[key]; ok {
 			delete(desired, key)
 			continue
@@ -295,6 +300,9 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		if w.chainID != 0 {
 			create.SetChainID(w.chainID)
 		}
+		if w.edge != "" {
+			create.SetEdgeEntryID(w.edge)
+		}
 		if _, err = create.Save(ctx); err != nil {
 			return nil, err
 		}
@@ -304,6 +312,21 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		return nil, err
 	}
 	return s.gatesOf(ctx, touched)
+}
+
+func userCredentialKey(c *ent.Credential) string {
+	lid, cid := 0, 0
+	if c.LinkID != nil {
+		lid = *c.LinkID
+	}
+	if c.ChainID != nil {
+		cid = *c.ChainID
+	}
+	key := credKey(lid, c.NodeID, cid)
+	if id := edgeID(c); id != "" {
+		key += "/" + id
+	}
+	return key
 }
 
 func (s *Server) gatesOf(ctx context.Context, nodeIDs map[int]bool) ([]int, error) {

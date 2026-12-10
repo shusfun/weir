@@ -251,8 +251,11 @@ func (s *Server) reconcileDSH(ctx context.Context) {
 			return
 		}
 		want = dsh.Desired{Namespace: "weir", Environment: dshEnvironment(), Version: set.Version, TrustedHost: domain, WebPatch: basePatch(url, m.webToken), AnalystPatch: analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
-			BackgroundProfiles: map[string]string{"observation": analystPatch(m.addr, m.observationToken)},
-			Instructions:       *profile.Effective.Instructions, MCPURL: url, MCPToken: m.webToken}
+			BackgroundProfiles: map[string]string{
+				"observation":       analystPatch(m.addr, m.observationToken),
+				"automatic-observe": analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
+			},
+			Instructions: *profile.Effective.Instructions, MCPURL: url, MCPToken: m.webToken}
 		if meta, err := validatePlugin(profile.Effective.Plugin); err == nil {
 			want.Compatibility = &dsh.Compatibility{VerifiedRange: meta.Weir.DSH, OutOfRange: dsh.DegradeBaseOnly}
 		}
@@ -420,6 +423,10 @@ func (s *Server) runDSHJob(ctx context.Context, task string) (dsh.Result, error)
 }
 
 func (s *Server) runDSHProfile(ctx context.Context, task, profile string) (dsh.Result, error) {
+	automatic := ctx.Value(automaticDraftKey{}) != nil
+	if automatic && profile == "observation" {
+		profile = "automatic-observe"
+	}
 	if _, err := s.aiProfile(ctx); err != nil {
 		s.pauseDSHAnalysis("AI 外置配置无效，后台分析暂停")
 		return dsh.Result{}, errors.New("AI 外置配置无效，后台分析暂停")
@@ -456,10 +463,14 @@ func (s *Server) runDSHProfile(ctx context.Context, task, profile string) (dsh.R
 		})
 	}()
 	req := dsh.JobRequest{Kind: "analysis", Profile: profile, Task: task}
-	if profile == "" {
+	if profile == "" || automatic {
 		grant, _ := ctx.Value(securityRunKey{}).(securityRunGrant)
-		if grant.EventID > 0 {
+		if grant.EventID > 0 || automatic {
 			grant.RunID, grant.TraceID, grant.Until = identity, taskTrace(ctx), time.Now().UTC().Add(6*time.Minute)
+			grant.Automatic = automatic
+			if profile == "automatic-observe" {
+				grant.Observation = true
+			}
 			req.ToolToken = randomHex(32)
 			encoded, _ := json.Marshal(grant)
 			key := "security-run:" + digest(req.ToolToken)
@@ -559,8 +570,8 @@ const dshInstructions = `# Weir
 ## 每次都要做
 
 - 回答前先调用 get_console_context，知道管理员正在看哪个页面或对象，不要让管理员复述。
-- 查状态只用只读工具；改动一律提交草稿（submit_draft）。草稿由 Weir 试运行，通过后由 Weir 弹窗、管理员确认才生效，你无法确认。草稿被拒时按返回的原因修改后重新提交。
-- 做具体任务前看有没有对应的 skill：建节点、调节点、推荐协议用 weir-node；开用户、订阅链接与生效时间、拉取统计、代理页（类型、分流、自动选择、类型出口）、VPS 上的出口与分流、订阅源、内核与证书等日常操作，或一句话要做好几件事，用 weir-ops；写内核驱动用 weir-driver；研判安全事件用 weir-security。
+- 查状态只用只读工具；改动一律提交草稿。草稿由 Weir 试运行，通过后由 Weir 弹窗、管理员确认才生效，你无法确认。草稿被拒时按返回的原因修改后重新提交。
+- 做具体任务前看有没有对应的 skill：建节点、调节点、推荐协议用 weir-node；开用户、订阅链接与生效时间、拉取统计、代理页（类型、分流、自动选择、类型出口）、VPS 上的出口与分流、订阅源、内核与证书等日常操作，或一句话要做好几件事，用 weir-ops；写内核驱动用 weir-driver；研判安全事件用 weir-security；Cloudflare 优选排障用 weir-edge；删机或同机重启用核对用 weir-gate-retire。
 - 管理员让你「帮我做」时，就用草稿去做：查清楚后提交草稿，不要只给步骤让管理员自己点。能力目录里确实没有的操作，说明没有，并告诉管理员在控制台哪里手动完成。
 - 推荐协议、方案、版本前先用工具查 Weir 实际支持什么（如 list_presets），不要凭通用知识推断。
 

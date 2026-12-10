@@ -28,6 +28,8 @@ type Tx struct {
 	Chain *ChainClient
 	// Credential is the client for interacting with the Credential builders.
 	Credential *CredentialClient
+	// EdgePool is the client for interacting with the EdgePool builders.
+	EdgePool *EdgePoolClient
 	// Exit is the client for interacting with the Exit builders.
 	Exit *ExitClient
 	// ExitBinding is the client for interacting with the ExitBinding builders.
@@ -224,6 +226,7 @@ func (tx *Tx) init() {
 	tx.Certificate = NewCertificateClient(tx.config)
 	tx.Chain = NewChainClient(tx.config)
 	tx.Credential = NewCredentialClient(tx.config)
+	tx.EdgePool = NewEdgePoolClient(tx.config)
 	tx.Exit = NewExitClient(tx.config)
 	tx.ExitBinding = NewExitBindingClient(tx.config)
 	tx.Gate = NewGateClient(tx.config)

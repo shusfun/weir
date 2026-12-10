@@ -55,7 +55,15 @@ func (s *Server) nodeRoutes(admin *gin.RouterGroup) {
 				failure(c, 404, "gate_not_found")
 				return
 			}
-			c.JSON(200, gin.H{"items": s.presetsForGate(ctx, g)})
+			evalGate := g
+			if evalGate.PublicHost == "" {
+				if candidate := strings.TrimSpace(c.Query("public_host")); candidate != "" {
+					copyGate := *g
+					copyGate.PublicHost = candidate
+					evalGate = &copyGate
+				}
+			}
+			c.JSON(200, gin.H{"items": s.presetsForGate(ctx, evalGate)})
 			return
 		}
 		c.JSON(200, gin.H{"items": s.presets(ctx)})
@@ -213,7 +221,11 @@ func (s *Server) nodeView(ctx context.Context, n *ent.Node) gin.H {
 		view["gate_name"], view["host"] = g.Name, g.PublicHost
 		view["ports"] = nodePorts(n, g)
 	}
-	if r, ok := s.loadReach(ctx, n.ID); ok {
+	view["probe_path"] = "direct"
+	if n.EdgeMode == "edge" {
+		view["probe_path"] = "edge"
+		view["reach"] = reachResult{Status: "unknown", Why: "此节点仅通过优选入口提供服务，请查看各入口实测"}
+	} else if r, ok := s.loadReach(ctx, n.ID); ok {
 		view["reach"] = r
 	} else {
 		view["reach"] = reachResult{Status: "unknown", Why: "还没有检查过"}
@@ -225,9 +237,10 @@ func (s *Server) nodeView(ctx context.Context, n *ent.Node) gin.H {
 		s.tasks.note("node-rates", rateErr)
 		view["rate_error"] = "下载速度读取失败"
 	}
-	if test := s.loadNodeTest(ctx, n); test != nil {
+	if test := s.loadNodeTest(ctx, n); test != nil && n.EdgeMode != "edge" {
 		view["test"] = test
 	}
+	s.attachEdgeView(ctx, n, view)
 	return view
 }
 
@@ -290,6 +303,14 @@ func (s *Server) checkPort(ctx context.Context, g *ent.Gate, port, self int) err
 	return s.checkPortDB(ctx, s.Store.Ent, g, port, self)
 }
 
+func failNodePort(c *gin.Context, err error) {
+	status := 409
+	if err.Error() == "port_in_use_on_gate" {
+		status = 422
+	}
+	failure(c, status, err.Error())
+}
+
 func (s *Server) checkPortDB(ctx context.Context, db *ent.Client, g *ent.Gate, port, self int) error {
 	nodes, err := db.Node.Query().Where(node.GateIDEQ(g.ID), node.PortEQ(port)).All(ctx)
 	if err != nil {
@@ -311,8 +332,11 @@ func (s *Server) checkPortDB(ctx context.Context, db *ent.Client, g *ent.Gate, p
 	if err != nil {
 		return err
 	}
-	if port == g.XrayStatsPort || port == g.SingboxStatsPort || foreignPorts(g, own)[port] {
+	if port == g.XrayStatsPort || port == g.SingboxStatsPort {
 		return errors.New("port_in_use")
+	}
+	if foreignPorts(g, own)[port] {
+		return errors.New("port_in_use_on_gate")
 	}
 	return nil
 }
@@ -501,6 +525,7 @@ func (s *Server) checkSettings(ctx context.Context, g *ent.Gate, kernel, protoco
 			return fmt.Errorf("setting %s is managed by the system", k)
 		}
 	}
+	settings = kernelNodeSettings(settings)
 	b, _ := json.Marshal(settings)
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -545,6 +570,8 @@ func (s *Server) createNodeNow(c *gin.Context) {
 	var req struct {
 		GateID        int            `json:"gate_id"`
 		Role          string         `json:"role"`
+		EdgeMode      string         `json:"edge_mode"`
+		EdgePoolID    *int           `json:"edge_pool_id"`
 		Preset        string         `json:"preset"`
 		Name          string         `json:"name"`
 		Port          int            `json:"port"`
@@ -575,6 +602,10 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		return
 	}
 	if role == string(node.RoleRelay) {
+		if req.EdgeMode != "" && req.EdgeMode != "off" {
+			failure(c, 422, "edge_unsupported_transport")
+			return
+		}
 		if req.Port != 0 || strings.TrimSpace(req.Preset) != "" || req.CertID != 0 || strings.TrimSpace(req.RealityTarget) != "" || len(req.Settings) > 0 {
 			failDetail(c, 400, "relay_node_no_public_listener", "中转节点不监听公网端口或客户端协议参数", nil)
 			return
@@ -715,6 +746,25 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		return
 	}
 	jobTitle(ctx, "在 "+g.Name+" 上新建 "+p.Name+" 节点")
+	autoPort := req.Port == 0
+	edgeRequested := req.EdgeMode != "" && req.EdgeMode != "off"
+	if edgeRequested {
+		if !supportsEdgeTransport(p.Protocol, p.Network, p.Security) {
+			failure(c, 422, "edge_unsupported_transport")
+			return
+		}
+		if autoPort {
+			req.Port, err = s.allocateEdgePort(ctx, g)
+			if errors.Is(err, errEdgeNoFreePort) {
+				failDetail(c, 422, "edge_no_free_port", "这台 VPS 没有可用的 Cloudflare HTTPS 端口", nil)
+				return
+			}
+			if err != nil {
+				failInternal(c, 503, "port_allocation_failed", err)
+				return
+			}
+		}
+	}
 	// 连接地址须显式确认保存，网卡探测建议不能直接写进订阅。
 	if g.PublicHost == "" {
 		failDetail(c, 422, "gate_no_public_host", "请先确认并保存这台 VPS 的节点连接地址（客户端用它连接节点）", gin.H{"hint": publicHostHint(g)})
@@ -726,7 +776,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		return
 	}
 	for k, v := range req.Settings {
-		if !p.advancedAllowed(k) {
+		if k != "cdn_host" && !p.advancedAllowed(k) {
 			failDetail(c, 400, "invalid_node_settings", "这个方案不能修改字段 "+k, nil)
 			return
 		}
@@ -737,6 +787,29 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		delete(st, "hy2_obfs_password")
 	}
 	var certID *int
+	if edgeRequested {
+		if !autoPort {
+			if err := s.checkPort(ctx, g, req.Port, 0); err != nil {
+				failNodePort(c, err)
+				return
+			}
+		}
+		candidate := &ent.Node{Role: node.RoleClient, Protocol: p.Protocol, Network: p.Network, Security: p.Security, Port: &req.Port, Settings: st, EdgeMode: req.EdgeMode, EdgePoolID: req.EdgePoolID}
+		if err := validateNodeEdge(ctx, s.Store.Ent, candidate); err != nil {
+			failure(c, 422, err.Error())
+			return
+		}
+		if req.CertID == 0 {
+			cert, err := s.cfCertificateForHost(ctx, nodeSetting(st, "cdn_host"))
+			if err != nil {
+				failInternal(c, 503, "settings_unavailable", err)
+				return
+			}
+			if cert != nil {
+				req.CertID = cert.ID
+			}
+		}
+	}
 	switch {
 	case req.CertID > 0:
 		// 高级：手动选择的证书（上传的或已有的）。
@@ -745,11 +818,15 @@ func (s *Server) createNodeNow(c *gin.Context) {
 			failure(c, 404, "cert_not_found")
 			return
 		}
+		if edgeRequested && ct.Source == "self_signed" {
+			failure(c, 422, "edge_self_signed_forbidden")
+			return
+		}
 		if p.Cert == "required" && ct.Source == "self_signed" {
 			failDetail(c, 422, "cert_untrusted", "这个协议的通用订阅需要可信证书，不能使用自签证书；请选择面板托管或上传的可信证书", nil)
 			return
 		}
-		certID, st["tls_sni"] = &ct.ID, ct.Domain
+		certID, st["tls_sni"] = &ct.ID, nodeCertificateSNI(ct, st)
 	case p.Cert == "required" || p.Cert == "self_signed_ok":
 		// 不选证书时由中心为这台 VPS 准备：自签共用一张；Trojan / WS + TLS 用这台 VPS 公网 IP 的证书。
 		jobStep(ctx, "正在准备证书（"+g.Name+"）", 0)
@@ -792,14 +869,20 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		}
 		st["reality_dest"], st["reality_server_names"] = target+":443", target
 	}
-	autoPort := req.Port == 0
-	if autoPort {
+	if autoPort && !edgeRequested {
 		if req.Port, err = s.allocateNodePort(ctx, g, p.Security == "reality"); err != nil {
 			failure(c, 409, "no_free_port")
 			return
 		}
-	} else if err = s.checkPort(ctx, g, req.Port, 0); err != nil {
-		failure(c, 409, err.Error())
+	} else if !autoPort && !edgeRequested {
+		if err = s.checkPort(ctx, g, req.Port, 0); err != nil {
+			failNodePort(c, err)
+			return
+		}
+	}
+	edgeConfig := &ent.Node{Role: node.RoleClient, Protocol: p.Protocol, Network: p.Network, Security: p.Security, Port: &req.Port, Settings: st, CertID: certID, EdgeMode: req.EdgeMode, EdgePoolID: req.EdgePoolID}
+	if err = validateNodeEdge(ctx, s.Store.Ent, edgeConfig); err != nil {
+		failure(c, 422, err.Error())
 		return
 	}
 	if err = s.checkSettings(ctx, g, p.Kernel, p.Protocol, p.Network, p.Security, req.Port, st); err != nil {
@@ -816,7 +899,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		name = fmt.Sprintf("%s %s", g.Name, p.Name)
+		name = g.Name
 	}
 	tested := gin.H{"done": false, "pending": !req.SkipProbe, "status": "unknown", "why": "已保存后等待配置应用与后台实测"}
 	if c.GetBool(dryRunKey) {
@@ -884,8 +967,14 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		if txErr != nil {
 			return txErr
 		}
-		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetNillableCertID(certID).SetExitID(curSelected.ID).Save(runCtx)
+		if txErr = validateNodeEdge(runCtx, tx.Client(), edgeConfig); txErr != nil {
+			return txErr
+		}
+		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetNillableCertID(certID).SetExitID(curSelected.ID).SetEdgeMode(edgeConfig.EdgeMode).SetNillableEdgePoolID(edgeConfig.EdgePoolID).Save(runCtx)
 		if txErr != nil {
+			return txErr
+		}
+		if txErr = bumpEdgePoolRevisions(runCtx, tx.Client(), edgeMembershipPoolID(created)); txErr != nil {
 			return txErr
 		}
 		if txErr = tx.Commit(); txErr != nil {
@@ -895,12 +984,26 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		n = created
 		return nil
 	}
-	if selected != nil && selected.ID > 0 && selected.Tag != "direct" {
-		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), commitNode)
+	commitWithExit := func(ctx context.Context) error {
+		if selected != nil && selected.ID > 0 && selected.Tag != "direct" {
+			return s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), commitNode)
+		}
+		return commitNode(ctx)
+	}
+	if edgeConfig.EdgePoolID != nil {
+		err = s.Store.Lock.Do(ctx, edgePoolLock, commitWithExit)
 	} else {
-		err = commitNode(ctx)
+		err = commitWithExit(ctx)
 	}
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "edge_") {
+			failure(c, 422, err.Error())
+			return
+		}
+		if err.Error() == "port_in_use_on_gate" {
+			failNodePort(c, err)
+			return
+		}
 		var pe *exitPinError
 		if errors.As(err, &pe) {
 			failWithPinError(c, pe.Status, err)
@@ -1055,6 +1158,20 @@ func (s *Server) invalidateDependentExitProbes(ctx context.Context, nodeID int) 
 	return nil
 }
 
+func validateNodeEdgeUpdate(ctx context.Context, db *ent.Client, current, next *ent.Node, enabled *bool) error {
+	nextEnabled := current.Enabled
+	if enabled != nil {
+		nextEnabled = *enabled
+	}
+	// A node can be taken out of service with its saved configuration even if current validation would reject it.
+	if !nextEnabled && nodePort(next) == nodePort(current) && next.EdgeMode == current.EdgeMode &&
+		reflect.DeepEqual(next.EdgePoolID, current.EdgePoolID) && reflect.DeepEqual(next.CertID, current.CertID) &&
+		(len(next.Settings) == 0 && len(current.Settings) == 0 || reflect.DeepEqual(next.Settings, current.Settings)) {
+		return nil
+	}
+	return validateNodeEdge(ctx, db, next)
+}
+
 func (s *Server) updateNodeNow(c *gin.Context) {
 	n, ok := s.nodeParam(c)
 	if !ok {
@@ -1062,6 +1179,8 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	}
 	var req struct {
 		Role          *string        `json:"role"`
+		EdgeMode      *string        `json:"edge_mode"`
+		EdgePoolID    *int           `json:"edge_pool_id"`
 		Name          *string        `json:"name"`
 		Enabled       *bool          `json:"enabled"`
 		Port          *int           `json:"port"`
@@ -1086,6 +1205,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		return
 	}
 	previous := n
+	edgeGuard, _ := ctx.Value(edgeDraftKey{}).(*edgeDraftGuard)
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" || len(name) > 100 {
@@ -1100,7 +1220,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	port := nodePort(n)
 	if !isRelayNode(n) && req.Port != nil && *req.Port != port {
 		if err = s.checkPort(ctx, g, *req.Port, n.ID); err != nil {
-			failure(c, 409, err.Error())
+			failNodePort(c, err)
 			return
 		}
 		port = *req.Port
@@ -1144,13 +1264,31 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 					failure(c, 404, "cert_not_found")
 					return
 				}
-				st["tls_sni"] = ct.Domain
+				st["tls_sni"] = nodeCertificateSNI(ct, st)
 			}
 		}
 		if err = s.checkSettings(ctx, g, n.Kernel, n.Protocol, n.Network, n.Security, port, st); err != nil {
 			failSettings(c, err)
 			return
 		}
+	}
+	edgeConfig := *n
+	edgeConfig.Port, edgeConfig.Settings = &port, st
+	if req.EdgeMode != nil {
+		edgeConfig.EdgeMode = *req.EdgeMode
+	}
+	if req.EdgePoolID != nil {
+		edgeConfig.EdgePoolID = req.EdgePoolID
+	}
+	if req.CertID != nil {
+		edgeConfig.CertID = req.CertID
+		if *req.CertID == 0 {
+			edgeConfig.CertID = nil
+		}
+	}
+	if err = validateNodeEdgeUpdate(ctx, s.Store.Ent, n, &edgeConfig, req.Enabled); err != nil {
+		failure(c, 422, err.Error())
+		return
 	}
 	var selected *ent.Exit
 	var spec ExitSpec
@@ -1222,6 +1360,19 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		if txErr != nil {
 			return txErr
 		}
+		if edgeGuard != nil {
+			if txErr = edgeGuard.checkNode(runCtx, tx.Client(), n.ID); txErr != nil {
+				return txErr
+			}
+		}
+		currentNode, txErr := tx.Node.Get(runCtx, n.ID)
+		if txErr != nil {
+			return txErr
+		}
+		oldPoolID := edgeMembershipPoolID(currentNode)
+		if oldPoolID != edgeMembershipPoolID(previous) {
+			return errEdgeDraftStale
+		}
 		curSelected := selected
 		if exitChanged && curSelected != nil && curSelected.Tag != "direct" {
 			freshExit, gErr := tx.Exit.Get(runCtx, curSelected.ID)
@@ -1244,7 +1395,15 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		}
 		var savedNode *ent.Node
 		if txErr == nil {
-			m := tx.Node.UpdateOneID(n.ID).SetSettings(st).SetExitID(exitID)
+			if txErr = validateNodeEdgeUpdate(runCtx, tx.Client(), currentNode, &edgeConfig, req.Enabled); txErr != nil {
+				return txErr
+			}
+			m := tx.Node.UpdateOneID(n.ID).SetSettings(st).SetExitID(exitID).SetEdgeMode(edgeConfig.EdgeMode)
+			if edgeConfig.EdgePoolID == nil {
+				m.ClearEdgePoolID()
+			} else {
+				m.SetEdgePoolID(*edgeConfig.EdgePoolID)
+			}
 			if isRelayNode(n) {
 				m.ClearPort()
 			} else {
@@ -1262,6 +1421,13 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 				m.ClearCertID()
 			}
 			savedNode, txErr = m.Save(runCtx)
+		}
+		var newPoolID int
+		if txErr == nil {
+			newPoolID = edgeMembershipPoolID(savedNode)
+			if oldPoolID != newPoolID {
+				txErr = bumpEdgePoolRevisions(runCtx, tx.Client(), oldPoolID, newPoolID)
+			}
 		}
 		recorded := false
 		if txErr == nil && previous.ExitID > 0 && previous.ExitID != exitID {
@@ -1282,15 +1448,39 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		}
 		selected = curSelected
 		n = savedNode
+		if edgeGuard != nil {
+			edgeGuard.savedNode = n
+			if oldPoolID != newPoolID && (oldPoolID == edgeGuard.poolID || newPoolID == edgeGuard.poolID) {
+				edgeGuard.poolRevision++
+			}
+		}
 		revokeRecorded = recorded
 		return nil
 	}
-	if exitChanged && selected != nil && selected.ID > 0 && selected.Tag != "direct" {
-		err = s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), updateCommit)
+	commitWithExit := func(ctx context.Context) error {
+		if exitChanged && selected != nil && selected.ID > 0 && selected.Tag != "direct" {
+			return s.Store.Lock.Do(ctx, exitPolicyLockKey(selected.ID), updateCommit)
+		}
+		return updateCommit(ctx)
+	}
+	if edgeGuard != nil || edgeConfig.EdgePoolID != nil || previous.EdgePoolID != nil {
+		err = s.Store.Lock.Do(ctx, edgePoolLock, commitWithExit)
 	} else {
-		err = updateCommit(ctx)
+		err = commitWithExit(ctx)
 	}
 	if err != nil {
+		if errors.Is(err, errEdgeDraftStale) {
+			failure(c, 409, "draft_stale")
+			return
+		}
+		if strings.HasPrefix(err.Error(), "edge_") {
+			failure(c, 422, err.Error())
+			return
+		}
+		if err.Error() == "port_in_use_on_gate" {
+			failNodePort(c, err)
+			return
+		}
 		var pe *exitPinError
 		if errors.As(err, &pe) {
 			failWithPinError(c, pe.Status, err)
@@ -1326,7 +1516,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		warnings = append(warnings, "配置尚未下发，请在节点详情重试应用")
 	}
 	s.audit(c, "node.update", "node:"+itoa(n.ID), "ok")
-	if !isRelayNode(n) && (nodePort(n) != nodePort(previous) || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID)) {
+	if !isRelayNode(n) && (nodePort(n) != nodePort(previous) || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || n.EdgeMode != previous.EdgeMode || !reflect.DeepEqual(n.EdgePoolID, previous.EdgePoolID) || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID)) {
 		if n.Enabled && !req.SkipProbe {
 			if e := s.queueNodeProbe(ctx, n, c.GetInt("user_id")); e != nil {
 				warnings = append(warnings, "实测排队失败，请在节点详情重试")
@@ -1366,10 +1556,12 @@ func (s *Server) deleteNode(c *gin.Context) {
 	ctx := WithRevisionCause(c.Request.Context(), "node.delete", c.GetInt("user_id"))
 	var chains int
 	var committed bool
-	err := retryRevocationTransaction(ctx, func() error {
-		var txErr error
-		chains, committed, txErr = s.deleteNodeTransaction(ctx, c, n)
-		return txErr
+	err := s.Store.Lock.Do(ctx, edgePoolLock, func(ctx context.Context) error {
+		return retryRevocationTransaction(ctx, func() error {
+			var txErr error
+			chains, committed, txErr = s.deleteNodeTransaction(ctx, c, n.ID)
+			return txErr
+		})
 	})
 	if err != nil {
 		failInternal(c, 500, "delete_failed", err)
@@ -1387,12 +1579,20 @@ func (s *Server) deleteNode(c *gin.Context) {
 	c.Status(204)
 }
 
-func (s *Server) deleteNodeTransaction(ctx context.Context, c *gin.Context, n *ent.Node) (int, bool, error) {
+func (s *Server) deleteNodeTransaction(ctx context.Context, c *gin.Context, nodeID int) (int, bool, error) {
 	tx, err := s.Store.Ent.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return 0, false, err
 	}
 	defer tx.Rollback()
+	n, err := tx.Node.Get(ctx, nodeID)
+	if ent.IsNotFound(err) {
+		failure(c, 404, "node_not_found")
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
 	if deps, err := tx.Exit.Query().Where(entexit.ExitNodeIDEQ(n.ID)).Count(ctx); err != nil {
 		return 0, false, err
 	} else if deps > 0 {
@@ -1427,6 +1627,9 @@ func (s *Server) deleteNodeTransaction(ctx context.Context, c *gin.Context, n *e
 		droppedExits = append(droppedExits, rt.ExitID)
 	}
 	if err = removeNodeTx(ctx, tx, n, chains); err == nil {
+		err = bumpEdgePoolRevisions(ctx, tx.Client(), edgeMembershipPoolID(n))
+	}
+	if err == nil {
 		err = advanceRevocations(ctx, tx, []int{n.GateID})
 	}
 	if err == nil {

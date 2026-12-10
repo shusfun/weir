@@ -27,6 +27,9 @@ type Chain func(*sql.Selector)
 // Credential is the predicate function for credential builders.
 type Credential func(*sql.Selector)
 
+// EdgePool is the predicate function for edgepool builders.
+type EdgePool func(*sql.Selector)
+
 // Exit is the predicate function for exit builders.
 type Exit func(*sql.Selector)
 

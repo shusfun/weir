@@ -28,6 +28,20 @@ func (_c *CredentialCreate) SetNodeID(v int) *CredentialCreate {
 	return _c
 }
 
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (_c *CredentialCreate) SetEdgeEntryID(v string) *CredentialCreate {
+	_c.mutation.SetEdgeEntryID(v)
+	return _c
+}
+
+// SetNillableEdgeEntryID sets the "edge_entry_id" field if the given value is not nil.
+func (_c *CredentialCreate) SetNillableEdgeEntryID(v *string) *CredentialCreate {
+	if v != nil {
+		_c.SetEdgeEntryID(*v)
+	}
+	return _c
+}
+
 // SetLinkID sets the "link_id" field.
 func (_c *CredentialCreate) SetLinkID(v int) *CredentialCreate {
 	_c.mutation.SetLinkID(v)
@@ -304,6 +318,11 @@ func (_c *CredentialCreate) check() error {
 	if _, ok := _c.mutation.NodeID(); !ok {
 		return &ValidationError{Name: "node_id", err: errors.New(`ent: missing required field "Credential.node_id"`)}
 	}
+	if v, ok := _c.mutation.EdgeEntryID(); ok {
+		if err := credential.EdgeEntryIDValidator(v); err != nil {
+			return &ValidationError{Name: "edge_entry_id", err: fmt.Errorf(`ent: validator failed for field "Credential.edge_entry_id": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.StatsKey(); !ok {
 		return &ValidationError{Name: "stats_key", err: errors.New(`ent: missing required field "Credential.stats_key"`)}
 	}
@@ -361,6 +380,10 @@ func (_c *CredentialCreate) createSpec() (*Credential, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.NodeID(); ok {
 		_spec.SetField(credential.FieldNodeID, field.TypeInt, value)
 		_node.NodeID = value
+	}
+	if value, ok := _c.mutation.EdgeEntryID(); ok {
+		_spec.SetField(credential.FieldEdgeEntryID, field.TypeString, value)
+		_node.EdgeEntryID = &value
 	}
 	if value, ok := _c.mutation.LinkID(); ok {
 		_spec.SetField(credential.FieldLinkID, field.TypeInt, value)
@@ -489,6 +512,24 @@ func (u *CredentialUpsert) UpdateNodeID() *CredentialUpsert {
 // AddNodeID adds v to the "node_id" field.
 func (u *CredentialUpsert) AddNodeID(v int) *CredentialUpsert {
 	u.Add(credential.FieldNodeID, v)
+	return u
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (u *CredentialUpsert) SetEdgeEntryID(v string) *CredentialUpsert {
+	u.Set(credential.FieldEdgeEntryID, v)
+	return u
+}
+
+// UpdateEdgeEntryID sets the "edge_entry_id" field to the value that was provided on create.
+func (u *CredentialUpsert) UpdateEdgeEntryID() *CredentialUpsert {
+	u.SetExcluded(credential.FieldEdgeEntryID)
+	return u
+}
+
+// ClearEdgeEntryID clears the value of the "edge_entry_id" field.
+func (u *CredentialUpsert) ClearEdgeEntryID() *CredentialUpsert {
+	u.SetNull(credential.FieldEdgeEntryID)
 	return u
 }
 
@@ -795,6 +836,27 @@ func (u *CredentialUpsertOne) AddNodeID(v int) *CredentialUpsertOne {
 func (u *CredentialUpsertOne) UpdateNodeID() *CredentialUpsertOne {
 	return u.Update(func(s *CredentialUpsert) {
 		s.UpdateNodeID()
+	})
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (u *CredentialUpsertOne) SetEdgeEntryID(v string) *CredentialUpsertOne {
+	return u.Update(func(s *CredentialUpsert) {
+		s.SetEdgeEntryID(v)
+	})
+}
+
+// UpdateEdgeEntryID sets the "edge_entry_id" field to the value that was provided on create.
+func (u *CredentialUpsertOne) UpdateEdgeEntryID() *CredentialUpsertOne {
+	return u.Update(func(s *CredentialUpsert) {
+		s.UpdateEdgeEntryID()
+	})
+}
+
+// ClearEdgeEntryID clears the value of the "edge_entry_id" field.
+func (u *CredentialUpsertOne) ClearEdgeEntryID() *CredentialUpsertOne {
+	return u.Update(func(s *CredentialUpsert) {
+		s.ClearEdgeEntryID()
 	})
 }
 
@@ -1307,6 +1369,27 @@ func (u *CredentialUpsertBulk) AddNodeID(v int) *CredentialUpsertBulk {
 func (u *CredentialUpsertBulk) UpdateNodeID() *CredentialUpsertBulk {
 	return u.Update(func(s *CredentialUpsert) {
 		s.UpdateNodeID()
+	})
+}
+
+// SetEdgeEntryID sets the "edge_entry_id" field.
+func (u *CredentialUpsertBulk) SetEdgeEntryID(v string) *CredentialUpsertBulk {
+	return u.Update(func(s *CredentialUpsert) {
+		s.SetEdgeEntryID(v)
+	})
+}
+
+// UpdateEdgeEntryID sets the "edge_entry_id" field to the value that was provided on create.
+func (u *CredentialUpsertBulk) UpdateEdgeEntryID() *CredentialUpsertBulk {
+	return u.Update(func(s *CredentialUpsert) {
+		s.UpdateEdgeEntryID()
+	})
+}
+
+// ClearEdgeEntryID clears the value of the "edge_entry_id" field.
+func (u *CredentialUpsertBulk) ClearEdgeEntryID() *CredentialUpsertBulk {
+	return u.Update(func(s *CredentialUpsert) {
+		s.ClearEdgeEntryID()
 	})
 }
 

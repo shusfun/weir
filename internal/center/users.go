@@ -89,11 +89,26 @@ func (s *Server) subject(c *gin.Context, admin bool) (*ent.User, bool) {
 	return u, true
 }
 
-func (s *Server) adminUserView(ctx context.Context, u *ent.User) gin.H {
+type userListSummary struct {
+	links, chains int
+	names         []string
+}
+
+func (s *Server) adminUserView(ctx context.Context, u *ent.User, summaries ...userListSummary) gin.H {
 	v := userView(u)
 	v["node_ids"], v["usage_reset_at"], v["updated_at"] = u.NodeIds, u.UsageResetAt, u.UpdatedAt
-	v["links"], _ = s.Store.Ent.Link.Query().Where(link.UserIDEQ(u.ID)).Count(ctx)
-	v["chains"], _ = s.Store.Ent.Chain.Query().Where(chain.UserIDEQ(u.ID), chain.HasExitWith(entexit.PolicyTypeEQ(""))).Count(ctx)
+	summary := userListSummary{names: []string{}}
+	if len(summaries) > 0 {
+		summary = summaries[0]
+	} else {
+		links, _ := s.Store.Ent.Link.Query().Where(link.UserIDEQ(u.ID)).Select(link.FieldName).Order(ent.Asc(link.FieldID)).All(ctx)
+		summary.links = len(links)
+		for _, l := range links[:min(2, len(links))] {
+			summary.names = append(summary.names, l.Name)
+		}
+		summary.chains, _ = s.Store.Ent.Chain.Query().Where(chain.UserIDEQ(u.ID), chain.HasExitWith(entexit.PolicyTypeEQ(""))).Count(ctx)
+	}
+	v["links"], v["link_names"], v["chains"] = summary.links, summary.names, summary.chains
 	v["code_issuer_plan_ids"], v["code_issuer_daily_limit"] = u.CodeIssuerPlanIds, u.CodeIssuerDailyLimit
 	return v
 }
@@ -105,9 +120,41 @@ func (s *Server) listUsers(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	links, err := s.Store.Ent.Link.Query().Select(link.FieldUserID, link.FieldName).Order(ent.Asc(link.FieldID)).All(ctx)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	var counts []struct {
+		UserID int `json:"user_id"`
+		Count  int `json:"count"`
+	}
+	err = s.Store.Ent.Chain.Query().Where(chain.HasExitWith(entexit.PolicyTypeEQ(""))).
+		GroupBy(chain.FieldUserID).Aggregate(ent.Count()).Scan(ctx, &counts)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	summaries := map[int]userListSummary{}
+	for _, u := range items {
+		summaries[u.ID] = userListSummary{names: []string{}}
+	}
+	for _, l := range links {
+		x := summaries[l.UserID]
+		x.links++
+		if len(x.names) < 2 {
+			x.names = append(x.names, l.Name)
+		}
+		summaries[l.UserID] = x
+	}
+	for _, row := range counts {
+		x := summaries[row.UserID]
+		x.chains = row.Count
+		summaries[row.UserID] = x
+	}
 	out := make([]gin.H, 0, len(items))
 	for _, u := range items {
-		out = append(out, s.adminUserView(ctx, u))
+		out = append(out, s.adminUserView(ctx, u, summaries[u.ID]))
 	}
 	c.JSON(200, gin.H{"items": out})
 }
@@ -595,8 +642,18 @@ func (s *Server) mySubscription(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	c.JSON(200, gin.H{"quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": u.ExpiresAt, "monthly_reset": u.MonthlyReset, "next_reset": resetHint(u), "links": links,
-		"withheld": s.withheldNodes(c.Request.Context(), u)})
+	brand, err := s.readBrand(c.Request.Context())
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	meta := brand.forSubscription("")
+	for _, link := range links {
+		brand.forSubscription(nodeSetting(link, "name")).fields(link)
+	}
+	meta.headers(c, s.siteOrigin(c)+"/links")
+	c.JSON(200, meta.fields(gin.H{"quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": u.ExpiresAt, "monthly_reset": u.MonthlyReset, "next_reset": resetHint(u), "links": links,
+		"withheld": s.withheldNodes(c.Request.Context(), u)}))
 }
 
 func resetHint(u *ent.User) *time.Time {
@@ -668,6 +725,14 @@ func (s *Server) listLinks(c *gin.Context, admin bool) {
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
+	}
+	brand, err := s.readBrand(c.Request.Context())
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	for _, link := range items {
+		brand.forSubscription(nodeSetting(link, "name")).fields(link)
 	}
 	c.JSON(200, gin.H{"items": items})
 }

@@ -2,11 +2,16 @@ package center
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/taskqueue"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -39,9 +44,12 @@ type liveRate struct {
 func (r liveRate) total() float64 { return r.Up + r.Down }
 
 type liveGate struct {
-	frames  []liveFrame
-	last    *contracts.LiveReport
-	started time.Time // 上一次发 live.start 的时间
+	frames       []liveFrame
+	last         *contracts.LiveReport
+	started      time.Time // 上一次发 live.start 的时间
+	requestError string
+	requesting   bool
+	actionID     int
 }
 
 type liveHub struct {
@@ -105,22 +113,18 @@ func (h *liveHub) ingest(gid int, rep contracts.LiveReport) {
 		}
 		return m
 	}
-	before := index(prev.Users)
-	for _, cur := range rep.Users {
-		if p, ok := before[cur.StatsKey]; ok {
-			if r, ok := rateOf(p, cur, secs); ok {
-				f.Keys[cur.StatsKey] = r
+	rates := func(previous, current []contracts.MeterSample, out map[string]liveRate) {
+		before := index(previous)
+		for _, cur := range current {
+			prev, found := before[cur.StatsKey]
+			rate, valid := rateOf(prev, cur, secs)
+			if found && valid {
+				out[cur.StatsKey] = rate
 			}
 		}
 	}
-	before = index(prev.Outbounds)
-	for _, cur := range rep.Outbounds {
-		if p, ok := before[cur.StatsKey]; ok {
-			if r, ok := rateOf(p, cur, secs); ok {
-				f.Outbounds[cur.StatsKey] = r
-			}
-		}
-	}
+	rates(prev.Users, rep.Users, f.Keys)
+	rates(prev.Outbounds, rep.Outbounds, f.Outbounds)
 	g.frames = append(g.frames, f)
 	if len(g.frames) > liveKeep {
 		g.frames = g.frames[len(g.frames)-liveKeep:]
@@ -148,22 +152,107 @@ func (h *liveHub) frames(gid int, since time.Time) []liveFrame {
 	return out
 }
 
-// ensureLive 让这些 Gate 保持实时上报：距上次发 live.start 超过 30 秒就再发一次（期限 60 秒）。
-func (s *Server) ensureLive(ctx context.Context, gids []int) {
-	now := time.Now()
-	var due []int
-	s.live.mu.Lock()
-	for _, id := range gids {
-		g := s.live.gate(id)
-		if now.Sub(g.started) >= liveRenew {
-			g.started = now
-			due = append(due, id)
+type LiveGateState struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ensureLive returns the state of every requested Gate and renews live.start only when due.
+func (s *Server) ensureLive(ctx context.Context, gids []int) map[int]LiveGateState {
+	out := make(map[int]LiveGateState, len(gids))
+	if len(gids) == 0 {
+		return out
+	}
+	gates, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(gids...)).Select(gate.FieldID, gate.FieldStatus, gate.FieldLastSeenAt, gate.FieldVersion).All(ctx)
+	if err != nil {
+		for _, id := range gids {
+			out[id] = LiveGateState{State: "error", Reason: "无法读取 VPS 状态：" + redact(err.Error())}
 		}
+		return out
 	}
+	for _, id := range gids {
+		out[id] = LiveGateState{State: "offline", Reason: "VPS 已删除或尚未登记"}
+	}
+	for _, g := range gates {
+		seen, err := s.effectiveGateSeenAt(ctx, g)
+		if err != nil {
+			out[g.ID] = LiveGateState{State: "error", Reason: "无法读取 VPS 心跳：" + redact(err.Error())}
+			continue
+		}
+		if g.Status != gate.StatusActive || seen == nil || time.Since(*seen) >= 90*time.Second {
+			out[g.ID] = LiveGateState{State: "offline", Reason: "VPS 未在线"}
+			continue
+		}
+		state := s.ensureLiveGate(ctx, g.ID, g.Version)
+		out[g.ID] = state
+	}
+	return out
+}
+
+func (s *Server) ensureLiveGate(ctx context.Context, id int, agentVersion string) LiveGateState {
+	now := time.Now()
+	s.live.mu.Lock()
+	g := s.live.gate(id)
+	fresh := len(g.frames) > 0 && now.Sub(g.frames[len(g.frames)-1].At) < liveStale
+	if g.requesting || now.Sub(g.started) < liveRenew {
+		failure, actionID := g.requestError, g.actionID
+		s.live.mu.Unlock()
+		if fresh {
+			return LiveGateState{State: "receiving"}
+		}
+		if failure != "" {
+			return LiveGateState{State: "error", Reason: failure}
+		}
+		if actionID > 0 {
+			action, err := s.Store.Ent.GateAction.Get(ctx, actionID)
+			switch {
+			case err != nil:
+				return LiveGateState{State: "error", Reason: "无法读取实时上报请求：" + redact(err.Error())}
+			case action.Status == gateaction.StatusFailed || action.Status == gateaction.StatusExpired:
+				return LiveGateState{State: "error", Reason: "实时上报请求未成功：" + firstNonEmpty(redact(action.Error), string(action.Status))}
+			}
+		}
+		return LiveGateState{State: "requested", Reason: "实时上报已请求，等待可计算速率的样本"}
+	}
+	g.requesting = true
 	s.live.mu.Unlock()
-	for _, id := range due {
-		_, _ = s.enqueueAction(ctx, id, contracts.ActionLiveStart, map[string]any{"seconds": liveLease}, time.Duration(liveLease)*time.Second)
+	defer func() {
+		s.live.mu.Lock()
+		g.requesting = false
+		s.live.mu.Unlock()
+	}()
+
+	caps, err := s.Store.Tasks.Capabilities(ctx, id)
+	want := contracts.TaskSchemaVersion(contracts.ActionLiveStart)
+	switch {
+	case errors.Is(err, taskqueue.ErrNotFound):
+		return LiveGateState{State: "unsupported", Reason: "VPS " + firstNonEmpty(agentVersion, "版本未知") + " 尚未上报任务能力"}
+	case errors.Is(err, taskqueue.ErrInvalidCapabilities):
+		return LiveGateState{State: "unsupported", Reason: "VPS 上报的任务能力文档无效"}
+	case err != nil:
+		return LiveGateState{State: "error", Reason: "无法读取任务能力：" + redact(err.Error())}
+	case caps.Tasks[contracts.ActionLiveStart] != want:
+		return LiveGateState{State: "unsupported", Reason: fmt.Sprintf("VPS %s 上报的 live.start 版本为 %d，需要版本 %d", caps.Version, caps.Tasks[contracts.ActionLiveStart], want)}
 	}
+	action, err := s.enqueueWorkerTask(ctx, id, contracts.ActionLiveStart, map[string]any{"seconds": liveLease}, time.Duration(liveLease)*time.Second)
+	s.live.mu.Lock()
+	g.started = time.Now()
+	g.requestError = ""
+	g.actionID = 0
+	if err != nil {
+		g.requestError = "请求实时上报失败：" + redact(err.Error())
+	} else {
+		g.actionID = action.ID
+	}
+	failure := g.requestError
+	s.live.mu.Unlock()
+	if fresh {
+		return LiveGateState{State: "receiving"}
+	}
+	if failure != "" {
+		return LiveGateState{State: "error", Reason: failure}
+	}
+	return LiveGateState{State: "requested", Reason: "实时上报已请求，等待可计算速率的样本"}
 }
 
 // agentLive 收 Gate 的实时上报。

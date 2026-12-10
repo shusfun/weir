@@ -11,12 +11,17 @@ import (
 // DisplaySummary is safe to embed in user-facing choices. It contains no
 // credentials, source members, or administrator exit endpoints.
 type DisplaySummary struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
-	Region string `json:"region"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Region  string `json:"region"`
+	Country string `json:"country,omitempty"`
 }
 
 func (s *Server) exitPlace(ctx context.Context, e *ent.Exit) geoPlace {
+	return s.exitPlaceThroughNodes(ctx, e, map[int]bool{})
+}
+
+func (s *Server) exitPlaceThroughNodes(ctx context.Context, e *ent.Exit, seen map[int]bool) geoPlace {
 	if e == nil {
 		return geoPlace{Why: "没有出口"}
 	}
@@ -25,6 +30,17 @@ func (s *Server) exitPlace(ctx context.Context, e *ent.Exit) geoPlace {
 			return s.locate(ctx, g.PublicHost)
 		}
 		return geoPlace{Why: "VPS 不存在"}
+	}
+	if e.Kind == "node" && e.ExitNodeID != nil && !seen[*e.ExitNodeID] && len(seen) < 8 {
+		seen[*e.ExitNodeID] = true
+		if n, err := s.Store.Ent.Node.Get(ctx, *e.ExitNodeID); err == nil {
+			if downstream, err := s.Store.Ent.Exit.Get(ctx, n.ExitID); err == nil {
+				if place, ok := s.observedExitPlace(ctx, downstream, n.GateID); ok {
+					return place
+				}
+				return s.exitPlaceThroughNodes(ctx, downstream, seen)
+			}
+		}
 	}
 	return geoPlace{Why: "落地位置按测试位置分别记录"}
 }
@@ -57,7 +73,7 @@ func (s *Server) exitSummary(ctx context.Context, e *ent.Exit, chainName string)
 	if name == "" {
 		name = subscriptionPlace(p)
 	}
-	return DisplaySummary{Name: name, Kind: kind, Region: subscriptionPlace(p)}
+	return DisplaySummary{Name: name, Kind: kind, Region: subscriptionPlace(p), Country: placeCountry(p)}
 }
 
 func (s *Server) exitSummaryOnGate(ctx context.Context, e *ent.Exit, chainName string, gateID int) DisplaySummary {
@@ -71,13 +87,79 @@ func (s *Server) exitSummaryOnGate(ctx context.Context, e *ent.Exit, chainName s
 	}
 	region := subscriptionPlace(place)
 	summary.Region = region
+	summary.Country = placeCountry(place)
 	if strings.TrimSpace(summary.Name) == "" || summary.Name == "地区未知" {
 		summary.Name = region
 	}
 	return summary
 }
 
+func (s *Server) isDefaultDirectNodeName(ctx context.Context, n *ent.Node, g *ent.Gate, e *ent.Exit) bool {
+	if n == nil || g == nil || e != nil && e.Kind != "freedom" {
+		return false
+	}
+	name, gateName := strings.TrimSpace(n.Name), strings.TrimSpace(g.Name)
+	if name == "" || name == gateName {
+		return true
+	}
+	if n.Preset == "" {
+		return false
+	}
+	preset, ok := s.presetByID(ctx, n.Preset)
+	return ok && name == gateName+" "+preset.Name
+}
+
+func nodeShortTransportTag(n *ent.Node) string {
+	if n == nil {
+		return ""
+	}
+	switch {
+	case n.Security == "reality":
+		return "REALITY"
+	case n.Protocol == "hysteria2":
+		return "Hy2"
+	case n.Protocol == "tuic":
+		return "TUIC"
+	case n.Protocol == "anytls":
+		return "AnyTLS"
+	case n.Protocol == "shadowtls":
+		return "ShadowTLS"
+	case n.Protocol == "wireguard":
+		return "WG"
+	case n.Protocol == "shadowsocks":
+		return "SS2022"
+	case n.Protocol == "socks":
+		return "SOCKS5"
+	case n.Protocol == "http":
+		return "HTTP"
+	case n.Protocol == "vmess" && n.Network == "ws":
+		return "VMess-WS"
+	case n.Protocol == "trojan" && n.Network == "ws":
+		return "Trojan-WS"
+	case n.Protocol == "trojan" && n.Network == "grpc":
+		return "Trojan-gRPC"
+	case n.Network == "xhttp":
+		return "XHTTP"
+	case n.Network == "grpc":
+		return "gRPC"
+	case n.Network == "ws":
+		return "WS"
+	case n.Protocol == "trojan":
+		return "Trojan"
+	case n.Protocol == "vless":
+		return "VLESS"
+	case n.Protocol == "vmess":
+		return "VMess"
+	default:
+		return ""
+	}
+}
+
 func (s *Server) nodeDisplayName(ctx context.Context, n *ent.Node, g *ent.Gate, e *ent.Exit, ch *ent.Chain) string {
+	return s.nodeDisplayNameWithDefault(ctx, n, g, e, ch, s.isDefaultDirectNodeName(ctx, n, g, e))
+}
+
+func (s *Server) nodeDisplayNameWithDefault(ctx context.Context, n *ent.Node, g *ent.Gate, e *ent.Exit, ch *ent.Chain, defaultName bool) string {
 	if e != nil && e.Kind != "freedom" {
 		fallback := ""
 		if ch != nil && e.PolicyType == "" {
@@ -87,20 +169,43 @@ func (s *Server) nodeDisplayName(ctx context.Context, n *ent.Node, g *ent.Gate, 
 		if g != nil {
 			gid = g.ID
 		}
-		name := s.exitSummaryOnGate(ctx, e, fallback, gid).Name
-		// 链式线路写成「入口 VPS > 代理」：同一个代理挂在多台 VPS 上时，订阅和分组里能分清走哪台。
+		summary := s.exitSummaryOnGate(ctx, e, fallback, gid)
+		name := summary.Name
 		if g != nil && strings.TrimSpace(g.Name) != "" {
-			return strings.TrimSpace(g.Name) + " > " + name
+			name = strings.TrimSpace(g.Name) + " → " + name
 		}
-		return name
+		return countryFlag(summary.Country) + summary.Region + " · " + name
 	}
-	if n != nil && strings.TrimSpace(n.Name) != "" {
-		return strings.TrimSpace(n.Name)
+	var place geoPlace
+	var name string
+	if n != nil {
+		name = strings.TrimSpace(n.Name)
 	}
 	if g != nil {
-		return subscriptionPlace(s.locate(ctx, g.PublicHost))
+		place = s.locate(ctx, g.PublicHost)
+		if name == "" || defaultName {
+			name = strings.TrimSpace(g.Name)
+		}
 	}
-	return "地区未知"
+	region := countryFlag(placeCountry(place)) + subscriptionPlace(place)
+	if name == "" {
+		return region
+	}
+	return region + " · " + name
+}
+
+func placeCountry(p geoPlace) string {
+	if !p.Known {
+		return ""
+	}
+	return strings.ToUpper(p.Country)
+}
+
+func countryFlag(code string) string {
+	if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+		return ""
+	}
+	return string([]rune{0x1F1E6 + rune(code[0]-'A'), 0x1F1E6 + rune(code[1]-'A')}) + " "
 }
 
 func (s *Server) nodeChoice(ctx context.Context, n *ent.Node, g *ent.Gate, ch *ent.Chain) map[string]any {

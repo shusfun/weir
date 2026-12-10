@@ -214,6 +214,47 @@ func (_u *NodeUpdate) ClearCertID() *NodeUpdate {
 	return _u
 }
 
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (_u *NodeUpdate) SetEdgePoolID(v int) *NodeUpdate {
+	_u.mutation.ResetEdgePoolID()
+	_u.mutation.SetEdgePoolID(v)
+	return _u
+}
+
+// SetNillableEdgePoolID sets the "edge_pool_id" field if the given value is not nil.
+func (_u *NodeUpdate) SetNillableEdgePoolID(v *int) *NodeUpdate {
+	if v != nil {
+		_u.SetEdgePoolID(*v)
+	}
+	return _u
+}
+
+// AddEdgePoolID adds value to the "edge_pool_id" field.
+func (_u *NodeUpdate) AddEdgePoolID(v int) *NodeUpdate {
+	_u.mutation.AddEdgePoolID(v)
+	return _u
+}
+
+// ClearEdgePoolID clears the value of the "edge_pool_id" field.
+func (_u *NodeUpdate) ClearEdgePoolID() *NodeUpdate {
+	_u.mutation.ClearEdgePoolID()
+	return _u
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (_u *NodeUpdate) SetEdgeMode(v string) *NodeUpdate {
+	_u.mutation.SetEdgeMode(v)
+	return _u
+}
+
+// SetNillableEdgeMode sets the "edge_mode" field if the given value is not nil.
+func (_u *NodeUpdate) SetNillableEdgeMode(v *string) *NodeUpdate {
+	if v != nil {
+		_u.SetEdgeMode(*v)
+	}
+	return _u
+}
+
 // SetEnabled sets the "enabled" field.
 func (_u *NodeUpdate) SetEnabled(v bool) *NodeUpdate {
 	_u.mutation.SetEnabled(v)
@@ -322,6 +363,11 @@ func (_u *NodeUpdate) check() error {
 			return &ValidationError{Name: "security", err: fmt.Errorf(`ent: validator failed for field "Node.security": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.EdgeMode(); ok {
+		if err := node.EdgeModeValidator(v); err != nil {
+			return &ValidationError{Name: "edge_mode", err: fmt.Errorf(`ent: validator failed for field "Node.edge_mode": %w`, err)}
+		}
+	}
 	if _u.mutation.ExitCleared() && len(_u.mutation.ExitIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "Node.exit"`)
 	}
@@ -396,6 +442,18 @@ func (_u *NodeUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.CertIDCleared() {
 		_spec.ClearField(node.FieldCertID, field.TypeInt)
+	}
+	if value, ok := _u.mutation.EdgePoolID(); ok {
+		_spec.SetField(node.FieldEdgePoolID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedEdgePoolID(); ok {
+		_spec.AddField(node.FieldEdgePoolID, field.TypeInt, value)
+	}
+	if _u.mutation.EdgePoolIDCleared() {
+		_spec.ClearField(node.FieldEdgePoolID, field.TypeInt)
+	}
+	if value, ok := _u.mutation.EdgeMode(); ok {
+		_spec.SetField(node.FieldEdgeMode, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
@@ -636,6 +694,47 @@ func (_u *NodeUpdateOne) ClearCertID() *NodeUpdateOne {
 	return _u
 }
 
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (_u *NodeUpdateOne) SetEdgePoolID(v int) *NodeUpdateOne {
+	_u.mutation.ResetEdgePoolID()
+	_u.mutation.SetEdgePoolID(v)
+	return _u
+}
+
+// SetNillableEdgePoolID sets the "edge_pool_id" field if the given value is not nil.
+func (_u *NodeUpdateOne) SetNillableEdgePoolID(v *int) *NodeUpdateOne {
+	if v != nil {
+		_u.SetEdgePoolID(*v)
+	}
+	return _u
+}
+
+// AddEdgePoolID adds value to the "edge_pool_id" field.
+func (_u *NodeUpdateOne) AddEdgePoolID(v int) *NodeUpdateOne {
+	_u.mutation.AddEdgePoolID(v)
+	return _u
+}
+
+// ClearEdgePoolID clears the value of the "edge_pool_id" field.
+func (_u *NodeUpdateOne) ClearEdgePoolID() *NodeUpdateOne {
+	_u.mutation.ClearEdgePoolID()
+	return _u
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (_u *NodeUpdateOne) SetEdgeMode(v string) *NodeUpdateOne {
+	_u.mutation.SetEdgeMode(v)
+	return _u
+}
+
+// SetNillableEdgeMode sets the "edge_mode" field if the given value is not nil.
+func (_u *NodeUpdateOne) SetNillableEdgeMode(v *string) *NodeUpdateOne {
+	if v != nil {
+		_u.SetEdgeMode(*v)
+	}
+	return _u
+}
+
 // SetEnabled sets the "enabled" field.
 func (_u *NodeUpdateOne) SetEnabled(v bool) *NodeUpdateOne {
 	_u.mutation.SetEnabled(v)
@@ -757,6 +856,11 @@ func (_u *NodeUpdateOne) check() error {
 			return &ValidationError{Name: "security", err: fmt.Errorf(`ent: validator failed for field "Node.security": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.EdgeMode(); ok {
+		if err := node.EdgeModeValidator(v); err != nil {
+			return &ValidationError{Name: "edge_mode", err: fmt.Errorf(`ent: validator failed for field "Node.edge_mode": %w`, err)}
+		}
+	}
 	if _u.mutation.ExitCleared() && len(_u.mutation.ExitIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "Node.exit"`)
 	}
@@ -848,6 +952,18 @@ func (_u *NodeUpdateOne) sqlSave(ctx context.Context) (_node *Node, err error) {
 	}
 	if _u.mutation.CertIDCleared() {
 		_spec.ClearField(node.FieldCertID, field.TypeInt)
+	}
+	if value, ok := _u.mutation.EdgePoolID(); ok {
+		_spec.SetField(node.FieldEdgePoolID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedEdgePoolID(); ok {
+		_spec.AddField(node.FieldEdgePoolID, field.TypeInt, value)
+	}
+	if _u.mutation.EdgePoolIDCleared() {
+		_spec.ClearField(node.FieldEdgePoolID, field.TypeInt)
+	}
+	if value, ok := _u.mutation.EdgeMode(); ok {
+		_spec.SetField(node.FieldEdgeMode, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)

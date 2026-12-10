@@ -36,14 +36,17 @@ function KernelTimeline({ events }: { events?: KernelEvent[] }) {
 }
 // VPS 详情：主机观测（缺失显示「未知」）、本机其他程序占用的端口、内核版本锁定、内核诊断 / 重启、节点出口关系。
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "../lib/query";
-import { Badge, Button, Card, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, Timeline, TimelineItem, useConfirm } from "@weir/ui";
+import { Badge, Button, Card, Collapsible, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
+import { GateLifecycle } from "./gate-delete";
+import { useCloudflareSettings } from "./cloudflare-settings";
+import { GateServerRoutes } from "../pages/exits";
 import { GateHealthList, healthItems } from "./gate-health";
 import { confidenceText, reopenDrafts, useDrafts } from "./draft-confirm";
 import { isRelayNode, objectStatus, protocolNames, relativeTime } from "../lib/core";
 import { ExpiryBadge } from "./expiry-fields";
-import { api } from "../api";
+import { api, clause } from "../api";
 import { useRowAction } from "../lib/action";
 import { GateUpdateLine, gateLags } from "./gate-version";
 import { ActionsWait } from "./wait";
@@ -73,6 +76,16 @@ export const pct = (v: unknown) => (typeof v === "number" ? v.toFixed(1) + "%" :
 export const size = (v: unknown) => (typeof v === "number" ? bytes(v) : unknown);
 const uptime = (v: unknown) => (typeof v === "number" ? `${Math.floor(v / 86400)} 天 ${Math.floor((v % 86400) / 3600)} 小时` : unknown);
 
+function isIpLiteral(raw?: string | null): boolean {
+  const s = (raw ?? "").trim();
+  if (!s) return false;
+  const bare = s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(bare)) {
+    return bare.split(".").every((part) => Number(part) <= 255);
+  }
+  return bare.includes(":") && /^[0-9a-fA-F:]+$/.test(bare);
+}
+
 export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gate & { listening_ports?: Port[]; kernel_pins?: Record<string, string>; xray_stats_port?: number; singbox_stats_port?: number }; nodes: NodeItem[]; close: () => void; layout?: "sheet" | "page" }) {
   const [params, setParams] = useSearchParams();
   const tabKey = layout === "page" ? "tab" : "detail_tab";
@@ -80,6 +93,8 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
   const setTab = (value: string) => setParams(p => { p.set(tabKey, value); return p; }, { replace: true });
   useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", kernels: "内核", certs: "证书", health: "体检", laya: "Laya", timeline: "断线时间线" } as Record<string, string>)[tab] } });
   const drafts = useDrafts();
+  const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
+  const showLaya = Boolean(gate.laya?.state === "active" || gate.laya?.state === "stopped" || laya.data?.enabled || tab === "laya");
   const confirm = useConfirm();
   const kernels = useQuery({ queryKey: ["kernels"], queryFn: async () => (await api("/admin/kernels")).kernels as Record<string, KernelInfo> });
   const [pins, setPins] = useState<Record<string, string>>(gate.kernel_pins ?? {});
@@ -90,6 +105,115 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
   const own = new Set([...nodes.filter((n) => n.gate_id === gate.id && n.port != null).map((n) => n.port as number), gate.xray_stats_port ?? 0, gate.singbox_stats_port ?? 0]);
   const foreign = (gate.listening_ports ?? []).filter((p) => !own.has(p.port));
   const { run, isBusy, waitFor } = useRowAction<string>();
+  const cf = useCloudflareSettings(true);
+  const cfAction = useRowAction<string>({ invalidate: [["gates"], ["cloudflare-settings"]] });
+  const [originIp, setOriginIp] = useState("");
+  const [cfError, setCfError] = useState("");
+  useEffect(() => {
+    setOriginIp("");
+    setCfError("");
+  }, [gate.id]);
+  const cfRecord = cf.data?.managed_records?.[String(gate.id)];
+  const boundHost = gate.cf_dns_hostname || cfRecord?.hostname || "";
+  const showCfDns = Boolean(cf.error || cf.data?.enabled || gate.cf_dns_hostname || cfRecord);
+  const gateActive = gate.status === "active";
+  const hostIsIp = isIpLiteral(gate.public_host);
+  const trimmedOriginIp = originIp.trim();
+
+  const bindOrSyncCfDns = async (mode: "bind" | "sync") => {
+    if (!gateActive) return;
+    setCfError("");
+    const hasManualIp = Boolean(trimmedOriginIp);
+    const payload = hasManualIp ? { origin_ip: trimmedOriginIp } : {};
+    const okMsg =
+      mode === "bind"
+        ? "已绑定 Cloudflare 橙云域名"
+        : hasManualIp
+          ? "已更新 Cloudflare 回源 IP"
+          : "已同步 Cloudflare DNS 解析记录";
+    const failMsg =
+      mode === "bind"
+        ? "绑定 Cloudflare 橙云域名失败"
+        : hasManualIp
+          ? "更新 Cloudflare 回源 IP 失败"
+          : "同步 Cloudflare DNS 记录失败";
+    const waitMsg =
+      mode === "bind"
+        ? `正在为 ${gate.name} 绑定 Cloudflare 橙云域名`
+        : hasManualIp
+          ? `正在更新 ${gate.name} 的 Cloudflare 回源 IP`
+          : `正在同步 ${gate.name} 的 Cloudflare DNS 记录`;
+    await cfAction.run(
+      mode,
+      async () => {
+        try {
+          await api(`/admin/gates/${gate.id}/cf-dns`, "POST", payload);
+          if (hasManualIp || mode === "bind") setOriginIp("");
+        } catch (err) {
+          setCfError(err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+      },
+      okMsg,
+      {
+        fail: failMsg,
+        wait: { label: waitMsg, max: 20 },
+      },
+    );
+  };
+
+  const restoreAutoCfDns = async () => {
+    if (!gateActive) return;
+    setCfError("");
+    await cfAction.run(
+      "auto",
+      async () => {
+        try {
+          await api(`/admin/gates/${gate.id}/cf-dns`, "POST", { origin_ip: "" });
+          setOriginIp("");
+        } catch (err) {
+          setCfError(err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+      },
+      "已恢复跟随 VPS 公网地址自动解析",
+      {
+        fail: "恢复自动解析失败",
+        wait: { label: `正在为 ${gate.name} 恢复自动解析`, max: 20 },
+      },
+    );
+  };
+
+  const unbindCfDns = async () => {
+    if (
+      !(await confirm({
+        title: `解绑「${gate.name}」的 Cloudflare 橙云域名？`,
+        description: `将移除托管 DNS 记录「${boundHost}」；已关联此域名的优选节点回源地址需同步调整。`,
+        confirmText: "确认解绑",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    setCfError("");
+    await cfAction.run(
+      "unbind",
+      async () => {
+        try {
+          await api(`/admin/gates/${gate.id}/cf-dns`, "DELETE");
+          setOriginIp("");
+        } catch (err) {
+          setCfError(err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+      },
+      "已解绑 Cloudflare 橙云域名",
+      {
+        fail: "解绑 Cloudflare 橙云域名失败",
+        wait: { label: `正在解绑 ${gate.name} 的 Cloudflare DNS 记录`, max: 20 },
+      },
+    );
+  };
   const mine = nodes.filter((n) => n.gate_id === gate.id);
   const exitName = (n: NodeItem) => {
     if (n.exit.kind === "freedom") return "直连";
@@ -112,7 +236,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               <TabsTab value="kernels">内核</TabsTab>
               <TabsTab value="certs">证书</TabsTab>
               <TabsTab value="health">体检</TabsTab>
-              <TabsTab value="laya">Laya</TabsTab>
+              {showLaya && <TabsTab value="laya">Laya</TabsTab>}
               <TabsTab value="timeline">断线时间线</TabsTab>
             </TabsList>
             <TabsPanel value="health">
@@ -124,9 +248,9 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
                 <Card className="overflow-hidden p-0"><GateHealthList health={h.health} /></Card>
               </div>
             </TabsPanel>
-            <TabsPanel value="laya" className="stack">
+            {showLaya && <TabsPanel value="laya" className="stack">
               <GateLayaStatus gateId={gate.id} colocated={Boolean(gate.colocated)} />
-            </TabsPanel>
+            </TabsPanel>}
             <TabsPanel value="timeline" className="stack">
               <KernelTimeline events={gate.kernel_events} />
             </TabsPanel>
@@ -157,6 +281,155 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
           <SectionHeader flush title="其他程序占用的端口" />
           {foreign.length === 0 ? <small>{gate.listening_ports ? "没有" : unknown}</small> : (
             <div className="flex flex-wrap gap-1.5">{foreign.map((p) => <Badge key={p.proto + p.port} variant="soft" tone="neutral">{p.port}/{p.proto}{p.process ? ` ${p.process}` : ""}</Badge>)}</div>
+          )}
+          {showCfDns && (
+            <div className="stack">
+              <SectionHeader
+                flush
+                title="Cloudflare 橙云托管域名"
+                description="用于 CF 优选节点的橙云代理回源；可在 Cloudflare 设置统一管理泛域名证书"
+                actions={
+                  <TextLink render={<Link to="/system?setting=cloudflare" onClick={layout === "sheet" ? close : undefined} />}>
+                    Cloudflare 设置
+                  </TextLink>
+                }
+              />
+              {cf.error && (
+                <Notice tone="bad">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>读取 Cloudflare 托管配置失败：{clause(cf.error)}</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={cf.isFetching}
+                      busy={cf.isFetching}
+                      busyText="正在重试…"
+                      onClick={() => void cf.refetch()}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                </Notice>
+              )}
+              {boundHost ? (
+                <div className="stack-tight rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="break-all font-[family-name:var(--weir-mono)] text-body text-[var(--weir-ink)]">{boundHost}</code>
+                      <Badge variant="status" tone="ok">已绑定</Badge>
+                      {cfRecord && (
+                        <Badge variant="soft" tone={cfRecord.manual_origin ? "warn" : "neutral"}>
+                          {cfRecord.manual_origin ? "手动指定源站 IP" : "跟随 VPS 公网地址自动解析"}
+                        </Badge>
+                      )}
+                    </div>
+                    {cfRecord?.ip ? (
+                      <small className="block text-[var(--weir-ink-3)]">当前回源 IP：{cfRecord.ip}</small>
+                    ) : !cfRecord && cf.error ? (
+                      <small className="block text-[var(--weir-ink-3)]">解析记录详情未知，请重试读取 Cloudflare 配置</small>
+                    ) : null}
+                  </div>
+                  <Field
+                    label="更新源站公网 IP（选填）"
+                    name="origin_ip"
+                    hint="留空保持当前回源方式并重同步；填入新公网 IP 将切换为手动指定"
+                  >
+                    <Input
+                      autoComplete="off"
+                      className="font-[family-name:var(--weir-mono)]"
+                      placeholder={cfRecord?.ip || (hostIsIp ? gate.public_host : "例如 203.0.113.10")}
+                      value={originIp}
+                      disabled={!gateActive || cfAction.isBusy()}
+                      onChange={(e) => {
+                        setOriginIp(e.target.value);
+                        if (cfError) setCfError("");
+                      }}
+                    />
+                  </Field>
+                  <ActionGroup>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={cfAction.isBusy() || !gateActive}
+                      busy={cfAction.isBusy("sync")}
+                      busyText={trimmedOriginIp ? "正在更新…" : "正在同步…"}
+                      onClick={() => void bindOrSyncCfDns("sync")}
+                    >
+                      {trimmedOriginIp ? "更新回源 IP" : "同步解析记录"}
+                    </Button>
+                    {cfRecord?.manual_origin && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={cfAction.isBusy() || !gateActive}
+                        busy={cfAction.isBusy("auto")}
+                        busyText="正在恢复…"
+                        onClick={() => void restoreAutoCfDns()}
+                      >
+                        恢复自动解析
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={cfAction.isBusy()}
+                      busy={cfAction.isBusy("unbind")}
+                      busyText="正在解绑…"
+                      onClick={() => void unbindCfDns()}
+                    >
+                      解绑橙云域名
+                    </Button>
+                  </ActionGroup>
+                  <ActionsWait wait={cfAction.waitFor("sync") || cfAction.waitFor("auto") || cfAction.waitFor("unbind")} />
+                </div>
+              ) : cf.data?.enabled ? (
+                <div className="stack-tight">
+                  <Field
+                    label="指定源站公网 IP（选填）"
+                    name="origin_ip"
+                    hint={
+                      hostIsIp
+                        ? "留空则使用当前 VPS 公网地址"
+                        : gate.public_host?.trim()
+                          ? "当前 VPS 公网地址为域名，默认自动解析；也可手动指定源站公网 IP"
+                          : "当前 VPS 尚未设置公网地址，可在此手动指定源站公网 IP"
+                    }
+                  >
+                    <Input
+                      autoComplete="off"
+                      className="font-[family-name:var(--weir-mono)]"
+                      placeholder={hostIsIp ? gate.public_host : "例如 203.0.113.10"}
+                      value={originIp}
+                      disabled={!gateActive || cfAction.isBusy()}
+                      onChange={(e) => {
+                        setOriginIp(e.target.value);
+                        if (cfError) setCfError("");
+                      }}
+                    />
+                  </Field>
+                  <ActionGroup>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={cfAction.isBusy() || !gateActive}
+                      busy={cfAction.isBusy("bind")}
+                      busyText="正在绑定…"
+                      onClick={() => void bindOrSyncCfDns("bind")}
+                    >
+                      绑定橙云回源域名
+                    </Button>
+                    <ActionsWait wait={cfAction.waitFor("bind")} />
+                  </ActionGroup>
+                </div>
+              ) : null}
+              {!gateActive && (
+                <Notice tone="warn">VPS 已停用身份，需在有效状态下才能绑定或更新。</Notice>
+              )}
+              {cfError && (
+                <Notice tone="bad">{cfError}</Notice>
+              )}
+            </div>
           )}
           <GateBrowserTest gateId={gate.id} />
             </TabsPanel>
@@ -196,12 +469,14 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
             <TabsPanel value="nodes" className="stack">
           <PendingExits all gateId={gate.id} />
           <div className="flex flex-wrap justify-end gap-1.5">
-            <Button size="sm" variant="outline" onClick={() => navigate("/proxies")}>管理代理</Button>
-            <Button size="sm" variant="outline" onClick={() => navigate(`/rules?gate=${gate.id}`)}>分流规则</Button>
+            <Button size="sm" variant="outline" onClick={() => navigate("/proxies")}>管理落地代理</Button>
           </div>
           <GateManagement gate={gate} nodes={nodes} compact />
           <SectionHeader flush title="链路拓扑" />
           <GateTopology gateId={gate.id} />
+          <Collapsible variant="section" title="服务端路由（高级）" summary="按域名或 IP 在当前 VPS 出站前强制指定出口">
+            <GateServerRoutes gate={gate} />
+          </Collapsible>
             </TabsPanel>
           </Tabs>
         </div>
@@ -213,7 +488,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
         <ObjectHeader
           back={<Link to="/gates">VPS 与节点</Link>}
           crumb={gate.name}
-          actions={<Button variant="outline" onClick={() => setTab("nodes")}>管理节点与 VPS</Button>}
+          actions={<ActionGroup wrap><Button variant="outline" onClick={() => setTab("nodes")}>管理节点与 VPS</Button><GateLifecycle gate={gate} size="default" onDeleted={() => navigate("/gates", { replace: true })} /></ActionGroup>}
           tone={objectStatus(gate.object_state)[1]}
           status={`${objectStatus(gate.object_state)[0]} · ${gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"} · Gate ${gate.version || "版本未知"}`}
           title={gate.name}
@@ -230,6 +505,9 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
       <DialogContent size="xl">
         <DialogTitle>{gate.name}</DialogTitle>
         <DialogDescription>{gate.object_state?.reason || "当前状态未知"} · 最近心跳 {date(gate.last_seen_at)}</DialogDescription>
+        <div className="flex flex-wrap items-center justify-end gap-2 px-4">
+          <GateLifecycle gate={gate} size="sm" onDeleted={close} />
+        </div>
         {body}
       </DialogContent>
     </Dialog>

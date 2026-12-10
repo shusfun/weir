@@ -74,7 +74,7 @@ export function PlanForm({ value, nodes, profiles, close, saved }: { value: Plan
             )}
             {profiles.length > 0 && (
               <div className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
-                <div className="mb-2 text-fine font-semibold text-[var(--weir-ink-2)]">附加外部订阅组（已选 {grant.profile_ids?.length ?? 0}）</div>
+                <div className="mb-2 text-fine font-semibold text-[var(--weir-ink-2)]">附加机场订阅组（已选 {grant.profile_ids?.length ?? 0}）</div>
                 <div className="grid max-h-36 gap-2 overflow-y-auto">
                   {profiles.map((g) => (
                     <CheckboxField key={g.id} label={g.name} checked={grant.profile_ids?.includes(g.id) ?? false} onCheckedChange={(v) => pick("profile_ids", g.id, v)} />

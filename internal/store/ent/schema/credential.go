@@ -16,6 +16,7 @@ type Credential struct{ ent.Schema }
 func (Credential) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int("node_id"),
+		field.String("edge_entry_id").MaxLen(64).Optional().Nillable(),
 		field.Int("link_id").Optional().Nillable(),
 		field.Int("chain_id").Optional().Nillable(),
 		field.Int("user_id").Optional().Nillable(),
@@ -37,5 +38,5 @@ func (Credential) Fields() []ent.Field {
 }
 
 func (Credential) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("node_id"), index.Fields("link_id"), index.Fields("user_id")}
+	return []ent.Index{index.Fields("node_id", "edge_entry_id"), index.Fields("link_id"), index.Fields("user_id")}
 }

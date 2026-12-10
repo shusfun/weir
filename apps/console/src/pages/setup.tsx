@@ -1,6 +1,7 @@
 import { useConsoleContext } from "../lib/console-context";
 import { useEffect, useId, useRef, useState } from "react";
 import { BrandMark } from "../components/brand-mark";
+import { useBrand, useDocumentTitle } from "../lib/brand";
 import {
   ArrowLeft,
   ArrowRight,
@@ -76,6 +77,8 @@ const sslLabels: Record<string, string> = {
 };
 export function SetupPage({ done }: { done: () => void }) {
   useConsoleContext({ page: "初始化" });
+  const brand = useBrand();
+  useDocumentTitle("初始化");
   const id = useId();
   const [step, setStep] = useState(0),
     [token, setToken] = useState("");
@@ -278,7 +281,7 @@ export function SetupPage({ done }: { done: () => void }) {
         <header className="setup-heading">
           <div className="auth-brand">
             <BrandMark />
-            <strong>Weir</strong>
+            <strong className="min-w-0 truncate" title={brand.name}>{brand.name}</strong>
           </div>
           <h1>初始化你的控制中心</h1>
           <p>选择存储，创建管理员后完成安装。</p>

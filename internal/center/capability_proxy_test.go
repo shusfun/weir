@@ -127,7 +127,7 @@ func TestProxyCapabilities(t *testing.T) {
 	if text, _ := toolText(t, h, m.webToken, "get_proxy", map[string]any{"user_id": uid}); strings.Contains(text, "HOME-SECRET") {
 		t.Fatalf("get_proxy leaks exit password: %s", text)
 	}
-	if code, uris := subLinks(t, dave, tok); code != 200 || len(uris) != 1 || !strings.Contains(uris[0], "%5B%E9%93%BE%E5%BC%8F%5D") {
+	if code, uris := subLinks(t, dave, tok); code != 200 || len(uris) != 1 || !strings.Contains(uris[0], "%E2%86%92") {
 		t.Fatalf("sub after type_exit = %d %v", code, uris)
 	}
 

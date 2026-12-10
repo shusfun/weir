@@ -1,4 +1,4 @@
-// Package acme 是只支持 HTTP-01 的最小 ACME（RFC 8555）客户端。
+// Package acme 支持 HTTP-01 和 DNS-01 的 ACME（RFC 8555）签发。
 // 自己实现而不用 x/crypto/acme：Let's Encrypt 的 IP 证书必须以 shortlived profile 下单（ACME profiles 扩展），
 // x/crypto/acme 不支持指定 profile。
 package acme
@@ -287,6 +287,28 @@ type Challenge struct {
 // Issue 为一个域名或 IP 申请证书：responder 负责让验证路径返回 KeyAuth（返回后才通知 CA 验证）。
 // profile 为空时不指定；IP 证书须用 ProfileShortLived。返回证书链与新私钥（PEM）。
 func (c *Client) Issue(ctx context.Context, identifier, profile string, responder func(context.Context, Challenge) error) (string, string, error) {
+	return c.issue(ctx, identifier, profile, "http-01", func(ctx context.Context, token string) error {
+		return responder(ctx, Challenge{Token: token, KeyAuth: c.KeyAuthorization(token)})
+	})
+}
+
+type DNSChallenge struct {
+	Token          string
+	TXTRecord      string
+	TXTDigestValue string
+}
+
+func (c *Client) IssueDNS01(ctx context.Context, identifier string, responder func(context.Context, DNSChallenge) error) (string, string, error) {
+	if net.ParseIP(identifier) != nil {
+		return "", "", errors.New("acme: DNS-01 requires a DNS identifier")
+	}
+	return c.issue(ctx, identifier, "", "dns-01", func(ctx context.Context, token string) error {
+		sum := sha256.Sum256([]byte(c.KeyAuthorization(token)))
+		return responder(ctx, DNSChallenge{Token: token, TXTRecord: "_acme-challenge." + strings.TrimPrefix(identifier, "*."), TXTDigestValue: b64(sum[:])})
+	})
+}
+
+func (c *Client) issue(ctx context.Context, identifier, profile, method string, responder func(context.Context, string) error) (string, string, error) {
 	if err := c.register(ctx); err != nil {
 		return "", "", err
 	}
@@ -316,14 +338,14 @@ func (c *Client) Issue(ctx context.Context, identifier, profile string, responde
 		}
 		var url, token string
 		for _, ch := range a.Challenges {
-			if ch.Type == "http-01" {
+			if ch.Type == method {
 				url, token = ch.URL, ch.Token
 			}
 		}
 		if url == "" {
-			return "", "", errors.New("acme: CA offered no http-01 challenge")
+			return "", "", fmt.Errorf("acme: CA offered no %s challenge", method)
 		}
-		if err = responder(ctx, Challenge{Token: token, KeyAuth: c.KeyAuthorization(token)}); err != nil {
+		if err = responder(ctx, token); err != nil {
 			return "", "", err
 		}
 		if _, _, err = c.post(ctx, url, map[string]any{}, nil); err != nil {

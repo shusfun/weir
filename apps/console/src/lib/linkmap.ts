@@ -87,6 +87,11 @@ export interface Rate {
   up: number;
   down: number;
 }
+export type GateLiveStateKind = "receiving" | "requested" | "unsupported" | "offline" | "error";
+export interface GateLiveState {
+  state: GateLiveStateKind;
+  reason: string;
+}
 interface LiveEvent {
   gate: number;
   at: number;
@@ -111,6 +116,7 @@ export class LiveStore {
   nets = new Map<number, Series>();
   active = new Map<string, number>();
   gateAt = new Map<number, number>(); // 每台 Gate 最近一帧的时间
+  liveStates = new Map<number, GateLiveState>();
   pulses: { gate: number; at: number }[] = [];
   // connected：收到过 hello 且 35 秒内收到过任何消息（中心每 15 秒推一次 ping；反代可能不把断开传给浏览器）。
   private open = false;
@@ -135,6 +141,18 @@ export class LiveStore {
       s.at.shift();
       s.v.shift();
     }
+  }
+
+  setLiveStates(states?: Record<string, GateLiveState> | null) {
+    if (!states) return;
+    for (const [key, value] of Object.entries(states)) {
+      const id = Number(key);
+      if (Number.isFinite(id) && value) this.liveStates.set(id, value);
+    }
+  }
+
+  liveStateOf(gate: number): GateLiveState | undefined {
+    return this.liveStates.get(gate);
   }
 
   // ingest 收一帧；pathIds / exitIds 是这台 Gate 上应该有的对象（没出现的记为 null）。
@@ -198,12 +216,27 @@ export function useLinkMap(admin: boolean) {
       store.current.heardAt = Date.now();
       es = new EventSource(base + "/live");
       es.addEventListener("hello", (e) => {
-        const h = JSON.parse((e as MessageEvent).data);
+        const h = JSON.parse((e as MessageEvent).data) as {
+          version?: string;
+          stale_ms?: number;
+          every_ms?: number;
+          live_states?: Record<string, GateLiveState>;
+        };
         store.current.connected = true;
         store.current.staleMs = h.stale_ms ?? 10_000;
         store.current.everyMs = h.every_ms ?? 2_000;
+        if (h.live_states) {
+          store.current.setLiveStates(h.live_states);
+          setTick((n) => n + 1);
+        }
         wait = 2000;
-        if (mapRef.current && h.version !== mapRef.current.version) void load();
+        if (mapRef.current && h.version && h.version !== mapRef.current.version) void load();
+      });
+      es.addEventListener("state", (e) => {
+        const payload = JSON.parse((e as MessageEvent).data) as { live_states?: Record<string, GateLiveState> };
+        store.current.setLiveStates(payload.live_states);
+        store.current.heardAt = Date.now();
+        setTick((n) => n + 1);
       });
       es.addEventListener("frame", (e) => {
         const ev = JSON.parse((e as MessageEvent).data) as LiveEvent;
@@ -260,6 +293,28 @@ export function rateText(v: number | null | undefined) {
     i++;
   }
   return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}
+
+const liveStateLabels: Record<GateLiveStateKind, string> = {
+  receiving: "正在接收上报",
+  requested: "正在请求上报…",
+  unsupported: "Gate 不支持实时上报（能力版本不足）",
+  offline: "VPS 离线",
+  error: "实时上报异常",
+};
+
+// liveReasonText：把 SSE 下发的 live_states 与连接/超时原因翻译成明确中文提示，不再笼统只显示「未知」。
+export function liveReasonText(store: LiveStore, gate: number, online?: boolean): string {
+  if (!store.connected) return "实时连接中断，正在重连";
+  const st = store.liveStateOf(gate);
+  if (st) {
+    if (st.reason?.trim()) return st.reason.trim();
+    if (st.state !== "receiving") return liveStateLabels[st.state] ?? "等待 VPS 上报";
+  }
+  if (online === false) return "VPS 离线";
+  const at = store.gateAt.get(gate);
+  if (at) return `数据中断 ${Math.max(1, Math.round((Date.now() - at) / 1000))} 秒`;
+  return "等待 VPS 上报";
 }
 
 const regionNames = typeof Intl !== "undefined" && "DisplayNames" in Intl ? new Intl.DisplayNames(["zh-CN"], { type: "region" }) : null;

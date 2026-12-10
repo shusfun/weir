@@ -72,7 +72,7 @@ function SectionHeader({
         className,
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[min(100%,201px)] flex-1">
         <Heading
           className={cn(
             "m-0 block min-w-0 wrap-anywhere text-[var(--weir-ink)] [&>svg]:mr-1.5 [&>svg]:inline [&>svg]:align-[-3px]",

@@ -512,6 +512,44 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   exit_pin_confirm_offline: "原入口 VPS 当前离线或已吊销，请确认旧机已停用并勾选强制切换。",
   invalid_expiry_target: "直连、拦截与内部节点出口不单独设置到期时间。",
   invalid_billing_note: "财务备注最多 200 个字符。",
+  edge_unsupported_transport: "CF 优选入口仅支持 WS、gRPC 或 XHTTP + TLS 传输，请调整节点传输协议。",
+  edge_pool_in_use: "这个优选入口池仍被节点或策略引用，请先解除引用后再删除。",
+  edge_pool_too_many_entries: "优选入口池条目数量超过上限，请精简后再保存。",
+  edge_invalid_cdn_host: "CDN 回源域名或主机名格式无效，请检查后重试。",
+  edge_self_signed_forbidden: "CF 优选入口不能使用自签证书，请先配置受信任的域名证书。",
+  port_in_use_on_gate: "该端口在此 VPS 上已被其他节点或进程占用，请更换端口。",
+  cf_not_configured: "尚未配置 Cloudflare API 凭据，请先在「系统设置 → 域名与证书」完成配置。",
+  cf_auth_failed: "Cloudflare 凭据校验失败，请检查 API Token 与 Zone 权限。",
+  cf_in_use: "此 Cloudflare 配置仍被证书或 DNS 记录引用，请先解除引用后再修改或清除。",
+  cf_dns_failed: "Cloudflare DNS 记录操作失败，请检查域名归属、权限及网络状态后重试。",
+  gate_delete_confirm_name_mismatch: "输入的 VPS 名称不匹配，请完整核对后重新输入。",
+  gate_tombstone_not_found: "未找到该 VPS 的删除确认记录。",
+  gate_tombstone_unavailable: "暂时无法读取设备撤销确认状态，请稍后重试。",
+  invalid_brand_name: "站点名称不能为空，最多 60 个字符，且不能包含控制字符。",
+  invalid_support_url: "支持地址须为 http(s) 地址，不能包含账号密码。",
+  invalid_brand_settings: "站点名称或支持地址无效，请检查后重试。",
+  invalid_cloudflare_settings: "Cloudflare 配置无效，请检查 Zone ID、域名、子域名前缀与 API Token。",
+  cloudflare_not_configured: "尚未配置 Cloudflare API 凭据，请先在「系统设置 → 域名与证书」完成配置。",
+  cloudflare_managed_records_in_use: "此域名范围下仍有已托管的 VPS DNS 记录，请先清理后再修改域名或前缀。",
+  cloudflare_invalid_origin_ip: "未能确认有效公网回源 IP（域名未解析到公网非 CF IP，或 VPS 尚未上报公网 IP）；请在下方手动填写源站公网 IP 或检查 VPS 公网地址设置。",
+  cloudflare_failed: "Cloudflare 请求失败，请检查凭据权限、域名或网络状态。",
+  gate_not_active: "这台 VPS 未处于启用状态，无法绑定 Cloudflare 托管解析。",
+  edge_invalid_entry: "优选入口地址无效，请填写公网 IP 或合法域名（非私人或回环地址）。",
+  edge_duplicate_entry: "优选入口列表包含重复的地址，请去重后再保存。",
+  edge_invalid_entry_id: "优选入口条目标识无效，请刷新页面后重试。",
+  edge_duplicate_entry_id: "优选入口条目标识重复，请刷新页面后重试。",
+  edge_pool_not_found: "优选入口池不存在或已被删除。",
+  edge_pool_conflict: "优选入口池名称已存在，请换一个名称。",
+  edge_pool_sync_failed: "入口池已保存，但节点凭据同步未完成，请稍后刷新核对。",
+  edge_invalid_port: "CF 优选仅支持非特权 HTTPS 端口：2053、2083、2087、2096、8443。",
+  edge_no_free_port: "这台 VPS 的 Cloudflare HTTPS 支持端口（2053/2083/2087/2096/8443）均已被占用，请先释放端口后再开启优选。",
+  cf_record_not_found: "该 Cloudflare DNS 托管记录已不存在或已被清理。",
+  invalid_alert_rules: "提醒规则设置无效，请检查流量阈值与开关配置。",
+  invalid_alert_kind: "包含不支持的提醒事件类型，请刷新后重试。",
+  alert_rules_unavailable: "提醒规则暂时无法读取或保存，请稍后重试。",
+  alerts_unavailable: "提醒列表暂时无法读取，请稍后重试。",
+  invalid_onboarding_progress: "首配清单步骤参数无效，请刷新页面后重试。",
+  onboarding_unavailable: "首配清单状态暂时无法读取或保存，请稍后重试。",
 };
 // 保留错误码与 HTTP 状态，调用方可按冲突码分支；toString 只返回中文文案，兼容 String(e) 的旧用法。
 export class ApiError extends Error {
@@ -578,6 +616,13 @@ function joinMessage(base: string, detail: string) {
 // errorFrom 把中心的错误响应换成 ApiError（同步返回与后台任务的结果共用）。
 export function errorMessage(code: string): string {
   return messages[code] ?? `操作失败（${code}），请检查输入与服务状态后重试。`;
+}
+
+// 把接口正文或历史字段里直接保存的错误码（如 source_url_private）翻译成中文文案；已是自然语言或未收录时原样返回。
+export function translateErrorCode(raw: string): string {
+  const key = raw.trim();
+  if (!key) return raw;
+  return Object.prototype.hasOwnProperty.call(messages, key) ? messages[key] : raw;
 }
 
 export function errorFrom(path: string, status: number, data: any): ApiError {

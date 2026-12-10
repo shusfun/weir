@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"math/bits"
+	"slices"
 	"sync"
 	"time"
 
@@ -11,17 +12,18 @@ import (
 
 const hotspotWindow = 15
 
-var hotspotOperations = [...]string{"worker.maintenance", "worker.tasks.list", "worker.tasks.statistics", "traffic.domains.country-data"}
+var hotspotOperations = [...]string{"worker.maintenance", "worker.tasks.list", "worker.tasks.statistics", "traffic.domains.country-data", "maintenance", "admin.notices", "worker.projection.dead_letter"}
 
 type hotspotSample struct {
-	Operation string     `json:"operation"`
-	Calls     int        `json:"calls"`
-	Failures  int        `json:"failures"`
-	Slow      int        `json:"slow"`
-	P95MS     *int64     `json:"p95_ms"`
-	MaxMS     *int64     `json:"max_ms"`
-	Anomaly   *time.Time `json:"last_anomaly_at"`
-	Trace     string     `json:"trace_id,omitempty"`
+	Operation   string     `json:"operation"`
+	Calls       int        `json:"calls"`
+	Failures    int        `json:"failures"`
+	Slow        int        `json:"slow"`
+	P95MS       *int64     `json:"p95_ms"`
+	MaxMS       *int64     `json:"max_ms"`
+	Anomaly     *time.Time `json:"last_anomaly_at"`
+	Trace       string     `json:"trace_id,omitempty"`
+	FailedSteps []string   `json:"failed_steps,omitempty"`
 }
 
 type hotspotMinute struct {
@@ -31,6 +33,8 @@ type hotspotMinute struct {
 	max                   int64
 	anomaly               time.Time
 	trace                 string
+	failedSteps           []string
+	failedStepsAt         time.Time
 }
 
 type hotspotMetrics struct {
@@ -97,6 +101,7 @@ func (m *hotspotMetrics) snapshot(now time.Time) (time.Time, []hotspotSample) {
 		item := hotspotSample{Operation: name}
 		var counts [64]int
 		var maximum int64
+		var failedStepsAt time.Time
 		for _, bucket := range m.minutes[index] {
 			if bucket.minute <= minute-hotspotWindow || bucket.minute > minute {
 				continue
@@ -107,6 +112,9 @@ func (m *hotspotMetrics) snapshot(now time.Time) (time.Time, []hotspotSample) {
 			maximum = max(maximum, bucket.max)
 			for bin, count := range bucket.counts {
 				counts[bin] += count
+			}
+			if bucket.failedStepsAt.After(failedStepsAt) {
+				item.FailedSteps, failedStepsAt = slices.Clone(bucket.failedSteps), bucket.failedStepsAt
 			}
 			if !bucket.anomaly.IsZero() && (item.Anomaly == nil || bucket.anomaly.After(*item.Anomaly)) {
 				anomaly := bucket.anomaly
@@ -136,4 +144,32 @@ func (s *Server) listHotspots(c *gin.Context) {
 	now := time.Now().UTC()
 	start, items := s.hotspots.snapshot(now)
 	c.JSON(200, gin.H{"coverage_start": start, "sampled_at": now, "items": items})
+}
+
+// maintenanceStage keeps the trace and the observation summary on the same failure step names.
+func (s *Server) maintenanceStage(ctx context.Context, operation string, steps *maintenanceSteps, attrs ...any) func() {
+	finish := operationStage(s.hotspotContext(ctx), operation, append(attrs, "failed_steps", stageValue(steps.failedSteps))...)
+	return func() {
+		at := time.Now()
+		finish(steps.err)
+		if len(steps.failed) > 0 {
+			s.hotspots.recordFailedSteps(operation, steps.failed, at)
+		}
+	}
+}
+
+func (m *hotspotMetrics) recordFailedSteps(operation string, steps []string, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, name := range hotspotOperations {
+		if operation != name {
+			continue
+		}
+		minute := now.Unix() / 60
+		bucket := &m.minutes[i][minute%hotspotWindow]
+		if bucket.minute == minute {
+			bucket.failedSteps, bucket.failedStepsAt = slices.Clone(steps), now
+		}
+		return
+	}
 }

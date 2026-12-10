@@ -3,10 +3,11 @@ package center
 import (
 	"bytes"
 	"context"
-	"log/slog"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,12 +16,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
-	entexit "github.com/shusfun/weir/internal/store/ent/exit"
-	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
-	"github.com/shusfun/weir/internal/store/ent/user"
-	"github.com/shusfun/weir/internal/subgroup"
 )
 
 // Telegram 通知与周期任务（订阅源定时刷新、WebDAV 自动备份）。通知只含名称与数值，不含任何凭据或订阅地址；
@@ -58,6 +55,7 @@ func effectiveNotifyDays(v *int, fallback int) int {
 }
 
 func (s *Server) notifyRoutes(admin *gin.RouterGroup) {
+	s.alertRoutes(admin)
 	admin.GET("/settings/notify", s.getNotify)
 	admin.PUT("/settings/notify", s.putNotify)
 	admin.POST("/settings/notify/test", s.testNotify)
@@ -137,7 +135,7 @@ func (s *Server) putNotify(c *gin.Context) {
 	c.JSON(200, notifyView(cfg))
 }
 
-// Notify 发送一条 Telegram 消息（未开启或未配置时忽略）。
+// Notify 发送一条 Telegram 消息。
 func (s *Server) Notify(ctx context.Context, text string) error {
 	cfg, err := s.notifySettings(ctx)
 	if err != nil {
@@ -160,104 +158,81 @@ func (s *Server) Notify(ctx context.Context, text string) error {
 	if err != nil {
 		return errors.New("notify_unreachable") // 不回传含 Token 的地址
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("notify_http_%d", resp.StatusCode)
+	}
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || !result.OK {
+		return errors.New("notify_invalid_response")
 	}
 	return nil
 }
 
+func (s *Server) notifySecurityTighten(ctx context.Context) error {
+	rules, err := s.alertRules(ctx)
+	if err != nil {
+		return err
+	}
+	if !rules.Rules[alertSecurityTighten].Telegram {
+		return nil
+	}
+	return s.Notify(ctx, s.brandName(ctx)+" 已临时收紧安全策略。\n/ops/observe?tab=security")
+}
+
 func (s *Server) testNotify(c *gin.Context) {
-	if err := s.Notify(c.Request.Context(), "Weir 测试通知：通知设置可用。"); err != nil {
+	ctx := c.Request.Context()
+	if err := s.Notify(ctx, s.brandName(ctx)+" 测试通知：通知设置可用。"); err != nil {
 		failDetail(c, 502, "notify_failed", err.Error(), nil)
 		return
 	}
 	c.JSON(200, gin.H{"sent": true})
 }
 
-// notifyOnce 同一事件 24 小时内只发一次。
-func (s *Server) notifyOnce(ctx context.Context, key, text string) {
-	if ok, err := s.Store.KV.SetNX(ctx, "notified:"+key, "1", 24*time.Hour); err == nil && ok {
-		if s.Notify(ctx, text) != nil {
-			_ = s.Store.KV.Del(ctx, "notified:"+key) // 发送失败下次再试
-		}
+// The certificate renewal producer reports immediately and shares the registry's
+// delivery key with the periodic health check. Its raw error stays in the console.
+func (s *Server) notifyOnce(ctx context.Context, key, _ string) {
+	rest, ok := strings.CutPrefix(key, "cert-renew:")
+	idText, _, found := strings.Cut(rest, ":")
+	id := atoiOr(idText)
+	if !ok || !found || id <= 0 {
+		return
+	}
+	c, err := s.Store.Ent.Certificate.Get(ctx, id)
+	if err != nil {
+		return
+	}
+	rules, err := s.alertRules(ctx)
+	if err != nil || !rules.Rules[alertCertificateFailed].Telegram {
+		return
+	}
+	now := time.Now().UTC()
+	a := newAlert(now, alertCertificateFailed, "warning", "certificate", id, c.Name, "", "", "/gates?certs=1&focus=cert:"+itoa(id))
+	a.message = "证书续签失败"
+	if err := s.Store.Lock.Do(ctx, "alert-delivery", func(ctx context.Context) error {
+		return s.sendActiveAlert(ctx, now, a, 0, "")
+	}); err != nil && err.Error() != "notify_not_configured" {
+		s.tasks.note("certificate-alert-delivery", err)
 	}
 }
 
-// CheckAlerts 检查 VPS 离线、用户额度 / 到期、订阅源到期并发送提醒；没有数据的项不提醒（不当作 0）。
+// CheckAlerts evaluates the registry and delivers configured notifications.
 func (s *Server) CheckAlerts(ctx context.Context, now time.Time) error {
 	cfg, err := s.notifySettings(ctx)
-	if err != nil || !cfg.Enabled {
-		return err
-	}
-	gateExpiryDays := effectiveNotifyDays(cfg.GateExpiry, 3)
-	if cfg.GateOffline || gateExpiryDays > 0 {
-		gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).All(ctx)
-		if err != nil {
-			return err
-		}
-		for _, g := range gates {
-			if cfg.GateOffline && g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) > 5*time.Minute {
-				s.notifyOnce(ctx, fmt.Sprintf("gate-offline:%d:%d", g.ID, g.LastSeenAt.Unix()), fmt.Sprintf("VPS「%s」已离线，最近心跳 %s。", g.Name, g.LastSeenAt.Local().Format("01-02 15:04")))
-			}
-			if gateExpiryDays > 0 && g.ExpiresAt != nil {
-				status, daysLeft := computeExpiry(g.ExpiresAt, now)
-				if daysLeft != nil && *daysLeft <= gateExpiryDays {
-					dateStr := formatExpiryDate(g.ExpiresAt)
-					msg := fmt.Sprintf("VPS #%d 将于 %s 到期。", g.ID, dateStr)
-					if status == "expired" {
-						msg = fmt.Sprintf("VPS #%d 已于 %s 到期。", g.ID, dateStr)
-					}
-					s.notifyOnce(ctx, fmt.Sprintf("gate-expiry:%d:%s", g.ID, dateStr), msg)
-				}
-			}
-		}
-	}
-	users, err := s.Store.Ent.User.Query().Where(user.EnabledEQ(true), user.RoleEQ(user.RoleUser)).All(ctx)
 	if err != nil {
 		return err
 	}
-	for _, u := range users {
-		name := firstNonEmpty(u.Name, u.Email)
-		if cfg.UserQuota > 0 && !u.Unlimited && u.Quota > 0 && u.Used*100 >= u.Quota*int64(cfg.UserQuota) {
-			s.notifyOnce(ctx, fmt.Sprintf("quota:%d:%d", u.ID, u.UsageResetAt.Unix()), fmt.Sprintf("用户「%s」已用 %s / %s。", name, subgroup.FormatBytes(u.Used), subgroup.FormatBytes(u.Quota)))
-		}
-		if cfg.UserExpiry > 0 && u.ExpiresAt != nil && u.ExpiresAt.After(now) && u.ExpiresAt.Sub(now) <= time.Duration(cfg.UserExpiry)*24*time.Hour {
-			s.notifyOnce(ctx, fmt.Sprintf("expiry:%d:%d", u.ID, u.ExpiresAt.Unix()), fmt.Sprintf("用户「%s」将于 %s 到期。", name, u.ExpiresAt.Local().Format("2006-01-02")))
-		}
+	rules, err := s.alertRules(ctx)
+	if err != nil {
+		return err
 	}
-	if cfg.SourceExpiry > 0 {
-		sources, err := s.Store.Ent.SubSource.Query().Where(subsource.EnabledEQ(true)).All(ctx)
-		if err != nil {
-			return err
-		}
-		for _, src := range sources {
-			if ui := parseUserInfo(src.UserInfo); ui != nil && ui["expire"] > 0 {
-				exp := time.Unix(ui["expire"], 0)
-				if exp.After(now) && exp.Sub(now) <= time.Duration(cfg.SourceExpiry)*24*time.Hour {
-					s.notifyOnce(ctx, fmt.Sprintf("source-expiry:%d:%d", src.ID, ui["expire"]), fmt.Sprintf("订阅源「%s」将于 %s 到期。", firstNonEmpty(src.Name, src.Title, "未命名"), exp.Local().Format("2006-01-02")))
-				}
-			}
-		}
+	conditions, err := s.alertConditions(ctx, now, rules)
+	if err != nil {
+		return err
 	}
-	if exitExpiryDays := effectiveNotifyDays(cfg.ExitExpiry, 3); exitExpiryDays > 0 {
-		exits, err := s.Store.Ent.Exit.Query().Where(entexit.EnabledEQ(true), entexit.OwnerUserIDIsNil(), entexit.ExpiresAtNotNil(), entexit.KindNotIn(entexit.KindFreedom, entexit.KindBlackhole, entexit.KindNode)).All(ctx)
-		if err != nil {
-			return err
-		}
-		for _, e := range exits {
-			status, daysLeft := computeExpiry(e.ExpiresAt, now)
-			if daysLeft != nil && *daysLeft <= exitExpiryDays {
-				dateStr := formatExpiryDate(e.ExpiresAt)
-				msg := fmt.Sprintf("出口 #%d 将于 %s 到期。", e.ID, dateStr)
-				if status == "expired" {
-					msg = fmt.Sprintf("出口 #%d 已于 %s 到期。", e.ID, dateStr)
-				}
-				s.notifyOnce(ctx, fmt.Sprintf("exit-expiry:%d:%s", e.ID, dateStr), msg)
-			}
-		}
-	}
-	return nil
+	return s.deliverAlerts(ctx, now, rules, cfg, conditions)
 }
 
 // RefreshSources 每分钟由 maintenance 调用：挑出到期的订阅源（各自的刷新间隔，未设置时跟随全局），

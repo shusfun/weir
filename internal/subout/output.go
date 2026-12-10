@@ -5,6 +5,7 @@ package subout
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/shusfun/weir/internal/subscription"
 	"gopkg.in/yaml.v3"
@@ -32,7 +33,7 @@ func clashOutput(links []string) ([]byte, error) {
 
 // clashProxies 把链接转成 Clash 的 proxies，names 与 links 一一对应（重名时加序号）。
 func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, []string, error) {
-	nodes, err := subscription.ParseLinks(links)
+	nodes, err := parseOutputLinks(links)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -130,11 +131,18 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["client-fingerprint"] = settings.Fingerprint
 		}
 		if settings.Network == "ws" {
-			p["ws-opts"] = map[string]any{"path": settings.Path, "headers": map[string]any{"Host": settings.Host}}
+			ws := map[string]any{"path": settings.Path}
+			if settings.Host != "" {
+				ws["headers"] = map[string]any{"Host": settings.Host}
+			}
+			p["ws-opts"] = ws
 		}
 		proxies = append(proxies, p)
 		if settings.Network == "grpc" {
 			p["grpc-opts"] = map[string]any{"grpc-service-name": settings.ServiceName}
+		}
+		if settings.Network == "xhttp" {
+			p["xhttp-opts"] = map[string]any{"host": settings.Host, "path": settings.Path, "mode": settings.Mode}
 		}
 		if len(settings.ALPN) > 0 {
 			p["alpn"] = settings.ALPN
@@ -164,7 +172,7 @@ func singboxOutput(links []string) ([]byte, error) {
 
 // singboxNodes 把链接转成 sing-box 的出站与 WireGuard 端点；names 与 links 一一对应。
 func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, []map[string]any, []string, error) {
-	nodes, err := subscription.ParseLinks(links)
+	nodes, err := parseOutputLinks(links)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -179,6 +187,9 @@ func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, 
 		json.Unmarshal([]byte(n.SettingsJSON), &settings)
 		if !supportedSubscriptionSettings(n.Protocol, settings) {
 			return nil, nil, nil, fmt.Errorf("unsupported transport")
+		}
+		if settings.Network == "xhttp" {
+			return nil, nil, nil, fmt.Errorf("sing-box does not support XHTTP transport")
 		}
 		name := n.Remark
 		if name == "" {
@@ -303,10 +314,14 @@ func supportedSubscriptionSettings(protocol string, s subscription.Settings) boo
 	if s.Security != "" && s.Security != "none" && s.Security != "tls" && s.Security != "reality" {
 		return false
 	}
-	if s.Host != "" && s.Network != "ws" || s.Path != "" && s.Network != "ws" || s.ServiceName != "" && s.Network != "grpc" || s.Flow != "" && protocol != "vless" || !s.Reality && (s.PublicKey != "" || s.ShortID != "") {
+	httpTransport := s.Network == "ws" || s.Network == "xhttp"
+	if s.Host != "" && !httpTransport || s.Path != "" && !httpTransport || s.ServiceName != "" && s.Network != "grpc" || s.Flow != "" && protocol != "vless" || !s.Reality && (s.PublicKey != "" || s.ShortID != "") {
 		return false
 	}
 	tls := s.TLS || s.Reality || s.Security == "tls"
+	if s.Network == "xhttp" && (protocol != "vless" || !tls || s.Reality) {
+		return false
+	}
 	if s.Flow != "" && (s.Flow != "xtls-rprx-vision" || !tls || s.Network != "" && s.Network != "tcp") {
 		return false
 	}
@@ -336,7 +351,50 @@ func supportedSubscriptionSettings(protocol string, s subscription.Settings) boo
 	if s.Obfs != "" || s.ObfsPassword != "" || s.CongestionControl != "" || s.ZeroRTT || s.SPKI != "" || s.CertificatePin != "" {
 		return false
 	}
-	return s.Network == "" || s.Network == "tcp" || s.Network == "ws" || s.Network == "grpc"
+	return s.Network == "" || s.Network == "tcp" || s.Network == "ws" || s.Network == "grpc" || s.Network == "xhttp"
+}
+
+func parseOutputLinks(links []string) (subscription.ParseResult, error) {
+	normalized := make([]string, len(links))
+	copy(normalized, links)
+	for i, link := range links {
+		u, err := url.Parse(link)
+		if err != nil {
+			continue
+		}
+		q := u.Query()
+		network := q.Get("type")
+		if network == "" {
+			network = q.Get("network")
+		}
+		switch network {
+		case "grpc":
+			authority := q.Get("authority")
+			if authority == "" {
+				continue
+			}
+			for _, key := range []string{"sni", "servername", "serverName", "peer"} {
+				if name := q.Get(key); name != "" && name != authority {
+					return subscription.ParseResult{}, fmt.Errorf("gRPC authority differs from the TLS server name")
+				}
+			}
+			q.Set("sni", authority)
+			q.Del("authority")
+		case "xhttp":
+			if host := q.Get("xhttp-host"); host != "" {
+				if q.Get("host") != "" && q.Get("host") != host {
+					return subscription.ParseResult{}, fmt.Errorf("conflicting XHTTP host values")
+				}
+				q.Set("host", host)
+				q.Del("xhttp-host")
+			}
+		default:
+			continue
+		}
+		u.RawQuery = q.Encode()
+		normalized[i] = u.String()
+	}
+	return subscription.ParseLinks(normalized)
 }
 
 func uniqueNodeName(name string, used map[string]bool) string {

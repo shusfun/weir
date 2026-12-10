@@ -16,6 +16,7 @@ import { bytes, date } from "../lib/models";
 import type { LinkStats, NodeItem, UserItem, Withheld } from "../lib/core";
 import { useConsoleContext } from "../lib/console-context";
 import { RedeemCard } from "../features/accounts/redeem";
+import { MainlineBar } from "../components/mainline-bar";
 
 interface Summary {
   quota: number;
@@ -48,13 +49,13 @@ export function LinksPage({ admin }: { admin: boolean }) {
   const refused = (stats.data ?? []).reduce((n, s) => n + s.refused_30d, 0);
   const header = (
     <PageHeader
-      title="订阅链接"
+      title={admin ? "订阅链接" : "我的订阅"}
       description={stats.data ? <span className="weir-sum"><span><b>{stats.data.length}</b> 条链接</span><span><b>{pulled}</b> 条 24 小时内拉取过</span>{refused > 0 && <span className="text-[var(--weir-warn-ink)]">{refused} 次不在生效时间内</span>}</span> : "拉取统计未知"}
       actions={admin ? <UserFilter value={scope} onChange={(v) => setParams((p) => { if (v) p.set("user", v); else p.delete("user"); p.delete("focus"); return p; }, { replace: true })} /> : undefined}
     />
   );
   useConsoleContext({
-    page: "订阅链接",
+    page: admin ? "订阅链接" : "我的订阅",
     list: {
       filters: admin ? { 用户: scope === "all" ? "全部" : scope ?? "我自己" } : undefined,
       total: stats.data?.length ?? 0,
@@ -64,6 +65,7 @@ export function LinksPage({ admin }: { admin: boolean }) {
   return (
     <div className="stack">
       {header}
+      {admin && <MainlineBar current="links" />}
       <div className="flex flex-wrap items-center gap-[var(--weir-gap-9)]">
         <Input className="w-[261px] max-w-full" aria-label="搜索设备或用户" placeholder="搜索设备或用户" value={query} onChange={(e) => setQuery(e.target.value)} />
         <Segmented aria-label="链接筛选" value={attention} onValueChange={setAttention} options={[["all", `全部 ${stats.data?.length ?? ""}`.trim()], ["care", `需要注意 ${(stats.data ?? []).filter((s) => linkNeedsAttention(s, s)).length}`], ["off", `已停用 ${(stats.data ?? []).filter((s) => !s.enabled).length}`]] as const} />
@@ -153,7 +155,7 @@ function MyLinks({ admin, stats, query, attention }: { admin: boolean; stats: Ma
           你的套餐有流量额度，以下 WireGuard 节点没有放进订阅：{s.withheld!.map((w) => w.name).join("、")}。WireGuard 没有按用户的流量统计，无法执行额度，只发给不限额度的用户。
         </Notice>
       )}
-      {nodes.data.length === 0 && <State empty="暂无可用节点" detail={admin ? "到「节点」建好节点后，会自动进入你的订阅。" : "请联系管理员分配节点。"} />}
+      {nodes.data.length === 0 && <State empty="暂无可用节点" detail={admin ? "到「VPS 与节点」建好节点后，会自动进入你的订阅。" : "请联系管理员分配节点。"} />}
       <LinkPanel base="/me" planEnds={s.expires_at} stats={stats} variant="tickets" query={query} attention={attention} title="可用链接" description="每条链接凭据独立、共用同一份额度（最多 10 条）" />
       <GroupsCard />
       <RedeemCard />

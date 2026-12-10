@@ -8,7 +8,9 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+	"weak"
 
 	"github.com/gin-gonic/gin"
 
@@ -16,7 +18,6 @@ import (
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/selfupdate"
-	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/laya"
@@ -45,6 +46,7 @@ type NoticeAction struct {
 }
 
 func (s *Server) noticeRoutes(admin *gin.RouterGroup) {
+	s.onboardingRoutes(admin)
 	admin.GET("/notices", s.listNotices)
 	admin.POST("/notices/:id/dismiss", s.dismissNotice)
 	admin.GET("/kernels/:kernel/recommended", s.recommendedHandler)
@@ -87,6 +89,8 @@ func (s *Server) dismissNotice(c *gin.Context) {
 
 func (s *Server) listNotices(c *gin.Context) {
 	ctx := c.Request.Context()
+	finish := operationStage(s.hotspotContext(ctx), "admin.notices")
+	defer finish(nil)
 	skip := s.dismissed(ctx, c.GetInt("user_id"))
 	all := s.notices(ctx)
 	out := []Notice{}
@@ -98,48 +102,141 @@ func (s *Server) listNotices(c *gin.Context) {
 	c.JSON(200, gin.H{"notices": out, "dismissed": len(all) - len(out)})
 }
 
-// errChecking 表示访问 GitHub 的查询还在后台进行（没超过它自己的时限），稍后再看。
-var errChecking = errors.New("正在向 GitHub 查询，稍后刷新")
-
-// githubOnce 在后台（不受请求时限影响，最多 45 秒）运行一次访问 GitHub 的查询，同名查询同时只有一个；
-// 调用方最多等到自己的时限，还没结束就得到 errChecking。查询的结果由各自的缓存保存，下次直接命中。
-func (s *Server) githubOnce(ctx context.Context, key string, run func(context.Context) error) error {
-	s.ghMu.Lock()
-	if s.ghCalls == nil {
-		s.ghCalls = map[string]chan error{}
-	}
-	ch, ok := s.ghCalls[key]
-	if !ok {
-		ch = make(chan error, 1)
-		s.ghCalls[key] = ch
-		go func() {
-			bg, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			defer cancel()
-			err := run(bg)
-			s.ghMu.Lock()
-			delete(s.ghCalls, key)
-			s.ghMu.Unlock()
-			ch <- err
-			close(ch)
-		}()
-	}
-	s.ghMu.Unlock()
-	select {
-	case err := <-ch:
-		return err
-	case <-ctx.Done():
-		return errChecking
-	}
+type recommendationSnapshot struct {
+	Rec       Recommendation `json:"rec"`
+	CheckedAt time.Time      `json:"checked_at"`
+	Error     string         `json:"error,omitempty"`
 }
+
+const recommendationInterval = 30 * time.Minute
+
+type recommendationRuntime struct {
+	mu        sync.Mutex
+	snapshots map[string]recommendationSnapshot
+	running   map[string]bool
+	lifetime  context.Context
+}
+
+var recommendationRuntimes sync.Map // weak.Pointer[Server] -> *recommendationRuntime
+
+func (s *Server) recommendationRuntime() *recommendationRuntime {
+	key := weak.Make(s)
+	if existing, ok := recommendationRuntimes.Load(key); ok {
+		return existing.(*recommendationRuntime)
+	}
+	state := &recommendationRuntime{snapshots: map[string]recommendationSnapshot{}, running: map[string]bool{}}
+	actual, loaded := recommendationRuntimes.LoadOrStore(key, state)
+	if !loaded {
+		runtime.AddCleanup(s, func(key weak.Pointer[Server]) { recommendationRuntimes.Delete(key) }, key)
+	}
+	return actual.(*recommendationRuntime)
+}
+
+// StartRecommendationRefresher ties periodic refresh to the center lifetime.
+func (s *Server) StartRecommendationRefresher(ctx context.Context) {
+	state := s.recommendationRuntime()
+	state.mu.Lock()
+	if state.lifetime != nil {
+		state.mu.Unlock()
+		return
+	}
+	state.lifetime = ctx
+	state.mu.Unlock()
+	go func() {
+		tick := time.NewTicker(recommendationInterval)
+		defer tick.Stop()
+		for ctx.Err() == nil {
+			for _, kernel := range kernels.Names {
+				s.triggerRecommendation(kernel)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+func (s *Server) triggerRecommendation(kernel string) {
+	state := s.recommendationRuntime()
+	state.mu.Lock()
+	if state.running[kernel] {
+		state.mu.Unlock()
+		return
+	}
+	state.running[kernel] = true
+	parent := state.lifetime
+	if parent == nil {
+		parent = context.Background()
+	}
+	state.mu.Unlock()
+	go func() {
+		defer func() {
+			state.mu.Lock()
+			delete(state.running, kernel)
+			state.mu.Unlock()
+		}()
+		bg, cancel := context.WithTimeout(parent, 45*time.Second)
+		defer cancel()
+		go func() {
+			select {
+			case <-s.events.stopped():
+				cancel()
+			case <-bg.Done():
+			}
+		}()
+		s.state.RLock()
+		defer s.state.RUnlock()
+		if s.Store == nil || bg.Err() != nil {
+			return
+		}
+		rec, err := s.recommended(bg, kernel)
+		snap := recommendationSnapshot{Rec: rec, CheckedAt: time.Now().UTC()}
+		state.mu.Lock()
+		if err != nil {
+			snap.Rec = state.snapshots[kernel].Rec
+			snap.Error = redact(err.Error())
+		}
+		state.snapshots[kernel] = snap
+		state.mu.Unlock()
+	}()
+}
+
+func (s *Server) readRecommendation(kernel string) (Recommendation, error) {
+	state := s.recommendationRuntime()
+	state.mu.Lock()
+	snap, available := state.snapshots[kernel]
+	state.mu.Unlock()
+	if !available || time.Since(snap.CheckedAt) >= recommendationInterval {
+		s.triggerRecommendation(kernel)
+	}
+	if !available {
+		return Recommendation{}, errChecking
+	}
+	if snap.Error != "" {
+		return snap.Rec, errors.New(snap.Error)
+	}
+	return snap.Rec, nil
+}
+
+var errChecking = errors.New("推荐版本尚未查询")
 
 // notices 计算当前要处理的问题。
 func (s *Server) notices(ctx context.Context) []Notice {
-	out := s.gateTrafficNotices(ctx)
-	out = append(out, s.expiryNotices(ctx)...)
+	var out []Notice
+	rules, alertErr := s.alertRules(ctx)
+	if alertErr == nil {
+		var conditions []alertCondition
+		conditions, alertErr = s.alertConditions(ctx, time.Now(), rules)
+		if alertErr == nil {
+			out = append(out, alertNotices(conditions, rules)...)
+		}
+	}
+	if alertErr != nil {
+		out = append(out, Notice{ID: "alerts-unavailable", Level: "warn", Title: "运维提醒状态未知", Detail: "暂时无法读取提醒状态。"})
+	}
 	d := s.drivers(ctx)
-	// 通知列表要快：访问 GitHub 的查询在后台进行，这里最多等 10 秒；没等到就写「正在查询」，不当成失败。
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	for _, kernel := range kernels.Names {
 		versions, catalogErr := s.kernelVersions(ctx, kernel)
 		if catalogErr != nil {
@@ -164,19 +261,14 @@ func (s *Server) notices(ctx context.Context) []Notice {
 			default:
 				n.Detail = "建节点和实测需要固定的发行来源与摘要；VPS 下载并校验成功后才能应用配置。"
 			}
-			var rec Recommendation
-			err := s.githubOnce(ctx, "recommend:"+kernel, func(bg context.Context) error {
-				var e error
-				rec, e = s.recommended(bg, kernel)
-				return e
-			})
+			rec, err := s.readRecommendation(kernel)
 			if err == nil && rec.Version != "" {
 				n.Action = &NoticeAction{Kind: "fetch_kernel", Label: "下载推荐版本 " + rec.Version, Kernel: kernel, Version: rec.Version}
 				n.Extra = map[string]any{"reason": rec.Reason}
 			} else {
 				n.Action = &NoticeAction{Kind: "open", Label: "去内核页", To: "/kernels"}
 				if err == errChecking {
-					n.Extra = map[string]any{"reason": "正在查询推荐版本，稍后刷新"}
+					n.Extra = map[string]any{"reason": "推荐版本尚未查询"}
 				} else if err != nil {
 					n.Extra = map[string]any{"reason": "无法读取推荐版本：" + err.Error()}
 				} else if rec.Reason != "" {
@@ -187,12 +279,7 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		}
 		// 有默认版本、推荐版本更新时提示一条（升级会切换 VPS 上的内核，只建议、不自动做）
 		if cur := s.explicitDefault(ctx, kernel); cur != "" {
-			var rec Recommendation
-			err := s.githubOnce(ctx, "recommend:"+kernel, func(bg context.Context) error {
-				var e error
-				rec, e = s.recommended(bg, kernel)
-				return e
-			})
+			rec, err := s.readRecommendation(kernel)
 			if err == nil && rec.Version != "" && kernels.CompareVersions(rec.Version, cur) > 0 {
 				out = append(out, Notice{ID: "kernel-update:" + kernel + ":" + rec.Version, Level: "info", Title: fmt.Sprintf("%s 建议更新到 %s", kernelTitle(kernel), rec.Version),
 					Detail: "当前默认 " + cur + "。" + rec.Reason + "。", Action: &NoticeAction{Kind: "open", Label: "去内核页", To: "/kernels"}})
@@ -208,10 +295,6 @@ func (s *Server) notices(ctx context.Context) []Notice {
 			}
 		}
 	}
-	handoff, hasHandoff := selfupdate.ReadHandoff()
-	if st, ok := readVersionOperation(handoff, hasHandoff); ok && st.State == "failed" && st.Finished != nil && time.Since(*st.Finished) < 7*24*time.Hour {
-		out = append(out, Notice{ID: "update-failed:" + st.ID, Level: "warn", Title: "上次更新没有成功", Detail: st.Error, Action: &NoticeAction{Kind: "update", Label: "查看"}})
-	}
 	check := s.updateCheckSnapshot()
 	for _, r := range check.Releases {
 		if r.Unavailable != "" {
@@ -226,62 +309,19 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		}
 		break
 	}
-	if check.Error != "" {
-		out = append(out, Notice{ID: "weir-update-check", Level: "warn", Title: "版本检查失败", Detail: check.Error, Action: &NoticeAction{Kind: "update", Label: "查看并重试"}})
-	}
-	out = append(out, s.certExpiryNotices(ctx)...)
 	out = append(out, s.layaIdleNotices(ctx)...)
-	out = append(out, s.tasks.notices()...)
 	if free, ok := diskFree(s.dataDir()); ok && free < 1<<30 {
 		out = append(out, Notice{ID: fmt.Sprintf("disk-low:%d", free>>28), Level: "warn", Title: "数据目录剩余空间不足 1 GB", Detail: fmt.Sprintf("%s 还剩 %.1f GB；内核缓存与备份需要空间。", s.dataDir(), float64(free)/(1<<30))})
 	}
 	return out
 }
 
-func (s *Server) certExpiryNotices(ctx context.Context) (out []Notice) {
-	certs, err := s.Store.Ent.Certificate.Query().All(ctx)
+func (s *Server) certExpiryNotices(ctx context.Context) []Notice {
+	conditions, err := s.certificateAlertConditions(ctx, time.Now())
 	if err != nil {
 		return nil
 	}
-	now := time.Now()
-	for _, c := range certs {
-		name := firstNonEmpty(c.Name, c.Domain, "证书 #"+itoa(c.ID))
-		health := certHealth(c, now)
-		target := "/gates?certs=1&focus=cert:" + itoa(c.ID)
-		switch health {
-		case "expired":
-			out = append(out, Notice{
-				ID:     "cert-expired:" + itoa(c.ID),
-				Level:  "warn",
-				Title:  fmt.Sprintf("证书「%s」已过期", name),
-				Detail: firstNonEmpty(c.LastError, "关联节点可能无法完成 TLS 握手，请及时续签或替换。"),
-				Action: &NoticeAction{Kind: "open", Label: "管理证书", To: target},
-			})
-		case "failed":
-			out = append(out, Notice{
-				ID:     "cert-failed:" + itoa(c.ID),
-				Level:  "warn",
-				Title:  fmt.Sprintf("证书「%s」续签失败", name),
-				Detail: firstNonEmpty(c.LastError, "上次自动续签未成功，请查看证书状态并重试。"),
-				Action: &NoticeAction{Kind: "open", Label: "管理证书", To: target},
-			})
-		default:
-			if c.NotAfter != nil && c.NotAfter.Sub(now) <= 7*24*time.Hour {
-				days := int(c.NotAfter.Sub(now) / (24 * time.Hour))
-				if days < 1 {
-					days = 1
-				}
-				out = append(out, Notice{
-					ID:     fmt.Sprintf("cert-expiring:%d:%s", c.ID, c.NotAfter.UTC().Format("2006-01-02")),
-					Level:  "warn",
-					Title:  fmt.Sprintf("证书「%s」将在 %d 天内到期", name, days),
-					Detail: fmt.Sprintf("到期时间 %s；请确认自动续签状态。", c.NotAfter.In(time.Local).Format("2006-01-02 15:04")),
-					Action: &NoticeAction{Kind: "open", Label: "管理证书", To: target},
-				})
-			}
-		}
-	}
-	return out
+	return alertNotices(conditions, defaultAlertRules())
 }
 
 func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
@@ -340,60 +380,6 @@ func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
 	}}
 }
 
-func (s *Server) expiryNotices(ctx context.Context) []Notice {
-	now := time.Now()
-	var out []Notice
-	if gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive), gate.ExpiresAtNotNil()).Order(gate.ByID()).All(ctx); err == nil {
-		for _, g := range gates {
-			status, daysLeft := computeExpiry(g.ExpiresAt, now)
-			dateStr := formatExpiryDate(g.ExpiresAt)
-			if status == "expired" {
-				out = append(out, Notice{
-					ID:     fmt.Sprintf("gate-expiry:%d:%s", g.ID, dateStr),
-					Level:  "warn",
-					Title:  fmt.Sprintf("VPS「%s」已到期", g.Name),
-					Detail: fmt.Sprintf("到期日期 %s，请尽快续费或检查是否需要迁移节点。", dateStr),
-					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/gates?edit=" + itoa(g.ID)},
-				})
-			} else if status == "expiring" && daysLeft != nil {
-				out = append(out, Notice{
-					ID:     fmt.Sprintf("gate-expiry:%d:%s", g.ID, dateStr),
-					Level:  "warn",
-					Title:  fmt.Sprintf("VPS「%s」将于 %s 到期", g.Name, dateStr),
-					Detail: fmt.Sprintf("距离到期还有 %d 天，请提前确认续费计划。", *daysLeft),
-					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/gates?edit=" + itoa(g.ID)},
-				})
-			}
-		}
-	}
-	if exits, err := s.Store.Ent.Exit.Query().Where(entexit.EnabledEQ(true), entexit.OwnerUserIDIsNil(), entexit.ExpiresAtNotNil(), entexit.KindNotIn(entexit.KindFreedom, entexit.KindBlackhole, entexit.KindNode)).Order(entexit.ByID()).All(ctx); err == nil {
-		for _, e := range exits {
-			status, daysLeft := computeExpiry(e.ExpiresAt, now)
-			dateStr := formatExpiryDate(e.ExpiresAt)
-			label := firstNonEmpty(e.Remark, exitKindLabel(string(e.Kind))+" #"+itoa(e.ID))
-			if status == "expired" {
-				out = append(out, Notice{
-					ID:     fmt.Sprintf("exit-expiry:%d:%s", e.ID, dateStr),
-					Level:  "warn",
-					Title:  fmt.Sprintf("出口「%s」已到期", label),
-					Detail: fmt.Sprintf("到期日期 %s，请及时续费或替换引用它的线路。", dateStr),
-					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/proxies?exit=" + itoa(e.ID)},
-				})
-			} else if status == "expiring" && daysLeft != nil {
-				out = append(out, Notice{
-					ID:     fmt.Sprintf("exit-expiry:%d:%s", e.ID, dateStr),
-					Level:  "warn",
-					Title:  fmt.Sprintf("出口「%s」将于 %s 到期", label, dateStr),
-					Detail: fmt.Sprintf("距离到期还有 %d 天，请提前处理以免影响落地。", *daysLeft),
-					Action: &NoticeAction{Kind: "open", Label: "去编辑", To: "/proxies?exit=" + itoa(e.ID)},
-				})
-			}
-		}
-	}
-	return out
-}
-
-// Recommendation 是推荐版本与理由。
 type Recommendation struct {
 	Version string `json:"version"`
 	Reason  string `json:"reason"`
@@ -464,7 +450,7 @@ func (s *Server) recommended(ctx context.Context, kernel string) (Recommendation
 		}
 	}
 	if b, err := json.Marshal(rec); err == nil {
-		_ = s.Store.KV.Set(ctx, key, string(b), time.Hour)
+		_ = s.Store.KV.Set(ctx, key, string(b), recommendationInterval)
 	}
 	return rec, nil
 }

@@ -137,6 +137,34 @@ func (_c *NodeCreate) SetNillableCertID(v *int) *NodeCreate {
 	return _c
 }
 
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (_c *NodeCreate) SetEdgePoolID(v int) *NodeCreate {
+	_c.mutation.SetEdgePoolID(v)
+	return _c
+}
+
+// SetNillableEdgePoolID sets the "edge_pool_id" field if the given value is not nil.
+func (_c *NodeCreate) SetNillableEdgePoolID(v *int) *NodeCreate {
+	if v != nil {
+		_c.SetEdgePoolID(*v)
+	}
+	return _c
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (_c *NodeCreate) SetEdgeMode(v string) *NodeCreate {
+	_c.mutation.SetEdgeMode(v)
+	return _c
+}
+
+// SetNillableEdgeMode sets the "edge_mode" field if the given value is not nil.
+func (_c *NodeCreate) SetNillableEdgeMode(v *string) *NodeCreate {
+	if v != nil {
+		_c.SetEdgeMode(*v)
+	}
+	return _c
+}
+
 // SetEnabled sets the "enabled" field.
 func (_c *NodeCreate) SetEnabled(v bool) *NodeCreate {
 	_c.mutation.SetEnabled(v)
@@ -227,6 +255,10 @@ func (_c *NodeCreate) defaults() {
 		v := node.DefaultSecurity
 		_c.mutation.SetSecurity(v)
 	}
+	if _, ok := _c.mutation.EdgeMode(); !ok {
+		v := node.DefaultEdgeMode
+		_c.mutation.SetEdgeMode(v)
+	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		v := node.DefaultEnabled
 		_c.mutation.SetEnabled(v)
@@ -296,6 +328,14 @@ func (_c *NodeCreate) check() error {
 	if v, ok := _c.mutation.Security(); ok {
 		if err := node.SecurityValidator(v); err != nil {
 			return &ValidationError{Name: "security", err: fmt.Errorf(`ent: validator failed for field "Node.security": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.EdgeMode(); !ok {
+		return &ValidationError{Name: "edge_mode", err: errors.New(`ent: missing required field "Node.edge_mode"`)}
+	}
+	if v, ok := _c.mutation.EdgeMode(); ok {
+		if err := node.EdgeModeValidator(v); err != nil {
+			return &ValidationError{Name: "edge_mode", err: fmt.Errorf(`ent: validator failed for field "Node.edge_mode": %w`, err)}
 		}
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
@@ -380,6 +420,14 @@ func (_c *NodeCreate) createSpec() (*Node, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CertID(); ok {
 		_spec.SetField(node.FieldCertID, field.TypeInt, value)
 		_node.CertID = &value
+	}
+	if value, ok := _c.mutation.EdgePoolID(); ok {
+		_spec.SetField(node.FieldEdgePoolID, field.TypeInt, value)
+		_node.EdgePoolID = &value
+	}
+	if value, ok := _c.mutation.EdgeMode(); ok {
+		_spec.SetField(node.FieldEdgeMode, field.TypeString, value)
+		_node.EdgeMode = value
 	}
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
@@ -623,6 +671,42 @@ func (u *NodeUpsert) AddCertID(v int) *NodeUpsert {
 // ClearCertID clears the value of the "cert_id" field.
 func (u *NodeUpsert) ClearCertID() *NodeUpsert {
 	u.SetNull(node.FieldCertID)
+	return u
+}
+
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (u *NodeUpsert) SetEdgePoolID(v int) *NodeUpsert {
+	u.Set(node.FieldEdgePoolID, v)
+	return u
+}
+
+// UpdateEdgePoolID sets the "edge_pool_id" field to the value that was provided on create.
+func (u *NodeUpsert) UpdateEdgePoolID() *NodeUpsert {
+	u.SetExcluded(node.FieldEdgePoolID)
+	return u
+}
+
+// AddEdgePoolID adds v to the "edge_pool_id" field.
+func (u *NodeUpsert) AddEdgePoolID(v int) *NodeUpsert {
+	u.Add(node.FieldEdgePoolID, v)
+	return u
+}
+
+// ClearEdgePoolID clears the value of the "edge_pool_id" field.
+func (u *NodeUpsert) ClearEdgePoolID() *NodeUpsert {
+	u.SetNull(node.FieldEdgePoolID)
+	return u
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (u *NodeUpsert) SetEdgeMode(v string) *NodeUpsert {
+	u.Set(node.FieldEdgeMode, v)
+	return u
+}
+
+// UpdateEdgeMode sets the "edge_mode" field to the value that was provided on create.
+func (u *NodeUpsert) UpdateEdgeMode() *NodeUpsert {
+	u.SetExcluded(node.FieldEdgeMode)
 	return u
 }
 
@@ -888,6 +972,48 @@ func (u *NodeUpsertOne) UpdateCertID() *NodeUpsertOne {
 func (u *NodeUpsertOne) ClearCertID() *NodeUpsertOne {
 	return u.Update(func(s *NodeUpsert) {
 		s.ClearCertID()
+	})
+}
+
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (u *NodeUpsertOne) SetEdgePoolID(v int) *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetEdgePoolID(v)
+	})
+}
+
+// AddEdgePoolID adds v to the "edge_pool_id" field.
+func (u *NodeUpsertOne) AddEdgePoolID(v int) *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.AddEdgePoolID(v)
+	})
+}
+
+// UpdateEdgePoolID sets the "edge_pool_id" field to the value that was provided on create.
+func (u *NodeUpsertOne) UpdateEdgePoolID() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateEdgePoolID()
+	})
+}
+
+// ClearEdgePoolID clears the value of the "edge_pool_id" field.
+func (u *NodeUpsertOne) ClearEdgePoolID() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.ClearEdgePoolID()
+	})
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (u *NodeUpsertOne) SetEdgeMode(v string) *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetEdgeMode(v)
+	})
+}
+
+// UpdateEdgeMode sets the "edge_mode" field to the value that was provided on create.
+func (u *NodeUpsertOne) UpdateEdgeMode() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateEdgeMode()
 	})
 }
 
@@ -1323,6 +1449,48 @@ func (u *NodeUpsertBulk) UpdateCertID() *NodeUpsertBulk {
 func (u *NodeUpsertBulk) ClearCertID() *NodeUpsertBulk {
 	return u.Update(func(s *NodeUpsert) {
 		s.ClearCertID()
+	})
+}
+
+// SetEdgePoolID sets the "edge_pool_id" field.
+func (u *NodeUpsertBulk) SetEdgePoolID(v int) *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetEdgePoolID(v)
+	})
+}
+
+// AddEdgePoolID adds v to the "edge_pool_id" field.
+func (u *NodeUpsertBulk) AddEdgePoolID(v int) *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.AddEdgePoolID(v)
+	})
+}
+
+// UpdateEdgePoolID sets the "edge_pool_id" field to the value that was provided on create.
+func (u *NodeUpsertBulk) UpdateEdgePoolID() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateEdgePoolID()
+	})
+}
+
+// ClearEdgePoolID clears the value of the "edge_pool_id" field.
+func (u *NodeUpsertBulk) ClearEdgePoolID() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.ClearEdgePoolID()
+	})
+}
+
+// SetEdgeMode sets the "edge_mode" field.
+func (u *NodeUpsertBulk) SetEdgeMode(v string) *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetEdgeMode(v)
+	})
+}
+
+// UpdateEdgeMode sets the "edge_mode" field to the value that was provided on create.
+func (u *NodeUpsertBulk) UpdateEdgeMode() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateEdgeMode()
 	})
 }
 

@@ -25,26 +25,28 @@ import (
 
 func (s *Server) subRoutes(r *gin.Engine, ready *gin.RouterGroup) {
 	r.GET("/sub/:token", s.serveSub)
+	r.GET("/sub/:token/info", s.subInfo)
 	r.GET("/sub/:token/provider/:key", s.serveProvider)
 	ready.GET("/sub-info/:token", s.subInfo)
 }
 
 // Entry 是订阅里的一个节点：自有节点或用户自建链式代理，各带本链接独立的凭据。
 type Entry struct {
-	Ref      string `json:"ref"`
-	Name     string `json:"name"`
-	NodeID   int    `json:"node_id"`
-	ChainID  int    `json:"chain_id,omitempty"`
-	Chained  bool   `json:"chained"`
-	Protocol string `json:"protocol"`
-	Type     string `json:"type"` // 代理页的类型（协议方案）
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	UUID     string `json:"uuid,omitempty"`
-	Password string `json:"password,omitempty"`
-	URI      string `json:"uri"`
-	Error    string `json:"error,omitempty"`
-	UDP      *bool  `json:"udp,omitempty"`
+	Ref         string `json:"ref"`
+	Name        string `json:"name"`
+	NodeID      int    `json:"node_id"`
+	ChainID     int    `json:"chain_id,omitempty"`
+	EdgeEntryID string `json:"edge_entry_id,omitempty"`
+	Chained     bool   `json:"chained"`
+	Protocol    string `json:"protocol"`
+	Type        string `json:"type"` // 代理页的类型（协议方案）
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	UUID        string `json:"uuid,omitempty"`
+	Password    string `json:"password,omitempty"`
+	URI         string `json:"uri"`
+	Error       string `json:"error,omitempty"`
+	UDP         *bool  `json:"udp,omitempty"`
 }
 
 // certPins 返回证书指纹（Clash / Hysteria2 链接用 DER 十六进制）与 SPKI 摘要（sing-box 用 base64）。
@@ -63,7 +65,13 @@ func certPins(certPEM string) (string, string) {
 }
 
 // shareLink 生成节点的标准节点链接；参数与入站配置一致，自签证书时附带指纹固定。
-func shareLink(n *ent.Node, host string, cred *ent.Credential, name string, cert *ent.Certificate) (string, error) {
+type subscriptionDial struct {
+	server, sni, host, authority string
+	stripPin                     bool
+}
+
+func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name string, cert *ent.Certificate) (string, error) {
+	host := dial.server
 	if host == "" {
 		return "", fmt.Errorf("VPS 没有公网地址")
 	}
@@ -72,23 +80,33 @@ func shareLink(n *ent.Node, host string, cred *ent.Credential, name string, cert
 	q := url.Values{}
 	frag := "#" + url.PathEscape(name)
 	pin, spki := "", ""
-	if cert != nil && cert.Source == "self_signed" {
+	if !dial.stripPin && cert != nil && cert.Source == "self_signed" {
 		pin, spki = certPins(cert.CertPem)
+	}
+	sni := firstNonEmpty(dial.sni, nodeSetting(st, "tls_sni"))
+	if strings.HasPrefix(sni, "*.") {
+		sni = host
 	}
 	transport := func() {
 		q.Set("type", n.Network)
 		if n.Network == "ws" {
 			q.Set("path", nodeSetting(st, "ws_path"))
-			if h := nodeSetting(st, "ws_host"); h != "" {
+			if h := firstNonEmpty(dial.host, nodeSetting(st, "ws_host")); h != "" {
 				q.Set("host", h)
 			}
 		}
 		if n.Network == "grpc" {
 			q.Set("serviceName", nodeSetting(st, "grpc_service_name"))
+			if authority := firstNonEmpty(dial.authority, sni); authority != "" && n.Security == "tls" {
+				q.Set("authority", authority)
+			}
 		}
 		if n.Network == "xhttp" {
 			q.Set("path", firstNonEmpty(nodeSetting(st, "xhttp_path"), "/"))
 			q.Set("mode", firstNonEmpty(nodeSetting(st, "xhttp_mode"), "stream-one"))
+			if h := firstNonEmpty(dial.host, nodeSetting(st, "xhttp_host"), nodeSetting(st, "xhttp-host"), nodeSetting(st, "host")); h != "" {
+				q.Set("host", h)
+			}
 		}
 		switch n.Security {
 		case "reality":
@@ -99,7 +117,7 @@ func shareLink(n *ent.Node, host string, cred *ent.Credential, name string, cert
 			q.Set("fp", firstNonEmpty(nodeSetting(st, "tls_fingerprint"), "chrome"))
 		case "tls":
 			q.Set("security", "tls")
-			q.Set("sni", nodeSetting(st, "tls_sni"))
+			q.Set("sni", sni)
 			if a := nodeSetting(st, "tls_alpn"); a != "" {
 				q.Set("alpn", a)
 			}
@@ -120,9 +138,12 @@ func shareLink(n *ent.Node, host string, cred *ent.Credential, name string, cert
 		return "trojan://" + url.PathEscape(cred.Password) + "@" + addr + "?" + q.Encode() + frag, nil
 	case "vmess":
 		doc := map[string]string{"v": "2", "ps": name, "add": host, "port": strconv.Itoa(nodePort(n)), "id": cred.UUID, "aid": "0", "scy": "auto", "net": n.Network, "type": "none",
-			"path": nodeSetting(st, "ws_path"), "host": nodeSetting(st, "ws_host"), "tls": "", "sni": "", "alpn": ""}
+			"path": nodeSetting(st, "ws_path"), "host": firstNonEmpty(dial.host, nodeSetting(st, "ws_host")), "tls": "", "sni": "", "alpn": ""}
+		if n.Network == "grpc" {
+			doc["path"] = nodeSetting(st, "grpc_service_name")
+		}
 		if n.Security == "tls" {
-			doc["tls"], doc["sni"], doc["alpn"] = "tls", nodeSetting(st, "tls_sni"), nodeSetting(st, "tls_alpn")
+			doc["tls"], doc["sni"], doc["alpn"] = "tls", sni, nodeSetting(st, "tls_alpn")
 		}
 		b, _ := json.Marshal(doc)
 		return "vmess://" + base64.StdEncoding.EncodeToString(b), nil
@@ -317,7 +338,12 @@ func (s *Server) serveSub(c *gin.Context) {
 	c.Header("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d", u.Used, total, expire))
 	// 整份配置按小时更新（客户端只认小时）；节点列表另按代理页的刷新间隔经 proxy-providers 更新
 	c.Header("Profile-Update-Interval", strconv.Itoa(max(1, (p.Policy.Auto.RefreshMinutes+59)/60)))
-	c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape("Weir-"+firstNonEmpty(l.Name, "订阅")))
+	brand, err := s.readBrand(ctx)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	brand.forSubscription(l.Name).headers(c, s.siteOrigin(c)+"/sub/"+l.Token)
 	_ = l.Update().SetLastUsedAt(time.Now()).Exec(ctx)
 	s.recordPull(c, l, target, "ok")
 	s.recordSubCheck(withTrace(ctx, c.GetString("request_id")), "link-"+itoa(l.ID), firstNonEmpty(l.Name, "订阅")+" · "+u.Email, target, body)
@@ -414,6 +440,10 @@ func (s *Server) weirSubscription(ctx context.Context, u *ent.User, l *ent.Link,
 func (s *Server) subInfo(c *gin.Context) {
 	ctx := c.Request.Context()
 	// 伪装页打开时，匿名的订阅信息接口与不存在的订阅一样返回 404；登录后在「我的订阅」查看。
+	if s.Store == nil || !s.Config.Installed {
+		failure(c, 503, "setup_required")
+		return
+	}
 	if s.disguised(ctx) {
 		failure(c, 404, "subscription_not_found")
 		return
@@ -443,8 +473,16 @@ func (s *Server) subInfo(c *gin.Context) {
 	}
 	compatibility := s.subscriptionCompatibility(c, u, l, p)
 	start, end := linkWindow(u, l)
-	c.JSON(200, gin.H{"name": l.Name, "quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": end, "starts_at": start, "state": windowState(u, l, time.Now()), "next_reset": resetHint(u),
-		"formats": subout.Formats, "url": s.siteOrigin(c) + "/sub/" + l.Token, "nodes": nodes, "compatibility": compatibility})
+	brand, err := s.readBrand(ctx)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	page := s.siteOrigin(c) + "/sub/" + l.Token
+	meta := brand.forSubscription(l.Name)
+	meta.headers(c, page)
+	c.JSON(200, meta.fields(gin.H{"name": l.Name, "quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": end, "starts_at": start, "state": windowState(u, l, time.Now()), "next_reset": resetHint(u),
+		"formats": subout.Formats, "url": page, "nodes": nodes, "compatibility": compatibility}))
 }
 
 // Preview and client output share rendering; only the client route records a pull.
@@ -460,7 +498,17 @@ func (s *Server) renderSubscriptionDetailed(c *gin.Context, u *ent.User, l *ent.
 	contentType := "application/json"
 	report := subout.CompatibilityReport{Target: target, ExcludedNodes: []subout.NodeExclusion{}, AffectedGroups: []subout.GroupImpact{}, AffectedRules: []subout.RuleImpact{}}
 	if target == "weir" {
-		body, err = json.Marshal(s.weirSubscription(ctx, u, l, p))
+		brand, brandErr := s.readBrand(ctx)
+		if brandErr != nil {
+			return nil, contentType, report, brandErr
+		}
+		meta := brand.forSubscription(l.Name)
+		doc := s.weirSubscription(ctx, u, l, p)
+		doc.Name = meta.ImportName
+		body, err = json.Marshal(struct {
+			contracts.WeirSubscription
+			subscriptionBrand
+		}{doc, meta})
 		report.IncludedNodes = len(p.Entries)
 	} else {
 		plan, items := s.subPlan(ctx, p)

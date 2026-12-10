@@ -19,6 +19,8 @@ type Credential struct {
 	ID int `json:"id,omitempty"`
 	// NodeID holds the value of the "node_id" field.
 	NodeID int `json:"node_id,omitempty"`
+	// EdgeEntryID holds the value of the "edge_entry_id" field.
+	EdgeEntryID *string `json:"edge_entry_id,omitempty"`
 	// LinkID holds the value of the "link_id" field.
 	LinkID *int `json:"link_id,omitempty"`
 	// ChainID holds the value of the "chain_id" field.
@@ -61,7 +63,7 @@ func (*Credential) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case credential.FieldID, credential.FieldNodeID, credential.FieldLinkID, credential.FieldChainID, credential.FieldUserID, credential.FieldProbeParentID, credential.FieldMeterUp, credential.FieldMeterDown:
 			values[i] = new(sql.NullInt64)
-		case credential.FieldStatsKey, credential.FieldUUID, credential.FieldPassword, credential.FieldPurpose, credential.FieldMeterEpoch:
+		case credential.FieldEdgeEntryID, credential.FieldStatsKey, credential.FieldUUID, credential.FieldPassword, credential.FieldPurpose, credential.FieldMeterEpoch:
 			values[i] = new(sql.NullString)
 		case credential.FieldExpiresAt, credential.FieldMeterAt, credential.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -91,6 +93,13 @@ func (_m *Credential) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field node_id", values[i])
 			} else if value.Valid {
 				_m.NodeID = int(value.Int64)
+			}
+		case credential.FieldEdgeEntryID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field edge_entry_id", values[i])
+			} else if value.Valid {
+				_m.EdgeEntryID = new(string)
+				*_m.EdgeEntryID = value.String
 			}
 		case credential.FieldLinkID:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -226,6 +235,11 @@ func (_m *Credential) String() string {
 	builder.WriteString(fmt.Sprintf("id=%v, ", _m.ID))
 	builder.WriteString("node_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.NodeID))
+	builder.WriteString(", ")
+	if v := _m.EdgeEntryID; v != nil {
+		builder.WriteString("edge_entry_id=")
+		builder.WriteString(*v)
+	}
 	builder.WriteString(", ")
 	if v := _m.LinkID; v != nil {
 		builder.WriteString("link_id=")

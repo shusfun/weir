@@ -1,12 +1,16 @@
 package center
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -22,7 +26,7 @@ import (
 func (s *Server) gateRoutes(ready, auth, admin *gin.RouterGroup) {
 	ready.POST("/agent/pair", s.agentPair)
 	ready.POST("/agent/challenge", s.agentChallenge)
-	ready.POST("/agent/auth", s.agentAuthenticate)
+	ready.POST("/agent/auth", s.captureGateProof, s.agentAuthenticate)
 	a := ready.Group("/agent")
 	a.Use(s.agentAuth)
 	a.Use(s.agentCommunication)
@@ -44,6 +48,7 @@ func (s *Server) gateRoutes(ready, auth, admin *gin.RouterGroup) {
 	a.POST("/uploads/:id/progress", s.agentUploadProgress)
 	a.POST("/self-update", s.agentSelfUpdate)
 	s.gateAdminRoutes(admin)
+	admin.GET("/gates/tombstones/:id", s.getGateTombstone)
 	s.browserTestRoutes(auth, admin)
 	s.workerObservationRoutes(admin)
 	s.certRoutes(admin)
@@ -191,6 +196,75 @@ func (s *Server) agentSelfUpdate(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
+}
+
+func (s *Server) cachedGateSeenAt(ctx context.Context, gid int) (*time.Time, error) {
+	obs, err := s.Store.GateObservation(ctx, gid)
+	if err != nil || obs == nil || obs.SeenAt.IsZero() {
+		return nil, err
+	}
+	return &obs.SeenAt, nil
+}
+
+func (s *Server) effectiveGateSeenAt(ctx context.Context, g *ent.Gate) (*time.Time, error) {
+	seen, err := s.cachedGateSeenAt(ctx, g.ID)
+	return newestGateSeenAt(g.LastSeenAt, seen), err
+}
+
+func newestGateSeenAt(persisted, observed *time.Time) *time.Time {
+	if observed != nil && (persisted == nil || observed.After(*persisted)) {
+		return observed
+	}
+	return persisted
+}
+
+type gateProof struct {
+	Challenge string `json:"challenge"`
+	Signature string `json:"signature"`
+}
+
+func (s *Server) captureGateProof(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	var proof gateProof
+	if err := c.ShouldBindBodyWithJSON(&proof); err != nil {
+		failure(c, 400, "invalid_request")
+		c.Abort()
+		return
+	}
+	c.Set("gate-proof", proof)
+	c.Request.Body = io.NopCloser(bytes.NewReader(c.MustGet(gin.BodyBytesKey).([]byte)))
+}
+
+func (s *Server) rejectTombstonedIdentity(c *gin.Context, row *ent.Resource, t gateTombstone) {
+	ctx := c.Request.Context()
+	switch c.FullPath() {
+	case "/api/v1/agent/challenge":
+		if public, err := base64.StdEncoding.DecodeString(t.PublicKey); err == nil && len(public) == ed25519.PublicKeySize {
+			challenge := randomToken(32)
+			if err := s.Store.KV.Set(ctx, "gate-challenge:"+itoa(t.GateID)+":"+challenge, "1", time.Minute); err != nil {
+				failInternal(c, 503, "auth_unavailable", err)
+				return
+			}
+			c.JSON(200, gin.H{"challenge": challenge})
+			return
+		}
+		failure(c, 403, "gate_revoked")
+		return
+	case "/api/v1/agent/auth":
+		raw, _ := c.Get("gate-proof")
+		proof, _ := raw.(gateProof)
+		pub, keyErr := base64.StdEncoding.DecodeString(t.PublicKey)
+		sig, sigErr := base64.StdEncoding.DecodeString(proof.Signature)
+		if keyErr != nil || sigErr != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, []byte(proof.Challenge), sig) {
+			failure(c, 401, "signature_invalid")
+			return
+		}
+	}
+	// This time records delivery of the revocation response, not a stop receipt.
+	if err := s.noteDeletedGateRejection(ctx, row); err != nil {
+		slog.Error("record device revocation delivery", "gate_id", t.GateID, "err", redact(err.Error()))
+	}
+	failure(c, 403, "gate_revoked")
 }
 
 func (s *Server) agentHeartbeat(c *gin.Context) {

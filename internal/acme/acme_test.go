@@ -64,3 +64,37 @@ func TestIssueFailsWhenChallengeIsNotServed(t *testing.T) {
 		t.Fatal("issue must fail when the challenge is not served")
 	}
 }
+
+func TestIssueDNS01Wildcard(t *testing.T) {
+	ca := acmetest.New(t)
+	var answer acme.DNSChallenge
+	ca.FetchTXT = func(name string) (string, error) {
+		if name != "_acme-challenge.edge.example.com" || name != answer.TXTRecord {
+			t.Errorf("TXT record: %s / %s", name, answer.TXTRecord)
+		}
+		return answer.TXTDigestValue, nil
+	}
+	key, err := acme.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &acme.Client{Directory: ca.Directory(), Key: key}
+	chain, _, err := client.IssueDNS01(t.Context(), "*.edge.example.com", func(_ context.Context, c acme.DNSChallenge) error {
+		answer = c
+		if c.Token == "" || len(c.TXTDigestValue) != 43 {
+			t.Errorf("invalid DNS challenge: %+v", c)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode([]byte(chain))
+	if block == nil {
+		t.Fatal("missing certificate")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || cert.VerifyHostname("hk.edge.example.com") != nil || cert.VerifyHostname("hk.example.com") == nil {
+		t.Fatalf("wrong wildcard certificate: %v", err)
+	}
+}

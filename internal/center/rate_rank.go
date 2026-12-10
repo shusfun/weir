@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
@@ -23,26 +24,6 @@ const (
 	rateMaxGap         = 5 * time.Minute // 两次上报隔太久（中心或 Gate 断过线）时不算速率
 	rateMinGap         = 5 * time.Second
 )
-
-// recordRate 记下这条凭据这次上报窗口的下载量；纪元变化（内核重启）、间隔异常、没有下载时不记。
-func (s *Server) recordRate(ctx context.Context, cred *ent.Credential, epoch string, down int64, now time.Time) error {
-	if cred.Internal || cred.UserID == nil || cred.MeterAt == nil || cred.MeterEpoch != epoch || down < cred.MeterDown {
-		return nil
-	}
-	gap := now.Sub(*cred.MeterAt)
-	bytes := down - cred.MeterDown
-	if bytes <= 0 || gap < rateMinGap || gap > rateMaxGap {
-		return nil
-	}
-	chainID := 0
-	if cred.ChainID != nil {
-		chainID = *cred.ChainID
-	}
-	return s.Store.Ent.RateSample.Create().SetUserID(*cred.UserID).SetNodeID(cred.NodeID).SetChainID(chainID).SetAt(minuteOf(now)).
-		SetBytes(bytes).SetSeconds(gap.Seconds()).
-		OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldAt).
-		AddBytes(bytes).AddSeconds(gap.Seconds()).Exec(ctx)
-}
 
 func (s *Server) pruneRates(ctx context.Context, now time.Time) error {
 	ids, err := s.Store.Ent.RateSample.Query().Where(ratesample.AtLT(now.Add(-sampleKeep))).Order(ratesample.ByAt()).Limit(s.Config.Store.Maintenance.Effective().RecordBatch).IDs(ctx)
@@ -76,6 +57,25 @@ func rowRate(r *ent.RateSample) float64 {
 	return float64(r.Bytes) / r.Seconds
 }
 
+func (s *Server) edgeRates(ctx context.Context, nodeID int) (map[string]float64, error) {
+	now := time.Now()
+	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDEQ(nodeID), ratesample.EdgeEntryIDNEQ(""), ratesample.AtGTE(now.Add(-rateWindow)), ratesample.AtLT(minuteOf(now))).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byEntry := map[string][]float64{}
+	for _, row := range rows {
+		if row.Bytes >= rateMinMinuteBytes && row.Seconds > 0 {
+			byEntry[row.EdgeEntryID] = append(byEntry[row.EdgeEntryID], rowRate(row))
+		}
+	}
+	out := make(map[string]float64, len(byEntry))
+	for id, rates := range byEntry {
+		out[id] = p90(rates)
+	}
+	return out, nil
+}
+
 func pathKey(nodeID, chainID int) string { return itoa(nodeID) + "/" + itoa(chainID) }
 
 // userRates 是一个用户在各条路径上的速率（自己的数据）。
@@ -90,7 +90,7 @@ func (s *Server) userRates(ctx context.Context, uid int) (map[string]rateStat, e
 		if r.Bytes < rateMinMinuteBytes || r.Seconds <= 0 {
 			continue
 		}
-		k := pathKey(r.NodeID, r.ChainID)
+		k := edgeRateKey(r.NodeID, r.ChainID, r.EdgeEntryID)
 		by[k] = append(by[k], rowRate(r))
 	}
 	for k, v := range by {
@@ -106,7 +106,7 @@ func (s *Server) nodeRates(ctx context.Context, nodeIDs []int) (map[int]rateStat
 	if len(nodeIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDIn(nodeIDs...), ratesample.ChainIDEQ(0), ratesample.AtGTE(time.Now().Add(-rateWindow)), ratesample.AtLT(minuteOf(time.Now()))).All(ctx)
+	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDIn(nodeIDs...), ratesample.ChainIDEQ(0), ratesample.EdgeEntryIDEQ(""), ratesample.AtGTE(time.Now().Add(-rateWindow)), ratesample.AtLT(minuteOf(time.Now()))).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +272,19 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			continue
 		}
 		h := s.healthOf(ctx, n, g)
+		if e.EdgeEntryID != "" {
+			pool, err := s.nodeEdgePool(ctx, n)
+			if err != nil {
+				return planned{}, err
+			}
+			entry, ok := edgeEntry(pool, e.EdgeEntryID)
+			if !ok || !entry.Enabled || entry.Addr != e.Host {
+				continue
+			}
+			h = s.edgeHealthOf(ctx, n, g, entry)
+		} else if n.EdgeMode == "edge" {
+			continue
+		}
 		exitID := n.ExitID
 		if e.ChainID != 0 {
 			ch, err := s.Store.Ent.Chain.Get(ctx, e.ChainID)
@@ -306,7 +319,11 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 		in.keys = append(in.keys, rankKey(e))
 		entryGates[e.Ref] = n.GateID
 		in.health = append(in.health, h)
-		in.rates = append(in.rates, pathRate(own, all, e.NodeID, e.ChainID))
+		if e.EdgeEntryID != "" {
+			in.rates = append(in.rates, own[rankKey(e)])
+		} else {
+			in.rates = append(in.rates, pathRate(own, all, e.NodeID, e.ChainID))
+		}
 	}
 	ranked := rankEntries(in)
 	priorities, err := s.gateCapacityPriorities(ctx, gates)
@@ -320,12 +337,66 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 		p.Entries = append(p.Entries, entry)
 		p.Ranked = append(p.Ranked, ranked[i])
 	}
+	p.Policy = edgeOutputPolicy(p.Policy, p.Entries)
 	return p, nil
+}
+
+func edgeOutputPolicy(policy contracts.ProxyPolicy, entries []Entry) contracts.ProxyPolicy {
+	byRef := map[string][]string{}
+	for _, e := range entries {
+		base, _, _ := strings.Cut(e.Ref, ":edge:")
+		byRef[base] = append(byRef[base], e.Ref)
+	}
+	expand := func(refs []string) []string {
+		out := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			if candidates := byRef[ref]; len(candidates) > 0 {
+				out = append(out, candidates...)
+			} else {
+				out = append(out, ref)
+			}
+		}
+		return out
+	}
+	policy.Groups = slices.Clone(policy.Groups)
+	for i := range policy.Groups {
+		policy.Groups[i].Members = expand(policy.Groups[i].Members)
+	}
+	policy.HiddenLines = expand(policy.HiddenLines)
+	return policy
+}
+
+func (s *Server) edgeHealthOf(ctx context.Context, n *ent.Node, g *ent.Gate, e contracts.EdgePoolEntry) nodeHealth {
+	if !gateOnline(g) || g.FailedRevision > 0 && g.FailedRevision >= g.ConfigRevision {
+		return nodeHealth{Status: "down", Why: "VPS 离线或配置应用失败"}
+	}
+	h := nodeHealth{Status: "unknown", CPU: hostCPU(g)}
+	if state, why := s.nodeReadiness(ctx, n, g); state != "ready" {
+		h.Why = why
+		return h
+	}
+	if p := s.loadEdgeNodeTest(ctx, n, e); p != nil {
+		switch p.External {
+		case "passed":
+			h.Status = "ok"
+		case "failed":
+			h.Status, h.Why = "down", p.Why
+		}
+	}
+	return h
 }
 
 func rankKey(e Entry) string {
 	if e.NodeID == 0 {
 		return e.Ref
 	}
-	return pathKey(e.NodeID, e.ChainID)
+	return edgeRateKey(e.NodeID, e.ChainID, e.EdgeEntryID)
+}
+
+func edgeRateKey(nodeID, chainID int, entryID string) string {
+	key := pathKey(nodeID, chainID)
+	if entryID != "" {
+		key += "/" + entryID
+	}
+	return key
 }

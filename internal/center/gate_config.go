@@ -52,10 +52,7 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 		if !clientAuthorizableNode(n) {
 			continue
 		}
-		settings := map[string]any{}
-		for k, v := range n.Settings {
-			settings[k] = v
-		}
+		settings := kernelNodeSettings(n.Settings)
 		if nodeRejectUDP[n.ID] {
 			settings["reject_udp"] = true
 		}
@@ -112,6 +109,16 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 	return cfg, nil
 }
 
+func kernelNodeSettings(src map[string]any) map[string]any {
+	settings := make(map[string]any, len(src))
+	for k, v := range src {
+		if k != "cdn_host" {
+			settings[k] = v
+		}
+	}
+	return settings
+}
+
 // guardGroups：「一组」出口保存时已确认内核支持自动切换；之后内核换成不支持的版本时，只把这一组改成丢弃并提示，
 // 不让整份配置生成失败，也不悄悄退回单个节点。
 func guardGroups(cfg *contracts.GateConfig, kernels map[string]bool) {
@@ -146,6 +153,18 @@ func (s *Server) addCredentials(ctx context.Context, g *ent.Gate, cfg *contracts
 		return nil, err
 	}
 	users, links, chains := map[int]*ent.User{}, map[int]*ent.Link{}, map[int]*ent.Chain{}
+	ns, err := s.Store.Ent.Node.Query().Where(node.IDIn(nodeIDs...)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodes, pools := map[int]*ent.Node{}, map[int]*ent.EdgePool{}
+	for _, n := range ns {
+		nodes[n.ID] = n
+		pools[n.ID], err = s.nodeEdgePool(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+	}
 	chainKeys := map[int][]string{}
 	for _, c := range creds {
 		if c.ProbeParentID != nil {
@@ -169,6 +188,14 @@ func (s *Server) addCredentials(ctx context.Context, g *ent.Gate, cfg *contracts
 			continue
 		}
 		if c.UserID == nil {
+			continue
+		}
+		if id := edgeID(c); id != "" {
+			e, ok := edgeEntry(pools[c.NodeID], id)
+			if !ok || !e.Enabled {
+				continue
+			}
+		} else if n := nodes[c.NodeID]; n != nil && n.EdgeMode == "edge" {
 			continue
 		}
 		u, ok := users[*c.UserID]

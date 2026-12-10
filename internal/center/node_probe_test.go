@@ -14,6 +14,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 func readyDeployedNode(t *testing.T, preset string) (*Server, *testClient, *ent.Node) {
@@ -446,5 +447,48 @@ func TestCheckStaleReachabilitiesSkipsFreshNodesUnderLock(t *testing.T) {
 	s.checkReachabilities(ctx, []int{n.ID})
 	if calls.Load() != 2 {
 		t.Fatalf("forced check calls = %d, want 2", calls.Load())
+	}
+}
+
+func TestNodeEdgeProbeFromColocatedCenter(t *testing.T) {
+	s, admin, n := readyDeployedNode(t, "vless-reality")
+	ctx := t.Context()
+	pool := s.Store.Ent.EdgePool.Create().SetName("同机实测").SetEntries([]contracts.EdgePoolEntry{
+		{ID: "a001bcdef001", Addr: "104.16.1.2", Label: "一", Enabled: true},
+		{ID: "a001bcdef002", Addr: "104.16.1.3", Label: "二", Enabled: true},
+		{ID: "a001bcdef003", Addr: "104.16.1.4", Label: "停用", Enabled: false},
+	}).SaveX(ctx)
+	n = n.Update().SetPort(2053).SetNetwork("grpc").SetSecurity("tls").SetEdgeMode("edge").SetEdgePoolID(pool.ID).
+		SetSettings(map[string]any{"cdn_host": "cdn.example.test", "grpc_service_name": "weir"}).SaveX(ctx)
+	s.Store.Ent.Gate.UpdateOneID(n.GateID).SetCenterURL("http://127.0.0.1:22341").ExecX(ctx)
+	called := map[string]bool{}
+	stubDeployedProbe(t, func(_ context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
+		proxy := opt.Client.Proxies[0]
+		if proxy["servername"] != "cdn.example.test" || proxy["network"] != "grpc" || proxy["skip-cert-verify"] != nil {
+			t.Errorf("invalid edge probe dial: servername=%v network=%v insecure=%v", proxy["servername"], proxy["network"], proxy["skip-cert-verify"])
+		}
+		called[fmt.Sprint(proxy["server"])] = true
+		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 19}, UDP: nodeprobe.Check{Status: "passed"}}, nil
+	})
+	path := "/api/v1/admin/nodes/" + itoa(n.ID) + "/test"
+	out := mustJSON(t, admin, "POST", path, map[string]any{"include_edge": true}, 200)
+	results := out["edge_results"].(map[string]any)
+	if out["primary_path"] != "edge" || len(results) != 2 || !called["104.16.1.2"] || !called["104.16.1.3"] {
+		t.Fatalf("batch paths: %v", out)
+	}
+	for _, entry := range pool.Entries[:2] {
+		r := s.loadEdgeNodeTest(ctx, n, entry)
+		if r == nil || r.External != "passed" || r.TCP.LatencyMS != 19 {
+			raw, exists, err := s.Store.KV.Get(ctx, nodeEdgeTestKey(n.ID, entry.ID))
+			t.Fatalf("stored edge result for %s: %+v, raw=%q exists=%t err=%v result=%v", entry.ID, r, raw, exists, err, results[entry.ID])
+		}
+	}
+	if r := s.loadNodeTest(ctx, n); r != nil {
+		t.Fatalf("edge result changed direct result: %+v", r)
+	}
+	mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef003"}, 422)
+	out = mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef002"}, 200)
+	if len(out["edge_results"].(map[string]any)) != 1 {
+		t.Fatalf("single edge probe: %v", out)
 	}
 }

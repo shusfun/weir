@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/store"
-	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -330,7 +330,7 @@ func TestGateDeletePinnedExitsPendingRebind(t *testing.T) {
 	if len(pinnedList) != 1 || int(pinnedList[0].(map[string]any)["id"].(float64)) != eid {
 		t.Fatalf("pinned_exits = %v", impact)
 	}
-	mustJSON(t, admin, "DELETE", base, map[string]any{"preview_token": preview["preview_token"]}, 200)
+	mustJSON(t, admin, "DELETE", base, map[string]any{"preview_token": preview["preview_token"], "confirm_name": impact["gate"].(map[string]any)["name"]}, 200)
 
 	// 原出口记录与凭据、到期、财务备注完好保留，只转为 pending_rebind 且自动停用。
 	exRow := s.Store.Ent.Exit.GetX(ctx, eid)
@@ -536,7 +536,8 @@ func TestCenterProbeCancelsBeforeRegistrationExpiresAndMetadataPatchPreservesPen
 	base := "/api/v1/admin/gates/" + itoa(int(g2.id))
 	mustJSON(t, admin, "POST", base+"/revoke", map[string]any{}, 200)
 	preview := mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 200)
-	mustJSON(t, admin, "DELETE", base, map[string]any{"preview_token": preview["preview_token"]}, 200)
+	impact := preview["impact"].(map[string]any)
+	mustJSON(t, admin, "DELETE", base, map[string]any{"preview_token": preview["preview_token"], "confirm_name": impact["gate"].(map[string]any)["name"]}, 200)
 
 	afterDel := s.Store.Ent.Exit.GetX(ctx, eid)
 	if afterDel.PinMode != entexit.PinModePendingRebind || afterDel.Enabled || afterDel.PinnedGateID != nil {

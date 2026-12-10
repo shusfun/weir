@@ -144,9 +144,14 @@ func (s *Server) listGates(c *gin.Context) {
 		return
 	}
 	layaSummaries := s.gateLayaSummaries(ctx, items)
+	cf, cfErr := s.readCFAccount(ctx)
+	if cfErr != nil {
+		cf.Records = nil
+	}
 	out := make([]gin.H, 0, len(items))
 	for _, g := range items {
 		view := gateView(g)
+		view["cf_dns_hostname"] = cf.Records[g.ID].Hostname
 		view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 		view["laya"] = layaSummaries[g.ID]
 		out = append(out, view)
@@ -161,6 +166,7 @@ func (s *Server) getGate(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	view := gateView(g)
+	view["cf_dns_hostname"] = s.gateCFDNSHostname(ctx, g.ID)
 	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
 	c.JSON(200, view)

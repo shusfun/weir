@@ -432,8 +432,8 @@ func TestEffectiveMinuteBoundary(t *testing.T) {
 		t.Fatalf("边界=%+v", r)
 	}
 	// 同一分钟的两次小增量累计达到阈值后才参与，不按单次上报过滤。
-	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(5).SetAt(at).SetBytes(512<<10).SetSeconds(10).OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldAt).AddBytes(512 << 10).AddSeconds(10).ExecX(ctx)
-	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(5).SetAt(at).SetBytes(512<<10).SetSeconds(10).OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldAt).AddBytes(512 << 10).AddSeconds(10).ExecX(ctx)
+	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(5).SetAt(at).SetBytes(512<<10).SetSeconds(10).OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldEdgeEntryID, ratesample.FieldAt).AddBytes(512 << 10).AddSeconds(10).ExecX(ctx)
+	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(5).SetAt(at).SetBytes(512<<10).SetSeconds(10).OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldEdgeEntryID, ratesample.FieldAt).AddBytes(512 << 10).AddSeconds(10).ExecX(ctx)
 	r, err = s.userRates(ctx, 1)
 	if err != nil || r[pathKey(5, 0)].Minutes != 1 || r[pathKey(5, 0)].P90 != float64(1<<20)/20 {
 		t.Fatalf("累计=%+v %v", r, err)

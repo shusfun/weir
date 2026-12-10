@@ -69,7 +69,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
     return () => { mounted.current = false; timers.current.forEach(clearTimeout); };
   }, []);
   useEffect(() => { if (testRow) { setResult(null); setResultStale(true); } }, [c.revision, view.policy.revision, view.types.map((x) => x.key + ":" + x.enabled).join("|")]);
-  useConsoleContext({ dialog: dialog ? { title: dialog === "add" ? "批量添加清单" : "修改清单规则" } : undefined, form: [field("custom.source", "批量添加清单", source), field("custom.target", "添加走向", addTarget), field("custom.test", "测试目标", testTarget), field("custom.entry", "编辑规则", editing?.value)] });
+  useConsoleContext({ dialog: dialog ? { title: dialog === "add" ? "批量添加分流规则" : "修改分流规则" } : undefined, form: [field("custom.source", "批量添加分流规则", source), field("custom.target", "添加走向", addTarget), field("custom.test", "测试目标", testTarget), field("custom.entry", "编辑规则", editing?.value)] });
 
   const run = async (key: string, path: string, method: string, body: unknown, options: { save?: boolean; remove?: string } = {}) => {
     if (active.current) return null;
@@ -141,11 +141,11 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
   const globalStatus = pending ? <WaitText wait={pending} /> : message ? <span className={tone === "bad" ? "text-[var(--weir-bad-ink)]" : tone === "warn" ? "text-[var(--weir-warn-ink)]" : "text-[var(--weir-ink-2)]"}>{message}</span> : c.check && c.check.status !== "passed" ? <span className="text-[var(--weir-warn-ink)]">{c.check.status === "failed" ? "内核配置检查未通过，仍使用上一份有效清单。" : "内核配置检查未知；清单已保存。"}{c.check.detail ? " " + c.check.detail : ""}</span> : null;
 
   return <InsetGroup
-    title="全局清单"
+    title="网站分流规则"
     description="按顺序优先匹配；未命中时依次走局域网直连、国内域名/IP 直连、其余走 PROXY。"
     actions={
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => testRow === "all" ? setTestRow(null) : openTest(null)}><Search />测试清单</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => testRow === "all" ? setTestRow(null) : openTest(null)}><Search />测试规则</Button>
         <Button size="sm" disabled={busy} onClick={() => { setParams((p)=>{p.set("rule","new");return p;}); setDialog("add"); setParsed(null); setEditingRevision(c.revision); setErrorField(undefined); setMessage(""); }}><Plus />批量添加</Button>
       </div>
     }
@@ -206,7 +206,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
       <ActionButton variant="outline" state={state("retry")} disabled={busy} onClick={() => void run("retry", root, "PUT", { revision: c.revision, entries: c.pending!.entries, source: c.pending!.source }, { save: true })}>重试上次修改</ActionButton>
     </div>}
     <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) void closeDialog(); }}>
-      <DialogContent size="md"><DialogTitle>{dialog === "add" ? "批量添加清单" : "修改清单规则"}</DialogTitle>
+      <DialogContent size="md"><DialogTitle>{dialog === "add" ? "批量添加分流规则" : "修改分流规则"}</DialogTitle>
         <DialogDescription>{dialog === "add" ? "每行一项，识别后追加到末尾；重复项保留已有走向。" : "保存本条改动时，会检查包含其他规则的完整候选订阅。"}</DialogDescription>
         <Form busy={busy} errors={errorField} onSubmit={async () => {
           const key = dialog === "add" ? "append" : "edit";

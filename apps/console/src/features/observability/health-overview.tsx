@@ -26,7 +26,7 @@ const maxAge = 90_000;
 const refresh = { refetchInterval: 30_000, refetchIntervalInBackground: false, refetchOnWindowFocus: true } as const;
 
 export type OverviewGate = Pick<Gate, "id" | "name" | "status" | "online" | "state" | "last_seen_at" | "config_revision" | "applied_revision" | "last_error">;
-export type OverviewCert = Pick<Cert, "id" | "name" | "domain" | "not_after">;
+export type OverviewCert = Pick<Cert, "id" | "name" | "domain" | "not_after" | "health" | "degraded"> & { source?: string };
 type Hotspot = { operation: keyof typeof operationNames; calls: number; slow: number; failures: number; p95_ms: number | null; max_ms: number | null; last_anomaly_at: string | null; trace_id?: string };
 export type Hotspots = { coverage_start: string; sampled_at: string; items: Hotspot[] };
 type Reading<Data> = { data?: Data; loading?: boolean; error?: Error; retry?: () => void };
@@ -99,11 +99,12 @@ function OverviewContent({ gates, certs, hotspots, demo = false, onDemo }: { gat
     .sort((first, second) => (Number.isFinite(first.expiry) ? first.expiry : Infinity) - (Number.isFinite(second.expiry) ? second.expiry : Infinity));
   const unknownCerts = certExpiry?.filter(({ expiry }) => !Number.isFinite(expiry)).length;
   const expiring = certIssues?.filter(({ expiry }) => Number.isFinite(expiry)).length;
+  const degradedCerts = certs.data?.filter(cert => cert.degraded || cert.source === "self_signed").length ?? 0;
   const samples = hotspots.data?.items.filter(item => operations.includes(item.operation) && item.calls > 0);
   const ratio = (count: number | undefined, total: number, unknown = 0) => `${count == null || (count === 0 && unknown > 0) ? "未知" : count} / ${total}`;
   const alarms = samples?.filter(noteworthy).length ?? 0;
   const gateHealth: Health = gateIssues?.some(({ issue }) => issue.tone === "bad") ? "bad" : gateIssues?.some(({ issue }) => issue.tone === "warn") ? "warn" : !managed?.length || unknownGates ? "unknown" : "ok";
-  const certHealth: Health = certIssues?.some(({ expiry }) => expiry <= now) ? "bad" : expiring ? "warn" : !certExpiry?.length || unknownCerts ? "unknown" : "ok";
+  const certHealth: Health = certIssues?.some(({ expiry }) => expiry <= now) ? "bad" : expiring || degradedCerts ? "warn" : !certExpiry?.length || unknownCerts ? "unknown" : "ok";
   const hotspotHealth: Health = alarms ? "warn" : samples?.length === operations.length && samples.every(item => item.calls >= 5) ? "ok" : "unknown";
   const categories = [
     { label: "VPS", health: gateHealth, detail: managed?.length === 0 ? "未纳管" : undefined },

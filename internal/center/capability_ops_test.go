@@ -303,11 +303,20 @@ func TestReadToolRefsAcceptStringIDsAndExplainErrors(t *testing.T) {
 	_, list := mcpCall(t, h, m.webToken, "tools/list", nil)
 	for _, tool := range list["tools"].([]any) {
 		tm := tool.(map[string]any)
-		for key, p := range tm["inputSchema"].(map[string]any)["properties"].(map[string]any) {
-			pm := p.(map[string]any)
+		name, _ := tm["name"].(string)
+		capability, ok := findCap("dsh", name)
+		if !ok {
+			continue
+		}
+		props := tm["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		for _, param := range capability.Params {
+			pm := props[param.Key].(map[string]any)
 			desc, _ := pm["description"].(string)
-			if strings.HasSuffix(key, "_id") && tm["name"] != "submit_draft" && (pm["type"] != "integer" || strings.Contains(desc, "$")) {
-				t.Fatalf("%s.%s schema = %v", tm["name"], key, pm)
+			if param.Kind == "ref" && (pm["type"] != "integer" || strings.Contains(desc, "$")) {
+				t.Fatalf("%s.%s schema = %v", name, param.Key, pm)
+			}
+			if param.Key == "edge_entry_id" && pm["type"] != "string" {
+				t.Fatalf("%s.%s schema = %v", name, param.Key, pm)
 			}
 		}
 	}

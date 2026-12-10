@@ -52,7 +52,7 @@ type Capability struct {
 	Name    string  `json:"name"`
 	Title   string  `json:"title"`
 	Purpose string  `json:"purpose"`
-	Kind    string  `json:"kind"` // read / draft
+	Kind    string  `json:"kind"` // read / draft / proposal
 	Risk    string  `json:"risk"` // normal / danger
 	Role    string  `json:"role"` // admin
 	Params  []Param `json:"params"`
@@ -67,8 +67,9 @@ type Capability struct {
 	Probe bool `json:"probe,omitempty"`
 
 	// op 是声明式登记的后端操作（见 capability_ops.go）：plan / exec 由通用逻辑生成。
-	op   *opSpec
-	read func(ctx context.Context, s *Server, args map[string]any) (any, error)
+	op      *opSpec
+	read    func(ctx context.Context, s *Server, args map[string]any) (any, error)
+	propose func(context.Context, *Server, string, map[string]any) (any, error)
 	// plan 校验并试运行（不改任何数据）：填好每个字段的改前值与预演结果，记下所依据的数据版本。
 	plan func(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error
 	// exec 以确认者身份调用手动操作的处理函数执行；返回撤回函数（多步草稿某步失败时倒序撤回）。
@@ -92,7 +93,9 @@ type DraftStep struct {
 	// Diff 是长文本参数（如驱动原文）与当前版本的逐行差异，确认窗按差异显示。
 	Diff []diffLine `json:"diff,omitempty"`
 	// Checked 是试运行的预演（声明式能力）：确认时参数没变就沿用，不再试运行。
-	Checked []string `json:"checked,omitempty"`
+	Checked    []string           `json:"checked,omitempty"`
+	EdgeBefore *edgeDraftSnapshot `json:"edge_before,omitempty"`
+	edgeAfter  *edgeDraftGuard
 }
 
 // StepField 是确认窗里的一行：参数说明 + 现值 / 草稿值的显示文本；Value 是可编辑的原值。
@@ -106,10 +109,11 @@ type StepField struct {
 
 // planCtx 在一次试运行里记下占位引用与所依据的数据版本。
 type planCtx struct {
-	source   string
-	refs     map[string]string // 占位名 → 对象类型
-	names    map[string]string // 占位名 → 显示名
-	versions map[string]string // "user:3" → 版本摘要
+	source      string
+	refs        map[string]string // 占位名 → 对象类型
+	names       map[string]string // 占位名 → 显示名
+	versions    map[string]string // "user:3" → 版本摘要
+	edgeTargets map[int]bool
 	// confirm 为真表示管理员正在确认窗里点确认：机密参数此时由管理员填好，必填的不能再缺。
 	confirm bool
 }
@@ -305,8 +309,15 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 		if err != nil {
 			return "", fmt.Errorf("节点 %d 不存在", id)
 		}
-		p.versions[key] = version([]any{n.Name, n.Enabled, nodePort(n), n.Settings, n.CertID, n.ExitID})
+		p.versions[key] = version([]any{n.Name, n.Enabled, nodePort(n), n.Settings, n.CertID, n.ExitID, n.EdgeMode, n.EdgePoolID})
 		return n.Name, nil
+	case "edge_pool":
+		pool, err := s.Store.Ent.EdgePool.Get(ctx, id)
+		if err != nil {
+			return "", fmt.Errorf("优选入口池 %d 不存在", id)
+		}
+		p.versions[key] = version(pool.Revision)
+		return pool.Name, nil
 	case "gate":
 		g, err := s.Store.Ent.Gate.Get(ctx, id)
 		if err != nil {
@@ -380,11 +391,11 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 	return "", fmt.Errorf("不支持的引用类型 %s", kind)
 }
 
-var objectNames = map[string]string{"account_plan": "套餐", "user": "用户", "node": "节点", "gate": "VPS", "link": "链接", "event": "安全事件",
+var objectNames = map[string]string{"account_plan": "套餐", "user": "用户", "node": "节点", "gate": "VPS", "link": "链接", "event": "安全事件", "edge_pool": "优选入口池",
 	"exit": "出口", "route": "分流规则", "source": "订阅源", "profile": "订阅组", "template": "规则模板", "manual": "手动节点", "cert": "证书"}
 
 // listTools 是查各类对象编号的只读工具，写进参数说明与报错里。
-var listTools = map[string]string{"account_plan": "list_account_plans", "user": "list_users", "node": "list_nodes", "gate": "list_gates", "link": "get_user", "event": "list_security_events",
+var listTools = map[string]string{"account_plan": "list_account_plans", "user": "list_users", "node": "list_nodes", "gate": "list_gates", "link": "get_user", "event": "list_security_events", "edge_pool": "edge_pools",
 	"exit": "list_exits", "route": "list_routes", "source": "list_sources", "profile": "list_profiles", "template": "list_templates",
 	"manual": "list_manual_nodes", "cert": "list_certs"}
 
@@ -666,7 +677,7 @@ var draftCaps = []Capability{
 // catalog 返回某个来源可用的能力（后台分析只能读安全事件、提交封禁草稿）。
 func catalog(source string) []Capability {
 	var out []Capability
-	for _, list := range [][]Capability{readCaps, opReadCaps, driverReadCaps, draftCaps, opDraftCaps, driverDraftCaps, aiProfileCaps, observationEvidenceCaps, accountPolicyCaps, accountPlanCaps, protectionCaps, protectionTightenCaps, protectionPromotionCaps, workerPolicyCaps} {
+	for _, list := range [][]Capability{readCaps, opReadCaps, driverReadCaps, draftCaps, opDraftCaps, driverDraftCaps, aiProfileCaps, observationEvidenceCaps, accountPolicyCaps, accountPlanCaps, protectionCaps, protectionTightenCaps, protectionPromotionCaps, workerPolicyCaps, edgeCapabilities()} {
 		for _, c := range list {
 			if c.Role == "" {
 				c.Role = "admin"
