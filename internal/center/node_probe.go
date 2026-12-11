@@ -323,10 +323,7 @@ func nodeClient(link string) (contracts.NodeTestClient, error) {
 }
 
 func (s *Server) nodeTestBinding(ctx context.Context, n *ent.Node, g *ent.Gate, selected *ent.Credential) (string, error) {
-	if !n.Enabled || g.Status != "active" {
-		return "", errors.New("节点已停用或 VPS 已撤销")
-	}
-	return s.probeFingerprint(ctx, n, g)
+	return s.liveNodeViewReader(ctx).nodeTestFingerprint(n, g)
 }
 
 var externalProbeSupported = func() bool {
@@ -614,35 +611,46 @@ func (s *Server) storeNodeTest(ctx context.Context, id int, r nodeTestResult) er
 }
 
 func (s *Server) loadNodeTest(ctx context.Context, n *ent.Node) *nodeTestResult {
-	if job, ok := s.nodeTestJob(n.ID); ok && job.Status == jobRunning {
+	return s.liveNodeViewReader(ctx).loadNodeTest(n)
+}
+
+func (r nodeViewReader) loadNodeTest(n *ent.Node) *nodeTestResult {
+	if job, ok := r.server.nodeTestJob(n.ID); ok && job.Status == jobRunning {
 		return &nodeTestResult{Status: "running", Why: job.Step, At: job.Started, JobID: job.ID, TraceID: job.Trace, TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, External: "unknown"}
 	}
-	raw, ok, _ := s.Store.KV.Get(ctx, nodeTestKey(n.ID))
+	raw, ok := r.readKV(nodeTestKey(n.ID))
 	var stored storedNodeTest
 	if !ok || json.Unmarshal([]byte(raw), &stored) != nil {
 		return nil
 	}
-	r := stored.Result
-	if r.Status == "running" {
-		r.Status, r.Why = "unknown", "中心重启过或任务记录已丢失，请重新测试"
+	result := stored.Result
+	if result.Status == "running" {
+		result.Status, result.Why = "unknown", "中心重启过或任务记录已丢失，请重新测试"
 	}
 	if stored.Binding == "" {
-		return &r
+		return &result
 	}
-	g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
+	g, err := r.gate(n.GateID)
 	if err != nil {
 		return nil
 	}
-	binding, err := s.nodeTestBinding(ctx, n, g, nil)
+	binding, err := r.nodeTestFingerprint(n, g)
 	if err == nil && binding != stored.Binding {
 		err = errors.New("节点配置已变化")
 	}
 
 	if err != nil {
-		r.Status, r.Why, r.External = "unknown", "业务配置已变化，上次实测结果已失效", "unknown"
-		r.TCP, r.UDP = nodeprobe.Check{Status: "unknown"}, nodeprobe.Check{Status: "unknown"}
+		result.Status, result.Why, result.External = "unknown", "业务配置已变化，上次实测结果已失效", "unknown"
+		result.TCP, result.UDP = nodeprobe.Check{Status: "unknown"}, nodeprobe.Check{Status: "unknown"}
 	}
-	return &r
+	return &result
+}
+
+func (r nodeViewReader) nodeTestFingerprint(n *ent.Node, g *ent.Gate) (string, error) {
+	if !n.Enabled || g.Status != "active" {
+		return "", errors.New("节点已停用或 VPS 已撤销")
+	}
+	return r.probeFingerprint(n, g)
 }
 
 func nodeEdgeTestKey(id int, entryID string) string {
@@ -654,16 +662,20 @@ func edgeTestBinding(n *ent.Node, e contracts.EdgePoolEntry, base string) string
 }
 
 func (s *Server) loadEdgeNodeTest(ctx context.Context, n *ent.Node, e contracts.EdgePoolEntry) *nodeTestResult {
-	raw, ok, _ := s.Store.KV.Get(ctx, nodeEdgeTestKey(n.ID, e.ID))
+	return s.liveNodeViewReader(ctx).loadEdgeNodeTest(n, e)
+}
+
+func (r nodeViewReader) loadEdgeNodeTest(n *ent.Node, e contracts.EdgePoolEntry) *nodeTestResult {
+	raw, ok := r.readKV(nodeEdgeTestKey(n.ID, e.ID))
 	var stored storedNodeTest
 	if !ok || json.Unmarshal([]byte(raw), &stored) != nil {
 		return nil
 	}
-	g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
+	g, err := r.gate(n.GateID)
 	if err != nil {
 		return nil
 	}
-	base, err := s.nodeTestBinding(ctx, n, g, nil)
+	base, err := r.nodeTestFingerprint(n, g)
 	if err != nil || stored.Binding != edgeTestBinding(n, e, base) {
 		return nil
 	}

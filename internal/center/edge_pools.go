@@ -361,8 +361,12 @@ func supportsEdgeTransport(protocol, network, security string) bool {
 		(protocol == "vless" || protocol == "vmess" || protocol == "trojan")
 }
 
+func hasNodeEdgePool(n *ent.Node) bool {
+	return n.EdgePoolID != nil && n.EdgeMode != "" && n.EdgeMode != "off"
+}
+
 func edgeMembershipPoolID(n *ent.Node) int {
-	if n.EdgePoolID == nil || n.EdgeMode == "" || n.EdgeMode == "off" {
+	if !hasNodeEdgePool(n) {
 		return 0
 	}
 	return *n.EdgePoolID
@@ -423,7 +427,7 @@ func validateNodeEdge(ctx context.Context, db *ent.Client, n *ent.Node) error {
 }
 
 func (s *Server) nodeEdgePool(ctx context.Context, n *ent.Node) (*ent.EdgePool, error) {
-	if n.EdgeMode == "" || n.EdgeMode == "off" || n.EdgePoolID == nil {
+	if !hasNodeEdgePool(n) {
 		return nil, nil
 	}
 	return s.Store.Ent.EdgePool.Get(ctx, *n.EdgePoolID)
@@ -456,19 +460,38 @@ func nodeEdgeDial(n *ent.Node, g *ent.Gate, e *contracts.EdgePoolEntry) subscrip
 }
 
 func (s *Server) attachEdgeView(ctx context.Context, n *ent.Node, v gin.H) {
+	s.liveNodeViewReader(ctx).attachEdgeView(n, v)
+}
+
+func (s *Server) readNodeEdgePools(ctx context.Context, nodes []*ent.Node) (map[int]*ent.EdgePool, error) {
+	ids := make([]int, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, edgeMembershipPoolID(n))
+	}
+	rows, err := nodeViewRows(ids, func(ids []int) ([]*ent.EdgePool, error) {
+		return s.Store.Ent.EdgePool.Query().Where(edgepool.IDIn(ids...)).All(ctx)
+	})
+	pools := make(map[int]*ent.EdgePool, len(rows))
+	for _, p := range rows {
+		pools[p.ID] = p
+	}
+	return pools, err
+}
+
+func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 	v["edge_mode"], v["edge_pool_id"], v["edge_pool_name"] = n.EdgeMode, n.EdgePoolID, ""
 	entries := []gin.H{}
-	p, err := s.nodeEdgePool(ctx, n)
+	p, err := r.edgePool(n)
 	if err == nil && p != nil {
 		v["edge_pool_name"] = p.Name
-		rates, err := s.edgeRates(ctx, n.ID)
+		rates, err := r.edgeRates(n.ID)
 		if err != nil {
-			s.tasks.note("node-edge-rates", err)
+			r.server.tasks.note("node-edge-rates", err)
 		}
 		for _, e := range p.Entries {
 			item := gin.H{"entry_id": e.ID, "label": e.Label, "addr": e.Addr, "enabled": e.Enabled, "probe_status": "unknown", "probe_latency_ms": nil, "probe_at": nil, "p90_bps": nil}
 			if e.Enabled {
-				if result := s.loadEdgeNodeTest(ctx, n, e); result != nil {
+				if result := r.loadEdgeNodeTest(n, e); result != nil {
 					item["probe_status"], item["probe_at"] = result.Status, result.At
 					if result.TCP.Status == "passed" {
 						item["probe_latency_ms"] = result.TCP.LatencyMS

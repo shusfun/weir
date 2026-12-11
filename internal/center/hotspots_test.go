@@ -32,6 +32,29 @@ func TestHotspotWindow(t *testing.T) {
 	}
 }
 
+func TestHotspotFailedStepsAtMinuteBoundary(t *testing.T) {
+	var metrics hotspotMetrics
+	started := time.Date(2026, 11, 18, 10, 0, 59, 950_000_000, time.UTC)
+	finished := started.Add(100 * time.Millisecond)
+	metrics.recordFailedSteps("worker.maintenance", []string{"worker-projection"}, finished)
+	metrics.record("worker.maintenance", "trace", finished, 150*time.Millisecond, true)
+	_, items := metrics.snapshot(finished)
+	if items[0].Calls != 1 || items[0].Failures != 1 || len(items[0].FailedSteps) != 1 || items[0].FailedSteps[0] != "worker-projection" {
+		t.Fatalf("boundary sample lost: %+v", items[0])
+	}
+}
+
+func TestProjectionDeadLetterRecordsSuccessfulOccurrenceAsAnomaly(t *testing.T) {
+	var metrics hotspotMetrics
+	now := time.Date(2026, 11, 18, 10, 3, 0, 0, time.UTC)
+	metrics.record(projectionDeadLetterOperation, "dead-letter-trace", now, 20*time.Millisecond, false)
+	_, items := metrics.snapshot(now)
+	item := items[len(items)-1]
+	if item.Operation != projectionDeadLetterOperation || item.Calls != 1 || item.Failures != 0 || item.Anomaly == nil || item.Trace != "dead-letter-trace" {
+		t.Fatalf("dead-letter occurrence missing: %+v", item)
+	}
+}
+
 type hotspotGeoFixture struct{ status geoip.Status }
 
 func (fixture hotspotGeoFixture) Status() geoip.Status         { return fixture.status }

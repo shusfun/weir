@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -50,6 +53,104 @@ func readyDeployedNode(t *testing.T, preset string) (*Server, *testClient, *ent.
 	t.Cleanup(func() { stopSim(); <-doneSim })
 	s.origin.value, s.origin.loaded = "https://center.example.test", true
 	return s, admin, n
+}
+
+func TestReachTimeoutGroups(t *testing.T) {
+	checks := []probeGroupCheck{
+		{group: probeGroup{gateID: 1, transport: "TCP"}, check: nodeprobe.Check{Status: "passed"}},
+		{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "connect timeout"}},
+		{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "连接超时"}},
+	}
+	got := timedOutProbeGroups(checks)
+	if !got[probeGroup{gateID: 1, transport: "UDP"}] || got[probeGroup{gateID: 1, transport: "TCP"}] {
+		t.Fatalf("mixed timeout groups = %#v", got)
+	}
+	checks = []probeGroupCheck{
+		{group: probeGroup{gateID: 1, transport: "TCP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}},
+		{group: probeGroup{gateID: 1, transport: "TCP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}},
+	}
+	got = timedOutProbeGroups(checks)
+	if !got[probeGroup{gateID: 1, transport: "TCP"}] {
+		t.Fatalf("TCP timeout group = %#v", got)
+	}
+	checks[1].check = nodeprobe.Check{}
+	if timedOutProbeGroups(checks)[probeGroup{gateID: 1, transport: "TCP"}] {
+		t.Fatal("submitted node without a result was omitted from timeout-group denominator")
+	}
+	checks[1].check = nodeprobe.Check{Status: "failed", Why: "connection refused"}
+	if timedOutProbeGroups(checks)[probeGroup{gateID: 1, transport: "TCP"}] {
+		t.Fatal("explicit connection failures treated as group timeout")
+	}
+	checks = []probeGroupCheck{{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}}}
+	if timedOutProbeGroups(checks)[probeGroup{gateID: 1, transport: "UDP"}] {
+		t.Fatal("single UDP timeout treated as group timeout")
+	}
+	checks = append(checks, probeGroupCheck{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "passed"}})
+	if timedOutProbeGroups(checks)[probeGroup{gateID: 1, transport: "UDP"}] {
+		t.Fatal("partial UDP success treated as group timeout")
+	}
+	checks = []probeGroupCheck{
+		{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}},
+		{group: probeGroup{gateID: 2, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}},
+	}
+	if timedOutProbeGroups(checks)[probeGroup{gateID: 1, transport: "UDP"}] || timedOutProbeGroups(checks)[probeGroup{gateID: 2, transport: "UDP"}] {
+		t.Fatal("one timed-out UDP node per VPS must not be classified as a timed-out group")
+	}
+	checks = append(checks,
+		probeGroupCheck{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}},
+		probeGroupCheck{group: probeGroup{gateID: 1, transport: "UDP"}, check: nodeprobe.Check{Status: "failed", Why: "timeout"}},
+		probeGroupCheck{group: probeGroup{gateID: 2, transport: "UDP"}, check: nodeprobe.Check{Status: "passed"}},
+	)
+	groups := timedOutProbeGroups(checks)
+	if !groups[probeGroup{gateID: 1, transport: "UDP"}] || groups[probeGroup{gateID: 2, transport: "UDP"}] {
+		t.Fatalf("one VPS success masked another VPS timeout group: %#v", groups)
+	}
+}
+
+func TestDeployedProbeBinaryRejectsTamperedKernelBeforeExecution(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skip("mihomo is executable only on Linux amd64/arm64")
+	}
+	s, admin, n := readyDeployedNode(t, "ss2022")
+	ctx := t.Context()
+	versions := map[string]string{"xray": "26.3.27", "sing-box": "1.14.4", "mihomo": "1.19.33"}
+	defaults := map[string]any{}
+	for kernel, version := range versions {
+		defaults[kernel] = version
+	}
+	if err := s.Store.Ent.Setting.Create().SetKey("kernel-defaults").SetValue(defaults).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for kernel, version := range versions {
+		path, _, err := s.kernelCache().Get(kernel, version, runtime.GOARCH)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, []byte("tampered "+kernel), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kernel := range versions {
+		if _, _, err := deployedProbeBinary(s, ctx, kernel); err == nil || !strings.Contains(err.Error(), "缓存校验失败") {
+			t.Fatalf("tampered %s verification = %v", kernel, err)
+		}
+	}
+	oldProbe, oldSupported := deployedNodeProbe, externalProbeSupported
+	var starts atomic.Int32
+	deployedNodeProbe = func(context.Context, nodeprobe.Options) (nodeprobe.Result, error) {
+		starts.Add(1)
+		return nodeprobe.Result{}, nil
+	}
+	externalProbeSupported = func() bool { return true }
+	t.Cleanup(func() { deployedNodeProbe, externalProbeSupported = oldProbe, oldSupported })
+	job := startNodeTest(t, admin, n.ID)
+	result := finishNodeTest(t, s, job)
+	if result.Status != "unknown" {
+		t.Fatalf("tampered kernel probe result = %+v", result)
+	}
+	if starts.Load() != 0 {
+		t.Fatal("probe kernel started after failed strong verification")
+	}
 }
 
 func stubDeployedProbe(t *testing.T, run func(context.Context, nodeprobe.Options) (nodeprobe.Result, error)) {

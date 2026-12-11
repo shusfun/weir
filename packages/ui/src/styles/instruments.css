@@ -179,6 +179,7 @@
     bottom: 0;
     width: var(--weir-globe-size);
     height: var(--weir-globe-size);
+    opacity: var(--weir-globe);
     transform: translate(50%, 50%);
     pointer-events: none;
   }

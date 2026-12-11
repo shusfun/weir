@@ -656,8 +656,11 @@ func (k kvCache) defaultCache(ctx context.Context, id int) subgroup.Cache {
 }
 
 func (k kvCache) ForSource(source subgroup.Source, ua string) subgroup.Cache {
-	key := sourceCacheKey(source.ID) + ":" + version([]any{source.URL, ua, source.PlusAsSpace})
-	return sourceIdentityCache{k.s, key}
+	return sourceIdentityCache{k.s, scopedSourceCacheKey(source, ua)}
+}
+
+func scopedSourceCacheKey(source subgroup.Source, ua string) string {
+	return sourceCacheKey(source.ID) + ":" + version([]any{source.URL, ua, source.PlusAsSpace})
 }
 
 type sourceIdentityCache struct {
@@ -667,7 +670,14 @@ type sourceIdentityCache struct {
 
 func (k sourceIdentityCache) Load(ctx context.Context, _ int) ([]string, bool) {
 	raw, ok, err := k.s.Store.KV.Get(ctx, k.key)
-	if err != nil || !ok || len(raw) > k.s.Config.Subscriptions.effective().CacheItemBytes {
+	if err != nil || !ok {
+		return nil, false
+	}
+	return decodeCachedSourceNodes(raw, k.s.Config.Subscriptions.effective().CacheItemBytes)
+}
+
+func decodeCachedSourceNodes(raw string, limit int) ([]string, bool) {
+	if len(raw) > limit {
 		return nil, false
 	}
 	var nodes []string

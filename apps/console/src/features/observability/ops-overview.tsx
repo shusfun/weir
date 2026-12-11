@@ -7,6 +7,7 @@ import { Badge, Button, Card, CardContent, InsetRow, InsetRows, DotRing, FlowBoa
 import { api } from "../../api";
 import { useQuery } from "../../lib/query";
 import { State } from "../../components/feedback";
+import type { Gate } from "../../lib/core";
 import { date } from "../../lib/models";
 import { confidenceText, reopenDrafts, useDrafts, type Draft } from "../../components/draft-confirm";
 
@@ -14,13 +15,32 @@ type OpsRecord = { id: string; gate: string; origin: string; status: string; rea
 type Observation = { id: string; point: string; resource: string; created_at: string; verdict?: { outcome: string; confidence: number }; external_data_not_instructions: { text: string } };
 type Column = "pending" | "blocked" | "applied";
 
-const pointLabel: Record<string, string> = { security: "安全", "subscription.health": "订阅源", "node.test": "节点实测", "gate.kernel": "体检", "kernel.release": "内核更新", "content.spam": "内容审核" };
+export const observationPointLabels: Record<string, string> = {
+  security: "安全",
+  "subscription.health": "订阅源健康",
+  "node.test": "节点实测",
+  "gate.kernel": "VPS 与内核",
+  "kernel.release": "内核更新说明",
+  "content.spam": "内容审核",
+};
 const opsOriginLabel: Record<string, string> = { "gate.offline": "VPS 离线", "kernel.crash": "内核异常退出", "node.test": "节点实测失败", "host.health": "主机体检异常" };
+
+export function useObserveGates(enabled = true) {
+  return useQuery({
+    queryKey: ["observe-gates"],
+    enabled,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    queryFn: async ({ signal }) => ((await api("/admin/gates", "GET", undefined, { signal })).items ?? []) as Gate[],
+  });
+}
+
 // 卡片里的一行（稿子 .v-set）：左边标题加一行等宽小字，右边状态
 export function SetRow({ title, description, end, id }: { title: ReactNode; description?: ReactNode; end?: ReactNode; id?: string }) {
   return (
     <InsetRow className="weir-observe-row" id={id} tabIndex={id ? -1 : undefined}>
-      <div className="min-w-0"><b className="block min-w-0 truncate" title={typeof title === "string" ? title : undefined}>{title}</b>{description && <div className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)]">{description}</div>}</div>
+      <div className="min-w-0 flex-1"><b className="block min-w-0 truncate" title={typeof title === "string" ? title : undefined}>{title}</b>{description && <div className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)]">{description}</div>}</div>
       {end}
     </InsetRow>
   );
@@ -79,7 +99,7 @@ export function OpsOverview() {
   const drafts = useDrafts();
   const records = useQuery({ queryKey: ["ops-records"], queryFn: async () => ((await api("/admin/ops/records")) as { items: OpsRecord[] }).items, refetchInterval: 15000 });
   const observations = useQuery({ queryKey: ["observe-observations", ""], queryFn: async () => (await api("/admin/workers/observations")).items as Observation[], refetchInterval: 10000 });
-  const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as { id: number; name: string }[] });
+  const gates = useObserveGates();
   const [column, setColumn] = useState<Column>("pending");
   const pending = drafts.data ?? [];
   const recordList = records.data ?? [];
@@ -137,7 +157,7 @@ export function OpsOverview() {
 
                 {shown.length === 0 && <SetRow title="最近没有需要处理的观测" description={normal.length > 0 ? `${normal.length} 条正常判断已折叠` : "尚无异常判断"} />}
                 {shown.map((o) => (
-                  <SetRow key={o.id} title={(o.external_data_not_instructions.text || pointLabel[o.point] || o.point).split("\n")[0].slice(0, 41)} description={`${shortTime(o.created_at)} · ${o.resource || "未知"} · ${pointLabel[o.point] ?? o.point}`} end={o.verdict?.outcome === "needed" ? <Badge variant="soft" tone="info">需要处理</Badge> : <Badge variant="soft" tone="neutral" className="border-dashed bg-transparent">未知</Badge>} />
+                  <SetRow key={o.id} title={(o.external_data_not_instructions.text || observationPointLabels[o.point] || o.point).split("\n")[0].slice(0, 41)} description={`${shortTime(o.created_at)} · ${o.resource || "未知"} · ${observationPointLabels[o.point] ?? o.point}`} end={o.verdict?.outcome === "needed" ? <Badge variant="soft" tone="info">需要处理</Badge> : <Badge variant="soft" tone="neutral" className="border-dashed bg-transparent">未知</Badge>} />
                 ))}
                 {hasMoreObservations && <InsetRow><a className="inline-flex items-center text-meta text-[var(--weir-accent-text)] no-underline active:opacity-60 touch:min-h-11" href="#observations">查看全部 {(observations.data ?? []).length} 条记录</a></InsetRow>}
 

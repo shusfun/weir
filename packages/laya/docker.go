@@ -62,9 +62,11 @@ func DockerArguments(operation string, s DockerSpec, p DockerPolicy) ([]string, 
 	case "pull":
 		return []string{"pull", image}, nil
 	case "create":
-		return []string{"create", "--name", s.Name, "--label", "laya.managed=true", "--pull=never", "--user", fmt.Sprintf("%d:%d", s.UID, s.GID), "--read-only", "--cap-drop=ALL", "--security-opt", "no-new-privileges=true", "--pids-limit", "128", "--memory", strconv.FormatUint(s.MemoryBytes, 10), "--memory-swap", strconv.FormatUint(s.MemoryBytes, 10), "--cpus", fmt.Sprintf("%.3f", float64(s.CPUMillis)/1000), "--publish", fmt.Sprintf("127.0.0.1:%d:11435/tcp", s.HostPort), "--mount", "type=volume,source=" + s.ModelVolume + ",target=/home/ollaya/.ollaya", "--env", "OLLAYA_HOST=0.0.0.0:11435", "--env", "OLLAYA_MODELS=/home/ollaya/.ollaya/models", image, "serve"}, nil
+		return []string{"create", "--name", s.Name, "--label", "laya.managed=true", "--restart", "unless-stopped", "--pull=never", "--user", fmt.Sprintf("%d:%d", s.UID, s.GID), "--read-only", "--cap-drop=ALL", "--security-opt", "no-new-privileges=true", "--pids-limit", "128", "--memory", strconv.FormatUint(s.MemoryBytes, 10), "--memory-swap", strconv.FormatUint(s.MemoryBytes, 10), "--cpus", fmt.Sprintf("%.3f", float64(s.CPUMillis)/1000), "--publish", fmt.Sprintf("127.0.0.1:%d:11435/tcp", s.HostPort), "--mount", "type=volume,source=" + s.ModelVolume + ",target=/home/ollaya/.ollaya", "--env", "OLLAYA_HOST=0.0.0.0:11435", "--env", "OLLAYA_MODELS=/home/ollaya/.ollaya/models", image, "serve"}, nil
 	case "start", "stop":
 		return []string{operation, s.Name}, nil
+	case "update-restart":
+		return []string{"update", "--restart", "unless-stopped", s.Name}, nil
 	case "remove":
 		return []string{"rm", s.Name}, nil
 	case "status":

@@ -19,6 +19,7 @@ func dockerFixture() (DockerRuntime, dockerInspection) {
 	i.Config.Labels = map[string]string{"laya.managed": "true"}
 	i.State.Status = "created"
 	i.HostConfig.ReadonlyRootfs = true
+	i.HostConfig.RestartPolicy.Name = "unless-stopped"
 	i.HostConfig.CapDrop = []string{"ALL"}
 	i.HostConfig.SecurityOpt = []string{"no-new-privileges=true"}
 	i.HostConfig.Memory = int64(s.MemoryBytes)
@@ -86,6 +87,73 @@ func TestDockerRuntimeLifecycleValidatesBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestDockerRuntimeRepairsExistingRestartPolicy(t *testing.T) {
+	for _, test := range []struct{ state, policy string }{{"running", ""}, {"running", "no"}, {"exited", ""}, {"exited", "no"}} {
+		t.Run(test.state+"_"+test.policy, func(t *testing.T) {
+			d, inspection := dockerFixture()
+			inspection.HostConfig.RestartPolicy.Name = test.policy
+			inspection.State.Status = test.state
+			inspection.State.Running = test.state == "running"
+			var operations []string
+			d.Execute = func(_ context.Context, args []string) ([]byte, error) {
+				operations = append(operations, strings.Join(args, " "))
+				switch args[0] {
+				case "inspect":
+					return json.Marshal([]dockerInspection{inspection})
+				case "update":
+					inspection.HostConfig.RestartPolicy.Name = "unless-stopped"
+				case "start":
+					inspection.State.Status, inspection.State.Running = "running", true
+				}
+				return nil, nil
+			}
+			status, err := d.Ensure(t.Context())
+			want := []string{"inspect --type=container example-laya", "update --restart unless-stopped example-laya"}
+			if test.state == "exited" {
+				want = append(want, "start example-laya", "inspect --type=container example-laya")
+			}
+			if err != nil || !reflect.DeepEqual(operations, want) || test.state == "running" && status.State != StateRunning {
+				t.Fatalf("ensure state=%s status=%+v ops=%v err=%v", test.state, status, operations, err)
+			}
+		})
+	}
+}
+
+func TestDockerRuntimeEnsureRestartPolicy(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		policy    string
+		missing   bool
+		wantWrite bool
+	}{
+		{name: "missing", missing: true},
+		{name: "compliant", policy: "unless-stopped"},
+		{name: "legacy", policy: "", wantWrite: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d, inspection := dockerFixture()
+			inspection.HostConfig.RestartPolicy.Name = test.policy
+			writes := 0
+			d.Execute = func(_ context.Context, args []string) ([]byte, error) {
+				if args[0] == "inspect" {
+					if test.missing {
+						return nil, ErrContainerMissing
+					}
+					return json.Marshal([]dockerInspection{inspection})
+				}
+				writes++
+				if !reflect.DeepEqual(args, []string{"update", "--restart", "unless-stopped", d.Spec.Name}) {
+					t.Fatalf("unexpected update: %v", args)
+				}
+				return nil, nil
+			}
+			if err := d.EnsureRestartPolicy(t.Context()); err != nil || (writes > 0) != test.wantWrite {
+				t.Fatalf("writes=%d wantWrite=%v err=%v", writes, test.wantWrite, err)
+			}
+		})
+	}
+}
+
 func TestDockerRuntimeRejectsWeakenedActualConfiguration(t *testing.T) {
 	for name, mutate := range map[string]func(*dockerInspection){
 		"root":                 func(i *dockerInspection) { i.Config.User = "0:0" },
@@ -104,6 +172,7 @@ func TestDockerRuntimeRejectsWeakenedActualConfiguration(t *testing.T) {
 		"unlimited_memory":     func(i *dockerInspection) { i.HostConfig.Memory = 0 },
 		"unlimited_cpu":        func(i *dockerInspection) { i.HostConfig.NanoCpus = 0 },
 		"device_access":        func(i *dockerInspection) { i.HostConfig.DeviceRequests = []json.RawMessage{json.RawMessage(`{}`)} },
+		"restart_always":       func(i *dockerInspection) { i.HostConfig.RestartPolicy.Name = "always" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, i := dockerFixture()

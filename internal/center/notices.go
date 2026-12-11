@@ -17,6 +17,7 @@ import (
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
+	"github.com/shusfun/weir/internal/layahost"
 	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
@@ -111,10 +112,15 @@ type recommendationSnapshot struct {
 const recommendationInterval = 30 * time.Minute
 
 type recommendationRuntime struct {
-	mu        sync.Mutex
-	snapshots map[string]recommendationSnapshot
-	running   map[string]bool
-	lifetime  context.Context
+	mu             sync.Mutex
+	snapshots      map[string]recommendationSnapshot
+	running        map[string]bool
+	lifetime       context.Context
+	layaKey        string
+	layaAt         time.Time
+	layaRun        bool
+	layaWait       chan struct{}
+	layaGeneration uint64
 }
 
 var recommendationRuntimes sync.Map // weak.Pointer[Server] -> *recommendationRuntime
@@ -237,13 +243,15 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		out = append(out, Notice{ID: "alerts-unavailable", Level: "warn", Title: "运维提醒状态未知", Detail: "暂时无法读取提醒状态。"})
 	}
 	d := s.drivers(ctx)
+	arches := s.kernelArches(ctx, "")
+	defaults := s.kernelDefaults(ctx)
 	for _, kernel := range kernels.Names {
 		versions, catalogErr := s.kernelVersions(ctx, kernel)
 		if catalogErr != nil {
 			out = append(out, Notice{ID: "kernel-catalog:" + kernel, Level: "warn", Title: kernelTitle(kernel) + " 发行档案状态未知", Detail: "无法读取已保存的版本档案。", Action: &NoticeAction{Kind: "open", Label: "去内核页", To: "/kernels"}})
 			continue
 		}
-		for _, arch := range s.kernelArches(ctx, kernel) {
+		for _, arch := range arches {
 			prepared := false
 			for _, version := range versions {
 				if s.kernelPrepared(ctx, kernel, version, arch) == nil {
@@ -278,7 +286,7 @@ func (s *Server) notices(ctx context.Context) []Notice {
 			out = append(out, n)
 		}
 		// 有默认版本、推荐版本更新时提示一条（升级会切换 VPS 上的内核，只建议、不自动做）
-		if cur := s.explicitDefault(ctx, kernel); cur != "" {
+		if cur := defaults[kernel]; cur != "" {
 			rec, err := s.readRecommendation(kernel)
 			if err == nil && rec.Version != "" && kernels.CompareVersions(rec.Version, cur) > 0 {
 				out = append(out, Notice{ID: "kernel-update:" + kernel + ":" + rec.Version, Level: "info", Title: fmt.Sprintf("%s 建议更新到 %s", kernelTitle(kernel), rec.Version),
@@ -334,11 +342,8 @@ func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
 	var firstGateID int
 	centerRunning := false
 	if doc, err := s.layaHostDeployment(); err == nil {
-		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
-		st, callErr := s.layaHostCall(probeCtx, doc, "status")
-		cancel()
-		if callErr == nil && st.Status.State == laya.StateRunning {
-			centerRunning = true
+		centerRunning = s.centerLayaRunning(ctx, doc)
+		if centerRunning {
 			readyNames = append(readyNames, "中心本机")
 		}
 	}
@@ -378,6 +383,46 @@ func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
 		Detail: detail,
 		Action: &NoticeAction{Kind: "open", Label: label, To: to},
 	}}
+}
+
+func (s *Server) centerLayaRunning(ctx context.Context, doc layahost.Deployment) bool {
+	state := s.recommendationRuntime()
+	key := strings.Join([]string{s.Config.LayaHost.Directory, s.Config.LayaHost.Socket, doc.Version, doc.Spec.Digest}, "\x00")
+	for {
+		state.mu.Lock()
+		if state.layaKey == key && state.layaAt.After(time.Time{}) && time.Since(state.layaAt) < 30*time.Second {
+			running := state.layaRun
+			state.mu.Unlock()
+			return running
+		}
+		if wait := state.layaWait; wait != nil {
+			state.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return false
+			}
+		}
+		wait := make(chan struct{})
+		state.layaWait = wait
+		generation := state.layaGeneration
+		state.mu.Unlock()
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		status, err := s.layaHostCall(probeCtx, doc, "status")
+		cancel()
+		running := err == nil && status.Status.State == laya.StateRunning
+		state.mu.Lock()
+		if err == nil && ctx.Err() == nil && state.layaGeneration == generation {
+			state.layaKey, state.layaAt, state.layaRun = key, time.Now(), running
+		}
+		if state.layaWait == wait {
+			state.layaWait = nil
+		}
+		close(wait)
+		state.mu.Unlock()
+		return running
+	}
 }
 
 type Recommendation struct {

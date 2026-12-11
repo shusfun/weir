@@ -287,7 +287,7 @@ func (s *Server) checkBinary(d kernelconf.Driver) (string, string) {
 	}
 	for _, v := range s.kernelCache().Versions(d.Kernel, runtime.GOARCH) {
 		if d.Covers(v) {
-			if path, _, err := s.kernelCache().Get(d.Kernel, v, runtime.GOARCH); err == nil {
+			if path, _, err := s.kernelCache().Verify(d.Kernel, v, runtime.GOARCH); err == nil {
 				return path, v
 			}
 		}

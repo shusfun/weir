@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/budget"
+	"github.com/shusfun/weir/internal/store/ent/chain"
+	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
-	"github.com/shusfun/weir/packages/contracts"
+	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
 // 节点能不能从外面连上：需要放行的端口（协议决定 TCP / UDP）、Gate 本机防火墙有没有放行、
@@ -27,9 +32,10 @@ type portNeed struct {
 
 // nodeProtos 是节点监听的协议：QUIC 类与 WireGuard 用 UDP，Shadowsocks 同时用 TCP 与 UDP，其他 TCP。
 func nodeProtos(protocol string) []string {
-	switch protocol {
-	case "hysteria2", "tuic", "wireguard":
+	if isUDPProbeProtocol(protocol) {
 		return []string{"udp"}
+	}
+	switch protocol {
 	case "shadowsocks", "socks":
 		return []string{"tcp", "udp"}
 	}
@@ -135,15 +141,117 @@ func (s *Server) loadReach(ctx context.Context, id int) (reachResult, bool) {
 
 // nodeReadiness 使用与下发相同的凭据与额度规则，避免把未启用入站误判为网络故障。
 func (s *Server) nodeReadiness(ctx context.Context, n *ent.Node, g *ent.Gate) (string, string) {
+	var inputs nodeReadinessInputs
+	if g != nil {
+		if isRelayNode(n) {
+			inputs.uot, inputs.err = s.uotCapability(ctx, g.ID)
+		} else {
+			inputs.pool, inputs.err = s.liveNodeViewReader(ctx).edgePool(n)
+			if inputs.err == nil {
+				inputs.data, inputs.err = s.readNodeCredentials(ctx, []*ent.Node{n}, nil)
+			}
+		}
+	}
+	return evaluateNodeReadiness(n, g, inputs, time.Now())
+}
+
+type nodeCredentials struct {
+	byNode  map[int][]*ent.Credential
+	users   map[int]*ent.User
+	links   map[int]*ent.Link
+	chains  map[int]*ent.Chain
+	budgets map[[2]int]*ent.Budget
+}
+
+// exitIDs adds the chains referenced by the catalog entries to the same read.
+func (s *Server) readNodeCredentials(ctx context.Context, nodes []*ent.Node, exitIDs []int) (nodeCredentials, error) {
+	db := s.Store.Ent
+	d := nodeCredentials{byNode: map[int][]*ent.Credential{}, budgets: map[[2]int]*ent.Budget{}}
+	nodeIDs, gateIDs := []int{}, []int{}
+	for _, n := range nodes {
+		gateIDs = append(gateIDs, n.GateID)
+		if !isRelayNode(n) || len(exitIDs) != 0 {
+			nodeIDs = append(nodeIDs, n.ID)
+		}
+	}
+	rows, err := nodeViewRows(nodeIDs, func(ids []int) ([]*ent.Credential, error) {
+		return db.Credential.Query().Where(credential.NodeIDIn(ids...)).Select(credential.FieldNodeID, credential.FieldUserID, credential.FieldLinkID, credential.FieldChainID, credential.FieldEdgeEntryID, credential.FieldInternal, credential.FieldPurpose, credential.FieldProbeParentID).All(ctx)
+	})
+	if err != nil {
+		return d, err
+	}
+	var userIDs, linkIDs, chainIDs []int
+	for _, row := range rows {
+		d.byNode[row.NodeID] = append(d.byNode[row.NodeID], row)
+		if row.Internal || row.ProbeParentID != nil || row.UserID == nil {
+			continue
+		}
+		userIDs = append(userIDs, *row.UserID)
+		if row.LinkID != nil {
+			linkIDs = append(linkIDs, *row.LinkID)
+		}
+		if row.ChainID != nil {
+			chainIDs = append(chainIDs, *row.ChainID)
+		}
+	}
+	d.users, err = nodeViewMap(userIDs, func(ids []int) ([]*ent.User, error) {
+		return db.User.Query().Where(user.IDIn(ids...)).Select(user.FieldEnabled, user.FieldUnlimited, user.FieldAllowChain, user.FieldExpiresAt).All(ctx)
+	}, func(v *ent.User) int { return v.ID })
+	if err != nil {
+		return d, err
+	}
+	d.links, err = nodeViewMap(linkIDs, func(ids []int) ([]*ent.Link, error) {
+		return db.Link.Query().Where(link.IDIn(ids...)).Select(link.FieldEnabled, link.FieldStartsAt, link.FieldEndsAt).All(ctx)
+	}, func(v *ent.Link) int { return v.ID })
+	if err != nil {
+		return d, err
+	}
+	d.chains, err = readNodeViewChains(ctx, db, chainIDs, exitIDs)
+	if err != nil {
+		return d, err
+	}
+	var limited []int
+	for id, u := range d.users {
+		if u.Enabled && !u.Unlimited {
+			limited = append(limited, id)
+		}
+	}
+	for gateChunk := range slices.Chunk(dedupe(gateIDs), 500) {
+		budgets, err := nodeViewRows(limited, func(ids []int) ([]*ent.Budget, error) {
+			return db.Budget.Query().Where(budget.UserIDIn(ids...), budget.GateIDIn(gateChunk...)).All(ctx)
+		})
+		if err != nil {
+			return d, err
+		}
+		for _, b := range budgets {
+			d.budgets[[2]int{b.UserID, b.GateID}] = b
+		}
+	}
+	return d, nil
+}
+
+func readNodeViewChains(ctx context.Context, db *ent.Client, ids, exitIDs []int) (map[int]*ent.Chain, error) {
+	return nodeViewMapEither(ids, exitIDs, func(ids, exitIDs []int) ([]*ent.Chain, error) {
+		return db.Chain.Query().Where(chain.Or(chain.IDIn(ids...), chain.ExitIDIn(exitIDs...))).Order(ent.Asc(chain.FieldID)).All(ctx)
+	}, func(v *ent.Chain) int { return v.ID })
+}
+
+type nodeReadinessInputs struct {
+	data nodeCredentials
+	pool *ent.EdgePool
+	uot  bool
+	err  error
+}
+
+func evaluateNodeReadiness(n *ent.Node, g *ent.Gate, in nodeReadinessInputs, now time.Time) (string, string) {
 	if g == nil {
 		return "unknown", "VPS 状态未知"
 	}
 	if isRelayNode(n) {
-		hasUoT, err := s.uotCapability(ctx, g.ID)
-		if err != nil {
+		if in.err != nil {
 			return "unknown", "无法读取 VPS 能力状态"
 		}
-		if !hasUoT {
+		if !in.uot {
 			return "uot_unsupported", "VPS 当前内核不支持内部加密中转（UDP over TCP）"
 		}
 		if g.AppliedRevision < g.ConfigRevision {
@@ -151,27 +259,12 @@ func (s *Server) nodeReadiness(ctx context.Context, n *ent.Node, g *ent.Gate) (s
 		}
 		return "ready", ""
 	}
-	cfg := contracts.GateConfig{Budgets: map[string]contracts.GateBudget{}}
-	_, err := s.addCredentials(ctx, g, &cfg, []int{n.ID})
-	if err != nil {
+	if in.err != nil {
 		return "unknown", "无法读取节点配置状态"
 	}
-	now := time.Now()
-	active := false
-	for _, c := range cfg.Credentials {
-		if cr, err := s.Store.Ent.Credential.Get(ctx, int(c.ID)); err != nil || cr.ProbeParentID != nil || cr.Purpose == "probe" {
-			continue
-		}
-		if c.InboundID != int64(n.ID) || !c.InWindow(now) {
-			continue
-		}
-		b := cfg.Budgets[c.UserKey]
-		if c.Internal || b.Unlimited || b.Allocated > b.Used {
-			active = true
-			break
-		}
-	}
-	if !active {
+	if !slices.ContainsFunc(in.data.byNode[n.ID], func(c *ent.Credential) bool {
+		return in.usableCredential(c, n, g.ID, now)
+	}) {
 		return "credentials", "没有有效使用凭据，请分配用户并创建可用订阅；同时检查到期时间和额度"
 	}
 	if g.AppliedRevision < g.ConfigRevision {
@@ -189,6 +282,45 @@ func (s *Server) nodeReadiness(ctx context.Context, n *ent.Node, g *ent.Gate) (s
 		}
 	}
 	return "listener", "内核没有监听节点端口，请查看内核诊断"
+}
+
+func (in nodeReadinessInputs) usableCredential(c *ent.Credential, n *ent.Node, gateID int, now time.Time) bool {
+	if c.ProbeParentID != nil {
+		return false
+	}
+	if c.Internal {
+		return c.Purpose != "probe"
+	}
+	if c.UserID == nil {
+		return false
+	}
+	if id := edgeID(c); id != "" {
+		e, ok := edgeEntry(in.pool, id)
+		if !ok || !e.Enabled {
+			return false
+		}
+	} else if n.EdgeMode == "edge" {
+		return false
+	}
+	u := in.data.users[*c.UserID]
+	if u == nil || !u.Enabled {
+		return false
+	}
+	var l *ent.Link
+	if c.LinkID != nil {
+		l = in.data.links[*c.LinkID]
+		if l == nil || !l.Enabled {
+			return false
+		}
+	}
+	if c.ChainID != nil {
+		ch := in.data.chains[*c.ChainID]
+		if ch == nil || !ch.Enabled || !u.AllowChain {
+			return false
+		}
+	}
+	b := in.data.budgets[[2]int{u.ID, gateID}]
+	return windowState(u, l, now) == "active" && (u.Unlimited || b != nil && b.Allocated > b.Used)
 }
 
 type nodeReachChecks struct {

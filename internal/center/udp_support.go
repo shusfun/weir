@@ -51,30 +51,34 @@ func (s *Server) nodeUDP(ctx context.Context, n *ent.Node) (supported, known boo
 // uid nil includes all users for a node-wide summary; uid 0 is the internal
 // transport identity, which does not match administrator rules for a user.
 func (s *Server) nodeRouteUDP(ctx context.Context, n *ent.Node, uid *int, includeChains bool, seen map[int]bool) (bool, bool) {
+	return s.liveNodeViewReader(ctx).nodeRouteUDP(n, uid, includeChains, seen)
+}
+
+func (r nodeViewReader) nodeRouteUDP(n *ent.Node, uid *int, includeChains bool, seen map[int]bool) (bool, bool) {
 	if n == nil || n.ExitID == 0 {
 		return false, false
 	}
 	ids := map[int]bool{n.ExitID: true}
-	rules, err := s.Store.Ent.Route.Query().Where(route.GateIDEQ(n.GateID), route.EnabledEQ(true), route.Or(route.NodeIDIsNil(), route.NodeIDEQ(n.ID))).All(ctx)
+	rules, err := r.nodeRoutesForUDP(n)
 	if err != nil {
 		return false, false
 	}
-	for _, r := range rules {
-		if r.UserID != nil && uid != nil && *r.UserID != *uid {
+	for _, rule := range rules {
+		if rule.UserID != nil && uid != nil && *rule.UserID != *uid {
 			continue
 		}
-		e, err := s.Store.Ent.Exit.Get(ctx, r.ExitID)
+		e, err := r.exit(rule.ExitID)
 		if err != nil {
 			return false, false
 		}
 		// Intentional destination blocking applies to TCP too; it is not a
 		// transport capability limit on otherwise usable destinations.
 		if e.Kind != entexit.KindBlackhole {
-			ids[r.ExitID] = true
+			ids[rule.ExitID] = true
 		}
 	}
 	if includeChains {
-		chains, err := s.Store.Ent.Chain.Query().Where(chain.EntryNodeIDEQ(n.ID), chain.EnabledEQ(true)).All(ctx)
+		chains, err := r.server.Store.Ent.Chain.Query().Where(chain.EntryNodeIDEQ(n.ID), chain.EnabledEQ(true)).All(r.ctx)
 		if err != nil {
 			return false, false
 		}
@@ -84,7 +88,7 @@ func (s *Server) nodeRouteUDP(ctx context.Context, n *ent.Node, uid *int, includ
 	}
 	first, support := true, false
 	for id := range ids {
-		v, known := s.exitUDPOnGate(ctx, id, n.GateID, seen)
+		v, known := r.exitUDPOnGate(id, n.GateID, seen)
 		if !known || !first && v != support {
 			return false, false
 		}
@@ -95,20 +99,24 @@ func (s *Server) nodeRouteUDP(ctx context.Context, n *ent.Node, uid *int, includ
 
 // The catalog reports a capability only when every using VPS agrees.
 func (s *Server) exitUDP(ctx context.Context, id int, seen map[int]bool) (bool, bool) {
-	e, err := s.Store.Ent.Exit.Get(ctx, id)
+	return s.liveNodeViewReader(ctx).exitUDP(id, seen)
+}
+
+func (r nodeViewReader) exitUDP(id int, seen map[int]bool) (bool, bool) {
+	e, err := r.exit(id)
 	if err != nil {
 		return false, false
 	}
 	if e.Tag == "direct" {
 		return true, true
 	}
-	gates, err := s.referencingGates(ctx, id)
+	gates, err := r.referencingGates(id)
 	if err != nil || len(gates) == 0 {
 		return false, false
 	}
 	var supported bool
 	for i, gid := range gates {
-		value, known := s.exitUDPOnGate(ctx, id, gid, seen)
+		value, known := r.exitUDPOnGate(id, gid, seen)
 		if !known || i > 0 && value != supported {
 			return false, false
 		}
@@ -118,12 +126,16 @@ func (s *Server) exitUDP(ctx context.Context, id int, seen map[int]bool) (bool, 
 }
 
 func (s *Server) exitUDPOnGate(ctx context.Context, id, gateID int, seen map[int]bool) (bool, bool) {
+	return s.liveNodeViewReader(ctx).exitUDPOnGate(id, gateID, seen)
+}
+
+func (r nodeViewReader) exitUDPOnGate(id, gateID int, seen map[int]bool) (bool, bool) {
 	if id == 0 || seen[id] || len(seen) > 8 {
 		return false, false
 	}
 	seen[id] = true
 	defer delete(seen, id)
-	e, err := s.Store.Ent.Exit.Get(ctx, id)
+	e, err := r.exit(id)
 	if err != nil || !e.Enabled {
 		return false, false
 	}
@@ -131,7 +143,7 @@ func (s *Server) exitUDPOnGate(ctx context.Context, id, gateID int, seen map[int
 		return false, false
 	}
 	if e.Tag != "direct" {
-		b, err := s.exitBinding(ctx, id, gateID)
+		b, err := r.binding(id, gateID)
 		if err != nil || b == nil {
 			return false, false
 		}
@@ -141,43 +153,91 @@ func (s *Server) exitUDPOnGate(ctx context.Context, id, gateID int, seen map[int
 	case entexit.KindFreedom, entexit.KindHTTP, entexit.KindHTTPS, entexit.KindBlackhole:
 		return udpKind(string(e.Kind), nil)
 	case entexit.KindSocks5:
-		p, ok := s.loadLocatedProbe(ctx, exitOwner(e.ID), "gate", gateID)
+		p, ok := r.locatedProbe(e.ID, "gate", gateID)
 		var measured *bool
 		if ok {
 			measured = p.UDP
 		}
 		return udpKind(string(e.Kind), measured)
 	case entexit.KindSource:
-		stored, ok := s.loadGateExit(ctx, id, gateID)
+		stored, ok := r.loadGateExit(id, gateID)
 		if !ok {
 			return false, false
 		}
 		return groupExitUDP(stored.Outbound)
 	case entexit.KindNode:
-		if gateID > 0 {
-			if _, err := s.uotOutboundForEntry(ctx, e, gateID); err != nil {
-				return false, false
-			}
-		} else if _, err := s.uotOutbound(ctx, e); err != nil {
+		if !r.hasUoTOutbound(e, gateID) {
 			return false, false
 		}
 		if e.ExitNodeID == nil {
 			return false, false
 		}
-		next, err := s.Store.Ent.Node.Get(ctx, *e.ExitNodeID)
+		next, err := r.node(*e.ExitNodeID)
 		if err != nil {
 			return false, false
 		}
 		internalUser := 0
-		return s.nodeRouteUDP(ctx, next, &internalUser, false, seen)
+		return r.nodeRouteUDP(next, &internalUser, false, seen)
 	default:
-		p, ok := s.loadLocatedProbe(ctx, exitOwner(e.ID), "gate", gateID)
+		p, ok := r.locatedProbe(e.ID, "gate", gateID)
 		var measured *bool
 		if ok {
 			measured = p.UDP
 		}
 		return udpKind(string(e.Kind), measured)
 	}
+}
+
+func (r nodeViewReader) nodeRoutesForUDP(n *ent.Node) ([]*ent.Route, error) {
+	if r.snapshot == nil {
+		return r.server.Store.Ent.Route.Query().Where(route.GateIDEQ(n.GateID), route.EnabledEQ(true), route.Or(route.NodeIDIsNil(), route.NodeIDEQ(n.ID))).All(r.ctx)
+	}
+	var rules []*ent.Route
+	for _, rule := range r.snapshot.routesByGate[n.GateID] {
+		if rule.NodeID == nil || *rule.NodeID == n.ID {
+			rules = append(rules, rule)
+		}
+	}
+	return rules, nil
+}
+
+func (r nodeViewReader) hasUoTOutbound(e *ent.Exit, gateID int) bool {
+	if r.snapshot == nil {
+		if gateID > 0 {
+			_, err := r.server.uotOutboundForEntry(r.ctx, e, gateID)
+			return err == nil
+		}
+		_, err := r.server.uotOutbound(r.ctx, e)
+		return err == nil
+	}
+	if e.ExitNodeID == nil || *e.ExitNodeID <= 0 {
+		return false
+	}
+	p := r.snapshot.uot[uotFormalKey(e.ID, *e.ExitNodeID)]
+	if p == nil || p.Probe {
+		return false
+	}
+	if gateID <= 0 {
+		gateID = exitGateID(e)
+		if gateID <= 0 {
+			for _, entry := range p.Entries {
+				if entry.Ready && entry.DrainUntilRevision == 0 {
+					gateID = entry.EntryID
+					break
+				}
+			}
+		}
+	}
+	_, entry := p.findEntry(gateID)
+	if entry == nil || !entry.Ready || !r.snapshot.uotCaps[gateID].supported || !r.snapshot.uotCaps[p.GateID].supported {
+		return false
+	}
+	n, g := r.snapshot.nodes[p.NodeID], r.snapshot.gates[p.GateID]
+	if n == nil || !n.Enabled || g == nil || g.PublicHost == "" || g.Status != "active" {
+		return false
+	}
+	_, _, err := r.server.uotEntryKeys(p, gateID)
+	return err == nil
 }
 
 // udpMembers 只留下已知支持 UDP 的分组成员。未知成员不选入，避免把没测过的出口当成支持。

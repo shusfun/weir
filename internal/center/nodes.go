@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,14 +22,19 @@ import (
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernelconf/model"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/predicate"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/route"
+	"github.com/shusfun/weir/internal/store/ent/workercapability"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -190,22 +197,27 @@ func realityBest(res map[string]any) string {
 }
 
 func (s *Server) nodeView(ctx context.Context, n *ent.Node) gin.H {
-	g, _ := s.Store.Ent.Gate.Get(ctx, n.GateID)
-	choice := s.nodeChoice(ctx, n, g, nil)
-	creds, _ := s.Store.Ent.Credential.Query().Where(credential.NodeIDEQ(n.ID), credential.InternalEQ(false), credential.ProbeParentIDIsNil()).Count(ctx)
+	r := s.liveNodeViewReader(ctx)
+	r.fingerprints = map[int]nodeFingerprint{}
+	return r.nodeView(n)
+}
+
+func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
+	g, _ := r.gate(n.GateID)
+	choice := r.nodeChoice(n, g, nil)
+	state, why := r.nodeReadiness(n, g)
+	test := r.loadNodeTest(n)
+	reach, hasReach := r.loadReach(n.ID, n, g)
 	view := gin.H{
-		"object_state": s.nodeObjectState(ctx, n, g),
+		"object_state": computeNodeObjectState(n, g, state, why, test, reach, hasReach, r.now),
 		"id":           n.ID, "gate_id": n.GateID, "role": string(n.Role), "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
 		"port": n.Port, "network": n.Network, "security": n.Security, "settings": n.Settings, "cert_id": n.CertID,
-		"enabled": n.Enabled, "credentials": creds, "created_at": n.CreatedAt,
+		"enabled": n.Enabled, "credentials": r.credentialCount(n.ID), "created_at": n.CreatedAt,
 		"exit_id": n.ExitID,
 	}
 	view["display_name"], view["exit_summary"] = choice["display_name"], choice["exit_summary"]
-	if e, err := s.Store.Ent.Exit.Get(ctx, n.ExitID); err == nil {
-		view["exit"], _ = s.exitResourceView(ctx, e)
-		if exit, ok := view["exit"].(gin.H); ok {
-			s.attachMatchingProbe(ctx, exit, e.ID, n.GateID)
-		}
+	if e, err := r.exit(n.ExitID); err == nil {
+		view["exit"] = r.exitForNode(e, n.GateID)
 	}
 	if g != nil {
 		applied := "applied"
@@ -216,7 +228,6 @@ func (s *Server) nodeView(ctx context.Context, n *ent.Node) gin.H {
 			applied = "failed"
 		}
 		view["application"] = gin.H{"state": applied, "revision": g.ConfigRevision, "applied_revision": g.AppliedRevision}
-		state, why := s.nodeReadiness(ctx, n, g)
 		view["readiness"] = gin.H{"state": state, "why": why}
 		view["gate_name"], view["host"] = g.Name, g.PublicHost
 		view["ports"] = nodePorts(n, g)
@@ -225,39 +236,788 @@ func (s *Server) nodeView(ctx context.Context, n *ent.Node) gin.H {
 	if n.EdgeMode == "edge" {
 		view["probe_path"] = "edge"
 		view["reach"] = reachResult{Status: "unknown", Why: "此节点仅通过优选入口提供服务，请查看各入口实测"}
-	} else if r, ok := s.loadReach(ctx, n.ID); ok {
-		view["reach"] = r
+	} else if hasReach {
+		view["reach"] = reach
 	} else {
 		view["reach"] = reachResult{Status: "unknown", Why: "还没有检查过"}
 	}
 	// 全部用户直连这个节点时的下载速率（近 24 小时第 90 百分位）；没有流量时 minutes 为 0，页面显示「未知」
-	rates, rateErr := s.nodeRates(ctx, []int{n.ID})
-	view["rate"] = rates[n.ID]
+	rate, rateErr := r.nodeRate(n.ID)
+	view["rate"] = rate
 	if rateErr != nil {
-		s.tasks.note("node-rates", rateErr)
+		r.server.tasks.note("node-rates", rateErr)
 		view["rate_error"] = "下载速度读取失败"
 	}
-	if test := s.loadNodeTest(ctx, n); test != nil && n.EdgeMode != "edge" {
+	if test != nil && n.EdgeMode != "edge" {
 		view["test"] = test
 	}
-	s.attachEdgeView(ctx, n, view)
+	r.attachEdgeView(n, view)
 	return view
 }
 
+// nodeViewReader uses the same rendering rules for detail and list reads.
+// The list provides a request-local snapshot so rendering never refetches its entities.
+type nodeViewReader struct {
+	server       *Server
+	ctx          context.Context
+	now          time.Time
+	snapshot     *nodeViewSnapshot
+	fingerprints map[int]nodeFingerprint
+}
+
+type nodeFingerprint struct {
+	value string
+	err   error
+}
+
+func (s *Server) liveNodeViewReader(ctx context.Context) nodeViewReader {
+	return nodeViewReader{server: s, ctx: ctx, now: time.Now()}
+}
+
+func nodeViewEntity[T any](rows map[int]*T, id int) (*T, error) {
+	if v := rows[id]; v != nil {
+		return v, nil
+	}
+	return nil, &ent.NotFoundError{}
+}
+
+func (r nodeViewReader) node(id int) (*ent.Node, error) {
+	if r.snapshot != nil {
+		return nodeViewEntity(r.snapshot.nodes, id)
+	}
+	return r.server.Store.Ent.Node.Get(r.ctx, id)
+}
+
+func (r nodeViewReader) gate(id int) (*ent.Gate, error) {
+	if r.snapshot != nil {
+		return nodeViewEntity(r.snapshot.gates, id)
+	}
+	return r.server.Store.Ent.Gate.Get(r.ctx, id)
+}
+
+func (r nodeViewReader) exit(id int) (*ent.Exit, error) {
+	if r.snapshot != nil {
+		return nodeViewEntity(r.snapshot.exits, id)
+	}
+	return r.server.Store.Ent.Exit.Get(r.ctx, id)
+}
+
+func (r nodeViewReader) certificate(id int) (*ent.Certificate, error) {
+	if r.snapshot != nil {
+		return nodeViewEntity(r.snapshot.certificates, id)
+	}
+	return r.server.Store.Ent.Certificate.Get(r.ctx, id)
+}
+
+func (r nodeViewReader) preset(id string) (Preset, bool) {
+	if r.snapshot != nil {
+		v, ok := r.snapshot.presets[id]
+		return v, ok
+	}
+	return r.server.presetByID(r.ctx, id)
+}
+
+func (r nodeViewReader) locate(host string) geoPlace {
+	if r.snapshot == nil {
+		return r.server.locate(r.ctx, host)
+	}
+	if v, ok := r.snapshot.geoCache[host]; ok {
+		return v
+	}
+	v := r.server.locate(r.ctx, host)
+	r.snapshot.geoCache[host] = v
+	return v
+}
+
+func (r nodeViewReader) exitPlace(e *ent.Exit) geoPlace {
+	if r.snapshot == nil || e == nil {
+		return r.exitPlaceThroughNodes(e, map[int]bool{})
+	}
+	if v, ok := r.snapshot.exitPlaces[e.ID]; ok {
+		return v
+	}
+	v := r.exitPlaceThroughNodes(e, map[int]bool{})
+	r.snapshot.exitPlaces[e.ID] = v
+	return v
+}
+
+func (r nodeViewReader) probeFingerprint(n *ent.Node, g *ent.Gate) (string, error) {
+	if v, ok := r.fingerprints[n.ID]; ok {
+		return v.value, v.err
+	}
+	v, err := r.probePathFingerprint(n, g, map[int]bool{})
+	if r.fingerprints != nil {
+		r.fingerprints[n.ID] = nodeFingerprint{v, err}
+	}
+	return v, err
+}
+
+func (r nodeViewReader) sourceProbeConfig(e *ent.Exit) (string, error) {
+	sp := specOf(e.Source)
+	if r.snapshot == nil {
+		profileIDs, sourceIDs := probeSourceIDs(sp)
+		profiles, err := r.server.readProbeProfiles(r.ctx, profileIDs, sourceIDs)
+		if err != nil {
+			return "", err
+		}
+		return profiles.sourceConfig(r.ctx, sp)
+	}
+	key := [2]int{sp.SourceID, sp.ProfileID}
+	if v, ok := r.snapshot.sourceConfigs[key]; ok {
+		return v.value, v.err
+	}
+	value, err := r.snapshot.profiles.sourceConfig(r.ctx, sp)
+	r.snapshot.sourceConfigs[key] = nodeFingerprint{value, err}
+	return value, err
+}
+
+func probeSourceIDs(sp sourceSpec) (profileIDs, sourceIDs []int) {
+	if sp.ProfileID > 0 {
+		return []int{sp.ProfileID}, nil
+	}
+	return nil, []int{sp.SourceID}
+}
+
+func (r nodeViewReader) loadReach(id int, n *ent.Node, g *ent.Gate) (reachResult, bool) {
+	raw, ok := r.readKV(reachKey(id))
+	var result reachResult
+	if !ok || json.Unmarshal([]byte(raw), &result) != nil || result.Binding == "" {
+		return reachResult{}, false
+	}
+	var err error
+	if n == nil {
+		n, err = r.node(id)
+		if err != nil {
+			return reachResult{}, false
+		}
+	}
+	if g == nil {
+		g, err = r.gate(n.GateID)
+		if err != nil {
+			return reachResult{}, false
+		}
+	}
+	binding, err := r.probeFingerprint(n, g)
+	if err != nil || result.Binding != binding {
+		return reachResult{}, false
+	}
+	return result, true
+}
+
+func (r nodeViewReader) readKV(key string) (string, bool) {
+	if r.snapshot != nil {
+		v, ok := r.snapshot.kv[key]
+		return v, ok
+	}
+	v, ok, _ := r.server.Store.KV.Get(r.ctx, key)
+	return v, ok
+}
+
+func (r nodeViewReader) locatedProbe(exitID int, location string, gateID int) (exitProbe, bool) {
+	owner := exitProbeLocationOwner(exitOwner(exitID), location, gateID)
+	if r.snapshot == nil {
+		return r.server.loadExitProbe(r.ctx, owner)
+	}
+	var p exitProbe
+	raw, ok := r.readKV(exitProbeKey(owner))
+	if !ok || json.Unmarshal([]byte(raw), &p) != nil {
+		return exitProbe{}, false
+	}
+	return p, true
+}
+
+func (r nodeViewReader) binding(exitID, gateID int) (*ent.ExitBinding, error) {
+	if r.snapshot != nil {
+		return r.snapshot.bindings[[2]int{exitID, gateID}], nil
+	}
+	return r.server.exitBinding(r.ctx, exitID, gateID)
+}
+
+func (r nodeViewReader) loadGateExit(exitID, gateID int) (storedExit, bool) {
+	if r.snapshot == nil {
+		return r.server.loadGateExit(r.ctx, exitID, gateID)
+	}
+	b, _ := r.binding(exitID, gateID)
+	var v storedExit
+	if b == nil || b.Kind != exitbinding.KindSource || json.Unmarshal(b.Resolved, &v) != nil || v.Outbound.Protocol == "" {
+		return storedExit{}, false
+	}
+	return v, true
+}
+
+func (r nodeViewReader) sourceExitView(id int) map[string]any {
+	owner := exitOwner(id)
+	if r.snapshot == nil {
+		return r.server.exitView(r.ctx, owner)
+	}
+	raw, ok := r.readKV(sourceExitKey(owner))
+	var v storedExit
+	if !ok || json.Unmarshal([]byte(raw), &v) != nil || v.Outbound.Protocol == "" {
+		return map[string]any{"resolved": nil}
+	}
+	return storedExitView(v)
+}
+
+func (r nodeViewReader) references(id int) ([]*ent.Node, []*ent.Chain, []*ent.Route, error) {
+	if r.snapshot != nil {
+		return r.snapshot.refNodes[id], r.snapshot.refChains[id], r.snapshot.refRoutes[id], nil
+	}
+	db := r.server.Store.Ent
+	ns, err := db.Node.Query().Where(node.ExitIDEQ(id)).Order(ent.Asc(node.FieldID)).All(r.ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cs, err := db.Chain.Query().Where(chain.ExitIDEQ(id)).Order(ent.Asc(chain.FieldID)).All(r.ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rs, err := db.Route.Query().Where(route.ExitIDEQ(id)).Order(ent.Asc(route.FieldID)).All(r.ctx)
+	return ns, cs, rs, err
+}
+
+func (r nodeViewReader) exitForNode(e *ent.Exit, gateID int) gin.H {
+	var v gin.H
+	if r.snapshot == nil {
+		v, _ = r.exitResourceView(e)
+	} else {
+		base, ok := r.snapshot.exitBaseCache[e.ID]
+		if !ok {
+			base, _ = r.exitResourceView(e)
+			r.snapshot.exitBaseCache[e.ID] = base
+		}
+		v = maps.Clone(base)
+	}
+	r.attachMatchingProbe(v, e.ID, gateID)
+	return v
+}
+
+func (r nodeViewReader) credentialCount(id int) int {
+	if r.snapshot == nil {
+		count, _ := r.server.Store.Ent.Credential.Query().Where(credential.NodeIDEQ(id), credential.InternalEQ(false), credential.ProbeParentIDIsNil()).Count(r.ctx)
+		return count
+	}
+	count := 0
+	for _, c := range r.snapshot.credentials.byNode[id] {
+		if !c.Internal && c.ProbeParentID == nil {
+			count++
+		}
+	}
+	return count
+}
+
+func (r nodeViewReader) nodeReadiness(n *ent.Node, g *ent.Gate) (string, string) {
+	if r.snapshot == nil {
+		return r.server.nodeReadiness(r.ctx, n, g)
+	}
+	pool, err := r.edgePool(n)
+	in := nodeReadinessInputs{data: r.snapshot.credentials, pool: pool, err: err}
+	if isRelayNode(n) {
+		c := r.snapshot.uotCaps[n.GateID]
+		in.uot, in.err = c.supported, c.err
+	}
+	return evaluateNodeReadiness(n, g, in, r.now)
+}
+
+func (r nodeViewReader) edgePool(n *ent.Node) (*ent.EdgePool, error) {
+	if r.snapshot == nil {
+		return r.server.nodeEdgePool(r.ctx, n)
+	}
+	if hasNodeEdgePool(n) {
+		return nodeViewEntity(r.snapshot.pools, *n.EdgePoolID)
+	}
+	return nil, nil
+}
+
+func (r nodeViewReader) nodeRate(id int) (rateStat, error) {
+	if r.snapshot != nil {
+		return r.snapshot.rates[id], r.snapshot.rateErr
+	}
+	rows, err := r.server.nodeRates(r.ctx, []int{id})
+	return rows[id], err
+}
+
+func (r nodeViewReader) edgeRates(id int) (map[string]float64, error) {
+	if r.snapshot != nil {
+		return r.snapshot.edgeRates[id], r.snapshot.edgeRateErr
+	}
+	return r.server.edgeRates(r.ctx, id)
+}
+
+type nodeViewSnapshot struct {
+	profiles             *probeProfileSnapshot
+	nodes                map[int]*ent.Node
+	gates                map[int]*ent.Gate
+	exits                map[int]*ent.Exit
+	certificates         map[int]*ent.Certificate
+	bindings             map[[2]int]*ent.ExitBinding
+	refNodes             map[int][]*ent.Node
+	refChains            map[int][]*ent.Chain
+	refRoutes            map[int][]*ent.Route
+	routesByGate         map[int][]*ent.Route
+	uot                  map[string]*uotEndpoint
+	uotCaps              map[int]nodeUoTCapability
+	credentials          nodeCredentials
+	pools                map[int]*ent.EdgePool
+	presets              map[string]Preset
+	kv                   map[string]string
+	rates                map[int]rateStat
+	edgeRates            map[int]map[string]float64
+	rateErr, edgeRateErr error
+	exitBaseCache        map[int]gin.H
+	exitPlaces           map[int]geoPlace
+	geoCache             map[string]geoPlace
+	sourceConfigs        map[[2]int]nodeFingerprint
+}
+
+type nodeUoTCapability struct {
+	supported bool
+	err       error
+}
+
+func nodeViewRows[T any](ids []int, load func([]int) ([]*T, error)) ([]*T, error) {
+	var rows []*T
+	for chunk := range slices.Chunk(dedupeSortedInts(ids), 500) {
+		batch, err := load(chunk)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, batch...)
+	}
+	return rows, nil
+}
+
+func nodeViewMap[T any](ids []int, load func([]int) ([]*T, error), key func(*T) int) (map[int]*T, error) {
+	rows, err := nodeViewRows(ids, load)
+	return indexNodeViewRows(rows, key), err
+}
+
+func indexNodeViewRows[T any](rows []*T, key func(*T) int) map[int]*T {
+	out := make(map[int]*T, len(rows))
+	for _, row := range rows {
+		out[key(row)] = row
+	}
+	return out
+}
+
+func nodeViewMapEither[T any](ids, other []int, load func([]int, []int) ([]*T, error), key func(*T) int) (map[int]*T, error) {
+	ids, other = dedupeSortedInts(ids), dedupeSortedInts(other)
+	out := map[int]*T{}
+	for len(ids)+len(other) > 0 {
+		a := min(len(ids), 500)
+		b := min(len(other), 500-a)
+		rows, err := load(ids[:a], other[:b])
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[key(row)] = row
+		}
+		ids, other = ids[a:], other[b:]
+	}
+	return out, nil
+}
+
+func (s *Server) nodeViews(ctx context.Context, items []*ent.Node) ([]gin.H, error) {
+	out := make([]gin.H, 0, len(items))
+	if len(items) == 0 {
+		return out, nil
+	}
+	snap, err := s.readNodeViewSnapshot(ctx, items)
+	if err != nil {
+		return nil, err
+	}
+	r := s.liveNodeViewReader(ctx)
+	r.snapshot = snap
+	r.fingerprints = make(map[int]nodeFingerprint, len(items))
+	for _, n := range items {
+		out = append(out, r.nodeView(n))
+	}
+	return out, nil
+}
+
+func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*nodeViewSnapshot, error) {
+	db := s.Store.Ent
+	d := &nodeViewSnapshot{
+		nodes: indexNodeViewRows(items, func(n *ent.Node) int { return n.ID }),
+		exits: map[int]*ent.Exit{}, bindings: map[[2]int]*ent.ExitBinding{},
+		refNodes: map[int][]*ent.Node{}, refChains: map[int][]*ent.Chain{}, refRoutes: map[int][]*ent.Route{},
+		routesByGate: map[int][]*ent.Route{}, uot: map[string]*uotEndpoint{}, uotCaps: map[int]nodeUoTCapability{},
+		exitBaseCache: map[int]gin.H{}, exitPlaces: map[int]geoPlace{}, geoCache: map[string]geoPlace{}, sourceConfigs: map[[2]int]nodeFingerprint{},
+	}
+	var nodeIDs, rootExitIDs, relayGateIDs, edgeNodeIDs []int
+	for _, n := range items {
+		nodeIDs = append(nodeIDs, n.ID)
+		rootExitIDs = append(rootExitIDs, n.ExitID)
+		if isRelayNode(n) {
+			relayGateIDs = append(relayGateIDs, n.GateID)
+		}
+	}
+	rootExitIDs = dedupeSortedInts(rootExitIDs)
+	var err error
+	d.credentials, err = s.readNodeCredentials(ctx, items, rootExitIDs)
+	if err != nil {
+		return nil, fmt.Errorf("节点凭据或链式代理: %w", err)
+	}
+	entryNodes := d.indexChainReferences(rootExitIDs)
+	uotKeys, err := d.readExitPaths(ctx, db, rootExitIDs, entryNodes)
+	if err != nil {
+		return nil, fmt.Errorf("出口路径: %w", err)
+	}
+	var capGateIDs []int
+	readResources := func(extra []predicate.Resource) ([]*ent.Resource, error) {
+		artifacts, gates, e := d.readNodeViewResources(ctx, db, uotKeys, extra)
+		capGateIDs, err = gates, e
+		return artifacts, e
+	}
+	profileIDs, sourceIDs := d.sourceExitIDs()
+	d.profiles, err = s.readProbeProfiles(ctx, profileIDs, sourceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("出口订阅源: %w", err)
+	}
+	if d.needsPresets(items) {
+		d.presets = s.presetMap(ctx, readResources)
+	} else {
+		_, err = readResources(nil)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("节点路径资源: %w", err)
+	}
+	certIDs, gateIDs := d.relatedNodesAndGates()
+	gateIDs = append(gateIDs, capGateIDs...)
+	d.gates, err = nodeViewMap(gateIDs, func(ids []int) ([]*ent.Gate, error) {
+		return db.Gate.Query().Where(gate.IDIn(ids...)).All(ctx)
+	}, func(g *ent.Gate) int { return g.ID })
+	if err != nil {
+		return nil, fmt.Errorf("VPS 及心跳: %w", err)
+	}
+	d.certificates, err = nodeViewMap(certIDs, func(ids []int) ([]*ent.Certificate, error) {
+		return db.Certificate.Query().Where(certificate.IDIn(ids...)).Select(certificate.FieldCertPem, certificate.FieldSha256).All(ctx)
+	}, func(c *ent.Certificate) int { return c.ID })
+	if err != nil {
+		return nil, fmt.Errorf("节点证书: %w", err)
+	}
+	if err = d.readUoTCapabilities(ctx, db, append(capGateIDs, relayGateIDs...)); err != nil {
+		return nil, fmt.Errorf("VPS 能力: %w", err)
+	}
+	d.pools, err = s.readNodeEdgePools(ctx, items)
+	if err != nil {
+		return nil, fmt.Errorf("优选入口池: %w", err)
+	}
+	for _, n := range items {
+		if d.pools[edgeMembershipPoolID(n)] != nil {
+			edgeNodeIDs = append(edgeNodeIDs, n.ID)
+		}
+	}
+	d.rates, d.rateErr = s.nodeRates(ctx, nodeIDs)
+	d.edgeRates, d.edgeRateErr = s.edgeRatesBatch(ctx, edgeNodeIDs)
+	d.kv, err = s.Store.KV.MGet(ctx, d.observationKeys(items, rootExitIDs)...)
+	if err != nil {
+		return nil, fmt.Errorf("节点及出口观测: %w", err)
+	}
+	return d, nil
+}
+
+func (d *nodeViewSnapshot) indexChainReferences(exits []int) []int {
+	var entryNodes []int
+	for _, ch := range d.credentials.chains {
+		if _, ok := slices.BinarySearch(exits, ch.ExitID); ok {
+			d.refChains[ch.ExitID] = append(d.refChains[ch.ExitID], ch)
+			entryNodes = append(entryNodes, ch.EntryNodeID)
+		}
+	}
+	for _, chains := range d.refChains {
+		slices.SortFunc(chains, func(a, b *ent.Chain) int { return a.ID - b.ID })
+	}
+	return entryNodes
+}
+
+// Walk desired paths for fingerprints and locations, and applied paths for UDP.
+// The three consumers cap their traversal at eight links (nine entities).
+func (d *nodeViewSnapshot) readExitPaths(ctx context.Context, db *ent.Client, rootExitIDs, entryNodes []int) ([]string, error) {
+	seenExits, seenNodes, seenRouteGates := map[int]bool{}, map[int]bool{}, map[int]bool{}
+	var keys []string
+	exitIDs := rootExitIDs
+	for depth := 0; depth <= 8 && (len(exitIDs) != 0 || len(entryNodes) != 0); depth++ {
+		exitIDs = markNodeViewIDs(seenExits, exitIDs)
+		exits, err := nodeViewRows(exitIDs, func(ids []int) ([]*ent.Exit, error) {
+			return db.Exit.Query().Where(entexit.IDIn(ids...)).All(ctx)
+		})
+		if err != nil {
+			return nil, err
+		}
+		bindingIDs := exitIDs
+		if depth > 0 {
+			bindingIDs = nil
+			for _, e := range exits {
+				if e.Tag != "direct" || e.Kind == entexit.KindSource {
+					bindingIDs = append(bindingIDs, e.ID)
+				}
+			}
+		}
+		bindings, err := nodeViewRows(bindingIDs, func(ids []int) ([]*ent.ExitBinding, error) {
+			return db.ExitBinding.Query().Where(exitbinding.ExitIDIn(ids...)).All(ctx)
+		})
+		if err != nil {
+			return nil, err
+		}
+		var downstream, missingNodes []int
+		for _, e := range exits {
+			d.exits[e.ID] = e
+			if e.ExitNodeID != nil {
+				downstream = append(downstream, *e.ExitNodeID)
+				if e.Kind == entexit.KindNode {
+					keys = append(keys, uotFormalKey(e.ID, *e.ExitNodeID))
+				}
+			}
+		}
+		for _, b := range bindings {
+			d.bindings[[2]int{b.ExitID, b.GateID}] = b
+			if b.Kind == exitbinding.KindNode && b.ExitNodeID != nil {
+				downstream = append(downstream, *b.ExitNodeID)
+				keys = append(keys, uotFormalKey(b.ExitID, *b.ExitNodeID))
+			}
+		}
+		downstream = markNodeViewIDs(seenNodes, downstream)
+		for _, id := range append(entryNodes, downstream...) {
+			if d.nodes[id] == nil {
+				missingNodes = append(missingNodes, id)
+			}
+		}
+		entryNodes = nil
+		var rootRefs []int
+		if depth == 0 {
+			rootRefs = rootExitIDs
+		}
+		ns, err := nodeViewMapEither(missingNodes, rootRefs, func(ids, exits []int) ([]*ent.Node, error) {
+			return db.Node.Query().Where(node.Or(node.IDIn(ids...), node.ExitIDIn(exits...))).All(ctx)
+		}, func(n *ent.Node) int { return n.ID })
+		if err != nil {
+			return nil, err
+		}
+		for id, n := range ns {
+			if _, exists := d.nodes[id]; !exists {
+				d.nodes[id] = n
+			}
+			if _, ok := slices.BinarySearch(rootRefs, n.ExitID); ok {
+				d.refNodes[n.ExitID] = append(d.refNodes[n.ExitID], n)
+			}
+		}
+		for _, id := range rootRefs {
+			slices.SortFunc(d.refNodes[id], func(a, b *ent.Node) int { return a.ID - b.ID })
+		}
+		var routeGates []int
+		exitIDs = nil
+		for _, id := range downstream {
+			if n := d.nodes[id]; n != nil {
+				exitIDs = append(exitIDs, n.ExitID)
+				routeGates = append(routeGates, n.GateID)
+			}
+		}
+		newRouteGates := markNodeViewIDs(seenRouteGates, routeGates)
+		slices.Sort(newRouteGates)
+		routes, err := nodeViewMapEither(rootRefs, newRouteGates, func(exits, gates []int) ([]*ent.Route, error) {
+			return db.Route.Query().Where(route.Or(route.ExitIDIn(exits...), route.And(route.GateIDIn(gates...), route.EnabledEQ(true), route.Or(route.UserIDIsNil(), route.UserIDEQ(0))))).All(ctx)
+		}, func(r *ent.Route) int { return r.ID })
+		if err != nil {
+			return nil, err
+		}
+		for _, rule := range routes {
+			if _, ok := slices.BinarySearch(rootRefs, rule.ExitID); ok {
+				d.refRoutes[rule.ExitID] = append(d.refRoutes[rule.ExitID], rule)
+			}
+			if _, ok := slices.BinarySearch(newRouteGates, rule.GateID); ok && rule.Enabled && (rule.UserID == nil || *rule.UserID == 0) {
+				d.routesByGate[rule.GateID] = append(d.routesByGate[rule.GateID], rule)
+			}
+		}
+		for _, id := range rootRefs {
+			slices.SortFunc(d.refRoutes[id], func(a, b *ent.Route) int { return a.ID - b.ID })
+		}
+		for _, id := range downstream {
+			if n := d.nodes[id]; n != nil {
+				for _, rule := range d.routesByGate[n.GateID] {
+					if rule.NodeID == nil || *rule.NodeID == n.ID {
+						exitIDs = append(exitIDs, rule.ExitID)
+					}
+				}
+			}
+		}
+	}
+	return keys, nil
+}
+
+func markNodeViewIDs(seen map[int]bool, ids []int) []int {
+	var out []int
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (d *nodeViewSnapshot) readNodeViewResources(ctx context.Context, db *ent.Client, keys []string, extra []predicate.Resource) ([]*ent.Resource, []int, error) {
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	var artifacts []*ent.Resource
+	var gateIDs []int
+	for len(keys) != 0 || len(extra) != 0 {
+		count := min(500, len(keys))
+		predicates := extra
+		if count > 0 {
+			predicates = append(predicates, resource.And(resource.KindEQ(uotResourceKind), resource.KeyIn(keys[:count]...)))
+		}
+		rows, err := db.Resource.Query().Where(resource.Or(predicates...)).All(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		extra, keys = nil, keys[count:]
+		for _, row := range rows {
+			if row.Kind == kernelArtifactKind {
+				artifacts = append(artifacts, row)
+				continue
+			}
+			p, err := decodeUoT(row)
+			if err != nil || p.Probe {
+				continue
+			}
+			d.uot[row.Key] = p
+			gateIDs = append(gateIDs, p.GateID)
+			for _, entry := range p.Entries {
+				gateIDs = append(gateIDs, entry.EntryID)
+			}
+		}
+	}
+	return artifacts, gateIDs, nil
+}
+
+func (d *nodeViewSnapshot) readUoTCapabilities(ctx context.Context, db *ent.Client, ids []int) error {
+	rows, err := nodeViewRows(ids, func(ids []int) ([]*ent.WorkerCapability, error) {
+		return db.WorkerCapability.Query().Where(workercapability.IDIn(ids...)).All(ctx)
+	})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var c contracts.CapabilityDocument
+		err := contracts.DecodeStrict([]byte(row.Document), &c, 256<<10)
+		if err == nil {
+			err = c.Validate()
+		}
+		d.uotCaps[row.ID] = nodeUoTCapability{supported: err == nil && c.ConfigFeatures[contracts.ConfigUoT] >= 1 && c.ConfigFeatures[contracts.ConfigOutboundBridges] >= 1, err: err}
+	}
+	return nil
+}
+
+func (d *nodeViewSnapshot) relatedNodesAndGates() (certIDs, gateIDs []int) {
+	for _, n := range d.nodes {
+		gateIDs = append(gateIDs, n.GateID)
+		if n.CertID != nil {
+			certIDs = append(certIDs, *n.CertID)
+		}
+	}
+	for _, e := range d.exits {
+		gateIDs = append(gateIDs, exitGateID(e))
+	}
+	for _, rs := range d.refRoutes {
+		for _, r := range rs {
+			gateIDs = append(gateIDs, r.GateID)
+		}
+	}
+	return certIDs, gateIDs
+}
+
+func (d *nodeViewSnapshot) needsPresets(items []*ent.Node) bool {
+	for _, n := range items {
+		if d.nodeNeedsPreset(n) {
+			return true
+		}
+	}
+	for _, ns := range d.refNodes {
+		for _, n := range ns {
+			if d.nodeNeedsPreset(n) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (d *nodeViewSnapshot) nodeNeedsPreset(n *ent.Node) bool {
+	e := d.exits[n.ExitID]
+	return n.Preset != "" && (e == nil || e.Kind == entexit.KindFreedom)
+}
+
+func (d *nodeViewSnapshot) sourceExitIDs() (profileIDs, sourceIDs []int) {
+	for _, n := range d.nodes {
+		e := d.exits[n.ExitID]
+		if e == nil || e.Kind != entexit.KindSource || hasAppliedSource(d.bindings[[2]int{e.ID, n.GateID}]) {
+			continue
+		}
+		profiles, sources := probeSourceIDs(specOf(e.Source))
+		profileIDs = append(profileIDs, profiles...)
+		sourceIDs = append(sourceIDs, sources...)
+	}
+	return profileIDs, sourceIDs
+}
+
+func (d *nodeViewSnapshot) observationKeys(items []*ent.Node, rootExitIDs []int) []string {
+	keys := map[string]bool{}
+	addProbe := func(id, gid int) { keys[exitProbeKey(exitProbeLocationOwner(exitOwner(id), "gate", gid))] = true }
+	for _, n := range items {
+		keys[reachKey(n.ID)], keys[nodeTestKey(n.ID)] = true, true
+		if p := d.pools[edgeMembershipPoolID(n)]; p != nil {
+			for _, e := range p.Entries {
+				if e.Enabled {
+					keys[nodeEdgeTestKey(n.ID, e.ID)] = true
+				}
+			}
+		}
+	}
+	for _, id := range rootExitIDs {
+		if e := d.exits[id]; e != nil && e.Kind == entexit.KindSource {
+			keys[sourceExitKey(exitOwner(id))] = true
+		}
+		keys[exitProbeKey(exitProbeLocationOwner(exitOwner(id), "center", 0))] = true
+		for _, ch := range d.refChains[id] {
+			if n := d.nodes[ch.EntryNodeID]; n != nil {
+				addProbe(id, n.GateID)
+			}
+		}
+		for _, r := range d.refRoutes[id] {
+			addProbe(id, r.GateID)
+		}
+	}
+	for _, n := range d.nodes {
+		addProbe(n.ExitID, n.GateID)
+	}
+	for _, b := range d.bindings {
+		addProbe(b.ExitID, b.GateID)
+	}
+	return slices.Sorted(maps.Keys(keys))
+}
+
 func (s *Server) listNodes(c *gin.Context) {
+	ctx := c.Request.Context()
 	q := s.Store.Ent.Node.Query().Order(ent.Asc(node.FieldGateID), ent.Asc(node.FieldID))
 	if gid, err := strconv.Atoi(c.Query("gate_id")); err == nil {
 		q = q.Where(node.GateIDEQ(gid))
 	}
-	items, err := q.All(c.Request.Context())
+	items, err := q.All(ctx)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	usage, usageErr := s.nodeUsages(c.Request.Context())
-	out := make([]gin.H, 0, len(items))
-	for _, n := range items {
-		out = append(out, withNodeUsage(s.nodeView(c.Request.Context(), n), usage, usageErr, n.ID))
+	out, err := s.nodeViews(ctx, items)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	if len(items) > 0 {
+		usage, usageErr := s.nodeUsages(ctx)
+		for i, n := range items {
+			withNodeUsage(out[i], usage, usageErr, n.ID)
+		}
 	}
 	c.JSON(200, gin.H{"items": out})
 }

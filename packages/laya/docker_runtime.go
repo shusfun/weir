@@ -25,10 +25,11 @@ type DockerRuntime struct {
 }
 
 type DockerStatus struct {
-	State     RuntimeState `json:"state"`
-	Endpoint  string       `json:"endpoint,omitempty"`
-	Image     string       `json:"image,omitempty"`
-	ErrorCode string       `json:"error_code,omitempty"`
+	State         RuntimeState `json:"state"`
+	Endpoint      string       `json:"endpoint,omitempty"`
+	Image         string       `json:"image,omitempty"`
+	ErrorCode     string       `json:"error_code,omitempty"`
+	restartPolicy string
 }
 
 type dockerInspection struct {
@@ -46,6 +47,7 @@ type dockerInspection struct {
 	HostConfig struct {
 		ReadonlyRootfs                          bool
 		Privileged                              bool
+		RestartPolicy                           struct{ Name string }
 		CapAdd, CapDrop, SecurityOpt            []string
 		Binds, VolumesFrom                      []string
 		Devices                                 []json.RawMessage
@@ -94,6 +96,7 @@ func (d DockerRuntime) Status(ctx context.Context) (status DockerStatus, err err
 		return status, err
 	}
 	status.Image = rows[0].Config.Image
+	status.restartPolicy = rows[0].HostConfig.RestartPolicy.Name
 	status.Endpoint = fmt.Sprintf("http://127.0.0.1:%d", d.Spec.HostPort)
 	switch rows[0].State.Status {
 	case "running":
@@ -122,6 +125,9 @@ func (d DockerRuntime) validateInspection(i dockerInspection) error {
 	if h.PidMode != "" || (h.IpcMode != "" && h.IpcMode != "private") || (h.NetworkMode != "bridge" && h.NetworkMode != "default") || (h.Runtime != "" && h.Runtime != "runc") {
 		return errors.New("container namespace does not match approved policy")
 	}
+	if h.RestartPolicy.Name != "" && h.RestartPolicy.Name != "no" && h.RestartPolicy.Name != "unless-stopped" {
+		return errors.New("container restart policy does not match approved policy")
+	}
 	if len(i.Mounts) != 1 || i.Mounts[0].Type != "volume" || i.Mounts[0].Name != s.ModelVolume || i.Mounts[0].Destination != "/home/ollaya/.ollaya" || !i.Mounts[0].RW {
 		return errors.New("container mounts do not match approved policy")
 	}
@@ -146,6 +152,10 @@ func (d DockerRuntime) Ensure(ctx context.Context) (status DockerStatus, err err
 			return status, err
 		}
 		status, err = d.Status(ctx)
+	} else if err == nil {
+		if status.restartPolicy != "unless-stopped" {
+			_, err = d.command(ctx, "update-restart")
+		}
 	}
 	if err != nil || status.State == StateRunning {
 		return status, err
@@ -161,6 +171,38 @@ func (d DockerRuntime) Ensure(ctx context.Context) (status DockerStatus, err err
 		err = errors.New("container did not enter a running state")
 	}
 	return status, err
+}
+
+// EnsureRestartPolicy repairs an existing approved container without creating
+// or starting it. This is used by the helper during startup.
+func (d DockerRuntime) EnsureRestartPolicy(ctx context.Context) error {
+	policy, err := d.restartPolicy(ctx)
+	if errors.Is(err, ErrContainerMissing) || err == nil && policy == "unless-stopped" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = d.command(ctx, "update-restart")
+	return err
+}
+
+func (d DockerRuntime) restartPolicy(ctx context.Context) (string, error) {
+	b, err := d.command(ctx, "status")
+	if err != nil {
+		return "", err
+	}
+	if len(b) > 1<<20 {
+		return "", errors.New("container status exceeds limit")
+	}
+	var rows []dockerInspection
+	if json.Unmarshal(b, &rows) != nil || len(rows) != 1 {
+		return "", errors.New("invalid container status")
+	}
+	if err := d.validateInspection(rows[0]); err != nil {
+		return "", err
+	}
+	return rows[0].HostConfig.RestartPolicy.Name, nil
 }
 
 func (d DockerRuntime) Stop(ctx context.Context) (err error) {

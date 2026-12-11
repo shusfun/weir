@@ -146,16 +146,19 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 		results, err = batchNodeProbe(ctx, nodeprobe.BatchOptions{Binary: bin, Run: driver.Run, Check: driver.Check, Proxies: proxies, Target: contracts.GroupProbeURL})
 	}
 	finishedAt := time.Now().UTC()
-	allTimedOut := len(proxies) >= 2 && err == nil
-	if allTimedOut {
-		for _, p := range proxies {
-			check, ok := results[fmt.Sprint(p["name"])]
-			if !ok || check.Status != "failed" || (!strings.Contains(check.Why, "超时") && !strings.Contains(strings.ToLower(check.Why), "timeout")) {
-				allTimedOut = false
-				break
+	var groupedChecks []probeGroupCheck
+	if err == nil {
+		for _, c := range candidates {
+			if c.proxy == nil {
+				continue
 			}
+			groupedChecks = append(groupedChecks, probeGroupCheck{
+				group: reachProbeGroup(c.n),
+				check: results[fmt.Sprint(c.proxy["name"])],
+			})
 		}
 	}
+	allTimedOut := timedOutProbeGroups(groupedChecks)
 	for _, c := range candidates {
 		r := c.result
 		r.At = finishedAt
@@ -173,8 +176,10 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 						r.Status = "ok"
 					case "failed":
 						r.Status = "failed"
-						if allTimedOut {
-							r.Why += "（本轮全部远程节点均超时，可能是中心本机出站网络或安全组受限，可在节点详情切换其他 VPS 实测）"
+						group := reachProbeGroup(c.n)
+						if allTimedOut[group] {
+							r.Status = "unknown"
+							r.Why += fmt.Sprintf("（本轮此 VPS 的远程 %s 节点均超时，可能是中心本机 %s 出站网络或安全组受限，可在节点详情切换其他 VPS 实测）", group.transport, group.transport)
 						}
 					}
 				}
@@ -189,14 +194,65 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 		if ferr != nil || binding != r.Binding {
 			continue
 		}
+		previous, hadPrevious := s.loadReach(ctx, c.n.ID)
 		b, _ := json.Marshal(r)
 		if saveErr := s.Store.KV.Set(ctx, reachKey(c.n.ID), string(b), 24*time.Hour); saveErr != nil {
 			slog.Error("node reach save", "trace", trace.ID, "node", c.n.ID, "err", redact(saveErr.Error()))
 			continue
 		}
 		slog.Info("node reach", "trace", trace.ID, "node", c.n.ID, "status", r.Status, "detail", r.Why)
-		if _, auditErr := s.Store.Ent.Audit.Create().SetActor(0).SetAction("node.reach").SetTarget("node:" + itoa(c.n.ID)).SetResult(r.Status).SetDetail(map[string]any{"trace_id": trace.ID, "automatic": true}).Save(ctx); auditErr != nil {
-			slog.Error("外部实测审计保存失败", "trace", trace.ID, "node", c.n.ID, "err", redact(auditErr.Error()))
+		tested := c.proxy != nil
+		shouldAudit := tested && ((!hadPrevious && (r.Status == "ok" || r.Status == "failed")) || (hadPrevious && previous.Status != r.Status))
+		if shouldAudit {
+			if _, auditErr := s.Store.Ent.Audit.Create().SetActor(0).SetAction("node.reach").SetTarget("node:" + itoa(c.n.ID)).SetResult(r.Status).SetDetail(map[string]any{"trace_id": trace.ID, "automatic": true}).Save(ctx); auditErr != nil {
+				slog.Error("外部实测审计保存失败", "trace", trace.ID, "node", c.n.ID, "err", redact(auditErr.Error()))
+			}
 		}
 	}
+}
+
+func isUDPProbeProtocol(protocol string) bool {
+	switch protocol {
+	case "hysteria2", "tuic", "wireguard":
+		return true
+	default:
+		return false
+	}
+}
+
+type probeGroup struct {
+	gateID    int
+	transport string
+}
+
+func reachProbeGroup(n *ent.Node) probeGroup {
+	transport := "TCP"
+	if isUDPProbeProtocol(n.Protocol) {
+		transport = "UDP"
+	}
+	return probeGroup{gateID: n.GateID, transport: transport}
+}
+
+type probeGroupCheck struct {
+	group probeGroup
+	check nodeprobe.Check
+}
+
+func timedOutProbeGroups(checks []probeGroupCheck) map[probeGroup]bool {
+	type counts struct{ total, timeouts int }
+	groups := map[probeGroup]counts{}
+	for _, item := range checks {
+		count := groups[item.group]
+		count.total++
+		why := strings.ToLower(item.check.Why)
+		if item.check.Status == "failed" && (strings.Contains(why, "超时") || strings.Contains(why, "timeout")) {
+			count.timeouts++
+		}
+		groups[item.group] = count
+	}
+	timedOut := map[probeGroup]bool{}
+	for group, count := range groups {
+		timedOut[group] = count.total >= 2 && count.total == count.timeouts
+	}
+	return timedOut
 }

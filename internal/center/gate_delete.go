@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"time"
@@ -482,6 +483,9 @@ func (s *Server) deleteGate(c *gin.Context) {
 	if err != nil {
 		gateDeleteFailure(c, err)
 		return
+	}
+	if err := s.Store.KV.Del(ctx, "laya-gate-job:"+itoa(gid)); err != nil {
+		slog.WarnContext(ctx, "failed to clear Gate Laya job pointer", "gate_id", gid, "error", err)
 	}
 	// Invalidate pending probes only after commit. KV cleanup cannot roll back
 	// SQL; missing nodes already prevent late results from restoring references.

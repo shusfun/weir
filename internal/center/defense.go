@@ -539,7 +539,15 @@ func (s *Server) putLaya(c *gin.Context) {
 				return errors.New("laya_verification_required")
 			}
 		}
-		return s.Store.Ent.Setting.Create().SetKey("laya").SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
+		if err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+			return err
+		}
+		if l.Enabled && l.Mode == "center" {
+			s.invalidateCenterLayaProbes()
+		} else {
+			s.clearCenterLayaHealth()
+		}
+		return nil
 	}); err != nil {
 		if err.Error() == "laya_configuration_changed" || err.Error() == "laya_verification_required" {
 			failure(c, 409, err.Error())
@@ -548,6 +556,9 @@ func (s *Server) putLaya(c *gin.Context) {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
+	if l.Enabled && l.Mode == "center" {
+		s.probeCenterLaya(ctx)
+	}
 	s.audit(c, "defense.laya", "", "ok")
 	c.JSON(200, gin.H{"enabled": l.Enabled, "mode": l.Mode, "gate_id": l.GateID, "url": l.URL, "model": l.Model, "key_set": l.Key != ""})
 }
@@ -555,6 +566,9 @@ func (s *Server) putLaya(c *gin.Context) {
 func (s *Server) deleteLaya(c *gin.Context) {
 	if err := s.Store.Lock.Do(c.Request.Context(), "laya-settings", func(ctx context.Context) error {
 		_, err := s.Store.Ent.Setting.Delete().Where(setting.KeyEQ("laya")).Exec(ctx)
+		if err == nil {
+			s.clearCenterLayaHealth()
+		}
 		return err
 	}); err != nil {
 		failInternal(c, 503, "laya_configuration_unavailable", err)
@@ -634,6 +648,12 @@ func (s *Server) testLaya(c *gin.Context) {
 			return
 		}
 		result = "ok"
+	}
+	if result == "ok" {
+		current, _, readErr := s.readLayaSettings(c.Request.Context())
+		if readErr == nil && current.Enabled && current.Mode == "center" {
+			s.probeCenterLaya(c.Request.Context())
+		}
 	}
 	s.audit(c, "defense.laya.test", "", result)
 	c.JSON(200, gin.H{"verdict": v})

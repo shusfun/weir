@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +24,7 @@ import (
 // 键由调用方给出（不含前缀）；Redis 实现统一加 weir: 前缀，只触及本项目的键。
 type KV interface {
 	Get(ctx context.Context, key string) (string, bool, error)
+	MGet(ctx context.Context, keys ...string) (map[string]string, error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	// SetNX 仅在键不存在（或已过期）时写入，返回是否写入成功。
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
@@ -33,6 +37,8 @@ type KV interface {
 	IncrBy(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error)
 	// Keys 列出指定前缀的键（不含 weir: 前缀），最多 limit 个；超出返回 ErrTooMany。
 	Keys(ctx context.Context, prefix string, limit int) ([]string, error)
+	// KeysPage 按稳定游标列出指定前缀的一页键。空游标表示第一页，空 nextCursor 表示结束。
+	KeysPage(ctx context.Context, prefix, cursor string, limit int) (keys []string, nextCursor string, err error)
 	Ping(ctx context.Context) error
 }
 
@@ -50,6 +56,49 @@ func (r redisKV) Get(ctx context.Context, key string) (string, bool, error) {
 		return "", false, nil
 	}
 	return v, err == nil, err
+}
+
+func (r redisKV) MGet(ctx context.Context, keys ...string) (map[string]string, error) {
+	keys = uniqueKVKeys(keys)
+	out := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	pipe := r.c.Pipeline()
+	commands := make([]*redis.StringCmd, len(keys))
+	for i, key := range keys {
+		commands[i] = pipe.Get(ctx, redisPrefix+key)
+	}
+	execErr := func() error {
+		_, err := pipe.Exec(ctx)
+		return err
+	}()
+	for i, command := range commands {
+		value, err := command.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[keys[i]] = value
+	}
+	if execErr != nil && !errors.Is(execErr, redis.Nil) {
+		return nil, execErr
+	}
+	return out, nil
+}
+
+func uniqueKVKeys(keys []string) []string {
+	seen := make(map[string]bool, len(keys))
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 func (r redisKV) Set(ctx context.Context, key, value string, ttl time.Duration) error {
@@ -114,6 +163,57 @@ func (r redisKV) Keys(ctx context.Context, prefix string, limit int) ([]string, 
 	return out, iter.Err()
 }
 
+type redisKeysPageCursor struct {
+	Prefix     string   `json:"prefix"`
+	ScanCursor uint64   `json:"scan_cursor"`
+	Pending    []string `json:"pending,omitempty"`
+}
+
+func (r redisKV) KeysPage(ctx context.Context, prefix, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 || limit > 10000 {
+		return nil, "", errors.New("invalid kv page limit")
+	}
+	state := redisKeysPageCursor{}
+	if cursor != "" {
+		if len(cursor) > 1<<20 {
+			return nil, "", errors.New("invalid kv page cursor")
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil || json.Unmarshal(decoded, &state) != nil {
+			return nil, "", errors.New("invalid kv page cursor")
+		}
+		if state.Prefix != prefix {
+			return nil, "", errors.New("invalid kv page cursor")
+		}
+	} else {
+		state.Prefix = prefix
+	}
+	pattern := redisPrefix + escapeGlob(prefix) + "*"
+	keys := make([]string, 0, limit)
+	for len(keys) < limit {
+		if len(state.Pending) == 0 {
+			page, next, err := r.c.Scan(ctx, state.ScanCursor, pattern, int64(limit-len(keys))).Result()
+			if err != nil {
+				return nil, "", err
+			}
+			state.ScanCursor = next
+			state.Pending = page
+		}
+		for len(state.Pending) > 0 && len(keys) < limit {
+			keys = append(keys, strings.TrimPrefix(state.Pending[0], redisPrefix))
+			state.Pending = state.Pending[1:]
+		}
+		if state.ScanCursor == 0 && len(state.Pending) == 0 {
+			return keys, "", nil
+		}
+	}
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		return nil, "", err
+	}
+	return keys, base64.RawURLEncoding.EncodeToString(encoded), nil
+}
+
 func (r redisKV) Ping(ctx context.Context) error { return r.c.Ping(ctx).Err() }
 
 func escapeGlob(s string) string {
@@ -152,6 +252,22 @@ func (s *sqliteKV) Get(ctx context.Context, key string) (string, bool, error) {
 		return "", false, err
 	}
 	return row.Value, true, nil
+}
+
+func (s *sqliteKV) MGet(ctx context.Context, keys ...string) (map[string]string, error) {
+	keys = uniqueKVKeys(keys)
+	out := make(map[string]string, len(keys))
+	valid := live()
+	for chunk := range slices.Chunk(keys, 500) {
+		rows, err := s.ent.KV.Query().Where(kv.IDIn(chunk...), valid).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = row.Value
+		}
+	}
+	return out, nil
 }
 
 func (s *sqliteKV) Set(ctx context.Context, key, value string, ttl time.Duration) error {
@@ -201,6 +317,24 @@ func (s *sqliteKV) Keys(ctx context.Context, prefix string, limit int) ([]string
 		return nil, ErrTooMany
 	}
 	return out, nil
+}
+
+func (s *sqliteKV) KeysPage(ctx context.Context, prefix, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 || limit > 10000 {
+		return nil, "", errors.New("invalid kv page limit")
+	}
+	query := s.ent.KV.Query().Where(kv.IDGTE(prefix), kv.IDLT(prefix+"\U0010ffff"), live())
+	if cursor != "" {
+		query = query.Where(kv.IDGT(cursor))
+	}
+	out, err := query.Order(kv.ByID()).Limit(limit + 1).IDs(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(out) <= limit {
+		return out, "", nil
+	}
+	return out[:limit], out[limit-1], nil
 }
 
 func (s *sqliteKV) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }

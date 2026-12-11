@@ -34,24 +34,33 @@ func (w *pacedFileResponse) Write(p []byte) (int, error) {
 // The cluster lock bounds aggregate fallback distribution to a single stream.
 // Range handling remains in ServeContent so interrupted downloads can resume.
 func (s *Server) distributeFile(c *gin.Context, path string, prepare ...func(context.Context) error) {
+	s.distributeContent(c, func(ctx context.Context) (*os.File, error) {
+		for _, fn := range prepare {
+			if err := fn(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return os.Open(path)
+	})
+}
+
+func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*os.File, error)) {
 	ctx := c.Request.Context()
 	started := time.Now().UTC()
 	var sent int64
 	err := s.Store.Lock.Do(ctx, "center-file-distribution", func(ctx context.Context) error {
-		for _, fn := range prepare {
-			if err := fn(ctx); err != nil {
-				return err
-			}
+		file, err := open(ctx)
+		if err != nil {
+			return err
 		}
+		if file == nil {
+			return nil // The opener already sent the rejection.
+		}
+		defer file.Close()
 		_, budget, err := s.workerPolicy(ctx)
 		if err != nil {
 			return err
 		}
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
 		info, err := file.Stat()
 		if err != nil {
 			return err
@@ -63,7 +72,7 @@ func (s *Server) distributeFile(c *gin.Context, path string, prepare ...func(con
 		pacer.SetRate(budget.BandwidthBytesPerSecond)
 		writer := &pacedFileResponse{ResponseWriter: c.Writer, writer: pacer.Writer(ctx, c.Writer)}
 		c.Header("Content-Type", "application/octet-stream")
-		http.ServeContent(writer, c.Request, filepath.Base(path), info.ModTime(), file)
+		http.ServeContent(writer, c.Request, info.Name(), info.ModTime(), file)
 		sent = writer.bytes
 		if writer.err != nil {
 			return writer.err

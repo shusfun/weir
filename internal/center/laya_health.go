@@ -20,9 +20,12 @@ import (
 
 type layaHealthState struct {
 	sync.RWMutex
-	revision string
-	model    contracts.ComponentObservation
-	traceID  string
+	revision    string
+	model       contracts.ComponentObservation
+	traceID     string
+	nextGen     uint64
+	writtenGen  uint64
+	minValidGen uint64
 }
 
 func (s *Server) readLayaSettings(ctx context.Context) (layaSettings, string, error) {
@@ -100,6 +103,10 @@ func (s *Server) probeCenterLaya(ctx context.Context) {
 		return
 	}
 	trace := randomHex(16)
+	s.layaHealth.Lock()
+	gen := s.layaHealth.nextGen
+	s.layaHealth.nextGen++
+	s.layaHealth.Unlock()
 	ctx, cancel := context.WithTimeout(withTrace(ctx, trace), 5*time.Second)
 	defer cancel()
 	observation := contracts.ComponentObservation{State: "unknown", Code: "model_status_unavailable", ObservedAt: time.Now().UTC()}
@@ -129,7 +136,31 @@ func (s *Server) probeCenterLaya(ctx context.Context) {
 		observation.Code = "runtime_credentials_unavailable"
 	}
 	observation.ObservedAt = time.Now().UTC()
+	current, currentRevision, readErr := s.readLayaSettings(context.WithoutCancel(ctx))
 	s.layaHealth.Lock()
+	defer s.layaHealth.Unlock()
+	if readErr != nil || currentRevision != revision || !current.Enabled || current.Mode != "center" || gen < s.layaHealth.minValidGen || s.layaHealth.revision == revision && gen <= s.layaHealth.writtenGen {
+		return
+	}
 	s.layaHealth.revision, s.layaHealth.model, s.layaHealth.traceID = revision, observation, trace
+	s.layaHealth.writtenGen = gen
+}
+
+func (s *Server) clearCenterLayaHealth() {
+	s.layaHealth.Lock()
+	s.layaHealth.nextGen++
+	s.layaHealth.minValidGen = s.layaHealth.nextGen
+	s.layaHealth.revision = ""
+	s.layaHealth.model = contracts.ComponentObservation{}
+	s.layaHealth.traceID = ""
+	s.layaHealth.Unlock()
+}
+
+// invalidateCenterLayaProbes fences probes started before a configuration
+// write without removing the last observation snapshot.
+func (s *Server) invalidateCenterLayaProbes() {
+	s.layaHealth.Lock()
+	s.layaHealth.nextGen++
+	s.layaHealth.minValidGen = s.layaHealth.nextGen
 	s.layaHealth.Unlock()
 }

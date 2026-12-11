@@ -24,10 +24,14 @@ func TestDockerPolicyRequiresPinnedImageAndRestrictedExecution(t *testing.T) {
 		t.Fatal("root accepted")
 	}
 	joined := strings.Join(args, " ")
-	for _, required := range []string{"--user 1000:1000", "--read-only", "--cap-drop=ALL", "--security-opt no-new-privileges=true", "--publish 127.0.0.1:11435:11435/tcp", "--memory 2147483648", "--cpus 1.000", "--pull=never", s.Repository + "@" + digest} {
+	for _, required := range []string{"--user 1000:1000", "--read-only", "--cap-drop=ALL", "--security-opt no-new-privileges=true", "--restart unless-stopped", "--publish 127.0.0.1:11435:11435/tcp", "--memory 2147483648", "--cpus 1.000", "--pull=never", s.Repository + "@" + digest} {
 		if !strings.Contains(joined, required) {
 			t.Fatalf("missing %q: %v", required, args)
 		}
+	}
+	update, err := DockerArguments("update-restart", s, p)
+	if err != nil || strings.Join(update, " ") != "update --restart unless-stopped "+s.Name {
+		t.Fatalf("restart policy update args: %v %v", update, err)
 	}
 	for _, op := range []string{"exec", "run", "build", "volume rm"} {
 		if _, err := DockerArguments(op, s, p); err == nil {

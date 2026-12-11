@@ -82,6 +82,11 @@ func Serve(ctx context.Context, directory, socket, group string) error {
 		return err
 	}
 	controller := Controller{Load: func() (Deployment, error) { return ReadDeployment(directory) }}
+	go func() {
+		reconcileCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		controller.ReconcileRestartPolicy(reconcileCtx)
+	}()
 	server := &http.Server{Handler: controller.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	done := make(chan struct{})
 	defer close(done)
