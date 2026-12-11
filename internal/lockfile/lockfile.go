@@ -16,12 +16,39 @@ import (
 // remain on disk, but the lock itself is released automatically when the
 // process exits or the descriptor is closed.
 func TryAcquire(path string) (func(), error) {
+	return acquire(path, syscall.LOCK_EX|syscall.LOCK_NB)
+}
+
+// Acquire waits until the file lock is available.
+func Acquire(path string) (func(), error) {
+	return acquire(path, syscall.LOCK_EX)
+}
+
+func acquire(path string, flags int) (func(), error) {
 	if path == "" {
 		return func() {}, nil
 	}
 	lockDir := filepath.Dir(path)
 	if err := os.MkdirAll(lockDir, 0o750); err != nil {
 		return nil, fmt.Errorf("prepare lock dir: %w", err)
+	}
+	if flags == syscall.LOCK_EX {
+		// Blocking users only need the inode. Do not rewrite it on acquisition.
+		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o640)
+		if err != nil {
+			return nil, fmt.Errorf("open lock %s: %w", path, err)
+		}
+		for {
+			err = syscall.Flock(int(file.Fd()), flags)
+			if !errors.Is(err, syscall.EINTR) {
+				break
+			}
+		}
+		if err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		return func() { _ = file.Close() }, nil
 	}
 	if filepath.Clean(lockDir) == filepath.Clean(paths.RunDir) {
 		if err := os.Chmod(lockDir, 0o750); err != nil {
@@ -32,7 +59,13 @@ func TryAcquire(path string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("open lock %s: %w", path, err)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	for {
+		err = syscall.Flock(int(file.Fd()), flags)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
 		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
 			return nil, fmt.Errorf("lock busy: %s", path)

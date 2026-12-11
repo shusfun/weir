@@ -8,6 +8,7 @@ import (
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 )
 
 // 每个节点一条长期内部实测凭据：加密保存，不过期，不计入用户、订阅和额度。
@@ -235,45 +236,58 @@ func (s *Server) probeFingerprint(ctx context.Context, n *ent.Node, g *ent.Gate)
 }
 
 func (s *Server) probePathFingerprint(ctx context.Context, n *ent.Node, g *ent.Gate, seen map[int]bool) (string, error) {
+	return s.liveNodeViewReader(ctx).probePathFingerprint(n, g, seen)
+}
+
+func (r nodeViewReader) probePathFingerprint(n *ent.Node, g *ent.Gate, seen map[int]bool) (string, error) {
 	if seen[n.ID] || len(seen) > 8 {
 		return "", errors.New("节点出口形成循环")
 	}
 	seen[n.ID] = true
 	var cert, exit any
 	if n.CertID != nil {
-		c, err := s.Store.Ent.Certificate.Get(ctx, *n.CertID)
+		c, err := r.certificate(*n.CertID)
 		if err != nil {
 			return "", err
 		}
 		cert = []any{c.CertPem, c.Sha256}
 	}
 	if n.ExitID != 0 {
-		e, err := s.Store.Ent.Exit.Get(ctx, n.ExitID)
+		e, err := r.exit(n.ExitID)
 		if err != nil {
 			return "", err
 		}
 		path := []any{e, e.Password, e.Link}
 		if e.ExitNodeID != nil {
-			downstream, err := s.Store.Ent.Node.Get(ctx, *e.ExitNodeID)
+			downstream, err := r.node(*e.ExitNodeID)
 			if err != nil {
 				return "", err
 			}
-			downGate, err := s.Store.Ent.Gate.Get(ctx, downstream.GateID)
+			downGate, err := r.gate(downstream.GateID)
 			if err != nil {
 				return "", err
 			}
-			fingerprint, err := s.probePathFingerprint(ctx, downstream, downGate, seen)
+			fingerprint, err := r.probePathFingerprint(downstream, downGate, seen)
 			if err != nil {
 				return "", err
 			}
 			path = append(path, fingerprint)
 		}
 		if e.Kind == "source" {
-			links, err := s.specLinks(ctx, specOf(e.Source))
+			binding, err := r.binding(e.ID, g.ID)
 			if err != nil {
 				return "", err
 			}
-			path = append(path, links)
+			// Failed and waiting bindings retain the last applied configuration.
+			if hasAppliedSource(binding) {
+				path = append(path, []any{"applied", binding.DesiredDigest, string(binding.Resolved)})
+			} else {
+				config, err := r.sourceProbeConfig(e)
+				if err != nil {
+					return "", err
+				}
+				path = append(path, []any{"configured", config})
+			}
 		}
 		exit = path
 	}
@@ -282,4 +296,8 @@ func (s *Server) probePathFingerprint(ctx context.Context, n *ent.Node, g *ent.G
 		return "", err
 	}
 	return digest(string(b)), nil
+}
+
+func hasAppliedSource(b *ent.ExitBinding) bool {
+	return b != nil && b.Kind == exitbinding.KindSource && len(b.Resolved) > 0
 }

@@ -293,7 +293,7 @@ func (s *Server) agentTaskUpdate(c *gin.Context) {
 		}
 		err = s.Store.Tasks.FinishMeasured(ctx, id, gid, u, time.Now(), resultBytes)
 		if err == nil {
-			err = s.projectLegacyTask(ctx, id)
+			err = s.projectLegacyTask(s.hotspotContext(ctx), id)
 		}
 		if err == nil {
 			_ = s.Store.Notifications.Publish(ctx, "workers")
@@ -304,7 +304,7 @@ func (s *Server) agentTaskUpdate(c *gin.Context) {
 	} else if c.Param("operation") == "cancelled" {
 		err = s.Store.Tasks.AcknowledgeCancel(ctx, id, gid, u, time.Now())
 		if err == nil {
-			_ = s.projectLegacyTask(ctx, id)
+			_ = s.projectLegacyTask(s.hotspotContext(ctx), id)
 			_ = s.Store.Notifications.Publish(ctx, "workers")
 			_ = s.Store.Notifications.Publish(ctx, "task:"+id)
 			c.Status(204)
@@ -417,7 +417,8 @@ func (s *Server) recordProjectionFailure(ctx context.Context, id string, fault *
 		return s.Store.Tasks.ResolveProjection(ctx, id, time.Now().Add(time.Minute))
 	}
 
-	finish := operationStage(ctx, "worker.projection.dead_letter", "task_id", id, "legacy_id", fault.legacyID, "reason", fault.code, "attempts", attempts)
+	ctx = s.hotspotContext(ctx)
+	finish := operationStage(ctx, projectionDeadLetterOperation, "task_id", id, "legacy_id", fault.legacyID, "reason", fault.code, "attempts", attempts)
 	err = s.deadLetterProjection(ctx, id, fault)
 	finish(err)
 	return err

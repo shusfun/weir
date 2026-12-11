@@ -63,11 +63,6 @@ function readMs(name: string, fallback: number) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-function readFloat(name: string, fallback: number) {
-  const n = parseFloat(cssVar(name));
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
-
 function project(lat: number, lon: number, lon0: number, tilt: number, cx: number, cy: number, r: number) {
   const f = lat * RAD;
   const d = lon * RAD - lon0;
@@ -146,15 +141,12 @@ function paint(
   const radius = Math.min(cssW, cssH) * 0.46;
   const lon0 = (centerLon + rot) * RAD;
   const tilt = tiltDeg * RAD;
-  const baseAlpha = readFloat("--weir-globe", 0.45);
   const panel = cssVar("--weir-panel");
   const line = cssVar("--weir-line");
   const accentSoft = cssVar("--weir-accent-soft");
   const dot = cssVar("--weir-dot");
   const dotLine = cssVar("--weir-dot-line");
-  const ink2 = cssVar("--weir-ink-2");
   const ink3 = cssVar("--weir-ink-3");
-  const font = cssVar("--weir-font") || "system-ui, sans-serif";
   if (accentSoft) {
     ctx.globalAlpha = 0.85;
     ctx.beginPath();
@@ -163,7 +155,7 @@ function paint(
     ctx.lineWidth = 7;
     ctx.stroke();
   }
-  ctx.globalAlpha = baseAlpha;
+  ctx.globalAlpha = 1;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   if (panel) {
@@ -171,7 +163,7 @@ function paint(
     ctx.fill();
   }
   if (line) {
-    ctx.globalAlpha = Math.min(1, baseAlpha * 1.45);
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = line;
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -188,7 +180,7 @@ function paint(
         const lon = -180 + (i * 360) / n;
         const p = project(lat, lon, lon0, tilt, cx, cy, radius);
         if (p.z <= 0.03) continue;
-        ctx.globalAlpha = baseAlpha * p.z * (0.25 + 0.39 * illumination(lat, lon, sun));
+        ctx.globalAlpha = p.z * (0.21 + 0.33 * illumination(lat, lon, sun));
         ctx.fillStyle = dot;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 0.6 + 0.5 * p.z, 0, Math.PI * 2);
@@ -201,7 +193,7 @@ function paint(
       const p = project(lat, lon, lon0, tilt, cx, cy, radius);
       if (p.z <= 0.02) continue;
       const lit = illumination(lat, lon, sun);
-      ctx.globalAlpha = baseAlpha * p.z * (0.37 + 0.79 * lit);
+      ctx.globalAlpha = p.z * (0.29 + 0.71 * lit);
       ctx.fillStyle = lit > 0.5 ? dotLine || ink3 : ink3 || dotLine;
       ctx.beginPath();
       ctx.arc(p.x, p.y, 1.0 + 1.15 * p.z, 0, Math.PI * 2);
@@ -210,10 +202,7 @@ function paint(
   }
   ctx.restore();
   ctx.globalAlpha = 1;
-  const labelBoxes: { l: number; r: number; t: number; b: number }[] = [];
-  ctx.font = `500 11px ${font}`;
-  ctx.textBaseline = "middle";
-  // 航线由 FlightRoutes 用 SVG 叠在上面画（各档位都显示），这里画前景高亮节点与微标签
+  // 航线由 FlightRoutes 用 SVG 叠在上面画（各档位都显示），这里仅画前景高亮节点点与光晕（不绘制文字标签）
   for (const node of nodes) {
     if (!finiteNode(node)) continue;
     const p = project(node.lat, node.lon, lon0, tilt, cx, cy, radius);
@@ -234,7 +223,7 @@ function paint(
     }
     const alert = tone === "bad" || tone === "warn";
     if (tone !== "off") {
-      ctx.globalAlpha = p.z * (alert ? 0.31 : 0.21);
+      ctx.globalAlpha = p.z * (alert ? 0.29 : 0.17);
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(p.x, p.y, alert ? 13 : 9, 0, Math.PI * 2);
@@ -245,18 +234,6 @@ function paint(
     ctx.beginPath();
     ctx.arc(p.x, p.y, tone === "off" ? 3.5 : 4.5, 0, Math.PI * 2);
     ctx.fill();
-    if (node.label && p.x < cx - 15 && p.y < cy - 15 && p.x > 65 && p.y > 21) {
-      const text = node.label.length > 22 ? node.label.slice(0, 21) + "…" : node.label;
-      const w = ctx.measureText(text).width;
-      const box = { l: p.x - 11 - w, r: p.x - 9, t: p.y - 8, b: p.y + 8 };
-      if (box.l > 12 && !labelBoxes.some((b) => !(box.r < b.l || box.l > b.r || box.b < b.t || box.t > b.b))) {
-        labelBoxes.push(box);
-        ctx.globalAlpha = Math.min(0.85, 0.35 + 0.55 * p.z);
-        ctx.fillStyle = ink2 || color;
-        ctx.textAlign = "right";
-        ctx.fillText(text, p.x - 10, p.y);
-      }
-    }
   }
   ctx.globalAlpha = 1;
 }

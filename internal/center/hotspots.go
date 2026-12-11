@@ -11,8 +11,9 @@ import (
 )
 
 const hotspotWindow = 15
+const projectionDeadLetterOperation = "worker.projection.dead_letter"
 
-var hotspotOperations = [...]string{"worker.maintenance", "worker.tasks.list", "worker.tasks.statistics", "traffic.domains.country-data", "maintenance", "admin.notices", "worker.projection.dead_letter"}
+var hotspotOperations = [...]string{"worker.maintenance", "worker.tasks.list", "worker.tasks.statistics", "traffic.domains.country-data", "maintenance", "admin.notices", projectionDeadLetterOperation}
 
 type hotspotSample struct {
 	Operation   string     `json:"operation"`
@@ -78,7 +79,7 @@ func (m *hotspotMetrics) record(operation, trace string, now time.Time, duration
 		if failed {
 			bucket.failures++
 		}
-		if (failed || slow) && now.After(bucket.anomaly) {
+		if (failed || slow || operation == projectionDeadLetterOperation) && now.After(bucket.anomaly) {
 			bucket.trace, bucket.anomaly = trace, now
 		}
 		return
@@ -148,10 +149,9 @@ func (s *Server) listHotspots(c *gin.Context) {
 
 // maintenanceStage keeps the trace and the observation summary on the same failure step names.
 func (s *Server) maintenanceStage(ctx context.Context, operation string, steps *maintenanceSteps, attrs ...any) func() {
-	finish := operationStage(s.hotspotContext(ctx), operation, append(attrs, "failed_steps", stageValue(steps.failedSteps))...)
+	finish := operationStageAt(s.hotspotContext(ctx), operation, 2, append(attrs, "failed_steps", stageValue(steps.failedSteps))...)
 	return func() {
-		at := time.Now()
-		finish(steps.err)
+		at := finish(steps.err)
 		if len(steps.failed) > 0 {
 			s.hotspots.recordFailedSteps(operation, steps.failed, at)
 		}
@@ -167,9 +167,10 @@ func (m *hotspotMetrics) recordFailedSteps(operation string, steps []string, now
 		}
 		minute := now.Unix() / 60
 		bucket := &m.minutes[i][minute%hotspotWindow]
-		if bucket.minute == minute {
-			bucket.failedSteps, bucket.failedStepsAt = slices.Clone(steps), now
+		if bucket.minute != minute {
+			*bucket = hotspotMinute{minute: minute}
 		}
+		bucket.failedSteps, bucket.failedStepsAt = slices.Clone(steps), now
 		return
 	}
 }

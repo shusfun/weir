@@ -137,7 +137,11 @@ func (s *Server) listKernels(c *gin.Context) {
 			for _, arch := range arches {
 				_, _, err := cache.Get(name, v, arch)
 				binaries[arch] = err == nil
-				have[arch] = s.kernelPrepared(ctx, name, v, arch) == nil
+				if err == nil {
+					have[arch] = true
+				} else {
+					have[arch] = s.kernelPrepared(ctx, name, v, arch) == nil
+				}
 			}
 			pinned, running := s.kernelUsers(ctx, name, v)
 			item := gin.H{"version": v, "arches": have, "default": defaults[name] == v, "pinned_by": refNames(pinned), "running_on": refNames(running), "pinned_refs": nonNilRefs(pinned), "running_refs": nonNilRefs(running)}
@@ -257,7 +261,7 @@ func (s *Server) startKernelFetch(ctx context.Context, kernel, version string, a
 			}
 			if kernel == "mihomo" && runtime.GOOS == "linux" && arch == runtime.GOARCH {
 				var bin string
-				bin, _, err = f.Cache.Get(kernel, version, arch)
+				bin, _, err = f.Cache.Verify(kernel, version, arch)
 				if err == nil {
 					driver, _, e := s.drivers(bg).Select(kernel, version)
 					err = e

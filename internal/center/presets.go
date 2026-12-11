@@ -13,7 +13,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/shusfun/weir/internal/kernelconf"
+	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/predicate"
+	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 // Preset 是建节点方案：来自内核驱动（kernelconf.Preset），加上它属于哪个内核。
@@ -26,26 +31,24 @@ type Preset struct {
 // PresetField 是高级字段的说明（与驱动一致）。
 type PresetField = kernelconf.PresetField
 
-// presetDriver 是某内核建节点时用的驱动：明确设置的默认版本 → 已下载的最新版本 → min_version 最高的驱动。
-func (s *Server) presetDriver(ctx context.Context, kernel string) (kernelconf.Driver, bool) {
-	drivers := s.drivers(ctx)
-	version := s.explicitDefault(ctx, kernel)
-	if version == "" {
-		version = s.newestAnyArch(ctx, kernel)
-	}
-	if version != "" {
-		if d, _, err := drivers.Select(kernel, version); err == nil {
-			return d, true
-		}
-	}
-	return drivers.Newest(kernel)
+// presets 列出全部方案，按驱动里的 order 排序。
+func (s *Server) presets(ctx context.Context) []Preset {
+	return s.readPresets(ctx, nil)
 }
 
-// presets 列出全部方案（两个内核的，按驱动里的 order 排序）。
-func (s *Server) presets(ctx context.Context) []Preset {
+func (s *Server) collectPresets(ctx context.Context, versionFor func(string) string) []Preset {
+	drivers := s.drivers(ctx)
 	var out []Preset
 	for _, kernel := range kernelconf.Kernels {
-		d, ok := s.presetDriver(ctx, kernel)
+		var d kernelconf.Driver
+		var ok bool
+		if version := versionFor(kernel); version != "" {
+			selected, _, err := drivers.Select(kernel, version)
+			d, ok = selected, err == nil
+		}
+		if !ok {
+			d, ok = drivers.Newest(kernel)
+		}
 		if !ok {
 			continue
 		}
@@ -57,6 +60,70 @@ func (s *Server) presets(ctx context.Context) []Preset {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
+	return out
+}
+
+func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resource) ([]*ent.Resource, error)) []Preset {
+	defaults, _ := s.Store.Ent.Setting.Query().Where(setting.KeyEQ("kernel-defaults")).Only(ctx)
+	var predicates []predicate.Resource
+	for _, kernel := range kernelconf.Kernels {
+		if defaults == nil {
+			predicates = append(predicates, resource.KeyHasPrefix(kernel+":"))
+		} else if v, _ := defaults.Value[kernel].(string); v == "" {
+			predicates = append(predicates, resource.KeyHasPrefix(kernel+":"))
+		}
+	}
+	if len(predicates) != 0 {
+		predicates = []predicate.Resource{resource.And(resource.KindEQ(kernelArtifactKind), resource.Or(predicates...))}
+	}
+	var artifacts []*ent.Resource
+	var artifactErr error
+	if paths != nil {
+		artifacts, artifactErr = paths(predicates)
+	} else if len(predicates) != 0 {
+		artifacts, artifactErr = s.Store.Ent.Resource.Query().Where(predicates...).All(ctx)
+	}
+	versions := func(kernel string) string {
+		if defaults != nil {
+			if v, _ := defaults.Value[kernel].(string); v != "" {
+				return v
+			}
+		}
+		if artifactErr != nil {
+			return ""
+		}
+		best := ""
+		for _, arch := range []string{"amd64", "arm64"} {
+			for _, v := range s.kernelCache().Versions(kernel, arch) {
+				if best == "" || kernels.CompareVersions(v, best) > 0 {
+					best = v
+				}
+			}
+		}
+		for _, row := range artifacts {
+			if !strings.HasPrefix(row.Key, kernel+":") {
+				continue
+			}
+			var a contracts.KernelArtifact
+			if decodeStrict(row.Data, &a) != nil || a.Validate(kernel, a.Version, a.Arch) != nil || row.Key != kernelArtifactKey(kernel, a.Version, a.Arch) {
+				return ""
+			}
+			if best == "" || kernels.CompareVersions(a.Version, best) > 0 {
+				best = a.Version
+			}
+		}
+		return best
+	}
+	return s.collectPresets(ctx, versions)
+}
+
+func (s *Server) presetMap(ctx context.Context, paths func([]predicate.Resource) ([]*ent.Resource, error)) map[string]Preset {
+	out := map[string]Preset{}
+	for _, p := range s.readPresets(ctx, paths) {
+		if _, exists := out[p.ID]; !exists {
+			out[p.ID] = p
+		}
+	}
 	return out
 }
 

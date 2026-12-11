@@ -11,6 +11,10 @@ import (
 )
 
 func gateObjectState(g *ent.Gate) objectState {
+	return gateObjectStateAt(g, time.Now())
+}
+
+func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
 	v := objectState{Status: "unknown", Label: "未知", Reason: "VPS 尚未上报心跳", Next: []string{"connect"}}
 	if g == nil {
 		v.Status, v.Reason, v.Next = "unavailable", "VPS 已删除", []string{}
@@ -23,7 +27,7 @@ func gateObjectState(g *ent.Gate) objectState {
 	case g.LastSeenAt == nil:
 		v.Next = []string{"connect", "delete"}
 		return v
-	case time.Since(*g.LastSeenAt) >= 90*time.Second:
+	case now.Sub(*g.LastSeenAt) >= 90*time.Second:
 		v.Status, v.Label, v.Reason = "stale", "离线", "超过 90 秒没有收到心跳，当前运行状态未知"
 	case g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision:
 		v.Status, v.Label, v.Reason, v.Next = "failed", "应用失败", "最新配置应用失败，请查看回执原因", []string{"details", "retry"}
@@ -36,15 +40,32 @@ func gateObjectState(g *ent.Gate) objectState {
 }
 
 func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) objectState {
+	now := time.Now()
+	var state, why string
+	var test *nodeTestResult
+	var reach reachResult
+	var hasReach bool
+	if n.Enabled && gateObjectStateAt(g, now).Status == "ok" {
+		state, why = s.nodeReadiness(ctx, n, g)
+		if state == "ready" && !isRelayNode(n) {
+			test = s.loadNodeTest(ctx, n)
+			if test == nil {
+				reach, hasReach = s.loadReach(ctx, n.ID)
+			}
+		}
+	}
+	return computeNodeObjectState(n, g, state, why, test, reach, hasReach, now)
+}
+
+func computeNodeObjectState(n *ent.Node, g *ent.Gate, state, why string, test *nodeTestResult, r reachResult, ok bool, now time.Time) objectState {
 	if !n.Enabled {
 		return objectState{Status: "disabled", Label: "已停用", Reason: "节点已停用，不在订阅里", Next: []string{"enable"}}
 	}
-	v := gateObjectState(g)
+	v := gateObjectStateAt(g, now)
 	if v.Status != "ok" {
 		v.BlockedByGate = true
 		return v
 	}
-	state, why := s.nodeReadiness(ctx, n, g)
 	if state != "ready" {
 		v.Status, v.Label, v.Reason, v.Next = "unknown", "未知", why, []string{"details"}
 		if state == "credentials" {
@@ -66,11 +87,10 @@ func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) 
 			return objectState{Status: "failed", Label: "未放行", Reason: p.Why, ObservedAt: g.LastSeenAt, Next: []string{"details"}}
 		}
 	}
-	if result := s.loadNodeTest(ctx, n); result != nil {
-		return nodeTestObjectState(result)
+	if test != nil {
+		return nodeTestObjectStateAt(test, now)
 	}
 	v.Status, v.Label, v.Reason, v.Next = "unknown", "未知", "还没有当前配置的外部连接结果", []string{"test"}
-	r, ok := s.loadReach(ctx, n.ID)
 	if colocated(g) {
 		if ok && !r.At.IsZero() {
 			v.ObservedAt = &r.At
@@ -84,7 +104,7 @@ func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) 
 		return v
 	}
 	v.ObservedAt = &r.At
-	if r.At.IsZero() || time.Since(r.At) > 15*time.Minute {
+	if r.At.IsZero() || now.Sub(r.At) > 15*time.Minute {
 		v.Status, v.Reason = "stale", "外部连接观测已过期，请重新实测"
 		return v
 	}
@@ -100,13 +120,17 @@ func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) 
 }
 
 func nodeTestObjectState(result *nodeTestResult) objectState {
+	return nodeTestObjectStateAt(result, time.Now())
+}
+
+func nodeTestObjectStateAt(result *nodeTestResult, now time.Time) objectState {
 	v := objectState{Status: "unknown", Label: "未知", Reason: "当前配置尚无完整实测结果", ObservedAt: &result.At, Next: []string{"test", "details"}}
 	switch {
 	case result.Status == "running" || result.Status == "pending":
 		v.Status, v.Label, v.Reason = "pending", "实测中", "等待协议连接与路径实测结果"
 	case result.Status == "unknown":
 		v.Reason = firstNonEmpty(result.Why, v.Reason)
-	case result.At.IsZero() || time.Since(result.At) > 5*time.Minute:
+	case result.At.IsZero() || now.Sub(result.At) > 5*time.Minute:
 		v.Status, v.Label, v.Reason = "stale", "观测已过期", "路径实测已超过五分钟，请重新实测"
 	case result.Status == "failed" || result.TCP.Status == "failed" || result.UDP.Status == "failed":
 		v.Status, v.Label, v.Reason = "failed", "实测失败", "协议或路径实测未通过，请查看实测详情"

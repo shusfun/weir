@@ -23,6 +23,9 @@ export function overviewDemo(now: number): { gates: OverviewGate[]; certs: Overv
         { ...sample, operation: "worker.tasks.list", calls: 12, slow: 2, p95_ms: 1480, max_ms: 1480, last_anomaly_at: relative(-3) },
         { ...sample, operation: "worker.tasks.statistics", calls: 6, failures: 3, p95_ms: 42, max_ms: 42, last_anomaly_at: relative(-2) },
         { ...sample, operation: "traffic.domains.country-data" },
+        { ...sample, operation: "maintenance", calls: 5, failures: 3, p95_ms: 190, max_ms: 215, last_anomaly_at: relative(-1), trace_id: "demo-maintenance-trace", failed_steps: ["refresh-sources", "renew-certs"] },
+        { ...sample, operation: "admin.notices", calls: 8, p95_ms: 5, max_ms: 11 },
+        { ...sample, operation: "worker.projection.dead_letter", calls: 1, max_ms: 18, last_anomaly_at: relative(-1), trace_id: "demo-dead-letter-trace" },
       ],
     },
   };

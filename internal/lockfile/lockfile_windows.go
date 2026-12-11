@@ -1,12 +1,24 @@
 package lockfile
 
 import (
-	"golang.org/x/sys/windows"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/windows"
 )
 
 func TryAcquire(path string) (func(), error) {
+	return acquire(path, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY)
+}
+
+// Acquire waits until the file lock is available.
+func Acquire(path string) (func(), error) {
+	return acquire(path, windows.LOCKFILE_EXCLUSIVE_LOCK)
+}
+
+func acquire(path string, flags uint32) (func(), error) {
 	if path == "" {
 		return func() {}, nil
 	}
@@ -18,8 +30,11 @@ func TryAcquire(path string) (func(), error) {
 		return nil, err
 	}
 	ol := &windows.Overlapped{}
-	if err = windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ol); err != nil {
+	if err = windows.LockFileEx(windows.Handle(f.Fd()), flags, 0, 1, 0, ol); err != nil {
 		f.Close()
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return nil, fmt.Errorf("lock busy: %s", path)
+		}
 		return nil, err
 	}
 	return func() { windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, ol); f.Close() }, nil

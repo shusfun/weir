@@ -139,28 +139,24 @@ func (s *Server) exitBinding(ctx context.Context, exitID, gateID int) (*ent.Exit
 }
 
 func (s *Server) referencingGates(ctx context.Context, exitID int) ([]int, error) {
+	return s.liveNodeViewReader(ctx).referencingGates(exitID)
+}
+
+func (r nodeViewReader) referencingGates(exitID int) ([]int, error) {
 	ids := []int{}
-	ns, err := s.Store.Ent.Node.Query().Where(node.ExitIDEQ(exitID)).All(ctx)
+	ns, chs, rs, err := r.references(exitID)
 	if err != nil {
 		return nil, err
 	}
 	for _, n := range ns {
 		ids = append(ids, n.GateID)
 	}
-	chs, err := s.Store.Ent.Chain.Query().Where(chain.ExitIDEQ(exitID)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for _, ch := range chs {
-		n, err := s.Store.Ent.Node.Get(ctx, ch.EntryNodeID)
+		n, err := r.node(ch.EntryNodeID)
 		if err != nil {
 			return nil, err
 		}
 		ids = append(ids, n.GateID)
-	}
-	rs, err := s.Store.Ent.Route.Query().Where(route.ExitIDEQ(exitID)).All(ctx)
-	if err != nil {
-		return nil, err
 	}
 	for _, r := range rs {
 		ids = append(ids, r.GateID)
@@ -223,17 +219,21 @@ func (s *Server) loadLocatedProbe(ctx context.Context, owner, location string, g
 
 // attachMatchingProbe 只挂上指定 VPS 的实测，避免目录里的另一处结果冒充这条路径。
 func (s *Server) attachMatchingProbe(ctx context.Context, v gin.H, exitID, gateID int) {
+	s.liveNodeViewReader(ctx).attachMatchingProbe(v, exitID, gateID)
+}
+
+func (r nodeViewReader) attachMatchingProbe(v gin.H, exitID, gateID int) {
 	if v == nil {
 		return
 	}
 	delete(v, "probe")
-	if snapshot, ok := s.loadGateExit(ctx, exitID, gateID); ok {
+	if snapshot, ok := r.loadGateExit(exitID, gateID); ok {
 		v["resolved"] = storedExitView(snapshot)
 	}
 	if gateID <= 0 {
 		return
 	}
-	if p, ok := s.loadLocatedProbe(ctx, exitOwner(exitID), "gate", gateID); ok {
+	if p, ok := r.locatedProbe(exitID, "gate", gateID); ok {
 		v["probe"] = p
 	}
 }
@@ -543,23 +543,27 @@ func (s *Server) bindApplied(ctx context.Context, db *ent.Client, exitID, gateID
 }
 
 func (s *Server) exitUsageView(ctx context.Context, e *ent.Exit) ([]gin.H, []exitProbe, objectState, error) {
+	return s.liveNodeViewReader(ctx).exitUsageView(e)
+}
+
+func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, objectState, error) {
 	if e.Tag == "direct" {
-		g, _ := s.Store.Ent.Gate.Get(ctx, exitGateID(e))
+		g, _ := r.gate(exitGateID(e))
 		return nil, nil, exitObjectState(e, g, exitProbe{}, false), nil
 	}
-	gates, err := s.referencingGates(ctx, e.ID)
+	gates, err := r.referencingGates(e.ID)
 	if err != nil {
 		return nil, nil, objectState{}, err
 	}
 	uses := []gin.H{}
 	probes := []exitProbe{}
 	for _, gid := range gates {
-		g, err := s.Store.Ent.Gate.Get(ctx, gid)
+		g, err := r.gate(gid)
 		name := "VPS " + itoa(gid)
 		if err == nil {
 			name = g.Name
 		}
-		b, err := s.exitBinding(ctx, e.ID, gid)
+		b, err := r.binding(e.ID, gid)
 		if err != nil {
 			return nil, nil, objectState{}, err
 		}
@@ -580,7 +584,7 @@ func (s *Server) exitUsageView(ctx context.Context, e *ent.Exit) ([]gin.H, []exi
 				item["verified_at"] = b.VerifiedAt
 			}
 		}
-		if p, ok := s.loadLocatedProbe(ctx, exitOwner(e.ID), "gate", gid); ok {
+		if p, ok := r.locatedProbe(e.ID, "gate", gid); ok {
 			item["probe"] = p
 			probes = append(probes, p)
 		}
@@ -588,7 +592,7 @@ func (s *Server) exitUsageView(ctx context.Context, e *ent.Exit) ([]gin.H, []exi
 	}
 	centerOK := false
 	var centerAt *time.Time
-	if p, ok := s.loadLocatedProbe(ctx, exitOwner(e.ID), "center", 0); ok {
+	if p, ok := r.locatedProbe(e.ID, "center", 0); ok {
 		probes = append(probes, p)
 		centerOK = p.OK
 		centerAt = &p.At

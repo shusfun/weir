@@ -251,6 +251,8 @@
   margin-left: auto;
 }
 .origin-banner {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: var(--weir-space-2);
   width: 100%;
@@ -262,6 +264,10 @@
     padding: var(--weir-space-3) var(--weir-space-4) 0;
   }
 }
+.shell-body > .guide-welcome {
+  position: relative;
+  z-index: 1;
+}
 /* 主区铺满侧栏右边的全部宽度；需要控制行长的文字（导语等）各自限宽 */
 .shell-main {
   width: 100%;
@@ -270,6 +276,7 @@
   flex: 1;
   min-width: 0;
   position: relative;
+  z-index: 1;
 }
 /*
  * 页面切换（shell/page-switch.tsx）：视图过渡只作用于内容区，侧边导航、顶栏属于根快照、直接切换。

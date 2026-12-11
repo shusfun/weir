@@ -310,6 +310,35 @@ func (s *Server) groupInput(ctx context.Context, p *ent.SubProfile, ua string) (
 			return nil, nil, subgroup.Options{}, subgroup.Template{}, g, err
 		}
 	}
+	o, g := groupNodeOptions(p, ps, g, ua)
+	o.CacheOnly = cacheOnly(ctx)
+	if o.Pick.OnlyAlive || o.CacheOnly {
+		o.Health = s.sourceHealthLookup
+	}
+	tpl, err := s.resolveTemplate(ctx, g.Template)
+	if err != nil {
+		return nil, nil, o, tpl, g, err
+	}
+	sq := s.Store.Ent.SubSource.Query().Where(subsource.EnabledEQ(true))
+	nq := s.Store.Ent.SubNode.Query().Where(subnode.EnabledEQ(true))
+	sourceIDs, nodeIDs := groupMemberIDs(p)
+	if !p.AllSources {
+		sq = sq.Where(subsource.IDIn(sourceIDs...))
+		nq = nq.Where(subnode.IDIn(nodeIDs...))
+	}
+	srcRows, err := sq.Order(ent.Asc(subsource.FieldPosition), ent.Asc(subsource.FieldID)).All(ctx)
+	if err != nil {
+		return nil, nil, o, tpl, g, err
+	}
+	nodeRows, err := nq.Order(ent.Asc(subnode.FieldPosition), ent.Asc(subnode.FieldID)).All(ctx)
+	if err != nil {
+		return nil, nil, o, tpl, g, err
+	}
+	sources, manual, o := groupNodeInputs(p, srcRows, nodeRows, o, g.TrafficNodes)
+	return sources, manual, o, tpl, g, nil
+}
+
+func groupNodeOptions(p *ent.SubProfile, ps profileSettings, g SubscriptionSettings, ua string) (subgroup.Options, SubscriptionSettings) {
 	o := subgroup.Options{UserAgent: ua, PrependManual: g.PrependManual, ManualPrefix: g.ManualPrefix, PrependSources: g.PrependSources, PrependGroupName: g.PrependGroupName,
 		FlagEmoji: g.FlagEmoji, Operators: p.Operators, DefaultOperators: g.DefaultOperators, LegacyTransform: g.LegacyTransform,
 		FilterInclude: strings.TrimSpace(g.FilterInclude + "\n" + deref(ps.FilterInclude)), FilterExclude: strings.TrimSpace(g.FilterExclude + "\n" + deref(ps.FilterExclude))}
@@ -338,28 +367,20 @@ func (s *Server) groupInput(ctx context.Context, p *ent.SubProfile, ua string) (
 	if ps.Pick != nil {
 		o.Pick = *ps.Pick
 	}
-	o.CacheOnly = cacheOnly(ctx)
-	if o.Pick.OnlyAlive || o.CacheOnly {
-		o.Health = s.sourceHealthLookup
-	}
 	if ps.RuleLevel != nil && *ps.RuleLevel != "" {
 		g.RuleLevel = *ps.RuleLevel
 	}
-	ref := g.Template
 	if ps.Engine != nil {
 		g.Engine = *ps.Engine
 	}
 	if ps.Template != nil {
-		ref = *ps.Template
+		g.Template = *ps.Template
 	}
-	g.Template = ref
-	tpl, err := s.resolveTemplate(ctx, ref)
-	if err != nil {
-		return nil, nil, o, tpl, g, err
-	}
-	sq := s.Store.Ent.SubSource.Query().Where(subsource.EnabledEQ(true))
-	nq := s.Store.Ent.SubNode.Query().Where(subnode.EnabledEQ(true))
-	sourceIDs, nodeIDs := p.SourceIds, p.NodeIds
+	return o, g
+}
+
+func groupMemberIDs(p *ent.SubProfile) (sourceIDs, nodeIDs []int) {
+	sourceIDs, nodeIDs = p.SourceIds, p.NodeIds
 	if p.Members != nil {
 		sourceIDs, nodeIDs = nil, nil
 		for _, member := range p.Members {
@@ -370,20 +391,12 @@ func (s *Server) groupInput(ctx context.Context, p *ent.SubProfile, ua string) (
 				nodeIDs = append(nodeIDs, member.ID)
 			}
 		}
-		o.Members = p.Members
 	}
-	if !p.AllSources {
-		sq = sq.Where(subsource.IDIn(sourceIDs...))
-		nq = nq.Where(subnode.IDIn(nodeIDs...))
-	}
-	srcRows, err := sq.Order(ent.Asc(subsource.FieldPosition), ent.Asc(subsource.FieldID)).All(ctx)
-	if err != nil {
-		return nil, nil, o, tpl, g, err
-	}
-	nodeRows, err := nq.Order(ent.Asc(subnode.FieldPosition), ent.Asc(subnode.FieldID)).All(ctx)
-	if err != nil {
-		return nil, nil, o, tpl, g, err
-	}
+	return sourceIDs, nodeIDs
+}
+
+func groupNodeInputs(p *ent.SubProfile, srcRows []*ent.SubSource, nodeRows []*ent.SubNode, o subgroup.Options, trafficNodes bool) ([]subgroup.Source, []subgroup.ManualNode, subgroup.Options) {
+	o.Members = p.Members
 	srcRows = orderBy(srcRows, p.SourceIds, p.AllSources, func(v *ent.SubSource) int { return v.ID })
 	nodeRows = orderBy(nodeRows, p.NodeIds, p.AllSources, func(v *ent.SubNode) int { return v.ID })
 	sources := make([]subgroup.Source, 0, len(srcRows))
@@ -394,10 +407,10 @@ func (s *Server) groupInput(ctx context.Context, p *ent.SubProfile, ua string) (
 	for _, v := range nodeRows {
 		manual = append(manual, subgroup.ManualNode{ID: v.ID, Name: v.Name, URL: v.URL, Group: v.Group, FilterInclude: v.FilterInclude, FilterExclude: v.FilterExclude, Operators: v.Operators, PlusAsSpace: v.PlusAsSpace})
 	}
-	if g.TrafficNodes {
+	if trafficNodes {
 		o.Prepended = trafficNotices(srcRows, p.ExpiresAt)
 	}
-	return sources, manual, o, tpl, g, nil
+	return sources, manual, o
 }
 
 func deref(s *string) string {

@@ -328,13 +328,15 @@ func (s *Server) agentKernel(c *gin.Context) {
 		failure(c, 404, "kernel_not_found")
 		return
 	}
-	path, sum, err := s.kernelCache().Get(kernel, c.Param("version"), g.Arch)
-	if err != nil {
-		failure(c, 404, "kernel_not_found")
-		return
-	}
-	c.Header("X-Kernel-SHA256", sum)
-	s.distributeFile(c, path)
+	s.distributeContent(c, func(context.Context) (*os.File, error) {
+		file, sum, err := s.kernelCache().OpenVerified(kernel, c.Param("version"), g.Arch)
+		if err != nil {
+			failure(c, 404, "kernel_not_found")
+			return nil, nil
+		}
+		c.Header("X-Kernel-SHA256", sum)
+		return file, nil
+	})
 }
 
 var selfDigest struct {

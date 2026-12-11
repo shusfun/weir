@@ -15,12 +15,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
-	"github.com/shusfun/weir/internal/store/ent/chain"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
-	"github.com/shusfun/weir/internal/store/ent/node"
-	"github.com/shusfun/weir/internal/store/ent/route"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -267,27 +264,23 @@ func (s *Server) refreshExit(ctx context.Context, e *ent.Exit, p *exitProbe) err
 }
 
 func (s *Server) exitReferences(ctx context.Context, id int) ([]gin.H, error) {
-	refs := []gin.H{}
-	ns, err := s.Store.Ent.Node.Query().Where(node.ExitIDEQ(id)).All(ctx)
+	return s.liveNodeViewReader(ctx).exitReferences(id)
+}
+
+func (r nodeViewReader) exitReferences(id int) ([]gin.H, error) {
+	ns, cs, rs, err := r.references(id)
 	if err != nil {
 		return nil, err
 	}
+	refs := []gin.H{}
 	for _, n := range ns {
-		g, _ := s.Store.Ent.Gate.Get(ctx, n.GateID)
-		choice := s.nodeChoice(ctx, n, g, nil)
+		g, _ := r.gate(n.GateID)
+		choice := r.nodeChoice(n, g, nil)
 		name, _ := choice["display_name"].(string)
 		refs = append(refs, gin.H{"type": "node", "id": n.ID, "name": firstNonEmpty(name, n.Name), "enabled": n.Enabled})
 	}
-	cs, err := s.Store.Ent.Chain.Query().Where(chain.ExitIDEQ(id)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for _, c := range cs {
 		refs = append(refs, gin.H{"type": "chain", "id": c.ID, "name": c.Name, "owner": c.UserID, "enabled": c.Enabled})
-	}
-	rs, err := s.Store.Ent.Route.Query().Where(route.ExitIDEQ(id)).All(ctx)
-	if err != nil {
-		return nil, err
 	}
 	for _, r := range rs {
 		refs = append(refs, gin.H{"type": "route", "id": r.ID, "name": firstNonEmpty(r.Domain, r.IP), "enabled": r.Enabled})
@@ -328,7 +321,11 @@ func (s *Server) checkExitSourceDeletion(c *gin.Context, sourceID, profileID int
 }
 
 func (s *Server) exitResourceView(ctx context.Context, e *ent.Exit) (gin.H, error) {
-	spec, err := s.exitSpec(e)
+	return s.liveNodeViewReader(ctx).exitResourceView(e)
+}
+
+func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
+	spec, err := r.server.exitSpec(e)
 	if err != nil {
 		return nil, err
 	}
@@ -340,26 +337,26 @@ func (s *Server) exitResourceView(ctx context.Context, e *ent.Exit) (gin.H, erro
 	delete(v, "link")
 	v["id"], v["gate_id"], v["owner_user_id"], v["tag"], v["enabled"], v["policy_type"], v["created_at"] = e.ID, e.GateID, e.OwnerUserID, e.Tag, e.Enabled, e.PolicyType, e.CreatedAt
 	v["pin_mode"], v["pinned_gate_id"], v["pinned_gate_name"], v["policy_version"] = string(e.PinMode), e.PinnedGateID, e.PinnedGateName, e.PolicyVersion
-	applyExpiryViewFields(v, e.ExpiresAt, e.BillingNote, time.Now())
+	applyExpiryViewFields(v, e.ExpiresAt, e.BillingNote, r.now)
 	v["label"] = exitKindLabel(string(e.Kind))
-	v["references"], err = s.exitReferences(ctx, e.ID)
+	v["references"], err = r.exitReferences(e.ID)
 	if err != nil {
 		return nil, err
 	}
 	if e.Kind == "source" {
 		v["source"] = e.Source
-		v["resolved"] = s.exitView(ctx, exitOwner(e.ID))
+		v["resolved"] = r.sourceExitView(e.ID)
 	}
-	uses, probes, state, err := s.exitUsageView(ctx, e)
+	uses, probes, state, err := r.exitUsageView(e)
 	if err != nil {
 		return nil, err
 	}
 	v["uses"] = uses
 	v["probes"] = probes
-	v["place"] = s.exitPlace(ctx, e)
+	v["place"] = r.exitPlace(e)
 	v["object_state"] = state
-	v["summary"] = s.exitSummary(ctx, e, "")
-	supported, known := s.exitUDP(ctx, e.ID, map[int]bool{})
+	v["summary"] = r.exitSummary(e, "")
+	supported, known := r.exitUDP(e.ID, map[int]bool{})
 	switch {
 	case !known:
 		v["udp"] = "unknown"

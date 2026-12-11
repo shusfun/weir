@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -51,15 +52,27 @@ func checkKernel(target string) string {
 var subCheckBinary = defaultSubCheckBinary
 
 func defaultSubCheckBinary(s *Server, ctx context.Context, kernel string) (string, string, error) {
+	version, err := s.subCheckVersion(ctx, kernel)
+	if err != nil {
+		return "", "", err
+	}
+	bin, _, err := s.kernelCache().Verify(kernel, version, runtime.GOARCH)
+	return bin, version, err
+}
+
+func (s *Server) subCheckVersion(ctx context.Context, kernel string) (string, error) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
-		return "", "", errors.New("中心不是 Linux amd64 / arm64，无法运行内核检查")
+		return "", errors.New("中心不是 Linux amd64 / arm64，无法运行内核检查")
 	}
 	v := s.defaultKernelVersion(ctx, kernel, runtime.GOARCH)
 	if v == "" {
-		return "", "", errors.New(kernel + " 尚未下载，请先在内核页面拉取")
+		return "", errors.New(kernel + " 尚未下载，请先在内核页面拉取")
 	}
-	bin, _, err := s.kernelCache().Get(kernel, v, runtime.GOARCH)
-	return bin, v, err
+	return v, nil
+}
+
+func usingDefaultSubCheckBinary() bool {
+	return reflect.ValueOf(subCheckBinary).Pointer() == reflect.ValueOf(defaultSubCheckBinary).Pointer()
 }
 
 // subCheckRun 运行检查内核。测试中替换。
@@ -90,21 +103,50 @@ func (s *Server) checkSubscription(ctx context.Context, target string, body []by
 		res.Error = "这种格式不做内核检查"
 		return res
 	}
-	bin, version, err := subCheckBinary(s, ctx, kernel)
+	var bin, version string
+	var err error
+	useDefault := usingDefaultSubCheckBinary()
+	if useDefault {
+		version, err = s.subCheckVersion(ctx, kernel)
+	} else {
+		bin, version, err = subCheckBinary(s, ctx, kernel)
+	}
 	if err != nil {
 		res.Error = err.Error()
 		return res
 	}
 	res.Version = version
 	sum := sha256.Sum256(body)
-	key := "subcheck:" + kernel + ":" + version + ":" + hex.EncodeToString(sum[:])
-	if raw, ok, _ := s.Store.KV.Get(ctx, key); ok {
+	contentHash := hex.EncodeToString(sum[:])
+	readCached := func(version string) (SubCheck, bool) {
+		key := "subcheck:" + kernel + ":" + version + ":" + contentHash
+		raw, ok, _ := s.Store.KV.Get(ctx, key)
+		if !ok {
+			return SubCheck{}, false
+		}
 		var cached SubCheck
 		if json.Unmarshal([]byte(raw), &cached) == nil && (cached.Status == "passed" || ctx.Value(freshSubCheckKey{}) != true) {
+			return cached, true
+		}
+		return SubCheck{}, false
+	}
+	if cached, ok := readCached(version); ok {
+		res = cached
+		return res
+	}
+	if useDefault {
+		bin, version, err = defaultSubCheckBinary(s, ctx, kernel)
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Version = version
+		if cached, ok := readCached(version); ok {
 			res = cached
 			return res
 		}
 	}
+	key := "subcheck:" + kernel + ":" + version + ":" + contentHash
 	select {
 	case subCheckSem <- struct{}{}:
 		defer func() { <-subCheckSem }()
@@ -233,7 +275,16 @@ func (s *Server) subChecks(c *gin.Context) {
 	})
 	kernels := gin.H{}
 	for _, k := range []string{"mihomo", "sing-box"} {
-		_, v, err := subCheckBinary(s, ctx, k)
+		var v string
+		var err error
+		if usingDefaultSubCheckBinary() {
+			v, err = s.subCheckVersion(ctx, k)
+			if err == nil {
+				_, _, err = s.kernelCache().Get(k, v, runtime.GOARCH)
+			}
+		} else {
+			_, v, err = subCheckBinary(s, ctx, k)
+		}
 		if err != nil {
 			kernels[k] = gin.H{"available": false, "error": err.Error()}
 		} else {

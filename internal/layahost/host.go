@@ -104,6 +104,37 @@ func (c *Controller) Operation(ctx context.Context, req Request) (Response, erro
 	return result, normalize(err, result.Status.ErrorCode)
 }
 
+// ReconcileRestartPolicy repairs an existing approved container at helper
+// startup without blocking the helper if configuration or Docker is unavailable.
+func (c *Controller) ReconcileRestartPolicy(ctx context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	if c.Load == nil {
+		slog.WarnContext(ctx, "Laya restart policy reconciliation skipped", "reason", "approved deployment loader unavailable")
+		return
+	}
+	doc, err := c.Load()
+	if err != nil {
+		slog.WarnContext(ctx, "Laya restart policy reconciliation skipped", "reason", "approved deployment unavailable", "error", err)
+		return
+	}
+	if err = doc.Validate(); err != nil {
+		slog.WarnContext(ctx, "Laya restart policy reconciliation skipped", "reason", "approved deployment invalid", "error", err)
+		return
+	}
+	execute := c.Execute
+	if execute == nil {
+		execute = ExecuteDocker
+	}
+	runtime := laya.DockerRuntime{Spec: doc.Spec, Policy: doc.Policy, Execute: execute}
+	if err = runtime.EnsureRestartPolicy(ctx); err != nil {
+		slog.WarnContext(ctx, "Laya restart policy reconciliation failed", "error", normalize(err, ""))
+	}
+}
+
 func normalize(err error, statusCode string) error {
 	if err == nil {
 		return nil

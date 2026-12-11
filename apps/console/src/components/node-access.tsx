@@ -6,6 +6,13 @@ import type { PortNeed, Reach } from "../lib/core";
 const fwTone = { open: "ok", blocked: "bad", unknown: "neutral" } as const;
 const fwText = { open: "已放行", blocked: "未放行", unknown: "未知" } as const;
 
+export function reachLabel(ports: Pick<PortNeed, "proto">[], status: Reach["status"]) {
+  if (status !== "ok" && status !== "failed") return "外部可达性未知";
+  const protos = new Set(ports.map((p) => p.proto.toLowerCase()));
+  const prefix = protos.size === 1 ? (protos.has("udp") ? "UDP 协议" : protos.has("tcp") ? "TCP 协议" : "外部协议") : "外部协议";
+  return status === "ok" ? `${prefix}可达` : `${prefix}不可达`;
+}
+
 export function NodeAccess({ ports, reach, compact }: { ports?: PortNeed[]; reach?: Reach; compact?: boolean }) {
   if (!ports?.length) return null;
   const blocked = ports.some((p) => p.firewall === "blocked") || reach?.status === "failed";
@@ -14,13 +21,13 @@ export function NodeAccess({ ports, reach, compact }: { ports?: PortNeed[]; reac
       <div className="flex flex-wrap items-center gap-1.5">
         {!compact && <span className="text-[var(--weir-ink-3)]">需放行</span>}
         {ports.map((p) => (
-          <Badge key={p.proto} variant="soft" tone={fwTone[p.firewall]} title={p.why}>
+          <Badge key={`${p.proto}-${p.port}`} variant="soft" tone={fwTone[p.firewall]} title={p.why}>
             {p.proto.toUpperCase()} {p.port} · {compact ? "" : "本机防火墙"}{fwText[p.firewall]}
           </Badge>
         ))}
         {reach && (
           <Badge variant="soft" tone={reach.status === "ok" ? "ok" : reach.status === "failed" ? "bad" : "neutral"} title={reach.why}>
-            {reach.status === "ok" ? "TCP 端口可达" : reach.status === "failed" ? "TCP 端口不可达" : "外部可达性未知"}
+            {reachLabel(ports, reach.status)}
           </Badge>
         )}
       </div>

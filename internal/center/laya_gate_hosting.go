@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -69,7 +70,7 @@ func (s *Server) getGateLaya(c *gin.Context) {
 						status["code"] = record.Error.Code
 					}
 					out["operation"] = status
-				} else {
+				} else if !errors.Is(err, taskqueue.ErrNotFound) {
 					out["operation"] = gin.H{"status": "unknown", "task_id": operation.TaskID, "code": "task_record_unavailable", "operation": operation.Operation}
 				}
 			} else {
@@ -232,7 +233,7 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 				}
 				if current.TaskID != "" {
 					record, taskErr := s.Store.Tasks.Get(ctx, current.TaskID)
-					if taskErr != nil {
+					if taskErr != nil && !errors.Is(taskErr, taskqueue.ErrNotFound) {
 						return taskErr
 					}
 					if taskErr == nil && (record.Status == "pending" || record.Status == "leased" || record.Status == "cancelling") {
@@ -271,6 +272,10 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 		if e != nil {
 			return e
 		}
+		ttl, ttlErr := s.layaGateRetentionTTL(ctx)
+		if ttlErr != nil {
+			return ttlErr
+		}
 		// The preview is the durable idempotency key, including if the center
 		// stops after enqueueing but before writing the operation pointer.
 		record, e := s.Store.Tasks.Enqueue(ctx, taskqueue.Request{Kind: kind, TraceID: taskTrace(ctx), Key: operationID, Payload: body, Requirements: requirements, Candidates: []int{g.ID}, Deadline: time.Now().Add(30 * time.Minute)}, sealed, time.Now())
@@ -278,10 +283,10 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 			return e
 		}
 		operation := layaGateOperation{ID: operationID, TaskID: record.Task.ID, Actor: p.Actor, GateID: g.ID, Operation: p.Operation, TraceID: record.Task.TraceID}
-		if e = s.Store.KV.Set(ctx, "laya-gate-operation:"+operationID, jsonText(operation), 0); e != nil {
+		if e = s.Store.KV.Set(ctx, "laya-gate-operation:"+operationID, jsonText(operation), ttl); e != nil {
 			return e
 		}
-		if e = s.Store.KV.Set(ctx, "laya-gate-job:"+itoa(g.ID), jsonText(operation), 0); e != nil {
+		if e = s.Store.KV.Set(ctx, "laya-gate-job:"+itoa(g.ID), jsonText(operation), 24*time.Hour); e != nil {
 			return e
 		}
 		_, e = s.Store.Ent.Audit.Create().SetActor(p.Actor).SetAction("laya." + p.Operation).SetTarget("gate:" + itoa(g.ID)).SetResult("queued").SetDetail(map[string]any{"trace_id": record.Task.TraceID, "task_id": record.Task.ID, "operation_id": operationID}).Save(ctx)
@@ -314,6 +319,10 @@ func (s *Server) auditGateLayaTask(ctx context.Context, record taskqueue.Record)
 		if err = json.Unmarshal([]byte(raw), &operation); err != nil {
 			return err
 		}
+		ttl, ttlErr := s.layaGateRetentionTTL(ctx)
+		if ttlErr != nil {
+			return ttlErr
+		}
 		result := "ok"
 		if record.Status != "succeeded" {
 			result = "failed"
@@ -329,12 +338,24 @@ func (s *Server) auditGateLayaTask(ctx context.Context, record taskqueue.Record)
 		}
 		for _, entry := range previous {
 			if entry.Detail["task_id"] == record.Task.ID {
-				return s.Store.KV.Set(ctx, key, "1", 0)
+				return s.Store.KV.Set(ctx, key, "1", ttl)
 			}
 		}
 		if _, err = s.Store.Ent.Audit.Create().SetActor(operation.Actor).SetAction(action).SetTarget(target).SetResult(result).SetDetail(detail).Save(ctx); err != nil {
 			return err
 		}
-		return s.Store.KV.Set(ctx, key, "1", 0)
+		return s.Store.KV.Set(ctx, key, "1", ttl)
 	})
+}
+
+func (s *Server) layaGateRetentionTTL(ctx context.Context) (time.Duration, error) {
+	doc, err := s.retentionPolicy(ctx)
+	if err != nil {
+		return 0, err
+	}
+	ttl := time.Duration(doc.Policy.TaskDays) * 24 * time.Hour
+	if ttl < 15*24*time.Hour {
+		ttl = 15 * 24 * time.Hour
+	}
+	return ttl, nil
 }

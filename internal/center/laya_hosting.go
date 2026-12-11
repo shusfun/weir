@@ -133,7 +133,16 @@ func (s *Server) layaHostCall(ctx context.Context, doc layahost.Deployment, oper
 		operate = client.Operation
 	}
 	ctx = releasefiles.WithTrace(ctx, "00-"+taskTrace(ctx)+"-"+randomHex(8)+"-01")
-	return operate(ctx, layahost.Request{Operation: operation, ExpectedVersion: doc.Version, ExpectedDigest: doc.Spec.Digest})
+	result, err := operate(ctx, layahost.Request{Operation: operation, ExpectedVersion: doc.Version, ExpectedDigest: doc.Spec.Digest})
+	if operation != "status" {
+		state := s.recommendationRuntime()
+		state.mu.Lock()
+		state.layaGeneration++
+		state.layaKey = ""
+		state.layaAt = time.Time{}
+		state.mu.Unlock()
+	}
+	return result, err
 }
 
 func (s *Server) layaHostingRoutes(admin *gin.RouterGroup) {
@@ -387,6 +396,11 @@ func (s *Server) runLayaHosting(ctx context.Context, doc layahost.Deployment, op
 		}
 		if persistErr != nil {
 			err = errors.Join(err, errors.New("laya_operation_record_failed"))
+		}
+		if configured, _, readErr := s.readLayaSettings(context.WithoutCancel(ctx)); readErr == nil && configured.Enabled && configured.Mode == "center" {
+			probeCtx, cancelProbe := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			s.probeCenterLaya(probeCtx)
+			cancelProbe()
 		}
 	}()
 	err = s.Store.Lock.Do(ctx, "laya-host-runtime:"+s.layaHostID(), func(ctx context.Context) error {

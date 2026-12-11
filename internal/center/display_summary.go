@@ -18,27 +18,27 @@ type DisplaySummary struct {
 }
 
 func (s *Server) exitPlace(ctx context.Context, e *ent.Exit) geoPlace {
-	return s.exitPlaceThroughNodes(ctx, e, map[int]bool{})
+	return s.liveNodeViewReader(ctx).exitPlaceThroughNodes(e, map[int]bool{})
 }
 
-func (s *Server) exitPlaceThroughNodes(ctx context.Context, e *ent.Exit, seen map[int]bool) geoPlace {
+func (r nodeViewReader) exitPlaceThroughNodes(e *ent.Exit, seen map[int]bool) geoPlace {
 	if e == nil {
 		return geoPlace{Why: "没有出口"}
 	}
 	if e.Kind == "freedom" {
-		if g, err := s.Store.Ent.Gate.Get(ctx, exitGateID(e)); err == nil {
-			return s.locate(ctx, g.PublicHost)
+		if g, err := r.gate(exitGateID(e)); err == nil {
+			return r.locate(g.PublicHost)
 		}
 		return geoPlace{Why: "VPS 不存在"}
 	}
 	if e.Kind == "node" && e.ExitNodeID != nil && !seen[*e.ExitNodeID] && len(seen) < 8 {
 		seen[*e.ExitNodeID] = true
-		if n, err := s.Store.Ent.Node.Get(ctx, *e.ExitNodeID); err == nil {
-			if downstream, err := s.Store.Ent.Exit.Get(ctx, n.ExitID); err == nil {
-				if place, ok := s.observedExitPlace(ctx, downstream, n.GateID); ok {
+		if n, err := r.node(*e.ExitNodeID); err == nil {
+			if downstream, err := r.exit(n.ExitID); err == nil {
+				if place, ok := r.observedExitPlace(downstream, n.GateID); ok {
 					return place
 				}
-				return s.exitPlaceThroughNodes(ctx, downstream, seen)
+				return r.exitPlaceThroughNodes(downstream, seen)
 			}
 		}
 	}
@@ -47,21 +47,29 @@ func (s *Server) exitPlaceThroughNodes(ctx context.Context, e *ent.Exit, seen ma
 
 // observedExitPlace 只读取指定入口 VPS 的实测落地，不用中心或其他 VPS 的结果填。
 func (s *Server) observedExitPlace(ctx context.Context, e *ent.Exit, gateID int) (geoPlace, bool) {
+	return s.liveNodeViewReader(ctx).observedExitPlace(e, gateID)
+}
+
+func (r nodeViewReader) observedExitPlace(e *ent.Exit, gateID int) (geoPlace, bool) {
 	if e == nil || gateID == 0 {
 		return geoPlace{}, false
 	}
-	p, ok := s.loadLocatedProbe(ctx, exitOwner(e.ID), "gate", gateID)
+	p, ok := r.locatedProbe(e.ID, "gate", gateID)
 	if !ok || !p.OK || p.Mode != "proxy" || net.ParseIP(p.ExitIP) == nil {
 		return geoPlace{}, false
 	}
 	if p.Place != nil {
 		return *p.Place, true
 	}
-	return s.locate(ctx, p.ExitIP), true
+	return r.locate(p.ExitIP), true
 }
 
 func (s *Server) exitSummary(ctx context.Context, e *ent.Exit, chainName string) DisplaySummary {
-	p := s.exitPlace(ctx, e)
+	return s.liveNodeViewReader(ctx).exitSummary(e, chainName)
+}
+
+func (r nodeViewReader) exitSummary(e *ent.Exit, chainName string) DisplaySummary {
+	p := r.exitPlace(e)
 	name := strings.TrimSpace(chainName)
 	kind := "unknown"
 	if e != nil {
@@ -77,11 +85,15 @@ func (s *Server) exitSummary(ctx context.Context, e *ent.Exit, chainName string)
 }
 
 func (s *Server) exitSummaryOnGate(ctx context.Context, e *ent.Exit, chainName string, gateID int) DisplaySummary {
-	summary := s.exitSummary(ctx, e, chainName)
+	return s.liveNodeViewReader(ctx).exitSummaryOnGate(e, chainName, gateID)
+}
+
+func (r nodeViewReader) exitSummaryOnGate(e *ent.Exit, chainName string, gateID int) DisplaySummary {
+	summary := r.exitSummary(e, chainName)
 	if e == nil || e.Kind == "freedom" || gateID == 0 {
 		return summary
 	}
-	place, ok := s.observedExitPlace(ctx, e, gateID)
+	place, ok := r.observedExitPlace(e, gateID)
 	if !ok {
 		return summary
 	}
@@ -95,6 +107,10 @@ func (s *Server) exitSummaryOnGate(ctx context.Context, e *ent.Exit, chainName s
 }
 
 func (s *Server) isDefaultDirectNodeName(ctx context.Context, n *ent.Node, g *ent.Gate, e *ent.Exit) bool {
+	return s.liveNodeViewReader(ctx).isDefaultDirectNodeName(n, g, e)
+}
+
+func (r nodeViewReader) isDefaultDirectNodeName(n *ent.Node, g *ent.Gate, e *ent.Exit) bool {
 	if n == nil || g == nil || e != nil && e.Kind != "freedom" {
 		return false
 	}
@@ -105,7 +121,7 @@ func (s *Server) isDefaultDirectNodeName(ctx context.Context, n *ent.Node, g *en
 	if n.Preset == "" {
 		return false
 	}
-	preset, ok := s.presetByID(ctx, n.Preset)
+	preset, ok := r.preset(n.Preset)
 	return ok && name == gateName+" "+preset.Name
 }
 
@@ -160,6 +176,10 @@ func (s *Server) nodeDisplayName(ctx context.Context, n *ent.Node, g *ent.Gate, 
 }
 
 func (s *Server) nodeDisplayNameWithDefault(ctx context.Context, n *ent.Node, g *ent.Gate, e *ent.Exit, ch *ent.Chain, defaultName bool) string {
+	return s.liveNodeViewReader(ctx).nodeDisplayNameWithDefault(n, g, e, ch, defaultName)
+}
+
+func (r nodeViewReader) nodeDisplayNameWithDefault(n *ent.Node, g *ent.Gate, e *ent.Exit, ch *ent.Chain, defaultName bool) string {
 	if e != nil && e.Kind != "freedom" {
 		fallback := ""
 		if ch != nil && e.PolicyType == "" {
@@ -169,7 +189,7 @@ func (s *Server) nodeDisplayNameWithDefault(ctx context.Context, n *ent.Node, g 
 		if g != nil {
 			gid = g.ID
 		}
-		summary := s.exitSummaryOnGate(ctx, e, fallback, gid)
+		summary := r.exitSummaryOnGate(e, fallback, gid)
 		name := summary.Name
 		if g != nil && strings.TrimSpace(g.Name) != "" {
 			name = strings.TrimSpace(g.Name) + " → " + name
@@ -182,7 +202,7 @@ func (s *Server) nodeDisplayNameWithDefault(ctx context.Context, n *ent.Node, g 
 		name = strings.TrimSpace(n.Name)
 	}
 	if g != nil {
-		place = s.locate(ctx, g.PublicHost)
+		place = r.locate(g.PublicHost)
 		if name == "" || defaultName {
 			name = strings.TrimSpace(g.Name)
 		}
@@ -209,12 +229,16 @@ func countryFlag(code string) string {
 }
 
 func (s *Server) nodeChoice(ctx context.Context, n *ent.Node, g *ent.Gate, ch *ent.Chain) map[string]any {
+	return s.liveNodeViewReader(ctx).nodeChoice(n, g, ch)
+}
+
+func (r nodeViewReader) nodeChoice(n *ent.Node, g *ent.Gate, ch *ent.Chain) map[string]any {
 	eid := n.ExitID
 	if ch != nil {
 		eid = ch.ExitID
 	}
-	e, _ := s.Store.Ent.Exit.Get(ctx, eid)
-	v := map[string]any{"id": n.ID, "role": string(n.Role), "name": n.Name, "display_name": s.nodeDisplayName(ctx, n, g, e, ch), "protocol": n.Protocol, "network": n.Network, "security": n.Security, "preset": n.Preset, "gate_id": n.GateID, "port": n.Port}
+	e, _ := r.exit(eid)
+	v := map[string]any{"id": n.ID, "role": string(n.Role), "name": n.Name, "display_name": r.nodeDisplayNameWithDefault(n, g, e, ch, r.isDefaultDirectNodeName(n, g, e)), "protocol": n.Protocol, "network": n.Network, "security": n.Security, "preset": n.Preset, "gate_id": n.GateID, "port": n.Port}
 	if g != nil {
 		v["gate_name"], v["host"] = g.Name, g.PublicHost
 	}
@@ -227,7 +251,7 @@ func (s *Server) nodeChoice(ctx context.Context, n *ent.Node, g *ent.Gate, ch *e
 		if g != nil {
 			gid = g.ID
 		}
-		v["exit_summary"] = s.exitSummaryOnGate(ctx, e, fallback, gid)
+		v["exit_summary"] = r.exitSummaryOnGate(e, fallback, gid)
 	}
 	return v
 }

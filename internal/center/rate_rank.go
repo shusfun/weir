@@ -58,20 +58,33 @@ func rowRate(r *ent.RateSample) float64 {
 }
 
 func (s *Server) edgeRates(ctx context.Context, nodeID int) (map[string]float64, error) {
+	rates, err := s.edgeRatesBatch(ctx, []int{nodeID})
+	return rates[nodeID], err
+}
+
+func (s *Server) edgeRatesBatch(ctx context.Context, nodeIDs []int) (map[int]map[string]float64, error) {
 	now := time.Now()
-	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDEQ(nodeID), ratesample.EdgeEntryIDNEQ(""), ratesample.AtGTE(now.Add(-rateWindow)), ratesample.AtLT(minuteOf(now))).All(ctx)
+	rows, err := nodeViewRows(nodeIDs, func(ids []int) ([]*ent.RateSample, error) {
+		return s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDIn(ids...), ratesample.EdgeEntryIDNEQ(""), ratesample.AtGTE(now.Add(-rateWindow)), ratesample.AtLT(minuteOf(now))).All(ctx)
+	})
 	if err != nil {
 		return nil, err
 	}
-	byEntry := map[string][]float64{}
+	byNode := map[int]map[string][]float64{}
 	for _, row := range rows {
 		if row.Bytes >= rateMinMinuteBytes && row.Seconds > 0 {
-			byEntry[row.EdgeEntryID] = append(byEntry[row.EdgeEntryID], rowRate(row))
+			if byNode[row.NodeID] == nil {
+				byNode[row.NodeID] = map[string][]float64{}
+			}
+			byNode[row.NodeID][row.EdgeEntryID] = append(byNode[row.NodeID][row.EdgeEntryID], rowRate(row))
 		}
 	}
-	out := make(map[string]float64, len(byEntry))
-	for id, rates := range byEntry {
-		out[id] = p90(rates)
+	out := make(map[int]map[string]float64, len(byNode))
+	for id, entries := range byNode {
+		out[id] = make(map[string]float64, len(entries))
+		for entry, rates := range entries {
+			out[id][entry] = p90(rates)
+		}
 	}
 	return out, nil
 }
@@ -106,7 +119,10 @@ func (s *Server) nodeRates(ctx context.Context, nodeIDs []int) (map[int]rateStat
 	if len(nodeIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDIn(nodeIDs...), ratesample.ChainIDEQ(0), ratesample.EdgeEntryIDEQ(""), ratesample.AtGTE(time.Now().Add(-rateWindow)), ratesample.AtLT(minuteOf(time.Now()))).All(ctx)
+	now := time.Now()
+	rows, err := nodeViewRows(nodeIDs, func(ids []int) ([]*ent.RateSample, error) {
+		return s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDIn(ids...), ratesample.ChainIDEQ(0), ratesample.EdgeEntryIDEQ(""), ratesample.AtGTE(now.Add(-rateWindow)), ratesample.AtLT(minuteOf(now))).All(ctx)
+	})
 	if err != nil {
 		return nil, err
 	}

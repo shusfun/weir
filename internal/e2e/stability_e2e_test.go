@@ -114,14 +114,29 @@ func TestStabilityRealKernels(t *testing.T) {
 	t.Run("external-probe", func(t *testing.T) {
 		rev, pid := e.revision(), kernelPID(t, e.paths.Socket)
 		before := live.got.Load()
-		for i := 1; i <= 2; i++ {
-			minute := (i - 1) * 10
-			eventually(t, 60*time.Second, "reach cycle", func() bool {
-				e.s.CheckReachabilityAll(e.ctx, time.Date(2026, 1, 1, 12, minute, 0, 0, time.Local))
-				n, _ := e.s.Store.Ent.Audit.Query().Where(audit.ActionEQ("node.reach"), audit.TargetEQ("node:"+strconv.Itoa(nid))).Count(e.ctx)
-				return n >= i
-			})
+		e.s.CheckReachabilityAll(e.ctx, time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local))
+		eventually(t, 60*time.Second, "reach cycle", func() bool {
+			n, _ := e.s.Store.Ent.Audit.Query().Where(audit.ActionEQ("node.reach"), audit.TargetEQ("node:"+strconv.Itoa(nid))).Count(e.ctx)
+			return n == 1 && nodeReach(t, e, nid)["status"] == "ok"
+		})
+		firstReach := nodeReach(t, e, nid)
+		firstAt, err := time.Parse(time.RFC3339Nano, fmt.Sprint(firstReach["at"]))
+		if err != nil {
+			t.Fatal(err)
 		}
+		firstBinding := firstReach["binding"]
+		stale := map[string]any{"status": "ok", "at": time.Now().UTC().Add(-6 * time.Minute), "binding": firstBinding}
+		staleBody, _ := json.Marshal(stale)
+		if err := e.s.Store.KV.Set(e.ctx, "reach:node:"+strconv.Itoa(nid), string(staleBody), 24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, 60*time.Second, "steady reach cycle", func() bool {
+			e.s.CheckReachabilityAll(e.ctx, time.Date(2026, 1, 1, 12, 10, 0, 0, time.Local))
+			n, _ := e.s.Store.Ent.Audit.Query().Where(audit.ActionEQ("node.reach"), audit.TargetEQ("node:"+strconv.Itoa(nid))).Count(e.ctx)
+			reach := nodeReach(t, e, nid)
+			at, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(reach["at"]))
+			return n == 1 && at.After(firstAt) && time.Since(at) < time.Minute && reach["binding"] == firstBinding
+		})
 		time.Sleep(1200 * time.Millisecond)
 		reach := nodeReach(t, e, nid)
 		if reach["status"] != "ok" {
