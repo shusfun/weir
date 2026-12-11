@@ -77,17 +77,26 @@ const DevUiPage = import.meta.env.DEV ? page(() => import("./pages/dev-ui"), "De
 // 交互整理原型：同样只在开发环境；不接接口、不需要登录
 const ProtoApp = import.meta.env.DEV ? page(() => import("./proto"), "ProtoApp") : null;
 
+// 普通用户可访问页面的按需加载器，避免普通账号空闲预加载管理员页分块
+const userConsolePages: Record<string, Loader> = {
+  "/links": LinksPage.loader,
+  "/my/nodes": MyNodesPage.loader,
+  "/my/linkmap": MyNodesPage.loader,
+  "/my/codes": MyCodesPage.loader,
+  "/proxy": ProxyPage.loader,
+  "/security": SecurityPage.loader,
+};
+
 // 控制台各页面：导航时按路径找到要预先准备的代码
 const consolePages: Record<string, Loader> = {
+  ...userConsolePages,
   "/overview": OverviewPage.loader,
-  "/my/nodes": MyNodesPage.loader,
   "/proxies": ProxiesPage.loader,
   "/edge-pools": EdgePoolsPage.loader,
   "/gates": GatesPage.loader,
   "/exits": ProxiesPage.loader,
   "/users": UsersPage.loader,
   "/codes": AccountsPage.loader,
-  "/my/codes": MyCodesPage.loader,
   "/accounts": AccountsPage.loader,
   "/kernels": KernelsPage.loader,
   "/system": SystemPage.loader,
@@ -96,10 +105,6 @@ const consolePages: Record<string, Loader> = {
   "/ops/audit": AuditPage.loader,
   "/ops/observe": ObservePage.loader,
   "/linkmap": LinkMapPage.loader,
-  "/my/linkmap": MyNodesPage.loader,
-  "/links": LinksPage.loader,
-  "/proxy": ProxyPage.loader,
-  "/security": SecurityPage.loader,
   ...(DevUiPage ? { "/dev/ui": DevUiPage.loader } : {}),
 };
 const matchPage = (pathname: string) => consolePages[pathname.replace(/\/+$/, "") || "/"];
@@ -140,8 +145,8 @@ function Console() {
     void boot();
   }, []);
   useEffect(() => {
-    if (status === "ready") return preloadWhenIdle(Object.values(consolePages));
-  }, [status]);
+    if (status === "ready") return preloadWhenIdle(Object.values(me.role === "admin" ? consolePages : userConsolePages));
+  }, [status, me.role]);
   const loginRequired = () => {
     closeGateDelete();
     queryClient.clear();

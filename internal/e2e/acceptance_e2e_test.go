@@ -420,10 +420,18 @@ func (e *env) httpsAdmin(origin string, pool *x509.CertPool) *http.Client {
 
 func call(t *testing.T, c *http.Client, method, url string, body any) (int, map[string]any) {
 	t.Helper()
+	return callWithHeaders(t, c, method, url, body, nil)
+}
+
+func callWithHeaders(t *testing.T, c *http.Client, method, url string, body any, headers map[string]string) (int, map[string]any) {
+	t.Helper()
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequest(method, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -437,7 +445,7 @@ func call(t *testing.T, c *http.Client, method, url string, body any) (int, map[
 // pairHTTPS 用「添加 Gate」的凭证经 HTTPS 中心配对一台 Gate，返回它的设备文件路径与停止函数（停止 = 离线）。
 func (e *env) pairHTTPS(name, center, caFile string) (string, func()) {
 	t := e.t
-	inv := e.post("/api/v1/admin/gates/invite", map[string]string{"name": name}, nil)
+	inv := e.inviteGate(name)
 	gd := filepath.Join(e.dir, name)
 	p := gate.Paths{Config: filepath.Join(gd, "agent.json"), Data: filepath.Join(gd, "data"), Socket: filepath.Join("/tmp", "weir-"+name+".sock"),
 		CoresDir: filepath.Join(gd, "cores"), CertsDir: filepath.Join(gd, "certs"), KernelsDir: filepath.Join(gd, "kernels"), Root: filepath.Join(gd, "root")}
@@ -705,7 +713,14 @@ func TestStandaloneLocalGateInCenterProcess(t *testing.T) {
 	if resp, err := admin.Do(req); err != nil || resp.StatusCode != 201 {
 		t.Fatalf("install: %v %v", err, resp)
 	}
-	code, inv := call(t, admin, "POST", base+"/api/v1/admin/gates/invite", map[string]string{"name": "本机"})
+	if blockedCode, blockedOut := call(t, admin, "POST", base+"/api/v1/admin/gates/invite", map[string]string{"name": "blocked"}); blockedCode != 409 {
+		t.Fatalf("bare loopback invite = %d %v, want 409", blockedCode, blockedOut)
+	}
+	standaloneHeaders := map[string]string{
+		"X-Forwarded-Proto": "https",
+		"X-Forwarded-Host":  "standalone.e2e.test",
+	}
+	code, inv := callWithHeaders(t, admin, "POST", base+"/api/v1/admin/gates/invite", map[string]string{"name": "本机"}, standaloneHeaders)
 	if code != 201 {
 		t.Fatalf("invite = %d %v", code, inv)
 	}
@@ -736,7 +751,7 @@ func TestStandaloneLocalGateInCenterProcess(t *testing.T) {
 	for _, name := range []string{"remote-b", "remote-c"} {
 		root := filepath.Join(dir, name)
 		p := gate.Paths{Config: filepath.Join(root, "agent.json"), Data: filepath.Join(root, "data"), Socket: filepath.Join(root, "helper.sock"), KernelsDir: filepath.Join(root, "kernels"), CoresDir: filepath.Join(root, "cores"), CertsDir: filepath.Join(root, "certs"), Root: root}
-		code, invite := call(t, admin, "POST", base+"/api/v1/admin/gates/invite", map[string]string{"name": name})
+		code, invite := callWithHeaders(t, admin, "POST", base+"/api/v1/admin/gates/invite", map[string]string{"name": name}, standaloneHeaders)
 		if code != 201 {
 			t.Fatalf("remote invite = %d", code)
 		}

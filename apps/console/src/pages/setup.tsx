@@ -150,9 +150,8 @@ export function SetupPage({ done }: { done: () => void }) {
     setError("");
     try {
       if (step === 0) {
-        await api("/setup/verify", "POST", {}, token);
-        const state = await api("/setup/status");
-        if (!sqlitePath && state.default_sqlite_path) setSqlitePath(state.default_sqlite_path);
+        const verified = await api("/setup/verify", "POST", {}, token);
+        if (!sqlitePath && verified.default_sqlite_path) setSqlitePath(verified.default_sqlite_path);
       }
       if (step === 1) await api("/setup/test-store", "POST", storeConfig(), token);
       if (step === 2) {

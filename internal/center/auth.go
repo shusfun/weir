@@ -298,20 +298,58 @@ func (s *Server) completeMFA(c *gin.Context) {
 	s.issueSession(c, u, true)
 }
 
-// viewer 返回当前登录用户（未登录或会话无效时为 nil），不中断请求；供匿名也可访问的接口区分身份。
-func (s *Server) viewer(c *gin.Context) *ent.User {
+func (s *Server) sessionAccount(c *gin.Context) (*ent.User, Session, bool, error) {
 	raw, err := c.Cookie(sessionCookie)
 	uid, token, ok := parseSessionCookie(raw)
 	if err != nil || !ok {
-		return nil
+		return nil, Session{}, false, nil
 	}
 	b, found, err := s.Store.KV.Get(c.Request.Context(), sessionKey(uid, token))
+	if err != nil {
+		return nil, Session{}, false, err
+	}
 	var session Session
-	if err != nil || !found || json.Unmarshal([]byte(b), &session) != nil || session.UserID != uid {
-		return nil
+	if !found || json.Unmarshal([]byte(b), &session) != nil || session.UserID != uid {
+		return nil, Session{}, false, nil
 	}
 	u, err := s.Store.Ent.User.Get(c.Request.Context(), uid)
-	if err != nil || !u.Enabled || !sessionValidFor(u, session) {
+	if ent.IsNotFound(err) {
+		return nil, Session{}, false, nil
+	}
+	if err != nil {
+		return nil, Session{}, false, err
+	}
+	if !u.Enabled || !sessionValidFor(u, session) {
+		return nil, Session{}, false, nil
+	}
+	return u, session, true, nil
+}
+
+// adminSessionAuthorized 验证管理员会话 cookie 与 MFA 策略，供非拦截型守卫（如 /install/gate.*）复用；
+// 存储或策略不可用时直接写 503 并返回 (false, false)。
+func (s *Server) adminSessionAuthorized(c *gin.Context) (bool, bool) {
+	u, session, found, err := s.sessionAccount(c)
+	if err != nil {
+		failInternal(c, 503, "session_unavailable", err)
+		return false, false
+	}
+	if !found || u.Role != user.RoleAdmin {
+		return false, true
+	}
+	policy, ok := s.securityPolicy(c)
+	if !ok {
+		return false, false
+	}
+	if policy.RequireAdminMFA && !session.MFA {
+		return false, true
+	}
+	return true, true
+}
+
+// viewer 返回当前登录用户（未登录或会话无效时为 nil），不中断请求；供匿名也可访问的接口区分身份。
+func (s *Server) viewer(c *gin.Context) *ent.User {
+	u, _, ok, _ := s.sessionAccount(c)
+	if !ok {
 		return nil
 	}
 	return u

@@ -306,7 +306,12 @@ class CenterFixture:
                                "redis": {"address": "redis:6379", "username": "default", "password": password}}
                 self.request("/api/v1/setup/install", 201, {**account, "store": storage},
                              Authorization="Bearer " + token)
-                invite = self.request("/api/v1/admin/gates/invite", 201, {"name": "Upgrade fixture"})
+                invite = self.request(
+                    "/api/v1/admin/gates/invite",
+                    201,
+                    {"name": "Upgrade fixture"},
+                    **{"X-Forwarded-Proto": "https", "X-Forwarded-Host": "upgrade.example.test"},
+                )
                 gate_id = self.launch_gate(gate_binary, stack, invite["token"])
                 self.wait_for_gate(gate_id)
                 self.request(f"/api/v1/admin/gates/{gate_id}", 200,

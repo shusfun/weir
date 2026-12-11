@@ -147,7 +147,7 @@ func TestGitHubSourcesSettings(t *testing.T) {
 	}
 	// 安装命令只带主机名形式的镜像，按顺序；gate.sh 里直连排在镜像之后
 	inv := mustJSON(t, admin, "POST", "/api/v1/admin/gates/invite", map[string]string{"name": "x"}, 201)
-	if cmd := inv["command"].(string); !strings.Contains(cmd, "WEIR_GITHUB_MIRRORS=m.example sh -s") {
+	if cmd := inv["command"].(string); !strings.Contains(cmd, `WEIR_GITHUB_MIRRORS='m.example' sh "$f"`) || strings.Contains(cmd, "| ") {
 		t.Fatalf("command = %s", cmd)
 	}
 	if w := admin.do("GET", "/install/gate.sh", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "direct='last'") {

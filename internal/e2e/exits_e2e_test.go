@@ -69,7 +69,6 @@ func TestUnifiedExitsAndSelectiveRouting(t *testing.T) {
 	router = e.s.Router()
 	e.url = secure.URL
 	e.admin.Transport = secure.Client().Transport
-	e.s.Store.Ent.Setting.Create().SetKey("center-origin").SetValue(map[string]any{"origin": secure.URL}).SaveX(e.ctx)
 	sb := e.seedSingbox()
 	e.startGate("exits")
 	gid := e.gateID
@@ -113,6 +112,7 @@ func TestUnifiedExitsAndSelectiveRouting(t *testing.T) {
 	// 管理员代建的用户链路仍属于该用户，走另一台 VPS 并越过管理员的选择性拦截。
 	e.startGate("exit-relay")
 	relayID := e.gateID
+	e.s.SetOriginForTest(secure.URL)
 	addresses, err := net.InterfaceAddrs()
 	if err != nil {
 		t.Fatal(err)

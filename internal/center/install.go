@@ -31,11 +31,12 @@ const gateScript = `#!/bin/sh
 # Weir Gate 一键安装：下载与中心同版本的程序，安装 Gate 角色，并用一次性凭证配对。
 set -eu
 token=''
+install_token=''
 laya=no
 gate_id=''
 public_key=''
 while [ $# -gt 0 ]; do
- case "$1" in --token) token=$2; shift 2;; --laya) laya=yes; shift;; --gate-id) gate_id=$2; shift 2;; --public-key) public_key=$2; shift 2;; *) echo invalid_argument >&2;exit 2;; esac
+ case "$1" in --token) token=$2; shift 2;; --install-token) install_token=$2; shift 2;; --laya) laya=yes; shift;; --gate-id) gate_id=$2; shift 2;; --public-key) public_key=$2; shift 2;; *) echo invalid_argument >&2;exit 2;; esac
 done
 [ -n "$token" ] || [ -n "$gate_id" ] || { echo 'usage: sh gate.sh --token TOKEN' >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo 'root required' >&2; exit 1; }
@@ -73,7 +74,8 @@ if [ "$got" = yes ]; then
  tar -xzf "$work/gate.tar.gz" -C "$work"
  (cd "$work" && sha256sum -c --quiet SHA256SUMS) || { echo 'package checksum mismatch' >&2; exit 1; }
 else
- curl -fsSL "%[1]s/install/gate.tar.gz?arch=$arch" -o "$work/gate.tar.gz"
+ auth_token=${install_token:-$token}
+ curl -fsSL -H "Authorization: Bearer $auth_token" "%[1]s/install/gate.tar.gz?arch=$arch" -o "$work/gate.tar.gz"
  tar -xzf "$work/gate.tar.gz" -C "$work"
 fi
 chmod 0755 "$work/weir"
@@ -101,20 +103,64 @@ systemctl restart weir-gate.service
 echo 'Gate paired; it will appear online in the center within a minute.'
 `
 
-func (s *Server) installRoutes(r *gin.Engine) {
-	r.GET("/install/gate.sh", func(c *gin.Context) {
-		if !s.Config.Installed {
-			failure(c, 503, "setup_required")
+// gateInstallCommand 构造下载并执行 gate.sh 的 POSIX 一行命令：
+// 先完整下载到非空临时文件再执行，避免 curl 失败（404/429/503/空正文）经管道传给 sh 时以退出码 0 掩盖失败。
+func gateInstallCommand(scriptURL, authToken, envPrefix, scriptArgs string) string {
+	return `(f=$(mktemp /tmp/weir-gate-install-XXXXXX) && trap 'rc=$?; rm -f "$f"; exit $rc' EXIT && curl -fsSL -H ` +
+		shellQuote("Authorization: Bearer "+authToken) + " " + shellQuote(scriptURL) +
+		` -o "$f" && [ -s "$f" ] && ` + envPrefix + `sh "$f" ` + scriptArgs + `)`
+}
+
+func (s *Server) installAuth(c *gin.Context) {
+	if !s.Config.Installed || s.Store == nil {
+		failure(c, 404, "not_found")
+		return
+	}
+	if !s.rate(c, "install", 60) {
+		return
+	}
+	if raw, hasAuth := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer "); hasAuth && len(raw) >= 32 && len(raw) <= 128 {
+		sum := digest(raw)
+		ctx := c.Request.Context()
+		if _, ok, err := s.Store.KV.Get(ctx, "pair:"+sum); err != nil {
+			failInternal(c, 503, "install_unavailable", err)
+			return
+		} else if ok {
+			c.Next()
 			return
 		}
-		origin := s.siteOrigin(c)
-		args := []any{origin, "", "", "", "", "no"}
-		if s.Store != nil {
-			args = s.gateScriptArgs(c.Request.Context(), origin)
+		if jobID, ok, err := s.Store.KV.Get(ctx, "install:"+sum); err != nil {
+			failInternal(c, 503, "install_unavailable", err)
+			return
+		} else if ok {
+			if j, exists := s.jobs.Get(jobID); exists && j.Kind == "gate-ssh" && j.Status == jobRunning {
+				c.Next()
+				return
+			}
 		}
+	}
+	if authorized, ok := s.adminSessionAuthorized(c); !ok {
+		return
+	} else if authorized {
+		c.Next()
+		return
+	}
+	failure(c, 404, "not_found")
+}
+
+func (s *Server) installRoutes(r *gin.Engine) {
+	install := r.Group("/install")
+	install.Use(s.installAuth)
+	install.GET("/gate.sh", func(c *gin.Context) {
+		origin, err := s.siteOriginChecked(c)
+		if err != nil {
+			failInternal(c, 503, "origin_unavailable", err)
+			return
+		}
+		args := s.gateScriptArgs(c.Request.Context(), origin)
 		c.Data(200, "text/x-shellscript; charset=utf-8", []byte(fmt.Sprintf(gateScript, args...)))
 	})
-	r.GET("/install/gate.tar.gz", s.gateBundle)
+	install.GET("/gate.tar.gz", s.gateBundle)
 }
 
 // gateScriptArgs 是 gate.sh 的参数：中心地址、两个架构发布包的 GitHub 地址与官方摘要、直连排在镜像前还是后。
