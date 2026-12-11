@@ -112,10 +112,6 @@ func directLoopback(c *gin.Context) bool {
 func requestSecure(r *http.Request) bool   { return requestScheme(r) == "https" }
 func requestOrigin(r *http.Request) string { return requestScheme(r) + "://" + requestHost(r) }
 
-func publicLink(r *http.Request, path string) string {
-	return (&url.URL{Scheme: requestScheme(r), Host: requestHost(r), Path: path}).String()
-}
-
 // sameOriginRequest 防 CSRF：现代浏览器看 Sec-Fetch-Site，旧浏览器比较 Origin 与本站主机；
 // 两者都没有的请求不是浏览器跨站提交（Gate、命令行），放行。
 func sameOriginRequest(r *http.Request) bool {

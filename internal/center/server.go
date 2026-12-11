@@ -20,7 +20,6 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/shusfun/weir/internal/accountsecurity"
-	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/geoip"
 	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/kernels"
@@ -412,7 +411,9 @@ func (s *Server) Router() *gin.Engine {
 	api.GET("/logo", s.getLogo)
 	api.GET("/brand", s.getBrand)
 	api.GET("/setup/status", s.setupStatus)
-	api.POST("/setup/verify", s.setupGuard, func(c *gin.Context) { c.JSON(200, gin.H{"valid": true}) })
+	api.POST("/setup/verify", s.setupGuard, func(c *gin.Context) {
+		c.JSON(200, gin.H{"valid": true, "default_sqlite_path": DefaultSQLitePath()})
+	})
 	api.POST("/setup/detect-store", s.setupGuard, s.detectStoreHandler)
 	api.POST("/setup/test-store", s.setupGuard, s.testStore)
 	api.POST("/setup/install", s.setupGuard, s.install)
@@ -505,7 +506,7 @@ func (s *Server) health(c *gin.Context) {
 		failInternal(c, 503, "dependency_unavailable", err)
 		return
 	}
-	c.JSON(200, gin.H{"status": "ok", "version": buildinfo.Version})
+	c.JSON(200, gin.H{"status": "ok"})
 }
 
 func (s *Server) setupStatus(c *gin.Context) {
@@ -515,7 +516,7 @@ func (s *Server) setupStatus(c *gin.Context) {
 		defer cancel()
 		ready = s.Store.Ping(ctx) == nil
 	}
-	c.JSON(200, gin.H{"installed": s.Config.Installed, "ready": ready, "default_sqlite_path": DefaultSQLitePath()})
+	c.JSON(200, gin.H{"installed": s.Config.Installed, "ready": ready})
 }
 
 // setupGuard 每次从磁盘读取凭证：轮换后运行中的服务立即接受新凭证、拒绝旧凭证。

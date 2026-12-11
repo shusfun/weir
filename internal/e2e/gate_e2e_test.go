@@ -193,9 +193,17 @@ func setup(t *testing.T) *env {
 	return e
 }
 
+func (e *env) inviteGate(name string) map[string]any {
+	e.t.Helper()
+	return e.post("/api/v1/admin/gates/invite", map[string]string{"name": name}, map[string]string{
+		"X-Forwarded-Proto": "https",
+		"X-Forwarded-Host":  "e2e.example.test",
+	})
+}
+
 // startGate 用「添加 Gate」生成的一次性凭证配对，然后运行辅助程序与 Agent（周期调短）。
 func (e *env) startGate(name string) *gate.Helper {
-	inv := e.post("/api/v1/admin/gates/invite", map[string]string{"name": name}, nil)
+	inv := e.inviteGate(name)
 	gd := filepath.Join(e.dir, name)
 	p := gate.Paths{Config: filepath.Join(gd, "agent.json"), Data: filepath.Join(gd, "data"), Socket: filepath.Join("/tmp", "weir-"+name+".sock"),
 		CoresDir: filepath.Join(gd, "cores"), CertsDir: filepath.Join(gd, "certs"), KernelsDir: filepath.Join(gd, "kernels"), Root: filepath.Join(gd, "root"), RunAs: e.runAs}
@@ -249,7 +257,7 @@ func TestGateRePairAfterCenterReset(t *testing.T) {
 	e := setup(t)
 	sb := e.seedSingbox()
 	e.paths = old.paths
-	invite := e.post("/api/v1/admin/gates/invite", map[string]string{"name": "reconnected"}, nil)
+	invite := e.inviteGate("reconnected")
 	if err := gate.Pair(e.ctx, e.paths, e.url, invite["token"].(string), "reconnected", "", true); err != nil {
 		t.Fatal(err)
 	}

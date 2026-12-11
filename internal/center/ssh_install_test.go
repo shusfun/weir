@@ -16,11 +16,14 @@ import (
 	"net"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/shusfun/weir/internal/store"
+	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -106,7 +109,10 @@ func (f *fakeSSH) serve(server net.Conn, cfg *ssh.ServerConfig, onExec func(cmd 
 	}
 }
 
-var tokenArg = regexp.MustCompile(`--token '\\''([^']+)'\\''`)
+var (
+	tokenArg        = regexp.MustCompile(`--token '\\''([^']+)'\\''`)
+	installTokenArg = regexp.MustCompile(`--install-token '\\''([^']+)'\\''`)
+)
 
 func TestSSHInstallGate(t *testing.T) {
 	s, admin := newInstalledServer(t)
@@ -172,7 +178,7 @@ func TestSSHInstallGate(t *testing.T) {
 		t.Fatalf("install job = %+v", j)
 	}
 	cmd := <-f.cmds
-	if !strings.HasPrefix(cmd, "sh -c ") || !strings.Contains(cmd, "https://center.example.test/install/gate.sh") || !strings.Contains(cmd, "WEIR_NONINTERACTIVE=1") {
+	if !strings.HasPrefix(cmd, "sh -c ") || !strings.Contains(cmd, "https://center.example.test/install/gate.sh") || !strings.Contains(cmd, "Authorization: Bearer ") || strings.Contains(cmd, "?token=") || strings.Contains(cmd, "| ") || !strings.Contains(cmd, `[ -s "$f" ]`) || !strings.Contains(cmd, "WEIR_NONINTERACTIVE=1") {
 		t.Fatalf("command = %s", cmd)
 	}
 	logs, _ := json.Marshal(j.Logs)
@@ -269,5 +275,163 @@ func TestSSHKeyFormats(t *testing.T) {
 		if _, err := (&sshTarget{PrivateKey: bad}).auth(); err == nil || err.Error() != "invalid_ssh_key" {
 			t.Fatalf("bad key = %v", err)
 		}
+	}
+}
+
+func TestSSHInstallPrepareLayaTokenLifecycle(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	g := pairFakeGate(t, admin)
+	g.sendHeartbeat(contracts.Heartbeat{Version: "test", Hostname: "laya-host", Arch: "amd64"})
+	s.origin.Lock()
+	s.origin.value, s.origin.loaded = "https://center.example.test", true
+	s.origin.Unlock()
+
+	const password = "laya-ssh-Pa55"
+	var seenInstallToken string
+	var scriptDuringJobCode int
+	f := newFakeSSH(t, password, func(cmd string, out ssh.Channel) int {
+		m := installTokenArg.FindStringSubmatch(cmd)
+		if m == nil {
+			_, _ = out.Write([]byte("missing install token\n"))
+			return 2
+		}
+		seenInstallToken = m[1]
+		anon := &testClient{t: t, router: admin.router}
+		scriptDuringJobCode = anon.do("GET", "/install/gate.sh", nil, map[string]string{"Authorization": "Bearer " + seenInstallToken}).Code
+		_, _ = out.Write([]byte("preparing laya with " + seenInstallToken + " and " + password + "\n"))
+		return 0
+	})
+	target := map[string]any{"host": "203.0.113.21", "port": 22, "user": "root", "password": password}
+	probe := mustJSON(t, admin, "POST", "/api/v1/admin/gates/ssh/probe", target, 200)
+	body := map[string]any{
+		"name":         "HK-1",
+		"gate_id":      g.id,
+		"prepare_laya": true,
+		"fingerprint":  probe["fingerprint"].(string),
+	}
+	for k, v := range target {
+		body[k] = v
+	}
+	res := mustJSON(t, admin, "POST", "/api/v1/admin/gates/ssh/install", body, 202)
+	id := res["job"].(map[string]any)["id"].(string)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	j, ok := s.jobs.Wait(ctx, id)
+	if !ok || j.Status != jobDone || j.Result["laya_prepared"] != true {
+		t.Fatalf("prepare laya job = %+v ok=%v", j, ok)
+	}
+	cmd := <-f.cmds
+	if !strings.Contains(cmd, "Authorization: Bearer ") || !strings.Contains(cmd, "--gate-id ") || seenInstallToken == "" {
+		t.Fatalf("cmd = %s token=%q", cmd, seenInstallToken)
+	}
+	if scriptDuringJobCode != 200 {
+		t.Fatalf("gate.sh during job = %d, want 200", scriptDuringJobCode)
+	}
+	logs, _ := json.Marshal(j.Logs)
+	if strings.Contains(string(logs), seenInstallToken) || strings.Contains(string(logs), password) || !strings.Contains(string(logs), "••••") {
+		t.Fatalf("logs leaked install token or password: %s", logs)
+	}
+	anon := &testClient{t: t, router: admin.router}
+	for _, path := range []string{"/install/gate.sh", "/install/gate.tar.gz"} {
+		if w := anon.do("GET", path, nil, map[string]string{"Authorization": "Bearer " + seenInstallToken}); w.Code != 404 {
+			t.Fatalf("%s after job finished = %d, want 404", path, w.Code)
+		}
+	}
+}
+
+type failDelKV struct {
+	store.KV
+	failInstallDel atomic.Bool
+}
+
+func (f *failDelKV) Del(ctx context.Context, keys ...string) error {
+	if f.failInstallDel.Load() {
+		for _, k := range keys {
+			if strings.HasPrefix(k, "install:") {
+				return errors.New("redis temporary outage")
+			}
+		}
+	}
+	return f.KV.Del(ctx, keys...)
+}
+
+func TestSSHInstallPrepareLayaTokenRevokeFailureRecovery(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	g := pairFakeGate(t, admin)
+	g.sendHeartbeat(contracts.Heartbeat{Version: "test", Hostname: "laya-host", Arch: "amd64"})
+	s.origin.Lock()
+	s.origin.value, s.origin.loaded = "https://center.example.test", true
+	s.origin.Unlock()
+
+	kvWrap := &failDelKV{KV: s.Store.KV}
+	kvWrap.failInstallDel.Store(true)
+	s.Store.KV = kvWrap
+
+	const password = "laya-revoke-Pa55"
+	var seenInstallToken string
+	var scriptDuringJobCode int
+	var bundleDuringJobCode int
+	var bundleDuringJobErr string
+	f := newFakeSSH(t, password, func(cmd string, out ssh.Channel) int {
+		m := installTokenArg.FindStringSubmatch(cmd)
+		if m == nil {
+			_, _ = out.Write([]byte("missing install token\n"))
+			return 2
+		}
+		seenInstallToken = m[1]
+		anon := &testClient{t: t, router: admin.router}
+		hdr := map[string]string{"Authorization": "Bearer " + seenInstallToken}
+		scriptDuringJobCode = anon.do("GET", "/install/gate.sh", nil, hdr).Code
+		bw := anon.do("GET", "/install/gate.tar.gz", nil, hdr)
+		assertGateBundleReached(t, bw)
+		bundleDuringJobCode = bw.Code
+		bundleDuringJobErr = bw.Body.String()
+		return 0
+	})
+	target := map[string]any{"host": "203.0.113.22", "port": 22, "user": "root", "password": password}
+	probe := mustJSON(t, admin, "POST", "/api/v1/admin/gates/ssh/probe", target, 200)
+	body := map[string]any{
+		"name":         "HK-1",
+		"gate_id":      g.id,
+		"prepare_laya": true,
+		"fingerprint":  probe["fingerprint"].(string),
+	}
+	for k, v := range target {
+		body[k] = v
+	}
+	res := mustJSON(t, admin, "POST", "/api/v1/admin/gates/ssh/install", body, 202)
+	id := res["job"].(map[string]any)["id"].(string)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	j, ok := s.jobs.Wait(ctx, id)
+	if !ok || j.Status != jobDone || j.Result["laya_prepared"] != true {
+		t.Fatalf("prepare laya job = %+v ok=%v", j, ok)
+	}
+	<-f.cmds
+	if scriptDuringJobCode != 200 || bundleDuringJobCode == 0 {
+		t.Fatalf("during job codes script=%d bundle=%d body=%s", scriptDuringJobCode, bundleDuringJobCode, bundleDuringJobErr)
+	}
+
+	// Simulate KV recovering after temporary Del failure: the key still exists in KV until TTL,
+	// yet /install/gate.* must immediately deny access because the job is no longer running.
+	kvWrap.failInstallDel.Store(false)
+	if _, exists, err := s.Store.KV.Get(context.Background(), "install:"+digest(seenInstallToken)); err != nil || !exists {
+		t.Fatalf("expected residual install key after Del failure, exists=%v err=%v", exists, err)
+	}
+	anon := &testClient{t: t, router: admin.router}
+	for _, path := range []string{"/install/gate.sh", "/install/gate.tar.gz"} {
+		if w := anon.do("GET", path, nil, map[string]string{"Authorization": "Bearer " + seenInstallToken}); w.Code != 404 {
+			t.Fatalf("%s with residual install token after job end = %d, want 404", path, w.Code)
+		}
+	}
+
+	audits := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("gate.ssh_install")).Order(audit.ByID()).AllX(context.Background())
+	if len(audits) == 0 {
+		t.Fatal("missing gate.ssh_install audit")
+	}
+	last := audits[len(audits)-1]
+	revErr, _ := last.Detail["install_token_revoke_error"].(string)
+	if !strings.Contains(revErr, "redis temporary outage") || strings.Contains(revErr, seenInstallToken) {
+		t.Fatalf("audit detail missing masked revoke error: %+v", last.Detail)
 	}
 }

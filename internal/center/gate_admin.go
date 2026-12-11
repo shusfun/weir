@@ -185,6 +185,15 @@ func (s *Server) inviteGate(c *gin.Context) {
 		failure(c, 400, "invalid_name")
 		return
 	}
+	origin, err := s.siteOriginChecked(c)
+	if err != nil {
+		failInternal(c, 503, "origin_unavailable", err)
+		return
+	}
+	if !reachableHTTPSOrigin(origin) {
+		failure(c, 409, "center_origin_required")
+		return
+	}
 	token, err := s.newInvite(c.Request.Context(), name)
 	if err != nil {
 		failInternal(c, 503, "invite_unavailable", err)
@@ -194,9 +203,9 @@ func (s *Server) inviteGate(c *gin.Context) {
 	// WEIR_GITHUB_MIRRORS：「GitHub 加速」里主机名形式的镜像，gate.sh 从 GitHub 下载发布包时按顺序使用
 	env := ""
 	if m := s.installMirrors(c.Request.Context()); m != "" {
-		env = "WEIR_GITHUB_MIRRORS=" + m + " "
+		env = "WEIR_GITHUB_MIRRORS=" + shellQuote(m) + " "
 	}
-	command := "curl -fsSL " + publicLink(c.Request, "/install/gate.sh") + " | " + env + "sh -s -- --token " + token
+	command := gateInstallCommand(origin+"/install/gate.sh", token, env, "--token "+shellQuote(token))
 	// pairing 是凭证的摘要：页面用它查配对进度，凭证本身不出现在网址里
 	c.JSON(201, gin.H{"token": token, "command": command, "expires_in": 3600, "pairing": digest(token)})
 }

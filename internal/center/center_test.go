@@ -165,8 +165,13 @@ func TestInstallLoginSessionsLogout(t *testing.T) {
 	if me["role"] != "admin" || me["email"] != "admin@example.test" {
 		t.Fatalf("me = %v", me)
 	}
-	if w := admin.do("GET", "/healthz", nil, nil); w.Code != 200 || decode(t, w)["status"] != "ok" {
+	if w := admin.do("GET", "/healthz", nil, nil); w.Code != 200 {
 		t.Fatalf("healthz = %d %s", w.Code, w.Body.String())
+	} else {
+		hz := decode(t, w)
+		if hz["status"] != "ok" || hz["version"] != nil {
+			t.Fatalf("healthz = %v", hz)
+		}
 	}
 	other := &testClient{t: t, router: admin.router}
 	if w := other.do("POST", "/api/v1/auth/login", map[string]string{"email": "admin@example.test", "password": "wrong"}, nil); w.Code != 401 {
