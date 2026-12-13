@@ -16,6 +16,7 @@ import { objectHref } from "../lib/objects";
 import { JobByID, type Job } from "./job";
 import { useTick, WaitText } from "./wait";
 import { pollingNote, useLive } from "../lib/live";
+import { formatHost, maskSensitiveText, maskURLHost, usePrivacy } from "../lib/privacy";
 
 type Mode = "ssh" | "command";
 
@@ -66,6 +67,7 @@ function NameField({ name, setName }: { name: string; setName: (v: string) => vo
 // SSHInstall：填写 → 核对指纹 → 安装中 / 结果。三步在同一个位置切换，按钮不移动。
 export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost = "" }: { name: string; setName: (v: string) => void; close: () => void; done: () => void; gateId?: number; initialHost?: string }) {
   const navigate = useNavigate();
+  const { masked } = usePrivacy();
   const [host, setHost] = useState(initialHost);
   const [initialName] = useState(name);
   const [prepareLaya, setPrepareLaya] = useState(gateId > 0);
@@ -134,7 +136,7 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
       <Form id={formId} busy={install.busy} errors={install.errors} onSubmit={() => void install.submit()}>
         {steps}
         <Notice role="status">
-          <ShieldCheck className="inline size-4" /> 第一次连接 <strong>{host}:{port}</strong>，主机公钥（{probe.key_type}）的指纹是：
+          <ShieldCheck className="inline size-4" /> 第一次连接 <strong>{formatHost(host, masked)}:{port}</strong>，主机公钥（{probe.key_type}）的指纹是：
           <CodeBlock className="mt-2 block break-all">{probe.fingerprint}</CodeBlock>
           <small className="mt-1 block">在 VPS 控制台或已登录的终端里运行 <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> 可以核对。指纹对得上再安装；安装时指纹变了会立即中止。</small>
         </Notice>
@@ -209,6 +211,7 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
 }
 
 function CommandInstall({ name, setName, close, done }: { name: string; setName: (v: string) => void; close: () => void; done: () => void }) {
+  const { masked } = usePrivacy();
   const [command, setCommand] = useState("");
   const [pairing, setPairing] = useState("");
   const [copyError, setCopyError] = useState("");
@@ -224,7 +227,7 @@ function CommandInstall({ name, setName, close, done }: { name: string; setName:
   if (command)
     return (
       <div className="stack">
-        <CodeBlock className="block whitespace-pre-wrap break-all">{command}</CodeBlock>
+        <CodeBlock className="block whitespace-pre-wrap break-all">{maskSensitiveText(command, masked)}</CodeBlock>
         <small className="text-[var(--weir-ink-3)]">在目标 VPS 上以 root 执行；凭证 1 小时内有效且一次性使用。</small>
         {pairing && <PairingProgress digest={pairing} command={command} close={close} done={done} />}
         <DialogFooter error={copyError}>
@@ -253,6 +256,7 @@ type Pairing = { state: "waiting" | "paired" | "online" | "expired" | "removed";
 function PairingProgress({ digest, command, close, done }: { digest: string; command: string; close: () => void; done: () => void }) {
   const navigate = useNavigate();
   const live = useLive();
+  const { masked } = usePrivacy();
   const [since] = useState(() => Date.now());
   const q = useQuery({
     queryKey: ["pairing", digest],
@@ -283,7 +287,7 @@ function PairingProgress({ digest, command, close, done }: { digest: string; com
     <Notice role="status">
       <span className="tabular-nums">{text}</span>
       {st !== "paired" && secs >= 120 && origin && (
-        <small className="mt-1 block">还没有配对：在 VPS 上运行 <code>curl -sS {origin}/healthz</code>，确认它能用 HTTPS 连到中心（防火墙、DNS、证书）；连不上中心时这里不会有任何变化。</small>
+        <small className="mt-1 block">还没有配对：在 VPS 上运行 <code>curl -sS {maskURLHost(origin, masked)}/healthz</code>，确认它能用 HTTPS 连到中心（防火墙、DNS、证书）；连不上中心时这里不会有任何变化。</small>
       )}
       {st === "paired" && secs >= 150 && <small className="mt-1 block">已配对但还没有心跳：在 VPS 上运行 <code>systemctl status weir-gate</code> 查看 Gate 服务。</small>}
     </Notice>

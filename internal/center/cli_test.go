@@ -1,16 +1,29 @@
 package center
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shusfun/weir/internal/buildinfo"
+	"github.com/shusfun/weir/internal/ghrelease"
+	"github.com/shusfun/weir/internal/lockfile"
+	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
@@ -165,4 +178,420 @@ func TestCurrentSetupTokenRotatesOnlyWhenExpired(t *testing.T) {
 	if _, _, _, err = CurrentSetupToken(path, cfg); err == nil {
 		t.Fatal("installed center must not issue a token")
 	}
+}
+
+func ensureTestShell(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err == nil {
+		return
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "sh.go")
+	code := `package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+func main() {
+	if p := os.Getenv("WEIR_TEST_SH_RECORD"); p != "" {
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+			_ = f.Close()
+		}
+	}
+	if p := os.Getenv("WEIR_TEST_STARTED"); p != "" {
+		_ = os.WriteFile(p, []byte("1"), 0o600)
+	}
+	if p := os.Getenv("WEIR_TEST_RELEASE"); p != "" {
+		for {
+			if _, err := os.Stat(p); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	fmt.Println("installer ok")
+}
+`
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "sh")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	out, err := exec.Command("go", "build", "-o", exe, src).CombinedOutput()
+	if err != nil {
+		t.Fatalf("build test sh stub: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+const testInstallerScript = `#!/bin/sh
+if [ -n "${WEIR_TEST_SH_RECORD:-}" ]; then
+  printf '%s %s\n' "$0" "$*" >> "$WEIR_TEST_SH_RECORD"
+fi
+if [ -n "${WEIR_TEST_STARTED:-}" ]; then
+  : > "$WEIR_TEST_STARTED"
+fi
+if [ -n "${WEIR_TEST_RELEASE:-}" ]; then
+  while [ ! -f "$WEIR_TEST_RELEASE" ]; do
+    sleep 0.02
+  done
+fi
+echo "installer ok"
+`
+
+func buildTestReleaseTarball(t *testing.T, version string) []byte {
+	t.Helper()
+	files := map[string]string{
+		"weir":       "weir-" + version,
+		"install.sh": testInstallerScript,
+		"SHA256SUMS": "placeholder\n",
+		"VERSION":    version + "\n",
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testReleasePayload(srvURL, version string, body []byte) map[string]any {
+	sum := sha256.Sum256(body)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	var assets []map[string]any
+	for _, assetName := range []string{
+		selfupdate.PrefetchName(version, "amd64"),
+		selfupdate.PrefetchName(version, "arm64"),
+		"checksums.txt",
+	} {
+		assets = append(assets, map[string]any{
+			"name":                 assetName,
+			"browser_download_url": srvURL + "/dl/" + version + "/" + assetName,
+			"digest":               digest,
+			"state":                "uploaded",
+			"size":                 len(body),
+		})
+	}
+	return map[string]any{
+		"tag_name":     "v" + version,
+		"name":         "v" + version,
+		"published_at": time.Now().UTC().Format(time.RFC3339),
+		"body":         "release " + version,
+		"html_url":     srvURL + "/releases/tag/v" + version,
+		"assets":       assets,
+	}
+}
+
+type menuUpdateEnv struct {
+	root       string
+	cfgPath    string
+	recordPath string
+}
+
+func setupMenuUpdateEnv(t *testing.T, roleName, currentVersion string, releases map[string][]byte, latestVer string, failGitHub bool) *menuUpdateEnv {
+	t.Helper()
+	ensureTestShell(t)
+
+	oldVersion := buildinfo.Version
+	oldIsRoot := isRoot
+	oldDir := selfupdate.Dir
+	oldWorkDir := selfupdate.WorkDir
+	oldBase := selfupdate.Base
+	oldRoleFile := selfupdate.RoleFile
+	oldCenterCfg := selfupdate.CenterCfg
+	oldGitHub := selfupdate.GitHub
+	t.Cleanup(func() {
+		buildinfo.Version = oldVersion
+		isRoot = oldIsRoot
+		selfupdate.Dir = oldDir
+		selfupdate.WorkDir = oldWorkDir
+		selfupdate.Base = oldBase
+		selfupdate.RoleFile = oldRoleFile
+		selfupdate.CenterCfg = oldCenterCfg
+		selfupdate.GitHub = oldGitHub
+	})
+
+	root := t.TempDir()
+	selfupdate.Dir = filepath.Join(root, "update")
+	selfupdate.WorkDir = filepath.Join(root, "work")
+	selfupdate.Base = filepath.Join(root, "opt")
+	selfupdate.RoleFile = filepath.Join(root, "role")
+	selfupdate.CenterCfg = filepath.Join(root, "center.json")
+	for _, d := range []string{selfupdate.Dir, selfupdate.Base} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if roleName != "" {
+		if err := os.WriteFile(selfupdate.RoleFile, []byte(roleName+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(selfupdate.CenterCfg, []byte(`{"listen":"127.0.0.1:19810"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildinfo.Version = currentVersion
+	isRoot = func() bool { return true }
+
+	recordPath := filepath.Join(root, "installer-calls.log")
+	t.Setenv("WEIR_TEST_SH_RECORD", recordPath)
+
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failGitHub {
+			http.Error(w, "upstream down", http.StatusBadGateway)
+			return
+		}
+		switch {
+		case r.URL.Path == "/repos/shusfun/weir/releases":
+			var list []map[string]any
+			for ver, body := range releases {
+				list = append(list, testReleasePayload(srv.URL, ver, body))
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		case r.URL.Path == "/repos/shusfun/weir/releases/latest":
+			body, ok := releases[latestVer]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(testReleasePayload(srv.URL, latestVer, body))
+		case strings.HasPrefix(r.URL.Path, "/repos/shusfun/weir/releases/tags/v"):
+			ver := strings.TrimPrefix(r.URL.Path, "/repos/shusfun/weir/releases/tags/v")
+			body, ok := releases[ver]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(testReleasePayload(srv.URL, ver, body))
+		case strings.HasPrefix(r.URL.Path, "/dl/"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/dl/"), "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			body, ok := releases[parts[0]]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeContent(w, r, parts[1], time.Time{}, bytes.NewReader(body))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	selfupdate.GitHub = func() ghrelease.Client {
+		return ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host}
+	}
+
+	return &menuUpdateEnv{root: root, cfgPath: selfupdate.CenterCfg, recordPath: recordPath}
+}
+
+func (e *menuUpdateEnv) installPrevious(t *testing.T, prev string) {
+	t.Helper()
+	prevDir := filepath.Join(selfupdate.Base, "releases", prev)
+	if err := os.MkdirAll(prevDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prevDir, "weir"), []byte("prev-"+prev), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prevDir, "install.sh"), []byte(testInstallerScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("releases", prev), filepath.Join(selfupdate.Base, "previous")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+func (e *menuUpdateEnv) installerCalls() string {
+	b, _ := os.ReadFile(e.recordPath)
+	return strings.TrimSpace(string(b))
+}
+
+func TestOperatorMenuSelfUpdate(t *testing.T) {
+	t.Run("non_root_rejected", func(t *testing.T) {
+		e := setupMenuUpdateEnv(t, "standalone", "0.1.39", nil, "", false)
+		isRoot = func() bool { return false }
+		var out bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n0\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "需要 root 权限") {
+			t.Fatalf("expected non-root rejection, got:\n%s", out.String())
+		}
+		if e.installerCalls() != "" {
+			t.Fatalf("unexpected installer call: %s", e.installerCalls())
+		}
+	})
+
+	t.Run("non_script_role_rejected", func(t *testing.T) {
+		for _, role := range []string{"", "gate", "manual"} {
+			e := setupMenuUpdateEnv(t, role, "0.1.39", nil, "", false)
+			var out bytes.Buffer
+			if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n0\n"), &out); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "不是用安装脚本装的") {
+				t.Fatalf("role %q: expected rejection, got:\n%s", role, out.String())
+			}
+		}
+	})
+
+	t.Run("github_unreachable_allows_rollback", func(t *testing.T) {
+		e := setupMenuUpdateEnv(t, "standalone", "0.1.39", nil, "", true)
+		e.installPrevious(t, "0.1.38")
+		var out bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n3\ny\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		for _, want := range []string{"读取最新版本失败", "最新有效正式版：未知", "3) 切回本机上一版本 v0.1.38", "更新已完成，服务已重启"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		if calls := e.installerCalls(); !strings.Contains(calls, "standalone 127.0.0.1:19810") {
+			t.Fatalf("installer calls = %q", calls)
+		}
+		if _, err := os.Lstat(filepath.Join(selfupdate.Dir, "request.json")); !os.IsNotExist(err) {
+			t.Fatalf("request.json should not be created: %v", err)
+		}
+		if st, ok := selfupdate.ReadStatus(); !ok || st.Action != "rollback" || st.Version != "0.1.38" || st.State != "done" {
+			t.Fatalf("status = %+v, ok=%v", st, ok)
+		}
+	})
+
+	t.Run("option_1_upgrades_latest_and_exits_menu", func(t *testing.T) {
+		releases := map[string][]byte{"0.1.40": buildTestReleaseTarball(t, "0.1.40")}
+		e := setupMenuUpdateEnv(t, "standalone", "0.1.39", releases, "0.1.40", false)
+		var out bytes.Buffer
+		// 不提供额外 "0\n"：成功后必须自动退出旧进程菜单而不报错。
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n1\ny\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		for _, want := range []string{"9) 更新 / 切回版本", "1) 升级到最新正式版 v0.1.40", "更新已完成，服务已重启"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		if calls := e.installerCalls(); !strings.Contains(calls, "standalone 127.0.0.1:19810") {
+			t.Fatalf("installer calls = %q", calls)
+		}
+		if _, err := os.Lstat(filepath.Join(selfupdate.Dir, "request.json")); !os.IsNotExist(err) {
+			t.Fatalf("request.json should not be created: %v", err)
+		}
+		if st, ok := selfupdate.ReadStatus(); !ok || st.Action != "update" || st.From != "0.1.39" || st.Version != "0.1.40" || st.State != "done" {
+			t.Fatalf("status = %+v, ok=%v", st, ok)
+		}
+	})
+
+	t.Run("option_1_same_version_reinstall", func(t *testing.T) {
+		releases := map[string][]byte{"0.1.40": buildTestReleaseTarball(t, "0.1.40")}
+		e := setupMenuUpdateEnv(t, "center", "0.1.40", releases, "0.1.40", false)
+		var out bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n1\ny\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		for _, want := range []string{"1) 重新安装当前版本 v0.1.40（修复服务）", "重新安装当前版本 v0.1.40", "更新已完成，服务已重启"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		if calls := e.installerCalls(); !strings.Contains(calls, "center 127.0.0.1:19810") {
+			t.Fatalf("installer calls = %q", calls)
+		}
+		if st, ok := selfupdate.ReadStatus(); !ok || st.Action != "update" || st.From != "0.1.40" || st.Version != "0.1.40" || st.State != "done" {
+			t.Fatalf("status = %+v, ok=%v", st, ok)
+		}
+	})
+
+	t.Run("option_2_manual_version_valid_and_invalid", func(t *testing.T) {
+		releases := map[string][]byte{"0.1.40": buildTestReleaseTarball(t, "0.1.40")}
+		e := setupMenuUpdateEnv(t, "standalone", "0.1.39", releases, "0.1.40", false)
+
+		var outBad bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n2\nabc\n0\n"), &outBad); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outBad.String(), "版本号无效") || e.installerCalls() != "" {
+			t.Fatalf("invalid manual version unexpected result:\ncalls=%q\n%s", e.installerCalls(), outBad.String())
+		}
+
+		var outOK bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n2\nv0.1.40\ny\n"), &outOK); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outOK.String(), "更新已完成，服务已重启") {
+			t.Fatalf("manual v0.1.40 did not succeed:\n%s", outOK.String())
+		}
+		if st, ok := selfupdate.ReadStatus(); !ok || st.Version != "0.1.40" || st.State != "done" {
+			t.Fatalf("status = %+v, ok=%v", st, ok)
+		}
+	})
+
+	t.Run("option_3_without_previous", func(t *testing.T) {
+		releases := map[string][]byte{"0.1.40": buildTestReleaseTarball(t, "0.1.40")}
+		e := setupMenuUpdateEnv(t, "standalone", "0.1.39", releases, "0.1.40", false)
+		var out bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n3\n0\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "没有可切回的上一版本") || e.installerCalls() != "" {
+			t.Fatalf("unexpected output:\n%s", out.String())
+		}
+	})
+
+	t.Run("confirm_n_cancels_and_busy_lock_reports_err_busy", func(t *testing.T) {
+		releases := map[string][]byte{"0.1.40": buildTestReleaseTarball(t, "0.1.40")}
+		e := setupMenuUpdateEnv(t, "standalone", "0.1.39", releases, "0.1.40", false)
+
+		var outCancel bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n1\nn\n0\n"), &outCancel); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outCancel.String(), "已取消") || e.installerCalls() != "" {
+			t.Fatalf("cancel failed:\n%s", outCancel.String())
+		}
+		if _, ok := selfupdate.ReadStatus(); ok {
+			t.Fatal("cancelled update must not write status.json")
+		}
+
+		unlock, err := lockfile.TryAcquire(selfupdate.WorkDir + ".lock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		var outBusy bytes.Buffer
+		if err := RunOperatorMenu(e.cfgPath, strings.NewReader("9\n1\ny\n0\n"), &outBusy); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outBusy.String(), selfupdate.ErrBusy.Error()) || e.installerCalls() != "" {
+			t.Fatalf("busy lock should report ErrBusy:\n%s", outBusy.String())
+		}
+	})
 }

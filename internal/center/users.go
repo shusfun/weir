@@ -23,7 +23,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/link"
-	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
 	"github.com/shusfun/weir/internal/store/ent/subgrant"
@@ -39,8 +38,11 @@ func (s *Server) userRoutes(auth, admin *gin.RouterGroup) {
 	s.catalogRoutes(auth, admin)
 	s.usageRoutes(auth, admin)
 	s.credSyncRoutes(auth, admin)
+	s.authNodeRoutes(admin)
 	admin.GET("/users", s.listUsers)
 	admin.POST("/users", s.createUser)
+	admin.POST("/users/bulk-renew", s.bulkRenewUsers)
+	admin.POST("/users/bulk-disable", s.bulkDisableUsers)
 	admin.GET("/users/:uid", s.getUser)
 	admin.PATCH("/users/:uid", s.updateUser)
 	admin.DELETE("/users/:uid", s.deleteUser)
@@ -208,18 +210,10 @@ func (s *Server) applyPlan(ctx context.Context, m *ent.UserMutation, p planReque
 	if p.MonthlyReset != nil {
 		m.SetMonthlyReset(*p.MonthlyReset)
 	}
-	if p.AllNodes != nil {
-		m.SetAllNodes(*p.AllNodes)
-	}
 	if p.NodeIDs != nil {
-		ids := dedupe(*p.NodeIDs)
-		if len(ids) > 0 {
-			n, err := s.Store.Ent.Node.Query().Where(node.IDIn(ids...), node.RoleNEQ(node.RoleRelay)).Count(ctx)
-			if err != nil || n != len(ids) {
-				return errors.New("unknown_node")
-			}
+		if _, err := s.normalizeClientNodeIDs(ctx, s.Store.Ent, *p.NodeIDs); err != nil {
+			return err
 		}
-		m.SetNodeIds(ids)
 	}
 	if p.AllowChain != nil {
 		m.SetAllowChain(*p.AllowChain)
@@ -312,10 +306,11 @@ func (s *Server) createUser(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	create := s.Store.Ent.User.Create().SetEmail(email).SetPasswordHash(string(hash)).SetRole(user.RoleUser)
-	if req.AllNodes == nil {
-		create.SetAllNodes(req.NodeIDs == nil)
-	}
 	if err = s.applyPlan(ctx, create.Mutation(), req.planRequest); err != nil {
+		failure(c, 400, err.Error())
+		return
+	}
+	if err = s.applyPlanNodeAuthMutation(ctx, s.Store.Ent, nil, create.Mutation(), req.planRequest); err != nil {
 		failure(c, 400, err.Error())
 		return
 	}
@@ -405,7 +400,7 @@ func (s *Server) updateUser(c *gin.Context) {
 		failure(c, 400, "cannot_disable_self")
 		return
 	}
-	if u.Role == user.RoleAdmin && !req.keepsAllNodes(false) {
+	if u.Role == user.RoleAdmin && (!req.keepsAllNodes(false) || (req.NodeIDs != nil && (req.AllNodes == nil || !*req.AllNodes))) {
 		failure(c, 400, "admin_all_nodes")
 		return
 	}
@@ -488,8 +483,11 @@ func (s *Server) deleteUser(c *gin.Context) {
 		}
 		for _, del := range []func() error{
 			func() error {
-				_, e := tx.Credential.Delete().Where(credential.UserIDEQ(u.ID)).Exec(ctx)
-				return e
+				creds, e := tx.Credential.Query().Where(credential.UserIDEQ(u.ID)).All(ctx)
+				if e != nil {
+					return e
+				}
+				return revokeUserCredentials(ctx, tx.Client(), creds, credRevokeUserDeleted)
 			},
 			func() error { _, e := tx.Link.Delete().Where(link.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error { _, e := tx.Chain.Delete().Where(chain.UserIDEQ(u.ID)).Exec(ctx); return e },
@@ -652,8 +650,20 @@ func (s *Server) mySubscription(c *gin.Context) {
 		brand.forSubscription(nodeSetting(link, "name")).fields(link)
 	}
 	meta.headers(c, s.siteOrigin(c)+"/links")
-	c.JSON(200, meta.fields(gin.H{"quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": u.ExpiresAt, "monthly_reset": u.MonthlyReset, "next_reset": resetHint(u), "links": links,
-		"withheld": s.withheldNodes(c.Request.Context(), u)}))
+	payload := gin.H{
+		"quota":         u.Quota,
+		"unlimited":     u.Unlimited,
+		"used":          u.Used,
+		"expires_at":    u.ExpiresAt,
+		"monthly_reset": u.MonthlyReset,
+		"next_reset":    resetHint(u),
+		"links":         links,
+		"withheld":      s.withheldNodes(c.Request.Context(), u),
+	}
+	for k, v := range subscriptionStatusFields(u, u.ExpiresAt, time.Now()) {
+		payload[k] = v
+	}
+	c.JSON(200, meta.fields(payload))
 }
 
 func resetHint(u *ent.User) *time.Time {
@@ -905,11 +915,25 @@ func (s *Server) deleteLink(c *gin.Context, admin bool) {
 	if dryRun(c, dryResult{Preview: []string{"删除 " + firstNonEmpty(u.Name, u.Email) + " 的订阅链接「" + firstNonEmpty(l.Name, "订阅") + "」：这个订阅地址与它在各节点上的凭据随即失效"}}) {
 		return
 	}
-	if _, err := s.Store.Ent.Credential.Delete().Where(credential.LinkIDEQ(l.ID)).Exec(ctx); err != nil {
-		failInternal(c, 500, "delete_failed", err)
-		return
-	}
-	if err := s.Store.Ent.Link.DeleteOne(l).Exec(ctx); err != nil {
+	err := s.withUserWriteLock(ctx, u.ID, func(lockCtx context.Context) error {
+		tx, txErr := s.Store.Ent.Tx(lockCtx)
+		if txErr != nil {
+			return txErr
+		}
+		defer tx.Rollback()
+		creds, txErr := tx.Credential.Query().Where(credential.LinkIDEQ(l.ID)).All(lockCtx)
+		if txErr != nil {
+			return txErr
+		}
+		if txErr = revokeUserCredentials(lockCtx, tx.Client(), creds, credRevokeLinkDeleted); txErr != nil {
+			return txErr
+		}
+		if txErr = tx.Link.DeleteOneID(l.ID).Exec(lockCtx); txErr != nil {
+			return txErr
+		}
+		return tx.Commit()
+	})
+	if err != nil {
 		failInternal(c, 500, "delete_failed", err)
 		return
 	}
@@ -936,15 +960,31 @@ func (s *Server) rotateLink(c *gin.Context, admin bool) {
 	}
 	_ = c.ShouldBindJSON(&req)
 	ctx := c.Request.Context()
-	if _, err := l.Update().SetToken(linkToken()).Save(ctx); err != nil {
+	err := s.withUserWriteLock(ctx, u.ID, func(lockCtx context.Context) error {
+		tx, txErr := s.Store.Ent.Tx(lockCtx)
+		if txErr != nil {
+			return txErr
+		}
+		defer tx.Rollback()
+		if _, txErr = tx.Link.UpdateOneID(l.ID).SetToken(linkToken()).Save(lockCtx); txErr != nil {
+			return txErr
+		}
+		if req.Credentials {
+			creds, qErr := tx.Credential.Query().Where(credential.LinkIDEQ(l.ID)).All(lockCtx)
+			if qErr != nil {
+				return qErr
+			}
+			if rErr := revokeUserCredentials(lockCtx, tx.Client(), creds, credRevokeLinkRotated); rErr != nil {
+				return rErr
+			}
+		}
+		return tx.Commit()
+	})
+	if err != nil {
 		failInternal(c, 500, "update_failed", err)
 		return
 	}
 	if req.Credentials {
-		if _, err := s.Store.Ent.Credential.Delete().Where(credential.LinkIDEQ(l.ID)).Exec(ctx); err != nil {
-			failInternal(c, 500, "update_failed", err)
-			return
-		}
 		if err := s.SyncUser(ctx, u.ID); err != nil {
 			failInternal(c, 500, "sync_failed", err)
 			return
@@ -1448,7 +1488,11 @@ func (s *Server) deleteChain(c *gin.Context, admin bool) {
 // removeChainTx 在事务里删除链式代理、它的凭据，并从用户的链接里摘掉它。
 // 删链式、删代理的级联都经这里；提交后再调用 pruneGroupMembers 清理客户端分组。
 func removeChainTx(ctx context.Context, tx *ent.Tx, ch *ent.Chain) error {
-	if _, err := tx.Credential.Delete().Where(credential.ChainIDEQ(ch.ID)).Exec(ctx); err != nil {
+	creds, err := tx.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
+	if err != nil {
+		return err
+	}
+	if err := revokeUserCredentials(ctx, tx.Client(), creds, credRevokeChainRemoved); err != nil {
 		return err
 	}
 	if err := tx.Chain.DeleteOne(ch).Exec(ctx); err != nil {

@@ -259,8 +259,8 @@ func sameInheritedRef(left, right *contracts.InheritedRuleRef) bool {
 
 func sameCustomEntry(left, right contracts.CustomEntry) bool {
 	return left.ID == right.ID && left.Kind == right.Kind && left.Value == right.Value &&
-		left.Target == right.Target && left.Enabled == right.Enabled && left.Notice == right.Notice &&
-		sameInheritedRef(left.Inherited, right.Inherited)
+		left.Target == right.Target && left.Enabled == right.Enabled && left.Bypass == right.Bypass &&
+		left.Notice == right.Notice && sameInheritedRef(left.Inherited, right.Inherited)
 }
 
 func sameProxyGroup(left, right contracts.ProxyGroup) bool {

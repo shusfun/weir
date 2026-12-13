@@ -5,7 +5,7 @@ import { useRowAction } from "../../lib/action";
 import { useConsoleContext } from "../../lib/console-context";
 import { ObjectLink, dataObject } from "../../components/object-link";
 import { State } from "../../components/feedback";
-import { date } from "../../lib/models";
+import { shortDate, shortDateTime } from "../../lib/models";
 import { GrantSummary, GrantSyncStatus } from "./grant";
 import type { AccessCode, CodePage, Plan } from "./types";
 
@@ -76,8 +76,8 @@ export function CodeList({ plans, filters, onChange, onCreatePlan }: { plans: Pl
           </div>
         </TableCell>
         <TableCell className="whitespace-nowrap font-mono text-meta">
-          <div>创建 {date(c.created_at).slice(0, 16)}</div>
-          <small className="text-[var(--weir-ink-3)]">{c.used_at ? `领用 ${date(c.used_at).slice(0, 16)}` : c.expires_at ? `有效至 ${date(c.expires_at).slice(0, 10)}` : "长期有效"}</small>
+          <div>创建 {shortDateTime(c.created_at)}</div>
+          <small className="text-[var(--weir-ink-3)]">{c.used_at ? `领用 ${shortDateTime(c.used_at)}` : c.expires_at ? `有效至 ${shortDate(c.expires_at)}` : "长期有效"}</small>
         </TableCell>
         <TableCell className="text-right">
           {!c.used_at && !c.revoked ? (

@@ -115,6 +115,34 @@ type PublicGuestbookListing struct {
 	Total    int                   `json:"total"`
 }
 
+// PublicStatusBoardConfig defines model for PublicStatusBoardConfig.
+type PublicStatusBoardConfig struct {
+	Enabled      bool    `json:"enabled"`
+	RequireToken bool    `json:"require_token"`
+	Title        *string `json:"title,omitempty"`
+}
+
+// PublicStatusGate defines model for PublicStatusGate.
+type PublicStatusGate struct {
+	CpuPercent     *float64   `json:"cpu_percent"`
+	MemPercent     *float64   `json:"mem_percent"`
+	Online         bool       `json:"online"`
+	PublicLabel    string     `json:"public_label"`
+	Region         string     `json:"region"`
+	TrafficPercent *float64   `json:"traffic_percent"`
+	TrafficState   *string    `json:"traffic_state"`
+	Uptime24h      []*float64 `json:"uptime_24h"`
+}
+
+// PublicStatusResponse defines model for PublicStatusResponse.
+type PublicStatusResponse struct {
+	Gates []PublicStatusGate `json:"gates"`
+
+	// ObservedAt Minute-level observation timestamp.
+	ObservedAt string `json:"observed_at"`
+	Title      string `json:"title"`
+}
+
 // RetentionDocument defines model for RetentionDocument.
 type RetentionDocument struct {
 	Policy   RetentionPolicy `json:"policy"`
@@ -131,4 +159,9 @@ type RetentionPolicy struct {
 	PullDays        int `json:"pull_days"`
 	SampleHours     int `json:"sample_hours"`
 	TaskDays        int `json:"task_days"`
+}
+
+// GetPublicStatusParams defines parameters for GetPublicStatus.
+type GetPublicStatusParams struct {
+	XWeirStatusToken *string `json:"X-Weir-Status-Token,omitempty"`
 }

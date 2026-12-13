@@ -100,6 +100,7 @@ func (s *Server) agentState(c *gin.Context) {
 			failInternal(c, 500, "save_failed", err)
 			return
 		}
+		s.tasks.note("tombstone-applied", s.markTombstonesApplied(ctx, g.ID, g.AppliedRevision, time.Now().UTC()))
 	}
 	if st.ConflictPort > 0 {
 		if err = s.resolvePortConflict(ctx, g, st.ConflictPort); err != nil {

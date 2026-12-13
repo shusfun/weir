@@ -66,6 +66,16 @@ const (
 	FieldExpiresAt = "expires_at"
 	// FieldBillingNote holds the string denoting the billing_note field in the database.
 	FieldBillingNote = "billing_note"
+	// FieldProviderName holds the string denoting the provider_name field in the database.
+	FieldProviderName = "provider_name"
+	// FieldProviderURL holds the string denoting the provider_url field in the database.
+	FieldProviderURL = "provider_url"
+	// FieldRenewalCycle holds the string denoting the renewal_cycle field in the database.
+	FieldRenewalCycle = "renewal_cycle"
+	// FieldRenewalAmountMinor holds the string denoting the renewal_amount_minor field in the database.
+	FieldRenewalAmountMinor = "renewal_amount_minor"
+	// FieldRenewalCurrency holds the string denoting the renewal_currency field in the database.
+	FieldRenewalCurrency = "renewal_currency"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// Table holds the table name of the gate in the database.
@@ -101,6 +111,11 @@ var Columns = []string{
 	FieldMeterSeq,
 	FieldExpiresAt,
 	FieldBillingNote,
+	FieldProviderName,
+	FieldProviderURL,
+	FieldRenewalCycle,
+	FieldRenewalAmountMinor,
+	FieldRenewalCurrency,
 	FieldCreatedAt,
 }
 
@@ -151,6 +166,22 @@ var (
 	DefaultBillingNote string
 	// BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
 	BillingNoteValidator func(string) error
+	// DefaultProviderName holds the default value on creation for the "provider_name" field.
+	DefaultProviderName string
+	// ProviderNameValidator is a validator for the "provider_name" field. It is called by the builders before save.
+	ProviderNameValidator func(string) error
+	// DefaultProviderURL holds the default value on creation for the "provider_url" field.
+	DefaultProviderURL string
+	// ProviderURLValidator is a validator for the "provider_url" field. It is called by the builders before save.
+	ProviderURLValidator func(string) error
+	// DefaultRenewalCycle holds the default value on creation for the "renewal_cycle" field.
+	DefaultRenewalCycle string
+	// RenewalCycleValidator is a validator for the "renewal_cycle" field. It is called by the builders before save.
+	RenewalCycleValidator func(string) error
+	// DefaultRenewalCurrency holds the default value on creation for the "renewal_currency" field.
+	DefaultRenewalCurrency string
+	// RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
+	RenewalCurrencyValidator func(string) error
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 )
@@ -282,6 +313,31 @@ func ByExpiresAt(opts ...sql.OrderTermOption) OrderOption {
 // ByBillingNote orders the results by the billing_note field.
 func ByBillingNote(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBillingNote, opts...).ToFunc()
+}
+
+// ByProviderName orders the results by the provider_name field.
+func ByProviderName(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldProviderName, opts...).ToFunc()
+}
+
+// ByProviderURL orders the results by the provider_url field.
+func ByProviderURL(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldProviderURL, opts...).ToFunc()
+}
+
+// ByRenewalCycle orders the results by the renewal_cycle field.
+func ByRenewalCycle(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRenewalCycle, opts...).ToFunc()
+}
+
+// ByRenewalAmountMinor orders the results by the renewal_amount_minor field.
+func ByRenewalAmountMinor(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRenewalAmountMinor, opts...).ToFunc()
+}
+
+// ByRenewalCurrency orders the results by the renewal_currency field.
+func ByRenewalCurrency(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRenewalCurrency, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

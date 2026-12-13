@@ -33,7 +33,7 @@ func acquire(path string, flags uint32) (func(), error) {
 	if err = windows.LockFileEx(windows.Handle(f.Fd()), flags, 0, 1, 0, ol); err != nil {
 		f.Close()
 		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-			return nil, fmt.Errorf("lock busy: %s", path)
+			return nil, fmt.Errorf("%w: %s", ErrBusy, path)
 		}
 		return nil, err
 	}

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -563,7 +565,34 @@ func (s *Server) deleteSourceLocked(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req struct {
+		PreviewToken string `json:"preview_token"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		failure(c, 400, "invalid_request")
+		return
+	}
+	previewToken := strings.TrimSpace(req.PreviewToken)
+	if previewToken == "" {
+		previewToken = strings.TrimSpace(c.Query("preview_token"))
+	}
 	ctx := c.Request.Context()
+	if previewToken != "" {
+		fp, err := s.subSourceDeleteFingerprint(ctx, id)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				failure(c, 404, "source_not_found")
+				return
+			}
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
+		if err := s.verifyDeletePreviewToken(ctx, deletePreviewKindSource, id, previewToken, fp); err != nil {
+			failDetail(c, 409, "delete_preview_stale", "影响范围已变化或预览已过期，请重新预览", nil)
+			return
+		}
+	}
 	if !s.checkExitSourceDeletion(c, id, 0) {
 		return
 	}

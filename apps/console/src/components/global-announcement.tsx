@@ -1,5 +1,6 @@
 // 全局公告：登录用户与匿名公开页分别选择受众；编辑区校验通过后直接保存。
 import { useState, type SetStateAction } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useDraft } from "../lib/dirty";
 import { useQuery } from "../lib/query";
 import {
@@ -38,6 +39,11 @@ interface Document {
   announcement: Announcement;
   revision: string;
 }
+interface PublishedAnnouncementResponse {
+  announcement: PublishedNotice | null;
+  dismissed?: boolean;
+  read_revisions?: string[];
+}
 const names: Record<string, string> = { info: "通知", success: "成功", warning: "提醒", error: "重要" };
 const initial: Announcement = {
   enabled: false,
@@ -49,21 +55,16 @@ const initial: Announcement = {
   dismissible: true,
 };
 export function GlobalAnnouncement({ audience }: { audience: "authenticated" | "public" }) {
+  const queryClient = useQueryClient();
   const q = useQuery({
     queryKey: ["global-announcement", audience],
     queryFn: () =>
-      api(audience === "public" ? "/announcements/public" : "/announcements") as Promise<{
-        announcement: PublishedNotice | null;
-      }>,
+      api(audience === "public" ? "/announcements/public" : "/announcements") as Promise<PublishedAnnouncementResponse>,
     retry: false,
     refetchInterval: 30000,
   });
-  if (q.isPending)
-    return (
-      <p className="muted" role="status">
-        正在读取服务公告…
-      </p>
-    );
+  // R1-21：读取阶段不渲染占位骨架，杜绝无公告时的首屏布局跳动（CLS = 0）。
+  if (q.isPending) return null;
   if (q.isError)
     return (
       <Notice tone="warn" role="alert">
@@ -73,11 +74,36 @@ export function GlobalAnnouncement({ audience }: { audience: "authenticated" | "
         </Button>
       </Notice>
     );
-  return q.data.announcement ? (
+  const notice = q.data.announcement;
+  if (!notice) return null;
+  const authenticated = audience === "authenticated";
+  const rev = notice.notice_revision;
+  const serverDismissed =
+    authenticated &&
+    (q.data.dismissed === true ||
+      (Boolean(rev) && Array.isArray(q.data.read_revisions) && q.data.read_revisions.includes(rev!)));
+  if (serverDismissed) return null;
+  return (
     <div className="global-announcement">
-      <PublishedAnnouncement notice={q.data.announcement} scope={"global-" + audience} />
+      <PublishedAnnouncement
+        notice={notice}
+        scope={"global-" + audience}
+        persistRead={authenticated}
+        serverDismissed={serverDismissed}
+        onReadSuccess={(res) => {
+          queryClient.setQueryData<PublishedAnnouncementResponse>(["global-announcement", audience], (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  dismissed: res.dismissed,
+                  read_revisions: res.read_revisions,
+                }
+              : prev,
+          );
+        }}
+      />
     </div>
-  ) : null;
+  );
 }
 export function AnnouncementEditor() {
   const q = useQuery({ queryKey: ["announcement-admin"], queryFn: () => api("/admin/announcement") as Promise<Document>, refetchOnWindowFocus: false });
@@ -164,7 +190,7 @@ export function AnnouncementEditor() {
             </fieldset>
             <SwitchField
               label="允许关闭全局公告"
-              description="标题、正文或类型更新后重新提示；关闭偏好只保存在当前浏览器。纯文本不执行 HTML；富文本使用服务端白名单结构。"
+              description="标题、正文或类型更新后重新提示；登录用户的已读状态跨设备持久化，匿名公开页保存在当前浏览器。纯文本不执行 HTML；富文本使用服务端白名单结构。"
               checked={draft.dismissible}
               onCheckedChange={(dismissible) => change({ dismissible })}
             />

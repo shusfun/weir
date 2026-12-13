@@ -810,6 +810,16 @@ func EnabledNEQ(v bool) predicate.Node {
 	return predicate.Node(sql.FieldNEQ(FieldEnabled, v))
 }
 
+// TagsIsNil applies the IsNil predicate on the "tags" field.
+func TagsIsNil() predicate.Node {
+	return predicate.Node(sql.FieldIsNull(FieldTags))
+}
+
+// TagsNotNil applies the NotNil predicate on the "tags" field.
+func TagsNotNil() predicate.Node {
+	return predicate.Node(sql.FieldNotNull(FieldTags))
+}
+
 // ExitIDEQ applies the EQ predicate on the "exit_id" field.
 func ExitIDEQ(v int) predicate.Node {
 	return predicate.Node(sql.FieldEQ(FieldExitID, v))

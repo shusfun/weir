@@ -79,6 +79,7 @@ type CustomEntry struct {
 	Value     string            `json:"value"`
 	Target    string            `json:"target"`
 	Enabled   bool              `json:"enabled"`
+	Bypass    bool              `json:"bypass,omitempty"`
 	Notice    string            `json:"notice,omitempty"`
 	Inherited *InheritedRuleRef `json:"inherited,omitempty"`
 }
@@ -174,4 +175,5 @@ type WeirRule struct {
 	Kind   string   `json:"kind"`
 	Values []string `json:"values,omitempty"`
 	Policy string   `json:"policy"`
+	Bypass bool     `json:"bypass,omitempty"`
 }

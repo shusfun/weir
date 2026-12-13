@@ -9,6 +9,7 @@ import { lazyPage, PageSwitch, preloadWhenIdle, SlowHint, type Loader } from "./
 import { api, ApiError } from "./api";
 import { syncAccountAppearance } from "./appearance";
 import { useDocumentTitle } from "./lib/brand";
+import { PrivacyProvider } from "./lib/privacy";
 import "./style.css";
 import { GuideProvider, GuideButton, GuideIdentitySync } from "./components/guide";
 import { GateDeleteHost, closeGateDelete } from "./components/gate-delete";
@@ -235,9 +236,11 @@ function Console() {
 
 export default function Application() {
   return (
-    <GuideProvider><LoadBoundary>
-      <Routed />
-    </LoadBoundary></GuideProvider>
+    <PrivacyProvider>
+      <GuideProvider><LoadBoundary>
+        <Routed />
+      </LoadBoundary></GuideProvider>
+    </PrivacyProvider>
   );
 }
 

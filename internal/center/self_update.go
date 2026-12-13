@@ -59,7 +59,7 @@ func (s *Server) selfUpdateRoutes(admin *gin.RouterGroup) {
 // 更新服务多久没接手、root 多久没结束算卡住。root 的上限与 weir-update.service 的 TimeoutStartSec 一致，多留 1 分钟写结果。
 var (
 	updatePickup  = 60 * time.Second
-	updateTimeout = 31 * time.Minute
+	updateTimeout = selfupdate.OperationTimeout
 )
 
 // 一次更新经过的阶段。
@@ -82,7 +82,8 @@ type updateRun struct {
 	From    string `json:"from"`
 	Version string `json:"version"`
 	// Stalled：更新服务一直没接手，下次发起更新时清掉那份请求。
-	Stalled bool `json:"-"`
+	Stalled   bool   `json:"-"`
+	RequestID string `json:"-"`
 }
 
 func updateTitle(action, from, version string) string {
@@ -171,6 +172,7 @@ func (s *Server) currentUpdateRun(now time.Time) *updateRun {
 	if st.State == "queued" {
 		r := newUpdateRun(updateWaiting, jobRunning, st.Action, st.From, st.Version, st.Started)
 		r.Trace = st.TraceID
+		r.RequestID = st.ID
 		r.Step = "等更新服务接手"
 		if !hasHandoff || h.ID != st.ID {
 			return r
@@ -208,10 +210,17 @@ func (s *Server) currentUpdateRun(now time.Time) *updateRun {
 	case "failed":
 		r.Status = jobFailed
 	}
-	if st.Finished == nil && now.Sub(st.Started) > updateTimeout {
-		at := st.Started.Add(updateTimeout)
-		r.Phase, r.Status, r.Step, r.Finished, r.Progress = updateFailed, jobFailed, "", &at, nil
-		r.Error = "更新服务超过 30 分钟没有结束：请在服务器上查看 journalctl -u weir-update.service"
+	if st.Stale(now) {
+		r.Phase, r.Status, r.Step, r.Progress = updateFailed, jobFailed, "", nil
+		if st.RebootInterrupted() {
+			at := now
+			r.Finished = &at
+			r.Error = "更新服务在系统重启前中断，未完成；请重新发起更新"
+		} else {
+			at := st.Started.Add(updateTimeout)
+			r.Finished = &at
+			r.Error = "更新服务超过 30 分钟没有结束：请在服务器上查看 journalctl -u weir-update.service"
+		}
 	}
 	return r
 }
@@ -273,7 +282,7 @@ func (s *Server) postSelfUpdate(c *gin.Context) {
 		failDetail(c, 409, "self_update_unavailable", why, nil)
 		return
 	}
-	if status, ok := selfupdate.ReadStatus(); ok && !isVersionOperation(status.Action) && status.Finished == nil && status.State != "done" && status.State != "failed" {
+	if status, ok := selfupdate.ReadStatus(); ok && !isVersionOperation(status.Action) && status.Active(time.Now()) {
 		failDetail(c, 409, "self_update_running", "已有宿主操作正在执行", nil)
 		return
 	}
@@ -283,7 +292,7 @@ func (s *Server) postSelfUpdate(c *gin.Context) {
 			return
 		}
 		if r.Stalled {
-			if err := selfupdate.ClearRequest(); err != nil {
+			if err := selfupdate.ClearRequest(r.RequestID); err != nil {
 				failDetail(c, 409, "self_update_rejected", err.Error(), nil)
 				return
 			}
@@ -321,15 +330,19 @@ func (s *Server) postSelfUpdate(c *gin.Context) {
 	if req.Action == "rollback" {
 		now := time.Now().UTC()
 		prev := selfupdate.Previous()
+		if prev == "" {
+			failDetail(c, 409, "no_previous", "本机没有可切回的上一版本", nil)
+			return
+		}
 		if err := selfupdate.WriteHandoff(selfupdate.Handoff{ID: id, Action: "rollback", From: buildinfo.Version, Version: prev, Started: now, At: now}); err != nil {
 			failDetail(c, 409, "self_update_rejected", err.Error(), nil)
 			return
 		}
-		if err := selfupdate.WriteRequest(selfupdate.Request{ID: id, Action: req.Action}); err != nil {
+		if err := selfupdate.WriteRequest(selfupdate.Request{ID: id, Action: req.Action, Version: prev}); err != nil {
 			failDetail(c, 409, "self_update_rejected", err.Error(), nil)
 			return
 		}
-		s.audit(c, "system.rollback", buildinfo.Version+" → "+target, "ok")
+		s.audit(c, "system.rollback", buildinfo.Version+" → 上一版本 "+prev, "ok")
 		c.JSON(202, gin.H{"id": id})
 		return
 	}

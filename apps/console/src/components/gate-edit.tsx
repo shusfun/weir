@@ -5,39 +5,96 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogT
 import { api } from "../api";
 import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
-import { expiryDateInput, type Gate } from "../lib/core";
-import { ExpiryFields } from "./expiry-fields";
+import { expiryDateInput, type Gate, type RenewalCycle } from "../lib/core";
+import {
+  ASSETS_SUMMARY_QUERY_KEY,
+  AssetRenewDialog,
+  ExpiryFields,
+  buildAssetFieldsPatch,
+  formatMinorInput,
+  validateAssetFields,
+} from "./expiry-fields";
 
 export function GateEdit({ gate, close, saved }: { gate: Gate; close: () => void; saved: () => void }) {
   const [name, setName] = useState(gate.name);
   const [host, setHost] = useState(gate.public_host);
-  const initExp = expiryDateInput(gate);
-  const [expiresAt, setExpiresAt] = useState(initExp);
+  const [baselineExpDate, setBaselineExpDate] = useState(() => expiryDateInput(gate));
+  const [baselineExpAt, setBaselineExpAt] = useState<string | null>(() => gate.expires_at ?? null);
+  const [baselineGate, setBaselineGate] = useState<Gate>(gate);
+  const [expiresAt, setExpiresAt] = useState(baselineExpDate);
   const [billingNote, setBillingNote] = useState(gate.billing_note ?? "");
+  const [providerName, setProviderName] = useState(gate.provider_name ?? "");
+  const [providerUrl, setProviderUrl] = useState(gate.provider_url ?? "");
+  const [renewalCycle, setRenewalCycle] = useState<RenewalCycle | "">(gate.renewal_cycle ?? "");
+  const [renewalAmountInput, setRenewalAmountInput] = useState(() =>
+    formatMinorInput(gate.renewal_amount_minor, gate.renewal_currency),
+  );
+  const [renewalCurrency, setRenewalCurrency] = useState((gate.renewal_currency ?? "").toUpperCase());
+  const [renewOpen, setRenewOpen] = useState(false);
+
+  const assetDraft = {
+    providerName,
+    providerUrl,
+    renewalCycle,
+    renewalAmountInput,
+    renewalCurrency,
+  };
+
   const buildPatch = () => {
     const patch: Record<string, unknown> = {};
-    if (name.trim() !== gate.name) patch.name = name.trim();
-    if (host.trim() !== gate.public_host) patch.public_host = host.trim();
-    if (expiresAt !== initExp) patch.expires_at = expiresAt || null;
-    if (billingNote.trim() !== (gate.billing_note ?? "")) patch.billing_note = billingNote.trim();
+    if (name.trim() !== baselineGate.name) patch.name = name.trim();
+    if (host.trim() !== baselineGate.public_host) patch.public_host = host.trim();
+    if (expiresAt !== baselineExpDate) patch.expires_at = expiresAt || null;
+    if (billingNote.trim() !== (baselineGate.billing_note ?? "")) patch.billing_note = billingNote.trim();
+    Object.assign(patch, buildAssetFieldsPatch(assetDraft, baselineGate));
     return patch;
   };
+
   const save = useFormAction(() => api("/admin/gates/" + gate.id, "PATCH", buildPatch()), {
-    fields: { invalid_name: "name", invalid_public_host: "public_host", public_host_not_public: "public_host", public_host_unresolved: "public_host", public_host_lookup_failed: "public_host", invalid_expires_at: "expires_at", invalid_billing_note: "billing_note" },
-    invalidate: [["notices"], ["gates"]],
+    fields: {
+      invalid_name: "name",
+      invalid_public_host: "public_host",
+      public_host_not_public: "public_host",
+      public_host_unresolved: "public_host",
+      public_host_lookup_failed: "public_host",
+      invalid_expires_at: "expires_at",
+      invalid_billing_note: "billing_note",
+      invalid_provider_name: "provider_name",
+      invalid_provider_url: "provider_url",
+      invalid_renewal_cycle: "renewal_cycle",
+      invalid_renewal_amount: "renewal_amount_minor",
+      invalid_renewal_currency: "renewal_currency",
+      invalid_renewal_pricing: "renewal_amount_minor",
+    },
+    invalidate: [["notices"], ["gates"], ASSETS_SUMMARY_QUERY_KEY],
     onSuccess: saved,
   });
+
   useConsoleContext({
     object: { type: "gate", name: gate.name, id: gate.id },
     dialog: { title: "编辑 VPS" },
     form: [field("name", "名称", name), field("public_host", "公网地址", host), field("expires_at", "到期日期", expiresAt || "未设置")],
   });
+
+  const handleSubmit = (formEl: HTMLFormElement) => {
+    const localErrors = validateAssetFields(assetDraft);
+    if (Object.keys(localErrors).length > 0) {
+      formEl.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+      return;
+    }
+    if (Object.keys(buildPatch()).length === 0) {
+      close();
+      return;
+    }
+    void save.submit();
+  };
+
   return (
     <Dialog open onOpenChange={(o) => !o && !save.busy && close()}>
       <DialogContent size="md">
         <DialogTitle>编辑 {gate.name}</DialogTitle>
-        <DialogDescription>改名称与公网地址不会重启内核（客户端更新订阅后生效）；仅改到期日期与财务备注不下发、不重载配置。</DialogDescription>
-        <Form busy={save.busy} errors={save.errors} onSubmit={() => { if (Object.keys(buildPatch()).length === 0) close(); else void save.submit(); }}>
+        <DialogDescription>改名称与公网地址不会重启内核（客户端更新订阅后生效）；仅改到期日期、服务商或财务字段不下发、不重载配置。</DialogDescription>
+        <Form busy={save.busy} errors={save.errors} onSubmit={(e) => handleSubmit(e.currentTarget)}>
           <FormSection title="基本信息">
             <Field label="名称" name="name"><Input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field>
             <Field
@@ -56,12 +113,29 @@ export function GateEdit({ gate, close, saved }: { gate: Gate; close: () => void
               <Input value={host} placeholder={gate.public_host_hint} onChange={(e) => setHost(e.target.value)} />
             </Field>
           </FormSection>
-          <FormSection title="到期与财务备注">
+          <FormSection
+            title="到期、服务商与财务"
+            actions={
+              <Button type="button" size="sm" variant="outline" disabled={save.busy} onClick={() => setRenewOpen(true)}>
+                我已续费
+              </Button>
+            }
+          >
             <ExpiryFields
               expiresAt={expiresAt}
               onExpiresAt={setExpiresAt}
               billingNote={billingNote}
               onBillingNote={setBillingNote}
+              providerName={providerName}
+              onProviderName={setProviderName}
+              providerUrl={providerUrl}
+              onProviderUrl={setProviderUrl}
+              renewalCycle={renewalCycle}
+              onRenewalCycle={setRenewalCycle}
+              renewalAmountInput={renewalAmountInput}
+              onRenewalAmountInput={setRenewalAmountInput}
+              renewalCurrency={renewalCurrency}
+              onRenewalCurrency={setRenewalCurrency}
               disabled={save.busy}
             />
           </FormSection>
@@ -70,6 +144,41 @@ export function GateEdit({ gate, close, saved }: { gate: Gate; close: () => void
             <Button type="submit" disabled={save.busy} busy={save.busy} busyText="正在保存…">保存</Button>
           </DialogFooter>
         </Form>
+        {renewOpen && (
+          <AssetRenewDialog
+            target={{
+              kind: "gate",
+              id: gate.id,
+              name: name.trim() || gate.name,
+              expires_at: baselineExpAt,
+              expires_date: baselineExpDate,
+              expiry_status: baselineGate.expiry_status,
+              expiry_days_left: baselineGate.expiry_days_left,
+              renewal_cycle: renewalCycle,
+              renewal_amount_minor: baselineGate.renewal_amount_minor,
+              renewal_currency: renewalCurrency || baselineGate.renewal_currency,
+              provider_name: providerName.trim() || baselineGate.provider_name,
+              provider_url: providerUrl.trim() || baselineGate.provider_url,
+            }}
+            close={() => setRenewOpen(false)}
+            onRenewed={(updated) => {
+              const nextGate = updated as Gate;
+              const nextDate = expiryDateInput(nextGate);
+              setBaselineGate(nextGate);
+              setBaselineExpAt(nextGate.expires_at ?? null);
+              setBaselineExpDate(nextDate);
+              setExpiresAt(nextDate);
+            }}
+            onConflictRefresh={async () => {
+              const fresh = (await api("/admin/gates/" + gate.id)) as Gate;
+              const freshDate = expiryDateInput(fresh);
+              setBaselineGate(fresh);
+              setBaselineExpAt(fresh.expires_at ?? null);
+              setBaselineExpDate(freshDate);
+              setExpiresAt(freshDate);
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

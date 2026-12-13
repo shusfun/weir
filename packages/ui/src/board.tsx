@@ -1,9 +1,11 @@
 // 画板反复出现的形态。页面只传入真实数据；数量、地址、版本缺失显示「未知」，不补示例。
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { cn } from "cn";
 import { CopyButton } from "./copy-button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog";
 import { Sheet, SheetContent } from "./overlay";
+import { PrivacyEyeIcon } from "./privacy-icon";
 
 type FlowStatus = "complete" | "current" | "upcoming" | "fail" | "unknown";
 
@@ -100,23 +102,17 @@ function LaneMap({
 
 // 订阅链接票据（设计稿 CLinks）：左边是名称、最近拉取时间、地址、21 天拉取条；右边是撕口存根，放二维码和复制。
 // days 是近 21 天每天的拉取结果（从旧到新）；缺失时整排画成未知，不画成没拉过。
-function Ticket({
-  name,
-  meta,
-  url,
-  qr,
-  last,
-  tone = "unknown",
-  days,
-  note = "最近 21 天的拉取",
-  actions,
-  stub,
-  className,
-}: {
+type TicketProps = {
   name: ReactNode;
   meta?: ReactNode;
   url?: string | null;
   qr?: ReactNode;
+  /** 点击二维码放大弹窗标题；默认「扫码导入」 */
+  qrZoomTitle?: ReactNode;
+  /** 隐私遮罩；传入 true 显示默认遮罩，或传入自定义节点；点击后揭开二维码 */
+  qrMask?: ReactNode;
+  /** 禁用态视觉样式 */
+  disabled?: boolean;
   /** 右上角最近一次拉取的时间 */
   last?: ReactNode;
   tone?: "ok" | "warn" | "bad" | "unknown";
@@ -125,32 +121,112 @@ function Ticket({
   actions?: ReactNode;
   /** 存根里二维码下方的按钮（默认复制） */
   stub?: ReactNode;
+  /** 底部扩展区（如凭据折叠明细） */
+  footer?: ReactNode;
   className?: string;
-}) {
+};
+
+function Ticket({
+  name,
+  meta,
+  url,
+  qr,
+  qrZoomTitle,
+  qrMask,
+  disabled,
+  last,
+  tone = "unknown",
+  days,
+  note = "最近 21 天的拉取",
+  actions,
+  stub,
+  footer,
+  className,
+}: TicketProps) {
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const hasMask = Boolean(qrMask);
+
+  useEffect(() => {
+    if (!hasMask) setRevealed(false);
+  }, [hasMask]);
+
+  useEffect(() => {
+    if (disabled || !qr) setZoomOpen(false);
+  }, [disabled, qr]);
+
+  const masked = hasMask && !revealed;
+
   return (
-    <article data-slot="ticket" className={cn("weir-ticket", className)}>
-      <div className="weir-ticket-main">
-        <div className="flex items-center justify-between gap-[var(--weir-gap-9)]">
-          <b className="truncate text-headline">{name}</b>
-          <span className="flex shrink-0 items-center gap-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">
-            <span className="weir-lamp" data-size="sm" data-tone={tone} />
-            {last ?? "未拉取"}
-          </span>
-        </div>
-        {meta && <div className="mt-[var(--weir-gap-3)] truncate text-fine text-[var(--weir-ink-3)]">{meta}</div>}
-        <div className="weir-ticket-url">{url ?? "地址未知"}</div>
-        {days && days.length > 0 && (
-          <div className="weir-ticket-days" role="img" aria-label="最近 21 天的拉取">
-            {Array.from({ length: 21 }, (_, k) => <i key={k} data-day={days[k] ?? "none"} />)}
+    <article data-slot="ticket" data-disabled={disabled || undefined} aria-disabled={disabled || undefined} className={cn("weir-ticket", className)}>
+      <div className="weir-ticket-body">
+        <div className="weir-ticket-main">
+          <div className="flex items-center justify-between gap-[var(--weir-gap-9)]">
+            <b className="truncate text-headline">{name}</b>
+            <span className="flex shrink-0 items-center gap-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">
+              <span className="weir-lamp" data-size="sm" data-tone={tone} />
+              {last ?? "未拉取"}
+            </span>
           </div>
-        )}
-        {note && <div className="mt-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">{note}</div>}
-        {actions && <div className="weir-ticket-actions">{actions}</div>}
+          {meta && <div className="mt-[var(--weir-gap-3)] truncate text-fine text-[var(--weir-ink-3)]">{meta}</div>}
+          <div className="weir-ticket-url">{url ?? "地址未知"}</div>
+          {days && days.length > 0 && (
+            <div className="weir-ticket-days" role="img" aria-label="最近 21 天的拉取">
+              {Array.from({ length: 21 }, (_, k) => <i key={k} data-day={days[k] ?? "none"} />)}
+            </div>
+          )}
+          {note && <div className="mt-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">{note}</div>}
+          {actions && <div className="weir-ticket-actions">{actions}</div>}
+        </div>
+        <div className="weir-ticket-stub">
+          {qr ? (
+            <button
+              type="button"
+              className="weir-ticket-qr weir-press"
+              disabled={disabled}
+              aria-label={masked ? "显示二维码" : "放大二维码"}
+              onClick={() => {
+                if (masked) {
+                  setRevealed(true);
+                } else {
+                  setZoomOpen(true);
+                }
+              }}
+            >
+              <span className="weir-ticket-qr-code" data-masked={masked || undefined} aria-hidden={masked || undefined}>
+                {qr}
+              </span>
+              {masked && (
+                <span className="weir-ticket-qr-mask">
+                  {qrMask === true ? (
+                    <span className="weir-ticket-qr-mask-default">
+                      <PrivacyEyeIcon masked />
+                      <span>点击查看</span>
+                    </span>
+                  ) : (
+                    qrMask
+                  )}
+                </span>
+              )}
+            </button>
+          ) : (
+            <span className="text-fine text-[var(--weir-ink-3)]">已停用</span>
+          )}
+          {stub ?? (url && <CopyButton value={url} size="sm">复制</CopyButton>)}
+        </div>
       </div>
-      <div className="weir-ticket-stub">
-        {qr ?? <span className="text-fine text-[var(--weir-ink-3)]">已停用</span>}
-        {stub ?? (url && <CopyButton value={url} size="sm">复制</CopyButton>)}
-      </div>
+      {footer && <div className="weir-ticket-footer">{footer}</div>}
+      {qr && (
+        <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
+          <DialogContent size="sm">
+            <DialogHeader>
+              <DialogTitle>{qrZoomTitle ?? "扫码导入"}</DialogTitle>
+              {name && <DialogDescription>{name}</DialogDescription>}
+            </DialogHeader>
+            <div className="weir-ticket-qr-zoom">{qr}</div>
+          </DialogContent>
+        </Dialog>
+      )}
     </article>
   );
 }
@@ -264,3 +340,4 @@ function DraftRecheck({
 }
 
 export { BulkBar, ChoiceBoard, DraftRecheck, FlowBoard, LaneMap, PipelineBoard, PhoneFrame, ThemeSwatch, Ticket, TraceSheet, VersionCell };
+export type { TicketProps };

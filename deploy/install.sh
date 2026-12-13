@@ -29,6 +29,14 @@ stop_units() {
 
 if [ "$action" = uninstall ]; then
  purge=${2:-}
+ if [ -d "$(dirname -- "$lib")" ]; then
+  exec 8>"${lib}-update-work.lock"
+  flock -n 8 || { echo 'Another update or installation is running' >&2; exit 1; }
+ fi
+ if [ -d /run/lock ]; then
+  exec 9>/run/lock/weir-install.lock
+  flock -n 9 || { echo 'Another installation is running' >&2; exit 1; }
+ fi
  stop_units
  systemctl stop weir-update.service >/dev/null 2>&1 || true
  systemctl disable --now weir-install-recover.service >/dev/null 2>&1 || true
@@ -37,7 +45,7 @@ if [ "$action" = uninstall ]; then
  rm -f /usr/local/bin/weir
  rm -rf "$base" /usr/local/lib/weir
  if [ "$purge" = --purge ]; then
-  rm -rf "$etc" "$lib"
+  rm -rf "$etc" "$lib" "${lib}-update-work" "${lib}-update-work.lock"
   echo 'Removed program, configuration and data. A PostgreSQL weir schema or Redis weir:* keys, if used, are not touched.'
  else
   echo "Removed program and services. Kept configuration and data: $etc $lib"
@@ -51,7 +59,7 @@ cd "$package"
 sha256sum -c SHA256SUMS >/dev/null
 version=$(cat VERSION)
 case "$version" in ''|.|..|*[!a-zA-Z0-9._-]*) echo 'invalid version' >&2; exit 1;; esac
-install -d -m 0755 /run/lock
+[ -d /run/lock ] || mkdir -p /run/lock
 exec 9>/run/lock/weir-install.lock
 flock -n 9 || { echo 'Another installation is running' >&2; exit 1; }
 # A killed installer cannot run its EXIT trap. Recover its durable snapshot
@@ -64,6 +72,9 @@ fi
 if [ -f "$etc/role" ]; then
  installed=$(cat "$etc/role")
  if [ "$installed" = standalone ]; then role=standalone; fi
+ if [ "$installed" = gate ] && [ "$role" = standalone ] && { [ -e "$etc/gate/agent.json" ] || [ -L "$etc/gate/agent.json" ]; }; then
+  echo "This Gate is already paired ($etc/gate/agent.json); uninstall first before installing standalone" >&2; exit 1
+ fi
  if [ "$installed" != "$role" ] && [ "$role" != standalone ]; then
   echo "This machine is installed as $installed; uninstall first or install standalone" >&2; exit 1
  fi
@@ -179,6 +190,7 @@ done
 if [ -f "$snapshot/role" ]; then cp -p "$snapshot/role" "$etc/role"; else rm -f "$etc/role"; fi
 if [ -f "$snapshot/install.sh" ]; then cp -p "$snapshot/install.sh" /usr/local/lib/weir/install.sh; fi
 systemctl daemon-reload
+systemctl reset-failed weir-update.path weir-update.service >/dev/null 2>&1 || true
 if [ -f "$snapshot/enabled" ]; then while read -r unit; do systemctl enable "$unit" >/dev/null 2>&1 || true; done < "$snapshot/enabled"; fi
 failed=false
 if [ -f "$snapshot/active" ]; then
@@ -246,7 +258,8 @@ if [ "$has_center" = true ]; then
  install -d -m 0755 -o root -g root "$base/center-laya"
  # 自更新：中心写请求、读进度（组 weir-center 可写）；root 的 weir-update 执行，解包目录只有 root 能进。
  install -d -m 2770 -o root -g weir-center "$lib/update"
- install -d -m 0700 "$lib/update-work"
+ install -d -m 0700 "${lib}-update-work"
+ rmdir "$lib/update-work" >/dev/null 2>&1 || true
  install -d -m 0755 -o weir-center -g weir-center "$lib/dsh/runtime"
  install -d -m 2750 -o weir-center -g weir-dsh "$lib/dsh/control" "$lib/dsh/control/jobs"
  install -d -m 2750 -o weir-dsh -g weir-dsh "$lib/dsh/status" "$lib/dsh/status/jobs"
@@ -495,6 +508,9 @@ fi
 printf '%s\n' "$role" > "$etc/role"
 chmod 0644 "$etc/role"
 systemctl daemon-reload
+if [ "$has_center" = true ]; then
+ systemctl reset-failed weir-update.path weir-update.service >/dev/null 2>&1 || true
+fi
 for unit in $active; do
  systemctl enable "$unit" >/dev/null
  systemctl restart "$unit" || rollback

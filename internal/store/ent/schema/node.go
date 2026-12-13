@@ -29,6 +29,7 @@ func (Node) Fields() []ent.Field {
 		field.Int("edge_pool_id").Optional().Nillable(),
 		field.String("edge_mode").MaxLen(16).Default("off"),
 		field.Bool("enabled").Default(true),
+		field.JSON("tags", []string{}).Optional(),
 		field.Int("exit_id"),
 		field.Time("created_at").Default(time.Now).Immutable(),
 	}

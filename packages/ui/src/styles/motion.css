@@ -467,6 +467,14 @@
 
 @layer components {
   .weir-theme-icon path { transition: d var(--weir-mid) var(--weir-ease); }
+  .weir-privacy-icon { display: inline-block; width: var(--weir-icon); height: var(--weir-icon); flex-shrink: 0; transition: scale var(--weir-fast) var(--weir-ease); }
+  .weir-privacy-icon path { transition: d var(--weir-mid) var(--weir-ease), opacity var(--weir-fast) var(--weir-ease); }
+  .weir-privacy-icon-pupil { opacity: 1; }
+  .weir-privacy-icon[data-masked] .weir-privacy-icon-pupil { opacity: 0; }
+  .weir-privacy-icon-lash { opacity: 0; }
+  .weir-privacy-icon[data-masked] .weir-privacy-icon-lash { opacity: 1; }
+  :is(button, a, [role="button"]):not(:disabled):is(:hover, :focus-visible) > .weir-privacy-icon,
+  .weir-privacy-icon:hover { scale: 1.09; }
   .weir-button svg { transition: translate var(--weir-fast) var(--weir-ease), scale var(--weir-fast) var(--weir-ease); }
   .weir-button:not(:disabled):is(:hover, :focus-visible) svg { translate: 0 -1px; scale: 1.09; }
   .weir-button:not(:disabled):active svg { translate: 0 1px; scale: .93; }
@@ -493,12 +501,20 @@
   button.weir-folder:focus-visible .weir-folder-file { transform: rotate(var(--tilt, 0deg)) translateY(-5px); }
   button.weir-folder-compact { cursor: pointer; }
   [data-motion="lite"] .weir-button:not(:disabled):is(:hover, :focus-visible, :active) svg { translate: none; scale: none; }
+  [data-motion="lite"] .weir-privacy-icon,
+  [data-motion="lite"] .weir-privacy-icon path,
+  [data-motion="lite"] :is(button, a, [role="button"]):is(:hover, :focus-visible) > .weir-privacy-icon,
+  [data-motion="lite"] .weir-privacy-icon:hover { scale: none; transition-duration: 1ms; }
   [data-motion="lite"] button.weir-folder .weir-folder-front { transform: none; }
   [data-motion="lite"] button.weir-folder .weir-folder-file { transform: rotate(var(--tilt, 0deg)); }
   [data-motion="lite"] button.weir-folder:is(:hover, :focus-visible, [aria-expanded="true"]) .weir-folder-front { border-color: var(--weir-focus); }
   [data-motion="lite"] .weir-folder-slot .weir-folder-slot-plus { transform: none; }
   @media (prefers-reduced-motion: reduce) {
     .weir-button:not(:disabled):is(:hover, :focus-visible, :active) svg { translate: none; scale: none; }
+    .weir-privacy-icon,
+    .weir-privacy-icon path,
+    :is(button, a, [role="button"]):is(:hover, :focus-visible) > .weir-privacy-icon,
+    .weir-privacy-icon:hover { scale: none; transition-duration: 1ms; }
     button.weir-folder .weir-folder-front { transform: none; }
     button.weir-folder .weir-folder-file { transform: rotate(var(--tilt, 0deg)); }
     button.weir-folder:is(:hover, :focus-visible, [aria-expanded="true"]) .weir-folder-front { border-color: var(--weir-focus); }

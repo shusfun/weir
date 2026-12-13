@@ -337,7 +337,7 @@ func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
 	delete(v, "link")
 	v["id"], v["gate_id"], v["owner_user_id"], v["tag"], v["enabled"], v["policy_type"], v["created_at"] = e.ID, e.GateID, e.OwnerUserID, e.Tag, e.Enabled, e.PolicyType, e.CreatedAt
 	v["pin_mode"], v["pinned_gate_id"], v["pinned_gate_name"], v["policy_version"] = string(e.PinMode), e.PinnedGateID, e.PinnedGateName, e.PolicyVersion
-	applyExpiryViewFields(v, e.ExpiresAt, e.BillingNote, r.now)
+	applyExpiryViewFields(v, e.ExpiresAt, r.now)
 	v["label"] = exitKindLabel(string(e.Kind))
 	v["references"], err = r.exitReferences(e.ID)
 	if err != nil {
@@ -370,12 +370,18 @@ func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
 
 func stripNonAdminExitFields(v gin.H) gin.H {
 	delete(v, "billing_note")
+	delete(v, "provider_name")
+	delete(v, "provider_url")
+	delete(v, "renewal_cycle")
+	delete(v, "renewal_amount_minor")
+	delete(v, "renewal_currency")
 	return v
 }
 
 func (s *Server) exitRoutes(auth, admin *gin.RouterGroup) {
 	auth.POST("/me/exit-link-preview", s.previewExitLink)
 	admin.POST("/exits/:eid/credentials", s.revealExitCredentials)
+	admin.POST("/exits/:eid/renew", s.renewExit)
 	for _, entry := range []struct {
 		g     *gin.RouterGroup
 		base  string
@@ -392,7 +398,9 @@ func (s *Server) exitRoutes(auth, admin *gin.RouterGroup) {
 					failInternal(c, 503, "query_failed", err)
 					return
 				}
-				if !a {
+				if a {
+					exitAssetAdminFields(v, e)
+				} else {
 					stripNonAdminExitFields(v)
 				}
 				c.JSON(200, v)
@@ -457,7 +465,9 @@ func (s *Server) listExits(c *gin.Context, admin bool) {
 			failInternal(c, 503, "query_failed", err)
 			return
 		}
-		if !admin {
+		if admin {
+			exitAssetAdminFields(v, e)
+		} else {
 			stripNonAdminExitFields(v)
 		}
 		items = append(items, v)
@@ -546,13 +556,23 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 	if pureMetadataReq {
 		for k := range req {
 			switch k {
-			case "remark", "expires_at", "billing_note":
+			case "remark", "expires_at", "billing_note", "provider_name", "provider_url", "renewal_cycle", "renewal_amount_minor", "renewal_currency":
 			default:
 				pureMetadataReq = false
 			}
 		}
 	}
 	if pureMetadataReq {
+		if !admin && hasAnyAdminAssetKey(req) {
+			outcome = errors.New("forbidden")
+			failDetail(c, 403, "forbidden", "财务与资产字段仅管理员可设置", nil)
+			return
+		}
+		if !exitKindRenewable(old.Kind) && hasAnyExpiryOrAssetKey(req) {
+			outcome = errors.New("invalid_expiry_target")
+			failDetail(c, 400, "invalid_expiry_target", "直连、拦截、内部节点与订阅源出口不单独设置到期或资产信息", nil)
+			return
+		}
 		var remarkVal string
 		_, hasRemark := req["remark"]
 		if hasRemark {
@@ -577,11 +597,6 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		var billingNoteVal string
 		rawNote, hasNote := req["billing_note"]
 		if hasNote {
-			if !admin {
-				outcome = errors.New("forbidden")
-				failDetail(c, 403, "forbidden", "财务备注仅管理员可设置", nil)
-				return
-			}
 			if strings.TrimSpace(string(rawNote)) != "null" {
 				var noteInput string
 				if json.Unmarshal(rawNote, &noteInput) != nil {
@@ -598,9 +613,10 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 				billingNoteVal = note
 			}
 		}
-		if hasExp && parsedExp != nil && (old.Kind == entexit.KindFreedom || old.Kind == entexit.KindBlackhole || old.Kind == entexit.KindNode) {
-			outcome = errors.New("invalid_expiry_target")
-			failDetail(c, 400, "invalid_expiry_target", "直连、拦截与内部节点出口不单独设置到期时间", nil)
+		assets, hasAssets, assetErr := parseAssetFields(req, exitAssetFieldsOf(old))
+		if assetErr != nil {
+			outcome = assetErr
+			failErr(c, 400, assetErr)
 			return
 		}
 		if dryRun(c, dryResult{Preview: []string{"保存出口备注与到期资料；不触发重测或配置重载"}}) {
@@ -623,8 +639,8 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 				}
 				return getErr
 			}
-			if hasExp && parsedExp != nil && (freshOld.Kind == entexit.KindFreedom || freshOld.Kind == entexit.KindBlackhole || freshOld.Kind == entexit.KindNode) {
-				return newExitPinError(400, "invalid_expiry_target", "直连、拦截与内部节点出口不单独设置到期时间")
+			if !exitKindRenewable(freshOld.Kind) && hasAnyExpiryOrAssetKey(req) {
+				return newExitPinError(400, "invalid_expiry_target", "直连、拦截、内部节点与订阅源出口不单独设置到期或资产信息")
 			}
 			upd := tx.Exit.UpdateOneID(freshOld.ID)
 			if hasRemark {
@@ -639,6 +655,9 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			}
 			if hasNote {
 				upd.SetBillingNote(billingNoteVal)
+			}
+			if hasAssets {
+				applyAssetFieldsToExitUpdate(upd, assets)
 			}
 			u, saveErr := upd.Save(lockCtx)
 			if saveErr != nil {
@@ -667,7 +686,9 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			failInternal(c, 503, "query_failed", qErr)
 			return
 		}
-		if !admin {
+		if admin {
+			exitAssetAdminFields(v, saved)
+		} else {
 			stripNonAdminExitFields(v)
 		}
 		v["applications"] = []exitApplyResult{}
@@ -801,52 +822,66 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		failDetail(c, 409, "exit_pending_rebind", "原绑定入口 VPS 已删除，请先重新绑定新入口 VPS 或改为不限制后才能启用", nil)
 		return
 	}
+	if !admin && hasAnyAdminAssetKey(req) {
+		outcome = errors.New("forbidden")
+		failDetail(c, 403, "forbidden", "财务与资产字段仅管理员可设置", nil)
+		return
+	}
+	targetRenewable := exitKindRenewable(entexit.Kind(spec.Kind))
+	if !targetRenewable && hasAnyExpiryOrAssetKey(req) {
+		outcome = errors.New("invalid_expiry_target")
+		failDetail(c, 400, "invalid_expiry_target", "直连、拦截、内部节点与订阅源出口不单独设置到期或资产信息", nil)
+		return
+	}
 	var expiresAt *time.Time
 	billingNote := ""
-	if old != nil {
-		if old.ExpiresAt != nil {
-			t := *old.ExpiresAt
-			expiresAt = &t
+	var assets assetFields
+	hasAssets := false
+	if targetRenewable {
+		if old != nil {
+			if old.ExpiresAt != nil {
+				t := *old.ExpiresAt
+				expiresAt = &t
+			}
+			billingNote = old.BillingNote
 		}
-		billingNote = old.BillingNote
-	}
-	hasExp, parsedExp, expErr := parseExpiryInput(req, "expires_at")
-	if expErr != nil {
-		outcome = expErr
-		failErr(c, 400, expErr)
-		return
-	}
-	if hasExp {
-		expiresAt = parsedExp
-	}
-	if expiresAt != nil && (spec.Kind == "freedom" || spec.Kind == "blackhole" || spec.Kind == "node") {
-		outcome = errors.New("invalid_expiry_target")
-		failDetail(c, 400, "invalid_expiry_target", "直连、拦截与内部节点出口不单独设置到期时间", nil)
-		return
-	}
-	if rawNote, hasNote := req["billing_note"]; hasNote {
-		if !admin {
-			outcome = errors.New("forbidden")
-			failDetail(c, 403, "forbidden", "财务备注仅管理员可设置", nil)
+		hasExp, parsedExp, expErr := parseExpiryInput(req, "expires_at")
+		if expErr != nil {
+			outcome = expErr
+			failErr(c, 400, expErr)
 			return
 		}
-		if strings.TrimSpace(string(rawNote)) == "null" {
-			billingNote = ""
-		} else {
-			var noteInput string
-			if json.Unmarshal(rawNote, &noteInput) != nil {
-				outcome = errors.New("invalid_billing_note")
-				failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
-				return
-			}
-			note, noteErr := validateBillingNote(noteInput)
-			if noteErr != nil {
-				outcome = noteErr
-				failErr(c, 400, noteErr)
-				return
-			}
-			billingNote = note
+		if hasExp {
+			expiresAt = parsedExp
 		}
+		if rawNote, hasNote := req["billing_note"]; hasNote {
+			if strings.TrimSpace(string(rawNote)) == "null" {
+				billingNote = ""
+			} else {
+				var noteInput string
+				if json.Unmarshal(rawNote, &noteInput) != nil {
+					outcome = errors.New("invalid_billing_note")
+					failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
+					return
+				}
+				note, noteErr := validateBillingNote(noteInput)
+				if noteErr != nil {
+					outcome = noteErr
+					failErr(c, 400, noteErr)
+					return
+				}
+				billingNote = note
+			}
+		}
+		var assetErr error
+		assets, hasAssets, assetErr = parseAssetFields(req, exitAssetFieldsOf(old))
+		if assetErr != nil {
+			outcome = assetErr
+			failErr(c, 400, assetErr)
+			return
+		}
+	} else if old != nil && (old.ExpiresAt != nil || old.BillingNote != "" || exitAssetFieldsOf(old).hasAny()) {
+		hasAssets = true
 	}
 	var err error
 	refs := []gin.H{}
@@ -984,6 +1019,11 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 				return txErr
 			}
 		}
+		if curOld != nil {
+			if _, hasKind := req["kind"]; !hasKind && !exitKindRenewable(curOld.Kind) && hasAnyExpiryOrAssetKey(req) {
+				return newExitPinError(400, "invalid_expiry_target", "直连、拦截、内部节点与订阅源出口不单独设置到期或资产信息")
+			}
+		}
 		if curOld != nil && curOld.PinMode == entexit.PinModePendingRebind && pinMode == entexit.PinModePendingRebind && enabled {
 			return newExitPinError(409, "exit_pending_rebind", "原绑定入口 VPS 已删除，请先重新绑定新入口 VPS 或改为不限制后才能启用")
 		}
@@ -1004,6 +1044,9 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			} else {
 				upd.ClearExpiresAt()
 			}
+			if hasAssets {
+				applyAssetFieldsToExitUpdate(upd, assets)
+			}
 			savedExit, txErr = upd.Save(runCtx)
 			if txErr != nil {
 				return txErr
@@ -1018,6 +1061,9 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 				upd.SetExpiresAt(*expiresAt)
 			} else {
 				upd.ClearExpiresAt()
+			}
+			if hasAssets || curOld == nil {
+				applyAssetFieldsToExitUpdate(upd, assets)
 			}
 			if pinnedGateID != nil {
 				upd.SetPinnedGateID(*pinnedGateID)
@@ -1152,7 +1198,9 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	if !admin {
+	if admin {
+		exitAssetAdminFields(v, e)
+	} else {
 		stripNonAdminExitFields(v)
 	}
 	v["applications"] = applications

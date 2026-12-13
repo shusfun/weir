@@ -670,6 +670,12 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(gateTrafficKind, gateTrafficConfigKind), resource.KeyEQ(itoa(gid))).Exec(ctx); err != nil {
 		return err
 	}
+	if _, err := tx.Resource.Delete().Where(resource.KindIn(credTombstoneKind, trafficLeakKind), resource.Or(resource.OwnerIDEQ(gid), resource.KeyHasPrefix(itoa(gid)+":"))).Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := tx.Resource.Delete().Where(resource.KindEQ(gateTrafficDailyKind), resource.Or(resource.OwnerIDEQ(gid), resource.KeyHasSuffix(":"+itoa(gid)))).Exec(ctx); err != nil {
+		return err
+	}
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(ruleMeterKind, ruleDailyKind, domainDailyKind, domainBaselineKind, domainCoverageKind, browserConfigKind, browserSessionKind, exitRevokeKind), resource.OwnerIDEQ(gid)).Exec(ctx); err != nil {
 		return err
 	}

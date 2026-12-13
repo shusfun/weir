@@ -176,7 +176,7 @@ func (s *Server) subPlan(ctx context.Context, p planned) (*subout.Plan, []subout
 	custom := p.Policy.Custom
 	for _, e := range custom.Entries {
 		if e.Enabled {
-			plan.Custom = append(plan.Custom, subout.Rule{ID: e.ID, Kind: e.Kind, Values: []string{e.Value}, Target: e.Target})
+			plan.Custom = append(plan.Custom, subout.Rule{ID: e.ID, Kind: e.Kind, Values: []string{e.Value}, Target: e.Target, Bypass: e.Bypass})
 		}
 	}
 	for _, c := range ruleCategories {

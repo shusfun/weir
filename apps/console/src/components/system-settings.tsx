@@ -2,7 +2,7 @@
 // 设置保存直接生效；导入或恢复备份、创建 API 令牌要重新输入密码。
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "../lib/query";
-import { Button, Collapsible, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, FormGrid, Input, Notice, PasswordInput, SplitButton, SwitchField, Textarea, useConfirm, InsetGroup } from "@weir/ui";
+import { Badge, Button, Collapsible, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, FormGrid, Input, Notice, PasswordInput, SplitButton, StatusLamp, SwitchField, Textarea, useConfirm, InsetGroup } from "@weir/ui";
 import { Download, Trash2 } from "lucide-react";
 import { api, reauthFields } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -11,6 +11,8 @@ import { saveBlob } from "../lib/download";
 import { date } from "../lib/models";
 import { State } from "./feedback";
 import { useDraft, useUnsavedChanges } from "../lib/dirty";
+import type { NotifySettings } from "../lib/core";
+import { usePrivacy } from "../lib/privacy";
 
 export type ReauthValue = { password: string; code: string };
 export const emptyReauth: ReauthValue = { password: "", code: "" };
@@ -152,10 +154,40 @@ function SMTPForm({ value, saved }: { value: SMTPView; saved: () => void }) {
   );
 }
 
-interface NotifyView { enabled: boolean; token_set: boolean; chat_id: string; api_base: string; gate_offline: boolean; user_quota_percent: number; user_expiry_days: number; source_expiry_days: number; gate_expiry_days: number; exit_expiry_days: number }
+type NotifyView = NotifySettings & { token_set: boolean };
+
+function parseAdminTgUserIDs(raw: string): { ids: number[]; error: string } {
+  const tokens = raw
+    .split(/[\s,，]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set<number>();
+  const ids: number[] = [];
+  for (const tok of tokens) {
+    if (!/^[1-9]\d*$/.test(tok)) {
+      return { ids: [], error: `「${tok}」不是有效的正整数 Telegram 用户 ID` };
+    }
+    const n = Number(tok);
+    if (!Number.isSafeInteger(n) || n <= 0) {
+      return { ids: [], error: `「${tok}」超出有效正整数范围` };
+    }
+    if (!seen.has(n)) {
+      seen.add(n);
+      ids.push(n);
+    }
+    if (ids.length > 20) {
+      return { ids: [], error: "最多填写 20 个管理员 Telegram 用户 ID" };
+    }
+  }
+  return { ids, error: "" };
+}
 
 export function NotifyCard() {
-  const q = useQuery({ queryKey: ["notify-settings"], queryFn: () => api("/admin/settings/notify") as Promise<NotifyView> });
+  const q = useQuery({
+    queryKey: ["notify-settings"],
+    queryFn: () => api("/admin/settings/notify") as Promise<NotifyView>,
+    refetchInterval: (query) => (query.state.data?.interactive_enabled ? 15_000 : false),
+  });
   if (q.isPending || q.error)
     return (
         <Section title="Telegram 通知" description="Telegram 提醒只包含名称与数值，不含订阅地址或凭据。">
@@ -166,11 +198,40 @@ export function NotifyCard() {
 }
 
 function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) {
-  const draft = useDraft({ ...value, bot_token: "" });
+  const toDraft = (v: NotifyView) => ({
+    enabled: v.enabled,
+    bot_token: "",
+    chat_id: v.chat_id,
+    api_base: v.api_base,
+    gate_offline: v.gate_offline,
+    user_quota_percent: v.user_quota_percent as number | string,
+    user_expiry_days: v.user_expiry_days as number | string,
+    source_expiry_days: v.source_expiry_days as number | string,
+    gate_expiry_days: v.gate_expiry_days as number | string,
+    exit_expiry_days: v.exit_expiry_days as number | string,
+    interactive_enabled: Boolean(v.interactive_enabled),
+    admin_tg_user_ids_text: (v.admin_tg_user_ids ?? []).join(", "),
+  });
+  const draft = useDraft(toDraft(value));
   const f = draft.value, setF = draft.set, dirty = draft.changed;
   const set = (p: Partial<typeof f>) => setF(previous => ({ ...previous, ...p }));
-  const save = useFormAction(() => api("/admin/settings/notify", "PUT", f), { ok: "已保存", onSuccess: () => { draft.commit(); saved(); } });
+  const parsedTgIDs = parseAdminTgUserIDs(f.admin_tg_user_ids_text);
+  const tgIDsError = parsedTgIDs.error || (f.interactive_enabled && parsedTgIDs.ids.length === 0 ? "启用快捷操作按钮时至少填写 1 个管理员 Telegram 用户 ID" : "");
+  const interactiveMissingCreds = f.interactive_enabled && (!f.enabled || !f.chat_id.trim() || (!value.token_set && !f.bot_token.trim()));
+  const save = useFormAction(
+    () => {
+      const { admin_tg_user_ids_text: _raw, ...rest } = f;
+      return api("/admin/settings/notify", "PUT", { ...rest, admin_tg_user_ids: parsedTgIDs.ids });
+    },
+    {
+      ok: "已保存",
+      invalidate: [["notify-settings"]],
+      fields: { invalid_admin_tg_user_ids: "admin_tg_user_ids" },
+      onSuccess: () => { draft.commit(); saved(); },
+    },
+  );
   const { run, isBusy, waitFor } = useRowAction();
+  const poller = value.poller_status;
   const num = (k: "user_quota_percent" | "user_expiry_days" | "source_expiry_days" | "gate_expiry_days" | "exit_expiry_days", label: string, hint: string, max?: number) => (
     <Field label={label} hint={hint} customError={String(f[k]) === "" ? "请输入数值" : max !== undefined && Number(f[k]) > max ? `不能大于 ${max}` : ""}>
       <Input inputMode="numeric" value={String(f[k])} disabled={!f.enabled} onChange={(e) => { const raw = e.target.value.replace(/\D/g, ""); set({ [k]: (raw === "" ? "" : Number(raw)) } as Partial<typeof f>); }} />
@@ -178,9 +239,9 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
   );
   return (
     <Section title="Telegram 通知" description="提醒只包含名称与数值，不含订阅地址或凭据；同一事件 24 小时内只提醒一次。各事件通道开关请在「提醒规则矩阵」中配置。">
-      <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
+      <Form busy={save.busy} errors={save.errors} onSubmit={() => { if (tgIDsError || interactiveMissingCreds) return; void save.submit(); }}>
         <div className="settings-group">
-          <SwitchField placement="end" label="开启 Telegram 通知" checked={f.enabled} onCheckedChange={(enabled) => set({ enabled })} />
+          <SwitchField placement="end" label="开启 Telegram 通知" checked={f.enabled} onCheckedChange={(enabled) => set({ enabled, ...(enabled ? {} : { interactive_enabled: false }) })} />
         </div>
         <FormGrid>
           <Field label="Bot Token" hint={value.token_set ? "已保存；留空则沿用。" : undefined}><PasswordInput autoComplete="off" disabled={!f.enabled} value={f.bot_token} onChange={(e) => set({ bot_token: e.target.value })} /></Field>
@@ -194,10 +255,60 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
         </FormGrid>
         <div className="settings-group">
           <SwitchField placement="end" label="VPS 离线超过 5 分钟时提醒" checked={f.gate_offline} onCheckedChange={(gate_offline) => set({ gate_offline })} />
+          <SwitchField
+            placement="end"
+            label="启用 Telegram 快捷操作按钮（出站长轮询）"
+            description="仅向 Telegram 出站长轮询，不开放入站 Webhook；支持在消息中直接点按快捷处置按钮。"
+            checked={f.interactive_enabled}
+            disabled={!f.enabled}
+            onCheckedChange={(interactive_enabled) => set({ interactive_enabled })}
+          />
         </div>
+        <Field
+          label="管理员 Telegram 用户 ID 白名单"
+          name="admin_tg_user_ids"
+          required={f.interactive_enabled}
+          hint="用逗号、空格或换行分隔正整数 ID，最多 20 个；仅白名单内用户可执行快捷操作按钮。"
+          customError={tgIDsError}
+        >
+          <Textarea
+            mono
+            rows={2}
+            disabled={!f.enabled}
+            placeholder="例如：123456789, 987654321"
+            value={f.admin_tg_user_ids_text}
+            onChange={(e) => set({ admin_tg_user_ids_text: e.target.value })}
+          />
+        </Field>
+        {interactiveMissingCreds && <Notice tone="warn">启用快捷操作按钮须先开启 Telegram 通知并填写 Bot Token 与 Chat ID。</Notice>}
+        {poller && (
+          <div className="stack gap-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-meta font-medium text-[var(--weir-ink-2)]">出站长轮询状态</span>
+              <Badge
+                variant="status"
+                tone={poller.webhook_conflict || poller.last_error ? "bad" : poller.running ? "ok" : "neutral"}
+              >
+                <StatusLamp tone={poller.webhook_conflict || poller.last_error ? "bad" : poller.running ? "ok" : "off"} />
+                {poller.webhook_conflict ? "409 Webhook 冲突" : poller.running ? "运行中" : poller.last_error ? "轮询异常" : value.interactive_enabled ? "未运行" : "未启用"}
+              </Badge>
+            </div>
+            <small className="text-fine text-[var(--weir-ink-3)]">
+              最近更新：{poller.updated_at ? date(poller.updated_at) : "尚无记录"}
+            </small>
+            {poller.webhook_conflict ? (
+              <Notice tone="bad">
+                检测到 409 Webhook 冲突：该 Bot 当前已配置 Webhook，Telegram 不允许同时启用 getUpdates 长轮询。请先清除 Webhook 后再保存重启。
+                {poller.last_error ? `（${poller.last_error}）` : ""}
+              </Notice>
+            ) : poller.last_error ? (
+              <Notice tone="warn">最近轮询异常：{poller.last_error}</Notice>
+            ) : null}
+          </div>
+        )}
         <div className="actions">
-          <Button type="submit" disabled={save.busy || !dirty} busy={save.busy} busyText="正在保存…">保存</Button>
-          {dirty && <Button type="button" variant="ghost" disabled={save.busy} onClick={() => setF({ ...value, bot_token: "" })}>放弃修改</Button>}
+          <Button type="submit" disabled={save.busy || !dirty || !!tgIDsError || interactiveMissingCreds} busy={save.busy} busyText="正在保存…">保存</Button>
+          {dirty && <Button type="button" variant="ghost" disabled={save.busy} onClick={() => setF(toDraft(value))}>放弃修改</Button>}
           {value.enabled && value.token_set && (
             <Button type="button" variant="outline" disabled={isBusy() || dirty} busy={isBusy("test")} busyText="正在发送…" onClick={() => void run("test", () => api("/admin/settings/notify/test", "POST", {}), "测试通知已发出", { wait: { label: "正在发送测试通知", max: 15 } })}>
               发送测试通知
@@ -418,6 +529,7 @@ interface APIToken { id: number; name: string; created_at: string; last_used_at?
 
 export function APITokensCard() {
   const confirm = useConfirm();
+  const { masked } = usePrivacy();
   const q = useQuery({ queryKey: ["api-tokens"], queryFn: async () => (await api("/admin/api-tokens")).items as APIToken[] });
   const [name, setName] = useState("");
   const [re, setRe] = useState(emptyReauth);
@@ -467,7 +579,7 @@ export function APITokensCard() {
         <DialogContent>
           <DialogTitle>{created ? "令牌已创建" : "新建令牌"}</DialogTitle>
           <DialogDescription>{created ? "令牌只显示这一次，请复制保存后确认关闭。" : "令牌只能访问订阅数据接口。"}</DialogDescription>
-          {created ? <CopyField label="新令牌" value={created} /> : <Form busy={create.busy} errors={create.errors} onSubmit={() => void create.submit()}>
+          {created ? <CopyField label="新令牌" value={created} displayValue={masked ? "••••••••" : created} /> : <Form busy={create.busy} errors={create.errors} onSubmit={() => void create.submit()}>
             <Field label="新令牌名称" customError={name && !name.trim() ? "请输入新令牌名称" : ""}><Input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field>
             <Reauth value={re} onChange={setRe} />
             <DialogFooter error={create.error}><Button type="button" variant="outline" disabled={create.busy} onClick={() => setOpen(false)}>取消</Button><Button type="submit" disabled={create.busy} busy={create.busy} busyText="正在创建…">创建令牌</Button></DialogFooter>

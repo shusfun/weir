@@ -352,7 +352,7 @@ func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]i
 	active := 0
 	entryViews := make([]gin.H, 0, len(entries))
 	for _, e := range entries {
-		ev := gin.H{"id": e.ID, "kind": e.Kind, "value": e.Value, "target": e.Target, "enabled": e.Enabled}
+		ev := gin.H{"id": e.ID, "kind": e.Kind, "value": e.Value, "target": e.Target, "enabled": e.Enabled, "bypass": e.Bypass}
 		if e.Notice != "" {
 			ev["notice"] = e.Notice
 		}
@@ -371,7 +371,9 @@ func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]i
 		}
 		entryViews = append(entryViews, ev)
 	}
-	return gin.H{"version": c.Version, "revision": c.Revision, "entries": entryViews, "pending": c.Pending, "active_count": active, "source": c.Source, "check": c.Check, "result": parseCustomEntries(c.Source)}
+	out := gin.H{"version": c.Version, "revision": c.Revision, "entries": entryViews, "pending": c.Pending, "active_count": active, "source": c.Source, "check": c.Check, "result": parseCustomEntries(c.Source)}
+	attachCustomEntryShadowing(out, entries)
+	return out
 }
 
 type customRequest struct {

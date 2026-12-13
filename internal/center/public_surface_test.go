@@ -414,3 +414,130 @@ func TestCenterOriginLoadFailureNotCached(t *testing.T) {
 		t.Fatalf("recovered ssh command = %s", sshCmd)
 	}
 }
+
+func TestPublicSurfaceStatusBoard(t *testing.T) {
+	// Pre-install: /api/v1/pages/:slug/status must return 503 setup_required.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "center.json")
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Initialize(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = LoadConfig(path); err != nil {
+		t.Fatal(err)
+	}
+	preSrv, err := New(cfg, path, fstest.MapFS{"index.html": {Data: []byte("<!doctype html>console")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(preSrv.Close)
+	preAnon := &testClient{t: t, router: preSrv.Router()}
+	if w := preAnon.do("GET", "/api/v1/pages/demo/status", nil, nil); w.Code != 503 || !strings.Contains(w.Body.String(), "setup_required") {
+		t.Fatalf("pre-install status = %d %s", w.Code, w.Body.String())
+	}
+
+	// Installed server: test non-enumeration (N2) and admin/MFA enforcement.
+	_, admin := newInstalledServer(t)
+	g := pairFakeGate(t, admin)
+	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "user@example.test", "password": "Passw0rd"}, 200)
+	regular := &testClient{t: t, router: admin.router}
+	if w := regular.do("POST", "/api/v1/auth/login", map[string]string{"email": "user@example.test", "password": "Passw0rd"}, nil); w.Code != 200 {
+		t.Fatalf("user login = %d %s", w.Code, w.Body.String())
+	}
+	anon := &testClient{t: t, router: admin.router}
+
+	// Disabled page and disabled status_board.
+	draft := mustJSON(t, admin, "POST", "/api/v1/admin/public-pages", map[string]any{
+		"slug": "draft-board",
+		"data": map[string]any{
+			"enabled": false,
+			"title":   "Draft",
+			"status_board": map[string]any{
+				"enabled": true,
+				"gates":   []any{map[string]any{"gate_id": g.id, "public_label": "HK-Public", "region": "HK"}},
+			},
+		},
+	}, 200)
+	draftID := int(draft["id"].(float64))
+
+	offBoard := mustJSON(t, admin, "POST", "/api/v1/admin/public-pages", map[string]any{
+		"slug": "off-board",
+		"data": map[string]any{
+			"enabled": true,
+			"title":   "Off",
+			"status_board": map[string]any{
+				"enabled": false,
+			},
+		},
+	}, 200)
+	_ = offBoard
+
+	tokenBoard := mustJSON(t, admin, "POST", "/api/v1/admin/public-pages", map[string]any{
+		"slug": "token-board",
+		"data": map[string]any{
+			"enabled": true,
+			"title":   "Token Board",
+			"status_board": map[string]any{
+				"enabled":       true,
+				"require_token": true,
+				"gates":         []any{map[string]any{"gate_id": g.id, "public_label": "HK-Public", "region": "HK"}},
+			},
+		},
+	}, 200)
+	validToken, _ := tokenBoard["status_token"].(string)
+	if validToken == "" {
+		t.Fatalf("expected initial status_token on create, got %v", tokenBoard)
+	}
+
+	assertStatus404 := func(name, reqPath string, hdr map[string]string) {
+		t.Helper()
+		w := anon.do("GET", reqPath, nil, hdr)
+		if w.Code != 404 {
+			t.Fatalf("%s status = %d %s, want 404", name, w.Code, w.Body.String())
+		}
+		if got := w.Header().Get("Cache-Control"); got != "private, no-store" {
+			t.Fatalf("%s Cache-Control = %q, want private, no-store", name, got)
+		}
+		if got := w.Header().Get("Vary"); got != "X-Weir-Status-Token" {
+			t.Fatalf("%s Vary = %q, want X-Weir-Status-Token", name, got)
+		}
+		body := decode(t, w)
+		errObj, _ := body["error"].(map[string]any)
+		if errObj["code"] != "page_not_found" {
+			t.Fatalf("%s error code = %v, want page_not_found", name, body)
+		}
+	}
+
+	// All missing/disabled/unauthorized conditions must be indistinguishable (404 page_not_found).
+	assertStatus404("nonexistent-slug", "/api/v1/pages/missing-slug/status", nil)
+	assertStatus404("invalid-slug", "/api/v1/pages/Bad_Slug/status", nil)
+	assertStatus404("disabled-page", "/api/v1/pages/draft-board/status", nil)
+	assertStatus404("disabled-board", "/api/v1/pages/off-board/status", nil)
+	assertStatus404("missing-token", "/api/v1/pages/token-board/status", nil)
+	assertStatus404("wrong-token", "/api/v1/pages/token-board/status", map[string]string{"X-Weir-Status-Token": "wrong-token"})
+	assertStatus404("query-token", "/api/v1/pages/token-board/status?token="+validToken, nil)
+	assertStatus404("query-header-name", "/api/v1/pages/token-board/status?X-Weir-Status-Token="+validToken, nil)
+
+	// Valid header token returns 200 with Cache-Control and Vary headers.
+	w := anon.do("GET", "/api/v1/pages/token-board/status", nil, map[string]string{"X-Weir-Status-Token": validToken})
+	if w.Code != 200 {
+		t.Fatalf("valid token status = %d %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("200 Cache-Control = %q, want private, no-store", got)
+	}
+	if got := w.Header().Get("Vary"); got != "X-Weir-Status-Token" {
+		t.Fatalf("200 Vary = %q, want X-Weir-Status-Token", got)
+	}
+
+	// Non-admin user cannot rotate status token or save public pages.
+	if r := regular.do("POST", "/api/v1/admin/public-pages/"+itoa(draftID)+"/status-token/rotate", nil, nil); r.Code != 403 {
+		t.Fatalf("regular user rotate = %d %s", r.Code, r.Body.String())
+	}
+	if r := anon.do("POST", "/api/v1/admin/public-pages/"+itoa(draftID)+"/status-token/rotate", nil, nil); r.Code != 401 {
+		t.Fatalf("anon rotate = %d %s", r.Code, r.Body.String())
+	}
+}

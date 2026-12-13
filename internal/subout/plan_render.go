@@ -56,6 +56,7 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 	if len(items) == 0 {
 		return nil, "", report, fmt.Errorf("no compatible nodes for %s", report.Target)
 	}
+	appendBypassCompatibilityWarnings(target, collectBypassFromPlan(filtered), &report)
 	if plan == nil || target == "" || target == "base64" {
 		b, contentType, err := renderRaw(linksOf(items), target)
 		if err == nil {
@@ -340,6 +341,13 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 	} else {
 		cfg["proxy-providers"] = providers
 	}
+	bypass := collectBypass(lay)
+	if bypass.hasDomains() {
+		cfg["dns"] = clashBypassDNS(bypass)
+	}
+	if bypass.hasCIDRs() {
+		cfg["tun"] = clashBypassTUN(bypass)
+	}
 	cfg["proxy-groups"] = groups
 	rules := []string{}
 	for _, r := range lay.Rules {
@@ -453,7 +461,9 @@ func iniPlan(items []Item, target string, plan *Plan) ([]byte, error) {
 	if target == "surge" && plan.ManagedURL != "" {
 		fmt.Fprintf(&b, "#!MANAGED-CONFIG %s interval=%d strict=false\n\n", plan.ManagedURL, max(plan.UpdateSec, 3600))
 	}
-	b.WriteString("[General]\nproxy-test-url = " + plan.testURL() + "\n\n[Proxy]\n" + strings.Join(lines, "\n") + "\n\n[Proxy Group]\n")
+	b.WriteString("[General]\nproxy-test-url = " + plan.testURL() + "\n")
+	writeINIBypassGeneral(&b, target, collectBypass(lay))
+	b.WriteString("\n[Proxy]\n" + strings.Join(lines, "\n") + "\n\n[Proxy Group]\n")
 	for _, g := range lay.Groups {
 		fmt.Fprintf(&b, "%s = %s, %s", g.Name, g.Kind, strings.Join(g.Members, ", "))
 		if g.Kind != "select" {
@@ -510,7 +520,9 @@ func quanxPlan(lines []string, lay layout, plan *Plan) ([]byte, error) {
 		return p
 	}
 	var b strings.Builder
-	b.WriteString("[general]\nserver_check_url = " + probe + "\n\n[server_local]\n" + strings.Join(lines, "\n") + "\n\n[policy]\n")
+	b.WriteString("[general]\nserver_check_url = " + probe + "\n")
+	writeQuanxBypassGeneral(&b, collectBypass(lay))
+	b.WriteString("\n[server_local]\n" + strings.Join(lines, "\n") + "\n\n[policy]\n")
 	for _, g := range lay.Groups {
 		members := make([]string, 0, len(g.Members))
 		for _, m := range g.Members {
@@ -594,7 +606,10 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 		}
 	}
 	rules = append(rules, map[string]any{"default": map[string]any{"policy": lay.Final}})
-	return yaml.Marshal(map[string]any{"general": map[string]any{"http_test_url": probe, "dns_server": []string{"223.5.5.5", "1.1.1.1"}, "ipv6": false}, "proxies": proxies, "policy_groups": groups, "rules": rules})
+	general := map[string]any{"http_test_url": probe, "dns_server": []string{"223.5.5.5", "1.1.1.1"}, "ipv6": false}
+	doc := map[string]any{"general": general, "proxies": proxies, "policy_groups": groups, "rules": rules}
+	applyEgernBypass(doc, general, collectBypass(lay))
+	return yaml.Marshal(doc)
 }
 
 // Layout 给 Weir 自己的格式用：按节点名排出各组与规则（names 与 items 一一对应，由调用方保证唯一）。
@@ -606,7 +621,7 @@ func (p *Plan) Layout(names []string, items []Item) ([]contracts.WeirGroup, []co
 	}
 	rules := []contracts.WeirRule{}
 	for _, r := range lay.Rules {
-		rules = append(rules, contracts.WeirRule{Kind: r.Kind, Values: r.Values, Policy: r.Policy})
+		rules = append(rules, contracts.WeirRule{Kind: r.Kind, Values: r.Values, Policy: r.Policy, Bypass: r.Bypass && r.Policy == "DIRECT"})
 	}
 	return groups, append(rules, contracts.WeirRule{Kind: "final", Policy: lay.Final})
 }

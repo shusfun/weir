@@ -30,7 +30,7 @@ try {
     { email: "alice@dev.test", name: "Alice 演示", quota: 100 * 2 ** 30, monthly_reset: true },
     { email: "bob@dev.test", name: "Bob 演示", expires_at: new Date(Date.now() + 20 * 86400e3).toISOString() },
     { email: "carol@dev.test", name: "Carol（已停用）", disabled: true },
-    { email: "ops@dev.test", name: "运维管理员", role: "admin" },
+    { email: "ops@dev.test", name: "Ops 演示" },
     { email: "dave.long-name-for-layout@dev.test", name: "一个很长很长的用户名用来检查窄屏换行与截断效果" },
   ];
   for (const u of wantUsers) {

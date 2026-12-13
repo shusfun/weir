@@ -28,7 +28,7 @@ import { State } from "./feedback";
 import { api } from "../api";
 import { isRelayNode, type ExitSpec, type NodeItem } from "../lib/core";
 import { useFormAction } from "../lib/action";
-import { useConsoleContext } from "../lib/console-context";
+import { field, useConsoleContext } from "../lib/console-context";
 import { useQuery } from "../lib/query";
 import { useFormGuard } from "../lib/dirty";
 import { nodeTitle } from "./node-summary";
@@ -36,6 +36,7 @@ import {
   AdvancedFields,
   CF_HTTPS_PORTS,
   CdnPortHint,
+  NodeTagsField,
   analyzeGatePorts,
   cdnEligibility,
   gateSuggestedCdnHost,
@@ -63,6 +64,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
   const initialCdnHost = String(node.settings?.cdn_host ?? "");
 
   const [name, setName] = useState(node.name);
+  const [tags, setTags] = useState<string[]>(node.tags ?? []);
   const [port, setPort] = useState(node.port != null ? String(node.port) : "");
   const [exitId, setExitId] = useState<number | undefined>(node.exit_id);
   const [exit, setExit] = useState<ExitSpec>({ kind: "freedom" });
@@ -154,10 +156,12 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
         relay
           ? {
               name: name.trim(),
+              tags,
               ...(exitId ? { exit_id: exitId } : { exit }),
             }
           : {
               name: name.trim(),
+              tags,
               port: Number(port),
               settings: nextSettings,
               ...(node.security === "reality" ? { reality_target: target.trim() } : {}),
@@ -173,6 +177,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
         invalid_reality_target: "target",
         reality_probe_failed: "target",
         invalid_name: "name",
+        invalid_node_tags: "tags",
         node_role_immutable: "name",
         invalid_port: "port",
         port_in_use: "port",
@@ -202,8 +207,12 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
       },
     },
   );
-  const guard = useFormGuard({ name, port, exitId, exit, settings, target, edgeMode, edgePoolId, cdnHost }, close, save.busy);
-  useConsoleContext({ object: { type: "node", id: node.id, name: nodeTitle(node) }, dialog: { title: "编辑节点" } });
+  const guard = useFormGuard({ name, tags, port, exitId, exit, settings, target, edgeMode, edgePoolId, cdnHost }, close, save.busy);
+  useConsoleContext({
+    object: { type: "node", id: node.id, name: nodeTitle(node) },
+    dialog: { title: "编辑节点" },
+    form: [field("name", "节点名称", name), ...(tags.length > 0 ? [field("tags", "用途标签", tags.join("、"))] : [])],
+  });
 
   const cdnInvalid = !relay && cdnActive && (!edgePoolId || !cdnHost.trim());
 
@@ -272,6 +281,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
                 )}
               </>
             )}
+            <NodeTagsField value={tags} onChange={setTags} disabled={save.busy} />
           </FormSection>
 
           <FormSection title="CF CDN 优选接入">

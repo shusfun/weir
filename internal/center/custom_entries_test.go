@@ -178,3 +178,113 @@ func TestCustomEntriesUnknownStillSaves(t *testing.T) {
 		t.Fatalf("unknown single save: %v", c)
 	}
 }
+
+func TestCustomEntriesBypassMatrix(t *testing.T) {
+	s, admin, g := setupGate(t)
+	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "vless-reality", "skip_probe": true}, 200)
+	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "bypass@example.test", "password": "Bypass2026", "all_nodes": true}, 200)
+	uid := int(u["id"].(float64))
+	other := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "other-bypass@example.test", "password": "Bypass2026", "all_nodes": true}, 200)
+	otherUID := int(other["id"].(float64))
+	owner := login(t, s, "bypass@example.test", "Bypass2026")
+	t.Cleanup(func() { subCheckBinary, subCheckRun = defaultSubCheckBinary, runSubCheck })
+	subCheckBinary = func(*Server, context.Context, string) (string, string, error) { return "checker", "bypass-test", nil }
+	subCheckRun = func(context.Context, string, string, string, []byte) ([]byte, error) { return nil, nil }
+
+	root := "/api/v1/proxy/custom"
+	// 非直连或包含关键词时拒绝开启 bypass。
+	mustJSON(t, owner, "POST", root+"/append", map[string]any{"revision": 0, "source": "vpn.ulic.com.cn", "target": "proxy", "bypass": true}, 400)
+	mustJSON(t, owner, "POST", root+"/append", map[string]any{"revision": 0, "source": "vpn.ulic.com.cn\nkeyword:ulic", "target": "direct", "bypass": true}, 400)
+
+	// 合法追加 domain、domain_suffix 与 ip_cidr 直连绕过规则。
+	view := mustJSON(t, owner, "POST", root+"/append", map[string]any{
+		"revision": 0,
+		"source":   "DOMAIN,vpn.ulic.com.cn\nhz-ins.cn\n10.129.0.0/16",
+		"target":   "direct",
+		"bypass":   true,
+	}, 200)
+	custom := view["custom"].(map[string]any)
+	rev := int(custom["revision"].(float64))
+	rows := custom["entries"].([]any)
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 bypass entries, got %d", len(rows))
+	}
+	for i, raw := range rows {
+		row := raw.(map[string]any)
+		if row["bypass"] != true {
+			t.Fatalf("row %d missing bypass=true: %v", i, row)
+		}
+	}
+	vpnID := rows[0].(map[string]any)["id"].(string)
+	cidrID := rows[2].(map[string]any)["id"].(string)
+
+	// 普通用户跨用户越权被拒绝，管理员可代管目标用户。
+	mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID+"?user="+itoa(otherUID), map[string]any{"revision": rev, "enabled": false}, 403)
+	adminView := mustJSON(t, admin, "GET", "/api/v1/proxy?user="+itoa(uid), nil, 200)
+	if len(adminView["custom"].(map[string]any)["entries"].([]any)) != 3 {
+		t.Fatal("admin proxy view mismatch")
+	}
+
+	// 单条非法绕过与过期 revision 被拒绝。
+	mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID, map[string]any{"revision": rev - 1, "enabled": false}, 409)
+	mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID, map[string]any{"revision": rev, "target": "auto", "bypass": true}, 400)
+	mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID, map[string]any{"revision": rev, "kind": "domain_keyword", "value": "ulic", "target": "direct", "bypass": true}, 400)
+
+	// PUT 整份提交同样拒绝非法绕过。
+	badEntry := contracts.CustomEntry{ID: "bad", Kind: "domain", Value: "bad.example", Target: "proxy", Enabled: true, Bypass: true}
+	mustJSON(t, owner, "PUT", root, map[string]any{"revision": rev, "entries": []contracts.CustomEntry{badEntry}}, 400)
+
+	// 单条测试返回 bypass 标识。
+	testRes := mustJSON(t, owner, "POST", root+"/entries/"+vpnID+"/test", map[string]any{"revision": rev, "target": "vpn.ulic.com.cn"}, 200)
+	if testRes["match"].(map[string]any)["bypass"] != true {
+		t.Fatalf("expected match.bypass=true, got %v", testRes)
+	}
+
+	// 订阅与 sub-info 下发完整绕过及增量覆写脚本。
+	token := mustJSON(t, owner, "GET", "/api/v1/me/links", nil, 200)["items"].([]any)[0].(map[string]any)["token"].(string)
+	clashRes := owner.do("GET", "/sub/"+token+"?target=clash", nil, nil)
+	clashText := clashRes.Body.String()
+	if clashRes.Code != 200 || !strings.Contains(clashText, "vpn.ulic.com.cn") || !strings.Contains(clashText, "+.hz-ins.cn") || !strings.Contains(clashText, "route-exclude-address") || !strings.Contains(clashText, "10.129.0.0/16") || strings.Contains(clashText, "tun:\n  enable: true") {
+		t.Fatalf("unexpected clash bypass output:\n%s", clashText)
+	}
+	weirRes := mustJSON(t, owner, "GET", "/sub/"+token+"?target=weir", nil, 200)
+	if !strings.Contains(mustString(weirRes), `"bypass":true`) {
+		t.Fatalf("expected weir format bypass flag: %v", weirRes)
+	}
+	info := mustJSON(t, owner, "GET", "/api/v1/sub-info/"+token, nil, 200)
+	override, _ := info["bypass_override"].(map[string]any)
+	if override == nil || !strings.Contains(override["clash_script"].(string), "function main(config)") {
+		t.Fatalf("missing bypass_override in sub-info: %v", info)
+	}
+
+	// 未传 bypass 但改成不支持的走向/类型时自动归位 false。
+	patched := mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID, map[string]any{"revision": rev, "target": "proxy"}, 200)
+	pCustom := patched["custom"].(map[string]any)
+	rev = int(pCustom["revision"].(float64))
+	if pCustom["entries"].([]any)[0].(map[string]any)["bypass"] != false {
+		t.Fatalf("expected bypass auto-reset when target switched to proxy: %v", pCustom["entries"].([]any)[0])
+	}
+	patched = mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID, map[string]any{"revision": rev, "target": "direct", "bypass": true}, 200)
+	rev = int(patched["custom"].(map[string]any)["revision"].(float64))
+	patched = mustJSON(t, owner, "PATCH", root+"/entries/"+vpnID, map[string]any{"revision": rev, "kind": "domain_keyword", "value": "ulic"}, 200)
+	pCustom = patched["custom"].(map[string]any)
+	rev = int(pCustom["revision"].(float64))
+	if pCustom["entries"].([]any)[0].(map[string]any)["bypass"] != false {
+		t.Fatalf("expected bypass auto-reset when kind switched to domain_keyword: %v", pCustom["entries"].([]any)[0])
+	}
+
+	// 停用全部绕过规则后，订阅回归零侵入且 sub-info 不再输出 bypass_override。
+	patched = mustJSON(t, owner, "PATCH", root+"/entries/"+cidrID, map[string]any{"revision": rev, "enabled": false}, 200)
+	rev = int(patched["custom"].(map[string]any)["revision"].(float64))
+	hzID := pCustom["entries"].([]any)[1].(map[string]any)["id"].(string)
+	patched = mustJSON(t, owner, "PATCH", root+"/entries/"+hzID, map[string]any{"revision": rev, "enabled": false}, 200)
+	_ = patched
+	clashDisabled := owner.do("GET", "/sub/"+token+"?target=clash", nil, nil).Body.String()
+	if strings.Contains(clashDisabled, "fake-ip-filter") || strings.Contains(clashDisabled, "route-exclude-address") {
+		t.Fatalf("disabled bypass rules leaked into clash output:\n%s", clashDisabled)
+	}
+	infoAfterDisable := mustJSON(t, owner, "GET", "/api/v1/sub-info/"+token, nil, 200)
+	if _, exists := infoAfterDisable["bypass_override"]; exists {
+		t.Fatalf("unexpected bypass_override after disabling bypass rules: %v", infoAfterDisable["bypass_override"])
+	}
+}

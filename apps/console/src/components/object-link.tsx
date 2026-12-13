@@ -4,12 +4,17 @@ import { useEffect, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ObjectLink as UIObjectLink, useDialogParam as useUIDialogParam, useStringDialogParam as useUIStringDialogParam, useToast } from "@weir/ui";
 import { focusValue, objectHref, objectLabels, objectKey, type ObjectRef } from "../lib/objects";
+import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 
 export function ObjectLink({ to, children, className, href: target }: { to: ObjectRef; children?: ReactNode; className?: string; href?: string }) {
+  const { masked } = usePrivacy();
   const href = target ?? objectHref(to);
+  const rawName = to.name ?? objectKey(to);
+  const displayName = maskSensitiveText(rawName, masked);
+  const displayChildren = typeof children === "string" ? maskSensitiveText(children, masked) : children;
   return (
-    <UIObjectLink href={href} kind={objectLabels[to.type]} name={to.name ?? objectKey(to)} className={className} render={<Link to={href} />}>
-      {children ?? to.name ?? `${objectLabels[to.type]} ${objectKey(to)}`}
+    <UIObjectLink href={href} kind={objectLabels[to.type]} name={displayName} className={className} render={<Link to={href} />}>
+      {displayChildren ?? (to.name ? displayName : `${objectLabels[to.type]} ${objectKey(to)}`)}
     </UIObjectLink>
   );
 }

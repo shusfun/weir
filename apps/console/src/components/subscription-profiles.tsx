@@ -19,6 +19,7 @@ import { dataObject, ObjectLink, useDialogParam } from "./object-link";
 import { field, useConsoleContext } from "../lib/console-context";
 import { RenderingSettingsFields, renderingErrorFields } from "../features/subscriptions/settings/rendering-settings";
 import { ProfileProbe } from "../features/subscriptions/probes/profile-probe";
+import { maskURLHost, usePrivacy } from "../lib/privacy";
 
 type Member = NonNullable<Profile["members"]>[number];
 
@@ -497,6 +498,7 @@ function ProfilePreview({ profile, close }: { profile: Profile; close: () => voi
 
 function ShareDialog({ profile, close, changed }: { profile: Profile; close: () => void; changed: () => void }) {
   const confirm = useConfirm();
+  const { masked } = usePrivacy();
   const [days, setDays] = useState("7");
   const [url, setUrl] = useState("");
   const share = useFormAction(() => api(`/admin/subscriptions/profiles/${profile.id}/share`, "POST", { days: Number(days) }) as Promise<{ url: string }>, {
@@ -522,7 +524,7 @@ function ShareDialog({ profile, close, changed }: { profile: Profile; close: () 
         <DialogDescription>任何拿到地址的人都能下载这份订阅。重新生成会让旧地址失效；已下载到客户端的节点无法随撤下收回。</DialogDescription>
         {url ? (
           <div className="stack">
-            <CopyField label="分享地址" value={url} />
+            <CopyField label="分享地址" value={url} displayValue={maskURLHost(url, masked)} />
             <Notice role="status">地址只显示这一次，请现在复制。</Notice>
             <DialogFooter><Button onClick={close}>完成</Button></DialogFooter>
           </div>

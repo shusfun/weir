@@ -3,14 +3,19 @@ package secrets
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
 )
 
-type AESEncryptor struct{ aead cipher.AEAD }
+type AESEncryptor struct {
+	aead cipher.AEAD
+	key  []byte
+}
 
 func NewAESEncryptor(keyHex string) (*AESEncryptor, error) {
 	key, err := hex.DecodeString(keyHex)
@@ -28,7 +33,22 @@ func NewAESEncryptor(keyHex string) (*AESEncryptor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create gcm: %w", err)
 	}
-	return &AESEncryptor{aead: aead}, nil
+	rawKey := make([]byte, len(key))
+	copy(rawKey, key)
+	return &AESEncryptor{aead: aead, key: rawKey}, nil
+}
+
+// DeriveSubkey uses HKDF-SHA256 to deterministically derive an independent 32-byte
+// subkey bound to purpose without exposing the root key.
+func (e *AESEncryptor) DeriveSubkey(purpose string) []byte {
+	if e == nil || len(e.key) == 0 {
+		return nil
+	}
+	subkey, err := hkdf.Key(sha256.New, e.key, []byte("weir:subkey:v1"), purpose, 32)
+	if err != nil {
+		return nil
+	}
+	return subkey
 }
 
 func (e *AESEncryptor) Encrypt(plaintext string) (string, error) {

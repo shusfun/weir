@@ -10,6 +10,7 @@ import (
 // PostgreSQL 用会话级咨询锁（多实例安全）；SQLite 单进程，用进程内互斥。
 type Locker interface {
 	Do(ctx context.Context, name string, fn func(ctx context.Context) error) error
+	HoldSession(ctx context.Context, name string, probeInterval time.Duration, fn func(ctx context.Context) error) error
 }
 
 type localLocker struct {
@@ -53,4 +54,12 @@ func (l *localLocker) Do(ctx context.Context, name string, fn func(ctx context.C
 		return err
 	}
 	return fn(ctx)
+}
+
+func (l *localLocker) HoldSession(ctx context.Context, name string, _ time.Duration, fn func(ctx context.Context) error) error {
+	return l.Do(ctx, name, func(ctx context.Context) error {
+		subCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		return fn(subCtx)
+	})
 }

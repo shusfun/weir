@@ -140,6 +140,31 @@ func BillingNote(v string) predicate.Exit {
 	return predicate.Exit(sql.FieldEQ(FieldBillingNote, v))
 }
 
+// ProviderName applies equality check predicate on the "provider_name" field. It's identical to ProviderNameEQ.
+func ProviderName(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldProviderName, v))
+}
+
+// ProviderURL applies equality check predicate on the "provider_url" field. It's identical to ProviderURLEQ.
+func ProviderURL(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldProviderURL, v))
+}
+
+// RenewalCycle applies equality check predicate on the "renewal_cycle" field. It's identical to RenewalCycleEQ.
+func RenewalCycle(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldRenewalCycle, v))
+}
+
+// RenewalAmountMinor applies equality check predicate on the "renewal_amount_minor" field. It's identical to RenewalAmountMinorEQ.
+func RenewalAmountMinor(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldRenewalAmountMinor, v))
+}
+
+// RenewalCurrency applies equality check predicate on the "renewal_currency" field. It's identical to RenewalCurrencyEQ.
+func RenewalCurrency(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldRenewalCurrency, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.Exit {
 	return predicate.Exit(sql.FieldEQ(FieldCreatedAt, v))
@@ -1118,6 +1143,356 @@ func BillingNoteEqualFold(v string) predicate.Exit {
 // BillingNoteContainsFold applies the ContainsFold predicate on the "billing_note" field.
 func BillingNoteContainsFold(v string) predicate.Exit {
 	return predicate.Exit(sql.FieldContainsFold(FieldBillingNote, v))
+}
+
+// ProviderNameEQ applies the EQ predicate on the "provider_name" field.
+func ProviderNameEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldProviderName, v))
+}
+
+// ProviderNameNEQ applies the NEQ predicate on the "provider_name" field.
+func ProviderNameNEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldProviderName, v))
+}
+
+// ProviderNameIn applies the In predicate on the "provider_name" field.
+func ProviderNameIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldProviderName, vs...))
+}
+
+// ProviderNameNotIn applies the NotIn predicate on the "provider_name" field.
+func ProviderNameNotIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldProviderName, vs...))
+}
+
+// ProviderNameGT applies the GT predicate on the "provider_name" field.
+func ProviderNameGT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldProviderName, v))
+}
+
+// ProviderNameGTE applies the GTE predicate on the "provider_name" field.
+func ProviderNameGTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldProviderName, v))
+}
+
+// ProviderNameLT applies the LT predicate on the "provider_name" field.
+func ProviderNameLT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldProviderName, v))
+}
+
+// ProviderNameLTE applies the LTE predicate on the "provider_name" field.
+func ProviderNameLTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldProviderName, v))
+}
+
+// ProviderNameContains applies the Contains predicate on the "provider_name" field.
+func ProviderNameContains(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContains(FieldProviderName, v))
+}
+
+// ProviderNameHasPrefix applies the HasPrefix predicate on the "provider_name" field.
+func ProviderNameHasPrefix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasPrefix(FieldProviderName, v))
+}
+
+// ProviderNameHasSuffix applies the HasSuffix predicate on the "provider_name" field.
+func ProviderNameHasSuffix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasSuffix(FieldProviderName, v))
+}
+
+// ProviderNameIsNil applies the IsNil predicate on the "provider_name" field.
+func ProviderNameIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldProviderName))
+}
+
+// ProviderNameNotNil applies the NotNil predicate on the "provider_name" field.
+func ProviderNameNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldProviderName))
+}
+
+// ProviderNameEqualFold applies the EqualFold predicate on the "provider_name" field.
+func ProviderNameEqualFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEqualFold(FieldProviderName, v))
+}
+
+// ProviderNameContainsFold applies the ContainsFold predicate on the "provider_name" field.
+func ProviderNameContainsFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContainsFold(FieldProviderName, v))
+}
+
+// ProviderURLEQ applies the EQ predicate on the "provider_url" field.
+func ProviderURLEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldProviderURL, v))
+}
+
+// ProviderURLNEQ applies the NEQ predicate on the "provider_url" field.
+func ProviderURLNEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldProviderURL, v))
+}
+
+// ProviderURLIn applies the In predicate on the "provider_url" field.
+func ProviderURLIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldProviderURL, vs...))
+}
+
+// ProviderURLNotIn applies the NotIn predicate on the "provider_url" field.
+func ProviderURLNotIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldProviderURL, vs...))
+}
+
+// ProviderURLGT applies the GT predicate on the "provider_url" field.
+func ProviderURLGT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldProviderURL, v))
+}
+
+// ProviderURLGTE applies the GTE predicate on the "provider_url" field.
+func ProviderURLGTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldProviderURL, v))
+}
+
+// ProviderURLLT applies the LT predicate on the "provider_url" field.
+func ProviderURLLT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldProviderURL, v))
+}
+
+// ProviderURLLTE applies the LTE predicate on the "provider_url" field.
+func ProviderURLLTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldProviderURL, v))
+}
+
+// ProviderURLContains applies the Contains predicate on the "provider_url" field.
+func ProviderURLContains(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContains(FieldProviderURL, v))
+}
+
+// ProviderURLHasPrefix applies the HasPrefix predicate on the "provider_url" field.
+func ProviderURLHasPrefix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasPrefix(FieldProviderURL, v))
+}
+
+// ProviderURLHasSuffix applies the HasSuffix predicate on the "provider_url" field.
+func ProviderURLHasSuffix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasSuffix(FieldProviderURL, v))
+}
+
+// ProviderURLIsNil applies the IsNil predicate on the "provider_url" field.
+func ProviderURLIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldProviderURL))
+}
+
+// ProviderURLNotNil applies the NotNil predicate on the "provider_url" field.
+func ProviderURLNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldProviderURL))
+}
+
+// ProviderURLEqualFold applies the EqualFold predicate on the "provider_url" field.
+func ProviderURLEqualFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEqualFold(FieldProviderURL, v))
+}
+
+// ProviderURLContainsFold applies the ContainsFold predicate on the "provider_url" field.
+func ProviderURLContainsFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContainsFold(FieldProviderURL, v))
+}
+
+// RenewalCycleEQ applies the EQ predicate on the "renewal_cycle" field.
+func RenewalCycleEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldRenewalCycle, v))
+}
+
+// RenewalCycleNEQ applies the NEQ predicate on the "renewal_cycle" field.
+func RenewalCycleNEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldRenewalCycle, v))
+}
+
+// RenewalCycleIn applies the In predicate on the "renewal_cycle" field.
+func RenewalCycleIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldRenewalCycle, vs...))
+}
+
+// RenewalCycleNotIn applies the NotIn predicate on the "renewal_cycle" field.
+func RenewalCycleNotIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldRenewalCycle, vs...))
+}
+
+// RenewalCycleGT applies the GT predicate on the "renewal_cycle" field.
+func RenewalCycleGT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldRenewalCycle, v))
+}
+
+// RenewalCycleGTE applies the GTE predicate on the "renewal_cycle" field.
+func RenewalCycleGTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldRenewalCycle, v))
+}
+
+// RenewalCycleLT applies the LT predicate on the "renewal_cycle" field.
+func RenewalCycleLT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldRenewalCycle, v))
+}
+
+// RenewalCycleLTE applies the LTE predicate on the "renewal_cycle" field.
+func RenewalCycleLTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldRenewalCycle, v))
+}
+
+// RenewalCycleContains applies the Contains predicate on the "renewal_cycle" field.
+func RenewalCycleContains(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContains(FieldRenewalCycle, v))
+}
+
+// RenewalCycleHasPrefix applies the HasPrefix predicate on the "renewal_cycle" field.
+func RenewalCycleHasPrefix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasPrefix(FieldRenewalCycle, v))
+}
+
+// RenewalCycleHasSuffix applies the HasSuffix predicate on the "renewal_cycle" field.
+func RenewalCycleHasSuffix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasSuffix(FieldRenewalCycle, v))
+}
+
+// RenewalCycleIsNil applies the IsNil predicate on the "renewal_cycle" field.
+func RenewalCycleIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldRenewalCycle))
+}
+
+// RenewalCycleNotNil applies the NotNil predicate on the "renewal_cycle" field.
+func RenewalCycleNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldRenewalCycle))
+}
+
+// RenewalCycleEqualFold applies the EqualFold predicate on the "renewal_cycle" field.
+func RenewalCycleEqualFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEqualFold(FieldRenewalCycle, v))
+}
+
+// RenewalCycleContainsFold applies the ContainsFold predicate on the "renewal_cycle" field.
+func RenewalCycleContainsFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContainsFold(FieldRenewalCycle, v))
+}
+
+// RenewalAmountMinorEQ applies the EQ predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorEQ(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldRenewalAmountMinor, v))
+}
+
+// RenewalAmountMinorNEQ applies the NEQ predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorNEQ(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldRenewalAmountMinor, v))
+}
+
+// RenewalAmountMinorIn applies the In predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorIn(vs ...int64) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldRenewalAmountMinor, vs...))
+}
+
+// RenewalAmountMinorNotIn applies the NotIn predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorNotIn(vs ...int64) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldRenewalAmountMinor, vs...))
+}
+
+// RenewalAmountMinorGT applies the GT predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorGT(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldRenewalAmountMinor, v))
+}
+
+// RenewalAmountMinorGTE applies the GTE predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorGTE(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldRenewalAmountMinor, v))
+}
+
+// RenewalAmountMinorLT applies the LT predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorLT(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldRenewalAmountMinor, v))
+}
+
+// RenewalAmountMinorLTE applies the LTE predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorLTE(v int64) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldRenewalAmountMinor, v))
+}
+
+// RenewalAmountMinorIsNil applies the IsNil predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldRenewalAmountMinor))
+}
+
+// RenewalAmountMinorNotNil applies the NotNil predicate on the "renewal_amount_minor" field.
+func RenewalAmountMinorNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldRenewalAmountMinor))
+}
+
+// RenewalCurrencyEQ applies the EQ predicate on the "renewal_currency" field.
+func RenewalCurrencyEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyNEQ applies the NEQ predicate on the "renewal_currency" field.
+func RenewalCurrencyNEQ(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyIn applies the In predicate on the "renewal_currency" field.
+func RenewalCurrencyIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldRenewalCurrency, vs...))
+}
+
+// RenewalCurrencyNotIn applies the NotIn predicate on the "renewal_currency" field.
+func RenewalCurrencyNotIn(vs ...string) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldRenewalCurrency, vs...))
+}
+
+// RenewalCurrencyGT applies the GT predicate on the "renewal_currency" field.
+func RenewalCurrencyGT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyGTE applies the GTE predicate on the "renewal_currency" field.
+func RenewalCurrencyGTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyLT applies the LT predicate on the "renewal_currency" field.
+func RenewalCurrencyLT(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyLTE applies the LTE predicate on the "renewal_currency" field.
+func RenewalCurrencyLTE(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyContains applies the Contains predicate on the "renewal_currency" field.
+func RenewalCurrencyContains(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContains(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyHasPrefix applies the HasPrefix predicate on the "renewal_currency" field.
+func RenewalCurrencyHasPrefix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasPrefix(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyHasSuffix applies the HasSuffix predicate on the "renewal_currency" field.
+func RenewalCurrencyHasSuffix(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldHasSuffix(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyIsNil applies the IsNil predicate on the "renewal_currency" field.
+func RenewalCurrencyIsNil() predicate.Exit {
+	return predicate.Exit(sql.FieldIsNull(FieldRenewalCurrency))
+}
+
+// RenewalCurrencyNotNil applies the NotNil predicate on the "renewal_currency" field.
+func RenewalCurrencyNotNil() predicate.Exit {
+	return predicate.Exit(sql.FieldNotNull(FieldRenewalCurrency))
+}
+
+// RenewalCurrencyEqualFold applies the EqualFold predicate on the "renewal_currency" field.
+func RenewalCurrencyEqualFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldEqualFold(FieldRenewalCurrency, v))
+}
+
+// RenewalCurrencyContainsFold applies the ContainsFold predicate on the "renewal_currency" field.
+func RenewalCurrencyContainsFold(v string) predicate.Exit {
+	return predicate.Exit(sql.FieldContainsFold(FieldRenewalCurrency, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

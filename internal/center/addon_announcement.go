@@ -9,13 +9,20 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/internal/store/ent/setting"
 )
+
+const maxAnnouncementReadRevisions = 50
 
 type globalAnnouncement struct {
 	ContentFormat string `json:"content_format,omitempty"`
@@ -79,18 +86,115 @@ func (s *Server) getAnnouncement(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, announcementDocument{a, announcementRevision(a)})
 }
-func (s *Server) publishedAnnouncement(c *gin.Context) {
-	if c.GetString("role") == "" && !s.rate(c, "announcement-public", 120) {
+func (s *Server) announcementReadRoutes(auth *gin.RouterGroup) {
+	auth.POST("/announcements/read", s.markAnnouncementRead)
+}
+
+func announcementReadKey(uid int) string { return "announcement-read:" + itoa(uid) }
+
+func sortedRevisionKeys(records map[string]int64) []string {
+	type item struct {
+		rev string
+		ts  int64
+	}
+	list := make([]item, 0, len(records))
+	for rev, ts := range records {
+		list = append(list, item{rev: rev, ts: ts})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].ts != list[j].ts {
+			return list[i].ts > list[j].ts
+		}
+		return list[i].rev < list[j].rev
+	})
+	out := make([]string, 0, len(list))
+	for _, it := range list {
+		out = append(out, it.rev)
+	}
+	return out
+}
+
+func (s *Server) readAnnouncementHistory(ctx context.Context, uid int) ([]string, map[string]int64, error) {
+	row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(announcementReadKey(uid))).Only(ctx)
+	if ent.IsNotFound(err) {
+		return []string{}, map[string]int64{}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	records := parseDismissedTimestamps(row.Value)
+	return sortedRevisionKeys(records), records, nil
+}
+
+func (s *Server) markAnnouncementRead(c *gin.Context) {
+	var req struct {
+		Revision string `json:"revision"`
+	}
+	if !bind(c, &req) {
 		return
 	}
-	a, e := s.readAnnouncement(c.Request.Context())
+	rev := strings.TrimSpace(req.Revision)
+	if rev == "" || len(rev) > 128 || strings.IndexFunc(rev, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		failure(c, 400, "invalid_revision")
+		return
+	}
+	ctx := c.Request.Context()
+	uid := c.GetInt("user_id")
+	var revs []string
+	err := s.Store.Lock.Do(ctx, announcementReadKey(uid), func(ctx context.Context) error {
+		_, records, err := s.readAnnouncementHistory(ctx, uid)
+		if err != nil {
+			return err
+		}
+		records[rev] = time.Now().UTC().UnixMilli()
+		evictOldestTimestampEntries(records, maxAnnouncementReadRevisions, rev)
+		value := make(map[string]any, len(records))
+		for k, ts := range records {
+			value[k] = ts
+		}
+		if err := s.Store.Ent.Setting.Create().SetKey(announcementReadKey(uid)).SetValue(value).
+			OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+			return err
+		}
+		revs = sortedRevisionKeys(records)
+		return nil
+	})
+	if err != nil {
+		failInternal(c, 500, "save_failed", err)
+		return
+	}
+	s.audit(c, "announcement.read", "revision:"+rev, "ok")
+	c.JSON(200, gin.H{"ok": true, "revision": rev, "dismissed": true, "read_revisions": revs})
+}
+
+func (s *Server) publishedAnnouncement(c *gin.Context) {
+	role := c.GetString("role")
+	isAuthed := role != ""
+	if !isAuthed && !s.rate(c, "announcement-public", 120) {
+		return
+	}
+	ctx := c.Request.Context()
+	a, e := s.readAnnouncement(ctx)
 	if e != nil {
 		failInternal(c, 503, "announcement_unavailable", e)
 		return
 	}
+	var readRevisions []string
+	if isAuthed {
+		revs, _, err := s.readAnnouncementHistory(ctx, c.GetInt("user_id"))
+		if err != nil {
+			failInternal(c, 503, "announcement_unavailable", err)
+			return
+		}
+		readRevisions = revs
+	}
 	c.Header("Cache-Control", "no-store")
-	visible := a.Enabled && ((c.GetString("role") != "" && a.Authenticated) || (c.GetString("role") == "" && a.Public))
+	visible := a.Enabled && ((isAuthed && a.Authenticated) || (!isAuthed && a.Public))
 	if !visible {
+		if isAuthed {
+			c.JSON(200, gin.H{"announcement": nil, "dismissed": false, "read_revisions": readRevisions})
+			return
+		}
 		c.JSON(200, gin.H{"announcement": nil})
 		return
 	}
@@ -104,6 +208,14 @@ func (s *Server) publishedAnnouncement(c *gin.Context) {
 			return
 		}
 		projection["notice_nodes"] = nodes
+	}
+	if isAuthed {
+		c.JSON(200, gin.H{
+			"announcement":   projection,
+			"dismissed":      slices.Contains(readRevisions, r),
+			"read_revisions": readRevisions,
+		})
+		return
 	}
 	c.JSON(200, gin.H{"announcement": projection})
 }

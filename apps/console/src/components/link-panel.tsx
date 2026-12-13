@@ -41,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
   SkeletonList,
+  SplitButton,
   Switch,
   SwitchField,
   SwitchGroup,
@@ -54,13 +55,16 @@ import {
   useConfirm,
   SecretText,
 } from "@weir/ui";
-import { CirclePause, CirclePlay, ExternalLink, History, Pencil, Plus, QrCode, RefreshCw, KeyRound, Trash2 } from "lucide-react";
+import { ArrowUpRight, CirclePause, CirclePlay, ExternalLink, History, Pencil, Plus, QrCode, RefreshCw, KeyRound, Trash2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { WaitText } from "./wait";
 import { bytes, date } from "../lib/models";
-import { fromLocalInput, localInput, type ChainItem, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type SourceResolved } from "../lib/core";
+import { useBrand } from "../lib/brand";
+import { detectPlatform, recommendedClientsFor, withTarget } from "../lib/import-clients";
+import { formatDisplayIP, formatHost, MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
+import { fromLocalInput, isRelayNode, localInput, type ChainItem, type Entry, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type SourceResolved } from "../lib/core";
 import { ExitFields, exitErrorFields, exitKindName, probeText } from "./chain-exit";
 import { ExitSelector } from "./exit-selector";
 import { State } from "./feedback";
@@ -155,7 +159,7 @@ export function LinkPanel({
       ) : links.data.length === 0 ? (
         <State empty="还没有链接" detail="订阅链接导入客户端后才能上网。点上方「新链接」生成一条；默认包含全部节点，以后新增的自动加入。" />
       ) : (
-        <LinkList variant={variant} links={links.data.filter((l) => linkVisible(l, stats?.get(l.id), query, attention))} base={base} stats={stats} showCredentials={showCredentials} inlineQr={inlineQr || variant === "tickets"} onEdit={setEdit} refetch={refetch} />
+        <LinkList variant={variant} links={links.data.filter((l) => linkVisible(l, stats?.get(l.id), query, attention))} base={base} nodes={nodes} stats={stats} showCredentials={showCredentials} inlineQr={inlineQr || variant === "tickets"} onEdit={setEdit} refetch={refetch} />
       )}
       {edit && (choices.isPending || choices.error ? <State loading={choices.isPending} error={choices.error} onRetry={() => choices.refetch()} /> : (
         <LinkForm
@@ -188,15 +192,195 @@ function linkVisible(l: LinkItem, stats: LinkStats | undefined, query: string, a
   return true;
 }
 
-function LinkList({ variant, links, base, stats, showCredentials, inlineQr, onEdit, refetch }: { variant: "rows" | "tickets"; links: LinkItem[]; base: string; stats?: Map<number, LinkStats>; showCredentials?: boolean; inlineQr?: boolean; onEdit: (l: LinkItem) => void; refetch: () => void }) {
+function LinkList({ variant, links, base, nodes, stats, showCredentials, inlineQr, onEdit, refetch }: { variant: "rows" | "tickets"; links: LinkItem[]; base: string; nodes: NodeOption[]; stats?: Map<number, LinkStats>; showCredentials?: boolean; inlineQr?: boolean; onEdit: (l: LinkItem) => void; refetch: () => void }) {
   if (!links.length) return <State empty="没有符合筛选的链接" />;
-  const rows = links.map((l) => <LinkRow key={l.id} base={base} link={l} stats={stats?.get(l.id)} showCredentials={showCredentials} inlineQr={inlineQr} ticket={variant === "tickets"} onEdit={() => onEdit(l)} refetch={refetch} />);
+  const rows = links.map((l) => <LinkRow key={l.id} base={base} nodes={nodes} link={l} stats={stats?.get(l.id)} showCredentials={showCredentials} inlineQr={inlineQr} ticket={variant === "tickets"} onEdit={() => onEdit(l)} refetch={refetch} />);
   return variant === "tickets" ? <div className="weir-ticket-grid">{rows}</div> : <InsetRows>{rows}</InsetRows>;
 }
 
-// LinkRow：一条链接。复制在地址框末尾（最常用），其余常用操作平铺在地址下面。
-function LinkRow({ base, link: l, stats, showCredentials, inlineQr, ticket, onEdit, refetch }: {
+function buildLinkActions({
+  link: l,
+  base,
+  variant,
+  brandName,
+  busy,
+  onToggleEnabled,
+  onOpenPulls,
+  onEdit,
+  onOpenQr,
+}: {
+  link: LinkItem;
   base: string;
+  variant: "rows" | "tickets";
+  brandName: string;
+  busy: boolean;
+  onToggleEnabled: () => void;
+  onOpenPulls: () => void;
+  onEdit: () => void;
+  onOpenQr: () => void;
+}) {
+  const btnVariant = variant === "tickets" ? "ghost" : "outline";
+  const isMe = base === "/me";
+  const recommended = isMe ? recommendedClientsFor(detectPlatform()) : [];
+  const primaryClient = recommended[0];
+  const importName = l.name ? `${brandName} · ${l.name}` : brandName;
+
+  return (
+    <>
+      {isMe && primaryClient ? (
+        <SplitButton
+          size="sm"
+          variant="outline"
+          disabled={!l.enabled}
+          menuLabel="更多客户端导入"
+          main={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!l.enabled}
+              title={`一键导入到 ${primaryClient.name}`}
+              render={l.enabled ? <a href={primaryClient.href(withTarget(l.url, primaryClient.target), importName)} /> : undefined}
+            >
+              <ArrowUpRight />
+              一键导入
+            </Button>
+          }
+          items={[
+            ...recommended.map((c) => ({
+              label: `导入 ${c.name}`,
+              icon: <ArrowUpRight />,
+              disabled: !l.enabled,
+              onSelect: () => {
+                window.location.assign(c.href(withTarget(l.url, c.target), importName));
+              },
+            })),
+            "separator" as const,
+            {
+              label: "打开完整导入页",
+              icon: <ExternalLink />,
+              onSelect: () => {
+                window.open(l.url, "_blank", "noopener,noreferrer");
+              },
+            },
+          ]}
+        />
+      ) : (
+        <Button size="sm" variant={btnVariant} onClick={() => window.open(l.url, "_blank", "noopener,noreferrer")}>
+          <ExternalLink />
+          导入页
+        </Button>
+      )}
+      {variant === "rows" && (
+        <Button size="sm" variant="outline" disabled={!l.enabled} onClick={onOpenQr}>
+          <QrCode />
+          二维码
+        </Button>
+      )}
+      <Button size="sm" variant={btnVariant} onClick={onOpenPulls}>
+        <History />
+        拉取记录
+      </Button>
+      <Button size="sm" variant={btnVariant} onClick={onEdit}>
+        <Pencil />
+        编辑
+      </Button>
+      <Button
+        size="sm"
+        variant={btnVariant}
+        disabled={busy}
+        busy={busy}
+        busyText="处理中"
+        onClick={onToggleEnabled}
+      >
+        {l.enabled ? <><CirclePause />停用</> : <><CirclePlay />启用</>}
+      </Button>
+    </>
+  );
+}
+
+// R1-05：节点与凭据原文唯一收口组件，列表态与 Ticket 态共用。
+function LinkCredentialsSection({
+  entries,
+  nodes,
+  masked,
+}: {
+  entries?: Entry[];
+  nodes: NodeOption[];
+  masked: boolean;
+}) {
+  const toast = useToast();
+  const [entryQr, setEntryQr] = useState<Entry | null>(null);
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const clientEntries = (entries ?? []).filter((e) => {
+    if (e.protocol === "relay") return false;
+    if (e.node_id > 0) {
+      const node = nodeById.get(e.node_id);
+      if (node && isRelayNode(node)) return false;
+    }
+    return true;
+  });
+  if (clientEntries.length === 0) return null;
+  return (
+    <>
+      <Collapsible title={`节点与凭据原文（${clientEntries.length}）`}>
+        <ul className="stack">
+          {clientEntries.map((e) => (
+            <li key={`${e.node_id}-${e.chain_id ?? 0}-${e.uri || e.name}`} className="stack">
+              <small>
+                <strong>{e.name}</strong>
+                {e.chain_id ? "（链式代理）" : ""} · {formatHost(e.host, masked)}:{e.port}
+                {e.uuid ? ` · UUID ${e.uuid}` : ""}
+                {e.password && <> · 密码 <SecretText value={e.password} /></>}
+              </small>
+              {e.uri ? (
+                <div className="flex flex-wrap items-start gap-2">
+                  <CodeBlock className="min-w-0 flex-1 break-all text-meta">{maskURLHost(e.uri, masked)}</CodeBlock>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <CopyButton
+                      value={e.uri}
+                      size="sm"
+                      variant="outline"
+                      aria-label={`复制 ${e.name} 节点链接`}
+                      onError={() => toast("复制失败", { description: "浏览器未允许复制，请手动复制。", tone: "warn" })}
+                    >
+                      复制 URI
+                    </CopyButton>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setEntryQr(e)}>
+                      <QrCode />
+                      二维码
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <small className="text-[var(--weir-bad-ink)]">{e.error}</small>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Collapsible>
+      <Dialog open={!!entryQr} onOpenChange={(o) => !o && setEntryQr(null)}>
+        <DialogContent size="sm">
+          <DialogTitle>{entryQr?.name || "节点二维码"}</DialogTitle>
+          <DialogDescription>使用客户端扫描导入此单节点链接</DialogDescription>
+          {entryQr?.uri && (
+            <div className="flex justify-center">
+              <MaskedQR masked={masked}>
+                <div className="weir-ticket-qr-zoom">
+                  <QRCodeSVG value={entryQr.uri} size={201} title={(entryQr.name || "节点") + " 二维码"} />
+                </div>
+              </MaskedQR>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// LinkRow：一条链接。复制在地址框末尾（最常用），其余常用操作平铺在地址下面。
+function LinkRow({ base, nodes, link: l, stats, showCredentials, inlineQr, ticket, onEdit, refetch }: {
+  base: string;
+  nodes: NodeOption[];
   link: LinkItem;
   stats?: LinkStats;
   showCredentials?: boolean;
@@ -206,10 +390,42 @@ function LinkRow({ base, link: l, stats, showCredentials, inlineQr, ticket, onEd
   refetch: () => void;
 }) {
   const toast = useToast();
+  const confirm = useConfirm();
+  const brand = useBrand();
+  const { masked } = usePrivacy();
   const [qr, setQr] = useState(false);
   const [pulls, setPulls] = useState(false);
   const { run: act, isBusy } = useRowAction<number>({ refetch: async () => refetch() });
   const [stateLabel, stateTone] = stateText[l.state ?? "active"];
+  const handleToggleEnabled = async () => {
+    if (l.enabled && !(await confirm({
+      title: `停用链接「${l.name || "未命名"}」？`,
+      description: "停用后客户端将无法拉取订阅，对应凭据立即暂停，可随时重新启用。",
+      confirmText: "停用",
+      tone: "danger",
+    }))) {
+      return;
+    }
+    void act(
+      l.id,
+      () => api(`${base}/links/${l.id}`, "PATCH", { enabled: !l.enabled }),
+      l.enabled ? "链接已停用" : "链接已启用",
+    );
+  };
+  const actions = buildLinkActions({
+    link: l,
+    base,
+    variant: ticket ? "tickets" : "rows",
+    brandName: brand.name,
+    busy: isBusy(l.id),
+    onToggleEnabled: () => void handleToggleEnabled(),
+    onOpenPulls: () => setPulls(true),
+    onEdit,
+    onOpenQr: () => setQr(true),
+  });
+  const credentials = showCredentials ? (
+    <LinkCredentialsSection entries={l.entries} nodes={nodes} masked={masked} />
+  ) : undefined;
   const body = (
     <>
       <div>
@@ -229,44 +445,26 @@ function LinkRow({ base, link: l, stats, showCredentials, inlineQr, ticket, onEd
         </div>
       </div>
       {stats && <Collapsible title="客户端分布"><ClientDistribution clients={stats.clients} /></Collapsible>}
-      <CopyField label="订阅地址" value={l.url} onError={() => toast("复制失败", { description: "浏览器未允许复制，请在地址框里手动复制。", tone: "warn" })} />
+      <CopyField label="订阅地址" value={l.url} displayValue={maskURLHost(l.url, masked)} onError={() => toast("复制失败", { description: "浏览器未允许复制，请在地址框里手动复制。", tone: "warn" })} />
       <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" variant="outline" onClick={() => setQr(true)}><QrCode />二维码</Button>
-        <Button size="sm" variant="outline" onClick={() => window.open(l.url, "_blank", "noopener,noreferrer")}><ExternalLink />导入页</Button>
-        <Button size="sm" variant="outline" onClick={() => setPulls(true)}><History />拉取记录</Button>
-        <Button size="sm" variant="outline" onClick={onEdit}><Pencil />编辑</Button>
-        <Button size="sm" variant="outline" disabled={isBusy(l.id)} busy={isBusy(l.id)} busyText="处理中" onClick={() => act(l.id, () => api(`${base}/links/${l.id}`, "PATCH", { enabled: !l.enabled }), l.enabled ? "链接已停用" : "链接已启用")}>
-          {l.enabled ? <><CirclePause />停用</> : <><CirclePlay />启用</>}
-        </Button>
+        {actions}
       </div>
       {inlineQr && l.enabled && (
         <div className="qr-code mx-auto">
-          <QRCodeSVG value={l.url} size={180} title={(l.name || "订阅链接") + " 二维码"} />
+          <MaskedQR masked={masked}>
+            <QRCodeSVG value={l.url} size={180} title={(l.name || "订阅链接") + " 二维码"} />
+          </MaskedQR>
         </div>
       )}
-      {showCredentials && (l.entries?.length ?? 0) > 0 && (
-        <Collapsible title={`节点与凭据原文（${l.entries!.length}）`}>
-          <ul className="stack">
-            {l.entries!.map((e) => (
-              <li key={`${e.node_id}-${e.chain_id ?? 0}`} className="stack">
-                <small>
-                  <strong>{e.name}</strong>
-                  {e.chain_id ? "（链式代理）" : ""} · {e.host}:{e.port}
-                  {e.uuid ? ` · UUID ${e.uuid}` : ""}
-                  {e.password && <> · 密码 <SecretText value={e.password} /></>}
-                </small>
-                {e.uri ? <CodeBlock className="block break-all text-meta">{e.uri}</CodeBlock> : <small className="text-[var(--weir-bad-ink)]">{e.error}</small>}
-              </li>
-            ))}
-          </ul>
-        </Collapsible>
-      )}
+      {credentials}
       <Dialog open={qr} onOpenChange={setQr}>
         <DialogContent size="sm">
           <DialogTitle>扫码导入</DialogTitle>
           <DialogDescription>{l.name || "订阅链接"}</DialogDescription>
           <div className="qr-code mx-auto">
-            <QRCodeSVG value={l.url} size={200} title="订阅二维码" />
+            <MaskedQR masked={masked}>
+              <QRCodeSVG value={l.url} size={200} title="订阅二维码" />
+            </MaskedQR>
           </div>
         </DialogContent>
       </Dialog>
@@ -274,17 +472,31 @@ function LinkRow({ base, link: l, stats, showCredentials, inlineQr, ticket, onEd
     </>
   );
   if (ticket) {
+    const ownerPrefix = stats?.user ? `${stats.user} · ` : base === "/me" ? "" : "使用者未知 · ";
     return (
       <div {...dataObject({ type: "link", id: l.id })}>
         <Ticket
           name={l.name || "未命名"}
-          meta={`${stats?.user || "使用者未知"} · ${windowText(l)} · ${l.nodes} 个节点`}
-          url={l.url}
+          meta={`${ownerPrefix}${windowText(l)} · ${l.nodes} 个节点`}
+          url={maskURLHost(l.url, masked)}
+          stub={
+            <CopyButton
+              value={l.url}
+              size="sm"
+              onError={() => toast("复制失败", { description: "浏览器未允许复制，请在地址框里手动复制。", tone: "warn" })}
+            >
+              复制
+            </CopyButton>
+          }
+          disabled={!l.enabled}
+          qrZoomTitle="扫码导入"
+          qrMask={masked}
           last={stats?.last_pull ? new Date(stats.last_pull.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : l.last_used_at ? date(l.last_used_at) : "未拉取"}
           tone={!l.enabled ? "unknown" : stats && stats.pulls_24h > 0 ? "ok" : "warn"}
           qr={l.enabled ? <QRCodeSVG value={l.url} size={77} bgColor="transparent" fgColor="currentColor" title={(l.name || "订阅链接") + " 二维码"} /> : undefined}
           note={stats ? `近 24 小时拉取 ${stats.pulls_24h} 次 · 30 天 ${stats.pulls_30d} 次` : "暂无拉取统计"}
-          actions={<><Button size="sm" variant="ghost" onClick={() => window.open(l.url, "_blank", "noopener,noreferrer")}>导入页</Button><Button size="sm" variant="ghost" onClick={onEdit}>编辑</Button><Button size="sm" variant="ghost" onClick={() => setPulls(true)}>拉取记录</Button></>}
+          actions={actions}
+          footer={credentials}
         />
         {pulls && <PullsDialog base={base} link={l} close={() => setPulls(false)} />}
       </div>
@@ -302,6 +514,7 @@ const pullStatus: Record<Pull["status"], [string, "ok" | "warn" | "bad"]> = {
 
 // PullsDialog：最近的拉取记录（最多 200 条、保留 30 天）。
 function PullsDialog({ base, link: l, close }: { base: string; link: LinkItem; close: () => void }) {
+  const { masked } = usePrivacy();
   const q = useQuery({ queryKey: ["pulls", base, l.id], queryFn: async () => (await api(`${base}/links/${l.id}/pulls`)).items as Pull[] });
   useConsoleContext({ dialog: { title: "拉取记录" }, object: { type: "link", name: l.name || "未命名", id: l.id } });
   return (
@@ -334,7 +547,7 @@ function PullsDialog({ base, link: l, close }: { base: string; link: LinkItem; c
                       <TableCell title={p.user_agent}>{p.client || <span className="text-[var(--weir-ink-3)]">未识别</span>}</TableCell>
                       <TableCell>{p.target}</TableCell>
                       <TableCell>
-                        <span className="font-mono text-meta">{p.ip}</span>
+                        <span className="font-mono text-meta">{formatDisplayIP(p.ip, masked)}</span>
                         <small className="block text-[var(--weir-ink-3)]">{p.place ? `${p.place}${p.org ? " · " + p.org : ""}` : "位置未知"}</small>
                       </TableCell>
                       <TableCell><Badge variant="soft" tone={tone}>{text}</Badge></TableCell>

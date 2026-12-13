@@ -63,7 +63,29 @@ var (
 		}
 		return runLogged(cmd, log)
 	}
+	removeRequestFile  = os.Remove
+	currentBootID      = readSystemBootID
+	writeOperationFile = writeOperation
+	writeStatusFile    = writeStatus
+	requestLockTimeout = 5 * time.Second
+	requestLockRetry   = 20 * time.Millisecond
 )
+
+// OperationTimeout 是单次自更新或宿主操作在意外中断后被判定为过期卡死的最大时长。
+const OperationTimeout = 31 * time.Minute
+
+var (
+	// ErrBusy 表示另一项自更新或宿主操作正在持锁执行。
+	ErrBusy = errors.New("另一项更新或宿主操作正在执行")
+	// ErrPendingRequest 表示中心已写入待执行的请求文件，终端直执行不得越队抢跑。
+	ErrPendingRequest = errors.New("已有待执行的面板更新或宿主请求，请等待更新服务完成或清理 /var/lib/weir/update/request.json 后再试")
+)
+
+// DirectOptions 控制 CLI 直执行模式的行为。
+type DirectOptions struct {
+	AllowSameVersion bool
+	OnLog            func(string)
+}
 
 type updateIDKey struct{}
 
@@ -92,6 +114,7 @@ func PrefetchName(version, arch string) string {
 type Status struct {
 	Stage    string          `json:"stage,omitempty"`
 	TraceID  string          `json:"trace_id,omitempty"`
+	BootID   string          `json:"boot_id,omitempty"`
 	ID       string          `json:"id"`
 	Action   string          `json:"action"`
 	From     string          `json:"from"`
@@ -102,6 +125,50 @@ type Status struct {
 	Error    string          `json:"error,omitempty"`
 	Started  time.Time       `json:"started_at"`
 	Finished *time.Time      `json:"finished_at,omitempty"`
+}
+
+func readSystemBootID() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// RebootInterrupted 报告进行中的操作是否在系统重启前被意外中断。
+func (s Status) RebootInterrupted() bool {
+	if s.Finished != nil || s.State == "done" || s.State == "failed" || s.State == "queued" || s.BootID == "" {
+		return false
+	}
+	cur := currentBootID()
+	return cur != "" && cur != s.BootID
+}
+
+// Stale 报告进行中的操作是否已因重启中断或超过 OperationTimeout 而失效。
+func (s Status) Stale(now time.Time) bool {
+	if s.Finished != nil || s.State == "done" || s.State == "failed" || s.State == "queued" {
+		return false
+	}
+	if s.RebootInterrupted() {
+		return true
+	}
+	return !s.Started.IsZero() && now.Sub(s.Started) > OperationTimeout
+}
+
+// StaleReason 返回状态失效原因的统一提示文本。
+func (s Status) StaleReason() string {
+	if s.RebootInterrupted() {
+		return "更新或宿主操作在系统重启前中断，未完成"
+	}
+	return "更新或宿主操作超过 30 分钟没有结束"
+}
+
+// Active 报告当前状态是否仍属于有效进行中操作。
+func (s Status) Active(now time.Time) bool {
+	return s.Finished == nil && s.State != "done" && s.State != "failed" && !s.Stale(now)
 }
 
 // Valid 检查请求：中心不可信，只接受固定的动作与版本号格式。
@@ -131,8 +198,11 @@ func (r Request) Valid() error {
 			return fmt.Errorf("只能更新到 %s 及以后的版本", MinVersion)
 		}
 	case "rollback":
-		if r.Version != "" || len(r.Sources) > 0 {
-			return errors.New("切回上一版本不带版本号与下载来源")
+		if len(r.Sources) > 0 {
+			return errors.New("切回上一版本不带下载来源")
+		}
+		if r.Version != "" && (!safeVersion.MatchString(r.Version) || Compare(r.Version, MinVersion) < 0) {
+			return errors.New("切回目标版本号无效")
 		}
 	default:
 		return errors.New("未知动作")
@@ -180,56 +250,206 @@ func Previous() string {
 	return v
 }
 
-// Apply 读取并执行请求（以 root 运行）。执行结束后消费请求；结果保留在操作回执中。
-func Apply(ctx context.Context) error {
-	path := filepath.Join(Dir, "request.json")
-	st, err := os.Lstat(path)
-	if err != nil {
-		return nil // 没有请求
-	}
-	if !st.Mode().IsRegular() || st.Size() > 16<<10 {
-		_ = os.Remove(path)
-		return errors.New("请求文件无效")
-	}
+func acquireWorkLock() (func(), error) {
 	unlock, err := lockfile.TryAcquire(WorkDir + ".lock")
 	if err != nil {
+		if errors.Is(err, lockfile.ErrBusy) {
+			return nil, fmt.Errorf("%w: %v", ErrBusy, err)
+		}
+		return nil, err
+	}
+	return unlock, nil
+}
+
+func acquireRequestLock(ctx context.Context) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	path := filepath.Join(Dir, "request.lock")
+	deadline := time.Now().Add(requestLockTimeout)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrBusy, err)
+		}
+		unlock, err := tryAcquireRequestLock(path)
+		if err == nil {
+			return unlock, nil
+		}
+		if !errors.Is(err, lockfile.ErrBusy) {
+			return nil, err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, fmt.Errorf("%w: %v", ErrBusy, err)
+		}
+		timer := time.NewTimer(min(requestLockRetry, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("%w: %v", ErrBusy, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+func validateRequestFile(path string) (bool, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > 16<<10 {
+		_ = removeRequestFile(path)
+		return false, errors.New("请求文件无效")
+	}
+	return true, nil
+}
+
+func initialState(action string) string {
+	if action != "update" {
+		return "installing"
+	}
+	return "downloading"
+}
+
+func newWriter(req Request, onLog func(string)) *writer {
+	return &writer{
+		st: Status{
+			BootID:  currentBootID(),
+			ID:      req.ID,
+			Action:  req.Action,
+			TraceID: req.TraceID,
+			From:    buildinfo.Version,
+			Version: req.Version,
+			State:   initialState(req.Action),
+			Started: time.Now().UTC(),
+			Logs:    []string{},
+		},
+		onLog: onLog,
+	}
+}
+
+func claimRequest(ctx context.Context, path string) (Request, *writer, bool, error) {
+	unlockReq, err := acquireRequestLock(ctx)
+	if err != nil {
+		return Request{}, nil, false, err
+	}
+	defer unlockReq()
+	ok, err := validateRequestFile(path)
+	if err != nil || !ok {
+		return Request{}, nil, false, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Request{}, nil, false, nil
+		}
+		return Request{}, nil, false, err
+	}
+	var req Request
+	if err = json.Unmarshal(data, &req); err != nil {
+		_ = removeRequestFile(path)
+		return Request{}, nil, false, errors.New("请求格式无效")
+	}
+	w := newWriter(req, nil)
+	if err = req.Valid(); err != nil {
+		w.fail(err)
+		_ = removeRequestFile(path)
+		return Request{}, nil, false, err
+	}
+	// 先确保回执与全局状态落盘再删除 request.json；落盘失败保留请求，删除失败（含 ENOENT）标失败并中止。
+	if err := w.persist(func(st *Status) {}); err != nil {
+		return Request{}, nil, false, fmt.Errorf("写入更新状态失败：%w", err)
+	}
+	if err := removeRequestFile(path); err != nil {
+		err = fmt.Errorf("消费更新请求失败：%w", err)
+		w.fail(err)
+		return Request{}, nil, false, err
+	}
+	return req, w, true, nil
+}
+
+// Apply 读取并执行请求（以 root 运行）。在工作锁与请求锁双锁保护下原子消费请求，再执行安装。
+func Apply(ctx context.Context) error {
+	path := filepath.Join(Dir, "request.json")
+	if _, err := os.Lstat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-	defer unlock()
-	data, err := os.ReadFile(path)
+	unlockWork, err := acquireWorkLock()
 	if err != nil {
 		return err
 	}
-	defer os.Remove(path)
-	var req Request
-	if err = json.Unmarshal(data, &req); err != nil {
-		return errors.New("请求格式无效")
-	}
-	// 切回用本机保留的上一版本，不下载
-	state := "downloading"
-	if req.Action == "rollback" {
-		state = "installing"
-	}
-	w := &writer{st: Status{ID: req.ID, Action: req.Action, TraceID: req.TraceID, From: buildinfo.Version, Version: req.Version, State: state, Started: time.Now().UTC(), Logs: []string{}}}
-	if err = req.Valid(); err != nil {
-		w.fail(err)
+	defer unlockWork()
+	req, w, claimed, err := claimRequest(ctx, path)
+	if err != nil || !claimed {
 		return err
 	}
-	w.set(func(st *Status) {})
+	return w.execute(ctx, req, false)
+}
+
+func claimDirect(ctx context.Context, req Request, onLog func(string)) (*writer, error) {
+	unlockReq, err := acquireRequestLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockReq()
+	if RequestPending() {
+		return nil, ErrPendingRequest
+	}
+	w := newWriter(req, onLog)
+	if err := w.persist(func(st *Status) {}); err != nil {
+		return nil, fmt.Errorf("写入更新状态失败：%w", err)
+	}
+	return w, nil
+}
+
+// RunDirect 不经过 request.json，由 root 在终端直接执行自更新或切回。
+func RunDirect(ctx context.Context, req Request, opts DirectOptions) error {
+	if req.ID == "" {
+		req.ID = "cli-" + randomSpan()
+	}
+	if req.Action != "update" && req.Action != "rollback" {
+		return fmt.Errorf("直接执行只支持 update 或 rollback，不支持 %q", req.Action)
+	}
+	if err := req.Valid(); err != nil {
+		return err
+	}
+	unlockWork, err := acquireWorkLock()
+	if err != nil {
+		return err
+	}
+	defer unlockWork()
+	if err := os.MkdirAll(Dir, 0o750); err != nil {
+		return fmt.Errorf("写入更新状态失败：%w", err)
+	}
+	w, err := claimDirect(ctx, req, opts.OnLog)
+	if err != nil {
+		return err
+	}
+	return w.execute(ctx, req, opts.AllowSameVersion)
+}
+
+func (w *writer) execute(ctx context.Context, req Request, allowSameVersion bool) error {
 	ctx = context.WithValue(ctx, updateIDKey{}, req.ID)
 	if req.TraceID != "" {
 		ctx = releasefiles.WithTrace(ctx, "00-"+req.TraceID+"-"+randomSpan()+"-01")
 	}
 	w.log("开始固定操作 " + req.Action + " operation=" + req.ID + " trace=" + req.TraceID)
+	var err error
 	switch req.Action {
 	case "enable-local-gate":
 		err = w.enableLocalGate(ctx, req.LocalGate)
 	case "prepare-laya":
 		err = w.prepareLaya(ctx)
 	case "update":
-		err = w.update(ctx, req.Version, req.Sources)
+		err = w.update(ctx, req.Version, req.Sources, allowSameVersion)
 	case "rollback":
-		err = w.rollback(ctx)
+		err = w.rollback(ctx, req.Version)
 	}
 	if err != nil {
 		w.fail(err)
@@ -242,20 +462,44 @@ func Apply(ctx context.Context) error {
 }
 
 type writer struct {
-	mu sync.Mutex
-	st Status
+	mu    sync.Mutex
+	st    Status
+	onLog func(string)
 }
 
-func (w *writer) set(f func(*Status)) {
+func (w *writer) persist(f func(*Status)) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	f(&w.st)
-	b, _ := json.Marshal(w.st)
-	_ = writeStatus(b)
-	// Keep the receipt addressable after another root operation starts.
-	if w.st.ID != "" && !strings.ContainsAny(w.st.ID, "/\\ \n") {
-		_ = writeOperation(w.st.ID, b)
+	b, err := json.Marshal(w.st)
+	if err != nil {
+		return err
 	}
+	hasReceipt := w.st.ID != "" && !strings.ContainsAny(w.st.ID, "/\\ \n")
+	if hasReceipt {
+		// 先落盘单次操作回执；若失败则绝不写全局 status.json，避免把全局状态留在进行中阻塞后续请求。
+		if err := writeOperationFile(w.st.ID, b); err != nil {
+			return err
+		}
+	}
+	if err := writeStatusFile(b); err != nil {
+		if hasReceipt && w.st.Finished == nil && w.st.State != "done" && w.st.State != "failed" {
+			now := time.Now().UTC()
+			failed := w.st
+			failed.State = "failed"
+			failed.Error = err.Error()
+			failed.Finished = &now
+			if fb, merr := json.Marshal(failed); merr == nil {
+				_ = writeOperationFile(w.st.ID, fb)
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+func (w *writer) set(f func(*Status)) {
+	_ = w.persist(f)
 }
 
 func (w *writer) log(s string) {
@@ -266,6 +510,9 @@ func (w *writer) log(s string) {
 			st.Logs = st.Logs[len(st.Logs)-300:]
 		}
 	})
+	if w.onLog != nil {
+		w.onLog(s)
+	}
 }
 
 func (w *writer) fail(err error) {
@@ -356,12 +603,15 @@ func WriteRequest(r Request) error {
 	if err := r.Valid(); err != nil {
 		return err
 	}
-	unlock, err := lockfile.TryAcquire(filepath.Join(Dir, "request.lock"))
+	if err := os.MkdirAll(Dir, 0o750); err != nil {
+		return err
+	}
+	unlock, err := acquireRequestLock(context.Background())
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if st, ok := ReadStatus(); ok && st.Finished == nil && st.State != "failed" && st.State != "done" {
+	if st, ok := ReadStatus(); ok && st.Active(time.Now()) {
 		return errors.New("已有宿主操作正在执行")
 	}
 	path := filepath.Join(Dir, "request.json")
@@ -430,12 +680,54 @@ func RequestPending() bool {
 }
 
 // ClearRequest 删除还没被接手的请求（更新服务一直没接手时，让管理员能重新发起）。
-func ClearRequest() error {
-	err := os.Remove(filepath.Join(Dir, "request.json"))
-	if errors.Is(err, os.ErrNotExist) {
+// 若传入非空 expectedID，则在 request.lock 保护下核对请求 ID，绝不误删并发写入的新请求。
+func ClearRequest(expectedID string) error {
+	if _, err := os.Lstat(Dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	unlock, err := acquireRequestLock(context.Background())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	missingResult := func() error {
+		if expectedID != "" {
+			if cur, ok := ReadStatus(); ok && cur.Active(time.Now()) {
+				return errors.New("更新服务已接手该请求，请稍候")
+			}
+		}
 		return nil
 	}
-	return err
+	path := filepath.Join(Dir, "request.json")
+	st, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return missingResult()
+		}
+		return err
+	}
+	if !st.Mode().IsRegular() || st.Size() > 16<<10 {
+		_ = removeRequestFile(path)
+		return errors.New("请求文件无效")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return missingResult()
+		}
+		return err
+	}
+	var req Request
+	if err := json.Unmarshal(data, &req); err == nil && expectedID != "" && req.ID != expectedID {
+		return errors.New("已有新的更新请求在等待执行")
+	}
+	if err := removeRequestFile(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // CleanPrefetch 删除别的版本预下载留下的包与 .part；keep 这个文件名（及其 .part）保留，空表示全删。
@@ -475,13 +767,16 @@ func installArgs() ([]string, error) {
 	return []string{r, cfg.Listen}, nil
 }
 
-func (w *writer) update(ctx context.Context, version string, sources []ghrelease.Source) error {
+func (w *writer) update(ctx context.Context, version string, sources []ghrelease.Source, allowSameVersion bool) error {
 	args, err := installArgs()
 	if err != nil {
 		return err
 	}
 	if version == buildinfo.Version {
-		return errors.New("已经是这个版本")
+		if !allowSameVersion {
+			return errors.New("已经是这个版本")
+		}
+		w.log("重新安装当前版本 v" + version)
 	}
 	arch := runtime.GOARCH
 	gh := GitHub()
@@ -580,7 +875,7 @@ func (w *writer) install(ctx context.Context, archive, version string, args []st
 }
 
 // rollback 用本机保留的上一版本重新安装（install.sh 会把当前版本留作新的上一版本）。
-func (w *writer) rollback(ctx context.Context) error {
+func (w *writer) rollback(ctx context.Context, expected string) error {
 	args, err := installArgs()
 	if err != nil {
 		return err
@@ -588,6 +883,9 @@ func (w *writer) rollback(ctx context.Context) error {
 	prev := Previous()
 	if prev == "" {
 		return errors.New("本机没有可切回的上一版本")
+	}
+	if expected != "" && prev != expected {
+		return fmt.Errorf("本机可切回的上一版本已变为 v%s，与确认的 v%s 不一致，请刷新后重试", prev, expected)
 	}
 	w.set(func(s *Status) { s.Version = prev })
 	w.log("切回本机保留的 v" + prev)

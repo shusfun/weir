@@ -47,6 +47,11 @@ func (l *previewLockCounter) Do(context.Context, string, func(context.Context) e
 	return errors.New("preview attempted persistent lock")
 }
 
+func (l *previewLockCounter) HoldSession(context.Context, string, time.Duration, func(context.Context) error) error {
+	l.calls.Add(1)
+	return errors.New("preview attempted persistent lock")
+}
+
 func TestExitPreviewWrappersDoNotWrite(t *testing.T) {
 	s, _, _ := setupGate(t)
 	ctx := t.Context()

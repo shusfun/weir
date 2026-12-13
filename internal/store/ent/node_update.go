@@ -9,6 +9,7 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/node"
@@ -269,6 +270,24 @@ func (_u *NodeUpdate) SetNillableEnabled(v *bool) *NodeUpdate {
 	return _u
 }
 
+// SetTags sets the "tags" field.
+func (_u *NodeUpdate) SetTags(v []string) *NodeUpdate {
+	_u.mutation.SetTags(v)
+	return _u
+}
+
+// AppendTags appends value to the "tags" field.
+func (_u *NodeUpdate) AppendTags(v []string) *NodeUpdate {
+	_u.mutation.AppendTags(v)
+	return _u
+}
+
+// ClearTags clears the value of the "tags" field.
+func (_u *NodeUpdate) ClearTags() *NodeUpdate {
+	_u.mutation.ClearTags()
+	return _u
+}
+
 // SetExitID sets the "exit_id" field.
 func (_u *NodeUpdate) SetExitID(v int) *NodeUpdate {
 	_u.mutation.SetExitID(v)
@@ -457,6 +476,17 @@ func (_u *NodeUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Tags(); ok {
+		_spec.SetField(node.FieldTags, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedTags(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, node.FieldTags, value)
+		})
+	}
+	if _u.mutation.TagsCleared() {
+		_spec.ClearField(node.FieldTags, field.TypeJSON)
 	}
 	if _u.mutation.ExitCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -749,6 +779,24 @@ func (_u *NodeUpdateOne) SetNillableEnabled(v *bool) *NodeUpdateOne {
 	return _u
 }
 
+// SetTags sets the "tags" field.
+func (_u *NodeUpdateOne) SetTags(v []string) *NodeUpdateOne {
+	_u.mutation.SetTags(v)
+	return _u
+}
+
+// AppendTags appends value to the "tags" field.
+func (_u *NodeUpdateOne) AppendTags(v []string) *NodeUpdateOne {
+	_u.mutation.AppendTags(v)
+	return _u
+}
+
+// ClearTags clears the value of the "tags" field.
+func (_u *NodeUpdateOne) ClearTags() *NodeUpdateOne {
+	_u.mutation.ClearTags()
+	return _u
+}
+
 // SetExitID sets the "exit_id" field.
 func (_u *NodeUpdateOne) SetExitID(v int) *NodeUpdateOne {
 	_u.mutation.SetExitID(v)
@@ -967,6 +1015,17 @@ func (_u *NodeUpdateOne) sqlSave(ctx context.Context) (_node *Node, err error) {
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Tags(); ok {
+		_spec.SetField(node.FieldTags, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedTags(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, node.FieldTags, value)
+		})
+	}
+	if _u.mutation.TagsCleared() {
+		_spec.ClearField(node.FieldTags, field.TypeJSON)
 	}
 	if _u.mutation.ExitCleared() {
 		edge := &sqlgraph.EdgeSpec{

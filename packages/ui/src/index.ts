@@ -90,3 +90,4 @@ export { TrafficUsage, TrafficRing, trafficReading, type TrafficUsageProps } fro
 export { OverlayBody, ActionGroup } from "./overlay-layout";
 
 export { ThemeIcon } from "./theme-icon";
+export { PrivacyEyeIcon, type PrivacyEyeIconProps } from "./privacy-icon";

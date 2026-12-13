@@ -78,6 +78,18 @@ export function date(value: string | Date | undefined) {
     ? "未知"
     : d.toLocaleString("zh-CN", { hour12: false });
 }
+export function shortDate(value: string | Date | undefined) {
+  if (!value || (typeof value === "string" && value.startsWith("0001"))) return "尚无记录";
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(+d) ? "未知" : d.toLocaleDateString("zh-CN");
+}
+export function shortDateTime(value: string | Date | undefined) {
+  if (!value || (typeof value === "string" && value.startsWith("0001"))) return "尚无记录";
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(+d)
+    ? "未知"
+    : d.toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
 // 上游 Subscription-Userinfo 的秒级 Unix 时间戳；不放进 date() 避免与 JS 毫秒时间戳混用
 export function unixSeconds(value: number | undefined) {
   if (!value || !Number.isFinite(value) || value <= 0) return "尚无记录";

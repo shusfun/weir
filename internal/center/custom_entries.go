@@ -53,7 +53,22 @@ type customEntryRequest struct {
 	Kind     *string `json:"kind"`
 	Value    *string `json:"value"`
 	Enabled  *bool   `json:"enabled"`
+	Bypass   *bool   `json:"bypass"`
 	Position *int    `json:"position"`
+}
+
+func customEntrySupportsBypass(kind, target string) bool {
+	return target == "direct" && (kind == "domain" || kind == "domain_suffix" || kind == "ip_cidr")
+}
+
+func customBypassRejectionReason(kind, target string) string {
+	if target != "direct" {
+		return "仅「直连」规则可开启彻底绕过"
+	}
+	if kind == "domain_keyword" {
+		return "包含域名关键词规则，关键词不支持彻底绕过；请改用完整域名/后缀或关闭彻底绕过"
+	}
+	return "该规则类型或走向不支持彻底绕过"
 }
 
 func (s *Server) parseCustomList(c *gin.Context, admin bool) {
@@ -105,12 +120,25 @@ func (s *Server) appendCustomEntries(c *gin.Context, admin bool) {
 	if req.Target != nil {
 		target = *req.Target
 	}
+	bypass := req.Bypass != nil && *req.Bypass
+	if bypass {
+		if target != "direct" {
+			failDetail(c, 400, "invalid_custom_bypass", customBypassRejectionReason("", target), nil)
+			return
+		}
+		for _, item := range r.Rules {
+			if item.Kind == "domain_keyword" {
+				failDetail(c, 400, "invalid_custom_bypass", customBypassRejectionReason(item.Kind, target), nil)
+				return
+			}
+		}
+	}
 	for _, item := range r.Rules {
 		if seen[item] {
 			r.Reduced++
 			continue
 		}
-		entries = append(entries, contracts.CustomEntry{ID: randomHex(12), Kind: item.Kind, Value: item.Value, Target: target, Enabled: true})
+		entries = append(entries, contracts.CustomEntry{ID: randomHex(12), Kind: item.Kind, Value: item.Value, Target: target, Enabled: true, Bypass: bypass})
 		seen[item] = true
 	}
 	s.writeCustomEntries(c, u, req.Revision, entries, req.Source, &r)
@@ -152,6 +180,11 @@ func (s *Server) changeCustomEntry(c *gin.Context, admin bool) {
 		}
 		if req.Enabled != nil {
 			e.Enabled = *req.Enabled
+		}
+		if req.Bypass != nil {
+			e.Bypass = *req.Bypass
+		} else if !customEntrySupportsBypass(e.Kind, e.Target) {
+			e.Bypass = false
 		}
 		if req.Position != nil {
 			if *req.Position < 0 || *req.Position >= len(entries) {
@@ -211,7 +244,7 @@ func reconcileInheritedRuleEdits(base contracts.ProxyPolicy, entries []contracts
 			continue
 		}
 		cur := &next[ni]
-		if cur.Kind != old.Kind || cur.Value != old.Value || cur.Target != old.Target || cur.Enabled != old.Enabled || reordered[old.ID] {
+		if cur.Kind != old.Kind || cur.Value != old.Value || cur.Target != old.Target || cur.Enabled != old.Enabled || cur.Bypass != old.Bypass || reordered[old.ID] {
 			cur.Inherited = nil
 			if cur.Kind != old.Kind || cur.Value != old.Value {
 				addRejected(contracts.RejectedInheritedRule{OwnerID: old.Inherited.OwnerID, GroupID: old.Inherited.GroupID, Kind: old.Kind, Value: old.Value})
@@ -281,6 +314,10 @@ func (s *Server) validateCustomEntries(c *gin.Context, _ *ent.User, base contrac
 		}
 		if e.Target == "" {
 			failure(c, 400, "invalid_rule_target")
+			return false
+		}
+		if e.Bypass && !customEntrySupportsBypass(e.Kind, e.Target) {
+			failDetail(c, 400, "invalid_custom_bypass", customBypassRejectionReason(e.Kind, e.Target), nil)
 			return false
 		}
 		if old[e.ID].Notice != "" && e.Target != "reject" {
@@ -396,10 +433,165 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	if custom, ok := v["custom"].(gin.H); ok {
+		attachCustomEntryShadowing(custom, loadPolicy(u).Custom.Entries)
+	}
 	if parsed != nil {
 		v["parsed"] = parsed
 	}
 	c.JSON(200, v)
+}
+
+type customEntryShadow struct {
+	ShadowStatus    string `json:"shadow_status"`
+	ShadowedByIndex *int   `json:"shadowed_by_index,omitempty"`
+	ShadowedByID    string `json:"shadowed_by_id,omitempty"`
+	ShadowedByLine  int    `json:"shadowed_by_line,omitempty"`
+	ShadowedByValue string `json:"shadowed_by_value,omitempty"`
+}
+
+type preparedShadowEntry struct {
+	index     int
+	id        string
+	kind      string
+	value     string
+	norm      string
+	target    string
+	bypass    bool
+	prefix    netip.Prefix
+	hasPrefix bool
+}
+
+func prepareShadowEntry(index int, e contracts.CustomEntry) (preparedShadowEntry, bool) {
+	p := preparedShadowEntry{
+		index:  index,
+		id:     e.ID,
+		kind:   e.Kind,
+		value:  e.Value,
+		target: e.Target,
+		bypass: e.Bypass && e.Target == "direct",
+	}
+	switch e.Kind {
+	case "domain", "domain_suffix", "domain_keyword":
+		p.norm = strings.ToLower(strings.TrimSpace(e.Value))
+		return p, p.norm != ""
+	case "ip_cidr":
+		pre, ok := customPrefix(strings.TrimSpace(e.Value))
+		if !ok {
+			return preparedShadowEntry{}, false
+		}
+		p.prefix, p.hasPrefix = pre, true
+		return p, true
+	default:
+		return preparedShadowEntry{}, false
+	}
+}
+
+func customEntryShadowCovers(prev, cur preparedShadowEntry) bool {
+	switch cur.kind {
+	case "domain":
+		switch prev.kind {
+		case "domain":
+			return cur.norm == prev.norm
+		case "domain_suffix":
+			return cur.norm == prev.norm || strings.HasSuffix(cur.norm, "."+prev.norm)
+		case "domain_keyword":
+			return prev.norm != "" && strings.Contains(cur.norm, prev.norm)
+		}
+	case "domain_suffix":
+		switch prev.kind {
+		case "domain_suffix":
+			return cur.norm == prev.norm || strings.HasSuffix(cur.norm, "."+prev.norm)
+		case "domain_keyword":
+			return prev.norm != "" && strings.Contains(cur.norm, prev.norm)
+		}
+	case "domain_keyword":
+		if prev.kind == "domain_keyword" {
+			return prev.norm != "" && strings.Contains(cur.norm, prev.norm)
+		}
+	case "ip_cidr":
+		if prev.kind == "ip_cidr" && prev.hasPrefix && cur.hasPrefix {
+			return prev.prefix.Addr().Is4() == cur.prefix.Addr().Is4() &&
+				prev.prefix.Bits() <= cur.prefix.Bits() &&
+				prev.prefix.Contains(cur.prefix.Addr())
+		}
+	}
+	return false
+}
+
+// analyzeCustomEntryShadowing evaluates top-down rule shadowing among enabled
+// custom entries for domain, domain_suffix, domain_keyword, and ip_cidr.
+func analyzeCustomEntryShadowing(entries []contracts.CustomEntry) []customEntryShadow {
+	out := make([]customEntryShadow, len(entries))
+	active := make([]preparedShadowEntry, 0, len(entries))
+	for i, e := range entries {
+		cur, known := prepareShadowEntry(i, e)
+		if !known {
+			out[i] = customEntryShadow{ShadowStatus: "unknown"}
+			continue
+		}
+		if !e.Enabled {
+			out[i] = customEntryShadow{ShadowStatus: "none"}
+			continue
+		}
+		shadow := customEntryShadow{ShadowStatus: "none"}
+		sameTargetNonBypass := false
+		for _, prev := range active {
+			if customEntryShadowCovers(prev, cur) {
+				if prev.target != cur.target {
+					if sameTargetNonBypass {
+						continue
+					}
+					idx := prev.index
+					shadow = customEntryShadow{
+						ShadowStatus:    "shadowed",
+						ShadowedByIndex: &idx,
+						ShadowedByID:    prev.id,
+						ShadowedByLine:  idx + 1,
+						ShadowedByValue: prev.value,
+					}
+					break
+				}
+				if !prev.bypass && cur.bypass {
+					sameTargetNonBypass = true
+					continue
+				}
+				idx := prev.index
+				shadow = customEntryShadow{
+					ShadowStatus:    "redundant",
+					ShadowedByIndex: &idx,
+					ShadowedByID:    prev.id,
+					ShadowedByLine:  idx + 1,
+					ShadowedByValue: prev.value,
+				}
+				break
+			}
+		}
+		out[i] = shadow
+		active = append(active, cur)
+	}
+	return out
+}
+
+func attachCustomEntryShadowing(custom gin.H, entries []contracts.CustomEntry) {
+	if custom == nil {
+		return
+	}
+	entryViews, ok := custom["entries"].([]gin.H)
+	if !ok {
+		return
+	}
+	shadows := analyzeCustomEntryShadowing(entries)
+	for i := 0; i < len(entryViews) && i < len(shadows); i++ {
+		sh := shadows[i]
+		entryViews[i]["shadow_status"] = sh.ShadowStatus
+		if sh.ShadowedByIndex != nil {
+			entryViews[i]["shadowed_by_index"] = *sh.ShadowedByIndex
+			entryViews[i]["shadowed_by_id"] = sh.ShadowedByID
+			entryViews[i]["shadowed_by_line"] = sh.ShadowedByLine
+			entryViews[i]["shadowed_by_value"] = sh.ShadowedByValue
+		}
+	}
 }
 
 func (s *Server) testCustomEntry(c *gin.Context, admin bool) {

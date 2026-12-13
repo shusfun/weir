@@ -4,14 +4,28 @@ import { Activity, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { bytes } from "../lib/models";
-import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem } from "../lib/core";
+import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem, type RenewalCycle } from "../lib/core";
 import { buildExitPayload, exitChoices, exitInput, exitPinErrorFields, exitSpecConnectionChanged, exitTitle, useExitCatalog } from "../lib/exits";
 import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
+import { formatAddr, usePrivacy } from "../lib/privacy";
 import { PendingExits } from "../components/pending-exits";
 import { ExitFields, exitErrorFields } from "../components/chain-exit";
 import { ExitPinBadge, ExitPinFields } from "../components/exit-pin";
-import { ExpiryBadge, ExpiryFields } from "../components/expiry-fields";
+import {
+  ASSETS_SUMMARY_QUERY_KEY,
+  AssetRenewDialog,
+  ExpiryBadge,
+  ExpiryFields,
+  ProviderExternalLink,
+  buildAssetFieldsPatch,
+  formatMinorInput,
+  formatMinorMoney,
+  isRenewableExit,
+  renewalCycleLabel,
+  safeHttpUrl,
+  validateAssetFields,
+} from "../components/expiry-fields";
 import { ObjectLink, dataObject, useDialogParam } from "../components/object-link";
 import { State } from "../components/feedback";
 import { SyncLine } from "../components/sync-line";
@@ -29,7 +43,9 @@ export function ProxiesPage() {
   const detail = useDialogParam("exit", items, catalog.isSuccess);
   const [creating, setCreating] = useState(false);
   const [probe, setProbe] = useState<ExitItem | null>(null);
+  const [renewExitId, setRenewExitId] = useState<number | null>(null);
   const edit = creating ? "new" : detail.current;
+  const renewExit = renewExitId != null ? items?.find((exit) => exit.id === renewExitId && isRenewableExit(exit.kind)) ?? null : null;
   const nodes = useQuery({ queryKey: ["nodes"], enabled: !!edit, queryFn: async () => (await api("/admin/nodes")).items as NodeItem[] });
   const gates = useQuery({ queryKey: ["gates"], enabled: !!edit || !!probe, queryFn: async () => (await api("/admin/gates")).items as Gate[] });
   const owners = new Map<number | null, NonNullable<typeof catalog.data>["directory"]>();
@@ -56,7 +72,15 @@ export function ProxiesPage() {
           <InsetGroup key={owner ?? "system"} title={owner == null ? "系统共享" : <ObjectLink to={{ type: "user", id: owner, name: `用户 #${owner}` }} />}>
             <InsetRows as="ul">
               {groups.flatMap((group) => group.deployments.map((exit) => (
-                <ProxyRow key={exit.id} exit={exit} conflict={group.conflict ? group.reason : undefined} refresh={refresh} onEdit={() => detail.open(exit)} onProbe={() => setProbe(exit)} />
+                <ProxyRow
+                  key={exit.id}
+                  exit={exit}
+                  conflict={group.conflict ? group.reason : undefined}
+                  refresh={refresh}
+                  onEdit={() => detail.open(exit)}
+                  onProbe={() => setProbe(exit)}
+                  onRenew={isRenewableExit(exit.kind) ? () => setRenewExitId(exit.id) : undefined}
+                />
               )))}
             </InsetRows>
           </InsetGroup>
@@ -65,6 +89,28 @@ export function ProxiesPage() {
     <PendingExits all />
     {edit && <ExitEditor key={edit === "new" ? "new" : edit.id} value={edit} nodes={nodes.data ?? []} gates={gates.data ?? []} gatesLoading={gates.isPending} gatesError={gates.error} onRetryGates={() => void gates.refetch()} close={closeEditor} saved={closeEditor} />}
     {probe && <ExitProbe exit={probe} base="/admin" gates={gates.data ?? []} loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} close={() => setProbe(null)} saved={() => void refresh()} />}
+    {renewExit && (
+      <AssetRenewDialog
+        target={{
+          kind: "exit",
+          id: renewExit.id,
+          name: renewExit.remark?.trim() || exitTitle(renewExit),
+          exitKind: renewExit.kind,
+          expires_at: renewExit.expires_at,
+          expires_date: renewExit.expires_date,
+          expiry_status: renewExit.expiry_status,
+          expiry_days_left: renewExit.expiry_days_left,
+          renewal_cycle: renewExit.renewal_cycle,
+          renewal_amount_minor: renewExit.renewal_amount_minor,
+          renewal_currency: renewExit.renewal_currency,
+          provider_name: renewExit.provider_name,
+          provider_url: renewExit.provider_url,
+        }}
+        close={() => setRenewExitId(null)}
+        onRenewed={() => void refresh()}
+        onConflictRefresh={refresh}
+      />
+    )}
   </div>;
 }
 
@@ -89,9 +135,10 @@ function latestProbeSummary(exit: ExitItem): { tone: "neutral" | "bad"; text: st
   return { tone: "bad", text: `最近实测失败 · ${relativeTime(latest.at)} · ${brief}` };
 }
 
-function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void }) {
+function ProxyRow({ exit, conflict, refresh, onEdit, onProbe, onRenew }: { exit: ExitItem; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
+  const { masked } = usePrivacy();
   const action = useRowAction<number>({ invalidate: [["exits"], ["nodes"], ["gates"]] });
   const [preparing, setPreparing] = useState(false);
   const title = exit.remark?.trim() || exitTitle(exit);
@@ -102,8 +149,13 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem
   const badgeTone = statusTone === "off" || statusTone === "unknown" ? "neutral" : statusTone;
   const showStateReason = !!exit.object_state && exit.object_state.status !== "ok" && exit.object_state.status !== "disabled" && !!statusReason;
   const probeSummary = latestProbeSummary(exit);
-  const address = exit.address && exit.port ? `${exit.address.includes(":") ? `[${exit.address.replace(/^\[|\]$/g, "")}]` : exit.address}:${exit.port}` : exit.address;
-  const metadata = [exit.label, address === title ? undefined : address, exit.udp === "unsupported" ? "仅 TCP" : undefined].filter(Boolean).join(" · ");
+  const rawAddress = exit.address && exit.port ? `${exit.address.includes(":") ? `[${exit.address.replace(/^\[|\]$/g, "")}]` : exit.address}:${exit.port}` : exit.address;
+  const displayAddress = rawAddress ? formatAddr(rawAddress, masked) : undefined;
+  const metadata = [exit.label, rawAddress === title ? undefined : displayAddress, exit.udp === "unsupported" ? "仅 TCP" : undefined].filter(Boolean).join(" · ");
+  const hasProvider = Boolean(exit.provider_name?.trim() || safeHttpUrl(exit.provider_url));
+  const priceText = formatMinorMoney(exit.renewal_amount_minor, exit.renewal_currency);
+  const cycleText = renewalCycleLabel(exit.renewal_cycle);
+  const renewable = isRenewableExit(exit.kind);
 
   // 删除前向中心取级联预览：引用它的节点、链式代理与规则会一起删除，确认框逐项列出。
   async function remove() {
@@ -149,12 +201,29 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe }: { exit: ExitItem
           <ExpiryBadge status={exit.expiry_status} daysLeft={exit.expiry_days_left} expiresAt={exit.expires_at} expiresDate={exit.expires_date} showActive />
         </div>
         <div className="break-all text-meta text-[var(--weir-ink-3)]">{metadata}</div>
+        {(hasProvider || priceText || cycleText) && (
+          <div className="flex flex-wrap items-center gap-x-[var(--weir-space-3)] gap-y-0.5 text-meta text-[var(--weir-ink-3)]">
+            {hasProvider && (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                服务商：<ProviderExternalLink name={exit.provider_name} url={exit.provider_url} />
+              </span>
+            )}
+            {(priceText || cycleText) && (
+              <span>
+                {priceText ? <span className="font-mono text-[var(--weir-ink-2)]">{priceText}</span> : null}
+                {priceText && cycleText ? " / " : ""}
+                {cycleText || null}
+              </span>
+            )}
+          </div>
+        )}
         {exit.billing_note && <div className="break-words text-meta text-[var(--weir-ink-3)]">财务备注：{exit.billing_note}</div>}
         {showStateReason && <div className={`text-meta ${statusTone === "bad" ? "text-[var(--weir-bad-ink)]" : statusTone === "warn" ? "text-[var(--weir-warn-ink)]" : "text-[var(--weir-ink-3)]"}`}>{statusReason}</div>}
         {probeSummary && !(showStateReason && probeSummary.text === "尚未实测" && statusReason.includes("实测")) && <div className={`break-words text-meta ${probeSummary.tone === "bad" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]"}`}>{probeSummary.text}</div>}
       </div>
       <ActionGroup wrap={false}>
         {exit.pin_mode === "pending_rebind" && <Button size="sm" variant="outline" disabled={busy} onClick={onEdit}>重新绑定</Button>}
+        {renewable && onRenew && <Button size="sm" variant="outline" disabled={busy} onClick={onRenew}>我已续费</Button>}
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>
         {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="实测" aria-label={`实测 ${title}`} disabled={busy} onClick={onProbe}><Activity aria-hidden /></Button>}
         <Button size="icon-sm" variant="ghost" title="删除" aria-label={`删除 ${title}`} busy={busy || preparing} busyText={preparing ? "正在读取影响" : "正在删除"} onClick={() => void remove()}><Trash2 aria-hidden /></Button>
@@ -196,29 +265,46 @@ function ExitEditor({
   saved: () => void;
 }) {
   const old = value === "new" ? undefined : value;
+  const [baselineOld, setBaselineOld] = useState<ExitItem | undefined>(old);
   const [spec, setSpec] = useState<ExitSpec>(old ? exitInput(old) : { kind: "socks5" });
   const [enabled, setEnabled] = useState(old?.enabled ?? true), confirm = useConfirm();
   const [pinMode, setPinMode] = useState<ExitPinMode>(old?.pin_mode || "unrestricted");
   const [pinnedGateId, setPinnedGateId] = useState<number | null>(old?.pinned_gate_id ?? null);
   const [needsOfflineConfirm, setNeedsOfflineConfirm] = useState(false);
   const [confirmOffline, setConfirmOffline] = useState(false);
-  const initExp = expiryDateInput(old);
+  const [initExp, setInitExp] = useState(() => expiryDateInput(old));
   const [expiresAt, setExpiresAt] = useState(initExp);
   const [billingNote, setBillingNote] = useState(old?.billing_note ?? "");
+  const [providerName, setProviderName] = useState(old?.provider_name ?? "");
+  const [providerUrl, setProviderUrl] = useState(old?.provider_url ?? "");
+  const [renewalCycle, setRenewalCycle] = useState<RenewalCycle | "">(old?.renewal_cycle ?? "");
+  const [renewalAmountInput, setRenewalAmountInput] = useState(() =>
+    formatMinorInput(old?.renewal_amount_minor, old?.renewal_currency),
+  );
+  const [renewalCurrency, setRenewalCurrency] = useState((old?.renewal_currency ?? "").toUpperCase());
+  const [renewOpen, setRenewOpen] = useState(false);
   const [applications, setApplications] = useState<ExitItem["applications"]>();
   const supportsPin = spec.kind !== "blackhole" && spec.kind !== "freedom";
-  const supportsExpiry = supportsPin && spec.kind !== "node";
-  const specChanged = !old || exitSpecConnectionChanged(old, spec);
-  const enabledChanged = !old || enabled !== old.enabled;
+  const supportsExpiry = isRenewableExit(spec.kind);
+  const canRenewHere = Boolean(baselineOld && isRenewableExit(baselineOld.kind));
+  const specChanged = !baselineOld || exitSpecConnectionChanged(baselineOld, spec);
+  const enabledChanged = !baselineOld || enabled !== baselineOld.enabled;
   const pinChanged = supportsPin && pinMode !== "pending_rebind" && (
-    pinMode !== (old?.pin_mode || "unrestricted") ||
-    (pinMode === "pinned" ? pinnedGateId : null) !== (old?.pinned_gate_id ?? null)
+    pinMode !== (baselineOld?.pin_mode || "unrestricted") ||
+    (pinMode === "pinned" ? pinnedGateId : null) !== (baselineOld?.pinned_gate_id ?? null)
   );
-  const affectsReferences = Boolean(old?.references.length && (specChanged || enabledChanged || pinChanged));
+  const affectsReferences = Boolean(baselineOld?.references.length && (specChanged || enabledChanged || pinChanged));
+  const assetDraft = {
+    providerName,
+    providerUrl,
+    renewalCycle,
+    renewalAmountInput,
+    renewalCurrency,
+  };
   const save = useFormAction(async (track) => {
-    if (affectsReferences && !await confirm({ title: "确认修改共享落地代理？", description: "以下对象都会受影响：" + old!.references.map(r => r.name).join("、"), confirmText: "保存并影响全部引用" })) return false;
+    if (affectsReferences && !await confirm({ title: "确认修改共享落地代理？", description: "以下对象都会受影响：" + baselineOld!.references.map(r => r.name).join("、"), confirmText: "保存并影响全部引用" })) return false;
     const payload = buildExitPayload({
-      old,
+      old: baselineOld,
       spec,
       enabled,
       supportsPin,
@@ -227,7 +313,10 @@ function ExitEditor({
       confirmOffline,
       expiry: supportsExpiry ? { expiresAt, initExpiresAt: initExp, billingNote } : undefined,
     });
-    return api(old ? `/admin/exits/${old.id}` : "/admin/exits", old ? "PATCH" : "POST", payload, track);
+    if (supportsExpiry) {
+      Object.assign(payload, buildAssetFieldsPatch(assetDraft, baselineOld, !baselineOld));
+    }
+    return api(baselineOld ? `/admin/exits/${baselineOld.id}` : "/admin/exits", baselineOld ? "PATCH" : "POST", payload, track);
   }, {
     onDetach: close,
     fields: {
@@ -237,8 +326,14 @@ function ExitEditor({
       ...exitPinErrorFields,
       invalid_expires_at: "expires_at",
       invalid_billing_note: "billing_note",
+      invalid_provider_name: "provider_name",
+      invalid_provider_url: "provider_url",
+      invalid_renewal_cycle: "renewal_cycle",
+      invalid_renewal_amount: "renewal_amount_minor",
+      invalid_renewal_currency: "renewal_currency",
+      invalid_renewal_pricing: "renewal_amount_minor",
     },
-    invalidate: [["exits"], ["notices"]],
+    invalidate: [["exits"], ["notices"], ASSETS_SUMMARY_QUERY_KEY],
     onError: (err) => {
       if (err instanceof ApiError && err.code === "exit_pin_confirm_offline") {
         setNeedsOfflineConfirm(true);
@@ -249,14 +344,24 @@ function ExitEditor({
       if (r !== false && !(r as ExitItem | undefined)?.applications?.some(item => item.status !== "applied")) saved();
     },
   });
-  useConsoleContext({ dialog: { title: old ? "编辑落地代理" : "添加落地代理" } });
-  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{old ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期或备注不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}><ExitFields savedSecrets={old?.kind === spec.kind ? { password: old.has_password, link: old.has_link } : undefined} admin={!old?.owner_user_id} sourcePath={old?.owner_user_id ? `/admin/users/${old.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点" />{old && <ExitCredentials exit={old} />}
+  useConsoleContext({ dialog: { title: baselineOld ? "编辑落地代理" : "添加落地代理" } });
+  const handleSubmit = (formEl: HTMLFormElement) => {
+    if (supportsExpiry) {
+      const localErrors = validateAssetFields(assetDraft);
+      if (Object.keys(localErrors).length > 0) {
+        formEl.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+        return;
+      }
+    }
+    void save.submit();
+  };
+  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{baselineOld ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期、服务商或财务字段不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={e => handleSubmit(e.currentTarget)}><ExitFields savedSecrets={baselineOld?.kind === spec.kind ? { password: baselineOld.has_password, link: baselineOld.has_link } : undefined} admin={!baselineOld?.owner_user_id} sourcePath={baselineOld?.owner_user_id ? `/admin/users/${baselineOld.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点" />{baselineOld && <ExitCredentials exit={baselineOld} />}
     {supportsPin && (
       <FormSection title="单源入口锁定">
         <ExitPinFields
           pinMode={pinMode}
           pinnedGateId={pinnedGateId}
-          pinnedGateName={old?.pinned_gate_name}
+          pinnedGateName={baselineOld?.pinned_gate_name}
           gates={gates}
           gatesLoading={gatesLoading}
           gatesError={gatesError}
@@ -266,7 +371,7 @@ function ExitEditor({
             setPinnedGateId(gid);
             setNeedsOfflineConfirm(false);
             setConfirmOffline(false);
-            if (old?.pin_mode === "pending_rebind" && !enabled) setEnabled(true);
+            if (baselineOld?.pin_mode === "pending_rebind" && !enabled) setEnabled(true);
           }}
           needsOfflineConfirm={needsOfflineConfirm}
           confirmOffline={confirmOffline}
@@ -276,26 +381,83 @@ function ExitEditor({
       </FormSection>
     )}
     {supportsExpiry && (
-      <FormSection title="到期与财务备注">
+      <FormSection
+        title="到期、服务商与财务"
+        actions={
+          canRenewHere ? (
+            <Button type="button" size="sm" variant="outline" disabled={save.busy} onClick={() => setRenewOpen(true)}>
+              我已续费
+            </Button>
+          ) : undefined
+        }
+      >
         <ExpiryFields
           expiresAt={expiresAt}
           onExpiresAt={setExpiresAt}
           billingNote={billingNote}
           onBillingNote={setBillingNote}
+          providerName={providerName}
+          onProviderName={setProviderName}
+          providerUrl={providerUrl}
+          onProviderUrl={setProviderUrl}
+          renewalCycle={renewalCycle}
+          onRenewalCycle={setRenewalCycle}
+          renewalAmountInput={renewalAmountInput}
+          onRenewalAmountInput={setRenewalAmountInput}
+          renewalCurrency={renewalCurrency}
+          onRenewalCurrency={setRenewalCurrency}
           disabled={save.busy}
         />
       </FormSection>
     )}
-    <SwitchGroup><SwitchField placement="end" label="启用此落地代理" description="关闭后不可被新建节点与分流规则选用" checked={enabled} onCheckedChange={setEnabled} /></SwitchGroup>{affectsReferences ? <Notice>影响对象：{old!.references.map(r => r.name).join("、")}</Notice> : null}{applications?.length ? <Notice>{applications.map(item => `${item.name ?? `VPS ${item.gate_id}`}：${item.status === "applied" ? "已替换" : item.status === "waiting" ? "等待重试" : item.status === "kept" ? "保留原配置" : "未应用"}${item.reason ? `，${item.reason}` : ""}`).join("；")}</Notice> : null}<DialogFooter error={save.error} status={<WaitText wait={save.wait} />}><Button type="button" variant="ghost" onClick={close} disabled={save.busy}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></DialogFooter></Form></DialogContent></Dialog>;
+    <SwitchGroup><SwitchField placement="end" label="启用此落地代理" description="关闭后不可被新建节点与分流规则选用" checked={enabled} onCheckedChange={setEnabled} /></SwitchGroup>{affectsReferences ? <Notice>影响对象：{baselineOld!.references.map(r => r.name).join("、")}</Notice> : null}{applications?.length ? <Notice>{applications.map(item => `${item.name ?? `VPS ${item.gate_id}`}：${item.status === "applied" ? "已替换" : item.status === "waiting" ? "等待重试" : item.status === "kept" ? "保留原配置" : "未应用"}${item.reason ? `，${item.reason}` : ""}`).join("；")}</Notice> : null}<DialogFooter error={save.error} status={<WaitText wait={save.wait} />}><Button type="button" variant="ghost" onClick={close} disabled={save.busy}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></DialogFooter></Form>
+    {renewOpen && baselineOld && canRenewHere && (
+      <AssetRenewDialog
+        target={{
+          kind: "exit",
+          id: baselineOld.id,
+          name: baselineOld.remark?.trim() || exitTitle(baselineOld),
+          exitKind: baselineOld.kind,
+          expires_at: baselineOld.expires_at,
+          expires_date: initExp,
+          expiry_status: baselineOld.expiry_status,
+          expiry_days_left: baselineOld.expiry_days_left,
+          renewal_cycle: renewalCycle,
+          renewal_amount_minor: baselineOld.renewal_amount_minor,
+          renewal_currency: renewalCurrency || baselineOld.renewal_currency,
+          provider_name: providerName.trim() || baselineOld.provider_name,
+          provider_url: providerUrl.trim() || baselineOld.provider_url,
+        }}
+        close={() => setRenewOpen(false)}
+        onRenewed={(updated) => {
+          const nextExit = updated as ExitItem;
+          const nextDate = expiryDateInput(nextExit);
+          setBaselineOld(nextExit);
+          setInitExp(nextDate);
+          setExpiresAt(nextDate);
+        }}
+        onConflictRefresh={async () => {
+          const list = (await api("/admin/exits")) as { items: ExitItem[] };
+          const fresh = list.items.find((x) => x.id === baselineOld.id);
+          if (fresh) {
+            const freshDate = expiryDateInput(fresh);
+            setBaselineOld(fresh);
+            setInitExp(freshDate);
+            setExpiresAt(freshDate);
+          }
+        }}
+      />
+    )}
+    </DialogContent></Dialog>;
 }
-export function GateServerRoutes({gate}:{gate:Gate}) {
+export function GateServerRoutes({gate, defaultExpanded}:{gate:Gate; defaultExpanded?: boolean}) {
   const catalog=useExitCatalog(true, gate.id);
   const exits=catalog.data?.items.filter((exit)=>exit.owner_user_id==null&&(exit.gate_id==null||exit.gate_id===gate.id))??[];
   const base=`/admin/gates/${gate.id}/routes`;
   const q=useQuery({queryKey:["routes",gate.id],queryFn:async()=>(await api(base)).items as RouteItem[]});
   const [edit,setEdit]=useState<RouteItem|"new"|null>(null), confirm=useConfirm();
   const action=useRowAction<number>({refetch:()=>q.refetch(),invalidate:[["exits"]]});
-  return <InsetGroup title="服务端出站路由" description="仅在直接分享裸节点链接、或需要在服务端封堵黑洞目标时使用。" actions={<Button size="sm" variant="outline" onClick={()=>setEdit("new")}><Plus />添加规则</Button>}>{!q.data?<State loading={q.isPending} error={q.error} onRetry={()=>q.refetch()}/>:!q.data.length?<State empty="还没有服务端路由规则"/>:<InsetRows>{q.data.map(r=><InsetRow key={r.id} {...dataObject({type:"route",id:r.id})} className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 space-y-1 break-words"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-meta text-[var(--weir-ink-3)]">#{r.priority}</span><strong className="font-mono text-body">{[r.domain, r.ip].filter(Boolean).join(" · ")}</strong><Badge variant="soft" tone={r.enabled ? "info" : "neutral"}>⇢ {exits.find(e=>e.id===r.exit_id)?exitTitle(exits.find(e=>e.id===r.exit_id)!):`出口 #${r.exit_id}`}{!r.enabled&&" · 停用"}</Badge></div><small className="block text-[var(--weir-ink-3)]" title={r.usage?.reason}>近 30 天 {r.usage?.bytes == null ? "用量未知" : bytes(r.usage.bytes)} · {r.usage?.coverage === "native" ? "原生计数" : r.usage?.coverage === "partial" ? "部分覆盖" : "尚无观测"}{r.usage?.observed_at && ` · ${new Date(r.usage.observed_at).toLocaleString()}`}</small></div><ActionGroup wrap={false}><Button size="sm" variant="outline" onClick={()=>setEdit(r)}><Pencil />编辑</Button><Button size="icon-sm" variant="ghost" aria-label={`删除规则 #${r.priority}`} onClick={async()=>{if(await confirm({title:"删除服务端路由规则？",tone:"danger",confirmText:"删除"}))void action.run(r.id,()=>api(`${base}/${r.id}`,"DELETE"),"已删除");}}><Trash2 /></Button></ActionGroup></InsetRow>)}</InsetRows>}{edit&&<RouteEditor value={edit} base={base} gateId={gate.id} close={()=>setEdit(null)} saved={()=>{setEdit(null);void q.refetch();}}/>}</InsetGroup>;
+  return <InsetGroup data-expanded={defaultExpanded ? "1" : undefined} title="服务端出站路由" description="仅在直接分享裸节点链接、或需要在服务端封堵黑洞目标时使用。" actions={<Button size="sm" variant="outline" onClick={()=>setEdit("new")}><Plus />添加规则</Button>}>{!q.data?<State loading={q.isPending} error={q.error} onRetry={()=>q.refetch()}/>:!q.data.length?<State empty="还没有服务端路由规则"/>:<InsetRows>{q.data.map(r=><InsetRow key={r.id} {...dataObject({type:"route",id:r.id})} className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 space-y-1 break-words"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-meta text-[var(--weir-ink-3)]">#{r.priority}</span><strong className="font-mono text-body">{[r.domain, r.ip].filter(Boolean).join(" · ")}</strong><Badge variant="soft" tone={r.enabled ? "info" : "neutral"}>⇢ {exits.find(e=>e.id===r.exit_id)?exitTitle(exits.find(e=>e.id===r.exit_id)!):`出口 #${r.exit_id}`}{!r.enabled&&" · 停用"}</Badge></div><small className="block text-[var(--weir-ink-3)]" title={r.usage?.reason}>近 30 天 {r.usage?.bytes == null ? "用量未知" : bytes(r.usage.bytes)} · {r.usage?.coverage === "native" ? "原生计数" : r.usage?.coverage === "partial" ? "部分覆盖" : "尚无观测"}{r.usage?.observed_at && ` · ${new Date(r.usage.observed_at).toLocaleString()}`}</small></div><ActionGroup wrap={false}><Button size="sm" variant="outline" onClick={()=>setEdit(r)}><Pencil />编辑</Button><Button size="icon-sm" variant="ghost" aria-label={`删除规则 #${r.priority}`} onClick={async()=>{if(await confirm({title:"删除服务端路由规则？",tone:"danger",confirmText:"删除"}))void action.run(r.id,()=>api(`${base}/${r.id}`,"DELETE"),"已删除");}}><Trash2 /></Button></ActionGroup></InsetRow>)}</InsetRows>}{edit&&<RouteEditor value={edit} base={base} gateId={gate.id} close={()=>setEdit(null)} saved={()=>{setEdit(null);void q.refetch();}}/>}</InsetGroup>;
 }
 function RouteEditor({value,base,gateId,close,saved}:{value:RouteItem|"new";base:string;gateId:number;close:()=>void;saved:()=>void}) {
   const catalog = useExitCatalog(true);

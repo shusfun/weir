@@ -8,6 +8,7 @@ import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-quer
 import { useToast } from "@weir/ui";
 import { ApiError, type ApiOptions } from "../api";
 import type { Job } from "./jobs";
+import { maskSensitiveText, usePrivacy } from "./privacy";
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -74,6 +75,7 @@ function useMounted() {
 export function useRowAction<K extends string | number = string>(opts: Refresh = {}) {
   const toast = useToast();
   const client = useQueryClient();
+  const { masked } = usePrivacy();
   const [busyKeys, setBusyKeys] = useState<ReadonlyMap<K, Pending>>(new Map());
   const update = (key: K, next: Pending | null) => setBusyKeys((prev) => {
     const map = new Map(prev);
@@ -93,11 +95,14 @@ export function useRowAction<K extends string | number = string>(opts: Refresh =
         await client.invalidateQueries({ queryKey: ["pending-exits"] });
       } else {
         const title = typeof ok === "function" ? ok(r) : ok;
-        if (title) toast(title, { tone: "ok", description: extra?.detail?.(r) });
+        if (title) {
+          const detail = extra?.detail?.(r);
+          toast(maskSensitiveText(title, masked), { tone: "ok", description: detail ? maskSensitiveText(detail, masked) : undefined });
+        }
       }
       await refresh(client, opts);
     },
-    onError: (e, { extra }) => toast(extra?.fail ?? "操作未完成", { description: messageOf(e), tone: "bad" }),
+    onError: (e, { extra }) => toast(maskSensitiveText(extra?.fail ?? "操作未完成", masked), { description: maskSensitiveText(messageOf(e), masked), tone: "bad" }),
     onSettled: (_r, _e, { key }) => update(key, null),
   });
   const now = useNow(busyKeys.size > 0);
@@ -141,6 +146,7 @@ export function useFormAction<T = unknown, F extends string = string>(
   const toast = useToast();
   const client = useQueryClient();
   const mounted = useMounted();
+  const { masked } = usePrivacy();
   const [pending, setPending] = useState<Pending | null>(null);
   const last = useRef<Pending | null>(null);
   // left：人在请求进行中关掉了窗口（操作在中心后台继续）。结果改用提示告诉他，不再写回已经关掉的窗口
@@ -167,7 +173,7 @@ export function useFormAction<T = unknown, F extends string = string>(
           onJob.current?.(j);
           if (onDetach.current && !left.current) {
             left.current = true;
-            toast(`${j.title ?? "操作"}：已转到后台`, { description: "可以继续做别的，完成后会提示结果。" });
+            toast(maskSensitiveText(`${j.title ?? "操作"}：已转到后台`, masked), { description: "可以继续做别的，完成后会提示结果。" });
             onDetach.current();
           }
         },
@@ -180,13 +186,13 @@ export function useFormAction<T = unknown, F extends string = string>(
         toast("候选出口已保存，等待验证", { description: "验证通过后自动应用，可在出口验证任务中查看。", tone: "ok" });
         await client.invalidateQueries({ queryKey: ["pending-exits"] });
       }
-      else if (opts.ok) toast(opts.ok, { tone: "ok" });
-      else if (gone) toast((last.current?.job?.title ?? "操作") + "：已完成", { tone: "ok" });
+      else if (opts.ok) toast(maskSensitiveText(opts.ok, masked), { tone: "ok" });
+      else if (gone) toast(maskSensitiveText((last.current?.job?.title ?? "操作") + "：已完成", masked), { tone: "ok" });
       await refresh(client, opts);
       if (!gone) await opts.onSuccess?.(r);
     },
     onError: (e) => {
-      if (away()) toast((last.current?.job?.title ?? "操作") + "：没有完成", { description: messageOf(e), tone: "bad" });
+      if (away()) toast(maskSensitiveText((last.current?.job?.title ?? "操作") + "：没有完成", masked), { description: maskSensitiveText(messageOf(e), masked), tone: "bad" });
       else opts.onError?.(e);
     },
     onSettled: () => track(null),
@@ -194,7 +200,7 @@ export function useFormAction<T = unknown, F extends string = string>(
   const wait = useSlow(pending);
   const e = mutation.error;
   const field = e instanceof ApiError ? opts.fields?.[e.code] : undefined;
-  const errors = useMemo(() => (e && field ? { [field]: messageOf(e) } : undefined), [e, field]);
+  const errors = useMemo(() => (e && field ? { [field]: maskSensitiveText(messageOf(e), masked) } : undefined), [e, field, masked]);
   return {
     submit: () => mutation.mutateAsync().then(
       () => true,
@@ -204,7 +210,7 @@ export function useFormAction<T = unknown, F extends string = string>(
     // 交给 <Form errors>
     errors,
     // 不属于任何字段的错误：显示在表单底部
-    error: e && !field ? messageOf(e) : "",
+    error: e && !field ? maskSensitiveText(messageOf(e), masked) : "",
     raw: e,
     reset: mutation.reset,
     // 正在等的事（超过 2 秒才有），交给 <WaitText>

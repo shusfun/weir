@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,8 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernelconf/model"
@@ -212,7 +216,12 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 		"object_state": computeNodeObjectState(n, g, state, why, test, reach, hasReach, r.now),
 		"id":           n.ID, "gate_id": n.GateID, "role": string(n.Role), "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
 		"port": n.Port, "network": n.Network, "security": n.Security, "settings": n.Settings, "cert_id": n.CertID,
-		"enabled": n.Enabled, "credentials": r.credentialCount(n.ID), "created_at": n.CreatedAt,
+		"enabled": n.Enabled, "tags": func() []string {
+			if len(n.Tags) == 0 {
+				return []string{}
+			}
+			return slices.Clone(n.Tags)
+		}(), "credentials": r.credentialCount(n.ID), "created_at": n.CreatedAt,
 		"exit_id": n.ExitID,
 	}
 	view["display_name"], view["exit_summary"] = choice["display_name"], choice["exit_summary"]
@@ -1325,6 +1334,42 @@ func (s *Server) checkSettings(ctx context.Context, g *ent.Gate, kernel, protoco
 	return nil
 }
 
+const (
+	maxNodeTags   = 10
+	maxNodeTagLen = 32
+)
+
+// normalizeNodeTags normalizes node tags (NFKC, trimmed, lowercased), enforces
+// length/count bounds, and deduplicates while preserving first-seen order.
+func normalizeNodeTags(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, min(len(raw), maxNodeTags))
+	seen := make(map[string]bool, min(len(raw), maxNodeTags))
+	for _, item := range raw {
+		if !utf8.ValidString(item) {
+			return nil, errors.New("标签包含无效字符")
+		}
+		tag := strings.ToLower(strings.TrimSpace(norm.NFKC.String(item)))
+		if tag == "" || strings.ContainsAny(tag, "\x00\r\n") {
+			return nil, errors.New("标签不能为空")
+		}
+		if utf8.RuneCountInString(tag) > maxNodeTagLen {
+			return nil, errors.New("单个标签不能超过 32 个字符")
+		}
+		if seen[tag] {
+			continue
+		}
+		seen[tag] = true
+		if len(out) >= maxNodeTags {
+			return nil, errors.New("最多设置 10 个标签")
+		}
+		out = append(out, tag)
+	}
+	return out, nil
+}
+
 // createNode 建节点：协议（预设）、VPS、出口。伪装参数由预设与 Gate 实测决定。
 func (s *Server) createNodeNow(c *gin.Context) {
 	var req struct {
@@ -1340,11 +1385,17 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		ExitID        int            `json:"exit_id"`
 		Exit          *ExitSpec      `json:"exit"`
 		Settings      map[string]any `json:"settings"` // 高级：只能改预设列出的字段
+		Tags          []string       `json:"tags"`
 		SkipProbe     bool           `json:"skip_probe"`
 		// UserIDs 是建节点时勾选的用户：把这个节点分给他们，保存后返回他们的节点链接。
 		UserIDs []int `json:"user_ids"`
 	}
 	if !bind(c, &req) {
+		return
+	}
+	tags, err := normalizeNodeTags(req.Tags)
+	if err != nil {
+		failDetail(c, 400, "invalid_node_tags", err.Error(), nil)
 		return
 	}
 	ctx := c.Request.Context()
@@ -1456,6 +1507,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 				SetNetwork("").
 				SetSecurity("").
 				SetSettings(map[string]any{}).
+				SetTags(tags).
 				SetExitID(curSelected.ID).
 				Save(runCtx)
 			if txErr != nil {
@@ -1730,7 +1782,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		if txErr = validateNodeEdge(runCtx, tx.Client(), edgeConfig); txErr != nil {
 			return txErr
 		}
-		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetNillableCertID(certID).SetExitID(curSelected.ID).SetEdgeMode(edgeConfig.EdgeMode).SetNillableEdgePoolID(edgeConfig.EdgePoolID).Save(runCtx)
+		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetTags(tags).SetNillableCertID(certID).SetExitID(curSelected.ID).SetEdgeMode(edgeConfig.EdgeMode).SetNillableEdgePoolID(edgeConfig.EdgePoolID).Save(runCtx)
 		if txErr != nil {
 			return txErr
 		}
@@ -1779,12 +1831,35 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		}
 	}
 	// 请求里指定的用户：没有「全部节点」的用户把这个节点加进可用节点（「全部节点」的用户本来就有）。
-	for _, uid := range dedupe(req.UserIDs) {
-		u, err := s.Store.Ent.User.Get(ctx, uid)
-		if err != nil || u.AllNodes || contains(u.NodeIds, n.ID) {
-			continue
+	if clientAuthorizableNode(n) {
+		uids := dedupe(req.UserIDs)
+		slices.Sort(uids)
+		for _, uid := range uids {
+			if err := s.withUserWriteLock(ctx, uid, func(lockCtx context.Context) error {
+				tx, txErr := s.Store.Ent.Tx(lockCtx)
+				if txErr != nil {
+					return txErr
+				}
+				defer tx.Rollback()
+				u, txErr := tx.User.Get(lockCtx, uid)
+				if ent.IsNotFound(txErr) {
+					return nil
+				}
+				if txErr != nil {
+					return txErr
+				}
+				if u.AllNodes || contains(u.NodeIds, n.ID) {
+					return nil
+				}
+				next := append(append([]int(nil), u.NodeIds...), n.ID)
+				if txErr = tx.User.UpdateOneID(u.ID).SetNodeIds(next).Exec(lockCtx); txErr != nil {
+					return txErr
+				}
+				return tx.Commit()
+			}); err != nil {
+				warnings = append(warnings, "部分用户节点授权未能保存，请在节点授权页核对")
+			}
 		}
-		_ = u.Update().SetNodeIds(append(append([]int{}, u.NodeIds...), n.ID)).Exec(ctx)
 	}
 	if _, err = s.ensureProbeCredential(ctx, n); err != nil {
 		warnings = append(warnings, "内部实测凭据待准备")
@@ -1949,10 +2024,20 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		ExitID        *int           `json:"exit_id"`
 		Exit          *ExitSpec      `json:"exit"`
 		RealityTarget *string        `json:"reality_target"`
+		Tags          *[]string      `json:"tags"`
 		SkipProbe     bool           `json:"skip_probe"`
 	}
 	if !bind(c, &req) {
 		return
+	}
+	var nextTags []string
+	if req.Tags != nil {
+		var tagErr error
+		nextTags, tagErr = normalizeNodeTags(*req.Tags)
+		if tagErr != nil {
+			failDetail(c, 400, "invalid_node_tags", tagErr.Error(), nil)
+			return
+		}
 	}
 	if req.Role != nil && strings.TrimSpace(*req.Role) != string(n.Role) {
 		failDetail(c, 409, "node_role_immutable", "节点创建后不能更改角色，请删除后重建", nil)
@@ -2175,6 +2260,9 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 			if req.Enabled != nil {
 				m.SetEnabled(*req.Enabled)
 			}
+			if req.Tags != nil {
+				m.SetTags(nextTags)
+			}
 			if req.CertID != nil && *req.CertID > 0 {
 				m.SetCertID(*req.CertID)
 			} else if req.CertID != nil {
@@ -2313,16 +2401,58 @@ func (s *Server) deleteNode(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req struct {
+		PreviewToken string `json:"preview_token"`
+	}
+	if c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			failure(c, 400, "invalid_request")
+			return
+		}
+	}
+	previewToken := strings.TrimSpace(req.PreviewToken)
+	if previewToken == "" {
+		previewToken = strings.TrimSpace(c.Query("preview_token"))
+	}
 	ctx := WithRevisionCause(c.Request.Context(), "node.delete", c.GetInt("user_id"))
 	var chains int
-	var committed bool
+	var committed, notFound, stalePreview bool
+	var previewQueryErr error
 	err := s.Store.Lock.Do(ctx, edgePoolLock, func(ctx context.Context) error {
+		if previewToken != "" {
+			fp, fpErr := s.nodeDeleteFingerprint(ctx, n.ID)
+			if fpErr != nil {
+				if ent.IsNotFound(fpErr) {
+					notFound = true
+					return nil
+				}
+				previewQueryErr = fpErr
+				return nil
+			}
+			if err := s.verifyDeletePreviewToken(ctx, deletePreviewKindNode, n.ID, previewToken, fp); err != nil {
+				stalePreview = true
+				return nil
+			}
+		}
 		return retryRevocationTransaction(ctx, func() error {
 			var txErr error
 			chains, committed, txErr = s.deleteNodeTransaction(ctx, c, n.ID)
 			return txErr
 		})
 	})
+	if notFound {
+		failure(c, 404, "node_not_found")
+		return
+	}
+	if previewQueryErr != nil {
+		failInternal(c, 503, "query_failed", previewQueryErr)
+		return
+	}
+	if stalePreview {
+		failDetail(c, 409, "delete_preview_stale", "影响范围已变化或预览已过期，请重新预览", nil)
+		return
+	}
 	if err != nil {
 		failInternal(c, 500, "delete_failed", err)
 		return
@@ -2419,7 +2549,11 @@ func removeNodeTx(ctx context.Context, tx *ent.Tx, n *ent.Node, chains []*ent.Ch
 			return err
 		}
 	}
-	if _, err := tx.Credential.Delete().Where(credential.NodeIDEQ(n.ID)).Exec(ctx); err != nil {
+	creds, err := tx.Credential.Query().Where(credential.NodeIDEQ(n.ID)).All(ctx)
+	if err != nil {
+		return err
+	}
+	if err := revokeUserCredentials(ctx, tx.Client(), creds, credRevokeNodeDeleted); err != nil {
 		return err
 	}
 	if _, err := tx.Route.Delete().Where(route.NodeIDEQ(n.ID)).Exec(ctx); err != nil {

@@ -19,9 +19,13 @@ import (
 	"golang.org/x/term"
 
 	"github.com/shusfun/weir/internal/buildinfo"
+	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
+
+// isRoot 供测试替换；菜单自更新必须以 root 身份直接执行。
+var isRoot = func() bool { return os.Geteuid() == 0 }
 
 // ServiceUnit 是中心的 systemd 单元名。
 const ServiceUnit = "weir-center.service"
@@ -337,7 +341,7 @@ func RunOperatorMenu(path string, in io.Reader, out io.Writer) error {
 		} else {
 			fmt.Fprintln(out, "  5) 终端初始化   6) 显示初始化凭证   7) 刷新初始化凭证")
 		}
-		fmt.Fprintln(out, "  8) 卸载   0) 退出")
+		fmt.Fprintln(out, "  8) 卸载   9) 更新 / 切回版本   0) 退出")
 		choice, err := p.ask("请选择", "")
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -383,6 +387,12 @@ func RunOperatorMenu(path string, in io.Reader, out io.Writer) error {
 			}
 		case choice == "8":
 			if done, err := p.uninstall(); err != nil {
+				report(out, err, "")
+			} else if done {
+				return nil
+			}
+		case choice == "9":
+			if done, err := p.selfUpdate(); err != nil {
 				report(out, err, "")
 			} else if done {
 				return nil
@@ -459,6 +469,143 @@ func (p prompter) uninstall() (bool, error) {
 		return false, fmt.Errorf("卸载失败：%w", err)
 	}
 	return true, nil
+}
+
+// selfUpdate 在运维菜单中直接执行更新或切回上一版本（不打开中心数据库，也不写 request.json）。
+func (p prompter) selfUpdate() (bool, error) {
+	if !isRoot() {
+		return false, errors.New("需要 root 权限才能更新，请以 root 运行 weir")
+	}
+	if role := selfupdate.LocalRole(); role != "standalone" && role != "center" {
+		return false, errors.New("这台中心不是用安装脚本装的，请用安装脚本升级")
+	}
+	queryCtx, queryCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	releases, listErr := selectUpdateReleases(queryCtx, selfupdate.GitHub(), weirRepo())
+	queryCancel()
+	var latest *weirRelease
+	if listErr != nil {
+		fmt.Fprintf(p.out, "读取最新版本失败：%v\n", listErr)
+	} else {
+		latest = latestValidRelease(releases)
+	}
+	prev := selfupdate.Previous()
+	printSelfUpdateMenu(p.out, latest, prev)
+	req, allowSame, desc, ok, err := chooseSelfUpdateAction(p, latest, prev)
+	if err != nil || !ok {
+		return false, err
+	}
+	answer, err := p.ask(fmt.Sprintf("确认%s？安装时服务会短暂重启。 [y/N]", desc), "N")
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			fmt.Fprintln(p.out, "已取消。")
+			return false, nil
+		}
+		return false, err
+	}
+	if !strings.EqualFold(answer, "y") {
+		fmt.Fprintln(p.out, "已取消。")
+		return false, nil
+	}
+	runCtx, runCancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer runCancel()
+	err = selfupdate.RunDirect(runCtx, req, selfupdate.DirectOptions{
+		AllowSameVersion: allowSame,
+		OnLog:            func(line string) { fmt.Fprintln(p.out, " ", line) },
+	})
+	if err != nil {
+		if errors.Is(err, selfupdate.ErrBusy) {
+			return false, fmt.Errorf("无法开始更新：%w", err)
+		}
+		return false, err
+	}
+	fmt.Fprintln(p.out, "更新已完成，服务已重启。请重新运行 weir 打开新版菜单。")
+	return true, nil
+}
+
+func formatMenuVersion(v string) string {
+	if _, ok := buildinfo.ParseScheme(v); ok {
+		return "v" + v
+	}
+	return v
+}
+
+func printSelfUpdateMenu(out io.Writer, latest *weirRelease, prev string) {
+	latestText := "未知"
+	if latest != nil {
+		latestText = "v" + latest.Version
+	}
+	fmt.Fprintf(out, "\n当前版本：%s；最新有效正式版：%s", formatMenuVersion(buildinfo.Version), latestText)
+	if prev != "" {
+		fmt.Fprintf(out, "；本机上一版本：v%s", prev)
+	}
+	fmt.Fprintln(out)
+	switch {
+	case latest == nil:
+		fmt.Fprintln(out, "  1) 升级到最新正式版（当前无法读取）")
+	case latest.Version == buildinfo.Version:
+		fmt.Fprintf(out, "  1) 重新安装当前版本 v%s（修复服务）\n", latest.Version)
+	case !buildinfo.Release() || selfupdate.Compare(latest.Version, buildinfo.Version) > 0:
+		fmt.Fprintf(out, "  1) 升级到最新正式版 v%s\n", latest.Version)
+	default:
+		fmt.Fprintf(out, "  1) 安装最新有效正式版 v%s\n", latest.Version)
+	}
+	fmt.Fprintln(out, "  2) 输入指定版本号")
+	if prev != "" {
+		fmt.Fprintf(out, "  3) 切回本机上一版本 v%s\n", prev)
+	}
+	fmt.Fprintln(out, "  0) 返回")
+}
+
+func chooseSelfUpdateAction(p prompter, latest *weirRelease, prev string) (selfupdate.Request, bool, string, bool, error) {
+	choice, err := p.ask("请选择", "0")
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return selfupdate.Request{}, false, "", false, nil
+		}
+		return selfupdate.Request{}, false, "", false, err
+	}
+	switch choice {
+	case "", "0":
+		return selfupdate.Request{}, false, "", false, nil
+	case "1":
+		if latest == nil {
+			return selfupdate.Request{}, false, "", false, errors.New("当前无法读取最新正式版，请检查网络或手填版本号")
+		}
+		allowSame := latest.Version == buildinfo.Version
+		desc := fmt.Sprintf("将 Weir 更新到 v%s", latest.Version)
+		if allowSame {
+			desc = fmt.Sprintf("重新安装当前版本 v%s（修复服务）", latest.Version)
+		}
+		return selfupdate.Request{Action: "update", Version: latest.Version}, allowSame, desc, true, nil
+	case "2":
+		raw, err := p.ask("输入版本号（如 0.1.40）", "")
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return selfupdate.Request{}, false, "", false, nil
+			}
+			return selfupdate.Request{}, false, "", false, err
+		}
+		v := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+		if err := (selfupdate.Request{ID: "cli-preview", Action: "update", Version: v}).Valid(); err != nil {
+			return selfupdate.Request{}, false, "", false, err
+		}
+		allowSame := v == buildinfo.Version
+		desc := fmt.Sprintf("将 Weir 更新到 v%s", v)
+		if allowSame {
+			fmt.Fprintln(p.out, "与当前版本相同，将重新安装以修复服务。")
+			desc = fmt.Sprintf("重新安装当前版本 v%s（修复服务）", v)
+		}
+		return selfupdate.Request{Action: "update", Version: v}, allowSame, desc, true, nil
+	case "3":
+		if prev == "" {
+			fmt.Fprintln(p.out, "本机没有可切回的上一版本。")
+			return selfupdate.Request{}, false, "", false, nil
+		}
+		return selfupdate.Request{Action: "rollback", Version: prev}, false, fmt.Sprintf("切回本机上一版本 v%s", prev), true, nil
+	default:
+		fmt.Fprintln(p.out, "无效选项。")
+		return selfupdate.Request{}, false, "", false, nil
+	}
 }
 
 func systemctl(out io.Writer, args ...string) {

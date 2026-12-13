@@ -2,10 +2,12 @@ package center
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	entsql "entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqljson"
 	"errors"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,7 +17,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -41,19 +45,38 @@ type guestbookConfig struct {
 	RequireAudit   bool `json:"require_audit"`
 }
 
+type statusBoardGate struct {
+	GateID      int    `json:"gate_id"`
+	PublicLabel string `json:"public_label"`
+	Region      string `json:"region"`
+}
+
+type statusBoardConfig struct {
+	Enabled       bool              `json:"enabled"`
+	Title         string            `json:"title"`
+	RequireToken  bool              `json:"require_token"`
+	TokenSealed   string            `json:"token_sealed,omitempty"`
+	ShowCPU       bool              `json:"show_cpu"`
+	ShowMem       bool              `json:"show_mem"`
+	ShowTraffic   bool              `json:"show_traffic"`
+	ShowUptime24h bool              `json:"show_uptime_24h"`
+	Gates         []statusBoardGate `json:"gates"`
+}
+
 type publicPageData struct {
-	Enabled     bool            `json:"enabled"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Notice      string          `json:"notice"`
-	NoticeTitle string          `json:"notice_title"`
-	NoticeType  string          `json:"notice_type"`
-	NoticeClose bool            `json:"notice_dismissible"`
-	ShowLogin   bool            `json:"show_login"`
-	Theme       string          `json:"theme"`
-	ShowShare   bool            `json:"show_share"`
-	Cards       []pageCard      `json:"cards"`
-	Guestbook   guestbookConfig `json:"guestbook"`
+	Enabled     bool              `json:"enabled"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Notice      string            `json:"notice"`
+	NoticeTitle string            `json:"notice_title"`
+	NoticeType  string            `json:"notice_type"`
+	NoticeClose bool              `json:"notice_dismissible"`
+	ShowLogin   bool              `json:"show_login"`
+	Theme       string            `json:"theme"`
+	ShowShare   bool              `json:"show_share"`
+	Cards       []pageCard        `json:"cards"`
+	Guestbook   guestbookConfig   `json:"guestbook"`
+	StatusBoard statusBoardConfig `json:"status_board"`
 }
 
 func decodeStrict(m map[string]any, out any) error {
@@ -77,20 +100,40 @@ func validText(v string, max int) bool {
 func (s *Server) pageRoutes(ready, admin *gin.RouterGroup) {
 	ready.GET("/pages/:slug", s.publicPage)
 	ready.GET("/pages/:slug/cards/:index", s.pageCard)
+	ready.GET("/pages/:slug/status", s.publicStatus)
 	ready.GET("/pages/:slug/guestbook", s.publicGuestbook)
 	ready.POST("/pages/:slug/guestbook", s.submitGuestbook)
 	admin.GET("/public-pages", s.listPages)
 	admin.POST("/public-pages", s.savePage)
 	admin.PATCH("/public-pages/:id", s.savePage)
 	admin.DELETE("/public-pages/:id", s.deletePage)
+	admin.POST("/public-pages/:id/status-token/rotate", s.rotateStatusToken)
 	admin.GET("/public-pages/:id/guestbook/config", s.getGuestbookConfig)
 	admin.PUT("/public-pages/:id/guestbook/config", s.putGuestbookConfig)
 	admin.GET("/public-pages/:id/guestbook/messages", s.adminGuestbook)
 	admin.POST("/public-pages/:id/guestbook/messages", s.moderateGuestbook)
 }
 
+func sanitizePageData(raw map[string]any) map[string]any {
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		out[k] = v
+	}
+	if sb, ok := out["status_board"].(map[string]any); ok {
+		sbCopy := make(map[string]any, len(sb))
+		for k, v := range sb {
+			sbCopy[k] = v
+		}
+		sealed, _ := sbCopy["token_sealed"].(string)
+		delete(sbCopy, "token_sealed")
+		sbCopy["has_token"] = sealed != ""
+		out["status_board"] = sbCopy
+	}
+	return out
+}
+
 func pageView(r *ent.Resource) gin.H {
-	return gin.H{"id": r.ID, "slug": r.Key, "data": r.Data, "created_at": r.CreatedAt}
+	return gin.H{"id": r.ID, "slug": r.Key, "data": sanitizePageData(r.Data), "created_at": r.CreatedAt}
 }
 
 func (s *Server) listPages(c *gin.Context) {
@@ -120,16 +163,42 @@ func (s *Server) pageByID(c *gin.Context) (*ent.Resource, bool) {
 	return r, true
 }
 
-// savePage 保存页面内容；留言板设置单独保存。
+// savePage 保存页面内容；留言板设置单独保存，状态看板随页面保存并保留既有令牌。
 func (s *Server) savePage(c *gin.Context) {
 	var req struct {
-		Slug string         `json:"slug"`
-		Data publicPageData `json:"data"`
+		Slug string `json:"slug"`
+		Data struct {
+			Enabled     bool               `json:"enabled"`
+			Title       string             `json:"title"`
+			Description string             `json:"description"`
+			Notice      string             `json:"notice"`
+			NoticeTitle string             `json:"notice_title"`
+			NoticeType  string             `json:"notice_type"`
+			NoticeClose bool               `json:"notice_dismissible"`
+			ShowLogin   bool               `json:"show_login"`
+			Theme       string             `json:"theme"`
+			ShowShare   bool               `json:"show_share"`
+			Cards       []pageCard         `json:"cards"`
+			Guestbook   guestbookConfig    `json:"guestbook"`
+			StatusBoard *statusBoardConfig `json:"status_board"`
+		} `json:"data"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	d := req.Data
+	d := publicPageData{
+		Enabled:     req.Data.Enabled,
+		Title:       req.Data.Title,
+		Description: req.Data.Description,
+		Notice:      req.Data.Notice,
+		NoticeTitle: req.Data.NoticeTitle,
+		NoticeType:  req.Data.NoticeType,
+		NoticeClose: req.Data.NoticeClose,
+		ShowLogin:   req.Data.ShowLogin,
+		Theme:       req.Data.Theme,
+		ShowShare:   req.Data.ShowShare,
+		Cards:       req.Data.Cards,
+	}
 	if !validText(d.Title, 200) || strings.TrimSpace(d.Title) == "" || !validText(d.Description, 4000) || !validText(d.Notice, 2000) || len(d.Cards) > 24 || !catalogChoice(d.Theme, "", "violet", "ocean", "forest") || !validText(d.NoticeTitle, 200) || !catalogChoice(d.NoticeType, "", "info", "success", "warning", "error") {
 		failure(c, 400, "invalid_page")
 		return
@@ -141,27 +210,56 @@ func (s *Server) savePage(c *gin.Context) {
 			return
 		}
 	}
-	var saved *ent.Resource
-	var err error
-	if c.Param("id") == "" {
+	var old *ent.Resource
+	var prev publicPageData
+	isCreate := c.Param("id") == ""
+	if isCreate {
 		if !slugPattern.MatchString(req.Slug) {
 			failure(c, 400, "invalid_slug")
 			return
 		}
-		d.Guestbook = guestbookConfig{}
+		if req.Data.StatusBoard != nil {
+			d.StatusBoard = *req.Data.StatusBoard
+		}
+		d.StatusBoard.TokenSealed = ""
+	} else {
+		var ok bool
+		old, ok = s.pageByID(c)
+		if !ok {
+			return
+		}
+		_ = decodeStrict(old.Data, &prev)
+		d.Guestbook = prev.Guestbook
+		if req.Data.StatusBoard == nil {
+			d.StatusBoard = prev.StatusBoard
+		} else {
+			d.StatusBoard = *req.Data.StatusBoard
+			d.StatusBoard.TokenSealed = prev.StatusBoard.TokenSealed
+		}
+	}
+	if !s.validateStatusBoard(c, ctx, &d.StatusBoard) {
+		return
+	}
+	var mintedToken string
+	if d.StatusBoard.RequireToken && d.StatusBoard.TokenSealed == "" {
+		plain := randomToken(32)
+		sealed, encErr := s.Crypto.Encrypt(plain)
+		if encErr != nil {
+			failInternal(c, 500, "save_failed", encErr)
+			return
+		}
+		d.StatusBoard.TokenSealed = sealed
+		mintedToken = plain
+	}
+	var saved *ent.Resource
+	var err error
+	if isCreate {
 		saved, err = s.Store.Ent.Resource.Create().SetKind(kindPage).SetKey(req.Slug).SetData(toMap(d)).Save(ctx)
 		if err != nil {
 			failure(c, 409, "slug_taken")
 			return
 		}
 	} else {
-		old, ok := s.pageByID(c)
-		if !ok {
-			return
-		}
-		var prev publicPageData
-		_ = decodeStrict(old.Data, &prev)
-		d.Guestbook = prev.Guestbook
 		if saved, err = old.Update().SetData(toMap(d)).Save(ctx); err != nil {
 			failInternal(c, 500, "save_failed", err)
 			return
@@ -170,7 +268,87 @@ func (s *Server) savePage(c *gin.Context) {
 	s.audit(c, "page.save", "page:"+saved.Key, "ok")
 	_, observeErr := s.enqueueObservation(ctx, observationInput{Point: "content.spam", Resource: "page:" + itoa(saved.ID), Text: d.Title + "\n" + d.Description + "\n" + d.Notice, Origin: "center.savePage"})
 	s.tasks.note("observation-producer", observeErr)
-	c.JSON(200, pageView(saved))
+	view := pageView(saved)
+	if mintedToken != "" {
+		view["status_token"] = mintedToken
+	}
+	c.JSON(200, view)
+}
+
+func (s *Server) validateStatusBoard(c *gin.Context, ctx context.Context, sb *statusBoardConfig) bool {
+	sb.Title = strings.TrimSpace(sb.Title)
+	if !validText(sb.Title, 200) || len(sb.Gates) > 100 {
+		failure(c, 400, "invalid_status_board")
+		return false
+	}
+	gates := make([]statusBoardGate, 0, len(sb.Gates))
+	seen := make(map[int]struct{}, len(sb.Gates))
+	for _, sg := range sb.Gates {
+		sg.PublicLabel = strings.TrimSpace(sg.PublicLabel)
+		sg.Region = strings.TrimSpace(sg.Region)
+		if sg.GateID < 1 {
+			failure(c, 400, "invalid_status_board")
+			return false
+		}
+		if _, dup := seen[sg.GateID]; dup {
+			failure(c, 400, "invalid_status_board")
+			return false
+		}
+		seen[sg.GateID] = struct{}{}
+		if !validText(sg.PublicLabel, 240) || utf8.RuneCountInString(sg.PublicLabel) > 60 || !validText(sg.Region, 240) || utf8.RuneCountInString(sg.Region) > 60 {
+			failure(c, 400, "invalid_status_board")
+			return false
+		}
+		if sb.Enabled {
+			if sg.PublicLabel == "" {
+				failure(c, 400, "invalid_status_board")
+				return false
+			}
+			g, err := s.Store.Ent.Gate.Get(ctx, sg.GateID)
+			if ent.IsNotFound(err) {
+				failure(c, 400, "invalid_status_board")
+				return false
+			}
+			if err != nil {
+				failInternal(c, 503, "query_failed", err)
+				return false
+			}
+			if g.Status != gate.StatusActive {
+				failure(c, 400, "invalid_status_board")
+				return false
+			}
+		}
+		gates = append(gates, sg)
+	}
+	sb.Gates = gates
+	return true
+}
+
+func (s *Server) rotateStatusToken(c *gin.Context) {
+	r, ok := s.pageByID(c)
+	if !ok {
+		return
+	}
+	plain := randomToken(32)
+	sealed, err := s.Crypto.Encrypt(plain)
+	if err != nil {
+		failInternal(c, 500, "save_failed", err)
+		return
+	}
+	err = s.updateResource(c.Request.Context(), kindPage, r.Key, func(cur map[string]any) (map[string]any, error) {
+		var d publicPageData
+		if cur == nil || decodeStrict(cur, &d) != nil {
+			return nil, errors.New("page_unreadable")
+		}
+		d.StatusBoard.TokenSealed = sealed
+		return toMap(d), nil
+	})
+	if err != nil {
+		failInternal(c, 503, "save_failed", err)
+		return
+	}
+	s.audit(c, "page.status_token.rotate", "page:"+r.Key, "ok")
+	c.JSON(200, gin.H{"token": plain})
 }
 
 // deletePage 删除页面并一并删除它的留言。
@@ -244,8 +422,199 @@ func (s *Server) publicPage(c *gin.Context) {
 	if d.Guestbook.Enabled {
 		out["guestbook"] = gin.H{"enabled": true, "allow_anonymous": d.Guestbook.AllowAnonymous}
 	}
+	if d.StatusBoard.Enabled {
+		title := statusBoardTitle(d)
+		out["status_board"] = contracts.PublicStatusBoardConfig{
+			Enabled:      true,
+			RequireToken: d.StatusBoard.RequireToken,
+			Title:        &title,
+		}
+	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, out)
+}
+
+func statusBoardTitle(d publicPageData) string {
+	if t := strings.TrimSpace(d.StatusBoard.Title); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(d.Title); t != "" {
+		return t
+	}
+	return "节点状态"
+}
+
+func (s *Server) validStatusToken(provided, sealed string) bool {
+	if provided == "" || sealed == "" {
+		return false
+	}
+	want, err := s.Crypto.Decrypt(sealed)
+	if err != nil || want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(want)) == 1
+}
+
+// publicStatus 返回公开页的状态看板快照；页面/模块关闭或令牌无效统一返回 404，防止探测。
+func (s *Server) publicStatus(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Vary", "X-Weir-Status-Token")
+	if !s.rate(c, "page-status", 120) {
+		return
+	}
+	_, d, ok := s.publishedPage(c)
+	if !ok {
+		return
+	}
+	if !d.StatusBoard.Enabled {
+		failure(c, 404, "page_not_found")
+		return
+	}
+	if d.StatusBoard.RequireToken && !s.validStatusToken(c.GetHeader("X-Weir-Status-Token"), d.StatusBoard.TokenSealed) {
+		failure(c, 404, "page_not_found")
+		return
+	}
+	ctx := c.Request.Context()
+	now := time.Now().UTC()
+	gateIDs := make([]int, 0, len(d.StatusBoard.Gates))
+	for _, sg := range d.StatusBoard.Gates {
+		if sg.GateID > 0 && strings.TrimSpace(sg.PublicLabel) != "" {
+			gateIDs = append(gateIDs, sg.GateID)
+		}
+	}
+	gateByID := map[int]*ent.Gate{}
+	if len(gateIDs) > 0 {
+		rows, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(gateIDs...)).All(ctx)
+		if err != nil {
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
+		for _, g := range rows {
+			gateByID[g.ID] = g
+		}
+	}
+	var uptimeByGate map[int][]*float64
+	if d.StatusBoard.ShowUptime24h && len(gateIDs) > 0 {
+		var err error
+		uptimeByGate, err = s.publicGateUptime24h(ctx, gateIDs, now)
+		if err != nil {
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
+	}
+	outGates := make([]contracts.PublicStatusGate, 0, len(d.StatusBoard.Gates))
+	for _, sg := range d.StatusBoard.Gates {
+		label := strings.TrimSpace(sg.PublicLabel)
+		if label == "" {
+			continue
+		}
+		g, exists := gateByID[sg.GateID]
+		if !exists || g.Status != gate.StatusActive {
+			continue
+		}
+		online := gateOnline(g)
+		item := contracts.PublicStatusGate{
+			PublicLabel: label,
+			Region:      strings.TrimSpace(sg.Region),
+			Online:      online,
+			Uptime24h:   []*float64{},
+		}
+		if online && (d.StatusBoard.ShowCPU || d.StatusBoard.ShowMem) {
+			var host contracts.HostSample
+			if data, err := json.Marshal(g.Host); err == nil {
+				_ = json.Unmarshal(data, &host)
+			}
+			if snap := snapshotHost(&host, now); snap != nil {
+				if d.StatusBoard.ShowCPU && snap.CPUPercent != nil {
+					v := *snap.CPUPercent
+					item.CpuPercent = &v
+				}
+				if d.StatusBoard.ShowMem && snap.MemUsed != nil && snap.MemTotal != nil && *snap.MemTotal > 0 && *snap.MemUsed <= *snap.MemTotal {
+					v := math.Round(float64(*snap.MemUsed)/float64(*snap.MemTotal)*1000) / 10
+					item.MemPercent = &v
+				}
+			}
+		}
+		if d.StatusBoard.ShowTraffic {
+			settings, usage, err := readGateTraffic(ctx, s.Store.Ent, g.ID)
+			if err != nil {
+				failInternal(c, 503, "query_failed", err)
+				return
+			}
+			start, _ := networkPeriod(now, settings.ResetDay)
+			if usage.Start.Equal(start) && !usage.ObservedAt.IsZero() {
+				st := "partial"
+				if now.Sub(usage.ObservedAt) > 90*time.Second {
+					st = "stale"
+				}
+				item.TrafficState = &st
+				if settings.Quota > 0 {
+					used := billedNetworkBytes(settings, usage)
+					pct := math.Round(float64(used)/float64(settings.Quota)*1000) / 10
+					item.TrafficPercent = &pct
+				}
+			} else {
+				st := "unknown"
+				item.TrafficState = &st
+			}
+		}
+		if d.StatusBoard.ShowUptime24h {
+			if slots, ok := uptimeByGate[g.ID]; ok {
+				item.Uptime24h = slots
+			} else {
+				item.Uptime24h = make([]*float64, 24)
+			}
+		}
+		outGates = append(outGates, item)
+	}
+	c.JSON(200, contracts.PublicStatusResponse{
+		Title:      statusBoardTitle(d),
+		ObservedAt: now.UTC().Truncate(time.Minute).Format(time.RFC3339),
+		Gates:      outGates,
+	})
+}
+
+func (s *Server) publicGateUptime24h(ctx context.Context, gateIDs []int, now time.Time) (map[int][]*float64, error) {
+	end := minuteOf(now).Add(time.Minute)
+	start := end.Add(-24 * time.Hour)
+	rows, err := s.Store.Ent.Sample.Query().
+		Where(sample.ScopeEQ(sample.ScopeGate), sample.SubjectIDIn(gateIDs...), sample.AtGTE(start), sample.AtLT(end)).
+		Select(sample.FieldSubjectID, sample.FieldAt).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[int][]int, len(gateIDs))
+	for _, r := range rows {
+		bucket := int(r.At.Sub(start) / time.Hour)
+		if bucket < 0 || bucket >= 24 {
+			continue
+		}
+		arr := counts[r.SubjectID]
+		if arr == nil {
+			arr = make([]int, 24)
+			counts[r.SubjectID] = arr
+		}
+		arr[bucket]++
+	}
+	out := make(map[int][]*float64, len(gateIDs))
+	for _, gid := range gateIDs {
+		slots := make([]*float64, 24)
+		if arr := counts[gid]; arr != nil {
+			for i, cnt := range arr {
+				if cnt <= 0 {
+					continue
+				}
+				if cnt > 60 {
+					cnt = 60
+				}
+				v := math.Round(float64(cnt)/60.0*10000) / 10000
+				slots[i] = &v
+			}
+		}
+		out[gid] = slots
+	}
+	return out, nil
 }
 
 // pageCard 下载页面上的订阅卡片：每次都重新核对页面启用、卡片存在与订阅组仍在分享期内。

@@ -1,4 +1,4 @@
-// 统一提醒规则矩阵（GET/PUT /admin/settings/alert-rules）：管理 14 类事件的站内铃铛/Telegram/邮件渠道、VPS 流量预警阈值与恢复通知。
+// 统一提醒规则矩阵（GET/PUT /admin/settings/alert-rules）：管理 15 类事件的站内铃铛/Telegram/邮件渠道、VPS 流量预警与泄漏阈值及恢复通知。
 import { Badge, Button, Checkbox, Field, Form, FormGrid, Input, Notice, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
 import { api } from "../api";
 import { useFormAction } from "../lib/action";
@@ -22,6 +22,7 @@ export const alertKinds = [
   "ai_down",
   "update_failed",
   "security_tighten",
+  "traffic_leak",
 ] as const;
 
 export type AlertKind = (typeof alertKinds)[number];
@@ -36,6 +37,7 @@ export interface AlertRulesConfig {
   rules: Record<AlertKind, AlertChannelRule>;
   vps_traffic_warn_percent: number;
   vps_traffic_crit_percent: number;
+  traffic_leak_threshold_mib: number;
   recovery_notify: boolean;
 }
 
@@ -54,6 +56,7 @@ const alertMeta: Record<AlertKind, { title: string; detail: string }> = {
   ai_down: { title: "AI 服务异常", detail: "dsh 或 Laya 运行时不可用" },
   update_failed: { title: "更新检查或升级失败", detail: "中心或 VPS 自更新异常" },
   security_tighten: { title: "自动安全收紧", detail: "触发防线收紧或高危事件处置" },
+  traffic_leak: { title: "停用/超额后流量泄漏", detail: "凭据撤销生效并过宽限期后仍持续产生流量" },
 };
 
 const defaultRule: AlertChannelRule = { bell: true, telegram: false, email: false };
@@ -71,10 +74,12 @@ export function normalizeAlertRules(raw?: Partial<AlertRulesConfig> | null): Ale
   }
   const warn = typeof raw?.vps_traffic_warn_percent === "number" && Number.isFinite(raw.vps_traffic_warn_percent) ? raw.vps_traffic_warn_percent : 80;
   const crit = typeof raw?.vps_traffic_crit_percent === "number" && Number.isFinite(raw.vps_traffic_crit_percent) ? raw.vps_traffic_crit_percent : 95;
+  const leakThreshold = typeof raw?.traffic_leak_threshold_mib === "number" && Number.isFinite(raw.traffic_leak_threshold_mib) && raw.traffic_leak_threshold_mib > 0 ? raw.traffic_leak_threshold_mib : 20;
   return {
     rules,
     vps_traffic_warn_percent: warn,
     vps_traffic_crit_percent: crit,
+    traffic_leak_threshold_mib: leakThreshold,
     recovery_notify: raw?.recovery_notify ?? true,
   };
 }
@@ -102,6 +107,7 @@ type DraftShape = {
   rules: Record<AlertKind, AlertChannelRule>;
   warn: string;
   crit: string;
+  leakThreshold: string;
   recovery_notify: boolean;
 };
 
@@ -110,6 +116,7 @@ function AlertRulesForm({ value, telegramEnabled, saved }: { value: AlertRulesCo
     rules: v.rules,
     warn: String(v.vps_traffic_warn_percent),
     crit: String(v.vps_traffic_crit_percent),
+    leakThreshold: String(v.traffic_leak_threshold_mib),
     recovery_notify: v.recovery_notify,
   });
   const draft = useDraft(toDraft(value));
@@ -118,6 +125,7 @@ function AlertRulesForm({ value, telegramEnabled, saved }: { value: AlertRulesCo
 
   const warnNum = f.warn === "" ? NaN : Number(f.warn);
   const critNum = f.crit === "" ? NaN : Number(f.crit);
+  const leakNum = f.leakThreshold === "" ? NaN : Number(f.leakThreshold);
   const warnErr = f.warn === ""
     ? "请输入预警阈值"
     : !Number.isInteger(warnNum) || warnNum < 0 || warnNum > 99
@@ -132,7 +140,12 @@ function AlertRulesForm({ value, telegramEnabled, saved }: { value: AlertRulesCo
       : warnNum > 0 && critNum > 0 && critNum <= warnNum
         ? "紧急阈值须大于预警阈值"
         : "";
-  const hasValidationError = Boolean(warnErr || critErr);
+  const leakErr = f.leakThreshold === ""
+    ? "请输入流量泄漏检测阈值"
+    : !Number.isInteger(leakNum) || leakNum < 1 || leakNum > 10240
+      ? "须为 1–10240 MiB 的整数"
+      : "";
+  const hasValidationError = Boolean(warnErr || critErr || leakErr);
 
   const save = useFormAction(
     () =>
@@ -140,6 +153,7 @@ function AlertRulesForm({ value, telegramEnabled, saved }: { value: AlertRulesCo
         rules: f.rules,
         vps_traffic_warn_percent: Number(f.warn),
         vps_traffic_crit_percent: Number(f.crit),
+        traffic_leak_threshold_mib: Number(f.leakThreshold),
         recovery_notify: f.recovery_notify,
       } satisfies AlertRulesConfig),
     {
@@ -258,6 +272,15 @@ function AlertRulesForm({ value, telegramEnabled, saved }: { value: AlertRulesCo
                 value={f.crit}
                 disabled={save.busy}
                 onChange={(e) => draft.set({ ...f, crit: e.target.value.replace(/\D/g, "") })}
+              />
+            </Field>
+            <Field label="流量泄漏提醒阈值（MiB）" name="traffic_leak_threshold_mib" customError={leakErr} hint="默认 20 MiB，范围 1–10240 MiB。">
+              <Input
+                inputMode="numeric"
+                className="tabular-nums"
+                value={f.leakThreshold}
+                disabled={save.busy}
+                onChange={(e) => draft.set({ ...f, leakThreshold: e.target.value.replace(/\D/g, "") })}
               />
             </Field>
           </FormGrid>

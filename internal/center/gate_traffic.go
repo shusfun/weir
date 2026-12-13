@@ -3,7 +3,9 @@ package center
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +17,7 @@ import (
 
 const gateTrafficKind = "gate-network-usage"
 const gateTrafficConfigKind = "gate-network-settings"
+const gateTrafficDailyKind = "gate-traffic-daily"
 
 var errGateTrafficRemoved = errors.New("gate_not_found")
 
@@ -63,6 +66,26 @@ type gateNetworkUsage struct {
 	Partial    bool      `json:"partial"`
 }
 
+type gateTrafficDaily struct {
+	Day        string    `json:"day"`
+	GateID     int       `json:"gate_id"`
+	RX         uint64    `json:"rx,string"`
+	TX         uint64    `json:"tx,string"`
+	Billed     uint64    `json:"billed,string"`
+	Mode       string    `json:"mode"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+type gateTrafficDailyPoint struct {
+	Day        string     `json:"day"`
+	Known      bool       `json:"known"`
+	RX         *uint64    `json:"rx"`
+	TX         *uint64    `json:"tx"`
+	Billed     *uint64    `json:"billed"`
+	Mode       string     `json:"mode,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+}
+
 // A reset day beyond the month's last day is clamped, without letting
 // time.Date roll February 31 into March. Billing boundaries use UTC.
 func networkPeriod(at time.Time, day int) (time.Time, time.Time) {
@@ -100,8 +123,13 @@ func readGateTraffic(ctx context.Context, db *ent.Client, gid int) (gateTrafficS
 }
 
 func advanceNetworkUsage(v gateNetworkUsage, h *contracts.HostSample, day int) (gateNetworkUsage, error) {
+	next, _, _, err := advanceNetworkUsageDelta(v, h, day)
+	return next, err
+}
+
+func advanceNetworkUsageDelta(v gateNetworkUsage, h *contracts.HostSample, day int) (gateNetworkUsage, uint64, uint64, error) {
 	if !v.ObservedAt.IsZero() && !h.ObservedAt.After(v.ObservedAt) {
-		return v, nil
+		return v, 0, 0, nil
 	}
 	start, next := networkPeriod(h.ObservedAt, day)
 	rx, tx := *h.NetRxBytes, *h.NetTxBytes
@@ -111,8 +139,8 @@ func advanceNetworkUsage(v gateNetworkUsage, h *contracts.HostSample, day int) (
 		// from the preceding billing period into the new one.
 		v = gateNetworkUsage{Start: start, Next: next, Partial: true}
 	}
+	var drx, dtx uint64
 	if !v.ObservedAt.IsZero() {
-		drx, dtx := uint64(0), uint64(0)
 		if h.BootID != "" && v.BootID != "" && h.BootID != v.BootID {
 			drx, dtx = rx, tx
 			v.Partial = true
@@ -123,13 +151,27 @@ func advanceNetworkUsage(v gateNetworkUsage, h *contracts.HostSample, day int) (
 			v.Partial = true
 		}
 		if math.MaxUint64-v.TotalRX < drx || math.MaxUint64-v.TotalTX < dtx {
-			return v, errors.New("network_counter_overflow")
+			return v, 0, 0, errors.New("network_counter_overflow")
 		}
 		v.TotalRX += drx
 		v.TotalTX += dtx
 	}
 	v.RX, v.TX, v.BootID, v.ObservedAt = rx, tx, h.BootID, h.ObservedAt.UTC()
-	return v, nil
+	return v, drx, dtx, nil
+}
+
+func dailyBilledBytes(rx, tx uint64, mode string) uint64 {
+	switch mode {
+	case "outbound":
+		return tx
+	case "max":
+		return max(rx, tx)
+	default:
+		if math.MaxUint64-rx < tx {
+			return math.MaxUint64
+		}
+		return rx + tx
+	}
 }
 
 func networkBytes(v gateNetworkUsage, mode string) uint64 {
@@ -175,11 +217,42 @@ func (s *Server) recordGateNetwork(ctx context.Context, gid int, h *contracts.Ho
 		if !usage.ObservedAt.IsZero() && !h.ObservedAt.After(usage.ObservedAt) {
 			return nil
 		}
-		usage, err = advanceNetworkUsage(usage, h, settings.ResetDay)
+		var drx, dtx uint64
+		usage, drx, dtx, err = advanceNetworkUsageDelta(usage, h, settings.ResetDay)
 		if err != nil {
 			return err
 		}
-		return db.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(gid)).SetOwnerID(gid).SetData(toMap(usage)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx)
+		if err = db.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(gid)).SetOwnerID(gid).SetData(toMap(usage)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+			return err
+		}
+		dayUTC := h.ObservedAt.UTC().Format("2006-01-02")
+		dailyKey := fmt.Sprintf("%s:%d", dayUTC, gid)
+		daily := gateTrafficDaily{
+			Day:    dayUTC,
+			GateID: gid,
+			Mode:   settings.Mode,
+		}
+		row, err := db.Resource.Query().Where(resource.KindEQ(gateTrafficDailyKind), resource.KeyEQ(dailyKey)).Only(ctx)
+		if err != nil && !ent.IsNotFound(err) {
+			return err
+		}
+		if row != nil {
+			if err = decodeResource(row, &daily); err != nil {
+				return err
+			}
+		}
+		if math.MaxUint64-daily.RX < drx || math.MaxUint64-daily.TX < dtx {
+			return errors.New("network_counter_overflow")
+		}
+		daily.RX += drx
+		daily.TX += dtx
+		daily.Mode = settings.Mode
+		daily.Billed = dailyBilledBytes(daily.RX, daily.TX, settings.Mode)
+		daily.ObservedAt = h.ObservedAt.UTC()
+		if row != nil {
+			return row.Update().SetData(toMap(daily)).Exec(ctx)
+		}
+		return db.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(dailyKey).SetOwnerID(gid).SetData(toMap(daily)).Exec(ctx)
 	})
 	// An already authenticated heartbeat may have been waiting during revoke or
 	// delete. Discard its late sample; the next authentication returns revocation.
@@ -192,10 +265,12 @@ func (s *Server) recordGateNetwork(ctx context.Context, gid int, h *contracts.Ho
 func gateTrafficView(settings gateTrafficSettings, usage gateNetworkUsage, now time.Time) gin.H {
 	start, next := networkPeriod(now, settings.ResetDay)
 	state := objectState{Status: "unknown", Reason: "尚无本周期网卡计数", Next: []string{"configure"}}
-	var used *uint64
+	var used, totalRX, totalTX *uint64
 	if usage.Start.Equal(start) && !usage.ObservedAt.IsZero() {
 		n := billedNetworkBytes(settings, usage)
 		used = &n
+		rx, tx := usage.TotalRX, usage.TotalTX
+		totalRX, totalTX = &rx, &tx
 		state.ObservedAt = &usage.ObservedAt
 		state.Status, state.Reason = "partial", "已观测网卡流量；启用前、重启前尾段或跨重置边界的流量可能缺失，可按供应商账单校准"
 		if now.Sub(usage.ObservedAt) > 90*time.Second {
@@ -203,7 +278,87 @@ func gateTrafficView(settings gateTrafficSettings, usage gateNetworkUsage, now t
 		}
 	}
 	level := networkAlert(settings, usage, now)
-	return gin.H{"settings": settings, "revision": version(settings), "meter_revision": version(usage), "used": used, "period_start": start, "period_end": next, "timezone": "UTC", "state": state, "alert": level, "auto_deprioritized": settings.AutoDeprioritize && level == "critical"}
+	return gin.H{
+		"settings":           settings,
+		"revision":           version(settings),
+		"meter_revision":     version(usage),
+		"used":               used,
+		"billed":             used,
+		"total_rx":           totalRX,
+		"total_tx":           totalTX,
+		"daily":              []gateTrafficDailyPoint{},
+		"period_start":       start,
+		"period_end":         next,
+		"timezone":           "UTC",
+		"state":              state,
+		"alert":              level,
+		"auto_deprioritized": settings.AutoDeprioritize && level == "critical",
+	}
+}
+
+func readGateTrafficDaily(ctx context.Context, db *ent.Client, gid int, now time.Time, days int) ([]gateTrafficDailyPoint, error) {
+	if days < 1 {
+		days = 1
+	}
+	if days > 35 {
+		days = 35
+	}
+	nowUTC := now.UTC()
+	today := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
+	fromDate := today.AddDate(0, 0, -(days - 1))
+	fromDay := fromDate.Format("2006-01-02")
+	toDay := today.Format("2006-01-02")
+	nextDay := today.AddDate(0, 0, 1).Format("2006-01-02")
+	rows, err := db.Resource.Query().Where(
+		resource.KindEQ(gateTrafficDailyKind),
+		resource.OwnerIDEQ(gid),
+		resource.KeyGTE(fromDay+":"),
+		resource.KeyLT(nextDay+":"),
+	).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byDay := make(map[string]gateTrafficDaily, len(rows))
+	for _, row := range rows {
+		var d gateTrafficDaily
+		if err := decodeResource(row, &d); err != nil {
+			return nil, err
+		}
+		if d.GateID == gid && d.Day >= fromDay && d.Day <= toDay {
+			byDay[d.Day] = d
+		}
+	}
+	out := make([]gateTrafficDailyPoint, 0, days)
+	for i := 0; i < days; i++ {
+		day := fromDate.AddDate(0, 0, i).Format("2006-01-02")
+		if d, ok := byDay[day]; ok {
+			rx, tx, billed := d.RX, d.TX, d.Billed
+			obs := d.ObservedAt.UTC()
+			out = append(out, gateTrafficDailyPoint{
+				Day:        day,
+				Known:      true,
+				RX:         &rx,
+				TX:         &tx,
+				Billed:     &billed,
+				Mode:       d.Mode,
+				ObservedAt: &obs,
+			})
+		} else {
+			out = append(out, gateTrafficDailyPoint{
+				Day:   day,
+				Known: false,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) pruneGateTrafficDaily(ctx context.Context, now time.Time, keepDays int) error {
+	if keepDays < 35 {
+		keepDays = 35
+	}
+	cutoff := now.UTC().AddDate(0, 0, -keepDays).Format("2006-01-02") + ":"
+	return s.pruneResources(ctx, resource.KindEQ(gateTrafficDailyKind), resource.KeyLT(cutoff))
 }
 
 func networkAlert(settings gateTrafficSettings, usage gateNetworkUsage, now time.Time) string {
@@ -229,12 +384,31 @@ func (s *Server) getGateTraffic(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, usage, err := readGateTraffic(c.Request.Context(), s.Store.Ent, g.ID)
+	days := 30
+	if rawDays := c.Query("days"); rawDays != "" {
+		d, err := strconv.Atoi(rawDays)
+		if err != nil || d < 1 || d > 35 {
+			failure(c, 400, "invalid_query")
+			return
+		}
+		days = d
+	}
+	ctx := c.Request.Context()
+	settings, usage, err := readGateTraffic(ctx, s.Store.Ent, g.ID)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	c.JSON(200, gateTrafficView(settings, usage, time.Now()))
+	now := time.Now()
+	daily, err := readGateTrafficDaily(ctx, s.Store.Ent, g.ID, now, days)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	view := gateTrafficView(settings, usage, now)
+	view["days"] = days
+	view["daily"] = daily
+	c.JSON(200, view)
 }
 
 func (s *Server) putGateTraffic(c *gin.Context) {
@@ -283,7 +457,14 @@ func (s *Server) putGateTraffic(c *gin.Context) {
 		if err = db.Resource.Create().SetKind(gateTrafficConfigKind).SetKey(itoa(g.ID)).SetOwnerID(g.ID).SetData(toMap(settings)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
-		view = gateTrafficView(settings, usage, time.Now())
+		now := time.Now()
+		daily, err := readGateTrafficDaily(ctx, db, g.ID, now, 30)
+		if err != nil {
+			return err
+		}
+		view = gateTrafficView(settings, usage, now)
+		view["days"] = 30
+		view["daily"] = daily
 		return nil
 	})
 	finish(err)

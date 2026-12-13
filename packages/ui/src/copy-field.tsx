@@ -7,6 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "./input-group";
 
 function CopyField({
   value,
+  displayValue,
   label,
   copyLabel = "复制",
   onCopied,
@@ -15,6 +16,7 @@ function CopyField({
   inputClassName,
 }: {
   value: string;
+  displayValue?: string;
   // label：输入框的无障碍名称，如「订阅地址」
   label: string;
   copyLabel?: string;
@@ -23,13 +25,14 @@ function CopyField({
   className?: string;
   inputClassName?: string;
 }) {
+  const shown = displayValue ?? value;
   const selectAll = (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setSelectionRange(0, e.currentTarget.value.length);
   return (
     <InputGroup data-slot="copy-field" className={cn("bg-[var(--weir-fill-4)]", className)}>
       <InputGroupInput
         readOnly
         aria-label={label}
-        value={value}
+        value={shown}
         spellCheck={false}
         className={cn("font-mono text-meta read-only:bg-transparent", inputClassName)}
         onFocus={selectAll}

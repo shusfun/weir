@@ -549,7 +549,12 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 	for _, ch := range existing {
 		if !keep[ch.ID] {
 			entryNode, nerr := tx.Node.Get(ctx, ch.EntryNodeID)
-			if _, err = tx.Credential.Delete().Where(credential.ChainIDEQ(ch.ID)).Exec(ctx); err == nil {
+			var creds []*ent.Credential
+			creds, err = tx.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
+			if err == nil {
+				err = revokeUserCredentials(ctx, tx.Client(), creds, credRevokeChainRemoved)
+			}
+			if err == nil {
 				err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
 			}
 			if err != nil {
@@ -575,6 +580,10 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 			ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
 			if gErr != nil {
 				failInternal(c, 500, "sync_failed", gErr)
+				return
+			}
+			if err = backfillTombstoneRevisionTx(ctx, tx, gid, ug.ConfigRevision); err != nil {
+				failInternal(c, 500, "save_failed", err)
 				return
 			}
 			for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {
@@ -624,7 +633,11 @@ func (s *Server) dropPolicyChains(ctx context.Context, chains []*ent.Chain, keep
 		if keep[ch.ID] {
 			continue
 		}
-		if _, err := s.Store.Ent.Credential.Delete().Where(credential.ChainIDEQ(ch.ID)).Exec(ctx); err != nil {
+		creds, err := s.Store.Ent.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
+		if err != nil {
+			return err
+		}
+		if err := revokeUserCredentials(ctx, s.Store.Ent, creds, credRevokeChainRemoved); err != nil {
 			return err
 		}
 		if err := s.Store.Ent.Chain.DeleteOne(ch).Exec(ctx); err != nil && !ent.IsNotFound(err) {
@@ -677,7 +690,12 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 	droppedRevokes := map[int][]int{}
 	for _, ch := range chains {
 		entryNode, nerr := tx.Node.Get(ctx, ch.EntryNodeID)
-		if _, err = tx.Credential.Delete().Where(credential.ChainIDEQ(ch.ID)).Exec(ctx); err == nil {
+		var creds []*ent.Credential
+		creds, err = tx.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
+		if err == nil {
+			err = revokeUserCredentials(ctx, tx.Client(), creds, credRevokeChainRemoved)
+		}
+		if err == nil {
 			err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
 		}
 		if err != nil {
@@ -702,6 +720,10 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 			ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
 			if gErr != nil {
 				failInternal(c, 500, "sync_failed", gErr)
+				return
+			}
+			if err = backfillTombstoneRevisionTx(ctx, tx, gid, ug.ConfigRevision); err != nil {
+				failInternal(c, 500, "delete_failed", err)
 				return
 			}
 			for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {

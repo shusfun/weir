@@ -575,7 +575,8 @@ func modelSafe(v any) any {
 		out := make(map[string]any, len(t))
 		for k, item := range t {
 			lk := strings.ToLower(k)
-			if lk == "billing_note" {
+			switch lk {
+			case "billing_note", "provider_name", "provider_url", "renewal_cycle", "renewal_amount_minor", "renewal_currency":
 				continue
 			}
 			switch {

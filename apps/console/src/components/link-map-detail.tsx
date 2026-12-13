@@ -3,6 +3,7 @@
 import { Badge } from "@weir/ui";
 import { bytes, date } from "../lib/models";
 import { liveReasonText, placeText, rateText, type LinkMap, type LiveStore, type MapExit, type MapGate, type MapPath, type Series } from "../lib/linkmap";
+import { formatAddr, formatDisplayIP, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
 import { ObjectLink } from "./object-link";
@@ -64,6 +65,7 @@ function Live({ store, s, gate, online }: { store: LiveStore; s?: Series; gate: 
   );
 }
 function GateDetail({ m, g, store }: { m: LinkMap; g: MapGate; store: LiveStore }) {
+  const { masked } = usePrivacy();
   const h = g.host ?? {};
   const paths = m.paths.filter((p) => p.gate_id === g.id);
   const users = new Set(paths.map((p) => p.user_id));
@@ -77,12 +79,12 @@ function GateDetail({ m, g, store }: { m: LinkMap; g: MapGate; store: LiveStore 
       <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-meta">
         <Row k="位置">{placeText(g.place)}</Row>
         {g.place.org && <Row k="运营商">{g.place.org}{g.place.asn ? ` · AS${g.place.asn}` : ""}</Row>}
-        {g.place.ip && <Row k="地址">{g.place.ip}</Row>}
+        {g.place.ip && <Row k="地址">{formatDisplayIP(g.place.ip, masked)}</Row>}
         {m.admin && <Row k="网卡"><Live store={store} s={store.nets.get(g.id)} gate={g.id} online={g.online} /></Row>}
         {m.admin && <Row k="CPU / 负载">{pct(h.cpu_percent)} · {typeof h.load1 === "number" ? h.load1.toFixed(2) : unknown}</Row>}
         {m.admin && <Row k="内存">{size(h.mem_used)} / {size(h.mem_total)}</Row>}
         {m.admin && <Row k="磁盘">{size(h.disk_used)} / {size(h.disk_total)}</Row>}
-        {m.admin && <Row k="配置">{g.state === "applied" ? "已生效" : g.state === "pending" ? "待生效" : g.state === "failed" ? `失败：${g.last_error || unknown}` : g.state ?? unknown}</Row>}
+        {m.admin && <Row k="配置">{g.state === "applied" ? "已生效" : g.state === "pending" ? "待生效" : g.state === "failed" ? `失败：${g.last_error ? maskSensitiveText(g.last_error, masked) : unknown}` : g.state ?? unknown}</Row>}
         {m.admin && <Row k="内核">{Object.entries(g.kernels ?? {}).map(([k, v]) => `${k} ${v}`).join("、") || "无"}</Row>}
         {m.admin && <Row k="最近心跳">{date(g.last_seen_at)}</Row>}
         <Row k="正在用的人">{store.stale(g.id) ? `${unknown}（${liveReasonText(store, g.id, g.online)}）` : `${new Set(active.map((p) => p.user_id)).size} / ${users.size}`}</Row>
@@ -113,6 +115,7 @@ function GateDetail({ m, g, store }: { m: LinkMap; g: MapGate; store: LiveStore 
   );
 }
 function ExitDetail({ m, x, store }: { m: LinkMap; x: MapExit; store: LiveStore }) {
+  const { masked } = usePrivacy();
   const from = m.gates.find((g) => g.id === x.from_gate);
   const paths = m.paths.filter((p) => p.exit_id === x.id);
   const active = store.active.get(x.id);
@@ -122,11 +125,11 @@ function ExitDetail({ m, x, store }: { m: LinkMap; x: MapExit; store: LiveStore 
       <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-meta">
         <Row k="类型">{exitKindName[x.kind] ?? x.kind}{x.owner === "self" ? "（自建）" : m.admin ? "" : "（管理员配置）"}</Row>
         <Row k="入口">{from?.name ?? unknown}</Row>
-        {x.sub && <Row k="说明">{x.sub}</Row>}
-        {x.address && <Row k="地址">{x.address}</Row>}
+        {x.sub && <Row k="说明">{maskSensitiveText(x.sub, masked)}</Row>}
+        {x.address && <Row k="地址">{formatAddr(x.address, masked)}</Row>}
         <Row k="位置">{placeText(x.place)}</Row>
         {x.place.org && <Row k="运营商">{x.place.org}{x.place.asn ? ` · AS${x.place.asn}` : ""}</Row>}
-        {x.kind !== "direct" && x.kind !== "block" && <Row k="实测">{probeText(x.probe)}{x.probe?.at ? ` · ${date(x.probe.at)}` : ""}</Row>}
+        {x.kind !== "direct" && x.kind !== "block" && <Row k="实测">{maskSensitiveText(probeText(x.probe), masked)}{x.probe?.at ? ` · ${date(x.probe.at)}` : ""}</Row>}
         <Row k="实时">{<Live store={store} s={store.exits.get(x.id)} gate={x.from_gate} online={from?.online} />}</Row>
         <Row k="经过的路径">{paths.length}</Row>
       </dl>

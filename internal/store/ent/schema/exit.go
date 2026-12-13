@@ -33,6 +33,11 @@ func (Exit) Fields() []ent.Field {
 		field.Int64("policy_version").Default(1),
 		field.Time("expires_at").Optional().Nillable(),
 		field.String("billing_note").MaxRuneLen(200).Default(""),
+		field.String("provider_name").Optional().Default("").MaxLen(120),
+		field.String("provider_url").Optional().Default("").MaxLen(500),
+		field.String("renewal_cycle").Optional().Default("").MaxLen(20),
+		field.Int64("renewal_amount_minor").Optional().Nillable(),
+		field.String("renewal_currency").Optional().Default("").MaxLen(8),
 		field.Time("created_at").Default(time.Now).Immutable(),
 	}
 }

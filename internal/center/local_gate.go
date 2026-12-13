@@ -80,7 +80,7 @@ func (s *Server) localGateState(c *gin.Context) (gin.H, *selfupdate.LocalGateIde
 		out["gate_name"], out["note"] = retired.Name, reason
 	}
 	if st, ok := selfupdate.ReadStatus(); ok && st.Action == "enable-local-gate" {
-		out["operation"] = st
+		out["operation"] = normalizeHostOperation(st, time.Now())
 	}
 	return out, identity
 }
@@ -141,7 +141,7 @@ func (s *Server) confirmLocalGate(c *gin.Context) {
 		}
 		id := "local-" + c.Param("id")
 		if st, ok := selfupdate.ReadOperation(id); ok {
-			c.JSON(200, st)
+			c.JSON(200, normalizeHostOperation(st, time.Now()))
 			return nil
 		}
 		if (identity == nil) != (p.Identity == nil) || identity != nil && *identity != *p.Identity {

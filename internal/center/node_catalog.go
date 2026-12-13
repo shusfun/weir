@@ -440,60 +440,66 @@ func (s *Server) putCatalogGrants(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	finish := operationStage(ctx, "node.authorize", "user_id", u.ID)
-	err := s.Store.Lock.Do(ctx, "cred-sync", func(ctx context.Context) error {
-		var e error
-		u, e = s.Store.Ent.User.Get(ctx, u.ID)
-		if e != nil {
-			return e
-		}
-		items, e := s.nodeCatalog(ctx, u, true)
-		if e != nil {
-			return e
-		}
-		if req.Revision == "" || req.Revision != nodeCatalogRevision(items) {
-			return errors.New("catalog_changed")
-		}
-		allowed := map[string]catalogNode{}
-		for _, item := range items {
-			allowed[item.Ref] = item
-		}
-		native := []int{}
-		refs := []string{}
-		seen := map[string]bool{}
-		for _, ref := range req.Refs {
-			item, exists := allowed[ref]
-			if !exists || !item.Selected || item.Kind == "chain" && item.OwnerID != u.ID {
-				return errors.New("node_not_allowed")
+	err := s.withUserWriteLock(ctx, u.ID, func(ctx context.Context) error {
+		return s.Store.Lock.Do(ctx, "cred-sync", func(ctx context.Context) error {
+			var e error
+			u, e = s.Store.Ent.User.Get(ctx, u.ID)
+			if e != nil {
+				return e
 			}
-			if seen[ref] {
-				continue
+			items, e := s.nodeCatalog(ctx, u, true)
+			if e != nil {
+				return e
 			}
-			seen[ref] = true
-			if item.Kind == "node" {
-				native = append(native, item.ID)
-			} else if item.Kind != "chain" {
-				refs = append(refs, ref)
+			if req.Revision == "" || req.Revision != nodeCatalogRevision(items) {
+				return errors.New("catalog_changed")
 			}
-		}
-		if u.Role == "admin" {
+			allowed := map[string]catalogNode{}
 			for _, item := range items {
-				if item.Kind == "node" && !seen[item.Ref] {
-					return errors.New("admin_all_nodes")
+				allowed[item.Ref] = item
+			}
+			native := []int{}
+			refs := []string{}
+			seen := map[string]bool{}
+			for _, ref := range req.Refs {
+				item, exists := allowed[ref]
+				if !exists || !item.Selected || item.Kind == "chain" && item.OwnerID != u.ID {
+					return errors.New("node_not_allowed")
+				}
+				if seen[ref] {
+					continue
+				}
+				seen[ref] = true
+				if item.Kind == "node" {
+					native = append(native, item.ID)
+				} else if item.Kind != "chain" {
+					refs = append(refs, ref)
 				}
 			}
-		}
-		tx, e := s.Store.Ent.Tx(ctx)
-		if e != nil {
-			return e
-		}
-		defer tx.Rollback()
-		if e = tx.User.UpdateOneID(u.ID).SetAllNodes(u.Role == "admin").SetNodeIds(native).Exec(ctx); e != nil {
-			return e
-		}
-		if e = tx.Resource.Create().SetKind(catalogGrantKind).SetKey(itoa(u.ID)).SetOwnerID(u.ID).SetData(map[string]any{"refs": refs, "trace_id": taskTrace(ctx)}).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); e != nil {
-			return e
-		}
-		return tx.Commit()
+			if u.Role == "admin" {
+				for _, item := range items {
+					if item.Kind == "node" && !seen[item.Ref] {
+						return errors.New("admin_all_nodes")
+					}
+				}
+			}
+			tx, e := s.Store.Ent.Tx(ctx)
+			if e != nil {
+				return e
+			}
+			defer tx.Rollback()
+			native, e = s.normalizeClientNodeIDs(ctx, tx.Client(), native)
+			if e != nil {
+				return e
+			}
+			if e = tx.User.UpdateOneID(u.ID).SetAllNodes(u.Role == "admin").SetNodeIds(native).Exec(ctx); e != nil {
+				return e
+			}
+			if e = tx.Resource.Create().SetKind(catalogGrantKind).SetKey(itoa(u.ID)).SetOwnerID(u.ID).SetData(map[string]any{"refs": refs, "trace_id": taskTrace(ctx)}).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); e != nil {
+				return e
+			}
+			return tx.Commit()
+		})
 	})
 	finish(err)
 	if err != nil {

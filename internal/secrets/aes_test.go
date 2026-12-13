@@ -218,3 +218,48 @@ func TestAESEncryptor_CrossInstance_DifferentKey_CannotDecrypt(t *testing.T) {
 	_, err = enc2.Decrypt(ct)
 	require.Error(t, err, "不同密钥的实例不应能解密对方的密文")
 }
+
+// ── DeriveSubkey ─────────────────────────────────────────────────────────────
+
+func TestAESEncryptor_DeriveSubkey(t *testing.T) {
+	keyHexA := aesHexKey(32, 0x42)
+	keyHexB := aesHexKey(32, 0x99)
+
+	encA1, err := NewAESEncryptor(keyHexA)
+	require.NoError(t, err)
+	encA2, err := NewAESEncryptor(keyHexA)
+	require.NoError(t, err)
+	encB, err := NewAESEncryptor(keyHexB)
+	require.NoError(t, err)
+
+	rawKeyA, err := hex.DecodeString(keyHexA)
+	require.NoError(t, err)
+
+	k1 := encA1.DeriveSubkey("session")
+	k2 := encA2.DeriveSubkey("session")
+	kEmpty := encA1.DeriveSubkey("")
+	kOther := encA1.DeriveSubkey("backup")
+	kDiffRoot := encB.DeriveSubkey("session")
+
+	require.Len(t, k1, 32)
+	assert.Equal(t, k1, k2, "相同主密钥与 purpose 应确定性派生出相同子密钥")
+	assert.NotEqual(t, rawKeyA, k1, "派生子密钥不应等于主密钥本身")
+	assert.NotEqual(t, k1, kOther, "不同 purpose 应产出不同子密钥")
+	assert.NotEqual(t, k1, kEmpty, "空 purpose 与非空 purpose 应产出不同子密钥")
+	assert.NotEqual(t, k1, kDiffRoot, "不同主密钥应产出不同子密钥")
+
+	// 修改返回的切片不应影响后续派生结果与加解密能力。
+	snapshot := append([]byte(nil), k1...)
+	k1[0] ^= 0xFF
+	assert.Equal(t, snapshot, encA1.DeriveSubkey("session"))
+
+	ct, err := encA1.Encrypt("after-derive")
+	require.NoError(t, err)
+	plain, err := encA1.Decrypt(ct)
+	require.NoError(t, err)
+	assert.Equal(t, "after-derive", plain)
+
+	var nilEnc *AESEncryptor
+	assert.Nil(t, nilEnc.DeriveSubkey("session"))
+	assert.Nil(t, (&AESEncryptor{}).DeriveSubkey("session"))
+}

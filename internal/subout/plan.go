@@ -56,6 +56,7 @@ type Rule struct {
 	Values []string
 	Target string
 	Label  string
+	Bypass bool
 }
 
 func CleanLabel(s string) string {
@@ -100,6 +101,7 @@ type layoutRule struct {
 	Values []string
 	Policy string
 	Label  string
+	Bypass bool
 }
 
 type layout struct {
@@ -260,13 +262,13 @@ func (p *Plan) layout(names []string, items []Item) layout {
 	out.Groups = append([]group{root}, out.Groups...)
 	for _, r := range p.Custom {
 		if len(r.Values) > 0 {
-			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r.Target), Label: CustomLabel})
+			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r.Target), Label: CustomLabel, Bypass: r.Bypass})
 		}
 	}
 	out.Rules = append(out.Rules, layoutRule{Kind: "ip_cidr", Values: privateCIDRs, Policy: "DIRECT", Label: "局域网与本机"})
 	for _, r := range p.Rules {
 		if len(r.Values) > 0 {
-			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r.Target), Label: r.Label})
+			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r.Target), Label: r.Label, Bypass: r.Bypass})
 		}
 	}
 	return out

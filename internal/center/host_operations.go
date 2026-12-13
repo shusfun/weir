@@ -8,6 +8,26 @@ import (
 	"time"
 )
 
+// normalizeHostOperation 把重启前中断或已超时的宿主操作统一归一为 failed，避免状态端点继续返回卡死的进行中状态。
+func normalizeHostOperation(st selfupdate.Status, now time.Time) selfupdate.Status {
+	if !st.Stale(now) {
+		return st
+	}
+	rebooted := st.RebootInterrupted()
+	reason := st.StaleReason()
+	st.State = "failed"
+	st.Error = reason
+	st.Progress = nil
+	if st.Finished == nil {
+		at := now
+		if !rebooted && !st.Started.IsZero() {
+			at = st.Started.Add(selfupdate.OperationTimeout)
+		}
+		st.Finished = &at
+	}
+	return st
+}
+
 func (s *Server) getHostOperation(c *gin.Context) {
 	st, ok := selfupdate.ReadOperation(c.Param("operation"))
 	if !ok {
@@ -15,7 +35,7 @@ func (s *Server) getHostOperation(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, st)
+	c.JSON(200, normalizeHostOperation(st, time.Now()))
 }
 
 func (s *Server) previewLayaPreparation(c *gin.Context) {
@@ -47,7 +67,7 @@ func (s *Server) confirmLayaPreparation(c *gin.Context) {
 		}
 		id := "laya-" + c.Param("id")
 		if st, ok := selfupdate.ReadOperation(id); ok {
-			c.JSON(200, st)
+			c.JSON(200, normalizeHostOperation(st, time.Now()))
 			return nil
 		}
 		if err = selfupdate.WriteRequest(selfupdate.Request{ID: id, Action: p.Action, TraceID: taskTrace(ctx)}); err != nil {

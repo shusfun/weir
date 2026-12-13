@@ -1,14 +1,24 @@
-// 节点详情页（设计稿 BNodeDetail）：对象页头 + 右侧「最近实测」卡；标签页：链路三段（含 CF 优选入口分段表）、凭据、出口、端口与防火墙、记录。
+// 节点详情页（设计稿 BNodeDetail）：对象页头 + 右侧「最近实测」卡；标签页：链路三段（含 CF 优选入口分段表）、授权与凭据、出口、端口与防火墙、用量、记录。
 // 实测数据与速率样本缺失时统一写「未知」配中性标签；链路三段只写真实数据（用户数、入口 VPS、出口），读不到的写未知。
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ActionGroup,
   Badge,
   Button,
   Card,
+  CardContent,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
   InsetGroup,
   Notice,
   ObjectHeader,
+  SkeletonList,
   StatusLamp,
   SwitchField,
   Table,
@@ -22,24 +32,62 @@ import {
   TabsPanel,
   TabsTab,
   TextLink,
+  useToast,
 } from "@weir/ui";
 import { FlaskConical, RefreshCw } from "lucide-react";
+import { api, ApiError } from "../api";
+import { useQuery } from "../lib/query";
+import { describeResult, originOf } from "../lib/audit-view";
+import { formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { ExitSummary } from "./node-summary";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
 import { NodeTestControl, nodeTestBlocked, useNodeTest, type NodeEdgeEntry, type NodeWithEdge } from "./node-test";
+import { ObjectLink, dataObject } from "./object-link";
 import { PendingExits } from "./pending-exits";
 import { State } from "./feedback";
 import { UsageRanking } from "./usage-ranking";
-import { isRelayNode, nodeStatus, protocolNames, type Gate, type NodeItem, type NodeTestCheck } from "../lib/core";
+import {
+  isRelayNode,
+  nodeStatus,
+  protocolNames,
+  type AuthorizedUsersResponse,
+  type Gate,
+  type NodeAuthUserResult,
+  type NodeDeletePreviewResponse,
+  type NodeItem,
+  type NodeTestCheck,
+  type PutAuthorizedUsersResponse,
+} from "../lib/core";
 import { rateText } from "../lib/linkmap";
-import { bytes, date } from "../lib/models";
+import { bytes, date, type Items } from "../lib/models";
 
 const securityNames: Record<string, string> = { reality: "REALITY", tls: "TLS" };
 
 const edgeModeNames: Record<string, string> = {
   edge: "仅 CF 优选",
   "edge+direct": "CF 优选 + 直连",
+};
+
+type NodeAuditRecord = {
+  id: number;
+  actor: number;
+  action: string;
+  action_label: string;
+  actor_name: string;
+  target: string;
+  target_name: string;
+  result: string;
+  ip: string;
+  created_at: string;
+  trace_id?: string;
+};
+
+const auditResultTones: Record<string, "ok" | "bad" | "warn"> = {
+  ok: "ok",
+  denied: "bad",
+  failed: "bad",
+  queued: "warn",
 };
 
 function checkValue(c?: NodeTestCheck) {
@@ -136,12 +184,625 @@ function edgeEntryStatus(
   return { tone: "neutral", label: "未知", latencyMs: null, at, why };
 }
 
+function groupStateLabel(state: string, matched: number, min: number): { text: string; tone: "ok" | "info" | "warn" | "neutral" } {
+  switch (state) {
+    case "inherited":
+      return { text: "已继承", tone: "ok" };
+    case "customized":
+      return { text: "已自定义", tone: "info" };
+    case "rejected":
+      return { text: "已拒绝", tone: "neutral" };
+    default:
+      return { text: `未达阈值 ${matched}/${min}`, tone: "warn" };
+  }
+}
+
+function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
+  const relay = isRelayNode(node);
+  const client = useQueryClient();
+  const toast = useToast();
+  const authQ = useQuery({
+    queryKey: ["node-authorized-users", node.id],
+    enabled: !relay,
+    queryFn: () => api(`/admin/nodes/${node.id}/authorized-users`) as Promise<AuthorizedUsersResponse>,
+  });
+
+  const [draftDirectIds, setDraftDirectIds] = useState<Set<number> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [retryingUserId, setRetryingUserId] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState("");
+  const [resultsByUser, setResultsByUser] = useState<Map<number, NodeAuthUserResult>>(() => new Map());
+
+  useEffect(() => {
+    setDraftDirectIds(null);
+    setSaveError("");
+    setResultsByUser(new Map());
+  }, [node.id]);
+
+  const serverDirectIds = useMemo(
+    () => new Set((authQ.data?.items ?? []).filter((u) => !u.all_nodes && u.direct).map((u) => u.user_id)),
+    [authQ.data],
+  );
+  const activeSet = draftDirectIds ?? serverDirectIds;
+
+  const hasChanges = useMemo(() => {
+    if (!draftDirectIds) return false;
+    if (draftDirectIds.size !== serverDirectIds.size) return true;
+    for (const id of draftDirectIds) {
+      if (!serverDirectIds.has(id)) return true;
+    }
+    return false;
+  }, [draftDirectIds, serverDirectIds]);
+
+  if (relay) {
+    return (
+      <Notice tone="info">
+        隐藏中转节点不对外授权给普通用户，也不生成客户端凭据；仅由入口 VPS 使用系统内部加密 UoT 凭据转发连接。
+      </Notice>
+    );
+  }
+
+  if (authQ.isPending || authQ.error) {
+    return (
+      <State
+        loading={authQ.isPending}
+        error={authQ.error}
+        onRetry={() => void authQ.refetch()}
+        skeleton={<SkeletonList rows={4} lines={2} />}
+      />
+    );
+  }
+
+  const data = authQ.data;
+  const allNodesCount = data.items.filter((u) => u.all_nodes).length;
+  const selectedDirectCount = data.items.filter((u) => !u.all_nodes && activeSet.has(u.user_id)).length;
+  const failedResults = Array.from(resultsByUser.values()).filter((r) => !r.ok);
+
+  const toggleUser = (uid: number, checked: boolean) => {
+    const next = new Set(activeSet);
+    if (checked) next.add(uid);
+    else next.delete(uid);
+    setDraftDirectIds(next);
+  };
+
+  const commitUserIds = async (targetIds: number[], singleRetryUid?: number) => {
+    setSaveError("");
+    setSaving(true);
+    if (singleRetryUid !== undefined) setRetryingUserId(singleRetryUid);
+    try {
+      const res = (await api(`/admin/nodes/${node.id}/authorized-users`, "PUT", {
+        user_ids: targetIds,
+      })) as PutAuthorizedUsersResponse;
+      const nextResults = new Map(singleRetryUid !== undefined ? resultsByUser : []);
+      for (const item of res.results) {
+        nextResults.set(item.user_id, item);
+      }
+      setResultsByUser(nextResults);
+
+      const failedSet = new Set(res.results.filter((r) => !r.ok).map((r) => r.user_id));
+      const changedCount = res.results.filter((r) => r.ok && r.changed).length;
+      if (failedSet.size === 0) {
+        setDraftDirectIds(null);
+        toast("节点授权已保存", {
+          tone: "ok",
+          description: changedCount > 0 ? `已更新 ${changedCount} 位用户的节点授权。` : "授权范围无变更。",
+        });
+      } else {
+        toast("部分用户授权保存失败", {
+          tone: "warn",
+          description: `共 ${failedSet.size} 位用户更新失败，可逐项重试。`,
+        });
+      }
+
+      await Promise.all([
+        authQ.refetch(),
+        client.invalidateQueries({ queryKey: ["nodes"] }),
+        client.invalidateQueries({ queryKey: ["users"] }),
+        client.invalidateQueries({ queryKey: ["gates"] }),
+        client.invalidateQueries({ queryKey: ["links"] }),
+      ]);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+      setRetryingUserId(null);
+    }
+  };
+
+  const retrySingle = async (uid: number) => {
+    const desired = new Set(serverDirectIds);
+    if (activeSet.has(uid)) desired.add(uid);
+    else desired.delete(uid);
+    await commitUserIds(Array.from(desired), uid);
+  };
+
+  const retryAllFailed = async () => {
+    const desired = new Set(serverDirectIds);
+    for (const r of failedResults) {
+      if (activeSet.has(r.user_id)) desired.add(r.user_id);
+      else desired.delete(r.user_id);
+    }
+    await commitUserIds(Array.from(desired));
+  };
+
+  const gi = data.group_inheritance;
+
+  return (
+    <div className="stack">
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3">
+          <div className="stack-tight">
+            <div className="text-body">
+              当前共 <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{data.credential_count}</strong> 份订阅凭据 ·{" "}
+              已授权 <strong>{allNodesCount + selectedDirectCount}</strong> 位用户（全部节点继承 {allNodesCount} 位，指定授权 {selectedDirectCount} 位）
+            </div>
+            <small className="text-[var(--weir-ink-3)]">
+              凭据原文请在对应用户详情的「订阅链接」中查看；保存指定授权变更后会自动排队下发到 VPS。
+            </small>
+          </div>
+          <ActionGroup>
+            {hasChanges && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => {
+                  setDraftDirectIds(null);
+                  setSaveError("");
+                }}
+              >
+                重置改动
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              disabled={(!hasChanges && failedResults.length === 0) || saving}
+              busy={saving && retryingUserId === null}
+              busyText="正在保存…"
+              onClick={() => void commitUserIds(Array.from(activeSet))}
+            >
+              保存授权
+            </Button>
+          </ActionGroup>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="stack-tight">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b>客户端分组继承摘要（ADR 0036）</b>
+            <small className="text-[var(--weir-ink-3)]">
+              全部节点用户匹配 ≥ {gi.min_members_all_nodes} 个成员即继承；指定授权用户匹配 ≥ {gi.min_members_direct} 个成员继承
+            </small>
+          </div>
+          {gi.groups.length === 0 ? (
+            <small className="text-[var(--weir-ink-3)]">管理员主策略分组当前未包含此节点，暂不触发客户端分组自动继承。</small>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {gi.groups.map((grp) => (
+                <Badge key={grp.group_id} variant="soft" tone="neutral">
+                  {grp.name}（{grp.kind} · {grp.member_count} 成员）· 已继承 {grp.inherited_user_ids.length} 人 · 未达阈值 {grp.below_threshold_user_ids.length} 人
+                </Badge>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {saveError && <Notice tone="bad">{saveError}</Notice>}
+
+      {failedResults.length > 0 && (
+        <Notice tone="warn">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>有 {failedResults.length} 位用户的节点授权更新失败，请检查下表逐项结果。</span>
+            <Button size="xs" variant="outline" disabled={saving} busy={saving && retryingUserId === null} onClick={() => void retryAllFailed()}>
+              重试失败项
+            </Button>
+          </div>
+        </Notice>
+      )}
+
+      {data.items.length === 0 ? (
+        <State empty="暂无普通用户" detail="创建普通用户后可在此为其分配该节点授权。" />
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[44px]">授权</TableHead>
+                <TableHead>用户</TableHead>
+                <TableHead>授权方式</TableHead>
+                <TableHead className="text-right">当前凭据</TableHead>
+                <TableHead>分组继承</TableHead>
+                {resultsByUser.size > 0 && <TableHead className="text-right">保存结果</TableHead>}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.items.map((u) => {
+                const checked = u.all_nodes || activeSet.has(u.user_id);
+                const res = resultsByUser.get(u.user_id);
+                const labelName = u.name ? `${u.name}（${u.email}）` : u.email;
+                return (
+                  <TableRow key={u.user_id}>
+                    <TableCell>
+                      <Checkbox
+                        checked={checked}
+                        disabled={u.all_nodes || saving}
+                        aria-label={u.all_nodes ? `${u.email} 全部节点（继承）` : `授权用户 ${u.email}`}
+                        onCheckedChange={(v) => {
+                          if (!u.all_nodes) toggleUser(u.user_id, Boolean(v));
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <ObjectLink to={{ type: "user", id: u.user_id, name: labelName }} />
+                        {!u.enabled && (
+                          <Badge variant="soft" tone="neutral">
+                            已停用
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {u.all_nodes ? (
+                        <Badge variant="soft" tone="info">
+                          全部节点（继承）
+                        </Badge>
+                      ) : checked ? (
+                        <Badge variant="soft" tone="ok">
+                          指定授权
+                        </Badge>
+                      ) : (
+                        <span className="text-meta text-[var(--weir-ink-3)]">未授权</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums">
+                      {u.credential_count}
+                    </TableCell>
+                    <TableCell>
+                      {u.inherited_groups.length === 0 ? (
+                        <span className="text-meta text-[var(--weir-ink-3)]">—</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {u.inherited_groups.map((grp) => {
+                            const st = groupStateLabel(grp.state, grp.matched_members, grp.min_members);
+                            return (
+                              <Badge key={grp.group_id} variant="soft" tone={st.tone}>
+                                {grp.name} · {st.text}
+                              </Badge>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </TableCell>
+                    {resultsByUser.size > 0 && (
+                      <TableCell className="text-right">
+                        {!res ? (
+                          <span className="text-meta text-[var(--weir-ink-3)]">—</span>
+                        ) : res.ok ? (
+                          <Badge variant="soft" tone={res.changed ? "ok" : "neutral"}>
+                            {res.changed ? "已更新" : "未变更"}
+                          </Badge>
+                        ) : (
+                          <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <Badge variant="soft" tone="bad">
+                              {res.error_message || res.error_code || "失败"}
+                            </Badge>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={saving}
+                              busy={retryingUserId === u.user_id}
+                              onClick={() => void retrySingle(u.user_id)}
+                            >
+                              重试
+                            </Button>
+                          </span>
+                        )}
+                      </TableCell>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function NodeAuditPanel({ nodeId }: { nodeId: number }) {
+  const { masked } = usePrivacy();
+  const targetQuery = `node:${nodeId}`;
+  const auditQ = useQuery({
+    queryKey: ["node-audit", nodeId],
+    queryFn: () =>
+      api(`/admin/audit?page=1&page_size=20&kind=all&q=${encodeURIComponent(targetQuery)}`) as Promise<Items<NodeAuditRecord>>,
+  });
+
+  return (
+    <InsetGroup
+      title="最近操作记录（最多 20 条）"
+      description="展示与该节点相关的创建、变更、授权与下发记录。"
+      actions={
+        <Button size="sm" variant="outline" render={<Link to={`/ops/audit?q=${encodeURIComponent(targetQuery)}`} />}>
+          查看完整审计
+        </Button>
+      }
+    >
+      {auditQ.isPending ? (
+        <State loading skeleton={<SkeletonList rows={4} lines={2} />} />
+      ) : auditQ.error ? (
+        <State error={auditQ.error} onRetry={() => void auditQ.refetch()} />
+      ) : !auditQ.data?.items.length ? (
+        <State empty="暂无与该节点相关的操作记录" />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>时间</TableHead>
+              <TableHead>发起方</TableHead>
+              <TableHead>操作</TableHead>
+              <TableHead>结果</TableHead>
+              <TableHead className="text-right">记录</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {auditQ.data.items.map((item) => {
+              const code = item.result.split(" ")[0] ?? "";
+              const desc = describeResult(item.result);
+              const origin = originOf(item);
+              return (
+                <TableRow key={item.id} {...dataObject({ type: "audit", id: item.id })}>
+                  <TableCell className="font-[family-name:var(--weir-mono)] text-fine whitespace-nowrap tabular-nums">
+                    {date(item.created_at)}
+                  </TableCell>
+                  <TableCell className="text-meta">{origin.label}</TableCell>
+                  <TableCell>{maskSensitiveText(item.action_label || item.action, masked)}</TableCell>
+                  <TableCell>
+                    {code === "ok" ? (
+                      <span className="text-meta text-[var(--weir-ink-3)]">
+                        {desc.extras.length ? `成功（${desc.extras.join(" · ")}）` : "成功"}
+                      </span>
+                    ) : (
+                      <Badge variant="soft" tone={auditResultTones[code] ?? "neutral"}>
+                        {desc.label}
+                      </Badge>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <ObjectLink to={{ type: "audit", id: item.id, name: `#${item.id}` }} />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+    </InsetGroup>
+  );
+}
+
+export function NodeDeletePreviewDialog({
+  node,
+  open,
+  onClose,
+  onDeleted,
+}: {
+  node: NodeItem;
+  open: boolean;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const { masked } = usePrivacy();
+  const toast = useToast();
+  const [preview, setPreview] = useState<NodeDeletePreviewResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [staleNotice, setStaleNotice] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const loadPreview = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = (await api(`/admin/nodes/${node.id}/delete-preview`, "POST", {})) as NodeDeletePreviewResponse;
+      setPreview(res);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [node.id]);
+
+  useEffect(() => {
+    if (!open) {
+      setPreview(null);
+      setLoadError("");
+      setStaleNotice("");
+      setDeleteError("");
+      return;
+    }
+    void loadPreview();
+  }, [open, loadPreview]);
+
+  const handleConfirmDelete = async () => {
+    if (!preview || preview.blocked || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    setStaleNotice("");
+    try {
+      await api(`/admin/nodes/${node.id}`, "DELETE", { preview_token: preview.preview_token });
+      toast("节点已删除", { tone: "ok" });
+      onDeleted();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "delete_preview_stale") {
+        setStaleNotice("影响范围已发生变化或预览已过期，已自动重新获取最新影响预览，请核对后再确认。");
+        await loadPreview();
+        return;
+      }
+      setDeleteError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const hasCascade =
+    preview &&
+    (preview.users.length > 0 ||
+      preview.all_nodes_count > 0 ||
+      preview.chains.length > 0 ||
+      preview.policy_groups.length > 0 ||
+      preview.routes.length > 0 ||
+      preview.credentials_count > 0);
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && !deleting && onClose()}>
+      <DialogContent size="lg">
+        <DialogTitle>删除节点「{node.name}」？</DialogTitle>
+        <DialogDescription>删除前先核对受影响的用户、链式代理、策略分组与服务端路由；确认后凭据将立即撤销。</DialogDescription>
+        <div className="stack">
+          {staleNotice && <Notice tone="warn">{staleNotice}</Notice>}
+          {loading ? (
+            <State loading skeleton={<SkeletonList rows={3} lines={2} />} />
+          ) : loadError ? (
+            <State error={new Error(loadError)} onRetry={() => void loadPreview()} />
+          ) : preview ? (
+            <>
+              {preview.blocked && (
+                <Notice tone="bad">
+                  <div className="stack-tight">
+                    <strong>{preview.block_reason || "当前存在阻塞依赖，暂时无法删除此节点。"}</strong>
+                    {preview.blocking_exits.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-meta">阻塞落地代理：</span>
+                        {preview.blocking_exits.map((ex) => (
+                          <ObjectLink key={ex.id} to={{ type: "exit", id: ex.id, name: ex.name }} />
+                        ))}
+                      </div>
+                    )}
+                    <small>请先前往上述落地代理切换或解绑出口节点，然后点击下方「重新检查」。</small>
+                  </div>
+                </Notice>
+              )}
+
+              {!hasCascade && !preview.blocked && (
+                <Notice tone="info">当前没有关联的用户指定授权、链式代理、策略分组或服务端路由，可直接删除。</Notice>
+              )}
+
+              {preview.credentials_count > 0 && (
+                <div className="text-body text-[var(--weir-ink-2)]">
+                  将立即撤销 <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{preview.credentials_count}</strong> 份订阅凭据。
+                </div>
+              )}
+
+              {(preview.users.length > 0 || preview.all_nodes_count > 0) && (
+                <div className="stack-tight">
+                  <b className="text-meta">受影响用户</b>
+                  {preview.all_nodes_note && <small className="text-[var(--weir-ink-3)]">{preview.all_nodes_note}</small>}
+                  <div className="flex flex-wrap gap-2">
+                    {preview.users.map((u) => (
+                      <ObjectLink
+                        key={`exp-${u.id}`}
+                        to={{ type: "user", id: u.id, name: u.name ? `${u.name}（${u.email}）` : u.email }}
+                      />
+                    ))}
+                    {preview.all_nodes_users.map((u) => (
+                      <span key={`all-${u.id}`} className="inline-flex items-center gap-1">
+                        <ObjectLink to={{ type: "user", id: u.id, name: u.name ? `${u.name}（${u.email}）` : u.email }} />
+                        <Badge variant="tag">全部节点</Badge>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.chains.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">将一并删除的链式代理（{preview.chains.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.chains.map((ch) => (
+                      <ObjectLink key={ch.id} to={{ type: "chain", id: ch.id, owner: ch.user_id, name: ch.name }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.policy_groups.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">受影响的策略分组（{preview.policy_groups.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.policy_groups.map((pg) => (
+                      <span key={`${pg.user_id}:${pg.group_id}`} className="inline-flex items-center gap-1">
+                        <ObjectLink
+                          to={{
+                            type: "proxy_group",
+                            key: `${pg.user_id}:${pg.group_id}`,
+                            owner: pg.user_id,
+                            name: `${pg.group_name}（${pg.user_email}）`,
+                          }}
+                        />
+                        <Badge variant="soft" tone={pg.will_delete ? "warn" : "neutral"}>
+                          {pg.will_delete ? "将被删除" : "移除成员"}
+                        </Badge>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.routes.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">将移除的服务端路由（{preview.routes.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.routes.map((rt) => (
+                      <ObjectLink
+                        key={rt.id}
+                        to={{ type: "route", id: rt.id, name: formatHost(rt.domain || rt.ip, masked) }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+        <DialogFooter error={deleteError}>
+          <Button type="button" variant="ghost" disabled={deleting} onClick={onClose}>
+            取消
+          </Button>
+          {preview?.blocked ? (
+            <Button type="button" variant="outline" disabled={loading} busy={loading} onClick={() => void loadPreview()}>
+              重新检查
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!preview || loading || deleting}
+              busy={deleting}
+              busyText="正在删除…"
+              onClick={() => void handleConfirmDelete()}
+            >
+              确认删除
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function NodeDetailPage({
   node: n,
   gate: g,
   onEdit,
   onToggle,
-  onDelete,
   busy,
   tabKey = "tab",
 }: {
@@ -149,12 +810,16 @@ export function NodeDetailPage({
   gate?: Gate;
   onEdit: () => void;
   onToggle: (enabled: boolean) => void;
-  onDelete: () => void;
   busy: boolean;
   tabKey?: string;
 }) {
+  const { masked } = usePrivacy();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const client = useQueryClient();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
   const tab = params.get(tabKey) || "chain";
   const relay = isRelayNode(n);
   const edgeNode = n as NodeWithEdge;
@@ -182,6 +847,31 @@ export function NodeDetailPage({
     : n.usage?.known
       ? `近 ${n.usage.days} 天 ${bytes(Number(n.usage.bytes))}，${n.usage.users} 人在用${n.usage.observed_at ? `，${date(n.usage.observed_at)} 最后上报` : ""}。`
       : "近 7 天尚无用量上报。";
+
+  const handleDeleted = () => {
+    setDeleteOpen(false);
+    // 先清理 URL 上的 node 参数，避免 useDialogParam 在节点从缓存移除后弹出误报提示。
+    if (params.has("node")) {
+      setParams(
+        (p) => {
+          p.delete("node");
+          p.delete(tabKey);
+          return p;
+        },
+        { replace: true },
+      );
+    }
+    client.setQueryData<NodeItem[]>(["nodes"], (old) => old?.filter((x) => x.id !== n.id));
+    void client.invalidateQueries({ queryKey: ["gates"] });
+    void client.invalidateQueries({ queryKey: ["exits"] });
+    void client.invalidateQueries({ queryKey: ["routes"] });
+    void client.invalidateQueries({ queryKey: ["users"] });
+    void client.invalidateQueries({ queryKey: ["links"] });
+    void client.invalidateQueries({ queryKey: ["topology"] });
+    if (location.pathname.startsWith("/nodes/")) {
+      navigate("/gates", { replace: true });
+    }
+  };
 
   return (
     <div className="stack">
@@ -231,6 +921,11 @@ export function NodeDetailPage({
             {tags.map((t) => (
               <span key={t}>{t}</span>
             ))}
+            {(n.tags ?? []).map((t) => (
+              <Badge key={`tag:${t}`} variant="tag">
+                {t}
+              </Badge>
+            ))}
           </span>
         }
         banner={
@@ -264,7 +959,7 @@ export function NodeDetailPage({
       >
         <TabsList aria-label="节点详情">
           <TabsTab value="chain">链路</TabsTab>
-          <TabsTab value="credentials">凭据 {n.credentials}</TabsTab>
+          <TabsTab value="credentials">授权与凭据 {n.credentials}</TabsTab>
           <TabsTab value="exit">出口</TabsTab>
           <TabsTab value="ports">端口与防火墙</TabsTab>
           <TabsTab value="traffic">用量</TabsTab>
@@ -289,7 +984,13 @@ export function NodeDetailPage({
               <i />
               <i />
             </span>
-            <Segment index={2} kind="出口" title={exitName} sub={[n.exit?.address, n.exit?.place?.city].filter(Boolean).join(" · ") || "地址未知"} tone={tcpOnly ? "warn" : undefined} />
+            <Segment
+              index={2}
+              kind="出口"
+              title={exitName}
+              sub={[n.exit?.address ? formatHost(n.exit.address, masked) : "", n.exit?.place?.city].filter(Boolean).join(" · ") || "地址未知"}
+              tone={tcpOnly ? "warn" : undefined}
+            />
           </div>
 
           <Card className="overflow-hidden p-0">
@@ -297,7 +998,9 @@ export function NodeDetailPage({
               <div className="weir-set-row">
                 <div>
                   <b>伪装目标</b>
-                  <div className="text-meta text-[var(--weir-ink-3)]">{String(n.settings?.reality_dest ?? n.settings?.tls_sni ?? (cdnHost || "未知"))}</div>
+                  <div className="text-meta text-[var(--weir-ink-3)]">
+                    {maskSensitiveText(String(n.settings?.reality_dest ?? n.settings?.tls_sni ?? (cdnHost || "未知")), masked)}
+                  </div>
                 </div>
                 <Button size="sm" variant="ghost" onClick={onEdit}>
                   换一个
@@ -346,7 +1049,7 @@ export function NodeDetailPage({
                   )}
                   {cdnHost && (
                     <>
-                      {" · "}回源域名：<code className="text-meta">{cdnHost}</code>
+                      {" · "}回源域名：<code className="text-meta">{formatHost(cdnHost, masked)}</code>
                     </>
                   )}
                   {disabledEntryCount > 0 && ` · 另有 ${disabledEntryCount} 条已停用入口未下发`}
@@ -397,10 +1100,10 @@ export function NodeDetailPage({
                           <TableCell>
                             <div className="min-w-0">
                               <strong className="block truncate text-body font-medium text-[var(--weir-ink)]">
-                                {entry.label || entry.addr}
+                                {entry.label ? maskSensitiveText(entry.label, masked) : formatHost(entry.addr, masked)}
                               </strong>
                               <span className="block truncate font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                                {entry.addr}
+                                {formatHost(entry.addr, masked)}
                               </span>
                             </div>
                           </TableCell>
@@ -411,7 +1114,7 @@ export function NodeDetailPage({
                                 {testingThis ? "实测中" : st.label}
                               </Badge>
                               <small className="text-fine text-[var(--weir-ink-3)] tabular-nums">
-                                {st.why ? st.why : st.at ? date(st.at) : "尚未实测"}
+                                {st.why ? maskSensitiveText(st.why, masked) : st.at ? date(st.at) : "尚未实测"}
                               </small>
                             </div>
                           </TableCell>
@@ -463,27 +1166,19 @@ export function NodeDetailPage({
           )}
         </TabsPanel>
         <TabsPanel value="credentials" className="stack">
-          <p className="m-0 text-body text-[var(--weir-ink-2)]">
-            {relay ? (
-              "隐藏中转节点不生成客户端凭据，也不向用户发放订阅；仅由入口 VPS 使用系统内部 UoT 凭据连接。"
-            ) : (
-              <>
-                每条订阅链接一份凭据，共 {n.credentials} 份。凭据原文在 <Link to="/users">用户</Link> 的链接里查看。
-              </>
-            )}
-          </p>
+          <NodeAuthorizedUsersPanel node={n} />
         </TabsPanel>
         <TabsPanel value="exit" className="stack">
           <div className="text-body">
             <ExitSummary exit={n.exit} expanded />
           </div>
-          {n.exit.kind !== "freedom" && <p className="m-0 text-meta text-[var(--weir-ink-3)]">{probeText(n.exit.probe)}</p>}
+          {n.exit.kind !== "freedom" && <p className="m-0 text-meta text-[var(--weir-ink-3)]">{maskSensitiveText(probeText(n.exit.probe), masked)}</p>}
           <PendingExits all nodeId={n.id} />
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => navigate("/proxies")}>
               管理代理
             </Button>
-            <Button variant="outline" onClick={() => navigate(`/rules?gate=${n.gate_id}`)}>
+            <Button variant="outline" onClick={() => navigate(`/gates?gate=${n.gate_id}&detail_tab=nodes&expand_routes=1`)}>
               服务端分流规则
             </Button>
           </div>
@@ -495,16 +1190,15 @@ export function NodeDetailPage({
           <UsageRanking path={`/admin/nodes/${n.id}/usage`} byUser />
         </TabsPanel>
         <TabsPanel value="log" className="stack">
-          <p className="m-0 text-body text-[var(--weir-ink-2)]">
-            这个节点的操作记录在 <Link to={`/ops/audit?q=node:${n.id}`}>操作审计</Link>。
-          </p>
+          <NodeAuditPanel nodeId={n.id} />
           <div>
-            <Button variant="destructive" disabled={busy} onClick={onDelete}>
+            <Button variant="destructive" disabled={busy} onClick={() => setDeleteOpen(true)}>
               删除节点
             </Button>
           </div>
         </TabsPanel>
       </Tabs>
+      <NodeDeletePreviewDialog node={n} open={deleteOpen} onClose={() => setDeleteOpen(false)} onDeleted={handleDeleted} />
     </div>
   );
 }

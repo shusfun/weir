@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, useConfirm } from "@weir/ui";
+import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@weir/ui";
 import { Sparkles } from "lucide-react";
 import { api } from "../api";
 import { useRowAction } from "../lib/action";
@@ -13,7 +13,6 @@ import { NodeEdit } from "./node-edit";
 
 // NodeDetail：一个节点的全部细节与操作：能不能用、要放行的端口、出口、启用、实测、AI 调整、删除。
 export function NodeDetail({ node: n, gate: g, nodes, close, changed, layout = "dialog" }: { node: NodeItem; gate?: Gate; nodes: NodeItem[]; close: () => void; changed: () => void; layout?: "dialog" | "page" }) {
-  const confirm = useConfirm();
   const { run, isBusy } = useRowAction<string>();
   const [, , why] = nodeStatus(n, g);
   const title = nodeTitle(n);
@@ -21,10 +20,8 @@ export function NodeDetail({ node: n, gate: g, nodes, close, changed, layout = "
   const client = useQueryClient();
   const [editing, setEditing] = useState(false);
   const patch = async (enabled: boolean) => { const updated = await api(`/admin/nodes/${n.id}`, "PATCH", {enabled}) as NodeItem; client.setQueryData<NodeItem[]>(["nodes"],old=>old?.map(x=>x.id===n.id?updated:x)); void client.invalidateQueries({queryKey:["gates"]}); };
-  const remove = async () => { await api(`/admin/nodes/${n.id}`, "DELETE"); client.setQueryData<NodeItem[]>(["nodes"],old=>old?.filter(x=>x.id!==n.id)); void client.invalidateQueries({queryKey:["gates"]}); };
   const content = <NodeDetailPage node={n} gate={g} busy={isBusy()} tabKey={layout === "page" ? "tab" : "detail_tab"} onEdit={() => setEditing(true)}
-    onToggle={(v) => void run("enable", () => patch(v), v ? "节点已启用" : "节点已停用")}
-    onDelete={async () => { if (await confirm({ title: `删除节点「${title}」？`, description: "使用它的订阅会立即失效。", confirmText: "删除", tone: "danger" }) && await run("delete", remove, "节点已删除")) close(); }} />;
+    onToggle={(v) => void run("enable", () => patch(v), v ? "节点已启用" : "节点已停用")} />;
   return <>
     {editing && <NodeEdit node={n} nodes={nodes} close={() => setEditing(false)} />}
     {layout === "page" ? content : <Dialog open onOpenChange={o => !o && close()}><DialogContent size="xl">

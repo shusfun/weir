@@ -179,6 +179,12 @@ func (_c *NodeCreate) SetNillableEnabled(v *bool) *NodeCreate {
 	return _c
 }
 
+// SetTags sets the "tags" field.
+func (_c *NodeCreate) SetTags(v []string) *NodeCreate {
+	_c.mutation.SetTags(v)
+	return _c
+}
+
 // SetExitID sets the "exit_id" field.
 func (_c *NodeCreate) SetExitID(v int) *NodeCreate {
 	_c.mutation.SetExitID(v)
@@ -432,6 +438,10 @@ func (_c *NodeCreate) createSpec() (*Node, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
 		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.Tags(); ok {
+		_spec.SetField(node.FieldTags, field.TypeJSON, value)
+		_node.Tags = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(node.FieldCreatedAt, field.TypeTime, value)
@@ -719,6 +729,24 @@ func (u *NodeUpsert) SetEnabled(v bool) *NodeUpsert {
 // UpdateEnabled sets the "enabled" field to the value that was provided on create.
 func (u *NodeUpsert) UpdateEnabled() *NodeUpsert {
 	u.SetExcluded(node.FieldEnabled)
+	return u
+}
+
+// SetTags sets the "tags" field.
+func (u *NodeUpsert) SetTags(v []string) *NodeUpsert {
+	u.Set(node.FieldTags, v)
+	return u
+}
+
+// UpdateTags sets the "tags" field to the value that was provided on create.
+func (u *NodeUpsert) UpdateTags() *NodeUpsert {
+	u.SetExcluded(node.FieldTags)
+	return u
+}
+
+// ClearTags clears the value of the "tags" field.
+func (u *NodeUpsert) ClearTags() *NodeUpsert {
+	u.SetNull(node.FieldTags)
 	return u
 }
 
@@ -1028,6 +1056,27 @@ func (u *NodeUpsertOne) SetEnabled(v bool) *NodeUpsertOne {
 func (u *NodeUpsertOne) UpdateEnabled() *NodeUpsertOne {
 	return u.Update(func(s *NodeUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetTags sets the "tags" field.
+func (u *NodeUpsertOne) SetTags(v []string) *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetTags(v)
+	})
+}
+
+// UpdateTags sets the "tags" field to the value that was provided on create.
+func (u *NodeUpsertOne) UpdateTags() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateTags()
+	})
+}
+
+// ClearTags clears the value of the "tags" field.
+func (u *NodeUpsertOne) ClearTags() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.ClearTags()
 	})
 }
 
@@ -1505,6 +1554,27 @@ func (u *NodeUpsertBulk) SetEnabled(v bool) *NodeUpsertBulk {
 func (u *NodeUpsertBulk) UpdateEnabled() *NodeUpsertBulk {
 	return u.Update(func(s *NodeUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetTags sets the "tags" field.
+func (u *NodeUpsertBulk) SetTags(v []string) *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetTags(v)
+	})
+}
+
+// UpdateTags sets the "tags" field to the value that was provided on create.
+func (u *NodeUpsertBulk) UpdateTags() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateTags()
+	})
+}
+
+// ClearTags clears the value of the "tags" field.
+func (u *NodeUpsertBulk) ClearTags() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.ClearTags()
 	})
 }
 

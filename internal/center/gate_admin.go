@@ -14,6 +14,7 @@ import (
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/laya"
 )
 
@@ -28,6 +29,7 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.GET("/gates/:id", s.getGate)
 	admin.GET("/gates/:id/topology", s.gateTopology)
 	admin.PATCH("/gates/:id", s.updateGate)
+	admin.POST("/gates/:id/renew", s.renewGate)
 	admin.POST("/gates/:id/revoke", s.revokeGate)
 	admin.POST("/gates/:id/delete-preview", s.previewGateDeletion)
 	admin.DELETE("/gates/:id", s.deleteGate)
@@ -35,6 +37,7 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.PUT("/gates/:id/traffic", s.putGateTraffic)
 	admin.POST("/gates/:id/update", s.updateGateRelease)
 	admin.GET("/gates/:id/config", s.previewGateConfig)
+	admin.GET("/assets/summary", s.assetSummaryHandler)
 }
 
 // gateView 区分「已生效 / 待生效 / 失败 / 离线」，离线以 90 秒未收到心跳为准。
@@ -62,7 +65,7 @@ func gateView(g *ent.Gate) gin.H {
 		// （version / state / done / total / source / error / at，见 contracts.SelfUpdateStatus）
 		"center_version": buildinfo.Version, "self_update": g.SelfUpdate,
 	}
-	applyExpiryViewFields(view, g.ExpiresAt, g.BillingNote, time.Now())
+	applyExpiryViewFields(view, g.ExpiresAt, time.Now())
 	return view
 }
 
@@ -136,6 +139,47 @@ func (s *Server) gateLayaSummaries(ctx context.Context, gates []*ent.Gate) map[i
 	return out
 }
 
+func (s *Server) readGateTrafficBatch(ctx context.Context, gates []*ent.Gate) (map[int]gateTrafficSettings, map[int]gateNetworkUsage, error) {
+	settingsByGate := make(map[int]gateTrafficSettings, len(gates))
+	usageByGate := make(map[int]gateNetworkUsage, len(gates))
+	for _, g := range gates {
+		settingsByGate[g.ID] = gateTrafficSettings{Mode: "sum", ResetDay: 1}
+	}
+	if len(gates) == 0 {
+		return settingsByGate, usageByGate, nil
+	}
+	rows, err := s.Store.Ent.Resource.Query().
+		Where(resource.KindIn(gateTrafficConfigKind, gateTrafficKind)).
+		All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, row := range rows {
+		gid := row.OwnerID
+		if gid == 0 {
+			gid, _ = strconv.Atoi(row.Key)
+		}
+		if _, ok := settingsByGate[gid]; !ok {
+			continue
+		}
+		switch row.Kind {
+		case gateTrafficConfigKind:
+			st := settingsByGate[gid]
+			if err := decodeResource(row, &st); err != nil {
+				return nil, nil, err
+			}
+			settingsByGate[gid] = st
+		case gateTrafficKind:
+			var us gateNetworkUsage
+			if err := decodeResource(row, &us); err != nil {
+				return nil, nil, err
+			}
+			usageByGate[gid] = us
+		}
+	}
+	return settingsByGate, usageByGate, nil
+}
+
 func (s *Server) listGates(c *gin.Context) {
 	ctx := c.Request.Context()
 	items, err := s.Store.Ent.Gate.Query().Order(ent.Asc(gate.FieldID)).All(ctx)
@@ -148,12 +192,23 @@ func (s *Server) listGates(c *gin.Context) {
 	if cfErr != nil {
 		cf.Records = nil
 	}
+	settingsByGate, usageByGate, trafficErr := s.readGateTrafficBatch(ctx, items)
+	now := time.Now()
 	out := make([]gin.H, 0, len(items))
 	for _, g := range items {
 		view := gateView(g)
 		view["cf_dns_hostname"] = cf.Records[g.ID].Hostname
 		view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 		view["laya"] = layaSummaries[g.ID]
+		if trafficErr != nil {
+			view["traffic_state"] = "unknown"
+			view["reset_in_days"] = (*int)(nil)
+		} else {
+			ts, rid := gateTrafficState(settingsByGate[g.ID], usageByGate[g.ID], now)
+			view["traffic_state"] = ts
+			view["reset_in_days"] = rid
+		}
+		gateAssetAdminFields(view, g)
 		out = append(out, view)
 	}
 	c.JSON(200, gin.H{"items": out})
@@ -169,6 +224,15 @@ func (s *Server) getGate(c *gin.Context) {
 	view["cf_dns_hostname"] = s.gateCFDNSHostname(ctx, g.ID)
 	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
+	if settings, usage, err := readGateTraffic(ctx, s.Store.Ent, g.ID); err != nil {
+		view["traffic_state"] = "unknown"
+		view["reset_in_days"] = (*int)(nil)
+	} else {
+		ts, rid := gateTrafficState(settings, usage, time.Now())
+		view["traffic_state"] = ts
+		view["reset_in_days"] = rid
+	}
+	gateAssetAdminFields(view, g)
 	c.JSON(200, view)
 }
 
@@ -339,6 +403,14 @@ func (s *Server) updateGate(c *gin.Context) {
 			upd.SetBillingNote(note)
 		}
 	}
+	assets, hasAssets, assetErr := parseAssetFields(req, gateAssetFieldsOf(g))
+	if assetErr != nil {
+		failErr(c, 400, assetErr)
+		return
+	}
+	if hasAssets {
+		applyAssetFieldsToGateUpdate(upd, assets)
+	}
 	previewMsg := "更新 VPS 备忘与到期信息（不下发也不重启内核）"
 	if configChanged {
 		upd.AddConfigRevision(1)
@@ -363,7 +435,9 @@ func (s *Server) updateGate(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	c.JSON(200, gateView(g))
+	view := gateView(g)
+	gateAssetAdminFields(view, g)
+	c.JSON(200, view)
 }
 
 // revokeGate 立即吊销设备身份：已签发的访问令牌在下一次请求时失效。

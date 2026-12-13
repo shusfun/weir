@@ -180,10 +180,19 @@ func (s *Server) applyMeter(ctx context.Context, g *ent.Gate, rep contracts.Mete
 func (s *Server) applyMeterRows(ctx context.Context, g *ent.Gate, rep contracts.MeterReport, daily map[int]int64) (map[int]bool, error) {
 	affected := map[int]bool{}
 	nodeIDs, err := s.Store.Ent.Node.Query().Where(node.GateIDEQ(g.ID)).IDs(ctx)
-	if err != nil || len(nodeIDs) == 0 {
-		return affected, err
+	if err != nil {
+		return nil, err
 	}
 	now := time.Now()
+	thresholdBytes := s.trafficLeakThresholdBytes(ctx)
+	if len(nodeIDs) == 0 {
+		for _, sample := range rep.Usage {
+			if err := s.inspectRevokedMeterSample(ctx, g, rep.Epoch, sample, now, thresholdBytes); err != nil {
+				return nil, err
+			}
+		}
+		return affected, nil
+	}
 	// 历史：计数可用（fresh）时才记，这一分钟即使没有流量也记为 0；不可用时不记，图表显示为未知。
 	fresh := rep.Status == "fresh" && g.Status == "active"
 	gateTotal, users := int64(0), map[int]int64{}
@@ -199,6 +208,9 @@ func (s *Server) applyMeterRows(ctx context.Context, g *ent.Gate, rep contracts.
 	for _, sample := range rep.Usage {
 		cred, err := s.Store.Ent.Credential.Query().Where(credential.StatsKeyEQ(sample.StatsKey), credential.NodeIDIn(nodeIDs...)).Only(ctx)
 		if ent.IsNotFound(err) {
+			if err := s.inspectRevokedMeterSample(ctx, g, rep.Epoch, sample, now, thresholdBytes); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if err != nil {

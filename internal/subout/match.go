@@ -13,6 +13,7 @@ type Match struct {
 	Kind    string      `json:"kind"`
 	Value   string      `json:"value,omitempty"`
 	Policy  string      `json:"policy"`
+	Bypass  bool        `json:"bypass,omitempty"`
 	Maybe   []MaybeRule `json:"maybe,omitempty"`
 }
 
@@ -39,7 +40,7 @@ func (p *Plan) Match(target string, names []string, items []Item) Match {
 			maybe = append(maybe, MaybeRule{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Policy: r.Policy})
 		default:
 			if v, ok := matchRule(r, target, addr, isIP); ok {
-				return Match{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Value: v, Policy: r.Policy, Maybe: maybe}
+				return Match{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Value: v, Policy: r.Policy, Bypass: r.Bypass && r.Policy == "DIRECT", Maybe: maybe}
 			}
 		}
 	}

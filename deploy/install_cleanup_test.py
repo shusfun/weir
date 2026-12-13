@@ -2,7 +2,9 @@
 import hashlib
 import os
 import pathlib
+import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -25,7 +27,14 @@ class InstallCleanupTests(unittest.TestCase):
         for p in (self.root / "etc/systemd/system", self.root / "usr/local/bin", self.root / "bin"):
             p.mkdir(parents=True, exist_ok=True)
         systemctl = self.root / "bin/systemctl"
-        systemctl.write_text('#!/bin/sh\ncase "$*" in *is-active*|*is-enabled*) echo "Failed to get unit file state" >&2; exit 1;; *restart*) [ "${FAIL_SERVICE:-0}" != 1 ] || exit 1;; esac\nexit 0\n', encoding="utf-8")
+        systemctl.write_text(
+            '#!/bin/sh\n'
+            '[ -z "${SYSTEMCTL_LOG:-}" ] || printf "%s\\n" "$*" >> "$SYSTEMCTL_LOG"\n'
+            'case "$*" in *is-active*|*is-enabled*) echo "Failed to get unit file state" >&2; exit 1;; '
+            '*restart*) [ "${FAIL_SERVICE:-0}" != 1 ] || exit 1;; esac\n'
+            'exit 0\n',
+            encoding="utf-8",
+        )
         systemctl.chmod(0o755)
         self.env = dict(os.environ, PATH=str(systemctl.parent) + ":" + os.environ["PATH"], WEIR_UPDATE_ID="install-cleanup-test")
 
@@ -166,6 +175,176 @@ class InstallCleanupTests(unittest.TestCase):
             result = self.install("1.1.0", ok=False)
             self.assertIn("Another installation is running", result.stderr)
         self.assertEqual(self.pointers(), ("releases/1.0.0", None))
+
+    def test_center_install_resets_failed_update_units_and_creates_work_dir(self):
+        cfg_dir = self.root / "etc/weir/center"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "config.json").write_text('{"installed":true,"listen":"127.0.0.1:19810"}\n', encoding="utf-8")
+        legacy_work = self.root / "var/lib/weir/update-work"
+        legacy_work.mkdir(parents=True, exist_ok=True)
+        systemctl_log = self.root / "systemctl.log"
+
+        p = self.package("1.0.0")
+        result = subprocess.run(
+            ["sh", str(p / "install.sh"), "center"],
+            env=dict(self.env, SYSTEMCTL_LOG=str(systemctl_log)),
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        work_dir = self.root / "var/lib/weir-update-work"
+        self.assertTrue(work_dir.is_dir())
+        self.assertEqual(stat.S_IMODE(work_dir.stat().st_mode), 0o700)
+        self.assertFalse(legacy_work.exists())
+
+        calls = systemctl_log.read_text(encoding="utf-8").splitlines()
+        reset_cmd = "reset-failed weir-update.path weir-update.service"
+        restart_cmd = "restart weir-update.path"
+        self.assertIn(reset_cmd, calls)
+        self.assertIn(restart_cmd, calls)
+        self.assertLess(calls.index(reset_cmd), calls.index(restart_cmd))
+
+        systemctl_log.unlink()
+        p_fail = self.package("1.1.0")
+        fail_res = subprocess.run(
+            ["sh", str(p_fail / "install.sh"), "center"],
+            env=dict(self.env, SYSTEMCTL_LOG=str(systemctl_log), FAIL_SERVICE="1"),
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(fail_res.returncode, 0)
+        recover_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
+        self.assertGreaterEqual(recover_calls.count(reset_cmd), 2)
+
+        lock_file = self.root / "var/lib/weir-update-work.lock"
+        lock_file.write_text("", encoding="utf-8")
+        purge_res = subprocess.run(
+            ["sh", str(self.root / "usr/local/lib/weir/install.sh"), "uninstall", "--purge"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(purge_res.returncode, 0, purge_res.stdout + purge_res.stderr)
+        self.assertFalse(work_dir.exists())
+        self.assertFalse(lock_file.exists())
+
+    def test_uninstall_purge_rejects_held_locks_without_modifying_host(self):
+        var_lib = self.root / "var/lib"
+        var_lib.mkdir(parents=True, exist_ok=True)
+        var_lib.chmod(0o750)
+        run_lock = self.root / "run/lock"
+        run_lock.mkdir(parents=True, exist_ok=True)
+        run_lock.chmod(0o1777)
+
+        cfg_dir = self.root / "etc/weir/center"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "config.json").write_text('{"installed":true,"listen":"127.0.0.1:19810"}\n', encoding="utf-8")
+        p = self.package("1.0.0")
+        install_res = subprocess.run(["sh", str(p / "install.sh"), "center"], env=self.env, text=True, capture_output=True)
+        self.assertEqual(install_res.returncode, 0, install_res.stdout + install_res.stderr)
+        self.assertEqual(stat.S_IMODE(var_lib.stat().st_mode), 0o750)
+        self.assertEqual(stat.S_IMODE(run_lock.stat().st_mode), 0o1777)
+
+        systemctl_log = self.root / "systemctl.log"
+        installer = self.root / "usr/local/lib/weir/install.sh"
+        work_lock = self.root / "var/lib/weir-update-work.lock"
+        install_lock = self.root / "run/lock/weir-install.lock"
+        checks = [
+            (work_lock, "Another update or installation is running"),
+            (install_lock, "Another installation is running"),
+        ]
+        for lock_path, expected_err in checks:
+            with self.subTest(lock=lock_path.name):
+                systemctl_log.unlink(missing_ok=True)
+                with lock_path.open("w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    res = subprocess.run(
+                        ["sh", str(installer), "uninstall", "--purge"],
+                        env=dict(self.env, SYSTEMCTL_LOG=str(systemctl_log)),
+                        text=True,
+                        capture_output=True,
+                    )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(expected_err, res.stderr)
+                self.assertFalse(systemctl_log.exists())
+                self.assertEqual(stat.S_IMODE(var_lib.stat().st_mode), 0o750)
+                self.assertEqual(stat.S_IMODE(run_lock.stat().st_mode), 0o1777)
+                self.assertTrue((self.root / "usr/local/bin/weir").is_symlink())
+                self.assertTrue((self.root / "etc/systemd/system/weir-center.service").is_file())
+                self.assertTrue((self.root / "etc/weir/role").is_file())
+                self.assertTrue((self.root / "var/lib/weir/center").is_dir())
+                self.assertTrue((self.root / "var/lib/weir-update-work").is_dir())
+
+        purge_res = subprocess.run(
+            ["sh", str(installer), "uninstall", "--purge"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(purge_res.returncode, 0, purge_res.stdout + purge_res.stderr)
+        self.assertEqual(stat.S_IMODE(var_lib.stat().st_mode), 0o750)
+        self.assertEqual(stat.S_IMODE(run_lock.stat().st_mode), 0o1777)
+        self.assertFalse((self.root / "var/lib/weir").exists())
+        self.assertFalse((self.root / "var/lib/weir-update-work").exists())
+        self.assertFalse(work_lock.exists())
+
+        shutil.rmtree(var_lib)
+        shutil.rmtree(run_lock)
+        missing_dirs_res = subprocess.run(
+            ["sh", str(p / "install.sh"), "uninstall", "--purge"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(missing_dirs_res.returncode, 0, missing_dirs_res.stdout + missing_dirs_res.stderr)
+        self.assertFalse(var_lib.exists())
+        self.assertFalse(run_lock.exists())
+
+    def test_paired_gate_cannot_expand_to_standalone_but_unpaired_gate_can(self):
+        self.install("1.0.0")
+        agent_cfg = self.root / "etc/weir/gate/agent.json"
+        agent_cfg.write_text('{"gate_id":"g1"}\n', encoding="utf-8")
+        gate_unit = self.root / "etc/systemd/system/weir-gate.service"
+        gate_unit.write_text("[Unit]\nDescription=existing gate\n", encoding="utf-8")
+        original_gate_unit = gate_unit.read_bytes()
+        systemctl_log = self.root / "systemctl.log"
+
+        p = self.package("1.1.0")
+        for kind in ("regular", "dangling_symlink"):
+            with self.subTest(kind=kind):
+                if kind == "dangling_symlink":
+                    agent_cfg.unlink()
+                    agent_cfg.symlink_to(self.root / "missing-agent-target")
+                systemctl_log.unlink(missing_ok=True)
+                rejected = subprocess.run(
+                    ["sh", str(p / "install.sh"), "standalone"],
+                    env=dict(self.env, SYSTEMCTL_LOG=str(systemctl_log)),
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn("already paired", rejected.stderr)
+                self.assertFalse(systemctl_log.exists())
+                self.assertEqual((self.root / "etc/weir/role").read_text().strip(), "gate")
+                self.assertEqual(gate_unit.read_bytes(), original_gate_unit)
+                self.assertFalse((self.root / "etc/systemd/system/weir-center.service").exists())
+
+        agent_cfg.unlink()
+        cfg_dir = self.root / "etc/weir/center"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "config.json").write_text('{"installed":true,"listen":"127.0.0.1:19810"}\n', encoding="utf-8")
+        expanded = subprocess.run(
+            ["sh", str(p / "install.sh"), "standalone"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(expanded.returncode, 0, expanded.stdout + expanded.stderr)
+        self.assertEqual((self.root / "etc/weir/role").read_text().strip(), "standalone")
+        self.assertTrue((self.root / "etc/systemd/system/weir-center.service").is_file())
+        self.assertTrue((self.root / "etc/systemd/system/weir-local-pair.service").is_file())
+        self.assertFalse(gate_unit.exists())
 
 
 if __name__ == "__main__":

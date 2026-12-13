@@ -58,6 +58,16 @@ type Exit struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// BillingNote holds the value of the "billing_note" field.
 	BillingNote string `json:"billing_note,omitempty"`
+	// ProviderName holds the value of the "provider_name" field.
+	ProviderName string `json:"provider_name,omitempty"`
+	// ProviderURL holds the value of the "provider_url" field.
+	ProviderURL string `json:"provider_url,omitempty"`
+	// RenewalCycle holds the value of the "renewal_cycle" field.
+	RenewalCycle string `json:"renewal_cycle,omitempty"`
+	// RenewalAmountMinor holds the value of the "renewal_amount_minor" field.
+	RenewalAmountMinor *int64 `json:"renewal_amount_minor,omitempty"`
+	// RenewalCurrency holds the value of the "renewal_currency" field.
+	RenewalCurrency string `json:"renewal_currency,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -126,9 +136,9 @@ func (*Exit) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case exit.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case exit.FieldID, exit.FieldGateID, exit.FieldOwnerUserID, exit.FieldPort, exit.FieldExitNodeID, exit.FieldPinnedGateID, exit.FieldPolicyVersion:
+		case exit.FieldID, exit.FieldGateID, exit.FieldOwnerUserID, exit.FieldPort, exit.FieldExitNodeID, exit.FieldPinnedGateID, exit.FieldPolicyVersion, exit.FieldRenewalAmountMinor:
 			values[i] = new(sql.NullInt64)
-		case exit.FieldRemark, exit.FieldKind, exit.FieldAddress, exit.FieldUsername, exit.FieldPassword, exit.FieldLink, exit.FieldTag, exit.FieldPolicyType, exit.FieldPinMode, exit.FieldPinnedGateName, exit.FieldBillingNote:
+		case exit.FieldRemark, exit.FieldKind, exit.FieldAddress, exit.FieldUsername, exit.FieldPassword, exit.FieldLink, exit.FieldTag, exit.FieldPolicyType, exit.FieldPinMode, exit.FieldPinnedGateName, exit.FieldBillingNote, exit.FieldProviderName, exit.FieldProviderURL, exit.FieldRenewalCycle, exit.FieldRenewalCurrency:
 			values[i] = new(sql.NullString)
 		case exit.FieldExpiresAt, exit.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -280,6 +290,37 @@ func (_m *Exit) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.BillingNote = value.String
 			}
+		case exit.FieldProviderName:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field provider_name", values[i])
+			} else if value.Valid {
+				_m.ProviderName = value.String
+			}
+		case exit.FieldProviderURL:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field provider_url", values[i])
+			} else if value.Valid {
+				_m.ProviderURL = value.String
+			}
+		case exit.FieldRenewalCycle:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_cycle", values[i])
+			} else if value.Valid {
+				_m.RenewalCycle = value.String
+			}
+		case exit.FieldRenewalAmountMinor:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_amount_minor", values[i])
+			} else if value.Valid {
+				_m.RenewalAmountMinor = new(int64)
+				*_m.RenewalAmountMinor = value.Int64
+			}
+		case exit.FieldRenewalCurrency:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_currency", values[i])
+			} else if value.Valid {
+				_m.RenewalCurrency = value.String
+			}
 		case exit.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -409,6 +450,23 @@ func (_m *Exit) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("billing_note=")
 	builder.WriteString(_m.BillingNote)
+	builder.WriteString(", ")
+	builder.WriteString("provider_name=")
+	builder.WriteString(_m.ProviderName)
+	builder.WriteString(", ")
+	builder.WriteString("provider_url=")
+	builder.WriteString(_m.ProviderURL)
+	builder.WriteString(", ")
+	builder.WriteString("renewal_cycle=")
+	builder.WriteString(_m.RenewalCycle)
+	builder.WriteString(", ")
+	if v := _m.RenewalAmountMinor; v != nil {
+		builder.WriteString("renewal_amount_minor=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("renewal_currency=")
+	builder.WriteString(_m.RenewalCurrency)
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

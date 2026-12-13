@@ -4,18 +4,35 @@ import { State } from "./feedback";
 // 账户结论由中心统一提供，只在标题说一次；用量环在不限额度时画成未知。
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Avatar, Button, Card, CheckboxField, TrafficRing, ObjectHeader, SectionHeader, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
+import { Avatar, Badge, Button, Card, CheckboxField, ObjectHeader, SectionHeader, SkeletonList, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, TrafficRing, useConfirm } from "@weir/ui";
 import { useQuery } from "../lib/query";
 import { api } from "../api";
-import { bytes, date } from "../lib/models";
+import { bytes, date, type Items } from "../lib/models";
+import { describeResult, originOf } from "../lib/audit-view";
 import { ChainPanel, LinkPanel } from "./link-panel";
 import { HistoryCharts } from "./history-charts";
 import { UsageRanking } from "./usage-ranking";
 import { UserForm } from "./user-form";
 import { CatalogGrants, type CatalogNode } from "./node-catalog";
-import { useStringDialogParam } from "./object-link";
+import { dataObject, ObjectLink } from "./object-link";
 import { isRelayNode, objectStatus, protocolNames, type NodeItem, type UserItem } from "../lib/core";
 import { useRowAction } from "../lib/action";
+
+type UserAuditItem = {
+  id: number;
+  actor: number;
+  action: string;
+  action_label: string;
+  actor_name: string;
+  target: string;
+  target_name: string;
+  result: string;
+  ip: string;
+  created_at: string;
+  trace_id?: string;
+};
+
+const auditResultTones: Record<string, "ok" | "bad" | "warn"> = { ok: "ok", denied: "bad", failed: "bad", queued: "warn" };
 
 function conclusion(u: UserItem): [string, string] {
   const name = u.name || u.email.split("@")[0];
@@ -92,7 +109,7 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
         <TabsPanel value="links"><LinkPanel base={`/admin/users/${user.id}`} planEnds={user.expires_at} showCredentials inlineQr={inlineQr} /></TabsPanel>
         <TabsPanel value="chains"><ChainPanel base={`/admin/users/${user.id}`} admin /></TabsPanel>
         <TabsPanel value="traffic"><HistoryCharts path={`/admin/users/${user.id}/history`} /><UsageRanking path={`/admin/users/${user.id}/usage`} /></TabsPanel>
-        <TabsPanel value="log"><p className="m-0 text-body text-[var(--weir-ink-2)]">这个用户的操作记录在 <Link to={`/ops/audit?q=user:${user.id}`}>操作审计</Link>。</p></TabsPanel>
+        <TabsPanel value="log"><UserAuditLog userId={user.id} active={tab === "log"} /></TabsPanel>
       </Tabs>
       <UserForm value={editing ? user : null} nodes={nodes.data ?? []} nodesState={{ loading: nodes.isPending, error: nodes.error }} close={() => setEditing(false)} saved={(updated) => { client.setQueryData<UserItem[]>(["users"], old => old?.map(u => u.id === updated.id ? { ...u, ...updated } : u)); void client.invalidateQueries({ queryKey: ["users"] }); setEditing(false); }} />
     </div>
@@ -129,6 +146,84 @@ function UserGroups({ user }: { user: UserItem }) {
           ))}
         </Card>
       )}
+    </div>
+  );
+}
+
+function UserAuditLog({ userId, active }: { userId: number; active: boolean }) {
+  const target = `user:${userId}`;
+  const fullHref = `/ops/audit?q=${encodeURIComponent(target)}`;
+  const auditQuery = useQuery({
+    queryKey: ["user-audit-recent", userId],
+    enabled: active,
+    queryFn: () => api(`/admin/audit?page=1&page_size=50&kind=all&q=${encodeURIComponent(target)}`) as Promise<Items<UserAuditItem>>,
+  });
+  const items = (auditQuery.data?.items ?? []).filter((item) => item.target === target).slice(0, 20);
+  return (
+    <div className="stack">
+      <SectionHeader
+        flush
+        title="最近操作记录"
+        description="最近 20 条该用户的操作审计记录"
+        actions={<Button size="sm" variant="outline" render={<Link to={fullHref} />}>查看完整审计</Button>}
+      />
+      <Card className="overflow-hidden p-0">
+        {auditQuery.isPending ? (
+          <State loading skeleton={<SkeletonList rows={4} lines={2} />} />
+        ) : auditQuery.error ? (
+          <State error={auditQuery.error} onRetry={() => void auditQuery.refetch()} />
+        ) : items.length === 0 ? (
+          <State empty="还没有该用户的操作记录" detail="创建、修改、续期、停用或清零用量后，记录会显示在这里。" />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>时间</TableHead>
+                <TableHead>操作者</TableHead>
+                <TableHead>操作</TableHead>
+                <TableHead>结果</TableHead>
+                <TableHead><span className="sr-only">详情</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((item) => {
+                const origin = originOf(item);
+                const resultDesc = describeResult(item.result);
+                const code = item.result.split(" ")[0] ?? "";
+                return (
+                  <TableRow key={item.id} {...dataObject({ type: "audit", id: item.id })}>
+                    <TableCell className="whitespace-nowrap font-[family-name:var(--weir-mono)]">{date(item.created_at)}</TableCell>
+                    <TableCell>
+                      {origin.kind === "dsh-confirmed" || origin.kind === "dsh-auto" ? (
+                        <Badge variant="soft" tone={origin.kind === "dsh-auto" ? "warn" : "info"}>{origin.label}</Badge>
+                      ) : origin.kind === "system" ? (
+                        <span className="text-[var(--weir-ink-3)]">系统</span>
+                      ) : (
+                        origin.label
+                      )}
+                    </TableCell>
+                    <TableCell>{item.action_label}</TableCell>
+                    <TableCell>
+                      {code === "ok" ? (
+                        <span className="text-meta text-[var(--weir-ink-3)]">
+                          {[resultDesc.label, ...resultDesc.extras].join(" · ")}
+                        </span>
+                      ) : (
+                        <Badge variant="soft" tone={auditResultTones[code] ?? "neutral"}>
+                          {[resultDesc.label, ...resultDesc.extras].join(" · ")}
+                        </Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <ObjectLink to={{ type: "audit", id: item.id, name: "详情" }} />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
     </div>
   );
 }

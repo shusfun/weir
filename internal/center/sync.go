@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
@@ -275,11 +276,13 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 	if !changedProjection {
 		touched = map[int]bool{}
 	}
+	now := time.Now().UTC()
+	var probeCreds []*ent.Credential
+	var toRevoke []*ent.Credential
+	var missingNodeIDs []int
 	for _, c := range existing {
 		if c.ProbeParentID != nil {
-			if err = s.Store.Ent.Credential.DeleteOne(c).Exec(ctx); err != nil {
-				return nil, err
-			}
+			probeCreds = append(probeCreds, c)
 			touched[c.NodeID] = true
 			continue
 		}
@@ -288,11 +291,52 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 			delete(desired, key)
 			continue
 		}
-		if err = s.Store.Ent.Credential.DeleteOne(c).Exec(ctx); err != nil {
-			return nil, err
+		toRevoke = append(toRevoke, c)
+		if nodes[c.NodeID] == nil {
+			missingNodeIDs = append(missingNodeIDs, c.NodeID)
 		}
 		touched[c.NodeID] = true
 	}
+	if len(probeCreds) > 0 {
+		if err = revokeUserCredentials(ctx, s.Store.Ent, probeCreds, credRevokePlanChanged); err != nil {
+			return nil, err
+		}
+	}
+	if len(toRevoke) > 0 {
+		linksByID := make(map[int]*ent.Link, len(links))
+		for _, l := range links {
+			linksByID[l.ID] = l
+		}
+		chainsByID := make(map[int]*ent.Chain, len(chains))
+		for _, ch := range chains {
+			chainsByID[ch.ID] = ch
+		}
+		extraNodes := map[int]*ent.Node{}
+		if ids := dedupe(missingNodeIDs); len(ids) > 0 {
+			rows, err := s.Store.Ent.Node.Query().Where(node.IDIn(ids...)).All(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, n := range rows {
+				extraNodes[n.ID] = n
+			}
+		}
+		revokedByReason := map[string][]*ent.Credential{}
+		var revokeReasons []string
+		for _, c := range toRevoke {
+			reason := s.inferSyncRevokeReason(ctx, u, c, linksByID, chainsByID, nodes, extraNodes, pools, now)
+			if _, seen := revokedByReason[reason]; !seen {
+				revokeReasons = append(revokeReasons, reason)
+			}
+			revokedByReason[reason] = append(revokedByReason[reason], c)
+		}
+		for _, reason := range revokeReasons {
+			if err = revokeUserCredentials(ctx, s.Store.Ent, revokedByReason[reason], reason); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var created []*ent.Credential
 	for _, w := range desired {
 		id, password := newSecret(w.protocol)
 		create := s.Store.Ent.Credential.Create().SetNodeID(w.nodeID).SetUserID(uid).SetLinkID(w.linkID).
@@ -303,15 +347,89 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		if w.edge != "" {
 			create.SetEdgeEntryID(w.edge)
 		}
-		if _, err = create.Save(ctx); err != nil {
+		saved, err := create.Save(ctx)
+		if err != nil {
 			return nil, err
 		}
+		created = append(created, saved)
 		touched[w.nodeID] = true
+	}
+	if err = s.markTrafficLeakPendingRecover(ctx, created, nodes); err != nil {
+		return nil, err
 	}
 	if err = s.Store.Ent.Resource.Create().SetKind("credential-projection").SetKey(stateKey).SetOwnerID(uid).SetData(map[string]any{"fingerprint": projection}).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 		return nil, err
 	}
 	return s.gatesOf(ctx, touched)
+}
+
+func (s *Server) inferSyncRevokeReason(
+	ctx context.Context,
+	u *ent.User,
+	c *ent.Credential,
+	linksByID map[int]*ent.Link,
+	chainsByID map[int]*ent.Chain,
+	authNodes map[int]*ent.Node,
+	extraNodes map[int]*ent.Node,
+	pools map[int]*ent.EdgePool,
+	now time.Time,
+) string {
+	var lk *ent.Link
+	if c.LinkID != nil {
+		var ok bool
+		lk, ok = linksByID[*c.LinkID]
+		if !ok {
+			return credRevokeLinkDeleted
+		}
+		if !lk.Enabled {
+			return credRevokeLinkDisabled
+		}
+		if lk.EndsAt != nil && !lk.EndsAt.After(now) {
+			return credRevokeLinkExpired
+		}
+	}
+	if !u.Enabled {
+		return credRevokeUserDisabled
+	}
+	if u.ExpiresAt != nil && !u.ExpiresAt.After(now) {
+		return credRevokeUserExpired
+	}
+	if !u.Unlimited && (u.Quota <= 0 || u.Used >= u.Quota) {
+		return credRevokeUserQuota
+	}
+	if c.ChainID != nil {
+		ch, ok := chainsByID[*c.ChainID]
+		if !ok || !ch.Enabled {
+			return credRevokeChainRemoved
+		}
+		if !u.AllowChain {
+			return credRevokePlanChanged
+		}
+		if lk != nil && !lk.AllNodes {
+			picked := contains(lk.ChainIds, ch.ID) || s.exitPolicy(ctx, ch.ExitID) != "" && contains(lk.NodeIds, ch.EntryNodeID)
+			if !picked {
+				return credRevokeChainRemoved
+			}
+		}
+	}
+	n := authNodes[c.NodeID]
+	if n == nil {
+		if extraNodes[c.NodeID] == nil {
+			return credRevokeNodeDeleted
+		}
+		return credRevokeNodeUnauthorized
+	}
+	if lk != nil && !lk.AllNodes && c.ChainID == nil && !contains(lk.NodeIds, c.NodeID) {
+		return credRevokeNodeUnauthorized
+	}
+	if eid := edgeID(c); eid != "" {
+		if _, ok := edgeEntry(pools[c.NodeID], eid); !ok {
+			return credRevokeEdgeEntryRemoved
+		}
+	} else if n.EdgeMode == "edge" {
+		return credRevokeEdgeEntryRemoved
+	}
+	return credRevokePlanChanged
 }
 
 func userCredentialKey(c *ent.Credential) string {

@@ -1,12 +1,13 @@
 // 订阅源：机场订阅地址。拉取走「指定 VPS → 默认 VPS → 其他在线 VPS → 中心直连」，拉到后在同一台 VPS 上检测节点。
 // 每一行先回答「这个源现在能用多少、下次什么时候刷新、上次是谁拉的」，内部处理参数收进「高级」。
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { useFormGuard } from "../lib/dirty";
 import { useSources } from "../lib/subscription-sources";
-import { Badge, Button, Card, CardContent, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, Notice, PageState, Readout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonTable, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, TrafficUsage, trafficReading, useConfirm, useToast } from "@weir/ui";
+import { Badge, Button, Card, CardContent, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, Notice, PageState, Readout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonList, SkeletonTable, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, TrafficUsage, trafficReading, useToast } from "@weir/ui";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { api, translateErrorCode } from "../api";
+import { api, ApiError, translateErrorCode } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { WaitText } from "./wait";
 import { date, bytes, unixSeconds } from "../lib/models";
@@ -15,7 +16,8 @@ import { OperatorEditor, type Operator } from "./operator-editor";
 import { State } from "./feedback";
 import { dataObject, ObjectLink, useDialogParam } from "./object-link";
 import { field, useConsoleContext } from "../lib/console-context";
-import { objectStatus } from "../lib/core";
+import { objectStatus, type SubSourceDeletePreviewResponse } from "../lib/core";
+import { formatHost, maskSensitiveText, maskURLHost, usePrivacy } from "../lib/privacy";
 import { refreshChoices, refreshText, SourceGateSelect } from "./source-gate";
 
 function decodeBase64Title(raw?: string | null): string {
@@ -99,16 +101,277 @@ function useRefresh(refetch: () => unknown) {
   return { ...row, refresh };
 }
 
+function SourceDeletePreviewDialog({
+  source,
+  onClose,
+  onDeleted,
+}: {
+  source: Source | null;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const { masked } = usePrivacy();
+  const toast = useToast();
+  const client = useQueryClient();
+  const [preview, setPreview] = useState<SubSourceDeletePreviewResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [staleNotice, setStaleNotice] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const sourceId = source?.id ?? 0;
+
+  const loadPreview = useCallback(async () => {
+    if (!sourceId) return;
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = (await api(
+        `/admin/subscriptions/sources/${sourceId}/delete-preview`,
+        "POST",
+        {},
+      )) as SubSourceDeletePreviewResponse;
+      setPreview(res);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [sourceId]);
+
+  useEffect(() => {
+    if (!source) {
+      setPreview(null);
+      setLoadError("");
+      setStaleNotice("");
+      setDeleteError("");
+      return;
+    }
+    void loadPreview();
+  }, [source, loadPreview]);
+
+  if (!source) return null;
+
+  const handleConfirmDelete = async () => {
+    if (!preview || preview.blocked || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    setStaleNotice("");
+    try {
+      await api(`/admin/subscriptions/sources/${source.id}`, "DELETE", {
+        preview_token: preview.preview_token,
+      });
+      toast("订阅源已删除", { tone: "ok" });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["subscription-sources"] }),
+        client.invalidateQueries({ queryKey: ["subscription-profiles"] }),
+        client.invalidateQueries({ queryKey: ["exits"] }),
+        client.invalidateQueries({ queryKey: ["nodes"] }),
+        client.invalidateQueries({ queryKey: ["gates"] }),
+        client.invalidateQueries({ queryKey: ["routes"] }),
+        client.invalidateQueries({ queryKey: ["users"] }),
+      ]);
+      onDeleted();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "delete_preview_stale") {
+        setStaleNotice("影响范围已变化或删除预览已过期，已自动为您重新拉取最新预览，请核对后再确认。");
+        await loadPreview();
+        return;
+      }
+      setDeleteError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const hasCascade =
+    preview &&
+    (preview.exits.length > 0 ||
+      preview.exit_bindings.length > 0 ||
+      preview.blocking_exits.length > 0 ||
+      preview.profiles.length > 0 ||
+      preview.nodes.length > 0 ||
+      preview.chains.length > 0 ||
+      preview.policy_groups.length > 0 ||
+      preview.routes.length > 0);
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !deleting && onClose()}>
+      <DialogContent size="lg">
+        <DialogTitle>删除订阅源「{sourceLabel(source)}」？</DialogTitle>
+        <DialogDescription>
+          删除前核对引用此订阅源的出口（ADR 0032）、保留绑定与订阅组，避免级联失效或断流。
+        </DialogDescription>
+        <div className="stack">
+          {staleNotice && <Notice tone="warn">{staleNotice}</Notice>}
+          {loading ? (
+            <State loading skeleton={<SkeletonList rows={3} lines={2} />} />
+          ) : loadError ? (
+            <State error={new Error(loadError)} onRetry={() => void loadPreview()} />
+          ) : preview ? (
+            <>
+              {preview.blocked && (
+                <Notice tone="bad">
+                  <div className="stack-tight">
+                    <strong>{preview.block_reason || "仍有落地代理或绑定引用此订阅源，暂时无法删除。"}</strong>
+                    <small>请先前往下方列出的落地代理切换或解绑订阅源，然后点击「重新检查」。</small>
+                  </div>
+                </Notice>
+              )}
+
+              {!hasCascade && !preview.blocked && (
+                <Notice tone="info">当前没有引用此订阅源的落地代理、保留绑定或订阅组，可直接删除。</Notice>
+              )}
+
+              {preview.exits.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">引用此源的落地代理（ADR 0032 · {preview.exits.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.exits.map((ex) => (
+                      <ObjectLink key={ex.id} to={{ type: "exit", id: ex.id, name: ex.name }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.exit_bindings.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">已下发快照保留绑定（{preview.exit_bindings.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.exit_bindings.map((b, idx) => (
+                      <span key={`${b.id}:${b.gate_id ?? 0}:${idx}`} className="inline-flex items-center gap-1.5">
+                        <ObjectLink to={{ type: "exit", id: b.id, name: b.name }} />
+                        {b.gate_id ? (
+                          <ObjectLink to={{ type: "gate", id: b.gate_id, name: `VPS #${b.gate_id}` }} />
+                        ) : null}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.blocking_exits.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">额外阻塞出口（{preview.blocking_exits.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.blocking_exits.map((ex) => (
+                      <ObjectLink key={ex.id} to={{ type: "exit", id: ex.id, name: ex.name }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.profiles.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">订阅组引用（{preview.profiles.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.profiles.map((p) => (
+                      <span key={p.id} className="inline-flex items-center gap-1">
+                        <ObjectLink to={{ type: "profile", id: p.id, name: p.name }} />
+                        <Badge variant="soft" tone={p.reference_type === "all_sources" ? "neutral" : "warn"}>
+                          {p.reference_type === "all_sources" ? "全部来源（自动排除）" : "显式引用（将移除）"}
+                        </Badge>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.nodes.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">关联入口节点（{preview.nodes.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.nodes.map((nd) => (
+                      <ObjectLink key={nd.id} to={{ type: "node", id: nd.id, name: nd.name }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.chains.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">关联链式代理（{preview.chains.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.chains.map((ch) => (
+                      <ObjectLink key={ch.id} to={{ type: "chain", id: ch.id, owner: ch.user_id, name: ch.name }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.policy_groups.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">受影响策略分组（{preview.policy_groups.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.policy_groups.map((pg) => (
+                      <span key={`${pg.user_id}:${pg.group_id}`} className="inline-flex items-center gap-1">
+                        <ObjectLink
+                          to={{
+                            type: "proxy_group",
+                            key: `${pg.user_id}:${pg.group_id}`,
+                            owner: pg.user_id,
+                            name: `${pg.group_name}（${pg.user_email}）`,
+                          }}
+                        />
+                        <Badge variant="soft" tone={pg.will_delete ? "warn" : "neutral"}>
+                          {pg.will_delete ? "将被删除" : "移除成员"}
+                        </Badge>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {preview.routes.length > 0 && (
+                <div className="stack-tight">
+                  <b className="text-meta">关联服务端路由（{preview.routes.length}）</b>
+                  <div className="flex flex-wrap gap-2">
+                    {preview.routes.map((rt) => (
+                      <ObjectLink
+                        key={rt.id}
+                        to={{ type: "route", id: rt.id, name: formatHost(rt.domain || rt.ip, masked) }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+        <DialogFooter error={deleteError}>
+          <Button type="button" variant="ghost" disabled={deleting} onClick={onClose}>
+            取消
+          </Button>
+          {preview?.blocked ? (
+            <Button type="button" variant="outline" disabled={loading} busy={loading} onClick={() => void loadPreview()}>
+              重新检查
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!preview || loading || deleting}
+              busy={deleting}
+              busyText="正在删除…"
+              onClick={() => void handleConfirmDelete()}
+            >
+              确认删除
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function SourcesPanel() {
-  const confirm = useConfirm();
+  const { masked } = usePrivacy();
   const q = useSources();
   const detail = useDialogParam("source", q.data?.items, q.isSuccess);
   const [edit, setEdit] = useState<Source | "new" | null>(null);
-  const { refresh, run, isBusy, waitFor } = useRefresh(q.refetch);
-  async function remove(s: Source) {
-    if (!(await confirm({ title: `删除订阅源「${sourceLabel(s)}」？`, description: "订阅组中的引用会一并移除。", confirmText: "删除", tone: "danger" }))) return;
-    await run("del:" + s.id, () => api("/admin/subscriptions/sources/" + s.id, "DELETE"), "订阅源已删除");
-  }
+  const [deleteTarget, setDeleteTarget] = useState<Source | null>(null);
+  const { refresh, isBusy, waitFor } = useRefresh(q.refetch);
   useConsoleContext({ tab: "订阅源", list: { total: q.data?.items.length ?? 0, items: (q.data?.items ?? []).slice(0, 20).map((s) => ({ type: "source", name: sourceLabel(s), id: s.id })) } });
   return (
     <section className="stack">
@@ -159,13 +422,13 @@ export function SourcesPanel() {
                     )}
                     {ui?.expire ? <small className="text-[var(--weir-ink-3)]">{unixSeconds(ui.expire)} 到期</small> : null}
                     <small className="text-[var(--weir-ink-3)]">{s.refreshing ? "正在拉取…" : refreshLine(s)}</small>
-                    {s.last_route_reason && <small className="text-[var(--weir-warn-ink)]">{s.last_route_reason}</small>}
-                    {s.last_error && <small className="text-[var(--weir-bad-ink)]">{translateErrorCode(s.last_error)}</small>}
+                    {s.last_route_reason && <small className="text-[var(--weir-warn-ink)]">{maskSensitiveText(s.last_route_reason, masked)}</small>}
+                    {s.last_error && <small className="text-[var(--weir-bad-ink)]">{maskSensitiveText(translateErrorCode(s.last_error), masked)}</small>}
                     {wait && <WaitText wait={wait} />}
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button size="sm" variant="outline" busy={isBusy("refresh:" + s.id)} busyText="正在刷新" onClick={() => void refresh(s)}><RefreshCw />刷新</Button>
                       <Button size="icon-sm" variant="ghost" title="编辑" aria-label={"编辑 " + labelText} onClick={() => setEdit(s)}><Pencil /></Button>
-                      <Button size="icon-sm" variant="ghost" title="删除" aria-label={"删除 " + labelText} busy={isBusy("del:" + s.id)} busyText="正在删除" onClick={() => void remove(s)}><Trash2 /></Button>
+                      <Button size="icon-sm" variant="ghost" title="删除" aria-label={"删除 " + labelText} onClick={() => setDeleteTarget(s)}><Trash2 /></Button>
                     </div>
                   </CardContent>
                 </Card>
@@ -176,6 +439,7 @@ export function SourcesPanel() {
       )}
       {detail.current && <Dialog open onOpenChange={o => !o && detail.close()}><DialogContent size="xl"><DialogTitle>{sourceLabel(detail.current)}</DialogTitle><DialogDescription>{healthText(detail.current.health, detail.current.node_count, !!detail.current.fetched_at)}</DialogDescription><SourceDetail key={detail.current.id} id={String(detail.current.id)} /></DialogContent></Dialog>}
       {edit && <SourceForm value={edit} close={() => setEdit(null)} saved={() => { setEdit(null); void q.refetch(); }} />}
+      <SourceDeletePreviewDialog source={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={() => { setDeleteTarget(null); void q.refetch(); }} />
     </section>
   );
 }
@@ -197,11 +461,12 @@ function HealthBreakdown({ h }: { h: SourceHealth }) {
 }
 
 export function SourceDetail({ id }: { id: string }) {
+  const { masked } = usePrivacy();
   const navigate = useNavigate();
-  const confirm = useConfirm();
   const q = useSources();
   const [edit, setEdit] = useState(false);
-  const { refresh, run, isBusy, waitFor } = useRefresh(q.refetch);
+  const [deleteTarget, setDeleteTarget] = useState<Source | null>(null);
+  const { refresh, isBusy, waitFor } = useRefresh(q.refetch);
   const item = q.data?.items.find((s) => String(s.id) === id);
   useConsoleContext({ object: item ? { type: "source", id: item.id, name: sourceLabel(item) } : undefined, dialog: { title: "订阅源详情" } });
   if (q.isPending) return <State loading />;
@@ -210,32 +475,35 @@ export function SourceDetail({ id }: { id: string }) {
   const source = item;
   const ui = source.user_info;
   const used = ui?.upload != null && ui.download != null ? ui.upload + ui.download : null;
-  async function remove() {
-    if (!(await confirm({ title: `删除订阅源「${sourceLabel(source)}」？`, description: "订阅组中的引用会一并移除。", confirmText: "删除", tone: "danger" }))) return;
-    const removed = await run("del:" + source.id, () => api("/admin/subscriptions/sources/" + source.id, "DELETE"), "订阅源已删除");
-    if (removed) navigate("/subscriptions?tab=sources");
-  }
   const wait = waitFor("refresh:" + source.id);
   return (
     <section className="stack">
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" variant="outline" busy={isBusy("refresh:" + source.id)} busyText="正在刷新" onClick={() => void refresh(source)}><RefreshCw />刷新</Button>
         <Button size="sm" variant="outline" onClick={() => setEdit(true)}>编辑</Button>
-        <Button size="sm" variant="ghost" busy={isBusy("del:" + source.id)} busyText="正在删除" onClick={() => void remove()}><Trash2 />删除</Button>
+        <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(source)}><Trash2 />删除</Button>
       </div>
       {wait && <WaitText wait={wait} />}
-      {source.last_error ? <Notice tone="bad">{translateErrorCode(source.last_error)}</Notice> : source.last_route_reason ? <Notice tone="warn">{source.last_route_reason}</Notice> : null}
+      {source.last_error ? <Notice tone="bad">{maskSensitiveText(translateErrorCode(source.last_error), masked)}</Notice> : source.last_route_reason ? <Notice tone="warn">{maskSensitiveText(source.last_route_reason, masked)}</Notice> : null}
       <div className="grid gap-3 sm:grid-cols-3">
         <Readout label="可用节点" value={source.health ? `${source.health.alive} / ${source.health.total}` : null} caption={source.health?.reason || (source.health?.checked_at ? `${date(source.health.checked_at)} 检测` : "未检测")} />
         <Readout label="用量" value={sourceTrafficText(used, ui?.total)} caption={ui?.expire ? `到期 ${unixSeconds(ui.expire)}` : "到期未知"} />
         <Readout label="拉取" value={source.gate?.name ?? "自动"} caption={source.last_attempt_at ? `上次由 ${source.last_location_label || "未知"} 拉取` : "还没有拉取"} />
         <Readout label="自动刷新" value={source.effective_refresh_hours ? refreshText(source.effective_refresh_hours) : "不自动刷新"} caption={source.next_refresh_at ? `下次 ${date(source.next_refresh_at)}` : source.refresh_hours ? "" : "跟随默认设置"} />
         <Readout label="节点变化" value={changeText(source.change) || null} caption={source.change?.samples?.slice(0, 3).join("、")} />
-        <Readout label="订阅地址" value={source.url || null} />
+        <Readout label="订阅地址" value={source.url ? maskURLHost(source.url, masked) : null} />
       </div>
       {source.health && source.health.total > 0 && <HealthBreakdown h={source.health} />}
       {source.remark && <p className="text-body text-[var(--weir-ink-2)]">{source.remark}</p>}
       {edit && <SourceForm value={source} close={() => setEdit(false)} saved={() => { setEdit(false); void q.refetch(); }} />}
+      <SourceDeletePreviewDialog
+        source={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={() => {
+          setDeleteTarget(null);
+          navigate("/subscriptions?tab=sources", { replace: true });
+        }}
+      />
     </section>
   );
 }

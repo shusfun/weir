@@ -33,6 +33,13 @@ func TestSubscriptionRenderingValidationAndInheritance(t *testing.T) {
 	if err != nil || effective.EnableTFO || effective.EnableUDP || !effective.SkipCertVerify || effective.DNSMode != "clean" || effective.CustomDNS != "" || len(effective.RegionOverrides) != 0 {
 		t.Fatal("explicit false/empty overrides lost", effective, err)
 	}
+	for _, validCustomDNS := range []string{
+		"fake-ip-filter:\n  - \"vpn.ulic.com.cn\"\n  - \"+.hz-ins.cn\"\nnameserver-policy:\n  \"+.ulic.com.cn\": system\n  \"+.hz-ins.cn\":\n    - system\n    - 223.5.5.5\n",
+		"dns:\n  policy:\n    fake-ip-filter:\n      - \"*.corp.internal\"\n    nameserver-policy:\n      \"+.corp.internal\": 10.129.0.10\n      \"+.v6.corp.internal\": \"udp://[2606:4700:4700::1111]:53\"\n      \"+.port.corp.internal\": \"223.5.5.5:53\"\n      \"+.doh.corp.internal\": \"https://dns.google:443/dns-query\"\n",
+	} {
+		patch := map[string]any{"settings": map[string]any{"custom_dns": validCustomDNS}}
+		mustJSON(t, admin, "PATCH", "/api/v1/admin/subscriptions/profiles/"+itoa(p.ID), patch, 200)
+	}
 	for _, invalid := range []struct {
 		key   string
 		value any
@@ -41,6 +48,26 @@ func TestSubscriptionRenderingValidationAndInheritance(t *testing.T) {
 		{"dns_mode", "invalid", "invalid_dns_mode"},
 		{"custom_dns", "nameserver: [", "invalid_custom_dns"},
 		{"custom_dns", "- not-an-object", "invalid_custom_dns"},
+		{"custom_dns", "fake-ip-filter: not-an-array", "invalid_custom_dns"},
+		{"custom_dns", "fake-ip-filter:\n  - \"\"", "invalid_custom_dns"},
+		{"custom_dns", "fake-ip-filter:\n  - \"" + strings.Repeat("a", 254) + "\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy: []", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"geosite:private\": 8.8.8.8", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"GeoSite:CN\": 8.8.8.8", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"geosite:geolocation-!cn\": system", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"geosite:private,+.corp.example\": 8.8.8.8", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": 127.0.0.1", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": 999.999.999.999", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"udp://[::1]:53\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": 0.0.0.0", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": localhost", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": 223.5.5.5#PROXY", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"udp://223.5.5.5:65536\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"udp://223.5.5.5:0\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"223.5.5.5:65536\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"223.5.5.5:\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"udp://[2606:4700:4700::1111]:65536\"", "invalid_custom_dns"},
+		{"custom_dns", "nameserver-policy:\n  \"+.corp.example\": \"udp://223.5.5.5:053\"", "invalid_custom_dns"},
 		{"region_overrides", []any{map[string]any{"pattern": "(?=leaf)", "region": "test"}}, "invalid_region_overrides"},
 		{"region_overrides", []any{map[string]any{"pattern": "leaf", "region": "test", "extra": true}}, "invalid_region_overrides"},
 	} {

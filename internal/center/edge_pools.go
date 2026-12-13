@@ -218,7 +218,11 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 					}
 				}
 				if len(removed) > 0 {
-					if _, err := tx.Credential.Delete().Where(credential.NodeIDIn(ids...), credential.EdgeEntryIDIn(removed...)).Exec(ctx); err != nil {
+					creds, err := tx.Credential.Query().Where(credential.NodeIDIn(ids...), credential.EdgeEntryIDIn(removed...)).All(ctx)
+					if err != nil {
+						return err
+					}
+					if err := revokeUserCredentials(ctx, tx.Client(), creds, credRevokeEdgeEntryRemoved); err != nil {
 						return err
 					}
 				}

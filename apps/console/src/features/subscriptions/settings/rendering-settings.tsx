@@ -45,7 +45,7 @@ export function RenderingSettingsFields({ value, change, inherit = false }: {
         </Field>
       </FormGrid>
       <Field label="自定义 DNS" name="custom_dns"
-        hint="填写 YAML 对象，仅受支持的安全字段会进入输出；留空使用所选 DNS 环境的默认值。">
+        hint="填写 YAML 对象，安全模式下支持追加 fake-ip-filter 与 nameserver-policy（如指向 system）及其他受支持的安全字段；留空使用所选 DNS 环境的默认值。">
         {inherit && <SwitchField label="覆盖默认 DNS 配置" checked={value.custom_dns !== undefined}
           onCheckedChange={(on) => change({ custom_dns: on ? "" : undefined })} />}
         {(!inherit || value.custom_dns !== undefined) && (

@@ -314,6 +314,76 @@ func (_c *GateCreate) SetNillableBillingNote(v *string) *GateCreate {
 	return _c
 }
 
+// SetProviderName sets the "provider_name" field.
+func (_c *GateCreate) SetProviderName(v string) *GateCreate {
+	_c.mutation.SetProviderName(v)
+	return _c
+}
+
+// SetNillableProviderName sets the "provider_name" field if the given value is not nil.
+func (_c *GateCreate) SetNillableProviderName(v *string) *GateCreate {
+	if v != nil {
+		_c.SetProviderName(*v)
+	}
+	return _c
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (_c *GateCreate) SetProviderURL(v string) *GateCreate {
+	_c.mutation.SetProviderURL(v)
+	return _c
+}
+
+// SetNillableProviderURL sets the "provider_url" field if the given value is not nil.
+func (_c *GateCreate) SetNillableProviderURL(v *string) *GateCreate {
+	if v != nil {
+		_c.SetProviderURL(*v)
+	}
+	return _c
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (_c *GateCreate) SetRenewalCycle(v string) *GateCreate {
+	_c.mutation.SetRenewalCycle(v)
+	return _c
+}
+
+// SetNillableRenewalCycle sets the "renewal_cycle" field if the given value is not nil.
+func (_c *GateCreate) SetNillableRenewalCycle(v *string) *GateCreate {
+	if v != nil {
+		_c.SetRenewalCycle(*v)
+	}
+	return _c
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (_c *GateCreate) SetRenewalAmountMinor(v int64) *GateCreate {
+	_c.mutation.SetRenewalAmountMinor(v)
+	return _c
+}
+
+// SetNillableRenewalAmountMinor sets the "renewal_amount_minor" field if the given value is not nil.
+func (_c *GateCreate) SetNillableRenewalAmountMinor(v *int64) *GateCreate {
+	if v != nil {
+		_c.SetRenewalAmountMinor(*v)
+	}
+	return _c
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (_c *GateCreate) SetRenewalCurrency(v string) *GateCreate {
+	_c.mutation.SetRenewalCurrency(v)
+	return _c
+}
+
+// SetNillableRenewalCurrency sets the "renewal_currency" field if the given value is not nil.
+func (_c *GateCreate) SetNillableRenewalCurrency(v *string) *GateCreate {
+	if v != nil {
+		_c.SetRenewalCurrency(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *GateCreate) SetCreatedAt(v time.Time) *GateCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -423,6 +493,22 @@ func (_c *GateCreate) defaults() {
 		v := gate.DefaultBillingNote
 		_c.mutation.SetBillingNote(v)
 	}
+	if _, ok := _c.mutation.ProviderName(); !ok {
+		v := gate.DefaultProviderName
+		_c.mutation.SetProviderName(v)
+	}
+	if _, ok := _c.mutation.ProviderURL(); !ok {
+		v := gate.DefaultProviderURL
+		_c.mutation.SetProviderURL(v)
+	}
+	if _, ok := _c.mutation.RenewalCycle(); !ok {
+		v := gate.DefaultRenewalCycle
+		_c.mutation.SetRenewalCycle(v)
+	}
+	if _, ok := _c.mutation.RenewalCurrency(); !ok {
+		v := gate.DefaultRenewalCurrency
+		_c.mutation.SetRenewalCurrency(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := gate.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -505,6 +591,26 @@ func (_c *GateCreate) check() error {
 	if v, ok := _c.mutation.BillingNote(); ok {
 		if err := gate.BillingNoteValidator(v); err != nil {
 			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Gate.billing_note": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.ProviderName(); ok {
+		if err := gate.ProviderNameValidator(v); err != nil {
+			return &ValidationError{Name: "provider_name", err: fmt.Errorf(`ent: validator failed for field "Gate.provider_name": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.ProviderURL(); ok {
+		if err := gate.ProviderURLValidator(v); err != nil {
+			return &ValidationError{Name: "provider_url", err: fmt.Errorf(`ent: validator failed for field "Gate.provider_url": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.RenewalCycle(); ok {
+		if err := gate.RenewalCycleValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_cycle", err: fmt.Errorf(`ent: validator failed for field "Gate.renewal_cycle": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.RenewalCurrency(); ok {
+		if err := gate.RenewalCurrencyValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_currency", err: fmt.Errorf(`ent: validator failed for field "Gate.renewal_currency": %w`, err)}
 		}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
@@ -640,6 +746,26 @@ func (_c *GateCreate) createSpec() (*Gate, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.BillingNote(); ok {
 		_spec.SetField(gate.FieldBillingNote, field.TypeString, value)
 		_node.BillingNote = value
+	}
+	if value, ok := _c.mutation.ProviderName(); ok {
+		_spec.SetField(gate.FieldProviderName, field.TypeString, value)
+		_node.ProviderName = value
+	}
+	if value, ok := _c.mutation.ProviderURL(); ok {
+		_spec.SetField(gate.FieldProviderURL, field.TypeString, value)
+		_node.ProviderURL = value
+	}
+	if value, ok := _c.mutation.RenewalCycle(); ok {
+		_spec.SetField(gate.FieldRenewalCycle, field.TypeString, value)
+		_node.RenewalCycle = value
+	}
+	if value, ok := _c.mutation.RenewalAmountMinor(); ok {
+		_spec.SetField(gate.FieldRenewalAmountMinor, field.TypeInt64, value)
+		_node.RenewalAmountMinor = &value
+	}
+	if value, ok := _c.mutation.RenewalCurrency(); ok {
+		_spec.SetField(gate.FieldRenewalCurrency, field.TypeString, value)
+		_node.RenewalCurrency = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(gate.FieldCreatedAt, field.TypeTime, value)
@@ -1096,6 +1222,102 @@ func (u *GateUpsert) SetBillingNote(v string) *GateUpsert {
 // UpdateBillingNote sets the "billing_note" field to the value that was provided on create.
 func (u *GateUpsert) UpdateBillingNote() *GateUpsert {
 	u.SetExcluded(gate.FieldBillingNote)
+	return u
+}
+
+// SetProviderName sets the "provider_name" field.
+func (u *GateUpsert) SetProviderName(v string) *GateUpsert {
+	u.Set(gate.FieldProviderName, v)
+	return u
+}
+
+// UpdateProviderName sets the "provider_name" field to the value that was provided on create.
+func (u *GateUpsert) UpdateProviderName() *GateUpsert {
+	u.SetExcluded(gate.FieldProviderName)
+	return u
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (u *GateUpsert) ClearProviderName() *GateUpsert {
+	u.SetNull(gate.FieldProviderName)
+	return u
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (u *GateUpsert) SetProviderURL(v string) *GateUpsert {
+	u.Set(gate.FieldProviderURL, v)
+	return u
+}
+
+// UpdateProviderURL sets the "provider_url" field to the value that was provided on create.
+func (u *GateUpsert) UpdateProviderURL() *GateUpsert {
+	u.SetExcluded(gate.FieldProviderURL)
+	return u
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (u *GateUpsert) ClearProviderURL() *GateUpsert {
+	u.SetNull(gate.FieldProviderURL)
+	return u
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (u *GateUpsert) SetRenewalCycle(v string) *GateUpsert {
+	u.Set(gate.FieldRenewalCycle, v)
+	return u
+}
+
+// UpdateRenewalCycle sets the "renewal_cycle" field to the value that was provided on create.
+func (u *GateUpsert) UpdateRenewalCycle() *GateUpsert {
+	u.SetExcluded(gate.FieldRenewalCycle)
+	return u
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (u *GateUpsert) ClearRenewalCycle() *GateUpsert {
+	u.SetNull(gate.FieldRenewalCycle)
+	return u
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (u *GateUpsert) SetRenewalAmountMinor(v int64) *GateUpsert {
+	u.Set(gate.FieldRenewalAmountMinor, v)
+	return u
+}
+
+// UpdateRenewalAmountMinor sets the "renewal_amount_minor" field to the value that was provided on create.
+func (u *GateUpsert) UpdateRenewalAmountMinor() *GateUpsert {
+	u.SetExcluded(gate.FieldRenewalAmountMinor)
+	return u
+}
+
+// AddRenewalAmountMinor adds v to the "renewal_amount_minor" field.
+func (u *GateUpsert) AddRenewalAmountMinor(v int64) *GateUpsert {
+	u.Add(gate.FieldRenewalAmountMinor, v)
+	return u
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (u *GateUpsert) ClearRenewalAmountMinor() *GateUpsert {
+	u.SetNull(gate.FieldRenewalAmountMinor)
+	return u
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (u *GateUpsert) SetRenewalCurrency(v string) *GateUpsert {
+	u.Set(gate.FieldRenewalCurrency, v)
+	return u
+}
+
+// UpdateRenewalCurrency sets the "renewal_currency" field to the value that was provided on create.
+func (u *GateUpsert) UpdateRenewalCurrency() *GateUpsert {
+	u.SetExcluded(gate.FieldRenewalCurrency)
+	return u
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (u *GateUpsert) ClearRenewalCurrency() *GateUpsert {
+	u.SetNull(gate.FieldRenewalCurrency)
 	return u
 }
 
@@ -1610,6 +1832,118 @@ func (u *GateUpsertOne) SetBillingNote(v string) *GateUpsertOne {
 func (u *GateUpsertOne) UpdateBillingNote() *GateUpsertOne {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateBillingNote()
+	})
+}
+
+// SetProviderName sets the "provider_name" field.
+func (u *GateUpsertOne) SetProviderName(v string) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetProviderName(v)
+	})
+}
+
+// UpdateProviderName sets the "provider_name" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateProviderName() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateProviderName()
+	})
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (u *GateUpsertOne) ClearProviderName() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearProviderName()
+	})
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (u *GateUpsertOne) SetProviderURL(v string) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetProviderURL(v)
+	})
+}
+
+// UpdateProviderURL sets the "provider_url" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateProviderURL() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateProviderURL()
+	})
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (u *GateUpsertOne) ClearProviderURL() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearProviderURL()
+	})
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (u *GateUpsertOne) SetRenewalCycle(v string) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRenewalCycle(v)
+	})
+}
+
+// UpdateRenewalCycle sets the "renewal_cycle" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateRenewalCycle() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRenewalCycle()
+	})
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (u *GateUpsertOne) ClearRenewalCycle() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearRenewalCycle()
+	})
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (u *GateUpsertOne) SetRenewalAmountMinor(v int64) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRenewalAmountMinor(v)
+	})
+}
+
+// AddRenewalAmountMinor adds v to the "renewal_amount_minor" field.
+func (u *GateUpsertOne) AddRenewalAmountMinor(v int64) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.AddRenewalAmountMinor(v)
+	})
+}
+
+// UpdateRenewalAmountMinor sets the "renewal_amount_minor" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateRenewalAmountMinor() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRenewalAmountMinor()
+	})
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (u *GateUpsertOne) ClearRenewalAmountMinor() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearRenewalAmountMinor()
+	})
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (u *GateUpsertOne) SetRenewalCurrency(v string) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRenewalCurrency(v)
+	})
+}
+
+// UpdateRenewalCurrency sets the "renewal_currency" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateRenewalCurrency() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRenewalCurrency()
+	})
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (u *GateUpsertOne) ClearRenewalCurrency() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearRenewalCurrency()
 	})
 }
 
@@ -2290,6 +2624,118 @@ func (u *GateUpsertBulk) SetBillingNote(v string) *GateUpsertBulk {
 func (u *GateUpsertBulk) UpdateBillingNote() *GateUpsertBulk {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateBillingNote()
+	})
+}
+
+// SetProviderName sets the "provider_name" field.
+func (u *GateUpsertBulk) SetProviderName(v string) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetProviderName(v)
+	})
+}
+
+// UpdateProviderName sets the "provider_name" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateProviderName() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateProviderName()
+	})
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (u *GateUpsertBulk) ClearProviderName() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearProviderName()
+	})
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (u *GateUpsertBulk) SetProviderURL(v string) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetProviderURL(v)
+	})
+}
+
+// UpdateProviderURL sets the "provider_url" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateProviderURL() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateProviderURL()
+	})
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (u *GateUpsertBulk) ClearProviderURL() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearProviderURL()
+	})
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (u *GateUpsertBulk) SetRenewalCycle(v string) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRenewalCycle(v)
+	})
+}
+
+// UpdateRenewalCycle sets the "renewal_cycle" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateRenewalCycle() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRenewalCycle()
+	})
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (u *GateUpsertBulk) ClearRenewalCycle() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearRenewalCycle()
+	})
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (u *GateUpsertBulk) SetRenewalAmountMinor(v int64) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRenewalAmountMinor(v)
+	})
+}
+
+// AddRenewalAmountMinor adds v to the "renewal_amount_minor" field.
+func (u *GateUpsertBulk) AddRenewalAmountMinor(v int64) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.AddRenewalAmountMinor(v)
+	})
+}
+
+// UpdateRenewalAmountMinor sets the "renewal_amount_minor" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateRenewalAmountMinor() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRenewalAmountMinor()
+	})
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (u *GateUpsertBulk) ClearRenewalAmountMinor() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearRenewalAmountMinor()
+	})
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (u *GateUpsertBulk) SetRenewalCurrency(v string) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRenewalCurrency(v)
+	})
+}
+
+// UpdateRenewalCurrency sets the "renewal_currency" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateRenewalCurrency() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRenewalCurrency()
+	})
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (u *GateUpsertBulk) ClearRenewalCurrency() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearRenewalCurrency()
 	})
 }
 

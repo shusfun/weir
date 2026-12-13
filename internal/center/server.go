@@ -230,6 +230,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 	}
 	go s.maintenance(ctx)
 	s.StartRecommendationRefresher(ctx)
+	go s.StartTelegramPoller(ctx)
 	go s.superviseDSH(ctx)
 }
 
@@ -279,6 +280,7 @@ func (s *Server) maintenance(ctx context.Context) {
 					note("reclaim-budgets", s.ReclaimStaleBudgets(ctx, now))
 					note("renew-certs", s.RenewCerts(ctx, now))
 					note("prune-samples", s.PruneSamples(ctx, now))
+					note("rollout-timeout", s.CheckRolloutTimeouts(ctx, now))
 					s.CheckReachabilityAll(ctx, now)
 					go s.resumePendingNodeProbes(context.WithoutCancel(ctx))
 					go s.resumePendingExits(context.WithoutCancel(ctx))
@@ -450,6 +452,8 @@ func (s *Server) Router() *gin.Engine {
 	auth.POST("/security/password", s.changePassword)
 	s.sessionRoutes(auth)
 	s.appearanceRoutes(auth)
+	s.announcementReadRoutes(auth)
+	s.searchRoutes(auth)
 	s.passkeyRoutes(ready, auth)
 	admin := auth.Group("/admin")
 	admin.Use(s.auditProxyDenied, requireAdmin)
@@ -489,6 +493,8 @@ func (s *Server) Router() *gin.Engine {
 	s.originRoutes(admin)
 	s.mailRoutes(ready, admin)
 	s.notifyRoutes(admin)
+	s.deletePreviewRoutes(admin)
+	s.rolloutRoutes(admin)
 	s.extRoutes(r, admin)
 
 	r.NoRoute(s.spa)

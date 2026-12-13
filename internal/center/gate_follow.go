@@ -119,9 +119,23 @@ func (s *Server) releaseTarget(ctx context.Context, arch string, wait bool) *con
 	return t
 }
 
-// heartbeatRelease 决定心跳回复里要不要带 Release：版本相同、或单机的本机 Gate（在中心进程里运行，随中心一起更新）不带。
+func (s *Server) releaseTargetForVersion(ctx context.Context, arch, targetVersion string, wait bool) *contracts.ReleaseTarget {
+	if targetVersion == "" || targetVersion == buildinfo.Version {
+		return s.releaseTarget(ctx, arch, wait)
+	}
+	return &contracts.ReleaseTarget{Version: targetVersion}
+}
+
+// heartbeatRelease 决定心跳回复里要不要带 Release：版本相同、或单机的本机 Gate（在中心进程里运行，随中心一起更新）不带；
+// 配置存储就绪时按持久化灰度滚动状态机（gate-rollout）受控下发。
 func (s *Server) heartbeatRelease(ctx context.Context, g *ent.Gate, version string) *contracts.ReleaseTarget {
-	if s.Config.GateUpdatesPaused || version == buildinfo.Version || colocated(g) {
+	if s == nil || g == nil || s.Config.GateUpdatesPaused || colocated(g) {
+		return nil
+	}
+	if s.Store != nil {
+		return s.gateRolloutHeartbeatTarget(ctx, g, version, time.Now().UTC())
+	}
+	if version == buildinfo.Version {
 		return nil
 	}
 	return s.releaseTarget(ctx, g.Arch, false)

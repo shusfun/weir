@@ -14,6 +14,7 @@ import { date } from "../lib/models";
 import { useConsoleContext } from "../lib/console-context";
 import { ObjectLink } from "./object-link";
 import { State } from "./feedback";
+import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 
 interface DeleteObject { id: number; name: string }
 interface DeleteImpact {
@@ -196,6 +197,7 @@ const refreshKeys = [
 
 function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void; onDeleted?: () => void }) {
   const client = useQueryClient();
+  const { masked } = usePrivacy();
   const [confirmName, setConfirmName] = useState("");
   const [result, setResult] = useState<DeleteResult | null>(null);
   const notifiedDeleted = useRef(false);
@@ -356,8 +358,8 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
                     ? "单机版托管内核运行在 weir-helper.service 进程树内（由控制中心进程直接拉起），如需确认本机是否已停止托管内核，可运行下方只读状态检查命令（不会修改或删除中心与本地数据）："
                     : "托管内核运行在 weir-helper.service 进程树内（weir-gate.service 为常驻代理进程）。如需确认执行端是否已停止托管内核或核对拦截日志，可登录对应主机运行下方只读检查命令（不会修改或删除中心与本地数据）："}
                 </span>
-                {verifyCmd && <CopyField label="核查托管内核进程树（只读）" value={verifyCmd} />}
-                {!isColocated && verifyLogCmd && <CopyField label="核查撤销拦截日志（只读）" value={verifyLogCmd} />}
+                {verifyCmd && <CopyField label="核查托管内核进程树（只读）" value={verifyCmd} displayValue={maskSensitiveText(verifyCmd, masked)} />}
+                {!isColocated && verifyLogCmd && <CopyField label="核查撤销拦截日志（只读）" value={verifyLogCmd} displayValue={maskSensitiveText(verifyLogCmd, masked)} />}
               </div>
             )}
 
@@ -366,7 +368,7 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
                 <Notice tone="warn">
                   仅当需要将本 VPS 连同代理执行端彻底从远程主机移除时才运行下方卸载命令；命令包含 <code className="font-mono">--purge</code>，会清除该执行端配置与本地数据。
                 </Notice>
-                <CopyField label="彻底卸载远程 VPS 服务命令" value={cmd} />
+                <CopyField label="彻底卸载远程 VPS 服务命令" value={cmd} displayValue={maskSensitiveText(cmd, masked)} />
               </div>
             )}
           </div>
@@ -504,7 +506,7 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
                   <span className="text-meta text-[var(--weir-ink-2)]">
                     彻底卸载远程 VPS 服务命令（仅需移除整台远程执行端时使用，含 <code className="font-mono">--purge</code> 会清除配置与本地数据；删除后仍可在结果页复制）：
                   </span>
-                  <CopyField label="彻底卸载远程 VPS 服务命令" value={p.uninstall_command} />
+                  <CopyField label="彻底卸载远程 VPS 服务命令" value={p.uninstall_command} displayValue={maskSensitiveText(p.uninstall_command, masked)} />
                 </div>
               )}
 

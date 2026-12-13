@@ -440,6 +440,113 @@ func (_u *GateUpdate) SetNillableBillingNote(v *string) *GateUpdate {
 	return _u
 }
 
+// SetProviderName sets the "provider_name" field.
+func (_u *GateUpdate) SetProviderName(v string) *GateUpdate {
+	_u.mutation.SetProviderName(v)
+	return _u
+}
+
+// SetNillableProviderName sets the "provider_name" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableProviderName(v *string) *GateUpdate {
+	if v != nil {
+		_u.SetProviderName(*v)
+	}
+	return _u
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (_u *GateUpdate) ClearProviderName() *GateUpdate {
+	_u.mutation.ClearProviderName()
+	return _u
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (_u *GateUpdate) SetProviderURL(v string) *GateUpdate {
+	_u.mutation.SetProviderURL(v)
+	return _u
+}
+
+// SetNillableProviderURL sets the "provider_url" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableProviderURL(v *string) *GateUpdate {
+	if v != nil {
+		_u.SetProviderURL(*v)
+	}
+	return _u
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (_u *GateUpdate) ClearProviderURL() *GateUpdate {
+	_u.mutation.ClearProviderURL()
+	return _u
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (_u *GateUpdate) SetRenewalCycle(v string) *GateUpdate {
+	_u.mutation.SetRenewalCycle(v)
+	return _u
+}
+
+// SetNillableRenewalCycle sets the "renewal_cycle" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableRenewalCycle(v *string) *GateUpdate {
+	if v != nil {
+		_u.SetRenewalCycle(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (_u *GateUpdate) ClearRenewalCycle() *GateUpdate {
+	_u.mutation.ClearRenewalCycle()
+	return _u
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (_u *GateUpdate) SetRenewalAmountMinor(v int64) *GateUpdate {
+	_u.mutation.ResetRenewalAmountMinor()
+	_u.mutation.SetRenewalAmountMinor(v)
+	return _u
+}
+
+// SetNillableRenewalAmountMinor sets the "renewal_amount_minor" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableRenewalAmountMinor(v *int64) *GateUpdate {
+	if v != nil {
+		_u.SetRenewalAmountMinor(*v)
+	}
+	return _u
+}
+
+// AddRenewalAmountMinor adds value to the "renewal_amount_minor" field.
+func (_u *GateUpdate) AddRenewalAmountMinor(v int64) *GateUpdate {
+	_u.mutation.AddRenewalAmountMinor(v)
+	return _u
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (_u *GateUpdate) ClearRenewalAmountMinor() *GateUpdate {
+	_u.mutation.ClearRenewalAmountMinor()
+	return _u
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (_u *GateUpdate) SetRenewalCurrency(v string) *GateUpdate {
+	_u.mutation.SetRenewalCurrency(v)
+	return _u
+}
+
+// SetNillableRenewalCurrency sets the "renewal_currency" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableRenewalCurrency(v *string) *GateUpdate {
+	if v != nil {
+		_u.SetRenewalCurrency(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (_u *GateUpdate) ClearRenewalCurrency() *GateUpdate {
+	_u.mutation.ClearRenewalCurrency()
+	return _u
+}
+
 // Mutation returns the GateMutation object of the builder.
 func (_u *GateUpdate) Mutation() *GateMutation {
 	return _u.mutation
@@ -497,6 +604,26 @@ func (_u *GateUpdate) check() error {
 	if v, ok := _u.mutation.BillingNote(); ok {
 		if err := gate.BillingNoteValidator(v); err != nil {
 			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Gate.billing_note": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProviderName(); ok {
+		if err := gate.ProviderNameValidator(v); err != nil {
+			return &ValidationError{Name: "provider_name", err: fmt.Errorf(`ent: validator failed for field "Gate.provider_name": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProviderURL(); ok {
+		if err := gate.ProviderURLValidator(v); err != nil {
+			return &ValidationError{Name: "provider_url", err: fmt.Errorf(`ent: validator failed for field "Gate.provider_url": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCycle(); ok {
+		if err := gate.RenewalCycleValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_cycle", err: fmt.Errorf(`ent: validator failed for field "Gate.renewal_cycle": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCurrency(); ok {
+		if err := gate.RenewalCurrencyValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_currency", err: fmt.Errorf(`ent: validator failed for field "Gate.renewal_currency": %w`, err)}
 		}
 	}
 	return nil
@@ -647,6 +774,39 @@ func (_u *GateUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.BillingNote(); ok {
 		_spec.SetField(gate.FieldBillingNote, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ProviderName(); ok {
+		_spec.SetField(gate.FieldProviderName, field.TypeString, value)
+	}
+	if _u.mutation.ProviderNameCleared() {
+		_spec.ClearField(gate.FieldProviderName, field.TypeString)
+	}
+	if value, ok := _u.mutation.ProviderURL(); ok {
+		_spec.SetField(gate.FieldProviderURL, field.TypeString, value)
+	}
+	if _u.mutation.ProviderURLCleared() {
+		_spec.ClearField(gate.FieldProviderURL, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalCycle(); ok {
+		_spec.SetField(gate.FieldRenewalCycle, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCycleCleared() {
+		_spec.ClearField(gate.FieldRenewalCycle, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalAmountMinor(); ok {
+		_spec.SetField(gate.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRenewalAmountMinor(); ok {
+		_spec.AddField(gate.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if _u.mutation.RenewalAmountMinorCleared() {
+		_spec.ClearField(gate.FieldRenewalAmountMinor, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.RenewalCurrency(); ok {
+		_spec.SetField(gate.FieldRenewalCurrency, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCurrencyCleared() {
+		_spec.ClearField(gate.FieldRenewalCurrency, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -1080,6 +1240,113 @@ func (_u *GateUpdateOne) SetNillableBillingNote(v *string) *GateUpdateOne {
 	return _u
 }
 
+// SetProviderName sets the "provider_name" field.
+func (_u *GateUpdateOne) SetProviderName(v string) *GateUpdateOne {
+	_u.mutation.SetProviderName(v)
+	return _u
+}
+
+// SetNillableProviderName sets the "provider_name" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableProviderName(v *string) *GateUpdateOne {
+	if v != nil {
+		_u.SetProviderName(*v)
+	}
+	return _u
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (_u *GateUpdateOne) ClearProviderName() *GateUpdateOne {
+	_u.mutation.ClearProviderName()
+	return _u
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (_u *GateUpdateOne) SetProviderURL(v string) *GateUpdateOne {
+	_u.mutation.SetProviderURL(v)
+	return _u
+}
+
+// SetNillableProviderURL sets the "provider_url" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableProviderURL(v *string) *GateUpdateOne {
+	if v != nil {
+		_u.SetProviderURL(*v)
+	}
+	return _u
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (_u *GateUpdateOne) ClearProviderURL() *GateUpdateOne {
+	_u.mutation.ClearProviderURL()
+	return _u
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (_u *GateUpdateOne) SetRenewalCycle(v string) *GateUpdateOne {
+	_u.mutation.SetRenewalCycle(v)
+	return _u
+}
+
+// SetNillableRenewalCycle sets the "renewal_cycle" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableRenewalCycle(v *string) *GateUpdateOne {
+	if v != nil {
+		_u.SetRenewalCycle(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (_u *GateUpdateOne) ClearRenewalCycle() *GateUpdateOne {
+	_u.mutation.ClearRenewalCycle()
+	return _u
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (_u *GateUpdateOne) SetRenewalAmountMinor(v int64) *GateUpdateOne {
+	_u.mutation.ResetRenewalAmountMinor()
+	_u.mutation.SetRenewalAmountMinor(v)
+	return _u
+}
+
+// SetNillableRenewalAmountMinor sets the "renewal_amount_minor" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableRenewalAmountMinor(v *int64) *GateUpdateOne {
+	if v != nil {
+		_u.SetRenewalAmountMinor(*v)
+	}
+	return _u
+}
+
+// AddRenewalAmountMinor adds value to the "renewal_amount_minor" field.
+func (_u *GateUpdateOne) AddRenewalAmountMinor(v int64) *GateUpdateOne {
+	_u.mutation.AddRenewalAmountMinor(v)
+	return _u
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (_u *GateUpdateOne) ClearRenewalAmountMinor() *GateUpdateOne {
+	_u.mutation.ClearRenewalAmountMinor()
+	return _u
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (_u *GateUpdateOne) SetRenewalCurrency(v string) *GateUpdateOne {
+	_u.mutation.SetRenewalCurrency(v)
+	return _u
+}
+
+// SetNillableRenewalCurrency sets the "renewal_currency" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableRenewalCurrency(v *string) *GateUpdateOne {
+	if v != nil {
+		_u.SetRenewalCurrency(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (_u *GateUpdateOne) ClearRenewalCurrency() *GateUpdateOne {
+	_u.mutation.ClearRenewalCurrency()
+	return _u
+}
+
 // Mutation returns the GateMutation object of the builder.
 func (_u *GateUpdateOne) Mutation() *GateMutation {
 	return _u.mutation
@@ -1150,6 +1417,26 @@ func (_u *GateUpdateOne) check() error {
 	if v, ok := _u.mutation.BillingNote(); ok {
 		if err := gate.BillingNoteValidator(v); err != nil {
 			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Gate.billing_note": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProviderName(); ok {
+		if err := gate.ProviderNameValidator(v); err != nil {
+			return &ValidationError{Name: "provider_name", err: fmt.Errorf(`ent: validator failed for field "Gate.provider_name": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProviderURL(); ok {
+		if err := gate.ProviderURLValidator(v); err != nil {
+			return &ValidationError{Name: "provider_url", err: fmt.Errorf(`ent: validator failed for field "Gate.provider_url": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCycle(); ok {
+		if err := gate.RenewalCycleValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_cycle", err: fmt.Errorf(`ent: validator failed for field "Gate.renewal_cycle": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCurrency(); ok {
+		if err := gate.RenewalCurrencyValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_currency", err: fmt.Errorf(`ent: validator failed for field "Gate.renewal_currency": %w`, err)}
 		}
 	}
 	return nil
@@ -1317,6 +1604,39 @@ func (_u *GateUpdateOne) sqlSave(ctx context.Context) (_node *Gate, err error) {
 	}
 	if value, ok := _u.mutation.BillingNote(); ok {
 		_spec.SetField(gate.FieldBillingNote, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ProviderName(); ok {
+		_spec.SetField(gate.FieldProviderName, field.TypeString, value)
+	}
+	if _u.mutation.ProviderNameCleared() {
+		_spec.ClearField(gate.FieldProviderName, field.TypeString)
+	}
+	if value, ok := _u.mutation.ProviderURL(); ok {
+		_spec.SetField(gate.FieldProviderURL, field.TypeString, value)
+	}
+	if _u.mutation.ProviderURLCleared() {
+		_spec.ClearField(gate.FieldProviderURL, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalCycle(); ok {
+		_spec.SetField(gate.FieldRenewalCycle, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCycleCleared() {
+		_spec.ClearField(gate.FieldRenewalCycle, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalAmountMinor(); ok {
+		_spec.SetField(gate.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRenewalAmountMinor(); ok {
+		_spec.AddField(gate.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if _u.mutation.RenewalAmountMinorCleared() {
+		_spec.ClearField(gate.FieldRenewalAmountMinor, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.RenewalCurrency(); ok {
+		_spec.SetField(gate.FieldRenewalCurrency, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCurrencyCleared() {
+		_spec.ClearField(gate.FieldRenewalCurrency, field.TypeString)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &Gate{config: _u.config}

@@ -36,6 +36,7 @@ import { ObjectLink, dataObject } from "../components/object-link";
 import { parseTarget } from "../lib/objects";
 import { field, useConsoleContext } from "../lib/console-context";
 import { describeResult, originOf, originText, resultLabels } from "../lib/audit-view";
+import { formatDisplayIP, maskSensitiveText, usePrivacy } from "../lib/privacy";
 
 type Audit = {
   id: number;
@@ -53,6 +54,7 @@ type Audit = {
 const resultTones: Record<string, "ok" | "bad" | "warn"> = { ok: "ok", denied: "bad", failed: "bad", queued: "warn" };
 // 地址栏：?q= 是筛选（如从对象跳过来看它的记录：?q=node:12），?audit=编号 打开这条记录的详情。
 export function AuditPage() {
+  const { masked } = usePrivacy();
   const [url, setUrl] = useSearchParams();
   const [search, setSearch] = useState(url.get("q") ?? "");
   const [result, setResult] = useState("all");
@@ -150,13 +152,14 @@ export function AuditPage() {
               <TableBody>
                 {query.data.items.map((item) => {
                   const code = resultCode(item.result);
+                  const desc = describeResult(item.result, (s) => maskSensitiveText(s, masked));
                   return (
                     <TableRow key={item.id} {...dataObject({ type: "audit", id: item.id })} onClick={() => openDetail(item)}>
                       <TableCell className="font-[family-name:var(--weir-mono)]">{new Date(item.created_at).toLocaleTimeString("zh-CN", { hour12: false })}</TableCell>
                       <TableCell><AuditOrigin item={item} /></TableCell>
-                      <TableCell>{item.action_label}</TableCell>
-                      <TableCell>{parseTarget(item.target) ? <AuditTarget item={item} /> : <span className="text-[var(--weir-ink-3)]">{item.target_name || "—"}</span>}</TableCell>
-                      <TableCell>{code === "ok" ? <span className="text-meta text-[var(--weir-ink-3)]">成功</span> : <Badge variant="soft" tone={resultTones[code] ?? "neutral"}>{describeResult(item.result).label}</Badge>}</TableCell>
+                      <TableCell>{maskSensitiveText(item.action_label, masked)}</TableCell>
+                      <TableCell>{parseTarget(item.target) ? <AuditTarget item={item} /> : <span className="text-[var(--weir-ink-3)]">{item.target_name ? maskSensitiveText(item.target_name, masked) : "—"}</span>}</TableCell>
+                      <TableCell>{code === "ok" ? <span className="text-meta text-[var(--weir-ink-3)]">成功</span> : <Badge variant="soft" tone={resultTones[code] ?? "neutral"}>{desc.label}</Badge>}</TableCell>
                       <TableCell>{restarted(item) ? <Badge variant="soft" tone="warn">重启了内核</Badge> : <span className="text-meta text-[var(--weir-ink-3)]">—</span>}</TableCell>
                     </TableRow>
                   );
@@ -178,43 +181,46 @@ export function AuditPage() {
           <DialogTitle>审计记录 #{detail?.id ?? detailId}</DialogTitle>
           <DialogDescription>此记录描述操作请求的结果；异步任务是否生效须查看执行回执。</DialogDescription>
           {!detail && (one.error ? <State error={one.error} onRetry={() => one.refetch()} /> : <State empty="没有这条记录" detail="编号不存在，或已超出保留期。" />)}
-          {detail && (
-            <div className="stack">
-              <div className="detail-grid">
-                <div>
-                  <span>操作</span>
-                  <strong>{detail.action_label}</strong>
+          {detail && (() => {
+            const desc = describeResult(detail.result, (s) => maskSensitiveText(s, masked));
+            return (
+              <div className="stack">
+                <div className="detail-grid">
+                  <div>
+                    <span>操作</span>
+                    <strong>{maskSensitiveText(detail.action_label, masked)}</strong>
+                  </div>
+                  <div>
+                    <span>结果</span>
+                    <strong>{[desc.label, ...desc.extras].join(" · ")}</strong>
+                  </div>
+                  <div>
+                    <span>发起方</span>
+                    <strong>{originText[originOf(detail).kind]}</strong>
+                  </div>
+                  <div>
+                    <span>{originOf(detail).kind === "dsh-confirmed" ? "确认人" : "操作者"}</span>
+                    <strong>{detail.actor ? <ObjectLink to={{ type: "user", id: detail.actor, name: maskSensitiveText(detail.actor_name, masked) }} /> : "无"}</strong>
+                  </div>
+                  <div>
+                    <span>来源 IP</span>
+                    <strong>{formatDisplayIP(detail.ip, masked)}</strong>
+                  </div>
+                  <div>
+                    <span>目标</span>
+                    <strong className="break-all">{detail.target ? <AuditTarget item={detail} /> : "未指定"}</strong>
+                  </div>
+                  <div>
+                    <span>时间</span>
+                    <strong>{date(detail.created_at)}</strong>
+                  </div>
                 </div>
-                <div>
-                  <span>结果</span>
-                  <strong>{[describeResult(detail.result).label, ...describeResult(detail.result).extras].join(" · ")}</strong>
-                </div>
-                <div>
-                  <span>发起方</span>
-                  <strong>{originText[originOf(detail).kind]}</strong>
-                </div>
-                <div>
-                  <span>{originOf(detail).kind === "dsh-confirmed" ? "确认人" : "操作者"}</span>
-                  <strong>{detail.actor ? <ObjectLink to={{ type: "user", id: detail.actor, name: detail.actor_name }} /> : "无"}</strong>
-                </div>
-                <div>
-                  <span>来源 IP</span>
-                  <strong>{detail.ip || "未知"}</strong>
-                </div>
-                <div>
-                  <span>目标</span>
-                  <strong className="break-all">{detail.target ? <AuditTarget item={detail} /> : "未指定"}</strong>
-                </div>
-                <div>
-                  <span>时间</span>
-                  <strong>{date(detail.created_at)}</strong>
-                </div>
+                <Collapsible title="原始记录">
+                  <CodeBlock className="whitespace-pre-wrap break-all text-meta">{`操作代码 ${detail.action}\n结果原文 ${detail.result ? maskSensitiveText(detail.result, masked) : "未记录"}\n目标代码 ${detail.target ? maskSensitiveText(detail.target, masked) : "未指定"}\n关联编号 ${detail.trace_id || "旧记录未保存"}`}</CodeBlock>
+                </Collapsible>
               </div>
-              <Collapsible title="原始记录">
-                <CodeBlock className="whitespace-pre-wrap break-all text-meta">{`操作代码 ${detail.action}\n结果原文 ${detail.result || "未记录"}\n目标代码 ${detail.target || "未指定"}\n关联编号 ${detail.trace_id || "旧记录未保存"}`}</CodeBlock>
-              </Collapsible>
-            </div>
-          )}
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>
@@ -223,15 +229,19 @@ export function AuditPage() {
 
 // AuditOrigin：区分 dsh 起草（经管理员确认 / 自动执行）、管理员本人与系统任务
 function AuditOrigin({ item }: { item: Audit }) {
+  const { masked } = usePrivacy();
   const origin = originOf(item);
-  if (origin.kind === "dsh-confirmed" || origin.kind === "dsh-auto") return <Badge variant="soft" tone={origin.kind === "dsh-auto" ? "warn" : "info"}>{origin.label}</Badge>;
-  return origin.kind === "system" ? <span className="text-[var(--weir-ink-3)]">系统</span> : <>{origin.label}</>;
+  const label = maskSensitiveText(origin.label, masked);
+  if (origin.kind === "dsh-confirmed" || origin.kind === "dsh-auto") return <Badge variant="soft" tone={origin.kind === "dsh-auto" ? "warn" : "info"}>{label}</Badge>;
+  return origin.kind === "system" ? <span className="text-[var(--weir-ink-3)]">系统</span> : <>{label}</>;
 }
 
 // AuditTarget：显示对象名称；目标是「类型:编号」时可以点过去，对象已删除时打开后会如实提示。
 function AuditTarget({ item }: { item: Audit }) {
+  const { masked } = usePrivacy();
   const ref = parseTarget(item.target);
-  return ref ? <ObjectLink to={ref}>{item.target_name}</ObjectLink> : <>{item.target_name}</>;
+  const name = maskSensitiveText(item.target_name, masked);
+  return ref ? <ObjectLink to={{ ...ref, name }}>{name}</ObjectLink> : <>{name}</>;
 }
 
 // 只有审计里明确写了重启内核的操作才算「对内核有影响」；其余写 —，不猜。

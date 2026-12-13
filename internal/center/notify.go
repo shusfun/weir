@@ -27,16 +27,18 @@ const notifyKey = "notify"
 
 // NotifySettings 是通知设置；Bot Token 加密保存、只写不读。
 type NotifySettings struct {
-	Enabled      bool   `json:"enabled"`
-	BotToken     string `json:"bot_token,omitempty"`
-	ChatID       string `json:"chat_id"`
-	APIBase      string `json:"api_base"` // 默认 https://api.telegram.org，可填自建反代
-	GateOffline  bool   `json:"gate_offline"`
-	UserQuota    int    `json:"user_quota_percent"` // 用户用量达到该百分比时提醒，0 关闭
-	UserExpiry   int    `json:"user_expiry_days"`   // 用户到期前若干天提醒，0 关闭
-	SourceExpiry int    `json:"source_expiry_days"` // 订阅源（机场）到期前若干天提醒，0 关闭
-	GateExpiry   *int   `json:"gate_expiry_days"`   // VPS 到期前若干天提醒，nil 默认 3，0 关闭
-	ExitExpiry   *int   `json:"exit_expiry_days"`   // 外部出口到期前若干天提醒，nil 默认 3，0 关闭
+	Enabled            bool    `json:"enabled"`
+	BotToken           string  `json:"bot_token,omitempty"`
+	ChatID             string  `json:"chat_id"`
+	APIBase            string  `json:"api_base"` // 默认 https://api.telegram.org，可填自建反代
+	GateOffline        bool    `json:"gate_offline"`
+	UserQuota          int     `json:"user_quota_percent"` // 用户用量达到该百分比时提醒，0 关闭
+	UserExpiry         int     `json:"user_expiry_days"`   // 用户到期前若干天提醒，0 关闭
+	SourceExpiry       int     `json:"source_expiry_days"` // 订阅源（机场）到期前若干天提醒，0 关闭
+	GateExpiry         *int    `json:"gate_expiry_days"`   // VPS 到期前若干天提醒，nil 默认 3，0 关闭
+	ExitExpiry         *int    `json:"exit_expiry_days"`   // 外部出口到期前若干天提醒，nil 默认 3，0 关闭
+	InteractiveEnabled bool    `json:"interactive_enabled"`
+	AdminTGUserIDs     []int64 `json:"admin_tg_user_ids"`
 }
 
 func defaultNotify() NotifySettings {
@@ -44,6 +46,7 @@ func defaultNotify() NotifySettings {
 		APIBase: "https://api.telegram.org", GateOffline: true,
 		UserQuota: 90, UserExpiry: 3, SourceExpiry: 3,
 		GateExpiry: intPtr(3), ExitExpiry: intPtr(3),
+		AdminTGUserIDs: []int64{},
 	}
 }
 
@@ -71,15 +74,46 @@ func (s *Server) notifySettings(ctx context.Context) (NotifySettings, error) {
 		return cfg, err
 	}
 	b, _ := json.Marshal(row.Value)
-	return cfg, json.Unmarshal(b, &cfg)
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return cfg, err
+	}
+	if cfg.AdminTGUserIDs == nil {
+		cfg.AdminTGUserIDs = []int64{}
+	}
+	return cfg, nil
 }
 
-func notifyView(cfg NotifySettings) gin.H {
+func normalizeAdminTGUserIDs(ids []int64) ([]int64, error) {
+	out := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, errors.New("non-positive admin tg user id")
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) > 20 {
+			return nil, errors.New("too many admin tg user ids")
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) notifyView(ctx context.Context, cfg NotifySettings) gin.H {
 	v := toMap(cfg)
 	delete(v, "bot_token")
 	v["token_set"] = cfg.BotToken != ""
 	v["gate_expiry_days"] = effectiveNotifyDays(cfg.GateExpiry, 3)
 	v["exit_expiry_days"] = effectiveNotifyDays(cfg.ExitExpiry, 3)
+	if cfg.AdminTGUserIDs == nil {
+		v["admin_tg_user_ids"] = []int64{}
+	} else {
+		v["admin_tg_user_ids"] = cfg.AdminTGUserIDs
+	}
+	v["poller_status"] = s.telegramPollerStatus(ctx, cfg)
 	return v
 }
 
@@ -89,7 +123,7 @@ func (s *Server) getNotify(c *gin.Context) {
 		failInternal(c, 503, "settings_unavailable", err)
 		return
 	}
-	c.JSON(200, notifyView(cfg))
+	c.JSON(200, s.notifyView(c.Request.Context(), cfg))
 }
 
 func (s *Server) putNotify(c *gin.Context) {
@@ -108,6 +142,12 @@ func (s *Server) putNotify(c *gin.Context) {
 		failure(c, 400, "invalid_notify_settings")
 		return
 	}
+	cleanTGIDs, err := normalizeAdminTGUserIDs(cfg.AdminTGUserIDs)
+	if err != nil {
+		failure(c, 400, "invalid_admin_tg_user_ids")
+		return
+	}
+	cfg.AdminTGUserIDs = cleanTGIDs
 	gateExpiryDays := effectiveNotifyDays(cfg.GateExpiry, 3)
 	exitExpiryDays := effectiveNotifyDays(cfg.ExitExpiry, 3)
 	if len(cfg.ChatID) > 64 || strings.ContainsAny(cfg.ChatID, " /?&#\r\n") || cfg.UserQuota < 0 || cfg.UserQuota > 100 || cfg.UserExpiry < 0 || cfg.UserExpiry > 60 ||
@@ -127,16 +167,31 @@ func (s *Server) putNotify(c *gin.Context) {
 			return
 		}
 	}
+	if cfg.InteractiveEnabled {
+		if !cfg.Enabled || strings.TrimSpace(cfg.ChatID) == "" || cfg.BotToken == "" {
+			failure(c, 400, "invalid_notify_settings")
+			return
+		}
+		if len(cfg.AdminTGUserIDs) == 0 {
+			failure(c, 400, "invalid_admin_tg_user_ids")
+			return
+		}
+	}
 	if err := s.Store.Ent.Setting.Create().SetKey(notifyKey).SetValue(toMap(cfg)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
+	s.reloadTelegramPoller()
 	s.audit(c, "settings.notify", "", "ok")
-	c.JSON(200, notifyView(cfg))
+	c.JSON(200, s.notifyView(ctx, cfg))
 }
 
 // Notify 发送一条 Telegram 消息。
 func (s *Server) Notify(ctx context.Context, text string) error {
+	return s.sendTelegramWithButtons(ctx, text, nil)
+}
+
+func (s *Server) sendTelegramWithButtons(ctx context.Context, text string, buttons [][]TelegramInlineButton) error {
 	cfg, err := s.notifySettings(ctx)
 	if err != nil {
 		return err
@@ -148,10 +203,32 @@ func (s *Server) Notify(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"chat_id": cfg.ChatID, "text": text, "disable_web_page_preview": true})
-	req, err := http.NewRequestWithContext(ctx, "POST", cfg.APIBase+"/bot"+token+"/sendMessage", bytes.NewReader(body))
+	apiBase := strings.TrimRight(strings.TrimSpace(cfg.APIBase), "/")
+	if apiBase == "" {
+		apiBase = defaultNotify().APIBase
+	}
+	payload := map[string]any{
+		"chat_id":                  cfg.ChatID,
+		"text":                     text,
+		"disable_web_page_preview": true,
+	}
+	if len(buttons) > 0 {
+		var rows [][]TelegramInlineButton
+		for _, row := range buttons {
+			if len(row) > 0 {
+				rows = append(rows, row)
+			}
+		}
+		if len(rows) > 0 {
+			payload["reply_markup"] = map[string]any{
+				"inline_keyboard": rows,
+			}
+		}
+	}
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", apiBase+"/bot"+token+"/sendMessage", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return errors.New(redactTelegramError(err.Error(), token))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)

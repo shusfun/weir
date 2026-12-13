@@ -103,8 +103,8 @@ func TestConcurrentUpdaterDoesNotConsumeRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	if err := Apply(t.Context()); err == nil {
-		t.Fatal("concurrent updater accepted")
+	if err := Apply(t.Context()); !errors.Is(err, ErrBusy) {
+		t.Fatalf("concurrent updater error = %v, want ErrBusy", err)
 	}
 	if _, err := os.Stat(filepath.Join(Dir, "request.json")); err != nil {
 		t.Fatal("busy updater consumed pending request")

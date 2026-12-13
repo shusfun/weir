@@ -3,16 +3,17 @@ import { useSearchParams } from "react-router-dom";
 import { proxyTargets, proxyURL } from "../lib/proxy-targets";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import {
   ActionButton, Badge, Button, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle,
-  Field, Form, Input, InsetGroup, InsetRow, InsetRows, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, Textarea, useConfirm,
+  Field, Form, Input, InsetGroup, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SortableList, SwitchField, SwitchGroup, Textarea, useConfirm,
   type ActionState,
 } from "@weir/ui";
-import { api, ApiError } from "../api";
+import { api, ApiError, isConflict } from "../api";
 import { field, useConsoleContext } from "../lib/console-context";
 import type { CustomEntry, CustomMatch, CustomResult, CustomRuleKind, ProxyView } from "../lib/core";
 import type { Pending } from "../lib/action";
+import { ConflictNotice } from "./feedback";
 import { WaitText } from "./wait";
 
 const kinds: Record<CustomRuleKind, string> = { domain: "完整域名", domain_suffix: "域名后缀", domain_keyword: "域名关键词", ip_cidr: "IP 段" };
@@ -35,6 +36,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
   const [dialog, setDialog] = useState<"add" | CustomEntry | null>(null);
   const [source, setSource] = useState("");
   const [addTarget, setAddTarget] = useState("proxy");
+  const [addBypass, setAddBypass] = useState(false);
   const [editing, setEditing] = useState<CustomEntry | null>(null);
   const [editingRevision, setEditingRevision] = useState(c.revision);
   const [parsed, setParsed] = useState<CustomResult | null>(null);
@@ -53,10 +55,15 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
   const [tone, setTone] = useState<"ok" | "warn" | "bad">("ok");
   const [removing, setRemoving] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<Record<string, string> | undefined>();
+  const [ordered, setOrdered] = useState<CustomEntry[] | null>(null);
+  const [conflictError, setConflictError] = useState<ApiError | null>(null);
+  useEffect(() => {
+    setOrdered(null);
+  }, [c.revision]);
   useEffect(() => {
     const id = params.get("rule");
-    if (id === "new") setDialog("add");
-    else if (id && !dialog) { const e = c.entries.find((e) => e.id === id); if(e) {setDialog(e);setEditing({...e});setEditingRevision(c.revision);} }
+    if (id === "new") { setDialog("add"); setAddBypass(false); }
+    else if (id && !dialog) { const e = c.entries.find((e) => e.id === id); if(e) { const norm = { ...e, bypass: Boolean(e.bypass) }; setDialog(norm); setEditing({ ...norm }); setEditingRevision(c.revision); } }
     else if (!id) {setDialog(null);setEditing(null);}
   }, [params.get("rule")]);
   const root = "/custom";
@@ -69,12 +76,22 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
     return () => { mounted.current = false; timers.current.forEach(clearTimeout); };
   }, []);
   useEffect(() => { if (testRow) { setResult(null); setResultStale(true); } }, [c.revision, view.policy.revision, view.types.map((x) => x.key + ":" + x.enabled).join("|")]);
-  useConsoleContext({ dialog: dialog ? { title: dialog === "add" ? "批量添加分流规则" : "修改分流规则" } : undefined, form: [field("custom.source", "批量添加分流规则", source), field("custom.target", "添加走向", addTarget), field("custom.test", "测试目标", testTarget), field("custom.entry", "编辑规则", editing?.value)] });
+  useConsoleContext({
+    dialog: dialog ? { title: dialog === "add" ? "批量添加分流规则" : "修改分流规则" } : undefined,
+    form: [
+      field("custom.source", "批量添加分流规则", source),
+      field("custom.target", "添加走向", addTarget),
+      field("custom.addBypass", "批量彻底绕过", addTarget === "direct" ? String(addBypass) : undefined),
+      field("custom.test", "测试目标", testTarget),
+      field("custom.entry", "编辑规则", editing?.value),
+      field("custom.entryBypass", "编辑彻底绕过", editing ? String(Boolean(editing.bypass)) : undefined),
+    ],
+  });
 
   const run = async (key: string, path: string, method: string, body: unknown, options: { save?: boolean; remove?: string } = {}) => {
     if (active.current) return null;
     active.current = true;
-    setBusy(true); setStates({ [key]: "busy" }); setMessage(""); setErrorField(undefined);
+    setBusy(true); setStates({ [key]: "busy" }); setMessage(""); setErrorField(undefined); setConflictError(null);
     const started = Date.now();
     let committed = false;
     setPending({ since: started, label: options.save ? "正在检查并保存清单" : "正在计算规则", max: options.save ? 60 : undefined });
@@ -105,7 +122,11 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
       if (error instanceof ApiError) {
         if (error.code === "invalid_test_target") setErrorField({ target: text });
         if (["invalid_custom_entry", "duplicate_custom_entry"].includes(error.code)) setErrorField({ value: text });
+        if (error.code === "invalid_custom_bypass") setErrorField(dialog === "add" ? { source: text } : { value: text });
         if (error.code === "custom_rules_too_large") setErrorField({ source: text });
+        if (isConflict(error) || error.code === "custom_revision_conflict") {
+          setConflictError(error);
+        }
         if (["custom_check_failed", "custom_revision_conflict"].includes(error.code)) {
           try { await onSaved(); } catch { /* 原错误保留，下一次重试仍会校验版本。 */ }
         }
@@ -118,7 +139,16 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
   };
   const state = (key: string) => states[key] ?? "idle";
   const invalidateTest = () => { if (result) setResultStale(true); setResult(null); };
-  const change = (e: CustomEntry, key: string, body: object) => run(key, root + "/entries/" + encodeURIComponent(e.id), "PATCH", { revision: c.revision, ...body }, { save: true });
+  const displayedEntries = ordered ?? c.entries;
+  const handleReorder = async (next: CustomEntry[], from: number, to: number) => {
+    const moved = displayedEntries[from];
+    if (!moved || from === to) return;
+    setOrdered(next);
+    const response = await run("reorder:" + moved.id, root + "/entries/" + encodeURIComponent(moved.id), "PATCH", { revision: c.revision, position: to }, { save: true });
+    if (mounted.current && !response) {
+      setOrdered(null);
+    }
+  };
   const openTest = (e: CustomEntry | null) => {
     setTestRow(e?.id ?? "all"); setResult(null); setResultStale(false); setErrorField(undefined);
     setTestTarget(e && (e.kind === "domain" || e.kind === "domain_suffix") ? e.value : e?.kind === "ip_cidr" && /\/(32|128)$/.test(e.value) ? e.value.split("/")[0] : "");
@@ -146,43 +176,51 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
     actions={
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => testRow === "all" ? setTestRow(null) : openTest(null)}><Search />测试规则</Button>
-        <Button size="sm" disabled={busy} onClick={() => { setParams((p)=>{p.set("rule","new");return p;}); setDialog("add"); setParsed(null); setEditingRevision(c.revision); setErrorField(undefined); setMessage(""); }}><Plus />批量添加</Button>
+        <Button size="sm" disabled={busy} onClick={() => { setParams((p)=>{p.set("rule","new");return p;}); setDialog("add"); setAddBypass(false); setParsed(null); setEditingRevision(c.revision); setErrorField(undefined); setMessage(""); }}><Plus />批量添加</Button>
       </div>
     }
   >
     {view.presets.length > 0 && (
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-fine text-[var(--weir-ink-3)]">快速导入：</span>
-        {view.presets.map((p) => <Button key={p.key} size="xs" variant="outline" disabled={busy} onClick={() => { setSource(p.domains.join("\n")); setDialog("add"); setEditingRevision(c.revision); setParams((q) => { q.set("rule", "new"); return q; }); }}>+{p.label}</Button>)}
+        {view.presets.map((p) => <Button key={p.key} size="xs" variant="outline" disabled={busy} onClick={() => { setSource(p.domains.join("\n")); setDialog("add"); setAddBypass(false); setEditingRevision(c.revision); setParams((q) => { q.set("rule", "new"); return q; }); }}>+{p.label}</Button>)}
       </div>
     )}
     {c.migration && <Notice tone="warn">{c.migration}</Notice>}
+    <ConflictNotice error={conflictError} onReload={() => { setConflictError(null); void onSaved(); }} />
     {testRow === "all" && testForm(null)}
     {globalStatus && <div className="text-meta" role="status" aria-live="polite">{globalStatus}</div>}
-    {c.entries.length === 0 ? (
+    {displayedEntries.length === 0 ? (
       <p className="m-0 py-2 text-meta text-[var(--weir-ink-3)]">尚未添加自定义规则，当前全部走内置规则。点右上角「批量添加」可一次粘贴多条域名或 IP 段。</p>
     ) : (
-      <InsetRows>
-        {c.entries.map((e, index) => {
+      <SortableList
+        label="网站分流规则（按顺序优先匹配）"
+        items={displayedEntries}
+        getId={(e) => e.id}
+        disabled={busy}
+        onReorder={(next, from, to) => void handleReorder(next, from, to)}
+        itemLabel={(e, i) => `第 ${i + 1} 条 ${e.value}`}
+        className="gap-0 divide-y divide-[var(--weir-line-soft)]"
+        itemClassName="items-start py-3 first:pt-0 last:pb-0"
+        renderItem={(e, { index, reorder }) => {
           const rowActive = Object.keys(states).some((key) => key.endsWith(":" + e.id));
           const shownTarget = e.effective_target || e.target;
           return (
-            <InsetRow key={e.id} data-entry-id={e.id} data-removing={removing === e.id || undefined} data-disabled={!e.enabled || undefined} className="weir-rule-row stack gap-1.5">
+            <div data-entry-id={e.id} data-removing={removing === e.id || undefined} data-disabled={!e.enabled || undefined} className="weir-rule-row stack gap-1.5">
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <div className="flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-2">
                   <span className="w-5 shrink-0 text-right font-mono text-fine tabular-nums text-[var(--weir-ink-3)]">{index + 1}</span>
                   <span className="min-w-0 truncate font-mono text-body" title={e.value}>{e.value}</span>
                   <span className="shrink-0 text-fine text-[var(--weir-ink-3)]">{kinds[e.kind]}</span>
+                  {e.target === "direct" && e.bypass && (
+                    <Badge variant="soft" tone="info" title="直连且不劫持 DNS / 排除虚拟网卡">彻底绕过</Badge>
+                  )}
+                  <ShadowBadge entry={e} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={e.value + " 的操作"}>
                   <Badge variant="soft" tone={!e.enabled ? "neutral" : shownTarget === "reject" ? "bad" : shownTarget === "direct" ? "neutral" : "info"}>{e.enabled ? targetText(shownTarget) : "已停用"}</Badge>
-                  {c.entries.length > 1 && (
-                    <>
-                      <ActionButton size="icon-sm" variant="ghost" disabled={busy || index === 0} state={state("up:" + e.id)} title="上移" aria-label={"上移 " + e.value} onClick={() => void change(e, "up:" + e.id, { position: index - 1 })}><ArrowUp /></ActionButton>
-                      <ActionButton size="icon-sm" variant="ghost" disabled={busy || index === c.entries.length - 1} state={state("down:" + e.id)} title="下移" aria-label={"下移 " + e.value} onClick={() => void change(e, "down:" + e.id, { position: index + 1 })}><ArrowDown /></ActionButton>
-                    </>
-                  )}
-                  <Button size="icon-sm" variant="ghost" disabled={busy} title="编辑或测试" aria-label={"修改 " + e.value} onClick={() => { setParams((p)=>{p.set("rule",e.id);return p;}); setDialog(e); setEditing({ ...e }); setEditingRevision(c.revision); setTestRow(null); setResult(null); setErrorField(undefined); setMessage(""); }}><Pencil /></Button>
+                  {displayedEntries.length > 1 && reorder}
+                  <Button size="icon-sm" variant="ghost" disabled={busy} title="编辑或测试" aria-label={"修改 " + e.value} onClick={() => { const norm = { ...e, bypass: Boolean(e.bypass) }; setParams((p)=>{p.set("rule",e.id);return p;}); setDialog(norm); setEditing({ ...norm }); setEditingRevision(c.revision); setTestRow(null); setResult(null); setErrorField(undefined); setMessage(""); }}><Pencil /></Button>
                   <ActionButton size="icon-sm" variant="destructive" disabled={busy} state={state("delete:" + e.id)} title="删除" aria-label={"删除 " + e.value} onClick={async () => {
                     if (await confirm({ title: "删除这条清单规则？", description: e.value, confirmText: "删除", tone: "danger" })) await run("delete:" + e.id, root + "/entries/" + encodeURIComponent(e.id), "DELETE", { revision: c.revision }, { save: true, remove: e.id });
                   }}><Trash2 /></ActionButton>
@@ -195,10 +233,10 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
                 </div>
               )}
               {testRow === e.id && <div className="weir-rule-test">{testForm(e)}</div>}
-            </InsetRow>
+            </div>
           );
-        })}
-      </InsetRows>
+        }}
+      />
     )}
     {c.pending && <div className="stack gap-2">
       <Notice tone="bad">上次修改未通过内核检查，当前列表仍是有效版本。失败候选已保留，可以重试。</Notice>
@@ -210,9 +248,20 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
         <DialogDescription>{dialog === "add" ? "每行一项，识别后追加到末尾；重复项保留已有走向。" : "保存本条改动时，会检查包含其他规则的完整候选订阅。"}</DialogDescription>
         <Form busy={busy} errors={errorField} onSubmit={async () => {
           const key = dialog === "add" ? "append" : "edit";
-          const response = dialog === "add" ? await run(key, root + "/append", "POST", { revision: editingRevision, source, target: addTarget }, { save: true }) : editing ? await run(key, root + "/entries/" + encodeURIComponent(editing.id), "PATCH", { revision: editingRevision, kind: editing.kind, value: editing.value, target: editing.target, enabled: editing.enabled }) : null;
+          const response = dialog === "add"
+            ? await run(key, root + "/append", "POST", { revision: editingRevision, source, target: addTarget, bypass: addTarget === "direct" && addBypass }, { save: true })
+            : editing
+              ? await run(key, root + "/entries/" + encodeURIComponent(editing.id), "PATCH", {
+                  revision: editingRevision,
+                  kind: editing.kind,
+                  value: editing.value,
+                  target: editing.target,
+                  enabled: editing.enabled,
+                  bypass: editing.target === "direct" && editing.kind !== "domain_keyword" ? Boolean(editing.bypass) : false,
+                }, { save: true })
+              : null;
           if (response) {
-            if (dialog === "add") { setParsed(response.parsed ?? null); setSource(""); }
+            if (dialog === "add") { setParsed(response.parsed ?? null); setSource(""); setAddBypass(false); }
             await wait(350);
             if (mounted.current) {markSaved();setDialog(null);setEditing(null);setParams((p)=>{p.delete("rule");return p;});}
           } else if (mounted.current) {
@@ -221,15 +270,37 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
           }
         }}>
           {dialog === "add" ? <>
-            <Field label="本批走向"><TargetSelect value={addTarget} onChange={setAddTarget} targets={targets} disabled={busy} /></Field>
+            <Field label="本批走向"><TargetSelect value={addTarget} onChange={(v) => { setAddTarget(v); if (v !== "direct") setAddBypass(false); }} targets={targets} disabled={busy} /></Field>
+            {addTarget === "direct" && (
+              <SwitchField
+                placement="end"
+                label="彻底绕过代理（公司 VPN / 内网推荐）"
+                description="域名跳过 FakeIP 并走本机系统 DNS，IP 段排除出虚拟网卡（TUN）；不支持域名关键词规则。"
+                checked={addBypass}
+                disabled={busy}
+                onCheckedChange={setAddBypass}
+              />
+            )}
             <Field label="清单" name="source" required hint="域名、网址、IP、IP 段或客户端规则，每行一项。"><Textarea mono rows={7} className="max-h-80" value={source} onChange={(e) => { setSource(e.target.value); setParsed(null); }} /></Field>
             <ActionButton type="button" variant="outline" state={state("parse")} disabled={busy || !source.trim()} onClick={async () => { const response = await run("parse", root + "/parse", "POST", { source }); if (response) { setParsed(response); setPreviewSource(source); } }}>预览识别结果</ActionButton>
             {parsed && previewSource === source && <ParseOutput result={parsed} />}
           </> : editing && <>
-            <Field label="类型"><Select value={editing.kind} onValueChange={(kind) => { setEditing({ ...editing, kind: kind as CustomRuleKind }); invalidateTest(); }}><SelectTrigger><SelectValue>{kinds[editing.kind]}</SelectValue></SelectTrigger><SelectContent>{Object.entries(kinds).map(([key, text]) => <SelectItem key={key} value={key}>{text}</SelectItem>)}</SelectContent></Select></Field>
+            <Field label="类型"><Select value={editing.kind} onValueChange={(kind) => { const nextKind = kind as CustomRuleKind; setEditing({ ...editing, kind: nextKind, bypass: nextKind === "domain_keyword" ? false : editing.bypass }); invalidateTest(); }}><SelectTrigger><SelectValue>{kinds[editing.kind]}</SelectValue></SelectTrigger><SelectContent>{Object.entries(kinds).map(([key, text]) => <SelectItem key={key} value={key}>{text}</SelectItem>)}</SelectContent></Select></Field>
             <Field label="规则" name="value" required><Input value={editing.value} onChange={(e) => { setEditing({ ...editing, value: e.target.value }); invalidateTest(); }} /></Field>
-            <Field label="走向"><TargetSelect value={editing.target} onChange={(target) => { setEditing({ ...editing, target }); invalidateTest(); }} targets={targets} disabled={busy} /></Field>
-            <SwitchField placement="end" label="启用本条规则" checked={editing.enabled} disabled={editing.target === "reject"} onCheckedChange={(on) => { setEditing({ ...editing, enabled: on }); invalidateTest(); }} />
+            <Field label="走向"><TargetSelect value={editing.target} onChange={(target) => { setEditing({ ...editing, target, bypass: target === "direct" ? editing.bypass : false }); invalidateTest(); }} targets={targets} disabled={busy} /></Field>
+            <SwitchGroup>
+              <SwitchField placement="end" label="启用本条规则" checked={editing.enabled} disabled={editing.target === "reject" || busy} onCheckedChange={(on) => { setEditing({ ...editing, enabled: on }); invalidateTest(); }} />
+              {editing.target === "direct" && (
+                <SwitchField
+                  placement="end"
+                  label="彻底绕过代理"
+                  description={editing.kind === "domain_keyword" ? "域名关键词不支持免 FakeIP 或排除虚拟网卡；请改用完整域名或域名后缀。" : "域名跳过 FakeIP 并走本机系统 DNS，IP 段排除出虚拟网卡（TUN）；适合公司 VPN 与内网。"}
+                  checked={editing.kind !== "domain_keyword" && Boolean(editing.bypass)}
+                  disabled={busy || editing.kind === "domain_keyword"}
+                  onCheckedChange={(on) => { setEditing({ ...editing, bypass: on }); invalidateTest(); }}
+                />
+              )}
+            </SwitchGroup>
             <div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { openTest(editing); setTestRow("draft"); }}><Search />测试本条修改</Button></div>
           </>}
           <DialogFooter error={tone === "bad" && message ? <span className="text-meta">{message}</span> : undefined} status={tone !== "bad" && (pending || message) ? <span className="text-meta">{pending ? <WaitText wait={pending} /> : message}</span> : undefined}>
@@ -244,13 +315,44 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
   </InsetGroup>;
 }
 
+function ShadowBadge({ entry }: { entry: CustomEntry }) {
+  if (entry.shadow_status === "redundant") {
+    const ref = entry.shadowed_by_line
+      ? `同第 ${entry.shadowed_by_line} 条${entry.shadowed_by_value ? `「${entry.shadowed_by_value}」` : ""}`
+      : "与前序规则重复";
+    return (
+      <Badge variant="soft" tone="warn" title="本条规则与前序规则走向相同且已被包含">
+        冗余（{ref}）
+      </Badge>
+    );
+  }
+  if (entry.shadow_status === "shadowed") {
+    const ref = entry.shadowed_by_line
+      ? `第 ${entry.shadowed_by_line} 条${entry.shadowed_by_value ? `「${entry.shadowed_by_value}」` : ""}`
+      : "前序规则";
+    return (
+      <Badge variant="soft" tone="warn" title={`本条规则已被${ref}覆盖，按顺序不会命中`}>
+        被{ref}覆盖
+      </Badge>
+    );
+  }
+  if (entry.shadow_status === "unknown") {
+    return (
+      <Badge variant="soft" tone="neutral" title="无法判断本条规则的遮蔽关系">
+        遮蔽未知
+      </Badge>
+    );
+  }
+  return null;
+}
+
 function ParseOutput({ result: r }: { result: CustomResult }) {
   return <div className="stack gap-1 text-meta" role="status"><p>识别 {r.rules.length} 条，跳过重复 {r.reduced} 条，未识别 {r.unused.length} 行。</p>{r.warnings.map((w) => <p key={w} className="text-[var(--weir-warn-ink)]">{w}</p>)}{r.unused.length > 0 && <Collapsible title="查看未识别的行"><ul>{r.unused.map((u) => <li key={u.line} className="break-all">第 {u.line} 行：{u.text} — {u.reason}</li>)}</ul></Collapsible>}</div>;
 }
 
 function TestOutput({ result: r }: { result: TestResult }) {
   const m = r.match;
-  const policy = m.policy === "DIRECT" ? "直连" : m.policy === "REJECT" ? "拒绝" : `走「${m.policy}」`;
+  const policy = m.policy === "DIRECT" ? (m.bypass ? "直连（彻底绕过代理：免 FakeIP / 排除 TUN）" : "直连") : m.policy === "REJECT" ? "拒绝" : `走「${m.policy}」`;
   return <div className="stack gap-1 text-meta" role="status">
     {r.entry_id && <p>本条{r.entry_matches ? "匹配" : "不匹配"}{r.entry_enabled === false ? "，但已停用" : ""}{r.entry_matches && r.entry_enabled && m.entry_id !== r.entry_id ? "，实际由更靠前的规则处理" : ""}。</p>}
     <p className="break-all"><strong>{r.target}</strong>：{policy}</p>

@@ -36,7 +36,7 @@ function KernelTimeline({ events }: { events?: KernelEvent[] }) {
 }
 // VPS 详情：主机观测（缺失显示「未知」）、本机其他程序占用的端口、内核版本锁定、内核诊断 / 重启、节点出口关系。
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "../lib/query";
 import { Badge, Button, Card, Collapsible, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
 import { GateLifecycle } from "./gate-delete";
@@ -45,7 +45,8 @@ import { GateServerRoutes } from "../pages/exits";
 import { GateHealthList, healthItems } from "./gate-health";
 import { confidenceText, reopenDrafts, useDrafts } from "./draft-confirm";
 import { isRelayNode, objectStatus, protocolNames, relativeTime } from "../lib/core";
-import { ExpiryBadge } from "./expiry-fields";
+import { AssetRenewDialog, ExpiryBadge, ProviderExternalLink, formatMinorMoney, renewalCycleLabel, safeHttpUrl } from "./expiry-fields";
+import { formatDisplayIP, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { api, clause } from "../api";
 import { useRowAction } from "../lib/action";
 import { GateUpdateLine, gateLags } from "./gate-version";
@@ -87,10 +88,26 @@ function isIpLiteral(raw?: string | null): boolean {
 }
 
 export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gate & { listening_ports?: Port[]; kernel_pins?: Record<string, string>; xray_stats_port?: number; singbox_stats_port?: number }; nodes: NodeItem[]; close: () => void; layout?: "sheet" | "page" }) {
+  const { masked } = usePrivacy();
   const [params, setParams] = useSearchParams();
   const tabKey = layout === "page" ? "tab" : "detail_tab";
   const tab = params.get(tabKey) || "overview";
   const setTab = (value: string) => setParams(p => { p.set(tabKey, value); return p; }, { replace: true });
+  const expandRoutesParam = params.get("expand_routes") === "1";
+  const [routesOpen, setRoutesOpen] = useState(expandRoutesParam);
+  const [renewOpen, setRenewOpen] = useState(false);
+  const routesSectionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (expandRoutesParam) setRoutesOpen(true);
+  }, [expandRoutesParam]);
+  useEffect(() => {
+    if (expandRoutesParam && tab === "nodes" && routesOpen) {
+      const timer = window.setTimeout(() => {
+        routesSectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [expandRoutesParam, tab, routesOpen]);
   useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", kernels: "内核", certs: "证书", health: "体检", laya: "Laya", timeline: "断线时间线" } as Record<string, string>)[tab] } });
   const drafts = useDrafts();
   const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
@@ -265,12 +282,48 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               <div><span>网卡累计</span><strong>↓ {size(h.net_rx_bytes)} · ↑ {size(h.net_tx_bytes)}</strong></div>
             </div>
           </div>
-          {(gate.expires_at || gate.billing_note) && (
-            <div className="flex flex-wrap items-center gap-2 text-meta">
-              <ExpiryBadge status={gate.expiry_status} daysLeft={gate.expiry_days_left} expiresAt={gate.expires_at} expiresDate={gate.expires_date} showActive />
-              {gate.billing_note && <span className="break-words text-[var(--weir-ink-3)]">财务备注：{gate.billing_note}</span>}
-            </div>
-          )}
+          {(() => {
+            const hasProvider = Boolean(gate.provider_name?.trim() || safeHttpUrl(gate.provider_url));
+            const priceText = formatMinorMoney(gate.renewal_amount_minor, gate.renewal_currency);
+            const cycleText = renewalCycleLabel(gate.renewal_cycle);
+            const maskedHost = gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址";
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2.5 text-meta">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[var(--weir-ink-2)]">{maskedHost}</span>
+                    <ExpiryBadge status={gate.expiry_status} daysLeft={gate.expiry_days_left} expiresAt={gate.expires_at} expiresDate={gate.expires_date} showActive />
+                    {!gate.expires_at && <span className="text-[var(--weir-ink-3)]">未设置到期日期</span>}
+                  </div>
+                  {(hasProvider || priceText || cycleText || gate.billing_note) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[var(--weir-ink-3)]">
+                      {hasProvider && (
+                        <span className="inline-flex min-w-0 items-center gap-1">
+                          服务商：<ProviderExternalLink name={gate.provider_name} url={gate.provider_url} />
+                        </span>
+                      )}
+                      {(priceText || cycleText) && (
+                        <span>
+                          {priceText ? <strong className="font-mono text-[var(--weir-ink)]">{priceText}</strong> : null}
+                          {priceText && cycleText ? " / " : ""}
+                          {cycleText || null}
+                        </span>
+                      )}
+                      {gate.billing_note && <span className="break-words">备注：{gate.billing_note}</span>}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!gateActive}
+                  onClick={() => setRenewOpen(true)}
+                >
+                  我已续费
+                </Button>
+              </div>
+            );
+          })()}
           <GateTraffic gateID={gate.id} />
           <SectionHeader flush title="流量与主机曲线" />
           <HistoryCharts path={`/admin/gates/${gate.id}/history`} host />
@@ -316,7 +369,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
                 <div className="stack-tight rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <code className="break-all font-[family-name:var(--weir-mono)] text-body text-[var(--weir-ink)]">{boundHost}</code>
+                      <code className="break-all font-[family-name:var(--weir-mono)] text-body text-[var(--weir-ink)]">{formatHost(boundHost, masked)}</code>
                       <Badge variant="status" tone="ok">已绑定</Badge>
                       {cfRecord && (
                         <Badge variant="soft" tone={cfRecord.manual_origin ? "warn" : "neutral"}>
@@ -325,7 +378,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
                       )}
                     </div>
                     {cfRecord?.ip ? (
-                      <small className="block text-[var(--weir-ink-3)]">当前回源 IP：{cfRecord.ip}</small>
+                      <small className="block text-[var(--weir-ink-3)]">当前回源 IP：{formatDisplayIP(cfRecord.ip, masked)}</small>
                     ) : !cfRecord && cf.error ? (
                       <small className="block text-[var(--weir-ink-3)]">解析记录详情未知，请重试读取 Cloudflare 配置</small>
                     ) : null}
@@ -338,7 +391,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
                     <Input
                       autoComplete="off"
                       className="font-[family-name:var(--weir-mono)]"
-                      placeholder={cfRecord?.ip || (hostIsIp ? gate.public_host : "例如 203.0.113.10")}
+                      placeholder={masked ? "隐私模式已隐藏" : cfRecord?.ip || (hostIsIp ? gate.public_host : "例如 203.0.113.10")}
                       value={originIp}
                       disabled={!gateActive || cfAction.isBusy()}
                       onChange={(e) => {
@@ -399,7 +452,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
                     <Input
                       autoComplete="off"
                       className="font-[family-name:var(--weir-mono)]"
-                      placeholder={hostIsIp ? gate.public_host : "例如 203.0.113.10"}
+                      placeholder={masked ? "隐私模式已隐藏" : hostIsIp ? gate.public_host : "例如 203.0.113.10"}
                       value={originIp}
                       disabled={!gateActive || cfAction.isBusy()}
                       onChange={(e) => {
@@ -474,12 +527,47 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
           <GateManagement gate={gate} nodes={nodes} compact />
           <SectionHeader flush title="链路拓扑" />
           <GateTopology gateId={gate.id} />
-          <Collapsible variant="section" title="服务端路由（高级）" summary="按域名或 IP 在当前 VPS 出站前强制指定出口">
-            <GateServerRoutes gate={gate} />
-          </Collapsible>
+          <div ref={routesSectionRef}>
+            <Collapsible
+              variant="section"
+              title="服务端路由（高级）"
+              summary="按域名或 IP 在当前 VPS 出站前强制指定出口"
+              open={routesOpen}
+              onOpenChange={(next) => {
+                setRoutesOpen(next);
+                if (!next && params.get("expand_routes")) {
+                  setParams((p) => {
+                    p.delete("expand_routes");
+                    return p;
+                  }, { replace: true });
+                }
+              }}
+            >
+              <GateServerRoutes gate={gate} defaultExpanded={expandRoutesParam} />
+            </Collapsible>
+          </div>
             </TabsPanel>
           </Tabs>
         </div>
+        {renewOpen && (
+          <AssetRenewDialog
+            target={{
+              kind: "gate",
+              id: gate.id,
+              name: gate.name,
+              expires_at: gate.expires_at,
+              expires_date: gate.expires_date,
+              expiry_status: gate.expiry_status,
+              expiry_days_left: gate.expiry_days_left,
+              renewal_cycle: gate.renewal_cycle,
+              renewal_amount_minor: gate.renewal_amount_minor,
+              renewal_currency: gate.renewal_currency,
+              provider_name: gate.provider_name,
+              provider_url: gate.provider_url,
+            }}
+            close={() => setRenewOpen(false)}
+          />
+        )}
     </>
   );
   if (layout === "page") {
@@ -492,7 +580,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
           tone={objectStatus(gate.object_state)[1]}
           status={`${objectStatus(gate.object_state)[0]} · ${gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"} · Gate ${gate.version || "版本未知"}`}
           title={gate.name}
-          meta={[gate.public_host || "等待上报地址", gate.arch || "架构未知"].join(" · ")}
+          meta={[gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知"].join(" · ")}
           banner={gateDraft && <InsightBanner title={gateDraft.steps?.[0]?.title || gateDraft.explain || "有待确认的草稿"} confidence={confidenceText(gateDraft)} progress={`影响这台的 ${mine.length} 个节点 · 草稿已生成`} action={<Button onClick={reopenDrafts}>去确认</Button>} />}
           aside={<GlassFolder name={<span className="text-body font-normal text-[var(--weir-ink-2)]">{mine.length} 个节点 · {new Set(mine.map((n) => n.exit_id)).size} 个出口</span>} cpu={h.cpu_percent} headEnd={<span className="font-[family-name:var(--weir-mono)] text-meta">CPU {typeof h.cpu_percent === "number" ? `${Math.round(h.cpu_percent)}%` : "未知"} · 延迟未知</span>} files={mine.slice(0, 3).map((n) => ({ id: String(n.id), title: isRelayNode(n) ? "隐藏中转" : (protocolNames[n.protocol] ?? n.name), meta: isRelayNode(n) ? "内部 UoT" : (n.port ? String(n.port) : null) }))} className="weir-folder-compact" />}
         />
@@ -504,7 +592,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent size="xl">
         <DialogTitle>{gate.name}</DialogTitle>
-        <DialogDescription>{gate.object_state?.reason || "当前状态未知"} · 最近心跳 {date(gate.last_seen_at)}</DialogDescription>
+        <DialogDescription>{maskSensitiveText(gate.object_state?.reason || "当前状态未知", masked)} · {gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址"} · 最近心跳 {date(gate.last_seen_at)}</DialogDescription>
         <div className="flex flex-wrap items-center justify-end gap-2 px-4">
           <GateLifecycle gate={gate} size="sm" onDeleted={close} />
         </div>

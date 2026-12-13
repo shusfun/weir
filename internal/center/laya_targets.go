@@ -178,7 +178,7 @@ func (s *Server) buildCenterLayaTarget(ctx context.Context, configured layaSetti
 		return t
 	}
 
-	if st, ok := selfupdate.ReadStatus(); ok && st.Action == "prepare-laya" && st.State != "done" && st.State != "failed" {
+	if st, ok := selfupdate.ReadStatus(); ok && st.Action == "prepare-laya" && st.Active(time.Now()) {
 		t.Status = "deploying"
 		t.StatusLabel = "正在准备"
 		t.CanDeploy = true

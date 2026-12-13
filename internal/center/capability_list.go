@@ -664,7 +664,6 @@ var opReadCaps = []Capability{
 				return nil, errors.New("VPS 不存在")
 			}
 			v, _ := toModel(gateView(g)).(map[string]any)
-			delete(v, "billing_note")
 			v["nodes"], _ = s.Store.Ent.Node.Query().Where(entnode.GateIDEQ(g.ID)).Count(ctx)
 			v["outbounds"], _ = s.Store.Ent.Exit.Query().Where(entexit.GateIDEQ(g.ID)).Count(ctx)
 			v["routes"], _ = s.Store.Ent.Route.Query().Where(route.GateIDEQ(g.ID)).Count(ctx)
@@ -799,7 +798,6 @@ var opReadCaps = []Capability{
 				if err != nil {
 					return map[string]any{"id": o.ID, "error": "出口状态未知"}
 				}
-				delete(v, "billing_note")
 				return v
 			}), err
 		}},

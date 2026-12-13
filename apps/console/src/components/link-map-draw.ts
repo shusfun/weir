@@ -1,6 +1,7 @@
 // 链路图的绘制：底图 → 连线（粗细与粒子随速率）→ 直连光环 → 点（VPS 圆点、出口菱形）→ 新数据脉冲 → 标签。
 // 速率未知或数据中断的线画成灰色虚线；速率为 0 的线变暗、没有粒子。只在两次真实采样之间过渡。
 import { arcControl, onArc, type Colors, type Pt, type World } from "./link-map-geo";
+import { maskSensitiveText } from "../lib/privacy";
 
 export interface ScenePoint extends Pt {
   id: string; // g:<gate> 或 x:<exit>
@@ -30,6 +31,7 @@ export interface Scene {
   selected: string | null;
   hover: string | null;
   motion: boolean;
+  masked?: boolean;
 }
 export interface View {
   k: number;
@@ -155,13 +157,14 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.fillText(String(p.cluster), p.x + r * 1.4, p.y - r * 1.2);
     }
     if (v.k >= 1.6 || s.selected === p.id) {
+      const label = s.masked ? maskSensitiveText(p.label, true) : p.label;
       ctx.font = `${px(11)}px ${c.font}`;
       ctx.textAlign = "center";
       ctx.lineWidth = px(3);
       ctx.strokeStyle = c.land;
-      ctx.strokeText(p.label, p.x, p.y + r * 3.2);
+      ctx.strokeText(label, p.x, p.y + r * 3.2);
       ctx.fillStyle = c.ink;
-      ctx.fillText(p.label, p.x, p.y + r * 3.2);
+      ctx.fillText(label, p.x, p.y + r * 3.2);
     }
   }
   ctx.globalAlpha = 1;

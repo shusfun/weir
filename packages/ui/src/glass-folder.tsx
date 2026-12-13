@@ -21,6 +21,13 @@ type FolderFile = {
 
 type FolderStatus = { tone: "ok" | "warn" | "bad" | "neutral"; text: ReactNode };
 
+type FolderTraffic = {
+  percent: number | null;
+  text?: ReactNode;
+  tone?: "ok" | "warn" | "bad" | "neutral";
+  caption?: ReactNode;
+};
+
 const tilts = [-7, -1, 5];
 
 function GlassFolder({
@@ -29,6 +36,7 @@ function GlassFolder({
   status,
   files,
   cpu,
+  traffic,
   caption,
   metric,
   metricUnit,
@@ -50,6 +58,8 @@ function GlassFolder({
   files: FolderFile[];
   /** CPU 占用百分比（0–100）；缺失时点阵画成未知 */
   cpu?: number | null;
+  /** 可选周期流量微进度条；不传时不占高度、保持原版面 */
+  traffic?: FolderTraffic | null;
   /** 点阵下的一行说明，如「CPU 22% · 3 个节点」 */
   caption?: ReactNode;
   /** 右下角读数（如国内延迟）；缺失显示未知 */
@@ -70,6 +80,9 @@ function GlassFolder({
   const shown = files.slice(0, 3);
   const known = typeof cpu === "number" && Number.isFinite(cpu);
   const on = known ? Math.max(0, Math.min(42, Math.round((cpu / 100) * 42))) : 0;
+  const trafficKnown = traffic != null && typeof traffic.percent === "number" && Number.isFinite(traffic.percent);
+  const trafficPct = trafficKnown ? Math.max(0, Math.min(100, traffic!.percent as number)) : 0;
+  const trafficTone = traffic?.tone ?? (trafficKnown ? (trafficPct >= 95 ? "bad" : trafficPct >= 80 ? "warn" : "ok") : "neutral");
   const body = (
     <>
       <span className="weir-folder-back" data-hue={hue} aria-hidden />
@@ -97,24 +110,47 @@ function GlassFolder({
             </Badge>
           )}
         </span>
-        <span className="weir-folder-foot">
-          <span className="min-w-0">
-            {observations && <span className="weir-folder-dots" role="img" aria-label={known ? `CPU ${Math.round(cpu)}%` : "CPU：未知"}>
-              {Array.from({ length: 42 }, (_, i) => (
-                <i key={i} data-on={known && i < on ? (cpu >= 80 ? "warn" : "accent") : undefined} data-unknown={!known || undefined} />
-              ))}
-            </span>}
-            {caption && <span className="weir-folder-caption">{caption}</span>}
-          </span>
-          {metricLabel && (
-            <span className="weir-folder-metric">
-              <span className="weir-digits">
-                {metric == null || metric === "" ? "未知" : metric}
-                {metric != null && metric !== "" && metricUnit && <small> {metricUnit}</small>}
+        <span className="weir-folder-bottom">
+          {traffic && (
+            <span className="weir-folder-traffic">
+              {(traffic.caption != null || traffic.text != null || !trafficKnown) && (
+                <span className="weir-folder-traffic-head">
+                  <span className="weir-folder-traffic-caption">{traffic.caption}</span>
+                  <span className="weir-folder-traffic-text weir-digits">
+                    {traffic.text ?? (trafficKnown ? `${Math.round(trafficPct)}%` : "未知")}
+                  </span>
+                </span>
+              )}
+              <span
+                className="weir-folder-traffic-bar"
+                role="img"
+                aria-label={trafficKnown ? `周期流量 ${Math.round(trafficPct)}%` : "周期流量：未知"}
+                data-tone={trafficTone}
+                data-unknown={!trafficKnown || undefined}
+              >
+                {trafficKnown && <span className="weir-folder-traffic-fill" style={{ width: `${trafficPct}%` }} />}
               </span>
-              <span className="weir-folder-caption">{metricLabel}</span>
             </span>
           )}
+          <span className="weir-folder-foot">
+            <span className="min-w-0">
+              {observations && <span className="weir-folder-dots" role="img" aria-label={known ? `CPU ${Math.round(cpu)}%` : "CPU：未知"}>
+                {Array.from({ length: 42 }, (_, i) => (
+                  <i key={i} data-on={known && i < on ? (cpu >= 80 ? "warn" : "accent") : undefined} data-unknown={!known || undefined} />
+                ))}
+              </span>}
+              {caption && <span className="weir-folder-caption">{caption}</span>}
+            </span>
+            {metricLabel && (
+              <span className="weir-folder-metric">
+                <span className="weir-digits">
+                  {metric == null || metric === "" ? "未知" : metric}
+                  {metric != null && metric !== "" && metricUnit && <small> {metricUnit}</small>}
+                </span>
+                <span className="weir-folder-caption">{metricLabel}</span>
+              </span>
+            )}
+          </span>
         </span>
       </span>
     </>
@@ -153,4 +189,4 @@ function FolderSlot({ title, caption, onClick, className }: { title: ReactNode; 
 }
 
 export { GlassFolder, FolderSlot };
-export type { FolderFile, FolderStatus };
+export type { FolderFile, FolderStatus, FolderTraffic };

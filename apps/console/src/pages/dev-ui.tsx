@@ -81,6 +81,7 @@ import {
   InsightBanner,
   MetricStrip,
   MotionProvider,
+  PrivacyEyeIcon,
   Sparkline,
   Squircle,
   Timeline,
@@ -88,6 +89,7 @@ import {
   useMotionTier,
 } from "@weir/ui";
 import { Sparkles } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 
 function Demo({ index, title, description, children }: { index: number; title: string; description: string; children: ReactNode }) {
   return (
@@ -147,6 +149,7 @@ export function DevUiPage() {
   const [amount, setAmount] = useState(1280);
   const [loading, setLoading] = useState(true);
   const [menu, setMenu] = useState(false);
+  const [privacyMasked, setPrivacyMasked] = useState(false);
   const [dialog, setDialog] = useState(false);
   const [longDialog, setLongDialog] = useState(false);
   const [nestedDialog, setNestedDialog] = useState(false);
@@ -306,12 +309,22 @@ export function DevUiPage() {
             />
           </Demo>
 
-          <Demo index={10} title="汉堡变叉" description="同一个元件从三条线走到叉，再倒序走回。">
+          <Demo index={10} title="汉堡变叉与隐私眼" description="单个 SVG 沿同一路径拓扑连续形变；省电与减少动态效果时直接切换。">
             <div className="actions">
               <Button variant="outline" size="icon" aria-label={menu ? "关闭菜单" : "打开菜单"} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
                 <MenuToggle open={menu} />
               </Button>
-              <small className="text-[var(--weir-ink-3)]">移动端导航（宽度 ≤ 900px）使用同一个元件。</small>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label={privacyMasked ? "取消隐私遮罩" : "开启隐私遮罩"}
+                aria-pressed={privacyMasked}
+                onClick={() => setPrivacyMasked((v) => !v)}
+              >
+                <PrivacyEyeIcon masked={privacyMasked} />
+              </Button>
+              <Badge variant="soft" tone="neutral">{privacyMasked ? "已遮罩（闭眼）" : "明文（睁眼）"}</Badge>
+              <small className="text-[var(--weir-ink-3)]">移动端导航与全局隐私模式共用这两枚连续形变图标。</small>
             </div>
           </Demo>
 
@@ -402,6 +415,7 @@ function MaterialDemos() {
   const [dsh, setDsh] = useState(false);
   const [trace, setTrace] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
+  const [ticketMasked, setTicketMasked] = useState(true);
   useEffect(() => {
     const prev = document.documentElement.dataset.motion;
     return () => {
@@ -461,6 +475,7 @@ function MaterialDemos() {
           address={null}
           status={{ tone: "bad", text: "DNS 被污染" }}
           cpu={22}
+          traffic={{ percent: 84, text: "840 GB / 1 TB", caption: "周期流量" }}
           caption="CPU 22% · 2 个节点"
           metric={null}
           metricUnit="ms"
@@ -468,7 +483,7 @@ function MaterialDemos() {
           files={[{ id: "a", title: "VLESS", meta: "43512", tone: "ok" }, { id: "b", chained: true, kind: "中转 ⇢", title: "Shadowsocks", meta: "→ 另一台", tone: "ok" }]}
           onClick={() => toast("打开样例详情")}
         />
-        <GlassFolder name="另一台" hue={1} address="203.0.113.9" cpu={null} caption="CPU 未知 · 0 个节点" files={[]} />
+        <GlassFolder name="另一台" hue={1} address="203.0.113.9" cpu={null} traffic={{ percent: null, caption: "周期流量" }} caption="CPU 未知 · 0 个节点" files={[]} />
         <Squircle path className="px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
           <strong>路径超椭圆</strong>
           <p className="m-0 text-meta text-[var(--weir-ink-3)]">描边和投影跟着路径。</p>
@@ -518,7 +533,32 @@ function MaterialDemos() {
         <FlowBoard label="样例步骤条" steps={[{ label: "Laya 判断", value: "96%", status: "complete" }, { label: "你确认", value: "待确认", status: "current" }]} />
         <PipelineBoard label="样例流水线" steps={[{ name: "订阅源", value: 2, note: "点击跳转", active: true, onSelect: () => toast("已切到订阅源") }, { name: "订阅组", value: null, note: "数量未知", onSelect: () => toast("已切到订阅组") }]} />
         <LaneMap label="样例轨道" lanes={[{ id: "1", from: "样例规则", to: "样例出口" }]} />
-        <ChoiceBoard label="样例选择"><Ticket name="样例链接" meta="使用者未知" url={null} note="近 24 小时拉取未知" /></ChoiceBoard>
+        <div className="actions">
+          <Button type="button" variant="outline" size="sm" onClick={() => setTicketMasked((v) => !v)}>
+            <PrivacyEyeIcon masked={ticketMasked} />
+            {ticketMasked ? "取消票据二维码遮罩" : "恢复票据二维码遮罩"}
+          </Button>
+        </div>
+        <ChoiceBoard label="样例选择">
+          <Ticket
+            name="样例主力链接"
+            meta="示范用户 · 长期有效 · 2 个节点"
+            url={ticketMasked ? "https://•••.•••/sub/••••••••" : "https://example.com/sub/demo-token"}
+            last="12:30"
+            tone="ok"
+            days={["ok", "ok", "warn", "ok", "ok"]}
+            note="最近 21 天的拉取 · 点击二维码先揭开遮罩再放大"
+            qr={<QRCodeSVG value="https://example.com/sub/demo-token" size={77} bgColor="transparent" fgColor="currentColor" title="样例订阅二维码" />}
+            qrZoomTitle="样例扫码导入"
+            qrMask={ticketMasked}
+            footer={
+              <Collapsible title="凭据明细">
+                <span className="text-fine text-[var(--weir-ink-2)]">VLESS · REALITY · 端口 443</span>
+              </Collapsible>
+            }
+          />
+          <Ticket name="已停用样例链接" meta="使用者未知" url={null} disabled note="近 24 小时拉取未知" />
+        </ChoiceBoard>
         <PhoneFrame title="样例预览" fallback={<p>没有公开地址</p>} />
         <BulkBar count={2}><Button size="sm" variant="outline">样例操作</Button></BulkBar>
         <p className="m-0">版本 <VersionCell version="" /> / <VersionCell version={null} /></p>

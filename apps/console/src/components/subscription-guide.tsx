@@ -3,6 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { ArrowUpRight, Monitor, Smartphone } from "lucide-react";
 import { Badge, Button, Card, CardContent, ChoiceCard, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, IconTile, Notice, SectionHeader, Segmented } from "@weir/ui";
 import { importClients } from "../lib/import-clients";
+import { MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
 
 export type GuideSubscription = { title: string; target: string; url: string; expiresAt?: number; unavailableReason?: string };
 const devices = [["ios", "iPhone / iPad", "iOS"], ["android", "Android", "Android"], ["desktop", "电脑", "Windows · macOS · Linux"]] as const;
@@ -11,6 +12,7 @@ type Device = typeof devices[number][0];
 // 导入只包装传入的地址；固定格式快照不能靠追加参数转成其他格式。
 export function SubscriptionGuide({ items }: { items: GuideSubscription[] }) {
   const id = useId();
+  const { masked } = usePrivacy();
   const [device, setDevice] = useState<Device>("ios");
   const [selected, setSelected] = useState("");
   const [qr, setQr] = useState<GuideSubscription | null>(null);
@@ -37,7 +39,7 @@ export function SubscriptionGuide({ items }: { items: GuideSubscription[] }) {
         return <Card key={item.url} size="lg"><CardContent className="subscription-guide-result">
           <SectionHeader flush title={item.title} description={item.expiresAt ? `有效期至 ${new Date(item.expiresAt * 1000).toLocaleString()}` : "选择客户端后添加订阅"} actions={<Badge variant="soft" tone={expired ? "warn" : "info"}>{expired ? "已到期" : item.target}</Badge>} />
           {expired ? <Notice tone="warn">此订阅已到期，请联系发布者更新。</Notice> : item.unavailableReason ? <Notice tone="warn">{item.unavailableReason}</Notice> : <>
-            <CopyField label="订阅地址" value={url} />
+            <CopyField label="订阅地址" value={url} displayValue={maskURLHost(url, masked)} />
             <div className="subscription-guide-actions">
               {client && <Button render={<a href={client.href(url, item.title)} />}>导入 {client.name}<ArrowUpRight /></Button>}
               <Button variant={client ? "outline" : "default"} render={<a href={url} download />}>下载配置</Button>
@@ -50,7 +52,13 @@ export function SubscriptionGuide({ items }: { items: GuideSubscription[] }) {
     <Notice>先安装所选客户端，再点导入；浏览器没有唤起客户端时，复制订阅地址到客户端手动添加。订阅地址包含访问凭据，请妥善保管。</Notice>
     <Dialog open={!!activeQR} onOpenChange={(open) => !open && setQr(null)}><DialogContent>
       <DialogTitle>订阅二维码</DialogTitle><DialogDescription>{activeQR?.title} · 使用客户端扫描添加</DialogDescription>
-      {activeQR && <div className="subscription-guide-qr"><QRCodeSVG value={new URL(activeQR.url, location.origin).href} size={193} title="订阅二维码" /></div>}
+      {activeQR && (
+        <div className="subscription-guide-qr">
+          <MaskedQR masked={masked}>
+            <QRCodeSVG value={new URL(activeQR.url, location.origin).href} size={193} title="订阅二维码" />
+          </MaskedQR>
+        </div>
+      )}
       <DialogFooter><Button variant="outline" onClick={() => setQr(null)}>关闭</Button></DialogFooter>
     </DialogContent></Dialog>
   </section>;

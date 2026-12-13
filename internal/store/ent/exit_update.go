@@ -383,6 +383,113 @@ func (_u *ExitUpdate) SetNillableBillingNote(v *string) *ExitUpdate {
 	return _u
 }
 
+// SetProviderName sets the "provider_name" field.
+func (_u *ExitUpdate) SetProviderName(v string) *ExitUpdate {
+	_u.mutation.SetProviderName(v)
+	return _u
+}
+
+// SetNillableProviderName sets the "provider_name" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableProviderName(v *string) *ExitUpdate {
+	if v != nil {
+		_u.SetProviderName(*v)
+	}
+	return _u
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (_u *ExitUpdate) ClearProviderName() *ExitUpdate {
+	_u.mutation.ClearProviderName()
+	return _u
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (_u *ExitUpdate) SetProviderURL(v string) *ExitUpdate {
+	_u.mutation.SetProviderURL(v)
+	return _u
+}
+
+// SetNillableProviderURL sets the "provider_url" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableProviderURL(v *string) *ExitUpdate {
+	if v != nil {
+		_u.SetProviderURL(*v)
+	}
+	return _u
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (_u *ExitUpdate) ClearProviderURL() *ExitUpdate {
+	_u.mutation.ClearProviderURL()
+	return _u
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (_u *ExitUpdate) SetRenewalCycle(v string) *ExitUpdate {
+	_u.mutation.SetRenewalCycle(v)
+	return _u
+}
+
+// SetNillableRenewalCycle sets the "renewal_cycle" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableRenewalCycle(v *string) *ExitUpdate {
+	if v != nil {
+		_u.SetRenewalCycle(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (_u *ExitUpdate) ClearRenewalCycle() *ExitUpdate {
+	_u.mutation.ClearRenewalCycle()
+	return _u
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (_u *ExitUpdate) SetRenewalAmountMinor(v int64) *ExitUpdate {
+	_u.mutation.ResetRenewalAmountMinor()
+	_u.mutation.SetRenewalAmountMinor(v)
+	return _u
+}
+
+// SetNillableRenewalAmountMinor sets the "renewal_amount_minor" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableRenewalAmountMinor(v *int64) *ExitUpdate {
+	if v != nil {
+		_u.SetRenewalAmountMinor(*v)
+	}
+	return _u
+}
+
+// AddRenewalAmountMinor adds value to the "renewal_amount_minor" field.
+func (_u *ExitUpdate) AddRenewalAmountMinor(v int64) *ExitUpdate {
+	_u.mutation.AddRenewalAmountMinor(v)
+	return _u
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (_u *ExitUpdate) ClearRenewalAmountMinor() *ExitUpdate {
+	_u.mutation.ClearRenewalAmountMinor()
+	return _u
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (_u *ExitUpdate) SetRenewalCurrency(v string) *ExitUpdate {
+	_u.mutation.SetRenewalCurrency(v)
+	return _u
+}
+
+// SetNillableRenewalCurrency sets the "renewal_currency" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableRenewalCurrency(v *string) *ExitUpdate {
+	if v != nil {
+		_u.SetRenewalCurrency(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (_u *ExitUpdate) ClearRenewalCurrency() *ExitUpdate {
+	_u.mutation.ClearRenewalCurrency()
+	return _u
+}
+
 // AddNodeIDs adds the "nodes" edge to the Node entity by IDs.
 func (_u *ExitUpdate) AddNodeIDs(ids ...int) *ExitUpdate {
 	_u.mutation.AddNodeIDs(ids...)
@@ -606,6 +713,26 @@ func (_u *ExitUpdate) check() error {
 			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Exit.billing_note": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.ProviderName(); ok {
+		if err := exit.ProviderNameValidator(v); err != nil {
+			return &ValidationError{Name: "provider_name", err: fmt.Errorf(`ent: validator failed for field "Exit.provider_name": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProviderURL(); ok {
+		if err := exit.ProviderURLValidator(v); err != nil {
+			return &ValidationError{Name: "provider_url", err: fmt.Errorf(`ent: validator failed for field "Exit.provider_url": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCycle(); ok {
+		if err := exit.RenewalCycleValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_cycle", err: fmt.Errorf(`ent: validator failed for field "Exit.renewal_cycle": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCurrency(); ok {
+		if err := exit.RenewalCurrencyValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_currency", err: fmt.Errorf(`ent: validator failed for field "Exit.renewal_currency": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -722,6 +849,39 @@ func (_u *ExitUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.BillingNote(); ok {
 		_spec.SetField(exit.FieldBillingNote, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ProviderName(); ok {
+		_spec.SetField(exit.FieldProviderName, field.TypeString, value)
+	}
+	if _u.mutation.ProviderNameCleared() {
+		_spec.ClearField(exit.FieldProviderName, field.TypeString)
+	}
+	if value, ok := _u.mutation.ProviderURL(); ok {
+		_spec.SetField(exit.FieldProviderURL, field.TypeString, value)
+	}
+	if _u.mutation.ProviderURLCleared() {
+		_spec.ClearField(exit.FieldProviderURL, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalCycle(); ok {
+		_spec.SetField(exit.FieldRenewalCycle, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCycleCleared() {
+		_spec.ClearField(exit.FieldRenewalCycle, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalAmountMinor(); ok {
+		_spec.SetField(exit.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRenewalAmountMinor(); ok {
+		_spec.AddField(exit.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if _u.mutation.RenewalAmountMinorCleared() {
+		_spec.ClearField(exit.FieldRenewalAmountMinor, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.RenewalCurrency(); ok {
+		_spec.SetField(exit.FieldRenewalCurrency, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCurrencyCleared() {
+		_spec.ClearField(exit.FieldRenewalCurrency, field.TypeString)
 	}
 	if _u.mutation.NodesCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1275,6 +1435,113 @@ func (_u *ExitUpdateOne) SetNillableBillingNote(v *string) *ExitUpdateOne {
 	return _u
 }
 
+// SetProviderName sets the "provider_name" field.
+func (_u *ExitUpdateOne) SetProviderName(v string) *ExitUpdateOne {
+	_u.mutation.SetProviderName(v)
+	return _u
+}
+
+// SetNillableProviderName sets the "provider_name" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableProviderName(v *string) *ExitUpdateOne {
+	if v != nil {
+		_u.SetProviderName(*v)
+	}
+	return _u
+}
+
+// ClearProviderName clears the value of the "provider_name" field.
+func (_u *ExitUpdateOne) ClearProviderName() *ExitUpdateOne {
+	_u.mutation.ClearProviderName()
+	return _u
+}
+
+// SetProviderURL sets the "provider_url" field.
+func (_u *ExitUpdateOne) SetProviderURL(v string) *ExitUpdateOne {
+	_u.mutation.SetProviderURL(v)
+	return _u
+}
+
+// SetNillableProviderURL sets the "provider_url" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableProviderURL(v *string) *ExitUpdateOne {
+	if v != nil {
+		_u.SetProviderURL(*v)
+	}
+	return _u
+}
+
+// ClearProviderURL clears the value of the "provider_url" field.
+func (_u *ExitUpdateOne) ClearProviderURL() *ExitUpdateOne {
+	_u.mutation.ClearProviderURL()
+	return _u
+}
+
+// SetRenewalCycle sets the "renewal_cycle" field.
+func (_u *ExitUpdateOne) SetRenewalCycle(v string) *ExitUpdateOne {
+	_u.mutation.SetRenewalCycle(v)
+	return _u
+}
+
+// SetNillableRenewalCycle sets the "renewal_cycle" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableRenewalCycle(v *string) *ExitUpdateOne {
+	if v != nil {
+		_u.SetRenewalCycle(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCycle clears the value of the "renewal_cycle" field.
+func (_u *ExitUpdateOne) ClearRenewalCycle() *ExitUpdateOne {
+	_u.mutation.ClearRenewalCycle()
+	return _u
+}
+
+// SetRenewalAmountMinor sets the "renewal_amount_minor" field.
+func (_u *ExitUpdateOne) SetRenewalAmountMinor(v int64) *ExitUpdateOne {
+	_u.mutation.ResetRenewalAmountMinor()
+	_u.mutation.SetRenewalAmountMinor(v)
+	return _u
+}
+
+// SetNillableRenewalAmountMinor sets the "renewal_amount_minor" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableRenewalAmountMinor(v *int64) *ExitUpdateOne {
+	if v != nil {
+		_u.SetRenewalAmountMinor(*v)
+	}
+	return _u
+}
+
+// AddRenewalAmountMinor adds value to the "renewal_amount_minor" field.
+func (_u *ExitUpdateOne) AddRenewalAmountMinor(v int64) *ExitUpdateOne {
+	_u.mutation.AddRenewalAmountMinor(v)
+	return _u
+}
+
+// ClearRenewalAmountMinor clears the value of the "renewal_amount_minor" field.
+func (_u *ExitUpdateOne) ClearRenewalAmountMinor() *ExitUpdateOne {
+	_u.mutation.ClearRenewalAmountMinor()
+	return _u
+}
+
+// SetRenewalCurrency sets the "renewal_currency" field.
+func (_u *ExitUpdateOne) SetRenewalCurrency(v string) *ExitUpdateOne {
+	_u.mutation.SetRenewalCurrency(v)
+	return _u
+}
+
+// SetNillableRenewalCurrency sets the "renewal_currency" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableRenewalCurrency(v *string) *ExitUpdateOne {
+	if v != nil {
+		_u.SetRenewalCurrency(*v)
+	}
+	return _u
+}
+
+// ClearRenewalCurrency clears the value of the "renewal_currency" field.
+func (_u *ExitUpdateOne) ClearRenewalCurrency() *ExitUpdateOne {
+	_u.mutation.ClearRenewalCurrency()
+	return _u
+}
+
 // AddNodeIDs adds the "nodes" edge to the Node entity by IDs.
 func (_u *ExitUpdateOne) AddNodeIDs(ids ...int) *ExitUpdateOne {
 	_u.mutation.AddNodeIDs(ids...)
@@ -1511,6 +1778,26 @@ func (_u *ExitUpdateOne) check() error {
 			return &ValidationError{Name: "billing_note", err: fmt.Errorf(`ent: validator failed for field "Exit.billing_note": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.ProviderName(); ok {
+		if err := exit.ProviderNameValidator(v); err != nil {
+			return &ValidationError{Name: "provider_name", err: fmt.Errorf(`ent: validator failed for field "Exit.provider_name": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ProviderURL(); ok {
+		if err := exit.ProviderURLValidator(v); err != nil {
+			return &ValidationError{Name: "provider_url", err: fmt.Errorf(`ent: validator failed for field "Exit.provider_url": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCycle(); ok {
+		if err := exit.RenewalCycleValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_cycle", err: fmt.Errorf(`ent: validator failed for field "Exit.renewal_cycle": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RenewalCurrency(); ok {
+		if err := exit.RenewalCurrencyValidator(v); err != nil {
+			return &ValidationError{Name: "renewal_currency", err: fmt.Errorf(`ent: validator failed for field "Exit.renewal_currency": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -1644,6 +1931,39 @@ func (_u *ExitUpdateOne) sqlSave(ctx context.Context) (_node *Exit, err error) {
 	}
 	if value, ok := _u.mutation.BillingNote(); ok {
 		_spec.SetField(exit.FieldBillingNote, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ProviderName(); ok {
+		_spec.SetField(exit.FieldProviderName, field.TypeString, value)
+	}
+	if _u.mutation.ProviderNameCleared() {
+		_spec.ClearField(exit.FieldProviderName, field.TypeString)
+	}
+	if value, ok := _u.mutation.ProviderURL(); ok {
+		_spec.SetField(exit.FieldProviderURL, field.TypeString, value)
+	}
+	if _u.mutation.ProviderURLCleared() {
+		_spec.ClearField(exit.FieldProviderURL, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalCycle(); ok {
+		_spec.SetField(exit.FieldRenewalCycle, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCycleCleared() {
+		_spec.ClearField(exit.FieldRenewalCycle, field.TypeString)
+	}
+	if value, ok := _u.mutation.RenewalAmountMinor(); ok {
+		_spec.SetField(exit.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRenewalAmountMinor(); ok {
+		_spec.AddField(exit.FieldRenewalAmountMinor, field.TypeInt64, value)
+	}
+	if _u.mutation.RenewalAmountMinorCleared() {
+		_spec.ClearField(exit.FieldRenewalAmountMinor, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.RenewalCurrency(); ok {
+		_spec.SetField(exit.FieldRenewalCurrency, field.TypeString, value)
+	}
+	if _u.mutation.RenewalCurrencyCleared() {
+		_spec.ClearField(exit.FieldRenewalCurrency, field.TypeString)
 	}
 	if _u.mutation.NodesCleared() {
 		edge := &sqlgraph.EdgeSpec{

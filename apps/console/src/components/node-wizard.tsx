@@ -2,7 +2,8 @@ import { NodeTestControl } from "./node-test";
 // 建节点：一页选 VPS、协议、出口（以及合规协议的 CF CDN 优选接入）就能创建。
 // 伪装、传输参数由内置方案给出，名称、端口、证书与方案字段都在「高级」里；
 // REALITY 目标由 VPS 实测选择；证书由系统按 VPS 准备；这台 VPS 现在用不了的方案标出原因。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { X } from "lucide-react";
 import { useQuery as useStrictQuery, useQueryClient } from "@tanstack/react-query";
 import { useUnsavedChanges } from "../lib/dirty";
 import { useQuery } from "../lib/query";
@@ -54,6 +55,7 @@ import { PendingExits, type PendingExit } from "./pending-exits";
 import { NodeAccess } from "./node-access";
 import { useCloudflareSettings, type CloudflareSettings } from "./cloudflare-settings";
 import { useEdgePools, type EdgePool } from "../pages/edge-pools";
+import { MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
 
 export type EdgeMode = "off" | "edge" | "edge+direct";
 
@@ -266,6 +268,122 @@ export function CdnPortHint({
   );
 }
 
+export const MAX_NODE_TAGS = 10;
+export const MAX_NODE_TAG_LEN = 32;
+
+function normalizeNodeTag(raw: string): string {
+  return raw.normalize("NFKC").trim().toLowerCase();
+}
+
+/** 节点用途标签录入控件：回车或逗号添加胶囊，最多 10 个、单个 ≤32 字，仅管理员筛选用。 */
+export function NodeTagsField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+  const [localError, setLocalError] = useState("");
+
+  const commitTokens = (rawText: string, clearDraftOnOk = true): boolean => {
+    const parts = rawText.split(/[,，\n]/);
+    const next = [...value];
+    let changed = false;
+    for (const part of parts) {
+      const tag = normalizeNodeTag(part);
+      if (!tag) continue;
+      if (Array.from(tag).length > MAX_NODE_TAG_LEN) {
+        setLocalError(`单个标签不能超过 ${MAX_NODE_TAG_LEN} 个字符`);
+        return false;
+      }
+      if (next.includes(tag)) continue;
+      if (next.length >= MAX_NODE_TAGS) {
+        setLocalError(`最多设置 ${MAX_NODE_TAGS} 个标签`);
+        return false;
+      }
+      next.push(tag);
+      changed = true;
+    }
+    setLocalError("");
+    if (changed) onChange(next);
+    if (clearDraftOnOk) setDraft("");
+    return true;
+  };
+
+  const handleChange = (raw: string) => {
+    if (localError) setLocalError("");
+    if (/[,，]/.test(raw)) {
+      const lastSep = Math.max(raw.lastIndexOf(","), raw.lastIndexOf("，"));
+      const head = raw.slice(0, lastSep);
+      const tail = raw.slice(lastSep + 1);
+      if (commitTokens(head, false)) {
+        setDraft(tail);
+      } else {
+        setDraft(raw);
+      }
+      return;
+    }
+    setDraft(raw);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (draft.trim()) void commitTokens(draft);
+    } else if (e.key === "Backspace" && !draft && value.length > 0) {
+      e.preventDefault();
+      setLocalError("");
+      onChange(value.slice(0, -1));
+    }
+  };
+
+  return (
+    <Field
+      label="用途标签"
+      name="tags"
+      customError={localError || undefined}
+      hint="仅管理员筛选用，不影响客户端订阅线路名（回车或逗号添加，最多 10 个，单个 ≤32 字）"
+    >
+      <div className="stack-tight">
+        {value.length > 0 && (
+          <div className="flex flex-wrap gap-[var(--weir-gap-5)]">
+            {value.map((tag) => (
+              <Badge key={tag} variant="tag" className="gap-1 pr-1">
+                <span>{tag}</span>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-label={`移除标签 ${tag}`}
+                  className="inline-flex size-4 items-center justify-center rounded-full text-[var(--weir-ink-3)] hover:bg-[var(--weir-fill-3)] hover:text-[var(--weir-ink)] disabled:pointer-events-none disabled:opacity-50"
+                  onClick={() => {
+                    setLocalError("");
+                    onChange(value.filter((x) => x !== tag));
+                  }}
+                >
+                  <X className="size-3" />
+                </button>
+              </Badge>
+            ))}
+          </div>
+        )}
+        <Input
+          disabled={disabled}
+          value={draft}
+          placeholder={value.length >= MAX_NODE_TAGS ? `已达上限 ${MAX_NODE_TAGS} 个` : "输入用途标签后按回车或逗号，如：流媒体、hk-家宽"}
+          onChange={(e) => handleChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onBlur={() => {
+            if (draft.trim()) void commitTokens(draft);
+          }}
+        />
+      </div>
+    </Field>
+  );
+}
+
 // 默认只列最常用的三个，其余收在「更多协议」里。
 const recommended = ["vless-reality", "hysteria2", "ss2022"];
 
@@ -328,6 +446,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   const [exitId, setExitId] = useState(0);
   const [chain, setChain] = useState<ExitSpec>({ kind: "freedom" });
   const [name, setName] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [port, setPort] = useState("");
   const [target, setTarget] = useState("");
   const [edgeMode, setEdgeMode] = useState<EdgeMode>("off");
@@ -402,6 +521,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     relay_requires_uot: "gate",
     relay_node_no_public_listener: "gate",
     invalid_name: "name",
+    invalid_node_tags: "tags",
     edge_pool_not_found: "edge_pool_id",
     invalid_edge_pool: "edge_pool_id",
     invalid_edge_domain: "cdn_host",
@@ -424,6 +544,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               gate_id: gateId,
               role: "relay",
               name: name.trim(),
+              tags,
               ...(exitId ? { exit_id: exitId } : { exit: chain }),
             }
           : {
@@ -431,6 +552,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               role: "client",
               preset,
               name: name.trim(),
+              tags,
               port: Number(port) || 0,
               cert_id: certId || 0,
               reality_target: target.trim(),
@@ -483,6 +605,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
       role !== "client" ||
       preset !== "vless-reality" ||
       name !== "" ||
+      tags.length > 0 ||
       port !== "" ||
       target !== "" ||
       certId !== 0 ||
@@ -515,6 +638,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     setChain({ kind: "freedom" });
     setExitId(0);
     setName("");
+    setTags([]);
     setPort("");
     setTarget("");
     setEdgeMode("off");
@@ -544,6 +668,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     setChain({ kind: "freedom" });
     setExitId(0);
     setName("");
+    setTags([]);
     setPort("");
     setTarget("");
     setCertId(0);
@@ -582,6 +707,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               : []),
             ...(chain.kind === "link" ? [field("chain_link", "节点链接", chain.link, true)] : []),
             field("name", "节点名称", name),
+            ...(tags.length > 0 ? [field("tags", "用途标签", tags.join("、"))] : []),
             ...(role === "client"
               ? [
                   field("port", "端口", port),
@@ -741,6 +867,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
             <>
               <Field label="协议" data-tour="node-preset">
                 <PresetChoice
+                  hasGate={!!gateId}
                   presets={presets}
                   value={preset}
                   onChange={(v) => {
@@ -906,6 +1033,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
             </Link>{" "}
             中设置。
           </small>
+          <NodeTagsField value={tags} onChange={setTags} disabled={save.busy || address.busy} />
           {role === "client" && (
             <div data-tour="node-options">
               <Collapsible key={more ? "more" : "less"} title="高级：名称、端口、证书" defaultOpen={more}>
@@ -1121,6 +1249,7 @@ export function AdvancedFields({
 
 // ShareList：新节点上的链接；点「二维码」展开，拿不到链接时说明原因。链接没包含新节点时给「去加上」，点了关掉这个窗口再跳过去。
 function ShareList({ shares, leave }: { shares: Share[]; leave: () => void }) {
+  const { masked } = usePrivacy();
   const [qr, setQr] = useState("");
   return (
     <ul className="stack">
@@ -1155,10 +1284,12 @@ function ShareList({ shares, leave }: { shares: Share[]; leave: () => void }) {
                     <small className="text-[var(--weir-bad-ink)]">{l.error || "暂时生成不了链接"}</small>
                   )}
                 </div>
-                {l.uri && <CopyField label="节点链接" value={l.uri} />}
+                {l.uri && <CopyField label="节点链接" value={l.uri} displayValue={maskURLHost(l.uri, masked)} />}
                 {qr === l.uri && l.uri && (
                   <div className="qr-code mx-auto">
-                    <QRCodeSVG value={l.uri} size={200} title="节点二维码" />
+                    <MaskedQR masked={masked}>
+                      <QRCodeSVG value={l.uri} size={200} title="节点二维码" />
+                    </MaskedQR>
                   </div>
                 )}
               </div>
@@ -1171,7 +1302,8 @@ function ShareList({ shares, leave }: { shares: Share[]; leave: () => void }) {
 }
 
 // PresetChoice：常用的三个直接列出，其余折叠；选中的不在常用里时展开。这台 VPS 用不了的方案不能选，写明原因。
-function PresetChoice({ presets, value, onChange }: { presets: ReturnType<typeof useQuery<PresetWithTransport[]>>; value: string; onChange: (v: string) => void }) {
+function PresetChoice({ hasGate, presets, value, onChange }: { hasGate: boolean; presets: ReturnType<typeof useQuery<PresetWithTransport[]>>; value: string; onChange: (v: string) => void }) {
+  if (!hasGate) return <Notice tone="info">请先在上方选择一台 VPS，再加载可用的协议方案。</Notice>;
   if (presets.isPending || presets.error) return <State loading={presets.isPending} error={presets.error} onRetry={() => presets.refetch()} />;
   const card = (p: PresetWithTransport) => {
     const off = p.available === false;

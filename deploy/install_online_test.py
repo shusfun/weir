@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 import pathlib
 import shutil
@@ -129,6 +130,10 @@ class OnlineInstallTests(unittest.TestCase):
             "WEIR_CURL": (self.root / "curl").as_posix(),
             "TMPDIR": self.root.as_posix(),
             "WEIR_ARCH": "x86_64",
+            "WEIR_ROLE_FILE": (self.root / "missing-role").as_posix(),
+            "WEIR_CENTER_CONFIG": (self.root / "missing-center-config.json").as_posix(),
+            "WEIR_GATE_CONFIG": (self.root / "missing-gate-agent.json").as_posix(),
+            "WEIR_VERSION_FILE": (self.root / "missing-version").as_posix(),
         })
 
     def run_script(self, *args, tty=None):
@@ -293,7 +298,7 @@ class OnlineInstallTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertFalse((self.root / "curl.log").exists())
 
-    def installed(self, role="gate"):
+    def installed(self, role="gate", version=None, listen=None, raw_config=None, gate_config=None):
         # 模拟已安装：角色文件 + 本机保存的 install.sh（记录被调用的参数）
         role_file = self.root / "role"
         role_file.write_text(role + "\n", encoding="utf-8")
@@ -302,6 +307,176 @@ class OnlineInstallTests(unittest.TestCase):
         installer.chmod(installer.stat().st_mode | stat.S_IEXEC)
         self.env["WEIR_ROLE_FILE"] = role_file.as_posix()
         self.env["WEIR_LOCAL_INSTALLER"] = installer.as_posix()
+        if version is not None:
+            version_file = self.root / "VERSION"
+            version_file.write_text(version + "\n", encoding="utf-8")
+            self.env["WEIR_VERSION_FILE"] = version_file.as_posix()
+        if raw_config is not None or listen is not None:
+            cfg_file = self.root / "center-config.json"
+            body = raw_config if raw_config is not None else json.dumps({"installed": True, "listen": listen})
+            cfg_file.write_text(body, encoding="utf-8")
+            self.env["WEIR_CENTER_CONFIG"] = cfg_file.as_posix()
+        if gate_config is not None:
+            gate_file = self.root / "gate-agent.json"
+            gate_file.write_text(gate_config, encoding="utf-8")
+            self.env["WEIR_GATE_CONFIG"] = gate_file.as_posix()
+
+    def test_existing_standalone_and_center_noninteractive_upgrade_preserves_listen(self):
+        for role in ("standalone", "center"):
+            with self.subTest(role=role):
+                self.install_log.unlink(missing_ok=True)
+                curl_log = self.root / "curl.log"
+                curl_log.unlink(missing_ok=True)
+                self.installed(
+                    role=role,
+                    version="0.1.38",
+                    raw_config='{"installed":true,"listen":"127.0.0.1:22341","encryption_key":"abc:def"}',
+                )
+                completed = self.run_script()
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertIn(f"{role} 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+                self.assertIn("v0.1.38 -> v0.2.0", completed.stdout)
+                latest_hits = [u for u in curl_log.read_text(encoding="utf-8").splitlines() if u.endswith("/releases/latest")]
+                self.assertEqual(len(latest_hits), 1)
+
+    def test_existing_gate_noninteractive_upgrade(self):
+        self.installed(role="gate", version="0.1.38")
+        completed = self.run_script()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(self.install_log.read_text(encoding="utf-8").splitlines(), ["gate"])
+        self.assertIn("v0.1.38 -> v0.2.0", completed.stdout)
+
+    def test_existing_standalone_interactive_menu(self):
+        for choice in ("1", ""):
+            with self.subTest(choice=repr(choice)):
+                self.install_log.unlink(missing_ok=True)
+                self.installed(role="standalone", version="0.1.38", listen="127.0.0.1:22341")
+                completed = self.run_script(tty=f"1\n{choice}\n")
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+                self.assertNotIn("选择安装角色", completed.stdout)
+                self.assertNotIn("监听地址", completed.stderr)
+
+        self.install_log.unlink(missing_ok=True)
+        (self.root / "curl.log").unlink(missing_ok=True)
+        self.installed(role="standalone", version="0.1.38", listen="127.0.0.1:22341")
+        completed = self.run_script(tty="1\n2\ny\nn\n")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(self.install_log.read_text(encoding="utf-8").split(), ["uninstall"])
+        self.assertFalse((self.root / "curl.log").exists())
+
+        self.install_log.unlink(missing_ok=True)
+        (self.root / "curl.log").unlink(missing_ok=True)
+        completed = self.run_script(tty="1\n0\n")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("已退出", completed.stdout)
+        self.assertFalse(self.install_log.exists())
+        self.assertFalse((self.root / "curl.log").exists())
+
+        self.install_log.unlink(missing_ok=True)
+        (self.root / "curl.log").unlink(missing_ok=True)
+        completed = self.run_script(tty="1\n9\n0\n")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("无效选项", completed.stderr)
+        self.assertIn("已退出", completed.stdout)
+        self.assertFalse(self.install_log.exists())
+        self.assertFalse((self.root / "curl.log").exists())
+
+        self.install_log.unlink(missing_ok=True)
+        (self.root / "curl.log").unlink(missing_ok=True)
+        completed = self.run_script("-v", "0.2.0", tty="1\n")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertNotIn("升级到最新正式版", completed.stdout)
+        self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+        self.assertNotIn("/releases/latest", (self.root / "curl.log").read_text(encoding="utf-8"))
+
+    def test_same_version_reinstall_prompts_and_noninteractive_repairs(self):
+        self.installed(role="standalone", version="0.2.0", listen="127.0.0.1:22341")
+
+        cancelled = self.run_script(tty="1\n1\nn\n")
+        self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
+        self.assertIn("已经是这个版本", cancelled.stdout)
+        self.assertIn("确认重新安装以修复服务？ [y/N] ", cancelled.stderr)
+        self.assertIn("已取消重新安装", cancelled.stdout)
+        self.assertFalse(self.install_log.exists())
+
+        confirmed = self.run_script(tty="1\n1\ny\n")
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        self.assertIn("正在重新安装以修复服务", confirmed.stdout)
+        self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+
+        self.install_log.unlink(missing_ok=True)
+        noninteractive = self.run_script()
+        self.assertEqual(noninteractive.returncode, 0, noninteractive.stderr)
+        self.assertIn("已经是这个版本", noninteractive.stdout)
+        self.assertIn("正在重新安装以修复服务", noninteractive.stdout)
+        self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+
+    def test_role_expansion_and_conflict(self):
+        self.installed(role="center", version="0.2.0", listen="127.0.0.1:22341")
+        expanded = self.run_script("standalone")
+        self.assertEqual(expanded.returncode, 0, expanded.stderr)
+        self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+
+        self.install_log.unlink(missing_ok=True)
+        expanded_tty = self.run_script("standalone", tty="1\n")
+        self.assertEqual(expanded_tty.returncode, 0, expanded_tty.stderr)
+        self.assertNotIn("升级到最新正式版", expanded_tty.stdout)
+        self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+
+        self.install_log.unlink(missing_ok=True)
+        (self.root / "curl.log").unlink(missing_ok=True)
+        rejected = self.run_script("gate")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("standalone", rejected.stderr)
+        self.assertFalse(self.install_log.exists())
+        self.assertFalse((self.root / "curl.log").exists())
+
+        self.installed(role="standalone", version="0.1.38", listen="127.0.0.1:22341")
+        kept = self.run_script("gate")
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertIn("standalone 127.0.0.1:22341", self.install_log.read_text(encoding="utf-8"))
+
+    def test_paired_gate_cannot_expand_to_standalone_but_unpaired_gate_can(self):
+        self.installed(role="gate", version="0.1.38", gate_config='{"gate_id":"g1"}\n')
+        rejected = self.run_script("standalone")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("已有配对身份", rejected.stderr)
+        self.assertFalse(self.install_log.exists())
+        self.assertFalse((self.root / "curl.log").exists())
+
+        gate_file = self.root / "gate-agent.json"
+        if os.name == "posix":
+            gate_file.unlink()
+            gate_file.symlink_to(self.root / "missing-agent-target")
+            rejected_link = self.run_script("standalone")
+            self.assertNotEqual(rejected_link.returncode, 0)
+            self.assertIn("已有配对身份", rejected_link.stderr)
+            self.assertFalse(self.install_log.exists())
+            self.assertFalse((self.root / "curl.log").exists())
+
+        gate_file.unlink()
+        expanded = self.run_script("standalone")
+        self.assertEqual(expanded.returncode, 0, expanded.stderr)
+        self.assertIn("standalone 127.0.0.1:19810", self.install_log.read_text(encoding="utf-8"))
+
+    def test_invalid_center_config_falls_back_to_default_listen(self):
+        bad_configs = [
+            "{broken json",
+            '{"installed":true}',
+            '{"listen":"127.0.0.1:0"}',
+            '{"listen":"127.0.0.1:99999"}',
+            '{"listen":"127.0.0.1:abc"}',
+            '{"listen":":22341"}',
+            '{"listen":"22341"}',
+        ]
+        for raw in bad_configs:
+            with self.subTest(raw=raw):
+                self.install_log.unlink(missing_ok=True)
+                self.installed(role="center", version="0.1.38", raw_config=raw)
+                completed = self.run_script()
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertIn("center 127.0.0.1:19810", self.install_log.read_text(encoding="utf-8"))
 
     def test_uninstall_not_installed(self):
         completed = self.run_script("uninstall", "-y")

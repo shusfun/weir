@@ -5,6 +5,7 @@ import { IconTile, Button, Drawer, DrawerContent, GlobeBackground, ScrollArea, K
 import { PanelLeftClose, PanelLeftOpen, LogOut, ShieldCheck, Link2, Search, ChevronsUpDown } from "lucide-react";
 import { BrandMark } from "./brand-mark";
 import { useBrand, useDocumentTitle } from "../lib/brand";
+import { PrivacyToggleButton, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { ThemeControl } from "../theme";
 import { navigation, navGroups, currentNav, visibleFor } from "../shell/navigation";
 import { CommandPalette } from "../shell/command-palette";
@@ -66,8 +67,9 @@ export function Workspace({ admin, email, canIssueCodes = false, children, onLog
   const [palette, setPalette] = useState(false);
   const [globe, setGlobe] = useState(readGlobe);
   const brand = useBrand();
+  const { masked } = usePrivacy();
   const current = currentNav(location.pathname, admin);
-  useDocumentTitle(current?.label);
+  useDocumentTitle(masked && current?.label ? maskSensitiveText(current.label, true) : current?.label);
 
   useEffect(() => {
     try {
@@ -120,11 +122,11 @@ export function Workspace({ admin, email, canIssueCodes = false, children, onLog
     refetchInterval: 60_000,
   });
   const globeNodes = useMemo(() => {
-    const gates = (map.data?.gates ?? []).flatMap((g) => g.place?.known && g.place.lat != null && g.place.lon != null ? [{ id: `g${g.id}`, lat: g.place.lat, lon: g.place.lon, tone: !g.online ? "bad" as const : g.state === "failed" || g.state === "pending" ? "warn" as const : "ok" as const, label: g.name || g.place.city }] : []);
+    const gates = (map.data?.gates ?? []).flatMap((g) => g.place?.known && g.place.lat != null && g.place.lon != null ? [{ id: `g${g.id}`, lat: g.place.lat, lon: g.place.lon, tone: !g.online ? "bad" as const : g.state === "failed" || g.state === "pending" ? "warn" as const : "ok" as const, label: maskSensitiveText(g.name || g.place.city || "", masked) }] : []);
     // 出口在别处时也画一个点：航线从入口 VPS 飞到实际出口的位置
-    const exits = (map.data?.exits ?? []).flatMap((e) => !e.to_gate && e.kind !== "direct" && e.kind !== "block" && e.place?.known && e.place.lat != null && e.place.lon != null ? [{ id: `e${e.id}`, lat: e.place.lat, lon: e.place.lon, tone: e.probe?.ok === false ? "warn" as const : "info" as const, label: e.label }] : []);
+    const exits = (map.data?.exits ?? []).flatMap((e) => !e.to_gate && e.kind !== "direct" && e.kind !== "block" && e.place?.known && e.place.lat != null && e.place.lon != null ? [{ id: `e${e.id}`, lat: e.place.lat, lon: e.place.lon, tone: e.probe?.ok === false ? "warn" as const : "info" as const, label: maskSensitiveText(e.label, masked) }] : []);
     return [...gates, ...exits];
-  }, [map.data]);
+  }, [map.data, masked]);
   // 航线来自真实中转与用户链路：入口 VPS → 落地 VPS 或外部代理；同一对只画一条
   const globeLinks = useMemo(() => {
     const seen = new Set<string>();
@@ -191,6 +193,7 @@ export function Workspace({ admin, email, canIssueCodes = false, children, onLog
               <GuideButton />
               {admin && <UpdateButton />}
               {admin && <NoticesButton />}
+              <PrivacyToggleButton />
               <ThemeControl />
             </div>
           </header>

@@ -12,13 +12,16 @@ export const resultLabels: Record<string, string> = {
 const resultExtras: Record<string, string> = { chains: "链式代理", nodes: "节点", users: "用户", links: "链接", gates: "VPS", count: "数量", version: "版本", attempts: "尝试次数" };
 
 // 把「ok chains=0」翻成 { label: "成功", extras: ["链式代理 0"] }
-export function describeResult(result: string) {
+export function describeResult(result: string, formatText?: (text: string) => string) {
   const [code = "", ...rest] = result.split(" ").filter(Boolean);
   const extras = rest.flatMap((piece) => {
     const [key, value] = piece.split("=");
-    return value !== undefined && resultExtras[key] ? [`${resultExtras[key]} ${value}`] : [];
+    if (value === undefined || !resultExtras[key]) return [];
+    const displayValue = formatText ? formatText(value) : value;
+    return [`${resultExtras[key]} ${displayValue}`];
   });
-  return { label: code === "all" ? "其他结果" : resultLabels[code] ?? (code ? "其他结果" : "未记录"), extras };
+  const label = code === "all" ? "其他结果" : resultLabels[code] ?? (code ? "其他结果" : "未记录");
+  return { label: formatText ? formatText(label) : label, extras };
 }
 
 // 发起方：dsh 起草的业务修改带 ai. / ops. 前缀；有管理员编号表示经管理员确认，没有表示 dsh 在护栏内自动执行

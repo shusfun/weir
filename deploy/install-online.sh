@@ -22,14 +22,21 @@ NC='\033[0m'
 GITHUB_REPO=${WEIR_GITHUB_REPO:-shusfun/weir}
 CURL_BIN=${WEIR_CURL:-curl}
 TTY_DEVICE=${WEIR_DEV_TTY:-/dev/tty}
+ROLE_FILE=${WEIR_ROLE_FILE:-/etc/weir/role}
+CENTER_CONFIG=${WEIR_CENTER_CONFIG:-/etc/weir/center/config.json}
+GATE_CONFIG=${WEIR_GATE_CONFIG:-/etc/weir/gate/agent.json}
+VERSION_FILE=${WEIR_VERSION_FILE:-/opt/weir/current/VERSION}
 LANG_CHOICE=zh
 LISTEN_HOST=127.0.0.1
 LISTEN_PORT=19810
 ROLE=""
+EXPLICIT_ROLE=false
+EXPLICIT_LISTEN=false
 TARGET_VERSION=""
 FORCE_YES=false
 PURGE=false
 WORKDIR=""
+READ_EOF=false
 MIRRORS=()
 trap '[[ -n ${WORKDIR:-} && -d ${WORKDIR:-} ]] && rm -rf "$WORKDIR"' EXIT
 # 中断时同样经由 EXIT 清理临时下载目录
@@ -58,6 +65,19 @@ declare -A MSG=(
   [zh.one_setup]="不要同时提交 Web 和终端初始化"
   [zh.not_installed]="尚未安装" [zh.upgrading]="正在升级" [zh.current]="当前版本"
   [zh.rollback]="正在回退" [zh.same]="已经是这个版本"
+  [zh.installed_detected]="检测到已安装 Weir"
+  [zh.menu_upgrade]="升级到最新正式版 / 重新安装修复"
+  [zh.menu_uninstall]="卸载"
+  [zh.menu_exit]="退出"
+  [zh.reinstall_confirm]="确认重新安装以修复服务？ [y/N] "
+  [zh.reinstalling]="正在重新安装以修复服务"
+  [zh.already_latest]="当前已是最新正式版"
+  [zh.role_conflict]="本机已安装其他角色，不能直接切换为 center/gate；请先卸载或改为安装 standalone"
+  [zh.gate_paired_conflict]="本机 Gate 已有配对身份，不能直接扩展为 standalone；请先卸载后再安装"
+  [zh.exited]="已退出"
+  [zh.unknown]="未知"
+  [zh.invalid_choice]="无效选项，请重新输入"
+  [zh.reinstall_cancelled]="已取消重新安装"
   [zh.uninstall_confirm]="这将移除 Weir 程序和服务。"
   [zh.are_you_sure]="确认继续？[y/N] "
   [zh.cancelled]="卸载已取消"
@@ -97,6 +117,19 @@ declare -A MSG=(
   [en.one_setup]="Do not submit the Web wizard and the terminal wizard at the same time"
   [en.not_installed]="Not installed" [en.upgrading]="Upgrading" [en.current]="Current version"
   [en.rollback]="Rolling back" [en.same]="Already at this version"
+  [en.installed_detected]="Existing Weir installation detected"
+  [en.menu_upgrade]="Upgrade to latest stable / reinstall to repair"
+  [en.menu_uninstall]="Uninstall"
+  [en.menu_exit]="Exit"
+  [en.reinstall_confirm]="Reinstall to repair the service? [y/N] "
+  [en.reinstalling]="Reinstalling to repair the service"
+  [en.already_latest]="Already on the latest stable release"
+  [en.role_conflict]="Another role is already installed; cannot switch directly between center and gate. Uninstall first or install standalone"
+  [en.gate_paired_conflict]="This Gate is already paired; uninstall first before installing standalone"
+  [en.exited]="Exited"
+  [en.unknown]="unknown"
+  [en.invalid_choice]="Invalid choice, please try again"
+  [en.reinstall_cancelled]="Reinstall cancelled"
   [en.uninstall_confirm]="This removes the Weir program and service."
   [en.are_you_sure]="Continue? [y/N] "
   [en.cancelled]="Uninstall cancelled"
@@ -146,12 +179,17 @@ host_arch() {
 }
 
 read_tty() {
+  READ_EOF=false
+  local ok=true
   if [[ -n ${WEIR_DEV_TTY:-} ]]; then
-    IFS= read -r REPLY <&3 || REPLY=""
+    IFS= read -r REPLY <&3 || ok=false
   else
-    IFS= read -r REPLY < /dev/tty || REPLY=""
+    IFS= read -r REPLY < /dev/tty || ok=false
   fi
   REPLY=${REPLY//$'\r'/}
+  if [[ $ok != true && -z $REPLY ]]; then
+    READ_EOF=true
+  fi
 }
 
 prompt_tty() {
@@ -347,8 +385,12 @@ verify_archive() {
   [[ -s $1 && $(sha256sum "$1" | awk '{print $1}') == "$2" ]]
 }
 
+ensure_workdir() {
+  [[ -n ${WORKDIR:-} && -d ${WORKDIR:-} ]] || WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/weir-install-XXXXXX")
+}
+
 download_package() {
-  WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/weir-install-XXXXXX")
+  ensure_workdir
   load_mirrors
   resolve_version
   local name=weir-${TARGET_VERSION}-linux-$(host_arch).tar.gz
@@ -429,8 +471,27 @@ install_package() {
 
 # installed_role 读取本机已安装的角色（standalone / center / gate），未安装时为空。
 installed_role() {
-  local file=${WEIR_ROLE_FILE:-/etc/weir/role}
-  [[ -f $file ]] && tr -d '[:space:]' < "$file"
+  [[ -f $ROLE_FILE ]] && tr -d '[:space:]' < "$ROLE_FILE"
+}
+
+installed_version() {
+  [[ -f $VERSION_FILE ]] && tr -d '[:space:]' < "$VERSION_FILE"
+}
+
+load_installed_listen() {
+  [[ $EXPLICIT_LISTEN != true && $ROLE != gate ]] || return 0
+  [[ -f $CENTER_CONFIG ]] || return 0
+  local raw addr host port
+  raw=$(grep -o '"listen"[[:space:]]*:[[:space:]]*"[^"]*"' "$CENTER_CONFIG" 2>/dev/null | head -n 1 || true)
+  [[ -n $raw ]] || return 0
+  addr=$(printf '%s\n' "$raw" | sed -n 's/^"listen"[[:space:]]*:[[:space:]]*"\([^"]*\)"$/\1/p')
+  [[ $addr == *:* ]] || return 0
+  host=${addr%:*}
+  port=${addr##*:}
+  if [[ -n $host && $host != *[[:space:]]* ]] && valid_port "$port"; then
+    LISTEN_HOST=$host
+    LISTEN_PORT=$port
+  fi
 }
 
 role_installed() {
@@ -456,8 +517,111 @@ change_version() {
   check_root
   ensure_role
   role_installed "$ROLE" || { print_error "$(msg not_installed)"; exit 1; }
-  print_info "$(msg upgrading)"
+  local current_role
+  current_role=$(installed_role || true)
+  [[ $current_role == standalone ]] && ROLE=standalone
+  load_installed_listen
+  ensure_workdir
+  local requested_ver=$TARGET_VERSION
+  resolve_version
+  local existing_ver
+  existing_ver=$(installed_version || true)
+  if [[ -n $existing_ver && $existing_ver == "$TARGET_VERSION" ]]; then
+    [[ -z $requested_ver ]] && print_info "$(msg already_latest)"
+    print_info "$(msg current): v${existing_ver} ($(msg same))"
+    if is_interactive; then
+      prompt_tty "$(msg reinstall_confirm)"
+      if [[ $REPLY =~ ^[Yy]$ ]]; then
+        print_info "$(msg reinstalling)"
+        install_package
+      else
+        print_info "$(msg reinstall_cancelled)"
+        return 0
+      fi
+    else
+      print_info "$(msg reinstalling)"
+      install_package
+    fi
+    return 0
+  fi
+  if [[ -n $existing_ver ]]; then
+    print_info "$(msg upgrading): v${existing_ver} -> v${TARGET_VERSION}"
+  else
+    print_info "$(msg upgrading): v${TARGET_VERSION}"
+  fi
   install_package
+}
+
+handle_existing_install() {
+  local existing_role=$1
+  check_root
+  case "$existing_role" in
+    center|gate|standalone) ;;
+    *) print_error "无法识别已安装角色: $existing_role"; exit 1 ;;
+  esac
+  local existing_ver
+  existing_ver=$(installed_version || true)
+
+  if [[ $EXPLICIT_ROLE == true ]]; then
+    if [[ $existing_role == standalone ]]; then
+      ROLE=standalone
+    elif [[ $ROLE == standalone && $existing_role != standalone ]]; then
+      if [[ $existing_role == gate && ( -e $GATE_CONFIG || -L $GATE_CONFIG ) ]]; then
+        print_error "$(msg gate_paired_conflict)"
+        exit 1
+      fi
+      load_installed_listen
+      print_info "$(msg installed_detected): ${existing_role} -> ${ROLE} ($(msg current): ${existing_ver:+v$existing_ver}${existing_ver:-$(msg unknown)})"
+      install_package
+      return 0
+    elif [[ $ROLE != "$existing_role" && $ROLE != standalone ]]; then
+      print_error "$(msg role_conflict) (${existing_role} -> ${ROLE})"
+      exit 1
+    fi
+  else
+    ROLE=$existing_role
+  fi
+
+  if [[ -n $TARGET_VERSION ]]; then
+    change_version
+    return 0
+  fi
+
+  print_info "$(msg installed_detected): ${ROLE} ($(msg current): ${existing_ver:+v$existing_ver}${existing_ver:-$(msg unknown)})"
+  if ! is_interactive; then
+    change_version
+    return 0
+  fi
+
+  echo ""
+  echo "  1) $(msg menu_upgrade) (默认/default)"
+  echo "  2) $(msg menu_uninstall)"
+  echo "  0) $(msg menu_exit)"
+  echo ""
+  while true; do
+    prompt_tty "$(msg enter_choice) [1]: "
+    if [[ $READ_EOF == true ]]; then
+      print_error "$(msg invalid_choice)"
+      exit 1
+    fi
+    case "$REPLY" in
+      ""|1)
+        change_version
+        return 0
+        ;;
+      2)
+        run_uninstall
+        return 0
+        ;;
+      0)
+        print_info "$(msg exited)"
+        return 0
+        ;;
+      *)
+        print_error "$(msg invalid_choice)"
+        ;;
+    esac
+  done
 }
 
 run_uninstall() {
@@ -551,9 +715,9 @@ main() {
   local arg
   for arg in "$@"; do
     case "$arg" in
-      center|gate|standalone) ROLE=$arg ;;
+      center|gate|standalone) ROLE=$arg; EXPLICIT_ROLE=true ;;
       install|upgrade|update|rollback|list-versions|versions|uninstall|remove|--help|-h|help) action=$arg ;;
-      *:*) LISTEN_HOST=${arg%%:*}; LISTEN_PORT=${arg##*:} ;;
+      *:*) LISTEN_HOST=${arg%%:*}; LISTEN_PORT=${arg##*:}; EXPLICIT_LISTEN=true ;;
       v[0-9]*|[0-9]*) TARGET_VERSION=$arg ;;
     esac
   done
@@ -563,8 +727,10 @@ main() {
       change_version
       ;;
     install|"")
-      if [[ -n $TARGET_VERSION && -n $(installed_role || true) ]]; then
-        change_version
+      local existing_role
+      existing_role=$(installed_role || true)
+      if [[ -n $existing_role ]]; then
+        handle_existing_install "$existing_role"
       else
         fresh_install
       fi

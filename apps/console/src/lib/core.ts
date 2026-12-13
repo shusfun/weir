@@ -10,6 +10,9 @@ export function objectStatus(state?: ObjectState): [string, Exclude<LampTone, "a
 
 export type NodeRole = "client" | "relay";
 export type ExpiryStatus = "unset" | "ok" | "expiring" | "expired";
+export type SubscriptionExpiryStatus = ExpiryStatus | "unlimited";
+export type TrafficState = "unset" | "unknown" | "ok" | "warning" | "critical" | "unlimited";
+export type RenewalCycle = "monthly" | "quarterly" | "semiannual" | "annual";
 export type ExitPinMode = "unrestricted" | "pinned" | "pending_rebind";
 
 export interface Gate {
@@ -48,6 +51,16 @@ export interface Gate {
   billing_note?: string;
   expiry_status?: ExpiryStatus;
   expiry_days_left?: number | null;
+  days_left?: number | null;
+  reset_in_days?: number | null;
+  traffic_state?: TrafficState;
+  provider_name?: string;
+  provider_url?: string;
+  renewal_cycle?: RenewalCycle | "";
+  renewal_amount_minor?: number | null;
+  renewal_currency?: string;
+  kernel_pins?: Record<string, string>;
+  created_at?: string;
 }
 
 export interface KernelEvent {
@@ -65,7 +78,7 @@ export interface ProcessSample { observed_at: string; state: "running" | "stoppe
 export interface GateHealth { dns?: string; congestion?: string; udp_buffer?: number; cpu_steal?: number; ipv6?: boolean; mtu?: number; conntrack_free?: number; file_handles_free?: number; cert_days?: number; cert_id?: number; cert_expires_at?: string; cert_observed_at?: string }
 export interface GateHost { observed_at?: string; observation_id?: string; cpu_percent?: number; load1?: number; mem_used?: number; mem_total?: number; disk_used?: number; disk_total?: number; net_rx_bytes?: number; net_tx_bytes?: number; uptime_secs?: number; processes?: Record<string, ProcessSample>; health?: GateHealth | null }
 export interface DisplaySummary { name: string; kind: string; region: string }
-export interface NodeChoice { id: number; role?: NodeRole; name: string; display_name?: string; protocol?: string; network?: string; security?: string; gate_id?: number; gate_name?: string; host?: string; port?: number | null; exit_summary?: DisplaySummary }
+export interface NodeChoice { id: number; role?: NodeRole; name: string; display_name?: string; protocol?: string; network?: string; security?: string; gate_id?: number; gate_name?: string; host?: string; port?: number | null; tags?: string[]; exit_summary?: DisplaySummary }
 export const isRelayNode = (n?: Pick<NodeChoice, "role"> | null) => n?.role === "relay";
 
 // GateSelfUpdate：state 为 downloading 时 done / total / source 是下载进度与当前来源；replacing 是正在替换程序；
@@ -212,6 +225,7 @@ export interface NodeItem extends NodeChoice {
   network: string;
   security: string;
   enabled: boolean;
+  tags?: string[];
   credentials: number;
   readiness?: { state: "ready" | "credentials" | "pending" | "kernel" | "listener" | "unknown"; why: string };
   cert_id?: number | null;
@@ -396,15 +410,23 @@ export interface CustomView {
   refresh_seconds: number;
 }
 
+export type CustomEntryShadowStatus = "none" | "shadowed" | "redundant" | "unknown";
+
 export interface CustomEntry {
   id: string;
   kind: CustomRuleKind;
   value: string;
   target: string;
   enabled: boolean;
+  bypass?: boolean;
   notice?: string;
   effective_target?: string;
   warning?: string;
+  shadow_status?: CustomEntryShadowStatus;
+  shadowed_by_index?: number;
+  shadowed_by_id?: string;
+  shadowed_by_line?: number;
+  shadowed_by_value?: string;
 }
 
 export interface CustomMatch {
@@ -413,6 +435,7 @@ export interface CustomMatch {
   kind: string;
   value?: string;
   policy: string;
+  bypass?: boolean;
   maybe?: { label: string; kind: string; policy: string }[];
 }
 
@@ -453,15 +476,23 @@ export interface UserItem {
   used: number;
   expires_at?: string | null;
   monthly_reset: boolean;
+  expiry_status?: SubscriptionExpiryStatus;
+  days_left?: number | null;
+  reset_in_days?: number | null;
+  traffic_state?: TrafficState;
   all_nodes: boolean;
   node_ids?: number[] | null;
   allow_chain: boolean;
+  can_issue_codes?: boolean;
+  totp_enrolled?: boolean;
   code_issuer_plan_ids?: number[];
   code_issuer_daily_limit?: number;
   links: number;
   link_names?: string[];
   chains: number;
   created_at?: string;
+  usage_reset_at?: string | null;
+  updated_at?: string;
   password?: string;
   link_items?: LinkItem[];
   chain_items?: ChainItem[];
@@ -544,7 +575,8 @@ export interface ExitItem extends ExitSpec {
  summary?: DisplaySummary;
  id: number; gate_id?: number | null; owner_user_id: number | null; tag: string; label: string; enabled: boolean; policy_type: string;
  pin_mode?: ExitPinMode; pinned_gate_id?: number | null; pinned_gate_name?: string; policy_version?: number;
- expires_at?: string | null; expires_date?: string; billing_note?: string; expiry_status?: ExpiryStatus; expiry_days_left?: number | null;
+ expires_at?: string | null; expires_date?: string; billing_note?: string; expiry_status?: ExpiryStatus; expiry_days_left?: number | null; days_left?: number | null;
+ provider_name?: string; provider_url?: string; renewal_cycle?: RenewalCycle | ""; renewal_amount_minor?: number | null; renewal_currency?: string;
  references: ExitReference[]; probe?: ExitProbe; probes?: ExitProbe[]; uses?: ExitUse[]; udp?: "supported" | "unsupported" | "unknown";
  source?: {source_id?:number;profile_id?:number;mode?:"node"|"filter";match?:string;identity?:string;insecure_identities?:string[]};
  resolved?: SourceResolved; place?: {known:boolean;country?:string;city?:string;ip?:string;why?:string};
@@ -557,3 +589,446 @@ export interface ExitList {items:ExitItem[];kinds:ExitKindInfo[];directory:ExitD
 export function linkNeedsAttention(link: Pick<LinkItem, "enabled" | "state">, stats?: Pick<LinkStats, "refused_30d">) {
  return !link.enabled || link.state === "expired" || (stats?.refused_30d ?? 0) > 0;
 }
+
+// ---- 资产续费与成本汇总 ----
+export interface AssetExpiringItem {
+  id: number;
+  name: string;
+  kind?: string;
+  expires_at: string | null;
+  expires_date: string;
+  expiry_status: ExpiryStatus;
+  expiry_days_left: number | null;
+  provider_name: string;
+  provider_url: string;
+  renewal_cycle: RenewalCycle | "";
+  renewal_amount_minor: number | null;
+  renewal_currency: string;
+  billing_note: string;
+}
+
+export interface AssetCurrencyTotal {
+  currency: string;
+  amount_minor: number;
+  decimals: number;
+  asset_count: number;
+}
+
+export interface AssetSummary {
+  expiring_gates: AssetExpiringItem[];
+  expiring_exits: AssetExpiringItem[];
+  monthly_totals: AssetCurrencyTotal[];
+  unset_amount_count: number;
+}
+
+export interface AssetRenewRequest {
+  base?: "today" | "expiry";
+  cycle?: RenewalCycle;
+  target_date?: string;
+  expected_expires_at?: string | null;
+}
+
+// ---- Gate 周期流量与每日趋势 ----
+export interface GateTrafficDailyPoint {
+  day: string;
+  known: boolean;
+  rx: number | null;
+  tx: number | null;
+  billed: number | null;
+  mode?: "sum" | "outbound" | "max" | string;
+  observed_at?: string | null;
+}
+
+export interface GateTrafficSettings {
+  quota: number;
+  mode: "sum" | "outbound" | "max";
+  reset_day: number;
+  auto_deprioritize: boolean;
+  calibration?: number | null;
+  calibration_base?: string | number;
+  calibration_period?: string;
+}
+
+export interface GateTrafficView {
+  settings: GateTrafficSettings;
+  revision: string;
+  meter_revision: string;
+  used: number | null;
+  billed: number | null;
+  total_rx: number | null;
+  total_tx: number | null;
+  days?: number;
+  daily: GateTrafficDailyPoint[];
+  period_start: string;
+  period_end: string;
+  timezone: string;
+  state: ObjectState;
+  alert: "none" | "warning" | "critical" | "unknown" | string;
+  auto_deprioritized: boolean;
+}
+
+// ---- 已撤销凭据流量泄漏 ----
+export interface TrafficLeakGateItem {
+  gate_id: number;
+  gate_name: string;
+  node_id: number;
+  node_name: string;
+  stats_key: string;
+  reason: string;
+  leak_bytes: number;
+  last_seen_at: string;
+  revoked_at: string;
+}
+
+export interface TrafficLeakGroup {
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  link_id: number;
+  link_name: string;
+  reason: string;
+  reasons: string[];
+  leak_bytes: number;
+  last_seen_at: string;
+  items: TrafficLeakGateItem[];
+}
+
+export interface TrafficLeakListResponse {
+  items: TrafficLeakGroup[];
+}
+
+// ---- 灰度滚动升级 ----
+export type RolloutMode = "auto" | "manual";
+export type RolloutState = "idle" | "running" | "paused" | "paused_on_failure" | "completed" | "superseded";
+
+export interface RolloutGateView {
+  revision: number;
+  mode: RolloutMode;
+  target_version: string;
+  batches: number[][];
+  cursor: number;
+  state: RolloutState;
+  pause_reason: string;
+  timeout_sec: number;
+  dispatched_at: Record<string, string>;
+  completed_gates: number[];
+  failed_gates: Record<string, string>;
+  updated_at: string;
+  hard_paused: boolean;
+  hard_pause_reason?: string;
+  center_version: string;
+}
+
+export interface RolloutKernelView {
+  revision: number;
+  kernel: string;
+  target_version: string;
+  batches: number[][];
+  cursor: number;
+  state: RolloutState;
+  pause_reason: string;
+  timeout_sec: number;
+  dispatched_at: Record<string, string>;
+  completed_gates: number[];
+  failed_gates: Record<string, string>;
+  updated_at: string;
+}
+
+// ---- 通知设置与管理员通知 ----
+export interface TelegramPollerStatus {
+  running: boolean;
+  last_error: string;
+  webhook_conflict: boolean;
+  updated_at: string | null;
+}
+
+export interface NotifySettings {
+  enabled: boolean;
+  token_set?: boolean;
+  chat_id: string;
+  api_base: string;
+  gate_offline: boolean;
+  user_quota_percent: number;
+  user_expiry_days: number;
+  source_expiry_days: number;
+  gate_expiry_days: number;
+  exit_expiry_days: number;
+  interactive_enabled: boolean;
+  admin_tg_user_ids: number[];
+  poller_status?: TelegramPollerStatus;
+}
+
+export interface NoticeAction {
+  kind: "fetch_kernel" | "open" | "update" | "renew";
+  label: string;
+  kernel?: string;
+  version?: string;
+  to?: string;
+  target_type?: "gate" | "exit" | string;
+  target_id?: number;
+  expected_expires_at?: string;
+  renewal_cycle?: RenewalCycle | "";
+  can_quick_renew?: boolean;
+}
+
+export interface AdminNotice {
+  id: string;
+  level: "warn" | "info";
+  title: string;
+  detail?: string;
+  action?: NoticeAction;
+  extra?: Record<string, unknown> & { reason?: string; kind?: string; object_id?: number };
+  dismissed?: boolean;
+  dismissed_at?: string | null;
+}
+
+export interface AdminNoticesResponse {
+  notices: AdminNotice[];
+  dismissed: number;
+}
+
+// ---- 全局命令面板搜索 ----
+export interface CommandSearchItem {
+  id: string;
+  kind: string;
+  title: string;
+  subtitle?: string;
+  href: string;
+  status?: string;
+}
+
+export interface CommandSearchGroup {
+  kind: string;
+  label: string;
+  items: CommandSearchItem[];
+}
+
+export interface CommandSearchResponse {
+  groups: CommandSearchGroup[];
+}
+
+// ---- 删除影响预览 ----
+export interface DeletePreviewNodeSummary {
+  id: number;
+  name: string;
+  gate_id: number;
+  protocol?: string;
+  role?: string;
+  exit_id?: number;
+}
+
+export interface DeletePreviewSourceSummary {
+  id: number;
+  name: string;
+  enabled: boolean;
+}
+
+export interface DeletePreviewUser {
+  id: number;
+  email: string;
+  name: string;
+  scope: "explicit" | "all_nodes" | string;
+}
+
+export interface DeletePreviewChain {
+  id: number;
+  name: string;
+  user_id: number;
+  entry_node_id: number;
+  exit_id: number;
+  enabled: boolean;
+}
+
+export interface DeletePreviewPolicyGroup {
+  user_id: number;
+  user_email: string;
+  group_id: number;
+  group_name: string;
+  will_delete: boolean;
+}
+
+export interface DeletePreviewExit {
+  id: number;
+  name: string;
+  gate_id?: number;
+  kind: string;
+  policy_type?: string;
+}
+
+export interface DeletePreviewProfile {
+  id: number;
+  name: string;
+  reference_type: "explicit" | "all_sources" | string;
+  enabled: boolean;
+}
+
+export interface DeletePreviewRoute {
+  id: number;
+  gate_id: number;
+  domain?: string;
+  ip?: string;
+  exit_id: number;
+}
+
+export interface NodeDeletePreviewResponse {
+  kind: "node";
+  node: DeletePreviewNodeSummary;
+  blocked: boolean;
+  block_reason?: string;
+  blocking_exits: DeletePreviewExit[];
+  users: DeletePreviewUser[];
+  all_nodes_users: DeletePreviewUser[];
+  all_nodes_count: number;
+  all_nodes_note?: string;
+  chains: DeletePreviewChain[];
+  policy_groups: DeletePreviewPolicyGroup[];
+  routes: DeletePreviewRoute[];
+  credentials_count: number;
+  fingerprint: string;
+  preview_token: string;
+  expires_at: string;
+}
+
+export interface SubSourceDeletePreviewResponse {
+  kind: "source";
+  source: DeletePreviewSourceSummary;
+  blocked: boolean;
+  block_reason?: string;
+  exits: DeletePreviewExit[];
+  exit_bindings: DeletePreviewExit[];
+  blocking_exits: DeletePreviewExit[];
+  profiles: DeletePreviewProfile[];
+  nodes: DeletePreviewNodeSummary[];
+  chains: DeletePreviewChain[];
+  policy_groups: DeletePreviewPolicyGroup[];
+  routes: DeletePreviewRoute[];
+  fingerprint: string;
+  preview_token: string;
+  expires_at: string;
+}
+
+export type DeletePreviewResponse = NodeDeletePreviewResponse | SubSourceDeletePreviewResponse;
+
+// ---- 节点授权用户反向视图 ----
+export interface NodeAuthUserGroupSummary {
+  group_id: number;
+  name: string;
+  kind: string;
+  min_members: number;
+  matched_members: number;
+  inherited: boolean;
+  state: string;
+}
+
+export interface NodeAuthUserItem {
+  user_id: number;
+  email: string;
+  name: string;
+  enabled: boolean;
+  all_nodes: boolean;
+  direct: boolean;
+  inherited: boolean;
+  authorized: boolean;
+  auth_mode: "all_nodes" | "direct" | "none" | string;
+  credential_count: number;
+  inherited_groups: NodeAuthUserGroupSummary[];
+}
+
+export interface NodeAuthGroupSummary {
+  group_id: number;
+  name: string;
+  kind: string;
+  member_count: number;
+  inherited_user_ids: number[];
+  below_threshold_user_ids: number[];
+}
+
+export interface AuthorizedUsersResponse {
+  node_id: number;
+  node_name: string;
+  credential_count: number;
+  items: NodeAuthUserItem[];
+  group_inheritance: {
+    min_members_all_nodes: number;
+    min_members_direct: number;
+    groups: NodeAuthGroupSummary[];
+  };
+}
+
+export interface NodeAuthUserResult {
+  user_id: number;
+  ok: boolean;
+  changed: boolean;
+  inherited: boolean;
+  error_code?: string;
+  error_message?: string;
+}
+
+export interface PutAuthorizedUsersResponse {
+  node_id: number;
+  results: NodeAuthUserResult[];
+}
+
+// ---- 用户批量操作 ----
+export interface BulkEligibleItem {
+  user_id: number;
+  email: string;
+  name: string;
+  snapshot: string;
+  current_expires_at?: string | null;
+  new_expires_at?: string | null;
+  base?: "today" | "expiry" | string;
+}
+
+export interface BulkSkippedItem {
+  user_id: number;
+  email?: string;
+  name?: string;
+  reason_code: string;
+  reason: string;
+  snapshot?: string;
+}
+
+export interface RenewalLinkSummary {
+  id: number;
+  name: string;
+  ends_at: string | null;
+}
+
+export interface BulkActionResult {
+  user_id: number;
+  email?: string;
+  name?: string;
+  ok: boolean;
+  changed: boolean;
+  skipped?: boolean;
+  reason_code?: string;
+  reason?: string;
+  error_code?: string;
+  error_message?: string;
+  snapshot?: string;
+  expires_at?: string | null;
+  base?: string;
+  renewal?: {
+    extended: RenewalLinkSummary[];
+    preserved: RenewalLinkSummary[];
+  };
+}
+
+export interface BulkUserBatchDryRunResponse {
+  dry_run: true;
+  eligible: BulkEligibleItem[];
+  skipped: BulkSkippedItem[];
+  snapshots: Record<string, string>;
+}
+
+export interface BulkUserBatchExecuteResponse {
+  dry_run: false;
+  results: BulkActionResult[];
+  snapshots: Record<string, string>;
+  changed_count: number;
+  skipped_count: number;
+  failed_count: number;
+}
+
+export type BulkUserBatchResponse = BulkUserBatchDryRunResponse | BulkUserBatchExecuteResponse;

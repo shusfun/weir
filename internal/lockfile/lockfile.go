@@ -68,7 +68,7 @@ func acquire(path string, flags int) (func(), error) {
 	if err != nil {
 		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return nil, fmt.Errorf("lock busy: %s", path)
+			return nil, fmt.Errorf("%w: %s", ErrBusy, path)
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}

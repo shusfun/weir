@@ -43,6 +43,8 @@ const (
 	FieldEdgeMode = "edge_mode"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
+	// FieldTags holds the string denoting the tags field in the database.
+	FieldTags = "tags"
 	// FieldExitID holds the string denoting the exit_id field in the database.
 	FieldExitID = "exit_id"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
@@ -77,6 +79,7 @@ var Columns = []string{
 	FieldEdgePoolID,
 	FieldEdgeMode,
 	FieldEnabled,
+	FieldTags,
 	FieldExitID,
 	FieldCreatedAt,
 }

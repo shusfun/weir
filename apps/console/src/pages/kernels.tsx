@@ -1,20 +1,22 @@
 // 版本档案与中心二进制缓存分开显示，VPS 优先按固定档案直接下载。
 // 分区记在地址栏 ?tab=（版本 / 驱动 / 订阅检查）。
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { ActionGroup, Badge, Button, Card, CodeBlock, Collapsible, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, PageHeader, SkeletonCards, SkeletonList, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
-import { Download, Star, Trash2 } from "lucide-react";
-import { api } from "../api";
+import { ActionGroup, Badge, Button, Card, CheckboxField, CodeBlock, Collapsible, Field, FormGrid, Input, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Progress, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, SkeletonList, StatusLamp, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
+import { Download, Pause, Play, Square, Star, Trash2 } from "lucide-react";
+import { api, isConflict } from "../api";
 import { useRowAction } from "../lib/action";
-import { State } from "../components/feedback";
+import { ConflictNotice, State } from "../components/feedback";
+import type { Gate, RolloutKernelView, RolloutState } from "../lib/core";
 import { SubCheckBadge, type SubCheck } from "../components/sub-check";
 import { JobLine, latestJob, useJobs, useStartedJob, type Job } from "../components/job";
 import { DriversPanel } from "../components/drivers";
 import { date } from "../lib/models";
 import { ObjectLink, dataObject } from "../components/object-link";
 import { useConsoleContext } from "../lib/console-context";
+import { formatHost, usePrivacy } from "../lib/privacy";
 
 interface KernelVersion {
   version: string;
@@ -69,6 +71,7 @@ export function KernelsPage() {
       <KernelHeader />
       {tab === "versions" && <KernelUpgrade />}
       {tab === "versions" && <KernelMatrix />}
+      {tab === "versions" && <KernelRolloutSection />}
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: String(v) }, { replace: true })}>
         <TabsList aria-label="内核分区">
           {tabs.map((t) => <TabsTab key={t.key} value={t.key}>{t.label}</TabsTab>)}
@@ -121,7 +124,8 @@ function KernelUpgrade() {
 
 // 每台 VPS 一行：运行版本与默认版本不同才给升级入口（去这台 VPS 的内核页确认重启）；一致时行尾留空
 function KernelMatrix() {
-  const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as { id: number; name: string; version?: string; arch?: string; public_host?: string; kernels_running?: Record<string, string> }[] });
+  const { masked } = usePrivacy();
+  const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as Gate[] });
   const kernels = useQuery({ queryKey: ["kernels"], queryFn: async () => (await api("/admin/kernels")).kernels as Record<string, KernelInfo> });
   if (gates.isPending) return <State loading />;
   if (gates.error) return <State error={gates.error} onRetry={() => void gates.refetch()} />;
@@ -138,7 +142,7 @@ function KernelMatrix() {
             const ups = (["xray", "sing-box"] as const).filter((k) => upgrade(k, run?.[k]));
             return (
               <TableRow key={g.id} {...dataObject({ type: "gate", id: g.id })}>
-                <TableCell><ObjectLink className="font-bold" to={{ type: "gate", id: g.id, name: g.name }} /><div className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{g.public_host || "地址未知"}</div></TableCell>
+                <TableCell><ObjectLink className="font-bold" to={{ type: "gate", id: g.id, name: g.name }} /><div className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{g.public_host ? formatHost(g.public_host, masked) : "地址未知"}</div></TableCell>
                 {(["xray", "sing-box"] as const).map((k) => <TableCell key={k}><VersionCell version={run ? (run[k] ?? "") : null} upgrade={upgrade(k, run?.[k])} /></TableCell>)}
                 <TableCell className="text-right">
                   {!run ? <span className="text-meta text-[var(--weir-ink-3)]">没有上报运行版本</span>
@@ -151,6 +155,434 @@ function KernelMatrix() {
         </TableBody>
       </Table>
     </Card>
+  );
+}
+
+const kernelRolloutStateLabel: Record<RolloutState, { text: string; tone: "neutral" | "info" | "warn" | "bad" | "ok" }> = {
+  idle: { text: "空闲", tone: "neutral" },
+  running: { text: "进行中", tone: "info" },
+  paused: { text: "已暂停", tone: "warn" },
+  paused_on_failure: { text: "失败暂停", tone: "bad" },
+  completed: { text: "已完成", tone: "ok" },
+  superseded: { text: "目标已失效", tone: "warn" },
+};
+
+function buildKernelCanaryBatches(selectedIds: number[], canaryId: number, batchSize: number): number[][] {
+  if (selectedIds.length === 0) return [];
+  const first = selectedIds.includes(canaryId) ? canaryId : selectedIds[0];
+  const rest = selectedIds.filter((id) => id !== first);
+  const size = Math.max(1, batchSize);
+  const batches: number[][] = [[first]];
+  for (let i = 0; i < rest.length; i += size) {
+    batches.push(rest.slice(i, i + size));
+  }
+  return batches;
+}
+
+function KernelRolloutSection() {
+  const confirm = useConfirm();
+  const rolloutQuery = useQuery({
+    queryKey: ["rollout-kernel"],
+    queryFn: () => api("/admin/rollout/kernel") as Promise<RolloutKernelView>,
+    refetchInterval: (query) => (query.state.data?.state === "running" ? 3000 : 15_000),
+  });
+  const gatesQuery = useQuery({
+    queryKey: ["gates"],
+    queryFn: async () => (await api("/admin/gates")).items as Gate[],
+    refetchInterval: rolloutQuery.data?.state === "running" ? 5000 : false,
+  });
+  const kernelsQuery = useQuery({
+    queryKey: ["kernels"],
+    queryFn: async () => (await api("/admin/kernels")).kernels as Record<string, KernelInfo>,
+  });
+  const { run, isBusy } = useRowAction<string>({
+    refetch: () => Promise.all([rolloutQuery.refetch(), gatesQuery.refetch(), kernelsQuery.refetch()]),
+  });
+
+  const [kernel, setKernel] = useState<"xray" | "sing-box">("xray");
+  const [targetVersion, setTargetVersion] = useState("");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectionInit, setSelectionInit] = useState(false);
+  const [canaryId, setCanaryId] = useState<number>(0);
+  const [batchSize, setBatchSize] = useState("2");
+  const [timeoutSec, setTimeoutSec] = useState("300");
+  const [conflictError, setConflictError] = useState<unknown>(null);
+
+  const r = rolloutQuery.data;
+  const gates = gatesQuery.data ?? [];
+  const activeGates = useMemo(() => gates.filter((g) => g.status === "active"), [gates]);
+  const gateMap = useMemo(() => new Map(gates.map((g) => [g.id, g])), [gates]);
+  const kernelInfo = kernelsQuery.data?.[kernel];
+  const versionChoices = useMemo(
+    () => (kernelInfo?.versions ?? []).filter((v) => !!v.driver),
+    [kernelInfo],
+  );
+
+  useEffect(() => {
+    if (!kernelInfo) return;
+    if (!targetVersion || !versionChoices.some((v) => v.version === targetVersion)) {
+      const def = kernelInfo.default && versionChoices.some((v) => v.version === kernelInfo.default)
+        ? kernelInfo.default
+        : (versionChoices[0]?.version ?? kernelInfo.default ?? "");
+      setTargetVersion(def);
+    }
+  }, [kernel, kernelInfo, versionChoices, targetVersion]);
+
+  useEffect(() => {
+    if (selectionInit || !gatesQuery.data || !targetVersion) return;
+    const outdated = activeGates.filter((g) => g.kernels_running?.[kernel] !== targetVersion).map((g) => g.id);
+    const initial = outdated.length > 0 ? outdated : activeGates.map((g) => g.id);
+    setSelectedIds(initial);
+    setCanaryId(initial[0] ?? 0);
+    setSelectionInit(true);
+  }, [selectionInit, gatesQuery.data, activeGates, kernel, targetVersion]);
+
+  const activeSelected = useMemo(() => {
+    const valid = new Set(activeGates.map((g) => g.id));
+    return selectedIds.filter((id) => valid.has(id));
+  }, [activeGates, selectedIds]);
+
+  const effectiveCanary = activeSelected.includes(canaryId) ? canaryId : (activeSelected[0] ?? 0);
+  const plannedBatches = useMemo(
+    () => buildKernelCanaryBatches(activeSelected, effectiveCanary, Number(batchSize) || 2),
+    [activeSelected, effectiveCanary, batchSize],
+  );
+
+  const mutateRollout = async (key: string, path: string, body: unknown, okText: string) => {
+    setConflictError(null);
+    await run(
+      key,
+      async () => {
+        try {
+          return await api(path, "POST", body);
+        } catch (err) {
+          if (isConflict(err)) setConflictError(err);
+          throw err;
+        }
+      },
+      okText,
+    );
+  };
+
+  const gateName = (id: number) => gateMap.get(id)?.name ?? `VPS #${id}`;
+  const inProgress = r ? r.state === "running" || r.state === "paused" || r.state === "paused_on_failure" : false;
+  const canPlan = r ? r.state === "idle" || r.state === "completed" : false;
+  const totalPlanned = r ? r.batches.reduce((sum, b) => sum + b.length, 0) : 0;
+  const failedEntries = r ? Object.entries(r.failed_gates ?? {}) : [];
+  const timeoutNum = Number(timeoutSec);
+  const timeoutErr = timeoutSec !== "" && (!Number.isInteger(timeoutNum) || timeoutNum < 30 || timeoutNum > 3600)
+    ? "超时须在 30–3600 秒之间"
+    : "";
+
+  return (
+    <InsetGroup
+      title="内核灰度滚动升级"
+      description="按金丝雀首台 + 分批滚动切换选中 VPS 的内核版本，状态持久化在中心；刷新或离开页面后仍继续推进。"
+    >
+      {rolloutQuery.isPending || (!r && rolloutQuery.error) || !r ? (
+        <State loading={rolloutQuery.isPending} error={rolloutQuery.error} onRetry={() => void rolloutQuery.refetch()} />
+      ) : (
+        <div className="stack">
+          <ConflictNotice error={conflictError} onReload={() => { setConflictError(null); void rolloutQuery.refetch(); }} />
+
+          <InsetRows>
+            <InsetRow className="stack gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-body font-medium">当前滚动任务</span>
+                  <Badge variant="status" tone={kernelRolloutStateLabel[r.state].tone}>{kernelRolloutStateLabel[r.state].text}</Badge>
+                  {r.kernel && <Badge variant="soft" tone="info">{kernelNames[r.kernel] ?? r.kernel}</Badge>}
+                  {r.target_version && <code className="text-meta">{r.target_version}</code>}
+                  <span className="font-mono text-fine text-[var(--weir-ink-3)]">rev {r.revision}</span>
+                </div>
+                {r.updated_at && !r.updated_at.startsWith("0001") && (
+                  <small className="text-fine text-[var(--weir-ink-3)]">更新于 {date(r.updated_at)}</small>
+                )}
+              </div>
+
+              {r.pause_reason && (
+                <Notice tone={r.state === "paused_on_failure" ? "bad" : "warn"}>{r.pause_reason}</Notice>
+              )}
+
+              {r.batches.length > 0 && (
+                <div className="stack gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-meta">
+                    <span>
+                      批次进度：第 {Math.min(r.cursor + 1, r.batches.length)} / {r.batches.length} 批 · 已完成 {r.completed_gates.length} / {totalPlanned} 台
+                    </span>
+                    <span className="tabular-nums text-[var(--weir-ink-3)]">单批超时 {r.timeout_sec} 秒</span>
+                  </div>
+                  <Progress
+                    value={totalPlanned > 0 ? Math.round((r.completed_gates.length / totalPlanned) * 100) : 0}
+                    tone={r.state === "paused_on_failure" ? "bad" : undefined}
+                  />
+                  <div className="grid gap-2">
+                    {r.batches.map((batch, idx) => (
+                      <div
+                        key={idx}
+                        className="flex flex-wrap items-center gap-2 rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2"
+                      >
+                        <span className="text-fine font-medium text-[var(--weir-ink-2)]">
+                          批次 {idx + 1}{idx === 0 ? "（金丝雀）" : ""}
+                        </span>
+                        {idx === r.cursor && inProgress && <Badge variant="soft" tone="info">当前批次</Badge>}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {batch.map((gid) => {
+                            const done = r.completed_gates.includes(gid);
+                            const failReason = r.failed_gates?.[String(gid)];
+                            const dispatched = Boolean(r.dispatched_at?.[String(gid)]);
+                            const lampTone = failReason ? "bad" : done ? "ok" : dispatched ? "info" : "unknown";
+                            const stateText = failReason ? "失败" : done ? "已完成" : dispatched ? "切换中" : "等待";
+                            return (
+                              <span
+                                key={gid}
+                                className="inline-flex items-center gap-1.5 rounded-[var(--weir-radius-7)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-2 py-1 text-fine"
+                                title={failReason || undefined}
+                              >
+                                <StatusLamp tone={lampTone} />
+                                <ObjectLink to={{ type: "gate", id: gid, name: gateName(gid) }} />
+                                <span className="text-[var(--weir-ink-3)]">{stateText}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {failedEntries.length > 0 && (
+                <Notice tone="bad">
+                  <div className="stack gap-1">
+                    <strong>失败节点详情：</strong>
+                    {failedEntries.map(([gidStr, reason]) => {
+                      const gid = Number(gidStr);
+                      return (
+                        <div key={gidStr} className="text-meta">
+                          <ObjectLink to={{ type: "gate", id: gid, name: gateName(gid) }} />：{reason}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Notice>
+              )}
+
+              {inProgress && (
+                <div className="actions">
+                  {r.state === "running" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy()}
+                      busy={isBusy("pause")}
+                      busyText="正在暂停…"
+                      onClick={() => void mutateRollout("pause", "/admin/rollout/kernel/pause", { expected_revision: r.revision }, "已暂停内核滚动升级")}
+                    >
+                      <Pause />暂停
+                    </Button>
+                  )}
+                  {(r.state === "paused" || r.state === "paused_on_failure") && (
+                    <Button
+                      size="sm"
+                      disabled={isBusy()}
+                      busy={isBusy("resume")}
+                      busyText="正在继续…"
+                      onClick={() => void mutateRollout("resume", "/admin/rollout/kernel/resume", { expected_revision: r.revision }, "已继续当前批次")}
+                    >
+                      <Play />继续升级
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={isBusy()}
+                    busy={isBusy("abort")}
+                    busyText="正在中止…"
+                    onClick={async () => {
+                      if (await confirm({ title: "中止内核滚动升级？", description: "已完成批次的 VPS 保留新内核版本，未下发批次不再推进。", confirmText: "确认中止", tone: "danger" })) {
+                        await mutateRollout("abort", "/admin/rollout/kernel/abort", { expected_revision: r.revision }, "已中止内核滚动升级");
+                      }
+                    }}
+                  >
+                    <Square />中止
+                  </Button>
+                </div>
+              )}
+            </InsetRow>
+
+            {canPlan && (
+              <InsetRow className="stack gap-3">
+                <FormGrid>
+                  <Field label="目标内核">
+                    <Segmented
+                      aria-label="选择滚动升级内核"
+                      size="sm"
+                      value={kernel}
+                      onValueChange={(v) => {
+                        const nextK = v as "xray" | "sing-box";
+                        setKernel(nextK);
+                        setTargetVersion("");
+                        setSelectionInit(false);
+                      }}
+                      options={[["xray", "Xray"], ["sing-box", "sing-box"]] as const}
+                    />
+                  </Field>
+                  <Field label="目标版本" hint={versionChoices.length === 0 ? "请先在下方版本缓存拉取并确认带驱动的版本。" : undefined}>
+                    {versionChoices.length > 0 ? (
+                      <Select value={targetVersion} onValueChange={(v) => setTargetVersion(String(v))}>
+                        <SelectTrigger><SelectValue>{targetVersion || "选择版本"}</SelectValue></SelectTrigger>
+                        <SelectContent>
+                          {versionChoices.map((v) => (
+                            <SelectItem key={v.version} value={v.version}>
+                              {v.version}{v.default ? "（当前默认）" : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        placeholder="输入目标版本号，如 1.24.0"
+                        value={targetVersion}
+                        onChange={(e) => setTargetVersion(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </FormGrid>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong className="text-body">选择目标 VPS（首台为金丝雀）</strong>
+                    <small className="block text-meta text-[var(--weir-ink-3)]">
+                      切换内核版本会让用到该内核的节点重启一次。
+                    </small>
+                  </div>
+                  {activeGates.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setSelectedIds(activeGates.filter((g) => g.kernels_running?.[kernel] !== targetVersion).map((g) => g.id))}
+                      >
+                        选未同步
+                      </Button>
+                      <Button type="button" size="xs" variant="outline" onClick={() => setSelectedIds(activeGates.map((g) => g.id))}>
+                        全选
+                      </Button>
+                      <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedIds([])}>
+                        清空
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {gatesQuery.isPending ? (
+                  <State loading />
+                ) : gatesQuery.error ? (
+                  <State error={gatesQuery.error} onRetry={() => void gatesQuery.refetch()} />
+                ) : activeGates.length === 0 ? (
+                  <small className="text-meta text-[var(--weir-ink-3)]">还没有可用的 VPS。</small>
+                ) : (
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {activeGates.map((g) => {
+                      const checked = activeSelected.includes(g.id);
+                      const runningVer = g.kernels_running?.[kernel];
+                      const outdated = !!targetVersion && runningVer !== targetVersion;
+                      return (
+                        <CheckboxField
+                          key={g.id}
+                          checked={checked}
+                          onCheckedChange={(on) =>
+                            setSelectedIds((prev) => (on ? (prev.includes(g.id) ? prev : [...prev, g.id]) : prev.filter((id) => id !== g.id)))
+                          }
+                          label={
+                            <span className="inline-flex flex-wrap items-center gap-1.5">
+                              <StatusLamp tone={g.online ? "ok" : "off"} />
+                              <span className="font-medium">{g.name}</span>
+                              <code className="text-fine text-[var(--weir-ink-3)]">{runningVer || "未知"}</code>
+                              {outdated && <Badge variant="soft" tone="warn">待升级</Badge>}
+                            </span>
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+
+                {activeSelected.length > 0 && (
+                  <FormGrid>
+                    <Field label="金丝雀首台（第 1 批）">
+                      <Select value={String(effectiveCanary)} onValueChange={(v) => setCanaryId(Number(v))}>
+                        <SelectTrigger><SelectValue>{gateName(effectiveCanary)}</SelectValue></SelectTrigger>
+                        <SelectContent>
+                          {activeSelected.map((id) => (
+                            <SelectItem key={id} value={String(id)}>{gateName(id)}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="后续每批数量">
+                      <Segmented
+                        aria-label="后续每批 VPS 数量"
+                        size="sm"
+                        value={batchSize}
+                        onValueChange={setBatchSize}
+                        options={[["1", "1 台"], ["2", "2 台"], ["3", "3 台"], ["5", "5 台"]] as const}
+                      />
+                    </Field>
+                    <Field label="单批超时（秒）" customError={timeoutErr} hint="超时未上报目标内核版本将自动暂停。">
+                      <Input
+                        inputMode="numeric"
+                        value={timeoutSec}
+                        onChange={(e) => setTimeoutSec(e.target.value.replace(/\D/g, ""))}
+                      />
+                    </Field>
+                  </FormGrid>
+                )}
+
+                {plannedBatches.length > 0 && targetVersion.trim() && (
+                  <div className="rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2 text-meta">
+                    <span className="font-medium text-[var(--weir-ink-2)]">
+                      分批预览（{kernelNames[kernel] ?? kernel} {targetVersion.trim()}）：
+                    </span>
+                    {plannedBatches.map((b, idx) => (
+                      <span key={idx} className="mr-3 inline-block text-[var(--weir-ink-3)]">
+                        第 {idx + 1} 批{idx === 0 ? " [金丝雀]" : ""}：{b.map(gateName).join("、")}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="actions">
+                  <Button
+                    disabled={isBusy() || !targetVersion.trim() || plannedBatches.length === 0 || !!timeoutErr}
+                    busy={isBusy("start")}
+                    busyText="正在启动…"
+                    onClick={() =>
+                      void mutateRollout(
+                        "start",
+                        "/admin/rollout/kernel/start",
+                        {
+                          kernel,
+                          target_version: targetVersion.trim(),
+                          batches: plannedBatches,
+                          timeout_sec: Number(timeoutSec) || 300,
+                          expected_revision: r.revision,
+                        },
+                        `已发起 ${kernelNames[kernel] ?? kernel} ${targetVersion.trim()} 灰度升级`,
+                      )
+                    }
+                  >
+                    发起内核灰度升级（{activeSelected.length} 台）
+                  </Button>
+                </div>
+              </InsetRow>
+            )}
+          </InsetRows>
+        </div>
+      )}
+    </InsetGroup>
   );
 }
 

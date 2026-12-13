@@ -167,7 +167,7 @@ func (s *Server) getLayaHosting(c *gin.Context) {
 		}
 		out := gin.H{"available": false, "state": "unknown", "code": code, "can_prepare": selfUpdateBlocker() == ""}
 		if st, ok := selfupdate.ReadStatus(); ok && st.Action == "prepare-laya" {
-			out["preparation"] = st
+			out["preparation"] = normalizeHostOperation(st, time.Now())
 		}
 		c.JSON(200, out)
 		return

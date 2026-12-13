@@ -41,6 +41,10 @@ func (l *afterLayaSettingsLock) Do(ctx context.Context, name string, fn func(con
 	return err
 }
 
+func (l *afterLayaSettingsLock) HoldSession(ctx context.Context, name string, probeInterval time.Duration, fn func(context.Context) error) error {
+	return l.base.HoldSession(ctx, name, probeInterval, fn)
+}
+
 func saveCenterLayaSettings(t *testing.T, s *Server, value layaSettings) {
 	t.Helper()
 	if err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(toMap(value)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(t.Context()); err != nil {

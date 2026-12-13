@@ -3,15 +3,16 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { ArrowUpRight, ExternalLink, Sparkles } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { Badge, Button, Card, CardContent, CopyField, Meter, Notice, PageHeader, Readout, SectionHeader, Segmented } from "@weir/ui";
+import { Badge, Button, Card, CardContent, Collapsible, CopyButton, CopyField, Meter, Notice, PageHeader, Readout, SectionHeader, Segmented } from "@weir/ui";
 import { api } from "../api";
 import { useQuery } from "../lib/query";
 import { isHttpUrl, useBrand, useDocumentTitle } from "../lib/brand";
+import { MaskedQR, maskSensitiveText, maskURLHost, usePrivacy } from "../lib/privacy";
 import { SubscriptionGuide } from "../components/subscription-guide";
 import { detectPlatform, importClients, platformLabels, recommendedClientsFor, withTarget, type ClientPlatform } from "../lib/import-clients";
 import { State } from "../components/feedback";
 import { bytes, date } from "../lib/models";
-import { protocolNames } from "../lib/core";
+import { protocolNames, type SubscriptionExpiryStatus, type TrafficState } from "../lib/core";
 
 interface Info {
   name: string;
@@ -24,6 +25,10 @@ interface Info {
   used: number;
   expires_at?: string | null;
   next_reset?: string | null;
+  expiry_status?: SubscriptionExpiryStatus;
+  days_left?: number | null;
+  reset_in_days?: number | null;
+  traffic_state?: TrafficState;
   url: string;
   nodes: { name: string; protocol: string; chain: boolean; available: boolean }[];
   compatibility: {
@@ -34,6 +39,11 @@ interface Info {
     warnings?: { name?: string; reason: string }[];
     affected_rules: { name?: string; reason: string }[];
   }[];
+  bypass_override?: {
+    domains: string[];
+    cidrs: string[];
+    clash_script: string;
+  } | null;
 }
 
 const platformOptions: [ClientPlatform, string][] = [
@@ -53,6 +63,7 @@ const quickSteps = [
 export function SubPage() {
   const { token = "" } = useParams();
   const brand = useBrand();
+  const { masked } = usePrivacy();
   const detectedPlatform = detectPlatform();
   const [platform, setPlatform] = useState<ClientPlatform>(detectedPlatform);
   const info = useQuery({ queryKey: ["sub-info", token], queryFn: () => api("/sub-info/" + token) as Promise<Info>, retry: false });
@@ -91,14 +102,66 @@ export function SubPage() {
         <CardContent className="grid gap-4 sm:grid-cols-[1fr_auto]">
           <div className="stack min-w-0">
             <div className="grid gap-3 sm:grid-cols-3">
-              <Readout label="已用" value={bytes(d.used)} caption={d.unlimited ? "不限额度" : `共 ${bytes(d.quota)}`} />
-              <Readout label="到期" value={d.expires_at ? date(d.expires_at) : "长期有效"} />
-              <Readout label="下次重置" value={d.next_reset ? date(d.next_reset) : "不重置"} />
+              <Readout
+                label="已用"
+                value={bytes(d.used)}
+                caption={
+                  d.traffic_state === "unlimited" || d.unlimited
+                    ? "不限额度"
+                    : d.traffic_state === "critical"
+                      ? d.quota <= 0 ? "无可用额度（0 B）" : `共 ${bytes(d.quota)} · 额度已接近或用尽`
+                      : d.traffic_state === "warning"
+                        ? `共 ${bytes(d.quota)} · 已用超 80%`
+                        : d.traffic_state === "unknown"
+                          ? "额度状态未知"
+                          : `共 ${bytes(d.quota)}`
+                }
+              />
+              <Readout
+                label="到期"
+                value={
+                  d.expiry_status === "unlimited"
+                    ? "长期有效"
+                    : d.expiry_status === "expired"
+                      ? d.days_left != null && d.days_left < 0
+                        ? `已过期 ${Math.abs(d.days_left)} 天`
+                        : "已过期"
+                      : d.expiry_status === "expiring" || d.expiry_status === "ok"
+                        ? d.days_left === 0
+                          ? "今日到期"
+                          : d.days_left != null && d.days_left > 0
+                            ? `剩 ${d.days_left} 天到期`
+                            : d.expires_at
+                              ? date(d.expires_at).split(" ")[0]
+                              : "未知"
+                        : d.expires_at
+                          ? date(d.expires_at)
+                          : "长期有效"
+                }
+                caption={d.expires_at ? date(d.expires_at).split(" ")[0] : undefined}
+              />
+              <Readout
+                label="下次重置"
+                value={
+                  d.reset_in_days != null
+                    ? d.reset_in_days === 0
+                      ? "今日重置"
+                      : `${d.reset_in_days} 天后重置`
+                    : d.next_reset
+                      ? date(d.next_reset)
+                      : "不重置"
+                }
+                caption={d.reset_in_days != null && d.next_reset ? date(d.next_reset).split(" ")[0] : undefined}
+              />
             </div>
             {!d.unlimited && d.quota > 0 && <Meter label="流量使用" value={d.used} max={d.quota} />}
-            <CopyField label="订阅地址" value={d.url} />
+            <CopyField label="订阅地址" value={d.url} displayValue={maskURLHost(d.url, masked)} />
           </div>
-          <div className="qr-code justify-self-center"><QRCodeSVG value={d.url} size={168} title="订阅二维码" /></div>
+          <div className="qr-code justify-self-center">
+            <MaskedQR masked={masked}>
+              <QRCodeSVG value={d.url} size={168} title="订阅二维码" />
+            </MaskedQR>
+          </div>
         </CardContent>
       </Card>
 
@@ -181,6 +244,35 @@ export function SubPage() {
                 </li>
               ))}
             </ul>
+          </CardContent>
+        </Card>
+      )}
+      {d.bypass_override?.clash_script && (
+        <Card>
+          <CardContent className="p-0">
+            <Collapsible
+              variant="section"
+              title="FlClash / Clash 增量覆写脚本（内网 / VPN 彻底绕过）"
+              summary={`${d.bypass_override.domains.length} 个域名 · ${d.bypass_override.cidrs.length} 个网段`}
+            >
+              <p className="m-0 text-meta text-[var(--weir-ink-2)]">
+                若客户端开启了「覆写 DNS」或由客户端界面接管 TUN，订阅内的 DNS 与 TUN 排除设置可能被覆盖。可将此脚本粘贴至 FlClash / Clash Verge / Mihomo Party 的覆写脚本中，仅增量追加下方列表，不会覆盖你原有的 DNS 与 TUN 开关：
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {d.bypass_override.domains.map((domain) => (
+                  <Badge key={domain} variant="soft" tone="info">{maskSensitiveText(domain, masked)}</Badge>
+                ))}
+                {d.bypass_override.cidrs.map((cidr) => (
+                  <Badge key={cidr} variant="soft" tone="neutral">{maskSensitiveText(cidr, masked)}</Badge>
+                ))}
+              </div>
+              <pre tabIndex={0} className="weir-paper max-h-64 overflow-auto">
+                {maskSensitiveText(d.bypass_override.clash_script, masked)}
+              </pre>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <CopyButton value={d.bypass_override.clash_script}>复制覆写脚本</CopyButton>
+              </div>
+            </Collapsible>
           </CardContent>
         </Card>
       )}

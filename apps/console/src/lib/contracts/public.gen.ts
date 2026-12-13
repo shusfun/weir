@@ -3,7 +3,24 @@
  * Do not make direct changes to the file.
  */
 
-export type paths = Record<string, never>;
+export interface paths {
+    "/api/v1/pages/{slug}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPublicStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
@@ -69,6 +86,30 @@ export interface components {
             total: number;
             config: components["schemas"]["PublicGuestbookConfig"];
         };
+        PublicStatusBoardConfig: {
+            enabled: boolean;
+            require_token: boolean;
+            title?: string;
+        };
+        PublicStatusGate: {
+            public_label: string;
+            online: boolean;
+            region: string;
+            /** Format: double */
+            cpu_percent: number | null;
+            /** Format: double */
+            mem_percent: number | null;
+            /** Format: double */
+            traffic_percent: number | null;
+            traffic_state: string | null;
+            uptime_24h: (number | null)[];
+        };
+        PublicStatusResponse: {
+            title: string;
+            /** @description Minute-level observation timestamp. */
+            observed_at: string;
+            gates: components["schemas"]["PublicStatusGate"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -77,4 +118,29 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    getPublicStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Weir-Status-Token"?: string;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public status board snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStatusResponse"];
+                };
+            };
+        };
+    };
+}

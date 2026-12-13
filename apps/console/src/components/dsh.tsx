@@ -15,6 +15,7 @@ import { DshContextReporter } from "./dsh-context";
 import { State } from "./feedback";
 import { JobLine, latestJob, useJobs, useStartedJob } from "./job";
 import { Section } from "./system-settings";
+import { formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 
 export interface DshSettings {
   enabled: boolean;
@@ -141,6 +142,7 @@ function saveGeometry(g: Geometry) {
 
 export function DshWindow() {
   const dsh = useDsh();
+  const { masked } = usePrivacy();
   const [mode, setModeState] = useState<WindowMode>("closed");
   const modeRef = useRef<WindowMode>("closed");
   const setMode = (m: WindowMode) => {
@@ -196,7 +198,7 @@ export function DshWindow() {
   return (
     <>
       {mode !== "open" && (
-        <Button className="dsh-fab" size={mode === "min" ? "default" : "icon-lg"} aria-label={mode === "min" ? "恢复 dsh 窗口" : ready ? "打开 dsh" : "dsh：还没配置好，点开查看还差哪几步"} title={ready ? undefined : "dsh 还没配置好：" + notReady(dsh.data)} onClick={() => void show()}>
+        <Button className="dsh-fab" size={mode === "min" ? "default" : "icon-lg"} aria-label={mode === "min" ? "恢复 dsh 窗口" : ready ? "打开 dsh" : "dsh：还没配置好，点开查看还差哪几步"} title={ready ? undefined : "dsh 还没配置好：" + maskSensitiveText(notReady(dsh.data), masked)} onClick={() => void show()}>
           <Bot />
           {mode === "min" && <span>dsh · 已缩小</span>}
           {!ready && dsh.data && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--weir-warn)]" aria-hidden />}
@@ -210,7 +212,7 @@ export function DshWindow() {
             <ScrollArea className="min-h-0 flex-1" viewportClassName="weir-focus-gutter p-3"><DshSetup view={dsh.data} /></ScrollArea>
           ) : error ? (
             <div className="stack p-3">
-              <Notice tone="warn" role="status">{error}</Notice>
+              <Notice tone="warn" role="status">{maskSensitiveText(error, masked)}</Notice>
               <div className="actions"><Button variant="outline" size="sm" onClick={() => void ticket()}><RotateCcw />重试</Button></div>
             </div>
           ) : src ? (
@@ -234,6 +236,7 @@ export function DshWindow() {
 // 缩小时只是隐藏（display: none），里面的 dsh 页面不卸下。从节点打开时把那个节点声明为正在看的对象。
 function WindowFrame({ pendingDrafts, hidden, minimize, close, hint, clearHint, hintObject, children }: { pendingDrafts: number; hidden: boolean; minimize: () => void; close: () => void; hint: DshHint | null; clearHint: () => void; hintObject?: { type: string; name: string; id: number }; children: ReactNode }) {
   useConsoleContext(!hidden && hintObject ? { object: hintObject } : null);
+  const { masked } = usePrivacy();
   const [g, setG] = useState<Geometry>(loadGeometry);
   const [dragging, setDragging] = useState(false);
   const [help, setHelp] = useState(false);
@@ -300,7 +303,7 @@ function WindowFrame({ pendingDrafts, hidden, minimize, close, hint, clearHint, 
       </div>
       {hint && (
         <div className="flex items-start gap-2 border-b border-[var(--weir-line-soft)] px-3 py-2 text-meta text-[var(--weir-ink-2)]" role="status">
-          <span className="min-w-0 flex-1">{hint.notice}</span>
+          <span className="min-w-0 flex-1">{maskSensitiveText(hint.notice, masked)}</span>
           <Button size="icon-xs" variant="ghost" aria-label="收起这条提示" onClick={clearHint}><X /></Button>
         </div>
       )}
@@ -345,6 +348,7 @@ type StepState = "done" | "current" | "todo";
 
 // DshSetup：dsh 还差哪几步。只有当前这一步显示操作，做完自动进入下一步；做过的步骤保留一行结果。
 export function DshSetup({ view }: { view?: DshView }) {
+  const { masked } = usePrivacy();
   if (!view) return <State loading />;
   const set = view.settings;
   const steps: [string, StepState][] = [
@@ -359,7 +363,7 @@ export function DshSetup({ view }: { view?: DshView }) {
       <SetupStep n={1} title={steps[0][0]} state={steps[0][1]} done={set.version ? `已下载 ${set.version}` : ""}>
         <DshFetchStep blocked={!!view.unsupported} />
       </SetupStep>
-      <SetupStep n={2} title={steps[1][0]} state={steps[1][1]} done={set.domain ? `已启用，地址 ${set.domain}` : ""}>
+      <SetupStep n={2} title={steps[1][0]} state={steps[1][1]} done={set.domain ? `已启用，地址 ${formatHost(set.domain, masked)}` : ""}>
         <DshAddressForm view={view} turnOn />
       </SetupStep>
       <SetupStep n={3} title={steps[2][0]} state={steps[2][1]} done="运行中">
@@ -414,6 +418,7 @@ function DshFetchStep({ blocked }: { blocked: boolean }) {
 
 // DshGatewayCheck：通过一次性票据与隐藏 iframe 验证浏览器经反代子域名能否连通中心 dsh 网关。
 function DshGatewayCheck({ view }: { view: DshView }) {
+  const { masked } = usePrivacy();
   const [probeSrc, setProbeSrc] = useState("");
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -455,7 +460,7 @@ function DshGatewayCheck({ view }: { view: DshView }) {
         {view.ready && <Button size="sm" variant="outline" onClick={() => openDsh()}><Bot />打开 dsh 窗口</Button>}
       </div>
       {probeSrc && <iframe title="dsh-gateway-probe" src={probeSrc} aria-hidden tabIndex={-1} className="pointer-events-none fixed -top-10 -left-10 h-px w-px border-0 opacity-0" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" />}
-      {result && <Notice tone={result.ok ? "ok" : "warn"}>{result.text}</Notice>}
+      {result && <Notice tone={result.ok ? "ok" : "warn"}>{maskSensitiveText(result.text, masked)}</Notice>}
     </div>
   );
 }
@@ -463,6 +468,7 @@ function DshGatewayCheck({ view }: { view: DshView }) {
 // DshStartStep：启用后由管理进程启动 dsh；失败时显示原因与最近日志，可以就地重启。
 function DshStartStep({ view }: { view: DshView }) {
   const client = useQueryClient();
+  const { masked } = usePrivacy();
   const { run, isBusy } = useRowAction({ refetch: () => client.invalidateQueries({ queryKey: ["dsh"] }) });
   const st = view.status;
   const [label, tone] = stateLabel[st.state] ?? stateLabel.stopped;
@@ -471,13 +477,13 @@ function DshStartStep({ view }: { view: DshView }) {
       <div className="flex flex-wrap items-center gap-2">
         <StatusLamp tone={tone} />
         <span>中心进程：{label}</span>
-        {st.error && <small className="min-w-0 flex-1 truncate text-[var(--weir-bad-ink)]" title={st.error}>{st.error}</small>}
+        {st.error && <small className="min-w-0 flex-1 truncate text-[var(--weir-bad-ink)]" title={maskSensitiveText(st.error, masked)}>{maskSensitiveText(st.error, masked)}</small>}
         <Button className="ml-auto" size="sm" variant="outline" disabled={isBusy()} busy={isBusy()} busyText="正在重启…" onClick={() => void run("restart", () => api("/admin/dsh/restart", "POST"), "正在重启 dsh")}><RotateCcw />重启</Button>
       </div>
-      {view.waiting && !st.error && <small className="text-[var(--weir-ink-3)]">{view.waiting}</small>}
+      {view.waiting && !st.error && <small className="text-[var(--weir-ink-3)]">{maskSensitiveText(view.waiting, masked)}</small>}
       {view.settings.enabled && view.settings.domain && <DshGatewayCheck view={view} />}
       <Collapsible title={`运行日志（最近 ${st.logs.length} 行，令牌已隐藏）`} defaultOpen={st.state === "failed"}>
-        <CodeBlock className="block h-48 overflow-auto whitespace-pre text-meta">{st.logs.join("\n") || "（还没有日志）"}</CodeBlock>
+        <CodeBlock className="block h-48 overflow-auto whitespace-pre text-meta">{st.logs.length ? maskSensitiveText(st.logs.join("\n"), masked) : "（还没有日志）"}</CodeBlock>
       </Collapsible>
     </div>
   );
@@ -486,6 +492,7 @@ function DshStartStep({ view }: { view: DshView }) {
 // DshAddressForm：dsh 地址、启用、后台分析，保存直接生效。turnOn：配置清单里默认勾上「启用」，填好地址一次保存。
 function DshAddressForm({ view, turnOn }: { view: DshView; turnOn?: boolean }) {
   const client = useQueryClient();
+  const { masked } = usePrivacy();
   const saved = view.settings;
   const [draft, setDraft] = useState<DshSettings | null>(null);
   const v = draft ?? (turnOn ? { ...saved, enabled: true } : saved);
@@ -502,7 +509,7 @@ function DshAddressForm({ view, turnOn }: { view: DshView; turnOn?: boolean }) {
     <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
       <Field label="dsh 地址" name="domain" required={v.enabled} hint="与控制台同一个站点、不同的地址：子域名（如 dsh.你的域名）或带端口的地址（如 你的域名:61873）。在反代里把它也转发到中心（与控制台相同的上游），中心按地址分流。">
         <div className="flex gap-2">
-          <Input className="min-w-0 flex-1" autoComplete="off" data-1p-ignore data-lpignore="true" placeholder={"dsh." + siteOf(window.location.hostname)} value={v.domain} onChange={(e) => setDraft({ ...v, domain: e.target.value })} />
+          <Input className="min-w-0 flex-1" autoComplete="off" data-1p-ignore data-lpignore="true" placeholder={masked ? "dsh.•••.•••" : "dsh." + siteOf(window.location.hostname)} value={v.domain} onChange={(e) => setDraft({ ...v, domain: e.target.value })} />
           <Button type="button" variant="outline" onClick={() => setDraft({ ...v, domain: randomLabel() + "." + siteOf(window.location.hostname) })}>随机生成</Button>
         </div>
       </Field>
@@ -561,8 +568,11 @@ function randomLabel() {
 
 // DshDomainGuide：DNS 与证书由管理员配置；可选的反代断开配置让浏览器显示原生错误页。Weir 不改反代。
 function DshDomainGuide({ domain }: { domain: string }) {
+  const { masked } = usePrivacy();
   const site = siteOf(domain.includes(".") ? domain : window.location.hostname);
-  const snippet = `# dsh 站点（${domain || "随机名." + site}）：把 404 改为直接断开连接
+  const displaySite = formatHost(site, masked);
+  const displayDomain = domain ? formatHost(domain, masked) : "随机名." + displaySite;
+  const snippet = `# dsh 站点（${displayDomain}）：把 404 改为直接断开连接
 proxy_intercept_errors on;
 error_page 404 = @drop;
 location @drop { return 444; }
@@ -575,8 +585,8 @@ server {
   return (
     <Collapsible title="高级：DNS、证书与反代片段">
       <ul className="m-0 list-disc space-y-1 pl-5 text-body text-[var(--weir-ink-2)]">
-        <li>证书用泛域名证书（*.{site}），不要为这个子域名单独签证书：单独签发的名字会写进公开的证书透明日志。</li>
-        <li>最好配泛解析（*.{site}），让 dsh 子域名和任意不存在的子域名解析结果一样。</li>
+        <li>证书用泛域名证书（*.{displaySite}），不要为这个子域名单独签证书：单独签发的名字会写进公开的证书透明日志。</li>
+        <li>最好配泛解析（*.{displaySite}），让 dsh 子域名和任意不存在的子域名解析结果一样。</li>
         <li>dsh 子域名只出现在管理员页面里；登录页、公开页、订阅与错误信息里都不会出现。dsh 只监听本机回环，其他途径访问只会得到空的 404。</li>
         <li>可选：想让浏览器直接显示原生的连接错误，在反代的 dsh 站点里加入下面的配置（OpenResty / Nginx）。</li>
       </ul>
@@ -596,6 +606,7 @@ interface DshRelease {
 // DshVersions：与内核相同的版本管理：下载（官方摘要校验）、设为当前版本（切换前备份会话）、回退、删除。
 export function DshVersions() {
   const confirm = useConfirm();
+  const { masked } = usePrivacy();
   const q = useDsh();
   const jobs = useJobs("dsh");
   const [releases, setReleases] = useState(false);
@@ -618,7 +629,7 @@ export function DshVersions() {
           {q.data.installed.length === 0 ? <small>尚未下载</small> : (
             <div className="flex flex-wrap gap-2">
               {q.data.installed.map((i) => (
-                <span key={i.version} className="flex items-center gap-1 rounded-[var(--weir-radius)] border border-[var(--weir-line)] px-2 py-1" title={`${i.integrity.slice(0, 24)}… · 来自 ${i.registry} · ${date(i.installed_at)}`}>
+                <span key={i.version} className="flex items-center gap-1 rounded-[var(--weir-radius)] border border-[var(--weir-line)] px-2 py-1" title={`${i.integrity.slice(0, 24)}… · 来自 ${maskSensitiveText(i.registry, masked)} · ${date(i.installed_at)}`}>
                   <code className="text-meta">{i.version}</code>
                   {set?.version === i.version ? <Badge variant="soft" tone="ok">当前</Badge> : (
                     <>

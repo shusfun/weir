@@ -297,6 +297,12 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		failInternal(c, 503, "heartbeat_unavailable", err)
 		return
 	}
+	if g.AppliedRevision > 0 {
+		s.tasks.note("tombstone-applied", s.markTombstonesApplied(ctx, g.ID, g.AppliedRevision, now))
+	}
+	if !reply.NeedFull {
+		s.tasks.note("rollout-advance", s.advanceRolloutsOnHeartbeat(ctx, g, g.Version, g.KernelsRunning, h.SelfUpdate, g.FailedRevision, now))
+	}
 	reply.Center = s.centerOrigin(ctx)
 	reply.Release = s.heartbeatRelease(ctx, g, g.Version)
 	c.JSON(200, reply)

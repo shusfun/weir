@@ -19,6 +19,8 @@ import (
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/layahost"
 	"github.com/shusfun/weir/internal/selfupdate"
+	"github.com/shusfun/weir/internal/store/ent"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/laya"
@@ -27,80 +29,211 @@ import (
 // 管理员通知：中心按当前状态算出要处理的问题，只给管理员看。问题解决后自然消失；
 // 忽略按问题 id 记在该管理员名下，同一问题不再提示（问题变了 id 也变，会重新提示）。
 
+const maxDismissedNotices = 500
+
 // Notice 是一条通知。Action 是页面上的处理按钮。
 type Notice struct {
-	ID     string         `json:"id"`
-	Level  string         `json:"level"` // warn / info
-	Title  string         `json:"title"`
-	Detail string         `json:"detail,omitempty"`
-	Action *NoticeAction  `json:"action,omitempty"`
-	Extra  map[string]any `json:"extra,omitempty"`
+	ID          string         `json:"id"`
+	Level       string         `json:"level"` // warn / info
+	Title       string         `json:"title"`
+	Detail      string         `json:"detail,omitempty"`
+	Action      *NoticeAction  `json:"action,omitempty"`
+	Extra       map[string]any `json:"extra,omitempty"`
+	Dismissed   bool           `json:"dismissed,omitempty"`
+	DismissedAt *time.Time     `json:"dismissed_at,omitempty"`
 }
 
-// NoticeAction：kind 为 fetch_kernel（下载推荐版本）、open（跳转页面）、update（打开版本更新）。
+// NoticeAction：kind 为 fetch_kernel（下载推荐版本）、open（跳转页面）、update（打开版本更新）、renew（就地续费）。
 type NoticeAction struct {
-	Kind    string `json:"kind"`
-	Label   string `json:"label"`
-	Kernel  string `json:"kernel,omitempty"`
-	Version string `json:"version,omitempty"`
-	To      string `json:"to,omitempty"`
+	Kind              string  `json:"kind"`
+	Label             string  `json:"label"`
+	Kernel            string  `json:"kernel,omitempty"`
+	Version           string  `json:"version,omitempty"`
+	To                string  `json:"to,omitempty"`
+	TargetType        string  `json:"target_type,omitempty"`
+	TargetID          *int    `json:"target_id,omitempty"`
+	ExpectedExpiresAt *string `json:"expected_expires_at,omitempty"`
+	RenewalCycle      *string `json:"renewal_cycle,omitempty"`
+	CanQuickRenew     *bool   `json:"can_quick_renew,omitempty"`
 }
 
 func (s *Server) noticeRoutes(admin *gin.RouterGroup) {
 	s.onboardingRoutes(admin)
 	admin.GET("/notices", s.listNotices)
 	admin.POST("/notices/:id/dismiss", s.dismissNotice)
+	admin.POST("/notices/:id/undismiss", s.undismissNotice)
 	admin.GET("/kernels/:kernel/recommended", s.recommendedHandler)
 }
 
 func dismissKey(uid int) string { return fmt.Sprintf("notice-dismissed:%d", uid) }
 
+func parseTimestampMillis(raw any) int64 {
+	switch v := raw.(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n
+		}
+	case string:
+		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return t.UTC().UnixMilli()
+		}
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t.UTC().UnixMilli()
+		}
+	}
+	return 0
+}
+
+func parseDismissedTimestamps(value map[string]any) map[string]int64 {
+	out := make(map[string]int64, len(value))
+	for k, raw := range value {
+		out[k] = parseTimestampMillis(raw)
+	}
+	return out
+}
+
+func evictOldestTimestampEntries(entries map[string]int64, limit int, keepKey string) {
+	if len(entries) <= limit {
+		return
+	}
+	type item struct {
+		key string
+		ts  int64
+	}
+	list := make([]item, 0, len(entries))
+	for k, ts := range entries {
+		if k == keepKey {
+			continue
+		}
+		list = append(list, item{key: k, ts: ts})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].ts != list[j].ts {
+			return list[i].ts < list[j].ts
+		}
+		return list[i].key < list[j].key
+	})
+	removeCount := len(entries) - limit
+	for i := 0; i < removeCount && i < len(list); i++ {
+		delete(entries, list[i].key)
+	}
+}
+
+func (s *Server) dismissedRecords(ctx context.Context, uid int) (map[string]int64, error) {
+	row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(dismissKey(uid))).Only(ctx)
+	if ent.IsNotFound(err) {
+		return map[string]int64{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseDismissedTimestamps(row.Value), nil
+}
+
 func (s *Server) dismissed(ctx context.Context, uid int) map[string]bool {
 	out := map[string]bool{}
-	if row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(dismissKey(uid))).Only(ctx); err == nil {
-		for k := range row.Value {
-			out[k] = true
-		}
+	records, err := s.dismissedRecords(ctx, uid)
+	if err != nil {
+		return out
+	}
+	for k := range records {
+		out[k] = true
 	}
 	return out
 }
 
 func (s *Server) dismissNotice(c *gin.Context) {
-	ctx := c.Request.Context()
-	uid := c.GetInt("user_id")
-	value := map[string]any{}
-	if row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(dismissKey(uid))).Only(ctx); err == nil {
-		value = row.Value
-	}
 	id := c.Param("id")
-	if len(id) > 200 {
+	if id == "" || len(id) > 200 {
 		failure(c, 400, "invalid_id")
 		return
 	}
-	value[id] = time.Now().UTC().Format(time.RFC3339)
-	if len(value) > 500 {
-		value = map[string]any{id: value[id]}
-	}
-	if err := s.Store.Ent.Setting.Create().SetKey(dismissKey(uid)).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+	ctx := c.Request.Context()
+	uid := c.GetInt("user_id")
+	nowMillis := time.Now().UTC().UnixMilli()
+	err := s.Store.Lock.Do(ctx, "notice-dismiss:"+itoa(uid), func(ctx context.Context) error {
+		records, err := s.dismissedRecords(ctx, uid)
+		if err != nil {
+			return err
+		}
+		records[id] = nowMillis
+		evictOldestTimestampEntries(records, maxDismissedNotices, id)
+		value := make(map[string]any, len(records))
+		for k, ts := range records {
+			value[k] = ts
+		}
+		return s.Store.Ent.Setting.Create().SetKey(dismissKey(uid)).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
+	})
+	if err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
-	c.JSON(200, gin.H{"ok": true})
+	s.audit(c, "notice.dismiss", "notice:"+id, "ok")
+	c.JSON(200, gin.H{"ok": true, "id": id, "dismissed": true})
+}
+
+func (s *Server) undismissNotice(c *gin.Context) {
+	id := c.Param("id")
+	if id == "" || len(id) > 200 {
+		failure(c, 400, "invalid_id")
+		return
+	}
+	ctx := c.Request.Context()
+	uid := c.GetInt("user_id")
+	err := s.Store.Lock.Do(ctx, "notice-dismiss:"+itoa(uid), func(ctx context.Context) error {
+		records, err := s.dismissedRecords(ctx, uid)
+		if err != nil {
+			return err
+		}
+		if _, exists := records[id]; !exists {
+			return nil
+		}
+		delete(records, id)
+		value := make(map[string]any, len(records))
+		for k, ts := range records {
+			value[k] = ts
+		}
+		return s.Store.Ent.Setting.Create().SetKey(dismissKey(uid)).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
+	})
+	if err != nil {
+		failInternal(c, 500, "save_failed", err)
+		return
+	}
+	s.audit(c, "notice.undismiss", "notice:"+id, "ok")
+	c.JSON(200, gin.H{"ok": true, "id": id, "dismissed": false})
 }
 
 func (s *Server) listNotices(c *gin.Context) {
 	ctx := c.Request.Context()
 	finish := operationStage(s.hotspotContext(ctx), "admin.notices")
 	defer finish(nil)
-	skip := s.dismissed(ctx, c.GetInt("user_id"))
+	skip, _ := s.dismissedRecords(ctx, c.GetInt("user_id"))
+	includeDismissed := c.Query("include_dismissed") == "1" || strings.EqualFold(c.Query("include_dismissed"), "true")
 	all := s.notices(ctx)
 	out := []Notice{}
+	dismissedCount := 0
 	for _, n := range all {
-		if !skip[n.ID] {
-			out = append(out, n)
+		if ts, ok := skip[n.ID]; ok {
+			dismissedCount++
+			if includeDismissed {
+				n.Dismissed = true
+				if ts > 0 {
+					at := time.UnixMilli(ts).UTC()
+					n.DismissedAt = &at
+				}
+				out = append(out, n)
+			}
+			continue
 		}
+		out = append(out, n)
 	}
-	c.JSON(200, gin.H{"notices": out, "dismissed": len(all) - len(out)})
+	c.JSON(200, gin.H{"notices": out, "dismissed": dismissedCount})
 }
 
 type recommendationSnapshot struct {
@@ -236,7 +369,9 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		var conditions []alertCondition
 		conditions, alertErr = s.alertConditions(ctx, time.Now(), rules)
 		if alertErr == nil {
-			out = append(out, alertNotices(conditions, rules)...)
+			alertItems := alertNotices(conditions, rules)
+			s.enrichExpiryNoticeActions(ctx, alertItems)
+			out = append(out, alertItems...)
 		}
 	}
 	if alertErr != nil {
@@ -330,6 +465,80 @@ func (s *Server) certExpiryNotices(ctx context.Context) []Notice {
 		return nil
 	}
 	return alertNotices(conditions, defaultAlertRules())
+}
+
+func (s *Server) enrichExpiryNoticeActions(ctx context.Context, items []Notice) {
+	var gateIDs, exitIDs []int
+	for _, n := range items {
+		kind, _ := n.Extra["kind"].(string)
+		objID, ok := n.Extra["object_id"].(int)
+		if !ok || objID <= 0 {
+			continue
+		}
+		switch kind {
+		case alertGateExpiry:
+			gateIDs = append(gateIDs, objID)
+		case alertExitExpiry:
+			exitIDs = append(exitIDs, objID)
+		}
+	}
+	gates := map[int]*ent.Gate{}
+	if len(gateIDs) > 0 {
+		if rows, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(dedupe(gateIDs)...)).
+			Select(gate.FieldID, gate.FieldExpiresAt, gate.FieldRenewalCycle).All(ctx); err == nil {
+			for _, g := range rows {
+				gates[g.ID] = g
+			}
+		}
+	}
+	exits := map[int]*ent.Exit{}
+	if len(exitIDs) > 0 {
+		if rows, err := s.Store.Ent.Exit.Query().Where(entexit.IDIn(dedupe(exitIDs)...)).
+			Select(entexit.FieldID, entexit.FieldExpiresAt, entexit.FieldRenewalCycle).All(ctx); err == nil {
+			for _, e := range rows {
+				exits[e.ID] = e
+			}
+		}
+	}
+	buildRenewAction := func(targetType string, id int, expiresAt *time.Time, cycle, to string) *NoticeAction {
+		expStr := ""
+		if expiresAt != nil {
+			expStr = expiresAt.UTC().Format(time.RFC3339Nano)
+		}
+		canQuick := cycle != ""
+		targetID := id
+		return &NoticeAction{
+			Kind:              "renew",
+			Label:             "续费",
+			To:                to,
+			TargetType:        targetType,
+			TargetID:          &targetID,
+			ExpectedExpiresAt: &expStr,
+			RenewalCycle:      &cycle,
+			CanQuickRenew:     &canQuick,
+		}
+	}
+	for i := range items {
+		kind, _ := items[i].Extra["kind"].(string)
+		objID, ok := items[i].Extra["object_id"].(int)
+		if !ok || objID <= 0 {
+			continue
+		}
+		to := ""
+		if items[i].Action != nil {
+			to = items[i].Action.To
+		}
+		switch kind {
+		case alertGateExpiry:
+			if g := gates[objID]; g != nil {
+				items[i].Action = buildRenewAction("gate", g.ID, g.ExpiresAt, g.RenewalCycle, to)
+			}
+		case alertExitExpiry:
+			if e := exits[objID]; e != nil {
+				items[i].Action = buildRenewAction("exit", e.ID, e.ExpiresAt, e.RenewalCycle, to)
+			}
+		}
+	}
 }
 
 func (s *Server) layaIdleNotices(ctx context.Context) []Notice {

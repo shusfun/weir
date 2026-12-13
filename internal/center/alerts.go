@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,6 +41,7 @@ const (
 	alertAI                 = "ai_down"
 	alertUpdateFailed       = "update_failed"
 	alertSecurityTighten    = "security_tighten"
+	alertTrafficLeak        = "traffic_leak"
 )
 
 var periodicAlertLabels = map[string]string{
@@ -51,7 +53,7 @@ var periodicAlertLabels = map[string]string{
 var alertRegistry = []string{
 	alertGateOffline, alertVPSTraffic, alertUserQuota, alertUserExpiry, alertSourceExpiry, alertSubscriptionSource,
 	alertGateExpiry, alertExitExpiry, alertCertificate, alertCertificateFailed, alertTask, alertAI,
-	alertUpdateFailed, alertSecurityTighten,
+	alertUpdateFailed, alertSecurityTighten, alertTrafficLeak,
 }
 
 type ChannelRule struct {
@@ -61,10 +63,11 @@ type ChannelRule struct {
 }
 
 type AlertRules struct {
-	Rules                 map[string]ChannelRule `json:"rules"`
-	VPSTrafficWarnPercent int                    `json:"vps_traffic_warn_percent"`
-	VPSTrafficCritPercent int                    `json:"vps_traffic_crit_percent"`
-	RecoveryNotify        bool                   `json:"recovery_notify"`
+	Rules                   map[string]ChannelRule `json:"rules"`
+	VPSTrafficWarnPercent   int                    `json:"vps_traffic_warn_percent"`
+	VPSTrafficCritPercent   int                    `json:"vps_traffic_crit_percent"`
+	TrafficLeakThresholdMiB int                    `json:"traffic_leak_threshold_mib"`
+	RecoveryNotify          bool                   `json:"recovery_notify"`
 }
 
 func defaultAlertRules() AlertRules {
@@ -72,7 +75,13 @@ func defaultAlertRules() AlertRules {
 	for _, kind := range alertRegistry {
 		rules[kind] = ChannelRule{Bell: true, Telegram: true}
 	}
-	return AlertRules{Rules: rules, VPSTrafficWarnPercent: 80, VPSTrafficCritPercent: 95, RecoveryNotify: true}
+	return AlertRules{
+		Rules:                   rules,
+		VPSTrafficWarnPercent:   80,
+		VPSTrafficCritPercent:   95,
+		TrafficLeakThresholdMiB: defaultTrafficLeakThresholdMiB,
+		RecoveryNotify:          true,
+	}
 }
 
 func (s *Server) alertRules(ctx context.Context) (AlertRules, error) {
@@ -88,6 +97,17 @@ func (s *Server) alertRules(ctx context.Context) (AlertRules, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, err
 	}
+	if cfg.Rules == nil {
+		cfg.Rules = make(map[string]ChannelRule, len(alertRegistry))
+	}
+	for _, kind := range alertRegistry {
+		if _, ok := cfg.Rules[kind]; !ok {
+			cfg.Rules[kind] = ChannelRule{Bell: true, Telegram: true}
+		}
+	}
+	if cfg.TrafficLeakThresholdMiB <= 0 {
+		cfg.TrafficLeakThresholdMiB = defaultTrafficLeakThresholdMiB
+	}
 	return cfg, nil
 }
 
@@ -95,6 +115,9 @@ func (s *Server) alertRoutes(admin *gin.RouterGroup) {
 	admin.GET("/settings/alert-rules", s.getAlertRules)
 	admin.PUT("/settings/alert-rules", s.putAlertRules)
 	admin.GET("/alerts", s.listAlerts)
+	admin.GET("/traffic-leaks", s.listTrafficLeaks)
+	admin.POST("/traffic-leaks/dismiss", s.batchDismissTrafficLeaks)
+	admin.POST("/traffic-leaks/:gateID/:statsKey/dismiss", s.dismissTrafficLeak)
 }
 
 func (s *Server) getAlertRules(c *gin.Context) {
@@ -112,6 +135,10 @@ func (s *Server) putAlertRules(c *gin.Context) {
 		return
 	}
 	if cfg.VPSTrafficWarnPercent < 1 || cfg.VPSTrafficWarnPercent >= cfg.VPSTrafficCritPercent || cfg.VPSTrafficCritPercent > 100 {
+		failure(c, 422, "invalid_alert_rules")
+		return
+	}
+	if cfg.TrafficLeakThresholdMiB < 1 || cfg.TrafficLeakThresholdMiB > 10240 {
 		failure(c, 422, "invalid_alert_rules")
 		return
 	}
@@ -154,6 +181,9 @@ type alertCondition struct {
 	unknown          bool
 	silent           bool
 	protectionOutbox bool
+	expiresAt        *time.Time
+	renewalCycle     string
+	expiryLoaded     bool
 }
 
 func newAlert(now time.Time, kind, severity, objectType string, id int, name, label, reason, href string) alertCondition {
@@ -234,6 +264,9 @@ func (s *Server) alertConditions(ctx context.Context, now time.Time, rules Alert
 		}
 		expires := expiryAlert(now, alertGateExpiry, "gate", g.ID, g.Name, href, g.ExpiresAt, effectiveNotifyDays(cfg.GateExpiry, 3))
 		expires.notifyName = "VPS #" + itoa(g.ID)
+		expires.expiresAt = g.ExpiresAt
+		expires.renewalCycle = g.RenewalCycle
+		expires.expiryLoaded = true
 		out = append(out, offline, expires)
 		trafficCfg, usage, err := readGateTraffic(ctx, s.Store.Ent, g.ID)
 		if err != nil {
@@ -332,6 +365,11 @@ func (s *Server) alertConditions(ctx context.Context, now time.Time, rules Alert
 		return nil, err
 	}
 	out = append(out, system...)
+	leaks, err := s.trafficLeakAlertConditions(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, leaks...)
 	slices.SortFunc(out, func(a, b alertCondition) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
 }
@@ -431,8 +469,8 @@ func (s *Server) accountAlertConditions(ctx context.Context, now time.Time, cfg 
 		out = append(out, quota, expires)
 	}
 	exits, err := s.Store.Ent.Exit.Query().Where(entexit.EnabledEQ(true), entexit.OwnerUserIDIsNil(),
-		entexit.KindNotIn(entexit.KindFreedom, entexit.KindBlackhole, entexit.KindNode)).
-		Select(entexit.FieldID, entexit.FieldRemark, entexit.FieldExpiresAt).Order(entexit.ByID()).All(ctx)
+		entexit.KindNotIn(entexit.KindFreedom, entexit.KindBlackhole, entexit.KindNode, entexit.KindSource)).
+		Select(entexit.FieldID, entexit.FieldRemark, entexit.FieldExpiresAt, entexit.FieldRenewalCycle).Order(entexit.ByID()).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +478,9 @@ func (s *Server) accountAlertConditions(ctx context.Context, now time.Time, cfg 
 		name := firstNonEmpty(e.Remark, "出口 #"+itoa(e.ID))
 		a := expiryAlert(now, alertExitExpiry, "exit", e.ID, name, "/proxies?exit="+itoa(e.ID), e.ExpiresAt, effectiveNotifyDays(cfg.ExitExpiry, 3))
 		a.notifyName = "出口 #" + itoa(e.ID)
+		a.expiresAt = e.ExpiresAt
+		a.renewalCycle = e.RenewalCycle
+		a.expiryLoaded = true
 		out = append(out, a)
 	}
 	return out, nil
@@ -645,11 +686,11 @@ func (s *Server) deliverAlerts(ctx context.Context, now time.Time, rules AlertRu
 				continue
 			}
 			if telegram && rule.Telegram && !a.protectionOutbox {
-				failures = errors.Join(failures, s.sendActiveAlert(ctx, now, a, 0, ""))
+				failures = errors.Join(failures, s.sendActiveAlertWithNotify(ctx, now, notify, a, 0, ""))
 			}
 			if rule.Email {
 				for _, u := range recipients {
-					failures = errors.Join(failures, s.sendActiveAlert(ctx, now, a, u.ID, u.Email))
+					failures = errors.Join(failures, s.sendActiveAlertWithNotify(ctx, now, notify, a, u.ID, u.Email))
 				}
 			}
 		}
@@ -658,6 +699,16 @@ func (s *Server) deliverAlerts(ctx context.Context, now time.Time, rules AlertRu
 }
 
 func (s *Server) sendActiveAlert(ctx context.Context, now time.Time, a alertCondition, recipient int, address string) error {
+	var notify NotifySettings
+	if address == "" && s.Store != nil {
+		if cfg, err := s.notifySettings(ctx); err == nil {
+			notify = cfg
+		}
+	}
+	return s.sendActiveAlertWithNotify(ctx, now, notify, a, recipient, address)
+}
+
+func (s *Server) sendActiveAlertWithNotify(ctx context.Context, now time.Time, notify NotifySettings, a alertCondition, recipient int, address string) error {
 	key := alertStatePrefix + a.ID + "|" + itoa(recipient)
 	raw, ok, err := s.Store.KV.Get(ctx, key)
 	if err != nil {
@@ -676,13 +727,77 @@ func (s *Server) sendActiveAlert(ctx context.Context, now time.Time, a alertCond
 		}
 		state.LastSeverity = a.Severity
 	} else {
-		if err := s.sendAlert(ctx, address, alertMessage(a, false)); err != nil {
+		if err := s.sendAlertCondition(ctx, address, alertMessage(a, false), a, notify); err != nil {
 			return err
 		}
 		state = alertState{Kind: a.Kind, LastSeverity: a.Severity, LastSentAt: now.UTC(), Active: true, Message: alertMessage(a, true), Recipient: recipient}
 	}
 	body, _ := json.Marshal(state)
 	return s.Store.KV.Set(ctx, key, string(body), 0)
+}
+
+func (s *Server) sendAlertCondition(ctx context.Context, address, text string, a alertCondition, notify NotifySettings) error {
+	if address != "" {
+		return s.sendMail(ctx, address, s.brandName(ctx)+" 运维提醒", text)
+	}
+	if buttons := s.alertTelegramButtons(ctx, a, notify); len(buttons) > 0 {
+		return s.sendTelegramWithButtons(ctx, text, buttons)
+	}
+	return s.Notify(ctx, text)
+}
+
+func (s *Server) alertTelegramButtons(ctx context.Context, a alertCondition, notify NotifySettings) [][]TelegramInlineButton {
+	if !notify.InteractiveEnabled {
+		return nil
+	}
+	switch {
+	case a.Kind == alertGateExpiry && a.ObjectType == "gate" && a.ObjectID > 0:
+		expiresAt, renewalCycle := a.expiresAt, a.renewalCycle
+		if !a.expiryLoaded && s.Store != nil && s.Store.Ent != nil {
+			if g, err := s.Store.Ent.Gate.Get(ctx, a.ObjectID); err == nil {
+				expiresAt, renewalCycle = g.ExpiresAt, g.RenewalCycle
+			}
+		}
+		if strings.TrimSpace(renewalCycle) == "" {
+			return nil
+		}
+		btn, err := s.buildExpiryRenewalButton(ctx, "gate", a.ObjectID, expiresAt, renewalCycle)
+		if err != nil {
+			slog.WarnContext(ctx, "build gate renewal button failed", "gate_id", a.ObjectID, "err", redact(err.Error()))
+			return nil
+		}
+		if btn != nil {
+			return [][]TelegramInlineButton{{*btn}}
+		}
+	case a.Kind == alertExitExpiry && a.ObjectType == "exit" && a.ObjectID > 0:
+		expiresAt, renewalCycle := a.expiresAt, a.renewalCycle
+		if !a.expiryLoaded && s.Store != nil && s.Store.Ent != nil {
+			if e, err := s.Store.Ent.Exit.Get(ctx, a.ObjectID); err == nil {
+				expiresAt, renewalCycle = e.ExpiresAt, e.RenewalCycle
+			}
+		}
+		if strings.TrimSpace(renewalCycle) == "" {
+			return nil
+		}
+		btn, err := s.buildExpiryRenewalButton(ctx, "exit", a.ObjectID, expiresAt, renewalCycle)
+		if err != nil {
+			slog.WarnContext(ctx, "build exit renewal button failed", "exit_id", a.ObjectID, "err", redact(err.Error()))
+			return nil
+		}
+		if btn != nil {
+			return [][]TelegramInlineButton{{*btn}}
+		}
+	case a.ObjectType == "node" && a.ObjectID > 0:
+		btn, err := s.buildNodeRetestButton(ctx, a.ObjectID)
+		if err != nil {
+			slog.WarnContext(ctx, "build node retest button failed", "node_id", a.ObjectID, "err", redact(err.Error()))
+			return nil
+		}
+		if btn != nil {
+			return [][]TelegramInlineButton{{*btn}}
+		}
+	}
+	return nil
 }
 
 func (s *Server) sendAlert(ctx context.Context, address, text string) error {

@@ -70,6 +70,16 @@ type Gate struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// BillingNote holds the value of the "billing_note" field.
 	BillingNote string `json:"billing_note,omitempty"`
+	// ProviderName holds the value of the "provider_name" field.
+	ProviderName string `json:"provider_name,omitempty"`
+	// ProviderURL holds the value of the "provider_url" field.
+	ProviderURL string `json:"provider_url,omitempty"`
+	// RenewalCycle holds the value of the "renewal_cycle" field.
+	RenewalCycle string `json:"renewal_cycle,omitempty"`
+	// RenewalAmountMinor holds the value of the "renewal_amount_minor" field.
+	RenewalAmountMinor *int64 `json:"renewal_amount_minor,omitempty"`
+	// RenewalCurrency holds the value of the "renewal_currency" field.
+	RenewalCurrency string `json:"renewal_currency,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt    time.Time `json:"created_at,omitempty"`
 	selectValues sql.SelectValues
@@ -82,9 +92,9 @@ func (*Gate) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case gate.FieldListeningPorts, gate.FieldKernelsRunning, gate.FieldKernelPins, gate.FieldHost, gate.FieldPanel, gate.FieldFirewall, gate.FieldSelfUpdate:
 			values[i] = new([]byte)
-		case gate.FieldID, gate.FieldConfigRevision, gate.FieldAppliedRevision, gate.FieldFailedRevision, gate.FieldXrayStatsPort, gate.FieldSingboxStatsPort, gate.FieldMeterSeq:
+		case gate.FieldID, gate.FieldConfigRevision, gate.FieldAppliedRevision, gate.FieldFailedRevision, gate.FieldXrayStatsPort, gate.FieldSingboxStatsPort, gate.FieldMeterSeq, gate.FieldRenewalAmountMinor:
 			values[i] = new(sql.NullInt64)
-		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch, gate.FieldBillingNote:
+		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch, gate.FieldBillingNote, gate.FieldProviderName, gate.FieldProviderURL, gate.FieldRenewalCycle, gate.FieldRenewalCurrency:
 			values[i] = new(sql.NullString)
 		case gate.FieldLastSeenAt, gate.FieldExpiresAt, gate.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -281,6 +291,37 @@ func (_m *Gate) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.BillingNote = value.String
 			}
+		case gate.FieldProviderName:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field provider_name", values[i])
+			} else if value.Valid {
+				_m.ProviderName = value.String
+			}
+		case gate.FieldProviderURL:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field provider_url", values[i])
+			} else if value.Valid {
+				_m.ProviderURL = value.String
+			}
+		case gate.FieldRenewalCycle:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_cycle", values[i])
+			} else if value.Valid {
+				_m.RenewalCycle = value.String
+			}
+		case gate.FieldRenewalAmountMinor:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_amount_minor", values[i])
+			} else if value.Valid {
+				_m.RenewalAmountMinor = new(int64)
+				*_m.RenewalAmountMinor = value.Int64
+			}
+		case gate.FieldRenewalCurrency:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_currency", values[i])
+			} else if value.Valid {
+				_m.RenewalCurrency = value.String
+			}
 		case gate.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -404,6 +445,23 @@ func (_m *Gate) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("billing_note=")
 	builder.WriteString(_m.BillingNote)
+	builder.WriteString(", ")
+	builder.WriteString("provider_name=")
+	builder.WriteString(_m.ProviderName)
+	builder.WriteString(", ")
+	builder.WriteString("provider_url=")
+	builder.WriteString(_m.ProviderURL)
+	builder.WriteString(", ")
+	builder.WriteString("renewal_cycle=")
+	builder.WriteString(_m.RenewalCycle)
+	builder.WriteString(", ")
+	if v := _m.RenewalAmountMinor; v != nil {
+		builder.WriteString("renewal_amount_minor=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("renewal_currency=")
+	builder.WriteString(_m.RenewalCurrency)
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

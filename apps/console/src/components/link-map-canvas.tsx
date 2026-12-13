@@ -6,6 +6,7 @@ import { Button, usePrefersReducedMotion } from "@weir/ui";
 import { Maximize2, Minus, Plus } from "lucide-react";
 import { useIsDark } from "../theme";
 import type { LinkMap, LiveStore } from "../lib/linkmap";
+import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { draw, type Scene, type View } from "./link-map-draw";
 import { arcControl, buildWorld, centerLon, nearArc, readColors, type World } from "./link-map-geo";
 import { buildScene, hitTest, type Focus } from "./link-map-scene";
@@ -30,12 +31,13 @@ export function LinkMapCanvas({ map, store, focus, selected, onSelect, tooltip }
   const scene = useRef<Scene | null>(null);
   const dark = useIsDark();
   const reduced = usePrefersReducedMotion();
+  const { masked } = usePrivacy();
   const redraw = useRef<() => void>(() => {});
   const colors = useMemo(() => readColors(), [dark]);
   const lon = useMemo(() => centerLon([...map.gates.map((g) => g.place), ...map.exits.map((x) => x.place)]), [map.version]);
   const world = useMemo<World | null>(() => (size.w > 0 ? buildWorld(size.w, size.h, lon) : null), [size.w, size.h, lon]);
-  const live = useRef({ map, focus, selected, onSelect, tooltip });
-  live.current = { map, focus, selected, onSelect, tooltip };
+  const live = useRef({ map, focus, selected, onSelect, tooltip, masked });
+  live.current = { map, focus, selected, onSelect, tooltip, masked };
 
   useEffect(() => {
     const el = wrap.current;
@@ -62,8 +64,9 @@ export function LinkMapCanvas({ map, store, focus, selected, onSelect, tooltip }
     const active = () => onScreen && !document.hidden;
     const frame = (now: number) => {
       raf = 0;
-      const { map: m, focus: f, selected: sel } = live.current;
+      const { map: m, focus: f, selected: sel, masked: isMasked } = live.current;
       const s = buildScene(m, store, world, colors, view.current, f, sel, hover.current, !reduced, now);
+      s.masked = isMasked;
       scene.current = s;
       draw(ctx, size.w, size.h, dpr, view.current, s, now);
       if (!active()) return;
@@ -98,7 +101,13 @@ export function LinkMapCanvas({ map, store, focus, selected, onSelect, tooltip }
       redraw.current = () => {};
     };
   }, [world, colors, reduced, store, size.w, size.h]);
-  useEffect(() => redraw.current(), [map, focus, selected]);
+  useEffect(() => {
+    redraw.current();
+    const t = tip.current;
+    if (t && !t.hidden && hover.current) {
+      t.textContent = maskSensitiveText(live.current.tooltip(hover.current), masked);
+    }
+  }, [map, focus, selected, masked]);
   // 平移限制在地图范围内；缩放以指针位置为中心。
   const clamp = (v: View): View => {
     const k = Math.min(maxK, Math.max(minK, v.k));
@@ -158,7 +167,7 @@ export function LinkMapCanvas({ map, store, focus, selected, onSelect, tooltip }
     if (t) {
       t.hidden = !id;
       if (id) {
-        t.textContent = live.current.tooltip(id);
+        t.textContent = maskSensitiveText(live.current.tooltip(id), live.current.masked);
         t.style.transform = `translate(${Math.min(p.x + 12, size.w - 220)}px, ${p.y + 12}px)`;
       }
     }

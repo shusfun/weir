@@ -48,15 +48,15 @@ func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T)
 	}, 200)
 	cfg := mustJSON(t, admin, "GET", "/api/v1/admin/settings/alert-rules", nil, 200)
 	keys := cfg["rules"].(map[string]any)
-	if len(keys) != 14 || cfg["revision"] != nil {
+	if len(keys) != len(alertRegistry) || len(keys) != 15 || cfg["revision"] != nil {
 		t.Fatal("unexpected rules contract", cfg)
 	}
-	for _, kind := range []string{"gate_offline", "gate_traffic", "user_quota", "user_expiry", "source_expiry", "source_failed", "gate_expiry", "exit_expiry", "cert_expiry", "cert_failed", "task_failed", "ai_down", "update_failed", "security_tighten"} {
+	for _, kind := range []string{"gate_offline", "gate_traffic", "user_quota", "user_expiry", "source_expiry", "source_failed", "gate_expiry", "exit_expiry", "cert_expiry", "cert_failed", "task_failed", "ai_down", "update_failed", "security_tighten", "traffic_leak"} {
 		if _, ok := keys[kind].(map[string]any); !ok {
 			t.Fatalf("missing alert rule %s", kind)
 		}
 	}
-	if cfg["vps_traffic_warn_percent"] != float64(80) || cfg["vps_traffic_crit_percent"] != float64(95) || cfg["recovery_notify"] != true {
+	if cfg["vps_traffic_warn_percent"] != float64(80) || cfg["vps_traffic_crit_percent"] != float64(95) || cfg["traffic_leak_threshold_mib"] != float64(defaultTrafficLeakThresholdMiB) || cfg["recovery_notify"] != true {
 		t.Fatal(cfg)
 	}
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/alert-rules", map[string]any{

@@ -255,6 +255,11 @@ var (
 		{Name: "policy_version", Type: field.TypeInt64, Default: 1},
 		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
 		{Name: "billing_note", Type: field.TypeString, Size: 200, Default: ""},
+		{Name: "provider_name", Type: field.TypeString, Nullable: true, Size: 120, Default: ""},
+		{Name: "provider_url", Type: field.TypeString, Nullable: true, Size: 500, Default: ""},
+		{Name: "renewal_cycle", Type: field.TypeString, Nullable: true, Size: 20, Default: ""},
+		{Name: "renewal_amount_minor", Type: field.TypeInt64, Nullable: true},
+		{Name: "renewal_currency", Type: field.TypeString, Nullable: true, Size: 8, Default: ""},
 		{Name: "created_at", Type: field.TypeTime},
 	}
 	// ExitsTable holds the schema information for the "exits" table.
@@ -361,6 +366,11 @@ var (
 		{Name: "meter_seq", Type: field.TypeInt64, Default: 0},
 		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
 		{Name: "billing_note", Type: field.TypeString, Size: 200, Default: ""},
+		{Name: "provider_name", Type: field.TypeString, Nullable: true, Size: 120, Default: ""},
+		{Name: "provider_url", Type: field.TypeString, Nullable: true, Size: 500, Default: ""},
+		{Name: "renewal_cycle", Type: field.TypeString, Nullable: true, Size: 20, Default: ""},
+		{Name: "renewal_amount_minor", Type: field.TypeInt64, Nullable: true},
+		{Name: "renewal_currency", Type: field.TypeString, Nullable: true, Size: 8, Default: ""},
 		{Name: "created_at", Type: field.TypeTime},
 	}
 	// GatesTable holds the schema information for the "gates" table.
@@ -474,6 +484,7 @@ var (
 		{Name: "edge_pool_id", Type: field.TypeInt, Nullable: true},
 		{Name: "edge_mode", Type: field.TypeString, Size: 16, Default: "off"},
 		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "tags", Type: field.TypeJSON, Nullable: true},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "exit_id", Type: field.TypeInt},
 	}
@@ -485,7 +496,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "nodes_exits_nodes",
-				Columns:    []*schema.Column{NodesColumns[16]},
+				Columns:    []*schema.Column{NodesColumns[17]},
 				RefColumns: []*schema.Column{ExitsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},

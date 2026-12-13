@@ -1,6 +1,7 @@
 // 站点品牌动态读取（GET /api/v1/brand）与网页标题同步。
 import { useEffect } from "react";
 import { useQuery } from "./query";
+import { maskSensitiveText, usePrivacy } from "./privacy";
 
 export interface BrandInfo {
   name: string;
@@ -59,8 +60,11 @@ export function useBrand(): BrandInfo {
 
 export function useDocumentTitle(pageTitle?: string | null) {
   const brand = useBrand();
+  const { masked } = usePrivacy();
   useEffect(() => {
-    const sub = pageTitle?.trim();
-    document.title = sub ? `${sub} · ${brand.name}` : brand.name;
-  }, [pageTitle, brand.name]);
+    const rawSub = pageTitle?.trim();
+    const sub = rawSub ? maskSensitiveText(rawSub, masked) : "";
+    const brandName = maskSensitiveText(brand.name, masked);
+    document.title = sub ? `${sub} · ${brandName}` : brandName;
+  }, [pageTitle, brand.name, masked]);
 }

@@ -329,8 +329,32 @@ func init() {
 	exit.DefaultBillingNote = exitDescBillingNote.Default.(string)
 	// exit.BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
 	exit.BillingNoteValidator = exitDescBillingNote.Validators[0].(func(string) error)
+	// exitDescProviderName is the schema descriptor for provider_name field.
+	exitDescProviderName := exitFields[20].Descriptor()
+	// exit.DefaultProviderName holds the default value on creation for the provider_name field.
+	exit.DefaultProviderName = exitDescProviderName.Default.(string)
+	// exit.ProviderNameValidator is a validator for the "provider_name" field. It is called by the builders before save.
+	exit.ProviderNameValidator = exitDescProviderName.Validators[0].(func(string) error)
+	// exitDescProviderURL is the schema descriptor for provider_url field.
+	exitDescProviderURL := exitFields[21].Descriptor()
+	// exit.DefaultProviderURL holds the default value on creation for the provider_url field.
+	exit.DefaultProviderURL = exitDescProviderURL.Default.(string)
+	// exit.ProviderURLValidator is a validator for the "provider_url" field. It is called by the builders before save.
+	exit.ProviderURLValidator = exitDescProviderURL.Validators[0].(func(string) error)
+	// exitDescRenewalCycle is the schema descriptor for renewal_cycle field.
+	exitDescRenewalCycle := exitFields[22].Descriptor()
+	// exit.DefaultRenewalCycle holds the default value on creation for the renewal_cycle field.
+	exit.DefaultRenewalCycle = exitDescRenewalCycle.Default.(string)
+	// exit.RenewalCycleValidator is a validator for the "renewal_cycle" field. It is called by the builders before save.
+	exit.RenewalCycleValidator = exitDescRenewalCycle.Validators[0].(func(string) error)
+	// exitDescRenewalCurrency is the schema descriptor for renewal_currency field.
+	exitDescRenewalCurrency := exitFields[24].Descriptor()
+	// exit.DefaultRenewalCurrency holds the default value on creation for the renewal_currency field.
+	exit.DefaultRenewalCurrency = exitDescRenewalCurrency.Default.(string)
+	// exit.RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
+	exit.RenewalCurrencyValidator = exitDescRenewalCurrency.Validators[0].(func(string) error)
 	// exitDescCreatedAt is the schema descriptor for created_at field.
-	exitDescCreatedAt := exitFields[20].Descriptor()
+	exitDescCreatedAt := exitFields[25].Descriptor()
 	// exit.DefaultCreatedAt holds the default value on creation for the created_at field.
 	exit.DefaultCreatedAt = exitDescCreatedAt.Default.(func() time.Time)
 	exitbindingFields := schema.ExitBinding{}.Fields()
@@ -451,8 +475,32 @@ func init() {
 	gate.DefaultBillingNote = gateDescBillingNote.Default.(string)
 	// gate.BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
 	gate.BillingNoteValidator = gateDescBillingNote.Validators[0].(func(string) error)
+	// gateDescProviderName is the schema descriptor for provider_name field.
+	gateDescProviderName := gateFields[26].Descriptor()
+	// gate.DefaultProviderName holds the default value on creation for the provider_name field.
+	gate.DefaultProviderName = gateDescProviderName.Default.(string)
+	// gate.ProviderNameValidator is a validator for the "provider_name" field. It is called by the builders before save.
+	gate.ProviderNameValidator = gateDescProviderName.Validators[0].(func(string) error)
+	// gateDescProviderURL is the schema descriptor for provider_url field.
+	gateDescProviderURL := gateFields[27].Descriptor()
+	// gate.DefaultProviderURL holds the default value on creation for the provider_url field.
+	gate.DefaultProviderURL = gateDescProviderURL.Default.(string)
+	// gate.ProviderURLValidator is a validator for the "provider_url" field. It is called by the builders before save.
+	gate.ProviderURLValidator = gateDescProviderURL.Validators[0].(func(string) error)
+	// gateDescRenewalCycle is the schema descriptor for renewal_cycle field.
+	gateDescRenewalCycle := gateFields[28].Descriptor()
+	// gate.DefaultRenewalCycle holds the default value on creation for the renewal_cycle field.
+	gate.DefaultRenewalCycle = gateDescRenewalCycle.Default.(string)
+	// gate.RenewalCycleValidator is a validator for the "renewal_cycle" field. It is called by the builders before save.
+	gate.RenewalCycleValidator = gateDescRenewalCycle.Validators[0].(func(string) error)
+	// gateDescRenewalCurrency is the schema descriptor for renewal_currency field.
+	gateDescRenewalCurrency := gateFields[30].Descriptor()
+	// gate.DefaultRenewalCurrency holds the default value on creation for the renewal_currency field.
+	gate.DefaultRenewalCurrency = gateDescRenewalCurrency.Default.(string)
+	// gate.RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
+	gate.RenewalCurrencyValidator = gateDescRenewalCurrency.Validators[0].(func(string) error)
 	// gateDescCreatedAt is the schema descriptor for created_at field.
-	gateDescCreatedAt := gateFields[26].Descriptor()
+	gateDescCreatedAt := gateFields[31].Descriptor()
 	// gate.DefaultCreatedAt holds the default value on creation for the created_at field.
 	gate.DefaultCreatedAt = gateDescCreatedAt.Default.(func() time.Time)
 	gateactionFields := schema.GateAction{}.Fields()
@@ -580,7 +628,7 @@ func init() {
 	// node.DefaultEnabled holds the default value on creation for the enabled field.
 	node.DefaultEnabled = nodeDescEnabled.Default.(bool)
 	// nodeDescCreatedAt is the schema descriptor for created_at field.
-	nodeDescCreatedAt := nodeFields[15].Descriptor()
+	nodeDescCreatedAt := nodeFields[16].Descriptor()
 	// node.DefaultCreatedAt holds the default value on creation for the created_at field.
 	node.DefaultCreatedAt = nodeDescCreatedAt.Default.(func() time.Time)
 	passkeyFields := schema.Passkey{}.Fields()

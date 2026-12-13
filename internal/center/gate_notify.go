@@ -2,6 +2,7 @@ package center
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strconv"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
-	"github.com/shusfun/weir/internal/store/ent/gate"
 )
 
 type revisionCauseKey struct{}
@@ -39,6 +39,9 @@ func advanceRevocations(ctx context.Context, tx *ent.Tx, ids []int) (err error) 
 	for _, id := range ids {
 		device, err := tx.Gate.UpdateOneID(id).AddConfigRevision(1).Save(ctx)
 		if err != nil {
+			return err
+		}
+		if err := backfillTombstoneRevisionTx(ctx, tx, id, device.ConfigRevision); err != nil {
 			return err
 		}
 		detail := map[string]any{"old_revision": device.ConfigRevision - 1, "new_revision": device.ConfigRevision, "source": cause.Source, "trace_id": taskTrace(ctx)}
@@ -118,22 +121,16 @@ func (w *gateWaiters) notify(gid int) {
 
 // bumpGate 让该 Gate 的期望配置版本加一并唤醒等待中的长轮询，返回新版本号。
 func (s *Server) bumpGate(ctx context.Context, gid int) (int64, error) {
-	prev, err := s.Store.Ent.Gate.Get(ctx, gid)
+	if gid <= 0 {
+		if _, err := s.Store.Ent.Gate.Get(ctx, gid); err != nil {
+			return 0, err
+		}
+	}
+	revs, err := s.bumpGatesWithRevisions(ctx, []int{gid})
 	if err != nil {
 		return 0, err
 	}
-	old := prev.ConfigRevision
-	if err = s.Store.Ent.Gate.UpdateOneID(gid).AddConfigRevision(1).Exec(ctx); err != nil {
-		return 0, err
-	}
-	g, err := s.Store.Ent.Gate.Query().Where(gate.IDEQ(gid)).Only(ctx)
-	if err != nil {
-		return 0, err
-	}
-	s.recordRevision(ctx, gid, old, g.ConfigRevision)
-	s.waiters.notify(gid)
-	_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(gid))
-	return g.ConfigRevision, nil
+	return revs[gid], nil
 }
 
 func (s *Server) recordRevision(ctx context.Context, gid int, old, next int64) {
@@ -145,17 +142,48 @@ func (s *Server) recordRevision(ctx context.Context, gid int, old, next int64) {
 	_, _ = s.Store.Ent.Audit.Create().SetActor(cause.Actor).SetAction("config.revision").SetTarget("gate:" + itoa(gid)).SetResult("ok").SetDetail(detail).Save(ctx)
 }
 
-// bumpGates 对一组 Gate 去重后逐个加版本。
+// bumpGates 对一组 Gate 去重后在同事务内递增 ConfigRevision 并回填墓碑版本，提交后再写审计与通知。
 func (s *Server) bumpGates(ctx context.Context, gids []int) error {
-	seen := map[int]bool{}
-	for _, gid := range gids {
-		if seen[gid] {
-			continue
-		}
-		seen[gid] = true
-		if _, err := s.bumpGate(ctx, gid); err != nil {
+	_, err := s.bumpGatesWithRevisions(ctx, gids)
+	return err
+}
+
+func (s *Server) bumpGatesWithRevisions(ctx context.Context, gids []int) (map[int]int64, error) {
+	ids := dedupe(gids)
+	slices.Sort(ids)
+	revs := make(map[int]int64, len(ids))
+	if len(ids) == 0 {
+		return revs, nil
+	}
+	err := retryRevocationTransaction(ctx, func() error {
+		revs = make(map[int]int64, len(ids))
+		tx, err := s.Store.Ent.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
 			return err
 		}
+		defer tx.Rollback()
+		for _, gid := range ids {
+			device, err := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
+			if err != nil {
+				return err
+			}
+			if err := backfillTombstoneRevisionTx(ctx, tx, gid, device.ConfigRevision); err != nil {
+				return err
+			}
+			revs[gid] = device.ConfigRevision
+		}
+		return tx.Commit()
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	for _, gid := range ids {
+		newRev := revs[gid]
+		s.recordRevision(ctx, gid, newRev-1, newRev)
+		s.waiters.notify(gid)
+		if s.Store != nil && s.Store.Notifications != nil {
+			_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(gid))
+		}
+	}
+	return revs, nil
 }

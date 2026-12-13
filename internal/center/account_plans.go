@@ -47,7 +47,7 @@ func validateGrantResources(ctx context.Context, client *ent.Client, g accountpl
 		ids   []int
 		count func(context.Context) (int, error)
 	}{
-		{g.NodeIDs, client.Node.Query().Where(node.IDIn(g.NodeIDs...)).Count},
+		{g.NodeIDs, client.Node.Query().Where(node.IDIn(g.NodeIDs...), node.RoleNEQ(node.RoleRelay)).Count},
 		{g.ProfileIDs, client.SubProfile.Query().Where(subprofile.IDIn(g.ProfileIDs...)).Count},
 	} {
 		if len(v.ids) > 0 {
@@ -361,6 +361,15 @@ func applyAccountGrant(ctx context.Context, tx *ent.Tx, u *ent.User, g accountpl
 	if err != nil {
 		return err
 	}
+	if len(a.NodeIDs) > 0 {
+		relayIDs, err := tx.Node.Query().Where(node.IDIn(a.NodeIDs...), node.RoleEQ(node.RoleRelay)).IDs(ctx)
+		if err != nil {
+			return err
+		}
+		if len(relayIDs) > 0 {
+			a.NodeIDs = withoutIDs(a.NodeIDs, relayIDs)
+		}
+	}
 	if err = tx.User.UpdateOneID(u.ID).SetQuota(a.Quota).SetUnlimited(a.Unlimited).SetAllNodes(a.AllNodes).SetNodeIds(a.NodeIDs).SetNillableExpiresAt(a.ExpiresAt).Exec(ctx); err != nil {
 		return err
 	}
@@ -418,36 +427,38 @@ func (s *Server) redeemAccessCode(c *gin.Context) {
 			return errors.New("account_policy_changed")
 		}
 		return s.Store.Lock.Do(ctx, "account-grant:"+itoa(uid), func(ctx context.Context) error {
-			tx, err := s.Store.Ent.Tx(ctx)
-			if err != nil {
-				return err
-			}
-			defer tx.Rollback()
-			q := tx.User.Query().Where(user.IDEQ(uid))
-			if s.Store.Driver == store.DriverPostgres {
-				q.ForUpdate()
-			}
-			u, err := q.Only(ctx)
-			if err != nil {
-				return err
-			}
-			if err = claimAccessCode(ctx, tx, code, uid); err != nil {
-				return err
-			}
-			if err = applyAccountGrant(ctx, tx, u, code.Grant, false); err != nil {
-				return err
-			}
-			detail := traceDetail(c)
-			detail["code_id"], detail["plan_id"], detail["plan_revision"] = code.ID, code.PlanID, code.PlanRevision
-			if _, err = tx.Audit.Create().SetActor(uid).SetAction("account.code.redeem").SetTarget("user:" + itoa(uid)).SetResult("ok").SetIP(c.ClientIP()).SetDetail(detail).Save(ctx); err != nil {
-				return err
-			}
-			marker, e := markAccountGrant(ctx, tx, uid, code.ID)
-			if e != nil {
-				return e
-			}
-			syncID = marker.ID
-			return tx.Commit()
+			return s.withUserWriteLock(ctx, uid, func(ctx context.Context) error {
+				tx, err := s.Store.Ent.Tx(ctx)
+				if err != nil {
+					return err
+				}
+				defer tx.Rollback()
+				q := tx.User.Query().Where(user.IDEQ(uid))
+				if s.Store.Driver == store.DriverPostgres {
+					q.ForUpdate()
+				}
+				u, err := q.Only(ctx)
+				if err != nil {
+					return err
+				}
+				if err = claimAccessCode(ctx, tx, code, uid); err != nil {
+					return err
+				}
+				if err = applyAccountGrant(ctx, tx, u, code.Grant, false); err != nil {
+					return err
+				}
+				detail := traceDetail(c)
+				detail["code_id"], detail["plan_id"], detail["plan_revision"] = code.ID, code.PlanID, code.PlanRevision
+				if _, err = tx.Audit.Create().SetActor(uid).SetAction("account.code.redeem").SetTarget("user:" + itoa(uid)).SetResult("ok").SetIP(c.ClientIP()).SetDetail(detail).Save(ctx); err != nil {
+					return err
+				}
+				marker, e := markAccountGrant(ctx, tx, uid, code.ID)
+				if e != nil {
+					return e
+				}
+				syncID = marker.ID
+				return tx.Commit()
+			})
 		})
 	})
 	if err != nil {

@@ -87,6 +87,12 @@ func (s *Server) PruneSamples(ctx context.Context, now time.Time) error {
 	if err == nil {
 		err = aerr
 	}
+	if terr := s.pruneTrafficLeakData(ctx, now); err == nil {
+		err = terr
+	}
+	if gerr := s.pruneGateTrafficDaily(ctx, now, doc.Policy.PullDays); err == nil {
+		err = gerr
+	}
 	return err
 }
 

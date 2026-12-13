@@ -2,7 +2,28 @@ openapi: 3.0.3
 info:
   title: Weir public guestbook
   version: 1.0.0
-paths: {}
+paths:
+  /api/v1/pages/{slug}/status:
+    get:
+      operationId: getPublicStatus
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Weir-Status-Token
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Public status board snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicStatusResponse'
 components:
   schemas:
     RetentionPolicy:
@@ -90,3 +111,39 @@ components:
         page_size: {type: integer}
         total: {type: integer}
         config: {$ref: '#/components/schemas/PublicGuestbookConfig'}
+    PublicStatusBoardConfig:
+      type: object
+      additionalProperties: false
+      required: [enabled, require_token]
+      properties:
+        enabled: {type: boolean}
+        require_token: {type: boolean}
+        title: {type: string, maxLength: 200}
+    PublicStatusGate:
+      type: object
+      additionalProperties: false
+      required: [public_label, online, region, cpu_percent, mem_percent, traffic_percent, traffic_state, uptime_24h]
+      properties:
+        public_label: {type: string}
+        online: {type: boolean}
+        region: {type: string}
+        cpu_percent: {type: number, format: double, nullable: true}
+        mem_percent: {type: number, format: double, nullable: true}
+        traffic_percent: {type: number, format: double, nullable: true}
+        traffic_state: {type: string, nullable: true}
+        uptime_24h:
+          type: array
+          items:
+            type: number
+            format: double
+            nullable: true
+    PublicStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [title, observed_at, gates]
+      properties:
+        title: {type: string}
+        observed_at: {type: string, description: 'Minute-level observation timestamp.'}
+        gates:
+          type: array
+          items: {$ref: '#/components/schemas/PublicStatusGate'}

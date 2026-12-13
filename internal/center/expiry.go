@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shusfun/weir/internal/store/ent"
 )
 
 const (
@@ -23,12 +24,7 @@ func computeExpiry(expiresAt *time.Time, now time.Time) (status string, daysLeft
 	if expiresAt == nil {
 		return "unset", nil
 	}
-	loc := time.Local
-	today := now.In(loc)
-	target := expiresAt.In(loc)
-	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, loc)
-	targetDate := time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, loc)
-	days := int(math.Round(targetDate.Sub(todayDate).Hours() / 24))
+	days := calendarDaysBetween(now, *expiresAt, time.Local)
 	switch {
 	case days < 0:
 		return "expired", &days
@@ -86,11 +82,91 @@ func validateBillingNote(raw string) (string, error) {
 	return note, nil
 }
 
-func applyExpiryViewFields(v gin.H, expiresAt *time.Time, billingNote string, now time.Time) {
+func calendarDaysBetween(from, to time.Time, loc *time.Location) int {
+	a := from.In(loc)
+	b := to.In(loc)
+	aDate := time.Date(a.Year(), a.Month(), a.Day(), 0, 0, 0, 0, loc)
+	bDate := time.Date(b.Year(), b.Month(), b.Day(), 0, 0, 0, 0, loc)
+	return int(math.Round(bDate.Sub(aDate).Hours() / 24))
+}
+
+func applyExpiryViewFields(v gin.H, expiresAt *time.Time, now time.Time) {
 	status, daysLeft := computeExpiry(expiresAt, now)
 	v["expires_at"] = expiresAt
 	v["expires_date"] = formatExpiryDate(expiresAt)
-	v["billing_note"] = billingNote
 	v["expiry_status"] = status
 	v["expiry_days_left"] = daysLeft
+	v["days_left"] = daysLeft
+}
+
+// subscriptionStatusFields 统一计算用户订阅的到期状态、剩余天数、距下次流量重置天数与流量状态。
+// 用户 expires_at 为 NULL 语义为 "unlimited"（区别于 Gate/Exit 的 "unset"），quota==0 && !unlimited 归为 "critical"。
+func subscriptionStatusFields(u *ent.User, expiresAt *time.Time, now time.Time) gin.H {
+	expiryStatus := "unlimited"
+	var daysLeft *int
+	if expiresAt != nil {
+		expiryStatus, daysLeft = computeExpiry(expiresAt, now)
+	}
+
+	var resetInDays *int
+	if u != nil && u.MonthlyReset {
+		resetAt := nextReset(u.UsageResetAt)
+		days := calendarDaysBetween(now, resetAt, time.Local)
+		if days < 0 {
+			days = 0
+		}
+		resetInDays = &days
+	}
+
+	trafficState := "unknown"
+	if u != nil {
+		switch {
+		case u.Unlimited:
+			trafficState = "unlimited"
+		case u.Quota <= 0 || u.Used >= u.Quota:
+			trafficState = "critical"
+		default:
+			ratio := float64(u.Used) / float64(u.Quota)
+			switch {
+			case ratio >= 0.95:
+				trafficState = "critical"
+			case ratio >= 0.80:
+				trafficState = "warning"
+			default:
+				trafficState = "ok"
+			}
+		}
+	}
+
+	return gin.H{
+		"expiry_status": expiryStatus,
+		"days_left":     daysLeft,
+		"reset_in_days": resetInDays,
+		"traffic_state": trafficState,
+	}
+}
+
+// gateTrafficState 按统一状态语义返回 VPS 周期流量状态（unset / unknown / ok / warning / critical）与距下次重置的剩余天数。
+func gateTrafficState(settings gateTrafficSettings, usage gateNetworkUsage, now time.Time) (string, *int) {
+	if settings.Quota == 0 {
+		return "unset", nil
+	}
+	start, next := networkPeriod(now, settings.ResetDay)
+	days := calendarDaysBetween(now, next, time.UTC)
+	if days < 0 {
+		days = 0
+	}
+	if usage.ObservedAt.IsZero() || !usage.Start.Equal(start) {
+		return "unknown", &days
+	}
+	used := billedNetworkBytes(settings, usage)
+	ratio := float64(used) / float64(settings.Quota)
+	switch {
+	case ratio >= 0.95:
+		return "critical", &days
+	case ratio >= 0.80:
+		return "warning", &days
+	default:
+		return "ok", &days
+	}
 }

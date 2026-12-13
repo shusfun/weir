@@ -472,6 +472,8 @@ func (s *Server) subInfo(c *gin.Context) {
 		nodes = append(nodes, gin.H{"name": e.Name, "protocol": e.Protocol, "chain": e.Chained, "available": available[e.Ref]})
 	}
 	compatibility := s.subscriptionCompatibility(c, u, l, p)
+	plan, _ := s.subPlan(ctx, p)
+	bypassDomains, bypassCIDRs, clashOverrideScript := subout.ClashBypassOverrideScript(plan)
 	start, end := linkWindow(u, l)
 	brand, err := s.readBrand(ctx)
 	if err != nil {
@@ -481,8 +483,20 @@ func (s *Server) subInfo(c *gin.Context) {
 	page := s.siteOrigin(c) + "/sub/" + l.Token
 	meta := brand.forSubscription(l.Name)
 	meta.headers(c, page)
-	c.JSON(200, meta.fields(gin.H{"name": l.Name, "quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": end, "starts_at": start, "state": windowState(u, l, time.Now()), "next_reset": resetHint(u),
-		"formats": subout.Formats, "url": page, "nodes": nodes, "compatibility": compatibility}))
+	now := time.Now()
+	payload := gin.H{"name": l.Name, "quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": end, "starts_at": start, "state": windowState(u, l, now), "next_reset": resetHint(u),
+		"formats": subout.Formats, "url": page, "nodes": nodes, "compatibility": compatibility}
+	if clashOverrideScript != "" {
+		payload["bypass_override"] = gin.H{
+			"domains":      bypassDomains,
+			"cidrs":        bypassCIDRs,
+			"clash_script": clashOverrideScript,
+		}
+	}
+	for k, v := range subscriptionStatusFields(u, end, now) {
+		payload[k] = v
+	}
+	c.JSON(200, meta.fields(payload))
 }
 
 // Preview and client output share rendering; only the client route records a pull.

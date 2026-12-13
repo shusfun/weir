@@ -155,14 +155,18 @@ func (s *Server) checkUpdates(parent context.Context, source string, done chan s
 func (s *Server) queryUpdateReleases(ctx context.Context) (out []weirRelease, err error) {
 	finish := operationStage(ctx, "update.releases.select")
 	defer func() { finish(err) }()
-	client := s.weirGitHub()
-	list, err := client.ListAll(ctx, weirRepo())
+	return selectUpdateReleases(ctx, s.weirGitHub(), weirRepo())
+}
+
+// selectUpdateReleases 从 GitHub 列出全部正式发布并与最新发布入口交叉核对，校验可用性并按版本降序返回。
+func selectUpdateReleases(ctx context.Context, client ghrelease.Client, repo string) ([]weirRelease, error) {
+	list, err := client.ListAll(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	// GitHub's anonymous list index can lag behind its latest-release endpoint.
 	// Merge only complete successful queries; latest is not a numeric ordering rule.
-	latest, _, latestErr := client.Latest(ctx, weirRepo())
+	latest, _, latestErr := client.Latest(ctx, repo)
 	if latestErr != nil && !errors.Is(latestErr, ghrelease.ErrNotFound) {
 		return nil, fmt.Errorf("核对最新发布失败：%w", latestErr)
 	}
@@ -177,10 +181,12 @@ func (s *Server) queryUpdateReleases(ctx context.Context) (out []weirRelease, er
 		}
 		if !found {
 			list = append(list, latest)
-			slog.Info("update.releases reconciled", "trace", traceOf(ctx), "tag", latest.Tag, "source", "latest", "code.function.name", "center.queryUpdateReleases")
+			if trace := traceOf(ctx); trace != "" {
+				slog.Info("update.releases reconciled", "trace", trace, "tag", latest.Tag, "source", "latest", "code.function.name", "center.selectUpdateReleases")
+			}
 		}
 	}
-	out = []weirRelease{}
+	out := []weirRelease{}
 	for _, r := range list {
 		v := strings.TrimPrefix(r.Tag, "v")
 		if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "v") {
@@ -202,6 +208,17 @@ func (s *Server) queryUpdateReleases(ctx context.Context) (out []weirRelease, er
 	return out, nil
 }
 
+// latestValidRelease 返回排序后的列表里第一条可用正式发布的副本。
+func latestValidRelease(releases []weirRelease) *weirRelease {
+	for _, r := range releases {
+		if r.Unavailable == "" {
+			copy := r
+			return &copy
+		}
+	}
+	return nil
+}
+
 func (s *Server) updateCheckSnapshot() updateSnapshot {
 	s.updates.Lock()
 	defer s.updates.Unlock()
@@ -213,16 +230,12 @@ func (s *Server) updateCheckSnapshot() updateSnapshot {
 
 func (s *Server) updateCheckView() gin.H {
 	check := s.updateCheckSnapshot()
-	var latest *weirRelease
+	latest := latestValidRelease(check.Releases)
 	older, unavailable := []weirRelease{}, []weirRelease{}
 	for _, r := range check.Releases {
 		if r.Unavailable != "" {
 			unavailable = append(unavailable, r)
 			continue
-		}
-		if latest == nil {
-			copy := r
-			latest = &copy
 		}
 		if buildinfo.Release() && selfupdate.Compare(r.Version, buildinfo.Version) < 0 && len(older) < 3 {
 			older = append(older, r)

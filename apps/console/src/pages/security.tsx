@@ -27,6 +27,7 @@ import { date, type Account, type Items } from "../lib/models";
 import { TextField } from "../components/form-field";
 import { State } from "../components/feedback";
 import { field, useConsoleContext } from "../lib/console-context";
+import { MaskedQR, usePrivacy } from "../lib/privacy";
 
 type Passkey = { id: number; created_at: string };
 type Action = "totp" | "passkey" | "password" | "disable" | "delete-key";
@@ -58,6 +59,7 @@ function SecurityMethod({
 export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
   const id = useId(),
     cache = useQueryClient();
+  const { masked } = usePrivacy();
   const account = useQuery({ queryKey: ["self-account"], queryFn: () => api("/me") as Promise<Account> });
   const policy = useQuery({
     queryKey: ["public-policy"],
@@ -264,7 +266,9 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
               {enrollment.url ? (
                 <>
                   <div className="totp-setup">
-                    <QRCodeSVG value={enrollment.url} size={180} />
+                    <MaskedQR masked={masked}>
+                      <QRCodeSVG value={enrollment.url} size={180} />
+                    </MaskedQR>
                     <div>
                       <strong>扫描二维码</strong>
                       <p>在身份验证器中添加账户，或手动输入密钥。</p>

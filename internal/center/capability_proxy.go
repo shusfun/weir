@@ -127,7 +127,7 @@ var proxyDraftCaps = []Capability{
 		Kind: "draft", Risk: "normal", Object: "user", Params: proxyParams(),
 		op: &opSpec{kind: "update", method: "PUT", handler: func(s *Server) gin.HandlerFunc { return func(c *gin.Context) { s.putProxy(c, true) } }, path: userPath, pathKeys: []string{"user_id"},
 			self: "user_id", load: loadProxy, full: true, body: proxyBody}},
-	{Name: "proxy.custom_rules", Title: "修改自定义清单", Purpose: "修改用户全部订阅共用的有序清单。先读 get_proxy，保持现有条目的 id，用 list.revision 与 list.entries 提交；条目包含 kind、value、target（direct / proxy / auto / group:<分组编号>）、enabled。按顺序优先匹配，随后是局域网、国内域名与国内 IP，最后走 PROXY；目标分组或自动选择直连池当前无可用兼容节点时按拒绝连接输出，不退回 PROXY。保存前检查完整候选配置；明确失败保留有效清单。客户端下次定时或手动更新完整订阅时生效。只能提交草稿，确认后应用。",
+	{Name: "proxy.custom_rules", Title: "修改自定义清单", Purpose: "修改用户全部订阅共用的有序清单。先读 get_proxy，保持现有条目的 id，用 list.revision 与 list.entries 提交；条目包含 kind、value、target（direct / proxy / auto / group:<分组编号>）、enabled，以及仅当 target 为 direct 且 kind 为 domain / domain_suffix / ip_cidr 时可用的 bypass（彻底绕过代理：域名免 FakeIP 并走本机系统 DNS，IP 段排除出虚拟网卡）。按顺序优先匹配，随后是局域网、国内域名与国内 IP，最后走 PROXY；目标分组或自动选择直连池当前无可用兼容节点时按拒绝连接输出，不退回 PROXY。保存前检查完整候选配置；明确失败保留有效清单。客户端下次定时或手动更新完整订阅时生效。只能提交草稿，确认后应用。",
 		Kind: "draft", Risk: "normal", Object: "user", Params: []Param{
 			{Key: "user_id", Label: "用户", Kind: "ref", Ref: "user", Required: true},
 			{Key: "list", Label: "清单", Kind: "object", Required: true, Hint: "{revision, entries}；保留已有条目的 id，只修改用户要求的条目。新增项 id 留空由中心生成；最多 5000 条"},
@@ -151,7 +151,7 @@ var proxyDraftCaps = []Capability{
 }
 
 var proxyReadCaps = []Capability{
-	{Name: "get_proxy", Title: "代理设置与速率", Purpose: "读取一个用户代理页的内容：节点按类型（协议方案）归类，每类是否放进订阅、可用节点数、统一出口（密码与节点链接不给）、还没加出口的节点；自建分组（在支持隐藏的客户端中隐藏，只作为 PROXY 成员；groups：稳定编号、类型、选法、间隔、容差、有序具体线路和失效原因）；具体线路 lines；客户端 PROXY 布局 layout（有序分组和单独节点）；快捷添加预设 presets；自定义清单（custom：有序 entries 及稳定 id、逐条走向与启用状态、revision、失败候选 pending、迁移说明与内核检查结果）；节点列表刷新间隔；此刻的排序——每个节点的状况、下载速率（rate.p90_bps 是近 24 小时已完成且下载量至少 1 MiB 的有效分钟速度的第 90 百分位，按有效采样秒数计算，字节/秒；minutes 为 0 是没有数据，不是 0；from 是 self 自己的或 all 全部用户的）、是否在自动选择里。",
+	{Name: "get_proxy", Title: "代理设置与速率", Purpose: "读取一个用户代理页的内容：节点按类型（协议方案）归类，每类是否放进订阅、可用节点数、统一出口（密码与节点链接不给）、还没加出口的节点；自建分组（在支持隐藏的客户端中隐藏，只作为 PROXY 成员；groups：稳定编号、类型、选法、间隔、容差、有序具体线路和失效原因）；具体线路 lines；客户端 PROXY 布局 layout（有序分组和单独节点）；快捷添加预设 presets；自定义清单（custom：有序 entries 及稳定 id、逐条走向、启用状态与 bypass 彻底绕过标识、revision、失败候选 pending、迁移说明与内核检查结果）；节点列表刷新间隔；此刻的排序——每个节点的状况、下载速率（rate.p90_bps 是近 24 小时已完成且下载量至少 1 MiB 的有效分钟速度的第 90 百分位，按有效采样秒数计算，字节/秒；minutes 为 0 是没有数据，不是 0；from 是 self 自己的或 all 全部用户的）、是否在自动选择里。",
 		Kind: "read", Params: []Param{{Key: "user_id", Label: "用户", Kind: "ref", Ref: "user", Required: true}},
 		read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
 			u, err := s.refreshGroupInheritance(ctx, intArg(args, "user_id"))

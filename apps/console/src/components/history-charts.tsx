@@ -8,6 +8,7 @@ import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { api } from "../api";
 import { bytes } from "../lib/models";
 import { useBrand } from "../lib/brand";
+import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { State } from "./feedback";
 
 interface Point {
@@ -28,6 +29,7 @@ const pct = (used?: number | null, total?: number | null) => (used != null && to
 type Series = { key: string; label: string; color: string; format: (v: number) => string };
 
 function Chart({ data, series, unit }: { data: Record<string, unknown>[]; series: Series[]; unit?: "%" }) {
+  const { masked } = usePrivacy();
   const config = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: s.color }])) as ChartConfig;
   return (
     <ChartContainer config={config} className="h-40 w-full [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:outline-solid [&_.recharts-surface:focus-visible]:outline-[var(--weir-focus)] [&_.recharts-surface:focus-visible]:outline-offset-2">
@@ -42,7 +44,7 @@ function Chart({ data, series, unit }: { data: Record<string, unknown>[]; series
                 <div className="mb-1 text-[var(--weir-ink-3)]">{time(String(label))}</div>
                 {series.map((s) => {
                   const v = (payload[0]?.payload as Record<string, unknown> | undefined)?.[s.key];
-                  return <div key={s.key}>{s.label}：{typeof v === "number" ? s.format(v) : "未知"}</div>;
+                  return <div key={s.key}>{maskSensitiveText(s.label, masked)}：{typeof v === "number" ? s.format(v) : "未知"}</div>;
                 })}
               </div>
             ) : null
@@ -57,6 +59,7 @@ function Chart({ data, series, unit }: { data: Record<string, unknown>[]; series
 // HistoryCharts：VPS 详情显示流量、CPU、内存、磁盘；用户详情只显示流量。
 export function HistoryCharts({ path, host, traffic = true, processes = [] }: { path: string; host?: boolean; traffic?: boolean; processes?: readonly string[] }) {
   const brand = useBrand();
+  const { masked } = usePrivacy();
   const [hours, setHours] = useState<(typeof ranges)[number][0]>("1");
   const q = useQuery({ queryKey: ["history", path, hours], queryFn: async () => (await api(`${path}?hours=${hours}`)).points as Point[], refetchInterval: 60000 });
   const data: Record<string, string | number | null>[] = (q.data ?? []).map((p) => ({ at: p.at, traffic: p.traffic, cpu: p.cpu ?? null, mem: pct(p.mem_used, p.mem_total), disk: pct(p.disk_used, p.disk_total), ...Object.fromEntries(processes.flatMap((name,i) => [[`proc${i}cpu`,p.processes?.[name]?.cpu_percent ?? null],[`proc${i}mem`,p.processes?.[name]?.memory_rss ?? null]])) }));
@@ -74,7 +77,7 @@ export function HistoryCharts({ path, host, traffic = true, processes = [] }: { 
             { key: "mem", label: "内存", color: "var(--weir-warn)", format: (v) => v.toFixed(1) + "%" },
             { key: "disk", label: "磁盘", color: "var(--weir-ok)", format: (v) => v.toFixed(1) + "%" },
           ]} />}
-          {processes.map((name,i) => <section key={name} className="stack"><small>{name === "weir-center" ? `${brand.name} 中心进程` : name}</small>
+          {processes.map((name,i) => <section key={name} className="stack"><small>{name === "weir-center" ? `${maskSensitiveText(brand.name, masked)} 中心进程` : maskSensitiveText(name, masked)}</small>
             <Chart unit="%" data={data} series={[{key:`proc${i}cpu`,label:"CPU",color:"var(--weir-info)",format:v=>v.toFixed(1)+"%"}]} />
             <Chart data={data} series={[{key:`proc${i}mem`,label:"内存 RSS",color:"var(--weir-warn)",format:bytes}]} />
           </section>)}

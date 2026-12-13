@@ -148,6 +148,9 @@ func Render(nodeList, target string, o RenderOptions, t Template) ([]byte, strin
 	case "singbox", "sing-box":
 		contentType = "application/json; charset=utf-8"
 	}
+	if target == "clash" && strings.TrimSpace(o.CustomDNS) != "" {
+		content = mergeSafeDNSExtras(content, o.CustomDNS)
+	}
 	if strings.TrimSpace(content) == "" {
 		return nil, "", errors.New("empty_output")
 	}
