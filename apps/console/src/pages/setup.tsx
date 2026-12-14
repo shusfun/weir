@@ -25,7 +25,7 @@ import { Steps, Step, Field, Form, FormGrid, Notice, CheckMark, IconTile, prefer
 import { TextField } from "../components/form-field";
 import { api } from "../api";
 import { useTick } from "../components/wait";
-import { accountPasswordError } from "../password";
+import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
 
 type Driver = "sqlite" | "postgres";
 type PostgresConfig = {
@@ -221,6 +221,11 @@ export function SetupPage({ done }: { done: () => void }) {
   const pickedDatabase = pgDetected?.databases?.find((d) => d.name === postgres.database.trim());
   const usedDatabases = pgDetected?.databases?.filter((d) => d.has_data).map((d) => d.name) ?? [];
   const freeDatabases = pgDetected?.databases?.filter((d) => !d.has_data && !d.unknown).map((d) => d.name) ?? [];
+  const weakHint = (() => {
+    if (step !== 2 || !password || accountPasswordError(password)) return "";
+    const assessed = assessAccountPassword(password, email);
+    return assessed.weak ? passwordWeakMessage(assessed.reason) : "";
+  })();
   function pg<K extends keyof PostgresConfig>(key: K, value: PostgresConfig[K]) {
     setPostgres((v) => ({ ...v, [key]: value }));
   }
@@ -479,6 +484,11 @@ export function SetupPage({ done }: { done: () => void }) {
                           onChange={(e) => setPassword(e.target.value)}
                         />
                       </Field>
+                      {weakHint && (
+                        <Notice tone="warn" role="status">
+                          {weakHint}
+                        </Notice>
+                      )}
                       <Field
                         label="确认管理员密码"
                         htmlFor={id + "confirm"}

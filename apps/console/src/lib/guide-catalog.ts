@@ -58,7 +58,7 @@ const versions: Record<string, number> = {
   "dialog:添加 VPS": 3,
   "dialog:VPS 详情": 2,
   "dialog:诊断包预览": 2,
-  "dialog:版本与更新": 1,
+  "dialog:版本与更新": 2,
   "getting-started": 6,
   "page:/ops/audit": 4,
   "page:/overview": 6,
@@ -299,8 +299,8 @@ const dialogs: Record<string, GuideStep[]> = {
     step("result", "等待上线与心跳", "确认安装任务完成并见 VPS 在线心跳后再开始建节点或绑定 Cloudflare 托管域名；按 Esc 退出教程不会中断后台安装。", "vps-install"),
   ],
   "版本与更新": [
-    step("center", "中心更新与 VPS 灰度双轨", "上方管理中心自更新与回退；下方「VPS（Gate）灰度滚动升级」支持切换「自动跟随」或「手动灰度」模式，同机 VPS 随中心一并更新。", "dialog"),
-    step("rollout", "金丝雀分批与失败暂停", "规划灰度批次时指定金丝雀首台、每批数量与单批超时；运行中支持暂停、继续或中止，遇失败自动暂停保护剩余节点。", "dialog"),
+    step("center", "中心更新与 VPS 版本同步", "上方管理中心自更新与回退；下方「VPS（Gate）版本同步」默认「自动跟随」只读查看各 VPS 同步状态，同机 VPS 随中心一并更新。", "dialog"),
+    step("rollout", "手动灰度与失败暂停", "切换为「手动灰度」后可规划金丝雀首台、每批数量与单批超时；运行中支持暂停、继续或中止，遇失败或超时自动暂停保护剩余节点。", "dialog"),
   ],
 };
 

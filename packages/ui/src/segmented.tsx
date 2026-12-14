@@ -11,6 +11,7 @@ function Segmented<T extends string>({
   options,
   size = "default",
   fullWidth = false,
+  disabled = false,
   className,
   id,
   "aria-label": ariaLabel,
@@ -21,6 +22,7 @@ function Segmented<T extends string>({
   size?: "sm" | "default";
   // true：始终撑满；"mobile"：仅窄屏撑满（工具栏里的筛选）
   fullWidth?: boolean | "mobile";
+  disabled?: boolean;
   className?: string;
   id?: string;
   "aria-label": string;
@@ -30,14 +32,16 @@ function Segmented<T extends string>({
       id={id}
       data-slot="segmented"
       aria-label={ariaLabel}
+      disabled={disabled}
       value={[value]}
       onValueChange={(next) => {
+        if (disabled) return;
         // 单选：不允许取消当前项
         const picked = next.find((v) => v !== value) ?? value;
         if (picked !== value) onValueChange(picked as T);
       }}
       data-full-width={fullWidth === true ? "always" : fullWidth === "mobile" ? "mobile" : undefined}
-      className={cn("weir-segmented", className)}
+      className={cn("weir-segmented", disabled && "pointer-events-none opacity-60", className)}
     >
       {options.map(([key, label]) => (
         <Toggle

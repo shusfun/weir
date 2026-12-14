@@ -26,6 +26,10 @@ type User struct {
 	Name string `json:"name,omitempty"`
 	// PasswordHash holds the value of the "password_hash" field.
 	PasswordHash string `json:"-"`
+	// PasswordWeak holds the value of the "password_weak" field.
+	PasswordWeak *bool `json:"password_weak,omitempty"`
+	// PasswordWeakReason holds the value of the "password_weak_reason" field.
+	PasswordWeakReason string `json:"password_weak_reason,omitempty"`
 	// Role holds the value of the "role" field.
 	Role user.Role `json:"role,omitempty"`
 	// Enabled holds the value of the "enabled" field.
@@ -74,11 +78,11 @@ func (*User) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case user.FieldCodeIssuerPlanIds, user.FieldNodeIds, user.FieldProxyPolicy:
 			values[i] = new([]byte)
-		case user.FieldEnabled, user.FieldUnlimited, user.FieldMonthlyReset, user.FieldAllNodes, user.FieldAllowChain:
+		case user.FieldPasswordWeak, user.FieldEnabled, user.FieldUnlimited, user.FieldMonthlyReset, user.FieldAllNodes, user.FieldAllowChain:
 			values[i] = new(sql.NullBool)
 		case user.FieldID, user.FieldCodeIssuerDailyLimit, user.FieldQuota, user.FieldUsed, user.FieldTotpStep:
 			values[i] = new(sql.NullInt64)
-		case user.FieldEmail, user.FieldNormalizedEmail, user.FieldName, user.FieldPasswordHash, user.FieldRole, user.FieldTotpSecret:
+		case user.FieldEmail, user.FieldNormalizedEmail, user.FieldName, user.FieldPasswordHash, user.FieldPasswordWeakReason, user.FieldRole, user.FieldTotpSecret:
 			values[i] = new(sql.NullString)
 		case user.FieldSessionsValidAfter, user.FieldExpiresAt, user.FieldUsageResetAt, user.FieldCreatedAt, user.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -127,6 +131,19 @@ func (_m *User) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field password_hash", values[i])
 			} else if value.Valid {
 				_m.PasswordHash = value.String
+			}
+		case user.FieldPasswordWeak:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field password_weak", values[i])
+			} else if value.Valid {
+				_m.PasswordWeak = new(bool)
+				*_m.PasswordWeak = value.Bool
+			}
+		case user.FieldPasswordWeakReason:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field password_weak_reason", values[i])
+			} else if value.Valid {
+				_m.PasswordWeakReason = value.String
 			}
 		case user.FieldRole:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -295,6 +312,14 @@ func (_m *User) String() string {
 	builder.WriteString(_m.Name)
 	builder.WriteString(", ")
 	builder.WriteString("password_hash=<sensitive>")
+	builder.WriteString(", ")
+	if v := _m.PasswordWeak; v != nil {
+		builder.WriteString("password_weak=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("password_weak_reason=")
+	builder.WriteString(_m.PasswordWeakReason)
 	builder.WriteString(", ")
 	builder.WriteString("role=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Role))

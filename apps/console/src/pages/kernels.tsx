@@ -202,7 +202,7 @@ function KernelRolloutSection() {
   const [kernel, setKernel] = useState<"xray" | "sing-box">("xray");
   const [targetVersion, setTargetVersion] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [selectionInit, setSelectionInit] = useState(false);
+  const [initPlanKey, setInitPlanKey] = useState("");
   const [canaryId, setCanaryId] = useState<number>(0);
   const [batchSize, setBatchSize] = useState("2");
   const [timeoutSec, setTimeoutSec] = useState("300");
@@ -217,6 +217,15 @@ function KernelRolloutSection() {
     () => (kernelInfo?.versions ?? []).filter((v) => !!v.driver),
     [kernelInfo],
   );
+  const trimmedTarget = targetVersion.trim();
+  const outdatedGates = useMemo(
+    () => (trimmedTarget ? activeGates.filter((g) => g.kernels_running?.[kernel] !== trimmedTarget) : []),
+    [activeGates, kernel, trimmedTarget],
+  );
+  const onlineOutdatedIds = useMemo(
+    () => outdatedGates.filter((g) => g.online).map((g) => g.id),
+    [outdatedGates],
+  );
 
   useEffect(() => {
     if (!kernelInfo) return;
@@ -228,19 +237,22 @@ function KernelRolloutSection() {
     }
   }, [kernel, kernelInfo, versionChoices, targetVersion]);
 
+  const planKey =
+    r && (r.state === "idle" || r.state === "completed") && trimmedTarget
+      ? `${kernel}:${trimmedTarget}:${r.state}:${r.revision}`
+      : "";
+
   useEffect(() => {
-    if (selectionInit || !gatesQuery.data || !targetVersion) return;
-    const outdated = activeGates.filter((g) => g.kernels_running?.[kernel] !== targetVersion).map((g) => g.id);
-    const initial = outdated.length > 0 ? outdated : activeGates.map((g) => g.id);
-    setSelectedIds(initial);
-    setCanaryId(initial[0] ?? 0);
-    setSelectionInit(true);
-  }, [selectionInit, gatesQuery.data, activeGates, kernel, targetVersion]);
+    if (!planKey || !gatesQuery.data || initPlanKey === planKey) return;
+    setSelectedIds(onlineOutdatedIds);
+    setCanaryId(onlineOutdatedIds[0] ?? 0);
+    setInitPlanKey(planKey);
+  }, [planKey, gatesQuery.data, initPlanKey, onlineOutdatedIds]);
 
   const activeSelected = useMemo(() => {
-    const valid = new Set(activeGates.map((g) => g.id));
+    const valid = new Set(outdatedGates.map((g) => g.id));
     return selectedIds.filter((id) => valid.has(id));
-  }, [activeGates, selectedIds]);
+  }, [outdatedGates, selectedIds]);
 
   const effectiveCanary = activeSelected.includes(canaryId) ? canaryId : (activeSelected[0] ?? 0);
   const plannedBatches = useMemo(
@@ -423,7 +435,7 @@ function KernelRolloutSection() {
                         const nextK = v as "xray" | "sing-box";
                         setKernel(nextK);
                         setTargetVersion("");
-                        setSelectionInit(false);
+                        setInitPlanKey("");
                       }}
                       options={[["xray", "Xray"], ["sing-box", "sing-box"]] as const}
                     />
@@ -457,18 +469,18 @@ function KernelRolloutSection() {
                       切换内核版本会让用到该内核的节点重启一次。
                     </small>
                   </div>
-                  {activeGates.length > 0 && (
+                  {outdatedGates.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       <Button
                         type="button"
                         size="xs"
                         variant="outline"
-                        onClick={() => setSelectedIds(activeGates.filter((g) => g.kernels_running?.[kernel] !== targetVersion).map((g) => g.id))}
+                        onClick={() => setSelectedIds(onlineOutdatedIds)}
                       >
-                        选未同步
+                        选在线未同步
                       </Button>
-                      <Button type="button" size="xs" variant="outline" onClick={() => setSelectedIds(activeGates.map((g) => g.id))}>
-                        全选
+                      <Button type="button" size="xs" variant="outline" onClick={() => setSelectedIds(outdatedGates.map((g) => g.id))}>
+                        全选未同步
                       </Button>
                       <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedIds([])}>
                         清空
@@ -484,29 +496,43 @@ function KernelRolloutSection() {
                 ) : activeGates.length === 0 ? (
                   <small className="text-meta text-[var(--weir-ink-3)]">还没有可用的 VPS。</small>
                 ) : (
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {activeGates.map((g) => {
-                      const checked = activeSelected.includes(g.id);
-                      const runningVer = g.kernels_running?.[kernel];
-                      const outdated = !!targetVersion && runningVer !== targetVersion;
-                      return (
-                        <CheckboxField
-                          key={g.id}
-                          checked={checked}
-                          onCheckedChange={(on) =>
-                            setSelectedIds((prev) => (on ? (prev.includes(g.id) ? prev : [...prev, g.id]) : prev.filter((id) => id !== g.id)))
-                          }
-                          label={
-                            <span className="inline-flex flex-wrap items-center gap-1.5">
-                              <StatusLamp tone={g.online ? "ok" : "off"} />
-                              <span className="font-medium">{g.name}</span>
-                              <code className="text-fine text-[var(--weir-ink-3)]">{runningVer || "未知"}</code>
-                              {outdated && <Badge variant="soft" tone="warn">待升级</Badge>}
-                            </span>
-                          }
-                        />
-                      );
-                    })}
+                  <div className="stack gap-2">
+                    {trimmedTarget && outdatedGates.length === 0 && (
+                      <Notice tone="ok">全部可用 VPS 的 {kernelNames[kernel] ?? kernel} 已运行 {trimmedTarget}，暂无需要灰度升级的设备。</Notice>
+                    )}
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {activeGates.map((g) => {
+                        const runningVer = g.kernels_running?.[kernel];
+                        const upToDate = !!trimmedTarget && runningVer === trimmedTarget;
+                        const disabled = !trimmedTarget || upToDate;
+                        const checked = !disabled && activeSelected.includes(g.id);
+                        return (
+                          <CheckboxField
+                            key={g.id}
+                            checked={checked}
+                            disabled={disabled}
+                            onCheckedChange={(on) => {
+                              if (disabled) return;
+                              setSelectedIds((prev) => (on ? (prev.includes(g.id) ? prev : [...prev, g.id]) : prev.filter((id) => id !== g.id)));
+                            }}
+                            label={
+                              <span className="inline-flex flex-wrap items-center gap-1.5">
+                                <StatusLamp tone={g.online ? "ok" : "off"} />
+                                <span className="font-medium">{g.name}</span>
+                                <code className="text-fine text-[var(--weir-ink-3)]">{runningVer || "未知"}</code>
+                                {upToDate ? (
+                                  <Badge variant="soft" tone="ok">已同步</Badge>
+                                ) : trimmedTarget && g.online ? (
+                                  <Badge variant="soft" tone="warn">待升级</Badge>
+                                ) : !g.online ? (
+                                  <Badge variant="soft" tone="neutral">离线</Badge>
+                                ) : null}
+                              </span>
+                            }
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 

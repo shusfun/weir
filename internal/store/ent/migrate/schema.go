@@ -922,6 +922,8 @@ var (
 		{Name: "normalized_email", Type: field.TypeString, Nullable: true, Size: 254},
 		{Name: "name", Type: field.TypeString, Size: 100, Default: ""},
 		{Name: "password_hash", Type: field.TypeString},
+		{Name: "password_weak", Type: field.TypeBool, Nullable: true},
+		{Name: "password_weak_reason", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "role", Type: field.TypeEnum, Enums: []string{"admin", "user"}, Default: "user"},
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "sessions_valid_after", Type: field.TypeTime, Nullable: true},
@@ -951,7 +953,7 @@ var (
 			{
 				Name:    "user_role",
 				Unique:  false,
-				Columns: []*schema.Column{UsersColumns[5]},
+				Columns: []*schema.Column{UsersColumns[7]},
 			},
 		},
 	}

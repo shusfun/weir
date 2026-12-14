@@ -18,6 +18,9 @@ func (User) Fields() []ent.Field {
 		field.String("normalized_email").MaxLen(254).Optional().Nillable().Sensitive(),
 		field.String("name").MaxLen(100).Default(""),
 		field.String("password_hash").Sensitive(),
+		// password_weak 为空表示升级前尚未在登录或改密时评估，避免误判老账号；仅用于提醒，不拦截登录。
+		field.Bool("password_weak").Optional().Nillable(),
+		field.String("password_weak_reason").MaxLen(64).Default(""),
 		field.Enum("role").Values("admin", "user").Default("user"),
 		field.Bool("enabled").Default(true),
 		field.Time("sessions_valid_after").Optional().Nillable(),

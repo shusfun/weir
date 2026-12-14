@@ -99,7 +99,7 @@ func (s *Server) validGrant(r *http.Request, g dshGrant) bool {
 		return false
 	}
 	u, err := s.Store.Ent.User.Get(r.Context(), g.UserID)
-	return err == nil && u.Enabled && u.Role == user.RoleAdmin && !s.blocked(r)
+	return err == nil && u.Enabled && u.Role == user.RoleAdmin && sessionValidFor(u, sess, time.Now().UTC()) && !s.blocked(r)
 }
 
 func (s *Server) serveDSH(w http.ResponseWriter, r *http.Request) {

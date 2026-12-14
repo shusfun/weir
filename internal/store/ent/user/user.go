@@ -22,6 +22,10 @@ const (
 	FieldName = "name"
 	// FieldPasswordHash holds the string denoting the password_hash field in the database.
 	FieldPasswordHash = "password_hash"
+	// FieldPasswordWeak holds the string denoting the password_weak field in the database.
+	FieldPasswordWeak = "password_weak"
+	// FieldPasswordWeakReason holds the string denoting the password_weak_reason field in the database.
+	FieldPasswordWeakReason = "password_weak_reason"
 	// FieldRole holds the string denoting the role field in the database.
 	FieldRole = "role"
 	// FieldEnabled holds the string denoting the enabled field in the database.
@@ -71,6 +75,8 @@ var Columns = []string{
 	FieldNormalizedEmail,
 	FieldName,
 	FieldPasswordHash,
+	FieldPasswordWeak,
+	FieldPasswordWeakReason,
 	FieldRole,
 	FieldEnabled,
 	FieldSessionsValidAfter,
@@ -111,6 +117,10 @@ var (
 	DefaultName string
 	// NameValidator is a validator for the "name" field. It is called by the builders before save.
 	NameValidator func(string) error
+	// DefaultPasswordWeakReason holds the default value on creation for the "password_weak_reason" field.
+	DefaultPasswordWeakReason string
+	// PasswordWeakReasonValidator is a validator for the "password_weak_reason" field. It is called by the builders before save.
+	PasswordWeakReasonValidator func(string) error
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
 	DefaultEnabled bool
 	// DefaultCodeIssuerDailyLimit holds the default value on creation for the "code_issuer_daily_limit" field.
@@ -197,6 +207,16 @@ func ByName(opts ...sql.OrderTermOption) OrderOption {
 // ByPasswordHash orders the results by the password_hash field.
 func ByPasswordHash(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPasswordHash, opts...).ToFunc()
+}
+
+// ByPasswordWeak orders the results by the password_weak field.
+func ByPasswordWeak(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPasswordWeak, opts...).ToFunc()
+}
+
+// ByPasswordWeakReason orders the results by the password_weak_reason field.
+func ByPasswordWeakReason(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPasswordWeakReason, opts...).ToFunc()
 }
 
 // ByRole orders the results by the role field.

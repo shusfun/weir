@@ -65,6 +65,7 @@ type GateRolloutState struct {
 	State          string            `json:"state"`
 	PauseReason    string            `json:"pause_reason"`
 	TimeoutSec     int               `json:"timeout_sec"`
+	BatchStartedAt time.Time         `json:"batch_started_at,omitempty"`
 	DispatchedAt   map[int]time.Time `json:"dispatched_at"`
 	CompletedGates []int             `json:"completed_gates"`
 	FailedGates    map[int]string    `json:"failed_gates"`
@@ -419,21 +420,31 @@ func batchAllCompleted(batch []int, completed []int) bool {
 	return true
 }
 
-func (s *Server) validateRolloutBatches(ctx context.Context, batches [][]int, forbidColocated bool) ([][]int, error) {
+func normalizeRolloutTimeout(raw int) (int, bool) {
+	if raw == 0 {
+		return defaultRolloutTimeoutSec, true
+	}
+	if raw < 30 || raw > 3600 {
+		return 0, false
+	}
+	return raw, true
+}
+
+func (s *Server) validateRolloutBatches(ctx context.Context, batches [][]int, forbidColocated bool) ([][]int, map[int]*ent.Gate, error) {
 	if len(batches) == 0 {
-		return nil, &rolloutAPIError{status: 400, code: "invalid_batches", detail: "至少需要一个更新批次"}
+		return nil, nil, &rolloutAPIError{status: 400, code: "invalid_batches", detail: "至少需要一个更新批次"}
 	}
 	seen := map[int]bool{}
 	normalized := make([][]int, 0, len(batches))
 	allIDs := make([]int, 0)
 	for _, b := range batches {
 		if len(b) == 0 {
-			return nil, &rolloutAPIError{status: 400, code: "invalid_batches", detail: "批次不能为空"}
+			return nil, nil, &rolloutAPIError{status: 400, code: "invalid_batches", detail: "批次不能为空"}
 		}
 		nb := make([]int, 0, len(b))
 		for _, id := range b {
 			if id <= 0 || seen[id] {
-				return nil, &rolloutAPIError{status: 400, code: "invalid_batches", detail: "批次中存在无效或重复的 VPS ID"}
+				return nil, nil, &rolloutAPIError{status: 400, code: "invalid_batches", detail: "批次中存在无效或重复的 VPS ID"}
 			}
 			seen[id] = true
 			nb = append(nb, id)
@@ -443,7 +454,7 @@ func (s *Server) validateRolloutBatches(ctx context.Context, batches [][]int, fo
 	}
 	gates, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(allIDs...)).All(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byID := make(map[int]*ent.Gate, len(gates))
 	for _, g := range gates {
@@ -452,16 +463,16 @@ func (s *Server) validateRolloutBatches(ctx context.Context, batches [][]int, fo
 	for _, id := range allIDs {
 		g, ok := byID[id]
 		if !ok {
-			return nil, &rolloutAPIError{status: 404, code: "gate_not_found", detail: fmt.Sprintf("找不到 VPS %d", id)}
+			return nil, nil, &rolloutAPIError{status: 404, code: "gate_not_found", detail: fmt.Sprintf("找不到 VPS %d", id)}
 		}
 		if g.Status == gate.StatusRevoked {
-			return nil, &rolloutAPIError{status: 409, code: "gate_revoked", detail: fmt.Sprintf("VPS %s 已吊销", g.Name)}
+			return nil, nil, &rolloutAPIError{status: 409, code: "gate_revoked", detail: fmt.Sprintf("VPS %s 已吊销", g.Name)}
 		}
 		if forbidColocated && colocated(g) {
-			return nil, &rolloutAPIError{status: 409, code: "gate_colocated", detail: fmt.Sprintf("同机 VPS %s 随中心一起更新，不参与远程自动灰度", g.Name)}
+			return nil, nil, &rolloutAPIError{status: 409, code: "gate_colocated", detail: fmt.Sprintf("同机 VPS %s 随中心一起更新，不参与远程自动灰度", g.Name)}
 		}
 	}
-	return normalized, nil
+	return normalized, byID, nil
 }
 
 // gateRolloutHeartbeatTarget 根据 Gate 灰度状态机决定心跳回复中是否携带更新目标。
@@ -512,6 +523,7 @@ func (s *Server) gateRolloutHeartbeatTarget(ctx context.Context, g *ent.Gate, ga
 			return nil
 		}
 		eligible := false
+		var rolloutRev int64
 		err := s.Store.Lock.Do(ctx, gateRolloutSettingKey, func(ctx context.Context) error {
 			cur, dbRev, exists, err := s.loadGateRolloutState(ctx)
 			if err != nil || cur.State != rolloutStateRunning {
@@ -537,10 +549,12 @@ func (s *Server) gateRolloutHeartbeatTarget(ctx context.Context, g *ent.Gate, ga
 			}
 			targetVer = tv
 			eligible = true
+			rolloutRev = cur.Revision
 			if cur.DispatchedAt[g.ID].IsZero() {
 				cur.DispatchedAt[g.ID] = now
 				cur.UpdatedAt = now
 				cur.Revision++
+				rolloutRev = cur.Revision
 				return s.saveRolloutSetting(ctx, gateRolloutSettingKey, cur, cur.Revision, dbRev, exists, now)
 			}
 			return nil
@@ -548,7 +562,11 @@ func (s *Server) gateRolloutHeartbeatTarget(ctx context.Context, g *ent.Gate, ga
 		if err != nil || !eligible {
 			return nil
 		}
-		return s.releaseTargetForVersion(ctx, g.Arch, targetVer, false)
+		rel := s.releaseTargetForVersion(ctx, g.Arch, targetVer, false)
+		if rel != nil {
+			rel.RolloutRevision = rolloutRev
+		}
+		return rel
 
 	case rolloutStatePaused, rolloutStatePausedOnFailure, rolloutStateSuperseded:
 		return nil
@@ -611,6 +629,13 @@ func (s *Server) advanceGateRolloutOnHeartbeat(ctx context.Context, g *ent.Gate,
 		}
 
 		targetVer := firstNonEmpty(st.TargetVersion, buildinfo.Version)
+		since := st.DispatchedAt[g.ID]
+		if since.IsZero() {
+			since = st.BatchStartedAt
+		}
+		if since.IsZero() {
+			since = st.UpdatedAt
+		}
 		changed := false
 		if gateVersion == targetVer {
 			st.CompletedGates = appendUniqueInt(st.CompletedGates, g.ID)
@@ -620,12 +645,14 @@ func (s *Server) advanceGateRolloutOnHeartbeat(ctx context.Context, g *ent.Gate,
 			if batchAllCompleted(curBatch, st.CompletedGates) {
 				if st.Cursor+1 >= len(st.Batches) {
 					st.State = rolloutStateCompleted
+					st.BatchStartedAt = time.Time{}
 				} else {
 					st.Cursor++
+					st.BatchStartedAt = now
 				}
 				st.DispatchedAt = map[int]time.Time{}
 			}
-		} else if selfUpdate != nil && selfUpdate.State == "failed" && (selfUpdate.Version == "" || selfUpdate.Version == targetVer) {
+		} else if selfUpdate != nil && selfUpdate.State == "failed" && (selfUpdate.Version == "" || selfUpdate.Version == targetVer) && !selfUpdate.At.IsZero() && !selfUpdate.At.Before(since) {
 			reason := strings.TrimSpace(selfUpdate.Error)
 			if reason == "" {
 				reason = "Gate 自更新失败"
@@ -738,6 +765,57 @@ func (s *Server) CheckRolloutTimeouts(ctx context.Context, now time.Time) error 
 	return errors.Join(gateErr, kernelErr)
 }
 
+func (s *Server) evaluateBatchTimeout(ctx context.Context, batch, completed []int, dispatchedAt map[int]time.Time, batchStartedAt, updatedAt time.Time, timeout time.Duration, now time.Time, failedGates map[int]string) ([]int, error) {
+	pendingIDs := make([]int, 0, len(batch))
+	for _, gid := range batch {
+		if !containsInt(completed, gid) {
+			pendingIDs = append(pendingIDs, gid)
+		}
+	}
+	if len(pendingIDs) == 0 {
+		return nil, nil
+	}
+	gates, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(pendingIDs...)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int]*ent.Gate, len(gates))
+	for _, g := range gates {
+		byID[g.ID] = g
+	}
+	var failedIDs []int
+	for _, gid := range pendingIDs {
+		g, ok := byID[gid]
+		if !ok {
+			failedGates[gid] = "VPS 已不存在"
+			failedIDs = append(failedIDs, gid)
+			continue
+		}
+		if g.Status == gate.StatusRevoked {
+			failedGates[gid] = "VPS 已吊销"
+			failedIDs = append(failedIDs, gid)
+			continue
+		}
+		at, dispatched := dispatchedAt[gid]
+		if dispatched && !at.IsZero() {
+			if now.Sub(at) > timeout {
+				failedGates[gid] = "更新后超时未上报目标版本"
+				failedIDs = append(failedIDs, gid)
+			}
+			continue
+		}
+		since := batchStartedAt
+		if since.IsZero() {
+			since = updatedAt
+		}
+		if !since.IsZero() && now.Sub(since) > timeout {
+			failedGates[gid] = "节点离线或超时未领取更新"
+			failedIDs = append(failedIDs, gid)
+		}
+	}
+	return failedIDs, nil
+}
+
 func (s *Server) checkGateRolloutTimeout(ctx context.Context, now time.Time) error {
 	return s.Store.Lock.Do(ctx, gateRolloutSettingKey, func(ctx context.Context) error {
 		st, dbRev, exists, err := s.loadGateRolloutState(ctx)
@@ -760,23 +838,12 @@ func (s *Server) checkGateRolloutTimeout(ctx context.Context, now time.Time) err
 		if st.State != rolloutStateRunning || st.Cursor < 0 || st.Cursor >= len(st.Batches) {
 			return nil
 		}
-		timeout := time.Duration(st.TimeoutSec) * time.Second
-		var timedOut []int
-		for _, gid := range st.Batches[st.Cursor] {
-			if containsInt(st.CompletedGates, gid) {
-				continue
-			}
-			at, ok := st.DispatchedAt[gid]
-			if ok && !at.IsZero() && now.Sub(at) > timeout {
-				st.FailedGates[gid] = "更新后超时未上报目标版本"
-				timedOut = append(timedOut, gid)
-			}
-		}
-		if len(timedOut) == 0 {
-			return nil
+		failedIDs, err := s.evaluateBatchTimeout(ctx, st.Batches[st.Cursor], st.CompletedGates, st.DispatchedAt, st.BatchStartedAt, st.UpdatedAt, time.Duration(st.TimeoutSec)*time.Second, now, st.FailedGates)
+		if err != nil || len(failedIDs) == 0 {
+			return err
 		}
 		st.State = rolloutStatePausedOnFailure
-		st.PauseReason = fmt.Sprintf("批次 %d 中 VPS %v 更新后超时未上报目标版本", st.Cursor+1, timedOut)
+		st.PauseReason = fmt.Sprintf("批次 %d 中 VPS %v 更新超时或不可用", st.Cursor+1, failedIDs)
 		st.UpdatedAt = now
 		st.Revision++
 		return s.saveRolloutSetting(ctx, gateRolloutSettingKey, st, st.Revision, dbRev, exists, now)
@@ -792,23 +859,12 @@ func (s *Server) checkKernelRolloutTimeout(ctx context.Context, now time.Time) e
 		if st.Cursor < 0 || st.Cursor >= len(st.Batches) {
 			return nil
 		}
-		timeout := time.Duration(st.TimeoutSec) * time.Second
-		var timedOut []int
-		for _, gid := range st.Batches[st.Cursor] {
-			if containsInt(st.CompletedGates, gid) {
-				continue
-			}
-			at, ok := st.DispatchedAt[gid]
-			if ok && !at.IsZero() && now.Sub(at) > timeout {
-				st.FailedGates[gid] = "更新后超时未上报目标版本"
-				timedOut = append(timedOut, gid)
-			}
-		}
-		if len(timedOut) == 0 {
-			return nil
+		failedIDs, err := s.evaluateBatchTimeout(ctx, st.Batches[st.Cursor], st.CompletedGates, st.DispatchedAt, time.Time{}, st.UpdatedAt, time.Duration(st.TimeoutSec)*time.Second, now, st.FailedGates)
+		if err != nil || len(failedIDs) == 0 {
+			return err
 		}
 		st.State = rolloutStatePausedOnFailure
-		st.PauseReason = fmt.Sprintf("批次 %d 中 VPS %v 内核升级超时未上报目标版本", st.Cursor+1, timedOut)
+		st.PauseReason = fmt.Sprintf("批次 %d 中 VPS %v 内核升级超时或不可用", st.Cursor+1, failedIDs)
 		st.UpdatedAt = now
 		st.Revision++
 		return s.saveRolloutSetting(ctx, kernelRolloutSettingKey, st, st.Revision, dbRev, exists, now)
@@ -925,7 +981,21 @@ func (s *Server) putGateRolloutMode(c *gin.Context) {
 		if st.isInProgress() && st.TargetVersion != "" && compareSemver(buildinfo.Version, st.TargetVersion) < 0 {
 			return &rolloutAPIError{status: 409, code: "rollout_newer_center_active", detail: "当前存在更高版本中心发起的滚动任务，旧版本中心只读让渡"}
 		}
+		if req.Mode == rolloutModeAuto && (st.isInProgress() || st.State == rolloutStateSuperseded) {
+			return &rolloutAPIError{status: 409, code: "rollout_already_active", detail: "当前存在进行中或未清理的灰度任务，请先中止或清理后再切换为自动跟随"}
+		}
 		st.Mode = req.Mode
+		if req.Mode == rolloutModeAuto && st.State == rolloutStateCompleted {
+			st.TargetVersion = ""
+			st.Batches = [][]int{}
+			st.Cursor = 0
+			st.State = rolloutStateIdle
+			st.PauseReason = ""
+			st.BatchStartedAt = time.Time{}
+			st.DispatchedAt = map[int]time.Time{}
+			st.CompletedGates = []int{}
+			st.FailedGates = map[int]string{}
+		}
 		st.UpdatedAt = now
 		st.Revision++
 		if err := s.saveRolloutSetting(ctx, gateRolloutSettingKey, st, st.Revision, dbRev, exists, now); err != nil {
@@ -946,34 +1016,46 @@ func (s *Server) startGateRollout(c *gin.Context) {
 	var req struct {
 		TargetVersion    string  `json:"target_version"`
 		Batches          [][]int `json:"batches"`
-		Mode             string  `json:"mode,omitempty"`
 		TimeoutSec       int     `json:"timeout_sec,omitempty"`
 		ExpectedRevision *int64  `json:"expected_revision,omitempty"`
 	}
 	if !bind(c, &req) {
 		return
 	}
+	if s.Config.GateUpdatesPaused {
+		respondRolloutErr(c, &rolloutAPIError{status: 409, code: "rollout_hard_paused", detail: "已启用 gate_updates_paused 只读硬暂停，禁止发起批量灰度滚动升级"})
+		return
+	}
 	targetVer := strings.TrimSpace(req.TargetVersion)
 	if targetVer == "" {
 		targetVer = buildinfo.Version
 	}
-	if req.Mode != "" && req.Mode != rolloutModeAuto && req.Mode != rolloutModeManual {
-		failure(c, 400, "invalid_mode")
+	if targetVer != buildinfo.Version {
+		respondRolloutErr(c, &rolloutAPIError{status: 400, code: "invalid_version", detail: fmt.Sprintf("Gate 灰度升级目标版本必须与中心当前版本（%s）一致", buildinfo.Version)})
 		return
 	}
-	if req.TimeoutSec < 0 {
+	timeoutSec, ok := normalizeRolloutTimeout(req.TimeoutSec)
+	if !ok {
 		failure(c, 400, "invalid_timeout")
 		return
 	}
-	timeoutSec := req.TimeoutSec
-	if timeoutSec == 0 {
-		timeoutSec = defaultRolloutTimeoutSec
-	}
 
 	ctx := c.Request.Context()
-	batches, err := s.validateRolloutBatches(ctx, req.Batches, true)
+	batches, byID, err := s.validateRolloutBatches(ctx, req.Batches, true)
 	if err != nil {
 		respondRolloutErr(c, err)
+		return
+	}
+	var upToDateNames []string
+	for _, b := range batches {
+		for _, id := range b {
+			if g := byID[id]; g != nil && g.Version == targetVer {
+				upToDateNames = append(upToDateNames, g.Name)
+			}
+		}
+	}
+	if len(upToDateNames) > 0 {
+		respondRolloutErr(c, &rolloutAPIError{status: 409, code: "gate_up_to_date", detail: fmt.Sprintf("以下 VPS 已是目标版本 %s，无需灰度升级：%s", targetVer, strings.Join(upToDateNames, "、"))})
 		return
 	}
 
@@ -997,22 +1079,19 @@ func (s *Server) startGateRollout(c *gin.Context) {
 				return &rolloutAPIError{status: 409, code: "rollout_already_active", detail: "已有进行中的 Gate 滚动升级任务"}
 			}
 		}
-		mode := st.Mode
-		if req.Mode != "" {
-			mode = req.Mode
-		}
-		if mode == "" {
-			mode = rolloutModeAuto
+		if st.Mode != rolloutModeManual {
+			return &rolloutAPIError{status: 409, code: "rollout_mode_auto", detail: "当前处于自动跟随模式，请先切换为手动灰度模式后再规划批次"}
 		}
 		updated = GateRolloutState{
 			Revision:       st.Revision + 1,
-			Mode:           mode,
+			Mode:           st.Mode,
 			TargetVersion:  targetVer,
 			Batches:        batches,
 			Cursor:         0,
 			State:          rolloutStateRunning,
 			PauseReason:    "",
 			TimeoutSec:     timeoutSec,
+			BatchStartedAt: now,
 			DispatchedAt:   map[int]time.Time{},
 			CompletedGates: []int{},
 			FailedGates:    map[int]string{},
@@ -1077,6 +1156,10 @@ func (s *Server) resumeGateRollout(c *gin.Context) {
 	if !bindOptional(c, &req) {
 		return
 	}
+	if s.Config.GateUpdatesPaused {
+		respondRolloutErr(c, &rolloutAPIError{status: 409, code: "rollout_hard_paused", detail: "已启用 gate_updates_paused 只读硬暂停，禁止继续批量灰度滚动升级"})
+		return
+	}
 	now := time.Now().UTC()
 	var updated GateRolloutState
 	err := s.Store.Lock.Do(c.Request.Context(), gateRolloutSettingKey, func(ctx context.Context) error {
@@ -1106,6 +1189,7 @@ func (s *Server) resumeGateRollout(c *gin.Context) {
 		}
 		st.State = rolloutStateRunning
 		st.PauseReason = ""
+		st.BatchStartedAt = now
 		st.DispatchedAt = map[int]time.Time{}
 		st.FailedGates = map[int]string{}
 		st.UpdatedAt = now
@@ -1200,19 +1284,28 @@ func (s *Server) startKernelRollout(c *gin.Context) {
 		failure(c, 400, "invalid_version")
 		return
 	}
-	if req.TimeoutSec < 0 {
+	timeoutSec, ok := normalizeRolloutTimeout(req.TimeoutSec)
+	if !ok {
 		failure(c, 400, "invalid_timeout")
 		return
 	}
-	timeoutSec := req.TimeoutSec
-	if timeoutSec == 0 {
-		timeoutSec = defaultRolloutTimeoutSec
-	}
 
 	ctx := c.Request.Context()
-	batches, err := s.validateRolloutBatches(ctx, req.Batches, false)
+	batches, byID, err := s.validateRolloutBatches(ctx, req.Batches, false)
 	if err != nil {
 		respondRolloutErr(c, err)
+		return
+	}
+	var upToDateNames []string
+	for _, b := range batches {
+		for _, id := range b {
+			if g := byID[id]; g != nil && g.KernelsRunning != nil && g.KernelsRunning[req.Kernel] == targetVer {
+				upToDateNames = append(upToDateNames, g.Name)
+			}
+		}
+	}
+	if len(upToDateNames) > 0 {
+		respondRolloutErr(c, &rolloutAPIError{status: 409, code: "gate_up_to_date", detail: fmt.Sprintf("以下 VPS 的 %s 内核已运行目标版本 %s，无需灰度升级：%s", req.Kernel, targetVer, strings.Join(upToDateNames, "、"))})
 		return
 	}
 

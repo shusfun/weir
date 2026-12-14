@@ -55,9 +55,10 @@ type SelfUpdateStatus struct {
 // SHA256 是中心从 GitHub 读到的官方摘要；Gate 下载后按它校验，再按包内 SHA256SUMS 校验程序。
 // 都失败（或没有正式发布、URLs 为空）时从中心的 /agent/release/<版本> 下载。
 type ReleaseTarget struct {
-	Version string   `json:"version"`
-	SHA256  string   `json:"sha256,omitempty"`
-	URLs    []string `json:"urls,omitempty"`
+	Version         string   `json:"version"`
+	SHA256          string   `json:"sha256,omitempty"`
+	URLs            []string `json:"urls,omitempty"`
+	RolloutRevision int64    `json:"rollout_revision,omitempty"` // >0 表示受控灰度批次修订号，变更时允许重试而不受 10 分钟自动冷却限制
 }
 
 // PanelStatus 是 Gate 本机 1Panel 的状态。API 密钥只存在 Gate 本机（root 可读），从不上报。

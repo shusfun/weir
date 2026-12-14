@@ -44,6 +44,9 @@ func TestGateRolloutHardPausedAndColocatedExclusion(t *testing.T) {
 	if target := s.heartbeatRelease(ctx, localGate, "0.0.1"); target != nil {
 		t.Fatalf("colocated gate must not receive automatic heartbeat release, got %+v", target)
 	}
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put manual = %d %s", w.Code, w.Body.String())
+	}
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
 		"target_version": buildinfo.Version,
 		"batches":        [][]int{{localGate.ID}},
@@ -51,7 +54,7 @@ func TestGateRolloutHardPausedAndColocatedExclusion(t *testing.T) {
 		t.Fatalf("start rollout with colocated gate = %d %s, want 409", w.Code, w.Body.String())
 	}
 
-	// 开启硬暂停闸门：视图返回 hard_paused=true 与原因，自动模式与进行中批次均禁止自动下发，但显式单台目标仍可用。
+	// 开启硬暂停闸门：视图返回 hard_paused=true 与原因，自动模式与批量 start/resume 均禁止，但显式单台目标仍可用。
 	s.Config.GateUpdatesPaused = true
 	view := decode(t, admin.do("GET", "/api/v1/admin/rollout/gate", nil, nil))
 	if view["hard_paused"] != true || view["hard_pause_reason"] == "" {
@@ -63,18 +66,35 @@ func TestGateRolloutHardPausedAndColocatedExclusion(t *testing.T) {
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
 		"target_version": buildinfo.Version,
 		"batches":        [][]int{{remoteGate.ID}},
-	}, nil); w.Code != 200 {
-		t.Fatalf("start rollout = %d %s", w.Code, w.Body.String())
-	}
-	if target := s.heartbeatRelease(ctx, remoteGate, "0.0.1"); target != nil {
-		t.Fatalf("hard paused running rollout returned target %+v", target)
+	}, nil); w.Code != 409 {
+		t.Fatalf("hard paused start rollout = %d %s, want 409", w.Code, w.Body.String())
 	}
 	if target := s.releaseTarget(ctx, remoteGate.Arch, false); target == nil || target.Version != buildinfo.Version {
 		t.Fatalf("explicit releaseTarget blocked by hard pause: %+v", target)
 	}
 
-	// 解除硬暂停后，进行中的批次恢复按心跳下发。
+	// 解除硬暂停后启动并暂停，再开启硬暂停应拒绝 resume 并禁止心跳下发；最后解除硬暂停并恢复。
 	s.Config.GateUpdatesPaused = false
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": buildinfo.Version,
+		"batches":        [][]int{{remoteGate.ID}},
+	}, nil); w.Code != 200 {
+		t.Fatalf("start rollout = %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/pause", nil, nil); w.Code != 200 {
+		t.Fatalf("pause rollout = %d %s", w.Code, w.Body.String())
+	}
+	s.Config.GateUpdatesPaused = true
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/resume", nil, nil); w.Code != 409 {
+		t.Fatalf("hard paused resume rollout = %d %s, want 409", w.Code, w.Body.String())
+	}
+	if target := s.heartbeatRelease(ctx, remoteGate, "0.0.1"); target != nil {
+		t.Fatalf("hard paused running/paused rollout returned target %+v", target)
+	}
+	s.Config.GateUpdatesPaused = false
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/resume", nil, nil); w.Code != 200 {
+		t.Fatalf("resume rollout = %d %s", w.Code, w.Body.String())
+	}
 	if target := s.heartbeatRelease(ctx, remoteGate, "0.0.1"); target == nil || target.Version != buildinfo.Version {
 		t.Fatalf("resumed rollout did not dispatch target: %+v", target)
 	}

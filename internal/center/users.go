@@ -304,8 +304,9 @@ func (s *Server) createUser(c *gin.Context) {
 		failInternal(c, 500, "hash_failed", err)
 		return
 	}
+	weak, weakReason := assessAccountPassword(req.Password, email)
 	ctx := c.Request.Context()
-	create := s.Store.Ent.User.Create().SetEmail(email).SetPasswordHash(string(hash)).SetRole(user.RoleUser)
+	create := s.Store.Ent.User.Create().SetEmail(email).SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).SetRole(user.RoleUser)
 	if err = s.applyPlan(ctx, create.Mutation(), req.planRequest); err != nil {
 		failure(c, 400, err.Error())
 		return
@@ -410,7 +411,7 @@ func (s *Server) updateUser(c *gin.Context) {
 		failure(c, 400, err.Error())
 		return
 	}
-	passwordHash := ""
+	var pw passwordUpdate
 	if req.Password != "" {
 		if !validAccountPassword(req.Password) {
 			failure(c, 400, "weak_password")
@@ -421,9 +422,10 @@ func (s *Server) updateUser(c *gin.Context) {
 			failInternal(c, 500, "hash_failed", err)
 			return
 		}
-		passwordHash = string(hash)
+		weak, weakReason := assessAccountPassword(req.Password, u.Email)
+		pw = passwordUpdate{hash: string(hash), weak: weak, reason: weakReason}
 	}
-	u, renewal, err := s.updateUserPlan(ctx, u.ID, req.planRequest, passwordHash)
+	u, renewal, err := s.updateUserPlan(ctx, u.ID, req.planRequest, pw)
 	if err != nil {
 		failInternal(c, 500, "update_failed", err)
 		return

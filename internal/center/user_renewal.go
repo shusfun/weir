@@ -34,11 +34,17 @@ type snapshotConflictError struct {
 
 func (e *snapshotConflictError) Error() string { return "snapshot_conflict" }
 
-func (s *Server) updateUserPlan(ctx context.Context, uid int, plan planRequest, passwordHash string) (u *ent.User, result renewalResult, err error) {
-	return s.updateUserPlanWithSnapshot(ctx, uid, plan, passwordHash, false, "")
+type passwordUpdate struct {
+	hash   string
+	weak   bool
+	reason string
 }
 
-func (s *Server) updateUserPlanWithSnapshot(ctx context.Context, uid int, plan planRequest, passwordHash string, checkSnapshot bool, expectedSnapshot string) (u *ent.User, result renewalResult, err error) {
+func (s *Server) updateUserPlan(ctx context.Context, uid int, plan planRequest, pw passwordUpdate) (u *ent.User, result renewalResult, err error) {
+	return s.updateUserPlanWithSnapshot(ctx, uid, plan, pw, false, "")
+}
+
+func (s *Server) updateUserPlanWithSnapshot(ctx context.Context, uid int, plan planRequest, pw passwordUpdate, checkSnapshot bool, expectedSnapshot string) (u *ent.User, result renewalResult, err error) {
 	finish := operationStage(ctx, "user.plan.update", "user_id", uid)
 	defer func() { finish(err) }()
 	result = renewalResult{Extended: []renewalLink{}, Preserved: []renewalLink{}}
@@ -69,8 +75,8 @@ func (s *Server) updateUserPlanWithSnapshot(ctx context.Context, uid int, plan p
 			if e = server.applyPlanNodeAuthMutation(ctx, tx.Client(), old, upd.Mutation(), plan); e != nil {
 				return e
 			}
-			if passwordHash != "" {
-				upd.SetPasswordHash(passwordHash)
+			if pw.hash != "" {
+				upd.SetPasswordHash(pw.hash).SetPasswordWeak(pw.weak).SetPasswordWeakReason(pw.reason)
 			}
 			u, e = upd.Save(ctx)
 			if e != nil {
@@ -419,7 +425,7 @@ func (s *Server) bulkRenewUsers(c *gin.Context) {
 
 			nextExp, usedBase := computeBulkRenewExpiry(cur.ExpiresAt, req.Days, base, now)
 			rawExp, _ := json.Marshal(nextExp)
-			updated, renewal, err := s.updateUserPlanWithSnapshot(lockCtx, uid, planRequest{ExpiresAt: rawExp}, "", checkSnap, expectedSnap)
+			updated, renewal, err := s.updateUserPlanWithSnapshot(lockCtx, uid, planRequest{ExpiresAt: rawExp}, passwordUpdate{}, checkSnap, expectedSnap)
 			if err != nil {
 				var conflict *snapshotConflictError
 				if errors.As(err, &conflict) {

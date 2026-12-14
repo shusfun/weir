@@ -159,6 +159,9 @@ func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 	g1, _ := s.Store.Ent.Gate.Get(ctx, int(fg1.id))
 	g2, _ := s.Store.Ent.Gate.Get(ctx, int(fg2.id))
 
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put mode = %d %s", w.Code, w.Body.String())
+	}
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
 		"target_version": "0.2.0",
 		"batches":        [][]int{{g1.ID}, {g2.ID}},
@@ -166,16 +169,28 @@ func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 		t.Fatalf("start = %d %s", w.Code, w.Body.String())
 	}
 
-	if target := s.heartbeatRelease(ctx, g1, "0.1.9"); target == nil {
-		t.Fatal("expected g1 release target")
+	t1 := s.heartbeatRelease(ctx, g1, "0.1.9")
+	if t1 == nil || t1.RolloutRevision == 0 {
+		t.Fatalf("expected g1 release target with rollout revision, got %+v", t1)
+	}
+	firstRev := t1.RolloutRevision
+
+	// 早于下发时间的陈旧失败记录不得误触发 paused_on_failure。
+	staleSU := &contracts.SelfUpdateStatus{Version: "0.2.0", State: "failed", Error: "old failure", At: time.Now().UTC().Add(-time.Minute)}
+	if err := s.advanceRolloutsOnHeartbeat(ctx, g1, "0.1.9", nil, staleSU, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	st, _, _, _ := s.loadGateRolloutState(ctx)
+	if st.State != "running" {
+		t.Fatalf("stale self_update failure must be ignored, got %+v", st)
 	}
 
-	// g1 上报 self_update failed，立即自动暂停。
+	// g1 上报本轮新的 self_update failed，立即自动暂停。
 	su := &contracts.SelfUpdateStatus{Version: "0.2.0", State: "failed", Error: "sha256 checksum mismatch", At: time.Now().UTC()}
 	if err := s.advanceRolloutsOnHeartbeat(ctx, g1, "0.1.9", nil, su, 0, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	st, _, _, _ := s.loadGateRolloutState(ctx)
+	st, _, _, _ = s.loadGateRolloutState(ctx)
 	if st.State != "paused_on_failure" || st.FailedGates[g1.ID] != "sha256 checksum mismatch" {
 		t.Fatalf("paused_on_failure state = %+v", st)
 	}
@@ -183,13 +198,20 @@ func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 		t.Fatalf("paused_on_failure must not dispatch target: %+v", target)
 	}
 
-	// 手动恢复后清除失败态并可继续推进；随后测试手动暂停与中止。
+	// 手动恢复后清除失败态并递增 RolloutRevision；旧失败（At 早于 resume）也不得再次打回。
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/resume", nil, nil); w.Code != 200 {
 		t.Fatalf("resume = %d %s", w.Code, w.Body.String())
+	}
+	if err := s.advanceRolloutsOnHeartbeat(ctx, g1, "0.1.9", nil, su, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
 	}
 	st, _, _, _ = s.loadGateRolloutState(ctx)
 	if st.State != "running" || len(st.FailedGates) != 0 {
 		t.Fatalf("resumed state = %+v", st)
+	}
+	tResumed := s.heartbeatRelease(ctx, g1, "0.1.9")
+	if tResumed == nil || tResumed.RolloutRevision <= firstRev {
+		t.Fatalf("resumed target must bump RolloutRevision (%d -> %+v)", firstRev, tResumed)
 	}
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/pause", map[string]any{"reason": "维护窗口暂停"}, nil); w.Code != 200 {
 		t.Fatalf("pause = %d %s", w.Code, w.Body.String())
@@ -217,10 +239,13 @@ func TestRolloutTimeoutsAutoPauseBothGateAndKernel(t *testing.T) {
 	g1, _ := s.Store.Ent.Gate.Get(ctx, int(fg1.id))
 	g2, _ := s.Store.Ent.Gate.Get(ctx, int(fg2.id))
 
-	// Gate 灰度超时检测。
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put mode = %d %s", w.Code, w.Body.String())
+	}
+	// Gate 灰度超时检测（含已下发超时与离线未领取超时）。
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
 		"target_version": "0.2.0",
-		"batches":        [][]int{{g1.ID}, {g2.ID}},
+		"batches":        [][]int{{g1.ID, g2.ID}},
 		"timeout_sec":    30,
 	}, nil); w.Code != 200 {
 		t.Fatalf("start gate = %d %s", w.Code, w.Body.String())
@@ -242,7 +267,7 @@ func TestRolloutTimeoutsAutoPauseBothGateAndKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	gst, _, _, _ = s.loadGateRolloutState(ctx)
-	if gst.State != "paused_on_failure" || gst.FailedGates[g1.ID] != "更新后超时未上报目标版本" {
+	if gst.State != "paused_on_failure" || gst.FailedGates[g1.ID] != "更新后超时未上报目标版本" || gst.FailedGates[g2.ID] != "节点离线或超时未领取更新" {
 		t.Fatalf("after gate timeout = %+v", gst)
 	}
 
@@ -365,8 +390,11 @@ func TestRolloutCenterSemverYieldAndSupersede(t *testing.T) {
 	ctx := t.Context()
 	g1, _ := s.Store.Ent.Gate.Get(ctx, int(fg1.id))
 
-	// 1. 新版本中心（0.2.0）发起灰度；随后模拟旧版本中心（0.1.9）收到心跳。
+	// 1. 新版本中心（0.2.0）切换手动灰度并发起灰度；随后模拟旧版本中心（0.1.9）收到心跳。
 	withCenterVersion(t, "0.2.0")
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put mode = %d %s", w.Code, w.Body.String())
+	}
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
 		"target_version": "0.2.0",
 		"batches":        [][]int{{g1.ID}},
@@ -515,5 +543,84 @@ func TestKernelRolloutBatchPinsHeartbeatAndFailure(t *testing.T) {
 	kst, _, _, _ = s.loadKernelRolloutState(ctx)
 	if kst.State != "idle" || kst.Kernel != "" || kst.TargetVersion != "" {
 		t.Fatalf("aborted kernel state = %+v", kst)
+	}
+}
+
+func TestRolloutModeGuardsUpToDateAndRollbackUnlock(t *testing.T) {
+	withCenterVersion(t, "0.2.0")
+	s, admin := newInstalledServer(t)
+	mountRolloutRoutesForTest(s, admin)
+
+	fg1 := pairFakeGate(t, admin)
+	fg2 := pairFakeGate(t, admin)
+	ctx := t.Context()
+	g1, _ := s.Store.Ent.Gate.UpdateOneID(int(fg1.id)).SetVersion("0.2.0").SetKernelsRunning(map[string]string{"xray": "26.3.27"}).Save(ctx)
+	g2, _ := s.Store.Ent.Gate.UpdateOneID(int(fg2.id)).SetVersion("0.1.9").SetKernelsRunning(map[string]string{"xray": "25.1.1"}).Save(ctx)
+
+	// 1. 自动跟随模式下拒绝启动手动灰度批次。
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.2.0",
+		"batches":        [][]int{{g2.ID}},
+	}, nil); w.Code != 409 {
+		t.Fatalf("start in auto mode = %d %s, want 409", w.Code, w.Body.String())
+	}
+
+	// 2. 切为手动灰度后，校验版本号、超时范围与已达目标版本节点拦截。
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put manual = %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.1.8",
+		"batches":        [][]int{{g2.ID}},
+	}, nil); w.Code != 400 {
+		t.Fatalf("mismatched target_version = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.2.0",
+		"batches":        [][]int{{g2.ID}},
+		"timeout_sec":    10,
+	}, nil); w.Code != 400 {
+		t.Fatalf("too small timeout = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.2.0",
+		"batches":        [][]int{{g1.ID}},
+	}, nil); w.Code != 409 {
+		t.Fatalf("up-to-date gate start = %d %s, want 409", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/kernel/start", map[string]any{
+		"kernel":         "xray",
+		"target_version": "26.3.27",
+		"batches":        [][]int{{g1.ID}},
+	}, nil); w.Code != 409 {
+		t.Fatalf("up-to-date kernel start = %d %s, want 409", w.Code, w.Body.String())
+	}
+
+	// 3. 启动合法 Gate 灰度后，进行中不允许切回自动跟随。
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.2.0",
+		"batches":        [][]int{{g2.ID}},
+	}, nil); w.Code != 200 {
+		t.Fatalf("valid manual start = %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "auto"}, nil); w.Code != 409 {
+		t.Fatalf("switch to auto while running = %d %s, want 409", w.Code, w.Body.String())
+	}
+
+	// 4. 灰度完成后，切回自动跟随应将状态归位 idle 并清空历史目标；随后即使中心回滚到 0.1.9，自动跟随仍正常工作。
+	if err := s.advanceRolloutsOnHeartbeat(ctx, g2, "0.2.0", nil, nil, 0, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "auto"}, nil)
+	if w.Code != 200 {
+		t.Fatalf("switch completed to auto = %d %s", w.Code, w.Body.String())
+	}
+	view := decode(t, w)
+	if view["state"] != "idle" || view["target_version"] != "" {
+		t.Fatalf("completed -> auto must reset state to idle: %v", view)
+	}
+	buildinfo.Version = "0.1.9"
+	if target := s.heartbeatRelease(ctx, g2, "0.1.8"); target == nil || target.Version != "0.1.9" {
+		t.Fatalf("auto mode after rollback blocked by stale completed rollout: %+v", target)
 	}
 }

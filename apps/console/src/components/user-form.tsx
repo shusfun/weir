@@ -2,8 +2,9 @@ import { useFormGuard } from "../lib/dirty";
 import { NodeSummary, nodeTitle } from "./node-summary";
 // 一个窗口建 / 改用户：账号、额度、周期、按月重置、节点范围、是否允许自建链式代理。
 import { useState } from "react";
-import { Button, CheckboxField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup } from "@weir/ui";
+import { Button, CheckboxField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup } from "@weir/ui";
 import { api, clause } from "../api";
+import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
 import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { fromLocalInput, fromUnits, isRelayNode, localInput, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
@@ -79,9 +80,23 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
                 <Input maxLength={100} placeholder="例如：朋友 MacBook" value={name} onChange={(e) => setName(e.target.value)} />
               </Field>
             </FormGrid>
-            <Field label={isNew ? "初始密码（可选）" : "重设密码（可选）"} name="password" hint={isNew ? "留空自动生成并只显示一次" : "至少 6 个字符；修改后该用户需重新登录"}>
+            <Field
+              label={isNew ? "初始密码（可选）" : "重设密码（可选）"}
+              name="password"
+              hint={isNew ? "留空自动生成并只显示一次" : "至少 6 个字符；修改后该用户需重新登录"}
+              customError={password ? accountPasswordError(password) : ""}
+            >
               <PasswordInput autoComplete="new-password" minLength={6} maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>
+            {(() => {
+              if (!password || accountPasswordError(password)) return null;
+              const assessed = assessAccountPassword(password, email);
+              return assessed.weak ? (
+                <Notice tone="warn" role="status">
+                  {passwordWeakMessage(assessed.reason)}
+                </Notice>
+              ) : null;
+            })()}
           </FormSection>
 
           {!isNew && u?.role === "user" && (

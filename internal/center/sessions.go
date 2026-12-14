@@ -35,6 +35,7 @@ func (s *Server) loadSessions(ctx context.Context, uid int, currentKey string) (
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now().UTC()
 	rows := make([]sessionRow, 0, len(keys))
 	for _, key := range keys {
 		raw, ok, err := s.Store.KV.Get(ctx, key)
@@ -45,9 +46,16 @@ func (s *Server) loadSessions(ctx context.Context, uid int, currentKey string) (
 		if !ok || json.Unmarshal([]byte(raw), &sess) != nil || sess.UserID != uid {
 			continue
 		}
-		left := int64(time.Until(sess.ExpiresAt).Seconds())
-		if left < 0 {
-			left = 0
+		end := sessionEffectiveExpiry(sess)
+		if !end.IsZero() && !end.After(now) {
+			continue
+		}
+		var left int64
+		if !end.IsZero() {
+			left = int64(end.Sub(now).Seconds())
+			if left < 0 {
+				left = 0
+			}
 		}
 		rows = append(rows, sessionRow{ID: strings.TrimPrefix(key, sessionPrefix(uid)), CreatedAt: sess.CreatedAt, IP: sess.IP, Current: key == currentKey, MFA: sess.MFA, ExpiresIn: left})
 	}

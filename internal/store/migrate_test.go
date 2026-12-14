@@ -315,3 +315,46 @@ func TestEdgePoolIncrementalMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestPreUpgradeUsersPasswordWeakMigration(t *testing.T) {
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			if s.Driver == DriverPostgres {
+				lock := s.Lock.(pgLocker)
+				lock.db.SetMaxOpenConns(1)
+			}
+			ctx := t.Context()
+			u := s.Ent.User.Create().
+				SetEmail("legacy-weak@example.test").
+				SetPasswordHash("$2a$10$legacyhashvalue").
+				SetQuota(4096).
+				SaveX(ctx)
+
+			stmts := []string{
+				`ALTER TABLE users DROP COLUMN password_weak`,
+				`ALTER TABLE users DROP COLUMN password_weak_reason`,
+				`UPDATE schema_migrations SET version='2026121301',checksum='previous-release',status='applied',stage='complete'`,
+			}
+			for _, stmt := range stmts {
+				if _, err := s.DB.ExecContext(ctx, stmt); err != nil {
+					t.Fatalf("exec %q: %v", stmt, err)
+				}
+			}
+
+			for i := 0; i < 2; i++ {
+				if err := s.migrate(ctx, ""); err != nil {
+					t.Fatalf("migrate pass %d: %v", i+1, err)
+				}
+			}
+
+			got := s.Ent.User.GetX(ctx, u.ID)
+			if got.ID != u.ID || got.Email != u.Email || got.PasswordHash != u.PasswordHash || got.Quota != u.Quota {
+				t.Fatalf("existing user data altered after migration: %+v", got)
+			}
+			if got.PasswordWeak != nil || got.PasswordWeakReason != "" {
+				t.Fatalf("expected nil/empty password_weak fields on legacy row, got weak=%v reason=%q", got.PasswordWeak, got.PasswordWeakReason)
+			}
+		})
+	}
+}

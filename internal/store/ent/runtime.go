@@ -1001,60 +1001,66 @@ func init() {
 	user.DefaultName = userDescName.Default.(string)
 	// user.NameValidator is a validator for the "name" field. It is called by the builders before save.
 	user.NameValidator = userDescName.Validators[0].(func(string) error)
+	// userDescPasswordWeakReason is the schema descriptor for password_weak_reason field.
+	userDescPasswordWeakReason := userFields[5].Descriptor()
+	// user.DefaultPasswordWeakReason holds the default value on creation for the password_weak_reason field.
+	user.DefaultPasswordWeakReason = userDescPasswordWeakReason.Default.(string)
+	// user.PasswordWeakReasonValidator is a validator for the "password_weak_reason" field. It is called by the builders before save.
+	user.PasswordWeakReasonValidator = userDescPasswordWeakReason.Validators[0].(func(string) error)
 	// userDescEnabled is the schema descriptor for enabled field.
-	userDescEnabled := userFields[5].Descriptor()
+	userDescEnabled := userFields[7].Descriptor()
 	// user.DefaultEnabled holds the default value on creation for the enabled field.
 	user.DefaultEnabled = userDescEnabled.Default.(bool)
 	// userDescCodeIssuerDailyLimit is the schema descriptor for code_issuer_daily_limit field.
-	userDescCodeIssuerDailyLimit := userFields[8].Descriptor()
+	userDescCodeIssuerDailyLimit := userFields[10].Descriptor()
 	// user.DefaultCodeIssuerDailyLimit holds the default value on creation for the code_issuer_daily_limit field.
 	user.DefaultCodeIssuerDailyLimit = userDescCodeIssuerDailyLimit.Default.(int)
 	// userDescQuota is the schema descriptor for quota field.
-	userDescQuota := userFields[9].Descriptor()
+	userDescQuota := userFields[11].Descriptor()
 	// user.DefaultQuota holds the default value on creation for the quota field.
 	user.DefaultQuota = userDescQuota.Default.(int64)
 	// user.QuotaValidator is a validator for the "quota" field. It is called by the builders before save.
 	user.QuotaValidator = userDescQuota.Validators[0].(func(int64) error)
 	// userDescUnlimited is the schema descriptor for unlimited field.
-	userDescUnlimited := userFields[10].Descriptor()
+	userDescUnlimited := userFields[12].Descriptor()
 	// user.DefaultUnlimited holds the default value on creation for the unlimited field.
 	user.DefaultUnlimited = userDescUnlimited.Default.(bool)
 	// userDescUsed is the schema descriptor for used field.
-	userDescUsed := userFields[11].Descriptor()
+	userDescUsed := userFields[13].Descriptor()
 	// user.DefaultUsed holds the default value on creation for the used field.
 	user.DefaultUsed = userDescUsed.Default.(int64)
 	// user.UsedValidator is a validator for the "used" field. It is called by the builders before save.
 	user.UsedValidator = userDescUsed.Validators[0].(func(int64) error)
 	// userDescMonthlyReset is the schema descriptor for monthly_reset field.
-	userDescMonthlyReset := userFields[13].Descriptor()
+	userDescMonthlyReset := userFields[15].Descriptor()
 	// user.DefaultMonthlyReset holds the default value on creation for the monthly_reset field.
 	user.DefaultMonthlyReset = userDescMonthlyReset.Default.(bool)
 	// userDescUsageResetAt is the schema descriptor for usage_reset_at field.
-	userDescUsageResetAt := userFields[14].Descriptor()
+	userDescUsageResetAt := userFields[16].Descriptor()
 	// user.DefaultUsageResetAt holds the default value on creation for the usage_reset_at field.
 	user.DefaultUsageResetAt = userDescUsageResetAt.Default.(func() time.Time)
 	// userDescAllNodes is the schema descriptor for all_nodes field.
-	userDescAllNodes := userFields[15].Descriptor()
+	userDescAllNodes := userFields[17].Descriptor()
 	// user.DefaultAllNodes holds the default value on creation for the all_nodes field.
 	user.DefaultAllNodes = userDescAllNodes.Default.(bool)
 	// userDescAllowChain is the schema descriptor for allow_chain field.
-	userDescAllowChain := userFields[17].Descriptor()
+	userDescAllowChain := userFields[19].Descriptor()
 	// user.DefaultAllowChain holds the default value on creation for the allow_chain field.
 	user.DefaultAllowChain = userDescAllowChain.Default.(bool)
 	// userDescTotpSecret is the schema descriptor for totp_secret field.
-	userDescTotpSecret := userFields[19].Descriptor()
+	userDescTotpSecret := userFields[21].Descriptor()
 	// user.DefaultTotpSecret holds the default value on creation for the totp_secret field.
 	user.DefaultTotpSecret = userDescTotpSecret.Default.(string)
 	// userDescTotpStep is the schema descriptor for totp_step field.
-	userDescTotpStep := userFields[20].Descriptor()
+	userDescTotpStep := userFields[22].Descriptor()
 	// user.DefaultTotpStep holds the default value on creation for the totp_step field.
 	user.DefaultTotpStep = userDescTotpStep.Default.(int64)
 	// userDescCreatedAt is the schema descriptor for created_at field.
-	userDescCreatedAt := userFields[21].Descriptor()
+	userDescCreatedAt := userFields[23].Descriptor()
 	// user.DefaultCreatedAt holds the default value on creation for the created_at field.
 	user.DefaultCreatedAt = userDescCreatedAt.Default.(func() time.Time)
 	// userDescUpdatedAt is the schema descriptor for updated_at field.
-	userDescUpdatedAt := userFields[22].Descriptor()
+	userDescUpdatedAt := userFields[24].Descriptor()
 	// user.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	user.DefaultUpdatedAt = userDescUpdatedAt.Default.(func() time.Time)
 	// user.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.

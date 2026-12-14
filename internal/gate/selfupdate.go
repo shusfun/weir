@@ -28,11 +28,12 @@ const releaseMaxSize = 256 << 20
 
 // updater 保证同一时间只跑一个自更新；状态随每次心跳上报。
 type updater struct {
-	pushed   time.Time // 最近一次单独上报进度的时间
-	mu       sync.Mutex
-	status   *contracts.SelfUpdateStatus
-	run      *updateRun
-	failedAt time.Time
+	pushed           time.Time // 最近一次单独上报进度的时间
+	mu               sync.Mutex
+	status           *contracts.SelfUpdateStatus
+	run              *updateRun
+	failedAt         time.Time
+	failedRolloutRev int64
 }
 
 type updateRun struct {
@@ -98,7 +99,7 @@ func (a *Agent) startUpdate(ctx context.Context, rel contracts.ReleaseTarget, ma
 		}
 		return r, nil
 	}
-	if !manual && time.Since(a.up.failedAt) < updateRetry {
+	if !manual && time.Since(a.up.failedAt) < updateRetry && (rel.RolloutRevision == 0 || rel.RolloutRevision == a.up.failedRolloutRev) {
 		return nil, nil
 	}
 	r := &updateRun{version: rel.Version, done: make(chan struct{})}
@@ -109,6 +110,10 @@ func (a *Agent) startUpdate(ctx context.Context, rel contracts.ReleaseTarget, ma
 		a.up.run = nil
 		if r.err != nil {
 			a.up.failedAt = time.Now()
+			a.up.failedRolloutRev = rel.RolloutRevision
+		} else {
+			a.up.failedAt = time.Time{}
+			a.up.failedRolloutRev = 0
 		}
 		a.up.mu.Unlock()
 		close(r.done)

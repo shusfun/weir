@@ -15,6 +15,20 @@ interface Session {
   mfa: boolean;
   expires_in: number;
 }
+function formatSessionExpiry(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "即将过期";
+  if (seconds >= 86400) {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    return hours > 0 ? `约 ${days} 天 ${hours} 小时后过期` : `约 ${days} 天后过期`;
+  }
+  if (seconds >= 3600) {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return minutes > 0 ? `约 ${hours} 小时 ${minutes} 分钟后过期` : `约 ${hours} 小时后过期`;
+  }
+  return `约 ${Math.max(1, Math.ceil(seconds / 60))} 分钟后过期`;
+}
 interface Directory {
   items: Session[];
   page: number;
@@ -136,7 +150,7 @@ export function UserSessions({ userId, onCurrentRevoked }: { userId?: number; on
                         )}
                       </strong>
                       <small>登录于 {date(session.created_at)} · {session.mfa ? "已完成二次验证" : "普通登录"}</small>
-                      <small>约 {Math.ceil(session.expires_in / 60)} 分钟后过期</small>
+                      <small className="tabular-nums">{formatSessionExpiry(session.expires_in)}</small>
                     </div>
                     <Button variant="destructive" size="sm" disabled={isBusy()} busy={isBusy(session.id)} busyText="正在撤销…" onClick={() => void revoke(session)}>
                       {`撤销${session.current ? "当前" : "此"}会话`}

@@ -74,6 +74,16 @@ func PasswordHash(v string) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldPasswordHash, v))
 }
 
+// PasswordWeak applies equality check predicate on the "password_weak" field. It's identical to PasswordWeakEQ.
+func PasswordWeak(v bool) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldPasswordWeak, v))
+}
+
+// PasswordWeakReason applies equality check predicate on the "password_weak_reason" field. It's identical to PasswordWeakReasonEQ.
+func PasswordWeakReason(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldPasswordWeakReason, v))
+}
+
 // Enabled applies equality check predicate on the "enabled" field. It's identical to EnabledEQ.
 func Enabled(v bool) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldEnabled, v))
@@ -417,6 +427,91 @@ func PasswordHashEqualFold(v string) predicate.User {
 // PasswordHashContainsFold applies the ContainsFold predicate on the "password_hash" field.
 func PasswordHashContainsFold(v string) predicate.User {
 	return predicate.User(sql.FieldContainsFold(FieldPasswordHash, v))
+}
+
+// PasswordWeakEQ applies the EQ predicate on the "password_weak" field.
+func PasswordWeakEQ(v bool) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldPasswordWeak, v))
+}
+
+// PasswordWeakNEQ applies the NEQ predicate on the "password_weak" field.
+func PasswordWeakNEQ(v bool) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldPasswordWeak, v))
+}
+
+// PasswordWeakIsNil applies the IsNil predicate on the "password_weak" field.
+func PasswordWeakIsNil() predicate.User {
+	return predicate.User(sql.FieldIsNull(FieldPasswordWeak))
+}
+
+// PasswordWeakNotNil applies the NotNil predicate on the "password_weak" field.
+func PasswordWeakNotNil() predicate.User {
+	return predicate.User(sql.FieldNotNull(FieldPasswordWeak))
+}
+
+// PasswordWeakReasonEQ applies the EQ predicate on the "password_weak_reason" field.
+func PasswordWeakReasonEQ(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonNEQ applies the NEQ predicate on the "password_weak_reason" field.
+func PasswordWeakReasonNEQ(v string) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonIn applies the In predicate on the "password_weak_reason" field.
+func PasswordWeakReasonIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldIn(FieldPasswordWeakReason, vs...))
+}
+
+// PasswordWeakReasonNotIn applies the NotIn predicate on the "password_weak_reason" field.
+func PasswordWeakReasonNotIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldNotIn(FieldPasswordWeakReason, vs...))
+}
+
+// PasswordWeakReasonGT applies the GT predicate on the "password_weak_reason" field.
+func PasswordWeakReasonGT(v string) predicate.User {
+	return predicate.User(sql.FieldGT(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonGTE applies the GTE predicate on the "password_weak_reason" field.
+func PasswordWeakReasonGTE(v string) predicate.User {
+	return predicate.User(sql.FieldGTE(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonLT applies the LT predicate on the "password_weak_reason" field.
+func PasswordWeakReasonLT(v string) predicate.User {
+	return predicate.User(sql.FieldLT(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonLTE applies the LTE predicate on the "password_weak_reason" field.
+func PasswordWeakReasonLTE(v string) predicate.User {
+	return predicate.User(sql.FieldLTE(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonContains applies the Contains predicate on the "password_weak_reason" field.
+func PasswordWeakReasonContains(v string) predicate.User {
+	return predicate.User(sql.FieldContains(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonHasPrefix applies the HasPrefix predicate on the "password_weak_reason" field.
+func PasswordWeakReasonHasPrefix(v string) predicate.User {
+	return predicate.User(sql.FieldHasPrefix(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonHasSuffix applies the HasSuffix predicate on the "password_weak_reason" field.
+func PasswordWeakReasonHasSuffix(v string) predicate.User {
+	return predicate.User(sql.FieldHasSuffix(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonEqualFold applies the EqualFold predicate on the "password_weak_reason" field.
+func PasswordWeakReasonEqualFold(v string) predicate.User {
+	return predicate.User(sql.FieldEqualFold(FieldPasswordWeakReason, v))
+}
+
+// PasswordWeakReasonContainsFold applies the ContainsFold predicate on the "password_weak_reason" field.
+func PasswordWeakReasonContainsFold(v string) predicate.User {
+	return predicate.User(sql.FieldContainsFold(FieldPasswordWeakReason, v))
 }
 
 // RoleEQ applies the EQ predicate on the "role" field.

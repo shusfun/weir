@@ -308,11 +308,13 @@ func ResetAdminPassword(ctx context.Context, cfg Config, email, password string)
 	if err != nil {
 		return err
 	}
-	u, err := st.Ent.User.Query().Where(user.EmailEQ(strings.ToLower(strings.TrimSpace(email))), user.RoleEQ(user.RoleAdmin)).Only(ctx)
+	email = strings.ToLower(strings.TrimSpace(email))
+	u, err := st.Ent.User.Query().Where(user.EmailEQ(email), user.RoleEQ(user.RoleAdmin)).Only(ctx)
 	if err != nil {
 		return errors.New("找不到这个管理员")
 	}
-	if _, err = st.Ent.User.UpdateOne(u).SetPasswordHash(string(hash)).Save(ctx); err != nil {
+	weak, weakReason := assessAccountPassword(password, u.Email)
+	if _, err = st.Ent.User.UpdateOne(u).SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).Save(ctx); err != nil {
 		return err
 	}
 	keys, err := st.KV.Keys(ctx, sessionPrefix(u.ID), 5000)

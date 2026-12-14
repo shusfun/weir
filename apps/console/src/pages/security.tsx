@@ -21,7 +21,7 @@ import {
   Form,
 } from "@weir/ui";
 import { api, clause, fieldErrors, formError, reauthFields, type FormError } from "../api";
-import { accountPasswordError } from "../password";
+import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
 import { passkey } from "../lib/passkey";
 import { date, type Account, type Items } from "../lib/models";
 import { TextField } from "../components/form-field";
@@ -82,6 +82,10 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
     [relogin, setRelogin] = useState("");
   const [enrollment, setEnrollment] = useState<{ secret?: string; url?: string; recovery?: string[] }>({});
   const errors = useMemo(() => fieldErrors(error), [error]);
+  const nextWeak = useMemo(
+    () => (action === "password" && next && !accountPasswordError(next) ? assessAccountPassword(next, account.data?.email ?? "") : null),
+    [action, next, account.data?.email],
+  );
   const titles: Record<Action, string> = {
     totp: "开启两步验证",
     passkey: "添加通行密钥",
@@ -144,7 +148,7 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
         finish("通行密钥已删除，所有旧会话已撤销。");
       }
     } catch (e) {
-      setError(formError(e, { ...reauthFields, weak_password: "next", invalid_password: "next" }));
+      setError(formError(e, { ...reauthFields, weak_password: "next", password_policy: "next", invalid_password: "next" }));
     } finally {
       setBusy(false);
     }
@@ -162,10 +166,15 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
         <>
         <div className="security-method-grid">
           <SecurityMethod
+            status={account.data?.password_weak ? <Badge variant="soft" tone="warn">强度偏弱</Badge> : null}
             title="登录密码"
-            description="建议和通行密钥一起使用；修改后其他设备需要重新登录"
+            description={
+              account.data?.password_weak
+                ? `${passwordWeakMessage(account.data.password_weak_reason)} 修改后其他设备需要重新登录`
+                : "建议和通行密钥一起使用；修改后其他设备需要重新登录"
+            }
           >
-            <Button size="sm" variant="ghost" onClick={() => open("password")}>
+            <Button size="sm" variant={account.data?.password_weak ? "default" : "ghost"} onClick={() => open("password")}>
               修改密码
             </Button>
           </SecurityMethod>
@@ -176,7 +185,7 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
           >
             <Button
               size="sm"
-              variant={account.data?.totp_enrolled ? "ghost" : "default"}
+              variant={account.data?.totp_enrolled ? "ghost" : account.data?.password_weak ? "outline" : "default"}
               disabled={!account.data?.totp_enrolled && !policy.data?.totp_enabled}
               onClick={() => open(account.data?.totp_enrolled ? "disable" : "totp")}
             >
@@ -320,6 +329,11 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
                         value={next}
                         onChange={setNext}
                       />
+                      {nextWeak?.weak && (
+                        <Notice tone="warn" role="status">
+                          {passwordWeakMessage(nextWeak.reason)}
+                        </Notice>
+                      )}
                       <TextField
                         name={id + "repeat"}
                         label="再次输入新密码"

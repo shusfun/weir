@@ -31522,6 +31522,8 @@ type UserMutation struct {
 	normalized_email           *string
 	name                       *string
 	password_hash              *string
+	password_weak              *bool
+	password_weak_reason       *string
 	role                       *user.Role
 	enabled                    *bool
 	sessions_valid_after       *time.Time
@@ -31806,6 +31808,91 @@ func (m *UserMutation) OldPasswordHash(ctx context.Context) (v string, err error
 // ResetPasswordHash resets all changes to the "password_hash" field.
 func (m *UserMutation) ResetPasswordHash() {
 	m.password_hash = nil
+}
+
+// SetPasswordWeak sets the "password_weak" field.
+func (m *UserMutation) SetPasswordWeak(b bool) {
+	m.password_weak = &b
+}
+
+// PasswordWeak returns the value of the "password_weak" field in the mutation.
+func (m *UserMutation) PasswordWeak() (r bool, exists bool) {
+	v := m.password_weak
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPasswordWeak returns the old "password_weak" field's value of the User entity.
+// If the User object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserMutation) OldPasswordWeak(ctx context.Context) (v *bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPasswordWeak is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPasswordWeak requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPasswordWeak: %w", err)
+	}
+	return oldValue.PasswordWeak, nil
+}
+
+// ClearPasswordWeak clears the value of the "password_weak" field.
+func (m *UserMutation) ClearPasswordWeak() {
+	m.password_weak = nil
+	m.clearedFields[user.FieldPasswordWeak] = struct{}{}
+}
+
+// PasswordWeakCleared returns if the "password_weak" field was cleared in this mutation.
+func (m *UserMutation) PasswordWeakCleared() bool {
+	_, ok := m.clearedFields[user.FieldPasswordWeak]
+	return ok
+}
+
+// ResetPasswordWeak resets all changes to the "password_weak" field.
+func (m *UserMutation) ResetPasswordWeak() {
+	m.password_weak = nil
+	delete(m.clearedFields, user.FieldPasswordWeak)
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (m *UserMutation) SetPasswordWeakReason(s string) {
+	m.password_weak_reason = &s
+}
+
+// PasswordWeakReason returns the value of the "password_weak_reason" field in the mutation.
+func (m *UserMutation) PasswordWeakReason() (r string, exists bool) {
+	v := m.password_weak_reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPasswordWeakReason returns the old "password_weak_reason" field's value of the User entity.
+// If the User object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserMutation) OldPasswordWeakReason(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPasswordWeakReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPasswordWeakReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPasswordWeakReason: %w", err)
+	}
+	return oldValue.PasswordWeakReason, nil
+}
+
+// ResetPasswordWeakReason resets all changes to the "password_weak_reason" field.
+func (m *UserMutation) ResetPasswordWeakReason() {
+	m.password_weak_reason = nil
 }
 
 // SetRole sets the "role" field.
@@ -32703,7 +32790,7 @@ func (m *UserMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UserMutation) Fields() []string {
-	fields := make([]string, 0, 23)
+	fields := make([]string, 0, 25)
 	if m.email != nil {
 		fields = append(fields, user.FieldEmail)
 	}
@@ -32715,6 +32802,12 @@ func (m *UserMutation) Fields() []string {
 	}
 	if m.password_hash != nil {
 		fields = append(fields, user.FieldPasswordHash)
+	}
+	if m.password_weak != nil {
+		fields = append(fields, user.FieldPasswordWeak)
+	}
+	if m.password_weak_reason != nil {
+		fields = append(fields, user.FieldPasswordWeakReason)
 	}
 	if m.role != nil {
 		fields = append(fields, user.FieldRole)
@@ -32789,6 +32882,10 @@ func (m *UserMutation) Field(name string) (ent.Value, bool) {
 		return m.Name()
 	case user.FieldPasswordHash:
 		return m.PasswordHash()
+	case user.FieldPasswordWeak:
+		return m.PasswordWeak()
+	case user.FieldPasswordWeakReason:
+		return m.PasswordWeakReason()
 	case user.FieldRole:
 		return m.Role()
 	case user.FieldEnabled:
@@ -32844,6 +32941,10 @@ func (m *UserMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldName(ctx)
 	case user.FieldPasswordHash:
 		return m.OldPasswordHash(ctx)
+	case user.FieldPasswordWeak:
+		return m.OldPasswordWeak(ctx)
+	case user.FieldPasswordWeakReason:
+		return m.OldPasswordWeakReason(ctx)
 	case user.FieldRole:
 		return m.OldRole(ctx)
 	case user.FieldEnabled:
@@ -32918,6 +33019,20 @@ func (m *UserMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetPasswordHash(v)
+		return nil
+	case user.FieldPasswordWeak:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPasswordWeak(v)
+		return nil
+	case user.FieldPasswordWeakReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPasswordWeakReason(v)
 		return nil
 	case user.FieldRole:
 		v, ok := value.(user.Role)
@@ -33136,6 +33251,9 @@ func (m *UserMutation) ClearedFields() []string {
 	if m.FieldCleared(user.FieldNormalizedEmail) {
 		fields = append(fields, user.FieldNormalizedEmail)
 	}
+	if m.FieldCleared(user.FieldPasswordWeak) {
+		fields = append(fields, user.FieldPasswordWeak)
+	}
 	if m.FieldCleared(user.FieldSessionsValidAfter) {
 		fields = append(fields, user.FieldSessionsValidAfter)
 	}
@@ -33167,6 +33285,9 @@ func (m *UserMutation) ClearField(name string) error {
 	switch name {
 	case user.FieldNormalizedEmail:
 		m.ClearNormalizedEmail()
+		return nil
+	case user.FieldPasswordWeak:
+		m.ClearPasswordWeak()
 		return nil
 	case user.FieldSessionsValidAfter:
 		m.ClearSessionsValidAfter()
@@ -33202,6 +33323,12 @@ func (m *UserMutation) ResetField(name string) error {
 		return nil
 	case user.FieldPasswordHash:
 		m.ResetPasswordHash()
+		return nil
+	case user.FieldPasswordWeak:
+		m.ResetPasswordWeak()
+		return nil
+	case user.FieldPasswordWeakReason:
+		m.ResetPasswordWeakReason()
 		return nil
 	case user.FieldRole:
 		m.ResetRole()

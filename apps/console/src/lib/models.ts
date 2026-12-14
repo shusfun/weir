@@ -8,6 +8,8 @@ export interface Account {
   expires: number;
   email_verified: boolean;
   totp_enrolled: boolean;
+  password_weak?: boolean;
+  password_weak_reason?: string;
   created_at: string;
 }
 export interface Device {

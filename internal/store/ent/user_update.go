@@ -92,6 +92,40 @@ func (_u *UserUpdate) SetNillablePasswordHash(v *string) *UserUpdate {
 	return _u
 }
 
+// SetPasswordWeak sets the "password_weak" field.
+func (_u *UserUpdate) SetPasswordWeak(v bool) *UserUpdate {
+	_u.mutation.SetPasswordWeak(v)
+	return _u
+}
+
+// SetNillablePasswordWeak sets the "password_weak" field if the given value is not nil.
+func (_u *UserUpdate) SetNillablePasswordWeak(v *bool) *UserUpdate {
+	if v != nil {
+		_u.SetPasswordWeak(*v)
+	}
+	return _u
+}
+
+// ClearPasswordWeak clears the value of the "password_weak" field.
+func (_u *UserUpdate) ClearPasswordWeak() *UserUpdate {
+	_u.mutation.ClearPasswordWeak()
+	return _u
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (_u *UserUpdate) SetPasswordWeakReason(v string) *UserUpdate {
+	_u.mutation.SetPasswordWeakReason(v)
+	return _u
+}
+
+// SetNillablePasswordWeakReason sets the "password_weak_reason" field if the given value is not nil.
+func (_u *UserUpdate) SetNillablePasswordWeakReason(v *string) *UserUpdate {
+	if v != nil {
+		_u.SetPasswordWeakReason(*v)
+	}
+	return _u
+}
+
 // SetRole sets the "role" field.
 func (_u *UserUpdate) SetRole(v user.Role) *UserUpdate {
 	_u.mutation.SetRole(v)
@@ -440,6 +474,11 @@ func (_u *UserUpdate) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "User.name": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PasswordWeakReason(); ok {
+		if err := user.PasswordWeakReasonValidator(v); err != nil {
+			return &ValidationError{Name: "password_weak_reason", err: fmt.Errorf(`ent: validator failed for field "User.password_weak_reason": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Role(); ok {
 		if err := user.RoleValidator(v); err != nil {
 			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "User.role": %w`, err)}
@@ -490,6 +529,15 @@ func (_u *UserUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.PasswordHash(); ok {
 		_spec.SetField(user.FieldPasswordHash, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PasswordWeak(); ok {
+		_spec.SetField(user.FieldPasswordWeak, field.TypeBool, value)
+	}
+	if _u.mutation.PasswordWeakCleared() {
+		_spec.ClearField(user.FieldPasswordWeak, field.TypeBool)
+	}
+	if value, ok := _u.mutation.PasswordWeakReason(); ok {
+		_spec.SetField(user.FieldPasswordWeakReason, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Role(); ok {
 		_spec.SetField(user.FieldRole, field.TypeEnum, value)
@@ -662,6 +710,40 @@ func (_u *UserUpdateOne) SetPasswordHash(v string) *UserUpdateOne {
 func (_u *UserUpdateOne) SetNillablePasswordHash(v *string) *UserUpdateOne {
 	if v != nil {
 		_u.SetPasswordHash(*v)
+	}
+	return _u
+}
+
+// SetPasswordWeak sets the "password_weak" field.
+func (_u *UserUpdateOne) SetPasswordWeak(v bool) *UserUpdateOne {
+	_u.mutation.SetPasswordWeak(v)
+	return _u
+}
+
+// SetNillablePasswordWeak sets the "password_weak" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillablePasswordWeak(v *bool) *UserUpdateOne {
+	if v != nil {
+		_u.SetPasswordWeak(*v)
+	}
+	return _u
+}
+
+// ClearPasswordWeak clears the value of the "password_weak" field.
+func (_u *UserUpdateOne) ClearPasswordWeak() *UserUpdateOne {
+	_u.mutation.ClearPasswordWeak()
+	return _u
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (_u *UserUpdateOne) SetPasswordWeakReason(v string) *UserUpdateOne {
+	_u.mutation.SetPasswordWeakReason(v)
+	return _u
+}
+
+// SetNillablePasswordWeakReason sets the "password_weak_reason" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillablePasswordWeakReason(v *string) *UserUpdateOne {
+	if v != nil {
+		_u.SetPasswordWeakReason(*v)
 	}
 	return _u
 }
@@ -1027,6 +1109,11 @@ func (_u *UserUpdateOne) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "User.name": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PasswordWeakReason(); ok {
+		if err := user.PasswordWeakReasonValidator(v); err != nil {
+			return &ValidationError{Name: "password_weak_reason", err: fmt.Errorf(`ent: validator failed for field "User.password_weak_reason": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Role(); ok {
 		if err := user.RoleValidator(v); err != nil {
 			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "User.role": %w`, err)}
@@ -1094,6 +1181,15 @@ func (_u *UserUpdateOne) sqlSave(ctx context.Context) (_node *User, err error) {
 	}
 	if value, ok := _u.mutation.PasswordHash(); ok {
 		_spec.SetField(user.FieldPasswordHash, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PasswordWeak(); ok {
+		_spec.SetField(user.FieldPasswordWeak, field.TypeBool, value)
+	}
+	if _u.mutation.PasswordWeakCleared() {
+		_spec.ClearField(user.FieldPasswordWeak, field.TypeBool)
+	}
+	if value, ok := _u.mutation.PasswordWeakReason(); ok {
+		_spec.SetField(user.FieldPasswordWeakReason, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Role(); ok {
 		_spec.SetField(user.FieldRole, field.TypeEnum, value)

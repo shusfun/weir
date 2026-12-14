@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -92,5 +93,31 @@ func TestSelfUpdateFailureIsReportedInHeartbeat(t *testing.T) {
 	a.setUpdateStatus(nil)
 	if hb := last(); hb.SelfUpdate != nil {
 		t.Fatalf("cleared failure still reported: %+v", hb.SelfUpdate)
+	}
+}
+
+func TestRolloutRevisionBypassesAutoCooldown(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "gsu-cd")
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	p := Paths{Config: filepath.Join(dir, "agent.json"), Socket: filepath.Join(dir, "h.sock"), Data: dir}
+	a := &Agent{P: p, pids: map[string]int{}}
+	a.up.failedAt = time.Now()
+	a.up.failedRolloutRev = 3
+
+	// 普通自动跟随（RolloutRevision=0）或同一失败批次修订号，仍在 10 分钟冷却内静默跳过。
+	if run, err := a.startUpdate(t.Context(), contracts.ReleaseTarget{Version: "0.2.0"}, false); err != nil || run != nil {
+		t.Fatalf("auto mode during cooldown = (%v, %v), want (nil, nil)", run, err)
+	}
+	if run, err := a.startUpdate(t.Context(), contracts.ReleaseTarget{Version: "0.2.0", RolloutRevision: 3}, false); err != nil || run != nil {
+		t.Fatalf("same failed rollout rev during cooldown = (%v, %v), want (nil, nil)", run, err)
+	}
+	// resume 递增了 RolloutRevision，应立即解除冷却启动新任务。
+	run, err := a.startUpdate(t.Context(), contracts.ReleaseTarget{Version: "invalid!", RolloutRevision: 4}, false)
+	if err != nil || run == nil {
+		t.Fatalf("new rollout rev must bypass cooldown: run=%v err=%v", run, err)
+	}
+	<-run.done
+	if a.up.failedRolloutRev != 4 {
+		t.Fatalf("failedRolloutRev = %d, want 4", a.up.failedRolloutRev)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,8 +27,10 @@ import (
 type entUser = ent.User
 
 const (
-	sessionCookie = "weir_session"
-	sessionTTL    = 24 * time.Hour
+	sessionCookie        = "weir_session"
+	sessionTTL           = 30 * 24 * time.Hour
+	sessionMaxTTL        = 90 * 24 * time.Hour
+	sessionRenewInterval = 24 * time.Hour
 )
 
 // SecuritySettings 是登录安全策略；未保存时使用默认值（允许 TOTP 与通行密钥）。
@@ -44,11 +47,12 @@ func defaultSecurity() SecuritySettings { return SecuritySettings{TOTP: true, Pa
 
 // Session 存在 KV 的 session:<用户 ID>:<令牌摘要> 键下，按用户前缀即可列出或撤销。
 type Session struct {
-	UserID    int       `json:"user_id"`
-	MFA       bool      `json:"mfa"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
-	IP        string    `json:"ip"`
+	UserID      int       `json:"user_id"`
+	MFA         bool      `json:"mfa"`
+	CreatedAt   time.Time `json:"created_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	LastRenewed time.Time `json:"last_renewed,omitempty"`
+	IP          string    `json:"ip"`
 }
 
 var nonexistentAccountHash, _ = bcrypt.GenerateFromPassword([]byte("weir-nonexistent-account"), bcrypt.DefaultCost)
@@ -121,13 +125,20 @@ func (s *Server) failedLoginEvent(c *gin.Context, email string) bool {
 }
 
 func userView(u *ent.User) gin.H {
+	weak := u.PasswordWeak != nil && *u.PasswordWeak
+	weakReason := ""
+	if weak {
+		weakReason = u.PasswordWeakReason
+	}
 	return gin.H{
 		"object_state": userObjectState(u),
 		"id":           u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "enabled": u.Enabled,
 		"quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": u.ExpiresAt, "monthly_reset": u.MonthlyReset,
 		"all_nodes": u.AllNodes, "allow_chain": u.AllowChain, "can_issue_codes": u.CodeIssuerDailyLimit > 0 && len(u.CodeIssuerPlanIds) > 0,
-		"totp_enrolled": u.TotpSecret != "",
-		"email_verified": true, "created_at": u.CreatedAt,
+		"totp_enrolled":        u.TotpSecret != "",
+		"password_weak":        weak,
+		"password_weak_reason": weakReason,
+		"email_verified":       true, "created_at": u.CreatedAt,
 	}
 }
 
@@ -163,7 +174,7 @@ func (s *Server) publicSettings(c *gin.Context) {
 func (s *Server) storeSession(c *gin.Context, u *ent.User, mfa bool) error {
 	token := randomToken(32)
 	now := time.Now().UTC()
-	b, _ := json.Marshal(Session{UserID: u.ID, MFA: mfa, CreatedAt: now, ExpiresAt: now.Add(sessionTTL), IP: c.ClientIP()})
+	b, _ := json.Marshal(Session{UserID: u.ID, MFA: mfa, CreatedAt: now, ExpiresAt: now.Add(sessionTTL), LastRenewed: now, IP: c.ClientIP()})
 	if err := s.Store.KV.Set(c.Request.Context(), sessionKey(u.ID, token), string(b), sessionTTL); err != nil {
 		return err
 	}
@@ -234,6 +245,15 @@ func (s *Server) login(c *gin.Context) {
 		if _, _, err := s.Store.KV.GetDel(c.Request.Context(), key); err != nil {
 			failInternal(c, 503, "human_verification_unavailable", err)
 			return
+		}
+	}
+	weak, weakReason := assessAccountPassword(req.Password, u.Email)
+	if u.PasswordWeak == nil || *u.PasswordWeak != weak || u.PasswordWeakReason != weakReason {
+		if _, err := s.Store.Ent.User.UpdateOneID(u.ID).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).Save(c.Request.Context()); err != nil {
+			slog.Warn("save password strength failed", "user_id", u.ID, "error", err)
+		} else {
+			u.PasswordWeak = &weak
+			u.PasswordWeakReason = weakReason
 		}
 	}
 	if u.TotpSecret != "" {
@@ -319,7 +339,7 @@ func (s *Server) sessionAccount(c *gin.Context) (*ent.User, Session, bool, error
 	if err != nil {
 		return nil, Session{}, false, err
 	}
-	if !u.Enabled || !sessionValidFor(u, session) {
+	if !u.Enabled || !sessionValidFor(u, session, time.Now().UTC()) {
 		return nil, Session{}, false, nil
 	}
 	return u, session, true, nil
@@ -374,7 +394,8 @@ func (s *Server) authenticate(c *gin.Context) {
 		failure(c, 401, "account_disabled")
 		return
 	}
-	if !sessionValidFor(u, session) {
+	now := time.Now().UTC()
+	if !sessionValidFor(u, session, now) {
 		failure(c, 401, "session_expired")
 		return
 	}
@@ -394,6 +415,8 @@ func (s *Server) authenticate(c *gin.Context) {
 			return
 		}
 	}
+	s.maybeRenewSession(c, key, uid, token, &session, now)
+	c.Set("session", session)
 	c.Next()
 }
 
@@ -406,8 +429,66 @@ func requireAdmin(c *gin.Context) {
 	c.Next()
 }
 
-func sessionValidFor(u *ent.User, session Session) bool {
-	return u.SessionsValidAfter == nil || !session.CreatedAt.Before(*u.SessionsValidAfter)
+func sessionMaxDeadline(session Session) time.Time {
+	if session.CreatedAt.IsZero() {
+		return time.Time{}
+	}
+	return session.CreatedAt.Add(sessionMaxTTL)
+}
+
+func sessionEffectiveExpiry(session Session) time.Time {
+	maxEnd := sessionMaxDeadline(session)
+	switch {
+	case session.ExpiresAt.IsZero():
+		return maxEnd
+	case maxEnd.IsZero(), session.ExpiresAt.Before(maxEnd):
+		return session.ExpiresAt
+	default:
+		return maxEnd
+	}
+}
+
+func sessionValidFor(u *ent.User, session Session, now time.Time) bool {
+	if u.SessionsValidAfter != nil && session.CreatedAt.Before(*u.SessionsValidAfter) {
+		return false
+	}
+	end := sessionEffectiveExpiry(session)
+	return end.IsZero() || !now.After(end)
+}
+
+func (s *Server) maybeRenewSession(c *gin.Context, key string, uid int, token string, session *Session, now time.Time) {
+	if c.Request.URL.Path == "/api/v1/auth/logout" {
+		return
+	}
+	desiredEnd := now.Add(sessionTTL)
+	if maxEnd := sessionMaxDeadline(*session); !maxEnd.IsZero() && desiredEnd.After(maxEnd) {
+		desiredEnd = maxEnd
+	}
+	if !desiredEnd.After(session.ExpiresAt) {
+		return
+	}
+	lastRenew := session.LastRenewed
+	if lastRenew.IsZero() {
+		lastRenew = session.CreatedAt
+	}
+	if !lastRenew.IsZero() && now.Sub(lastRenew) < sessionRenewInterval && session.ExpiresAt.Sub(now) > sessionTTL/2 {
+		return
+	}
+	ttl := desiredEnd.Sub(now)
+	if ttl <= 0 {
+		return
+	}
+	next := *session
+	next.ExpiresAt = desiredEnd
+	next.LastRenewed = now
+	b, _ := json.Marshal(next)
+	if err := s.Store.KV.Set(c.Request.Context(), key, string(b), ttl); err != nil {
+		slog.Warn("session sliding renewal failed", "user_id", uid, "error", err)
+		return
+	}
+	*session = next
+	c.SetSameSite(http.SameSiteStrictMode)
+	c.SetCookie(sessionCookie, fmt.Sprintf("%d.%s", uid, token), max(1, int(ttl.Seconds())), "/", "", requestSecure(c.Request), true)
 }
 
 func (s *Server) me(c *gin.Context) { c.JSON(200, userView(c.MustGet("account").(*ent.User))) }
@@ -578,12 +659,13 @@ func (s *Server) changePassword(c *gin.Context) {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
-	id := c.GetInt("user_id")
-	if _, err = s.Store.Ent.User.UpdateOneID(id).SetPasswordHash(string(hash)).Save(c.Request.Context()); err != nil {
+	u := c.MustGet("account").(*ent.User)
+	weak, weakReason := assessAccountPassword(req.NewPassword, u.Email)
+	if _, err = s.Store.Ent.User.UpdateOneID(u.ID).SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).Save(c.Request.Context()); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
-	_ = s.revokeAll(c.Request.Context(), id)
+	_ = s.revokeAll(c.Request.Context(), u.ID)
 	s.audit(c, "auth.password.change", "self", "ok")
 	c.JSON(200, gin.H{"ok": true})
 }

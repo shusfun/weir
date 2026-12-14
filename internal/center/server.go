@@ -700,7 +700,8 @@ func createFirstAdmin(ctx context.Context, st *store.Store, email, password stri
 		if exists {
 			return errors.New("existing_installation_restore_config")
 		}
-		admin, err = st.Ent.User.Create().SetEmail(strings.ToLower(email)).SetName("管理员").SetPasswordHash(string(hash)).SetRole(user.RoleAdmin).SetAllNodes(true).SetUnlimited(true).Save(ctx)
+		weak, weakReason := assessAccountPassword(password, email)
+		admin, err = st.Ent.User.Create().SetEmail(strings.ToLower(email)).SetName("管理员").SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).SetRole(user.RoleAdmin).SetAllNodes(true).SetUnlimited(true).Save(ctx)
 		if err != nil {
 			return err
 		}

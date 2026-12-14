@@ -12,6 +12,7 @@ import { CommandPalette } from "../shell/command-palette";
 import { DshWindow } from "./dsh";
 import { DraftConfirm, DraftReadFailure } from "./draft-confirm";
 import { CenterOriginBanner } from "./center-origin";
+import { WeakPasswordBanner } from "./weak-password-banner";
 import { NoticesButton } from "./notices";
 import { ConsoleEvents, JobWatcher } from "./job";
 import { UpdateWatcher, UpdateButton } from "./update-watcher";
@@ -59,7 +60,25 @@ function AccountMenu({ admin, email, onLogout }: { admin: boolean; email: string
   );
 }
 
-export function Workspace({ admin, email, canIssueCodes = false, children, onLogout }: { admin: boolean; email: string; canIssueCodes?: boolean; children: ReactNode; onLogout: () => void }) {
+export function Workspace({
+  admin,
+  email,
+  userId,
+  passwordWeak = false,
+  passwordWeakReason = "",
+  canIssueCodes = false,
+  children,
+  onLogout,
+}: {
+  admin: boolean;
+  email: string;
+  userId?: number;
+  passwordWeak?: boolean;
+  passwordWeakReason?: string;
+  canIssueCodes?: boolean;
+  children: ReactNode;
+  onLogout: () => void;
+}) {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [drawer, setDrawer] = useState(false);
@@ -198,6 +217,7 @@ export function Workspace({ admin, email, canIssueCodes = false, children, onLog
             </div>
           </header>
           {admin && <CenterOriginBanner />}
+          <WeakPasswordBanner userId={userId} passwordWeak={passwordWeak} passwordWeakReason={passwordWeakReason} />
           {admin && <DraftReadFailure />}
           <GuideWelcome />
           {children}

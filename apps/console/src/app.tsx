@@ -110,7 +110,15 @@ const consolePages: Record<string, Loader> = {
 };
 const matchPage = (pathname: string) => consolePages[pathname.replace(/\/+$/, "") || "/"];
 
-type Account = { id?: number; email?: string; role?: string; allow_chain?: boolean; can_issue_codes?: boolean };
+type Account = {
+  id?: number;
+  email?: string;
+  role?: string;
+  allow_chain?: boolean;
+  can_issue_codes?: boolean;
+  password_weak?: boolean;
+  password_weak_reason?: string;
+};
 const loading = (title: string) => <PageState kind="loading" title={title} />;
 function BrandTitle({ title }: { title?: string }) {
   useDocumentTitle(title);
@@ -177,7 +185,15 @@ function Console() {
   const home = admin ? "/overview" : "/links";
   const guard = (node: ReactNode) => (admin ? node : <Navigate to="/links" replace />);
   return (
-    <Workspace admin={admin} email={me.email ?? ""} canIssueCodes={!!me.can_issue_codes} onLogout={logout}>
+    <Workspace
+      admin={admin}
+      email={me.email ?? ""}
+      userId={me.id}
+      passwordWeak={!!me.password_weak}
+      passwordWeakReason={me.password_weak_reason ?? ""}
+      canIssueCodes={!!me.can_issue_codes}
+      onLogout={logout}
+    >
       <GuideIdentitySync id={String(me.id ?? "anonymous")} role={admin ? "admin" : "user"} />
       <GateDeleteHost />
       <main className="shell-main">

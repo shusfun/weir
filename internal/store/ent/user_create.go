@@ -62,6 +62,34 @@ func (_c *UserCreate) SetPasswordHash(v string) *UserCreate {
 	return _c
 }
 
+// SetPasswordWeak sets the "password_weak" field.
+func (_c *UserCreate) SetPasswordWeak(v bool) *UserCreate {
+	_c.mutation.SetPasswordWeak(v)
+	return _c
+}
+
+// SetNillablePasswordWeak sets the "password_weak" field if the given value is not nil.
+func (_c *UserCreate) SetNillablePasswordWeak(v *bool) *UserCreate {
+	if v != nil {
+		_c.SetPasswordWeak(*v)
+	}
+	return _c
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (_c *UserCreate) SetPasswordWeakReason(v string) *UserCreate {
+	_c.mutation.SetPasswordWeakReason(v)
+	return _c
+}
+
+// SetNillablePasswordWeakReason sets the "password_weak_reason" field if the given value is not nil.
+func (_c *UserCreate) SetNillablePasswordWeakReason(v *string) *UserCreate {
+	if v != nil {
+		_c.SetPasswordWeakReason(*v)
+	}
+	return _c
+}
+
 // SetRole sets the "role" field.
 func (_c *UserCreate) SetRole(v user.Role) *UserCreate {
 	_c.mutation.SetRole(v)
@@ -343,6 +371,10 @@ func (_c *UserCreate) defaults() {
 		v := user.DefaultName
 		_c.mutation.SetName(v)
 	}
+	if _, ok := _c.mutation.PasswordWeakReason(); !ok {
+		v := user.DefaultPasswordWeakReason
+		_c.mutation.SetPasswordWeakReason(v)
+	}
 	if _, ok := _c.mutation.Role(); !ok {
 		v := user.DefaultRole
 		_c.mutation.SetRole(v)
@@ -426,6 +458,14 @@ func (_c *UserCreate) check() error {
 	}
 	if _, ok := _c.mutation.PasswordHash(); !ok {
 		return &ValidationError{Name: "password_hash", err: errors.New(`ent: missing required field "User.password_hash"`)}
+	}
+	if _, ok := _c.mutation.PasswordWeakReason(); !ok {
+		return &ValidationError{Name: "password_weak_reason", err: errors.New(`ent: missing required field "User.password_weak_reason"`)}
+	}
+	if v, ok := _c.mutation.PasswordWeakReason(); ok {
+		if err := user.PasswordWeakReasonValidator(v); err != nil {
+			return &ValidationError{Name: "password_weak_reason", err: fmt.Errorf(`ent: validator failed for field "User.password_weak_reason": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.Role(); !ok {
 		return &ValidationError{Name: "role", err: errors.New(`ent: missing required field "User.role"`)}
@@ -526,6 +566,14 @@ func (_c *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.PasswordHash(); ok {
 		_spec.SetField(user.FieldPasswordHash, field.TypeString, value)
 		_node.PasswordHash = value
+	}
+	if value, ok := _c.mutation.PasswordWeak(); ok {
+		_spec.SetField(user.FieldPasswordWeak, field.TypeBool, value)
+		_node.PasswordWeak = &value
+	}
+	if value, ok := _c.mutation.PasswordWeakReason(); ok {
+		_spec.SetField(user.FieldPasswordWeakReason, field.TypeString, value)
+		_node.PasswordWeakReason = value
 	}
 	if value, ok := _c.mutation.Role(); ok {
 		_spec.SetField(user.FieldRole, field.TypeEnum, value)
@@ -706,6 +754,36 @@ func (u *UserUpsert) SetPasswordHash(v string) *UserUpsert {
 // UpdatePasswordHash sets the "password_hash" field to the value that was provided on create.
 func (u *UserUpsert) UpdatePasswordHash() *UserUpsert {
 	u.SetExcluded(user.FieldPasswordHash)
+	return u
+}
+
+// SetPasswordWeak sets the "password_weak" field.
+func (u *UserUpsert) SetPasswordWeak(v bool) *UserUpsert {
+	u.Set(user.FieldPasswordWeak, v)
+	return u
+}
+
+// UpdatePasswordWeak sets the "password_weak" field to the value that was provided on create.
+func (u *UserUpsert) UpdatePasswordWeak() *UserUpsert {
+	u.SetExcluded(user.FieldPasswordWeak)
+	return u
+}
+
+// ClearPasswordWeak clears the value of the "password_weak" field.
+func (u *UserUpsert) ClearPasswordWeak() *UserUpsert {
+	u.SetNull(user.FieldPasswordWeak)
+	return u
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (u *UserUpsert) SetPasswordWeakReason(v string) *UserUpsert {
+	u.Set(user.FieldPasswordWeakReason, v)
+	return u
+}
+
+// UpdatePasswordWeakReason sets the "password_weak_reason" field to the value that was provided on create.
+func (u *UserUpsert) UpdatePasswordWeakReason() *UserUpsert {
+	u.SetExcluded(user.FieldPasswordWeakReason)
 	return u
 }
 
@@ -1084,6 +1162,41 @@ func (u *UserUpsertOne) SetPasswordHash(v string) *UserUpsertOne {
 func (u *UserUpsertOne) UpdatePasswordHash() *UserUpsertOne {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdatePasswordHash()
+	})
+}
+
+// SetPasswordWeak sets the "password_weak" field.
+func (u *UserUpsertOne) SetPasswordWeak(v bool) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPasswordWeak(v)
+	})
+}
+
+// UpdatePasswordWeak sets the "password_weak" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdatePasswordWeak() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePasswordWeak()
+	})
+}
+
+// ClearPasswordWeak clears the value of the "password_weak" field.
+func (u *UserUpsertOne) ClearPasswordWeak() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.ClearPasswordWeak()
+	})
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (u *UserUpsertOne) SetPasswordWeakReason(v string) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPasswordWeakReason(v)
+	})
+}
+
+// UpdatePasswordWeakReason sets the "password_weak_reason" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdatePasswordWeakReason() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePasswordWeakReason()
 	})
 }
 
@@ -1673,6 +1786,41 @@ func (u *UserUpsertBulk) SetPasswordHash(v string) *UserUpsertBulk {
 func (u *UserUpsertBulk) UpdatePasswordHash() *UserUpsertBulk {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdatePasswordHash()
+	})
+}
+
+// SetPasswordWeak sets the "password_weak" field.
+func (u *UserUpsertBulk) SetPasswordWeak(v bool) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPasswordWeak(v)
+	})
+}
+
+// UpdatePasswordWeak sets the "password_weak" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdatePasswordWeak() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePasswordWeak()
+	})
+}
+
+// ClearPasswordWeak clears the value of the "password_weak" field.
+func (u *UserUpsertBulk) ClearPasswordWeak() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.ClearPasswordWeak()
+	})
+}
+
+// SetPasswordWeakReason sets the "password_weak_reason" field.
+func (u *UserUpsertBulk) SetPasswordWeakReason(v string) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPasswordWeakReason(v)
+	})
+}
+
+// UpdatePasswordWeakReason sets the "password_weak_reason" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdatePasswordWeakReason() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePasswordWeakReason()
 	})
 }
 

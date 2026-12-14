@@ -332,7 +332,8 @@ func (s *Server) resetPassword(c *gin.Context) {
 		failInternal(c, 500, "hash_failed", err)
 		return
 	}
-	if err = u.Update().SetPasswordHash(string(hash)).Exec(ctx); err != nil {
+	weak, weakReason := assessAccountPassword(req.Password, email)
+	if err = u.Update().SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).Exec(ctx); err != nil {
 		failInternal(c, 500, "update_failed", err)
 		return
 	}
@@ -441,7 +442,8 @@ func (s *Server) register(c *gin.Context) {
 			failure(c, 409, "email_taken")
 			return nil
 		}
-		u, err := tx.User.Create().SetEmail(email).SetNormalizedEmail(identity).SetPasswordHash(string(hash)).SetAllNodes(false).SetAllowChain(false).Save(ctx)
+		weak, weakReason := assessAccountPassword(req.Password, email)
+		u, err := tx.User.Create().SetEmail(email).SetNormalizedEmail(identity).SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).SetAllNodes(false).SetAllowChain(false).Save(ctx)
 		if err != nil {
 			if ent.IsConstraintError(err) {
 				failure(c, 409, "email_taken")

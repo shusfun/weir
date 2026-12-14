@@ -47,11 +47,12 @@ function ValueRow({ setting, label, detail, state, onOpen }: { setting?: string;
 
 // 1. me：我的账号
 export function AccountRows({ open }: { open: Open }) {
-  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean }> });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean; password_weak?: boolean }> });
   const keys = useQuery({ queryKey: ["self-passkeys"], queryFn: () => api("/security/passkeys") as Promise<{ items: { id: number }[] }> });
   const sessions = useQuery({ queryKey: ["self-sessions", "summary"], queryFn: () => api("/sessions?page=1&page_size=1") as Promise<{ all_total?: number }> });
   // 一行说清账户安全：先说要处理的，再说登录设备数
   const security = read(me, (data) => {
+    if (data.password_weak) return warn("密码强度偏弱");
     if (!data.totp_enrolled && keys.data && keys.data.items.length === 0) return warn("未开启两步验证或通行密钥");
     if (!data.totp_enrolled) return warn("未开启两步验证");
     return null;

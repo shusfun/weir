@@ -710,6 +710,7 @@ export interface RolloutGateView {
   state: RolloutState;
   pause_reason: string;
   timeout_sec: number;
+  batch_started_at?: string;
   dispatched_at: Record<string, string>;
   completed_gates: number[];
   failed_gates: Record<string, string>;
@@ -728,6 +729,7 @@ export interface RolloutKernelView {
   state: RolloutState;
   pause_reason: string;
   timeout_sec: number;
+  batch_started_at?: string;
   dispatched_at: Record<string, string>;
   completed_gates: number[];
   failed_gates: Record<string, string>;

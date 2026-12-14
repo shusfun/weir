@@ -1,17 +1,17 @@
 // 版本与更新：从 GitHub Release 自更新。中心先按「GitHub 加速」（含经 VPS 中转）预下载发布包，再交给 root 的更新服务：
 // 按官方摘要校验、用包里的安装脚本安装，失败自动切回。可切回本机保留的上一版本，或重装最近 3 个正式版本之一。
 // 整个过程在这里合成一条记录（useUpdateStatus），和其他后台任务同样显示；版本变了由 UpdateWatcher 刷新页面。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Badge, Button, CheckboxField, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, InsetRow, InsetRows, JobPlaceholder, JobView, Notice, Progress, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, useConfirm } from "@weir/ui";
+import { Badge, Button, CheckboxField, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, InsetRow, InsetRows, JobPlaceholder, JobView, Notice, Progress, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, transferText, useConfirm } from "@weir/ui";
 import { Pause, Play, Square } from "lucide-react";
 import { api, isConflict } from "../api";
 import type { Gate, RolloutGateView, RolloutMode, RolloutState } from "../lib/core";
 import { date } from "../lib/models";
 import { useQuery } from "../lib/query";
 import { ConflictNotice, State } from "./feedback";
-import { ObjectLink } from "./object-link";
+import { dataObject, ObjectLink } from "./object-link";
 import { Section } from "./system-settings";
 import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
@@ -118,11 +118,28 @@ function GateRolloutSection() {
   const gatesQuery = useQuery({
     queryKey: ["gates"],
     queryFn: async () => (await api("/admin/gates")).items as Gate[],
-    refetchInterval: rolloutQuery.data?.state === "running" ? 5000 : false,
+    refetchInterval: (query) => {
+      const rs = rolloutQuery.data;
+      if (!rs) return false;
+      if (rs.state === "running") return 5000;
+      if (rs.mode === "auto") {
+        const items = query.state.data ?? [];
+        const syncing = items.some(
+          (g) =>
+            g.status === "active" &&
+            !g.colocated &&
+            (g.version !== rs.center_version ||
+              g.self_update?.state === "downloading" ||
+              g.self_update?.state === "replacing"),
+        );
+        return syncing ? 5000 : false;
+      }
+      return false;
+    },
   });
   const { run, isBusy } = useRowAction<string>({ refetch: () => Promise.all([rolloutQuery.refetch(), gatesQuery.refetch()]) });
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [selectionInit, setSelectionInit] = useState(false);
+  const [initPlanKey, setInitPlanKey] = useState("");
   const [canaryId, setCanaryId] = useState<number>(0);
   const [batchSize, setBatchSize] = useState("2");
   const [timeoutSec, setTimeoutSec] = useState("300");
@@ -133,20 +150,31 @@ function GateRolloutSection() {
   const eligible = useMemo(() => gates.filter((g) => g.status === "active" && !g.colocated), [gates]);
   const colocated = useMemo(() => gates.filter((g) => g.status === "active" && g.colocated), [gates]);
   const gateMap = useMemo(() => new Map(gates.map((g) => [g.id, g])), [gates]);
+  const outdatedEligible = useMemo(
+    () => (r ? eligible.filter((g) => g.version !== r.center_version) : []),
+    [eligible, r],
+  );
+  const onlineOutdatedIds = useMemo(
+    () => outdatedEligible.filter((g) => g.online).map((g) => g.id),
+    [outdatedEligible],
+  );
+
+  const planKey =
+    r && r.mode === "manual" && (r.state === "idle" || r.state === "completed")
+      ? `${r.mode}:${r.state}:${r.revision}:${r.center_version}`
+      : "";
 
   useEffect(() => {
-    if (selectionInit || !r || !gatesQuery.data) return;
-    const outdated = eligible.filter((g) => g.version !== r.center_version).map((g) => g.id);
-    const initial = outdated.length > 0 ? outdated : eligible.map((g) => g.id);
-    setSelectedIds(initial);
-    setCanaryId(initial[0] ?? 0);
-    setSelectionInit(true);
-  }, [selectionInit, r, gatesQuery.data, eligible]);
+    if (!planKey || !gatesQuery.data || initPlanKey === planKey) return;
+    setSelectedIds(onlineOutdatedIds);
+    setCanaryId(onlineOutdatedIds[0] ?? 0);
+    setInitPlanKey(planKey);
+  }, [planKey, gatesQuery.data, initPlanKey, onlineOutdatedIds]);
 
   const activeSelected = useMemo(() => {
-    const valid = new Set(eligible.map((g) => g.id));
+    const valid = new Set(outdatedEligible.map((g) => g.id));
     return selectedIds.filter((id) => valid.has(id));
-  }, [eligible, selectedIds]);
+  }, [outdatedEligible, selectedIds]);
 
   const effectiveCanary = activeSelected.includes(canaryId) ? canaryId : (activeSelected[0] ?? 0);
   const plannedBatches = useMemo(
@@ -172,19 +200,24 @@ function GateRolloutSection() {
 
   const gateName = (id: number) => gateMap.get(id)?.name ?? `VPS #${id}`;
   const inProgress = r ? r.state === "running" || r.state === "paused" || r.state === "paused_on_failure" : false;
-  const canPlan = r ? r.state === "idle" || r.state === "completed" : false;
+  const canPlan = r ? r.mode === "manual" && (r.state === "idle" || r.state === "completed") : false;
+  const modeSwitchBlocked = r ? r.mode === "manual" && (inProgress || r.state === "superseded") : false;
   const totalPlanned = r ? r.batches.reduce((sum, b) => sum + b.length, 0) : 0;
   const failedEntries = r ? Object.entries(r.failed_gates ?? {}) : [];
   const timeoutNum = Number(timeoutSec);
   const timeoutErr = timeoutSec !== "" && (!Number.isInteger(timeoutNum) || timeoutNum < 30 || timeoutNum > 3600)
     ? "超时须在 30–3600 秒之间"
     : "";
+  const autoSyncingCount = eligible.filter(
+    (g) => g.self_update?.state === "downloading" || g.self_update?.state === "replacing",
+  ).length;
+  const autoFailedCount = eligible.filter((g) => Boolean(g.self_update?.error)).length;
 
   return (
     <Section
       sub
-      title="VPS（Gate）灰度滚动升级"
-      description="按金丝雀首台 + 分批滚动推进非同机 VPS 自更新；同机 VPS 随中心一起更新。刷新或离开页面后仍由中心持久化推进。"
+      title="VPS（Gate）版本同步"
+      description="同机 VPS 随中心一并更新；非同机 VPS 支持自动跟随或手动金丝雀分批灰度，状态持久化在中心。"
     >
       {rolloutQuery.isPending || (!r && rolloutQuery.error) || !r ? (
         <State loading={rolloutQuery.isPending} error={rolloutQuery.error} onRetry={() => void rolloutQuery.refetch()} />
@@ -207,17 +240,17 @@ function GateRolloutSection() {
                   <strong className="text-body">跟随策略（Mode）</strong>
                   <small className="text-meta text-[var(--weir-ink-3)]">
                     {r.mode === "auto"
-                      ? "自动跟随：空闲时非同机 VPS 版本与中心不同会自动更新到中心版本。"
-                      : "手动灰度：空闲时不下发自动更新，仅按下方分批灰度或单台手动执行。"}
+                      ? "自动跟随：非同机 VPS 版本与中心不同时自动同步到中心版本，这里仅查看同步状态。"
+                      : "手动灰度：不下发自动跟随更新，由管理员按下方金丝雀与分批策略手动推进。"}
                   </small>
                 </div>
                 <Segmented
                   aria-label="Gate 滚动升级模式"
                   size="sm"
                   value={r.mode}
-                  className={isBusy() ? "pointer-events-none opacity-60" : undefined}
+                  disabled={isBusy() || modeSwitchBlocked}
                   onValueChange={(nextMode) => {
-                    if (isBusy() || nextMode === r.mode) return;
+                    if (isBusy() || modeSwitchBlocked || nextMode === r.mode) return;
                     void mutateRollout(
                       "mode",
                       "/admin/rollout/gate/mode",
@@ -229,6 +262,11 @@ function GateRolloutSection() {
                   options={[["auto", "自动跟随"], ["manual", "手动灰度"]] as const}
                 />
               </div>
+              {modeSwitchBlocked && (
+                <small className="text-fine text-[var(--weir-ink-3)]">
+                  当前有未结束的灰度任务，请先中止或清理失效任务后再切回自动跟随。
+                </small>
+              )}
             </InsetRow>
 
             <InsetRow className="stack gap-2">
@@ -356,6 +394,88 @@ function GateRolloutSection() {
               )}
             </InsetRow>
 
+            {r.mode === "auto" && !inProgress && r.state !== "superseded" && (
+              <InsetRow className="stack gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-body">VPS 版本同步状态</strong>
+                    {eligible.length > 0 && (
+                      outdatedEligible.length === 0 ? (
+                        <Badge variant="status" tone="ok">全部已同步（{eligible.length} 台）</Badge>
+                      ) : (
+                        <Badge variant="status" tone="warn">
+                          {eligible.length - outdatedEligible.length} / {eligible.length} 台已同步
+                          {autoSyncingCount > 0 ? ` · ${autoSyncingCount} 台更新中` : ""}
+                          {autoFailedCount > 0 ? ` · ${autoFailedCount} 台失败` : ""}
+                        </Badge>
+                      )
+                    )}
+                  </div>
+                  <small className="text-fine text-[var(--weir-ink-3)]">
+                    目标版本 <code>{r.center_version}</code>
+                  </small>
+                </div>
+
+                {gatesQuery.isPending ? (
+                  <State loading />
+                ) : gatesQuery.error ? (
+                  <State error={gatesQuery.error} onRetry={() => void gatesQuery.refetch()} />
+                ) : eligible.length === 0 ? (
+                  <small className="text-meta text-[var(--weir-ink-3)]">当前没有非同机在线/有效 VPS。</small>
+                ) : (
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {eligible.map((g) => {
+                      const su = g.self_update;
+                      const outdated = g.version !== r.center_version;
+                      let statusBadge: ReactNode;
+                      let detail = "";
+                      if (su?.state === "downloading") {
+                        const pct = su.total ? Math.round(((su.done ?? 0) / su.total) * 100) : null;
+                        statusBadge = <Badge variant="soft" tone="info">{pct !== null ? `下载中 ${pct}%` : "下载中"}</Badge>;
+                        detail = transferText({ done: su.done ?? 0, total: su.total, speed: su.speed, source: su.source });
+                      } else if (su?.state === "replacing") {
+                        statusBadge = <Badge variant="soft" tone="info">替换重启中</Badge>;
+                      } else if (su?.error) {
+                        statusBadge = <Badge variant="soft" tone="bad" title={su.error}>自更新失败</Badge>;
+                        detail = su.error;
+                      } else if (outdated) {
+                        statusBadge = <Badge variant="soft" tone={g.online ? "warn" : "neutral"}>{g.online ? "待自动同步" : "离线 · 上线后同步"}</Badge>;
+                      } else {
+                        statusBadge = <Badge variant="soft" tone="ok">已同步</Badge>;
+                      }
+                      return (
+                        <div
+                          key={g.id}
+                          {...dataObject({ type: "gate", id: g.id })}
+                          className="flex flex-col gap-1 rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2 text-fine"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+                              <StatusLamp tone={g.online ? "ok" : "off"} />
+                              <ObjectLink to={{ type: "gate", id: g.id, name: g.name }} />
+                              <code className="text-fine text-[var(--weir-ink-3)]">{g.version || "未知"}</code>
+                            </span>
+                            {statusBadge}
+                          </div>
+                          {detail && (
+                            <small className={su?.error ? "truncate text-[var(--weir-bad-ink)]" : "truncate text-[var(--weir-ink-3)]"} title={detail}>
+                              {detail}
+                            </small>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {colocated.length > 0 && (
+                  <small className="text-fine text-[var(--weir-ink-3)]">
+                    同机 VPS（{colocated.map((g) => g.name).join("、")}）随中心一起更新，不参与远程同步或灰度。
+                  </small>
+                )}
+              </InsetRow>
+            )}
+
             {canPlan && (
               <InsetRow className="stack gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -365,18 +485,18 @@ function GateRolloutSection() {
                       首台作为金丝雀（批次 1）验证通过后，再按批次大小自动推进后续 VPS。
                     </small>
                   </div>
-                  {eligible.length > 0 && (
+                  {outdatedEligible.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       <Button
                         type="button"
                         size="xs"
                         variant="outline"
-                        onClick={() => setSelectedIds(eligible.filter((g) => g.version !== r.center_version).map((g) => g.id))}
+                        onClick={() => setSelectedIds(onlineOutdatedIds)}
                       >
-                        选待升级
+                        选在线待升级
                       </Button>
-                      <Button type="button" size="xs" variant="outline" onClick={() => setSelectedIds(eligible.map((g) => g.id))}>
-                        全选
+                      <Button type="button" size="xs" variant="outline" onClick={() => setSelectedIds(outdatedEligible.map((g) => g.id))}>
+                        全选待升级
                       </Button>
                       <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedIds([])}>
                         清空
@@ -392,34 +512,47 @@ function GateRolloutSection() {
                 ) : eligible.length === 0 ? (
                   <small className="text-meta text-[var(--weir-ink-3)]">当前没有可参与远程灰度的非同机在线/有效 VPS。</small>
                 ) : (
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {eligible.map((g) => {
-                      const checked = activeSelected.includes(g.id);
-                      const outdated = g.version !== r.center_version;
-                      return (
-                        <CheckboxField
-                          key={g.id}
-                          checked={checked}
-                          onCheckedChange={(on) =>
-                            setSelectedIds((prev) => (on ? (prev.includes(g.id) ? prev : [...prev, g.id]) : prev.filter((id) => id !== g.id)))
-                          }
-                          label={
-                            <span className="inline-flex flex-wrap items-center gap-1.5">
-                              <StatusLamp tone={g.online ? "ok" : "off"} />
-                              <span className="font-medium">{g.name}</span>
-                              <code className="text-fine text-[var(--weir-ink-3)]">{g.version || "未知"}</code>
-                              {outdated && <Badge variant="soft" tone="warn">可升级</Badge>}
-                            </span>
-                          }
-                        />
-                      );
-                    })}
+                  <div className="stack gap-2">
+                    {outdatedEligible.length === 0 && (
+                      <Notice tone="ok">全部非同机 VPS 已与中心版本 {r.center_version} 一致，暂无需要灰度升级的设备。</Notice>
+                    )}
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {eligible.map((g) => {
+                        const upToDate = g.version === r.center_version;
+                        const checked = !upToDate && activeSelected.includes(g.id);
+                        return (
+                          <CheckboxField
+                            key={g.id}
+                            checked={checked}
+                            disabled={upToDate}
+                            onCheckedChange={(on) => {
+                              if (upToDate) return;
+                              setSelectedIds((prev) => (on ? (prev.includes(g.id) ? prev : [...prev, g.id]) : prev.filter((id) => id !== g.id)));
+                            }}
+                            label={
+                              <span className="inline-flex flex-wrap items-center gap-1.5">
+                                <StatusLamp tone={g.online ? "ok" : "off"} />
+                                <span className="font-medium">{g.name}</span>
+                                <code className="text-fine text-[var(--weir-ink-3)]">{g.version || "未知"}</code>
+                                {upToDate ? (
+                                  <Badge variant="soft" tone="ok">已同步</Badge>
+                                ) : g.online ? (
+                                  <Badge variant="soft" tone="warn">可升级</Badge>
+                                ) : (
+                                  <Badge variant="soft" tone="neutral">离线</Badge>
+                                )}
+                              </span>
+                            }
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
                 {colocated.length > 0 && (
                   <small className="text-fine text-[var(--weir-ink-3)]">
-                    同机 VPS（{colocated.map((g) => g.name).join("、")}）随中心一起更新，不参与远程自动灰度。
+                    同机 VPS（{colocated.map((g) => g.name).join("、")}）随中心一起更新，不参与远程同步或灰度。
                   </small>
                 )}
 
@@ -478,7 +611,6 @@ function GateRolloutSection() {
                         {
                           target_version: r.center_version,
                           batches: plannedBatches,
-                          mode: r.mode,
                           timeout_sec: Number(timeoutSec) || 300,
                           expected_revision: r.revision,
                         },

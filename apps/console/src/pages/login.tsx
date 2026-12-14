@@ -13,7 +13,7 @@ import { api, ApiError, fieldErrors, formError, type FormError } from "../api";
 import { HumanVerification, type HumanVerificationHandle } from "../components/human-verification";
 import { BrandMark } from "../components/brand-mark";
 import { isHttpUrl, useBrand, useDocumentTitle } from "../lib/brand";
-import { accountPasswordError } from "../password";
+import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
 import { conditionalPasskey } from "../lib/passkey";
 
 type Policy = {
@@ -86,6 +86,11 @@ export function LoginPage({ done }: { done: () => void }) {
     [error, setError] = useState<FormError<LoginField> | null>(null),
     [notice, setNotice] = useState("");
   const errors = useMemo(() => fieldErrors(error), [error]);
+  const weakHint = useMemo(() => {
+    if (challenge || mode === "login" || !password || accountPasswordError(password)) return "";
+    const assessed = assessAccountPassword(password, email);
+    return assessed.weak ? passwordWeakMessage(assessed.reason) : "";
+  }, [challenge, mode, password, email]);
   const fail = (e: unknown) => setError(formError(e, loginFields));
   const [cooldown, setCooldown] = useState(0);
   const human = useRef<HumanVerificationHandle>(null);
@@ -339,6 +344,11 @@ export function LoginPage({ done }: { done: () => void }) {
                       onChange={(e) => setPassword(e.target.value)}
                     />
                   </Field>
+                )}
+                {weakHint && (
+                  <Notice tone="warn" role="status">
+                    {weakHint}
+                  </Notice>
                 )}
                 {!challenge && (mode === "reset" || mode === "register") && (
                   <Field
