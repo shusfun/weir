@@ -2,7 +2,7 @@ package center
 
 // Gate 跟着中心更新：心跳回复里，Gate 版本与中心不同时带上要更新到的版本（ReleaseTarget）；正式构建另给该架构
 // 发布包的官方摘要与按「GitHub 加速」顺序的下载地址，Gate 优先从 GitHub 下载，失败时退回中心下载。
-// 发布信息按版本缓存在内存里（发布包的摘要不会变），心跳不等 GitHub：还没取到时只给版本号。
+// 发布信息按版本缓存在内存里（发布包的摘要不会变），正式构建启动时在后台预热；首次拉取未就绪时延后 1 个心跳，失败或开发构建回退只给版本号。
 import (
 	"context"
 	"errors"
@@ -39,8 +39,14 @@ type releaseCache struct {
 // weirReleaseAssets 返回中心同版本发布包的信息。wait 为假时不等 GitHub：没有缓存就在后台去取，先返回空。
 // 开发构建没有对应发布，返回空。
 func (s *Server) weirReleaseAssets(ctx context.Context, wait bool) (map[string]releaseAssetInfo, error) {
+	assets, _, err := s.weirReleaseAssetsState(ctx, wait)
+	return assets, err
+}
+
+// weirReleaseAssetsState 返回中心同版本发布包信息、后台是否仍在拉取以及最近一次拉取错误。
+func (s *Server) weirReleaseAssetsState(ctx context.Context, wait bool) (map[string]releaseAssetInfo, bool, error) {
 	if !buildinfo.Release() {
-		return nil, errors.New("开发构建没有对应的 GitHub 发布")
+		return nil, false, errors.New("开发构建没有对应的 GitHub 发布")
 	}
 	c := &s.weirRel
 	version := buildinfo.Version
@@ -48,10 +54,10 @@ func (s *Server) weirReleaseAssets(ctx context.Context, wait bool) (map[string]r
 	if c.version == version && c.assets != nil {
 		out := c.assets
 		c.mu.Unlock()
-		return out, nil
+		return out, false, nil
 	}
 	if c.version != version {
-		c.version, c.assets, c.err, c.at = version, nil, nil, time.Time{}
+		c.version, c.assets, c.err, c.at, c.loading = version, nil, nil, time.Time{}, nil
 	}
 	if c.loading == nil && (c.err == nil || time.Since(c.at) > releaseRetry) {
 		ch := make(chan struct{})
@@ -63,8 +69,10 @@ func (s *Server) weirReleaseAssets(ctx context.Context, wait bool) (map[string]r
 			c.mu.Lock()
 			if c.version == version {
 				c.assets, c.err, c.at = assets, err, time.Now()
+				if c.loading == ch {
+					c.loading = nil
+				}
 			}
-			c.loading = nil
 			c.mu.Unlock()
 			close(ch)
 		}()
@@ -72,16 +80,34 @@ func (s *Server) weirReleaseAssets(ctx context.Context, wait bool) (map[string]r
 	ch, last := c.loading, c.err
 	c.mu.Unlock()
 	if !wait || ch == nil {
-		return nil, last
+		return nil, ch != nil, last
 	}
 	select {
 	case <-ch:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		c.mu.Lock()
+		loading := c.version == version && c.loading != nil
+		c.mu.Unlock()
+		return nil, loading, ctx.Err()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.assets, c.err
+	if c.version != version {
+		return nil, c.loading != nil, c.err
+	}
+	return c.assets, c.loading != nil, c.err
+}
+
+// releaseMetadataPending 判断首次发布元数据预热是否仍在进行中；若已出错、已就绪或非正式构建/目标非当前版本则不阻塞心跳。
+func (s *Server) releaseMetadataPending(ctx context.Context, targetVersion string) bool {
+	if s == nil || !buildinfo.Release() {
+		return false
+	}
+	if targetVersion != "" && targetVersion != buildinfo.Version {
+		return false
+	}
+	assets, loading, err := s.weirReleaseAssetsState(ctx, false)
+	return assets == nil && loading && err == nil
 }
 
 func (s *Server) loadReleaseAssets(ctx context.Context, version string) (map[string]releaseAssetInfo, error) {
@@ -136,6 +162,9 @@ func (s *Server) heartbeatRelease(ctx context.Context, g *ent.Gate, version stri
 		return s.gateRolloutHeartbeatTarget(ctx, g, version, time.Now().UTC())
 	}
 	if version == buildinfo.Version {
+		return nil
+	}
+	if s.releaseMetadataPending(ctx, buildinfo.Version) {
 		return nil
 	}
 	return s.releaseTarget(ctx, g.Arch, false)

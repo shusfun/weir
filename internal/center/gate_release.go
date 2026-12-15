@@ -43,6 +43,11 @@ func releaseAssetName(version, arch string) string {
 	return fmt.Sprintf("weir-%s-linux-%s.tar.gz", version, arch)
 }
 
+var (
+	errReleaseDownloading = errors.New("程序仍在下载，稍后重试")
+	gateProgramWait       = 15 * time.Second
+)
+
 // gateProgram 返回给某架构 Gate 用的、与中心同版本的程序路径与摘要。
 // 同架构直接用中心自己；不同架构从 GitHub Release 取对应包，按官方摘要与包内 SHA256SUMS 校验后缓存。
 // 开发构建没有对应发布，只能给同架构的 Gate。
@@ -71,14 +76,17 @@ func (s *Server) gateProgram(ctx context.Context, arch string) (string, string, 
 	s.jobs.StartWith(jobSpec{ID: id, Kind: "gate-release", Title: "Weir " + buildinfo.Version + "（" + arch + "）", Trace: trace}, func(bg context.Context, run JobRun) (map[string]any, error) {
 		return nil, s.downloadRelease(bg, run, buildinfo.Version, arch, dir)
 	})
-	wctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	wctx, cancel := context.WithTimeout(ctx, gateProgramWait)
 	defer cancel()
 	j, _ := s.jobs.Wait(wctx, id)
 	if j.Status != jobDone {
 		if j.Error != "" {
 			return "", "", errors.New(j.Error)
 		}
-		return "", "", errors.New("程序仍在下载，稍后重试")
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
+		return "", "", errReleaseDownloading
 	}
 	sum, err := fileSHA256(bin)
 	return bin, sum, err

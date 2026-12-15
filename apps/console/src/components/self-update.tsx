@@ -5,12 +5,13 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Badge, Button, CheckboxField, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, InsetRow, InsetRows, JobPlaceholder, JobView, Notice, Progress, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, transferText, useConfirm } from "@weir/ui";
-import { Pause, Play, Square } from "lucide-react";
+import { Pause, Play, RefreshCw, Square } from "lucide-react";
 import { api, isConflict } from "../api";
 import type { Gate, RolloutGateView, RolloutMode, RolloutState } from "../lib/core";
 import { date } from "../lib/models";
 import { useQuery } from "../lib/query";
 import { ConflictNotice, State } from "./feedback";
+import { legacyReadonlyInstallLock } from "./gate-version";
 import { dataObject, ObjectLink } from "./object-link";
 import { Section } from "./system-settings";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -240,7 +241,7 @@ function GateRolloutSection() {
                   <strong className="text-body">跟随策略（Mode）</strong>
                   <small className="text-meta text-[var(--weir-ink-3)]">
                     {r.mode === "auto"
-                      ? "自动跟随：非同机 VPS 版本与中心不同时自动同步到中心版本，这里仅查看同步状态。"
+                      ? "自动跟随：非同机 VPS 版本与中心不同时自动同步到中心版本，可在此查看同步状态并对失败节点手动重试。"
                       : "手动灰度：不下发自动跟随更新，由管理员按下方金丝雀与分批策略手动推进。"}
                   </small>
                 </div>
@@ -427,6 +428,8 @@ function GateRolloutSection() {
                     {eligible.map((g) => {
                       const su = g.self_update;
                       const outdated = g.version !== r.center_version;
+                      const working = su?.state === "downloading" || su?.state === "replacing";
+                      const canRetry = Boolean(su?.error) && outdated && !working && !legacyReadonlyInstallLock(g);
                       let statusBadge: ReactNode;
                       let detail = "";
                       if (su?.state === "downloading") {
@@ -447,7 +450,7 @@ function GateRolloutSection() {
                         <div
                           key={g.id}
                           {...dataObject({ type: "gate", id: g.id })}
-                          className="flex flex-col gap-1 rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2 text-fine"
+                          className="flex min-w-0 flex-col gap-1 rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2 text-fine"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
@@ -457,10 +460,34 @@ function GateRolloutSection() {
                             </span>
                             {statusBadge}
                           </div>
-                          {detail && (
-                            <small className={su?.error ? "truncate text-[var(--weir-bad-ink)]" : "truncate text-[var(--weir-ink-3)]"} title={detail}>
-                              {detail}
-                            </small>
+                          {(detail || canRetry) && (
+                            <div className="flex min-w-0 items-center justify-between gap-2">
+                              {detail ? (
+                                <small
+                                  className={su?.error ? "min-w-0 flex-1 truncate text-[var(--weir-bad-ink)]" : "min-w-0 flex-1 truncate text-[var(--weir-ink-3)]"}
+                                  title={detail}
+                                >
+                                  {detail}
+                                </small>
+                              ) : (
+                                <span className="min-w-0 flex-1" />
+                              )}
+                              {canRetry && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  className="shrink-0"
+                                  disabled={!g.online || isBusy()}
+                                  busy={isBusy(`retry-gate:${g.id}`)}
+                                  busyText="正在通知…"
+                                  title={g.online ? `立即通知「${g.name}」重试更新到 ${r.center_version}` : "VPS 离线，上线后会自动重试"}
+                                  onClick={() => void run(`retry-gate:${g.id}`, () => api(`/admin/gates/${g.id}/update`, "POST"), `已通知「${g.name}」重试更新到 ${r.center_version}`)}
+                                >
+                                  <RefreshCw />重试
+                                </Button>
+                              )}
+                            </div>
                           )}
                         </div>
                       );

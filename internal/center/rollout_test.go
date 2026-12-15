@@ -2,15 +2,33 @@ package center
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/shusfun/weir/internal/buildinfo"
+	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+func stubUnavailableReleaseGitHub(t *testing.T, s *Server) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	s.GitHub = &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host}
+}
 
 func mountRolloutRoutesForTest(s *Server, admin *testClient) {
 	for _, ri := range admin.router.Routes() {
@@ -53,6 +71,8 @@ func TestRolloutCompareSemver(t *testing.T) {
 func TestRolloutGateCanaryBatchProgressionAndCompletion(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
+	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -151,6 +171,8 @@ func TestRolloutGateCanaryBatchProgressionAndCompletion(t *testing.T) {
 func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
+	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -231,6 +253,8 @@ func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 func TestRolloutTimeoutsAutoPauseBothGateAndKernel(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
+	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -297,6 +321,7 @@ func TestRolloutTimeoutsAutoPauseBothGateAndKernel(t *testing.T) {
 func TestRolloutCASConflictAndConcurrency(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -384,6 +409,7 @@ func TestRolloutCASConflictAndConcurrency(t *testing.T) {
 
 func TestRolloutCenterSemverYieldAndSupersede(t *testing.T) {
 	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -549,6 +575,8 @@ func TestKernelRolloutBatchPinsHeartbeatAndFailure(t *testing.T) {
 func TestRolloutModeGuardsUpToDateAndRollbackUnlock(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
+	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -620,7 +648,118 @@ func TestRolloutModeGuardsUpToDateAndRollbackUnlock(t *testing.T) {
 		t.Fatalf("completed -> auto must reset state to idle: %v", view)
 	}
 	buildinfo.Version = "0.1.9"
+	_, _ = s.weirReleaseAssets(ctx, true)
 	if target := s.heartbeatRelease(ctx, g2, "0.1.8"); target == nil || target.Version != "0.1.9" {
 		t.Fatalf("auto mode after rollback blocked by stale completed rollout: %+v", target)
+	}
+}
+
+func TestRolloutGateDefersHeartbeatWhileReleaseMetadataLoading(t *testing.T) {
+	withCenterVersion(t, "0.2.0")
+	s, admin := newInstalledServer(t)
+	mountRolloutRoutesForTest(s, admin)
+
+	fg1 := pairFakeGate(t, admin)
+	ctx := t.Context()
+	g1, err := s.Store.Ent.Gate.Get(ctx, int(fg1.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var srv *httptest.Server
+	pkg := map[string][]byte{
+		releaseAssetName("0.2.0", "amd64"): []byte("weir-amd64"),
+		releaseAssetName("0.2.0", "arm64"): []byte("weir-arm64"),
+	}
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/shusfun/weir/releases/tags/v0.2.0":
+			once.Do(func() { close(started) })
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			var assets []map[string]any
+			for _, arch := range []string{"amd64", "arm64"} {
+				name := releaseAssetName("0.2.0", arch)
+				sum := sha256.Sum256(pkg[name])
+				assets = append(assets, map[string]any{
+					"name":                 name,
+					"browser_download_url": srv.URL + "/dl/" + name,
+					"digest":               "sha256:" + hex.EncodeToString(sum[:]),
+					"size":                 len(pkg[name]),
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.2.0", "assets": assets})
+		case strings.HasPrefix(r.URL.Path, "/dl/"):
+			_, _ = w.Write(pkg[strings.TrimPrefix(r.URL.Path, "/dl/")])
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		srv.Close()
+	})
+	u, _ := url.Parse(srv.URL)
+	s.GitHub = &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host}
+
+	// 1. 自动跟随模式（idle）下首次 GitHub 元数据还在加载：心跳返回 nil 延后一轮。
+	if target := s.heartbeatRelease(ctx, g1, "0.1.9"); target != nil {
+		t.Fatalf("auto idle heartbeat should defer while loading, got %+v", target)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("release metadata fetch did not start")
+	}
+	if target := s.heartbeatRelease(ctx, g1, "0.1.9"); target != nil {
+		t.Fatalf("auto idle heartbeat should still defer while loading, got %+v", target)
+	}
+
+	// 2. 手动灰度（running）下元数据还在加载：返回 nil，且不写 DispatchedAt。
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put manual = %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.2.0",
+		"batches":        [][]int{{g1.ID}},
+	}, nil); w.Code != 200 {
+		t.Fatalf("start = %d %s", w.Code, w.Body.String())
+	}
+	if target := s.heartbeatRelease(ctx, g1, "0.1.9"); target != nil {
+		t.Fatalf("running rollout should defer while metadata loading, got %+v", target)
+	}
+	st, _, _, err := s.loadGateRolloutState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.DispatchedAt[g1.ID].IsZero() {
+		t.Fatalf("DispatchedAt must remain zero when heartbeat is deferred, got %+v", st.DispatchedAt)
+	}
+
+	// 3. 放行元数据并等待就绪后，下一次心跳立即下发带 URLs 与 SHA256 的目标，并写入 DispatchedAt。
+	close(release)
+	if _, err := s.weirReleaseAssets(ctx, true); err != nil {
+		t.Fatalf("weirReleaseAssets = %v", err)
+	}
+	target := s.heartbeatRelease(ctx, g1, "0.1.9")
+	if target == nil || target.Version != "0.2.0" || target.SHA256 == "" || len(target.URLs) == 0 || target.RolloutRevision == 0 {
+		t.Fatalf("after metadata ready target = %+v", target)
+	}
+	st, _, _, err = s.loadGateRolloutState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.DispatchedAt[g1.ID].IsZero() {
+		t.Fatalf("DispatchedAt not recorded after ready dispatch: %+v", st)
 	}
 }

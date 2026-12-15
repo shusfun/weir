@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,15 +27,18 @@ import (
 // centerClient 封装与中心的通信：用设备私钥签名一次性挑战换取 15 分钟访问令牌，过期或 401 时自动重新认证。
 // 中心地址可在运行中切换（见 Agent.switchCenter），由 mu 保护。
 type centerClient struct {
-	revoked     atomic.Bool
-	gzipPayload atomic.Bool
-	cfg         Config
-	http        *http.Client
-	long        *http.Client // 长轮询与下载使用更长超时
-	mu          sync.Mutex
-	center      string
-	token       string
-	until       time.Time
+	revoked             atomic.Bool
+	gzipPayload         atomic.Bool
+	cfg                 Config
+	http                *http.Client
+	long                *http.Client // 长轮询与下载使用更长超时
+	downloadBackoff     time.Duration
+	downloadMaxAttempts int
+	retryWait           func(context.Context, time.Duration) error
+	mu                  sync.Mutex
+	center              string
+	token               string
+	until               time.Time
 }
 
 func newCenterClient(cfg Config) (*centerClient, error) {
@@ -189,24 +193,167 @@ func centerError(resp *http.Response) error {
 	if e.Error.Message != "" {
 		return errors.New(e.Error.Message)
 	}
-	return statusError{resp.StatusCode}
+	return statusError{code: resp.StatusCode}
+}
+
+const (
+	defaultDownloadBackoff     = 5 * time.Second
+	defaultDownloadMaxAttempts = 6
+	downloadRetryAfterMin      = time.Second
+	downloadRetryAfterMax      = 60 * time.Second
+	downloadBackoffMax         = 30 * time.Second
+)
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func isTransientDownloadStatus(code int) bool {
+	return code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
+func readDownloadErrorDetail(body io.Reader) string {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+			Detail  string `json:"detail"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, 1<<16)).Decode(&e); err != nil {
+		return ""
+	}
+	if d := strings.TrimSpace(e.Error.Detail); d != "" {
+		return d
+	}
+	return strings.TrimSpace(e.Error.Message)
+}
+
+func clampRetryAfter(d time.Duration) time.Duration {
+	if d < downloadRetryAfterMin {
+		return downloadRetryAfterMin
+	}
+	if d > downloadRetryAfterMax {
+		return downloadRetryAfterMax
+	}
+	return d
+}
+
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	isDigits := true
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			isDigits = false
+			break
+		}
+	}
+	if isDigits {
+		secs, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) {
+				return downloadRetryAfterMax, true
+			}
+			return 0, false
+		}
+		if secs >= 60 {
+			return downloadRetryAfterMax, true
+		}
+		return clampRetryAfter(time.Duration(secs) * time.Second), true
+	}
+	t, err := http.ParseTime(raw)
+	if err != nil {
+		return 0, false
+	}
+	return clampRetryAfter(t.Sub(now)), true
+}
+
+func computeDownloadBackoff(base time.Duration, attempt int) time.Duration {
+	if base <= 0 {
+		base = defaultDownloadBackoff
+	}
+	d := base
+	for i := 0; i < attempt; i++ {
+		if d >= downloadBackoffMax/2 {
+			return downloadBackoffMax
+		}
+		d <<= 1
+	}
+	if d > downloadBackoffMax {
+		return downloadBackoffMax
+	}
+	return d
+}
+
+func addDownloadJitter(d time.Duration) time.Duration {
+	maxJitter := d / 4
+	if maxJitter <= 0 {
+		return d
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return d
+	}
+	n := binary.LittleEndian.Uint64(b[:]) % uint64(maxJitter+1)
+	return d + time.Duration(n)
 }
 
 // download 下载内核或程序，返回内容与中心给出的摘要头。大小上限 256 MiB。
+// 对 429/503/504 瞬时故障按 Retry-After 或指数退避重试，并在等待前显式关闭响应体。
 func (c *centerClient) download(ctx context.Context, path, sumHeader string) ([]byte, string, error) {
-	resp, err := c.raw(ctx, c.long, "GET", path, nil, true)
-	if err != nil {
-		return nil, "", err
+	attempts := c.downloadMaxAttempts
+	if attempts <= 0 {
+		attempts = defaultDownloadMaxAttempts
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, "", statusError{resp.StatusCode}
+	base := c.downloadBackoff
+	if base <= 0 {
+		base = defaultDownloadBackoff
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20+1))
-	if err != nil || len(data) > 256<<20 {
-		return nil, "", errors.New("download too large or interrupted")
+	waitFn := c.retryWait
+	if waitFn == nil {
+		waitFn = sleepContext
 	}
-	return data, resp.Header.Get(sumHeader), nil
+	for attempt := 0; attempt < attempts; attempt++ {
+		resp, err := c.raw(ctx, c.long, "GET", path, nil, true)
+		if err != nil {
+			return nil, "", err
+		}
+		if resp.StatusCode == http.StatusOK {
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 256<<20+1))
+			_ = resp.Body.Close()
+			if readErr != nil || len(data) > 256<<20 {
+				return nil, "", errors.New("download too large or interrupted")
+			}
+			return data, resp.Header.Get(sumHeader), nil
+		}
+		detail := readDownloadErrorDetail(resp.Body)
+		retryAfter := resp.Header.Get("Retry-After")
+		_ = resp.Body.Close()
+		se := statusError{code: resp.StatusCode, detail: detail}
+		if !isTransientDownloadStatus(resp.StatusCode) || attempt == attempts-1 {
+			return nil, "", se
+		}
+		delay, ok := parseRetryAfter(retryAfter, time.Now())
+		if !ok {
+			delay = computeDownloadBackoff(base, attempt)
+		}
+		if err := waitFn(ctx, addDownloadJitter(delay)); err != nil {
+			return nil, "", err
+		}
+	}
+	return nil, "", errors.New("download attempts exhausted")
 }
 
 // uploadState 读取中心已收到的上传字节数。

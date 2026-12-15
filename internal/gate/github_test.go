@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -389,4 +390,277 @@ func TestSourceProbe(t *testing.T) {
 	if res = run("https://evil.example/a", 1024); res.OK {
 		t.Fatal("non-GitHub url accepted")
 	}
+}
+
+type closeTrackingReadCloser struct {
+	io.Reader
+	closed *bool
+}
+
+func (c *closeTrackingReadCloser) Close() error {
+	*c.closed = true
+	return nil
+}
+
+type closeTrackingRoundTripper struct {
+	next   http.RoundTripper
+	mu     sync.Mutex
+	closed []*bool
+}
+
+func (rt *closeTrackingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := rt.next.RoundTrip(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	if strings.HasPrefix(req.URL.Path, "/api/v1/agent/release/") && resp.StatusCode != http.StatusOK {
+		flag := new(bool)
+		rt.mu.Lock()
+		rt.closed = append(rt.closed, flag)
+		rt.mu.Unlock()
+		data, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		resp.Body = &closeTrackingReadCloser{Reader: bytes.NewReader(data), closed: flag}
+	}
+	return resp, nil
+}
+
+func (rt *closeTrackingRoundTripper) allClosed() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for _, c := range rt.closed {
+		if !*c {
+			return false
+		}
+	}
+	return len(rt.closed) > 0
+}
+
+func TestDownloadTransientRetriesAndBackoff(t *testing.T) {
+	// 1. statusError 错误格式（带/不带 detail）。
+	if got := (statusError{code: 404}).Error(); got != "center HTTP 404" {
+		t.Fatalf("statusError without detail = %q", got)
+	}
+	if got := (statusError{code: 503, detail: "release_downloading"}).Error(); got != "center HTTP 503：release_downloading" {
+		t.Fatalf("statusError with detail = %q", got)
+	}
+
+	// 2. Retry-After 整数秒（正常/0/超大钳位）与 HTTP-date（未来/过去），以及显式关 Body 后再等待。
+	t.Run("retry_after_and_body_close", func(t *testing.T) {
+		var attempt int
+		var rt *closeTrackingRoundTripper
+		var waits []time.Duration
+		a := testAgent(t, nil, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/agent/release/0.1.20" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			attempt++
+			switch attempt {
+			case 1:
+				w.Header().Set("Retry-After", "10")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":{"code":"distribution_busy","message":"distribution_busy"}}`))
+			case 2:
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusTooManyRequests)
+			case 3:
+				w.Header().Set("Retry-After", "999")
+				w.WriteHeader(http.StatusGatewayTimeout)
+			case 4:
+				w.Header().Set("Retry-After", time.Now().UTC().Add(15*time.Second).Format(http.TimeFormat))
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case 5:
+				w.Header().Set("Retry-After", time.Now().UTC().Add(-time.Minute).Format(http.TimeFormat))
+				w.WriteHeader(http.StatusServiceUnavailable)
+			default:
+				w.Header().Set("X-Release-SHA256", "abc123")
+				_, _ = w.Write([]byte("ok-binary"))
+			}
+		})
+		rt = &closeTrackingRoundTripper{next: a.center.long.Transport}
+		a.center.long = &http.Client{Transport: rt, Timeout: a.center.long.Timeout}
+		a.center.retryWait = func(_ context.Context, d time.Duration) error {
+			if !rt.allClosed() {
+				t.Fatal("previous failure resp.Body was not closed before retryWait")
+			}
+			waits = append(waits, d)
+			return nil
+		}
+
+		data, sum, err := a.center.download(t.Context(), "/agent/release/0.1.20", "X-Release-SHA256")
+		if err != nil || string(data) != "ok-binary" || sum != "abc123" || attempt != 6 {
+			t.Fatalf("download = (%q, %q, %v) attempt=%d", data, sum, err, attempt)
+		}
+		assertRange := func(idx int, minD, maxD time.Duration) {
+			t.Helper()
+			if waits[idx] < minD || waits[idx] > maxD {
+				t.Fatalf("waits[%d] = %v, want [%v, %v]", idx, waits[idx], minD, maxD)
+			}
+		}
+		if len(waits) != 5 {
+			t.Fatalf("waits len = %d (%v)", len(waits), waits)
+		}
+		assertRange(0, 10*time.Second, 12500*time.Millisecond)
+		assertRange(1, 1*time.Second, 1250*time.Millisecond)
+		assertRange(2, 60*time.Second, 75*time.Second)
+		assertRange(3, 12*time.Second, 19*time.Second)
+		assertRange(4, 1*time.Second, 1250*time.Millisecond)
+	})
+
+	// 3. 无或非法 Retry-After 按 5s/10s/20s/30s/30s（+0~25% 抖动）重试满 6 次后返回带 detail 的 statusError。
+	t.Run("exponential_backoff_and_exhaustion", func(t *testing.T) {
+		var hits int
+		var waits []time.Duration
+		a := testAgent(t, nil, func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			switch hits {
+			case 1:
+				// 空 Retry-After
+			case 2:
+				w.Header().Set("Retry-After", "not-a-delay")
+			case 3:
+				w.Header().Set("Retry-After", "-5")
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"release_downloading","message":"release_downloading","detail":"程序仍在下载，稍后重试"}}`))
+		})
+		a.center.retryWait = func(_ context.Context, d time.Duration) error {
+			waits = append(waits, d)
+			return nil
+		}
+
+		_, _, err := a.center.download(t.Context(), "/agent/release/0.1.20", "X-Release-SHA256")
+		var se statusError
+		if !errors.As(err, &se) || se.code != 503 || se.detail != "程序仍在下载，稍后重试" || err.Error() != "center HTTP 503：程序仍在下载，稍后重试" {
+			t.Fatalf("exhausted err = %v", err)
+		}
+		if hits != 6 || len(waits) != 5 {
+			t.Fatalf("hits=%d waits=%v", hits, waits)
+		}
+		expectedBases := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second}
+		for i, base := range expectedBases {
+			maxD := base + base/4
+			if waits[i] < base || waits[i] > maxD {
+				t.Fatalf("backoff waits[%d] = %v, want [%v, %v]", i, waits[i], base, maxD)
+			}
+		}
+	})
+
+	// 4. 非瞬时状态码（404 / 500）首次即返回，不重试。
+	for _, code := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+		t.Run(fmt.Sprintf("non_transient_%d", code), func(t *testing.T) {
+			hits := 0
+			waited := false
+			a := testAgent(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				hits++
+				w.WriteHeader(code)
+			})
+			a.center.retryWait = func(context.Context, time.Duration) error {
+				waited = true
+				return nil
+			}
+			_, _, err := a.center.download(t.Context(), "/agent/release/0.1.20", "X-Release-SHA256")
+			var se statusError
+			if !errors.As(err, &se) || se.code != code || hits != 1 || waited {
+				t.Fatalf("status %d: err=%v hits=%d waited=%v", code, err, hits, waited)
+			}
+		})
+	}
+
+	// 5. 默认等待逻辑（sleepContext）在 ctx.Done() 时立即退出。
+	t.Run("cancel_during_retry_wait", func(t *testing.T) {
+		a := testAgent(t, nil, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		a.center.downloadBackoff = time.Minute
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, _, err := a.center.download(ctx, "/agent/release/0.1.20", "X-Release-SHA256")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("cancelled download err = %v, want DeadlineExceeded", err)
+		}
+		if time.Since(start) > time.Second {
+			t.Fatalf("download wait did not abort promptly on ctx cancel: %v", time.Since(start))
+		}
+	})
+
+	// 6. 错误详情解析：优先 detail，空白/缺失回退 message，空响应体/非 JSON/全空回退 status。
+	t.Run("error_detail_fallback", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			status     int
+			body       string
+			wantDetail string
+			wantErr    string
+		}{
+			{
+				name:       "detail_trimmed",
+				status:     http.StatusServiceUnavailable,
+				body:       `{"error":{"code":"distribution_busy","message":"distribution_busy","detail":"  中心正在分发，请稍后重试  "}}`,
+				wantDetail: "中心正在分发，请稍后重试",
+				wantErr:    "center HTTP 503：中心正在分发，请稍后重试",
+			},
+			{
+				name:       "detail_empty_fallback_message",
+				status:     http.StatusServiceUnavailable,
+				body:       `{"error":{"code":"distribution_busy","message":"distribution_busy","detail":""}}`,
+				wantDetail: "distribution_busy",
+				wantErr:    "center HTTP 503：distribution_busy",
+			},
+			{
+				name:       "detail_whitespace_fallback_message",
+				status:     http.StatusServiceUnavailable,
+				body:       `{"error":{"code":"distribution_busy","message":"  distribution_busy  ","detail":"   "}}`,
+				wantDetail: "distribution_busy",
+				wantErr:    "center HTTP 503：distribution_busy",
+			},
+			{
+				name:       "legacy_message_only",
+				status:     http.StatusServiceUnavailable,
+				body:       `{"error":{"code":"release_downloading","message":"release_downloading"}}`,
+				wantDetail: "release_downloading",
+				wantErr:    "center HTTP 503：release_downloading",
+			},
+			{
+				name:       "empty_body",
+				status:     http.StatusServiceUnavailable,
+				body:       "",
+				wantDetail: "",
+				wantErr:    "center HTTP 503",
+			},
+			{
+				name:       "non_json_body",
+				status:     http.StatusBadGateway,
+				body:       "upstream bad gateway",
+				wantDetail: "",
+				wantErr:    "center HTTP 502",
+			},
+			{
+				name:       "all_blank_fields",
+				status:     http.StatusServiceUnavailable,
+				body:       `{"error":{"code":"x","message":"  ","detail":" \t "}}`,
+				wantDetail: "",
+				wantErr:    "center HTTP 503",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				a := testAgent(t, nil, func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(tc.status)
+					if tc.body != "" {
+						_, _ = io.WriteString(w, tc.body)
+					}
+				})
+				a.center.downloadMaxAttempts = 1
+				_, _, err := a.center.download(t.Context(), "/agent/release/0.1.20", "X-Release-SHA256")
+				var se statusError
+				if !errors.As(err, &se) || se.code != tc.status || se.detail != tc.wantDetail || err.Error() != tc.wantErr {
+					t.Fatalf("err=%v (se=%+v), want code=%d detail=%q err=%q", err, se, tc.status, tc.wantDetail, tc.wantErr)
+				}
+			})
+		}
+	})
 }

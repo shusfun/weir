@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -375,9 +376,20 @@ func (s *Server) agentRelease(c *gin.Context) {
 	}
 	exe, sum, err := s.gateProgram(c.Request.Context(), g.Arch)
 	if err != nil {
+		if errors.Is(err, errReleaseDownloading) {
+			c.Header("Retry-After", itoa(distributionRetryAfterSeconds))
+			failDetail(c, http.StatusServiceUnavailable, "release_downloading", err.Error(), nil)
+			return
+		}
 		failDetail(c, 503, "release_unavailable", err.Error(), nil)
 		return
 	}
-	c.Header("X-Release-SHA256", sum)
-	s.distributeFile(c, exe)
+	s.distributeContent(c, func(context.Context) (*os.File, error) {
+		f, err := os.Open(exe)
+		if err != nil {
+			return nil, err
+		}
+		c.Header("X-Release-SHA256", sum)
+		return f, nil
+	})
 }

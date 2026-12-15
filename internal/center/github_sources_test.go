@@ -19,8 +19,10 @@ import (
 
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/fetch"
+	"github.com/shusfun/weir/internal/geoip"
 	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/store"
+	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -460,5 +462,134 @@ func TestGitHubSourcesProbeStreams(t *testing.T) {
 	items, _ := done["output"].(map[string]any)["results"].([]any)
 	if done["status"] != "done" || len(items) < 2 || items[len(items)-1].(map[string]any)["kind"] != "gate" {
 		t.Fatalf("done = %v", done)
+	}
+}
+
+type noopGeoLocator struct{}
+
+func (noopGeoLocator) Lookup(string) (geoip.Location, bool) { return geoip.Location{}, false }
+func (noopGeoLocator) Status() geoip.Status                 { return geoip.Status{} }
+
+func TestHeartbeatReleaseWarmupDeferAndFallback(t *testing.T) {
+	oldVer := buildinfo.Version
+	buildinfo.Version = "0.1.20"
+	t.Cleanup(func() { buildinfo.Version = oldVer })
+
+	// 1. StartBackground 正式构建启动预热：未收到任何心跳前即完成元数据拉取，首次心跳直接带 URLs 与 SHA256。
+	warmSrv := &Server{
+		Config: Config{Installed: true},
+		Path:   filepath.Join(t.TempDir(), "center.json"),
+		GeoDB:  noopGeoLocator{},
+	}
+	assets, _ := fakeWeirRelease(t, warmSrv, "0.1.20", true)
+	bgCtx, bgCancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		bgCancel()
+		warmSrv.Close()
+	})
+	warmSrv.StartBackground(bgCtx)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, loading, err := warmSrv.weirReleaseAssetsState(t.Context(), false)
+		if got != nil && !loading && err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wantSum := sha256.Sum256(assets[releaseAssetName("0.1.20", "amd64")])
+	firstRel := warmSrv.heartbeatRelease(t.Context(), &ent.Gate{ID: 1, Arch: "amd64"}, "0.1.19")
+	if firstRel == nil || firstRel.SHA256 != hex.EncodeToString(wantSum[:]) || len(firstRel.URLs) == 0 {
+		t.Fatalf("first heartbeat after StartBackground warmup = %+v", firstRel)
+	}
+
+	// 2. s.Store == nil 路径：首次拉取阻塞中延后（返回 nil），放行后立即带地址；失败后回退仅版本号，绝不卡死。
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var failFetch atomic.Bool
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/shusfun/weir/releases/tags/v0.1.20" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if failFetch.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		sum := sha256.Sum256(assets[releaseAssetName("0.1.20", "amd64")])
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v0.1.20",
+			"assets": []map[string]any{{
+				"name":                 releaseAssetName("0.1.20", "amd64"),
+				"browser_download_url": srv.URL + "/dl/" + releaseAssetName("0.1.20", "amd64"),
+				"digest":               "sha256:" + hex.EncodeToString(sum[:]),
+				"size":                 len(assets[releaseAssetName("0.1.20", "amd64")]),
+			}},
+		})
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		srv.Close()
+	})
+	u, _ := url.Parse(srv.URL)
+	noStore := &Server{
+		GeoDB:  noopGeoLocator{},
+		GitHub: &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host},
+	}
+	gateRow := &ent.Gate{ID: 2, Arch: "amd64"}
+	if rel := noStore.heartbeatRelease(t.Context(), gateRow, "0.1.19"); rel != nil {
+		t.Fatalf("nil-store heartbeat while loading = %+v, want nil", rel)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("nil-store metadata load did not start")
+	}
+	close(release)
+	if _, err := noStore.weirReleaseAssets(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if rel := noStore.heartbeatRelease(t.Context(), gateRow, "0.1.19"); rel == nil || len(rel.URLs) == 0 {
+		t.Fatalf("nil-store heartbeat after load = %+v", rel)
+	}
+
+	// 3. GitHub 拉取失败（err != nil && !loading）：s.Store == nil 与 s.Store != nil 均回退仅版本号 ReleaseTarget。
+	failFetch.Store(true)
+	failNoStore := &Server{
+		GeoDB:  noopGeoLocator{},
+		GitHub: &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host},
+	}
+	if _, err := failNoStore.weirReleaseAssets(t.Context(), true); err == nil {
+		t.Fatal("expected release metadata error on 502")
+	}
+	fb := failNoStore.heartbeatRelease(t.Context(), gateRow, "0.1.19")
+	if fb == nil || fb.Version != "0.1.20" || len(fb.URLs) != 0 {
+		t.Fatalf("nil-store fallback on error = %+v", fb)
+	}
+
+	s, _, fg := setupGate(t)
+	s.GitHub = &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host}
+	if _, err := s.weirReleaseAssets(t.Context(), true); err == nil {
+		t.Fatal("expected release metadata error with Store")
+	}
+	storeGate, err := s.Store.Ent.Gate.Get(t.Context(), int(fg.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fbStore := s.heartbeatRelease(t.Context(), storeGate, "0.1.19")
+	if fbStore == nil || fbStore.Version != "0.1.20" || len(fbStore.URLs) != 0 {
+		t.Fatalf("store-backed fallback on error = %+v", fbStore)
 	}
 }

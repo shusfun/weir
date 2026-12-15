@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/shusfun/weir/internal/accountsecurity"
+	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/geoip"
 	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/kernels"
@@ -207,6 +208,9 @@ func (s *Server) Close() {
 // StartBackground 未初始化时监视磁盘配置：终端完成初始化后，运行中的服务自动切换为已安装。
 func (s *Server) StartBackground(ctx context.Context) {
 	_ = s.geoDB()
+	if buildinfo.Release() {
+		_, _ = s.weirReleaseAssets(ctx, false)
+	}
 	s.startUpdateChecks(ctx, updateCheckInterval)
 	go func() {
 		// 错开冷启动峰值（升级重启后先让 Gate 重连与核心服务稳定，再清理旧安装包缓存）。

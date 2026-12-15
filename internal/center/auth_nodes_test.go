@@ -30,6 +30,13 @@ func (r *recordingLocker) Do(ctx context.Context, name string, fn func(ctx conte
 	return r.inner.Do(ctx, name, fn)
 }
 
+func (r *recordingLocker) TryDo(ctx context.Context, name string, wait time.Duration, fn func(ctx context.Context) error) (bool, error) {
+	r.mu.Lock()
+	r.names = append(r.names, name)
+	r.mu.Unlock()
+	return r.inner.TryDo(ctx, name, wait, fn)
+}
+
 func (r *recordingLocker) HoldSession(ctx context.Context, name string, probeInterval time.Duration, fn func(ctx context.Context) error) error {
 	r.mu.Lock()
 	r.names = append(r.names, name)

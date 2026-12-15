@@ -270,7 +270,7 @@ func openPostgres(ctx context.Context, c Config) (*Store, error) {
 	// lock owners can occupy every slot and all wait on their own transactions.
 	lockDB := stdlib.OpenDB(*pc)
 	c.Postgres.LockPool.apply(lockDB)
-	s := &Store{Driver: DriverPostgres, DB: db, Ent: client, KV: redisKV{rdb}, Transient: redisKV{rdb}, Lock: pgLocker{lockDB}, closer: func() error { return errors.Join(lockDB.Close(), rdb.Close(), db.Close()) }}
+	s := &Store{Driver: DriverPostgres, DB: db, Ent: client, KV: redisKV{rdb}, Transient: redisKV{rdb}, Lock: newPGLocker(lockDB), closer: func() error { return errors.Join(lockDB.Close(), rdb.Close(), db.Close()) }}
 	s.redis = rdb
 	if err = s.KV.Ping(ping); err != nil {
 		s.Close()

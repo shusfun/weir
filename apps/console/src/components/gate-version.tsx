@@ -11,7 +11,7 @@ export function gateLags(g: Gate) {
   return !!g.version && !!g.center_version && g.version !== g.center_version;
 }
 
-function legacyReadonlyInstallLock(g: Gate) {
+export function legacyReadonlyInstallLock(g: Gate) {
   const error = g.self_update?.error?.toLowerCase() ?? "";
   const lock = error.includes("install.lock") || error.includes("install lock") || error.includes("安装锁");
   const readonly = error.includes("read-only") || error.includes("readonly") || error.includes("只读");

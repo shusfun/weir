@@ -226,6 +226,11 @@ func (s *Server) gateBundle(c *gin.Context) {
 	}
 	exe, _, err := s.gateProgram(c.Request.Context(), c.Query("arch"))
 	if err != nil {
+		if errors.Is(err, errReleaseDownloading) {
+			c.Header("Retry-After", itoa(distributionRetryAfterSeconds))
+			failDetail(c, 503, "release_downloading", err.Error(), nil)
+			return
+		}
 		failDetail(c, 409, "architecture_unavailable", err.Error(), nil)
 		return
 	}

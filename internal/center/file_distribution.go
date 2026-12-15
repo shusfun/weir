@@ -22,6 +22,11 @@ type pacedFileResponse struct {
 	err    error
 }
 
+var (
+	distributionLockWait          = 10 * time.Second
+	distributionRetryAfterSeconds = 10
+)
+
 func (w *pacedFileResponse) Write(p []byte) (int, error) {
 	n, err := w.writer.Write(p)
 	w.bytes += int64(n)
@@ -48,7 +53,7 @@ func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*
 	ctx := c.Request.Context()
 	started := time.Now().UTC()
 	var sent int64
-	err := s.Store.Lock.Do(ctx, "center-file-distribution", func(ctx context.Context) error {
+	acquired, err := s.Store.Lock.TryDo(ctx, "center-file-distribution", distributionLockWait, func(ctx context.Context) error {
 		file, err := open(ctx)
 		if err != nil {
 			return err
@@ -79,11 +84,16 @@ func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*
 		}
 		return ctx.Err()
 	})
-	if err != nil && !c.Writer.Written() {
+	if !acquired && err == nil {
+		if !c.Writer.Written() {
+			c.Header("Retry-After", itoa(distributionRetryAfterSeconds))
+			failDetail(c, http.StatusServiceUnavailable, "distribution_busy", "中心正在向其他 VPS 分发程序或内核，请稍后重试", nil)
+		}
+	} else if err != nil && !c.Writer.Written() {
 		failInternal(c, 503, "distribution_unavailable", err)
 	}
 	result := "ok"
-	if err != nil || c.Writer.Status() >= 400 {
+	if !acquired || err != nil || c.Writer.Status() >= 400 {
 		result = "failed"
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)

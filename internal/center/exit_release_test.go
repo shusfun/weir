@@ -47,6 +47,11 @@ func (l *previewLockCounter) Do(context.Context, string, func(context.Context) e
 	return errors.New("preview attempted persistent lock")
 }
 
+func (l *previewLockCounter) TryDo(context.Context, string, time.Duration, func(context.Context) error) (bool, error) {
+	l.calls.Add(1)
+	return false, errors.New("preview attempted persistent lock")
+}
+
 func (l *previewLockCounter) HoldSession(context.Context, string, time.Duration, func(context.Context) error) error {
 	l.calls.Add(1)
 	return errors.New("preview attempted persistent lock")

@@ -190,7 +190,7 @@ func Pair(ctx context.Context, p Paths, center, token, name, caFile string, repl
 		if len(code) > 80 || strings.IndexFunc(code, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') }) >= 0 {
 			code = ""
 		}
-		return fmt.Errorf("pair rejected: %w code=%q request=%q trace=%q", statusError{resp.StatusCode}, code, resp.Header.Get("X-Request-Id"), resp.Header.Get("X-Trace-Id"))
+		return fmt.Errorf("pair rejected: %w code=%q request=%q trace=%q", statusError{code: resp.StatusCode}, code, resp.Header.Get("X-Request-Id"), resp.Header.Get("X-Trace-Id"))
 	}
 	var res contracts.PairResult
 	if err = json.NewDecoder(resp.Body).Decode(&res); err != nil || res.GateID <= 0 {
@@ -248,6 +248,14 @@ func LocalPair(ctx context.Context, p Paths, center, tokenFile string) error {
 	}
 }
 
-type statusError struct{ code int }
+type statusError struct {
+	code   int
+	detail string
+}
 
-func (e statusError) Error() string { return fmt.Sprintf("center HTTP %d", e.code) }
+func (e statusError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("center HTTP %d：%s", e.code, e.detail)
+	}
+	return fmt.Sprintf("center HTTP %d", e.code)
+}

@@ -90,6 +90,8 @@ const messages: Record<string, string> = {
  no_previous:"本机没有可切回的上一版本。",
  architecture_unavailable:"暂时拿不到这个架构的程序",
  release_unavailable:"暂时拿不到程序",
+ distribution_busy:"中心正在向其他 VPS 分发程序或内核，请稍后重试",
+ release_downloading:"中心正在后台准备程序包，请稍后重试",
  gate_not_found:"VPS 不存在或已撤销。",
  unknown_preset:"请选择一个协议方案。",
  cert_required:"这个节点需要证书。",

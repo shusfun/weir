@@ -49,7 +49,7 @@ func (h *helperClient) do(ctx context.Context, method, path string, body io.Read
 		if r, ok := out.(*ApplyResult); ok && r.Error != "" {
 			return errors.New(r.Error)
 		}
-		return statusError{resp.StatusCode}
+		return statusError{code: resp.StatusCode}
 	}
 	return nil
 }
