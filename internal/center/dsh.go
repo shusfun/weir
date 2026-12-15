@@ -1,6 +1,7 @@
 package center
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -8,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +26,9 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/shusfun/weir/internal/fetch"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
 )
 
@@ -46,16 +51,18 @@ type DSHSettings struct {
 
 // dshHost 是中心这一侧的 dsh 状态：期望状态、管理进程（开发环境由中心启动）与状态缓存。
 type dshHost struct {
-	mu      sync.Mutex
-	domain  string // 生效中的子域名（未启用时为空）
-	desired dsh.Desired
-	force   bool // 下次对账时换一个 Generation（手动重启）
-	agent   *exec.Cmd
-	started time.Time
-	mcp     *mcpServer
-	wake    chan struct{}
-	cache   dsh.AgentStatus
-	cacheAt time.Time
+	mu          sync.Mutex
+	domain      string // 生效中的子域名（未启用时为空）
+	domainErr   string // 存量非法域名阻塞原因（拒绝启动并暴露迁移提示）
+	consoleHost string // 最近一次已鉴权管理请求所见的控制台主机名
+	desired     dsh.Desired
+	force       bool // 下次对账时换一个 Generation（手动重启）
+	agent       *exec.Cmd
+	started     time.Time
+	mcp         *mcpServer
+	wake        chan struct{}
+	cache       dsh.AgentStatus
+	cacheAt     time.Time
 	// pluginNote 是插件没有加载的原因（版本未验证等）；verified 为真表示当前 dsh 版本在插件的已验证范围内。
 	pluginNote string
 	verified   bool
@@ -64,6 +71,26 @@ type dshHost struct {
 	// endpoint / jobRunner 只在测试中替换：假 dsh 的地址与启动令牌、假的任务执行。
 	endpoint  func() (string, string, bool)
 	jobRunner func(context.Context, dsh.JobRequest) (dsh.JobResult, error)
+}
+
+type dshRuntimeMeta struct {
+	Generation        int64
+	DesiredGeneration int64
+	Verified          bool
+	PluginLabel       string
+	PluginNote        string
+}
+
+func (s *Server) dshRuntimeMeta(agent dsh.AgentStatus) dshRuntimeMeta {
+	s.dsh.mu.Lock()
+	defer s.dsh.mu.Unlock()
+	return dshRuntimeMeta{
+		Generation:        agent.Generation,
+		DesiredGeneration: s.dsh.desired.Generation,
+		Verified:          s.dsh.verified,
+		PluginLabel:       s.dsh.desired.PluginLabel,
+		PluginNote:        s.dsh.pluginNote,
+	}
 }
 
 // dshLogger 记录对账失败（taskLog 自己加锁，测试会直接调用对账）。
@@ -168,16 +195,22 @@ func (s *Server) agentStatus() dsh.AgentStatus {
 	return st
 }
 
-// dshEndpoint 返回 dsh 的回环地址与启动令牌：只认心跳新鲜、与当前期望状态一致的运行中进程。
+// dshEndpoint 返回 dsh 的回环地址与启动令牌：只认心跳新鲜、与当前期望状态一致且域名无冲突的运行中进程。
 func (s *Server) dshEndpoint() (string, string, bool) {
+	s.dsh.mu.Lock()
+	blocked := s.dsh.domainErr != ""
+	s.dsh.mu.Unlock()
+	if blocked {
+		return "", "", false
+	}
 	if s.dsh.endpoint != nil {
 		return s.dsh.endpoint()
 	}
 	st := s.agentStatus()
 	s.dsh.mu.Lock()
-	want, domain := s.dsh.desired, s.dsh.domain
+	want, domain, blocked := s.dsh.desired, s.dsh.domain, s.dsh.domainErr != ""
 	s.dsh.mu.Unlock()
-	if st.State != "running" || st.Port <= 0 || st.Port > 65535 || st.Token == "" || time.Since(st.Heartbeat) > 30*time.Second ||
+	if blocked || st.State != "running" || st.Port <= 0 || st.Port > 65535 || st.Token == "" || time.Since(st.Heartbeat) > 30*time.Second ||
 		want.Generation == 0 || st.Generation != want.Generation || st.TrustedHost != domain {
 		return "", "", false
 	}
@@ -222,16 +255,26 @@ func (s *Server) superviseDSH(ctx context.Context) {
 	}
 }
 
-// reconcileDSH 把期望状态写给管理进程：启用、有子域名且版本已下载时运行 dsh，否则停止。
+// reconcileDSH 把期望状态写给管理进程：启用、有合规子域名且版本已下载时运行 dsh，否则停止。
 // 期望状态变化（或手动重启）时换一个 Generation，管理进程据此重启 dsh；失败重试由管理进程负责。
 func (s *Server) reconcileDSH(ctx context.Context) {
 	set := s.dshSettings(ctx)
 	domain := ""
+	var domainErr error
 	if set.Enabled {
-		domain = set.Domain
+		domainErr = s.dshSavedDomainError(ctx, set.Domain, "")
+		if domainErr == nil {
+			domain = strings.ToLower(strings.TrimSpace(set.Domain))
+		}
 	}
+	s.dshLogNote().note("dsh-domain", domainErr)
 	s.dsh.mu.Lock()
 	s.dsh.domain = domain
+	if domainErr != nil {
+		s.dsh.domainErr = domainErr.Error()
+	} else {
+		s.dsh.domainErr = ""
+	}
 	s.dsh.mu.Unlock()
 	if s.dsh.endpoint != nil || dsh.Supported() != nil {
 		return // 测试替身，或本机不能托管
@@ -252,9 +295,12 @@ func (s *Server) reconcileDSH(ctx context.Context) {
 		}
 		want = dsh.Desired{Namespace: "weir", Environment: dshEnvironment(), Version: set.Version, TrustedHost: domain, WebPatch: basePatch(url, m.webToken), AnalystPatch: analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
 			BackgroundProfiles: map[string]string{
-				"observation":       analystPatch(m.addr, m.observationToken),
-				"automatic-observe": analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
+				"observation":             analystPatch(m.addr, m.observationToken),
+				"automatic-observe":       analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
+				"edge-optimize":           edgeOptimizePatch(m.addr, m.observationToken),
+				"automatic-edge-optimize": edgeOptimizePatch(m.addr, dsh.BackgroundTokenPlaceholder),
 			},
+			Timezone:     *profile.Effective.Timezone,
 			Instructions: *profile.Effective.Instructions, MCPURL: url, MCPToken: m.webToken}
 		if meta, err := validatePlugin(profile.Effective.Plugin); err == nil {
 			want.Compatibility = &dsh.Compatibility{VerifiedRange: meta.Weir.DSH, OutOfRange: dsh.DegradeBaseOnly}
@@ -416,6 +462,7 @@ func (s *Server) stopAgent() {
 // errUnverifiedDSH：后台分析只在已验证的 dsh 版本上运行（它按工具 id 禁用工具，新版本改了 id 时禁用会悄悄失效）。
 var errUnverifiedDSH = errors.New("这个 dsh 版本还没验证，后台分析暂停；请更新并确认外置兼容配置")
 var errDSHAnalysisBusy = errors.New("background analysis capacity is occupied")
+var errDSHJobNotDispatched = errors.New("dsh job was not dispatched")
 
 // runDSHJob 把一次后台分析交给管理进程。
 func (s *Server) runDSHJob(ctx context.Context, task string) (dsh.Result, error) {
@@ -423,25 +470,43 @@ func (s *Server) runDSHJob(ctx context.Context, task string) (dsh.Result, error)
 }
 
 func (s *Server) runDSHProfile(ctx context.Context, task, profile string) (dsh.Result, error) {
+	res, _, err := s.runDSHProfileDispatch(ctx, task, profile)
+	return res, err
+}
+
+func (s *Server) runDSHProfileDispatch(ctx context.Context, task, profile string) (dsh.Result, bool, error) {
 	automatic := ctx.Value(automaticDraftKey{}) != nil
 	if automatic && profile == "observation" {
 		profile = "automatic-observe"
 	}
+	if automatic && profile == "edge-optimize" {
+		profile = "automatic-edge-optimize"
+	}
 	if _, err := s.aiProfile(ctx); err != nil {
 		s.pauseDSHAnalysis("AI 外置配置无效，后台分析暂停")
-		return dsh.Result{}, errors.New("AI 外置配置无效，后台分析暂停")
+		return dsh.Result{}, false, errors.New("AI 外置配置无效，后台分析暂停")
 	}
 	s.dsh.mu.Lock()
 	verified := s.dsh.verified || s.dsh.jobRunner != nil
 	s.dsh.mu.Unlock()
 	if !verified {
-		return dsh.Result{}, errUnverifiedDSH
+		return dsh.Result{}, false, errUnverifiedDSH
 	}
+	releaseBudget, dayKey, err := s.checkAndReserveAIRun(ctx, automatic, profile)
+	if err != nil {
+		return dsh.Result{}, false, err
+	}
+	reserved := true
+	defer func() {
+		if reserved {
+			releaseBudget()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	identity := randomHex(16)
 	const capacityKey = "dsh-analysis-capacity"
-	err := s.Store.Lock.Do(ctx, capacityKey, func(ctx context.Context) error {
+	err = s.Store.Lock.Do(ctx, capacityKey, func(ctx context.Context) error {
 		acquired, err := s.Store.KV.SetNX(ctx, capacityKey, identity, 7*time.Minute)
 		if err == nil && !acquired {
 			return errDSHAnalysisBusy
@@ -449,7 +514,7 @@ func (s *Server) runDSHProfile(ctx context.Context, task, profile string) (dsh.R
 		return err
 	})
 	if err != nil {
-		return dsh.Result{}, err
+		return dsh.Result{}, false, err
 	}
 	defer func() {
 		cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -468,35 +533,48 @@ func (s *Server) runDSHProfile(ctx context.Context, task, profile string) (dsh.R
 		if grant.EventID > 0 || automatic {
 			grant.RunID, grant.TraceID, grant.Until = identity, taskTrace(ctx), time.Now().UTC().Add(6*time.Minute)
 			grant.Automatic = automatic
-			if profile == "automatic-observe" {
+			if profile == "automatic-observe" || profile == "automatic-edge-optimize" {
 				grant.Observation = true
 			}
 			req.ToolToken = randomHex(32)
 			encoded, _ := json.Marshal(grant)
 			key := "security-run:" + digest(req.ToolToken)
 			if err = s.Store.KV.Set(ctx, key, string(encoded), 6*time.Minute); err != nil {
-				return dsh.Result{}, err
+				return dsh.Result{}, false, err
 			}
 			defer s.Store.KV.Del(context.WithoutCancel(ctx), key)
 		}
 	}
-	res, err := s.dshJob(ctx, req)
-	return res.Result, err
+	if err := ctx.Err(); err != nil {
+		return dsh.Result{}, false, err
+	}
+	res, dispatched, err := s.dispatchDSHJob(ctx, req)
+	if !dispatched {
+		return dsh.Result{}, false, err
+	}
+	reserved = false
+	s.recordDSHRunUsage(ctx, dayKey, res.Result, err)
+	return res.Result, true, err
 }
 
-// dshJob 把一个任务交给管理进程：写 control/jobs/<id>.json，等 status/jobs/<id>.json（最多 6 分钟或 ctx 结束）。
-func (s *Server) dshJob(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
+// dispatchDSHJob 把一个任务交给管理进程：写 control/jobs/<id>.json，等 status/jobs/<id>.json（最多 6 分钟或 ctx 结束）。
+// dispatched 表示任务是否已真正交付（测试替身未返回 errDSHJobNotDispatched，或控制文件已成功写出）。
+func (s *Server) dispatchDSHJob(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, bool, error) {
 	if req.TraceID == "" {
 		req.TraceID = taskTrace(ctx)
 	}
 	if s.dsh.jobRunner != nil {
-		return s.dsh.jobRunner(ctx, req)
+		res, err := s.dsh.jobRunner(ctx, req)
+		if errors.Is(err, errDSHJobNotDispatched) {
+			return dsh.JobResult{}, false, err
+		}
+		return res, true, err
 	}
 	l := s.dshLayout()
 	req.ID = randomToken(16)
 	path := filepath.Join(l.Control(), "jobs", req.ID+".json")
 	if err := dsh.WriteShared(path, req); err != nil {
-		return dsh.JobResult{}, err
+		return dsh.JobResult{}, false, fmt.Errorf("%w: %w", errDSHJobNotDispatched, err)
 	}
 	defer os.Remove(path)
 	out := filepath.Join(l.Status(), "jobs", req.ID+".json")
@@ -504,15 +582,15 @@ func (s *Server) dshJob(ctx context.Context, req dsh.JobRequest) (dsh.JobResult,
 	for time.Now().Before(deadline) {
 		var res dsh.JobResult
 		if dsh.ReadJSON(out, &res) == nil && res.ID == req.ID {
-			return res, nil
+			return res, true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return dsh.JobResult{}, ctx.Err()
+			return dsh.JobResult{}, true, ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
-	return dsh.JobResult{}, errors.New("dsh 任务超时")
+	return dsh.JobResult{}, true, errors.New("dsh 任务超时")
 }
 
 // mcpPatch 是接入 Weir 工具的 dsh 补丁层（dsh 窗口与后台分析共用这一行）。
@@ -592,7 +670,19 @@ const dshInstructions = `# Weir
 
 // analystPatch 是后台分析 profile：复用 Web 里保存的 Key，去掉一切能执行命令、写文件、联网的工具。
 func analystPatch(addr, token string) string {
-	disabled := []string{"tool-bash", "tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search", "tool-plugin-manager", "tool-working-directory", "tool-skill", "tool-subagent", "tool-subagent-fork", "tool-subagent-control", "tool-subagent-list-agents", "tool-workflow", "tool-web"}
+	return backgroundAnalystPatch(addr, token, false)
+}
+
+// edgeOptimizePatch 专供优选/直连优化后台分析使用，在保留命令/文件禁用的前提下放开原生 tool-web。
+func edgeOptimizePatch(addr, token string) string {
+	return backgroundAnalystPatch(addr, token, true)
+}
+
+func backgroundAnalystPatch(addr, token string, allowWeb bool) string {
+	disabled := []string{"tool-bash", "tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search", "tool-plugin-manager", "tool-working-directory", "tool-skill", "tool-subagent", "tool-subagent-fork", "tool-subagent-control", "tool-subagent-list-agents", "tool-workflow"}
+	if !allowWeb {
+		disabled = append(disabled, "tool-web")
+	}
 	var b strings.Builder
 	b.WriteString("# 由 Weir 生成：后台分析只用 Weir 的工具。\n")
 	for _, id := range []string{"credentials", "authorization", "deepseek-account"} {
@@ -601,14 +691,20 @@ func analystPatch(addr, token string) string {
 	for _, id := range disabled {
 		fmt.Fprintf(&b, "- id: %s\n  disabled: true\n", id)
 	}
+	if allowWeb {
+		b.WriteString("- id: tool-web\n  disabled: false\n  config:\n    search: true\n    fetch: true\n    searchTimeoutMs: 60000\n    fetchTimeoutMs: 30000\n")
+	}
 	b.WriteString(strings.Replace(mcpPatch(addr, token), "# 由 Weir 生成，每次启动覆盖。\n", "", 1))
 	return b.String()
 }
 
 func (s *Server) dshRoutes(admin *gin.RouterGroup) {
 	s.aiProfileRoutes(admin)
+	s.aiOptimizationRoutes(admin)
+	s.aiCostRoutes(admin)
 	admin.GET("/dsh", s.dshStatus)
 	admin.PUT("/dsh/settings", s.putDSHSettings)
+	admin.POST("/dsh/cf-dns", s.syncDSHCFDNS)
 	admin.GET("/dsh/releases", s.dshReleases)
 	admin.POST("/dsh/fetch", s.fetchDSH)
 	admin.PUT("/dsh/version", s.setDSHVersion)
@@ -620,7 +716,28 @@ func (s *Server) dshRoutes(admin *gin.RouterGroup) {
 
 // dshStatus 返回设置、管理进程报告的状态（不含启动令牌）与已下载的版本。
 func (s *Server) dshStatus(c *gin.Context) {
-	set := s.dshSettings(c.Request.Context())
+	ctx := c.Request.Context()
+	set := s.dshSettings(ctx)
+	reqHost := requestHost(c.Request)
+	if reqHost != "" && reqHost != strings.ToLower(strings.TrimSpace(set.Domain)) {
+		s.dsh.mu.Lock()
+		s.dsh.consoleHost = reqHost
+		s.dsh.mu.Unlock()
+	}
+	var domainErr error
+	if set.Enabled {
+		domainErr = s.dshSavedDomainError(ctx, set.Domain, reqHost)
+	}
+	if domainErr != nil {
+		s.dsh.mu.Lock()
+		changed := s.dsh.domainErr != domainErr.Error() || s.dsh.domain != ""
+		s.dsh.domain = ""
+		s.dsh.domainErr = domainErr.Error()
+		s.dsh.mu.Unlock()
+		if changed {
+			s.wakeDSH()
+		}
+	}
 	_, _, running := s.dshEndpoint()
 	agent := s.agentStatus()
 	st := agent.Status
@@ -631,6 +748,9 @@ func (s *Server) dshStatus(c *gin.Context) {
 		st.Logs = []string{}
 	}
 	switch {
+	case domainErr != nil:
+		running = false
+		st.State, st.Error = "failed", domainErr.Error()
 	case running:
 		st.State = "running"
 	case s.dsh.endpoint == nil && set.Enabled && set.Version != "" && time.Since(agent.Heartbeat) > 3*time.Minute:
@@ -652,22 +772,27 @@ func (s *Server) dshStatus(c *gin.Context) {
 	if installed == nil {
 		installed = []dsh.Installed{}
 	}
-	s.dsh.mu.Lock()
-	want, note := s.dsh.desired, s.dsh.pluginNote
-	s.dsh.mu.Unlock()
-	s.dsh.mu.Lock()
-	verified := s.dsh.verified
-	s.dsh.mu.Unlock()
-	plugin := gin.H{"label": want.PluginLabel, "note": note, "loaded": agent.Plugin, "error": agent.PluginError, "verified": verified}
+	meta := s.dshRuntimeMeta(agent)
+	plugin := gin.H{"label": meta.PluginLabel, "note": meta.PluginNote, "loaded": agent.Plugin, "error": agent.PluginError, "verified": meta.Verified}
 	waiting := ""
-	if !running {
+	if !running && domainErr == nil {
 		waiting = agent.Waiting
 	}
-	c.JSON(200, gin.H{"settings": set, "status": st, "waiting": waiting, "installed": installed, "unsupported": supported, "ready": running && s.dshDomain() != "", "plugin": plugin})
+	c.JSON(200, gin.H{
+		"settings":           set,
+		"status":             st,
+		"waiting":            waiting,
+		"installed":          installed,
+		"unsupported":        supported,
+		"ready":              domainErr == nil && running && s.dshDomain() != "",
+		"plugin":             plugin,
+		"generation":         meta.Generation,
+		"desired_generation": meta.DesiredGeneration,
+	})
 }
 
 // putDSHSettings 保存 dsh 的启用状态、地址与后台分析开关。
-// 地址必须与当前控制台同站、不同源。
+// 地址必须与当前控制台同站、不同源，且生产域名不允许同主机不同端口。
 func (s *Server) putDSHSettings(c *gin.Context) {
 	var req struct {
 		Enabled     bool   `json:"enabled"`
@@ -677,9 +802,10 @@ func (s *Server) putDSHSettings(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
+	ctx := c.Request.Context()
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	if domain != "" {
-		if err := checkDSHDomain(domain, requestHost(c.Request)); err != nil {
+		if err := s.validateDSHDomainAgainstConsole(ctx, domain, requestHost(c.Request)); err != nil {
 			failDetail(c, 400, "invalid_dsh_domain", err.Error(), nil)
 			return
 		}
@@ -688,45 +814,273 @@ func (s *Server) putDSHSettings(c *gin.Context) {
 		failDetail(c, 400, "invalid_dsh_domain", "启用前请填写 dsh 子域名", nil)
 		return
 	}
-	ctx := c.Request.Context()
 	set := s.dshSettings(ctx)
 	set.Enabled, set.Domain, set.AutoAnalyze = req.Enabled, domain, req.AutoAnalyze
 	if err := s.saveDSHSettings(ctx, set); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
+	s.dsh.mu.Lock()
+	s.dsh.domainErr = ""
+	if h := requestHost(c.Request); h != "" && h != domain {
+		s.dsh.consoleHost = h
+	}
+	s.dsh.mu.Unlock()
 	s.audit(c, "dsh.settings", domain, "ok")
 	c.JSON(200, gin.H{"settings": set})
 }
 
-// checkDSHDomain：合法主机名（可带端口），与控制台不同源但同站（同一注册域，或同一 IP / localhost 的不同端口）。
+func dshHostOnly(h string) string {
+	h = strings.ToLower(strings.TrimSpace(h))
+	if h == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.Trim(h, "[]")
+	return strings.TrimRight(h, ".")
+}
+
+func isProductionDSHHost(host string) bool {
+	h := dshHostOnly(host)
+	return h != "" && net.ParseIP(h) == nil && h != "localhost" && !strings.HasSuffix(h, ".localhost")
+}
+
+func dshSite(h string) string {
+	h = dshHostOnly(h)
+	if net.ParseIP(h) != nil || !strings.Contains(h, ".") {
+		return h
+	}
+	if s, err := publicsuffix.EffectiveTLDPlusOne(h); err == nil {
+		return s
+	}
+	return h
+}
+
+// checkDSHDomain：合法主机名（可带端口），与控制台不同源但同站；非 IP 且非 localhost/.localhost 的生产域名禁止同主机不同端口。
 func checkDSHDomain(domain, console string) error {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	console = strings.ToLower(strings.TrimSpace(console))
 	if !validHost(domain) || strings.ContainsAny(domain, "[]") {
 		return errors.New("子域名格式无效")
 	}
 	if domain == console {
 		return errors.New("dsh 子域名不能与控制台地址相同")
 	}
-	hostOnly := func(h string) string {
-		if host, _, err := net.SplitHostPort(h); err == nil {
-			return host
-		}
-		return h
+	a, b := dshHostOnly(domain), dshHostOnly(console)
+	if a == "" || b == "" {
+		return errors.New("子域名格式无效")
 	}
-	a, b := hostOnly(domain), hostOnly(console)
-	site := func(h string) string {
-		if net.ParseIP(h) != nil || !strings.Contains(h, ".") {
-			return h
-		}
-		if s, err := publicsuffix.EffectiveTLDPlusOne(h); err == nil {
-			return s
-		}
-		return h
+	if isProductionDSHHost(a) && a == b {
+		return fmt.Errorf("生产域名不支持同主机不同端口（浏览器按主机名共享 Cookie，无法隔离会话）；请改用独立子域名（例如 dsh.%s）", dshSite(b))
 	}
-	if site(a) != site(b) {
-		return fmt.Errorf("dsh 子域名必须与控制台 %s 属于同一站点（例如 k3f9x2.%s）", b, site(b))
+	if dshSite(a) != dshSite(b) {
+		return fmt.Errorf("dsh 子域名必须与控制台 %s 属于同一站点（例如 k3f9x2.%s）", b, dshSite(b))
 	}
 	return nil
+}
+
+func (s *Server) validateDSHDomainAgainstConsole(ctx context.Context, domain, reqHost string) error {
+	if err := checkDSHDomain(domain, reqHost); err != nil {
+		return err
+	}
+	if origin := s.centerOrigin(ctx); origin != "" {
+		if u, err := url.Parse(origin); err == nil && u.Host != "" {
+			if err := checkDSHDomain(domain, u.Host); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) dshSavedDomainError(ctx context.Context, domain, reqHost string) error {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if domain == "" {
+		return nil
+	}
+	a := dshHostOnly(domain)
+	if !isProductionDSHHost(a) {
+		return nil
+	}
+	var candidates []string
+	if origin := s.centerOrigin(ctx); origin != "" {
+		if u, err := url.Parse(origin); err == nil && u.Host != "" {
+			candidates = append(candidates, u.Host)
+		}
+	}
+	if reqHost != "" {
+		candidates = append(candidates, reqHost)
+	}
+	s.dsh.mu.Lock()
+	ch := s.dsh.consoleHost
+	s.dsh.mu.Unlock()
+	if ch != "" {
+		candidates = append(candidates, ch)
+	}
+	for _, cand := range candidates {
+		b := dshHostOnly(cand)
+		if b != "" && a == b {
+			return fmt.Errorf("当前保存的 dsh 地址 %s 与控制台共用同一生产域名 %s（同主机不同端口会共享 Cookie，无法隔离会话），已拒绝启动 dsh；请改为独立子域名（例如 dsh.%s）后保存", domain, b, dshSite(b))
+		}
+	}
+	return nil
+}
+
+var errCenterPublicIPUnavailable = errors.New("center_public_ip_unavailable")
+
+func (s *Server) resolveCenterPublicIP(ctx context.Context, reqHost string) (string, error) {
+	var candidates []string
+	if origin := s.centerOrigin(ctx); origin != "" {
+		if u, err := url.Parse(origin); err == nil && u.Host != "" {
+			candidates = append(candidates, u.Host)
+		}
+	}
+	if reqHost != "" {
+		candidates = append(candidates, reqHost)
+	}
+	for _, cand := range candidates {
+		h := dshHostOnly(cand)
+		if h == "" || isLoopbackOrUnspecifiedHost(h) {
+			continue
+		}
+		if ip, err := resolveCFOriginIP(ctx, "", h); err == nil {
+			return ip.String(), nil
+		}
+	}
+	if s.Store != nil {
+		if gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).Order(gate.ByID()).All(ctx); err == nil {
+			for _, g := range gates {
+				if !colocated(g) || strings.TrimSpace(g.PublicHost) == "" {
+					continue
+				}
+				if ip, err := resolveCFOriginIP(ctx, "", g.PublicHost); err == nil {
+					return ip.String(), nil
+				}
+			}
+		}
+	}
+	if addrs, err := localInterfaceAddrs(); err == nil {
+		var v4, v6 string
+		multiV4, multiV6 := false, false
+		for _, addr := range addrs {
+			ipn, ok := addr.(*net.IPNet)
+			if !ok || !publicAddr(ipn.IP) || cloudflareIP(ipn.IP) {
+				continue
+			}
+			ipStr := ipn.IP.String()
+			if ipn.IP.To4() != nil {
+				if v4 == "" {
+					v4 = ipStr
+				} else if v4 != ipStr {
+					multiV4 = true
+				}
+			} else {
+				if v6 == "" {
+					v6 = ipStr
+				} else if v6 != ipStr {
+					multiV6 = true
+				}
+			}
+		}
+		if v4 != "" && !multiV4 {
+			return v4, nil
+		}
+		if v6 != "" && !multiV6 {
+			return v6, nil
+		}
+	}
+	return "", errCenterPublicIPUnavailable
+}
+
+// syncDSHCFDNS 为 dsh 域名在 Cloudflare 上创建/更新 Proxied:false 灰云解析记录（CF 严格可选）。
+func (s *Server) syncDSHCFDNS(c *gin.Context) {
+	var req struct {
+		Domain string `json:"domain"`
+	}
+	const maxBody = 32 << 10
+	rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBody+1))
+	if err != nil || len(rawBody) > maxBody {
+		failure(c, 400, "invalid_request")
+		return
+	}
+	if trimmed := bytes.TrimSpace(rawBody); len(trimmed) > 0 {
+		if err := contracts.DecodeStrict(trimmed, &req, maxBody); err != nil {
+			failure(c, 400, "invalid_request")
+			return
+		}
+	}
+	ctx := c.Request.Context()
+	a, err := s.readCFAccount(ctx)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	if !a.Enabled || a.ZoneID == "" || a.ZoneName == "" {
+		failDetail(c, 422, "cf_not_enabled", "Cloudflare DNS 托管未启用（可继续手动配置 DNS）", nil)
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(req.Domain))
+	if domain == "" {
+		domain = strings.ToLower(strings.TrimSpace(s.dshSettings(ctx).Domain))
+	}
+	if domain == "" {
+		failDetail(c, 400, "invalid_dsh_domain", "请先填写或保存 dsh 子域名", nil)
+		return
+	}
+	reqHost := requestHost(c.Request)
+	if err := s.validateDSHDomainAgainstConsole(ctx, domain, reqHost); err != nil {
+		failDetail(c, 400, "invalid_dsh_domain", err.Error(), nil)
+		return
+	}
+	host := dshHostOnly(domain)
+	zoneName := normalizeEdgeAddr(a.ZoneName)
+	label, inZone := strings.CutSuffix(host, "."+zoneName)
+	validSub := inZone && label != "" && len(host) <= 253
+	if validSub {
+		for _, part := range strings.Split(label, ".") {
+			if !cfDNSLabel(part) {
+				validSub = false
+				break
+			}
+		}
+	}
+	if !validSub {
+		failDetail(c, 422, "cf_domain_out_of_zone", fmt.Sprintf("域名 %s 不在当前 Cloudflare Zone（%s）范围内", host, a.ZoneName), nil)
+		return
+	}
+	ip, err := s.resolveCenterPublicIP(ctx, reqHost)
+	if err != nil {
+		failDetail(c, 422, "center_public_ip_unavailable", "无法解析中心公网 IP，请在 Cloudflare 手动添加灰云解析记录", nil)
+		return
+	}
+	record, err := s.ensureCFGreyHostRecord(ctx, host, ip)
+	if err != nil {
+		switch {
+		case errors.Is(err, errCFUnconfigured):
+			failDetail(c, 422, "cf_not_enabled", "Cloudflare DNS 托管未启用（可继续手动配置 DNS）", nil)
+		case errors.Is(err, errCFHostOutOfZone):
+			failDetail(c, 422, "cf_domain_out_of_zone", fmt.Sprintf("域名 %s 不在当前 Cloudflare Zone（%s）范围内", host, a.ZoneName), nil)
+		case errors.Is(err, errCFRecordConflict):
+			failure(c, 409, "cf_record_conflict")
+		default:
+			failCF(c, err)
+		}
+		return
+	}
+	s.audit(c, "dsh.cf-dns", host, "ok")
+	proxied := false
+	if record.Proxied != nil {
+		proxied = *record.Proxied
+	}
+	c.JSON(200, gin.H{
+		"record_id": record.ID,
+		"hostname":  firstNonEmpty(record.Name, host),
+		"type":      record.Type,
+		"ip":        firstNonEmpty(record.Content, ip),
+		"proxied":   proxied,
+	})
 }
 
 // frameSite 是控制台 CSP frame-src 允许的来源：控制台所在站点的全部子域名（如 https://*.example.com:*）。
@@ -878,38 +1232,122 @@ func (s *Server) restartDSH(c *gin.Context) {
 
 // dshTicket 给 dsh 窗口签发一次性票据（60 秒），绑定当前管理员会话与控制台来源。
 func (s *Server) dshTicket(c *gin.Context) {
+	var req struct {
+		Drawer string `json:"drawer"`
+	}
+	const maxTicketBody = 4 << 10
+	rawBody, readErr := io.ReadAll(io.LimitReader(c.Request.Body, maxTicketBody+1))
+	if readErr != nil || len(rawBody) > maxTicketBody {
+		failure(c, 400, "invalid_request")
+		return
+	}
+	if trimmed := bytes.TrimSpace(rawBody); len(trimmed) > 0 {
+		if err := contracts.DecodeStrict(trimmed, &req, maxTicketBody); err != nil {
+			failure(c, 400, "invalid_request")
+			return
+		}
+	}
+	drawer := strings.TrimSpace(req.Drawer)
+	if drawer != "" && !drawerIDPattern.MatchString(drawer) {
+		failure(c, 400, "invalid_drawer")
+		return
+	}
+	ctx := c.Request.Context()
+	traceID := c.GetString("trace_id")
+	if traceID == "" {
+		traceID = taskTrace(ctx)
+	}
+	meta := s.dshRuntimeMeta(s.agentStatus())
 	domain := s.dshDomain()
 	if domain == "" {
+		slog.Warn("dsh ticket issue failed",
+			"trace_id", traceID,
+			"drawer", drawer,
+			"generation", meta.Generation,
+			"desired_generation", meta.DesiredGeneration,
+			"ready", false,
+			"reason", "dsh_not_enabled",
+		)
 		failure(c, 409, "dsh_not_enabled")
 		return
 	}
 	if _, _, ok := s.dshEndpoint(); !ok {
+		slog.Warn("dsh ticket issue failed",
+			"trace_id", traceID,
+			"drawer", drawer,
+			"generation", meta.Generation,
+			"desired_generation", meta.DesiredGeneration,
+			"ready", false,
+			"reason", "dsh_not_running",
+		)
 		failure(c, 503, "dsh_not_running")
 		return
 	}
 	t := randomToken(32)
-	b, _ := json.Marshal(dshGrant{UserID: c.GetInt("user_id"), SessionKey: c.GetString("session_key"), Origin: requestOrigin(c.Request)})
-	if err := s.Store.KV.Set(c.Request.Context(), "dsh-ticket:"+digest(t), string(b), time.Minute); err != nil {
+	ticketHash := digest(t)
+	now := time.Now().UTC()
+	sessKey := c.GetString("session_key")
+	b, _ := json.Marshal(dshGrant{
+		UserID:     c.GetInt("user_id"),
+		SessionKey: sessKey,
+		Origin:     requestOrigin(c.Request),
+		TraceID:    traceID,
+		Drawer:     drawer,
+		IssuedAt:   now,
+		TicketHash: ticketHash,
+	})
+	if err := s.Store.KV.Set(ctx, "dsh-ticket:"+ticketHash, string(b), time.Minute); err != nil {
 		failInternal(c, 503, "dsh_ticket_unavailable", err)
 		return
 	}
+	s.saveDSHDiag(ctx, ticketHash, dshTicketDiag{
+		SessionKey: sessKey,
+		TraceID:    traceID,
+		Drawer:     drawer,
+		IssuedAt:   now,
+		Reached:    false,
+		Stage:      "issued",
+	})
+	slog.Info("dsh ticket issued",
+		"trace_id", traceID,
+		"drawer", drawer,
+		"generation", meta.Generation,
+		"desired_generation", meta.DesiredGeneration,
+		"ready", true,
+	)
 	s.audit(c, "dsh.open", "", "ok")
-	c.JSON(200, gin.H{"url": requestScheme(c.Request) + "://" + domain + dshOpenPath + "?t=" + t})
+	c.JSON(200, gin.H{"url": requestScheme(c.Request) + "://" + domain + dshOpenPath + "?t=" + t, "trace_id": traceID})
 }
 
-// dshTicketCheck 检查当前管理员刚签发的一次性票据是否已通过浏览器 iframe 抵达 dsh 子域名网关（用于前端反代连通自检）。
+// dshTicketCheck 检查当前管理员刚签发的一次性票据是否已通过浏览器 iframe 抵达 dsh 子域名网关并返回阶段诊断。
 func (s *Server) dshTicketCheck(c *gin.Context) {
 	t := c.Query("t")
 	if len(t) != 64 {
 		failure(c, 400, "invalid_ticket")
 		return
 	}
-	sess, ok, err := s.Store.KV.Get(c.Request.Context(), "dsh-opened:"+digest(t))
+	raw, ok, err := s.Store.KV.Get(c.Request.Context(), dshDiagKey(digest(t)))
 	if err != nil {
 		failInternal(c, 503, "dsh_ticket_unavailable", err)
 		return
 	}
-	c.JSON(200, gin.H{"reached": ok && sess == c.GetString("session_key")})
+	if !ok {
+		c.JSON(200, gin.H{"reached": false})
+		return
+	}
+	var diag dshTicketDiag
+	if json.Unmarshal([]byte(raw), &diag) != nil || diag.SessionKey != c.GetString("session_key") {
+		c.JSON(200, gin.H{"reached": false})
+		return
+	}
+	c.JSON(200, gin.H{
+		"reached":     diag.Reached,
+		"trace_id":    diag.TraceID,
+		"stage":       diag.Stage,
+		"reason":      diag.Reason,
+		"ms":          diag.MS,
+		"status_code": diag.StatusCode,
+	})
 }
 
 //go:embed dshskills

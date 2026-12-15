@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -41,6 +42,7 @@ type Desired struct {
 	WebPatch           string            `json:"web_patch"`     // 宿主基础预设，插件不可用时仍启用
 	AnalystPatch       string            `json:"analyst_patch"` // 后台分析 profile
 	BackgroundProfiles map[string]string `json:"background_profiles,omitempty"`
+	Timezone           string            `json:"timezone,omitempty"`
 	Instructions       string            `json:"instructions"` // 写入 $DSH_HOME/AGENTS.md 的宿主说明
 	// 插件：PluginDir 是中心持有的插件目录（runtime/plugins/ 下，dsh 只读）；为空表示不加载插件。
 	// 插件补丁里的 MCP 地址与令牌是占位符，由管理进程用 MCPURL / MCPToken 填入后写到 state/ 下。
@@ -200,8 +202,11 @@ type agent struct {
 	pluginErr           string
 	compatibilityReason string
 	// waitSince 是开始等中心的时刻：期望状态里的 MCP 地址连不上（中心重启后还没写新的期望状态）。
-	waitSince time.Time
-	waitWhy   string
+	waitSince     time.Time
+	waitWhy       string
+	usageMu       sync.Mutex
+	lastUsageScan time.Time
+	lastUsageTZ   string
 }
 
 // mcpWaitLimit 之后仍连不上中心的 MCP，把等待当作错误显示：中心正常运行时几秒内就会写新的期望状态。
@@ -322,6 +327,11 @@ func (a *agent) step(ctx context.Context) {
 	}
 	a.writeStatus()
 	a.jobs(ctx)
+	if a.lastUsageScan.IsZero() || time.Since(a.lastUsageScan) >= 30*time.Second || a.lastUsageTZ != d.Timezone {
+		a.lastUsageScan = time.Now()
+		a.lastUsageTZ = d.Timezone
+		a.refreshWebUsage(d.Timezone, time.Now())
+	}
 }
 
 func (a *agent) fail(msg string) {
@@ -492,7 +502,7 @@ func runRequestedJob(ctx context.Context, path string, run func(context.Context)
 func (a *agent) runJob(ctx context.Context, d Desired, req JobRequest) Result {
 	patch, ns := d.AnalystPatch, namespace(d.Namespace)
 	if req.Profile != "" {
-		if !ValidNamespace(req.Profile) || len(req.Profile) > 20 {
+		if !ValidNamespace(req.Profile) || len(req.Profile) > 30 || len(ns)+1+len(req.Profile) > 39 {
 			return Result{State: "failed", Error: "invalid background profile"}
 		}
 		patch, ns = d.BackgroundProfiles[req.Profile], ns+"-"+req.Profile
@@ -524,6 +534,16 @@ func (a *agent) runJob(ctx context.Context, d Desired, req JobRequest) Result {
 	res, err := job.Run(ctx, req.Task)
 	if err != nil {
 		res.Error = err.Error()
+	}
+	if res.SessionID != "" {
+		a.recordHeadlessSession(res.SessionID, time.Now())
+		if res.Model == "" {
+			res.Model = findHeadlessSessionModel(a.l.State(), res.SessionID)
+		}
+		a.refreshWebUsage(d.Timezone, time.Now())
+	}
+	if res.Model == "" {
+		res.Model = ReadDefaultWebModel(a.l.State())
 	}
 	if req.ToolToken != "" {
 		res.Error = strings.ReplaceAll(res.Error, req.ToolToken, "<redacted>")

@@ -144,8 +144,13 @@ func (s *Server) runOpsAuto(ctx context.Context, r *opsRecord) {
 	r.Conclusion, r.ToolCalls = redactText(clipRunes(res.Final, 2000)), res.ToolCalls
 	if err != nil {
 		reason := "dsh 未完成：" + err.Error()
-		if errors.Is(err, errDSHAnalysisBusy) {
+		switch {
+		case errors.Is(err, errDSHAnalysisBusy):
 			reason = "dsh 正在做其他分析，这次没有起草"
+		case errors.Is(err, errAIBudgetExceeded):
+			reason = "AI 预算或每日自动运行上限已达，这次没有起草"
+		case errors.Is(err, errAIAutoCooldown):
+			reason = "AI 自动运行冷却中，这次没有起草"
 		}
 		s.finishOps(ctx, r, "unknown", reason)
 		return

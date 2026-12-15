@@ -191,27 +191,55 @@ func (s *Server) currentGateOpsText(ctx context.Context, d *Draft) (string, erro
 }
 
 type edgePathEvidence struct {
-	EntryID string     `json:"edge_entry_id,omitempty"`
-	Enabled bool       `json:"enabled"`
-	Status  string     `json:"status"`
-	TCP     string     `json:"tcp"`
-	UDP     string     `json:"udp"`
-	Latency *int64     `json:"latency_ms"`
-	P90     *float64   `json:"p90_bps"`
-	At      *time.Time `json:"tested_at"`
+	EntryID  string     `json:"edge_entry_id,omitempty"`
+	Enabled  bool       `json:"enabled"`
+	Standby  bool       `json:"standby,omitempty"`
+	Status   string     `json:"status"`
+	TCP      string     `json:"tcp"`
+	UDP      string     `json:"udp"`
+	Latency  *int64     `json:"latency_ms"`
+	ProbeBps *float64   `json:"probe_bps,omitempty"`
+	P90      *float64   `json:"p90_bps"`
+	At       *time.Time `json:"tested_at"`
 }
 
 type edgeNodeEvidence struct {
-	NodeID  int                `json:"node_id"`
-	GateID  int                `json:"gate_id"`
-	PoolID  *int               `json:"edge_pool_id"`
-	Direct  edgePathEvidence   `json:"direct"`
-	Entries []edgePathEvidence `json:"entries"`
+	NodeID            int                `json:"node_id"`
+	GateID            int                `json:"gate_id"`
+	PoolID            *int               `json:"edge_pool_id"`
+	CFDNSHostname     string             `json:"cf_dns_hostname,omitempty"`
+	PeerMedianLatency *int64             `json:"peer_median_latency_ms,omitempty"`
+	Direct            edgePathEvidence   `json:"direct"`
+	Entries           []edgePathEvidence `json:"entries"`
+}
+
+func maskHostname(host string) string {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return ""
+	}
+	norm := normalizeEdgeAddr(trimmed)
+	if norm == "" {
+		return "<redacted:" + digest(trimmed)[:8] + ">"
+	}
+	prefix := "***"
+	if first, _, ok := strings.Cut(norm, "."); ok && len(first) >= 4 {
+		prefix = first[:1] + "***"
+	}
+	return prefix + ".<redacted:" + digest(norm)[:8] + ">"
+}
+
+func probeDownloadBps(result *nodeTestResult) *float64 {
+	if result == nil || result.TCP.Status != "passed" || result.TCP.Bytes <= 0 || result.TCP.LatencyMS <= 0 {
+		return nil
+	}
+	bps := float64(result.TCP.Bytes) * 1000.0 / float64(result.TCP.LatencyMS)
+	return &bps
 }
 
 func edgeEvidence(id string, enabled bool, result *nodeTestResult, rate *float64) edgePathEvidence {
-	v := edgePathEvidence{EntryID: id, Enabled: enabled, Status: "unknown", TCP: "unknown", UDP: "unknown", P90: rate}
-	if result == nil || !enabled || result.At.IsZero() || time.Since(result.At) > rateWindow {
+	v := edgePathEvidence{EntryID: id, Enabled: enabled, Standby: id != "" && !enabled, Status: "unknown", TCP: "unknown", UDP: "unknown", P90: rate}
+	if result == nil || result.At.IsZero() || time.Since(result.At) > rateWindow {
 		return v
 	}
 	v.At = &result.At
@@ -223,7 +251,45 @@ func edgeEvidence(id string, enabled bool, result *nodeTestResult, rate *float64
 	if result.TCP.Status == "passed" && result.TCP.LatencyMS > 0 {
 		v.Latency = &result.TCP.LatencyMS
 	}
+	v.ProbeBps = probeDownloadBps(result)
 	return v
+}
+
+func (s *Server) edgePeerMedianLatency(ctx context.Context, n *ent.Node, pool *ent.EdgePool, excludeIDs ...string) *int64 {
+	if n == nil || pool == nil || !n.Enabled {
+		return nil
+	}
+	excluded := map[string]bool{}
+	for _, id := range excludeIDs {
+		if id != "" {
+			excluded[id] = true
+		}
+	}
+	var latencies []int64
+	for _, entry := range pool.Entries {
+		if !entry.Enabled || excluded[entry.ID] {
+			continue
+		}
+		res := s.loadEdgeNodeTest(ctx, n, entry)
+		if res == nil || res.At.IsZero() || time.Since(res.At) > rateWindow {
+			continue
+		}
+		if res.External == "passed" && res.TCP.Status == "passed" && res.TCP.LatencyMS > 0 {
+			latencies = append(latencies, res.TCP.LatencyMS)
+		}
+	}
+	if len(latencies) == 0 {
+		return nil
+	}
+	slices.Sort(latencies)
+	var median int64
+	mid := len(latencies) / 2
+	if len(latencies)%2 == 1 {
+		median = latencies[mid]
+	} else {
+		median = (latencies[mid-1] + latencies[mid]) / 2
+	}
+	return &median
 }
 
 func (s *Server) modelEdgePools(ctx context.Context) (any, error) {
@@ -262,7 +328,19 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, entryID string)
 	if r := direct[nodeID]; r.known() {
 		directP90 = &r.P90
 	}
-	v := edgeNodeEvidence{NodeID: n.ID, GateID: n.GateID, PoolID: n.EdgePoolID, Direct: edgeEvidence("", n.EdgeMode != "edge" && n.Enabled, s.loadNodeTest(ctx, n), directP90), Entries: []edgePathEvidence{}}
+	var directProbe *nodeTestResult
+	if n.Enabled && n.EdgeMode != "edge" {
+		directProbe = s.loadNodeTest(ctx, n)
+	}
+	v := edgeNodeEvidence{
+		NodeID:            n.ID,
+		GateID:            n.GateID,
+		PoolID:            n.EdgePoolID,
+		CFDNSHostname:     maskHostname(s.gateCFDNSHostname(ctx, n.GateID)),
+		PeerMedianLatency: s.edgePeerMedianLatency(ctx, n, pool, entryID),
+		Direct:            edgeEvidence("", n.EdgeMode != "edge" && n.Enabled, directProbe, directP90),
+		Entries:           []edgePathEvidence{},
+	}
 	if pool != nil {
 		rates, err := s.edgeRates(ctx, n.ID)
 		if err != nil {
@@ -276,7 +354,11 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, entryID string)
 			if rate, ok := rates[entry.ID]; ok {
 				p90 = &rate
 			}
-			v.Entries = append(v.Entries, edgeEvidence(entry.ID, entry.Enabled && n.Enabled, s.loadEdgeNodeTest(ctx, n, entry), p90))
+			var probeRes *nodeTestResult
+			if n.Enabled {
+				probeRes = s.loadEdgeNodeTest(ctx, n, entry)
+			}
+			v.Entries = append(v.Entries, edgeEvidence(entry.ID, entry.Enabled && n.Enabled, probeRes, p90))
 		}
 	}
 	return v, nil
@@ -309,11 +391,23 @@ func (s *Server) currentEdgeOpsText(ctx context.Context, d *Draft) (string, erro
 	return string(b), err
 }
 
-func edgeImproved(before, after edgePathEvidence) bool {
-	if after.Status != "passed" || after.Latency == nil {
+func edgeImproved(before, after edgePathEvidence, peerMedianLatency *int64) bool {
+	if after.Status != "passed" || (after.Latency == nil && (after.ProbeBps == nil || *after.ProbeBps <= 0)) {
 		return false
 	}
-	return before.Status == "failed" || before.Status == "passed" && before.Latency != nil && *after.Latency < *before.Latency
+	if before.Status == "failed" {
+		return true
+	}
+	if before.ProbeBps != nil && *before.ProbeBps > 0 && after.ProbeBps != nil && *after.ProbeBps > 0 {
+		return *after.ProbeBps > *before.ProbeBps
+	}
+	if after.Latency == nil || *after.Latency <= 0 {
+		return false
+	}
+	if before.Status == "passed" && before.Latency != nil && *before.Latency > 0 {
+		return *after.Latency < *before.Latency
+	}
+	return peerMedianLatency != nil && *peerMedianLatency > 0 && *after.Latency <= *peerMedianLatency
 }
 
 func edgeRetestEntries(st *DraftStep, pool *ent.EdgePool) []contracts.EdgePoolEntry {
@@ -396,7 +490,11 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 				if after.Status != "passed" {
 					return "节点 #" + itoa(n.ID) + " 仍有入口实测未通过", true
 				}
-				changed = changed || edgeImproved(base, after)
+				peerMedian := previous.PeerMedianLatency
+				if peerMedian == nil {
+					peerMedian = s.edgePeerMedianLatency(ctx, n, pool, base.EntryID, entry.ID)
+				}
+				changed = changed || edgeImproved(base, after, peerMedian)
 			}
 			if !changed {
 				return "节点 #" + itoa(n.ID) + " 未证实延迟或连通性改善", true

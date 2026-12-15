@@ -1,4 +1,4 @@
-// Cloudflare 账号托管与 DNS-01 泛域名证书设置组件（系统设置「域名与证书」弹窗与页内通用）。
+// Cloudflare 账号托管、一级子域名与按 VPS 精确证书设置组件（系统设置「域名与证书」弹窗与页内通用）。
 // API Token 留空提交时不发送该键，保留服务端已存凭据；绝不把 Token 原文回传给前端或 dsh 上下文。
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -30,8 +30,10 @@ import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { useDraft } from "../lib/dirty";
 import { date } from "../lib/models";
+import { formatHost, usePrivacy } from "../lib/privacy";
 import { useQuery } from "../lib/query";
 import { State } from "./feedback";
+import { JobLine, latestJob, useJobs, useStartedJob } from "./job";
 import { ObjectLink } from "./object-link";
 import { Section } from "./system-settings";
 import { ActionsWait, WaitText } from "./wait";
@@ -39,12 +41,37 @@ import { ActionsWait, WaitText } from "./wait";
 export interface CloudflareManagedRecord {
   hostname?: string;
   record_id?: string;
+  type?: string;
   ip?: string;
   gate_id?: number;
   gate_name?: string;
   orphaned?: boolean;
+  legacy?: boolean;
   manual_origin?: boolean;
+  stale_record_ids?: string[];
+  cert_id?: number | null;
+  cert_health?: string | null;
+  cert_not_after?: string | null;
   updated_at?: string;
+}
+
+export interface CloudflareLegacyRecord {
+  gate_id: number;
+  gate_name?: string;
+  hostname: string;
+  target_hostname?: string;
+  record_id?: string;
+  orphaned?: boolean;
+}
+
+export interface CloudflareStaleRecord {
+  gate_id: number;
+  gate_name?: string;
+  hostname?: string;
+  record_id?: string;
+  stale_record_ids?: string[];
+  stale_count?: number;
+  orphaned?: boolean;
 }
 
 export interface CloudflareSettings {
@@ -60,7 +87,28 @@ export interface CloudflareSettings {
   managed_records_count?: number | null;
   orphaned_records_count?: number | null;
   managed_records?: Record<string, CloudflareManagedRecord> | null;
+  migration_pending?: boolean;
+  legacy_records?: CloudflareLegacyRecord[] | null;
+  stale_records_count?: number | null;
+  stale_records?: CloudflareStaleRecord[] | null;
   last_error?: string | null;
+}
+
+export function countCloudflareStaleRecords(value: CloudflareSettings): number {
+  if (typeof value.stale_records_count === "number") {
+    return Math.max(0, Math.trunc(value.stale_records_count));
+  }
+  if (Array.isArray(value.stale_records)) {
+    return value.stale_records.reduce((sum, item) => {
+      if (Array.isArray(item.stale_record_ids)) return sum + item.stale_record_ids.length;
+      if (typeof item.stale_count === "number") return sum + Math.max(0, Math.trunc(item.stale_count));
+      return sum + 1;
+    }, 0);
+  }
+  return Object.values(value.managed_records ?? {}).reduce(
+    (sum, rec) => sum + (rec.stale_record_ids?.length ?? 0),
+    0,
+  );
 }
 
 interface CloudflareZoneOption {
@@ -77,15 +125,7 @@ interface CloudflareTestResponse {
   error?: string;
 }
 
-interface WildcardIssueResponse {
-  cert_id?: number;
-  domain?: string;
-  not_after?: string;
-  health?: string;
-  settings?: CloudflareSettings;
-}
-
-const wildcardHealthMap: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "neutral" }> = {
+const certHealthMap: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "neutral" }> = {
   ready: { label: "正常", tone: "ok" },
   renewing: { label: "续签中", tone: "warn" },
   pending: { label: "申请中", tone: "neutral" },
@@ -102,21 +142,52 @@ export function useCloudflareSettings(enabled = true) {
   });
 }
 
-function wildcardPattern(prefix: string, zoneName: string) {
-  const cleanPrefix = prefix.trim().replace(/^\*\./, "").replace(/\.$/, "");
-  const cleanZone = zoneName.trim().replace(/\.$/, "");
-  if (cleanPrefix && cleanZone) return `*.${cleanPrefix}.${cleanZone}`;
-  if (cleanZone) return `*.${cleanZone}`;
-  if (cleanPrefix) return `*.${cleanPrefix}`;
-  return "";
+function firstLevelPreview(prefix: string, zoneName: string) {
+  const cleanPrefix = prefix.trim().toLowerCase().replace(/^\*\./, "").replace(/\.$/, "");
+  const cleanZone = zoneName.trim().toLowerCase().replace(/\.$/, "");
+  if (!cleanZone) return "";
+  if (cleanPrefix) return `${cleanPrefix}-<slug>-<id>.${cleanZone}`;
+  return `<slug>-<id>.${cleanZone}`;
+}
+
+function summarizeExactCerts(records: CloudflareManagedRecord[]): {
+  label: string;
+  tone: "ok" | "warn" | "bad" | "neutral";
+  detail: string;
+} {
+  const active = records.filter((r) => !r.orphaned);
+  if (active.length === 0) {
+    return {
+      label: "待绑定 VPS",
+      tone: "neutral",
+      detail: "为 VPS 创建 Cloudflare 托管解析时，将自动经 DNS-01 签发并续签该 VPS 的精确证书。",
+    };
+  }
+  const bad = active.filter((r) => r.cert_health === "failed" || r.cert_health === "expired").length;
+  const renewing = active.filter((r) => r.cert_health === "renewing").length;
+  const ready = active.filter((r) => r.cert_health === "ready").length;
+  const unknown = active.length - bad - renewing - ready;
+  const parts = [
+    bad > 0 ? `${bad} 异常` : "",
+    renewing > 0 ? `${renewing} 续签中` : "",
+    unknown > 0 ? `${unknown} 未知/待签` : "",
+    ready > 0 ? `${ready} 正常` : "",
+  ].filter(Boolean);
+  const tone: "ok" | "warn" | "bad" | "neutral" =
+    bad > 0 ? "bad" : renewing > 0 || unknown > 0 ? "warn" : "ok";
+  return {
+    label: parts.join(" · ") || "未知",
+    tone,
+    detail: "每台 VPS 使用独立的一级子域名与 DNS-01 精确证书，兼容 Cloudflare 免费版 Universal SSL。",
+  };
 }
 
 export function CloudflareSettingsCard() {
   const q = useCloudflareSettings(true);
   return (
     <Section
-      title="Cloudflare 托管与泛域名证书"
-      description="统一管理 VPS 子域名记录与 DNS-01 泛域名证书签发，避免为每台节点单独申请解析与暴露回源配置。"
+      title="Cloudflare 托管与精确证书"
+      description="为每台 VPS 分配一级子域名记录并自动经 DNS-01 签发按 VPS 精确证书，适配 Cloudflare 免费版通用边缘证书并隔离回源凭据。"
     >
       {q.isPending || q.error || !q.data ? (
         <State loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} />
@@ -131,6 +202,10 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
   const client = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
+  const { masked } = usePrivacy();
+  const cfJobs = useJobs("cloudflare");
+  const startedJob = useStartedJob();
+
   const draft = useDraft({
     enabled: value.enabled,
     api_token: "",
@@ -143,8 +218,9 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
   const dirty = draft.changed;
 
   const [testOutcome, setTestOutcome] = useState<{ tone: "ok" | "warn" | "bad"; text: string; zones?: CloudflareZoneOption[] } | null>(null);
-  const [issueOutcome, setIssueOutcome] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [migrateJobId, setMigrateJobId] = useState<string | null>(null);
+  const [migrateError, setMigrateError] = useState<string | null>(null);
 
   useConsoleContext({
     form: [
@@ -152,7 +228,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
       field("api_token", "API Token", f.api_token || (value.token_set ? "set" : ""), true),
       field("zone_id", "Zone ID", f.zone_id),
       field("zone_name", "根域名", f.zone_name),
-      field("subdomain_prefix", "子域名前缀", f.subdomain_prefix),
+      field("subdomain_prefix", "一级子域名前缀", f.subdomain_prefix),
     ],
   });
 
@@ -161,6 +237,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
       client.invalidateQueries({ queryKey: ["cloudflare-settings"] }),
       client.invalidateQueries({ queryKey: ["certs"] }),
       client.invalidateQueries({ queryKey: ["gates"] }),
+      client.invalidateQueries({ queryKey: ["nodes"] }),
     ]);
     refetch();
   };
@@ -177,7 +254,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
         enabled: f.enabled,
         zone_id: f.zone_id.trim(),
         zone_name: f.zone_name.trim(),
-        subdomain_prefix: f.subdomain_prefix.trim(),
+        subdomain_prefix: f.subdomain_prefix.trim().toLowerCase(),
       };
       if (f.api_token.trim()) payload.api_token = f.api_token.trim();
       return api("/admin/settings/cloudflare", "PUT", payload) as Promise<CloudflareSettings>;
@@ -188,6 +265,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
         invalid_dns_provider: "zone_id",
         invalid_domain: "zone_name",
         invalid_edge_domain: "subdomain_prefix",
+        cf_migration_in_progress: "subdomain_prefix",
       },
       onSuccess: async () => {
         draft.commit({
@@ -195,7 +273,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           api_token: "",
           zone_id: f.zone_id.trim(),
           zone_name: f.zone_name.trim(),
-          subdomain_prefix: f.subdomain_prefix.trim(),
+          subdomain_prefix: f.subdomain_prefix.trim().toLowerCase(),
         });
         await refreshRelated();
       },
@@ -241,7 +319,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           if (res.zone_name && !f.zone_name.trim()) setF((prev) => ({ ...prev, zone_name: res.zone_name! }));
           setTestOutcome({
             tone: "ok",
-            text: `权限校验通过：${res.zone_name || f.zone_name.trim() || "域名就绪"}${res.zone_id ? `（Zone ${res.zone_id}）` : ""}`,
+            text: `权限校验通过：${res.zone_name ? formatHost(res.zone_name, masked) : f.zone_name.trim() ? formatHost(f.zone_name.trim(), masked) : "域名就绪"}${res.zone_id ? `（Zone ${res.zone_id}）` : ""}`,
             zones: res.zones,
           });
           toast("Cloudflare 权限测试通过", { tone: "ok" });
@@ -263,36 +341,36 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
     }
   };
 
-  const handleIssueWildcard = async () => {
-    setIssueOutcome(null);
-    let capturedError = "";
-    const ok = await run(
-      "wildcard",
-      async (track) => {
+  const handleStartMigration = async (force = false, staleOnly = false) => {
+    setMigrateError(null);
+    await run(
+      force ? "migrate-force" : "migrate",
+      async () => {
         try {
-          const res = (await api("/admin/settings/cloudflare/issue-wildcard", "POST", {}, track)) as WildcardIssueResponse;
-          const domain = res.domain || wildcardPattern(value.subdomain_prefix, value.zone_name) || "泛域名";
-          const expiryText = res.not_after ? `，有效期至 ${date(res.not_after)}` : "";
-          setIssueOutcome({
-            tone: "ok",
-            text: `DNS-01 泛域名证书已签发 / 续期：${domain}${expiryText}`,
-          });
+          const res = (await api(
+            force ? "/admin/settings/cloudflare/migrate?force=true" : "/admin/settings/cloudflare/migrate",
+            "POST",
+            {},
+          )) as { job?: { id: string } };
+          if (res?.job?.id) {
+            setMigrateJobId(startedJob(res.job.id));
+          }
           await refreshRelated();
-          return res;
         } catch (err) {
-          capturedError = err instanceof Error ? err.message : String(err);
+          const msg = err instanceof Error ? err.message : String(err);
+          setMigrateError(msg);
           throw err;
         }
       },
-      "泛域名证书已签发",
-      {
-        fail: "泛域名证书签发未完成",
-        wait: { label: "正在通过 Cloudflare DNS-01 申请泛域名证书", max: 180 },
-      },
+      staleOnly
+        ? force
+          ? "已重新发起遗留旧 DNS 清理任务"
+          : "已开始清理遗留的旧 Cloudflare DNS 记录"
+        : force
+          ? "已重新发起批量迁移任务"
+          : "已开始批量迁移一级域名与精确证书",
+      { fail: staleOnly ? "启动遗留旧记录清理失败" : "启动批量迁移失败" },
     );
-    if (!ok && capturedError) {
-      setIssueOutcome({ tone: "bad", text: capturedError });
-    }
   };
 
   const handleDelete = async () => {
@@ -313,7 +391,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           if (err instanceof ApiError && err.status === 409) {
             const forced = await confirm({
               title: "存在仍由系统记录的 VPS 托管解析，仍要解绑？",
-              description: `${err.message} 强制解绑后，这些 VPS 将不再由本面板自动更新 DNS，已有节点使用的泛域名证书不受影响。`,
+              description: `${err.message} 强制解绑后，这些 VPS 将不再由本面板自动更新 DNS，已有节点正在使用的精确证书会保留但无法再经 Cloudflare DNS-01 自动续签。`,
               confirmText: "强制解绑",
               tone: "danger",
             });
@@ -324,8 +402,8 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           }
         }
         setTestOutcome(null);
-        setIssueOutcome(null);
         setCleanupError(null);
+        setMigrateError(null);
         await refreshRelated();
         toast("Cloudflare 托管已停用并解绑", { tone: "ok" });
       },
@@ -373,27 +451,55 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
     typeof value.orphaned_records_count === "number"
       ? value.orphaned_records_count
       : orphanedEntriesCount;
-  const sortedRecordEntries = [...recordEntries].sort(
-    ([, a], [, b]) => Number(Boolean(b.orphaned)) - Number(Boolean(a.orphaned)),
-  );
+  const legacyRecords = value.legacy_records ?? [];
+  const staleRecords: CloudflareStaleRecord[] =
+    value.stale_records != null
+      ? value.stale_records
+      : recordEntries
+          .filter(([, rec]) => (rec.stale_record_ids?.length ?? 0) > 0)
+          .map(([gateKey, rec]) => ({
+            gate_id:
+              typeof rec.gate_id === "number" && rec.gate_id > 0
+                ? rec.gate_id
+                : Number(gateKey) || 0,
+            gate_name: rec.gate_name,
+            hostname: rec.hostname,
+            stale_record_ids: rec.stale_record_ids,
+            orphaned: rec.orphaned,
+          }));
+  const staleRecordsCount = countCloudflareStaleRecords(value);
+  const migrationPending =
+    Boolean(value.migration_pending) || legacyRecords.length > 0 || staleRecordsCount > 0;
+  const staleOnlyPending = legacyRecords.length === 0 && staleRecordsCount > 0;
+  const allStaleOrphaned =
+    staleOnlyPending && staleRecords.length > 0 && staleRecords.every((item) => Boolean(item.orphaned));
+  const showMigrateAction = migrationPending && !allStaleOrphaned;
+  const latestMigrateJob = latestJob(cfJobs.data, "cf-migrate");
+  const migrateRunning = latestMigrateJob?.status === "running";
 
-  const certHealthKey = value.wildcard_cert_health || (value.wildcard_cert_id ? "unknown" : "");
-  const certHealth = certHealthKey ? wildcardHealthMap[certHealthKey] ?? wildcardHealthMap.unknown : null;
-  const domainPreview = wildcardPattern(f.subdomain_prefix, f.zone_name);
-  const savedDomainPreview = wildcardPattern(value.subdomain_prefix, value.zone_name);
-  const canIssueWildcard =
+  const sortedRecordEntries = [...recordEntries].sort(([, a], [, b]) => {
+    const score = (r: CloudflareManagedRecord) =>
+      r.orphaned ? 3 : r.legacy ? 2 : (r.stale_record_ids?.length ?? 0) > 0 ? 1 : 0;
+    return score(b) - score(a);
+  });
+
+  const exactCertSummary = summarizeExactCerts(recordEntries.map(([, rec]) => rec));
+  const domainPreview = firstLevelPreview(f.subdomain_prefix, f.zone_name);
+  const savedDomainPreview = firstLevelPreview(value.subdomain_prefix, value.zone_name);
+  const canStartMigration =
     value.enabled &&
     value.token_set &&
-    !!value.zone_id &&
-    !!value.zone_name &&
+    Boolean(value.zone_id) &&
+    Boolean(value.zone_name) &&
     !dirty &&
+    !migrateRunning &&
     !isBusy() &&
     !save.busy;
 
   return (
     <div className="stack">
       <Notice tone="info">
-        最小权限要求：请在 Cloudflare 控制台创建仅限目标域名的自定义 API Token，只需授予 <strong>Zone:DNS:Edit</strong> 与 <strong>Zone:Read</strong>；无需全局 API Key，面板也不会在非 DNS 解析 / DNS-01 证书验证之外使用该 Token。
+        最小权限要求：请在 Cloudflare 控制台创建仅限目标域名的自定义 API Token，只需授予 <strong>Zone:DNS:Edit</strong> 与 <strong>Zone:Read</strong>；每台 VPS 使用一级子域名与独立 DNS-01 精确证书，兼容 Cloudflare 免费版 Universal SSL。
       </Notice>
 
       {value.last_error && (
@@ -416,23 +522,23 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
 
         <InsetRow className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <strong className="text-body">泛域名证书{savedDomainPreview ? `（${savedDomainPreview}）` : ""}</strong>
+            <strong className="text-body">
+              一级子域名与按 VPS 精确证书
+              {savedDomainPreview ? (
+                <span className="ml-1 font-[family-name:var(--weir-mono)] text-meta font-normal text-[var(--weir-ink-2)]">
+                  （{formatHost(savedDomainPreview, masked)}）
+                </span>
+              ) : null}
+            </strong>
             <small className="block text-[var(--weir-ink-3)]">
-              到期时间：{value.wildcard_not_after ? date(value.wildcard_not_after) : "未知"}
-              {value.wildcard_cert_id ? ` · 证书 #${value.wildcard_cert_id}` : ""}
+              {exactCertSummary.detail}
+              {value.wildcard_cert_id ? ` · 遗留泛域名证书 #${value.wildcard_cert_id} 仅作迁移期只读回退` : ""}
             </small>
           </div>
-          {certHealth ? (
-            <Badge variant="status" tone={certHealth.tone}>
-              <StatusLamp size="sm" tone={certHealth.tone === "neutral" ? "unknown" : certHealth.tone} />
-              {certHealth.label}
-            </Badge>
-          ) : (
-            <Badge variant="status" tone="neutral">
-              <StatusLamp size="sm" tone="unknown" />
-              未知
-            </Badge>
-          )}
+          <Badge variant="status" tone={exactCertSummary.tone}>
+            <StatusLamp size="sm" tone={exactCertSummary.tone === "neutral" ? "unknown" : exactCertSummary.tone} />
+            {exactCertSummary.label}
+          </Badge>
         </InsetRow>
 
         <InsetRow className="flex flex-wrap items-center justify-between gap-2">
@@ -444,9 +550,19 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
             </small>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            {legacyRecords.length > 0 && (
+              <Badge variant="soft" tone="warn" className="tabular-nums">
+                {legacyRecords.length} 条旧二级待迁移
+              </Badge>
+            )}
+            {staleRecordsCount > 0 && (
+              <Badge variant="soft" tone="warn" className="tabular-nums">
+                {staleRecordsCount} 条旧 DNS 待清理
+              </Badge>
+            )}
             {orphanedCount > 0 && (
               <Badge variant="soft" tone="warn" className="tabular-nums">
-                {orphanedCount} 条待清理
+                {orphanedCount} 条孤立待清理
               </Badge>
             )}
             <Badge variant="soft" tone="neutral" className="tabular-nums">
@@ -455,6 +571,174 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           </div>
         </InsetRow>
       </InsetRows>
+
+      {(migrationPending || latestMigrateJob) && (
+        <div className="stack rounded-[var(--weir-radius)] border border-[var(--weir-line)] bg-[var(--weir-well)] p-[var(--weir-space-4)]">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 stack-tight">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-body">
+                  {staleOnlyPending ? "遗留旧 DNS 记录待清理" : "一级子域名与精确证书批量迁移"}
+                </strong>
+                <Badge variant="status" tone={migrateRunning ? "info" : migrationPending ? "warn" : "ok"}>
+                  <StatusLamp size="sm" tone={migrateRunning ? "active" : migrationPending ? "warn" : "ok"} />
+                  {migrateRunning
+                    ? staleOnlyPending
+                      ? "清理进行中"
+                      : "迁移进行中"
+                    : migrationPending
+                      ? staleOnlyPending
+                        ? `待清理 ${staleRecordsCount} 条`
+                        : "待迁移"
+                      : "已完成"}
+                </Badge>
+              </div>
+              <small className="text-[var(--weir-ink-3)]">
+                {migrationPending
+                  ? staleOnlyPending
+                    ? allStaleOrphaned
+                      ? `所有托管主机名均已切换为一级子域名，但仍有 ${staleRecordsCount} 条已删除 VPS 遗留的旧 Cloudflare DNS 记录待清理；请点击下方每条记录右侧的「重试清理 DNS」移除。清理完成前不可修改前缀。`
+                      : `所有托管主机名均已切换为一级子域名，但仍有 ${staleRecordsCount} 条迁移遗留的旧 Cloudflare DNS 记录尚未清理；在清理完成前不可修改子域名前缀。点击右侧「清理遗留旧记录」可触发后台任务自动清理。`
+                    : `检测到旧二级子域名记录${staleRecordsCount > 0 ? `及 ${staleRecordsCount} 条未清理的遗留旧 DNS 记录` : "或仍引用旧泛域名证书的节点"}。批量迁移会逐台新建一级子域名解析、经 DNS-01 签发精确证书并切换节点，全部完成后自动清理旧记录与无引用的旧泛域名证书。迁移期间不可修改前缀。`
+                  : "所有托管记录均已使用一级子域名与按 VPS 精确证书，且无遗留旧记录。"}
+              </small>
+            </div>
+            {showMigrateAction && (
+              <ActionGroup>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!canStartMigration}
+                  busy={isBusy("migrate")}
+                  busyText="正在启动…"
+                  onClick={() => void handleStartMigration(false, staleOnlyPending)}
+                >
+                  {staleOnlyPending ? "清理遗留旧记录" : "开始批量迁移"}
+                </Button>
+                {latestMigrateJob?.status === "failed" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!canStartMigration}
+                    busy={isBusy("migrate-force")}
+                    busyText="正在重试…"
+                    onClick={() => void handleStartMigration(true, staleOnlyPending)}
+                  >
+                    跳过退避重试
+                  </Button>
+                )}
+              </ActionGroup>
+            )}
+          </div>
+
+          {legacyRecords.length > 0 && (
+            <InsetRows className="rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-3">
+              {legacyRecords.map((item) => (
+                <InsetRow key={item.gate_id} className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {item.orphaned ? (
+                        <strong className="text-meta">{item.gate_name || `VPS #${item.gate_id}`}</strong>
+                      ) : (
+                        <ObjectLink to={{ type: "gate", id: item.gate_id, name: item.gate_name || `VPS #${item.gate_id}` }} />
+                      )}
+                      {item.orphaned && <Badge variant="soft" tone="warn">原 VPS 已删除</Badge>}
+                    </div>
+                    <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)] break-all">
+                      {formatHost(item.hostname, masked)}
+                      {item.target_hostname ? ` → ${formatHost(item.target_hostname, masked)}` : ""}
+                    </small>
+                  </div>
+                  <Badge variant="soft" tone="warn">待迁移</Badge>
+                </InsetRow>
+              ))}
+            </InsetRows>
+          )}
+
+          {staleRecords.length > 0 && (
+            <InsetRows className="rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-3">
+              {staleRecords.map((item, idx) => {
+                const itemCount = Array.isArray(item.stale_record_ids)
+                  ? item.stale_record_ids.length
+                  : typeof item.stale_count === "number"
+                    ? item.stale_count
+                    : 1;
+                const staleIdsText =
+                  item.stale_record_ids && item.stale_record_ids.length > 0
+                    ? item.stale_record_ids.join("、")
+                    : item.record_id || "";
+                const cleanupKey = `cleanup:${item.gate_id}`;
+                return (
+                  <InsetRow
+                    key={`${item.gate_id}-${item.record_id ?? idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.orphaned || item.gate_id <= 0 ? (
+                          <strong className="text-meta">{item.gate_name || `VPS #${item.gate_id}`}</strong>
+                        ) : (
+                          <ObjectLink
+                            to={{
+                              type: "gate",
+                              id: item.gate_id,
+                              name: item.gate_name || `VPS #${item.gate_id}`,
+                            }}
+                          />
+                        )}
+                        {item.orphaned && <Badge variant="soft" tone="warn">原 VPS 已删除</Badge>}
+                      </div>
+                      <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)] break-all">
+                        {item.hostname ? `${formatHost(item.hostname, masked)} · ` : ""}
+                        待清理旧 DNS 记录{itemCount > 1 ? `（${itemCount} 条）` : ""}
+                        {staleIdsText ? `：${staleIdsText}` : ""}
+                      </small>
+                    </div>
+                    {item.orphaned && item.gate_id > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={save.busy || isBusy("delete")}
+                        busy={isBusy(cleanupKey)}
+                        busyText="正在清理…"
+                        onClick={() =>
+                          void handleCleanupRecord(String(item.gate_id), item.gate_id, {
+                            gate_id: item.gate_id,
+                            gate_name: item.gate_name,
+                            hostname: item.hostname,
+                            orphaned: true,
+                          })
+                        }
+                      >
+                        重试清理 DNS
+                      </Button>
+                    ) : (
+                      <Badge variant="soft" tone="warn" className="tabular-nums">
+                        {itemCount > 1 ? `${itemCount} 条待清理` : "待清理旧 DNS"}
+                      </Badge>
+                    )}
+                  </InsetRow>
+                );
+              })}
+            </InsetRows>
+          )}
+
+          <JobLine
+            id={migrateJobId}
+            job={latestMigrateJob}
+            idle={
+              staleOnlyPending
+                ? "点击「清理遗留旧记录」查看旧 DNS 记录清理进度与结果"
+                : "点击「开始批量迁移」查看逐台迁移进度与结果"
+            }
+            detailDescription="关掉这个窗口任务照常进行；可随时回到此处查看逐台执行进度与日志。"
+            onFinish={() => void refreshRelated()}
+          />
+          {migrateError && <Notice tone="bad">{migrateError}</Notice>}
+        </div>
+      )}
 
       {orphanedCount > 0 && (
         <Notice tone="warn">
@@ -465,9 +749,13 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
       {recordEntries.length > 0 && (
         <Collapsible
           variant="section"
-          defaultOpen={orphanedCount > 0}
-          title="已托管的 VPS DNS 记录"
-          summary={orphanedCount > 0 ? `${recordEntries.length} 条记录（含 ${orphanedCount} 条待清理）` : `${recordEntries.length} 台 VPS`}
+          defaultOpen={orphanedCount > 0 || legacyRecords.length > 0 || staleRecordsCount > 0}
+          title="已托管的 VPS DNS 记录与精确证书"
+          summary={
+            orphanedCount > 0 || legacyRecords.length > 0 || staleRecordsCount > 0
+              ? `${recordEntries.length} 条记录（${[legacyRecords.length > 0 ? `${legacyRecords.length} 旧二级` : "", staleRecordsCount > 0 ? `${staleRecordsCount} 旧 DNS 待清理` : "", orphanedCount > 0 ? `${orphanedCount} 孤立待清理` : ""].filter(Boolean).join(" · ")}）`
+              : `${recordEntries.length} 台 VPS`
+          }
         >
           <InsetRows>
             {sortedRecordEntries.map(([gateKey, rec]) => {
@@ -479,6 +767,8 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
                     ? parsedKey
                     : undefined;
               const isOrphaned = Boolean(rec.orphaned);
+              const isLegacy = Boolean(rec.legacy);
+              const certMeta = rec.cert_health ? certHealthMap[rec.cert_health] ?? certHealthMap.unknown : null;
               const cleanupKey = `cleanup:${gateKey}`;
               const wait = waitFor(cleanupKey);
               return (
@@ -498,12 +788,30 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
                             原 VPS 已删除 · 待清理
                           </Badge>
                         )}
+                        {isLegacy && !isOrphaned && (
+                          <Badge variant="soft" tone="warn">
+                            旧二级域名 · 待迁移
+                          </Badge>
+                        )}
+                        {!isOrphaned && (rec.stale_record_ids?.length ?? 0) > 0 && (
+                          <Badge variant="soft" tone="warn" className="tabular-nums">
+                            遗留旧 DNS ×{rec.stale_record_ids!.length} · 待清理
+                          </Badge>
+                        )}
+                        {!isOrphaned && certMeta && (
+                          <Badge variant="status" tone={certMeta.tone}>
+                            <StatusLamp size="sm" tone={certMeta.tone === "neutral" ? "unknown" : certMeta.tone} />
+                            精确证书{certMeta.label}
+                          </Badge>
+                        )}
                         {rec.hostname && (
-                          <code className="text-meta text-[var(--weir-ink-2)]">{rec.hostname}</code>
+                          <code className="text-meta text-[var(--weir-ink-2)]">{formatHost(rec.hostname, masked)}</code>
                         )}
                       </div>
                       <small className="block text-[var(--weir-ink-3)]">
-                        解析 IP：{rec.ip || "未知"} · 更新于 {rec.updated_at ? date(rec.updated_at) : "未知"}
+                        解析 IP：{rec.ip ? formatHost(rec.ip, masked) : "未知"}
+                        {rec.cert_not_after ? ` · 证书至 ${date(rec.cert_not_after)}` : ""}
+                        {" · "}更新于 {rec.updated_at ? date(rec.updated_at) : "未知"}
                       </small>
                     </div>
                     {isOrphaned && (
@@ -542,8 +850,8 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
         <div className="settings-group">
           <SwitchField
             placement="end"
-            label="启用 Cloudflare 域名托管与 DNS-01 泛域名证书"
-            description="开启后可为 VPS 自动分配托管子域名，并通过 DNS-01 统一签发泛域名证书供 CDN 节点使用。"
+            label="启用 Cloudflare 一级子域名托管与按 VPS 精确证书"
+            description="开启后可为每台 VPS 自动分配一级子域名解析，并经 DNS-01 单独签发及自动续签精确证书。"
             checked={f.enabled}
             onCheckedChange={(enabled) => setF((prev) => ({ ...prev, enabled }))}
           />
@@ -585,15 +893,19 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           </Field>
 
           <Field
-            label="子域名前缀（Subdomain Prefix）"
+            label="一级子域名前缀（可选）"
             name="subdomain_prefix"
-            hint={domainPreview ? `泛域名证书将申请 ${domainPreview}` : "留空则直接申请根域泛域名；建议填 edge 或 nodes。"}
+            hint={
+              domainPreview
+                ? `实时预览：${formatHost(domainPreview, masked)}（仅支持小写字母、数字和单个连字符）`
+                : "可留空（格式 <slug>-<id>.<zone>）；填写前缀后格式为 <prefix>-<slug>-<id>.<zone>。"
+            }
           >
             <Input
               autoComplete="off"
-              placeholder="edge"
+              placeholder="留空或填前缀，如 edge"
               value={f.subdomain_prefix}
-              onChange={(e) => setF((prev) => ({ ...prev, subdomain_prefix: e.target.value.trim() }))}
+              onChange={(e) => setF((prev) => ({ ...prev, subdomain_prefix: e.target.value.trim().toLowerCase() }))}
             />
           </Field>
         </FormGrid>
@@ -617,16 +929,6 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           >
             测通 Token 与域名权限
           </ActionButton>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!canIssueWildcard}
-            busy={isBusy("wildcard")}
-            busyText="正在申请证书…"
-            onClick={() => void handleIssueWildcard()}
-          >
-            {value.wildcard_cert_id ? "续期泛域名证书" : "申请泛域名证书"}
-          </Button>
           {(value.enabled || value.token_set || value.zone_id) && (
             <Button
               type="button"
@@ -641,11 +943,11 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           )}
         </ActionGroup>
 
-        <ActionsWait wait={waitFor("test") || waitFor("wildcard")} />
+        <ActionsWait wait={waitFor("test")} />
 
         {dirty && (
           <small className="text-[var(--weir-ink-3)]">
-            有未保存的修改；请先保存设置，再申请或续期泛域名证书。
+            有未保存的修改；请先保存设置后再发起批量迁移或为 VPS 分配托管记录。
           </small>
         )}
         {save.error && <Notice tone="bad">{save.error}</Notice>}
@@ -662,14 +964,13 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
                     meta={z.id.slice(0, 8)}
                     onClick={() => setF((prev) => ({ ...prev, zone_id: z.id, zone_name: z.name }))}
                   >
-                    {z.name}
+                    {formatHost(z.name, masked)}
                   </Chip>
                 ))}
               </div>
             )}
           </div>
         )}
-        {issueOutcome && <Notice tone={issueOutcome.tone}>{issueOutcome.text}</Notice>}
       </Form>
     </div>
   );

@@ -560,6 +560,7 @@ func (s *Server) workerMaintenance(ctx context.Context) {
 						note("kernel-archive-retention", err)
 					}
 					note("observation-text-retention", s.pruneTextObservations(ctx, time.Now()))
+					note("ai-usage-retention", s.pruneAIUsageDays(ctx, time.Now()))
 					lastPrune = time.Now()
 				}
 				note("worker-communication", s.flushCommunication(ctx, time.Now(), false))

@@ -276,13 +276,51 @@ func EnsureProfile(ctx context.Context, p Paths, name, template string, patch []
 	return os.WriteFile(filepath.Join(dir, "cordis.patch.yml"), patch, 0o600)
 }
 
+// Usage 是一次 headless 运行从 --json 事件流中实测汇总的 token 用量。
+// 上游 dsh-llm 的 inputTokens 为未命中缓存输入（disjoint），UncachedInputTokens/PromptTokens 统一归一化口径。
+type Usage struct {
+	InputTokens      int64 `json:"input_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+	CacheReadTokens  int64 `json:"cache_read_tokens"`
+	CacheWriteTokens int64 `json:"cache_write_tokens"`
+	ReasoningTokens  int64 `json:"reasoning_tokens"`
+	Steps            int   `json:"steps"`
+	Complete         bool  `json:"complete"`
+}
+
+// UncachedInputTokens 返回未命中缓存且不含缓存写入的纯输入 token（兼容上游 disjoint 与包含型输入口径）。
+func (u Usage) UncachedInputTokens() int64 {
+	cached := max(int64(0), u.CacheReadTokens) + max(int64(0), u.CacheWriteTokens)
+	if u.TotalTokens > 0 && cached > 0 && u.InputTokens >= cached && u.InputTokens+u.OutputTokens == u.TotalTokens {
+		return u.InputTokens - cached
+	}
+	return max(int64(0), u.InputTokens)
+}
+
+// PromptTokens 返回总输入 token（未命中输入 + 缓存命中 + 缓存写入）。
+func (u Usage) PromptTokens() int64 {
+	return u.UncachedInputTokens() + max(int64(0), u.CacheReadTokens) + max(int64(0), u.CacheWriteTokens)
+}
+
+// EffectiveTotalTokens 返回总 token（缺省按总输入+输出计算）。
+func (u Usage) EffectiveTotalTokens() int64 {
+	if u.TotalTokens > 0 {
+		return u.TotalTokens
+	}
+	return u.PromptTokens() + u.OutputTokens
+}
+
 // Result 是一次 headless 运行的结果（来自 --json 事件流）。
 type Result struct {
 	State     string   `json:"state,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
+	Model     string   `json:"model,omitempty"`
 	ToolCalls []string `json:"tool_calls"`
 	Final     string   `json:"final"`
 	Completed bool     `json:"completed"`
 	Error     string   `json:"error,omitempty"`
+	Usage     *Usage   `json:"usage,omitempty"`
 }
 
 // RunHeadless 用指定 profile 跑一个任务。dsh 在工具连不上时仍可能以 0 退出，所以结果以事件流为准。
@@ -338,36 +376,88 @@ func RunHeadless(ctx context.Context, p Paths, profile, task string) (result Res
 	return res, nil
 }
 
+type rawStepUsage struct {
+	InputTokens      *int64 `json:"inputTokens"`
+	OutputTokens     *int64 `json:"outputTokens"`
+	TotalTokens      *int64 `json:"totalTokens"`
+	CacheReadTokens  *int64 `json:"cacheReadTokens"`
+	CacheWriteTokens *int64 `json:"cacheWriteTokens"`
+	ReasoningTokens  *int64 `json:"reasoningTokens"`
+}
+
 func parseEvents(r io.Reader) Result {
 	var res Result
+	var usage Usage
+	allStepsComplete := true
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
 		var e struct {
-			Type    string `json:"type"`
-			Tool    string `json:"tool"`
-			Text    string `json:"text"`
-			Phase   string `json:"phase"`
-			Message string `json:"message"`
-			Reason  struct {
+			Type      string        `json:"type"`
+			SessionID string        `json:"sessionId"`
+			Model     string        `json:"model"`
+			Tool      string        `json:"tool"`
+			Text      string        `json:"text"`
+			Phase     string        `json:"phase"`
+			Message   string        `json:"message"`
+			Usage     *rawStepUsage `json:"usage"`
+			Reason    struct {
 				Kind string `json:"kind"`
 			} `json:"reason"`
 		}
 		if json.Unmarshal(sc.Bytes(), &e) != nil {
 			continue
 		}
+		if e.SessionID != "" && res.SessionID == "" {
+			res.SessionID = e.SessionID
+		}
+		if e.Model != "" {
+			res.Model = e.Model
+		}
 		switch e.Type {
+		case "session":
+			if e.SessionID != "" {
+				res.SessionID = e.SessionID
+			}
 		case "tool_call":
 			res.ToolCalls = append(res.ToolCalls, e.Tool)
 		case "final":
 			res.Final = e.Text
+			if e.SessionID != "" {
+				res.SessionID = e.SessionID
+			}
 		case "status":
-			if e.Phase == "turn_end" {
+			switch e.Phase {
+			case "step_end":
+				usage.Steps++
+				if e.Usage == nil || e.Usage.InputTokens == nil || e.Usage.OutputTokens == nil || *e.Usage.InputTokens < 0 || *e.Usage.OutputTokens < 0 {
+					allStepsComplete = false
+				} else {
+					usage.InputTokens += *e.Usage.InputTokens
+					usage.OutputTokens += *e.Usage.OutputTokens
+					if e.Usage.TotalTokens != nil && *e.Usage.TotalTokens >= 0 {
+						usage.TotalTokens += *e.Usage.TotalTokens
+					}
+					if e.Usage.CacheReadTokens != nil && *e.Usage.CacheReadTokens >= 0 {
+						usage.CacheReadTokens += *e.Usage.CacheReadTokens
+					}
+					if e.Usage.CacheWriteTokens != nil && *e.Usage.CacheWriteTokens >= 0 {
+						usage.CacheWriteTokens += *e.Usage.CacheWriteTokens
+					}
+					if e.Usage.ReasoningTokens != nil && *e.Usage.ReasoningTokens >= 0 {
+						usage.ReasoningTokens += *e.Usage.ReasoningTokens
+					}
+				}
+			case "turn_end":
 				res.Completed = e.Reason.Kind == "completed"
 			}
 		case "error":
 			res.Error = e.Message
 		}
+	}
+	if usage.Steps > 0 {
+		usage.Complete = allStepsComplete
+		res.Usage = &usage
 	}
 	return res
 }

@@ -610,6 +610,18 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   traffic_sample_changed: "网卡采样已变化，请刷新后再校准。",
   traffic_save_failed: "流量配额设置未保存，请刷新后核对。",
   invalid_query: "查询条件无效，请检查筛选参数或长度限制。",
+
+  // Cloudflare 一级域名迁移、灰云记录与 AI 持续优化 / 模型费用预算
+  cf_record_conflict: "Cloudflare 侧已存在同名的未托管 DNS 记录，请先在 Cloudflare 控制台核对处理。",
+  cf_migration_in_progress: "存在待迁移的旧二级域名或迁移任务正在运行，完成后再修改前缀。",
+  cf_host_out_of_zone: "目标域名不属于当前已启用的 Cloudflare 托管根域名。",
+  invalid_ai_optimization_settings: "持续优化参数无效：巡检间隔 10–1440 分钟，冷却 10–10080 分钟，每轮热备实测上限 0–10。",
+  ai_optimization_unavailable: "持续优化设置暂时无法读取，请稍后重试。",
+  invalid_ai_cost_policy: "模型费用与预算策略无效，请检查币种、单价、预算上限、每日自动次数（0–500）、冷却秒数（0–86400）及保留天数（7–365）。",
+  ai_cost_policy_unavailable: "模型费用策略暂时无法读取，请稍后重试。",
+  ai_usage_unavailable: "AI 用量与费用统计暂时无法读取，请稍后重试。",
+  ai_budget_exceeded: "已达到 AI 费用预算或每日自动执行上限，已暂停自动调用。",
+  ai_auto_cooldown: "处于自动分析冷却期内，本次自动调用已跳过。",
 };
 // 保留错误码与 HTTP 状态，调用方可按冲突码分支；toString 只返回中文文案，兼容 String(e) 的旧用法。
 export class ApiError extends Error {

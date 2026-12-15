@@ -123,8 +123,8 @@ func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 	called := false
 	s.dsh.jobRunner = func(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
 		called = true
-		if req.Profile != "automatic-observe" || req.ToolToken == "" {
-			t.Error("automatic analysis missing its scoped tool grant")
+		if req.Profile != "automatic-edge-optimize" || req.ToolToken == "" {
+			t.Errorf("automatic analysis missing edge-optimize profile or tool grant: %q", req.Profile)
 		}
 		if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true}); err != nil {
 			return dsh.JobResult{}, err
@@ -146,6 +146,32 @@ func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 	drafts, err := s.pendingDrafts(ctx)
 	if !called || err != nil || len(drafts) != 0 {
 		t.Fatal(called, drafts, err)
+	}
+
+	// 验证 gate.direct 走 automatic-edge-optimize，而非 edge 观察点（如 gate.kernel）继续走 automatic-observe。
+	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
+	seenProfiles := map[string]string{}
+	s.dsh.jobRunner = func(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
+		seenProfiles[req.Profile] = req.ToolToken
+		return dsh.JobResult{Result: dsh.Result{Completed: true}}, nil
+	}
+	for _, tc := range []struct {
+		point, resource, wantProfile string
+	}{
+		{"gate.direct", "gate:" + itoa(n.GateID), "automatic-edge-optimize"},
+		{"gate.kernel", "gate:" + itoa(n.GateID) + ":xray", "automatic-observe"},
+	} {
+		if _, err := s.enqueueObservation(ctx, observationInput{Point: tc.point, Resource: tc.resource, Identity: tc.point + "-route", Text: "诊断证据"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.processObservation(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if seenProfiles[tc.wantProfile] == "" {
+			t.Fatalf("%s did not route to %s (seen=%v)", tc.point, tc.wantProfile, seenProfiles)
+		}
 	}
 }
 

@@ -335,6 +335,7 @@ func (s *Server) serveSub(c *gin.Context) {
 	if u.Unlimited {
 		total = 0
 	}
+	c.Header("Cache-Control", "no-store")
 	c.Header("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d", u.Used, total, expire))
 	// 整份配置按小时更新（客户端只认小时）；节点列表另按代理页的刷新间隔经 proxy-providers 更新
 	c.Header("Profile-Update-Interval", strconv.Itoa(max(1, (p.Policy.Auto.RefreshMinutes+59)/60)))
@@ -400,6 +401,7 @@ func (s *Server) serveProvider(c *gin.Context) {
 		return
 	}
 	delivery.members, delivery.stage = count, "delivered"
+	c.Header("Cache-Control", "no-store")
 	c.Data(200, "application/yaml; charset=utf-8", body)
 }
 

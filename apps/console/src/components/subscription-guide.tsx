@@ -31,6 +31,11 @@ export function SubscriptionGuide({ items }: { items: GuideSubscription[] }) {
       <SectionHeader flush title="选择客户端" description="仅列出支持这些订阅格式的客户端。电脑选项包含不同桌面系统，请核对下方支持范围。" />
       {client ? <Segmented aria-label="选择客户端" value={client.name} onValueChange={setSelected} options={clients.map((c) => [c.name, c.name] as const)} /> : <Notice>当前没有适配此设备的一键导入方式，可下载配置或复制地址后手动添加。</Notice>}
       {client && <small>{client.name} · {client.platforms}</small>}
+      {client?.target === "clash" && (
+        <Notice tone="info">
+          FlClash 提示：FlClash 默认每 1440 分钟（24 小时）更新主配置并忽略 <code>Profile-Update-Interval</code>，节点列表会经 30 分钟 provider 自动刷新；如需更频繁同步规则与分组，可在客户端手动调小更新间隔。
+        </Notice>
+      )}
     </div>
     <div className="subscription-guide-results">
       {compatible.map((item) => {

@@ -3,6 +3,8 @@ package center
 import (
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestSubscriptionDeliveryRevision(t *testing.T) {
@@ -30,6 +32,27 @@ func TestSubscriptionDeliveryRevision(t *testing.T) {
 		w = admin.do("GET", "/sub/"+token+suffix, nil, headers)
 		if w.Code != 200 || w.Header().Get("X-Weir-Policy-Revision") != want || w.Header().Get("X-Trace-Id") != trace {
 			t.Fatalf("delivery metadata: %d %v", w.Code, w.Header())
+		}
+		if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s Cache-Control = %q, want no-store", suffix, got)
+		}
+		if suffix == "?target=clash" {
+			var cfg struct {
+				Providers map[string]struct {
+					Proxy string `yaml:"proxy"`
+				} `yaml:"proxy-providers"`
+			}
+			if err := yaml.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Providers) == 0 {
+				t.Fatalf("expected proxy-providers in clash subscription: %s", w.Body.String())
+			}
+			for key, entry := range cfg.Providers {
+				if entry.Proxy != "DIRECT" {
+					t.Fatalf("provider %s proxy = %q, want DIRECT", key, entry.Proxy)
+				}
+			}
 		}
 	}
 	w = admin.do("GET", "/sub/"+token+"/provider/group-999999", nil, headers)

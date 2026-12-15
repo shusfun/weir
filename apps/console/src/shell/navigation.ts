@@ -114,7 +114,7 @@ export const systemSettingItems: readonly SystemSettingItem[] = [
   { key: "security", section: "login", title: "登录方式", description: "二次验证、通行密钥与注册开关", keywords: "注册 验证 totp 登录" },
   { key: "turnstile", section: "login", title: "人机验证", description: "Cloudflare Turnstile 配置", keywords: "turnstile captcha 验证码 cloudflare" },
   // 4. domain：域名与证书
-  { key: "cloudflare", section: "domain", title: "Cloudflare 托管与泛域名证书", description: "Cloudflare API 凭据、自动 DNS 与泛域名证书", keywords: "cloudflare cf dns 域名 证书 泛域名" },
+  { key: "cloudflare", section: "domain", title: "Cloudflare 托管与精确证书", description: "Cloudflare API 凭据、一级子域名与按 VPS 精确证书", keywords: "cloudflare cf dns 域名 证书 一级子域名 精确证书 迁移" },
   { key: "certs", section: "domain", title: "节点证书", description: "ACME 证书来源、申请与自动续签", keywords: "cert ssl tls acme 证书 域名 https 1panel" },
   // 5. notify：通知与提醒
   { key: "notify", section: "notify", title: "Telegram 通知", description: "Telegram 告警与运行通知", keywords: "telegram tg bot 通知 告警" },
@@ -128,6 +128,7 @@ export const systemSettingItems: readonly SystemSettingItem[] = [
   { key: "dsh", section: "ai", title: "dsh 服务与版本", description: "AI 助手地址、反代连通检查与版本管理", keywords: "dsh ai deepseek 助手 反代 版本" },
   { key: "laya", section: "ai", title: "Laya 推理与部署", description: "中心或 VPS 部署 Laya、一键实测启用与运维草稿记录", keywords: "laya ollaya 模型 推理 判断 运维" },
   { key: "ai-profile", section: "ai", title: "AI 偏好与观察点", description: "汇总时区、Laya 兼容范围与各观察点置信度阈值", keywords: "ai profile 观察点 置信度 时区 skill 偏好" },
+  { key: "ai-optimization", section: "ai", title: "持续优化与模型费用", description: "CF 优选持续自动优化、模型单价预算与近 30 天用量费用", keywords: "ai optimization cost budget token 持续优化 优选 费用 预算 用量 单价" },
   // 8. defense：安全护栏
   { key: "protection", section: "defense", title: "自动安全处置护栏", description: "临时收紧上限、保护网段与域名", keywords: "防御 封禁 护栏 限流 安全" },
   // 9. data：数据

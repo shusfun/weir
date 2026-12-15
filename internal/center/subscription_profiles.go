@@ -866,6 +866,7 @@ func (s *Server) writeGroup(c *gin.Context, p *ent.SubProfile, forced string) {
 	}
 	_ = p.Update().AddDownloads(1).Exec(ctx)
 	s.recordSubCheck(withTrace(ctx, c.GetString("request_id")), "profile-"+itoa(p.ID), "订阅组 · "+p.Name, target, body)
+	c.Header("Cache-Control", "no-store")
 	c.Header("Profile-Update-Interval", itoa(g.UpdateInterval))
 	meta.headers(c, managed)
 	runErr = writeSubscriptionBody(c, ctx, p.ID, ct, body)

@@ -340,7 +340,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               <SectionHeader
                 flush
                 title="Cloudflare 橙云托管域名"
-                description="用于 CF 优选节点的橙云代理回源；可在 Cloudflare 设置统一管理泛域名证书"
+                description="用于 CF 优选节点的橙云代理回源；自动分配一级子域名并按 VPS 签发精确证书"
                 actions={
                   <TextLink render={<Link to="/system?setting=cloudflare" onClick={layout === "sheet" ? close : undefined} />}>
                     Cloudflare 设置

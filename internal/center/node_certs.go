@@ -857,6 +857,8 @@ func (s *Server) RenewCerts(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+type manualCertRenewKey struct{}
+
 // renewCert 续签一张证书并下发给用到它的 Gate。
 func (s *Server) renewCert(ctx context.Context, c *ent.Certificate) error {
 	var certPEM, keyPEM string
@@ -873,14 +875,18 @@ func (s *Server) renewCert(ctx context.Context, c *ent.Certificate) error {
 	case certificate.SourceEdge:
 		certPEM, keyPEM, err = s.issueEdgeCert(ctx, c.Domain)
 	case certificate.SourceCfDNS:
-		err = s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
-			a, err := s.readCFAccount(ctx)
-			if err != nil {
+		if strings.Contains(c.Domain, "*") {
+			err = errors.New("Cloudflare 泛域名证书已停止续签，请迁移为按 VPS 精确主机名证书")
+		} else {
+			err = s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+				a, err := s.readCFAccount(ctx)
+				if err != nil {
+					return err
+				}
+				certPEM, keyPEM, err = s.issueCFDNSCert(ctx, a, c.Domain)
 				return err
-			}
-			certPEM, keyPEM, err = s.issueCFDNSCert(ctx, a, c.Domain)
-			return err
-		})
+			})
+		}
 	default:
 		return nil
 	}
@@ -917,16 +923,39 @@ func (s *Server) renewCert(ctx context.Context, c *ent.Certificate) error {
 		backoff := s.renewBackoff(ctx, c.ID)
 		_ = s.Store.KV.Set(ctx, fmt.Sprintf("cert-renew-wait:%d", c.ID), "1", backoff)
 		s.notifyOnce(ctx, fmt.Sprintf("cert-renew:%d:%s", c.ID, time.Now().Format("2006-01-02")), fmt.Sprintf("证书「%s」续签失败：%s。将在 %s 后重试。", c.Name, trimErr(err), backoff))
+		if ctx.Value(manualCertRenewKey{}) == nil {
+			s.auditSystemCertRenew(ctx, c, err)
+		}
 		return err
 	}
 	_ = s.Store.KV.Del(ctx, fmt.Sprintf("cert-renew-fail:%d", c.ID))
 	jobStep(ctx, "正在把新证书文件发给用到它的 VPS", 0)
-	return s.pushCertFiles(ctx, c.ID)
+	pushErr := s.pushCertFiles(ctx, c.ID)
+	if ctx.Value(manualCertRenewKey{}) == nil {
+		s.auditSystemCertRenew(ctx, c, pushErr)
+	}
+	return pushErr
+}
+
+func (s *Server) auditSystemCertRenew(ctx context.Context, c *ent.Certificate, err error) {
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	result := "ok"
+	detail := map[string]any{"actor_type": "system", "domain": c.Domain, "source": string(c.Source)}
+	if err != nil {
+		result = "failed"
+		detail["error"] = trimErr(err)
+	}
+	_, _ = s.Store.Ent.Audit.Create().SetActor(0).SetAction("cert.renew").SetTarget("cert:" + itoa(c.ID)).SetResult(result).SetDetail(detail).Save(auditCtx)
 }
 
 // renewBackoff 是连续失败后的等待时间：10 分钟起每次翻倍，最长 6 小时。
 func (s *Server) renewBackoff(ctx context.Context, id int) time.Duration {
-	n, _ := s.Store.KV.Incr(ctx, fmt.Sprintf("cert-renew-fail:%d", id), 7*24*time.Hour)
+	return s.kvBackoff(ctx, fmt.Sprintf("cert-renew-fail:%d", id))
+}
+
+func (s *Server) kvBackoff(ctx context.Context, failKey string) time.Duration {
+	n, _ := s.Store.KV.Incr(ctx, failKey, 7*24*time.Hour)
 	d := 10 * time.Minute
 	for i := int64(1); i < n && d < 6*time.Hour; i++ {
 		d *= 2
@@ -984,8 +1013,12 @@ func (s *Server) renewCertNow(c *gin.Context) {
 		failure(c, 404, "cert_not_found")
 		return
 	}
-	if ct.Source != certificate.SourceAcme && ct.Source != certificate.SourceEdge {
+	if ct.Source != certificate.SourceAcme && ct.Source != certificate.SourceEdge && ct.Source != certificate.SourceCfDNS {
 		failDetail(c, 409, "cert_not_renewable", "只有中心签发的证书可以在这里续签；1Panel 证书由 1Panel 续签", nil)
+		return
+	}
+	if ct.Source == certificate.SourceCfDNS && strings.Contains(ct.Domain, "*") {
+		failDetail(c, 409, "cert_not_renewable", "Cloudflare 泛域名证书已停止续签，请迁移为按 VPS 精确主机名证书", nil)
 		return
 	}
 	if dryRun(c, dryResult{Preview: []string{"立即续签证书 " + ct.Domain + "，用它的节点随后换上新证书"}}) {
@@ -993,7 +1026,7 @@ func (s *Server) renewCertNow(c *gin.Context) {
 	}
 	jobTitle(ctx, "续签证书 "+ct.Domain)
 	_ = s.Store.KV.Del(ctx, fmt.Sprintf("cert-renew-wait:%d", id))
-	if err = s.renewCert(ctx, ct); err != nil {
+	if err = s.renewCert(context.WithValue(ctx, manualCertRenewKey{}, true), ct); err != nil {
 		failDetail(c, 422, "renew_failed", trimErr(err), nil)
 		return
 	}

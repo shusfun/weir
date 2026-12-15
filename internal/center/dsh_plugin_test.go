@@ -34,8 +34,20 @@ func TestBuiltinPluginIsValidAndRejectsDangerousEdits(t *testing.T) {
 		"registry 改别的字段": strings.Replace(patch, "default: weir", "default: weir\n    extra: 1", 1),
 		"skill 读用户目录":    strings.Replace(patch, "includeDefaultRoots: false", "includeDefaultRoots: true", 1),
 		"skill 读别的目录":    strings.Replace(patch, "customSkillDirs: ['"+dsh.PlaceholderSkills+"']", "customSkillDirs: ['/etc']", 1),
+		"tool-web 非法字段":  strings.Replace(patch, "fetchTimeoutMs: 30000", "fetchTimeoutMs: 30000\n              unexpected: true", 1),
+		"tool-web 负数超时":  strings.Replace(patch, "fetchTimeoutMs: 30000", "fetchTimeoutMs: 0", 1),
 		// dsh-base 已全局加载 skill 注册表；预设里再写会重复注册「skills」，所有新会话失败（线上 0.2.2-alpha.2 实测）
 		"重复的 skill 注册表": strings.Replace(patch, "          - id: skill-weir", "          - id: skill-registry\n            name: '@deepseek-ai/dsh-skill'\n          - id: skill-weir", 1),
+	}
+	if !strings.Contains(patch, "'@deepseek-ai/dsh-tool-web'") {
+		t.Fatal("builtin preset must enable native @deepseek-ai/dsh-tool-web")
+	}
+	if ap := analystPatch("127.0.0.1:1", "tok"); !strings.Contains(ap, "- id: tool-web\n  disabled: true") {
+		t.Fatalf("analystPatch must keep tool-web disabled: %s", ap)
+	}
+	ep := edgeOptimizePatch("127.0.0.1:1", "tok")
+	if strings.Contains(ep, "- id: tool-web\n  disabled: true") || !strings.Contains(ep, "- id: tool-web\n  disabled: false") {
+		t.Fatalf("edgeOptimizePatch must enable tool-web: %s", ep)
 	}
 	if strings.Contains(patch, "'@deepseek-ai/dsh-skill'") {
 		t.Fatal("builtin preset must not load dsh-skill again")

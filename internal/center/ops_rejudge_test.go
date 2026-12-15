@@ -217,3 +217,98 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestEdgeImprovedCriteriaAndStandbyEvidenceView(t *testing.T) {
+	int64Ptr := func(v int64) *int64 { return &v }
+	floatPtr := func(v float64) *float64 { return &v }
+
+	// 1. 统一 edgeImproved 分支
+	if edgeImproved(edgePathEvidence{Status: "failed"}, edgePathEvidence{Status: "failed"}, nil) {
+		t.Fatal("failed->failed must not count as improved")
+	}
+	if !edgeImproved(edgePathEvidence{Status: "failed"}, edgePathEvidence{Status: "passed", Latency: int64Ptr(120)}, nil) {
+		t.Fatal("failed->passed recovery must count as improved")
+	}
+	if !edgeImproved(
+		edgePathEvidence{Status: "passed", Latency: int64Ptr(40), ProbeBps: floatPtr(100_000)},
+		edgePathEvidence{Status: "passed", Latency: int64Ptr(50), ProbeBps: floatPtr(250_000)},
+		nil,
+	) {
+		t.Fatal("higher measured probe_bps must win when both sides report bandwidth")
+	}
+	if edgeImproved(
+		edgePathEvidence{Status: "passed", Latency: int64Ptr(40), ProbeBps: floatPtr(300_000)},
+		edgePathEvidence{Status: "passed", Latency: int64Ptr(30), ProbeBps: floatPtr(200_000)},
+		nil,
+	) {
+		t.Fatal("lower probe_bps must fail even if TCP latency dropped")
+	}
+	if !edgeImproved(edgePathEvidence{Status: "passed", Latency: int64Ptr(80)}, edgePathEvidence{Status: "passed", Latency: int64Ptr(60)}, nil) {
+		t.Fatal("lower latency must improve when probe_bps is absent")
+	}
+	if edgeImproved(edgePathEvidence{Status: "passed", Latency: int64Ptr(80)}, edgePathEvidence{Status: "passed", Latency: int64Ptr(80)}, nil) {
+		t.Fatal("equal latency must not count as improved")
+	}
+	if !edgeImproved(edgePathEvidence{Status: "passed", Latency: nil}, edgePathEvidence{Status: "passed", Latency: int64Ptr(50)}, int64Ptr(50)) {
+		t.Fatal("unknown baseline must compare <= peerMedianLatency")
+	}
+	if edgeImproved(edgePathEvidence{Status: "passed", Latency: nil}, edgePathEvidence{Status: "passed", Latency: int64Ptr(51)}, int64Ptr(50)) {
+		t.Fatal("slower than peerMedianLatency must fail when baseline latency unknown")
+	}
+
+	// 2. 热备证据、attachEdgeView 与脱敏 cf_dns_hostname
+	s, admin, n, pool := edgeDraftFixture(t)
+	ctx := t.Context()
+	token, err := s.Crypto.Encrypt("test-only-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "z1", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{n.GateID: {GateID: n.GateID, Hostname: "edge-secret-host-1.example.test", RecordID: "r1", Type: "A", IP: "8.8.8.8"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 将第2个入口停用为热备并写入探测结果
+	poolEntries := append([]contracts.EdgePoolEntry(nil), pool.Entries...)
+	poolEntries[1].Enabled = false
+	pool = s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(poolEntries).AddRevision(1).SaveX(ctx)
+	g := s.Store.Ent.Gate.GetX(ctx, n.GateID)
+	base, err := s.nodeTestBinding(ctx, n, g, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveEdgeNodeTest(ctx, n, pool.Entries[0], nodeTestResult{
+		Binding: base, Status: "passed", External: "passed",
+		TCP: nodeprobe.Check{Status: "passed", LatencyMS: 90, Bytes: 4096},
+		UDP: nodeprobe.Check{Status: "passed"}, At: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveEdgeNodeTest(ctx, n, pool.Entries[1], nodeTestResult{
+		Binding: base, Status: "passed", External: "passed",
+		TCP: nodeprobe.Check{Status: "passed", LatencyMS: 22, Bytes: 40960},
+		UDP: nodeprobe.Check{Status: "passed"}, At: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := s.edgeEntryStats(ctx, n.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.PeerMedianLatency == nil || *ev.PeerMedianLatency != 90 {
+		t.Fatalf("PeerMedianLatency = %v, want 90 (from enabled peer excluding standby)", ev.PeerMedianLatency)
+	}
+	if strings.Contains(ev.CFDNSHostname, "edge-secret-host-1.example.test") || !strings.Contains(ev.CFDNSHostname, "<redacted:") {
+		t.Fatalf("CFDNSHostname not properly masked: %q", ev.CFDNSHostname)
+	}
+	if len(ev.Entries) != 2 || !ev.Entries[1].Standby || ev.Entries[1].Enabled || ev.Entries[1].Status != "passed" || ev.Entries[1].Latency == nil || *ev.Entries[1].Latency != 22 {
+		t.Fatalf("standby evidence missing in edgeEntryStats: %+v", ev.Entries)
+	}
+	nodeDetail := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID), nil, 200)
+	viewEntries := nodeDetail["edge_entries"].([]any)
+	standbyView := viewEntries[1].(map[string]any)
+	if standbyView["standby"] != true || standbyView["probe_status"] != "passed" || standbyView["probe_latency_ms"] != float64(22) || standbyView["probe_bps"] == nil {
+		t.Fatalf("attachEdgeView did not expose standby probe details: %v", standbyView)
+	}
+}

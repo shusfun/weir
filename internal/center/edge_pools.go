@@ -493,12 +493,26 @@ func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 			r.server.tasks.note("node-edge-rates", err)
 		}
 		for _, e := range p.Entries {
-			item := gin.H{"entry_id": e.ID, "label": e.Label, "addr": e.Addr, "enabled": e.Enabled, "probe_status": "unknown", "probe_latency_ms": nil, "probe_at": nil, "p90_bps": nil}
-			if e.Enabled {
+			item := gin.H{
+				"entry_id":         e.ID,
+				"label":            e.Label,
+				"addr":             e.Addr,
+				"enabled":          e.Enabled,
+				"standby":          !e.Enabled,
+				"probe_status":     "unknown",
+				"probe_latency_ms": nil,
+				"probe_bps":        nil,
+				"probe_at":         nil,
+				"p90_bps":          nil,
+			}
+			if n.Enabled {
 				if result := r.loadEdgeNodeTest(n, e); result != nil {
 					item["probe_status"], item["probe_at"] = result.Status, result.At
 					if result.TCP.Status == "passed" {
 						item["probe_latency_ms"] = result.TCP.LatencyMS
+					}
+					if bps := probeDownloadBps(result); bps != nil {
+						item["probe_bps"] = *bps
 					}
 				}
 			}

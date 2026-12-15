@@ -19,7 +19,9 @@ import (
 
 	"github.com/shusfun/weir/internal/acme/acmetest"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
+	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 )
@@ -43,7 +45,11 @@ func TestCloudflareTestRequiresZoneBeforeVerifyingPermissions(t *testing.T) {
 			result = zones
 		case "/zones/zone-two/dns_records":
 			dnsCalls.Add(1)
-			result = cfRecord{ID: "permission-test"}
+			if r.Method == http.MethodGet {
+				result = []cfRecord{}
+			} else {
+				result = cfRecord{ID: "permission-test"}
+			}
 		case "/zones/zone-two/dns_records/permission-test":
 			dnsCalls.Add(1)
 		default:
@@ -97,8 +103,18 @@ func TestCloudflareGateDNSResolvesDDNSAndAcceptsExplicitOrigin(t *testing.T) {
 	t.Cleanup(func() { lookupPublicHost = prevLookup })
 	writes := make(chan cfRecord, 8)
 	var recordIDs atomic.Int32
+	var txtMu sync.Mutex
+	txtRecords := map[string]cfRecord{}
 	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []cfRecord{}})
+			return
+		}
 		if r.Method == http.MethodDelete {
+			id := strings.TrimPrefix(r.URL.Path, "/zones/test-zone/dns_records/")
+			txtMu.Lock()
+			delete(txtRecords, id)
+			txtMu.Unlock()
 			_, _ = w.Write([]byte(`{"success":true}`))
 			return
 		}
@@ -106,6 +122,15 @@ func TestCloudflareGateDNSResolvesDDNSAndAcceptsExplicitOrigin(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&record); err != nil {
 			t.Error(err)
 			w.WriteHeader(400)
+			return
+		}
+		if record.Type == "TXT" {
+			id := "txt-" + itoa(int(recordIDs.Add(1)))
+			record.ID = id
+			txtMu.Lock()
+			txtRecords[id] = record
+			txtMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": record})
 			return
 		}
 		writes <- record
@@ -116,6 +141,18 @@ func TestCloudflareGateDNSResolvesDDNSAndAcceptsExplicitOrigin(t *testing.T) {
 	}))
 	t.Cleanup(cf.Close)
 	s.cfAPIBase = cf.URL
+	ca := acmetest.New(t)
+	ca.FetchTXT = func(name string) (string, error) {
+		txtMu.Lock()
+		defer txtMu.Unlock()
+		for _, r := range txtRecords {
+			if r.Type == "TXT" && r.Name == name {
+				return r.Content, nil
+			}
+		}
+		return "", fmt.Errorf("missing TXT %s", name)
+	}
+	t.Cleanup(SetACMEDirectoryForTest(func(NodeCertSettings) string { return ca.Directory() }))
 	const settings = "/api/v1/admin/settings/cloudflare"
 	mustJSON(t, admin, "PUT", settings, map[string]any{"enabled": true, "api_token": "test-only-token", "zone_id": "test-zone", "zone_name": "example.test", "subdomain_prefix": "edge"}, 200)
 	if out := mustJSON(t, admin, "GET", gatePath, nil, 200); out["cf_dns_hostname"] != "" {
@@ -239,8 +276,10 @@ func TestCloudflareGateDNSFamilyReplacement(t *testing.T) {
 			if tc.reverse {
 				oldType, newType, oldIP, newIP = newType, oldType, newIP, oldIP
 			}
-			const recordHostname = "retained.edge.example.test"
+			const recordHostname = "edge-retained-1.example.test"
 			remote := map[string]bool{}
+			txtRecords := map[string]cfRecord{}
+			var txtSeq atomic.Int32
 			var calls []string
 			remainingDeleteFailures := 0
 			if tc.failDelete {
@@ -252,16 +291,37 @@ func TestCloudflareGateDNSFamilyReplacement(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				switch {
+				case r.Method == http.MethodGet && r.URL.Path == dns:
+					var existing []cfRecord
+					if remote["old"] {
+						existing = append(existing, cfRecord{ID: "old", Type: oldType, Name: recordHostname})
+					}
+					if remote["new"] {
+						existing = append(existing, cfRecord{ID: "new", Type: newType, Name: recordHostname})
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": existing})
 				case r.Method == http.MethodPost && r.URL.Path == dns:
+					var record cfRecord
+					if err := json.NewDecoder(r.Body).Decode(&record); err != nil {
+						t.Errorf("decode CF POST: %v", err)
+						w.WriteHeader(400)
+						return
+					}
+					if record.Type == "TXT" {
+						id := "txt-" + itoa(int(txtSeq.Add(1)))
+						record.ID = id
+						txtRecords[id] = record
+						_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": record})
+						return
+					}
 					calls = append(calls, "POST new")
 					if tc.failPost {
 						w.WriteHeader(502)
 						return
 					}
-					var record cfRecord
-					if err := json.NewDecoder(r.Body).Decode(&record); err != nil || record.Type != newType || record.Content != newIP ||
+					if record.Type != newType || record.Content != newIP ||
 						!tc.noOld && record.Name != recordHostname || record.Proxied == nil || !*record.Proxied {
-						t.Errorf("new DNS record: %+v (%v)", record, err)
+						t.Errorf("new DNS record: %+v", record)
 					}
 					remote["new"] = true
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": cfRecord{ID: "new"}})
@@ -273,6 +333,11 @@ func TestCloudflareGateDNSFamilyReplacement(t *testing.T) {
 					_, _ = w.Write([]byte(`{"success":true}`))
 				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, dns+"/"):
 					id := strings.TrimPrefix(r.URL.Path, dns+"/")
+					if strings.HasPrefix(id, "txt-") {
+						delete(txtRecords, id)
+						_, _ = w.Write([]byte(`{"success":true}`))
+						return
+					}
 					calls = append(calls, "DELETE "+id)
 					if id == "old" && remainingDeleteFailures > 0 {
 						remainingDeleteFailures--
@@ -296,6 +361,18 @@ func TestCloudflareGateDNSFamilyReplacement(t *testing.T) {
 			}))
 			t.Cleanup(cf.Close)
 			s.cfAPIBase = cf.URL
+			ca := acmetest.New(t)
+			ca.FetchTXT = func(name string) (string, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, r := range txtRecords {
+					if r.Type == "TXT" && r.Name == name {
+						return r.Content, nil
+					}
+				}
+				return "", fmt.Errorf("missing TXT %s", name)
+			}
+			t.Cleanup(SetACMEDirectoryForTest(func(NodeCertSettings) string { return ca.Directory() }))
 			token, err := s.Crypto.Encrypt("test-only-token")
 			if err != nil {
 				t.Fatal(err)
@@ -433,26 +510,62 @@ func TestCloudflareLegacyOriginMode(t *testing.T) {
 			}).ExecX(ctx)
 			var writes []cfRecord
 			var mu sync.Mutex
+			txtRecords := map[string]cfRecord{}
+			var seq atomic.Int32
 			cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPatch || r.URL.Path != "/zones/test-zone/dns_records/old" {
+				mu.Lock()
+				defer mu.Unlock()
+				const dns = "/zones/test-zone/dns_records"
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == dns:
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []cfRecord{}})
+				case r.Method == http.MethodPost && r.URL.Path == dns:
+					var data cfRecord
+					if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+						t.Error(err)
+					}
+					data.ID = "rec-" + itoa(int(seq.Add(1)))
+					if data.Type == "TXT" {
+						txtRecords[data.ID] = data
+					} else {
+						writes = append(writes, data)
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": data})
+				case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, dns+"/"):
+					var data cfRecord
+					if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+						t.Error(err)
+					}
+					writes = append(writes, data)
+					_, _ = w.Write([]byte(`{"success":true}`))
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, dns+"/"):
+					delete(txtRecords, strings.TrimPrefix(r.URL.Path, dns+"/"))
+					_, _ = w.Write([]byte(`{"success":true}`))
+				default:
 					t.Errorf("unexpected CF request %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(500)
-					return
 				}
-				var data cfRecord
-				if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
-					t.Error(err)
-				}
-				mu.Lock()
-				writes = append(writes, data)
-				mu.Unlock()
-				_, _ = w.Write([]byte(`{"success":true}`))
 			}))
 			t.Cleanup(cf.Close)
 			s.cfAPIBase = cf.URL
+			ca := acmetest.New(t)
+			ca.FetchTXT = func(name string) (string, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, r := range txtRecords {
+					if r.Type == "TXT" && r.Name == name {
+						return r.Content, nil
+					}
+				}
+				return "", fmt.Errorf("missing TXT %s", name)
+			}
+			t.Cleanup(SetACMEDirectoryForTest(func(NodeCertSettings) string { return ca.Directory() }))
 			settings := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+			if settings["migration_pending"] != true {
+				t.Fatalf("expected migration_pending=true for legacy 2nd-level record: %v", settings)
+			}
 			view := settings["managed_records"].(map[string]any)[itoa(gid)].(map[string]any)
-			if view["manual_origin"] != tc.manual || view["ip"] != oldIP {
+			if view["manual_origin"] != tc.manual || view["ip"] != oldIP || view["legacy"] != true {
 				t.Fatal(view)
 			}
 			a, err := s.readCFAccount(ctx)
@@ -474,8 +587,8 @@ func TestCloudflareLegacyOriginMode(t *testing.T) {
 			assertOrigin(map[string]string{"origin_ip": ""}, autoIP, false)
 			a, err = s.readCFAccount(ctx)
 			rec := a.Records[gid]
-			if err != nil || rec.ManualOrigin == nil || *rec.ManualOrigin || rec.IP != autoIP {
-				t.Fatalf("automatic mode was not persisted: %+v (%v)", rec, err)
+			if err != nil || rec.ManualOrigin == nil || *rec.ManualOrigin || rec.IP != autoIP || !isFirstLevelCFHostname("example.test", rec.Hostname) {
+				t.Fatalf("automatic mode / 1st-level migration was not persisted: %+v (%v)", rec, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -557,25 +670,37 @@ func TestCloudflareSettingsManagedDNSAndWildcard(t *testing.T) {
 		t.Fatal("token stored in clear text")
 	}
 	mustJSON(t, admin, "POST", path+"/test", nil, 200)
-	out := mustJSON(t, admin, "POST", path+"/issue-wildcard", nil, 200)
-	id := int(out["cert_id"].(float64))
-	cert := s.Store.Ent.Certificate.GetX(t.Context(), id)
-	if cert.Source != certificate.SourceCfDNS || cert.Domain != "*.edge.example.test" || cert.NotAfter == nil {
-		t.Fatalf("invalid wildcard %s %s", cert.Source, cert.Domain)
+	// issue-wildcard 路由已删除，必须返回 404
+	mustJSON(t, admin, "POST", path+"/issue-wildcard", nil, 404)
+	gid := int(g.id)
+	s.Store.Ent.Gate.UpdateOneID(gid).SetPublicHost("8.8.8.8").ExecX(t.Context())
+	dns := "/api/v1/admin/gates/" + itoa(gid) + "/cf-dns"
+	out := mustJSON(t, admin, "POST", dns, nil, 200)
+	name, ok := out["hostname"].(string)
+	if !ok || !isFirstLevelCFHostname("example.test", name) || s.gateCFDNSHostname(t.Context(), gid) != name {
+		t.Fatalf("managed 1st-level hostname: %v", out)
+	}
+	cert, err := s.findCFExactCert(t.Context(), gid, name)
+	if err != nil || cert == nil || cert.Source != certificate.SourceCfDNS || cert.Domain != name || cert.NotAfter == nil {
+		t.Fatalf("exact cf_dns certificate not issued: cert=%+v err=%v", cert, err)
 	}
 	if err := s.renewCert(t.Context(), cert); err != nil {
 		t.Fatalf("renewal: %v", err)
 	}
-	if got := s.Store.Ent.Certificate.GetX(t.Context(), id); got.RenewedAt == nil || got.Sha256 == cert.Sha256 {
+	if got := s.Store.Ent.Certificate.GetX(t.Context(), cert.ID); got.RenewedAt == nil || got.Sha256 == cert.Sha256 {
 		t.Fatal("certificate was not renewed in place")
 	}
-	gid := int(g.id)
-	s.Store.Ent.Gate.UpdateOneID(gid).SetPublicHost("8.8.8.8").ExecX(t.Context())
-	dns := "/api/v1/admin/gates/" + itoa(gid) + "/cf-dns"
-	out = mustJSON(t, admin, "POST", dns, nil, 200)
-	name, ok := out["hostname"].(string)
-	if !ok || !strings.HasSuffix(name, ".edge.example.test") || s.gateCFDNSHostname(t.Context(), gid) != name {
-		t.Fatalf("managed hostname: %v", out)
+	audits, err := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("cert.renew"), audit.TargetEQ("cert:"+itoa(cert.ID))).All(t.Context())
+	if err != nil || len(audits) != 1 || audits[0].Actor != 0 || audits[0].Detail["actor_type"] != "system" {
+		t.Fatalf("background cert.renew system audit missing: %+v err=%v", audits, err)
+	}
+	accView := mustJSON(t, admin, "GET", path, nil, 200)
+	if accView["migration_pending"] != false {
+		t.Fatalf("expected migration_pending=false after 1st-level setup: %v", accView)
+	}
+	recView := accView["managed_records"].(map[string]any)[itoa(gid)].(map[string]any)
+	if recView["legacy"] != false || int(recView["cert_id"].(float64)) != cert.ID {
+		t.Fatalf("unexpected managed_records view: %v", recView)
 	}
 	mu.Lock()
 	count := len(records)
@@ -603,11 +728,30 @@ func TestCloudflareRetriesOrphanedDNSAfterGateDeletion(t *testing.T) {
 			var failDelete atomic.Bool
 			var deleteCalls atomic.Int32
 			failDelete.Store(true)
+			txtRecords := map[string]cfRecord{}
+			var seq atomic.Int32
+			var mu sync.Mutex
 			cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				const dns = "/zones/test-zone/dns_records"
 				switch {
-				case r.Method == http.MethodPost && r.URL.Path == "/zones/test-zone/dns_records":
+				case r.Method == http.MethodGet && r.URL.Path == dns:
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []cfRecord{}})
+				case r.Method == http.MethodPost && r.URL.Path == dns:
+					var rec cfRecord
+					_ = json.NewDecoder(r.Body).Decode(&rec)
+					if rec.Type == "TXT" {
+						rec.ID = "txt-" + itoa(int(seq.Add(1)))
+						txtRecords[rec.ID] = rec
+						_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+						return
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": cfRecord{ID: "managed-dns"}})
-				case r.Method == http.MethodDelete && r.URL.Path == "/zones/test-zone/dns_records/managed-dns":
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, dns+"/txt-"):
+					delete(txtRecords, strings.TrimPrefix(r.URL.Path, dns+"/"))
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+				case r.Method == http.MethodDelete && r.URL.Path == dns+"/managed-dns":
 					deleteCalls.Add(1)
 					if failDelete.Load() {
 						w.WriteHeader(502)
@@ -622,6 +766,18 @@ func TestCloudflareRetriesOrphanedDNSAfterGateDeletion(t *testing.T) {
 			}))
 			t.Cleanup(cf.Close)
 			s.cfAPIBase = cf.URL
+			ca := acmetest.New(t)
+			ca.FetchTXT = func(name string) (string, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, r := range txtRecords {
+					if r.Type == "TXT" && r.Name == name {
+						return r.Content, nil
+					}
+				}
+				return "", fmt.Errorf("missing TXT %s", name)
+			}
+			t.Cleanup(SetACMEDirectoryForTest(func(NodeCertSettings) string { return ca.Directory() }))
 			const settings = "/api/v1/admin/settings/cloudflare"
 			gatePath := "/api/v1/admin/gates/" + itoa(gid)
 			gateDNS := gatePath + "/cf-dns"
@@ -663,5 +819,567 @@ func TestCloudflareRetriesOrphanedDNSAfterGateDeletion(t *testing.T) {
 				t.Fatal(out)
 			}
 		})
+	}
+}
+
+func TestCloudflareFirstLevelNamingSlugAndPrefixValidation(t *testing.T) {
+	if got := gateCFSlug("My--中文_Node!!", 32); got != "my-node" {
+		t.Fatalf("gateCFSlug normalized = %q, want my-node", got)
+	}
+	if got := gateCFSlug("中文测试!!!", 32); got != "vps" {
+		t.Fatalf("gateCFSlug fallback = %q, want vps", got)
+	}
+	if got := gateCFSlug("alpha-beta-gamma", 11); got != "alpha-beta" {
+		t.Fatalf("gateCFSlug trim trailing dash = %q, want alpha-beta", got)
+	}
+	emptyAcc := cfAccount{ZoneName: "example.test", Prefix: ""}
+	if emptyAcc.domain() != "example.test" {
+		t.Fatalf("empty prefix domain() = %q, want example.test", emptyAcc.domain())
+	}
+	g := &ent.Gate{ID: 12, Name: "中文节点"}
+	host, err := gateCFHostname(emptyAcc, g)
+	if err != nil || host != "vps-12.example.test" {
+		t.Fatalf("empty prefix hostname = %q err=%v", host, err)
+	}
+	prefAcc := cfAccount{ZoneName: "example.test", Prefix: "cf"}
+	if prefAcc.domain() != "cf.example.test" {
+		t.Fatalf("prefixed domain() = %q", prefAcc.domain())
+	}
+	if host, err = gateCFHostname(prefAcc, g); err != nil || host != "cf-vps-12.example.test" {
+		t.Fatalf("prefixed hostname = %q err=%v", host, err)
+	}
+
+	s, admin, fake := setupGate(t)
+	ctx := t.Context()
+	// 造一个较大 Gate ID 以校验 slugMax >= 1 边界（prefix 为 59 字符时 + "-" + "-" + "999" > 63）
+	s.Store.Ent.Gate.UpdateOneID(int(fake.id)).SetName("HK").ExecX(ctx)
+	const path = "/api/v1/admin/settings/cloudflare"
+	mustJSON(t, admin, "PUT", path, map[string]any{"enabled": true, "api_token": "tok", "zone_id": "test-zone", "zone_name": "example.test", "subdomain_prefix": ""}, 200)
+	for _, badPrefix := range []string{"bad--prefix", "-leading", "trailing-", strings.Repeat("a", 60)} {
+		mustJSON(t, admin, "PUT", path, map[string]any{"enabled": true, "zone_id": "test-zone", "zone_name": "example.test", "subdomain_prefix": badPrefix}, 422)
+	}
+}
+
+func TestCloudflareConflict409AndUnmanagedRecordConflict(t *testing.T) {
+	s, admin, fg := setupGate(t)
+	ctx := t.Context()
+	gid := int(fg.id)
+	s.Store.Ent.Gate.UpdateOneID(gid).SetPublicHost("8.8.8.8").SetName("hk-1").ExecX(ctx)
+
+	var conflictType string
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/dns_records") {
+			if conflictType == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []cfRecord{}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []cfRecord{{ID: "unmanaged-1", Type: conflictType, Name: "edge-hk-1-" + itoa(gid) + ".example.test"}}})
+			return
+		}
+		w.WriteHeader(500)
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	token, _ := s.Crypto.Encrypt("tok")
+	// 1. 存在未迁移旧二级记录时修改前缀返回 409 cf_migration_in_progress
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{gid: {GateID: gid, Hostname: "hk1.edge.example.test", RecordID: "r1", Type: "A", IP: "8.8.8.8"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := mustJSON(t, admin, "PUT", "/api/v1/admin/settings/cloudflare", map[string]any{"enabled": true, "zone_id": "test-zone", "zone_name": "example.test", "subdomain_prefix": "newp"}, 409)
+	if !strings.Contains(jsonText(out), `"cf_migration_in_progress"`) {
+		t.Fatalf("expected cf_migration_in_progress, got %v", out)
+	}
+
+	// 2. 清空托管记录后，若 Zone 存在同名非托管 A/CNAME 返回 409 cf_record_conflict
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{"A", "AAAA", "CNAME"} {
+		conflictType = typ
+		out := mustJSON(t, admin, "POST", "/api/v1/admin/gates/"+itoa(gid)+"/cf-dns", nil, 409)
+		if !strings.Contains(jsonText(out), `"cf_record_conflict"`) {
+			t.Fatalf("expected cf_record_conflict for existing %s, got %v", typ, out)
+		}
+	}
+}
+
+func TestCloudflareNodeCertificateSNIAndBatchMigrationWithGlobalGate(t *testing.T) {
+	// 1. nodeCertificateSNI：仅 cf_dns 移除泛域名回退，upload / onepanel 保留 cdn_host 推导
+	cfWild := &ent.Certificate{Source: certificate.SourceCfDNS, Domain: "*.edge.example.test"}
+	uploadWild := &ent.Certificate{Source: certificate.SourceUpload, Domain: "*.edge.example.test"}
+	panelWild := &ent.Certificate{Source: certificate.SourcePanel, Domain: "*.cdn.example.test"}
+	if got := nodeCertificateSNI(cfWild, map[string]any{"cdn_host": "g1.edge.example.test"}); got != "*.edge.example.test" {
+		t.Fatalf("cf_dns wildcard must not derive cdn_host SNI, got %q", got)
+	}
+	if got := nodeCertificateSNI(uploadWild, map[string]any{"cdn_host": "g1.edge.example.test"}); got != "g1.edge.example.test" {
+		t.Fatalf("upload wildcard must derive cdn_host SNI, got %q", got)
+	}
+	if got := nodeCertificateSNI(panelWild, map[string]any{"cdn_host": "g1.cdn.example.test"}); got != "g1.cdn.example.test" {
+		t.Fatalf("1panel wildcard must derive cdn_host SNI, got %q", got)
+	}
+
+	// 2. 端到端存量迁移、崩溃/退避重试幂等、全局泛域名清理闸门与 *. cf_dns 续签拒绝
+	prevPace := cfMigratePace
+	cfMigratePace = 5 * time.Millisecond
+	t.Cleanup(func() { cfMigratePace = prevPace })
+
+	s, admin, fg1 := setupGate(t)
+	ctx := t.Context()
+	gid1 := int(fg1.id)
+	fg2 := pairFakeGate(t, admin)
+	gid2 := int(fg2.id)
+	s.Store.Ent.Gate.UpdateOneID(gid1).SetName("Alpha").SetPublicHost("8.8.8.8").SetStatus(gate.StatusActive).ExecX(ctx)
+	s.Store.Ent.Gate.UpdateOneID(gid2).SetName("Beta").SetPublicHost("8.8.4.4").SetStatus(gate.StatusActive).ExecX(ctx)
+
+	wildCert := s.Store.Ent.Certificate.Create().
+		SetName("CF *.edge.example.test").
+		SetDomain("*.edge.example.test").
+		SetSource(certificate.SourceCfDNS).
+		SetStatus(certificate.StatusReady).
+		SetCertPem("wild-cert").
+		SetKeyPem("wild-key").
+		SetSha256("wild-sha").
+		SetNotAfter(time.Now().Add(60 * 24 * time.Hour)).
+		SaveX(ctx)
+
+	// 拒绝任何 *. cf_dns 续签（后台 + 手动路由）
+	if err := s.renewCert(ctx, wildCert); err == nil {
+		t.Fatal("expected wildcard cf_dns renewCert to be rejected")
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/certs/"+itoa(wildCert.ID)+"/renew", nil, 409)
+
+	exit1 := s.Store.Ent.Exit.Create().SetGateID(gid1).SetKind(exit.KindFreedom).SetTag("direct-1").SaveX(ctx)
+	exit2 := s.Store.Ent.Exit.Create().SetGateID(gid2).SetKind(exit.KindFreedom).SetTag("direct-2").SaveX(ctx)
+	node1 := s.Store.Ent.Node.Create().SetGateID(gid1).SetExitID(exit1.ID).SetKernel("xray").SetName("n1").SetProtocol("vless").SetNetwork("ws").SetSecurity("tls").
+		SetPort(2053).SetCertID(wildCert.ID).SetSettings(map[string]any{"cdn_host": "alpha.edge.example.test", "tls_sni": "alpha.edge.example.test"}).SaveX(ctx)
+	node2 := s.Store.Ent.Node.Create().SetGateID(gid2).SetExitID(exit2.ID).SetKernel("xray").SetName("n2").SetProtocol("vless").SetNetwork("ws").SetSecurity("tls").
+		SetPort(2083).SetCertID(wildCert.ID).SetSettings(map[string]any{"cdn_host": "beta.edge.example.test", "tls_sni": "beta.edge.example.test"}).SaveX(ctx)
+
+	var mu sync.Mutex
+	records := map[string]cfRecord{
+		"old-1": {ID: "old-1", Type: "A", Name: "alpha.edge.example.test", Content: "8.8.8.8"},
+		"old-2": {ID: "old-2", Type: "A", Name: "beta.edge.example.test", Content: "8.8.4.4"},
+	}
+	var seq atomic.Int32
+	var failGate2ACME atomic.Bool
+	failGate2ACME.Store(true)
+
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		const dns = "/zones/test-zone/dns_records"
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == dns:
+			name := r.URL.Query().Get("name")
+			var matches []cfRecord
+			for _, rec := range records {
+				if rec.Name == name {
+					matches = append(matches, rec)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": matches})
+		case r.Method == http.MethodPost && r.URL.Path == dns:
+			var rec cfRecord
+			_ = json.NewDecoder(r.Body).Decode(&rec)
+			if rec.Type == "TXT" && failGate2ACME.Load() && strings.Contains(rec.Name, "-"+itoa(gid2)+".") {
+				w.WriteHeader(502)
+				return
+			}
+			id := "new-" + itoa(int(seq.Add(1)))
+			rec.ID = id
+			records[id] = rec
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, dns+"/"):
+			id := strings.TrimPrefix(r.URL.Path, dns+"/")
+			var rec cfRecord
+			_ = json.NewDecoder(r.Body).Decode(&rec)
+			rec.ID = id
+			records[id] = rec
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, dns+"/"):
+			id := strings.TrimPrefix(r.URL.Path, dns+"/")
+			delete(records, id)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		default:
+			w.WriteHeader(500)
+		}
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	ca := acmetest.New(t)
+	ca.FetchTXT = func(name string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, r := range records {
+			if r.Type == "TXT" && r.Name == name {
+				return r.Content, nil
+			}
+		}
+		return "", fmt.Errorf("missing TXT %s", name)
+	}
+	t.Cleanup(SetACMEDirectoryForTest(func(NodeCertSettings) string { return ca.Directory() }))
+
+	token, _ := s.Crypto.Encrypt("test-only-token")
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge", WildcardCertID: wildCert.ID,
+		Records: map[int]cfManagedRecord{
+			gid1: {GateID: gid1, GateName: "Alpha", Hostname: "alpha.edge.example.test", RecordID: "old-1", Type: "A", IP: "8.8.8.8"},
+			gid2: {GateID: gid2, GateName: "Beta", Hostname: "beta.edge.example.test", RecordID: "old-2", Type: "A", IP: "8.8.4.4"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	view0 := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if view0["migration_pending"] != true || len(view0["legacy_records"].([]any)) != 2 {
+		t.Fatalf("expected 2 legacy records pending migration: %v", view0)
+	}
+
+	// 首轮迁移：Gate1 成功迁为一级域名+精确证书，Gate2 因 ACME TXT 失败进退避；此时泛域名证书仍被 Node2 引用不得删除！
+	out := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/migrate", nil, 202)
+	jobID := out["job"].(map[string]any)["id"].(string)
+	waitJobDone(t, admin, jobID)
+
+	accAfter1, _ := s.readCFAccount(ctx)
+	if accAfter1.WildcardCertID != wildCert.ID {
+		t.Fatalf("wildcard cert cleaned prematurely while gate2 failed: %d", accAfter1.WildcardCertID)
+	}
+	if _, err := s.Store.Ent.Certificate.Get(ctx, wildCert.ID); err != nil {
+		t.Fatalf("wildcard cert DB row deleted prematurely: %v", err)
+	}
+	n1Updated := s.Store.Ent.Node.GetX(ctx, node1.ID)
+	wantH1 := "edge-alpha-" + itoa(gid1) + ".example.test"
+	if nodeSetting(n1Updated.Settings, "cdn_host") != wantH1 || nodeSetting(n1Updated.Settings, "tls_sni") != wantH1 || n1Updated.CertID == nil || *n1Updated.CertID == wildCert.ID {
+		t.Fatalf("node1 not updated atomically to exact cert: %+v", n1Updated)
+	}
+	if s.Store.Ent.Gate.GetX(ctx, gid1).ConfigRevision <= 0 {
+		t.Fatal("gate1 ConfigRevision not incremented")
+	}
+
+	// Gate2 处于 backoff 窗口内，非 force 重跑会跳过 backoff
+	resNoForce := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/migrate", nil, 202)
+	waitJobDone(t, admin, resNoForce["job"].(map[string]any)["id"].(string))
+	if n2Check := s.Store.Ent.Node.GetX(ctx, node2.ID); n2Check.CertID == nil || *n2Check.CertID != wildCert.ID {
+		t.Fatalf("expected gate2 skipped during backoff: %+v", n2Check)
+	}
+
+	// 修复 ACME 并使用 force=true 完成迁移（验证首次建好一级 DNS 但 ACME 失败的重试仍能更新 Node2）
+	failGate2ACME.Store(false)
+	resForce := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/migrate?force=true", nil, 202)
+	waitJobDone(t, admin, resForce["job"].(map[string]any)["id"].(string))
+
+	accFinal, _ := s.readCFAccount(ctx)
+	if accFinal.WildcardCertID != 0 {
+		t.Fatalf("expected global wildcard cleanup gate to clear WildcardCertID, got %d", accFinal.WildcardCertID)
+	}
+	if _, err := s.Store.Ent.Certificate.Get(ctx, wildCert.ID); !ent.IsNotFound(err) {
+		t.Fatalf("expected wildcard cert row deleted after all gates migrated, err=%v", err)
+	}
+	n2Updated := s.Store.Ent.Node.GetX(ctx, node2.ID)
+	wantH2 := "edge-beta-" + itoa(gid2) + ".example.test"
+	if nodeSetting(n2Updated.Settings, "cdn_host") != wantH2 || nodeSetting(n2Updated.Settings, "tls_sni") != wantH2 || n2Updated.CertID == nil || *n2Updated.CertID == wildCert.ID {
+		t.Fatalf("node2 failed retry migration to exact cert: %+v", n2Updated)
+	}
+	viewFinal := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if viewFinal["migration_pending"] != false || len(viewFinal["legacy_records"].([]any)) != 0 {
+		t.Fatalf("expected migration_pending=false at end: %v", viewFinal)
+	}
+}
+
+func TestEnsureCFGreyHostRecord(t *testing.T) {
+	s, admin, fake := setupGate(t)
+	ctx := t.Context()
+	if _, err := s.ensureCFGreyHostRecord(ctx, "dsh.example.test", "8.8.8.8"); !errors.Is(err, errCFUnconfigured) {
+		t.Fatalf("expected errCFUnconfigured, got %v", err)
+	}
+	var mu sync.Mutex
+	records := map[string]cfRecord{}
+	var seq atomic.Int32
+	var ops []string
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		const dns = "/zones/test-zone/dns_records"
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == dns:
+			name := r.URL.Query().Get("name")
+			var matches []cfRecord
+			for _, rec := range records {
+				if rec.Name == name {
+					matches = append(matches, rec)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": matches})
+		case r.Method == http.MethodPost && r.URL.Path == dns:
+			var rec cfRecord
+			_ = json.NewDecoder(r.Body).Decode(&rec)
+			ops = append(ops, "POST:"+rec.Type)
+			rec.ID = "svc-" + itoa(int(seq.Add(1)))
+			records[rec.ID] = rec
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, dns+"/"):
+			id := strings.TrimPrefix(r.URL.Path, dns+"/")
+			var rec cfRecord
+			_ = json.NewDecoder(r.Body).Decode(&rec)
+			ops = append(ops, "PATCH:"+rec.Type)
+			rec.ID = id
+			records[id] = rec
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, dns+"/"):
+			id := strings.TrimPrefix(r.URL.Path, dns+"/")
+			ops = append(ops, "DELETE:"+id)
+			delete(records, id)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		default:
+			w.WriteHeader(500)
+		}
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	token, _ := s.Crypto.Encrypt("tok")
+	_ = s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{int(fake.id): {GateID: int(fake.id), Hostname: "edge-hk-1.example.test", RecordID: "g1", Type: "A", IP: "8.8.8.8"}},
+	})
+	_ = admin
+
+	if _, err := s.ensureCFGreyHostRecord(ctx, "dsh.other.net", "8.8.8.8"); !errors.Is(err, errCFHostOutOfZone) {
+		t.Fatalf("expected out-of-zone error, got %v", err)
+	}
+	if _, err := s.ensureCFGreyHostRecord(ctx, "edge-hk-1.example.test", "8.8.8.8"); !errors.Is(err, errCFRecordConflict) {
+		t.Fatalf("expected conflict with gate managed record, got %v", err)
+	}
+	records["ext-1"] = cfRecord{ID: "ext-1", Type: "CNAME", Name: "taken.example.test"}
+	if _, err := s.ensureCFGreyHostRecord(ctx, "taken.example.test", "8.8.8.8"); !errors.Is(err, errCFRecordConflict) {
+		t.Fatalf("expected unmanaged CNAME conflict, got %v", err)
+	}
+
+	r1, err := s.ensureCFGreyHostRecord(ctx, "dsh.example.test", "8.8.8.8")
+	if err != nil || r1.Type != "A" || r1.Proxied == nil || *r1.Proxied {
+		t.Fatalf("unexpected created grey record: %+v err=%v", r1, err)
+	}
+	r2, err := s.ensureCFGreyHostRecord(ctx, "dsh.example.test", "1.1.1.1")
+	if err != nil || r2.ID != r1.ID || r2.Content != "1.1.1.1" {
+		t.Fatalf("same-family grey update should patch in place: %+v err=%v", r2, err)
+	}
+	r3, err := s.ensureCFGreyHostRecord(ctx, "dsh.example.test", "2001:4860::8888")
+	if err != nil || r3.Type != "AAAA" || r3.ID == r1.ID || r3.Proxied == nil || *r3.Proxied {
+		t.Fatalf("cross-family grey update failed: %+v err=%v", r3, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(ops, []string{"POST:A", "PATCH:A", "POST:AAAA", "DELETE:" + r1.ID}) {
+		t.Fatalf("unexpected grey record ops: %v", ops)
+	}
+}
+
+func waitJobDone(t *testing.T, admin *testClient, jobID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		res := mustJSON(t, admin, "GET", "/api/v1/admin/jobs/"+jobID, nil, 200)
+		job := res["job"].(map[string]any)
+		if job["status"] != "running" {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("job %s did not finish in time", jobID)
+}
+
+func TestCFMigrationPendingAndCleanupFirstLevelStaleRecords(t *testing.T) {
+	s, admin, fake := setupGate(t)
+	ctx := t.Context()
+
+	gid := int(fake.id)
+	certPEM, keyPEM, err := selfSigned("edge-alpha-1.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.storeCert(ctx, "CF edge-alpha-1.example.test", "edge-alpha-1.example.test", certificate.SourceCfDNS, &gid, certPEM, keyPEM); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	deleted := []string{}
+	var failStale2 atomic.Bool
+	failStale2.Store(true)
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "/zones/test-zone/dns_records/"
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, prefix) {
+			id := strings.TrimPrefix(r.URL.Path, prefix)
+			if id == "stale-2" && failStale2.Load() {
+				w.WriteHeader(502)
+				return
+			}
+			mu.Lock()
+			deleted = append(deleted, id)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+			return
+		}
+		w.WriteHeader(500)
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	token, _ := s.Crypto.Encrypt("test-only-token")
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{
+			gid: {
+				GateID:         gid,
+				GateName:       "Alpha",
+				Hostname:       "edge-alpha-1.example.test",
+				RecordID:       "cur-1",
+				Type:           "A",
+				IP:             "8.8.8.8",
+				StaleRecordIDs: []string{"stale-1", "stale-2", "", "cur-1", "stale-1"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	view0 := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if view0["migration_pending"] != true || len(view0["legacy_records"].([]any)) != 0 || view0["stale_records_count"] != float64(2) {
+		t.Fatalf("expected migration_pending=true and stale_records_count=2 for first-level record with 2 deduped StaleRecordIDs: %v", view0)
+	}
+	staleList := view0["stale_records"].([]any)
+	if len(staleList) != 1 {
+		t.Fatalf("expected 1 stale record item, got %v", staleList)
+	}
+	staleItem := staleList[0].(map[string]any)
+	if staleItem["gate_id"] != float64(gid) || staleItem["gate_name"] != "Alpha" || staleItem["hostname"] != "edge-alpha-1.example.test" || staleItem["orphaned"] != false {
+		t.Fatalf("unexpected stale record metadata: %v", staleItem)
+	}
+	gotStaleIDs := []string{}
+	for _, raw := range staleItem["stale_record_ids"].([]any) {
+		gotStaleIDs = append(gotStaleIDs, raw.(string))
+	}
+	if !slices.Equal(gotStaleIDs, []string{"stale-1", "stale-2"}) {
+		t.Fatalf("stale_record_ids = %v, want [stale-1 stale-2]", gotStaleIDs)
+	}
+
+	// 仍有残留 DNS 记录时禁止改 subdomain_prefix。
+	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/cloudflare", map[string]any{
+		"enabled": true, "zone_id": "test-zone", "zone_name": "example.test", "subdomain_prefix": "newedge",
+	}, 409)
+
+	// 首轮迁移：stale-1 成功删除，stale-2 返回 502；视图继续保留剩余 stale-2 并标 migration_pending=true。
+	out1 := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/migrate", nil, 202)
+	waitJobDone(t, admin, out1["job"].(map[string]any)["id"].(string))
+	view1 := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if view1["migration_pending"] != true || view1["stale_records_count"] != float64(1) {
+		t.Fatalf("expected stale-2 to keep stale_records_count=1 and migration_pending=true: %v", view1)
+	}
+	staleItem1 := view1["stale_records"].([]any)[0].(map[string]any)
+	if staleItem1["orphaned"] != false {
+		t.Fatalf("expected active record orphaned=false, got %v", staleItem1)
+	}
+	remIDs := staleItem1["stale_record_ids"].([]any)
+	if len(remIDs) != 1 || remIDs[0] != "stale-2" {
+		t.Fatalf("expected only stale-2 remaining, got %v", remIDs)
+	}
+
+	// 修复并 force 重跑：stale-2 清空，migration_pending 转为 false。
+	failStale2.Store(false)
+	out2 := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/migrate?force=true", nil, 202)
+	waitJobDone(t, admin, out2["job"].(map[string]any)["id"].(string))
+	view2 := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if view2["migration_pending"] != false || view2["stale_records_count"] != float64(0) || len(view2["stale_records"].([]any)) != 0 {
+		t.Fatalf("expected migration_pending=false after stale cleanup: %v", view2)
+	}
+
+	// 场景 B：已切一级域名的孤儿记录残留 StaleRecordIDs 时，也必须暴露 orphaned=true 并可通过 /migrate 清理。
+	orphanID := gid + 99
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{
+			orphanID: {
+				GateID:         orphanID,
+				GateName:       "Ghost",
+				Hostname:       "edge-ghost-100.example.test",
+				RecordID:       "cur-orphan",
+				Type:           "A",
+				IP:             "8.8.4.4",
+				StaleRecordIDs: []string{"stale-orphan-1"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	viewOrphan := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if viewOrphan["migration_pending"] != true || viewOrphan["stale_records_count"] != float64(1) {
+		t.Fatalf("expected orphaned first-level record stale_records_count=1: %v", viewOrphan)
+	}
+	orphanStaleItem := viewOrphan["stale_records"].([]any)[0].(map[string]any)
+	if orphanStaleItem["orphaned"] != true {
+		t.Fatalf("expected orphaned stale record item orphaned=true, got %v", orphanStaleItem)
+	}
+	outOrphan := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/migrate", nil, 202)
+	waitJobDone(t, admin, outOrphan["job"].(map[string]any)["id"].(string))
+	viewOrphanAfter := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if viewOrphanAfter["migration_pending"] != false || viewOrphanAfter["stale_records_count"] != float64(0) {
+		t.Fatalf("expected orphaned stale record cleaned after migrate: %v", viewOrphanAfter)
+	}
+
+	mu.Lock()
+	deletedCopy := slices.Clone(deleted)
+	mu.Unlock()
+	if !slices.Equal(deletedCopy, []string{"stale-1", "stale-2", "stale-orphan-1"}) {
+		t.Fatalf("unexpected CF delete order/ids: %v", deletedCopy)
+	}
+
+	// 场景 C：跨托管记录存在重复 stale ID 时，stale_records_count 按去重后有效旧 ID 总数计数，并分别标记在役/孤儿 orphaned。
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled: true, Token: token, ZoneID: "test-zone", ZoneName: "example.test", Prefix: "edge",
+		Records: map[int]cfManagedRecord{
+			gid: {
+				GateID:         gid,
+				GateName:       "Alpha",
+				Hostname:       "edge-alpha-1.example.test",
+				RecordID:       "cur-1",
+				Type:           "A",
+				IP:             "8.8.8.8",
+				StaleRecordIDs: []string{"stale-shared", "stale-a", "", "cur-1", "stale-a"},
+			},
+			orphanID: {
+				GateID:         orphanID,
+				GateName:       "Ghost",
+				Hostname:       "edge-ghost-100.example.test",
+				RecordID:       "cur-orphan",
+				Type:           "A",
+				IP:             "8.8.4.4",
+				StaleRecordIDs: []string{"stale-shared", "stale-b", "cur-orphan"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	viewMixed := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	if viewMixed["stale_records_count"] != float64(3) {
+		t.Fatalf("expected cross-record deduped stale_records_count=3, got %v", viewMixed)
+	}
+	mixedStale := viewMixed["stale_records"].([]any)
+	if len(mixedStale) != 2 {
+		t.Fatalf("expected 2 stale record groups, got %v", mixedStale)
+	}
+	orphanedByGate := map[float64]any{}
+	for _, raw := range mixedStale {
+		item := raw.(map[string]any)
+		orphanedByGate[item["gate_id"].(float64)] = item["orphaned"]
+	}
+	if orphanedByGate[float64(gid)] != false || orphanedByGate[float64(orphanID)] != true {
+		t.Fatalf("unexpected orphaned flags by gate_id: %v", orphanedByGate)
 	}
 }

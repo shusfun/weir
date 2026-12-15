@@ -31,6 +31,13 @@
               customSkillDirs: ['{{DSH_SKILLS_DIR}}']
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              search: true
+              fetch: true
+              searchTimeoutMs: 60000
+              fetchTimeoutMs: 30000
           - id: mcp-weir
             name: '@deepseek-ai/dsh-mcp-client'
             config:

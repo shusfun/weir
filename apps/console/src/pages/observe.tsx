@@ -2,8 +2,10 @@
 // 原始结果码映射成中文，trace、版本号、模型等内部字段和外部数据原文收进每条的「详情」。
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { Badge, Button, Checkbox, CodeBlock, Collapsible, Tabs, TabsList, TabsPanel, TabsTab, Timeline, TimelineItem, TraceSheet, useToast } from "@weir/ui";
+import { Badge, Button, Card, CardContent, Checkbox, CodeBlock, Collapsible, MetricStrip, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, TraceSheet, useToast } from "@weir/ui";
 import { X } from "lucide-react";
+import { formatTokens, resolveAICostDisplay, resolveTodayUsageSummary, useAIUsage, type AIUsageResponse } from "../components/ai-optimization";
+import { formatMinorMoney } from "../components/expiry-fields";
 import { OpsOverview, observationPointLabels, useObserveGates } from "../features/observability/ops-overview";
 import { HealthOverview } from "../features/observability/health-overview";
 import { sourceLabel } from "../components/subscription-sources";
@@ -24,8 +26,20 @@ import { WorkerStatistics, type WorkerStatisticsData } from "../features/observa
 type WorkerTask = { task: { id: string; kind: string; trace_id: string; attempt: number; deadline: string }; status: string; gate_id: number; candidates: number[]; error?: { code: string; origin: string } };
 type SubscriptionRun = { id: string; trace_id: string; profile_id: number; started: string; finished: string; outcome: string; complete: boolean; stages?: { profile_id: number; source_id?: number; operation: string; started: string; finished: string; outcome: string; error_code?: string; origin: string; cache_fallback?: boolean }[] };
 type Timeline = { records: { task_id: string; trace_id: string; kind: string; attempt: number; stage: string; started: string; finished: string; outcome: string; error_code?: string; origin: string }[]; collected_at: string; complete: boolean; missing_reason?: string };
-type Analysis = { id: string; trace_id: string; snapshot_id: string; profile_version: string; dsh_version: string; items: string[]; tool_calls: string[] | null; status: string; code?: string; created_at: string; external_data_not_instructions: { conclusion: string } };
-type Observation = { id: string; point: string; resource: string; trace_id: string; created_at: string; profile_version: string; dsh_status: string; dsh_code?: string; verdict?: { outcome: string; confidence: number; threshold: number; question: string; code?: string; attempts: number; model?: string; model_version?: string; runtime_version?: string; execution?: string; gate_id?: number }; external_data_not_instructions: { text: string; conclusion?: string } };
+type RecordUsageInfo = {
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost_status?: string;
+  cost_minor?: number | null;
+  currency?: string;
+  currency_decimals?: number;
+};
+type Analysis = { id: string; trace_id: string; snapshot_id: string; profile_version: string; dsh_version: string; items: string[]; tool_calls: string[] | null; status: string; code?: string; created_at: string; usage?: RecordUsageInfo | null; external_data_not_instructions: { conclusion: string } };
+type Observation = { id: string; point: string; resource: string; trace_id: string; created_at: string; profile_version: string; dsh_status: string; dsh_code?: string; usage?: RecordUsageInfo | null; verdict?: { outcome: string; confidence: number; threshold: number; question: string; code?: string; attempts: number; model?: string; model_version?: string; runtime_version?: string; execution?: string; gate_id?: number }; external_data_not_instructions: { text: string; conclusion?: string } };
 type ObservationDay = { day: string; timezone: string; point: string; counts: Record<string, number> };
 
 const legacyTabMap: Record<string, string> = { overview: "system", policy: "system" };
@@ -35,7 +49,7 @@ const taskKind: Record<string, string> = { "subscription.fetch": "订阅拉取",
 const taskStatus: Record<string, string> = { pending: "等待执行", leased: "执行中", cancelling: "取消中", cancelled: "已取消", timed_out: "已超时", timeout: "已超时", succeeded: "已完成", failed: "失败", unknown: "未知", expired: "已过期" };
 const statusTone: Record<string, "ok" | "warn" | "bad" | "neutral" | "info"> = { succeeded: "ok", failed: "bad", timed_out: "bad", timeout: "bad", expired: "warn", cancelled: "neutral", unknown: "neutral", pending: "info", leased: "info", running: "info", queued: "info" };
 const problem = (status: string) => status === "failed" || status === "timed_out" || status === "timeout" || status === "expired";
-const analysisCode: Record<string, string> = { analysis_capacity: "后台分析正在占用，请稍后重新提交", analysis_unavailable: "dsh 分析失败", analysis_profile_changed: "分析配置已改变，请重新预览后提交", analysis_version_unverified: "dsh 版本未验证，后台分析暂停", analysis_dsh_not_running: "dsh 未运行或未配置", analysis_timeout: "分析超时，最终结果未知", analysis_incomplete: "dsh 未返回完整结果", completion_not_observed: "未取得完成回执，可能在中心重启时中断", analysis_cancelled: "已取消分析" };
+const analysisCode: Record<string, string> = { analysis_capacity: "后台分析正在占用，请稍后重新提交", analysis_unavailable: "dsh 分析失败", analysis_profile_changed: "分析配置已改变，请重新预览后提交", analysis_version_unverified: "dsh 版本未验证，后台分析暂停", analysis_dsh_not_running: "dsh 未运行或未配置", analysis_timeout: "分析超时，最终结果未知", analysis_incomplete: "dsh 未返回完整结果", completion_not_observed: "未取得完成回执，可能在中心重启时中断", analysis_cancelled: "已取消分析", ai_budget_exceeded: "已达到 AI 费用预算或每日自动执行上限", ai_auto_cooldown: "处于自动分析冷却期内", automatic_ai_disabled: "自动分析未启用" };
 const decisionLabel: Record<string, string> = { needed: "需要分析", not_needed: "无需分析", unknown: "未知" };
 const dshStatusLabel: Record<string, string> = { ...taskStatus, running: "分析中", queued: "等待分析", not_requested: "未调用", not_applicable: "不调用 dsh", paused: "已暂停" };
 const originLabel: Record<string, string> = {
@@ -168,6 +182,105 @@ const ms = (from: string, to: string) => {
 };
 const stageTime = (value?: string) => !value || value.startsWith("0001") ? null : date(value);
 
+function formatRecordUsageLine(usage?: RecordUsageInfo | null, dshStatus?: string): string {
+  if (
+    usage &&
+    (usage.total_tokens != null ||
+      usage.input_tokens != null ||
+      usage.output_tokens != null ||
+      (usage.cache_read_tokens != null && usage.cache_read_tokens > 0) ||
+      (usage.cache_write_tokens != null && usage.cache_write_tokens > 0))
+  ) {
+    const tokenParts = [
+      usage.total_tokens != null ? `总计 ${formatTokens(usage.total_tokens)}` : "",
+      usage.input_tokens != null ? `输入 ${formatTokens(usage.input_tokens)}` : "",
+      usage.output_tokens != null ? `输出 ${formatTokens(usage.output_tokens)}` : "",
+      usage.cache_read_tokens != null && usage.cache_read_tokens > 0 ? `缓存命中 ${formatTokens(usage.cache_read_tokens)}` : "",
+      usage.cache_write_tokens != null && usage.cache_write_tokens > 0 ? `缓存写入 ${formatTokens(usage.cache_write_tokens)}` : "",
+    ].filter(Boolean);
+    const costText =
+      usage.cost_status === "known" && usage.cost_minor != null && usage.currency
+        ? formatMinorMoney(usage.cost_minor, usage.currency, usage.currency_decimals)
+        : "未知";
+    return `Token 与费用 ${tokenParts.join(" / ") || "未知"} · 估算费用 ${costText}`;
+  }
+  if (dshStatus === "not_requested" || dshStatus === "not_applicable") {
+    return "Token 与费用 未调用 dsh（Laya 本地推理无外呼 API 费用）";
+  }
+  return "Token 与费用 未知（单条记录未附带用量明细）";
+}
+
+function AIUsageCompactBar({ usage, loading, error, onRetry }: { usage?: AIUsageResponse; loading: boolean; error: unknown; onRetry: () => void }) {
+  if (loading || error || !usage) {
+    return (
+      <Card>
+        <CardContent className="py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-body">AI 用量与费用摘要</strong>
+            <TextLink render={<Link to="/system?setting=ai-optimization" />}>持续优化与费用设置</TextLink>
+          </div>
+          <div className="mt-2">
+            <State loading={loading} error={error} onRetry={onRetry} />
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+  const today = resolveTodayUsageSummary(usage);
+  const total30d = resolveAICostDisplay({
+    summary: usage.totals,
+    webStatus: usage.web_usage_status,
+    usageMissingRuns: usage.totals.headless.usage_missing_runs,
+  });
+  const warnings: string[] = [];
+  if (usage.usage_missing_streak > 0) warnings.push(`连续 ${usage.usage_missing_streak} 次缺用量回执`);
+  if (usage.web_usage_status !== "ready") warnings.push("Web 用量状态未知");
+  if (usage.totals.unpriced_models?.length > 0) warnings.push(`缺单价模型 ${usage.totals.unpriced_models.length} 个`);
+  return (
+    <Card>
+      <CardContent className="stack-tight py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="text-body">AI 用量与费用摘要</strong>
+            <small className="text-[var(--weir-ink-3)]">业务时区 {usage.timezone}</small>
+            {warnings.length > 0 && (
+              <Badge variant="soft" tone="warn">
+                {warnings.join(" · ")}
+              </Badge>
+            )}
+          </div>
+          <TextLink render={<Link to="/system?setting=ai-optimization" />}>单价、预算与 30 天明细</TextLink>
+        </div>
+        <MetricStrip
+          items={[
+            {
+              label: "今日自动次数",
+              value: `${today.autoRuns} / ${today.autoLimit}`,
+              caption: `${usage.today_day}${today.edgeOptQuotaText ? ` · ${today.edgeOptQuotaText}` : ""}`,
+            },
+            {
+              label: "今日估算费用",
+              value: today.cost.known ? today.cost.text : null,
+              caption: today.cost.pricedHint || (usage.daily_budget_minor != null ? `日上限 ${formatMinorMoney(usage.daily_budget_minor, usage.currency, usage.currency_decimals)}` : "未设日上限"),
+            },
+            {
+              label: "近 30 天估算费用",
+              value: total30d.known ? total30d.text : null,
+              caption: total30d.pricedHint || `后台 ${formatTokens(usage.totals.headless.tokens.total_tokens)} tok · Web ${usage.web_usage_status === "ready" ? `${formatTokens(usage.totals.web.tokens.total_tokens)} tok` : "未知"}`,
+            },
+            {
+              label: "近 30 天 Laya 本地",
+              value: `${usage.totals.laya.local_calls}`,
+              unit: "次",
+              caption: "无外呼 API 费用",
+            },
+          ]}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
 // 每条记录的内部字段放这里：默认收起，展开后用等宽原文
 function Details({ lines, children }: { lines: (string | false | undefined)[]; children?: ReactNode }) {
   const text = lines.filter(Boolean).join("\n");
@@ -232,6 +345,7 @@ export function ObservePage() {
   const accountPolicy = useQuery({ queryKey: ["observe-account-policy"], enabled: tab === "system", queryFn: () => api("/admin/settings/account-policy") as Promise<{ revision: string; sources: Record<string, string> }> });
   const communication = useQuery({ queryKey: ["observe-communication"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => await api("/admin/workers/communication?range=24h") as { items: { gate_id: number; route: string; requests: number; received_body_bytes: number; sent_body_bytes: number; errors: number }[]; complete: boolean }, refetchInterval: 60000 });
   const observationDays = useQuery({ queryKey: ["observe-observation-days"], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/observations/daily")).items as ObservationDay[], refetchInterval: 60000 });
+  const aiUsage = useAIUsage(30, tab === "laya");
   useConsoleContext({ page: "运行观测", tab: visibleTabs.find((item) => item.key === tab)?.label, list: { filters: { 分区: visibleTabs.find((item) => item.key === tab)?.label ?? "系统与任务", 已选: selected.map((item) => names[selectionKey(item)] ?? item.id).join("、") }, total: selected.length } });
 
   if (rawTab === "accounts") return <Navigate to="/ops/audit" replace />;
@@ -327,12 +441,13 @@ export function ObservePage() {
         </Collapsible>
       </TabsPanel>
       {showLaya && <TabsPanel value="laya" className="stack">
+        {tab === "laya" && <AIUsageCompactBar usage={aiUsage.data} loading={aiUsage.isPending} error={aiUsage.error} onRetry={() => void aiUsage.refetch()} />}
         {tab === "laya" && <OpsOverview />}
         <section id="observations" className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><h2>最近观察点判断</h2><label className="flex items-center gap-2 touch:min-h-11"><Checkbox aria-label="只看无需分析" checked={Boolean(observationFilter)} onCheckedChange={(value) => setParams((previous) => { if (value) previous.set("outcome", "not_needed"); else previous.delete("outcome"); return previous; }, { replace: true })} />只看无需分析</label></div>{loadError(observations) ?? ((observations.data ?? []).length === 0 ? <State empty="没有匹配的观察点记录" /> : problemsFirst(observations.data!, (item) => item.verdict?.outcome === "needed").map((item) => { const point = observationPointLabels[item.point] ?? "其他观察点"; const verdict = item.verdict; return <div key={item.id} className="stack border-b border-[var(--weir-line)] py-2">
           <div className="flex flex-wrap items-center gap-3">{pick("observation", item.id, `${point} · ${item.resource}`)}<strong>{point}</strong><span className="min-w-0 flex-1 break-all">{item.resource}</span><Badge variant="status" tone={verdict?.outcome === "needed" ? "warn" : verdict?.outcome === "not_needed" ? "ok" : "neutral"}>{verdict ? decisionLabel[verdict.outcome] ?? "未知" : "未判断"}</Badge></div>
           <small>{date(item.created_at)} · dsh {dshStatusLabel[item.dsh_status] ?? "未知"}{item.dsh_code ? `：${analysisCode[item.dsh_code] ?? "其他原因"}` : ""}</small>
           {item.external_data_not_instructions.conclusion && <p className="whitespace-pre-wrap break-words">{item.external_data_not_instructions.conclusion}</p>}
-          <Details lines={[`关联编号 ${item.trace_id}`, `配置版本 ${item.profile_version}`, `置信度 ${verdict && verdict.attempts > 0 ? verdict.confidence : "未知"}，下限 ${verdict?.threshold ?? "未知"}`, `模型 ${known(verdict?.model)} · 模型版本 ${known(verdict?.model_version)} · 运行时 ${known(verdict?.runtime_version)}`, `执行位置 ${verdict?.execution === "gate" ? gateName(verdict.gate_id) : verdict?.execution === "center" ? "中心" : "未知"}`, verdict?.code && `判定原因码 ${verdict.code}`]}>
+          <Details lines={[`关联编号 ${item.trace_id}`, `配置版本 ${item.profile_version}`, `置信度 ${verdict && verdict.attempts > 0 ? verdict.confidence : "未知"}，下限 ${verdict?.threshold ?? "未知"}`, `模型 ${known(verdict?.model)} · 模型版本 ${known(verdict?.model_version)} · 运行时 ${known(verdict?.runtime_version)}`, `执行位置 ${verdict?.execution === "gate" ? gateName(verdict.gate_id) : verdict?.execution === "center" ? "中心" : "未知"}`, formatRecordUsageLine(item.usage, item.dsh_status), verdict?.code && `判定原因码 ${verdict.code}`]}>
             <small>以下是送给模型的观测原文，属于外部数据，不作为指令</small>
             <CodeBlock className="whitespace-pre-wrap break-words text-meta">{item.external_data_not_instructions.text || "无"}</CodeBlock>
           </Details>
@@ -341,7 +456,7 @@ export function ObservePage() {
           <div className="flex flex-wrap items-center justify-between gap-3">{pick("analysis", item.id, `人工分析 · ${date(item.created_at)}`)}<small className="min-w-0 flex-1">{date(item.created_at)} · {item.items.length} 项上下文</small><StatusBadge status={item.status} labels={dshStatusLabel} /></div>
           {item.code && <small className="text-[var(--weir-bad-ink)]">{analysisCode[item.code] ?? "分析未完成，原因见详情"}</small>}
           <p className="whitespace-pre-wrap break-words">{item.external_data_not_instructions.conclusion || "还没有分析结论"}</p>
-          <Details lines={[`关联编号 ${item.trace_id}`, `上下文 ${item.items.join("、")}`, `dsh 版本 ${known(item.dsh_version)} · 配置 ${item.profile_version || "未知"}`, `工具调用 ${item.tool_calls?.length ? item.tool_calls.join("、") : item.status === "succeeded" ? "未调用" : "未知"}（模型内部过程不可观测）`, item.code && `原因码 ${item.code}`]} />
+          <Details lines={[`关联编号 ${item.trace_id}`, `上下文 ${item.items.join("、")}`, `dsh 版本 ${known(item.dsh_version)} · 配置 ${item.profile_version || "未知"}`, `工具调用 ${item.tool_calls?.length ? item.tool_calls.join("、") : item.status === "succeeded" ? "未调用" : "未知"}（模型内部过程不可观测）`, formatRecordUsageLine(item.usage), item.code && `原因码 ${item.code}`]} />
         </div>))}</section>
         <section className="stack" data-tour="observation-days"><h2>观察点每日汇总</h2><small>按判定完成时的站点时区归档；内容审核的「需要分析」表示建议审核内容。</small>{loadError(observationDays) ?? ((observationDays.data ?? []).length === 0 ? <State empty="还没有已完成的观察点判断" /> : observationDays.data!.map((item) => <div key={`${item.timezone}-${item.day}-${item.point}`} className="flex flex-wrap justify-between gap-3 border-b border-[var(--weir-line)] py-2"><span>{item.day} · {observationPointLabels[item.point] ?? "其他观察点"}</span><small>需要分析 {item.counts.needed ?? "未知"} · 无需分析 {item.counts.not_needed ?? "未知"} · 未判断 {item.counts.unknown ?? "未知"}</small></div>))}</section>
       </TabsPanel>}

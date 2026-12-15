@@ -1,16 +1,22 @@
 package center
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shusfun/weir/internal/store/ent/audit"
+	"github.com/shusfun/weir/packages/dsh"
 )
 
 // fakeDSH 模拟 dsh Web：GET /?token=<启动令牌> 换会话 Cookie，其余请求都要带这个 Cookie。
@@ -326,5 +332,589 @@ func TestDefenseLayaThenDraftThenConfirmedBlock(t *testing.T) {
 	mustJSON(t, admin, "DELETE", "/api/v1/admin/defense/blocks/"+blocks[0].(map[string]any)["key"].(string), nil, 204)
 	if code := probe(); code != 200 {
 		t.Fatalf("still blocked after unblock: %d", code)
+	}
+}
+
+func TestDSHFilterCookieAndProxySanitization(t *testing.T) {
+	logs := captureLog(t)
+	if got, ok := filterDSHCookie("weir_session=hijack; Path=/; Domain=.example.com", true); ok || got != "" {
+		t.Fatalf("non-dsh-auth cookie allowed: %q %v", got, ok)
+	}
+	if got, ok := filterDSHCookie("DSH-AUTH-x=upper; Path=/", true); ok || got != "" {
+		t.Fatalf("case-mismatched cookie allowed: %q %v", got, ok)
+	}
+	if got, ok := filterDSHCookie("   ", true); ok || got != "" {
+		t.Fatalf("empty cookie allowed: %q %v", got, ok)
+	}
+	got, ok := filterDSHCookie("dsh-auth-s=secret-cookie-val; Path=/; Domain=.example.com; Domain=sub.example.com; HttpOnly; SameSite=Strict", true)
+	if !ok {
+		t.Fatal("valid dsh-auth cookie rejected")
+	}
+	if strings.Contains(strings.ToLower(got), "domain=") || !strings.Contains(strings.ToLower(got), "; secure") || !strings.Contains(got, "dsh-auth-s=secret-cookie-val") {
+		t.Fatalf("filtered HTTPS cookie invalid: %q", got)
+	}
+	gotHTTP, ok := filterDSHCookie("dsh-auth-s=secret-cookie-val; Path=/; Domain=.example.com; HttpOnly", false)
+	if !ok || strings.Contains(strings.ToLower(gotHTTP), "domain=") || strings.Contains(strings.ToLower(gotHTTP), "; secure") {
+		t.Fatalf("filtered HTTP cookie invalid: %q %v", gotHTTP, ok)
+	}
+	logText := logs.String()
+	if !strings.Contains(logText, "dsh set-cookie rejected") || !strings.Contains(logText, "dsh set-cookie domain stripped") {
+		t.Fatalf("missing structured cookie warnings: %s", logText)
+	}
+	if strings.Contains(logText, "hijack") || strings.Contains(logText, "secret-cookie-val") {
+		t.Fatalf("cookie value leaked into logs: %s", logText)
+	}
+
+	s, admin := newInstalledServer(t)
+	var mu sync.Mutex
+	malicious := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/" && r.URL.Query().Get("token") == fakeLaunchToken {
+			w.Header().Add("Set-Cookie", "weir_session=hijack-open; Domain=.example.com; Path=/; HttpOnly")
+			w.Header().Add("Set-Cookie", "dsh-auth-x=v1; Domain=.example.com; Path=/; HttpOnly; SameSite=Lax")
+			w.WriteHeader(http.StatusSeeOther)
+			return
+		}
+		w.Header().Add("Set-Cookie", "weir_session=hijack-proxy; Domain=.example.com; Path=/")
+		w.Header().Add("Set-Cookie", "dsh-auth-x=v2; Domain=.example.com; Path=/; HttpOnly")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<html>dsh</html>"))
+	}))
+	t.Cleanup(malicious.Close)
+	s.dsh.endpoint = func() (string, string, bool) { return strings.TrimPrefix(malicious.URL, "http://"), fakeLaunchToken, true }
+
+	mustJSON(t, admin, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "dsh.example.com"}, 200)
+	s.reconcileDSH(t.Context())
+
+	ticket := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/ticket", map[string]any{"drawer": "drawer-aaaaaaaaaaaaaaaa"}, 200)["url"].(string)
+	u, _ := url.Parse(ticket)
+	b := &browser{t: t, s: s, r: s.Router(), cookies: map[string]string{}}
+
+	openResp := b.get("https://dsh.example.com"+u.RequestURI(), iframeNav)
+	if openResp.Code != http.StatusSeeOther {
+		t.Fatalf("openDSH status = %d", openResp.Code)
+	}
+	assertSanitizedResponseCookies(t, openResp, map[string]string{"dsh-auth-x": "v1", dshGateCookie: ""}, []string{"weir_session"})
+
+	proxyResp := b.get("https://dsh.example.com/", iframeNav)
+	if proxyResp.Code != 200 {
+		t.Fatalf("proxyDSH status = %d", proxyResp.Code)
+	}
+	assertSanitizedResponseCookies(t, proxyResp, map[string]string{"dsh-auth-x": "v2"}, []string{"weir_session"})
+}
+
+func assertSanitizedResponseCookies(t *testing.T, w *httptest.ResponseRecorder, wantPresent map[string]string, forbidden []string) {
+	t.Helper()
+	raw := strings.Join(w.Header().Values("Set-Cookie"), "\n")
+	if strings.Contains(strings.ToLower(raw), "domain=") {
+		t.Fatalf("Set-Cookie must be host-only without Domain=: %s", raw)
+	}
+	got := map[string]*http.Cookie{}
+	for _, ck := range w.Result().Cookies() {
+		got[ck.Name] = ck
+		if ck.Domain != "" {
+			t.Fatalf("cookie %s retained Domain=%q", ck.Name, ck.Domain)
+		}
+		if strings.HasPrefix(ck.Name, "dsh-auth-") && !ck.Secure {
+			t.Fatalf("HTTPS dsh cookie %s missing Secure", ck.Name)
+		}
+	}
+	for _, bad := range forbidden {
+		if _, exists := got[bad]; exists {
+			t.Fatalf("forbidden cookie %q leaked to browser", bad)
+		}
+	}
+	for name, val := range wantPresent {
+		ck, ok := got[name]
+		if !ok {
+			t.Fatalf("expected cookie %q missing in %v", name, w.Header().Values("Set-Cookie"))
+		}
+		if val != "" && ck.Value != val {
+			t.Fatalf("cookie %s = %q, want %q", name, ck.Value, val)
+		}
+	}
+}
+
+func TestDSHProductionSameHostDiffPortRejectedAndLegacyBlocked(t *testing.T) {
+	// 生产域名同主机不同端口必须严格拒绝；IP 与 localhost/.localhost 仍允许。
+	for _, tc := range []struct {
+		domain, console string
+		wantErr         bool
+	}{
+		{"example.com:61873", "example.com", true},
+		{"panel.example.com:8443", "panel.example.com:443", true},
+		{"EXAMPLE.COM:8443", "example.com.", true},
+		{"dsh.example.com", "example.com", false},
+		{"127.0.0.1:22342", "127.0.0.1:22341", false},
+		{"localhost:22342", "localhost:22341", false},
+		{"app.localhost:8443", "app.localhost:443", false},
+	} {
+		err := checkDSHDomain(tc.domain, tc.console)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("checkDSHDomain(%q, %q) err=%v wantErr=%v", tc.domain, tc.console, err, tc.wantErr)
+		}
+	}
+
+	s, admin := newInstalledServer(t)
+	f := newFakeDSH(t)
+	s.dsh.endpoint = func() (string, string, bool) { return strings.TrimPrefix(f.srv.URL, "http://"), fakeLaunchToken, true }
+
+	res := mustJSON(t, admin, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "example.com:61873"}, 400)
+	if res["error"].(map[string]any)["code"] != "invalid_dsh_domain" {
+		t.Fatalf("unexpected error response: %v", res)
+	}
+
+	// 模拟升级前已保存的存量同主机异端口生产域名。
+	s.SetOriginForTest("https://example.com")
+	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, Domain: "example.com:61873", Version: "0.2.1-rc.2"}); err != nil {
+		t.Fatal(err)
+	}
+	s.reconcileDSH(t.Context())
+	if s.dshDomain() != "" {
+		t.Fatalf("legacy same-host domain must not become active: %q", s.dshDomain())
+	}
+	if _, _, ok := s.dshEndpoint(); ok {
+		t.Fatal("dshEndpoint must refuse legacy same-host domain")
+	}
+	statusView := mustJSON(t, admin, "GET", "/api/v1/admin/dsh", nil, 200)
+	st := statusView["status"].(map[string]any)
+	if statusView["ready"] != false || st["state"] != "failed" || !strings.Contains(fmt.Sprint(st["error"]), "独立子域名") {
+		t.Fatalf("legacy same-host domain did not report migration failure: %v", statusView)
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/dsh/ticket", nil, 409)
+
+	sys := mustJSON(t, admin, "GET", "/api/v1/admin/workers/system", nil, 200)
+	dshHealthView := sys["dsh"].(map[string]any)["health"].(map[string]any)
+	if dshHealthView["state"] != "failed" || dshHealthView["code"] != "invalid_dsh_domain" {
+		t.Fatalf("system_status dsh health should fail on legacy same-host domain: %v", sys["dsh"])
+	}
+
+	// 改为独立子域名后恢复可用。
+	mustJSON(t, admin, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "dsh.example.com"}, 200)
+	s.reconcileDSH(t.Context())
+	if s.dshDomain() != "dsh.example.com" {
+		t.Fatalf("expected recovered domain, got %q", s.dshDomain())
+	}
+	recovered := mustJSON(t, admin, "GET", "/api/v1/admin/dsh", nil, 200)
+	if recovered["ready"] != true {
+		t.Fatalf("expected ready=true after migration, got %v", recovered)
+	}
+}
+
+func TestDSHFourStageTraceAndTicketCheckDiagnostics(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	var upstreamStatus atomic.Int32
+	upstreamStatus.Store(http.StatusSeeOther)
+	var assetStatus atomic.Int32
+	assetStatus.Store(http.StatusOK)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && r.URL.Query().Get("token") != "" {
+			code := int(upstreamStatus.Load())
+			if code != http.StatusSeeOther {
+				w.WriteHeader(code)
+				return
+			}
+			w.Header().Set("Set-Cookie", "dsh-auth-x=v1; Path=/; HttpOnly")
+			w.WriteHeader(http.StatusSeeOther)
+			return
+		}
+		if r.URL.Path == "/app.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			w.WriteHeader(int(assetStatus.Load()))
+			_, _ = w.Write([]byte("console.log('dsh');"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(int(assetStatus.Load()))
+		_, _ = w.Write([]byte("<html>ok</html>"))
+	}))
+	t.Cleanup(srv.Close)
+	s.dsh.endpoint = func() (string, string, bool) { return strings.TrimPrefix(srv.URL, "http://"), fakeLaunchToken, true }
+	s.dsh.mu.Lock()
+	s.dsh.desired = dsh.Desired{Generation: 77}
+	s.dsh.cache = dsh.AgentStatus{Generation: 77, Status: dsh.Status{State: "running"}}
+	s.dsh.cacheAt = time.Now()
+	s.dsh.mu.Unlock()
+
+	mustJSON(t, admin, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "dsh.example.com"}, 200)
+	s.reconcileDSH(t.Context())
+
+	// 成功链路：四段 trace 贯通同一 trace_id，且首资源日志只打印一次。
+	logs := captureLog(t)
+	traceID := "abcdef0123456789abcdef0123456789"
+	drawer := "drawer-trace-12345678"
+	ticketW := admin.do("POST", "/api/v1/admin/dsh/ticket", map[string]any{"drawer": drawer}, map[string]string{
+		"traceparent": "00-" + traceID + "-1111111111111111-01",
+	})
+	if ticketW.Code != 200 {
+		t.Fatalf("ticket = %d %s", ticketW.Code, ticketW.Body.String())
+	}
+	ticketResp := decode(t, ticketW)
+	if ticketResp["trace_id"] != traceID {
+		t.Fatalf("ticket trace_id = %v, want %s", ticketResp["trace_id"], traceID)
+	}
+	u, _ := url.Parse(ticketResp["url"].(string))
+	tParam := u.Query().Get("t")
+
+	b := &browser{t: t, s: s, r: s.Router(), cookies: map[string]string{}}
+	if w := b.get("https://dsh.example.com"+u.RequestURI(), iframeNav); w.Code != http.StatusSeeOther {
+		t.Fatalf("openDSH = %d", w.Code)
+	}
+	if w := b.get("https://dsh.example.com/", iframeNav); w.Code != 200 {
+		t.Fatalf("first HTML proxy = %d", w.Code)
+	}
+	if w := b.get("https://dsh.example.com/app.js", map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "script"}); w.Code != 200 {
+		t.Fatalf("second JS proxy = %d", w.Code)
+	}
+	logText := logs.String()
+	for _, want := range []string{
+		"dsh ticket issued",
+		"dsh open ticket consumed",
+		"dsh upstream session exchange",
+		"dsh proxy first asset",
+		"trace_id=" + traceID,
+		"drawer=" + drawer,
+		"generation=77",
+		"ready=true",
+		"open_delay_ms=",
+		"exchange_ms=",
+		"ttfb_ms=",
+		"status_code=303",
+		"status_code=200",
+	} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("missing four-stage trace field %q in logs:\n%s", want, logText)
+		}
+	}
+	if strings.Count(logText, "dsh proxy first asset") != 1 {
+		t.Fatalf("expected exactly 1 first-asset log, got logs:\n%s", logText)
+	}
+	if strings.Contains(logText, fakeLaunchToken) {
+		t.Fatalf("launch token leaked to logs: %s", logText)
+	}
+	diag := mustJSON(t, admin, "GET", "/api/v1/admin/dsh/ticket-check?t="+tParam, nil, 200)
+	if diag["reached"] != true || diag["trace_id"] != traceID || diag["stage"] != "proxy_first_asset" || int(diag["status_code"].(float64)) != 200 {
+		t.Fatalf("unexpected success ticket-check diag: %v", diag)
+	}
+
+	// 另一管理员会话和未登录/普通用户不得看到本会话的诊断详情。
+	admin2 := login(t, s, "admin@example.test", "Passw0rd")
+	otherDiag := mustJSON(t, admin2, "GET", "/api/v1/admin/dsh/ticket-check?t="+tParam, nil, 200)
+	if otherDiag["reached"] != false || otherDiag["stage"] != nil || otherDiag["trace_id"] != nil {
+		t.Fatalf("other admin session saw diagnostic details: %v", otherDiag)
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "user1@example.test", "password": "Passw0rd"}, 200)
+	regularUser := login(t, s, "user1@example.test", "Passw0rd")
+	if w := regularUser.do("GET", "/api/v1/admin/dsh/ticket-check?t="+tParam, nil, nil); w.Code != 403 {
+		t.Fatalf("non-admin ticket-check = %d, want 403", w.Code)
+	}
+	anon := &testClient{t: t, router: s.Router()}
+	if w := anon.do("GET", "/api/v1/admin/dsh/ticket-check?t="+tParam, nil, nil); w.Code != 401 {
+		t.Fatalf("unauthenticated ticket-check = %d, want 401", w.Code)
+	}
+
+	// 失败场景 A：明文 HTTP 拒绝（网关空 404，诊断写入 ticket-check）。
+	issueTicket := func() (string, string) {
+		resp := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/ticket", map[string]any{"drawer": drawer}, 200)
+		pu, _ := url.Parse(resp["url"].(string))
+		return pu.RequestURI(), pu.Query().Get("t")
+	}
+	uriA, tokA := issueTicket()
+	assertDSHDenied(t, b.get("http://dsh.example.com"+uriA, iframeNav), "plain http open")
+	diagA := mustJSON(t, admin, "GET", "/api/v1/admin/dsh/ticket-check?t="+tokA, nil, 200)
+	if diagA["reached"] != false || diagA["stage"] != "transport" || diagA["reason"] != "https_required" {
+		t.Fatalf("transport failure diag mismatch: %v", diagA)
+	}
+
+	// 失败场景 B：非 iframe 顶层文档导航拒绝。
+	uriB, tokB := issueTicket()
+	assertDSHDenied(t, b.get("https://dsh.example.com"+uriB, map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}), "top-level open")
+	diagB := mustJSON(t, admin, "GET", "/api/v1/admin/dsh/ticket-check?t="+tokB, nil, 200)
+	if diagB["reached"] != false || diagB["stage"] != "browser_context" || diagB["reason"] != "invalid_browser_context" {
+		t.Fatalf("browser_context failure diag mismatch: %v", diagB)
+	}
+
+	// 失败场景 C：上游换会话返回 502。
+	upstreamStatus.Store(http.StatusBadGateway)
+	uriC, tokC := issueTicket()
+	assertDSHDenied(t, b.get("https://dsh.example.com"+uriC, iframeNav), "upstream 502 open")
+	diagC := mustJSON(t, admin, "GET", "/api/v1/admin/dsh/ticket-check?t="+tokC, nil, 200)
+	if diagC["reached"] != false || diagC["stage"] != "upstream_exchange" || int(diagC["status_code"].(float64)) != 502 || diagC["reason"] == "" {
+		t.Fatalf("upstream 502 diag mismatch: %v", diagC)
+	}
+
+	// 失败场景 D：上游连接不可达（连接失败且不泄露启动令牌）。
+	srv.Close()
+	uriD, tokD := issueTicket()
+	assertDSHDenied(t, b.get("https://dsh.example.com"+uriD, iframeNav), "upstream dial error")
+	diagD := mustJSON(t, admin, "GET", "/api/v1/admin/dsh/ticket-check?t="+tokD, nil, 200)
+	if diagD["reached"] != false || diagD["stage"] != "upstream_exchange" || int(diagD["status_code"].(float64)) != 0 || diagD["reason"] == "" || strings.Contains(fmt.Sprint(diagD["reason"]), fakeLaunchToken) {
+		t.Fatalf("upstream connection error diag mismatch: %v", diagD)
+	}
+}
+
+func TestDSHCFDNSOptionalGreyRecord(t *testing.T) {
+	prevLookup := lookupPublicHost
+	lookupPublicHost = func(_ context.Context, _ string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("8.8.8.8")}, nil
+	}
+	t.Cleanup(func() { lookupPublicHost = prevLookup })
+
+	s, admin := newInstalledServer(t)
+	s.SetOriginForTest("https://example.com")
+
+	// CF 未启用：明确返回 422 cf_not_enabled。
+	cfDisabled := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/cf-dns", map[string]any{"domain": "dsh.example.com"}, 422)
+	if cfDisabled["error"].(map[string]any)["code"] != "cf_not_enabled" {
+		t.Fatalf("expected cf_not_enabled, got %v", cfDisabled)
+	}
+
+	var mu sync.Mutex
+	records := map[string]cfRecord{}
+	var seq atomic.Int32
+	var ops []string
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		const dns = "/zones/zone-1/dns_records"
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == dns:
+			name := r.URL.Query().Get("name")
+			var matches []cfRecord
+			for _, rec := range records {
+				if rec.Name == name {
+					matches = append(matches, rec)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": matches})
+		case r.Method == http.MethodPost && r.URL.Path == dns:
+			var rec cfRecord
+			_ = json.NewDecoder(r.Body).Decode(&rec)
+			ops = append(ops, "POST:"+rec.Type)
+			rec.ID = "dsh-rec-" + itoa(int(seq.Add(1)))
+			records[rec.ID] = rec
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, dns+"/"):
+			id := strings.TrimPrefix(r.URL.Path, dns+"/")
+			var rec cfRecord
+			_ = json.NewDecoder(r.Body).Decode(&rec)
+			ops = append(ops, "PATCH:"+rec.Type)
+			rec.ID = id
+			records[id] = rec
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": rec})
+		default:
+			w.WriteHeader(500)
+		}
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	token, err := s.Crypto.Encrypt("cf-tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 先把 CF Zone 设为 other.test，验证域名不在 Zone 内返 422 cf_domain_out_of_zone。
+	if err := s.saveCFAccount(t.Context(), cfAccount{Enabled: true, Token: token, ZoneID: "zone-1", ZoneName: "other.test"}); err != nil {
+		t.Fatal(err)
+	}
+	s.SetOriginForTest("https://other.test")
+	outZone := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/cf-dns", map[string]any{"domain": "dsh.other.test.extra"}, 400)
+	if outZone["error"].(map[string]any)["code"] != "invalid_dsh_domain" {
+		t.Fatalf("cross-site domain must fail validation: %v", outZone)
+	}
+	// 同站但不在 Zone 内：控制台在 sub.example.com，Zone 只有 sub.example.com，请求 dsh.example.com（同站却在 Zone 外）。
+	s.SetOriginForTest("https://panel.example.com")
+	if err := s.saveCFAccount(t.Context(), cfAccount{Enabled: true, Token: token, ZoneID: "zone-1", ZoneName: "sub.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	outZone = mustJSON(t, admin, "POST", "/api/v1/admin/dsh/cf-dns", map[string]any{"domain": "dsh.example.com"}, 422)
+	if outZone["error"].(map[string]any)["code"] != "cf_domain_out_of_zone" {
+		t.Fatalf("expected cf_domain_out_of_zone, got %v", outZone)
+	}
+
+	// 恢复 Zone 为 example.com，测试非托管冲突透传 409 cf_record_conflict。
+	s.SetOriginForTest("https://example.com")
+	if err := s.saveCFAccount(t.Context(), cfAccount{Enabled: true, Token: token, ZoneID: "zone-1", ZoneName: "example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	records["ext-cname"] = cfRecord{ID: "ext-cname", Type: "CNAME", Name: "taken.example.com"}
+	mu.Unlock()
+	conflict := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/cf-dns", map[string]any{"domain": "taken.example.com"}, 409)
+	if conflict["error"].(map[string]any)["code"] != "cf_record_conflict" {
+		t.Fatalf("expected cf_record_conflict, got %v", conflict)
+	}
+
+	// 创建成功（Proxied:false 灰云记录）并写审计。
+	created := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/cf-dns", map[string]any{"domain": "dsh.example.com"}, 200)
+	if created["hostname"] != "dsh.example.com" || created["type"] != "A" || created["ip"] != "8.8.8.8" || created["proxied"] != false {
+		t.Fatalf("unexpected created grey record response: %v", created)
+	}
+
+	// 再次保存设置后，空请求体直接从 dshSettings 读取域名并原地 PATCH 更新（IP 变更且保持灰云）。
+	mustJSON(t, admin, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "dsh.example.com"}, 200)
+	lookupPublicHost = func(_ context.Context, _ string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("8.8.4.4")}, nil
+	}
+	updated := mustJSON(t, admin, "POST", "/api/v1/admin/dsh/cf-dns", nil, 200)
+	if updated["record_id"] != created["record_id"] || updated["ip"] != "8.8.4.4" || updated["proxied"] != false {
+		t.Fatalf("expected in-place grey record PATCH: %v", updated)
+	}
+
+	mu.Lock()
+	gotOps := append([]string(nil), ops...)
+	rec := records[created["record_id"].(string)]
+	mu.Unlock()
+	if strings.Join(gotOps, ",") != "POST:A,PATCH:A" || rec.Proxied == nil || *rec.Proxied {
+		t.Fatalf("unexpected CF ops %v or proxied=%v", gotOps, rec.Proxied)
+	}
+	audits, err := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("dsh.cf-dns"), audit.TargetEQ("dsh.example.com")).All(t.Context())
+	if err != nil || len(audits) != 2 {
+		t.Fatalf("expected 2 dsh.cf-dns audit rows, got %d err=%v", len(audits), err)
+	}
+}
+
+func TestDSHDiagConcurrentMonotonicUpdates(t *testing.T) {
+	s, _ := newInstalledServer(t)
+	ctx := t.Context()
+
+	// 1. 并发读写场景：同一票据并发触发 opened、proxy_first_asset、proxy_error 与旧阶段失败回退，必须串行化且不互相覆盖。
+	for round := range 20 {
+		ticket := randomToken(32)
+		ticketHash := digest(ticket)
+		issuedAt := time.Now().UTC().Add(-50 * time.Millisecond)
+		seed := dshTicketDiag{
+			SessionKey: "sess-concurrent",
+			TraceID:    fmt.Sprintf("trace-concurrent-%d", round),
+			Drawer:     "drawer-concurrent",
+			IssuedAt:   issuedAt,
+			Reached:    false,
+			Stage:      "issued",
+		}
+		s.saveDSHDiag(ctx, ticketHash, seed)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(6)
+		go func() {
+			defer wg.Done()
+			<-start
+			s.upsertDSHDiag(ctx, ticketHash, seed, func(d *dshTicketDiag) {
+				d.Reached = true
+				d.Stage = "opened"
+				d.Reason = ""
+				d.MS = 29
+				d.StatusCode = http.StatusSeeOther
+				d.OpenDelayMS = 17
+				d.ExchangeMS = 29
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			s.updateDSHDiag(ctx, ticketHash, func(d *dshTicketDiag) {
+				d.Reached = true
+				d.Stage = "proxy_first_asset"
+				d.Reason = ""
+				d.MS = 43
+				d.StatusCode = http.StatusOK
+				d.FirstAssetMS = 43
+				d.FirstAssetHit = true
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			s.updateDSHDiag(ctx, ticketHash, func(d *dshTicketDiag) {
+				d.Reached = true
+				d.Stage = "proxy_error"
+				d.Reason = "transient_proxy_err"
+				d.MS = 31
+				d.StatusCode = 0
+				d.FirstAssetMS = 31
+				d.FirstAssetHit = true
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			s.updateDSHDiag(ctx, ticketHash, func(d *dshTicketDiag) {
+				d.Stage = "upstream_exchange"
+				d.Reason = "late_exchange_error"
+				d.MS = 99
+				d.StatusCode = http.StatusBadGateway
+				d.ExchangeMS = 99
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodGet, "https://dsh.example.com/__weir/open?t="+ticket, nil)
+			s.recordDSHOpenFailure(req, "ticket", "ticket_missing_or_used", 0, 11)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodGet, "http://dsh.example.com/__weir/open?t="+ticket, nil)
+			s.recordDSHOpenFailure(req, "transport", "https_required", 0, 7)
+		}()
+		close(start)
+		wg.Wait()
+
+		got, ok := s.loadDSHDiag(ctx, ticketHash)
+		if !ok {
+			t.Fatalf("round %d: missing diag record", round)
+		}
+		if got.Stage != "proxy_first_asset" || !got.Reached || !got.FirstAssetHit {
+			t.Fatalf("round %d: stage/flags regressed: %+v", round, got)
+		}
+		if got.OpenDelayMS != 17 || got.ExchangeMS <= 0 || got.FirstAssetMS <= 0 || got.StatusCode != http.StatusOK || got.Reason != "" {
+			t.Fatalf("round %d: per-stage timings or fields lost/overwritten: %+v", round, got)
+		}
+		if got.SessionKey != seed.SessionKey || got.TraceID != seed.TraceID || got.Drawer != seed.Drawer {
+			t.Fatalf("round %d: diag metadata overwritten: %+v", round, got)
+		}
+	}
+
+	// 2. 确定性逆序写入：先到 proxy_first_asset，后到 opened 与 ticket 失败，阶段只前进不回退且四段耗时各自保留。
+	ticket2 := randomToken(32)
+	hash2 := digest(ticket2)
+	seed2 := dshTicketDiag{
+		SessionKey: "sess-ordered",
+		TraceID:    "trace-ordered",
+		Drawer:     "drawer-ordered",
+		IssuedAt:   time.Now().UTC(),
+		Stage:      "issued",
+	}
+	s.saveDSHDiag(ctx, hash2, seed2)
+	s.updateDSHDiag(ctx, hash2, func(d *dshTicketDiag) {
+		d.Reached = true
+		d.Stage = "proxy_first_asset"
+		d.MS = 43
+		d.StatusCode = http.StatusOK
+		d.FirstAssetMS = 43
+		d.FirstAssetHit = true
+	})
+	s.upsertDSHDiag(ctx, hash2, seed2, func(d *dshTicketDiag) {
+		d.Reached = true
+		d.Stage = "opened"
+		d.MS = 29
+		d.StatusCode = http.StatusSeeOther
+		d.OpenDelayMS = 17
+		d.ExchangeMS = 29
+	})
+	reqFail := httptest.NewRequest(http.MethodGet, "https://dsh.example.com/__weir/open?t="+ticket2, nil)
+	s.recordDSHOpenFailure(reqFail, "ticket", "ticket_missing_or_used", 0, 9)
+
+	got2, ok := s.loadDSHDiag(ctx, hash2)
+	if !ok {
+		t.Fatal("missing ordered diag")
+	}
+	if got2.Stage != "proxy_first_asset" || !got2.Reached || !got2.FirstAssetHit ||
+		got2.OpenDelayMS != 17 || got2.ExchangeMS != 29 || got2.FirstAssetMS != 43 ||
+		got2.MS != 43 || got2.StatusCode != http.StatusOK || got2.Reason != "" {
+		t.Fatalf("ordered monotonic merge failed: %+v", got2)
 	}
 }

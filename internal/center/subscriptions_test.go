@@ -99,8 +99,8 @@ func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
 	path := gurl[strings.Index(gurl, "/sub/g/"):]
 	for ua, want := range map[string]string{"clash.meta/1.19": "proxy-groups:", "sing-box/1.12": `"outbounds"`, "v2rayN/7": ""} {
 		w := carol.do("GET", path, nil, map[string]string{"User-Agent": ua})
-		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
-			t.Fatalf("%s: %d %.200s", ua, w.Code, w.Body.String())
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d cc=%q %.200s", ua, w.Code, w.Header().Get("Cache-Control"), w.Body.String())
 		}
 	}
 	mustJSON(t, carol, "GET", "/api/v1/admin/subscriptions/profiles", nil, 403)
@@ -116,8 +116,8 @@ func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
 	// 匿名分享：令牌只显示一次、库里存摘要；撤下后拒绝。
 	sh := mustJSON(t, admin, "POST", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/share", pid), map[string]any{"days": 7}, 200)
 	spath := sh["url"].(string)[strings.Index(sh["url"].(string), "/sub/g/"):]
-	if w := admin.do("GET", spath, nil, map[string]string{"User-Agent": "clash.meta"}); w.Code != 200 {
-		t.Fatalf("share = %d", w.Code)
+	if w := admin.do("GET", spath, nil, map[string]string{"User-Agent": "clash.meta"}); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("share = %d cc=%q", w.Code, w.Header().Get("Cache-Control"))
 	}
 	stored, _ := s.Store.Ent.SubProfile.Get(t.Context(), pid)
 	if strings.HasSuffix(spath, stored.ShareToken) {

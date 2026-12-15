@@ -781,6 +781,11 @@ func (s *Server) classifyConfigured(ctx context.Context, l layaSettings, event s
 		request.Model += "@sha256:" + laya.ModelManifestSHA256
 	}
 	var doc laya.Response
+	defer func() {
+		if verdict != nil && verdict.Attempts > 0 {
+			s.recordLayaLocalCall(ctx, verdict.Attempts)
+		}
+	}()
 	for attempt := 0; attempt < attempts; attempt++ {
 		if ctx.Err() != nil {
 			err = ctx.Err()

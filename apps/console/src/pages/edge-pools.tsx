@@ -22,20 +22,28 @@ import {
   MetricStrip,
   Notice,
   PageHeader,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   SkeletonList,
   SortableList,
+  StatusLamp,
   Switch,
   Textarea,
   useToast,
 } from "@weir/ui";
-import { Plus, Trash2 } from "lucide-react";
+import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { ConflictNotice, State } from "../components/feedback";
 import { ObjectLink } from "../components/object-link";
+import type { NodeEdgeEntry, NodeWithEdge } from "../components/node-test";
 import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { useFormGuard } from "../lib/dirty";
 import { date } from "../lib/models";
+import { formatHost, usePrivacy } from "../lib/privacy";
 import { useQuery } from "../lib/query";
 
 export const MAX_POOL_ENTRIES = 20;
@@ -178,14 +186,154 @@ const edgeModeText: Record<string, string> = {
   "edge+direct": "优选 + 直连",
 };
 
+function StandbyProbeSection({
+  pool,
+  standbyEntries,
+  nodes,
+  masked,
+}: {
+  pool: EdgePool;
+  standbyEntries: EdgePoolEntry[];
+  nodes: NodeWithEdge[];
+  masked: boolean;
+}) {
+  const client = useQueryClient();
+  const { run, isBusy } = useRowAction<string>({
+    refetch: () => client.invalidateQueries({ queryKey: ["nodes"] }),
+  });
+  const eligibleNodes = nodes.filter((n) => n.enabled);
+  const [selectedNodeId, setSelectedNodeId] = useState<number>(() => eligibleNodes[0]?.id ?? nodes[0]?.id ?? 0);
+  const activeNode =
+    eligibleNodes.find((n) => n.id === selectedNodeId) ??
+    eligibleNodes[0] ??
+    nodes.find((n) => n.id === selectedNodeId) ??
+    nodes[0] ??
+    null;
+
+  const entryMap = new Map<string, NodeEdgeEntry>();
+  for (const e of activeNode?.edge_entries ?? []) {
+    entryMap.set(e.entry_id, e);
+  }
+
+  return (
+    <Collapsible
+      variant="section"
+      title={`停用热备入口实测（${standbyEntries.length} 条）`}
+      summary={
+        activeNode
+          ? `观测节点：${activeNode.name}${eligibleNodes.length > 1 ? `（共 ${eligibleNodes.length} 个启用节点）` : ""}`
+          : "暂无关联的启用节点，实测状态未知"
+      }
+    >
+      <div className="stack-tight">
+        {nodes.length > 1 && activeNode && (
+          <div className="flex flex-wrap items-center gap-2">
+            <small className="text-[var(--weir-ink-3)]">选择用于实测与展示的关联节点：</small>
+            <div className="w-[221px] max-w-full">
+              <Select value={String(activeNode.id)} onValueChange={(v) => setSelectedNodeId(Number(v))}>
+                <SelectTrigger aria-label={`选择优选池 ${pool.name} 的实测节点`}>
+                  <SelectValue>{activeNode.name}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {nodes.map((n) => (
+                    <SelectItem key={n.id} value={String(n.id)}>
+                      {n.name}{n.enabled ? "" : "（已停用）"}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
+        <InsetRows className="rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3">
+          {standbyEntries.map((entry) => {
+            const obs = entryMap.get(entry.id);
+            const status = obs?.probe_status ?? "unknown";
+            const latencyMs =
+              status === "passed" && typeof obs?.probe_latency_ms === "number" && Number.isFinite(obs.probe_latency_ms)
+                ? obs.probe_latency_ms
+                : null;
+            const tone: "ok" | "bad" | "neutral" = status === "passed" ? "ok" : status === "failed" ? "bad" : "neutral";
+            const label = status === "passed" ? "通过" : status === "failed" ? "失败" : "未知";
+            const actionKey = `probe:${pool.id}:${entry.id}`;
+            const canProbe = Boolean(activeNode && activeNode.enabled);
+            return (
+              <InsetRow key={entry.id} className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong className="text-meta">{entry.label || formatHost(entry.addr, masked)}</strong>
+                    <Badge variant="soft" tone="neutral">
+                      热备
+                    </Badge>
+                    <code className="text-fine text-[var(--weir-ink-3)]">{formatHost(entry.addr, masked)}</code>
+                  </div>
+                  <small className="block text-[var(--weir-ink-3)] tabular-nums">
+                    {obs?.probe_at ? `最近实测：${date(obs.probe_at)}` : "尚未实测"}
+                  </small>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <span className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)] tabular-nums">
+                    {latencyMs !== null ? `${Math.round(latencyMs)} ms` : "未知"}
+                  </span>
+                  <Badge variant="status" tone={tone}>
+                    <StatusLamp size="sm" tone={isBusy(actionKey) ? "active" : tone === "neutral" ? "unknown" : tone} />
+                    {isBusy(actionKey) ? "实测中" : label}
+                  </Badge>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!canProbe || isBusy()}
+                    busy={isBusy(actionKey)}
+                    busyText="实测中"
+                    title={canProbe ? `通过节点「${activeNode!.name}」单条实测热备入口` : "请先在启用节点关联此优选池后再触发实测"}
+                    onClick={() => {
+                      if (!activeNode) return;
+                      void run(
+                        actionKey,
+                        (track) =>
+                          api(
+                            `/admin/nodes/${activeNode.id}/test`,
+                            "POST",
+                            { gate_id: 0, edge_entry_id: entry.id },
+                            track,
+                          ),
+                        `热备入口「${entry.label || entry.addr}」实测完成`,
+                        { fail: "热备入口实测失败" },
+                      );
+                    }}
+                  >
+                    <FlaskConical />
+                    单条实测
+                  </Button>
+                </div>
+              </InsetRow>
+            );
+          })}
+        </InsetRows>
+      </div>
+    </Collapsible>
+  );
+}
+
 export function EdgePoolsPage() {
+  const { masked } = usePrivacy();
   const pools = useEdgePools(true);
+  const nodesQ = useQuery({
+    queryKey: ["nodes"],
+    queryFn: async () => ((await api("/admin/nodes")) as { items?: NodeWithEdge[] }).items ?? [],
+  });
   const [editing, setEditing] = useState<EdgePool | "new" | null>(null);
   const [deleting, setDeleting] = useState<EdgePool | null>(null);
 
   const items = pools.data ?? [];
+  const allNodes = nodesQ.data ?? [];
   const totalEnabled = items.reduce(
     (sum, p) => sum + (p.entries ?? []).filter((e) => e.enabled).length,
+    0,
+  );
+  const totalStandby = items.reduce(
+    (sum, p) => sum + (p.entries ?? []).filter((e) => !e.enabled).length,
     0,
   );
   const totalNodes = items.reduce((sum, p) => sum + (p.node_count ?? 0), 0);
@@ -216,6 +364,7 @@ export function EdgePoolsPage() {
         items={[
           { label: "优选入口池", value: pools.isSuccess ? items.length : null },
           { label: "已启用入口", value: pools.isSuccess ? totalEnabled : null },
+          { label: "停用热备入口", value: pools.isSuccess ? totalStandby : null },
           { label: "已关联节点", value: pools.isSuccess ? totalNodes : null },
         ]}
       />
@@ -251,6 +400,8 @@ export function EdgePoolsPage() {
             {items.map((pool) => {
               const entries = pool.entries ?? [];
               const enabledEntries = entries.filter((e) => e.enabled);
+              const standbyEntries = entries.filter((e) => !e.enabled);
+              const poolNodes = allNodes.filter((n) => n.edge_pool_id === pool.id);
               const overNodeLimit = enabledEntries.length > MAX_NODE_ENABLED_ENTRIES;
               return (
                 <InsetRow
@@ -269,6 +420,11 @@ export function EdgePoolsPage() {
                         <Badge variant="soft" tone={overNodeLimit ? "warn" : enabledEntries.length > 0 ? "ok" : "neutral"} className="tabular-nums">
                           启用 {enabledEntries.length} / {entries.length} 条
                         </Badge>
+                        {standbyEntries.length > 0 && (
+                          <Badge variant="soft" tone="neutral" className="tabular-nums">
+                            热备 {standbyEntries.length} 条
+                          </Badge>
+                        )}
                         <Badge variant="soft" tone={pool.node_count > 0 ? "info" : "neutral"} className="tabular-nums">
                           关联 {pool.node_count} 个节点
                         </Badge>
@@ -297,9 +453,9 @@ export function EdgePoolsPage() {
                         <ChipLabel
                           key={entry.id}
                           tone={entry.enabled ? "ok" : "off"}
-                          meta={<span className="font-[family-name:var(--weir-mono)]">{entry.addr}</span>}
+                          meta={<span className="font-[family-name:var(--weir-mono)]">{formatHost(entry.addr, masked)}</span>}
                         >
-                          {entry.label || entry.addr}
+                          {entry.label || formatHost(entry.addr, masked)}
                         </ChipLabel>
                       ))}
                       {entries.length > 4 && (
@@ -308,6 +464,15 @@ export function EdgePoolsPage() {
                         </small>
                       )}
                     </div>
+                  )}
+
+                  {standbyEntries.length > 0 && (
+                    <StandbyProbeSection
+                      pool={pool}
+                      standbyEntries={standbyEntries}
+                      nodes={poolNodes}
+                      masked={masked}
+                    />
                   )}
                 </InsetRow>
               );

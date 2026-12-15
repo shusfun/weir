@@ -569,6 +569,13 @@ func (s *Server) aiAlertConditions(ctx context.Context, now time.Time) ([]alertC
 		}
 		out = append(out, a)
 	}
+	usageAlert := newAlert(now, alertAI, "", "dsh-usage", 0, "dsh 用量采集", "dsh 连续未返回 token 用量", "", "/system?setting=ai-optimization")
+	if streak := s.aiUsageMissingStreak(ctx); streak >= 3 {
+		usageAlert.Severity = "warning"
+		usageAlert.message = "dsh 连续多次未上报用量"
+		usageAlert.Detail = fmt.Sprintf("最近连续 %d 次 dsh 后台分析缺少完整 token 用量，请检查 @deepseek-ai/dsh 版本与日志采集。", streak)
+	}
+	out = append(out, usageAlert)
 	return out, nil
 }
 

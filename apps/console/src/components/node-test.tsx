@@ -15,8 +15,10 @@ export interface NodeEdgeEntry {
   label: string;
   addr: string;
   enabled: boolean;
+  standby?: boolean;
   probe_status?: "passed" | "failed" | "unknown" | null;
   probe_latency_ms?: number | null;
+  probe_bps?: number | null;
   probe_at?: string | null;
   p90_bps?: number | null;
 }
@@ -322,10 +324,16 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
             const ms = liveRes?.tcp?.latency_ms ?? entry.probe_latency_ms;
             const entryTone = st === "passed" ? "ok" : st === "failed" ? "bad" : "neutral";
             const entryText = st === "passed" ? "通过" : st === "failed" ? "失败" : "未知";
+            const isStandby = entry.enabled === false || Boolean(entry.standby);
             return (
               <div key={entry.entry_id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--weir-line-soft)] pt-1.5">
                 <div className="min-w-0 flex-1">
                   <span className="font-medium text-[var(--weir-ink)]">{entry.label || entry.addr}</span>
+                  {isStandby && (
+                    <Badge variant="soft" tone="neutral" className="ml-1.5">
+                      热备
+                    </Badge>
+                  )}
                   <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{entry.addr}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -336,6 +344,19 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
                     <StatusLamp size="sm" tone={t.busyEntryId === entry.entry_id ? "active" : entryTone === "neutral" ? "unknown" : entryTone} />
                     {t.busyEntryId === entry.entry_id ? "测速中" : entryText}
                   </Badge>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!!disabledReason || t.busy}
+                    busy={t.busyEntryId === entry.entry_id}
+                    busyText="测速中"
+                    title={disabledReason || `仅实测入口 ${entry.label || entry.addr}`}
+                    onClick={() => void t.run({ edge_entry_id: entry.entry_id })}
+                  >
+                    <FlaskConical />
+                    实测
+                  </Button>
                 </div>
               </div>
             );

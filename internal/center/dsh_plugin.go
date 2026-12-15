@@ -60,9 +60,9 @@ func pluginHash(files map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// forbiddenRows 是插件不能使用的组合包：能执行命令、联网、安装插件、运行脚本或派生不受控任务。
+// forbiddenRows 是插件不能使用的组合包：能执行命令、安装插件、运行脚本或派生不受控任务。
 var forbiddenRows = []string{"@deepseek-ai/dsh-plugin-manager", "@deepseek-ai/dsh-tool-bash", "@deepseek-ai/dsh-tool-pwsh",
-	"@deepseek-ai/dsh-terminal", "@deepseek-ai/dsh-tool-web", "@deepseek-ai/dsh-tool-jobs", "@deepseek-ai/dsh-subagent",
+	"@deepseek-ai/dsh-terminal", "@deepseek-ai/dsh-tool-jobs", "@deepseek-ai/dsh-subagent",
 	"@deepseek-ai/dsh-tool-subagent", "@deepseek-ai/dsh-tool-workflow", "@deepseek-ai/dsh-ptc", "@deepseek-ai/dsh-tool-cordis", "@deepseek-ai/dsh-cordis"}
 
 func forbiddenRow(name string) bool {
@@ -201,6 +201,10 @@ func checkPluginNode(n *yaml.Node) error {
 				if err := checkSkillRow(n); err != nil {
 					return err
 				}
+			case v == "@deepseek-ai/dsh-tool-web":
+				if err := checkToolWebRow(n); err != nil {
+					return err
+				}
 			case v == "@deepseek-ai/dsh-skill":
 				// dsh-base 已全局加载 skill 注册表，预设里再写一次会重复注册「skills」服务，所有新会话都建不起来
 				return fmt.Errorf("cordis.patch.yml 第 %d 行：dsh-skill 由 dsh 全局加载，预设里不能再写", name.Line)
@@ -210,6 +214,32 @@ func checkPluginNode(n *yaml.Node) error {
 	for _, c := range n.Content {
 		if err := checkPluginNode(c); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkToolWebRow：校验原生 tool-web 配置，仅允许已知布尔开关与正整数限额。
+func checkToolWebRow(n *yaml.Node) error {
+	var row struct {
+		Config map[string]any `yaml:"config"`
+	}
+	if err := n.Decode(&row); err != nil {
+		return fmt.Errorf("cordis.patch.yml 第 %d 行：tool-web 行无效", n.Line)
+	}
+	for k, v := range row.Config {
+		switch k {
+		case "search", "fetch":
+			if _, ok := v.(bool); !ok {
+				return fmt.Errorf("cordis.patch.yml 第 %d 行：tool-web %s 必须是布尔值", n.Line, k)
+			}
+		case "searchMaxResults", "searchMaxQueries", "searchSummaryMaxChars", "fetchTimeoutMs", "searchTimeoutMs", "fetchMaxOutputChars":
+			num, ok := v.(int)
+			if !ok || num < 1 {
+				return fmt.Errorf("cordis.patch.yml 第 %d 行：tool-web %s 必须是正整数", n.Line, k)
+			}
+		default:
+			return fmt.Errorf("cordis.patch.yml 第 %d 行：tool-web 不能设置 %s", n.Line, k)
 		}
 	}
 	return nil

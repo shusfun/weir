@@ -103,6 +103,9 @@ type JobRun struct {
 }
 
 func (r JobRun) update(f func(*Job)) {
+	if r.m == nil || r.e == nil {
+		return
+	}
 	r.m.mu.Lock()
 	defer r.m.mu.Unlock()
 	f(&r.e.job)

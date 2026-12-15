@@ -36,6 +36,7 @@ const refreshAfter: Record<string, string[][]> = {
   "gate-ssh": [["gates"], ["nodes"]],
   dsh: [["dsh"], ["notices"]],
   laya: [["laya-hosting"], ["observe-system-health"]],
+  cloudflare: [["cloudflare-settings"], ["certs"], ["gates"], ["nodes"]],
   "observation-analysis": [["observe-analyses"]],
   // 转成后台任务的操作由发起它的页面刷新；页面已经关掉时由事件流的提示整体刷新（events.ts）
   action: [],

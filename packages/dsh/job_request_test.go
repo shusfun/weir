@@ -50,4 +50,7 @@ func TestBackgroundProfileMustBeDeclaredByHost(t *testing.T) {
 	if result := a.runJob(t.Context(), d, JobRequest{Task: "inspect", Profile: "missing"}); result.Error != "dsh 未启用" {
 		t.Fatal("unregistered profile used the default profile", result)
 	}
+	if result := a.runJob(t.Context(), Desired{Version: "", Namespace: "weir", BackgroundProfiles: map[string]string{"automatic-edge-optimize": "p"}}, JobRequest{Task: "inspect", Profile: "automatic-edge-optimize"}); result.Error != "dsh 未启用" {
+		t.Fatalf("expected 23-char automatic-edge-optimize profile name to be accepted up to Version check, got: %+v", result)
+	}
 }

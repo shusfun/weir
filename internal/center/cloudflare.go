@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,22 +22,34 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
 const cfAccountKey = "cf-account"
 
+var cfMigratePace = 1500 * time.Millisecond
+
 type cfAccount struct {
-	Enabled        bool                    `json:"enabled"`
-	Token          string                  `json:"api_token"`
-	ZoneID         string                  `json:"zone_id"`
-	ZoneName       string                  `json:"zone_name"`
-	Prefix         string                  `json:"subdomain_prefix"`
-	WildcardCertID int                     `json:"wildcard_cert_id"`
-	VerifiedAt     *time.Time              `json:"verified_at"`
-	Records        map[int]cfManagedRecord `json:"managed_records"`
-	LastError      string                  `json:"last_error"`
+	Enabled        bool                       `json:"enabled"`
+	Token          string                     `json:"api_token"`
+	ZoneID         string                     `json:"zone_id"`
+	ZoneName       string                     `json:"zone_name"`
+	Prefix         string                     `json:"subdomain_prefix"`
+	WildcardCertID int                        `json:"wildcard_cert_id"`
+	VerifiedAt     *time.Time                 `json:"verified_at"`
+	Records        map[int]cfManagedRecord    `json:"managed_records"`
+	ServiceRecords map[string]cfServiceRecord `json:"service_records,omitempty"`
+	LastError      string                     `json:"last_error"`
+}
+
+type cfServiceRecord struct {
+	Hostname  string    `json:"hostname"`
+	RecordID  string    `json:"record_id"`
+	Type      string    `json:"type"`
+	IP        string    `json:"ip"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type cfManagedRecord struct {
@@ -58,7 +73,12 @@ type cfRecord struct {
 	TTL     int    `json:"ttl"`
 }
 
-func (a cfAccount) domain() string { return a.Prefix + "." + a.ZoneName }
+func (a cfAccount) domain() string {
+	if a.Prefix == "" {
+		return a.ZoneName
+	}
+	return a.Prefix + "." + a.ZoneName
+}
 
 func (s *Server) cloudflareRoutes(admin *gin.RouterGroup) {
 	admin.GET("/settings/cloudflare", s.getCFAccount)
@@ -66,13 +86,13 @@ func (s *Server) cloudflareRoutes(admin *gin.RouterGroup) {
 	admin.DELETE("/settings/cloudflare", s.deleteCFAccount)
 	admin.DELETE("/settings/cloudflare/records/:id", s.deleteCFManagedRecord)
 	admin.POST("/settings/cloudflare/test", s.testCFAccount)
-	admin.POST("/settings/cloudflare/issue-wildcard", s.issueCFWildcard)
+	admin.POST("/settings/cloudflare/migrate", s.migrateCFRecords)
 	admin.POST("/gates/:id/cf-dns", s.createGateCFDNS)
 	admin.DELETE("/gates/:id/cf-dns", s.deleteGateCFDNS)
 }
 
 func (s *Server) readCFAccount(ctx context.Context) (cfAccount, error) {
-	a := cfAccount{Records: map[int]cfManagedRecord{}}
+	a := cfAccount{Records: map[int]cfManagedRecord{}, ServiceRecords: map[string]cfServiceRecord{}}
 	row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(cfAccountKey)).Only(ctx)
 	if ent.IsNotFound(err) {
 		return a, nil
@@ -86,6 +106,9 @@ func (s *Server) readCFAccount(ctx context.Context) (cfAccount, error) {
 	}
 	if a.Records == nil {
 		a.Records = map[int]cfManagedRecord{}
+	}
+	if a.ServiceRecords == nil {
+		a.ServiceRecords = map[string]cfServiceRecord{}
 	}
 	return a, err
 }
@@ -105,21 +128,59 @@ func (s *Server) saveCFAccount(ctx context.Context, a cfAccount) error {
 func (s *Server) cfAccountView(ctx context.Context, a cfAccount) (gin.H, error) {
 	type recordView struct {
 		cfManagedRecord
-		Orphaned bool `json:"orphaned"`
+		Orphaned     bool       `json:"orphaned"`
+		Legacy       bool       `json:"legacy"`
+		CertID       *int       `json:"cert_id,omitempty"`
+		CertHealth   string     `json:"cert_health,omitempty"`
+		CertNotAfter *time.Time `json:"cert_not_after,omitempty"`
 	}
 	records := make(map[int]recordView, len(a.Records))
+	legacyRecords := []gin.H{}
+	staleRecords := []gin.H{}
+	staleRecordIDSet := map[string]struct{}{}
 	orphans := 0
+	now := time.Now()
 	if len(a.Records) > 0 {
-		gates, err := s.Store.Ent.Gate.Query().Select(gate.FieldID, gate.FieldPublicHost).All(ctx)
+		gates, err := s.Store.Ent.Gate.Query().Select(gate.FieldID, gate.FieldName, gate.FieldPublicHost).All(ctx)
 		if err != nil {
 			return nil, err
 		}
-		hostByGate := make(map[int]string, len(gates))
+		gateByID := make(map[int]*ent.Gate, len(gates))
 		for _, g := range gates {
-			hostByGate[g.ID] = g.PublicHost
+			gateByID[g.ID] = g
 		}
-		for id, record := range a.Records {
-			host, exists := hostByGate[id]
+		cfCerts, err := s.Store.Ent.Certificate.Query().
+			Where(certificate.SourceEQ(certificate.SourceCfDNS), certificate.GateIDNotNil()).
+			Order(ent.Desc(certificate.FieldID)).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		type certKey struct {
+			gid    int
+			domain string
+		}
+		exactCerts := make(map[certKey]*ent.Certificate, len(cfCerts))
+		for _, c := range cfCerts {
+			if c.GateID == nil {
+				continue
+			}
+			k := certKey{gid: *c.GateID, domain: normalizeEdgeAddr(c.Domain)}
+			if _, exists := exactCerts[k]; !exists {
+				exactCerts[k] = c
+			}
+		}
+		ids := make([]int, 0, len(a.Records))
+		for id := range a.Records {
+			ids = append(ids, id)
+		}
+		sort.Ints(ids)
+		for _, id := range ids {
+			record := a.Records[id]
+			g, exists := gateByID[id]
+			host := ""
+			if exists {
+				host = g.PublicHost
+			}
 			orphaned := !exists
 			if orphaned {
 				orphans++
@@ -127,14 +188,80 @@ func (s *Server) cfAccountView(ctx context.Context, a cfAccount) (gin.H, error) 
 			if record.ManualOrigin == nil {
 				record.ManualOrigin = boolPtr(recordIsManualOrigin(record, host))
 			}
-			records[id] = recordView{cfManagedRecord: record, Orphaned: orphaned}
+			staleIDs := cfRecordStaleIDs(record)
+			record.StaleRecordIDs = staleIDs
+			legacy := !isFirstLevelCFHostname(a.ZoneName, record.Hostname)
+			rv := recordView{cfManagedRecord: record, Orphaned: orphaned, Legacy: legacy}
+			if cert, ok := exactCerts[certKey{gid: id, domain: normalizeEdgeAddr(record.Hostname)}]; ok {
+				cid := cert.ID
+				rv.CertID = &cid
+				rv.CertHealth = certHealth(cert, now)
+				rv.CertNotAfter = cert.NotAfter
+			}
+			records[id] = rv
+			gateName := record.GateName
+			if exists {
+				gateName = firstNonEmpty(record.GateName, g.Name)
+			}
+			if len(staleIDs) > 0 {
+				for _, staleID := range staleIDs {
+					staleRecordIDSet[staleID] = struct{}{}
+				}
+				staleRecords = append(staleRecords, gin.H{
+					"gate_id":          id,
+					"gate_name":        gateName,
+					"hostname":         record.Hostname,
+					"stale_record_ids": staleIDs,
+					"orphaned":         orphaned,
+				})
+			}
+			if legacy {
+				targetHost := ""
+				targetGate := g
+				if targetGate == nil {
+					targetGate = &ent.Gate{ID: id, Name: record.GateName}
+				}
+				if h, err := gateCFHostname(a, targetGate); err == nil {
+					targetHost = h
+				}
+				legacyRecords = append(legacyRecords, gin.H{
+					"gate_id":         id,
+					"gate_name":       firstNonEmpty(record.GateName, targetGate.Name),
+					"hostname":        record.Hostname,
+					"target_hostname": targetHost,
+					"record_id":       record.RecordID,
+					"orphaned":        orphaned,
+				})
+			}
 		}
 	}
-	v := gin.H{"enabled": a.Enabled, "token_set": a.Token != "", "zone_id": a.ZoneID, "zone_name": a.ZoneName, "subdomain_prefix": a.Prefix, "wildcard_cert_id": nil, "wildcard_cert_health": "unknown", "wildcard_not_after": nil, "verified_at": a.VerifiedAt, "managed_records_count": len(records), "managed_records": records, "orphaned_records_count": orphans, "last_error": a.LastError}
+	migrationPending, err := s.cfMigrationPending(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	v := gin.H{
+		"enabled":                a.Enabled,
+		"token_set":              a.Token != "",
+		"zone_id":                a.ZoneID,
+		"zone_name":              a.ZoneName,
+		"subdomain_prefix":       a.Prefix,
+		"wildcard_cert_id":       nil,
+		"wildcard_cert_health":   "unknown",
+		"wildcard_not_after":     nil,
+		"verified_at":            a.VerifiedAt,
+		"managed_records_count":  len(records),
+		"managed_records":        records,
+		"orphaned_records_count": orphans,
+		"migration_pending":      migrationPending,
+		"legacy_records":         legacyRecords,
+		"stale_records_count":    len(staleRecordIDSet),
+		"stale_records":          staleRecords,
+		"last_error":             a.LastError,
+	}
 	if a.WildcardCertID > 0 {
 		v["wildcard_cert_id"] = a.WildcardCertID
 		if c, err := s.Store.Ent.Certificate.Get(ctx, a.WildcardCertID); err == nil {
-			v["wildcard_cert_health"], v["wildcard_not_after"] = certHealth(c, time.Now()), c.NotAfter
+			v["wildcard_cert_health"], v["wildcard_not_after"] = certHealth(c, now), c.NotAfter
 		}
 	}
 	return v, nil
@@ -167,6 +294,29 @@ func cfDNSLabel(v string) bool {
 	return true
 }
 
+func cfDNSLabelNoDoubleDash(v string) bool {
+	return cfDNSLabel(v) && !strings.Contains(v, "--")
+}
+
+func isFirstLevelCFHostname(zoneName, hostname string) bool {
+	zoneName = normalizeEdgeAddr(zoneName)
+	hostname = normalizeEdgeAddr(hostname)
+	if zoneName == "" || hostname == "" {
+		return false
+	}
+	label, ok := strings.CutSuffix(hostname, "."+zoneName)
+	return ok && !strings.Contains(label, ".") && cfDNSLabel(label)
+}
+
+func isLegacyCFHostname(a cfAccount, host string) bool {
+	if a.Prefix == "" || a.ZoneName == "" {
+		return false
+	}
+	host = normalizeEdgeAddr(host)
+	label, ok := strings.CutSuffix(host, "."+normalizeEdgeAddr(a.Prefix)+"."+normalizeEdgeAddr(a.ZoneName))
+	return ok && !strings.Contains(label, ".") && cfDNSLabel(label)
+}
+
 func (s *Server) putCFAccount(c *gin.Context) {
 	var req struct {
 		Enabled  bool    `json:"enabled"`
@@ -181,7 +331,21 @@ func (s *Server) putCFAccount(c *gin.Context) {
 	req.ZoneName = normalizeEdgeAddr(req.ZoneName)
 	req.ZoneID = strings.TrimSpace(req.ZoneID)
 	req.Prefix = strings.ToLower(strings.TrimSpace(req.Prefix))
-	if !cfDNSLabel(req.ZoneID) || req.ZoneName == "" || net.ParseIP(req.ZoneName) != nil || !cfDNSLabel(req.Prefix) || len(req.Prefix)+len(req.ZoneName) > 241 {
+	ctx := c.Request.Context()
+	if req.Prefix != "" && !cfDNSLabelNoDoubleDash(req.Prefix) {
+		failure(c, 422, "invalid_cloudflare_settings")
+		return
+	}
+	maxGateID := 1
+	if latest, err := s.Store.Ent.Gate.Query().Order(ent.Desc(gate.FieldID)).Select(gate.FieldID).First(ctx); err == nil && latest.ID > maxGateID {
+		maxGateID = latest.ID
+	}
+	prefixCost := 0
+	if req.Prefix != "" {
+		prefixCost = len(req.Prefix) + 1
+	}
+	slugMax := 63 - prefixCost - 1 - len(itoa(maxGateID))
+	if !cfDNSLabel(req.ZoneID) || req.ZoneName == "" || net.ParseIP(req.ZoneName) != nil || slugMax < 1 || 63+1+len(req.ZoneName) > 253 {
 		failure(c, 422, "invalid_cloudflare_settings")
 		return
 	}
@@ -189,11 +353,19 @@ func (s *Server) putCFAccount(c *gin.Context) {
 		failure(c, 422, "invalid_cloudflare_settings")
 		return
 	}
-	ctx := c.Request.Context()
 	err := s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
 		a, err := s.readCFAccount(ctx)
 		if err != nil {
 			return err
+		}
+		if req.Prefix != a.Prefix {
+			pending, err := s.cfMigrationPending(ctx, a)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return errCFMigrationInProgress
+			}
 		}
 		scopeChanged := a.ZoneID != req.ZoneID || a.ZoneName != req.ZoneName || a.Prefix != req.Prefix
 		if scopeChanged && len(a.Records) > 0 {
@@ -224,18 +396,21 @@ func (s *Server) putCFAccount(c *gin.Context) {
 }
 
 var (
-	errCFUnconfigured  = errors.New("cloudflare_not_configured")
-	errCFRecordsInUse  = errors.New("cloudflare_managed_records_in_use")
-	errCFOriginIP      = errors.New("cloudflare_invalid_origin_ip")
-	errCFGateNotFound  = errors.New("gate_not_found")
-	errCFGateNotActive = errors.New("gate_not_active")
+	errCFUnconfigured        = errors.New("cloudflare_not_configured")
+	errCFRecordsInUse        = errors.New("cloudflare_managed_records_in_use")
+	errCFOriginIP            = errors.New("cloudflare_invalid_origin_ip")
+	errCFGateNotFound        = errors.New("gate_not_found")
+	errCFGateNotActive       = errors.New("gate_not_active")
+	errCFRecordConflict      = errors.New("cf_record_conflict")
+	errCFMigrationInProgress = errors.New("cf_migration_in_progress")
+	errCFHostOutOfZone       = errors.New("cf_host_out_of_zone")
 )
 
 func failCF(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, errCFUnconfigured), errors.Is(err, errCFOriginIP):
+	case errors.Is(err, errCFUnconfigured), errors.Is(err, errCFOriginIP), errors.Is(err, errCFHostOutOfZone):
 		failure(c, 422, err.Error())
-	case errors.Is(err, errCFRecordsInUse), errors.Is(err, errCFGateNotActive):
+	case errors.Is(err, errCFRecordsInUse), errors.Is(err, errCFGateNotActive), errors.Is(err, errCFRecordConflict), errors.Is(err, errCFMigrationInProgress):
 		failure(c, 409, err.Error())
 	default:
 		failDetail(c, 502, "cloudflare_failed", trimErr(err), nil)
@@ -451,7 +626,8 @@ type cfZone struct {
 var cfLookupTXT = net.DefaultResolver.LookupTXT
 
 func (s *Server) issueCFDNSCert(ctx context.Context, a cfAccount, domain string) (cert, key string, err error) {
-	if !a.Enabled || domain != "*."+a.domain() {
+	domain = normalizeEdgeAddr(domain)
+	if !a.Enabled || domain == "" || strings.Contains(domain, "*") || !isFirstLevelCFHostname(a.ZoneName, domain) {
 		return "", "", errCFUnconfigured
 	}
 	client, err := s.acmeClient(ctx)
@@ -495,87 +671,133 @@ func (s *Server) issueCFDNSCert(ctx context.Context, a cfAccount, domain string)
 	})
 }
 
-func (s *Server) issueCFWildcard(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Minute)
-	defer cancel()
-	var a cfAccount
-	var cert *ent.Certificate
-	err := s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
-		var err error
-		if a, err = s.readCFAccount(ctx); err != nil {
-			return err
-		}
-		domain := "*." + a.domain()
-		certPEM, keyPEM, err := s.issueCFDNSCert(ctx, a, domain)
-		if err != nil {
-			a.LastError = trimErr(err)
-			return errors.Join(err, s.saveCFAccount(context.WithoutCancel(ctx), a))
-		}
-		ctx = context.WithoutCancel(ctx)
-		if a.WildcardCertID > 0 {
-			cert, err = s.Store.Ent.Certificate.Get(ctx, a.WildcardCertID)
-			if err == nil {
-				parsed, parseErr := parseCertPair(certPEM, keyPEM)
-				if parseErr != nil {
-					return parseErr
-				}
-				sealed, sealErr := s.Crypto.Encrypt(keyPEM)
-				if sealErr != nil {
-					return sealErr
-				}
-				err = s.updateIssuedCertificate(ctx, cert, func(u *ent.CertificateUpdate) {
-					u.SetCertPem(certPEM).SetKeyPem(sealed).SetNotAfter(parsed.NotAfter).SetSha256(contracts.CertSum(certPEM, keyPEM)).SetStatus(certificate.StatusReady).SetLastError("").SetRenewedAt(time.Now())
-				})
-				if err == nil {
-					cert, err = s.Store.Ent.Certificate.Get(ctx, a.WildcardCertID)
-				}
-				if err == nil {
-					err = s.pushCertFiles(ctx, a.WildcardCertID)
-				}
-			}
-			if err != nil && !ent.IsNotFound(err) {
-				return err
-			}
-		}
-		if cert == nil {
-			cert, err = s.storeCert(ctx, "Cloudflare 泛域名证书", domain, certificate.SourceCfDNS, nil, certPEM, keyPEM)
-			if err != nil {
-				return err
-			}
-		}
-		a.WildcardCertID, a.LastError = cert.ID, ""
-		return s.saveCFAccount(ctx, a)
-	})
-	if err != nil {
-		failCF(c, err)
-		return
+func (s *Server) findCFExactCert(ctx context.Context, gateID int, hostname string) (*ent.Certificate, error) {
+	hostname = normalizeEdgeAddr(hostname)
+	if gateID <= 0 || hostname == "" {
+		return nil, nil
 	}
-	v, err := s.cfAccountView(ctx, a)
+	list, err := s.Store.Ent.Certificate.Query().
+		Where(certificate.SourceEQ(certificate.SourceCfDNS), certificate.GateIDEQ(gateID), certificate.DomainEQ(hostname)).
+		Order(ent.Desc(certificate.FieldID)).All(ctx)
 	if err != nil {
-		failInternal(c, 503, "settings_unavailable", err)
-		return
+		return nil, err
 	}
-	v["cert_id"], v["domain"], v["not_after"], v["health"] = cert.ID, cert.Domain, cert.NotAfter, certHealth(cert, time.Now())
-	c.JSON(200, v)
+	if len(list) == 0 {
+		return nil, nil
+	}
+	return list[0], nil
 }
 
-func gateCFSlug(g *ent.Gate) string {
+func (s *Server) issueCFExactCert(ctx context.Context, a cfAccount, gateID int, hostname string) (*ent.Certificate, error) {
+	hostname = normalizeEdgeAddr(hostname)
+	if !a.Enabled || gateID <= 0 || !isFirstLevelCFHostname(a.ZoneName, hostname) {
+		return nil, errCFUnconfigured
+	}
+	now := time.Now()
+	existing, err := s.findCFExactCert(ctx, gateID, hostname)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		if ok, _ := certUsable(existing, now); ok && !renewDue(existing, now) {
+			return existing, nil
+		}
+	}
+	certPEM, keyPEM, err := s.issueCFDNSCert(ctx, a, hostname)
+	if err != nil {
+		return nil, err
+	}
+	writeCtx := context.WithoutCancel(ctx)
+	if existing != nil {
+		parsed, parseErr := parseCertPair(certPEM, keyPEM)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		sealed, sealErr := s.Crypto.Encrypt(keyPEM)
+		if sealErr != nil {
+			return nil, sealErr
+		}
+		err = s.updateIssuedCertificate(writeCtx, existing, func(u *ent.CertificateUpdate) {
+			u.SetCertPem(certPEM).SetKeyPem(sealed).SetNotAfter(parsed.NotAfter).
+				SetSha256(contracts.CertSum(certPEM, keyPEM)).SetStatus(certificate.StatusReady).
+				SetLastError("").SetRenewedAt(time.Now())
+		})
+		if err != nil {
+			return nil, err
+		}
+		updated, err := s.Store.Ent.Certificate.Get(writeCtx, existing.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.pushCertFiles(writeCtx, updated.ID); err != nil {
+			return nil, err
+		}
+		return updated, nil
+	}
+	return s.storeCert(writeCtx, clipRunes("CF "+hostname, 96), hostname, certificate.SourceCfDNS, &gateID, certPEM, keyPEM)
+}
+
+func gateCFSlug(name string, maxLen int) string {
+	if maxLen <= 0 {
+		return ""
+	}
 	var b strings.Builder
-	for _, r := range strings.ToLower(g.Name) {
+	prevDash := true
+	for _, r := range strings.ToLower(name) {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
 			b.WriteRune(r)
-		} else {
+			prevDash = false
+		} else if !prevDash {
 			b.WriteByte('-')
-		}
-		if b.Len() >= 45 {
-			break
+			prevDash = true
 		}
 	}
-	label := strings.Trim(b.String(), "-")
-	if label == "" {
-		return "gate-" + itoa(g.ID)
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		slug = "vps"
 	}
-	return label + "-" + itoa(g.ID)
+	if len(slug) > maxLen {
+		slug = strings.TrimRight(slug[:maxLen], "-")
+	}
+	if slug == "" {
+		if maxLen >= len("vps") {
+			slug = "vps"
+		} else {
+			slug = "vps"[:maxLen]
+		}
+	}
+	return slug
+}
+
+func gateCFHostname(a cfAccount, g *ent.Gate) (string, error) {
+	if a.ZoneName == "" || g == nil || g.ID <= 0 {
+		return "", errCFUnconfigured
+	}
+	if a.Prefix != "" && !cfDNSLabelNoDoubleDash(a.Prefix) {
+		return "", errors.New("invalid_cloudflare_settings")
+	}
+	idStr := itoa(g.ID)
+	prefixCost := 0
+	if a.Prefix != "" {
+		prefixCost = len(a.Prefix) + 1
+	}
+	slugMax := 63 - prefixCost - 1 - len(idStr)
+	if slugMax < 1 {
+		return "", errors.New("Cloudflare 子域名前缀过长，无法生成合法一级域名")
+	}
+	slug := gateCFSlug(g.Name, slugMax)
+	label := slug + "-" + idStr
+	if a.Prefix != "" {
+		label = a.Prefix + "-" + label
+	}
+	if len(label) > 63 || !cfDNSLabelNoDoubleDash(label) {
+		return "", errors.New("Cloudflare 主机标签无效")
+	}
+	hostname := label + "." + a.ZoneName
+	if len(hostname) > 253 {
+		return "", errors.New("Cloudflare 托管域名超过 253 字符")
+	}
+	return hostname, nil
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -614,15 +836,56 @@ func (s *Server) deleteCFRecordIDs(ctx context.Context, a cfAccount, ids []strin
 	return remaining, err
 }
 
+func cfRecordStaleIDs(rec cfManagedRecord) []string {
+	return mergeStaleRecordIDs(rec.StaleRecordIDs, "", rec.RecordID)
+}
+
+func cfRecordNeedsMigration(zoneName string, rec cfManagedRecord) bool {
+	return !isFirstLevelCFHostname(zoneName, rec.Hostname) || len(cfRecordStaleIDs(rec)) > 0
+}
+
+func cfAccountHasPendingRecords(a cfAccount) bool {
+	for _, rec := range a.Records {
+		if cfRecordNeedsMigration(a.ZoneName, rec) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) cleanupCFStaleRecords(ctx context.Context, a cfAccount, record *cfManagedRecord) error {
-	ids := mergeStaleRecordIDs(record.StaleRecordIDs, "", record.RecordID)
+	ids := cfRecordStaleIDs(*record)
 	remaining, err := s.deleteCFRecordIDs(ctx, a, ids)
-	if len(remaining) == len(record.StaleRecordIDs) {
+	if len(remaining) == len(record.StaleRecordIDs) && slices.Equal(remaining, record.StaleRecordIDs) {
 		return err
 	}
 	record.StaleRecordIDs = remaining
 	a.Records[record.GateID] = *record
 	return errors.Join(err, s.saveCFAccount(ctx, a))
+}
+
+func (s *Server) cleanupGateCFStaleRecords(ctx context.Context, gateID int) error {
+	return s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+		a, err := s.readCFAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if !a.Enabled {
+			return errCFUnconfigured
+		}
+		rec, ok := a.Records[gateID]
+		if !ok {
+			return nil
+		}
+		rec.GateID = gateID
+		if err := s.cleanupCFStaleRecords(ctx, a, &rec); err != nil {
+			return err
+		}
+		if latest, rErr := s.readCFAccount(ctx); rErr == nil {
+			a = latest
+		}
+		return s.tryCleanupCFWildcardCert(ctx, &a)
+	})
 }
 
 func resolveCFOriginIP(ctx context.Context, originIP, publicHost string) (net.IP, error) {
@@ -702,6 +965,23 @@ func readCFOriginRequest(c *gin.Context) (originIP string, hasOriginIP, ok bool)
 	return originIP, true, true
 }
 
+func (s *Server) cfCheckUnmanagedConflict(ctx context.Context, a cfAccount, hostname string, ownedIDs map[string]bool) error {
+	var existing []cfRecord
+	if err := s.cfRequest(ctx, a, http.MethodGet, "?name="+url.QueryEscape(hostname), nil, &existing); err != nil {
+		return err
+	}
+	for _, item := range existing {
+		typ := strings.ToUpper(strings.TrimSpace(item.Type))
+		if typ != "A" && typ != "AAAA" && typ != "CNAME" {
+			continue
+		}
+		if !ownedIDs[item.ID] {
+			return errCFRecordConflict
+		}
+	}
+	return nil
+}
+
 func (s *Server) createGateCFDNS(c *gin.Context) {
 	g, ok := s.gateParam(c)
 	if !ok {
@@ -711,17 +991,29 @@ func (s *Server) createGateCFDNS(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ctx := c.Request.Context()
+	record, err := s.syncGateCFDNS(c.Request.Context(), g.ID, originIP, hasOriginIP)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			failure(c, 404, "gate_not_found")
+			return
+		}
+		failCF(c, err)
+		return
+	}
+	s.audit(c, "gate.cf-dns", "gate:"+itoa(g.ID), "ok")
+	c.JSON(200, record)
+}
+
+func (s *Server) syncGateCFDNS(ctx context.Context, gateID int, originIP string, hasOriginIP bool) (cfManagedRecord, error) {
 	var record cfManagedRecord
 	err := s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
-		current, err := s.Store.Ent.Gate.Get(ctx, g.ID)
+		g, err := s.Store.Ent.Gate.Get(ctx, gateID)
 		if err != nil {
 			return err
 		}
-		if current.Status != gate.StatusActive {
+		if g.Status != gate.StatusActive {
 			return errCFGateNotActive
 		}
-		g = current
 		a, err := s.readCFAccount(ctx)
 		if err != nil {
 			return err
@@ -743,19 +1035,32 @@ func (s *Server) createGateCFDNS(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		name, typ := gateCFSlug(g)+"."+a.domain(), "AAAA"
-		if len(name) > 253 {
-			return errors.New("Cloudflare 托管域名超过 253 字符")
+		name, err := gateCFHostname(a, g)
+		if err != nil {
+			return err
 		}
+		if hasOld && isFirstLevelCFHostname(a.ZoneName, old.Hostname) {
+			name = old.Hostname
+		}
+		typ := "AAAA"
 		if addr.To4() != nil {
 			typ = "A"
 		}
-		if hasOld && old.Hostname != "" {
-			name = old.Hostname
+		ownedIDs := map[string]bool{}
+		if old.RecordID != "" {
+			ownedIDs[old.RecordID] = true
+		}
+		for _, staleID := range old.StaleRecordIDs {
+			if staleID != "" {
+				ownedIDs[staleID] = true
+			}
+		}
+		if err := s.cfCheckUnmanagedConflict(ctx, a, name, ownedIDs); err != nil {
+			return err
 		}
 		proxied := true
 		data := cfRecord{Type: typ, Name: name, Content: addr.String(), TTL: 1, Proxied: &proxied}
-		patch := hasOld && old.RecordID != "" && old.Type == typ
+		patch := hasOld && old.RecordID != "" && old.Type == typ && name == old.Hostname
 		recordID := old.RecordID
 		if patch {
 			if err := s.cfRequest(ctx, a, http.MethodPatch, "/"+url.PathEscape(old.RecordID), data, nil); err != nil {
@@ -768,9 +1073,12 @@ func (s *Server) createGateCFDNS(c *gin.Context) {
 			}
 			recordID = item.ID
 		}
-		record = cfManagedRecord{Hostname: name, RecordID: recordID, Type: typ, IP: data.Content, ManualOrigin: boolPtr(manualOrigin),
-			GateID: g.ID, GateName: g.Name, UpdatedAt: time.Now().UTC(),
-			StaleRecordIDs: mergeStaleRecordIDs(old.StaleRecordIDs, old.RecordID, recordID)}
+		record = cfManagedRecord{
+			Hostname: name, RecordID: recordID, Type: typ, IP: data.Content,
+			ManualOrigin: boolPtr(manualOrigin), GateID: g.ID, GateName: g.Name,
+			UpdatedAt:      time.Now().UTC(),
+			StaleRecordIDs: mergeStaleRecordIDs(old.StaleRecordIDs, old.RecordID, recordID),
+		}
 		a.Records[g.ID] = record
 		// Persist the replacement and its cleanup work before deleting the old DNS record.
 		if err := s.saveCFAccount(ctx, a); err != nil {
@@ -781,18 +1089,409 @@ func (s *Server) createGateCFDNS(c *gin.Context) {
 			defer cancel()
 			return errors.Join(err, s.cfDeleteRecord(cleanup, a, recordID))
 		}
-		return s.cleanupCFStaleRecords(ctx, a, &record)
-	})
-	if err != nil {
-		if ent.IsNotFound(err) {
-			failure(c, 404, "gate_not_found")
-			return
+		cert, err := s.issueCFExactCert(ctx, a, g.ID, name)
+		if err != nil {
+			a.LastError = trimErr(err)
+			_ = s.saveCFAccount(context.WithoutCancel(ctx), a)
+			return err
 		}
-		failCF(c, err)
+		nodeUpdated := false
+		if err := s.withCertificateGate(context.WithoutCancel(ctx), &g.ID, func(txCtx context.Context) error {
+			tx, err := s.Store.Ent.Tx(txCtx)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			nodes, err := tx.Node.Query().Where(node.GateIDEQ(g.ID)).All(txCtx)
+			if err != nil {
+				return err
+			}
+			for _, n := range nodes {
+				if isRelayNode(n) {
+					continue
+				}
+				cdnHost := nodeSetting(n.Settings, "cdn_host")
+				matchesOld := hasOld && old.Hostname != "" && cdnHost == old.Hostname
+				matchesLegacy := isLegacyCFHostname(a, cdnHost)
+				matchesWildcard := a.WildcardCertID > 0 && n.CertID != nil && *n.CertID == a.WildcardCertID
+				matchesNew := cdnHost == name && (n.CertID == nil || *n.CertID != cert.ID || nodeSetting(n.Settings, "tls_sni") != name)
+				if !matchesOld && !matchesLegacy && !matchesWildcard && !matchesNew {
+					continue
+				}
+				st := maps.Clone(n.Settings)
+				if st == nil {
+					st = map[string]any{}
+				}
+				changed := false
+				if cdnHost != name && (matchesOld || matchesLegacy || matchesNew || matchesWildcard || hasNodeEdgePool(n) || cdnHost != "") {
+					st["cdn_host"] = name
+					changed = true
+				}
+				if nodeSetting(st, "tls_sni") != name {
+					st["tls_sni"] = name
+					changed = true
+				}
+				needCert := n.CertID == nil || *n.CertID != cert.ID
+				if !changed && !needCert {
+					continue
+				}
+				upd := tx.Node.UpdateOneID(n.ID)
+				if changed {
+					upd.SetSettings(st)
+				}
+				if needCert {
+					upd.SetCertID(cert.ID)
+				}
+				if err := upd.Exec(txCtx); err != nil {
+					return err
+				}
+				nodeUpdated = true
+			}
+			if nodeUpdated {
+				if err := tx.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(txCtx); err != nil {
+					return err
+				}
+			}
+			return tx.Commit()
+		}); err != nil {
+			return err
+		}
+		if nodeUpdated {
+			pubCtx := context.WithoutCancel(ctx)
+			_ = s.pushCertFiles(pubCtx, cert.ID)
+			s.waiters.notify(g.ID)
+			_ = s.Store.Notifications.Publish(pubCtx, "gate:"+itoa(g.ID))
+			_ = s.Store.InvalidateSubscriptionCache(pubCtx)
+			s.notifyConsole("gate", itoa(g.ID))
+		}
+		if err := s.cleanupCFStaleRecords(ctx, a, &record); err != nil {
+			return err
+		}
+		if latest, rErr := s.readCFAccount(ctx); rErr == nil {
+			a = latest
+			record = a.Records[g.ID]
+		}
+		if a.LastError != "" {
+			a.LastError = ""
+			if err := s.saveCFAccount(ctx, a); err != nil {
+				return err
+			}
+		}
+		return s.tryCleanupCFWildcardCert(ctx, &a)
+	})
+	return record, err
+}
+
+func (s *Server) cfMigrationJobRunning() bool {
+	j, ok := s.jobs.Get("cf-migrate")
+	return ok && j.Status == jobRunning
+}
+
+func (s *Server) cfWildcardStillReferenced(ctx context.Context, a cfAccount) (bool, error) {
+	if a.WildcardCertID <= 0 {
+		return false, nil
+	}
+	n, err := s.Store.Ent.Node.Query().Where(node.CertIDEQ(a.WildcardCertID)).Count(ctx)
+	if err != nil {
+		return true, err
+	}
+	return n > 0, nil
+}
+
+func (s *Server) cfMigrationPending(ctx context.Context, a cfAccount) (bool, error) {
+	if s.cfMigrationJobRunning() {
+		return true, nil
+	}
+	if cfAccountHasPendingRecords(a) {
+		return true, nil
+	}
+	return s.cfWildcardStillReferenced(ctx, a)
+}
+
+func (s *Server) tryCleanupCFWildcardCert(ctx context.Context, a *cfAccount) error {
+	if a == nil || a.WildcardCertID <= 0 {
+		return nil
+	}
+	if cfAccountHasPendingRecords(*a) {
+		return nil
+	}
+	refCount, err := s.Store.Ent.Node.Query().Where(node.CertIDEQ(a.WildcardCertID)).Count(ctx)
+	if err != nil || refCount > 0 {
+		return err
+	}
+	oldID := a.WildcardCertID
+	if err := s.Store.Ent.Certificate.DeleteOneID(oldID).Exec(ctx); err != nil && !ent.IsNotFound(err) {
+		return err
+	}
+	a.WildcardCertID = 0
+	return s.saveCFAccount(ctx, *a)
+}
+
+func (s *Server) migrateCFRecords(c *gin.Context) {
+	ctx := c.Request.Context()
+	a, err := s.readCFAccount(ctx)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
 		return
 	}
-	s.audit(c, "gate.cf-dns", "gate:"+itoa(g.ID), "ok")
-	c.JSON(200, record)
+	if !a.Enabled || a.ZoneID == "" || a.ZoneName == "" {
+		failure(c, 422, errCFUnconfigured.Error())
+		return
+	}
+	force := c.Query("force") == "true"
+	actor, ip := c.GetInt("user_id"), c.ClientIP()
+	trace := taskTrace(ctx)
+	job := s.jobs.StartWith(jobSpec{
+		ID:        "cf-migrate",
+		Kind:      "cloudflare",
+		Title:     "迁移 Cloudflare 一级域名与精确证书",
+		Owner:     actor,
+		Trace:     trace,
+		CancelMsg: "已取消 Cloudflare 迁移",
+	}, func(bg context.Context, run JobRun) (map[string]any, error) {
+		bg = withTrace(bg, trace)
+		return s.runCFMigration(bg, run, actor, ip, force)
+	})
+	c.JSON(202, gin.H{"job": job})
+}
+
+func (s *Server) runCFMigration(ctx context.Context, run JobRun, actor int, ip string, force bool) (map[string]any, error) {
+	a, err := s.readCFAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !a.Enabled {
+		return nil, errCFUnconfigured
+	}
+	ids := make([]int, 0, len(a.Records))
+	for id := range a.Records {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	migrated := []int{}
+	skipped := []map[string]any{}
+	failed := []map[string]any{}
+	now := time.Now()
+	for i, gid := range ids {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if force {
+			_ = s.Store.KV.Del(ctx, "cf-migrate-wait:"+itoa(gid))
+		}
+		rec := a.Records[gid]
+		isLegacy := !isFirstLevelCFHostname(a.ZoneName, rec.Hostname)
+		hasStale := len(cfRecordStaleIDs(rec)) > 0
+		staleOnly := false
+		stepLabel := "正在迁移 VPS #" + itoa(gid)
+		g, gErr := s.Store.Ent.Gate.Get(ctx, gid)
+		if gErr != nil {
+			if ent.IsNotFound(gErr) {
+				if !isLegacy && hasStale {
+					staleOnly = true
+					stepLabel = "正在清理 VPS #" + itoa(gid) + "（" + firstNonEmpty(rec.GateName, "已删除 VPS") + "）残留 DNS 记录"
+				} else {
+					skipped = append(skipped, map[string]any{"gate_id": gid, "reason": "orphaned"})
+					continue
+				}
+			} else {
+				failed = append(failed, map[string]any{"gate_id": gid, "error": trimErr(gErr)})
+				continue
+			}
+		} else if g.Status != gate.StatusActive {
+			if !isLegacy && hasStale {
+				staleOnly = true
+				stepLabel = "正在清理 VPS #" + itoa(gid) + "（" + g.Name + "）残留 DNS 记录"
+			} else {
+				skipped = append(skipped, map[string]any{"gate_id": gid, "reason": "gate_not_active"})
+				continue
+			}
+		} else {
+			cert, cErr := s.findCFExactCert(ctx, gid, rec.Hostname)
+			usable := cErr == nil && cert != nil
+			if usable {
+				usable, _ = certUsable(cert, now)
+			}
+			needsNodeSync := false
+			if usable {
+				nodes, nErr := s.Store.Ent.Node.Query().Where(node.GateIDEQ(gid)).All(ctx)
+				if nErr == nil {
+					for _, n := range nodes {
+						if isRelayNode(n) {
+							continue
+						}
+						cdnHost := nodeSetting(n.Settings, "cdn_host")
+						if a.WildcardCertID > 0 && n.CertID != nil && *n.CertID == a.WildcardCertID ||
+							isLegacyCFHostname(a, cdnHost) ||
+							cdnHost == rec.Hostname && (n.CertID == nil || *n.CertID != cert.ID || nodeSetting(n.Settings, "tls_sni") != rec.Hostname) {
+							needsNodeSync = true
+							break
+						}
+					}
+				}
+			}
+			if !isLegacy && !hasStale && usable && !needsNodeSync {
+				continue
+			}
+			if !isLegacy && usable && !needsNodeSync {
+				staleOnly = true
+				stepLabel = "正在清理 VPS #" + itoa(gid) + "（" + g.Name + "）残留 DNS 记录"
+			} else {
+				stepLabel = "正在迁移 VPS #" + itoa(gid) + "（" + g.Name + "）"
+			}
+		}
+		if !force {
+			if _, waiting, _ := s.Store.KV.Get(ctx, "cf-migrate-wait:"+itoa(gid)); waiting {
+				skipped = append(skipped, map[string]any{"gate_id": gid, "reason": "backoff"})
+				continue
+			}
+		}
+		run.Step(stepLabel)
+		var opErr error
+		if staleOnly {
+			opErr = s.cleanupGateCFStaleRecords(ctx, gid)
+		} else {
+			_, opErr = s.syncGateCFDNS(ctx, gid, "", false)
+		}
+		if opErr != nil {
+			backoff := s.kvBackoff(ctx, "cf-migrate-fail:"+itoa(gid))
+			_ = s.Store.KV.Set(ctx, "cf-migrate-wait:"+itoa(gid), "1", backoff)
+			failed = append(failed, map[string]any{"gate_id": gid, "error": trimErr(opErr), "retry_after": backoff.String()})
+		} else {
+			_ = s.Store.KV.Del(ctx, "cf-migrate-fail:"+itoa(gid))
+			_ = s.Store.KV.Del(ctx, "cf-migrate-wait:"+itoa(gid))
+			migrated = append(migrated, gid)
+		}
+		run.SetOutput(map[string]any{"migrated": migrated, "failed": failed, "skipped": skipped})
+		if i+1 < len(ids) && cfMigratePace > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(cfMigratePace):
+			}
+		}
+	}
+	wildcardCleaned := false
+	_ = s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+		latest, err := s.readCFAccount(ctx)
+		if err != nil {
+			return err
+		}
+		hadWildcard := latest.WildcardCertID > 0
+		if err := s.tryCleanupCFWildcardCert(ctx, &latest); err != nil {
+			return err
+		}
+		wildcardCleaned = hadWildcard && latest.WildcardCertID == 0
+		return nil
+	})
+	auditResult := "ok"
+	if len(failed) > 0 {
+		auditResult = "failed"
+	}
+	_, _ = s.Store.Ent.Audit.Create().SetActor(actor).SetAction("cloudflare.migrate").SetTarget(cfAccountKey).SetResult(auditResult).SetIP(ip).
+		SetDetail(map[string]any{"migrated": migrated, "failed": failed, "skipped": skipped, "wildcard_cleaned": wildcardCleaned}).Save(context.WithoutCancel(ctx))
+	res := map[string]any{"migrated": migrated, "failed": failed, "skipped": skipped, "wildcard_cleaned": wildcardCleaned}
+	if len(failed) > 0 {
+		return res, fmt.Errorf("%d 台 VPS Cloudflare 迁移失败", len(failed))
+	}
+	return res, nil
+}
+
+func (s *Server) ensureCFGreyHostRecord(ctx context.Context, hostname, rawIP string) (cfRecord, error) {
+	hostname = normalizeEdgeAddr(hostname)
+	if hostname == "" {
+		return cfRecord{}, errCFHostOutOfZone
+	}
+	addr, err := resolveCFOriginIP(ctx, rawIP, "")
+	if err != nil {
+		return cfRecord{}, err
+	}
+	typ := "AAAA"
+	if addr.To4() != nil {
+		typ = "A"
+	}
+	var out cfRecord
+	err = s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+		a, err := s.readCFAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if !a.Enabled || a.ZoneID == "" || a.ZoneName == "" {
+			return errCFUnconfigured
+		}
+		label, ok := strings.CutSuffix(hostname, "."+a.ZoneName)
+		if !ok || label == "" || len(hostname) > 253 {
+			return errCFHostOutOfZone
+		}
+		for _, part := range strings.Split(label, ".") {
+			if !cfDNSLabel(part) {
+				return errCFHostOutOfZone
+			}
+		}
+		for _, rec := range a.Records {
+			if strings.EqualFold(rec.Hostname, hostname) {
+				return errCFRecordConflict
+			}
+		}
+		owned := map[string]bool{}
+		old, hasOld := a.ServiceRecords[hostname]
+		if hasOld && old.RecordID != "" {
+			owned[old.RecordID] = true
+		}
+		if err := s.cfCheckUnmanagedConflict(ctx, a, hostname, owned); err != nil {
+			return err
+		}
+		proxied := false
+		data := cfRecord{Type: typ, Name: hostname, Content: addr.String(), TTL: 1, Proxied: &proxied}
+		if hasOld && old.RecordID != "" && old.Type == typ {
+			if err := s.cfRequest(ctx, a, http.MethodPatch, "/"+url.PathEscape(old.RecordID), data, nil); err != nil {
+				return err
+			}
+			out = data
+			out.ID = old.RecordID
+		} else {
+			created, err := s.cfCreateRecord(ctx, a, data)
+			if err != nil {
+				return err
+			}
+			out = created
+			if out.Name == "" {
+				out.Name = hostname
+			}
+			if out.Type == "" {
+				out.Type = typ
+			}
+			if out.Content == "" {
+				out.Content = addr.String()
+			}
+			if out.Proxied == nil {
+				out.Proxied = &proxied
+			}
+		}
+		if a.ServiceRecords == nil {
+			a.ServiceRecords = map[string]cfServiceRecord{}
+		}
+		a.ServiceRecords[hostname] = cfServiceRecord{
+			Hostname:  hostname,
+			RecordID:  out.ID,
+			Type:      typ,
+			IP:        addr.String(),
+			UpdatedAt: time.Now().UTC(),
+		}
+		if err := s.saveCFAccount(ctx, a); err != nil {
+			if !(hasOld && old.RecordID != "" && old.Type == typ) {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+				defer cancel()
+				_ = s.cfDeleteRecord(cleanup, a, out.ID)
+			}
+			return err
+		}
+		if hasOld && old.RecordID != "" && old.RecordID != out.ID {
+			_ = s.cfDeleteRecord(ctx, a, old.RecordID)
+		}
+		return nil
+	})
+	return out, err
 }
 
 func (s *Server) removeGateCFDNS(ctx context.Context, id int, requireGateIfMissing bool) (bool, error) {
@@ -892,25 +1591,42 @@ func (s *Server) gateCFDNSHostname(ctx context.Context, gateID int) string {
 }
 
 func (s *Server) cfCertificateForHost(ctx context.Context, host string) (*ent.Certificate, error) {
+	host = normalizeEdgeAddr(host)
+	if host == "" || strings.Contains(host, "*") {
+		return nil, nil
+	}
 	a, err := s.readCFAccount(ctx)
-	if err != nil || !a.Enabled || a.WildcardCertID == 0 {
+	if err != nil || !a.Enabled {
 		return nil, err
 	}
-	label, ok := strings.CutSuffix(host, "."+a.domain())
-	if !ok || !cfDNSLabel(label) {
-		return nil, nil
-	}
-	cert, err := s.Store.Ent.Certificate.Get(ctx, a.WildcardCertID)
-	if ent.IsNotFound(err) {
-		return nil, nil
-	}
+	now := time.Now()
+	exactList, err := s.Store.Ent.Certificate.Query().
+		Where(certificate.SourceEQ(certificate.SourceCfDNS), certificate.DomainEQ(host)).
+		Order(ent.Desc(certificate.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if ready, _ := certUsable(cert, time.Now()); cert.Source != certificate.SourceCfDNS || !ready {
-		return nil, nil
+	for _, cert := range exactList {
+		if ready, _ := certUsable(cert, now); ready {
+			return cert, nil
+		}
 	}
-	return cert, nil
+	// 仅对未迁移的旧二级前缀域保留只读泛域名回退。
+	if a.WildcardCertID > 0 && a.Prefix != "" {
+		if label, ok := strings.CutSuffix(host, "."+a.Prefix+"."+a.ZoneName); ok && cfDNSLabel(label) {
+			cert, err := s.Store.Ent.Certificate.Get(ctx, a.WildcardCertID)
+			if ent.IsNotFound(err) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			if ready, _ := certUsable(cert, now); cert.Source == certificate.SourceCfDNS && ready {
+				return cert, nil
+			}
+		}
+	}
+	return nil, nil
 }
 
 func (s *Server) cfCertForGate(ctx context.Context, gateID int) (*ent.Certificate, string) {
@@ -918,18 +1634,25 @@ func (s *Server) cfCertForGate(ctx context.Context, gateID int) (*ent.Certificat
 	if host == "" {
 		return nil, ""
 	}
+	if cert, err := s.findCFExactCert(ctx, gateID, host); err == nil && cert != nil {
+		if ready, _ := certUsable(cert, time.Now()); ready {
+			return cert, host
+		}
+	}
 	cert, err := s.cfCertificateForHost(ctx, host)
-	if err != nil {
+	if err != nil || cert == nil {
 		return nil, ""
 	}
 	return cert, host
 }
 
 func nodeCertificateSNI(cert *ent.Certificate, settings map[string]any) string {
-	if suffix, wildcard := strings.CutPrefix(cert.Domain, "*."); wildcard {
-		host := nodeSetting(settings, "cdn_host")
-		if label, ok := strings.CutSuffix(host, "."+suffix); ok && cfDNSLabel(label) {
-			return host
+	if cert.Source != certificate.SourceCfDNS {
+		if suffix, wildcard := strings.CutPrefix(cert.Domain, "*."); wildcard {
+			host := nodeSetting(settings, "cdn_host")
+			if label, ok := strings.CutSuffix(host, "."+suffix); ok && cfDNSLabel(label) {
+				return host
+			}
 		}
 	}
 	return cert.Domain

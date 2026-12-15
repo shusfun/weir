@@ -16,6 +16,7 @@ import { systemSections, systemSettingItems } from "../shell/navigation";
 import { useConsoleContext } from "../lib/console-context";
 import { LogoSettings } from "../components/logo-settings";
 import { AIProfileCard } from "../components/ai-profile";
+import { AIOptimizationCard } from "../components/ai-optimization";
 import { AccountPolicyCard } from "../components/account-policy";
 import { TurnstileSettings } from "../components/turnstile-settings";
 import { RetentionSettings } from "../components/retention-settings";
@@ -57,6 +58,7 @@ const settingCards: Record<string, () => ReactNode> = {
   dsh: () => <DshSettingsCard />,
   laya: () => <LayaCard />,
   "ai-profile": () => <AIProfileCard />,
+  "ai-optimization": () => <AIOptimizationCard />,
   protection: () => <ProtectionPolicyCard />,
   retention: () => <RetentionSettings />,
   backup: () => <BackupCard />,

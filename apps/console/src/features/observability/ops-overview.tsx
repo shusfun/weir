@@ -20,6 +20,8 @@ export const observationPointLabels: Record<string, string> = {
   "subscription.health": "订阅源健康",
   "node.test": "节点实测",
   "gate.kernel": "VPS 与内核",
+  "gate.direct": "VPS 直连路径",
+  "edge.entry": "CF 优选入口",
   "kernel.release": "内核更新说明",
   "content.spam": "内容审核",
 };

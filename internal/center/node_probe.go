@@ -346,7 +346,11 @@ type nodeProbeEdgeKey struct{}
 
 func (s *Server) runDeployedNodeTest(ctx context.Context, id, actor int, job JobRun) (r nodeTestResult, resultErr error) {
 	trace, _ := ctx.Value(httpTraceKey{}).(httpTrace)
-	r = nodeTestResult{Status: "unknown", JobID: job.e.job.ID, TraceID: trace.ID, Location: "center", External: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}}
+	jobID := ""
+	if job.e != nil {
+		jobID = job.e.job.ID
+	}
+	r = nodeTestResult{Status: "unknown", JobID: jobID, TraceID: trace.ID, Location: "center", External: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}}
 	job.StepFor("正在等待其他实测完成", 5*time.Minute)
 	queue, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -375,7 +379,11 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 	}()
 	executionCtx := ctx
 	ht, _ := ctx.Value(httpTraceKey{}).(httpTrace)
-	r = nodeTestResult{Status: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, JobID: job.e.job.ID, TraceID: ht.ID, Location: "center", External: "unknown"}
+	jobID := ""
+	if job.e != nil {
+		jobID = job.e.job.ID
+	}
+	r = nodeTestResult{Status: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, JobID: jobID, TraceID: ht.ID, Location: "center", External: "unknown"}
 	executorID, _ := ctx.Value(nodeProbeExecutionKey{}).(int)
 	edgeID, _ := ctx.Value(nodeProbeEdgeKey{}).(string)
 	if executorID > 0 {
@@ -460,10 +468,14 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 			return r, err
 		}
 		entry, ok := edgeEntry(pool, edgeID)
-		if !ok || !entry.Enabled {
-			return r, errors.New("优选入口已变更或停用")
+		if !ok {
+			return r, errors.New("优选入口不存在或已变更")
 		}
-		if net.ParseIP(entry.Addr) == nil {
+		if ip := net.ParseIP(entry.Addr); ip != nil {
+			if !publicAddr(ip) {
+				return r, errors.New("优选入口不使用公网地址")
+			}
+		} else {
 			resolved := resolveHost(ctx, entry.Addr)
 			if ip := net.ParseIP(resolved); ip == nil || !publicAddr(ip) {
 				return r, errors.New("优选入口域名没有解析到公网地址")
@@ -692,8 +704,8 @@ func (s *Server) saveEdgeNodeTest(ctx context.Context, n *ent.Node, e contracts.
 		return err
 	}
 	currentEntry, ok := edgeEntry(p, e.ID)
-	if !ok || !currentEntry.Enabled || edgeTestBinding(current, currentEntry, r.Binding) != edgeTestBinding(n, e, r.Binding) {
-		return errors.New("优选入口已变更或停用")
+	if !ok || edgeTestBinding(current, currentEntry, r.Binding) != edgeTestBinding(n, e, r.Binding) {
+		return errors.New("优选入口已变更")
 	}
 	g, err := s.Store.Ent.Gate.Get(ctx, current.GateID)
 	if err != nil {
@@ -713,6 +725,32 @@ func (s *Server) saveEdgeNodeTest(ctx context.Context, n *ent.Node, e contracts.
 	return s.Store.KV.Set(ctx, nodeEdgeTestKey(n.ID, e.ID), string(raw), 24*time.Hour)
 }
 
+func (s *Server) probeEdgeEntry(ctx context.Context, n *ent.Node, e contracts.EdgePoolEntry, actor int, job JobRun) (nodeTestResult, error) {
+	probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, e.ID)
+	r, err := s.runDeployedNodeTest(probeCtx, n.ID, actor, job)
+	if err != nil {
+		r.Why = safeCheckOutput(err.Error())
+		if r.Status != "failed" {
+			r.Status = "unknown"
+			r.External = "unknown"
+		}
+	}
+	r.At = time.Now().UTC()
+	if r.Binding != "" {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		saveErr := s.saveEdgeNodeTest(cleanup, n, e, r)
+		if saveErr == nil && ctx.Err() == nil && e.Enabled {
+			s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, e.ID, edgeTestBinding(n, e, r.Binding), r))
+		}
+		cancel()
+		if saveErr != nil {
+			r.Status, r.Why, r.External = "unknown", "节点配置已变化或结果保存失败", "unknown"
+			err = errors.Join(err, saveErr)
+		}
+	}
+	return r, err
+}
+
 func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, selected string) {
 	ctx := c.Request.Context()
 	pool, err := s.nodeEdgePool(ctx, n)
@@ -730,7 +768,7 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 	}
 	entries := []contracts.EdgePoolEntry{}
 	for _, e := range pool.Entries {
-		if e.Enabled && (selected == "" || selected == e.ID) {
+		if selected == "" && e.Enabled || selected != "" && e.ID == selected {
 			entries = append(entries, e)
 		}
 	}
@@ -791,18 +829,9 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 			if ctx.Err() != nil {
 				break
 			}
-			r := run(context.WithValue(ctx, nodeProbeEdgeKey{}, e.ID))
-			if r.Binding != "" {
-				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-				err := s.saveEdgeNodeTest(cleanup, n, e, r)
-				if err == nil && ctx.Err() == nil {
-					s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, e.ID, edgeTestBinding(n, e, r.Binding), r))
-				}
-				cancel()
-				if err != nil {
-					r.Status, r.Why = "unknown", "节点配置已变化或结果保存失败"
-					outcome = errors.Join(outcome, err)
-				}
+			r, err := s.probeEdgeEntry(ctx, n, e, actor, job)
+			if err != nil {
+				outcome = errors.Join(outcome, err)
 			}
 			if r.Status == "failed" {
 				outcome = errors.Join(outcome, errors.New("优选入口实测失败"))

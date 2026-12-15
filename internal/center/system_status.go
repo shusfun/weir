@@ -179,26 +179,36 @@ func (s *Server) dshHealth(ctx context.Context, now time.Time) (gin.H, error) {
 	}
 	out := componentHealth{State: "disabled"}
 	status := s.agentStatus()
+	var domainErr error
 	if configured.Enabled {
-		out.State, out.Code = "unknown", "supervisor_observation_missing"
-		if !status.Heartbeat.IsZero() {
-			at := status.Heartbeat
-			out.ObservedAt, out.Version = &at, status.Version
-			out.Code = "supervisor_observation_stale"
-			if freshObservation(at, now, 30*time.Second) {
-				out.Code = "desired_state_not_ready"
-				if _, _, ok := s.dshEndpoint(); ok {
-					out.State, out.Code = "running", ""
-				} else if status.State == "failed" {
-					out.State, out.Code = "failed", "runtime_failed"
-				} else if status.State == "stopped" {
-					out.State, out.Code = "stopped", ""
+		domainErr = s.dshSavedDomainError(ctx, configured.Domain, "")
+		if domainErr != nil {
+			out.State, out.Code = "failed", "invalid_dsh_domain"
+		} else {
+			out.State, out.Code = "unknown", "supervisor_observation_missing"
+			if !status.Heartbeat.IsZero() {
+				at := status.Heartbeat
+				out.ObservedAt, out.Version = &at, status.Version
+				out.Code = "supervisor_observation_stale"
+				if freshObservation(at, now, 30*time.Second) {
+					out.Code = "desired_state_not_ready"
+					if _, _, ok := s.dshEndpoint(); ok {
+						out.State, out.Code = "running", ""
+					} else if status.State == "failed" {
+						out.State, out.Code = "failed", "runtime_failed"
+					} else if status.State == "stopped" {
+						out.State, out.Code = "stopped", ""
+					}
 				}
 			}
 		}
 	}
-	s.dsh.mu.Lock()
-	verified, wantedGeneration := s.dsh.verified, s.dsh.desired.Generation
-	s.dsh.mu.Unlock()
-	return gin.H{"health": out, "background_enabled": configured.Enabled && configured.AutoAnalyze && verified && out.State == "running", "plugin_verified": verified, "generation": status.Generation, "desired_generation": wantedGeneration}, nil
+	meta := s.dshRuntimeMeta(status)
+	return gin.H{
+		"health":             out,
+		"background_enabled": domainErr == nil && configured.Enabled && configured.AutoAnalyze && meta.Verified && out.State == "running",
+		"plugin_verified":    meta.Verified,
+		"generation":         meta.Generation,
+		"desired_generation": meta.DesiredGeneration,
+	}, nil
 }

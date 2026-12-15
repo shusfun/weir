@@ -10,8 +10,10 @@ import { useBrandQuery } from "../lib/brand";
 import { useLogo } from "../components/brand-mark";
 import type { DshView } from "../components/dsh";
 import { useCerts } from "../components/cert-manager";
-import { useCloudflareSettings } from "../components/cloudflare-settings";
+import { countCloudflareStaleRecords, useCloudflareSettings } from "../components/cloudflare-settings";
+import { missingOptimizationPrereqs, resolveTodayUsageSummary, useAIOptimization, useAIUsage } from "../components/ai-optimization";
 import { useUpdateStatus } from "../components/update-watcher";
+import { formatHost, usePrivacy } from "../lib/privacy";
 import { alertKinds, normalizeAlertRules, type AlertRulesConfig } from "../components/alert-rules";
 import { client as clientApi } from "../lib/client";
 import { date } from "../lib/models";
@@ -151,17 +153,32 @@ export function LoginRows({ open }: { open: Open }) {
 
 // 4. domain：域名与证书
 export function DomainRows({ open }: { open: Open }) {
+  const { masked } = usePrivacy();
   const certs = useCerts();
   const cf = useCloudflareSettings(true);
   const cfState = read(cf, (data) => {
     if (data.last_error) return { text: "最近操作有报错", tone: "bad" };
     if (!data.enabled && !data.token_set) return plain("未配置");
     if (!data.enabled) return plain("已保存凭据 · 未启用");
-    const certBad = data.wildcard_cert_health === "failed" || data.wildcard_cert_health === "expired";
-    if (certBad) return { text: `${data.zone_name || "已启用"} · 泛域名证书异常`, tone: "bad" };
-    const certWarn = data.wildcard_cert_health === "renewing" || !data.wildcard_cert_id;
-    const summary = [data.zone_name || "已配置", data.wildcard_cert_id ? "泛域名已签发" : "未签泛域名证书"].join(" · ");
-    return certWarn ? warn(summary) : { text: summary, tone: "ok" };
+    const zone = data.zone_name ? formatHost(data.zone_name, masked) : "已启用";
+    const legacyCount = data.legacy_records?.length ?? 0;
+    const staleCount = countCloudflareStaleRecords(data);
+    if (data.migration_pending || legacyCount > 0 || staleCount > 0) {
+      const parts = [
+        legacyCount > 0 ? `待迁移 ${legacyCount} 条旧记录` : "",
+        staleCount > 0 ? `待清理 ${staleCount} 条旧 DNS` : "",
+      ].filter(Boolean);
+      return warn(parts.length > 0 ? `${zone} · ${parts.join(" · ")}` : `${zone} · 待完成迁移`);
+    }
+    const activeRecords = Object.values(data.managed_records ?? {}).filter((r) => !r.orphaned);
+    const certBad = activeRecords.some((r) => r.cert_health === "failed" || r.cert_health === "expired");
+    if (certBad) return { text: `${zone} · 精确证书异常`, tone: "bad" };
+    const certRenewing = activeRecords.some((r) => r.cert_health === "renewing");
+    if (certRenewing) return warn(`${zone} · 精确证书续签中`);
+    return {
+      text: activeRecords.length > 0 ? `${zone} · ${activeRecords.length} 台精确托管` : `${zone} · 已启用`,
+      tone: "ok",
+    };
   });
   // 四段健康汇总：异常（failed/expired）、即将到期/待续签（renewing）、自签降级（degraded/self_signed）、正常（ready 且非 degraded）
   const certState = read(certs, (items) => {
@@ -182,7 +199,7 @@ export function DomainRows({ open }: { open: Open }) {
     return { text: parts.join(" · "), tone };
   });
   return <>
-    <ValueRow setting="cloudflare" detail="Cloudflare API 凭据、自动 DNS 与泛域名证书" state={cfState} onOpen={() => open("cloudflare")} />
+    <ValueRow setting="cloudflare" detail="Cloudflare API 凭据、一级子域名与按 VPS 精确证书" state={cfState} onOpen={() => open("cloudflare")} />
     <ValueRow setting="certs" detail="节点 TLS 证书、兜底域名与 ACME 签发配置" state={certState} onOpen={() => open("certs")} />
   </>;
 }
@@ -311,6 +328,8 @@ export function AIRows({ open }: { open: Open }) {
   const q = useQuery({ queryKey: ["dsh"], queryFn: () => api("/admin/dsh") as Promise<DshView> });
   const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean; verified?: boolean; mode?: string; gate_id?: number; url: string; model: string; warmup_seconds?: number }> });
   const notices = useQuery({ queryKey: ["notices"], queryFn: () => api("/admin/notices") as Promise<{ notices: { id: string }[] }> });
+  const optimization = useAIOptimization(true);
+  const usage = useAIUsage(30, true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function toggleDsh(patch: Partial<DshView["settings"]>) {
@@ -319,7 +338,10 @@ export function AIRows({ open }: { open: Open }) {
     setError("");
     try {
       await api("/admin/dsh/settings", "PUT", { ...q.data.settings, ...patch });
-      await client.invalidateQueries({ queryKey: ["dsh"] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["dsh"] }),
+        client.invalidateQueries({ queryKey: ["ai-optimization"] }),
+      ]);
     } catch (e) {
       setError(formError(e, {}).message);
     } finally {
@@ -332,7 +354,23 @@ export function AIRows({ open }: { open: Open }) {
     setError("");
     try {
       await api("/admin/defense/laya", "PUT", { mode: laya.data.mode, gate_id: laya.data.gate_id, enabled: on, url: laya.data.url, model: laya.data.model, warmup_seconds: laya.data.warmup_seconds ?? 300, key: "" });
-      await client.invalidateQueries({ queryKey: ["laya"] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["laya"] }),
+        client.invalidateQueries({ queryKey: ["ai-optimization"] }),
+      ]);
+    } catch (e) {
+      setError(formError(e, {}).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function toggleOptimization(on: boolean) {
+    if (!optimization.data) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/admin/ai/optimization", "PUT", { ...optimization.data.settings, enabled: on });
+      await client.invalidateQueries({ queryKey: ["ai-optimization"] });
     } catch (e) {
       setError(formError(e, {}).message);
     } finally {
@@ -348,15 +386,34 @@ export function AIRows({ open }: { open: Open }) {
   const layaState = read(laya, (data) => data.enabled ? null : layaIdle ? warn("已部署 · 未启用") : data.verified ? warn("已实测 · 未启用") : plain("未启用"));
   const dshBlocked = settings && !settings.enabled && !settings.domain ? "先在「dsh 服务与版本」里下载并填写地址" : "";
   const layaBlocked = laya.data && !laya.data.enabled && !laya.data.verified ? (layaIdle ? "已检测到运行中的 Laya，点下方「Laya 推理与部署」一键实测启用" : "先在「Laya 推理与部署」保存并通过实测") : "";
+  const missingPrereqs = missingOptimizationPrereqs(optimization.data?.readiness);
+  const optDescription = !optimization.data
+    ? "定时巡检热备入口并生成待确认优化草稿"
+    : missingPrereqs.length > 0
+      ? `缺少前置条件：${missingPrereqs.join("、")}`
+      : optimization.data.settings.max_daily_runs === 0
+        ? `仅探测停用热备，单日上限为 0 不自动外呼模型（当前 ${optimization.data.readiness.standby_entries_count} 条热备）`
+        : `定时巡检热备入口并生成待确认优化草稿（当前 ${optimization.data.readiness.standby_entries_count} 条热备）`;
+  const optCostState = read(usage, (data) => {
+    const today = resolveTodayUsageSummary(data);
+    const runsPart = `今日自动 ${today.autoRuns}/${today.autoLimit} 次`;
+    if (!today.cost.known) {
+      return warn(`${runsPart} · 费用未知`);
+    }
+    return plain(`${runsPart} · 估算 ${today.cost.text}`);
+  });
   return <>
     {q.error ? <Notice tone="bad">读取 dsh 状态失败：{clause(q.error)}</Notice> : null}
     {laya.error ? <Notice tone="bad">读取 Laya 状态失败：{clause(laya.error)}</Notice> : null}
+    {optimization.error ? <Notice tone="bad">读取持续优化状态失败：{clause(optimization.error)}</Notice> : null}
     {error && <Notice tone="bad">{error}</Notice>}
     <SwitchField placement="end" label="启用 AI 助手 dsh" description={dshBlocked || "在控制台里对话、分析事件并生成待确认草稿"} checked={!!settings?.enabled} disabled={busy || !settings || !!dshBlocked} onCheckedChange={(on) => void toggleDsh({ enabled: on })} />
     <ValueRow setting="dsh" state={dshState} onOpen={() => open("dsh")} />
     <SwitchField placement="end" label="启用 Laya 自动初筛" description={layaBlocked || "初筛安全事件与 VPS 运维异常"} checked={!!laya.data?.enabled} disabled={busy || !laya.data || !!layaBlocked} onCheckedChange={(on) => void toggleLaya(on)} />
     <ValueRow setting="laya" state={layaState} onOpen={() => open("laya")} />
     <SwitchField placement="end" label="Laya 判为可疑的事件自动交给 dsh 分析" description={settings?.auto_analyze && laya.data && !laya.data.enabled ? "当前 Laya 未启用，需先启用 Laya 自动初筛才会触发" : undefined} checked={!!settings?.auto_analyze} disabled={busy || !settings || !settings.enabled} onCheckedChange={(on) => void toggleDsh({ auto_analyze: on })} />
+    <SwitchField placement="end" label="启用 CF 优选持续自动优化" description={optDescription} checked={!!optimization.data?.settings.enabled} disabled={busy || !optimization.data} onCheckedChange={(on) => void toggleOptimization(on)} />
+    <ValueRow setting="ai-optimization" detail="巡检间隔、单日上限、模型单价与近 30 天用量" state={optCostState} onOpen={() => open("ai-optimization")} />
     <ValueRow setting="ai-profile" state={null} onOpen={() => open("ai-profile")} />
   </>;
 }

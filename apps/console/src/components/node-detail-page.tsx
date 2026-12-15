@@ -825,8 +825,9 @@ export function NodeDetailPage({
   const edgeNode = n as NodeWithEdge;
   const edgeMode = edgeNode.edge_mode ?? "off";
   const hasEdge = !relay && (edgeMode !== "off" || (edgeNode.edge_entries?.length ?? 0) > 0);
-  const enabledEntries = (edgeNode.edge_entries ?? []).filter((e) => e.enabled !== false);
-  const disabledEntryCount = (edgeNode.edge_entries ?? []).length - enabledEntries.length;
+  const allEdgeEntries = edgeNode.edge_entries ?? [];
+  const enabledEntries = allEdgeEntries.filter((e) => e.enabled !== false);
+  const disabledEntryCount = allEdgeEntries.length - enabledEntries.length;
   const cdnHost = typeof n.settings?.cdn_host === "string" ? n.settings.cdn_host : "";
 
   const [label, tone] = nodeStatus(n, g);
@@ -1052,7 +1053,7 @@ export function NodeDetailPage({
                       {" · "}回源域名：<code className="text-meta">{formatHost(cdnHost, masked)}</code>
                     </>
                   )}
-                  {disabledEntryCount > 0 && ` · 另有 ${disabledEntryCount} 条已停用入口未下发`}
+                  {disabledEntryCount > 0 && ` · 含 ${disabledEntryCount} 条停用热备（不下发订阅，可单条实测）`}
                   {" · "}下表按各入口单独统计近 24h 客户端真实 P90 速率；总流量额度按节点与用户汇总计费
                 </>
               }
@@ -1074,9 +1075,9 @@ export function NodeDetailPage({
               }
             >
               {test.edgeError && <Notice tone="bad">{test.edgeError}</Notice>}
-              {enabledEntries.length === 0 ? (
+              {allEdgeEntries.length === 0 ? (
                 <State
-                  empty="当前优选池暂无启用的入口"
+                  empty="当前优选池暂无入口"
                   detail="可在 CF 优选入口池中启用或新增入口，最多取前 8 条启用条目。"
                 />
               ) : (
@@ -1091,17 +1092,26 @@ export function NodeDetailPage({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {enabledEntries.map((entry) => {
+                    {allEdgeEntries.map((entry) => {
+                      const isStandby = entry.enabled === false || Boolean(entry.standby);
                       const st = edgeEntryStatus(entry, test.edgeResults[entry.entry_id]);
                       const hasP90 = typeof entry.p90_bps === "number" && Number.isFinite(entry.p90_bps) && entry.p90_bps > 0;
-                      const testingThis = test.busy && (test.busyEntryId === entry.entry_id || test.activeScope === "all");
+                      const hasProbeBps = typeof entry.probe_bps === "number" && Number.isFinite(entry.probe_bps) && entry.probe_bps > 0;
+                      const testingThis = test.busy && (test.busyEntryId === entry.entry_id || (!isStandby && test.activeScope === "all"));
                       return (
                         <TableRow key={entry.entry_id}>
                           <TableCell>
                             <div className="min-w-0">
-                              <strong className="block truncate text-body font-medium text-[var(--weir-ink)]">
-                                {entry.label ? maskSensitiveText(entry.label, masked) : formatHost(entry.addr, masked)}
-                              </strong>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <strong className="truncate text-body font-medium text-[var(--weir-ink)]">
+                                  {entry.label ? maskSensitiveText(entry.label, masked) : formatHost(entry.addr, masked)}
+                                </strong>
+                                {isStandby && (
+                                  <Badge variant="soft" tone="neutral">
+                                    热备 · 未下发
+                                  </Badge>
+                                )}
+                              </div>
                               <span className="block truncate font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
                                 {formatHost(entry.addr, masked)}
                               </span>
@@ -1133,12 +1143,19 @@ export function NodeDetailPage({
                                 <span className="font-[family-name:var(--weir-mono)]">{rateText(entry.p90_bps)}</span>
                                 <small className="text-fine text-[var(--weir-ink-3)]">流量随节点/用户汇总</small>
                               </div>
+                            ) : isStandby && hasProbeBps ? (
+                              <div className="stack-tight items-end">
+                                <span className="font-[family-name:var(--weir-mono)]">{rateText(entry.probe_bps)}</span>
+                                <small className="text-fine text-[var(--weir-ink-3)]">热备实测速率</small>
+                              </div>
                             ) : (
                               <div className="stack-tight items-end">
                                 <Badge variant="soft" tone="neutral">
                                   未知
                                 </Badge>
-                                <small className="text-fine text-[var(--weir-ink-3)]">流量随节点/用户汇总</small>
+                                <small className="text-fine text-[var(--weir-ink-3)]">
+                                  {isStandby ? "热备不下发订阅" : "流量随节点/用户汇总"}
+                                </small>
                               </div>
                             )}
                           </TableCell>

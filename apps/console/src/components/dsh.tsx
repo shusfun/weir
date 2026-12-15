@@ -4,13 +4,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { reopenDrafts, useDrafts } from "./draft-confirm";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
-import { Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogTitle, Field, Form, Input, Notice, ScrollArea, SkeletonList, StatusLamp, SwitchField, useConfirm } from "@weir/ui";
-import { Bot, CircleHelp, Download, Maximize2, Minimize2, Minus, RotateCcw, Star, Trash2, X } from "lucide-react";
+import { ActionGroup, Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogTitle, Field, Form, Input, Notice, ScrollArea, SkeletonList, StatusLamp, SwitchField, useConfirm, useMotionTier } from "@weir/ui";
+import { Bot, CircleHelp, Cloud, Download, Maximize2, Minimize2, Minus, RotateCcw, Star, Trash2, X } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { ActionsWait } from "./wait";
 import { date } from "../lib/models";
 import { drawerId, field, useConsoleContext } from "../lib/console-context";
+import { useCloudflareSettings } from "./cloudflare-settings";
 import { DshContextReporter } from "./dsh-context";
 import { State } from "./feedback";
 import { JobLine, latestJob, useJobs, useStartedJob } from "./job";
@@ -38,8 +39,27 @@ export interface DshView {
   installed: DshInstalled[];
   unsupported: string;
   ready: boolean;
+  generation?: number;
+  desired_generation?: number;
   // Weir 插件：label 为期望加载的插件，loaded 为实际加载的插件，note / error 为没有加载的原因。
   plugin: { label: string; note: string; loaded: string; error: string; verified: boolean };
+}
+
+interface DshTicketCheckResponse {
+  reached?: boolean;
+  stage?: string;
+  reason?: string;
+  detail?: string;
+  error?: string;
+}
+
+interface DshCfDnsResponse {
+  hostname?: string;
+  name?: string;
+  ip?: string;
+  content?: string;
+  type?: string;
+  proxied?: boolean;
 }
 
 // 打开窗口时附带的提示：notice 显示在窗口顶部。dsh 看到的页面与对象由各页面声明（见 lib/console-context.ts）。
@@ -143,6 +163,7 @@ function saveGeometry(g: Geometry) {
 export function DshWindow() {
   const dsh = useDsh();
   const { masked } = usePrivacy();
+  const motionTier = useMotionTier();
   const [mode, setModeState] = useState<WindowMode>("closed");
   const modeRef = useRef<WindowMode>("closed");
   const setMode = (m: WindowMode) => {
@@ -150,22 +171,43 @@ export function DshWindow() {
     setModeState(m);
   };
   const [src, setSrc] = useState("");
+  const [ticketToken, setTicketToken] = useState("");
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [loadDiagnostic, setLoadDiagnostic] = useState<{ phase: "checking" | "stuck"; text: string } | null>(null);
+  const [reconnectNotice, setReconnectNotice] = useState("");
   const [error, setError] = useState("");
   const [hint, setHint] = useState<DshHint | null>(null);
   const ready = !!dsh.data?.ready;
+  const currentGen = dsh.data?.generation;
+  const desiredGen = dsh.data?.desired_generation;
   const pendingDrafts = useDrafts().data?.length ?? 0;
   const ticketing = useRef(false);
-  async function ticket() {
+  const boundGenerationRef = useRef<number | null>(null);
+
+  async function ticket(reason?: string) {
     // 票据一次性，同一次打开只领一张：重复领取会让 iframe 换地址重新加载。
     if (ticketing.current) return;
     ticketing.current = true;
     setError("");
+    setLoadDiagnostic(null);
+    setIframeLoaded(false);
     setSrc("");
+    setTicketToken("");
+    if (reason) setReconnectNotice(reason);
     try {
       // 每次连接都领取一次性票据；网关用它换会话，令牌不经过页面。同时告诉 dsh 管理员正在看哪里。
-      const { url } = await api("/admin/dsh/ticket", "POST", { drawer: drawerId() });
+      const { url } = (await api("/admin/dsh/ticket", "POST", { drawer: drawerId() })) as { url: string };
+      let token = "";
+      try {
+        token = new URL(url, window.location.origin).searchParams.get("t") || "";
+      } catch {
+        token = "";
+      }
+      boundGenerationRef.current = typeof dsh.data?.generation === "number" && dsh.data.generation > 0 ? dsh.data.generation : null;
+      setTicketToken(token);
       setSrc(url);
     } catch (e) {
+      setReconnectNotice("");
       setError(e instanceof ApiError && e.code === "dsh_not_running" ? notReady(dsh.data) : e instanceof Error ? e.message : "暂时无法打开 dsh，请重试。");
     } finally {
       ticketing.current = false;
@@ -183,6 +225,11 @@ export function DshWindow() {
   function close() {
     setMode("closed");
     setSrc("");
+    setTicketToken("");
+    setIframeLoaded(false);
+    setLoadDiagnostic(null);
+    setReconnectNotice("");
+    boundGenerationRef.current = null;
     setError("");
     setHint(null);
   }
@@ -195,6 +242,77 @@ export function DshWindow() {
   useEffect(() => {
     if (mode !== "closed" && ready && !src && !error) void ticket();
   }, [mode, ready]);
+
+  // 监测 dsh 实例 generation 变化：窗口开启期间发生重启时提示并自动重领票据，防止旧 iframe 残留导致 SlotAssemblyError 白屏。
+  useEffect(() => {
+    if (mode === "closed" || !ready || !src || typeof currentGen !== "number" || currentGen <= 0) return;
+    if (boundGenerationRef.current === null) {
+      boundGenerationRef.current = currentGen;
+      return;
+    }
+    if (boundGenerationRef.current !== currentGen) {
+      boundGenerationRef.current = currentGen;
+      void ticket("检测到 dsh 进程已重启，正在自动重新建立连接…");
+    }
+  }, [mode, ready, src, currentGen]);
+
+  // 12 秒未触发 onLoad 时自动调 /admin/dsh/ticket-check 诊断真实卡点并给出重试入口
+  useEffect(() => {
+    if (mode === "closed" || !src || iframeLoaded) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      setLoadDiagnostic({ phase: "checking", text: "页面加载超过 12 秒，正在诊断反代与网关连通性…" });
+      try {
+        if (!ticketToken) {
+          setLoadDiagnostic({
+            phase: "stuck",
+            text: "未能识别一次性票据参数，请点击「重新连接」再次尝试。",
+          });
+          return;
+        }
+        const checkRes = (await api(`/admin/dsh/ticket-check?t=${encodeURIComponent(ticketToken)}`)) as DshTicketCheckResponse;
+        if (cancelled) return;
+        const explicitReason = checkRes.detail || checkRes.reason || checkRes.error || "";
+        if (explicitReason) {
+          setLoadDiagnostic({ phase: "stuck", text: explicitReason });
+          return;
+        }
+        const host = dsh.data?.settings.domain || "dsh 子域名";
+        if (checkRes.reached) {
+          setLoadDiagnostic({
+            phase: "stuck",
+            text: `一次性票据已抵达中心网关，但浏览器未能完成「${host}」页面渲染。请检查反代是否转发 WebSocket / 响应头，或 dsh 正在重启中，可点击「重新连接」。`,
+          });
+        } else {
+          setLoadDiagnostic({
+            phase: "stuck",
+            text: `票据尚未经「${host}」抵达中心网关。请核对 DNS 解析（如使用 Cloudflare 请设为灰云直连）、HTTPS 证书，以及反代是否已将该子域名（含 Host 与 X-Forwarded-Proto）转发到中心。`,
+          });
+        }
+      } catch (e) {
+        if (cancelled) return;
+        setLoadDiagnostic({
+          phase: "stuck",
+          text: `诊断票据状态失败：${e instanceof Error ? e.message : String(e)}`,
+        });
+      }
+    }, 12_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [mode, src, iframeLoaded, ticketToken, dsh.data?.settings.domain]);
+
+  const restartingNotice =
+    !reconnectNotice &&
+    typeof currentGen === "number" &&
+    typeof desiredGen === "number" &&
+    desiredGen > 0 &&
+    currentGen !== desiredGen
+      ? "dsh 正在切换到新配置实例，稍后将自动重连…"
+      : "";
+
   return (
     <>
       {mode !== "open" && (
@@ -216,15 +334,66 @@ export function DshWindow() {
               <div className="actions"><Button variant="outline" size="sm" onClick={() => void ticket()}><RotateCcw />重试</Button></div>
             </div>
           ) : src ? (
-            <iframe
-              key={src}
-              title="dsh"
-              src={src}
-              className="min-h-0 w-full flex-1 border-0 bg-[var(--weir-well)]"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"
-              allow="clipboard-write"
-              referrerPolicy="no-referrer"
-            />
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {(reconnectNotice || restartingNotice) && (
+                <div className="border-b border-[var(--weir-line-soft)] px-3 py-2">
+                  <Notice tone="info" role="status">
+                    {maskSensitiveText(reconnectNotice || restartingNotice, masked)}
+                  </Notice>
+                </div>
+              )}
+              <iframe
+                key={src}
+                title="dsh"
+                src={src}
+                className="min-h-0 w-full flex-1 border-0 bg-[var(--weir-well)]"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"
+                allow="clipboard-write"
+                referrerPolicy="no-referrer"
+                onLoad={() => {
+                  setIframeLoaded(true);
+                  setLoadDiagnostic(null);
+                  setReconnectNotice("");
+                }}
+              />
+              {!iframeLoaded && (
+                <div
+                  className="absolute inset-0 z-10 flex flex-col justify-center gap-3 bg-[var(--weir-well)] p-4"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div className="flex items-center gap-2">
+                    <StatusLamp tone={loadDiagnostic?.phase === "stuck" ? "warn" : motionTier === "lite" ? "info" : "active"} />
+                    <strong className="text-body">
+                      {loadDiagnostic?.phase === "stuck" ? "dsh 页面加载超时" : "正在连接 dsh…"}
+                    </strong>
+                  </div>
+                  {loadDiagnostic ? (
+                    <Notice tone={loadDiagnostic.phase === "stuck" ? "warn" : "info"}>
+                      {maskSensitiveText(loadDiagnostic.text, masked)}
+                    </Notice>
+                  ) : (
+                    <>
+                      <small className="text-[var(--weir-ink-3)]">
+                        {motionTier === "lite"
+                          ? "正在建立一次性网关会话并载入 dsh 界面，请稍候。"
+                          : "正在经一次性票据建立网关会话并载入 dsh 界面；若超过 12 秒未响应将自动诊断卡点。"}
+                      </small>
+                      {motionTier !== "lite" && <SkeletonList rows={3} lines={1} />}
+                    </>
+                  )}
+                  <ActionGroup>
+                    <Button size="sm" variant="outline" onClick={() => void ticket()}>
+                      <RotateCcw />
+                      重新连接
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => void dsh.refetch()}>
+                      刷新状态
+                    </Button>
+                  </ActionGroup>
+                </div>
+              )}
+            </div>
           ) : <div className="p-3"><State loading /></div>}
         </WindowFrame>
       )}
@@ -489,12 +658,22 @@ function DshStartStep({ view }: { view: DshView }) {
   );
 }
 
+function domainBelongsToZone(rawDomain: string, zoneName: string): boolean {
+  const domain = rawDomain.trim().toLowerCase().replace(/\.$/, "");
+  const zone = zoneName.trim().toLowerCase().replace(/\.$/, "");
+  if (!domain || !zone || domain.includes(":")) return false;
+  return domain !== zone && domain.endsWith("." + zone);
+}
+
 // DshAddressForm：dsh 地址、启用、后台分析，保存直接生效。turnOn：配置清单里默认勾上「启用」，填好地址一次保存。
 function DshAddressForm({ view, turnOn }: { view: DshView; turnOn?: boolean }) {
   const client = useQueryClient();
   const { masked } = usePrivacy();
+  const cf = useCloudflareSettings(true);
+  const { run: runCfDns, isBusy: isCfDnsBusy } = useRowAction<string>();
   const saved = view.settings;
   const [draft, setDraft] = useState<DshSettings | null>(null);
+  const [cfDnsResult, setCfDnsResult] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const v = draft ?? (turnOn ? { ...saved, enabled: true } : saved);
   const save = useFormAction(() => api("/admin/dsh/settings", "PUT", { ...v, domain: v.domain.trim() }), {
     ok: "已保存",
@@ -504,15 +683,63 @@ function DshAddressForm({ view, turnOn }: { view: DshView; turnOn?: boolean }) {
       void client.invalidateQueries({ queryKey: ["dsh"] });
     },
   });
+  const showCfGreyDns =
+    Boolean(cf.data?.enabled && cf.data.token_set && cf.data.zone_name) &&
+    domainBelongsToZone(v.domain, cf.data!.zone_name);
+
+  const handleCreateCfGreyDns = async () => {
+    setCfDnsResult(null);
+    let capturedError = "";
+    const ok = await runCfDns(
+      "dsh-cf-dns",
+      async (track) => {
+        try {
+          const res = (await api("/admin/dsh/cf-dns", "POST", { domain: v.domain.trim() }, track)) as DshCfDnsResponse;
+          const host = res.hostname || res.name || v.domain.trim();
+          const ip = res.ip || res.content || "";
+          setCfDnsResult({
+            tone: "ok",
+            text: `已创建 Cloudflare 灰云（DNS Only）记录：${host}${ip ? ` → ${ip}` : ""}`,
+          });
+          await client.invalidateQueries({ queryKey: ["cloudflare-settings"] });
+          return res;
+        } catch (e) {
+          capturedError = e instanceof Error ? e.message : String(e);
+          throw e;
+        }
+      },
+      "已创建 Cloudflare 灰云记录",
+      { fail: "创建 Cloudflare 灰云记录失败" },
+    );
+    if (!ok && capturedError) {
+      setCfDnsResult({ tone: "bad", text: capturedError });
+    }
+  };
+
   useConsoleContext({ form: [field("dsh_domain", "dsh 地址", v.domain), field("dsh_enabled", "启用 dsh", v.enabled ? "是" : "否"), field("auto_analyze", "可疑事件自动分析", v.auto_analyze ? "是" : "否")] });
   return (
     <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
-      <Field label="dsh 地址" name="domain" required={v.enabled} hint="与控制台同一个站点、不同的地址：子域名（如 dsh.你的域名）或带端口的地址（如 你的域名:61873）。在反代里把它也转发到中心（与控制台相同的上游），中心按地址分流。">
-        <div className="flex gap-2">
-          <Input className="min-w-0 flex-1" autoComplete="off" data-1p-ignore data-lpignore="true" placeholder={masked ? "dsh.•••.•••" : "dsh." + siteOf(window.location.hostname)} value={v.domain} onChange={(e) => setDraft({ ...v, domain: e.target.value })} />
-          <Button type="button" variant="outline" onClick={() => setDraft({ ...v, domain: randomLabel() + "." + siteOf(window.location.hostname) })}>随机生成</Button>
+      <Field label="dsh 地址" name="domain" required={v.enabled} hint="与控制台同一个站点、不同的独立子域名（如 k3f9x2.你的域名）。在反代里把它转发到中心（与控制台相同的上游），中心按地址分流。">
+        <div className="flex flex-wrap gap-2">
+          <Input className="min-w-0 flex-1" autoComplete="off" data-1p-ignore data-lpignore="true" placeholder={masked ? "dsh.•••.•••" : "dsh." + siteOf(window.location.hostname)} value={v.domain} onChange={(e) => { setDraft({ ...v, domain: e.target.value }); setCfDnsResult(null); }} />
+          <Button type="button" variant="outline" onClick={() => { setDraft({ ...v, domain: randomLabel() + "." + siteOf(window.location.hostname) }); setCfDnsResult(null); }}>随机生成</Button>
+          {showCfGreyDns && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.busy || isCfDnsBusy()}
+              busy={isCfDnsBusy("dsh-cf-dns")}
+              busyText="正在创建…"
+              title="在已启用的 Cloudflare 托管域名下创建灰云（DNS Only）A/AAAA 解析，不经过 CF 代理"
+              onClick={() => void handleCreateCfGreyDns()}
+            >
+              <Cloud />
+              一键创建 CF 灰云记录
+            </Button>
+          )}
         </div>
       </Field>
+      {cfDnsResult && <Notice tone={cfDnsResult.tone}>{maskSensitiveText(cfDnsResult.text, masked)}</Notice>}
       <DshDomainGuide domain={v.domain} />
       <div className="settings-group">
         <SwitchField placement="end" label="启用 dsh" checked={v.enabled} onCheckedChange={(on) => setDraft({ ...v, enabled: on })} />

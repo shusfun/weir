@@ -587,9 +587,24 @@ func TestNodeEdgeProbeFromColocatedCenter(t *testing.T) {
 	if r := s.loadNodeTest(ctx, n); r != nil {
 		t.Fatalf("edge result changed direct result: %+v", r)
 	}
-	mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef003"}, 422)
+	outStandby := mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef003"}, 200)
+	if len(outStandby["edge_results"].(map[string]any)) != 1 || !called["104.16.1.4"] {
+		t.Fatalf("standby edge probe: %v", outStandby)
+	}
+	if sr := s.loadEdgeNodeTest(ctx, n, pool.Entries[2]); sr == nil || sr.External != "passed" || sr.TCP.LatencyMS != 19 {
+		t.Fatalf("standby probe was not cached: %+v", sr)
+	}
 	out = mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef002"}, 200)
 	if len(out["edge_results"].(map[string]any)) != 1 {
 		t.Fatalf("single edge probe: %v", out)
+	}
+
+	// 私网/不可探测热备入口必须拒绝并标为 unknown，不能伪报 passed。
+	pool = s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(append(pool.Entries, contracts.EdgePoolEntry{
+		ID: "a001bcdef004", Addr: "10.0.0.5", Label: "私网热备", Enabled: false,
+	})).AddRevision(1).SaveX(ctx)
+	badRes, badErr := s.probeEdgeEntry(ctx, n, pool.Entries[3], 0, JobRun{})
+	if badErr == nil || badRes.Status != "unknown" || badRes.External != "unknown" {
+		t.Fatalf("unprobeable standby should return unknown and error, got res=%+v err=%v", badRes, badErr)
 	}
 }

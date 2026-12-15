@@ -107,3 +107,38 @@ func TestSystemStatusLayaSnapshotFollowsConfiguration(t *testing.T) {
 		t.Fatal("old configuration's health applied to new configuration")
 	}
 }
+
+func TestSystemStatusAndAdminDSHGenerationConsistent(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, Domain: "dsh.example.com", Version: "test", AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, pair := range [][2]int64{{41, 42}, {99, 99}} {
+		s.dsh.mu.Lock()
+		s.dsh.domain = "dsh.example.com"
+		s.dsh.verified = true
+		s.dsh.desired = dsh.Desired{Generation: pair[1]}
+		s.dsh.cacheAt = time.Now()
+		s.dsh.cache = dsh.AgentStatus{
+			Status:      dsh.Status{State: "running", Version: "test"},
+			Generation:  pair[0],
+			TrustedHost: "dsh.example.com",
+			Port:        12345,
+			Token:       "PRIVATE_LAUNCH_TOKEN",
+			Heartbeat:   now,
+		}
+		s.dsh.mu.Unlock()
+
+		dshResp := mustJSON(t, admin, "GET", "/api/v1/admin/dsh", nil, 200)
+		sysResp := mustJSON(t, admin, "GET", "/api/v1/admin/workers/system", nil, 200)
+		sysDSH := sysResp["dsh"].(map[string]any)
+		if int64(dshResp["generation"].(float64)) != pair[0] || int64(dshResp["desired_generation"].(float64)) != pair[1] {
+			t.Fatalf("/admin/dsh generation mismatch for %v: %v", pair, dshResp)
+		}
+		if dshResp["generation"] != sysDSH["generation"] || dshResp["desired_generation"] != sysDSH["desired_generation"] {
+			t.Fatalf("generation disagreement between /admin/dsh (%v, %v) and system_status (%v, %v)",
+				dshResp["generation"], dshResp["desired_generation"], sysDSH["generation"], sysDSH["desired_generation"])
+		}
+	}
+}
