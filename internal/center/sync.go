@@ -171,7 +171,7 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		protocol                string
 	}
 	desired := map[string]want{}
-	existing, err := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.InternalEQ(false)).All(ctx)
+	existing, err := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.InternalEQ(false)).Order(ent.Asc(credential.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
 	}

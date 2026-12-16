@@ -19,14 +19,14 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const schemaVersion = "2026121501"
+const schemaVersion = "2026121601"
 
-//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go
+//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go raw_edge_upgrade.go
 var schemaInputs embed.FS
 
 func schemaChecksum() string {
 	h := sha256.New()
-	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go", "raw_exit_constraints.go", "raw_edge_link_tag.go"} {
+	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go", "raw_exit_constraints.go", "raw_edge_link_tag.go", "raw_edge_upgrade.go"} {
 		b, _ := schemaInputs.ReadFile(path)
 		h.Write([]byte(path))
 		h.Write([]byte(strings.ReplaceAll(string(b), "\r\n", "\n")))
@@ -50,15 +50,24 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 		if version > schemaVersion || version == schemaVersion && checksum != schemaChecksum() {
 			return errors.New("database migration version or checksum is incompatible with this binary")
 		}
+		// 必须在写入 schema_migrations 或执行任何 DDL 前阻断重复 kind='node' exits，避免拒绝启动后污染版本记录锁死回滚。
+		if err = s.checkExitConstraints(ctx); err != nil {
+			return fmt.Errorf("check exit-constraints: %w", err)
+		}
 		options := []entschema.MigrateOption{entschema.WithDiffHook(keepWorkerIdemConstraint), entschema.WithDiffHook(keepRawPartialIndexes)}
 		if s.Driver == DriverSQLite {
-			options = append(options, entschema.WithDiffHook(ignoreSQLitePrimaryKeyNull))
+			options = append(options,
+				entschema.WithDiffHook(ignoreSQLitePrimaryKeyNull),
+				entschema.WithDiffHook(keepSQLiteLegacyEdgePoolEntries),
+			)
 		}
 		stages := []struct {
 			name string
 			run  func(context.Context) error
 		}{
 			{"user-allowance", func(ctx context.Context) error { return migrateUserQuota(ctx, s.DB, s.Driver) }},
+			{"rate-sample-dedup", s.migrateRateSampleDedup},
+			{"credential-edge-dedup", s.migrateLegacyEdgeCredentials},
 			{"ent-atlas", func(ctx context.Context) error { return s.Ent.Schema.Create(ctx, options...) }},
 			{"kv", func(ctx context.Context) error {
 				if s.Driver != DriverSQLite {
@@ -76,6 +85,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 			{"uot-endpoints", s.migrateUoTEndpoints},
 			{"exit-constraints", s.migrateExitConstraints},
 			{"edge-link-tag", s.migrateEdgeLinkTags},
+			{"edge-legacy-cleanup", s.migrateLegacyEdgePoolEntriesAndDropCols},
 		}
 		for _, stage := range stages {
 			if err = s.recordSchemaStage(ctx, stage.name, "running"); err != nil {
@@ -223,4 +233,25 @@ func primaryKeyColumn(s *atlas.Schema, table, column string) bool {
 		}
 	}
 	return false
+}
+
+// keepSQLiteLegacyEdgePoolEntries 防止 SQLite 在 ent-atlas 阶段因新增带默认值的列触发表重建时
+// 提前丢弃 edge_pools.entries 列，确保后续 edge-legacy-cleanup 阶段能完整回填 edge_candidates
+// 并统一执行 DROP COLUMN entries（崩溃重启亦可恢复）。
+func keepSQLiteLegacyEdgePoolEntries(next entschema.Differ) entschema.Differ {
+	return entschema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
+		if curT, ok := current.Table("edge_pools"); ok {
+			if curCol, ok := curT.Column("entries"); ok {
+				if desT, ok := desired.Table("edge_pools"); ok {
+					if _, has := desT.Column("entries"); !has {
+						colCopy := *curCol
+						colCopy.Indexes = nil
+						colCopy.ForeignKeys = nil
+						desT.AddColumns(&colCopy)
+					}
+				}
+			}
+		}
+		return next.Diff(current, desired)
+	})
 }
