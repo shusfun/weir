@@ -85,8 +85,50 @@ class ReleaseTests(unittest.TestCase):
 
     def test_validate_notes_rejects_verification_heading(self):
         validate_notes(NOTES)
-        with self.assertRaisesRegex(ValueError, "forbidden headings"):
-            validate_notes(NOTES + "## 验证\ntests\n")
+        for heading in ("## 验证\ntests\n", "## 验证 \ntests\n"):
+            with self.subTest(heading=heading), self.assertRaisesRegex(ValueError, "forbidden headings"):
+                validate_notes(NOTES + heading)
+
+    def test_validate_notes_allows_user_artifacts_and_current_v0149(self):
+        valid = NOTES + (
+            "- 运行 `install-online.sh` 或 `deploy/install.sh` 下载 `weir-0.1.49-linux-amd64.tar.gz`，"
+            "并核对 `checksums.txt`、`SHA256SUMS`、`BUILD.json`、`sources.json`（`v0.1.49`）。\n"
+            "- 支持 iOS TestFlight 客户端，域名示例 `my-vps.ts.net`、`https://my-vps.ts.net:443/path`、"
+            "`pkg.go.dev`、`https://pkg.go.dev/net/http`、`https://example.com/design.html`、`redesign.html` 与 `/index.html`。\n"
+        )
+        validate_notes(valid)
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        v0149_notes = (repo_root / ".github/release-notes/v0.1.49.md").read_text(encoding="utf-8")
+        validate_notes(v0149_notes)
+
+    def test_validate_notes_rejects_internal_references(self):
+        cases = (
+            ("ADR 0055", "internal ADR/document reference"),
+            ("adr-0053", "internal ADR/document reference"),
+            ("docs/decisions.html", "internal document reference"),
+            ("./docs/decisions.html", "internal document reference"),
+            ("design.html", "internal document reference"),
+            ("implementation.html", "internal document reference"),
+            ("docs/evidence/report.html", "internal document reference"),
+            ("TestEdgeV0148Probe", "internal test symbol"),
+            ("raw_migrations.go", "internal source filename"),
+            ("api.ts", "internal source filename"),
+            ("edge-pools.tsx", "internal source filename"),
+            ("release_public.py", "internal source filename"),
+            ("public.gen.go", "internal source filename"),
+            ("packages/contracts/public.gen.go", "internal source filename"),
+            ("public.gen.ts", "internal source filename"),
+            ("vite.config.ts", "internal source filename"),
+            ("vite-env.d.ts", "internal source filename"),
+            ("edge.test.tsx", "internal source filename"),
+            ("./deploy/release_public.py", "internal source filename"),
+            ("../internal/center/api.go", "internal source filename"),
+            ("/internal/center/api.go", "internal source filename"),
+            ("deploy/release_public.py:30", "internal source filename"),
+        )
+        for sample, expected_error in cases:
+            with self.subTest(sample=sample), self.assertRaisesRegex(ValueError, expected_error):
+                validate_notes(NOTES + f"- 本次修改了 {sample}。\n")
 
 
 if __name__ == "__main__":

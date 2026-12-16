@@ -580,12 +580,12 @@ function EdgePoolCard({
                 <div className="w-[181px] max-w-full">
                   <Select value={String(probeNode.id)} onValueChange={(v) => setSelectedNodeId(Number(v))}>
                     <SelectTrigger aria-label={`选择 ${pool.name} 实测节点`}>
-                      <SelectValue>{probeNode.name}</SelectValue>
+                      <SelectValue>{maskSensitiveText(probeNode.name, masked)}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {nodes.map((n) => (
                         <SelectItem key={n.id} value={String(n.id)}>
-                          {n.name}{n.enabled ? "" : "（已停用）"}
+                          {maskSensitiveText(n.name, masked)}{n.enabled ? "" : "（已停用）"}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -698,7 +698,7 @@ function EdgePoolCard({
                             disabled={isBusy()}
                             busy={isBusy(`probe:${cand.code}`)}
                             busyText="实测中…"
-                            title={`经节点「${probeNode.name}」单条实测该候选`}
+                            title={`经节点「${maskSensitiveText(probeNode.name, masked)}」单条实测该候选`}
                             onClick={() => void handleProbeCandidate(cand)}
                           >
                             <FlaskConical />
@@ -828,12 +828,17 @@ function EdgePoolScoreMatrix({
             <Field label="观测节点">
               <Select value={effectiveNodeId} onValueChange={(v) => setFilterNodeId(String(v))}>
                 <SelectTrigger aria-label={`选择 ${pool.name} 评分矩阵节点`}>
-                  <SelectValue>{nodes.find((n) => String(n.id) === effectiveNodeId)?.name ?? "请选择节点"}</SelectValue>
+                  <SelectValue>
+                    {(() => {
+                      const selectedName = nodes.find((n) => String(n.id) === effectiveNodeId)?.name;
+                      return selectedName ? maskSensitiveText(selectedName, masked) : "请选择节点";
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {nodes.map((n) => (
                     <SelectItem key={n.id} value={String(n.id)}>
-                      {n.name}{n.enabled ? "" : "（已停用）"}
+                      {maskSensitiveText(n.name, masked)}{n.enabled ? "" : "（已停用）"}
                     </SelectItem>
                   ))}
                 </SelectContent>

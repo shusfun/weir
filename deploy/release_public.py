@@ -13,6 +13,29 @@ from version import format_version, parse
 
 HEADINGS = ("## 概览", "## 主要变化", "## 修复", "## 升级与兼容")
 FORBIDDEN_HEADINGS = ("## 验证",)
+FORBIDDEN_NOTE_PATTERNS = (
+    (
+        re.compile(r"(?<![A-Za-z0-9])ADR[\s#-]*\d+(?![A-Za-z0-9])", re.IGNORECASE),
+        "release notes must not include internal ADR/document reference",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_.:/-])(?:(?:\.\.?/)?docs/(?:(?:decisions|design|implementation)\.html|evidence(?:/[A-Za-z0-9_.-]+)*)|(?:decisions|design|implementation)\.html)(?![A-Za-z0-9_-])",
+            re.IGNORECASE,
+        ),
+        "release notes must not include internal document reference",
+    ),
+    (
+        re.compile(r"(?<![A-Za-z0-9_])Test(?!Flight(?![A-Za-z0-9_]))[A-Z][A-Za-z0-9_]{3,}(?![A-Za-z0-9_])"),
+        "release notes must not include internal test symbol",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_./:-])(?:/|(?:\.\.?/)+)?[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+|\.[A-Za-z0-9_-]+)*\.(?:go|tsx?|py)(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])"
+        ),
+        "release notes must not include internal source filename",
+    ),
+)
 
 
 def gh(*args, binary=False, missing_ok=False):
@@ -27,11 +50,14 @@ def gh(*args, binary=False, missing_ok=False):
 
 
 def validate_notes(text):
-    lines = text.splitlines()
-    if not all(heading in lines for heading in HEADINGS):
+    stripped_lines = [line.strip() for line in text.splitlines()]
+    if not all(heading in stripped_lines for heading in HEADINGS):
         raise ValueError("release notes are missing required headings")
-    if any(heading in lines for heading in FORBIDDEN_HEADINGS):
+    if any(heading in stripped_lines for heading in FORBIDDEN_HEADINGS):
         raise ValueError("release notes must not include forbidden headings")
+    for pattern, message in FORBIDDEN_NOTE_PATTERNS:
+        if pattern.search(text):
+            raise ValueError(message)
 
 
 def asset_names(tag):

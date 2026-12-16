@@ -1103,7 +1103,7 @@ export function NodeDetailPage({
                 </ActionGroup>
               }
             >
-              {test.edgeError && <Notice tone="bad">{test.edgeError}</Notice>}
+              {test.edgeError && <Notice tone="bad">{maskSensitiveText(test.edgeError, masked)}</Notice>}
               {allCandidates.length === 0 ? (
                 <State
                   empty="当前优选池暂无候选入口"

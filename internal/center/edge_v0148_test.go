@@ -985,6 +985,7 @@ func TestEdgeV0148ProbeLinkTagExcludedFromPassiveObsAndMixedBatchAccepted(t *tes
 		KernelsDir: filepath.Join(rootDir, "kernels"),
 		Root:       rootDir,
 	})
+	helper.ProcRoot = t.TempDir()
 	if res := helper.Apply(ctx, gatehost.ApplyRequest{EdgeFront: efCfg}); !res.OK {
 		t.Fatalf("helper.Apply failed: %+v", res)
 	}

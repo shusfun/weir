@@ -4,7 +4,7 @@ import json
 import unittest
 
 from export_public import manifest, policy, public_path, snapshot, stage, strip_private, write_tree
-from public_test_support import GitFixture, commit, write
+from public_test_support import GitFixture, commit, init, write
 
 
 class ExportTests(GitFixture):
@@ -19,6 +19,10 @@ class ExportTests(GitFixture):
             self.assertNotIn("AGENTS.md", name)
             self.assertNotIn(".agents/", name)
             self.assertNotIn("design.html", name)
+            self.assertNotIn("decisions.html", name)
+            self.assertFalse(name.startswith("private/"), name)
+        self.assertNotIn("docs/decisions.html", files)
+        self.assertNotIn("private/edge-feeds.json", files)
         self.assertIn("internal/center/dshskills/product/SKILL.md", files)
         self.assertIn("third_party/product/LICENSE", files)
         self.assertNotIn(b"private", files["README.md"][1])
@@ -28,13 +32,30 @@ class ExportTests(GitFixture):
         self.assertEqual(manifest(files), manifest(dict(reversed(list(files.items())))))
 
     def test_html_private_links_are_stripped_before_link_check(self):
-        write(self.source, "docs/decisions.html",
+        write(self.source, "docs/guide.html",
               "<p>public</p>\n<!-- private-only:start -->\n<a href=\"design.html\">private</a>\n<!-- private-only:end -->\n<a href=\"images/demo.png\">image</a>\n")
         commit(self.source)
         _, files = snapshot(self.source)
-        text = files["docs/decisions.html"][1]
+        text = files["docs/guide.html"][1]
         self.assertNotIn(b"design.html", text)
         self.assertIn(b"images/demo.png", text)
+
+    def test_decisions_doc_and_private_dir_excluded(self):
+        rules = policy()
+        for path in ("docs/decisions.html", "private/edge-feeds.json", "apps/private/secret.json", "Private/feeds.json", ".github/release-notes/v0.1.48.md"):
+            self.assertFalse(public_path(path, rules), path)
+        for idx, (path, data) in enumerate((
+            ("docs/decisions.html", "private decisions"),
+            ("private/edge-feeds.json", "{\"feeds\":[]}\n"),
+            (".github/release-notes/v0.1.48.md", "abandoned v0.1.48 notes"),
+        )):
+            repo = self.root / f"strict_{idx}"
+            init(repo)
+            write(repo, "README.md", "Public\n")
+            write(repo, path, data)
+            commit(repo)
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "private file"):
+                snapshot(repo, strict=True)
 
     def test_unknown_top_level_requires_review(self):
         write(self.source, "unreviewed/file.txt", "new data")
