@@ -96,7 +96,7 @@ func (s *Server) protectionRoutes(admin *gin.RouterGroup) {
 		if !bindWorker(c, &req, 128<<10) {
 			return
 		}
-		d, err := s.submitActionDraft(c.Request.Context(), "dsh", "修改自动安全处置开关或保护边界，需管理员确认", []DraftStep{{Action: "defense.policy.update", Args: map[string]any{"text": req.Text}}})
+		d, err := s.submitActionDraft(c.Request.Context(), DraftOriginConsole, "修改自动安全处置开关或保护边界，需管理员确认", []DraftStep{{Action: "defense.policy.update", Args: map[string]any{"text": req.Text}}})
 		if err != nil {
 			failDetail(c, 422, "protection_policy_invalid", err.Error(), nil)
 			return
@@ -106,7 +106,7 @@ func (s *Server) protectionRoutes(admin *gin.RouterGroup) {
 	admin.GET("/defense/automatic", s.listProtectionActions)
 	admin.POST("/defense/automatic/:id/revoke", s.revokeProtectionAction)
 	admin.POST("/defense/automatic/:id/promote", func(c *gin.Context) {
-		d, err := s.submitActionDraft(c.Request.Context(), "dsh", "将安全临时处置转为永久，需管理员确认", []DraftStep{{Action: "defense.action.promote", Args: map[string]any{"action_id": c.Param("id")}}})
+		d, err := s.submitActionDraft(c.Request.Context(), DraftOriginConsole, "将安全临时处置转为永久，需管理员确认", []DraftStep{{Action: "defense.action.promote", Args: map[string]any{"action_id": c.Param("id")}}})
 		if err != nil {
 			failDetail(c, 422, "protection_promotion_invalid", err.Error(), nil)
 			return

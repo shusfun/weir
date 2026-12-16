@@ -121,7 +121,7 @@ export function GettingStarted({
     {
       key: "notify",
       label: "配置通知与提醒",
-      detail: "开启 Telegram 通知（可选同时配置 Cloudflare 托管域名与泛域名证书）。",
+      detail: "开启 Telegram 通知（可选同时配置 Cloudflare 一级子域名托管与按 VPS 精确证书）。",
       optional: true,
       autoDone: autoChecks.notify,
       manualDone: persisted.has("notify"),

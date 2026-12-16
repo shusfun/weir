@@ -15,7 +15,7 @@ func TestAccountPlanDraftNeedsApprovalAndRejectsStale(t *testing.T) {
 	raw := issueCode(t, admin, "invite", id)
 	text, _ := json.Marshal(accountPlanDocument{Name: "修改", Enabled: true, Grant: accountplan.Grant{Quota: 2048}})
 	steps := []DraftStep{{Action: "account.plan.update", Args: map[string]any{"plan_id": float64(id), "text": string(text)}}}
-	d, err := s.submitActionDraft(ctx, "dsh", "调整后续发放套餐", steps)
+	d, err := s.submitActionDraft(ctx, DraftOriginConsole, "调整后续发放套餐", steps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestAccountPlanDraftNeedsApprovalAndRejectsStale(t *testing.T) {
 		t.Fatal("draft changed issued code")
 	}
 	text, _ = json.Marshal(accountPlanDocument{Name: "第三版", Enabled: true, Grant: accountplan.Grant{Quota: 3072}})
-	d, err = s.submitActionDraft(ctx, "dsh", "下一版套餐", []DraftStep{{Action: "account.plan.update", Args: map[string]any{"plan_id": float64(id), "text": string(text)}}})
+	d, err = s.submitActionDraft(ctx, DraftOriginConsole, "下一版套餐", []DraftStep{{Action: "account.plan.update", Args: map[string]any{"plan_id": float64(id), "text": string(text)}}})
 	if err != nil {
 		t.Fatal(err)
 	}

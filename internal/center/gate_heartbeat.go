@@ -253,7 +253,7 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 			if changed && g.AppliedRevision >= g.ConfigRevision {
 				s.refreshGateReachability(g.ID)
 			}
-			if changed || g.XrayStatsPort == 0 || g.SingboxStatsPort == 0 {
+			if g.Role != gate.RoleScout && (changed || g.XrayStatsPort == 0 || g.SingboxStatsPort == 0) {
 				before := g.ConfigRevision
 				g, err = s.ensureStatsPorts(ctx, g)
 				if err != nil {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 )
@@ -261,25 +263,11 @@ func TestEdgePoolIncrementalMigration(t *testing.T) {
 	for name, open := range backends(t) {
 		t.Run(name, func(t *testing.T) {
 			s := open(t)
+			if s.Driver == DriverPostgres {
+				lock := s.Lock.(pgLocker)
+				lock.db.SetMaxOpenConns(1)
+			}
 			ctx := t.Context()
-			const rateIndex = "ratesample_user_id_node_id_chain_id_at"
-			statements := []string{
-				"DROP INDEX " + rateIndex,
-				"ALTER TABLE rate_samples DROP COLUMN edge_entry_id",
-				"CREATE UNIQUE INDEX " + rateIndex + " ON rate_samples (user_id, node_id, chain_id, at)",
-				"DROP INDEX node_edge_pool_id",
-				"ALTER TABLE nodes DROP COLUMN edge_pool_id",
-				"ALTER TABLE nodes DROP COLUMN edge_mode",
-				"DROP INDEX credential_node_id_edge_entry_id",
-				"ALTER TABLE credentials DROP COLUMN edge_entry_id",
-				"DROP TABLE edge_pools",
-				"UPDATE schema_migrations SET version='2026120401',checksum='previous-release'",
-			}
-			for _, stmt := range statements {
-				if _, err := s.DB.ExecContext(ctx, stmt); err != nil {
-					t.Fatalf("%s: %v", stmt, err)
-				}
-			}
 			g := s.Ent.Gate.Create().SetName("old").SetPublicKey("old").SaveX(ctx)
 			ex := s.Ent.Exit.Create().SetGateID(g.ID).SetKind("freedom").SetTag("direct").SaveX(ctx)
 			at := time.Now().UTC().Truncate(time.Minute)
@@ -290,7 +278,10 @@ func TestEdgePoolIncrementalMigration(t *testing.T) {
 			if err := s.DB.QueryRowContext(ctx, `INSERT INTO credentials (node_id,stats_key,uuid,created_at) VALUES ($1,'old','historic-uuid',$2) RETURNING id`, nodeID, at).Scan(&credID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.DB.ExecContext(ctx, `INSERT INTO rate_samples (user_id,node_id,at,bytes,seconds,created_at) VALUES (1,$1,$2,999,30,$2)`, nodeID, at); err != nil {
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO rate_samples (user_id,node_id,chain_id,at,bytes,seconds,created_at) VALUES (1,$1,0,$2,999,30,$2)`, nodeID, at); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET version='2026121401',checksum='previous-release'`); err != nil {
 				t.Fatal(err)
 			}
 			for i := 0; i < 2; i++ {
@@ -301,17 +292,166 @@ func TestEdgePoolIncrementalMigration(t *testing.T) {
 			n := s.Ent.Node.GetX(ctx, nodeID)
 			cr := s.Ent.Credential.GetX(ctx, credID)
 			old := s.Ent.RateSample.Query().OnlyX(ctx)
-			if n.EdgeMode != "off" || n.EdgePoolID != nil || cr.EdgeEntryID != nil || cr.UUID != "historic-uuid" || old.EdgeEntryID != "" || old.Bytes != 999 {
-				t.Fatalf("原有数据迁移错误: node=%+v cred=%+v rate=%+v", n, cr, old)
+			if n.EdgeMode != "off" || n.EdgePoolID != nil || cr.UUID != "historic-uuid" || old.Bytes != 999 || g.Role != "gate" {
+				t.Fatalf("原有数据迁移错误: node=%+v cred=%+v rate=%+v gate=%+v", n, cr, old, g)
 			}
-			for _, id := range []string{"aabbccddeeff", "bbccddeeffaa"} {
-				if _, err := s.Ent.RateSample.Create().SetUserID(1).SetNodeID(nodeID).SetAt(old.At).SetEdgeEntryID(id).Save(ctx); err != nil {
+			// 重建后的 4 列唯一索引 (user_id, node_id, chain_id, at) 对同分钟同路径生效，不同 chain_id 允许写入。
+			if _, err := s.Ent.RateSample.Create().SetUserID(1).SetNodeID(nodeID).SetChainID(1).SetAt(old.At).Save(ctx); err != nil {
+				t.Fatalf("different chain_id failed: %v", err)
+			}
+			if _, err := s.Ent.RateSample.Create().SetUserID(1).SetNodeID(nodeID).SetChainID(0).SetAt(old.At).Save(ctx); err == nil {
+				t.Fatal("duplicate (user_id, node_id, chain_id, at) unexpectedly succeeded")
+			}
+			pool := s.Ent.EdgePool.Create().SetName("终态优选池").SaveX(ctx)
+			if pool.TopK != 3 || pool.ExploreRatioPct != 10 || pool.ShadowMinUsers != 3 || !pool.AutoPromote || !pool.AutoQuarantine {
+				t.Fatalf("unexpected edge_pool defaults: %+v", pool)
+			}
+		})
+	}
+}
+
+func isLowerHex32(v string) bool {
+	if len(v) != 32 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestExitConstraintsAndEdgeLinkTagMigrationAndHooks(t *testing.T) {
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			if s.Driver == DriverPostgres {
+				lock := s.Lock.(pgLocker)
+				lock.db.SetMaxOpenConns(1)
+			}
+			ctx := t.Context()
+
+			// 1. Link Hook：Direct Create、Tx Create、无关字段更新保原 tag、Token 更新自动轮换 tag、清空 tag 拒绝。
+			directLink := s.Ent.Link.Create().SetUserID(1).SetName("主订阅").SetToken("tok-direct-1234567890").SaveX(ctx)
+			if directLink.EdgeLinkTag == nil || !isLowerHex32(*directLink.EdgeLinkTag) {
+				t.Fatalf("create link missing 32-hex edge_link_tag: %+v", directLink.EdgeLinkTag)
+			}
+			origTag := *directLink.EdgeLinkTag
+			origToken := directLink.Token
+
+			updatedSame := directLink.Update().SetName("改名").SetLastBucketID("cn:ct:gd").SaveX(ctx)
+			if updatedSame.EdgeLinkTag == nil || *updatedSame.EdgeLinkTag != origTag || updatedSame.LastBucketID != "cn:ct:gd" {
+				t.Fatalf("updating non-token changed edge_link_tag: %v -> %v", origTag, updatedSame.EdgeLinkTag)
+			}
+			if _, err := updatedSame.Update().ClearEdgeLinkTag().Save(ctx); err == nil {
+				t.Fatal("clearing edge_link_tag should be rejected")
+			}
+
+			rotated := updatedSame.Update().SetToken("tok-rotated-1234567890").SaveX(ctx)
+			if rotated.Token != "tok-rotated-1234567890" || rotated.EdgeLinkTag == nil || !isLowerHex32(*rotated.EdgeLinkTag) || *rotated.EdgeLinkTag == origTag {
+				t.Fatalf("rotating token did not issue fresh edge_link_tag: got=%v orig=%s", rotated.EdgeLinkTag, origTag)
+			}
+
+			tx, err := s.Ent.Tx(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			txLink := tx.Link.Create().SetUserID(2).SetName("事务订阅").SetToken("tok-tx-1234567890").SaveX(ctx)
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if txLink.EdgeLinkTag == nil || !isLowerHex32(*txLink.EdgeLinkTag) {
+				t.Fatalf("tx create link missing 32-hex edge_link_tag: %v", txLink.EdgeLinkTag)
+			}
+			// 冲突绝不轮换 Link.Token。
+			if _, err := s.Ent.Link.Create().SetUserID(3).SetToken("tok-conflict-keep-token").SetEdgeLinkTag(*txLink.EdgeLinkTag).Save(ctx); err == nil {
+				t.Fatal("duplicate non-empty edge_link_tag should fail")
+			}
+			if kept := s.Ent.Link.GetX(ctx, txLink.ID); kept.Token != "tok-tx-1234567890" {
+				t.Fatalf("conflict altered existing Link.Token: %q", kept.Token)
+			}
+			if rotated.Token == origToken {
+				t.Fatal("sanity check")
+			}
+
+			// 2. raw_edge_link_tag 纯 Go 回填存量 NULL / 空字符串，且保留原 Token。
+			now := time.Now().UTC()
+			if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS links_edge_link_tag_unique`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO links (user_id,name,token,all_nodes,enabled,used,last_bucket_id,edge_link_tag,created_at) VALUES (10,'legacy-null','legacy-token-null',true,true,0,'',NULL,$1)`, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO links (user_id,name,token,all_nodes,enabled,used,last_bucket_id,edge_link_tag,created_at) VALUES (11,'legacy-empty','legacy-token-empty',true,true,0,'','',$1)`, now); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.migrateEdgeLinkTags(ctx); err != nil {
+				t.Fatalf("migrateEdgeLinkTags: %v", err)
+			}
+			for _, tc := range []struct {
+				userID int
+				token  string
+			}{{10, "legacy-token-null"}, {11, "legacy-token-empty"}} {
+				got, err := s.Ent.Link.Query().Where(link.UserIDEQ(tc.userID)).Only(ctx)
+				if err != nil {
 					t.Fatal(err)
 				}
+				if got.Token != tc.token || got.EdgeLinkTag == nil || !isLowerHex32(*got.EdgeLinkTag) {
+					t.Fatalf("legacy link %+v lost token or failed tag backfill: %+v", tc, got)
+				}
 			}
-			if _, err := s.Ent.RateSample.Create().SetUserID(1).SetNodeID(nodeID).SetAt(old.At).Save(ctx); err == nil {
-				t.Fatal("相同入口和分钟应保持唯一")
+
+			// 3. raw_exit_constraints 重复检查与部分唯一索引语义。
+			g := s.Ent.Gate.Create().SetName("exit-gate").SetPublicKey("pk-exit-constraint").SaveX(ctx)
+			directExit := s.Ent.Exit.Create().SetGateID(g.ID).SetKind("freedom").SetTag("direct").SaveX(ctx)
+			targetNode := s.Ent.Node.Create().SetGateID(g.ID).SetName("exit-target").SetKernel("sing-box").SetProtocol("vless").SetPort(21000).SetExitID(directExit.ID).SaveX(ctx)
+
+			// 允许全局 (NULL) 与不同 owner_user_id (7, 8) 共用同一个 exit_node_id。
+			eGlobal := s.Ent.Exit.Create().SetKind("node").SetExitNodeID(targetNode.ID).SetTag("exit-g-1").SetRemark("全局").SaveX(ctx)
+			eUser7 := s.Ent.Exit.Create().SetKind("node").SetOwnerUserID(7).SetExitNodeID(targetNode.ID).SetTag("exit-u7-1").SaveX(ctx)
+			_ = s.Ent.Exit.Create().SetKind("node").SetOwnerUserID(8).SetExitNodeID(targetNode.ID).SetTag("exit-u8-1").SaveX(ctx)
+			if err := s.migrateExitConstraints(ctx); err != nil {
+				t.Fatalf("distinct owners sharing exit_node_id should pass: %v", err)
 			}
+			// 不同 gate_id 也受同 owner/global 部分唯一索引约束。
+			if _, err := s.Ent.Exit.Create().SetKind("node").SetGateID(g.ID).SetExitNodeID(targetNode.ID).SetTag("exit-g-dup").Save(ctx); err == nil {
+				t.Fatal("duplicate global kind='node' exit (with gate_id) should violate unique index")
+			}
+			if _, err := s.Ent.Exit.Create().SetKind("node").SetOwnerUserID(7).SetGateID(g.ID).SetExitNodeID(targetNode.ID).SetTag("exit-u7-dup").Save(ctx); err == nil {
+				t.Fatal("duplicate user-owned kind='node' exit should violate unique index")
+			}
+
+			// 删索引造脏重复，验证启动迁移严报错并列明 exit_id / exit_node_id / owner_user_id 与引用计数。
+			if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS exits_node_global_unique`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS exits_node_owner_unique`); err != nil {
+				t.Fatal(err)
+			}
+			eDup := s.Ent.Exit.Create().SetKind("node").SetExitNodeID(targetNode.ID).SetTag("exit-g-dirty-dup").SaveX(ctx)
+			_ = s.Ent.Node.Create().SetGateID(g.ID).SetName("ref-node").SetKernel("sing-box").SetProtocol("vless").SetPort(21001).SetExitID(eGlobal.ID).SaveX(ctx)
+			_ = s.Ent.Chain.Create().SetUserID(7).SetName("c1").SetEntryNodeID(targetNode.ID).SetExitID(eGlobal.ID).SaveX(ctx)
+			_ = s.Ent.Route.Create().SetGateID(g.ID).SetDomain("example.test").SetExitID(eGlobal.ID).SaveX(ctx)
+
+			err = s.migrateExitConstraints(ctx)
+			if err == nil {
+				t.Fatal("expected migrateExitConstraints to block startup on duplicate kind='node' exits")
+			}
+			msg := err.Error()
+			for _, wantSubstr := range []string{
+				"exit_id=" + strconv.Itoa(eGlobal.ID),
+				"exit_id=" + strconv.Itoa(eDup.ID),
+				"exit_node_id=" + strconv.Itoa(targetNode.ID),
+				"owner_user_id=NULL",
+				"refs={nodes:1,chains:1,routes:1}",
+			} {
+				if !strings.Contains(msg, wantSubstr) {
+					t.Fatalf("error %q missing expected detail %q", msg, wantSubstr)
+				}
+			}
+			_ = eUser7
 		})
 	}
 }

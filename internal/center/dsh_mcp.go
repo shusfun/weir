@@ -12,12 +12,18 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
+	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/dsh"
 )
 
+type observationPointKey struct{}
+
 // Weir 给 dsh 的 MCP 工具（Streamable HTTP，JSON 响应）：只监听本机回环的随机端口，不经过反代；
 // 令牌每次中心启动重新生成，只能读取脱敏后的状态、提交草稿，不能确认或执行任何改动。
-// dsh 窗口与后台分析各用一个令牌，草稿据此标明来源。
+// dsh_mcp 作为 MCP 与后台观察唯一 Origin 判定点：webToken / analystToken / observationToken 及 grant 统一映射五态 DraftOrigin。
 
 type mcpServer struct {
 	addr             string
@@ -141,14 +147,18 @@ func paramsSchema(params []Param) map[string]any {
 }
 
 // mcpToolsFor 由能力目录生成工具列表：只读能力各一个工具；提交草稿统一用 submit_draft（list_actions 列出可提交的能力）。
-// 界面导航与控制台上下文只给 dsh 窗口里的对话。
-func mcpToolsFor(source string) []mcpTool {
+// 界面导航与控制台上下文只给 admin_chat 对话。
+func mcpToolsFor(origin DraftOrigin) []mcpTool {
+	policy, err := draftPolicy(origin)
+	if err != nil {
+		return nil
+	}
 	tools := []mcpTool{}
-	if source == "dsh" {
+	if origin == DraftOriginAdminChat {
 		tools = append(tools, consoleTools...)
 	}
 	var actions []string
-	for _, c := range catalog(source) {
+	for _, c := range catalog(policy.CapScope) {
 		if c.Kind == "read" || c.Kind == "proposal" {
 			tools = append(tools, mcpTool{c.Name, c.Purpose, paramsSchema(c.Params)})
 		} else {
@@ -172,43 +182,93 @@ func mcpToolsFor(source string) []mcpTool {
 	return tools
 }
 
+func (s *Server) observationPointByTrace(ctx context.Context, traceID string) string {
+	if s == nil || s.Store == nil || s.Store.Ent == nil || strings.TrimSpace(traceID) == "" {
+		return ""
+	}
+	row, err := s.Store.Ent.Resource.Query().
+		Where(
+			resource.KindIn(observationKind, observationPendingKind),
+			func(sel *sql.Selector) {
+				sel.Where(sqljson.ValueEQ(resource.FieldData, traceID, sqljson.Path("trace_id")))
+			},
+		).
+		Order(ent.Desc(resource.FieldID)).
+		First(ctx)
+	if err != nil || row == nil || row.Data == nil {
+		return ""
+	}
+	point, _ := row.Data["point"].(string)
+	return strings.TrimSpace(point)
+}
+
+func (s *Server) resolveMCPOrigin(r *http.Request, m *mcpServer) (DraftOrigin, bool) {
+	ctx := r.Context()
+	if grant, ok := ctx.Value(securityRunKey{}).(securityRunGrant); ok && grant.Until.After(time.Now()) {
+		if !grant.Observation {
+			return DraftOriginSecurityEvent, true
+		}
+		point := strings.TrimSpace(grant.Point)
+		if point == "" {
+			if p, ok := ctx.Value(observationPointKey{}).(string); ok {
+				point = strings.TrimSpace(p)
+			}
+		}
+		if point == "" {
+			point = s.observationPointByTrace(ctx, grant.TraceID)
+		}
+		if point == "edge.bucket" {
+			return DraftOriginLayaRemediation, true
+		}
+		return DraftOriginOpsAnalysis, true
+	}
+	auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if auth == "" {
+		return "", false
+	}
+	if m != nil && m.webToken != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(m.webToken)) == 1 {
+		return DraftOriginAdminChat, true
+	}
+	if m != nil && m.analystToken != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(m.analystToken)) == 1 {
+		return DraftOriginSecurityEvent, true
+	}
+	if m != nil && m.observationToken != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(m.observationToken)) == 1 {
+		point, _ := ctx.Value(observationPointKey{}).(string)
+		point = strings.TrimSpace(point)
+		if point == "" {
+			point = s.observationPointByTrace(ctx, traceOf(ctx))
+		}
+		if point == "edge.bucket" {
+			return DraftOriginLayaRemediation, true
+		}
+		return DraftOriginOpsAnalysis, true
+	}
+	return "", false
+}
+
 const mcpInstructions = "这些工具连接 Weir 中心。节点参数里的机密值已替换为 <redacted>，不要尝试修改它们。所有草稿都要经过系统实测与管理员确认，你无法直接改动任何配置。"
 
 func (s *Server) mcpHandler(m *mcpServer) http.Handler {
 	handler := dsh.MCPHandler(dsh.MCPConfig{
 		Name: "weir", Version: "1", Instructions: mcpInstructions,
 		Authenticate: func(r *http.Request) (string, bool) {
-			if grant, ok := r.Context().Value(securityRunKey{}).(securityRunGrant); ok && grant.Until.After(time.Now()) {
-				if grant.Observation {
-					return "observation", true
-				}
-				return "analysis", true
-			}
-			auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if auth != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(m.webToken)) == 1 {
-				return "dsh", true
-			}
-			if auth != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(m.analystToken)) == 1 {
-				return "analysis", true
-			}
-			if auth != "" && m.observationToken != "" && subtle.ConstantTimeCompare([]byte(auth), []byte(m.observationToken)) == 1 {
-				return "observation", true
-			}
-			return "", false
+			origin, ok := s.resolveMCPOrigin(r, m)
+			return string(origin), ok
 		},
 		Context: func(r *http.Request) context.Context {
 			return dsh.WithObservation(r.Context(), traceOf(r.Context()), dshObservation)
 		},
 		Registry: func(ctx context.Context, source string) (*dsh.Registry, error) {
+			origin := DraftOrigin(source)
 			tools := []dsh.Tool{}
-			for _, declaration := range mcpToolsFor(source) {
+			for _, declaration := range mcpToolsFor(origin) {
 				name := declaration.Name
 				tools = append(tools, dsh.Tool{Name: name, Description: declaration.Description, InputSchema: declaration.InputSchema,
 					Sources: []string{source}, Handle: func(ctx context.Context, source string, args json.RawMessage) (dsh.ToolResult, error) {
 						started := time.Now()
-						text, failed := s.callTool(ctx, source, name, args)
+						text, failed := s.callTool(ctx, DraftOrigin(source), name, args)
 						if failed {
-							slog.WarnContext(ctx, "mcp tool failed", "trace", traceOf(ctx), "source", source, "tool", name,
+							slog.WarnContext(ctx, "mcp tool failed", "trace", traceOf(ctx), "origin", source, "tool", name,
 								"args", argShape(args), "ms", time.Since(started).Milliseconds(), "err", redact(text))
 							text += "\n（排查编号 " + traceOf(ctx) + "）"
 						}
@@ -315,26 +375,30 @@ func taskTrace(ctx context.Context) string {
 }
 
 // callTool 执行一个工具，返回给模型的文本与是否出错。
-func (s *Server) callTool(ctx context.Context, source, name string, raw json.RawMessage) (string, bool) {
+func (s *Server) callTool(ctx context.Context, origin DraftOrigin, name string, raw json.RawMessage) (string, bool) {
 	s.state.RLock()
 	if s.Store == nil {
-		name := s.brandName(ctx)
+		brand := s.brandName(ctx)
 		s.state.RUnlock()
-		return name + " 尚未初始化", true
+		return brand + " 尚未初始化", true
 	}
 	s.state.RUnlock()
+	policy, err := draftPolicy(origin)
+	if err != nil {
+		return errInvalidDraftOrigin.Error(), true
+	}
 	args := map[string]any{}
 	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
 		return "参数不是有效的 JSON 对象", true
 	}
-	if c, ok := findCap(source, name); ok && c.Kind == "read" {
+	if c, ok := findCap(policy.CapScope, name); ok && c.Kind == "read" {
 		if keys := pendingRefs(c.Params, args); len(keys) > 0 {
 			return fmt.Sprintf("参数 %s 要填编号（数字，如 1）；\"$名字\" 只能在 submit_draft 里引用前面步骤新建的对象", strings.Join(keys, "、")), true
 		}
 	}
 	switch name {
 	case "get_console_context", "navigate_console", "withdraw_draft":
-		if source != "dsh" {
+		if origin != DraftOriginAdminChat {
 			return "后台分析不能使用这个工具", true
 		}
 		if name == "get_console_context" {
@@ -353,13 +417,18 @@ func (s *Server) callTool(ctx context.Context, source, name string, raw json.Raw
 		return "已让控制台打开该页面（只换页面，不改任何数据）。", false
 	case "list_actions":
 		out := []Capability{}
-		for _, c := range catalog(source) {
+		for _, c := range catalog(policy.CapScope) {
 			if c.Kind == "draft" {
 				out = append(out, c)
 			}
 		}
 		return jsonText(out), false
 	case "submit_draft":
+		if ctx.Value(automaticDraftKey{}) != nil {
+			if _, enabled := s.automaticAI(ctx); !enabled {
+				return "自动运维已关闭", true
+			}
+		}
 		var req struct {
 			Explain string `json:"explain"`
 			Steps   []struct {
@@ -376,7 +445,7 @@ func (s *Server) callTool(ctx context.Context, source, name string, raw json.Raw
 		for _, st := range req.Steps {
 			steps = append(steps, DraftStep{Action: st.Action, As: st.As, Args: st.Args})
 		}
-		d, err := s.submitActionDraft(ctx, source, req.Explain, steps)
+		d, err := s.submitActionDraft(ctx, origin, req.Explain, steps)
 		if err != nil {
 			return "草稿没有通过，没有改动任何数据：" + err.Error() + "\n请根据原因修改后重新提交。", true
 		}
@@ -392,19 +461,28 @@ func (s *Server) callTool(ctx context.Context, source, name string, raw json.Raw
 		}
 		return fmt.Sprintf("试运行通过，已弹窗请管理员确认（草稿编号 %s，只用于 withdraw_draft；对管理员用标题称呼它，不要报编号）：%s。在管理员确认前不会生效；结果下一轮从 get_console_context 的 drafts 读取。", d.ID, strings.Join(titles, "；")), false
 	}
-	c, ok := findCap(source, name)
+	c, ok := findCap(policy.CapScope, name)
 	if !ok || c.Kind != "read" && c.Kind != "proposal" {
 		return "未知工具 " + name, true
 	}
-	if err := s.checkArgs(ctx, newPlanCtx(source), c.Params, args); err != nil {
-		return err.Error(), true
-	}
 	if c.Kind == "proposal" {
-		v, err := c.propose(ctx, s, source, args)
+		// 先于参数校验执行自动运维关闭门禁，防止在自动通道关闭后因参数格式误泄露业务差异。
+		if ctx.Value(automaticDraftKey{}) != nil {
+			if _, enabled := s.automaticAI(ctx); !enabled {
+				return "自动运维已关闭", true
+			}
+		}
+		if err := s.checkArgs(ctx, newPlanCtx(policy.CapScope), c.Params, args); err != nil {
+			return err.Error(), true
+		}
+		v, err := c.propose(ctx, s, origin, args)
 		if err != nil {
 			return err.Error(), true
 		}
 		return jsonText(v), false
+	}
+	if err := s.checkArgs(ctx, newPlanCtx(policy.CapScope), c.Params, args); err != nil {
+		return err.Error(), true
 	}
 	v, err := c.read(ctx, s, args)
 	if c.Probe {

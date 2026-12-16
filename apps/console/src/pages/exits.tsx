@@ -46,7 +46,7 @@ export function ProxiesPage() {
   const [renewExitId, setRenewExitId] = useState<number | null>(null);
   const edit = creating ? "new" : detail.current;
   const renewExit = renewExitId != null ? items?.find((exit) => exit.id === renewExitId && isRenewableExit(exit.kind)) ?? null : null;
-  const nodes = useQuery({ queryKey: ["nodes"], enabled: !!edit, queryFn: async () => (await api("/admin/nodes")).items as NodeItem[] });
+  const nodes = useQuery({ queryKey: ["nodes"], queryFn: async () => (await api("/admin/nodes")).items as NodeItem[] });
   const gates = useQuery({ queryKey: ["gates"], enabled: !!edit || !!probe, queryFn: async () => (await api("/admin/gates")).items as Gate[] });
   const owners = new Map<number | null, NonNullable<typeof catalog.data>["directory"]>();
   for (const group of catalog.data?.directory ?? []) {
@@ -75,6 +75,8 @@ export function ProxiesPage() {
                 <ProxyRow
                   key={exit.id}
                   exit={exit}
+                  nodes={nodes.data ?? []}
+                  nodesLoading={nodes.isPending}
                   conflict={group.conflict ? group.reason : undefined}
                   refresh={refresh}
                   onEdit={() => detail.open(exit)}
@@ -87,7 +89,7 @@ export function ProxiesPage() {
         ))}
     </div>
     <PendingExits all />
-    {edit && <ExitEditor key={edit === "new" ? "new" : edit.id} value={edit} nodes={nodes.data ?? []} gates={gates.data ?? []} gatesLoading={gates.isPending} gatesError={gates.error} onRetryGates={() => void gates.refetch()} close={closeEditor} saved={closeEditor} />}
+    {edit && <ExitEditor key={edit === "new" ? "new" : edit.id} value={edit} nodes={nodes.data ?? []} nodesLoading={nodes.isPending} nodesError={nodes.error} onRetryNodes={() => void nodes.refetch()} gates={gates.data ?? []} gatesLoading={gates.isPending} gatesError={gates.error} onRetryGates={() => void gates.refetch()} close={closeEditor} saved={closeEditor} />}
     {probe && <ExitProbe exit={probe} base="/admin" gates={gates.data ?? []} loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} close={() => setProbe(null)} saved={() => void refresh()} />}
     {renewExit && (
       <AssetRenewDialog
@@ -135,13 +137,17 @@ function latestProbeSummary(exit: ExitItem): { tone: "neutral" | "bad"; text: st
   return { tone: "bad", text: `最近实测失败 · ${relativeTime(latest.at)} · ${brief}` };
 }
 
-function ProxyRow({ exit, conflict, refresh, onEdit, onProbe, onRenew }: { exit: ExitItem; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void; onRenew?: () => void }) {
+function ProxyRow({ exit, nodes, nodesLoading, conflict, refresh, onEdit, onProbe, onRenew }: { exit: ExitItem; nodes: NodeItem[]; nodesLoading: boolean; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
   const { masked } = usePrivacy();
   const action = useRowAction<number>({ invalidate: [["exits"], ["nodes"], ["gates"]] });
   const [preparing, setPreparing] = useState(false);
-  const title = exit.remark?.trim() || exitTitle(exit);
+  const [editingRemark, setEditingRemark] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState(exit.remark ?? "");
+  const [savingRemark, setSavingRemark] = useState(false);
+  const targetNode = exit.kind === "node" && exit.node_id ? nodes.find((n) => n.id === exit.node_id) : undefined;
+  const title = exit.remark?.trim() || (targetNode ? targetNode.name : exitTitle(exit));
   const referenceCount = exit.references.length;
   const uses = exit.uses ?? [];
   const busy = action.isBusy(exit.id);
@@ -156,6 +162,21 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe, onRenew }: { exit:
   const priceText = formatMinorMoney(exit.renewal_amount_minor, exit.renewal_currency);
   const cycleText = renewalCycleLabel(exit.renewal_cycle);
   const renewable = isRenewableExit(exit.kind);
+
+  async function saveQuickRemark() {
+    if (savingRemark) return;
+    setSavingRemark(true);
+    try {
+      await api(`/admin/exits/${exit.id}`, "PATCH", { remark: remarkDraft.trim() });
+      setEditingRemark(false);
+      await refresh();
+      toast("备注已更新", { tone: "ok" });
+    } catch (error) {
+      toast("更新备注失败", { tone: "bad", description: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSavingRemark(false);
+    }
+  }
 
   // 删除前向中心取级联预览：引用它的节点、链式代理与规则会一起删除，确认框逐项列出。
   async function remove() {
@@ -201,6 +222,63 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe, onRenew }: { exit:
           <ExpiryBadge status={exit.expiry_status} daysLeft={exit.expiry_days_left} expiresAt={exit.expires_at} expiresDate={exit.expires_date} showActive />
         </div>
         <div className="break-all text-meta text-[var(--weir-ink-3)]">{metadata}</div>
+        {exit.kind === "node" && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-[var(--weir-space-2)] gap-y-1 text-meta text-[var(--weir-ink-3)]">
+            <span>指向节点：</span>
+            {exit.node_id ? (
+              <ObjectLink
+                to={{
+                  type: "node",
+                  id: exit.node_id,
+                  name: targetNode ? `${targetNode.name}${targetNode.gate_name ? `（${targetNode.gate_name}）` : ""}` : nodesLoading ? `节点 #${exit.node_id}` : `节点 #${exit.node_id}`,
+                }}
+              />
+            ) : (
+              <span>未知</span>
+            )}
+            {!editingRemark && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setRemarkDraft(exit.remark ?? "");
+                  setEditingRemark(true);
+                }}
+              >
+                改备注
+              </Button>
+            )}
+          </div>
+        )}
+        {exit.kind === "node" && editingRemark && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <Input
+              className="max-w-[261px]"
+              maxLength={100}
+              aria-label={`编辑出口 ${title} 备注`}
+              placeholder="输入备注（留空清除）"
+              value={remarkDraft}
+              disabled={savingRemark}
+              onChange={(e) => setRemarkDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void saveQuickRemark();
+                } else if (e.key === "Escape") {
+                  setEditingRemark(false);
+                }
+              }}
+            />
+            <Button type="button" size="xs" busy={savingRemark} busyText="保存中…" onClick={() => void saveQuickRemark()}>
+              保存
+            </Button>
+            <Button type="button" size="xs" variant="ghost" disabled={savingRemark} onClick={() => setEditingRemark(false)}>
+              取消
+            </Button>
+          </div>
+        )}
         {(hasProvider || priceText || cycleText) && (
           <div className="flex flex-wrap items-center gap-x-[var(--weir-space-3)] gap-y-0.5 text-meta text-[var(--weir-ink-3)]">
             {hasProvider && (
@@ -248,6 +326,9 @@ function ProxyRow({ exit, conflict, refresh, onEdit, onProbe, onRenew }: { exit:
 function ExitEditor({
   value,
   nodes,
+  nodesLoading,
+  nodesError,
+  onRetryNodes,
   gates,
   gatesLoading,
   gatesError,
@@ -257,6 +338,9 @@ function ExitEditor({
 }: {
   value: ExitItem | "new";
   nodes: NodeItem[];
+  nodesLoading: boolean;
+  nodesError: unknown;
+  onRetryNodes: () => void;
   gates: Gate[];
   gatesLoading: boolean;
   gatesError: unknown;
@@ -355,7 +439,7 @@ function ExitEditor({
     }
     void save.submit();
   };
-  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{baselineOld ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期、服务商或财务字段不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={e => handleSubmit(e.currentTarget)}><ExitFields savedSecrets={baselineOld?.kind === spec.kind ? { password: baselineOld.has_password, link: baselineOld.has_link } : undefined} admin={!baselineOld?.owner_user_id} sourcePath={baselineOld?.owner_user_id ? `/admin/users/${baselineOld.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodeHint="需要另一台 VPS 的节点" />{baselineOld && <ExitCredentials exit={baselineOld} />}
+  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{baselineOld ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期、服务商或财务字段不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription><Form busy={save.busy} errors={save.errors} onSubmit={e => handleSubmit(e.currentTarget)}><ExitFields savedSecrets={baselineOld?.kind === spec.kind ? { password: baselineOld.has_password, link: baselineOld.has_link } : undefined} admin={!baselineOld?.owner_user_id} sourcePath={baselineOld?.owner_user_id ? `/admin/users/${baselineOld.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodesLoading={nodesLoading} nodesError={nodesError} onRetryNodes={onRetryNodes} nodeHint="需要另一台 VPS 的节点" />{baselineOld && <ExitCredentials exit={baselineOld} />}
     {supportsPin && (
       <FormSection title="单源入口锁定">
         <ExitPinFields

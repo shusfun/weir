@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/shusfun/weir/internal/releasefiles"
@@ -27,9 +28,16 @@ func newHelperClient(socket string) *helperClient {
 }
 
 func (h *helperClient) do(ctx context.Context, method, path string, body io.Reader, header map[string]string, out any) error {
+	return h.doWithSize(ctx, method, path, body, -1, header, out)
+}
+
+func (h *helperClient) doWithSize(ctx context.Context, method, path string, body io.Reader, size int64, header map[string]string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, "http://helper"+path, body)
 	if err != nil {
 		return err
+	}
+	if size >= 0 {
+		req.ContentLength = size
 	}
 	for k, v := range header {
 		req.Header.Set(k, v)
@@ -73,8 +81,25 @@ func (h *helperClient) InstallCert(ctx context.Context, id int64, certPEM, keyPE
 }
 
 func (h *helperClient) InstallKernel(ctx context.Context, name, version, sum string, data []byte) error {
+	return h.InstallKernelReader(ctx, name, version, sum, bytes.NewReader(data), int64(len(data)))
+}
+
+func (h *helperClient) InstallKernelReader(ctx context.Context, name, version, sum string, body io.Reader, size int64) error {
 	var res ApplyResult
-	return h.do(ctx, "POST", "/kernel", bytes.NewReader(data), map[string]string{"X-Kernel": name, "X-Version": version, "X-SHA256": sum}, &res)
+	return h.doWithSize(ctx, "POST", "/kernel", body, size, map[string]string{"X-Kernel": name, "X-Version": version, "X-SHA256": sum}, &res)
+}
+
+func (h *helperClient) InstallKernelFile(ctx context.Context, name, version, sum, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return h.InstallKernelReader(ctx, name, version, sum, f, st.Size())
 }
 
 // Apply 返回辅助程序的结果；校验 / 健康检查失败时 OK 为 false 并带原因，不视为通信错误。
@@ -118,9 +143,25 @@ func (h *helperClient) Diagnostics(ctx context.Context, name string) (map[string
 	return out, h.do(ctx, "GET", "/diagnostics?name="+name, nil, nil, &out)
 }
 
-func (h *helperClient) Release(ctx context.Context, version, sum string, data []byte) error {
+func (h *helperClient) ReleaseFile(ctx context.Context, version, sum, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > releaseMaxSize {
+		return errors.New("invalid release binary size")
+	}
+	return h.ReleaseReader(ctx, version, sum, f, st.Size())
+}
+
+func (h *helperClient) ReleaseReader(ctx context.Context, version, sum string, body io.Reader, size int64) error {
 	var res ApplyResult
-	return h.do(ctx, "POST", "/release", bytes.NewReader(data), map[string]string{"X-Version": version, "X-SHA256": sum}, &res)
+	return h.doWithSize(ctx, "POST", "/release", body, size, map[string]string{"X-Version": version, "X-SHA256": sum}, &res)
 }
 
 func (h *helperClient) Uninstall(ctx context.Context) error {

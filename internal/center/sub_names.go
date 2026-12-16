@@ -4,13 +4,16 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"hash/fnv"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/shusfun/weir/internal/netbucket"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -49,14 +52,108 @@ type subscriptionEntry struct {
 	credential *ent.Credential
 	chain      *ent.Chain
 	exit       *ent.Exit
-	edge       *contracts.EdgePoolEntry
+	candidate  *ent.EdgeCandidate
+	linkTag    string
 	edgeOrder  int
 }
 
 func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]subscriptionEntry, error) {
+	out, _, err := s.selectSubscriptionEntriesWithBucket(ctx, u, l)
+	return out, err
+}
+
+func selectActiveEdgeCandidatesForSubscription(
+	linkID int,
+	nodeID int,
+	bucketID string,
+	now time.Time,
+	policy contracts.EdgePoolPolicy,
+	activeCands []*ent.EdgeCandidate,
+	scores map[string]*ent.EdgeScore,
+	globalScores map[string]*ent.EdgeScore,
+) []*ent.EdgeCandidate {
+	if len(activeCands) == 0 {
+		return nil
+	}
+	scoreOf := func(code string) (composite float64, reach float64, has bool) {
+		sc := scores[code]
+		if sc == nil {
+			sc = globalScores[code]
+		}
+		if sc != nil && sc.CompositeScore != nil {
+			r := 0.0
+			if sc.Reachability != nil {
+				r = *sc.Reachability
+			}
+			return *sc.CompositeScore, r, true
+		}
+		return 0, 0, false
+	}
+	sorted := slices.Clone(activeCands)
+	slices.SortStableFunc(sorted, func(a, b *ent.EdgeCandidate) int {
+		ca, ra, ha := scoreOf(a.Code)
+		cb, rb, hb := scoreOf(b.Code)
+		if ha != hb {
+			if ha {
+				return -1
+			}
+			return 1
+		}
+		if ha {
+			if c := cmp.Compare(cb, ca); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(rb, ra); c != 0 {
+				return c
+			}
+		}
+		if c := cmp.Compare(a.Priority, b.Priority); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	topK := policy.TopK
+	if topK <= 0 {
+		topK = contracts.DefaultEdgePoolPolicy().TopK
+	}
+	if topK > len(sorted) {
+		topK = len(sorted)
+	}
+	selected := slices.Clone(sorted[:topK])
+	rest := sorted[topK:]
+	if len(rest) == 0 || policy.ExploreRatioPct <= 0 {
+		return selected
+	}
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%d:%d:%s:%d", linkID, nodeID, bucketID, now.UTC().Truncate(time.Hour).Unix())
+	hashVal := h.Sum64()
+	scaled := topK * policy.ExploreRatioPct
+	slots := scaled / 100
+	if int(hashVal%100) < scaled%100 {
+		slots++
+	}
+	if slots > len(rest) {
+		slots = len(rest)
+	}
+	if slots <= 0 {
+		return selected
+	}
+	start := int((hashVal / 100) % uint64(len(rest)))
+	for i := 0; i < slots; i++ {
+		selected = append(selected, rest[(start+i)%len(rest)])
+	}
+	return selected
+}
+
+func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent.User, l *ent.Link) ([]subscriptionEntry, string, error) {
+	bucketID := s.resolveSubscriptionBucket(l, subscriptionClientIPFromContext(ctx))
+	linkTag := ""
+	if l != nil && l.EdgeLinkTag != nil {
+		linkTag = strings.TrimSpace(*l.EdgeLinkTag)
+	}
 	creds, err := s.Store.Ent.Credential.Query().Where(credential.LinkIDEQ(l.ID), credential.InternalEQ(false), credential.ProbeParentIDIsNil()).Order(ent.Asc(credential.FieldNodeID), ent.Asc(credential.FieldID)).All(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	disabled := map[string]bool{}
 	for _, t := range loadPolicy(u).Disabled {
@@ -65,7 +162,7 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 	ti := s.typeIndex(ctx)
 	authorized, err := s.userNodeIDs(ctx, u)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	viaExit := map[int]bool{}
 	if u.AllowChain {
@@ -78,8 +175,48 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 			}
 		}
 	}
+	edgeNodeIDs := []int{}
+	seenEdgeNode := map[int]bool{}
+	for _, c := range creds {
+		n := authorized[c.NodeID]
+		if n != nil && n.Enabled && hasNodeEdgePool(n) && !seenEdgeNode[n.ID] {
+			seenEdgeNode[n.ID] = true
+			edgeNodeIDs = append(edgeNodeIDs, n.ID)
+		}
+	}
+	scoresByNodeBucket := map[int]map[string]*ent.EdgeScore{}
+	scoresByNodeGlobal := map[int]map[string]*ent.EdgeScore{}
+	if len(edgeNodeIDs) > 0 {
+		buckets := []string{netbucket.BucketGlobal}
+		if bucketID != "" && bucketID != netbucket.BucketGlobal {
+			buckets = append(buckets, bucketID)
+		}
+		scoreRows, err := s.Store.Ent.EdgeScore.Query().
+			Where(edgescore.NodeIDIn(edgeNodeIDs...), edgescore.BucketIDIn(buckets...)).
+			All(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, sc := range scoreRows {
+			if sc.BucketID == netbucket.BucketGlobal {
+				if scoresByNodeGlobal[sc.NodeID] == nil {
+					scoresByNodeGlobal[sc.NodeID] = map[string]*ent.EdgeScore{}
+				}
+				scoresByNodeGlobal[sc.NodeID][sc.CandidateCode] = sc
+			}
+			if sc.BucketID == bucketID {
+				if scoresByNodeBucket[sc.NodeID] == nil {
+					scoresByNodeBucket[sc.NodeID] = map[string]*ent.EdgeScore{}
+				}
+				scoresByNodeBucket[sc.NodeID][sc.CandidateCode] = sc
+			}
+		}
+	}
+
+	now := time.Now()
 	out := []subscriptionEntry{}
 	pools := map[int]*ent.EdgePool{}
+	poolCands := map[int][]*ent.EdgeCandidate{}
 	for _, c := range creds {
 		if authorized[c.NodeID] == nil {
 			continue
@@ -96,69 +233,117 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 		if err != nil || g.Status != "active" {
 			continue
 		}
-		e := subscriptionEntry{Entry: Entry{NodeID: n.ID, Protocol: n.Protocol, Type: typ, Host: g.PublicHost, Port: nodePort(n), UUID: c.UUID, Password: c.Password}, node: n, gate: g, credential: c}
-		if id := edgeID(c); id != "" {
-			pool, loaded := pools[n.ID]
-			if !loaded {
-				pool, err = s.nodeEdgePool(ctx, n)
-				if err != nil {
-					return nil, err
-				}
-				pools[n.ID] = pool
-			}
-			line, ok := edgeEntry(pool, id)
-			if !ok || !line.Enabled {
-				continue
-			}
-			e.edge, e.EdgeEntryID, e.Host = &line, id, line.Addr
-			for rank, candidate := range pool.Entries {
-				if candidate.ID == id {
-					e.edgeOrder = rank + 1
-					break
-				}
-			}
-		} else if n.EdgeMode == "edge" {
-			continue
-		}
 		eid := n.ExitID
+		var ch *ent.Chain
 		if c.ChainID != nil {
 			if !u.AllowChain {
 				continue
 			}
-			ch, err := s.Store.Ent.Chain.Get(ctx, *c.ChainID)
+			ch, err = s.Store.Ent.Chain.Get(ctx, *c.ChainID)
 			if err != nil || !ch.Enabled || ch.UserID != u.ID || ch.EntryNodeID != n.ID {
 				continue
 			}
-			e.chain, e.ChainID = ch, ch.ID
 			eid = ch.ExitID
 		}
 		ex, err := s.Store.Ent.Exit.Get(ctx, eid)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if !ex.Enabled {
 			continue
 		}
-		e.Ref = "node:" + itoa(n.ID)
-		if e.chain != nil && ex.PolicyType == "" {
-			e.Ref = "chain:" + itoa(e.ChainID)
+		baseRef := "node:" + itoa(n.ID)
+		if ch != nil && ex.PolicyType == "" {
+			baseRef = "chain:" + itoa(ch.ID)
 		}
-		if e.EdgeEntryID != "" {
-			e.Ref += ":edge:" + e.EdgeEntryID
-		}
-		e.exit = ex
 		supported, known := s.exitUDPOnGate(ctx, eid, n.GateID, map[int]bool{})
-		if e.chain == nil {
+		if ch == nil {
 			supported, known = s.nodeRouteUDP(ctx, n, &u.ID, false, map[int]bool{})
 		}
 		if n.Protocol == "http" || n.Protocol == "shadowtls" {
 			supported, known = false, true
 		}
+		var udpPtr *bool
 		if known {
-			e.UDP = &supported
+			v := supported
+			udpPtr = &v
 		}
-		e.Chained = ex.Kind != "freedom"
-		out = append(out, e)
+		makeEntry := func(host, ref string, cand *ent.EdgeCandidate, shadow bool, order int) subscriptionEntry {
+			item := subscriptionEntry{
+				Entry: Entry{
+					Ref:               ref,
+					NodeID:            n.ID,
+					ChainID:           0,
+					EdgeCandidateCode: "",
+					Shadow:            shadow,
+					Chained:           ex.Kind != "freedom",
+					Protocol:          n.Protocol,
+					Type:              typ,
+					Host:              host,
+					Port:              nodePort(n),
+					UUID:              c.UUID,
+					Password:          c.Password,
+					UDP:               udpPtr,
+				},
+				node:       n,
+				gate:       g,
+				credential: c,
+				chain:      ch,
+				exit:       ex,
+				candidate:  cand,
+				linkTag:    linkTag,
+				edgeOrder:  order,
+			}
+			if ch != nil {
+				item.ChainID = ch.ID
+			}
+			if cand != nil {
+				item.EdgeCandidateCode = cand.Code
+			}
+			return item
+		}
+
+		mode := effectiveEdgeMode(n.EdgeMode)
+		if !hasNodeEdgePool(n) {
+			out = append(out, makeEntry(g.PublicHost, baseRef, nil, false, 0))
+			continue
+		}
+		pool, loaded := pools[n.ID]
+		if !loaded {
+			pool, err = s.nodeEdgePool(ctx, n)
+			if err != nil {
+				return nil, "", err
+			}
+			pools[n.ID] = pool
+			if pool != nil {
+				poolCands[pool.ID], err = s.nodeEdgeCandidates(ctx, pool.ID)
+				if err != nil {
+					return nil, "", err
+				}
+			}
+		}
+		if mode == "edge+direct" {
+			out = append(out, makeEntry(g.PublicHost, baseRef, nil, false, 0))
+		}
+		if pool == nil {
+			continue
+		}
+		var activeCands, shadowCands []*ent.EdgeCandidate
+		for _, cd := range poolCands[pool.ID] {
+			switch contracts.EdgeCandidateState(cd.State) {
+			case contracts.EdgeCandidateActive:
+				activeCands = append(activeCands, cd)
+			case contracts.EdgeCandidateShadow:
+				shadowCands = append(shadowCands, cd)
+			}
+		}
+		chosen := selectActiveEdgeCandidatesForSubscription(l.ID, n.ID, bucketID, now, edgePoolPolicyFromEnt(pool), activeCands, scoresByNodeBucket[n.ID], scoresByNodeGlobal[n.ID])
+		for idx, cd := range chosen {
+			out = append(out, makeEntry(cd.Addr, baseRef+":edge:"+cd.Code, cd, false, idx+1))
+		}
+		for idx, sc := range shadowCands {
+			out = append(out, makeEntry(sc.Addr, baseRef+":shadow:"+sc.Code, sc, true, 10000+idx+1))
+		}
 	}
 	slices.SortStableFunc(out, func(a, b subscriptionEntry) int {
 		if a.NodeID != b.NodeID {
@@ -169,7 +354,7 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 		}
 		return cmp.Compare(a.edgeOrder, b.edgeOrder)
 	})
-	return out, nil
+	return out, bucketID, nil
 }
 
 func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionEntry) {
@@ -211,8 +396,8 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionE
 				e.Name += " · " + tag
 			}
 		}
-		if e.edge != nil {
-			e.Name += " · " + e.edge.Label
+		if e.candidate != nil {
+			e.Name += " · " + firstNonEmpty(e.candidate.Label, e.candidate.Addr)
 		}
 		counts[e.Name]++
 	}
@@ -240,7 +425,7 @@ func (s *Server) renderSubscriptionEntries(ctx context.Context, es []subscriptio
 			}
 		}
 		if e.Error == "" {
-			e.URI, err = shareLink(e.node, nodeEdgeDial(e.node, e.gate, e.edge), e.credential, e.Name, cert)
+			e.URI, err = shareLink(e.node, nodeEdgeDial(e.node, e.gate, e.candidate, e.linkTag), e.credential, e.Name, cert)
 			if err != nil {
 				e.Error = err.Error()
 			}

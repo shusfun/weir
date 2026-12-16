@@ -3,12 +3,18 @@
 .settings-board { display: grid; gap: var(--weir-space-4); min-width: 0; }
 .settings-board section[id^="settings-"] { scroll-margin-top: calc(var(--weir-gap-41) * 2); }
 .settings-index { display: flex; gap: var(--weir-space-2); min-width: 0; overflow-x: auto; }
-.settings-index a { white-space: nowrap; color: var(--weir-ink-2); text-decoration: none; }
+.settings-index a { flex-shrink: 0; white-space: nowrap; color: var(--weir-ink-2); text-decoration: none; }
 .settings-index a:hover, .settings-index a:focus-visible { color: var(--weir-ink); }
 @media (pointer: coarse), (max-width: 767.98px) {
+  .settings-index { scrollbar-width: none; }
+  .settings-index::-webkit-scrollbar { display: none; }
   .settings-index a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--weir-tap-touch); min-height: var(--weir-tap-touch); padding-inline: var(--weir-space-2); }
 }
-.settings-value { width: 100%; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.settings-value { width: 100%; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background-color var(--weir-fast) var(--weir-ease); }
+@media (hover: hover) {
+  .settings-value:hover { background-color: var(--weir-fill-4); }
+}
+.settings-value:active { background-color: var(--weir-fill-2); transition-duration: var(--weir-press); }
 .settings-value:focus-visible { outline: 2px solid var(--weir-focus); outline-offset: 2px; }
 .settings-group > .weir-set-row + .weir-set-row,
 .settings-group > [data-slot=choice-field] + .weir-set-row,

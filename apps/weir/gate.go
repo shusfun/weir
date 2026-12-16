@@ -10,6 +10,7 @@ import (
 
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/gate"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 // runGate：Gate 执行端。run 为 Agent（weir-gate 身份），helper 为 root 辅助程序。
@@ -28,6 +29,7 @@ func runGate(args []string) int {
 	tokenFile := f.String("token-file", "/etc/weir/gate/local-pair.token", "local-pair: one-time token written by the installer")
 	name := f.String("name", "", "device name (default: hostname)")
 	caFile := f.String("ca-file", "", "optional CA certificate for a center with a private certificate")
+	role := f.String("role", contracts.GateRoleGate, "pair: immutable device role (gate or scout)")
 	replace := f.Bool("replace", false, "pair: replace existing identity and reset agent state; stop the agent first")
 	taskFile := f.String("task", "", "cpu task json")
 	resultFile := f.String("result", "", "cpu result json")
@@ -47,7 +49,7 @@ func runGate(args []string) int {
 	case "helper":
 		err = gate.ServeHelper(ctx, gate.NewHelper(p))
 	case "pair":
-		err = gate.Pair(ctx, p, *center, *token, *name, *caFile, *replace)
+		err = gate.PairWithRole(ctx, p, *center, *token, *name, *caFile, *role, *replace)
 	case "local-pair":
 		err = gate.LocalPair(ctx, p, *center, *tokenFile)
 	case "helper-health":

@@ -3,7 +3,6 @@
 package ent
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -11,7 +10,6 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 // EdgePool is the model entity for the EdgePool schema.
@@ -21,12 +19,20 @@ type EdgePool struct {
 	ID int `json:"id,omitempty"`
 	// Name holds the value of the "name" field.
 	Name string `json:"name,omitempty"`
-	// Entries holds the value of the "entries" field.
-	Entries []contracts.EdgePoolEntry `json:"entries,omitempty"`
 	// Revision holds the value of the "revision" field.
 	Revision int `json:"revision,omitempty"`
 	// Position holds the value of the "position" field.
 	Position int `json:"position,omitempty"`
+	// TopK holds the value of the "top_k" field.
+	TopK int `json:"top_k,omitempty"`
+	// ExploreRatioPct holds the value of the "explore_ratio_pct" field.
+	ExploreRatioPct int `json:"explore_ratio_pct,omitempty"`
+	// ShadowMinUsers holds the value of the "shadow_min_users" field.
+	ShadowMinUsers int `json:"shadow_min_users,omitempty"`
+	// AutoPromote holds the value of the "auto_promote" field.
+	AutoPromote bool `json:"auto_promote,omitempty"`
+	// AutoQuarantine holds the value of the "auto_quarantine" field.
+	AutoQuarantine bool `json:"auto_quarantine,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// UpdatedAt holds the value of the "updated_at" field.
@@ -39,9 +45,9 @@ func (*EdgePool) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case edgepool.FieldEntries:
-			values[i] = new([]byte)
-		case edgepool.FieldID, edgepool.FieldRevision, edgepool.FieldPosition:
+		case edgepool.FieldAutoPromote, edgepool.FieldAutoQuarantine:
+			values[i] = new(sql.NullBool)
+		case edgepool.FieldID, edgepool.FieldRevision, edgepool.FieldPosition, edgepool.FieldTopK, edgepool.FieldExploreRatioPct, edgepool.FieldShadowMinUsers:
 			values[i] = new(sql.NullInt64)
 		case edgepool.FieldName:
 			values[i] = new(sql.NullString)
@@ -74,14 +80,6 @@ func (_m *EdgePool) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Name = value.String
 			}
-		case edgepool.FieldEntries:
-			if value, ok := values[i].(*[]byte); !ok {
-				return fmt.Errorf("unexpected type %T for field entries", values[i])
-			} else if value != nil && len(*value) > 0 {
-				if err := json.Unmarshal(*value, &_m.Entries); err != nil {
-					return fmt.Errorf("unmarshal field entries: %w", err)
-				}
-			}
 		case edgepool.FieldRevision:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field revision", values[i])
@@ -93,6 +91,36 @@ func (_m *EdgePool) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field position", values[i])
 			} else if value.Valid {
 				_m.Position = int(value.Int64)
+			}
+		case edgepool.FieldTopK:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field top_k", values[i])
+			} else if value.Valid {
+				_m.TopK = int(value.Int64)
+			}
+		case edgepool.FieldExploreRatioPct:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field explore_ratio_pct", values[i])
+			} else if value.Valid {
+				_m.ExploreRatioPct = int(value.Int64)
+			}
+		case edgepool.FieldShadowMinUsers:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field shadow_min_users", values[i])
+			} else if value.Valid {
+				_m.ShadowMinUsers = int(value.Int64)
+			}
+		case edgepool.FieldAutoPromote:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field auto_promote", values[i])
+			} else if value.Valid {
+				_m.AutoPromote = value.Bool
+			}
+		case edgepool.FieldAutoQuarantine:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field auto_quarantine", values[i])
+			} else if value.Valid {
+				_m.AutoQuarantine = value.Bool
 			}
 		case edgepool.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -145,14 +173,26 @@ func (_m *EdgePool) String() string {
 	builder.WriteString("name=")
 	builder.WriteString(_m.Name)
 	builder.WriteString(", ")
-	builder.WriteString("entries=")
-	builder.WriteString(fmt.Sprintf("%v", _m.Entries))
-	builder.WriteString(", ")
 	builder.WriteString("revision=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Revision))
 	builder.WriteString(", ")
 	builder.WriteString("position=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Position))
+	builder.WriteString(", ")
+	builder.WriteString("top_k=")
+	builder.WriteString(fmt.Sprintf("%v", _m.TopK))
+	builder.WriteString(", ")
+	builder.WriteString("explore_ratio_pct=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ExploreRatioPct))
+	builder.WriteString(", ")
+	builder.WriteString("shadow_min_users=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ShadowMinUsers))
+	builder.WriteString(", ")
+	builder.WriteString("auto_promote=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AutoPromote))
+	builder.WriteString(", ")
+	builder.WriteString("auto_quarantine=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AutoQuarantine))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

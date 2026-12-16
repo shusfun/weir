@@ -93,7 +93,7 @@ presets:
 
 templates:
   root:
-    log: {loglevel: warning}
+    log: {access: none, loglevel: warning}
     inbounds:
       - $each: "${inbounds}"
         $as: ib
@@ -143,7 +143,7 @@ templates:
   # —— 入站 ——
   inbound.vless:
     tag: "${ib.tag}"
-    listen: 0.0.0.0
+    listen: "${ib.listen | default('0.0.0.0')}"
     port: "${ib.port}"
     protocol: vless
     settings:
@@ -160,7 +160,7 @@ templates:
     streamSettings: {$use: stream}
   inbound.vmess:
     tag: "${ib.tag}"
-    listen: 0.0.0.0
+    listen: "${ib.listen | default('0.0.0.0')}"
     port: "${ib.port}"
     protocol: vmess
     settings:
@@ -171,7 +171,7 @@ templates:
     streamSettings: {$use: stream}
   inbound.trojan:
     tag: "${ib.tag}"
-    listen: 0.0.0.0
+    listen: "${ib.listen | default('0.0.0.0')}"
     port: "${ib.port}"
     protocol: trojan
     settings:
@@ -182,14 +182,14 @@ templates:
     streamSettings: {$use: stream}
   inbound.shadowsocks:
     tag: "${ib.tag}"
-    listen: 0.0.0.0
+    listen: "${ib.listen | default('0.0.0.0')}"
     port: "${ib.port}"
     protocol: shadowsocks
     settings: {method: "${ib.ss_method}", password: "${ib.ss_password}"}
     streamSettings: {$use: stream}
   inbound.socks:
     tag: "${ib.tag}"
-    listen: 0.0.0.0
+    listen: "${ib.listen | default('0.0.0.0')}"
     port: "${ib.port}"
     protocol: socks
     settings:
@@ -201,7 +201,7 @@ templates:
           $do: {user: "${c.route_user}", pass: "${c.password}"}
   inbound.http:
     tag: "${ib.tag}"
-    listen: 0.0.0.0
+    listen: "${ib.listen | default('0.0.0.0')}"
     port: "${ib.port}"
     protocol: http
     settings:
@@ -215,6 +215,9 @@ templates:
     security: "${ib.security | default('none')}"
     wsSettings?:
       $if: "ib.network == 'ws'"
+      $then: {path: "${ib.ws_path | default('/')}", "host?": "${ib.ws_host}"}
+    httpupgradeSettings?:
+      $if: "ib.network == 'httpupgrade'"
       $then: {path: "${ib.ws_path | default('/')}", "host?": "${ib.ws_host}"}
     httpSettings?:
       $if: "ib.network == 'h2'"

@@ -52,10 +52,14 @@ func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
 				t.Error("automatic analysis ran while disabled")
 				return dsh.JobResult{}, nil
 			}
-			entry := pool.Entries[0]
-			seedEdgeDraftProbe(t, s, n, entry, "failed", 0)
+			cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+			if err != nil || len(cands) == 0 {
+				t.Fatal(cands, err)
+			}
+			cand := cands[0]
+			seedEdgeDraftProbe(t, s, n, cand, "failed", 0)
 			now := time.Now().UTC()
-			for _, id := range []string{"", entry.ID} {
+			for _, id := range []string{"", cand.Code} {
 				for i := range 2 {
 					r := nodeTestResult{At: now.Add(time.Duration(i) * time.Millisecond), Status: "failed", External: "failed", TCP: nodeprobe.Check{Status: "failed"}}
 					if err := s.recordPathProbe(ctx, n, id, "fixture", r); err != nil {
@@ -85,13 +89,18 @@ func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
 }
 
 func TestObservationPathRatesRequiresBothHalvesAndOnlinePresence(t *testing.T) {
-	s, _, n, pool := edgeDraftFixture(t)
+	s, admin, n, _ := edgeDraftFixture(t)
 	ctx := t.Context()
+	createdFast := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id": n.GateID, "preset": "vless-reality", "skip_probe": true,
+	}, 200)
+	fastNode := s.Store.Ent.Node.GetX(ctx, int(createdFast["id"].(float64)))
+	fastNode = fastNode.Update().SetPort(2083).SetNetwork(n.Network).SetSecurity(n.Security).SetEdgeMode("off").ClearEdgePoolID().SaveX(ctx)
 	now := time.Now().UTC()
-	for idx, e := range pool.Entries {
+	for idx, targetNode := range []int{n.ID, fastNode.ID} {
 		for _, period := range []time.Duration{3 * time.Hour, 15 * time.Hour} {
 			for minute := range pathObservationSamples {
-				s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(n.ID).SetEdgeEntryID(e.ID).SetAt(minuteOf(now.Add(-period - time.Minute*time.Duration(minute)))).
+				s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(targetNode).SetAt(minuteOf(now.Add(-period - time.Minute*time.Duration(minute)))).
 					SetBytes(int64(2+6*idx) * rateMinMinuteBytes).SetSeconds(30).ExecX(ctx)
 			}
 		}
@@ -101,7 +110,7 @@ func TestObservationPathRatesRequiresBothHalvesAndOnlinePresence(t *testing.T) {
 	}
 	row := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationPendingKind)).OnlyX(ctx)
 	var observation observationRecord
-	if err := decodeStrict(row.Data, &observation); err != nil || observation.Point != "edge.entry" || !strings.HasSuffix(observation.Resource, pool.Entries[0].ID) {
+	if err := decodeStrict(row.Data, &observation); err != nil || observation.Point != "gate.direct" || observation.Resource != "node:"+itoa(n.ID) {
 		t.Fatalf("observation: %+v %v", observation, err)
 	}
 	if err := s.evaluatePathRates(ctx, minuteOf(now.Add(90*time.Minute))); err != nil {
@@ -115,6 +124,10 @@ func TestObservationPathRatesRequiresBothHalvesAndOnlinePresence(t *testing.T) {
 func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
+	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil || len(cands) == 0 {
+		t.Fatal(cands, err)
+	}
 	model := opsLaya(t, "suspicious")
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
@@ -130,13 +143,13 @@ func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 			return dsh.JobResult{}, err
 		}
 		text, failed := toolText(t, s.mcpHandler(&mcpServer{}), req.ToolToken, "draft_edge_change", map[string]any{"action": "edge.disable_entry", "node_id": n.ID,
-			"edge_pool_id": pool.ID, "edge_entry_id": pool.Entries[0].ID, "explain": "入口实测失败", "dry_run": false})
+			"edge_pool_id": pool.ID, "candidate_code": cands[0].Code, "explain": "入口实测失败", "dry_run": false})
 		if !failed || !strings.Contains(text, "自动运维已关闭") {
 			t.Errorf("automatic tool remained active: %s", text)
 		}
 		return dsh.JobResult{Result: dsh.Result{Completed: true}}, nil
 	}
-	_, err := s.enqueueObservation(ctx, observationInput{Point: "edge.entry", Resource: "node:" + itoa(n.ID), Text: "外部实测连续失败"})
+	_, err = s.enqueueObservation(ctx, observationInput{Point: "edge.bucket", Resource: "node:" + itoa(n.ID), Text: "外部实测连续失败"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,10 +25,13 @@ import (
 
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernelconf/model"
+	"github.com/shusfun/weir/internal/netbucket"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -38,6 +41,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/predicate"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/route"
+	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/store/ent/workercapability"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -260,6 +264,13 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 	if test != nil && n.EdgeMode != "edge" {
 		view["test"] = test
 	}
+	_, _, probeBps, probeWhy, _ := candidateProbeView(test)
+	if n.EdgeMode == "edge" && test == nil {
+		probeWhy = ""
+	}
+	view["probe_bps"] = probeBps
+	view["probe_why"] = probeWhy
+	view["subscription_coverage"] = r.subscriptionCoverage(n)
 	r.attachEdgeView(n, view)
 	return view
 }
@@ -537,6 +548,101 @@ func (r nodeViewReader) edgePool(n *ent.Node) (*ent.EdgePool, error) {
 	return nil, nil
 }
 
+func (r nodeViewReader) edgeCandidates(poolID int) ([]*ent.EdgeCandidate, error) {
+	if poolID <= 0 {
+		return nil, nil
+	}
+	if r.snapshot != nil {
+		return r.snapshot.candidates[poolID], nil
+	}
+	return r.server.nodeEdgeCandidates(r.ctx, poolID)
+}
+
+func (r nodeViewReader) edgeScores(nodeID int) map[string]*ent.EdgeScore {
+	if r.snapshot != nil {
+		return r.snapshot.edgeScores[nodeID]
+	}
+	rows, err := r.server.Store.Ent.EdgeScore.Query().
+		Where(edgescore.NodeIDEQ(nodeID), edgescore.BucketIDEQ(netbucket.BucketGlobal)).
+		All(r.ctx)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]*ent.EdgeScore, len(rows))
+	for _, sc := range rows {
+		out[sc.CandidateCode] = sc
+	}
+	return out
+}
+
+func (r nodeViewReader) subscriptionCoverage(n *ent.Node) gin.H {
+	var users []*ent.User
+	var links []*ent.Link
+	if r.snapshot != nil && r.snapshot.coverageLoaded {
+		users = r.snapshot.coverageUsers
+		links = r.snapshot.coverageLinks
+	} else if r.server != nil && r.server.Store != nil {
+		var err error
+		users, err = r.server.Store.Ent.User.Query().Where(user.EnabledEQ(true)).All(r.ctx)
+		if err != nil {
+			users = nil
+		}
+		links, err = r.server.Store.Ent.Link.Query().Where(link.EnabledEQ(true)).All(r.ctx)
+		if err != nil {
+			links = nil
+		}
+	}
+	authUsers := map[int]bool{}
+	for _, u := range users {
+		if !u.Enabled || !clientAuthorizableNode(n) {
+			continue
+		}
+		if u.ExpiresAt != nil && !u.ExpiresAt.After(r.now) {
+			continue
+		}
+		if n.Protocol == "wireguard" && !u.Unlimited {
+			continue
+		}
+		if u.AllNodes || contains(u.NodeIds, n.ID) {
+			authUsers[u.ID] = true
+		}
+	}
+	activeLinks := 0
+	for _, l := range links {
+		if !l.Enabled || !authUsers[l.UserID] {
+			continue
+		}
+		if l.StartsAt != nil && r.now.Before(*l.StartsAt) {
+			continue
+		}
+		if l.EndsAt != nil && !l.EndsAt.After(r.now) {
+			continue
+		}
+		if l.AllNodes || contains(l.NodeIds, n.ID) {
+			activeLinks++
+		}
+	}
+	activeCands, shadowCands := 0, 0
+	if hasNodeEdgePool(n) && n.EdgePoolID != nil {
+		if cands, err := r.edgeCandidates(*n.EdgePoolID); err == nil {
+			for _, c := range cands {
+				switch c.State {
+				case edgecandidate.StateActive:
+					activeCands++
+				case edgecandidate.StateShadow:
+					shadowCands++
+				}
+			}
+		}
+	}
+	return gin.H{
+		"authorized_users":       len(authUsers),
+		"active_links":           activeLinks,
+		"edge_active_candidates": activeCands,
+		"edge_shadow_candidates": shadowCands,
+	}
+}
+
 func (r nodeViewReader) nodeRate(id int) (rateStat, error) {
 	if r.snapshot != nil {
 		return r.snapshot.rates[id], r.snapshot.rateErr
@@ -545,37 +651,34 @@ func (r nodeViewReader) nodeRate(id int) (rateStat, error) {
 	return rows[id], err
 }
 
-func (r nodeViewReader) edgeRates(id int) (map[string]float64, error) {
-	if r.snapshot != nil {
-		return r.snapshot.edgeRates[id], r.snapshot.edgeRateErr
-	}
-	return r.server.edgeRates(r.ctx, id)
-}
-
 type nodeViewSnapshot struct {
-	profiles             *probeProfileSnapshot
-	nodes                map[int]*ent.Node
-	gates                map[int]*ent.Gate
-	exits                map[int]*ent.Exit
-	certificates         map[int]*ent.Certificate
-	bindings             map[[2]int]*ent.ExitBinding
-	refNodes             map[int][]*ent.Node
-	refChains            map[int][]*ent.Chain
-	refRoutes            map[int][]*ent.Route
-	routesByGate         map[int][]*ent.Route
-	uot                  map[string]*uotEndpoint
-	uotCaps              map[int]nodeUoTCapability
-	credentials          nodeCredentials
-	pools                map[int]*ent.EdgePool
-	presets              map[string]Preset
-	kv                   map[string]string
-	rates                map[int]rateStat
-	edgeRates            map[int]map[string]float64
-	rateErr, edgeRateErr error
-	exitBaseCache        map[int]gin.H
-	exitPlaces           map[int]geoPlace
-	geoCache             map[string]geoPlace
-	sourceConfigs        map[[2]int]nodeFingerprint
+	profiles       *probeProfileSnapshot
+	nodes          map[int]*ent.Node
+	gates          map[int]*ent.Gate
+	exits          map[int]*ent.Exit
+	certificates   map[int]*ent.Certificate
+	bindings       map[[2]int]*ent.ExitBinding
+	refNodes       map[int][]*ent.Node
+	refChains      map[int][]*ent.Chain
+	refRoutes      map[int][]*ent.Route
+	routesByGate   map[int][]*ent.Route
+	uot            map[string]*uotEndpoint
+	uotCaps        map[int]nodeUoTCapability
+	credentials    nodeCredentials
+	pools          map[int]*ent.EdgePool
+	candidates     map[int][]*ent.EdgeCandidate
+	edgeScores     map[int]map[string]*ent.EdgeScore
+	coverageUsers  []*ent.User
+	coverageLinks  []*ent.Link
+	coverageLoaded bool
+	presets        map[string]Preset
+	kv             map[string]string
+	rates          map[int]rateStat
+	rateErr        error
+	exitBaseCache  map[int]gin.H
+	exitPlaces     map[int]geoPlace
+	geoCache       map[string]geoPlace
+	sourceConfigs  map[[2]int]nodeFingerprint
 }
 
 type nodeUoTCapability struct {
@@ -712,13 +815,31 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 	if err != nil {
 		return nil, fmt.Errorf("优选入口池: %w", err)
 	}
+	d.candidates, err = s.readNodeEdgeCandidates(ctx, d.pools)
+	if err != nil {
+		return nil, fmt.Errorf("优选候选: %w", err)
+	}
 	for _, n := range items {
 		if d.pools[edgeMembershipPoolID(n)] != nil {
 			edgeNodeIDs = append(edgeNodeIDs, n.ID)
 		}
 	}
 	d.rates, d.rateErr = s.nodeRates(ctx, nodeIDs)
-	d.edgeRates, d.edgeRateErr = s.edgeRatesBatch(ctx, edgeNodeIDs)
+	d.edgeScores, err = s.readNodeEdgeGlobalScores(ctx, edgeNodeIDs)
+	if err != nil {
+		return nil, fmt.Errorf("优选评分: %w", err)
+	}
+	if len(items) > 0 {
+		d.coverageUsers, err = db.User.Query().Where(user.EnabledEQ(true)).All(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("订阅覆盖用户: %w", err)
+		}
+		d.coverageLinks, err = db.Link.Query().Where(link.EnabledEQ(true)).All(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("订阅覆盖链接: %w", err)
+		}
+		d.coverageLoaded = true
+	}
 	d.kv, err = s.Store.KV.MGet(ctx, d.observationKeys(items, rootExitIDs)...)
 	if err != nil {
 		return nil, fmt.Errorf("节点及出口观测: %w", err)
@@ -976,10 +1097,8 @@ func (d *nodeViewSnapshot) observationKeys(items []*ent.Node, rootExitIDs []int)
 	for _, n := range items {
 		keys[reachKey(n.ID)], keys[nodeTestKey(n.ID)] = true, true
 		if p := d.pools[edgeMembershipPoolID(n)]; p != nil {
-			for _, e := range p.Entries {
-				if e.Enabled {
-					keys[nodeEdgeTestKey(n.ID, e.ID)] = true
-				}
+			for _, cand := range d.candidates[p.ID] {
+				keys[nodeEdgeTestKey(n.ID, cand.Code)] = true
 			}
 		}
 	}
@@ -1410,6 +1529,10 @@ func (s *Server) createNodeNow(c *gin.Context) {
 	g, err := s.Store.Ent.Gate.Get(ctx, req.GateID)
 	if err != nil || g.Status != gate.StatusActive {
 		failure(c, 404, "gate_not_found")
+		return
+	}
+	if g.Role == gate.RoleScout {
+		failure(c, 400, "scout_gate_cannot_host_nodes")
 		return
 	}
 	if role == string(node.RoleRelay) {
@@ -1868,8 +1991,13 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		warnings = append(warnings, "配置尚未下发，请重试应用")
 	}
 	if !req.SkipProbe {
-		if err = s.queueNodeProbe(ctx, n, c.GetInt("user_id")); err != nil {
-			warnings = append(warnings, "实测排队失败，请在节点详情重试")
+		if !hasNodeEdgePool(n) || n.EdgeMode == "edge+direct" {
+			if err = s.queueNodeProbe(ctx, n, c.GetInt("user_id")); err != nil {
+				warnings = append(warnings, "实测排队失败，请在节点详情重试")
+			}
+		}
+		if hasNodeEdgePool(n) {
+			s.startCFNodeFirstProbe(context.WithoutCancel(ctx), n.ID, c.GetInt("user_id"))
 		}
 	}
 	go s.checkAfterApplied(context.WithoutCancel(ctx), n.ID, g.ID)

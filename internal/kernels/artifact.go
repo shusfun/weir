@@ -10,10 +10,72 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/shusfun/weir/internal/fetch"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+type kernelFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	sum     string
+	err     error
+}
+
+var kernelFlightState struct {
+	mu    sync.Mutex
+	calls map[string]*kernelFlight
+}
+
+func doSingleflightKernel(ctx context.Context, cacheDir, sha string, fn func(context.Context) (string, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	key := filepath.Clean(cacheDir) + ":" + sha
+
+	kernelFlightState.mu.Lock()
+	if kernelFlightState.calls == nil {
+		kernelFlightState.calls = make(map[string]*kernelFlight)
+	}
+	flight, exists := kernelFlightState.calls[key]
+	if !exists {
+		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		flight = &kernelFlight{
+			done:   make(chan struct{}),
+			cancel: cancel,
+		}
+		kernelFlightState.calls[key] = flight
+		go func() {
+			sum, err := fn(runCtx)
+			cancel()
+			kernelFlightState.mu.Lock()
+			flight.sum, flight.err = sum, err
+			delete(kernelFlightState.calls, key)
+			kernelFlightState.mu.Unlock()
+			close(flight.done)
+		}()
+	}
+	flight.waiters++
+	kernelFlightState.mu.Unlock()
+
+	defer func() {
+		kernelFlightState.mu.Lock()
+		flight.waiters--
+		if flight.waiters == 0 {
+			flight.cancel()
+		}
+		kernelFlightState.mu.Unlock()
+	}()
+
+	select {
+	case <-flight.done:
+		return flight.sum, flight.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
 
 // ResolveArtifact reads only release metadata; it never downloads an archive.
 func (f Fetcher) ResolveArtifact(ctx context.Context, kernel, version, arch string) (contracts.KernelArtifact, error) {
@@ -78,22 +140,24 @@ func (f Fetcher) FetchArtifact(ctx context.Context, artifact contracts.KernelArt
 		relay = f.Relay(canonical, artifact.SHA256, artifact.Size, maxDownload)
 	}
 	destination := filepath.Join(f.Cache.Dir, ".downloads", artifact.SHA256)
-	if err := fetch.Download(ctx, fetch.Request{URLs: artifact.URLs, Sources: relay, Dest: destination, SHA256: artifact.SHA256, MaxSize: artifact.Size, HTTP: f.HTTP, OnProgress: f.Progress, OnStep: f.Step, Log: f.Log}); err != nil {
-		return "", err
-	}
-	archive, err := os.ReadFile(destination)
-	if err != nil {
-		return "", err
-	}
-	binary, err := ExtractArtifact(artifact, archive)
-	if err != nil {
-		return "", err
-	}
-	sum, err := f.Cache.Put(artifact.Kernel, artifact.Version, artifact.Arch, binary)
-	if err == nil {
-		_ = os.Remove(destination)
-	}
-	return sum, err
+	return doSingleflightKernel(ctx, f.Cache.Dir, artifact.SHA256, func(runCtx context.Context) (string, error) {
+		if err := fetch.Download(runCtx, fetch.Request{URLs: artifact.URLs, Sources: relay, Dest: destination, SHA256: artifact.SHA256, MaxSize: artifact.Size, HTTP: f.downloadHTTPClient(runCtx), OnProgress: f.Progress, OnStep: f.Step, Log: f.Log}); err != nil {
+			return "", err
+		}
+		archive, err := os.ReadFile(destination)
+		if err != nil {
+			return "", err
+		}
+		binary, err := ExtractArtifact(artifact, archive)
+		if err != nil {
+			return "", err
+		}
+		sum, err := f.Cache.Put(artifact.Kernel, artifact.Version, artifact.Arch, binary)
+		if err == nil {
+			_ = os.Remove(destination)
+		}
+		return sum, err
+	})
 }
 
 func ValidateLinuxBinary(binary []byte, arch string) error {

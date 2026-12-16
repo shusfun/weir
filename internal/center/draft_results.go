@@ -36,7 +36,7 @@ type draftResult struct {
 }
 
 func (s *Server) recordDraft(ctx context.Context, d *Draft, status, reason string, nodes, gates []int) {
-	if d.Source != "dsh" {
+	if d.Origin != DraftOriginAdminChat {
 		return
 	}
 	r := draftResult{ID: d.ID, Drawer: d.Drawer, Status: status, Reason: redact(reason), At: time.Now().UTC(), NodeIDs: nodes, GateIDs: gates}
@@ -130,7 +130,7 @@ func (s *Server) withdrawDraft(ctx context.Context, id string) error {
 		return errors.New("没有这份草稿，或它已经确认、放弃或过期")
 	}
 	_, drawer, _ := s.activeContext(ctx)
-	if d.Source != "dsh" || d.Drawer != drawer {
+	if d.Origin != DraftOriginAdminChat || d.Drawer != drawer {
 		return errors.New("这份草稿不是这个会话提交的")
 	}
 	if _, applying, _ := s.Store.KV.Get(ctx, draftApplying+d.ID); applying {
@@ -141,6 +141,6 @@ func (s *Server) withdrawDraft(ctx context.Context, id string) error {
 	}
 	s.notifyConsole("drafts", "")
 	s.recordDraft(ctx, d, draftWithdrawn, "", nil, nil)
-	_, _ = s.Store.Ent.Audit.Create().SetAction("ai.withdraw").SetTarget("dsh " + d.ID).SetResult("ok").Save(ctx)
+	_, _ = s.Store.Ent.Audit.Create().SetAction("ai.withdraw").SetTarget(string(d.Origin) + " " + d.ID).SetResult("ok").Save(ctx)
 	return nil
 }

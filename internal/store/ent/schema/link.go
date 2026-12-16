@@ -18,6 +18,8 @@ func (Link) Fields() []ent.Field {
 		field.Int("user_id"),
 		field.String("name").MaxLen(100).Default(""),
 		field.String("token").Unique(),
+		field.String("last_bucket_id").MaxLen(64).Optional().Default(""),
+		field.String("edge_link_tag").MaxLen(32).Optional().Nillable(),
 		field.Bool("all_nodes").Default(true),
 		field.JSON("node_ids", []int{}).Optional(),
 		field.JSON("chain_ids", []int{}).Optional(),

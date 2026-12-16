@@ -12,6 +12,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -48,9 +49,23 @@ func (s *Server) userNodeIDs(ctx context.Context, u *ent.User) (map[int]*ent.Nod
 	if err != nil {
 		return nil, err
 	}
+	gateIDs := make([]int, 0, len(nodes))
+	for _, n := range nodes {
+		gateIDs = append(gateIDs, n.GateID)
+	}
+	nonScout := map[int]bool{}
+	if ids := dedupe(gateIDs); len(ids) > 0 {
+		gs, gErr := s.Store.Ent.Gate.Query().Where(gate.IDIn(ids...), gate.RoleNEQ(gate.RoleScout)).All(ctx)
+		if gErr != nil {
+			return nil, gErr
+		}
+		for _, g := range gs {
+			nonScout[g.ID] = true
+		}
+	}
 	out := make(map[int]*ent.Node, len(nodes))
 	for _, n := range nodes {
-		if clientAuthorizableNode(n) {
+		if clientAuthorizableNode(n) && nonScout[n.GateID] {
 			out[n.ID] = n
 		}
 	}
@@ -153,17 +168,9 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 	}
 	type want struct {
 		linkID, nodeID, chainID int
-		protocol, edge          string
+		protocol                string
 	}
 	desired := map[string]want{}
-	pools := map[int]*ent.EdgePool{}
-	for id, n := range nodes {
-		p, err := s.nodeEdgePool(ctx, n)
-		if err != nil {
-			return nil, err
-		}
-		pools[id] = p
-	}
 	existing, err := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.InternalEQ(false)).All(ctx)
 	if err != nil {
 		return nil, err
@@ -176,17 +183,7 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 	}
 	add := func(lid, cid int, n *ent.Node) {
 		base := credKey(lid, n.ID, cid)
-		if n.EdgeMode != "edge" {
-			desired[base] = want{lid, n.ID, cid, n.Protocol, ""}
-		}
-		if p := pools[n.ID]; p != nil {
-			for _, e := range p.Entries {
-				key := base + "/" + e.ID
-				if e.Enabled || existingKeys[key] {
-					desired[key] = want{lid, n.ID, cid, n.Protocol, e.ID}
-				}
-			}
-		}
+		desired[base] = want{lid, n.ID, cid, n.Protocol}
 	}
 	// WireGuard 没有按用户的流量统计，Gate 无法执行额度：只给不限额度的用户发凭据。
 	wgBlocked := func(protocol string) bool { return protocol == "wireguard" && !u.Unlimited }
@@ -228,11 +225,7 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 	sort.Ints(ids)
 	for _, id := range ids {
 		n := nodes[id]
-		part := []any{n.ID, n.GateID, n.Protocol}
-		if p := pools[id]; p != nil {
-			part = append(part, n.EdgeMode, p.ID, p.Revision)
-		}
-		nodeProjection = append(nodeProjection, part)
+		nodeProjection = append(nodeProjection, []any{n.ID, n.GateID, n.Protocol, n.EdgeMode, edgeMembershipPoolID(n)})
 	}
 	projection = version([]any{projection, linkProjection, chainProjection, nodeProjection})
 	stateKey := itoa(uid)
@@ -324,7 +317,7 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		revokedByReason := map[string][]*ent.Credential{}
 		var revokeReasons []string
 		for _, c := range toRevoke {
-			reason := s.inferSyncRevokeReason(ctx, u, c, linksByID, chainsByID, nodes, extraNodes, pools, now)
+			reason := s.inferSyncRevokeReason(ctx, u, c, linksByID, chainsByID, nodes, extraNodes, now)
 			if _, seen := revokedByReason[reason]; !seen {
 				revokeReasons = append(revokeReasons, reason)
 			}
@@ -343,9 +336,6 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 			SetStatsKey(newStatsKey()).SetUUID(id).SetPassword(password)
 		if w.chainID != 0 {
 			create.SetChainID(w.chainID)
-		}
-		if w.edge != "" {
-			create.SetEdgeEntryID(w.edge)
 		}
 		saved, err := create.Save(ctx)
 		if err != nil {
@@ -371,7 +361,6 @@ func (s *Server) inferSyncRevokeReason(
 	chainsByID map[int]*ent.Chain,
 	authNodes map[int]*ent.Node,
 	extraNodes map[int]*ent.Node,
-	pools map[int]*ent.EdgePool,
 	now time.Time,
 ) string {
 	var lk *ent.Link
@@ -422,13 +411,6 @@ func (s *Server) inferSyncRevokeReason(
 	if lk != nil && !lk.AllNodes && c.ChainID == nil && !contains(lk.NodeIds, c.NodeID) {
 		return credRevokeNodeUnauthorized
 	}
-	if eid := edgeID(c); eid != "" {
-		if _, ok := edgeEntry(pools[c.NodeID], eid); !ok {
-			return credRevokeEdgeEntryRemoved
-		}
-	} else if n.EdgeMode == "edge" {
-		return credRevokeEdgeEntryRemoved
-	}
 	return credRevokePlanChanged
 }
 
@@ -440,11 +422,7 @@ func userCredentialKey(c *ent.Credential) string {
 	if c.ChainID != nil {
 		cid = *c.ChainID
 	}
-	key := credKey(lid, c.NodeID, cid)
-	if id := edgeID(c); id != "" {
-		key += "/" + id
-	}
-	return key
+	return credKey(lid, c.NodeID, cid)
 }
 
 func (s *Server) gatesOf(ctx context.Context, nodeIDs map[int]bool) ([]int, error) {
@@ -459,11 +437,22 @@ func (s *Server) gatesOf(ctx context.Context, nodeIDs map[int]bool) ([]int, erro
 	if err != nil {
 		return nil, err
 	}
-	seen, out := map[int]bool{}, []int{}
+	gateIDs := make([]int, 0, len(nodes))
 	for _, n := range nodes {
-		if !seen[n.GateID] {
-			seen[n.GateID] = true
-			out = append(out, n.GateID)
+		gateIDs = append(gateIDs, n.GateID)
+	}
+	if len(gateIDs) == 0 {
+		return nil, nil
+	}
+	gs, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(dedupe(gateIDs)...), gate.RoleNEQ(gate.RoleScout)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen, out := map[int]bool{}, []int{}
+	for _, g := range gs {
+		if !seen[g.ID] {
+			seen[g.ID] = true
+			out = append(out, g.ID)
 		}
 	}
 	return out, nil

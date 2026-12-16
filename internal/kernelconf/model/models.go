@@ -29,6 +29,7 @@ type Inbound struct {
 	Remark                string   `json:"remark"`
 	Protocol              string   `json:"protocol"`
 	Core                  string   `json:"core"`
+	Listen                string   `json:"listen,omitempty"`
 	Port                  int      `json:"port"`
 	Network               string   `json:"network"`
 	Security              string   `json:"security"`

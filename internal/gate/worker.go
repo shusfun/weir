@@ -84,13 +84,42 @@ func workerCapabilities() contracts.CapabilityDocument {
 	if runtime.GOOS == "linux" {
 		features[contracts.ConfigFirewall] = 1
 	}
-	return contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: buildinfo.Version, Arch: runtime.GOARCH, OS: runtime.GOOS, Tasks: tasks, ConfigFeatures: features}
+	return contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: buildinfo.Version, Arch: runtime.GOARCH, OS: runtime.GOOS, Role: contracts.GateRoleGate, Tasks: tasks, ConfigFeatures: features}
+}
+
+func workerCapabilitiesForRole(role string) contracts.CapabilityDocument {
+	if contracts.EffectiveGateRole(role) != contracts.GateRoleScout {
+		return workerCapabilities()
+	}
+	tasks := map[string]int{
+		contracts.TaskEdgeDiscover:     contracts.TaskSchemaVersion(contracts.TaskEdgeDiscover),
+		contracts.TaskEdgeMeasure:      contracts.TaskSchemaVersion(contracts.TaskEdgeMeasure),
+		contracts.TaskTraceRead:        contracts.TaskSchemaVersion(contracts.TaskTraceRead),
+		contracts.ActionReleaseReplace: contracts.TaskSchemaVersion(contracts.ActionReleaseReplace),
+	}
+	return contracts.CapabilityDocument{
+		Protocol: contracts.AgentProtocol,
+		Version:  buildinfo.Version,
+		Arch:     runtime.GOARCH,
+		OS:       runtime.GOOS,
+		Role:     contracts.GateRoleScout,
+		Tasks:    tasks,
+	}
+}
+
+func (a *Agent) effectiveCapabilities() contracts.CapabilityDocument {
+	if a.isScout() {
+		return workerCapabilitiesForRole(contracts.GateRoleScout)
+	}
+	caps := a.workerCapabilities()
+	caps.Role = contracts.GateRoleGate
+	return caps
 }
 
 func (a *Agent) workerLoop(ctx context.Context) {
 	ctx, cancelLoop := context.WithCancel(ctx)
 	w := &workerRunner{running: map[string]context.CancelFunc{}}
-	caps := a.workerCapabilities()
+	caps := a.effectiveCapabilities()
 	capsJSON, _ := json.Marshal(caps)
 	sendCaps := true
 	var applyWG sync.WaitGroup
@@ -102,7 +131,7 @@ func (a *Agent) workerLoop(ctx context.Context) {
 	applying := false
 	defer func() { cancelLoop(); w.stop(); applyWG.Wait() }()
 	for ctx.Err() == nil {
-		currentCaps := a.workerCapabilities()
+		currentCaps := a.effectiveCapabilities()
 		currentCapsJSON, _ := json.Marshal(currentCaps)
 		if string(currentCapsJSON) != string(capsJSON) {
 			caps, capsJSON, sendCaps = currentCaps, currentCapsJSON, true
@@ -161,7 +190,9 @@ func (a *Agent) workerLoop(ctx context.Context) {
 				cancel()
 			}
 		}
-		if reply.Config != nil && reply.Config.CertOnly {
+		if reply.Config != nil && a.isScout() {
+			log.Printf("scout role ignores proxy config revision=%d", reply.Config.Revision)
+		} else if reply.Config != nil && reply.Config.CertOnly {
 			if err = a.ensureCerts(ctx, *reply.Config); err != nil {
 				log.Printf("cert sync: %v", err)
 			} else if _, err = a.center.call(ctx, "POST", "/agent/state", contracts.GateState{AppliedRevision: a.appliedRevision(), CertSynced: true}, nil); err != nil {
@@ -171,8 +202,7 @@ func (a *Agent) workerLoop(ctx context.Context) {
 			}
 			sleep(ctx, time.Second)
 			continue
-		}
-		if reply.Config != nil {
+		} else if reply.Config != nil {
 			applyMu.Lock()
 			if !applying {
 				applying = true
@@ -202,7 +232,7 @@ func (a *Agent) workerLoop(ctx context.Context) {
 		}
 		// An unapplied revision is returned immediately. Pace retries while an
 		// application is running rather than opening a busy poll loop.
-		if reply.Config != nil {
+		if reply.Config != nil && !a.isScout() {
 			sleep(ctx, time.Second)
 		}
 	}
@@ -234,6 +264,11 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 	// Validate the lease immediately before work, including an operation that
 	// could stop this process (uninstall/update).
 	if _, err := a.center.call(ctx, "POST", "/agent/tasks/"+t.ID+"/renew", u, nil); err != nil {
+		return
+	}
+	if a.isScout() && !isScoutAllowedTask(t.Kind) {
+		u.Error = &contracts.TaskError{Code: "scout_task_forbidden", Origin: "gate.executeTask"}
+		_, _ = a.center.call(ctx, "POST", "/agent/tasks/"+t.ID+"/result", u, nil)
 		return
 	}
 	journal := filepath.Join(a.P.Data, "tasks", t.ID+".json")
@@ -354,6 +389,20 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 			_ = json.Unmarshal(raw, &result.Result)
 		} else {
 			result.Error = networkErrorCode(e)
+		}
+	} else if err == nil && t.Kind == contracts.TaskEdgeDiscover {
+		raw, e := a.runEdgeDiscoverTask(ctx, t.Payload)
+		err = e
+		if e == nil {
+			result.OK = true
+			_ = json.Unmarshal(raw, &result.Result)
+		}
+	} else if err == nil && t.Kind == contracts.TaskEdgeMeasure {
+		raw, e := a.runEdgeMeasureTask(ctx, t.Payload)
+		err = e
+		if e == nil {
+			result.OK = true
+			_ = json.Unmarshal(raw, &result.Result)
 		}
 	} else if err == nil {
 		result = a.runAction(ctx, contracts.Action{Kind: t.Kind, Payload: payload, ExpiresAt: t.Deadline})

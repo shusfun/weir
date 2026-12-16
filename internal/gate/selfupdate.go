@@ -135,8 +135,9 @@ func (a *Agent) manualUpdate(ctx context.Context, rel contracts.ReleaseTarget) e
 	}
 }
 
-// selfUpdate 先按中心给的地址从 GitHub（或镜像）下载发布包，校验后取出 weir；没有地址或都失败时改从中心下载，
-// 再交给辅助程序替换（辅助程序随后重启本服务）。失败原因写进状态随心跳上报，VPS 卡片上能看到，不只留在本机日志。
+// selfUpdate 先按中心给的地址从 GitHub（或镜像）下载发布包，校验后取出 weir 落盘；
+// 没有地址或都失败时，必须携带 rel.CenterSHA256 才经 Range/206 从中心流式落盘回源，
+// 再通过文件路径流式交给辅助程序替换（辅助程序随后重启本服务）。失败原因写进状态随心跳上报。
 func (a *Agent) selfUpdate(ctx context.Context, rel contracts.ReleaseTarget) error {
 	release, err := a.downloads.acquire(ctx, false)
 	if err != nil {
@@ -156,36 +157,72 @@ func (a *Agent) selfUpdate(ctx context.Context, rel contracts.ReleaseTarget) err
 	if !safeVer.MatchString(version) {
 		return fail("版本号无效")
 	}
+	dir := filepath.Join(a.P.Data, "update")
+	pkgName := "weir-" + version + ".tar.gz"
+	binName := "weir-" + version + ".bin"
+	if err := releasefiles.DownloadDir(dir, pkgName); err != nil {
+		return fail("准备更新目录失败：" + err.Error())
+	}
+	a.cleanupUpdateDownloads(ctx, version, map[string]bool{
+		pkgName:           true,
+		pkgName + ".part": true,
+		binName:           true,
+		binName + ".part": true,
+	})
+	binPath := filepath.Join(dir, binName)
+	defer os.Remove(binPath)
+
 	a.setUpdateStatus(&contracts.SelfUpdateStatus{Version: version, State: "downloading", At: time.Now().UTC()})
 	var reasons []string
-	var data []byte
-	if len(rel.URLs) > 0 && len(rel.SHA256) == 64 {
-		var err error
-		if data, err = a.releaseFromGitHub(ctx, rel); err != nil {
+	var binSum string
+	if len(rel.URLs) > 0 && isLowerHex64(rel.SHA256) {
+		sum, dlErr := a.releaseFromGitHub(ctx, rel, binPath)
+		if dlErr != nil {
 			if ctx.Err() != nil {
 				return fail("已取消")
 			}
-			reasons = append(reasons, "从 GitHub 下载失败："+err.Error())
+			reasons = append(reasons, "从 GitHub 下载失败："+dlErr.Error())
+		} else {
+			binSum = sum
 		}
 	}
-	if data == nil {
-		a.setUpdateStatus(&contracts.SelfUpdateStatus{Version: version, State: "downloading", Source: "中心", At: time.Now().UTC()})
-		got, sum, err := a.center.download(ctx, "/agent/release/"+version, "X-Release-SHA256")
+	if binSum == "" {
 		switch {
-		case err != nil:
-			reasons = append(reasons, "从中心下载程序失败："+err.Error())
-		case sumOf(got) != sum:
-			reasons = append(reasons, "从中心下载的程序与中心给的摘要不一致")
+		case !isLowerHex64(rel.CenterSHA256):
+			reasons = append(reasons, "从中心下载程序失败：中心未提供有效程序摘要（center_sha256）")
+		case rel.CenterSize < 0 || rel.CenterSize > releaseMaxSize:
+			reasons = append(reasons, "从中心下载程序失败：中心程序大小超出限制")
 		default:
-			data = got
+			maxSize := rel.CenterSize
+			if maxSize == 0 {
+				maxSize = releaseMaxSize
+			}
+			a.setUpdateStatus(&contracts.SelfUpdateStatus{Version: version, State: "downloading", Source: "中心", At: time.Now().UTC()})
+			dlErr := a.center.downloadFileWithOptions(ctx, "/agent/release/"+version, rel.CenterSHA256, maxSize, binPath,
+				func(p fetch.Progress) {
+					a.setUpdateStatus(&contracts.SelfUpdateStatus{Version: version, State: "downloading", Done: p.Done, Total: p.Total, Speed: p.Speed, Source: "中心", At: time.Now().UTC()})
+				},
+				func(s string) { log.Printf("self update %s (center): %s", version, s) },
+			)
+			if dlErr != nil {
+				if ctx.Err() != nil {
+					return fail("已取消")
+				}
+				reasons = append(reasons, "从中心下载程序失败："+dlErr.Error())
+			} else if st, statErr := os.Stat(binPath); statErr != nil || (rel.CenterSize > 0 && st.Size() != rel.CenterSize) {
+				_ = os.Remove(binPath)
+				reasons = append(reasons, "从中心下载的程序大小与清单不一致")
+			} else {
+				binSum = rel.CenterSHA256
+			}
 		}
 	}
-	if data == nil {
+	if binSum == "" {
 		return fail(strings.Join(reasons, "；"))
 	}
 	a.setUpdateStatus(&contracts.SelfUpdateStatus{Version: version, State: "replacing", At: time.Now().UTC()})
 	started := time.Now()
-	if err := a.replace(ctx, version, sumOf(data), data); err != nil {
+	if err := a.replaceFile(ctx, version, binSum, binPath); err != nil {
 		return fail("替换程序失败：" + err.Error())
 	}
 	if filepath.Clean(a.P.Root) == "/opt/weir" {
@@ -222,29 +259,30 @@ func (a *Agent) selfUpdate(ctx context.Context, rel contracts.ReleaseTarget) err
 	return nil
 }
 
-// replace 交给辅助程序替换程序（测试中替换）。
-func (a *Agent) replace(ctx context.Context, version, sum string, data []byte) error {
+// replaceFile 交给辅助程序替换程序（测试中可通过 replaceFn 拦截）。
+func (a *Agent) replaceFile(ctx context.Context, version, sum, binPath string) error {
 	if err := a.checkExecutionLease(ctx); err != nil {
 		return err
 	}
 	if a.replaceFn != nil {
+		data, err := os.ReadFile(binPath)
+		if err != nil {
+			return err
+		}
 		return a.replaceFn(ctx, version, sum, data)
 	}
-	return a.helper.Release(ctx, version, sum, data)
+	return a.helper.ReleaseFile(ctx, version, sum, binPath)
 }
 
-// releaseFromGitHub 下载发布包到 <数据目录>/update/（断点保留，下次续传），按官方摘要与包内 SHA256SUMS 校验，返回 weir。
-func (a *Agent) releaseFromGitHub(ctx context.Context, rel contracts.ReleaseTarget) ([]byte, error) {
+// releaseFromGitHub 下载发布包到 <数据目录>/update/（断点保留，下次续传），按官方摘要与包内 SHA256SUMS 校验后，
+// 将 weir 原子写入 binPath，返回程序 SHA256。
+func (a *Agent) releaseFromGitHub(ctx context.Context, rel contracts.ReleaseTarget, binPath string) (string, error) {
 	urls, err := a.githubURLs(rel.URLs)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	dir := filepath.Join(a.P.Data, "update")
+	dir := filepath.Dir(binPath)
 	name := "weir-" + rel.Version + ".tar.gz"
-	if err := releasefiles.DownloadDir(dir, name); err != nil {
-		return nil, err
-	}
-	a.cleanupUpdateDownloads(ctx, rel.Version, map[string]bool{name: true, name + ".part": true})
 	dest := filepath.Join(dir, name)
 	err = fetch.Download(ctx, fetch.Request{URLs: urls, Dest: dest, SHA256: rel.SHA256, MaxSize: releaseMaxSize, HTTP: a.externalHTTP(),
 		OnProgress: func(p fetch.Progress) {
@@ -252,25 +290,33 @@ func (a *Agent) releaseFromGitHub(ctx context.Context, rel contracts.ReleaseTarg
 		},
 		Log: func(s string) { log.Printf("self update %s: %s", rel.Version, s) }})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	pkg, err := os.ReadFile(dest)
 	if removeErr := os.Remove(dest); removeErr != nil {
 		log.Printf("WARN self update cleanup trace=%s version=%s error=%q", releasefiles.Trace(ctx), rel.Version, removeErr)
 	}
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	files, err := ghrelease.VerifiedPackage(pkg)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return files["weir"], nil
+	weir := files["weir"]
+	if err := os.WriteFile(binPath+".part", weir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(binPath+".part", binPath); err != nil {
+		_ = os.Remove(binPath + ".part")
+		return "", err
+	}
+	return sumOf(weir), nil
 }
 
 func (a *Agent) cleanupUpdateDownloads(ctx context.Context, version string, keep map[string]bool) {
 	stats, err := releasefiles.Prune(filepath.Join(a.P.Data, "update"), keep, func(n string) bool {
-		return strings.HasPrefix(n, "weir-") && (strings.HasSuffix(n, ".tar.gz") || strings.HasSuffix(n, ".tar.gz.part"))
+		return strings.HasPrefix(n, "weir-") && (strings.HasSuffix(n, ".tar.gz") || strings.HasSuffix(n, ".tar.gz.part") || strings.HasSuffix(n, ".bin") || strings.HasSuffix(n, ".bin.part"))
 	}, nil)
 	if err != nil {
 		log.Printf("WARN self update cleanup trace=%s version=%s %s error=%q", releasefiles.Trace(ctx), version, stats, err)

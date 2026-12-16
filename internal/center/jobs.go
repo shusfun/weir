@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/http"
 	"runtime/debug"
 	"sort"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/fetch"
+	"github.com/shusfun/weir/internal/kernels"
+	"github.com/shusfun/weir/internal/netbudget"
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
@@ -85,6 +88,7 @@ type jobManager struct {
 	jobs   map[string]*jobEntry
 	rev    uint64
 	notify chan struct{}
+	pacer  func(context.Context) *netbudget.Pacer
 }
 
 // jobSpec 描述要启动的任务。Owner 为 0 时只有管理员能看；CancelMsg 是取消后显示的说明。
@@ -182,9 +186,18 @@ func (r JobRun) Commit() bool {
 	return true
 }
 
-// Download 用任务的进度与日志执行一次下载。
+// Download 用任务的进度与日志执行一次下载，并共享中心全局带宽 Pacer。
 func (r JobRun) Download(ctx context.Context, req fetch.Request) error {
 	req.OnProgress, req.OnStep, req.Log = r.Progress, r.Stage, r.Log
+	if r.m != nil && r.m.pacer != nil {
+		if p := r.m.pacer(ctx); p != nil {
+			base := req.HTTP
+			if base == nil {
+				base = &http.Client{}
+			}
+			req.HTTP = p.Client(base)
+		}
+	}
 	return fetch.Download(ctx, req)
 }
 
@@ -250,7 +263,12 @@ func (m *jobManager) StartWith(spec jobSpec, run func(context.Context, JobRun) (
 					err = errors.New("中心内部错误，见中心日志（任务 " + spec.ID + "）")
 				}
 			}()
-			res, err = run(ctx, JobRun{m: m, e: e})
+			var pacer *netbudget.Pacer
+			if m.pacer != nil {
+				pacer = m.pacer(ctx)
+			}
+			runCtx := kernels.WithPacer(ctx, pacer)
+			res, err = run(runCtx, JobRun{m: m, e: e})
 		}()
 		now := time.Now().UTC()
 		m.mu.Lock()

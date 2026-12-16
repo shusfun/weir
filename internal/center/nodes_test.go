@@ -420,7 +420,7 @@ func TestNodeEdgePortAllocationAndConflictRecovery(t *testing.T) {
 	ctx := t.Context()
 	g := s.Store.Ent.Gate.GetX(ctx, int(fake.id))
 	cert := s.Store.Ent.Certificate.Create().SetName("test cert").SetDomain("origin.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
-	pool := s.Store.Ent.EdgePool.Create().SetName("优选池").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
+	pool := s.Store.Ent.EdgePool.Create().SetName("优选池").SaveX(ctx)
 	const path = "/api/v1/admin/nodes"
 	mustJSON(t, admin, "POST", path, map[string]any{"gate_id": g.ID, "preset": "ss2022", "port": 2053, "skip_probe": true}, 200)
 	g.Update().SetListeningPorts([]map[string]any{{"port": 8443}}).ExecX(ctx)
@@ -460,8 +460,8 @@ func TestNodeLegacyEdgePortCanBeDisabledAndMigrated(t *testing.T) {
 	s, admin, fake := setupGate(t)
 	ctx := t.Context()
 	cert := s.Store.Ent.Certificate.Create().SetName("test cert").SetDomain("origin.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
-	pool := s.Store.Ent.EdgePool.Create().SetName("旧优选池").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
-	to := s.Store.Ent.EdgePool.Create().SetName("另一个优选池").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
+	pool := s.Store.Ent.EdgePool.Create().SetName("旧优选池").SaveX(ctx)
+	to := s.Store.Ent.EdgePool.Create().SetName("另一个优选池").SaveX(ctx)
 	const nodes = "/api/v1/admin/nodes"
 	created := mustJSON(t, admin, "POST", nodes, map[string]any{"gate_id": int(fake.id), "preset": "vless-grpc-tls", "cert_id": cert.ID, "port": 2053, "skip_probe": true,
 		"edge_mode": "edge+direct", "edge_pool_id": pool.ID, "settings": map[string]any{"cdn_host": "cdn.example.test"}}, 200)

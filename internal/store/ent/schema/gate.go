@@ -17,6 +17,7 @@ func (Gate) Fields() []ent.Field {
 		field.String("name").MaxLen(100),
 		field.String("public_key").Unique(),
 		field.Enum("status").Values("active", "revoked").Default("active"),
+		field.Enum("role").Values("gate", "scout").Default("gate"),
 		field.String("public_host").MaxLen(255).Default(""),
 		// center_url 是 Gate 心跳里报告的、它正在连接的中心地址；与中心记录的公共地址不同即「待切换」。
 		field.String("center_url").MaxLen(255).Default(""),

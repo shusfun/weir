@@ -28,16 +28,36 @@ func (s *Server) subRoutes(r *gin.Engine, ready *gin.RouterGroup) {
 	r.GET("/sub/:token/info", s.subInfo)
 	r.GET("/sub/:token/provider/:key", s.serveProvider)
 	ready.GET("/sub-info/:token", s.subInfo)
+	s.edgeObsRoutes(ready)
+}
+
+type subClientIPKey struct{}
+
+func withSubscriptionClientIP(ctx context.Context, ip string) context.Context {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, subClientIPKey{}, ip)
+}
+
+func subscriptionClientIPFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	ip, _ := ctx.Value(subClientIPKey{}).(string)
+	return ip
 }
 
 // Entry 是订阅里的一个节点：自有节点或用户自建链式代理，各带本链接独立的凭据。
 type Entry struct {
-	Ref         string `json:"ref"`
-	Name        string `json:"name"`
-	NodeID      int    `json:"node_id"`
-	ChainID     int    `json:"chain_id,omitempty"`
-	EdgeEntryID string `json:"edge_entry_id,omitempty"`
-	Chained     bool   `json:"chained"`
+	Ref               string `json:"ref"`
+	Name              string `json:"name"`
+	NodeID            int    `json:"node_id"`
+	ChainID           int    `json:"chain_id,omitempty"`
+	EdgeCandidateCode string `json:"edge_candidate_code,omitempty"`
+	Shadow            bool   `json:"shadow,omitempty"`
+	Chained           bool   `json:"chained"`
 	Protocol    string `json:"protocol"`
 	Type        string `json:"type"` // 代理页的类型（协议方案）
 	Host        string `json:"host"`
@@ -66,8 +86,8 @@ func certPins(certPEM string) (string, string) {
 
 // shareLink 生成节点的标准节点链接；参数与入站配置一致，自签证书时附带指纹固定。
 type subscriptionDial struct {
-	server, sni, host, authority string
-	stripPin                     bool
+	server, sni, host, authority, path, serviceName string
+	stripPin                                        bool
 }
 
 func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name string, cert *ent.Certificate) (string, error) {
@@ -90,19 +110,25 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 	transport := func() {
 		q.Set("type", n.Network)
 		if n.Network == "ws" {
-			q.Set("path", nodeSetting(st, "ws_path"))
+			q.Set("path", firstNonEmpty(dial.path, nodeSetting(st, "ws_path")))
 			if h := firstNonEmpty(dial.host, nodeSetting(st, "ws_host")); h != "" {
 				q.Set("host", h)
 			}
 		}
+		if n.Network == "httpupgrade" {
+			q.Set("path", firstNonEmpty(dial.path, nodeSetting(st, "httpupgrade_path"), nodeSetting(st, "ws_path"), "/"))
+			if h := firstNonEmpty(dial.host, nodeSetting(st, "httpupgrade_host"), nodeSetting(st, "ws_host")); h != "" {
+				q.Set("host", h)
+			}
+		}
 		if n.Network == "grpc" {
-			q.Set("serviceName", nodeSetting(st, "grpc_service_name"))
+			q.Set("serviceName", firstNonEmpty(dial.serviceName, nodeSetting(st, "grpc_service_name")))
 			if authority := firstNonEmpty(dial.authority, sni); authority != "" && n.Security == "tls" {
 				q.Set("authority", authority)
 			}
 		}
 		if n.Network == "xhttp" {
-			q.Set("path", firstNonEmpty(nodeSetting(st, "xhttp_path"), "/"))
+			q.Set("path", firstNonEmpty(dial.path, nodeSetting(st, "xhttp_path"), "/"))
 			q.Set("mode", firstNonEmpty(nodeSetting(st, "xhttp_mode"), "stream-one"))
 			if h := firstNonEmpty(dial.host, nodeSetting(st, "xhttp_host"), nodeSetting(st, "xhttp-host"), nodeSetting(st, "host")); h != "" {
 				q.Set("host", h)
@@ -137,10 +163,14 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 		transport()
 		return "trojan://" + url.PathEscape(cred.Password) + "@" + addr + "?" + q.Encode() + frag, nil
 	case "vmess":
+		vmessPath := firstNonEmpty(dial.path, nodeSetting(st, "ws_path"))
+		if n.Network == "httpupgrade" {
+			vmessPath = firstNonEmpty(dial.path, nodeSetting(st, "httpupgrade_path"), nodeSetting(st, "ws_path"), "/")
+		}
 		doc := map[string]string{"v": "2", "ps": name, "add": host, "port": strconv.Itoa(nodePort(n)), "id": cred.UUID, "aid": "0", "scy": "auto", "net": n.Network, "type": "none",
-			"path": nodeSetting(st, "ws_path"), "host": firstNonEmpty(dial.host, nodeSetting(st, "ws_host")), "tls": "", "sni": "", "alpn": ""}
+			"path": vmessPath, "host": firstNonEmpty(dial.host, nodeSetting(st, "httpupgrade_host"), nodeSetting(st, "ws_host")), "tls": "", "sni": "", "alpn": ""}
 		if n.Network == "grpc" {
-			doc["path"] = nodeSetting(st, "grpc_service_name")
+			doc["path"] = firstNonEmpty(dial.serviceName, nodeSetting(st, "grpc_service_name"))
 		}
 		if n.Security == "tls" {
 			doc["tls"], doc["sni"], doc["alpn"] = "tls", sni, nodeSetting(st, "tls_alpn")
@@ -216,17 +246,22 @@ func firstNonEmpty(v ...string) string {
 // linkEntries 列出某条链接在订阅里输出的节点（停用的节点、链式代理不输出）。
 // 代理页的设置在这里生效：关掉的类型不输出；类型加了出口时，同一入口只输出经出口的那条，不再输出直连。
 func (s *Server) linkEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]Entry, error) {
-	es, err := s.selectSubscriptionEntries(ctx, u, l)
+	entries, _, err := s.linkEntriesWithBucket(ctx, u, l)
+	return entries, err
+}
+
+func (s *Server) linkEntriesWithBucket(ctx context.Context, u *ent.User, l *ent.Link) ([]Entry, string, error) {
+	es, bucketID, err := s.selectSubscriptionEntriesWithBucket(ctx, u, l)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	s.nameSubscriptionEntries(ctx, es)
 	entries := s.renderSubscriptionEntries(ctx, es)
 	external, err := s.catalogEntries(ctx, u, l)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return append(entries, external...), nil
+	return append(entries, external...), bucketID, nil
 }
 
 func (s *Server) linkByToken(ctx context.Context, token string) (*ent.Link, *ent.User, bool) {
@@ -299,18 +334,20 @@ func (s *Server) serveSub(c *gin.Context) {
 		return
 	}
 	delivery.stage = "plan"
-	entries, err := s.linkEntries(ctx, u, l)
+	planCtx := withSubscriptionClientIP(ctx, c.ClientIP())
+	entries, bucketID, err := s.linkEntriesWithBucket(planCtx, u, l)
 	if err != nil {
 		s.recordPull(c, l, target, "failed")
 		failInternal(c, 503, "subscription_unavailable", err)
 		return
 	}
-	p, err := s.planEntries(ctx, u, entries, true)
+	p, err := s.planEntries(planCtx, u, entries, true)
 	if err != nil {
 		s.recordPull(c, l, target, "failed")
 		failInternal(c, 503, "subscription_unavailable", err)
 		return
 	}
+	p.BucketID = bucketID
 	delivery.setRevision(p.Policy.Revision)
 	if len(p.Entries) == 0 {
 		s.recordPull(c, l, target, "failed")
@@ -348,6 +385,22 @@ func (s *Server) serveSub(c *gin.Context) {
 	_ = l.Update().SetLastUsedAt(time.Now()).Exec(ctx)
 	s.recordPull(c, l, target, "ok")
 	s.recordSubCheck(withTrace(ctx, c.GetString("request_id")), "link-"+itoa(l.ID), firstNonEmpty(l.Name, "订阅")+" · "+u.Email, target, body)
+	var offers []edgeOfferKey
+	for _, e := range p.Entries {
+		if e.EdgeCandidateCode != "" {
+			offers = append(offers, edgeOfferKey{nodeID: e.NodeID, code: e.EdgeCandidateCode})
+		}
+	}
+	if strings.EqualFold(target, "clash") || strings.EqualFold(target, "mihomo") {
+		for _, e := range p.ShadowEntries {
+			if e.EdgeCandidateCode != "" {
+				offers = append(offers, edgeOfferKey{nodeID: e.NodeID, code: e.EdgeCandidateCode})
+			}
+		}
+	}
+	if offerErr := s.recordEdgeOffers(ctx, u.ID, p.BucketID, offers, time.Now()); offerErr != nil {
+		s.tasks.note("edge-offer-record", offerErr)
+	}
 	delivery.members, delivery.stage = report.IncludedNodes, "delivered"
 	c.Data(200, contentType, body)
 }
@@ -372,16 +425,18 @@ func (s *Server) serveProvider(c *gin.Context) {
 		return
 	}
 	delivery.stage = "plan"
-	entries, err := s.linkEntries(ctx, u, l)
+	planCtx := withSubscriptionClientIP(ctx, c.ClientIP())
+	entries, bucketID, err := s.linkEntriesWithBucket(planCtx, u, l)
 	if err != nil {
 		failInternal(c, 503, "subscription_unavailable", err)
 		return
 	}
-	p, err := s.planEntries(ctx, u, entries, false)
+	p, err := s.planEntries(planCtx, u, entries, false)
 	if err != nil {
 		failInternal(c, 503, "subscription_unavailable", err)
 		return
 	}
+	p.BucketID = bucketID
 	delivery.setRevision(p.Policy.Revision)
 	plan, items := s.subPlan(ctx, p)
 	key := c.Param("key")

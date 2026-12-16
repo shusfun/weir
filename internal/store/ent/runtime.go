@@ -12,7 +12,11 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -193,42 +197,234 @@ func init() {
 	chain.DefaultCreatedAt = chainDescCreatedAt.Default.(func() time.Time)
 	credentialFields := schema.Credential{}.Fields()
 	_ = credentialFields
-	// credentialDescEdgeEntryID is the schema descriptor for edge_entry_id field.
-	credentialDescEdgeEntryID := credentialFields[1].Descriptor()
-	// credential.EdgeEntryIDValidator is a validator for the "edge_entry_id" field. It is called by the builders before save.
-	credential.EdgeEntryIDValidator = credentialDescEdgeEntryID.Validators[0].(func(string) error)
 	// credentialDescUUID is the schema descriptor for uuid field.
-	credentialDescUUID := credentialFields[6].Descriptor()
+	credentialDescUUID := credentialFields[5].Descriptor()
 	// credential.DefaultUUID holds the default value on creation for the uuid field.
 	credential.DefaultUUID = credentialDescUUID.Default.(string)
 	// credentialDescPassword is the schema descriptor for password field.
-	credentialDescPassword := credentialFields[7].Descriptor()
+	credentialDescPassword := credentialFields[6].Descriptor()
 	// credential.DefaultPassword holds the default value on creation for the password field.
 	credential.DefaultPassword = credentialDescPassword.Default.(string)
 	// credentialDescInternal is the schema descriptor for internal field.
-	credentialDescInternal := credentialFields[8].Descriptor()
+	credentialDescInternal := credentialFields[7].Descriptor()
 	// credential.DefaultInternal holds the default value on creation for the internal field.
 	credential.DefaultInternal = credentialDescInternal.Default.(bool)
 	// credentialDescPurpose is the schema descriptor for purpose field.
-	credentialDescPurpose := credentialFields[9].Descriptor()
+	credentialDescPurpose := credentialFields[8].Descriptor()
 	// credential.DefaultPurpose holds the default value on creation for the purpose field.
 	credential.DefaultPurpose = credentialDescPurpose.Default.(string)
 	// credentialDescMeterEpoch is the schema descriptor for meter_epoch field.
-	credentialDescMeterEpoch := credentialFields[12].Descriptor()
+	credentialDescMeterEpoch := credentialFields[11].Descriptor()
 	// credential.DefaultMeterEpoch holds the default value on creation for the meter_epoch field.
 	credential.DefaultMeterEpoch = credentialDescMeterEpoch.Default.(string)
 	// credentialDescMeterUp is the schema descriptor for meter_up field.
-	credentialDescMeterUp := credentialFields[13].Descriptor()
+	credentialDescMeterUp := credentialFields[12].Descriptor()
 	// credential.DefaultMeterUp holds the default value on creation for the meter_up field.
 	credential.DefaultMeterUp = credentialDescMeterUp.Default.(int64)
 	// credentialDescMeterDown is the schema descriptor for meter_down field.
-	credentialDescMeterDown := credentialFields[14].Descriptor()
+	credentialDescMeterDown := credentialFields[13].Descriptor()
 	// credential.DefaultMeterDown holds the default value on creation for the meter_down field.
 	credential.DefaultMeterDown = credentialDescMeterDown.Default.(int64)
 	// credentialDescCreatedAt is the schema descriptor for created_at field.
-	credentialDescCreatedAt := credentialFields[16].Descriptor()
+	credentialDescCreatedAt := credentialFields[15].Descriptor()
 	// credential.DefaultCreatedAt holds the default value on creation for the created_at field.
 	credential.DefaultCreatedAt = credentialDescCreatedAt.Default.(func() time.Time)
+	edgebucketuserFields := schema.EdgeBucketUser{}.Fields()
+	_ = edgebucketuserFields
+	// edgebucketuserDescCandidateCode is the schema descriptor for candidate_code field.
+	edgebucketuserDescCandidateCode := edgebucketuserFields[1].Descriptor()
+	// edgebucketuser.CandidateCodeValidator is a validator for the "candidate_code" field. It is called by the builders before save.
+	edgebucketuser.CandidateCodeValidator = func() func(string) error {
+		validators := edgebucketuserDescCandidateCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(candidate_code string) error {
+			for _, fn := range fns {
+				if err := fn(candidate_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgebucketuserDescBucketID is the schema descriptor for bucket_id field.
+	edgebucketuserDescBucketID := edgebucketuserFields[2].Descriptor()
+	// edgebucketuser.BucketIDValidator is a validator for the "bucket_id" field. It is called by the builders before save.
+	edgebucketuser.BucketIDValidator = func() func(string) error {
+		validators := edgebucketuserDescBucketID.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(bucket_id string) error {
+			for _, fn := range fns {
+				if err := fn(bucket_id); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgebucketuserDescOffered is the schema descriptor for offered field.
+	edgebucketuserDescOffered := edgebucketuserFields[5].Descriptor()
+	// edgebucketuser.DefaultOffered holds the default value on creation for the offered field.
+	edgebucketuser.DefaultOffered = edgebucketuserDescOffered.Default.(bool)
+	// edgebucketuserDescHit is the schema descriptor for hit field.
+	edgebucketuserDescHit := edgebucketuserFields[6].Descriptor()
+	// edgebucketuser.DefaultHit holds the default value on creation for the hit field.
+	edgebucketuser.DefaultHit = edgebucketuserDescHit.Default.(bool)
+	edgecandidateFields := schema.EdgeCandidate{}.Fields()
+	_ = edgecandidateFields
+	// edgecandidateDescCode is the schema descriptor for code field.
+	edgecandidateDescCode := edgecandidateFields[1].Descriptor()
+	// edgecandidate.CodeValidator is a validator for the "code" field. It is called by the builders before save.
+	edgecandidate.CodeValidator = func() func(string) error {
+		validators := edgecandidateDescCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(code string) error {
+			for _, fn := range fns {
+				if err := fn(code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgecandidateDescAddr is the schema descriptor for addr field.
+	edgecandidateDescAddr := edgecandidateFields[2].Descriptor()
+	// edgecandidate.AddrValidator is a validator for the "addr" field. It is called by the builders before save.
+	edgecandidate.AddrValidator = func() func(string) error {
+		validators := edgecandidateDescAddr.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(addr string) error {
+			for _, fn := range fns {
+				if err := fn(addr); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgecandidateDescLabel is the schema descriptor for label field.
+	edgecandidateDescLabel := edgecandidateFields[3].Descriptor()
+	// edgecandidate.DefaultLabel holds the default value on creation for the label field.
+	edgecandidate.DefaultLabel = edgecandidateDescLabel.Default.(string)
+	// edgecandidate.LabelValidator is a validator for the "label" field. It is called by the builders before save.
+	edgecandidate.LabelValidator = edgecandidateDescLabel.Validators[0].(func(string) error)
+	// edgecandidateDescSource is the schema descriptor for source field.
+	edgecandidateDescSource := edgecandidateFields[5].Descriptor()
+	// edgecandidate.DefaultSource holds the default value on creation for the source field.
+	edgecandidate.DefaultSource = edgecandidateDescSource.Default.(string)
+	// edgecandidate.SourceValidator is a validator for the "source" field. It is called by the builders before save.
+	edgecandidate.SourceValidator = edgecandidateDescSource.Validators[0].(func(string) error)
+	// edgecandidateDescColoHint is the schema descriptor for colo_hint field.
+	edgecandidateDescColoHint := edgecandidateFields[6].Descriptor()
+	// edgecandidate.DefaultColoHint holds the default value on creation for the colo_hint field.
+	edgecandidate.DefaultColoHint = edgecandidateDescColoHint.Default.(string)
+	// edgecandidate.ColoHintValidator is a validator for the "colo_hint" field. It is called by the builders before save.
+	edgecandidate.ColoHintValidator = edgecandidateDescColoHint.Validators[0].(func(string) error)
+	// edgecandidateDescPriority is the schema descriptor for priority field.
+	edgecandidateDescPriority := edgecandidateFields[7].Descriptor()
+	// edgecandidate.DefaultPriority holds the default value on creation for the priority field.
+	edgecandidate.DefaultPriority = edgecandidateDescPriority.Default.(int)
+	// edgecandidateDescQuarantineCount is the schema descriptor for quarantine_count field.
+	edgecandidateDescQuarantineCount := edgecandidateFields[8].Descriptor()
+	// edgecandidate.DefaultQuarantineCount holds the default value on creation for the quarantine_count field.
+	edgecandidate.DefaultQuarantineCount = edgecandidateDescQuarantineCount.Default.(int)
+	// edgecandidateDescStateReason is the schema descriptor for state_reason field.
+	edgecandidateDescStateReason := edgecandidateFields[10].Descriptor()
+	// edgecandidate.DefaultStateReason holds the default value on creation for the state_reason field.
+	edgecandidate.DefaultStateReason = edgecandidateDescStateReason.Default.(string)
+	// edgecandidate.StateReasonValidator is a validator for the "state_reason" field. It is called by the builders before save.
+	edgecandidate.StateReasonValidator = edgecandidateDescStateReason.Validators[0].(func(string) error)
+	// edgecandidateDescCreatedAt is the schema descriptor for created_at field.
+	edgecandidateDescCreatedAt := edgecandidateFields[11].Descriptor()
+	// edgecandidate.DefaultCreatedAt holds the default value on creation for the created_at field.
+	edgecandidate.DefaultCreatedAt = edgecandidateDescCreatedAt.Default.(func() time.Time)
+	// edgecandidateDescUpdatedAt is the schema descriptor for updated_at field.
+	edgecandidateDescUpdatedAt := edgecandidateFields[12].Descriptor()
+	// edgecandidate.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	edgecandidate.DefaultUpdatedAt = edgecandidateDescUpdatedAt.Default.(func() time.Time)
+	// edgecandidate.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	edgecandidate.UpdateDefaultUpdatedAt = edgecandidateDescUpdatedAt.UpdateDefault.(func() time.Time)
+	edgeobsrollupFields := schema.EdgeObsRollup{}.Fields()
+	_ = edgeobsrollupFields
+	// edgeobsrollupDescCandidateCode is the schema descriptor for candidate_code field.
+	edgeobsrollupDescCandidateCode := edgeobsrollupFields[1].Descriptor()
+	// edgeobsrollup.CandidateCodeValidator is a validator for the "candidate_code" field. It is called by the builders before save.
+	edgeobsrollup.CandidateCodeValidator = func() func(string) error {
+		validators := edgeobsrollupDescCandidateCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(candidate_code string) error {
+			for _, fn := range fns {
+				if err := fn(candidate_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeobsrollupDescBucketID is the schema descriptor for bucket_id field.
+	edgeobsrollupDescBucketID := edgeobsrollupFields[2].Descriptor()
+	// edgeobsrollup.BucketIDValidator is a validator for the "bucket_id" field. It is called by the builders before save.
+	edgeobsrollup.BucketIDValidator = func() func(string) error {
+		validators := edgeobsrollupDescBucketID.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(bucket_id string) error {
+			for _, fn := range fns {
+				if err := fn(bucket_id); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeobsrollupDescColo is the schema descriptor for colo field.
+	edgeobsrollupDescColo := edgeobsrollupFields[3].Descriptor()
+	// edgeobsrollup.DefaultColo holds the default value on creation for the colo field.
+	edgeobsrollup.DefaultColo = edgeobsrollupDescColo.Default.(string)
+	// edgeobsrollup.ColoValidator is a validator for the "colo" field. It is called by the builders before save.
+	edgeobsrollup.ColoValidator = edgeobsrollupDescColo.Validators[0].(func(string) error)
+	// edgeobsrollupDescHcHits is the schema descriptor for hc_hits field.
+	edgeobsrollupDescHcHits := edgeobsrollupFields[5].Descriptor()
+	// edgeobsrollup.DefaultHcHits holds the default value on creation for the hc_hits field.
+	edgeobsrollup.DefaultHcHits = edgeobsrollupDescHcHits.Default.(int64)
+	// edgeobsrollupDescTrafficConns is the schema descriptor for traffic_conns field.
+	edgeobsrollupDescTrafficConns := edgeobsrollupFields[6].Descriptor()
+	// edgeobsrollup.DefaultTrafficConns holds the default value on creation for the traffic_conns field.
+	edgeobsrollup.DefaultTrafficConns = edgeobsrollupDescTrafficConns.Default.(int64)
+	// edgeobsrollupDescBytesDown is the schema descriptor for bytes_down field.
+	edgeobsrollupDescBytesDown := edgeobsrollupFields[7].Descriptor()
+	// edgeobsrollup.DefaultBytesDown holds the default value on creation for the bytes_down field.
+	edgeobsrollup.DefaultBytesDown = edgeobsrollupDescBytesDown.Default.(int64)
+	// edgeobsrollupDescDurationMs is the schema descriptor for duration_ms field.
+	edgeobsrollupDescDurationMs := edgeobsrollupFields[8].Descriptor()
+	// edgeobsrollup.DefaultDurationMs holds the default value on creation for the duration_ms field.
+	edgeobsrollup.DefaultDurationMs = edgeobsrollupDescDurationMs.Default.(int64)
+	// edgeobsrollupDescErrCount is the schema descriptor for err_count field.
+	edgeobsrollupDescErrCount := edgeobsrollupFields[9].Descriptor()
+	// edgeobsrollup.DefaultErrCount holds the default value on creation for the err_count field.
+	edgeobsrollup.DefaultErrCount = edgeobsrollupDescErrCount.Default.(int64)
+	// edgeobsrollupDescUpdatedAt is the schema descriptor for updated_at field.
+	edgeobsrollupDescUpdatedAt := edgeobsrollupFields[10].Descriptor()
+	// edgeobsrollup.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	edgeobsrollup.DefaultUpdatedAt = edgeobsrollupDescUpdatedAt.Default.(func() time.Time)
+	// edgeobsrollup.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	edgeobsrollup.UpdateDefaultUpdatedAt = edgeobsrollupDescUpdatedAt.UpdateDefault.(func() time.Time)
 	edgepoolFields := schema.EdgePool{}.Fields()
 	_ = edgepoolFields
 	// edgepoolDescName is the schema descriptor for name field.
@@ -250,23 +446,103 @@ func init() {
 		}
 	}()
 	// edgepoolDescRevision is the schema descriptor for revision field.
-	edgepoolDescRevision := edgepoolFields[2].Descriptor()
+	edgepoolDescRevision := edgepoolFields[1].Descriptor()
 	// edgepool.DefaultRevision holds the default value on creation for the revision field.
 	edgepool.DefaultRevision = edgepoolDescRevision.Default.(int)
 	// edgepoolDescPosition is the schema descriptor for position field.
-	edgepoolDescPosition := edgepoolFields[3].Descriptor()
+	edgepoolDescPosition := edgepoolFields[2].Descriptor()
 	// edgepool.DefaultPosition holds the default value on creation for the position field.
 	edgepool.DefaultPosition = edgepoolDescPosition.Default.(int)
+	// edgepoolDescTopK is the schema descriptor for top_k field.
+	edgepoolDescTopK := edgepoolFields[3].Descriptor()
+	// edgepool.DefaultTopK holds the default value on creation for the top_k field.
+	edgepool.DefaultTopK = edgepoolDescTopK.Default.(int)
+	// edgepoolDescExploreRatioPct is the schema descriptor for explore_ratio_pct field.
+	edgepoolDescExploreRatioPct := edgepoolFields[4].Descriptor()
+	// edgepool.DefaultExploreRatioPct holds the default value on creation for the explore_ratio_pct field.
+	edgepool.DefaultExploreRatioPct = edgepoolDescExploreRatioPct.Default.(int)
+	// edgepoolDescShadowMinUsers is the schema descriptor for shadow_min_users field.
+	edgepoolDescShadowMinUsers := edgepoolFields[5].Descriptor()
+	// edgepool.DefaultShadowMinUsers holds the default value on creation for the shadow_min_users field.
+	edgepool.DefaultShadowMinUsers = edgepoolDescShadowMinUsers.Default.(int)
+	// edgepoolDescAutoPromote is the schema descriptor for auto_promote field.
+	edgepoolDescAutoPromote := edgepoolFields[6].Descriptor()
+	// edgepool.DefaultAutoPromote holds the default value on creation for the auto_promote field.
+	edgepool.DefaultAutoPromote = edgepoolDescAutoPromote.Default.(bool)
+	// edgepoolDescAutoQuarantine is the schema descriptor for auto_quarantine field.
+	edgepoolDescAutoQuarantine := edgepoolFields[7].Descriptor()
+	// edgepool.DefaultAutoQuarantine holds the default value on creation for the auto_quarantine field.
+	edgepool.DefaultAutoQuarantine = edgepoolDescAutoQuarantine.Default.(bool)
 	// edgepoolDescCreatedAt is the schema descriptor for created_at field.
-	edgepoolDescCreatedAt := edgepoolFields[4].Descriptor()
+	edgepoolDescCreatedAt := edgepoolFields[8].Descriptor()
 	// edgepool.DefaultCreatedAt holds the default value on creation for the created_at field.
 	edgepool.DefaultCreatedAt = edgepoolDescCreatedAt.Default.(func() time.Time)
 	// edgepoolDescUpdatedAt is the schema descriptor for updated_at field.
-	edgepoolDescUpdatedAt := edgepoolFields[5].Descriptor()
+	edgepoolDescUpdatedAt := edgepoolFields[9].Descriptor()
 	// edgepool.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	edgepool.DefaultUpdatedAt = edgepoolDescUpdatedAt.Default.(func() time.Time)
 	// edgepool.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	edgepool.UpdateDefaultUpdatedAt = edgepoolDescUpdatedAt.UpdateDefault.(func() time.Time)
+	edgescoreFields := schema.EdgeScore{}.Fields()
+	_ = edgescoreFields
+	// edgescoreDescCandidateCode is the schema descriptor for candidate_code field.
+	edgescoreDescCandidateCode := edgescoreFields[1].Descriptor()
+	// edgescore.CandidateCodeValidator is a validator for the "candidate_code" field. It is called by the builders before save.
+	edgescore.CandidateCodeValidator = func() func(string) error {
+		validators := edgescoreDescCandidateCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(candidate_code string) error {
+			for _, fn := range fns {
+				if err := fn(candidate_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgescoreDescBucketID is the schema descriptor for bucket_id field.
+	edgescoreDescBucketID := edgescoreFields[2].Descriptor()
+	// edgescore.BucketIDValidator is a validator for the "bucket_id" field. It is called by the builders before save.
+	edgescore.BucketIDValidator = func() func(string) error {
+		validators := edgescoreDescBucketID.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(bucket_id string) error {
+			for _, fn := range fns {
+				if err := fn(bucket_id); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgescoreDescSourceBucketID is the schema descriptor for source_bucket_id field.
+	edgescoreDescSourceBucketID := edgescoreFields[3].Descriptor()
+	// edgescore.DefaultSourceBucketID holds the default value on creation for the source_bucket_id field.
+	edgescore.DefaultSourceBucketID = edgescoreDescSourceBucketID.Default.(string)
+	// edgescore.SourceBucketIDValidator is a validator for the "source_bucket_id" field. It is called by the builders before save.
+	edgescore.SourceBucketIDValidator = edgescoreDescSourceBucketID.Validators[0].(func(string) error)
+	// edgescoreDescDistinctUsers is the schema descriptor for distinct_users field.
+	edgescoreDescDistinctUsers := edgescoreFields[4].Descriptor()
+	// edgescore.DefaultDistinctUsers holds the default value on creation for the distinct_users field.
+	edgescore.DefaultDistinctUsers = edgescoreDescDistinctUsers.Default.(int)
+	// edgescoreDescActiveClientHours is the schema descriptor for active_client_hours field.
+	edgescoreDescActiveClientHours := edgescoreFields[5].Descriptor()
+	// edgescore.DefaultActiveClientHours holds the default value on creation for the active_client_hours field.
+	edgescore.DefaultActiveClientHours = edgescoreDescActiveClientHours.Default.(int)
+	// edgescoreDescHitClientHours is the schema descriptor for hit_client_hours field.
+	edgescoreDescHitClientHours := edgescoreFields[6].Descriptor()
+	// edgescore.DefaultHitClientHours holds the default value on creation for the hit_client_hours field.
+	edgescore.DefaultHitClientHours = edgescoreDescHitClientHours.Default.(int)
+	// edgescoreDescComputedAt is the schema descriptor for computed_at field.
+	edgescoreDescComputedAt := edgescoreFields[11].Descriptor()
+	// edgescore.DefaultComputedAt holds the default value on creation for the computed_at field.
+	edgescore.DefaultComputedAt = edgescoreDescComputedAt.Default.(func() time.Time)
 	exitFields := schema.Exit{}.Fields()
 	_ = exitFields
 	// exitDescRemark is the schema descriptor for remark field.
@@ -414,93 +690,93 @@ func init() {
 	// gate.NameValidator is a validator for the "name" field. It is called by the builders before save.
 	gate.NameValidator = gateDescName.Validators[0].(func(string) error)
 	// gateDescPublicHost is the schema descriptor for public_host field.
-	gateDescPublicHost := gateFields[3].Descriptor()
+	gateDescPublicHost := gateFields[4].Descriptor()
 	// gate.DefaultPublicHost holds the default value on creation for the public_host field.
 	gate.DefaultPublicHost = gateDescPublicHost.Default.(string)
 	// gate.PublicHostValidator is a validator for the "public_host" field. It is called by the builders before save.
 	gate.PublicHostValidator = gateDescPublicHost.Validators[0].(func(string) error)
 	// gateDescCenterURL is the schema descriptor for center_url field.
-	gateDescCenterURL := gateFields[4].Descriptor()
+	gateDescCenterURL := gateFields[5].Descriptor()
 	// gate.DefaultCenterURL holds the default value on creation for the center_url field.
 	gate.DefaultCenterURL = gateDescCenterURL.Default.(string)
 	// gate.CenterURLValidator is a validator for the "center_url" field. It is called by the builders before save.
 	gate.CenterURLValidator = gateDescCenterURL.Validators[0].(func(string) error)
 	// gateDescVersion is the schema descriptor for version field.
-	gateDescVersion := gateFields[5].Descriptor()
+	gateDescVersion := gateFields[6].Descriptor()
 	// gate.DefaultVersion holds the default value on creation for the version field.
 	gate.DefaultVersion = gateDescVersion.Default.(string)
 	// gateDescHostname is the schema descriptor for hostname field.
-	gateDescHostname := gateFields[6].Descriptor()
+	gateDescHostname := gateFields[7].Descriptor()
 	// gate.DefaultHostname holds the default value on creation for the hostname field.
 	gate.DefaultHostname = gateDescHostname.Default.(string)
 	// gateDescArch is the schema descriptor for arch field.
-	gateDescArch := gateFields[7].Descriptor()
+	gateDescArch := gateFields[8].Descriptor()
 	// gate.DefaultArch holds the default value on creation for the arch field.
 	gate.DefaultArch = gateDescArch.Default.(string)
 	// gateDescConfigRevision is the schema descriptor for config_revision field.
-	gateDescConfigRevision := gateFields[16].Descriptor()
+	gateDescConfigRevision := gateFields[17].Descriptor()
 	// gate.DefaultConfigRevision holds the default value on creation for the config_revision field.
 	gate.DefaultConfigRevision = gateDescConfigRevision.Default.(int64)
 	// gateDescAppliedRevision is the schema descriptor for applied_revision field.
-	gateDescAppliedRevision := gateFields[17].Descriptor()
+	gateDescAppliedRevision := gateFields[18].Descriptor()
 	// gate.DefaultAppliedRevision holds the default value on creation for the applied_revision field.
 	gate.DefaultAppliedRevision = gateDescAppliedRevision.Default.(int64)
 	// gateDescFailedRevision is the schema descriptor for failed_revision field.
-	gateDescFailedRevision := gateFields[18].Descriptor()
+	gateDescFailedRevision := gateFields[19].Descriptor()
 	// gate.DefaultFailedRevision holds the default value on creation for the failed_revision field.
 	gate.DefaultFailedRevision = gateDescFailedRevision.Default.(int64)
 	// gateDescLastError is the schema descriptor for last_error field.
-	gateDescLastError := gateFields[19].Descriptor()
+	gateDescLastError := gateFields[20].Descriptor()
 	// gate.DefaultLastError holds the default value on creation for the last_error field.
 	gate.DefaultLastError = gateDescLastError.Default.(string)
 	// gateDescXrayStatsPort is the schema descriptor for xray_stats_port field.
-	gateDescXrayStatsPort := gateFields[20].Descriptor()
+	gateDescXrayStatsPort := gateFields[21].Descriptor()
 	// gate.DefaultXrayStatsPort holds the default value on creation for the xray_stats_port field.
 	gate.DefaultXrayStatsPort = gateDescXrayStatsPort.Default.(int)
 	// gateDescSingboxStatsPort is the schema descriptor for singbox_stats_port field.
-	gateDescSingboxStatsPort := gateFields[21].Descriptor()
+	gateDescSingboxStatsPort := gateFields[22].Descriptor()
 	// gate.DefaultSingboxStatsPort holds the default value on creation for the singbox_stats_port field.
 	gate.DefaultSingboxStatsPort = gateDescSingboxStatsPort.Default.(int)
 	// gateDescMeterEpoch is the schema descriptor for meter_epoch field.
-	gateDescMeterEpoch := gateFields[22].Descriptor()
+	gateDescMeterEpoch := gateFields[23].Descriptor()
 	// gate.DefaultMeterEpoch holds the default value on creation for the meter_epoch field.
 	gate.DefaultMeterEpoch = gateDescMeterEpoch.Default.(string)
 	// gateDescMeterSeq is the schema descriptor for meter_seq field.
-	gateDescMeterSeq := gateFields[23].Descriptor()
+	gateDescMeterSeq := gateFields[24].Descriptor()
 	// gate.DefaultMeterSeq holds the default value on creation for the meter_seq field.
 	gate.DefaultMeterSeq = gateDescMeterSeq.Default.(int64)
 	// gateDescBillingNote is the schema descriptor for billing_note field.
-	gateDescBillingNote := gateFields[25].Descriptor()
+	gateDescBillingNote := gateFields[26].Descriptor()
 	// gate.DefaultBillingNote holds the default value on creation for the billing_note field.
 	gate.DefaultBillingNote = gateDescBillingNote.Default.(string)
 	// gate.BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
 	gate.BillingNoteValidator = gateDescBillingNote.Validators[0].(func(string) error)
 	// gateDescProviderName is the schema descriptor for provider_name field.
-	gateDescProviderName := gateFields[26].Descriptor()
+	gateDescProviderName := gateFields[27].Descriptor()
 	// gate.DefaultProviderName holds the default value on creation for the provider_name field.
 	gate.DefaultProviderName = gateDescProviderName.Default.(string)
 	// gate.ProviderNameValidator is a validator for the "provider_name" field. It is called by the builders before save.
 	gate.ProviderNameValidator = gateDescProviderName.Validators[0].(func(string) error)
 	// gateDescProviderURL is the schema descriptor for provider_url field.
-	gateDescProviderURL := gateFields[27].Descriptor()
+	gateDescProviderURL := gateFields[28].Descriptor()
 	// gate.DefaultProviderURL holds the default value on creation for the provider_url field.
 	gate.DefaultProviderURL = gateDescProviderURL.Default.(string)
 	// gate.ProviderURLValidator is a validator for the "provider_url" field. It is called by the builders before save.
 	gate.ProviderURLValidator = gateDescProviderURL.Validators[0].(func(string) error)
 	// gateDescRenewalCycle is the schema descriptor for renewal_cycle field.
-	gateDescRenewalCycle := gateFields[28].Descriptor()
+	gateDescRenewalCycle := gateFields[29].Descriptor()
 	// gate.DefaultRenewalCycle holds the default value on creation for the renewal_cycle field.
 	gate.DefaultRenewalCycle = gateDescRenewalCycle.Default.(string)
 	// gate.RenewalCycleValidator is a validator for the "renewal_cycle" field. It is called by the builders before save.
 	gate.RenewalCycleValidator = gateDescRenewalCycle.Validators[0].(func(string) error)
 	// gateDescRenewalCurrency is the schema descriptor for renewal_currency field.
-	gateDescRenewalCurrency := gateFields[30].Descriptor()
+	gateDescRenewalCurrency := gateFields[31].Descriptor()
 	// gate.DefaultRenewalCurrency holds the default value on creation for the renewal_currency field.
 	gate.DefaultRenewalCurrency = gateDescRenewalCurrency.Default.(string)
 	// gate.RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
 	gate.RenewalCurrencyValidator = gateDescRenewalCurrency.Validators[0].(func(string) error)
 	// gateDescCreatedAt is the schema descriptor for created_at field.
-	gateDescCreatedAt := gateFields[31].Descriptor()
+	gateDescCreatedAt := gateFields[32].Descriptor()
 	// gate.DefaultCreatedAt holds the default value on creation for the created_at field.
 	gate.DefaultCreatedAt = gateDescCreatedAt.Default.(func() time.Time)
 	gateactionFields := schema.GateAction{}.Fields()
@@ -569,20 +845,30 @@ func init() {
 	link.DefaultName = linkDescName.Default.(string)
 	// link.NameValidator is a validator for the "name" field. It is called by the builders before save.
 	link.NameValidator = linkDescName.Validators[0].(func(string) error)
+	// linkDescLastBucketID is the schema descriptor for last_bucket_id field.
+	linkDescLastBucketID := linkFields[3].Descriptor()
+	// link.DefaultLastBucketID holds the default value on creation for the last_bucket_id field.
+	link.DefaultLastBucketID = linkDescLastBucketID.Default.(string)
+	// link.LastBucketIDValidator is a validator for the "last_bucket_id" field. It is called by the builders before save.
+	link.LastBucketIDValidator = linkDescLastBucketID.Validators[0].(func(string) error)
+	// linkDescEdgeLinkTag is the schema descriptor for edge_link_tag field.
+	linkDescEdgeLinkTag := linkFields[4].Descriptor()
+	// link.EdgeLinkTagValidator is a validator for the "edge_link_tag" field. It is called by the builders before save.
+	link.EdgeLinkTagValidator = linkDescEdgeLinkTag.Validators[0].(func(string) error)
 	// linkDescAllNodes is the schema descriptor for all_nodes field.
-	linkDescAllNodes := linkFields[3].Descriptor()
+	linkDescAllNodes := linkFields[5].Descriptor()
 	// link.DefaultAllNodes holds the default value on creation for the all_nodes field.
 	link.DefaultAllNodes = linkDescAllNodes.Default.(bool)
 	// linkDescEnabled is the schema descriptor for enabled field.
-	linkDescEnabled := linkFields[6].Descriptor()
+	linkDescEnabled := linkFields[8].Descriptor()
 	// link.DefaultEnabled holds the default value on creation for the enabled field.
 	link.DefaultEnabled = linkDescEnabled.Default.(bool)
 	// linkDescUsed is the schema descriptor for used field.
-	linkDescUsed := linkFields[7].Descriptor()
+	linkDescUsed := linkFields[9].Descriptor()
 	// link.DefaultUsed holds the default value on creation for the used field.
 	link.DefaultUsed = linkDescUsed.Default.(int64)
 	// linkDescCreatedAt is the schema descriptor for created_at field.
-	linkDescCreatedAt := linkFields[11].Descriptor()
+	linkDescCreatedAt := linkFields[13].Descriptor()
 	// link.DefaultCreatedAt holds the default value on creation for the created_at field.
 	link.DefaultCreatedAt = linkDescCreatedAt.Default.(func() time.Time)
 	nodeFields := schema.Node{}.Fields()
@@ -661,22 +947,16 @@ func init() {
 	ratesampleDescChainID := ratesampleFields[2].Descriptor()
 	// ratesample.DefaultChainID holds the default value on creation for the chain_id field.
 	ratesample.DefaultChainID = ratesampleDescChainID.Default.(int)
-	// ratesampleDescEdgeEntryID is the schema descriptor for edge_entry_id field.
-	ratesampleDescEdgeEntryID := ratesampleFields[3].Descriptor()
-	// ratesample.DefaultEdgeEntryID holds the default value on creation for the edge_entry_id field.
-	ratesample.DefaultEdgeEntryID = ratesampleDescEdgeEntryID.Default.(string)
-	// ratesample.EdgeEntryIDValidator is a validator for the "edge_entry_id" field. It is called by the builders before save.
-	ratesample.EdgeEntryIDValidator = ratesampleDescEdgeEntryID.Validators[0].(func(string) error)
 	// ratesampleDescBytes is the schema descriptor for bytes field.
-	ratesampleDescBytes := ratesampleFields[5].Descriptor()
+	ratesampleDescBytes := ratesampleFields[4].Descriptor()
 	// ratesample.DefaultBytes holds the default value on creation for the bytes field.
 	ratesample.DefaultBytes = ratesampleDescBytes.Default.(int64)
 	// ratesampleDescSeconds is the schema descriptor for seconds field.
-	ratesampleDescSeconds := ratesampleFields[6].Descriptor()
+	ratesampleDescSeconds := ratesampleFields[5].Descriptor()
 	// ratesample.DefaultSeconds holds the default value on creation for the seconds field.
 	ratesample.DefaultSeconds = ratesampleDescSeconds.Default.(float64)
 	// ratesampleDescCreatedAt is the schema descriptor for created_at field.
-	ratesampleDescCreatedAt := ratesampleFields[7].Descriptor()
+	ratesampleDescCreatedAt := ratesampleFields[6].Descriptor()
 	// ratesample.DefaultCreatedAt holds the default value on creation for the created_at field.
 	ratesample.DefaultCreatedAt = ratesampleDescCreatedAt.Default.(func() time.Time)
 	recoverycodeFields := schema.RecoveryCode{}.Fields()

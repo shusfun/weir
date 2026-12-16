@@ -29,6 +29,8 @@ const (
 	TaskNodeProbe         = "node.probe"
 	TaskNodeProbeXray     = "node.probe.xray"
 	TaskSubscriptionProbe = "subscription.probe"
+	TaskEdgeDiscover      = "edge.discover"
+	TaskEdgeMeasure       = "edge.measure"
 )
 
 type TaskError struct {
@@ -56,6 +58,8 @@ type TaskRequirements struct {
 	TargetGateID    int    `json:"target_gate_id,omitempty"`
 	PreferredGateID int    `json:"preferred_gate_id,omitempty"`
 	Region          string `json:"region,omitempty"`
+	ISP             string `json:"isp,omitempty"`
+	Province        string `json:"province,omitempty"`
 	Source          string `json:"source,omitempty"`
 	MemoryBytes     uint64 `json:"memory_bytes,omitempty"`
 	DiskBytes       uint64 `json:"disk_bytes,omitempty"`
@@ -106,8 +110,11 @@ type CapabilityDocument struct {
 	Version                 string                         `json:"version"`
 	Arch                    string                         `json:"arch"`
 	OS                      string                         `json:"os,omitempty"`
+	Role                    string                         `json:"role,omitempty"`
 	Tasks                   map[string]int                 `json:"tasks"`
 	Region                  string                         `json:"region,omitempty"`
+	ISP                     string                         `json:"isp,omitempty"`
+	Province                string                         `json:"province,omitempty"`
 	ASN                     *uint32                        `json:"asn,omitempty"`
 	BandwidthBytesPerSecond *uint64                        `json:"bandwidth_bytes_per_second,omitempty"`
 	Sources                 map[string]bool                `json:"sources,omitempty"`
@@ -215,6 +222,15 @@ func (c CapabilityDocument) Validate() error {
 	if c.OS != "" && c.OS != "linux" && c.OS != "darwin" && c.OS != "windows" {
 		return errors.New("invalid capability operating system")
 	}
+	if !ValidGateRole(c.Role) {
+		return errors.New("invalid capability gate role")
+	}
+	if c.ISP != "" && !netSlugPattern.MatchString(c.ISP) {
+		return errors.New("invalid capability isp")
+	}
+	if c.Province != "" && !netSlugPattern.MatchString(c.Province) {
+		return errors.New("invalid capability province")
+	}
 	for source := range c.Sources {
 		if !taskErrorCode.MatchString(source) {
 			return errors.New("invalid source capability")
@@ -270,6 +286,20 @@ func ValidateTaskPayload(kind string, version int, raw json.RawMessage) error {
 		}
 		if _, ok := req.Kernels[req.Client.Kernel()]; !ok {
 			return errors.New("probe_kernel_invalid")
+		}
+	}
+	if req, ok := v.(*EdgeDiscoverTask); ok {
+		return req.Validate()
+	}
+	if req, ok := v.(*EdgeMeasureTask); ok {
+		return req.Validate()
+	}
+	if req, ok := v.(*ReleaseTarget); ok {
+		if req.CenterSHA256 != "" && !taskDigest(req.CenterSHA256) {
+			return errors.New("task_payload_invalid")
+		}
+		if req.CenterSize < 0 || req.CenterSize > 256<<20 {
+			return errors.New("task_payload_invalid")
 		}
 	}
 	return validateTaskRequest(v)

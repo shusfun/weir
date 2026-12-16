@@ -27,7 +27,14 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-const cfAccountKey = "cf-account"
+const (
+	cfAccountKey = "cf-account"
+	cfVerifiedTTL = 30 * time.Minute
+)
+
+func cfVerifiedKey(plainToken, zoneID string) string {
+	return "cf-verified:" + digest(plainToken+"\x00"+zoneID)
+}
 
 var cfMigratePace = 1500 * time.Millisecond
 
@@ -371,17 +378,43 @@ func (s *Server) putCFAccount(c *gin.Context) {
 		if scopeChanged && len(a.Records) > 0 {
 			return errCFRecordsInUse
 		}
-		if req.Token != nil && strings.TrimSpace(*req.Token) != "" {
-			if a.Token, err = s.Crypto.Encrypt(strings.TrimSpace(*req.Token)); err != nil {
+		oldToken := ""
+		if a.Token != "" {
+			oldToken, _ = s.Crypto.Decrypt(a.Token)
+		}
+		oldZoneID := a.ZoneID
+		newToken := oldToken
+		if req.Token != nil {
+			if trimmed := strings.TrimSpace(*req.Token); trimmed != "" {
+				newToken = trimmed
+			}
+		}
+		tokenChanged := newToken != oldToken
+		zoneChanged := req.ZoneID != oldZoneID
+		credOrZoneChanged := tokenChanged || zoneChanged
+		if tokenChanged && newToken != "" {
+			if a.Token, err = s.Crypto.Encrypt(newToken); err != nil {
 				return err
 			}
-			a.VerifiedAt = nil
 		}
 		if req.Enabled && a.Token == "" {
 			return errCFUnconfigured
 		}
 		if scopeChanged {
 			a.WildcardCertID = 0
+		}
+		if newToken != "" && req.ZoneID != "" {
+			if rawTS, ok, kvErr := s.Store.KV.Get(ctx, cfVerifiedKey(newToken, req.ZoneID)); kvErr == nil && ok && rawTS != "" {
+				if parsed, pErr := time.Parse(time.RFC3339Nano, rawTS); pErr == nil {
+					ts := parsed.UTC()
+					if a.VerifiedAt == nil || ts.After(*a.VerifiedAt) {
+						a.VerifiedAt = &ts
+					}
+				}
+			} else if credOrZoneChanged {
+				a.VerifiedAt = nil
+			}
+		} else if credOrZoneChanged {
 			a.VerifiedAt = nil
 		}
 		a.Enabled, a.ZoneID, a.ZoneName, a.Prefix, a.LastError = req.Enabled, req.ZoneID, req.ZoneName, req.Prefix, ""
@@ -426,6 +459,11 @@ func (s *Server) deleteCFAccount(c *gin.Context) {
 		}
 		if len(a.Records) > 0 && c.Query("force") != "true" {
 			return errCFRecordsInUse
+		}
+		if a.Token != "" && a.ZoneID != "" {
+			if plain, decErr := s.Crypto.Decrypt(a.Token); decErr == nil && plain != "" {
+				_ = s.Store.KV.Del(ctx, cfVerifiedKey(plain, a.ZoneID))
+			}
 		}
 		_, err = s.Store.Ent.Setting.Delete().Where(setting.KeyEQ(cfAccountKey)).Exec(ctx)
 		return err
@@ -548,10 +586,13 @@ func (s *Server) testCFAccount(c *gin.Context) {
 			return err
 		}
 		draft := req.Token != "" || req.ZoneID != "" && req.ZoneID != a.ZoneID
-		if req.Token != "" {
-			if a.Token, err = s.Crypto.Encrypt(req.Token); err != nil {
+		plainToken := req.Token
+		if plainToken != "" {
+			if a.Token, err = s.Crypto.Encrypt(plainToken); err != nil {
 				return err
 			}
+		} else if a.Token != "" {
+			plainToken, _ = s.Crypto.Decrypt(a.Token)
 		}
 		if req.ZoneID != "" && req.ZoneID != a.ZoneID {
 			a.ZoneID, a.ZoneName = req.ZoneID, ""
@@ -589,6 +630,15 @@ func (s *Server) testCFAccount(c *gin.Context) {
 				err = s.cfDeleteRecord(cleanup, a, record.ID)
 			}
 		}
+		writeCtx := context.WithoutCancel(ctx)
+		if plainToken != "" && a.ZoneID != "" {
+			if err == nil {
+				now := time.Now().UTC()
+				_ = s.Store.KV.Set(writeCtx, cfVerifiedKey(plainToken, a.ZoneID), now.Format(time.RFC3339Nano), cfVerifiedTTL)
+			} else {
+				_ = s.Store.KV.Del(writeCtx, cfVerifiedKey(plainToken, a.ZoneID))
+			}
+		}
 		if draft {
 			return err
 		}
@@ -600,7 +650,7 @@ func (s *Server) testCFAccount(c *gin.Context) {
 			a.VerifiedAt = &now
 			a.LastError = ""
 		}
-		return errors.Join(err, s.saveCFAccount(context.WithoutCancel(ctx), a))
+		return errors.Join(err, s.saveCFAccount(writeCtx, a))
 	})
 	if err != nil {
 		failCF(c, err)

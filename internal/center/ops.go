@@ -147,7 +147,7 @@ func (s *Server) repairGateHost(c *gin.Context) {
 		return
 	}
 	d := &Draft{
-		ID: randomToken(12), Kind: "actions", Source: "analysis", Status: "passed",
+		ID: randomToken(12), Kind: "actions", Origin: DraftOriginConsole, Status: "passed",
 		Explain: "管理员请求修复 " + g.Name + " 的 " + req.Key, CreatedAt: time.Now().UTC(),
 		OpsStatus: "pending", GateID: g.ID, TraceID: c.GetString("request_id"),
 		// 参数和模型提交的一样按 JSON 数字（float64）存：planDraft 只认这种编号

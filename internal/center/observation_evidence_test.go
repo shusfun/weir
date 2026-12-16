@@ -83,6 +83,25 @@ func TestObservationEvidenceLargeContextUsesBoundedToolAndExpires(t *testing.T) 
 				t.Fatal("other source accessed observation evidence")
 			}
 		}
+		// laya_remediation 可以读取所选观测证据，但仅允许候选池策略能力，严禁 edge.enable / ai.profile.update / node.update。
+		layaTok := randomHex(32)
+		layaCtx := withTrace(ctx, "0123456789abcdef0123456789abcdef")
+		layaGrant := securityRunGrant{RunID: randomHex(16), TraceID: "0123456789abcdef0123456789abcdef", Until: time.Now().Add(time.Minute), Observation: true, Point: "edge.bucket"}
+		if err := s.Store.KV.Set(layaCtx, "security-run:"+digest(layaTok), mustString(layaGrant), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, failed := toolText(t, h, layaTok, "get_observation_evidence", map[string]any{"context": id, "offset": 0}); failed {
+			t.Fatal("laya_remediation should access observation evidence")
+		}
+		if layaActions, failed := toolText(t, h, layaTok, "list_actions", map[string]any{}); failed ||
+			!strings.Contains(layaActions, "edge.pool.adopt_candidate") ||
+			!strings.Contains(layaActions, "edge.pool.update_policy") ||
+			!strings.Contains(layaActions, "edge.pool.retire_candidate") ||
+			strings.Contains(layaActions, `"edge.enable"`) ||
+			strings.Contains(layaActions, "ai.profile.update") ||
+			strings.Contains(layaActions, "node.update") {
+			t.Fatalf("laya_remediation action whitelist mismatch: %s", layaActions)
+		}
 		if code, _ := mcpCall(t, h, "invalid", "tools/list", nil); code != 401 {
 			t.Fatal("invalid MCP token accepted")
 		}

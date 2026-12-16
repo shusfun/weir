@@ -82,7 +82,7 @@ func (s *Server) workerPolicyRoutes(admin *gin.RouterGroup) {
 		if !bindWorker(c, &req, 32<<10) {
 			return
 		}
-		d, err := s.submitActionDraft(c.Request.Context(), "dsh", "调整 VPS 后台任务资源预算，需管理员确认", []DraftStep{{Action: "worker.policy.update", Args: map[string]any{"text": req.Text}}})
+		d, err := s.submitActionDraft(c.Request.Context(), DraftOriginConsole, "调整 VPS 后台任务资源预算，需管理员确认", []DraftStep{{Action: "worker.policy.update", Args: map[string]any{"text": req.Text}}})
 		if err != nil {
 			failDetail(c, 422, "worker_policy_invalid", err.Error(), nil)
 			return

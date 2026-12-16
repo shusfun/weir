@@ -5,7 +5,6 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/schema/field"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 type EdgePool struct{ ent.Schema }
@@ -13,9 +12,13 @@ type EdgePool struct{ ent.Schema }
 func (EdgePool) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("name").NotEmpty().MaxLen(100).Unique(),
-		field.JSON("entries", []contracts.EdgePoolEntry{}),
 		field.Int("revision").Default(1),
 		field.Int("position").Default(0),
+		field.Int("top_k").Default(3),
+		field.Int("explore_ratio_pct").Default(10),
+		field.Int("shadow_min_users").Default(3),
+		field.Bool("auto_promote").Default(true),
+		field.Bool("auto_quarantine").Default(true),
 		field.Time("created_at").Default(time.Now).Immutable(),
 		field.Time("updated_at").Default(time.Now).UpdateDefault(time.Now),
 	}

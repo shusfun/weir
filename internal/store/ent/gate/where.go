@@ -324,6 +324,26 @@ func StatusNotIn(vs ...Status) predicate.Gate {
 	return predicate.Gate(sql.FieldNotIn(FieldStatus, vs...))
 }
 
+// RoleEQ applies the EQ predicate on the "role" field.
+func RoleEQ(v Role) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldRole, v))
+}
+
+// RoleNEQ applies the NEQ predicate on the "role" field.
+func RoleNEQ(v Role) predicate.Gate {
+	return predicate.Gate(sql.FieldNEQ(FieldRole, v))
+}
+
+// RoleIn applies the In predicate on the "role" field.
+func RoleIn(vs ...Role) predicate.Gate {
+	return predicate.Gate(sql.FieldIn(FieldRole, vs...))
+}
+
+// RoleNotIn applies the NotIn predicate on the "role" field.
+func RoleNotIn(vs ...Role) predicate.Gate {
+	return predicate.Gate(sql.FieldNotIn(FieldRole, vs...))
+}
+
 // PublicHostEQ applies the EQ predicate on the "public_host" field.
 func PublicHostEQ(v string) predicate.Gate {
 	return predicate.Gate(sql.FieldEQ(FieldPublicHost, v))

@@ -72,6 +72,20 @@ func (_u *GateUpdate) SetNillableStatus(v *gate.Status) *GateUpdate {
 	return _u
 }
 
+// SetRole sets the "role" field.
+func (_u *GateUpdate) SetRole(v gate.Role) *GateUpdate {
+	_u.mutation.SetRole(v)
+	return _u
+}
+
+// SetNillableRole sets the "role" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableRole(v *gate.Role) *GateUpdate {
+	if v != nil {
+		_u.SetRole(*v)
+	}
+	return _u
+}
+
 // SetPublicHost sets the "public_host" field.
 func (_u *GateUpdate) SetPublicHost(v string) *GateUpdate {
 	_u.mutation.SetPublicHost(v)
@@ -591,6 +605,11 @@ func (_u *GateUpdate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Gate.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Role(); ok {
+		if err := gate.RoleValidator(v); err != nil {
+			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "Gate.role": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.PublicHost(); ok {
 		if err := gate.PublicHostValidator(v); err != nil {
 			return &ValidationError{Name: "public_host", err: fmt.Errorf(`ent: validator failed for field "Gate.public_host": %w`, err)}
@@ -655,6 +674,9 @@ func (_u *GateUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(gate.FieldStatus, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.Role(); ok {
+		_spec.SetField(gate.FieldRole, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.PublicHost(); ok {
 		_spec.SetField(gate.FieldPublicHost, field.TypeString, value)
@@ -868,6 +890,20 @@ func (_u *GateUpdateOne) SetStatus(v gate.Status) *GateUpdateOne {
 func (_u *GateUpdateOne) SetNillableStatus(v *gate.Status) *GateUpdateOne {
 	if v != nil {
 		_u.SetStatus(*v)
+	}
+	return _u
+}
+
+// SetRole sets the "role" field.
+func (_u *GateUpdateOne) SetRole(v gate.Role) *GateUpdateOne {
+	_u.mutation.SetRole(v)
+	return _u
+}
+
+// SetNillableRole sets the "role" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableRole(v *gate.Role) *GateUpdateOne {
+	if v != nil {
+		_u.SetRole(*v)
 	}
 	return _u
 }
@@ -1404,6 +1440,11 @@ func (_u *GateUpdateOne) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Gate.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Role(); ok {
+		if err := gate.RoleValidator(v); err != nil {
+			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "Gate.role": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.PublicHost(); ok {
 		if err := gate.PublicHostValidator(v); err != nil {
 			return &ValidationError{Name: "public_host", err: fmt.Errorf(`ent: validator failed for field "Gate.public_host": %w`, err)}
@@ -1485,6 +1526,9 @@ func (_u *GateUpdateOne) sqlSave(ctx context.Context) (_node *Gate, err error) {
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(gate.FieldStatus, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.Role(); ok {
+		_spec.SetField(gate.FieldRole, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.PublicHost(); ok {
 		_spec.SetField(gate.FieldPublicHost, field.TypeString, value)

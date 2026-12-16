@@ -37,7 +37,7 @@ import { api } from "../api";
 import type { CommandSearchResponse } from "../lib/core";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { navigation, systemSections, systemSettingItems, visibleFor } from "./navigation";
-import { reopenDrafts, type Draft } from "../components/draft-confirm";
+import { draftOriginLabel, reopenDrafts, type Draft } from "../components/draft-confirm";
 import { openDsh, type DshView } from "../components/dsh";
 import { readAppearance, saveAppearance } from "../appearance";
 import { readTheme, systemIsDark, type ThemeMode } from "../theme";
@@ -289,12 +289,14 @@ export function CommandPalette({
     const matchingCommands = commands.filter((cmd) => match(`${cmd.label} ${cmd.hint ?? ""} ${cmd.keywords}`));
     const matchingDrafts: Entry[] = aiEnabled
       ? (drafts.data ?? [])
-          .filter((draft) => match(`${draft.steps?.[0]?.title ?? ""} ${draft.explain ?? ""} ${draft.id} 待确认 草稿 ai`))
+          .filter((draft) =>
+            match(`${draft.steps?.[0]?.title ?? ""} ${draft.explain ?? ""} ${draft.id} ${draftOriginLabel(draft.origin)} 待确认 草稿 ai`),
+          )
           .map((draft) => ({
             id: "draft:" + draft.id,
             group: "待确认 AI 草稿",
             label: draft.steps?.[0]?.title || draft.explain || "确认 AI 草稿",
-            hint: draft.source === "analysis" ? "后台分析" : "dsh 对话",
+            hint: draftOriginLabel(draft.origin),
             run: () => reopenDrafts(draft.id),
             icon: Bot,
           }))

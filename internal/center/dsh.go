@@ -126,8 +126,12 @@ func (s *Server) dshInstaller() dsh.Installer {
 		}
 	}
 	in.Download = func(ctx context.Context, req dsh.DownloadRequest) error {
+		client, err := s.pacedHTTPClient(ctx, req.HTTP)
+		if err != nil {
+			return err
+		}
 		return fetch.Download(ctx, fetch.Request{URLs: req.URLs, Dest: req.Dest, SHA256: req.SHA256,
-			MaxSize: req.MaxSize, HTTP: req.HTTP, OnStep: req.OnStep, Log: req.Log,
+			MaxSize: req.MaxSize, HTTP: client, OnStep: req.OnStep, Log: req.Log,
 			OnProgress: func(p fetch.Progress) {
 				if req.OnProgress != nil {
 					req.OnProgress(dsh.Progress{Done: p.Done, Total: p.Total, Speed: float64(p.Speed)})

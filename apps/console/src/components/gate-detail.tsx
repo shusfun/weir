@@ -52,7 +52,7 @@ import { useRowAction } from "../lib/action";
 import { GateUpdateLine, gateLags } from "./gate-version";
 import { ActionsWait } from "./wait";
 import { State } from "./feedback";
-import { bytes, date } from "../lib/models";
+import { bytes, date, isScoutGate, type GateRole } from "../lib/models";
 import type { Gate, KernelEvent, NodeItem } from "../lib/core";
 import { KernelDiagnostics, type KernelInfo } from "../pages/kernels";
 import { GateCerts } from "./node-certs";
@@ -87,11 +87,25 @@ function isIpLiteral(raw?: string | null): boolean {
   return bare.includes(":") && /^[0-9a-fA-F:]+$/.test(bare);
 }
 
-export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gate & { listening_ports?: Port[]; kernel_pins?: Record<string, string>; xray_stats_port?: number; singbox_stats_port?: number }; nodes: NodeItem[]; close: () => void; layout?: "sheet" | "page" }) {
+export function GateDetail({
+  gate,
+  nodes,
+  close,
+  layout = "sheet",
+  onOpenNode,
+}: {
+  gate: Gate & { role?: GateRole; listening_ports?: Port[]; kernel_pins?: Record<string, string>; xray_stats_port?: number; singbox_stats_port?: number };
+  nodes: NodeItem[];
+  close: () => void;
+  layout?: "sheet" | "page";
+  onOpenNode?: (node: NodeItem) => void;
+}) {
   const { masked } = usePrivacy();
+  const scout = isScoutGate(gate);
   const [params, setParams] = useSearchParams();
   const tabKey = layout === "page" ? "tab" : "detail_tab";
-  const tab = params.get(tabKey) || "overview";
+  const rawTab = params.get(tabKey) || "overview";
+  const tab = scout && ["nodes", "kernels", "certs", "laya"].includes(rawTab) ? "overview" : rawTab;
   const setTab = (value: string) => setParams(p => { p.set(tabKey, value); return p; }, { replace: true });
   const expandRoutesParam = params.get("expand_routes") === "1";
   const [routesOpen, setRoutesOpen] = useState(expandRoutesParam);
@@ -111,7 +125,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
   useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", kernels: "内核", certs: "证书", health: "体检", laya: "Laya", timeline: "断线时间线" } as Record<string, string>)[tab] } });
   const drafts = useDrafts();
   const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
-  const showLaya = Boolean(gate.laya?.state === "active" || gate.laya?.state === "stopped" || laya.data?.enabled || tab === "laya");
+  const showLaya = !scout && Boolean(gate.laya?.state === "active" || gate.laya?.state === "stopped" || laya.data?.enabled || tab === "laya");
   const confirm = useConfirm();
   const kernels = useQuery({ queryKey: ["kernels"], queryFn: async () => (await api("/admin/kernels")).kernels as Record<string, KernelInfo> });
   const [pins, setPins] = useState<Record<string, string>>(gate.kernel_pins ?? {});
@@ -132,7 +146,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
   }, [gate.id]);
   const cfRecord = cf.data?.managed_records?.[String(gate.id)];
   const boundHost = gate.cf_dns_hostname || cfRecord?.hostname || "";
-  const showCfDns = Boolean(cf.error || cf.data?.enabled || gate.cf_dns_hostname || cfRecord);
+  const showCfDns = !scout && Boolean(cf.error || cf.data?.enabled || gate.cf_dns_hostname || cfRecord);
   const gateActive = gate.status === "active";
   const hostIsIp = isIpLiteral(gate.public_host);
   const trimmedOriginIp = originIp.trim();
@@ -249,9 +263,9 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
           <Tabs value={tab} onValueChange={v => setTab(String(v))}>
             <TabsList aria-label="VPS 详情">
               <TabsTab value="overview">概览</TabsTab>
-              <TabsTab value="nodes">节点与出口 {mine.length}</TabsTab>
-              <TabsTab value="kernels">内核</TabsTab>
-              <TabsTab value="certs">证书</TabsTab>
+              {!scout && <TabsTab value="nodes">节点与出口 {mine.length}</TabsTab>}
+              {!scout && <TabsTab value="kernels">内核</TabsTab>}
+              {!scout && <TabsTab value="certs">证书</TabsTab>}
               <TabsTab value="health">体检</TabsTab>
               {showLaya && <TabsTab value="laya">Laya</TabsTab>}
               <TabsTab value="timeline">断线时间线</TabsTab>
@@ -272,6 +286,11 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               <KernelTimeline events={gate.kernel_events} />
             </TabsPanel>
             <TabsPanel value="overview" className="stack">
+          {scout && (
+            <Notice tone="info">
+              此设备为 Scout 探针角色，专用于边缘候选发现与主动测速，不开放代理入站、内核托管或 Cloudflare 回源绑定。
+            </Notice>
+          )}
           <div className="rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-4">
             <div className="detail-grid">
               <div><span>CPU</span><strong>{pct(h.cpu_percent)}</strong></div>
@@ -292,6 +311,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-[var(--weir-ink-2)]">{maskedHost}</span>
+                    {scout && <Badge variant="soft" tone="info">Scout 探针</Badge>}
                     <ExpiryBadge status={gate.expiry_status} daysLeft={gate.expiry_days_left} expiresAt={gate.expires_at} expiresDate={gate.expires_date} showActive />
                     {!gate.expires_at && <span className="text-[var(--weir-ink-3)]">未设置到期日期</span>}
                   </div>
@@ -324,17 +344,6 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               </div>
             );
           })()}
-          <GateTraffic gateID={gate.id} />
-          <SectionHeader flush title="流量与主机曲线" />
-          <HistoryCharts path={`/admin/gates/${gate.id}/history`} host />
-          <SectionHeader flush title="本机防火墙" description={fw?.managed_version ? "自动放行带 Weir 标记的节点端口；云安全组需在云厂商后台放行。" : "此版本暂不支持自动管理节点端口；请在宿主机与云安全组放行。"} />
-          <small>
-            {!fw ? unknown : fw.error ? `${fw.tool}：读取失败（${fw.error}）` : fw.tool === "none" ? "没有检测到防火墙" : !fw.active ? `${fw.tool} 未启用（全部放行）` : `${fw.tool} 已启用，放行 ${fw.rules?.length ? fw.rules.join("、") : "无端口"}`}
-          </small>
-          <SectionHeader flush title="其他程序占用的端口" />
-          {foreign.length === 0 ? <small>{gate.listening_ports ? "没有" : unknown}</small> : (
-            <div className="flex flex-wrap gap-1.5">{foreign.map((p) => <Badge key={p.proto + p.port} variant="soft" tone="neutral">{p.port}/{p.proto}{p.process ? ` ${p.process}` : ""}</Badge>)}</div>
-          )}
           {showCfDns && (
             <div className="stack">
               <SectionHeader
@@ -484,9 +493,20 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               )}
             </div>
           )}
-          <GateBrowserTest gateId={gate.id} />
+          <GateTraffic gateID={gate.id} />
+          <SectionHeader flush title="流量与主机曲线" />
+          <HistoryCharts path={`/admin/gates/${gate.id}/history`} host />
+          <SectionHeader flush title="本机防火墙" description={fw?.managed_version ? "自动放行带 Weir 标记的节点端口；云安全组需在云厂商后台放行。" : "此版本暂不支持自动管理节点端口；请在宿主机与云安全组放行。"} />
+          <small>
+            {!fw ? unknown : fw.error ? `${fw.tool}：读取失败（${fw.error}）` : fw.tool === "none" ? "没有检测到防火墙" : !fw.active ? `${fw.tool} 未启用（全部放行）` : `${fw.tool} 已启用，放行 ${fw.rules?.length ? fw.rules.join("、") : "无端口"}`}
+          </small>
+          <SectionHeader flush title="其他程序占用的端口" />
+          {foreign.length === 0 ? <small>{gate.listening_ports ? "没有" : unknown}</small> : (
+            <div className="flex flex-wrap gap-1.5">{foreign.map((p) => <Badge key={p.proto + p.port} variant="soft" tone="neutral">{p.port}/{p.proto}{p.process ? ` ${p.process}` : ""}</Badge>)}</div>
+          )}
+          {!scout && <GateBrowserTest gateId={gate.id} />}
             </TabsPanel>
-            <TabsPanel value="kernels" className="stack">
+            {!scout && <TabsPanel value="kernels" className="stack">
           {kernels.isPending || kernels.error ? <State loading={kernels.isPending} error={kernels.error} onRetry={() => void kernels.refetch()} /> : (["xray", "sing-box"] as const).map((k) => {
             const cached = (kernels.data[k]?.versions ?? []).filter((v) => v.arches[gate.arch] && v.driver).map((v) => v.version);
             return (
@@ -515,16 +535,16 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
           })}
           <div className="actions"><Button disabled={isBusy()} busy={isBusy("pins")} busyText="正在保存…" onClick={() => void run("pins", () => api("/admin/gates/" + gate.id, "PATCH", { kernel_pins: Object.fromEntries(Object.entries(pins).filter(([, v]) => v)) }), "版本设置已保存")}>保存版本设置</Button></div>
           {!gate.online && <Notice tone="warn">VPS 离线：诊断与重启不可用。</Notice>}
-            </TabsPanel>
-            <TabsPanel value="certs" className="stack">
+            </TabsPanel>}
+            {!scout && <TabsPanel value="certs" className="stack">
           <GateCerts gate={gate} />
-            </TabsPanel>
-            <TabsPanel value="nodes" className="stack">
+            </TabsPanel>}
+            {!scout && <TabsPanel value="nodes" className="stack">
           <PendingExits all gateId={gate.id} />
           <div className="flex flex-wrap justify-end gap-1.5">
             <Button size="sm" variant="outline" onClick={() => navigate("/proxies")}>管理落地代理</Button>
           </div>
-          <GateManagement gate={gate} nodes={nodes} compact />
+          <GateManagement gate={gate} nodes={nodes} compact onOpenNode={onOpenNode} />
           <SectionHeader flush title="链路拓扑" />
           <GateTopology gateId={gate.id} />
           <div ref={routesSectionRef}>
@@ -546,7 +566,7 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
               <GateServerRoutes gate={gate} defaultExpanded={expandRoutesParam} />
             </Collapsible>
           </div>
-            </TabsPanel>
+            </TabsPanel>}
           </Tabs>
         </div>
         {renewOpen && (
@@ -576,13 +596,13 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
         <ObjectHeader
           back={<Link to="/gates">VPS 与节点</Link>}
           crumb={gate.name}
-          actions={<ActionGroup wrap><Button variant="outline" onClick={() => setTab("nodes")}>管理节点与 VPS</Button><GateLifecycle gate={gate} size="default" onDeleted={() => navigate("/gates", { replace: true })} /></ActionGroup>}
+          actions={<ActionGroup wrap>{!scout && <Button variant="outline" onClick={() => setTab("nodes")}>管理节点与 VPS</Button>}<GateLifecycle gate={gate} size="default" onDeleted={() => navigate("/gates", { replace: true })} /></ActionGroup>}
           tone={objectStatus(gate.object_state)[1]}
-          status={`${objectStatus(gate.object_state)[0]} · ${gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"} · Gate ${gate.version || "版本未知"}`}
+          status={`${scout ? "Scout 探针 · " : ""}${objectStatus(gate.object_state)[0]} · ${gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"} · Gate ${gate.version || "版本未知"}`}
           title={gate.name}
-          meta={[gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知"].join(" · ")}
+          meta={[scout ? "Scout 探针" : null, gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知"].filter(Boolean).join(" · ")}
           banner={gateDraft && <InsightBanner title={gateDraft.steps?.[0]?.title || gateDraft.explain || "有待确认的草稿"} confidence={confidenceText(gateDraft)} progress={`影响这台的 ${mine.length} 个节点 · 草稿已生成`} action={<Button onClick={reopenDrafts}>去确认</Button>} />}
-          aside={<GlassFolder name={<span className="text-body font-normal text-[var(--weir-ink-2)]">{mine.length} 个节点 · {new Set(mine.map((n) => n.exit_id)).size} 个出口</span>} cpu={h.cpu_percent} headEnd={<span className="font-[family-name:var(--weir-mono)] text-meta">CPU {typeof h.cpu_percent === "number" ? `${Math.round(h.cpu_percent)}%` : "未知"} · 延迟未知</span>} files={mine.slice(0, 3).map((n) => ({ id: String(n.id), title: isRelayNode(n) ? "隐藏中转" : (protocolNames[n.protocol] ?? n.name), meta: isRelayNode(n) ? "内部 UoT" : (n.port ? String(n.port) : null) }))} className="weir-folder-compact" />}
+          aside={<GlassFolder name={<span className="text-body font-normal text-[var(--weir-ink-2)]">{scout ? "Scout 探针 · 不承载节点" : `${mine.length} 个节点 · ${new Set(mine.map((n) => n.exit_id)).size} 个出口`}</span>} cpu={h.cpu_percent} headEnd={<span className="font-[family-name:var(--weir-mono)] text-meta">CPU {typeof h.cpu_percent === "number" ? `${Math.round(h.cpu_percent)}%` : "未知"} · 延迟未知</span>} files={scout ? [] : mine.slice(0, 3).map((n) => ({ id: String(n.id), title: isRelayNode(n) ? "隐藏中转" : (protocolNames[n.protocol] ?? n.name), meta: isRelayNode(n) ? "内部 UoT" : (n.port ? String(n.port) : null) }))} className="weir-folder-compact" />}
         />
         {body}
       </div>
@@ -591,7 +611,10 @@ export function GateDetail({ gate, nodes, close, layout = "sheet" }: { gate: Gat
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent size="xl">
-        <DialogTitle>{gate.name}</DialogTitle>
+        <DialogTitle className="flex flex-wrap items-center gap-2">
+          <span>{gate.name}</span>
+          {scout && <Badge variant="soft" tone="info">Scout 探针</Badge>}
+        </DialogTitle>
         <DialogDescription>{maskSensitiveText(gate.object_state?.reason || "当前状态未知", masked)} · {gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址"} · 最近心跳 {date(gate.last_seen_at)}</DialogDescription>
         <div className="flex flex-wrap items-center justify-end gap-2 px-4">
           <GateLifecycle gate={gate} size="sm" onDeleted={close} />

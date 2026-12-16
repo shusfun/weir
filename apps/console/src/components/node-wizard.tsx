@@ -1,4 +1,4 @@
-import { NodeTestControl } from "./node-test";
+import { NodeTestControl, type NodeWithEdge } from "./node-test";
 // 建节点：一页选 VPS、协议、出口（以及合规协议的 CF CDN 优选接入）就能创建。
 // 伪装、传输参数由内置方案给出，名称、端口、证书与方案字段都在「高级」里；
 // REALITY 目标由 VPS 实测选择；证书由系统按 VPS 准备；这台 VPS 现在用不了的方案标出原因。
@@ -56,16 +56,22 @@ import { NodeAccess } from "./node-access";
 import { useCloudflareSettings, type CloudflareSettings } from "./cloudflare-settings";
 import { useEdgePools, type EdgePool } from "../pages/edge-pools";
 import { MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
+import { isScoutGate, type GateRole } from "../lib/models";
+import { filterRelayCandidateNodes } from "../lib/node-choices";
+import {
+  analyzeGatePorts,
+  CF_HTTPS_PORTS,
+  formatGatePortCheckError,
+  type GateListeningPort,
+  type GatePortCheckResult,
+} from "../lib/ports";
+
+export { analyzeGatePorts, CF_HTTPS_PORTS, type GateListeningPort };
 
 export type EdgeMode = "off" | "edge" | "edge+direct";
 
-export interface GateListeningPort {
-  port: number;
-  proto: string;
-  process?: string;
-}
-
 export type GateWithCdn = Gate & {
+  role?: GateRole;
   cf_dns_hostname?: string;
   listening_ports?: GateListeningPort[];
 };
@@ -74,8 +80,6 @@ export type PresetWithTransport = Preset & {
   network?: string;
   security?: string;
 };
-
-export const CF_HTTPS_PORTS = [2053, 8443, 2083, 2087, 2096] as const;
 
 export function inferPresetTransport(preset?: PresetWithTransport): { network: string; security: string } {
   if (!preset) return { network: "", security: "" };
@@ -139,33 +143,6 @@ export function gateSuggestedCdnHost(gate?: GateWithCdn, cf?: CloudflareSettings
   const fromRecord = cf?.managed_records?.[String(gate.id)]?.hostname?.trim();
   if (fromRecord) return fromRecord;
   return "";
-}
-
-export function analyzeGatePorts(
-  gate: GateWithCdn | undefined,
-  nodes: NodeItem[],
-  excludeNodeId?: number,
-) {
-  const listening = gate?.listening_ports ?? [];
-  const occupiedMap = new Map<number, string>();
-  for (const p of listening) {
-    if (!p.port) continue;
-    const prev = occupiedMap.get(p.port);
-    const label = p.process ? `${p.process}（${p.proto}）` : p.proto.toUpperCase();
-    occupiedMap.set(p.port, prev ? `${prev} / ${label}` : label);
-  }
-  for (const n of nodes) {
-    if (!gate || n.gate_id !== gate.id || !n.port || n.id === excludeNodeId) continue;
-    if (!occupiedMap.has(n.port)) {
-      occupiedMap.set(n.port, `已有节点「${n.name}」`);
-    }
-  }
-  const webBusy = !!gate?.colocated || occupiedMap.has(443) || occupiedMap.has(80);
-  const candidates: readonly number[] = CF_HTTPS_PORTS;
-  const freePort = candidates.find((p) => !occupiedMap.has(p));
-  const hasFreeCdnPort = freePort !== undefined;
-  const recommendedPort = freePort ?? 2053;
-  return { occupiedMap, webBusy, recommendedPort, hasFreeCdnPort };
 }
 
 export function CdnPortHint({
@@ -384,8 +361,8 @@ export function NodeTagsField({
   );
 }
 
-// 默认只列最常用的三个，其余收在「更多协议」里。
-const recommended = ["vless-reality", "hysteria2", "ss2022"];
+// 默认列出最常用的四个（含 CF 兼容的 VLESS + WebSocket + TLS），其余收在「更多协议」里。
+const recommended = ["vless-reality", "vless-ws-tls", "hysteria2", "ss2022"];
 
 interface Share {
   user_id: number;
@@ -402,8 +379,11 @@ export function NodeWizard(props: NodeWizardProps) {
 }
 
 function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }: NodeWizardProps) {
-  const active = gates.filter((g) => g.status === "active");
-  const [gateId, setGateId] = useState<number | null>(initialGate ?? (active.length === 1 ? active[0].id : null));
+  const active = gates.filter((g) => g.status === "active" && !isScoutGate(g as GateWithCdn));
+  const [gateId, setGateId] = useState<number | null>(() => {
+    if (initialGate && active.some((g) => g.id === initialGate)) return initialGate;
+    return active.length === 1 ? active[0].id : null;
+  });
   const [savedGate, setSavedGate] = useState<Gate | null>(null);
   const currentGate = active.find((g) => g.id === gateId);
   const gate = (savedGate && currentGate && savedGate.id === currentGate.id && savedGate.config_revision >= currentGate.config_revision
@@ -478,9 +458,18 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     [gate, nodes],
   );
   const numericPort = Number(port) || 0;
-  const portOccupiedError = numericPort > 0 && occupiedMap.has(numericPort)
+  const localPortOccupiedError = numericPort > 0 && occupiedMap.has(numericPort)
     ? `端口 ${numericPort} 已被 ${occupiedMap.get(numericPort)} 占用`
     : undefined;
+  const portCheck = useStrictQuery({
+    queryKey: ["gate-check-port", gate?.id ?? 0, numericPort, 0],
+    enabled: Boolean(open && gate?.id && numericPort >= 1 && numericPort <= 65535 && !localPortOccupiedError),
+    queryFn: ({ signal }) =>
+      api(`/admin/gates/${gate!.id}/check-port?port=${numericPort}`, "GET", undefined, { signal }) as Promise<GatePortCheckResult>,
+    staleTime: 5000,
+    retry: false,
+  });
+  const portOccupiedError = localPortOccupiedError ?? formatGatePortCheckError(portCheck.data);
 
   const poolList: EdgePool[] = edgePools.data ?? [];
 
@@ -490,7 +479,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
       setEdgeMode("off");
       return;
     }
-    setEdgeMode((prev) => (prev === "off" ? "edge" : prev));
+    setEdgeMode((prev) => (prev === "off" ? "edge+direct" : prev));
     if (!edgePoolId && poolList.length > 0) {
       setEdgePoolId(poolList[0].id);
     }
@@ -503,8 +492,10 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     }
   };
 
-  const chainExit = new Set((presets.data ?? []).filter((p) => p.chain_exit).map((p) => p.id));
-  const exits = nodes.filter((n) => n.enabled && n.gate_id !== gateId && (isRelayNode(n) || chainExit.has(n.preset)));
+  const exits = useMemo(
+    () => filterRelayCandidateNodes(nodes, presets.data, { gateId }),
+    [nodes, presets.data, gateId],
+  );
   const exitFields = exitId ? { exit_not_allowed: "exit_id", exit_pending_rebind: "exit_id", exit_pinned_to_other_gate: "exit_id" } : exitErrorFields(chain.kind);
   const errorFields: Record<string, string> = {
     port_in_use: "port",
@@ -735,6 +726,26 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
       </Dialog>
     );
   if (shares) {
+    const createdEdge = created as NodeWithEdge | null;
+    const coverage = createdEdge?.subscription_coverage;
+    const coverageText = (() => {
+      if (!coverage) {
+        return "VPS 应用配置约需数秒。订阅覆盖范围未知，请核对下方链接或前往用户页确认分配。";
+      }
+      const userPart =
+        coverage.authorized_users === 0
+          ? "当前尚未授权给任何用户"
+          : coverage.active_links > 0
+            ? `已授权 ${coverage.authorized_users} 位用户、覆盖 ${coverage.active_links} 条启用订阅链接`
+            : `已授权 ${coverage.authorized_users} 位用户，但尚未进入任何启用订阅链接（可在下方或用户详情中勾选加入）`;
+      const edgePart =
+        createdEdge?.edge_mode && createdEdge.edge_mode !== "off"
+          ? coverage.edge_active_candidates > 0
+            ? `；优选池含 ${coverage.edge_active_candidates} 条启用候选${coverage.edge_shadow_candidates > 0 ? `、${coverage.edge_shadow_candidates} 条灰度候选` : ""}`
+            : "；当前优选池尚无启用（active）候选，暂不会下发优选线路"
+          : "";
+      return `VPS 应用配置约需数秒。${userPart}${edgePart}；其他用户可到`;
+    })();
     return (
       <Dialog open={open} onOpenChange={(o) => !o && reset()}>
         <DialogContent size="lg">
@@ -744,7 +755,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               "无公网监听端口，也不进入任何用户订阅；VPS 应用配置约需数秒。接下来可在其他入口节点中选用它作为落地。"
             ) : (
               <>
-                VPS 应用配置约需数秒。已进入你和「全部节点」用户的订阅；其他用户到{" "}
+                {coverageText}{" "}
                 <Link className="underline" to="/users" onClick={reset}>
                   用户
                 </Link>{" "}
@@ -752,7 +763,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               </>
             )}
           </DialogDescription>
-          {created && <CreatedAccess node={created} />}
+          {created && <CreatedAccess node={created} gate={gate} />}
           {created && created.exit.kind !== "freedom" && (
             <small className="text-[var(--weir-ink-3)]">
               出口 {exitKindName[created.exit.kind]}：{probeText(created.exit.probe)}
@@ -925,7 +936,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
                     customError={!edgePoolId ? "请选择一个 CF 优选入口池" : ""}
                     hint={
                       <>
-                        单个节点最多启用前 8 条。
+                        订阅按优选池 Top-K 策略与网络桶评分选路。
                         <TextLink render={<Link to="/edge-pools" onClick={() => { clearDirty(); reset(); }} />}>管理优选入口池</TextLink>
                       </>
                     }
@@ -941,10 +952,11 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
                         </SelectTrigger>
                         <SelectContent>
                           {poolList.map((p) => {
-                            const onCount = (p.entries ?? []).filter((e) => e.enabled).length;
+                            const activeCount = p.active_count ?? (p.candidates ?? []).filter((c) => c.state === "active").length;
+                            const totalCount = p.candidate_count ?? (p.candidates ?? []).length;
                             return (
                               <SelectItem key={p.id} value={String(p.id)}>
-                                {p.name}（{onCount}/{(p.entries ?? []).length} 条可用）
+                                {p.name}（{activeCount}/{totalCount} 条启用）
                               </SelectItem>
                             );
                           })}
@@ -968,8 +980,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
                         </>
                       ) : cfSettings.data?.enabled && cfSettings.data.zone_name ? (
                         <>
-                          已开启 CF 托管（{cfSettings.data.subdomain_prefix ? `*.${cfSettings.data.subdomain_prefix}.` : "*."}
-                          {cfSettings.data.zone_name}），可在 VPS 详情绑定或手动输入子域名。
+                          已开启 CF 一级子域名托管（{cfSettings.data.zone_name}），可在 VPS 详情绑定精确域名或手动输入。
                         </>
                       ) : (
                         <>
@@ -1136,7 +1147,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
 
 // CreatedAccess：外部连接在中心后台检查（等 VPS 应用了新配置再连，最多约 1 分钟）：结果出来之前每 2 秒刷新，
 // 不停在创建那一刻的「还没有检查过」。超过 100 秒还没有结果时如实写明，不再刷新。
-function CreatedAccess({ node }: { node: NodeItem }) {
+function CreatedAccess({ node, gate }: { node: NodeItem; gate?: Gate }) {
   const [since] = useState(() => Date.now());
   const checked = nodeReachSettled;
   const q = useQuery({
@@ -1174,7 +1185,7 @@ function CreatedAccess({ node }: { node: NodeItem }) {
         </Notice>
       ))}
       <NodeAccess ports={n.ports} reach={reach} />
-      <NodeTestControl node={n} detail />
+      <NodeTestControl node={n} gate={gate} detail />
     </div>
   );
 }
@@ -1301,18 +1312,29 @@ function ShareList({ shares, leave }: { shares: Share[]; leave: () => void }) {
   );
 }
 
-// PresetChoice：常用的三个直接列出，其余折叠；选中的不在常用里时展开。这台 VPS 用不了的方案不能选，写明原因。
+// PresetChoice：常用的四个（含 CF 兼容 TLS 方案）直接列出，其余折叠；选中的不在常用里时展开。这台 VPS 用不了的方案不能选，写明原因。
 function PresetChoice({ hasGate, presets, value, onChange }: { hasGate: boolean; presets: ReturnType<typeof useQuery<PresetWithTransport[]>>; value: string; onChange: (v: string) => void }) {
   if (!hasGate) return <Notice tone="info">请先在上方选择一台 VPS，再加载可用的协议方案。</Notice>;
   if (presets.isPending || presets.error) return <State loading={presets.isPending} error={presets.error} onRetry={() => presets.refetch()} />;
   const card = (p: PresetWithTransport) => {
     const off = p.available === false;
+    const tp = inferPresetTransport(p);
+    const cfOk = !off && cdnEligibility({ role: "client", protocol: p.protocol, network: tp.network, security: tp.security, certMode: p.cert }).eligible;
     return (
       <ChoiceCard key={p.id} selected={p.id === value} render={<label />} className={off ? "opacity-55" : "cursor-pointer"}>
         <Radio value={p.id} disabled={off} className="sr-only" />
         <span className="flex items-center justify-between gap-2">
           <strong className="truncate">{p.name}</strong>
-          {off ? <Badge variant="soft" tone="neutral">不可用</Badge> : p.id === recommended[0] ? <Badge variant="soft" tone="info">推荐</Badge> : null}
+          <span className="flex shrink-0 items-center gap-1">
+            {off ? (
+              <Badge variant="soft" tone="neutral">不可用</Badge>
+            ) : (
+              <>
+                {p.id === recommended[0] && <Badge variant="soft" tone="info">推荐</Badge>}
+                {cfOk && <Badge variant="soft" tone="ok">支持 CF</Badge>}
+              </>
+            )}
+          </span>
         </span>
         <small className={off ? "text-fine text-[var(--weir-warn-ink)]" : "text-fine text-[var(--weir-ink-3)]"}>{off ? p.why : p.summary.replace("（推荐）", "")}</small>
       </ChoiceCard>
@@ -1322,7 +1344,7 @@ function PresetChoice({ hasGate, presets, value, onChange }: { hasGate: boolean;
   const rest = presets.data.filter((p) => !recommended.includes(p.id));
   return (
     <RadioGroup aria-label="协议方案" className="stack" value={value} onValueChange={(v) => onChange(String(v))}>
-      <div className="grid gap-2 sm:grid-cols-3">{top.map(card)}</div>
+      <div className="grid gap-2 sm:grid-cols-2">{top.map(card)}</div>
       {rest.length > 0 && (
         <Collapsible title={`更多协议（${rest.length}）`} defaultOpen={rest.some((p) => p.id === value)}>
           <div className="grid gap-2 sm:grid-cols-2">{rest.map(card)}</div>

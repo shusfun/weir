@@ -686,7 +686,7 @@ func TestAssetWhitelistAntiLeakageAcrossAllNonAdminAndAIVews(t *testing.T) {
 	// 模拟已生效草稿在 draftsForModel 中的输出（draft_results.go）。
 	s.recordDraft(ctx, &Draft{
 		ID:     "d-leak-check",
-		Source: "dsh",
+		Origin: DraftOriginAdminChat,
 		Drawer: "drawer-leak",
 		Steps:  []DraftStep{{Title: "检查 VPS"}},
 	}, draftApplied, "", []int{nid}, []int{gid})

@@ -27,8 +27,20 @@ type Chain func(*sql.Selector)
 // Credential is the predicate function for credential builders.
 type Credential func(*sql.Selector)
 
+// EdgeBucketUser is the predicate function for edgebucketuser builders.
+type EdgeBucketUser func(*sql.Selector)
+
+// EdgeCandidate is the predicate function for edgecandidate builders.
+type EdgeCandidate func(*sql.Selector)
+
+// EdgeObsRollup is the predicate function for edgeobsrollup builders.
+type EdgeObsRollup func(*sql.Selector)
+
 // EdgePool is the predicate function for edgepool builders.
 type EdgePool func(*sql.Selector)
+
+// EdgeScore is the predicate function for edgescore builders.
+type EdgeScore func(*sql.Selector)
 
 // Exit is the predicate function for exit builders.
 type Exit func(*sql.Selector)

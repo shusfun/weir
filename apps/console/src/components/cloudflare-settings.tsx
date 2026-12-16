@@ -267,13 +267,18 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
         invalid_edge_domain: "subdomain_prefix",
         cf_migration_in_progress: "subdomain_prefix",
       },
-      onSuccess: async () => {
+      onSuccess: async (saved) => {
+        const nextValue: CloudflareSettings = {
+          ...saved,
+          verified_at: saved.verified_at ?? value.verified_at ?? null,
+        };
+        client.setQueryData<CloudflareSettings>(["cloudflare-settings"], nextValue);
         draft.commit({
-          enabled: f.enabled,
+          enabled: nextValue.enabled,
           api_token: "",
-          zone_id: f.zone_id.trim(),
-          zone_name: f.zone_name.trim(),
-          subdomain_prefix: f.subdomain_prefix.trim().toLowerCase(),
+          zone_id: nextValue.zone_id ?? f.zone_id.trim(),
+          zone_name: nextValue.zone_name ?? f.zone_name.trim(),
+          subdomain_prefix: nextValue.subdomain_prefix ?? f.subdomain_prefix.trim().toLowerCase(),
         });
         await refreshRelated();
       },
@@ -486,6 +491,9 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
   const exactCertSummary = summarizeExactCerts(recordEntries.map(([, rec]) => rec));
   const domainPreview = firstLevelPreview(f.subdomain_prefix, f.zone_name);
   const savedDomainPreview = firstLevelPreview(value.subdomain_prefix, value.zone_name);
+  const prefixChangedWhilePending =
+    migrationPending &&
+    f.subdomain_prefix.trim().toLowerCase() !== (value.subdomain_prefix ?? "").trim().toLowerCase();
   const canStartMigration =
     value.enabled &&
     value.token_set &&
@@ -495,6 +503,11 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
     !migrateRunning &&
     !isBusy() &&
     !save.busy;
+  const migrationDisabledHint = dirty
+    ? "下方存在未保存的表单修改；可先保存设置或放弃修改后再发起迁移。"
+    : !value.enabled || !value.token_set || !value.zone_id || !value.zone_name
+      ? "请先启用托管并保存有效的 API Token、Zone ID 与根域名。"
+      : "";
 
   return (
     <div className="stack">
@@ -605,10 +618,25 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
             </div>
             {showMigrateAction && (
               <ActionGroup>
+                {dirty && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={save.busy || isBusy()}
+                    onClick={() => {
+                      draft.reset();
+                      save.reset();
+                    }}
+                  >
+                    放弃表单修改
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
                   disabled={!canStartMigration}
+                  title={migrationDisabledHint || undefined}
                   busy={isBusy("migrate")}
                   busyText="正在启动…"
                   onClick={() => void handleStartMigration(false, staleOnlyPending)}
@@ -621,6 +649,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
                     size="sm"
                     variant="outline"
                     disabled={!canStartMigration}
+                    title={migrationDisabledHint || undefined}
                     busy={isBusy("migrate-force")}
                     busyText="正在重试…"
                     onClick={() => void handleStartMigration(true, staleOnlyPending)}
@@ -631,6 +660,9 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
               </ActionGroup>
             )}
           </div>
+          {showMigrateAction && !canStartMigration && migrationDisabledHint && (
+            <small className="text-[var(--weir-warn-ink)]">{migrationDisabledHint}</small>
+          )}
 
           {legacyRecords.length > 0 && (
             <InsetRows className="rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-3">
@@ -895,14 +927,18 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
           <Field
             label="一级子域名前缀（可选）"
             name="subdomain_prefix"
+            customError={prefixChangedWhilePending ? "存在待迁移或待清理记录，请先完成迁移后再修改前缀" : undefined}
             hint={
-              domainPreview
-                ? `实时预览：${formatHost(domainPreview, masked)}（仅支持小写字母、数字和单个连字符）`
-                : "可留空（格式 <slug>-<id>.<zone>）；填写前缀后格式为 <prefix>-<slug>-<id>.<zone>。"
+              migrationPending
+                ? "当前存在待迁移或待清理的旧记录，完成上方迁移任务前已锁定前缀修改。"
+                : domainPreview
+                  ? `实时预览：${formatHost(domainPreview, masked)}（仅支持小写字母、数字和单个连字符）`
+                  : "可留空（格式 <slug>-<id>.<zone>）；填写前缀后格式为 <prefix>-<slug>-<id>.<zone>。"
             }
           >
             <Input
               autoComplete="off"
+              disabled={migrationPending || save.busy}
               placeholder="留空或填前缀，如 edge"
               value={f.subdomain_prefix}
               onChange={(e) => setF((prev) => ({ ...prev, subdomain_prefix: e.target.value.trim().toLowerCase() }))}
@@ -911,7 +947,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
         </FormGrid>
 
         <ActionGroup>
-          <Button type="submit" disabled={save.busy || !dirty} busy={save.busy} busyText="正在保存…">
+          <Button type="submit" disabled={save.busy || !dirty || prefixChangedWhilePending} busy={save.busy} busyText="正在保存…">
             保存设置
           </Button>
           {dirty && (

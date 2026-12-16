@@ -2,32 +2,99 @@ package center
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/fetch"
-	"github.com/shusfun/weir/internal/netbudget"
+	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-type pacedFileResponse struct {
-	http.ResponseWriter
-	writer io.Writer
-	bytes  int64
-	err    error
-}
-
-var (
-	distributionLockWait          = 10 * time.Second
-	distributionRetryAfterSeconds = 10
+const (
+	distScopeRelease   = "release"
+	distScopeKernel    = "kernel"
+	distScopeNetbucket = "netbucket"
 )
 
+var (
+	distributionRetryAfterSeconds     = 10
+	distributionRetryAfterMin         = 5
+	distributionRetryAfterMax         = 10
+	assetPreparingRetryAfterSeconds   = 5
+	distributionWriteIdleTimeout      = 60 * time.Second
+	errAssetPreparing                 = errors.New("正在从上游准备文件，请稍后重试")
+	netbucketAssetLookup              = contracts.NetbucketAssetFor
+)
+
+func scopeSlotCount(scope string) int {
+	switch scope {
+	case distScopeRelease, distScopeKernel:
+		return 3
+	case distScopeNetbucket:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func randomSlotIndex(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0
+	}
+	return int(binary.LittleEndian.Uint64(b[:]) % uint64(n))
+}
+
+func distributionBusyRetryAfter() int {
+	lo, hi := distributionRetryAfterMin, distributionRetryAfterMax
+	if hi < lo {
+		hi = lo
+	}
+	if hi <= 0 {
+		return 0
+	}
+	if hi == lo {
+		return lo
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return lo
+	}
+	return lo + int(binary.LittleEndian.Uint64(b[:])%uint64(hi-lo+1))
+}
+
+type pacedFileResponse struct {
+	http.ResponseWriter
+	writer      io.Writer
+	ctrl        *http.ResponseController
+	idleTimeout time.Duration
+	bytes       int64
+	err         error
+}
+
+func (w *pacedFileResponse) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func (w *pacedFileResponse) Write(p []byte) (int, error) {
+	if w.ctrl != nil && w.idleTimeout > 0 {
+		if err := w.ctrl.SetWriteDeadline(time.Now().Add(w.idleTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			w.err = err
+			return 0, err
+		}
+	}
 	n, err := w.writer.Write(p)
 	w.bytes += int64(n)
 	if err != nil {
@@ -36,10 +103,8 @@ func (w *pacedFileResponse) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// The cluster lock bounds aggregate fallback distribution to a single stream.
-// Range handling remains in ServeContent so interrupted downloads can resume.
 func (s *Server) distributeFile(c *gin.Context, path string, prepare ...func(context.Context) error) {
-	s.distributeContent(c, func(ctx context.Context) (*os.File, error) {
+	s.distributeContentScope(c, distScopeRelease, func(ctx context.Context) (*os.File, error) {
 		for _, fn := range prepare {
 			if err := fn(ctx); err != nil {
 				return nil, err
@@ -50,10 +115,31 @@ func (s *Server) distributeFile(c *gin.Context, path string, prepare ...func(con
 }
 
 func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*os.File, error)) {
+	s.distributeContentScope(c, distScopeRelease, open)
+}
+
+func (s *Server) tryAcquireScopeSlot(ctx context.Context, scope string, fn func(context.Context) error) (bool, error) {
+	slots := scopeSlotCount(scope)
+	start := randomSlotIndex(slots)
+	for i := 0; i < slots; i++ {
+		slot := (start + i) % slots
+		lockName := fmt.Sprintf("center-file-dist:%s:slot-%d", scope, slot)
+		acquired, err := s.Store.Lock.TryDo(ctx, lockName, 0, fn)
+		if err != nil {
+			return acquired, err
+		}
+		if acquired {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Server) distributeContentScope(c *gin.Context, scope string, open func(context.Context) (*os.File, error)) {
 	ctx := c.Request.Context()
 	started := time.Now().UTC()
 	var sent int64
-	acquired, err := s.Store.Lock.TryDo(ctx, "center-file-distribution", distributionLockWait, func(ctx context.Context) error {
+	acquired, err := s.tryAcquireScopeSlot(ctx, scope, func(ctx context.Context) error {
 		file, err := open(ctx)
 		if err != nil {
 			return err
@@ -62,7 +148,7 @@ func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*
 			return nil // The opener already sent the rejection.
 		}
 		defer file.Close()
-		_, budget, err := s.workerPolicy(ctx)
+		pacer, err := s.syncDistPacer(ctx)
 		if err != nil {
 			return err
 		}
@@ -73,9 +159,12 @@ func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*
 		if !info.Mode().IsRegular() || info.Size() > relayMaximumBytes {
 			return errors.New("distribution_file_invalid")
 		}
-		var pacer netbudget.Pacer
-		pacer.SetRate(budget.BandwidthBytesPerSecond)
-		writer := &pacedFileResponse{ResponseWriter: c.Writer, writer: pacer.Writer(ctx, c.Writer)}
+		writer := &pacedFileResponse{
+			ResponseWriter: c.Writer,
+			writer:         pacer.Writer(ctx, c.Writer),
+			ctrl:           http.NewResponseController(c.Writer),
+			idleTimeout:    distributionWriteIdleTimeout,
+		}
 		c.Header("Content-Type", "application/octet-stream")
 		http.ServeContent(writer, c.Request, info.Name(), info.ModTime(), file)
 		sent = writer.bytes
@@ -86,7 +175,7 @@ func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*
 	})
 	if !acquired && err == nil {
 		if !c.Writer.Written() {
-			c.Header("Retry-After", itoa(distributionRetryAfterSeconds))
+			c.Header("Retry-After", itoa(distributionBusyRetryAfter()))
 			failDetail(c, http.StatusServiceUnavailable, "distribution_busy", "中心正在向其他 VPS 分发程序或内核，请稍后重试", nil)
 		}
 	} else if err != nil && !c.Writer.Written() {
@@ -102,6 +191,123 @@ func (s *Server) distributeContent(c *gin.Context, open func(context.Context) (*
 	s.tasks.note("asset-distribution-record", saveErr)
 }
 
+func isPreparedAssetReady(sha256Hex, destPath string) bool {
+	want := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if want == "" {
+		raw, err := os.ReadFile(destPath + ".sha256")
+		if err != nil {
+			return false
+		}
+		want = strings.ToLower(strings.TrimSpace(string(raw)))
+	}
+	if !validTraceHex(want, 64) {
+		return false
+	}
+	got, err := fileSHA256(destPath)
+	return err == nil && got == want
+}
+
+func verifyPreparedPartAndRename(sha256Hex, partPath, destPath string) error {
+	if isPreparedAssetReady(sha256Hex, destPath) {
+		_ = os.Remove(partPath)
+		return nil
+	}
+	want := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if want == "" {
+		raw, err := os.ReadFile(destPath + ".sha256")
+		if err != nil {
+			return err
+		}
+		want = strings.ToLower(strings.TrimSpace(string(raw)))
+	}
+	if !validTraceHex(want, 64) {
+		return errors.New("prepared_asset_digest_missing")
+	}
+	got, err := fileSHA256(partPath)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		_ = os.Remove(partPath)
+		return errors.New("prepared_asset_digest_mismatch")
+	}
+	if err := os.Rename(partPath, destPath); err != nil {
+		_ = os.Remove(destPath)
+		return os.Rename(partPath, destPath)
+	}
+	return nil
+}
+
+// ensurePreparedAsset 检查产物是否已就绪；未就绪时按产物锁 center-file-prepare:<sha256> 在后台单飞写入 .part、
+// 校验摘要并原子重命名，热路径不进入分发槽也不阻塞等待，立即返回 errAssetPreparing。
+func (s *Server) ensurePreparedAsset(ctx context.Context, sha256Hex, destPath string, fetchFn func(bgCtx context.Context, partPath string) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if isPreparedAssetReady(sha256Hex, destPath) {
+		return nil
+	}
+	s.initDistRuntime()
+	lockKey := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if lockKey == "" {
+		lockKey = "path-" + digest(destPath)
+	}
+	s.prepareMu.Lock()
+	if s.preparing[lockKey] {
+		s.prepareMu.Unlock()
+		return errAssetPreparing
+	}
+	if isPreparedAssetReady(sha256Hex, destPath) {
+		s.prepareMu.Unlock()
+		return nil
+	}
+	s.preparing[lockKey] = true
+	bgRoot := s.prepareCtx
+	if bgRoot == nil {
+		bgRoot = context.Background()
+	}
+	s.prepareWG.Add(1)
+	s.prepareMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.prepareMu.Lock()
+			delete(s.preparing, lockKey)
+			s.prepareMu.Unlock()
+			s.prepareWG.Done()
+		}()
+		runPrepare := func(runCtx context.Context) error {
+			if isPreparedAssetReady(sha256Hex, destPath) {
+				return nil
+			}
+			if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+				return err
+			}
+			partPath := destPath + ".part"
+			if err := fetchFn(runCtx, partPath); err != nil {
+				return err
+			}
+			return verifyPreparedPartAndRename(sha256Hex, partPath, destPath)
+		}
+		var err error
+		if s.Store != nil {
+			_, err = s.Store.Lock.TryDo(bgRoot, "center-file-prepare:"+lockKey, 0, runPrepare)
+		} else {
+			err = runPrepare(bgRoot)
+		}
+		if err != nil {
+			s.tasks.note("asset-prepare:"+lockKey, err)
+		}
+	}()
+
+	return errAssetPreparing
+}
+
+func respondAssetPreparing(c *gin.Context) {
+	c.Header("Retry-After", itoa(assetPreparingRetryAfterSeconds))
+	failDetail(c, http.StatusServiceUnavailable, "asset_preparing", errAssetPreparing.Error(), nil)
+}
+
 func (s *Server) agentKernelArchive(c *gin.Context) {
 	g, ctx := gateFrom(c), c.Request.Context()
 	kernel, version := c.Param("kernel"), c.Param("version")
@@ -115,19 +321,16 @@ func (s *Server) agentKernelArchive(c *gin.Context) {
 		return
 	}
 	destination := filepath.Join(s.dataDir(), "kernel-archives", artifact.SHA256)
-	s.distributeFile(c, destination, func(ctx context.Context) error {
-		if err := s.pruneKernelArchives(ctx, artifact.Size, artifact.SHA256, time.Now()); err != nil {
+	if err := s.ensurePreparedAsset(ctx, artifact.SHA256, destination, func(bgCtx context.Context, _ string) error {
+		if err := s.pruneKernelArchives(bgCtx, artifact.Size, artifact.SHA256, time.Now()); err != nil {
 			return err
 		}
-		_, budget, err := s.workerPolicy(ctx)
+		client, err := s.pacedHTTPClient(bgCtx, s.githubClientHTTP())
 		if err != nil {
 			return err
 		}
-		var pacer netbudget.Pacer
-		pacer.SetRate(budget.BandwidthBytesPerSecond)
-		client := pacer.Client(githubHTTP())
 		defer client.CloseIdleConnections()
-		if err := fetch.Download(ctx, fetch.Request{URLs: artifact.URLs, Dest: destination, SHA256: artifact.SHA256, MaxSize: artifact.Size, HTTP: client, MinSpeed: -1}); err != nil {
+		if err := fetch.Download(bgCtx, fetch.Request{URLs: artifact.URLs, Dest: destination, SHA256: artifact.SHA256, MaxSize: artifact.Size, HTTP: client, MinSpeed: -1}); err != nil {
 			return err
 		}
 		info, err := os.Stat(destination)
@@ -135,11 +338,105 @@ func (s *Server) agentKernelArchive(c *gin.Context) {
 			return err
 		}
 		if info.Size() != artifact.Size {
+			_ = os.Remove(destination)
 			return errors.New("kernel_archive_size_invalid")
+		}
+		return nil
+	}); err != nil {
+		if errors.Is(err, errAssetPreparing) {
+			respondAssetPreparing(c)
+			return
+		}
+		failInternal(c, http.StatusServiceUnavailable, "distribution_unavailable", err)
+		return
+	}
+	s.distributeContentScope(c, distScopeKernel, func(context.Context) (*os.File, error) {
+		f, err := os.Open(destination)
+		if err != nil {
+			return nil, err
 		}
 		c.Header("X-Kernel-Archive-SHA256", artifact.SHA256)
 		c.Header("ETag", `"sha256:`+artifact.SHA256+`"`)
+		return f, nil
+	})
+}
+
+func (s *Server) netbucketDownloadURLs(ctx context.Context, asset contracts.NetbucketAsset) []string {
+	if s.netbucketURLs != nil {
+		if urls := s.netbucketURLs[asset.Family]; len(urls) > 0 {
+			return append([]string(nil), urls...)
+		}
+	}
+	_, sources, err := s.downloadGitHub(ctx)
+	if err != nil {
+		return append([]string(nil), asset.URLs...)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, src := range ghrelease.HTTPOnly(sources) {
+		for _, raw := range asset.URLs {
+			u := src.URL(raw)
+			if u == "" || seen[u] {
+				continue
+			}
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	if len(out) == 0 {
+		return append([]string(nil), asset.URLs...)
+	}
+	return out
+}
+
+func (s *Server) agentNetbucket(c *gin.Context) {
+	ctx := c.Request.Context()
+	family := c.Param("family")
+	asset, ok := netbucketAssetLookup(family)
+	if !ok {
+		failure(c, http.StatusNotFound, "netbucket_not_found")
+		return
+	}
+	if err := asset.Validate(); err != nil {
+		failInternal(c, http.StatusServiceUnavailable, "netbucket_invalid", err)
+		return
+	}
+	destination := filepath.Join(s.dataDir(), "netbucket", asset.SHA256)
+	if err := s.ensurePreparedAsset(ctx, asset.SHA256, destination, func(bgCtx context.Context, _ string) error {
+		urls := s.netbucketDownloadURLs(bgCtx, asset)
+		client, err := s.pacedHTTPClient(bgCtx, s.githubClientHTTP())
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+		if err := fetch.Download(bgCtx, fetch.Request{URLs: urls, Dest: destination, SHA256: asset.SHA256, MaxSize: asset.Size, HTTP: client, MinSpeed: -1}); err != nil {
+			return err
+		}
+		info, err := os.Stat(destination)
+		if err != nil {
+			return err
+		}
+		if info.Size() != asset.Size {
+			_ = os.Remove(destination)
+			return errors.New("netbucket_size_invalid")
+		}
 		return nil
+	}); err != nil {
+		if errors.Is(err, errAssetPreparing) {
+			respondAssetPreparing(c)
+			return
+		}
+		failInternal(c, http.StatusServiceUnavailable, "distribution_unavailable", err)
+		return
+	}
+	s.distributeContentScope(c, distScopeNetbucket, func(context.Context) (*os.File, error) {
+		f, err := os.Open(destination)
+		if err != nil {
+			return nil, err
+		}
+		c.Header("X-Netbucket-SHA256", asset.SHA256)
+		c.Header("ETag", `"sha256:`+asset.SHA256+`"`)
+		return f, nil
 	})
 }
 

@@ -525,6 +525,10 @@ func (s *Server) gateRolloutHeartbeatTarget(ctx context.Context, g *ent.Gate, ga
 		if s.releaseMetadataPending(ctx, targetVer) {
 			return nil
 		}
+		preRel := s.releaseTargetForVersion(ctx, g.Arch, targetVer, false)
+		if preRel == nil {
+			return nil
+		}
 		eligible := false
 		var rolloutRev int64
 		err := s.Store.Lock.Do(ctx, gateRolloutSettingKey, func(ctx context.Context) error {
@@ -550,8 +554,10 @@ func (s *Server) gateRolloutHeartbeatTarget(ctx context.Context, g *ent.Gate, ga
 			if cur.Cursor < 0 || cur.Cursor >= len(cur.Batches) || !containsInt(cur.Batches[cur.Cursor], g.ID) {
 				return nil
 			}
-			if tv != targetVer && s.releaseMetadataPending(ctx, tv) {
-				return nil
+			if tv != targetVer {
+				if s.releaseMetadataPending(ctx, tv) || s.releaseTargetForVersion(ctx, g.Arch, tv, false) == nil {
+					return nil
+				}
 			}
 			targetVer = tv
 			eligible = true

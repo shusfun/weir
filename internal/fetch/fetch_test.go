@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -300,5 +303,240 @@ func TestSpeedMeter(t *testing.T) {
 	}
 	if v := m.sample(5, t0.Add(4*time.Second)); v != 0 {
 		t.Fatalf("restart = %d", v)
+	}
+}
+
+type closeTrackBody struct {
+	io.Reader
+	closed *bool
+}
+
+func (b *closeTrackBody) Close() error {
+	*b.closed = true
+	return nil
+}
+
+type closeTrackTransport struct {
+	next   http.RoundTripper
+	mu     sync.Mutex
+	closed []*bool
+}
+
+func (rt *closeTrackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := rt.next.RoundTrip(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	if isTransientStatus(resp.StatusCode) {
+		flag := new(bool)
+		data, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		rt.mu.Lock()
+		rt.closed = append(rt.closed, flag)
+		rt.mu.Unlock()
+		resp.Body = &closeTrackBody{Reader: bytes.NewReader(data), closed: flag}
+	}
+	return resp, nil
+}
+
+func (rt *closeTrackTransport) allClosed() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for _, f := range rt.closed {
+		if !*f {
+			return false
+		}
+	}
+	return len(rt.closed) > 0
+}
+
+func TestTransientRetryOverSixAttemptsAndResumesPart(t *testing.T) {
+	oldBase, oldMax := TransientBackoffBase, TransientBackoffMax
+	TransientBackoffBase = 5 * time.Millisecond
+	TransientBackoffMax = 20 * time.Millisecond
+	t.Cleanup(func() {
+		TransientBackoffBase, TransientBackoffMax = oldBase, oldMax
+	})
+
+	body := bytes.Repeat([]byte("transient-resume-"), 2000)
+	dest := filepath.Join(t.TempDir(), "bin")
+	// 预先存在断点 .part，验证 429/503/504 退避重试期间保留 .part 并在放行时以 Range/206 续传。
+	if err := os.WriteFile(dest+".part", body[:500], 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls atomic.Int32
+	var gotRange atomic.Bool
+	var rt *closeTrackTransport
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n > 1 && !rt.allClosed() {
+			t.Error("previous transient response body was not closed before retry")
+		}
+		switch {
+		case n <= 3:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"distribution_busy","detail":"繁忙稍后再试"}}`))
+		case n <= 6:
+			w.WriteHeader(http.StatusTooManyRequests)
+		case n <= 8:
+			w.WriteHeader(http.StatusGatewayTimeout)
+		default:
+			if r.Header.Get("Range") == "bytes=500-" {
+				gotRange.Store(true)
+			}
+			http.ServeContent(w, r, "bin", time.Time{}, bytes.NewReader(body))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	rt = &closeTrackTransport{next: srv.Client().Transport}
+	hc := &http.Client{Transport: rt}
+
+	err := Download(context.Background(), Request{
+		URLs:                 []string{srv.URL},
+		Dest:                 dest,
+		SHA256:               sum(body),
+		HTTP:                 hc,
+		TransientRetryBudget: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("expected transient retries (>6 attempts) to succeed, got %v", err)
+	}
+	if calls.Load() != 9 || !gotRange.Load() {
+		t.Fatalf("calls=%d gotRange=%v", calls.Load(), gotRange.Load())
+	}
+	got, _ := os.ReadFile(dest)
+	if !bytes.Equal(got, body) {
+		t.Fatal("resumed file mismatch")
+	}
+}
+
+func TestTransientRetryBudgetAndCancel(t *testing.T) {
+	oldBase, oldMax := TransientBackoffBase, TransientBackoffMax
+	TransientBackoffBase = 25 * time.Millisecond
+	TransientBackoffMax = 50 * time.Millisecond
+	t.Cleanup(func() {
+		TransientBackoffBase, TransientBackoffMax = oldBase, oldMax
+	})
+
+	// 1. 超过总截止预算即停止，错误保留 detail。
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"asset_preparing","message":"asset_preparing","detail":"正在从上游准备文件"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	dest := filepath.Join(t.TempDir(), "k")
+	if err := os.WriteFile(dest+".part", []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	err := Download(context.Background(), Request{
+		URLs:                 []string{srv.URL},
+		Dest:                 dest,
+		SHA256:               strings.Repeat("a", 64),
+		TransientRetryBudget: 120 * time.Millisecond,
+	})
+	if err == nil || !strings.Contains(err.Error(), "正在从上游准备文件") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 600*time.Millisecond {
+		t.Fatalf("exceeded retry budget noticeably: %v", elapsed)
+	}
+	if st, statErr := os.Stat(dest + ".part"); statErr != nil || st.Size() != 7 {
+		t.Fatalf("part file lost after transient exhaustion: %v %v", st, statErr)
+	}
+
+	// 2. 等待期间 ctx 取消立刻退出并保留 .part。
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Millisecond)
+	defer cancel()
+	srvWait := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srvWait.Close)
+	tStart := time.Now()
+	err = Download(ctx, Request{
+		URLs:                 []string{srvWait.URL},
+		Dest:                 dest,
+		SHA256:               strings.Repeat("a", 64),
+		TransientRetryBudget: 10 * time.Minute,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(tStart) > 500*time.Millisecond {
+		t.Fatalf("cancel during wait: err=%v elapsed=%v", err, time.Since(tStart))
+	}
+	if _, statErr := os.Stat(dest + ".part"); statErr != nil {
+		t.Fatal("part lost on cancel")
+	}
+
+	// 3. 非瞬时状态码 404/500 不重试。
+	for _, code := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+		var c atomic.Int32
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c.Add(1)
+			w.WriteHeader(code)
+		}))
+		err := Download(context.Background(), Request{
+			URLs:                 []string{s.URL},
+			Dest:                 filepath.Join(t.TempDir(), fmt.Sprintf("f-%d", code)),
+			SHA256:               strings.Repeat("b", 64),
+			TransientRetryBudget: time.Second,
+		})
+		s.Close()
+		if err == nil || c.Load() != 1 {
+			t.Fatalf("code %d retried or succeeded: calls=%d err=%v", code, c.Load(), err)
+		}
+	}
+}
+
+func TestParseRetryAfterAndExpBackoffBounds(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	if got := parseRetryAfter("", now); got != 0 {
+		t.Fatalf("empty = %v", got)
+	}
+	if got := parseRetryAfter("12", now); got != 12*time.Second {
+		t.Fatalf("12 = %v", got)
+	}
+	if got := parseRetryAfter("-5", now); got != 0 {
+		t.Fatalf("-5 = %v", got)
+	}
+	if got := parseRetryAfter("invalid", now); got != 0 {
+		t.Fatalf("invalid = %v", got)
+	}
+	if got := parseRetryAfter(now.Add(9*time.Second).Format(http.TimeFormat), now); got != 9*time.Second {
+		t.Fatalf("http-date future = %v", got)
+	}
+	if got := parseRetryAfter(now.Add(-time.Minute).Format(http.TimeFormat), now); got != 0 {
+		t.Fatalf("http-date past = %v", got)
+	}
+
+	oldBase, oldMax := TransientBackoffBase, TransientBackoffMax
+	TransientBackoffBase = 2 * time.Second
+	TransientBackoffMax = 30 * time.Second
+	t.Cleanup(func() {
+		TransientBackoffBase, TransientBackoffMax = oldBase, oldMax
+	})
+	expected := []time.Duration{
+		2 * time.Second,
+		4 * time.Second,
+		8 * time.Second,
+		16 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+	}
+	for attempt, base := range expected {
+		minD, maxD := base-base/4, base+base/4
+		for range 20 {
+			got := expBackoffWithJitter(attempt)
+			if got < minD || got > maxD {
+				t.Fatalf("attempt=%d got=%v want [%v, %v]", attempt, got, minD, maxD)
+			}
+			// Retry-After 作下限不被负抖动拉低
+			ra := base
+			if w := max(ra, got); w < ra {
+				t.Fatalf("Retry-After floor violated: %v < %v", w, ra)
+			}
+		}
 	}
 }

@@ -45,7 +45,7 @@ import { InviteGate } from "../components/invite-gate";
 import { CertManager } from "../components/cert-manager";
 import { NodeWizard } from "../components/node-wizard";
 import { useConsoleContext } from "../lib/console-context";
-import { bytes } from "../lib/models";
+import { bytes, isScoutGate, type GateRole } from "../lib/models";
 import {
   isRelayNode,
   objectStatus,
@@ -58,7 +58,9 @@ import {
 } from "../lib/core";
 import { GettingStarted } from "../components/getting-started";
 import { GateNodeTable } from "../components/gate-node-table";
-import { confidenceText, reopenDrafts, useDrafts } from "../components/draft-confirm";
+import { confidenceText, draftOriginLabel, reopenDrafts, useDrafts } from "../components/draft-confirm";
+
+type GateWithRole = Gate & { role?: GateRole };
 
 const emptyNodes: NodeItem[] = [];
 
@@ -164,7 +166,7 @@ export function GatesPage() {
   const { masked } = usePrivacy();
   const gates = useQuery({
     queryKey: ["gates"],
-    queryFn: async () => (await api("/admin/gates")).items as Gate[],
+    queryFn: async () => (await api("/admin/gates")).items as GateWithRole[],
     // 有 VPS 在自更新时刷新快一些，进度才连得上
     refetchInterval: (q) => ((q.state.data ?? []).some((g) => g.self_update?.state === "downloading" || g.self_update?.state === "replacing") ? 2000 : 10_000),
   });
@@ -279,7 +281,7 @@ export function GatesPage() {
     if (newParam === "any") setWizard("any");
     else {
       const id = Number(newParam);
-      if (id > 0 && gates.data?.some((g) => g.id === id)) setWizard(id);
+      if (id > 0 && gates.data?.some((g) => g.id === id && !isScoutGate(g))) setWizard(id);
     }
     if (params.get("invite") === "1") setInvite(true);
     if (editId > 0) {
@@ -469,7 +471,7 @@ export function GatesPage() {
               {localGateActionLabel}
             </Button>
           )}
-          <Button data-tour="new-node" variant="outline" disabled={!gates.data?.some((g) => g.status === "active")} onClick={() => setWizard("any")}>
+          <Button data-tour="new-node" variant="outline" disabled={!gates.data?.some((g) => g.status === "active" && !isScoutGate(g))} onClick={() => setWizard("any")}>
             <Plus />新建节点
           </Button>
           <Button onClick={() => setInvite(true)}>
@@ -487,7 +489,7 @@ export function GatesPage() {
     <>
       <InviteGate open={invite} close={() => { setInvite(false); clearAction(); }} done={() => void gates.refetch()} />
       <CertManager open={certs} close={() => setCerts(false)} />
-      {detail && <GateDetail gate={detail} nodes={nodes.data ?? []} close={detailParam.close} />}
+      {detail && <GateDetail gate={detail} nodes={nodes.data ?? []} close={detailParam.close} onOpenNode={openNode} />}
       {nodeParam.current && (
         <NodeDetail node={nodeParam.current} gate={gateOf(nodeParam.current)} nodes={nodes.data ?? []} close={nodeParam.close} changed={() => void refresh()} />
       )}
@@ -556,6 +558,8 @@ export function GatesPage() {
   }
 
   const usableNodes = nodes.data.filter((n) => nodeStatus(n, gates.data.find((g) => g.id === n.gate_id))[1] === "ok").length;
+  const metricActionClass =
+    "weir-press weir-hit relative cursor-pointer border-0 bg-transparent p-0 font-inherit text-inherit underline-offset-4 hover:underline";
 
   return (
     <div className="stack" data-tour-online={gates.data.some((g) => g.status === "active" && g.online)} data-tour-has-nodes={nodes.data.length > 0}>
@@ -566,7 +570,7 @@ export function GatesPage() {
           className="mt-[var(--weir-gap-25)]"
           title={drafts.data[0].steps?.[0]?.title || drafts.data[0].explain || "有待确认的草稿"}
           confidence={confidenceText(drafts.data[0])}
-          progress={`${drafts.data[0].source === "analysis" ? "dsh 已起草" : "dsh 对话起草"} · 待你确认`}
+          progress={`${draftOriginLabel(drafts.data[0])} · 待你确认`}
           more={Math.max(0, drafts.data.length - 1)}
           action={<Button onClick={reopenDrafts}>去确认</Button>}
         />
@@ -578,7 +582,7 @@ export function GatesPage() {
             value: (
               <button
                 type="button"
-                className="weir-press cursor-pointer border-0 bg-transparent p-0 font-inherit text-inherit underline-offset-4 hover:underline"
+                className={metricActionClass}
                 onClick={() => jumpToGateFilter("online")}
               >
                 {onlineCount} / {activeGates.length}
@@ -590,7 +594,7 @@ export function GatesPage() {
             value: (
               <button
                 type="button"
-                className="weir-press cursor-pointer border-0 bg-transparent p-0 font-inherit text-inherit underline-offset-4 hover:underline"
+                className={metricActionClass}
                 onClick={() => jumpToGateFilter("attention")}
               >
                 {attention}
@@ -602,7 +606,7 @@ export function GatesPage() {
             value: (
               <button
                 type="button"
-                className="weir-press cursor-pointer border-0 bg-transparent p-0 font-inherit text-inherit underline-offset-4 hover:underline"
+                className={metricActionClass}
                 onClick={() => setView("nodes")}
               >
                 {usableNodes} / {nodes.data.length}
@@ -616,7 +620,7 @@ export function GatesPage() {
               drafts.data.length > 0 ? (
                 <button
                   type="button"
-                  className="weir-press cursor-pointer border-0 bg-transparent p-0 font-inherit text-inherit underline-offset-4 hover:underline"
+                  className={metricActionClass}
                   onClick={reopenDrafts}
                 >
                   {drafts.data.length}
@@ -698,7 +702,8 @@ export function GatesPage() {
               onExpandedChange={setExpanded}
               onMotion={recordFolderMotion}
               items={filteredGates.map((g, i) => {
-                const folderNodes = grouped.get(g.id) ?? emptyNodes;
+                const scout = isScoutGate(g);
+                const folderNodes = scout ? emptyNodes : (grouped.get(g.id) ?? emptyNodes);
                 const cpu = g.host?.cpu_percent;
                 const steal = g.host?.health?.cpu_steal;
                 const memPct = g.online && g.host?.mem_total && g.host.mem_used != null ? Math.round((g.host.mem_used / g.host.mem_total) * 100) : null;
@@ -706,15 +711,16 @@ export function GatesPage() {
                 const diskPct = g.online && g.host?.disk_total && g.host.disk_used != null ? Math.round((g.host.disk_used / g.host.disk_total) * 100) : null;
                 const folderStatus = gateFolderStatus(g);
                 const folderTraffic = buildFolderTraffic(g, trafficByGateId.get(g.id));
-                const layaBadge = gateLayaBadge(g, Boolean(laya.data?.enabled));
+                const layaBadge = scout ? null : gateLayaBadge(g, Boolean(laya.data?.enabled));
                 const okNodes = folderNodes.filter((n) => n.object_state?.status === "ok").length;
                 const badNodes = folderNodes.filter((n) => n.object_state?.status === "failed").length;
                 const pendingNodes = folderNodes.filter((n) => {
                   const st = n.object_state?.status;
                   return !st || st === "partial" || st === "unknown" || st === "pending" || st === "stale" || st === "warning";
                 }).length;
-                const nodeSummary =
-                  folderNodes.length === 0
+                const nodeSummary = scout
+                  ? "Scout 探针 · 仅测速"
+                  : folderNodes.length === 0
                     ? "无节点"
                     : [
                         `${okNodes}/${folderNodes.length} 可用`,
@@ -735,6 +741,13 @@ export function GatesPage() {
                 const hasProvider = Boolean(g.provider_name?.trim() || safeHttpUrl(g.provider_url));
                 const priceText = formatMinorMoney(g.renewal_amount_minor, g.renewal_currency);
                 const cycleText = renewalCycleLabel(g.renewal_cycle);
+                const headEnd = !folderStatus
+                  ? scout
+                    ? <Badge variant="soft" tone="info">Scout</Badge>
+                    : layaBadge
+                      ? <Badge variant="soft" tone={layaBadge.tone}>{layaBadge.text}</Badge>
+                      : undefined
+                  : undefined;
                 return {
                   id: String(g.id),
                   label: g.name,
@@ -747,7 +760,7 @@ export function GatesPage() {
                       address={g.public_host ? formatHost(g.public_host, masked) : null}
                       status={folderStatus}
                       traffic={folderTraffic}
-                      headEnd={!folderStatus && layaBadge ? <Badge variant="soft" tone={layaBadge.tone}>{layaBadge.text}</Badge> : undefined}
+                      headEnd={headEnd}
                       cpu={cpu}
                       caption={caption}
                       metric={memPct}
@@ -797,7 +810,7 @@ export function GatesPage() {
                           我已续费
                         </Button>
                       </div>
-                      <GateManagement gate={g} nodes={nodes.data} details compact />
+                      <GateManagement gate={g} nodes={nodes.data} details compact onOpenNode={openNode} />
                     </div>
                   ),
                 };

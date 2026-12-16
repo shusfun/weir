@@ -7,6 +7,7 @@ type PairRequest struct {
 	Name      string `json:"name"`
 	PublicKey string `json:"public_key"` // Ed25519，base64
 	Token     string `json:"token"`
+	Role      string `json:"role,omitempty"`
 }
 
 type PairResult struct {
@@ -58,6 +59,8 @@ type ReleaseTarget struct {
 	Version         string   `json:"version"`
 	SHA256          string   `json:"sha256,omitempty"`
 	URLs            []string `json:"urls,omitempty"`
+	CenterSHA256    string   `json:"center_sha256,omitempty"`
+	CenterSize      int64    `json:"center_size,omitempty"`
 	RolloutRevision int64    `json:"rollout_revision,omitempty"` // >0 表示受控灰度批次修订号，变更时允许重试而不受 10 分钟自动冷却限制
 }
 
@@ -99,10 +102,17 @@ type HeartbeatReply struct {
 	Release           *ReleaseTarget `json:"release,omitempty"`
 }
 
+type PortOwner struct {
+	Kind  string `json:"kind"`
+	ID    string `json:"id,omitempty"`
+	Label string `json:"label,omitempty"`
+}
+
 type ListeningPort struct {
-	Port    int    `json:"port"`
-	Proto   string `json:"proto"` // tcp / udp
-	Process string `json:"process,omitempty"`
+	Port    int        `json:"port"`
+	Proto   string     `json:"proto"` // tcp / udp
+	Process string     `json:"process,omitempty"`
+	Owner   *PortOwner `json:"owner,omitempty"`
 }
 
 // HostSample 只读主机观测；读取失败的字段保持为空，中心显示为「未知」。

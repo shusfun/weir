@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
@@ -24,37 +27,35 @@ const (
 	aiOptimizationNodeCooldownPrefix = "ai-optimization:cooldown:node:"
 )
 
-// aiOptimizationSettings 保存在设置键 ai-optimization 下，与 aiProfile[edge.entry] 职责分离，
-// 控制定时热备巡检、冷却、单日优选次数上限与自动优化起草频率。
+// aiOptimizationSettings 保存在设置键 ai-optimization 下，与 aiProfile[edge.bucket] 职责分离；
+// 策略层仅保留周期、冷却、单日自动分析上限与自动起草开关，不再主动探活候选 IP。
 type aiOptimizationSettings struct {
-	Enabled          bool `json:"enabled"`
-	IntervalMinutes  int  `json:"interval_minutes"`
-	CooldownMinutes  int  `json:"cooldown_minutes"`
-	ProbeStandby     bool `json:"probe_standby"`
-	MaxStandbyProbes int  `json:"max_standby_probes"`
-	MaxDailyRuns     int  `json:"max_daily_runs"`
-	AutoDraft        bool `json:"auto_draft"`
+	Enabled         bool `json:"enabled"`
+	IntervalMinutes int  `json:"interval_minutes"`
+	CooldownMinutes int  `json:"cooldown_minutes"`
+	MaxDailyRuns    int  `json:"max_daily_runs"`
+	AutoDraft       bool `json:"auto_draft"`
 }
 
+// aiOptimizationReadiness 返回持续策略优化的前置条件与当前 k-匿名活跃/劣化桶概览。
 type aiOptimizationReadiness struct {
-	Ready                   bool `json:"ready"`
-	DSHEnabled              bool `json:"dsh_enabled"`
-	AutoAnalyze             bool `json:"auto_analyze"`
-	EdgeObservationEnabled  bool `json:"edge_observation_enabled"`
-	CostLimitConfigured     bool `json:"cost_limit_configured"`
-	LayaEnabled             bool `json:"laya_enabled"`
-	StandbyEntriesCount     int  `json:"standby_entries_count"`
+	Ready                  bool `json:"ready"`
+	DSHEnabled             bool `json:"dsh_enabled"`
+	AutoAnalyze            bool `json:"auto_analyze"`
+	EdgeObservationEnabled bool `json:"edge_observation_enabled"`
+	CostLimitConfigured    bool `json:"cost_limit_configured"`
+	LayaEnabled            bool `json:"laya_enabled"`
+	ActiveBucketsCount     int  `json:"active_buckets_count"`
+	DegradedBucketsCount   int  `json:"degraded_buckets_count"`
 }
 
 func defaultAIOptimizationSettings() aiOptimizationSettings {
 	return aiOptimizationSettings{
-		Enabled:          false,
-		IntervalMinutes:  60,
-		CooldownMinutes:  120,
-		ProbeStandby:     true,
-		MaxStandbyProbes: 2,
-		MaxDailyRuns:     4,
-		AutoDraft:        true,
+		Enabled:         false,
+		IntervalMinutes: 60,
+		CooldownMinutes: 120,
+		MaxDailyRuns:    4,
+		AutoDraft:       true,
 	}
 }
 
@@ -64,9 +65,6 @@ func validateAIOptimizationSettings(opt aiOptimizationSettings) error {
 	}
 	if opt.CooldownMinutes < 10 || opt.CooldownMinutes > 10080 {
 		return errors.New("invalid cooldown_minutes")
-	}
-	if opt.MaxStandbyProbes < 0 || opt.MaxStandbyProbes > 10 {
-		return errors.New("invalid max_standby_probes")
 	}
 	if opt.MaxDailyRuns < 0 || opt.MaxDailyRuns > 100 {
 		return errors.New("invalid max_daily_runs")
@@ -120,7 +118,7 @@ func (s *Server) aiOptimizationReadiness(ctx context.Context) (aiOptimizationRea
 	if err != nil {
 		return r, err
 	}
-	if obs, ok := profile.Effective.Observations["edge.entry"]; ok {
+	if obs, ok := profile.Effective.Observations["edge.bucket"]; ok {
 		r.EdgeObservationEnabled = obs.Enabled
 	}
 
@@ -133,17 +131,12 @@ func (s *Server) aiOptimizationReadiness(ctx context.Context) (aiOptimizationRea
 	layaCfg, _ := s.layaConfig(ctx)
 	r.LayaEnabled = layaCfg.Enabled
 
-	pools, err := s.Store.Ent.EdgePool.Query().Select(edgepool.FieldEntries).All(ctx)
+	activeCount, degradedCount, _, err := s.collectDegradedEdgeBuckets(ctx)
 	if err != nil {
 		return r, err
 	}
-	for _, p := range pools {
-		for _, e := range p.Entries {
-			if !e.Enabled {
-				r.StandbyEntriesCount++
-			}
-		}
-	}
+	r.ActiveBucketsCount = activeCount
+	r.DegradedBucketsCount = degradedCount
 	r.Ready = r.DSHEnabled && r.AutoAnalyze && r.EdgeObservationEnabled && r.CostLimitConfigured && r.LayaEnabled
 	return r, nil
 }
@@ -196,13 +189,11 @@ func (s *Server) putAIOptimization(c *gin.Context) {
 		return
 	}
 	var rawReq struct {
-		Enabled          json.RawMessage `json:"enabled"`
-		IntervalMinutes  json.RawMessage `json:"interval_minutes"`
-		CooldownMinutes  json.RawMessage `json:"cooldown_minutes"`
-		ProbeStandby     json.RawMessage `json:"probe_standby"`
-		MaxStandbyProbes json.RawMessage `json:"max_standby_probes"`
-		MaxDailyRuns     json.RawMessage `json:"max_daily_runs"`
-		AutoDraft        json.RawMessage `json:"auto_draft"`
+		Enabled         json.RawMessage `json:"enabled"`
+		IntervalMinutes json.RawMessage `json:"interval_minutes"`
+		CooldownMinutes json.RawMessage `json:"cooldown_minutes"`
+		MaxDailyRuns    json.RawMessage `json:"max_daily_runs"`
+		AutoDraft       json.RawMessage `json:"auto_draft"`
 	}
 	if contracts.DecodeStrict(trimmed, &rawReq, 32<<10) != nil {
 		failure(c, 400, "invalid_request")
@@ -222,8 +213,6 @@ func (s *Server) putAIOptimization(c *gin.Context) {
 	if !decodeField(rawReq.Enabled, &req.Enabled) ||
 		!decodeField(rawReq.IntervalMinutes, &req.IntervalMinutes) ||
 		!decodeField(rawReq.CooldownMinutes, &req.CooldownMinutes) ||
-		!decodeField(rawReq.ProbeStandby, &req.ProbeStandby) ||
-		!decodeField(rawReq.MaxStandbyProbes, &req.MaxStandbyProbes) ||
 		!decodeField(rawReq.MaxDailyRuns, &req.MaxDailyRuns) ||
 		!decodeField(rawReq.AutoDraft, &req.AutoDraft) {
 		failure(c, 422, "invalid_ai_optimization_settings")
@@ -266,42 +255,232 @@ func (s *Server) putAIOptimization(c *gin.Context) {
 	c.JSON(200, view)
 }
 
-type edgeOptimizationCandidate struct {
-	FromEntryID string `json:"from_entry_id"`
-	ToEntryID   string `json:"to_entry_id"`
-	ToStandby   bool   `json:"to_standby"`
+// edgeBucketCandidateSummary 只向模型暴露 k-匿名聚合评分与脱敏元数据，严禁包含候选 Addr/IP/用户身份。
+type edgeBucketCandidateSummary struct {
+	CandidateCode   string   `json:"candidate_code"`
+	State           string   `json:"state"`
+	ColoHint        string   `json:"colo_hint,omitempty"`
+	DistinctUsers   int      `json:"distinct_users"`
+	ActiveHours     int      `json:"active_client_hours"`
+	HitHours        int      `json:"hit_client_hours"`
+	Reachability    *float64 `json:"reachability"`
+	GoodputP50Bps   *float64 `json:"goodput_p50_bps,omitempty"`
+	ErrRate         *float64 `json:"err_rate,omitempty"`
+	CompositeScore  *float64 `json:"composite_score,omitempty"`
+	QuarantineCount int      `json:"quarantine_count"`
+	RecommendRetire bool     `json:"recommend_retire,omitempty"`
 }
 
-func findEdgeOptimizationCandidates(ev edgeNodeEvidence) []edgeOptimizationCandidate {
-	var actives []edgePathEvidence
-	var targets []edgePathEvidence
-	for _, entry := range ev.Entries {
-		if entry.Enabled {
-			actives = append(actives, entry)
-		}
-		if entry.Status == "passed" {
-			targets = append(targets, entry)
-		}
+type edgeBucketDegradation struct {
+	NodeID           int                          `json:"node_id"`
+	EdgePoolID       int                          `json:"edge_pool_id"`
+	BucketID         string                       `json:"bucket_id"`
+	MaxDistinctUsers int                          `json:"max_distinct_users"`
+	Policy           contracts.EdgePoolPolicy     `json:"policy"`
+	ActiveCandidates []edgeBucketCandidateSummary `json:"active_candidates"`
+	ShadowCandidates []edgeBucketCandidateSummary `json:"shadow_candidates,omitempty"`
+	RetireCandidates []edgeBucketCandidateSummary `json:"retire_candidates,omitempty"`
+}
+
+func edgeScoreIsDegraded(row *ent.EdgeScore, th contracts.EdgeScoreThresholds) bool {
+	if row == nil || row.Reachability == nil {
+		return false
 	}
-	if len(actives) == 0 && ev.Direct.Status == "failed" {
-		actives = append(actives, ev.Direct)
+	if *row.Reachability < th.QuarantineReachability {
+		return true
 	}
-	var out []edgeOptimizationCandidate
-	for _, cur := range actives {
-		for _, cand := range targets {
-			if cand.EntryID == cur.EntryID {
-				continue
+	if row.ErrRate != nil && *row.ErrRate > th.QuarantineMaxErrRate {
+		return true
+	}
+	return false
+}
+
+// collectDegradedEdgeBuckets 仅消费 EdgeScore k-匿名桶级劣化证据，零原始 IP、零 EdgeBucketUser 用户 ID，
+// 也绝不主动探测或直接变更候选状态。
+func (s *Server) collectDegradedEdgeBuckets(ctx context.Context) (activeBuckets, degradedBuckets int, byNode map[int][]edgeBucketDegradation, err error) {
+	if s == nil || s.Store == nil || s.Store.Ent == nil {
+		return 0, 0, nil, nil
+	}
+	nodes, err := s.Store.Ent.Node.Query().
+		Where(node.EnabledEQ(true), node.RoleEQ(node.RoleClient), node.EdgePoolIDNotNil(), node.EdgeModeNEQ(""), node.EdgeModeNEQ("off")).
+		Order(node.ByID()).
+		All(ctx)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	if len(nodes) == 0 {
+		return 0, 0, nil, nil
+	}
+	nodeIDs := make([]int, 0, len(nodes))
+	nodeByID := make(map[int]*ent.Node, len(nodes))
+	poolIDSet := make(map[int]bool)
+	for _, n := range nodes {
+		if n.EdgePoolID == nil || *n.EdgePoolID <= 0 {
+			continue
+		}
+		nodeIDs = append(nodeIDs, n.ID)
+		nodeByID[n.ID] = n
+		poolIDSet[*n.EdgePoolID] = true
+	}
+	if len(nodeIDs) == 0 {
+		return 0, 0, nil, nil
+	}
+	poolIDs := make([]int, 0, len(poolIDSet))
+	for pid := range poolIDSet {
+		poolIDs = append(poolIDs, pid)
+	}
+	pools, err := s.Store.Ent.EdgePool.Query().Where(edgepool.IDIn(poolIDs...)).All(ctx)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	poolsByID := make(map[int]*ent.EdgePool, len(pools))
+	for _, p := range pools {
+		poolsByID[p.ID] = p
+	}
+	cands, err := s.Store.Ent.EdgeCandidate.Query().
+		Where(edgecandidate.PoolIDIn(poolIDs...)).
+		Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
+		All(ctx)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	type poolCodeKey struct {
+		poolID int
+		code   string
+	}
+	candByPoolCode := make(map[poolCodeKey]*ent.EdgeCandidate, len(cands))
+	for _, cd := range cands {
+		candByPoolCode[poolCodeKey{poolID: cd.PoolID, code: cd.Code}] = cd
+	}
+
+	scores, err := s.Store.Ent.EdgeScore.Query().
+		Where(edgescore.NodeIDIn(nodeIDs...)).
+		Order(edgescore.ByNodeID(), edgescore.ByBucketID(), edgescore.ByCandidateCode()).
+		All(ctx)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+
+	th := contracts.DefaultEdgeScoreThresholds()
+	type poolBucketKey struct {
+		poolID   int
+		bucketID string
+	}
+	type nodeBucketKey struct {
+		nodeID   int
+		bucketID string
+	}
+	type bucketAgg struct {
+		nodeID           int
+		poolID           int
+		bucketID         string
+		maxDistinctUsers int
+		policy           contracts.EdgePoolPolicy
+		activeObserved   int
+		activeDegraded   int
+		actives          []edgeBucketCandidateSummary
+		shadows          []edgeBucketCandidateSummary
+		retires          []edgeBucketCandidateSummary
+	}
+
+	activeKeys := make(map[poolBucketKey]bool)
+	degradedKeys := make(map[poolBucketKey]bool)
+	aggMap := make(map[nodeBucketKey]*bucketAgg)
+	var aggOrder []nodeBucketKey
+
+	for _, row := range scores {
+		// 仅使用当前地理桶自己的原生样本（不放大继承父桶统计）。
+		if row.BucketID == "" || row.SourceBucketID != row.BucketID {
+			continue
+		}
+		n := nodeByID[row.NodeID]
+		if n == nil || n.EdgePoolID == nil {
+			continue
+		}
+		pool := poolsByID[*n.EdgePoolID]
+		if pool == nil {
+			continue
+		}
+		policy := edgePoolPolicyFromEnt(pool)
+		kMin := th.MinDistinctUsers
+		if policy.ShadowMinUsers > kMin {
+			kMin = policy.ShadowMinUsers
+		}
+		if row.DistinctUsers < kMin || row.ActiveClientHours <= 0 || row.Reachability == nil {
+			continue
+		}
+		cand := candByPoolCode[poolCodeKey{poolID: pool.ID, code: row.CandidateCode}]
+		if cand == nil {
+			continue
+		}
+		pb := poolBucketKey{poolID: pool.ID, bucketID: row.BucketID}
+		activeKeys[pb] = true
+
+		nb := nodeBucketKey{nodeID: n.ID, bucketID: row.BucketID}
+		agg := aggMap[nb]
+		if agg == nil {
+			agg = &bucketAgg{
+				nodeID:   n.ID,
+				poolID:   pool.ID,
+				bucketID: row.BucketID,
+				policy:   policy,
 			}
-			if edgeImproved(cur, cand, ev.PeerMedianLatency) {
-				out = append(out, edgeOptimizationCandidate{
-					FromEntryID: cur.EntryID,
-					ToEntryID:   cand.EntryID,
-					ToStandby:   cand.Standby,
-				})
+			aggMap[nb] = agg
+			aggOrder = append(aggOrder, nb)
+		}
+		if row.DistinctUsers > agg.maxDistinctUsers {
+			agg.maxDistinctUsers = row.DistinctUsers
+		}
+
+		item := edgeBucketCandidateSummary{
+			CandidateCode:   cand.Code,
+			State:           string(cand.State),
+			ColoHint:        cand.ColoHint,
+			DistinctUsers:   row.DistinctUsers,
+			ActiveHours:     row.ActiveClientHours,
+			HitHours:        row.HitClientHours,
+			Reachability:    row.Reachability,
+			GoodputP50Bps:   row.GoodputP50Bps,
+			ErrRate:         row.ErrRate,
+			CompositeScore:  row.CompositeScore,
+			QuarantineCount: cand.QuarantineCount,
+			RecommendRetire: contracts.ShouldRecommendRetire(cand.QuarantineCount),
+		}
+		switch cand.State {
+		case edgecandidate.StateActive:
+			agg.activeObserved++
+			if edgeScoreIsDegraded(row, th) {
+				agg.activeDegraded++
+			}
+			agg.actives = append(agg.actives, item)
+		case edgecandidate.StateShadow, edgecandidate.StateProposed:
+			agg.shadows = append(agg.shadows, item)
+		case edgecandidate.StateQuarantined:
+			if item.RecommendRetire {
+				agg.retires = append(agg.retires, item)
 			}
 		}
 	}
-	return out
+
+	byNode = make(map[int][]edgeBucketDegradation)
+	for _, nb := range aggOrder {
+		agg := aggMap[nb]
+		if agg.activeObserved == 0 || agg.activeDegraded < agg.activeObserved {
+			continue
+		}
+		degradedKeys[poolBucketKey{poolID: agg.poolID, bucketID: agg.bucketID}] = true
+		byNode[agg.nodeID] = append(byNode[agg.nodeID], edgeBucketDegradation{
+			NodeID:           agg.nodeID,
+			EdgePoolID:       agg.poolID,
+			BucketID:         agg.bucketID,
+			MaxDistinctUsers: agg.maxDistinctUsers,
+			Policy:           agg.policy,
+			ActiveCandidates: agg.actives,
+			ShadowCandidates: agg.shadows,
+			RetireCandidates: agg.retires,
+		})
+	}
+	return len(activeKeys), len(degradedKeys), byNode, nil
 }
 
 func (s *Server) releaseAIOptNodeCooldown(ctx context.Context, key, token string) {
@@ -319,7 +498,8 @@ func (s *Server) releaseAIOptNodeCooldown(ctx context.Context, key, token string
 	})
 }
 
-// RunAIOptimization 按配置的巡检周期在多中心互斥下探测热备优选入口，发现可证实改善时提交 edge.entry 观察。
+// RunAIOptimization 按巡检周期在多中心互斥下读取 k-匿名 EdgeScore 桶级劣化证据，
+// 在预算与冷却闸门内入队 edge.bucket 观察，供模型起草策略层 laya_remediation 草稿（强制管理员确认）。
 func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 	opt, err := s.aiOptimizationSettings(ctx)
 	if err != nil || !opt.Enabled {
@@ -333,7 +513,7 @@ func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if obs, ok := profile.Effective.Observations["edge.entry"]; !ok || !obs.Enabled {
+	if obs, ok := profile.Effective.Observations["edge.bucket"]; !ok || !obs.Enabled {
 		return nil
 	}
 	var acquired bool
@@ -349,13 +529,22 @@ func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 	}
 	_ = s.Store.KV.Set(ctx, aiOptimizationLastRunKVKey, now.UTC().Format(time.RFC3339), 30*24*time.Hour)
 
-	nodes, err := s.Store.Ent.Node.Query().
-		Where(node.EnabledEQ(true), node.RoleEQ(node.RoleClient), node.EdgePoolIDNotNil()).
-		Order(node.ByID()).
-		All(ctx)
+	if !opt.AutoDraft {
+		return nil
+	}
+	_, _, degradedByNode, err := s.collectDegradedEdgeBuckets(ctx)
 	if err != nil {
 		return err
 	}
+	if len(degradedByNode) == 0 {
+		return nil
+	}
+	nodeIDs := make([]int, 0, len(degradedByNode))
+	for nid := range degradedByNode {
+		nodeIDs = append(nodeIDs, nid)
+	}
+	sort.Ints(nodeIDs)
+
 	var (
 		baselineLoaded  bool
 		basePolicy      aiCostPolicy
@@ -364,44 +553,16 @@ func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 		enqueuedInTick  int64
 		runErr          error
 	)
-	for _, n := range nodes {
+	for _, nid := range nodeIDs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		cooldownKey := aiOptimizationNodeCooldownPrefix + itoa(n.ID)
+		buckets := degradedByNode[nid]
+		if len(buckets) == 0 {
+			continue
+		}
+		cooldownKey := aiOptimizationNodeCooldownPrefix + itoa(nid)
 		if _, cooling, _ := s.Store.KV.Get(ctx, cooldownKey); cooling {
-			continue
-		}
-		pool, pErr := s.nodeEdgePool(ctx, n)
-		if pErr != nil || pool == nil {
-			continue
-		}
-		if opt.ProbeStandby && opt.MaxStandbyProbes > 0 {
-			probed := 0
-			for _, entry := range pool.Entries {
-				if entry.Enabled || probed >= opt.MaxStandbyProbes || ctx.Err() != nil {
-					continue
-				}
-				cached := s.loadEdgeNodeTest(ctx, n, entry)
-				if cached != nil && !cached.At.IsZero() && now.Sub(cached.At) <= rateWindow {
-					continue
-				}
-				if _, probeErr := s.probeEdgeEntry(ctx, n, entry, 0, JobRun{}); probeErr != nil {
-					runErr = errors.Join(runErr, probeErr)
-				}
-				probed++
-			}
-		}
-		if !opt.AutoDraft {
-			continue
-		}
-		ev, eErr := s.edgeEntryStats(ctx, n.ID, "")
-		if eErr != nil {
-			runErr = errors.Join(runErr, eErr)
-			continue
-		}
-		candidates := findEdgeOptimizationCandidates(ev)
-		if len(candidates) == 0 {
 			continue
 		}
 		if !baselineLoaded {
@@ -442,13 +603,14 @@ func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 			continue
 		}
 		text := jsonText(map[string]any{
-			"trigger":    "ai_optimization",
-			"evidence":   ev,
-			"candidates": candidates,
+			"trigger":          "ai_optimization",
+			"strategy_only":    true,
+			"allowed_actions":  []string{"edge.pool.adopt_candidate", "edge.pool.update_policy", "edge.pool.retire_candidate"},
+			"degraded_buckets": buckets,
 		})
 		_, created, enqErr := s.enqueueObservationStatus(ctx, observationInput{
-			Point:         "edge.entry",
-			Resource:      "node:" + itoa(n.ID),
+			Point:         "edge.bucket",
+			Resource:      "node:" + itoa(nid),
 			Identity:      "ai-opt:" + now.UTC().Format("200601021504"),
 			Text:          text,
 			Origin:        "center.RunAIOptimization",

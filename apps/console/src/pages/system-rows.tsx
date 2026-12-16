@@ -387,13 +387,27 @@ export function AIRows({ open }: { open: Open }) {
   const dshBlocked = settings && !settings.enabled && !settings.domain ? "先在「dsh 服务与版本」里下载并填写地址" : "";
   const layaBlocked = laya.data && !laya.data.enabled && !laya.data.verified ? (layaIdle ? "已检测到运行中的 Laya，点下方「Laya 推理与部署」一键实测启用" : "先在「Laya 推理与部署」保存并通过实测") : "";
   const missingPrereqs = missingOptimizationPrereqs(optimization.data?.readiness);
+  const optActiveBuckets =
+    typeof optimization.data?.readiness.active_buckets_count === "number" &&
+    Number.isFinite(optimization.data.readiness.active_buckets_count)
+      ? optimization.data.readiness.active_buckets_count
+      : null;
+  const optDegradedBuckets =
+    typeof optimization.data?.readiness.degraded_buckets_count === "number" &&
+    Number.isFinite(optimization.data.readiness.degraded_buckets_count)
+      ? optimization.data.readiness.degraded_buckets_count
+      : null;
+  const bucketSummary =
+    optActiveBuckets != null && optDegradedBuckets != null
+      ? `活跃桶 ${optActiveBuckets} 个${optDegradedBuckets > 0 ? `，劣化 ${optDegradedBuckets} 个` : ""}`
+      : "分桶观测未知";
   const optDescription = !optimization.data
-    ? "定时巡检热备入口并生成待确认优化草稿"
+    ? "定时监测活跃网络桶劣化信号并生成待确认优化草稿"
     : missingPrereqs.length > 0
       ? `缺少前置条件：${missingPrereqs.join("、")}`
       : optimization.data.settings.max_daily_runs === 0
-        ? `仅探测停用热备，单日上限为 0 不自动外呼模型（当前 ${optimization.data.readiness.standby_entries_count} 条热备）`
-        : `定时巡检热备入口并生成待确认优化草稿（当前 ${optimization.data.readiness.standby_entries_count} 条热备）`;
+        ? `仅执行非 AI 规则升降级，单日上限为 0 不自动外呼模型（${bucketSummary}）`
+        : `定时监测活跃网络桶劣化信号并生成待确认优化草稿（${bucketSummary}）`;
   const optCostState = read(usage, (data) => {
     const today = resolveTodayUsageSummary(data);
     const runsPart = `今日自动 ${today.autoRuns}/${today.autoLimit} 次`;

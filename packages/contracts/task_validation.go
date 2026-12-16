@@ -35,6 +35,29 @@ func taskNetworkInput(secret FetchSecrets, limit int64) bool {
 	return taskURL(secret.URL) && taskHeader(secret.Authorization, 8192) && limit > 0 && limit <= 10<<20
 }
 
+func hostRepairValid(key, value string) bool {
+	if key == "" || len(key) > 64 || value == "" || len(value) > 64 {
+		return false
+	}
+	if strings.Contains(key, "..") || strings.ContainsAny(key, "/\\\r\n\x00") || strings.ContainsAny(value, "\r\n\x00") {
+		return false
+	}
+	switch key {
+	case "net.ipv4.tcp_congestion_control":
+		return value == "bbr" || value == "cubic"
+	case "net.core.default_qdisc":
+		return value == "fq" || value == "fq_codel"
+	case "net.core.rmem_max", "net.core.wmem_max":
+		return value == "16777216" || value == "8388608"
+	case "dns.resolvers":
+		return value == "public"
+	case "dns.recheck":
+		return value == "read"
+	default:
+		return false
+	}
+}
+
 func taskKernelRefs(refs map[string]Kernel) bool {
 	if len(refs) == 0 || len(refs) > 3 {
 		return false
@@ -75,6 +98,8 @@ func validateTaskRequest(value any) error {
 		valid = taskURL(req.URL) && req.Bytes >= 0 && req.Bytes <= 4<<20
 	case *KernelTask:
 		valid = req.Kernel == "xray" || req.Kernel == "sing-box"
+	case *HostRepairTask:
+		valid = req != nil && hostRepairValid(req.Key, req.Value)
 	case *RealityProbeTask:
 		valid = len(req.Targets) > 0 && len(req.Targets) <= 20
 		for _, host := range req.Targets {

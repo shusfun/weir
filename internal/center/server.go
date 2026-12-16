@@ -25,9 +25,11 @@ import (
 	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/lockfile"
+	"github.com/shusfun/weir/internal/netbudget"
 	"github.com/shusfun/weir/internal/secrets"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent/user"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 // Server 持有中心的配置与存储。初始化完成前 Store 为空，只开放初始化接口。
@@ -102,6 +104,16 @@ type Server struct {
 	// weirRel 缓存与中心同版本的 Weir 发布信息（见 gate_follow.go）。
 	weirRel        releaseCache
 	releaseFilesMu sync.Mutex
+
+	// distPacer 是全局唯一的分发/回源/托管下载共享限速器；prepareMu/prepareWG 管理单飞后台准备生命周期。
+	distPacerOnce sync.Once
+	distPacer     *netbudget.Pacer
+	prepareMu     sync.Mutex
+	prepareCtx    context.Context
+	prepareCancel context.CancelFunc
+	prepareWG     sync.WaitGroup
+	preparing     map[string]bool
+	netbucketURLs map[string][]string // 仅测试注入
 }
 
 func New(c Config, path string, assets fs.FS) (*Server, error) {
@@ -116,6 +128,7 @@ func NewWait(ctx context.Context, c Config, path string, assets fs.FS) (*Server,
 		return nil, err
 	}
 	s := &Server{Config: c, Path: path, Crypto: enc, Assets: assets, storeReady: make(chan struct{}, 1)}
+	s.initDistRuntime()
 	if c.Installed {
 		if s.Store, err = waitStore(ctx, c); err != nil {
 			return nil, err
@@ -186,11 +199,75 @@ func openInstalled(ctx context.Context, c Config) (*store.Store, error) {
 	return st, nil
 }
 
+func (s *Server) initDistRuntime() {
+	if s == nil {
+		return
+	}
+	s.distPacerOnce.Do(func() {
+		s.distPacer = &netbudget.Pacer{}
+		s.distPacer.SetRate(contracts.DefaultWorkerBudget().BandwidthBytesPerSecond)
+		s.jobs.pacer = s.jobPacer
+	})
+	s.prepareMu.Lock()
+	if s.prepareCtx == nil {
+		s.prepareCtx, s.prepareCancel = context.WithCancel(context.Background())
+	}
+	if s.preparing == nil {
+		s.preparing = map[string]bool{}
+	}
+	s.prepareMu.Unlock()
+}
+
+func (s *Server) stopAssetPrepares() {
+	s.prepareMu.Lock()
+	cancel := s.prepareCancel
+	s.prepareMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.prepareWG.Wait()
+}
+
+func (s *Server) syncDistPacer(ctx context.Context) (*netbudget.Pacer, error) {
+	s.initDistRuntime()
+	rate := contracts.DefaultWorkerBudget().BandwidthBytesPerSecond
+	if s.Store != nil {
+		_, budget, err := s.workerPolicy(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rate = budget.BandwidthBytesPerSecond
+	}
+	s.distPacer.SetRate(rate)
+	return s.distPacer, nil
+}
+
+func (s *Server) jobPacer(ctx context.Context) *netbudget.Pacer {
+	p, err := s.syncDistPacer(ctx)
+	if err != nil {
+		s.initDistRuntime()
+		return s.distPacer
+	}
+	return p
+}
+
+func (s *Server) pacedHTTPClient(ctx context.Context, base *http.Client) (*http.Client, error) {
+	p, err := s.syncDistPacer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if base == nil {
+		base = &http.Client{}
+	}
+	return p.Client(base), nil
+}
+
 func (s *Server) Close() {
 	s.stopUpdateChecks()
 	// 先结束长连接与还能取消的后台任务：它们不持有 state 锁之外的东西，但可能还在用存储
 	s.events.close()
 	s.jobs.Shutdown(5 * time.Second)
+	s.stopAssetPrepares()
 	mcpCtx, cancelMCP := context.WithTimeout(context.Background(), 5*time.Second)
 	s.closeMCP(mcpCtx)
 	cancelMCP()
@@ -207,6 +284,7 @@ func (s *Server) Close() {
 
 // StartBackground 未初始化时监视磁盘配置：终端完成初始化后，运行中的服务自动切换为已安装。
 func (s *Server) StartBackground(ctx context.Context) {
+	s.initDistRuntime()
 	_ = s.geoDB()
 	if buildinfo.Release() {
 		_, _ = s.weirReleaseAssets(ctx, false)
@@ -354,6 +432,7 @@ func traceDetail(c *gin.Context) map[string]any {
 }
 
 func (s *Server) Router() *gin.Engine {
+	s.initDistRuntime()
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(recovery)

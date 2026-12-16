@@ -122,7 +122,7 @@ func (s *Server) accountPolicyRoutes(admin *gin.RouterGroup) {
 		if !bindWorker(c, &req, 128<<10) {
 			return
 		}
-		d, err := s.submitActionDraft(c.Request.Context(), "dsh", "修改账户验证码与发信策略，需管理员确认差异", []DraftStep{{Action: "account.policy.update", Args: map[string]any{"text": req.Text}}})
+		d, err := s.submitActionDraft(c.Request.Context(), DraftOriginConsole, "修改账户验证码与发信策略，需管理员确认差异", []DraftStep{{Action: "account.policy.update", Args: map[string]any{"text": req.Text}}})
 		if err != nil {
 			failDetail(c, 422, "account_policy_invalid", err.Error(), nil)
 			return

@@ -1,6 +1,7 @@
 // 通用确认窗：dsh（窗口里的对话或后台分析）提交、系统试运行通过的草稿，在任何页面都由 Weir 自己弹出。
 // 内容从 Weir 接口读取，不接收 dsh 页面发来的任何消息；按参数说明生成字段：中文名与单位、引用显示名称、改前 / 改后。
-// R1-26：对话主动起草（source === "dsh"）立即弹出确认，后台分析（source === "analysis"）先挂到通知/横幅不打断表单输入；
+// R1-26：交互起草（origin 为 admin_chat / console）立即弹出确认且不展示 Laya 判断/复判区块；
+// 后台事件/分析起草（security_event / ops_analysis / laya_remediation）先挂到通知/横幅不打断表单输入；
 // 常规修改使用单击确认，危险操作保留 HoldButton 长按确认。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -64,10 +65,12 @@ interface Step {
   edited?: string[];
   diff?: DiffLine[];
 }
+export type DraftOrigin = "admin_chat" | "console" | "security_event" | "ops_analysis" | "laya_remediation";
+
 export interface Draft {
   id: string;
   kind: "actions";
-  source: "dsh" | "analysis";
+  origin: DraftOrigin;
   explain: string;
   created_at: string;
   steps: Step[] | null;
@@ -77,6 +80,30 @@ export interface Draft {
   gate_id?: number;
   trace_id?: string;
   ops_status?: string;
+}
+
+export function resolveDraftOrigin(d?: DraftOrigin | Pick<Draft, "origin"> | null): DraftOrigin {
+  if (typeof d === "string") return d;
+  return d?.origin ?? "admin_chat";
+}
+
+export function isInteractiveDraftOrigin(origin: DraftOrigin): boolean {
+  return origin === "admin_chat" || origin === "console";
+}
+
+export function draftOriginLabel(d?: DraftOrigin | Pick<Draft, "origin"> | null): string {
+  switch (resolveDraftOrigin(d)) {
+    case "admin_chat":
+      return "dsh 对话";
+    case "console":
+      return "控制台操作";
+    case "security_event":
+      return "安全事件";
+    case "ops_analysis":
+      return "后台分析";
+    case "laya_remediation":
+      return "Laya 自愈";
+  }
 }
 
 export function confidenceText(d?: Draft | null) {
@@ -242,16 +269,16 @@ export function reopenDrafts(draftId?: string | unknown) {
   window.dispatchEvent(new CustomEvent<{ id?: string }>(reopenEvent, { detail: { id } }));
 }
 
-// DraftsPending：铃铛里的待确认草稿列表；后台分析草稿非侵入地挂在这里等待人工查看。
+// DraftsPending：铃铛里的待确认草稿列表；后台分析/事件草稿非侵入地挂在这里等待人工查看。
 export function DraftsPending({ onOpen }: { onOpen: () => void }) {
   const q = useDrafts();
   const list = q.data ?? [];
   if (list.length === 0) return null;
-  const analysisCount = list.filter((d) => d.source === "analysis").length;
-  const chatCount = list.length - analysisCount;
+  const interactiveCount = list.filter((d) => isInteractiveDraftOrigin(resolveDraftOrigin(d))).length;
+  const backgroundCount = list.length - interactiveCount;
   const sourceSummary = [
-    chatCount > 0 ? `dsh 对话 ${chatCount} 份` : "",
-    analysisCount > 0 ? `后台分析 ${analysisCount} 份` : "",
+    interactiveCount > 0 ? `交互起草 ${interactiveCount} 份` : "",
+    backgroundCount > 0 ? `后台分析 ${backgroundCount} 份` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -271,7 +298,7 @@ export function DraftsPending({ onOpen }: { onOpen: () => void }) {
           <li key={d.id} className="flex items-center justify-between gap-2 text-meta">
             <span className="min-w-0 flex-1 truncate text-[var(--weir-ink-2)]">
               <Badge variant="soft" tone="neutral" className="mr-1.5">
-                {d.source === "analysis" ? "后台分析" : "对话"}
+                {draftOriginLabel(d)}
               </Badge>
               {d.steps?.[0]?.title || d.explain || "确认草稿"}
             </span>
@@ -466,9 +493,9 @@ export function DraftConfirm() {
       setSelected(next);
       return;
     }
-    // R1-26：仅 dsh 对话主动起草立即弹出确认；后台分析（analysis）草稿非侵入式挂到通知/横幅，不打断当前表单输入。
-    const chatDraft = list.find((d) => d.source !== "analysis" && !later.includes(d.id)) ?? null;
-    if (chatDraft) setSelected(chatDraft);
+    // R1-26：仅管理员对话/控制台交互起草（admin_chat / console）立即弹出确认；后台事件与分析草稿非侵入式挂到通知/横幅。
+    const interactiveDraft = list.find((d) => isInteractiveDraftOrigin(resolveDraftOrigin(d)) && !later.includes(d.id)) ?? null;
+    if (interactiveDraft) setSelected(interactiveDraft);
   }, [q.data, later, selected, manualOpen]);
 
   if (!selected) return null;
@@ -542,6 +569,8 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
     });
   }
   const steps = d.steps ?? [];
+  const origin = resolveDraftOrigin(d);
+  const showLayaStages = !isInteractiveDraftOrigin(origin);
   const isDanger = Boolean(d.danger) || steps.some((st) => st.risk === "danger");
   const setEdit = (i: number) => (key: string, v: unknown) =>
     setEdits((e) => ({ ...e, [i]: { ...(e[i] ?? {}), [key]: v } }));
@@ -551,7 +580,7 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
         <DialogTitle className="flex flex-wrap items-center gap-2">
           {steps.length > 1 ? `确认 dsh 草稿 · ${steps.length} 步` : `确认 dsh 草稿 · ${steps[0]?.title ?? ""}`}
           <Badge variant="soft" tone="neutral">
-            {d.source === "analysis" ? "dsh 后台分析" : "dsh 对话"}
+            {draftOriginLabel(d)}
           </Badge>
           {pending > 1 && (
             <Badge variant="soft" tone="warn">
@@ -567,17 +596,30 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
         </DialogDescription>
         {/* 弹窗正文自己会滚动，这里不另设内层滚动区 */}
         <div className="stack">
-          <FlowBoard
-            label="草稿确认步骤"
-            steps={[
-              { label: "Laya 判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
-              { label: "dsh 起草", value: "已起草", status: "complete" },
-              { label: "你确认", value: "待确认", status: "current" },
-              { label: "Laya 复判", value: "尚未复判", caption: "确认后才会复判", status: "upcoming" },
-              { label: "执行与复测", value: "尚未执行", status: "upcoming" },
-            ]}
-          />
-          <DraftRecheck blocked={decision.error.includes("回退") || decision.error.includes("复测")} detail={decision.error} />
+          {showLayaStages ? (
+            <>
+              <FlowBoard
+                label="草稿确认步骤"
+                steps={[
+                  { label: "Laya 判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
+                  { label: "dsh 起草", value: "已起草", status: "complete" },
+                  { label: "你确认", value: "待确认", status: "current" },
+                  { label: "Laya 复判", value: "尚未复判", caption: "确认后才会复判", status: "upcoming" },
+                  { label: "执行与复测", value: "尚未执行", status: "upcoming" },
+                ]}
+              />
+              <DraftRecheck blocked={decision.error.includes("回退") || decision.error.includes("复测")} detail={decision.error} />
+            </>
+          ) : (
+            <FlowBoard
+              label="草稿确认步骤"
+              steps={[
+                { label: draftOriginLabel(d), value: "已起草", status: "complete" },
+                { label: "你确认", value: "待确认", status: "current" },
+                { label: "执行与复测", value: "尚未执行", status: "upcoming" },
+              ]}
+            />
+          )}
           {d.explain && (
             <div className="stack">
               <small className="text-[var(--weir-ink-3)]">dsh 的说明</small>

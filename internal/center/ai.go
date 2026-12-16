@@ -133,7 +133,7 @@ func (s *Server) testNodeHandler(c *gin.Context) {
 type Draft struct {
 	ID        string            `json:"id"`
 	Kind      string            `json:"kind"`
-	Source    string            `json:"source"` // dsh（窗口里的对话）/ analysis（后台分析）
+	Origin    DraftOrigin       `json:"origin"`
 	Status    string            `json:"status"` // passed
 	Explain   string            `json:"explain"`
 	CreatedAt time.Time         `json:"created_at"`
@@ -154,6 +154,57 @@ type Draft struct {
 	OpsRecord string `json:"ops_record,omitempty"`
 }
 
+// DraftOrigin 定义草稿的五态来源枚举，彻底取代旧的双源 source 字符串。
+type DraftOrigin string
+
+const (
+	DraftOriginAdminChat       DraftOrigin = "admin_chat"
+	DraftOriginConsole         DraftOrigin = "console"
+	DraftOriginSecurityEvent   DraftOrigin = "security_event"
+	DraftOriginOpsAnalysis     DraftOrigin = "ops_analysis"
+	DraftOriginLayaRemediation DraftOrigin = "laya_remediation"
+)
+
+var errInvalidDraftOrigin = errors.New("invalid_draft_origin")
+
+type draftOriginPolicy struct {
+	CapScope         string
+	NeedsLayaRejudge bool
+	AllowAutoApply   bool
+}
+
+// draftPolicy 是 Draft.Origin 权限范围、执行前 Laya 复判与自动执行资格的唯一真源。
+// 空值或未知 origin 一律硬拒绝 invalid_draft_origin，绝不默认回落。
+func draftPolicy(origin DraftOrigin) (draftOriginPolicy, error) {
+	switch origin {
+	case DraftOriginAdminChat:
+		return draftOriginPolicy{CapScope: "dsh", NeedsLayaRejudge: false, AllowAutoApply: false}, nil
+	case DraftOriginConsole:
+		return draftOriginPolicy{CapScope: "dsh", NeedsLayaRejudge: false, AllowAutoApply: false}, nil
+	case DraftOriginSecurityEvent:
+		return draftOriginPolicy{CapScope: "analysis", NeedsLayaRejudge: true, AllowAutoApply: true}, nil
+	case DraftOriginOpsAnalysis:
+		return draftOriginPolicy{CapScope: "observation", NeedsLayaRejudge: true, AllowAutoApply: false}, nil
+	case DraftOriginLayaRemediation:
+		return draftOriginPolicy{CapScope: "laya_remediation", NeedsLayaRejudge: true, AllowAutoApply: false}, nil
+	default:
+		return draftOriginPolicy{}, fmt.Errorf("%w: %q", errInvalidDraftOrigin, string(origin))
+	}
+}
+
+func canApplyDraft(d *Draft) error {
+	if d == nil {
+		return errInvalidDraftOrigin
+	}
+	if _, err := draftPolicy(d.Origin); err != nil {
+		return err
+	}
+	if d.Status != "passed" {
+		return errors.New("draft_not_passed")
+	}
+	return nil
+}
+
 func settingsHash(m map[string]any) string {
 	b, _ := json.Marshal(m)
 	h := sha256.Sum256(b)
@@ -161,6 +212,12 @@ func settingsHash(m map[string]any) string {
 }
 
 func (s *Server) saveDraft(ctx context.Context, d *Draft) error {
+	if d == nil {
+		return errInvalidDraftOrigin
+	}
+	if _, err := draftPolicy(d.Origin); err != nil {
+		return err
+	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		return err
@@ -182,6 +239,9 @@ func (s *Server) loadDraft(ctx context.Context, id string) (*Draft, error) {
 	}
 	var d Draft
 	if err = json.Unmarshal([]byte(raw), &d); err != nil {
+		return nil, err
+	}
+	if _, err := draftPolicy(d.Origin); err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -243,6 +303,10 @@ func (s *Server) listDrafts(c *gin.Context) {
 func (s *Server) getDraft(c *gin.Context) {
 	d, err := s.loadDraft(c.Request.Context(), c.Param("id"))
 	if err != nil {
+		if errors.Is(err, errInvalidDraftOrigin) {
+			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
+			return
+		}
 		failure(c, 404, "draft_not_found")
 		return
 	}
@@ -253,6 +317,10 @@ func (s *Server) discardDraft(c *gin.Context) {
 	ctx := c.Request.Context()
 	d, err := s.loadDraft(ctx, c.Param("id"))
 	if err != nil {
+		if errors.Is(err, errInvalidDraftOrigin) {
+			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
+			return
+		}
 		failure(c, 404, "draft_not_found")
 		return
 	}
@@ -269,14 +337,22 @@ func (s *Server) discardDraft(c *gin.Context) {
 	c.Status(204)
 }
 
-// applyDraft 只接受已通过试运行的草稿，按步骤执行。
+// applyDraft 只接受已通过试运行且 origin 合法的草稿，按拓扑顺序执行。
 func (s *Server) applyDraft(c *gin.Context) {
 	d, err := s.loadDraft(c.Request.Context(), c.Param("id"))
 	if err != nil {
+		if errors.Is(err, errInvalidDraftOrigin) {
+			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
+			return
+		}
 		failure(c, 404, "draft_not_found")
 		return
 	}
-	if d.Status != "passed" {
+	if err := canApplyDraft(d); err != nil {
+		if errors.Is(err, errInvalidDraftOrigin) {
+			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
+			return
+		}
 		failure(c, 409, "draft_not_passed")
 		return
 	}

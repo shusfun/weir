@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -19,6 +20,17 @@ type draftJudge struct {
 	matches     func(*Draft) bool
 	current     func(*Server, context.Context, *Draft) (string, error)
 	retest      func(*Server, context.Context, *Draft) (string, bool)
+}
+
+type draftJudgeGroup struct {
+	Key         string
+	Observation string
+	StepIndices []int
+	judge       draftJudge
+}
+
+type opsBeforeEnvelope struct {
+	Groups map[string]string `json:"groups"`
 }
 
 func draftActionPrefix(prefix string) func(*Draft) bool {
@@ -32,47 +44,165 @@ func draftActionPrefix(prefix string) func(*Draft) bool {
 	}
 }
 
-var gateDraftJudge = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("kernel."), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
+var (
+	defenseDraftJudge = draftJudge{observation: "gate.kernel", matches: func(d *Draft) bool {
+		return draftActionPrefix("defense.block")(d) || draftActionPrefix("defense.tighten")(d)
+	}, current: (*Server).currentDefenseOpsText, retest: func(*Server, context.Context, *Draft) (string, bool) { return "", false }}
+	edgeDraftJudge = draftJudge{observation: "edge.bucket", matches: draftActionPrefix("edge."), current: (*Server).currentEdgeOpsText, retest: (*Server).retestEdgeDraft}
+	hostDraftJudge = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("host.repair"), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
+	gateDraftJudge = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("kernel."), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
+)
 
 var draftJudges = []draftJudge{
-	{observation: "gate.kernel", matches: draftActionPrefix("defense.block"), current: (*Server).currentDefenseOpsText, retest: func(*Server, context.Context, *Draft) (string, bool) { return "", false }},
-	{observation: "edge.entry", matches: draftActionPrefix("edge."), current: (*Server).currentEdgeOpsText, retest: (*Server).retestEdgeDraft},
-	{observation: "gate.kernel", matches: draftActionPrefix("host.repair"), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft},
+	defenseDraftJudge,
+	edgeDraftJudge,
+	hostDraftJudge,
 	gateDraftJudge,
 }
 
-func judgeForDraft(d *Draft) draftJudge {
-	for _, judge := range draftJudges {
-		if judge.matches(d) {
-			return judge
+func judgeKeyForAction(action string) string {
+	switch {
+	case action == "defense.block" || action == "defense.tighten":
+		return "defense"
+	case strings.HasPrefix(action, "edge."):
+		return "edge"
+	case action == "host.repair" || strings.HasPrefix(action, "kernel."):
+		return "host"
+	default:
+		return ""
+	}
+}
+
+func judgeByKey(key string) draftJudge {
+	switch key {
+	case "defense":
+		return defenseDraftJudge
+	case "edge":
+		return edgeDraftJudge
+	default:
+		return hostDraftJudge
+	}
+}
+
+// draftJudgeGroups 按策略分组（defense / edge / host）聚合异构草稿中的受监管步骤，
+// 使每组可分别调用对应的观察点复判与执行后复测。
+func draftJudgeGroups(d *Draft) []draftJudgeGroup {
+	if d == nil {
+		return nil
+	}
+	order := make([]int, 0, len(d.Steps))
+	if policy, err := draftPolicy(d.Origin); err == nil {
+		if topo, oErr := resolveDraftTopoOrder(policy.CapScope, d.Steps); oErr == nil {
+			order = topo
 		}
+	}
+	if len(order) != len(d.Steps) {
+		order = make([]int, len(d.Steps))
+		for i := range d.Steps {
+			order[i] = i
+		}
+	}
+	groups := []draftJudgeGroup{}
+	byKey := map[string]int{}
+	for _, idx := range order {
+		key := judgeKeyForAction(d.Steps[idx].Action)
+		if key == "" {
+			continue
+		}
+		if pos, ok := byKey[key]; ok {
+			groups[pos].StepIndices = append(groups[pos].StepIndices, idx)
+			continue
+		}
+		j := judgeByKey(key)
+		byKey[key] = len(groups)
+		groups = append(groups, draftJudgeGroup{
+			Key:         key,
+			Observation: j.observation,
+			StepIndices: []int{idx},
+			judge:       j,
+		})
+	}
+	return groups
+}
+
+func subDraftForGroup(d *Draft, g draftJudgeGroup) *Draft {
+	sub := &Draft{
+		ID:        d.ID,
+		Kind:      d.Kind,
+		Origin:    d.Origin,
+		OpsStatus: d.OpsStatus,
+		GateID:    d.GateID,
+		TraceID:   d.TraceID,
+		Steps:     make([]DraftStep, 0, len(g.StepIndices)),
+	}
+	for _, idx := range g.StepIndices {
+		sub.Steps = append(sub.Steps, d.Steps[idx])
+	}
+	return sub
+}
+
+func judgeForDraft(d *Draft) draftJudge {
+	if groups := draftJudgeGroups(d); len(groups) > 0 {
+		return groups[0].judge
 	}
 	return gateDraftJudge
 }
 
-// rejudgeOpsDraft 在第一次系统写入前重新采集当前状态再判断。
-// 不需要、低置信度、未知或 Laya 不可用都拦下。不用旧草稿说明代替当前观测。
+// rejudgeOpsDraft 按策略分组在第一次系统写入前重新采集当前状态再判断。
+// 任一组不需要、低置信度、未知或 Laya 不可用即整份草稿拦下；不用旧草稿说明代替当前观测。
 func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
-	judge := judgeForDraft(d)
-	text, err := judge.current(s, ctx, d)
-	if err != nil || strings.TrimSpace(text) == "" {
-		return "没有采集到当前状态，已拦下", true
+	groups := draftJudgeGroups(d)
+	if len(groups) == 0 {
+		if d.Origin == DraftOriginOpsAnalysis {
+			return "", false
+		}
+		return "草稿没有匹配可复判的运维策略分组，已拦下", true
 	}
-	d.OpsBefore = text
-	v, reason, blocked := s.judgeObservationText(ctx, judge.observation, text)
-	if blocked {
-		return reason, true
+	beforeGroups := make(map[string]string, len(groups))
+	minConfidence := -1.0
+	for _, g := range groups {
+		sub := subDraftForGroup(d, g)
+		text, err := g.judge.current(s, ctx, sub)
+		if err != nil || strings.TrimSpace(text) == "" {
+			return "没有采集到当前状态（" + g.Key + "），已拦下", true
+		}
+		beforeGroups[g.Key] = text
+		v, reason, blocked := s.judgeObservationText(ctx, g.Observation, text)
+		if blocked {
+			return reason, true
+		}
+		if v != nil && (minConfidence < 0 || v.Confidence < minConfidence) {
+			minConfidence = v.Confidence
+		}
 	}
-	if v != nil {
-		d.Confidence = v.Confidence
+	encoded, _ := json.Marshal(opsBeforeEnvelope{Groups: beforeGroups})
+	d.OpsBefore = string(encoded)
+	if minConfidence >= 0 {
+		d.Confidence = minConfidence
 	}
 	return "", false
 }
 
-// retestOpsDraft 在执行后重新采集并比较。问题消失算改善；仍需要处理或结果未知不算通过。
+// retestOpsDraft 按策略分组在执行后重新采集并比较。任一组未改善或结果未知立即拦下并触发整体回退。
 func (s *Server) retestOpsDraft(ctx context.Context, d *Draft) (string, bool) {
-	judge := judgeForDraft(d)
-	return judge.retest(s, ctx, d)
+	groups := draftJudgeGroups(d)
+	if len(groups) == 0 {
+		return "", false
+	}
+	var env opsBeforeEnvelope
+	hasEnvelope := json.Unmarshal([]byte(d.OpsBefore), &env) == nil && len(env.Groups) > 0
+	for _, g := range groups {
+		sub := subDraftForGroup(d, g)
+		if hasEnvelope {
+			sub.OpsBefore = env.Groups[g.Key]
+		} else if len(groups) == 1 {
+			sub.OpsBefore = d.OpsBefore
+		}
+		if reason, blocked := g.judge.retest(s, ctx, sub); blocked {
+			return reason, true
+		}
+	}
+	return "", false
 }
 
 func (s *Server) retestHostDraft(ctx context.Context, d *Draft) (string, bool) {
@@ -144,7 +274,7 @@ func (s *Server) freshDNSStatus(ctx context.Context, d *Draft) (string, error) {
 
 func (s *Server) currentDefenseOpsText(ctx context.Context, d *Draft) (string, error) {
 	for _, st := range d.Steps {
-		if st.Action != "defense.block" {
+		if st.Action != "defense.block" && st.Action != "defense.tighten" {
 			continue
 		}
 		event, err := s.loadEvent(ctx, intArg(st.Args, "event_id"))
@@ -158,14 +288,15 @@ func (s *Server) currentDefenseOpsText(ctx context.Context, d *Draft) (string, e
 }
 
 func (s *Server) currentGateOpsText(ctx context.Context, d *Draft) (string, error) {
-	gid := d.GateID
-	if gid == 0 {
-		for _, st := range d.Steps {
-			if n := intArg(st.Args, "gate_id"); n > 0 {
-				gid = n
-				break
-			}
+	gid := 0
+	for _, st := range d.Steps {
+		if n := intArg(st.Args, "gate_id"); n > 0 {
+			gid = n
+			break
 		}
+	}
+	if gid == 0 {
+		gid = d.GateID
 	}
 	if gid == 0 {
 		return "", fmt.Errorf("草稿没有关联可复测的资源")
@@ -191,9 +322,9 @@ func (s *Server) currentGateOpsText(ctx context.Context, d *Draft) (string, erro
 }
 
 type edgePathEvidence struct {
-	EntryID  string     `json:"edge_entry_id,omitempty"`
+	EntryID  string     `json:"candidate_code,omitempty"`
 	Enabled  bool       `json:"enabled"`
-	Standby  bool       `json:"standby,omitempty"`
+	Shadow   bool       `json:"shadow,omitempty"`
 	Status   string     `json:"status"`
 	TCP      string     `json:"tcp"`
 	UDP      string     `json:"udp"`
@@ -238,7 +369,7 @@ func probeDownloadBps(result *nodeTestResult) *float64 {
 }
 
 func edgeEvidence(id string, enabled bool, result *nodeTestResult, rate *float64) edgePathEvidence {
-	v := edgePathEvidence{EntryID: id, Enabled: enabled, Standby: id != "" && !enabled, Status: "unknown", TCP: "unknown", UDP: "unknown", P90: rate}
+	v := edgePathEvidence{EntryID: id, Enabled: enabled, Shadow: id != "" && !enabled, Status: "unknown", TCP: "unknown", UDP: "unknown", P90: rate}
 	if result == nil || result.At.IsZero() || time.Since(result.At) > rateWindow {
 		return v
 	}
@@ -265,12 +396,16 @@ func (s *Server) edgePeerMedianLatency(ctx context.Context, n *ent.Node, pool *e
 			excluded[id] = true
 		}
 	}
+	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil {
+		return nil
+	}
 	var latencies []int64
-	for _, entry := range pool.Entries {
-		if !entry.Enabled || excluded[entry.ID] {
+	for _, cand := range cands {
+		if cand.State != edgecandidate.StateActive || excluded[cand.Code] {
 			continue
 		}
-		res := s.loadEdgeNodeTest(ctx, n, entry)
+		res := s.loadCandidateNodeTest(ctx, n, cand)
 		if res == nil || res.At.IsZero() || time.Since(res.At) > rateWindow {
 			continue
 		}
@@ -297,18 +432,30 @@ func (s *Server) modelEdgePools(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	views, err := s.buildEdgePoolViews(ctx, s.Store.Ent, pools)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]map[string]any, 0, len(pools))
-	for _, pool := range pools {
-		view, err := s.edgePoolView(ctx, pool)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, map[string]any{"id": pool.ID, "name": safeAlertName(pool.Name, "入口池 #"+itoa(pool.ID)), "entry_count": len(pool.Entries), "enabled_entry_count": enabledEdgeCount(pool.Entries), "node_count": view["node_count"]})
+	for i, pool := range pools {
+		view := views[i]
+		items = append(items, map[string]any{
+			"id":               pool.ID,
+			"name":             safeAlertName(pool.Name, "入口池 #"+itoa(pool.ID)),
+			"candidate_count":  view["candidate_count"],
+			"active_count":     view["active_count"],
+			"node_count":       view["node_count"],
+			"top_k":            view["top_k"],
+			"explore_ratio_pct": view["explore_ratio_pct"],
+			"shadow_min_users": view["shadow_min_users"],
+			"auto_promote":     view["auto_promote"],
+			"auto_quarantine":  view["auto_quarantine"],
+		})
 	}
 	return map[string]any{"items": items}, nil
 }
 
-func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, entryID string) (edgeNodeEvidence, error) {
+func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, candCode string) (edgeNodeEvidence, error) {
 	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
 	if err != nil {
 		return edgeNodeEvidence{}, err
@@ -317,8 +464,21 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, entryID string)
 	if err != nil {
 		return edgeNodeEvidence{}, err
 	}
-	if _, ok := edgeEntry(pool, entryID); entryID != "" && !ok {
-		return edgeNodeEvidence{}, fmt.Errorf("优选入口不在所选节点的入口池中")
+	cands, err := s.nodeEdgeCandidates(ctx, edgeMembershipPoolID(n))
+	if err != nil {
+		return edgeNodeEvidence{}, err
+	}
+	if candCode != "" {
+		found := false
+		for _, cd := range cands {
+			if cd.Code == candCode {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return edgeNodeEvidence{}, fmt.Errorf("优选候选不在所选节点的入口池中")
+		}
 	}
 	direct, err := s.nodeRates(ctx, []int{nodeID})
 	if err != nil {
@@ -337,28 +497,28 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, entryID string)
 		GateID:            n.GateID,
 		PoolID:            n.EdgePoolID,
 		CFDNSHostname:     maskHostname(s.gateCFDNSHostname(ctx, n.GateID)),
-		PeerMedianLatency: s.edgePeerMedianLatency(ctx, n, pool, entryID),
+		PeerMedianLatency: s.edgePeerMedianLatency(ctx, n, pool, candCode),
 		Direct:            edgeEvidence("", n.EdgeMode != "edge" && n.Enabled, directProbe, directP90),
 		Entries:           []edgePathEvidence{},
 	}
 	if pool != nil {
-		rates, err := s.edgeRates(ctx, n.ID)
-		if err != nil {
-			return edgeNodeEvidence{}, err
-		}
-		for _, entry := range pool.Entries {
-			if entryID != "" && entry.ID != entryID {
+		scores, _ := s.readNodeEdgeGlobalScores(ctx, []int{n.ID})
+		nodeScores := scores[n.ID]
+		for _, cd := range cands {
+			if candCode != "" && cd.Code != candCode {
 				continue
 			}
-			var p90 *float64
-			if rate, ok := rates[entry.ID]; ok {
-				p90 = &rate
+			var goodput *float64
+			if sc := nodeScores[cd.Code]; sc != nil {
+				goodput = sc.GoodputP50Bps
 			}
 			var probeRes *nodeTestResult
 			if n.Enabled {
-				probeRes = s.loadEdgeNodeTest(ctx, n, entry)
+				probeRes = s.loadCandidateNodeTest(ctx, n, cd)
 			}
-			v.Entries = append(v.Entries, edgeEvidence(entry.ID, entry.Enabled && n.Enabled, probeRes, p90))
+			ev := edgeEvidence(cd.Code, cd.State == edgecandidate.StateActive && n.Enabled, probeRes, goodput)
+			ev.Shadow = cd.State == edgecandidate.StateShadow
+			v.Entries = append(v.Entries, ev)
 		}
 	}
 	return v, nil
@@ -366,24 +526,45 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, entryID string)
 
 func (s *Server) currentEdgeOpsText(ctx context.Context, d *Draft) (string, error) {
 	type stepEvidence struct {
-		Action  string             `json:"action"`
-		PoolID  int                `json:"edge_pool_id"`
-		EntryID string             `json:"edge_entry_id,omitempty"`
-		Nodes   []edgeNodeEvidence `json:"nodes"`
+		Action  string                    `json:"action"`
+		PoolID  int                       `json:"edge_pool_id"`
+		EntryID string                    `json:"candidate_code,omitempty"`
+		Policy  contracts.EdgePoolPolicy  `json:"policy"`
+		Nodes   []edgeNodeEvidence        `json:"nodes"`
+		Buckets []edgeBucketDegradation   `json:"degraded_buckets,omitempty"`
 	}
+	_, _, degradedByNode, _ := s.collectDegradedEdgeBuckets(ctx)
 	var data []stepEvidence
 	for _, st := range d.Steps {
-		_, poolID, entryID := edgeStepTarget(&st)
+		_, poolID, code := edgeStepTarget(&st)
 		if st.EdgeBefore == nil {
 			return "", errEdgeDraftStale
 		}
-		evidence := stepEvidence{Action: st.Action, PoolID: poolID, EntryID: entryID}
+		if code == "" {
+			code = st.EdgeBefore.CandidateCode
+		}
+		pool, err := s.Store.Ent.EdgePool.Get(ctx, poolID)
+		if err != nil {
+			return "", err
+		}
+		evidence := stepEvidence{
+			Action:  st.Action,
+			PoolID:  poolID,
+			EntryID: code,
+			Policy:  edgePoolPolicyFromEnt(pool),
+			Nodes:   []edgeNodeEvidence{},
+		}
+		seenNode := map[int]bool{}
 		for _, nid := range st.EdgeBefore.NodeIDs {
-			item, err := s.edgeEntryStats(ctx, nid, entryID)
+			item, err := s.edgeEntryStats(ctx, nid, code)
 			if err != nil {
 				return "", err
 			}
 			evidence.Nodes = append(evidence.Nodes, item)
+			if !seenNode[nid] {
+				seenNode[nid] = true
+				evidence.Buckets = append(evidence.Buckets, degradedByNode[nid]...)
+			}
 		}
 		data = append(data, evidence)
 	}
@@ -391,7 +572,7 @@ func (s *Server) currentEdgeOpsText(ctx context.Context, d *Draft) (string, erro
 	return string(b), err
 }
 
-func edgeImproved(before, after edgePathEvidence, peerMedianLatency *int64) bool {
+func edgeCandidateImproved(before, after edgePathEvidence, peerMedianLatency *int64) bool {
 	if after.Status != "passed" || (after.Latency == nil && (after.ProbeBps == nil || *after.ProbeBps <= 0)) {
 		return false
 	}
@@ -410,17 +591,25 @@ func edgeImproved(before, after edgePathEvidence, peerMedianLatency *int64) bool
 	return peerMedianLatency != nil && *peerMedianLatency > 0 && *after.Latency <= *peerMedianLatency
 }
 
-func edgeRetestEntries(st *DraftStep, pool *ent.EdgePool) []contracts.EdgePoolEntry {
-	_, _, selected := edgeStepTarget(st)
-	addr, _ := st.Args["addr"].(string)
-	addr = normalizeEdgeAddr(addr)
-	var entries []contracts.EdgePoolEntry
-	for _, entry := range pool.Entries {
-		if entry.Enabled && (st.Action != "edge.replace_entry" || entry.ID != selected && entry.Addr == addr) {
-			entries = append(entries, entry)
-		}
+func edgeRetestEntries(st *DraftStep, guard *edgeDraftGuard, cands []*ent.EdgeCandidate) []*ent.EdgeCandidate {
+	var out []*ent.EdgeCandidate
+	targetCode := ""
+	if guard != nil && guard.newCandidateCode != "" {
+		targetCode = guard.newCandidateCode
 	}
-	return entries
+	for _, cd := range cands {
+		if cd.State != edgecandidate.StateActive {
+			continue
+		}
+		if st.Action == "edge.pool.adopt_candidate" && targetCode != "" {
+			if cd.Code == targetCode {
+				out = append(out, cd)
+			}
+			continue
+		}
+		out = append(out, cd)
+	}
+	return out
 }
 
 func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
@@ -432,24 +621,87 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	job := jobOf(ctx)
-	if job == nil {
-		return "实测任务不可用", true
-	}
 	for i := range d.Steps {
 		st := &d.Steps[i]
-		selectedID, poolID, _ := edgeStepTarget(st)
+		selectedID, poolID, candCode := edgeStepTarget(st)
 		guard := st.edgeAfter
 		if guard == nil {
 			return "未找到已应用的优选调整", true
+		}
+		if candCode == "" && st.EdgeBefore != nil {
+			candCode = st.EdgeBefore.CandidateCode
 		}
 		pool, err := s.Store.Ent.EdgePool.Get(ctx, poolID)
 		if err != nil || !edgeRevisionMatches(pool, guard) {
 			return "优选入口池在复测前已变化", true
 		}
-		entries := edgeRetestEntries(st, pool)
-		if len(entries) == 0 {
-			return "没有启用的入口可供复测", true
+		if guard.checkMembership {
+			ids, err := edgeNodeIDs(ctx, s.Store.Ent, poolID)
+			if err != nil || !slices.Equal(ids, guard.nodeIDs) {
+				return "入口池关联节点在复测前已变化", true
+			}
+		}
+		allCands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+		if err != nil {
+			return "优选候选读取失败", true
+		}
+		switch st.Action {
+		case "edge.pool.update_policy":
+			if guard.savedPool == nil || edgePoolPolicyFromEnt(pool) != edgePoolPolicyFromEnt(guard.savedPool) || edgePoolPolicyFromEnt(pool).Validate() != nil {
+				return "优选入口池策略未按预期生效", true
+			}
+			continue
+		case "edge.pool.adopt_candidate":
+			targetCode := guard.newCandidateCode
+			if targetCode == "" {
+				targetCode = candCode
+			}
+			var adopted *ent.EdgeCandidate
+			for _, cd := range allCands {
+				if cd.Code == targetCode {
+					adopted = cd
+					break
+				}
+			}
+			wantState := guard.savedTargetState
+			if wantState == "" {
+				wantState = contracts.EdgeCandidateShadow
+			}
+			if adopted == nil || contracts.EdgeCandidateState(adopted.State) != wantState {
+				return "采纳后的候选状态与预期不符", true
+			}
+			if ip := net.ParseIP(adopted.Addr); ip != nil && !publicAddr(ip) {
+				return "候选不使用公网地址", true
+			}
+			// 仅进入 shadow 探索池且不切换活跃节点时，校验状态与成员版本一致即可放行；
+			// 若直接采纳/晋升至 active，继续用绑定节点真测验证改善。
+			if wantState != contracts.EdgeCandidateActive || len(evidence[i].Nodes) == 0 {
+				continue
+			}
+		case "edge.pool.retire_candidate":
+			var retired *ent.EdgeCandidate
+			for _, cd := range allCands {
+				if cd.Code == candCode {
+					retired = cd
+					break
+				}
+			}
+			if retired == nil || contracts.EdgeCandidateState(retired.State) != contracts.EdgeCandidateRetired {
+				return "退役后的候选状态与预期不符", true
+			}
+			// 非活跃候选退役仅影响候选池结构，校验剩余活跃状态与池版本即可；
+			// 活跃候选退役则在有启用绑定节点时实测剩余活跃候选确认改善。
+			if st.EdgeBefore == nil || st.EdgeBefore.PrevState != contracts.EdgeCandidateActive || len(evidence[i].Nodes) == 0 {
+				continue
+			}
+		}
+		job := jobOf(ctx)
+		if job == nil {
+			return "实测任务不可用", true
+		}
+		cands := edgeRetestEntries(st, guard, allCands)
+		if len(cands) == 0 {
+			return "没有活跃的候选可供复测", true
 		}
 		for _, previous := range evidence[i].Nodes {
 			n, err := s.Store.Ent.Node.Get(ctx, previous.NodeID)
@@ -466,35 +718,47 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 				return "目标节点在复测前已变化", true
 			}
 			base := previous.Direct
-			if st.Action != "edge.enable" {
-				if len(previous.Entries) != 1 {
-					return "原入口实测未知", true
-				}
+			if st.Action != "edge.enable" && len(previous.Entries) > 0 {
 				base = previous.Entries[0]
+				if candCode == "" && st.Action == "edge.pool.adopt_candidate" {
+					for _, e := range previous.Entries {
+						if e.Status == "failed" {
+							base = e
+							break
+						}
+					}
+				} else {
+					for _, e := range previous.Entries {
+						if e.EntryID == candCode {
+							base = e
+							break
+						}
+					}
+				}
 			}
 			changed := false
-			for _, entry := range entries {
-				if ip := net.ParseIP(entry.Addr); ip != nil && !publicAddr(ip) {
-					return "入口不使用公网地址", true
+			for _, cand := range cands {
+				if ip := net.ParseIP(cand.Addr); ip != nil && !publicAddr(ip) {
+					return "候选不使用公网地址", true
 				}
-				probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, entry.ID)
+				probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, cand.Code)
 				r, err := s.runDeployedNodeTest(probeCtx, n.ID, 0, *job)
 				if err != nil || r.Binding == "" {
-					return "节点 #" + itoa(n.ID) + " 的入口实测未知", true
+					return "节点 #" + itoa(n.ID) + " 的候选实测未知", true
 				}
 				r.At = time.Now().UTC()
-				if err := s.saveEdgeNodeTest(ctx, n, entry, r); err != nil {
+				if err := s.saveCandidateNodeTest(ctx, n, cand, r); err != nil {
 					return "复测期间配置已变化或结果保存失败", true
 				}
-				after := edgeEvidence(entry.ID, true, &r, nil)
+				after := edgeEvidence(cand.Code, true, &r, nil)
 				if after.Status != "passed" {
-					return "节点 #" + itoa(n.ID) + " 仍有入口实测未通过", true
+					return "节点 #" + itoa(n.ID) + " 仍有候选实测未通过", true
 				}
 				peerMedian := previous.PeerMedianLatency
 				if peerMedian == nil {
-					peerMedian = s.edgePeerMedianLatency(ctx, n, pool, base.EntryID, entry.ID)
+					peerMedian = s.edgePeerMedianLatency(ctx, n, pool, base.EntryID, cand.Code)
 				}
-				changed = changed || edgeImproved(base, after, peerMedian)
+				changed = changed || edgeCandidateImproved(base, after, peerMedian)
 			}
 			if !changed {
 				return "节点 #" + itoa(n.ID) + " 未证实延迟或连通性改善", true

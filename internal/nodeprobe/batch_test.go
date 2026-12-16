@@ -1,8 +1,12 @@
 package nodeprobe
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestLatestLogDetailExtractsRealDialErrors(t *testing.T) {
@@ -43,5 +47,37 @@ func TestLatestLogDetailExtractsRealDialErrors(t *testing.T) {
 				t.Fatalf("Diagnostic(%q) = %q, want prefix %q", got, diag, tc.wantStage)
 			}
 		})
+	}
+}
+
+func TestRunBoundedBatchEnforcesConcurrencyLimit(t *testing.T) {
+	names := make([]string, 12)
+	for i := range names {
+		names[i] = fmt.Sprintf("node-%d", i)
+	}
+	var active, peak atomic.Int32
+	results, err := runBoundedBatch(context.Background(), names, 10, func(ctx context.Context, slot int, name string) (Check, error) {
+		if slot < 0 || slot >= MaxBatchConcurrency {
+			t.Errorf("slot %d out of [0, %d)", slot, MaxBatchConcurrency)
+		}
+		cur := active.Add(1)
+		for {
+			old := peak.Load()
+			if cur <= old || peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(35 * time.Millisecond)
+		active.Add(-1)
+		return Check{Status: "passed", LatencyMS: 35}, nil
+	})
+	if err != nil {
+		t.Fatalf("runBoundedBatch failed: %v", err)
+	}
+	if len(results) != len(names) {
+		t.Fatalf("results len = %d, want %d", len(results), len(names))
+	}
+	if p := peak.Load(); p > MaxBatchConcurrency || p < 2 {
+		t.Fatalf("peak concurrency = %d, want in [2, %d]", p, MaxBatchConcurrency)
 	}
 }

@@ -15,6 +15,7 @@ type Plan struct {
 	Groups                 []contracts.ProxyGroup
 	InheritedGroupMinimums map[int]int // Minimum visible members for a group following the administrator.
 	HiddenLines            []string
+	ShadowItems            []Item
 	Rules                  []Rule
 	TestURL                string
 	IntervalSec            int
@@ -29,6 +30,7 @@ const CustomRuleSetName = "weir-custom"
 const CustomLabel = "自定义清单"
 const GroupAuto = "自动选择"
 const GroupProxy = "PROXY"
+const ShadowGroupName = "Weir · 候选探测"
 const SingleProvider = "single"
 const AutoProvider = "auto"
 const AllProvider = "all"
@@ -111,7 +113,7 @@ type layout struct {
 }
 
 func (p *Plan) reserved(used map[string]bool) {
-	for _, name := range []string{GroupProxy, GroupAuto, "DIRECT", "REJECT", "direct", "block", "proxy", "reject"} {
+	for _, name := range []string{GroupProxy, GroupAuto, ShadowGroupName, "DIRECT", "REJECT", "direct", "block", "proxy", "reject"} {
 		used[name] = true
 	}
 	for _, g := range p.Groups {
@@ -123,7 +125,7 @@ func (p *Plan) reserved(used map[string]bool) {
 }
 
 func (p *Plan) automaticGroupNames(nodes []string) map[int]string {
-	used := map[string]bool{GroupProxy: true, GroupAuto: true, "DIRECT": true, "REJECT": true}
+	used := map[string]bool{GroupProxy: true, GroupAuto: true, ShadowGroupName: true, "DIRECT": true, "REJECT": true}
 	for _, name := range nodes {
 		used[name] = true
 	}

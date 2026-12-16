@@ -17,6 +17,8 @@ import (
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
@@ -40,6 +42,7 @@ type nodeTestResult struct {
 	Location        string          `json:"location"` // center / colocated
 	ExecutionGateID int             `json:"execution_gate_id,omitempty"`
 	External        string          `json:"external"` // passed / failed / unknown
+	ProbeBps        *float64        `json:"probe_bps,omitempty"`
 	UserID          int             `json:"user_id,omitempty"`
 	LinkID          int             `json:"link_id,omitempty"`
 	CredentialID    int             `json:"credential_id,omitempty"`
@@ -141,9 +144,9 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 		return
 	}
 	var execution struct {
-		GateID      int    `json:"gate_id"`
-		EdgeEntryID string `json:"edge_entry_id"`
-		IncludeEdge bool   `json:"include_edge"`
+		GateID        int    `json:"gate_id"`
+		CandidateCode string `json:"candidate_code"`
+		IncludeEdge   bool   `json:"include_edge"`
 	}
 	if c.Request.ContentLength != 0 && !bindWorker(c, &execution, 4096) {
 		return
@@ -172,8 +175,8 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 			return
 		}
 	}
-	if execution.EdgeEntryID != "" || execution.IncludeEdge || n.EdgeMode == "edge" {
-		s.startEdgeNodeTest(c, n, execution.GateID, execution.EdgeEntryID)
+	if execution.CandidateCode != "" || execution.IncludeEdge || n.EdgeMode == "edge" {
+		s.startEdgeNodeTest(c, n, execution.GateID, execution.CandidateCode)
 		return
 	}
 	id, actor, ip := n.ID, c.GetInt("user_id"), c.ClientIP()
@@ -385,7 +388,7 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 	}
 	r = nodeTestResult{Status: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, JobID: jobID, TraceID: ht.ID, Location: "center", External: "unknown"}
 	executorID, _ := ctx.Value(nodeProbeExecutionKey{}).(int)
-	edgeID, _ := ctx.Value(nodeProbeEdgeKey{}).(string)
+	candCode, _ := ctx.Value(nodeProbeEdgeKey{}).(string)
 	if executorID > 0 {
 		r.Location = "gate"
 		r.ExecutionGateID = executorID
@@ -406,13 +409,13 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 	if err != nil {
 		return r, err
 	}
-	if edgeID == "" && executorID == 0 && colocated(g) {
+	if candCode == "" && executorID == 0 && colocated(g) {
 		r.Location = "colocated"
 	}
 	if !n.Enabled || g.Status != "active" || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
 		return r, errors.New("节点已停用或 VPS 离线／已撤销")
 	}
-	if edgeID == "" && executorID == 0 && colocated(g) {
+	if candCode == "" && executorID == 0 && colocated(g) {
 		return r, errors.New("中心与这台 VPS 在同一台机器上，无法验证外部连接")
 	}
 	if executorID == 0 && !externalProbeSupported() {
@@ -461,30 +464,40 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 			return r, err
 		}
 	}
-	var edge *contracts.EdgePoolEntry
-	if edgeID != "" {
+	var cand *ent.EdgeCandidate
+	if candCode != "" {
 		pool, err := s.nodeEdgePool(ctx, n)
 		if err != nil {
 			return r, err
 		}
-		entry, ok := edgeEntry(pool, edgeID)
-		if !ok {
-			return r, errors.New("优选入口不存在或已变更")
+		if pool == nil {
+			return r, errors.New("节点未关联优选入口池")
 		}
-		if ip := net.ParseIP(entry.Addr); ip != nil {
+		entry, err := s.Store.Ent.EdgeCandidate.Query().
+			Where(edgecandidate.PoolIDEQ(pool.ID), edgecandidate.CodeEQ(candCode)).
+			Only(ctx)
+		if err != nil {
+			return r, errors.New("优选候选不存在或已变更")
+		}
+		dialCand := *entry
+		if ip := net.ParseIP(dialCand.Addr); ip != nil {
 			if !publicAddr(ip) {
-				return r, errors.New("优选入口不使用公网地址")
+				return r, errors.New("优选候选不使用公网地址")
 			}
 		} else {
-			resolved := resolveHost(ctx, entry.Addr)
+			resolved := resolveHost(ctx, dialCand.Addr)
 			if ip := net.ParseIP(resolved); ip == nil || !publicAddr(ip) {
-				return r, errors.New("优选入口域名没有解析到公网地址")
+				return r, errors.New("优选候选域名没有解析到公网地址")
 			}
-			entry.Addr = resolved
+			dialCand.Addr = resolved
 		}
-		edge = &entry
+		cand = &dialCand
 	}
-	link, err := shareLink(n, nodeEdgeDial(n, g, edge), selected, "node-test", cert)
+	linkTag := ""
+	if cand != nil {
+		linkTag = "probe"
+	}
+	link, err := shareLink(n, nodeEdgeDial(n, g, cand, linkTag), selected, "node-test", cert)
 	if err != nil {
 		return r, err
 	}
@@ -581,12 +594,13 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 			r.Why = clean(probeErr.Error())
 		}
 	}
-	if r.Location != "colocated" && (executorID != g.ID || edgeID != "") {
+	if r.Location != "colocated" && (executorID != g.ID || candCode != "") {
 		r.External = r.Status
 	}
-	if executorID == g.ID && edgeID == "" {
+	if executorID == g.ID && candCode == "" {
 		r.Why = "在节点所在 VPS 上实测，外部可达性未知。" + r.Why
 	}
+	_, _, r.ProbeBps, _, _ = candidateProbeView(&r)
 	return r, nil
 }
 
@@ -665,20 +679,23 @@ func (r nodeViewReader) nodeTestFingerprint(n *ent.Node, g *ent.Gate) (string, e
 	return r.probeFingerprint(n, g)
 }
 
-func nodeEdgeTestKey(id int, entryID string) string {
-	return nodeTestKey(id) + ":edge:" + entryID
+func nodeEdgeTestKey(id int, candCode string) string {
+	return nodeTestKey(id) + ":edge:" + candCode
 }
 
-func edgeTestBinding(n *ent.Node, e contracts.EdgePoolEntry, base string) string {
-	return version([]any{base, n.EdgeMode, n.EdgePoolID, nodeSetting(n.Settings, "cdn_host"), e.ID, e.Addr, e.Enabled})
+func edgeTestBinding(n *ent.Node, c *ent.EdgeCandidate, base string) string {
+	return version([]any{base, n.EdgeMode, n.EdgePoolID, nodeSetting(n.Settings, "cdn_host"), c.Code, c.Addr, c.State})
 }
 
-func (s *Server) loadEdgeNodeTest(ctx context.Context, n *ent.Node, e contracts.EdgePoolEntry) *nodeTestResult {
-	return s.liveNodeViewReader(ctx).loadEdgeNodeTest(n, e)
+func (s *Server) loadCandidateNodeTest(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate) *nodeTestResult {
+	return s.liveNodeViewReader(ctx).loadCandidateNodeTest(n, c)
 }
 
-func (r nodeViewReader) loadEdgeNodeTest(n *ent.Node, e contracts.EdgePoolEntry) *nodeTestResult {
-	raw, ok := r.readKV(nodeEdgeTestKey(n.ID, e.ID))
+func (r nodeViewReader) loadCandidateNodeTest(n *ent.Node, c *ent.EdgeCandidate) *nodeTestResult {
+	if c == nil {
+		return nil
+	}
+	raw, ok := r.readKV(nodeEdgeTestKey(n.ID, c.Code))
 	var stored storedNodeTest
 	if !ok || json.Unmarshal([]byte(raw), &stored) != nil {
 		return nil
@@ -688,24 +705,27 @@ func (r nodeViewReader) loadEdgeNodeTest(n *ent.Node, e contracts.EdgePoolEntry)
 		return nil
 	}
 	base, err := r.nodeTestFingerprint(n, g)
-	if err != nil || stored.Binding != edgeTestBinding(n, e, base) {
+	if err != nil || stored.Binding != edgeTestBinding(n, c, base) {
 		return nil
 	}
+	_, _, stored.Result.ProbeBps, _, _ = candidateProbeView(&stored.Result)
 	return &stored.Result
 }
 
-func (s *Server) saveEdgeNodeTest(ctx context.Context, n *ent.Node, e contracts.EdgePoolEntry, r nodeTestResult) error {
+func (s *Server) saveCandidateNodeTest(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate, r nodeTestResult) error {
 	current, err := s.Store.Ent.Node.Get(ctx, n.ID)
 	if err != nil {
 		return err
 	}
 	p, err := s.nodeEdgePool(ctx, current)
-	if err != nil {
-		return err
+	if err != nil || p == nil {
+		return errors.New("优选入口池已变更")
 	}
-	currentEntry, ok := edgeEntry(p, e.ID)
-	if !ok || edgeTestBinding(current, currentEntry, r.Binding) != edgeTestBinding(n, e, r.Binding) {
-		return errors.New("优选入口已变更")
+	currentCand, err := s.Store.Ent.EdgeCandidate.Query().
+		Where(edgecandidate.PoolIDEQ(p.ID), edgecandidate.CodeEQ(c.Code)).
+		Only(ctx)
+	if err != nil || edgeTestBinding(current, currentCand, r.Binding) != edgeTestBinding(n, c, r.Binding) {
+		return errors.New("优选候选已变更")
 	}
 	g, err := s.Store.Ent.Gate.Get(ctx, current.GateID)
 	if err != nil {
@@ -718,15 +738,16 @@ func (s *Server) saveEdgeNodeTest(ctx context.Context, n *ent.Node, e contracts.
 	if base != r.Binding {
 		return errors.New("节点配置已变化")
 	}
-	raw, err := json.Marshal(storedNodeTest{Result: r, Binding: edgeTestBinding(n, e, base)})
+	_, _, r.ProbeBps, _, _ = candidateProbeView(&r)
+	raw, err := json.Marshal(storedNodeTest{Result: r, Binding: edgeTestBinding(n, c, base)})
 	if err != nil {
 		return err
 	}
-	return s.Store.KV.Set(ctx, nodeEdgeTestKey(n.ID, e.ID), string(raw), 24*time.Hour)
+	return s.Store.KV.Set(ctx, nodeEdgeTestKey(n.ID, c.Code), string(raw), 24*time.Hour)
 }
 
-func (s *Server) probeEdgeEntry(ctx context.Context, n *ent.Node, e contracts.EdgePoolEntry, actor int, job JobRun) (nodeTestResult, error) {
-	probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, e.ID)
+func (s *Server) probeEdgeCandidate(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate, actor int, job JobRun) (nodeTestResult, error) {
+	probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, c.Code)
 	r, err := s.runDeployedNodeTest(probeCtx, n.ID, actor, job)
 	if err != nil {
 		r.Why = safeCheckOutput(err.Error())
@@ -736,11 +757,12 @@ func (s *Server) probeEdgeEntry(ctx context.Context, n *ent.Node, e contracts.Ed
 		}
 	}
 	r.At = time.Now().UTC()
+	_, _, r.ProbeBps, _, _ = candidateProbeView(&r)
 	if r.Binding != "" {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		saveErr := s.saveEdgeNodeTest(cleanup, n, e, r)
-		if saveErr == nil && ctx.Err() == nil && e.Enabled {
-			s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, e.ID, edgeTestBinding(n, e, r.Binding), r))
+		saveErr := s.saveCandidateNodeTest(cleanup, n, c, r)
+		if saveErr == nil && ctx.Err() == nil && (c.State == edgecandidate.StateActive || c.State == edgecandidate.StateShadow) {
+			s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, c.Code, edgeTestBinding(n, c, r.Binding), r))
 		}
 		cancel()
 		if saveErr != nil {
@@ -751,7 +773,126 @@ func (s *Server) probeEdgeEntry(ctx context.Context, n *ent.Node, e contracts.Ed
 	return r, err
 }
 
-func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, selected string) {
+func (s *Server) availableProbeExecutors(ctx context.Context, n *ent.Node) ([]*ent.Gate, error) {
+	kind := contracts.TaskNodeProbe
+	if n.Network == "xhttp" {
+		kind = contracts.TaskNodeProbeXray
+	}
+	gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).Order(gate.ByID()).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*ent.Gate
+	for _, g := range gates {
+		if !gateOnline(g) {
+			continue
+		}
+		supported, err := s.gateSupportsTask(ctx, g, kind)
+		if err == nil && supported {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) selectCFProbeExecutor(ctx context.Context, n *ent.Node) int {
+	executors, err := s.availableProbeExecutors(ctx, n)
+	if err != nil {
+		return 0
+	}
+	for _, g := range executors {
+		if g.Role == gate.RoleScout {
+			return g.ID
+		}
+	}
+	for _, g := range executors {
+		if g.ID != n.GateID {
+			return g.ID
+		}
+	}
+	if len(executors) > 0 && colocated(executors[0]) {
+		return executors[0].ID
+	}
+	return 0
+}
+
+func (s *Server) startCFNodeFirstProbe(ctx context.Context, nodeID, actor int) {
+	if s == nil || s.Store == nil || nodeID <= 0 {
+		return
+	}
+	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
+	if err != nil || !n.Enabled || !hasNodeEdgePool(n) {
+		return
+	}
+	pool, err := s.nodeEdgePool(ctx, n)
+	if err != nil || pool == nil {
+		return
+	}
+	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil || len(cands) == 0 {
+		return
+	}
+	var targets []*ent.EdgeCandidate
+	for _, cd := range cands {
+		if cd.State == edgecandidate.StateActive || cd.State == edgecandidate.StateShadow {
+			targets = append(targets, cd)
+		}
+	}
+	if len(targets) == 0 {
+		for _, cd := range cands {
+			if cd.State == edgecandidate.StateProposed {
+				targets = append(targets, cd)
+				if len(targets) >= 3 {
+					break
+				}
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	executor := s.selectCFProbeExecutor(ctx, n)
+	if executor == 0 && !externalProbeSupported() {
+		return
+	}
+	ht, _ := ctx.Value(httpTraceKey{}).(httpTrace)
+	if ht.ID == "" {
+		ht = newHTTPTrace("")
+	}
+	s.nodeProbes.Lock()
+	defer s.nodeProbes.Unlock()
+	if s.nodeProbes.jobs == nil {
+		s.nodeProbes.jobs = map[int]string{}
+	}
+	if current, ok := s.jobs.Get(s.nodeProbes.jobs[n.ID]); ok && current.Status == jobRunning {
+		return
+	}
+	jobID := nodeTestJobID(n.ID) + ":cf:" + randomHex(6)
+	s.nodeProbes.jobs[n.ID] = jobID
+	s.jobs.StartWith(jobSpec{ID: jobID, Kind: "action", Title: "Cloudflare 节点首测「" + n.Name + "」", Owner: actor, Trace: ht.ID, CancelMsg: "节点首测已取消"}, func(runCtx context.Context, job JobRun) (map[string]any, error) {
+		runCtx = context.WithValue(runCtx, nodeProbeExecutionKey{}, executor)
+		runCtx = context.WithValue(withTrace(runCtx, ht.ID), httpTraceKey{}, ht)
+		runCtx = context.WithValue(runCtx, jobCtxKey{}, &job)
+		s.state.RLock()
+		defer s.state.RUnlock()
+		results := map[string]nodeTestResult{}
+		var outcome error
+		for _, cd := range targets {
+			if runCtx.Err() != nil {
+				break
+			}
+			r, err := s.probeEdgeCandidate(runCtx, n, cd, actor, job)
+			if err != nil {
+				outcome = errors.Join(outcome, err)
+			}
+			results[cd.Code] = r
+		}
+		s.notifyConsole("gate", itoa(n.GateID))
+		return map[string]any{"status": 200, "body": map[string]any{"edge_results": results, "primary_path": "edge"}}, errors.Join(outcome, runCtx.Err())
+	})
+}
+
+func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, selectedCode string) {
 	ctx := c.Request.Context()
 	pool, err := s.nodeEdgePool(ctx, n)
 	if err != nil {
@@ -759,24 +900,34 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 		return
 	}
 	if pool == nil {
-		if selected == "" {
+		if selectedCode == "" {
 			failure(c, 422, "edge_pool_required")
 		} else {
-			failure(c, 422, "edge_entry_unavailable")
+			failure(c, 422, "edge_candidate_unavailable")
 		}
 		return
 	}
-	entries := []contracts.EdgePoolEntry{}
-	for _, e := range pool.Entries {
-		if selected == "" && e.Enabled || selected != "" && e.ID == selected {
-			entries = append(entries, e)
-		}
-	}
-	if len(entries) == 0 {
-		failure(c, 422, "edge_entry_unavailable")
+	allCands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil {
+		failInternal(c, 503, "probe_unavailable", err)
 		return
 	}
-	direct := selected == "" && n.EdgeMode != "edge"
+	var cands []*ent.EdgeCandidate
+	selectedCode = strings.ToLower(strings.TrimSpace(selectedCode))
+	for _, cd := range allCands {
+		if selectedCode != "" {
+			if cd.Code == selectedCode {
+				cands = append(cands, cd)
+			}
+		} else if cd.State == edgecandidate.StateActive || cd.State == edgecandidate.StateShadow {
+			cands = append(cands, cd)
+		}
+	}
+	if len(cands) == 0 {
+		failure(c, 422, "edge_candidate_unavailable")
+		return
+	}
+	direct := selectedCode == "" && n.EdgeMode != "edge"
 	actor := c.GetInt("user_id")
 	ht, _ := ctx.Value(httpTraceKey{}).(httpTrace)
 	if ht.ID == "" {
@@ -809,6 +960,7 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 				outcome = errors.Join(outcome, err)
 			}
 			r.At = time.Now().UTC()
+			_, _, r.ProbeBps, _, _ = candidateProbeView(&r)
 			return r
 		}
 		if direct {
@@ -822,21 +974,23 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 			}
 			cancel()
 			body["test"] = r
+			body["probe_bps"] = r.ProbeBps
+			body["probe_why"] = r.Why
 		} else {
-			body["test"] = nodeTestResult{Status: "unknown", External: "unknown", Why: "本次仅实测优选入口，直连状态见节点详情"}
+			body["test"] = nodeTestResult{Status: "unknown", External: "unknown", Why: "本次仅实测优选候选，直连状态见节点详情"}
 		}
-		for _, e := range entries {
+		for _, cd := range cands {
 			if ctx.Err() != nil {
 				break
 			}
-			r, err := s.probeEdgeEntry(ctx, n, e, actor, job)
+			r, err := s.probeEdgeCandidate(ctx, n, cd, actor, job)
 			if err != nil {
 				outcome = errors.Join(outcome, err)
 			}
 			if r.Status == "failed" {
-				outcome = errors.Join(outcome, errors.New("优选入口实测失败"))
+				outcome = errors.Join(outcome, errors.New("优选候选实测失败"))
 			}
-			results[e.ID] = r
+			results[cd.Code] = r
 		}
 		s.notifyConsole("gate", itoa(n.GateID))
 		return map[string]any{"status": 200, "body": body}, errors.Join(outcome, ctx.Err())

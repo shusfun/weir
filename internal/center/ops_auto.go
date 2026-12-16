@@ -170,7 +170,7 @@ func (s *Server) claimOpsDraft(ctx context.Context, r *opsRecord, since time.Tim
 		return nil
 	}
 	for _, d := range list {
-		if d.Source != "analysis" || d.OpsRecord != "" || d.GateID != r.GateID || d.TraceID != r.TraceID || d.CreatedAt.Before(since) {
+		if d.Origin != DraftOriginSecurityEvent || d.OpsRecord != "" || d.GateID != r.GateID || d.TraceID != r.TraceID || d.CreatedAt.Before(since) {
 			continue
 		}
 		d.OpsRecord, d.TraceID, d.OpsStatus, d.Confidence = r.ID, r.TraceID, "pending", r.Confidence

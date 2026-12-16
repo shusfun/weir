@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery as useStrictQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
   Button,
@@ -34,16 +34,21 @@ import { useFormGuard } from "../lib/dirty";
 import { nodeTitle } from "./node-summary";
 import {
   AdvancedFields,
-  CF_HTTPS_PORTS,
   CdnPortHint,
   NodeTagsField,
-  analyzeGatePorts,
   cdnEligibility,
   gateSuggestedCdnHost,
   type EdgeMode,
   type GateWithCdn,
   type PresetWithTransport,
 } from "./node-wizard";
+import {
+  analyzeGatePorts,
+  CF_HTTPS_PORTS,
+  formatGatePortCheckError,
+  type GatePortCheckResult,
+} from "../lib/ports";
+import { filterRelayCandidateNodes } from "../lib/node-choices";
 import { ExitSelector } from "./exit-selector";
 import { exitErrorFields } from "./chain-exit";
 import type { PendingExit } from "./pending-exits";
@@ -76,7 +81,6 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
 
   const presets = useQuery({
     queryKey: ["presets", node.gate_id],
-    enabled: !relay,
     queryFn: async () => (await api("/admin/presets?gate_id=" + node.gate_id)).items as PresetWithTransport[],
   });
   const gates = useQuery({
@@ -112,18 +116,23 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
     [gate, nodes, node.id],
   );
   const numericPort = Number(port) || 0;
-  // node.port 自身允许保留（listening_ports 里通常正是由本节点自己监听），仅在与其他节点/进程冲突或换到被占端口时提醒。
-  const otherOccupiedBy = useMemo(() => {
-    if (!numericPort) return undefined;
-    const raw = occupiedMap.get(numericPort);
-    if (!raw) return undefined;
-    if (numericPort === node.port && !gate?.colocated && raw.includes("xray")) return undefined;
-    if (numericPort === node.port && !raw.includes("已有节点")) {
-      // 如果原端口本身在 listening_ports 里出现，且是本节点既有端口（非 nginx/openresty/caddy），不当作变更冲突
-      if (!/(nginx|openresty|caddy|haproxy|apache|httpd)/i.test(raw)) return undefined;
-    }
-    return raw;
-  }, [numericPort, occupiedMap, node.port, gate?.colocated]);
+  const localOccupiedBy = numericPort > 0 ? occupiedMap.get(numericPort) : undefined;
+  const portCheck = useStrictQuery({
+    queryKey: ["gate-check-port", gate?.id ?? 0, numericPort, node.id],
+    enabled: Boolean(!relay && gate?.id && numericPort >= 1 && numericPort <= 65535 && !localOccupiedBy),
+    queryFn: ({ signal }) =>
+      api(`/admin/gates/${gate!.id}/check-port?port=${numericPort}&node_id=${node.id}`, "GET", undefined, { signal }) as Promise<GatePortCheckResult>,
+    staleTime: 5000,
+    retry: false,
+  });
+  const portConflictError = localOccupiedBy
+    ? `端口 ${numericPort} 已被 ${localOccupiedBy} 占用`
+    : formatGatePortCheckError(portCheck.data);
+
+  const relayCandidates = useMemo(
+    () => filterRelayCandidateNodes(nodes, presets.data, { gateId: node.gate_id, excludeNodeId: node.id }),
+    [nodes, presets.data, node.gate_id, node.id],
+  );
 
   const handleToggleCdn = (enabled: boolean) => {
     if (!enabled) {
@@ -131,7 +140,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
       return;
     }
     if (!eligibility.eligible) return;
-    setEdgeMode((prev) => (prev === "off" ? "edge" : prev));
+    setEdgeMode((prev) => (prev === "off" ? "edge+direct" : prev));
     if (!edgePoolId && poolList.length > 0) {
       setEdgePoolId(poolList[0].id);
     }
@@ -146,6 +155,9 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
 
   const save = useFormAction(
     async (track) => {
+      if (exitId && exit.kind === "node" && exit.remark !== undefined && exit.remark.trim() !== (node.exit?.remark ?? "").trim()) {
+        await api(`/admin/exits/${exitId}`, "PATCH", { remark: exit.remark.trim() }, track);
+      }
       const nextSettings: Record<string, string | number | boolean> = { ...settings };
       if (cdnActive && cdnHost.trim()) {
         nextSettings.cdn_host = cdnHost.trim();
@@ -234,7 +246,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
           busy={save.busy}
           errors={save.errors}
           onSubmit={() => {
-            if (!cdnInvalid && !otherOccupiedBy) void save.submit();
+            if (!cdnInvalid && !portConflictError) void save.submit();
           }}
         >
           <FormSection title={relay ? "基本信息" : "基本监听"}>
@@ -251,7 +263,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
                   <Field label="节点名称" name="name" required>
                     <Input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
                   </Field>
-                  <Field label="监听端口" name="port" required customError={otherOccupiedBy ? `端口 ${numericPort} 已被 ${otherOccupiedBy} 占用` : undefined}>
+                  <Field label="监听端口" name="port" required customError={portConflictError}>
                     <Input
                       required
                       inputMode="numeric"
@@ -319,7 +331,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
                     customError={!edgePoolId ? "请选择一个 CF 优选入口池" : ""}
                     hint={
                       <>
-                        单个节点最多启用前 8 条。
+                        订阅按优选池 Top-K 策略与网络桶评分选路。
                         <TextLink render={<Link to="/edge-pools" onClick={close} />}>管理优选入口池</TextLink>
                       </>
                     }
@@ -335,10 +347,11 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
                         </SelectTrigger>
                         <SelectContent>
                           {poolList.map((p) => {
-                            const onCount = (p.entries ?? []).filter((e) => e.enabled).length;
+                            const activeCount = p.active_count ?? (p.candidates ?? []).filter((c) => c.state === "active").length;
+                            const totalCount = p.candidate_count ?? (p.candidates ?? []).length;
                             return (
                               <SelectItem key={p.id} value={String(p.id)}>
-                                {p.name}（{onCount}/{(p.entries ?? []).length} 条可用）
+                                {p.name}（{activeCount}/{totalCount} 条启用）
                               </SelectItem>
                             );
                           })}
@@ -362,8 +375,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
                         </>
                       ) : cfSettings.data?.enabled && cfSettings.data.zone_name ? (
                         <>
-                          已开启 CF 托管（{cfSettings.data.subdomain_prefix ? `*.${cfSettings.data.subdomain_prefix}.` : "*."}
-                          {cfSettings.data.zone_name}），可在 VPS 详情绑定或手动输入。
+                          已开启 CF 一级子域名托管（{cfSettings.data.zone_name}），可在 VPS 详情绑定精确域名或手动输入。
                         </>
                       ) : (
                         <>
@@ -404,15 +416,18 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
               value={exit}
               onChange={setExit}
               sourcePath="/admin/chain-sources"
-              nodes={nodes.filter((n) => n.enabled && n.id !== node.id && n.gate_id !== node.gate_id)}
-              nodeHint="先在另一台 VPS 创建节点或中转节点"
+              nodes={relayCandidates}
+              nodesLoading={presets.isPending}
+              nodesError={presets.error}
+              onRetryNodes={() => void presets.refetch()}
+              nodeHint="先在另一台 VPS 创建支持中转落地的节点或隐藏中转节点"
             />
           </FormSection>
           <DialogFooter error={save.error}>
             <Button type="button" variant="ghost" onClick={() => void guard.close()} disabled={save.busy}>
               取消
             </Button>
-            <Button type="submit" disabled={(!relay && (presets.isPending || presets.isError)) || cdnInvalid || !!otherOccupiedBy} busy={save.busy} busyText="正在保存…">
+            <Button type="submit" disabled={(!relay && (presets.isPending || presets.isError)) || cdnInvalid || !!portConflictError} busy={save.busy} busyText="正在保存…">
               保存
             </Button>
           </DialogFooter>

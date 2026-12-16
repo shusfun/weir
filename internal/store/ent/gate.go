@@ -24,6 +24,8 @@ type Gate struct {
 	PublicKey string `json:"public_key,omitempty"`
 	// Status holds the value of the "status" field.
 	Status gate.Status `json:"status,omitempty"`
+	// Role holds the value of the "role" field.
+	Role gate.Role `json:"role,omitempty"`
 	// PublicHost holds the value of the "public_host" field.
 	PublicHost string `json:"public_host,omitempty"`
 	// CenterURL holds the value of the "center_url" field.
@@ -94,7 +96,7 @@ func (*Gate) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case gate.FieldID, gate.FieldConfigRevision, gate.FieldAppliedRevision, gate.FieldFailedRevision, gate.FieldXrayStatsPort, gate.FieldSingboxStatsPort, gate.FieldMeterSeq, gate.FieldRenewalAmountMinor:
 			values[i] = new(sql.NullInt64)
-		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch, gate.FieldBillingNote, gate.FieldProviderName, gate.FieldProviderURL, gate.FieldRenewalCycle, gate.FieldRenewalCurrency:
+		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldRole, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch, gate.FieldBillingNote, gate.FieldProviderName, gate.FieldProviderURL, gate.FieldRenewalCycle, gate.FieldRenewalCurrency:
 			values[i] = new(sql.NullString)
 		case gate.FieldLastSeenAt, gate.FieldExpiresAt, gate.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -136,6 +138,12 @@ func (_m *Gate) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field status", values[i])
 			} else if value.Valid {
 				_m.Status = gate.Status(value.String)
+			}
+		case gate.FieldRole:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field role", values[i])
+			} else if value.Valid {
+				_m.Role = gate.Role(value.String)
 			}
 		case gate.FieldPublicHost:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -372,6 +380,9 @@ func (_m *Gate) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("status=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Status))
+	builder.WriteString(", ")
+	builder.WriteString("role=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Role))
 	builder.WriteString(", ")
 	builder.WriteString("public_host=")
 	builder.WriteString(_m.PublicHost)

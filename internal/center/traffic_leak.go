@@ -40,10 +40,9 @@ const (
 	credRevokeLinkDeleted      = "link_deleted"
 	credRevokeLinkRotated      = "link_rotated"
 	credRevokeNodeUnauthorized = "node_unauthorized"
-	credRevokeNodeDeleted      = "node_deleted"
-	credRevokeChainRemoved     = "chain_removed"
-	credRevokeEdgeEntryRemoved = "edge_entry_removed"
-	credRevokePlanChanged      = "plan_changed"
+	credRevokeNodeDeleted  = "node_deleted"
+	credRevokeChainRemoved = "chain_removed"
+	credRevokePlanChanged  = "plan_changed"
 )
 
 var errTrafficLeakNotFound = errors.New("traffic_leak_not_found")
@@ -61,7 +60,6 @@ func validCredRevokeReason(reason string) bool {
 		credRevokeNodeUnauthorized,
 		credRevokeNodeDeleted,
 		credRevokeChainRemoved,
-		credRevokeEdgeEntryRemoved,
 		credRevokePlanChanged:
 		return true
 	default:
@@ -75,7 +73,6 @@ type credTombstone struct {
 	NodeID          int        `json:"node_id"`
 	NodeName        string     `json:"node_name"`
 	ChainID         int        `json:"chain_id,omitempty"`
-	EdgeEntryID     string     `json:"edge_entry_id,omitempty"`
 	UserID          int        `json:"user_id"`
 	UserName        string     `json:"user_name"`
 	UserEmail       string     `json:"user_email"`
@@ -97,7 +94,6 @@ type trafficLeakRecord struct {
 	NodeID          int        `json:"node_id"`
 	NodeName        string     `json:"node_name"`
 	ChainID         int        `json:"chain_id,omitempty"`
-	EdgeEntryID     string     `json:"edge_entry_id,omitempty"`
 	UserID          int        `json:"user_id"`
 	UserName        string     `json:"user_name"`
 	UserEmail       string     `json:"user_email"`
@@ -231,7 +227,6 @@ func revokeUserCredentials(ctx context.Context, db *ent.Client, creds []*ent.Cre
 				GateID:          n.GateID,
 				NodeID:          c.NodeID,
 				NodeName:        n.Name,
-				EdgeEntryID:     edgeID(c),
 				StatsKey:        c.StatsKey,
 				Reason:          reason,
 				RevokedAt:       now,
@@ -528,7 +523,6 @@ func (s *Server) inspectRevokedMeterSample(ctx context.Context, g *ent.Gate, epo
 			NodeID:          tomb.NodeID,
 			NodeName:        tomb.NodeName,
 			ChainID:         tomb.ChainID,
-			EdgeEntryID:     tomb.EdgeEntryID,
 			UserID:          tomb.UserID,
 			UserName:        tomb.UserName,
 			UserEmail:       tomb.UserEmail,

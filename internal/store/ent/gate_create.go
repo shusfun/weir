@@ -48,6 +48,20 @@ func (_c *GateCreate) SetNillableStatus(v *gate.Status) *GateCreate {
 	return _c
 }
 
+// SetRole sets the "role" field.
+func (_c *GateCreate) SetRole(v gate.Role) *GateCreate {
+	_c.mutation.SetRole(v)
+	return _c
+}
+
+// SetNillableRole sets the "role" field if the given value is not nil.
+func (_c *GateCreate) SetNillableRole(v *gate.Role) *GateCreate {
+	if v != nil {
+		_c.SetRole(*v)
+	}
+	return _c
+}
+
 // SetPublicHost sets the "public_host" field.
 func (_c *GateCreate) SetPublicHost(v string) *GateCreate {
 	_c.mutation.SetPublicHost(v)
@@ -437,6 +451,10 @@ func (_c *GateCreate) defaults() {
 		v := gate.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.Role(); !ok {
+		v := gate.DefaultRole
+		_c.mutation.SetRole(v)
+	}
 	if _, ok := _c.mutation.PublicHost(); !ok {
 		v := gate.DefaultPublicHost
 		_c.mutation.SetPublicHost(v)
@@ -534,6 +552,14 @@ func (_c *GateCreate) check() error {
 	if v, ok := _c.mutation.Status(); ok {
 		if err := gate.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Gate.status": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.Role(); !ok {
+		return &ValidationError{Name: "role", err: errors.New(`ent: missing required field "Gate.role"`)}
+	}
+	if v, ok := _c.mutation.Role(); ok {
+		if err := gate.RoleValidator(v); err != nil {
+			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "Gate.role": %w`, err)}
 		}
 	}
 	if _, ok := _c.mutation.PublicHost(); !ok {
@@ -654,6 +680,10 @@ func (_c *GateCreate) createSpec() (*Gate, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(gate.FieldStatus, field.TypeEnum, value)
 		_node.Status = value
+	}
+	if value, ok := _c.mutation.Role(); ok {
+		_spec.SetField(gate.FieldRole, field.TypeEnum, value)
+		_node.Role = value
 	}
 	if value, ok := _c.mutation.PublicHost(); ok {
 		_spec.SetField(gate.FieldPublicHost, field.TypeString, value)
@@ -856,6 +886,18 @@ func (u *GateUpsert) SetStatus(v gate.Status) *GateUpsert {
 // UpdateStatus sets the "status" field to the value that was provided on create.
 func (u *GateUpsert) UpdateStatus() *GateUpsert {
 	u.SetExcluded(gate.FieldStatus)
+	return u
+}
+
+// SetRole sets the "role" field.
+func (u *GateUpsert) SetRole(v gate.Role) *GateUpsert {
+	u.Set(gate.FieldRole, v)
+	return u
+}
+
+// UpdateRole sets the "role" field to the value that was provided on create.
+func (u *GateUpsert) UpdateRole() *GateUpsert {
+	u.SetExcluded(gate.FieldRole)
 	return u
 }
 
@@ -1405,6 +1447,20 @@ func (u *GateUpsertOne) SetStatus(v gate.Status) *GateUpsertOne {
 func (u *GateUpsertOne) UpdateStatus() *GateUpsertOne {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetRole sets the "role" field.
+func (u *GateUpsertOne) SetRole(v gate.Role) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRole(v)
+	})
+}
+
+// UpdateRole sets the "role" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateRole() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRole()
 	})
 }
 
@@ -2197,6 +2253,20 @@ func (u *GateUpsertBulk) SetStatus(v gate.Status) *GateUpsertBulk {
 func (u *GateUpsertBulk) UpdateStatus() *GateUpsertBulk {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetRole sets the "role" field.
+func (u *GateUpsertBulk) SetRole(v gate.Role) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetRole(v)
+	})
+}
+
+// UpdateRole sets the "role" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateRole() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateRole()
 	})
 }
 

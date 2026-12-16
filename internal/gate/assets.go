@@ -286,3 +286,13 @@ func probeSource(ctx context.Context, client *http.Client, req contracts.SourceP
 	}
 	return res
 }
+
+func (a *Agent) downloadNetbucket(ctx context.Context, family, sha string, size int64, dest string) error {
+	if family != "v4" && family != "v6" {
+		return errors.New("netbucket_family_invalid")
+	}
+	if size < 1 || size > contracts.MaxNetbucketBytes {
+		return errors.New("netbucket_size_invalid")
+	}
+	return a.center.downloadFile(ctx, "/agent/netbucket/"+family, sha, size, dest)
+}

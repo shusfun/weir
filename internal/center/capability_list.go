@@ -90,10 +90,12 @@ var nodeCreateParams = []Param{
 	{Key: "chain_source_id", Label: "出口订阅源", Kind: "ref", Ref: "source"},
 	{Key: "chain_mode", Label: "选择方式", Kind: "enum", Options: [][2]string{{"node", "指定一个节点"}, {"filter", "按名称筛选一组，由内核自动选择"}}},
 	{Key: "chain_match", Label: "节点名称或筛选", Kind: "string", Hint: "指定节点时填完整名称；筛选时填正则，如 ^HK"},
+	{Key: "edge_mode", Label: "优选模式", Kind: "enum", Options: [][2]string{{"off", "关闭优选"}, {"edge", "仅走优选"}, {"edge+direct", "优选并保留直连"}}},
+	{Key: "edge_pool_id", Label: "优选入口池", Kind: "ref", Ref: "edge_pool"},
 }
 
 func nodeCreateBody(args map[string]any) map[string]any {
-	body := pick(args, "gate_id", "role", "preset", "name", "port", "reality_target", "cert_id", "settings", "exit_id")
+	body := pick(args, "gate_id", "role", "preset", "name", "port", "reality_target", "cert_id", "settings", "exit_id", "edge_mode", "edge_pool_id")
 	switch kind, _ := args["chain_kind"].(string); kind {
 	case "node":
 		body["exit"] = map[string]any{"kind": "node", "node_id": args["chain_node_id"]}
@@ -591,36 +593,84 @@ func listOf[T any](items []T, view func(T) any) []any {
 	return out
 }
 
-var edgeSources = []string{"dsh", "analysis", "observation"}
+var (
+	edgeReadSources   = []string{"dsh", "observation", "laya_remediation"}
+	edgeEnableSources = []string{"dsh", "observation"}
+	edgePoolSources   = []string{"dsh", "observation", "laya_remediation"}
+)
 
-var edgeNodeParam = Param{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node", Required: true}
+var edgeNodeParam = Param{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node"}
+var edgeReqNodeParam = Param{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node", Required: true}
 var edgePoolParam = Param{Key: "edge_pool_id", Label: "优选入口池", Kind: "ref", Ref: "edge_pool", Required: true}
-var edgeEntryParam = Param{Key: "edge_entry_id", Label: "入口编号", Kind: "string", Required: true}
-var edgeAddrParam = Param{Key: "addr", Label: "替换入口公网地址", Kind: "string", Required: true}
+var edgeCandCodeParam = Param{Key: "candidate_code", Label: "候选编号", Kind: "string"}
+var edgeReqCandCodeParam = Param{Key: "candidate_code", Label: "候选编号", Kind: "string", Required: true}
 var edgeHostParam = Param{Key: "cdn_host", Label: "Cloudflare 代理域名", Kind: "string", Required: true}
 
 func edgeCapabilities() []Capability {
 	return []Capability{
-		{Name: "edge_pools", Title: "优选入口池", Purpose: "列出全局入口池编号、名称、条数和关联节点数。", Kind: "read", Sources: edgeSources,
+		{Name: "edge_pools", Title: "优选入口池", Purpose: "列出全局入口池编号、名称、策略与候选状态计数和关联节点数。", Kind: "read", Sources: edgeReadSources,
 			read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) { return s.modelEdgePools(ctx) }},
-		{Name: "edge_entry_stats", Title: "优选入口实测与速率", Purpose: "按节点查询直连和分入口的 TCP、UDP 实测、延迟及最近 24 小时 P90 速率，缺样本为未知。", Kind: "read", Sources: edgeSources,
-			Params: []Param{edgeNodeParam, {Key: "edge_entry_id", Label: "入口编号", Kind: "string"}},
+		{Name: "edge_entry_stats", Title: "优选入口实测与速率", Purpose: "按节点查询直连和分候选的 TCP、UDP 实测、延迟及分桶评分，缺样本为未知。", Kind: "read", Sources: edgeReadSources,
+			Params: []Param{edgeReqNodeParam, edgeCandCodeParam},
 			read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
-				entryID, _ := args["edge_entry_id"].(string)
-				return s.edgeEntryStats(ctx, intArg(args, "node_id"), entryID)
+				code, _ := args["candidate_code"].(string)
+				return s.edgeEntryStats(ctx, intArg(args, "node_id"), code)
 			}},
-		{Name: "draft_edge_change", Title: "起草 Cloudflare 优选调整", Purpose: "默认仅试运行。明确传 dry_run=false 才保存待管理员确认的草稿。启用需填写节点、入口池和代理域名；停用或替换需填写所属节点、入口池和入口编号；替换另填公网地址。", Kind: "proposal", Sources: edgeSources,
+		{Name: "draft_edge_change", Title: "起草 Cloudflare 优选策略调整", Purpose: "默认仅试运行。明确传 dry_run=false 才保存待管理员确认的草稿。支持启用节点优选（edge.enable，需 node_id 与 cdn_host）、采纳/晋升候选（edge.pool.adopt_candidate）、更新入口池策略（edge.pool.update_policy）与退役候选（edge.pool.retire_candidate）。", Kind: "proposal", Sources: edgeReadSources,
 			Params: []Param{
-				{Key: "action", Label: "操作", Kind: "enum", Required: true, Options: [][2]string{{"edge.enable", "启用"}, {"edge.disable_entry", "停用入口"}, {"edge.replace_entry", "替换入口"}}},
-				{Key: "explain", Label: "说明", Kind: "string", Required: true}, {Key: "dry_run", Label: "仅试运行", Kind: "bool"}, edgeNodeParam, edgePoolParam,
-				{Key: "edge_entry_id", Label: "入口编号", Kind: "string"}, {Key: "addr", Label: "替换入口公网地址", Kind: "string"}, {Key: "cdn_host", Label: "Cloudflare 代理域名", Kind: "string"},
+				{Key: "action", Label: "操作", Kind: "enum", Required: true, Options: [][2]string{
+					{"edge.enable", "启用节点优选"},
+					{"edge.pool.adopt_candidate", "采纳或晋升优选候选"},
+					{"edge.pool.update_policy", "更新优选入口池策略"},
+					{"edge.pool.retire_candidate", "退役优选候选"},
+				}},
+				{Key: "explain", Label: "说明", Kind: "string", Required: true},
+				{Key: "dry_run", Label: "仅试运行", Kind: "bool"},
+				edgePoolParam,
+				edgeNodeParam,
+				edgeCandCodeParam,
+				{Key: "addr", Label: "候选公网地址", Kind: "string"},
+				{Key: "label", Label: "候选显示标签", Kind: "string"},
+				{Key: "colo_hint", Label: "节点数据中心提示", Kind: "string"},
+				{Key: "state", Label: "目标状态", Kind: "enum", Options: [][2]string{{"shadow", "影子候选"}, {"active", "活跃候选"}}},
+				{Key: "top_k", Label: "活跃优选数 Top-K", Kind: "int", Min: num(1), Max: num(20)},
+				{Key: "explore_ratio_pct", Label: "影子探索比例", Kind: "int", Unit: "%", Min: num(0), Max: num(50)},
+				{Key: "shadow_min_users", Label: "k-匿名最少用户数", Kind: "int", Min: num(1), Max: num(100)},
+				{Key: "auto_promote", Label: "自动晋升", Kind: "bool"},
+				{Key: "auto_quarantine", Label: "自动隔离", Kind: "bool"},
+				{Key: "reason", Label: "变更依据", Kind: "string"},
+				{Key: "cdn_host", Label: "Cloudflare 代理域名", Kind: "string"},
 			}, propose: proposeEdgeChange},
-		{Name: "edge.enable", Title: "启用优选并保留直连", Purpose: "为节点启用优选入口池，同时保留已有直连。", Kind: "draft", Object: "node", Sources: edgeSources,
-			Params: []Param{edgeNodeParam, edgePoolParam, edgeHostParam}, plan: planEdgeChange, exec: execEdgeChange},
-		{Name: "edge.disable_entry", Title: "停用优选入口", Purpose: "停用全局池内的一条入口，其他关联节点也会受影响；复测剩余入口。", Kind: "draft", Object: "edge_pool", Sources: edgeSources,
-			Params: []Param{edgeNodeParam, edgePoolParam, edgeEntryParam}, plan: planEdgeChange, exec: execEdgeChange},
-		{Name: "edge.replace_entry", Title: "替换优选入口", Purpose: "停用原入口并加入一个新地址，保留原有入口编号与历史计量，复测新入口。", Kind: "draft", Object: "edge_pool", Sources: edgeSources,
-			Params: []Param{edgeNodeParam, edgePoolParam, edgeEntryParam, edgeAddrParam}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.enable", Title: "启用优选并保留直连", Purpose: "为节点启用优选入口池，同时保留已有直连。", Kind: "draft", Object: "node", Sources: edgeEnableSources,
+			Params: []Param{edgeReqNodeParam, edgePoolParam, edgeHostParam}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.pool.adopt_candidate", Title: "采纳或晋升优选候选", Purpose: "向优选入口池加入新公网候选（默认进入 shadow），或将既有候选迁入 shadow/active 状态；管理员确认并复测后生效。", Kind: "draft", Object: "edge_pool", Sources: edgePoolSources,
+			Params: []Param{
+				edgePoolParam,
+				edgeNodeParam,
+				edgeCandCodeParam,
+				{Key: "addr", Label: "候选公网地址", Kind: "string"},
+				{Key: "label", Label: "候选显示标签", Kind: "string"},
+				{Key: "colo_hint", Label: "节点数据中心提示", Kind: "string"},
+				{Key: "state", Label: "目标状态", Kind: "enum", Options: [][2]string{{"shadow", "影子候选"}, {"active", "活跃候选"}}},
+				{Key: "reason", Label: "变更依据", Kind: "string"},
+			}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.pool.update_policy", Title: "更新优选入口池策略", Purpose: "调整全局优选入口池的 Top-K、探索比例、k-匿名最少用户数及自动晋升/隔离开关；须管理员确认。", Kind: "draft", Object: "edge_pool", Sources: edgePoolSources,
+			Params: []Param{
+				edgePoolParam,
+				edgeNodeParam,
+				{Key: "top_k", Label: "活跃优选数 Top-K", Kind: "int", Min: num(1), Max: num(20)},
+				{Key: "explore_ratio_pct", Label: "影子探索比例", Kind: "int", Unit: "%", Min: num(0), Max: num(50)},
+				{Key: "shadow_min_users", Label: "k-匿名最少用户数", Kind: "int", Min: num(1), Max: num(100)},
+				{Key: "auto_promote", Label: "自动晋升", Kind: "bool"},
+				{Key: "auto_quarantine", Label: "自动隔离", Kind: "bool"},
+			}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.pool.retire_candidate", Title: "退役优选候选", Purpose: "将长期劣化或失效的候选迁移为 retired，从活跃优选移除并保留历史计量；须管理员确认。", Kind: "draft", Object: "edge_pool", Sources: edgePoolSources,
+			Params: []Param{
+				edgePoolParam,
+				edgeReqCandCodeParam,
+				edgeNodeParam,
+				{Key: "reason", Label: "变更依据", Kind: "string"},
+			}, plan: planEdgeChange, exec: execEdgeChange},
 	}
 }
 

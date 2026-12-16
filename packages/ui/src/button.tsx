@@ -39,9 +39,9 @@ const buttonVariants = cva(
   },
 );
 
-// busy：请求进行中，按钮禁用并把文字换成 busyText（默认「正在处理…」）。两段文字叠在同一格里、
-// 宽度取较长的那段，切换时按钮和旁边的按钮都不移动。外层格也要继承 gap，否则内层取到 0、图标贴字。只有图标的按钮（size 为 icon*）没有文字可换：
-// 图标原位换成转圈，busyText 作为读屏文字。
+// busy：请求进行中，按钮禁用并把文字换成 busyText（默认「正在处理…」）。
+// 非忙碌态仅通过伪元素占位保留 busyText 宽度，不把 busyText 写入 DOM textContent 或无障碍树；
+// 只有图标的按钮（size 为 icon*）原位换成装饰性转圈，并把按钮自身的 aria-label 切为 busyText。
 function Button({
   className,
   variant = "default",
@@ -51,6 +51,7 @@ function Button({
   busyText = "正在处理…",
   disabled,
   children,
+  "aria-label": ariaLabel,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { busy?: boolean; busyText?: string }) {
   const form = useFormContext();
@@ -59,14 +60,19 @@ function Button({
     busy === undefined ? children : iconOnly ? (
       <span className="grid place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
         <span className={cn("inline-flex", busy && "invisible")} aria-hidden={busy || undefined}>{children}</span>
-        {busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-label={busyText} />}
+        {busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
       </span>
     ) : (
       <span className="grid items-center justify-items-center gap-[inherit] [&>*]:col-start-1 [&>*]:row-start-1">
         <span className={cn("inline-flex items-center gap-[inherit]", busy && "invisible")} aria-hidden={busy || undefined}>{children}</span>
-        <span className={cn(!busy && "invisible")} aria-hidden={!busy || undefined}>{busyText}</span>
+        {busy ? (
+          <span>{busyText}</span>
+        ) : (
+          <span className="weir-button-busy-sizer" data-busy-text={busyText} aria-hidden="true" />
+        )}
       </span>
     );
+  const effectiveAriaLabel = iconOnly && busy ? busyText : ariaLabel;
   const button = (
     <ButtonPrimitive
       data-slot="button"
@@ -77,6 +83,7 @@ function Button({
       nativeButton={nativeButton ?? !props.render}
       disabled={disabled || busy || (props.type === "submit" && form?.busy)}
       aria-busy={busy || undefined}
+      aria-label={effectiveAriaLabel}
       {...props}
       form={props.form ?? (props.type === "submit" ? form?.id : undefined)}
     >

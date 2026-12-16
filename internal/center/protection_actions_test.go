@@ -21,7 +21,7 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := []DraftStep{{Action: "defense.block", Args: map[string]any{"event_id": float64(event.ID), "minutes": float64(60)}}}
-	d, err := s.submitActionDraft(ctx, "analysis", "验证无任务授权只产生草稿", steps)
+	d, err := s.submitActionDraft(ctx, DraftOriginSecurityEvent, "验证无任务授权只产生草稿", steps)
 	if err != nil || d.Status != "passed" {
 		t.Fatal(d, err)
 	}
@@ -31,7 +31,13 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 	}
 	grant := securityRunGrant{RunID: randomHex(16), EventID: event.ID, TraceID: event.TraceID, Until: time.Now().Add(time.Minute)}
 	bound := context.WithValue(withTrace(ctx, event.TraceID), securityRunKey{}, grant)
-	d, err = s.submitActionDraft(bound, "analysis", "仅当前事件的安全收紧", steps)
+	// ops_analysis / laya_remediation 即便持有有效安全运行授权也绝不允许自动执行。
+	for _, nonAuto := range []DraftOrigin{DraftOriginOpsAnalysis, DraftOriginLayaRemediation, DraftOriginAdminChat, DraftOriginConsole} {
+		if applied, err := s.tryAutomaticProtection(bound, &Draft{ID: randomToken(12), Origin: nonAuto, Steps: steps}); applied || err != nil {
+			t.Fatalf("non-auto origin %s became automatic (applied=%v err=%v)", nonAuto, applied, err)
+		}
+	}
+	d, err = s.submitActionDraft(bound, DraftOriginSecurityEvent, "仅当前事件的安全收紧", steps)
 	if err != nil || d.Status != "auto_applied" {
 		t.Fatal(d, err)
 	}
@@ -50,7 +56,7 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 	if err = s.Store.Ent.Setting.Update().Where(setting.KeyEQ(protectionPolicyKey)).SetValue(toMap(doc)).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
-	replayed, err := s.submitActionDraft(bound, "analysis", "重复提交不能恢复已撤销处置", steps)
+	replayed, err := s.submitActionDraft(bound, DraftOriginSecurityEvent, "重复提交不能恢复已撤销处置", steps)
 	if err != nil || replayed.ID != d.ID || replayed.Status != "auto_receipt" {
 		t.Fatalf("replay: %+v %v", replayed, err)
 	}
@@ -60,7 +66,7 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 	}
 	// Self configuration cannot enter the automatic whitelist even when it
 	// arrives with the same task's authority.
-	malicious := &Draft{ID: randomToken(12), Source: "analysis", Steps: []DraftStep{{Action: "ai.profile.update"}}}
+	malicious := &Draft{ID: randomToken(12), Origin: DraftOriginSecurityEvent, Steps: []DraftStep{{Action: "ai.profile.update"}}}
 	if applied, err := s.tryAutomaticProtection(bound, malicious); applied || err != nil {
 		t.Fatal("self modification became automatic", err)
 	}

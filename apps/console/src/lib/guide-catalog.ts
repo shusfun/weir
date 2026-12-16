@@ -25,9 +25,9 @@ const versions: Record<string, number> = {
   "page:/exits": 6,
   "page:/proxies": 10,
   "page:/proxy": 10,
-  "page:/system": 10,
+  "page:/system": 11,
   "page:/system:备份与数据": 5,
-  "page:/system:域名与证书": 1,
+  "page:/system:域名与证书": 2,
   "page:/kernels": 8,
   "page:/kernels:版本缓存": 6,
   "page:/subscriptions": 7,
@@ -52,14 +52,14 @@ const versions: Record<string, number> = {
   "page:/system:账号与分发": 10,
   "page:/system:AI": 13,
   "page:/gates": 19,
-  "page:/edge-pools": 1,
-  "dialog:新建节点": 7,
-  "dialog:节点详情": 2,
-  "dialog:添加 VPS": 3,
+  "page:/edge-pools": 2,
+  "dialog:新建节点": 8,
+  "dialog:节点详情": 3,
+  "dialog:添加 VPS": 4,
   "dialog:VPS 详情": 2,
   "dialog:诊断包预览": 2,
   "dialog:版本与更新": 2,
-  "getting-started": 6,
+  "getting-started": 7,
   "page:/ops/audit": 4,
   "page:/overview": 6,
   "page:/ops/observe": 10,
@@ -71,7 +71,7 @@ const versions: Record<string, number> = {
   "page:/security": 3,
   "page:/system:我的账号": 3,
   "page:/system:安全": 3,
-  "page:/system:节点与下载": 3,
+  "page:/system:节点与下载": 4,
 };
 
 const target = (id: string) => `[data-tour="${id}"]`;
@@ -110,9 +110,9 @@ const pages: Record<string, [string, string, string]> = {
     "点击 VPS 玻璃文件夹展开协议行、流量额度与到期信息；切到「全部节点」可筛选全部直连节点、CF 优选节点与内部中转节点。CF 优选节点固定使用 2053 / 2083 / 2087 / 2096 / 8443 等非特权 HTTPS 端口，避开反代常用的 443。",
   ],
   "/edge-pools": [
-    "CF 优选入口池",
-    "集中管理 Cloudflare 优选 IP 或域名入口列表；单池最多 20 条，单个节点最多实际启用前 8 条。调整顺序与启停后会保留原有条目 ID，确保客户端订阅里的线路名不漂移。",
-    "支持单行实时 IPv4 / IPv6 / 域名校验与批量导入（每行「IP/域名 # 标签」）；删除前强制执行引用预览，仍有节点在使用时阻止误删并列出关联节点。",
+    "CF 优选候选池",
+    "按策略（Top-K、探索比例、最小独立用户门限与自动晋升/隔离）维护 Cloudflare 优选候选的五态生命周期，并在 NetBucket 评分矩阵中查看 k-匿名聚合评分。",
+    "候选条目支持独立增删改与合法状态迁移，累计隔离过多时提示建议退役；删除前强制执行引用预览，仍有节点在使用时阻止误删并列出关联节点。",
   ],
   "/exits": [
     "落地代理",
@@ -182,7 +182,7 @@ const pages: Record<string, [string, string, string]> = {
   "/system": [
     "系统设置",
     "按任务分为九组：我的账号、站点与分发、注册与登录、域名与证书、通知与提醒、版本与下载、AI、安全护栏、数据。行尾仅标出需关注项。",
-    "开关在行上即时生效；点击设置行打开对应弹窗维护完整表单，包含站点品牌与客户端下载目录、Cloudflare 托管与 DNS-01 泛域名证书、提醒规则矩阵、版本更新与 VPS 灰度滚动升级等。",
+    "开关在行上即时生效；点击设置行打开对应弹窗维护完整表单，包含站点品牌与客户端下载目录、Cloudflare 一级子域名托管与按 VPS 精确证书、提醒规则矩阵、版本更新与 VPS 灰度滚动升级等。",
   ],
   "/security": [
     "账户安全",
@@ -221,8 +221,8 @@ const tabs: Record<string, Record<string, [string, string]>> = {
     "我的账号": ["我的账号", "检查两步验证提醒与登录设备数量，点击进入密码、TOTP、通行密钥及外观与省电档设置。"],
     "账号与分发": ["账号与分发", "管理注册、用码策略、邮件服务（SMTP）、站点品牌 Logo、客户端下载目录与全局公告。"],
     "安全": ["安全策略", "即时切换两步验证与通行密钥开关，配置 Cloudflare Turnstile 人机验证与自动安全处置护栏上限。"],
-    "节点与下载": ["节点证书、GitHub 来源与域名", "维护节点默认证书与 ACME 邮箱、内核 GitHub 加速来源；若已启用 Cloudflare 托管，可在弹窗配置 Token、DNS-01 泛域名证书及托管记录。"],
-    "域名与证书": ["Cloudflare 托管与泛域名证书", "仅需目标域名的 Zone:DNS:Edit + Zone:Read 最小权限 Token；测试连通后可一键申请 DNS-01 泛域名证书并绑定至各 VPS，无需每台节点单独配域名。"],
+    "节点与下载": ["节点证书、GitHub 来源与域名", "维护节点默认证书与 ACME 邮箱、内核 GitHub 加速来源；若已启用 Cloudflare 托管，可在弹窗配置 Token、一级子域名托管与按 VPS 精确证书。"],
+    "域名与证书": ["Cloudflare 托管与精确证书", "仅需目标域名的 Zone:DNS:Edit + Zone:Read 最小权限 Token；测试连通后可为每台 VPS 分配一级子域名并经 DNS-01 自动签发与续签精确证书。"],
     "AI": ["AI 排障：Laya 与 dsh", "按顺序启用 dsh 助手与 Laya 自动初筛：Laya 先本地打分并给出置信度，可疑事件再交给 dsh 分析；dsh 任何配置修改均走草稿起草、实测验证与管理员确认闭环。"],
     "备份与数据": ["备份与数据", "通过唯一「立即备份」入口上传至 WebDAV 或下载本地；从文件/WebDAV 恢复前先核对差异预览并验证密码，日志保留期缩短后历史数据不可找回。"],
     "版本与通知": ["版本与通知", "中心每 15 分钟检查新版本，安装需确认，非同机 VPS（Gate）支持「自动跟随 / 手动灰度」双轨滚动升级。Telegram 通知支持配置 VPS 与外部代理到期前提醒（仅发编号与日期，不泄露财务备注）。"],
@@ -312,7 +312,7 @@ export const onboarding: Guide = {
     step(
       "prepare",
       "1. 首配准备：站点品牌、隐私脱敏与通知",
-      "安装命令：curl -sSL https://raw.githubusercontent.com/shusfun/weir/main/deploy/install-online.sh | bash。完成初始化并登录 HTTPS 控制台后，可在系统设置配置站点标识与 Telegram 通知；若规划使用 Cloudflare 优选，建议同时填好 CF Token（仅需 Zone:DNS:Edit + Zone:Read）并签发泛域名证书。截图或演示前可点击顶栏「隐私模式」眼睛开关对 IP、域名与二维码脱敏。",
+      "安装命令：curl -sSL https://raw.githubusercontent.com/shusfun/weir/main/deploy/install-online.sh | bash。完成初始化并登录 HTTPS 控制台后，可在系统设置配置站点标识与 Telegram 通知；若规划使用 Cloudflare 优选，建议同时填好 CF Token（仅需 Zone:DNS:Edit + Zone:Read）开启一级子域名托管与按 VPS 精确证书。截图或演示前可点击顶栏「隐私模式」眼睛开关对 IP、域名与二维码脱敏。",
     ),
     {
       ...step(

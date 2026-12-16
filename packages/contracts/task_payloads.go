@@ -210,6 +210,10 @@ func NewTaskRequest(kind string, version int) (any, error) {
 		return new(LayaInstallTask), nil
 	case TaskLayaClassify:
 		return new(LayaClassifyTask), nil
+	case TaskEdgeDiscover:
+		return new(EdgeDiscoverTask), nil
+	case TaskEdgeMeasure:
+		return new(EdgeMeasureTask), nil
 	default:
 		return nil, errors.New("unknown task type")
 	}

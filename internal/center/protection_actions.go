@@ -23,6 +23,7 @@ type securityRunGrant struct {
 	Until       time.Time `json:"until"`
 	Automatic   bool      `json:"automatic,omitempty"`
 	Observation bool      `json:"observation,omitempty"`
+	Point       string    `json:"point,omitempty"`
 }
 
 func (s *Server) securityRunForToken(ctx context.Context, token string) (securityRunGrant, bool) {
@@ -66,7 +67,11 @@ func (a protectionAction) automaticOrigin() bool { return a.Automatic || a.RunID
 
 func automaticRequestGrant(ctx context.Context, d *Draft) (securityRunGrant, bool) {
 	grant, ok := ctx.Value(securityRunKey{}).(securityRunGrant)
-	if d.Source != "analysis" || !ok || grant.EventID < 1 || grant.RunID == "" || !grant.Until.After(time.Now()) || taskTrace(ctx) != grant.TraceID || len(d.Steps) != 1 {
+	if d == nil {
+		return grant, false
+	}
+	policy, err := draftPolicy(d.Origin)
+	if err != nil || !policy.AllowAutoApply || !ok || grant.Observation || grant.EventID < 1 || grant.RunID == "" || !grant.Until.After(time.Now()) || taskTrace(ctx) != grant.TraceID || len(d.Steps) != 1 {
 		return grant, false
 	}
 	step := d.Steps[0]

@@ -132,7 +132,7 @@ func TestAIProfileDraftApprovalHistoryAndRollback(t *testing.T) {
 		t.Fatal("stale revision accepted")
 	}
 	rollbackText, _ := json.Marshal(before.Document)
-	d, err := s.submitActionDraft(ctx, "dsh", "restore previous approved profile", []DraftStep{{Action: "ai.profile.update", Args: map[string]any{"text": string(rollbackText)}}})
+	d, err := s.submitActionDraft(ctx, DraftOriginConsole, "restore previous approved profile", []DraftStep{{Action: "ai.profile.update", Args: map[string]any{"text": string(rollbackText)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestAIProfileConcurrentChangeInvalidatesDraft(t *testing.T) {
 	instructions := "first"
 	doc.Site.Instructions = &instructions
 	text, _ := json.Marshal(doc)
-	d, err := s.submitActionDraft(ctx, "dsh", "change instructions", []DraftStep{{Action: "ai.profile.update", Args: map[string]any{"text": string(text)}}})
+	d, err := s.submitActionDraft(ctx, DraftOriginConsole, "change instructions", []DraftStep{{Action: "ai.profile.update", Args: map[string]any{"text": string(text)}}})
 	if err != nil {
 		t.Fatal(err)
 	}

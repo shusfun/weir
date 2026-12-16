@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,39 +19,72 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
+	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
 	"github.com/shusfun/weir/packages/laya"
 )
+
+func seedDegradedEdgeBucketScore(t *testing.T, s *Server, nodeID int, candCode, bucketID string, distinctUsers int, reachability, errRate float64) {
+	t.Helper()
+	ctx := t.Context()
+	s.Store.Ent.EdgeScore.Create().
+		SetNodeID(nodeID).
+		SetCandidateCode(candCode).
+		SetBucketID(bucketID).
+		SetSourceBucketID(bucketID).
+		SetDistinctUsers(distinctUsers).
+		SetActiveClientHours(2).
+		SetHitClientHours(2).
+		SetReachability(reachability).
+		SetErrRate(errRate).
+		SetComputedAt(time.Now().UTC()).
+		OnConflictColumns(edgescore.FieldNodeID, edgescore.FieldCandidateCode, edgescore.FieldBucketID).
+		UpdateNewValues().
+		ExecX(ctx)
+}
 
 func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
 
-	// 1. 默认设置与 readiness 未就绪
+	// 1. 默认设置与 readiness 未就绪（终态仅保留 5 个设置字段与 8 个就绪字段，彻底清理 standby/shadow 旧字段）
 	initView := mustJSON(t, admin, "GET", "/api/v1/admin/ai/optimization", nil, 200)
 	initSettings := initView["settings"].(map[string]any)
 	initReadiness := initView["readiness"].(map[string]any)
-	if initSettings["enabled"] != false || initSettings["interval_minutes"] != float64(60) ||
-		initSettings["cooldown_minutes"] != float64(120) || initSettings["probe_standby"] != true ||
-		initSettings["max_standby_probes"] != float64(2) || initSettings["max_daily_runs"] != float64(4) ||
+	if len(initSettings) != 5 ||
+		initSettings["enabled"] != false || initSettings["interval_minutes"] != float64(60) ||
+		initSettings["cooldown_minutes"] != float64(120) || initSettings["max_daily_runs"] != float64(4) ||
 		initSettings["auto_draft"] != true {
-		t.Fatalf("unexpected default optimization settings: %v", initSettings)
+		t.Fatalf("unexpected default optimization settings (want exact 5 fields): %v", initSettings)
 	}
-	if initReadiness["ready"] != false || initReadiness["cost_limit_configured"] != false {
-		t.Fatalf("expected readiness initially false: %v", initReadiness)
+	for _, legacyKey := range []string{"probe_standby", "max_standby_probes", "probe_shadow", "max_shadow_probes"} {
+		if _, exists := initSettings[legacyKey]; exists {
+			t.Fatalf("legacy field %q leaked into settings: %v", legacyKey, initSettings)
+		}
+		res := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"enabled": true, legacyKey: 1}, 400)
+		if errObj, ok := res["error"].(map[string]any); !ok || errObj["code"] != "invalid_request" {
+			t.Fatalf("legacy field %q expected 400 invalid_request, got %v", legacyKey, res)
+		}
+	}
+	if len(initReadiness) != 8 || initReadiness["ready"] != false || initReadiness["cost_limit_configured"] != false {
+		t.Fatalf("expected 8-field readiness initially false: %v", initReadiness)
+	}
+	for _, legacyReadiness := range []string{"standby_entries_count", "shadow_candidates_count"} {
+		if _, exists := initReadiness[legacyReadiness]; exists {
+			t.Fatalf("legacy field %q leaked into readiness: %v", legacyReadiness, initReadiness)
+		}
 	}
 
 	// 2. 边界校验（含 max_daily_runs 422 边界、历史缺字段默认 4、显式 0 保留与审计字段）
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"enabled": true, "interval_minutes": 5}, 422)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"enabled": true, "cooldown_minutes": 5}, 422)
-	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"enabled": true, "max_standby_probes": 11}, 422)
 	negRunsErr := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"enabled": true, "max_daily_runs": -1}, 422)
 	if negErrObj, ok := negRunsErr["error"].(map[string]any); !ok || negErrObj["code"] != "invalid_ai_optimization_settings" {
 		t.Fatalf("expected invalid_ai_optimization_settings for max_daily_runs=-1, got %v", negRunsErr)
@@ -60,8 +96,7 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 
 	// 历史设置缺少 max_daily_runs 字段时，解码继承默认值 4
 	if err := s.Store.Ent.Setting.Create().SetKey(aiOptimizationKey).SetValue(map[string]any{
-		"enabled": false, "interval_minutes": 60, "cooldown_minutes": 120,
-		"probe_standby": true, "max_standby_probes": 2, "auto_draft": true,
+		"enabled": false, "interval_minutes": 60, "cooldown_minutes": 120, "auto_draft": true,
 	}).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +109,7 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 	for _, bound := range []int{0, 100, 4} {
 		putRes := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 			"enabled": false, "interval_minutes": 60, "cooldown_minutes": 120,
-			"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": bound, "auto_draft": true,
+			"max_daily_runs": bound, "auto_draft": true,
 		}, 200)
 		if putRes["settings"].(map[string]any)["max_daily_runs"] != float64(bound) {
 			t.Fatalf("PUT max_daily_runs=%d returned %v", bound, putRes["settings"])
@@ -89,10 +124,14 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 		t.Fatalf("expected audit detail max_daily_runs, got %+v (%v)", optAudits, err)
 	}
 
-	// 3. 配齐前置依赖后检查 readiness 清单（含热备统计）
-	entries := append([]contracts.EdgePoolEntry(nil), pool.Entries...)
-	entries[1].Enabled = false
-	pool = s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(entries).AddRevision(1).SaveX(ctx)
+	// 3. 配齐前置依赖后检查终态 8 字段 readiness 清单（含活跃/劣化 k-匿名桶统计）
+	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil || len(cands) != 2 {
+		t.Fatal(cands, err)
+	}
+	cands[1] = cands[1].Update().SetState(edgecandidate.StateShadow).SaveX(ctx)
+	seedDegradedEdgeBucketScore(t, s, n.ID, cands[0].Code, "as4134", 4, 0.25, 0.50)
+
 	g := s.Store.Ent.Gate.GetX(ctx, n.GateID)
 	s.Store.Ent.Gate.UpdateOneID(g.ID).SetAppliedRevision(g.ConfigRevision).SetLastSeenAt(time.Now()).SetCenterURL("http://127.0.0.1:22341").
 		SetListeningPorts([]map[string]any{{"port": n.Port, "proto": nodeProtos(n.Protocol)[0]}}).ExecX(ctx)
@@ -105,26 +144,16 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{"currency": "CNY", "daily_budget_minor": 500}, 200)
 
 	savedView := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
-		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60, "probe_standby": true, "max_standby_probes": 2, "auto_draft": true,
+		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60, "auto_draft": true,
 	}, 200)
 	r := savedView["readiness"].(map[string]any)
-	if r["ready"] != true || r["dsh_enabled"] != true || r["auto_analyze"] != true ||
+	if len(r) != 8 || r["ready"] != true || r["dsh_enabled"] != true || r["auto_analyze"] != true ||
 		r["edge_observation_enabled"] != true || r["cost_limit_configured"] != true ||
-		r["laya_enabled"] != true || r["standby_entries_count"] != float64(1) {
-		t.Fatalf("unexpected readiness view: %v", r)
+		r["laya_enabled"] != true || r["active_buckets_count"] != float64(1) || r["degraded_buckets_count"] != float64(1) {
+		t.Fatalf("unexpected 8-field readiness view: %v", r)
 	}
 
-	// 4. 在用入口较慢（120ms），热备入口通过实测更优（18ms），验证多中心并发调度 Lock+KV.SetNX 只跑一次、热备巡检+冷却+脱敏观察入队
-	seedEdgeDraftProbe(t, s, n, pool.Entries[0], "passed", 120)
-	var probeCalls atomic.Int32
-	stubDeployedProbe(t, func(_ context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
-		probeCalls.Add(1)
-		if opt.Client.Proxies[0]["server"] != pool.Entries[1].Addr {
-			t.Errorf("expected standby entry probe, got %v", opt.Client.Proxies[0]["server"])
-		}
-		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 18, Bytes: 32768}, UDP: nodeprobe.Check{Status: "passed"}}, nil
-	})
-
+	// 4. k-匿名桶劣化驱动多中心并发调度 Lock+KV.SetNX 只跑一次、冷却防重入且绝不泄漏候选原始 IP
 	now := time.Now().UTC()
 	var wg sync.WaitGroup
 	for range 4 {
@@ -137,21 +166,17 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if probeCalls.Load() != 1 {
-		t.Fatalf("multi-center SetNX schedule ran probe %d times, want 1", probeCalls.Load())
-	}
 	pending, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationPendingKind)).All(ctx)
 	if err != nil || len(pending) != 1 {
-		t.Fatalf("expected 1 enqueued edge.entry observation, got %d (%v)", len(pending), err)
+		t.Fatalf("multi-center SetNX schedule expected 1 enqueued edge.bucket observation, got %d (%v)", len(pending), err)
 	}
 	obsText := jsonText(pending[0].Data)
-	if strings.Contains(obsText, pool.Entries[1].Addr) {
-		t.Fatalf("observation leaked raw standby IP into evidence: %s", obsText)
+	if strings.Contains(obsText, cands[0].Addr) || strings.Contains(obsText, cands[1].Addr) {
+		t.Fatalf("observation leaked raw candidate IP into evidence: %s", obsText)
 	}
 
 	// 清 tick 但不撤节点冷却：同节点在冷却期内不再重复入队
 	_ = s.Store.KV.Del(ctx, aiOptimizationTickKVKey)
-	_ = s.Store.KV.Del(ctx, nodeEdgeTestKey(n.ID, pool.Entries[1].ID))
 	if err := s.RunAIOptimization(ctx, now.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -962,12 +987,15 @@ func TestAIEdgeOptDailyRunsHardGateRollbackManualAndScheduleSkip(t *testing.T) {
 		t.Fatalf("concurrent edge-optimize gate: allowed=%d blocked=%d, want 4/4", concOK.Load(), concBlocked.Load())
 	}
 
-	// 3. RunAIOptimization 发现候选但在达到 MaxDailyRuns 或 DailyAutoRunsLimit 时跳过入队且不设单节点冷却，放宽后可立即入队
+	// 3. RunAIOptimization 发现劣化桶但在达到 MaxDailyRuns 或 DailyAutoRunsLimit 时跳过入队且不设单节点冷却，放宽后可立即入队
 	s3, admin3, n, pool := edgeDraftFixture(t)
 	ctx3 := t.Context()
-	entries := append([]contracts.EdgePoolEntry(nil), pool.Entries...)
-	entries[1].Enabled = false
-	pool = s3.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(entries).AddRevision(1).SaveX(ctx3)
+	cands3, err := s3.nodeEdgeCandidates(ctx3, pool.ID)
+	if err != nil || len(cands3) != 2 {
+		t.Fatal(cands3, err)
+	}
+	cands3[1] = cands3[1].Update().SetState(edgecandidate.StateShadow).SaveX(ctx3)
+	seedDegradedEdgeBucketScore(t, s3, n.ID, cands3[0].Code, "as4134", 4, 0.25, 0.50)
 	g := s3.Store.Ent.Gate.GetX(ctx3, n.GateID)
 	s3.Store.Ent.Gate.UpdateOneID(g.ID).SetAppliedRevision(g.ConfigRevision).SetLastSeenAt(time.Now()).SetCenterURL("http://127.0.0.1:22341").
 		SetListeningPorts([]map[string]any{{"port": n.Port, "proto": nodeProtos(n.Protocol)[0]}}).ExecX(ctx3)
@@ -976,12 +1004,8 @@ func TestAIEdgeOptDailyRunsHardGateRollbackManualAndScheduleSkip(t *testing.T) {
 	}
 	mustJSON(t, admin3, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 4, "auto_draft": true,
+		"max_daily_runs": 4, "auto_draft": true,
 	}, 200)
-	seedEdgeDraftProbe(t, s3, n, pool.Entries[0], "passed", 120)
-	stubDeployedProbe(t, func(_ context.Context, _ nodeprobe.Options) (nodeprobe.Result, error) {
-		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 18, Bytes: 32768}, UDP: nodeprobe.Check{Status: "passed"}}, nil
-	})
 	for range 4 {
 		if _, _, err := s3.checkAndReserveAIRun(ctx3, true, "edge-optimize"); err != nil {
 			t.Fatal(err)
@@ -1002,7 +1026,7 @@ func TestAIEdgeOptDailyRunsHardGateRollbackManualAndScheduleSkip(t *testing.T) {
 	// 放宽 max_daily_runs=5，但将全局 daily_auto_runs_limit 收紧为 4（AutoRuns=4 >= 4）-> 仍跳过入队且不设单节点冷却
 	mustJSON(t, admin3, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 5, "auto_draft": true,
+		"max_daily_runs": 5, "auto_draft": true,
 	}, 200)
 	mustJSON(t, admin3, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{
 		"currency": "CNY", "daily_auto_runs_limit": 4, "usage_retention_days": 90,
@@ -1047,9 +1071,13 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		n2 = n2.Update().SetPort(2054).SetNetwork("grpc").SetSecurity("tls").SetEdgeMode("edge+direct").SetEdgePoolID(pool.ID).
 			SetSettings(map[string]any{"cdn_host": "cdn.example.test", "grpc_service_name": "weir"}).SaveX(ctx)
 
-		entries := append([]contracts.EdgePoolEntry(nil), pool.Entries...)
-		entries[1].Enabled = false
-		pool = s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(entries).AddRevision(1).SaveX(ctx)
+		cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+		if err != nil || len(cands) != 2 {
+			t.Fatal(cands, err)
+		}
+		cands[1] = cands[1].Update().SetState(edgecandidate.StateShadow).SaveX(ctx)
+		seedDegradedEdgeBucketScore(t, s, n1.ID, cands[0].Code, "as4134", 4, 0.25, 0.50)
+		seedDegradedEdgeBucketScore(t, s, n2.ID, cands[0].Code, "as4134", 4, 0.25, 0.50)
 		g := s.Store.Ent.Gate.GetX(ctx, n1.GateID)
 		s.Store.Ent.Gate.UpdateOneID(g.ID).SetAppliedRevision(g.ConfigRevision).SetLastSeenAt(time.Now()).SetCenterURL("http://127.0.0.1:22341").
 			SetListeningPorts([]map[string]any{
@@ -1066,13 +1094,8 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		}, 200)
 		mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 			"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60,
-			"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": maxDailyRuns, "auto_draft": true,
+			"max_daily_runs": maxDailyRuns, "auto_draft": true,
 		}, 200)
-		seedEdgeDraftProbe(t, s, n1, pool.Entries[0], "passed", 120)
-		seedEdgeDraftProbe(t, s, n2, pool.Entries[0], "passed", 120)
-		stubDeployedProbe(t, func(_ context.Context, _ nodeprobe.Options) (nodeprobe.Result, error) {
-			return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 18, Bytes: 32768}, UDP: nodeprobe.Check{Status: "passed"}}, nil
-		})
 		return s, admin, n1, n2, pool
 	}
 
@@ -1106,12 +1129,12 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		t.Fatalf("node2 must NOT acquire cooldown when tick stopped at max_daily_runs=1")
 	}
 
-	// 同分钟清 tick 与 node1 冷却并放宽 max_daily_runs=2 重跑：保留测速缓存使 node1 产出同文本去重 (!created) 并释放刚占的新冷却，node2 成功入队并占冷却
+	// 同分钟清 tick 与 node1 冷却并放宽 max_daily_runs=2 重跑：同分钟 EdgeScore 产出同文本去重 (!created) 并释放刚占的新冷却，node2 成功入队并占冷却
 	_ = s.Store.KV.Del(ctx, aiOptimizationTickKVKey)
 	_ = s.Store.KV.Del(ctx, n1CoolKey)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 2, "auto_draft": true,
+		"max_daily_runs": 2, "auto_draft": true,
 	}, 200)
 	if err := s.RunAIOptimization(ctx, now); err != nil {
 		t.Fatal(err)
@@ -1154,14 +1177,14 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		}
 		rec := observationRecord{
 			ID:             randomHex(32),
-			Point:          "edge.entry",
+			Point:          "edge.bucket",
 			Resource:       "node:" + itoa(nodeNum),
 			Origin:         "center.RunAIOptimization",
 			TraceID:        randomHex(16),
 			CreatedAt:      time.Now().UTC(),
 			FinishedAt:     time.Now().UTC(),
 			ProfileVersion: profile.Revision,
-			Config:         profile.Effective.Observations["edge.entry"],
+			Config:         profile.Effective.Observations["edge.bucket"],
 			Timezone:       *profile.Effective.Timezone,
 			Day:            time.Now().UTC().Format(time.DateOnly),
 			CooldownKey:    cKey,
@@ -1189,11 +1212,11 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 	sDigest, adminDigest := newInstalledServer(t)
 	setupAutoEnv(sDigest, adminDigest)
 	idA, createdA, errA := sDigest.enqueueObservationStatus(ctx, observationInput{
-		Point: "edge.entry", Resource: "node:1", Identity: "same-id", Text: "same-text", Origin: "center.RunAIOptimization",
+		Point: "edge.bucket", Resource: "node:1", Identity: "same-id", Text: "same-text", Origin: "center.RunAIOptimization",
 		CooldownKey: "k1", CooldownToken: "t1",
 	})
 	idB, createdB, errB := sDigest.enqueueObservationStatus(ctx, observationInput{
-		Point: "edge.entry", Resource: "node:1", Identity: "same-id", Text: "same-text", Origin: "center.RunAIOptimization",
+		Point: "edge.bucket", Resource: "node:1", Identity: "same-id", Text: "same-text", Origin: "center.RunAIOptimization",
 		CooldownKey: "k2", CooldownToken: "t2",
 	})
 	if errA != nil || errB != nil || !createdA || createdB || idA != idB {
@@ -1311,7 +1334,7 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, created, err := sFlow.enqueueObservationStatus(ctx, observationInput{
-		Point:         "edge.entry",
+		Point:         "edge.bucket",
 		Resource:      "node:77",
 		Identity:      "flow-budget-reject",
 		Text:          "standby latency improved",
@@ -1426,7 +1449,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 			t.Fatal(err)
 		}
 		obsID, created, err := srv.enqueueObservationStatus(ctx, observationInput{
-			Point:         "edge.entry",
+			Point:         "edge.bucket",
 			Resource:      "node:" + itoa(nodeNum),
 			Identity:      identity,
 			Text:          "standby latency improved",
@@ -1989,7 +2012,7 @@ func TestAIRunGateSharedLockAndAtomicSnapshot(t *testing.T) {
 	// 紧接着按序执行 PUT optimization(1->4)，并发竞争期间不得存在 (10,4) 窗口
 	if code := doTaggedPUT(tagOpt, "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 60, "cooldown_minutes": 120,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 4, "auto_draft": true,
+		"max_daily_runs": 4, "auto_draft": true,
 	}); code != 200 {
 		stopContention.Store(true)
 		wg.Wait()
@@ -2042,7 +2065,7 @@ func TestAIRunGateSharedLockAndAtomicSnapshot(t *testing.T) {
 	}, 200)
 	mustJSON(t, admin2, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 60, "cooldown_minutes": 120,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 4, "auto_draft": true,
+		"max_daily_runs": 4, "auto_draft": true,
 	}, 200)
 	var ok2, rej2 atomic.Int32
 	start2 := make(chan struct{})
@@ -2085,7 +2108,7 @@ func TestAIDSHJobDispatchFailureRollbackAndTimeoutRetention(t *testing.T) {
 	}, 200)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 60, "cooldown_minutes": 120,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 1, "auto_draft": true,
+		"max_daily_runs": 1, "auto_draft": true,
 	}, 200)
 
 	// 1. control/jobs 被普通文件占位导致 WriteShared 失败：必须回滚配额与冷却且不记用量，随后可立即重领
@@ -2146,7 +2169,7 @@ func TestAIOptimizationExplicitNullAndDirtyTypeValidation(t *testing.T) {
 	// 先存 max_daily_runs=0
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": false, "interval_minutes": 60, "cooldown_minutes": 120,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 0, "auto_draft": true,
+		"max_daily_runs": 0, "auto_draft": true,
 	}, 200)
 
 	assertStillZero := func(label string) {
@@ -2194,10 +2217,10 @@ func TestAIOptimizationExplicitNullAndDirtyTypeValidation(t *testing.T) {
 		t.Fatalf("GET after {} expected default max_daily_runs=4, got %v", emptyObjGet["settings"])
 	}
 
-	// 写回 max_daily_runs=0 再验证字段级 null / 脏类型 422 与未知字段 400
+	// 写回 max_daily_runs=0 再验证字段级 null / 脏类型 422 与未知字段 / 废弃字段 400
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": false, "interval_minutes": 60, "cooldown_minutes": 120,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 0, "auto_draft": true,
+		"max_daily_runs": 0, "auto_draft": true,
 	}, 200)
 
 	assert422 := func(label string, payload map[string]any) {
@@ -2210,29 +2233,29 @@ func TestAIOptimizationExplicitNullAndDirtyTypeValidation(t *testing.T) {
 		assertStillZero(label)
 	}
 
-	// 全部 7 个字段显式 null 及脏类型均返 422 且不覆写已有 0 值
-	for _, field := range []string{"enabled", "interval_minutes", "cooldown_minutes", "probe_standby", "max_standby_probes", "max_daily_runs", "auto_draft"} {
+	// 全部 5 个终态字段显式 null 及脏类型均返 422 且不覆写已有 0 值
+	for _, field := range []string{"enabled", "interval_minutes", "cooldown_minutes", "max_daily_runs", "auto_draft"} {
 		assert422("null_"+field, map[string]any{field: nil})
 	}
 	dirtyCases := map[string]any{
-		"enabled":            "true",
-		"interval_minutes":   "60",
-		"cooldown_minutes":   120.5,
-		"probe_standby":      1,
-		"max_standby_probes": []int{2},
-		"max_daily_runs":     "4",
-		"auto_draft":         map[string]any{},
+		"enabled":          "true",
+		"interval_minutes": "60",
+		"cooldown_minutes": 120.5,
+		"max_daily_runs":   "4",
+		"auto_draft":       map[string]any{},
 	}
 	for field, val := range dirtyCases {
 		assert422("type_"+field, map[string]any{field: val})
 	}
 
-	// 未知字段仍返 400 invalid_request
-	unknownRes := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"unknown_field": 1}, 400)
-	if errObj, ok := unknownRes["error"].(map[string]any); !ok || errObj["code"] != "invalid_request" {
-		t.Fatalf("expected 400 invalid_request for unknown field, got %v", unknownRes)
+	// 未知字段及已删除的旧 standby / shadow 过渡字段均返 400 invalid_request 且不覆写 0 值
+	for _, badField := range []string{"unknown_field", "probe_standby", "max_standby_probes", "probe_shadow", "max_shadow_probes"} {
+		unknownRes := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{badField: 1}, 400)
+		if errObj, ok := unknownRes["error"].(map[string]any); !ok || errObj["code"] != "invalid_request" {
+			t.Fatalf("expected 400 invalid_request for %s, got %v", badField, unknownRes)
+		}
+		assertStillZero(badField)
 	}
-	assertStillZero("unknown_field")
 
 	// 缺字段仅在缺失时套默认值 4
 	omittedRes := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{"enabled": true}, 200)
@@ -2289,7 +2312,7 @@ func TestAIDSHDispatchStatusPreCancelKVFailureVsPostCancel(t *testing.T) {
 		}, 200)
 		mustJSON(t, srvAdmin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 			"enabled": true, "interval_minutes": 60, "cooldown_minutes": 120,
-			"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 1, "auto_draft": true,
+			"max_daily_runs": 1, "auto_draft": true,
 		}, 200)
 		return srv, srvAdmin
 	}
@@ -2307,14 +2330,14 @@ func TestAIDSHDispatchStatusPreCancelKVFailureVsPostCancel(t *testing.T) {
 		}
 		rec := observationRecord{
 			ID:             randomHex(32),
-			Point:          "edge.entry",
+			Point:          "edge.bucket",
 			Resource:       "node:" + itoa(nodeNum),
 			Origin:         "center.RunAIOptimization",
 			TraceID:        randomHex(16),
 			CreatedAt:      time.Now().UTC(),
 			FinishedAt:     time.Now().UTC(),
 			ProfileVersion: profile.Revision,
-			Config:         profile.Effective.Observations["edge.entry"],
+			Config:         profile.Effective.Observations["edge.bucket"],
 			Timezone:       *profile.Effective.Timezone,
 			Day:            time.Now().UTC().Format(time.DateOnly),
 			CooldownKey:    cKey,
@@ -2654,9 +2677,13 @@ func TestAIOptimizationTickFixedBaselineExternalLedgerIncrement(t *testing.T) {
 	n2 = n2.Update().SetPort(2054).SetNetwork("grpc").SetSecurity("tls").SetEdgeMode("edge+direct").SetEdgePoolID(pool.ID).
 		SetSettings(map[string]any{"cdn_host": "cdn.example.test", "grpc_service_name": "weir"}).SaveX(ctx)
 
-	entries := append([]contracts.EdgePoolEntry(nil), pool.Entries...)
-	entries[1].Enabled = false
-	pool = s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(entries).AddRevision(1).SaveX(ctx)
+	cands2, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil || len(cands2) != 2 {
+		t.Fatal(cands2, err)
+	}
+	cands2[1] = cands2[1].Update().SetState(edgecandidate.StateShadow).SaveX(ctx)
+	seedDegradedEdgeBucketScore(t, s, n1.ID, cands2[0].Code, "as4134", 4, 0.25, 0.50)
+	seedDegradedEdgeBucketScore(t, s, n2.ID, cands2[0].Code, "as4134", 4, 0.25, 0.50)
 	g := s.Store.Ent.Gate.GetX(ctx, n1.GateID)
 	s.Store.Ent.Gate.UpdateOneID(g.ID).SetAppliedRevision(g.ConfigRevision).SetLastSeenAt(time.Now()).SetCenterURL("http://127.0.0.1:22341").
 		SetListeningPorts([]map[string]any{
@@ -2673,13 +2700,8 @@ func TestAIOptimizationTickFixedBaselineExternalLedgerIncrement(t *testing.T) {
 	}, 200)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
 		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60,
-		"probe_standby": true, "max_standby_probes": 2, "max_daily_runs": 2, "auto_draft": true,
+		"max_daily_runs": 2, "auto_draft": true,
 	}, 200)
-	seedEdgeDraftProbe(t, s, n1, pool.Entries[0], "passed", 120)
-	seedEdgeDraftProbe(t, s, n2, pool.Entries[0], "passed", 120)
-	stubDeployedProbe(t, func(_ context.Context, _ nodeprobe.Options) (nodeprobe.Result, error) {
-		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 18, Bytes: 32768}, UDP: nodeprobe.Check{Status: "passed"}}, nil
-	})
 
 	// 首项入队且释放 observation-enqueue 锁后，外部立即预占 1 次配额使账本外部增 1；
 	// 因 RunAIOptimization 本轮使用固定基线 (0+1 < 2)，第 2 候选节点仍能入队。
@@ -2725,5 +2747,174 @@ func TestAIOptimizationTickFixedBaselineExternalLedgerIncrement(t *testing.T) {
 	}
 	if _, _, err := s.checkAndReserveAIRun(ctx, true, "edge-optimize"); !errors.Is(err, errAIBudgetExceeded) {
 		t.Fatalf("3rd reserve exceeding limit=2 expected errAIBudgetExceeded, got %v", err)
+	}
+}
+
+func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *testing.T) {
+	// 1. AST 静态不变量断言：ai_optimization.go 严禁直调 transitionCandidateStateTx / probeEdgeCandidate，严禁导入或引用 edgebucketuser。
+	fset := token.NewFileSet()
+	astFile, err := parser.ParseFile(fset, "ai_optimization.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse ai_optimization.go: %v", err)
+	}
+	for _, imp := range astFile.Imports {
+		if strings.Contains(imp.Path.Value, "edgebucketuser") {
+			t.Fatalf("ai_optimization.go must NOT import edgebucketuser: %s", imp.Path.Value)
+		}
+	}
+	ast.Inspect(astFile, func(node ast.Node) bool {
+		switch x := node.(type) {
+		case *ast.Ident:
+			if x.Name == "transitionCandidateStateTx" || x.Name == "probeEdgeCandidate" || x.Name == "edgebucketuser" {
+				t.Fatalf("ai_optimization.go must NOT reference %s", x.Name)
+			}
+		}
+		return true
+	})
+
+	s, admin, n, pool := edgeDraftFixture(t)
+	ctx := t.Context()
+	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
+	if err != nil || len(cands) != 2 {
+		t.Fatal(cands, err)
+	}
+	secretIP := "104.16.88.99"
+	cands[0] = cands[0].Update().SetAddr(secretIP).SaveX(ctx)
+	cands[1] = cands[1].Update().SetState(edgecandidate.StateShadow).SaveX(ctx)
+	beforeRev := pool.Revision
+
+	// 写入 EdgeBucketUser 明细行，确保即使表中有真实用户 ID，策略层也绝不会读取或写入模型。
+	hour := time.Now().UTC().Truncate(time.Hour)
+	for _, uid := range []int{9901, 9902, 9903, 9904} {
+		s.Store.Ent.EdgeBucketUser.Create().
+			SetNodeID(n.ID).
+			SetCandidateCode(cands[0].Code).
+			SetBucketID("as4809").
+			SetHourAt(hour).
+			SetUserID(uid).
+			SetOffered(true).
+			SetHit(true).
+			OnConflictColumns(
+				edgebucketuser.FieldNodeID,
+				edgebucketuser.FieldCandidateCode,
+				edgebucketuser.FieldBucketID,
+				edgebucketuser.FieldHourAt,
+				edgebucketuser.FieldUserID,
+			).
+			UpdateNewValues().
+			ExecX(ctx)
+	}
+
+	g := s.Store.Ent.Gate.GetX(ctx, n.GateID)
+	s.Store.Ent.Gate.UpdateOneID(g.ID).SetAppliedRevision(g.ConfigRevision).SetLastSeenAt(time.Now()).SetCenterURL("http://127.0.0.1:22341").
+		SetListeningPorts([]map[string]any{{"port": n.Port, "proto": nodeProtos(n.Protocol)[0]}}).ExecX(ctx)
+	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
+		t.Fatal(err)
+	}
+	layaSrv := opsLaya(t, "suspicious")
+	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{
+		"currency": "CNY", "daily_budget_minor": 500, "daily_auto_runs_limit": 10, "usage_retention_days": 90,
+	}, 200)
+	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
+		"enabled": true, "interval_minutes": 30, "cooldown_minutes": 60, "max_daily_runs": 4, "auto_draft": true,
+	}, 200)
+
+	// 2. k-匿名门槛拦截：DistinctUsers=2 (< MinDistinctUsers=3) 不计入活跃桶、不计劣化桶、RunAIOptimization 零入队。
+	seedDegradedEdgeBucketScore(t, s, n.ID, cands[0].Code, "as4809", 2, 0.15, 0.70)
+	viewLowK := mustJSON(t, admin, "GET", "/api/v1/admin/ai/optimization", nil, 200)
+	readinessLowK := viewLowK["readiness"].(map[string]any)
+	if readinessLowK["active_buckets_count"] != float64(0) || readinessLowK["degraded_buckets_count"] != float64(0) {
+		t.Fatalf("k<min bucket leaked into readiness: %v", readinessLowK)
+	}
+	now := time.Now().UTC()
+	if err := s.RunAIOptimization(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if cnt, _ := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationPendingKind)).Count(ctx); cnt != 0 {
+		t.Fatalf("k<min bucket unexpectedly enqueued observation: count=%d", cnt)
+	}
+
+	// 3. 满足 k-匿名门限（DistinctUsers=4）：计入活跃与劣化桶并入队 edge.bucket 观察；零原始 IP / 零用户 ID；零状态直调。
+	seedDegradedEdgeBucketScore(t, s, n.ID, cands[0].Code, "as4809", 4, 0.15, 0.70)
+	viewOK := mustJSON(t, admin, "GET", "/api/v1/admin/ai/optimization", nil, 200)
+	readinessOK := viewOK["readiness"].(map[string]any)
+	if readinessOK["active_buckets_count"] != float64(1) || readinessOK["degraded_buckets_count"] != float64(1) {
+		t.Fatalf("k>=min bucket missing from readiness: %v", readinessOK)
+	}
+	_ = s.Store.KV.Del(ctx, aiOptimizationTickKVKey)
+	if err := s.RunAIOptimization(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	afterPool := s.Store.Ent.EdgePool.GetX(ctx, pool.ID)
+	afterCands, _ := s.nodeEdgeCandidates(ctx, pool.ID)
+	if afterPool.Revision != beforeRev || afterCands[0].State != edgecandidate.StateActive || afterCands[1].State != edgecandidate.StateShadow {
+		t.Fatalf("RunAIOptimization must NEVER mutate candidate state or pool revision: rev %d->%d cands=%+v", beforeRev, afterPool.Revision, afterCands)
+	}
+
+	pending, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(observationPendingKind)).All(ctx)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("expected 1 enqueued edge.bucket observation, got %d (%v)", len(pending), err)
+	}
+	obsJSON := jsonText(pending[0].Data)
+	for _, forbidden := range []string{secretIP, "9901", "9902", "9903", "9904"} {
+		if strings.Contains(obsJSON, forbidden) {
+			t.Fatalf("privacy leak: %q appeared in observation payload: %s", forbidden, obsJSON)
+		}
+	}
+
+	// 4. 端到端 processObservation 派发：仅允许 3 个候选池策略动作，所提草稿强制为 laya_remediation 且仅 passed（永不自动执行）。
+	mcp := s.mcpHandler(&mcpServer{})
+	var submittedID string
+	s.dsh.jobRunner = func(_ context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
+		for _, forbidden := range []string{secretIP, "9901", "9902", "9903", "9904"} {
+			if strings.Contains(req.Task, forbidden) {
+				return dsh.JobResult{}, fmt.Errorf("privacy leak %q in task prompt", forbidden)
+			}
+		}
+		actions, failed := toolText(t, mcp, req.ToolToken, "list_actions", map[string]any{})
+		if failed ||
+			!strings.Contains(actions, "edge.pool.adopt_candidate") ||
+			!strings.Contains(actions, "edge.pool.update_policy") ||
+			!strings.Contains(actions, "edge.pool.retire_candidate") ||
+			strings.Contains(actions, `"edge.enable"`) ||
+			strings.Contains(actions, "ai.profile.update") ||
+			strings.Contains(actions, "node.update") {
+			return dsh.JobResult{}, fmt.Errorf("laya_remediation action whitelist mismatch: %s", actions)
+		}
+		text, failed := toolText(t, mcp, req.ToolToken, "draft_edge_change", map[string]any{
+			"explain":      "桶级评分持续劣化，放宽 top_k 策略",
+			"action":       "edge.pool.update_policy",
+			"node_id":      n.ID,
+			"edge_pool_id": pool.ID,
+			"top_k":        4,
+			"dry_run":      false,
+		})
+		if failed {
+			return dsh.JobResult{}, fmt.Errorf("draft_edge_change failed: %s", text)
+		}
+		var out struct {
+			DraftID string `json:"draft_id"`
+		}
+		if json.Unmarshal([]byte(text), &out) != nil || out.DraftID == "" {
+			return dsh.JobResult{}, fmt.Errorf("missing draft_id in %s", text)
+		}
+		submittedID = out.DraftID
+		return dsh.JobResult{Result: dsh.Result{Completed: true, Final: "已提交候选池策略草稿"}}, nil
+	}
+	if err := s.processObservation(ctx); err != nil {
+		t.Fatalf("processObservation failed: %v", err)
+	}
+	if submittedID == "" {
+		t.Fatal("expected draft submitted during edge.bucket observation dispatch")
+	}
+	draft, err := s.loadDraft(ctx, submittedID)
+	if err != nil || draft.Origin != DraftOriginLayaRemediation || draft.Status != "passed" {
+		t.Fatalf("laya_remediation draft must require admin confirmation (status=passed): %+v err=%v", draft, err)
+	}
+	poolAfterDispatch := s.Store.Ent.EdgePool.GetX(ctx, pool.ID)
+	if poolAfterDispatch.Revision != beforeRev || poolAfterDispatch.TopK == 4 {
+		t.Fatalf("laya_remediation must NEVER auto-apply before admin confirm: %+v", poolAfterDispatch)
 	}
 }

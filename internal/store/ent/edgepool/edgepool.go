@@ -15,12 +15,20 @@ const (
 	FieldID = "id"
 	// FieldName holds the string denoting the name field in the database.
 	FieldName = "name"
-	// FieldEntries holds the string denoting the entries field in the database.
-	FieldEntries = "entries"
 	// FieldRevision holds the string denoting the revision field in the database.
 	FieldRevision = "revision"
 	// FieldPosition holds the string denoting the position field in the database.
 	FieldPosition = "position"
+	// FieldTopK holds the string denoting the top_k field in the database.
+	FieldTopK = "top_k"
+	// FieldExploreRatioPct holds the string denoting the explore_ratio_pct field in the database.
+	FieldExploreRatioPct = "explore_ratio_pct"
+	// FieldShadowMinUsers holds the string denoting the shadow_min_users field in the database.
+	FieldShadowMinUsers = "shadow_min_users"
+	// FieldAutoPromote holds the string denoting the auto_promote field in the database.
+	FieldAutoPromote = "auto_promote"
+	// FieldAutoQuarantine holds the string denoting the auto_quarantine field in the database.
+	FieldAutoQuarantine = "auto_quarantine"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
@@ -33,9 +41,13 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldName,
-	FieldEntries,
 	FieldRevision,
 	FieldPosition,
+	FieldTopK,
+	FieldExploreRatioPct,
+	FieldShadowMinUsers,
+	FieldAutoPromote,
+	FieldAutoQuarantine,
 	FieldCreatedAt,
 	FieldUpdatedAt,
 }
@@ -57,6 +69,16 @@ var (
 	DefaultRevision int
 	// DefaultPosition holds the default value on creation for the "position" field.
 	DefaultPosition int
+	// DefaultTopK holds the default value on creation for the "top_k" field.
+	DefaultTopK int
+	// DefaultExploreRatioPct holds the default value on creation for the "explore_ratio_pct" field.
+	DefaultExploreRatioPct int
+	// DefaultShadowMinUsers holds the default value on creation for the "shadow_min_users" field.
+	DefaultShadowMinUsers int
+	// DefaultAutoPromote holds the default value on creation for the "auto_promote" field.
+	DefaultAutoPromote bool
+	// DefaultAutoQuarantine holds the default value on creation for the "auto_quarantine" field.
+	DefaultAutoQuarantine bool
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 	// DefaultUpdatedAt holds the default value on creation for the "updated_at" field.
@@ -86,6 +108,31 @@ func ByRevision(opts ...sql.OrderTermOption) OrderOption {
 // ByPosition orders the results by the position field.
 func ByPosition(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPosition, opts...).ToFunc()
+}
+
+// ByTopK orders the results by the top_k field.
+func ByTopK(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTopK, opts...).ToFunc()
+}
+
+// ByExploreRatioPct orders the results by the explore_ratio_pct field.
+func ByExploreRatioPct(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExploreRatioPct, opts...).ToFunc()
+}
+
+// ByShadowMinUsers orders the results by the shadow_min_users field.
+func ByShadowMinUsers(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldShadowMinUsers, opts...).ToFunc()
+}
+
+// ByAutoPromote orders the results by the auto_promote field.
+func ByAutoPromote(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAutoPromote, opts...).ToFunc()
+}
+
+// ByAutoQuarantine orders the results by the auto_quarantine field.
+func ByAutoQuarantine(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAutoQuarantine, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

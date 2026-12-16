@@ -6,6 +6,7 @@ package center
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 
@@ -125,22 +126,36 @@ func (s *Server) loadReleaseAssets(ctx context.Context, version string) (map[str
 	return out, nil
 }
 
-// releaseTarget 是给某台 Gate 的更新目标：正式构建且取到了发布信息时带摘要与地址，否则只有版本号
-// （Gate 从中心的 /agent/release/<版本> 下载）。地址按当前的来源顺序生成，去掉 gate 来源。
+// releaseTarget 是给某台 Gate 的更新目标：仅当正式构建且取得非空 URLs 与 64 位 SHA256 时才下发，
+// 并附带已缓存的中心回源 CenterSHA256 与 CenterSize；未就绪或开发构建返回 nil，绝不下发空 URL。
 func (s *Server) releaseTarget(ctx context.Context, arch string, wait bool) *contracts.ReleaseTarget {
-	t := &contracts.ReleaseTarget{Version: buildinfo.Version}
+	if s == nil || !buildinfo.Release() || (arch != "amd64" && arch != "arm64") {
+		return nil
+	}
 	assets, _ := s.weirReleaseAssets(ctx, wait)
 	a, ok := assets[arch]
-	if !ok {
-		return t
+	if !ok || !validTraceHex(a.SHA256, 64) {
+		return nil
 	}
 	gh, sources, err := s.downloadGitHub(ctx)
 	if err != nil {
-		return t
+		return nil
 	}
 	gh.Sources = ghrelease.HTTPOnly(sources)
-	if urls, err := gh.URLs(a.URL); err == nil && len(urls) > 0 {
-		t.SHA256, t.URLs = a.SHA256, urls
+	urls, err := gh.URLs(a.URL)
+	if err != nil || len(urls) == 0 {
+		return nil
+	}
+	t := &contracts.ReleaseTarget{
+		Version: buildinfo.Version,
+		SHA256:  a.SHA256,
+		URLs:    urls,
+	}
+	if _, centerSHA, centerSize, ready, err := s.cachedGateProgram(arch); err == nil && ready && validTraceHex(centerSHA, 64) {
+		t.CenterSHA256 = centerSHA
+		t.CenterSize = centerSize
+	} else if s.Store != nil {
+		_, _, _, _ = s.ensurePreparedGateProgram(ctx, arch)
 	}
 	return t
 }
@@ -149,7 +164,7 @@ func (s *Server) releaseTargetForVersion(ctx context.Context, arch, targetVersio
 	if targetVersion == "" || targetVersion == buildinfo.Version {
 		return s.releaseTarget(ctx, arch, wait)
 	}
-	return &contracts.ReleaseTarget{Version: targetVersion}
+	return nil
 }
 
 // heartbeatRelease 决定心跳回复里要不要带 Release：版本相同、或单机的本机 Gate（在中心进程里运行，随中心一起更新）不带；
@@ -192,9 +207,16 @@ func (s *Server) updateGateRelease(c *gin.Context) {
 	wctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	t := s.releaseTarget(wctx, g.Arch, true)
 	cancel()
-	payload := map[string]any{"version": t.Version}
-	if len(t.URLs) > 0 {
-		payload["sha256"], payload["urls"] = t.SHA256, t.URLs
+	if t == nil || len(t.URLs) == 0 || !validTraceHex(t.SHA256, 64) {
+		failDetail(c, http.StatusServiceUnavailable, "release_unavailable", "当前版本发布清单尚未就绪或缺少有效下载地址，拒绝下发更新", nil)
+		return
+	}
+	payload := map[string]any{"version": t.Version, "sha256": t.SHA256, "urls": t.URLs}
+	if validTraceHex(t.CenterSHA256, 64) {
+		payload["center_sha256"] = t.CenterSHA256
+		if t.CenterSize > 0 {
+			payload["center_size"] = t.CenterSize
+		}
 	}
 	a, err := s.enqueueAction(ctx, g.ID, contracts.ActionReleaseReplace, payload, 10*time.Minute)
 	if err != nil {

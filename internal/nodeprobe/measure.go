@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -39,24 +37,18 @@ func ReadDownload(ctx context.Context, client *http.Client, raw string) (int64, 
 	if err != nil {
 		return 0, 0, err
 	}
-	start := time.Now()
-	resp, err := client.Do(req)
+	res, _, err := doStagedRequest(ctx, client, req, DefaultTransferTimeout, PayloadSize+1, nil, nil)
 	if err != nil {
 		return 0, 0, err
 	}
-	defer resp.Body.Close()
-	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, PayloadSize+1))
-	ms := time.Since(start).Milliseconds()
-	if resp.StatusCode != http.StatusOK {
-		return n, ms, fmt.Errorf("下载返回 HTTP %d", resp.StatusCode)
-	}
-	if err != nil {
-		return n, ms, err
+	n := int64(len(res.body))
+	if res.statusCode != http.StatusOK {
+		return n, res.latencyMS, fmt.Errorf("下载返回 HTTP %d", res.statusCode)
 	}
 	if n != PayloadSize {
-		return n, ms, errors.New("下载没有完成")
+		return n, res.latencyMS, errors.New("下载没有完成")
 	}
-	return n, ms, nil
+	return n, res.latencyMS, nil
 }
 
 // Measure 经临时代理访问回显。回显失败即连通失败；下载失败只写入 DownloadError。
@@ -128,10 +120,11 @@ func Measure(ctx context.Context, o MeasureOptions) (MeasureResult, error) {
 		return MeasureResult{}, err
 	}
 	proxy, _ := url.Parse("socks5://" + address)
-	transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
+	timeouts := normalizeTimeouts(0, 0, 0)
+	transport := newStagedTransport(proxy, timeouts)
 	defer transport.CloseIdleConnections()
-	echoClient := &http.Client{Timeout: 12 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	ip, latency, err := readEcho(ctx, echoClient, o.Echo)
+	probeClient := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ip, latency, err := readEcho(ctx, probeClient, o.Echo)
 	if err != nil {
 		return MeasureResult{}, fmt.Errorf("chain_probe_failed: %s", Diagnostic(err.Error()))
 	}
@@ -139,8 +132,7 @@ func Measure(ctx context.Context, o MeasureOptions) (MeasureResult, error) {
 	if o.Download == "" {
 		return result, nil
 	}
-	downloadClient := &http.Client{Timeout: 20 * time.Second, Transport: transport, CheckRedirect: echoClient.CheckRedirect}
-	n, ms, err := ReadDownload(ctx, downloadClient, o.Download)
+	n, ms, err := ReadDownload(ctx, probeClient, o.Download)
 	result.Bytes, result.DownloadMS = n, ms
 	if err != nil {
 		result.DownloadError = Diagnostic(err.Error())
@@ -153,27 +145,20 @@ func readEcho(ctx context.Context, client *http.Client, raw string) (string, int
 	if err != nil {
 		return "", 0, err
 	}
-	start := time.Now()
-	resp, err := requestAfterStartup(client, req, nil)
+	res, _, err := doStagedRequest(ctx, client, req, DefaultTransferTimeout, 4096, nil, nil)
 	if err != nil {
 		return "", 0, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	latency := max(1, time.Since(start).Milliseconds())
-	if err != nil {
-		return "", latency, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", latency, fmt.Errorf("回显返回 HTTP %d", resp.StatusCode)
+	if res.statusCode < 200 || res.statusCode >= 300 {
+		return "", res.latencyMS, fmt.Errorf("回显返回 HTTP %d", res.statusCode)
 	}
 	var echo struct {
 		IP string `json:"ip"`
 	}
-	if json.Unmarshal(body, &echo) == nil && net.ParseIP(echo.IP) != nil {
-		return echo.IP, latency, nil
+	if json.Unmarshal(res.body, &echo) == nil && net.ParseIP(echo.IP) != nil {
+		return echo.IP, res.latencyMS, nil
 	}
-	return "", latency, nil
+	return "", res.latencyMS, nil
 }
 
 func waitTCP(ctx context.Context, address string, logs *tail) error {
@@ -193,27 +178,6 @@ func waitTCP(ctx context.Context, address string, logs *tail) error {
 		case <-ready.C:
 			return fmt.Errorf("mihomo 未就绪：%s", logs.String())
 		case <-tick.C:
-		}
-	}
-}
-
-// mihomo 的 SOCKS 监听先于转发就绪；只在启动窗口内重试提前断开的只读请求。
-func requestAfterStartup(client *http.Client, req *http.Request, retry func()) (*http.Response, error) {
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		resp, err := client.Do(req.Clone(req.Context()))
-		if err == nil || time.Now().After(deadline) || !(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)) {
-			return resp, err
-		}
-		if retry != nil {
-			retry()
-		}
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case <-req.Context().Done():
-			timer.Stop()
-			return nil, req.Context().Err()
-		case <-timer.C:
 		}
 	}
 }

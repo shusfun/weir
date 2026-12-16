@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,14 +14,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 type BatchOptions struct {
-	Binary, Target string
-	Run, Check     []string
-	Proxies        []map[string]any
-	PublicOnly     bool
+	Binary, Target  string
+	Run, Check      []string
+	Proxies         []map[string]any
+	PublicOnly      bool
+	Concurrency     int
+	DialTimeout     time.Duration
+	TLSTimeout      time.Duration
+	TransferTimeout time.Duration
+}
+
+func clampConcurrency(c int) int {
+	if c <= 0 || c > MaxBatchConcurrency {
+		return MaxBatchConcurrency
+	}
+	return c
 }
 
 // Batch 一轮共用一个临时 mihomo；每条线路由内核完成协议握手并请求指定地址。
@@ -46,35 +59,58 @@ func Batch(ctx context.Context, o BatchOptions) (map[string]Check, error) {
 	}
 	secret := hex.EncodeToString(secretBytes[:])
 	address := net.JoinHostPort("127.0.0.1", fmt.Sprint(port))
-	mixed, err := freePort("tcp")
-	if err != nil {
-		return nil, err
-	}
-	for mixed == port {
-		mixed, err = freePort("tcp")
-		if err != nil {
-			return nil, err
+	slots := min(len(o.Proxies), clampConcurrency(o.Concurrency))
+	usedPorts := map[int]bool{port: true}
+	slotPorts := make([]int, slots)
+	for i := 0; i < slots; i++ {
+		for {
+			p, err := freePort("tcp")
+			if err != nil {
+				return nil, err
+			}
+			if !usedPorts[p] {
+				usedPorts[p] = true
+				slotPorts[i] = p
+				break
+			}
 		}
 	}
 	names := make([]string, 0, len(o.Proxies))
 	for _, proxy := range o.Proxies {
 		name, _ := proxy["name"].(string)
-		if name == "" || name == "weir-probe-selection" {
+		if name == "" || strings.HasPrefix(name, "weir-probe-selection") {
 			return nil, fmt.Errorf("probe_name_invalid")
 		}
 		names = append(names, name)
+	}
+	listeners := make([]map[string]any, slots)
+	groups := make([]any, slots)
+	for i := 0; i < slots; i++ {
+		groupName := fmt.Sprintf("weir-probe-selection-%d", i)
+		listeners[i] = map[string]any{
+			"name":   fmt.Sprintf("weir-probe-in-%d", i),
+			"type":   "socks",
+			"listen": "127.0.0.1",
+			"port":   slotPorts[i],
+			"proxy":  groupName,
+		}
+		groups[i] = map[string]any{
+			"name":    groupName,
+			"type":    "select",
+			"proxies": names,
+		}
 	}
 	cfg := map[string]any{
 		"allow-lan":           false,
 		"bind-address":        "127.0.0.1",
 		"external-controller": address,
 		"secret":              secret,
-		"mixed-port":          mixed,
 		"log-level":           "debug",
 		"mode":                "rule",
+		"listeners":           listeners,
 		"proxies":             o.Proxies,
-		"proxy-groups":        []any{map[string]any{"name": "weir-probe-selection", "type": "select", "proxies": names}},
-		"rules":               []string{"MATCH,weir-probe-selection"},
+		"proxy-groups":        groups,
+		"rules":               []string{"MATCH,weir-probe-selection-0"},
 	}
 	if o.PublicOnly {
 		hosts, err := PublicHosts(ctx, o.Proxies, o.Target)
@@ -129,9 +165,9 @@ wait:
 		case <-tick.C:
 		}
 	}
-	hc := &http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	hc := &http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: slots + 2}}
 	defer hc.CloseIdleConnections()
-	return mixedBatch(ctx, o, results, address, secret, mixed, hc, logs)
+	return mixedBatch(ctx, o, results, address, secret, slotPorts, hc, logs)
 }
 
 func latestLogDetail(before, after string) string {
@@ -164,64 +200,121 @@ func latestLogDetail(before, after string) string {
 	return ""
 }
 
-func mixedBatch(ctx context.Context, o BatchOptions, results map[string]Check, controller, secret string, mixed int, hc *http.Client, logs *tail) (map[string]Check, error) {
-	proxy, _ := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", mixed))
-	transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	probe := &http.Client{Timeout: 10 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, node := range o.Proxies {
-		if err := ctx.Err(); err != nil {
-			return results, err
+func runBoundedBatch(ctx context.Context, names []string, concurrency int, probe func(ctx context.Context, slot int, name string) (Check, error)) (map[string]Check, error) {
+	results := make(map[string]Check, len(names))
+	if len(names) == 0 {
+		return results, nil
+	}
+	slots := min(len(names), clampConcurrency(concurrency))
+	slotCh := make(chan int, slots)
+	for i := 0; i < slots; i++ {
+		slotCh <- i
+	}
+	var mu sync.Mutex
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.SetLimit(slots)
+	for _, name := range names {
+		name := name
+		eg.Go(func() error {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			var slot int
+			select {
+			case slot = <-slotCh:
+			case <-gctx.Done():
+				return gctx.Err()
+			}
+			defer func() { slotCh <- slot }()
+			check, err := probe(gctx, slot, name)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			results[name] = check
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := eg.Wait(); err != nil {
+		return results, err
+	}
+	return results, nil
+}
+
+func mixedBatch(ctx context.Context, o BatchOptions, results map[string]Check, controller, secret string, slotPorts []int, hc *http.Client, logs *tail) (map[string]Check, error) {
+	timeouts := normalizeTimeouts(o.DialTimeout, o.TLSTimeout, o.TransferTimeout)
+	probeClients := make([]*http.Client, len(slotPorts))
+	transports := make([]*http.Transport, len(slotPorts))
+	for i, p := range slotPorts {
+		proxyURL, _ := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", p))
+		tr := newStagedTransport(proxyURL, timeouts)
+		transports[i] = tr
+		probeClients[i] = &http.Client{
+			Transport:     tr,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
+	}
+	defer func() {
+		for _, tr := range transports {
+			tr.CloseIdleConnections()
+		}
+	}()
+
+	names := make([]string, 0, len(o.Proxies))
+	for _, node := range o.Proxies {
 		name, _ := node["name"].(string)
+		names = append(names, name)
+	}
+
+	out, err := runBoundedBatch(ctx, names, len(slotPorts), func(gctx context.Context, slot int, name string) (Check, error) {
 		body, _ := json.Marshal(map[string]string{"name": name})
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://"+controller+"/proxies/weir-probe-selection", bytes.NewReader(body))
+		groupName := fmt.Sprintf("weir-probe-selection-%d", slot)
+		req, err := http.NewRequestWithContext(gctx, http.MethodPut, "http://"+controller+"/proxies/"+groupName, bytes.NewReader(body))
 		if err != nil {
-			return results, err
+			return Check{}, err
 		}
 		req.Header.Set("Authorization", "Bearer "+secret)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := hc.Do(req)
 		if err != nil {
-			return results, fmt.Errorf("probe_selection_failed")
+			return Check{}, fmt.Errorf("probe_selection_failed")
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusNoContent {
-			return results, fmt.Errorf("probe_selection_failed")
+			return Check{}, fmt.Errorf("probe_selection_failed")
 		}
 		beforeLogs := logs.String()
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, o.Target, nil)
+		request, err := http.NewRequestWithContext(gctx, http.MethodGet, o.Target, nil)
 		if err != nil {
-			return results, err
+			return Check{}, err
 		}
-		started := time.Now()
-		response, err := probe.Do(request)
+		res, failure, reqErr := doStagedRequest(gctx, probeClients[slot], request, timeouts.transfer, 0, nil, func() string {
+			return latestLogDetail(beforeLogs, logs.String())
+		})
 		check := Check{Status: "failed"}
-		if err != nil {
-			reason := err.Error()
+		if reqErr != nil {
+			reason := reqErr.Error()
 			if detail := latestLogDetail(beforeLogs, logs.String()); detail != "" {
 				reason = detail
+			} else if failure != nil && failure.Summary != "" {
+				reason = failure.Summary
 			}
 			check.Why = Diagnostic(reason)
-		} else {
-			_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, 1025))
-			_ = response.Body.Close()
-			if readErr == nil && (response.StatusCode == http.StatusNoContent || response.StatusCode == http.StatusOK) {
-				check.Status = "passed"
-				check.LatencyMS = max(1, time.Since(started).Milliseconds())
-			} else if readErr != nil {
-				reason := readErr.Error()
-				if detail := latestLogDetail(beforeLogs, logs.String()); detail != "" {
-					reason = detail
-				}
-				check.Why = Diagnostic(reason)
-			} else {
-				check.Why = fmt.Sprintf("测试端点返回 HTTP %d", response.StatusCode)
-			}
+			return check, nil
 		}
-		results[name] = check
+		if res.statusCode == http.StatusNoContent || res.statusCode == http.StatusOK {
+			check.Status = "passed"
+			check.LatencyMS = res.latencyMS
+		} else {
+			check.Why = fmt.Sprintf("测试端点返回 HTTP %d", res.statusCode)
+		}
+		return check, nil
+	})
+	for k, v := range out {
+		results[k] = v
 	}
-	return results, nil
+	return results, err
 }
 
 // 只分类内核实际报告的阶段；超时不推断防火墙或云安全组。

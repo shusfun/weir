@@ -19,10 +19,11 @@ import (
 
 func TestSuccessfulCenterFallbackRemovesPartialDownload(t *testing.T) {
 	data := []byte("new binary")
+	sum := sumOf(data)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/agent/release/1.2.0" {
-			w.Header().Set("X-Release-SHA256", sumOf(data))
-			_, _ = w.Write(data)
+			w.Header().Set("X-Release-SHA256", sum)
+			http.ServeContent(w, r, "weir", time.Time{}, bytes.NewReader(data))
 		}
 	}))
 	defer srv.Close()
@@ -35,13 +36,13 @@ func TestSuccessfulCenterFallbackRemovesPartialDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &Agent{P: Paths{Data: dir}, center: &centerClient{center: srv.URL, http: srv.Client(), long: srv.Client(), token: "test", until: time.Now().Add(time.Hour)}}
-	a.replaceFn = func(ctx context.Context, version, sum string, got []byte) error {
-		if version != "1.2.0" || sum != sumOf(data) || !bytes.Equal(got, data) || releasefiles.Trace(ctx) == "" {
+	a.replaceFn = func(ctx context.Context, version, gotSum string, got []byte) error {
+		if version != "1.2.0" || gotSum != sum || !bytes.Equal(got, data) || releasefiles.Trace(ctx) == "" {
 			t.Fatal("replacement lost payload or operation ID")
 		}
 		return nil
 	}
-	if err := a.selfUpdate(t.Context(), contracts.ReleaseTarget{Version: "1.2.0"}); err != nil {
+	if err := a.selfUpdate(t.Context(), contracts.ReleaseTarget{Version: "1.2.0", CenterSHA256: sum, CenterSize: int64(len(data))}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(partial); !os.IsNotExist(err) {

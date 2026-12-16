@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -290,33 +289,31 @@ wait:
 
 func download(ctx context.Context, addr string, o Options) Check {
 	proxy, _ := url.Parse("socks5://" + addr)
-	transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
+	timeouts := normalizeTimeouts(0, 0, 0)
+	transport := newStagedTransport(proxy, timeouts)
 	defer transport.CloseIdleConnections()
-	hc := &http.Client{Timeout: 20 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, "GET", o.Target, nil)
 	if err != nil {
 		return Check{Status: "unknown", Why: err.Error()}
 	}
 	req.Header.Set("Authorization", "Bearer "+o.Token)
 	req.Header.Set("traceparent", o.Traceparent)
-	start := time.Now()
-	resp, err := requestAfterStartup(hc, req, func() {
+	res, _, err := doStagedRequest(ctx, hc, req, timeouts.transfer, PayloadSize+1, func() {
 		if o.Step != nil {
 			o.Step("测试客户端连接提前断开，正在重试")
 		}
-	})
+	}, nil)
 	if err != nil {
 		return Check{Status: "failed", Why: "经节点访问测试端点失败：" + err.Error()}
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, PayloadSize+1))
-	if resp.StatusCode != 200 {
-		return Check{Status: "failed", Why: fmt.Sprintf("测试端点返回 HTTP %d", resp.StatusCode)}
+	if res.statusCode != 200 {
+		return Check{Status: "failed", Why: fmt.Sprintf("测试端点返回 HTTP %d", res.statusCode)}
 	}
-	if err != nil || !bytes.Equal(data, Payload(o.Token)) {
+	if !bytes.Equal(res.body, Payload(o.Token)) {
 		return Check{Status: "failed", Why: "下载内容校验失败"}
 	}
-	return Check{Status: "passed", Bytes: int64(len(data)), LatencyMS: max(1, time.Since(start).Milliseconds())}
+	return Check{Status: "passed", Bytes: int64(len(res.body)), LatencyMS: res.latencyMS}
 }
 
 func dnsQuery() ([]byte, dnsmessage.Message, error) {

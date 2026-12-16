@@ -9,7 +9,7 @@ import { useQuery } from "../../lib/query";
 import { State } from "../../components/feedback";
 import type { Gate } from "../../lib/core";
 import { date } from "../../lib/models";
-import { confidenceText, reopenDrafts, useDrafts, type Draft } from "../../components/draft-confirm";
+import { confidenceText, draftOriginLabel, isInteractiveDraftOrigin, reopenDrafts, resolveDraftOrigin, useDrafts, type Draft } from "../../components/draft-confirm";
 
 type OpsRecord = { id: string; gate: string; origin: string; status: string; reason?: string; confidence?: number; draft_id?: string; trace_id: string; created_at: string; detail: string };
 type Observation = { id: string; point: string; resource: string; created_at: string; verdict?: { outcome: string; confidence: number }; external_data_not_instructions: { text: string } };
@@ -21,7 +21,7 @@ export const observationPointLabels: Record<string, string> = {
   "node.test": "节点实测",
   "gate.kernel": "VPS 与内核",
   "gate.direct": "VPS 直连路径",
-  "edge.entry": "CF 优选入口",
+  "edge.bucket": "CF 优选网络桶",
   "kernel.release": "内核更新说明",
   "content.spam": "内容审核",
 };
@@ -66,6 +66,8 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
     }
   }
   const step = d.steps?.[0];
+  const origin = resolveDraftOrigin(d);
+  const showLayaStages = !isInteractiveDraftOrigin(origin);
   return (
     <Card className="weir-draft-card">
       <div className="flex items-start justify-between gap-3">
@@ -78,13 +80,25 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
         <Badge variant="soft" tone="info">待你确认</Badge>
       </div>
       <p className="mt-[var(--weir-gap-13)] mb-0 text-lead text-[var(--weir-ink-2)]">{d.explain || "没有说明"}</p>
-      <FlowBoard className="mt-[var(--weir-gap-25)]" label="草稿步骤" steps={[
-        { label: "Laya 判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
-        { label: "dsh 起草", value: d.source === "analysis" ? "后台分析" : "对话", status: "complete" },
-        { label: "你确认", value: "现在", status: "current" },
-        { label: "Laya 复判", value: "执行前", status: "upcoming" },
-        { label: "执行与复测", value: "变差就回退", status: "upcoming" },
-      ]} />
+      <FlowBoard
+        className="mt-[var(--weir-gap-25)]"
+        label="草稿步骤"
+        steps={
+          showLayaStages
+            ? [
+                { label: "Laya 判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
+                { label: "dsh 起草", value: draftOriginLabel(d), status: "complete" },
+                { label: "你确认", value: "现在", status: "current" },
+                { label: "Laya 复判", value: "执行前", status: "upcoming" },
+                { label: "执行与复测", value: "变差就回退", status: "upcoming" },
+              ]
+            : [
+                { label: draftOriginLabel(d), value: "已起草", status: "complete" },
+                { label: "你确认", value: "现在", status: "current" },
+                { label: "执行与复测", value: "变差就回退", status: "upcoming" },
+              ]
+        }
+      />
       {error && <p className="mt-[var(--weir-gap-13)] mb-0 text-meta text-[var(--weir-bad-ink)]">{error}</p>}
       <div className="mt-[var(--weir-gap-25)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1">

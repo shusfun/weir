@@ -478,29 +478,34 @@
   box-shadow: inset 0 1px 0 var(--weir-highlight), 0 18px 40px -12px var(--weir-shade-strong);
 }
 .dsh-window-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--weir-space-2);
   flex-shrink: 0;
-  padding: var(--weir-space-1) var(--weir-space-1) var(--weir-space-1) var(--weir-space-3);
+  padding: var(--weir-space-1) var(--weir-gap-13) var(--weir-space-1) var(--weir-space-3);
   border-bottom: 1px solid var(--weir-line-soft);
   user-select: none;
   touch-action: none;
 }
-/* 改大小的拖动区：边 6px、角 20px，盖在内容（含 dsh 的 iframe）之上，否则指针一进 iframe 就收不到事件。
-   窗口是圆角并裁掉溢出，角上最外面几个像素点不到，所以角的拖动区比圆角大 */
+.dsh-window-bar button {
+  position: relative;
+  z-index: 3;
+}
+/* 改大小的拖动区：边 5px、底角 19px；顶角收敛至 9px 且层级低于顶栏按钮，避免 .dsh-resize-ne 遮挡关闭按钮 */
 .dsh-resize {
   position: absolute;
   z-index: 2;
   touch-action: none;
 }
-.dsh-resize-n, .dsh-resize-s { left: 20px; right: 20px; height: 6px; cursor: ns-resize; }
-.dsh-resize-e, .dsh-resize-w { top: 20px; bottom: 20px; width: 6px; cursor: ew-resize; }
+.dsh-resize-n, .dsh-resize-s { left: 19px; right: 19px; height: 5px; cursor: ns-resize; }
+.dsh-resize-e, .dsh-resize-w { top: 19px; bottom: 19px; width: 5px; cursor: ew-resize; }
 .dsh-resize-n { top: 0; }
 .dsh-resize-s { bottom: 0; }
 .dsh-resize-e { right: 0; }
 .dsh-resize-w { left: 0; }
-.dsh-resize-ne, .dsh-resize-nw, .dsh-resize-se, .dsh-resize-sw { width: 20px; height: 20px; }
+.dsh-resize-se, .dsh-resize-sw { width: 19px; height: 19px; }
+.dsh-resize-ne, .dsh-resize-nw { width: 9px; height: 9px; }
 .dsh-resize-ne { top: 0; right: 0; cursor: nesw-resize; }
 .dsh-resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
 .dsh-resize-nw { top: 0; left: 0; cursor: nwse-resize; }

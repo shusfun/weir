@@ -149,7 +149,7 @@ func TestDSHNodeDraftNeverLeaksSecretsAndNeedsPassingTest(t *testing.T) {
 	}
 	d := pending[0].(map[string]any)
 	step := d["steps"].([]any)[0].(map[string]any)
-	if b, _ := json.Marshal(d); strings.Contains(string(b), priv) || d["source"] != "dsh" || !strings.Contains(step["title"].(string), node["name"].(string)) {
+	if b, _ := json.Marshal(d); strings.Contains(string(b), priv) || d["origin"] != string(DraftOriginAdminChat) || !strings.Contains(step["title"].(string), node["name"].(string)) {
 		t.Fatalf("draft view = %s", b)
 	}
 	// 确认窗里每个改动的字段都有中文名或字段名、改前 / 改后。

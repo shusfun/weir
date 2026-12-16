@@ -288,12 +288,9 @@ func (s *Server) recordRate(ctx context.Context, cred *ent.Credential, epoch str
 		chainID = *cred.ChainID
 	}
 	create := s.Store.Ent.RateSample.Create().SetUserID(*cred.UserID).SetNodeID(cred.NodeID).SetChainID(chainID).SetAt(minuteOf(now))
-	if cred.EdgeEntryID != nil {
-		create.SetEdgeEntryID(*cred.EdgeEntryID)
-	}
 	return create.
 		SetBytes(bytes).SetSeconds(gap.Seconds()).
-		OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldEdgeEntryID, ratesample.FieldAt).
+		OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldAt).
 		AddBytes(bytes).AddSeconds(gap.Seconds()).Exec(ctx)
 }
 

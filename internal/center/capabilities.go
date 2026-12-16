@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,7 +70,7 @@ type Capability struct {
 	// op 是声明式登记的后端操作（见 capability_ops.go）：plan / exec 由通用逻辑生成。
 	op      *opSpec
 	read    func(ctx context.Context, s *Server, args map[string]any) (any, error)
-	propose func(context.Context, *Server, string, map[string]any) (any, error)
+	propose func(context.Context, *Server, DraftOrigin, map[string]any) (any, error)
 	// plan 校验并试运行（不改任何数据）：填好每个字段的改前值与预演结果，记下所依据的数据版本。
 	plan func(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error
 	// exec 以确认者身份调用手动操作的处理函数执行；返回撤回函数（多步草稿某步失败时倒序撤回）。
@@ -345,14 +346,18 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 			return "", fmt.Errorf("出口 %d 不存在", id)
 		}
 		p.versions[key] = version([]any{o.Tag, o.Remark, o.Kind, o.Address, o.Port, o.Username, o.Password, o.Enabled, o.Source, o.Link, o.ExitNodeID})
-		return o.Tag, nil
+		return s.exitDisplayName(ctx, o), nil
 	case "route":
 		r, err := s.Store.Ent.Route.Get(ctx, id)
 		if err != nil {
 			return "", fmt.Errorf("分流规则 %d 不存在", id)
 		}
 		p.versions[key] = version([]any{r.ExitID, r.Domain, r.IP, r.NodeID, r.UserID, r.Enabled, r.Priority})
-		return fmt.Sprintf("规则 #%d → 出口 %d", r.ID, r.ExitID), nil
+		exitLabel := "未知出口"
+		if o, eErr := s.Store.Ent.Exit.Get(ctx, r.ExitID); eErr == nil {
+			exitLabel = s.exitDisplayName(ctx, o)
+		}
+		return fmt.Sprintf("规则 #%d → %s", r.ID, exitLabel), nil
 	case "source":
 		v, err := s.Store.Ent.SubSource.Get(ctx, id)
 		if err != nil {
@@ -389,6 +394,50 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 		return firstNonEmpty(v.Name, v.Domain), nil
 	}
 	return "", fmt.Errorf("不支持的引用类型 %s", kind)
+}
+
+// exitDisplayName 生成脱敏、可读的出口展示名：优先备注，其次直接出站/拦截与地区摘要，再次非敏感类型+地址；
+// 绝不返回原始内部 Tag（如 exit-12）或密码、令牌、节点链接原文。
+func (s *Server) exitDisplayName(ctx context.Context, o *ent.Exit) string {
+	if o == nil {
+		return "未知出口"
+	}
+	if remark := strings.TrimSpace(o.Remark); remark != "" {
+		return remark
+	}
+	switch string(o.Kind) {
+	case "freedom":
+		return "直接出站"
+	case "blackhole":
+		return "拦截"
+	}
+	summary := s.exitSummary(ctx, o, "")
+	if name := strings.TrimSpace(summary.Name); name != "" && name != "地区未知" {
+		return name
+	}
+	switch string(o.Kind) {
+	case "socks5", "http", "https":
+		kindLabel := strings.ToUpper(string(o.Kind))
+		if addr := strings.TrimSpace(o.Address); addr != "" {
+			if o.Port > 0 {
+				return kindLabel + " " + net.JoinHostPort(addr, itoa(o.Port))
+			}
+			return kindLabel + " " + addr
+		}
+		return kindLabel + " 代理"
+	case "node":
+		if o.ExitNodeID != nil {
+			if tn, err := s.Store.Ent.Node.Get(ctx, *o.ExitNodeID); err == nil && strings.TrimSpace(tn.Name) != "" {
+				return "节点出口 · " + strings.TrimSpace(tn.Name)
+			}
+		}
+		return "节点出口"
+	case "source":
+		return "订阅源出口"
+	case "link":
+		return "代理节点"
+	}
+	return firstNonEmpty(string(o.Kind), "未命名出口")
 }
 
 var objectNames = map[string]string{"account_plan": "套餐", "user": "用户", "node": "节点", "gate": "VPS", "link": "链接", "event": "安全事件", "edge_pool": "优选入口池",
@@ -584,7 +633,7 @@ var readCaps = []Capability{
 				return nil, errors.New("节点不存在")
 			}
 			state := map[string]any{"node_id": n.ID, "role": string(n.Role), "name": n.Name, "kernel": n.Kernel, "protocol": n.Protocol, "network": n.Network, "security": n.Security, "port": n.Port, "enabled": n.Enabled,
-				"settings": ai.Redact(n.Settings), "editable_fields": editableFields}
+				"edge_mode": n.EdgeMode, "edge_pool_id": n.EdgePoolID, "settings": ai.Redact(n.Settings), "editable_fields": editableFields}
 			if g, err := s.Store.Ent.Gate.Get(ctx, n.GateID); err == nil {
 				state["vps"], state["vps_last_error"] = g.Name, g.LastError
 				if ks, _, err := s.gateKernels(ctx, g, map[string]bool{n.Kernel: true}); err == nil {
@@ -664,8 +713,10 @@ var draftCaps = []Capability{
 			{Key: "all_nodes", Label: "包含全部节点", Kind: "bool"}, {Key: "node_ids", Label: "包含的节点", Kind: "refs", Ref: "node"},
 			{Key: "starts_at", Label: "开始时间", Kind: "string", Hint: "RFC 3339 时间，如 2026-11-01T00:00:00+08:00；不给为现在就能用"},
 			{Key: "ends_at", Label: "结束时间", Kind: "string", Hint: "RFC 3339 时间；不给为不限；不能晚于用户到期时间"}}, plan: planLinkCreate, exec: execLinkCreate},
-	{Name: "node.update", Title: "修改节点", Purpose: "修改节点参数（只能用 get_node_state 的 editable_fields，值为 null 表示删除）、名称或启用状态。Weir 在节点所在 VPS 上用真实内核实测，通过才可确认。", Kind: "draft", Risk: "normal", Object: "node",
+	{Name: "node.update", Title: "修改节点", Purpose: "修改节点参数（只能用 get_node_state 的 editable_fields，值为 null 表示删除）、名称、启用状态、优选模式（off/edge/edge+direct）或优选入口池。Weir 在节点所在 VPS 上用真实内核实测，通过才可确认。", Kind: "draft", Risk: "normal", Object: "node",
 		Params: []Param{{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node", Required: true}, {Key: "name", Label: "名称", Kind: "string"}, {Key: "enabled", Label: "启用", Kind: "bool"},
+			{Key: "edge_mode", Label: "优选模式", Kind: "enum", Options: [][2]string{{"off", "关闭优选"}, {"edge", "仅走优选"}, {"edge+direct", "优选并保留直连"}}},
+			{Key: "edge_pool_id", Label: "优选入口池", Kind: "ref", Ref: "edge_pool", Hint: "优选模式为 edge 或 edge+direct 时必填"},
 			{Key: "set", Label: "修改的参数", Kind: "object", Hint: "字段 → 新值"}}, plan: planNodeUpdate, exec: execNodeUpdate},
 	{Name: "defense.block", Title: "封禁来源", Purpose: "暂时封禁一个安全事件的来源；到期自动解封。不需要处置时不要提交。", Kind: "draft", Risk: "normal", Object: "event", Sources: []string{"dsh", "analysis"},
 		Params: []Param{{Key: "event_id", Label: "安全事件", Kind: "ref", Ref: "event", Required: true}, {Key: "minutes", Label: "封禁时长", Kind: "int", Unit: "分钟", Required: true, Min: num(5), Max: num(maxBlockMinutes)}},
@@ -674,25 +725,43 @@ var draftCaps = []Capability{
 		Params: []Param{{Key: "user_id", Label: "用户", Kind: "ref", Ref: "user", Required: true}}, plan: planUserDelete, exec: execUserDelete},
 }
 
-// catalog 返回某个来源可用的能力（后台分析只能读安全事件、提交封禁草稿）。
-func catalog(source string) []Capability {
+// catalog 返回某个权限范围（由 draftPolicy(origin).CapScope 映射）可用的能力。
+func catalog(scope string) []Capability {
+	if scope == "" {
+		return nil
+	}
 	var out []Capability
 	for _, list := range [][]Capability{readCaps, opReadCaps, driverReadCaps, draftCaps, opDraftCaps, driverDraftCaps, aiProfileCaps, observationEvidenceCaps, accountPolicyCaps, accountPlanCaps, protectionCaps, protectionTightenCaps, protectionPromotionCaps, workerPolicyCaps, edgeCapabilities()} {
 		for _, c := range list {
 			if c.Role == "" {
 				c.Role = "admin"
 			}
-			observationAllowed := source == "observation" && c.Name != "ai.profile.update" && (c.Kind == "draft" || c.Kind == "read" && containsStr([]string{"list_gates", "get_gate", "list_nodes", "list_presets", "get_kernel_diagnostics", "list_kernel_releases", "get_kernel_release_notes", "list_drivers", "get_driver", "get_observation_evidence"}, c.Name))
-			if len(c.Sources) == 0 && source == "dsh" || containsStr(c.Sources, source) || observationAllowed {
-				out = append(out, c)
+			switch scope {
+			case "laya_remediation":
+				if c.Name == "get_observation_evidence" || containsStr(c.Sources, "laya_remediation") {
+					out = append(out, c)
+				}
+			case "observation":
+				observationAllowed := c.Name != "ai.profile.update" && (c.Kind == "draft" || c.Kind == "read" && containsStr([]string{"list_gates", "get_gate", "list_nodes", "list_presets", "get_kernel_diagnostics", "list_kernel_releases", "get_kernel_release_notes", "list_drivers", "get_driver", "get_observation_evidence"}, c.Name))
+				if containsStr(c.Sources, "observation") || observationAllowed {
+					out = append(out, c)
+				}
+			case "dsh":
+				if len(c.Sources) == 0 || containsStr(c.Sources, "dsh") {
+					out = append(out, c)
+				}
+			default:
+				if containsStr(c.Sources, scope) {
+					out = append(out, c)
+				}
 			}
 		}
 	}
 	return out
 }
 
-func findCap(source, name string) (Capability, bool) {
-	for _, c := range catalog(source) {
+func findCap(scope, name string) (Capability, bool) {
+	for _, c := range catalog(scope) {
 		if c.Name == name {
 			return c, true
 		}

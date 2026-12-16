@@ -69,6 +69,31 @@ func Position(v int) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldEQ(FieldPosition, v))
 }
 
+// TopK applies equality check predicate on the "top_k" field. It's identical to TopKEQ.
+func TopK(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldTopK, v))
+}
+
+// ExploreRatioPct applies equality check predicate on the "explore_ratio_pct" field. It's identical to ExploreRatioPctEQ.
+func ExploreRatioPct(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldExploreRatioPct, v))
+}
+
+// ShadowMinUsers applies equality check predicate on the "shadow_min_users" field. It's identical to ShadowMinUsersEQ.
+func ShadowMinUsers(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldShadowMinUsers, v))
+}
+
+// AutoPromote applies equality check predicate on the "auto_promote" field. It's identical to AutoPromoteEQ.
+func AutoPromote(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldAutoPromote, v))
+}
+
+// AutoQuarantine applies equality check predicate on the "auto_quarantine" field. It's identical to AutoQuarantineEQ.
+func AutoQuarantine(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldAutoQuarantine, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldEQ(FieldCreatedAt, v))
@@ -222,6 +247,146 @@ func PositionLT(v int) predicate.EdgePool {
 // PositionLTE applies the LTE predicate on the "position" field.
 func PositionLTE(v int) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldLTE(FieldPosition, v))
+}
+
+// TopKEQ applies the EQ predicate on the "top_k" field.
+func TopKEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldTopK, v))
+}
+
+// TopKNEQ applies the NEQ predicate on the "top_k" field.
+func TopKNEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldTopK, v))
+}
+
+// TopKIn applies the In predicate on the "top_k" field.
+func TopKIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldIn(FieldTopK, vs...))
+}
+
+// TopKNotIn applies the NotIn predicate on the "top_k" field.
+func TopKNotIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNotIn(FieldTopK, vs...))
+}
+
+// TopKGT applies the GT predicate on the "top_k" field.
+func TopKGT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGT(FieldTopK, v))
+}
+
+// TopKGTE applies the GTE predicate on the "top_k" field.
+func TopKGTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGTE(FieldTopK, v))
+}
+
+// TopKLT applies the LT predicate on the "top_k" field.
+func TopKLT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLT(FieldTopK, v))
+}
+
+// TopKLTE applies the LTE predicate on the "top_k" field.
+func TopKLTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLTE(FieldTopK, v))
+}
+
+// ExploreRatioPctEQ applies the EQ predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldExploreRatioPct, v))
+}
+
+// ExploreRatioPctNEQ applies the NEQ predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctNEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldExploreRatioPct, v))
+}
+
+// ExploreRatioPctIn applies the In predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldIn(FieldExploreRatioPct, vs...))
+}
+
+// ExploreRatioPctNotIn applies the NotIn predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctNotIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNotIn(FieldExploreRatioPct, vs...))
+}
+
+// ExploreRatioPctGT applies the GT predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctGT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGT(FieldExploreRatioPct, v))
+}
+
+// ExploreRatioPctGTE applies the GTE predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctGTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGTE(FieldExploreRatioPct, v))
+}
+
+// ExploreRatioPctLT applies the LT predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctLT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLT(FieldExploreRatioPct, v))
+}
+
+// ExploreRatioPctLTE applies the LTE predicate on the "explore_ratio_pct" field.
+func ExploreRatioPctLTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLTE(FieldExploreRatioPct, v))
+}
+
+// ShadowMinUsersEQ applies the EQ predicate on the "shadow_min_users" field.
+func ShadowMinUsersEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldShadowMinUsers, v))
+}
+
+// ShadowMinUsersNEQ applies the NEQ predicate on the "shadow_min_users" field.
+func ShadowMinUsersNEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldShadowMinUsers, v))
+}
+
+// ShadowMinUsersIn applies the In predicate on the "shadow_min_users" field.
+func ShadowMinUsersIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldIn(FieldShadowMinUsers, vs...))
+}
+
+// ShadowMinUsersNotIn applies the NotIn predicate on the "shadow_min_users" field.
+func ShadowMinUsersNotIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNotIn(FieldShadowMinUsers, vs...))
+}
+
+// ShadowMinUsersGT applies the GT predicate on the "shadow_min_users" field.
+func ShadowMinUsersGT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGT(FieldShadowMinUsers, v))
+}
+
+// ShadowMinUsersGTE applies the GTE predicate on the "shadow_min_users" field.
+func ShadowMinUsersGTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGTE(FieldShadowMinUsers, v))
+}
+
+// ShadowMinUsersLT applies the LT predicate on the "shadow_min_users" field.
+func ShadowMinUsersLT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLT(FieldShadowMinUsers, v))
+}
+
+// ShadowMinUsersLTE applies the LTE predicate on the "shadow_min_users" field.
+func ShadowMinUsersLTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLTE(FieldShadowMinUsers, v))
+}
+
+// AutoPromoteEQ applies the EQ predicate on the "auto_promote" field.
+func AutoPromoteEQ(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldAutoPromote, v))
+}
+
+// AutoPromoteNEQ applies the NEQ predicate on the "auto_promote" field.
+func AutoPromoteNEQ(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldAutoPromote, v))
+}
+
+// AutoQuarantineEQ applies the EQ predicate on the "auto_quarantine" field.
+func AutoQuarantineEQ(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldAutoQuarantine, v))
+}
+
+// AutoQuarantineNEQ applies the NEQ predicate on the "auto_quarantine" field.
+func AutoQuarantineNEQ(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldAutoQuarantine, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

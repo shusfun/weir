@@ -20,6 +20,8 @@ const (
 	FieldPublicKey = "public_key"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
+	// FieldRole holds the string denoting the role field in the database.
+	FieldRole = "role"
 	// FieldPublicHost holds the string denoting the public_host field in the database.
 	FieldPublicHost = "public_host"
 	// FieldCenterURL holds the string denoting the center_url field in the database.
@@ -88,6 +90,7 @@ var Columns = []string{
 	FieldName,
 	FieldPublicKey,
 	FieldStatus,
+	FieldRole,
 	FieldPublicHost,
 	FieldCenterURL,
 	FieldVersion,
@@ -212,6 +215,32 @@ func StatusValidator(s Status) error {
 	}
 }
 
+// Role defines the type for the "role" enum field.
+type Role string
+
+// RoleGate is the default value of the Role enum.
+const DefaultRole = RoleGate
+
+// Role values.
+const (
+	RoleGate  Role = "gate"
+	RoleScout Role = "scout"
+)
+
+func (r Role) String() string {
+	return string(r)
+}
+
+// RoleValidator is a validator for the "role" field enum values. It is called by the builders before save.
+func RoleValidator(r Role) error {
+	switch r {
+	case RoleGate, RoleScout:
+		return nil
+	default:
+		return fmt.Errorf("gate: invalid enum value for role field: %q", r)
+	}
+}
+
 // OrderOption defines the ordering options for the Gate queries.
 type OrderOption func(*sql.Selector)
 
@@ -233,6 +262,11 @@ func ByPublicKey(opts ...sql.OrderTermOption) OrderOption {
 // ByStatus orders the results by the status field.
 func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStatus, opts...).ToFunc()
+}
+
+// ByRole orders the results by the role field.
+func ByRole(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRole, opts...).ToFunc()
 }
 
 // ByPublicHost orders the results by the public_host field.

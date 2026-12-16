@@ -9,7 +9,6 @@ import (
 
 	"github.com/shusfun/weir/internal/geoip"
 	"github.com/shusfun/weir/internal/store/ent"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 func TestSubscriptionPlacesAndCandidateNames(t *testing.T) {
@@ -105,12 +104,12 @@ func TestSubscriptionTransportTagsForDefaultDirectNodeNames(t *testing.T) {
 	jpClone := *jpXHTTP
 	es := []subscriptionEntry{
 		{gate: hk, node: base},
-		{gate: hk, node: hkWS, exit: &ent.Exit{Kind: "freedom"}, edge: &contracts.EdgePoolEntry{Label: "入口甲"}},
+		{gate: hk, node: hkWS, exit: &ent.Exit{Kind: "freedom"}, candidate: &ent.EdgeCandidate{Label: "入口甲"}},
 		{gate: hk, node: hkCustom},
 		{gate: hk, node: hkWS, chain: &ent.Chain{}, exit: &ent.Exit{Kind: "freedom"}},
 		{gate: jp, node: jpXHTTP},
-		{gate: jp, node: &jpClone, edge: &contracts.EdgePoolEntry{Label: "入口乙"}},
-		{gate: jp, node: jpXHTTP, edge: &contracts.EdgePoolEntry{Label: "入口丙"}},
+		{gate: jp, node: &jpClone, candidate: &ent.EdgeCandidate{Label: "入口乙"}},
+		{gate: jp, node: jpXHTTP, candidate: &ent.EdgeCandidate{Label: "入口丙"}},
 	}
 	assertNames := func(es []subscriptionEntry, want []string) {
 		t.Helper()
@@ -129,7 +128,7 @@ func TestSubscriptionTransportTagsForDefaultDirectNodeNames(t *testing.T) {
 	})
 	a := &ent.Node{Protocol: "vless", Network: "grpc"}
 	b := &ent.Node{Protocol: "vless", Network: "grpc"}
-	assertNames([]subscriptionEntry{{gate: hk, node: a}, {gate: hk, node: a, edge: &contracts.EdgePoolEntry{Label: "备用"}}, {gate: hk, node: b}},
+	assertNames([]subscriptionEntry{{gate: hk, node: a}, {gate: hk, node: a, candidate: &ent.EdgeCandidate{Label: "备用"}}, {gate: hk, node: b}},
 		[]string{"🇭🇰 香港 · 港线 · gRPC 01", "🇭🇰 香港 · 港线 · gRPC · 备用", "🇭🇰 香港 · 港线 · gRPC 02"})
 	assertNames([]subscriptionEntry{{gate: hk, node: a}, {gate: hk, node: hkCustom}, {gate: hk, node: b, chain: &ent.Chain{}}},
 		[]string{"🇭🇰 香港 · 港线 01", "🇭🇰 香港 · 手动命名", "🇭🇰 香港 · 港线 02"})

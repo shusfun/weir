@@ -68,7 +68,15 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 	if err != nil {
 		return out, err
 	}
+	efPlan, err := parseEdgeFrontPlan(cfg, bridges)
+	if err != nil {
+		return out, err
+	}
 	inbounds, tagToID, keyToCred, err := toInbounds(cfg, opt)
+	if err != nil {
+		return out, err
+	}
+	inbounds, edgeBackends, err := applyEdgeFrontInbounds(inbounds, cfg.Inbounds, efPlan)
 	if err != nil {
 		return out, err
 	}
@@ -96,7 +104,14 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 	}
 	ports := map[int]bool{}
 	for _, in := range cfg.Inbounds {
-		ports[in.Port] = true
+		if spec, ok := efPlan.byNode[in.ID]; ok {
+			ports[spec.BackendPort] = true
+		} else {
+			ports[in.Port] = true
+		}
+	}
+	for p := range edgeBackends {
+		ports[p] = true
 	}
 	for _, b := range bridges {
 		ports[b.plan.Port] = true
@@ -190,7 +205,7 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 		if err != nil {
 			return out, err
 		}
-		body, err := render(*d, v, stats, ports, opt)
+		body, err := renderWithEdgeBackends(*d, v, stats, ports, edgeBackends, opt)
 		if err != nil {
 			return out, err
 		}
@@ -237,6 +252,10 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 
 // render 渲染驱动模板，按 strip 删字段，做强制检查，输出缩进的 JSON。
 func render(d Driver, v view, stats int, ports map[int]bool, opt Options) ([]byte, error) {
+	return renderWithEdgeBackends(d, v, stats, ports, nil, opt)
+}
+
+func renderWithEdgeBackends(d Driver, v view, stats int, ports, edgeBackends map[int]bool, opt Options) ([]byte, error) {
 	doc, err := renderTemplate(d.Templates, "root", v.vars(stats))
 	if err != nil {
 		return nil, fmt.Errorf("%s 驱动 %s：%w", d.Kernel, d.Name, err)
@@ -253,7 +272,7 @@ func render(d Driver, v view, stats int, ports map[int]bool, opt Options) ([]byt
 	for _, path := range d.Strip {
 		strip(tree, splitPath(path))
 	}
-	if err = enforce(d.Kernel, tree, stats, ports, opt.CertDir); err != nil {
+	if err = enforce(d.Kernel, tree, stats, ports, edgeBackends, opt.CertDir); err != nil {
 		return nil, fmt.Errorf("%s 驱动 %s 生成的配置不安全：%w", d.Kernel, d.Name, err)
 	}
 	return json.MarshalIndent(tree, "", "  ")
@@ -282,7 +301,7 @@ func num(v any) (int, bool) {
 
 // enforce：统计 / API 只监听回环且用分配的端口；对外监听只用分配给节点的端口；证书只用托管目录；
 // 不允许写日志文件或打开其他管理接口。
-func enforce(kernel string, tree any, stats int, ports map[int]bool, certDir string) error {
+func enforce(kernel string, tree any, stats int, ports, edgeBackends map[int]bool, certDir string) error {
 	root, ok := tree.(map[string]any)
 	if !ok {
 		return errors.New("配置顶层必须是对象")
@@ -295,12 +314,21 @@ func enforce(kernel string, tree any, stats int, ports map[int]bool, certDir str
 	case "mihomo":
 		return validateMihomoBridgeConfig(root, ports)
 	case "xray":
-		if log, ok := root["log"].(map[string]any); ok {
-			for _, k := range []string{"access", "error"} {
-				if s, _ := log[k].(string); s != "" && s != "none" {
-					return errors.New("不允许把日志写到文件")
-				}
+		if hasTrustedXFFKey(root) {
+			return errors.New("严禁启用 trustedXForwardedFor")
+		}
+		logCfg, ok := root["log"].(map[string]any)
+		if !ok {
+			return errors.New("Xray 日志配置缺失，必须设置 log.access 为 none")
+		}
+		if access, _ := logCfg["access"].(string); access != "none" {
+			if access != "" {
+				return errors.New("不允许把日志写到文件（log.access 必须为 none）")
 			}
+			return errors.New("Xray 日志配置必须设置 log.access 为 none")
+		}
+		if errLog, _ := logCfg["error"].(string); errLog != "" && errLog != "none" {
+			return errors.New("不允许把日志写到文件")
 		}
 		for _, x := range inbounds {
 			in, _ := x.(map[string]any)
@@ -314,6 +342,17 @@ func enforce(kernel string, tree any, stats int, ports map[int]bool, certDir str
 			}
 			if port < 1 || port > 65535 {
 				return fmt.Errorf("invalid inbound port: %v", in["port"])
+			}
+			if edgeBackends[port] {
+				if !isLoopback(listen) {
+					return fmt.Errorf("edgefront 回环后端端口 %d 必须只监听回环地址", port)
+				}
+				if stream, _ := in["streamSettings"].(map[string]any); stream != nil {
+					if sec, _ := stream["security"].(string); sec != "" && sec != "none" {
+						return fmt.Errorf("edgefront 回环后端端口 %d 必须使用 security=none", port)
+					}
+				}
+				continue
 			}
 			if !ports[port] {
 				return fmt.Errorf("入站监听了没有分配的端口 %v", in["port"])

@@ -15,6 +15,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/laya"
 )
 
@@ -37,6 +38,7 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.PUT("/gates/:id/traffic", s.putGateTraffic)
 	admin.POST("/gates/:id/update", s.updateGateRelease)
 	admin.GET("/gates/:id/config", s.previewGateConfig)
+	admin.GET("/gates/:id/check-port", s.checkGatePort)
 	admin.GET("/assets/summary", s.assetSummaryHandler)
 }
 
@@ -54,7 +56,7 @@ func gateView(g *ent.Gate) gin.H {
 	}
 	view := gin.H{
 		"object_state": gateObjectState(g),
-		"id":           g.ID, "name": g.Name, "status": g.Status, "online": online, "last_seen_at": g.LastSeenAt,
+		"id":           g.ID, "name": g.Name, "role": contracts.EffectiveGateRole(string(g.Role)), "status": g.Status, "online": online, "last_seen_at": g.LastSeenAt,
 		"public_host": g.PublicHost, "version": g.Version, "hostname": g.Hostname, "arch": g.Arch,
 		"config_revision": g.ConfigRevision, "applied_revision": g.AppliedRevision, "state": state,
 		"last_error": g.LastError, "kernels_running": g.KernelsRunning, "kernel_pins": g.KernelPins,
@@ -197,6 +199,9 @@ func (s *Server) listGates(c *gin.Context) {
 	out := make([]gin.H, 0, len(items))
 	for _, g := range items {
 		view := gateView(g)
+		if owners, oErr := s.gatePortOwnersDB(ctx, s.Store.Ent, g); oErr == nil {
+			view["listening_ports"] = projectListeningPorts(g, owners)
+		}
 		view["cf_dns_hostname"] = cf.Records[g.ID].Hostname
 		view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 		view["laya"] = layaSummaries[g.ID]
@@ -221,6 +226,9 @@ func (s *Server) getGate(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	view := gateView(g)
+	if owners, oErr := s.gatePortOwnersDB(ctx, s.Store.Ent, g); oErr == nil {
+		view["listening_ports"] = projectListeningPorts(g, owners)
+	}
 	view["cf_dns_hostname"] = s.gateCFDNSHostname(ctx, g.ID)
 	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
@@ -240,6 +248,7 @@ func (s *Server) getGate(c *gin.Context) {
 func (s *Server) inviteGate(c *gin.Context) {
 	var req struct {
 		Name string `json:"name"`
+		Role string `json:"role"`
 	}
 	if !bind(c, &req) {
 		return
@@ -249,6 +258,12 @@ func (s *Server) inviteGate(c *gin.Context) {
 		failure(c, 400, "invalid_name")
 		return
 	}
+	reqRole := strings.TrimSpace(req.Role)
+	if !contracts.ValidGateRole(reqRole) {
+		failure(c, 400, "invalid_gate_role")
+		return
+	}
+	role := contracts.EffectiveGateRole(reqRole)
 	origin, err := s.siteOriginChecked(c)
 	if err != nil {
 		failInternal(c, 503, "origin_unavailable", err)
@@ -258,7 +273,7 @@ func (s *Server) inviteGate(c *gin.Context) {
 		failure(c, 409, "center_origin_required")
 		return
 	}
-	token, err := s.newInvite(c.Request.Context(), name)
+	token, err := s.newInviteWithRole(c.Request.Context(), name, role)
 	if err != nil {
 		failInternal(c, 503, "invite_unavailable", err)
 		return
@@ -269,9 +284,13 @@ func (s *Server) inviteGate(c *gin.Context) {
 	if m := s.installMirrors(c.Request.Context()); m != "" {
 		env = "WEIR_GITHUB_MIRRORS=" + shellQuote(m) + " "
 	}
-	command := gateInstallCommand(origin+"/install/gate.sh", token, env, "--token "+shellQuote(token))
+	extraArgs := "--token " + shellQuote(token)
+	if role == contracts.GateRoleScout {
+		extraArgs += " --role scout"
+	}
+	command := gateInstallCommand(origin+"/install/gate.sh", token, env, extraArgs)
 	// pairing 是凭证的摘要：页面用它查配对进度，凭证本身不出现在网址里
-	c.JSON(201, gin.H{"token": token, "command": command, "expires_in": 3600, "pairing": digest(token)})
+	c.JSON(201, gin.H{"token": token, "command": command, "expires_in": 3600, "pairing": digest(token), "role": role})
 }
 
 // pairingStatus 按凭证摘要查「复制安装命令」的配对进度：waiting（命令还没执行）→ paired（已配对，等第一次心跳）
@@ -323,6 +342,14 @@ func (s *Server) updateGate(c *gin.Context) {
 	}
 	upd := g.Update()
 	configChanged := false
+	if rawRole, hasRole := req["role"]; hasRole && strings.TrimSpace(string(rawRole)) != "null" {
+		var nextRole string
+		if json.Unmarshal(rawRole, &nextRole) != nil || !contracts.ValidGateRole(strings.TrimSpace(nextRole)) ||
+			contracts.EffectiveGateRole(strings.TrimSpace(nextRole)) != contracts.EffectiveGateRole(string(g.Role)) {
+			failure(c, 409, "gate_role_immutable")
+			return
+		}
+	}
 	if rawName, hasName := req["name"]; hasName {
 		var name string
 		if json.Unmarshal(rawName, &name) != nil {
@@ -436,6 +463,9 @@ func (s *Server) updateGate(c *gin.Context) {
 		return
 	}
 	view := gateView(g)
+	if owners, oErr := s.gatePortOwnersDB(c.Request.Context(), s.Store.Ent, g); oErr == nil {
+		view["listening_ports"] = projectListeningPorts(g, owners)
+	}
 	gateAssetAdminFields(view, g)
 	c.JSON(200, view)
 }
@@ -476,4 +506,41 @@ func (s *Server) previewGateConfig(c *gin.Context) {
 		return
 	}
 	c.JSON(200, cfg)
+}
+
+func (s *Server) checkGatePort(c *gin.Context) {
+	g, ok := s.gateParam(c)
+	if !ok {
+		return
+	}
+	if g.Role == gate.RoleScout {
+		failure(c, 400, "scout_gate_cannot_host_nodes")
+		return
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(c.Query("port")))
+	if err != nil || port < 1 || port > 65535 {
+		failure(c, 400, "invalid_port")
+		return
+	}
+	var self int
+	if rawSelf := strings.TrimSpace(c.Query("node_id")); rawSelf != "" {
+		v, selfErr := strconv.Atoi(rawSelf)
+		if selfErr != nil || v < 0 {
+			failure(c, 400, "invalid_node_id")
+			return
+		}
+		self = v
+	}
+	ctx := c.Request.Context()
+	if err := s.checkPort(ctx, g, port, self); err != nil {
+		code := err.Error()
+		switch code {
+		case "invalid_port", "port_in_use", "port_in_use_on_gate":
+			c.JSON(200, gin.H{"available": false, "port": port, "code": code, "reason": code})
+		default:
+			failInternal(c, 500, "check_port_failed", err)
+		}
+		return
+	}
+	c.JSON(200, gin.H{"available": true, "port": port})
 }

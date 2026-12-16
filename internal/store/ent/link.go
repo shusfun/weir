@@ -24,6 +24,10 @@ type Link struct {
 	Name string `json:"name,omitempty"`
 	// Token holds the value of the "token" field.
 	Token string `json:"token,omitempty"`
+	// LastBucketID holds the value of the "last_bucket_id" field.
+	LastBucketID string `json:"last_bucket_id,omitempty"`
+	// EdgeLinkTag holds the value of the "edge_link_tag" field.
+	EdgeLinkTag *string `json:"edge_link_tag,omitempty"`
 	// AllNodes holds the value of the "all_nodes" field.
 	AllNodes bool `json:"all_nodes,omitempty"`
 	// NodeIds holds the value of the "node_ids" field.
@@ -56,7 +60,7 @@ func (*Link) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case link.FieldID, link.FieldUserID, link.FieldUsed:
 			values[i] = new(sql.NullInt64)
-		case link.FieldName, link.FieldToken:
+		case link.FieldName, link.FieldToken, link.FieldLastBucketID, link.FieldEdgeLinkTag:
 			values[i] = new(sql.NullString)
 		case link.FieldLastUsedAt, link.FieldStartsAt, link.FieldEndsAt, link.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -98,6 +102,19 @@ func (_m *Link) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field token", values[i])
 			} else if value.Valid {
 				_m.Token = value.String
+			}
+		case link.FieldLastBucketID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field last_bucket_id", values[i])
+			} else if value.Valid {
+				_m.LastBucketID = value.String
+			}
+		case link.FieldEdgeLinkTag:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field edge_link_tag", values[i])
+			} else if value.Valid {
+				_m.EdgeLinkTag = new(string)
+				*_m.EdgeLinkTag = value.String
 			}
 		case link.FieldAllNodes:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -204,6 +221,14 @@ func (_m *Link) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("token=")
 	builder.WriteString(_m.Token)
+	builder.WriteString(", ")
+	builder.WriteString("last_bucket_id=")
+	builder.WriteString(_m.LastBucketID)
+	builder.WriteString(", ")
+	if v := _m.EdgeLinkTag; v != nil {
+		builder.WriteString("edge_link_tag=")
+		builder.WriteString(*v)
+	}
 	builder.WriteString(", ")
 	builder.WriteString("all_nodes=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AllNodes))

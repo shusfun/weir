@@ -27,6 +27,7 @@ type GateConfig struct {
 	Bridges     []OutboundBridge              `json:"bridges,omitempty"`
 	Observers   map[string]ConnectionObserver `json:"observers,omitempty"`
 	BrowserTest *BrowserTestPlan              `json:"browser_test,omitempty"`
+	EdgeFront   *EdgeFrontConfig              `json:"edge_front,omitempty"`
 	// ExecutionOnly 为真时，这份正文只携带额度等执行状态，不能当作内核配置应用。
 	// CertOnly 为真时只同步证书文件，不应用内核配置、不推进已应用版本。
 	ExecutionOnly   bool  `json:"execution_only,omitempty"`

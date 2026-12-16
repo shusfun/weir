@@ -42,6 +42,7 @@ func (s *Server) gateRoutes(ready, auth, admin *gin.RouterGroup) {
 	a.GET("/kernels/:kernel/:version", s.agentKernel)
 	a.GET("/kernel-assets/:kernel/:version", s.agentKernelArchive)
 	a.GET("/release/:version", s.agentRelease)
+	a.GET("/netbucket/:family", s.agentNetbucket)
 	a.GET("/certs/:id", s.agentCert)
 	a.POST("/panel-secret", s.agentPanelSecret)
 	a.GET("/uploads/:id", s.agentUploadState)
@@ -330,7 +331,7 @@ func (s *Server) agentKernel(c *gin.Context) {
 		failure(c, 404, "kernel_not_found")
 		return
 	}
-	s.distributeContent(c, func(context.Context) (*os.File, error) {
+	s.distributeContentScope(c, distScopeKernel, func(context.Context) (*os.File, error) {
 		file, sum, err := s.kernelCache().OpenVerified(kernel, c.Param("version"), g.Arch)
 		if err != nil {
 			failure(c, 404, "kernel_not_found")
@@ -367,24 +368,23 @@ func selfSHA256() (string, string, error) {
 	return exe, selfDigest.sum, selfDigest.err
 }
 
-// agentRelease 把与中心同版本的程序提供给 Gate 自更新；不同架构的从 GitHub Release 取（见 gate_release.go）。
+// agentRelease 把与中心同版本的程序提供给 Gate 自更新；异构未就绪立即返 503 asset_preparing（不进分发槽）。
 func (s *Server) agentRelease(c *gin.Context) {
 	g := gateFrom(c)
 	if c.Param("version") != buildinfo.Version {
 		failure(c, 404, "release_unavailable")
 		return
 	}
-	exe, sum, err := s.gateProgram(c.Request.Context(), g.Arch)
+	exe, sum, _, err := s.ensurePreparedGateProgram(c.Request.Context(), g.Arch)
 	if err != nil {
-		if errors.Is(err, errReleaseDownloading) {
-			c.Header("Retry-After", itoa(distributionRetryAfterSeconds))
-			failDetail(c, http.StatusServiceUnavailable, "release_downloading", err.Error(), nil)
+		if errors.Is(err, errAssetPreparing) {
+			respondAssetPreparing(c)
 			return
 		}
 		failDetail(c, 503, "release_unavailable", err.Error(), nil)
 		return
 	}
-	s.distributeContent(c, func(context.Context) (*os.File, error) {
+	s.distributeContentScope(c, distScopeRelease, func(context.Context) (*os.File, error) {
 		f, err := os.Open(exe)
 		if err != nil {
 			return nil, err

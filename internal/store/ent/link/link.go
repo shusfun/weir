@@ -19,6 +19,10 @@ const (
 	FieldName = "name"
 	// FieldToken holds the string denoting the token field in the database.
 	FieldToken = "token"
+	// FieldLastBucketID holds the string denoting the last_bucket_id field in the database.
+	FieldLastBucketID = "last_bucket_id"
+	// FieldEdgeLinkTag holds the string denoting the edge_link_tag field in the database.
+	FieldEdgeLinkTag = "edge_link_tag"
 	// FieldAllNodes holds the string denoting the all_nodes field in the database.
 	FieldAllNodes = "all_nodes"
 	// FieldNodeIds holds the string denoting the node_ids field in the database.
@@ -47,6 +51,8 @@ var Columns = []string{
 	FieldUserID,
 	FieldName,
 	FieldToken,
+	FieldLastBucketID,
+	FieldEdgeLinkTag,
 	FieldAllNodes,
 	FieldNodeIds,
 	FieldChainIds,
@@ -73,6 +79,12 @@ var (
 	DefaultName string
 	// NameValidator is a validator for the "name" field. It is called by the builders before save.
 	NameValidator func(string) error
+	// DefaultLastBucketID holds the default value on creation for the "last_bucket_id" field.
+	DefaultLastBucketID string
+	// LastBucketIDValidator is a validator for the "last_bucket_id" field. It is called by the builders before save.
+	LastBucketIDValidator func(string) error
+	// EdgeLinkTagValidator is a validator for the "edge_link_tag" field. It is called by the builders before save.
+	EdgeLinkTagValidator func(string) error
 	// DefaultAllNodes holds the default value on creation for the "all_nodes" field.
 	DefaultAllNodes bool
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
@@ -104,6 +116,16 @@ func ByName(opts ...sql.OrderTermOption) OrderOption {
 // ByToken orders the results by the token field.
 func ByToken(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldToken, opts...).ToFunc()
+}
+
+// ByLastBucketID orders the results by the last_bucket_id field.
+func ByLastBucketID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastBucketID, opts...).ToFunc()
+}
+
+// ByEdgeLinkTag orders the results by the edge_link_tag field.
+func ByEdgeLinkTag(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEdgeLinkTag, opts...).ToFunc()
 }
 
 // ByAllNodes orders the results by the all_nodes field.

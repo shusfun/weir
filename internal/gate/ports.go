@@ -122,13 +122,37 @@ func processName(procRoot string, pid int) string {
 	return strings.TrimSpace(string(b))
 }
 
-// conflicts 返回 want 中被「非本项目内核」进程占用的第一个端口；ours 是本项目内核的 PID。
-func conflicts(want []int, pids map[int][]int, ours map[int]bool) int {
+// conflicts 返回 want 中被「非本项目内核且非精确豁免自身重绑端口」进程占用的第一个端口；
+// ours 是本项目托管内核的 PID（绝不包含 Helper 自身的 os.Getpid()），
+// exemptSelf 仅包含本次 Apply 需要由 Helper 自身重新绑定的精确端口集合（如 edgefront 已有监听端口）。
+func conflicts(want []int, pids map[int][]int, ours map[int]bool, exemptSelf ...map[int]bool) int {
+	var merged map[int]bool
+	for _, set := range exemptSelf {
+		if len(set) == 0 {
+			continue
+		}
+		if merged == nil {
+			merged = make(map[int]bool, len(set))
+		}
+		for port, ok := range set {
+			if ok {
+				merged[port] = true
+			}
+		}
+	}
+	return conflictsForSelf(want, pids, ours, os.Getpid(), merged)
+}
+
+func conflictsForSelf(want []int, pids map[int][]int, ours map[int]bool, selfPID int, exemptSelfPorts map[int]bool) int {
 	for _, port := range want {
 		for _, pid := range pids[port] {
-			if !ours[pid] {
-				return port
+			if ours[pid] {
+				continue
 			}
+			if selfPID > 0 && pid == selfPID && exemptSelfPorts[port] {
+				continue
+			}
+			return port
 		}
 	}
 	return 0

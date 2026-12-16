@@ -76,36 +76,59 @@ func (o *opSpec) reqBody(args map[string]any) map[string]any {
 	return out
 }
 
-// pendingRefs 是引用了前面步骤新建对象（"$名字"）的参数：这些对象确认时才存在。
-func pendingRefs(params []Param, args map[string]any) []string {
-	var out []string
-	isRef := func(v any) bool { s, ok := v.(string); return ok && strings.HasPrefix(s, "$") }
+type aliasRef struct {
+	Key   string
+	Alias string
+	Kind  string
+}
+
+// stepAliasRefs 提取步骤参数中全部 "$名字" / "node:$名字" / "chain:$名字" 依赖引用。
+func stepAliasRefs(params []Param, args map[string]any) []aliasRef {
+	var out []aliasRef
+	add := func(key, alias, kind string) {
+		if alias != "" {
+			out = append(out, aliasRef{Key: key, Alias: alias, Kind: kind})
+		}
+	}
 	for _, pa := range params {
-		switch v := args[pa.Key]; pa.Kind {
+		v, exists := args[pa.Key]
+		if !exists || v == nil {
+			continue
+		}
+		switch pa.Kind {
 		case "ref":
-			if isRef(v) {
-				out = append(out, pa.Key)
+			if str, ok := v.(string); ok {
+				if alias, isRef := strings.CutPrefix(strings.TrimSpace(str), "$"); isRef {
+					add(pa.Key, alias, pa.Ref)
+				}
 			}
-		case "string":
-			if pa.TagRef && isRef(v) {
-				out = append(out, pa.Key)
-			} else if pa.MemberRefs {
-				if str, ok := v.(string); ok {
-					for _, tok := range strings.Split(str, ",") {
-						tok = strings.TrimSpace(tok)
-						if strings.HasPrefix(tok, "node:$") || strings.HasPrefix(tok, "chain:$") {
-							out = append(out, pa.Key)
-							break
+		case "refs":
+			if list, ok := v.([]any); ok {
+				for _, item := range list {
+					if str, ok := item.(string); ok {
+						if alias, isRef := strings.CutPrefix(strings.TrimSpace(str), "$"); isRef {
+							add(pa.Key, alias, pa.Ref)
 						}
 					}
 				}
 			}
-		case "refs":
-			list, _ := v.([]any)
-			for _, item := range list {
-				if isRef(item) {
-					out = append(out, pa.Key)
-					break
+		case "string":
+			str, ok := v.(string)
+			if !ok {
+				continue
+			}
+			if pa.TagRef {
+				if alias, isRef := strings.CutPrefix(strings.TrimSpace(str), "$"); isRef {
+					add(pa.Key, alias, "exit")
+				}
+			} else if pa.MemberRefs {
+				for _, tok := range strings.Split(str, ",") {
+					tok = strings.TrimSpace(tok)
+					if alias, isRef := strings.CutPrefix(tok, "node:$"); isRef {
+						add(pa.Key, alias, "node")
+					} else if alias, isRef := strings.CutPrefix(tok, "chain:$"); isRef {
+						add(pa.Key, alias, "chain")
+					}
 				}
 			}
 		}
@@ -113,41 +136,86 @@ func pendingRefs(params []Param, args map[string]any) []string {
 	return out
 }
 
-// resolveRefs 把引用参数里的 "$名字" 换成执行时新建对象的编号；其他参数原样保留。
-func resolveRefs(x *execCtx, params []Param, args map[string]any) map[string]any {
+// pendingRefs 是引用了前面步骤新建对象（"$名字"）的参数：这些对象确认时才存在。
+func pendingRefs(params []Param, args map[string]any) []string {
+	var out []string
+	for _, ref := range stepAliasRefs(params, args) {
+		if !containsStr(out, ref.Key) {
+			out = append(out, ref.Key)
+		}
+	}
+	return out
+}
+
+// resolveStepArgs 统一解析参数里的 "$名字" / "node:$名字" / "chain:$名字"；
+// 存在未定义或尚未创建的别名时明确报错，绝不透传原始 "$..." 字符串。
+func resolveStepArgs(x *execCtx, params []Param, args map[string]any) (map[string]any, error) {
 	out := make(map[string]any, len(args))
 	for k, v := range args {
 		out[k] = v
 	}
-	sub := func(v any) any {
-		if s, ok := v.(string); ok && strings.HasPrefix(s, "$") {
-			if id, ok := x.created[s[1:]]; ok {
-				return float64(id)
+	lookupID := func(alias string) (int, error) {
+		if x == nil || x.created == nil {
+			return 0, fmt.Errorf("引用了未定义别名 $%s", alias)
+		}
+		id, ok := x.created[alias]
+		if !ok {
+			return 0, fmt.Errorf("引用了未定义别名 $%s", alias)
+		}
+		return id, nil
+	}
+	sub := func(v any) (any, error) {
+		if s, ok := v.(string); ok {
+			if alias, isRef := strings.CutPrefix(strings.TrimSpace(s), "$"); isRef {
+				id, err := lookupID(alias)
+				if err != nil {
+					return nil, err
+				}
+				return float64(id), nil
 			}
 		}
-		return v
+		return v, nil
 	}
 	for _, pa := range params {
 		switch v := out[pa.Key]; pa.Kind {
 		case "ref":
-			out[pa.Key] = sub(v)
+			nv, err := sub(v)
+			if err != nil {
+				return nil, fmt.Errorf("参数 %s：%w", pa.Key, err)
+			}
+			out[pa.Key] = nv
 		case "string":
-			if str, ok := v.(string); ok && pa.TagRef && strings.HasPrefix(str, "$") {
-				if tag, ok := x.tags[str[1:]]; ok {
+			str, ok := v.(string)
+			if !ok {
+				continue
+			}
+			if pa.TagRef {
+				if alias, isRef := strings.CutPrefix(strings.TrimSpace(str), "$"); isRef {
+					if x == nil || x.tags == nil {
+						return nil, fmt.Errorf("参数 %s：引用了未定义别名 $%s", pa.Key, alias)
+					}
+					tag, ok := x.tags[alias]
+					if !ok {
+						return nil, fmt.Errorf("参数 %s：引用了未定义别名 $%s", pa.Key, alias)
+					}
 					out[pa.Key] = tag
 				}
-			} else if ok && pa.MemberRefs {
+			} else if pa.MemberRefs {
 				parts := strings.Split(str, ",")
 				for i, part := range parts {
 					tok := strings.TrimSpace(part)
 					if alias, has := strings.CutPrefix(tok, "node:$"); has {
-						if id, ok := x.created[alias]; ok {
-							parts[i] = "node:" + itoa(id)
+						id, err := lookupID(alias)
+						if err != nil {
+							return nil, fmt.Errorf("参数 %s：%w", pa.Key, err)
 						}
+						parts[i] = "node:" + itoa(id)
 					} else if alias, has := strings.CutPrefix(tok, "chain:$"); has {
-						if id, ok := x.created[alias]; ok {
-							parts[i] = "chain:" + itoa(id)
+						id, err := lookupID(alias)
+						if err != nil {
+							return nil, fmt.Errorf("参数 %s：%w", pa.Key, err)
 						}
+						parts[i] = "chain:" + itoa(id)
 					}
 				}
 				out[pa.Key] = strings.Join(parts, ",")
@@ -156,13 +224,17 @@ func resolveRefs(x *execCtx, params []Param, args map[string]any) map[string]any
 			if list, ok := v.([]any); ok {
 				ids := make([]any, len(list))
 				for i, item := range list {
-					ids[i] = sub(item)
+					nv, err := sub(item)
+					if err != nil {
+						return nil, fmt.Errorf("参数 %s：%w", pa.Key, err)
+					}
+					ids[i] = nv
 				}
 				out[pa.Key] = ids
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func paramByKey(params []Param, key string) (Param, bool) {
@@ -388,7 +460,10 @@ func planOp(c Capability) func(ctx context.Context, s *Server, p *planCtx, st *D
 func execOp(c Capability) func(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
 	return func(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
 		o := c.op
-		args := resolveRefs(x, c.Params, st.Args)
+		args, err := resolveStepArgs(x, c.Params, st.Args)
+		if err != nil {
+			return nil, err
+		}
 		var before map[string]any
 		if o.load != nil {
 			var err error

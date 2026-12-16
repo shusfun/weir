@@ -51,6 +51,7 @@ type ApplyRequest struct {
 	TraceID      string                     `json:"trace_id,omitempty"`
 	Firewall     *contracts.FirewallPlan    `json:"firewall,omitempty"`
 	BrowserTest  *contracts.BrowserTestPlan `json:"browser_test,omitempty"`
+	EdgeFront    *contracts.EdgeFrontConfig `json:"edge_front,omitempty"`
 }
 
 type ApplyResult struct {
@@ -79,10 +80,13 @@ type HelperStatus struct {
 
 // Helper 是以 root 运行的辅助程序。只提供白名单接口，不执行任意命令或任意路径。
 type Helper struct {
-	probe            *browsertest.Server
-	probePlan        *contracts.BrowserTestPlan
-	probeCertificate string
-	laya             layaHelperState
+	probe               *browsertest.Server
+	probePlan           *contracts.BrowserTestPlan
+	probeCertificate    string
+	edgeFront           *edgeFrontService
+	edgeFrontCfg        *contracts.EdgeFrontConfig
+	edgeFrontListenHost string
+	laya                layaHelperState
 	resourceMu       sync.RWMutex
 	resourceHost     *contracts.HostSample
 	P                Paths
@@ -104,7 +108,8 @@ type Helper struct {
 	fwMu         sync.Mutex
 	fw           *contracts.FirewallStatus
 	fwAt         time.Time
-	firewallExec firewallRunner
+	firewallExec        firewallRunner
+	listeningFn         func(string) ([]contracts.ListeningPort, map[int][]int)
 	// 内核启停事件。读不到 PID 或断连数时字段省略，页面显示未知。
 	eventsMu sync.Mutex
 	events   []contracts.KernelEvent
@@ -116,6 +121,13 @@ func NewHelper(p Paths) *Helper {
 		h.noteKernel(name, kind, "", kind, pid, nil)
 	}
 	return h
+}
+
+func (h *Helper) listPorts() ([]contracts.ListeningPort, map[int][]int) {
+	if h.listeningFn != nil {
+		return h.listeningFn(h.ProcRoot)
+	}
+	return listening(h.ProcRoot)
 }
 
 func (h *Helper) pointer(name string) string {
@@ -133,7 +145,7 @@ func (h *Helper) setPointer(name, version string) error {
 
 // Boot 在辅助程序启动时按磁盘上已生效的配置拉起内核（Agent 未连上中心也能继续服务）。
 func (h *Helper) Boot() {
-	if h.disabled() {
+	if h.disabled() || h.isScout() {
 		return
 	}
 	if err := h.bootFirewall(); err != nil {
@@ -154,13 +166,25 @@ func (h *Helper) Boot() {
 			}
 		}
 	}
+	if err := h.bootEdgeFront(); err != nil {
+		log.Printf("edgefront boot failed, managed kernels remain stopped: %v", err)
+		h.stopManagedKernels()
+		return
+	}
 }
 
 func (h *Helper) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /kernel", h.installKernel)
 	mux.HandleFunc("POST /apply", h.apply)
-	mux.HandleFunc("POST /disable", h.disable)
+	mux.HandleFunc("POST /disable", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.closeEdgeFront()
+		h.mu.Unlock()
+		h.disable(w, r)
+	})
+	mux.HandleFunc("POST /edgefront/obs/drain", h.edgeFrontDrainObs)
+	mux.HandleFunc("POST /edgefront/netbucket/reload", h.edgeFrontReloadNetbucket)
 	mux.HandleFunc("GET /status", h.status)
 	mux.HandleFunc("POST /restart", h.restart)
 	mux.HandleFunc("POST /cert", h.cert)
@@ -268,10 +292,10 @@ func (h *Helper) setCenter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, ApplyResult{Error: "invalid center"})
 		return
 	}
-	cfg, err := LoadConfig(h.P.Config)
+	cfg, err := loadStoredConfig(h.P.Config)
 	if err == nil {
 		cfg.Center = strings.TrimRight(req.Center, "/")
-		err = saveConfig(h.P.Config, cfg, h.P.RunAs)
+		err = saveStoredConfig(h.P.Config, cfg, h.P.RunAs)
 	}
 	if err != nil {
 		writeJSON(w, 500, ApplyResult{Error: err.Error()})
@@ -323,7 +347,17 @@ func (h *Helper) status(w http.ResponseWriter, _ *http.Request) {
 	h.resourceMu.RLock()
 	host := h.resourceHost
 	h.resourceMu.RUnlock()
-	ports, _ := listening(h.ProcRoot)
+	ports, _ := h.listPorts()
+	heldEF := h.edgeFrontHeldPorts()
+	for i := range ports {
+		if ports[i].Proto == "tcp" && heldEF[ports[i].Port] {
+			ports[i].Owner = &contracts.PortOwner{
+				Kind:  "edgefront",
+				ID:    strconv.Itoa(ports[i].Port),
+				Label: "EdgeFront",
+			}
+		}
+	}
 	active := map[string]string{}
 	for _, name := range helperKernels {
 		if v := h.pointer(name); v != "" {
@@ -442,12 +476,38 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 	if h.disabled() {
 		return ApplyResult{Error: errGateRevoked.Error()}
 	}
-	_, pids := listening(h.ProcRoot)
+	if h.isScout() {
+		return ApplyResult{Error: "scout role cannot apply proxy configuration"}
+	}
+	if err := h.validateEdgeFrontApply(req); err != nil {
+		return ApplyResult{Error: err.Error()}
+	}
+	_, pids := h.listPorts()
 	ours := map[int]bool{}
 	for _, pid := range h.Sup.Running() {
 		ours[pid] = true
 	}
-	if port := conflicts(req.Ports, pids, ours); port != 0 {
+	checkPorts := append([]int(nil), req.Ports...)
+	if req.EdgeFront != nil {
+		seen := map[int]bool{}
+		for _, p := range checkPorts {
+			seen[p] = true
+		}
+		for _, l := range req.EdgeFront.Listeners {
+			if !seen[l.Port] {
+				checkPorts = append(checkPorts, l.Port)
+				seen[l.Port] = true
+			}
+			for _, r := range l.Routes {
+				if !seen[r.BackendPort] {
+					checkPorts = append(checkPorts, r.BackendPort)
+					seen[r.BackendPort] = true
+				}
+			}
+		}
+	}
+	exemptEdgeFrontPorts := h.exemptEdgeFrontPorts(req.EdgeFront)
+	if port := conflicts(checkPorts, pids, ours, exemptEdgeFrontPorts); port != 0 {
 		return ApplyResult{Error: fmt.Sprintf("端口 %d 已被其他程序占用", port), ConflictPort: port}
 	}
 	if err := os.MkdirAll(h.P.CoresDir, 0750); err != nil {
@@ -487,6 +547,8 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 	touched := map[string]bool{}
 	previousProbe := h.probePlan
 	probeTouched := false
+	previousEdgeFront := cloneEdgeFrontConfig(h.edgeFrontCfg)
+	edgeFrontTouched := false
 	defer func() {
 		if result.OK {
 			return
@@ -495,11 +557,15 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 		if probeTouched {
 			probeErr = h.applyBrowserTest(previousProbe)
 		}
+		var efErr error
+		if edgeFrontTouched {
+			efErr = errors.Join(h.applyEdgeFront(previousEdgeFront), h.persistEdgeFront(previousEdgeFront))
+		}
 		kernelErr := h.restoreKernels(before, touched)
 		firewallErr := undoFirewall()
-		if rollbackErr := errors.Join(kernelErr, firewallErr, probeErr); rollbackErr != nil {
+		if rollbackErr := errors.Join(kernelErr, firewallErr, probeErr, efErr); rollbackErr != nil {
 			result.Error += "；整体回滚未完成：" + rollbackErr.Error()
-		} else if len(touched) > 0 {
+		} else if len(touched) > 0 || edgeFrontTouched || probeTouched {
 			result.Error += "；已恢复本批配置与防火墙规则"
 		}
 		result.PID = h.Sup.Running()
@@ -608,9 +674,21 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 		}
 		h.noteKernel(name, "start", req.TraceID, "restart", runningPID(h.Sup, name), nil)
 	}
+	edgeFrontTouched = true
+	if err := h.applyEdgeFront(req.EdgeFront); err != nil {
+		res := ApplyResult{Error: "EdgeFront 应用失败：" + err.Error()}
+		var bindErr *edgeFrontBindError
+		if errors.As(err, &bindErr) {
+			res.ConflictPort = bindErr.port
+		}
+		return res
+	}
 	probeTouched = true
 	if err := h.applyBrowserTest(req.BrowserTest); err != nil {
 		return ApplyResult{Error: "浏览器测试服务应用失败：" + err.Error()}
+	}
+	if err := h.persistEdgeFront(req.EdgeFront); err != nil {
+		return ApplyResult{Error: "EdgeFront 状态保存失败：" + err.Error()}
 	}
 	if err := h.persistFirewall(req.Firewall); err != nil {
 		return ApplyResult{Error: "防火墙状态保存失败：" + err.Error()}
@@ -672,6 +750,15 @@ func (h *Helper) cert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = h.installCertFiles(id, body.Cert, body.Key); err != nil {
+		writeJSON(w, 500, ApplyResult{Error: err.Error()})
+		return
+	}
+	h.mu.Lock()
+	if h.edgeFront != nil {
+		err = h.edgeFront.ReloadCerts()
+	}
+	h.mu.Unlock()
+	if err != nil {
 		writeJSON(w, 500, ApplyResult{Error: err.Error()})
 		return
 	}
@@ -928,6 +1015,7 @@ func ServeHelper(ctx context.Context, h *Helper) error {
 	resources.Go(func() {
 		<-resourceCtx.Done()
 		h.mu.Lock()
+		h.closeEdgeFront()
 		h.closeBrowserTest()
 		h.mu.Unlock()
 		for _, name := range helperKernels {
@@ -956,4 +1044,189 @@ func boundPort(logs []string, ports []int) int {
 		}
 	}
 	return 0
+}
+
+func (h *Helper) isScout() bool {
+	if h == nil || strings.TrimSpace(h.P.Config) == "" {
+		return false
+	}
+	role, err := LoadRole(h.P.Config)
+	return err == nil && role == contracts.GateRoleScout
+}
+
+func (h *Helper) netbucketDir() string {
+	if strings.TrimSpace(h.P.Data) == "" {
+		return ""
+	}
+	return filepath.Join(h.P.Data, "netbucket")
+}
+
+func (h *Helper) edgeFrontPath() string {
+	if strings.TrimSpace(h.P.CoresDir) == "" {
+		return ""
+	}
+	return filepath.Join(h.P.CoresDir, "edgefront.json")
+}
+
+func (h *Helper) ensureEdgeFront() *edgeFrontService {
+	if h.edgeFront == nil {
+		h.edgeFront = newEdgeFrontService(h.P.CertsDir, h.netbucketDir(), h.edgeFrontListenHost)
+		if dir := h.netbucketDir(); dir != "" {
+			h.edgeFront.ReloadNetbucket(dir)
+		}
+	}
+	return h.edgeFront
+}
+
+func (h *Helper) edgeFrontHeldPorts() map[int]bool {
+	if h.edgeFront == nil {
+		return nil
+	}
+	return h.edgeFront.HeldPorts()
+}
+
+func (h *Helper) exemptEdgeFrontPorts(plan *contracts.EdgeFrontConfig) map[int]bool {
+	held := h.edgeFrontHeldPorts()
+	if len(held) == 0 || plan == nil || len(plan.Listeners) == 0 {
+		return nil
+	}
+	exempt := map[int]bool{}
+	for _, l := range plan.Listeners {
+		if held[l.Port] {
+			exempt[l.Port] = true
+		}
+	}
+	return exempt
+}
+
+func (h *Helper) validateEdgeFrontApply(req ApplyRequest) error {
+	if req.EdgeFront == nil || len(req.EdgeFront.Listeners) == 0 {
+		return nil
+	}
+	if err := h.ensureEdgeFront().ValidateConfig(req.EdgeFront); err != nil {
+		return err
+	}
+	reserved := map[int]bool{}
+	for _, p := range req.StatsPorts {
+		if p > 0 {
+			reserved[p] = true
+		}
+	}
+	for _, ports := range req.HealthPorts {
+		for _, p := range ports {
+			if p > 0 {
+				reserved[p] = true
+			}
+		}
+	}
+	if req.BrowserTest != nil {
+		if req.BrowserTest.Port > 0 {
+			reserved[req.BrowserTest.Port] = true
+		}
+		if req.BrowserTest.RTCPort > 0 {
+			reserved[req.BrowserTest.RTCPort] = true
+		}
+	}
+	for _, l := range req.EdgeFront.Listeners {
+		if reserved[l.Port] {
+			return fmt.Errorf("edgefront 端口 %d 与辅助或测试端口冲突", l.Port)
+		}
+		for _, r := range l.Routes {
+			if reserved[r.BackendPort] {
+				return fmt.Errorf("edgefront 后端端口 %d 与辅助或测试端口冲突", r.BackendPort)
+			}
+		}
+	}
+	return nil
+}
+
+func (h *Helper) applyEdgeFront(plan *contracts.EdgeFrontConfig) error {
+	if plan == nil || len(plan.Listeners) == 0 {
+		if h.edgeFront != nil {
+			if err := h.edgeFront.Apply(nil); err != nil {
+				return err
+			}
+		}
+		h.edgeFrontCfg = cloneEdgeFrontConfig(plan)
+		return nil
+	}
+	if err := h.ensureEdgeFront().Apply(plan); err != nil {
+		return err
+	}
+	h.edgeFrontCfg = cloneEdgeFrontConfig(plan)
+	return nil
+}
+
+func (h *Helper) persistEdgeFront(plan *contracts.EdgeFrontConfig) error {
+	path := h.edgeFrontPath()
+	if path == "" {
+		return nil
+	}
+	if plan == nil || len(plan.Listeners) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, b)
+}
+
+func (h *Helper) bootEdgeFront() error {
+	if h.isScout() {
+		return nil
+	}
+	path := h.edgeFrontPath()
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var plan contracts.EdgeFrontConfig
+	if err := json.Unmarshal(b, &plan); err != nil {
+		return err
+	}
+	return h.applyEdgeFront(&plan)
+}
+
+func (h *Helper) closeEdgeFront() {
+	if h.edgeFront != nil {
+		h.edgeFront.Close()
+		h.edgeFront = nil
+	}
+	h.edgeFrontCfg = nil
+}
+
+func (h *Helper) edgeFrontDrainObs(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	ef := h.edgeFront
+	h.mu.Unlock()
+	if ef == nil {
+		writeJSON(w, 200, []contracts.EdgeObsBucketReport{})
+		return
+	}
+	reports := ef.DrainObs()
+	if reports == nil {
+		reports = []contracts.EdgeObsBucketReport{}
+	}
+	writeJSON(w, 200, reports)
+}
+
+func (h *Helper) edgeFrontReloadNetbucket(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	ef := h.edgeFront
+	dir := h.netbucketDir()
+	h.mu.Unlock()
+	if ef != nil && dir != "" {
+		ef.ReloadNetbucket(dir)
+	}
+	writeJSON(w, 200, ApplyResult{OK: true})
 }

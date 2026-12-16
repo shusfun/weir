@@ -5,8 +5,11 @@ package fetch
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +26,16 @@ import (
 
 // DefaultIdle 是默认的无数据超时。
 const DefaultIdle = 60 * time.Second
+
+// DefaultTransientRetryBudget 是 429/503/504 瞬时重试的默认总截止预算。
+const DefaultTransientRetryBudget = 10 * time.Minute
+
+var (
+	// TransientBackoffBase 与 TransientBackoffMax 控制瞬时重试退避区间（测试可调）。
+	TransientBackoffBase   = 2 * time.Second
+	TransientBackoffMax    = 30 * time.Second
+	TransientMaxRetryAfter = time.Hour
+)
 
 // 低速换源：连续 DefaultSlowFor 低于 DefaultMinSpeed 就放弃当前来源、换下一个（与 install-online.sh 的
 // curl --speed-limit 102400 --speed-time 15 一致）。全部来源都试过后，回到只因为慢被放弃的来源里最快的那个，
@@ -108,17 +121,19 @@ type Progress struct {
 
 // Request 描述一次下载。URLs 与 Sources 内容必须相同（都按 SHA256 校验），依次尝试；Sources 按 Before 插在 URLs 之间。
 // MinSpeed / SlowFor 为 0 时用默认的低速换源规则；MinSpeed < 0 关闭低速换源。
+// TransientRetryBudget 为 0 时采用默认 10 分钟瞬时重试总预算；< 0 关闭 429/503/504 重试。
 type Request struct {
-	URLs       []string
-	Sources    []Source
-	Dest       string
-	SHA256     string
-	MaxSize    int64
-	Idle       time.Duration
-	MinSpeed   int64
-	SlowFor    time.Duration
-	HTTP       *http.Client // 不要设置整体 Timeout；超时由 Idle 控制
-	OnProgress func(Progress)
+	URLs                 []string
+	Sources              []Source
+	Dest                 string
+	SHA256               string
+	MaxSize              int64
+	Idle                 time.Duration
+	TransientRetryBudget time.Duration
+	MinSpeed             int64
+	SlowFor              time.Duration
+	HTTP                 *http.Client // 不要设置整体 Timeout；超时由 Idle 控制
+	OnProgress           func(Progress)
 	// OnStep 报告当前阶段（连接某来源、换来源、校验摘要；空字符串表示连上了、开始传输）；旧进度在阶段切换后不再有效。
 	OnStep func(string)
 	Log    func(string)
@@ -163,6 +178,144 @@ func (m *speedMeter) sample(done int64, now time.Time) int64 {
 // ErrDigest 表示下载内容与摘要不一致。
 var ErrDigest = errors.New("内容与摘要不一致")
 
+type transientHTTPError struct {
+	host       string
+	code       int
+	detail     string
+	retryAfter time.Duration
+}
+
+func (e *transientHTTPError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("%s 返回 HTTP %d：%s", e.host, e.code, e.detail)
+	}
+	return fmt.Sprintf("%s 返回 HTTP %d", e.host, e.code)
+}
+
+func isTransientStatus(code int) bool {
+	return code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
+func readErrorDetail(body io.Reader) string {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+			Detail  string `json:"detail"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, 1<<16)).Decode(&e); err != nil {
+		return ""
+	}
+	if d := strings.TrimSpace(e.Error.Detail); d != "" {
+		return d
+	}
+	return strings.TrimSpace(e.Error.Message)
+}
+
+func parseRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	isDigits := true
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			isDigits = false
+			break
+		}
+	}
+	maxD := TransientMaxRetryAfter
+	if maxD <= 0 {
+		maxD = time.Hour
+	}
+	if isDigits {
+		secs, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) {
+				return maxD
+			}
+			return 0
+		}
+		if secs <= 0 {
+			return 0
+		}
+		maxSecs := int64(maxD / time.Second)
+		if secs >= maxSecs {
+			return maxD
+		}
+		return time.Duration(secs) * time.Second
+	}
+	t, err := http.ParseTime(raw)
+	if err != nil {
+		return 0
+	}
+	d := t.Sub(now)
+	if d <= 0 {
+		return 0
+	}
+	if d > maxD {
+		return maxD
+	}
+	return d
+}
+
+func expBackoffWithJitter(attempt int) time.Duration {
+	base := TransientBackoffBase
+	if base <= 0 {
+		base = 2 * time.Second
+	}
+	capD := TransientBackoffMax
+	if capD <= 0 {
+		capD = 30 * time.Second
+	}
+	if capD < base {
+		capD = base
+	}
+	d := base
+	for i := 0; i < attempt; i++ {
+		if d >= capD/2 {
+			d = capD
+			break
+		}
+		d <<= 1
+	}
+	if d > capD {
+		d = capD
+	}
+	// ±25% 抖动：均匀采样 [0.75*d, 1.25*d]
+	quarter := d / 4
+	minD := d - quarter
+	span := quarter * 2
+	jittered := minD
+	if span > 0 {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err == nil {
+			offset := binary.LittleEndian.Uint64(b[:]) % (uint64(span) + 1)
+			jittered = minD + time.Duration(offset)
+		} else {
+			jittered = d
+		}
+	}
+	if jittered < time.Millisecond {
+		return time.Millisecond
+	}
+	return jittered
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // Download 执行下载，成功后 Dest 是校验过的文件；失败时保留 .part 供下次续传（摘要不一致时删除）。
 func Download(ctx context.Context, r Request) error {
 	if len(r.SHA256) != 64 {
@@ -183,6 +336,10 @@ func Download(ctx context.Context, r Request) error {
 	if r.SlowFor <= 0 {
 		r.SlowFor = DefaultSlowFor
 	}
+	budget := r.TransientRetryBudget
+	if budget == 0 {
+		budget = DefaultTransientRetryBudget
+	}
 	if ok, _ := matches(r.Dest, r.SHA256); ok {
 		r.Log("已有校验通过的文件，跳过下载")
 		return nil
@@ -191,84 +348,126 @@ func Download(ctx context.Context, r Request) error {
 		return err
 	}
 	steps := r.steps()
-	n := len(steps)
-	if n == 0 {
+	if len(steps) == 0 {
 		return errors.New("没有可用的下载地址")
 	}
-	if n > 1 {
-		names := make([]string, 0, n)
+	if len(steps) > 1 {
+		names := make([]string, 0, len(steps))
 		for _, st := range steps {
 			names = append(names, st.name())
 		}
 		r.Log("来源顺序：" + strings.Join(names, " → "))
 	}
+
+	var deadline time.Time
+	if budget > 0 {
+		deadline = time.Now().Add(budget)
+	}
 	last := errors.New("没有可用的下载地址")
-	// 只因为慢被放弃的来源里最快的一个：全部来源都试过后回到它，不再限速，从断点下完。
-	// 不能只给最后一个来源免限速：最后一个连不上时，前面那些慢但一直在下的来源就全白放弃了。
-	best, bestSpeed := -1, int64(-1)
-	for i := 0; i <= n; i++ {
-		if err := ctx.Err(); err != nil {
+	active := steps
+	transientAttempt := 0
+
+	for len(active) > 0 {
+		n := len(active)
+		// 只因为慢被放弃的来源里最快的一个：全部来源都试过后回到它，不再限速，从断点下完。
+		// 不能只给最后一个来源免限速：最后一个连不上时，前面那些慢但一直在下的来源就全白放弃了。
+		best, bestSpeed := -1, int64(-1)
+		var retryable []step
+		var minRetryAfter time.Duration
+		hasTransient := false
+
+		for i := 0; i <= n; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			retry := i == n
+			if retry && best < 0 {
+				break
+			}
+			idx := i
+			if retry {
+				idx = best
+			}
+			st := active[idx]
+			host := st.name()
+			var err error
+			switch {
+			case retry:
+				r.Log("其他来源都不可用，回到最快的 " + host + "，不再限速")
+				r.step("其他来源都不可用，回到最快的 " + host)
+			case i > 0 || transientAttempt > 0:
+				r.Log("改用 " + host)
+				r.step("改用 " + host)
+			default:
+				r.step("连接 " + host)
+			}
+			// 只有一个来源时没有可换的，不按低速放弃。
+			limit := r.MinSpeed > 0 && n > 1 && !retry
+			started := time.Now()
+			var before int64
+			if st.src == nil {
+				before = partSize(r.Dest)
+				err = r.once(ctx, st.url, host, limit)
+			} else {
+				err = r.source(ctx, *st.src, limit && !st.src.Unmetered)
+			}
+			if errors.Is(err, ErrSlow) && !retry {
+				got := partSize(r.Dest) - before
+				if st.src != nil {
+					got = partSize(r.Dest) // 非 HTTP 来源从头写
+				}
+				if sp := int64(float64(got) / time.Since(started).Seconds()); sp > bestSpeed {
+					best, bestSpeed = idx, sp
+				}
+			}
+			if err == nil {
+				r.step("校验摘要")
+				ok, sumErr := matches(r.Dest+".part", r.SHA256)
+				if sumErr == nil && ok {
+					if err = os.Rename(r.Dest+".part", r.Dest); err != nil {
+						return err
+					}
+					r.Log("下载完成，摘要校验通过")
+					return nil
+				}
+				_ = os.Remove(r.Dest + ".part")
+				err = fmt.Errorf("%s：%w", host, ErrDigest)
+			}
+			if ctx.Err() != nil {
+				r.Log("已取消，保留已下载的部分")
+				return ctx.Err()
+			}
+			var te *transientHTTPError
+			if !retry && errors.As(err, &te) {
+				retryable = append(retryable, st)
+				if !hasTransient || te.retryAfter < minRetryAfter {
+					minRetryAfter = te.retryAfter
+				}
+				hasTransient = true
+			}
+			r.Log(err.Error())
+			last = err
+		}
+
+		if !hasTransient || budget <= 0 {
+			return last
+		}
+		wait := expBackoffWithJitter(transientAttempt)
+		if minRetryAfter > wait {
+			wait = minRetryAfter
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 || wait > rem {
+			return last
+		}
+		r.step(fmt.Sprintf("服务繁忙，等待 %s 后重试", wait.Round(100*time.Millisecond)))
+		r.Log(fmt.Sprintf("%v；%s 后重试", last, wait.Round(100*time.Millisecond)))
+		if err := sleepContext(ctx, wait); err != nil {
+			r.Log("已取消，保留已下载的部分")
 			return err
 		}
-		retry := i == n
-		if retry && best < 0 {
-			break
-		}
-		idx := i
-		if retry {
-			idx = best
-		}
-		st := steps[idx]
-		host := st.name()
-		var err error
-		switch {
-		case retry:
-			r.Log("其他来源都不可用，回到最快的 " + host + "，不再限速")
-			r.step("其他来源都不可用，回到最快的 " + host)
-		case i > 0:
-			r.Log("改用 " + host)
-			r.step("改用 " + host)
-		default:
-			r.step("连接 " + host)
-		}
-		// 只有一个来源时没有可换的，不按低速放弃。
-		limit := r.MinSpeed > 0 && n > 1 && !retry
-		started := time.Now()
-		var before int64
-		if st.src == nil {
-			before = partSize(r.Dest)
-			err = r.once(ctx, st.url, host, limit)
-		} else {
-			err = r.source(ctx, *st.src, limit && !st.src.Unmetered)
-		}
-		if errors.Is(err, ErrSlow) && !retry {
-			got := partSize(r.Dest) - before
-			if st.src != nil {
-				got = partSize(r.Dest) // 非 HTTP 来源从头写
-			}
-			if sp := int64(float64(got) / time.Since(started).Seconds()); sp > bestSpeed {
-				best, bestSpeed = idx, sp
-			}
-		}
-		if err == nil {
-			r.step("校验摘要")
-			ok, sumErr := matches(r.Dest+".part", r.SHA256)
-			if sumErr == nil && ok {
-				if err = os.Rename(r.Dest+".part", r.Dest); err != nil {
-					return err
-				}
-				r.Log("下载完成，摘要校验通过")
-				return nil
-			}
-			_ = os.Remove(r.Dest + ".part")
-			err = fmt.Errorf("%s：%w", host, ErrDigest)
-		}
-		if ctx.Err() != nil {
-			r.Log("已取消，保留已下载的部分")
-			return ctx.Err()
-		}
-		r.Log(err.Error())
-		last = err
+		active = retryable
+		transientAttempt++
 	}
 	return last
 }
@@ -418,6 +617,10 @@ func (r Request) once(ctx context.Context, u, host string, limit bool) error {
 	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && have > 0:
 		// 已下载完整但上次没来得及校验：交给上层校验。
 		return nil
+	case isTransientStatus(resp.StatusCode):
+		detail := readErrorDetail(resp.Body)
+		ra := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		return &transientHTTPError{host: host, code: resp.StatusCode, detail: detail, retryAfter: ra}
 	default:
 		return fmt.Errorf("%s 返回 HTTP %d", host, resp.StatusCode)
 	}

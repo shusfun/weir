@@ -121,7 +121,11 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["servername"] = settings.SNI
 		}
 		if settings.Network != "" && settings.Network != "tcp" && n.Protocol != "hysteria2" && n.Protocol != "tuic" {
-			p["network"] = settings.Network
+			if settings.Network == "httpupgrade" {
+				p["network"] = "ws"
+			} else {
+				p["network"] = settings.Network
+			}
 		}
 		if settings.Flow != "" {
 			p["flow"] = settings.Flow
@@ -137,7 +141,17 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			}
 			p["ws-opts"] = ws
 		}
-		proxies = append(proxies, p)
+		if settings.Network == "httpupgrade" {
+			path := settings.Path
+			if path == "" {
+				path = "/"
+			}
+			ws := map[string]any{"path": path, "v2ray-http-upgrade": true}
+			if settings.Host != "" {
+				ws["headers"] = map[string]any{"Host": settings.Host}
+			}
+			p["ws-opts"] = ws
+		}
 		if settings.Network == "grpc" {
 			p["grpc-opts"] = map[string]any{"grpc-service-name": settings.ServiceName}
 		}
@@ -153,6 +167,7 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 		if settings.Fingerprint != "" {
 			p["client-fingerprint"] = settings.Fingerprint
 		}
+		proxies = append(proxies, p)
 		names = append(names, name)
 	}
 	return proxies, names, nil
@@ -283,10 +298,20 @@ func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, 
 			}
 			p["transport"] = transport
 		}
-		out = append(out, p)
+		if settings.Network == "httpupgrade" {
+			transport := map[string]any{"type": "httpupgrade"}
+			if settings.Path != "" {
+				transport["path"] = settings.Path
+			}
+			if settings.Host != "" {
+				transport["host"] = settings.Host
+			}
+			p["transport"] = transport
+		}
 		if settings.Network == "grpc" {
 			p["transport"] = map[string]any{"type": "grpc", "service_name": settings.ServiceName}
 		}
+		out = append(out, p)
 		names = append(names, name)
 	}
 	return out, endpoints, names, nil
@@ -314,12 +339,15 @@ func supportedSubscriptionSettings(protocol string, s subscription.Settings) boo
 	if s.Security != "" && s.Security != "none" && s.Security != "tls" && s.Security != "reality" {
 		return false
 	}
-	httpTransport := s.Network == "ws" || s.Network == "xhttp"
+	httpTransport := s.Network == "ws" || s.Network == "xhttp" || s.Network == "httpupgrade"
 	if s.Host != "" && !httpTransport || s.Path != "" && !httpTransport || s.ServiceName != "" && s.Network != "grpc" || s.Flow != "" && protocol != "vless" || !s.Reality && (s.PublicKey != "" || s.ShortID != "") {
 		return false
 	}
 	tls := s.TLS || s.Reality || s.Security == "tls"
 	if s.Network == "xhttp" && (protocol != "vless" || !tls || s.Reality) {
+		return false
+	}
+	if s.Network == "httpupgrade" && ((protocol != "vless" && protocol != "vmess" && protocol != "trojan") || s.Reality) {
 		return false
 	}
 	if s.Flow != "" && (s.Flow != "xtls-rprx-vision" || !tls || s.Network != "" && s.Network != "tcp") {
@@ -351,7 +379,7 @@ func supportedSubscriptionSettings(protocol string, s subscription.Settings) boo
 	if s.Obfs != "" || s.ObfsPassword != "" || s.CongestionControl != "" || s.ZeroRTT || s.SPKI != "" || s.CertificatePin != "" {
 		return false
 	}
-	return s.Network == "" || s.Network == "tcp" || s.Network == "ws" || s.Network == "grpc" || s.Network == "xhttp"
+	return s.Network == "" || s.Network == "tcp" || s.Network == "ws" || s.Network == "grpc" || s.Network == "xhttp" || s.Network == "httpupgrade"
 }
 
 func parseOutputLinks(links []string) (subscription.ParseResult, error) {

@@ -2,8 +2,11 @@ package gate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -17,8 +20,10 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/buildinfo"
+	"github.com/shusfun/weir/internal/fetch"
 	"github.com/shusfun/weir/internal/hoststats"
 	"github.com/shusfun/weir/internal/kernelconf"
+	"github.com/shusfun/weir/internal/netbucket"
 	"github.com/shusfun/weir/internal/netbudget"
 	"github.com/shusfun/weir/internal/releasefiles"
 	"github.com/shusfun/weir/internal/xray"
@@ -29,6 +34,7 @@ import (
 type Agent struct {
 	P      Paths
 	cfg    Config
+	role   string
 	center *centerClient
 	helper *helperClient
 	mu     sync.Mutex // 保护 st 与应用过程
@@ -40,6 +46,7 @@ type Agent struct {
 	HeartbeatEvery     time.Duration
 	HeartbeatFullEvery time.Duration
 	HostSampleEvery    time.Duration
+	EdgeObsEvery       time.Duration
 	ReportEvery        int64
 	// switchTried 是上一次尝试切换中心地址的时间（由 mu 保护）。
 	switchTried time.Time
@@ -64,6 +71,11 @@ type Agent struct {
 	workerObserved  workerObservations
 	downloads       downloadCoordinator
 	domains         domainCollector
+	netbucketMu     sync.Mutex
+	netbucket       *netbucket.VIndexCache
+	netbucketAssets map[string]contracts.NetbucketAsset
+	edgeObsMu       sync.Mutex
+	pendingEdgeObs  []contracts.EdgeObsBucketReport
 }
 
 func NewAgent(p Paths) (*Agent, error) {
@@ -71,12 +83,24 @@ func NewAgent(p Paths) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	role, err := LoadRole(p.Config)
+	if err != nil {
+		return nil, err
+	}
 	cc, err := newCenterClient(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{P: p, cfg: cfg, center: cc, helper: newHelperClient(p.Socket), st: loadState(filepath.Join(p.Data, "state.json")), pids: map[string]int{},
-		MeterEvery: 10 * time.Second, HeartbeatEvery: 30 * time.Second, HeartbeatFullEvery: contracts.HeartbeatFullEvery, HostSampleEvery: contracts.HostSampleEvery, ReportEvery: 3}, nil
+	return &Agent{P: p, cfg: cfg, role: role, center: cc, helper: newHelperClient(p.Socket), st: loadState(filepath.Join(p.Data, "state.json")), pids: map[string]int{},
+		MeterEvery: 10 * time.Second, HeartbeatEvery: 30 * time.Second, HeartbeatFullEvery: contracts.HeartbeatFullEvery, HostSampleEvery: contracts.HostSampleEvery, EdgeObsEvery: 30 * time.Second, ReportEvery: 3}, nil
+}
+
+func (a *Agent) Role() string {
+	return contracts.EffectiveGateRole(a.role)
+}
+
+func (a *Agent) isScout() bool {
+	return a.Role() == contracts.GateRoleScout
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.P.Data, "state.json") }
@@ -85,7 +109,7 @@ func (a *Agent) statePath() string { return filepath.Join(a.P.Data, "state.json"
 func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var loops sync.WaitGroup
-	defer func() { cancel(); loops.Wait() }()
+	defer func() { cancel(); loops.Wait(); a.closeNetbucket() }()
 	hostSampler.CertDir = a.P.CertsDir
 	hostSampler.DNS = hoststats.CompareDNS
 	if err := cleanupAbandonedAssetDownloads(filepath.Join(a.P.Data, "assets")); err != nil {
@@ -93,19 +117,23 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.runCtx = ctx
 	if a.st.Revoked {
-		if err := a.helper.Disable(ctx); err != nil {
-			return err
+		if !a.isScout() {
+			if err := a.helper.Disable(ctx); err != nil {
+				return err
+			}
 		}
 		return errGateRevoked
 	}
-	a.mu.Lock()
-	if a.st.Config != nil {
-		if _, err := a.applyLocked(ctx, *a.st.Config); err != nil {
-			log.Printf("reapply last config: %v", err)
+	if !a.isScout() {
+		a.mu.Lock()
+		if a.st.Config != nil {
+			if _, err := a.applyLocked(ctx, *a.st.Config); err != nil {
+				log.Printf("reapply last config: %v", err)
+			}
 		}
+		_ = a.st.save(a.statePath())
+		a.mu.Unlock()
 	}
-	_ = a.st.save(a.statePath())
-	a.mu.Unlock()
 	loops.Go(func() {
 		a.loop(ctx, time.Second, func(ctx context.Context) error {
 			if !a.center.revoked.Load() {
@@ -117,7 +145,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.st.Revoked = true
 			err := a.st.save(a.statePath())
 			a.mu.Unlock()
-			disableErr := a.helper.Disable(ctx)
+			var disableErr error
+			if !a.isScout() {
+				disableErr = a.helper.Disable(ctx)
+			}
 			if err != nil || disableErr != nil {
 				return errors.Join(err, disableErr)
 			}
@@ -126,8 +157,16 @@ func (a *Agent) Run(ctx context.Context) error {
 		})
 	})
 	loops.Go(func() { a.loop(ctx, a.HeartbeatEvery, a.heartbeat) })
-	loops.Go(func() { a.loop(ctx, a.MeterEvery, a.meter) })
-	loops.Go(func() { a.observeWorkerComponents(ctx) })
+	loops.Go(func() { a.netbucketSyncLoop(ctx) })
+	if !a.isScout() {
+		obsEvery := a.EdgeObsEvery
+		if obsEvery <= 0 {
+			obsEvery = 30 * time.Second
+		}
+		loops.Go(func() { a.loop(ctx, a.MeterEvery, a.meter) })
+		loops.Go(func() { a.loop(ctx, obsEvery, a.reportEdgeObs) })
+		loops.Go(func() { a.observeWorkerComponents(ctx) })
+	}
 	a.workerLoop(ctx)
 	if a.center.revoked.Load() {
 		return errGateRevoked
@@ -246,6 +285,9 @@ func (a *Agent) applyLocked(ctx context.Context, cfg contracts.GateConfig) (cont
 	if a.st.Revoked || a.center.revoked.Load() {
 		return contracts.GateState{}, errGateRevoked
 	}
+	if a.isScout() {
+		return contracts.GateState{AppliedRevision: a.st.Applied, FailedRevision: cfg.Revision, Error: "scout role cannot apply proxy configuration"}, nil
+	}
 	if err := a.ensureKernels(ctx, cfg); err != nil {
 		return contracts.GateState{}, err
 	}
@@ -266,11 +308,20 @@ func (a *Agent) applyLocked(ctx context.Context, cfg contracts.GateConfig) (cont
 	req := ApplyRequest{Kernels: map[string]string{}, Configs: map[string][]byte{"xray": out.Xray, "sing-box": out.Singbox, "mihomo": out.Mihomo}, StatsPorts: map[string]int{"xray": cfg.Ports.XrayStats, "sing-box": cfg.Ports.SingboxStats}, HealthPorts: map[string][]int{"xray": {cfg.Ports.XrayStats}, "sing-box": {cfg.Ports.SingboxStats}}, Args: out.Args, HotUsers: hotUsers(cfg), ForceRestart: a.forceRestart(cfg, exhausted), TraceID: cfg.TraceID}
 	req.Firewall = cfg.Firewall
 	req.BrowserTest = cfg.BrowserTest
+	req.EdgeFront = cfg.EdgeFront
 	for name, k := range cfg.Kernels {
 		req.Kernels[name] = k.Version
 	}
 	for _, in := range cfg.Inbounds {
 		req.Ports = append(req.Ports, in.Port)
+	}
+	if cfg.EdgeFront != nil {
+		for _, l := range cfg.EdgeFront.Listeners {
+			req.Ports = append(req.Ports, l.Port)
+			for _, r := range l.Routes {
+				req.Ports = append(req.Ports, r.BackendPort)
+			}
+		}
 	}
 	req.Ports = append(req.Ports, cfg.Ports.XrayStats, cfg.Ports.SingboxStats)
 	for _, bridge := range cfg.Bridges {
@@ -529,59 +580,63 @@ func (a *Agent) meter(ctx context.Context) error {
 }
 
 func (a *Agent) heartbeat(ctx context.Context) error {
-	hb := contracts.Heartbeat{NodeTestVersion: 3, Version: buildinfo.Version, Arch: runtime.GOARCH, Kernels: map[string]string{}, Host: sampleHost()}
+	hb := contracts.Heartbeat{Version: buildinfo.Version, Arch: runtime.GOARCH, Host: sampleHost()}
 	hb.SelfUpdate = a.updateStatus()
 	hb.Hostname, _ = os.Hostname()
 	hb.Center = a.center.origin()
-	panelCerts := map[int64]string{}
-	a.mu.Lock()
-	if a.st.Config != nil {
-		for _, ref := range a.st.Config.Certs {
-			if ref.Panel != "" {
-				panelCerts[ref.ID] = ref.Panel
-			}
-		}
-	}
-	a.mu.Unlock()
-	if st, certs, err := a.helper.PanelReport(ctx, panelCerts); err == nil {
-		hb.Panel, hb.PanelCerts = &st, certs
-	}
-	if st, err := a.helper.Status(ctx); err == nil {
-		if st.Host != nil {
-			copied := *st.Host
-			hb.Host = &copied
-		}
-		if st.BrowserTest != nil {
-			if _, err := a.center.call(ctx, "POST", "/agent/browser-tests", st.BrowserTest, nil); err != nil {
-				log.Printf("browser test observation: %v", err)
-			}
-		}
-		hb.ListeningPorts, hb.Firewall = st.Listening, st.Firewall
-		hb.KernelEvents = a.freshKernelEvents(st.Events)
-		for name := range st.Running {
-			hb.Kernels[name] = st.Active[name]
-		}
-	}
-	var reply contracts.HeartbeatReply
-	if hb.Host != nil {
-		health := contracts.HealthCheck{}
-		if hb.Host.Health != nil {
-			health = *hb.Host.Health
-		}
-		var ids []int64
+	if !a.isScout() {
+		hb.NodeTestVersion = 3
+		hb.Kernels = map[string]string{}
+		panelCerts := map[int64]string{}
 		a.mu.Lock()
 		if a.st.Config != nil {
-			for _, in := range a.st.Config.Inbounds {
-				if in.CertID > 0 {
-					ids = append(ids, in.CertID)
+			for _, ref := range a.st.Config.Certs {
+				if ref.Panel != "" {
+					panelCerts[ref.ID] = ref.Panel
 				}
 			}
 		}
 		a.mu.Unlock()
-		cert := hoststats.ObserveCertificates(a.P.CertsDir, ids, time.Now().UTC())
-		health.CertDays, health.CertID, health.CertExpiresAt, health.CertObservedAt = cert.CertDays, cert.CertID, cert.CertExpiresAt, cert.CertObservedAt
-		hb.Host.Health = &health
+		if st, certs, err := a.helper.PanelReport(ctx, panelCerts); err == nil {
+			hb.Panel, hb.PanelCerts = &st, certs
+		}
+		if st, err := a.helper.Status(ctx); err == nil {
+			if st.Host != nil {
+				copied := *st.Host
+				hb.Host = &copied
+			}
+			if st.BrowserTest != nil {
+				if _, err := a.center.call(ctx, "POST", "/agent/browser-tests", st.BrowserTest, nil); err != nil {
+					log.Printf("browser test observation: %v", err)
+				}
+			}
+			hb.ListeningPorts, hb.Firewall = st.Listening, st.Firewall
+			hb.KernelEvents = a.freshKernelEvents(st.Events)
+			for name := range st.Running {
+				hb.Kernels[name] = st.Active[name]
+			}
+		}
+		if hb.Host != nil {
+			health := contracts.HealthCheck{}
+			if hb.Host.Health != nil {
+				health = *hb.Host.Health
+			}
+			var ids []int64
+			a.mu.Lock()
+			if a.st.Config != nil {
+				for _, in := range a.st.Config.Inbounds {
+					if in.CertID > 0 {
+						ids = append(ids, in.CertID)
+					}
+				}
+			}
+			a.mu.Unlock()
+			cert := hoststats.ObserveCertificates(a.P.CertsDir, ids, time.Now().UTC())
+			health.CertDays, health.CertID, health.CertExpiresAt, health.CertObservedAt = cert.CertDays, cert.CertID, cert.CertExpiresAt, cert.CertObservedAt
+			hb.Host.Health = &health
+		}
 	}
+	var reply contracts.HeartbeatReply
 	now := time.Now()
 	wire, err := a.heartbeats.prepare(hb, now, a.HeartbeatFullEvery, a.HostSampleEvery)
 	if err != nil {
@@ -629,7 +684,16 @@ func (a *Agent) switchCenter(ctx context.Context, center string) error {
 	if _, err = probe.bearer(ctx); err != nil {
 		return fmt.Errorf("center switch to %s: authentication failed: %w", center, err)
 	}
-	if err = a.helper.SetCenter(ctx, center); err != nil {
+	if a.isScout() {
+		stored, loadErr := loadStoredConfig(a.P.Config)
+		if loadErr != nil {
+			return fmt.Errorf("center switch to %s: %w", center, loadErr)
+		}
+		stored.Center = strings.TrimRight(center, "/")
+		if err = saveStoredConfig(a.P.Config, stored, a.P.RunAs); err != nil {
+			return fmt.Errorf("center switch to %s: %w", center, err)
+		}
+	} else if err = a.helper.SetCenter(ctx, center); err != nil {
 		return fmt.Errorf("center switch to %s: %w", center, err)
 	}
 	a.center.setOrigin(center)
@@ -661,4 +725,160 @@ func driverLabel(cfg contracts.GateConfig) string {
 		return ""
 	}
 	return "驱动 " + strings.Join(names, "、") + "："
+}
+
+func (a *Agent) closeNetbucket() {
+	a.netbucketMu.Lock()
+	c := a.netbucket
+	a.netbucket = nil
+	a.netbucketMu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
+}
+
+func (a *Agent) loadExistingNetbucket() {
+	if strings.TrimSpace(a.P.Data) == "" {
+		return
+	}
+	dir := filepath.Join(a.P.Data, "netbucket")
+	next := netbucket.OpenDir(dir)
+	a.netbucketMu.Lock()
+	old := a.netbucket
+	a.netbucket = next
+	a.netbucketMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+}
+
+func (a *Agent) netbucketSyncLoop(ctx context.Context) {
+	wait := 30 * time.Second
+	for ctx.Err() == nil {
+		if err := a.ensureNetbucket(ctx); err == nil {
+			return
+		} else if ctx.Err() == nil {
+			log.Printf("netbucket sync: %v", err)
+		}
+		sleep(ctx, wait)
+		if wait < 5*time.Minute {
+			wait *= 2
+			if wait > 5*time.Minute {
+				wait = 5 * time.Minute
+			}
+		}
+	}
+}
+
+// ensureNetbucket 按默认清单直拉优先、失败回源中心 /agent/netbucket/{v4,v6} 下载并热加载 VIndexCache。
+func (a *Agent) ensureNetbucket(ctx context.Context) error {
+	if strings.TrimSpace(a.P.Data) == "" {
+		return nil
+	}
+	assets := a.netbucketAssets
+	if assets == nil {
+		assets = contracts.DefaultNetbucketAssets()
+	}
+	dir := filepath.Join(a.P.Data, "netbucket")
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return err
+	}
+
+	var errs []error
+	readyCount := 0
+	for _, family := range []string{"v4", "v6"} {
+		asset, ok := assets[family]
+		if !ok {
+			continue
+		}
+		if err := asset.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", family, err))
+			continue
+		}
+		dest := filepath.Join(dir, asset.Name)
+		if fileMatchesSHA256Size(dest, asset.SHA256, asset.Size) {
+			readyCount++
+			continue
+		}
+		dlErr := fetch.Download(ctx, fetch.Request{
+			URLs:     asset.URLs,
+			Dest:     dest,
+			SHA256:   asset.SHA256,
+			MaxSize:  asset.Size,
+			HTTP:     a.externalHTTP(),
+			MinSpeed: -1,
+		})
+		if dlErr != nil && ctx.Err() == nil && a.center != nil {
+			dlErr = a.downloadNetbucket(ctx, family, asset.SHA256, asset.Size, dest)
+		}
+		if dlErr != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", family, dlErr))
+			continue
+		}
+		if !fileMatchesSHA256Size(dest, asset.SHA256, asset.Size) {
+			_ = os.Remove(dest)
+			errs = append(errs, fmt.Errorf("%s: netbucket digest or size mismatch", family))
+			continue
+		}
+		readyCount++
+	}
+
+	if readyCount > 0 {
+		a.loadExistingNetbucket()
+		if !a.isScout() && a.helper != nil {
+			if err := a.helper.call(ctx, "POST", "/edgefront/netbucket/reload", nil, nil); err != nil {
+				log.Printf("edgefront netbucket reload: %v", err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func fileMatchesSHA256Size(path, wantSHA string, wantSize int64) bool {
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() != wantSize {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA)
+}
+
+func (a *Agent) reportEdgeObs(ctx context.Context) error {
+	if a.isScout() || a.helper == nil || a.center == nil {
+		return nil
+	}
+	var drained []contracts.EdgeObsBucketReport
+	if err := a.helper.call(ctx, "POST", "/edgefront/obs/drain", nil, &drained); err != nil {
+		return err
+	}
+	a.edgeObsMu.Lock()
+	merged := mergeEdgeObsReports(a.pendingEdgeObs, drained)
+	a.pendingEdgeObs = nil
+	a.edgeObsMu.Unlock()
+	if len(merged) == 0 {
+		return nil
+	}
+	batch := contracts.EdgeObsBatch{
+		GateID:  a.cfg.GateID,
+		SentAt:  time.Now().UTC(),
+		Reports: merged,
+	}
+	if err := batch.Validate(); err != nil {
+		return err
+	}
+	if _, err := a.center.call(ctx, "POST", "/agent/edge-obs", batch, nil); err != nil {
+		a.edgeObsMu.Lock()
+		a.pendingEdgeObs = mergeEdgeObsReports(merged, a.pendingEdgeObs)
+		a.edgeObsMu.Unlock()
+		return err
+	}
+	return nil
 }

@@ -1,10 +1,12 @@
 package gate
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,5 +122,79 @@ func TestRolloutRevisionBypassesAutoCooldown(t *testing.T) {
 	<-run.done
 	if a.up.failedRolloutRev != 4 {
 		t.Fatalf("failedRolloutRev = %d, want 4", a.up.failedRolloutRev)
+	}
+}
+
+func TestSelfUpdateRejectsMissingCenterSHA256WithoutRequestingCenter(t *testing.T) {
+	payload := []byte("weir-center-release")
+	var releaseHits atomic.Int32
+	a := testAgent(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/agent/release/") {
+			releaseHits.Add(1)
+			w.Header().Set("X-Release-SHA256", sumOf(payload))
+			_, _ = w.Write(payload)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	err := a.selfUpdate(t.Context(), contracts.ReleaseTarget{Version: "0.2.0"})
+	if err == nil || !strings.Contains(err.Error(), "center_sha256") {
+		t.Fatalf("expected center_sha256 error, got %v", err)
+	}
+	if releaseHits.Load() != 0 {
+		t.Fatalf("expected 0 hits to /agent/release/ when center_sha256 missing, got %d", releaseHits.Load())
+	}
+}
+
+func TestHelperClientReleaseFileStreamsBinary(t *testing.T) {
+	dir, err := os.MkdirTemp("", "gsu-rel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+
+	payload := bytes.Repeat([]byte("streamed-weir-binary-"), 128)
+	wantSum := sumOf(payload)
+	binPath := filepath.Join(dir, "weir.bin")
+	if err := os.WriteFile(binPath, payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sock := filepath.Join(dir, "h.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotVersion, gotSHA string
+	var gotCL int64
+	var gotBody []byte
+	hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/release" && r.Method == http.MethodPost {
+			gotVersion = r.Header.Get("X-Version")
+			gotSHA = r.Header.Get("X-SHA256")
+			gotCL = r.ContentLength
+			gotBody, _ = io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})}
+	go func() { _ = hs.Serve(l) }()
+	t.Cleanup(func() { hs.Close() })
+
+	hc := newHelperClient(sock)
+	if err := hc.ReleaseFile(t.Context(), "1.2.3", wantSum, binPath); err != nil {
+		t.Fatalf("ReleaseFile = %v", err)
+	}
+	if gotVersion != "1.2.3" || gotSHA != wantSum || gotCL != int64(len(payload)) || !bytes.Equal(gotBody, payload) {
+		t.Fatalf("streamed request mismatch: ver=%q sha=%q cl=%d bodyLen=%d", gotVersion, gotSHA, gotCL, len(gotBody))
+	}
+	emptyPath := filepath.Join(dir, "empty.bin")
+	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := hc.ReleaseFile(t.Context(), "1.2.3", wantSum, emptyPath); err == nil {
+		t.Fatal("expected empty release binary error")
 	}
 }

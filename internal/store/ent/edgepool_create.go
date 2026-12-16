@@ -12,7 +12,6 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 // EdgePoolCreate is the builder for creating a EdgePool entity.
@@ -26,12 +25,6 @@ type EdgePoolCreate struct {
 // SetName sets the "name" field.
 func (_c *EdgePoolCreate) SetName(v string) *EdgePoolCreate {
 	_c.mutation.SetName(v)
-	return _c
-}
-
-// SetEntries sets the "entries" field.
-func (_c *EdgePoolCreate) SetEntries(v []contracts.EdgePoolEntry) *EdgePoolCreate {
-	_c.mutation.SetEntries(v)
 	return _c
 }
 
@@ -59,6 +52,76 @@ func (_c *EdgePoolCreate) SetPosition(v int) *EdgePoolCreate {
 func (_c *EdgePoolCreate) SetNillablePosition(v *int) *EdgePoolCreate {
 	if v != nil {
 		_c.SetPosition(*v)
+	}
+	return _c
+}
+
+// SetTopK sets the "top_k" field.
+func (_c *EdgePoolCreate) SetTopK(v int) *EdgePoolCreate {
+	_c.mutation.SetTopK(v)
+	return _c
+}
+
+// SetNillableTopK sets the "top_k" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableTopK(v *int) *EdgePoolCreate {
+	if v != nil {
+		_c.SetTopK(*v)
+	}
+	return _c
+}
+
+// SetExploreRatioPct sets the "explore_ratio_pct" field.
+func (_c *EdgePoolCreate) SetExploreRatioPct(v int) *EdgePoolCreate {
+	_c.mutation.SetExploreRatioPct(v)
+	return _c
+}
+
+// SetNillableExploreRatioPct sets the "explore_ratio_pct" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableExploreRatioPct(v *int) *EdgePoolCreate {
+	if v != nil {
+		_c.SetExploreRatioPct(*v)
+	}
+	return _c
+}
+
+// SetShadowMinUsers sets the "shadow_min_users" field.
+func (_c *EdgePoolCreate) SetShadowMinUsers(v int) *EdgePoolCreate {
+	_c.mutation.SetShadowMinUsers(v)
+	return _c
+}
+
+// SetNillableShadowMinUsers sets the "shadow_min_users" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableShadowMinUsers(v *int) *EdgePoolCreate {
+	if v != nil {
+		_c.SetShadowMinUsers(*v)
+	}
+	return _c
+}
+
+// SetAutoPromote sets the "auto_promote" field.
+func (_c *EdgePoolCreate) SetAutoPromote(v bool) *EdgePoolCreate {
+	_c.mutation.SetAutoPromote(v)
+	return _c
+}
+
+// SetNillableAutoPromote sets the "auto_promote" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableAutoPromote(v *bool) *EdgePoolCreate {
+	if v != nil {
+		_c.SetAutoPromote(*v)
+	}
+	return _c
+}
+
+// SetAutoQuarantine sets the "auto_quarantine" field.
+func (_c *EdgePoolCreate) SetAutoQuarantine(v bool) *EdgePoolCreate {
+	_c.mutation.SetAutoQuarantine(v)
+	return _c
+}
+
+// SetNillableAutoQuarantine sets the "auto_quarantine" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableAutoQuarantine(v *bool) *EdgePoolCreate {
+	if v != nil {
+		_c.SetAutoQuarantine(*v)
 	}
 	return _c
 }
@@ -134,6 +197,26 @@ func (_c *EdgePoolCreate) defaults() {
 		v := edgepool.DefaultPosition
 		_c.mutation.SetPosition(v)
 	}
+	if _, ok := _c.mutation.TopK(); !ok {
+		v := edgepool.DefaultTopK
+		_c.mutation.SetTopK(v)
+	}
+	if _, ok := _c.mutation.ExploreRatioPct(); !ok {
+		v := edgepool.DefaultExploreRatioPct
+		_c.mutation.SetExploreRatioPct(v)
+	}
+	if _, ok := _c.mutation.ShadowMinUsers(); !ok {
+		v := edgepool.DefaultShadowMinUsers
+		_c.mutation.SetShadowMinUsers(v)
+	}
+	if _, ok := _c.mutation.AutoPromote(); !ok {
+		v := edgepool.DefaultAutoPromote
+		_c.mutation.SetAutoPromote(v)
+	}
+	if _, ok := _c.mutation.AutoQuarantine(); !ok {
+		v := edgepool.DefaultAutoQuarantine
+		_c.mutation.SetAutoQuarantine(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := edgepool.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -154,14 +237,26 @@ func (_c *EdgePoolCreate) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "EdgePool.name": %w`, err)}
 		}
 	}
-	if _, ok := _c.mutation.Entries(); !ok {
-		return &ValidationError{Name: "entries", err: errors.New(`ent: missing required field "EdgePool.entries"`)}
-	}
 	if _, ok := _c.mutation.Revision(); !ok {
 		return &ValidationError{Name: "revision", err: errors.New(`ent: missing required field "EdgePool.revision"`)}
 	}
 	if _, ok := _c.mutation.Position(); !ok {
 		return &ValidationError{Name: "position", err: errors.New(`ent: missing required field "EdgePool.position"`)}
+	}
+	if _, ok := _c.mutation.TopK(); !ok {
+		return &ValidationError{Name: "top_k", err: errors.New(`ent: missing required field "EdgePool.top_k"`)}
+	}
+	if _, ok := _c.mutation.ExploreRatioPct(); !ok {
+		return &ValidationError{Name: "explore_ratio_pct", err: errors.New(`ent: missing required field "EdgePool.explore_ratio_pct"`)}
+	}
+	if _, ok := _c.mutation.ShadowMinUsers(); !ok {
+		return &ValidationError{Name: "shadow_min_users", err: errors.New(`ent: missing required field "EdgePool.shadow_min_users"`)}
+	}
+	if _, ok := _c.mutation.AutoPromote(); !ok {
+		return &ValidationError{Name: "auto_promote", err: errors.New(`ent: missing required field "EdgePool.auto_promote"`)}
+	}
+	if _, ok := _c.mutation.AutoQuarantine(); !ok {
+		return &ValidationError{Name: "auto_quarantine", err: errors.New(`ent: missing required field "EdgePool.auto_quarantine"`)}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "EdgePool.created_at"`)}
@@ -200,10 +295,6 @@ func (_c *EdgePoolCreate) createSpec() (*EdgePool, *sqlgraph.CreateSpec) {
 		_spec.SetField(edgepool.FieldName, field.TypeString, value)
 		_node.Name = value
 	}
-	if value, ok := _c.mutation.Entries(); ok {
-		_spec.SetField(edgepool.FieldEntries, field.TypeJSON, value)
-		_node.Entries = value
-	}
 	if value, ok := _c.mutation.Revision(); ok {
 		_spec.SetField(edgepool.FieldRevision, field.TypeInt, value)
 		_node.Revision = value
@@ -211,6 +302,26 @@ func (_c *EdgePoolCreate) createSpec() (*EdgePool, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Position(); ok {
 		_spec.SetField(edgepool.FieldPosition, field.TypeInt, value)
 		_node.Position = value
+	}
+	if value, ok := _c.mutation.TopK(); ok {
+		_spec.SetField(edgepool.FieldTopK, field.TypeInt, value)
+		_node.TopK = value
+	}
+	if value, ok := _c.mutation.ExploreRatioPct(); ok {
+		_spec.SetField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
+		_node.ExploreRatioPct = value
+	}
+	if value, ok := _c.mutation.ShadowMinUsers(); ok {
+		_spec.SetField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+		_node.ShadowMinUsers = value
+	}
+	if value, ok := _c.mutation.AutoPromote(); ok {
+		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
+		_node.AutoPromote = value
+	}
+	if value, ok := _c.mutation.AutoQuarantine(); ok {
+		_spec.SetField(edgepool.FieldAutoQuarantine, field.TypeBool, value)
+		_node.AutoQuarantine = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(edgepool.FieldCreatedAt, field.TypeTime, value)
@@ -284,18 +395,6 @@ func (u *EdgePoolUpsert) UpdateName() *EdgePoolUpsert {
 	return u
 }
 
-// SetEntries sets the "entries" field.
-func (u *EdgePoolUpsert) SetEntries(v []contracts.EdgePoolEntry) *EdgePoolUpsert {
-	u.Set(edgepool.FieldEntries, v)
-	return u
-}
-
-// UpdateEntries sets the "entries" field to the value that was provided on create.
-func (u *EdgePoolUpsert) UpdateEntries() *EdgePoolUpsert {
-	u.SetExcluded(edgepool.FieldEntries)
-	return u
-}
-
 // SetRevision sets the "revision" field.
 func (u *EdgePoolUpsert) SetRevision(v int) *EdgePoolUpsert {
 	u.Set(edgepool.FieldRevision, v)
@@ -329,6 +428,84 @@ func (u *EdgePoolUpsert) UpdatePosition() *EdgePoolUpsert {
 // AddPosition adds v to the "position" field.
 func (u *EdgePoolUpsert) AddPosition(v int) *EdgePoolUpsert {
 	u.Add(edgepool.FieldPosition, v)
+	return u
+}
+
+// SetTopK sets the "top_k" field.
+func (u *EdgePoolUpsert) SetTopK(v int) *EdgePoolUpsert {
+	u.Set(edgepool.FieldTopK, v)
+	return u
+}
+
+// UpdateTopK sets the "top_k" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateTopK() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldTopK)
+	return u
+}
+
+// AddTopK adds v to the "top_k" field.
+func (u *EdgePoolUpsert) AddTopK(v int) *EdgePoolUpsert {
+	u.Add(edgepool.FieldTopK, v)
+	return u
+}
+
+// SetExploreRatioPct sets the "explore_ratio_pct" field.
+func (u *EdgePoolUpsert) SetExploreRatioPct(v int) *EdgePoolUpsert {
+	u.Set(edgepool.FieldExploreRatioPct, v)
+	return u
+}
+
+// UpdateExploreRatioPct sets the "explore_ratio_pct" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateExploreRatioPct() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldExploreRatioPct)
+	return u
+}
+
+// AddExploreRatioPct adds v to the "explore_ratio_pct" field.
+func (u *EdgePoolUpsert) AddExploreRatioPct(v int) *EdgePoolUpsert {
+	u.Add(edgepool.FieldExploreRatioPct, v)
+	return u
+}
+
+// SetShadowMinUsers sets the "shadow_min_users" field.
+func (u *EdgePoolUpsert) SetShadowMinUsers(v int) *EdgePoolUpsert {
+	u.Set(edgepool.FieldShadowMinUsers, v)
+	return u
+}
+
+// UpdateShadowMinUsers sets the "shadow_min_users" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateShadowMinUsers() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldShadowMinUsers)
+	return u
+}
+
+// AddShadowMinUsers adds v to the "shadow_min_users" field.
+func (u *EdgePoolUpsert) AddShadowMinUsers(v int) *EdgePoolUpsert {
+	u.Add(edgepool.FieldShadowMinUsers, v)
+	return u
+}
+
+// SetAutoPromote sets the "auto_promote" field.
+func (u *EdgePoolUpsert) SetAutoPromote(v bool) *EdgePoolUpsert {
+	u.Set(edgepool.FieldAutoPromote, v)
+	return u
+}
+
+// UpdateAutoPromote sets the "auto_promote" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateAutoPromote() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldAutoPromote)
+	return u
+}
+
+// SetAutoQuarantine sets the "auto_quarantine" field.
+func (u *EdgePoolUpsert) SetAutoQuarantine(v bool) *EdgePoolUpsert {
+	u.Set(edgepool.FieldAutoQuarantine, v)
+	return u
+}
+
+// UpdateAutoQuarantine sets the "auto_quarantine" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateAutoQuarantine() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldAutoQuarantine)
 	return u
 }
 
@@ -403,20 +580,6 @@ func (u *EdgePoolUpsertOne) UpdateName() *EdgePoolUpsertOne {
 	})
 }
 
-// SetEntries sets the "entries" field.
-func (u *EdgePoolUpsertOne) SetEntries(v []contracts.EdgePoolEntry) *EdgePoolUpsertOne {
-	return u.Update(func(s *EdgePoolUpsert) {
-		s.SetEntries(v)
-	})
-}
-
-// UpdateEntries sets the "entries" field to the value that was provided on create.
-func (u *EdgePoolUpsertOne) UpdateEntries() *EdgePoolUpsertOne {
-	return u.Update(func(s *EdgePoolUpsert) {
-		s.UpdateEntries()
-	})
-}
-
 // SetRevision sets the "revision" field.
 func (u *EdgePoolUpsertOne) SetRevision(v int) *EdgePoolUpsertOne {
 	return u.Update(func(s *EdgePoolUpsert) {
@@ -456,6 +619,97 @@ func (u *EdgePoolUpsertOne) AddPosition(v int) *EdgePoolUpsertOne {
 func (u *EdgePoolUpsertOne) UpdatePosition() *EdgePoolUpsertOne {
 	return u.Update(func(s *EdgePoolUpsert) {
 		s.UpdatePosition()
+	})
+}
+
+// SetTopK sets the "top_k" field.
+func (u *EdgePoolUpsertOne) SetTopK(v int) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetTopK(v)
+	})
+}
+
+// AddTopK adds v to the "top_k" field.
+func (u *EdgePoolUpsertOne) AddTopK(v int) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddTopK(v)
+	})
+}
+
+// UpdateTopK sets the "top_k" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateTopK() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateTopK()
+	})
+}
+
+// SetExploreRatioPct sets the "explore_ratio_pct" field.
+func (u *EdgePoolUpsertOne) SetExploreRatioPct(v int) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetExploreRatioPct(v)
+	})
+}
+
+// AddExploreRatioPct adds v to the "explore_ratio_pct" field.
+func (u *EdgePoolUpsertOne) AddExploreRatioPct(v int) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddExploreRatioPct(v)
+	})
+}
+
+// UpdateExploreRatioPct sets the "explore_ratio_pct" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateExploreRatioPct() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateExploreRatioPct()
+	})
+}
+
+// SetShadowMinUsers sets the "shadow_min_users" field.
+func (u *EdgePoolUpsertOne) SetShadowMinUsers(v int) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetShadowMinUsers(v)
+	})
+}
+
+// AddShadowMinUsers adds v to the "shadow_min_users" field.
+func (u *EdgePoolUpsertOne) AddShadowMinUsers(v int) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddShadowMinUsers(v)
+	})
+}
+
+// UpdateShadowMinUsers sets the "shadow_min_users" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateShadowMinUsers() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateShadowMinUsers()
+	})
+}
+
+// SetAutoPromote sets the "auto_promote" field.
+func (u *EdgePoolUpsertOne) SetAutoPromote(v bool) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetAutoPromote(v)
+	})
+}
+
+// UpdateAutoPromote sets the "auto_promote" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateAutoPromote() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateAutoPromote()
+	})
+}
+
+// SetAutoQuarantine sets the "auto_quarantine" field.
+func (u *EdgePoolUpsertOne) SetAutoQuarantine(v bool) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetAutoQuarantine(v)
+	})
+}
+
+// UpdateAutoQuarantine sets the "auto_quarantine" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateAutoQuarantine() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateAutoQuarantine()
 	})
 }
 
@@ -698,20 +952,6 @@ func (u *EdgePoolUpsertBulk) UpdateName() *EdgePoolUpsertBulk {
 	})
 }
 
-// SetEntries sets the "entries" field.
-func (u *EdgePoolUpsertBulk) SetEntries(v []contracts.EdgePoolEntry) *EdgePoolUpsertBulk {
-	return u.Update(func(s *EdgePoolUpsert) {
-		s.SetEntries(v)
-	})
-}
-
-// UpdateEntries sets the "entries" field to the value that was provided on create.
-func (u *EdgePoolUpsertBulk) UpdateEntries() *EdgePoolUpsertBulk {
-	return u.Update(func(s *EdgePoolUpsert) {
-		s.UpdateEntries()
-	})
-}
-
 // SetRevision sets the "revision" field.
 func (u *EdgePoolUpsertBulk) SetRevision(v int) *EdgePoolUpsertBulk {
 	return u.Update(func(s *EdgePoolUpsert) {
@@ -751,6 +991,97 @@ func (u *EdgePoolUpsertBulk) AddPosition(v int) *EdgePoolUpsertBulk {
 func (u *EdgePoolUpsertBulk) UpdatePosition() *EdgePoolUpsertBulk {
 	return u.Update(func(s *EdgePoolUpsert) {
 		s.UpdatePosition()
+	})
+}
+
+// SetTopK sets the "top_k" field.
+func (u *EdgePoolUpsertBulk) SetTopK(v int) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetTopK(v)
+	})
+}
+
+// AddTopK adds v to the "top_k" field.
+func (u *EdgePoolUpsertBulk) AddTopK(v int) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddTopK(v)
+	})
+}
+
+// UpdateTopK sets the "top_k" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateTopK() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateTopK()
+	})
+}
+
+// SetExploreRatioPct sets the "explore_ratio_pct" field.
+func (u *EdgePoolUpsertBulk) SetExploreRatioPct(v int) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetExploreRatioPct(v)
+	})
+}
+
+// AddExploreRatioPct adds v to the "explore_ratio_pct" field.
+func (u *EdgePoolUpsertBulk) AddExploreRatioPct(v int) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddExploreRatioPct(v)
+	})
+}
+
+// UpdateExploreRatioPct sets the "explore_ratio_pct" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateExploreRatioPct() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateExploreRatioPct()
+	})
+}
+
+// SetShadowMinUsers sets the "shadow_min_users" field.
+func (u *EdgePoolUpsertBulk) SetShadowMinUsers(v int) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetShadowMinUsers(v)
+	})
+}
+
+// AddShadowMinUsers adds v to the "shadow_min_users" field.
+func (u *EdgePoolUpsertBulk) AddShadowMinUsers(v int) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddShadowMinUsers(v)
+	})
+}
+
+// UpdateShadowMinUsers sets the "shadow_min_users" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateShadowMinUsers() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateShadowMinUsers()
+	})
+}
+
+// SetAutoPromote sets the "auto_promote" field.
+func (u *EdgePoolUpsertBulk) SetAutoPromote(v bool) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetAutoPromote(v)
+	})
+}
+
+// UpdateAutoPromote sets the "auto_promote" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateAutoPromote() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateAutoPromote()
+	})
+}
+
+// SetAutoQuarantine sets the "auto_quarantine" field.
+func (u *EdgePoolUpsertBulk) SetAutoQuarantine(v bool) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetAutoQuarantine(v)
+	})
+}
+
+// UpdateAutoQuarantine sets the "auto_quarantine" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateAutoQuarantine() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateAutoQuarantine()
 	})
 }
 

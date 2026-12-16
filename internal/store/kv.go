@@ -24,6 +24,9 @@ import (
 // 键由调用方给出（不含前缀）；Redis 实现统一加 weir: 前缀，只触及本项目的键。
 type KV interface {
 	Get(ctx context.Context, key string) (string, bool, error)
+	// TTL 返回键的剩余过期时间。键不存在或已过期时返回 (0, false, nil)；
+	// 键存在且永不过期时返回 (0, true, nil)；有限过期时返回正时长与 true。
+	TTL(ctx context.Context, key string) (time.Duration, bool, error)
 	MGet(ctx context.Context, keys ...string) (map[string]string, error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	// SetNX 仅在键不存在（或已过期）时写入，返回是否写入成功。
@@ -56,6 +59,24 @@ func (r redisKV) Get(ctx context.Context, key string) (string, bool, error) {
 		return "", false, nil
 	}
 	return v, err == nil, err
+}
+
+func (r redisKV) TTL(ctx context.Context, key string) (time.Duration, bool, error) {
+	d, err := r.c.PTTL(ctx, redisPrefix+key).Result()
+	if err != nil {
+		return 0, false, err
+	}
+	switch d {
+	case -2:
+		return 0, false, nil
+	case -1:
+		return 0, true, nil
+	default:
+		if d <= 0 {
+			return 0, false, nil
+		}
+		return d, true, nil
+	}
 }
 
 func (r redisKV) MGet(ctx context.Context, keys ...string) (map[string]string, error) {
@@ -252,6 +273,24 @@ func (s *sqliteKV) Get(ctx context.Context, key string) (string, bool, error) {
 		return "", false, err
 	}
 	return row.Value, true, nil
+}
+
+func (s *sqliteKV) TTL(ctx context.Context, key string) (time.Duration, bool, error) {
+	row, err := s.ent.KV.Query().Where(kv.ID(key), live()).Only(ctx)
+	if ent.IsNotFound(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if row.ExpiresAt == 0 {
+		return 0, true, nil
+	}
+	remaining := time.Until(time.UnixMilli(row.ExpiresAt))
+	if remaining <= 0 {
+		return 0, false, nil
+	}
+	return remaining, true, nil
 }
 
 func (s *sqliteKV) MGet(ctx context.Context, keys ...string) (map[string]string, error) {

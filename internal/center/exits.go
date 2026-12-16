@@ -129,6 +129,27 @@ func (s *Server) persistExit(ctx context.Context, db *ent.Client, gid int, owner
 	if err != nil {
 		return nil, err
 	}
+	if old == nil && spec.Kind == "node" && spec.NodeID > 0 {
+		q := db.Exit.Query().Where(entexit.KindEQ(entexit.KindNode), entexit.ExitNodeIDEQ(spec.NodeID))
+		if owner == nil {
+			q = q.Where(entexit.OwnerUserIDIsNil())
+		} else {
+			q = q.Where(entexit.OwnerUserIDEQ(*owner))
+		}
+		existing, lookupErr := q.Only(ctx)
+		if lookupErr == nil {
+			if !existing.Enabled {
+				return nil, errors.New("exit_not_allowed")
+			}
+			if spec.Remark != "" && spec.Remark != existing.Remark {
+				return existing.Update().SetRemark(spec.Remark).Save(ctx)
+			}
+			return existing, nil
+		}
+		if !ent.IsNotFound(lookupErr) {
+			return nil, lookupErr
+		}
+	}
 	var id int
 	if old == nil {
 		create := db.Exit.Create().SetNillableOwnerUserID(owner).SetKind(entexit.Kind(spec.Kind)).SetTag("pending-" + randomToken(12)).SetPolicyType(policy)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -307,23 +308,39 @@ func (s *Server) adminCommandSearch(c *gin.Context, tokens []string) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	candsByPool := map[int][]*ent.EdgeCandidate{}
+	if len(pools) > 0 {
+		poolIDs := make([]int, 0, len(pools))
+		for _, p := range pools {
+			poolIDs = append(poolIDs, p.ID)
+		}
+		cands, cErr := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDIn(poolIDs...)).Order(edgecandidate.ByPriority(), edgecandidate.ByID()).All(ctx)
+		if cErr != nil {
+			failInternal(c, 503, "query_failed", cErr)
+			return
+		}
+		for _, cd := range cands {
+			candsByPool[cd.PoolID] = append(candsByPool[cd.PoolID], cd)
+		}
+	}
 	var poolItems []searchItem
 	for _, p := range pools {
-		entryTexts := make([]string, 0, len(p.Entries)*2+2)
+		cands := candsByPool[p.ID]
+		entryTexts := make([]string, 0, len(cands)*3+2)
 		entryTexts = append(entryTexts, p.Name, "cf 优选 入口池")
-		for _, entry := range p.Entries {
-			entryTexts = append(entryTexts, entry.Label, entry.Addr)
+		for _, cd := range cands {
+			entryTexts = append(entryTexts, cd.Label, cd.Addr, cd.Code)
 		}
 		if matchesSearch(tokens, entryTexts...) {
 			status := "ok"
-			if len(p.Entries) == 0 {
+			if len(cands) == 0 {
 				status = "empty"
 			}
 			poolItems = append(poolItems, searchItem{
 				ID:       itoa(p.ID),
 				Kind:     "edge_pool",
 				Title:    p.Name,
-				Subtitle: fmt.Sprintf("%d 个入口", len(p.Entries)),
+				Subtitle: fmt.Sprintf("%d 个候选", len(cands)),
 				Href:     "/edge-pools",
 				Status:   status,
 			})

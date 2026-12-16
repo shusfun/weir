@@ -1,7 +1,9 @@
 import { hasUnsavedChanges, useUnsavedChanges } from "../lib/dirty";
-// 添加 VPS：两种方式。「SSH 一次装好」：填登录信息 → 核对主机指纹 → 中心登录上去执行安装命令，实时看日志，装完自动上线；
-// 「复制命令」：生成一次性配对命令（1 小时有效），自己在 VPS 上以 root 执行。登录密码与私钥只用于这一次安装，不保存。
-import { useId, useState } from "react";
+// 添加 VPS：支持普通 VPS（gate）与 Scout 探针（scout）两种角色。
+// 普通 VPS 可选「SSH 自动部署」（填登录信息 → 核对主机指纹 → 中心登录执行安装，实时看日志，装完可新建节点）或「复制一次性命令」；
+// Scout 探针仅执行无入站只读探测与主动测速，不承载代理节点或内核，通过「复制一次性命令」（附带 --role scout）配对，上线后无需选配置或建节点。
+// 登录密码与私钥只用于这一次安装，不保存。
+import { useEffect, useId, useState } from "react";
 import { useQuery } from "../lib/query";
 import {
   Button, CodeBlock, Collapsible, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, Input, Notice, PasswordInput, Segmented, Step, Steps,
@@ -17,6 +19,7 @@ import { JobByID, type Job } from "./job";
 import { useTick, WaitText } from "./wait";
 import { pollingNote, useLive } from "../lib/live";
 import { formatHost, maskSensitiveText, maskURLHost, usePrivacy } from "../lib/privacy";
+import type { GateRole } from "../lib/models";
 
 type Mode = "ssh" | "command";
 
@@ -31,34 +34,100 @@ function keyProblem(key: string) {
 
 export function InviteGate({ open, close, done }: { open: boolean; close: () => void; done: () => void }) {
   const confirm = useConfirm();
-  const requestClose = async () => {if (!hasUnsavedChanges() || await confirm({title:"放弃未保存的安装信息？",confirmText:"放弃修改"})) close();};
+  const [role, setRole] = useState<GateRole>("gate");
   const [mode, setMode] = useState<Mode>("ssh");
   const [name, setName] = useState("");
+  const effectiveMode: Mode = role === "scout" ? "command" : mode;
+  useEffect(() => {
+    if (!open) {
+      setRole("gate");
+      setMode("ssh");
+      setName("");
+    }
+  }, [open]);
+  const requestClose = async () => {
+    if (!hasUnsavedChanges() || (await confirm({ title: "放弃未保存的安装信息？", confirmText: "放弃修改" }))) {
+      close();
+    }
+  };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && void requestClose()}>
       <DialogContent size="lg">
         <DialogTitle>添加 VPS</DialogTitle>
-        <DialogDescription>装好后 VPS 主动连接中心，不开放公网管理端口；登录信息只用于本次安装，不落库保存。</DialogDescription>
-        <div data-tour="vps-install">
-          <Segmented
-            aria-label="安装方式"
-            value={mode}
-            onValueChange={async (v) => {
-              if (!hasUnsavedChanges() || await confirm({ title: "切换安装方式并放弃当前填写？", confirmText: "切换" })) setMode(v as Mode);
-            }}
-            options={[["ssh", "SSH 自动部署"], ["command", "复制一次性命令"]]}
-          />
+        <DialogDescription>装好后设备主动连接中心，不开放公网管理端口；登录信息只用于本次安装，不落库保存。</DialogDescription>
+        <div className="stack" data-tour="vps-install">
+          <Field
+            label="设备角色"
+            hint={
+              role === "scout"
+                ? "Scout 探针仅执行无入站只读探测（边缘候选发现与主动测速），不承载代理节点或内核，上线后无需选配置或建节点。"
+                : "普通 VPS 可承载代理节点、隐藏中转、落地转发与 Laya 托管，上线后可继续配置节点。"
+            }
+          >
+            <Segmented
+              aria-label="设备角色"
+              value={role}
+              onValueChange={async (v) => {
+                const next = v as GateRole;
+                if (next === role) return;
+                if (!hasUnsavedChanges() || (await confirm({ title: "切换设备角色并放弃当前填写？", confirmText: "切换" }))) {
+                  setRole(next);
+                  if (next === "scout") setMode("command");
+                }
+              }}
+              options={[
+                ["gate", "普通 VPS（Gate）"],
+                ["scout", "探针（Scout）"],
+              ]}
+            />
+          </Field>
+          {role === "gate" ? (
+            <Field
+              label="安装方式"
+              hint={
+                mode === "ssh"
+                  ? "仅适用于普通 VPS：中心通过 SSH 登录执行一次安装，装完可直接新建节点。"
+                  : "生成一次性配对命令（1 小时有效），自己在目标 VPS 上以 root 执行。"
+              }
+            >
+              <Segmented
+                aria-label="安装方式"
+                value={mode}
+                onValueChange={async (v) => {
+                  const next = v as Mode;
+                  if (next === mode) return;
+                  if (!hasUnsavedChanges() || (await confirm({ title: "切换安装方式并放弃当前填写？", confirmText: "切换" }))) {
+                    setMode(next);
+                  }
+                }}
+                options={[
+                  ["ssh", "SSH 自动部署"],
+                  ["command", "复制一次性命令"],
+                ]}
+              />
+            </Field>
+          ) : (
+            <Notice tone="info">
+              Scout 探针使用一次性安装命令配对（自动附带 <code>--role scout</code>），不支持 SSH 自动部署与 Laya 托管；上线后仅作无入站只读探测，无需选配置或新建节点。
+            </Notice>
+          )}
         </div>
-        {open && mode === "ssh" && <SSHInstall name={name} setName={setName} close={() => void requestClose()} done={done} />}
-        {open && mode === "command" && <CommandInstall name={name} setName={setName} close={() => void requestClose()} done={done} />}
+        {open && effectiveMode === "ssh" && <SSHInstall name={name} setName={setName} close={() => void requestClose()} done={done} />}
+        {open && effectiveMode === "command" && <CommandInstall key={role} role={role} name={name} setName={setName} close={() => void requestClose()} done={done} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-function NameField({ name, setName }: { name: string; setName: (v: string) => void }) {
+function NameField({ name, setName, role = "gate" }: { name: string; setName: (v: string) => void; role?: GateRole }) {
   return (
-    <Field label="名称" required hint="例如：香港-1。可随时修改。" customError={name && !name.trim() ? "请输入名称" : ""}>
+    <Field
+      label="名称"
+      name="name"
+      required
+      hint={role === "scout" ? "例如：电信探针-上海。可随时修改。" : "例如：香港-1。可随时修改。"}
+      customError={name && !name.trim() ? "请输入名称" : ""}
+    >
       <Input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
     </Field>
   );
@@ -95,8 +164,11 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
   });
   useConsoleContext({
     dialog: { title: "添加 VPS", step: job ? "正在安装" : probe ? "核对主机指纹" : "填写 SSH 登录信息" },
-    form: [field("name", "名称", name), field("host", "地址", host), field("port", "SSH 端口", port), field("user", "用户名", user), field("auth", "登录方式", auth === "password" ? "密码" : "私钥"),
-      field("password", "登录密码", password, true), field("private_key", "私钥", key, true)],
+    form: [
+      ...(gateId ? [] : [field("role", "角色", "gate")]),
+      field("name", "名称", name), field("host", "地址", host), field("port", "SSH 端口", port), field("user", "用户名", user), field("auth", "登录方式", auth === "password" ? "密码" : "私钥"),
+      field("password", "登录密码", password, true), field("private_key", "私钥", key, true),
+    ],
   });
   useUnsavedChanges(!job && Boolean(name !== initialName || host !== initialHost || port !== "22" || user !== "root" || prepareLaya !== (gateId > 0) || password || key || passphrase));
   const restart = () => { setJob(null); setResult(null); setProbe(null); install.reset(); check.reset(); };
@@ -210,26 +282,57 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
   );
 }
 
-function CommandInstall({ name, setName, close, done }: { name: string; setName: (v: string) => void; close: () => void; done: () => void }) {
+function CommandInstall({
+  role,
+  name,
+  setName,
+  close,
+  done,
+}: {
+  role: GateRole;
+  name: string;
+  setName: (v: string) => void;
+  close: () => void;
+  done: () => void;
+}) {
   const { masked } = usePrivacy();
   const [command, setCommand] = useState("");
   const [pairing, setPairing] = useState("");
+  const [issuedRole, setIssuedRole] = useState<GateRole>(role);
   const [copyError, setCopyError] = useState("");
   const formId = useId();
-  const invite = useFormAction(() => api("/admin/gates/invite", "POST", { name: name.trim() }) as Promise<{ command: string; pairing: string }>, {
-    onSuccess: (res) => {
-      setCommand(res.command);
-      setPairing(res.pairing);
-      done();
+  const invite = useFormAction(
+    () =>
+      api("/admin/gates/invite", "POST", { name: name.trim(), role }) as Promise<{
+        command: string;
+        pairing: string;
+        role?: GateRole;
+      }>,
+    {
+      fields: { invalid_name: "name" },
+      onSuccess: (res) => {
+        setCommand(res.command);
+        setPairing(res.pairing);
+        setIssuedRole(res.role === "scout" ? "scout" : role);
+        done();
+      },
     },
+  );
+  useConsoleContext({
+    dialog: { title: "添加 VPS", step: command ? "已生成安装命令" : "填写名称" },
+    form: [field("name", "名称", name), field("role", "角色", role)],
   });
-  useConsoleContext({ dialog: { title: "添加 VPS", step: command ? "已生成安装命令" : "填写名称" }, form: [field("name", "名称", name)] });
+  useUnsavedChanges(!command && Boolean(name.trim()));
   if (command)
     return (
       <div className="stack">
         <CodeBlock className="block whitespace-pre-wrap break-all">{maskSensitiveText(command, masked)}</CodeBlock>
-        <small className="text-[var(--weir-ink-3)]">在目标 VPS 上以 root 执行；凭证 1 小时内有效且一次性使用。</small>
-        {pairing && <PairingProgress digest={pairing} command={command} close={close} done={done} />}
+        <small className="text-[var(--weir-ink-3)]">
+          {issuedRole === "scout"
+            ? "在目标设备上以 root 执行（角色：Scout 探针，仅执行无入站只读探测，无需选配置或建节点）；凭证 1 小时内有效且一次性使用。"
+            : "在目标 VPS 上以 root 执行（角色：普通 VPS，上线后可新建节点）；凭证 1 小时内有效且一次性使用。"}
+        </small>
+        {pairing && <PairingProgress digest={pairing} command={command} role={issuedRole} close={close} done={done} />}
         <DialogFooter error={copyError}>
           <Button variant="ghost" onClick={close}>关闭</Button>
           <Button variant="outline" onClick={() => { setCommand(""); setPairing(""); invite.reset(); }}>重新生成</Button>
@@ -239,7 +342,7 @@ function CommandInstall({ name, setName, close, done }: { name: string; setName:
     );
   return (
     <Form id={formId} busy={invite.busy} errors={invite.errors} onSubmit={() => void invite.submit()}>
-      <NameField name={name} setName={setName} />
+      <NameField name={name} setName={setName} role={role} />
       <DialogFooter error={invite.error}>
         <Button type="button" variant="ghost" disabled={invite.busy} onClick={close}>取消</Button>
         <Button type="submit" form={formId} busy={invite.busy} busyText="正在生成…">生成安装命令</Button>
@@ -252,8 +355,20 @@ type Pairing = { state: "waiting" | "paired" | "online" | "expired" | "removed";
 
 // PairingProgress：复制安装命令之后的进度，固定占一行：等待执行 → 已配对，等第一次心跳 → 已上线。
 // 按凭证的摘要查询（凭证本身不出现在网址里）；事件流连着时配对与第一次心跳由中心提醒，断开时每 3 秒查一次。
-// 等了 2 分钟还没有配对，提示在 VPS 上确认它能用 HTTPS 连到中心：连不上中心时这里不会有任何变化。
-function PairingProgress({ digest, command, close, done }: { digest: string; command: string; close: () => void; done: () => void }) {
+// 等了 2 分钟还没有配对，提示在设备上确认它能用 HTTPS 连到中心：连不上中心时这里不会有任何变化。
+function PairingProgress({
+  digest,
+  command,
+  role,
+  close,
+  done,
+}: {
+  digest: string;
+  command: string;
+  role: GateRole;
+  close: () => void;
+  done: () => void;
+}) {
   const navigate = useNavigate();
   const live = useLive();
   const { masked } = usePrivacy();
@@ -274,22 +389,29 @@ function PairingProgress({ digest, command, close, done }: { digest: string; com
       <Notice tone="ok" role="status">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>
-            「{q.data?.name}」已上线。<Link className="underline" to={objectHref({ type: "gate", id: q.data!.gate_id! })} onClick={() => { done(); close(); }}>打开这台 VPS</Link>。
+            「{q.data?.name}」（{role === "scout" ? "Scout 探针" : "普通 VPS"}）已上线
+            {role === "scout" ? "，仅执行无入站只读探测，无需配置节点。" : "。"}
+            <Link className="underline" to={objectHref({ type: "gate", id: q.data!.gate_id! })} onClick={() => { done(); close(); }}>
+              {role === "scout" ? "打开探针详情" : "打开这台 VPS"}
+            </Link>
+            。
           </span>
-          <Button size="xs" onClick={() => { done(); close(); navigate(`/gates?new=${q.data!.gate_id!}`); }}>去新建节点</Button>
+          {role !== "scout" && (
+            <Button size="xs" onClick={() => { done(); close(); navigate(`/gates?new=${q.data!.gate_id!}`); }}>去新建节点</Button>
+          )}
         </div>
       </Notice>
     );
-  if (st === "expired") return <Notice tone="warn" role="status">这条命令已过期或已经用掉，没有配出 VPS。点「重新生成」换一条。</Notice>;
-  if (st === "removed") return <Notice tone="warn" role="status">配出的 VPS 已被删除。</Notice>;
-  const text = st === "paired" ? `已配对「${q.data?.name}」，等它第一次心跳 · 已等 ${secs} 秒${note}` : `等待在 VPS 上执行命令 · 已等 ${secs} 秒${note}`;
+  if (st === "expired") return <Notice tone="warn" role="status">这条命令已过期或已经用掉，没有配出设备。点「重新生成」换一条。</Notice>;
+  if (st === "removed") return <Notice tone="warn" role="status">配出的设备已被删除。</Notice>;
+  const text = st === "paired" ? `已配对「${q.data?.name}」，等它第一次心跳 · 已等 ${secs} 秒${note}` : `等待在目标设备上执行命令 · 已等 ${secs} 秒${note}`;
   return (
     <Notice role="status">
       <span className="tabular-nums">{text}</span>
       {st !== "paired" && secs >= 120 && origin && (
-        <small className="mt-1 block">还没有配对：在 VPS 上运行 <code>curl -sS {maskURLHost(origin, masked)}/healthz</code>，确认它能用 HTTPS 连到中心（防火墙、DNS、证书）；连不上中心时这里不会有任何变化。</small>
+        <small className="mt-1 block">还没有配对：在设备上运行 <code>curl -sS {maskURLHost(origin, masked)}/healthz</code>，确认它能用 HTTPS 连到中心（防火墙、DNS、证书）；连不上中心时这里不会有任何变化。</small>
       )}
-      {st === "paired" && secs >= 150 && <small className="mt-1 block">已配对但还没有心跳：在 VPS 上运行 <code>systemctl status weir-gate</code> 查看 Gate 服务。</small>}
+      {st === "paired" && secs >= 150 && <small className="mt-1 block">已配对但还没有心跳：在设备上运行 <code>systemctl status weir-gate</code> 查看 Gate 服务。</small>}
     </Notice>
   );
 }

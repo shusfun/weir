@@ -16,6 +16,8 @@ import (
 
 	"github.com/shusfun/weir/internal/ai"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/user"
@@ -27,12 +29,17 @@ type edgeDraftKey struct{}
 var errEdgeDraftStale = errors.New("优选入口或关联节点已变更")
 
 type edgeDraftSnapshot struct {
-	PoolRevision int                       `json:"pool_revision"`
-	Entries      []contracts.EdgePoolEntry `json:"entries"`
-	NodeVersion  string                    `json:"node_version"`
-	NodeIDs      []int                     `json:"node_ids"`
-	Mode         string                    `json:"mode"`
-	CDNHost      any                       `json:"cdn_host,omitempty"`
+	PoolRevision        int                          `json:"pool_revision"`
+	CandidateCode       string                       `json:"candidate_code,omitempty"`
+	PrevState           contracts.EdgeCandidateState `json:"prev_state,omitempty"`
+	PrevQuarantineCount int                          `json:"prev_quarantine_count,omitempty"`
+	PrevStateReason     string                       `json:"prev_state_reason,omitempty"`
+	TargetState         contracts.EdgeCandidateState `json:"target_state,omitempty"`
+	PolicyBefore        *contracts.EdgePoolPolicy    `json:"policy_before,omitempty"`
+	NodeVersion         string                       `json:"node_version"`
+	NodeIDs             []int                        `json:"node_ids"`
+	Mode                string                       `json:"mode"`
+	CDNHost             any                          `json:"cdn_host,omitempty"`
 }
 
 type edgeDraftGuard struct {
@@ -43,6 +50,10 @@ type edgeDraftGuard struct {
 	checkMembership      bool
 	savedPool            *ent.EdgePool
 	savedNode            *ent.Node
+	newCandidateCode     string
+	newCandidateCreated  bool
+	newCandidatePrevState contracts.EdgeCandidateState
+	savedTargetState     contracts.EdgeCandidateState
 }
 
 func edgeNodeVersion(n *ent.Node) string {
@@ -80,63 +91,49 @@ func (g *edgeDraftGuard) checkPool(ctx context.Context, db *ent.Client, id, revi
 		if !slices.Equal(ids, g.nodeIDs) {
 			return errEdgeDraftStale
 		}
-		n, err := db.Node.Get(ctx, g.nodeID)
-		if err != nil {
-			return err
-		}
-		if edgeNodeVersion(n) != g.nodeVersion {
-			return errEdgeDraftStale
+		if g.nodeID > 0 {
+			n, err := db.Node.Get(ctx, g.nodeID)
+			if err != nil {
+				return err
+			}
+			if edgeNodeVersion(n) != g.nodeVersion {
+				return errEdgeDraftStale
+			}
 		}
 	}
 	return nil
 }
 
-func edgeStepTarget(st *DraftStep) (nodeID, poolID int, entryID string) {
-	entryID, _ = st.Args["edge_entry_id"].(string)
-	return intArg(st.Args, "node_id"), intArg(st.Args, "edge_pool_id"), entryID
+func edgeStepTarget(st *DraftStep) (nodeID, poolID int, code string) {
+	code, _ = st.Args["candidate_code"].(string)
+	return intArg(st.Args, "node_id"), intArg(st.Args, "edge_pool_id"), strings.ToLower(strings.TrimSpace(code))
 }
 
-func edgeDraftEntries(st *DraftStep, p *ent.EdgePool) ([]contracts.EdgePoolEntry, error) {
-	_, _, entryID := edgeStepTarget(st)
-	entry, ok := edgeEntry(p, entryID)
-	if !ok || !entry.Enabled {
-		return nil, errors.New("入口不存在或已停用")
+func edgePolicyReqFromArgs(args map[string]any) edgePoolRequest {
+	var req edgePoolRequest
+	if v, ok := args["top_k"].(float64); ok {
+		n := int(v)
+		req.TopK = &n
 	}
-	entries := slices.Clone(p.Entries)
-	for i := range entries {
-		if entries[i].ID == entryID {
-			entries[i].Enabled = false
-			break
-		}
+	if v, ok := args["explore_ratio_pct"].(float64); ok {
+		n := int(v)
+		req.ExploreRatioPct = &n
 	}
-	if st.Action == "edge.replace_entry" {
-		addr, _ := st.Args["addr"].(string)
-		addr = normalizeEdgeAddr(addr)
-		if addr == "" || addr == entry.Addr {
-			return nil, errors.New("替换入口须使用不同的公网地址")
-		}
-		known := false
-		for i := range entries {
-			if entries[i].Addr == addr {
-				if entries[i].Enabled {
-					return nil, errors.New("替换地址已在入口池启用")
-				}
-				entries[i].Enabled, known = true, true
-				break
-			}
-		}
-		if !known {
-			entries = append(entries, contracts.EdgePoolEntry{Addr: addr, Label: entry.Label, Enabled: true})
-		}
+	if v, ok := args["shadow_min_users"].(float64); ok {
+		n := int(v)
+		req.ShadowMinUsers = &n
 	}
-	if enabledEdgeCount(entries) == 0 {
-		return nil, errors.New("入口池至少要保留一个启用的入口")
+	if v, ok := args["auto_promote"].(bool); ok {
+		req.AutoPromote = &v
 	}
-	return entries, nil
+	if v, ok := args["auto_quarantine"].(bool); ok {
+		req.AutoQuarantine = &v
+	}
+	return req
 }
 
 func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
-	nodeID, poolID, _ := edgeStepTarget(st)
+	nodeID, poolID, candCode := edgeStepTarget(st)
 	if p.edgeTargets[poolID] {
 		return errors.New("一份草稿中同一优选入口池只能调整一次")
 	}
@@ -144,116 +141,418 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		p.edgeTargets = map[int]bool{}
 	}
 	p.edgeTargets[poolID] = true
-	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
-	if err != nil {
-		return err
-	}
-	if !n.Enabled || !supportsNodeEdge(n) {
-		return errors.New("节点未启用或协议不支持 Cloudflare 优选")
-	}
 	pool, err := s.Store.Ent.EdgePool.Get(ctx, poolID)
 	if err != nil {
 		return err
 	}
-	actor, err := s.systemActor(ctx)
+	var n *ent.Node
+	if nodeID > 0 {
+		n, err = s.Store.Ent.Node.Get(ctx, nodeID)
+		if err != nil {
+			return err
+		}
+		if !n.Enabled || !supportsNodeEdge(n) {
+			return errors.New("节点未启用或协议不支持 Cloudflare 优选")
+		}
+	}
+	cands, err := s.nodeEdgeCandidates(ctx, poolID)
 	if err != nil {
 		return err
 	}
-	before := &edgeDraftSnapshot{PoolRevision: pool.Revision, Entries: pool.Entries, NodeVersion: edgeNodeVersion(n), Mode: n.EdgeMode, CDNHost: n.Settings["cdn_host"]}
-	guard := &edgeDraftGuard{poolID: pool.ID, poolRevision: pool.Revision, nodeID: n.ID, nodeVersion: before.NodeVersion}
-	actor.Request = actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, guard))
-	if st.Action == "edge.enable" {
-		if n.EdgePoolID != nil || n.EdgeMode != "" && n.EdgeMode != "off" || enabledEdgeCount(pool.Entries) == 0 {
-			return errors.New("仅能为尚未启用优选的节点绑定有可用入口的池")
+	before := &edgeDraftSnapshot{PoolRevision: pool.Revision, CandidateCode: candCode}
+	guard := &edgeDraftGuard{poolID: pool.ID, poolRevision: pool.Revision, nodeID: nodeID}
+	if n != nil {
+		before.NodeVersion = edgeNodeVersion(n)
+		before.Mode = n.EdgeMode
+		before.CDNHost = n.Settings["cdn_host"]
+		guard.nodeVersion = before.NodeVersion
+	}
+	activeCount := 0
+	var matched *ent.EdgeCandidate
+	for _, cd := range cands {
+		if cd.State == edgecandidate.StateActive {
+			activeCount++
+		}
+		if candCode != "" && cd.Code == candCode {
+			matched = cd
+		}
+	}
+	switch st.Action {
+	case "edge.enable":
+		if n == nil {
+			return errors.New("启用优选需要指定节点")
+		}
+		if n.EdgePoolID != nil || (n.EdgeMode != "" && n.EdgeMode != "off") || activeCount == 0 {
+			return errors.New("仅能为尚未启用优选的节点绑定有活跃候选的池")
 		}
 		before.NodeIDs = []int{nodeID}
+		actor, err := s.systemActor(ctx)
+		if err != nil {
+			return err
+		}
+		actor.Request = actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, guard))
 		body := map[string]any{"edge_mode": "edge+direct", "edge_pool_id": poolID, "settings": map[string]any{"cdn_host": st.Args["cdn_host"]}, "skip_probe": true}
 		if code, out := call(actor, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, true); code >= 400 {
 			return handlerError(code, out)
 		}
-	} else {
-		if n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "" {
+	case "edge.pool.adopt_candidate":
+		if n != nil && (n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "") {
 			return errors.New("节点未使用所选优选入口池")
+		}
+		toState := contracts.EdgeCandidateShadow
+		if rawState, _ := st.Args["state"].(string); strings.TrimSpace(rawState) != "" {
+			toState = contracts.EdgeCandidateState(strings.TrimSpace(rawState))
+		} else if candCode != "" && matched != nil && (matched.State == edgecandidate.StateShadow || matched.State == edgecandidate.StateQuarantined) {
+			toState = contracts.EdgeCandidateActive
+		}
+		if toState != contracts.EdgeCandidateShadow && toState != contracts.EdgeCandidateActive {
+			return errors.New("采纳候选目标状态只能为 shadow 或 active")
+		}
+		before.TargetState = toState
+		rawAddr, _ := st.Args["addr"].(string)
+		if candCode != "" {
+			if matched == nil {
+				return errors.New("指定的候选不存在")
+			}
+			fromState := contracts.EdgeCandidateState(matched.State)
+			if !contracts.CanTransitionEdgeCandidate(fromState, toState) {
+				return fmt.Errorf("候选当前状态 %s 不能迁移为 %s", fromState, toState)
+			}
+			before.PrevState = fromState
+			before.PrevQuarantineCount = matched.QuarantineCount
+			before.PrevStateReason = matched.StateReason
+		} else {
+			addr, ok := validEdgeCandidateAddr(rawAddr)
+			if !ok {
+				return errors.New("采纳候选须提供有效的公网地址 addr 或既有 candidate_code")
+			}
+			var byAddr *ent.EdgeCandidate
+			for _, cd := range cands {
+				if cd.Addr == addr {
+					byAddr = cd
+					break
+				}
+			}
+			if byAddr != nil {
+				fromState := contracts.EdgeCandidateState(byAddr.State)
+				if !contracts.CanTransitionEdgeCandidate(fromState, toState) {
+					return fmt.Errorf("该地址已有候选当前状态 %s 不能迁移为 %s", fromState, toState)
+				}
+				matched = byAddr
+				before.CandidateCode = byAddr.Code
+				before.PrevState = fromState
+				before.PrevQuarantineCount = byAddr.QuarantineCount
+				before.PrevStateReason = byAddr.StateReason
+			}
 		}
 		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
 		if err != nil {
 			return err
 		}
 		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
-		entries, err := edgeDraftEntries(st, pool)
+	case "edge.pool.update_policy":
+		if n != nil && (n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "") {
+			return errors.New("节点未使用所选优选入口池")
+		}
+		curPolicy := edgePoolPolicyFromEnt(pool)
+		nextPolicy, err := applyPoolPolicyPatch(curPolicy, edgePolicyReqFromArgs(st.Args))
 		if err != nil {
 			return err
 		}
-		if code, out := call(actor, s.saveEdgePool, "PATCH", pathOf("id", itoa(poolID)), nil, edgePoolRequest{Entries: &entries}, true); code >= 400 {
-			return handlerError(code, out)
+		if nextPolicy == curPolicy {
+			return errors.New("草稿与入口池当前的策略相同")
 		}
+		before.PolicyBefore = &curPolicy
+		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
+		if err != nil {
+			return err
+		}
+		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
+	case "edge.pool.retire_candidate":
+		if n != nil && (n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "") {
+			return errors.New("节点未使用所选优选入口池")
+		}
+		if matched == nil {
+			return errors.New("指定的候选不存在")
+		}
+		fromState := contracts.EdgeCandidateState(matched.State)
+		if !contracts.CanTransitionEdgeCandidate(fromState, contracts.EdgeCandidateRetired) {
+			return fmt.Errorf("候选当前状态 %s 不能迁移为 retired", fromState)
+		}
+		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
+		if err != nil {
+			return err
+		}
+		if fromState == contracts.EdgeCandidateActive && activeCount <= 1 && len(before.NodeIDs) > 0 {
+			return errors.New("入口池至少要保留一个活跃候选")
+		}
+		before.PrevState = fromState
+		before.PrevQuarantineCount = matched.QuarantineCount
+		before.PrevStateReason = matched.StateReason
+		before.TargetState = contracts.EdgeCandidateRetired
+		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
+	default:
+		return fmt.Errorf("不支持的优选草稿动作 %s", st.Action)
 	}
 	if p.confirm && st.EdgeBefore != nil && (st.EdgeBefore.NodeVersion != before.NodeVersion || st.EdgeBefore.PoolRevision != before.PoolRevision || !slices.Equal(st.EdgeBefore.NodeIDs, before.NodeIDs)) {
 		return errEdgeDraftStale
 	}
 	st.EdgeBefore = before
-	st.Preview = []string{fmt.Sprintf("入口池 #%d，版本 %d，涉及 %d 个节点；复测未确认改善时回退", poolID, pool.Revision, len(before.NodeIDs))}
+	st.Preview = []string{fmt.Sprintf("入口池 #%d，版本 %d，涉及 %d 个节点；复测未确认或冲突时回退", poolID, pool.Revision, len(before.NodeIDs))}
 	for i := range st.Fields {
 		f := &st.Fields[i]
-		if f.Key == "edge_entry_id" {
-			entryID, _ := st.Args["edge_entry_id"].(string)
-			if entry, ok := edgeEntry(pool, entryID); ok {
-				f.Before = entry.Label + " · " + entry.Addr
-			}
+		if f.Key == "candidate_code" && matched != nil {
+			f.Before = matched.Code + " (" + string(matched.State) + ")"
 		}
 	}
 	return nil
 }
 
 func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
-	nodeID, poolID, _ := edgeStepTarget(st)
+	resolved, err := resolveStepArgs(x, findEdgeCapParams(st.Action), st.Args)
+	if err != nil {
+		return nil, err
+	}
+	tempStep := *st
+	tempStep.Args = resolved
+	nodeID, poolID, candCode := edgeStepTarget(&tempStep)
 	before := st.EdgeBefore
 	if before == nil {
 		return nil, errEdgeDraftStale
 	}
+	if candCode == "" && before.CandidateCode != "" {
+		candCode = before.CandidateCode
+	}
 	finish := operationStage(ctx, "edge.draft.apply", "node_id", nodeID, "edge_pool_id", poolID)
-	guard := &edgeDraftGuard{poolID: poolID, poolRevision: before.PoolRevision, nodeID: nodeID, nodeVersion: before.NodeVersion, nodeIDs: before.NodeIDs, checkMembership: st.Action != "edge.enable"}
+	guard := &edgeDraftGuard{poolID: poolID, poolRevision: before.PoolRevision, nodeID: nodeID, nodeVersion: before.NodeVersion, nodeIDs: before.NodeIDs, checkMembership: st.Action != "edge.enable", savedTargetState: before.TargetState}
 	actor := x.actor.Copy()
 	actor.Request = x.actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, guard))
-	apply := func(c *gin.Context) (int, map[string]any) {
-		if st.Action == "edge.enable" {
-			body := map[string]any{"edge_mode": "edge+direct", "edge_pool_id": poolID, "settings": map[string]any{"cdn_host": st.Args["cdn_host"]}, "skip_probe": true}
-			return call(c, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, false)
-		}
-		entries, err := edgeDraftEntries(st, &ent.EdgePool{Entries: before.Entries})
-		if err != nil {
-			return 422, map[string]any{"error": map[string]any{"code": err.Error()}}
-		}
-		return call(c, s.saveEdgePool, "PATCH", pathOf("id", itoa(poolID)), nil, edgePoolRequest{Entries: &entries}, false)
+	var applyErr error
+	var statusCode int
+	var out map[string]any
+	reason, _ := resolved["reason"].(string)
+	if strings.TrimSpace(reason) == "" {
+		reason = "draft:" + st.Action
 	}
-	code, out := apply(actor)
+	switch st.Action {
+	case "edge.enable":
+		body := map[string]any{"edge_mode": "edge+direct", "edge_pool_id": poolID, "settings": map[string]any{"cdn_host": resolved["cdn_host"]}, "skip_probe": true}
+		statusCode, out = call(actor, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, false)
+		if statusCode >= 400 {
+			applyErr = handlerError(statusCode, out)
+		}
+	case "edge.pool.update_policy":
+		if before.PolicyBefore == nil {
+			return nil, errEdgeDraftStale
+		}
+		applyErr = s.withEntTx(ctx, func(tx *ent.Tx) error {
+			if err := guard.checkPool(ctx, tx.Client(), poolID, before.PoolRevision); err != nil {
+				return err
+			}
+			curPool, err := tx.EdgePool.Get(ctx, poolID)
+			if err != nil {
+				return err
+			}
+			nextPolicy, err := applyPoolPolicyPatch(edgePoolPolicyFromEnt(curPool), edgePolicyReqFromArgs(resolved))
+			if err != nil {
+				return err
+			}
+			n, err := tx.EdgePool.Update().
+				Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(before.PoolRevision)).
+				SetTopK(nextPolicy.TopK).
+				SetExploreRatioPct(nextPolicy.ExploreRatioPct).
+				SetShadowMinUsers(nextPolicy.ShadowMinUsers).
+				SetAutoPromote(nextPolicy.AutoPromote).
+				SetAutoQuarantine(nextPolicy.AutoQuarantine).
+				AddRevision(1).
+				Save(ctx)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errEdgePoolConflict
+			}
+			p, err := tx.EdgePool.Get(ctx, poolID)
+			if err == nil {
+				guard.savedPool = p
+			}
+			return err
+		})
+	case "edge.pool.adopt_candidate":
+		toState := before.TargetState
+		if toState == "" {
+			toState = contracts.EdgeCandidateShadow
+		}
+		applyErr = s.withEntTx(ctx, func(tx *ent.Tx) error {
+			if err := guard.checkPool(ctx, tx.Client(), poolID, before.PoolRevision); err != nil {
+				return err
+			}
+			if candCode != "" {
+				updated, err := transitionCandidateStateTx(ctx, tx, poolID, before.PoolRevision, candCode, toState, reason, "dsh")
+				if err != nil {
+					return err
+				}
+				guard.newCandidateCode = updated.Code
+				guard.newCandidatePrevState = before.PrevState
+			} else {
+				addr, ok := validEdgeCandidateAddr(fmt.Sprint(resolved["addr"]))
+				if !ok {
+					return errors.New("无效的优选候选公网地址")
+				}
+				n, err := tx.EdgePool.Update().Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(before.PoolRevision)).AddRevision(1).Save(ctx)
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					return errEdgePoolConflict
+				}
+				code, gErr := generateEdgeCandidateCode(ctx, tx, poolID)
+				if gErr != nil {
+					return gErr
+				}
+				label, _ := resolved["label"].(string)
+				label = strings.TrimSpace(label)
+				if label == "" {
+					label = code
+				}
+				coloHint, _ := resolved["colo_hint"].(string)
+				if _, cErr := tx.EdgeCandidate.Create().
+					SetPoolID(poolID).
+					SetCode(code).
+					SetAddr(addr).
+					SetLabel(label).
+					SetColoHint(strings.TrimSpace(coloHint)).
+					SetState(edgecandidate.State(toState)).
+					SetSource("draft").
+					SetLastStateAt(time.Now().UTC()).
+					SetStateReason(reason).
+					Save(ctx); cErr != nil {
+					return cErr
+				}
+				guard.newCandidateCode = code
+				guard.newCandidateCreated = true
+			}
+			p, err := tx.EdgePool.Get(ctx, poolID)
+			if err == nil {
+				guard.savedPool = p
+			}
+			return err
+		})
+	case "edge.pool.retire_candidate":
+		applyErr = s.withEntTx(ctx, func(tx *ent.Tx) error {
+			if err := guard.checkPool(ctx, tx.Client(), poolID, before.PoolRevision); err != nil {
+				return err
+			}
+			updated, err := transitionCandidateStateTx(ctx, tx, poolID, before.PoolRevision, candCode, contracts.EdgeCandidateRetired, reason, "dsh")
+			if err != nil {
+				return err
+			}
+			guard.newCandidateCode = updated.Code
+			guard.newCandidatePrevState = before.PrevState
+			p, err := tx.EdgePool.Get(ctx, poolID)
+			if err == nil {
+				guard.savedPool = p
+			}
+			return err
+		})
+	default:
+		applyErr = fmt.Errorf("不支持的优选草稿动作 %s", st.Action)
+	}
+	if applyErr == nil && st.Action != "edge.enable" {
+		_ = s.afterEdgePoolMutation(ctx, poolID)
+	}
 	undo := func(ctx context.Context) (err error) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		finish := operationStage(ctx, "edge.draft.rollback", "node_id", nodeID, "edge_pool_id", poolID)
 		defer func() { finish(err) }()
 		restore := &edgeDraftGuard{poolID: poolID, poolRevision: guard.poolRevision}
-		actor := x.actor.Copy()
-		actor.Request = x.actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, restore))
-		var code int
-		var out map[string]any
+		rActor := x.actor.Copy()
+		rActor.Request = x.actor.Request.WithContext(context.WithValue(ctx, edgeDraftKey{}, restore))
 		if guard.savedNode != nil {
 			restore.nodeVersion = edgeNodeVersion(guard.savedNode)
 			body := map[string]any{"edge_mode": firstNonEmpty(before.Mode, "off"), "settings": map[string]any{"cdn_host": before.CDNHost}, "skip_probe": true}
-			code, out = call(actor, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, false)
+			code, out := call(rActor, s.updateNodeNow, "PATCH", pathOf("id", itoa(nodeID)), nil, body, false)
+			if code >= 400 {
+				return handlerError(code, out)
+			}
 		} else if guard.savedPool != nil {
-			restore.poolRevision = guard.savedPool.Revision
-			restore.nodeID, restore.nodeVersion = nodeID, before.NodeVersion
-			restore.nodeIDs, restore.checkMembership = before.NodeIDs, guard.checkMembership
-			code, out = call(actor, s.saveEdgePool, "PATCH", pathOf("id", itoa(poolID)), nil, edgePoolRequest{Entries: &before.Entries}, false)
-		}
-		if code >= 400 {
-			return handlerError(code, out)
+			if err := s.withEntTx(ctx, func(tx *ent.Tx) error {
+				p, err := tx.EdgePool.Get(ctx, poolID)
+				if err != nil {
+					return err
+				}
+				if p.Revision != guard.savedPool.Revision {
+					return errEdgeDraftStale
+				}
+				if guard.checkMembership {
+					ids, err := edgeNodeIDs(ctx, tx.Client(), poolID)
+					if err != nil {
+						return err
+					}
+					if !slices.Equal(ids, guard.nodeIDs) {
+						return errEdgeDraftStale
+					}
+					if guard.nodeID > 0 {
+						n, err := tx.Node.Get(ctx, guard.nodeID)
+						if err != nil {
+							return err
+						}
+						if edgeNodeVersion(n) != guard.nodeVersion {
+							return errEdgeDraftStale
+						}
+					}
+				}
+				switch st.Action {
+				case "edge.pool.update_policy":
+					pb := before.PolicyBefore
+					n, err := tx.EdgePool.Update().
+						Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(guard.savedPool.Revision)).
+						SetTopK(pb.TopK).
+						SetExploreRatioPct(pb.ExploreRatioPct).
+						SetShadowMinUsers(pb.ShadowMinUsers).
+						SetAutoPromote(pb.AutoPromote).
+						SetAutoQuarantine(pb.AutoQuarantine).
+						AddRevision(1).
+						Save(ctx)
+					if err != nil {
+						return err
+					}
+					if n == 0 {
+						return errEdgePoolConflict
+					}
+				case "edge.pool.adopt_candidate":
+					if guard.newCandidateCreated {
+						n, err := tx.EdgePool.Update().Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(guard.savedPool.Revision)).AddRevision(1).Save(ctx)
+						if err != nil {
+							return err
+						}
+						if n == 0 {
+							return errEdgePoolConflict
+						}
+						if _, dErr := tx.EdgeCandidate.Delete().Where(edgecandidate.PoolIDEQ(poolID), edgecandidate.CodeEQ(guard.newCandidateCode)).Exec(ctx); dErr != nil {
+							return dErr
+						}
+					} else if guard.newCandidatePrevState != "" {
+						if err := restoreEdgeCandidateStateTx(ctx, tx, poolID, guard.savedPool.Revision, guard.newCandidateCode, before); err != nil {
+							return err
+						}
+					}
+				case "edge.pool.retire_candidate":
+					if err := restoreEdgeCandidateStateTx(ctx, tx, poolID, guard.savedPool.Revision, candCode, before); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			_ = s.afterEdgePoolMutation(ctx, poolID)
 		}
 		return nil
 	}
-	if code >= 400 {
-		err := errors.Join(handlerError(code, out), undo(context.WithoutCancel(ctx)))
+	if applyErr != nil {
+		err := errors.Join(applyErr, undo(context.WithoutCancel(ctx)))
 		finish(err)
 		return nil, err
 	}
@@ -262,7 +561,59 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 	return undo, nil
 }
 
-func proposeEdgeChange(ctx context.Context, s *Server, source string, args map[string]any) (any, error) {
+func findEdgeCapParams(action string) []Param {
+	for _, c := range edgeCapabilities() {
+		if c.Name == action {
+			return c.Params
+		}
+	}
+	return nil
+}
+
+func restoreEdgeCandidateStateTx(ctx context.Context, tx *ent.Tx, poolID, expectedRev int, code string, before *edgeDraftSnapshot) error {
+	prev := before.PrevState
+	if prev == "" {
+		return nil
+	}
+	cand, err := tx.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(poolID), edgecandidate.CodeEQ(code)).Only(ctx)
+	if err != nil {
+		return err
+	}
+	cur := contracts.EdgeCandidateState(cand.State)
+	switch {
+	case prev == contracts.EdgeCandidateProposed || cur == contracts.EdgeCandidateProposed:
+		n, err := tx.EdgePool.Update().Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(expectedRev)).AddRevision(1).Save(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errEdgePoolConflict
+		}
+	case contracts.CanTransitionEdgeCandidate(cur, prev):
+		if _, err := transitionCandidateStateTx(ctx, tx, poolID, expectedRev, code, prev, "rollback", "dsh"); err != nil {
+			return err
+		}
+	default:
+		if _, err := transitionCandidateStateTx(ctx, tx, poolID, expectedRev, code, contracts.EdgeCandidateShadow, "rollback", "dsh"); err != nil {
+			return err
+		}
+		if prev != contracts.EdgeCandidateShadow {
+			if _, err := transitionCandidateStateTx(ctx, tx, poolID, 0, code, prev, "rollback", "dsh"); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.EdgeCandidate.UpdateOneID(cand.ID).
+		SetState(edgecandidate.State(prev)).
+		SetQuarantineCount(before.PrevQuarantineCount).
+		SetStateReason(before.PrevStateReason).
+		Exec(ctx)
+}
+
+func proposeEdgeChange(ctx context.Context, s *Server, origin DraftOrigin, args map[string]any) (any, error) {
+	if _, err := draftPolicy(origin); err != nil {
+		return nil, err
+	}
 	action, _ := args["action"].(string)
 	explain, _ := args["explain"].(string)
 	if strings.TrimSpace(explain) == "" {
@@ -276,13 +627,13 @@ func proposeEdgeChange(ctx context.Context, s *Server, source string, args map[s
 	}
 	step := DraftStep{Action: action, Args: stepArgs}
 	if args["dry_run"] == false {
-		d, err := s.submitActionDraft(ctx, source, explain, []DraftStep{step})
+		d, err := s.submitActionDraft(ctx, origin, explain, []DraftStep{step})
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"draft_id": d.ID, "status": "pending_confirmation", "dry_run": false}, nil
 	}
-	d := &Draft{Source: source, Steps: []DraftStep{step}}
+	d := &Draft{Origin: origin, Steps: []DraftStep{step}}
 	if err := s.planDraft(ctx, d, false); err != nil {
 		return nil, err
 	}
@@ -401,29 +752,46 @@ func handlerError(code int, out map[string]any) error {
 	return fmt.Errorf("HTTP %d", code)
 }
 
-// resolve 把参数里的 "$名字" 换成前面步骤新建对象的编号（执行时）。
-func (x *execCtx) resolve(v any) any {
-	switch t := v.(type) {
-	case string:
-		if strings.HasPrefix(t, "$") {
-			if id, ok := x.created[t[1:]]; ok {
-				return id
+// resolveID 解析单个对象引用参数（真实编号或 "$名字"）；未定义或无效时明确报错。
+func (x *execCtx) resolveID(v any) (int, error) {
+	if s, ok := v.(string); ok {
+		if alias, isRef := strings.CutPrefix(strings.TrimSpace(s), "$"); isRef {
+			if x == nil || x.created == nil {
+				return 0, fmt.Errorf("引用了未定义别名 $%s", alias)
 			}
+			id, ok := x.created[alias]
+			if !ok {
+				return 0, fmt.Errorf("引用了未定义别名 $%s", alias)
+			}
+			return id, nil
 		}
-	case []any:
-		out := make([]any, len(t))
-		for i, item := range t {
-			out[i] = x.resolve(item)
-		}
-		return out
-	case float64:
-		return int(t)
 	}
-	return v
+	id := numberOf(v)
+	if id <= 0 {
+		return 0, fmt.Errorf("无效的对象编号 %v", v)
+	}
+	return id, nil
+}
+
+// resolveIDList 解析编号列表（其中元素可能是 "$名字"）；存在未定义别名时明确报错。
+func (x *execCtx) resolveIDList(v any) (any, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return v, nil
+	}
+	out := make([]any, len(list))
+	for i, item := range list {
+		id, err := x.resolveID(item)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = id
+	}
+	return out, nil
 }
 
 // planBody 把套餐参数换成处理函数的请求字段：GB → 字节，天数 → 到期时间。
-func (x *execCtx) planBody(args map[string]any) map[string]any {
+func (x *execCtx) planBody(args map[string]any) (map[string]any, error) {
 	body := map[string]any{}
 	for _, k := range []string{"name", "unlimited", "monthly_reset", "all_nodes", "allow_chain", "enabled"} {
 		if v, ok := args[k]; ok {
@@ -444,9 +812,13 @@ func (x *execCtx) planBody(args map[string]any) map[string]any {
 		}
 	}
 	if v, ok := args["node_ids"]; ok {
-		body["node_ids"] = x.resolve(v)
+		resolved, err := x.resolveIDList(v)
+		if err != nil {
+			return nil, err
+		}
+		body["node_ids"] = resolved
 	}
-	return body
+	return body, nil
 }
 
 // —— 用户 ——
@@ -466,7 +838,10 @@ func planUserCreate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 }
 
 func execUserCreate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
-	body := x.planBody(st.Args)
+	body, err := x.planBody(st.Args)
+	if err != nil {
+		return nil, err
+	}
 	body["email"] = st.Args["email"]
 	code, out := invoke(x, s.createUser, "POST", nil, body)
 	if code != 200 {
@@ -531,7 +906,10 @@ func planUserUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 }
 
 func execUserUpdate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
-	uid := numberOf(x.resolve(st.Args["user_id"]))
+	uid, err := x.resolveID(st.Args["user_id"])
+	if err != nil {
+		return nil, err
+	}
 	u, err := s.Store.Ent.User.Get(ctx, uid)
 	if err != nil {
 		return nil, errors.New("用户不存在")
@@ -539,8 +917,12 @@ func execUserUpdate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 	if u.Role == user.RoleAdmin {
 		return nil, errors.New("不能修改管理员账户")
 	}
+	body, err := x.planBody(st.Args)
+	if err != nil {
+		return nil, err
+	}
 	params := gin.Params{{Key: "uid", Value: itoa(uid)}}
-	code, out := invoke(x, s.updateUser, "PATCH", params, x.planBody(st.Args))
+	code, out := invoke(x, s.updateUser, "PATCH", params, body)
 	if code != 200 {
 		return nil, handlerError(code, out)
 	}
@@ -570,7 +952,10 @@ func planUserDelete(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 }
 
 func execUserDelete(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
-	uid := numberOf(x.resolve(st.Args["user_id"]))
+	uid, err := x.resolveID(st.Args["user_id"])
+	if err != nil {
+		return nil, err
+	}
 	if u, err := s.Store.Ent.User.Get(ctx, uid); err != nil || u.Role == user.RoleAdmin {
 		return nil, errors.New("不能删除这个账户")
 	}
@@ -633,7 +1018,10 @@ func windowPreview(start, end *time.Time) string {
 }
 
 func execLinkCreate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
-	uid := numberOf(x.resolve(st.Args["user_id"]))
+	uid, err := x.resolveID(st.Args["user_id"])
+	if err != nil {
+		return nil, err
+	}
 	body := map[string]any{}
 	for _, k := range []string{"name", "all_nodes", "starts_at", "ends_at"} {
 		if v, ok := st.Args[k]; ok {
@@ -641,7 +1029,11 @@ func execLinkCreate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 		}
 	}
 	if v, ok := st.Args["node_ids"]; ok {
-		body["node_ids"] = x.resolve(v)
+		resolved, err := x.resolveIDList(v)
+		if err != nil {
+			return nil, err
+		}
+		body["node_ids"] = resolved
 	}
 	handler := func(c *gin.Context) { s.createLink(c, true) }
 	code, out := invoke(x, handler, "POST", gin.Params{{Key: "uid", Value: itoa(uid)}}, body)
@@ -692,12 +1084,8 @@ func valueKind(v any) string {
 }
 
 func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
-	n, err := s.Store.Ent.Node.Get(ctx, intArg(st.Args, "node_id"))
-	if err != nil {
-		return errors.New("节点不存在")
-	}
 	set, _ := st.Args["set"].(map[string]any)
-	if err = ai.CheckPatch(ai.Patch{Set: set, Explain: "-"}); err != nil && len(set) > 0 {
+	if err := ai.CheckPatch(ai.Patch{Set: set, Explain: "-"}); err != nil && len(set) > 0 {
 		return err
 	}
 	for k := range set {
@@ -705,14 +1093,31 @@ func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 			return fmt.Errorf("字段 %s 不允许修改（只能用 get_node_state 的 editable_fields）", k)
 		}
 	}
+	if ref, ok := st.Args["node_id"].(string); ok && strings.HasPrefix(strings.TrimSpace(ref), "$") {
+		if em, ok := st.Args["edge_mode"].(string); ok && (em == "edge" || em == "edge+direct") && st.Args["edge_pool_id"] == nil {
+			return errors.New("启用优选模式时必须提供 edge_pool_id")
+		}
+		st.Title = "修改新建的节点"
+		st.Preview = []string{"引用了前面步骤新建的节点：确认时按拓扑序试运行并实测"}
+		return nil
+	}
+	n, err := s.Store.Ent.Node.Get(ctx, intArg(st.Args, "node_id"))
+	if err != nil {
+		return errors.New("节点不存在")
+	}
 	after := ai.Apply(n.Settings, ai.Patch{Set: set})
 	fields := []StepField{}
 	for _, f := range st.Fields {
 		switch f.Key {
 		case "node_id":
 			fields = append(fields, f)
-		case "name", "enabled":
-			old := map[string]any{"name": n.Name, "enabled": n.Enabled}[f.Key]
+		case "name", "enabled", "edge_mode", "edge_pool_id":
+			old := map[string]any{
+				"name":         n.Name,
+				"enabled":      n.Enabled,
+				"edge_mode":    effectiveEdgeMode(n.EdgeMode),
+				"edge_pool_id": refOrNil(n.EdgePoolID),
+			}[f.Key]
 			f.Before = s.display(ctx, p, f.Param, old)
 			f.Changed = f.Before != f.Display
 			fields = append(fields, f)
@@ -732,6 +1137,26 @@ func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		return errors.New("草稿与节点现在的设置相同")
 	}
 	st.Title = "修改节点 " + n.Name
+	_, hasEdgeMode := st.Args["edge_mode"]
+	_, hasEdgePool := st.Args["edge_pool_id"]
+	if hasEdgeMode || hasEdgePool {
+		actor, err := s.systemActor(ctx)
+		if err != nil {
+			return err
+		}
+		dryBody := map[string]any{"skip_probe": true}
+		if len(set) > 0 {
+			dryBody["settings"] = set
+		}
+		for _, k := range []string{"name", "enabled", "edge_mode", "edge_pool_id"} {
+			if v, ok := st.Args[k]; ok {
+				dryBody[k] = v
+			}
+		}
+		if code, out := call(actor, s.updateNodeNow, "PATCH", pathOf("id", itoa(n.ID)), nil, dryBody, true); code >= 400 {
+			return handlerError(code, out)
+		}
+	}
 	if len(set) > 0 {
 		if h := settingsHash(after); st.Tested != h {
 			g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
@@ -754,7 +1179,10 @@ func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 }
 
 func execNodeUpdate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
-	nid := numberOf(x.resolve(st.Args["node_id"]))
+	nid, err := x.resolveID(st.Args["node_id"])
+	if err != nil {
+		return nil, err
+	}
 	n, err := s.Store.Ent.Node.Get(ctx, nid)
 	if err != nil {
 		return nil, errors.New("节点不存在")
@@ -764,7 +1192,7 @@ func execNodeUpdate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 	if len(set) > 0 {
 		body["settings"] = set
 	}
-	for _, k := range []string{"name", "enabled"} {
+	for _, k := range []string{"name", "enabled", "edge_mode", "edge_pool_id"} {
 		if v, ok := st.Args[k]; ok {
 			body[k] = v
 		}
@@ -778,7 +1206,10 @@ func execNodeUpdate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 	for k := range set {
 		prevSet[k] = n.Settings[k]
 	}
-	prev := map[string]any{"name": n.Name, "enabled": n.Enabled, "settings": prevSet, "skip_probe": true}
+	prev := map[string]any{"name": n.Name, "enabled": n.Enabled, "edge_mode": effectiveEdgeMode(n.EdgeMode), "settings": prevSet, "skip_probe": true}
+	if n.EdgePoolID != nil {
+		prev["edge_pool_id"] = *n.EdgePoolID
+	}
 	return func(context.Context) error {
 		if code, out := invoke(x, s.updateNode, "PATCH", params, prev); code >= 300 {
 			return handlerError(code, out)

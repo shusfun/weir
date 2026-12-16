@@ -267,6 +267,12 @@
       background: transparent;
       pointer-events: auto;
     }
+    /* 独立文字链接在 flex / grid 中会被块化，直接占位到触屏最小命中区，避免相邻换行链接的伪元素互相遮挡；正文行内链接仍保持 inline，不受影响。 */
+    .weir-text-link {
+      min-width: var(--weir-tap-touch);
+      min-height: var(--weir-tap-touch);
+      align-content: center;
+    }
   }
 
   /* 标注：表头、分组标题的小字（iOS 分组标题用次要文字，不加粗、不全大写） */

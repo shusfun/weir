@@ -13,6 +13,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
@@ -513,25 +514,33 @@ func TestSyncRevokeReasonInferenceAllPaths(t *testing.T) {
 	links := mustJSON(t, admin, "GET", "/api/v1/admin/users/"+itoa(uid)+"/links", nil, 200)["items"].([]any)
 	lid := int(links[0].(map[string]any)["id"].(float64))
 
-	// 1. 优选入口移除 -> edge_entry_removed
-	pool := s.Store.Ent.EdgePool.Create().SetName("EdgePool").SetEntries([]contracts.EdgePoolEntry{
-		{ID: "edge-a", Label: "A", Addr: "1.1.1.1", Enabled: true},
-	}).SaveX(ctx)
-	s.Store.Ent.Node.UpdateOneID(nid).SetEdgeMode("direct_and_edge").SetEdgePoolID(pool.ID).ExecX(ctx)
+	// 1. 优选节点共享单凭据，撤销节点授权后写入 node_unauthorized 墓碑
+	pool := s.Store.Ent.EdgePool.Create().SetName("EdgePool").SaveX(ctx)
+	s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010001").SetAddr("104.16.1.1").SetLabel("A").SetState(edgecandidate.StateActive).ExecX(ctx)
+	s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010002").SetAddr("104.16.1.2").SetLabel("B").SetState(edgecandidate.StateActive).ExecX(ctx)
+	s.Store.Ent.Node.UpdateOneID(nid).SetEdgeMode("edge+direct").SetEdgePoolID(pool.ID).ExecX(ctx)
 	if err := s.SyncUser(ctx, uid); err != nil {
 		t.Fatal(err)
 	}
-	edgeCred := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.NodeIDEQ(nid), credential.EdgeEntryIDNotNil()).OnlyX(ctx)
-	s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries([]contracts.EdgePoolEntry{}).ExecX(ctx)
+	sharedCreds := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.NodeIDEQ(nid)).AllX(ctx)
+	if len(sharedCreds) != 1 {
+		t.Fatalf("expected 1 shared credential across edge candidates, got %d", len(sharedCreds))
+	}
+	sharedCred := sharedCreds[0]
+	s.Store.Ent.User.UpdateOneID(uid).SetAllNodes(false).ExecX(ctx)
 	if err := s.SyncUser(ctx, uid); err != nil {
 		t.Fatal(err)
 	}
 	var tomb credTombstone
-	if err := decodeResourceData(s.Store.Ent.Resource.Query().Where(resource.KindEQ(credTombstoneKind), resource.KeyEQ(trafficLeakResourceKey(gid, edgeCred.StatsKey))).OnlyX(ctx).Data, &tomb); err != nil {
+	if err := decodeResourceData(s.Store.Ent.Resource.Query().Where(resource.KindEQ(credTombstoneKind), resource.KeyEQ(trafficLeakResourceKey(gid, sharedCred.StatsKey))).OnlyX(ctx).Data, &tomb); err != nil {
 		t.Fatal(err)
 	}
-	if tomb.Reason != credRevokeEdgeEntryRemoved {
-		t.Fatalf("expected %s, got %s", credRevokeEdgeEntryRemoved, tomb.Reason)
+	if tomb.Reason != credRevokeNodeUnauthorized {
+		t.Fatalf("expected %s, got %s", credRevokeNodeUnauthorized, tomb.Reason)
+	}
+	s.Store.Ent.User.UpdateOneID(uid).SetAllNodes(true).ExecX(ctx)
+	if err := s.SyncUser(ctx, uid); err != nil {
+		t.Fatal(err)
 	}
 
 	// 2. 用户配额超限 + 链式关闭场景推导（直接验证 inferSyncRevokeReason 覆盖全部关键分支）
@@ -544,38 +553,38 @@ func TestSyncRevokeReasonInferenceAllPaths(t *testing.T) {
 
 	uDisabled := *u
 	uDisabled.Enabled = false
-	if got := s.inferSyncRevokeReason(ctx, &uDisabled, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeUserDisabled {
+	if got := s.inferSyncRevokeReason(ctx, &uDisabled, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeUserDisabled {
 		t.Fatalf("got %s, want %s", got, credRevokeUserDisabled)
 	}
 	uExpired := *u
 	uExpired.ExpiresAt = &past
-	if got := s.inferSyncRevokeReason(ctx, &uExpired, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeUserExpired {
+	if got := s.inferSyncRevokeReason(ctx, &uExpired, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeUserExpired {
 		t.Fatalf("got %s, want %s", got, credRevokeUserExpired)
 	}
 	uQuota := *u
 	uQuota.Unlimited, uQuota.Quota, uQuota.Used = false, 100, 100
-	if got := s.inferSyncRevokeReason(ctx, &uQuota, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeUserQuota {
+	if got := s.inferSyncRevokeReason(ctx, &uQuota, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeUserQuota {
 		t.Fatalf("got %s, want %s", got, credRevokeUserQuota)
 	}
 	lkDisabled := *lk
 	lkDisabled.Enabled = false
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkDisabled}, nil, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeLinkDisabled {
+	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkDisabled}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeLinkDisabled {
 		t.Fatalf("got %s, want %s", got, credRevokeLinkDisabled)
 	}
 	lkExpired := *lk
 	lkExpired.EndsAt = &past
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkExpired}, nil, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeLinkExpired {
+	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkExpired}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeLinkExpired {
 		t.Fatalf("got %s, want %s", got, credRevokeLinkExpired)
 	}
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{}, nil, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeLinkDeleted {
+	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeLinkDeleted {
 		t.Fatalf("got %s, want %s", got, credRevokeLinkDeleted)
 	}
 	cid := 99
 	chainCred := &ent.Credential{NodeID: nid, UserID: &uid, LinkID: &lid, ChainID: &cid, StatsKey: "chain-reason"}
-	if got := s.inferSyncRevokeReason(ctx, u, chainCred, map[int]*ent.Link{lid: lk}, map[int]*ent.Chain{}, map[int]*ent.Node{nid: n}, nil, nil, now); got != credRevokeChainRemoved {
+	if got := s.inferSyncRevokeReason(ctx, u, chainCred, map[int]*ent.Link{lid: lk}, map[int]*ent.Chain{}, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeChainRemoved {
 		t.Fatalf("got %s, want %s", got, credRevokeChainRemoved)
 	}
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{}, map[int]*ent.Node{}, nil, now); got != credRevokeNodeDeleted {
+	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{}, map[int]*ent.Node{}, now); got != credRevokeNodeDeleted {
 		t.Fatalf("got %s, want %s", got, credRevokeNodeDeleted)
 	}
 }

@@ -264,6 +264,10 @@
         ]
       },
       "streamSettings": {
+        "httpupgradeSettings": {
+          "host": "a.com,b.com",
+          "path": "/"
+        },
         "network": "httpupgrade",
         "security": "none"
       },
@@ -367,6 +371,7 @@
     }
   ],
   "log": {
+    "access": "none",
     "loglevel": "warning"
   },
   "outbounds": [

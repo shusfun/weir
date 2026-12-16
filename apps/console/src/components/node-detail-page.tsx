@@ -42,7 +42,7 @@ import { formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { ExitSummary } from "./node-summary";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
-import { NodeTestControl, nodeTestBlocked, useNodeTest, type NodeEdgeEntry, type NodeWithEdge } from "./node-test";
+import { NodeTestControl, nodeTestBlocked, useNodeTest, type NodeWithEdge } from "./node-test";
 import { ObjectLink, dataObject } from "./object-link";
 import { PendingExits } from "./pending-exits";
 import { State } from "./feedback";
@@ -60,7 +60,7 @@ import {
   type PutAuthorizedUsersResponse,
 } from "../lib/core";
 import { rateText } from "../lib/linkmap";
-import { bytes, date, type Items } from "../lib/models";
+import { bytes, date, type EdgeCandidateState, type Items, type NodeEdgeCandidate } from "../lib/models";
 
 const securityNames: Record<string, string> = { reality: "REALITY", tls: "TLS" };
 
@@ -99,11 +99,43 @@ function checkValue(c?: NodeTestCheck) {
     : { value: "通过", unit: "" };
 }
 
+const candidateStateBadge: Record<EdgeCandidateState, { label: string; tone: "ok" | "info" | "warn" | "bad" | "neutral" }> = {
+  proposed: { label: "待验证", tone: "neutral" },
+  shadow: { label: "灰度", tone: "info" },
+  active: { label: "启用", tone: "ok" },
+  quarantined: { label: "已隔离", tone: "warn" },
+  retired: { label: "已退役", tone: "neutral" },
+};
+
+// 对原始探活原因（probe_why）做可读收敛与截断：保留完整原因到 title，表格内只展示紧凑可读的一句结论。
+function summarizeProbeWhy(raw?: string | null): { short: string; full: string } {
+  const full = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (!full) return { short: "", full: "" };
+  const firstLine = full.split(/[;\n]/)[0]?.trim() || full;
+  let readable = firstLine
+    .replace(/^dial tcp [^:]+:\d+:\s*/i, "TCP 建连失败：")
+    .replace(/i\/o timeout/i, "连接超时")
+    .replace(/connection refused/i, "目标端口拒绝连接")
+    .replace(/connection reset by peer/i, "连接被对端重置")
+    .replace(/context deadline exceeded/i, "探测超时")
+    .replace(/unexpected EOF/i, "连接意外断开");
+  const chars = Array.from(readable);
+  if (chars.length > 56) {
+    readable = chars.slice(0, 55).join("") + "…";
+  }
+  return { short: readable, full };
+}
+
 // 右侧的实测卡：点阵光环 + 三个读数（全部数字等宽 tabular-nums 对齐）
 function TestCard({ node }: { node: NodeItem }) {
   const t = node.test;
+  const edgeNode = node as NodeWithEdge;
   const tcp = checkValue(t?.tcp);
   const udp = t?.udp?.status === "passed" ? "通过" : t?.udp?.status === "not_applicable" ? "不支持" : t?.udp?.status === "failed" ? "失败" : "未知";
+  const has24hRate = Boolean(node.rate?.minutes);
+  const hasProbeBps = typeof edgeNode.probe_bps === "number" && Number.isFinite(edgeNode.probe_bps) && edgeNode.probe_bps > 0;
+  const speedText = has24hRate ? rateText(node.rate!.p90_bps) : hasProbeBps ? rateText(edgeNode.probe_bps) : "未知";
+  const speedLabel = has24hRate ? "24h 下载 P90" : hasProbeBps ? "单次实测速率" : "下载速率";
   const dots = Array.from({ length: 5 }, (_, k) =>
     Array.from({ length: 23 + k * 7 }, (_, i) => {
       const a = (i / (23 + k * 7)) * Math.PI * 2;
@@ -137,8 +169,8 @@ function TestCard({ node }: { node: NodeItem }) {
           <div className="text-fine text-[var(--weir-ink-3)]">TCP 建连</div>
         </div>
         <div>
-          <span className="font-[family-name:var(--weir-mono)] text-title2 font-bold tabular-nums">{node.rate?.minutes ? rateText(node.rate.p90_bps) : "未知"}</span>
-          <div className="text-fine text-[var(--weir-ink-3)]">下载</div>
+          <span className="font-[family-name:var(--weir-mono)] text-title2 font-bold tabular-nums">{speedText}</span>
+          <div className="text-fine text-[var(--weir-ink-3)]">{speedLabel}</div>
         </div>
         <div>
           <span className="text-headline font-bold">{udp}</span>
@@ -161,27 +193,35 @@ function Segment({ index, kind, title, sub, tone }: { index: number; kind: strin
   );
 }
 
-function edgeEntryStatus(
-  entry: NodeEdgeEntry,
+function edgeCandidateStatus(
+  cand: NodeEdgeCandidate,
   live: ReturnType<typeof useNodeTest>["edgeResults"][string] | undefined,
 ): {
   tone: "ok" | "bad" | "neutral";
   label: string;
   latencyMs: number | null;
+  probeBps: number | null;
   at: string | null;
-  why: string;
+  why: { short: string; full: string };
 } {
-  const status = live?.status ?? entry.probe_status ?? null;
-  const rawLatency = live?.tcp?.latency_ms ?? entry.probe_latency_ms;
+  const status = live?.status ?? cand.probe_status ?? null;
+  const rawLatency = live?.tcp?.latency_ms ?? cand.probe_latency_ms;
   const latencyMs =
     status === "passed" && typeof rawLatency === "number" && Number.isFinite(rawLatency)
       ? rawLatency
       : null;
-  const at = live?.at ?? entry.probe_at ?? null;
-  const why = live?.why ?? "";
-  if (status === "passed") return { tone: "ok", label: "通过", latencyMs, at, why };
-  if (status === "failed") return { tone: "bad", label: "失败", latencyMs: null, at, why };
-  return { tone: "neutral", label: "未知", latencyMs: null, at, why };
+  const rawProbeBps =
+    (live as (typeof live & { probe_bps?: number | null }) | undefined)?.probe_bps ??
+    cand.probe_bps;
+  const probeBps =
+    typeof rawProbeBps === "number" && Number.isFinite(rawProbeBps) && rawProbeBps > 0
+      ? rawProbeBps
+      : null;
+  const at = live?.at ?? cand.probe_at ?? null;
+  const why = summarizeProbeWhy(live?.why || cand.probe_why);
+  if (status === "passed") return { tone: "ok", label: "通过", latencyMs, probeBps, at, why };
+  if (status === "failed") return { tone: "bad", label: "失败", latencyMs: null, probeBps, at, why };
+  return { tone: "neutral", label: "未知", latencyMs: null, probeBps, at, why };
 }
 
 function groupStateLabel(state: string, matched: number, min: number): { text: string; tone: "ok" | "info" | "warn" | "neutral" } {
@@ -824,10 +864,10 @@ export function NodeDetailPage({
   const relay = isRelayNode(n);
   const edgeNode = n as NodeWithEdge;
   const edgeMode = edgeNode.edge_mode ?? "off";
-  const hasEdge = !relay && (edgeMode !== "off" || (edgeNode.edge_entries?.length ?? 0) > 0);
-  const allEdgeEntries = edgeNode.edge_entries ?? [];
-  const enabledEntries = allEdgeEntries.filter((e) => e.enabled !== false);
-  const disabledEntryCount = allEdgeEntries.length - enabledEntries.length;
+  const allCandidates = edgeNode.edge_candidates ?? [];
+  const hasEdge = !relay && (edgeMode !== "off" || allCandidates.length > 0);
+  const activeCandidateCount = allCandidates.filter((c) => c.state === "active").length;
+  const shadowCandidateCount = allCandidates.filter((c) => c.state === "shadow").length;
   const cdnHost = typeof n.settings?.cdn_host === "string" ? n.settings.cdn_host : "";
 
   const [label, tone] = nodeStatus(n, g);
@@ -1009,14 +1049,12 @@ export function NodeDetailPage({
               </div>
             )}
             {!relay && (
-              <div className="weir-set-row">
+              <div className="weir-set-row flex-col items-stretch gap-3">
                 <div>
                   <b>实测</b>
                   <div className="text-meta text-[var(--weir-ink-3)]">短期内部凭据；不扣用户额度，配置变化后结果失效</div>
                 </div>
-                <div className="w-[341px] max-w-full">
-                  <NodeTestControl node={n} gate={g} />
-                </div>
+                <NodeTestControl node={n} gate={g} detail />
               </div>
             )}
             <div className="weir-set-row">
@@ -1038,7 +1076,7 @@ export function NodeDetailPage({
 
           {hasEdge && (
             <InsetGroup
-              title="CF 优选入口"
+              title="CF 优选候选入口"
               description={
                 <>
                   {edgeNode.edge_pool_name ? (
@@ -1053,8 +1091,9 @@ export function NodeDetailPage({
                       {" · "}回源域名：<code className="text-meta">{formatHost(cdnHost, masked)}</code>
                     </>
                   )}
-                  {disabledEntryCount > 0 && ` · 含 ${disabledEntryCount} 条停用热备（不下发订阅，可单条实测）`}
-                  {" · "}下表按各入口单独统计近 24h 客户端真实 P90 速率；总流量额度按节点与用户汇总计费
+                  {` · 启用 ${activeCandidateCount} 条`}
+                  {shadowCandidateCount > 0 && ` · 灰度 ${shadowCandidateCount} 条`}
+                  {" · "}速率列明确区分「24h P50 吞吐」与「单次实测速率」；总流量额度按节点与用户汇总计费
                 </>
               }
               actions={
@@ -1065,119 +1104,136 @@ export function NodeDetailPage({
                     disabled={!!testBlocked || test.busy}
                     busy={test.busy && test.activeScope === "all"}
                     busyText="正在全量实测…"
-                    title={testBlocked || "重测主节点直连与全部启用的 CF 优选入口"}
+                    title={testBlocked || "重测主节点直连与全部活跃 CF 优选候选"}
                     onClick={() => void test.run({ include_edge: true })}
                   >
                     <RefreshCw />
-                    全部重测（含直连与优选入口）
+                    全部重测（含直连与优选候选）
                   </Button>
                 </ActionGroup>
               }
             >
               {test.edgeError && <Notice tone="bad">{test.edgeError}</Notice>}
-              {allEdgeEntries.length === 0 ? (
+              {allCandidates.length === 0 ? (
                 <State
-                  empty="当前优选池暂无入口"
-                  detail="可在 CF 优选入口池中启用或新增入口，最多取前 8 条启用条目。"
+                  empty="当前优选池暂无候选入口"
+                  detail="可在 CF 优选候选池中新增候选并调整状态。"
                 />
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>优选入口</TableHead>
-                      <TableHead>最近实测状态</TableHead>
-                      <TableHead className="text-right">实测延迟</TableHead>
-                      <TableHead className="text-right">近 24h P90 速率</TableHead>
-                      <TableHead className="text-right">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {allEdgeEntries.map((entry) => {
-                      const isStandby = entry.enabled === false || Boolean(entry.standby);
-                      const st = edgeEntryStatus(entry, test.edgeResults[entry.entry_id]);
-                      const hasP90 = typeof entry.p90_bps === "number" && Number.isFinite(entry.p90_bps) && entry.p90_bps > 0;
-                      const hasProbeBps = typeof entry.probe_bps === "number" && Number.isFinite(entry.probe_bps) && entry.probe_bps > 0;
-                      const testingThis = test.busy && (test.busyEntryId === entry.entry_id || (!isStandby && test.activeScope === "all"));
-                      return (
-                        <TableRow key={entry.entry_id}>
-                          <TableCell>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <strong className="truncate text-body font-medium text-[var(--weir-ink)]">
-                                  {entry.label ? maskSensitiveText(entry.label, masked) : formatHost(entry.addr, masked)}
-                                </strong>
-                                {isStandby && (
-                                  <Badge variant="soft" tone="neutral">
-                                    热备 · 未下发
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>优选候选</TableHead>
+                        <TableHead>最近实测状态</TableHead>
+                        <TableHead className="text-right">实测延迟</TableHead>
+                        <TableHead className="text-right">速率（24h 吞吐 / 单次实测）</TableHead>
+                        <TableHead className="text-right">操作</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {allCandidates.map((cand) => {
+                        const stateMeta = candidateStateBadge[cand.state] ?? { label: cand.state, tone: "neutral" as const };
+                        const st = edgeCandidateStatus(cand, test.edgeResults[cand.code]);
+                        const hasGoodput =
+                          typeof cand.goodput_p50_bps === "number" &&
+                          Number.isFinite(cand.goodput_p50_bps) &&
+                          cand.goodput_p50_bps > 0;
+                        const hasProbeBps = st.probeBps !== null;
+                        const testingThis =
+                          test.busy &&
+                          (test.busyEntryId === cand.code ||
+                            ((cand.state === "active" || cand.state === "shadow") && test.activeScope === "all"));
+                        return (
+                          <TableRow key={cand.code}>
+                            <TableCell>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <strong className="truncate text-body font-medium text-[var(--weir-ink)]">
+                                    {cand.label ? maskSensitiveText(cand.label, masked) : formatHost(cand.addr, masked)}
+                                  </strong>
+                                  <Badge variant="soft" tone={stateMeta.tone}>
+                                    {stateMeta.label}
                                   </Badge>
-                                )}
+                                  {cand.recommend_retire && cand.state !== "retired" && (
+                                    <Badge variant="soft" tone="bad">建议退役</Badge>
+                                  )}
+                                </div>
+                                <span className="block truncate font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
+                                  {formatHost(cand.addr, masked)}
+                                  {cand.colo_hint ? ` · ${cand.colo_hint}` : ""}
+                                </span>
                               </div>
-                              <span className="block truncate font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                                {formatHost(entry.addr, masked)}
-                              </span>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="stack-tight">
-                              <Badge variant="status" tone={st.tone}>
-                                <StatusLamp size="sm" tone={testingThis ? "active" : st.tone === "neutral" ? "unknown" : st.tone} />
-                                {testingThis ? "实测中" : st.label}
-                              </Badge>
-                              <small className="text-fine text-[var(--weir-ink-3)] tabular-nums">
-                                {st.why ? maskSensitiveText(st.why, masked) : st.at ? date(st.at) : "尚未实测"}
-                              </small>
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums">
-                            {st.latencyMs !== null ? (
-                              <span>{Math.round(st.latencyMs)} ms</span>
-                            ) : (
-                              <Badge variant="soft" tone="neutral">
-                                未知
-                              </Badge>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {hasP90 ? (
-                              <div className="stack-tight items-end">
-                                <span className="font-[family-name:var(--weir-mono)]">{rateText(entry.p90_bps)}</span>
-                                <small className="text-fine text-[var(--weir-ink-3)]">流量随节点/用户汇总</small>
+                            </TableCell>
+                            <TableCell className="max-w-[261px]">
+                              <div className="stack-tight">
+                                <Badge variant="status" tone={st.tone}>
+                                  <StatusLamp size="sm" tone={testingThis ? "active" : st.tone === "neutral" ? "unknown" : st.tone} />
+                                  {testingThis ? "实测中" : st.label}
+                                </Badge>
+                                <small
+                                  className="block truncate text-fine text-[var(--weir-ink-3)] tabular-nums"
+                                  title={st.why.full ? maskSensitiveText(st.why.full, masked) : undefined}
+                                >
+                                  {st.why.short
+                                    ? maskSensitiveText(st.why.short, masked)
+                                    : st.at
+                                      ? date(st.at)
+                                      : "尚未实测"}
+                                </small>
                               </div>
-                            ) : isStandby && hasProbeBps ? (
-                              <div className="stack-tight items-end">
-                                <span className="font-[family-name:var(--weir-mono)]">{rateText(entry.probe_bps)}</span>
-                                <small className="text-fine text-[var(--weir-ink-3)]">热备实测速率</small>
-                              </div>
-                            ) : (
-                              <div className="stack-tight items-end">
+                            </TableCell>
+                            <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums">
+                              {st.latencyMs !== null ? (
+                                <span>{Math.round(st.latencyMs)} ms</span>
+                              ) : (
                                 <Badge variant="soft" tone="neutral">
                                   未知
                                 </Badge>
-                                <small className="text-fine text-[var(--weir-ink-3)]">
-                                  {isStandby ? "热备不下发订阅" : "流量随节点/用户汇总"}
-                                </small>
-                              </div>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={!!testBlocked || test.busy}
-                              busy={test.busyEntryId === entry.entry_id}
-                              busyText="测速中"
-                              title={testBlocked || `仅实测入口 ${entry.label || entry.addr}（不覆盖直连结论）`}
-                              onClick={() => void test.run({ edge_entry_id: entry.entry_id })}
-                            >
-                              <FlaskConical />
-                              仅测此入口
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">
+                              {hasGoodput ? (
+                                <div className="stack-tight items-end">
+                                  <span className="font-[family-name:var(--weir-mono)]">{rateText(cand.goodput_p50_bps)}</span>
+                                  <small className="text-fine text-[var(--weir-ink-3)]">
+                                    24h P50 吞吐{hasProbeBps ? ` · 单次实测 ${rateText(st.probeBps)}` : ""}
+                                  </small>
+                                </div>
+                              ) : hasProbeBps ? (
+                                <div className="stack-tight items-end">
+                                  <span className="font-[family-name:var(--weir-mono)]">{rateText(st.probeBps)}</span>
+                                  <small className="text-fine text-[var(--weir-ink-3)]">单次实测速率（非 24h 吞吐）</small>
+                                </div>
+                              ) : (
+                                <div className="stack-tight items-end">
+                                  <Badge variant="soft" tone="neutral">
+                                    未知
+                                  </Badge>
+                                  <small className="text-fine text-[var(--weir-ink-3)]">尚无实测或 24h 样本</small>
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={!!testBlocked || test.busy}
+                                busy={test.busyEntryId === cand.code}
+                                busyText="测速中"
+                                title={testBlocked || `仅实测候选 ${cand.label || cand.addr}（不覆盖直连结论）`}
+                                onClick={() => void test.run({ candidate_code: cand.code })}
+                              >
+                                <FlaskConical />
+                                仅测此候选
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
               )}
             </InsetGroup>
           )}

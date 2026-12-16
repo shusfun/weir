@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,67 @@ func stubUnavailableReleaseGitHub(t *testing.T, s *Server) {
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	s.GitHub = &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host}
+}
+
+func stubAvailableReleaseGitHub(t *testing.T, s *Server, versions ...string) {
+	t.Helper()
+	if len(versions) == 0 {
+		versions = []string{buildinfo.Version}
+	}
+	pkgs := map[string][]byte{}
+	byTag := map[string]string{}
+	var srv *httptest.Server
+	for _, v := range versions {
+		byTag["/repos/shusfun/weir/releases/tags/v"+v] = v
+		for _, arch := range []string{"amd64", "arm64"} {
+			name := releaseAssetName(v, arch)
+			pkgs[name] = []byte("weir-package-" + v + "-" + arch)
+			if s.Config.DataDir != "" || s.Path != "" {
+				dir := filepath.Join(s.dataDir(), "releases", v, arch)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				bin := []byte("weir-bin-" + v + "-" + arch)
+				sum := sha256.Sum256(bin)
+				if err := os.WriteFile(filepath.Join(dir, "weir"), bin, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "weir.sha256"), []byte(hex.EncodeToString(sum[:])), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v, ok := byTag[r.URL.Path]; ok {
+			var as []map[string]any
+			for _, arch := range []string{"amd64", "arm64"} {
+				name := releaseAssetName(v, arch)
+				sum := sha256.Sum256(pkgs[name])
+				as = append(as, map[string]any{
+					"name":                 name,
+					"browser_download_url": srv.URL + "/dl/" + name,
+					"digest":               "sha256:" + hex.EncodeToString(sum[:]),
+					"size":                 len(pkgs[name]),
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v" + v, "assets": as})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/dl/") {
+			if body, ok := pkgs[strings.TrimPrefix(r.URL.Path, "/dl/")]; ok {
+				_, _ = w.Write(body)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	s.GitHub = &ghrelease.Client{HTTP: srv.Client(), API: srv.URL, Host: u.Host}
+	s.weirRel.mu.Lock()
+	s.weirRel.version, s.weirRel.assets, s.weirRel.err, s.weirRel.at, s.weirRel.loading = "", nil, nil, time.Time{}, nil
+	s.weirRel.mu.Unlock()
 }
 
 func mountRolloutRoutesForTest(s *Server, admin *testClient) {
@@ -71,7 +134,7 @@ func TestRolloutCompareSemver(t *testing.T) {
 func TestRolloutGateCanaryBatchProgressionAndCompletion(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
-	stubUnavailableReleaseGitHub(t, s)
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
 	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
@@ -171,7 +234,7 @@ func TestRolloutGateCanaryBatchProgressionAndCompletion(t *testing.T) {
 func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
-	stubUnavailableReleaseGitHub(t, s)
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
 	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
@@ -253,7 +316,7 @@ func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 func TestRolloutTimeoutsAutoPauseBothGateAndKernel(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
-	stubUnavailableReleaseGitHub(t, s)
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
 	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
@@ -321,7 +384,8 @@ func TestRolloutTimeoutsAutoPauseBothGateAndKernel(t *testing.T) {
 func TestRolloutCASConflictAndConcurrency(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
-	stubUnavailableReleaseGitHub(t, s)
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
+	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -409,7 +473,7 @@ func TestRolloutCASConflictAndConcurrency(t *testing.T) {
 
 func TestRolloutCenterSemverYieldAndSupersede(t *testing.T) {
 	s, admin := newInstalledServer(t)
-	stubUnavailableReleaseGitHub(t, s)
+	stubAvailableReleaseGitHub(t, s, "0.2.0", "0.1.9")
 	mountRolloutRoutesForTest(s, admin)
 
 	fg1 := pairFakeGate(t, admin)
@@ -575,7 +639,7 @@ func TestKernelRolloutBatchPinsHeartbeatAndFailure(t *testing.T) {
 func TestRolloutModeGuardsUpToDateAndRollbackUnlock(t *testing.T) {
 	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
-	stubUnavailableReleaseGitHub(t, s)
+	stubAvailableReleaseGitHub(t, s, "0.2.0", "0.1.9")
 	_, _ = s.weirReleaseAssets(t.Context(), true)
 	mountRolloutRoutesForTest(s, admin)
 
@@ -761,5 +825,59 @@ func TestRolloutGateDefersHeartbeatWhileReleaseMetadataLoading(t *testing.T) {
 	}
 	if st.DispatchedAt[g1.ID].IsZero() {
 		t.Fatalf("DispatchedAt not recorded after ready dispatch: %+v", st)
+	}
+}
+
+func TestRolloutRejectsUnavailableOrEmptyURLRelease(t *testing.T) {
+	withCenterVersion(t, "0.2.0")
+	s, admin := newInstalledServer(t)
+	stubUnavailableReleaseGitHub(t, s)
+	_, _ = s.weirReleaseAssets(t.Context(), true)
+	mountRolloutRoutesForTest(s, admin)
+
+	fg1 := pairFakeGate(t, admin)
+	ctx := t.Context()
+	g1, err := s.Store.Ent.Gate.UpdateOneID(int(fg1.id)).SetVersion("0.1.9").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 发布清单不可用时，自动跟随心跳不得下发空 URL ReleaseTarget。
+	if rel := s.heartbeatRelease(ctx, g1, "0.1.9"); rel != nil {
+		t.Fatalf("unavailable release auto heartbeat = %+v, want nil", rel)
+	}
+
+	// 2. 手动灰度开启后仍未拿到有效 URLs 时，heartbeatRelease 返回 nil 且不标记 DispatchedAt。
+	if w := admin.do("PUT", "/api/v1/admin/rollout/gate/mode", map[string]any{"mode": "manual"}, nil); w.Code != 200 {
+		t.Fatalf("put manual = %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/v1/admin/rollout/gate/start", map[string]any{
+		"target_version": "0.2.0",
+		"batches":        [][]int{{g1.ID}},
+	}, nil); w.Code != 200 {
+		t.Fatalf("start = %d %s", w.Code, w.Body.String())
+	}
+	if rel := s.heartbeatRelease(ctx, g1, "0.1.9"); rel != nil {
+		t.Fatalf("unavailable release manual rollout heartbeat = %+v, want nil", rel)
+	}
+	st, _, _, err := s.loadGateRolloutState(ctx)
+	if err != nil || !st.DispatchedAt[g1.ID].IsZero() {
+		t.Fatalf("DispatchedAt must remain zero when releaseTarget is nil: %+v err=%v", st.DispatchedAt, err)
+	}
+
+	// 3. 手动立即更新（POST /admin/gates/:id/update）在无有效 URLs/SHA256 时必须明确 503 release_unavailable 拒绝，不下发动作。
+	fg1.heartbeat("0.1.9")
+	if w := admin.do("POST", "/api/v1/admin/gates/"+itoa(g1.ID)+"/update", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "release_unavailable") {
+		t.Fatalf("updateGateRelease without valid URLs = %d %s, want 503 release_unavailable", w.Code, w.Body.String())
+	}
+
+	// 4. 补齐发布清单与本地缓存二进制后，返回完整 URLs、SHA256、CenterSHA256 与 CenterSize。
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
+	if _, err := s.weirReleaseAssets(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	rel := s.heartbeatRelease(ctx, g1, "0.1.9")
+	if rel == nil || len(rel.URLs) == 0 || len(rel.SHA256) != 64 || len(rel.CenterSHA256) != 64 || rel.CenterSize <= 0 {
+		t.Fatalf("available rollout target = %+v, want populated URLs, SHA256, CenterSHA256 and CenterSize", rel)
 	}
 }

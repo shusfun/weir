@@ -5,39 +5,38 @@ import { FlaskConical } from "lucide-react";
 import { api } from "../api";
 import { queryClient } from "../lib/query";
 import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Job } from "../lib/jobs";
-import { date } from "../lib/models";
+import { date, type EdgeCandidateState, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
 import { isRelayNode, type Gate, type NodeItem, type NodeTest, type NodeTestCheck } from "../lib/core";
 import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
-
-export interface NodeEdgeEntry {
-  entry_id: string;
-  label: string;
-  addr: string;
-  enabled: boolean;
-  standby?: boolean;
-  probe_status?: "passed" | "failed" | "unknown" | null;
-  probe_latency_ms?: number | null;
-  probe_bps?: number | null;
-  probe_at?: string | null;
-  p90_bps?: number | null;
-}
 
 export type NodeWithEdge = NodeItem & {
   edge_mode?: "off" | "edge" | "edge+direct";
   edge_pool_id?: number | null;
   edge_pool_name?: string;
-  edge_entries?: NodeEdgeEntry[];
+  edge_candidates?: NodeEdgeCandidate[];
+  probe_bps?: number | null;
+  probe_why?: string;
+  subscription_coverage?: SubscriptionCoverage | null;
 };
 
 export type NodeTestWithEdge = NodeTest & {
-  edge_results?: Record<string, NodeTest>;
+  probe_bps?: number | null;
+  edge_results?: Record<string, NodeTest & { probe_bps?: number | null }>;
 };
 
 export interface NodeTestRunOptions {
-  edge_entry_id?: string;
+  candidate_code?: string;
   include_edge?: boolean;
 }
+
+const candidateStateBadge: Record<EdgeCandidateState, { label: string; tone: "ok" | "info" | "warn" | "bad" | "neutral" }> = {
+  proposed: { label: "待验证", tone: "neutral" },
+  shadow: { label: "灰度", tone: "info" },
+  active: { label: "启用", tone: "ok" },
+  quarantined: { label: "已隔离", tone: "warn" },
+  retired: { label: "已退役", tone: "neutral" },
+};
 
 type TestScope = "direct" | "all" | string;
 
@@ -135,11 +134,11 @@ export function useNodeTest(n: NodeItem, gateID: number) {
 
   const run = async (opts?: NodeTestRunOptions) => {
     if (busy || local.submitting) return;
-    const scope: TestScope = opts?.edge_entry_id ? opts.edge_entry_id : opts?.include_edge ? "all" : "direct";
+    const scope: TestScope = opts?.candidate_code ? opts.candidate_code : opts?.include_edge ? "all" : "direct";
     setLocal({ submitting: true, error: "", scope });
-    const body: { gate_id: number; edge_entry_id?: string; include_edge?: boolean } = {
+    const body: { gate_id: number; candidate_code?: string; include_edge?: boolean } = {
       gate_id: gateID,
-      ...(opts?.edge_entry_id ? { edge_entry_id: opts.edge_entry_id } : {}),
+      ...(opts?.candidate_code ? { candidate_code: opts.candidate_code } : {}),
       ...(opts?.include_edge ? { include_edge: true } : {}),
     };
     try {
@@ -149,8 +148,8 @@ export function useNodeTest(n: NodeItem, gateID: number) {
       const { main, edgeMap } = extractTestPayload(res);
       if (edgeMap && Object.keys(edgeMap).length > 0) {
         setEdgeCache((prev) => ({ ...prev, ...edgeMap }));
-      } else if (opts?.edge_entry_id && main) {
-        setEdgeCache((prev) => ({ ...prev, [opts.edge_entry_id!]: main }));
+      } else if (opts?.candidate_code && main) {
+        setEdgeCache((prev) => ({ ...prev, [opts.candidate_code!]: main }));
       }
     } catch (e) {
       setLocal((old) => ({ ...old, error: e instanceof Error ? e.message : String(e) }));
@@ -195,7 +194,7 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
   const r = t.result;
   const edgeNode = node as NodeWithEdge;
   const hasEdge = !!edgeNode.edge_mode && edgeNode.edge_mode !== "off";
-  const edgeEntries = edgeNode.edge_entries ?? [];
+  const edgeCandidates = edgeNode.edge_candidates ?? [];
   const tone =
     t.error || r?.status === "failed"
       ? "text-[var(--weir-bad-ink)]"
@@ -310,49 +309,47 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
         </span>
       </div>
 
-      {/* CF 优选入口分段结果 */}
-      {hasEdge && (edgeEntries.length > 0 || Object.keys(t.edgeResults).length > 0 || !!t.edgeError) && (
+      {/* CF 优选候选分段结果 */}
+      {hasEdge && (edgeCandidates.length > 0 || Object.keys(t.edgeResults).length > 0 || !!t.edgeError) && (
         <div className="stack-tight rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] px-3 py-2 text-meta">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-[var(--weir-ink)]">CF 优选入口分段探测</strong>
+            <strong className="text-[var(--weir-ink)]">CF 优选候选分段探测</strong>
             <small className="text-[var(--weir-ink-3)]">与直连探测相互独立</small>
           </div>
           {t.edgeError && <span className="text-[var(--weir-bad-ink)]">{t.edgeError}</span>}
-          {edgeEntries.map((entry) => {
-            const liveRes = t.edgeResults[entry.entry_id];
-            const st = liveRes?.status ?? entry.probe_status ?? null;
-            const ms = liveRes?.tcp?.latency_ms ?? entry.probe_latency_ms;
+          {edgeCandidates.map((cand) => {
+            const liveRes = t.edgeResults[cand.code];
+            const st = liveRes?.status ?? cand.probe_status ?? null;
+            const ms = liveRes?.tcp?.latency_ms ?? cand.probe_latency_ms;
             const entryTone = st === "passed" ? "ok" : st === "failed" ? "bad" : "neutral";
             const entryText = st === "passed" ? "通过" : st === "failed" ? "失败" : "未知";
-            const isStandby = entry.enabled === false || Boolean(entry.standby);
+            const stateMeta = candidateStateBadge[cand.state] ?? { label: cand.state, tone: "neutral" as const };
             return (
-              <div key={entry.entry_id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--weir-line-soft)] pt-1.5">
+              <div key={cand.code} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--weir-line-soft)] pt-1.5">
                 <div className="min-w-0 flex-1">
-                  <span className="font-medium text-[var(--weir-ink)]">{entry.label || entry.addr}</span>
-                  {isStandby && (
-                    <Badge variant="soft" tone="neutral" className="ml-1.5">
-                      热备
-                    </Badge>
-                  )}
-                  <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{entry.addr}</span>
+                  <span className="font-medium text-[var(--weir-ink)]">{cand.label || cand.addr}</span>
+                  <Badge variant="soft" tone={stateMeta.tone} className="ml-1.5">
+                    {stateMeta.label}
+                  </Badge>
+                  <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{cand.addr}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)] tabular-nums">
                     {st === "passed" && typeof ms === "number" && Number.isFinite(ms) ? `${Math.round(ms)} ms` : "未知"}
                   </span>
                   <Badge variant="status" tone={entryTone}>
-                    <StatusLamp size="sm" tone={t.busyEntryId === entry.entry_id ? "active" : entryTone === "neutral" ? "unknown" : entryTone} />
-                    {t.busyEntryId === entry.entry_id ? "测速中" : entryText}
+                    <StatusLamp size="sm" tone={t.busyEntryId === cand.code ? "active" : entryTone === "neutral" ? "unknown" : entryTone} />
+                    {t.busyEntryId === cand.code ? "测速中" : entryText}
                   </Badge>
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
                     disabled={!!disabledReason || t.busy}
-                    busy={t.busyEntryId === entry.entry_id}
+                    busy={t.busyEntryId === cand.code}
                     busyText="测速中"
-                    title={disabledReason || `仅实测入口 ${entry.label || entry.addr}`}
-                    onClick={() => void t.run({ edge_entry_id: entry.entry_id })}
+                    title={disabledReason || `仅实测候选 ${cand.label || cand.addr}`}
+                    onClick={() => void t.run({ candidate_code: cand.code })}
                   >
                     <FlaskConical />
                     实测

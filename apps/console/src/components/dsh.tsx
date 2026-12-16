@@ -5,7 +5,7 @@ import { reopenDrafts, useDrafts } from "./draft-confirm";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
 import { ActionGroup, Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogTitle, Field, Form, Input, Notice, ScrollArea, SkeletonList, StatusLamp, SwitchField, useConfirm, useMotionTier } from "@weir/ui";
-import { Bot, CircleHelp, Cloud, Download, Maximize2, Minimize2, Minus, RotateCcw, Star, Trash2, X } from "lucide-react";
+import { Bot, CircleHelp, Cloud, Download, Maximize2, Minimize2, Minus, Plus, RotateCcw, Star, Trash2, X } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { ActionsWait } from "./wait";
@@ -105,9 +105,10 @@ function notReady(v: DshView | undefined): string {
 // DshWindow：管理员在任何页面都有右下角入口，打开的是一个浮动窗口，不挡页面：页面照常能点、能填，
 // 窗口可以拖动标题栏移动、拖任意一条边或一个角改大小、双击标题栏最大化（位置与大小记在本浏览器）。
 // - 缩小：窗口收起成右下角的「dsh」条，dsh 继续在后台运行、对话不断，页面感知照常上报；点一下恢复原样。
-// - 关闭：卸下 dsh 页面并结束这次连接；再打开时重新连接（dsh 自己保存的会话还在）。
+// - 关闭：30 分钟内软隐藏保留 iframe 与对话上下文，超时后自动释放；如需重置会话可点顶栏「+ 新对话」。
 // dsh 没就绪时窗口里列出还差的步骤并就地完成。「让 dsh 起草」「AI 调整」也打开这里；窄屏时是底部面板。
 type WindowMode = "closed" | "open" | "min";
+const SOFT_CLOSE_TTL_MS = 30 * 60 * 1000;
 // max：最大化（铺满视口，四周留 8px）；还原时回到 x / y / w / h。
 type Geometry = { x: number; y: number; w: number; h: number; max?: boolean };
 const geometryKey = "weir:dsh-window";
@@ -171,28 +172,58 @@ export function DshWindow() {
     setModeState(m);
   };
   const [src, setSrc] = useState("");
+  const [sessionSeq, setSessionSeq] = useState(0);
   const [ticketToken, setTicketToken] = useState("");
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [loadDiagnostic, setLoadDiagnostic] = useState<{ phase: "checking" | "stuck"; text: string } | null>(null);
+  const [diagDismissed, setDiagDismissed] = useState(false);
   const [reconnectNotice, setReconnectNotice] = useState("");
   const [error, setError] = useState("");
   const [hint, setHint] = useState<DshHint | null>(null);
+  const [mounted, setMounted] = useState(false);
   const ready = !!dsh.data?.ready;
   const currentGen = dsh.data?.generation;
   const desiredGen = dsh.data?.desired_generation;
   const pendingDrafts = useDrafts().data?.length ?? 0;
   const ticketing = useRef(false);
   const boundGenerationRef = useRef<number | null>(null);
+  const softCloseTimerRef = useRef<number | null>(null);
 
-  async function ticket(reason?: string) {
+  function cancelSoftCloseTimer() {
+    if (softCloseTimerRef.current !== null) {
+      window.clearTimeout(softCloseTimerRef.current);
+      softCloseTimerRef.current = null;
+    }
+  }
+
+  function teardownSession() {
+    cancelSoftCloseTimer();
+    setMounted(false);
+    setSrc("");
+    setTicketToken("");
+    setIframeLoaded(false);
+    setLoadDiagnostic(null);
+    setDiagDismissed(false);
+    setReconnectNotice("");
+    boundGenerationRef.current = null;
+    setError("");
+    setHint(null);
+  }
+
+  async function ticket(reason?: string, resetSession = false) {
     // 票据一次性，同一次打开只领一张：重复领取会让 iframe 换地址重新加载。
     if (ticketing.current) return;
     ticketing.current = true;
     setError("");
     setLoadDiagnostic(null);
+    setDiagDismissed(false);
     setIframeLoaded(false);
     setSrc("");
     setTicketToken("");
+    if (resetSession) {
+      setHint(null);
+      setSessionSeq((n) => n + 1);
+    }
     if (reason) setReconnectNotice(reason);
     try {
       // 每次连接都领取一次性票据；网关用它换会话，令牌不经过页面。同时告诉 dsh 管理员正在看哪里。
@@ -213,39 +244,52 @@ export function DshWindow() {
       ticketing.current = false;
     }
   }
-  // show：从关闭打开时重新连接；从缩小恢复时保留原来的 dsh 页面与对话。
+  // show：30 分钟软隐藏内重新打开直接恢复既有 iframe 与对话上下文；首次或超时释放后重新连接。
   async function show(next?: DshHint | null) {
+    cancelSoftCloseTimer();
     drawerId(true); // 这个标签的 dsh 会话：页面感知与界面导航都按它隔离
     if (next) setHint(next);
-    const wasClosed = modeRef.current === "closed";
+    const needConnect = !mounted || !src;
+    setMounted(true);
     setMode("open");
     // 连接由下面的 effect 统一发起；这里只刷新状态，避免打开时用旧的「已就绪」。
-    if (wasClosed) await dsh.refetch();
+    if (needConnect) await dsh.refetch();
   }
   function close() {
     setMode("closed");
-    setSrc("");
-    setTicketToken("");
-    setIframeLoaded(false);
-    setLoadDiagnostic(null);
-    setReconnectNotice("");
-    boundGenerationRef.current = null;
-    setError("");
     setHint(null);
+    // 30 分钟软隐藏：保留 iframe 与对话上下文，超时后自动卸载释放资源。
+    cancelSoftCloseTimer();
+    softCloseTimerRef.current = window.setTimeout(() => {
+      if (modeRef.current === "closed") {
+        teardownSession();
+      }
+    }, SOFT_CLOSE_TTL_MS);
+  }
+  function startNewConversation() {
+    cancelSoftCloseTimer();
+    if (!ready) {
+      void dsh.refetch();
+      return;
+    }
+    void ticket("正在重置根会话并开启新对话…", true);
   }
   useEffect(() => {
     const onOpen = (e: Event) => void show((e as CustomEvent).detail);
     window.addEventListener("weir:dsh-open", onOpen);
-    return () => window.removeEventListener("weir:dsh-open", onOpen);
+    return () => {
+      window.removeEventListener("weir:dsh-open", onOpen);
+      cancelSoftCloseTimer();
+    };
   }, []);
   // 打开窗口时，以及在窗口里配置好、dsh 刚就绪时，连上它
   useEffect(() => {
     if (mode !== "closed" && ready && !src && !error) void ticket();
   }, [mode, ready]);
 
-  // 监测 dsh 实例 generation 变化：窗口开启期间发生重启时提示并自动重领票据，防止旧 iframe 残留导致 SlotAssemblyError 白屏。
+  // 监测 dsh 实例 generation 变化：窗口挂载期间发生重启时提示并自动重领票据，防止旧 iframe 残留导致 SlotAssemblyError 白屏。
   useEffect(() => {
-    if (mode === "closed" || !ready || !src || typeof currentGen !== "number" || currentGen <= 0) return;
+    if (!mounted || !ready || !src || typeof currentGen !== "number" || currentGen <= 0) return;
     if (boundGenerationRef.current === null) {
       boundGenerationRef.current = currentGen;
       return;
@@ -254,14 +298,15 @@ export function DshWindow() {
       boundGenerationRef.current = currentGen;
       void ticket("检测到 dsh 进程已重启，正在自动重新建立连接…");
     }
-  }, [mode, ready, src, currentGen]);
+  }, [mounted, ready, src, currentGen]);
 
-  // 12 秒未触发 onLoad 时自动调 /admin/dsh/ticket-check 诊断真实卡点并给出重试入口
+  // 12 秒未触发 onLoad 时自动调 /admin/dsh/ticket-check 诊断真实卡点并给出非阻塞重试入口
   useEffect(() => {
-    if (mode === "closed" || !src || iframeLoaded) return;
+    if (mode !== "open" || !src || iframeLoaded) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       if (cancelled) return;
+      setDiagDismissed(false);
       setLoadDiagnostic({ phase: "checking", text: "页面加载超过 12 秒，正在诊断反代与网关连通性…" });
       try {
         if (!ticketToken) {
@@ -316,7 +361,7 @@ export function DshWindow() {
   return (
     <>
       {mode !== "open" && (
-        <Button className="dsh-fab" size={mode === "min" ? "default" : "icon-lg"} aria-label={mode === "min" ? "恢复 dsh 窗口" : ready ? "打开 dsh" : "dsh：还没配置好，点开查看还差哪几步"} title={ready ? undefined : "dsh 还没配置好：" + maskSensitiveText(notReady(dsh.data), masked)} onClick={() => void show()}>
+        <Button className="dsh-fab" size={mode === "min" ? "default" : "icon-lg"} aria-label={mode === "min" ? "恢复 dsh 窗口" : ready ? "打开 dsh" : "dsh：还没配置好，点开查看还差哪几步"} title={ready ? (mounted && src && mode === "closed" ? "恢复上次 dsh 对话（30 分钟内保留）" : undefined) : "dsh 还没配置好：" + maskSensitiveText(notReady(dsh.data), masked)} onClick={() => void show()}>
           <Bot />
           {mode === "min" && <span>dsh · 已缩小</span>}
           {!ready && dsh.data && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--weir-warn)]" aria-hidden />}
@@ -324,8 +369,17 @@ export function DshWindow() {
         </Button>
       )}
       {drawerId() && <DshContextReporter open={mode !== "closed"} />}
-      {mode !== "closed" && (
-        <WindowFrame pendingDrafts={pendingDrafts} hidden={mode === "min"} minimize={() => setMode("min")} close={close} hint={hint} clearHint={() => setHint(null)} hintObject={hint?.nodeId ? { type: "node", name: hint.nodeName ?? "节点", id: hint.nodeId } : undefined}>
+      {mounted && (
+        <WindowFrame
+          pendingDrafts={pendingDrafts}
+          hidden={mode !== "open"}
+          minimize={() => setMode("min")}
+          close={close}
+          onNewChat={ready ? startNewConversation : undefined}
+          hint={hint}
+          clearHint={() => setHint(null)}
+          hintObject={hint?.nodeId ? { type: "node", name: hint.nodeName ?? "节点", id: hint.nodeId } : undefined}
+        >
           {!ready ? (
             <ScrollArea className="min-h-0 flex-1" viewportClassName="weir-focus-gutter p-3"><DshSetup view={dsh.data} /></ScrollArea>
           ) : error ? (
@@ -342,8 +396,54 @@ export function DshWindow() {
                   </Notice>
                 </div>
               )}
+              {/* 非阻塞加载与 12s 诊断横幅：置于顶栏下方、绝不遮盖或锁死下方 iframe 交互 */}
+              {!iframeLoaded && !diagDismissed && (
+                <div
+                  className="flex flex-col gap-2 border-b border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <StatusLamp tone={loadDiagnostic?.phase === "stuck" ? "warn" : motionTier === "lite" ? "info" : "active"} />
+                      <strong className="text-meta">
+                        {loadDiagnostic?.phase === "stuck"
+                          ? "dsh 页面加载超时"
+                          : loadDiagnostic?.phase === "checking"
+                            ? "正在诊断加载卡点…"
+                            : "正在连接 dsh…"}
+                      </strong>
+                    </div>
+                    <ActionGroup wrap={false}>
+                      <Button size="xs" variant="outline" onClick={() => void ticket()}>
+                        <RotateCcw />
+                        重新连接
+                      </Button>
+                      <Button size="xs" variant="ghost" onClick={() => void dsh.refetch()}>
+                        刷新状态
+                      </Button>
+                      {loadDiagnostic && (
+                        <Button size="icon-xs" variant="ghost" aria-label="收起加载诊断提示" onClick={() => setDiagDismissed(true)}>
+                          <X />
+                        </Button>
+                      )}
+                    </ActionGroup>
+                  </div>
+                  {loadDiagnostic ? (
+                    <Notice tone={loadDiagnostic.phase === "stuck" ? "warn" : "info"}>
+                      {maskSensitiveText(loadDiagnostic.text, masked)}
+                    </Notice>
+                  ) : (
+                    <small className="text-[var(--weir-ink-3)]">
+                      {motionTier === "lite"
+                        ? "正在建立一次性网关会话并载入 dsh 界面，请稍候。"
+                        : "正在经一次性票据建立网关会话；超过 12 秒未响应将自动诊断，期间不影响下方页面显示与操作。"}
+                    </small>
+                  )}
+                </div>
+              )}
               <iframe
-                key={src}
+                key={`${sessionSeq}:${src}`}
                 title="dsh"
                 src={src}
                 className="min-h-0 w-full flex-1 border-0 bg-[var(--weir-well)]"
@@ -353,46 +453,10 @@ export function DshWindow() {
                 onLoad={() => {
                   setIframeLoaded(true);
                   setLoadDiagnostic(null);
+                  setDiagDismissed(false);
                   setReconnectNotice("");
                 }}
               />
-              {!iframeLoaded && (
-                <div
-                  className="absolute inset-0 z-10 flex flex-col justify-center gap-3 bg-[var(--weir-well)] p-4"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <div className="flex items-center gap-2">
-                    <StatusLamp tone={loadDiagnostic?.phase === "stuck" ? "warn" : motionTier === "lite" ? "info" : "active"} />
-                    <strong className="text-body">
-                      {loadDiagnostic?.phase === "stuck" ? "dsh 页面加载超时" : "正在连接 dsh…"}
-                    </strong>
-                  </div>
-                  {loadDiagnostic ? (
-                    <Notice tone={loadDiagnostic.phase === "stuck" ? "warn" : "info"}>
-                      {maskSensitiveText(loadDiagnostic.text, masked)}
-                    </Notice>
-                  ) : (
-                    <>
-                      <small className="text-[var(--weir-ink-3)]">
-                        {motionTier === "lite"
-                          ? "正在建立一次性网关会话并载入 dsh 界面，请稍候。"
-                          : "正在经一次性票据建立网关会话并载入 dsh 界面；若超过 12 秒未响应将自动诊断卡点。"}
-                      </small>
-                      {motionTier !== "lite" && <SkeletonList rows={3} lines={1} />}
-                    </>
-                  )}
-                  <ActionGroup>
-                    <Button size="sm" variant="outline" onClick={() => void ticket()}>
-                      <RotateCcw />
-                      重新连接
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => void dsh.refetch()}>
-                      刷新状态
-                    </Button>
-                  </ActionGroup>
-                </div>
-              )}
             </div>
           ) : <div className="p-3"><State loading /></div>}
         </WindowFrame>
@@ -402,8 +466,28 @@ export function DshWindow() {
 }
 
 // WindowFrame：窗口外框。宽屏可拖动标题栏移动、拖边或角改大小、最大化；窄屏固定为底部面板。
-// 缩小时只是隐藏（display: none），里面的 dsh 页面不卸下。从节点打开时把那个节点声明为正在看的对象。
-function WindowFrame({ pendingDrafts, hidden, minimize, close, hint, clearHint, hintObject, children }: { pendingDrafts: number; hidden: boolean; minimize: () => void; close: () => void; hint: DshHint | null; clearHint: () => void; hintObject?: { type: string; name: string; id: number }; children: ReactNode }) {
+// 缩小或 30 分钟软隐藏期间仅隐藏不卸载 iframe。从节点打开时把那个节点声明为正在看的对象。
+function WindowFrame({
+  pendingDrafts,
+  hidden,
+  minimize,
+  close,
+  onNewChat,
+  hint,
+  clearHint,
+  hintObject,
+  children,
+}: {
+  pendingDrafts: number;
+  hidden: boolean;
+  minimize: () => void;
+  close: () => void;
+  onNewChat?: () => void;
+  hint: DshHint | null;
+  clearHint: () => void;
+  hintObject?: { type: string; name: string; id: number };
+  children: ReactNode;
+}) {
   useConsoleContext(!hidden && hintObject ? { object: hintObject } : null);
   const { masked } = usePrivacy();
   const [g, setG] = useState<Geometry>(loadGeometry);
@@ -463,12 +547,18 @@ function WindowFrame({ pendingDrafts, hidden, minimize, close, hint, clearHint, 
         <strong className="text-body">dsh</strong>
         <small className="min-w-0 flex-1 truncate text-[var(--weir-ink-3)]" title="dsh 的对话会发给模型。密码、订阅地址在 Weir 的确认窗里填。">密码不要贴进对话，到确认窗里填</small>
         {pendingDrafts > 0 && <Button size="xs" onClick={reopenDrafts}>{pendingDrafts} 份待确认</Button>}
+        {onNewChat && (
+          <Button size="xs" variant="ghost" aria-label="开启新对话并重置根会话" title="新对话：重新连接并重置根会话" onClick={onNewChat}>
+            <Plus />
+            新对话
+          </Button>
+        )}
         <Button size="icon-sm" variant="ghost" aria-label="怎么填 DeepSeek Key" aria-expanded={help} title="怎么填 DeepSeek Key" onClick={() => setHelp((v) => !v)}><CircleHelp /></Button>
         <Button size="icon-sm" variant="ghost" aria-label="缩小 dsh 窗口（dsh 继续在后台运行）" title="缩小：dsh 继续在后台运行，点右下角恢复" onClick={minimize}><Minus /></Button>
         {!narrow && (
           <Button size="icon-sm" variant="ghost" aria-label={g.max ? "还原 dsh 窗口大小" : "最大化 dsh 窗口"} title={g.max ? "还原" : "最大化"} onClick={toggleMax}>{g.max ? <Minimize2 /> : <Maximize2 />}</Button>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label="关闭 dsh 窗口" title="关闭：结束这次连接，再打开时重新连接" onClick={close}><X /></Button>
+        <Button size="icon-sm" variant="ghost" aria-label="关闭 dsh 窗口（30 分钟内保留对话）" title="关闭：软隐藏 30 分钟保留对话，点右下角随时恢复" onClick={close}><X /></Button>
       </div>
       {hint && (
         <div className="flex items-start gap-2 border-b border-[var(--weir-line-soft)] px-3 py-2 text-meta text-[var(--weir-ink-2)]" role="status">

@@ -97,12 +97,15 @@ export function ProbeReadouts({ result, location, historical = false }: { result
   );
 }
 
-export function ExitFields({ value, onChange, admin, sourcePath, nodes, nodeHint, savedSecrets, hideNodeOption }: {
+export function ExitFields({ value, onChange, admin, sourcePath, nodes, nodesLoading, nodesError, onRetryNodes, nodeHint, savedSecrets, hideNodeOption }: {
   value: ExitSpec;
   onChange: (v: ExitSpec) => void;
   admin: boolean;
   sourcePath: string;
   nodes: NodeChoice[];
+  nodesLoading?: boolean;
+  nodesError?: unknown;
+  onRetryNodes?: () => void;
   nodeHint: string;
   savedSecrets?: { password?: boolean; link?: boolean };
   hideNodeOption?: boolean;
@@ -135,7 +138,9 @@ export function ExitFields({ value, onChange, admin, sourcePath, nodes, nodeHint
       {top === "proxy" && <ProxyFields value={value} set={set} savedPassword={savedSecrets?.password} />}
       {top === "link" && <LinkField value={value.link ?? ""} onChange={(link) => set({ link, insecure_identities: [] })} confirmations={value.insecure_identities ?? []} onConfirm={(insecure_identities) => set({ insecure_identities })} saved={savedSecrets?.link && value.link === undefined} />}
       {top === "node" &&
-        (nodes.length === 0 ? (
+        (nodesLoading || nodesError ? (
+          <State loading={nodesLoading} error={nodesError} onRetry={onRetryNodes} />
+        ) : nodes.length === 0 ? (
           <State empty="没有可作出口的节点" detail={nodeHint} />
         ) : (
           <Field label="落地节点" name="exitNode" required>

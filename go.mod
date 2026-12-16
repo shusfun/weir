@@ -102,12 +102,14 @@ require (
 require (
 	github.com/altcha-org/altcha-lib-go/v2 v2.4.1
 	github.com/fxamacker/cbor/v2 v2.9.0
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261109085535-d003e9ea1cbc
 	github.com/shusfun/weir/packages/dsh v0.0.0
 	github.com/shusfun/weir/packages/laya v0.0.0
 )
 
 require (
 	github.com/dunglas/httpsfv v1.1.0 // indirect
+	github.com/klauspost/compress v1.18.7 // indirect
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.5 // indirect
 	github.com/pion/turn/v5 v5.1.3 // indirect

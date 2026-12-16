@@ -175,7 +175,7 @@ func (s *Server) readNodeCredentials(ctx context.Context, nodes []*ent.Node, exi
 		}
 	}
 	rows, err := nodeViewRows(nodeIDs, func(ids []int) ([]*ent.Credential, error) {
-		return db.Credential.Query().Where(credential.NodeIDIn(ids...)).Select(credential.FieldNodeID, credential.FieldUserID, credential.FieldLinkID, credential.FieldChainID, credential.FieldEdgeEntryID, credential.FieldInternal, credential.FieldPurpose, credential.FieldProbeParentID).All(ctx)
+		return db.Credential.Query().Where(credential.NodeIDIn(ids...)).Select(credential.FieldNodeID, credential.FieldUserID, credential.FieldLinkID, credential.FieldChainID, credential.FieldInternal, credential.FieldPurpose, credential.FieldProbeParentID).All(ctx)
 	})
 	if err != nil {
 		return d, err
@@ -292,14 +292,6 @@ func (in nodeReadinessInputs) usableCredential(c *ent.Credential, n *ent.Node, g
 		return c.Purpose != "probe"
 	}
 	if c.UserID == nil {
-		return false
-	}
-	if id := edgeID(c); id != "" {
-		e, ok := edgeEntry(in.pool, id)
-		if !ok || !e.Enabled {
-			return false
-		}
-	} else if n.EdgeMode == "edge" {
 		return false
 	}
 	u := in.data.users[*c.UserID]

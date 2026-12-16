@@ -53,8 +53,6 @@ export interface AIOptimizationSettings {
   enabled: boolean;
   interval_minutes: number;
   cooldown_minutes: number;
-  probe_standby: boolean;
-  max_standby_probes: number;
   max_daily_runs: number;
   auto_draft: boolean;
 }
@@ -66,7 +64,8 @@ export interface AIOptimizationReadiness {
   edge_observation_enabled: boolean;
   cost_limit_configured: boolean;
   laya_enabled: boolean;
-  standby_entries_count: number;
+  active_buckets_count: number;
+  degraded_buckets_count: number;
 }
 
 export interface AIOptimizationView {
@@ -204,7 +203,7 @@ export function missingOptimizationPrereqs(r?: AIOptimizationReadiness | null): 
   if (!r.dsh_enabled) missing.push("启用 dsh");
   if (!r.laya_enabled) missing.push("启用 Laya 自动初筛");
   if (!r.auto_analyze) missing.push("开启可疑事件自动交给 dsh 分析");
-  if (!r.edge_observation_enabled) missing.push("开启 edge.entry 观察点");
+  if (!r.edge_observation_enabled) missing.push("开启 edge.bucket 观察点");
   if (!r.cost_limit_configured) missing.push("配置日或月费用预算上限");
   return missing;
 }
@@ -402,7 +401,7 @@ export function AIOptimizationCard() {
       <Section
         sub
         title="A. CF 优选持续自动优化"
-        description="按巡检间隔自动探测停用热备入口并生成待确认优化草稿；所有变更仍走 Laya 复判、实测验证与管理员确认闭环。"
+        description="按巡检间隔监测活跃网络桶（edge.bucket）劣化信号并生成待确认优化草稿；所有变更仍走 Laya 复判、实测验证与管理员确认闭环。"
       >
         {opt.isPending || opt.error || !opt.data ? (
           <State loading={opt.isPending} error={opt.error} onRetry={() => void opt.refetch()} />
@@ -460,10 +459,8 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
       field("enabled", "启用 CF 优选持续自动优化", form.enabled ? "已开启" : "已关闭"),
       field("interval_minutes", "巡检间隔（分钟）", String(form.interval_minutes)),
       field("cooldown_minutes", "单节点冷却（分钟）", String(form.cooldown_minutes)),
-      field("probe_standby", "探测停用热备入口", form.probe_standby ? "是" : "否"),
-      field("max_standby_probes", "每轮每节点最多实测热备数", String(form.max_standby_probes)),
       field("max_daily_runs", "持续优选单日次数上限", maxDailyRuns.trim()),
-      field("auto_draft", "发现改善自动起草", form.auto_draft ? "是" : "否"),
+      field("auto_draft", "发现劣化自动起草", form.auto_draft ? "是" : "否"),
     ],
   });
 
@@ -471,8 +468,6 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
     form.enabled !== view.settings.enabled ||
     form.interval_minutes !== view.settings.interval_minutes ||
     form.cooldown_minutes !== view.settings.cooldown_minutes ||
-    form.probe_standby !== view.settings.probe_standby ||
-    form.max_standby_probes !== view.settings.max_standby_probes ||
     maxDailyRuns.trim() !== String(initialMaxDailyRuns) ||
     form.auto_draft !== view.settings.auto_draft;
 
@@ -490,8 +485,6 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
         enabled: form.enabled,
         interval_minutes: Math.trunc(Number(form.interval_minutes) || 0),
         cooldown_minutes: Math.trunc(Number(form.cooldown_minutes) || 0),
-        probe_standby: form.probe_standby,
-        max_standby_probes: Math.trunc(Number(form.max_standby_probes) || 0),
         max_daily_runs: parsedMaxDaily,
         auto_draft: form.auto_draft,
       }) as Promise<AIOptimizationView>;
@@ -508,11 +501,13 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
   );
 
   const r = view.readiness;
+  const activeBuckets = typeof r.active_buckets_count === "number" && Number.isFinite(r.active_buckets_count) ? r.active_buckets_count : null;
+  const degradedBuckets = typeof r.degraded_buckets_count === "number" && Number.isFinite(r.degraded_buckets_count) ? r.degraded_buckets_count : null;
   const readinessItems: { label: string; ok: boolean; detail: string }[] = [
     { label: "dsh 服务已启用", ok: r.dsh_enabled, detail: r.dsh_enabled ? "已开启" : "需在 AI 设置中启用 dsh" },
     { label: "Laya 自动初筛已启用", ok: r.laya_enabled, detail: r.laya_enabled ? "已开启" : "需启用 Laya 初筛与执行前复判" },
     { label: "可疑事件自动交给 dsh 分析", ok: r.auto_analyze, detail: r.auto_analyze ? "已开启" : "需在 AI 设置中开启自动分析开关" },
-    { label: "CF 优选入口观察点（edge.entry）", ok: r.edge_observation_enabled, detail: r.edge_observation_enabled ? "已开启" : "需在「AI 偏好与观察点」开启" },
+    { label: "CF 优选网络桶观察点（edge.bucket）", ok: r.edge_observation_enabled, detail: r.edge_observation_enabled ? "已开启" : "需在「AI 偏好与观察点」开启" },
     { label: "模型费用日/月预算上限", ok: r.cost_limit_configured, detail: r.cost_limit_configured ? "已配置" : "请在下方设置至少一项日或月预算上限" },
   ];
 
@@ -523,8 +518,9 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
           <div className="min-w-0">
             <strong className="text-body">前置就绪状态</strong>
             <small className="block text-[var(--weir-ink-3)]">
-              最近一次定时巡检：{view.last_run_at ? date(view.last_run_at) : "尚未运行"} · 当前热备入口总数{" "}
-              <span className="font-[family-name:var(--weir-mono)] tabular-nums">{r.standby_entries_count}</span> 条
+              最近一次定时巡检：{view.last_run_at ? date(view.last_run_at) : "尚未运行"} · 活跃网络桶{" "}
+              <span className="font-[family-name:var(--weir-mono)] tabular-nums">{activeBuckets ?? "未知"}</span> 个 · 劣化桶{" "}
+              <span className="font-[family-name:var(--weir-mono)] tabular-nums">{degradedBuckets ?? "未知"}</span> 个
             </small>
           </div>
           <Badge variant="status" tone={r.ready ? "ok" : "warn"}>
@@ -552,21 +548,14 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
           <SwitchField
             placement="end"
             label="启用 CF 优选持续自动优化"
-            description="开启后中心按巡检间隔执行热备入口探测与可证实改善检查；缺少上方前置项时不会自动外呼模型。"
+            description="开启后中心按巡检间隔检查活跃网络桶劣化情况；缺少上方前置项时不会自动外呼模型。"
             checked={form.enabled}
             onCheckedChange={(enabled) => setForm((prev) => ({ ...prev, enabled }))}
           />
           <SwitchField
             placement="end"
-            label="巡检时自动实测停用热备入口"
-            description="针对启用了 CF 优选的节点，按上限轮询实测其入口池中停用（enabled=false）的热备候选。"
-            checked={form.probe_standby}
-            onCheckedChange={(probe_standby) => setForm((prev) => ({ ...prev, probe_standby }))}
-          />
-          <SwitchField
-            placement="end"
-            label="发现可证实改善时自动提交观察与起草"
-            description="关闭后仅收集热备实测数据，不自动进入 Laya/dsh 起草流程。"
+            label="发现网络桶劣化时自动提交观察与起草"
+            description="关闭后仅记录分桶观测与自动规则升降级，不自动进入 Laya/dsh 起草流程。"
             checked={form.auto_draft}
             onCheckedChange={(auto_draft) => setForm((prev) => ({ ...prev, auto_draft }))}
           />
@@ -591,19 +580,10 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
               onChange={(e) => setForm((prev) => ({ ...prev, cooldown_minutes: Number(e.target.value) }))}
             />
           </Field>
-          <Field label="每轮每节点热备实测上限" name="max_standby_probes" hint="0–10 条；0 表示本轮不额外触发热备实测。">
-            <Input
-              type="number"
-              min={0}
-              max={10}
-              value={form.max_standby_probes}
-              onChange={(e) => setForm((prev) => ({ ...prev, max_standby_probes: Number(e.target.value) }))}
-            />
-          </Field>
           <Field
             label="持续优选单日次数上限"
             name="max_daily_runs"
-            hint="0–100 次/日，默认 4 次；计入全局每日自动次数上限，0 表示仅探测停用热备而不自动外呼模型。"
+            hint="0–100 次/日，默认 4 次；计入全局每日自动次数上限，0 表示仅执行非 AI 规则而不自动外呼模型。"
           >
             <Input
               type="number"

@@ -10,11 +10,9 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
-	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/predicate"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 // EdgePoolUpdate is the builder for updating EdgePool entities.
@@ -42,18 +40,6 @@ func (_u *EdgePoolUpdate) SetNillableName(v *string) *EdgePoolUpdate {
 	if v != nil {
 		_u.SetName(*v)
 	}
-	return _u
-}
-
-// SetEntries sets the "entries" field.
-func (_u *EdgePoolUpdate) SetEntries(v []contracts.EdgePoolEntry) *EdgePoolUpdate {
-	_u.mutation.SetEntries(v)
-	return _u
-}
-
-// AppendEntries appends value to the "entries" field.
-func (_u *EdgePoolUpdate) AppendEntries(v []contracts.EdgePoolEntry) *EdgePoolUpdate {
-	_u.mutation.AppendEntries(v)
 	return _u
 }
 
@@ -96,6 +82,97 @@ func (_u *EdgePoolUpdate) SetNillablePosition(v *int) *EdgePoolUpdate {
 // AddPosition adds value to the "position" field.
 func (_u *EdgePoolUpdate) AddPosition(v int) *EdgePoolUpdate {
 	_u.mutation.AddPosition(v)
+	return _u
+}
+
+// SetTopK sets the "top_k" field.
+func (_u *EdgePoolUpdate) SetTopK(v int) *EdgePoolUpdate {
+	_u.mutation.ResetTopK()
+	_u.mutation.SetTopK(v)
+	return _u
+}
+
+// SetNillableTopK sets the "top_k" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableTopK(v *int) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetTopK(*v)
+	}
+	return _u
+}
+
+// AddTopK adds value to the "top_k" field.
+func (_u *EdgePoolUpdate) AddTopK(v int) *EdgePoolUpdate {
+	_u.mutation.AddTopK(v)
+	return _u
+}
+
+// SetExploreRatioPct sets the "explore_ratio_pct" field.
+func (_u *EdgePoolUpdate) SetExploreRatioPct(v int) *EdgePoolUpdate {
+	_u.mutation.ResetExploreRatioPct()
+	_u.mutation.SetExploreRatioPct(v)
+	return _u
+}
+
+// SetNillableExploreRatioPct sets the "explore_ratio_pct" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableExploreRatioPct(v *int) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetExploreRatioPct(*v)
+	}
+	return _u
+}
+
+// AddExploreRatioPct adds value to the "explore_ratio_pct" field.
+func (_u *EdgePoolUpdate) AddExploreRatioPct(v int) *EdgePoolUpdate {
+	_u.mutation.AddExploreRatioPct(v)
+	return _u
+}
+
+// SetShadowMinUsers sets the "shadow_min_users" field.
+func (_u *EdgePoolUpdate) SetShadowMinUsers(v int) *EdgePoolUpdate {
+	_u.mutation.ResetShadowMinUsers()
+	_u.mutation.SetShadowMinUsers(v)
+	return _u
+}
+
+// SetNillableShadowMinUsers sets the "shadow_min_users" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableShadowMinUsers(v *int) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetShadowMinUsers(*v)
+	}
+	return _u
+}
+
+// AddShadowMinUsers adds value to the "shadow_min_users" field.
+func (_u *EdgePoolUpdate) AddShadowMinUsers(v int) *EdgePoolUpdate {
+	_u.mutation.AddShadowMinUsers(v)
+	return _u
+}
+
+// SetAutoPromote sets the "auto_promote" field.
+func (_u *EdgePoolUpdate) SetAutoPromote(v bool) *EdgePoolUpdate {
+	_u.mutation.SetAutoPromote(v)
+	return _u
+}
+
+// SetNillableAutoPromote sets the "auto_promote" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableAutoPromote(v *bool) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetAutoPromote(*v)
+	}
+	return _u
+}
+
+// SetAutoQuarantine sets the "auto_quarantine" field.
+func (_u *EdgePoolUpdate) SetAutoQuarantine(v bool) *EdgePoolUpdate {
+	_u.mutation.SetAutoQuarantine(v)
+	return _u
+}
+
+// SetNillableAutoQuarantine sets the "auto_quarantine" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableAutoQuarantine(v *bool) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetAutoQuarantine(*v)
+	}
 	return _u
 }
 
@@ -177,14 +254,6 @@ func (_u *EdgePoolUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.Name(); ok {
 		_spec.SetField(edgepool.FieldName, field.TypeString, value)
 	}
-	if value, ok := _u.mutation.Entries(); ok {
-		_spec.SetField(edgepool.FieldEntries, field.TypeJSON, value)
-	}
-	if value, ok := _u.mutation.AppendedEntries(); ok {
-		_spec.AddModifier(func(u *sql.UpdateBuilder) {
-			sqljson.Append(u, edgepool.FieldEntries, value)
-		})
-	}
 	if value, ok := _u.mutation.Revision(); ok {
 		_spec.SetField(edgepool.FieldRevision, field.TypeInt, value)
 	}
@@ -196,6 +265,30 @@ func (_u *EdgePoolUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedPosition(); ok {
 		_spec.AddField(edgepool.FieldPosition, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TopK(); ok {
+		_spec.SetField(edgepool.FieldTopK, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTopK(); ok {
+		_spec.AddField(edgepool.FieldTopK, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ExploreRatioPct(); ok {
+		_spec.SetField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedExploreRatioPct(); ok {
+		_spec.AddField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ShadowMinUsers(); ok {
+		_spec.SetField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedShadowMinUsers(); ok {
+		_spec.AddField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AutoPromote(); ok {
+		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AutoQuarantine(); ok {
+		_spec.SetField(edgepool.FieldAutoQuarantine, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(edgepool.FieldUpdatedAt, field.TypeTime, value)
@@ -233,18 +326,6 @@ func (_u *EdgePoolUpdateOne) SetNillableName(v *string) *EdgePoolUpdateOne {
 	if v != nil {
 		_u.SetName(*v)
 	}
-	return _u
-}
-
-// SetEntries sets the "entries" field.
-func (_u *EdgePoolUpdateOne) SetEntries(v []contracts.EdgePoolEntry) *EdgePoolUpdateOne {
-	_u.mutation.SetEntries(v)
-	return _u
-}
-
-// AppendEntries appends value to the "entries" field.
-func (_u *EdgePoolUpdateOne) AppendEntries(v []contracts.EdgePoolEntry) *EdgePoolUpdateOne {
-	_u.mutation.AppendEntries(v)
 	return _u
 }
 
@@ -287,6 +368,97 @@ func (_u *EdgePoolUpdateOne) SetNillablePosition(v *int) *EdgePoolUpdateOne {
 // AddPosition adds value to the "position" field.
 func (_u *EdgePoolUpdateOne) AddPosition(v int) *EdgePoolUpdateOne {
 	_u.mutation.AddPosition(v)
+	return _u
+}
+
+// SetTopK sets the "top_k" field.
+func (_u *EdgePoolUpdateOne) SetTopK(v int) *EdgePoolUpdateOne {
+	_u.mutation.ResetTopK()
+	_u.mutation.SetTopK(v)
+	return _u
+}
+
+// SetNillableTopK sets the "top_k" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableTopK(v *int) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetTopK(*v)
+	}
+	return _u
+}
+
+// AddTopK adds value to the "top_k" field.
+func (_u *EdgePoolUpdateOne) AddTopK(v int) *EdgePoolUpdateOne {
+	_u.mutation.AddTopK(v)
+	return _u
+}
+
+// SetExploreRatioPct sets the "explore_ratio_pct" field.
+func (_u *EdgePoolUpdateOne) SetExploreRatioPct(v int) *EdgePoolUpdateOne {
+	_u.mutation.ResetExploreRatioPct()
+	_u.mutation.SetExploreRatioPct(v)
+	return _u
+}
+
+// SetNillableExploreRatioPct sets the "explore_ratio_pct" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableExploreRatioPct(v *int) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetExploreRatioPct(*v)
+	}
+	return _u
+}
+
+// AddExploreRatioPct adds value to the "explore_ratio_pct" field.
+func (_u *EdgePoolUpdateOne) AddExploreRatioPct(v int) *EdgePoolUpdateOne {
+	_u.mutation.AddExploreRatioPct(v)
+	return _u
+}
+
+// SetShadowMinUsers sets the "shadow_min_users" field.
+func (_u *EdgePoolUpdateOne) SetShadowMinUsers(v int) *EdgePoolUpdateOne {
+	_u.mutation.ResetShadowMinUsers()
+	_u.mutation.SetShadowMinUsers(v)
+	return _u
+}
+
+// SetNillableShadowMinUsers sets the "shadow_min_users" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableShadowMinUsers(v *int) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetShadowMinUsers(*v)
+	}
+	return _u
+}
+
+// AddShadowMinUsers adds value to the "shadow_min_users" field.
+func (_u *EdgePoolUpdateOne) AddShadowMinUsers(v int) *EdgePoolUpdateOne {
+	_u.mutation.AddShadowMinUsers(v)
+	return _u
+}
+
+// SetAutoPromote sets the "auto_promote" field.
+func (_u *EdgePoolUpdateOne) SetAutoPromote(v bool) *EdgePoolUpdateOne {
+	_u.mutation.SetAutoPromote(v)
+	return _u
+}
+
+// SetNillableAutoPromote sets the "auto_promote" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableAutoPromote(v *bool) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetAutoPromote(*v)
+	}
+	return _u
+}
+
+// SetAutoQuarantine sets the "auto_quarantine" field.
+func (_u *EdgePoolUpdateOne) SetAutoQuarantine(v bool) *EdgePoolUpdateOne {
+	_u.mutation.SetAutoQuarantine(v)
+	return _u
+}
+
+// SetNillableAutoQuarantine sets the "auto_quarantine" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableAutoQuarantine(v *bool) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetAutoQuarantine(*v)
+	}
 	return _u
 }
 
@@ -398,14 +570,6 @@ func (_u *EdgePoolUpdateOne) sqlSave(ctx context.Context) (_node *EdgePool, err 
 	if value, ok := _u.mutation.Name(); ok {
 		_spec.SetField(edgepool.FieldName, field.TypeString, value)
 	}
-	if value, ok := _u.mutation.Entries(); ok {
-		_spec.SetField(edgepool.FieldEntries, field.TypeJSON, value)
-	}
-	if value, ok := _u.mutation.AppendedEntries(); ok {
-		_spec.AddModifier(func(u *sql.UpdateBuilder) {
-			sqljson.Append(u, edgepool.FieldEntries, value)
-		})
-	}
 	if value, ok := _u.mutation.Revision(); ok {
 		_spec.SetField(edgepool.FieldRevision, field.TypeInt, value)
 	}
@@ -417,6 +581,30 @@ func (_u *EdgePoolUpdateOne) sqlSave(ctx context.Context) (_node *EdgePool, err 
 	}
 	if value, ok := _u.mutation.AddedPosition(); ok {
 		_spec.AddField(edgepool.FieldPosition, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TopK(); ok {
+		_spec.SetField(edgepool.FieldTopK, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTopK(); ok {
+		_spec.AddField(edgepool.FieldTopK, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ExploreRatioPct(); ok {
+		_spec.SetField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedExploreRatioPct(); ok {
+		_spec.AddField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ShadowMinUsers(); ok {
+		_spec.SetField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedShadowMinUsers(); ok {
+		_spec.AddField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AutoPromote(); ok {
+		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AutoQuarantine(); ok {
+		_spec.SetField(edgepool.FieldAutoQuarantine, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(edgepool.FieldUpdatedAt, field.TypeTime, value)

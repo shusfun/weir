@@ -1383,3 +1383,158 @@ func TestCFMigrationPendingAndCleanupFirstLevelStaleRecords(t *testing.T) {
 		t.Fatalf("unexpected orphaned flags by gate_id: %v", orphanedByGate)
 	}
 }
+
+func TestCloudflareVerifiedAtPreserveOnSaveAndClearOnChange(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	var mu sync.Mutex
+	failToken := "bad-token"
+	records := map[string]cfRecord{}
+	next := 0
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		auth := r.Header.Get("Authorization")
+		if auth == "Bearer "+failToken {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "errors": []map[string]any{{"code": 10000, "message": "forbidden"}}})
+			return
+		}
+		switch {
+		case r.URL.Path == "/zones":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []cfZone{{ID: "zone-a", Name: "example.test"}}})
+		case strings.HasPrefix(r.URL.Path, "/zones/"):
+			rest := strings.TrimPrefix(r.URL.Path, "/zones/")
+			parts := strings.SplitN(rest, "/", 2)
+			zoneID := parts[0]
+			if len(parts) == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": cfZone{ID: zoneID, Name: "example.test"}})
+				return
+			}
+			subPath := strings.TrimPrefix(parts[1], "dns_records")
+			var result any
+			switch r.Method {
+			case "GET":
+				result = []cfRecord{}
+			case "POST":
+				var rec cfRecord
+				_ = json.NewDecoder(r.Body).Decode(&rec)
+				next++
+				rec.ID = "rec-" + itoa(next)
+				records[rec.ID] = rec
+				result = rec
+			case "DELETE":
+				delete(records, strings.TrimPrefix(subPath, "/"))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": result})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	path := "/api/v1/admin/settings/cloudflare"
+
+	// 1. 先草稿测通 (token-a, zone-a)，再 PUT 保存相同凭据与 zone：verified_at 保留非空。
+	draft := mustJSON(t, admin, "POST", path+"/test", map[string]any{"api_token": "token-a", "zone_id": "zone-a"}, 200)
+	if draft["ok"] != true {
+		t.Fatalf("draft test failed: %v", draft)
+	}
+	saved1 := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":          true,
+		"api_token":        "token-a",
+		"zone_id":          "zone-a",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "edge1",
+	}, 200)
+	verified1, _ := saved1["verified_at"].(string)
+	if verified1 == "" {
+		t.Fatalf("expected verified_at preserved after draft test + save, got %v", saved1["verified_at"])
+	}
+	if _, err := time.Parse(time.RFC3339Nano, verified1); err != nil {
+		t.Fatalf("invalid verified_at timestamp %q: %v", verified1, err)
+	}
+
+	// 2a. PUT 仅修改 enabled/subdomain_prefix（不传 api_token），verified_at 保持一致。
+	saved2 := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":          false,
+		"zone_id":          "zone-a",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "edge2",
+	}, 200)
+	if saved2["verified_at"] != verified1 {
+		t.Fatalf("expected verified_at kept on metadata-only edit, want %q got %v", verified1, saved2["verified_at"])
+	}
+
+	// 2b. PUT 重复传入完全相同的 api_token 与 zone_id，verified_at 仍保留。
+	saved3 := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":          true,
+		"api_token":        "token-a",
+		"zone_id":          "zone-a",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "edge2",
+	}, 200)
+	if saved3["verified_at"] != verified1 {
+		t.Fatalf("expected verified_at kept on identical token save, want %q got %v", verified1, saved3["verified_at"])
+	}
+
+	// 3a. 仅修改 zone_id 为未测通的新 zone：verified_at 必须清空。
+	clearedZone := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":          true,
+		"zone_id":          "zone-b",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "edge2",
+	}, 200)
+	if clearedZone["verified_at"] != nil {
+		t.Fatalf("expected verified_at cleared on untested zone change, got %v", clearedZone["verified_at"])
+	}
+
+	// 重新对 (token-a, zone-b) 测通并保存，恢复 verified_at。
+	mustJSON(t, admin, "POST", path+"/test", map[string]any{"api_token": "token-a", "zone_id": "zone-b"}, 200)
+	restored := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":          true,
+		"zone_id":          "zone-b",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "edge2",
+	}, 200)
+	if restored["verified_at"] == nil {
+		t.Fatalf("expected verified_at restored after re-test, got %v", restored)
+	}
+
+	// 3b. 仅修改 api_token 为未测通的新令牌：verified_at 必须清空。
+	clearedToken := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":          true,
+		"api_token":        "token-c",
+		"zone_id":          "zone-b",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "edge2",
+	}, 200)
+	if clearedToken["verified_at"] != nil {
+		t.Fatalf("expected verified_at cleared on untested token change, got %v", clearedToken["verified_at"])
+	}
+
+	// 4. 草稿测通失败后再保存该失败凭据，verified_at 保持 nil；且覆盖原有已校验态。
+	mustJSON(t, admin, "POST", path+"/test", map[string]any{"api_token": "token-a", "zone_id": "zone-b"}, 200)
+	mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":   true,
+		"api_token": "token-a",
+		"zone_id":   "zone-b",
+		"zone_name": "example.test",
+	}, 200)
+	if w := admin.do("POST", path+"/test", map[string]any{"api_token": failToken, "zone_id": "zone-b"}, nil); w.Code == 200 {
+		t.Fatalf("expected failed draft test non-200, got %d %s", w.Code, w.Body.String())
+	}
+	failedSaved := mustJSON(t, admin, "PUT", path, map[string]any{
+		"enabled":   true,
+		"api_token": failToken,
+		"zone_id":   "zone-b",
+		"zone_name": "example.test",
+	}, 200)
+	if failedSaved["verified_at"] != nil {
+		t.Fatalf("expected verified_at nil after failed draft test, got %v", failedSaved["verified_at"])
+	}
+	view := mustJSON(t, admin, "GET", path, nil, 200)
+	if view["verified_at"] != nil {
+		t.Fatalf("expected GET verified_at nil, got %v", view["verified_at"])
+	}
+}

@@ -6,15 +6,21 @@ import (
 	"errors"
 	"math/big"
 	"slices"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 const (
-	portMin = 20000
-	portMax = 60000
+	portMin                      = 20000
+	portMax                      = 60000
+	edgeBackendPortsResourceKind = "edge-backend-ports"
 )
 
 // reservedPorts 避免 pickPort（20000–60000）的随机端口与默认保留端口冲突。
@@ -86,6 +92,15 @@ func (s *Server) gateManagedPortsDB(ctx context.Context, db *ent.Client, g *ent.
 			return nil, err
 		}
 		own[p.Port] = true
+	}
+	_, edgeBackends, err := s.loadEdgeBackendPortsDB(ctx, db, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, port := range edgeBackends {
+		if port > 0 {
+			own[port] = true
+		}
 	}
 	return own, nil
 }
@@ -191,6 +206,9 @@ func (s *Server) allocateNodePort(ctx context.Context, g *ent.Gate, reality bool
 
 // ensureStatsPorts 为 Gate 分配两个只监听回环的统计端口；已分配且未与其他程序冲突时保持不变。
 func (s *Server) ensureStatsPorts(ctx context.Context, g *ent.Gate) (*ent.Gate, error) {
+	if g != nil && g.Role == gate.RoleScout {
+		return g, nil
+	}
 	tx, err := s.Store.Ent.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -238,6 +256,9 @@ func (s *Server) ensureStatsPorts(ctx context.Context, g *ent.Gate) (*ent.Gate, 
 
 // resolvePortConflict 在 Gate 报告某端口被其他程序占用时，给占用它的节点或统计端口换一个端口。
 func (s *Server) resolvePortConflict(ctx context.Context, g *ent.Gate, port int) error {
+	if g != nil && g.Role == gate.RoleScout {
+		return nil
+	}
 	tx, err := s.Store.Ent.Tx(ctx)
 	if err != nil {
 		return err
@@ -350,6 +371,25 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 		_, err = update.Save(ctx)
 		return err
 	}
+	ebRow, edgeBackends, err := s.loadEdgeBackendPortsDB(ctx, db, g.ID)
+	if err != nil {
+		return err
+	}
+	for nid, bPort := range edgeBackends {
+		if bPort != port {
+			continue
+		}
+		next, err := pickPort(own, taken)
+		if err != nil {
+			return err
+		}
+		edgeBackends[nid] = next
+		if err := s.saveEdgeBackendPortsDB(ctx, db, g.ID, ebRow, edgeBackends); err != nil {
+			return err
+		}
+		_, err = db.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Save(ctx)
+		return err
+	}
 	n, err := db.Node.Query().Where(node.GateIDEQ(g.ID), node.PortEQ(port)).Only(ctx)
 	if err != nil {
 		return err
@@ -367,4 +407,201 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 	}
 	_, err = db.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Save(ctx)
 	return err
+}
+
+func (s *Server) loadEdgeBackendPortsDB(ctx context.Context, db *ent.Client, gateID int) (*ent.Resource, map[int]int, error) {
+	out := map[int]int{}
+	row, err := db.Resource.Query().
+		Where(resource.KindEQ(edgeBackendPortsResourceKind), resource.KeyEQ(itoa(gateID))).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, out, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if rawMap, ok := row.Data["ports"].(map[string]any); ok {
+		for k, v := range rawMap {
+			nid, convErr := strconv.Atoi(k)
+			p := numberOf(v)
+			if convErr == nil && nid > 0 && p > 0 {
+				out[nid] = p
+			}
+		}
+	}
+	return row, out, nil
+}
+
+func (s *Server) saveEdgeBackendPortsDB(ctx context.Context, db *ent.Client, gateID int, row *ent.Resource, ports map[int]int) error {
+	raw := make(map[string]int, len(ports))
+	for nid, p := range ports {
+		if nid > 0 && p > 0 {
+			raw[itoa(nid)] = p
+		}
+	}
+	data := map[string]any{"ports": raw}
+	if row == nil {
+		return db.Resource.Create().
+			SetKind(edgeBackendPortsResourceKind).
+			SetKey(itoa(gateID)).
+			SetOwnerID(gateID).
+			SetData(data).
+			OnConflictColumns(resource.FieldKind, resource.FieldKey).
+			UpdateNewValues().
+			Exec(ctx)
+	}
+	return row.Update().SetData(data).Exec(ctx)
+}
+
+func (s *Server) ensureEdgeBackendPortsDB(ctx context.Context, db *ent.Client, g *ent.Gate, edgeNodes []*ent.Node) (map[int]int, error) {
+	row, current, err := s.loadEdgeBackendPortsDB(ctx, db, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	need := make(map[int]bool, len(edgeNodes))
+	for _, n := range edgeNodes {
+		need[n.ID] = true
+	}
+	if len(need) == 0 && len(current) == 0 {
+		return map[int]int{}, nil
+	}
+	own, err := s.gateOwnPortsDB(ctx, db, g)
+	if err != nil {
+		return nil, err
+	}
+	foreign := foreignPorts(g, own)
+	next := make(map[int]int, len(need))
+	changed := len(current) != len(need)
+	// 先保留无冲突的既有回环后端端口，并释放在已下线节点上的旧映射。
+	taken := make(map[int]bool, len(own)+len(foreign))
+	for p := range own {
+		taken[p] = true
+	}
+	for p := range foreign {
+		taken[p] = true
+	}
+	for nid, oldPort := range current {
+		if !need[nid] {
+			delete(taken, oldPort)
+			changed = true
+			continue
+		}
+		if oldPort > 0 && !foreign[oldPort] {
+			next[nid] = oldPort
+		} else {
+			changed = true
+		}
+	}
+	for _, n := range edgeNodes {
+		if next[n.ID] > 0 {
+			continue
+		}
+		p, pickErr := pickPort(taken)
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		taken[p] = true
+		next[n.ID] = p
+		changed = true
+	}
+	if changed {
+		if err := s.saveEdgeBackendPortsDB(ctx, db, g.ID, row, next); err != nil {
+			return nil, err
+		}
+	}
+	return next, nil
+}
+
+func (s *Server) gatePortOwnersDB(ctx context.Context, db *ent.Client, g *ent.Gate) (map[int]contracts.PortOwner, error) {
+	owners := map[int]contracts.PortOwner{}
+	if g == nil {
+		return owners, nil
+	}
+	nodes, err := db.Node.Query().Where(node.GateIDEQ(g.ID)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodeNames := make(map[int]string, len(nodes))
+	for _, n := range nodes {
+		nodeNames[n.ID] = n.Name
+		if p := nodePort(n); p > 0 {
+			owners[p] = contracts.PortOwner{Kind: "node", ID: itoa(n.ID), Label: n.Name}
+		}
+	}
+	_, edgeBackends, err := s.loadEdgeBackendPortsDB(ctx, db, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	for nid, p := range edgeBackends {
+		if p > 0 {
+			label := "优选回环后端"
+			if name := nodeNames[nid]; name != "" {
+				label = name + " 回环后端"
+			}
+			owners[p] = contracts.PortOwner{Kind: "edge_backend", ID: itoa(nid), Label: label}
+		}
+	}
+	if g.XrayStatsPort > 0 {
+		owners[g.XrayStatsPort] = contracts.PortOwner{Kind: "stats", ID: "xray", Label: "Xray 统计接口"}
+	}
+	if g.SingboxStatsPort > 0 {
+		owners[g.SingboxStatsPort] = contracts.PortOwner{Kind: "stats", ID: "sing-box", Label: "sing-box 统计接口"}
+	}
+	_, bridges, err := s.loadOutboundBridges(ctx, db, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range bridges {
+		if b.Port > 0 {
+			owners[b.Port] = contracts.PortOwner{Kind: "bridge", ID: b.OutboundTag, Label: "出口桥接 · " + b.OutboundTag}
+		}
+	}
+	_, observers, err := s.loadDomainObservers(ctx, db, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	for engine, o := range observers {
+		if o.Port > 0 {
+			owners[o.Port] = contracts.PortOwner{Kind: "observer", ID: engine, Label: "域名观测 · " + engine}
+		}
+	}
+	if probe, err := readBrowserConfig(ctx, db, g.ID); err == nil && probe != nil {
+		if probe.Plan.Port > 0 {
+			owners[probe.Plan.Port] = contracts.PortOwner{Kind: "browser_test", ID: "socks", Label: "浏览器测试入口"}
+		}
+		if probe.Plan.RTCPort > 0 {
+			owners[probe.Plan.RTCPort] = contracts.PortOwner{Kind: "browser_test", ID: "rtc", Label: "浏览器测试 RTC"}
+		}
+	}
+	rows, err := db.Resource.Query().Where(resource.KindEQ(uotResourceKind), resource.OwnerIDEQ(g.ID)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if p, decErr := decodeUoT(row); decErr == nil && p.Port > 0 {
+			owners[p.Port] = contracts.PortOwner{Kind: "uot", ID: row.Key, Label: "内部中转接收"}
+		}
+	}
+	return owners, nil
+}
+
+func projectListeningPorts(g *ent.Gate, owners map[int]contracts.PortOwner) []gin.H {
+	if g == nil || len(g.ListeningPorts) == 0 {
+		return []gin.H{}
+	}
+	out := make([]gin.H, 0, len(g.ListeningPorts))
+	for _, lp := range g.ListeningPorts {
+		item := gin.H{}
+		for k, v := range lp {
+			item[k] = v
+		}
+		port := numberOf(lp["port"])
+		if _, hasOwner := lp["owner"]; !hasOwner {
+			if owner, ok := owners[port]; ok {
+				item["owner"] = owner
+			}
+		}
+		out = append(out, item)
+	}
+	return out
 }

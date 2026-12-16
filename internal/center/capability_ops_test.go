@@ -315,7 +315,7 @@ func TestReadToolRefsAcceptStringIDsAndExplainErrors(t *testing.T) {
 			if param.Kind == "ref" && (pm["type"] != "integer" || strings.Contains(desc, "$")) {
 				t.Fatalf("%s.%s schema = %v", name, param.Key, pm)
 			}
-			if param.Key == "edge_entry_id" && pm["type"] != "string" {
+			if param.Key == "candidate_code" && pm["type"] != "string" {
 				t.Fatalf("%s.%s schema = %v", name, param.Key, pm)
 			}
 		}
@@ -549,5 +549,54 @@ func TestDshExitUnrestrictedAndExpiryUndoSnapshots(t *testing.T) {
 	restoredExit := s.Store.Ent.Exit.GetX(ctx, eid)
 	if restoredExit.ExpiresAt == nil || !restoredExit.ExpiresAt.Equal(origExp) {
 		t.Fatalf("expected exit.expires_at restored to exact %v, got %v", origExp, restoredExit.ExpiresAt)
+	}
+}
+
+func TestRefNameExitAndRouteNeverExposesRawTag(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+
+	directExit, err := s.Store.Ent.Exit.Query().Only(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socksRemark := mustJSON(t, admin, "POST", "/api/v1/admin/exits", map[string]any{
+		"kind": "socks5", "remark": "东京家宽", "address": "203.0.113.50", "port": 1080, "username": "u", "password": "PW-NO-LEAK",
+	}, 200)
+	socksNoRemark := mustJSON(t, admin, "POST", "/api/v1/admin/exits", map[string]any{
+		"kind": "http", "address": "198.51.100.77", "port": 8080, "password": "HTTP-PW-NO-LEAK",
+	}, 200)
+	routeRemark := s.Store.Ent.Route.Create().
+		SetGateID(int(g.id)).
+		SetExitID(int(socksRemark["id"].(float64))).
+		SetDomain("geosite:netflix").
+		SaveX(ctx)
+	routeNoRemark := s.Store.Ent.Route.Create().
+		SetGateID(int(g.id)).
+		SetExitID(int(socksNoRemark["id"].(float64))).
+		SetDomain("domain:example.com").
+		SaveX(ctx)
+
+	p := newPlanCtx("dsh")
+	gotDirect, err := s.refName(ctx, p, "exit", float64(directExit.ID))
+	if err != nil || gotDirect != "直接出站" || strings.Contains(gotDirect, "exit-") {
+		t.Fatalf("direct refName = %q err=%v", gotDirect, err)
+	}
+	gotRemark, err := s.refName(ctx, p, "exit", socksRemark["id"])
+	if err != nil || gotRemark != "东京家宽" || strings.Contains(gotRemark, "exit-") || strings.Contains(gotRemark, "PW-NO-LEAK") {
+		t.Fatalf("remark exit refName = %q err=%v", gotRemark, err)
+	}
+	gotNoRemark, err := s.refName(ctx, p, "exit", socksNoRemark["id"])
+	if err != nil || gotNoRemark == "" || strings.Contains(gotNoRemark, "exit-") || strings.Contains(gotNoRemark, "HTTP-PW-NO-LEAK") ||
+		(!strings.Contains(gotNoRemark, "HTTP 198.51.100.77:8080") && !strings.Contains(gotNoRemark, "198.51.100.77")) {
+		t.Fatalf("no-remark exit refName = %q err=%v", gotNoRemark, err)
+	}
+	gotRoute1, err := s.refName(ctx, p, "route", float64(routeRemark.ID))
+	if err != nil || !strings.Contains(gotRoute1, "→ 东京家宽") || strings.Contains(gotRoute1, "exit-") {
+		t.Fatalf("route remark refName = %q err=%v", gotRoute1, err)
+	}
+	gotRoute2, err := s.refName(ctx, p, "route", float64(routeNoRemark.ID))
+	if err != nil || strings.Contains(gotRoute2, "exit-") || strings.Contains(gotRoute2, "HTTP-PW-NO-LEAK") {
+		t.Fatalf("route no-remark refName = %q err=%v", gotRoute2, err)
 	}
 }

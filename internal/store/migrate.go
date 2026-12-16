@@ -19,14 +19,14 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const schemaVersion = "2026121401"
+const schemaVersion = "2026121501"
 
-//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go
+//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go
 var schemaInputs embed.FS
 
 func schemaChecksum() string {
 	h := sha256.New()
-	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go"} {
+	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go", "raw_exit_constraints.go", "raw_edge_link_tag.go"} {
 		b, _ := schemaInputs.ReadFile(path)
 		h.Write([]byte(path))
 		h.Write([]byte(strings.ReplaceAll(string(b), "\r\n", "\n")))
@@ -50,7 +50,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 		if version > schemaVersion || version == schemaVersion && checksum != schemaChecksum() {
 			return errors.New("database migration version or checksum is incompatible with this binary")
 		}
-		options := []entschema.MigrateOption{entschema.WithDiffHook(keepWorkerIdemConstraint)}
+		options := []entschema.MigrateOption{entschema.WithDiffHook(keepWorkerIdemConstraint), entschema.WithDiffHook(keepRawPartialIndexes)}
 		if s.Driver == DriverSQLite {
 			options = append(options, entschema.WithDiffHook(ignoreSQLitePrimaryKeyNull))
 		}
@@ -74,6 +74,8 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 			{"subscription-cache", s.migrateSubscriptionCache},
 			{"exit-bindings", s.migrateExitBindings},
 			{"uot-endpoints", s.migrateUoTEndpoints},
+			{"exit-constraints", s.migrateExitConstraints},
+			{"edge-link-tag", s.migrateEdgeLinkTags},
 		}
 		for _, stage := range stages {
 			if err = s.recordSchemaStage(ctx, stage.name, "running"); err != nil {
@@ -158,6 +160,46 @@ func ignoreSQLitePrimaryKeyNull(next entschema.Differ) entschema.Differ {
 						continue
 					}
 					inner = append(inner, c)
+				}
+				modify.Changes = inner
+				if len(inner) == 0 {
+					continue
+				}
+			}
+			kept = append(kept, change)
+		}
+		return kept, nil
+	})
+}
+
+func keepRawPartialIndexes(next entschema.Differ) entschema.Differ {
+	protected := map[string]bool{
+		"exits_node_global_unique":   true,
+		"exits_node_owner_unique":    true,
+		"links_edge_link_tag_unique": true,
+		"worker_tasks_projection":    true,
+	}
+	return entschema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
+		changes, err := next.Diff(current, desired)
+		if err != nil {
+			return nil, err
+		}
+		kept := changes[:0]
+		for _, change := range changes {
+			if modify, ok := change.(*atlas.ModifyTable); ok {
+				inner := modify.Changes[:0]
+				for _, item := range modify.Changes {
+					switch idx := item.(type) {
+					case *atlas.DropIndex:
+						if protected[idx.I.Name] {
+							continue
+						}
+					case *atlas.ModifyIndex:
+						if (idx.To != nil && protected[idx.To.Name]) || (idx.From != nil && protected[idx.From.Name]) {
+							continue
+						}
+					}
+					inner = append(inner, item)
 				}
 				modify.Changes = inner
 				if len(inner) == 0 {

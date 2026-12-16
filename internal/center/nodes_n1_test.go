@@ -14,6 +14,7 @@ import (
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/node"
@@ -138,7 +139,9 @@ func TestNodesN1(t *testing.T) {
 	endpoint := uotEndpoint{ExitID: viaNode.ID, NodeID: relay.ID, GateID: g2.ID, Port: 30000, ServerKey: key, Entries: []uotEntry{{EntryID: g1.ID, UserKey: key, StatsKey: "relay", Ready: true}}}
 	db.Resource.Create().SetKind(uotResourceKind).SetKey(uotFormalKey(viaNode.ID, relay.ID)).SetOwnerID(g2.ID).SetData(toMap(endpoint)).ExecX(ctx)
 	db.Route.Create().SetGateID(g2.ID).SetExitID(viaSource.ID).SetDomain("route.example.test").ExecX(ctx)
-	pool := db.EdgePool.Create().SetName("pool").SetEntries([]contracts.EdgePoolEntry{{ID: "e1", Label: "entry", Addr: "edge.example.test", Enabled: true}, {ID: "e2", Label: "off", Addr: "off.example.test"}}).SaveX(ctx)
+	pool := db.EdgePool.Create().SetName("pool").SaveX(ctx)
+	c1 := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("000000e1").SetAddr("edge.example.test").SetLabel("entry").SetState(edgecandidate.StateActive).SaveX(ctx)
+	db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("000000e2").SetAddr("off.example.test").SetLabel("off").SetState(edgecandidate.StateShadow).SaveX(ctx)
 	u1 := db.User.Create().SetEmail("limited@example.test").SetPasswordHash("x").SetAllowChain(true).SaveX(ctx)
 	u2 := db.User.Create().SetEmail("unlimited@example.test").SetPasswordHash("x").SetUnlimited(true).SaveX(ctx)
 	l1 := db.Link.Create().SetUserID(u1.ID).SetToken("limited-fixture").SetName("limited").SaveX(ctx)
@@ -164,7 +167,7 @@ func TestNodesN1(t *testing.T) {
 			port := 20000 + i
 			create := db.Node.Create().SetGateID(g.ID).SetName(g.Name + " " + p.Name).SetExitID(e.ID).SetPort(port).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol("shadowsocks").SetNetwork("tcp")
 			if i%5 == 0 {
-				create.SetEdgeMode("both").SetEdgePoolID(pool.ID)
+				create.SetEdgeMode("edge+direct").SetEdgePoolID(pool.ID)
 			}
 			n := create.SaveX(ctx)
 			ports[g.ID] = append(ports[g.ID], map[string]any{"port": port, "proto": "tcp"})
@@ -177,8 +180,8 @@ func TestNodesN1(t *testing.T) {
 			probe := db.Credential.Create().SetNodeID(n.ID).SetInternal(true).SetPurpose("probe").SetStatsKey("probe-" + itoa(n.ID)).SaveX(ctx)
 			db.Credential.Create().SetNodeID(n.ID).SetProbeParentID(probe.ID).SetStatsKey("child-" + itoa(n.ID)).ExecX(ctx)
 			if i%5 == 0 {
-				db.Credential.Create().SetNodeID(n.ID).SetUserID(u1.ID).SetLinkID(l1.ID).SetChainID(chains[g.ID].ID).SetEdgeEntryID("e1").SetStatsKey("edge-" + itoa(n.ID)).ExecX(ctx)
-				db.RateSample.Create().SetUserID(u1.ID).SetNodeID(n.ID).SetChainID(chains[g.ID].ID).SetEdgeEntryID("e1").SetAt(minuteOf(now.Add(-time.Minute))).SetBytes(1 << 20).SetSeconds(2).ExecX(ctx)
+				db.Credential.Create().SetNodeID(n.ID).SetUserID(u1.ID).SetLinkID(l1.ID).SetChainID(chains[g.ID].ID).SetStatsKey("edge-" + itoa(n.ID)).ExecX(ctx)
+				db.RateSample.Create().SetUserID(u1.ID).SetNodeID(n.ID).SetChainID(chains[g.ID].ID).SetAt(minuteOf(now.Add(-time.Minute))).SetBytes(1 << 20).SetSeconds(2).ExecX(ctx)
 			}
 			db.RateSample.Create().SetUserID(u1.ID).SetNodeID(n.ID).SetAt(minuteOf(now.Add(-time.Minute))).SetBytes(1 << 20).SetSeconds(4).ExecX(ctx)
 			fingerprint, err := s.probeFingerprint(ctx, n, g)
@@ -190,7 +193,7 @@ func TestNodesN1(t *testing.T) {
 				nodesN1SetKV(t, s, nodeTestKey(n.ID), storedNodeTest{Binding: fingerprint, Result: nodeTestResult{At: now, Status: "passed", TCP: nodeprobe.Check{Status: "passed"}}})
 			}
 			if n.EdgePoolID != nil {
-				nodesN1SetKV(t, s, nodeEdgeTestKey(n.ID, "e1"), storedNodeTest{Binding: edgeTestBinding(n, pool.Entries[0], fingerprint), Result: nodeTestResult{At: now, Status: "passed", TCP: nodeprobe.Check{Status: "passed", LatencyMS: 3}}})
+				nodesN1SetKV(t, s, nodeEdgeTestKey(n.ID, c1.Code), storedNodeTest{Binding: edgeTestBinding(n, c1, fingerprint), Result: nodeTestResult{At: now, Status: "passed", TCP: nodeprobe.Check{Status: "passed", LatencyMS: 3}}})
 			}
 		}
 		for gid, listening := range ports {

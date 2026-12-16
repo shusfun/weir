@@ -8,10 +8,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/resource"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 func mountCommandSearchForTest(s *Server, r *gin.Engine) {
@@ -104,9 +104,15 @@ func TestCommandSearchAdminAndStatusKeywords(t *testing.T) {
 		SetEnabled(false).
 		SaveX(ctx)
 
-	s.Store.Ent.EdgePool.Create().
+	asiaPool := s.Store.Ent.EdgePool.Create().
 		SetName("CF-Asia-Pool").
-		SetEntries([]contracts.EdgePoolEntry{{ID: "e1", Label: "Osaka-CF", Addr: "198.51.100.88", Enabled: true}}).
+		SaveX(ctx)
+	s.Store.Ent.EdgeCandidate.Create().
+		SetPoolID(asiaPool.ID).
+		SetCode("0000e001").
+		SetAddr("198.51.100.88").
+		SetLabel("Osaka-CF").
+		SetState(edgecandidate.StateActive).
 		SaveX(ctx)
 
 	s.Store.Ent.SubProfile.Create().
@@ -240,7 +246,7 @@ func TestCommandSearchRegularUserStrictIsolation(t *testing.T) {
 		"provider_name": "AdminSecretProvider",
 		"public_host":   "203.0.113.99",
 	}, 200)
-	s.Store.Ent.EdgePool.Create().SetName("AdminSecretPool").SetEntries([]contracts.EdgePoolEntry{}).SaveX(ctx)
+	s.Store.Ent.EdgePool.Create().SetName("AdminSecretPool").SaveX(ctx)
 	s.Store.Ent.SubProfile.Create().SetName("AdminSecretProfile").SetEnabled(true).SaveX(ctx)
 	s.Store.Ent.Exit.Create().SetKind(entexit.KindSocks5).SetRemark("AdminSecretExit").SetAddress("198.51.100.99").SetPort(1080).SetTag("sec-exit").SaveX(ctx)
 

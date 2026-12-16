@@ -60,10 +60,16 @@ func (a *Agent) downloadKernel(ctx context.Context, name string, k contracts.Ker
 	finish := beginTaskStage(ctx, "kernel.download", "gate.downloadKernel")
 	defer func() { finish(err) }()
 	if k.Artifact == nil {
-		if len(k.SHA256) != 64 {
+		if !isLowerHex64(k.SHA256) {
 			return nil, errors.New("kernel_digest_missing")
 		}
-		data, _, err = a.center.download(ctx, "/agent/kernels/"+name+"/"+k.Version, "X-Kernel-SHA256")
+		dir := filepath.Join(a.P.Data, "kernel-downloads")
+		destination := filepath.Join(dir, name+"-"+k.Version+"-"+k.SHA256)
+		defer os.Remove(destination)
+		if err = a.center.downloadFile(ctx, "/agent/kernels/"+name+"/"+k.Version, k.SHA256, contracts.MaxKernelArchiveBytes, destination); err != nil {
+			return nil, fmt.Errorf("kernel_download_failed: %w", err)
+		}
+		data, err = readBoundedKernel(destination)
 		if err == nil && sumOf(data) != k.SHA256 {
 			err = errors.New("kernel_binary_digest_mismatch")
 		}

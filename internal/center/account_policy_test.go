@@ -41,9 +41,13 @@ func TestAccountPolicyApprovalHistoryRollbackAndPermissions(t *testing.T) {
 	if current.Revision != before.Revision || len(d.Steps[0].Diff) == 0 || !strings.Contains(strings.Join(d.Steps[0].Preview, " "), "放宽警告") {
 		t.Fatal("missing preview or immediate activation", d)
 	}
-	for _, source := range []string{"analysis"} {
-		if _, ok := findCap(source, "account.policy.update"); ok {
-			t.Fatal("automatic actor can change account policy", source)
+	for _, origin := range []DraftOrigin{DraftOriginSecurityEvent, DraftOriginLayaRemediation} {
+		policy, err := draftPolicy(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findCap(policy.CapScope, "account.policy.update"); ok {
+			t.Fatal("actor cannot change account policy", origin)
 		}
 	}
 	if capb, ok := findCap("observation", "account.policy.update"); !ok || capb.Kind != "draft" {
@@ -114,7 +118,7 @@ func TestAccountPolicyStaleDraftAndAuditFailureRollback(t *testing.T) {
 	doc := policydata.Empty()
 	doc.Site["code_attempts"] = json.RawMessage(`3`)
 	b, _ := json.Marshal(doc)
-	d, err := s.submitActionDraft(t.Context(), "dsh", "tighter limits", []DraftStep{{Action: "account.policy.update", Args: map[string]any{"text": string(b)}}})
+	d, err := s.submitActionDraft(t.Context(), DraftOriginConsole, "tighter limits", []DraftStep{{Action: "account.policy.update", Args: map[string]any{"text": string(b)}}})
 	if err != nil {
 		t.Fatal(err)
 	}

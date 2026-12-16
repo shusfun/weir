@@ -176,7 +176,6 @@ var (
 	CredentialsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "node_id", Type: field.TypeInt},
-		{Name: "edge_entry_id", Type: field.TypeString, Nullable: true, Size: 64},
 		{Name: "link_id", Type: field.TypeInt, Nullable: true},
 		{Name: "chain_id", Type: field.TypeInt, Nullable: true},
 		{Name: "user_id", Type: field.TypeInt, Nullable: true},
@@ -200,19 +199,131 @@ var (
 		PrimaryKey: []*schema.Column{CredentialsColumns[0]},
 		Indexes: []*schema.Index{
 			{
-				Name:    "credential_node_id_edge_entry_id",
+				Name:    "credential_node_id",
 				Unique:  false,
-				Columns: []*schema.Column{CredentialsColumns[1], CredentialsColumns[2]},
+				Columns: []*schema.Column{CredentialsColumns[1]},
 			},
 			{
 				Name:    "credential_link_id",
 				Unique:  false,
-				Columns: []*schema.Column{CredentialsColumns[3]},
+				Columns: []*schema.Column{CredentialsColumns[2]},
 			},
 			{
 				Name:    "credential_user_id",
 				Unique:  false,
-				Columns: []*schema.Column{CredentialsColumns[5]},
+				Columns: []*schema.Column{CredentialsColumns[4]},
+			},
+		},
+	}
+	// EdgeBucketUsersColumns holds the columns for the "edge_bucket_users" table.
+	EdgeBucketUsersColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "candidate_code", Type: field.TypeString, Size: 16},
+		{Name: "bucket_id", Type: field.TypeString, Size: 64},
+		{Name: "hour_at", Type: field.TypeTime},
+		{Name: "user_id", Type: field.TypeInt},
+		{Name: "offered", Type: field.TypeBool, Default: false},
+		{Name: "hit", Type: field.TypeBool, Default: false},
+	}
+	// EdgeBucketUsersTable holds the schema information for the "edge_bucket_users" table.
+	EdgeBucketUsersTable = &schema.Table{
+		Name:       "edge_bucket_users",
+		Columns:    EdgeBucketUsersColumns,
+		PrimaryKey: []*schema.Column{EdgeBucketUsersColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgebucketuser_node_cand_bucket_hour_user",
+				Unique:  true,
+				Columns: []*schema.Column{EdgeBucketUsersColumns[1], EdgeBucketUsersColumns[2], EdgeBucketUsersColumns[3], EdgeBucketUsersColumns[4], EdgeBucketUsersColumns[5]},
+			},
+			{
+				Name:    "edgebucketuser_hour_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeBucketUsersColumns[4]},
+			},
+			{
+				Name:    "edgebucketuser_user_id",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeBucketUsersColumns[5]},
+			},
+		},
+	}
+	// EdgeCandidatesColumns holds the columns for the "edge_candidates" table.
+	EdgeCandidatesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "pool_id", Type: field.TypeInt},
+		{Name: "code", Type: field.TypeString, Size: 16},
+		{Name: "addr", Type: field.TypeString, Size: 255},
+		{Name: "label", Type: field.TypeString, Size: 100, Default: ""},
+		{Name: "state", Type: field.TypeEnum, Enums: []string{"proposed", "shadow", "active", "quarantined", "retired"}, Default: "proposed"},
+		{Name: "source", Type: field.TypeString, Size: 64, Default: "manual"},
+		{Name: "colo_hint", Type: field.TypeString, Size: 32, Default: ""},
+		{Name: "priority", Type: field.TypeInt, Default: 0},
+		{Name: "quarantine_count", Type: field.TypeInt, Default: 0},
+		{Name: "last_state_at", Type: field.TypeTime, Nullable: true},
+		{Name: "state_reason", Type: field.TypeString, Size: 255, Default: ""},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// EdgeCandidatesTable holds the schema information for the "edge_candidates" table.
+	EdgeCandidatesTable = &schema.Table{
+		Name:       "edge_candidates",
+		Columns:    EdgeCandidatesColumns,
+		PrimaryKey: []*schema.Column{EdgeCandidatesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgecandidate_pool_id_code",
+				Unique:  true,
+				Columns: []*schema.Column{EdgeCandidatesColumns[1], EdgeCandidatesColumns[2]},
+			},
+			{
+				Name:    "edgecandidate_pool_id_addr",
+				Unique:  true,
+				Columns: []*schema.Column{EdgeCandidatesColumns[1], EdgeCandidatesColumns[3]},
+			},
+			{
+				Name:    "edgecandidate_pool_id_state",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeCandidatesColumns[1], EdgeCandidatesColumns[5]},
+			},
+		},
+	}
+	// EdgeObsRollupsColumns holds the columns for the "edge_obs_rollups" table.
+	EdgeObsRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "candidate_code", Type: field.TypeString, Size: 16},
+		{Name: "bucket_id", Type: field.TypeString, Size: 64},
+		{Name: "colo", Type: field.TypeString, Size: 32, Default: ""},
+		{Name: "hour_at", Type: field.TypeTime},
+		{Name: "hc_hits", Type: field.TypeInt64, Default: 0},
+		{Name: "traffic_conns", Type: field.TypeInt64, Default: 0},
+		{Name: "bytes_down", Type: field.TypeInt64, Default: 0},
+		{Name: "duration_ms", Type: field.TypeInt64, Default: 0},
+		{Name: "err_count", Type: field.TypeInt64, Default: 0},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// EdgeObsRollupsTable holds the schema information for the "edge_obs_rollups" table.
+	EdgeObsRollupsTable = &schema.Table{
+		Name:       "edge_obs_rollups",
+		Columns:    EdgeObsRollupsColumns,
+		PrimaryKey: []*schema.Column{EdgeObsRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgeobsrollup_node_cand_bucket_colo_hour",
+				Unique:  true,
+				Columns: []*schema.Column{EdgeObsRollupsColumns[1], EdgeObsRollupsColumns[2], EdgeObsRollupsColumns[3], EdgeObsRollupsColumns[4], EdgeObsRollupsColumns[5]},
+			},
+			{
+				Name:    "edgeobsrollup_hour_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeObsRollupsColumns[5]},
+			},
+			{
+				Name:    "edgeobsrollup_node_id_hour_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeObsRollupsColumns[1], EdgeObsRollupsColumns[5]},
 			},
 		},
 	}
@@ -220,9 +331,13 @@ var (
 	EdgePoolsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "name", Type: field.TypeString, Unique: true, Size: 100},
-		{Name: "entries", Type: field.TypeJSON},
 		{Name: "revision", Type: field.TypeInt, Default: 1},
 		{Name: "position", Type: field.TypeInt, Default: 0},
+		{Name: "top_k", Type: field.TypeInt, Default: 3},
+		{Name: "explore_ratio_pct", Type: field.TypeInt, Default: 10},
+		{Name: "shadow_min_users", Type: field.TypeInt, Default: 3},
+		{Name: "auto_promote", Type: field.TypeBool, Default: true},
+		{Name: "auto_quarantine", Type: field.TypeBool, Default: true},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
 	}
@@ -231,6 +346,40 @@ var (
 		Name:       "edge_pools",
 		Columns:    EdgePoolsColumns,
 		PrimaryKey: []*schema.Column{EdgePoolsColumns[0]},
+	}
+	// EdgeScoresColumns holds the columns for the "edge_scores" table.
+	EdgeScoresColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "candidate_code", Type: field.TypeString, Size: 16},
+		{Name: "bucket_id", Type: field.TypeString, Size: 64},
+		{Name: "source_bucket_id", Type: field.TypeString, Size: 64, Default: ""},
+		{Name: "distinct_users", Type: field.TypeInt, Default: 0},
+		{Name: "active_client_hours", Type: field.TypeInt, Default: 0},
+		{Name: "hit_client_hours", Type: field.TypeInt, Default: 0},
+		{Name: "reachability", Type: field.TypeFloat64, Nullable: true},
+		{Name: "goodput_p50_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "err_rate", Type: field.TypeFloat64, Nullable: true},
+		{Name: "composite_score", Type: field.TypeFloat64, Nullable: true},
+		{Name: "computed_at", Type: field.TypeTime},
+	}
+	// EdgeScoresTable holds the schema information for the "edge_scores" table.
+	EdgeScoresTable = &schema.Table{
+		Name:       "edge_scores",
+		Columns:    EdgeScoresColumns,
+		PrimaryKey: []*schema.Column{EdgeScoresColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgescore_node_cand_bucket",
+				Unique:  true,
+				Columns: []*schema.Column{EdgeScoresColumns[1], EdgeScoresColumns[2], EdgeScoresColumns[3]},
+			},
+			{
+				Name:    "edgescore_node_id_bucket_id",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeScoresColumns[1], EdgeScoresColumns[3]},
+			},
+		},
 	}
 	// ExitsColumns holds the columns for the "exits" table.
 	ExitsColumns = []*schema.Column{
@@ -343,6 +492,7 @@ var (
 		{Name: "name", Type: field.TypeString, Size: 100},
 		{Name: "public_key", Type: field.TypeString, Unique: true},
 		{Name: "status", Type: field.TypeEnum, Enums: []string{"active", "revoked"}, Default: "active"},
+		{Name: "role", Type: field.TypeEnum, Enums: []string{"gate", "scout"}, Default: "gate"},
 		{Name: "public_host", Type: field.TypeString, Size: 255, Default: ""},
 		{Name: "center_url", Type: field.TypeString, Size: 255, Default: ""},
 		{Name: "version", Type: field.TypeString, Default: ""},
@@ -382,7 +532,7 @@ var (
 			{
 				Name:    "gate_expires_at",
 				Unique:  false,
-				Columns: []*schema.Column{GatesColumns[25]},
+				Columns: []*schema.Column{GatesColumns[26]},
 			},
 		},
 	}
@@ -444,6 +594,8 @@ var (
 		{Name: "user_id", Type: field.TypeInt},
 		{Name: "name", Type: field.TypeString, Size: 100, Default: ""},
 		{Name: "token", Type: field.TypeString, Unique: true},
+		{Name: "last_bucket_id", Type: field.TypeString, Nullable: true, Size: 64, Default: ""},
+		{Name: "edge_link_tag", Type: field.TypeString, Nullable: true, Size: 32},
 		{Name: "all_nodes", Type: field.TypeBool, Default: true},
 		{Name: "node_ids", Type: field.TypeJSON, Nullable: true},
 		{Name: "chain_ids", Type: field.TypeJSON, Nullable: true},
@@ -571,7 +723,6 @@ var (
 		{Name: "user_id", Type: field.TypeInt},
 		{Name: "node_id", Type: field.TypeInt},
 		{Name: "chain_id", Type: field.TypeInt, Default: 0},
-		{Name: "edge_entry_id", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "at", Type: field.TypeTime},
 		{Name: "bytes", Type: field.TypeInt64, Default: 0},
 		{Name: "seconds", Type: field.TypeFloat64, Default: 0},
@@ -586,17 +737,17 @@ var (
 			{
 				Name:    "ratesample_user_id_node_id_chain_id_at",
 				Unique:  true,
-				Columns: []*schema.Column{RateSamplesColumns[1], RateSamplesColumns[2], RateSamplesColumns[3], RateSamplesColumns[4], RateSamplesColumns[5]},
+				Columns: []*schema.Column{RateSamplesColumns[1], RateSamplesColumns[2], RateSamplesColumns[3], RateSamplesColumns[4]},
 			},
 			{
 				Name:    "ratesample_node_id_at",
 				Unique:  false,
-				Columns: []*schema.Column{RateSamplesColumns[2], RateSamplesColumns[5]},
+				Columns: []*schema.Column{RateSamplesColumns[2], RateSamplesColumns[4]},
 			},
 			{
 				Name:    "ratesample_at",
 				Unique:  false,
-				Columns: []*schema.Column{RateSamplesColumns[5]},
+				Columns: []*schema.Column{RateSamplesColumns[4]},
 			},
 		},
 	}
@@ -1048,7 +1199,11 @@ var (
 		CertificatesTable,
 		ChainsTable,
 		CredentialsTable,
+		EdgeBucketUsersTable,
+		EdgeCandidatesTable,
+		EdgeObsRollupsTable,
 		EdgePoolsTable,
+		EdgeScoresTable,
 		ExitsTable,
 		ExitBindingsTable,
 		GatesTable,

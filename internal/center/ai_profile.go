@@ -38,7 +38,7 @@ var observationRegistry = map[string]observationDefinition{
 	"node.test":           {Skill: "weir-node"},
 	"gate.kernel":         {Skill: "weir-ops"},
 	"gate.direct":         {Skill: "weir-edge"},
-	"edge.entry":          {Skill: "weir-edge"},
+	"edge.bucket":         {Skill: "weir-edge"},
 	"kernel.release":      {Skill: "weir-driver"},
 	"content.spam":        {ContentOnly: true},
 }
@@ -64,10 +64,16 @@ func defaultObservationCriteria(name string) map[string]string {
 			"suspicious": "brute-force login attempts, repeated authentication failures, rate-limit abuse, or unauthorized access",
 		}
 	}
-	if name == "gate.direct" || name == "edge.entry" {
+	if name == "gate.direct" {
 		return map[string]string{
 			"normal":     "recent external probes pass with no sustained severe performance deficit; explicitly unknown data cannot establish a problem",
 			"suspicious": "external path repeatedly fails despite an online VPS, or both 12-hour halves show a material P90 deficit against comparable paths; for a proposed change require objective evidence that the target path needs improvement",
+		}
+	}
+	if name == "edge.bucket" {
+		return map[string]string{
+			"normal":     "k-anonymous bucket edge scores show healthy active candidates or insufficient distinct-user sample; explicitly unknown data cannot establish degradation",
+			"suspicious": "k-anonymous bucket edge scores show sustained reachability drop or error rate spike across active candidates with zero raw IP or user identity leakage, recommending pool policy or candidate remediation",
 		}
 	}
 	return map[string]string{
@@ -414,7 +420,7 @@ func (s *Server) aiProfileRoutes(admin *gin.RouterGroup) {
 		if !bindWorker(c, &req, 1<<20) {
 			return
 		}
-		d, err := s.submitActionDraft(c.Request.Context(), "dsh", "更新 AI 外置配置，必须由管理员确认完整差异", []DraftStep{{Action: "ai.profile.update", Args: map[string]any{"text": req.Text}}})
+		d, err := s.submitActionDraft(c.Request.Context(), DraftOriginConsole, "更新 AI 外置配置，必须由管理员确认完整差异", []DraftStep{{Action: "ai.profile.update", Args: map[string]any{"text": req.Text}}})
 		if err != nil {
 			failDetail(c, 422, "ai_profile_invalid", err.Error(), nil)
 			return

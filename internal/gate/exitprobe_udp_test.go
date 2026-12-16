@@ -42,10 +42,15 @@ func socksReply(t *testing.T, code byte) string {
 					return
 				}
 				_, _ = c.Write([]byte{0x05, 0x00})
-				if _, err := io.ReadFull(c, buf[:4]); err != nil {
+				if _, err := io.ReadFull(c, buf[:10]); err != nil {
 					return
 				}
 				_, _ = c.Write([]byte{0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+				// 读完完整请求后半关闭写端并等对端关闭，避免 Windows 关闭带未读字节的 socket 触发 TCP RST。
+				if cw, ok := c.(interface{ CloseWrite() error }); ok {
+					_ = cw.CloseWrite()
+				}
+				_, _ = io.Copy(io.Discard, c)
 			}(c)
 		}
 	}()

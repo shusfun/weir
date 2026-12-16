@@ -69,6 +69,16 @@ func Token(v string) predicate.Link {
 	return predicate.Link(sql.FieldEQ(FieldToken, v))
 }
 
+// LastBucketID applies equality check predicate on the "last_bucket_id" field. It's identical to LastBucketIDEQ.
+func LastBucketID(v string) predicate.Link {
+	return predicate.Link(sql.FieldEQ(FieldLastBucketID, v))
+}
+
+// EdgeLinkTag applies equality check predicate on the "edge_link_tag" field. It's identical to EdgeLinkTagEQ.
+func EdgeLinkTag(v string) predicate.Link {
+	return predicate.Link(sql.FieldEQ(FieldEdgeLinkTag, v))
+}
+
 // AllNodes applies equality check predicate on the "all_nodes" field. It's identical to AllNodesEQ.
 func AllNodes(v bool) predicate.Link {
 	return predicate.Link(sql.FieldEQ(FieldAllNodes, v))
@@ -272,6 +282,156 @@ func TokenEqualFold(v string) predicate.Link {
 // TokenContainsFold applies the ContainsFold predicate on the "token" field.
 func TokenContainsFold(v string) predicate.Link {
 	return predicate.Link(sql.FieldContainsFold(FieldToken, v))
+}
+
+// LastBucketIDEQ applies the EQ predicate on the "last_bucket_id" field.
+func LastBucketIDEQ(v string) predicate.Link {
+	return predicate.Link(sql.FieldEQ(FieldLastBucketID, v))
+}
+
+// LastBucketIDNEQ applies the NEQ predicate on the "last_bucket_id" field.
+func LastBucketIDNEQ(v string) predicate.Link {
+	return predicate.Link(sql.FieldNEQ(FieldLastBucketID, v))
+}
+
+// LastBucketIDIn applies the In predicate on the "last_bucket_id" field.
+func LastBucketIDIn(vs ...string) predicate.Link {
+	return predicate.Link(sql.FieldIn(FieldLastBucketID, vs...))
+}
+
+// LastBucketIDNotIn applies the NotIn predicate on the "last_bucket_id" field.
+func LastBucketIDNotIn(vs ...string) predicate.Link {
+	return predicate.Link(sql.FieldNotIn(FieldLastBucketID, vs...))
+}
+
+// LastBucketIDGT applies the GT predicate on the "last_bucket_id" field.
+func LastBucketIDGT(v string) predicate.Link {
+	return predicate.Link(sql.FieldGT(FieldLastBucketID, v))
+}
+
+// LastBucketIDGTE applies the GTE predicate on the "last_bucket_id" field.
+func LastBucketIDGTE(v string) predicate.Link {
+	return predicate.Link(sql.FieldGTE(FieldLastBucketID, v))
+}
+
+// LastBucketIDLT applies the LT predicate on the "last_bucket_id" field.
+func LastBucketIDLT(v string) predicate.Link {
+	return predicate.Link(sql.FieldLT(FieldLastBucketID, v))
+}
+
+// LastBucketIDLTE applies the LTE predicate on the "last_bucket_id" field.
+func LastBucketIDLTE(v string) predicate.Link {
+	return predicate.Link(sql.FieldLTE(FieldLastBucketID, v))
+}
+
+// LastBucketIDContains applies the Contains predicate on the "last_bucket_id" field.
+func LastBucketIDContains(v string) predicate.Link {
+	return predicate.Link(sql.FieldContains(FieldLastBucketID, v))
+}
+
+// LastBucketIDHasPrefix applies the HasPrefix predicate on the "last_bucket_id" field.
+func LastBucketIDHasPrefix(v string) predicate.Link {
+	return predicate.Link(sql.FieldHasPrefix(FieldLastBucketID, v))
+}
+
+// LastBucketIDHasSuffix applies the HasSuffix predicate on the "last_bucket_id" field.
+func LastBucketIDHasSuffix(v string) predicate.Link {
+	return predicate.Link(sql.FieldHasSuffix(FieldLastBucketID, v))
+}
+
+// LastBucketIDIsNil applies the IsNil predicate on the "last_bucket_id" field.
+func LastBucketIDIsNil() predicate.Link {
+	return predicate.Link(sql.FieldIsNull(FieldLastBucketID))
+}
+
+// LastBucketIDNotNil applies the NotNil predicate on the "last_bucket_id" field.
+func LastBucketIDNotNil() predicate.Link {
+	return predicate.Link(sql.FieldNotNull(FieldLastBucketID))
+}
+
+// LastBucketIDEqualFold applies the EqualFold predicate on the "last_bucket_id" field.
+func LastBucketIDEqualFold(v string) predicate.Link {
+	return predicate.Link(sql.FieldEqualFold(FieldLastBucketID, v))
+}
+
+// LastBucketIDContainsFold applies the ContainsFold predicate on the "last_bucket_id" field.
+func LastBucketIDContainsFold(v string) predicate.Link {
+	return predicate.Link(sql.FieldContainsFold(FieldLastBucketID, v))
+}
+
+// EdgeLinkTagEQ applies the EQ predicate on the "edge_link_tag" field.
+func EdgeLinkTagEQ(v string) predicate.Link {
+	return predicate.Link(sql.FieldEQ(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagNEQ applies the NEQ predicate on the "edge_link_tag" field.
+func EdgeLinkTagNEQ(v string) predicate.Link {
+	return predicate.Link(sql.FieldNEQ(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagIn applies the In predicate on the "edge_link_tag" field.
+func EdgeLinkTagIn(vs ...string) predicate.Link {
+	return predicate.Link(sql.FieldIn(FieldEdgeLinkTag, vs...))
+}
+
+// EdgeLinkTagNotIn applies the NotIn predicate on the "edge_link_tag" field.
+func EdgeLinkTagNotIn(vs ...string) predicate.Link {
+	return predicate.Link(sql.FieldNotIn(FieldEdgeLinkTag, vs...))
+}
+
+// EdgeLinkTagGT applies the GT predicate on the "edge_link_tag" field.
+func EdgeLinkTagGT(v string) predicate.Link {
+	return predicate.Link(sql.FieldGT(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagGTE applies the GTE predicate on the "edge_link_tag" field.
+func EdgeLinkTagGTE(v string) predicate.Link {
+	return predicate.Link(sql.FieldGTE(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagLT applies the LT predicate on the "edge_link_tag" field.
+func EdgeLinkTagLT(v string) predicate.Link {
+	return predicate.Link(sql.FieldLT(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagLTE applies the LTE predicate on the "edge_link_tag" field.
+func EdgeLinkTagLTE(v string) predicate.Link {
+	return predicate.Link(sql.FieldLTE(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagContains applies the Contains predicate on the "edge_link_tag" field.
+func EdgeLinkTagContains(v string) predicate.Link {
+	return predicate.Link(sql.FieldContains(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagHasPrefix applies the HasPrefix predicate on the "edge_link_tag" field.
+func EdgeLinkTagHasPrefix(v string) predicate.Link {
+	return predicate.Link(sql.FieldHasPrefix(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagHasSuffix applies the HasSuffix predicate on the "edge_link_tag" field.
+func EdgeLinkTagHasSuffix(v string) predicate.Link {
+	return predicate.Link(sql.FieldHasSuffix(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagIsNil applies the IsNil predicate on the "edge_link_tag" field.
+func EdgeLinkTagIsNil() predicate.Link {
+	return predicate.Link(sql.FieldIsNull(FieldEdgeLinkTag))
+}
+
+// EdgeLinkTagNotNil applies the NotNil predicate on the "edge_link_tag" field.
+func EdgeLinkTagNotNil() predicate.Link {
+	return predicate.Link(sql.FieldNotNull(FieldEdgeLinkTag))
+}
+
+// EdgeLinkTagEqualFold applies the EqualFold predicate on the "edge_link_tag" field.
+func EdgeLinkTagEqualFold(v string) predicate.Link {
+	return predicate.Link(sql.FieldEqualFold(FieldEdgeLinkTag, v))
+}
+
+// EdgeLinkTagContainsFold applies the ContainsFold predicate on the "edge_link_tag" field.
+func EdgeLinkTagContainsFold(v string) predicate.Link {
+	return predicate.Link(sql.FieldContainsFold(FieldEdgeLinkTag, v))
 }
 
 // AllNodesEQ applies the EQ predicate on the "all_nodes" field.

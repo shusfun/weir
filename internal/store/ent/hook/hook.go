@@ -93,6 +93,42 @@ func (f CredentialFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, 
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.CredentialMutation", m)
 }
 
+// The EdgeBucketUserFunc type is an adapter to allow the use of ordinary
+// function as EdgeBucketUser mutator.
+type EdgeBucketUserFunc func(context.Context, *ent.EdgeBucketUserMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeBucketUserFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeBucketUserMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeBucketUserMutation", m)
+}
+
+// The EdgeCandidateFunc type is an adapter to allow the use of ordinary
+// function as EdgeCandidate mutator.
+type EdgeCandidateFunc func(context.Context, *ent.EdgeCandidateMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeCandidateFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeCandidateMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeCandidateMutation", m)
+}
+
+// The EdgeObsRollupFunc type is an adapter to allow the use of ordinary
+// function as EdgeObsRollup mutator.
+type EdgeObsRollupFunc func(context.Context, *ent.EdgeObsRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeObsRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeObsRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeObsRollupMutation", m)
+}
+
 // The EdgePoolFunc type is an adapter to allow the use of ordinary
 // function as EdgePool mutator.
 type EdgePoolFunc func(context.Context, *ent.EdgePoolMutation) (ent.Value, error)
@@ -103,6 +139,18 @@ func (f EdgePoolFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, er
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgePoolMutation", m)
+}
+
+// The EdgeScoreFunc type is an adapter to allow the use of ordinary
+// function as EdgeScore mutator.
+type EdgeScoreFunc func(context.Context, *ent.EdgeScoreMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeScoreFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeScoreMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeScoreMutation", m)
 }
 
 // The ExitFunc type is an adapter to allow the use of ordinary

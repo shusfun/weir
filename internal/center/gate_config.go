@@ -3,6 +3,9 @@ package center
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
+	"time"
 
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/kernelconf"
@@ -10,9 +13,14 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+const scoutProbeSecretResourceKind = "scout-probe-secret"
 
 func userKey(uid int) string { return fmt.Sprintf("u%d", uid) }
 
@@ -30,6 +38,17 @@ func directIPv4(g *ent.Gate) string {
 // compileGateConfig 把数据库状态编译成某台 Gate 的完整期望配置。
 // 停用的用户、链接、链式代理不下发凭据；到期与额度由 Gate 依据配置在本地执行。
 func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.GateConfig, error) {
+	if g.Role == gate.RoleScout {
+		return contracts.GateConfig{
+			Revision:  g.ConfigRevision,
+			Version:   buildinfo.Version,
+			TraceID:   taskTrace(ctx),
+			Inbounds:  []contracts.Inbound{},
+			EdgeFront: nil,
+			Budgets:   map[string]contracts.GateBudget{},
+			Meta:      map[string]string{"role": contracts.GateRoleScout},
+		}, nil
+	}
 	g, err := s.ensureStatsPorts(ctx, g)
 	if err != nil {
 		return contracts.GateConfig{}, err
@@ -106,7 +125,189 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 	if err = s.compileBrowserTest(ctx, g, &cfg); err != nil {
 		return cfg, err
 	}
+	if err = s.compileEdgeFront(ctx, g, nodes, &cfg); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+func (s *Server) ensureScoutProbeSecret(ctx context.Context, gateID int) (*contracts.ScoutProbeSecret, error) {
+	now := time.Now().UTC()
+	row, err := s.Store.Ent.Resource.Query().
+		Where(resource.KindEQ(scoutProbeSecretResourceKind), resource.KeyEQ(itoa(gateID))).
+		Only(ctx)
+	if err != nil && !ent.IsNotFound(err) {
+		return nil, err
+	}
+	if row != nil {
+		var sec contracts.ScoutProbeSecret
+		if decodeResourceData(row.Data, &sec) == nil && sec.Validate() == nil && sec.ExpiresAt.After(now.Add(time.Hour)) {
+			return &sec, nil
+		}
+	}
+	sec := contracts.ScoutProbeSecret{
+		KeyID:     randomToken(8),
+		Secret:    randomToken(32),
+		ExpiresAt: now.Add(24 * time.Hour),
+	}
+	data := map[string]any{
+		"key_id":     sec.KeyID,
+		"secret":     sec.Secret,
+		"expires_at": sec.ExpiresAt,
+	}
+	if row == nil {
+		err = s.Store.Ent.Resource.Create().
+			SetKind(scoutProbeSecretResourceKind).
+			SetKey(itoa(gateID)).
+			SetOwnerID(gateID).
+			SetData(data).
+			OnConflictColumns(resource.FieldKind, resource.FieldKey).
+			UpdateNewValues().
+			Exec(ctx)
+	} else {
+		err = row.Update().SetData(data).Exec(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sec, nil
+}
+
+func (s *Server) compileEdgeFront(ctx context.Context, g *ent.Gate, nodes []*ent.Node, cfg *contracts.GateConfig) error {
+	var edgeNodes []*ent.Node
+	poolIDSet := map[int]bool{}
+	var poolIDs []int
+	for _, n := range nodes {
+		if !n.Enabled || !clientAuthorizableNode(n) || !hasNodeEdgePool(n) {
+			continue
+		}
+		edgeNodes = append(edgeNodes, n)
+		pid := *n.EdgePoolID
+		if !poolIDSet[pid] {
+			poolIDSet[pid] = true
+			poolIDs = append(poolIDs, pid)
+		}
+	}
+	if len(edgeNodes) == 0 {
+		if _, err := s.ensureEdgeBackendPortsDB(ctx, s.Store.Ent, g, nil); err != nil {
+			return err
+		}
+		return nil
+	}
+	backendPorts, err := s.ensureEdgeBackendPortsDB(ctx, s.Store.Ent, g, edgeNodes)
+	if err != nil {
+		return err
+	}
+	secret, err := s.ensureScoutProbeSecret(ctx, g.ID)
+	if err != nil {
+		return err
+	}
+	cands, err := s.Store.Ent.EdgeCandidate.Query().
+		Where(
+			edgecandidate.PoolIDIn(poolIDs...),
+			edgecandidate.StateIn(edgecandidate.StateActive, edgecandidate.StateShadow),
+		).
+		Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	candsByPool := map[int][]*ent.EdgeCandidate{}
+	for _, cd := range cands {
+		candsByPool[cd.PoolID] = append(candsByPool[cd.PoolID], cd)
+	}
+
+	type listenerKey struct {
+		port   int
+		certID int64
+	}
+	type listenerAcc struct {
+		snis   map[string]bool
+		routes []contracts.EdgeFrontRoute
+	}
+	byListener := map[listenerKey]*listenerAcc{}
+	for _, n := range edgeNodes {
+		if n.CertID == nil || *n.CertID <= 0 {
+			continue
+		}
+		lk := listenerKey{port: nodePort(n), certID: int64(*n.CertID)}
+		acc := byListener[lk]
+		if acc == nil {
+			acc = &listenerAcc{snis: map[string]bool{}, routes: []contracts.EdgeFrontRoute{}}
+			byListener[lk] = acc
+		}
+		if host := normalizeEdgeAddr(nodeSetting(n.Settings, "cdn_host")); host != "" {
+			acc.snis[host] = true
+		}
+		if sni := normalizeEdgeAddr(nodeSetting(n.Settings, "tls_sni")); sni != "" {
+			acc.snis[sni] = true
+		}
+		var origPath, origServiceName string
+		switch n.Network {
+		case contracts.EdgeTransportWS:
+			origPath = firstNonEmpty(nodeSetting(n.Settings, "ws_path"), "/")
+		case contracts.EdgeTransportHTTPUpgrade:
+			origPath = firstNonEmpty(nodeSetting(n.Settings, "httpupgrade_path"), nodeSetting(n.Settings, "ws_path"), "/")
+		case contracts.EdgeTransportXHTTP:
+			origPath = firstNonEmpty(nodeSetting(n.Settings, "xhttp_path"), "/")
+		case contracts.EdgeTransportGRPC:
+			origServiceName = nodeSetting(n.Settings, "grpc_service_name")
+		}
+		bPort := backendPorts[n.ID]
+		for _, cd := range candsByPool[*n.EdgePoolID] {
+			route := contracts.EdgeFrontRoute{
+				NodeID:          int64(n.ID),
+				CandidateCode:   cd.Code,
+				Transport:       n.Network,
+				BackendPort:     bPort,
+				OrigPath:        origPath,
+				OrigServiceName: origServiceName,
+			}
+			if n.Network == contracts.EdgeTransportGRPC {
+				prefix := fmt.Sprintf("w-%d-%s-", n.ID, cd.Code)
+				route.LinkTagPrefix = prefix
+				route.PathPrefix = "/" + prefix
+			} else {
+				route.PathPrefix = fmt.Sprintf("/w/%d/%s/", n.ID, cd.Code)
+			}
+			acc.routes = append(acc.routes, route)
+		}
+	}
+	keys := make([]listenerKey, 0, len(byListener))
+	for lk := range byListener {
+		keys = append(keys, lk)
+	}
+	slices.SortFunc(keys, func(a, b listenerKey) int {
+		if a.port != b.port {
+			return a.port - b.port
+		}
+		return int(a.certID - b.certID)
+	})
+	listeners := make([]contracts.EdgeFrontListener, 0, len(keys))
+	for _, lk := range keys {
+		acc := byListener[lk]
+		snis := make([]string, 0, len(acc.snis))
+		for sni := range acc.snis {
+			snis = append(snis, sni)
+		}
+		sort.Strings(snis)
+		listeners = append(listeners, contracts.EdgeFrontListener{
+			Port:   lk.port,
+			CertID: lk.certID,
+			SNIs:   snis,
+			Routes: acc.routes,
+		})
+	}
+	ef := contracts.EdgeFrontConfig{
+		Listeners:         listeners,
+		TrustedCloudflare: contracts.DefaultCloudflareCIDRs(),
+		ScoutProbeSecret:  secret,
+	}
+	if err := ef.Validate(); err != nil {
+		return err
+	}
+	cfg.EdgeFront = &ef
+	return nil
 }
 
 func kernelNodeSettings(src map[string]any) map[string]any {
@@ -153,18 +354,6 @@ func (s *Server) addCredentials(ctx context.Context, g *ent.Gate, cfg *contracts
 		return nil, err
 	}
 	users, links, chains := map[int]*ent.User{}, map[int]*ent.Link{}, map[int]*ent.Chain{}
-	ns, err := s.Store.Ent.Node.Query().Where(node.IDIn(nodeIDs...)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	nodes, pools := map[int]*ent.Node{}, map[int]*ent.EdgePool{}
-	for _, n := range ns {
-		nodes[n.ID] = n
-		pools[n.ID], err = s.nodeEdgePool(ctx, n)
-		if err != nil {
-			return nil, err
-		}
-	}
 	chainKeys := map[int][]string{}
 	for _, c := range creds {
 		if c.ProbeParentID != nil {
@@ -188,14 +377,6 @@ func (s *Server) addCredentials(ctx context.Context, g *ent.Gate, cfg *contracts
 			continue
 		}
 		if c.UserID == nil {
-			continue
-		}
-		if id := edgeID(c); id != "" {
-			e, ok := edgeEntry(pools[c.NodeID], id)
-			if !ok || !e.Enabled {
-				continue
-			}
-		} else if n := nodes[c.NodeID]; n != nil && n.EdgeMode == "edge" {
 			continue
 		}
 		u, ok := users[*c.UserID]

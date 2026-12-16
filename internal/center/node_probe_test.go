@@ -16,8 +16,8 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 func readyDeployedNode(t *testing.T, preset string) (*Server, *testClient, *ent.Node) {
@@ -554,11 +554,10 @@ func TestCheckStaleReachabilitiesSkipsFreshNodesUnderLock(t *testing.T) {
 func TestNodeEdgeProbeFromColocatedCenter(t *testing.T) {
 	s, admin, n := readyDeployedNode(t, "vless-reality")
 	ctx := t.Context()
-	pool := s.Store.Ent.EdgePool.Create().SetName("同机实测").SetEntries([]contracts.EdgePoolEntry{
-		{ID: "a001bcdef001", Addr: "104.16.1.2", Label: "一", Enabled: true},
-		{ID: "a001bcdef002", Addr: "104.16.1.3", Label: "二", Enabled: true},
-		{ID: "a001bcdef003", Addr: "104.16.1.4", Label: "停用", Enabled: false},
-	}).SaveX(ctx)
+	pool := s.Store.Ent.EdgePool.Create().SetName("同机实测").SaveX(ctx)
+	c1 := s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010001").SetAddr("104.16.1.2").SetLabel("一").SetState(edgecandidate.StateActive).SaveX(ctx)
+	c2 := s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010002").SetAddr("104.16.1.3").SetLabel("二").SetState(edgecandidate.StateActive).SaveX(ctx)
+	c3 := s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010003").SetAddr("104.16.1.4").SetLabel("Shadow").SetState(edgecandidate.StateShadow).SaveX(ctx)
 	n = n.Update().SetPort(2053).SetNetwork("grpc").SetSecurity("tls").SetEdgeMode("edge").SetEdgePoolID(pool.ID).
 		SetSettings(map[string]any{"cdn_host": "cdn.example.test", "grpc_service_name": "weir"}).SaveX(ctx)
 	s.Store.Ent.Gate.UpdateOneID(n.GateID).SetCenterURL("http://127.0.0.1:22341").ExecX(ctx)
@@ -568,43 +567,44 @@ func TestNodeEdgeProbeFromColocatedCenter(t *testing.T) {
 		if proxy["servername"] != "cdn.example.test" || proxy["network"] != "grpc" || proxy["skip-cert-verify"] != nil {
 			t.Errorf("invalid edge probe dial: servername=%v network=%v insecure=%v", proxy["servername"], proxy["network"], proxy["skip-cert-verify"])
 		}
+		if grpcOpts, _ := proxy["grpc-opts"].(map[string]any); grpcOpts == nil || !strings.HasSuffix(fmt.Sprint(grpcOpts["grpc-service-name"]), "-probe") {
+			t.Errorf("expected edge probe grpc-service-name with -probe suffix, got %v", proxy["grpc-opts"])
+		}
 		called[fmt.Sprint(proxy["server"])] = true
 		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 19}, UDP: nodeprobe.Check{Status: "passed"}}, nil
 	})
 	path := "/api/v1/admin/nodes/" + itoa(n.ID) + "/test"
 	out := mustJSON(t, admin, "POST", path, map[string]any{"include_edge": true}, 200)
 	results := out["edge_results"].(map[string]any)
-	if out["primary_path"] != "edge" || len(results) != 2 || !called["104.16.1.2"] || !called["104.16.1.3"] {
+	if out["primary_path"] != "edge" || len(results) != 3 || !called["104.16.1.2"] || !called["104.16.1.3"] || !called["104.16.1.4"] {
 		t.Fatalf("batch paths: %v", out)
 	}
-	for _, entry := range pool.Entries[:2] {
-		r := s.loadEdgeNodeTest(ctx, n, entry)
+	for _, cd := range []*ent.EdgeCandidate{c1, c2} {
+		r := s.loadCandidateNodeTest(ctx, n, cd)
 		if r == nil || r.External != "passed" || r.TCP.LatencyMS != 19 {
-			raw, exists, err := s.Store.KV.Get(ctx, nodeEdgeTestKey(n.ID, entry.ID))
-			t.Fatalf("stored edge result for %s: %+v, raw=%q exists=%t err=%v result=%v", entry.ID, r, raw, exists, err, results[entry.ID])
+			raw, exists, err := s.Store.KV.Get(ctx, nodeEdgeTestKey(n.ID, cd.Code))
+			t.Fatalf("stored edge result for %s: %+v, raw=%q exists=%t err=%v result=%v", cd.Code, r, raw, exists, err, results[cd.Code])
 		}
 	}
 	if r := s.loadNodeTest(ctx, n); r != nil {
 		t.Fatalf("edge result changed direct result: %+v", r)
 	}
-	outStandby := mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef003"}, 200)
-	if len(outStandby["edge_results"].(map[string]any)) != 1 || !called["104.16.1.4"] {
-		t.Fatalf("standby edge probe: %v", outStandby)
+	outShadow := mustJSON(t, admin, "POST", path, map[string]any{"candidate_code": c3.Code}, 200)
+	if len(outShadow["edge_results"].(map[string]any)) != 1 || !called["104.16.1.4"] {
+		t.Fatalf("shadow edge probe: %v", outShadow)
 	}
-	if sr := s.loadEdgeNodeTest(ctx, n, pool.Entries[2]); sr == nil || sr.External != "passed" || sr.TCP.LatencyMS != 19 {
-		t.Fatalf("standby probe was not cached: %+v", sr)
+	if sr := s.loadCandidateNodeTest(ctx, n, c3); sr == nil || sr.External != "passed" || sr.TCP.LatencyMS != 19 {
+		t.Fatalf("shadow probe was not cached: %+v", sr)
 	}
-	out = mustJSON(t, admin, "POST", path, map[string]any{"edge_entry_id": "a001bcdef002"}, 200)
+	out = mustJSON(t, admin, "POST", path, map[string]any{"candidate_code": c2.Code}, 200)
 	if len(out["edge_results"].(map[string]any)) != 1 {
 		t.Fatalf("single edge probe: %v", out)
 	}
 
-	// 私网/不可探测热备入口必须拒绝并标为 unknown，不能伪报 passed。
-	pool = s.Store.Ent.EdgePool.UpdateOneID(pool.ID).SetEntries(append(pool.Entries, contracts.EdgePoolEntry{
-		ID: "a001bcdef004", Addr: "10.0.0.5", Label: "私网热备", Enabled: false,
-	})).AddRevision(1).SaveX(ctx)
-	badRes, badErr := s.probeEdgeEntry(ctx, n, pool.Entries[3], 0, JobRun{})
+	// 私网/不可探测候选必须拒绝并标为 unknown，不能伪报 passed。
+	cPrivate := s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010004").SetAddr("10.0.0.5").SetLabel("私网热备").SetState(edgecandidate.StateShadow).SaveX(ctx)
+	badRes, badErr := s.probeEdgeCandidate(ctx, n, cPrivate, 0, JobRun{})
 	if badErr == nil || badRes.Status != "unknown" || badRes.External != "unknown" {
-		t.Fatalf("unprobeable standby should return unknown and error, got res=%+v err=%v", badRes, badErr)
+		t.Fatalf("unprobeable shadow should return unknown and error, got res=%+v err=%v", badRes, badErr)
 	}
 }

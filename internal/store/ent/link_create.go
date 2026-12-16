@@ -48,6 +48,34 @@ func (_c *LinkCreate) SetToken(v string) *LinkCreate {
 	return _c
 }
 
+// SetLastBucketID sets the "last_bucket_id" field.
+func (_c *LinkCreate) SetLastBucketID(v string) *LinkCreate {
+	_c.mutation.SetLastBucketID(v)
+	return _c
+}
+
+// SetNillableLastBucketID sets the "last_bucket_id" field if the given value is not nil.
+func (_c *LinkCreate) SetNillableLastBucketID(v *string) *LinkCreate {
+	if v != nil {
+		_c.SetLastBucketID(*v)
+	}
+	return _c
+}
+
+// SetEdgeLinkTag sets the "edge_link_tag" field.
+func (_c *LinkCreate) SetEdgeLinkTag(v string) *LinkCreate {
+	_c.mutation.SetEdgeLinkTag(v)
+	return _c
+}
+
+// SetNillableEdgeLinkTag sets the "edge_link_tag" field if the given value is not nil.
+func (_c *LinkCreate) SetNillableEdgeLinkTag(v *string) *LinkCreate {
+	if v != nil {
+		_c.SetEdgeLinkTag(*v)
+	}
+	return _c
+}
+
 // SetAllNodes sets the "all_nodes" field.
 func (_c *LinkCreate) SetAllNodes(v bool) *LinkCreate {
 	_c.mutation.SetAllNodes(v)
@@ -197,6 +225,10 @@ func (_c *LinkCreate) defaults() {
 		v := link.DefaultName
 		_c.mutation.SetName(v)
 	}
+	if _, ok := _c.mutation.LastBucketID(); !ok {
+		v := link.DefaultLastBucketID
+		_c.mutation.SetLastBucketID(v)
+	}
 	if _, ok := _c.mutation.AllNodes(); !ok {
 		v := link.DefaultAllNodes
 		_c.mutation.SetAllNodes(v)
@@ -230,6 +262,16 @@ func (_c *LinkCreate) check() error {
 	}
 	if _, ok := _c.mutation.Token(); !ok {
 		return &ValidationError{Name: "token", err: errors.New(`ent: missing required field "Link.token"`)}
+	}
+	if v, ok := _c.mutation.LastBucketID(); ok {
+		if err := link.LastBucketIDValidator(v); err != nil {
+			return &ValidationError{Name: "last_bucket_id", err: fmt.Errorf(`ent: validator failed for field "Link.last_bucket_id": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.EdgeLinkTag(); ok {
+		if err := link.EdgeLinkTagValidator(v); err != nil {
+			return &ValidationError{Name: "edge_link_tag", err: fmt.Errorf(`ent: validator failed for field "Link.edge_link_tag": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.AllNodes(); !ok {
 		return &ValidationError{Name: "all_nodes", err: errors.New(`ent: missing required field "Link.all_nodes"`)}
@@ -281,6 +323,14 @@ func (_c *LinkCreate) createSpec() (*Link, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Token(); ok {
 		_spec.SetField(link.FieldToken, field.TypeString, value)
 		_node.Token = value
+	}
+	if value, ok := _c.mutation.LastBucketID(); ok {
+		_spec.SetField(link.FieldLastBucketID, field.TypeString, value)
+		_node.LastBucketID = value
+	}
+	if value, ok := _c.mutation.EdgeLinkTag(); ok {
+		_spec.SetField(link.FieldEdgeLinkTag, field.TypeString, value)
+		_node.EdgeLinkTag = &value
 	}
 	if value, ok := _c.mutation.AllNodes(); ok {
 		_spec.SetField(link.FieldAllNodes, field.TypeBool, value)
@@ -409,6 +459,42 @@ func (u *LinkUpsert) SetToken(v string) *LinkUpsert {
 // UpdateToken sets the "token" field to the value that was provided on create.
 func (u *LinkUpsert) UpdateToken() *LinkUpsert {
 	u.SetExcluded(link.FieldToken)
+	return u
+}
+
+// SetLastBucketID sets the "last_bucket_id" field.
+func (u *LinkUpsert) SetLastBucketID(v string) *LinkUpsert {
+	u.Set(link.FieldLastBucketID, v)
+	return u
+}
+
+// UpdateLastBucketID sets the "last_bucket_id" field to the value that was provided on create.
+func (u *LinkUpsert) UpdateLastBucketID() *LinkUpsert {
+	u.SetExcluded(link.FieldLastBucketID)
+	return u
+}
+
+// ClearLastBucketID clears the value of the "last_bucket_id" field.
+func (u *LinkUpsert) ClearLastBucketID() *LinkUpsert {
+	u.SetNull(link.FieldLastBucketID)
+	return u
+}
+
+// SetEdgeLinkTag sets the "edge_link_tag" field.
+func (u *LinkUpsert) SetEdgeLinkTag(v string) *LinkUpsert {
+	u.Set(link.FieldEdgeLinkTag, v)
+	return u
+}
+
+// UpdateEdgeLinkTag sets the "edge_link_tag" field to the value that was provided on create.
+func (u *LinkUpsert) UpdateEdgeLinkTag() *LinkUpsert {
+	u.SetExcluded(link.FieldEdgeLinkTag)
+	return u
+}
+
+// ClearEdgeLinkTag clears the value of the "edge_link_tag" field.
+func (u *LinkUpsert) ClearEdgeLinkTag() *LinkUpsert {
+	u.SetNull(link.FieldEdgeLinkTag)
 	return u
 }
 
@@ -635,6 +721,48 @@ func (u *LinkUpsertOne) SetToken(v string) *LinkUpsertOne {
 func (u *LinkUpsertOne) UpdateToken() *LinkUpsertOne {
 	return u.Update(func(s *LinkUpsert) {
 		s.UpdateToken()
+	})
+}
+
+// SetLastBucketID sets the "last_bucket_id" field.
+func (u *LinkUpsertOne) SetLastBucketID(v string) *LinkUpsertOne {
+	return u.Update(func(s *LinkUpsert) {
+		s.SetLastBucketID(v)
+	})
+}
+
+// UpdateLastBucketID sets the "last_bucket_id" field to the value that was provided on create.
+func (u *LinkUpsertOne) UpdateLastBucketID() *LinkUpsertOne {
+	return u.Update(func(s *LinkUpsert) {
+		s.UpdateLastBucketID()
+	})
+}
+
+// ClearLastBucketID clears the value of the "last_bucket_id" field.
+func (u *LinkUpsertOne) ClearLastBucketID() *LinkUpsertOne {
+	return u.Update(func(s *LinkUpsert) {
+		s.ClearLastBucketID()
+	})
+}
+
+// SetEdgeLinkTag sets the "edge_link_tag" field.
+func (u *LinkUpsertOne) SetEdgeLinkTag(v string) *LinkUpsertOne {
+	return u.Update(func(s *LinkUpsert) {
+		s.SetEdgeLinkTag(v)
+	})
+}
+
+// UpdateEdgeLinkTag sets the "edge_link_tag" field to the value that was provided on create.
+func (u *LinkUpsertOne) UpdateEdgeLinkTag() *LinkUpsertOne {
+	return u.Update(func(s *LinkUpsert) {
+		s.UpdateEdgeLinkTag()
+	})
+}
+
+// ClearEdgeLinkTag clears the value of the "edge_link_tag" field.
+func (u *LinkUpsertOne) ClearEdgeLinkTag() *LinkUpsertOne {
+	return u.Update(func(s *LinkUpsert) {
+		s.ClearEdgeLinkTag()
 	})
 }
 
@@ -1049,6 +1177,48 @@ func (u *LinkUpsertBulk) SetToken(v string) *LinkUpsertBulk {
 func (u *LinkUpsertBulk) UpdateToken() *LinkUpsertBulk {
 	return u.Update(func(s *LinkUpsert) {
 		s.UpdateToken()
+	})
+}
+
+// SetLastBucketID sets the "last_bucket_id" field.
+func (u *LinkUpsertBulk) SetLastBucketID(v string) *LinkUpsertBulk {
+	return u.Update(func(s *LinkUpsert) {
+		s.SetLastBucketID(v)
+	})
+}
+
+// UpdateLastBucketID sets the "last_bucket_id" field to the value that was provided on create.
+func (u *LinkUpsertBulk) UpdateLastBucketID() *LinkUpsertBulk {
+	return u.Update(func(s *LinkUpsert) {
+		s.UpdateLastBucketID()
+	})
+}
+
+// ClearLastBucketID clears the value of the "last_bucket_id" field.
+func (u *LinkUpsertBulk) ClearLastBucketID() *LinkUpsertBulk {
+	return u.Update(func(s *LinkUpsert) {
+		s.ClearLastBucketID()
+	})
+}
+
+// SetEdgeLinkTag sets the "edge_link_tag" field.
+func (u *LinkUpsertBulk) SetEdgeLinkTag(v string) *LinkUpsertBulk {
+	return u.Update(func(s *LinkUpsert) {
+		s.SetEdgeLinkTag(v)
+	})
+}
+
+// UpdateEdgeLinkTag sets the "edge_link_tag" field to the value that was provided on create.
+func (u *LinkUpsertBulk) UpdateEdgeLinkTag() *LinkUpsertBulk {
+	return u.Update(func(s *LinkUpsert) {
+		s.UpdateEdgeLinkTag()
+	})
+}
+
+// ClearEdgeLinkTag clears the value of the "edge_link_tag" field.
+func (u *LinkUpsertBulk) ClearEdgeLinkTag() *LinkUpsertBulk {
+	return u.Update(func(s *LinkUpsert) {
+		s.ClearEdgeLinkTag()
 	})
 }
 

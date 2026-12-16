@@ -79,6 +79,46 @@ func (_u *LinkUpdate) SetNillableToken(v *string) *LinkUpdate {
 	return _u
 }
 
+// SetLastBucketID sets the "last_bucket_id" field.
+func (_u *LinkUpdate) SetLastBucketID(v string) *LinkUpdate {
+	_u.mutation.SetLastBucketID(v)
+	return _u
+}
+
+// SetNillableLastBucketID sets the "last_bucket_id" field if the given value is not nil.
+func (_u *LinkUpdate) SetNillableLastBucketID(v *string) *LinkUpdate {
+	if v != nil {
+		_u.SetLastBucketID(*v)
+	}
+	return _u
+}
+
+// ClearLastBucketID clears the value of the "last_bucket_id" field.
+func (_u *LinkUpdate) ClearLastBucketID() *LinkUpdate {
+	_u.mutation.ClearLastBucketID()
+	return _u
+}
+
+// SetEdgeLinkTag sets the "edge_link_tag" field.
+func (_u *LinkUpdate) SetEdgeLinkTag(v string) *LinkUpdate {
+	_u.mutation.SetEdgeLinkTag(v)
+	return _u
+}
+
+// SetNillableEdgeLinkTag sets the "edge_link_tag" field if the given value is not nil.
+func (_u *LinkUpdate) SetNillableEdgeLinkTag(v *string) *LinkUpdate {
+	if v != nil {
+		_u.SetEdgeLinkTag(*v)
+	}
+	return _u
+}
+
+// ClearEdgeLinkTag clears the value of the "edge_link_tag" field.
+func (_u *LinkUpdate) ClearEdgeLinkTag() *LinkUpdate {
+	_u.mutation.ClearEdgeLinkTag()
+	return _u
+}
+
 // SetAllNodes sets the "all_nodes" field.
 func (_u *LinkUpdate) SetAllNodes(v bool) *LinkUpdate {
 	_u.mutation.SetAllNodes(v)
@@ -263,6 +303,16 @@ func (_u *LinkUpdate) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Link.name": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.LastBucketID(); ok {
+		if err := link.LastBucketIDValidator(v); err != nil {
+			return &ValidationError{Name: "last_bucket_id", err: fmt.Errorf(`ent: validator failed for field "Link.last_bucket_id": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.EdgeLinkTag(); ok {
+		if err := link.EdgeLinkTagValidator(v); err != nil {
+			return &ValidationError{Name: "edge_link_tag", err: fmt.Errorf(`ent: validator failed for field "Link.edge_link_tag": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -295,6 +345,18 @@ func (_u *LinkUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Token(); ok {
 		_spec.SetField(link.FieldToken, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.LastBucketID(); ok {
+		_spec.SetField(link.FieldLastBucketID, field.TypeString, value)
+	}
+	if _u.mutation.LastBucketIDCleared() {
+		_spec.ClearField(link.FieldLastBucketID, field.TypeString)
+	}
+	if value, ok := _u.mutation.EdgeLinkTag(); ok {
+		_spec.SetField(link.FieldEdgeLinkTag, field.TypeString, value)
+	}
+	if _u.mutation.EdgeLinkTagCleared() {
+		_spec.ClearField(link.FieldEdgeLinkTag, field.TypeString)
 	}
 	if value, ok := _u.mutation.AllNodes(); ok {
 		_spec.SetField(link.FieldAllNodes, field.TypeBool, value)
@@ -416,6 +478,46 @@ func (_u *LinkUpdateOne) SetNillableToken(v *string) *LinkUpdateOne {
 	if v != nil {
 		_u.SetToken(*v)
 	}
+	return _u
+}
+
+// SetLastBucketID sets the "last_bucket_id" field.
+func (_u *LinkUpdateOne) SetLastBucketID(v string) *LinkUpdateOne {
+	_u.mutation.SetLastBucketID(v)
+	return _u
+}
+
+// SetNillableLastBucketID sets the "last_bucket_id" field if the given value is not nil.
+func (_u *LinkUpdateOne) SetNillableLastBucketID(v *string) *LinkUpdateOne {
+	if v != nil {
+		_u.SetLastBucketID(*v)
+	}
+	return _u
+}
+
+// ClearLastBucketID clears the value of the "last_bucket_id" field.
+func (_u *LinkUpdateOne) ClearLastBucketID() *LinkUpdateOne {
+	_u.mutation.ClearLastBucketID()
+	return _u
+}
+
+// SetEdgeLinkTag sets the "edge_link_tag" field.
+func (_u *LinkUpdateOne) SetEdgeLinkTag(v string) *LinkUpdateOne {
+	_u.mutation.SetEdgeLinkTag(v)
+	return _u
+}
+
+// SetNillableEdgeLinkTag sets the "edge_link_tag" field if the given value is not nil.
+func (_u *LinkUpdateOne) SetNillableEdgeLinkTag(v *string) *LinkUpdateOne {
+	if v != nil {
+		_u.SetEdgeLinkTag(*v)
+	}
+	return _u
+}
+
+// ClearEdgeLinkTag clears the value of the "edge_link_tag" field.
+func (_u *LinkUpdateOne) ClearEdgeLinkTag() *LinkUpdateOne {
+	_u.mutation.ClearEdgeLinkTag()
 	return _u
 }
 
@@ -616,6 +718,16 @@ func (_u *LinkUpdateOne) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Link.name": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.LastBucketID(); ok {
+		if err := link.LastBucketIDValidator(v); err != nil {
+			return &ValidationError{Name: "last_bucket_id", err: fmt.Errorf(`ent: validator failed for field "Link.last_bucket_id": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.EdgeLinkTag(); ok {
+		if err := link.EdgeLinkTagValidator(v); err != nil {
+			return &ValidationError{Name: "edge_link_tag", err: fmt.Errorf(`ent: validator failed for field "Link.edge_link_tag": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -665,6 +777,18 @@ func (_u *LinkUpdateOne) sqlSave(ctx context.Context) (_node *Link, err error) {
 	}
 	if value, ok := _u.mutation.Token(); ok {
 		_spec.SetField(link.FieldToken, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.LastBucketID(); ok {
+		_spec.SetField(link.FieldLastBucketID, field.TypeString, value)
+	}
+	if _u.mutation.LastBucketIDCleared() {
+		_spec.ClearField(link.FieldLastBucketID, field.TypeString)
+	}
+	if value, ok := _u.mutation.EdgeLinkTag(); ok {
+		_spec.SetField(link.FieldEdgeLinkTag, field.TypeString, value)
+	}
+	if _u.mutation.EdgeLinkTagCleared() {
+		_spec.ClearField(link.FieldEdgeLinkTag, field.TypeString)
 	}
 	if value, ok := _u.mutation.AllNodes(); ok {
 		_spec.SetField(link.FieldAllNodes, field.TypeBool, value)

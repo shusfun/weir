@@ -311,10 +311,10 @@ func TestWeirPackageViaGateRelay(t *testing.T) {
 // 手动更新下发 release.replace。
 func TestHeartbeatReleaseAndManualUpdate(t *testing.T) {
 	s, admin, g := setupGate(t)
-	// 开发构建：只给版本号
+	// ADR 0053：开发构建不再下发空 URL ReleaseTarget。
 	r := g.heartbeat("0.0.1")
-	if r.Release == nil || r.Release.Version != buildinfo.Version || len(r.Release.URLs) != 0 {
-		t.Fatalf("dev release = %+v", r.Release)
+	if r.Release != nil {
+		t.Fatalf("dev release = %+v, want nil", r.Release)
 	}
 	if r = g.heartbeat(buildinfo.Version); r.Release != nil {
 		t.Fatalf("same version = %+v", r.Release)
@@ -565,7 +565,7 @@ func TestHeartbeatReleaseWarmupDeferAndFallback(t *testing.T) {
 		t.Fatalf("nil-store heartbeat after load = %+v", rel)
 	}
 
-	// 3. GitHub 拉取失败（err != nil && !loading）：s.Store == nil 与 s.Store != nil 均回退仅版本号 ReleaseTarget。
+	// 3. GitHub 拉取失败（err != nil && !loading）：ADR 0053 不下发空 URL ReleaseTarget，直接返回 nil。
 	failFetch.Store(true)
 	failNoStore := &Server{
 		GeoDB:  noopGeoLocator{},
@@ -574,9 +574,8 @@ func TestHeartbeatReleaseWarmupDeferAndFallback(t *testing.T) {
 	if _, err := failNoStore.weirReleaseAssets(t.Context(), true); err == nil {
 		t.Fatal("expected release metadata error on 502")
 	}
-	fb := failNoStore.heartbeatRelease(t.Context(), gateRow, "0.1.19")
-	if fb == nil || fb.Version != "0.1.20" || len(fb.URLs) != 0 {
-		t.Fatalf("nil-store fallback on error = %+v", fb)
+	if fb := failNoStore.heartbeatRelease(t.Context(), gateRow, "0.1.19"); fb != nil {
+		t.Fatalf("nil-store unavailable release = %+v, want nil", fb)
 	}
 
 	s, _, fg := setupGate(t)
@@ -588,8 +587,7 @@ func TestHeartbeatReleaseWarmupDeferAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fbStore := s.heartbeatRelease(t.Context(), storeGate, "0.1.19")
-	if fbStore == nil || fbStore.Version != "0.1.20" || len(fbStore.URLs) != 0 {
-		t.Fatalf("store-backed fallback on error = %+v", fbStore)
+	if fbStore := s.heartbeatRelease(t.Context(), storeGate, "0.1.19"); fbStore != nil {
+		t.Fatalf("store-backed unavailable release = %+v, want nil", fbStore)
 	}
 }

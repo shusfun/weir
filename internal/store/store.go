@@ -228,6 +228,7 @@ func openSQLite(ctx context.Context, path string) (*Store, error) {
 	// SQLite 单写者：一个连接即可避免 SQLITE_BUSY，读写都经由同一连接串行。
 	db.SetMaxOpenConns(1)
 	client := ent.NewClient(ent.Driver(measuredDriver{entsql.OpenDB(dialect.SQLite, db)}))
+	registerLinkHooks(client)
 	s := &Store{Driver: DriverSQLite, DB: db, Ent: client, Lock: newLocalLocker(), Transient: &memoryTransient{}, closer: db.Close}
 	s.Tasks = &taskqueue.Queue{Ent: client, Dialect: dialect.SQLite, Lock: s.Lock}
 	if err = s.migrate(ctx, path); err != nil {
@@ -265,6 +266,7 @@ func openPostgres(ctx context.Context, c Config) (*Store, error) {
 		return nil, fmt.Errorf("create weir schema: %w", err)
 	}
 	client := ent.NewClient(ent.Driver(measuredDriver{entsql.OpenDB(dialect.Postgres, db)}))
+	registerLinkHooks(client)
 	rdb := newRedisClient(c.Redis)
 	// Session locks must not consume the business pool. Otherwise independent
 	// lock owners can occupy every slot and all wait on their own transactions.

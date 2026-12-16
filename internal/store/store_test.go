@@ -1,16 +1,23 @@
 package store
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
@@ -177,5 +184,168 @@ func testLocker(t *testing.T, l Locker, name string) {
 	wg.Wait()
 	if maxActive != 1 {
 		t.Fatalf("lock allowed %d concurrent holders", maxActive)
+	}
+}
+
+func TestKVTTL(t *testing.T) {
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			ctx := context.Background()
+			prefix := fmt.Sprintf("test:ttl:%s:%d:", name, time.Now().UnixNano())
+			perm, finite, expired := prefix+"perm", prefix+"finite", prefix+"expired"
+			t.Cleanup(func() { _ = s.KV.Del(context.Background(), perm, finite, expired) })
+
+			if ttl, ok, err := s.KV.TTL(ctx, prefix+"missing"); err != nil || ok || ttl != 0 {
+				t.Fatalf("missing key TTL = (%v, %v, %v), want (0, false, nil)", ttl, ok, err)
+			}
+
+			if err := s.KV.Set(ctx, perm, "1", 0); err != nil {
+				t.Fatal(err)
+			}
+			if ttl, ok, err := s.KV.TTL(ctx, perm); err != nil || !ok || ttl != 0 {
+				t.Fatalf("permanent key TTL = (%v, %v, %v), want (0, true, nil)", ttl, ok, err)
+			}
+
+			if err := s.KV.Set(ctx, finite, "1", 30*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if ttl, ok, err := s.KV.TTL(ctx, finite); err != nil || !ok || ttl <= 20*time.Second || ttl > 30*time.Second {
+				t.Fatalf("finite key TTL = (%v, %v, %v), want (20s..30s], true, nil)", ttl, ok, err)
+			}
+
+			if s.Driver == DriverSQLite {
+				s.Ent.KV.Create().SetID(expired).SetValue("x").SetExpiresAt(time.Now().Add(-time.Minute).UnixMilli()).ExecX(ctx)
+			} else {
+				deadline := time.Now().Add(3 * time.Second)
+				if err := s.KV.Set(ctx, expired, "x", 20*time.Millisecond); err != nil {
+					t.Fatal(err)
+				}
+				for {
+					_, found, err := s.KV.Get(ctx, expired)
+					if err != nil || time.Now().After(deadline) {
+						t.Fatalf("waiting for expiry: %v", err)
+					}
+					if !found {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			if ttl, ok, err := s.KV.TTL(ctx, expired); err != nil || ok || ttl != 0 {
+				t.Fatalf("expired key TTL = (%v, %v, %v), want (0, false, nil)", ttl, ok, err)
+			}
+		})
+	}
+}
+
+func TestRedisKVTTL(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var reply string
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if !strings.HasPrefix(line, "*") {
+						_, _ = c.Write([]byte("-ERR expected array\r\n"))
+						return
+					}
+					n, err := strconv.Atoi(strings.TrimSpace(line[1:]))
+					if err != nil || n < 1 {
+						_, _ = c.Write([]byte("-ERR invalid array len\r\n"))
+						return
+					}
+					args := make([]string, n)
+					for i := 0; i < n; i++ {
+						hdr, err := r.ReadString('\n')
+						if err != nil || !strings.HasPrefix(hdr, "$") {
+							return
+						}
+						sz, err := strconv.Atoi(strings.TrimSpace(hdr[1:]))
+						if err != nil || sz < 0 {
+							return
+						}
+						buf := make([]byte, sz+2)
+						if _, err := io.ReadFull(r, buf); err != nil {
+							return
+						}
+						args[i] = string(buf[:sz])
+					}
+					switch strings.ToUpper(args[0]) {
+					case "PTTL":
+						if len(args) != 2 || args[1] != redisPrefix+"sample-key" {
+							_, _ = c.Write([]byte("-ERR unexpected key\r\n"))
+							continue
+						}
+						mu.Lock()
+						out := reply
+						mu.Unlock()
+						_, _ = c.Write([]byte(out))
+					case "HELLO":
+						_, _ = c.Write([]byte("*0\r\n"))
+					case "QUIT":
+						_, _ = c.Write([]byte("+OK\r\n"))
+						return
+					default:
+						_, _ = c.Write([]byte("+OK\r\n"))
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	client := redis.NewClient(&redis.Options{
+		Addr:            ln.Addr().String(),
+		Protocol:        2,
+		DisableIdentity: true,
+		MaxRetries:      -1,
+	})
+	t.Cleanup(func() { _ = client.Close() })
+
+	kv := redisKV{c: client}
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		resp    string
+		wantTTL time.Duration
+		wantOK  bool
+		wantErr bool
+	}{
+		{name: "missing", resp: ":-2\r\n", wantTTL: 0, wantOK: false},
+		{name: "permanent", resp: ":-1\r\n", wantTTL: 0, wantOK: true},
+		{name: "finite", resp: ":15000\r\n", wantTTL: 15 * time.Second, wantOK: true},
+		{name: "zero-boundary", resp: ":0\r\n", wantTTL: 0, wantOK: false},
+		{name: "error", resp: "-ERR boom\r\n", wantTTL: 0, wantOK: false, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			reply = tc.resp
+			mu.Unlock()
+			gotTTL, gotOK, err := kv.TTL(ctx, "sample-key")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr=%v", err, tc.wantErr)
+			}
+			if gotTTL != tc.wantTTL || gotOK != tc.wantOK {
+				t.Fatalf("TTL = (%v, %v), want (%v, %v)", gotTTL, gotOK, tc.wantTTL, tc.wantOK)
+			}
+		})
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
@@ -492,6 +493,10 @@ func (s *Server) deleteUser(c *gin.Context) {
 				return revokeUserCredentials(ctx, tx.Client(), creds, credRevokeUserDeleted)
 			},
 			func() error { _, e := tx.Link.Delete().Where(link.UserIDEQ(u.ID)).Exec(ctx); return e },
+			func() error {
+				_, e := tx.EdgeBucketUser.Delete().Where(edgebucketuser.UserIDEQ(u.ID)).Exec(ctx)
+				return e
+			},
 			func() error { _, e := tx.Chain.Delete().Where(chain.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error { _, e := tx.Budget.Delete().Where(budget.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error { _, e := tx.SubGrant.Delete().Where(subgrant.UserIDEQ(u.ID)).Exec(ctx); return e },

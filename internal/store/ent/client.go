@@ -22,7 +22,11 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -75,8 +79,16 @@ type Client struct {
 	Chain *ChainClient
 	// Credential is the client for interacting with the Credential builders.
 	Credential *CredentialClient
+	// EdgeBucketUser is the client for interacting with the EdgeBucketUser builders.
+	EdgeBucketUser *EdgeBucketUserClient
+	// EdgeCandidate is the client for interacting with the EdgeCandidate builders.
+	EdgeCandidate *EdgeCandidateClient
+	// EdgeObsRollup is the client for interacting with the EdgeObsRollup builders.
+	EdgeObsRollup *EdgeObsRollupClient
 	// EdgePool is the client for interacting with the EdgePool builders.
 	EdgePool *EdgePoolClient
+	// EdgeScore is the client for interacting with the EdgeScore builders.
+	EdgeScore *EdgeScoreClient
 	// Exit is the client for interacting with the Exit builders.
 	Exit *ExitClient
 	// ExitBinding is the client for interacting with the ExitBinding builders.
@@ -153,7 +165,11 @@ func (c *Client) init() {
 	c.Certificate = NewCertificateClient(c.config)
 	c.Chain = NewChainClient(c.config)
 	c.Credential = NewCredentialClient(c.config)
+	c.EdgeBucketUser = NewEdgeBucketUserClient(c.config)
+	c.EdgeCandidate = NewEdgeCandidateClient(c.config)
+	c.EdgeObsRollup = NewEdgeObsRollupClient(c.config)
 	c.EdgePool = NewEdgePoolClient(c.config)
+	c.EdgeScore = NewEdgeScoreClient(c.config)
 	c.Exit = NewExitClient(c.config)
 	c.ExitBinding = NewExitBindingClient(c.config)
 	c.Gate = NewGateClient(c.config)
@@ -282,7 +298,11 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Certificate:            NewCertificateClient(cfg),
 		Chain:                  NewChainClient(cfg),
 		Credential:             NewCredentialClient(cfg),
+		EdgeBucketUser:         NewEdgeBucketUserClient(cfg),
+		EdgeCandidate:          NewEdgeCandidateClient(cfg),
+		EdgeObsRollup:          NewEdgeObsRollupClient(cfg),
 		EdgePool:               NewEdgePoolClient(cfg),
+		EdgeScore:              NewEdgeScoreClient(cfg),
 		Exit:                   NewExitClient(cfg),
 		ExitBinding:            NewExitBindingClient(cfg),
 		Gate:                   NewGateClient(cfg),
@@ -338,7 +358,11 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Certificate:            NewCertificateClient(cfg),
 		Chain:                  NewChainClient(cfg),
 		Credential:             NewCredentialClient(cfg),
+		EdgeBucketUser:         NewEdgeBucketUserClient(cfg),
+		EdgeCandidate:          NewEdgeCandidateClient(cfg),
+		EdgeObsRollup:          NewEdgeObsRollupClient(cfg),
 		EdgePool:               NewEdgePoolClient(cfg),
+		EdgeScore:              NewEdgeScoreClient(cfg),
 		Exit:                   NewExitClient(cfg),
 		ExitBinding:            NewExitBindingClient(cfg),
 		Gate:                   NewGateClient(cfg),
@@ -398,12 +422,13 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.Credential, c.EdgePool, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV,
-		c.KernelDriver, c.Link, c.Node, c.Passkey, c.ProxyGroupVersion, c.RateSample,
-		c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting,
-		c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
-		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
-		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
+		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeObsRollup, c.EdgePool,
+		c.EdgeScore, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV, c.KernelDriver,
+		c.Link, c.Node, c.Passkey, c.ProxyGroupVersion, c.RateSample, c.RecoveryCode,
+		c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting, c.SubGrant,
+		c.SubNode, c.SubProfile, c.SubPull, c.SubSource, c.SubscriptionCacheEntry,
+		c.User, c.WorkerActivity, c.WorkerAttempt, c.WorkerCapability,
+		c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Use(hooks...)
 	}
@@ -414,12 +439,13 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.Credential, c.EdgePool, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV,
-		c.KernelDriver, c.Link, c.Node, c.Passkey, c.ProxyGroupVersion, c.RateSample,
-		c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting,
-		c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
-		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
-		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
+		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeObsRollup, c.EdgePool,
+		c.EdgeScore, c.Exit, c.ExitBinding, c.Gate, c.GateAction, c.KV, c.KernelDriver,
+		c.Link, c.Node, c.Passkey, c.ProxyGroupVersion, c.RateSample, c.RecoveryCode,
+		c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting, c.SubGrant,
+		c.SubNode, c.SubProfile, c.SubPull, c.SubSource, c.SubscriptionCacheEntry,
+		c.User, c.WorkerActivity, c.WorkerAttempt, c.WorkerCapability,
+		c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -442,8 +468,16 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Chain.mutate(ctx, m)
 	case *CredentialMutation:
 		return c.Credential.mutate(ctx, m)
+	case *EdgeBucketUserMutation:
+		return c.EdgeBucketUser.mutate(ctx, m)
+	case *EdgeCandidateMutation:
+		return c.EdgeCandidate.mutate(ctx, m)
+	case *EdgeObsRollupMutation:
+		return c.EdgeObsRollup.mutate(ctx, m)
 	case *EdgePoolMutation:
 		return c.EdgePool.mutate(ctx, m)
+	case *EdgeScoreMutation:
+		return c.EdgeScore.mutate(ctx, m)
 	case *ExitMutation:
 		return c.Exit.mutate(ctx, m)
 	case *ExitBindingMutation:
@@ -1454,6 +1488,405 @@ func (c *CredentialClient) mutate(ctx context.Context, m *CredentialMutation) (V
 	}
 }
 
+// EdgeBucketUserClient is a client for the EdgeBucketUser schema.
+type EdgeBucketUserClient struct {
+	config
+}
+
+// NewEdgeBucketUserClient returns a client for the EdgeBucketUser from the given config.
+func NewEdgeBucketUserClient(c config) *EdgeBucketUserClient {
+	return &EdgeBucketUserClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgebucketuser.Hooks(f(g(h())))`.
+func (c *EdgeBucketUserClient) Use(hooks ...Hook) {
+	c.hooks.EdgeBucketUser = append(c.hooks.EdgeBucketUser, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgebucketuser.Intercept(f(g(h())))`.
+func (c *EdgeBucketUserClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgeBucketUser = append(c.inters.EdgeBucketUser, interceptors...)
+}
+
+// Create returns a builder for creating a EdgeBucketUser entity.
+func (c *EdgeBucketUserClient) Create() *EdgeBucketUserCreate {
+	mutation := newEdgeBucketUserMutation(c.config, OpCreate)
+	return &EdgeBucketUserCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgeBucketUser entities.
+func (c *EdgeBucketUserClient) CreateBulk(builders ...*EdgeBucketUserCreate) *EdgeBucketUserCreateBulk {
+	return &EdgeBucketUserCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgeBucketUserClient) MapCreateBulk(slice any, setFunc func(*EdgeBucketUserCreate, int)) *EdgeBucketUserCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgeBucketUserCreateBulk{err: fmt.Errorf("calling to EdgeBucketUserClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgeBucketUserCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgeBucketUserCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgeBucketUser.
+func (c *EdgeBucketUserClient) Update() *EdgeBucketUserUpdate {
+	mutation := newEdgeBucketUserMutation(c.config, OpUpdate)
+	return &EdgeBucketUserUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgeBucketUserClient) UpdateOne(_m *EdgeBucketUser) *EdgeBucketUserUpdateOne {
+	mutation := newEdgeBucketUserMutation(c.config, OpUpdateOne, withEdgeBucketUser(_m))
+	return &EdgeBucketUserUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgeBucketUserClient) UpdateOneID(id int) *EdgeBucketUserUpdateOne {
+	mutation := newEdgeBucketUserMutation(c.config, OpUpdateOne, withEdgeBucketUserID(id))
+	return &EdgeBucketUserUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgeBucketUser.
+func (c *EdgeBucketUserClient) Delete() *EdgeBucketUserDelete {
+	mutation := newEdgeBucketUserMutation(c.config, OpDelete)
+	return &EdgeBucketUserDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgeBucketUserClient) DeleteOne(_m *EdgeBucketUser) *EdgeBucketUserDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgeBucketUserClient) DeleteOneID(id int) *EdgeBucketUserDeleteOne {
+	builder := c.Delete().Where(edgebucketuser.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgeBucketUserDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgeBucketUser.
+func (c *EdgeBucketUserClient) Query() *EdgeBucketUserQuery {
+	return &EdgeBucketUserQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgeBucketUser},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgeBucketUser entity by its id.
+func (c *EdgeBucketUserClient) Get(ctx context.Context, id int) (*EdgeBucketUser, error) {
+	return c.Query().Where(edgebucketuser.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgeBucketUserClient) GetX(ctx context.Context, id int) *EdgeBucketUser {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *EdgeBucketUserClient) Hooks() []Hook {
+	return c.hooks.EdgeBucketUser
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgeBucketUserClient) Interceptors() []Interceptor {
+	return c.inters.EdgeBucketUser
+}
+
+func (c *EdgeBucketUserClient) mutate(ctx context.Context, m *EdgeBucketUserMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgeBucketUserCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgeBucketUserUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgeBucketUserUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgeBucketUserDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgeBucketUser mutation op: %q", m.Op())
+	}
+}
+
+// EdgeCandidateClient is a client for the EdgeCandidate schema.
+type EdgeCandidateClient struct {
+	config
+}
+
+// NewEdgeCandidateClient returns a client for the EdgeCandidate from the given config.
+func NewEdgeCandidateClient(c config) *EdgeCandidateClient {
+	return &EdgeCandidateClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgecandidate.Hooks(f(g(h())))`.
+func (c *EdgeCandidateClient) Use(hooks ...Hook) {
+	c.hooks.EdgeCandidate = append(c.hooks.EdgeCandidate, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgecandidate.Intercept(f(g(h())))`.
+func (c *EdgeCandidateClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgeCandidate = append(c.inters.EdgeCandidate, interceptors...)
+}
+
+// Create returns a builder for creating a EdgeCandidate entity.
+func (c *EdgeCandidateClient) Create() *EdgeCandidateCreate {
+	mutation := newEdgeCandidateMutation(c.config, OpCreate)
+	return &EdgeCandidateCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgeCandidate entities.
+func (c *EdgeCandidateClient) CreateBulk(builders ...*EdgeCandidateCreate) *EdgeCandidateCreateBulk {
+	return &EdgeCandidateCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgeCandidateClient) MapCreateBulk(slice any, setFunc func(*EdgeCandidateCreate, int)) *EdgeCandidateCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgeCandidateCreateBulk{err: fmt.Errorf("calling to EdgeCandidateClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgeCandidateCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgeCandidateCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgeCandidate.
+func (c *EdgeCandidateClient) Update() *EdgeCandidateUpdate {
+	mutation := newEdgeCandidateMutation(c.config, OpUpdate)
+	return &EdgeCandidateUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgeCandidateClient) UpdateOne(_m *EdgeCandidate) *EdgeCandidateUpdateOne {
+	mutation := newEdgeCandidateMutation(c.config, OpUpdateOne, withEdgeCandidate(_m))
+	return &EdgeCandidateUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgeCandidateClient) UpdateOneID(id int) *EdgeCandidateUpdateOne {
+	mutation := newEdgeCandidateMutation(c.config, OpUpdateOne, withEdgeCandidateID(id))
+	return &EdgeCandidateUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgeCandidate.
+func (c *EdgeCandidateClient) Delete() *EdgeCandidateDelete {
+	mutation := newEdgeCandidateMutation(c.config, OpDelete)
+	return &EdgeCandidateDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgeCandidateClient) DeleteOne(_m *EdgeCandidate) *EdgeCandidateDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgeCandidateClient) DeleteOneID(id int) *EdgeCandidateDeleteOne {
+	builder := c.Delete().Where(edgecandidate.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgeCandidateDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgeCandidate.
+func (c *EdgeCandidateClient) Query() *EdgeCandidateQuery {
+	return &EdgeCandidateQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgeCandidate},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgeCandidate entity by its id.
+func (c *EdgeCandidateClient) Get(ctx context.Context, id int) (*EdgeCandidate, error) {
+	return c.Query().Where(edgecandidate.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgeCandidateClient) GetX(ctx context.Context, id int) *EdgeCandidate {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *EdgeCandidateClient) Hooks() []Hook {
+	return c.hooks.EdgeCandidate
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgeCandidateClient) Interceptors() []Interceptor {
+	return c.inters.EdgeCandidate
+}
+
+func (c *EdgeCandidateClient) mutate(ctx context.Context, m *EdgeCandidateMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgeCandidateCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgeCandidateUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgeCandidateUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgeCandidateDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgeCandidate mutation op: %q", m.Op())
+	}
+}
+
+// EdgeObsRollupClient is a client for the EdgeObsRollup schema.
+type EdgeObsRollupClient struct {
+	config
+}
+
+// NewEdgeObsRollupClient returns a client for the EdgeObsRollup from the given config.
+func NewEdgeObsRollupClient(c config) *EdgeObsRollupClient {
+	return &EdgeObsRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgeobsrollup.Hooks(f(g(h())))`.
+func (c *EdgeObsRollupClient) Use(hooks ...Hook) {
+	c.hooks.EdgeObsRollup = append(c.hooks.EdgeObsRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgeobsrollup.Intercept(f(g(h())))`.
+func (c *EdgeObsRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgeObsRollup = append(c.inters.EdgeObsRollup, interceptors...)
+}
+
+// Create returns a builder for creating a EdgeObsRollup entity.
+func (c *EdgeObsRollupClient) Create() *EdgeObsRollupCreate {
+	mutation := newEdgeObsRollupMutation(c.config, OpCreate)
+	return &EdgeObsRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgeObsRollup entities.
+func (c *EdgeObsRollupClient) CreateBulk(builders ...*EdgeObsRollupCreate) *EdgeObsRollupCreateBulk {
+	return &EdgeObsRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgeObsRollupClient) MapCreateBulk(slice any, setFunc func(*EdgeObsRollupCreate, int)) *EdgeObsRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgeObsRollupCreateBulk{err: fmt.Errorf("calling to EdgeObsRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgeObsRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgeObsRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgeObsRollup.
+func (c *EdgeObsRollupClient) Update() *EdgeObsRollupUpdate {
+	mutation := newEdgeObsRollupMutation(c.config, OpUpdate)
+	return &EdgeObsRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgeObsRollupClient) UpdateOne(_m *EdgeObsRollup) *EdgeObsRollupUpdateOne {
+	mutation := newEdgeObsRollupMutation(c.config, OpUpdateOne, withEdgeObsRollup(_m))
+	return &EdgeObsRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgeObsRollupClient) UpdateOneID(id int) *EdgeObsRollupUpdateOne {
+	mutation := newEdgeObsRollupMutation(c.config, OpUpdateOne, withEdgeObsRollupID(id))
+	return &EdgeObsRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgeObsRollup.
+func (c *EdgeObsRollupClient) Delete() *EdgeObsRollupDelete {
+	mutation := newEdgeObsRollupMutation(c.config, OpDelete)
+	return &EdgeObsRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgeObsRollupClient) DeleteOne(_m *EdgeObsRollup) *EdgeObsRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgeObsRollupClient) DeleteOneID(id int) *EdgeObsRollupDeleteOne {
+	builder := c.Delete().Where(edgeobsrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgeObsRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgeObsRollup.
+func (c *EdgeObsRollupClient) Query() *EdgeObsRollupQuery {
+	return &EdgeObsRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgeObsRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgeObsRollup entity by its id.
+func (c *EdgeObsRollupClient) Get(ctx context.Context, id int) (*EdgeObsRollup, error) {
+	return c.Query().Where(edgeobsrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgeObsRollupClient) GetX(ctx context.Context, id int) *EdgeObsRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *EdgeObsRollupClient) Hooks() []Hook {
+	return c.hooks.EdgeObsRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgeObsRollupClient) Interceptors() []Interceptor {
+	return c.inters.EdgeObsRollup
+}
+
+func (c *EdgeObsRollupClient) mutate(ctx context.Context, m *EdgeObsRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgeObsRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgeObsRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgeObsRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgeObsRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgeObsRollup mutation op: %q", m.Op())
+	}
+}
+
 // EdgePoolClient is a client for the EdgePool schema.
 type EdgePoolClient struct {
 	config
@@ -1584,6 +2017,139 @@ func (c *EdgePoolClient) mutate(ctx context.Context, m *EdgePoolMutation) (Value
 		return (&EdgePoolDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown EdgePool mutation op: %q", m.Op())
+	}
+}
+
+// EdgeScoreClient is a client for the EdgeScore schema.
+type EdgeScoreClient struct {
+	config
+}
+
+// NewEdgeScoreClient returns a client for the EdgeScore from the given config.
+func NewEdgeScoreClient(c config) *EdgeScoreClient {
+	return &EdgeScoreClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgescore.Hooks(f(g(h())))`.
+func (c *EdgeScoreClient) Use(hooks ...Hook) {
+	c.hooks.EdgeScore = append(c.hooks.EdgeScore, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgescore.Intercept(f(g(h())))`.
+func (c *EdgeScoreClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgeScore = append(c.inters.EdgeScore, interceptors...)
+}
+
+// Create returns a builder for creating a EdgeScore entity.
+func (c *EdgeScoreClient) Create() *EdgeScoreCreate {
+	mutation := newEdgeScoreMutation(c.config, OpCreate)
+	return &EdgeScoreCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgeScore entities.
+func (c *EdgeScoreClient) CreateBulk(builders ...*EdgeScoreCreate) *EdgeScoreCreateBulk {
+	return &EdgeScoreCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgeScoreClient) MapCreateBulk(slice any, setFunc func(*EdgeScoreCreate, int)) *EdgeScoreCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgeScoreCreateBulk{err: fmt.Errorf("calling to EdgeScoreClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgeScoreCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgeScoreCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgeScore.
+func (c *EdgeScoreClient) Update() *EdgeScoreUpdate {
+	mutation := newEdgeScoreMutation(c.config, OpUpdate)
+	return &EdgeScoreUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgeScoreClient) UpdateOne(_m *EdgeScore) *EdgeScoreUpdateOne {
+	mutation := newEdgeScoreMutation(c.config, OpUpdateOne, withEdgeScore(_m))
+	return &EdgeScoreUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgeScoreClient) UpdateOneID(id int) *EdgeScoreUpdateOne {
+	mutation := newEdgeScoreMutation(c.config, OpUpdateOne, withEdgeScoreID(id))
+	return &EdgeScoreUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgeScore.
+func (c *EdgeScoreClient) Delete() *EdgeScoreDelete {
+	mutation := newEdgeScoreMutation(c.config, OpDelete)
+	return &EdgeScoreDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgeScoreClient) DeleteOne(_m *EdgeScore) *EdgeScoreDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgeScoreClient) DeleteOneID(id int) *EdgeScoreDeleteOne {
+	builder := c.Delete().Where(edgescore.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgeScoreDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgeScore.
+func (c *EdgeScoreClient) Query() *EdgeScoreQuery {
+	return &EdgeScoreQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgeScore},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgeScore entity by its id.
+func (c *EdgeScoreClient) Get(ctx context.Context, id int) (*EdgeScore, error) {
+	return c.Query().Where(edgescore.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgeScoreClient) GetX(ctx context.Context, id int) *EdgeScore {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *EdgeScoreClient) Hooks() []Hook {
+	return c.hooks.EdgeScore
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgeScoreClient) Interceptors() []Interceptor {
+	return c.inters.EdgeScore
+}
+
+func (c *EdgeScoreClient) mutate(ctx context.Context, m *EdgeScoreMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgeScoreCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgeScoreUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgeScoreUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgeScoreDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgeScore mutation op: %q", m.Op())
 	}
 }
 
@@ -5560,19 +6126,21 @@ func (c *WorkerTaskClient) mutate(ctx context.Context, m *WorkerTaskMutation) (V
 type (
 	hooks struct {
 		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
-		EdgePool, Exit, ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node,
-		Passkey, ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route,
-		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
-		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
-		WorkerCapability, WorkerCommunication, WorkerTask []ent.Hook
+		EdgeBucketUser, EdgeCandidate, EdgeObsRollup, EdgePool, EdgeScore, Exit,
+		ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node, Passkey,
+		ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
+		Sample, Setting, SubGrant, SubNode, SubProfile, SubPull, SubSource,
+		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
+		WorkerCommunication, WorkerTask []ent.Hook
 	}
 	inters struct {
 		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
-		EdgePool, Exit, ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node,
-		Passkey, ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route,
-		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
-		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
-		WorkerCapability, WorkerCommunication, WorkerTask []ent.Interceptor
+		EdgeBucketUser, EdgeCandidate, EdgeObsRollup, EdgePool, EdgeScore, Exit,
+		ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node, Passkey,
+		ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
+		Sample, Setting, SubGrant, SubNode, SubProfile, SubPull, SubSource,
+		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
+		WorkerCommunication, WorkerTask []ent.Interceptor
 	}
 )
 

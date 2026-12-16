@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent/audit"
-	entkv "github.com/shusfun/weir/internal/store/ent/kv"
 	"github.com/shusfun/weir/internal/taskqueue"
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/laya"
@@ -205,21 +204,24 @@ func TestAuditGateLayaTaskUsesSameFiniteTTLForExistingAndNewAudit(t *testing.T) 
 	if err := s.auditGateLayaTask(ctx, created); err != nil {
 		t.Fatal(err)
 	}
-	expires := func(taskID string) int64 {
+	readTTL := func(taskID string) time.Duration {
 		t.Helper()
-		row, err := s.Store.Ent.KV.Query().Where(entkv.ID("laya-gate-audited:" + taskID)).Only(ctx)
+		ttl, ok, err := s.Store.KV.TTL(ctx, "laya-gate-audited:"+taskID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return row.ExpiresAt
+		if !ok {
+			t.Fatalf("audit deduplication key missing for task %s", taskID)
+		}
+		return ttl
 	}
-	previousExpiry, createdExpiry := expires(previous.Task.ID), expires(created.Task.ID)
-	difference := previousExpiry - createdExpiry
+	previousTTL, createdTTL := readTTL(previous.Task.ID), readTTL(created.Task.ID)
+	difference := previousTTL - createdTTL
 	if difference < 0 {
 		difference = -difference
 	}
-	if previousExpiry <= now.UnixMilli() || createdExpiry <= now.UnixMilli() || difference > 5000 {
-		t.Fatalf("audit deduplication expiries differ or are permanent: existing=%d new=%d", previousExpiry, createdExpiry)
+	if previousTTL <= 0 || createdTTL <= 0 || difference > 5*time.Second {
+		t.Fatalf("audit deduplication TTLs differ or are permanent: existing=%v new=%v", previousTTL, createdTTL)
 	}
 	if n, err := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("laya.install"), audit.TargetEQ("gate:"+itoa(int(g.id)))).Count(ctx); err != nil || n != 2 {
 		t.Fatalf("audit rows=%d err=%v", n, err)

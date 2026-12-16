@@ -28,8 +28,16 @@ type Tx struct {
 	Chain *ChainClient
 	// Credential is the client for interacting with the Credential builders.
 	Credential *CredentialClient
+	// EdgeBucketUser is the client for interacting with the EdgeBucketUser builders.
+	EdgeBucketUser *EdgeBucketUserClient
+	// EdgeCandidate is the client for interacting with the EdgeCandidate builders.
+	EdgeCandidate *EdgeCandidateClient
+	// EdgeObsRollup is the client for interacting with the EdgeObsRollup builders.
+	EdgeObsRollup *EdgeObsRollupClient
 	// EdgePool is the client for interacting with the EdgePool builders.
 	EdgePool *EdgePoolClient
+	// EdgeScore is the client for interacting with the EdgeScore builders.
+	EdgeScore *EdgeScoreClient
 	// Exit is the client for interacting with the Exit builders.
 	Exit *ExitClient
 	// ExitBinding is the client for interacting with the ExitBinding builders.
@@ -226,7 +234,11 @@ func (tx *Tx) init() {
 	tx.Certificate = NewCertificateClient(tx.config)
 	tx.Chain = NewChainClient(tx.config)
 	tx.Credential = NewCredentialClient(tx.config)
+	tx.EdgeBucketUser = NewEdgeBucketUserClient(tx.config)
+	tx.EdgeCandidate = NewEdgeCandidateClient(tx.config)
+	tx.EdgeObsRollup = NewEdgeObsRollupClient(tx.config)
 	tx.EdgePool = NewEdgePoolClient(tx.config)
+	tx.EdgeScore = NewEdgeScoreClient(tx.config)
 	tx.Exit = NewExitClient(tx.config)
 	tx.ExitBinding = NewExitBindingClient(tx.config)
 	tx.Gate = NewGateClient(tx.config)

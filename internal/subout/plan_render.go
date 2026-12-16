@@ -282,7 +282,8 @@ func clashRule(kind, value, policy string) string {
 }
 
 func clashPlan(items []Item, plan *Plan) ([]byte, error) {
-	proxies, names, err := clashProxies(linksOf(items), reservedNames(plan))
+	used := reservedNames(plan)
+	proxies, names, err := clashProxies(linksOf(items), used)
 	if err != nil {
 		return nil, err
 	}
@@ -291,6 +292,16 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 	cfg := map[string]any{"mixed-port": 7890, "mode": "rule"}
 	if len(lay.Groups[0].Members) == 0 {
 		return nil, fmt.Errorf("PROXY 没有可输出成员")
+	}
+	shadowItems, _ := compatibleItems(plan.ShadowItems, "clash")
+	var shadowProxies []map[string]any
+	var shadowNames []string
+	if len(shadowItems) > 0 {
+		shadowProxies, shadowNames, err = clashProxies(linksOf(shadowItems), used)
+		if err != nil {
+			return nil, err
+		}
+		applyClashUDP(shadowProxies, shadowItems)
 	}
 	var groups []any
 	providers := map[string]any{}
@@ -336,10 +347,30 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 		}
 		groups = append(groups, m)
 	}
+	if len(shadowNames) > 0 {
+		groups = append(groups, map[string]any{
+			"name":            ShadowGroupName,
+			"type":            "url-test",
+			"hidden":          true,
+			"lazy":            false,
+			"url":             plan.testURL(),
+			"interval":        contracts.DefaultGroupIntervalSeconds,
+			"timeout":         SubscriptionProbeTimeoutMS,
+			"expected-status": SubscriptionProbeExpectedStatus,
+			"tolerance":       50,
+			"proxies":         shadowNames,
+		})
+	}
 	if plan.Providers == nil {
+		if len(shadowProxies) > 0 {
+			proxies = append(proxies, shadowProxies...)
+		}
 		cfg["proxies"] = proxies
 	} else {
 		cfg["proxy-providers"] = providers
+		if len(shadowProxies) > 0 {
+			cfg["proxies"] = shadowProxies
+		}
 	}
 	bypass := collectBypass(lay)
 	if bypass.hasDomains() {

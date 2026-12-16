@@ -9,22 +9,38 @@ import (
 )
 
 func TestGateUpdatePausePreservesManualTarget(t *testing.T) {
-	s := &Server{Config: Config{GateUpdatesPaused: true}}
 	g := &ent.Gate{ID: 1, Arch: "amd64"}
+	devServer := &Server{}
+	if target := devServer.releaseTarget(t.Context(), g.Arch, false); target != nil {
+		t.Fatalf("dev build releaseTarget = %+v, want nil", target)
+	}
+
+	withCenterVersion(t, "0.2.0")
+	s := &Server{Config: Config{GateUpdatesPaused: true, DataDir: t.TempDir()}}
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
+	if _, err := s.weirReleaseAssets(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
 	if target := s.heartbeatRelease(t.Context(), g, "older"); target != nil {
 		t.Fatal("paused rollout sent an automatic update")
 	}
-	if target := s.releaseTarget(t.Context(), g.Arch, false); target.Version != buildinfo.Version {
-		t.Fatal("paused rollout blocked the explicit update target")
+	target := s.releaseTarget(t.Context(), g.Arch, false)
+	if target == nil || target.Version != buildinfo.Version || len(target.URLs) == 0 || len(target.SHA256) != 64 || len(target.CenterSHA256) != 64 || target.CenterSize <= 0 {
+		t.Fatalf("paused rollout blocked or returned incomplete explicit target: %+v", target)
 	}
 	s.Config.GateUpdatesPaused = false
-	if target := s.heartbeatRelease(t.Context(), g, "older"); target == nil || target.Version != buildinfo.Version {
+	if target := s.heartbeatRelease(t.Context(), g, "older"); target == nil || target.Version != buildinfo.Version || len(target.URLs) == 0 {
 		t.Fatal("resumed rollout did not follow the center")
 	}
 }
 
 func TestGateRolloutHardPausedAndColocatedExclusion(t *testing.T) {
+	withCenterVersion(t, "0.2.0")
 	s, admin := newInstalledServer(t)
+	stubAvailableReleaseGitHub(t, s, "0.2.0")
+	if _, err := s.weirReleaseAssets(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
 	mountRolloutRoutesForTest(s, admin)
 
 	remote := pairFakeGate(t, admin)

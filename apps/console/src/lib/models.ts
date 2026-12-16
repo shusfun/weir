@@ -128,3 +128,74 @@ export interface SourceUsage {
 
 export interface CatalogClient {id:string;name:string;description:string;platforms:string[];url:string;repo:string;icon:string;icon_data?:string;format:string;import:"copy"|"clash";enabled:boolean}
 export interface ClientCatalog {clients:CatalogClient[];revision:string}
+
+export type GateRole = "gate" | "scout";
+export function effectiveGateRole(role?: string | null): GateRole {
+  return role === "scout" ? "scout" : "gate";
+}
+export function isScoutGate(g?: { role?: string | null } | null): boolean {
+  return effectiveGateRole(g?.role) === "scout";
+}
+
+export type EdgeCandidateState = "proposed" | "shadow" | "active" | "quarantined" | "retired";
+
+export interface EdgePoolPolicy {
+  top_k: number;
+  explore_ratio_pct: number;
+  shadow_min_users: number;
+  auto_promote: boolean;
+  auto_quarantine: boolean;
+}
+
+export interface EdgeCandidateDTO {
+  id: number;
+  pool_id: number;
+  code: string;
+  addr: string;
+  label: string;
+  state: EdgeCandidateState;
+  source: string;
+  colo_hint?: string;
+  priority: number;
+  quarantine_count: number;
+  recommend_retire: boolean;
+  last_state_at?: string | null;
+  state_reason?: string;
+  created_at?: string;
+}
+
+export interface NodeEdgeCandidate extends EdgeCandidateDTO {
+  probe_status?: "passed" | "failed" | "unknown" | null;
+  probe_why?: string;
+  probe_latency_ms?: number | null;
+  probe_bps?: number | null;
+  probe_at?: string | null;
+  reachability?: number | null;
+  goodput_p50_bps?: number | null;
+  err_rate?: number | null;
+  composite_score?: number | null;
+  distinct_users?: number | null;
+  source_bucket_id?: string;
+}
+
+export interface EdgeScoreRow {
+  node_id: number;
+  candidate_code: string;
+  bucket_id: string;
+  source_bucket_id: string;
+  distinct_users: number;
+  active_client_hours: number;
+  hit_client_hours: number;
+  reachability: number | null;
+  goodput_p50_bps: number | null;
+  err_rate: number | null;
+  composite_score: number | null;
+  computed_at?: string;
+}
+
+export interface SubscriptionCoverage {
+  authorized_users: number;
+  active_links: number;
+  edge_active_candidates: number;
+  edge_shadow_candidates: number;
+}

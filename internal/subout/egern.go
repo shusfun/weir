@@ -31,7 +31,7 @@ func egernNodes(links []string, used map[string]bool) ([]any, []string, error) {
 		if err = json.Unmarshal([]byte(n.SettingsJSON), &s); err != nil {
 			return nil, nil, err
 		}
-		if !supportedSubscriptionSettings(n.Protocol, s) || s.SPKI != "" || s.CertificatePin != "" || s.Obfs != "" || s.ObfsPassword != "" || s.ZeroRTT || s.Fingerprint != "" {
+		if !supportedSubscriptionSettings(n.Protocol, s) || s.Network == "httpupgrade" || s.Network == "xhttp" || s.SPKI != "" || s.CertificatePin != "" || s.Obfs != "" || s.ObfsPassword != "" || s.ZeroRTT || s.Fingerprint != "" {
 			return nil, nil, fmt.Errorf("unsupported Egern fields")
 		}
 		if s.Flow != "" && n.Protocol != "vless" || s.Reality && n.Protocol != "vless" || s.Reality && s.Network != "" && s.Network != "tcp" {

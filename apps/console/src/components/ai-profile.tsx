@@ -14,7 +14,7 @@ type Layer = { schema: number; timezone?: string; instructions?: string; plugin?
 type ProfileDocument = { schema: number; external: Layer; site: Layer };
 type ProfileView = { revision: string; document: ProfileDocument; effective: Layer; sources: Record<string, string> };
 type History = { key: string; data: { document: ProfileDocument; created_at: string } };
-const observationNames: Record<string, string> = { security: "安全与注册滥用", "subscription.health": "订阅源健康", "node.test": "节点实测", "gate.kernel": "VPS 与内核", "gate.direct": "VPS 直连路径", "edge.entry": "CF 优选入口", "kernel.release": "内核发布说明", "content.spam": "公开内容垃圾判断" };
+const observationNames: Record<string, string> = { security: "安全与注册滥用", "subscription.health": "订阅源健康", "node.test": "节点实测", "gate.kernel": "VPS 与内核", "gate.direct": "VPS 直连路径", "edge.bucket": "CF 优选网络桶", "kernel.release": "内核发布说明", "content.spam": "公开内容垃圾判断" };
 const sourceNames: Record<string, string> = { default: "内置默认", external: "外部导入", site: "站点覆盖" };
 
 export function AIProfileCard() {

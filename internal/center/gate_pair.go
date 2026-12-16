@@ -1,10 +1,12 @@
 package center
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +23,16 @@ import (
 // 一次性预批准配对凭证：管理员「添加 Gate」生成（KV，1 小时），或单机安装时写入的本机摘要文件。
 type pairInvite struct {
 	Name string `json:"name"`
+	Role string `json:"role,omitempty"`
+}
+
+func (s *Server) newInviteWithRole(ctx context.Context, name, role string) (string, error) {
+	if !contracts.ValidGateRole(role) {
+		return "", errors.New("invalid_gate_role")
+	}
+	token := randomToken(32)
+	b, _ := json.Marshal(pairInvite{Name: name, Role: contracts.EffectiveGateRole(role)})
+	return token, s.Store.KV.Set(ctx, "pair:"+digest(token), string(b), time.Hour)
 }
 
 func (s *Server) localPairFile() string {
@@ -29,27 +41,32 @@ func (s *Server) localPairFile() string {
 
 // consumePairToken 校验并销毁凭证；返回预设名称。本机凭证只接受直接来自回环、未经反代的请求。
 func (s *Server) consumePairToken(c *gin.Context, token string) (string, bool) {
+	name, _, ok := s.consumePairTokenWithRole(c, token)
+	return name, ok
+}
+
+func (s *Server) consumePairTokenWithRole(c *gin.Context, token string) (string, string, bool) {
 	if len(token) < 32 {
-		return "", false
+		return "", "", false
 	}
 	if raw, ok, err := s.Store.KV.GetDel(c.Request.Context(), "pair:"+digest(token)); err == nil && ok {
 		var inv pairInvite
 		_ = json.Unmarshal([]byte(raw), &inv)
-		return inv.Name, true
+		return inv.Name, inv.Role, true
 	}
 	if !directLoopback(c) {
-		return "", false
+		return "", "", false
 	}
 	raw, err := os.ReadFile(s.localPairFile())
 	expected := strings.ToLower(strings.TrimSpace(string(raw)))
 	if err != nil || len(expected) != 64 || subtle.ConstantTimeCompare([]byte(expected), []byte(digest(token))) != 1 {
-		return "", false
+		return "", "", false
 	}
 	// 先删除摘要再继续：并发的第二个请求读不到摘要，凭证不可重放。
 	if os.Remove(s.localPairFile()) != nil {
-		return "", false
+		return "", "", false
 	}
-	return "本机", true
+	return "本机", contracts.GateRoleGate, true
 }
 
 func (s *Server) agentPair(c *gin.Context) {
@@ -60,16 +77,30 @@ func (s *Server) agentPair(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
+	if err := req.Validate(); err != nil {
+		failure(c, 400, "invalid_device")
+		return
+	}
 	pub, err := base64.StdEncoding.DecodeString(req.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize || len(req.Name) > 100 {
 		failure(c, 400, "invalid_device")
 		return
 	}
-	preset, ok := s.consumePairToken(c, req.Token)
+	preset, presetRole, ok := s.consumePairTokenWithRole(c, req.Token)
 	if !ok {
 		s.securityEvent(c, "gate-pair-rejected", "gate", "warning")
 		failure(c, 403, "pair_token_invalid")
 		return
+	}
+	reqRole := strings.TrimSpace(req.Role)
+	if presetRole != "" && reqRole != "" && contracts.EffectiveGateRole(reqRole) != contracts.EffectiveGateRole(presetRole) {
+		s.securityEvent(c, "gate-pair-role-mismatch", "gate", "warning")
+		failure(c, 403, "pair_role_mismatch")
+		return
+	}
+	role := contracts.EffectiveGateRole(presetRole)
+	if presetRole == "" {
+		role = contracts.EffectiveGateRole(reqRole)
 	}
 	name := strings.TrimSpace(req.Name)
 	if preset != "" {
@@ -85,8 +116,8 @@ func (s *Server) agentPair(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback()
-	g, err := tx.Gate.Create().SetName(name).SetPublicKey(req.PublicKey).Save(ctx)
-	if err == nil {
+	g, err := tx.Gate.Create().SetName(name).SetPublicKey(req.PublicKey).SetRole(gate.Role(role)).Save(ctx)
+	if err == nil && role == contracts.GateRoleGate {
 		_, err = s.directExit(ctx, tx.Client(), g.ID)
 	}
 	if err == nil {

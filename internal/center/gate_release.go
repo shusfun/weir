@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/fetch"
@@ -45,64 +44,90 @@ func releaseAssetName(version, arch string) string {
 
 var (
 	errReleaseDownloading = errors.New("程序仍在下载，稍后重试")
-	gateProgramWait       = 15 * time.Second
 )
 
-// gateProgram 返回给某架构 Gate 用的、与中心同版本的程序路径与摘要。
-// 同架构直接用中心自己；不同架构从 GitHub Release 取对应包，按官方摘要与包内 SHA256SUMS 校验后缓存。
-// 开发构建没有对应发布，只能给同架构的 Gate。
-func (s *Server) gateProgram(ctx context.Context, arch string) (string, string, error) {
+func (s *Server) cachedGateProgram(arch string) (bin, sha string, size int64, ready bool, err error) {
 	if arch != "amd64" && arch != "arm64" {
-		return "", "", errors.New("不支持的架构")
+		return "", "", 0, false, errors.New("不支持的架构")
 	}
 	if runtime.GOOS == "linux" && runtime.GOARCH == arch {
-		return selfSHA256()
+		exe, sum, err := selfSHA256()
+		if err != nil {
+			return "", "", 0, false, err
+		}
+		st, err := os.Stat(exe)
+		if err != nil {
+			return "", "", 0, false, err
+		}
+		return exe, sum, st.Size(), true, nil
 	}
 	if !buildinfo.Release() {
-		return "", "", errors.New("开发构建只能提供与中心同架构的程序")
+		return "", "", 0, false, errors.New("开发构建只能提供与中心同架构的程序")
 	}
 	dir := filepath.Join(s.dataDir(), "releases", buildinfo.Version, arch)
-	bin := filepath.Join(dir, "weir")
-	if sum, err := os.ReadFile(bin + ".sha256"); err == nil {
-		if got, _ := fileSHA256(bin); got == strings.TrimSpace(string(sum)) {
-			return bin, got, nil
+	bin = filepath.Join(dir, "weir")
+	if sumBytes, err := os.ReadFile(bin + ".sha256"); err == nil {
+		want := strings.ToLower(strings.TrimSpace(string(sumBytes)))
+		if validTraceHex(want, 64) {
+			if got, err := fileSHA256(bin); err == nil && got == want {
+				if st, err := os.Stat(bin); err == nil && st.Mode().IsRegular() {
+					return bin, got, st.Size(), true, nil
+				}
+			}
 		}
 	}
-	id := "gate-release:" + buildinfo.Version + ":" + arch
-	trace := requestID()
-	if t, ok := ctx.Value(httpTraceKey{}).(httpTrace); ok {
-		trace = t.ID
+	return bin, "", 0, false, nil
+}
+
+// ensurePreparedGateProgram 检查或异步准备给定架构与中心同版本的二进制程序，
+// 未就绪时立即返回 errAssetPreparing（不阻塞 15s、不占分发槽）。
+func (s *Server) ensurePreparedGateProgram(ctx context.Context, arch string) (string, string, int64, error) {
+	bin, sum, size, ready, err := s.cachedGateProgram(arch)
+	if err != nil {
+		return "", "", 0, err
 	}
-	s.jobs.StartWith(jobSpec{ID: id, Kind: "gate-release", Title: "Weir " + buildinfo.Version + "（" + arch + "）", Trace: trace}, func(bg context.Context, run JobRun) (map[string]any, error) {
-		return nil, s.downloadRelease(bg, run, buildinfo.Version, arch, dir)
+	if ready {
+		return bin, sum, size, nil
+	}
+	dir := filepath.Dir(bin)
+	version := buildinfo.Version
+	err = s.ensurePreparedAsset(ctx, "", bin, func(bgCtx context.Context, partPath string) error {
+		return s.prepareReleaseBinary(bgCtx, version, arch, dir, partPath)
 	})
-	wctx, cancel := context.WithTimeout(ctx, gateProgramWait)
-	defer cancel()
-	j, _ := s.jobs.Wait(wctx, id)
-	if j.Status != jobDone {
-		if j.Error != "" {
-			return "", "", errors.New(j.Error)
-		}
-		if err := ctx.Err(); err != nil {
-			return "", "", err
-		}
+	if err != nil {
+		return "", "", 0, err
+	}
+	_, sum, size, ready, err = s.cachedGateProgram(arch)
+	if err != nil {
+		return "", "", 0, err
+	}
+	if !ready {
+		return "", "", 0, errAssetPreparing
+	}
+	return bin, sum, size, nil
+}
+
+// gateProgram 返回给某架构 Gate 用的、与中心同版本的程序路径与摘要。
+// 同架构直接用中心自己；异构未就绪时触发后台准备并立即返回 errReleaseDownloading。
+func (s *Server) gateProgram(ctx context.Context, arch string) (string, string, error) {
+	bin, sum, _, err := s.ensurePreparedGateProgram(ctx, arch)
+	if errors.Is(err, errAssetPreparing) {
 		return "", "", errReleaseDownloading
 	}
-	sum, err := fileSHA256(bin)
 	return bin, sum, err
 }
 
-// downloadRelease 下载并校验一个 Weir 发布包，把其中的 weir 与 install.sh 放进 dir。
-func (s *Server) downloadRelease(ctx context.Context, run JobRun, version, arch, dir string) error {
+// prepareReleaseBinary 下载并校验一个 Weir 发布包，写 install.sh、weir.sha256，并把 weir 写入 partPath。
+func (s *Server) prepareReleaseBinary(ctx context.Context, version, arch, dir, partPath string) error {
 	s.releaseFilesMu.Lock()
 	defer s.releaseFilesMu.Unlock()
-	s.pruneReleaseCache(ctx, &run)
+	s.pruneReleaseCache(ctx, nil)
 	name := releaseAssetName(version, arch)
 	archive := filepath.Join(s.dataDir(), "releases", ".downloads", name)
 	if err := releasefiles.DownloadDir(filepath.Dir(archive), name); err != nil {
 		return err
 	}
-	if err := s.fetchWeirPackage(ctx, run, version, arch, archive); err != nil {
+	if err := s.fetchWeirPackage(ctx, JobRun{}, version, arch, archive); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(archive)
@@ -118,20 +143,20 @@ func (s *Server) downloadRelease(ctx context.Context, run JobRun, version, arch,
 		return err
 	}
 	defer root.Close()
-	for _, f := range []string{"weir", "install.sh"} {
-		if err = writeCachedFile(root, f, files[f], 0o755); err != nil {
-			return err
-		}
+	if err = writeCachedFile(root, "install.sh", files["install.sh"], 0o755); err != nil {
+		return err
 	}
 	sum := sha256.Sum256(files["weir"])
 	if err = writeCachedFile(root, "weir.sha256", []byte(hex.EncodeToString(sum[:])), 0o644); err != nil {
 		return err
 	}
-	if err = os.Remove(archive); err != nil {
-		run.Log("WARN release download cleanup: " + err.Error())
+	if err = os.WriteFile(partPath, files["weir"], 0o755); err != nil {
+		return err
 	}
-	s.pruneReleaseCache(ctx, &run)
-	run.Log("已校验并缓存 " + name)
+	if err = os.Remove(archive); err != nil {
+		log.Printf("WARN release download cleanup: %v", err)
+	}
+	s.pruneReleaseCache(ctx, nil)
 	return nil
 }
 
@@ -220,7 +245,17 @@ func (s *Server) fetchWeirPackage(ctx context.Context, run JobRun, version, arch
 	}
 	const max = 256 << 20
 	relay := s.relaySources(gh, sources, asset.URL, want, asset.Size, max)
-	return run.Download(ctx, fetch.Request{URLs: urls, Sources: relay, Dest: dest, SHA256: want, MaxSize: max, HTTP: s.githubClientHTTP()})
+	req := fetch.Request{URLs: urls, Sources: relay, Dest: dest, SHA256: want, MaxSize: max, HTTP: s.githubClientHTTP()}
+	if run.m != nil {
+		return run.Download(ctx, req)
+	}
+	client, err := s.pacedHTTPClient(ctx, s.githubClientHTTP())
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	req.HTTP = client
+	return fetch.Download(ctx, req)
 }
 
 // verifiedPackage 见 ghrelease.VerifiedPackage。

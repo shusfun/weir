@@ -209,6 +209,9 @@ func (h *Helper) prepareFirewall(ctx context.Context, plan *contracts.FirewallPl
 	if plan == nil {
 		return noop, nil
 	}
+	if h.isScout() {
+		return noop, errors.New("scout role cannot apply firewall rules")
+	}
 	if err := plan.Validate(); err != nil {
 		return noop, err
 	}
@@ -306,6 +309,9 @@ func (h *Helper) persistFirewall(plan *contracts.FirewallPlan) error {
 func (h *Helper) bootFirewall() error {
 	if h.disabled() {
 		return errGateRevoked
+	}
+	if h.isScout() {
+		return nil
 	}
 	b, err := os.ReadFile(h.firewallPlanPath())
 	if os.IsNotExist(err) {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/shusfun/weir/internal/fetch"
 	"github.com/shusfun/weir/internal/ghrelease"
+	"github.com/shusfun/weir/internal/netbudget"
 )
 
 const maxDownload = 200 << 20
@@ -72,10 +73,45 @@ type Fetcher struct {
 	// 参数是 GitHub 原地址、官方摘要、GitHub 给出的大小与上限。
 	Relay func(raw, sha256 string, size, maxSize int64) []fetch.Source
 	Cache Cache
+	Pacer *netbudget.Pacer
 	// Progress / Step / Log 接收下载进度、当前阶段与日志（可为空）。
 	Progress func(fetch.Progress)
 	Step     func(string)
 	Log      func(string)
+}
+
+type pacerContextKey struct{}
+
+// WithPacer 将共享带宽 Pacer 绑定到 context，供内核下载共享。
+func WithPacer(ctx context.Context, p *netbudget.Pacer) context.Context {
+	if p == nil || ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pacerContextKey{}, p)
+}
+
+// PacerFromContext 读取绑定到 context 的共享带宽 Pacer。
+func PacerFromContext(ctx context.Context) *netbudget.Pacer {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(pacerContextKey{}).(*netbudget.Pacer)
+	return p
+}
+
+func (f Fetcher) downloadHTTPClient(ctx context.Context) *http.Client {
+	base := f.HTTP
+	if base == nil {
+		base = &http.Client{}
+	}
+	p := f.Pacer
+	if p == nil {
+		p = PacerFromContext(ctx)
+	}
+	if p != nil {
+		return p.Client(base)
+	}
+	return base
 }
 
 func (f Fetcher) step(s string) {
@@ -189,24 +225,25 @@ func (f Fetcher) Fetch(ctx context.Context, kernel, version, arch string) (strin
 		relay = f.Relay(asset.URL, want, asset.Size, maxDownload)
 	}
 	dest := filepath.Join(f.Cache.Dir, ".downloads", name)
-	err = fetch.Download(ctx, fetch.Request{URLs: urls, Sources: relay, Dest: dest, SHA256: want, MaxSize: maxDownload, HTTP: f.HTTP, OnProgress: f.Progress, OnStep: f.Step, Log: f.Log})
-	if err != nil {
-		return "", err
-	}
-	f.step("解压并写入缓存")
-	archive, err := os.ReadFile(dest)
-	if err != nil {
-		return "", err
-	}
-	binary, err := src.extract(archive, version, arch)
-	if err != nil {
-		return "", err
-	}
-	sum, err := f.Cache.Put(kernel, version, arch, binary)
-	if err == nil {
-		_ = os.Remove(dest)
-	}
-	return sum, err
+	return doSingleflightKernel(ctx, f.Cache.Dir, want, func(runCtx context.Context) (string, error) {
+		if err := fetch.Download(runCtx, fetch.Request{URLs: urls, Sources: relay, Dest: dest, SHA256: want, MaxSize: maxDownload, HTTP: f.downloadHTTPClient(runCtx), OnProgress: f.Progress, OnStep: f.Step, Log: f.Log}); err != nil {
+			return "", err
+		}
+		f.step("解压并写入缓存")
+		archive, err := os.ReadFile(dest)
+		if err != nil {
+			return "", err
+		}
+		binary, err := src.extract(archive, version, arch)
+		if err != nil {
+			return "", err
+		}
+		sum, err := f.Cache.Put(kernel, version, arch, binary)
+		if err == nil {
+			_ = os.Remove(dest)
+		}
+		return sum, err
+	})
 }
 
 func fromZip(archive []byte, name string) ([]byte, error) {

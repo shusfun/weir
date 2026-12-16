@@ -4,13 +4,15 @@
  * 减少动态效果由 theme.css 的全局规则统一压到 1ms，JS 动效另行读取 prefersReducedMotion()。
  */
 @layer components {
+  .weir-button-busy-sizer { visibility: hidden; pointer-events: none; user-select: none; }
+  .weir-button-busy-sizer::after { content: attr(data-busy-text); }
   .weir-action-content { display: inline-grid; align-items: center; justify-items: center; gap: inherit; }
-  .weir-action-content > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: inherit; opacity: 0; transform: scale(.65); pointer-events: none; transition: opacity var(--weir-fast) var(--weir-ease), transform var(--weir-mid) var(--weir-spring); }
+  .weir-action-content > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: inherit; visibility: hidden; opacity: 0; transform: scale(.65); pointer-events: none; transition: opacity var(--weir-fast) var(--weir-ease), transform var(--weir-mid) var(--weir-spring); }
   .weir-action-content[data-state="idle"] > .weir-action-rest,
   .weir-action-content[data-state="busy"] > .weir-action-busy,
   .weir-action-content[data-state="ok"] > .weir-action-ok,
   .weir-action-content[data-state="warn"] > .weir-action-warn,
-  .weir-action-content[data-state="error"] > .weir-action-error { opacity: 1; transform: scale(1); }
+  .weir-action-content[data-state="error"] > .weir-action-error { visibility: visible; opacity: 1; transform: scale(1); }
   .weir-action-ok { color: var(--weir-ok-ink); }
   .weir-action-warn { color: var(--weir-warn-ink); }
   .weir-action-error { color: var(--weir-bad-ink); }

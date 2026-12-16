@@ -91,6 +91,7 @@
     }
   ],
   "log": {
+    "access": "none",
     "loglevel": "warning"
   },
   "observatory": {
