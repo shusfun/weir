@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -71,7 +72,8 @@ func edgePoolPolicyFromEnt(p *ent.EdgePool) contracts.EdgePoolPolicy {
 	return contracts.EdgePoolPolicy{
 		TopK:            p.TopK,
 		ExploreRatioPct: p.ExploreRatioPct,
-		ShadowMinUsers:  p.ShadowMinUsers,
+		MinUsers:        p.MinUsers,
+		MinGoodputBps:   p.MinGoodputBps,
 		AutoPromote:     p.AutoPromote,
 		AutoQuarantine:  p.AutoQuarantine,
 	}
@@ -155,7 +157,8 @@ func (s *Server) buildEdgePoolViews(ctx context.Context, db *ent.Client, pools [
 			"position":          p.Position,
 			"top_k":             policy.TopK,
 			"explore_ratio_pct": policy.ExploreRatioPct,
-			"shadow_min_users":  policy.ShadowMinUsers,
+			"min_users":         policy.MinUsers,
+			"min_goodput_bps":   policy.MinGoodputBps,
 			"auto_promote":      policy.AutoPromote,
 			"auto_quarantine":   policy.AutoQuarantine,
 			"policy":            policy,
@@ -210,29 +213,7 @@ func (s *Server) getEdgePool(c *gin.Context) {
 }
 
 func normalizeEdgeAddr(raw string) string {
-	v := strings.TrimSpace(raw)
-	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
-		v = strings.TrimSuffix(strings.TrimPrefix(v, "["), "]")
-	}
-	if ip := net.ParseIP(v); ip != nil {
-		if publicAddr(ip) {
-			return ip.String()
-		}
-		return ""
-	}
-	if strings.ContainsAny(v, "/:@?#[]") {
-		return ""
-	}
-	v = normalizePublicHost(v)
-	if net.ParseIP(v) != nil || v == "" {
-		return ""
-	}
-	for _, label := range strings.Split(v, ".") {
-		if !cfDNSLabel(label) {
-			return ""
-		}
-	}
-	return v
+	return contracts.NormalizeEdgeAddr(raw)
 }
 
 func validEdgeCandidateAddr(raw string) (string, bool) {
@@ -274,7 +255,8 @@ type edgePoolRequest struct {
 	Revision        *int                  `json:"revision"`
 	TopK            *int                  `json:"top_k"`
 	ExploreRatioPct *int                  `json:"explore_ratio_pct"`
-	ShadowMinUsers  *int                  `json:"shadow_min_users"`
+	MinUsers        *int                  `json:"min_users"`
+	MinGoodputBps   *int64                `json:"min_goodput_bps"`
 	AutoPromote     *bool                 `json:"auto_promote"`
 	AutoQuarantine  *bool                 `json:"auto_quarantine"`
 	Candidates      *[]edgeCandidateInput `json:"candidates"`
@@ -287,8 +269,11 @@ func applyPoolPolicyPatch(base contracts.EdgePoolPolicy, req edgePoolRequest) (c
 	if req.ExploreRatioPct != nil {
 		base.ExploreRatioPct = *req.ExploreRatioPct
 	}
-	if req.ShadowMinUsers != nil {
-		base.ShadowMinUsers = *req.ShadowMinUsers
+	if req.MinUsers != nil {
+		base.MinUsers = *req.MinUsers
+	}
+	if req.MinGoodputBps != nil {
+		base.MinGoodputBps = *req.MinGoodputBps
 	}
 	if req.AutoPromote != nil {
 		base.AutoPromote = *req.AutoPromote
@@ -343,7 +328,8 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 				SetPosition(pos).
 				SetTopK(policy.TopK).
 				SetExploreRatioPct(policy.ExploreRatioPct).
-				SetShadowMinUsers(policy.ShadowMinUsers).
+				SetMinUsers(policy.MinUsers).
+				SetMinGoodputBps(policy.MinGoodputBps).
 				SetAutoPromote(policy.AutoPromote).
 				SetAutoQuarantine(policy.AutoQuarantine).
 				Save(ctx)
@@ -453,7 +439,8 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 			SetPosition(pos).
 			SetTopK(policy.TopK).
 			SetExploreRatioPct(policy.ExploreRatioPct).
-			SetShadowMinUsers(policy.ShadowMinUsers).
+			SetMinUsers(policy.MinUsers).
+			SetMinGoodputBps(policy.MinGoodputBps).
 			SetAutoPromote(policy.AutoPromote).
 			SetAutoQuarantine(policy.AutoQuarantine).
 			AddRevision(1).
@@ -645,9 +632,16 @@ func (s *Server) createEdgeCandidate(c *gin.Context) {
 		failInternal(c, 500, "create_candidate_failed", err)
 		return
 	}
-	if err := s.afterEdgePoolMutation(ctx, poolID); err != nil {
-		failInternal(c, 500, "edge_pool_sync_failed", err)
-		return
+	if created.State == edgecandidate.StateProposed {
+		if err := s.bumpEdgePoolGateConfigs(ctx, poolID); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
+	} else {
+		if err := s.afterEdgePoolMutation(ctx, poolID); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
 	}
 	s.audit(c, "edge_candidate.create", fmt.Sprintf("edge_pool:%d:cand:%s", poolID, created.Code), "ok")
 	c.JSON(200, edgeCandidateDTO(created))
@@ -778,9 +772,16 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 		failInternal(c, 500, "update_candidate_failed", err)
 		return
 	}
-	if err := s.afterEdgePoolMutation(ctx, poolID); err != nil {
-		failInternal(c, 500, "edge_pool_sync_failed", err)
-		return
+	if updated.State == edgecandidate.StateProposed {
+		if err := s.bumpEdgePoolGateConfigs(ctx, poolID); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
+	} else {
+		if err := s.afterEdgePoolMutation(ctx, poolID); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
 	}
 	s.audit(c, "edge_candidate.update", fmt.Sprintf("edge_pool:%d:cand:%s", poolID, updated.Code), "ok")
 	c.JSON(200, edgeCandidateDTO(updated))
@@ -807,6 +808,7 @@ func (s *Server) deleteEdgeCandidate(c *gin.Context) {
 		expectedRev = v
 	}
 	ctx := c.Request.Context()
+	var deletedState edgecandidate.State
 	var status int
 	var errCode string
 	err = s.withEntTx(ctx, func(tx *ent.Tx) error {
@@ -830,6 +832,7 @@ func (s *Server) deleteEdgeCandidate(c *gin.Context) {
 			}
 			return err
 		}
+		deletedState = cand.State
 		n, err := tx.EdgePool.Update().Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(p.Revision)).AddRevision(1).Save(ctx)
 		if err != nil {
 			return err
@@ -848,9 +851,16 @@ func (s *Server) deleteEdgeCandidate(c *gin.Context) {
 		failInternal(c, 500, "delete_candidate_failed", err)
 		return
 	}
-	if err := s.afterEdgePoolMutation(ctx, poolID); err != nil {
-		failInternal(c, 500, "edge_pool_sync_failed", err)
-		return
+	if deletedState == edgecandidate.StateProposed {
+		if err := s.bumpEdgePoolGateConfigs(ctx, poolID); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
+	} else {
+		if err := s.afterEdgePoolMutation(ctx, poolID); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
 	}
 	s.audit(c, "edge_candidate.delete", fmt.Sprintf("edge_pool:%d:cand:%s", poolID, code), "ok")
 	c.Status(204)
@@ -1020,10 +1030,18 @@ func (s *Server) bumpEdgePoolGates(ctx context.Context, poolID int) error {
 	return s.bumpGates(ctx, gateIDs)
 }
 
+func (s *Server) bumpEdgePoolGateConfigs(ctx context.Context, poolID int) error {
+	return s.bumpEdgePoolGates(context.WithoutCancel(ctx), poolID)
+}
+
+func (s *Server) invalidateEdgePoolSubCache(ctx context.Context) error {
+	return s.Store.InvalidateSubscriptionCache(context.WithoutCancel(ctx))
+}
+
 func (s *Server) afterEdgePoolMutation(ctx context.Context, poolID int) error {
 	cleanup := context.WithoutCancel(ctx)
-	err := s.Store.InvalidateSubscriptionCache(cleanup)
-	err = errors.Join(err, s.bumpEdgePoolGates(cleanup, poolID))
+	err := s.invalidateEdgePoolSubCache(cleanup)
+	err = errors.Join(err, s.bumpEdgePoolGateConfigs(cleanup, poolID))
 	return err
 }
 
@@ -1103,7 +1121,9 @@ func (s *Server) deleteEdgePool(c *gin.Context) {
 		failInternal(c, 500, "delete_edge_pool_failed", err)
 		return
 	}
-	_ = s.Store.InvalidateSubscriptionCache(context.WithoutCancel(ctx))
+	cleanup := context.WithoutCancel(ctx)
+	_ = s.Store.KV.Del(cleanup, edgeNoSpareAlertKey(id))
+	_ = s.Store.InvalidateSubscriptionCache(cleanup)
 	s.audit(c, "edge_pool.delete", "edge_pool:"+itoa(id), "ok")
 	c.Status(204)
 }
@@ -1152,7 +1172,7 @@ func bumpEdgePoolRevisions(ctx context.Context, db *ent.Client, ids ...int) erro
 			continue
 		}
 		seen[id] = true
-	if err := db.EdgePool.UpdateOneID(id).AddRevision(1).Exec(ctx); err != nil {
+		if err := db.EdgePool.UpdateOneID(id).AddRevision(1).Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -1171,6 +1191,9 @@ func validateNodeEdge(ctx context.Context, db *ent.Client, n *ent.Node) error {
 	}
 	if !supportsNodeEdge(n) {
 		return errors.New("edge_unsupported_transport")
+	}
+	if mode == "edge+direct" && nodeEdgeDirectRootForbidden(n) {
+		return errors.New("edge_direct_root_path_forbidden")
 	}
 	if !isCFEdgePort(nodePort(n)) {
 		return errors.New("edge_invalid_port")
@@ -1204,6 +1227,75 @@ func validateNodeEdge(ctx context.Context, db *ent.Client, n *ent.Node) error {
 	return nil
 }
 
+func nodeEdgeOrigTransport(n *ent.Node) (origPath, origServiceName string) {
+	if n == nil {
+		return "", ""
+	}
+	switch n.Network {
+	case contracts.EdgeTransportWS:
+		origPath = firstNonEmpty(strings.TrimSpace(nodeSetting(n.Settings, "ws_path")), "/")
+	case contracts.EdgeTransportHTTPUpgrade:
+		origPath = firstNonEmpty(strings.TrimSpace(nodeSetting(n.Settings, "httpupgrade_path")), strings.TrimSpace(nodeSetting(n.Settings, "ws_path")), "/")
+	case contracts.EdgeTransportXHTTP:
+		origPath = firstNonEmpty(strings.TrimSpace(nodeSetting(n.Settings, "xhttp_path")), "/")
+	case contracts.EdgeTransportGRPC:
+		origServiceName = firstNonEmpty(strings.TrimSpace(nodeSetting(n.Settings, "grpc_service_name")), "weir")
+	}
+	return origPath, origServiceName
+}
+
+func nodeEdgeDirectRootForbidden(n *ent.Node) bool {
+	if n == nil || effectiveEdgeMode(n.EdgeMode) != "edge+direct" {
+		return false
+	}
+	switch n.Network {
+	case contracts.EdgeTransportWS, contracts.EdgeTransportHTTPUpgrade, contracts.EdgeTransportXHTTP:
+		origPath, _ := nodeEdgeOrigTransport(n)
+		if i := strings.IndexAny(origPath, "?#"); i >= 0 {
+			origPath = origPath[:i]
+		}
+		origPath = strings.TrimSpace(origPath)
+		if origPath == "" {
+			return true
+		}
+		if !strings.HasPrefix(origPath, "/") {
+			origPath = "/" + origPath
+		}
+		return path.Clean(origPath) == "/"
+	default:
+		return false
+	}
+}
+
+// nodeHasEffectiveDirectRoute 是中心配置下发、订阅输出、实测、对象状态与观测判断直连回源是否实际可用的唯一真源。
+// 非优选（off）返回 true；edge+direct 仅在非根路径时返回 true；其余（包括尚未绑定入口池的纯 edge 模式）一律返回 false。
+func nodeHasEffectiveDirectRoute(n *ent.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch effectiveEdgeMode(n.EdgeMode) {
+	case "off":
+		return true
+	case "edge+direct":
+		return !nodeEdgeDirectRootForbidden(n)
+	default:
+		return false
+	}
+}
+
+// effectiveAutoTransitionEdgeMode 返回自动升降级评估应采信的节点边缘模式：
+// 被跳过直连路由的存量根路径 edge+direct 节点在隔离保护上等价于 "edge"，防止误删池内最后一条可用活跃候选。
+func effectiveAutoTransitionEdgeMode(n *ent.Node) string {
+	if n == nil {
+		return "off"
+	}
+	mode := effectiveEdgeMode(n.EdgeMode)
+	if mode == "edge+direct" && nodeEdgeDirectRootForbidden(n) {
+		return "edge"
+	}
+	return mode
+}
+
 func (s *Server) nodeEdgePool(ctx context.Context, n *ent.Node) (*ent.EdgePool, error) {
 	if !hasNodeEdgePool(n) {
 		return nil, nil
@@ -1221,23 +1313,101 @@ func (s *Server) nodeEdgeCandidates(ctx context.Context, poolID int) ([]*ent.Edg
 		All(ctx)
 }
 
-func nodeEdgeDial(n *ent.Node, g *ent.Gate, cand *ent.EdgeCandidate, linkTag string) subscriptionDial {
-	host := normalizeEdgeAddr(nodeSetting(n.Settings, "cdn_host"))
+// nodeEdgeDialWithSalt 使用全中心盐与 contracts.EdgeCandidateRoutePrefix 生成拨号参数；
+// 仅当真正经由 EdgeFront 优选候选回源（cand != nil）时剥离自签指纹并派生不透明前缀，
+// 普通非优选节点（edge_mode == "off"）绝不覆写 SNI/Host 也不剥离自签证书指纹。
+func nodeEdgeDialWithSalt(salt string, n *ent.Node, g *ent.Gate, cand *ent.EdgeCandidate, linkTag string) (subscriptionDial, error) {
 	server := ""
 	if cand != nil {
 		server = cand.Addr
 	} else if g != nil {
 		server = g.PublicHost
 	}
-	d := subscriptionDial{server: server, sni: host, host: host, stripPin: true}
-	if cand != nil && linkTag != "" {
-		if n.Network == "grpc" {
-			d.serviceName = fmt.Sprintf("w-%d-%s-%s", n.ID, cand.Code, linkTag)
-		} else {
-			d.path = fmt.Sprintf("/w/%d/%s/%s", n.ID, cand.Code, linkTag)
-		}
+	if cand == nil && effectiveEdgeMode(n.EdgeMode) == "off" {
+		return subscriptionDial{server: server}, nil
 	}
-	return d
+	host := normalizeEdgeAddr(nodeSetting(n.Settings, "cdn_host"))
+	d := subscriptionDial{server: server, sni: host, host: host, stripPin: cand != nil}
+	if cand == nil {
+		return d, nil
+	}
+	pathPrefix, linkTagPrefix := contracts.EdgeCandidateRoutePrefix(salt, int64(n.ID), cand.Code, n.Network)
+	if n.Network == contracts.EdgeTransportGRPC {
+		if linkTagPrefix == "" {
+			return subscriptionDial{}, fmt.Errorf("无法派生 gRPC 优选路由前缀")
+		}
+		if linkTag != "" {
+			d.serviceName = linkTagPrefix + linkTag
+		} else {
+			d.serviceName = strings.TrimSuffix(linkTagPrefix, "-")
+		}
+		return d, nil
+	}
+	if pathPrefix == "" {
+		return subscriptionDial{}, fmt.Errorf("无法派生优选路径前缀")
+	}
+	if linkTag != "" {
+		d.path = pathPrefix + "/" + linkTag
+	} else {
+		d.path = pathPrefix + "/"
+	}
+	return d, nil
+}
+
+const edgeScoreMaxAge = 24 * time.Hour
+
+func edgeScoreFreshAt(sc *ent.EdgeScore, now time.Time) bool {
+	if sc == nil || sc.ComputedAt.IsZero() {
+		return false
+	}
+	return now.Sub(sc.ComputedAt) <= edgeScoreMaxAge
+}
+
+// edgeScoreProjection 是 EdgeScore 向控制台与 AI/dsh 导出的唯一隐私过滤投影结构。
+type edgeScoreProjection struct {
+	KAnonReady           bool
+	SourceBucketID       string
+	DistinctUsers        *int
+	TrafficConns         *int64
+	Reachability         *float64
+	GoodputP50Bps        *float64
+	LowGoodputRatio      *float64
+	ErrRate              *float64
+	LocalProbeOKRate     *float64
+	LocalProbeGoodputBps *float64
+	OriginCheckOK        *bool
+	CompositeScore       *float64
+}
+
+// projectEdgeScore 为所有内部/外部视图统一执行 24 小时新鲜度校验与 k-匿名分层：
+// 超过 24 小时未重新物化的评分视作失效返回空；forModel=true 时严格要求当前桶自带原生 k-匿名（SourceBucketID==BucketID）且永不暴露 distinct_users；
+// 管理后台视图（forModel=false）保留新鲜观测并附 k_anon_ready 字段。
+func projectEdgeScore(sc *ent.EdgeScore, forModel bool) edgeScoreProjection {
+	if sc == nil || !edgeScoreFreshAt(sc, time.Now().UTC()) {
+		return edgeScoreProjection{}
+	}
+	if forModel && (!sc.KAnonReady || sc.BucketID == "" || sc.SourceBucketID != sc.BucketID) {
+		return edgeScoreProjection{KAnonReady: false}
+	}
+	tc := sc.TrafficConns
+	p := edgeScoreProjection{
+		KAnonReady:           sc.KAnonReady,
+		SourceBucketID:       sc.SourceBucketID,
+		TrafficConns:         &tc,
+		Reachability:         sc.Reachability,
+		GoodputP50Bps:        sc.GoodputP50Bps,
+		LowGoodputRatio:      sc.LowGoodputRatio,
+		ErrRate:              sc.ErrRate,
+		LocalProbeOKRate:     sc.LocalProbeOkRate,
+		LocalProbeGoodputBps: sc.LocalProbeGoodputBps,
+		OriginCheckOK:        sc.OriginCheckOk,
+		CompositeScore:       sc.CompositeScore,
+	}
+	if !forModel {
+		du := sc.DistinctUsers
+		p.DistinctUsers = &du
+	}
+	return p
 }
 
 func (s *Server) attachEdgeView(ctx context.Context, n *ent.Node, v gin.H) {
@@ -1315,6 +1485,11 @@ func candidateProbeView(res *nodeTestResult) (status string, latency *int64, bps
 func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 	v["edge_mode"], v["edge_pool_id"], v["edge_pool_name"] = effectiveEdgeMode(n.EdgeMode), n.EdgePoolID, ""
 	v["edge_candidates"] = []gin.H{}
+	if nodeEdgeDirectRootForbidden(n) {
+		v["edge_direct_warning"] = "edge_direct_root_path_skipped"
+	} else {
+		v["edge_direct_warning"] = ""
+	}
 	pool, err := r.edgePool(n)
 	if err != nil || pool == nil {
 		return
@@ -1329,47 +1504,41 @@ func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 	for _, c := range cands {
 		dto := edgeCandidateDTO(c)
 		status, latency, bps, why, at := candidateProbeView(r.loadCandidateNodeTest(n, c))
-		var reach, goodput, errRate, composite *float64
-		var distinctUsers *int
-		var sourceBucket string
-		if sc := scores[c.Code]; sc != nil {
-			reach = sc.Reachability
-			goodput = sc.GoodputP50Bps
-			errRate = sc.ErrRate
-			composite = sc.CompositeScore
-			du := sc.DistinctUsers
-			distinctUsers = &du
-			sourceBucket = sc.SourceBucketID
-		}
+		proj := projectEdgeScore(scores[c.Code], false)
 		items = append(items, gin.H{
-			"id":               dto.ID,
-			"pool_id":          dto.PoolID,
-			"code":             dto.Code,
-			"addr":             dto.Addr,
-			"label":            dto.Label,
-			"state":            dto.State,
-			"source":           dto.Source,
-			"colo_hint":        dto.ColoHint,
-			"priority":         dto.Priority,
-			"quarantine_count": dto.QuarantineCount,
-			"recommend_retire": dto.RecommendRetire,
-			"last_state_at":    dto.LastStateAt,
-			"state_reason":     dto.StateReason,
-			"created_at":       dto.CreatedAt,
-			"probe_status":     status,
-			"probe_why":        why,
-			"probe_latency_ms": latency,
-			"probe_bps":        bps,
-			"probe_at":         at,
-			"reachability":     reach,
-			"goodput_p50_bps":  goodput,
-			"err_rate":         errRate,
-			"composite_score":  composite,
-			"distinct_users":   distinctUsers,
-			"source_bucket_id": sourceBucket,
+			"id":                      dto.ID,
+			"pool_id":                 dto.PoolID,
+			"code":                    dto.Code,
+			"addr":                    dto.Addr,
+			"label":                   dto.Label,
+			"state":                   dto.State,
+			"source":                  dto.Source,
+			"colo_hint":               dto.ColoHint,
+			"priority":                dto.Priority,
+			"quarantine_count":        dto.QuarantineCount,
+			"recommend_retire":        dto.RecommendRetire,
+			"last_state_at":           dto.LastStateAt,
+			"state_reason":            dto.StateReason,
+			"created_at":              dto.CreatedAt,
+			"probe_status":            status,
+			"probe_why":               why,
+			"probe_latency_ms":        latency,
+			"probe_bps":               bps,
+			"probe_at":                at,
+			"k_anon_ready":            proj.KAnonReady,
+			"traffic_conns":           proj.TrafficConns,
+			"reachability":            proj.Reachability,
+			"goodput_p50_bps":         proj.GoodputP50Bps,
+			"low_goodput_ratio":       proj.LowGoodputRatio,
+			"err_rate":                proj.ErrRate,
+			"local_probe_ok_rate":     proj.LocalProbeOKRate,
+			"local_probe_goodput_bps": proj.LocalProbeGoodputBps,
+			"origin_check_ok":         proj.OriginCheckOK,
+			"composite_score":         proj.CompositeScore,
+			"distinct_users":          proj.DistinctUsers,
+			"source_bucket_id":        proj.SourceBucketID,
 		})
 	}
-	v["edge_candidates"] = items
 	slices.SortStableFunc(items, func(a, b gin.H) int {
 		pa, _ := a["priority"].(int)
 		pb, _ := b["priority"].(int)
@@ -1380,4 +1549,5 @@ func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 		idb, _ := b["id"].(int)
 		return ida - idb
 	})
+	v["edge_candidates"] = items
 }

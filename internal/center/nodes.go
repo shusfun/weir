@@ -214,8 +214,14 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 	g, _ := r.gate(n.GateID)
 	choice := r.nodeChoice(n, g, nil)
 	state, why := r.nodeReadiness(n, g)
-	test := r.loadNodeTest(n)
-	reach, hasReach := r.loadReach(n.ID, n, g)
+	hasDirect := nodeHasEffectiveDirectRoute(n)
+	var test *nodeTestResult
+	var reach reachResult
+	var hasReach bool
+	if hasDirect {
+		test = r.loadNodeTest(n)
+		reach, hasReach = r.loadReach(n.ID, n, g)
+	}
 	view := gin.H{
 		"object_state": computeNodeObjectState(n, g, state, why, test, reach, hasReach, r.now),
 		"id":           n.ID, "gate_id": n.GateID, "role": string(n.Role), "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
@@ -246,9 +252,13 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 		view["ports"] = nodePorts(n, g)
 	}
 	view["probe_path"] = "direct"
-	if n.EdgeMode == "edge" {
+	if !hasDirect {
 		view["probe_path"] = "edge"
-		view["reach"] = reachResult{Status: "unknown", Why: "此节点仅通过优选入口提供服务，请查看各入口实测"}
+		whyText := "此节点仅通过优选入口提供服务，请查看各入口实测"
+		if nodeEdgeDirectRootForbidden(n) {
+			whyText = "此节点直连根路径已被跳过，仅通过优选入口提供服务，请查看各入口实测"
+		}
+		view["reach"] = reachResult{Status: "unknown", Why: whyText}
 	} else if hasReach {
 		view["reach"] = reach
 	} else {
@@ -261,12 +271,13 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 		r.server.tasks.note("node-rates", rateErr)
 		view["rate_error"] = "下载速度读取失败"
 	}
-	if test != nil && n.EdgeMode != "edge" {
+	if test != nil && hasDirect {
 		view["test"] = test
 	}
-	_, _, probeBps, probeWhy, _ := candidateProbeView(test)
-	if n.EdgeMode == "edge" && test == nil {
-		probeWhy = ""
+	var probeBps *float64
+	var probeWhy string
+	if hasDirect {
+		_, _, probeBps, probeWhy, _ = candidateProbeView(test)
 	}
 	view["probe_bps"] = probeBps
 	view["probe_why"] = probeWhy
@@ -562,8 +573,16 @@ func (r nodeViewReader) edgeScores(nodeID int) map[string]*ent.EdgeScore {
 	if r.snapshot != nil {
 		return r.snapshot.edgeScores[nodeID]
 	}
+	nowUTC := r.now.UTC()
+	if nowUTC.IsZero() {
+		nowUTC = time.Now().UTC()
+	}
 	rows, err := r.server.Store.Ent.EdgeScore.Query().
-		Where(edgescore.NodeIDEQ(nodeID), edgescore.BucketIDEQ(netbucket.BucketGlobal)).
+		Where(
+			edgescore.NodeIDEQ(nodeID),
+			edgescore.BucketIDEQ(netbucket.BucketGlobal),
+			edgescore.ComputedAtGTE(nowUTC.Add(-edgeScoreMaxAge)),
+		).
 		All(r.ctx)
 	if err != nil {
 		return nil
@@ -1991,7 +2010,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		warnings = append(warnings, "配置尚未下发，请重试应用")
 	}
 	if !req.SkipProbe {
-		if !hasNodeEdgePool(n) || n.EdgeMode == "edge+direct" {
+		if nodeHasEffectiveDirectRoute(n) {
 			if err = s.queueNodeProbe(ctx, n, c.GetInt("user_id")); err != nil {
 				warnings = append(warnings, "实测排队失败，请在节点详情重试")
 			}
@@ -2493,10 +2512,12 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	}
 	s.audit(c, "node.update", "node:"+itoa(n.ID), "ok")
 	if !isRelayNode(n) && (nodePort(n) != nodePort(previous) || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || n.EdgeMode != previous.EdgeMode || !reflect.DeepEqual(n.EdgePoolID, previous.EdgePoolID) || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID)) {
-		if n.Enabled && !req.SkipProbe {
+		if n.Enabled && !req.SkipProbe && nodeHasEffectiveDirectRoute(n) {
 			if e := s.queueNodeProbe(ctx, n, c.GetInt("user_id")); e != nil {
 				warnings = append(warnings, "实测排队失败，请在节点详情重试")
 			}
+		} else if !nodeHasEffectiveDirectRoute(n) {
+			s.clearNodePendingProbe(ctx, n.ID)
 		}
 		go s.checkAfterApplied(context.WithoutCancel(ctx), n.ID, g.ID)
 	}

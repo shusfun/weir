@@ -70,7 +70,7 @@ func iniNodes(links []string, target string, used map[string]bool) (lines, names
 		if err = json.Unmarshal([]byte(n.SettingsJSON), &s); err != nil {
 			return nil, nil, nil, err
 		}
-		if !supportedSubscriptionSettings(n.Protocol, s) || s.Network == "httpupgrade" || s.Network == "grpc" && !(target == "surge" && n.Protocol == "vless" && (s.TLS || s.Reality)) || (s.SPKI != "" || s.CertificatePin != "") && !(target == "surge" && s.CertificatePin != "") || s.Obfs != "" || s.CongestionControl != "" || s.ZeroRTT {
+		if !supportedSubscriptionSettings(n.Protocol, s) || s.Network == "httpupgrade" || s.Network == "xhttp" || s.UserAgent != "" || s.Network == "grpc" && !(target == "surge" && n.Protocol == "vless" && (s.TLS || s.Reality)) || (s.SPKI != "" || s.CertificatePin != "") && !(target == "surge" && s.CertificatePin != "") || s.Obfs != "" || s.CongestionControl != "" || s.ZeroRTT {
 			return nil, nil, nil, fmt.Errorf("unsupported INI protocol fields")
 		}
 		if s.Fingerprint != "" && target != "loon" || len(s.ALPN) > 1 && target != "surge" || len(s.ALPN) > 0 && target == "quanx" || s.Reality && target != "loon" && !(target == "surge" && n.Protocol == "vless") {

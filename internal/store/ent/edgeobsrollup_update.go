@@ -148,6 +148,27 @@ func (_u *EdgeObsRollupUpdate) AddTrafficConns(v int64) *EdgeObsRollupUpdate {
 	return _u
 }
 
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (_u *EdgeObsRollupUpdate) SetLowGoodputConns(v int64) *EdgeObsRollupUpdate {
+	_u.mutation.ResetLowGoodputConns()
+	_u.mutation.SetLowGoodputConns(v)
+	return _u
+}
+
+// SetNillableLowGoodputConns sets the "low_goodput_conns" field if the given value is not nil.
+func (_u *EdgeObsRollupUpdate) SetNillableLowGoodputConns(v *int64) *EdgeObsRollupUpdate {
+	if v != nil {
+		_u.SetLowGoodputConns(*v)
+	}
+	return _u
+}
+
+// AddLowGoodputConns adds value to the "low_goodput_conns" field.
+func (_u *EdgeObsRollupUpdate) AddLowGoodputConns(v int64) *EdgeObsRollupUpdate {
+	_u.mutation.AddLowGoodputConns(v)
+	return _u
+}
+
 // SetBytesDown sets the "bytes_down" field.
 func (_u *EdgeObsRollupUpdate) SetBytesDown(v int64) *EdgeObsRollupUpdate {
 	_u.mutation.ResetBytesDown()
@@ -326,6 +347,12 @@ func (_u *EdgeObsRollupUpdate) sqlSave(ctx context.Context) (_node int, err erro
 	if value, ok := _u.mutation.AddedTrafficConns(); ok {
 		_spec.AddField(edgeobsrollup.FieldTrafficConns, field.TypeInt64, value)
 	}
+	if value, ok := _u.mutation.LowGoodputConns(); ok {
+		_spec.SetField(edgeobsrollup.FieldLowGoodputConns, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedLowGoodputConns(); ok {
+		_spec.AddField(edgeobsrollup.FieldLowGoodputConns, field.TypeInt64, value)
+	}
 	if value, ok := _u.mutation.BytesDown(); ok {
 		_spec.SetField(edgeobsrollup.FieldBytesDown, field.TypeInt64, value)
 	}
@@ -485,6 +512,27 @@ func (_u *EdgeObsRollupUpdateOne) SetNillableTrafficConns(v *int64) *EdgeObsRoll
 // AddTrafficConns adds value to the "traffic_conns" field.
 func (_u *EdgeObsRollupUpdateOne) AddTrafficConns(v int64) *EdgeObsRollupUpdateOne {
 	_u.mutation.AddTrafficConns(v)
+	return _u
+}
+
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (_u *EdgeObsRollupUpdateOne) SetLowGoodputConns(v int64) *EdgeObsRollupUpdateOne {
+	_u.mutation.ResetLowGoodputConns()
+	_u.mutation.SetLowGoodputConns(v)
+	return _u
+}
+
+// SetNillableLowGoodputConns sets the "low_goodput_conns" field if the given value is not nil.
+func (_u *EdgeObsRollupUpdateOne) SetNillableLowGoodputConns(v *int64) *EdgeObsRollupUpdateOne {
+	if v != nil {
+		_u.SetLowGoodputConns(*v)
+	}
+	return _u
+}
+
+// AddLowGoodputConns adds value to the "low_goodput_conns" field.
+func (_u *EdgeObsRollupUpdateOne) AddLowGoodputConns(v int64) *EdgeObsRollupUpdateOne {
+	_u.mutation.AddLowGoodputConns(v)
 	return _u
 }
 
@@ -695,6 +743,12 @@ func (_u *EdgeObsRollupUpdateOne) sqlSave(ctx context.Context) (_node *EdgeObsRo
 	}
 	if value, ok := _u.mutation.AddedTrafficConns(); ok {
 		_spec.AddField(edgeobsrollup.FieldTrafficConns, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.LowGoodputConns(); ok {
+		_spec.SetField(edgeobsrollup.FieldLowGoodputConns, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedLowGoodputConns(); ok {
+		_spec.AddField(edgeobsrollup.FieldLowGoodputConns, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.BytesDown(); ok {
 		_spec.SetField(edgeobsrollup.FieldBytesDown, field.TypeInt64, value)

@@ -173,7 +173,6 @@ type planned struct {
 	BucketID               string
 	Source                 []Entry
 	Entries                []Entry
-	ShadowEntries          []Entry
 	Ranked                 []rankedEntry
 	Policy                 contracts.ProxyPolicy
 }
@@ -194,7 +193,6 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 	}
 	in := rankInput{}
 	var kept []Entry
-	var shadowKept []Entry
 	gates := map[int]*ent.Gate{}
 	poolCands := map[int]map[string]*ent.EdgeCandidate{}
 	entryGates := map[string]int{}
@@ -281,15 +279,11 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			if cand == nil || cand.Addr != e.Host {
 				continue
 			}
-			if e.Shadow {
-				if cand.State != edgecandidate.StateShadow {
-					continue
-				}
-			} else if cand.State != edgecandidate.StateActive {
+			if cand.State != edgecandidate.StateActive && cand.State != edgecandidate.StateShadow {
 				continue
 			}
 			h = s.edgeHealthOf(ctx, n, g, cand)
-		} else if n.EdgeMode == "edge" {
+		} else if !nodeHasEffectiveDirectRoute(n) {
 			continue
 		}
 		exitID := n.ExitID
@@ -317,10 +311,6 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			continue
 		}
 		e.Chained = ex.Kind != "freedom"
-		if e.Shadow {
-			shadowKept = append(shadowKept, e)
-			continue
-		}
 		if h.Status != "down" {
 			if pr, ok := s.loadExitProbe(ctx, exitOwner(exitID)); ok && !pr.OK {
 				h = nodeHealth{Status: "down", Why: "出口实测失败：" + firstNonEmpty(pr.Error, pr.Note)}
@@ -337,7 +327,7 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 	if err != nil {
 		return planned{}, err
 	}
-	p := planned{Policy: pol, Source: entries, ShadowEntries: shadowKept, InheritedGroupMinimums: groupInheritanceMinimums(u, pol)}
+	p := planned{Policy: pol, Source: entries, InheritedGroupMinimums: groupInheritanceMinimums(u, pol)}
 	for i, entry := range kept {
 		ranked[i].Auto = !entry.Chained && ranked[i].Health.Status != "down"
 		ranked[i].Deprioritized = priorities[entryGates[entry.Ref]]

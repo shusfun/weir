@@ -16,6 +16,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
@@ -407,20 +408,24 @@ func init() {
 	edgeobsrollupDescTrafficConns := edgeobsrollupFields[6].Descriptor()
 	// edgeobsrollup.DefaultTrafficConns holds the default value on creation for the traffic_conns field.
 	edgeobsrollup.DefaultTrafficConns = edgeobsrollupDescTrafficConns.Default.(int64)
+	// edgeobsrollupDescLowGoodputConns is the schema descriptor for low_goodput_conns field.
+	edgeobsrollupDescLowGoodputConns := edgeobsrollupFields[7].Descriptor()
+	// edgeobsrollup.DefaultLowGoodputConns holds the default value on creation for the low_goodput_conns field.
+	edgeobsrollup.DefaultLowGoodputConns = edgeobsrollupDescLowGoodputConns.Default.(int64)
 	// edgeobsrollupDescBytesDown is the schema descriptor for bytes_down field.
-	edgeobsrollupDescBytesDown := edgeobsrollupFields[7].Descriptor()
+	edgeobsrollupDescBytesDown := edgeobsrollupFields[8].Descriptor()
 	// edgeobsrollup.DefaultBytesDown holds the default value on creation for the bytes_down field.
 	edgeobsrollup.DefaultBytesDown = edgeobsrollupDescBytesDown.Default.(int64)
 	// edgeobsrollupDescDurationMs is the schema descriptor for duration_ms field.
-	edgeobsrollupDescDurationMs := edgeobsrollupFields[8].Descriptor()
+	edgeobsrollupDescDurationMs := edgeobsrollupFields[9].Descriptor()
 	// edgeobsrollup.DefaultDurationMs holds the default value on creation for the duration_ms field.
 	edgeobsrollup.DefaultDurationMs = edgeobsrollupDescDurationMs.Default.(int64)
 	// edgeobsrollupDescErrCount is the schema descriptor for err_count field.
-	edgeobsrollupDescErrCount := edgeobsrollupFields[9].Descriptor()
+	edgeobsrollupDescErrCount := edgeobsrollupFields[10].Descriptor()
 	// edgeobsrollup.DefaultErrCount holds the default value on creation for the err_count field.
 	edgeobsrollup.DefaultErrCount = edgeobsrollupDescErrCount.Default.(int64)
 	// edgeobsrollupDescUpdatedAt is the schema descriptor for updated_at field.
-	edgeobsrollupDescUpdatedAt := edgeobsrollupFields[10].Descriptor()
+	edgeobsrollupDescUpdatedAt := edgeobsrollupFields[11].Descriptor()
 	// edgeobsrollup.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	edgeobsrollup.DefaultUpdatedAt = edgeobsrollupDescUpdatedAt.Default.(func() time.Time)
 	// edgeobsrollup.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
@@ -461,28 +466,90 @@ func init() {
 	edgepoolDescExploreRatioPct := edgepoolFields[4].Descriptor()
 	// edgepool.DefaultExploreRatioPct holds the default value on creation for the explore_ratio_pct field.
 	edgepool.DefaultExploreRatioPct = edgepoolDescExploreRatioPct.Default.(int)
-	// edgepoolDescShadowMinUsers is the schema descriptor for shadow_min_users field.
-	edgepoolDescShadowMinUsers := edgepoolFields[5].Descriptor()
-	// edgepool.DefaultShadowMinUsers holds the default value on creation for the shadow_min_users field.
-	edgepool.DefaultShadowMinUsers = edgepoolDescShadowMinUsers.Default.(int)
+	// edgepoolDescMinUsers is the schema descriptor for min_users field.
+	edgepoolDescMinUsers := edgepoolFields[5].Descriptor()
+	// edgepool.DefaultMinUsers holds the default value on creation for the min_users field.
+	edgepool.DefaultMinUsers = edgepoolDescMinUsers.Default.(int)
+	// edgepoolDescMinGoodputBps is the schema descriptor for min_goodput_bps field.
+	edgepoolDescMinGoodputBps := edgepoolFields[6].Descriptor()
+	// edgepool.DefaultMinGoodputBps holds the default value on creation for the min_goodput_bps field.
+	edgepool.DefaultMinGoodputBps = edgepoolDescMinGoodputBps.Default.(int64)
 	// edgepoolDescAutoPromote is the schema descriptor for auto_promote field.
-	edgepoolDescAutoPromote := edgepoolFields[6].Descriptor()
+	edgepoolDescAutoPromote := edgepoolFields[7].Descriptor()
 	// edgepool.DefaultAutoPromote holds the default value on creation for the auto_promote field.
 	edgepool.DefaultAutoPromote = edgepoolDescAutoPromote.Default.(bool)
 	// edgepoolDescAutoQuarantine is the schema descriptor for auto_quarantine field.
-	edgepoolDescAutoQuarantine := edgepoolFields[7].Descriptor()
+	edgepoolDescAutoQuarantine := edgepoolFields[8].Descriptor()
 	// edgepool.DefaultAutoQuarantine holds the default value on creation for the auto_quarantine field.
 	edgepool.DefaultAutoQuarantine = edgepoolDescAutoQuarantine.Default.(bool)
 	// edgepoolDescCreatedAt is the schema descriptor for created_at field.
-	edgepoolDescCreatedAt := edgepoolFields[8].Descriptor()
+	edgepoolDescCreatedAt := edgepoolFields[9].Descriptor()
 	// edgepool.DefaultCreatedAt holds the default value on creation for the created_at field.
 	edgepool.DefaultCreatedAt = edgepoolDescCreatedAt.Default.(func() time.Time)
 	// edgepoolDescUpdatedAt is the schema descriptor for updated_at field.
-	edgepoolDescUpdatedAt := edgepoolFields[9].Descriptor()
+	edgepoolDescUpdatedAt := edgepoolFields[10].Descriptor()
 	// edgepool.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	edgepool.DefaultUpdatedAt = edgepoolDescUpdatedAt.Default.(func() time.Time)
 	// edgepool.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	edgepool.UpdateDefaultUpdatedAt = edgepoolDescUpdatedAt.UpdateDefault.(func() time.Time)
+	edgeprobesampleFields := schema.EdgeProbeSample{}.Fields()
+	_ = edgeprobesampleFields
+	// edgeprobesampleDescCandidateCode is the schema descriptor for candidate_code field.
+	edgeprobesampleDescCandidateCode := edgeprobesampleFields[1].Descriptor()
+	// edgeprobesample.CandidateCodeValidator is a validator for the "candidate_code" field. It is called by the builders before save.
+	edgeprobesample.CandidateCodeValidator = func() func(string) error {
+		validators := edgeprobesampleDescCandidateCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(candidate_code string) error {
+			for _, fn := range fns {
+				if err := fn(candidate_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeprobesampleDescExecutorGateID is the schema descriptor for executor_gate_id field.
+	edgeprobesampleDescExecutorGateID := edgeprobesampleFields[3].Descriptor()
+	// edgeprobesample.DefaultExecutorGateID holds the default value on creation for the executor_gate_id field.
+	edgeprobesample.DefaultExecutorGateID = edgeprobesampleDescExecutorGateID.Default.(int)
+	// edgeprobesampleDescExecutorBucketID is the schema descriptor for executor_bucket_id field.
+	edgeprobesampleDescExecutorBucketID := edgeprobesampleFields[4].Descriptor()
+	// edgeprobesample.DefaultExecutorBucketID holds the default value on creation for the executor_bucket_id field.
+	edgeprobesample.DefaultExecutorBucketID = edgeprobesampleDescExecutorBucketID.Default.(string)
+	// edgeprobesample.ExecutorBucketIDValidator is a validator for the "executor_bucket_id" field. It is called by the builders before save.
+	edgeprobesample.ExecutorBucketIDValidator = edgeprobesampleDescExecutorBucketID.Validators[0].(func(string) error)
+	// edgeprobesampleDescStage is the schema descriptor for stage field.
+	edgeprobesampleDescStage := edgeprobesampleFields[5].Descriptor()
+	// edgeprobesample.DefaultStage holds the default value on creation for the stage field.
+	edgeprobesample.DefaultStage = edgeprobesampleDescStage.Default.(string)
+	// edgeprobesample.StageValidator is a validator for the "stage" field. It is called by the builders before save.
+	edgeprobesample.StageValidator = edgeprobesampleDescStage.Validators[0].(func(string) error)
+	// edgeprobesampleDescHTTPStatus is the schema descriptor for http_status field.
+	edgeprobesampleDescHTTPStatus := edgeprobesampleFields[6].Descriptor()
+	// edgeprobesample.DefaultHTTPStatus holds the default value on creation for the http_status field.
+	edgeprobesample.DefaultHTTPStatus = edgeprobesampleDescHTTPStatus.Default.(int)
+	// edgeprobesampleDescBytes is the schema descriptor for bytes field.
+	edgeprobesampleDescBytes := edgeprobesampleFields[7].Descriptor()
+	// edgeprobesample.DefaultBytes holds the default value on creation for the bytes field.
+	edgeprobesample.DefaultBytes = edgeprobesampleDescBytes.Default.(int64)
+	// edgeprobesampleDescDurationMs is the schema descriptor for duration_ms field.
+	edgeprobesampleDescDurationMs := edgeprobesampleFields[8].Descriptor()
+	// edgeprobesample.DefaultDurationMs holds the default value on creation for the duration_ms field.
+	edgeprobesample.DefaultDurationMs = edgeprobesampleDescDurationMs.Default.(int64)
+	// edgeprobesampleDescOk is the schema descriptor for ok field.
+	edgeprobesampleDescOk := edgeprobesampleFields[9].Descriptor()
+	// edgeprobesample.DefaultOk holds the default value on creation for the ok field.
+	edgeprobesample.DefaultOk = edgeprobesampleDescOk.Default.(bool)
+	// edgeprobesampleDescWhy is the schema descriptor for why field.
+	edgeprobesampleDescWhy := edgeprobesampleFields[10].Descriptor()
+	// edgeprobesample.DefaultWhy holds the default value on creation for the why field.
+	edgeprobesample.DefaultWhy = edgeprobesampleDescWhy.Default.(string)
+	// edgeprobesample.WhyValidator is a validator for the "why" field. It is called by the builders before save.
+	edgeprobesample.WhyValidator = edgeprobesampleDescWhy.Validators[0].(func(string) error)
 	edgescoreFields := schema.EdgeScore{}.Fields()
 	_ = edgescoreFields
 	// edgescoreDescCandidateCode is the schema descriptor for candidate_code field.
@@ -531,16 +598,24 @@ func init() {
 	edgescoreDescDistinctUsers := edgescoreFields[4].Descriptor()
 	// edgescore.DefaultDistinctUsers holds the default value on creation for the distinct_users field.
 	edgescore.DefaultDistinctUsers = edgescoreDescDistinctUsers.Default.(int)
+	// edgescoreDescKAnonReady is the schema descriptor for k_anon_ready field.
+	edgescoreDescKAnonReady := edgescoreFields[5].Descriptor()
+	// edgescore.DefaultKAnonReady holds the default value on creation for the k_anon_ready field.
+	edgescore.DefaultKAnonReady = edgescoreDescKAnonReady.Default.(bool)
 	// edgescoreDescActiveClientHours is the schema descriptor for active_client_hours field.
-	edgescoreDescActiveClientHours := edgescoreFields[5].Descriptor()
+	edgescoreDescActiveClientHours := edgescoreFields[6].Descriptor()
 	// edgescore.DefaultActiveClientHours holds the default value on creation for the active_client_hours field.
 	edgescore.DefaultActiveClientHours = edgescoreDescActiveClientHours.Default.(int)
 	// edgescoreDescHitClientHours is the schema descriptor for hit_client_hours field.
-	edgescoreDescHitClientHours := edgescoreFields[6].Descriptor()
+	edgescoreDescHitClientHours := edgescoreFields[7].Descriptor()
 	// edgescore.DefaultHitClientHours holds the default value on creation for the hit_client_hours field.
 	edgescore.DefaultHitClientHours = edgescoreDescHitClientHours.Default.(int)
+	// edgescoreDescTrafficConns is the schema descriptor for traffic_conns field.
+	edgescoreDescTrafficConns := edgescoreFields[8].Descriptor()
+	// edgescore.DefaultTrafficConns holds the default value on creation for the traffic_conns field.
+	edgescore.DefaultTrafficConns = edgescoreDescTrafficConns.Default.(int64)
 	// edgescoreDescComputedAt is the schema descriptor for computed_at field.
-	edgescoreDescComputedAt := edgescoreFields[11].Descriptor()
+	edgescoreDescComputedAt := edgescoreFields[17].Descriptor()
 	// edgescore.DefaultComputedAt holds the default value on creation for the computed_at field.
 	edgescore.DefaultComputedAt = edgescoreDescComputedAt.Default.(func() time.Time)
 	exitFields := schema.Exit{}.Fields()

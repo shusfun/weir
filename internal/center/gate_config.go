@@ -3,9 +3,9 @@ package center
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/kernelconf"
@@ -14,13 +14,11 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
-	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/contracts"
 )
-
-const scoutProbeSecretResourceKind = "scout-probe-secret"
 
 func userKey(uid int) string { return fmt.Sprintf("u%d", uid) }
 
@@ -131,48 +129,6 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 	return cfg, nil
 }
 
-func (s *Server) ensureScoutProbeSecret(ctx context.Context, gateID int) (*contracts.ScoutProbeSecret, error) {
-	now := time.Now().UTC()
-	row, err := s.Store.Ent.Resource.Query().
-		Where(resource.KindEQ(scoutProbeSecretResourceKind), resource.KeyEQ(itoa(gateID))).
-		Only(ctx)
-	if err != nil && !ent.IsNotFound(err) {
-		return nil, err
-	}
-	if row != nil {
-		var sec contracts.ScoutProbeSecret
-		if decodeResourceData(row.Data, &sec) == nil && sec.Validate() == nil && sec.ExpiresAt.After(now.Add(time.Hour)) {
-			return &sec, nil
-		}
-	}
-	sec := contracts.ScoutProbeSecret{
-		KeyID:     randomToken(8),
-		Secret:    randomToken(32),
-		ExpiresAt: now.Add(24 * time.Hour),
-	}
-	data := map[string]any{
-		"key_id":     sec.KeyID,
-		"secret":     sec.Secret,
-		"expires_at": sec.ExpiresAt,
-	}
-	if row == nil {
-		err = s.Store.Ent.Resource.Create().
-			SetKind(scoutProbeSecretResourceKind).
-			SetKey(itoa(gateID)).
-			SetOwnerID(gateID).
-			SetData(data).
-			OnConflictColumns(resource.FieldKind, resource.FieldKey).
-			UpdateNewValues().
-			Exec(ctx)
-	} else {
-		err = row.Update().SetData(data).Exec(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &sec, nil
-}
-
 func (s *Server) compileEdgeFront(ctx context.Context, g *ent.Gate, nodes []*ent.Node, cfg *contracts.GateConfig) error {
 	var edgeNodes []*ent.Node
 	poolIDSet := map[int]bool{}
@@ -198,14 +154,22 @@ func (s *Server) compileEdgeFront(ctx context.Context, g *ent.Gate, nodes []*ent
 	if err != nil {
 		return err
 	}
-	secret, err := s.ensureScoutProbeSecret(ctx, g.ID)
+	salt, err := s.Store.EnsureEdgeRouteSalt(ctx)
 	if err != nil {
 		return err
+	}
+	pools, err := s.Store.Ent.EdgePool.Query().Where(edgepool.IDIn(poolIDs...)).All(ctx)
+	if err != nil {
+		return err
+	}
+	poolsByID := make(map[int]*ent.EdgePool, len(pools))
+	for _, p := range pools {
+		poolsByID[p.ID] = p
 	}
 	cands, err := s.Store.Ent.EdgeCandidate.Query().
 		Where(
 			edgecandidate.PoolIDIn(poolIDs...),
-			edgecandidate.StateIn(edgecandidate.StateActive, edgecandidate.StateShadow),
+			edgecandidate.StateIn(edgecandidate.StateActive, edgecandidate.StateShadow, edgecandidate.StateProposed),
 		).
 		Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
 		All(ctx)
@@ -242,35 +206,40 @@ func (s *Server) compileEdgeFront(ctx context.Context, g *ent.Gate, nodes []*ent
 		if sni := normalizeEdgeAddr(nodeSetting(n.Settings, "tls_sni")); sni != "" {
 			acc.snis[sni] = true
 		}
-		var origPath, origServiceName string
-		switch n.Network {
-		case contracts.EdgeTransportWS:
-			origPath = firstNonEmpty(nodeSetting(n.Settings, "ws_path"), "/")
-		case contracts.EdgeTransportHTTPUpgrade:
-			origPath = firstNonEmpty(nodeSetting(n.Settings, "httpupgrade_path"), nodeSetting(n.Settings, "ws_path"), "/")
-		case contracts.EdgeTransportXHTTP:
-			origPath = firstNonEmpty(nodeSetting(n.Settings, "xhttp_path"), "/")
-		case contracts.EdgeTransportGRPC:
-			origServiceName = nodeSetting(n.Settings, "grpc_service_name")
-		}
+		origPath, origServiceName := nodeEdgeOrigTransport(n)
 		bPort := backendPorts[n.ID]
+		var minGoodputBps int64
+		if pool := poolsByID[*n.EdgePoolID]; pool != nil {
+			minGoodputBps = pool.MinGoodputBps
+		}
 		for _, cd := range candsByPool[*n.EdgePoolID] {
-			route := contracts.EdgeFrontRoute{
+			pathPrefix, linkTagPrefix := contracts.EdgeCandidateRoutePrefix(salt, int64(n.ID), cd.Code, n.Network)
+			acc.routes = append(acc.routes, contracts.EdgeFrontRoute{
 				NodeID:          int64(n.ID),
 				CandidateCode:   cd.Code,
+				LinkTagPrefix:   linkTagPrefix,
+				PathPrefix:      pathPrefix,
 				Transport:       n.Network,
 				BackendPort:     bPort,
 				OrigPath:        origPath,
 				OrigServiceName: origServiceName,
-			}
-			if n.Network == contracts.EdgeTransportGRPC {
-				prefix := fmt.Sprintf("w-%d-%s-", n.ID, cd.Code)
-				route.LinkTagPrefix = prefix
-				route.PathPrefix = "/" + prefix
+				MinGoodputBps:   minGoodputBps,
+			})
+		}
+		if effectiveEdgeMode(n.EdgeMode) == "edge+direct" {
+			if !nodeHasEffectiveDirectRoute(n) {
+				slog.Warn("edge direct root path skipped at node granularity",
+					"gate_id", g.ID, "node_id", n.ID, "transport", n.Network, "code", "edge_direct_root_path_skipped")
 			} else {
-				route.PathPrefix = fmt.Sprintf("/w/%d/%s/", n.ID, cd.Code)
+				acc.routes = append(acc.routes, contracts.EdgeFrontRoute{
+					NodeID:          int64(n.ID),
+					Direct:          true,
+					Transport:       n.Network,
+					BackendPort:     bPort,
+					OrigPath:        origPath,
+					OrigServiceName: origServiceName,
+				})
 			}
-			acc.routes = append(acc.routes, route)
 		}
 	}
 	keys := make([]listenerKey, 0, len(byListener))
@@ -301,7 +270,6 @@ func (s *Server) compileEdgeFront(ctx context.Context, g *ent.Gate, nodes []*ent
 	ef := contracts.EdgeFrontConfig{
 		Listeners:         listeners,
 		TrustedCloudflare: contracts.DefaultCloudflareCIDRs(),
-		ScoutProbeSecret:  secret,
 	}
 	if err := ef.Validate(); err != nil {
 		return err

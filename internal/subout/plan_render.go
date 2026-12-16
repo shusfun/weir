@@ -293,16 +293,6 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 	if len(lay.Groups[0].Members) == 0 {
 		return nil, fmt.Errorf("PROXY 没有可输出成员")
 	}
-	shadowItems, _ := compatibleItems(plan.ShadowItems, "clash")
-	var shadowProxies []map[string]any
-	var shadowNames []string
-	if len(shadowItems) > 0 {
-		shadowProxies, shadowNames, err = clashProxies(linksOf(shadowItems), used)
-		if err != nil {
-			return nil, err
-		}
-		applyClashUDP(shadowProxies, shadowItems)
-	}
 	var groups []any
 	providers := map[string]any{}
 	for _, g := range lay.Groups {
@@ -325,7 +315,7 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 				key := "p-" + g.Provider
 				health := map[string]any{"enable": false}
 				if g.Kind != "select" {
-					health = map[string]any{"enable": true, "url": g.testURL(), "interval": g.interval(), "lazy": false, "timeout": SubscriptionProbeTimeoutMS, "expected-status": SubscriptionProbeExpectedStatus}
+					health = map[string]any{"enable": true, "url": g.testURL(), "interval": g.effectiveInterval(), "lazy": g.HasEdge, "timeout": SubscriptionProbeTimeoutMS, "expected-status": SubscriptionProbeExpectedStatus}
 				}
 				// 可见选择组与内部自动组共用列表，健康检查由自动组决定。
 				if providers[key] == nil || g.Kind != "select" {
@@ -339,7 +329,7 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 			}
 		}
 		if g.Kind != "select" {
-			m["url"], m["interval"], m["lazy"] = g.testURL(), g.interval(), false
+			m["url"], m["interval"], m["lazy"] = g.testURL(), g.effectiveInterval(), g.HasEdge
 			m["timeout"], m["expected-status"] = SubscriptionProbeTimeoutMS, SubscriptionProbeExpectedStatus
 			if g.Kind == "url-test" {
 				m["tolerance"] = g.ToleranceMS
@@ -347,30 +337,10 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 		}
 		groups = append(groups, m)
 	}
-	if len(shadowNames) > 0 {
-		groups = append(groups, map[string]any{
-			"name":            ShadowGroupName,
-			"type":            "url-test",
-			"hidden":          true,
-			"lazy":            false,
-			"url":             plan.testURL(),
-			"interval":        contracts.DefaultGroupIntervalSeconds,
-			"timeout":         SubscriptionProbeTimeoutMS,
-			"expected-status": SubscriptionProbeExpectedStatus,
-			"tolerance":       50,
-			"proxies":         shadowNames,
-		})
-	}
 	if plan.Providers == nil {
-		if len(shadowProxies) > 0 {
-			proxies = append(proxies, shadowProxies...)
-		}
 		cfg["proxies"] = proxies
 	} else {
 		cfg["proxy-providers"] = providers
-		if len(shadowProxies) > 0 {
-			cfg["proxies"] = shadowProxies
-		}
 	}
 	bypass := collectBypass(lay)
 	if bypass.hasDomains() {
@@ -423,7 +393,8 @@ func singboxPlan(items []Item, plan *Plan) ([]byte, error) {
 			members = append(members, tag(m))
 		}
 		if g.Kind == "url-test" || g.Kind == "fallback" {
-			groups = append(groups, map[string]any{"type": "urltest", "tag": g.Name, "outbounds": members, "url": g.testURL(), "interval": strconv.Itoa(g.interval()) + "s", "idle_timeout": strconv.Itoa(max(1800, g.interval())) + "s", "tolerance": g.ToleranceMS})
+			iv := g.effectiveInterval()
+			groups = append(groups, map[string]any{"type": "urltest", "tag": g.Name, "outbounds": members, "url": g.testURL(), "interval": strconv.Itoa(iv) + "s", "idle_timeout": strconv.Itoa(max(1800, iv)) + "s", "tolerance": g.ToleranceMS})
 		} else {
 			groups = append(groups, map[string]any{"type": "selector", "tag": g.Name, "outbounds": members, "default": members[0]})
 		}
@@ -501,7 +472,7 @@ func iniPlan(items []Item, target string, plan *Plan) ([]byte, error) {
 			if target != "surge" {
 				fmt.Fprintf(&b, ", url=%s", g.testURL())
 			}
-			fmt.Fprintf(&b, ", interval=%d", g.interval())
+			fmt.Fprintf(&b, ", interval=%d", g.effectiveInterval())
 			if g.Kind == "url-test" {
 				fmt.Fprintf(&b, ", tolerance=%d", g.ToleranceMS)
 			}
@@ -560,9 +531,9 @@ func quanxPlan(lines []string, lay layout, plan *Plan) ([]byte, error) {
 			members = append(members, policy(m))
 		}
 		if g.Kind == "url-test" {
-			fmt.Fprintf(&b, "url-latency-benchmark=%s, %s, check-interval=%d, tolerance=%d\n", g.Name, strings.Join(members, ", "), g.interval(), g.ToleranceMS)
+			fmt.Fprintf(&b, "url-latency-benchmark=%s, %s, check-interval=%d, tolerance=%d\n", g.Name, strings.Join(members, ", "), g.effectiveInterval(), g.ToleranceMS)
 		} else if g.Kind == "fallback" {
-			fmt.Fprintf(&b, "available=%s, %s, check-interval=%d\n", g.Name, strings.Join(members, ", "), g.interval())
+			fmt.Fprintf(&b, "available=%s, %s, check-interval=%d\n", g.Name, strings.Join(members, ", "), g.effectiveInterval())
 		} else {
 			fmt.Fprintf(&b, "static=%s, %s\n", g.Name, strings.Join(members, ", "))
 		}
@@ -612,7 +583,7 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 		}
 		body := map[string]any{"name": g.Name, "policies": g.Members, "hidden": g.Hidden}
 		if kind != "select" {
-			body["interval"] = g.interval()
+			body["interval"] = g.effectiveInterval()
 			if kind == "auto_test" {
 				body["tolerance"] = g.ToleranceMS
 			}
@@ -648,7 +619,11 @@ func (p *Plan) Layout(names []string, items []Item) ([]contracts.WeirGroup, []co
 	lay := p.layout(names, items)
 	groups := make([]contracts.WeirGroup, 0, len(lay.Groups))
 	for _, g := range lay.Groups {
-		groups = append(groups, contracts.WeirGroup{Ref: g.Ref, Name: g.Name, Kind: g.Kind, Members: g.Members, MemberRefs: g.MemberRefs, ProbeURL: g.TestURL, IntervalSeconds: g.IntervalSec, Hidden: g.Hidden, ToleranceMS: g.ToleranceMS})
+		iv := g.IntervalSec
+		if g.Kind != "select" && g.HasEdge {
+			iv = g.effectiveInterval()
+		}
+		groups = append(groups, contracts.WeirGroup{Ref: g.Ref, Name: g.Name, Kind: g.Kind, Members: g.Members, MemberRefs: g.MemberRefs, ProbeURL: g.TestURL, IntervalSeconds: iv, Hidden: g.Hidden, ToleranceMS: g.ToleranceMS})
 	}
 	rules := []contracts.WeirRule{}
 	for _, r := range lay.Rules {

@@ -79,9 +79,14 @@ func ExploreRatioPct(v int) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldEQ(FieldExploreRatioPct, v))
 }
 
-// ShadowMinUsers applies equality check predicate on the "shadow_min_users" field. It's identical to ShadowMinUsersEQ.
-func ShadowMinUsers(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldEQ(FieldShadowMinUsers, v))
+// MinUsers applies equality check predicate on the "min_users" field. It's identical to MinUsersEQ.
+func MinUsers(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldMinUsers, v))
+}
+
+// MinGoodputBps applies equality check predicate on the "min_goodput_bps" field. It's identical to MinGoodputBpsEQ.
+func MinGoodputBps(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldMinGoodputBps, v))
 }
 
 // AutoPromote applies equality check predicate on the "auto_promote" field. It's identical to AutoPromoteEQ.
@@ -329,44 +334,84 @@ func ExploreRatioPctLTE(v int) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldLTE(FieldExploreRatioPct, v))
 }
 
-// ShadowMinUsersEQ applies the EQ predicate on the "shadow_min_users" field.
-func ShadowMinUsersEQ(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldEQ(FieldShadowMinUsers, v))
+// MinUsersEQ applies the EQ predicate on the "min_users" field.
+func MinUsersEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldMinUsers, v))
 }
 
-// ShadowMinUsersNEQ applies the NEQ predicate on the "shadow_min_users" field.
-func ShadowMinUsersNEQ(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldNEQ(FieldShadowMinUsers, v))
+// MinUsersNEQ applies the NEQ predicate on the "min_users" field.
+func MinUsersNEQ(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldMinUsers, v))
 }
 
-// ShadowMinUsersIn applies the In predicate on the "shadow_min_users" field.
-func ShadowMinUsersIn(vs ...int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldIn(FieldShadowMinUsers, vs...))
+// MinUsersIn applies the In predicate on the "min_users" field.
+func MinUsersIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldIn(FieldMinUsers, vs...))
 }
 
-// ShadowMinUsersNotIn applies the NotIn predicate on the "shadow_min_users" field.
-func ShadowMinUsersNotIn(vs ...int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldNotIn(FieldShadowMinUsers, vs...))
+// MinUsersNotIn applies the NotIn predicate on the "min_users" field.
+func MinUsersNotIn(vs ...int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNotIn(FieldMinUsers, vs...))
 }
 
-// ShadowMinUsersGT applies the GT predicate on the "shadow_min_users" field.
-func ShadowMinUsersGT(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldGT(FieldShadowMinUsers, v))
+// MinUsersGT applies the GT predicate on the "min_users" field.
+func MinUsersGT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGT(FieldMinUsers, v))
 }
 
-// ShadowMinUsersGTE applies the GTE predicate on the "shadow_min_users" field.
-func ShadowMinUsersGTE(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldGTE(FieldShadowMinUsers, v))
+// MinUsersGTE applies the GTE predicate on the "min_users" field.
+func MinUsersGTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGTE(FieldMinUsers, v))
 }
 
-// ShadowMinUsersLT applies the LT predicate on the "shadow_min_users" field.
-func ShadowMinUsersLT(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldLT(FieldShadowMinUsers, v))
+// MinUsersLT applies the LT predicate on the "min_users" field.
+func MinUsersLT(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLT(FieldMinUsers, v))
 }
 
-// ShadowMinUsersLTE applies the LTE predicate on the "shadow_min_users" field.
-func ShadowMinUsersLTE(v int) predicate.EdgePool {
-	return predicate.EdgePool(sql.FieldLTE(FieldShadowMinUsers, v))
+// MinUsersLTE applies the LTE predicate on the "min_users" field.
+func MinUsersLTE(v int) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLTE(FieldMinUsers, v))
+}
+
+// MinGoodputBpsEQ applies the EQ predicate on the "min_goodput_bps" field.
+func MinGoodputBpsEQ(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldMinGoodputBps, v))
+}
+
+// MinGoodputBpsNEQ applies the NEQ predicate on the "min_goodput_bps" field.
+func MinGoodputBpsNEQ(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldMinGoodputBps, v))
+}
+
+// MinGoodputBpsIn applies the In predicate on the "min_goodput_bps" field.
+func MinGoodputBpsIn(vs ...int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldIn(FieldMinGoodputBps, vs...))
+}
+
+// MinGoodputBpsNotIn applies the NotIn predicate on the "min_goodput_bps" field.
+func MinGoodputBpsNotIn(vs ...int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNotIn(FieldMinGoodputBps, vs...))
+}
+
+// MinGoodputBpsGT applies the GT predicate on the "min_goodput_bps" field.
+func MinGoodputBpsGT(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGT(FieldMinGoodputBps, v))
+}
+
+// MinGoodputBpsGTE applies the GTE predicate on the "min_goodput_bps" field.
+func MinGoodputBpsGTE(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldGTE(FieldMinGoodputBps, v))
+}
+
+// MinGoodputBpsLT applies the LT predicate on the "min_goodput_bps" field.
+func MinGoodputBpsLT(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLT(FieldMinGoodputBps, v))
+}
+
+// MinGoodputBpsLTE applies the LTE predicate on the "min_goodput_bps" field.
+func MinGoodputBpsLTE(v int64) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldLTE(FieldMinGoodputBps, v))
 }
 
 // AutoPromoteEQ applies the EQ predicate on the "auto_promote" field.

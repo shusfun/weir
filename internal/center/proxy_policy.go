@@ -157,19 +157,12 @@ func (s *Server) subPlan(ctx context.Context, p planned) (*subout.Plan, []subout
 	p.Policy = migrateProxyTargets(p.Policy)
 	items := make([]subout.Item, len(p.Entries))
 	for i, e := range p.Entries {
-		items[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, Auto: p.Ranked[i].Auto, Direct: !e.Chained, UDP: e.UDP, Deprioritized: p.Ranked[i].Deprioritized}
+		items[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, EdgeCandidateCode: e.EdgeCandidateCode, Auto: p.Ranked[i].Auto, Direct: !e.Chained, UDP: e.UDP, Deprioritized: p.Ranked[i].Deprioritized}
 	}
-	shadowItems := make([]subout.Item, len(p.ShadowEntries))
-	for i, e := range p.ShadowEntries {
-		shadowItems[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, Direct: !e.Chained, UDP: e.UDP}
-	}
-	plan := &subout.Plan{Groups: p.Policy.Groups, HiddenLines: p.Policy.HiddenLines, ShadowItems: shadowItems, IntervalSec: p.Policy.Auto.RefreshMinutes * 60, UpdateSec: p.Policy.Auto.RefreshMinutes * 60, TestURL: subout.SubscriptionProbeURL}
+	plan := &subout.Plan{Groups: p.Policy.Groups, HiddenLines: p.Policy.HiddenLines, IntervalSec: p.Policy.Auto.RefreshMinutes * 60, UpdateSec: p.Policy.Auto.RefreshMinutes * 60, TestURL: subout.SubscriptionProbeURL}
 	plan.InheritedGroupMinimums = p.InheritedGroupMinimums
-	available := make(map[string]bool, len(p.Entries)+len(p.ShadowEntries))
+	available := make(map[string]bool, len(p.Entries))
 	for _, e := range p.Entries {
-		available[e.Ref] = true
-	}
-	for _, e := range p.ShadowEntries {
 		available[e.Ref] = true
 	}
 	for _, e := range p.Source {

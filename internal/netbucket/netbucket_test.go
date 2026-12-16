@@ -294,3 +294,49 @@ func TestVIndexCacheNotReadyAndCorruptFiles(t *testing.T) {
 		t.Fatal("corrupt dir cache must return unknown")
 	}
 }
+
+func TestVIndexCacheReloadFamiliesIndependent(t *testing.T) {
+	cache := OpenDir(t.TempDir())
+	defer cache.Close()
+	if v4, v6 := cache.Ready(); v4 || v6 {
+		t.Fatalf("expected unready cache initially, got v4=%v v6=%v", v4, v6)
+	}
+
+	v4Path := buildTestXDB(t, false, []testSegment{
+		{netip.MustParseAddr("1.0.0.0"), netip.MustParseAddr("1.0.255.255"), "中国|广东省|深圳市|电信|CN"},
+	})
+	v6Path := buildTestXDB(t, true, []testSegment{
+		{netip.MustParseAddr("240e:100::"), netip.MustParseAddr("240e:100:ffff:ffff:ffff:ffff:ffff:ffff"), "中国|北京市|北京市|电信|CN"},
+	})
+	badPath := filepath.Join(t.TempDir(), "bad.xdb")
+	if err := os.WriteFile(badPath, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 先热加载 v4（v6 损坏）：v4 就绪且 v6 不破坏，返回对应族错误。
+	v4Err, v6Err := cache.ReloadFamilies(v4Path, badPath)
+	if v4Err != nil || v6Err == nil {
+		t.Fatalf("expected v4 ok + v6 err, got v4Err=%v v6Err=%v", v4Err, v6Err)
+	}
+	if v4, v6 := cache.Ready(); !v4 || v6 {
+		t.Fatalf("expected partial ready (v4=true, v6=false), got v4=%v v6=%v", v4, v6)
+	}
+	if got := cache.Lookup("1.0.1.1"); got != "cn:ct:guangdong" {
+		t.Fatalf("Lookup v4 after partial reload = %q", got)
+	}
+
+	// 再独立热加载 v6，同时故意传损坏 v4：已就绪的 v4 必须保持可用，且 v6 切换就绪。
+	v4Err, v6Err = cache.ReloadFamilies(badPath, v6Path)
+	if v4Err == nil || v6Err != nil {
+		t.Fatalf("expected v4 err + v6 ok, got v4Err=%v v6Err=%v", v4Err, v6Err)
+	}
+	if v4, v6 := cache.Ready(); !v4 || !v6 {
+		t.Fatalf("expected both ready, got v4=%v v6=%v", v4, v6)
+	}
+	if got := cache.Lookup("1.0.1.1"); got != "cn:ct:guangdong" {
+		t.Fatalf("existing v4 disrupted by failed reload: %q", got)
+	}
+	if got := cache.Lookup("240e:100::1"); got != "cn:ct:beijing" {
+		t.Fatalf("Lookup v6 after reload = %q", got)
+	}
+}

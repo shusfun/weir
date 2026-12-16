@@ -1,7 +1,6 @@
 package center
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -35,7 +34,7 @@ func TestEdgePoolCredentialLifecycleAndRate(t *testing.T) {
 	path := poolPath + "/" + itoa(pid)
 	policy := v["policy"].(map[string]any)
 	if policy["top_k"] != float64(3) || policy["explore_ratio_pct"] != float64(10) ||
-		policy["shadow_min_users"] != float64(3) || policy["auto_promote"] != true || policy["auto_quarantine"] != true {
+		policy["min_users"] != float64(3) || policy["auto_promote"] != true || policy["auto_quarantine"] != true {
 		t.Fatalf("unexpected default pool policy: %v", policy)
 	}
 
@@ -120,30 +119,46 @@ func TestEdgePoolCredentialLifecycleAndRate(t *testing.T) {
 	}
 	sharedCredID := creds[0].ID
 
-	// 默认 TopK=3：2 个 active + 1 个 shadow + 1 个 direct = 4 条路径（1 direct + 2 active + 1 shadow）
+	// 设 min_users=1 以便在当前小时稳定触发探索槽，覆盖 TopK(2 active) + explore(1 shadow) + 1 direct = 4 条常规路径（全部 Shadow=false）
+	s.Store.Ent.EdgePool.UpdateOneID(pid).SetMinUsers(1).ExecX(ctx)
 	paths, err := s.linkEntries(ctx, u, l)
 	if err != nil || len(paths) != 4 {
 		t.Fatalf("paths: %d %v", len(paths), err)
 	}
+	edgeSalt, err := s.Store.EnsureEdgeRouteSalt(ctx)
+	if err != nil || edgeSalt == "" {
+		t.Fatalf("EnsureEdgeRouteSalt failed: salt=%q err=%v", edgeSalt, err)
+	}
 	edgeDialSeen := map[string]bool{}
+	seenShadowInOrder := false
 	for _, line := range paths {
+		if line.Shadow {
+			t.Fatalf("Wave 2C explore entry must have Shadow=false, got %+v", line)
+		}
 		if line.EdgeCandidateCode == "" {
 			continue
 		}
+		if line.EdgeCandidateCode == code3 {
+			seenShadowInOrder = true
+		} else if seenShadowInOrder {
+			t.Fatalf("shadow candidate %s overtook active candidate %s in ordering: %+v", code3, line.EdgeCandidateCode, paths)
+		}
 		edgeDialSeen[line.EdgeCandidateCode] = true
 		parsed, err := url.Parse(line.URI)
-		wantService := fmt.Sprintf("w-%d-%s-%s", nid, line.EdgeCandidateCode, *l.EdgeLinkTag)
+		_, wantPrefix := contracts.EdgeCandidateRoutePrefix(edgeSalt, int64(nid), line.EdgeCandidateCode, contracts.EdgeTransportGRPC)
+		wantService := wantPrefix + *l.EdgeLinkTag
 		if err != nil || parsed.Hostname() != line.Host || parsed.Query().Get("sni") != "cdn.example.test" ||
 			parsed.Query().Get("authority") != "cdn.example.test" || parsed.Query().Get("serviceName") != wantService ||
-			parsed.Query().Has("allowInsecure") {
-			t.Fatalf("invalid gRPC edge output for %s: uri=%q err=%v", line.EdgeCandidateCode, line.URI, err)
+			strings.HasPrefix(parsed.Query().Get("serviceName"), "w-") ||
+			parsed.Query().Get("fp") != "chrome" || parsed.Query().Has("allowInsecure") {
+			t.Fatalf("invalid gRPC edge output for %s: uri=%q wantService=%q err=%v", line.EdgeCandidateCode, line.URI, wantService, err)
 		}
 	}
 	if !edgeDialSeen[code1] || !edgeDialSeen[code2] || !edgeDialSeen[code3] {
 		t.Fatalf("missing expected candidate dial codes: %v", edgeDialSeen)
 	}
 
-	// 将其中一个 active 置为 quarantined，仅剩 1 个 active + 1 个 shadow + 1 direct = 3 条路径，且单共享凭据保留
+	// 将其中一个 active 置为 quarantined，仅剩 1 个 active + 1 个 shadow(探索槽) + 1 direct = 3 条路径，且单共享凭据保留
 	mustJSON(t, admin, "POST", candPath+"/"+code1+"/transition", map[string]any{"to_state": "quarantined", "reason": "down"}, 200)
 	credsAfter := s.Store.Ent.Credential.Query().Where(credential.LinkIDEQ(l.ID), credential.NodeIDEQ(nid)).AllX(ctx)
 	if len(credsAfter) != 1 || credsAfter[0].ID != sharedCredID {

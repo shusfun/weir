@@ -215,6 +215,21 @@ func (s *Server) listAlerts(c *gin.Context) {
 			items = append(items, alert.alertItem)
 		}
 	}
+	for _, a := range s.activeEdgeNoSpareAlerts(ctx) {
+		name := firstNonEmpty(a.PoolName, "入口池 #"+itoa(a.PoolID))
+		items = append(items, alertItem{
+			ID:         edgeNoSpareAlertKey(a.PoolID),
+			Kind:       "edge_no_spare",
+			Severity:   "warning",
+			Title:      fmt.Sprintf("优选入口池「%s」无健康备胎可替换", name),
+			Detail:     fmt.Sprintf("唯一活跃候选 %s 触及隔离门槛但无健康 shadow 备胎，已保持现有通路；请补充候选。", a.CandidateCode),
+			ObjectType: "edge_pool",
+			ObjectID:   a.PoolID,
+			ObjectName: name,
+			Href:       "/edge-pools",
+			UpdatedAt:  a.UpdatedAt,
+		})
+	}
 	c.JSON(200, gin.H{"items": items})
 }
 

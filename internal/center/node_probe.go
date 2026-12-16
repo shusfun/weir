@@ -4,25 +4,52 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/kernelconf"
+	"github.com/shusfun/weir/internal/netbucket"
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+type nodeProbeBypassCooldownKey struct{}
+
+var (
+	edgeRouteApplyWaitTimeout  = 25 * time.Second
+	edgeRouteApplyPollInterval = 200 * time.Millisecond
+	edgeCandidateProbeCooldown = 30 * time.Second
+
+	errEdgeRoutePending  = errors.New("edge_route_pending")
+	errEdgeProbeCooldown = errors.New("edge_probe_cooldown")
+
+	edgeProbeHTTPStatusRE = regexp.MustCompile(`(?i)(?:http|status)[^0-9]{0,8}([1-5][0-9]{2})`)
+)
+
+func withEdgeProbeBypassCooldown(ctx context.Context) context.Context {
+	return context.WithValue(ctx, nodeProbeBypassCooldownKey{}, true)
+}
+
+func edgeCandidateProbeCooldownKey(nodeID int, candCode string) string {
+	return fmt.Sprintf("edge-probe-cd:%d:%s", nodeID, strings.ToLower(strings.TrimSpace(candCode)))
+}
 
 type nodeProbeState struct {
 	sync.Mutex
@@ -33,6 +60,7 @@ type nodeProbeState struct {
 
 type nodeTestResult struct {
 	Status          string          `json:"status"`
+	Stage           string          `json:"stage,omitempty"`
 	Why             string          `json:"why,omitempty"`
 	TCP             nodeprobe.Check `json:"tcp"`
 	UDP             nodeprobe.Check `json:"udp"`
@@ -175,7 +203,7 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 			return
 		}
 	}
-	if execution.CandidateCode != "" || execution.IncludeEdge || n.EdgeMode == "edge" {
+	if execution.CandidateCode != "" || execution.IncludeEdge || !nodeHasEffectiveDirectRoute(n) {
 		s.startEdgeNodeTest(c, n, execution.GateID, execution.CandidateCode)
 		return
 	}
@@ -426,23 +454,50 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 		return r, err
 	}
 	r.CredentialID = selected.ID
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	waitInterval := time.Second
+	waitTimeout := 5 * time.Minute
+	if candCode != "" {
+		waitInterval = edgeRouteApplyPollInterval
+		waitTimeout = edgeRouteApplyWaitTimeout
+	}
+	targetRev := g.ConfigRevision
+	waitCtx, waitCancel := context.WithTimeout(ctx, waitTimeout)
+	ticker := time.NewTicker(waitInterval)
 	for {
-		g, err = s.Store.Ent.Gate.Get(ctx, n.GateID)
+		g, err = s.Store.Ent.Gate.Get(waitCtx, n.GateID)
 		if err != nil {
+			ticker.Stop()
+			waitCancel()
+			if candCode != "" && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				r.Status, r.External, r.Stage, r.Why = "unknown", "unknown", "route_pending", "VPS 尚未应用最新优选路由，请稍后重试"
+				return r, errEdgeRoutePending
+			}
 			return r, err
 		}
 		if g.FailedRevision >= g.ConfigRevision && g.FailedRevision > 0 {
+			ticker.Stop()
+			waitCancel()
 			return r, errors.New("VPS 配置应用失败：" + g.LastError)
 		}
-		if g.AppliedRevision >= g.ConfigRevision {
+		checkTarget := g.ConfigRevision
+		if candCode != "" && targetRev > checkTarget {
+			checkTarget = targetRev
+		}
+		if g.AppliedRevision >= checkTarget {
+			ticker.Stop()
+			waitCancel()
 			break
 		}
 		job.StepFor("正在等待 VPS 应用配置", 5*time.Minute)
 		select {
-		case <-ctx.Done():
-			return r, ctx.Err()
+		case <-waitCtx.Done():
+			ticker.Stop()
+			waitCancel()
+			if candCode != "" && errors.Is(waitCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+				r.Status, r.External, r.Stage, r.Why = "unknown", "unknown", "route_pending", "VPS 尚未应用最新优选路由，请稍后重试"
+				return r, errEdgeRoutePending
+			}
+			return r, waitCtx.Err()
 		case <-ticker.C:
 		}
 	}
@@ -493,11 +548,21 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 		}
 		cand = &dialCand
 	}
+	var salt string
 	linkTag := ""
 	if cand != nil {
-		linkTag = "probe"
+		var err error
+		salt, err = s.Store.EnsureEdgeRouteSalt(ctx)
+		if err != nil {
+			return r, err
+		}
+		linkTag = contracts.EdgeInternalProbeLinkTag
 	}
-	link, err := shareLink(n, nodeEdgeDial(n, g, cand, linkTag), selected, "node-test", cert)
+	dial, err := nodeEdgeDialWithSalt(salt, n, g, cand, linkTag)
+	if err != nil {
+		return r, err
+	}
+	link, err := shareLink(n, dial, selected, "node-test", cert)
 	if err != nil {
 		return r, err
 	}
@@ -600,6 +665,7 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 	if executorID == g.ID && candCode == "" {
 		r.Why = "在节点所在 VPS 上实测，外部可达性未知。" + r.Why
 	}
+	r.Stage, _, _, _, _, _ = classifyProbeSampleOutcome(r, probeErr)
 	_, _, r.ProbeBps, _, _ = candidateProbeView(&r)
 	return r, nil
 }
@@ -746,7 +812,133 @@ func (s *Server) saveCandidateNodeTest(ctx context.Context, n *ent.Node, c *ent.
 	return s.Store.KV.Set(ctx, nodeEdgeTestKey(n.ID, c.Code), string(raw), 24*time.Hour)
 }
 
+func truncateRunes(s string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	out := make([]rune, 0, max)
+	for _, r := range s {
+		if len(out) >= max {
+			break
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+func classifyProbeSampleOutcome(r nodeTestResult, probeErr error) (stage string, httpStatus int, bytesCount, durationMS int64, ok bool, why string) {
+	ok = r.Status == "passed"
+	bytesCount = r.TCP.Bytes
+	if bytesCount <= 0 && r.UDP.Bytes > 0 {
+		bytesCount = r.UDP.Bytes
+	}
+	durationMS = r.TCP.LatencyMS
+	if durationMS <= 0 && r.UDP.LatencyMS > 0 {
+		durationMS = r.UDP.LatencyMS
+	}
+	why = truncateRunes(safeCheckOutput(r.Why), 255)
+	combined := r.TCP.Why + " " + r.Why
+	if probeErr != nil {
+		combined += " " + probeErr.Error()
+		var nf nodeprobe.Failure
+		if errors.As(probeErr, &nf) && nf.Stage != "" {
+			stage = nf.Stage
+		}
+	}
+	if stage == "" {
+		stage = strings.TrimSpace(r.Stage)
+	}
+	if m := edgeProbeHTTPStatusRE.FindStringSubmatch(combined); len(m) == 2 {
+		if code, err := strconv.Atoi(m[1]); err == nil && code >= 100 && code <= 599 {
+			httpStatus = code
+		}
+	}
+	if ok {
+		if stage == "" {
+			stage = "ok"
+		}
+		if httpStatus == 0 {
+			httpStatus = 200
+		}
+		return stage, httpStatus, bytesCount, durationMS, true, why
+	}
+	if httpStatus > 0 && stage == "" {
+		stage = "http"
+	}
+	if stage == "" {
+		lower := strings.ToLower(combined)
+		switch {
+		case strings.Contains(lower, "tls") || strings.Contains(lower, "x509") || strings.Contains(lower, "certificate"):
+			stage = "tls"
+		case strings.Contains(lower, "ws") || strings.Contains(lower, "websocket") || strings.Contains(lower, "http"):
+			stage = "http"
+		case strings.Contains(lower, "dial") || strings.Contains(lower, "timeout") || strings.Contains(lower, "refused"):
+			stage = "dial"
+		case r.UDP.Status == "failed" && r.TCP.Status == "passed":
+			stage = "udp"
+		default:
+			stage = "probe"
+		}
+	}
+	return stage, httpStatus, bytesCount, durationMS, false, why
+}
+
+func (s *Server) recordEdgeProbeSample(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate, r nodeTestResult, probeErr error) error {
+	if s == nil || s.Store == nil || s.Store.Ent == nil || n == nil || c == nil {
+		return nil
+	}
+	stage, httpStatus, bytesCount, durationMS, ok, why := classifyProbeSampleOutcome(r, probeErr)
+	vantage := edgeprobesample.VantageCenter
+	execBucketID := ""
+	if r.ExecutionGateID > 0 {
+		execGate, err := s.Store.Ent.Gate.Get(ctx, r.ExecutionGateID)
+		if err == nil {
+			if execGate.Role == gate.RoleScout {
+				vantage = edgeprobesample.VantageLocalScout
+			} else {
+				vantage = edgeprobesample.VantageOverseasGate
+			}
+			if b := s.lookupBucketInMemory(execGate.PublicHost); b != "" && b != netbucket.BucketUnknown {
+				execBucketID = b
+			}
+		} else {
+			vantage = edgeprobesample.VantageOverseasGate
+		}
+	}
+	at := r.At.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	return s.Store.Ent.EdgeProbeSample.Create().
+		SetNodeID(n.ID).
+		SetCandidateCode(strings.ToLower(strings.TrimSpace(c.Code))).
+		SetVantage(vantage).
+		SetExecutorGateID(r.ExecutionGateID).
+		SetExecutorBucketID(execBucketID).
+		SetStage(stage).
+		SetHTTPStatus(httpStatus).
+		SetBytes(bytesCount).
+		SetDurationMs(durationMS).
+		SetOk(ok).
+		SetWhy(why).
+		SetAt(at).
+		Exec(ctx)
+}
+
 func (s *Server) probeEdgeCandidate(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate, actor int, job JobRun) (nodeTestResult, error) {
+	if edgeCandidateProbeCooldown > 0 && ctx.Value(nodeProbeBypassCooldownKey{}) != true && s.Store != nil && s.Store.KV != nil {
+		cdKey := edgeCandidateProbeCooldownKey(n.ID, c.Code)
+		if acquired, cdErr := s.Store.KV.SetNX(ctx, cdKey, "1", edgeCandidateProbeCooldown); cdErr == nil && !acquired {
+			return nodeTestResult{
+				Status:   "unknown",
+				External: "unknown",
+				Stage:    "cooldown",
+				Why:      "探测过于频繁，请稍后重试",
+				TCP:      nodeprobe.Check{Status: "unknown"},
+				UDP:      nodeprobe.Check{Status: "unknown"},
+			}, errEdgeProbeCooldown
+		}
+	}
 	probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, c.Code)
 	r, err := s.runDeployedNodeTest(probeCtx, n.ID, actor, job)
 	if err != nil {
@@ -755,14 +947,27 @@ func (s *Server) probeEdgeCandidate(ctx context.Context, n *ent.Node, c *ent.Edg
 			r.Status = "unknown"
 			r.External = "unknown"
 		}
+		if errors.Is(err, errEdgeRoutePending) {
+			r.Stage = "route_pending"
+		}
+	}
+	if errors.Is(err, errEdgeRoutePending) || (r.Status != "passed" && r.Status != "failed") {
+		if s.Store != nil && s.Store.KV != nil {
+			_ = s.Store.KV.Del(context.WithoutCancel(ctx), edgeCandidateProbeCooldownKey(n.ID, c.Code))
+		}
 	}
 	r.At = time.Now().UTC()
 	_, _, r.ProbeBps, _, _ = candidateProbeView(&r)
 	if r.Binding != "" {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		saveErr := s.saveCandidateNodeTest(cleanup, n, c, r)
-		if saveErr == nil && ctx.Err() == nil && (c.State == edgecandidate.StateActive || c.State == edgecandidate.StateShadow) {
-			s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, c.Code, edgeTestBinding(n, c, r.Binding), r))
+		if saveErr == nil && ctx.Err() == nil && r.Stage != "route_pending" && (r.Status == "passed" || r.Status == "failed") {
+			if c.State == edgecandidate.StateActive || c.State == edgecandidate.StateShadow {
+				s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, c.Code, edgeTestBinding(n, c, r.Binding), r))
+			}
+			if sampleErr := s.recordEdgeProbeSample(cleanup, n, c, r, err); sampleErr != nil {
+				slog.Warn("record edge probe sample failed", "node_id", n.ID, "candidate_code", c.Code, "err", safeCheckOutput(sampleErr.Error()))
+			}
 		}
 		cancel()
 		if saveErr != nil {
@@ -927,7 +1132,7 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 		failure(c, 422, "edge_candidate_unavailable")
 		return
 	}
-	direct := selectedCode == "" && n.EdgeMode != "edge"
+	direct := selectedCode == "" && nodeHasEffectiveDirectRoute(n)
 	actor := c.GetInt("user_id")
 	ht, _ := ctx.Value(httpTraceKey{}).(httpTrace)
 	if ht.ID == "" {

@@ -64,10 +64,30 @@ import (
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	entgate "github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/link"
-	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+func edgeE2ERoutePrefixFromDeployed(t *testing.T, efPath string, nodeID int, candCode string) contracts.EdgeFrontRoute {
+	t.Helper()
+	raw, err := os.ReadFile(efPath)
+	if err != nil {
+		t.Fatalf("read deployed edgefront.json: %v", err)
+	}
+	var cfg contracts.EdgeFrontConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("parse deployed edgefront.json: %v", err)
+	}
+	for _, l := range cfg.Listeners {
+		for _, r := range l.Routes {
+			if !r.Direct && r.NodeID == int64(nodeID) && r.CandidateCode == candCode {
+				return r
+			}
+		}
+	}
+	t.Fatalf("missing edgefront route for node=%d cand=%s in %s", nodeID, candCode, efPath)
+	return contracts.EdgeFrontRoute{}
+}
 
 type edgeE2EXDBSegment struct {
 	start  netip.Addr
@@ -1151,10 +1171,13 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 				cfSourceIP,
 				cfHeaders,
 			)
+			route := edgeE2ERoutePrefixFromDeployed(t, filepath.Join(paths.CoresDir, "edgefront.json"), tc.nodeID, candCode)
 			for idx, u := range users {
-				pathOrSvc := fmt.Sprintf("/w/%d/%s/%s", tc.nodeID, candCode, u.linkTag)
+				var pathOrSvc string
 				if tc.transport == contracts.EdgeTransportGRPC {
-					pathOrSvc = fmt.Sprintf("w-%d-%s-%s", tc.nodeID, candCode, u.linkTag)
+					pathOrSvc = route.LinkTagPrefix + u.linkTag
+				} else {
+					pathOrSvc = strings.TrimRight(route.PathPrefix, "/") + "/" + u.linkTag
 				}
 				socksPort, stopXray := edgeE2EStartXrayClient(
 					t,
@@ -1291,6 +1314,10 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 	// 线上报文级硬断言：切到本地捕获后端验证 4 种传输在真实 Helper EdgeFront 下全部剥除 CF-* / XFF 头。
 	stopAgent()
 	capPorts := edgeE2EReserveDistinctFreePorts(t, 4)
+	wsCapPrefix, _ := contracts.EdgeCandidateRoutePrefix("e2e-salt", int64(wsNodeID), candCode, contracts.EdgeTransportWS)
+	huCapPrefix, _ := contracts.EdgeCandidateRoutePrefix("e2e-salt", int64(huNodeID), candCode, contracts.EdgeTransportHTTPUpgrade)
+	xhCapPrefix, _ := contracts.EdgeCandidateRoutePrefix("e2e-salt", int64(xhttpNodeID), candCode, contracts.EdgeTransportXHTTP)
+	_, grCapLinkPrefix := contracts.EdgeCandidateRoutePrefix("e2e-salt", int64(grpcNodeID), candCode, contracts.EdgeTransportGRPC)
 	captureCfg := &contracts.EdgeFrontConfig{
 		TrustedCloudflare: contracts.DefaultCloudflareCIDRs(),
 		Listeners: []contracts.EdgeFrontListener{
@@ -1299,7 +1326,7 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 				CertID: int64(certID),
 				SNIs:   []string{sni},
 				Routes: []contracts.EdgeFrontRoute{{
-					NodeID: int64(wsNodeID), CandidateCode: candCode, PathPrefix: fmt.Sprintf("/w/%d/%s/", wsNodeID, candCode),
+					NodeID: int64(wsNodeID), CandidateCode: candCode, PathPrefix: wsCapPrefix,
 					Transport: contracts.EdgeTransportWS, BackendPort: capPorts[0], OrigPath: "/ws-orig",
 				}},
 			},
@@ -1308,7 +1335,7 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 				CertID: int64(certID),
 				SNIs:   []string{sni},
 				Routes: []contracts.EdgeFrontRoute{{
-					NodeID: int64(huNodeID), CandidateCode: candCode, PathPrefix: fmt.Sprintf("/w/%d/%s/", huNodeID, candCode),
+					NodeID: int64(huNodeID), CandidateCode: candCode, PathPrefix: huCapPrefix,
 					Transport: contracts.EdgeTransportHTTPUpgrade, BackendPort: capPorts[1], OrigPath: "/hu-orig",
 				}},
 			},
@@ -1317,7 +1344,7 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 				CertID: int64(certID),
 				SNIs:   []string{sni},
 				Routes: []contracts.EdgeFrontRoute{{
-					NodeID: int64(xhttpNodeID), CandidateCode: candCode, PathPrefix: fmt.Sprintf("/w/%d/%s/", xhttpNodeID, candCode),
+					NodeID: int64(xhttpNodeID), CandidateCode: candCode, PathPrefix: xhCapPrefix,
 					Transport: contracts.EdgeTransportXHTTP, BackendPort: capPorts[2], OrigPath: "/xh-orig",
 				}},
 			},
@@ -1326,9 +1353,8 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 				CertID: int64(certID),
 				SNIs:   []string{sni},
 				Routes: []contracts.EdgeFrontRoute{{
-					NodeID: int64(grpcNodeID), CandidateCode: candCode, LinkTagPrefix: fmt.Sprintf("w-%d-%s-", grpcNodeID, candCode),
-					PathPrefix: fmt.Sprintf("/w-%d-%s-", grpcNodeID, candCode),
-					Transport:  contracts.EdgeTransportGRPC, BackendPort: capPorts[3], OrigServiceName: "weir-grpc-orig",
+					NodeID: int64(grpcNodeID), CandidateCode: candCode, LinkTagPrefix: grCapLinkPrefix,
+					Transport: contracts.EdgeTransportGRPC, BackendPort: capPorts[3], OrigServiceName: "weir-grpc-orig",
 				}},
 			},
 		},
@@ -1381,14 +1407,14 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 		}
 	}
 
-	dialCFUpgrade(2053, fmt.Sprintf("/w/%d/%s/%s", wsNodeID, candCode, tagSample))
+	dialCFUpgrade(2053, wsCapPrefix+"/"+tagSample)
 	gotWS := <-wsCap
 	if gotWS.path != "/ws-orig" {
 		t.Fatalf("ws rewritten path = %q, want /ws-orig", gotWS.path)
 	}
 	edgeE2EAssertNoSensitiveHeaders(t, gotWS.hdr)
 
-	dialCFUpgrade(2083, fmt.Sprintf("/w/%d/%s/%s", huNodeID, candCode, tagSample))
+	dialCFUpgrade(2083, huCapPrefix+"/"+tagSample)
 	gotHU := <-huCap
 	if gotHU.path != "/hu-orig" {
 		t.Fatalf("httpupgrade rewritten path = %q, want /hu-orig", gotHU.path)
@@ -1405,7 +1431,7 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 	defer h2cDial.CloseIdleConnections()
 	h2Client := &http.Client{Transport: h2cDial}
 
-	xhReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("https://127.0.0.1:2087/w/%d/%s/%s", xhttpNodeID, candCode, tagSample), strings.NewReader("xh"))
+	xhReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("https://127.0.0.1:2087%s/%s", xhCapPrefix, tagSample), strings.NewReader("xh"))
 	xhReq.Host = sni
 	for k, v := range cfHeaders {
 		xhReq.Header.Set(k, v)
@@ -1425,7 +1451,7 @@ func TestE2EEdgeFrontTransportsAndPrivacy(t *testing.T) {
 	}
 	edgeE2EAssertNoSensitiveHeaders(t, gotXH.hdr)
 
-	grReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("https://127.0.0.1:2096/w-%d-%s-%s/Tun", grpcNodeID, candCode, tagSample), strings.NewReader("gr"))
+	grReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("https://127.0.0.1:2096/%s%s/Tun", grCapLinkPrefix, tagSample), strings.NewReader("gr"))
 	grReq.Host = sni
 	grReq.Header.Set("Content-Type", "application/grpc")
 	grReq.Header.Set("TE", "trailers")
@@ -1522,6 +1548,9 @@ func TestE2EEdgeFrontRejectsForgedCFHeaders(t *testing.T) {
 		"Forwarded":        "for=" + forgedClientIP,
 	}
 
+	forgedRoute := edgeE2ERoutePrefixFromDeployed(t, filepath.Join(paths.CoresDir, "edgefront.json"), wsNodeID, candCode)
+	forgedDialPath := strings.TrimRight(forgedRoute.PathPrefix, "/") + "/" + linkTag
+
 	// 1. 非 Cloudflare 源 IP（127.0.0.1 与 198.51.100.20）发起真实 Xray 代理流量并伪造 CF-* / XFF 头。
 	for _, peerIP := range []string{"127.0.0.1", untrustedPeerIP} {
 		proxyPort := edgeE2EStartCFEdgeProxy(
@@ -1542,7 +1571,7 @@ func TestE2EEdgeFrontRejectsForgedCFHeaders(t *testing.T) {
 			proxyPort,
 			cr.UUID,
 			sni,
-			fmt.Sprintf("/w/%d/%s/%s", wsNodeID, candCode, linkTag),
+			forgedDialPath,
 		)
 		defer stopXray()
 		eventually(t, 20*time.Second, "forged peer proxy transfer "+peerIP, func() bool {
@@ -1568,6 +1597,7 @@ func TestE2EEdgeFrontRejectsForgedCFHeaders(t *testing.T) {
 	// 2. 线上报文硬断言：非 CF 对端伪造头被彻底剥离；同节点切换到 CF 对端 IP 时正常分桶且同样零敏感头泄漏。
 	stopAgent()
 	capPort := edgeE2EReserveDistinctFreePorts(t, 1)[0]
+	forgedOpaquePrefix, _ := contracts.EdgeCandidateRoutePrefix("e2e-salt", int64(wsNodeID), candCode, contracts.EdgeTransportWS)
 	res := helper.Apply(e.ctx, gate.ApplyRequest{
 		EdgeFront: &contracts.EdgeFrontConfig{
 			TrustedCloudflare: contracts.DefaultCloudflareCIDRs(),
@@ -1576,7 +1606,7 @@ func TestE2EEdgeFrontRejectsForgedCFHeaders(t *testing.T) {
 				CertID: int64(certID),
 				SNIs:   []string{sni},
 				Routes: []contracts.EdgeFrontRoute{{
-					NodeID: int64(wsNodeID), CandidateCode: candCode, PathPrefix: fmt.Sprintf("/w/%d/%s/", wsNodeID, candCode),
+					NodeID: int64(wsNodeID), CandidateCode: candCode, PathPrefix: forgedOpaquePrefix,
 					Transport: contracts.EdgeTransportWS, BackendPort: capPort, OrigPath: "/ws-forged",
 				}},
 			}},
@@ -1598,7 +1628,7 @@ func TestE2EEdgeFrontRejectsForgedCFHeaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rawReq := fmt.Sprintf("GET /w/%d/%s/%s HTTP/1.1\r\n", wsNodeID, candCode, linkTag) +
+		rawReq := fmt.Sprintf("GET %s/%s HTTP/1.1\r\n", forgedOpaquePrefix, linkTag) +
 			"Host: " + sni + "\r\n" +
 			"Connection: Upgrade\r\n" +
 			"Upgrade: websocket\r\n" +
@@ -1653,193 +1683,190 @@ func TestE2EEdgeFrontRejectsForgedCFHeaders(t *testing.T) {
 	})
 }
 
-func TestE2EScoutProbeDownHMAC(t *testing.T) {
+func TestE2EEdgeFrontStaticFallbackAndDirectRoutes(t *testing.T) {
 	e := setupCenterWithoutXray(t)
 	edgeE2ESeedStubXray(t, e)
-	const sni = "probe.edge-e2e.test"
+	const sni = "fallback.edge-e2e.test"
 	const candCode = "cf330001"
+	const cfSourceIP = "104.16.0.12"
+	const clientIP = "114.114.114.5"
 
 	certPEM, keyPEM, caPool, _ := edgeE2EGenCAAndLeaf(t, []string{sni}, []net.IP{net.ParseIP("127.0.0.1")})
 	certRes := e.post("/api/v1/admin/certs", map[string]any{
-		"name":     "edgefront-probe-cert",
+		"name":     "edgefront-fallback-cert",
 		"domain":   sni,
 		"cert_pem": certPEM,
 		"key_pem":  keyPEM,
 	}, nil)
 	certID := int(certRes["id"].(float64))
 
-	gateID, _, _, _ := edgeE2EStartGate(t, e, "ef-scout-probe", false)
-	e.s.Store.Ent.Gate.UpdateOneID(gateID).SetPublicHost("127.0.0.1").ExecX(e.ctx)
+	edgeE2EEnsureLoopIP(t, cfSourceIP)
+	_, paths, helper, stopAgent := edgeE2EStartGate(t, e, "ef-fallback-direct", true)
 
-	poolRes := e.post("/api/v1/admin/edge-pools", map[string]any{
-		"name": "scout-probe-pool",
-		"candidates": []map[string]any{{
-			"code":  candCode,
-			"addr":  "104.16.30.1",
-			"label": "CF-Probe",
-			"state": "active",
-		}},
-	}, nil)
-	poolID := int(poolRes["id"].(float64))
+	if err := os.MkdirAll(paths.CertsDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(paths.CertsDir, strconv.Itoa(certID)+".crt"), []byte(certPEM), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(paths.CertsDir, strconv.Itoa(certID)+".key"), []byte(keyPEM), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stopAgent()
 
-	nodeRes := e.post("/api/v1/admin/nodes", map[string]any{
-		"gate_id":      gateID,
-		"preset":       "vless-ws-tls",
-		"name":         "ef-probe-node",
-		"port":         2083,
-		"cert_id":      certID,
-		"skip_probe":   true,
-		"edge_mode":    "edge",
-		"edge_pool_id": poolID,
-		"settings":     map[string]any{"cdn_host": sni, "ws_path": "/ws-probe"},
-	}, nil)
-	nodeID := int64(nodeRes["id"].(float64))
-	e.appliedGate(gateID, "edgefront scout probe endpoint active")
-
-	secRow := e.s.Store.Ent.Resource.Query().
-		Where(resource.KindEQ("scout-probe-secret"), resource.KeyEQ(strconv.Itoa(gateID))).
-		OnlyX(e.ctx)
-	secBytes, _ := json.Marshal(secRow.Data)
-	var sec contracts.ScoutProbeSecret
-	if err := json.Unmarshal(secBytes, &sec); err != nil || sec.Validate() != nil {
-		t.Fatalf("invalid persisted scout-probe-secret: %v (%s)", err, secBytes)
+	capPorts := edgeE2EReserveDistinctFreePorts(t, 4)
+	wsCandPrefix, _ := contracts.EdgeCandidateRoutePrefix("e2e-fallback-salt", 101, candCode, contracts.EdgeTransportWS)
+	res := helper.Apply(e.ctx, gate.ApplyRequest{
+		EdgeFront: &contracts.EdgeFrontConfig{
+			TrustedCloudflare: contracts.DefaultCloudflareCIDRs(),
+			Listeners: []contracts.EdgeFrontListener{{
+				Port:   2083,
+				CertID: int64(certID),
+				SNIs:   []string{sni},
+				Routes: []contracts.EdgeFrontRoute{
+					{NodeID: 101, Direct: true, Transport: contracts.EdgeTransportWS, BackendPort: capPorts[1], OrigPath: "/ws-direct"},
+					{NodeID: 102, Direct: true, Transport: contracts.EdgeTransportXHTTP, BackendPort: capPorts[2], OrigPath: "/xh-direct"},
+					{NodeID: 103, Direct: true, Transport: contracts.EdgeTransportGRPC, BackendPort: capPorts[3], OrigServiceName: "direct.e2e.Tunnel"},
+					{NodeID: 101, CandidateCode: candCode, PathPrefix: wsCandPrefix, Transport: contracts.EdgeTransportWS, BackendPort: capPorts[0], OrigPath: "/ws-cand"},
+				},
+			}},
+		},
+	})
+	if !res.OK {
+		t.Fatalf("helper.Apply static/direct config failed: %+v", res)
 	}
 
-	hc := &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{RootCAs: caPool, ServerName: sni},
+	candCap, stopCand := edgeE2EStartUpgradeCaptureServer(t, capPorts[0])
+	defer stopCand()
+	dirWSCap, stopDirWS := edgeE2EStartUpgradeCaptureServer(t, capPorts[1])
+	defer stopDirWS()
+	dirXHCap, stopDirXH := edgeE2EStartH2CCaptureServer(t, capPorts[2], false)
+	defer stopDirXH()
+	dirGRCap, stopDirGR := edgeE2EStartH2CCaptureServer(t, capPorts[3], true)
+	defer stopDirGR()
+
+	h2cDial := &http2.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: caPool, ServerName: sni, NextProtos: []string{"h2"}},
+		DialTLSContext: func(ctx context.Context, network, addr string, cfg *tls.Config) (net.Conn, error) {
+			d := &net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(cfSourceIP)}}
+			return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, network, addr)
 		},
 	}
-	defer hc.CloseIdleConnections()
+	defer h2cDial.CloseIdleConnections()
+	h2Client := &http.Client{Transport: h2cDial, Timeout: 10 * time.Second}
 
-	probeURL := "https://127.0.0.1:2083/__weir/probe/down"
-	now := time.Now().UTC()
-
-	// 正例 1：合法 HMAC-SHA256 + 有效时间戳 + 匹配 KeyID 返回真实测速字节。
-	const reqBytes int64 = 131072
-	okReq, _ := http.NewRequestWithContext(e.ctx, http.MethodGet, fmt.Sprintf("%s?bytes=%d", probeURL, reqBytes), nil)
-	okReq.Host = sni
-	gate.SignScoutProbeRequest(okReq, sec.Secret, reqBytes, now)
-	okReq.Header.Set("X-Weir-Probe-Key", sec.KeyID)
-	okResp, err := hc.Do(okReq)
-	if err != nil {
-		t.Fatal(err)
+	for _, okPath := range []string{"/", "/index.html"} {
+		req, _ := http.NewRequestWithContext(e.ctx, http.MethodGet, "https://127.0.0.1:2083"+okPath, nil)
+		req.Host = sni
+		resp, err := h2Client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		lower := strings.ToLower(string(b))
+		if resp.StatusCode != http.StatusOK || !strings.Contains(lower, "<html") || strings.Contains(lower, "weir") || strings.Contains(lower, "proxy") {
+			t.Fatalf("fallback 200 %s invalid: status=%d body=%s", okPath, resp.StatusCode, b)
+		}
 	}
-	payload, err := io.ReadAll(okResp.Body)
-	okResp.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if okResp.StatusCode != http.StatusOK || int64(len(payload)) != reqBytes ||
-		okResp.Header.Get("Content-Type") != "application/octet-stream" ||
-		okResp.Header.Get("Cache-Control") != "no-store" ||
-		okResp.Header.Get("Content-Length") != strconv.FormatInt(reqBytes, 10) {
-		t.Fatalf("valid probe response unexpected: status=%d len=%d headers=%+v", okResp.StatusCode, len(payload), okResp.Header)
-	}
-	if bytes.Equal(payload, make([]byte, len(payload))) {
-		t.Fatal("probe payload was all zero bytes")
-	}
-
-	// 正例 2：调用真实 Scout RunEdgeMeasure 端到端测速验证。
-	measureRes, err := gate.RunEdgeMeasure(e.ctx, contracts.EdgeMeasureTask{
-		Targets: []contracts.EdgeMeasureTarget{{
-			NodeID:        nodeID,
-			CandidateCode: candCode,
-			IP:            "127.0.0.1",
-			Port:          2083,
-			SNI:           sni,
-			Transport:     contracts.EdgeTransportWS,
-			ProbeSecret:   sec.Secret,
-			DownloadBytes: 65536,
-		}},
-		TimeoutMS: 10000,
-	}, gate.ScoutOptions{
-		AllowLoopback: true,
-		TLSConfig:     &tls.Config{RootCAs: caPool},
-	})
-	if err != nil || len(measureRes.Samples) != 1 || measureRes.Samples[0].Status != "ok" ||
-		measureRes.Samples[0].Bytes != 65536 || measureRes.Samples[0].ProbeBps == nil || *measureRes.Samples[0].ProbeBps <= 0 {
-		t.Fatalf("RunEdgeMeasure failed: err=%v res=%+v", err, measureRes)
-	}
-
-	// 反例：缺失 / 篡改 / 过期 / 超长签名等一律返回 403。
-	validSig := gate.ComputeScoutProbeHMAC(sec.Secret, reqBytes, now.Unix())
-	flipped := "0"
-	if validSig[0] == '0' {
-		flipped = "1"
-	}
-	tamperedSig := flipped + validSig[1:]
-
-	negCases := []struct {
-		name  string
-		query string
-		ts    string
-		sig   string
-		keyID string
+	var want404Body string
+	for _, nfReq := range []struct {
+		method string
+		path   string
 	}{
-		{name: "missing both headers", query: "?bytes=131072"},
-		{name: "missing signature", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10)},
-		{name: "missing timestamp", query: "?bytes=131072", sig: validSig},
-		{name: "tampered signature", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10), sig: tamperedSig},
-		{name: "wrong secret", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10), sig: gate.ComputeScoutProbeHMAC("wrong-secret-material", reqBytes, now.Unix())},
-		{name: "signed bytes mismatch", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10), sig: gate.ComputeScoutProbeHMAC(sec.Secret, 65536, now.Unix())},
-		{name: "wrong probe key id", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10), sig: validSig, keyID: "wrong-key-id"},
-		{name: "expired timestamp", query: "?bytes=131072", ts: strconv.FormatInt(now.Add(-6*time.Minute).Unix(), 10), sig: gate.ComputeScoutProbeHMAC(sec.Secret, reqBytes, now.Add(-6*time.Minute).Unix())},
-		{name: "future timestamp", query: "?bytes=131072", ts: strconv.FormatInt(now.Add(6*time.Minute).Unix(), 10), sig: gate.ComputeScoutProbeHMAC(sec.Secret, reqBytes, now.Add(6*time.Minute).Unix())},
-		{name: "non-numeric timestamp", query: "?bytes=131072", ts: "not-a-timestamp", sig: validSig},
-		{name: "overlong hex signature 128", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10), sig: validSig + validSig},
-		{name: "overlong signature 4096", query: "?bytes=131072", ts: strconv.FormatInt(now.Unix(), 10), sig: strings.Repeat("a", 4096)},
-	}
-	for _, tc := range negCases {
-		t.Run(tc.name, func(t *testing.T) {
-			req, _ := http.NewRequestWithContext(e.ctx, http.MethodGet, probeURL+tc.query, nil)
-			req.Host = sni
-			if tc.ts != "" {
-				req.Header.Set("X-Weir-Probe-Ts", tc.ts)
-			}
-			if tc.sig != "" {
-				req.Header.Set("X-Weir-Probe-Sig", tc.sig)
-			}
-			if tc.keyID != "" {
-				req.Header.Set("X-Weir-Probe-Key", tc.keyID)
-			}
-			resp, err := hc.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusForbidden {
-				t.Fatalf("%s returned status %d, want 403", tc.name, resp.StatusCode)
-			}
-		})
+		{http.MethodPost, "/"},
+		{http.MethodGet, "/__weir/probe/down?bytes=1024"},
+		{http.MethodGet, "/w/101/" + candCode + "/tag1"},
+		{http.MethodGet, "/ws-direct/sub"},
+		{http.MethodGet, "/unknown-scan"},
+	} {
+		req, _ := http.NewRequestWithContext(e.ctx, nfReq.method, "https://127.0.0.1:2083"+nfReq.path, nil)
+		req.Host = sni
+		resp, err := h2Client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("fallback 404 %s %s status = %d", nfReq.method, nfReq.path, resp.StatusCode)
+		}
+		if want404Body == "" {
+			want404Body = string(b)
+		} else if string(b) != want404Body {
+			t.Fatalf("404 Oracle diff on %s %s", nfReq.method, nfReq.path)
+		}
 	}
 
-	// 参数越界返 400、非 GET 返 405。
-	overReq, _ := http.NewRequestWithContext(e.ctx, http.MethodGet, probeURL+"?bytes=2097153", nil)
-	overReq.Host = sni
-	gate.SignScoutProbeRequest(overReq, sec.Secret, 2097153, now)
-	overResp, err := hc.Do(overReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	overResp.Body.Close()
-	if overResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("over-limit bytes status = %d, want 400", overResp.StatusCode)
+	dialCFWS := func(reqPath string) {
+		t.Helper()
+		d := &net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(cfSourceIP)}}
+		conn, err := (&tls.Dialer{NetDialer: d, Config: &tls.Config{RootCAs: caPool, ServerName: sni, NextProtos: []string{"http/1.1"}}}).DialContext(e.ctx, "tcp", "127.0.0.1:2083")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		rawReq := "GET " + reqPath + " HTTP/1.1\r\nHost: " + sni + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCF-Connecting-IP: " + clientIP + "\r\nCF-Ray: 1-HKG\r\n\r\n"
+		if _, err := io.WriteString(conn, rawReq); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("WS %s failed: resp=%v err=%v", reqPath, resp, err)
+		}
 	}
 
-	postReq, _ := http.NewRequestWithContext(e.ctx, http.MethodPost, probeURL+"?bytes=64", nil)
-	postReq.Host = sni
-	gate.SignScoutProbeRequest(postReq, sec.Secret, 64, now)
-	postResp, err := hc.Do(postReq)
-	if err != nil {
-		t.Fatal(err)
+	dialCFWS("/ws-direct")
+	if got := <-dirWSCap; got.path != "/ws-direct" {
+		t.Fatalf("direct ws path = %q", got.path)
+	} else {
+		edgeE2EAssertNoSensitiveHeaders(t, got.hdr)
 	}
-	postResp.Body.Close()
-	if postResp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("POST probe status = %d, want 405", postResp.StatusCode)
+
+	xhReq, _ := http.NewRequestWithContext(e.ctx, http.MethodPost, "https://127.0.0.1:2083/xh-direct/s1", strings.NewReader("xh"))
+	xhReq.Host = sni
+	xhReq.Header.Set("CF-Connecting-IP", clientIP)
+	xhReq.Header.Set("CF-Ray", "1-HKG")
+	xhResp, err := h2Client.Do(xhReq)
+	if err != nil || xhResp.StatusCode != http.StatusOK {
+		t.Fatalf("direct xhttp failed: resp=%v err=%v", xhResp, err)
 	}
+	xhResp.Body.Close()
+	if got := <-dirXHCap; got.path != "/xh-direct/s1" {
+		t.Fatalf("direct xhttp path = %q", got.path)
+	} else {
+		edgeE2EAssertNoSensitiveHeaders(t, got.hdr)
+	}
+
+	grReq, _ := http.NewRequestWithContext(e.ctx, http.MethodPost, "https://127.0.0.1:2083/direct.e2e.Tunnel/Call", strings.NewReader("gr"))
+	grReq.Host = sni
+	grReq.Header.Set("Content-Type", "application/grpc")
+	grReq.Header.Set("CF-Connecting-IP", clientIP)
+	grReq.Header.Set("CF-Ray", "1-HKG")
+	grResp, err := h2Client.Do(grReq)
+	if err != nil || grResp.StatusCode != http.StatusOK {
+		t.Fatalf("direct grpc failed: resp=%v err=%v", grResp, err)
+	}
+	grResp.Body.Close()
+	if got := <-dirGRCap; got.path != "/direct.e2e.Tunnel/Call" {
+		t.Fatalf("direct grpc path = %q", got.path)
+	} else {
+		edgeE2EAssertNoSensitiveHeaders(t, got.hdr)
+	}
+
+	if obs := edgeE2EDrainHelperObs(t, paths.Socket); len(obs) != 0 {
+		t.Fatalf("direct routes produced helper obs: %+v", obs)
+	}
+
+	dialCFWS(wsCandPrefix + "/tagUser1")
+	if got := <-candCap; got.path != "/ws-cand" {
+		t.Fatalf("candidate ws path = %q, want /ws-cand", got.path)
+	}
+	eventually(t, 5*time.Second, "opaque candidate route obs", func() bool {
+		obs := edgeE2EDrainHelperObs(t, paths.Socket)
+		return len(obs) == 1 && obs[0].NodeID == 101 && obs[0].CandidateCode == candCode &&
+			len(obs[0].LinkTagsSeen) == 1 && obs[0].LinkTagsSeen[0] == "tagUser1"
+	})
 }
 
 func TestE2EDistributionSingleFlightAndThrottling(t *testing.T) {

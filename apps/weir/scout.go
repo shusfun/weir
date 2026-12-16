@@ -34,7 +34,6 @@ func runScout(args []string) int {
 	replace := f.Bool("replace", false, "pair: replace existing identity and reset scout state")
 	domains := f.String("domains", "", "comma-separated domains for local edge discovery")
 	ips := f.String("ips", "", "comma-separated candidate IPs for local edge discovery")
-	targetsFile := f.String("targets-file", "", "JSON file containing contracts.EdgeMeasureTask for local measurement")
 	concurrency := f.Int("concurrency", 0, "probe concurrency limit")
 	timeoutMS := f.Int("timeout", 0, "per-target probe timeout in milliseconds")
 	daemon := f.Bool("daemon", false, "run as a continuous scout daemon")
@@ -48,8 +47,8 @@ func runScout(args []string) int {
 	case "pair":
 		err = gate.PairWithRole(ctx, p, *center, *token, *name, *caFile, contracts.GateRoleScout, *replace)
 	case "run":
-		if *domains != "" || *ips != "" || *targetsFile != "" {
-			err = runLocalScoutProbe(ctx, p, *domains, *ips, *targetsFile, *concurrency, *timeoutMS)
+		if *domains != "" || *ips != "" {
+			err = runLocalScoutProbe(ctx, p, *domains, *ips, *concurrency, *timeoutMS)
 		} else if *daemon {
 			err = runScoutAgent(ctx, p)
 		} else {
@@ -106,56 +105,31 @@ func runScoutAgent(ctx context.Context, p gate.Paths) error {
 	return err
 }
 
-func runLocalScoutProbe(ctx context.Context, p gate.Paths, domainsRaw, ipsRaw, targetsFile string, concurrency, timeoutMS int) error {
+func runLocalScoutProbe(ctx context.Context, p gate.Paths, domainsRaw, ipsRaw string, concurrency, timeoutMS int) error {
 	var cache *netbucket.VIndexCache
 	if strings.TrimSpace(p.Data) != "" {
 		cache = netbucket.OpenDir(filepath.Join(p.Data, "netbucket"))
 		defer func() { _ = cache.Close() }()
 	}
 	opts := gate.ScoutOptions{BucketCache: cache}
-	out := map[string]any{}
 
 	domainList := splitNonEmptyCSV(domainsRaw)
 	ipList := splitNonEmptyCSV(ipsRaw)
-	if len(domainList) > 0 || len(ipList) > 0 {
-		res, err := gate.RunEdgeDiscover(ctx, contracts.EdgeDiscoverTask{
-			Domains:     domainList,
-			IPs:         ipList,
-			Concurrency: concurrency,
-			TimeoutMS:   timeoutMS,
-		}, opts)
-		if err != nil {
-			return err
-		}
-		out["discover"] = res
-	}
-	if strings.TrimSpace(targetsFile) != "" {
-		raw, err := os.ReadFile(targetsFile)
-		if err != nil {
-			return err
-		}
-		var task contracts.EdgeMeasureTask
-		if err := contracts.DecodeStrict(raw, &task, contracts.MaxTaskPayload); err != nil {
-			return err
-		}
-		if concurrency > 0 && task.Concurrency == 0 {
-			task.Concurrency = concurrency
-		}
-		if timeoutMS > 0 && task.TimeoutMS == 0 {
-			task.TimeoutMS = timeoutMS
-		}
-		res, err := gate.RunEdgeMeasure(ctx, task, opts)
-		if err != nil {
-			return err
-		}
-		out["measure"] = res
-	}
-	if len(out) == 0 {
+	if len(domainList) == 0 && len(ipList) == 0 {
 		return errors.New("no probe targets specified")
+	}
+	res, err := gate.RunEdgeDiscover(ctx, contracts.EdgeDiscoverTask{
+		Domains:     domainList,
+		IPs:         ipList,
+		Concurrency: concurrency,
+		TimeoutMS:   timeoutMS,
+	}, opts)
+	if err != nil {
+		return err
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return enc.Encode(map[string]any{"discover": res})
 }
 
 func splitNonEmptyCSV(raw string) []string {

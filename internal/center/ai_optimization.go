@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -255,42 +256,108 @@ func (s *Server) putAIOptimization(c *gin.Context) {
 	c.JSON(200, view)
 }
 
-// edgeBucketCandidateSummary 只向模型暴露 k-匿名聚合评分与脱敏元数据，严禁包含候选 Addr/IP/用户身份。
+// edgeBucketCandidateSummary 只向模型暴露 k-匿名聚合评分与脱敏元数据，严禁包含候选 Addr/IP/用户身份与 distinct_users。
 type edgeBucketCandidateSummary struct {
-	CandidateCode   string   `json:"candidate_code"`
-	State           string   `json:"state"`
-	ColoHint        string   `json:"colo_hint,omitempty"`
-	DistinctUsers   int      `json:"distinct_users"`
-	ActiveHours     int      `json:"active_client_hours"`
-	HitHours        int      `json:"hit_client_hours"`
-	Reachability    *float64 `json:"reachability"`
-	GoodputP50Bps   *float64 `json:"goodput_p50_bps,omitempty"`
-	ErrRate         *float64 `json:"err_rate,omitempty"`
-	CompositeScore  *float64 `json:"composite_score,omitempty"`
-	QuarantineCount int      `json:"quarantine_count"`
-	RecommendRetire bool     `json:"recommend_retire,omitempty"`
+	CandidateCode        string   `json:"candidate_code"`
+	State                string   `json:"state"`
+	ColoHint             string   `json:"colo_hint,omitempty"`
+	KAnonReady           bool     `json:"k_anon_ready"`
+	ActiveHours          int      `json:"active_client_hours"`
+	HitHours             int      `json:"hit_client_hours"`
+	Reachability         *float64 `json:"reachability"`
+	GoodputP50Bps        *float64 `json:"goodput_p50_bps,omitempty"`
+	LowGoodputRatio      *float64 `json:"low_goodput_ratio,omitempty"`
+	ErrRate              *float64 `json:"err_rate,omitempty"`
+	LocalProbeOKRate     *float64 `json:"local_probe_ok_rate,omitempty"`
+	LocalProbeGoodputBps *float64 `json:"local_probe_goodput_bps,omitempty"`
+	OriginCheckOK        *bool    `json:"origin_check_ok,omitempty"`
+	CompositeScore       *float64 `json:"composite_score,omitempty"`
+	QuarantineCount      int      `json:"quarantine_count"`
+	RecommendRetire      bool     `json:"recommend_retire,omitempty"`
 }
 
 type edgeBucketDegradation struct {
 	NodeID           int                          `json:"node_id"`
 	EdgePoolID       int                          `json:"edge_pool_id"`
 	BucketID         string                       `json:"bucket_id"`
-	MaxDistinctUsers int                          `json:"max_distinct_users"`
 	Policy           contracts.EdgePoolPolicy     `json:"policy"`
 	ActiveCandidates []edgeBucketCandidateSummary `json:"active_candidates"`
 	ShadowCandidates []edgeBucketCandidateSummary `json:"shadow_candidates,omitempty"`
 	RetireCandidates []edgeBucketCandidateSummary `json:"retire_candidates,omitempty"`
 }
 
-func edgeScoreIsDegraded(row *ent.EdgeScore, th contracts.EdgeScoreThresholds) bool {
-	if row == nil || row.Reachability == nil {
+type edgeCandidateLookupEntry struct {
+	EdgePoolID      int    `json:"edge_pool_id"`
+	CandidateCode   string `json:"candidate_code"`
+	Label           string `json:"label"`
+	State           string `json:"state"`
+	ColoHint        string `json:"colo_hint,omitempty"`
+	Priority        int    `json:"priority"`
+	QuarantineCount int    `json:"quarantine_count"`
+	RecommendRetire bool   `json:"recommend_retire,omitempty"`
+}
+
+func safeCandidateLabel(label, addr, code string) string {
+	trimmed := strings.TrimSpace(label)
+	if trimmed == "" {
+		return code
+	}
+	normAddr := normalizeEdgeAddr(addr)
+	if trimmed == strings.TrimSpace(addr) || (normAddr != "" && strings.EqualFold(trimmed, normAddr)) {
+		return code
+	}
+	if net.ParseIP(strings.Trim(trimmed, "[]")) != nil {
+		return code
+	}
+	cleaned := redact(trimmed)
+	if cleaned == "" || cleaned != trimmed {
+		return code
+	}
+	return trimmed
+}
+
+func (s *Server) edgePoolCandidateLookup(ctx context.Context, poolIDs []int) ([]edgeCandidateLookupEntry, error) {
+	if s == nil || s.Store == nil || s.Store.Ent == nil || len(poolIDs) == 0 {
+		return nil, nil
+	}
+	cands, err := s.Store.Ent.EdgeCandidate.Query().
+		Where(edgecandidate.PoolIDIn(poolIDs...)).
+		Order(edgecandidate.ByPoolID(), edgecandidate.ByPriority(), edgecandidate.ByID()).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]edgeCandidateLookupEntry, 0, len(cands))
+	for _, cd := range cands {
+		out = append(out, edgeCandidateLookupEntry{
+			EdgePoolID:      cd.PoolID,
+			CandidateCode:   cd.Code,
+			Label:           safeCandidateLabel(cd.Label, cd.Addr, cd.Code),
+			State:           string(cd.State),
+			ColoHint:        cd.ColoHint,
+			Priority:        cd.Priority,
+			QuarantineCount: cd.QuarantineCount,
+			RecommendRetire: contracts.ShouldRecommendRetire(cd.QuarantineCount),
+		})
+	}
+	return out, nil
+}
+
+func edgeScoreIsDegraded(proj edgeScoreProjection, policy contracts.EdgePoolPolicy, th contracts.EdgeScoreThresholds) bool {
+	if !proj.KAnonReady || proj.Reachability == nil {
 		return false
 	}
-	if *row.Reachability < th.QuarantineReachability {
+	if *proj.Reachability < th.QuarantineReachability {
 		return true
 	}
-	if row.ErrRate != nil && *row.ErrRate > th.QuarantineMaxErrRate {
+	if proj.ErrRate != nil && *proj.ErrRate > th.QuarantineMaxErrRate {
 		return true
+	}
+	if policy.MinGoodputBps > 0 && proj.TrafficConns != nil && *proj.TrafficConns >= int64(th.QuarantineMinObsSamples) {
+		if (proj.GoodputP50Bps != nil && *proj.GoodputP50Bps < float64(policy.MinGoodputBps)) ||
+			(proj.LowGoodputRatio != nil && *proj.LowGoodputRatio >= 0.6) {
+			return true
+		}
 	}
 	return false
 }
@@ -371,16 +438,15 @@ func (s *Server) collectDegradedEdgeBuckets(ctx context.Context) (activeBuckets,
 		bucketID string
 	}
 	type bucketAgg struct {
-		nodeID           int
-		poolID           int
-		bucketID         string
-		maxDistinctUsers int
-		policy           contracts.EdgePoolPolicy
-		activeObserved   int
-		activeDegraded   int
-		actives          []edgeBucketCandidateSummary
-		shadows          []edgeBucketCandidateSummary
-		retires          []edgeBucketCandidateSummary
+		nodeID         int
+		poolID         int
+		bucketID       string
+		policy         contracts.EdgePoolPolicy
+		activeObserved int
+		activeDegraded int
+		actives        []edgeBucketCandidateSummary
+		shadows        []edgeBucketCandidateSummary
+		retires        []edgeBucketCandidateSummary
 	}
 
 	activeKeys := make(map[poolBucketKey]bool)
@@ -402,11 +468,8 @@ func (s *Server) collectDegradedEdgeBuckets(ctx context.Context) (activeBuckets,
 			continue
 		}
 		policy := edgePoolPolicyFromEnt(pool)
-		kMin := th.MinDistinctUsers
-		if policy.ShadowMinUsers > kMin {
-			kMin = policy.ShadowMinUsers
-		}
-		if row.DistinctUsers < kMin || row.ActiveClientHours <= 0 || row.Reachability == nil {
+		proj := projectEdgeScore(row, true)
+		if !proj.KAnonReady || row.ActiveClientHours <= 0 || proj.Reachability == nil {
 			continue
 		}
 		cand := candByPoolCode[poolCodeKey{poolID: pool.ID, code: row.CandidateCode}]
@@ -428,28 +491,29 @@ func (s *Server) collectDegradedEdgeBuckets(ctx context.Context) (activeBuckets,
 			aggMap[nb] = agg
 			aggOrder = append(aggOrder, nb)
 		}
-		if row.DistinctUsers > agg.maxDistinctUsers {
-			agg.maxDistinctUsers = row.DistinctUsers
-		}
 
 		item := edgeBucketCandidateSummary{
-			CandidateCode:   cand.Code,
-			State:           string(cand.State),
-			ColoHint:        cand.ColoHint,
-			DistinctUsers:   row.DistinctUsers,
-			ActiveHours:     row.ActiveClientHours,
-			HitHours:        row.HitClientHours,
-			Reachability:    row.Reachability,
-			GoodputP50Bps:   row.GoodputP50Bps,
-			ErrRate:         row.ErrRate,
-			CompositeScore:  row.CompositeScore,
-			QuarantineCount: cand.QuarantineCount,
-			RecommendRetire: contracts.ShouldRecommendRetire(cand.QuarantineCount),
+			CandidateCode:        cand.Code,
+			State:                string(cand.State),
+			ColoHint:             cand.ColoHint,
+			KAnonReady:           proj.KAnonReady,
+			ActiveHours:          row.ActiveClientHours,
+			HitHours:             row.HitClientHours,
+			Reachability:         proj.Reachability,
+			GoodputP50Bps:        proj.GoodputP50Bps,
+			LowGoodputRatio:      proj.LowGoodputRatio,
+			ErrRate:              proj.ErrRate,
+			LocalProbeOKRate:     proj.LocalProbeOKRate,
+			LocalProbeGoodputBps: proj.LocalProbeGoodputBps,
+			OriginCheckOK:        proj.OriginCheckOK,
+			CompositeScore:       proj.CompositeScore,
+			QuarantineCount:      cand.QuarantineCount,
+			RecommendRetire:      contracts.ShouldRecommendRetire(cand.QuarantineCount),
 		}
 		switch cand.State {
 		case edgecandidate.StateActive:
 			agg.activeObserved++
-			if edgeScoreIsDegraded(row, th) {
+			if edgeScoreIsDegraded(proj, policy, th) {
 				agg.activeDegraded++
 			}
 			agg.actives = append(agg.actives, item)
@@ -473,7 +537,6 @@ func (s *Server) collectDegradedEdgeBuckets(ctx context.Context) (activeBuckets,
 			NodeID:           agg.nodeID,
 			EdgePoolID:       agg.poolID,
 			BucketID:         agg.bucketID,
-			MaxDistinctUsers: agg.maxDistinctUsers,
 			Policy:           agg.policy,
 			ActiveCandidates: agg.actives,
 			ShadowCandidates: agg.shadows,
@@ -602,11 +665,27 @@ func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 		if !coolOK {
 			continue
 		}
+		poolIDSet := make(map[int]bool, len(buckets))
+		var poolIDs []int
+		for _, b := range buckets {
+			if b.EdgePoolID > 0 && !poolIDSet[b.EdgePoolID] {
+				poolIDSet[b.EdgePoolID] = true
+				poolIDs = append(poolIDs, b.EdgePoolID)
+			}
+		}
+		sort.Ints(poolIDs)
+		candidates, candErr := s.edgePoolCandidateLookup(ctx, poolIDs)
+		if candErr != nil {
+			s.releaseAIOptNodeCooldown(ctx, cooldownKey, cooldownToken)
+			runErr = errors.Join(runErr, candErr)
+			continue
+		}
 		text := jsonText(map[string]any{
 			"trigger":          "ai_optimization",
 			"strategy_only":    true,
 			"allowed_actions":  []string{"edge.pool.adopt_candidate", "edge.pool.update_policy", "edge.pool.retire_candidate"},
 			"degraded_buckets": buckets,
+			"candidates":       candidates,
 		})
 		_, created, enqErr := s.enqueueObservationStatus(ctx, observationInput{
 			Point:         "edge.bucket",

@@ -24,6 +24,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
@@ -78,6 +79,7 @@ const (
 	TypeEdgeCandidate          = "EdgeCandidate"
 	TypeEdgeObsRollup          = "EdgeObsRollup"
 	TypeEdgePool               = "EdgePool"
+	TypeEdgeProbeSample        = "EdgeProbeSample"
 	TypeEdgeScore              = "EdgeScore"
 	TypeExit                   = "Exit"
 	TypeExitBinding            = "ExitBinding"
@@ -8647,30 +8649,32 @@ func (m *EdgeCandidateMutation) ResetEdge(name string) error {
 // EdgeObsRollupMutation represents an operation that mutates the EdgeObsRollup nodes in the graph.
 type EdgeObsRollupMutation struct {
 	config
-	op               Op
-	typ              string
-	id               *int
-	node_id          *int
-	addnode_id       *int
-	candidate_code   *string
-	bucket_id        *string
-	colo             *string
-	hour_at          *time.Time
-	hc_hits          *int64
-	addhc_hits       *int64
-	traffic_conns    *int64
-	addtraffic_conns *int64
-	bytes_down       *int64
-	addbytes_down    *int64
-	duration_ms      *int64
-	addduration_ms   *int64
-	err_count        *int64
-	adderr_count     *int64
-	updated_at       *time.Time
-	clearedFields    map[string]struct{}
-	done             bool
-	oldValue         func(context.Context) (*EdgeObsRollup, error)
-	predicates       []predicate.EdgeObsRollup
+	op                   Op
+	typ                  string
+	id                   *int
+	node_id              *int
+	addnode_id           *int
+	candidate_code       *string
+	bucket_id            *string
+	colo                 *string
+	hour_at              *time.Time
+	hc_hits              *int64
+	addhc_hits           *int64
+	traffic_conns        *int64
+	addtraffic_conns     *int64
+	low_goodput_conns    *int64
+	addlow_goodput_conns *int64
+	bytes_down           *int64
+	addbytes_down        *int64
+	duration_ms          *int64
+	addduration_ms       *int64
+	err_count            *int64
+	adderr_count         *int64
+	updated_at           *time.Time
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*EdgeObsRollup, error)
+	predicates           []predicate.EdgeObsRollup
 }
 
 var _ ent.Mutation = (*EdgeObsRollupMutation)(nil)
@@ -9083,6 +9087,62 @@ func (m *EdgeObsRollupMutation) ResetTrafficConns() {
 	m.addtraffic_conns = nil
 }
 
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (m *EdgeObsRollupMutation) SetLowGoodputConns(i int64) {
+	m.low_goodput_conns = &i
+	m.addlow_goodput_conns = nil
+}
+
+// LowGoodputConns returns the value of the "low_goodput_conns" field in the mutation.
+func (m *EdgeObsRollupMutation) LowGoodputConns() (r int64, exists bool) {
+	v := m.low_goodput_conns
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLowGoodputConns returns the old "low_goodput_conns" field's value of the EdgeObsRollup entity.
+// If the EdgeObsRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeObsRollupMutation) OldLowGoodputConns(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLowGoodputConns is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLowGoodputConns requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLowGoodputConns: %w", err)
+	}
+	return oldValue.LowGoodputConns, nil
+}
+
+// AddLowGoodputConns adds i to the "low_goodput_conns" field.
+func (m *EdgeObsRollupMutation) AddLowGoodputConns(i int64) {
+	if m.addlow_goodput_conns != nil {
+		*m.addlow_goodput_conns += i
+	} else {
+		m.addlow_goodput_conns = &i
+	}
+}
+
+// AddedLowGoodputConns returns the value that was added to the "low_goodput_conns" field in this mutation.
+func (m *EdgeObsRollupMutation) AddedLowGoodputConns() (r int64, exists bool) {
+	v := m.addlow_goodput_conns
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetLowGoodputConns resets all changes to the "low_goodput_conns" field.
+func (m *EdgeObsRollupMutation) ResetLowGoodputConns() {
+	m.low_goodput_conns = nil
+	m.addlow_goodput_conns = nil
+}
+
 // SetBytesDown sets the "bytes_down" field.
 func (m *EdgeObsRollupMutation) SetBytesDown(i int64) {
 	m.bytes_down = &i
@@ -9321,7 +9381,7 @@ func (m *EdgeObsRollupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EdgeObsRollupMutation) Fields() []string {
-	fields := make([]string, 0, 11)
+	fields := make([]string, 0, 12)
 	if m.node_id != nil {
 		fields = append(fields, edgeobsrollup.FieldNodeID)
 	}
@@ -9342,6 +9402,9 @@ func (m *EdgeObsRollupMutation) Fields() []string {
 	}
 	if m.traffic_conns != nil {
 		fields = append(fields, edgeobsrollup.FieldTrafficConns)
+	}
+	if m.low_goodput_conns != nil {
+		fields = append(fields, edgeobsrollup.FieldLowGoodputConns)
 	}
 	if m.bytes_down != nil {
 		fields = append(fields, edgeobsrollup.FieldBytesDown)
@@ -9377,6 +9440,8 @@ func (m *EdgeObsRollupMutation) Field(name string) (ent.Value, bool) {
 		return m.HcHits()
 	case edgeobsrollup.FieldTrafficConns:
 		return m.TrafficConns()
+	case edgeobsrollup.FieldLowGoodputConns:
+		return m.LowGoodputConns()
 	case edgeobsrollup.FieldBytesDown:
 		return m.BytesDown()
 	case edgeobsrollup.FieldDurationMs:
@@ -9408,6 +9473,8 @@ func (m *EdgeObsRollupMutation) OldField(ctx context.Context, name string) (ent.
 		return m.OldHcHits(ctx)
 	case edgeobsrollup.FieldTrafficConns:
 		return m.OldTrafficConns(ctx)
+	case edgeobsrollup.FieldLowGoodputConns:
+		return m.OldLowGoodputConns(ctx)
 	case edgeobsrollup.FieldBytesDown:
 		return m.OldBytesDown(ctx)
 	case edgeobsrollup.FieldDurationMs:
@@ -9474,6 +9541,13 @@ func (m *EdgeObsRollupMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetTrafficConns(v)
 		return nil
+	case edgeobsrollup.FieldLowGoodputConns:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLowGoodputConns(v)
+		return nil
 	case edgeobsrollup.FieldBytesDown:
 		v, ok := value.(int64)
 		if !ok {
@@ -9519,6 +9593,9 @@ func (m *EdgeObsRollupMutation) AddedFields() []string {
 	if m.addtraffic_conns != nil {
 		fields = append(fields, edgeobsrollup.FieldTrafficConns)
 	}
+	if m.addlow_goodput_conns != nil {
+		fields = append(fields, edgeobsrollup.FieldLowGoodputConns)
+	}
 	if m.addbytes_down != nil {
 		fields = append(fields, edgeobsrollup.FieldBytesDown)
 	}
@@ -9542,6 +9619,8 @@ func (m *EdgeObsRollupMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedHcHits()
 	case edgeobsrollup.FieldTrafficConns:
 		return m.AddedTrafficConns()
+	case edgeobsrollup.FieldLowGoodputConns:
+		return m.AddedLowGoodputConns()
 	case edgeobsrollup.FieldBytesDown:
 		return m.AddedBytesDown()
 	case edgeobsrollup.FieldDurationMs:
@@ -9577,6 +9656,13 @@ func (m *EdgeObsRollupMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddTrafficConns(v)
+		return nil
+	case edgeobsrollup.FieldLowGoodputConns:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLowGoodputConns(v)
 		return nil
 	case edgeobsrollup.FieldBytesDown:
 		v, ok := value.(int64)
@@ -9646,6 +9732,9 @@ func (m *EdgeObsRollupMutation) ResetField(name string) error {
 		return nil
 	case edgeobsrollup.FieldTrafficConns:
 		m.ResetTrafficConns()
+		return nil
+	case edgeobsrollup.FieldLowGoodputConns:
+		m.ResetLowGoodputConns()
 		return nil
 	case edgeobsrollup.FieldBytesDown:
 		m.ResetBytesDown()
@@ -9726,8 +9815,10 @@ type EdgePoolMutation struct {
 	addtop_k             *int
 	explore_ratio_pct    *int
 	addexplore_ratio_pct *int
-	shadow_min_users     *int
-	addshadow_min_users  *int
+	min_users            *int
+	addmin_users         *int
+	min_goodput_bps      *int64
+	addmin_goodput_bps   *int64
 	auto_promote         *bool
 	auto_quarantine      *bool
 	created_at           *time.Time
@@ -10096,60 +10187,116 @@ func (m *EdgePoolMutation) ResetExploreRatioPct() {
 	m.addexplore_ratio_pct = nil
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (m *EdgePoolMutation) SetShadowMinUsers(i int) {
-	m.shadow_min_users = &i
-	m.addshadow_min_users = nil
+// SetMinUsers sets the "min_users" field.
+func (m *EdgePoolMutation) SetMinUsers(i int) {
+	m.min_users = &i
+	m.addmin_users = nil
 }
 
-// ShadowMinUsers returns the value of the "shadow_min_users" field in the mutation.
-func (m *EdgePoolMutation) ShadowMinUsers() (r int, exists bool) {
-	v := m.shadow_min_users
+// MinUsers returns the value of the "min_users" field in the mutation.
+func (m *EdgePoolMutation) MinUsers() (r int, exists bool) {
+	v := m.min_users
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// OldShadowMinUsers returns the old "shadow_min_users" field's value of the EdgePool entity.
+// OldMinUsers returns the old "min_users" field's value of the EdgePool entity.
 // If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *EdgePoolMutation) OldShadowMinUsers(ctx context.Context) (v int, err error) {
+func (m *EdgePoolMutation) OldMinUsers(ctx context.Context) (v int, err error) {
 	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldShadowMinUsers is only allowed on UpdateOne operations")
+		return v, errors.New("OldMinUsers is only allowed on UpdateOne operations")
 	}
 	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldShadowMinUsers requires an ID field in the mutation")
+		return v, errors.New("OldMinUsers requires an ID field in the mutation")
 	}
 	oldValue, err := m.oldValue(ctx)
 	if err != nil {
-		return v, fmt.Errorf("querying old value for OldShadowMinUsers: %w", err)
+		return v, fmt.Errorf("querying old value for OldMinUsers: %w", err)
 	}
-	return oldValue.ShadowMinUsers, nil
+	return oldValue.MinUsers, nil
 }
 
-// AddShadowMinUsers adds i to the "shadow_min_users" field.
-func (m *EdgePoolMutation) AddShadowMinUsers(i int) {
-	if m.addshadow_min_users != nil {
-		*m.addshadow_min_users += i
+// AddMinUsers adds i to the "min_users" field.
+func (m *EdgePoolMutation) AddMinUsers(i int) {
+	if m.addmin_users != nil {
+		*m.addmin_users += i
 	} else {
-		m.addshadow_min_users = &i
+		m.addmin_users = &i
 	}
 }
 
-// AddedShadowMinUsers returns the value that was added to the "shadow_min_users" field in this mutation.
-func (m *EdgePoolMutation) AddedShadowMinUsers() (r int, exists bool) {
-	v := m.addshadow_min_users
+// AddedMinUsers returns the value that was added to the "min_users" field in this mutation.
+func (m *EdgePoolMutation) AddedMinUsers() (r int, exists bool) {
+	v := m.addmin_users
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// ResetShadowMinUsers resets all changes to the "shadow_min_users" field.
-func (m *EdgePoolMutation) ResetShadowMinUsers() {
-	m.shadow_min_users = nil
-	m.addshadow_min_users = nil
+// ResetMinUsers resets all changes to the "min_users" field.
+func (m *EdgePoolMutation) ResetMinUsers() {
+	m.min_users = nil
+	m.addmin_users = nil
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (m *EdgePoolMutation) SetMinGoodputBps(i int64) {
+	m.min_goodput_bps = &i
+	m.addmin_goodput_bps = nil
+}
+
+// MinGoodputBps returns the value of the "min_goodput_bps" field in the mutation.
+func (m *EdgePoolMutation) MinGoodputBps() (r int64, exists bool) {
+	v := m.min_goodput_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMinGoodputBps returns the old "min_goodput_bps" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldMinGoodputBps(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMinGoodputBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMinGoodputBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMinGoodputBps: %w", err)
+	}
+	return oldValue.MinGoodputBps, nil
+}
+
+// AddMinGoodputBps adds i to the "min_goodput_bps" field.
+func (m *EdgePoolMutation) AddMinGoodputBps(i int64) {
+	if m.addmin_goodput_bps != nil {
+		*m.addmin_goodput_bps += i
+	} else {
+		m.addmin_goodput_bps = &i
+	}
+}
+
+// AddedMinGoodputBps returns the value that was added to the "min_goodput_bps" field in this mutation.
+func (m *EdgePoolMutation) AddedMinGoodputBps() (r int64, exists bool) {
+	v := m.addmin_goodput_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMinGoodputBps resets all changes to the "min_goodput_bps" field.
+func (m *EdgePoolMutation) ResetMinGoodputBps() {
+	m.min_goodput_bps = nil
+	m.addmin_goodput_bps = nil
 }
 
 // SetAutoPromote sets the "auto_promote" field.
@@ -10330,7 +10477,7 @@ func (m *EdgePoolMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EdgePoolMutation) Fields() []string {
-	fields := make([]string, 0, 10)
+	fields := make([]string, 0, 11)
 	if m.name != nil {
 		fields = append(fields, edgepool.FieldName)
 	}
@@ -10346,8 +10493,11 @@ func (m *EdgePoolMutation) Fields() []string {
 	if m.explore_ratio_pct != nil {
 		fields = append(fields, edgepool.FieldExploreRatioPct)
 	}
-	if m.shadow_min_users != nil {
-		fields = append(fields, edgepool.FieldShadowMinUsers)
+	if m.min_users != nil {
+		fields = append(fields, edgepool.FieldMinUsers)
+	}
+	if m.min_goodput_bps != nil {
+		fields = append(fields, edgepool.FieldMinGoodputBps)
 	}
 	if m.auto_promote != nil {
 		fields = append(fields, edgepool.FieldAutoPromote)
@@ -10379,8 +10529,10 @@ func (m *EdgePoolMutation) Field(name string) (ent.Value, bool) {
 		return m.TopK()
 	case edgepool.FieldExploreRatioPct:
 		return m.ExploreRatioPct()
-	case edgepool.FieldShadowMinUsers:
-		return m.ShadowMinUsers()
+	case edgepool.FieldMinUsers:
+		return m.MinUsers()
+	case edgepool.FieldMinGoodputBps:
+		return m.MinGoodputBps()
 	case edgepool.FieldAutoPromote:
 		return m.AutoPromote()
 	case edgepool.FieldAutoQuarantine:
@@ -10408,8 +10560,10 @@ func (m *EdgePoolMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldTopK(ctx)
 	case edgepool.FieldExploreRatioPct:
 		return m.OldExploreRatioPct(ctx)
-	case edgepool.FieldShadowMinUsers:
-		return m.OldShadowMinUsers(ctx)
+	case edgepool.FieldMinUsers:
+		return m.OldMinUsers(ctx)
+	case edgepool.FieldMinGoodputBps:
+		return m.OldMinGoodputBps(ctx)
 	case edgepool.FieldAutoPromote:
 		return m.OldAutoPromote(ctx)
 	case edgepool.FieldAutoQuarantine:
@@ -10462,12 +10616,19 @@ func (m *EdgePoolMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetExploreRatioPct(v)
 		return nil
-	case edgepool.FieldShadowMinUsers:
+	case edgepool.FieldMinUsers:
 		v, ok := value.(int)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.SetShadowMinUsers(v)
+		m.SetMinUsers(v)
+		return nil
+	case edgepool.FieldMinGoodputBps:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMinGoodputBps(v)
 		return nil
 	case edgepool.FieldAutoPromote:
 		v, ok := value.(bool)
@@ -10517,8 +10678,11 @@ func (m *EdgePoolMutation) AddedFields() []string {
 	if m.addexplore_ratio_pct != nil {
 		fields = append(fields, edgepool.FieldExploreRatioPct)
 	}
-	if m.addshadow_min_users != nil {
-		fields = append(fields, edgepool.FieldShadowMinUsers)
+	if m.addmin_users != nil {
+		fields = append(fields, edgepool.FieldMinUsers)
+	}
+	if m.addmin_goodput_bps != nil {
+		fields = append(fields, edgepool.FieldMinGoodputBps)
 	}
 	return fields
 }
@@ -10536,8 +10700,10 @@ func (m *EdgePoolMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedTopK()
 	case edgepool.FieldExploreRatioPct:
 		return m.AddedExploreRatioPct()
-	case edgepool.FieldShadowMinUsers:
-		return m.AddedShadowMinUsers()
+	case edgepool.FieldMinUsers:
+		return m.AddedMinUsers()
+	case edgepool.FieldMinGoodputBps:
+		return m.AddedMinGoodputBps()
 	}
 	return nil, false
 }
@@ -10575,12 +10741,19 @@ func (m *EdgePoolMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddExploreRatioPct(v)
 		return nil
-	case edgepool.FieldShadowMinUsers:
+	case edgepool.FieldMinUsers:
 		v, ok := value.(int)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.AddShadowMinUsers(v)
+		m.AddMinUsers(v)
+		return nil
+	case edgepool.FieldMinGoodputBps:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMinGoodputBps(v)
 		return nil
 	}
 	return fmt.Errorf("unknown EdgePool numeric field %s", name)
@@ -10624,8 +10797,11 @@ func (m *EdgePoolMutation) ResetField(name string) error {
 	case edgepool.FieldExploreRatioPct:
 		m.ResetExploreRatioPct()
 		return nil
-	case edgepool.FieldShadowMinUsers:
-		m.ResetShadowMinUsers()
+	case edgepool.FieldMinUsers:
+		m.ResetMinUsers()
+		return nil
+	case edgepool.FieldMinGoodputBps:
+		m.ResetMinGoodputBps()
 		return nil
 	case edgepool.FieldAutoPromote:
 		m.ResetAutoPromote()
@@ -10691,36 +10867,1134 @@ func (m *EdgePoolMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown EdgePool edge %s", name)
 }
 
+// EdgeProbeSampleMutation represents an operation that mutates the EdgeProbeSample nodes in the graph.
+type EdgeProbeSampleMutation struct {
+	config
+	op                  Op
+	typ                 string
+	id                  *int
+	node_id             *int
+	addnode_id          *int
+	candidate_code      *string
+	vantage             *edgeprobesample.Vantage
+	executor_gate_id    *int
+	addexecutor_gate_id *int
+	executor_bucket_id  *string
+	stage               *string
+	http_status         *int
+	addhttp_status      *int
+	bytes               *int64
+	addbytes            *int64
+	duration_ms         *int64
+	addduration_ms      *int64
+	ok                  *bool
+	why                 *string
+	at                  *time.Time
+	clearedFields       map[string]struct{}
+	done                bool
+	oldValue            func(context.Context) (*EdgeProbeSample, error)
+	predicates          []predicate.EdgeProbeSample
+}
+
+var _ ent.Mutation = (*EdgeProbeSampleMutation)(nil)
+
+// edgeprobesampleOption allows management of the mutation configuration using functional options.
+type edgeprobesampleOption func(*EdgeProbeSampleMutation)
+
+// newEdgeProbeSampleMutation creates new mutation for the EdgeProbeSample entity.
+func newEdgeProbeSampleMutation(c config, op Op, opts ...edgeprobesampleOption) *EdgeProbeSampleMutation {
+	m := &EdgeProbeSampleMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeEdgeProbeSample,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withEdgeProbeSampleID sets the ID field of the mutation.
+func withEdgeProbeSampleID(id int) edgeprobesampleOption {
+	return func(m *EdgeProbeSampleMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *EdgeProbeSample
+		)
+		m.oldValue = func(ctx context.Context) (*EdgeProbeSample, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().EdgeProbeSample.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withEdgeProbeSample sets the old EdgeProbeSample of the mutation.
+func withEdgeProbeSample(node *EdgeProbeSample) edgeprobesampleOption {
+	return func(m *EdgeProbeSampleMutation) {
+		m.oldValue = func(context.Context) (*EdgeProbeSample, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m EdgeProbeSampleMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m EdgeProbeSampleMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *EdgeProbeSampleMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *EdgeProbeSampleMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().EdgeProbeSample.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetNodeID sets the "node_id" field.
+func (m *EdgeProbeSampleMutation) SetNodeID(i int) {
+	m.node_id = &i
+	m.addnode_id = nil
+}
+
+// NodeID returns the value of the "node_id" field in the mutation.
+func (m *EdgeProbeSampleMutation) NodeID() (r int, exists bool) {
+	v := m.node_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeID returns the old "node_id" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldNodeID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeID: %w", err)
+	}
+	return oldValue.NodeID, nil
+}
+
+// AddNodeID adds i to the "node_id" field.
+func (m *EdgeProbeSampleMutation) AddNodeID(i int) {
+	if m.addnode_id != nil {
+		*m.addnode_id += i
+	} else {
+		m.addnode_id = &i
+	}
+}
+
+// AddedNodeID returns the value that was added to the "node_id" field in this mutation.
+func (m *EdgeProbeSampleMutation) AddedNodeID() (r int, exists bool) {
+	v := m.addnode_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetNodeID resets all changes to the "node_id" field.
+func (m *EdgeProbeSampleMutation) ResetNodeID() {
+	m.node_id = nil
+	m.addnode_id = nil
+}
+
+// SetCandidateCode sets the "candidate_code" field.
+func (m *EdgeProbeSampleMutation) SetCandidateCode(s string) {
+	m.candidate_code = &s
+}
+
+// CandidateCode returns the value of the "candidate_code" field in the mutation.
+func (m *EdgeProbeSampleMutation) CandidateCode() (r string, exists bool) {
+	v := m.candidate_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCandidateCode returns the old "candidate_code" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldCandidateCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCandidateCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCandidateCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCandidateCode: %w", err)
+	}
+	return oldValue.CandidateCode, nil
+}
+
+// ResetCandidateCode resets all changes to the "candidate_code" field.
+func (m *EdgeProbeSampleMutation) ResetCandidateCode() {
+	m.candidate_code = nil
+}
+
+// SetVantage sets the "vantage" field.
+func (m *EdgeProbeSampleMutation) SetVantage(e edgeprobesample.Vantage) {
+	m.vantage = &e
+}
+
+// Vantage returns the value of the "vantage" field in the mutation.
+func (m *EdgeProbeSampleMutation) Vantage() (r edgeprobesample.Vantage, exists bool) {
+	v := m.vantage
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVantage returns the old "vantage" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldVantage(ctx context.Context) (v edgeprobesample.Vantage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVantage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVantage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVantage: %w", err)
+	}
+	return oldValue.Vantage, nil
+}
+
+// ResetVantage resets all changes to the "vantage" field.
+func (m *EdgeProbeSampleMutation) ResetVantage() {
+	m.vantage = nil
+}
+
+// SetExecutorGateID sets the "executor_gate_id" field.
+func (m *EdgeProbeSampleMutation) SetExecutorGateID(i int) {
+	m.executor_gate_id = &i
+	m.addexecutor_gate_id = nil
+}
+
+// ExecutorGateID returns the value of the "executor_gate_id" field in the mutation.
+func (m *EdgeProbeSampleMutation) ExecutorGateID() (r int, exists bool) {
+	v := m.executor_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutorGateID returns the old "executor_gate_id" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldExecutorGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutorGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutorGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutorGateID: %w", err)
+	}
+	return oldValue.ExecutorGateID, nil
+}
+
+// AddExecutorGateID adds i to the "executor_gate_id" field.
+func (m *EdgeProbeSampleMutation) AddExecutorGateID(i int) {
+	if m.addexecutor_gate_id != nil {
+		*m.addexecutor_gate_id += i
+	} else {
+		m.addexecutor_gate_id = &i
+	}
+}
+
+// AddedExecutorGateID returns the value that was added to the "executor_gate_id" field in this mutation.
+func (m *EdgeProbeSampleMutation) AddedExecutorGateID() (r int, exists bool) {
+	v := m.addexecutor_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetExecutorGateID resets all changes to the "executor_gate_id" field.
+func (m *EdgeProbeSampleMutation) ResetExecutorGateID() {
+	m.executor_gate_id = nil
+	m.addexecutor_gate_id = nil
+}
+
+// SetExecutorBucketID sets the "executor_bucket_id" field.
+func (m *EdgeProbeSampleMutation) SetExecutorBucketID(s string) {
+	m.executor_bucket_id = &s
+}
+
+// ExecutorBucketID returns the value of the "executor_bucket_id" field in the mutation.
+func (m *EdgeProbeSampleMutation) ExecutorBucketID() (r string, exists bool) {
+	v := m.executor_bucket_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutorBucketID returns the old "executor_bucket_id" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldExecutorBucketID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutorBucketID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutorBucketID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutorBucketID: %w", err)
+	}
+	return oldValue.ExecutorBucketID, nil
+}
+
+// ResetExecutorBucketID resets all changes to the "executor_bucket_id" field.
+func (m *EdgeProbeSampleMutation) ResetExecutorBucketID() {
+	m.executor_bucket_id = nil
+}
+
+// SetStage sets the "stage" field.
+func (m *EdgeProbeSampleMutation) SetStage(s string) {
+	m.stage = &s
+}
+
+// Stage returns the value of the "stage" field in the mutation.
+func (m *EdgeProbeSampleMutation) Stage() (r string, exists bool) {
+	v := m.stage
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStage returns the old "stage" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldStage(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStage: %w", err)
+	}
+	return oldValue.Stage, nil
+}
+
+// ResetStage resets all changes to the "stage" field.
+func (m *EdgeProbeSampleMutation) ResetStage() {
+	m.stage = nil
+}
+
+// SetHTTPStatus sets the "http_status" field.
+func (m *EdgeProbeSampleMutation) SetHTTPStatus(i int) {
+	m.http_status = &i
+	m.addhttp_status = nil
+}
+
+// HTTPStatus returns the value of the "http_status" field in the mutation.
+func (m *EdgeProbeSampleMutation) HTTPStatus() (r int, exists bool) {
+	v := m.http_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHTTPStatus returns the old "http_status" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldHTTPStatus(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHTTPStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHTTPStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHTTPStatus: %w", err)
+	}
+	return oldValue.HTTPStatus, nil
+}
+
+// AddHTTPStatus adds i to the "http_status" field.
+func (m *EdgeProbeSampleMutation) AddHTTPStatus(i int) {
+	if m.addhttp_status != nil {
+		*m.addhttp_status += i
+	} else {
+		m.addhttp_status = &i
+	}
+}
+
+// AddedHTTPStatus returns the value that was added to the "http_status" field in this mutation.
+func (m *EdgeProbeSampleMutation) AddedHTTPStatus() (r int, exists bool) {
+	v := m.addhttp_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetHTTPStatus resets all changes to the "http_status" field.
+func (m *EdgeProbeSampleMutation) ResetHTTPStatus() {
+	m.http_status = nil
+	m.addhttp_status = nil
+}
+
+// SetBytes sets the "bytes" field.
+func (m *EdgeProbeSampleMutation) SetBytes(i int64) {
+	m.bytes = &i
+	m.addbytes = nil
+}
+
+// Bytes returns the value of the "bytes" field in the mutation.
+func (m *EdgeProbeSampleMutation) Bytes() (r int64, exists bool) {
+	v := m.bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBytes returns the old "bytes" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldBytes(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBytes: %w", err)
+	}
+	return oldValue.Bytes, nil
+}
+
+// AddBytes adds i to the "bytes" field.
+func (m *EdgeProbeSampleMutation) AddBytes(i int64) {
+	if m.addbytes != nil {
+		*m.addbytes += i
+	} else {
+		m.addbytes = &i
+	}
+}
+
+// AddedBytes returns the value that was added to the "bytes" field in this mutation.
+func (m *EdgeProbeSampleMutation) AddedBytes() (r int64, exists bool) {
+	v := m.addbytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetBytes resets all changes to the "bytes" field.
+func (m *EdgeProbeSampleMutation) ResetBytes() {
+	m.bytes = nil
+	m.addbytes = nil
+}
+
+// SetDurationMs sets the "duration_ms" field.
+func (m *EdgeProbeSampleMutation) SetDurationMs(i int64) {
+	m.duration_ms = &i
+	m.addduration_ms = nil
+}
+
+// DurationMs returns the value of the "duration_ms" field in the mutation.
+func (m *EdgeProbeSampleMutation) DurationMs() (r int64, exists bool) {
+	v := m.duration_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDurationMs returns the old "duration_ms" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldDurationMs(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDurationMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDurationMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDurationMs: %w", err)
+	}
+	return oldValue.DurationMs, nil
+}
+
+// AddDurationMs adds i to the "duration_ms" field.
+func (m *EdgeProbeSampleMutation) AddDurationMs(i int64) {
+	if m.addduration_ms != nil {
+		*m.addduration_ms += i
+	} else {
+		m.addduration_ms = &i
+	}
+}
+
+// AddedDurationMs returns the value that was added to the "duration_ms" field in this mutation.
+func (m *EdgeProbeSampleMutation) AddedDurationMs() (r int64, exists bool) {
+	v := m.addduration_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetDurationMs resets all changes to the "duration_ms" field.
+func (m *EdgeProbeSampleMutation) ResetDurationMs() {
+	m.duration_ms = nil
+	m.addduration_ms = nil
+}
+
+// SetOk sets the "ok" field.
+func (m *EdgeProbeSampleMutation) SetOk(b bool) {
+	m.ok = &b
+}
+
+// Ok returns the value of the "ok" field in the mutation.
+func (m *EdgeProbeSampleMutation) Ok() (r bool, exists bool) {
+	v := m.ok
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOk returns the old "ok" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldOk(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOk is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOk requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOk: %w", err)
+	}
+	return oldValue.Ok, nil
+}
+
+// ResetOk resets all changes to the "ok" field.
+func (m *EdgeProbeSampleMutation) ResetOk() {
+	m.ok = nil
+}
+
+// SetWhy sets the "why" field.
+func (m *EdgeProbeSampleMutation) SetWhy(s string) {
+	m.why = &s
+}
+
+// Why returns the value of the "why" field in the mutation.
+func (m *EdgeProbeSampleMutation) Why() (r string, exists bool) {
+	v := m.why
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWhy returns the old "why" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldWhy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWhy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWhy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWhy: %w", err)
+	}
+	return oldValue.Why, nil
+}
+
+// ResetWhy resets all changes to the "why" field.
+func (m *EdgeProbeSampleMutation) ResetWhy() {
+	m.why = nil
+}
+
+// SetAt sets the "at" field.
+func (m *EdgeProbeSampleMutation) SetAt(t time.Time) {
+	m.at = &t
+}
+
+// At returns the value of the "at" field in the mutation.
+func (m *EdgeProbeSampleMutation) At() (r time.Time, exists bool) {
+	v := m.at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAt returns the old "at" field's value of the EdgeProbeSample entity.
+// If the EdgeProbeSample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeProbeSampleMutation) OldAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAt: %w", err)
+	}
+	return oldValue.At, nil
+}
+
+// ResetAt resets all changes to the "at" field.
+func (m *EdgeProbeSampleMutation) ResetAt() {
+	m.at = nil
+}
+
+// Where appends a list predicates to the EdgeProbeSampleMutation builder.
+func (m *EdgeProbeSampleMutation) Where(ps ...predicate.EdgeProbeSample) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the EdgeProbeSampleMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *EdgeProbeSampleMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.EdgeProbeSample, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *EdgeProbeSampleMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *EdgeProbeSampleMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (EdgeProbeSample).
+func (m *EdgeProbeSampleMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *EdgeProbeSampleMutation) Fields() []string {
+	fields := make([]string, 0, 12)
+	if m.node_id != nil {
+		fields = append(fields, edgeprobesample.FieldNodeID)
+	}
+	if m.candidate_code != nil {
+		fields = append(fields, edgeprobesample.FieldCandidateCode)
+	}
+	if m.vantage != nil {
+		fields = append(fields, edgeprobesample.FieldVantage)
+	}
+	if m.executor_gate_id != nil {
+		fields = append(fields, edgeprobesample.FieldExecutorGateID)
+	}
+	if m.executor_bucket_id != nil {
+		fields = append(fields, edgeprobesample.FieldExecutorBucketID)
+	}
+	if m.stage != nil {
+		fields = append(fields, edgeprobesample.FieldStage)
+	}
+	if m.http_status != nil {
+		fields = append(fields, edgeprobesample.FieldHTTPStatus)
+	}
+	if m.bytes != nil {
+		fields = append(fields, edgeprobesample.FieldBytes)
+	}
+	if m.duration_ms != nil {
+		fields = append(fields, edgeprobesample.FieldDurationMs)
+	}
+	if m.ok != nil {
+		fields = append(fields, edgeprobesample.FieldOk)
+	}
+	if m.why != nil {
+		fields = append(fields, edgeprobesample.FieldWhy)
+	}
+	if m.at != nil {
+		fields = append(fields, edgeprobesample.FieldAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *EdgeProbeSampleMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case edgeprobesample.FieldNodeID:
+		return m.NodeID()
+	case edgeprobesample.FieldCandidateCode:
+		return m.CandidateCode()
+	case edgeprobesample.FieldVantage:
+		return m.Vantage()
+	case edgeprobesample.FieldExecutorGateID:
+		return m.ExecutorGateID()
+	case edgeprobesample.FieldExecutorBucketID:
+		return m.ExecutorBucketID()
+	case edgeprobesample.FieldStage:
+		return m.Stage()
+	case edgeprobesample.FieldHTTPStatus:
+		return m.HTTPStatus()
+	case edgeprobesample.FieldBytes:
+		return m.Bytes()
+	case edgeprobesample.FieldDurationMs:
+		return m.DurationMs()
+	case edgeprobesample.FieldOk:
+		return m.Ok()
+	case edgeprobesample.FieldWhy:
+		return m.Why()
+	case edgeprobesample.FieldAt:
+		return m.At()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *EdgeProbeSampleMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case edgeprobesample.FieldNodeID:
+		return m.OldNodeID(ctx)
+	case edgeprobesample.FieldCandidateCode:
+		return m.OldCandidateCode(ctx)
+	case edgeprobesample.FieldVantage:
+		return m.OldVantage(ctx)
+	case edgeprobesample.FieldExecutorGateID:
+		return m.OldExecutorGateID(ctx)
+	case edgeprobesample.FieldExecutorBucketID:
+		return m.OldExecutorBucketID(ctx)
+	case edgeprobesample.FieldStage:
+		return m.OldStage(ctx)
+	case edgeprobesample.FieldHTTPStatus:
+		return m.OldHTTPStatus(ctx)
+	case edgeprobesample.FieldBytes:
+		return m.OldBytes(ctx)
+	case edgeprobesample.FieldDurationMs:
+		return m.OldDurationMs(ctx)
+	case edgeprobesample.FieldOk:
+		return m.OldOk(ctx)
+	case edgeprobesample.FieldWhy:
+		return m.OldWhy(ctx)
+	case edgeprobesample.FieldAt:
+		return m.OldAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown EdgeProbeSample field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeProbeSampleMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case edgeprobesample.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeID(v)
+		return nil
+	case edgeprobesample.FieldCandidateCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCandidateCode(v)
+		return nil
+	case edgeprobesample.FieldVantage:
+		v, ok := value.(edgeprobesample.Vantage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVantage(v)
+		return nil
+	case edgeprobesample.FieldExecutorGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutorGateID(v)
+		return nil
+	case edgeprobesample.FieldExecutorBucketID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutorBucketID(v)
+		return nil
+	case edgeprobesample.FieldStage:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStage(v)
+		return nil
+	case edgeprobesample.FieldHTTPStatus:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHTTPStatus(v)
+		return nil
+	case edgeprobesample.FieldBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBytes(v)
+		return nil
+	case edgeprobesample.FieldDurationMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDurationMs(v)
+		return nil
+	case edgeprobesample.FieldOk:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOk(v)
+		return nil
+	case edgeprobesample.FieldWhy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWhy(v)
+		return nil
+	case edgeprobesample.FieldAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeProbeSample field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *EdgeProbeSampleMutation) AddedFields() []string {
+	var fields []string
+	if m.addnode_id != nil {
+		fields = append(fields, edgeprobesample.FieldNodeID)
+	}
+	if m.addexecutor_gate_id != nil {
+		fields = append(fields, edgeprobesample.FieldExecutorGateID)
+	}
+	if m.addhttp_status != nil {
+		fields = append(fields, edgeprobesample.FieldHTTPStatus)
+	}
+	if m.addbytes != nil {
+		fields = append(fields, edgeprobesample.FieldBytes)
+	}
+	if m.addduration_ms != nil {
+		fields = append(fields, edgeprobesample.FieldDurationMs)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *EdgeProbeSampleMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case edgeprobesample.FieldNodeID:
+		return m.AddedNodeID()
+	case edgeprobesample.FieldExecutorGateID:
+		return m.AddedExecutorGateID()
+	case edgeprobesample.FieldHTTPStatus:
+		return m.AddedHTTPStatus()
+	case edgeprobesample.FieldBytes:
+		return m.AddedBytes()
+	case edgeprobesample.FieldDurationMs:
+		return m.AddedDurationMs()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeProbeSampleMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case edgeprobesample.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNodeID(v)
+		return nil
+	case edgeprobesample.FieldExecutorGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddExecutorGateID(v)
+		return nil
+	case edgeprobesample.FieldHTTPStatus:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddHTTPStatus(v)
+		return nil
+	case edgeprobesample.FieldBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddBytes(v)
+		return nil
+	case edgeprobesample.FieldDurationMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDurationMs(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeProbeSample numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *EdgeProbeSampleMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *EdgeProbeSampleMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *EdgeProbeSampleMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown EdgeProbeSample nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *EdgeProbeSampleMutation) ResetField(name string) error {
+	switch name {
+	case edgeprobesample.FieldNodeID:
+		m.ResetNodeID()
+		return nil
+	case edgeprobesample.FieldCandidateCode:
+		m.ResetCandidateCode()
+		return nil
+	case edgeprobesample.FieldVantage:
+		m.ResetVantage()
+		return nil
+	case edgeprobesample.FieldExecutorGateID:
+		m.ResetExecutorGateID()
+		return nil
+	case edgeprobesample.FieldExecutorBucketID:
+		m.ResetExecutorBucketID()
+		return nil
+	case edgeprobesample.FieldStage:
+		m.ResetStage()
+		return nil
+	case edgeprobesample.FieldHTTPStatus:
+		m.ResetHTTPStatus()
+		return nil
+	case edgeprobesample.FieldBytes:
+		m.ResetBytes()
+		return nil
+	case edgeprobesample.FieldDurationMs:
+		m.ResetDurationMs()
+		return nil
+	case edgeprobesample.FieldOk:
+		m.ResetOk()
+		return nil
+	case edgeprobesample.FieldWhy:
+		m.ResetWhy()
+		return nil
+	case edgeprobesample.FieldAt:
+		m.ResetAt()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeProbeSample field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *EdgeProbeSampleMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *EdgeProbeSampleMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *EdgeProbeSampleMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *EdgeProbeSampleMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *EdgeProbeSampleMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *EdgeProbeSampleMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *EdgeProbeSampleMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown EdgeProbeSample unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *EdgeProbeSampleMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown EdgeProbeSample edge %s", name)
+}
+
 // EdgeScoreMutation represents an operation that mutates the EdgeScore nodes in the graph.
 type EdgeScoreMutation struct {
 	config
-	op                     Op
-	typ                    string
-	id                     *int
-	node_id                *int
-	addnode_id             *int
-	candidate_code         *string
-	bucket_id              *string
-	source_bucket_id       *string
-	distinct_users         *int
-	adddistinct_users      *int
-	active_client_hours    *int
-	addactive_client_hours *int
-	hit_client_hours       *int
-	addhit_client_hours    *int
-	reachability           *float64
-	addreachability        *float64
-	goodput_p50_bps        *float64
-	addgoodput_p50_bps     *float64
-	err_rate               *float64
-	adderr_rate            *float64
-	composite_score        *float64
-	addcomposite_score     *float64
-	computed_at            *time.Time
-	clearedFields          map[string]struct{}
-	done                   bool
-	oldValue               func(context.Context) (*EdgeScore, error)
-	predicates             []predicate.EdgeScore
+	op                         Op
+	typ                        string
+	id                         *int
+	node_id                    *int
+	addnode_id                 *int
+	candidate_code             *string
+	bucket_id                  *string
+	source_bucket_id           *string
+	distinct_users             *int
+	adddistinct_users          *int
+	k_anon_ready               *bool
+	active_client_hours        *int
+	addactive_client_hours     *int
+	hit_client_hours           *int
+	addhit_client_hours        *int
+	traffic_conns              *int64
+	addtraffic_conns           *int64
+	reachability               *float64
+	addreachability            *float64
+	goodput_p50_bps            *float64
+	addgoodput_p50_bps         *float64
+	low_goodput_ratio          *float64
+	addlow_goodput_ratio       *float64
+	err_rate                   *float64
+	adderr_rate                *float64
+	local_probe_ok_rate        *float64
+	addlocal_probe_ok_rate     *float64
+	local_probe_goodput_bps    *float64
+	addlocal_probe_goodput_bps *float64
+	origin_check_ok            *bool
+	composite_score            *float64
+	addcomposite_score         *float64
+	computed_at                *time.Time
+	clearedFields              map[string]struct{}
+	done                       bool
+	oldValue                   func(context.Context) (*EdgeScore, error)
+	predicates                 []predicate.EdgeScore
 }
 
 var _ ent.Mutation = (*EdgeScoreMutation)(nil)
@@ -11041,6 +12315,42 @@ func (m *EdgeScoreMutation) ResetDistinctUsers() {
 	m.adddistinct_users = nil
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (m *EdgeScoreMutation) SetKAnonReady(b bool) {
+	m.k_anon_ready = &b
+}
+
+// KAnonReady returns the value of the "k_anon_ready" field in the mutation.
+func (m *EdgeScoreMutation) KAnonReady() (r bool, exists bool) {
+	v := m.k_anon_ready
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKAnonReady returns the old "k_anon_ready" field's value of the EdgeScore entity.
+// If the EdgeScore object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeScoreMutation) OldKAnonReady(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKAnonReady is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKAnonReady requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKAnonReady: %w", err)
+	}
+	return oldValue.KAnonReady, nil
+}
+
+// ResetKAnonReady resets all changes to the "k_anon_ready" field.
+func (m *EdgeScoreMutation) ResetKAnonReady() {
+	m.k_anon_ready = nil
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (m *EdgeScoreMutation) SetActiveClientHours(i int) {
 	m.active_client_hours = &i
@@ -11151,6 +12461,62 @@ func (m *EdgeScoreMutation) AddedHitClientHours() (r int, exists bool) {
 func (m *EdgeScoreMutation) ResetHitClientHours() {
 	m.hit_client_hours = nil
 	m.addhit_client_hours = nil
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (m *EdgeScoreMutation) SetTrafficConns(i int64) {
+	m.traffic_conns = &i
+	m.addtraffic_conns = nil
+}
+
+// TrafficConns returns the value of the "traffic_conns" field in the mutation.
+func (m *EdgeScoreMutation) TrafficConns() (r int64, exists bool) {
+	v := m.traffic_conns
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTrafficConns returns the old "traffic_conns" field's value of the EdgeScore entity.
+// If the EdgeScore object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeScoreMutation) OldTrafficConns(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTrafficConns is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTrafficConns requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTrafficConns: %w", err)
+	}
+	return oldValue.TrafficConns, nil
+}
+
+// AddTrafficConns adds i to the "traffic_conns" field.
+func (m *EdgeScoreMutation) AddTrafficConns(i int64) {
+	if m.addtraffic_conns != nil {
+		*m.addtraffic_conns += i
+	} else {
+		m.addtraffic_conns = &i
+	}
+}
+
+// AddedTrafficConns returns the value that was added to the "traffic_conns" field in this mutation.
+func (m *EdgeScoreMutation) AddedTrafficConns() (r int64, exists bool) {
+	v := m.addtraffic_conns
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTrafficConns resets all changes to the "traffic_conns" field.
+func (m *EdgeScoreMutation) ResetTrafficConns() {
+	m.traffic_conns = nil
+	m.addtraffic_conns = nil
 }
 
 // SetReachability sets the "reachability" field.
@@ -11293,6 +12659,76 @@ func (m *EdgeScoreMutation) ResetGoodputP50Bps() {
 	delete(m.clearedFields, edgescore.FieldGoodputP50Bps)
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (m *EdgeScoreMutation) SetLowGoodputRatio(f float64) {
+	m.low_goodput_ratio = &f
+	m.addlow_goodput_ratio = nil
+}
+
+// LowGoodputRatio returns the value of the "low_goodput_ratio" field in the mutation.
+func (m *EdgeScoreMutation) LowGoodputRatio() (r float64, exists bool) {
+	v := m.low_goodput_ratio
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLowGoodputRatio returns the old "low_goodput_ratio" field's value of the EdgeScore entity.
+// If the EdgeScore object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeScoreMutation) OldLowGoodputRatio(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLowGoodputRatio is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLowGoodputRatio requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLowGoodputRatio: %w", err)
+	}
+	return oldValue.LowGoodputRatio, nil
+}
+
+// AddLowGoodputRatio adds f to the "low_goodput_ratio" field.
+func (m *EdgeScoreMutation) AddLowGoodputRatio(f float64) {
+	if m.addlow_goodput_ratio != nil {
+		*m.addlow_goodput_ratio += f
+	} else {
+		m.addlow_goodput_ratio = &f
+	}
+}
+
+// AddedLowGoodputRatio returns the value that was added to the "low_goodput_ratio" field in this mutation.
+func (m *EdgeScoreMutation) AddedLowGoodputRatio() (r float64, exists bool) {
+	v := m.addlow_goodput_ratio
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLowGoodputRatio clears the value of the "low_goodput_ratio" field.
+func (m *EdgeScoreMutation) ClearLowGoodputRatio() {
+	m.low_goodput_ratio = nil
+	m.addlow_goodput_ratio = nil
+	m.clearedFields[edgescore.FieldLowGoodputRatio] = struct{}{}
+}
+
+// LowGoodputRatioCleared returns if the "low_goodput_ratio" field was cleared in this mutation.
+func (m *EdgeScoreMutation) LowGoodputRatioCleared() bool {
+	_, ok := m.clearedFields[edgescore.FieldLowGoodputRatio]
+	return ok
+}
+
+// ResetLowGoodputRatio resets all changes to the "low_goodput_ratio" field.
+func (m *EdgeScoreMutation) ResetLowGoodputRatio() {
+	m.low_goodput_ratio = nil
+	m.addlow_goodput_ratio = nil
+	delete(m.clearedFields, edgescore.FieldLowGoodputRatio)
+}
+
 // SetErrRate sets the "err_rate" field.
 func (m *EdgeScoreMutation) SetErrRate(f float64) {
 	m.err_rate = &f
@@ -11361,6 +12797,195 @@ func (m *EdgeScoreMutation) ResetErrRate() {
 	m.err_rate = nil
 	m.adderr_rate = nil
 	delete(m.clearedFields, edgescore.FieldErrRate)
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (m *EdgeScoreMutation) SetLocalProbeOkRate(f float64) {
+	m.local_probe_ok_rate = &f
+	m.addlocal_probe_ok_rate = nil
+}
+
+// LocalProbeOkRate returns the value of the "local_probe_ok_rate" field in the mutation.
+func (m *EdgeScoreMutation) LocalProbeOkRate() (r float64, exists bool) {
+	v := m.local_probe_ok_rate
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLocalProbeOkRate returns the old "local_probe_ok_rate" field's value of the EdgeScore entity.
+// If the EdgeScore object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeScoreMutation) OldLocalProbeOkRate(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLocalProbeOkRate is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLocalProbeOkRate requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLocalProbeOkRate: %w", err)
+	}
+	return oldValue.LocalProbeOkRate, nil
+}
+
+// AddLocalProbeOkRate adds f to the "local_probe_ok_rate" field.
+func (m *EdgeScoreMutation) AddLocalProbeOkRate(f float64) {
+	if m.addlocal_probe_ok_rate != nil {
+		*m.addlocal_probe_ok_rate += f
+	} else {
+		m.addlocal_probe_ok_rate = &f
+	}
+}
+
+// AddedLocalProbeOkRate returns the value that was added to the "local_probe_ok_rate" field in this mutation.
+func (m *EdgeScoreMutation) AddedLocalProbeOkRate() (r float64, exists bool) {
+	v := m.addlocal_probe_ok_rate
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLocalProbeOkRate clears the value of the "local_probe_ok_rate" field.
+func (m *EdgeScoreMutation) ClearLocalProbeOkRate() {
+	m.local_probe_ok_rate = nil
+	m.addlocal_probe_ok_rate = nil
+	m.clearedFields[edgescore.FieldLocalProbeOkRate] = struct{}{}
+}
+
+// LocalProbeOkRateCleared returns if the "local_probe_ok_rate" field was cleared in this mutation.
+func (m *EdgeScoreMutation) LocalProbeOkRateCleared() bool {
+	_, ok := m.clearedFields[edgescore.FieldLocalProbeOkRate]
+	return ok
+}
+
+// ResetLocalProbeOkRate resets all changes to the "local_probe_ok_rate" field.
+func (m *EdgeScoreMutation) ResetLocalProbeOkRate() {
+	m.local_probe_ok_rate = nil
+	m.addlocal_probe_ok_rate = nil
+	delete(m.clearedFields, edgescore.FieldLocalProbeOkRate)
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (m *EdgeScoreMutation) SetLocalProbeGoodputBps(f float64) {
+	m.local_probe_goodput_bps = &f
+	m.addlocal_probe_goodput_bps = nil
+}
+
+// LocalProbeGoodputBps returns the value of the "local_probe_goodput_bps" field in the mutation.
+func (m *EdgeScoreMutation) LocalProbeGoodputBps() (r float64, exists bool) {
+	v := m.local_probe_goodput_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLocalProbeGoodputBps returns the old "local_probe_goodput_bps" field's value of the EdgeScore entity.
+// If the EdgeScore object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeScoreMutation) OldLocalProbeGoodputBps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLocalProbeGoodputBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLocalProbeGoodputBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLocalProbeGoodputBps: %w", err)
+	}
+	return oldValue.LocalProbeGoodputBps, nil
+}
+
+// AddLocalProbeGoodputBps adds f to the "local_probe_goodput_bps" field.
+func (m *EdgeScoreMutation) AddLocalProbeGoodputBps(f float64) {
+	if m.addlocal_probe_goodput_bps != nil {
+		*m.addlocal_probe_goodput_bps += f
+	} else {
+		m.addlocal_probe_goodput_bps = &f
+	}
+}
+
+// AddedLocalProbeGoodputBps returns the value that was added to the "local_probe_goodput_bps" field in this mutation.
+func (m *EdgeScoreMutation) AddedLocalProbeGoodputBps() (r float64, exists bool) {
+	v := m.addlocal_probe_goodput_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLocalProbeGoodputBps clears the value of the "local_probe_goodput_bps" field.
+func (m *EdgeScoreMutation) ClearLocalProbeGoodputBps() {
+	m.local_probe_goodput_bps = nil
+	m.addlocal_probe_goodput_bps = nil
+	m.clearedFields[edgescore.FieldLocalProbeGoodputBps] = struct{}{}
+}
+
+// LocalProbeGoodputBpsCleared returns if the "local_probe_goodput_bps" field was cleared in this mutation.
+func (m *EdgeScoreMutation) LocalProbeGoodputBpsCleared() bool {
+	_, ok := m.clearedFields[edgescore.FieldLocalProbeGoodputBps]
+	return ok
+}
+
+// ResetLocalProbeGoodputBps resets all changes to the "local_probe_goodput_bps" field.
+func (m *EdgeScoreMutation) ResetLocalProbeGoodputBps() {
+	m.local_probe_goodput_bps = nil
+	m.addlocal_probe_goodput_bps = nil
+	delete(m.clearedFields, edgescore.FieldLocalProbeGoodputBps)
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (m *EdgeScoreMutation) SetOriginCheckOk(b bool) {
+	m.origin_check_ok = &b
+}
+
+// OriginCheckOk returns the value of the "origin_check_ok" field in the mutation.
+func (m *EdgeScoreMutation) OriginCheckOk() (r bool, exists bool) {
+	v := m.origin_check_ok
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOriginCheckOk returns the old "origin_check_ok" field's value of the EdgeScore entity.
+// If the EdgeScore object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeScoreMutation) OldOriginCheckOk(ctx context.Context) (v *bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOriginCheckOk is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOriginCheckOk requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOriginCheckOk: %w", err)
+	}
+	return oldValue.OriginCheckOk, nil
+}
+
+// ClearOriginCheckOk clears the value of the "origin_check_ok" field.
+func (m *EdgeScoreMutation) ClearOriginCheckOk() {
+	m.origin_check_ok = nil
+	m.clearedFields[edgescore.FieldOriginCheckOk] = struct{}{}
+}
+
+// OriginCheckOkCleared returns if the "origin_check_ok" field was cleared in this mutation.
+func (m *EdgeScoreMutation) OriginCheckOkCleared() bool {
+	_, ok := m.clearedFields[edgescore.FieldOriginCheckOk]
+	return ok
+}
+
+// ResetOriginCheckOk resets all changes to the "origin_check_ok" field.
+func (m *EdgeScoreMutation) ResetOriginCheckOk() {
+	m.origin_check_ok = nil
+	delete(m.clearedFields, edgescore.FieldOriginCheckOk)
 }
 
 // SetCompositeScore sets the "composite_score" field.
@@ -11503,7 +13128,7 @@ func (m *EdgeScoreMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EdgeScoreMutation) Fields() []string {
-	fields := make([]string, 0, 12)
+	fields := make([]string, 0, 18)
 	if m.node_id != nil {
 		fields = append(fields, edgescore.FieldNodeID)
 	}
@@ -11519,11 +13144,17 @@ func (m *EdgeScoreMutation) Fields() []string {
 	if m.distinct_users != nil {
 		fields = append(fields, edgescore.FieldDistinctUsers)
 	}
+	if m.k_anon_ready != nil {
+		fields = append(fields, edgescore.FieldKAnonReady)
+	}
 	if m.active_client_hours != nil {
 		fields = append(fields, edgescore.FieldActiveClientHours)
 	}
 	if m.hit_client_hours != nil {
 		fields = append(fields, edgescore.FieldHitClientHours)
+	}
+	if m.traffic_conns != nil {
+		fields = append(fields, edgescore.FieldTrafficConns)
 	}
 	if m.reachability != nil {
 		fields = append(fields, edgescore.FieldReachability)
@@ -11531,8 +13162,20 @@ func (m *EdgeScoreMutation) Fields() []string {
 	if m.goodput_p50_bps != nil {
 		fields = append(fields, edgescore.FieldGoodputP50Bps)
 	}
+	if m.low_goodput_ratio != nil {
+		fields = append(fields, edgescore.FieldLowGoodputRatio)
+	}
 	if m.err_rate != nil {
 		fields = append(fields, edgescore.FieldErrRate)
+	}
+	if m.local_probe_ok_rate != nil {
+		fields = append(fields, edgescore.FieldLocalProbeOkRate)
+	}
+	if m.local_probe_goodput_bps != nil {
+		fields = append(fields, edgescore.FieldLocalProbeGoodputBps)
+	}
+	if m.origin_check_ok != nil {
+		fields = append(fields, edgescore.FieldOriginCheckOk)
 	}
 	if m.composite_score != nil {
 		fields = append(fields, edgescore.FieldCompositeScore)
@@ -11558,16 +13201,28 @@ func (m *EdgeScoreMutation) Field(name string) (ent.Value, bool) {
 		return m.SourceBucketID()
 	case edgescore.FieldDistinctUsers:
 		return m.DistinctUsers()
+	case edgescore.FieldKAnonReady:
+		return m.KAnonReady()
 	case edgescore.FieldActiveClientHours:
 		return m.ActiveClientHours()
 	case edgescore.FieldHitClientHours:
 		return m.HitClientHours()
+	case edgescore.FieldTrafficConns:
+		return m.TrafficConns()
 	case edgescore.FieldReachability:
 		return m.Reachability()
 	case edgescore.FieldGoodputP50Bps:
 		return m.GoodputP50Bps()
+	case edgescore.FieldLowGoodputRatio:
+		return m.LowGoodputRatio()
 	case edgescore.FieldErrRate:
 		return m.ErrRate()
+	case edgescore.FieldLocalProbeOkRate:
+		return m.LocalProbeOkRate()
+	case edgescore.FieldLocalProbeGoodputBps:
+		return m.LocalProbeGoodputBps()
+	case edgescore.FieldOriginCheckOk:
+		return m.OriginCheckOk()
 	case edgescore.FieldCompositeScore:
 		return m.CompositeScore()
 	case edgescore.FieldComputedAt:
@@ -11591,16 +13246,28 @@ func (m *EdgeScoreMutation) OldField(ctx context.Context, name string) (ent.Valu
 		return m.OldSourceBucketID(ctx)
 	case edgescore.FieldDistinctUsers:
 		return m.OldDistinctUsers(ctx)
+	case edgescore.FieldKAnonReady:
+		return m.OldKAnonReady(ctx)
 	case edgescore.FieldActiveClientHours:
 		return m.OldActiveClientHours(ctx)
 	case edgescore.FieldHitClientHours:
 		return m.OldHitClientHours(ctx)
+	case edgescore.FieldTrafficConns:
+		return m.OldTrafficConns(ctx)
 	case edgescore.FieldReachability:
 		return m.OldReachability(ctx)
 	case edgescore.FieldGoodputP50Bps:
 		return m.OldGoodputP50Bps(ctx)
+	case edgescore.FieldLowGoodputRatio:
+		return m.OldLowGoodputRatio(ctx)
 	case edgescore.FieldErrRate:
 		return m.OldErrRate(ctx)
+	case edgescore.FieldLocalProbeOkRate:
+		return m.OldLocalProbeOkRate(ctx)
+	case edgescore.FieldLocalProbeGoodputBps:
+		return m.OldLocalProbeGoodputBps(ctx)
+	case edgescore.FieldOriginCheckOk:
+		return m.OldOriginCheckOk(ctx)
 	case edgescore.FieldCompositeScore:
 		return m.OldCompositeScore(ctx)
 	case edgescore.FieldComputedAt:
@@ -11649,6 +13316,13 @@ func (m *EdgeScoreMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetDistinctUsers(v)
 		return nil
+	case edgescore.FieldKAnonReady:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKAnonReady(v)
+		return nil
 	case edgescore.FieldActiveClientHours:
 		v, ok := value.(int)
 		if !ok {
@@ -11662,6 +13336,13 @@ func (m *EdgeScoreMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetHitClientHours(v)
+		return nil
+	case edgescore.FieldTrafficConns:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTrafficConns(v)
 		return nil
 	case edgescore.FieldReachability:
 		v, ok := value.(float64)
@@ -11677,12 +13358,40 @@ func (m *EdgeScoreMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetGoodputP50Bps(v)
 		return nil
+	case edgescore.FieldLowGoodputRatio:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLowGoodputRatio(v)
+		return nil
 	case edgescore.FieldErrRate:
 		v, ok := value.(float64)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetErrRate(v)
+		return nil
+	case edgescore.FieldLocalProbeOkRate:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLocalProbeOkRate(v)
+		return nil
+	case edgescore.FieldLocalProbeGoodputBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLocalProbeGoodputBps(v)
+		return nil
+	case edgescore.FieldOriginCheckOk:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOriginCheckOk(v)
 		return nil
 	case edgescore.FieldCompositeScore:
 		v, ok := value.(float64)
@@ -11718,14 +13427,26 @@ func (m *EdgeScoreMutation) AddedFields() []string {
 	if m.addhit_client_hours != nil {
 		fields = append(fields, edgescore.FieldHitClientHours)
 	}
+	if m.addtraffic_conns != nil {
+		fields = append(fields, edgescore.FieldTrafficConns)
+	}
 	if m.addreachability != nil {
 		fields = append(fields, edgescore.FieldReachability)
 	}
 	if m.addgoodput_p50_bps != nil {
 		fields = append(fields, edgescore.FieldGoodputP50Bps)
 	}
+	if m.addlow_goodput_ratio != nil {
+		fields = append(fields, edgescore.FieldLowGoodputRatio)
+	}
 	if m.adderr_rate != nil {
 		fields = append(fields, edgescore.FieldErrRate)
+	}
+	if m.addlocal_probe_ok_rate != nil {
+		fields = append(fields, edgescore.FieldLocalProbeOkRate)
+	}
+	if m.addlocal_probe_goodput_bps != nil {
+		fields = append(fields, edgescore.FieldLocalProbeGoodputBps)
 	}
 	if m.addcomposite_score != nil {
 		fields = append(fields, edgescore.FieldCompositeScore)
@@ -11746,12 +13467,20 @@ func (m *EdgeScoreMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedActiveClientHours()
 	case edgescore.FieldHitClientHours:
 		return m.AddedHitClientHours()
+	case edgescore.FieldTrafficConns:
+		return m.AddedTrafficConns()
 	case edgescore.FieldReachability:
 		return m.AddedReachability()
 	case edgescore.FieldGoodputP50Bps:
 		return m.AddedGoodputP50Bps()
+	case edgescore.FieldLowGoodputRatio:
+		return m.AddedLowGoodputRatio()
 	case edgescore.FieldErrRate:
 		return m.AddedErrRate()
+	case edgescore.FieldLocalProbeOkRate:
+		return m.AddedLocalProbeOkRate()
+	case edgescore.FieldLocalProbeGoodputBps:
+		return m.AddedLocalProbeGoodputBps()
 	case edgescore.FieldCompositeScore:
 		return m.AddedCompositeScore()
 	}
@@ -11791,6 +13520,13 @@ func (m *EdgeScoreMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddHitClientHours(v)
 		return nil
+	case edgescore.FieldTrafficConns:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTrafficConns(v)
+		return nil
 	case edgescore.FieldReachability:
 		v, ok := value.(float64)
 		if !ok {
@@ -11805,12 +13541,33 @@ func (m *EdgeScoreMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddGoodputP50Bps(v)
 		return nil
+	case edgescore.FieldLowGoodputRatio:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLowGoodputRatio(v)
+		return nil
 	case edgescore.FieldErrRate:
 		v, ok := value.(float64)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddErrRate(v)
+		return nil
+	case edgescore.FieldLocalProbeOkRate:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLocalProbeOkRate(v)
+		return nil
+	case edgescore.FieldLocalProbeGoodputBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLocalProbeGoodputBps(v)
 		return nil
 	case edgescore.FieldCompositeScore:
 		v, ok := value.(float64)
@@ -11833,8 +13590,20 @@ func (m *EdgeScoreMutation) ClearedFields() []string {
 	if m.FieldCleared(edgescore.FieldGoodputP50Bps) {
 		fields = append(fields, edgescore.FieldGoodputP50Bps)
 	}
+	if m.FieldCleared(edgescore.FieldLowGoodputRatio) {
+		fields = append(fields, edgescore.FieldLowGoodputRatio)
+	}
 	if m.FieldCleared(edgescore.FieldErrRate) {
 		fields = append(fields, edgescore.FieldErrRate)
+	}
+	if m.FieldCleared(edgescore.FieldLocalProbeOkRate) {
+		fields = append(fields, edgescore.FieldLocalProbeOkRate)
+	}
+	if m.FieldCleared(edgescore.FieldLocalProbeGoodputBps) {
+		fields = append(fields, edgescore.FieldLocalProbeGoodputBps)
+	}
+	if m.FieldCleared(edgescore.FieldOriginCheckOk) {
+		fields = append(fields, edgescore.FieldOriginCheckOk)
 	}
 	if m.FieldCleared(edgescore.FieldCompositeScore) {
 		fields = append(fields, edgescore.FieldCompositeScore)
@@ -11859,8 +13628,20 @@ func (m *EdgeScoreMutation) ClearField(name string) error {
 	case edgescore.FieldGoodputP50Bps:
 		m.ClearGoodputP50Bps()
 		return nil
+	case edgescore.FieldLowGoodputRatio:
+		m.ClearLowGoodputRatio()
+		return nil
 	case edgescore.FieldErrRate:
 		m.ClearErrRate()
+		return nil
+	case edgescore.FieldLocalProbeOkRate:
+		m.ClearLocalProbeOkRate()
+		return nil
+	case edgescore.FieldLocalProbeGoodputBps:
+		m.ClearLocalProbeGoodputBps()
+		return nil
+	case edgescore.FieldOriginCheckOk:
+		m.ClearOriginCheckOk()
 		return nil
 	case edgescore.FieldCompositeScore:
 		m.ClearCompositeScore()
@@ -11888,11 +13669,17 @@ func (m *EdgeScoreMutation) ResetField(name string) error {
 	case edgescore.FieldDistinctUsers:
 		m.ResetDistinctUsers()
 		return nil
+	case edgescore.FieldKAnonReady:
+		m.ResetKAnonReady()
+		return nil
 	case edgescore.FieldActiveClientHours:
 		m.ResetActiveClientHours()
 		return nil
 	case edgescore.FieldHitClientHours:
 		m.ResetHitClientHours()
+		return nil
+	case edgescore.FieldTrafficConns:
+		m.ResetTrafficConns()
 		return nil
 	case edgescore.FieldReachability:
 		m.ResetReachability()
@@ -11900,8 +13687,20 @@ func (m *EdgeScoreMutation) ResetField(name string) error {
 	case edgescore.FieldGoodputP50Bps:
 		m.ResetGoodputP50Bps()
 		return nil
+	case edgescore.FieldLowGoodputRatio:
+		m.ResetLowGoodputRatio()
+		return nil
 	case edgescore.FieldErrRate:
 		m.ResetErrRate()
+		return nil
+	case edgescore.FieldLocalProbeOkRate:
+		m.ResetLocalProbeOkRate()
+		return nil
+	case edgescore.FieldLocalProbeGoodputBps:
+		m.ResetLocalProbeGoodputBps()
+		return nil
+	case edgescore.FieldOriginCheckOk:
+		m.ResetOriginCheckOk()
 		return nil
 	case edgescore.FieldCompositeScore:
 		m.ResetCompositeScore()

@@ -47,7 +47,7 @@ func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) 
 	var hasReach bool
 	if n.Enabled && gateObjectStateAt(g, now).Status == "ok" {
 		state, why = s.nodeReadiness(ctx, n, g)
-		if state == "ready" && !isRelayNode(n) {
+		if state == "ready" && !isRelayNode(n) && nodeHasEffectiveDirectRoute(n) {
 			test = s.loadNodeTest(ctx, n)
 			if test == nil {
 				reach, hasReach = s.loadReach(ctx, n.ID)

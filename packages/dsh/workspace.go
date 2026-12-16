@@ -117,7 +117,7 @@ func workspacePatch(dir string) string {
 func (a *agent) prepareWorkspace(d Desired) (base []string, plugin, pluginErr string, err error) {
 	l := a.l
 	home := filepath.Join(l.State(), "home")
-	for _, dir := range []string{home, l.Workspace()} {
+	for _, dir := range []string{home, l.Workspace(), l.DefaultWorkspace()} {
 		if err = os.MkdirAll(dir, 0o700); err != nil {
 			return nil, "", "", err
 		}

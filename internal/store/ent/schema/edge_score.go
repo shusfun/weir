@@ -18,11 +18,19 @@ func (EdgeScore) Fields() []ent.Field {
 		field.String("bucket_id").NotEmpty().MaxLen(64),
 		field.String("source_bucket_id").MaxLen(64).Default(""),
 		field.Int("distinct_users").Default(0),
+		field.Bool("k_anon_ready").Default(false),
 		field.Int("active_client_hours").Default(0),
 		field.Int("hit_client_hours").Default(0),
+		field.Int64("traffic_conns").Default(0),
 		field.Float("reachability").Optional().Nillable(),
+		// 单位为 bytes/s（非 bits/s）
 		field.Float("goodput_p50_bps").Optional().Nillable(),
+		field.Float("low_goodput_ratio").Optional().Nillable(),
 		field.Float("err_rate").Optional().Nillable(),
+		field.Float("local_probe_ok_rate").Optional().Nillable(),
+		// 单位为 bytes/s（非 bits/s）
+		field.Float("local_probe_goodput_bps").Optional().Nillable(),
+		field.Bool("origin_check_ok").Optional().Nillable(),
 		field.Float("composite_score").Optional().Nillable(),
 		field.Time("computed_at").Default(time.Now),
 	}

@@ -154,7 +154,7 @@ func TestGateDeletionOnlineCleansBindingsAndRecordsRejectedReconnect(t *testing.
 		impact["pending_tasks"] != float64(1) || len(impact["sub_sources"].([]any)) != 1 {
 		t.Fatal(impact)
 	}
-	if impact["colocated"] != false || impact["verify_stop_command"] != "systemctl status weir-helper.service --no-pager" ||
+	if impact["colocated"] != false || impact["verify_stop_command"] != "systemctl status weir-gate --no-pager" ||
 		impact["verify_log_command"] != "journalctl -u weir-gate -n 20 --no-pager" ||
 		!strings.Contains(jsonText(impact["uninstall_command"]), "install-online.sh | bash -s -- uninstall --purge") {
 		t.Fatal("remote deletion commands", impact)

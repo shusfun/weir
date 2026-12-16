@@ -38,7 +38,7 @@ import { FlaskConical, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { describeResult, originOf } from "../lib/audit-view";
-import { formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { ExitSummary } from "./node-summary";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
@@ -60,7 +60,8 @@ import {
   type PutAuthorizedUsersResponse,
 } from "../lib/core";
 import { rateText } from "../lib/linkmap";
-import { bytes, date, type EdgeCandidateState, type Items, type NodeEdgeCandidate } from "../lib/models";
+import { formatEdgeDirectWarning, getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
+import { bytes, date, type Items, type NodeEdgeCandidate } from "../lib/models";
 
 const securityNames: Record<string, string> = { reality: "REALITY", tls: "TLS" };
 
@@ -99,31 +100,15 @@ function checkValue(c?: NodeTestCheck) {
     : { value: "通过", unit: "" };
 }
 
-const candidateStateBadge: Record<EdgeCandidateState, { label: string; tone: "ok" | "info" | "warn" | "bad" | "neutral" }> = {
-  proposed: { label: "待验证", tone: "neutral" },
-  shadow: { label: "灰度", tone: "info" },
-  active: { label: "启用", tone: "ok" },
-  quarantined: { label: "已隔离", tone: "warn" },
-  retired: { label: "已退役", tone: "neutral" },
-};
+function formatRatioPct(v: number | null | undefined): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "未知";
+  return `${Math.round(v * 100)}%`;
+}
 
-// 对原始探活原因（probe_why）做可读收敛与截断：保留完整原因到 title，表格内只展示紧凑可读的一句结论。
-function summarizeProbeWhy(raw?: string | null): { short: string; full: string } {
-  const full = (raw ?? "").replace(/\s+/g, " ").trim();
-  if (!full) return { short: "", full: "" };
-  const firstLine = full.split(/[;\n]/)[0]?.trim() || full;
-  let readable = firstLine
-    .replace(/^dial tcp [^:]+:\d+:\s*/i, "TCP 建连失败：")
-    .replace(/i\/o timeout/i, "连接超时")
-    .replace(/connection refused/i, "目标端口拒绝连接")
-    .replace(/connection reset by peer/i, "连接被对端重置")
-    .replace(/context deadline exceeded/i, "探测超时")
-    .replace(/unexpected EOF/i, "连接意外断开");
-  const chars = Array.from(readable);
-  if (chars.length > 56) {
-    readable = chars.slice(0, 55).join("") + "…";
-  }
-  return { short: readable, full };
+function formatOriginCheck(v: boolean | null | undefined): string {
+  if (v === true) return "正常";
+  if (v === false) return "异常";
+  return "未知";
 }
 
 // 右侧的实测卡：点阵光环 + 三个读数（全部数字等宽 tabular-nums 对齐）
@@ -1007,6 +992,11 @@ export function NodeDetailPage({
           <TabsTab value="log">记录</TabsTab>
         </TabsList>
         <TabsPanel value="chain" className="stack">
+          {formatEdgeDirectWarning(edgeNode.edge_direct_warning) && (
+            <Notice tone="warn">
+              {maskSensitiveText(formatEdgeDirectWarning(edgeNode.edge_direct_warning), masked)}
+            </Notice>
+          )}
           <div className="weir-chain">
             <Segment
               index={0}
@@ -1120,26 +1110,32 @@ export function NodeDetailPage({
                   detail="可在 CF 优选候选池中新增候选并调整状态。"
                 />
               ) : (
-                <div className="overflow-x-auto">
+                <div className="min-w-0 max-w-full overflow-hidden">
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>优选候选</TableHead>
-                        <TableHead>最近实测状态</TableHead>
+                        <TableHead>最近实测与回源</TableHead>
                         <TableHead className="text-right">实测延迟</TableHead>
-                        <TableHead className="text-right">速率（24h 吞吐 / 单次实测）</TableHead>
+                        <TableHead className="text-right">观测与吞吐（24h / 探活）</TableHead>
                         <TableHead className="text-right">操作</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {allCandidates.map((cand) => {
-                        const stateMeta = candidateStateBadge[cand.state] ?? { label: cand.state, tone: "neutral" as const };
+                        const stateMeta = getCandidateStateMeta(cand.state);
                         const st = edgeCandidateStatus(cand, test.edgeResults[cand.code]);
                         const hasGoodput =
                           typeof cand.goodput_p50_bps === "number" &&
                           Number.isFinite(cand.goodput_p50_bps) &&
                           cand.goodput_p50_bps > 0;
+                        const hasLocalProbeGoodput =
+                          typeof cand.local_probe_goodput_bps === "number" &&
+                          Number.isFinite(cand.local_probe_goodput_bps) &&
+                          cand.local_probe_goodput_bps > 0;
                         const hasProbeBps = st.probeBps !== null;
+                        const hasTrafficConns =
+                          typeof cand.traffic_conns === "number" && Number.isFinite(cand.traffic_conns);
                         const testingThis =
                           test.busy &&
                           (test.busyEntryId === cand.code ||
@@ -1150,11 +1146,25 @@ export function NodeDetailPage({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <strong className="truncate text-body font-medium text-[var(--weir-ink)]">
-                                    {cand.label ? maskSensitiveText(cand.label, masked) : formatHost(cand.addr, masked)}
+                                    {formatEdgeCandidateLabel(cand, masked)}
                                   </strong>
                                   <Badge variant="soft" tone={stateMeta.tone}>
                                     {stateMeta.label}
                                   </Badge>
+                                  {cand.k_anon_ready === false && (
+                                    <Badge
+                                      variant="soft"
+                                      tone="info"
+                                      title="未达到 k-匿名门限（少于 3 位独立用户），仅用于私有自愈，不输入 AI / Laya"
+                                    >
+                                      私有
+                                    </Badge>
+                                  )}
+                                  {cand.origin_check_ok === false && (
+                                    <Badge variant="soft" tone="bad" title="回源校验未通过">
+                                      回源异常
+                                    </Badge>
+                                  )}
                                   {cand.recommend_retire && cand.state !== "retired" && (
                                     <Badge variant="soft" tone="bad">建议退役</Badge>
                                   )}
@@ -1167,12 +1177,20 @@ export function NodeDetailPage({
                             </TableCell>
                             <TableCell className="max-w-[261px]">
                               <div className="stack-tight">
-                                <Badge variant="status" tone={st.tone}>
-                                  <StatusLamp size="sm" tone={testingThis ? "active" : st.tone === "neutral" ? "unknown" : st.tone} />
-                                  {testingThis ? "实测中" : st.label}
-                                </Badge>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge variant="status" tone={st.tone}>
+                                    <StatusLamp size="sm" tone={testingThis ? "active" : st.tone === "neutral" ? "unknown" : st.tone} />
+                                    {testingThis ? "实测中" : st.label}
+                                  </Badge>
+                                  <small className="text-fine text-[var(--weir-ink-3)] tabular-nums">
+                                    回源 {formatOriginCheck(cand.origin_check_ok)} · 探活 {formatRatioPct(cand.local_probe_ok_rate)}
+                                  </small>
+                                </div>
                                 <small
-                                  className="block truncate text-fine text-[var(--weir-ink-3)] tabular-nums"
+                                  className={
+                                    "block truncate text-fine tabular-nums " +
+                                    (st.tone === "bad" && st.why.short ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]")
+                                  }
                                   title={st.why.full ? maskSensitiveText(st.why.full, masked) : undefined}
                                 >
                                   {st.why.short
@@ -1193,26 +1211,38 @@ export function NodeDetailPage({
                               )}
                             </TableCell>
                             <TableCell className="text-right tabular-nums">
-                              {hasGoodput ? (
-                                <div className="stack-tight items-end">
-                                  <span className="font-[family-name:var(--weir-mono)]">{rateText(cand.goodput_p50_bps)}</span>
-                                  <small className="text-fine text-[var(--weir-ink-3)]">
-                                    24h P50 吞吐{hasProbeBps ? ` · 单次实测 ${rateText(st.probeBps)}` : ""}
-                                  </small>
-                                </div>
-                              ) : hasProbeBps ? (
-                                <div className="stack-tight items-end">
-                                  <span className="font-[family-name:var(--weir-mono)]">{rateText(st.probeBps)}</span>
-                                  <small className="text-fine text-[var(--weir-ink-3)]">单次实测速率（非 24h 吞吐）</small>
-                                </div>
-                              ) : (
-                                <div className="stack-tight items-end">
+                              <div className="stack-tight items-end">
+                                {hasGoodput ? (
+                                  <>
+                                    <span className="font-[family-name:var(--weir-mono)]">{rateText(cand.goodput_p50_bps)}</span>
+                                    <small className="text-fine text-[var(--weir-ink-3)]">
+                                      24h P50 · 探活{" "}
+                                      {hasLocalProbeGoodput
+                                        ? rateText(cand.local_probe_goodput_bps)
+                                        : hasProbeBps
+                                          ? rateText(st.probeBps)
+                                          : "未知"}
+                                    </small>
+                                  </>
+                                ) : hasLocalProbeGoodput ? (
+                                  <>
+                                    <span className="font-[family-name:var(--weir-mono)]">{rateText(cand.local_probe_goodput_bps)}</span>
+                                    <small className="text-fine text-[var(--weir-ink-3)]">探活吞吐 · 24h P50 未知</small>
+                                  </>
+                                ) : hasProbeBps ? (
+                                  <>
+                                    <span className="font-[family-name:var(--weir-mono)]">{rateText(st.probeBps)}</span>
+                                    <small className="text-fine text-[var(--weir-ink-3)]">单次实测速率 · 24h P50 未知</small>
+                                  </>
+                                ) : (
                                   <Badge variant="soft" tone="neutral">
                                     未知
                                   </Badge>
-                                  <small className="text-fine text-[var(--weir-ink-3)]">尚无实测或 24h 样本</small>
-                                </div>
-                              )}
+                                )}
+                                <small className="text-fine text-[var(--weir-ink-3)]">
+                                  连接 {hasTrafficConns ? cand.traffic_conns : "未知"} · 低速 {formatRatioPct(cand.low_goodput_ratio)}
+                                </small>
+                              </div>
                             </TableCell>
                             <TableCell className="text-right">
                               <Button
@@ -1221,7 +1251,7 @@ export function NodeDetailPage({
                                 disabled={!!testBlocked || test.busy}
                                 busy={test.busyEntryId === cand.code}
                                 busyText="测速中"
-                                title={testBlocked || `仅实测候选 ${cand.label || cand.addr}（不覆盖直连结论）`}
+                                title={maskSensitiveText(testBlocked || `仅实测候选 ${formatEdgeCandidateLabel(cand, masked)}（不覆盖直连结论）`, masked)}
                                 onClick={() => void test.run({ candidate_code: cand.code })}
                               >
                                 <FlaskConical />

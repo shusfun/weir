@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"os"
@@ -30,6 +29,8 @@ import (
 	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+const scoutDiscoverUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
 // storedConfig 扩展持久化配置文件读写以保留不可变 Role，避免直接改 config.go。
 type storedConfig struct {
@@ -113,24 +114,27 @@ func DefaultScoutPaths() Paths {
 	if err == nil && strings.TrimSpace(home) != "" && runtime.GOOS != "linux" {
 		base := filepath.Join(home, ".weir", "scout")
 		return Paths{
-			Config: filepath.Join(base, "scout.json"),
-			Data:   filepath.Join(base, "data"),
+			Config:     filepath.Join(base, "scout.json"),
+			Data:       filepath.Join(base, "data"),
+			KernelsDir: filepath.Join(base, "kernels"),
 		}
 	}
 	if os.Geteuid() != 0 {
 		if home != "" {
 			base := filepath.Join(home, ".weir", "scout")
 			return Paths{
-				Config: filepath.Join(base, "scout.json"),
-				Data:   filepath.Join(base, "data"),
+				Config:     filepath.Join(base, "scout.json"),
+				Data:       filepath.Join(base, "data"),
+				KernelsDir: filepath.Join(base, "kernels"),
 			}
 		}
 	}
 	return Paths{
-		Config: "/etc/weir/scout/agent.json",
-		Data:   "/var/lib/weir/scout",
-		Root:   "/opt/weir",
-		RunAs:  "weir-gate",
+		Config:     "/etc/weir/scout/agent.json",
+		Data:       "/var/lib/weir/scout",
+		KernelsDir: "/var/lib/weir/scout/kernels",
+		Root:       "/opt/weir",
+		RunAs:      "weir-gate",
 	}
 }
 
@@ -243,14 +247,14 @@ func PairWithRole(ctx context.Context, p Paths, center, token, name, caFile, rol
 
 func isScoutAllowedTask(kind string) bool {
 	switch kind {
-	case contracts.TaskEdgeDiscover, contracts.TaskEdgeMeasure, contracts.TaskTraceRead, contracts.ActionReleaseReplace:
+	case contracts.TaskEdgeDiscover, contracts.TaskNodeProbe, contracts.TaskNodeProbeXray, contracts.TaskTraceRead, contracts.ActionReleaseReplace:
 		return true
 	default:
 		return false
 	}
 }
 
-// ScoutOptions 控制 edge.discover 与 edge.measure 的拨号与测试注入。
+// ScoutOptions 控制 edge.discover 的拨号与测试注入。
 type ScoutOptions struct {
 	AllowLoopback bool
 	DiscoverPort  int
@@ -465,6 +469,7 @@ func discoverSingleIP(ctx context.Context, ip string, port int, sni, probePath s
 		return out, ""
 	}
 	httpReq.Host = sni
+	httpReq.Header.Set("User-Agent", scoutDiscoverUserAgent)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		_ = tlsConn.Close()
@@ -527,191 +532,6 @@ func parseTraceFields(body string) (colo, ip string) {
 	return colo, ip
 }
 
-// RunEdgeMeasure 向指定 CF 边缘 IP 发起经 TLS + HMAC 签名的 /__weir/probe/down 测速请求。
-func RunEdgeMeasure(ctx context.Context, req contracts.EdgeMeasureTask, opts ScoutOptions) (contracts.EdgeMeasureResult, error) {
-	if err := req.Validate(); err != nil {
-		return contracts.EdgeMeasureResult{}, err
-	}
-	concurrency := req.Concurrency
-	if concurrency <= 0 {
-		concurrency = 4
-	}
-	timeout := time.Duration(req.TimeoutMS) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-
-	samples := make([]contracts.EdgeMeasureSample, len(req.Targets))
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
-	for i, tgt := range req.Targets {
-		wg.Add(1)
-		go func(idx int, target contracts.EdgeMeasureTarget) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				samples[idx] = contracts.EdgeMeasureSample{
-					NodeID:        target.NodeID,
-					CandidateCode: target.CandidateCode,
-					IP:            target.IP,
-					Status:        "failed",
-					Stage:         "connect",
-					Error:         "cancelled",
-				}
-				return
-			}
-			defer func() { <-sem }()
-			samples[idx] = measureSingleTarget(ctx, target, timeout, opts)
-		}(i, tgt)
-	}
-	wg.Wait()
-
-	return contracts.EdgeMeasureResult{
-		ObservedAt: opts.now().UTC(),
-		Samples:    samples,
-	}, nil
-}
-
-func measureSingleTarget(ctx context.Context, target contracts.EdgeMeasureTarget, timeout time.Duration, opts ScoutOptions) contracts.EdgeMeasureSample {
-	sample := contracts.EdgeMeasureSample{
-		NodeID:        target.NodeID,
-		CandidateCode: target.CandidateCode,
-		IP:            target.IP,
-		Status:        "failed",
-	}
-	addr, err := netip.ParseAddr(strings.TrimSpace(target.IP))
-	if err != nil || !addr.IsValid() {
-		sample.Stage = "connect"
-		sample.Error = "invalid_ip"
-		return sample
-	}
-	addr = addr.Unmap()
-	if !opts.AllowLoopback && !publicnet.Public(addr) {
-		sample.Stage = "connect"
-		sample.Error = "non_public_ip"
-		return sample
-	}
-
-	downloadBytes := target.DownloadBytes
-	if downloadBytes <= 0 {
-		downloadBytes = defaultScoutProbeBytes
-	}
-	if downloadBytes > maxScoutProbeBytes {
-		downloadBytes = maxScoutProbeBytes
-	}
-
-	mctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	var stageMu sync.Mutex
-	stage := "connect"
-	setStage := func(s string) {
-		stageMu.Lock()
-		stage = s
-		stageMu.Unlock()
-	}
-	getStage := func() string {
-		stageMu.Lock()
-		defer stageMu.Unlock()
-		return stage
-	}
-
-	started := time.Now()
-	var ttfbTime time.Time
-	setTTFB := func(t time.Time) {
-		stageMu.Lock()
-		ttfbTime = t
-		stageMu.Unlock()
-	}
-	getTTFB := func() time.Time {
-		stageMu.Lock()
-		defer stageMu.Unlock()
-		return ttfbTime
-	}
-	trace := &httptrace.ClientTrace{
-		ConnectDone:          func(_, _ string, err error) { if err == nil { setStage("tls") } },
-		TLSHandshakeDone:     func(_ tls.ConnectionState, err error) { if err == nil { setStage("http") } },
-		GotFirstResponseByte: func() { setTTFB(time.Now()) },
-	}
-	tctx := httptrace.WithClientTrace(mctx, trace)
-
-	dialAddr := net.JoinHostPort(addr.String(), strconv.Itoa(target.Port))
-	dialer := &net.Dialer{Timeout: timeout}
-	tr := &http.Transport{
-		Proxy:                 nil,
-		ForceAttemptHTTP2:     true,
-		DisableCompression:    true,
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		TLSClientConfig:       opts.cloneTLS(target.SNI),
-		DialContext: func(dctx context.Context, network, _ string) (net.Conn, error) {
-			return dialer.DialContext(dctx, network, dialAddr)
-		},
-	}
-	defer tr.CloseIdleConnections()
-
-	client := &http.Client{
-		Transport:     tr,
-		Timeout:       timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	reqURL := fmt.Sprintf("https://%s%s?bytes=%d", net.JoinHostPort(target.SNI, strconv.Itoa(target.Port)), edgeFrontProbePath, downloadBytes)
-	httpReq, err := http.NewRequestWithContext(tctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		sample.Stage = "http"
-		sample.Error = "probe_request_invalid"
-		return sample
-	}
-	httpReq.Host = target.SNI
-	SignScoutProbeRequest(httpReq, target.ProbeSecret, downloadBytes, opts.now())
-
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		sample.Stage = getStage()
-		switch sample.Stage {
-		case "tls":
-			sample.Error = "tls_handshake_failed"
-		case "http":
-			sample.Error = "http_probe_failed"
-		default:
-			sample.Error = "tcp_connect_failed"
-		}
-		return sample
-	}
-	defer resp.Body.Close()
-
-	ttfb := getTTFB()
-	if ttfb.IsZero() {
-		ttfb = time.Now()
-	}
-	sample.LatencyMS = ttfb.Sub(started).Milliseconds()
-	sample.Colo = parseCFRayColo(resp.Header.Get("CF-Ray"))
-
-	if resp.StatusCode != http.StatusOK {
-		sample.Stage = "http"
-		sample.Error = fmt.Sprintf("http_%d", resp.StatusCode)
-		return sample
-	}
-
-	setStage("download")
-	dlStart := time.Now()
-	n, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, downloadBytes))
-	dlDur := time.Since(dlStart)
-	sample.Bytes = n
-	if copyErr != nil || n < downloadBytes {
-		sample.Stage = "download"
-		sample.Error = "probe_download_incomplete"
-		return sample
-	}
-
-	bps := float64(n) / max(dlDur, time.Millisecond).Seconds()
-	sample.Status = "ok"
-	sample.Stage = ""
-	sample.ProbeBps = &bps
-	return sample
-}
-
 func (a *Agent) scoutOptions() ScoutOptions {
 	a.netbucketMu.Lock()
 	cache := a.netbucket
@@ -727,18 +547,6 @@ func (a *Agent) runEdgeDiscoverTask(ctx context.Context, raw json.RawMessage) (j
 	res, err := RunEdgeDiscover(ctx, req, a.scoutOptions())
 	if err != nil {
 		return nil, &contracts.TaskError{Code: "edge_discover_failed", Origin: "gate.scout"}
-	}
-	return json.Marshal(res)
-}
-
-func (a *Agent) runEdgeMeasureTask(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
-	var req contracts.EdgeMeasureTask
-	if err := contracts.DecodeStrict(raw, &req, contracts.MaxTaskPayload); err != nil {
-		return nil, &contracts.TaskError{Code: "edge_measure_payload_invalid", Origin: "gate.scout"}
-	}
-	res, err := RunEdgeMeasure(ctx, req, a.scoutOptions())
-	if err != nil {
-		return nil, &contracts.TaskError{Code: "edge_measure_failed", Origin: "gate.scout"}
 	}
 	return json.Marshal(res)
 }

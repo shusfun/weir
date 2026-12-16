@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	neturl "net/url"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
+	"gopkg.in/yaml.v3"
 )
 
 func setupGate(t *testing.T) (*Server, *testClient, *fakeGate) {
@@ -214,18 +216,81 @@ func TestNodeWizardUsersLinksChainsAndSubscription(t *testing.T) {
 	if err != nil || len(parsed.Nodes) != 3 || len(parsed.Skipped) != 0 {
 		t.Fatalf("own share links must parse: %v %+v", err, parsed.Skipped)
 	}
+	hy2Cert := s.Store.Ent.Certificate.GetX(ctx, int(hy2["cert_id"].(float64)))
+	wantHy2Pin, wantHy2SPKI := certPins(hy2Cert.CertPem)
+	if wantHy2Pin == "" || wantHy2SPKI == "" {
+		t.Fatalf("hysteria2 self-signed cert missing pins")
+	}
+	foundHy2URI := false
+	for _, rawURI := range uris[2:] {
+		if strings.HasPrefix(rawURI, "hysteria2://") {
+			u, uErr := neturl.Parse(rawURI)
+			if uErr != nil {
+				t.Fatalf("parse hysteria2 uri: %v", uErr)
+			}
+			if u.Query().Get("pinSHA256") != wantHy2Pin || u.Query().Get("spki") != wantHy2SPKI {
+				t.Fatalf("hysteria2 uri missing self-signed pin/spki: got pin=%q spki=%q want (%q,%q) uri=%s",
+					u.Query().Get("pinSHA256"), u.Query().Get("spki"), wantHy2Pin, wantHy2SPKI, rawURI)
+			}
+			foundHy2URI = true
+		}
+	}
+	if !foundHy2URI {
+		t.Fatalf("hysteria2 uri not found in base64 subscription: %v", uris)
+	}
 	// Clash：分组与规则在整份配置里，节点放在 proxy-providers（按类型各一份、自动选择一份），按代理页的间隔刷新。
 	if w = admin.do("GET", "/sub/"+token, nil, map[string]string{"User-Agent": "clash.meta/1.19"}); w.Code != 200 || !strings.Contains(w.Body.String(), "proxy-providers:") || !strings.Contains(w.Body.String(), "/sub/"+token+"/provider/auto") {
 		t.Fatalf("clash sub = %d %s", w.Code, w.Body.String())
 	}
-	if w = admin.do("GET", "/sub/"+token+"/provider/auto", nil, map[string]string{"User-Agent": "clash.meta/1.19"}); w.Code != 200 || !strings.Contains(w.Body.String(), "proxies:") || !strings.Contains(w.Body.String(), "fingerprint:") {
+	if w = admin.do("GET", "/sub/"+token+"/provider/auto", nil, map[string]string{"User-Agent": "clash.meta/1.19"}); w.Code != 200 || !strings.Contains(w.Body.String(), "proxies:") {
 		t.Fatalf("clash provider = %d %s", w.Code, w.Body.String())
+	}
+	var clashProvider struct {
+		Proxies []map[string]any `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal(w.Body.Bytes(), &clashProvider); err != nil {
+		t.Fatalf("unmarshal clash provider: %v", err)
+	}
+	foundHy2Clash := false
+	for _, px := range clashProvider.Proxies {
+		if px["type"] == "hysteria2" {
+			foundHy2Clash = true
+			if px["fingerprint"] != wantHy2Pin {
+				t.Fatalf("clash hysteria2 fingerprint = %v, want %q", px["fingerprint"], wantHy2Pin)
+			}
+		}
+	}
+	if !foundHy2Clash {
+		t.Fatalf("clash provider missing hysteria2 proxy: %+v", clashProvider.Proxies)
 	}
 	if w = admin.do("GET", "/sub/"+token+"/provider/no-such-type", nil, nil); w.Code != 404 {
 		t.Fatalf("unknown provider = %d", w.Code)
 	}
 	if w = admin.do("GET", "/sub/"+token, nil, map[string]string{"User-Agent": "SFA/1.12"}); w.Code != 200 || !strings.Contains(w.Body.String(), `"outbounds"`) {
 		t.Fatalf("sing-box sub = %d %s", w.Code, w.Body.String())
+	}
+	var sbSub struct {
+		Outbounds []struct {
+			Type string `json:"type"`
+			TLS  struct {
+				CertificatePublicKeySHA256 []string `json:"certificate_public_key_sha256"`
+			} `json:"tls"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &sbSub); err != nil {
+		t.Fatalf("unmarshal sing-box sub: %v", err)
+	}
+	foundHy2SB := false
+	for _, ob := range sbSub.Outbounds {
+		if ob.Type == "hysteria2" {
+			foundHy2SB = true
+			if len(ob.TLS.CertificatePublicKeySHA256) != 1 || ob.TLS.CertificatePublicKeySHA256[0] != wantHy2SPKI {
+				t.Fatalf("sing-box hysteria2 spki = %v, want [%q]", ob.TLS.CertificatePublicKeySHA256, wantHy2SPKI)
+			}
+		}
+	}
+	if !foundHy2SB {
+		t.Fatalf("sing-box sub missing hysteria2 outbound: %s", w.Body.String())
 	}
 	if w = admin.do("GET", "/sub/"+token, nil, map[string]string{"User-Agent": "Mozilla/5.0 Chrome/130", "Accept": "text/html"}); w.Code != 200 || !strings.Contains(w.Body.String(), "console") {
 		t.Fatalf("browser sub page = %d %s", w.Code, w.Body.String())

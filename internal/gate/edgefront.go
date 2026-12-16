@@ -3,9 +3,7 @@ package gate
 import (
 	"bufio"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -13,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -34,32 +34,19 @@ import (
 )
 
 const (
-	edgeFrontProbePath     = "/__weir/probe/down"
-	maxScoutProbeBytes     = int64(2 << 20)
-	defaultScoutProbeBytes = int64(256 << 10)
-	scoutProbeClockSkew    = 5 * time.Minute
+	edgeHCHitMaxBytes       = int64(64 << 10)
+	edgeStalledMinBytes     = int64(4 << 10)
+	edgeHCHitMaxDuration    = 10 * time.Second
+	edgeActiveSliceGapMax   = 2 * time.Second
+	edgeActiveFirstSliceMin = time.Millisecond
+	maxEdgeObsBuckets       = 4096
+	maxEdgeObsLinkTags      = 64
 
-	edgeHCHitMaxBytes    = int64(64 << 10)
-	edgeHCHitMaxDuration = 10 * time.Second
-	maxEdgeObsBuckets    = 4096
-	maxEdgeObsLinkTags   = 64
+	edgeFallbackIndexHTML    = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Welcome</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:42rem;margin:4rem auto;padding:0 1.25rem;color:#222;line-height:1.6}</style></head>\n<body><h1>Welcome</h1><p>This site is online.</p></body>\n</html>\n"
+	edgeFallbackNotFoundHTML = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>404 Not Found</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:42rem;margin:4rem auto;padding:0 1.25rem;color:#222;line-height:1.6}</style></head>\n<body><h1>404 Not Found</h1><p>The requested resource could not be found.</p></body>\n</html>\n"
 )
 
-var (
-	coloPattern   = regexp.MustCompile(`^[A-Z0-9]{2,16}$`)
-	probeChunkBuf = func() []byte {
-		// 确定性不可压缩伪随机填充块，避免压测或中转压缩失真。
-		buf := make([]byte, 32<<10)
-		var state uint64 = 0x9e3779b97f4a7c15
-		for i := range buf {
-			state ^= state >> 12
-			state ^= state << 25
-			state ^= state >> 27
-			buf[i] = byte((state * 0x2545f4914f6cdd1d) >> 56)
-		}
-		return buf
-	}()
-)
+var coloPattern = regexp.MustCompile(`^[A-Z0-9]{2,16}$`)
 
 type edgeFrontBindError struct {
 	port int
@@ -76,17 +63,28 @@ type compiledEdgeRoute struct {
 	route           contracts.EdgeFrontRoute
 	normPathPrefix  string
 	normLinkPrefix  string
-	canonicalPrefix string
+	origPath        string
+	origPathRoot    bool
+	normOrigService string
+}
+
+func (c compiledEdgeRoute) matchLen() int {
+	if c.route.Direct {
+		if c.route.Transport == contracts.EdgeTransportGRPC {
+			return len(c.normOrigService)
+		}
+		return len(c.origPath)
+	}
+	return max(len(c.normPathPrefix), len(c.normLinkPrefix))
 }
 
 type edgeListenerState struct {
-	cert        *tls.Certificate
-	certID      int64
-	certSum     string
-	snis        []string
-	routes      []compiledEdgeRoute
-	trustedCF   []netip.Prefix
-	probeSecret *contracts.ScoutProbeSecret
+	cert      *tls.Certificate
+	certID    int64
+	certSum   string
+	snis      []string
+	routes    []compiledEdgeRoute
+	trustedCF []netip.Prefix
 }
 
 type edgeFrontListener struct {
@@ -243,10 +241,6 @@ func cloneEdgeFrontConfig(cfg *contracts.EdgeFrontConfig) *contracts.EdgeFrontCo
 	}
 	cp := *cfg
 	cp.TrustedCloudflare = append([]string(nil), cfg.TrustedCloudflare...)
-	if cfg.ScoutProbeSecret != nil {
-		sec := *cfg.ScoutProbeSecret
-		cp.ScoutProbeSecret = &sec
-	}
 	cp.Listeners = make([]contracts.EdgeFrontListener, len(cfg.Listeners))
 	for i, l := range cfg.Listeners {
 		lc := l
@@ -310,21 +304,38 @@ func normalizeSNIs(snis []string) []string {
 func compileEdgeRoutes(routes []contracts.EdgeFrontRoute) []compiledEdgeRoute {
 	out := make([]compiledEdgeRoute, 0, len(routes))
 	for _, r := range routes {
-		normPath := normalizePathPrefix(r.PathPrefix)
-		normLink := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(r.LinkTagPrefix), "/"), "-")
+		origPath, origPathRoot := preserveOrigPath(r.OrigPath)
 		out = append(out, compiledEdgeRoute{
 			route:           r,
-			normPathPrefix:  normPath,
-			normLinkPrefix:  normLink,
-			canonicalPrefix: fmt.Sprintf("/w/%d/%s/", r.NodeID, r.CandidateCode),
+			normPathPrefix:  normalizePathPrefix(r.PathPrefix),
+			normLinkPrefix:  strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(r.LinkTagPrefix), "/"), "-"),
+			origPath:        origPath,
+			origPathRoot:    origPathRoot,
+			normOrigService: strings.Trim(strings.TrimSpace(r.OrigServiceName), "/"),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		li := max(len(out[i].normPathPrefix), len(out[i].normLinkPrefix))
-		lj := max(len(out[j].normPathPrefix), len(out[j].normLinkPrefix))
-		return li > lj
+		if out[i].route.Direct != out[j].route.Direct {
+			return !out[i].route.Direct
+		}
+		return out[i].matchLen() > out[j].matchLen()
 	})
 	return out
+}
+
+// preserveOrigPath 拆分传输路径保真与根路径安全判定：保留客户端订阅约定的合法尾斜杠，同时用 path.Clean 识别根等价路径。
+func preserveOrigPath(raw string) (string, bool) {
+	p := strings.TrimSpace(raw)
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = strings.TrimSpace(p[:i])
+	}
+	if p == "" {
+		return "", true
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p, path.Clean(p) == "/"
 }
 
 func normalizePathPrefix(p string) string {
@@ -411,11 +422,6 @@ func (s *edgeFrontService) Apply(cfg *contracts.EdgeFrontConfig) error {
 	if err != nil {
 		return err
 	}
-	var secretCopy *contracts.ScoutProbeSecret
-	if cfg.ScoutProbeSecret != nil {
-		sc := *cfg.ScoutProbeSecret
-		secretCopy = &sc
-	}
 
 	type preparedListener struct {
 		port   int
@@ -443,13 +449,12 @@ func (s *edgeFrontService) Apply(cfg *contracts.EdgeFrontConfig) error {
 			port:   l.Port,
 			certID: l.CertID,
 			state: &edgeListenerState{
-				cert:        cert,
-				certID:      l.CertID,
-				certSum:     sum,
-				snis:        normalizeSNIs(l.SNIs),
-				routes:      compileEdgeRoutes(l.Routes),
-				trustedCF:   trustedCF,
-				probeSecret: secretCopy,
+				cert:      cert,
+				certID:    l.CertID,
+				certSum:   sum,
+				snis:      normalizeSNIs(l.SNIs),
+				routes:    compileEdgeRoutes(l.Routes),
+				trustedCF: trustedCF,
 			},
 		})
 	}
@@ -555,54 +560,70 @@ func matchSNIList(serverName string, patterns []string) bool {
 	return false
 }
 
+func serveStaticFallback(w http.ResponseWriter, r *http.Request) {
+	reqPath := r.URL.Path
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	if (reqPath == "/" || reqPath == "/index.html") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		writeStaticFallback(w, r.Method, http.StatusOK, edgeFallbackIndexHTML)
+		return
+	}
+	writeStaticFallback(w, r.Method, http.StatusNotFound, edgeFallbackNotFoundHTML)
+}
+
+func writeStaticFallback(w http.ResponseWriter, method string, status int, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(status)
+	if method != http.MethodHead {
+		_, _ = io.WriteString(w, body)
+	}
+}
+
 func (s *edgeFrontService) serveHTTP(ln *edgeFrontListener, w http.ResponseWriter, r *http.Request) {
 	st := ln.state.Load()
 	if st == nil {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if r.URL.Path == edgeFrontProbePath {
-		s.handleProbeDown(st.probeSecret, w, r)
-		return
-	}
 	route, linkTag, rewrittenPath, ok := matchEdgeFrontRoute(st.routes, r.URL.Path)
 	if !ok {
-		http.NotFound(w, r)
+		serveStaticFallback(w, r)
 		return
 	}
 
 	trusted := isTrustedPeer(remoteAddrIP(r.RemoteAddr), st.trustedCF)
 	var bucketID, colo string
-	if trusted {
-		// 仅对可信 Cloudflare 对端读取 CF-Connecting-IP；查桶后即弃用原 IP，零日志零落盘。
+	if !route.Direct && trusted {
+		// 仅对可信 Cloudflare 对端且非 Direct 路由读取 CF-Connecting-IP；查桶后即弃用原 IP，零日志零落盘。
 		bucketID = s.lookupBucket(r.Header.Get("CF-Connecting-IP"))
 		colo = parseCFRayColo(r.Header.Get("CF-Ray"))
 	}
 
 	started := s.now()
 	var bytesDown int64
+	var activeDur time.Duration
 	var failed bool
 
 	switch route.Transport {
 	case contracts.EdgeTransportWS, contracts.EdgeTransportHTTPUpgrade:
 		if isUpgradeRequest(r) {
-			bytesDown, failed = s.forwardUpgrade(w, r, route.BackendPort, rewrittenPath)
+			bytesDown, activeDur, failed = s.forwardUpgrade(w, r, route.BackendPort, rewrittenPath, started)
 		} else {
-			bytesDown, failed = s.forwardHTTP(w, r, route.BackendPort, rewrittenPath, false)
+			bytesDown, activeDur, failed = s.forwardHTTP(w, r, route.BackendPort, rewrittenPath, false, started)
 		}
 	case contracts.EdgeTransportXHTTP, contracts.EdgeTransportGRPC:
-		bytesDown, failed = s.forwardHTTP(w, r, route.BackendPort, rewrittenPath, true)
+		bytesDown, activeDur, failed = s.forwardHTTP(w, r, route.BackendPort, rewrittenPath, true, started)
 	default:
 		http.Error(w, "unsupported transport", http.StatusBadGateway)
 		failed = true
 	}
 
-	if trusted && s.obs != nil {
-		dur := s.now().Sub(started)
-		if dur < 0 {
-			dur = 0
-		}
-		s.obs.Record(route, bucketID, colo, linkTag, bytesDown, dur, failed, s.now())
+	if !route.Direct && trusted && s.obs != nil && linkTag != contracts.EdgeInternalProbeLinkTag {
+		s.obs.Record(route, bucketID, colo, linkTag, bytesDown, activeDur, failed, s.now())
 	}
 }
 
@@ -652,72 +673,89 @@ func matchEdgeFrontRoute(routes []compiledEdgeRoute, reqPath string) (contracts.
 	if reqPath == "" {
 		reqPath = "/"
 	}
-	// gRPC 请求形如 /<serviceName>/<method>
-	if strings.HasPrefix(reqPath, "/") {
-		trimmed := strings.TrimPrefix(reqPath, "/")
-		svcName, methodRest, hasSlash := strings.Cut(trimmed, "/")
-		if hasSlash && svcName != "" {
-			for _, c := range routes {
-				if c.route.Transport != contracts.EdgeTransportGRPC || c.normLinkPrefix == "" {
-					continue
+	for _, c := range routes {
+		if c.route.Direct {
+			switch c.route.Transport {
+			case contracts.EdgeTransportWS, contracts.EdgeTransportHTTPUpgrade:
+				if c.origPath != "" && !c.origPathRoot && reqPath == c.origPath {
+					return c.route, "", reqPath, true
 				}
-				if svcName == c.normLinkPrefix || strings.HasPrefix(svcName, c.normLinkPrefix+"-") {
-					linkTag := ""
-					basePrefix := fmt.Sprintf("w-%d-%s-", c.route.NodeID, c.route.CandidateCode)
-					if strings.HasPrefix(svcName, basePrefix) {
-						candTag := strings.TrimPrefix(svcName, basePrefix)
-						if validLinkTag(candTag) {
-							linkTag = candTag
-						}
+			case contracts.EdgeTransportXHTTP:
+				if c.origPath != "" && !c.origPathRoot {
+					prefix := strings.TrimRight(c.origPath, "/") + "/"
+					if reqPath == c.origPath || strings.HasPrefix(reqPath, prefix) {
+						return c.route, "", reqPath, true
 					}
-					origSvc := strings.Trim(c.route.OrigServiceName, "/")
-					if origSvc == "" {
-						origSvc = "weir"
-					}
-					return c.route, linkTag, "/" + origSvc + "/" + methodRest, true
+				}
+			case contracts.EdgeTransportGRPC:
+				if c.normOrigService != "" && strings.HasPrefix(reqPath, "/"+c.normOrigService+"/") {
+					return c.route, "", reqPath, true
 				}
 			}
-		}
-	}
-
-	for _, c := range routes {
-		if c.normPathPrefix == "" {
 			continue
 		}
-		matched := false
-		var suffix string
-		if c.normPathPrefix == "/" {
+
+		if c.route.Transport == contracts.EdgeTransportGRPC {
+			if c.normLinkPrefix == "" || !strings.HasPrefix(reqPath, "/") {
+				continue
+			}
+			trimmed := strings.TrimPrefix(reqPath, "/")
+			svcName, methodRest, hasSlash := strings.Cut(trimmed, "/")
+			if !hasSlash || svcName == "" || methodRest == "" {
+				continue
+			}
+			var matched bool
+			var linkTag string
+			if svcName == c.normLinkPrefix {
+				matched = true
+			} else if strings.HasPrefix(svcName, c.normLinkPrefix+"-") {
+				matched = true
+				candTag := strings.TrimPrefix(svcName, c.normLinkPrefix+"-")
+				if validLinkTag(candTag) {
+					linkTag = candTag
+				}
+			}
+			if !matched {
+				continue
+			}
+			origSvc := c.normOrigService
+			if origSvc == "" {
+				origSvc = "weir"
+			}
+			return c.route, linkTag, "/" + origSvc + "/" + methodRest, true
+		}
+
+		if c.normPathPrefix == "" || c.normPathPrefix == "/" {
+			continue
+		}
+		var matched bool
+		var rest string
+		if reqPath == c.normPathPrefix {
 			matched = true
-			suffix = reqPath
-		} else if reqPath == c.normPathPrefix {
-			matched = true
-			suffix = ""
 		} else if strings.HasPrefix(reqPath, c.normPathPrefix+"/") {
 			matched = true
-			suffix = strings.TrimPrefix(reqPath, c.normPathPrefix)
+			rest = strings.TrimPrefix(reqPath, c.normPathPrefix+"/")
 		}
 		if !matched {
 			continue
 		}
-		linkTag := ""
-		if strings.HasPrefix(reqPath, c.canonicalPrefix) {
-			rest := strings.TrimPrefix(reqPath, c.canonicalPrefix)
+		var linkTag, suffix string
+		if rest != "" {
 			tag, tail, hasTail := strings.Cut(rest, "/")
 			if validLinkTag(tag) {
 				linkTag = tag
 				if hasTail && tail != "" {
 					suffix = "/" + tail
-				} else {
-					suffix = ""
 				}
+			} else {
+				suffix = "/" + rest
 			}
 		}
-		origPath := c.route.OrigPath
+		origPath := c.origPath
 		if origPath == "" {
 			origPath = "/"
 		}
-		rewritten := joinRewrittenPath(origPath, suffix)
-		return c.route, linkTag, rewritten, true
+		return c.route, linkTag, joinRewrittenPath(origPath, suffix), true
 	}
 	return contracts.EdgeFrontRoute{}, "", "", false
 }
@@ -758,10 +796,67 @@ func isUpgradeRequest(r *http.Request) bool {
 	return false
 }
 
+// activeTransferTimer 仅累计连续写入活跃时间片，排除长连接空闲期对 goodput 的污染。
+type activeTransferTimer struct {
+	mu       sync.Mutex
+	nowFn    func() time.Time
+	started  time.Time
+	lastAt   time.Time
+	hasWrite bool
+	active   time.Duration
+}
+
+func newActiveTransferTimer(started time.Time, nowFn func() time.Time) *activeTransferTimer {
+	return &activeTransferTimer{
+		nowFn:   nowFn,
+		started: started,
+	}
+}
+
+func (t *activeTransferTimer) now() time.Time {
+	if t.nowFn != nil {
+		return t.nowFn()
+	}
+	return time.Now()
+}
+
+func (t *activeTransferTimer) ObserveWrite(n int) {
+	if n <= 0 {
+		return
+	}
+	now := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.hasWrite {
+		delta := now.Sub(t.started)
+		if delta < edgeActiveFirstSliceMin {
+			delta = edgeActiveFirstSliceMin
+		} else if delta > edgeActiveSliceGapMax {
+			delta = edgeActiveSliceGapMax
+		}
+		t.active += delta
+		t.lastAt = now
+		t.hasWrite = true
+		return
+	}
+	gap := now.Sub(t.lastAt)
+	t.lastAt = now
+	if gap > 0 && gap <= edgeActiveSliceGapMax {
+		t.active += gap
+	}
+}
+
+func (t *activeTransferTimer) ActiveDuration() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.active
+}
+
 type countingResponseWriter struct {
 	w      http.ResponseWriter
 	status int
 	bytes  int64
+	timer  *activeTransferTimer
 }
 
 func (cw *countingResponseWriter) Header() http.Header { return cw.w.Header() }
@@ -778,7 +873,12 @@ func (cw *countingResponseWriter) Write(p []byte) (int, error) {
 		cw.status = http.StatusOK
 	}
 	n, err := cw.w.Write(p)
-	cw.bytes += int64(n)
+	if n > 0 {
+		cw.bytes += int64(n)
+		if cw.timer != nil {
+			cw.timer.ObserveWrite(n)
+		}
+	}
 	return n, err
 }
 
@@ -790,13 +890,13 @@ func (cw *countingResponseWriter) Flush() {
 
 func (cw *countingResponseWriter) Unwrap() http.ResponseWriter { return cw.w }
 
-func (s *edgeFrontService) forwardHTTP(w http.ResponseWriter, r *http.Request, backendPort int, rewrittenPath string, useH2C bool) (int64, bool) {
+func (s *edgeFrontService) forwardHTTP(w http.ResponseWriter, r *http.Request, backendPort int, rewrittenPath string, useH2C bool, started time.Time) (int64, time.Duration, bool) {
 	targetURL := &url.URL{
 		Scheme: "http",
 		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(backendPort)),
 	}
 	var proxyErr atomic.Bool
-	cw := &countingResponseWriter{w: w}
+	cw := &countingResponseWriter{w: w, timer: newActiveTransferTimer(started, s.now)}
 	var tr http.RoundTripper = s.http1Transport
 	if useH2C {
 		tr = s.h2cTransport
@@ -820,17 +920,23 @@ func (s *edgeFrontService) forwardHTTP(w http.ResponseWriter, r *http.Request, b
 	}
 	rp.ServeHTTP(cw, r)
 	failed := proxyErr.Load() || cw.status >= 500
-	return cw.bytes, failed
+	return cw.bytes, cw.timer.ActiveDuration(), failed
 }
 
 type byteCountWriter struct {
 	dst   io.Writer
 	total atomic.Int64
+	timer *activeTransferTimer
 }
 
 func (b *byteCountWriter) Write(p []byte) (int, error) {
 	n, err := b.dst.Write(p)
-	b.total.Add(int64(n))
+	if n > 0 {
+		b.total.Add(int64(n))
+		if b.timer != nil {
+			b.timer.ObserveWrite(n)
+		}
+	}
 	return n, err
 }
 
@@ -845,11 +951,11 @@ func closeWriteSide(c net.Conn) {
 	_ = c.Close()
 }
 
-func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request, backendPort int, rewrittenPath string) (int64, bool) {
+func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request, backendPort int, rewrittenPath string, started time.Time) (int64, time.Duration, bool) {
 	backendConn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(r.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(backendPort)))
 	if err != nil {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
-		return 0, true
+		return 0, 0, true
 	}
 
 	outReq := r.Clone(r.Context())
@@ -870,7 +976,7 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 	if err := outReq.Write(backendConn); err != nil {
 		_ = backendConn.Close()
 		http.Error(w, "bad gateway", http.StatusBadGateway)
-		return 0, true
+		return 0, 0, true
 	}
 
 	backendReader := bufio.NewReader(backendConn)
@@ -878,7 +984,7 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		_ = backendConn.Close()
 		http.Error(w, "bad gateway", http.StatusBadGateway)
-		return 0, true
+		return 0, 0, true
 	}
 
 	if resp.StatusCode != http.StatusSwitchingProtocols {
@@ -890,8 +996,9 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 			}
 		}
 		w.WriteHeader(resp.StatusCode)
-		n, _ := io.Copy(w, resp.Body)
-		return n, resp.StatusCode >= 500
+		timer := newActiveTransferTimer(started, s.now)
+		n, _ := io.Copy(&byteCountWriter{dst: w, timer: timer}, resp.Body)
+		return n, timer.ActiveDuration(), resp.StatusCode >= 500
 	}
 
 	clientConn, clientRW, err := http.NewResponseController(w).Hijack()
@@ -899,7 +1006,7 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 		_ = resp.Body.Close()
 		_ = backendConn.Close()
 		http.Error(w, "hijack unavailable", http.StatusBadGateway)
-		return 0, true
+		return 0, 0, true
 	}
 	defer clientConn.Close()
 	defer backendConn.Close()
@@ -910,19 +1017,19 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 	_ = resp.Header.Write(&hdrBuf)
 	hdrBuf.WriteString("\r\n")
 	if _, err := io.WriteString(clientConn, hdrBuf.String()); err != nil {
-		return 0, true
+		return 0, 0, true
 	}
 	_ = resp.Body.Close()
 
-	downCounter := &byteCountWriter{dst: clientConn}
+	downCounter := &byteCountWriter{dst: clientConn, timer: newActiveTransferTimer(started, s.now)}
 	if buffered := backendReader.Buffered(); buffered > 0 {
 		if _, err := io.CopyN(downCounter, backendReader, int64(buffered)); err != nil {
-			return downCounter.total.Load(), true
+			return downCounter.total.Load(), downCounter.timer.ActiveDuration(), true
 		}
 	}
 	if buffered := clientRW.Reader.Buffered(); buffered > 0 {
 		if _, err := io.CopyN(backendConn, clientRW.Reader, int64(buffered)); err != nil {
-			return downCounter.total.Load(), true
+			return downCounter.total.Load(), downCounter.timer.ActiveDuration(), true
 		}
 	}
 
@@ -944,101 +1051,7 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 		closeWriteSide(backendConn)
 	}()
 	wg.Wait()
-	return downCounter.total.Load(), copyErr.Load()
-}
-
-func (s *edgeFrontService) handleProbeDown(secret *contracts.ScoutProbeSecret, w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	if secret == nil || strings.TrimSpace(secret.Secret) == "" ||
-		strings.TrimSpace(r.Header.Get("X-Weir-Probe-Sig")) == "" ||
-		strings.TrimSpace(r.Header.Get("X-Weir-Probe-Ts")) == "" {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	reqBytes := defaultScoutProbeBytes
-	if raw := strings.TrimSpace(r.URL.Query().Get("bytes")); raw != "" {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || v < 0 || v > maxScoutProbeBytes {
-			http.Error(w, "invalid bytes", http.StatusBadRequest)
-			return
-		}
-		reqBytes = v
-	}
-	if !verifyScoutProbeAuth(r, secret, reqBytes, s.now()) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Length", strconv.FormatInt(reqBytes, 10))
-	w.WriteHeader(http.StatusOK)
-
-	rem := reqBytes
-	for rem > 0 {
-		n := int64(len(probeChunkBuf))
-		if rem < n {
-			n = rem
-		}
-		written, err := w.Write(probeChunkBuf[:n])
-		if err != nil || written == 0 {
-			return
-		}
-		rem -= int64(written)
-	}
-}
-
-// ComputeScoutProbeHMAC 计算测速端点的标准 HMAC-SHA256 签名。
-func ComputeScoutProbeHMAC(secret string, reqBytes, ts int64) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = fmt.Fprintf(mac, "%s\n%s\n%d\n%d", http.MethodGet, edgeFrontProbePath, reqBytes, ts)
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// SignScoutProbeRequest 为测速请求注入时间戳与 HMAC 签名请求头。
-func SignScoutProbeRequest(req *http.Request, secret string, reqBytes int64, now time.Time) {
-	if req == nil || strings.TrimSpace(secret) == "" {
-		return
-	}
-	ts := now.UTC().Unix()
-	req.Header.Set("X-Weir-Probe-Ts", strconv.FormatInt(ts, 10))
-	req.Header.Set("X-Weir-Probe-Sig", ComputeScoutProbeHMAC(secret, reqBytes, ts))
-}
-
-func verifyScoutProbeAuth(r *http.Request, secret *contracts.ScoutProbeSecret, reqBytes int64, now time.Time) bool {
-	if secret == nil || strings.TrimSpace(secret.Secret) == "" || !now.Before(secret.ExpiresAt) {
-		return false
-	}
-	if keyID := strings.TrimSpace(r.Header.Get("X-Weir-Probe-Key")); keyID != "" {
-		if subtle.ConstantTimeCompare([]byte(keyID), []byte(secret.KeyID)) != 1 {
-			return false
-		}
-	}
-	tsStr := strings.TrimSpace(r.Header.Get("X-Weir-Probe-Ts"))
-	sigHex := strings.TrimSpace(r.Header.Get("X-Weir-Probe-Sig"))
-	if tsStr == "" || sigHex == "" {
-		return false
-	}
-	ts, err := strconv.ParseInt(tsStr, 10, 64)
-	if err != nil {
-		return false
-	}
-	diff := now.UTC().Unix() - ts
-	if diff < 0 {
-		diff = -diff
-	}
-	if diff > int64(scoutProbeClockSkew.Seconds()) {
-		return false
-	}
-	gotSig, err := hex.DecodeString(sigHex)
-	if err != nil || len(gotSig) != sha256.Size {
-		return false
-	}
-	wantHex := ComputeScoutProbeHMAC(secret.Secret, reqBytes, ts)
-	wantSig, _ := hex.DecodeString(wantHex)
-	return hmac.Equal(gotSig, wantSig)
+	return downCounter.total.Load(), downCounter.timer.ActiveDuration(), copyErr.Load()
 }
 
 type edgeObsKey struct {
@@ -1063,11 +1076,33 @@ func newEdgeObsAggregator() *edgeObsAggregator {
 	return &edgeObsAggregator{buckets: map[edgeObsKey]*edgeObsEntry{}}
 }
 
-func (a *edgeObsAggregator) Record(route contracts.EdgeFrontRoute, bucketID, colo, linkTag string, bytesDown int64, dur time.Duration, failed bool, now time.Time) {
+func isBelowGoodput(bytesDown, activeDurMS, thresholdBps int64) bool {
+	if thresholdBps <= 0 {
+		return false
+	}
+	if activeDurMS <= 0 {
+		activeDurMS = 1
+	}
+	if bytesDown <= math.MaxInt64/1000 {
+		return bytesDown*1000/activeDurMS < thresholdBps
+	}
+	return float64(bytesDown)*1000.0/float64(activeDurMS) < float64(thresholdBps)
+}
+
+func (a *edgeObsAggregator) Record(route contracts.EdgeFrontRoute, bucketID, colo, linkTag string, bytesDown int64, activeDur time.Duration, failed bool, now time.Time) {
+	if route.Direct || linkTag == contracts.EdgeInternalProbeLinkTag {
+		return
+	}
+	if bytesDown < 0 {
+		bytesDown = 0
+	}
+	if activeDur < 0 {
+		activeDur = 0
+	}
 	if strings.TrimSpace(bucketID) == "" {
 		bucketID = netbucket.BucketUnknown
 	}
-	if !failed && bytesDown < edgeHCHitMaxBytes && dur >= edgeHCHitMaxDuration {
+	if !failed && bytesDown < edgeStalledMinBytes && activeDur >= edgeHCHitMaxDuration {
 		return
 	}
 	key := edgeObsKey{
@@ -1103,11 +1138,27 @@ func (a *edgeObsAggregator) Record(route contracts.EdgeFrontRoute, bucketID, col
 	case failed:
 		entry.report.ErrCount++
 	case bytesDown >= edgeHCHitMaxBytes:
+		durMS := max(int64(1), activeDur.Milliseconds())
 		entry.report.TrafficConns++
 		entry.report.BytesDown += bytesDown
-		entry.report.DurationMS += dur.Milliseconds()
+		entry.report.DurationMS += durMS
+		if route.MinGoodputBps > 0 && isBelowGoodput(bytesDown, durMS, route.MinGoodputBps) {
+			entry.report.LowGoodputConns++
+		}
+	case bytesDown >= edgeStalledMinBytes && activeDur >= edgeHCHitMaxDuration:
+		durMS := max(int64(1), activeDur.Milliseconds())
+		entry.report.TrafficConns++
+		entry.report.BytesDown += bytesDown
+		entry.report.DurationMS += durMS
+		threshold := route.MinGoodputBps
+		if threshold <= 0 {
+			threshold = contracts.DefaultStalledTransferBytesPerSec
+		}
+		if isBelowGoodput(bytesDown, durMS, threshold) {
+			entry.report.LowGoodputConns++
+		}
 	default:
-		// !failed && bytesDown < 64 KiB && dur < 10s
+		// !failed && bytesDown < 64 KiB && activeDur < 10s
 		entry.report.HCHits++
 	}
 }
@@ -1186,6 +1237,7 @@ func mergeEdgeObsReports(existing, incoming []contracts.EdgeObsBucketReport) []c
 		}
 		entry.report.HCHits += r.HCHits
 		entry.report.TrafficConns += r.TrafficConns
+		entry.report.LowGoodputConns += r.LowGoodputConns
 		entry.report.BytesDown += r.BytesDown
 		entry.report.DurationMS += r.DurationMS
 		entry.report.ErrCount += r.ErrCount

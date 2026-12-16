@@ -529,6 +529,32 @@
   }
 }
 
+/* Toast 避让右下角 dsh 入口与浮窗（z-[60] 不变）：按 :root 变量透传给 Portal 内的 ToastViewport */
+:root:has(.dsh-fab) {
+  --weir-toast-right: var(--weir-gap-25);
+  --weir-toast-bottom: calc(var(--weir-gap-25) + var(--weir-tap-touch) + var(--weir-gap-13) + env(safe-area-inset-bottom, 0px));
+}
+:root:has([data-dsh-window]:not([hidden])) {
+  --weir-toast-right: calc(var(--weir-dsh-w) + var(--weir-gap-25) + var(--weir-gap-17));
+  --weir-toast-bottom: calc(var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 960px) {
+  :root:has(.dsh-fab) {
+    --weir-toast-right: var(--weir-gap-17);
+    --weir-toast-bottom: calc(var(--weir-gap-17) + var(--weir-tap-touch) + var(--weir-gap-9) + env(safe-area-inset-bottom, 0px));
+  }
+  :root:has([data-dsh-window]:not([hidden])) {
+    --weir-toast-right: var(--weir-gap-17);
+    --weir-toast-bottom: calc(100dvh - 151px);
+  }
+}
+@media (max-width: 640px) {
+  :root:has([data-dsh-window]:not([hidden])) {
+    --weir-toast-right: var(--weir-gap-17);
+    --weir-toast-bottom: calc(73dvh + var(--weir-gap-13));
+  }
+}
+
 /* 关系图的列标题：只是文字，不显示连接点 */
 .topology .topo-heading .react-flow__handle {
   display: none;

@@ -84,16 +84,30 @@ func (_c *EdgePoolCreate) SetNillableExploreRatioPct(v *int) *EdgePoolCreate {
 	return _c
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (_c *EdgePoolCreate) SetShadowMinUsers(v int) *EdgePoolCreate {
-	_c.mutation.SetShadowMinUsers(v)
+// SetMinUsers sets the "min_users" field.
+func (_c *EdgePoolCreate) SetMinUsers(v int) *EdgePoolCreate {
+	_c.mutation.SetMinUsers(v)
 	return _c
 }
 
-// SetNillableShadowMinUsers sets the "shadow_min_users" field if the given value is not nil.
-func (_c *EdgePoolCreate) SetNillableShadowMinUsers(v *int) *EdgePoolCreate {
+// SetNillableMinUsers sets the "min_users" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableMinUsers(v *int) *EdgePoolCreate {
 	if v != nil {
-		_c.SetShadowMinUsers(*v)
+		_c.SetMinUsers(*v)
+	}
+	return _c
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (_c *EdgePoolCreate) SetMinGoodputBps(v int64) *EdgePoolCreate {
+	_c.mutation.SetMinGoodputBps(v)
+	return _c
+}
+
+// SetNillableMinGoodputBps sets the "min_goodput_bps" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableMinGoodputBps(v *int64) *EdgePoolCreate {
+	if v != nil {
+		_c.SetMinGoodputBps(*v)
 	}
 	return _c
 }
@@ -205,9 +219,13 @@ func (_c *EdgePoolCreate) defaults() {
 		v := edgepool.DefaultExploreRatioPct
 		_c.mutation.SetExploreRatioPct(v)
 	}
-	if _, ok := _c.mutation.ShadowMinUsers(); !ok {
-		v := edgepool.DefaultShadowMinUsers
-		_c.mutation.SetShadowMinUsers(v)
+	if _, ok := _c.mutation.MinUsers(); !ok {
+		v := edgepool.DefaultMinUsers
+		_c.mutation.SetMinUsers(v)
+	}
+	if _, ok := _c.mutation.MinGoodputBps(); !ok {
+		v := edgepool.DefaultMinGoodputBps
+		_c.mutation.SetMinGoodputBps(v)
 	}
 	if _, ok := _c.mutation.AutoPromote(); !ok {
 		v := edgepool.DefaultAutoPromote
@@ -249,8 +267,11 @@ func (_c *EdgePoolCreate) check() error {
 	if _, ok := _c.mutation.ExploreRatioPct(); !ok {
 		return &ValidationError{Name: "explore_ratio_pct", err: errors.New(`ent: missing required field "EdgePool.explore_ratio_pct"`)}
 	}
-	if _, ok := _c.mutation.ShadowMinUsers(); !ok {
-		return &ValidationError{Name: "shadow_min_users", err: errors.New(`ent: missing required field "EdgePool.shadow_min_users"`)}
+	if _, ok := _c.mutation.MinUsers(); !ok {
+		return &ValidationError{Name: "min_users", err: errors.New(`ent: missing required field "EdgePool.min_users"`)}
+	}
+	if _, ok := _c.mutation.MinGoodputBps(); !ok {
+		return &ValidationError{Name: "min_goodput_bps", err: errors.New(`ent: missing required field "EdgePool.min_goodput_bps"`)}
 	}
 	if _, ok := _c.mutation.AutoPromote(); !ok {
 		return &ValidationError{Name: "auto_promote", err: errors.New(`ent: missing required field "EdgePool.auto_promote"`)}
@@ -311,9 +332,13 @@ func (_c *EdgePoolCreate) createSpec() (*EdgePool, *sqlgraph.CreateSpec) {
 		_spec.SetField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
 		_node.ExploreRatioPct = value
 	}
-	if value, ok := _c.mutation.ShadowMinUsers(); ok {
-		_spec.SetField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
-		_node.ShadowMinUsers = value
+	if value, ok := _c.mutation.MinUsers(); ok {
+		_spec.SetField(edgepool.FieldMinUsers, field.TypeInt, value)
+		_node.MinUsers = value
+	}
+	if value, ok := _c.mutation.MinGoodputBps(); ok {
+		_spec.SetField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
+		_node.MinGoodputBps = value
 	}
 	if value, ok := _c.mutation.AutoPromote(); ok {
 		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
@@ -467,21 +492,39 @@ func (u *EdgePoolUpsert) AddExploreRatioPct(v int) *EdgePoolUpsert {
 	return u
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (u *EdgePoolUpsert) SetShadowMinUsers(v int) *EdgePoolUpsert {
-	u.Set(edgepool.FieldShadowMinUsers, v)
+// SetMinUsers sets the "min_users" field.
+func (u *EdgePoolUpsert) SetMinUsers(v int) *EdgePoolUpsert {
+	u.Set(edgepool.FieldMinUsers, v)
 	return u
 }
 
-// UpdateShadowMinUsers sets the "shadow_min_users" field to the value that was provided on create.
-func (u *EdgePoolUpsert) UpdateShadowMinUsers() *EdgePoolUpsert {
-	u.SetExcluded(edgepool.FieldShadowMinUsers)
+// UpdateMinUsers sets the "min_users" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateMinUsers() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldMinUsers)
 	return u
 }
 
-// AddShadowMinUsers adds v to the "shadow_min_users" field.
-func (u *EdgePoolUpsert) AddShadowMinUsers(v int) *EdgePoolUpsert {
-	u.Add(edgepool.FieldShadowMinUsers, v)
+// AddMinUsers adds v to the "min_users" field.
+func (u *EdgePoolUpsert) AddMinUsers(v int) *EdgePoolUpsert {
+	u.Add(edgepool.FieldMinUsers, v)
+	return u
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (u *EdgePoolUpsert) SetMinGoodputBps(v int64) *EdgePoolUpsert {
+	u.Set(edgepool.FieldMinGoodputBps, v)
+	return u
+}
+
+// UpdateMinGoodputBps sets the "min_goodput_bps" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateMinGoodputBps() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldMinGoodputBps)
+	return u
+}
+
+// AddMinGoodputBps adds v to the "min_goodput_bps" field.
+func (u *EdgePoolUpsert) AddMinGoodputBps(v int64) *EdgePoolUpsert {
+	u.Add(edgepool.FieldMinGoodputBps, v)
 	return u
 }
 
@@ -664,24 +707,45 @@ func (u *EdgePoolUpsertOne) UpdateExploreRatioPct() *EdgePoolUpsertOne {
 	})
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (u *EdgePoolUpsertOne) SetShadowMinUsers(v int) *EdgePoolUpsertOne {
+// SetMinUsers sets the "min_users" field.
+func (u *EdgePoolUpsertOne) SetMinUsers(v int) *EdgePoolUpsertOne {
 	return u.Update(func(s *EdgePoolUpsert) {
-		s.SetShadowMinUsers(v)
+		s.SetMinUsers(v)
 	})
 }
 
-// AddShadowMinUsers adds v to the "shadow_min_users" field.
-func (u *EdgePoolUpsertOne) AddShadowMinUsers(v int) *EdgePoolUpsertOne {
+// AddMinUsers adds v to the "min_users" field.
+func (u *EdgePoolUpsertOne) AddMinUsers(v int) *EdgePoolUpsertOne {
 	return u.Update(func(s *EdgePoolUpsert) {
-		s.AddShadowMinUsers(v)
+		s.AddMinUsers(v)
 	})
 }
 
-// UpdateShadowMinUsers sets the "shadow_min_users" field to the value that was provided on create.
-func (u *EdgePoolUpsertOne) UpdateShadowMinUsers() *EdgePoolUpsertOne {
+// UpdateMinUsers sets the "min_users" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateMinUsers() *EdgePoolUpsertOne {
 	return u.Update(func(s *EdgePoolUpsert) {
-		s.UpdateShadowMinUsers()
+		s.UpdateMinUsers()
+	})
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (u *EdgePoolUpsertOne) SetMinGoodputBps(v int64) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetMinGoodputBps(v)
+	})
+}
+
+// AddMinGoodputBps adds v to the "min_goodput_bps" field.
+func (u *EdgePoolUpsertOne) AddMinGoodputBps(v int64) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddMinGoodputBps(v)
+	})
+}
+
+// UpdateMinGoodputBps sets the "min_goodput_bps" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateMinGoodputBps() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateMinGoodputBps()
 	})
 }
 
@@ -1036,24 +1100,45 @@ func (u *EdgePoolUpsertBulk) UpdateExploreRatioPct() *EdgePoolUpsertBulk {
 	})
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (u *EdgePoolUpsertBulk) SetShadowMinUsers(v int) *EdgePoolUpsertBulk {
+// SetMinUsers sets the "min_users" field.
+func (u *EdgePoolUpsertBulk) SetMinUsers(v int) *EdgePoolUpsertBulk {
 	return u.Update(func(s *EdgePoolUpsert) {
-		s.SetShadowMinUsers(v)
+		s.SetMinUsers(v)
 	})
 }
 
-// AddShadowMinUsers adds v to the "shadow_min_users" field.
-func (u *EdgePoolUpsertBulk) AddShadowMinUsers(v int) *EdgePoolUpsertBulk {
+// AddMinUsers adds v to the "min_users" field.
+func (u *EdgePoolUpsertBulk) AddMinUsers(v int) *EdgePoolUpsertBulk {
 	return u.Update(func(s *EdgePoolUpsert) {
-		s.AddShadowMinUsers(v)
+		s.AddMinUsers(v)
 	})
 }
 
-// UpdateShadowMinUsers sets the "shadow_min_users" field to the value that was provided on create.
-func (u *EdgePoolUpsertBulk) UpdateShadowMinUsers() *EdgePoolUpsertBulk {
+// UpdateMinUsers sets the "min_users" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateMinUsers() *EdgePoolUpsertBulk {
 	return u.Update(func(s *EdgePoolUpsert) {
-		s.UpdateShadowMinUsers()
+		s.UpdateMinUsers()
+	})
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (u *EdgePoolUpsertBulk) SetMinGoodputBps(v int64) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetMinGoodputBps(v)
+	})
+}
+
+// AddMinGoodputBps adds v to the "min_goodput_bps" field.
+func (u *EdgePoolUpsertBulk) AddMinGoodputBps(v int64) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.AddMinGoodputBps(v)
+	})
+}
+
+// UpdateMinGoodputBps sets the "min_goodput_bps" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateMinGoodputBps() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateMinGoodputBps()
 	})
 }
 

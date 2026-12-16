@@ -164,7 +164,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			case "adopt", "retest_failed", "rollback_conflict", "new_member":
 				args = map[string]any{"explain": "采纳健康新候选替换失效入口", "action": "edge.pool.adopt_candidate", "node_id": n.ID, "edge_pool_id": pool.ID, "addr": "104.16.1.4", "state": "active"}
 			case "update_policy":
-				args = map[string]any{"explain": "放宽入口池策略参数", "action": "edge.pool.update_policy", "node_id": n.ID, "edge_pool_id": pool.ID, "top_k": 4, "shadow_min_users": 5}
+				args = map[string]any{"explain": "放宽入口池策略参数", "action": "edge.pool.update_policy", "node_id": n.ID, "edge_pool_id": pool.ID, "top_k": 4, "min_users": 5}
 			}
 			preview, failed := toolText(t, h, layaTok, "draft_edge_change", args)
 			if failed || !strings.Contains(preview, `"dry_run": true`) || strings.Contains(preview, "draft_id") {
@@ -211,7 +211,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 				return
 			}
 			if scenario == "update_policy" {
-				if len(probes) != 0 || actual.Revision != pool.Revision+1 || actual.TopK != 4 || actual.ShadowMinUsers != 5 || out["ops_status"] != "applied" {
+				if len(probes) != 0 || actual.Revision != pool.Revision+1 || actual.TopK != 4 || actual.MinUsers != 5 || out["ops_status"] != "applied" {
 					t.Fatalf("update_policy unexpected: probes=%d actual=%+v out=%v", len(probes), actual, out)
 				}
 				return

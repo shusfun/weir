@@ -58,16 +58,89 @@ func TestEdgePoolPolicyValidate(t *testing.T) {
 		t.Fatalf("default policy invalid: %v", err)
 	}
 	bad := []EdgePoolPolicy{
-		{TopK: 0, ExploreRatioPct: 10, ShadowMinUsers: 3},
-		{TopK: 21, ExploreRatioPct: 10, ShadowMinUsers: 3},
-		{TopK: 3, ExploreRatioPct: -1, ShadowMinUsers: 3},
-		{TopK: 3, ExploreRatioPct: 51, ShadowMinUsers: 3},
-		{TopK: 3, ExploreRatioPct: 10, ShadowMinUsers: 0},
-		{TopK: 3, ExploreRatioPct: 10, ShadowMinUsers: 101},
+		{TopK: 0, ExploreRatioPct: 10, MinUsers: 3},
+		{TopK: 21, ExploreRatioPct: 10, MinUsers: 3},
+		{TopK: 3, ExploreRatioPct: -1, MinUsers: 3},
+		{TopK: 3, ExploreRatioPct: 51, MinUsers: 3},
+		{TopK: 3, ExploreRatioPct: 10, MinUsers: 0},
+		{TopK: 3, ExploreRatioPct: 10, MinUsers: 101},
+		{TopK: 3, ExploreRatioPct: 10, MinUsers: 3, MinGoodputBps: -1},
+		{TopK: 3, ExploreRatioPct: 10, MinUsers: 3, MinGoodputBps: MaxEdgeMinGoodputBps + 1},
 	}
 	for i, p := range bad {
 		if p.Validate() == nil {
 			t.Fatalf("case %d (%+v) should fail validation", i, p)
+		}
+	}
+	for _, okPol := range []EdgePoolPolicy{
+		{TopK: 1, ExploreRatioPct: 0, MinUsers: 1, MinGoodputBps: 0},
+		{TopK: 20, ExploreRatioPct: 50, MinUsers: 100, MinGoodputBps: MaxEdgeMinGoodputBps},
+	} {
+		if err := okPol.Validate(); err != nil {
+			t.Fatalf("valid policy %+v failed: %v", okPol, err)
+		}
+	}
+	if err := (EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 0}).Validate(); err == nil || err.Error() != "edge_invalid_min_users" {
+		t.Fatalf("expected edge_invalid_min_users, got %v", err)
+	}
+	if err := (EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 3, MinGoodputBps: -1}).Validate(); err == nil || err.Error() != "edge_invalid_min_goodput_bps" {
+		t.Fatalf("expected edge_invalid_min_goodput_bps, got %v", err)
+	}
+}
+
+func TestNormalizeEdgeAddrAndVantage(t *testing.T) {
+	if GoodputScoreRefBytesPerSec != 125000.0 {
+		t.Fatalf("unexpected GoodputScoreRefBytesPerSec: %v", GoodputScoreRefBytesPerSec)
+	}
+	if DefaultStalledTransferBytesPerSec != 8192 {
+		t.Fatalf("unexpected DefaultStalledTransferBytesPerSec: %d", DefaultStalledTransferBytesPerSec)
+	}
+	if DefaultEdgeGroupIntervalSeconds != 600 {
+		t.Fatalf("unexpected DefaultEdgeGroupIntervalSeconds: %d", DefaultEdgeGroupIntervalSeconds)
+	}
+
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{" 1.1.1.1 ", "1.1.1.1"},
+		{"[2606:4700:4700::1111]", "2606:4700:4700::1111"},
+		{"2606:4700:4700::1111", "2606:4700:4700::1111"},
+		{"::ffff:104.16.0.1", "104.16.0.1"},
+		{"EDGE.Example.TEST.", "edge.example.test"},
+		{"例子.测试", "xn--fsqu00a.xn--0zwm56d"},
+		{"", ""},
+		{"   ", ""},
+		{"127.0.0.1", ""},
+		{"10.0.0.5", ""},
+		{"100.64.0.1", ""},
+		{"[::1]", ""},
+		{"::ffff:127.0.0.1", ""},
+		{"https://example.test", ""},
+		{"example.test:443", ""},
+		{"user@example.test", ""},
+		{"example.test/ws", ""},
+		{"a..test", ""},
+		{"-bad.test", ""},
+		{"bad-.test", ""},
+		{"singlelabel", ""},
+		{"1.1.1.1:443", ""},
+		{"１．１．１．１", ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeEdgeAddr(tc.raw); got != tc.want {
+			t.Errorf("NormalizeEdgeAddr(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	for _, v := range []string{EdgeProbeVantageLocalScout, EdgeProbeVantageOverseasGate, EdgeProbeVantageCenter} {
+		if !ValidEdgeProbeVantage(v) {
+			t.Errorf("expected vantage %q to be valid", v)
+		}
+	}
+	for _, v := range []string{"", "LOCAL_SCOUT", "scout", "gate", "unknown"} {
+		if ValidEdgeProbeVantage(v) {
+			t.Errorf("expected vantage %q to be invalid", v)
 		}
 	}
 }
@@ -161,10 +234,10 @@ func TestEvalAutoCandidateTransitionBoundaries(t *testing.T) {
 		t.Fatalf("zero client hours must not transition: %+v", dec)
 	}
 
-	// Fewer distinct users than max(ShadowMinUsers, 3) must not transition.
+	// Fewer distinct users than MinUsers (including 1 when MinUsers=1 vs clamped when MinUsers=0)
 	dec = EvalAutoCandidateTransition(AutoCandidateTransitionInput{
 		State:                 EdgeCandidateShadow,
-		Policy:                EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, ShadowMinUsers: 5, AutoPromote: true, AutoQuarantine: true},
+		Policy:                EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 5, AutoPromote: true, AutoQuarantine: true},
 		DistinctUsers:         4,
 		ActiveClientHours:     10,
 		ObsSamples:            10,
@@ -175,6 +248,47 @@ func TestEvalAutoCandidateTransitionBoundaries(t *testing.T) {
 	})
 	if dec.ShouldTransition {
 		t.Fatalf("insufficient distinct users must not promote: %+v", dec)
+	}
+	// Personal mode: MinUsers=1 with DistinctUsers=1 must be allowed to promote and quarantine.
+	personalPol := EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 1, AutoPromote: true, AutoQuarantine: true}
+	dec = EvalAutoCandidateTransition(AutoCandidateTransitionInput{
+		State:                 EdgeCandidateShadow,
+		Policy:                personalPol,
+		DistinctUsers:         1,
+		ActiveClientHours:     3,
+		ObsSamples:            5,
+		Reachability:          f64Ptr(0.95),
+		ErrRate:               f64Ptr(0.01),
+		PoolActiveCount:       1,
+		AttachedNodeEdgeModes: []string{"edge"},
+	})
+	if !dec.ShouldTransition || dec.ToState != EdgeCandidateActive {
+		t.Fatalf("MinUsers=1 should allow single-user promotion, got %+v", dec)
+	}
+	dec = EvalAutoCandidateTransition(AutoCandidateTransitionInput{
+		State:                 EdgeCandidateActive,
+		Policy:                personalPol,
+		DistinctUsers:         1,
+		ActiveClientHours:     3,
+		ObsSamples:            5,
+		Reachability:          f64Ptr(0.20),
+		ErrRate:               f64Ptr(0.01),
+		PoolActiveCount:       2,
+		AttachedNodeEdgeModes: []string{"edge"},
+	})
+	if !dec.ShouldTransition || dec.ToState != EdgeCandidateQuarantined || dec.Reason != "auto_quarantine_low_reachability" {
+		t.Fatalf("MinUsers=1 should allow single-user quarantine, got %+v", dec)
+	}
+	// Dirty MinUsers=0 clamps to 1, so DistinctUsers=0 must hold.
+	if d := EvalAutoCandidateTransition(AutoCandidateTransitionInput{
+		State:             EdgeCandidateShadow,
+		Policy:            EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 0, AutoPromote: true},
+		DistinctUsers:     0,
+		ActiveClientHours: 5,
+		Reachability:      f64Ptr(1.0),
+		ErrRate:           f64Ptr(0.0),
+	}); d.ShouldTransition {
+		t.Fatalf("dirty MinUsers=0 with 0 distinct users must not transition: %+v", d)
 	}
 
 	// Missing err_rate must block shadow promotion (unknown != normal).
@@ -191,7 +305,7 @@ func TestEvalAutoCandidateTransitionBoundaries(t *testing.T) {
 	}
 
 	// Disabled AutoPromote / AutoQuarantine switches must hold.
-	polOff := EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, ShadowMinUsers: 3, AutoPromote: false, AutoQuarantine: false}
+	polOff := EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 3, AutoPromote: false, AutoQuarantine: false}
 	if d := EvalAutoCandidateTransition(AutoCandidateTransitionInput{
 		State:             EdgeCandidateShadow,
 		Policy:            polOff,
@@ -216,7 +330,7 @@ func TestEvalAutoCandidateTransitionBoundaries(t *testing.T) {
 		t.Fatalf("auto_quarantine=false should not quarantine: %+v", d)
 	}
 
-	// Last active on an edge-only node must NOT quarantine.
+	// Last active on an edge-only node must NOT quarantine, and reports no_spare_active.
 	dec = EvalAutoCandidateTransition(AutoCandidateTransitionInput{
 		State:                 EdgeCandidateActive,
 		Policy:                pol,
@@ -228,8 +342,8 @@ func TestEvalAutoCandidateTransitionBoundaries(t *testing.T) {
 		PoolActiveCount:       1,
 		AttachedNodeEdgeModes: []string{"edge"},
 	})
-	if dec.ShouldTransition {
-		t.Fatalf("last active with edge-only node must not quarantine: %+v", dec)
+	if dec.ShouldTransition || dec.Reason != "no_spare_active" {
+		t.Fatalf("last active with edge-only node must not quarantine and report no_spare_active: %+v", dec)
 	}
 
 	// Last active on an edge+direct node MAY quarantine.
@@ -262,5 +376,74 @@ func TestEvalAutoCandidateTransitionBoundaries(t *testing.T) {
 	})
 	if !dec.ShouldTransition || dec.ToState != EdgeCandidateQuarantined {
 		t.Fatalf("expected quarantine on high err rate: %+v", dec)
+	}
+
+	// Low-goodput quarantine boundary matrix (bytes/s).
+	goodputPol := EdgePoolPolicy{TopK: 3, ExploreRatioPct: 10, MinUsers: 1, MinGoodputBps: 100000, AutoPromote: true, AutoQuarantine: true}
+	// 1. MinGoodputBps=0 disables low-goodput quarantine even with bad ratio/goodput.
+	if d := EvalAutoCandidateTransition(AutoCandidateTransitionInput{
+		State: EdgeCandidateActive, Policy: personalPol, DistinctUsers: 3, ActiveClientHours: 5, ObsSamples: 10, TrafficConns: 10,
+		Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(1024), LowGoodputRatio: f64Ptr(0.9),
+		ConsecutiveBadWindows: 3, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+	}); d.ShouldTransition {
+		t.Fatalf("MinGoodputBps=0 must not trigger low_goodput quarantine: %+v", d)
+	}
+	// 2. ConsecutiveBadWindows < 2 or TrafficConns < 3 must hold.
+	for _, tc := range []struct {
+		name string
+		in   AutoCandidateTransitionInput
+	}{
+		{"single_bad_window", AutoCandidateTransitionInput{
+			State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 10, TrafficConns: 10,
+			Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(50000), LowGoodputRatio: f64Ptr(0.8),
+			ConsecutiveBadWindows: 1, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+		}},
+		{"too_few_traffic_conns", AutoCandidateTransitionInput{
+			State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 10, TrafficConns: 2,
+			Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(50000), LowGoodputRatio: f64Ptr(0.8),
+			ConsecutiveBadWindows: 2, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+		}},
+		{"healthy_goodput_and_ratio", AutoCandidateTransitionInput{
+			State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 10, TrafficConns: 10,
+			Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(100000), LowGoodputRatio: f64Ptr(0.59),
+			ConsecutiveBadWindows: 2, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+		}},
+		{"dirty_goodput_nil_nan_inf_neg", AutoCandidateTransitionInput{
+			State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 10, TrafficConns: 10,
+			Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(math.NaN()), LowGoodputRatio: f64Ptr(-0.1),
+			ConsecutiveBadWindows: 2, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+		}},
+		{"dirty_goodput_inf_and_ratio_above_one", AutoCandidateTransitionInput{
+			State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 10, TrafficConns: 10,
+			Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(math.Inf(1)), LowGoodputRatio: f64Ptr(1.1),
+			ConsecutiveBadWindows: 2, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+		}},
+		{"dirty_negative_goodput", AutoCandidateTransitionInput{
+			State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 10, TrafficConns: 10,
+			Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(-5), LowGoodputRatio: nil,
+			ConsecutiveBadWindows: 2, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+		}},
+	} {
+		if d := EvalAutoCandidateTransition(tc.in); d.ShouldTransition {
+			t.Fatalf("%s must not trigger quarantine: %+v", tc.name, d)
+		}
+	}
+	// 3. Goodput below MinGoodputBps with ConsecutiveBadWindows=2 & spare -> auto_quarantine_low_goodput.
+	dec = EvalAutoCandidateTransition(AutoCandidateTransitionInput{
+		State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 5, TrafficConns: 3,
+		Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: f64Ptr(99999), LowGoodputRatio: f64Ptr(0.2),
+		ConsecutiveBadWindows: 2, PoolActiveCount: 2, AttachedNodeEdgeModes: []string{"edge"},
+	})
+	if !dec.ShouldTransition || dec.ToState != EdgeCandidateQuarantined || dec.Reason != "auto_quarantine_low_goodput" {
+		t.Fatalf("expected auto_quarantine_low_goodput by p50, got %+v", dec)
+	}
+	// 4. LowGoodputRatio >= 0.6 with nil GoodputP50Bps & no spare -> no_spare_active.
+	dec = EvalAutoCandidateTransition(AutoCandidateTransitionInput{
+		State: EdgeCandidateActive, Policy: goodputPol, DistinctUsers: 1, ActiveClientHours: 3, ObsSamples: 5, TrafficConns: 3,
+		Reachability: f64Ptr(0.95), ErrRate: f64Ptr(0.01), GoodputP50Bps: nil, LowGoodputRatio: f64Ptr(0.6),
+		ConsecutiveBadWindows: 2, PoolActiveCount: 1, AttachedNodeEdgeModes: []string{"edge"},
+	})
+	if dec.ShouldTransition || dec.Reason != "no_spare_active" {
+		t.Fatalf("expected no_spare_active for low goodput without spare, got %+v", dec)
 	}
 }

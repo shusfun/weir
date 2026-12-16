@@ -3,6 +3,7 @@ package subscription
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -153,4 +154,60 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestParseUserAgentAndXPaddingWhitelist(t *testing.T) {
+	xh := "vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=xhttp&host=cdn.example.com&path=%2Fs%2Fabc&mode=packet-up&User-Agent=Mozilla%2F5.0&xPaddingBytes=100-1000&xPaddingObfsMode=true&xPaddingKey=pad&xPaddingHeader=Referer&xPaddingPlacement=queryInHeader#XH"
+	parsed, err := ParseLink(xh)
+	if err != nil {
+		t.Fatalf("parse xhttp with padding: %v", err)
+	}
+	var st Settings
+	if err := json.Unmarshal([]byte(parsed.SettingsJSON), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.UnsupportedFields) != 0 || st.UserAgent != "Mozilla/5.0" ||
+		st.XPaddingBytes != "100-1000" || st.XPaddingObfsMode == nil || !*st.XPaddingObfsMode ||
+		st.XPaddingKey != "pad" || st.XPaddingHeader != "Referer" || st.XPaddingPlacement != "queryInHeader" {
+		t.Fatalf("unexpected parsed xhttp settings: %+v", st)
+	}
+
+	for _, transport := range []string{"ws", "httpupgrade"} {
+		p, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=" + transport + "&User-Agent=CustomUA%2F1.0")
+		if err != nil {
+			t.Fatalf("%s parse failed: %v", transport, err)
+		}
+		var s Settings
+		_ = json.Unmarshal([]byte(p.SettingsJSON), &s)
+		if len(s.UnsupportedFields) != 0 || s.UserAgent != "CustomUA/1.0" {
+			t.Fatalf("%s UA mismatch: %+v", transport, s)
+		}
+	}
+
+	if _, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=xhttp&xPaddingObfsMode=maybe"); err == nil {
+		t.Fatal("invalid xPaddingObfsMode boolean should fail")
+	}
+	if _, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=ws&User-Agent=bad%0d%0aInject"); err == nil {
+		t.Fatal("CRLF in User-Agent should fail")
+	}
+
+	wsWithPadding, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=ws&xPaddingBytes=100-200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wsSettings Settings
+	_ = json.Unmarshal([]byte(wsWithPadding.SettingsJSON), &wsSettings)
+	if len(wsSettings.UnsupportedFields) == 0 || wsSettings.UnsupportedFields[0] != "xPaddingBytes" {
+		t.Fatalf("xPaddingBytes on ws must mark unsupported, got %+v", wsSettings)
+	}
+
+	grpcWithUA, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&type=grpc&User-Agent=Mozilla%2F5.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grpcSettings Settings
+	_ = json.Unmarshal([]byte(grpcWithUA.SettingsJSON), &grpcSettings)
+	if len(grpcSettings.UnsupportedFields) == 0 || grpcSettings.UnsupportedFields[0] != "User-Agent" {
+		t.Fatalf("User-Agent on grpc must mark unsupported, got %+v", grpcSettings)
+	}
 }

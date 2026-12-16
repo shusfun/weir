@@ -48,6 +48,9 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	if p["online"] != true || p["ever_seen"] != true || p["require_confirm_name"] != true || p["will_revoke"] != true {
 		t.Fatal(p)
 	}
+	if p["colocated"] != false || p["verify_stop_command"] != "systemctl status weir-gate --no-pager" || p["verify_log_command"] != "journalctl -u weir-gate -n 20 --no-pager" {
+		t.Fatalf("remote gate delete-preview verify commands mismatch: %v", p)
+	}
 	if len(p["nodes"].([]any)) != 1 || len(p["blocked_exits"].([]any)) != 1 || len(p["links"].([]any)) != 1 {
 		t.Fatal(p)
 	}

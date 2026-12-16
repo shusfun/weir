@@ -196,6 +196,9 @@ func sleep(ctx context.Context, d time.Duration) {
 
 // ensureKernels 下载并安装配置要求、本机还没有的内核版本（摘要必须与中心下发的一致）。
 func (a *Agent) ensureKernels(ctx context.Context, cfg contracts.GateConfig) error {
+	if a.isScout() {
+		return a.ensureScoutKernels(ctx, cfg)
+	}
 	_, background := ctx.Value(taskLeaseKey{}).(taskLease)
 	release, err := a.downloads.acquire(ctx, !background)
 	if err != nil {

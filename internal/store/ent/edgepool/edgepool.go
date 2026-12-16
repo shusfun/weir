@@ -23,8 +23,10 @@ const (
 	FieldTopK = "top_k"
 	// FieldExploreRatioPct holds the string denoting the explore_ratio_pct field in the database.
 	FieldExploreRatioPct = "explore_ratio_pct"
-	// FieldShadowMinUsers holds the string denoting the shadow_min_users field in the database.
-	FieldShadowMinUsers = "shadow_min_users"
+	// FieldMinUsers holds the string denoting the min_users field in the database.
+	FieldMinUsers = "min_users"
+	// FieldMinGoodputBps holds the string denoting the min_goodput_bps field in the database.
+	FieldMinGoodputBps = "min_goodput_bps"
 	// FieldAutoPromote holds the string denoting the auto_promote field in the database.
 	FieldAutoPromote = "auto_promote"
 	// FieldAutoQuarantine holds the string denoting the auto_quarantine field in the database.
@@ -45,7 +47,8 @@ var Columns = []string{
 	FieldPosition,
 	FieldTopK,
 	FieldExploreRatioPct,
-	FieldShadowMinUsers,
+	FieldMinUsers,
+	FieldMinGoodputBps,
 	FieldAutoPromote,
 	FieldAutoQuarantine,
 	FieldCreatedAt,
@@ -73,8 +76,10 @@ var (
 	DefaultTopK int
 	// DefaultExploreRatioPct holds the default value on creation for the "explore_ratio_pct" field.
 	DefaultExploreRatioPct int
-	// DefaultShadowMinUsers holds the default value on creation for the "shadow_min_users" field.
-	DefaultShadowMinUsers int
+	// DefaultMinUsers holds the default value on creation for the "min_users" field.
+	DefaultMinUsers int
+	// DefaultMinGoodputBps holds the default value on creation for the "min_goodput_bps" field.
+	DefaultMinGoodputBps int64
 	// DefaultAutoPromote holds the default value on creation for the "auto_promote" field.
 	DefaultAutoPromote bool
 	// DefaultAutoQuarantine holds the default value on creation for the "auto_quarantine" field.
@@ -120,9 +125,14 @@ func ByExploreRatioPct(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldExploreRatioPct, opts...).ToFunc()
 }
 
-// ByShadowMinUsers orders the results by the shadow_min_users field.
-func ByShadowMinUsers(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldShadowMinUsers, opts...).ToFunc()
+// ByMinUsers orders the results by the min_users field.
+func ByMinUsers(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMinUsers, opts...).ToFunc()
+}
+
+// ByMinGoodputBps orders the results by the min_goodput_bps field.
+func ByMinGoodputBps(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMinGoodputBps, opts...).ToFunc()
 }
 
 // ByAutoPromote orders the results by the auto_promote field.

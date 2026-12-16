@@ -1,8 +1,12 @@
 package contracts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/netip"
+	"path"
 	"strings"
 	"time"
 )
@@ -12,6 +16,10 @@ const (
 	EdgeTransportHTTPUpgrade = "httpupgrade"
 	EdgeTransportXHTTP       = "xhttp"
 	EdgeTransportGRPC        = "grpc"
+
+	// EdgeInternalProbeLinkTag 标识中心主动实测经过 EdgeFront 发起的内部探测标签；
+	// Gate 正常转发此链路但不应计入被动观测 LinkTag 聚合，避免无对应订阅行的内部标签阻断整批上报。
+	EdgeInternalProbeLinkTag = "probe"
 )
 
 var DefaultCloudflareIPv4CIDRs = []string{
@@ -78,7 +86,6 @@ func IsCloudflareIP(addr netip.Addr) bool {
 type EdgeFrontConfig struct {
 	Listeners         []EdgeFrontListener `json:"listeners,omitempty"`
 	TrustedCloudflare []string            `json:"trusted_cloudflare,omitempty"`
-	ScoutProbeSecret  *ScoutProbeSecret   `json:"scout_probe_secret,omitempty"`
 }
 
 type EdgeFrontListener struct {
@@ -91,18 +98,33 @@ type EdgeFrontListener struct {
 type EdgeFrontRoute struct {
 	NodeID          int64  `json:"node_id"`
 	CandidateCode   string `json:"candidate_code"`
+	Direct          bool   `json:"direct,omitempty"`
 	LinkTagPrefix   string `json:"link_tag_prefix,omitempty"`
 	PathPrefix      string `json:"path_prefix,omitempty"`
 	Transport       string `json:"transport"`
 	BackendPort     int    `json:"backend_port"`
 	OrigPath        string `json:"orig_path,omitempty"`
 	OrigServiceName string `json:"orig_service_name,omitempty"`
+	MinGoodputBps   int64  `json:"min_goodput_bps,omitempty"`
 }
 
-type ScoutProbeSecret struct {
-	KeyID     string    `json:"key_id"`
-	Secret    string    `json:"secret"`
-	ExpiresAt time.Time `json:"expires_at"`
+// EdgeCandidateRoutePrefix 基于全局盐、节点 ID、候选编号与传输类型确定性派生不透明路由前缀。
+// gRPC 返回空 pathPrefix 与 "s<12-hex>-" linkTagPrefix；ws/httpupgrade/xhttp 返回 "/s/<12-hex>" 与空 linkTagPrefix。
+func EdgeCandidateRoutePrefix(salt string, nodeID int64, candCode, transport string) (pathPrefix, linkTagPrefix string) {
+	code := strings.ToLower(strings.TrimSpace(candCode))
+	if strings.TrimSpace(salt) == "" || nodeID < 1 || code == "" {
+		return "", ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s", salt, nodeID, code)))
+	tok := hex.EncodeToString(sum[:])[:12]
+	switch transport {
+	case EdgeTransportGRPC:
+		return "", "s" + tok + "-"
+	case EdgeTransportWS, EdgeTransportHTTPUpgrade, EdgeTransportXHTTP:
+		return "/s/" + tok, ""
+	default:
+		return "", ""
+	}
 }
 
 type EdgeObsBatch struct {
@@ -112,17 +134,18 @@ type EdgeObsBatch struct {
 }
 
 type EdgeObsBucketReport struct {
-	NodeID        int64     `json:"node_id"`
-	CandidateCode string    `json:"candidate_code"`
-	BucketID      string    `json:"bucket_id"`
-	Colo          string    `json:"colo,omitempty"`
-	HourAt        time.Time `json:"hour_at"`
-	LinkTagsSeen  []string  `json:"link_tags_seen,omitempty"`
-	HCHits        int64     `json:"hc_hits"`
-	TrafficConns  int64     `json:"traffic_conns"`
-	BytesDown     int64     `json:"bytes_down"`
-	DurationMS    int64     `json:"duration_ms"`
-	ErrCount      int64     `json:"err_count"`
+	NodeID          int64     `json:"node_id"`
+	CandidateCode   string    `json:"candidate_code"`
+	BucketID        string    `json:"bucket_id"`
+	Colo            string    `json:"colo,omitempty"`
+	HourAt          time.Time `json:"hour_at"`
+	LinkTagsSeen    []string  `json:"link_tags_seen,omitempty"`
+	HCHits          int64     `json:"hc_hits"`
+	TrafficConns    int64     `json:"traffic_conns"`
+	LowGoodputConns int64     `json:"low_goodput_conns,omitempty"`
+	BytesDown       int64     `json:"bytes_down"`
+	DurationMS      int64     `json:"duration_ms"`
+	ErrCount        int64     `json:"err_count"`
 }
 
 func validEdgeTransport(v string) bool {
@@ -140,22 +163,10 @@ func (c EdgeFrontConfig) Validate() error {
 			return errors.New("edge_front_trusted_cloudflare_invalid")
 		}
 	}
-	if c.ScoutProbeSecret != nil {
-		if err := c.ScoutProbeSecret.Validate(); err != nil {
-			return err
-		}
-	}
 	for _, l := range c.Listeners {
 		if err := l.Validate(); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func (s ScoutProbeSecret) Validate() error {
-	if strings.TrimSpace(s.KeyID) == "" || len(s.KeyID) > 64 || strings.TrimSpace(s.Secret) == "" || len(s.Secret) > 512 || s.ExpiresAt.IsZero() {
-		return errors.New("scout_probe_secret_invalid")
 	}
 	return nil
 }
@@ -178,13 +189,46 @@ func (l EdgeFrontListener) Validate() error {
 }
 
 func (r EdgeFrontRoute) Validate() error {
-	if r.NodeID < 1 || strings.TrimSpace(r.CandidateCode) == "" || len(r.CandidateCode) > 64 {
+	if r.NodeID < 1 || !validEdgeTransport(r.Transport) || r.BackendPort < 1 || r.BackendPort > 65535 {
 		return errors.New("edge_front_route_invalid")
 	}
-	if !validEdgeTransport(r.Transport) || r.BackendPort < 1 || r.BackendPort > 65535 {
+	if len(r.CandidateCode) > 64 || len(r.LinkTagPrefix) > 128 || len(r.PathPrefix) > 256 || len(r.OrigPath) > 256 || len(r.OrigServiceName) > 256 {
 		return errors.New("edge_front_route_invalid")
 	}
-	if len(r.LinkTagPrefix) > 128 || len(r.PathPrefix) > 256 || len(r.OrigPath) > 256 || len(r.OrigServiceName) > 256 {
+	if strings.ContainsAny(r.CandidateCode+r.PathPrefix+r.OrigPath+r.OrigServiceName+r.LinkTagPrefix, "\r\n\x00") {
+		return errors.New("edge_front_route_invalid")
+	}
+	if r.Direct {
+		if r.CandidateCode != "" || r.PathPrefix != "" || r.LinkTagPrefix != "" || r.MinGoodputBps != 0 {
+			return errors.New("edge_front_route_invalid")
+		}
+		switch r.Transport {
+		case EdgeTransportGRPC:
+			svc := strings.TrimSpace(r.OrigServiceName)
+			if svc == "" || strings.Trim(svc, "/") == "" {
+				return errors.New("edge_front_route_invalid")
+			}
+		case EdgeTransportWS, EdgeTransportHTTPUpgrade, EdgeTransportXHTTP:
+			p := strings.TrimSpace(r.OrigPath)
+			if p == "" {
+				return errors.New("edge_front_route_invalid")
+			}
+			if i := strings.IndexAny(p, "?#"); i >= 0 {
+				p = p[:i]
+			}
+			if p == "" {
+				return errors.New("edge_front_route_invalid")
+			}
+			if !strings.HasPrefix(p, "/") {
+				p = "/" + p
+			}
+			if path.Clean(p) == "/" {
+				return errors.New("edge_direct_root_path_forbidden")
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(r.CandidateCode) == "" {
 		return errors.New("edge_front_route_invalid")
 	}
 	if r.LinkTagPrefix == "" && r.PathPrefix == "" {
@@ -193,8 +237,8 @@ func (r EdgeFrontRoute) Validate() error {
 	if r.PathPrefix != "" && !strings.HasPrefix(r.PathPrefix, "/") {
 		return errors.New("edge_front_path_prefix_invalid")
 	}
-	if strings.ContainsAny(r.PathPrefix+r.OrigPath+r.OrigServiceName+r.LinkTagPrefix, "\r\n\x00") {
-		return errors.New("edge_front_route_invalid")
+	if r.MinGoodputBps < 0 || r.MinGoodputBps > MaxEdgeMinGoodputBps {
+		return errors.New("edge_invalid_min_goodput_bps")
 	}
 	return nil
 }
@@ -215,7 +259,7 @@ func (r EdgeObsBucketReport) Validate() error {
 	if r.NodeID < 1 || strings.TrimSpace(r.CandidateCode) == "" || len(r.CandidateCode) > 64 || strings.TrimSpace(r.BucketID) == "" || len(r.BucketID) > 64 || r.HourAt.IsZero() {
 		return errors.New("edge_obs_report_invalid")
 	}
-	if len(r.Colo) > 32 || r.HCHits < 0 || r.TrafficConns < 0 || r.BytesDown < 0 || r.DurationMS < 0 || r.ErrCount < 0 {
+	if len(r.Colo) > 32 || r.HCHits < 0 || r.TrafficConns < 0 || r.LowGoodputConns < 0 || r.BytesDown < 0 || r.DurationMS < 0 || r.ErrCount < 0 {
 		return errors.New("edge_obs_report_invalid")
 	}
 	for _, tag := range r.LinkTagsSeen {

@@ -68,6 +68,20 @@ func (_c *EdgeScoreCreate) SetNillableDistinctUsers(v *int) *EdgeScoreCreate {
 	return _c
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (_c *EdgeScoreCreate) SetKAnonReady(v bool) *EdgeScoreCreate {
+	_c.mutation.SetKAnonReady(v)
+	return _c
+}
+
+// SetNillableKAnonReady sets the "k_anon_ready" field if the given value is not nil.
+func (_c *EdgeScoreCreate) SetNillableKAnonReady(v *bool) *EdgeScoreCreate {
+	if v != nil {
+		_c.SetKAnonReady(*v)
+	}
+	return _c
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (_c *EdgeScoreCreate) SetActiveClientHours(v int) *EdgeScoreCreate {
 	_c.mutation.SetActiveClientHours(v)
@@ -92,6 +106,20 @@ func (_c *EdgeScoreCreate) SetHitClientHours(v int) *EdgeScoreCreate {
 func (_c *EdgeScoreCreate) SetNillableHitClientHours(v *int) *EdgeScoreCreate {
 	if v != nil {
 		_c.SetHitClientHours(*v)
+	}
+	return _c
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (_c *EdgeScoreCreate) SetTrafficConns(v int64) *EdgeScoreCreate {
+	_c.mutation.SetTrafficConns(v)
+	return _c
+}
+
+// SetNillableTrafficConns sets the "traffic_conns" field if the given value is not nil.
+func (_c *EdgeScoreCreate) SetNillableTrafficConns(v *int64) *EdgeScoreCreate {
+	if v != nil {
+		_c.SetTrafficConns(*v)
 	}
 	return _c
 }
@@ -124,6 +152,20 @@ func (_c *EdgeScoreCreate) SetNillableGoodputP50Bps(v *float64) *EdgeScoreCreate
 	return _c
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (_c *EdgeScoreCreate) SetLowGoodputRatio(v float64) *EdgeScoreCreate {
+	_c.mutation.SetLowGoodputRatio(v)
+	return _c
+}
+
+// SetNillableLowGoodputRatio sets the "low_goodput_ratio" field if the given value is not nil.
+func (_c *EdgeScoreCreate) SetNillableLowGoodputRatio(v *float64) *EdgeScoreCreate {
+	if v != nil {
+		_c.SetLowGoodputRatio(*v)
+	}
+	return _c
+}
+
 // SetErrRate sets the "err_rate" field.
 func (_c *EdgeScoreCreate) SetErrRate(v float64) *EdgeScoreCreate {
 	_c.mutation.SetErrRate(v)
@@ -134,6 +176,48 @@ func (_c *EdgeScoreCreate) SetErrRate(v float64) *EdgeScoreCreate {
 func (_c *EdgeScoreCreate) SetNillableErrRate(v *float64) *EdgeScoreCreate {
 	if v != nil {
 		_c.SetErrRate(*v)
+	}
+	return _c
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (_c *EdgeScoreCreate) SetLocalProbeOkRate(v float64) *EdgeScoreCreate {
+	_c.mutation.SetLocalProbeOkRate(v)
+	return _c
+}
+
+// SetNillableLocalProbeOkRate sets the "local_probe_ok_rate" field if the given value is not nil.
+func (_c *EdgeScoreCreate) SetNillableLocalProbeOkRate(v *float64) *EdgeScoreCreate {
+	if v != nil {
+		_c.SetLocalProbeOkRate(*v)
+	}
+	return _c
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (_c *EdgeScoreCreate) SetLocalProbeGoodputBps(v float64) *EdgeScoreCreate {
+	_c.mutation.SetLocalProbeGoodputBps(v)
+	return _c
+}
+
+// SetNillableLocalProbeGoodputBps sets the "local_probe_goodput_bps" field if the given value is not nil.
+func (_c *EdgeScoreCreate) SetNillableLocalProbeGoodputBps(v *float64) *EdgeScoreCreate {
+	if v != nil {
+		_c.SetLocalProbeGoodputBps(*v)
+	}
+	return _c
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (_c *EdgeScoreCreate) SetOriginCheckOk(v bool) *EdgeScoreCreate {
+	_c.mutation.SetOriginCheckOk(v)
+	return _c
+}
+
+// SetNillableOriginCheckOk sets the "origin_check_ok" field if the given value is not nil.
+func (_c *EdgeScoreCreate) SetNillableOriginCheckOk(v *bool) *EdgeScoreCreate {
+	if v != nil {
+		_c.SetOriginCheckOk(*v)
 	}
 	return _c
 }
@@ -209,6 +293,10 @@ func (_c *EdgeScoreCreate) defaults() {
 		v := edgescore.DefaultDistinctUsers
 		_c.mutation.SetDistinctUsers(v)
 	}
+	if _, ok := _c.mutation.KAnonReady(); !ok {
+		v := edgescore.DefaultKAnonReady
+		_c.mutation.SetKAnonReady(v)
+	}
 	if _, ok := _c.mutation.ActiveClientHours(); !ok {
 		v := edgescore.DefaultActiveClientHours
 		_c.mutation.SetActiveClientHours(v)
@@ -216,6 +304,10 @@ func (_c *EdgeScoreCreate) defaults() {
 	if _, ok := _c.mutation.HitClientHours(); !ok {
 		v := edgescore.DefaultHitClientHours
 		_c.mutation.SetHitClientHours(v)
+	}
+	if _, ok := _c.mutation.TrafficConns(); !ok {
+		v := edgescore.DefaultTrafficConns
+		_c.mutation.SetTrafficConns(v)
 	}
 	if _, ok := _c.mutation.ComputedAt(); !ok {
 		v := edgescore.DefaultComputedAt()
@@ -255,11 +347,17 @@ func (_c *EdgeScoreCreate) check() error {
 	if _, ok := _c.mutation.DistinctUsers(); !ok {
 		return &ValidationError{Name: "distinct_users", err: errors.New(`ent: missing required field "EdgeScore.distinct_users"`)}
 	}
+	if _, ok := _c.mutation.KAnonReady(); !ok {
+		return &ValidationError{Name: "k_anon_ready", err: errors.New(`ent: missing required field "EdgeScore.k_anon_ready"`)}
+	}
 	if _, ok := _c.mutation.ActiveClientHours(); !ok {
 		return &ValidationError{Name: "active_client_hours", err: errors.New(`ent: missing required field "EdgeScore.active_client_hours"`)}
 	}
 	if _, ok := _c.mutation.HitClientHours(); !ok {
 		return &ValidationError{Name: "hit_client_hours", err: errors.New(`ent: missing required field "EdgeScore.hit_client_hours"`)}
+	}
+	if _, ok := _c.mutation.TrafficConns(); !ok {
+		return &ValidationError{Name: "traffic_conns", err: errors.New(`ent: missing required field "EdgeScore.traffic_conns"`)}
 	}
 	if _, ok := _c.mutation.ComputedAt(); !ok {
 		return &ValidationError{Name: "computed_at", err: errors.New(`ent: missing required field "EdgeScore.computed_at"`)}
@@ -311,6 +409,10 @@ func (_c *EdgeScoreCreate) createSpec() (*EdgeScore, *sqlgraph.CreateSpec) {
 		_spec.SetField(edgescore.FieldDistinctUsers, field.TypeInt, value)
 		_node.DistinctUsers = value
 	}
+	if value, ok := _c.mutation.KAnonReady(); ok {
+		_spec.SetField(edgescore.FieldKAnonReady, field.TypeBool, value)
+		_node.KAnonReady = value
+	}
 	if value, ok := _c.mutation.ActiveClientHours(); ok {
 		_spec.SetField(edgescore.FieldActiveClientHours, field.TypeInt, value)
 		_node.ActiveClientHours = value
@@ -318,6 +420,10 @@ func (_c *EdgeScoreCreate) createSpec() (*EdgeScore, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.HitClientHours(); ok {
 		_spec.SetField(edgescore.FieldHitClientHours, field.TypeInt, value)
 		_node.HitClientHours = value
+	}
+	if value, ok := _c.mutation.TrafficConns(); ok {
+		_spec.SetField(edgescore.FieldTrafficConns, field.TypeInt64, value)
+		_node.TrafficConns = value
 	}
 	if value, ok := _c.mutation.Reachability(); ok {
 		_spec.SetField(edgescore.FieldReachability, field.TypeFloat64, value)
@@ -327,9 +433,25 @@ func (_c *EdgeScoreCreate) createSpec() (*EdgeScore, *sqlgraph.CreateSpec) {
 		_spec.SetField(edgescore.FieldGoodputP50Bps, field.TypeFloat64, value)
 		_node.GoodputP50Bps = &value
 	}
+	if value, ok := _c.mutation.LowGoodputRatio(); ok {
+		_spec.SetField(edgescore.FieldLowGoodputRatio, field.TypeFloat64, value)
+		_node.LowGoodputRatio = &value
+	}
 	if value, ok := _c.mutation.ErrRate(); ok {
 		_spec.SetField(edgescore.FieldErrRate, field.TypeFloat64, value)
 		_node.ErrRate = &value
+	}
+	if value, ok := _c.mutation.LocalProbeOkRate(); ok {
+		_spec.SetField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64, value)
+		_node.LocalProbeOkRate = &value
+	}
+	if value, ok := _c.mutation.LocalProbeGoodputBps(); ok {
+		_spec.SetField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64, value)
+		_node.LocalProbeGoodputBps = &value
+	}
+	if value, ok := _c.mutation.OriginCheckOk(); ok {
+		_spec.SetField(edgescore.FieldOriginCheckOk, field.TypeBool, value)
+		_node.OriginCheckOk = &value
 	}
 	if value, ok := _c.mutation.CompositeScore(); ok {
 		_spec.SetField(edgescore.FieldCompositeScore, field.TypeFloat64, value)
@@ -463,6 +585,18 @@ func (u *EdgeScoreUpsert) AddDistinctUsers(v int) *EdgeScoreUpsert {
 	return u
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (u *EdgeScoreUpsert) SetKAnonReady(v bool) *EdgeScoreUpsert {
+	u.Set(edgescore.FieldKAnonReady, v)
+	return u
+}
+
+// UpdateKAnonReady sets the "k_anon_ready" field to the value that was provided on create.
+func (u *EdgeScoreUpsert) UpdateKAnonReady() *EdgeScoreUpsert {
+	u.SetExcluded(edgescore.FieldKAnonReady)
+	return u
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (u *EdgeScoreUpsert) SetActiveClientHours(v int) *EdgeScoreUpsert {
 	u.Set(edgescore.FieldActiveClientHours, v)
@@ -496,6 +630,24 @@ func (u *EdgeScoreUpsert) UpdateHitClientHours() *EdgeScoreUpsert {
 // AddHitClientHours adds v to the "hit_client_hours" field.
 func (u *EdgeScoreUpsert) AddHitClientHours(v int) *EdgeScoreUpsert {
 	u.Add(edgescore.FieldHitClientHours, v)
+	return u
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (u *EdgeScoreUpsert) SetTrafficConns(v int64) *EdgeScoreUpsert {
+	u.Set(edgescore.FieldTrafficConns, v)
+	return u
+}
+
+// UpdateTrafficConns sets the "traffic_conns" field to the value that was provided on create.
+func (u *EdgeScoreUpsert) UpdateTrafficConns() *EdgeScoreUpsert {
+	u.SetExcluded(edgescore.FieldTrafficConns)
+	return u
+}
+
+// AddTrafficConns adds v to the "traffic_conns" field.
+func (u *EdgeScoreUpsert) AddTrafficConns(v int64) *EdgeScoreUpsert {
+	u.Add(edgescore.FieldTrafficConns, v)
 	return u
 }
 
@@ -547,6 +699,30 @@ func (u *EdgeScoreUpsert) ClearGoodputP50Bps() *EdgeScoreUpsert {
 	return u
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsert) SetLowGoodputRatio(v float64) *EdgeScoreUpsert {
+	u.Set(edgescore.FieldLowGoodputRatio, v)
+	return u
+}
+
+// UpdateLowGoodputRatio sets the "low_goodput_ratio" field to the value that was provided on create.
+func (u *EdgeScoreUpsert) UpdateLowGoodputRatio() *EdgeScoreUpsert {
+	u.SetExcluded(edgescore.FieldLowGoodputRatio)
+	return u
+}
+
+// AddLowGoodputRatio adds v to the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsert) AddLowGoodputRatio(v float64) *EdgeScoreUpsert {
+	u.Add(edgescore.FieldLowGoodputRatio, v)
+	return u
+}
+
+// ClearLowGoodputRatio clears the value of the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsert) ClearLowGoodputRatio() *EdgeScoreUpsert {
+	u.SetNull(edgescore.FieldLowGoodputRatio)
+	return u
+}
+
 // SetErrRate sets the "err_rate" field.
 func (u *EdgeScoreUpsert) SetErrRate(v float64) *EdgeScoreUpsert {
 	u.Set(edgescore.FieldErrRate, v)
@@ -568,6 +744,72 @@ func (u *EdgeScoreUpsert) AddErrRate(v float64) *EdgeScoreUpsert {
 // ClearErrRate clears the value of the "err_rate" field.
 func (u *EdgeScoreUpsert) ClearErrRate() *EdgeScoreUpsert {
 	u.SetNull(edgescore.FieldErrRate)
+	return u
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsert) SetLocalProbeOkRate(v float64) *EdgeScoreUpsert {
+	u.Set(edgescore.FieldLocalProbeOkRate, v)
+	return u
+}
+
+// UpdateLocalProbeOkRate sets the "local_probe_ok_rate" field to the value that was provided on create.
+func (u *EdgeScoreUpsert) UpdateLocalProbeOkRate() *EdgeScoreUpsert {
+	u.SetExcluded(edgescore.FieldLocalProbeOkRate)
+	return u
+}
+
+// AddLocalProbeOkRate adds v to the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsert) AddLocalProbeOkRate(v float64) *EdgeScoreUpsert {
+	u.Add(edgescore.FieldLocalProbeOkRate, v)
+	return u
+}
+
+// ClearLocalProbeOkRate clears the value of the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsert) ClearLocalProbeOkRate() *EdgeScoreUpsert {
+	u.SetNull(edgescore.FieldLocalProbeOkRate)
+	return u
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsert) SetLocalProbeGoodputBps(v float64) *EdgeScoreUpsert {
+	u.Set(edgescore.FieldLocalProbeGoodputBps, v)
+	return u
+}
+
+// UpdateLocalProbeGoodputBps sets the "local_probe_goodput_bps" field to the value that was provided on create.
+func (u *EdgeScoreUpsert) UpdateLocalProbeGoodputBps() *EdgeScoreUpsert {
+	u.SetExcluded(edgescore.FieldLocalProbeGoodputBps)
+	return u
+}
+
+// AddLocalProbeGoodputBps adds v to the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsert) AddLocalProbeGoodputBps(v float64) *EdgeScoreUpsert {
+	u.Add(edgescore.FieldLocalProbeGoodputBps, v)
+	return u
+}
+
+// ClearLocalProbeGoodputBps clears the value of the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsert) ClearLocalProbeGoodputBps() *EdgeScoreUpsert {
+	u.SetNull(edgescore.FieldLocalProbeGoodputBps)
+	return u
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (u *EdgeScoreUpsert) SetOriginCheckOk(v bool) *EdgeScoreUpsert {
+	u.Set(edgescore.FieldOriginCheckOk, v)
+	return u
+}
+
+// UpdateOriginCheckOk sets the "origin_check_ok" field to the value that was provided on create.
+func (u *EdgeScoreUpsert) UpdateOriginCheckOk() *EdgeScoreUpsert {
+	u.SetExcluded(edgescore.FieldOriginCheckOk)
+	return u
+}
+
+// ClearOriginCheckOk clears the value of the "origin_check_ok" field.
+func (u *EdgeScoreUpsert) ClearOriginCheckOk() *EdgeScoreUpsert {
+	u.SetNull(edgescore.FieldOriginCheckOk)
 	return u
 }
 
@@ -731,6 +973,20 @@ func (u *EdgeScoreUpsertOne) UpdateDistinctUsers() *EdgeScoreUpsertOne {
 	})
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (u *EdgeScoreUpsertOne) SetKAnonReady(v bool) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetKAnonReady(v)
+	})
+}
+
+// UpdateKAnonReady sets the "k_anon_ready" field to the value that was provided on create.
+func (u *EdgeScoreUpsertOne) UpdateKAnonReady() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateKAnonReady()
+	})
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (u *EdgeScoreUpsertOne) SetActiveClientHours(v int) *EdgeScoreUpsertOne {
 	return u.Update(func(s *EdgeScoreUpsert) {
@@ -770,6 +1026,27 @@ func (u *EdgeScoreUpsertOne) AddHitClientHours(v int) *EdgeScoreUpsertOne {
 func (u *EdgeScoreUpsertOne) UpdateHitClientHours() *EdgeScoreUpsertOne {
 	return u.Update(func(s *EdgeScoreUpsert) {
 		s.UpdateHitClientHours()
+	})
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (u *EdgeScoreUpsertOne) SetTrafficConns(v int64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetTrafficConns(v)
+	})
+}
+
+// AddTrafficConns adds v to the "traffic_conns" field.
+func (u *EdgeScoreUpsertOne) AddTrafficConns(v int64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddTrafficConns(v)
+	})
+}
+
+// UpdateTrafficConns sets the "traffic_conns" field to the value that was provided on create.
+func (u *EdgeScoreUpsertOne) UpdateTrafficConns() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateTrafficConns()
 	})
 }
 
@@ -829,6 +1106,34 @@ func (u *EdgeScoreUpsertOne) ClearGoodputP50Bps() *EdgeScoreUpsertOne {
 	})
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsertOne) SetLowGoodputRatio(v float64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetLowGoodputRatio(v)
+	})
+}
+
+// AddLowGoodputRatio adds v to the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsertOne) AddLowGoodputRatio(v float64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddLowGoodputRatio(v)
+	})
+}
+
+// UpdateLowGoodputRatio sets the "low_goodput_ratio" field to the value that was provided on create.
+func (u *EdgeScoreUpsertOne) UpdateLowGoodputRatio() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateLowGoodputRatio()
+	})
+}
+
+// ClearLowGoodputRatio clears the value of the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsertOne) ClearLowGoodputRatio() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearLowGoodputRatio()
+	})
+}
+
 // SetErrRate sets the "err_rate" field.
 func (u *EdgeScoreUpsertOne) SetErrRate(v float64) *EdgeScoreUpsertOne {
 	return u.Update(func(s *EdgeScoreUpsert) {
@@ -854,6 +1159,83 @@ func (u *EdgeScoreUpsertOne) UpdateErrRate() *EdgeScoreUpsertOne {
 func (u *EdgeScoreUpsertOne) ClearErrRate() *EdgeScoreUpsertOne {
 	return u.Update(func(s *EdgeScoreUpsert) {
 		s.ClearErrRate()
+	})
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsertOne) SetLocalProbeOkRate(v float64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetLocalProbeOkRate(v)
+	})
+}
+
+// AddLocalProbeOkRate adds v to the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsertOne) AddLocalProbeOkRate(v float64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddLocalProbeOkRate(v)
+	})
+}
+
+// UpdateLocalProbeOkRate sets the "local_probe_ok_rate" field to the value that was provided on create.
+func (u *EdgeScoreUpsertOne) UpdateLocalProbeOkRate() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateLocalProbeOkRate()
+	})
+}
+
+// ClearLocalProbeOkRate clears the value of the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsertOne) ClearLocalProbeOkRate() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearLocalProbeOkRate()
+	})
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsertOne) SetLocalProbeGoodputBps(v float64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetLocalProbeGoodputBps(v)
+	})
+}
+
+// AddLocalProbeGoodputBps adds v to the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsertOne) AddLocalProbeGoodputBps(v float64) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddLocalProbeGoodputBps(v)
+	})
+}
+
+// UpdateLocalProbeGoodputBps sets the "local_probe_goodput_bps" field to the value that was provided on create.
+func (u *EdgeScoreUpsertOne) UpdateLocalProbeGoodputBps() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateLocalProbeGoodputBps()
+	})
+}
+
+// ClearLocalProbeGoodputBps clears the value of the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsertOne) ClearLocalProbeGoodputBps() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearLocalProbeGoodputBps()
+	})
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (u *EdgeScoreUpsertOne) SetOriginCheckOk(v bool) *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetOriginCheckOk(v)
+	})
+}
+
+// UpdateOriginCheckOk sets the "origin_check_ok" field to the value that was provided on create.
+func (u *EdgeScoreUpsertOne) UpdateOriginCheckOk() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateOriginCheckOk()
+	})
+}
+
+// ClearOriginCheckOk clears the value of the "origin_check_ok" field.
+func (u *EdgeScoreUpsertOne) ClearOriginCheckOk() *EdgeScoreUpsertOne {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearOriginCheckOk()
 	})
 }
 
@@ -1187,6 +1569,20 @@ func (u *EdgeScoreUpsertBulk) UpdateDistinctUsers() *EdgeScoreUpsertBulk {
 	})
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (u *EdgeScoreUpsertBulk) SetKAnonReady(v bool) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetKAnonReady(v)
+	})
+}
+
+// UpdateKAnonReady sets the "k_anon_ready" field to the value that was provided on create.
+func (u *EdgeScoreUpsertBulk) UpdateKAnonReady() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateKAnonReady()
+	})
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (u *EdgeScoreUpsertBulk) SetActiveClientHours(v int) *EdgeScoreUpsertBulk {
 	return u.Update(func(s *EdgeScoreUpsert) {
@@ -1226,6 +1622,27 @@ func (u *EdgeScoreUpsertBulk) AddHitClientHours(v int) *EdgeScoreUpsertBulk {
 func (u *EdgeScoreUpsertBulk) UpdateHitClientHours() *EdgeScoreUpsertBulk {
 	return u.Update(func(s *EdgeScoreUpsert) {
 		s.UpdateHitClientHours()
+	})
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (u *EdgeScoreUpsertBulk) SetTrafficConns(v int64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetTrafficConns(v)
+	})
+}
+
+// AddTrafficConns adds v to the "traffic_conns" field.
+func (u *EdgeScoreUpsertBulk) AddTrafficConns(v int64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddTrafficConns(v)
+	})
+}
+
+// UpdateTrafficConns sets the "traffic_conns" field to the value that was provided on create.
+func (u *EdgeScoreUpsertBulk) UpdateTrafficConns() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateTrafficConns()
 	})
 }
 
@@ -1285,6 +1702,34 @@ func (u *EdgeScoreUpsertBulk) ClearGoodputP50Bps() *EdgeScoreUpsertBulk {
 	})
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsertBulk) SetLowGoodputRatio(v float64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetLowGoodputRatio(v)
+	})
+}
+
+// AddLowGoodputRatio adds v to the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsertBulk) AddLowGoodputRatio(v float64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddLowGoodputRatio(v)
+	})
+}
+
+// UpdateLowGoodputRatio sets the "low_goodput_ratio" field to the value that was provided on create.
+func (u *EdgeScoreUpsertBulk) UpdateLowGoodputRatio() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateLowGoodputRatio()
+	})
+}
+
+// ClearLowGoodputRatio clears the value of the "low_goodput_ratio" field.
+func (u *EdgeScoreUpsertBulk) ClearLowGoodputRatio() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearLowGoodputRatio()
+	})
+}
+
 // SetErrRate sets the "err_rate" field.
 func (u *EdgeScoreUpsertBulk) SetErrRate(v float64) *EdgeScoreUpsertBulk {
 	return u.Update(func(s *EdgeScoreUpsert) {
@@ -1310,6 +1755,83 @@ func (u *EdgeScoreUpsertBulk) UpdateErrRate() *EdgeScoreUpsertBulk {
 func (u *EdgeScoreUpsertBulk) ClearErrRate() *EdgeScoreUpsertBulk {
 	return u.Update(func(s *EdgeScoreUpsert) {
 		s.ClearErrRate()
+	})
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsertBulk) SetLocalProbeOkRate(v float64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetLocalProbeOkRate(v)
+	})
+}
+
+// AddLocalProbeOkRate adds v to the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsertBulk) AddLocalProbeOkRate(v float64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddLocalProbeOkRate(v)
+	})
+}
+
+// UpdateLocalProbeOkRate sets the "local_probe_ok_rate" field to the value that was provided on create.
+func (u *EdgeScoreUpsertBulk) UpdateLocalProbeOkRate() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateLocalProbeOkRate()
+	})
+}
+
+// ClearLocalProbeOkRate clears the value of the "local_probe_ok_rate" field.
+func (u *EdgeScoreUpsertBulk) ClearLocalProbeOkRate() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearLocalProbeOkRate()
+	})
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsertBulk) SetLocalProbeGoodputBps(v float64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetLocalProbeGoodputBps(v)
+	})
+}
+
+// AddLocalProbeGoodputBps adds v to the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsertBulk) AddLocalProbeGoodputBps(v float64) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.AddLocalProbeGoodputBps(v)
+	})
+}
+
+// UpdateLocalProbeGoodputBps sets the "local_probe_goodput_bps" field to the value that was provided on create.
+func (u *EdgeScoreUpsertBulk) UpdateLocalProbeGoodputBps() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateLocalProbeGoodputBps()
+	})
+}
+
+// ClearLocalProbeGoodputBps clears the value of the "local_probe_goodput_bps" field.
+func (u *EdgeScoreUpsertBulk) ClearLocalProbeGoodputBps() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearLocalProbeGoodputBps()
+	})
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (u *EdgeScoreUpsertBulk) SetOriginCheckOk(v bool) *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.SetOriginCheckOk(v)
+	})
+}
+
+// UpdateOriginCheckOk sets the "origin_check_ok" field to the value that was provided on create.
+func (u *EdgeScoreUpsertBulk) UpdateOriginCheckOk() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.UpdateOriginCheckOk()
+	})
+}
+
+// ClearOriginCheckOk clears the value of the "origin_check_ok" field.
+func (u *EdgeScoreUpsertBulk) ClearOriginCheckOk() *EdgeScoreUpsertBulk {
+	return u.Update(func(s *EdgeScoreUpsert) {
+		s.ClearOriginCheckOk()
 	})
 }
 

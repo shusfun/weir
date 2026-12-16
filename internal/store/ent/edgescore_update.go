@@ -113,6 +113,20 @@ func (_u *EdgeScoreUpdate) AddDistinctUsers(v int) *EdgeScoreUpdate {
 	return _u
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (_u *EdgeScoreUpdate) SetKAnonReady(v bool) *EdgeScoreUpdate {
+	_u.mutation.SetKAnonReady(v)
+	return _u
+}
+
+// SetNillableKAnonReady sets the "k_anon_ready" field if the given value is not nil.
+func (_u *EdgeScoreUpdate) SetNillableKAnonReady(v *bool) *EdgeScoreUpdate {
+	if v != nil {
+		_u.SetKAnonReady(*v)
+	}
+	return _u
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (_u *EdgeScoreUpdate) SetActiveClientHours(v int) *EdgeScoreUpdate {
 	_u.mutation.ResetActiveClientHours()
@@ -152,6 +166,27 @@ func (_u *EdgeScoreUpdate) SetNillableHitClientHours(v *int) *EdgeScoreUpdate {
 // AddHitClientHours adds value to the "hit_client_hours" field.
 func (_u *EdgeScoreUpdate) AddHitClientHours(v int) *EdgeScoreUpdate {
 	_u.mutation.AddHitClientHours(v)
+	return _u
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (_u *EdgeScoreUpdate) SetTrafficConns(v int64) *EdgeScoreUpdate {
+	_u.mutation.ResetTrafficConns()
+	_u.mutation.SetTrafficConns(v)
+	return _u
+}
+
+// SetNillableTrafficConns sets the "traffic_conns" field if the given value is not nil.
+func (_u *EdgeScoreUpdate) SetNillableTrafficConns(v *int64) *EdgeScoreUpdate {
+	if v != nil {
+		_u.SetTrafficConns(*v)
+	}
+	return _u
+}
+
+// AddTrafficConns adds value to the "traffic_conns" field.
+func (_u *EdgeScoreUpdate) AddTrafficConns(v int64) *EdgeScoreUpdate {
+	_u.mutation.AddTrafficConns(v)
 	return _u
 }
 
@@ -209,6 +244,33 @@ func (_u *EdgeScoreUpdate) ClearGoodputP50Bps() *EdgeScoreUpdate {
 	return _u
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (_u *EdgeScoreUpdate) SetLowGoodputRatio(v float64) *EdgeScoreUpdate {
+	_u.mutation.ResetLowGoodputRatio()
+	_u.mutation.SetLowGoodputRatio(v)
+	return _u
+}
+
+// SetNillableLowGoodputRatio sets the "low_goodput_ratio" field if the given value is not nil.
+func (_u *EdgeScoreUpdate) SetNillableLowGoodputRatio(v *float64) *EdgeScoreUpdate {
+	if v != nil {
+		_u.SetLowGoodputRatio(*v)
+	}
+	return _u
+}
+
+// AddLowGoodputRatio adds value to the "low_goodput_ratio" field.
+func (_u *EdgeScoreUpdate) AddLowGoodputRatio(v float64) *EdgeScoreUpdate {
+	_u.mutation.AddLowGoodputRatio(v)
+	return _u
+}
+
+// ClearLowGoodputRatio clears the value of the "low_goodput_ratio" field.
+func (_u *EdgeScoreUpdate) ClearLowGoodputRatio() *EdgeScoreUpdate {
+	_u.mutation.ClearLowGoodputRatio()
+	return _u
+}
+
 // SetErrRate sets the "err_rate" field.
 func (_u *EdgeScoreUpdate) SetErrRate(v float64) *EdgeScoreUpdate {
 	_u.mutation.ResetErrRate()
@@ -233,6 +295,80 @@ func (_u *EdgeScoreUpdate) AddErrRate(v float64) *EdgeScoreUpdate {
 // ClearErrRate clears the value of the "err_rate" field.
 func (_u *EdgeScoreUpdate) ClearErrRate() *EdgeScoreUpdate {
 	_u.mutation.ClearErrRate()
+	return _u
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (_u *EdgeScoreUpdate) SetLocalProbeOkRate(v float64) *EdgeScoreUpdate {
+	_u.mutation.ResetLocalProbeOkRate()
+	_u.mutation.SetLocalProbeOkRate(v)
+	return _u
+}
+
+// SetNillableLocalProbeOkRate sets the "local_probe_ok_rate" field if the given value is not nil.
+func (_u *EdgeScoreUpdate) SetNillableLocalProbeOkRate(v *float64) *EdgeScoreUpdate {
+	if v != nil {
+		_u.SetLocalProbeOkRate(*v)
+	}
+	return _u
+}
+
+// AddLocalProbeOkRate adds value to the "local_probe_ok_rate" field.
+func (_u *EdgeScoreUpdate) AddLocalProbeOkRate(v float64) *EdgeScoreUpdate {
+	_u.mutation.AddLocalProbeOkRate(v)
+	return _u
+}
+
+// ClearLocalProbeOkRate clears the value of the "local_probe_ok_rate" field.
+func (_u *EdgeScoreUpdate) ClearLocalProbeOkRate() *EdgeScoreUpdate {
+	_u.mutation.ClearLocalProbeOkRate()
+	return _u
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (_u *EdgeScoreUpdate) SetLocalProbeGoodputBps(v float64) *EdgeScoreUpdate {
+	_u.mutation.ResetLocalProbeGoodputBps()
+	_u.mutation.SetLocalProbeGoodputBps(v)
+	return _u
+}
+
+// SetNillableLocalProbeGoodputBps sets the "local_probe_goodput_bps" field if the given value is not nil.
+func (_u *EdgeScoreUpdate) SetNillableLocalProbeGoodputBps(v *float64) *EdgeScoreUpdate {
+	if v != nil {
+		_u.SetLocalProbeGoodputBps(*v)
+	}
+	return _u
+}
+
+// AddLocalProbeGoodputBps adds value to the "local_probe_goodput_bps" field.
+func (_u *EdgeScoreUpdate) AddLocalProbeGoodputBps(v float64) *EdgeScoreUpdate {
+	_u.mutation.AddLocalProbeGoodputBps(v)
+	return _u
+}
+
+// ClearLocalProbeGoodputBps clears the value of the "local_probe_goodput_bps" field.
+func (_u *EdgeScoreUpdate) ClearLocalProbeGoodputBps() *EdgeScoreUpdate {
+	_u.mutation.ClearLocalProbeGoodputBps()
+	return _u
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (_u *EdgeScoreUpdate) SetOriginCheckOk(v bool) *EdgeScoreUpdate {
+	_u.mutation.SetOriginCheckOk(v)
+	return _u
+}
+
+// SetNillableOriginCheckOk sets the "origin_check_ok" field if the given value is not nil.
+func (_u *EdgeScoreUpdate) SetNillableOriginCheckOk(v *bool) *EdgeScoreUpdate {
+	if v != nil {
+		_u.SetOriginCheckOk(*v)
+	}
+	return _u
+}
+
+// ClearOriginCheckOk clears the value of the "origin_check_ok" field.
+func (_u *EdgeScoreUpdate) ClearOriginCheckOk() *EdgeScoreUpdate {
+	_u.mutation.ClearOriginCheckOk()
 	return _u
 }
 
@@ -368,6 +504,9 @@ func (_u *EdgeScoreUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AddedDistinctUsers(); ok {
 		_spec.AddField(edgescore.FieldDistinctUsers, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.KAnonReady(); ok {
+		_spec.SetField(edgescore.FieldKAnonReady, field.TypeBool, value)
+	}
 	if value, ok := _u.mutation.ActiveClientHours(); ok {
 		_spec.SetField(edgescore.FieldActiveClientHours, field.TypeInt, value)
 	}
@@ -379,6 +518,12 @@ func (_u *EdgeScoreUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedHitClientHours(); ok {
 		_spec.AddField(edgescore.FieldHitClientHours, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TrafficConns(); ok {
+		_spec.SetField(edgescore.FieldTrafficConns, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTrafficConns(); ok {
+		_spec.AddField(edgescore.FieldTrafficConns, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.Reachability(); ok {
 		_spec.SetField(edgescore.FieldReachability, field.TypeFloat64, value)
@@ -398,6 +543,15 @@ func (_u *EdgeScoreUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.GoodputP50BpsCleared() {
 		_spec.ClearField(edgescore.FieldGoodputP50Bps, field.TypeFloat64)
 	}
+	if value, ok := _u.mutation.LowGoodputRatio(); ok {
+		_spec.SetField(edgescore.FieldLowGoodputRatio, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLowGoodputRatio(); ok {
+		_spec.AddField(edgescore.FieldLowGoodputRatio, field.TypeFloat64, value)
+	}
+	if _u.mutation.LowGoodputRatioCleared() {
+		_spec.ClearField(edgescore.FieldLowGoodputRatio, field.TypeFloat64)
+	}
 	if value, ok := _u.mutation.ErrRate(); ok {
 		_spec.SetField(edgescore.FieldErrRate, field.TypeFloat64, value)
 	}
@@ -406,6 +560,30 @@ func (_u *EdgeScoreUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.ErrRateCleared() {
 		_spec.ClearField(edgescore.FieldErrRate, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.LocalProbeOkRate(); ok {
+		_spec.SetField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLocalProbeOkRate(); ok {
+		_spec.AddField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64, value)
+	}
+	if _u.mutation.LocalProbeOkRateCleared() {
+		_spec.ClearField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.LocalProbeGoodputBps(); ok {
+		_spec.SetField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLocalProbeGoodputBps(); ok {
+		_spec.AddField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64, value)
+	}
+	if _u.mutation.LocalProbeGoodputBpsCleared() {
+		_spec.ClearField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.OriginCheckOk(); ok {
+		_spec.SetField(edgescore.FieldOriginCheckOk, field.TypeBool, value)
+	}
+	if _u.mutation.OriginCheckOkCleared() {
+		_spec.ClearField(edgescore.FieldOriginCheckOk, field.TypeBool)
 	}
 	if value, ok := _u.mutation.CompositeScore(); ok {
 		_spec.SetField(edgescore.FieldCompositeScore, field.TypeFloat64, value)
@@ -525,6 +703,20 @@ func (_u *EdgeScoreUpdateOne) AddDistinctUsers(v int) *EdgeScoreUpdateOne {
 	return _u
 }
 
+// SetKAnonReady sets the "k_anon_ready" field.
+func (_u *EdgeScoreUpdateOne) SetKAnonReady(v bool) *EdgeScoreUpdateOne {
+	_u.mutation.SetKAnonReady(v)
+	return _u
+}
+
+// SetNillableKAnonReady sets the "k_anon_ready" field if the given value is not nil.
+func (_u *EdgeScoreUpdateOne) SetNillableKAnonReady(v *bool) *EdgeScoreUpdateOne {
+	if v != nil {
+		_u.SetKAnonReady(*v)
+	}
+	return _u
+}
+
 // SetActiveClientHours sets the "active_client_hours" field.
 func (_u *EdgeScoreUpdateOne) SetActiveClientHours(v int) *EdgeScoreUpdateOne {
 	_u.mutation.ResetActiveClientHours()
@@ -564,6 +756,27 @@ func (_u *EdgeScoreUpdateOne) SetNillableHitClientHours(v *int) *EdgeScoreUpdate
 // AddHitClientHours adds value to the "hit_client_hours" field.
 func (_u *EdgeScoreUpdateOne) AddHitClientHours(v int) *EdgeScoreUpdateOne {
 	_u.mutation.AddHitClientHours(v)
+	return _u
+}
+
+// SetTrafficConns sets the "traffic_conns" field.
+func (_u *EdgeScoreUpdateOne) SetTrafficConns(v int64) *EdgeScoreUpdateOne {
+	_u.mutation.ResetTrafficConns()
+	_u.mutation.SetTrafficConns(v)
+	return _u
+}
+
+// SetNillableTrafficConns sets the "traffic_conns" field if the given value is not nil.
+func (_u *EdgeScoreUpdateOne) SetNillableTrafficConns(v *int64) *EdgeScoreUpdateOne {
+	if v != nil {
+		_u.SetTrafficConns(*v)
+	}
+	return _u
+}
+
+// AddTrafficConns adds value to the "traffic_conns" field.
+func (_u *EdgeScoreUpdateOne) AddTrafficConns(v int64) *EdgeScoreUpdateOne {
+	_u.mutation.AddTrafficConns(v)
 	return _u
 }
 
@@ -621,6 +834,33 @@ func (_u *EdgeScoreUpdateOne) ClearGoodputP50Bps() *EdgeScoreUpdateOne {
 	return _u
 }
 
+// SetLowGoodputRatio sets the "low_goodput_ratio" field.
+func (_u *EdgeScoreUpdateOne) SetLowGoodputRatio(v float64) *EdgeScoreUpdateOne {
+	_u.mutation.ResetLowGoodputRatio()
+	_u.mutation.SetLowGoodputRatio(v)
+	return _u
+}
+
+// SetNillableLowGoodputRatio sets the "low_goodput_ratio" field if the given value is not nil.
+func (_u *EdgeScoreUpdateOne) SetNillableLowGoodputRatio(v *float64) *EdgeScoreUpdateOne {
+	if v != nil {
+		_u.SetLowGoodputRatio(*v)
+	}
+	return _u
+}
+
+// AddLowGoodputRatio adds value to the "low_goodput_ratio" field.
+func (_u *EdgeScoreUpdateOne) AddLowGoodputRatio(v float64) *EdgeScoreUpdateOne {
+	_u.mutation.AddLowGoodputRatio(v)
+	return _u
+}
+
+// ClearLowGoodputRatio clears the value of the "low_goodput_ratio" field.
+func (_u *EdgeScoreUpdateOne) ClearLowGoodputRatio() *EdgeScoreUpdateOne {
+	_u.mutation.ClearLowGoodputRatio()
+	return _u
+}
+
 // SetErrRate sets the "err_rate" field.
 func (_u *EdgeScoreUpdateOne) SetErrRate(v float64) *EdgeScoreUpdateOne {
 	_u.mutation.ResetErrRate()
@@ -645,6 +885,80 @@ func (_u *EdgeScoreUpdateOne) AddErrRate(v float64) *EdgeScoreUpdateOne {
 // ClearErrRate clears the value of the "err_rate" field.
 func (_u *EdgeScoreUpdateOne) ClearErrRate() *EdgeScoreUpdateOne {
 	_u.mutation.ClearErrRate()
+	return _u
+}
+
+// SetLocalProbeOkRate sets the "local_probe_ok_rate" field.
+func (_u *EdgeScoreUpdateOne) SetLocalProbeOkRate(v float64) *EdgeScoreUpdateOne {
+	_u.mutation.ResetLocalProbeOkRate()
+	_u.mutation.SetLocalProbeOkRate(v)
+	return _u
+}
+
+// SetNillableLocalProbeOkRate sets the "local_probe_ok_rate" field if the given value is not nil.
+func (_u *EdgeScoreUpdateOne) SetNillableLocalProbeOkRate(v *float64) *EdgeScoreUpdateOne {
+	if v != nil {
+		_u.SetLocalProbeOkRate(*v)
+	}
+	return _u
+}
+
+// AddLocalProbeOkRate adds value to the "local_probe_ok_rate" field.
+func (_u *EdgeScoreUpdateOne) AddLocalProbeOkRate(v float64) *EdgeScoreUpdateOne {
+	_u.mutation.AddLocalProbeOkRate(v)
+	return _u
+}
+
+// ClearLocalProbeOkRate clears the value of the "local_probe_ok_rate" field.
+func (_u *EdgeScoreUpdateOne) ClearLocalProbeOkRate() *EdgeScoreUpdateOne {
+	_u.mutation.ClearLocalProbeOkRate()
+	return _u
+}
+
+// SetLocalProbeGoodputBps sets the "local_probe_goodput_bps" field.
+func (_u *EdgeScoreUpdateOne) SetLocalProbeGoodputBps(v float64) *EdgeScoreUpdateOne {
+	_u.mutation.ResetLocalProbeGoodputBps()
+	_u.mutation.SetLocalProbeGoodputBps(v)
+	return _u
+}
+
+// SetNillableLocalProbeGoodputBps sets the "local_probe_goodput_bps" field if the given value is not nil.
+func (_u *EdgeScoreUpdateOne) SetNillableLocalProbeGoodputBps(v *float64) *EdgeScoreUpdateOne {
+	if v != nil {
+		_u.SetLocalProbeGoodputBps(*v)
+	}
+	return _u
+}
+
+// AddLocalProbeGoodputBps adds value to the "local_probe_goodput_bps" field.
+func (_u *EdgeScoreUpdateOne) AddLocalProbeGoodputBps(v float64) *EdgeScoreUpdateOne {
+	_u.mutation.AddLocalProbeGoodputBps(v)
+	return _u
+}
+
+// ClearLocalProbeGoodputBps clears the value of the "local_probe_goodput_bps" field.
+func (_u *EdgeScoreUpdateOne) ClearLocalProbeGoodputBps() *EdgeScoreUpdateOne {
+	_u.mutation.ClearLocalProbeGoodputBps()
+	return _u
+}
+
+// SetOriginCheckOk sets the "origin_check_ok" field.
+func (_u *EdgeScoreUpdateOne) SetOriginCheckOk(v bool) *EdgeScoreUpdateOne {
+	_u.mutation.SetOriginCheckOk(v)
+	return _u
+}
+
+// SetNillableOriginCheckOk sets the "origin_check_ok" field if the given value is not nil.
+func (_u *EdgeScoreUpdateOne) SetNillableOriginCheckOk(v *bool) *EdgeScoreUpdateOne {
+	if v != nil {
+		_u.SetOriginCheckOk(*v)
+	}
+	return _u
+}
+
+// ClearOriginCheckOk clears the value of the "origin_check_ok" field.
+func (_u *EdgeScoreUpdateOne) ClearOriginCheckOk() *EdgeScoreUpdateOne {
+	_u.mutation.ClearOriginCheckOk()
 	return _u
 }
 
@@ -810,6 +1124,9 @@ func (_u *EdgeScoreUpdateOne) sqlSave(ctx context.Context) (_node *EdgeScore, er
 	if value, ok := _u.mutation.AddedDistinctUsers(); ok {
 		_spec.AddField(edgescore.FieldDistinctUsers, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.KAnonReady(); ok {
+		_spec.SetField(edgescore.FieldKAnonReady, field.TypeBool, value)
+	}
 	if value, ok := _u.mutation.ActiveClientHours(); ok {
 		_spec.SetField(edgescore.FieldActiveClientHours, field.TypeInt, value)
 	}
@@ -821,6 +1138,12 @@ func (_u *EdgeScoreUpdateOne) sqlSave(ctx context.Context) (_node *EdgeScore, er
 	}
 	if value, ok := _u.mutation.AddedHitClientHours(); ok {
 		_spec.AddField(edgescore.FieldHitClientHours, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TrafficConns(); ok {
+		_spec.SetField(edgescore.FieldTrafficConns, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTrafficConns(); ok {
+		_spec.AddField(edgescore.FieldTrafficConns, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.Reachability(); ok {
 		_spec.SetField(edgescore.FieldReachability, field.TypeFloat64, value)
@@ -840,6 +1163,15 @@ func (_u *EdgeScoreUpdateOne) sqlSave(ctx context.Context) (_node *EdgeScore, er
 	if _u.mutation.GoodputP50BpsCleared() {
 		_spec.ClearField(edgescore.FieldGoodputP50Bps, field.TypeFloat64)
 	}
+	if value, ok := _u.mutation.LowGoodputRatio(); ok {
+		_spec.SetField(edgescore.FieldLowGoodputRatio, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLowGoodputRatio(); ok {
+		_spec.AddField(edgescore.FieldLowGoodputRatio, field.TypeFloat64, value)
+	}
+	if _u.mutation.LowGoodputRatioCleared() {
+		_spec.ClearField(edgescore.FieldLowGoodputRatio, field.TypeFloat64)
+	}
 	if value, ok := _u.mutation.ErrRate(); ok {
 		_spec.SetField(edgescore.FieldErrRate, field.TypeFloat64, value)
 	}
@@ -848,6 +1180,30 @@ func (_u *EdgeScoreUpdateOne) sqlSave(ctx context.Context) (_node *EdgeScore, er
 	}
 	if _u.mutation.ErrRateCleared() {
 		_spec.ClearField(edgescore.FieldErrRate, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.LocalProbeOkRate(); ok {
+		_spec.SetField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLocalProbeOkRate(); ok {
+		_spec.AddField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64, value)
+	}
+	if _u.mutation.LocalProbeOkRateCleared() {
+		_spec.ClearField(edgescore.FieldLocalProbeOkRate, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.LocalProbeGoodputBps(); ok {
+		_spec.SetField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLocalProbeGoodputBps(); ok {
+		_spec.AddField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64, value)
+	}
+	if _u.mutation.LocalProbeGoodputBpsCleared() {
+		_spec.ClearField(edgescore.FieldLocalProbeGoodputBps, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.OriginCheckOk(); ok {
+		_spec.SetField(edgescore.FieldOriginCheckOk, field.TypeBool, value)
+	}
+	if _u.mutation.OriginCheckOkCleared() {
+		_spec.ClearField(edgescore.FieldOriginCheckOk, field.TypeBool)
 	}
 	if value, ok := _u.mutation.CompositeScore(); ok {
 		_spec.SetField(edgescore.FieldCompositeScore, field.TypeFloat64, value)

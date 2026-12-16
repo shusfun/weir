@@ -299,6 +299,41 @@ export function maskSensitiveText(text: string, masked: boolean): string {
   return out;
 }
 
+export function formatEdgeCandidateLabel(
+  cand: { label?: string | null; addr: string },
+  masked: boolean,
+): string {
+  const raw = cand.label?.trim() ?? "";
+  const addr = cand.addr.trim();
+  if (!raw || raw === addr) {
+    return formatHost(cand.addr, masked);
+  }
+  return maskSensitiveText(raw, masked);
+}
+
+export function maskJob<
+  T extends {
+    title: string;
+    step?: string;
+    error?: string;
+    source?: string;
+    progress?: { done: number; total: number; speed: number; source: string };
+    logs?: { at: string; text: string }[];
+  },
+>(job: T | undefined | null, masked: boolean): T | undefined {
+  if (!job) return undefined;
+  if (!masked) return job;
+  return {
+    ...job,
+    title: maskSensitiveText(job.title, true),
+    ...(job.step !== undefined ? { step: maskSensitiveText(job.step, true) } : {}),
+    ...(job.error !== undefined ? { error: maskSensitiveText(job.error, true) } : {}),
+    ...(job.source !== undefined ? { source: maskSensitiveText(job.source, true) } : {}),
+    ...(job.progress ? { progress: { ...job.progress, source: maskSensitiveText(job.progress.source, true) } } : {}),
+    ...(job.logs ? { logs: job.logs.map((l) => ({ ...l, text: maskSensitiveText(l.text, true) })) } : {}),
+  };
+}
+
 export type MaskedTextKind = "host" | "addr" | "ip" | "url" | "text";
 
 export function MaskedText({

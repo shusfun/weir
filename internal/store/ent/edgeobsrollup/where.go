@@ -89,6 +89,11 @@ func TrafficConns(v int64) predicate.EdgeObsRollup {
 	return predicate.EdgeObsRollup(sql.FieldEQ(FieldTrafficConns, v))
 }
 
+// LowGoodputConns applies equality check predicate on the "low_goodput_conns" field. It's identical to LowGoodputConnsEQ.
+func LowGoodputConns(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldEQ(FieldLowGoodputConns, v))
+}
+
 // BytesDown applies equality check predicate on the "bytes_down" field. It's identical to BytesDownEQ.
 func BytesDown(v int64) predicate.EdgeObsRollup {
 	return predicate.EdgeObsRollup(sql.FieldEQ(FieldBytesDown, v))
@@ -462,6 +467,46 @@ func TrafficConnsLT(v int64) predicate.EdgeObsRollup {
 // TrafficConnsLTE applies the LTE predicate on the "traffic_conns" field.
 func TrafficConnsLTE(v int64) predicate.EdgeObsRollup {
 	return predicate.EdgeObsRollup(sql.FieldLTE(FieldTrafficConns, v))
+}
+
+// LowGoodputConnsEQ applies the EQ predicate on the "low_goodput_conns" field.
+func LowGoodputConnsEQ(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldEQ(FieldLowGoodputConns, v))
+}
+
+// LowGoodputConnsNEQ applies the NEQ predicate on the "low_goodput_conns" field.
+func LowGoodputConnsNEQ(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldNEQ(FieldLowGoodputConns, v))
+}
+
+// LowGoodputConnsIn applies the In predicate on the "low_goodput_conns" field.
+func LowGoodputConnsIn(vs ...int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldIn(FieldLowGoodputConns, vs...))
+}
+
+// LowGoodputConnsNotIn applies the NotIn predicate on the "low_goodput_conns" field.
+func LowGoodputConnsNotIn(vs ...int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldNotIn(FieldLowGoodputConns, vs...))
+}
+
+// LowGoodputConnsGT applies the GT predicate on the "low_goodput_conns" field.
+func LowGoodputConnsGT(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldGT(FieldLowGoodputConns, v))
+}
+
+// LowGoodputConnsGTE applies the GTE predicate on the "low_goodput_conns" field.
+func LowGoodputConnsGTE(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldGTE(FieldLowGoodputConns, v))
+}
+
+// LowGoodputConnsLT applies the LT predicate on the "low_goodput_conns" field.
+func LowGoodputConnsLT(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldLT(FieldLowGoodputConns, v))
+}
+
+// LowGoodputConnsLTE applies the LTE predicate on the "low_goodput_conns" field.
+func LowGoodputConnsLTE(v int64) predicate.EdgeObsRollup {
+	return predicate.EdgeObsRollup(sql.FieldLTE(FieldLowGoodputConns, v))
 }
 
 // BytesDownEQ applies the EQ predicate on the "bytes_down" field.

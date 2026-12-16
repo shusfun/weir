@@ -15,7 +15,6 @@ type Plan struct {
 	Groups                 []contracts.ProxyGroup
 	InheritedGroupMinimums map[int]int // Minimum visible members for a group following the administrator.
 	HiddenLines            []string
-	ShadowItems            []Item
 	Rules                  []Rule
 	TestURL                string
 	IntervalSec            int
@@ -30,7 +29,6 @@ const CustomRuleSetName = "weir-custom"
 const CustomLabel = "自定义清单"
 const GroupAuto = "自动选择"
 const GroupProxy = "PROXY"
-const ShadowGroupName = "Weir · 候选探测"
 const SingleProvider = "single"
 const AutoProvider = "auto"
 const AllProvider = "all"
@@ -43,14 +41,17 @@ const SubscriptionProbeExpectedStatus = "204"
 // Ref 对应节点默认线路或用户自建链式线路；名称变化不改变引用。
 type Item struct {
 	// nil means the exit capability has not been established.
-	UDP           *bool
-	Link          string
-	Type          string
-	Ref           string
-	Auto          bool
-	Direct        bool
-	Deprioritized bool
+	UDP               *bool
+	Link              string
+	Type              string
+	Ref               string
+	EdgeCandidateCode string
+	Auto              bool
+	Direct            bool
+	Deprioritized     bool
 }
+
+func (it Item) isEdge() bool { return strings.TrimSpace(it.EdgeCandidateCode) != "" }
 
 type Rule struct {
 	ID     string
@@ -94,6 +95,7 @@ type group struct {
 	IntervalSec                        int
 	Root                               bool
 	Hidden                             bool
+	HasEdge                            bool
 	ToleranceMS                        int
 }
 
@@ -113,7 +115,7 @@ type layout struct {
 }
 
 func (p *Plan) reserved(used map[string]bool) {
-	for _, name := range []string{GroupProxy, GroupAuto, ShadowGroupName, "DIRECT", "REJECT", "direct", "block", "proxy", "reject"} {
+	for _, name := range []string{GroupProxy, GroupAuto, "DIRECT", "REJECT", "direct", "block", "proxy", "reject"} {
 		used[name] = true
 	}
 	for _, g := range p.Groups {
@@ -125,7 +127,7 @@ func (p *Plan) reserved(used map[string]bool) {
 }
 
 func (p *Plan) automaticGroupNames(nodes []string) map[int]string {
-	used := map[string]bool{GroupProxy: true, GroupAuto: true, ShadowGroupName: true, "DIRECT": true, "REJECT": true}
+	used := map[string]bool{GroupProxy: true, GroupAuto: true, "DIRECT": true, "REJECT": true}
 	for _, name := range nodes {
 		used[name] = true
 	}
@@ -153,22 +155,34 @@ func (p *Plan) automaticGroupNames(nodes []string) map[int]string {
 
 func (p *Plan) layout(names []string, items []Item) layout {
 	refs := map[string]string{}
+	edgeByRef := map[string]bool{}
 	var auto, autoRefs, direct, directRefs []string
+	var autoHasEdge, directHasEdge bool
 	for i, item := range items {
+		isEdge := item.isEdge()
 		if item.Ref != "" {
 			refs[item.Ref] = names[i]
+			if isEdge {
+				edgeByRef[item.Ref] = true
+			}
 		}
 		if item.Direct {
 			direct = append(direct, names[i])
 			directRefs = append(directRefs, item.Ref)
+			if isEdge {
+				directHasEdge = true
+			}
 		}
 		if item.Direct && item.Auto {
 			auto = append(auto, names[i])
 			autoRefs = append(autoRefs, item.Ref)
+			if isEdge {
+				autoHasEdge = true
+			}
 		}
 	}
 	if len(auto) == 0 {
-		auto, autoRefs = direct, directRefs
+		auto, autoRefs, autoHasEdge = direct, directRefs, directHasEdge
 	}
 	// Capacity only changes the built-in automatic candidate order. Explicit
 	// selections and user-defined fallback order retain their original meaning.
@@ -212,11 +226,18 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		name := CleanLabel(g.Name)
 		groupNames[ref] = name
 		provider := fmt.Sprintf("group-%d", g.ID)
-		selection := group{Ref: ref, Name: name, Kind: "select", Members: members, MemberRefs: memberRefs, Provider: provider}
+		groupHasEdge := false
+		for _, memberRef := range memberRefs {
+			if edgeByRef[memberRef] {
+				groupHasEdge = true
+				break
+			}
+		}
+		selection := group{Ref: ref, Name: name, Kind: "select", Members: members, MemberRefs: memberRefs, Provider: provider, HasEdge: groupHasEdge}
 		if g.Kind != "select" {
 			// 可见入口始终可手选节点，原自动策略作为默认成员保留。
 			innerRef, innerName := ref+":auto", automaticNames[g.ID]
-			automatic = append(automatic, group{Ref: innerRef, Name: innerName, Kind: g.Kind, Members: members, MemberRefs: memberRefs, Provider: provider, Hidden: true, TestURL: p.testURL(), IntervalSec: g.IntervalSeconds, ToleranceMS: g.ToleranceMS})
+			automatic = append(automatic, group{Ref: innerRef, Name: innerName, Kind: g.Kind, Members: members, MemberRefs: memberRefs, Provider: provider, Hidden: true, HasEdge: groupHasEdge, TestURL: p.testURL(), IntervalSec: g.IntervalSeconds, ToleranceMS: g.ToleranceMS})
 			selection.Members = append([]string{innerName}, members...)
 			selection.MemberRefs = append([]string{innerRef}, memberRefs...)
 		}
@@ -248,17 +269,26 @@ func (p *Plan) layout(names []string, items []Item) layout {
 	out := layout{Final: GroupProxy}
 	root := group{Ref: "proxy", Name: GroupProxy, Kind: "select", Provider: SingleProvider, Root: true, Members: []string{}, MemberRefs: []string{}}
 	if len(auto) > 0 {
-		out.Groups = append(out.Groups, group{Ref: "auto", Name: GroupAuto, Kind: "url-test", Hidden: true, Members: auto, MemberRefs: autoRefs, Provider: AutoProvider, TestURL: p.testURL(), IntervalSec: contracts.DefaultGroupIntervalSeconds, ToleranceMS: 50})
+		out.Groups = append(out.Groups, group{Ref: "auto", Name: GroupAuto, Kind: "url-test", Hidden: true, HasEdge: autoHasEdge, Members: auto, MemberRefs: autoRefs, Provider: AutoProvider, TestURL: p.testURL(), IntervalSec: contracts.DefaultGroupIntervalSeconds, ToleranceMS: 50})
 		root.Members, root.MemberRefs = append(root.Members, GroupAuto), append(root.MemberRefs, "auto")
+		if autoHasEdge {
+			root.HasEdge = true
+		}
 	}
 	out.Groups = append(out.Groups, custom...)
 	out.Groups = append(out.Groups, automatic...)
 	for _, g := range custom {
 		root.Members, root.MemberRefs = append(root.Members, g.Name), append(root.MemberRefs, g.Ref)
+		if g.HasEdge {
+			root.HasEdge = true
+		}
 	}
 	for i, it := range items {
 		if !grouped[it.Ref] && !slices.Contains(p.HiddenLines, it.Ref) {
 			root.Members, root.MemberRefs = append(root.Members, names[i]), append(root.MemberRefs, it.Ref)
+			if it.isEdge() {
+				root.HasEdge = true
+			}
 		}
 	}
 	out.Groups = append([]group{root}, out.Groups...)
@@ -299,4 +329,11 @@ func (g group) interval() int {
 		return g.IntervalSec
 	}
 	return contracts.DefaultGroupIntervalSeconds
+}
+func (g group) effectiveInterval() int {
+	iv := g.interval()
+	if g.HasEdge {
+		return max(iv, contracts.DefaultEdgeGroupIntervalSeconds)
+	}
+	return iv
 }

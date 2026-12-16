@@ -27,8 +27,10 @@ type EdgePool struct {
 	TopK int `json:"top_k,omitempty"`
 	// ExploreRatioPct holds the value of the "explore_ratio_pct" field.
 	ExploreRatioPct int `json:"explore_ratio_pct,omitempty"`
-	// ShadowMinUsers holds the value of the "shadow_min_users" field.
-	ShadowMinUsers int `json:"shadow_min_users,omitempty"`
+	// MinUsers holds the value of the "min_users" field.
+	MinUsers int `json:"min_users,omitempty"`
+	// MinGoodputBps holds the value of the "min_goodput_bps" field.
+	MinGoodputBps int64 `json:"min_goodput_bps,omitempty"`
 	// AutoPromote holds the value of the "auto_promote" field.
 	AutoPromote bool `json:"auto_promote,omitempty"`
 	// AutoQuarantine holds the value of the "auto_quarantine" field.
@@ -47,7 +49,7 @@ func (*EdgePool) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case edgepool.FieldAutoPromote, edgepool.FieldAutoQuarantine:
 			values[i] = new(sql.NullBool)
-		case edgepool.FieldID, edgepool.FieldRevision, edgepool.FieldPosition, edgepool.FieldTopK, edgepool.FieldExploreRatioPct, edgepool.FieldShadowMinUsers:
+		case edgepool.FieldID, edgepool.FieldRevision, edgepool.FieldPosition, edgepool.FieldTopK, edgepool.FieldExploreRatioPct, edgepool.FieldMinUsers, edgepool.FieldMinGoodputBps:
 			values[i] = new(sql.NullInt64)
 		case edgepool.FieldName:
 			values[i] = new(sql.NullString)
@@ -104,11 +106,17 @@ func (_m *EdgePool) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ExploreRatioPct = int(value.Int64)
 			}
-		case edgepool.FieldShadowMinUsers:
+		case edgepool.FieldMinUsers:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field shadow_min_users", values[i])
+				return fmt.Errorf("unexpected type %T for field min_users", values[i])
 			} else if value.Valid {
-				_m.ShadowMinUsers = int(value.Int64)
+				_m.MinUsers = int(value.Int64)
+			}
+		case edgepool.FieldMinGoodputBps:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field min_goodput_bps", values[i])
+			} else if value.Valid {
+				_m.MinGoodputBps = value.Int64
 			}
 		case edgepool.FieldAutoPromote:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -185,8 +193,11 @@ func (_m *EdgePool) String() string {
 	builder.WriteString("explore_ratio_pct=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ExploreRatioPct))
 	builder.WriteString(", ")
-	builder.WriteString("shadow_min_users=")
-	builder.WriteString(fmt.Sprintf("%v", _m.ShadowMinUsers))
+	builder.WriteString("min_users=")
+	builder.WriteString(fmt.Sprintf("%v", _m.MinUsers))
+	builder.WriteString(", ")
+	builder.WriteString("min_goodput_bps=")
+	builder.WriteString(fmt.Sprintf("%v", _m.MinGoodputBps))
 	builder.WriteString(", ")
 	builder.WriteString("auto_promote=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AutoPromote))

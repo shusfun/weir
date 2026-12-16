@@ -31,6 +31,8 @@ type EdgeObsRollup struct {
 	HcHits int64 `json:"hc_hits,omitempty"`
 	// TrafficConns holds the value of the "traffic_conns" field.
 	TrafficConns int64 `json:"traffic_conns,omitempty"`
+	// LowGoodputConns holds the value of the "low_goodput_conns" field.
+	LowGoodputConns int64 `json:"low_goodput_conns,omitempty"`
 	// BytesDown holds the value of the "bytes_down" field.
 	BytesDown int64 `json:"bytes_down,omitempty"`
 	// DurationMs holds the value of the "duration_ms" field.
@@ -47,7 +49,7 @@ func (*EdgeObsRollup) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case edgeobsrollup.FieldID, edgeobsrollup.FieldNodeID, edgeobsrollup.FieldHcHits, edgeobsrollup.FieldTrafficConns, edgeobsrollup.FieldBytesDown, edgeobsrollup.FieldDurationMs, edgeobsrollup.FieldErrCount:
+		case edgeobsrollup.FieldID, edgeobsrollup.FieldNodeID, edgeobsrollup.FieldHcHits, edgeobsrollup.FieldTrafficConns, edgeobsrollup.FieldLowGoodputConns, edgeobsrollup.FieldBytesDown, edgeobsrollup.FieldDurationMs, edgeobsrollup.FieldErrCount:
 			values[i] = new(sql.NullInt64)
 		case edgeobsrollup.FieldCandidateCode, edgeobsrollup.FieldBucketID, edgeobsrollup.FieldColo:
 			values[i] = new(sql.NullString)
@@ -115,6 +117,12 @@ func (_m *EdgeObsRollup) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field traffic_conns", values[i])
 			} else if value.Valid {
 				_m.TrafficConns = value.Int64
+			}
+		case edgeobsrollup.FieldLowGoodputConns:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field low_goodput_conns", values[i])
+			} else if value.Valid {
+				_m.LowGoodputConns = value.Int64
 			}
 		case edgeobsrollup.FieldBytesDown:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -196,6 +204,9 @@ func (_m *EdgeObsRollup) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("traffic_conns=")
 	builder.WriteString(fmt.Sprintf("%v", _m.TrafficConns))
+	builder.WriteString(", ")
+	builder.WriteString("low_goodput_conns=")
+	builder.WriteString(fmt.Sprintf("%v", _m.LowGoodputConns))
 	builder.WriteString(", ")
 	builder.WriteString("bytes_down=")
 	builder.WriteString(fmt.Sprintf("%v", _m.BytesDown))

@@ -591,8 +591,48 @@ func (s *Server) openDSH(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: dshGateCookie, Value: session, Path: "/", MaxAge: int(dshGateTTL.Seconds()), HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Location", "/")
+	w.Header().Set("Location", safeDSHRedirectLocation(resp.Header.Get("Location")))
 	w.WriteHeader(http.StatusSeeOther)
+}
+
+// safeDSHRedirectLocation 仅放行同源相对路径 Location（含安全 query 与 fragment），拦截外域、协议相对、控制符、反斜杠或含 token 参数的跳转并回退 "/"。
+func safeDSHRedirectLocation(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") {
+		return "/"
+	}
+	if strings.ContainsRune(trimmed, '\\') {
+		return "/"
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {
+			return "/"
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+		return "/"
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	if u.RawQuery != "" {
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return "/"
+		}
+		for k := range q {
+			if strings.Contains(strings.ToLower(k), "token") {
+				return "/"
+			}
+		}
+	}
+	return u.RequestURI() + func() string {
+		if u.Fragment != "" {
+			return "#" + u.Fragment
+		}
+		return ""
+	}()
 }
 
 // filterDSHCookie 仅放行名称以 dsh-auth- 开头的 Set-Cookie，强制剥离任何 Domain= 属性以确保 host-only，

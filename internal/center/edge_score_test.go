@@ -465,7 +465,7 @@ func TestEdgePrivacyCascadeDiagnosticsAndFiveLinkHooks(t *testing.T) {
 		{c2.Code, "cn:ct:guangdong", high},
 	} {
 		db.EdgeScore.Create().SetNodeID(n.ID).SetCandidateCode(sc.code).SetBucketID(sc.bucket).SetSourceBucketID(sc.bucket).
-			SetDistinctUsers(5).SetActiveClientHours(5).SetHitClientHours(4).SetReachability(sc.score).SetCompositeScore(sc.score).SetComputedAt(now).ExecX(ctx)
+			SetDistinctUsers(5).SetKAnonReady(true).SetActiveClientHours(5).SetHitClientHours(4).SetReachability(sc.score).SetCompositeScore(sc.score).SetComputedAt(now).ExecX(ctx)
 	}
 	if err := s.SyncUser(ctx, uid); err != nil {
 		t.Fatal(err)
@@ -601,7 +601,7 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		score float64
 	}{{a1.Code, 0.95}, {a2.Code, 0.90}, {a3.Code, 0.60}, {a4.Code, 0.50}} {
 		db.EdgeScore.Create().SetNodeID(n.ID).SetCandidateCode(sc.code).SetBucketID("cn:ct:guangdong").SetSourceBucketID("cn:ct:guangdong").
-			SetDistinctUsers(5).SetActiveClientHours(5).SetHitClientHours(4).SetReachability(sc.score).SetCompositeScore(sc.score).SetComputedAt(now).ExecX(ctx)
+			SetDistinctUsers(5).SetKAnonReady(true).SetActiveClientHours(5).SetHitClientHours(4).SetReachability(sc.score).SetCompositeScore(sc.score).SetComputedAt(now).ExecX(ctx)
 	}
 
 	u := db.User.Create().SetEmail("sub@edge.test").SetPasswordHash("x").SetAllNodes(true).SetUnlimited(true).SaveX(ctx)
@@ -611,7 +611,7 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. 拉取 mihomo/clash：主配置走 proxy-providers 下发活跃候选，shadow 候选仅写入内联 proxies 并挂载独立隐藏 url-test（Weir · 候选探测 / hidden:true / lazy:false）
+	// 1. 拉取 mihomo/clash：彻底移除 Weir · 候选探测 隐藏组与内联 shadow proxies，所有入选条目走 proxy-providers 且 CF 组使用 600s + lazy:true
 	clashReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"?target=mihomo", nil)
 	clashReq.TLS = &tls.ConnectionState{}
 	clashRec := httptest.NewRecorder()
@@ -620,35 +620,48 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		t.Fatalf("mihomo sub = %d %s", clashRec.Code, clashRec.Body.String())
 	}
 	var doc struct {
-		Proxies        []map[string]any            `yaml:"proxies"`
-		ProxyGroups    []map[string]any            `yaml:"proxy-groups"`
-		ProxyProviders map[string]map[string]any   `yaml:"proxy-providers"`
+		Proxies        []map[string]any          `yaml:"proxies"`
+		ProxyGroups    []map[string]any          `yaml:"proxy-groups"`
+		ProxyProviders map[string]map[string]any `yaml:"proxy-providers"`
 	}
 	if err := yaml.Unmarshal(clashRec.Body.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Proxies) != 1 || doc.Proxies[0]["server"] != sh.Addr || len(doc.ProxyProviders) == 0 {
-		t.Fatalf("expected inline proxies=[SH] + proxy-providers in mihomo, got proxies=%+v providers=%+v", doc.Proxies, doc.ProxyProviders)
+	if len(doc.Proxies) != 0 || len(doc.ProxyProviders) == 0 {
+		t.Fatalf("expected no inline proxies and non-empty proxy-providers in mihomo, got proxies=%+v providers=%+v", doc.Proxies, doc.ProxyProviders)
 	}
-	var probeGroup map[string]any
+	var autoGroup map[string]any
 	for _, pg := range doc.ProxyGroups {
 		if pg["name"] == "Weir · 候选探测" {
-			probeGroup = pg
+			t.Fatalf("hidden probe group Weir · 候选探测 must be removed: %+v", pg)
 		}
-		if pg["name"] != "Weir · 候选探测" && pg["proxies"] != nil {
-			if strings.Contains(jsonText(pg["proxies"]), "Weir · 候选探测") {
-				t.Fatalf("hidden probe group must not be referenced by regular group: %+v", pg)
-			}
+		if pg["name"] == "自动选择" {
+			autoGroup = pg
 		}
 	}
-	if probeGroup == nil || probeGroup["type"] != "url-test" || probeGroup["hidden"] != true || probeGroup["lazy"] != false {
-		t.Fatalf("missing or invalid hidden mihomo probe group: %+v", probeGroup)
+	if autoGroup == nil || autoGroup["type"] != "url-test" || autoGroup["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || autoGroup["lazy"] != true {
+		t.Fatalf("expected 自动选择 CF group 600s+lazy:true, got %+v", autoGroup)
 	}
-	if offeredCount := db.EdgeBucketUser.Query().Where(edgebucketuser.UserIDEQ(u.ID), edgebucketuser.OfferedEQ(true)).CountX(ctx); offeredCount != 4 {
-		t.Fatalf("expected 4 offered EdgeBucketUser rows (3 active + 1 shadow), got %d", offeredCount)
+	pAutoHC, _ := doc.ProxyProviders["p-auto"]["health-check"].(map[string]any)
+	if pAutoHC["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || pAutoHC["lazy"] != true {
+		t.Fatalf("expected p-auto health-check 600s+lazy:true, got %+v", pAutoHC)
+	}
+	if offeredCount := db.EdgeBucketUser.Query().Where(edgebucketuser.UserIDEQ(u.ID), edgebucketuser.OfferedEQ(true)).CountX(ctx); offeredCount != 3 {
+		t.Fatalf("expected 3 offered EdgeBucketUser rows (Top-2 + 1 explore), got %d", offeredCount)
 	}
 
-	// 验证 provider 列表包含 Top-2 + 1 探索位，共 3 条活跃优选候选且携带 /w/<node_id>/<code>/<tag>，且不含 shadow
+	// 验证 provider 列表包含 Top-2 + 1 探索位（前 2 严格为 a1/a2，第 3 位为探索位），携带不透明 /s/<12-hex>/<tag> 且含 fp=chrome / User-Agent
+	edgeSalt, err := s.Store.EnsureEdgeRouteSalt(ctx)
+	if err != nil || edgeSalt == "" {
+		t.Fatalf("EnsureEdgeRouteSalt failed: %v", err)
+	}
+	addrToCode := map[string]string{
+		a1.Addr: a1.Code,
+		a2.Addr: a2.Code,
+		a3.Addr: a3.Code,
+		a4.Addr: a4.Code,
+		sh.Addr: sh.Code,
+	}
 	provReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"/provider/auto", nil)
 	provReq.TLS = &tls.ConnectionState{}
 	provRec := httptest.NewRecorder()
@@ -663,38 +676,75 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(provDoc.Proxies) != 3 {
-		t.Fatalf("expected 3 active (Top2+Explore) proxies in provider, got %d (%+v)", len(provDoc.Proxies), provDoc.Proxies)
+		t.Fatalf("expected 3 proxies (Top2+Explore) in provider, got %d (%+v)", len(provDoc.Proxies), provDoc.Proxies)
 	}
-	var foundTop1, foundTop2, foundExplore, foundWSPath bool
+	if provDoc.Proxies[0]["server"] != a1.Addr || provDoc.Proxies[1]["server"] != a2.Addr {
+		t.Fatalf("Top-2 must strictly be [a1, a2], got [%v, %v]", provDoc.Proxies[0]["server"], provDoc.Proxies[1]["server"])
+	}
+	exploreSrv, _ := provDoc.Proxies[2]["server"].(string)
+	if exploreSrv != a3.Addr && exploreSrv != a4.Addr && exploreSrv != sh.Addr {
+		t.Fatalf("unexpected 3rd explore candidate %q", exploreSrv)
+	}
 	for _, p := range provDoc.Proxies {
 		srv, _ := p["server"].(string)
-		switch srv {
-		case a1.Addr:
-			foundTop1 = true
-		case a2.Addr:
-			foundTop2 = true
-		case a3.Addr, a4.Addr:
-			foundExplore = true
-		case sh.Addr:
-			t.Fatalf("provider leaked shadow candidate %s", sh.Addr)
+		code := addrToCode[srv]
+		wantPrefix, _ := contracts.EdgeCandidateRoutePrefix(edgeSalt, int64(n.ID), code, contracts.EdgeTransportWS)
+		wsOpts, _ := p["ws-opts"].(map[string]any)
+		wsHeaders, _ := wsOpts["headers"].(map[string]any)
+		wsPath, _ := wsOpts["path"].(string)
+		if !strings.HasPrefix(wsPath, "/s/") || strings.Contains(wsPath, "/w/") || wsPath != wantPrefix+"/"+*l.EdgeLinkTag {
+			t.Fatalf("provider %s ws path = %q, want %q", srv, wsPath, wantPrefix+"/"+*l.EdgeLinkTag)
 		}
-		if wsOpts, _ := p["ws-opts"].(map[string]any); wsOpts != nil {
-			if path, _ := wsOpts["path"].(string); strings.HasPrefix(path, "/w/"+itoa(n.ID)+"/") && strings.HasSuffix(path, "/"+*l.EdgeLinkTag) {
-				foundWSPath = true
-			}
+		if p["client-fingerprint"] != "chrome" || strings.TrimSpace(fmt.Sprint(wsHeaders["User-Agent"])) == "" {
+			t.Fatalf("provider %s missing fp=chrome or User-Agent: %+v", srv, p)
 		}
-	}
-	if !foundTop1 || !foundTop2 || !foundExplore || !foundWSPath {
-		t.Fatalf("mihomo provider selection mismatch: top1=%v top2=%v explore=%v wsPath=%v", foundTop1, foundTop2, foundExplore, foundWSPath)
 	}
 
-	// 2. sing-box 订阅必须忽略 shadow 候选
+	// 2. sing-box 订阅不含隐藏探测组、urltest 使用 600s、包含 Top-2 与不透明路径 + uTLS + User-Agent
 	sbReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"?target=sing-box", nil)
 	sbReq.TLS = &tls.ConnectionState{}
 	sbRec := httptest.NewRecorder()
 	s.Router().ServeHTTP(sbRec, sbReq)
-	if sbRec.Code != 200 || strings.Contains(sbRec.Body.String(), sh.Addr) {
-		t.Fatalf("sing-box leaked shadow candidate or failed: code=%d body=%s", sbRec.Code, sbRec.Body.String())
+	if sbRec.Code != 200 || strings.Contains(sbRec.Body.String(), "Weir · 候选探测") || strings.Contains(sbRec.Body.String(), "/w/") {
+		t.Fatalf("sing-box invalid output: code=%d body=%s", sbRec.Code, sbRec.Body.String())
+	}
+	var sbDoc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err := json.Unmarshal(sbRec.Body.Bytes(), &sbDoc); err != nil {
+		t.Fatal(err)
+	}
+	var sbAutoInterval string
+	for _, ob := range sbDoc.Outbounds {
+		if ob["type"] == "urltest" && ob["tag"] == "自动选择" {
+			sbAutoInterval, _ = ob["interval"].(string)
+		}
+	}
+	if sbAutoInterval != "600s" || !strings.Contains(sbRec.Body.String(), a1.Addr) || !strings.Contains(sbRec.Body.String(), a2.Addr) || !strings.Contains(sbRec.Body.String(), `"fingerprint": "chrome"`) {
+		t.Fatalf("sing-box CF edge assertions failed: interval=%q body=%s", sbAutoInterval, sbRec.Body.String())
+	}
+
+	// 3. min_users=1 + explore_ratio_pct=10 且仅留 a1/a2 + 高分 shadow 时：保底探索槽必带出 shadow 且绝不越权进入 Top-2
+	db.EdgeCandidate.UpdateOneID(a3.ID).SetState(edgecandidate.StateRetired).ExecX(ctx)
+	db.EdgeCandidate.UpdateOneID(a4.ID).SetState(edgecandidate.StateRetired).ExecX(ctx)
+	db.EdgePool.UpdateOneID(pool.ID).SetTopK(3).SetExploreRatioPct(10).SetMinUsers(1).ExecX(ctx)
+	db.EdgeScore.Create().SetNodeID(n.ID).SetCandidateCode(sh.Code).SetBucketID("cn:ct:guangdong").SetSourceBucketID("cn:ct:guangdong").
+		SetDistinctUsers(1).SetActiveClientHours(2).SetHitClientHours(2).SetReachability(0.99).SetCompositeScore(0.99).SetComputedAt(now).ExecX(ctx)
+	min1ProvReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"/provider/auto", nil)
+	min1ProvReq.TLS = &tls.ConnectionState{}
+	min1ProvRec := httptest.NewRecorder()
+	s.Router().ServeHTTP(min1ProvRec, min1ProvReq)
+	if min1ProvRec.Code != 200 {
+		t.Fatalf("min_users=1 provider = %d %s", min1ProvRec.Code, min1ProvRec.Body.String())
+	}
+	var min1Doc struct {
+		Proxies []map[string]any `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal(min1ProvRec.Body.Bytes(), &min1Doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(min1Doc.Proxies) != 3 || min1Doc.Proxies[0]["server"] != a1.Addr || min1Doc.Proxies[1]["server"] != a2.Addr || min1Doc.Proxies[2]["server"] != sh.Addr {
+		t.Fatalf("expected [a1, a2, sh] under min_users=1 explore guarantee, got %+v", min1Doc.Proxies)
 	}
 }
 
@@ -706,13 +756,17 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 	cShadow := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("66660002").SetAddr("104.16.60.2").SetLabel("Shadow").SetState(edgecandidate.StateShadow).SaveX(ctx)
 	db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("66660003").SetAddr("104.16.60.3").SetLabel("Retired").SetState(edgecandidate.StateRetired).SaveX(ctx)
 
-	// 1. compileGateConfig 为普通 Gate 编译 EdgeFront (含 CF 端口/证书/SNI/BackendPort/路由/ScoutProbeSecret)
+	// 1. compileGateConfig 为普通 Gate 编译 EdgeFront (含 CF 端口/证书/SNI/BackendPort/不透明候选路由)
+	salt, err := s.Store.EnsureEdgeRouteSalt(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gRow := db.Gate.GetX(ctx, int(fg.id))
 	cfg, err := s.compileGateConfig(ctx, gRow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.EdgeFront == nil || len(cfg.EdgeFront.Listeners) != 1 || cfg.EdgeFront.ScoutProbeSecret == nil || len(cfg.EdgeFront.TrustedCloudflare) == 0 {
+	if cfg.EdgeFront == nil || len(cfg.EdgeFront.Listeners) != 1 || len(cfg.EdgeFront.TrustedCloudflare) == 0 {
 		t.Fatalf("invalid EdgeFront config: %+v", cfg.EdgeFront)
 	}
 	listener := cfg.EdgeFront.Listeners[0]
@@ -720,9 +774,11 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 		t.Fatalf("expected 2 routes (active+shadow) on port 2053, got %+v", listener)
 	}
 	backendPort := listener.Routes[0].BackendPort
-	if backendPort < portMin || backendPort > portMax || listener.Routes[0].PathPrefix != fmt.Sprintf("/w/%d/%s/", n.ID, cActive.Code) ||
-		listener.Routes[1].PathPrefix != fmt.Sprintf("/w/%d/%s/", n.ID, cShadow.Code) {
-		t.Fatalf("unexpected EdgeFront routes: %+v", listener.Routes)
+	wantActivePrefix, _ := contracts.EdgeCandidateRoutePrefix(salt, int64(n.ID), cActive.Code, "ws")
+	wantShadowPrefix, _ := contracts.EdgeCandidateRoutePrefix(salt, int64(n.ID), cShadow.Code, "ws")
+	if backendPort < portMin || backendPort > portMax || listener.Routes[0].PathPrefix != wantActivePrefix ||
+		listener.Routes[1].PathPrefix != wantShadowPrefix {
+		t.Fatalf("unexpected EdgeFront routes: %+v (want %q, %q)", listener.Routes, wantActivePrefix, wantShadowPrefix)
 	}
 
 	// 2. listening_ports[].owner 投影与 GET /gates/:id/check-port
@@ -780,7 +836,7 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 	}
 	scoutCaps := contracts.CapabilityDocument{
 		Protocol: contracts.AgentProtocol, Version: "test", Arch: "amd64",
-		Tasks: map[string]int{contracts.TaskEdgeDiscover: 1, contracts.TaskEdgeMeasure: 1},
+		Tasks: map[string]int{contracts.TaskEdgeDiscover: 1},
 	}
 	pollCode, pollBody := scout.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{
 		Protocol: contracts.AgentProtocol, ConfigRevision: -1, Capabilities: &scoutCaps, Resources: contracts.WorkerResources{Concurrency: 2},
@@ -806,7 +862,7 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 	}
 	mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(int(scout.id))+"/check-port?port=20001", nil, 400)
 
-	// 4. worker_dispatch：仅向在线 scout 派发 edge.discover / edge.measure（绝不派给普通 gate）
+	// 4. worker_dispatch：仅向在线 scout 派发 edge.discover（绝不派给普通 gate；已移除 edge.measure）
 	fgCaps, capsErr := s.Store.Tasks.Capabilities(ctx, int(fg.id))
 	if capsErr != nil {
 		t.Fatal(capsErr)
@@ -815,12 +871,10 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 		fgCaps.Tasks = map[string]int{}
 	}
 	fgCaps.Tasks[contracts.TaskEdgeDiscover] = 1
-	fgCaps.Tasks[contracts.TaskEdgeMeasure] = 1
 	if err := s.Store.Tasks.SetCapabilities(ctx, int(fg.id), fgCaps); err != nil {
 		t.Fatal(err)
 	}
 	scoutCaps.Tasks[contracts.TaskEdgeDiscover] = 1
-	scoutCaps.Tasks[contracts.TaskEdgeMeasure] = 1
 	if err := s.Store.Tasks.SetCapabilities(ctx, int(scout.id), scoutCaps); err != nil {
 		t.Fatal(err)
 	}
@@ -843,16 +897,10 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 			if json.Unmarshal(body, &reply) == nil && len(reply.Tasks) > 0 {
 				for _, task := range reply.Tasks {
 					var resBytes []byte
-					switch task.Kind {
-					case contracts.TaskEdgeDiscover:
+					if task.Kind == contracts.TaskEdgeDiscover {
 						resBytes, _ = json.Marshal(contracts.EdgeDiscoverResult{
 							ObservedAt: time.Now().UTC(), BucketID: "global",
 							Candidates: []contracts.EdgeDiscoverCandidate{{IP: "104.16.99.1", Colo: "HKG", LatencyMS: 12, OK: true}},
-						})
-					case contracts.TaskEdgeMeasure:
-						resBytes, _ = json.Marshal(contracts.EdgeMeasureResult{
-							ObservedAt: time.Now().UTC(), BucketID: "global",
-							Samples: []contracts.EdgeMeasureSample{{NodeID: int64(n.ID), CandidateCode: cActive.Code, IP: cActive.Addr, Status: "passed", LatencyMS: 15}},
 						})
 					}
 					scout.call("POST", "/api/v1/agent/tasks/"+task.ID+"/result", contracts.TaskUpdate{
@@ -868,21 +916,13 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 		}
 	}()
 	dRes, dGate, dErr := s.dispatchEdgeDiscover(ctx, contracts.EdgeDiscoverTask{IPs: []string{"104.16.99.1"}}, int(fg.id))
-	if dErr != nil || dGate != int(scout.id) || len(dRes.Candidates) != 1 {
-		close(stopPoll)
-		wg.Wait()
-		t.Fatalf("dispatchEdgeDiscover: gate=%d err=%v res=%+v", dGate, dErr, dRes)
-	}
-	mRes, mGate, mErr := s.dispatchEdgeMeasure(ctx, contracts.EdgeMeasureTask{
-		Targets: []contracts.EdgeMeasureTarget{{NodeID: int64(n.ID), CandidateCode: cActive.Code, IP: cActive.Addr, Port: 2053, SNI: "cdn.example.test", Transport: "ws"}},
-	}, int(fg.id))
 	close(stopPoll)
 	wg.Wait()
-	if mErr != nil || mGate != int(scout.id) || len(mRes.Samples) != 1 {
-		t.Fatalf("dispatchEdgeMeasure: gate=%d err=%v res=%+v", mGate, mErr, mRes)
+	if dErr != nil || dGate != int(scout.id) || len(dRes.Candidates) != 1 {
+		t.Fatalf("dispatchEdgeDiscover: gate=%d err=%v res=%+v", dGate, dErr, dRes)
 	}
 
-	// 5. subscription_coverage + probe_bps/probe_why + 新建 CF 节点异步首测 + persistExit kind=node 幂等原位更新
+	// 5. subscription_coverage + 有效直连节点 probe_bps/probe_why（纯 edge 节点屏蔽旧直连结果）+ 新建 CF 节点异步首测 + persistExit kind=node 幂等原位更新
 	if err := s.storeNodeTest(ctx, n.ID, nodeTestResult{
 		At: time.Now().UTC(), Status: "failed", External: "failed", Why: "probe_why_fixture",
 		Binding: func() string { b, _ := s.nodeTestBinding(ctx, n, gRow, nil); return b }(),
@@ -891,9 +931,22 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 		t.Fatal(err)
 	}
 	nDetail := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID), nil, 200)
-	if nDetail["probe_why"] != "probe_why_fixture" || nDetail["subscription_coverage"] == nil {
-		t.Fatalf("missing probe_why or subscription_coverage: %v", nDetail)
+	if nDetail["probe_why"] != "" || nDetail["test"] != nil || nDetail["subscription_coverage"] == nil {
+		t.Fatalf("edge-only node must mask stale direct probe_why/test while keeping subscription_coverage: %v", nDetail)
 	}
+	n = n.Update().SetEdgeMode("edge+direct").SaveX(ctx)
+	if err := s.storeNodeTest(ctx, n.ID, nodeTestResult{
+		At: time.Now().UTC(), Status: "failed", External: "failed", Why: "probe_why_fixture",
+		Binding: func() string { b, _ := s.nodeTestBinding(ctx, n, gRow, nil); return b }(),
+		TCP:     nodeprobe.Check{Status: "failed", Bytes: 32768, LatencyMS: 50},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nDirectDetail := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID), nil, 200)
+	if nDirectDetail["probe_why"] != "probe_why_fixture" || nDirectDetail["probe_bps"] == nil || nDirectDetail["subscription_coverage"] == nil {
+		t.Fatalf("edge+direct non-root node missing probe_why/probe_bps/subscription_coverage: %v", nDirectDetail)
+	}
+	n = n.Update().SetEdgeMode("edge").SaveX(ctx)
 
 	var firstProbed atomic.Bool
 	probeDone := make(chan struct{}, 1)

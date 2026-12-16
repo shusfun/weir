@@ -14,9 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -142,16 +140,28 @@ func TestScoutIsolationCapabilitiesAndProxyBlocks(t *testing.T) {
 	}
 	wantTasks := map[string]int{
 		contracts.TaskEdgeDiscover:     contracts.TaskSchemaVersion(contracts.TaskEdgeDiscover),
-		contracts.TaskEdgeMeasure:      contracts.TaskSchemaVersion(contracts.TaskEdgeMeasure),
+		contracts.TaskNodeProbe:        contracts.TaskSchemaVersion(contracts.TaskNodeProbe),
+		contracts.TaskNodeProbeXray:    contracts.TaskSchemaVersion(contracts.TaskNodeProbeXray),
 		contracts.TaskTraceRead:        contracts.TaskSchemaVersion(contracts.TaskTraceRead),
 		contracts.ActionReleaseReplace: contracts.TaskSchemaVersion(contracts.ActionReleaseReplace),
 	}
 	if !reflect.DeepEqual(caps.Tasks, wantTasks) {
 		t.Fatalf("scout tasks = %+v, want %+v", caps.Tasks, wantTasks)
 	}
-	for _, blockedKind := range []string{
-		contracts.TaskCoreInstall,
+	for _, allowedKind := range []string{
+		contracts.TaskEdgeDiscover,
 		contracts.TaskNodeProbe,
+		contracts.TaskNodeProbeXray,
+		contracts.TaskTraceRead,
+		contracts.ActionReleaseReplace,
+	} {
+		if !isScoutAllowedTask(allowedKind) {
+			t.Fatalf("allowed task %q rejected for scout", allowedKind)
+		}
+	}
+	for _, blockedKind := range []string{
+		"edge.measure",
+		contracts.TaskCoreInstall,
 		contracts.ActionNodeTest,
 		contracts.ActionPanelConfigure,
 		contracts.ActionCoreRestart,
@@ -347,8 +357,8 @@ func TestScoutIsolationCapabilitiesAndProxyBlocks(t *testing.T) {
 	}
 }
 
-func TestScoutEdgeDiscoverAndMeasureEndToEnd(t *testing.T) {
-	// 1. EdgeDiscover 测试：正常 CF-Ray + /cdn-cgi/trace 归桶（零 IP 残留），缺失 CF-Ray，非公网 IP 拦截。
+func TestScoutEdgeDiscoverBrowserUAAndBuckets(t *testing.T) {
+	// EdgeDiscover 测试：浏览器 User-Agent（无 Go-http-client）、正常 CF-Ray + /cdn-cgi/trace 归桶（零 IP 残留）、缺失 CF-Ray、非公网 IP 拦截。
 	xdbDir := t.TempDir()
 	buildTestXDBFile(t, xdbDir, contracts.NetbucketV4Name, false, []xdbSegmentSpec{
 		{start: netip.MustParseAddr("114.114.114.1"), end: netip.MustParseAddr("114.114.114.255"), region: "中国|广东省|深圳市|电信|CN"},
@@ -356,7 +366,12 @@ func TestScoutEdgeDiscoverAndMeasureEndToEnd(t *testing.T) {
 	cache := netbucket.OpenDir(xdbDir)
 	t.Cleanup(func() { _ = cache.Close() })
 
+	var uaMu sync.Mutex
+	var seenUA string
 	goodTLS := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uaMu.Lock()
+		seenUA = r.Header.Get("User-Agent")
+		uaMu.Unlock()
 		w.Header().Set("CF-Ray", "9a8b7c-HKG")
 		_, _ = w.Write([]byte("fl=12f3\nh=" + r.Host + "\nip=114.114.114.5\ncolo=HKG\n"))
 	}))
@@ -379,6 +394,12 @@ func TestScoutEdgeDiscoverAndMeasureEndToEnd(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	uaMu.Lock()
+	gotUA := seenUA
+	uaMu.Unlock()
+	if !strings.Contains(gotUA, "Chrome/") || strings.Contains(strings.ToLower(gotUA), "go-http-client") {
+		t.Fatalf("discover User-Agent = %q, want Chrome browser UA without Go-http-client", gotUA)
 	}
 	if len(discoverRes.Candidates) != 1 {
 		t.Fatalf("expected deduplicated 1 candidate, got %+v", discoverRes.Candidates)
@@ -421,114 +442,6 @@ func TestScoutEdgeDiscoverAndMeasureEndToEnd(t *testing.T) {
 	}
 	if len(nonPubRes.Candidates) != 1 || nonPubRes.Candidates[0].OK || nonPubRes.Candidates[0].Error != "non_public_ip" {
 		t.Fatalf("loopback IP without AllowLoopback must fail with non_public_ip, got %+v", nonPubRes.Candidates)
-	}
-
-	// 2. EdgeMeasure 测试：经模拟 CF 代理 + 真实 edgeFrontService 签名端点测速、错密钥 403、私有 IP 拦截。
-	certDir := t.TempDir()
-	efPool, _ := writeTestCertPair(t, certDir, 12, []string{"probe.example.test"}, nil)
-	efPort := reserveFreeTCPPort(t)
-	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
-	t.Cleanup(ef.Close)
-
-	now := time.Now().UTC()
-	ef.nowFn = func() time.Time { return now }
-	probeSecret := "scout-measure-secret-token"
-	if err := ef.Apply(&contracts.EdgeFrontConfig{
-		ScoutProbeSecret: &contracts.ScoutProbeSecret{
-			KeyID:     "probe-key-1",
-			Secret:    probeSecret,
-			ExpiresAt: now.Add(time.Hour),
-		},
-		Listeners: []contracts.EdgeFrontListener{{
-			Port:   efPort,
-			CertID: 12,
-			SNIs:   []string{"probe.example.test"},
-			Routes: []contracts.EdgeFrontRoute{{
-				NodeID:        50,
-				CandidateCode: "cf1",
-				PathPrefix:    "/w/50/cf1",
-				Transport:     contracts.EdgeTransportWS,
-				BackendPort:   29997,
-			}},
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// 模拟 CF 边缘在回源响应上附加 CF-Ray 响应头，同时转发 HMAC 签名请求到真实 edgeFrontService。
-	originURL, _ := url.Parse("https://127.0.0.1:" + strconv.Itoa(efPort))
-	rp := httputil.NewSingleHostReverseProxy(originURL)
-	rp.Transport = &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: efPool, ServerName: "probe.example.test"},
-	}
-	rp.ModifyResponse = func(resp *http.Response) error {
-		resp.Header.Set("CF-Ray", "112233-NRT")
-		return nil
-	}
-	cfProxy := httptest.NewTLSServer(rp)
-	t.Cleanup(cfProxy.Close)
-	_, cfPortStr, _ := net.SplitHostPort(strings.TrimPrefix(cfProxy.URL, "https://"))
-	cfPort, _ := strconv.Atoi(cfPortStr)
-
-	measureRes, err := RunEdgeMeasure(t.Context(), contracts.EdgeMeasureTask{
-		Targets: []contracts.EdgeMeasureTarget{
-			{
-				NodeID:        50,
-				CandidateCode: "cf1",
-				IP:            "127.0.0.1",
-				Port:          cfPort,
-				SNI:           "example.com",
-				Transport:     contracts.EdgeTransportWS,
-				ProbeSecret:   probeSecret,
-				DownloadBytes: 64 << 10,
-			},
-			{
-				NodeID:        50,
-				CandidateCode: "cf1",
-				IP:            "127.0.0.1",
-				Port:          efPort,
-				SNI:           "probe.example.test",
-				Transport:     contracts.EdgeTransportWS,
-				ProbeSecret:   "wrong-secret",
-				DownloadBytes: 64 << 10,
-			},
-		},
-	}, ScoutOptions{
-		AllowLoopback: true,
-		TLSConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
-		Now:           func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(measureRes.Samples) != 2 {
-		t.Fatalf("samples = %+v", measureRes.Samples)
-	}
-	okSample := measureRes.Samples[0]
-	if okSample.Status != "ok" || okSample.Colo != "NRT" || okSample.Bytes != 64<<10 || okSample.ProbeBps == nil || *okSample.ProbeBps <= 0 {
-		t.Fatalf("valid measure sample mismatch: %+v", okSample)
-	}
-	badSample := measureRes.Samples[1]
-	if badSample.Status != "failed" || badSample.Stage != "http" || badSample.Error != "http_403" {
-		t.Fatalf("wrong secret sample mismatch: %+v", badSample)
-	}
-
-	nonPubMeasure, err := RunEdgeMeasure(t.Context(), contracts.EdgeMeasureTask{
-		Targets: []contracts.EdgeMeasureTarget{{
-			NodeID:        50,
-			CandidateCode: "cf1",
-			IP:            "127.0.0.1",
-			Port:          efPort,
-			SNI:           "probe.example.test",
-			Transport:     contracts.EdgeTransportWS,
-			ProbeSecret:   probeSecret,
-		}},
-	}, ScoutOptions{AllowLoopback: false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(nonPubMeasure.Samples) != 1 || nonPubMeasure.Samples[0].Error != "non_public_ip" || nonPubMeasure.Samples[0].Stage != "connect" {
-		t.Fatalf("non_public_ip measure mismatch: %+v", nonPubMeasure.Samples)
 	}
 }
 
@@ -654,5 +567,241 @@ func TestScoutRunOnceReportsToCenter(t *testing.T) {
 	gateAgent := &Agent{role: contracts.GateRoleGate}
 	if err := gateAgent.RunScoutOnce(t.Context()); err == nil {
 		t.Fatal("expected gate agent RunScoutOnce to fail")
+	}
+}
+
+func TestScoutWorkerLoopReportsAppliedRevisionAndPacesPoll(t *testing.T) {
+	runScoutLoopCase := func(t *testing.T, replyCfg contracts.GateConfig, failStateOnce bool, wantApplied int64, wantStateCalls int32) {
+		t.Helper()
+		p := newTestHelperPaths(t)
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var mu sync.Mutex
+		var pollTimes []time.Time
+		var pollRevs []int64
+		var stateReports []contracts.GateState
+		var stateCalls atomic.Int32
+		doneCh := make(chan struct{})
+		var doneOnce sync.Once
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		centerSrv := startSignedMockCenter(t, pub, func(w http.ResponseWriter, r *http.Request) bool {
+			switch r.URL.Path {
+			case "/api/v1/agent/poll":
+				var req contracts.AgentPoll
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				mu.Lock()
+				pollTimes = append(pollTimes, time.Now())
+				pollRevs = append(pollRevs, req.ConfigRevision)
+				n := len(pollTimes)
+				mu.Unlock()
+
+				reply := contracts.AgentPollReply{
+					Protocol:          contracts.AgentProtocol,
+					MeterProtocol:     2,
+					HeartbeatProtocol: contracts.HeartbeatProtocol,
+				}
+				if req.ConfigRevision != replyCfg.Revision || n == 1 {
+					cfgCopy := replyCfg
+					reply.Config = &cfgCopy
+				}
+				if n >= 2 && (!failStateOnce || n >= 3) {
+					doneOnce.Do(func() { close(doneCh) })
+				}
+				_ = json.NewEncoder(w).Encode(reply)
+				return true
+			case "/api/v1/agent/state":
+				var st contracts.GateState
+				_ = json.NewDecoder(r.Body).Decode(&st)
+				callNum := stateCalls.Add(1)
+				if failStateOnce && callNum == 1 {
+					w.WriteHeader(http.StatusInternalServerError)
+					return true
+				}
+				mu.Lock()
+				stateReports = append(stateReports, st)
+				mu.Unlock()
+				w.WriteHeader(http.StatusOK)
+				return true
+			default:
+				return false
+			}
+		})
+		caPath := writeServerLeafCAFile(t, t.TempDir(), centerSrv)
+		if err := saveStoredConfig(p.Config, storedConfig{
+			Center:     centerSrv.URL,
+			GateID:     101,
+			PrivateKey: base64.StdEncoding.EncodeToString(priv),
+			CAFile:     caPath,
+			Role:       contracts.GateRoleScout,
+		}, ""); err != nil {
+			t.Fatal(err)
+		}
+
+		a, err := NewAgent(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loopDone := make(chan struct{})
+		go func() {
+			defer close(loopDone)
+			a.workerLoop(ctx)
+		}()
+
+		select {
+		case <-doneCh:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for scout workerLoop polls")
+		}
+		cancel()
+		<-loopDone
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(pollTimes) < 2 {
+			t.Fatalf("expected >= 2 polls, got %d", len(pollTimes))
+		}
+		if gap := pollTimes[1].Sub(pollTimes[0]); gap < 800*time.Millisecond {
+			t.Fatalf("scout workerLoop tight poll detected: gap=%v (<800ms)", gap)
+		}
+		if stateCalls.Load() != wantStateCalls {
+			t.Fatalf("POST /agent/state calls = %d, want %d", stateCalls.Load(), wantStateCalls)
+		}
+		if wantApplied > 0 {
+			if len(stateReports) != 1 || stateReports[0].AppliedRevision != wantApplied {
+				t.Fatalf("stateReports = %+v, want AppliedRevision=%d", stateReports, wantApplied)
+			}
+			lastRev := pollRevs[len(pollRevs)-1]
+			if lastRev != wantApplied {
+				t.Fatalf("subsequent poll ConfigRevision = %d, want %d", lastRev, wantApplied)
+			}
+		} else if pollRevs[1] != 0 {
+			t.Fatalf("ignored config unexpectedly advanced ConfigRevision to %d", pollRevs[1])
+		}
+		persisted := loadState(filepath.Join(p.Data, "state.json"))
+		if persisted.Applied != wantApplied {
+			t.Fatalf("persisted state.Applied = %d, want %d", persisted.Applied, wantApplied)
+		}
+	}
+
+	t.Run("empty_config_reports_once_persists_and_paces", func(t *testing.T) {
+		runScoutLoopCase(t, contracts.GateConfig{
+			Revision: 5,
+			Inbounds: []contracts.Inbound{},
+			Budgets:  map[string]contracts.GateBudget{},
+			Meta:     map[string]string{"role": contracts.GateRoleScout},
+		}, false, 5, 1)
+	})
+
+	t.Run("state_failure_retries_without_tight_loop_then_advances", func(t *testing.T) {
+		runScoutLoopCase(t, contracts.GateConfig{
+			Revision: 6,
+			Inbounds: []contracts.Inbound{},
+			Meta:     map[string]string{"role": contracts.GateRoleScout},
+		}, true, 6, 2)
+	})
+
+	t.Run("non_empty_proxy_config_ignored_and_paces", func(t *testing.T) {
+		runScoutLoopCase(t, contracts.GateConfig{
+			Revision: 7,
+			Inbounds: []contracts.Inbound{{ID: 1, Tag: "in1", Kernel: "xray", Protocol: "vless", Port: 443, Network: "ws", Security: "none"}},
+		}, false, 0, 0)
+	})
+}
+
+func TestScoutEnsureKernelsWithoutHelper(t *testing.T) {
+	if dp := DefaultScoutPaths(); strings.TrimSpace(dp.KernelsDir) == "" || filepath.Base(dp.KernelsDir) != "kernels" {
+		t.Fatalf("DefaultScoutPaths().KernelsDir invalid: %+v", dp)
+	}
+
+	p := newTestHelperPaths(t)
+	if err := os.RemoveAll(p.KernelsDir); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	kernelPayload := []byte("mock-mihomo-scout-binary-payload")
+	sumRaw := sha256.Sum256(kernelPayload)
+	kernelSHA := hex.EncodeToString(sumRaw[:])
+
+	var helperCalls atomic.Int32
+	helperSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		helperCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(helperSrv.Close)
+
+	var kernelDownloads atomic.Int32
+	centerSrv := startSignedMockCenter(t, pub, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/agent/kernels/mihomo/1.0.0" {
+			kernelDownloads.Add(1)
+			http.ServeContent(w, r, "mihomo", time.Now(), bytes.NewReader(kernelPayload))
+			return true
+		}
+		return false
+	})
+	caPath := writeServerLeafCAFile(t, t.TempDir(), centerSrv)
+
+	if err := saveStoredConfig(p.Config, storedConfig{
+		Center:     centerSrv.URL,
+		GateID:     102,
+		PrivateKey: base64.StdEncoding.EncodeToString(priv),
+		CAFile:     caPath,
+		Role:       contracts.GateRoleScout,
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := NewAgent(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.helper = &helperClient{http: &http.Client{Transport: helperTestTransport{url: helperSrv.URL, base: http.DefaultTransport}}}
+
+	if got := a.kernelsDir(); got != p.KernelsDir {
+		t.Fatalf("kernelsDir() = %q, want %q", got, p.KernelsDir)
+	}
+	emptyKernelsAgent := &Agent{P: Paths{Data: p.Data}}
+	if got, want := emptyKernelsAgent.kernelsDir(), filepath.Join(p.Data, "kernels"); got != want {
+		t.Fatalf("kernelsDir() fallback = %q, want %q", got, want)
+	}
+
+	cfg := contracts.GateConfig{
+		Kernels: map[string]contracts.Kernel{
+			"mihomo": {Version: "1.0.0", SHA256: kernelSHA},
+		},
+	}
+	if err := a.ensureKernels(t.Context(), cfg); err != nil {
+		t.Fatalf("ensureKernels failed: %v", err)
+	}
+	if helperCalls.Load() != 0 {
+		t.Fatalf("scout ensureKernels called helper %d times, want 0", helperCalls.Load())
+	}
+	if kernelDownloads.Load() != 1 {
+		t.Fatalf("kernelDownloads = %d, want 1", kernelDownloads.Load())
+	}
+	installedPath := filepath.Join(a.kernelsDir(), "mihomo-1.0.0")
+	gotBytes, err := os.ReadFile(installedPath)
+	if err != nil {
+		t.Fatalf("installed kernel missing at %s: %v", installedPath, err)
+	}
+	if !bytes.Equal(gotBytes, kernelPayload) {
+		t.Fatalf("installed kernel content mismatch")
+	}
+
+	// 二次调用命中已安装内核校验，不应重复下载也不应调用 helper。
+	if err := a.ensureKernels(t.Context(), cfg); err != nil {
+		t.Fatalf("second ensureKernels failed: %v", err)
+	}
+	if kernelDownloads.Load() != 1 || helperCalls.Load() != 0 {
+		t.Fatalf("expected cached kernel hit without redownload/helper: downloads=%d helper=%d", kernelDownloads.Load(), helperCalls.Load())
 	}
 }

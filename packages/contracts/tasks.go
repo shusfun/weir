@@ -30,7 +30,6 @@ const (
 	TaskNodeProbeXray     = "node.probe.xray"
 	TaskSubscriptionProbe = "subscription.probe"
 	TaskEdgeDiscover      = "edge.discover"
-	TaskEdgeMeasure       = "edge.measure"
 )
 
 type TaskError struct {
@@ -289,9 +288,6 @@ func ValidateTaskPayload(kind string, version int, raw json.RawMessage) error {
 		}
 	}
 	if req, ok := v.(*EdgeDiscoverTask); ok {
-		return req.Validate()
-	}
-	if req, ok := v.(*EdgeMeasureTask); ok {
 		return req.Validate()
 	}
 	if req, ok := v.(*ReleaseTarget); ok {

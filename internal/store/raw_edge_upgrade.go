@@ -7,14 +7,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/shusfun/weir/packages/contracts"
 )
 
-// 本文件承载 v0.1.45 -> v0.1.47 升级所需的历史结构清理与数据回填：
-// 1. 跨 SQLite / PostgreSQL 查询系统目录探测已从 Ent schema 移除的历史列（edge_entry_id、edge_pools.entries）；
-// 2. 在 Atlas 重建唯一索引前合并重复 rate_samples 与清理重复 edge 凭据，在 Atlas 建表后回填 edge_candidates 并删除遗留索引与列。
+// 本文件承载 v0.1.45 -> v0.1.48 升级所需的历史结构清理与数据回填：
+// 1. 跨 SQLite / PostgreSQL 查询系统目录探测已从 Ent schema 移除的历史列（edge_entry_id、edge_pools.entries、edge_pools.shadow_min_users）；
+// 2. 在 Atlas 重建唯一索引前合并重复 rate_samples 与清理重复 edge 凭据，在 Atlas 建表后回填 edge_candidates、复制 shadow_min_users 到 min_users，并删除遗留索引、旧列与 scout probe secret 残留行。
 // Ent 模型与 Atlas 默认保留旧列的策略均无法表达上述操作，故按仓库约定集中在本 raw SQL 文件中。
 
 const upgradeSQLBatchSize = 500
@@ -188,6 +191,8 @@ func parseAtStringKey(raw string) string {
 		time.RFC3339,
 		"2006-01-02 15:04:05.999999999-07:00",
 		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05.999999999 -0700",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02 15:04:05",
 	} {
@@ -195,7 +200,7 @@ func parseAtStringKey(raw string) string {
 			return t.UTC().Format(time.RFC3339Nano)
 		}
 	}
-	return s
+	return raw
 }
 
 // migrateRateSampleDedup 在 Atlas 重建 4 列唯一索引 (user_id, node_id, chain_id, at) 前合并冲突分钟采样，
@@ -215,7 +220,18 @@ func (s *Store) migrateRateSampleDedup(ctx context.Context) error {
 		return tx.Commit()
 	}
 
-	rows, err := tx.QueryContext(ctx, `
+	dupQuery := `
+		SELECT r.id, r.user_id, r.node_id, r.chain_id, r.at, r.bytes, r.seconds
+		FROM rate_samples r
+		INNER JOIN (
+			SELECT user_id, node_id, chain_id
+			FROM rate_samples
+			GROUP BY user_id, node_id, chain_id
+			HAVING COUNT(*) > 1
+		) d ON r.user_id = d.user_id AND r.node_id = d.node_id AND r.chain_id = d.chain_id
+		ORDER BY r.user_id ASC, r.node_id ASC, r.chain_id ASC, r.id ASC`
+	if s.Driver == DriverPostgres {
+		dupQuery = `
 		SELECT r.id, r.user_id, r.node_id, r.chain_id, r.at, r.bytes, r.seconds
 		FROM rate_samples r
 		INNER JOIN (
@@ -224,7 +240,10 @@ func (s *Store) migrateRateSampleDedup(ctx context.Context) error {
 			GROUP BY user_id, node_id, chain_id, at
 			HAVING COUNT(*) > 1
 		) d ON r.user_id = d.user_id AND r.node_id = d.node_id AND r.chain_id = d.chain_id AND r.at = d.at
-		ORDER BY r.id ASC`)
+		ORDER BY r.user_id ASC, r.node_id ASC, r.chain_id ASC, r.id ASC`
+	}
+
+	rows, err := tx.QueryContext(ctx, dupQuery)
 	if err != nil {
 		return err
 	}
@@ -275,8 +294,20 @@ func (s *Store) migrateRateSampleDedup(ctx context.Context) error {
 		var totalBytes int64
 		var totalSeconds float64
 		for i, item := range items {
+			if item.bytes < 0 {
+				return fmt.Errorf("negative bytes %d in rate_samples row %d", item.bytes, item.id)
+			}
+			if item.bytes > math.MaxInt64-totalBytes {
+				return fmt.Errorf("bytes overflow merging rate_samples group %+v at row %d", key, item.id)
+			}
+			if math.IsNaN(item.seconds) || math.IsInf(item.seconds, 0) || item.seconds < 0 {
+				return fmt.Errorf("invalid seconds %v in rate_samples row %d", item.seconds, item.id)
+			}
 			totalBytes += item.bytes
 			totalSeconds += item.seconds
+			if math.IsNaN(totalSeconds) || math.IsInf(totalSeconds, 0) {
+				return fmt.Errorf("seconds overflow merging rate_samples group %+v at row %d", key, item.id)
+			}
 			if i > 0 {
 				deleteIDs = append(deleteIDs, item.id)
 			}
@@ -574,6 +605,9 @@ func (s *Store) migrateLegacyEdgePoolEntriesTx(ctx context.Context, tx *sql.Tx) 
 			if existingCodes[poolID] == nil {
 				existingCodes[poolID] = map[string]bool{}
 			}
+			if norm := contracts.NormalizeEdgeAddr(addr); norm != "" {
+				existingAddrs[poolID][norm] = true
+			}
 			existingAddrs[poolID][strings.TrimSpace(addr)] = true
 			existingCodes[poolID][code] = true
 		}
@@ -605,7 +639,7 @@ func (s *Store) migrateLegacyEdgePoolEntriesTx(ctx context.Context, tx *sql.Tx) 
 				existingCodes[p.id] = map[string]bool{}
 			}
 			for idx, entry := range entries {
-				addr := strings.TrimSpace(entry.Addr)
+				addr := contracts.NormalizeEdgeAddr(entry.Addr)
 				if addr == "" || existingAddrs[p.id][addr] {
 					continue
 				}
@@ -617,7 +651,11 @@ func (s *Store) migrateLegacyEdgePoolEntriesTx(ctx context.Context, tx *sql.Tx) 
 				if entry.Enabled {
 					state = "active"
 				}
-				label := trimMaxRunes(strings.TrimSpace(entry.Label), 100)
+				label := strings.TrimSpace(entry.Label)
+				if label == "" {
+					label = addr
+				}
+				label = trimMaxRunes(label, 100)
 				if _, err := tx.ExecContext(ctx, insertSQL,
 					p.id, code, addr, label, state, "migration", "", idx, 0, "", now, now,
 				); err != nil {
@@ -636,4 +674,76 @@ func (s *Store) migrateLegacyEdgePoolEntriesTx(ctx context.Context, tx *sql.Tx) 
 		return fmt.Errorf("drop edge_pools.entries: %w", err)
 	}
 	return nil
+}
+
+// migrateEdgeV0148Upgrade 在 Atlas 阶段后将 edge_pools.shadow_min_users 的合法值复制到 min_users 并删除旧列
+// （SQLite 重建表结构与 Atlas 对齐，防止二次启动重复重建），并清理遗留的 scout probe secret 资源行。
+func (s *Store) migrateEdgeV0148Upgrade(ctx context.Context) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	poolsExist, err := tableExists(ctx, tx, s.Driver, "edge_pools")
+	if err != nil {
+		return err
+	}
+	if poolsExist {
+		hasShadowMinUsers, err := columnExists(ctx, tx, s.Driver, "edge_pools", "shadow_min_users")
+		if err != nil {
+			return err
+		}
+		if hasShadowMinUsers {
+			if _, err := tx.ExecContext(ctx, `UPDATE edge_pools SET min_users = shadow_min_users WHERE shadow_min_users IS NOT NULL AND shadow_min_users >= 1 AND shadow_min_users <= 100`); err != nil {
+				return fmt.Errorf("copy edge_pools.shadow_min_users to min_users: %w", err)
+			}
+			if err := dropColumnIndexes(ctx, tx, s.Driver, "edge_pools", "shadow_min_users"); err != nil {
+				return err
+			}
+			if s.Driver == DriverPostgres {
+				if _, err := tx.ExecContext(ctx, `ALTER TABLE edge_pools DROP COLUMN shadow_min_users`); err != nil {
+					return fmt.Errorf("drop edge_pools.shadow_min_users: %w", err)
+				}
+			} else {
+				sqliteRebuild := []string{
+					`CREATE TABLE edge_pools_v0148_tmp (
+						id integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+						name text NOT NULL,
+						revision integer NOT NULL DEFAULT 1,
+						position integer NOT NULL DEFAULT 0,
+						top_k integer NOT NULL DEFAULT 3,
+						explore_ratio_pct integer NOT NULL DEFAULT 10,
+						min_users integer NOT NULL DEFAULT 3,
+						min_goodput_bps integer NOT NULL DEFAULT 0,
+						auto_promote bool NOT NULL DEFAULT true,
+						auto_quarantine bool NOT NULL DEFAULT true,
+						created_at datetime NOT NULL,
+						updated_at datetime NOT NULL
+					)`,
+					`INSERT INTO edge_pools_v0148_tmp (id, name, revision, position, top_k, explore_ratio_pct, min_users, min_goodput_bps, auto_promote, auto_quarantine, created_at, updated_at) SELECT id, name, revision, position, top_k, explore_ratio_pct, min_users, min_goodput_bps, auto_promote, auto_quarantine, created_at, updated_at FROM edge_pools`,
+					`DROP TABLE edge_pools`,
+					`ALTER TABLE edge_pools_v0148_tmp RENAME TO edge_pools`,
+					`CREATE UNIQUE INDEX IF NOT EXISTS edge_pools_name_key ON edge_pools (name)`,
+				}
+				for _, q := range sqliteRebuild {
+					if _, err := tx.ExecContext(ctx, q); err != nil {
+						return fmt.Errorf("rebuild sqlite edge_pools without shadow_min_users: %w", err)
+					}
+				}
+			}
+		}
+	}
+
+	resExist, err := tableExists(ctx, tx, s.Driver, "resources")
+	if err != nil {
+		return err
+	}
+	if resExist {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM resources WHERE kind IN ('scout-probe-secret', 'scout_probe_secret')`); err != nil {
+			return fmt.Errorf("delete legacy scout probe secrets: %w", err)
+		}
+	}
+
+	return tx.Commit()
 }

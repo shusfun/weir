@@ -79,6 +79,11 @@ func DistinctUsers(v int) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldDistinctUsers, v))
 }
 
+// KAnonReady applies equality check predicate on the "k_anon_ready" field. It's identical to KAnonReadyEQ.
+func KAnonReady(v bool) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldKAnonReady, v))
+}
+
 // ActiveClientHours applies equality check predicate on the "active_client_hours" field. It's identical to ActiveClientHoursEQ.
 func ActiveClientHours(v int) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldActiveClientHours, v))
@@ -87,6 +92,11 @@ func ActiveClientHours(v int) predicate.EdgeScore {
 // HitClientHours applies equality check predicate on the "hit_client_hours" field. It's identical to HitClientHoursEQ.
 func HitClientHours(v int) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldHitClientHours, v))
+}
+
+// TrafficConns applies equality check predicate on the "traffic_conns" field. It's identical to TrafficConnsEQ.
+func TrafficConns(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldTrafficConns, v))
 }
 
 // Reachability applies equality check predicate on the "reachability" field. It's identical to ReachabilityEQ.
@@ -99,9 +109,29 @@ func GoodputP50Bps(v float64) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldGoodputP50Bps, v))
 }
 
+// LowGoodputRatio applies equality check predicate on the "low_goodput_ratio" field. It's identical to LowGoodputRatioEQ.
+func LowGoodputRatio(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldLowGoodputRatio, v))
+}
+
 // ErrRate applies equality check predicate on the "err_rate" field. It's identical to ErrRateEQ.
 func ErrRate(v float64) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldErrRate, v))
+}
+
+// LocalProbeOkRate applies equality check predicate on the "local_probe_ok_rate" field. It's identical to LocalProbeOkRateEQ.
+func LocalProbeOkRate(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeGoodputBps applies equality check predicate on the "local_probe_goodput_bps" field. It's identical to LocalProbeGoodputBpsEQ.
+func LocalProbeGoodputBps(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldLocalProbeGoodputBps, v))
+}
+
+// OriginCheckOk applies equality check predicate on the "origin_check_ok" field. It's identical to OriginCheckOkEQ.
+func OriginCheckOk(v bool) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldOriginCheckOk, v))
 }
 
 // CompositeScore applies equality check predicate on the "composite_score" field. It's identical to CompositeScoreEQ.
@@ -389,6 +419,16 @@ func DistinctUsersLTE(v int) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldLTE(FieldDistinctUsers, v))
 }
 
+// KAnonReadyEQ applies the EQ predicate on the "k_anon_ready" field.
+func KAnonReadyEQ(v bool) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldKAnonReady, v))
+}
+
+// KAnonReadyNEQ applies the NEQ predicate on the "k_anon_ready" field.
+func KAnonReadyNEQ(v bool) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNEQ(FieldKAnonReady, v))
+}
+
 // ActiveClientHoursEQ applies the EQ predicate on the "active_client_hours" field.
 func ActiveClientHoursEQ(v int) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldActiveClientHours, v))
@@ -467,6 +507,46 @@ func HitClientHoursLT(v int) predicate.EdgeScore {
 // HitClientHoursLTE applies the LTE predicate on the "hit_client_hours" field.
 func HitClientHoursLTE(v int) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldLTE(FieldHitClientHours, v))
+}
+
+// TrafficConnsEQ applies the EQ predicate on the "traffic_conns" field.
+func TrafficConnsEQ(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldTrafficConns, v))
+}
+
+// TrafficConnsNEQ applies the NEQ predicate on the "traffic_conns" field.
+func TrafficConnsNEQ(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNEQ(FieldTrafficConns, v))
+}
+
+// TrafficConnsIn applies the In predicate on the "traffic_conns" field.
+func TrafficConnsIn(vs ...int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIn(FieldTrafficConns, vs...))
+}
+
+// TrafficConnsNotIn applies the NotIn predicate on the "traffic_conns" field.
+func TrafficConnsNotIn(vs ...int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotIn(FieldTrafficConns, vs...))
+}
+
+// TrafficConnsGT applies the GT predicate on the "traffic_conns" field.
+func TrafficConnsGT(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGT(FieldTrafficConns, v))
+}
+
+// TrafficConnsGTE applies the GTE predicate on the "traffic_conns" field.
+func TrafficConnsGTE(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGTE(FieldTrafficConns, v))
+}
+
+// TrafficConnsLT applies the LT predicate on the "traffic_conns" field.
+func TrafficConnsLT(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLT(FieldTrafficConns, v))
+}
+
+// TrafficConnsLTE applies the LTE predicate on the "traffic_conns" field.
+func TrafficConnsLTE(v int64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLTE(FieldTrafficConns, v))
 }
 
 // ReachabilityEQ applies the EQ predicate on the "reachability" field.
@@ -569,6 +649,56 @@ func GoodputP50BpsNotNil() predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldNotNull(FieldGoodputP50Bps))
 }
 
+// LowGoodputRatioEQ applies the EQ predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioEQ(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldLowGoodputRatio, v))
+}
+
+// LowGoodputRatioNEQ applies the NEQ predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioNEQ(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNEQ(FieldLowGoodputRatio, v))
+}
+
+// LowGoodputRatioIn applies the In predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioIn(vs ...float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIn(FieldLowGoodputRatio, vs...))
+}
+
+// LowGoodputRatioNotIn applies the NotIn predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioNotIn(vs ...float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotIn(FieldLowGoodputRatio, vs...))
+}
+
+// LowGoodputRatioGT applies the GT predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioGT(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGT(FieldLowGoodputRatio, v))
+}
+
+// LowGoodputRatioGTE applies the GTE predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioGTE(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGTE(FieldLowGoodputRatio, v))
+}
+
+// LowGoodputRatioLT applies the LT predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioLT(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLT(FieldLowGoodputRatio, v))
+}
+
+// LowGoodputRatioLTE applies the LTE predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioLTE(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLTE(FieldLowGoodputRatio, v))
+}
+
+// LowGoodputRatioIsNil applies the IsNil predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioIsNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIsNull(FieldLowGoodputRatio))
+}
+
+// LowGoodputRatioNotNil applies the NotNil predicate on the "low_goodput_ratio" field.
+func LowGoodputRatioNotNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotNull(FieldLowGoodputRatio))
+}
+
 // ErrRateEQ applies the EQ predicate on the "err_rate" field.
 func ErrRateEQ(v float64) predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldEQ(FieldErrRate, v))
@@ -617,6 +747,126 @@ func ErrRateIsNil() predicate.EdgeScore {
 // ErrRateNotNil applies the NotNil predicate on the "err_rate" field.
 func ErrRateNotNil() predicate.EdgeScore {
 	return predicate.EdgeScore(sql.FieldNotNull(FieldErrRate))
+}
+
+// LocalProbeOkRateEQ applies the EQ predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateEQ(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeOkRateNEQ applies the NEQ predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateNEQ(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNEQ(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeOkRateIn applies the In predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateIn(vs ...float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIn(FieldLocalProbeOkRate, vs...))
+}
+
+// LocalProbeOkRateNotIn applies the NotIn predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateNotIn(vs ...float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotIn(FieldLocalProbeOkRate, vs...))
+}
+
+// LocalProbeOkRateGT applies the GT predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateGT(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGT(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeOkRateGTE applies the GTE predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateGTE(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGTE(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeOkRateLT applies the LT predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateLT(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLT(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeOkRateLTE applies the LTE predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateLTE(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLTE(FieldLocalProbeOkRate, v))
+}
+
+// LocalProbeOkRateIsNil applies the IsNil predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateIsNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIsNull(FieldLocalProbeOkRate))
+}
+
+// LocalProbeOkRateNotNil applies the NotNil predicate on the "local_probe_ok_rate" field.
+func LocalProbeOkRateNotNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotNull(FieldLocalProbeOkRate))
+}
+
+// LocalProbeGoodputBpsEQ applies the EQ predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsEQ(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldLocalProbeGoodputBps, v))
+}
+
+// LocalProbeGoodputBpsNEQ applies the NEQ predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsNEQ(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNEQ(FieldLocalProbeGoodputBps, v))
+}
+
+// LocalProbeGoodputBpsIn applies the In predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsIn(vs ...float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIn(FieldLocalProbeGoodputBps, vs...))
+}
+
+// LocalProbeGoodputBpsNotIn applies the NotIn predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsNotIn(vs ...float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotIn(FieldLocalProbeGoodputBps, vs...))
+}
+
+// LocalProbeGoodputBpsGT applies the GT predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsGT(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGT(FieldLocalProbeGoodputBps, v))
+}
+
+// LocalProbeGoodputBpsGTE applies the GTE predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsGTE(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldGTE(FieldLocalProbeGoodputBps, v))
+}
+
+// LocalProbeGoodputBpsLT applies the LT predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsLT(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLT(FieldLocalProbeGoodputBps, v))
+}
+
+// LocalProbeGoodputBpsLTE applies the LTE predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsLTE(v float64) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldLTE(FieldLocalProbeGoodputBps, v))
+}
+
+// LocalProbeGoodputBpsIsNil applies the IsNil predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsIsNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIsNull(FieldLocalProbeGoodputBps))
+}
+
+// LocalProbeGoodputBpsNotNil applies the NotNil predicate on the "local_probe_goodput_bps" field.
+func LocalProbeGoodputBpsNotNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotNull(FieldLocalProbeGoodputBps))
+}
+
+// OriginCheckOkEQ applies the EQ predicate on the "origin_check_ok" field.
+func OriginCheckOkEQ(v bool) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldEQ(FieldOriginCheckOk, v))
+}
+
+// OriginCheckOkNEQ applies the NEQ predicate on the "origin_check_ok" field.
+func OriginCheckOkNEQ(v bool) predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNEQ(FieldOriginCheckOk, v))
+}
+
+// OriginCheckOkIsNil applies the IsNil predicate on the "origin_check_ok" field.
+func OriginCheckOkIsNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldIsNull(FieldOriginCheckOk))
+}
+
+// OriginCheckOkNotNil applies the NotNil predicate on the "origin_check_ok" field.
+func OriginCheckOkNotNil() predicate.EdgeScore {
+	return predicate.EdgeScore(sql.FieldNotNull(FieldOriginCheckOk))
 }
 
 // CompositeScoreEQ applies the EQ predicate on the "composite_score" field.

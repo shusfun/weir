@@ -39,6 +39,9 @@ type EdgeObsRollup func(*sql.Selector)
 // EdgePool is the predicate function for edgepool builders.
 type EdgePool func(*sql.Selector)
 
+// EdgeProbeSample is the predicate function for edgeprobesample builders.
+type EdgeProbeSample func(*sql.Selector)
+
 // EdgeScore is the predicate function for edgescore builders.
 type EdgeScore func(*sql.Selector)
 

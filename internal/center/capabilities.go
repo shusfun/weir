@@ -150,6 +150,9 @@ func (s *Server) checkArgs(ctx context.Context, p *planCtx, params []Param, args
 		known[pa.Key] = pa
 	}
 	for k := range args {
+		if k == "shadow_min_users" {
+			return newEdgeGuardErr("legacy_draft_schema_outdated", "参数 shadow_min_users 已废弃，请改用 min_users 重新生成草稿")
+		}
 		if _, ok := known[k]; !ok {
 			return fmt.Errorf("不认识的参数 %s", k)
 		}

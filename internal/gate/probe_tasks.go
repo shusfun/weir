@@ -47,7 +47,7 @@ func (a *Agent) probeTask(ctx context.Context, task contracts.Task) (json.RawMes
 	}
 	finish := beginTaskStage(ctx, "node.probe", "gate.probeTask")
 	defer func() { finish(err) }()
-	bin := filepath.Join(a.P.KernelsDir, kernel+"-"+k.Version)
+	bin := filepath.Join(a.kernelsDir(), kernel+"-"+k.Version)
 	if task.Kind == contracts.TaskNodeProbe || task.Kind == contracts.TaskNodeProbeXray {
 		result, e := nodeprobe.Run(ctx, nodeprobe.Options{Binary: bin, Run: d.Run, Check: d.Check, Client: node.Client, UDP: node.UDP, Target: node.Credentials.URL, Token: node.Credentials.Authorization, PublicOnly: true})
 		// A failed connectivity check is a valid result, distinct from a failed

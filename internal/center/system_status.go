@@ -159,7 +159,7 @@ func (s *Server) systemStatus(c *gin.Context) {
 		failInternal(c, 503, "system_status_unavailable", err)
 		return
 	}
-	c.JSON(200, gin.H{"observed_at": now, "center": gin.H{"environment": diagnosticEnvironment(), "host": host}, "gates": items, "dsh": dsh, "laya": s.centerLayaHealth(ctx, now), "worker_policy_revision": policy.Revision})
+	c.JSON(200, gin.H{"observed_at": now, "center": gin.H{"environment": diagnosticEnvironment(), "host": host}, "gates": items, "dsh": dsh, "laya": s.centerLayaHealth(ctx, now), "netbucket": s.netbucketStatus(), "worker_policy_revision": policy.Revision})
 }
 
 func (s *Server) dshHealth(ctx context.Context, now time.Time) (gin.H, error) {

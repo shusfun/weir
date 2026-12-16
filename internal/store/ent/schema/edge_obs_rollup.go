@@ -20,6 +20,7 @@ func (EdgeObsRollup) Fields() []ent.Field {
 		field.Time("hour_at"),
 		field.Int64("hc_hits").Default(0),
 		field.Int64("traffic_conns").Default(0),
+		field.Int64("low_goodput_conns").Default(0),
 		field.Int64("bytes_down").Default(0),
 		field.Int64("duration_ms").Default(0),
 		field.Int64("err_count").Default(0),

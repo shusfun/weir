@@ -142,7 +142,8 @@ export type EdgeCandidateState = "proposed" | "shadow" | "active" | "quarantined
 export interface EdgePoolPolicy {
   top_k: number;
   explore_ratio_pct: number;
-  shadow_min_users: number;
+  min_users: number;
+  min_goodput_bps: number;
   auto_promote: boolean;
   auto_quarantine: boolean;
 }
@@ -176,6 +177,12 @@ export interface NodeEdgeCandidate extends EdgeCandidateDTO {
   composite_score?: number | null;
   distinct_users?: number | null;
   source_bucket_id?: string;
+  k_anon_ready?: boolean | null;
+  traffic_conns?: number | null;
+  low_goodput_ratio?: number | null;
+  local_probe_ok_rate?: number | null;
+  local_probe_goodput_bps?: number | null;
+  origin_check_ok?: boolean | null;
 }
 
 export interface EdgeScoreRow {
@@ -183,13 +190,19 @@ export interface EdgeScoreRow {
   candidate_code: string;
   bucket_id: string;
   source_bucket_id: string;
-  distinct_users: number;
+  distinct_users: number | null;
   active_client_hours: number;
   hit_client_hours: number;
   reachability: number | null;
   goodput_p50_bps: number | null;
   err_rate: number | null;
   composite_score: number | null;
+  k_anon_ready?: boolean | null;
+  traffic_conns?: number | null;
+  low_goodput_ratio?: number | null;
+  local_probe_ok_rate?: number | null;
+  local_probe_goodput_bps?: number | null;
+  origin_check_ok?: boolean | null;
   computed_at?: string;
 }
 

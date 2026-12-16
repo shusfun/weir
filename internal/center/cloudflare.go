@@ -36,7 +36,12 @@ func cfVerifiedKey(plainToken, zoneID string) string {
 	return "cf-verified:" + digest(plainToken+"\x00"+zoneID)
 }
 
-var cfMigratePace = 1500 * time.Millisecond
+var (
+	cfMigratePace         = 1500 * time.Millisecond
+	cfAPIRetryMaxAttempts = 4
+	cfAPIRetryBaseDelay   = 250 * time.Millisecond
+	cfAPIRetryMaxDelay    = 4 * time.Second
+)
 
 type cfAccount struct {
 	Enabled        bool                       `json:"enabled"`
@@ -492,6 +497,45 @@ func (s *Server) cfRequest(ctx context.Context, a cfAccount, method, path string
 	return s.cfAPI(ctx, a.Token, method, "/zones/"+url.PathEscape(a.ZoneID)+"/dns_records"+path, body, result)
 }
 
+func cfRetryDelay(attempt int, retryAfter string) time.Duration {
+	delay := cfAPIRetryBaseDelay
+	if attempt > 0 {
+		for i := 0; i < attempt; i++ {
+			if delay >= cfAPIRetryMaxDelay {
+				delay = cfAPIRetryMaxDelay
+				break
+			}
+			delay *= 2
+		}
+	}
+	if delay > cfAPIRetryMaxDelay {
+		delay = cfAPIRetryMaxDelay
+	}
+	if ra := strings.TrimSpace(retryAfter); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs >= 0 {
+			parsed := time.Duration(secs) * time.Second
+			if parsed > cfAPIRetryMaxDelay {
+				parsed = cfAPIRetryMaxDelay
+			}
+			if parsed > delay {
+				delay = parsed
+			}
+		} else if t, err := http.ParseTime(ra); err == nil {
+			parsed := time.Until(t)
+			if parsed < 0 {
+				parsed = 0
+			}
+			if parsed > cfAPIRetryMaxDelay {
+				parsed = cfAPIRetryMaxDelay
+			}
+			if parsed > delay {
+				delay = parsed
+			}
+		}
+	}
+	return delay
+}
+
 func (s *Server) cfAPI(ctx context.Context, sealed, method, path string, body, result any) error {
 	if sealed == "" {
 		return errCFUnconfigured
@@ -501,45 +545,73 @@ func (s *Server) cfAPI(ctx context.Context, sealed, method, path string, body, r
 		return err
 	}
 	base := firstNonEmpty(s.cfAPIBase, "https://api.cloudflare.com/client/v4")
-	var r io.Reader
+	var rawBody []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		rawBody, err = json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		r = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, r)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
 	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
+	attempts := cfAPIRetryMaxAttempts
+	if attempts < 1 {
+		attempts = 1
 	}
-	defer resp.Body.Close()
-	var payload struct {
-		Success bool            `json:"success"`
-		Result  json.RawMessage `json:"result"`
-		Errors  []struct {
-			Code int `json:"code"`
-		} `json:"errors"`
-	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload)
-	if err != nil || !payload.Success || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		e := &cfAPIError{Status: resp.StatusCode}
-		for _, item := range payload.Errors {
-			e.Codes = append(e.Codes, item.Code)
+	for attempt := 0; attempt < attempts; attempt++ {
+		var r io.Reader
+		if rawBody != nil {
+			r = bytes.NewReader(rawBody)
 		}
-		return e
+		req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, r)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		rawResp, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		retryAfter := resp.Header.Get("Retry-After")
+		statusCode := resp.StatusCode
+		resp.Body.Close()
+		if (statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable) && attempt+1 < attempts {
+			delay := cfRetryDelay(attempt, retryAfter)
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			} else if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		var payload struct {
+			Success bool            `json:"success"`
+			Result  json.RawMessage `json:"result"`
+			Errors  []struct {
+				Code int `json:"code"`
+			} `json:"errors"`
+		}
+		decodeErr := json.Unmarshal(rawResp, &payload)
+		if readErr != nil || decodeErr != nil || !payload.Success || statusCode < 200 || statusCode >= 300 {
+			e := &cfAPIError{Status: statusCode}
+			for _, item := range payload.Errors {
+				e.Codes = append(e.Codes, item.Code)
+			}
+			return e
+		}
+		if result != nil {
+			return json.Unmarshal(payload.Result, result)
+		}
+		return nil
 	}
-	if result != nil {
-		return json.Unmarshal(payload.Result, result)
-	}
-	return nil
+	return &cfAPIError{Status: http.StatusServiceUnavailable}
 }
 
 func (s *Server) cfCreateRecord(ctx context.Context, a cfAccount, r cfRecord) (cfRecord, error) {

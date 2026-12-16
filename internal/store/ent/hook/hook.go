@@ -141,6 +141,18 @@ func (f EdgePoolFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, er
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgePoolMutation", m)
 }
 
+// The EdgeProbeSampleFunc type is an adapter to allow the use of ordinary
+// function as EdgeProbeSample mutator.
+type EdgeProbeSampleFunc func(context.Context, *ent.EdgeProbeSampleMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeProbeSampleFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeProbeSampleMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeProbeSampleMutation", m)
+}
+
 // The EdgeScoreFunc type is an adapter to allow the use of ordinary
 // function as EdgeScore mutator.
 type EdgeScoreFunc func(context.Context, *ent.EdgeScoreMutation) (ent.Value, error)

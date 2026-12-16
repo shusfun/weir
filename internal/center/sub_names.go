@@ -62,23 +62,30 @@ func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *
 	return out, err
 }
 
-func selectActiveEdgeCandidatesForSubscription(
+func selectEdgeCandidatesForSubscription(
 	linkID int,
 	nodeID int,
 	bucketID string,
 	now time.Time,
 	policy contracts.EdgePoolPolicy,
 	activeCands []*ent.EdgeCandidate,
+	shadowCands []*ent.EdgeCandidate,
 	scores map[string]*ent.EdgeScore,
 	globalScores map[string]*ent.EdgeScore,
 ) []*ent.EdgeCandidate {
-	if len(activeCands) == 0 {
+	if len(activeCands) == 0 && len(shadowCands) == 0 {
 		return nil
 	}
+	freshNow := now.UTC()
 	scoreOf := func(code string) (composite float64, reach float64, has bool) {
 		sc := scores[code]
+		if !edgeScoreFreshAt(sc, freshNow) {
+			sc = nil
+		}
 		if sc == nil {
-			sc = globalScores[code]
+			if candGlobal := globalScores[code]; edgeScoreFreshAt(candGlobal, freshNow) {
+				sc = candGlobal
+			}
 		}
 		if sc != nil && sc.CompositeScore != nil {
 			r := 0.0
@@ -89,58 +96,75 @@ func selectActiveEdgeCandidatesForSubscription(
 		}
 		return 0, 0, false
 	}
-	sorted := slices.Clone(activeCands)
-	slices.SortStableFunc(sorted, func(a, b *ent.EdgeCandidate) int {
-		ca, ra, ha := scoreOf(a.Code)
-		cb, rb, hb := scoreOf(b.Code)
-		if ha != hb {
+	sortCandidates := func(cands []*ent.EdgeCandidate) []*ent.EdgeCandidate {
+		sorted := slices.Clone(cands)
+		slices.SortStableFunc(sorted, func(a, b *ent.EdgeCandidate) int {
+			ca, ra, ha := scoreOf(a.Code)
+			cb, rb, hb := scoreOf(b.Code)
+			if ha != hb {
+				if ha {
+					return -1
+				}
+				return 1
+			}
 			if ha {
-				return -1
+				if c := cmp.Compare(cb, ca); c != 0 {
+					return c
+				}
+				if c := cmp.Compare(rb, ra); c != 0 {
+					return c
+				}
 			}
-			return 1
-		}
-		if ha {
-			if c := cmp.Compare(cb, ca); c != 0 {
+			if c := cmp.Compare(a.Priority, b.Priority); c != 0 {
 				return c
 			}
-			if c := cmp.Compare(rb, ra); c != 0 {
-				return c
-			}
-		}
-		if c := cmp.Compare(a.Priority, b.Priority); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
+			return cmp.Compare(a.ID, b.ID)
+		})
+		return sorted
+	}
+	sortedActive := sortCandidates(activeCands)
 	topK := policy.TopK
 	if topK <= 0 {
 		topK = contracts.DefaultEdgePoolPolicy().TopK
 	}
-	if topK > len(sorted) {
-		topK = len(sorted)
-	}
-	selected := slices.Clone(sorted[:topK])
-	rest := sorted[topK:]
-	if len(rest) == 0 || policy.ExploreRatioPct <= 0 {
+	actualTopK := min(topK, len(sortedActive))
+	// TopK 严格只从 active 候选选取；shadow 只能进入探索槽位，严禁越权替补 TopK。
+	selected := slices.Clone(sortedActive[:actualTopK])
+	restActive := sortedActive[actualTopK:]
+	if policy.ExploreRatioPct <= 0 {
 		return selected
 	}
 	h := fnv.New64a()
 	fmt.Fprintf(h, "%d:%d:%s:%d", linkID, nodeID, bucketID, now.UTC().Truncate(time.Hour).Unix())
 	hashVal := h.Sum64()
-	scaled := topK * policy.ExploreRatioPct
+	scaled := actualTopK * policy.ExploreRatioPct
 	slots := scaled / 100
 	if int(hashVal%100) < scaled%100 {
 		slots++
 	}
-	if slots > len(rest) {
-		slots = len(rest)
+	forcedShadowExplore := false
+	if policy.MinUsers == 1 && policy.ExploreRatioPct > 0 && len(shadowCands) > 0 && slots == 0 {
+		slots = 1
+		forcedShadowExplore = true
 	}
 	if slots <= 0 {
 		return selected
 	}
-	start := int((hashVal / 100) % uint64(len(rest)))
+	sortedShadow := sortCandidates(shadowCands)
+	if forcedShadowExplore {
+		pick := int((hashVal / 100) % uint64(len(sortedShadow)))
+		return append(selected, sortedShadow[pick])
+	}
+	explorePool := append(slices.Clone(restActive), sortedShadow...)
+	if len(explorePool) == 0 {
+		return selected
+	}
+	if slots > len(explorePool) {
+		slots = len(explorePool)
+	}
+	start := int((hashVal / 100) % uint64(len(explorePool)))
 	for i := 0; i < slots; i++ {
-		selected = append(selected, rest[(start+i)%len(rest)])
+		selected = append(selected, explorePool[(start+i)%len(explorePool)])
 	}
 	return selected
 }
@@ -184,6 +208,8 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			edgeNodeIDs = append(edgeNodeIDs, n.ID)
 		}
 	}
+	now := time.Now()
+	nowUTC := now.UTC()
 	scoresByNodeBucket := map[int]map[string]*ent.EdgeScore{}
 	scoresByNodeGlobal := map[int]map[string]*ent.EdgeScore{}
 	if len(edgeNodeIDs) > 0 {
@@ -192,7 +218,11 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			buckets = append(buckets, bucketID)
 		}
 		scoreRows, err := s.Store.Ent.EdgeScore.Query().
-			Where(edgescore.NodeIDIn(edgeNodeIDs...), edgescore.BucketIDIn(buckets...)).
+			Where(
+				edgescore.NodeIDIn(edgeNodeIDs...),
+				edgescore.BucketIDIn(buckets...),
+				edgescore.ComputedAtGTE(nowUTC.Add(-edgeScoreMaxAge)),
+			).
 			All(ctx)
 		if err != nil {
 			return nil, "", err
@@ -213,7 +243,6 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 		}
 	}
 
-	now := time.Now()
 	out := []subscriptionEntry{}
 	pools := map[int]*ent.EdgePool{}
 	poolCands := map[int][]*ent.EdgeCandidate{}
@@ -303,7 +332,6 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			return item
 		}
 
-		mode := effectiveEdgeMode(n.EdgeMode)
 		if !hasNodeEdgePool(n) {
 			out = append(out, makeEntry(g.PublicHost, baseRef, nil, false, 0))
 			continue
@@ -322,7 +350,7 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 				}
 			}
 		}
-		if mode == "edge+direct" {
+		if nodeHasEffectiveDirectRoute(n) {
 			out = append(out, makeEntry(g.PublicHost, baseRef, nil, false, 0))
 		}
 		if pool == nil {
@@ -337,12 +365,9 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 				shadowCands = append(shadowCands, cd)
 			}
 		}
-		chosen := selectActiveEdgeCandidatesForSubscription(l.ID, n.ID, bucketID, now, edgePoolPolicyFromEnt(pool), activeCands, scoresByNodeBucket[n.ID], scoresByNodeGlobal[n.ID])
+		chosen := selectEdgeCandidatesForSubscription(l.ID, n.ID, bucketID, now, edgePoolPolicyFromEnt(pool), activeCands, shadowCands, scoresByNodeBucket[n.ID], scoresByNodeGlobal[n.ID])
 		for idx, cd := range chosen {
 			out = append(out, makeEntry(cd.Addr, baseRef+":edge:"+cd.Code, cd, false, idx+1))
-		}
-		for idx, sc := range shadowCands {
-			out = append(out, makeEntry(sc.Addr, baseRef+":shadow:"+sc.Code, sc, true, 10000+idx+1))
 		}
 	}
 	slices.SortStableFunc(out, func(a, b subscriptionEntry) int {
@@ -412,6 +437,22 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionE
 }
 
 func (s *Server) renderSubscriptionEntries(ctx context.Context, es []subscriptionEntry) []Entry {
+	var edgeSalt string
+	var edgeSaltErr error
+	hasEdgeCandidate := false
+	for _, e := range es {
+		if e.candidate != nil && e.Error == "" {
+			hasEdgeCandidate = true
+			break
+		}
+	}
+	if hasEdgeCandidate {
+		if s.Store == nil {
+			edgeSaltErr = fmt.Errorf("存储不可用，无法派生优选路由前缀")
+		} else {
+			edgeSalt, edgeSaltErr = s.Store.EnsureEdgeRouteSalt(ctx)
+		}
+	}
 	out := make([]Entry, 0, len(es))
 	for _, e := range es {
 		var cert *ent.Certificate
@@ -425,7 +466,15 @@ func (s *Server) renderSubscriptionEntries(ctx context.Context, es []subscriptio
 			}
 		}
 		if e.Error == "" {
-			e.URI, err = shareLink(e.node, nodeEdgeDial(e.node, e.gate, e.candidate, e.linkTag), e.credential, e.Name, cert)
+			var dial subscriptionDial
+			if e.candidate != nil && edgeSaltErr != nil {
+				err = edgeSaltErr
+			} else {
+				dial, err = nodeEdgeDialWithSalt(edgeSalt, e.node, e.gate, e.candidate, e.linkTag)
+			}
+			if err == nil {
+				e.URI, err = shareLink(e.node, dial, e.credential, e.Name, cert)
+			}
 			if err != nil {
 				e.Error = err.Error()
 			}

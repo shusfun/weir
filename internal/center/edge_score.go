@@ -2,7 +2,9 @@ package center
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/netip"
 	"os"
@@ -21,6 +23,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/link"
@@ -30,7 +33,12 @@ import (
 
 const edgeScoreLockName = "edge-score"
 
-var edgeNetbucketCaches sync.Map // filepath string -> *netbucket.VIndexCache
+type edgeNetbucketEntry struct {
+	cache  *netbucket.VIndexCache
+	pinned bool
+}
+
+var edgeNetbucketCaches sync.Map // filepath string -> *edgeNetbucketEntry
 
 func (s *Server) edgeObsRoutes(ready *gin.RouterGroup) {
 	ready.POST("/agent/edge-obs", s.agentAuth, s.agentCommunication, s.agentEdgeObs)
@@ -46,10 +54,24 @@ func setNetbucketCacheForTest(s *Server, cache *netbucket.VIndexCache) {
 	}
 	dir := s.netbucketDir()
 	if cache == nil {
-		edgeNetbucketCaches.Delete(dir)
+		if prev, ok := edgeNetbucketCaches.LoadAndDelete(dir); ok {
+			if entry := prev.(*edgeNetbucketEntry); entry != nil && !entry.pinned && entry.cache != nil {
+				_ = entry.cache.Close()
+			}
+		}
 		return
 	}
-	edgeNetbucketCaches.Store(dir, cache)
+	edgeNetbucketCaches.Store(dir, &edgeNetbucketEntry{cache: cache, pinned: true})
+}
+
+func openNetbucketFromDir(dir string) *netbucket.VIndexCache {
+	cache := &netbucket.VIndexCache{}
+	v4Path := resolveNetbucketFamilyFile(dir, "v4", "ip2region_v4.xdb")
+	v6Path := resolveNetbucketFamilyFile(dir, "v6", "ip2region_v6.xdb")
+	if v4Path != "" || v6Path != "" {
+		_, _ = cache.ReloadFamilies(v4Path, v6Path)
+	}
+	return cache
 }
 
 func (s *Server) netbucketCache() *netbucket.VIndexCache {
@@ -58,21 +80,75 @@ func (s *Server) netbucketCache() *netbucket.VIndexCache {
 	}
 	dir := s.netbucketDir()
 	if v, ok := edgeNetbucketCaches.Load(dir); ok {
-		return v.(*netbucket.VIndexCache)
+		return v.(*edgeNetbucketEntry).cache
 	}
+	cache := openNetbucketFromDir(dir)
+	v4Ready, v6Ready := cache.Ready()
+	if !v4Ready && !v6Ready {
+		_ = cache.Close()
+		return &netbucket.VIndexCache{}
+	}
+	actual, loaded := edgeNetbucketCaches.LoadOrStore(dir, &edgeNetbucketEntry{cache: cache})
+	if loaded {
+		_ = cache.Close()
+	}
+	return actual.(*edgeNetbucketEntry).cache
+}
+
+func (s *Server) reloadNetbucketCache() {
+	if s == nil {
+		return
+	}
+	dir := s.netbucketDir()
 	v4Path := resolveNetbucketFamilyFile(dir, "v4", "ip2region_v4.xdb")
 	v6Path := resolveNetbucketFamilyFile(dir, "v6", "ip2region_v6.xdb")
-	var cache *netbucket.VIndexCache
-	if v4Path != "" || v6Path != "" {
-		if opened, err := netbucket.Open(v4Path, v6Path); err == nil {
-			cache = opened
+	if v, ok := edgeNetbucketCaches.Load(dir); ok {
+		entry := v.(*edgeNetbucketEntry)
+		if entry.pinned || entry.cache == nil {
+			return
 		}
+		_, _ = entry.cache.ReloadFamilies(v4Path, v6Path)
+		return
 	}
-	if cache == nil {
-		cache = netbucket.OpenDir(dir)
+	_ = s.netbucketCache()
+}
+
+func (s *Server) closeNetbucketCache() {
+	if s == nil {
+		return
 	}
-	actual, _ := edgeNetbucketCaches.LoadOrStore(dir, cache)
-	return actual.(*netbucket.VIndexCache)
+	dir := s.netbucketDir()
+	v, ok := edgeNetbucketCaches.Load(dir)
+	if !ok {
+		return
+	}
+	entry := v.(*edgeNetbucketEntry)
+	if entry.pinned {
+		return
+	}
+	edgeNetbucketCaches.Delete(dir)
+	if entry.cache != nil {
+		_ = entry.cache.Close()
+	}
+}
+
+func (s *Server) netbucketStatus() gin.H {
+	v4Ready, v6Ready := false, false
+	if cache := s.netbucketCache(); cache != nil {
+		v4Ready, v6Ready = cache.Ready()
+	}
+	status := "not_ready"
+	switch {
+	case v4Ready && v6Ready:
+		status = "ready"
+	case v4Ready || v6Ready:
+		status = "partial"
+	}
+	return gin.H{
+		"v4_ready": v4Ready,
+		"v6_ready": v6Ready,
+		"status":   status,
+	}
 }
 
 func resolveNetbucketFamilyFile(dir, family, stdName string) string {
@@ -211,11 +287,12 @@ func (s *Server) agentEdgeObs(c *gin.Context) {
 		hourAt   time.Time
 	}
 	type rollupAcc struct {
-		hcHits       int64
-		trafficConns int64
-		bytesDown    int64
-		durationMS   int64
-		errCount     int64
+		hcHits          int64
+		trafficConns    int64
+		lowGoodputConns int64
+		bytesDown       int64
+		durationMS      int64
+		errCount        int64
 	}
 	type bucketUserKey struct {
 		nodeID   int
@@ -252,6 +329,7 @@ func (s *Server) agentEdgeObs(c *gin.Context) {
 		}
 		acc.hcHits += rep.HCHits
 		acc.trafficConns += rep.TrafficConns
+		acc.lowGoodputConns += max(0, rep.LowGoodputConns)
 		acc.bytesDown += rep.BytesDown
 		acc.durationMS += rep.DurationMS
 		acc.errCount += rep.ErrCount
@@ -289,6 +367,7 @@ func (s *Server) agentEdgeObs(c *gin.Context) {
 				SetHourAt(rk.hourAt).
 				SetHcHits(acc.hcHits).
 				SetTrafficConns(acc.trafficConns).
+				SetLowGoodputConns(acc.lowGoodputConns).
 				SetBytesDown(acc.bytesDown).
 				SetDurationMs(acc.durationMS).
 				SetErrCount(acc.errCount).
@@ -302,6 +381,7 @@ func (s *Server) agentEdgeObs(c *gin.Context) {
 				).
 				AddHcHits(acc.hcHits).
 				AddTrafficConns(acc.trafficConns).
+				AddLowGoodputConns(acc.lowGoodputConns).
 				AddBytesDown(acc.bytesDown).
 				AddDurationMs(acc.durationMS).
 				AddErrCount(acc.errCount).
@@ -444,7 +524,11 @@ func (s *Server) listEdgeScores(c *gin.Context) {
 		return
 	}
 	q := s.Store.Ent.EdgeScore.Query().
-		Where(edgescore.NodeIDIn(nodeIDs...), edgescore.CandidateCodeIn(candCodes...)).
+		Where(
+			edgescore.NodeIDIn(nodeIDs...),
+			edgescore.CandidateCodeIn(candCodes...),
+			edgescore.ComputedAtGTE(time.Now().UTC().Add(-edgeScoreMaxAge)),
+		).
 		Order(edgescore.ByNodeID(), edgescore.ByCandidateCode(), edgescore.ByBucketID())
 	if filterBucket != "" {
 		q = q.Where(edgescore.BucketIDEQ(filterBucket))
@@ -456,19 +540,26 @@ func (s *Server) listEdgeScores(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(rows))
 	for _, r := range rows {
+		proj := projectEdgeScore(r, false)
 		items = append(items, gin.H{
-			"node_id":             r.NodeID,
-			"candidate_code":      r.CandidateCode,
-			"bucket_id":           r.BucketID,
-			"source_bucket_id":    r.SourceBucketID,
-			"distinct_users":      r.DistinctUsers,
-			"active_client_hours": r.ActiveClientHours,
-			"hit_client_hours":    r.HitClientHours,
-			"reachability":        r.Reachability,
-			"goodput_p50_bps":     r.GoodputP50Bps,
-			"err_rate":            r.ErrRate,
-			"composite_score":     r.CompositeScore,
-			"computed_at":         r.ComputedAt,
+			"node_id":                 r.NodeID,
+			"candidate_code":          r.CandidateCode,
+			"bucket_id":               r.BucketID,
+			"source_bucket_id":        proj.SourceBucketID,
+			"distinct_users":          r.DistinctUsers,
+			"k_anon_ready":            proj.KAnonReady,
+			"active_client_hours":     r.ActiveClientHours,
+			"hit_client_hours":        r.HitClientHours,
+			"traffic_conns":           proj.TrafficConns,
+			"reachability":            proj.Reachability,
+			"goodput_p50_bps":         proj.GoodputP50Bps,
+			"low_goodput_ratio":       proj.LowGoodputRatio,
+			"err_rate":                proj.ErrRate,
+			"local_probe_ok_rate":     proj.LocalProbeOKRate,
+			"local_probe_goodput_bps": proj.LocalProbeGoodputBps,
+			"origin_check_ok":         proj.OriginCheckOK,
+			"composite_score":         proj.CompositeScore,
+			"computed_at":             r.ComputedAt,
 		})
 	}
 	c.JSON(200, gin.H{"scores": items})
@@ -485,18 +576,25 @@ type edgeUserHourKey struct {
 }
 
 type edgeComputedScore struct {
-	nodeID            int
-	candidateCode     string
-	bucketID          string
-	sourceBucketID    string
-	distinctUsers     int
-	activeClientHours int
-	hitClientHours    int
-	obsSamples        int64
-	reachability      *float64
-	goodputP50Bps     *float64
-	errRate           *float64
-	compositeScore    *float64
+	nodeID               int
+	candidateCode        string
+	bucketID             string
+	sourceBucketID       string
+	sourceDistinctUsers  int
+	distinctUsers        int
+	kAnonReady           bool
+	activeClientHours    int
+	hitClientHours       int
+	trafficConns         int64
+	obsSamples           int64
+	reachability         *float64
+	goodputP50Bps        *float64
+	lowGoodputRatio      *float64
+	errRate              *float64
+	localProbeOKRate     *float64
+	localProbeGoodputBps *float64
+	originCheckOK        *bool
+	compositeScore       *float64
 }
 
 func bucketDepth(b string) int {
@@ -525,7 +623,7 @@ func medianFloat64(vals []float64) *float64 {
 	return &m
 }
 
-func computeCompositeEdgeScore(reach, goodput, errRate *float64) *float64 {
+func computeCompositeEdgeScore(reach, goodput, errRate *float64, minGoodputBps int64, lowGoodputRatio *float64) *float64 {
 	if reach == nil || math.IsNaN(*reach) || math.IsInf(*reach, 0) {
 		return nil
 	}
@@ -535,11 +633,169 @@ func computeCompositeEdgeScore(reach, goodput, errRate *float64) *float64 {
 		errPenalty = math.Max(0, math.Min(1, *errRate)) * 0.5
 	}
 	goodputBonus := 0.0
-	if goodput != nil && *goodput > 0 && !math.IsNaN(*goodput) && !math.IsInf(*goodput, 0) {
-		goodputBonus = math.Min(1.0, math.Log10(1.0+*goodput/1_000_000.0)/3.0) * 0.25
+	goodputPenalty := 0.0
+	if goodput != nil && !math.IsNaN(*goodput) && !math.IsInf(*goodput, 0) && *goodput >= 0 {
+		if *goodput > 0 {
+			goodputBonus = math.Min(1.0, math.Log10(1.0+*goodput/contracts.GoodputScoreRefBytesPerSec)/3.0) * 0.25
+		}
+		if minGoodputBps > 0 && *goodput < float64(minGoodputBps) {
+			deficit := 1.0 - (*goodput / float64(minGoodputBps))
+			goodputPenalty += math.Max(0, math.Min(1, deficit)) * 0.20
+		}
 	}
-	v := math.Max(0, 0.75*r+goodputBonus-errPenalty)
+	if lowGoodputRatio != nil && !math.IsNaN(*lowGoodputRatio) && !math.IsInf(*lowGoodputRatio, 0) && *lowGoodputRatio > 0 {
+		goodputPenalty += math.Min(1.0, *lowGoodputRatio) * 0.25
+	}
+	v := math.Max(0, math.Min(1.0, 0.75*r+goodputBonus-errPenalty-goodputPenalty))
 	return &v
+}
+
+const edgeNoSpareAlertPrefix = "edge-no-spare:"
+
+func edgeNoSpareAlertKey(poolID int) string {
+	return edgeNoSpareAlertPrefix + itoa(poolID)
+}
+
+type edgeNoSpareAlertPayload struct {
+	PoolID        int       `json:"pool_id"`
+	PoolName      string    `json:"pool_name"`
+	CandidateCode string    `json:"candidate_code"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+func (s *Server) markEdgeNoSpareAlert(ctx context.Context, pool *ent.EdgePool, candCode string) {
+	if s == nil || s.Store == nil || s.Store.KV == nil || pool == nil || pool.ID <= 0 {
+		return
+	}
+	raw, err := json.Marshal(edgeNoSpareAlertPayload{
+		PoolID:        pool.ID,
+		PoolName:      pool.Name,
+		CandidateCode: candCode,
+		UpdatedAt:     time.Now().UTC(),
+	})
+	if err != nil {
+		return
+	}
+	ok, kvErr := s.Store.KV.SetNX(ctx, edgeNoSpareAlertKey(pool.ID), string(raw), 7*24*time.Hour)
+	if kvErr != nil {
+		slog.Warn("mark edge-no-spare alert failed", "pool_id", pool.ID, "err", kvErr)
+		return
+	}
+	if ok {
+		_, _ = s.Store.Ent.Audit.Create().
+			SetActor(0).
+			SetAction("edge_pool.no_spare_alert").
+			SetTarget("edge_pool:" + itoa(pool.ID)).
+			SetResult("warn").
+			SetDetail(map[string]any{"candidate_code": candCode}).
+			Save(ctx)
+		s.notifyConsole("notices", "")
+	}
+}
+
+func (s *Server) clearEdgeNoSpareAlert(ctx context.Context, poolID int) {
+	if s == nil || s.Store == nil || s.Store.KV == nil || poolID <= 0 {
+		return
+	}
+	_, existed, err := s.Store.KV.GetDel(ctx, edgeNoSpareAlertKey(poolID))
+	if err != nil {
+		slog.Warn("clear edge-no-spare alert failed", "pool_id", poolID, "err", err)
+		return
+	}
+	if existed {
+		_, _ = s.Store.Ent.Audit.Create().
+			SetActor(0).
+			SetAction("edge_pool.no_spare_recovered").
+			SetTarget("edge_pool:" + itoa(poolID)).
+			SetResult("ok").
+			Save(ctx)
+		s.notifyConsole("notices", "")
+	}
+}
+
+func (s *Server) activeEdgeNoSpareAlerts(ctx context.Context) []edgeNoSpareAlertPayload {
+	if s == nil || s.Store == nil || s.Store.KV == nil || s.Store.Ent == nil {
+		return nil
+	}
+	pools, err := s.Store.Ent.EdgePool.Query().Select(edgepool.FieldID, edgepool.FieldName).Order(edgepool.ByID()).All(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []edgeNoSpareAlertPayload
+	for _, p := range pools {
+		raw, ok, err := s.Store.KV.Get(ctx, edgeNoSpareAlertKey(p.ID))
+		if err != nil || !ok {
+			continue
+		}
+		item := edgeNoSpareAlertPayload{PoolID: p.ID, PoolName: p.Name}
+		if json.Unmarshal([]byte(raw), &item) != nil {
+			item.PoolID = p.ID
+			item.PoolName = p.Name
+		}
+		if item.PoolName == "" {
+			item.PoolName = p.Name
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+type edgeProbeAgg struct {
+	localTotal           int
+	localOK              int
+	localGoodputBps      []float64
+	localProbeOKRate     *float64
+	localProbeGoodputBps *float64
+	originCheckOK        *bool
+}
+
+type edgeHourStats struct {
+	trafficConns    int64
+	lowGoodputConns int64
+	bytesDown       int64
+	durationMS      int64
+}
+
+func consecutiveBadGoodputWindows(hours map[time.Time]*edgeHourStats, minGoodputBps int64) int {
+	if minGoodputBps <= 0 || len(hours) == 0 {
+		return 0
+	}
+	var latest time.Time
+	hasAny := false
+	for h, st := range hours {
+		if st == nil || (st.trafficConns <= 0 && (st.bytesDown <= 0 || st.durationMS <= 0)) {
+			continue
+		}
+		if !hasAny || h.After(latest) {
+			latest = h
+			hasAny = true
+		}
+	}
+	if !hasAny {
+		return 0
+	}
+	streak := 0
+	for h := latest; ; h = h.Add(-time.Hour) {
+		st := hours[h]
+		if st == nil || (st.trafficConns <= 0 && (st.bytesDown <= 0 || st.durationMS <= 0)) {
+			break
+		}
+		bad := false
+		if st.bytesDown > 0 && st.durationMS > 0 {
+			bps := float64(st.bytesDown) * 1000.0 / float64(st.durationMS)
+			if bps < float64(minGoodputBps) {
+				bad = true
+			}
+		}
+		if !bad && st.trafficConns > 0 && float64(st.lowGoodputConns)/float64(st.trafficConns) >= 0.6 {
+			bad = true
+		}
+		if !bad {
+			break
+		}
+		streak++
+	}
+	return streak
 }
 
 // MaterializeEdgeScores 在分布式锁会话内物化 24h 滑动窗口边缘评分、执行非 AI 自动升降级并清理过期观测行。
@@ -557,6 +813,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 	nowUTC := now.UTC()
 	nowHour := nowUTC.Truncate(time.Hour)
 	windowStart := nowHour.Add(-23 * time.Hour)
+	probeWindowStart := nowUTC.Add(-24 * time.Hour)
 	retentionCutoff := nowHour.Add(-time.Duration(th.RollupRetentionDays) * 24 * time.Hour)
 
 	pools, err := s.Store.Ent.EdgePool.Query().All(subCtx)
@@ -585,9 +842,11 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		return err
 	}
 	enabledNodesByPool := make(map[int][]*ent.Node)
+	enabledNodeByID := make(map[int]*ent.Node)
 	for _, n := range edgeNodes {
 		if hasNodeEdgePool(n) && n.Enabled {
 			enabledNodesByPool[*n.EdgePoolID] = append(enabledNodesByPool[*n.EdgePoolID], n)
+			enabledNodeByID[n.ID] = n
 		}
 	}
 
@@ -603,16 +862,57 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 	if err != nil {
 		return err
 	}
+	probeRows, err := s.Store.Ent.EdgeProbeSample.Query().
+		Where(edgeprobesample.AtGTE(probeWindowStart)).
+		Order(edgeprobesample.ByAt(), edgeprobesample.ByID()).
+		All(subCtx)
+	if err != nil {
+		return err
+	}
 	if err := subCtx.Err(); err != nil {
 		return err
 	}
 
+	probeStats := make(map[edgeScoreNodeCandKey]*edgeProbeAgg)
+	for _, pr := range probeRows {
+		if pr.Stage == "route_pending" || (pr.Stage == "http" && (pr.HTTPStatus == 403 || pr.HTTPStatus == 404)) {
+			continue
+		}
+		nk := edgeScoreNodeCandKey{nodeID: pr.NodeID, code: strings.ToLower(strings.TrimSpace(pr.CandidateCode))}
+		pa := probeStats[nk]
+		if pa == nil {
+			pa = &edgeProbeAgg{}
+			probeStats[nk] = pa
+		}
+		switch pr.Vantage {
+		case edgeprobesample.VantageLocalScout:
+			pa.localTotal++
+			if pr.Ok {
+				pa.localOK++
+				if pr.Bytes > 0 && pr.DurationMs > 0 {
+					pa.localGoodputBps = append(pa.localGoodputBps, float64(pr.Bytes)*1000.0/float64(pr.DurationMs))
+				}
+			}
+		case edgeprobesample.VantageOverseasGate, edgeprobesample.VantageCenter:
+			v := pr.Ok
+			pa.originCheckOK = &v
+		}
+	}
+	for _, pa := range probeStats {
+		if pa.localTotal > 0 {
+			rate := float64(pa.localOK) / float64(pa.localTotal)
+			pa.localProbeOKRate = &rate
+		}
+		pa.localProbeGoodputBps = medianFloat64(pa.localGoodputBps)
+	}
+
 	type rawBucketStats struct {
-		userHours    map[edgeUserHourKey]uint8 // bit 1 = active, bit 2 = hit
-		hcHits       int64
-		trafficConns int64
-		errCount     int64
-		goodputBps   []float64
+		userHours       map[edgeUserHourKey]uint8 // bit 1 = active, bit 2 = hit
+		hcHits          int64
+		trafficConns    int64
+		lowGoodputConns int64
+		errCount        int64
+		goodputBps      []float64
 	}
 	data := make(map[edgeScoreNodeCandKey]map[string]*rawBucketStats)
 	ensureBucket := func(nk edgeScoreNodeCandKey, bucketID string) *rawBucketStats {
@@ -654,21 +954,46 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		}
 	}
 
+	type poolCandAggKey struct {
+		poolID int
+		code   string
+	}
+	poolCandHours := make(map[poolCandAggKey]map[time.Time]*edgeHourStats)
 	for _, r := range rollupRows {
-		nk := edgeScoreNodeCandKey{nodeID: r.NodeID, code: r.CandidateCode}
+		code := strings.ToLower(strings.TrimSpace(r.CandidateCode))
+		nk := edgeScoreNodeCandKey{nodeID: r.NodeID, code: code}
 		var bps float64
 		hasBps := r.BytesDown > 0 && r.DurationMs > 0
 		if hasBps {
-			bps = float64(r.BytesDown) * 8 * 1000 / float64(r.DurationMs)
+			bps = float64(r.BytesDown) * 1000.0 / float64(r.DurationMs)
 		}
 		for _, anc := range netbucket.BucketChain(r.BucketID) {
 			st := ensureBucket(nk, anc)
 			st.hcHits += r.HcHits
 			st.trafficConns += r.TrafficConns
+			st.lowGoodputConns += max(0, r.LowGoodputConns)
 			st.errCount += r.ErrCount
 			if hasBps {
 				st.goodputBps = append(st.goodputBps, bps)
 			}
+		}
+		if n := enabledNodeByID[r.NodeID]; n != nil && n.EdgePoolID != nil {
+			pk := poolCandAggKey{poolID: *n.EdgePoolID, code: code}
+			byH := poolCandHours[pk]
+			if byH == nil {
+				byH = make(map[time.Time]*edgeHourStats)
+				poolCandHours[pk] = byH
+			}
+			hourAt := r.HourAt.UTC().Truncate(time.Hour)
+			hs := byH[hourAt]
+			if hs == nil {
+				hs = &edgeHourStats{}
+				byH[hourAt] = hs
+			}
+			hs.trafficConns += r.TrafficConns
+			hs.lowGoodputConns += max(0, r.LowGoodputConns)
+			hs.bytesDown += r.BytesDown
+			hs.durationMS += r.DurationMs
 		}
 	}
 
@@ -686,7 +1011,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		if p := nodePoolMap[nk.nodeID]; p != nil {
 			policy = edgePoolPolicyFromEnt(p)
 		}
-		minUsers := max(policy.ShadowMinUsers, th.MinDistinctUsers)
+		minUsers := max(1, policy.MinUsers)
 
 		buckets := make([]string, 0, len(byBucket))
 		for b := range byBucket {
@@ -700,6 +1025,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 			return strings.Compare(a, b)
 		})
 
+		pa := probeStats[nk]
 		resolved := make(map[string]edgeComputedScore, len(buckets))
 		for _, b := range buckets {
 			st := byBucket[b]
@@ -726,25 +1052,39 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				errRate = &er
 			}
 			goodput := medianFloat64(st.goodputBps)
+			var lowGoodputRatio *float64
+			if st.trafficConns > 0 {
+				lgr := math.Max(0.0, math.Min(1.0, float64(st.lowGoodputConns)/float64(st.trafficConns)))
+				lowGoodputRatio = &lgr
+			}
 
 			cs := edgeComputedScore{
-				nodeID:            nk.nodeID,
-				candidateCode:     nk.code,
-				bucketID:          b,
-				sourceBucketID:    b,
-				distinctUsers:     distinctUsers,
-				activeClientHours: activeHours,
-				hitClientHours:    hitHours,
-				obsSamples:        obsSamples,
-				goodputP50Bps:     goodput,
-				errRate:           errRate,
+				nodeID:              nk.nodeID,
+				candidateCode:       nk.code,
+				bucketID:            b,
+				sourceBucketID:      b,
+				sourceDistinctUsers: distinctUsers,
+				distinctUsers:       distinctUsers,
+				kAnonReady:          distinctUsers >= th.MinDistinctUsers,
+				activeClientHours:   activeHours,
+				hitClientHours:      hitHours,
+				trafficConns:        st.trafficConns,
+				obsSamples:          obsSamples,
+				goodputP50Bps:       goodput,
+				lowGoodputRatio:     lowGoodputRatio,
+				errRate:             errRate,
+			}
+			if pa != nil && b == netbucket.BucketGlobal {
+				cs.localProbeOKRate = pa.localProbeOKRate
+				cs.localProbeGoodputBps = pa.localProbeGoodputBps
+				cs.originCheckOK = pa.originCheckOK
 			}
 
 			if b == netbucket.BucketGlobal {
 				if activeHours > 0 && distinctUsers >= minUsers {
 					r := math.Max(0, math.Min(1, float64(hitHours)/float64(activeHours)))
 					cs.reachability = &r
-					cs.compositeScore = computeCompositeEdgeScore(cs.reachability, cs.goodputP50Bps, cs.errRate)
+					cs.compositeScore = computeCompositeEdgeScore(cs.reachability, cs.goodputP50Bps, cs.errRate, policy.MinGoodputBps, cs.lowGoodputRatio)
 				}
 			} else {
 				parentID := netbucket.ParentBucket(b)
@@ -760,22 +1100,22 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 						prior := th.BetaPriorWeight
 						r := math.Max(0, math.Min(1, (float64(hitHours)+prior*pr)/(float64(activeHours)+prior)))
 						cs.reachability = &r
-						cs.compositeScore = computeCompositeEdgeScore(cs.reachability, cs.goodputP50Bps, cs.errRate)
+						cs.compositeScore = computeCompositeEdgeScore(cs.reachability, cs.goodputP50Bps, cs.errRate, policy.MinGoodputBps, cs.lowGoodputRatio)
 					} else {
 						cs.reachability = nil
 						cs.compositeScore = nil
 					}
 				default:
-					// 独立用户不足 minUsers，上卷继承父桶评分与来源
+					// 独立用户不足 minUsers，上卷继承父桶评分、来源与实际 sourceDistinctUsers（用于 k_anon_ready）
 					if hasParent {
 						cs.sourceBucketID = parent.sourceBucketID
+						cs.sourceDistinctUsers = parent.sourceDistinctUsers
+						cs.kAnonReady = cs.sourceDistinctUsers >= th.MinDistinctUsers
 						cs.reachability = parent.reachability
-						if parent.goodputP50Bps != nil {
-							cs.goodputP50Bps = parent.goodputP50Bps
-						}
-						if parent.errRate != nil {
-							cs.errRate = parent.errRate
-						}
+						cs.goodputP50Bps = parent.goodputP50Bps
+						cs.lowGoodputRatio = parent.lowGoodputRatio
+						cs.errRate = parent.errRate
+						cs.trafficConns = parent.trafficConns
 						cs.compositeScore = parent.compositeScore
 					}
 				}
@@ -785,26 +1125,41 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		}
 	}
 
-	// 汇总每个池+候选的全局观察口径，用于评估非 AI 自动晋升/隔离
-	type poolCandAggKey struct {
-		poolID int
-		code   string
+	// 汇总每个池+候选的全局观察口径与主动 Local Scout 口径，用于评估非 AI 自动晋升/隔离与替换
+	type poolCandGlobalState struct {
+		score                 edgeComputedScore
+		consecutiveBadWindows int
+		localProbeOKRate      *float64
+		localProbeGoodputBps  *float64
 	}
-	poolCandGlobal := make(map[poolCandAggKey]edgeComputedScore)
+	poolCandGlobal := make(map[poolCandAggKey]poolCandGlobalState)
 	for pID, nodes := range enabledNodesByPool {
+		policy := edgePoolPolicyFromEnt(poolsByID[pID])
+		minUsers := max(1, policy.MinUsers)
 		for _, cd := range candsByPool[pID] {
 			userHours := make(map[edgeUserHourKey]uint8)
-			var hcHits, trafficConns, errCount int64
+			var hcHits, trafficConns, lowGoodputConns, errCount int64
+			var goodputSamples []float64
+			var localOKSum, localTotalSum int
+			var localGoodputSamples []float64
 			for _, n := range nodes {
-				if byB := data[edgeScoreNodeCandKey{nodeID: n.ID, code: cd.Code}]; byB != nil {
+				nk := edgeScoreNodeCandKey{nodeID: n.ID, code: cd.Code}
+				if byB := data[nk]; byB != nil {
 					if st := byB[netbucket.BucketGlobal]; st != nil {
 						for uh, m := range st.userHours {
 							userHours[uh] |= m
 						}
 						hcHits += st.hcHits
 						trafficConns += st.trafficConns
+						lowGoodputConns += st.lowGoodputConns
 						errCount += st.errCount
+						goodputSamples = append(goodputSamples, st.goodputBps...)
 					}
+				}
+				if pa := probeStats[nk]; pa != nil {
+					localOKSum += pa.localOK
+					localTotalSum += pa.localTotal
+					localGoodputSamples = append(localGoodputSamples, pa.localGoodputBps...)
 				}
 			}
 			distinct := make(map[int]bool, len(userHours))
@@ -822,9 +1177,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 			if errCount > obsSamples {
 				obsSamples = errCount
 			}
-			var reach, errRate *float64
-			policy := edgePoolPolicyFromEnt(poolsByID[pID])
-			minUsers := max(policy.ShadowMinUsers, th.MinDistinctUsers)
+			var reach, errRate, goodput, lowGoodputRatio, composite *float64
 			if activeH > 0 && len(distinct) >= minUsers {
 				rv := math.Max(0, math.Min(1, float64(hitH)/float64(activeH)))
 				reach = &rv
@@ -833,13 +1186,35 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				ev := math.Min(1.0, float64(errCount)/float64(obsSamples))
 				errRate = &ev
 			}
-			poolCandGlobal[poolCandAggKey{poolID: pID, code: cd.Code}] = edgeComputedScore{
-				distinctUsers:     len(distinct),
-				activeClientHours: activeH,
-				hitClientHours:    hitH,
-				obsSamples:        obsSamples,
-				reachability:      reach,
-				errRate:           errRate,
+			goodput = medianFloat64(goodputSamples)
+			if trafficConns > 0 {
+				lgr := math.Max(0.0, math.Min(1.0, float64(lowGoodputConns)/float64(trafficConns)))
+				lowGoodputRatio = &lgr
+			}
+			composite = computeCompositeEdgeScore(reach, goodput, errRate, policy.MinGoodputBps, lowGoodputRatio)
+
+			var localOKRate *float64
+			if localTotalSum > 0 {
+				r := float64(localOKSum) / float64(localTotalSum)
+				localOKRate = &r
+			}
+			pk := poolCandAggKey{poolID: pID, code: cd.Code}
+			poolCandGlobal[pk] = poolCandGlobalState{
+				score: edgeComputedScore{
+					distinctUsers:     len(distinct),
+					activeClientHours: activeH,
+					hitClientHours:    hitH,
+					trafficConns:      trafficConns,
+					obsSamples:        obsSamples,
+					reachability:      reach,
+					goodputP50Bps:     goodput,
+					lowGoodputRatio:   lowGoodputRatio,
+					errRate:           errRate,
+					compositeScore:    composite,
+				},
+				consecutiveBadWindows: consecutiveBadGoodputWindows(poolCandHours[pk], policy.MinGoodputBps),
+				localProbeOKRate:      localOKRate,
+				localProbeGoodputBps:  medianFloat64(localGoodputSamples),
 			}
 		}
 	}
@@ -860,11 +1235,17 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 			SetBucketID(cs.bucketID).
 			SetSourceBucketID(cs.sourceBucketID).
 			SetDistinctUsers(cs.distinctUsers).
+			SetKAnonReady(cs.kAnonReady).
 			SetActiveClientHours(cs.activeClientHours).
 			SetHitClientHours(cs.hitClientHours).
+			SetTrafficConns(cs.trafficConns).
 			SetNillableReachability(cs.reachability).
 			SetNillableGoodputP50Bps(cs.goodputP50Bps).
+			SetNillableLowGoodputRatio(cs.lowGoodputRatio).
 			SetNillableErrRate(cs.errRate).
+			SetNillableLocalProbeOkRate(cs.localProbeOKRate).
+			SetNillableLocalProbeGoodputBps(cs.localProbeGoodputBps).
+			SetNillableOriginCheckOk(cs.originCheckOK).
 			SetNillableCompositeScore(cs.compositeScore).
 			SetComputedAt(nowUTC).
 			OnConflictColumns(edgescore.FieldNodeID, edgescore.FieldCandidateCode, edgescore.FieldBucketID).
@@ -876,8 +1257,20 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				if cs.goodputP50Bps == nil {
 					u.ClearGoodputP50Bps()
 				}
+				if cs.lowGoodputRatio == nil {
+					u.ClearLowGoodputRatio()
+				}
 				if cs.errRate == nil {
 					u.ClearErrRate()
+				}
+				if cs.localProbeOKRate == nil {
+					u.ClearLocalProbeOkRate()
+				}
+				if cs.localProbeGoodputBps == nil {
+					u.ClearLocalProbeGoodputBps()
+				}
+				if cs.originCheckOK == nil {
+					u.ClearOriginCheckOk()
 				}
 				if cs.compositeScore == nil {
 					u.ClearCompositeScore()
@@ -888,7 +1281,12 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		}
 	}
 
+	if _, err := tx.EdgeScore.Delete().Where(edgescore.ComputedAtLT(nowUTC)).Exec(subCtx); err != nil {
+		return err
+	}
+
 	var mutatedPools []int
+	poolNoSpareAlert := make(map[int]string)
 	for pID, nodes := range enabledNodesByPool {
 		p := poolsByID[pID]
 		if p == nil {
@@ -898,24 +1296,29 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		if !policy.AutoPromote && !policy.AutoQuarantine {
 			continue
 		}
+		minUsers := max(1, policy.MinUsers)
 		modes := make([]string, 0, len(nodes))
 		for _, n := range nodes {
-			modes = append(modes, effectiveEdgeMode(n.EdgeMode))
+			modes = append(modes, effectiveAutoTransitionEdgeMode(n))
 		}
+		candStates := make(map[string]contracts.EdgeCandidateState, len(candsByPool[pID]))
 		activeCount := 0
 		for _, cd := range candsByPool[pID] {
-			if contracts.EdgeCandidateState(cd.State) == contracts.EdgeCandidateActive {
+			st := contracts.EdgeCandidateState(cd.State)
+			candStates[cd.Code] = st
+			if st == contracts.EdgeCandidateActive {
 				activeCount++
 			}
 		}
 		poolChanged := false
 		// 先执行自动晋升再评估隔离，同时动态维护 activeCount 防止最后一条 active 被并发隔离。
 		for _, cd := range candsByPool[pID] {
-			st := contracts.EdgeCandidateState(cd.State)
+			st := candStates[cd.Code]
 			if st != contracts.EdgeCandidateShadow {
 				continue
 			}
-			agg := poolCandGlobal[poolCandAggKey{poolID: pID, code: cd.Code}]
+			gst := poolCandGlobal[poolCandAggKey{poolID: pID, code: cd.Code}]
+			agg := gst.score
 			dec := contracts.EvalAutoCandidateTransition(contracts.AutoCandidateTransitionInput{
 				State:                 st,
 				Policy:                policy,
@@ -923,8 +1326,12 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				DistinctUsers:         agg.distinctUsers,
 				ActiveClientHours:     agg.activeClientHours,
 				ObsSamples:            agg.obsSamples,
+				TrafficConns:          agg.trafficConns,
 				Reachability:          agg.reachability,
+				GoodputP50Bps:         agg.goodputP50Bps,
+				LowGoodputRatio:       agg.lowGoodputRatio,
 				ErrRate:               agg.errRate,
+				ConsecutiveBadWindows: gst.consecutiveBadWindows,
 				PoolActiveCount:       activeCount,
 				AttachedNodeEdgeModes: modes,
 			})
@@ -932,6 +1339,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				if _, err := transitionCandidateStateTx(subCtx, tx, pID, 0, cd.Code, dec.ToState, dec.Reason, "auto:edge-score"); err != nil {
 					return err
 				}
+				candStates[cd.Code] = dec.ToState
 				if dec.ToState == contracts.EdgeCandidateActive {
 					activeCount++
 				}
@@ -939,28 +1347,118 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 			}
 		}
 		for _, cd := range candsByPool[pID] {
-			st := contracts.EdgeCandidateState(cd.State)
+			st := candStates[cd.Code]
 			if st != contracts.EdgeCandidateActive {
 				continue
 			}
-			agg := poolCandGlobal[poolCandAggKey{poolID: pID, code: cd.Code}]
-			dec := contracts.EvalAutoCandidateTransition(contracts.AutoCandidateTransitionInput{
+			gst := poolCandGlobal[poolCandAggKey{poolID: pID, code: cd.Code}]
+			agg := gst.score
+			evalIn := contracts.AutoCandidateTransitionInput{
 				State:                 st,
 				Policy:                policy,
 				Thresholds:            th,
 				DistinctUsers:         agg.distinctUsers,
 				ActiveClientHours:     agg.activeClientHours,
 				ObsSamples:            agg.obsSamples,
+				TrafficConns:          agg.trafficConns,
 				Reachability:          agg.reachability,
+				GoodputP50Bps:         agg.goodputP50Bps,
+				LowGoodputRatio:       agg.lowGoodputRatio,
 				ErrRate:               agg.errRate,
+				ConsecutiveBadWindows: gst.consecutiveBadWindows,
 				PoolActiveCount:       activeCount,
 				AttachedNodeEdgeModes: modes,
-			})
+			}
+			dec := contracts.EvalAutoCandidateTransition(evalIn)
 			if dec.ShouldTransition {
 				if _, err := transitionCandidateStateTx(subCtx, tx, pID, 0, cd.Code, dec.ToState, dec.Reason, "auto:edge-score"); err != nil {
 					return err
 				}
+				candStates[cd.Code] = dec.ToState
 				if dec.ToState == contracts.EdgeCandidateQuarantined {
+					activeCount--
+				}
+				poolChanged = true
+				continue
+			}
+			if dec.Reason == "no_spare_active" {
+				if !policy.AutoPromote {
+					if _, exists := poolNoSpareAlert[pID]; !exists {
+						poolNoSpareAlert[pID] = cd.Code
+					}
+					continue
+				}
+				// 仅剩一条 active 且触及隔离：先在同事务内晋升健康 shadow 备胎，再隔离旧 active。
+				var best *ent.EdgeCandidate
+				var bestComposite, bestProbeRate float64
+				for _, sc := range candsByPool[pID] {
+					if candStates[sc.Code] != contracts.EdgeCandidateShadow {
+						continue
+					}
+					sgst := poolCandGlobal[poolCandAggKey{poolID: pID, code: sc.Code}]
+					sagg := sgst.score
+					// 排除任何处于劣化口径的备胎。
+					if sagg.reachability != nil && sagg.activeClientHours >= th.QuarantineMinObsSamples && *sagg.reachability < th.QuarantineReachability {
+						continue
+					}
+					if sagg.errRate != nil && sagg.obsSamples >= int64(th.QuarantineMinObsSamples) && *sagg.errRate > th.QuarantineMaxErrRate {
+						continue
+					}
+					if policy.MinGoodputBps > 0 && sagg.trafficConns >= int64(th.QuarantineMinObsSamples) && sgst.consecutiveBadWindows >= 2 {
+						if (sagg.goodputP50Bps != nil && *sagg.goodputP50Bps < float64(policy.MinGoodputBps)) ||
+							(sagg.lowGoodputRatio != nil && *sagg.lowGoodputRatio >= 0.6) {
+							continue
+						}
+					}
+					// 必须具备正向健康证据：被动达标，或 local_scout 实测达标。
+					passiveHealthy := sagg.distinctUsers >= minUsers &&
+						sagg.activeClientHours > 0 &&
+						sagg.obsSamples >= int64(th.QuarantineMinObsSamples) &&
+						sagg.reachability != nil && *sagg.reachability >= th.PromoteMinReachability &&
+						sagg.errRate != nil && *sagg.errRate <= th.PromoteMaxErrRate &&
+						(policy.MinGoodputBps <= 0 ||
+							((sagg.goodputP50Bps == nil || *sagg.goodputP50Bps >= float64(policy.MinGoodputBps)) &&
+								(sagg.lowGoodputRatio == nil || *sagg.lowGoodputRatio < 0.6)))
+					scoutHealthy := sgst.localProbeOKRate != nil && *sgst.localProbeOKRate >= 0.8 &&
+						(policy.MinGoodputBps <= 0 || sgst.localProbeGoodputBps == nil || *sgst.localProbeGoodputBps >= float64(policy.MinGoodputBps))
+					if !passiveHealthy && !scoutHealthy {
+						continue
+					}
+					compScore := 0.0
+					if sagg.compositeScore != nil {
+						compScore = *sagg.compositeScore
+					}
+					probeRate := 0.0
+					if sgst.localProbeOKRate != nil {
+						probeRate = *sgst.localProbeOKRate
+					}
+					if best == nil || compScore > bestComposite ||
+						(compScore == bestComposite && probeRate > bestProbeRate) ||
+						(compScore == bestComposite && probeRate == bestProbeRate &&
+							(sc.Priority < best.Priority || (sc.Priority == best.Priority && sc.ID < best.ID))) {
+						best = sc
+						bestComposite = compScore
+						bestProbeRate = probeRate
+					}
+				}
+				if best == nil {
+					if _, exists := poolNoSpareAlert[pID]; !exists {
+						poolNoSpareAlert[pID] = cd.Code
+					}
+					continue
+				}
+				if _, err := transitionCandidateStateTx(subCtx, tx, pID, 0, best.Code, contracts.EdgeCandidateActive, "auto_promote_replacement", "auto:edge-score"); err != nil {
+					return err
+				}
+				candStates[best.Code] = contracts.EdgeCandidateActive
+				activeCount++
+				evalIn.PoolActiveCount = activeCount
+				qDec := contracts.EvalAutoCandidateTransition(evalIn)
+				if qDec.ShouldTransition {
+					if _, err := transitionCandidateStateTx(subCtx, tx, pID, 0, cd.Code, qDec.ToState, qDec.Reason, "auto:edge-score"); err != nil {
+						return err
+					}
+					candStates[cd.Code] = qDec.ToState
 					activeCount--
 				}
 				poolChanged = true
@@ -977,6 +1475,9 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 	if _, err := tx.EdgeBucketUser.Delete().Where(edgebucketuser.HourAtLT(retentionCutoff)).Exec(subCtx); err != nil {
 		return err
 	}
+	if _, err := tx.EdgeProbeSample.Delete().Where(edgeprobesample.AtLT(retentionCutoff)).Exec(subCtx); err != nil {
+		return err
+	}
 
 	if err := subCtx.Err(); err != nil {
 		return err
@@ -987,6 +1488,13 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 	for _, pID := range mutatedPools {
 		if err := s.afterEdgePoolMutation(subCtx, pID); err != nil && !errors.Is(err, context.Canceled) {
 			return err
+		}
+	}
+	for _, p := range pools {
+		if badCode, hasAlert := poolNoSpareAlert[p.ID]; hasAlert {
+			s.markEdgeNoSpareAlert(subCtx, p, badCode)
+		} else {
+			s.clearEdgeNoSpareAlert(subCtx, p.ID)
 		}
 	}
 	return nil
@@ -1000,9 +1508,14 @@ func (s *Server) readNodeEdgeGlobalScores(ctx context.Context, nodeIDs []int) (m
 	if len(nodeIDs) == 0 {
 		return map[int]map[string]*ent.EdgeScore{}, nil
 	}
+	cutoff := time.Now().UTC().Add(-edgeScoreMaxAge)
 	rows, err := nodeViewRows(nodeIDs, func(ids []int) ([]*ent.EdgeScore, error) {
 		return s.Store.Ent.EdgeScore.Query().
-			Where(edgescore.NodeIDIn(ids...), edgescore.BucketIDEQ(netbucket.BucketGlobal)).
+			Where(
+				edgescore.NodeIDIn(ids...),
+				edgescore.BucketIDEQ(netbucket.BucketGlobal),
+				edgescore.ComputedAtGTE(cutoff),
+			).
 			All(ctx)
 	})
 	if err != nil {

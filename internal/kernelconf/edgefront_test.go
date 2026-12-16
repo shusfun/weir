@@ -69,6 +69,11 @@ func TestXrayHTTPUpgradeDriverInheritanceAndRendering(t *testing.T) {
 
 func TestEdgeFrontManagedLoopbackBackends(t *testing.T) {
 	certDir := certs(t)
+	ws1Prefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 1, "cf1", "ws")
+	ws2Prefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 1, "cf2", "ws")
+	huPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 2, "cf1", "httpupgrade")
+	xhPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 3, "cf1", "xhttp")
+	_, grLinkPrefix := contracts.EdgeCandidateRoutePrefix("test-salt", 4, "cf1", "grpc")
 	cfg := contracts.GateConfig{
 		Drivers: map[string]string{"xray": driverText(t, "xray-26.3")},
 		Ports:   contracts.PortPlan{XrayStats: 21001},
@@ -90,11 +95,11 @@ func TestEdgeFrontManagedLoopbackBackends(t *testing.T) {
 				CertID: 5,
 				SNIs:   []string{"edge.example.test"},
 				Routes: []contracts.EdgeFrontRoute{
-					{NodeID: 1, CandidateCode: "cf1", PathPrefix: "/w/1/cf1", Transport: "ws", BackendPort: 29001, OrigPath: "/ws-orig"},
-					{NodeID: 1, CandidateCode: "cf2", PathPrefix: "/w/1/cf2", Transport: "ws", BackendPort: 29001, OrigPath: "/ws-orig"},
-					{NodeID: 2, CandidateCode: "cf1", PathPrefix: "/w/2/cf1", Transport: "httpupgrade", BackendPort: 29002, OrigPath: "/hu-orig"},
-					{NodeID: 3, CandidateCode: "cf1", PathPrefix: "/w/3/cf1", Transport: "xhttp", BackendPort: 29003, OrigPath: "/xh-orig"},
-					{NodeID: 4, CandidateCode: "cf1", LinkTagPrefix: "w-4-cf1-", Transport: "grpc", BackendPort: 29004, OrigServiceName: "grpc-orig"},
+					{NodeID: 1, CandidateCode: "cf1", PathPrefix: ws1Prefix, Transport: "ws", BackendPort: 29001, OrigPath: "/ws-orig"},
+					{NodeID: 1, CandidateCode: "cf2", PathPrefix: ws2Prefix, Transport: "ws", BackendPort: 29001, OrigPath: "/ws-orig"},
+					{NodeID: 2, CandidateCode: "cf1", PathPrefix: huPrefix, Transport: "httpupgrade", BackendPort: 29002, OrigPath: "/hu-orig"},
+					{NodeID: 3, CandidateCode: "cf1", PathPrefix: xhPrefix, Transport: "xhttp", BackendPort: 29003, OrigPath: "/xh-orig"},
+					{NodeID: 4, CandidateCode: "cf1", LinkTagPrefix: grLinkPrefix, Transport: "grpc", BackendPort: 29004, OrigServiceName: "grpc-orig"},
 				},
 			}},
 		},
@@ -156,6 +161,8 @@ func TestEdgeFrontRejectsTrustedXFFAndConflicts(t *testing.T) {
 		t.Fatalf("trustedXForwardedFor in settings accepted: %v", err)
 	}
 
+	c1Prefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 1, "c1", "ws")
+	c2Prefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 2, "c1", "ws")
 	cfg = contracts.GateConfig{
 		Drivers: map[string]string{"xray": driverText(t, "xray-26.3")},
 		Ports:   contracts.PortPlan{XrayStats: 21001},
@@ -168,14 +175,65 @@ func TestEdgeFrontRejectsTrustedXFFAndConflicts(t *testing.T) {
 				Port:   443,
 				CertID: 5,
 				Routes: []contracts.EdgeFrontRoute{
-					{NodeID: 1, CandidateCode: "c1", PathPrefix: "/w/1/c1", Transport: "ws", BackendPort: 29001},
-					{NodeID: 2, CandidateCode: "c1", PathPrefix: "/w/2/c1", Transport: "ws", BackendPort: 29001},
+					{NodeID: 1, CandidateCode: "c1", PathPrefix: c1Prefix, Transport: "ws", BackendPort: 29001, OrigPath: "/ws1"},
+					{NodeID: 2, CandidateCode: "c1", PathPrefix: c2Prefix, Transport: "ws", BackendPort: 29001, OrigPath: "/ws2"},
 				},
 			}},
 		},
 	}
 	if _, err := Build(cfg, Options{CertDir: certDir}); err == nil {
 		t.Fatal("shared backend port across different nodes accepted")
+	}
+}
+
+func TestEdgeFrontDirectRoutesAndRootPathValidation(t *testing.T) {
+	certDir := certs(t)
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 1, "cf1", "ws")
+	cfg := contracts.GateConfig{
+		Drivers: map[string]string{"xray": driverText(t, "xray-26.3")},
+		Ports:   contracts.PortPlan{XrayStats: 21001},
+		Inbounds: []contracts.Inbound{
+			{ID: 1, Tag: "node-ed", Kernel: "xray", Protocol: "vless", Port: 443, Network: "ws", Security: "tls", CertID: 5},
+			{ID: 2, Tag: "node-gr", Kernel: "xray", Protocol: "trojan", Port: 443, Network: "grpc", Security: "tls", CertID: 5},
+		},
+		Credentials: []contracts.Credential{
+			{ID: 11, InboundID: 1, StatsKey: "c11", UserKey: "u1", UUID: "11111111-1111-4111-8111-111111111111"},
+			{ID: 12, InboundID: 2, StatsKey: "c12", UserKey: "u1", Password: "pw2"},
+		},
+		EdgeFront: &contracts.EdgeFrontConfig{
+			Listeners: []contracts.EdgeFrontListener{{
+				Port:   443,
+				CertID: 5,
+				SNIs:   []string{"edge.example.test"},
+				Routes: []contracts.EdgeFrontRoute{
+					{NodeID: 1, CandidateCode: "cf1", PathPrefix: wsPrefix, Transport: "ws", BackendPort: 29001, OrigPath: "/ws-orig"},
+					{NodeID: 1, Direct: true, Transport: "ws", BackendPort: 29001, OrigPath: "/ws-orig"},
+					{NodeID: 2, Direct: true, Transport: "grpc", BackendPort: 29002, OrigServiceName: "grpc-direct"},
+				},
+			}},
+		},
+	}
+	out, err := Build(cfg, Options{CertDir: certDir})
+	if err != nil {
+		t.Fatalf("Build with direct routes failed: %v", err)
+	}
+	doc := decode(t, out.Xray)
+	byTag := map[string]map[string]any{}
+	for _, raw := range doc["inbounds"].([]any) {
+		m := raw.(map[string]any)
+		byTag[m["tag"].(string)] = m
+	}
+	if in1 := byTag["inbound-1-vless"]; in1 == nil || in1["listen"] != "127.0.0.1" || in1["port"] != float64(29001) {
+		t.Fatalf("edge+direct inbound mismatch: %+v", in1)
+	}
+	if in2 := byTag["inbound-2-trojan"]; in2 == nil || in2["listen"] != "127.0.0.1" || in2["port"] != float64(29002) {
+		t.Fatalf("direct grpc inbound mismatch: %+v", in2)
+	}
+
+	// Direct 根路径必须拒绝。
+	cfg.EdgeFront.Listeners[0].Routes[1].OrigPath = "/"
+	if _, err := Build(cfg, Options{CertDir: certDir}); err == nil || !strings.Contains(err.Error(), "edge_direct_root_path_forbidden") {
+		t.Fatalf("expected edge_direct_root_path_forbidden, got %v", err)
 	}
 }
 

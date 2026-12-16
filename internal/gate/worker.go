@@ -93,7 +93,8 @@ func workerCapabilitiesForRole(role string) contracts.CapabilityDocument {
 	}
 	tasks := map[string]int{
 		contracts.TaskEdgeDiscover:     contracts.TaskSchemaVersion(contracts.TaskEdgeDiscover),
-		contracts.TaskEdgeMeasure:      contracts.TaskSchemaVersion(contracts.TaskEdgeMeasure),
+		contracts.TaskNodeProbe:        contracts.TaskSchemaVersion(contracts.TaskNodeProbe),
+		contracts.TaskNodeProbeXray:    contracts.TaskSchemaVersion(contracts.TaskNodeProbeXray),
 		contracts.TaskTraceRead:        contracts.TaskSchemaVersion(contracts.TaskTraceRead),
 		contracts.ActionReleaseReplace: contracts.TaskSchemaVersion(contracts.ActionReleaseReplace),
 	}
@@ -105,6 +106,22 @@ func workerCapabilitiesForRole(role string) contracts.CapabilityDocument {
 		Role:     contracts.GateRoleScout,
 		Tasks:    tasks,
 	}
+}
+
+func isEmptyScoutConfig(cfg contracts.GateConfig) bool {
+	return !cfg.CertOnly &&
+		len(cfg.Kernels) == 0 &&
+		len(cfg.Drivers) == 0 &&
+		len(cfg.Inbounds) == 0 &&
+		len(cfg.Outbounds) == 0 &&
+		len(cfg.Routes) == 0 &&
+		len(cfg.Credentials) == 0 &&
+		len(cfg.Certs) == 0 &&
+		len(cfg.Bridges) == 0 &&
+		len(cfg.Observers) == 0 &&
+		cfg.Firewall == nil &&
+		cfg.BrowserTest == nil &&
+		cfg.EdgeFront == nil
 }
 
 func (a *Agent) effectiveCapabilities() contracts.CapabilityDocument {
@@ -191,7 +208,26 @@ func (a *Agent) workerLoop(ctx context.Context) {
 			}
 		}
 		if reply.Config != nil && a.isScout() {
-			log.Printf("scout role ignores proxy config revision=%d", reply.Config.Revision)
+			if isEmptyScoutConfig(*reply.Config) {
+				rev := reply.Config.Revision
+				if rev > 0 && rev != applied.Load() {
+					if _, e := a.center.call(ctx, "POST", "/agent/state", contracts.GateState{AppliedRevision: rev}, nil); e != nil {
+						log.Printf("scout state report failed revision=%d: %v", rev, e)
+					} else {
+						a.mu.Lock()
+						a.st.Applied = rev
+						if strings.TrimSpace(a.P.Data) != "" {
+							if saveErr := a.st.save(a.statePath()); saveErr != nil {
+								log.Printf("scout state save failed revision=%d: %v", rev, saveErr)
+							}
+						}
+						a.mu.Unlock()
+						applied.Store(rev)
+					}
+				}
+			} else {
+				log.Printf("scout role ignores proxy config revision=%d", reply.Config.Revision)
+			}
 		} else if reply.Config != nil && reply.Config.CertOnly {
 			if err = a.ensureCerts(ctx, *reply.Config); err != nil {
 				log.Printf("cert sync: %v", err)
@@ -232,7 +268,7 @@ func (a *Agent) workerLoop(ctx context.Context) {
 		}
 		// An unapplied revision is returned immediately. Pace retries while an
 		// application is running rather than opening a busy poll loop.
-		if reply.Config != nil && !a.isScout() {
+		if reply.Config != nil {
 			sleep(ctx, time.Second)
 		}
 	}
@@ -392,13 +428,6 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 		}
 	} else if err == nil && t.Kind == contracts.TaskEdgeDiscover {
 		raw, e := a.runEdgeDiscoverTask(ctx, t.Payload)
-		err = e
-		if e == nil {
-			result.OK = true
-			_ = json.Unmarshal(raw, &result.Result)
-		}
-	} else if err == nil && t.Kind == contracts.TaskEdgeMeasure {
-		raw, e := a.runEdgeMeasureTask(ctx, t.Payload)
 		err = e
 		if e == nil {
 			result.OK = true

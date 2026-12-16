@@ -24,8 +24,15 @@ func (a *Agent) kernelReceiptPath(name, version string) string {
 	return filepath.Join(a.P.Data, "kernel-receipts", name+"-"+version+"-"+runtime.GOARCH+".json")
 }
 
+func (a *Agent) kernelsDir() string {
+	if strings.TrimSpace(a.P.KernelsDir) != "" {
+		return a.P.KernelsDir
+	}
+	return filepath.Join(a.P.Data, "kernels")
+}
+
 func (a *Agent) installedKernelMatches(name string, k contracts.Kernel) bool {
-	data, err := readBoundedKernel(filepath.Join(a.P.KernelsDir, name+"-"+k.Version))
+	data, err := readBoundedKernel(filepath.Join(a.kernelsDir(), name+"-"+k.Version))
 	if err != nil {
 		return false
 	}
@@ -127,6 +134,50 @@ func (a *Agent) installKernelTask(ctx context.Context, req contracts.KernelInsta
 		return nil, err
 	}
 	return map[string]any{"kernel": req.Kernel, "version": req.Version, "arch": req.Arch, "archive_sha256": req.Artifact.SHA256, "binary_sha256": receipt.BinarySHA256}, nil
+}
+
+func (a *Agent) ensureScoutKernels(ctx context.Context, cfg contracts.GateConfig) error {
+	_, background := ctx.Value(taskLeaseKey{}).(taskLease)
+	release, err := a.downloads.acquire(ctx, !background)
+	if err != nil {
+		return err
+	}
+	defer release()
+	kDir := a.kernelsDir()
+	if err := os.MkdirAll(kDir, 0755); err != nil {
+		return err
+	}
+	for name, k := range cfg.Kernels {
+		if !installable(name) || !safeVer.MatchString(k.Version) {
+			return errors.New("invalid kernel reference")
+		}
+		if a.installedKernelMatches(name, k) {
+			continue
+		}
+		data, err := a.downloadKernel(ctx, name, k)
+		if err != nil {
+			return fmt.Errorf("download %s %s: %w", name, k.Version, err)
+		}
+		sum := sumOf(data)
+		if err = a.checkExecutionLease(ctx); err != nil {
+			return err
+		}
+		installed := beginTaskStage(ctx, "kernel.install", "gate.ensureScoutKernels")
+		dst := filepath.Join(kDir, name+"-"+k.Version)
+		if err = os.WriteFile(dst+".new", data, 0755); err == nil {
+			err = os.Rename(dst+".new", dst)
+		}
+		installed(err)
+		if err != nil {
+			return err
+		}
+		if k.Artifact != nil {
+			if err = writeJournal(a.kernelReceiptPath(name, k.Version), kernelReceipt{ArchiveSHA256: k.Artifact.SHA256, BinarySHA256: sum}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func cleanupAbandonedAssetDownloads(dir string) error {

@@ -26,7 +26,38 @@ import (
 
 type edgeDraftKey struct{}
 
-var errEdgeDraftStale = errors.New("优选入口或关联节点已变更")
+type edgeGuardError struct {
+	Code    string
+	Message string
+	Err     error
+}
+
+func (e *edgeGuardError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Code != "" && e.Message != "" {
+		return e.Code + ": " + e.Message
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Code != "" {
+		return e.Code
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return "edge_guard_failed"
+}
+
+func (e *edgeGuardError) Unwrap() error { return e.Err }
+
+func newEdgeGuardErr(code, msg string) error {
+	return &edgeGuardError{Code: code, Message: msg}
+}
+
+var errEdgeDraftStale error = &edgeGuardError{Code: "edge_draft_stale", Message: "优选入口或关联节点已变更"}
 
 type edgeDraftSnapshot struct {
 	PoolRevision        int                          `json:"pool_revision"`
@@ -43,17 +74,17 @@ type edgeDraftSnapshot struct {
 }
 
 type edgeDraftGuard struct {
-	poolID, poolRevision int
-	nodeID               int
-	nodeVersion          string
-	nodeIDs              []int
-	checkMembership      bool
-	savedPool            *ent.EdgePool
-	savedNode            *ent.Node
-	newCandidateCode     string
-	newCandidateCreated  bool
+	poolID, poolRevision  int
+	nodeID                int
+	nodeVersion           string
+	nodeIDs               []int
+	checkMembership       bool
+	savedPool             *ent.EdgePool
+	savedNode             *ent.Node
+	newCandidateCode      string
+	newCandidateCreated   bool
 	newCandidatePrevState contracts.EdgeCandidateState
-	savedTargetState     contracts.EdgeCandidateState
+	savedTargetState      contracts.EdgeCandidateState
 }
 
 func edgeNodeVersion(n *ent.Node) string {
@@ -109,6 +140,16 @@ func edgeStepTarget(st *DraftStep) (nodeID, poolID int, code string) {
 	return intArg(st.Args, "node_id"), intArg(st.Args, "edge_pool_id"), strings.ToLower(strings.TrimSpace(code))
 }
 
+func rejectLegacyEdgeArgs(args map[string]any) error {
+	if args == nil {
+		return nil
+	}
+	if _, legacy := args["shadow_min_users"]; legacy {
+		return newEdgeGuardErr("legacy_draft_schema_outdated", "参数 shadow_min_users 已废弃，请改用 min_users 重新生成草稿")
+	}
+	return nil
+}
+
 func edgePolicyReqFromArgs(args map[string]any) edgePoolRequest {
 	var req edgePoolRequest
 	if v, ok := args["top_k"].(float64); ok {
@@ -119,9 +160,13 @@ func edgePolicyReqFromArgs(args map[string]any) edgePoolRequest {
 		n := int(v)
 		req.ExploreRatioPct = &n
 	}
-	if v, ok := args["shadow_min_users"].(float64); ok {
+	if v, ok := args["min_users"].(float64); ok {
 		n := int(v)
-		req.ShadowMinUsers = &n
+		req.MinUsers = &n
+	}
+	if v, ok := args["min_goodput_bps"].(float64); ok {
+		gp := int64(v)
+		req.MinGoodputBps = &gp
 	}
 	if v, ok := args["auto_promote"].(bool); ok {
 		req.AutoPromote = &v
@@ -132,10 +177,54 @@ func edgePolicyReqFromArgs(args map[string]any) edgePoolRequest {
 	return req
 }
 
+func resolveEdgeCandidateSelector(cands []*ent.EdgeCandidate, candCode, rawAddr, rawLabel string) (*ent.EdgeCandidate, error) {
+	code := strings.ToLower(strings.TrimSpace(candCode))
+	if code != "" {
+		for _, cd := range cands {
+			if cd.Code == code {
+				return cd, nil
+			}
+		}
+		return nil, newEdgeGuardErr("edge_candidate_not_found", "指定的候选不存在")
+	}
+	if addrTrim := strings.TrimSpace(rawAddr); addrTrim != "" {
+		norm, ok := validEdgeCandidateAddr(addrTrim)
+		if !ok {
+			return nil, newEdgeGuardErr("invalid_edge_candidate_addr", "候选公网地址无效或不属于公网地址")
+		}
+		for _, cd := range cands {
+			if cd.Addr == norm {
+				return cd, nil
+			}
+		}
+		return nil, nil
+	}
+	if labelTrim := strings.TrimSpace(rawLabel); labelTrim != "" {
+		var matches []*ent.EdgeCandidate
+		for _, cd := range cands {
+			if strings.EqualFold(strings.TrimSpace(cd.Label), labelTrim) {
+				matches = append(matches, cd)
+			}
+		}
+		switch len(matches) {
+		case 0:
+			return nil, newEdgeGuardErr("edge_candidate_not_found", "未找到匹配标签的候选")
+		case 1:
+			return matches[0], nil
+		default:
+			return nil, newEdgeGuardErr("edge_candidate_ambiguous", "多个候选使用了相同标签，请改用 candidate_code 或 addr 指定")
+		}
+	}
+	return nil, nil
+}
+
 func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
+	if err := rejectLegacyEdgeArgs(st.Args); err != nil {
+		return err
+	}
 	nodeID, poolID, candCode := edgeStepTarget(st)
 	if p.edgeTargets[poolID] {
-		return errors.New("一份草稿中同一优选入口池只能调整一次")
+		return newEdgeGuardErr("edge_draft_duplicate_pool", "一份草稿中同一优选入口池只能调整一次")
 	}
 	if p.edgeTargets == nil {
 		p.edgeTargets = map[int]bool{}
@@ -143,16 +232,22 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 	p.edgeTargets[poolID] = true
 	pool, err := s.Store.Ent.EdgePool.Get(ctx, poolID)
 	if err != nil {
+		if ent.IsNotFound(err) {
+			return newEdgeGuardErr("edge_pool_not_found", "指定的优选入口池不存在")
+		}
 		return err
 	}
 	var n *ent.Node
 	if nodeID > 0 {
 		n, err = s.Store.Ent.Node.Get(ctx, nodeID)
 		if err != nil {
+			if ent.IsNotFound(err) {
+				return newEdgeGuardErr("node_not_found", "指定的节点不存在")
+			}
 			return err
 		}
 		if !n.Enabled || !supportsNodeEdge(n) {
-			return errors.New("节点未启用或协议不支持 Cloudflare 优选")
+			return newEdgeGuardErr("edge_node_unsupported", "节点未启用或协议不支持 Cloudflare 优选")
 		}
 	}
 	cands, err := s.nodeEdgeCandidates(ctx, poolID)
@@ -180,10 +275,10 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 	switch st.Action {
 	case "edge.enable":
 		if n == nil {
-			return errors.New("启用优选需要指定节点")
+			return newEdgeGuardErr("edge_node_required", "启用优选需要指定节点")
 		}
 		if n.EdgePoolID != nil || (n.EdgeMode != "" && n.EdgeMode != "off") || activeCount == 0 {
-			return errors.New("仅能为尚未启用优选的节点绑定有活跃候选的池")
+			return newEdgeGuardErr("edge_enable_precondition_failed", "仅能为尚未启用优选的节点绑定有活跃候选的池")
 		}
 		before.NodeIDs = []int{nodeID}
 		actor, err := s.systemActor(ctx)
@@ -197,52 +292,40 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		}
 	case "edge.pool.adopt_candidate":
 		if n != nil && (n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "") {
-			return errors.New("节点未使用所选优选入口池")
+			return newEdgeGuardErr("edge_node_pool_mismatch", "节点未使用所选优选入口池")
+		}
+		rawAddr, _ := st.Args["addr"].(string)
+		rawLabel, _ := st.Args["label"].(string)
+		sel, selErr := resolveEdgeCandidateSelector(cands, candCode, rawAddr, rawLabel)
+		if selErr != nil {
+			return selErr
+		}
+		if sel != nil {
+			matched = sel
+			candCode = sel.Code
+			before.CandidateCode = sel.Code
 		}
 		toState := contracts.EdgeCandidateShadow
 		if rawState, _ := st.Args["state"].(string); strings.TrimSpace(rawState) != "" {
 			toState = contracts.EdgeCandidateState(strings.TrimSpace(rawState))
-		} else if candCode != "" && matched != nil && (matched.State == edgecandidate.StateShadow || matched.State == edgecandidate.StateQuarantined) {
+		} else if matched != nil && (matched.State == edgecandidate.StateShadow || matched.State == edgecandidate.StateQuarantined) {
 			toState = contracts.EdgeCandidateActive
 		}
 		if toState != contracts.EdgeCandidateShadow && toState != contracts.EdgeCandidateActive {
-			return errors.New("采纳候选目标状态只能为 shadow 或 active")
+			return newEdgeGuardErr("invalid_candidate_state", "采纳候选目标状态只能为 shadow 或 active")
 		}
 		before.TargetState = toState
-		rawAddr, _ := st.Args["addr"].(string)
-		if candCode != "" {
-			if matched == nil {
-				return errors.New("指定的候选不存在")
-			}
+		if matched != nil {
 			fromState := contracts.EdgeCandidateState(matched.State)
 			if !contracts.CanTransitionEdgeCandidate(fromState, toState) {
-				return fmt.Errorf("候选当前状态 %s 不能迁移为 %s", fromState, toState)
+				return newEdgeGuardErr("invalid_candidate_transition", fmt.Sprintf("候选当前状态 %s 不能迁移为 %s", fromState, toState))
 			}
 			before.PrevState = fromState
 			before.PrevQuarantineCount = matched.QuarantineCount
 			before.PrevStateReason = matched.StateReason
 		} else {
-			addr, ok := validEdgeCandidateAddr(rawAddr)
-			if !ok {
-				return errors.New("采纳候选须提供有效的公网地址 addr 或既有 candidate_code")
-			}
-			var byAddr *ent.EdgeCandidate
-			for _, cd := range cands {
-				if cd.Addr == addr {
-					byAddr = cd
-					break
-				}
-			}
-			if byAddr != nil {
-				fromState := contracts.EdgeCandidateState(byAddr.State)
-				if !contracts.CanTransitionEdgeCandidate(fromState, toState) {
-					return fmt.Errorf("该地址已有候选当前状态 %s 不能迁移为 %s", fromState, toState)
-				}
-				matched = byAddr
-				before.CandidateCode = byAddr.Code
-				before.PrevState = fromState
-				before.PrevQuarantineCount = byAddr.QuarantineCount
-				before.PrevStateReason = byAddr.StateReason
+			if _, ok := validEdgeCandidateAddr(rawAddr); !ok {
+				return newEdgeGuardErr("invalid_edge_candidate_addr", "采纳候选须提供有效的公网地址 addr 或既有 candidate_code / 唯一 label")
 			}
 		}
 		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
@@ -252,15 +335,15 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
 	case "edge.pool.update_policy":
 		if n != nil && (n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "") {
-			return errors.New("节点未使用所选优选入口池")
+			return newEdgeGuardErr("edge_node_pool_mismatch", "节点未使用所选优选入口池")
 		}
 		curPolicy := edgePoolPolicyFromEnt(pool)
 		nextPolicy, err := applyPoolPolicyPatch(curPolicy, edgePolicyReqFromArgs(st.Args))
 		if err != nil {
-			return err
+			return newEdgeGuardErr("invalid_edge_pool_policy", err.Error())
 		}
 		if nextPolicy == curPolicy {
-			return errors.New("草稿与入口池当前的策略相同")
+			return newEdgeGuardErr("edge_policy_unchanged", "草稿与入口池当前的策略相同")
 		}
 		before.PolicyBefore = &curPolicy
 		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
@@ -270,21 +353,30 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
 	case "edge.pool.retire_candidate":
 		if n != nil && (n.EdgePoolID == nil || *n.EdgePoolID != poolID || n.EdgeMode == "off" || n.EdgeMode == "") {
-			return errors.New("节点未使用所选优选入口池")
+			return newEdgeGuardErr("edge_node_pool_mismatch", "节点未使用所选优选入口池")
 		}
-		if matched == nil {
-			return errors.New("指定的候选不存在")
+		rawAddr, _ := st.Args["addr"].(string)
+		rawLabel, _ := st.Args["label"].(string)
+		sel, selErr := resolveEdgeCandidateSelector(cands, candCode, rawAddr, rawLabel)
+		if selErr != nil {
+			return selErr
 		}
+		if sel == nil {
+			return newEdgeGuardErr("edge_candidate_not_found", "指定的候选不存在")
+		}
+		matched = sel
+		candCode = sel.Code
+		before.CandidateCode = sel.Code
 		fromState := contracts.EdgeCandidateState(matched.State)
 		if !contracts.CanTransitionEdgeCandidate(fromState, contracts.EdgeCandidateRetired) {
-			return fmt.Errorf("候选当前状态 %s 不能迁移为 retired", fromState)
+			return newEdgeGuardErr("invalid_candidate_transition", fmt.Sprintf("候选当前状态 %s 不能迁移为 retired", fromState))
 		}
 		before.NodeIDs, err = edgeNodeIDs(ctx, s.Store.Ent, poolID)
 		if err != nil {
 			return err
 		}
 		if fromState == contracts.EdgeCandidateActive && activeCount <= 1 && len(before.NodeIDs) > 0 {
-			return errors.New("入口池至少要保留一个活跃候选")
+			return newEdgeGuardErr("edge_last_active_protected", "入口池至少要保留一个活跃候选")
 		}
 		before.PrevState = fromState
 		before.PrevQuarantineCount = matched.QuarantineCount
@@ -292,7 +384,7 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		before.TargetState = contracts.EdgeCandidateRetired
 		guard.nodeIDs, guard.checkMembership = before.NodeIDs, true
 	default:
-		return fmt.Errorf("不支持的优选草稿动作 %s", st.Action)
+		return newEdgeGuardErr("edge_unsupported_action", fmt.Sprintf("不支持的优选草稿动作 %s", st.Action))
 	}
 	if p.confirm && st.EdgeBefore != nil && (st.EdgeBefore.NodeVersion != before.NodeVersion || st.EdgeBefore.PoolRevision != before.PoolRevision || !slices.Equal(st.EdgeBefore.NodeIDs, before.NodeIDs)) {
 		return errEdgeDraftStale
@@ -309,6 +401,9 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 }
 
 func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
+	if err := rejectLegacyEdgeArgs(st.Args); err != nil {
+		return nil, err
+	}
 	resolved, err := resolveStepArgs(x, findEdgeCapParams(st.Action), st.Args)
 	if err != nil {
 		return nil, err
@@ -355,13 +450,14 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 			}
 			nextPolicy, err := applyPoolPolicyPatch(edgePoolPolicyFromEnt(curPool), edgePolicyReqFromArgs(resolved))
 			if err != nil {
-				return err
+				return newEdgeGuardErr("invalid_edge_pool_policy", err.Error())
 			}
 			n, err := tx.EdgePool.Update().
 				Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(before.PoolRevision)).
 				SetTopK(nextPolicy.TopK).
 				SetExploreRatioPct(nextPolicy.ExploreRatioPct).
-				SetShadowMinUsers(nextPolicy.ShadowMinUsers).
+				SetMinUsers(nextPolicy.MinUsers).
+				SetMinGoodputBps(nextPolicy.MinGoodputBps).
 				SetAutoPromote(nextPolicy.AutoPromote).
 				SetAutoQuarantine(nextPolicy.AutoQuarantine).
 				AddRevision(1).
@@ -397,7 +493,7 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 			} else {
 				addr, ok := validEdgeCandidateAddr(fmt.Sprint(resolved["addr"]))
 				if !ok {
-					return errors.New("无效的优选候选公网地址")
+					return newEdgeGuardErr("invalid_edge_candidate_addr", "无效的优选候选公网地址")
 				}
 				n, err := tx.EdgePool.Update().Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(before.PoolRevision)).AddRevision(1).Save(ctx)
 				if err != nil {
@@ -456,7 +552,7 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 			return err
 		})
 	default:
-		applyErr = fmt.Errorf("不支持的优选草稿动作 %s", st.Action)
+		applyErr = newEdgeGuardErr("edge_unsupported_action", fmt.Sprintf("不支持的优选草稿动作 %s", st.Action))
 	}
 	if applyErr == nil && st.Action != "edge.enable" {
 		_ = s.afterEdgePoolMutation(ctx, poolID)
@@ -510,7 +606,8 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 						Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(guard.savedPool.Revision)).
 						SetTopK(pb.TopK).
 						SetExploreRatioPct(pb.ExploreRatioPct).
-						SetShadowMinUsers(pb.ShadowMinUsers).
+						SetMinUsers(pb.MinUsers).
+						SetMinGoodputBps(pb.MinGoodputBps).
 						SetAutoPromote(pb.AutoPromote).
 						SetAutoQuarantine(pb.AutoQuarantine).
 						AddRevision(1).
@@ -612,6 +709,9 @@ func restoreEdgeCandidateStateTx(ctx context.Context, tx *ent.Tx, poolID, expect
 
 func proposeEdgeChange(ctx context.Context, s *Server, origin DraftOrigin, args map[string]any) (any, error) {
 	if _, err := draftPolicy(origin); err != nil {
+		return nil, err
+	}
+	if err := rejectLegacyEdgeArgs(args); err != nil {
 		return nil, err
 	}
 	action, _ := args["action"].(string)

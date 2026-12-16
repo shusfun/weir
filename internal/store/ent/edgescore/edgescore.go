@@ -23,16 +23,28 @@ const (
 	FieldSourceBucketID = "source_bucket_id"
 	// FieldDistinctUsers holds the string denoting the distinct_users field in the database.
 	FieldDistinctUsers = "distinct_users"
+	// FieldKAnonReady holds the string denoting the k_anon_ready field in the database.
+	FieldKAnonReady = "k_anon_ready"
 	// FieldActiveClientHours holds the string denoting the active_client_hours field in the database.
 	FieldActiveClientHours = "active_client_hours"
 	// FieldHitClientHours holds the string denoting the hit_client_hours field in the database.
 	FieldHitClientHours = "hit_client_hours"
+	// FieldTrafficConns holds the string denoting the traffic_conns field in the database.
+	FieldTrafficConns = "traffic_conns"
 	// FieldReachability holds the string denoting the reachability field in the database.
 	FieldReachability = "reachability"
 	// FieldGoodputP50Bps holds the string denoting the goodput_p50_bps field in the database.
 	FieldGoodputP50Bps = "goodput_p50_bps"
+	// FieldLowGoodputRatio holds the string denoting the low_goodput_ratio field in the database.
+	FieldLowGoodputRatio = "low_goodput_ratio"
 	// FieldErrRate holds the string denoting the err_rate field in the database.
 	FieldErrRate = "err_rate"
+	// FieldLocalProbeOkRate holds the string denoting the local_probe_ok_rate field in the database.
+	FieldLocalProbeOkRate = "local_probe_ok_rate"
+	// FieldLocalProbeGoodputBps holds the string denoting the local_probe_goodput_bps field in the database.
+	FieldLocalProbeGoodputBps = "local_probe_goodput_bps"
+	// FieldOriginCheckOk holds the string denoting the origin_check_ok field in the database.
+	FieldOriginCheckOk = "origin_check_ok"
 	// FieldCompositeScore holds the string denoting the composite_score field in the database.
 	FieldCompositeScore = "composite_score"
 	// FieldComputedAt holds the string denoting the computed_at field in the database.
@@ -49,11 +61,17 @@ var Columns = []string{
 	FieldBucketID,
 	FieldSourceBucketID,
 	FieldDistinctUsers,
+	FieldKAnonReady,
 	FieldActiveClientHours,
 	FieldHitClientHours,
+	FieldTrafficConns,
 	FieldReachability,
 	FieldGoodputP50Bps,
+	FieldLowGoodputRatio,
 	FieldErrRate,
+	FieldLocalProbeOkRate,
+	FieldLocalProbeGoodputBps,
+	FieldOriginCheckOk,
 	FieldCompositeScore,
 	FieldComputedAt,
 }
@@ -79,10 +97,14 @@ var (
 	SourceBucketIDValidator func(string) error
 	// DefaultDistinctUsers holds the default value on creation for the "distinct_users" field.
 	DefaultDistinctUsers int
+	// DefaultKAnonReady holds the default value on creation for the "k_anon_ready" field.
+	DefaultKAnonReady bool
 	// DefaultActiveClientHours holds the default value on creation for the "active_client_hours" field.
 	DefaultActiveClientHours int
 	// DefaultHitClientHours holds the default value on creation for the "hit_client_hours" field.
 	DefaultHitClientHours int
+	// DefaultTrafficConns holds the default value on creation for the "traffic_conns" field.
+	DefaultTrafficConns int64
 	// DefaultComputedAt holds the default value on creation for the "computed_at" field.
 	DefaultComputedAt func() time.Time
 )
@@ -120,6 +142,11 @@ func ByDistinctUsers(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldDistinctUsers, opts...).ToFunc()
 }
 
+// ByKAnonReady orders the results by the k_anon_ready field.
+func ByKAnonReady(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldKAnonReady, opts...).ToFunc()
+}
+
 // ByActiveClientHours orders the results by the active_client_hours field.
 func ByActiveClientHours(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldActiveClientHours, opts...).ToFunc()
@@ -128,6 +155,11 @@ func ByActiveClientHours(opts ...sql.OrderTermOption) OrderOption {
 // ByHitClientHours orders the results by the hit_client_hours field.
 func ByHitClientHours(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldHitClientHours, opts...).ToFunc()
+}
+
+// ByTrafficConns orders the results by the traffic_conns field.
+func ByTrafficConns(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTrafficConns, opts...).ToFunc()
 }
 
 // ByReachability orders the results by the reachability field.
@@ -140,9 +172,29 @@ func ByGoodputP50Bps(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldGoodputP50Bps, opts...).ToFunc()
 }
 
+// ByLowGoodputRatio orders the results by the low_goodput_ratio field.
+func ByLowGoodputRatio(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLowGoodputRatio, opts...).ToFunc()
+}
+
 // ByErrRate orders the results by the err_rate field.
 func ByErrRate(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldErrRate, opts...).ToFunc()
+}
+
+// ByLocalProbeOkRate orders the results by the local_probe_ok_rate field.
+func ByLocalProbeOkRate(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLocalProbeOkRate, opts...).ToFunc()
+}
+
+// ByLocalProbeGoodputBps orders the results by the local_probe_goodput_bps field.
+func ByLocalProbeGoodputBps(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLocalProbeGoodputBps, opts...).ToFunc()
+}
+
+// ByOriginCheckOk orders the results by the origin_check_ok field.
+func ByOriginCheckOk(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOriginCheckOk, opts...).ToFunc()
 }
 
 // ByCompositeScore orders the results by the composite_score field.

@@ -162,6 +162,9 @@ func TestPrepareWorkspaceFillsPlaceholders(t *testing.T) {
 	if notes, _ := os.ReadFile(filepath.Join(l.State(), "home", "AGENTS.md")); string(notes) != "# Weir\n" {
 		t.Fatalf("AGENTS.md = %s", notes)
 	}
+	if st, statErr := os.Stat(l.DefaultWorkspace()); statErr != nil || !st.IsDir() {
+		t.Fatalf("default workspace must exist: st=%v err=%v", st, statErr)
+	}
 	if b, _ := os.ReadFile(base[0]); !strings.Contains(string(b), "documentsDirectory") || !strings.Contains(string(b), "workspace") {
 		t.Fatalf("workspace patch = %s", b)
 	}

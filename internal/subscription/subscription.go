@@ -73,6 +73,12 @@ type Settings struct {
 	Method            string             `json:"method,omitempty"`
 	ServiceName       string             `json:"service_name,omitempty"`
 	Mode              string             `json:"mode,omitempty"` // XHTTP 模式
+	UserAgent         string             `json:"user_agent,omitempty"`
+	XPaddingBytes     string             `json:"x_padding_bytes,omitempty"`
+	XPaddingObfsMode  *bool              `json:"x_padding_obfs_mode,omitempty"`
+	XPaddingKey       string             `json:"x_padding_key,omitempty"`
+	XPaddingHeader    string             `json:"x_padding_header,omitempty"`
+	XPaddingPlacement string             `json:"x_padding_placement,omitempty"`
 	AllowInsecure     bool               `json:"allow_insecure,omitempty"`
 	VmessUnsupported  bool               `json:"vmess_unsupported,omitempty"`
 	UnsupportedFields []string           `json:"unsupported_fields,omitempty"`
@@ -561,7 +567,7 @@ func settingsFromQuery(values url.Values, address string) (Settings, error) {
 			}
 		}
 	}
-	for _, key := range []string{"allowInsecure", "allow_insecure", "skip-cert-verify", "insecure", "zero_rtt_handshake"} {
+	for _, key := range []string{"allowInsecure", "allow_insecure", "skip-cert-verify", "insecure", "zero_rtt_handshake", "xPaddingObfsMode"} {
 		if entries, ok := values[key]; ok {
 			switch strings.ToLower(entries[0]) {
 			case "", "0", "false", "no", "off", "1", "true", "yes", "on":
@@ -592,7 +598,7 @@ func settingsFromQuery(values url.Values, address string) (Settings, error) {
 			continue
 		}
 		switch key {
-		case "security", "tls", "type", "network", "sni", "servername", "serverName", "peer", "host", "path", "flow", "fp", "fingerprint", "pbk", "publicKey", "sid", "shortId", "serviceName", "service_name", "mode", "allowInsecure", "allow_insecure", "skip-cert-verify", "insecure", "alpn", "obfs", "obfs-password", "obfs_password", "congestion_control", "zero_rtt_handshake", "spki", "pinSHA256":
+		case "security", "tls", "type", "network", "sni", "servername", "serverName", "peer", "host", "path", "flow", "fp", "fingerprint", "pbk", "publicKey", "sid", "shortId", "serviceName", "service_name", "mode", "User-Agent", "xPaddingBytes", "xPaddingObfsMode", "xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "allowInsecure", "allow_insecure", "skip-cert-verify", "insecure", "alpn", "obfs", "obfs-password", "obfs_password", "congestion_control", "zero_rtt_handshake", "spki", "pinSHA256":
 		case "encryption":
 			if value[0] != "none" {
 				settings.UnsupportedFields = append(settings.UnsupportedFields, key)
@@ -609,12 +615,34 @@ func settingsFromQuery(values url.Values, address string) (Settings, error) {
 	if settings.SNI == "" && security != "" && security != "none" {
 		settings.SNI = address
 	}
+	if ua := firstQuery(values, "User-Agent"); ua != "" {
+		if err := ValidateUserAgent(ua); err != nil {
+			return Settings{}, err
+		}
+		if network == "ws" || network == "httpupgrade" || network == "xhttp" {
+			settings.UserAgent = ua
+		} else {
+			settings.UnsupportedFields = append(settings.UnsupportedFields, "User-Agent")
+		}
+	}
 	if network == "xhttp" {
 		settings.Mode = firstQuery(values, "mode")
-	} else if firstQuery(values, "mode") != "" {
-		settings.UnsupportedFields = append(settings.UnsupportedFields, "mode")
-		sort.Strings(settings.UnsupportedFields)
+		settings.XPaddingBytes = firstQuery(values, "xPaddingBytes")
+		if raw := firstQuery(values, "xPaddingObfsMode"); raw != "" {
+			v := truthy(raw)
+			settings.XPaddingObfsMode = &v
+		}
+		settings.XPaddingKey = firstQuery(values, "xPaddingKey")
+		settings.XPaddingHeader = firstQuery(values, "xPaddingHeader")
+		settings.XPaddingPlacement = firstQuery(values, "xPaddingPlacement")
+	} else {
+		for _, k := range []string{"mode", "xPaddingBytes", "xPaddingObfsMode", "xPaddingKey", "xPaddingHeader", "xPaddingPlacement"} {
+			if firstQuery(values, k) != "" {
+				settings.UnsupportedFields = append(settings.UnsupportedFields, k)
+			}
+		}
 	}
+	sort.Strings(settings.UnsupportedFields)
 	if security == "tls" {
 		settings.TLS = true
 	}

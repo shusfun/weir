@@ -552,6 +552,9 @@ func TestCheckStaleReachabilitiesSkipsFreshNodesUnderLock(t *testing.T) {
 }
 
 func TestNodeEdgeProbeFromColocatedCenter(t *testing.T) {
+	origCooldown := edgeCandidateProbeCooldown
+	edgeCandidateProbeCooldown = 0
+	t.Cleanup(func() { edgeCandidateProbeCooldown = origCooldown })
 	s, admin, n := readyDeployedNode(t, "vless-reality")
 	ctx := t.Context()
 	pool := s.Store.Ent.EdgePool.Create().SetName("同机实测").SaveX(ctx)

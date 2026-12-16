@@ -741,13 +741,11 @@ export function GatesPage() {
                 const hasProvider = Boolean(g.provider_name?.trim() || safeHttpUrl(g.provider_url));
                 const priceText = formatMinorMoney(g.renewal_amount_minor, g.renewal_currency);
                 const cycleText = renewalCycleLabel(g.renewal_cycle);
-                const headEnd = !folderStatus
-                  ? scout
-                    ? <Badge variant="soft" tone="info">Scout</Badge>
-                    : layaBadge
-                      ? <Badge variant="soft" tone={layaBadge.tone}>{layaBadge.text}</Badge>
-                      : undefined
-                  : undefined;
+                const headEnd = scout
+                  ? <Badge variant="soft" tone="info">Scout</Badge>
+                  : !folderStatus && layaBadge
+                    ? <Badge variant="soft" tone={layaBadge.tone}>{layaBadge.text}</Badge>
+                    : undefined;
                 return {
                   id: String(g.id),
                   label: g.name,

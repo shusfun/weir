@@ -74,8 +74,11 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 		r := reachResult{Status: "unknown", At: time.Now().UTC(), Revision: g.ConfigRevision, Host: g.PublicHost, Port: nodePort(n), Binding: binding, TraceID: trace.ID}
 		c := candidate{n: n, g: g, result: r}
 		switch {
-		case n.EdgeMode == "edge":
+		case !nodeHasEffectiveDirectRoute(n):
 			c.result.Why = "节点仅启用优选入口，直连可达性未测"
+			if nodeEdgeDirectRootForbidden(n) {
+				c.result.Why = "节点直连根路径已被跳过，仅通过优选入口提供服务"
+			}
 		case colocated(g):
 			c.result.Why = "中心与这台 VPS 在同一台机器上，无法验证外部连接"
 		case !externalProbeSupported():

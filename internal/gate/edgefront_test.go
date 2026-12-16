@@ -242,6 +242,8 @@ func TestEdgeFrontWSAndHTTPUpgradeStripAndRewrite(t *testing.T) {
 	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
 	t.Cleanup(ef.Close)
 
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 10, "cf1", contracts.EdgeTransportWS)
+	huPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 11, "cf2", contracts.EdgeTransportHTTPUpgrade)
 	cfg := &contracts.EdgeFrontConfig{
 		TrustedCloudflare: []string{"127.0.0.1/32"},
 		Listeners: []contracts.EdgeFrontListener{{
@@ -249,8 +251,8 @@ func TestEdgeFrontWSAndHTTPUpgradeStripAndRewrite(t *testing.T) {
 			CertID: 1,
 			SNIs:   []string{"edge.example.test"},
 			Routes: []contracts.EdgeFrontRoute{
-				{NodeID: 10, CandidateCode: "cf1", PathPrefix: "/w/10/cf1", Transport: contracts.EdgeTransportWS, BackendPort: wsPort, OrigPath: "/ws-orig"},
-				{NodeID: 11, CandidateCode: "cf2", PathPrefix: "/w/11/cf2", Transport: contracts.EdgeTransportHTTPUpgrade, BackendPort: huPort, OrigPath: "/hu-orig"},
+				{NodeID: 10, CandidateCode: "cf1", PathPrefix: wsPrefix, Transport: contracts.EdgeTransportWS, BackendPort: wsPort, OrigPath: "/ws-orig"},
+				{NodeID: 11, CandidateCode: "cf2", PathPrefix: huPrefix, Transport: contracts.EdgeTransportHTTPUpgrade, BackendPort: huPort, OrigPath: "/hu-orig"},
 			},
 		}},
 	}
@@ -314,19 +316,33 @@ func TestEdgeFrontWSAndHTTPUpgradeStripAndRewrite(t *testing.T) {
 		return nil
 	}
 
-	dialUpgrade("/w/10/cf1/tagWS", "hello-ws-tunnel")
+	dialUpgrade(wsPrefix+"/tagWS", "hello-ws-tunnel")
 	wsReq := <-wsReqs
 	if wsReq.URL.Path != "/ws-orig" {
 		t.Fatalf("ws rewritten path = %q, want /ws-orig", wsReq.URL.Path)
 	}
 	assertNoSensitiveHeaders(t, wsReq.Header)
 
-	dialUpgrade("/w/11/cf2/tagHU", "hello-httpupgrade-tunnel")
+	dialUpgrade(huPrefix+"/tagHU", "hello-httpupgrade-tunnel")
 	huReq := <-huReqs
 	if huReq.URL.Path != "/hu-orig" {
 		t.Fatalf("httpupgrade rewritten path = %q, want /hu-orig", huReq.URL.Path)
 	}
 	assertNoSensitiveHeaders(t, huReq.Header)
+
+	waitEdgeObs(t, ef, "ws and httpupgrade opaque linkTags", func(buckets map[edgeObsKey]*edgeObsEntry) bool {
+		return len(buckets) >= 2
+	})
+	obs := ef.DrainObs()
+	seenTags := map[string]bool{}
+	for _, r := range obs {
+		for _, tag := range r.LinkTagsSeen {
+			seenTags[tag] = true
+		}
+	}
+	if !seenTags["tagWS"] || !seenTags["tagHU"] {
+		t.Fatalf("opaque prefix failed to extract linkTags: %+v", obs)
+	}
 }
 
 func TestEdgeFrontXHTTPAndGRPCViaH2C(t *testing.T) {
@@ -381,6 +397,8 @@ func TestEdgeFrontXHTTPAndGRPCViaH2C(t *testing.T) {
 	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
 	t.Cleanup(ef.Close)
 
+	xhPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 20, "cfx", contracts.EdgeTransportXHTTP)
+	_, grLinkPrefix := contracts.EdgeCandidateRoutePrefix("test-salt", 21, "cfg", contracts.EdgeTransportGRPC)
 	err = ef.Apply(&contracts.EdgeFrontConfig{
 		TrustedCloudflare: []string{"127.0.0.1/32"},
 		Listeners: []contracts.EdgeFrontListener{{
@@ -388,8 +406,8 @@ func TestEdgeFrontXHTTPAndGRPCViaH2C(t *testing.T) {
 			CertID: 2,
 			SNIs:   []string{"h2.example.test"},
 			Routes: []contracts.EdgeFrontRoute{
-				{NodeID: 20, CandidateCode: "cfx", PathPrefix: "/w/20/cfx", Transport: contracts.EdgeTransportXHTTP, BackendPort: xhLn.Addr().(*net.TCPAddr).Port, OrigPath: "/xh"},
-				{NodeID: 21, CandidateCode: "cfg", LinkTagPrefix: "w-21-cfg-", Transport: contracts.EdgeTransportGRPC, BackendPort: grLn.Addr().(*net.TCPAddr).Port, OrigServiceName: "my.xray.Proxy"},
+				{NodeID: 20, CandidateCode: "cfx", PathPrefix: xhPrefix, Transport: contracts.EdgeTransportXHTTP, BackendPort: xhLn.Addr().(*net.TCPAddr).Port, OrigPath: "/xh"},
+				{NodeID: 21, CandidateCode: "cfg", LinkTagPrefix: grLinkPrefix, Transport: contracts.EdgeTransportGRPC, BackendPort: grLn.Addr().(*net.TCPAddr).Port, OrigServiceName: "my.xray.Proxy"},
 			},
 		}},
 	})
@@ -407,7 +425,7 @@ func TestEdgeFrontXHTTPAndGRPCViaH2C(t *testing.T) {
 	}
 	defer h2Client.CloseIdleConnections()
 
-	req1, _ := http.NewRequest(http.MethodPost, "https://h2.example.test/w/20/cfx/tagX/sess1/0?seq=7", strings.NewReader("payload"))
+	req1, _ := http.NewRequest(http.MethodPost, "https://h2.example.test"+xhPrefix+"/tagX/sess1/0?seq=7", strings.NewReader("payload"))
 	req1.Header.Set("CF-Connecting-IP", "203.0.113.9")
 	req1.Header.Set("CF-Ray", "111-NRT")
 	req1.Header.Set("X-Forwarded-For", "203.0.113.9")
@@ -424,7 +442,7 @@ func TestEdgeFrontXHTTPAndGRPCViaH2C(t *testing.T) {
 	}
 	assertNoSensitiveHeaders(t, xhttpHdr)
 
-	req2, _ := http.NewRequest(http.MethodPost, "https://h2.example.test/w-21-cfg-tagG/Tun", strings.NewReader("req"))
+	req2, _ := http.NewRequest(http.MethodPost, "https://h2.example.test/"+grLinkPrefix+"tagG/Tun", strings.NewReader("req"))
 	req2.Header.Set("Content-Type", "application/grpc")
 	req2.Header.Set("TE", "trailers")
 	req2.Header.Set("CF-Connecting-IP", "203.0.113.9")
@@ -442,6 +460,20 @@ func TestEdgeFrontXHTTPAndGRPCViaH2C(t *testing.T) {
 		t.Fatalf("grpc trailers lost: %+v", resp2.Trailer)
 	}
 	assertNoSensitiveHeaders(t, grpcHdr)
+
+	waitEdgeObs(t, ef, "xhttp and grpc opaque linkTags", func(buckets map[edgeObsKey]*edgeObsEntry) bool {
+		return len(buckets) >= 2
+	})
+	obs := ef.DrainObs()
+	seenTags := map[string]bool{}
+	for _, r := range obs {
+		for _, tag := range r.LinkTagsSeen {
+			seenTags[tag] = true
+		}
+	}
+	if !seenTags["tagX"] || !seenTags["tagG"] {
+		t.Fatalf("xhttp/grpc opaque prefix failed to extract linkTags: %+v", obs)
+	}
 }
 
 func waitEdgeObs(t *testing.T, ef *edgeFrontService, desc string, cond func(map[edgeObsKey]*edgeObsEntry) bool) {
@@ -502,6 +534,7 @@ func TestEdgeFrontUntrustedCFRejectedAndZeroIPLeak(t *testing.T) {
 	t.Cleanup(ef.Close)
 
 	// TrustedCloudflare 不包含 127.0.0.1，模拟非 CF 对端伪造 CF-*。
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 30, "cf1", contracts.EdgeTransportWS)
 	cfg := &contracts.EdgeFrontConfig{
 		TrustedCloudflare: []string{"173.245.48.0/20"},
 		Listeners: []contracts.EdgeFrontListener{{
@@ -509,7 +542,7 @@ func TestEdgeFrontUntrustedCFRejectedAndZeroIPLeak(t *testing.T) {
 			CertID: 3,
 			SNIs:   []string{"cf.example.test"},
 			Routes: []contracts.EdgeFrontRoute{{
-				NodeID: 30, CandidateCode: "cf1", PathPrefix: "/w/30/cf1", Transport: contracts.EdgeTransportWS, BackendPort: bePort, OrigPath: "/orig",
+				NodeID: 30, CandidateCode: "cf1", PathPrefix: wsPrefix, Transport: contracts.EdgeTransportWS, BackendPort: bePort, OrigPath: "/orig",
 			}},
 		}},
 	}
@@ -525,7 +558,7 @@ func TestEdgeFrontUntrustedCFRejectedAndZeroIPLeak(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	doReq := func(clientIP, ray string) {
-		req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+strconv.Itoa(efPort)+"/w/30/cf1/tagZ", nil)
+		req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+strconv.Itoa(efPort)+wsPrefix+"/tagZ", nil)
 		req.Host = "cf.example.test"
 		req.Header.Set("CF-Connecting-IP", clientIP)
 		req.Header.Set("CF-Ray", ray)
@@ -627,23 +660,24 @@ func TestEdgeFrontObservationClassification(t *testing.T) {
 	t.Cleanup(ef.Close)
 
 	baseTime := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	var seq atomic.Int64
+	var timeMu sync.Mutex
+	curTime := baseTime
+	setTime := func(ts time.Time) {
+		timeMu.Lock()
+		curTime = ts
+		timeMu.Unlock()
+	}
+	var startedOnce atomic.Bool
 	ef.nowFn = func() time.Time {
-		n := seq.Add(1)
-		switch mode.Load() {
-		case 3: // 第 1 次 started，第 2/3 次结束：间隔 12s
-			if n%3 == 1 {
-				return baseTime
-			}
-			return baseTime.Add(12 * time.Second)
-		default:
-			if n%3 == 1 {
-				return baseTime
-			}
-			return baseTime.Add(100 * time.Millisecond)
+		timeMu.Lock()
+		defer timeMu.Unlock()
+		if !startedOnce.Swap(true) {
+			return baseTime
 		}
+		return curTime
 	}
 
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 40, "cf1", contracts.EdgeTransportWS)
 	if err := ef.Apply(&contracts.EdgeFrontConfig{
 		TrustedCloudflare: []string{"127.0.0.1/32"},
 		Listeners: []contracts.EdgeFrontListener{{
@@ -651,7 +685,7 @@ func TestEdgeFrontObservationClassification(t *testing.T) {
 			CertID: 4,
 			SNIs:   []string{"obs.example.test"},
 			Routes: []contracts.EdgeFrontRoute{{
-				NodeID: 40, CandidateCode: "cf1", PathPrefix: "/w/40/cf1", Transport: contracts.EdgeTransportWS, BackendPort: bePort,
+				NodeID: 40, CandidateCode: "cf1", PathPrefix: wsPrefix, Transport: contracts.EdgeTransportWS, BackendPort: bePort,
 			}},
 		}},
 	}); err != nil {
@@ -662,7 +696,7 @@ func TestEdgeFrontObservationClassification(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	call := func() {
-		req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+strconv.Itoa(efPort)+"/w/40/cf1/t1", nil)
+		req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+strconv.Itoa(efPort)+wsPrefix+"/t1", nil)
 		req.Host = "obs.example.test"
 		req.Header.Set("CF-Connecting-IP", "203.0.113.10")
 		req.Header.Set("CF-Ray", "1-SJC")
@@ -687,136 +721,692 @@ func TestEdgeFrontObservationClassification(t *testing.T) {
 
 	// <64KiB && <10s -> HCHits++
 	mode.Store(0)
-	seq.Store(0)
+	startedOnce.Store(false)
+	setTime(baseTime.Add(100 * time.Millisecond))
 	call()
 	waitTotalObs(1)
 	// >=64KiB -> TrafficConns++
 	mode.Store(1)
-	seq.Store(0)
+	startedOnce.Store(false)
+	setTime(baseTime.Add(100 * time.Millisecond))
 	call()
 	waitTotalObs(2)
 	// 502 -> ErrCount++
 	mode.Store(2)
-	seq.Store(0)
+	startedOnce.Store(false)
+	setTime(baseTime.Add(100 * time.Millisecond))
 	call()
 	waitTotalObs(3)
-	// <64KiB && >=10s -> 不计 HCHit 也不计 Traffic
-	mode.Store(3)
-	seq.Store(0)
-	// 将 backend 响应调回 < 64KiB 的 200：改用一个专门 handler 太麻烦，直接测 obs.Record 同样等价，或上面改下 switch
-	ef.obs.Record(contracts.EdgeFrontRoute{NodeID: 40, CandidateCode: "cf1"}, netbucket.BucketUnknown, "SJC", "t1", 1024, 10*time.Second, false, baseTime)
 
 	obs := ef.DrainObs()
 	if len(obs) != 1 {
 		t.Fatalf("obs = %+v", obs)
 	}
 	r := obs[0]
-	if r.HCHits != 1 || r.TrafficConns != 1 || r.BytesDown != 64<<10 || r.ErrCount != 1 || r.DurationMS != 100 {
+	if r.HCHits != 1 || r.TrafficConns != 1 || r.BytesDown != 64<<10 || r.ErrCount != 1 || r.DurationMS != 100 || r.LowGoodputConns != 0 {
 		t.Fatalf("classification mismatch: %+v", r)
+	}
+
+	// 完整边界表驱动测试：F1 + N3（含 Direct、纯空闲、4-64KiB 速率两分支、>=64KiB 低速与达标、负脏值及合并累加）。
+	cases := []struct {
+		name             string
+		route            contracts.EdgeFrontRoute
+		bytesDown        int64
+		activeDur        time.Duration
+		failed           bool
+		wantReports      int
+		wantHCHits       int64
+		wantTrafficConns int64
+		wantLowGoodput   int64
+		wantBytesDown    int64
+		wantDurationMS   int64
+		wantErrCount     int64
+	}{
+		{
+			name:        "direct_ignored",
+			route:       contracts.EdgeFrontRoute{NodeID: 41, Direct: true, Transport: contracts.EdgeTransportWS, BackendPort: 29000, OrigPath: "/ws"},
+			bytesDown:   128 << 10,
+			activeDur:   500 * time.Millisecond,
+			wantReports: 0,
+		},
+		{
+			name:        "pure_idle_below_4kib_and_10s",
+			route:       contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1"},
+			bytesDown:   4095,
+			activeDur:   10 * time.Second,
+			wantReports: 0,
+		},
+		{
+			name:             "mid_4k_64k_stalled_default_threshold_low_goodput",
+			route:            contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1", MinGoodputBps: 0},
+			bytesDown:        16 << 10, // 16384 B / 10s = 1638 B/s < DefaultStalledTransferBytesPerSec (8192)
+			activeDur:        10 * time.Second,
+			wantReports:      1,
+			wantTrafficConns: 1,
+			wantLowGoodput:   1,
+			wantBytesDown:    16 << 10,
+			wantDurationMS:   10000,
+		},
+		{
+			name:             "mid_4k_64k_n3_above_custom_min_goodput_not_dropped",
+			route:            contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1", MinGoodputBps: 4096},
+			bytesDown:        64000, // 64000 B / 10s = 6400 B/s >= 4096 B/s
+			activeDur:        10 * time.Second,
+			wantReports:      1,
+			wantTrafficConns: 1,
+			wantLowGoodput:   0,
+			wantBytesDown:    64000,
+			wantDurationMS:   10000,
+		},
+		{
+			name:             "mid_4k_64k_n3_below_custom_min_goodput",
+			route:            contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1", MinGoodputBps: 4096},
+			bytesDown:        16 << 10, // 16384 B / 10s = 1638 B/s < 4096 B/s
+			activeDur:        10 * time.Second,
+			wantReports:      1,
+			wantTrafficConns: 1,
+			wantLowGoodput:   1,
+			wantBytesDown:    16 << 10,
+			wantDurationMS:   10000,
+		},
+		{
+			name:             "large_64k_plus_below_min_goodput",
+			route:            contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1", MinGoodputBps: 200000},
+			bytesDown:        128 << 10, // 131072 B / 1s = 131072 B/s < 200000
+			activeDur:        time.Second,
+			wantReports:      1,
+			wantTrafficConns: 1,
+			wantLowGoodput:   1,
+			wantBytesDown:    128 << 10,
+			wantDurationMS:   1000,
+		},
+		{
+			name:             "large_64k_plus_above_min_goodput_and_zero_dur_clamped",
+			route:            contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1", MinGoodputBps: 200000},
+			bytesDown:        64 << 10,
+			activeDur:        0, // clamped to 1ms => 64MiB/s >= 200000
+			wantReports:      1,
+			wantTrafficConns: 1,
+			wantLowGoodput:   0,
+			wantBytesDown:    64 << 10,
+			wantDurationMS:   1,
+		},
+		{
+			name:        "small_short_hc_hit",
+			route:       contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1"},
+			bytesDown:   16 << 10,
+			activeDur:   9999 * time.Millisecond,
+			wantReports: 1,
+			wantHCHits:  1,
+		},
+		{
+			name:         "negative_dirty_inputs_and_failed",
+			route:        contracts.EdgeFrontRoute{NodeID: 41, CandidateCode: "c1"},
+			bytesDown:    -100,
+			activeDur:    -time.Second,
+			failed:       true,
+			wantReports:  1,
+			wantErrCount: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agg := newEdgeObsAggregator()
+			agg.Record(tc.route, netbucket.BucketUnknown, "SJC", "t1", tc.bytesDown, tc.activeDur, tc.failed, baseTime)
+			got := agg.Drain()
+			if len(got) != tc.wantReports {
+				t.Fatalf("Drain() len = %d, want %d (%+v)", len(got), tc.wantReports, got)
+			}
+			if tc.wantReports == 0 {
+				return
+			}
+			rep := got[0]
+			if rep.HCHits != tc.wantHCHits ||
+				rep.TrafficConns != tc.wantTrafficConns ||
+				rep.LowGoodputConns != tc.wantLowGoodput ||
+				rep.BytesDown != tc.wantBytesDown ||
+				rep.DurationMS != tc.wantDurationMS ||
+				rep.ErrCount != tc.wantErrCount {
+				t.Fatalf("report mismatch: got %+v, want hc=%d traffic=%d low=%d bytes=%d dur=%d err=%d",
+					rep, tc.wantHCHits, tc.wantTrafficConns, tc.wantLowGoodput, tc.wantBytesDown, tc.wantDurationMS, tc.wantErrCount)
+			}
+		})
+	}
+
+	merged := mergeEdgeObsReports(
+		[]contracts.EdgeObsBucketReport{{NodeID: 1, CandidateCode: "c1", BucketID: "b1", HourAt: baseTime, TrafficConns: 1, LowGoodputConns: 1, BytesDown: 4096, DurationMS: 10000}},
+		[]contracts.EdgeObsBucketReport{{NodeID: 1, CandidateCode: "c1", BucketID: "b1", HourAt: baseTime, TrafficConns: 2, LowGoodputConns: 2, BytesDown: 8192, DurationMS: 20000}},
+	)
+	if len(merged) != 1 || merged[0].TrafficConns != 3 || merged[0].LowGoodputConns != 3 || merged[0].BytesDown != 12288 || merged[0].DurationMS != 30000 {
+		t.Fatalf("mergeEdgeObsReports dropped LowGoodputConns or counters: %+v", merged)
 	}
 }
 
-func TestEdgeFrontScoutProbeDownAuthAndBounds(t *testing.T) {
+func TestEdgeFrontStaticFallbackZeroOracle(t *testing.T) {
 	certDir := t.TempDir()
-	pool, _ := writeTestCertPair(t, certDir, 5, []string{"probe.example.test"}, nil)
+	pool, _ := writeTestCertPair(t, certDir, 5, []string{"fallback.example.test"}, nil)
 	efPort := reserveFreeTCPPort(t)
 	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
 	t.Cleanup(ef.Close)
 
-	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	ef.nowFn = func() time.Time { return now }
-
-	secret := &contracts.ScoutProbeSecret{
-		KeyID:     "key-1",
-		Secret:    "super-secret-probe-key-value",
-		ExpiresAt: now.Add(time.Hour),
-	}
-	err := ef.Apply(&contracts.EdgeFrontConfig{
-		ScoutProbeSecret: secret,
+	candPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 1, "c1", contracts.EdgeTransportWS)
+	if err := ef.Apply(&contracts.EdgeFrontConfig{
 		Listeners: []contracts.EdgeFrontListener{{
 			Port:   efPort,
 			CertID: 5,
-			SNIs:   []string{"probe.example.test"},
-			Routes: []contracts.EdgeFrontRoute{{NodeID: 1, CandidateCode: "c1", PathPrefix: "/w/1/c1", Transport: contracts.EdgeTransportWS, BackendPort: 29999}},
+			SNIs:   []string{"fallback.example.test"},
+			Routes: []contracts.EdgeFrontRoute{{
+				NodeID:        1,
+				CandidateCode: "c1",
+				PathPrefix:    candPrefix,
+				Transport:     contracts.EdgeTransportWS,
+				BackendPort:   29999,
+				OrigPath:      "/ws-cand",
+			}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "fallback.example.test"}}}
+	defer client.CloseIdleConnections()
+
+	assertNoFingerprintWords := func(t *testing.T, body string, hdr http.Header) {
+		t.Helper()
+		lower := strings.ToLower(body)
+		for _, kw := range []string{"weir", "proxy", "edgefront", "xray", "probe", "cloudflare", "tunnel"} {
+			if strings.Contains(lower, kw) {
+				t.Fatalf("fallback leaked keyword %q: %s", kw, body)
+			}
+		}
+		for k, vals := range hdr {
+			joined := strings.ToLower(k + "=" + strings.Join(vals, ","))
+			for _, kw := range []string{"weir", "probe", "xray", "edgefront"} {
+				if strings.Contains(joined, kw) {
+					t.Fatalf("fallback header leaked keyword %q: %s=%v", kw, k, vals)
+				}
+			}
+		}
+	}
+
+	var indexBody string
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/index.html"},
+		{http.MethodHead, "/"},
+		{http.MethodHead, "/index.html"},
+	} {
+		req, _ := http.NewRequest(tc.method, "https://127.0.0.1:"+strconv.Itoa(efPort)+tc.path, nil)
+		req.Host = "fallback.example.test"
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s status = %d, want 200", tc.method, tc.path, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("%s %s Content-Type = %q", tc.method, tc.path, ct)
+		}
+		assertNoFingerprintWords(t, string(b), resp.Header)
+		if tc.method == http.MethodGet {
+			if indexBody == "" {
+				indexBody = string(b)
+				if !strings.Contains(indexBody, "<html") {
+					t.Fatalf("expected HTML body, got %q", indexBody)
+				}
+			} else if string(b) != indexBody {
+				t.Fatalf("index HTML mismatch between / and /index.html")
+			}
+		} else if len(b) != 0 {
+			t.Fatalf("HEAD %s unexpectedly returned body len=%d", tc.path, len(b))
+		}
+	}
+
+	var baseline404Body string
+	var baseline404CT string
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		probe  bool
+	}{
+		{name: "post_root", method: http.MethodPost, path: "/"},
+		{name: "put_index", method: http.MethodPut, path: "/index.html"},
+		{name: "old_probe_get", method: http.MethodGet, path: "/__weir/probe/down?bytes=1024", probe: true},
+		{name: "old_probe_post", method: http.MethodPost, path: "/__weir/probe/down?bytes=1024", probe: true},
+		{name: "old_canonical_prefix", method: http.MethodGet, path: "/w/1/c1/tag1"},
+		{name: "scanner_wp", method: http.MethodGet, path: "/wp-login.php"},
+		{name: "random_unknown", method: http.MethodGet, path: "/assets/nonexistent-1234.js"},
+	} {
+		req, _ := http.NewRequest(tc.method, "https://127.0.0.1:"+strconv.Itoa(efPort)+tc.path, nil)
+		req.Host = "fallback.example.test"
+		if tc.probe {
+			req.Header.Set("X-Weir-Probe-Ts", "1700000000")
+			req.Header.Set("X-Weir-Probe-Sig", strings.Repeat("a", 64))
+			req.Header.Set("X-Weir-Probe-Key", "k1")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s (%s %s) status = %d, want 404 (zero Oracle)", tc.name, tc.method, tc.path, resp.StatusCode)
+		}
+		assertNoFingerprintWords(t, string(b), resp.Header)
+		if baseline404Body == "" {
+			baseline404Body = string(b)
+			baseline404CT = resp.Header.Get("Content-Type")
+			if !strings.HasPrefix(baseline404CT, "text/html") || !strings.Contains(baseline404Body, "<html") {
+				t.Fatalf("unexpected 404 fallback content-type=%q body=%q", baseline404CT, baseline404Body)
+			}
+		} else if string(b) != baseline404Body || resp.Header.Get("Content-Type") != baseline404CT {
+			t.Fatalf("%s differed from uniform 404 fallback (Oracle leak)", tc.name)
+		}
+	}
+}
+
+func TestEdgeFrontDirectRoutesAndCandidatePriority(t *testing.T) {
+	// 1. 排序硬断言：无论输入顺序与前缀长度，非 Direct 候选路由恒排在 Direct 路由之前。
+	compiled := compileEdgeRoutes([]contracts.EdgeFrontRoute{
+		{NodeID: 1, Direct: true, Transport: contracts.EdgeTransportXHTTP, BackendPort: 29001, OrigPath: "/very/long/direct/xhttp/path"},
+		{NodeID: 2, Direct: true, Transport: contracts.EdgeTransportGRPC, BackendPort: 29002, OrigServiceName: "very.long.direct.grpc.Service"},
+		{NodeID: 3, CandidateCode: "c1", PathPrefix: "/s/0123456789ab", Transport: contracts.EdgeTransportWS, BackendPort: 29003, OrigPath: "/ws"},
+		{NodeID: 4, CandidateCode: "c2", LinkTagPrefix: "sabcdef012345-", Transport: contracts.EdgeTransportGRPC, BackendPort: 29004, OrigServiceName: "cand.svc"},
+	})
+	if len(compiled) != 4 || compiled[0].route.Direct || compiled[1].route.Direct || !compiled[2].route.Direct || !compiled[3].route.Direct {
+		t.Fatalf("compileEdgeRoutes failed to place all non-Direct before Direct: %+v", compiled)
+	}
+
+	// 2. 同前缀碰撞下，Candidate 路由优先于 Direct 路由（含 HTTP 候选 vs Direct gRPC），且 Direct 按传输精确匹配、原样透传、不入 obs。
+	wsDirectPort, wsDirectReqs := startEchoUpgradeBackend(t)
+	huDirectPort, huDirectReqs := startEchoUpgradeBackend(t)
+	candPort, candReqs := startEchoUpgradeBackend(t)
+
+	var xhCaptured string
+	var xhHdr http.Header
+	xhLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = xhLn.Close() })
+	xhSrv := &http.Server{
+		Handler: h2c.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			xhCaptured = r.URL.Path
+			xhHdr = r.Header.Clone()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("direct-xhttp-ok"))
+		}), &http2.Server{}),
+	}
+	go func() { _ = xhSrv.Serve(xhLn) }()
+	t.Cleanup(func() { _ = xhSrv.Close() })
+
+	var grCaptured string
+	var grHdr http.Header
+	grLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = grLn.Close() })
+	grSrv := &http.Server{
+		Handler: h2c.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			grCaptured = r.URL.Path
+			grHdr = r.Header.Clone()
+			w.Header().Set("Content-Type", "application/grpc")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("direct-grpc-ok"))
+		}), &http2.Server{}),
+	}
+	go func() { _ = grSrv.Serve(grLn) }()
+	t.Cleanup(func() { _ = grSrv.Close() })
+
+	certDir := t.TempDir()
+	pool, _ := writeTestCertPair(t, certDir, 6, []string{"direct.example.test"}, nil)
+	efPort := reserveFreeTCPPort(t)
+	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
+	t.Cleanup(ef.Close)
+
+	candWSPath, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 10, "c1", contracts.EdgeTransportWS)
+	err = ef.Apply(&contracts.EdgeFrontConfig{
+		TrustedCloudflare: []string{"127.0.0.1/32"},
+		Listeners: []contracts.EdgeFrontListener{{
+			Port:   efPort,
+			CertID: 6,
+			SNIs:   []string{"direct.example.test"},
+			Routes: []contracts.EdgeFrontRoute{
+				// 故意把 Direct 路由放在前面，且给 Direct gRPC 设置同前缀 "cand-prio" 验证候选优先。
+				{NodeID: 1, Direct: true, Transport: contracts.EdgeTransportWS, BackendPort: wsDirectPort, OrigPath: "/ws-direct"},
+				{NodeID: 2, Direct: true, Transport: contracts.EdgeTransportHTTPUpgrade, BackendPort: huDirectPort, OrigPath: "/hu-direct"},
+				{NodeID: 3, Direct: true, Transport: contracts.EdgeTransportXHTTP, BackendPort: xhLn.Addr().(*net.TCPAddr).Port, OrigPath: "/xh-direct"},
+				{NodeID: 4, Direct: true, Transport: contracts.EdgeTransportGRPC, BackendPort: grLn.Addr().(*net.TCPAddr).Port, OrigServiceName: "direct.svc"},
+				{NodeID: 5, Direct: true, Transport: contracts.EdgeTransportGRPC, BackendPort: grLn.Addr().(*net.TCPAddr).Port, OrigServiceName: "prio-collision"},
+				{NodeID: 10, CandidateCode: "c1", PathPrefix: "/prio-collision", Transport: contracts.EdgeTransportWS, BackendPort: candPort, OrigPath: "/cand-ws"},
+				{NodeID: 11, CandidateCode: "c2", PathPrefix: candWSPath, Transport: contracts.EdgeTransportWS, BackendPort: candPort, OrigPath: "/cand-opaque"},
+			},
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "probe.example.test"}}}
-	defer client.CloseIdleConnections()
-	baseURL := "https://127.0.0.1:" + strconv.Itoa(efPort) + edgeFrontProbePath
-
-	doSigned := func(method, query string, signBytes int64, ts time.Time, keyID, sec string) *http.Response {
-		req, _ := http.NewRequest(method, baseURL+query, nil)
-		req.Host = "probe.example.test"
-		if sec != "" {
-			SignScoutProbeRequest(req, sec, signBytes, ts)
-		}
-		if keyID != "" {
-			req.Header.Set("X-Weir-Probe-Key", keyID)
-		}
-		resp, err := client.Do(req)
+	dialUpgrade := func(reqPath string) int {
+		t.Helper()
+		conn, err := tls.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(efPort)), &tls.Config{
+			RootCAs:    pool,
+			ServerName: "direct.example.test",
+			NextProtos: []string{"http/1.1"},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return resp
-	}
-
-	// 1. 合法签名 1024 B -> 200
-	resp := doSigned(http.MethodGet, "?bytes=1024", 1024, now, "key-1", secret.Secret)
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || len(body) != 1024 {
-		t.Fatalf("valid probe = %d len=%d", resp.StatusCode, len(body))
-	}
-
-	// 2. 最大上限 2 MiB -> 200
-	resp = doSigned(http.MethodGet, "?bytes="+strconv.FormatInt(2<<20, 10), 2<<20, now, "", secret.Secret)
-	n, _ := io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || n != 2<<20 {
-		t.Fatalf("2MiB probe = %d len=%d", resp.StatusCode, n)
-	}
-
-	// 3. 超出 2 MiB / 负数 -> 400；非 GET -> 405
-	for _, q := range []string{"?bytes=" + strconv.FormatInt((2<<20)+1, 10), "?bytes=-1", "?bytes=bad"} {
-		resp = doSigned(http.MethodGet, q, 0, now, "", secret.Secret)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("query %s status = %d, want 400", q, resp.StatusCode)
+		defer conn.Close()
+		rawReq := "GET " + reqPath + " HTTP/1.1\r\n" +
+			"Host: direct.example.test\r\n" +
+			"Connection: Upgrade\r\n" +
+			"Upgrade: websocket\r\n" +
+			"CF-Connecting-IP: 203.0.113.50\r\n" +
+			"CF-Ray: 999-LAX\r\n" +
+			"X-Forwarded-For: 203.0.113.50\r\n\r\n"
+		if _, err := io.WriteString(conn, rawReq); err != nil {
+			t.Fatal(err)
 		}
-	}
-	resp = doSigned(http.MethodPost, "?bytes=10", 10, now, "", secret.Secret)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("POST probe status = %d, want 405", resp.StatusCode)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode
 	}
 
-	// 4. 鉴权失败（无签名、错密钥、过期时间戳、错 key_id、secret 过期）-> 403
-	for _, tc := range []struct {
-		name  string
-		ts    time.Time
-		keyID string
-		sec   string
-	}{
-		{"unsigned", now, "", ""},
-		{"wrong-secret", now, "", "wrong-secret"},
-		{"expired-ts", now.Add(-10 * time.Minute), "", secret.Secret},
-		{"wrong-key-id", now, "other-key", secret.Secret},
-	} {
-		resp = doSigned(http.MethodGet, "?bytes=1024", 1024, tc.ts, tc.keyID, tc.sec)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s status = %d, want 403", tc.name, resp.StatusCode)
-		}
+	// WS/HTTPUpgrade Direct：精确匹配 OrigPath，子路径或兄弟路径返回 404。
+	if code := dialUpgrade("/ws-direct"); code != http.StatusSwitchingProtocols {
+		t.Fatalf("direct ws exact path status = %d, want 101", code)
 	}
-	now = now.Add(2 * time.Hour)
-	resp = doSigned(http.MethodGet, "?bytes=1024", 1024, now, "", secret.Secret)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expired secret status = %d, want 403", resp.StatusCode)
+	if r := <-wsDirectReqs; r.URL.Path != "/ws-direct" {
+		t.Fatalf("direct ws backend path = %q, want /ws-direct", r.URL.Path)
+	}
+	if code := dialUpgrade("/ws-direct/sub"); code != http.StatusNotFound {
+		t.Fatalf("direct ws subpath status = %d, want 404", code)
+	}
+	if code := dialUpgrade("/ws-direct2"); code != http.StatusNotFound {
+		t.Fatalf("direct ws sibling status = %d, want 404", code)
+	}
+
+	if code := dialUpgrade("/hu-direct"); code != http.StatusSwitchingProtocols {
+		t.Fatalf("direct httpupgrade exact path status = %d, want 101", code)
+	}
+	if r := <-huDirectReqs; r.URL.Path != "/hu-direct" {
+		t.Fatalf("direct httpupgrade backend path = %q, want /hu-direct", r.URL.Path)
+	}
+	if code := dialUpgrade("/hu-direct/extra"); code != http.StatusNotFound {
+		t.Fatalf("direct httpupgrade subpath status = %d, want 404", code)
+	}
+
+	h2Client := &http.Client{
+		Transport: &http2.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "direct.example.test"},
+			DialTLSContext: func(ctx context.Context, network, _ string, cfg *tls.Config) (net.Conn, error) {
+				return (&tls.Dialer{Config: cfg}).DialContext(ctx, network, net.JoinHostPort("127.0.0.1", strconv.Itoa(efPort)))
+			},
+		},
+	}
+	defer h2Client.CloseIdleConnections()
+
+	doH2 := func(reqPath string) int {
+		req, _ := http.NewRequest(http.MethodPost, "https://direct.example.test"+reqPath, strings.NewReader("body"))
+		req.Header.Set("CF-Connecting-IP", "203.0.113.50")
+		req.Header.Set("CF-Ray", "999-LAX")
+		req.Header.Set("X-Forwarded-For", "203.0.113.50")
+		resp, err := h2Client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// XHTTP Direct：匹配 OrigPath 与 OrigPath+"/" 前缀，兄弟路径返回 404。
+	if code := doH2("/xh-direct"); code != http.StatusOK || xhCaptured != "/xh-direct" {
+		t.Fatalf("direct xhttp exact = code=%d path=%q", code, xhCaptured)
+	}
+	assertNoSensitiveHeaders(t, xhHdr)
+	if code := doH2("/xh-direct/sess1/0"); code != http.StatusOK || xhCaptured != "/xh-direct/sess1/0" {
+		t.Fatalf("direct xhttp subpath = code=%d path=%q", code, xhCaptured)
+	}
+	if code := doH2("/xh-direct2/sess1"); code != http.StatusNotFound {
+		t.Fatalf("direct xhttp sibling status = %d, want 404", code)
+	}
+
+	// gRPC Direct：匹配 "/"+origServiceName+"/"，无斜杠或兄弟服务名返回 404。
+	if code := doH2("/direct.svc/Tun"); code != http.StatusOK || grCaptured != "/direct.svc/Tun" {
+		t.Fatalf("direct grpc = code=%d path=%q", code, grCaptured)
+	}
+	assertNoSensitiveHeaders(t, grHdr)
+	if code := doH2("/direct.svc2/Tun"); code != http.StatusNotFound {
+		t.Fatalf("direct grpc sibling status = %d, want 404", code)
+	}
+	if code := doH2("/direct.svc"); code != http.StatusNotFound {
+		t.Fatalf("direct grpc without trailing slash status = %d, want 404", code)
+	}
+
+	// 确认所有 Direct 路由均跳过 obs 记录。
+	if obs := ef.DrainObs(); len(obs) != 0 {
+		t.Fatalf("direct routes must not record obs, got %+v", obs)
+	}
+
+	// 碰撞验证：Candidate WS (/prio-collision) 优先于 Direct gRPC (OrigServiceName="prio-collision")。
+	if code := dialUpgrade("/prio-collision/tagP"); code != http.StatusSwitchingProtocols {
+		t.Fatalf("candidate priority upgrade status = %d, want 101", code)
+	}
+	if r := <-candReqs; r.URL.Path != "/cand-ws" {
+		t.Fatalf("expected candidate route to win over direct grpc, got backend path=%q", r.URL.Path)
+	}
+	waitEdgeObs(t, ef, "candidate route recorded after winning priority", func(buckets map[edgeObsKey]*edgeObsEntry) bool {
+		return len(buckets) >= 1
+	})
+	if obs := ef.DrainObs(); len(obs) != 1 || obs[0].NodeID != 10 || obs[0].CandidateCode != "c1" {
+		t.Fatalf("expected candidate obs (node=10, c1), got %+v", obs)
+	}
+}
+
+func TestEdgeFrontActiveDurationWSIdleNotPenalized(t *testing.T) {
+	// 1. 直接单测 activeTransferTimer 活跃时间片口径（首写 [1ms, 2s]、<=2s 累加、>2s 空闲跳过、时钟回拨保护）。
+	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	var timeMu sync.Mutex
+	cur := base
+	setNow := func(ts time.Time) {
+		timeMu.Lock()
+		cur = ts
+		timeMu.Unlock()
+	}
+	var nowCalls atomic.Int64
+	nowFn := func() time.Time {
+		nowCalls.Add(1)
+		timeMu.Lock()
+		defer timeMu.Unlock()
+		return cur
+	}
+
+	timer := newActiveTransferTimer(base, nowFn)
+	timer.ObserveWrite(0) // 0 字节不计首写
+	setNow(base.Add(200 * time.Microsecond))
+	timer.ObserveWrite(10) // 首写 < 1ms 钳位到 1ms
+	if got := timer.ActiveDuration(); got != time.Millisecond {
+		t.Fatalf("first write sub-1ms = %v, want 1ms", got)
+	}
+	setNow(base.Add(50 * time.Millisecond))
+	timer.ObserveWrite(10) // +49.8ms
+	setNow(base.Add(2*time.Second + 50*time.Millisecond))
+	timer.ObserveWrite(10) // ==2s 计入
+	setNow(base.Add(4*time.Second + 51*time.Millisecond))
+	timer.ObserveWrite(10) // 2001ms > 2s 视为空闲不计入
+	setNow(base.Add(4*time.Second + 1*time.Millisecond))
+	timer.ObserveWrite(10) // 时钟回拨不计负值
+	if got := timer.ActiveDuration(); got != 2*time.Second+50*time.Millisecond+800*time.Microsecond {
+		t.Fatalf("activeTransferTimer duration = %v, want 2.0508s", got)
+	}
+
+	// 2. 真实 TLS + WS 101 隧道验证长连接空闲期不压低 activeDur、不触发低速误判。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	step2 := make(chan struct{})
+	step3 := make(chan struct{})
+	step4 := make(chan struct{})
+	step1Ready := make(chan struct{})
+	chunk := bytes.Repeat([]byte("w"), 32<<10)
+
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			defer conn.Close()
+			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			<-step1Ready
+			_, _ = conn.Write(chunk)
+			<-step2
+			_, _ = conn.Write(chunk)
+			<-step3
+			_, _ = conn.Write(chunk)
+			<-step4
+			_, _ = conn.Write(chunk)
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	bePort := ln.Addr().(*net.TCPAddr).Port
+
+	certDir := t.TempDir()
+	pool, _ := writeTestCertPair(t, certDir, 8, []string{"idle.example.test"}, nil)
+	efPort := reserveFreeTCPPort(t)
+	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
+	t.Cleanup(ef.Close)
+
+	setNow(base)
+	nowCalls.Store(0)
+	ef.nowFn = nowFn
+
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 80, "c1", contracts.EdgeTransportWS)
+	if err := ef.Apply(&contracts.EdgeFrontConfig{
+		TrustedCloudflare: []string{"127.0.0.1/32"},
+		Listeners: []contracts.EdgeFrontListener{{
+			Port:   efPort,
+			CertID: 8,
+			SNIs:   []string{"idle.example.test"},
+			Routes: []contracts.EdgeFrontRoute{{
+				NodeID:        80,
+				CandidateCode: "c1",
+				PathPrefix:    wsPrefix,
+				Transport:     contracts.EdgeTransportWS,
+				BackendPort:   bePort,
+				OrigPath:      "/ws-idle",
+				MinGoodputBps: 40000, // 40 KB/s：若按 330s 寿命算会被误判低速，按 2.2s 活跃片算（59.6 KB/s）则达标
+			}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := tls.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(efPort)), &tls.Config{
+		RootCAs:    pool,
+		ServerName: "idle.example.test",
+		NextProtos: []string{"http/1.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	rawReq := "GET " + wsPrefix + "/tagIdle HTTP/1.1\r\n" +
+		"Host: idle.example.test\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Upgrade: websocket\r\n" +
+		"CF-Connecting-IP: 203.0.113.80\r\n" +
+		"CF-Ray: 888-SJC\r\n\r\n"
+	if _, err := io.WriteString(conn, rawReq); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade failed: resp=%v err=%v", resp, err)
+	}
+
+	waitWriteObserved := func(prevCalls int64) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for nowCalls.Load() <= prevCalls {
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for byteCountWriter ObserveWrite")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		// 留出极短窗口让同批拆分写完成 ObserveWrite，避免先推进时钟导致上一段被计入新时刻。
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 建立后空闲 30s 再首写 -> 首写钳位到 2s
+	prev := nowCalls.Load()
+	setNow(base.Add(30 * time.Second))
+	close(step1Ready)
+	buf := make([]byte, len(chunk))
+	if _, err := io.ReadFull(br, buf); err != nil {
+		t.Fatal(err)
+	}
+	waitWriteObserved(prev)
+
+	// 相邻写间隔 100ms <= 2s -> 累加 100ms (active = 2.1s)
+	prev = nowCalls.Load()
+	setNow(base.Add(30*time.Second + 100*time.Millisecond))
+	close(step2)
+	if _, err := io.ReadFull(br, buf); err != nil {
+		t.Fatal(err)
+	}
+	waitWriteObserved(prev)
+
+	// 空闲 5 分钟 (> 2s) -> 不累加空闲期
+	prev = nowCalls.Load()
+	setNow(base.Add(30*time.Second + 100*time.Millisecond + 5*time.Minute))
+	close(step3)
+	if _, err := io.ReadFull(br, buf); err != nil {
+		t.Fatal(err)
+	}
+	waitWriteObserved(prev)
+
+	// 再次突发写间隔 100ms <= 2s -> 累加 100ms (active = 2.2s)
+	prev = nowCalls.Load()
+	setNow(base.Add(30*time.Second + 200*time.Millisecond + 5*time.Minute))
+	close(step4)
+	if _, err := io.ReadFull(br, buf); err != nil {
+		t.Fatal(err)
+	}
+	waitWriteObserved(prev)
+	_ = conn.Close()
+
+	waitEdgeObs(t, ef, "ws active duration recorded", func(buckets map[edgeObsKey]*edgeObsEntry) bool {
+		return len(buckets) >= 1
+	})
+	obs := ef.DrainObs()
+	if len(obs) != 1 {
+		t.Fatalf("obs = %+v", obs)
+	}
+	r := obs[0]
+	if r.TrafficConns != 1 || r.BytesDown != int64(4*len(chunk)) || r.DurationMS != 2200 || r.LowGoodputConns != 0 {
+		t.Fatalf("WS idle penalized activeDur or goodput: %+v (want BytesDown=%d DurationMS=2200 LowGoodputConns=0)", r, 4*len(chunk))
 	}
 }
 
@@ -827,12 +1417,13 @@ func TestEdgeFrontCertHotReload(t *testing.T) {
 	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
 	t.Cleanup(ef.Close)
 
+	reloadPrefix, _ := contracts.EdgeCandidateRoutePrefix("test-salt", 1, "c1", contracts.EdgeTransportWS)
 	if err := ef.Apply(&contracts.EdgeFrontConfig{
 		Listeners: []contracts.EdgeFrontListener{{
 			Port:   efPort,
 			CertID: 7,
 			SNIs:   []string{"reload.example.test"},
-			Routes: []contracts.EdgeFrontRoute{{NodeID: 1, CandidateCode: "c1", PathPrefix: "/w/1/c1", Transport: contracts.EdgeTransportWS, BackendPort: 29998}},
+			Routes: []contracts.EdgeFrontRoute{{NodeID: 1, CandidateCode: "c1", PathPrefix: reloadPrefix, Transport: contracts.EdgeTransportWS, BackendPort: 29998}},
 		}},
 	}); err != nil {
 		t.Fatal(err)
@@ -1018,4 +1609,180 @@ func TestAgentNetbucketDirectThenCenterFallbackAndEdgeObsReport(t *testing.T) {
 
 func newCaptureLogger(buf *bytes.Buffer) *log.Logger {
 	return log.New(buf, "", 0)
+}
+
+func TestEdgeFrontTrailingSlashDirectAndRootGuard(t *testing.T) {
+	// 1. 路径保真与根等价判定 Unit 测试
+	for _, tc := range []struct {
+		raw      string
+		wantPath string
+		wantRoot bool
+	}{
+		{"", "", true},
+		{"/", "/", true},
+		{"//", "//", true},
+		{"/.", "/.", true},
+		{"/a/..", "/a/..", true},
+		{"/ws/", "/ws/", false},
+		{"ws/?ed=2048", "/ws/", false},
+		{"/hu/", "/hu/", false},
+		{"/xh/", "/xh/", false},
+	} {
+		gotPath, gotRoot := preserveOrigPath(tc.raw)
+		if gotPath != tc.wantPath || gotRoot != tc.wantRoot {
+			t.Fatalf("preserveOrigPath(%q) = (%q, %v), want (%q, %v)", tc.raw, gotPath, gotRoot, tc.wantPath, tc.wantRoot)
+		}
+	}
+
+	// 2. 启动真实 EdgeFront，验证 /ws/ /hu/ /xh/ Direct 与候选转发精确保留尾斜杠且 /ws 不误命中 /ws/
+	beLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bePort := beLn.Addr().(*net.TCPAddr).Port
+	beSrv := &httptest.Server{
+		Listener: beLn,
+		Config: &http.Server{Handler: h2c.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("path=" + r.URL.Path))
+		}), &http2.Server{})},
+	}
+	beSrv.Start()
+	t.Cleanup(beSrv.Close)
+
+	certDir := t.TempDir()
+	pool, _ := writeTestCertPair(t, certDir, 11, []string{"slash.example.test"}, nil)
+	efPort := reserveFreeTCPPort(t)
+	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
+	t.Cleanup(ef.Close)
+
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("slash-salt", 1, "c1", contracts.EdgeTransportWS)
+	if err := ef.Apply(&contracts.EdgeFrontConfig{
+		Listeners: []contracts.EdgeFrontListener{{
+			Port:   efPort,
+			CertID: 11,
+			SNIs:   []string{"slash.example.test"},
+			Routes: []contracts.EdgeFrontRoute{
+				{NodeID: 1, Direct: true, Transport: contracts.EdgeTransportWS, BackendPort: bePort, OrigPath: "/ws/"},
+				{NodeID: 2, Direct: true, Transport: contracts.EdgeTransportHTTPUpgrade, BackendPort: bePort, OrigPath: "/hu/"},
+				{NodeID: 3, Direct: true, Transport: contracts.EdgeTransportXHTTP, BackendPort: bePort, OrigPath: "/xh/"},
+				{NodeID: 1, CandidateCode: "c1", PathPrefix: wsPrefix, Transport: contracts.EdgeTransportWS, BackendPort: bePort, OrigPath: "/ws/"},
+			},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "slash.example.test"}}}
+	defer client.CloseIdleConnections()
+
+	doReq := func(reqPath string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+strconv.Itoa(efPort)+reqPath, nil)
+		req.Host = "slash.example.test"
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, string(b)
+	}
+
+	for _, want := range []string{"/ws/", "/hu/", "/xh/", "/xh/seg/1"} {
+		code, body := doReq(want)
+		if code != http.StatusOK || body != "path="+want {
+			t.Fatalf("GET %s -> (%d, %q), want (200, path=%s)", want, code, body, want)
+		}
+	}
+	if code, body := doReq(wsPrefix + "/userA"); code != http.StatusOK || body != "path=/ws/" {
+		t.Fatalf("candidate rewrite /ws/ -> (%d, %q), want (200, path=/ws/)", code, body)
+	}
+	// 无尾斜杠路径绝不误命中带尾斜杠 Direct 路由，统一返回 404 伪装
+	for _, miss := range []string{"/ws", "/hu", "/xh"} {
+		if code, _ := doReq(miss); code != http.StatusNotFound {
+			t.Fatalf("GET %s -> %d, want 404 fallback", miss, code)
+		}
+	}
+}
+
+func TestEdgeFrontMixedTrafficExcludesProbeLinkTag(t *testing.T) {
+	beLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bePort := beLn.Addr().(*net.TCPAddr).Port
+	beSrv := &httptest.Server{
+		Listener: beLn,
+		Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		})},
+	}
+	beSrv.Start()
+	t.Cleanup(beSrv.Close)
+
+	certDir := t.TempDir()
+	pool, _ := writeTestCertPair(t, certDir, 12, []string{"probe.example.test"}, nil)
+	efPort := reserveFreeTCPPort(t)
+	ef := newEdgeFrontService(certDir, "", "127.0.0.1")
+	t.Cleanup(ef.Close)
+
+	wsPrefix, _ := contracts.EdgeCandidateRoutePrefix("probe-salt", 7, "cf7", contracts.EdgeTransportWS)
+	if err := ef.Apply(&contracts.EdgeFrontConfig{
+		TrustedCloudflare: []string{"127.0.0.1/32"},
+		Listeners: []contracts.EdgeFrontListener{{
+			Port:   efPort,
+			CertID: 12,
+			SNIs:   []string{"probe.example.test"},
+			Routes: []contracts.EdgeFrontRoute{{
+				NodeID:        7,
+				CandidateCode: "cf7",
+				PathPrefix:    wsPrefix,
+				Transport:     contracts.EdgeTransportWS,
+				BackendPort:   bePort,
+				OrigPath:      "/ws",
+			}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "probe.example.test"}}}
+	defer client.CloseIdleConnections()
+
+	sendCF := func(suffix string) {
+		req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+strconv.Itoa(efPort)+wsPrefix+"/"+suffix, nil)
+		req.Host = "probe.example.test"
+		req.Header.Set("CF-Connecting-IP", "203.0.113.20")
+		req.Header.Set("CF-Ray", "1-LAX")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("CF forward %s = %d, want 200", suffix, resp.StatusCode)
+		}
+	}
+
+	sendCF(contracts.EdgeInternalProbeLinkTag)
+	sendCF("realtag1")
+
+	waitEdgeObs(t, ef, "realtag1 recorded once without probe", func(buckets map[edgeObsKey]*edgeObsEntry) bool {
+		return len(buckets) >= 1
+	})
+	// 稍作等待确认若有并发延迟记录也绝不包含 probe
+	time.Sleep(50 * time.Millisecond)
+	reports := ef.DrainObs()
+	if len(reports) != 1 {
+		t.Fatalf("expected exactly 1 drained report, got %+v", reports)
+	}
+	rep := reports[0]
+	if rep.HCHits != 1 || rep.TrafficConns != 0 || rep.ErrCount != 0 {
+		t.Fatalf("probe traffic polluted counters: %+v", rep)
+	}
+	if len(rep.LinkTagsSeen) != 1 || rep.LinkTagsSeen[0] != "realtag1" {
+		t.Fatalf("LinkTagsSeen = %+v, want [realtag1] (must exclude probe)", rep.LinkTagsSeen)
+	}
 }

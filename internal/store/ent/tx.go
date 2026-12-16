@@ -36,6 +36,8 @@ type Tx struct {
 	EdgeObsRollup *EdgeObsRollupClient
 	// EdgePool is the client for interacting with the EdgePool builders.
 	EdgePool *EdgePoolClient
+	// EdgeProbeSample is the client for interacting with the EdgeProbeSample builders.
+	EdgeProbeSample *EdgeProbeSampleClient
 	// EdgeScore is the client for interacting with the EdgeScore builders.
 	EdgeScore *EdgeScoreClient
 	// Exit is the client for interacting with the Exit builders.
@@ -238,6 +240,7 @@ func (tx *Tx) init() {
 	tx.EdgeCandidate = NewEdgeCandidateClient(tx.config)
 	tx.EdgeObsRollup = NewEdgeObsRollupClient(tx.config)
 	tx.EdgePool = NewEdgePoolClient(tx.config)
+	tx.EdgeProbeSample = NewEdgeProbeSampleClient(tx.config)
 	tx.EdgeScore = NewEdgeScoreClient(tx.config)
 	tx.Exit = NewExitClient(tx.config)
 	tx.ExitBinding = NewExitBindingClient(tx.config)

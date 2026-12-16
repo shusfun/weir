@@ -27,6 +27,8 @@ const (
 	FieldHcHits = "hc_hits"
 	// FieldTrafficConns holds the string denoting the traffic_conns field in the database.
 	FieldTrafficConns = "traffic_conns"
+	// FieldLowGoodputConns holds the string denoting the low_goodput_conns field in the database.
+	FieldLowGoodputConns = "low_goodput_conns"
 	// FieldBytesDown holds the string denoting the bytes_down field in the database.
 	FieldBytesDown = "bytes_down"
 	// FieldDurationMs holds the string denoting the duration_ms field in the database.
@@ -49,6 +51,7 @@ var Columns = []string{
 	FieldHourAt,
 	FieldHcHits,
 	FieldTrafficConns,
+	FieldLowGoodputConns,
 	FieldBytesDown,
 	FieldDurationMs,
 	FieldErrCount,
@@ -78,6 +81,8 @@ var (
 	DefaultHcHits int64
 	// DefaultTrafficConns holds the default value on creation for the "traffic_conns" field.
 	DefaultTrafficConns int64
+	// DefaultLowGoodputConns holds the default value on creation for the "low_goodput_conns" field.
+	DefaultLowGoodputConns int64
 	// DefaultBytesDown holds the default value on creation for the "bytes_down" field.
 	DefaultBytesDown int64
 	// DefaultDurationMs holds the default value on creation for the "duration_ms" field.
@@ -131,6 +136,11 @@ func ByHcHits(opts ...sql.OrderTermOption) OrderOption {
 // ByTrafficConns orders the results by the traffic_conns field.
 func ByTrafficConns(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldTrafficConns, opts...).ToFunc()
+}
+
+// ByLowGoodputConns orders the results by the low_goodput_conns field.
+func ByLowGoodputConns(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLowGoodputConns, opts...).ToFunc()
 }
 
 // ByBytesDown orders the results by the bytes_down field.

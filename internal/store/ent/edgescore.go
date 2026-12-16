@@ -27,16 +27,28 @@ type EdgeScore struct {
 	SourceBucketID string `json:"source_bucket_id,omitempty"`
 	// DistinctUsers holds the value of the "distinct_users" field.
 	DistinctUsers int `json:"distinct_users,omitempty"`
+	// KAnonReady holds the value of the "k_anon_ready" field.
+	KAnonReady bool `json:"k_anon_ready,omitempty"`
 	// ActiveClientHours holds the value of the "active_client_hours" field.
 	ActiveClientHours int `json:"active_client_hours,omitempty"`
 	// HitClientHours holds the value of the "hit_client_hours" field.
 	HitClientHours int `json:"hit_client_hours,omitempty"`
+	// TrafficConns holds the value of the "traffic_conns" field.
+	TrafficConns int64 `json:"traffic_conns,omitempty"`
 	// Reachability holds the value of the "reachability" field.
 	Reachability *float64 `json:"reachability,omitempty"`
 	// GoodputP50Bps holds the value of the "goodput_p50_bps" field.
 	GoodputP50Bps *float64 `json:"goodput_p50_bps,omitempty"`
+	// LowGoodputRatio holds the value of the "low_goodput_ratio" field.
+	LowGoodputRatio *float64 `json:"low_goodput_ratio,omitempty"`
 	// ErrRate holds the value of the "err_rate" field.
 	ErrRate *float64 `json:"err_rate,omitempty"`
+	// LocalProbeOkRate holds the value of the "local_probe_ok_rate" field.
+	LocalProbeOkRate *float64 `json:"local_probe_ok_rate,omitempty"`
+	// LocalProbeGoodputBps holds the value of the "local_probe_goodput_bps" field.
+	LocalProbeGoodputBps *float64 `json:"local_probe_goodput_bps,omitempty"`
+	// OriginCheckOk holds the value of the "origin_check_ok" field.
+	OriginCheckOk *bool `json:"origin_check_ok,omitempty"`
 	// CompositeScore holds the value of the "composite_score" field.
 	CompositeScore *float64 `json:"composite_score,omitempty"`
 	// ComputedAt holds the value of the "computed_at" field.
@@ -49,9 +61,11 @@ func (*EdgeScore) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case edgescore.FieldReachability, edgescore.FieldGoodputP50Bps, edgescore.FieldErrRate, edgescore.FieldCompositeScore:
+		case edgescore.FieldKAnonReady, edgescore.FieldOriginCheckOk:
+			values[i] = new(sql.NullBool)
+		case edgescore.FieldReachability, edgescore.FieldGoodputP50Bps, edgescore.FieldLowGoodputRatio, edgescore.FieldErrRate, edgescore.FieldLocalProbeOkRate, edgescore.FieldLocalProbeGoodputBps, edgescore.FieldCompositeScore:
 			values[i] = new(sql.NullFloat64)
-		case edgescore.FieldID, edgescore.FieldNodeID, edgescore.FieldDistinctUsers, edgescore.FieldActiveClientHours, edgescore.FieldHitClientHours:
+		case edgescore.FieldID, edgescore.FieldNodeID, edgescore.FieldDistinctUsers, edgescore.FieldActiveClientHours, edgescore.FieldHitClientHours, edgescore.FieldTrafficConns:
 			values[i] = new(sql.NullInt64)
 		case edgescore.FieldCandidateCode, edgescore.FieldBucketID, edgescore.FieldSourceBucketID:
 			values[i] = new(sql.NullString)
@@ -108,6 +122,12 @@ func (_m *EdgeScore) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.DistinctUsers = int(value.Int64)
 			}
+		case edgescore.FieldKAnonReady:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field k_anon_ready", values[i])
+			} else if value.Valid {
+				_m.KAnonReady = value.Bool
+			}
 		case edgescore.FieldActiveClientHours:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field active_client_hours", values[i])
@@ -119,6 +139,12 @@ func (_m *EdgeScore) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field hit_client_hours", values[i])
 			} else if value.Valid {
 				_m.HitClientHours = int(value.Int64)
+			}
+		case edgescore.FieldTrafficConns:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field traffic_conns", values[i])
+			} else if value.Valid {
+				_m.TrafficConns = value.Int64
 			}
 		case edgescore.FieldReachability:
 			if value, ok := values[i].(*sql.NullFloat64); !ok {
@@ -134,12 +160,40 @@ func (_m *EdgeScore) assignValues(columns []string, values []any) error {
 				_m.GoodputP50Bps = new(float64)
 				*_m.GoodputP50Bps = value.Float64
 			}
+		case edgescore.FieldLowGoodputRatio:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field low_goodput_ratio", values[i])
+			} else if value.Valid {
+				_m.LowGoodputRatio = new(float64)
+				*_m.LowGoodputRatio = value.Float64
+			}
 		case edgescore.FieldErrRate:
 			if value, ok := values[i].(*sql.NullFloat64); !ok {
 				return fmt.Errorf("unexpected type %T for field err_rate", values[i])
 			} else if value.Valid {
 				_m.ErrRate = new(float64)
 				*_m.ErrRate = value.Float64
+			}
+		case edgescore.FieldLocalProbeOkRate:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field local_probe_ok_rate", values[i])
+			} else if value.Valid {
+				_m.LocalProbeOkRate = new(float64)
+				*_m.LocalProbeOkRate = value.Float64
+			}
+		case edgescore.FieldLocalProbeGoodputBps:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field local_probe_goodput_bps", values[i])
+			} else if value.Valid {
+				_m.LocalProbeGoodputBps = new(float64)
+				*_m.LocalProbeGoodputBps = value.Float64
+			}
+		case edgescore.FieldOriginCheckOk:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field origin_check_ok", values[i])
+			} else if value.Valid {
+				_m.OriginCheckOk = new(bool)
+				*_m.OriginCheckOk = value.Bool
 			}
 		case edgescore.FieldCompositeScore:
 			if value, ok := values[i].(*sql.NullFloat64); !ok {
@@ -205,11 +259,17 @@ func (_m *EdgeScore) String() string {
 	builder.WriteString("distinct_users=")
 	builder.WriteString(fmt.Sprintf("%v", _m.DistinctUsers))
 	builder.WriteString(", ")
+	builder.WriteString("k_anon_ready=")
+	builder.WriteString(fmt.Sprintf("%v", _m.KAnonReady))
+	builder.WriteString(", ")
 	builder.WriteString("active_client_hours=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ActiveClientHours))
 	builder.WriteString(", ")
 	builder.WriteString("hit_client_hours=")
 	builder.WriteString(fmt.Sprintf("%v", _m.HitClientHours))
+	builder.WriteString(", ")
+	builder.WriteString("traffic_conns=")
+	builder.WriteString(fmt.Sprintf("%v", _m.TrafficConns))
 	builder.WriteString(", ")
 	if v := _m.Reachability; v != nil {
 		builder.WriteString("reachability=")
@@ -221,8 +281,28 @@ func (_m *EdgeScore) String() string {
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteString(", ")
+	if v := _m.LowGoodputRatio; v != nil {
+		builder.WriteString("low_goodput_ratio=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
 	if v := _m.ErrRate; v != nil {
 		builder.WriteString("err_rate=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.LocalProbeOkRate; v != nil {
+		builder.WriteString("local_probe_ok_rate=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.LocalProbeGoodputBps; v != nil {
+		builder.WriteString("local_probe_goodput_bps=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.OriginCheckOk; v != nil {
+		builder.WriteString("origin_check_ok=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteString(", ")

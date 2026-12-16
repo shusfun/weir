@@ -186,11 +186,11 @@ func (s *Server) planDraft(ctx context.Context, d *Draft, confirm bool) error {
 			st.Args = map[string]any{}
 		}
 		if err := s.checkArgs(ctx, p, c.Params, st.Args); err != nil {
-			return fmt.Errorf("第 %d 步（%s）：%v", i+1, c.Title, err)
+			return fmt.Errorf("第 %d 步（%s）：%w", i+1, c.Title, err)
 		}
 		st.Risk, st.Preview, st.Fields = c.Risk, nil, s.fields(ctx, p, c.Params, st.Args)
 		if err := c.plan(ctx, s, p, st); err != nil {
-			return fmt.Errorf("第 %d 步（%s）：%v", i+1, c.Title, err)
+			return fmt.Errorf("第 %d 步（%s）：%w", i+1, c.Title, err)
 		}
 		if st.Title == "" {
 			st.Title = c.Title
@@ -333,7 +333,7 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 	if err := s.planDraft(ctx, d, true); err != nil {
 		slog.Warn("draft rejected at confirm", "trace", c.GetString("request_id"), "draft", d.ID, "err", redact(err.Error()))
 		s.recordDraft(ctx, d, draftFailed, err.Error(), nil, nil)
-		failDetail(c, 422, "draft_invalid", err.Error(), nil)
+		failDetail(c, 422, draftFailureCode(err, "draft_invalid"), err.Error(), nil)
 		return
 	}
 	for k, v := range before {
@@ -357,7 +357,7 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 	execOrder, err := resolveDraftTopoOrder(policy.CapScope, d.Steps)
 	if err != nil {
 		s.recordDraft(ctx, d, draftFailed, err.Error(), nil, nil)
-		failDetail(c, 422, "draft_invalid", err.Error(), nil)
+		failDetail(c, 422, draftFailureCode(err, "draft_invalid"), err.Error(), nil)
 		return
 	}
 	// 开始执行后不再接受取消：做了一半的步骤要么做完，要么按失败撤回
@@ -397,7 +397,7 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 			}
 			slog.Warn("draft failed", "trace", c.GetString("request_id"), "draft", d.ID, "step", idx+1, "action", st.Action, "err", redact(msg))
 			s.recordDraft(context.WithoutCancel(ctx), d, draftFailed, msg, nil, nil)
-			failDetail(c, 422, "draft_failed", msg, nil)
+			failDetail(c, 422, draftFailureCode(err, "draft_failed"), msg, nil)
 			return
 		}
 		if u == nil && !capb.Last {
@@ -445,4 +445,12 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 		SetDetail(map[string]any{"origin": string(d.Origin), "explain": d.Explain, "steps": steps, "trace_id": taskTrace(ctx), "request_id": c.GetString("request_id")}).Save(ctx)
 	s.recordDraft(ctx, d, draftApplied, "", x.nodes, x.gates)
 	c.JSON(200, gin.H{"applied": len(d.Steps), "outputs": x.outputs, "node_ids": x.nodes, "gate_ids": x.gates, "ops_status": d.OpsStatus})
+}
+
+func draftFailureCode(err error, fallback string) string {
+	var ge *edgeGuardError
+	if errors.As(err, &ge) && ge.Code != "" {
+		return ge.Code
+	}
+	return fallback
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -389,17 +390,13 @@ func (s *Server) netbucketDownloadURLs(ctx context.Context, asset contracts.Netb
 	return out
 }
 
-func (s *Server) agentNetbucket(c *gin.Context) {
-	ctx := c.Request.Context()
-	family := c.Param("family")
+func (s *Server) prepareNetbucketFamily(ctx context.Context, family string) (contracts.NetbucketAsset, string, error) {
 	asset, ok := netbucketAssetLookup(family)
 	if !ok {
-		failure(c, http.StatusNotFound, "netbucket_not_found")
-		return
+		return asset, "", errors.New("netbucket_not_found")
 	}
 	if err := asset.Validate(); err != nil {
-		failInternal(c, http.StatusServiceUnavailable, "netbucket_invalid", err)
-		return
+		return asset, "", fmt.Errorf("netbucket_invalid: %w", err)
 	}
 	destination := filepath.Join(s.dataDir(), "netbucket", asset.SHA256)
 	if err := s.ensurePreparedAsset(ctx, asset.SHA256, destination, func(bgCtx context.Context, _ string) error {
@@ -420,13 +417,58 @@ func (s *Server) agentNetbucket(c *gin.Context) {
 			_ = os.Remove(destination)
 			return errors.New("netbucket_size_invalid")
 		}
+		s.reloadNetbucketCache()
 		return nil
 	}); err != nil {
-		if errors.Is(err, errAssetPreparing) {
-			respondAssetPreparing(c)
-			return
+		return asset, destination, err
+	}
+	s.reloadNetbucketCache()
+	return asset, destination, nil
+}
+
+func (s *Server) preloadNetbucketAssets(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	if s.Store == nil && len(s.netbucketURLs) == 0 {
+		return
+	}
+	v4Ready, v6Ready := false, false
+	if cache := s.netbucketCache(); cache != nil {
+		v4Ready, v6Ready = cache.Ready()
+	}
+	for _, fam := range []struct {
+		name  string
+		ready bool
+	}{
+		{"v4", v4Ready},
+		{"v6", v6Ready},
+	} {
+		if fam.ready || ctx.Err() != nil {
+			continue
 		}
-		failInternal(c, http.StatusServiceUnavailable, "distribution_unavailable", err)
+		if _, _, err := s.prepareNetbucketFamily(ctx, fam.name); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("preload netbucket asset failed", "family", fam.name, "err", redact(err.Error()))
+		}
+	}
+	s.reloadNetbucketCache()
+}
+
+func (s *Server) agentNetbucket(c *gin.Context) {
+	ctx := c.Request.Context()
+	family := c.Param("family")
+	asset, destination, err := s.prepareNetbucketFamily(ctx, family)
+	if err != nil {
+		switch {
+		case err.Error() == "netbucket_not_found":
+			failure(c, http.StatusNotFound, "netbucket_not_found")
+		case strings.HasPrefix(err.Error(), "netbucket_invalid"):
+			failInternal(c, http.StatusServiceUnavailable, "netbucket_invalid", err)
+		case errors.Is(err, errAssetPreparing):
+			respondAssetPreparing(c)
+		default:
+			failInternal(c, http.StatusServiceUnavailable, "distribution_unavailable", err)
+		}
 		return
 	}
 	s.distributeContentScope(c, distScopeNetbucket, func(context.Context) (*os.File, error) {

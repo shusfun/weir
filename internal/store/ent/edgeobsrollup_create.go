@@ -88,6 +88,20 @@ func (_c *EdgeObsRollupCreate) SetNillableTrafficConns(v *int64) *EdgeObsRollupC
 	return _c
 }
 
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (_c *EdgeObsRollupCreate) SetLowGoodputConns(v int64) *EdgeObsRollupCreate {
+	_c.mutation.SetLowGoodputConns(v)
+	return _c
+}
+
+// SetNillableLowGoodputConns sets the "low_goodput_conns" field if the given value is not nil.
+func (_c *EdgeObsRollupCreate) SetNillableLowGoodputConns(v *int64) *EdgeObsRollupCreate {
+	if v != nil {
+		_c.SetLowGoodputConns(*v)
+	}
+	return _c
+}
+
 // SetBytesDown sets the "bytes_down" field.
 func (_c *EdgeObsRollupCreate) SetBytesDown(v int64) *EdgeObsRollupCreate {
 	_c.mutation.SetBytesDown(v)
@@ -191,6 +205,10 @@ func (_c *EdgeObsRollupCreate) defaults() {
 		v := edgeobsrollup.DefaultTrafficConns
 		_c.mutation.SetTrafficConns(v)
 	}
+	if _, ok := _c.mutation.LowGoodputConns(); !ok {
+		v := edgeobsrollup.DefaultLowGoodputConns
+		_c.mutation.SetLowGoodputConns(v)
+	}
 	if _, ok := _c.mutation.BytesDown(); !ok {
 		v := edgeobsrollup.DefaultBytesDown
 		_c.mutation.SetBytesDown(v)
@@ -246,6 +264,9 @@ func (_c *EdgeObsRollupCreate) check() error {
 	}
 	if _, ok := _c.mutation.TrafficConns(); !ok {
 		return &ValidationError{Name: "traffic_conns", err: errors.New(`ent: missing required field "EdgeObsRollup.traffic_conns"`)}
+	}
+	if _, ok := _c.mutation.LowGoodputConns(); !ok {
+		return &ValidationError{Name: "low_goodput_conns", err: errors.New(`ent: missing required field "EdgeObsRollup.low_goodput_conns"`)}
 	}
 	if _, ok := _c.mutation.BytesDown(); !ok {
 		return &ValidationError{Name: "bytes_down", err: errors.New(`ent: missing required field "EdgeObsRollup.bytes_down"`)}
@@ -313,6 +334,10 @@ func (_c *EdgeObsRollupCreate) createSpec() (*EdgeObsRollup, *sqlgraph.CreateSpe
 	if value, ok := _c.mutation.TrafficConns(); ok {
 		_spec.SetField(edgeobsrollup.FieldTrafficConns, field.TypeInt64, value)
 		_node.TrafficConns = value
+	}
+	if value, ok := _c.mutation.LowGoodputConns(); ok {
+		_spec.SetField(edgeobsrollup.FieldLowGoodputConns, field.TypeInt64, value)
+		_node.LowGoodputConns = value
 	}
 	if value, ok := _c.mutation.BytesDown(); ok {
 		_spec.SetField(edgeobsrollup.FieldBytesDown, field.TypeInt64, value)
@@ -481,6 +506,24 @@ func (u *EdgeObsRollupUpsert) UpdateTrafficConns() *EdgeObsRollupUpsert {
 // AddTrafficConns adds v to the "traffic_conns" field.
 func (u *EdgeObsRollupUpsert) AddTrafficConns(v int64) *EdgeObsRollupUpsert {
 	u.Add(edgeobsrollup.FieldTrafficConns, v)
+	return u
+}
+
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (u *EdgeObsRollupUpsert) SetLowGoodputConns(v int64) *EdgeObsRollupUpsert {
+	u.Set(edgeobsrollup.FieldLowGoodputConns, v)
+	return u
+}
+
+// UpdateLowGoodputConns sets the "low_goodput_conns" field to the value that was provided on create.
+func (u *EdgeObsRollupUpsert) UpdateLowGoodputConns() *EdgeObsRollupUpsert {
+	u.SetExcluded(edgeobsrollup.FieldLowGoodputConns)
+	return u
+}
+
+// AddLowGoodputConns adds v to the "low_goodput_conns" field.
+func (u *EdgeObsRollupUpsert) AddLowGoodputConns(v int64) *EdgeObsRollupUpsert {
+	u.Add(edgeobsrollup.FieldLowGoodputConns, v)
 	return u
 }
 
@@ -706,6 +749,27 @@ func (u *EdgeObsRollupUpsertOne) AddTrafficConns(v int64) *EdgeObsRollupUpsertOn
 func (u *EdgeObsRollupUpsertOne) UpdateTrafficConns() *EdgeObsRollupUpsertOne {
 	return u.Update(func(s *EdgeObsRollupUpsert) {
 		s.UpdateTrafficConns()
+	})
+}
+
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (u *EdgeObsRollupUpsertOne) SetLowGoodputConns(v int64) *EdgeObsRollupUpsertOne {
+	return u.Update(func(s *EdgeObsRollupUpsert) {
+		s.SetLowGoodputConns(v)
+	})
+}
+
+// AddLowGoodputConns adds v to the "low_goodput_conns" field.
+func (u *EdgeObsRollupUpsertOne) AddLowGoodputConns(v int64) *EdgeObsRollupUpsertOne {
+	return u.Update(func(s *EdgeObsRollupUpsert) {
+		s.AddLowGoodputConns(v)
+	})
+}
+
+// UpdateLowGoodputConns sets the "low_goodput_conns" field to the value that was provided on create.
+func (u *EdgeObsRollupUpsertOne) UpdateLowGoodputConns() *EdgeObsRollupUpsertOne {
+	return u.Update(func(s *EdgeObsRollupUpsert) {
+		s.UpdateLowGoodputConns()
 	})
 }
 
@@ -1106,6 +1170,27 @@ func (u *EdgeObsRollupUpsertBulk) AddTrafficConns(v int64) *EdgeObsRollupUpsertB
 func (u *EdgeObsRollupUpsertBulk) UpdateTrafficConns() *EdgeObsRollupUpsertBulk {
 	return u.Update(func(s *EdgeObsRollupUpsert) {
 		s.UpdateTrafficConns()
+	})
+}
+
+// SetLowGoodputConns sets the "low_goodput_conns" field.
+func (u *EdgeObsRollupUpsertBulk) SetLowGoodputConns(v int64) *EdgeObsRollupUpsertBulk {
+	return u.Update(func(s *EdgeObsRollupUpsert) {
+		s.SetLowGoodputConns(v)
+	})
+}
+
+// AddLowGoodputConns adds v to the "low_goodput_conns" field.
+func (u *EdgeObsRollupUpsertBulk) AddLowGoodputConns(v int64) *EdgeObsRollupUpsertBulk {
+	return u.Update(func(s *EdgeObsRollupUpsert) {
+		s.AddLowGoodputConns(v)
+	})
+}
+
+// UpdateLowGoodputConns sets the "low_goodput_conns" field to the value that was provided on create.
+func (u *EdgeObsRollupUpsertBulk) UpdateLowGoodputConns() *EdgeObsRollupUpsertBulk {
+	return u.Update(func(s *EdgeObsRollupUpsert) {
+		s.UpdateLowGoodputConns()
 	})
 }
 

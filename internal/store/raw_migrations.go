@@ -11,8 +11,12 @@ import (
 // 不能交给 Ent schema 管理。
 
 func (s *Store) appliedSchema(ctx context.Context) (version, checksum string, err error) {
-	if _, err = s.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, updated_at BIGINT NOT NULL)`); err != nil {
+	exists, err := tableExists(ctx, s.DB, s.Driver, "schema_migrations")
+	if err != nil {
 		return "", "", err
+	}
+	if !exists {
+		return "", "", nil
 	}
 	err = s.DB.QueryRowContext(ctx, `SELECT version,checksum FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &checksum)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -22,6 +26,10 @@ func (s *Store) appliedSchema(ctx context.Context) (version, checksum string, er
 }
 
 func (s *Store) recordSchemaStage(ctx context.Context, stage, status string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO schema_migrations(version,checksum,stage,status,updated_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(version) DO UPDATE SET stage=excluded.stage,status=excluded.status,updated_at=excluded.updated_at`, schemaVersion, schemaChecksum(), stage, status, time.Now().UnixMilli())
+	if _, err := s.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, updated_at BIGINT NOT NULL)`); err != nil {
+		return err
+	}
+	query := `INSERT INTO schema_migrations(version,checksum,stage,status,updated_at) VALUES(` + sqlPlaceholders(s.Driver, 1, 5) + `) ON CONFLICT(version) DO UPDATE SET stage=excluded.stage,status=excluded.status,updated_at=excluded.updated_at`
+	_, err := s.DB.ExecContext(ctx, query, schemaVersion, schemaChecksum(), stage, status, time.Now().UnixMilli())
 	return err
 }

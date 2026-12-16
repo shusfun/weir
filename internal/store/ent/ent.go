@@ -24,6 +24,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
@@ -125,6 +126,7 @@ func checkColumn(t, c string) error {
 			edgecandidate.Table:          edgecandidate.ValidColumn,
 			edgeobsrollup.Table:          edgeobsrollup.ValidColumn,
 			edgepool.Table:               edgepool.ValidColumn,
+			edgeprobesample.Table:        edgeprobesample.ValidColumn,
 			edgescore.Table:              edgescore.ValidColumn,
 			exit.Table:                   exit.ValidColumn,
 			exitbinding.Table:            exitbinding.ValidColumn,

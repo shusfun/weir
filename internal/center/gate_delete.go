@@ -107,10 +107,11 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int, observed *ti
 	p.EverSeen = seen != nil
 	p.RequireConfirmName, p.WillRevoke = p.EverSeen, p.EverSeen
 	p.Notes, p.SubSources = []string{}, []gateDeleteObject{}
-	p.VerifyStopCommand = "systemctl status weir-helper.service --no-pager"
 	if p.Colocated {
+		p.VerifyStopCommand = "systemctl status weir-helper.service --no-pager"
 		p.Notes = append(p.Notes, "单机版托管内核运行在 weir-helper.service 进程树内，切勿执行整机卸载以免删掉控制中心与本地数据；需要恢复时可前往「系统设置 → 本机执行端」重新启用本机执行端。")
 	} else {
+		p.VerifyStopCommand = "systemctl status weir-gate --no-pager"
 		p.VerifyLogCommand = "journalctl -u weir-gate -n 20 --no-pager"
 		p.UninstallCommand = "curl -fsSL https://raw.githubusercontent.com/shusfun/weir/main/deploy/install-online.sh | bash -s -- uninstall --purge"
 		if p.WillRevoke && !p.Online {

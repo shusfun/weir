@@ -88,7 +88,6 @@ func TestEdgeFrontContractAndCloudflareCIDRs(t *testing.T) {
 	}
 	cfg := EdgeFrontConfig{
 		TrustedCloudflare: DefaultCloudflareCIDRs(),
-		ScoutProbeSecret:  &ScoutProbeSecret{KeyID: "k1", Secret: "sec", ExpiresAt: time.Now().Add(time.Hour)},
 		Listeners: []EdgeFrontListener{{
 			Port:   443,
 			CertID: 1,
@@ -154,7 +153,7 @@ func TestScoutRoleCapabilitiesRequirementsAndTasks(t *testing.T) {
 		Region:   "cn",
 		ISP:      "ct",
 		Province: "guangdong",
-		Tasks:    map[string]int{TaskEdgeDiscover: 1, TaskEdgeMeasure: 1},
+		Tasks:    map[string]int{TaskEdgeDiscover: 1},
 	}
 	if err := cap.Validate(); err != nil {
 		t.Fatalf("valid capability rejected: %v", err)
@@ -202,14 +201,5 @@ func TestScoutRoleCapabilitiesRequirementsAndTasks(t *testing.T) {
 	}
 	if err := ValidateTaskPayload(TaskEdgeDiscover, 1, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("empty edge.discover accepted")
-	}
-	measureBody, _ := json.Marshal(EdgeMeasureTask{
-		Targets: []EdgeMeasureTarget{{NodeID: 1, CandidateCode: "c1", IP: "104.16.0.1", Port: 443, SNI: "a.example.test", Transport: EdgeTransportXHTTP, Path: "/xhttp"}},
-	})
-	if err := ValidateTaskPayload(TaskEdgeMeasure, 1, measureBody); err != nil {
-		t.Fatalf("valid edge.measure rejected: %v", err)
-	}
-	if err := ValidateTaskPayload(TaskEdgeMeasure, 1, json.RawMessage(`{"targets":[{"node_id":1,"candidate_code":"c1","ip":"bad","port":443,"sni":"a.test","transport":"ws"}]}`)); err == nil {
-		t.Fatal("invalid edge.measure ip accepted")
 	}
 }

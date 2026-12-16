@@ -102,12 +102,16 @@ function GlassFolder({
             <span className="weir-folder-name">{name}</span>
             {address !== undefined && <span className="weir-folder-addr">{address == null || address === "" ? "未知" : address}</span>}
           </span>
-          {headEnd}
-          {status && (
-            <Badge variant="soft" tone={status.tone === "neutral" ? "neutral" : status.tone}>
-              <StatusLamp tone={status.tone === "neutral" ? "off" : status.tone} size="sm" />
-              {status.text}
-            </Badge>
+          {(headEnd || status) && (
+            <span className="flex shrink-0 flex-wrap items-center justify-end gap-[var(--weir-gap-5)]">
+              {headEnd}
+              {status && (
+                <Badge variant="soft" tone={status.tone === "neutral" ? "neutral" : status.tone}>
+                  <StatusLamp tone={status.tone === "neutral" ? "off" : status.tone} size="sm" />
+                  {status.text}
+                </Badge>
+              )}
+            </span>
           )}
         </span>
         <span className="weir-folder-bottom">

@@ -57,44 +57,6 @@ type EdgeDiscoverResult struct {
 	Candidates []EdgeDiscoverCandidate `json:"candidates"`
 }
 
-type EdgeMeasureTarget struct {
-	NodeID        int64  `json:"node_id"`
-	CandidateCode string `json:"candidate_code"`
-	IP            string `json:"ip"`
-	Port          int    `json:"port"`
-	SNI           string `json:"sni"`
-	Transport     string `json:"transport"`
-	Path          string `json:"path,omitempty"`
-	ServiceName   string `json:"service_name,omitempty"`
-	ProbeSecret   string `json:"probe_secret,omitempty"`
-	DownloadBytes int64  `json:"download_bytes,omitempty"`
-}
-
-type EdgeMeasureTask struct {
-	Targets     []EdgeMeasureTarget `json:"targets"`
-	Concurrency int                 `json:"concurrency,omitempty"`
-	TimeoutMS   int                 `json:"timeout_ms,omitempty"`
-}
-
-type EdgeMeasureSample struct {
-	NodeID        int64    `json:"node_id"`
-	CandidateCode string   `json:"candidate_code"`
-	IP            string   `json:"ip"`
-	Status        string   `json:"status"`
-	Colo          string   `json:"colo,omitempty"`
-	LatencyMS     int64    `json:"latency_ms,omitempty"`
-	Bytes         int64    `json:"bytes,omitempty"`
-	ProbeBps      *float64 `json:"probe_bps,omitempty"`
-	Stage         string   `json:"stage,omitempty"`
-	Error         string   `json:"error,omitempty"`
-}
-
-type EdgeMeasureResult struct {
-	ObservedAt time.Time           `json:"observed_at"`
-	BucketID   string              `json:"bucket_id,omitempty"`
-	Samples    []EdgeMeasureSample `json:"samples"`
-}
-
 func (t EdgeDiscoverTask) Validate() error {
 	if len(t.Domains) == 0 && len(t.IPs) == 0 {
 		return errors.New("edge_discover_targets_required")
@@ -112,38 +74,6 @@ func (t EdgeDiscoverTask) Validate() error {
 		if err != nil || !addr.IsValid() {
 			return errors.New("edge_discover_ip_invalid")
 		}
-	}
-	return nil
-}
-
-func (t EdgeMeasureTask) Validate() error {
-	if len(t.Targets) == 0 || len(t.Targets) > 256 || t.Concurrency < 0 || t.Concurrency > 32 || t.TimeoutMS < 0 || t.TimeoutMS > 120000 {
-		return errors.New("edge_measure_task_invalid")
-	}
-	for _, target := range t.Targets {
-		if err := target.Validate(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (t EdgeMeasureTarget) Validate() error {
-	if t.NodeID < 1 || strings.TrimSpace(t.CandidateCode) == "" || len(t.CandidateCode) > 64 {
-		return errors.New("edge_measure_target_invalid")
-	}
-	addr, err := netip.ParseAddr(strings.TrimSpace(t.IP))
-	if err != nil || !addr.IsValid() {
-		return errors.New("edge_measure_ip_invalid")
-	}
-	if t.Port < 1 || t.Port > 65535 || strings.TrimSpace(t.SNI) == "" || len(t.SNI) > 253 || !validEdgeTransport(t.Transport) {
-		return errors.New("edge_measure_target_invalid")
-	}
-	if t.DownloadBytes < 0 || t.DownloadBytes > 32<<20 || len(t.ProbeSecret) > 512 || len(t.Path) > 256 || len(t.ServiceName) > 256 {
-		return errors.New("edge_measure_target_invalid")
-	}
-	if strings.ContainsAny(t.SNI+t.Path+t.ServiceName+t.ProbeSecret, "\r\n\x00") {
-		return errors.New("edge_measure_target_invalid")
 	}
 	return nil
 }

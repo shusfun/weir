@@ -114,11 +114,17 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 			if h := firstNonEmpty(dial.host, nodeSetting(st, "ws_host")); h != "" {
 				q.Set("host", h)
 			}
+			if ua := nodeSettingAny(st, "ws_user_agent", "user_agent", "User-Agent"); ua != "" {
+				q.Set("User-Agent", ua)
+			}
 		}
 		if n.Network == "httpupgrade" {
 			q.Set("path", firstNonEmpty(dial.path, nodeSetting(st, "httpupgrade_path"), nodeSetting(st, "ws_path"), "/"))
 			if h := firstNonEmpty(dial.host, nodeSetting(st, "httpupgrade_host"), nodeSetting(st, "ws_host")); h != "" {
 				q.Set("host", h)
+			}
+			if ua := nodeSettingAny(st, "httpupgrade_user_agent", "ws_user_agent", "user_agent", "User-Agent"); ua != "" {
+				q.Set("User-Agent", ua)
 			}
 		}
 		if n.Network == "grpc" {
@@ -133,6 +139,20 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 			if h := firstNonEmpty(dial.host, nodeSetting(st, "xhttp_host"), nodeSetting(st, "xhttp-host"), nodeSetting(st, "host")); h != "" {
 				q.Set("host", h)
 			}
+			if ua := nodeSettingAny(st, "xhttp_user_agent", "user_agent", "User-Agent"); ua != "" {
+				q.Set("User-Agent", ua)
+			}
+			for _, pair := range [][2]string{
+				{"xPaddingBytes", "xhttp_padding_bytes"},
+				{"xPaddingObfsMode", "xhttp_padding_obfs_mode"},
+				{"xPaddingKey", "xhttp_padding_key"},
+				{"xPaddingHeader", "xhttp_padding_header"},
+				{"xPaddingPlacement", "xhttp_padding_placement"},
+			} {
+				if val := nodeSettingAny(st, pair[1], pair[0]); val != "" {
+					q.Set(pair[0], val)
+				}
+			}
 		}
 		switch n.Security {
 		case "reality":
@@ -144,6 +164,7 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 		case "tls":
 			q.Set("security", "tls")
 			q.Set("sni", sni)
+			q.Set("fp", firstNonEmpty(nodeSetting(st, "tls_fingerprint"), "chrome"))
 			if a := nodeSetting(st, "tls_alpn"); a != "" {
 				q.Set("alpn", a)
 			}
@@ -173,7 +194,7 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 			doc["path"] = firstNonEmpty(dial.serviceName, nodeSetting(st, "grpc_service_name"))
 		}
 		if n.Security == "tls" {
-			doc["tls"], doc["sni"], doc["alpn"] = "tls", sni, nodeSetting(st, "tls_alpn")
+			doc["tls"], doc["sni"], doc["alpn"], doc["fp"] = "tls", sni, nodeSetting(st, "tls_alpn"), firstNonEmpty(nodeSetting(st, "tls_fingerprint"), "chrome")
 		}
 		b, _ := json.Marshal(doc)
 		return "vmess://" + base64.StdEncoding.EncodeToString(b), nil
@@ -238,6 +259,24 @@ func firstNonEmpty(v ...string) string {
 	for _, s := range v {
 		if s != "" {
 			return s
+		}
+	}
+	return ""
+}
+
+func nodeSettingAny(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		v, ok := m[k]
+		if !ok || v == nil {
+			continue
+		}
+		switch typed := v.(type) {
+		case string:
+			if s := strings.TrimSpace(typed); s != "" {
+				return s
+			}
+		case bool:
+			return strconv.FormatBool(typed)
 		}
 	}
 	return ""
@@ -389,13 +428,6 @@ func (s *Server) serveSub(c *gin.Context) {
 	for _, e := range p.Entries {
 		if e.EdgeCandidateCode != "" {
 			offers = append(offers, edgeOfferKey{nodeID: e.NodeID, code: e.EdgeCandidateCode})
-		}
-	}
-	if strings.EqualFold(target, "clash") || strings.EqualFold(target, "mihomo") {
-		for _, e := range p.ShadowEntries {
-			if e.EdgeCandidateCode != "" {
-				offers = append(offers, edgeOfferKey{nodeID: e.NodeID, code: e.EdgeCandidateCode})
-			}
 		}
 	}
 	if offerErr := s.recordEdgeOffers(ctx, u.ID, p.BucketID, offers, time.Now()); offerErr != nil {

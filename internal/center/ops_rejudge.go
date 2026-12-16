@@ -322,16 +322,24 @@ func (s *Server) currentGateOpsText(ctx context.Context, d *Draft) (string, erro
 }
 
 type edgePathEvidence struct {
-	EntryID  string     `json:"candidate_code,omitempty"`
-	Enabled  bool       `json:"enabled"`
-	Shadow   bool       `json:"shadow,omitempty"`
-	Status   string     `json:"status"`
-	TCP      string     `json:"tcp"`
-	UDP      string     `json:"udp"`
-	Latency  *int64     `json:"latency_ms"`
-	ProbeBps *float64   `json:"probe_bps,omitempty"`
-	P90      *float64   `json:"p90_bps"`
-	At       *time.Time `json:"tested_at"`
+	EntryID              string     `json:"candidate_code,omitempty"`
+	Enabled              bool       `json:"enabled"`
+	Shadow               bool       `json:"shadow,omitempty"`
+	KAnonReady           bool       `json:"k_anon_ready"`
+	Status               string     `json:"status"`
+	TCP                  string     `json:"tcp"`
+	UDP                  string     `json:"udp"`
+	Latency              *int64     `json:"latency_ms"`
+	ProbeBps             *float64   `json:"probe_bps,omitempty"`
+	P90                  *float64   `json:"p90_bps"`
+	Reachability         *float64   `json:"reachability,omitempty"`
+	LowGoodputRatio      *float64   `json:"low_goodput_ratio,omitempty"`
+	ErrRate              *float64   `json:"err_rate,omitempty"`
+	LocalProbeOKRate     *float64   `json:"local_probe_ok_rate,omitempty"`
+	LocalProbeGoodputBps *float64   `json:"local_probe_goodput_bps,omitempty"`
+	OriginCheckOK        *bool      `json:"origin_check_ok,omitempty"`
+	CompositeScore       *float64   `json:"composite_score,omitempty"`
+	At                   *time.Time `json:"tested_at"`
 }
 
 type edgeNodeEvidence struct {
@@ -440,16 +448,17 @@ func (s *Server) modelEdgePools(ctx context.Context) (any, error) {
 	for i, pool := range pools {
 		view := views[i]
 		items = append(items, map[string]any{
-			"id":               pool.ID,
-			"name":             safeAlertName(pool.Name, "入口池 #"+itoa(pool.ID)),
-			"candidate_count":  view["candidate_count"],
-			"active_count":     view["active_count"],
-			"node_count":       view["node_count"],
-			"top_k":            view["top_k"],
+			"id":                pool.ID,
+			"name":              safeAlertName(pool.Name, "入口池 #"+itoa(pool.ID)),
+			"candidate_count":   view["candidate_count"],
+			"active_count":      view["active_count"],
+			"node_count":        view["node_count"],
+			"top_k":             view["top_k"],
 			"explore_ratio_pct": view["explore_ratio_pct"],
-			"shadow_min_users": view["shadow_min_users"],
-			"auto_promote":     view["auto_promote"],
-			"auto_quarantine":  view["auto_quarantine"],
+			"min_users":         view["min_users"],
+			"min_goodput_bps":   view["min_goodput_bps"],
+			"auto_promote":      view["auto_promote"],
+			"auto_quarantine":   view["auto_quarantine"],
 		})
 	}
 	return map[string]any{"items": items}, nil
@@ -489,7 +498,7 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, candCode string
 		directP90 = &r.P90
 	}
 	var directProbe *nodeTestResult
-	if n.Enabled && n.EdgeMode != "edge" {
+	if n.Enabled && nodeHasEffectiveDirectRoute(n) {
 		directProbe = s.loadNodeTest(ctx, n)
 	}
 	v := edgeNodeEvidence{
@@ -498,7 +507,7 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, candCode string
 		PoolID:            n.EdgePoolID,
 		CFDNSHostname:     maskHostname(s.gateCFDNSHostname(ctx, n.GateID)),
 		PeerMedianLatency: s.edgePeerMedianLatency(ctx, n, pool, candCode),
-		Direct:            edgeEvidence("", n.EdgeMode != "edge" && n.Enabled, directProbe, directP90),
+		Direct:            edgeEvidence("", nodeHasEffectiveDirectRoute(n) && n.Enabled, directProbe, directP90),
 		Entries:           []edgePathEvidence{},
 	}
 	if pool != nil {
@@ -508,16 +517,21 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, candCode string
 			if candCode != "" && cd.Code != candCode {
 				continue
 			}
-			var goodput *float64
-			if sc := nodeScores[cd.Code]; sc != nil {
-				goodput = sc.GoodputP50Bps
-			}
+			proj := projectEdgeScore(nodeScores[cd.Code], true)
 			var probeRes *nodeTestResult
 			if n.Enabled {
 				probeRes = s.loadCandidateNodeTest(ctx, n, cd)
 			}
-			ev := edgeEvidence(cd.Code, cd.State == edgecandidate.StateActive && n.Enabled, probeRes, goodput)
+			ev := edgeEvidence(cd.Code, cd.State == edgecandidate.StateActive && n.Enabled, probeRes, proj.GoodputP50Bps)
 			ev.Shadow = cd.State == edgecandidate.StateShadow
+			ev.KAnonReady = proj.KAnonReady
+			ev.Reachability = proj.Reachability
+			ev.LowGoodputRatio = proj.LowGoodputRatio
+			ev.ErrRate = proj.ErrRate
+			ev.LocalProbeOKRate = proj.LocalProbeOKRate
+			ev.LocalProbeGoodputBps = proj.LocalProbeGoodputBps
+			ev.OriginCheckOK = proj.OriginCheckOK
+			ev.CompositeScore = proj.CompositeScore
 			v.Entries = append(v.Entries, ev)
 		}
 	}
@@ -526,12 +540,12 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, candCode string
 
 func (s *Server) currentEdgeOpsText(ctx context.Context, d *Draft) (string, error) {
 	type stepEvidence struct {
-		Action  string                    `json:"action"`
-		PoolID  int                       `json:"edge_pool_id"`
-		EntryID string                    `json:"candidate_code,omitempty"`
-		Policy  contracts.EdgePoolPolicy  `json:"policy"`
-		Nodes   []edgeNodeEvidence        `json:"nodes"`
-		Buckets []edgeBucketDegradation   `json:"degraded_buckets,omitempty"`
+		Action  string                   `json:"action"`
+		PoolID  int                      `json:"edge_pool_id"`
+		EntryID string                   `json:"candidate_code,omitempty"`
+		Policy  contracts.EdgePoolPolicy `json:"policy"`
+		Nodes   []edgeNodeEvidence       `json:"nodes"`
+		Buckets []edgeBucketDegradation  `json:"degraded_buckets,omitempty"`
 	}
 	_, _, degradedByNode, _ := s.collectDegradedEdgeBuckets(ctx)
 	var data []stepEvidence
@@ -741,7 +755,7 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 				if ip := net.ParseIP(cand.Addr); ip != nil && !publicAddr(ip) {
 					return "候选不使用公网地址", true
 				}
-				probeCtx := context.WithValue(ctx, nodeProbeEdgeKey{}, cand.Code)
+				probeCtx := withEdgeProbeBypassCooldown(context.WithValue(ctx, nodeProbeEdgeKey{}, cand.Code))
 				r, err := s.runDeployedNodeTest(probeCtx, n.ID, 0, *job)
 				if err != nil || r.Binding == "" {
 					return "节点 #" + itoa(n.ID) + " 的候选实测未知", true

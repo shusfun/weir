@@ -1,45 +1,102 @@
 package subout
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/shusfun/weir/packages/contracts"
 	"gopkg.in/yaml.v3"
 )
 
 func TestSubscriptionXHTTPAndGRPCSettings(t *testing.T) {
 	const base = "vless://03618a13-809f-4cbe-9a75-521f2e0b32a9@104.16.0.8:443"
-	xh := base + "?type=xhttp&security=tls&sni=cdn.example.test&xhttp-host=cdn.example.test&path=%2Fweir&mode=stream-one"
+	xh := base + "?type=xhttp&security=tls&sni=cdn.example.test&xhttp-host=cdn.example.test&path=%2Fweir&mode=stream-one&xPaddingBytes=100-1000&xPaddingObfsMode=true&xPaddingKey=pad_k&xPaddingHeader=Referer&xPaddingPlacement=queryInHeader"
 	p, err := ClashProxy(xh)
 	if err != nil {
 		t.Fatal(err)
 	}
 	opt, ok := p["xhttp-opts"].(map[string]any)
-	if !ok || p["network"] != "xhttp" || p["tls"] != true || opt["host"] != "cdn.example.test" || opt["path"] != "/weir" || opt["mode"] != "stream-one" {
-		t.Fatalf("XHTTP options: %v", p)
+	xhHeaders, _ := opt["headers"].(map[string]any)
+	if !ok || p["network"] != "xhttp" || p["tls"] != true || p["client-fingerprint"] != "chrome" ||
+		opt["host"] != "cdn.example.test" || opt["path"] != "/weir" || opt["mode"] != "stream-one" ||
+		xhHeaders["User-Agent"] != defaultBrowserUserAgent ||
+		opt["x-padding-bytes"] != "100-1000" || opt["x-padding-obfs-mode"] != true ||
+		opt["x-padding-key"] != "pad_k" || opt["x-padding-header"] != "Referer" || opt["x-padding-placement"] != "queryInHeader" {
+		t.Fatalf("XHTTP options: %+v", p)
 	}
 	if _, err := singboxOutput([]string{xh}); err == nil {
 		t.Fatal("sing-box should reject an unsupported XHTTP transport")
 	}
+
+	customXH := base + "?type=xhttp&security=tls&sni=cdn.example.test&host=cdn.example.test&path=%2Fweir&mode=auto&fp=firefox&User-Agent=CustomBrowser%2F2.0"
+	p, err = ClashProxy(customXH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt, _ = p["xhttp-opts"].(map[string]any)
+	xhHeaders, _ = opt["headers"].(map[string]any)
+	if p["client-fingerprint"] != "firefox" || xhHeaders["User-Agent"] != "CustomBrowser/2.0" {
+		t.Fatalf("custom fp/UA lost on XHTTP: %+v", p)
+	}
+
 	grpc := base + "?type=grpc&security=tls&sni=cdn.example.test&authority=cdn.example.test&serviceName=weir"
 	p, err = ClashProxy(grpc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	opt, ok = p["grpc-opts"].(map[string]any)
-	if !ok || opt["grpc-service-name"] != "weir" || p["servername"] != "cdn.example.test" {
+	if !ok || opt["grpc-service-name"] != "weir" || p["servername"] != "cdn.example.test" || p["client-fingerprint"] != "chrome" {
 		t.Fatalf("gRPC options: %v", p)
 	}
 	b, err := singboxOutput([]string{grpc})
-	if err != nil || !strings.Contains(string(b), "service_name") || !strings.Contains(string(b), "cdn.example.test") {
+	if err != nil || !strings.Contains(string(b), "service_name") || !strings.Contains(string(b), "cdn.example.test") || !strings.Contains(string(b), `"fingerprint": "chrome"`) {
 		t.Fatalf("sing-box gRPC: %s %v", b, err)
 	}
+
 	ws := base + "?type=ws&security=tls&sni=cdn.example.test"
 	p, err = ClashProxy(ws)
-	if err != nil || p["ws-opts"].(map[string]any)["headers"] != nil {
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsHeaders, _ := p["ws-opts"].(map[string]any)["headers"].(map[string]any)
+	if _, hasHost := wsHeaders["Host"]; hasHost {
 		t.Fatal("empty WS Host was emitted")
+	}
+	if wsHeaders["User-Agent"] != defaultBrowserUserAgent || p["client-fingerprint"] != "chrome" {
+		t.Fatalf("WS default UA or fp missing: %+v", p)
+	}
+
+	sbWS, err := singboxOutput([]string{ws + "&User-Agent=Mozilla%2F5.0"})
+	if err != nil {
+		t.Fatalf("sing-box WS failed: %v", err)
+	}
+	var sbDoc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err := json.Unmarshal(sbWS, &sbDoc); err != nil {
+		t.Fatal(err)
+	}
+	for _, ob := range sbDoc.Outbounds {
+		if ob["type"] == "vless" {
+			tr, _ := ob["transport"].(map[string]any)
+			hdrs, _ := tr["headers"].(map[string]any)
+			tlsCfg, _ := ob["tls"].(map[string]any)
+			utlsCfg, _ := tlsCfg["utls"].(map[string]any)
+			if hdrs["User-Agent"] != "Mozilla/5.0" || utlsCfg["fingerprint"] != "chrome" {
+				t.Fatalf("singbox WS UA or uTLS missing: %+v", ob)
+			}
+		}
+	}
+
+	// Non-TLS-uTLS protocols (e.g. hysteria2) must not receive injected client-fingerprint / utls.
+	hy2 := "hysteria2://secret@198.51.100.1:443?sni=hy2.example.test#hy2"
+	hy2Proxy, err := ClashProxy(hy2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := hy2Proxy["client-fingerprint"]; exists {
+		t.Fatalf("hysteria2 must not emit client-fingerprint: %+v", hy2Proxy)
 	}
 }
 
@@ -51,7 +108,7 @@ func TestHTTPUpgradeCapabilityMatrixAndRendering(t *testing.T) {
 	}
 	wsOpts, ok := p["ws-opts"].(map[string]any)
 	headers, _ := wsOpts["headers"].(map[string]any)
-	if !ok || p["network"] != "ws" || wsOpts["v2ray-http-upgrade"] != true || wsOpts["path"] != "/w/1/c001/tag1" || headers["Host"] != "cdn.example.test" {
+	if !ok || p["network"] != "ws" || wsOpts["v2ray-http-upgrade"] != true || wsOpts["path"] != "/w/1/c001/tag1" || headers["Host"] != "cdn.example.test" || headers["User-Agent"] != defaultBrowserUserAgent || p["client-fingerprint"] != "chrome" {
 		t.Fatalf("unexpected clash httpupgrade proxy: %+v", p)
 	}
 
@@ -70,7 +127,8 @@ func TestHTTPUpgradeCapabilityMatrixAndRendering(t *testing.T) {
 		if ob["type"] == "vless" {
 			found = true
 			tr, _ := ob["transport"].(map[string]any)
-			if tr["type"] != "httpupgrade" || tr["path"] != "/w/1/c001/tag1" || tr["host"] != "cdn.example.test" {
+			trHeaders, _ := tr["headers"].(map[string]any)
+			if tr["type"] != "httpupgrade" || tr["path"] != "/w/1/c001/tag1" || tr["host"] != "cdn.example.test" || trHeaders["User-Agent"] != defaultBrowserUserAgent {
 				t.Fatalf("unexpected singbox httpupgrade transport: %+v", tr)
 			}
 		}
@@ -89,94 +147,69 @@ func TestHTTPUpgradeCapabilityMatrixAndRendering(t *testing.T) {
 	}
 }
 
-func TestShadowItemsMihomoHiddenGroupAndNonMihomoIgnored(t *testing.T) {
+func TestNoHiddenShadowProbeGroupAndRegularEdgeExploreRendering(t *testing.T) {
 	mainItem := Item{
-		Link:   "trojan://synthetic@104.16.0.8:443?type=ws&security=tls&sni=cdn.example.test&host=cdn.example.test&path=%2Fw%2F1%2Fa1%2Ft1#HK-Main",
-		Ref:    "node:1:edge:a1",
-		Direct: true,
-		Auto:   true,
+		Link:              "trojan://synthetic@104.16.0.8:443?type=ws&security=tls&sni=cdn.example.test&host=cdn.example.test&path=%2Fs%2F0123456789ab%2Ft1#HK-Main",
+		Ref:               "node:1:edge:a1",
+		EdgeCandidateCode: "a1",
+		Direct:            true,
+		Auto:              true,
 	}
-	shadowItem := Item{
-		Link:   "vless://03618a13-809f-4cbe-9a75-521f2e0b32a9@104.16.0.9:443?type=httpupgrade&security=tls&sni=cdn.example.test&host=cdn.example.test&path=%2Fw%2F1%2Fs1%2Ft1#HK-Shadow",
-		Ref:    "node:1:edge:s1",
-		Direct: true,
-		Auto:   false,
+	exploreItem := Item{
+		Link:              "vless://03618a13-809f-4cbe-9a75-521f2e0b32a9@104.16.0.9:443?type=httpupgrade&security=tls&sni=cdn.example.test&host=cdn.example.test&path=%2Fs%2Ffedcba987654%2Ft1#HK-Explore",
+		Ref:               "node:1:edge:s1",
+		EdgeCandidateCode: "s1",
+		Direct:            true,
+		Auto:              true,
 	}
-	plan := &Plan{ShadowItems: []Item{shadowItem}}
 
 	for _, withProviders := range []bool{false, true} {
 		for _, target := range []string{"clash", "mihomo"} {
-			p := &Plan{ShadowItems: []Item{shadowItem}}
+			p := &Plan{}
 			if withProviders {
 				p.Providers = func(key string) string { return "https://example.test/sub/tok/provider/" + key }
 			}
-			body, _, _, err := RenderPlanDetailed([]Item{mainItem}, target, p)
+			body, _, _, err := RenderPlanDetailed([]Item{mainItem, exploreItem}, target, p)
 			if err != nil {
 				t.Fatalf("%s (providers=%v) failed: %v", target, withProviders, err)
 			}
+			if strings.Contains(string(body), "Weir · 候选探测") {
+				t.Fatalf("%s must not emit hidden shadow probe group: %s", target, body)
+			}
 			var doc struct {
-				Proxies     []map[string]any `yaml:"proxies"`
-				ProxyGroups []map[string]any `yaml:"proxy-groups"`
-				Rules       []string         `yaml:"rules"`
+				Proxies        []map[string]any          `yaml:"proxies"`
+				ProxyGroups    []map[string]any          `yaml:"proxy-groups"`
+				ProxyProviders map[string]map[string]any `yaml:"proxy-providers"`
 			}
 			if err := yaml.Unmarshal(body, &doc); err != nil {
 				t.Fatal(err)
 			}
-			wantProxies := 2
-			if withProviders {
-				wantProxies = 1
+			if !withProviders && len(doc.Proxies) != 2 {
+				t.Fatalf("%s expected 2 regular proxies, got %d", target, len(doc.Proxies))
 			}
-			if len(doc.Proxies) != wantProxies {
-				t.Fatalf("%s (providers=%v) expected %d proxies, got %d", target, withProviders, wantProxies, len(doc.Proxies))
-			}
-			var shadowGroup map[string]any
+			var autoGroup map[string]any
 			for _, g := range doc.ProxyGroups {
-				name, _ := g["name"].(string)
-				if name == ShadowGroupName {
-					shadowGroup = g
-					continue
-				}
-				if rawList, ok := g["proxies"].([]any); ok {
-					for _, rawMember := range rawList {
-						if rawMember == ShadowGroupName || rawMember == "HK-Shadow" {
-							t.Fatalf("%s group %q leaked reference to shadow %q", target, name, rawMember)
-						}
-					}
+				if g["name"] == GroupAuto {
+					autoGroup = g
 				}
 			}
-			if shadowGroup == nil {
-				t.Fatalf("%s missing hidden shadow url-test group", target)
+			if autoGroup == nil || autoGroup["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || autoGroup["lazy"] != true {
+				t.Fatalf("%s auto group should use 600s + lazy:true, got %+v", target, autoGroup)
 			}
-			if shadowGroup["type"] != "url-test" || shadowGroup["hidden"] != true || shadowGroup["lazy"] != false {
-				t.Fatalf("%s shadow group flags mismatch: %+v", target, shadowGroup)
-			}
-			if len(shadowGroup["proxies"].([]any)) != 1 || shadowGroup["proxies"].([]any)[0] != "HK-Shadow" {
-				t.Fatalf("%s shadow group members = %v", target, shadowGroup["proxies"])
-			}
-			for _, r := range doc.Rules {
-				if strings.Contains(r, ShadowGroupName) || strings.Contains(r, "HK-Shadow") {
-					t.Fatalf("%s rule referenced shadow: %s", target, r)
+			if withProviders {
+				hc, _ := doc.ProxyProviders["p-auto"]["health-check"].(map[string]any)
+				if hc["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || hc["lazy"] != true {
+					t.Fatalf("%s p-auto health-check mismatch: %+v", target, hc)
 				}
 			}
 		}
 	}
 
-	// Non-Mihomo targets must completely ignore ShadowItems.
-	for _, target := range []string{"singbox", "surge", "loon", "quanx", "egern", "base64"} {
-		body, _, _, err := RenderPlanDetailed([]Item{mainItem}, target, plan)
-		if err != nil {
-			t.Fatalf("%s failed: %v", target, err)
-		}
-		text := string(body)
-		if target == "base64" {
-			raw, decErr := base64.StdEncoding.DecodeString(text)
-			if decErr != nil {
-				t.Fatal(decErr)
-			}
-			text = string(raw)
-		}
-		if strings.Contains(text, "HK-Shadow") || strings.Contains(text, "104.16.0.9") || strings.Contains(text, ShadowGroupName) {
-			t.Fatalf("%s leaked shadow candidate: %s", target, text)
-		}
+	sbBody, _, _, err := RenderPlanDetailed([]Item{mainItem, exploreItem}, "singbox", &Plan{})
+	if err != nil {
+		t.Fatalf("singbox failed: %v", err)
+	}
+	if strings.Contains(string(sbBody), "Weir · 候选探测") || !strings.Contains(string(sbBody), `"104.16.0.9"`) || !strings.Contains(string(sbBody), `"interval": "600s"`) {
+		t.Fatalf("singbox edge explore output mismatch: %s", sbBody)
 	}
 }

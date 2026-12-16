@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, JobLine, StatusLamp } from "@weir/ui";
 import { FlaskConical } from "lucide-react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { queryClient } from "../lib/query";
 import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Job } from "../lib/jobs";
-import { date, type EdgeCandidateState, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
+import { getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
+import { date, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
 import { isRelayNode, type Gate, type NodeItem, type NodeTest, type NodeTestCheck } from "../lib/core";
+import { formatEdgeCandidateLabel, formatHost, maskJob, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
 
@@ -14,6 +16,7 @@ export type NodeWithEdge = NodeItem & {
   edge_mode?: "off" | "edge" | "edge+direct";
   edge_pool_id?: number | null;
   edge_pool_name?: string;
+  edge_direct_warning?: string;
   edge_candidates?: NodeEdgeCandidate[];
   probe_bps?: number | null;
   probe_why?: string;
@@ -29,14 +32,6 @@ export interface NodeTestRunOptions {
   candidate_code?: string;
   include_edge?: boolean;
 }
-
-const candidateStateBadge: Record<EdgeCandidateState, { label: string; tone: "ok" | "info" | "warn" | "bad" | "neutral" }> = {
-  proposed: { label: "待验证", tone: "neutral" },
-  shadow: { label: "灰度", tone: "info" },
-  active: { label: "启用", tone: "ok" },
-  quarantined: { label: "已隔离", tone: "warn" },
-  retired: { label: "已退役", tone: "neutral" },
-};
 
 type TestScope = "direct" | "all" | string;
 
@@ -125,10 +120,12 @@ export function useNodeTest(n: NodeItem, gateID: number) {
   const busyEntryId = activeScope && activeScope !== "direct" && activeScope !== "all" ? activeScope : null;
   const directBusy = busy && (activeScope === "direct" || activeScope === "all");
 
+  const jobFailedError = status === "failed" ? (job.data?.error?.trim() || "实测失败") : "";
   const error =
-    (job.data?.result ? "" : local.error) ||
+    (job.data?.result && status !== "failed" ? "" : local.error) ||
     (lost ? jobGoneText : job.error instanceof Error ? job.error.message : "") ||
-    (status === "cancelled" ? "测试已取消" : "");
+    (status === "cancelled" ? "测试已取消" : "") ||
+    jobFailedError;
   const directError = !local.scope || local.scope === "direct" || local.scope === "all" ? error : "";
   const edgeError = local.scope && local.scope !== "direct" ? error : "";
 
@@ -152,6 +149,14 @@ export function useNodeTest(n: NodeItem, gateID: number) {
         setEdgeCache((prev) => ({ ...prev, [opts.candidate_code!]: main }));
       }
     } catch (e) {
+      if (e instanceof ApiError && e.extra?.body) {
+        const { main, edgeMap } = extractTestPayload(e.extra.body);
+        if (edgeMap && Object.keys(edgeMap).length > 0) {
+          setEdgeCache((prev) => ({ ...prev, ...edgeMap }));
+        } else if (opts?.candidate_code && main) {
+          setEdgeCache((prev) => ({ ...prev, [opts.candidate_code!]: main }));
+        }
+      }
       setLocal((old) => ({ ...old, error: e instanceof Error ? e.message : String(e) }));
     } finally {
       setLocal((old) => ({ ...old, submitting: false }));
@@ -189,8 +194,12 @@ export function nodeTestBlocked(node: NodeItem, gate?: Gate) {
 
 export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem; gate?: Gate; detail?: boolean }) {
   const [executionGate, setExecutionGate] = useState(0);
+  const { masked } = usePrivacy();
   const t = useNodeTest(node, executionGate);
   const disabledReason = nodeTestBlocked(node, gate);
+  const safeDisabledReason = maskSensitiveText(disabledReason, masked);
+  const safeGateName = gate?.name ? maskSensitiveText(gate.name, masked) : "";
+  const safeStep = maskSensitiveText(t.step || "", masked);
   const r = t.result;
   const edgeNode = node as NodeWithEdge;
   const hasEdge = !!edgeNode.edge_mode && edgeNode.edge_mode !== "off";
@@ -207,7 +216,7 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
       : r?.status === "passed"
         ? "text-[var(--weir-ok-ink)]"
         : "text-[var(--weir-ink-3)]";
-  const title = nodeTitle(node);
+  const title = maskSensitiveText(nodeTitle(node), masked);
 
   if (!detail) {
     return (
@@ -219,7 +228,7 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
           busy={t.busy}
           busyText={`正在测试 ${title}`}
           disabled={!!disabledReason}
-          title={disabledReason || "实测节点"}
+          title={safeDisabledReason || "实测节点"}
           aria-label={`实测节点 ${title}`}
           onClick={() => void t.run()}
         >
@@ -232,13 +241,13 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
           </span>
           <span className="block truncate text-[var(--weir-ink-3)]">
             {t.busy
-              ? t.step || "正在提交，等候中心任务"
+              ? safeStep || "正在提交，等候中心任务"
               : r
-                ? `${date(r.at)} · ${r.location === "gate" ? (r.execution_gate_id === gate?.id ? `在 ${gate?.name} 上实测` : "在其他 VPS 上实测") : r.location === "colocated" ? "同机实测，外部可达性未知" : "中心"}`
+                ? `${date(r.at)} · ${r.location === "gate" ? (r.execution_gate_id === gate?.id ? `在 ${safeGateName} 上实测` : "在其他 VPS 上实测") : r.location === "colocated" ? "同机实测，外部可达性未知" : "中心"}`
                 : "点击图标测试真实连接"}
           </span>
           <span className="block h-12 overflow-y-auto whitespace-pre-wrap break-words text-[var(--weir-ink-3)]">
-            {t.error || r?.why || disabledReason || "使用短时内部凭据实测，不计用户用量或速度样本"}
+            {maskSensitiveText(t.error || r?.why || disabledReason || "使用短时内部凭据实测，不计用户用量或速度样本", masked)}
           </span>
         </div>
       </div>
@@ -258,7 +267,7 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
             busy={t.busy && t.activeScope === "direct"}
             busyText="正在实测直连…"
             disabled={!!disabledReason || t.busy}
-            title={disabledReason || "仅实测直连回源"}
+            title={safeDisabledReason || "仅实测直连回源"}
             onClick={() => void t.run()}
           >
             <FlaskConical />
@@ -271,7 +280,7 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
               busy={t.busy && t.activeScope === "all"}
               busyText="正在全量实测…"
               disabled={!!disabledReason || t.busy}
-              title={disabledReason || "同时重测直连与全部 CF 优选入口"}
+              title={safeDisabledReason || "同时重测直连与全部 CF 优选入口"}
               onClick={() => void t.run({ include_edge: true })}
             >
               全部重测
@@ -299,13 +308,13 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
         </span>
         <span className="block truncate text-[var(--weir-ink-3)]">
           {t.directBusy
-            ? t.step || "正在提交，等候中心任务"
+            ? safeStep || "正在提交，等候中心任务"
             : r
-              ? `${date(r.at)} · ${r.location === "gate" ? (r.execution_gate_id === gate?.id ? `在 ${gate?.name} 上实测` : "在其他 VPS 上实测") : r.location === "colocated" ? "同机实测，外部可达性未知" : "中心"}`
+              ? `${date(r.at)} · ${r.location === "gate" ? (r.execution_gate_id === gate?.id ? `在 ${safeGateName} 上实测` : "在其他 VPS 上实测") : r.location === "colocated" ? "同机实测，外部可达性未知" : "中心"}`
               : "点击右侧按钮测试真实连接"}
         </span>
         <span className="block max-h-12 overflow-y-auto whitespace-pre-wrap break-words text-[var(--weir-ink-3)]">
-          {t.directError || r?.why || disabledReason || "使用短时内部凭据实测，不计用户用量或速度样本"}
+          {maskSensitiveText(t.directError || r?.why || disabledReason || "使用短时内部凭据实测，不计用户用量或速度样本", masked)}
         </span>
       </div>
 
@@ -316,52 +325,67 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
             <strong className="text-[var(--weir-ink)]">CF 优选候选分段探测</strong>
             <small className="text-[var(--weir-ink-3)]">与直连探测相互独立</small>
           </div>
-          {t.edgeError && <span className="text-[var(--weir-bad-ink)]">{t.edgeError}</span>}
+          {t.edgeError && <span className="text-[var(--weir-bad-ink)]">{maskSensitiveText(t.edgeError, masked)}</span>}
           {edgeCandidates.map((cand) => {
             const liveRes = t.edgeResults[cand.code];
             const st = liveRes?.status ?? cand.probe_status ?? null;
             const ms = liveRes?.tcp?.latency_ms ?? cand.probe_latency_ms;
             const entryTone = st === "passed" ? "ok" : st === "failed" ? "bad" : "neutral";
             const entryText = st === "passed" ? "通过" : st === "failed" ? "失败" : "未知";
-            const stateMeta = candidateStateBadge[cand.state] ?? { label: cand.state, tone: "neutral" as const };
+            const stateMeta = getCandidateStateMeta(cand.state);
+            const why = summarizeProbeWhy(liveRes?.why || cand.probe_why);
+            const displayLabel = formatEdgeCandidateLabel(cand, masked);
             return (
-              <div key={cand.code} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--weir-line-soft)] pt-1.5">
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium text-[var(--weir-ink)]">{cand.label || cand.addr}</span>
-                  <Badge variant="soft" tone={stateMeta.tone} className="ml-1.5">
-                    {stateMeta.label}
-                  </Badge>
-                  <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{cand.addr}</span>
+              <div key={cand.code} className="grid gap-1 border-t border-[var(--weir-line-soft)] pt-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium text-[var(--weir-ink)]">{displayLabel}</span>
+                    <Badge variant="soft" tone={stateMeta.tone} className="ml-1.5">
+                      {stateMeta.label}
+                    </Badge>
+                    <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{formatHost(cand.addr, masked)}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)] tabular-nums">
+                      {st === "passed" && typeof ms === "number" && Number.isFinite(ms) ? `${Math.round(ms)} ms` : "未知"}
+                    </span>
+                    <Badge variant="status" tone={entryTone}>
+                      <StatusLamp size="sm" tone={t.busyEntryId === cand.code ? "active" : entryTone === "neutral" ? "unknown" : entryTone} />
+                      {t.busyEntryId === cand.code ? "测速中" : entryText}
+                    </Badge>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={!!disabledReason || t.busy}
+                      busy={t.busyEntryId === cand.code}
+                      busyText="测速中"
+                      title={safeDisabledReason || `仅实测候选 ${displayLabel}`}
+                      onClick={() => void t.run({ candidate_code: cand.code })}
+                    >
+                      <FlaskConical />
+                      实测
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)] tabular-nums">
-                    {st === "passed" && typeof ms === "number" && Number.isFinite(ms) ? `${Math.round(ms)} ms` : "未知"}
-                  </span>
-                  <Badge variant="status" tone={entryTone}>
-                    <StatusLamp size="sm" tone={t.busyEntryId === cand.code ? "active" : entryTone === "neutral" ? "unknown" : entryTone} />
-                    {t.busyEntryId === cand.code ? "测速中" : entryText}
-                  </Badge>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={!!disabledReason || t.busy}
-                    busy={t.busyEntryId === cand.code}
-                    busyText="测速中"
-                    title={disabledReason || `仅实测候选 ${cand.label || cand.addr}`}
-                    onClick={() => void t.run({ candidate_code: cand.code })}
+                {why.short && (
+                  <small
+                    className={
+                      "block truncate text-fine " +
+                      (st === "failed" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]")
+                    }
+                    title={maskSensitiveText(why.full, masked)}
                   >
-                    <FlaskConical />
-                    实测
-                  </Button>
-                </div>
+                    {maskSensitiveText(why.short, masked)}
+                  </small>
+                )}
               </div>
             );
           })}
         </div>
       )}
 
-      <JobLine job={t.job} idle="尚未开始实测" note="内部测试不计用户用量" />
+      <JobLine job={maskJob(t.job, masked)} idle="尚未开始实测" note="内部测试不计用户用量" />
     </div>
   );
 }

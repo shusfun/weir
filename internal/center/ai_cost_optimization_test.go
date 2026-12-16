@@ -27,6 +27,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
 	"github.com/shusfun/weir/packages/laya"
 )
@@ -40,6 +41,7 @@ func seedDegradedEdgeBucketScore(t *testing.T, s *Server, nodeID int, candCode, 
 		SetBucketID(bucketID).
 		SetSourceBucketID(bucketID).
 		SetDistinctUsers(distinctUsers).
+		SetKAnonReady(distinctUsers >= contracts.DefaultEdgeScoreThresholds().MinDistinctUsers).
 		SetActiveClientHours(2).
 		SetHitClientHours(2).
 		SetReachability(reachability).

@@ -105,6 +105,112 @@ func (p pathObservationTarget) resource() string {
 	return result
 }
 
+var observationModelEdgeScoreKeys = []string{
+	"bucket_id",
+	"source_bucket_id",
+	"k_anon_ready",
+	"traffic_conns",
+	"reachability",
+	"goodput_p50_bps",
+	"low_goodput_ratio",
+	"err_rate",
+	"local_probe_ok_rate",
+	"local_probe_goodput_bps",
+	"origin_check_ok",
+	"composite_score",
+}
+
+func modelSafeEdgeScoreMap(sc *ent.EdgeScore, proj edgeScoreProjection) map[string]any {
+	return map[string]any{
+		"bucket_id":               sc.BucketID,
+		"source_bucket_id":        proj.SourceBucketID,
+		"k_anon_ready":            proj.KAnonReady,
+		"traffic_conns":           proj.TrafficConns,
+		"reachability":            proj.Reachability,
+		"goodput_p50_bps":         proj.GoodputP50Bps,
+		"low_goodput_ratio":       proj.LowGoodputRatio,
+		"err_rate":                proj.ErrRate,
+		"local_probe_ok_rate":     proj.LocalProbeOKRate,
+		"local_probe_goodput_bps": proj.LocalProbeGoodputBps,
+		"origin_check_ok":         proj.OriginCheckOK,
+		"composite_score":         proj.CompositeScore,
+	}
+}
+
+// sanitizeObservationText 在传给 Laya / DSH / 诊断导出前清洗存量与新入队观察正文，
+// 仅保留新鲜且当前桶自带原生 k-匿名（SourceBucketID==BucketID）的 bucket_scores，
+// 并彻底剔除 distinct_users 及升级前遗留的整行 Ent 字段。
+func sanitizeObservationText(point, raw string, now time.Time) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		if point == "edge.bucket" && (strings.Contains(raw, `"bucket_scores"`) || strings.Contains(raw, `"distinct_users"`)) {
+			return `{"redacted":"legacy_observation_payload_truncated"}`
+		}
+		return raw
+	}
+	if payload == nil {
+		return raw
+	}
+	_, hasDistinct := payload["distinct_users"]
+	delete(payload, "distinct_users")
+	rawScores, hasScores := payload["bucket_scores"]
+	if !hasScores {
+		if hasDistinct {
+			return jsonText(payload)
+		}
+		return raw
+	}
+	items, ok := rawScores.([]any)
+	if !ok {
+		delete(payload, "bucket_scores")
+		return jsonText(payload)
+	}
+	nowUTC := now.UTC()
+	safeScores := make([]map[string]any, 0, len(items))
+	for _, entry := range items {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		kAnon, ok := m["k_anon_ready"].(bool)
+		if !ok || !kAnon {
+			continue
+		}
+		bucketID, _ := m["bucket_id"].(string)
+		sourceBucketID, _ := m["source_bucket_id"].(string)
+		if bucketID == "" || sourceBucketID == "" || sourceBucketID != bucketID {
+			continue
+		}
+		if rawComputedAt, hasComputedAt := m["computed_at"]; hasComputedAt {
+			tsStr, ok := rawComputedAt.(string)
+			if !ok {
+				continue
+			}
+			ts, err := time.Parse(time.RFC3339Nano, tsStr)
+			if err != nil || ts.IsZero() || nowUTC.Sub(ts.UTC()) > edgeScoreMaxAge {
+				continue
+			}
+		}
+		clean := make(map[string]any, len(observationModelEdgeScoreKeys))
+		for _, k := range observationModelEdgeScoreKeys {
+			if v, exists := m[k]; exists {
+				clean[k] = v
+			}
+		}
+		safeScores = append(safeScores, clean)
+	}
+	if len(safeScores) == 0 {
+		delete(payload, "bucket_scores")
+	} else {
+		payload["bucket_scores"] = safeScores
+	}
+	return jsonText(payload)
+}
+
 func (s *Server) recordPathProbe(ctx context.Context, n *ent.Node, candidateCode, binding string, r nodeTestResult) error {
 	if r.At.IsZero() || binding == "" || ctx.Value(edgeDraftKey{}) != nil {
 		return nil
@@ -151,8 +257,21 @@ func (s *Server) recordPathProbe(ctx context.Context, n *ent.Node, candidateCode
 				"probe_why":                     r.Why,
 			}
 			if candidateCode != "" {
-				if scores, err := s.Store.Ent.EdgeScore.Query().Where(edgescore.NodeIDEQ(n.ID), edgescore.CandidateCodeEQ(candidateCode)).All(ctx); err == nil {
-					payload["bucket_scores"] = scores
+				cutoff := time.Now().UTC().Add(-edgeScoreMaxAge)
+				if scores, err := s.Store.Ent.EdgeScore.Query().
+					Where(edgescore.NodeIDEQ(n.ID), edgescore.CandidateCodeEQ(candidateCode), edgescore.ComputedAtGTE(cutoff)).
+					All(ctx); err == nil {
+					safeScores := make([]map[string]any, 0, len(scores))
+					for _, sc := range scores {
+						proj := projectEdgeScore(sc, true)
+						if !proj.KAnonReady {
+							continue
+						}
+						safeScores = append(safeScores, modelSafeEdgeScoreMap(sc, proj))
+					}
+					if len(safeScores) > 0 {
+						payload["bucket_scores"] = safeScores
+					}
 				}
 			}
 			text := jsonText(payload)
@@ -238,7 +357,7 @@ func (s *Server) evaluatePathRates(ctx context.Context, now time.Time) error {
 		if !online[n.GateID] {
 			continue
 		}
-		if n.EdgeMode != "edge" {
+		if nodeHasEffectiveDirectRoute(n) {
 			add(pathObservationTarget{NodeID: n.ID}, "direct:"+n.Protocol+"/"+n.Network+"/"+n.Security)
 		}
 	}
@@ -383,6 +502,7 @@ func (s *Server) processObservation(ctx context.Context) error {
 	if err = decodeStrict(row.Data, &r); err != nil {
 		return err
 	}
+	r.ExternalData.Text = sanitizeObservationText(r.Point, r.ExternalData.Text, time.Now().UTC())
 	ctx = withTrace(ctx, r.TraceID)
 	l, configured := s.automaticAI(ctx)
 	v := &Verdict{Category: "unknown", Outcome: "unknown", Code: "not_configured", ProfileVersion: r.ProfileVersion, Question: r.Config.Question, Threshold: r.Config.Confidence}
@@ -599,6 +719,7 @@ func (s *Server) analyzeObservation(ctx context.Context, id int, r *observationR
 		profileName = "edge-optimize"
 	}
 	evidenceObs := *r
+	evidenceObs.ExternalData.Text = sanitizeObservationText(r.Point, r.ExternalData.Text, time.Now().UTC())
 	evidenceObs.CooldownKey = ""
 	evidenceObs.CooldownToken = ""
 	var result dsh.Result

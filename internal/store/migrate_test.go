@@ -306,7 +306,7 @@ func TestEdgePoolIncrementalMigration(t *testing.T) {
 				t.Fatal("duplicate (user_id, node_id, chain_id, at) unexpectedly succeeded")
 			}
 			pool := s.Ent.EdgePool.Create().SetName("终态优选池").SaveX(ctx)
-			if pool.TopK != 3 || pool.ExploreRatioPct != 10 || pool.ShadowMinUsers != 3 || !pool.AutoPromote || !pool.AutoQuarantine {
+			if pool.TopK != 3 || pool.ExploreRatioPct != 10 || pool.MinUsers != 3 || pool.MinGoodputBps != 0 || !pool.AutoPromote || !pool.AutoQuarantine {
 				t.Fatalf("unexpected edge_pool defaults: %+v", pool)
 			}
 		})
@@ -790,7 +790,7 @@ func TestUpgradeFromV0145EdgeSchema(t *testing.T) {
 				if err != nil {
 					t.Fatalf("create new EdgePool after dropping entries column: %v", err)
 				}
-				if newPool.TopK != 3 || newPool.ExploreRatioPct != 10 || newPool.ShadowMinUsers != 3 || !newPool.AutoPromote || !newPool.AutoQuarantine {
+				if newPool.TopK != 3 || newPool.ExploreRatioPct != 10 || newPool.MinUsers != 3 || newPool.MinGoodputBps != 0 || !newPool.AutoPromote || !newPool.AutoQuarantine {
 					t.Fatalf("unexpected EdgePool defaults: %+v", newPool)
 				}
 

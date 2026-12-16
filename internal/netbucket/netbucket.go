@@ -264,6 +264,41 @@ func (c *VIndexCache) Reload(v4Path, v6Path string) error {
 	return nil
 }
 
+// ReloadFamilies 按家族独立热重载 VectorIndex 快照；单家族加载失败或未传入路径时不破坏已就绪家族。
+func (c *VIndexCache) ReloadFamilies(v4Path, v6Path string) (v4Err, v6Err error) {
+	if c == nil {
+		return errors.New("nil cache"), errors.New("nil cache")
+	}
+	var nextV4, nextV6 *familyIndex
+	if strings.TrimSpace(v4Path) != "" {
+		nextV4, v4Err = openFamilyIndex(v4Path, xdb.IPv4)
+	}
+	if strings.TrimSpace(v6Path) != "" {
+		nextV6, v6Err = openFamilyIndex(v6Path, xdb.IPv6)
+	}
+	if nextV4 == nil && nextV6 == nil {
+		return v4Err, v6Err
+	}
+	var oldV4, oldV6 *familyIndex
+	c.mu.Lock()
+	if nextV4 != nil {
+		oldV4 = c.v4
+		c.v4 = nextV4
+	}
+	if nextV6 != nil {
+		oldV6 = c.v6
+		c.v6 = nextV6
+	}
+	c.mu.Unlock()
+	if oldV4 != nil {
+		oldV4.close()
+	}
+	if oldV6 != nil {
+		oldV6.close()
+	}
+	return v4Err, v6Err
+}
+
 // Ready 返回 IPv4 与 IPv6 索引的就绪状态。
 func (c *VIndexCache) Ready() (v4Ready, v6Ready bool) {
 	if c == nil {

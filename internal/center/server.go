@@ -271,6 +271,7 @@ func (s *Server) Close() {
 	mcpCtx, cancelMCP := context.WithTimeout(context.Background(), 5*time.Second)
 	s.closeMCP(mcpCtx)
 	cancelMCP()
+	s.closeNetbucketCache()
 	s.state.Lock()
 	defer s.state.Unlock()
 	if s.Store != nil {
@@ -302,6 +303,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 		s.pruneReleaseCache(ctx, nil)
 	}()
 	go s.pruneGroupsWhenReady(ctx)
+	go s.preloadNetbucketAssets(ctx)
 	go s.runCredSync(ctx)
 	go s.observeResources(ctx)
 	go s.observeLayaHealth(ctx)

@@ -453,8 +453,29 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		break
 	}
 	out = append(out, s.layaIdleNotices(ctx)...)
+	out = append(out, s.edgeNoSpareNotices(ctx)...)
 	if free, ok := diskFree(s.dataDir()); ok && free < 1<<30 {
 		out = append(out, Notice{ID: fmt.Sprintf("disk-low:%d", free>>28), Level: "warn", Title: "数据目录剩余空间不足 1 GB", Detail: fmt.Sprintf("%s 还剩 %.1f GB；内核缓存与备份需要空间。", s.dataDir(), float64(free)/(1<<30))})
+	}
+	return out
+}
+
+func (s *Server) edgeNoSpareNotices(ctx context.Context) []Notice {
+	alerts := s.activeEdgeNoSpareAlerts(ctx)
+	if len(alerts) == 0 {
+		return nil
+	}
+	out := make([]Notice, 0, len(alerts))
+	for _, a := range alerts {
+		name := firstNonEmpty(a.PoolName, "入口池 #"+itoa(a.PoolID))
+		out = append(out, Notice{
+			ID:     edgeNoSpareAlertKey(a.PoolID),
+			Level:  "warn",
+			Title:  fmt.Sprintf("优选入口池「%s」仅剩唯一活跃候选且已劣化", name),
+			Detail: fmt.Sprintf("候选 %s 触发自动隔离条件，但池内暂无健康影子备胎；已维持当前通路不断流，请尽快补充或晋升健康候选。", a.CandidateCode),
+			Action: &NoticeAction{Kind: "open", Label: "去优选入口池", To: "/edge-pools"},
+			Extra:  map[string]any{"kind": "edge_no_spare", "edge_pool_id": a.PoolID, "candidate_code": a.CandidateCode},
+		})
 	}
 	return out
 }

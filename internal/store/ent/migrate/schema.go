@@ -299,6 +299,7 @@ var (
 		{Name: "hour_at", Type: field.TypeTime},
 		{Name: "hc_hits", Type: field.TypeInt64, Default: 0},
 		{Name: "traffic_conns", Type: field.TypeInt64, Default: 0},
+		{Name: "low_goodput_conns", Type: field.TypeInt64, Default: 0},
 		{Name: "bytes_down", Type: field.TypeInt64, Default: 0},
 		{Name: "duration_ms", Type: field.TypeInt64, Default: 0},
 		{Name: "err_count", Type: field.TypeInt64, Default: 0},
@@ -335,7 +336,8 @@ var (
 		{Name: "position", Type: field.TypeInt, Default: 0},
 		{Name: "top_k", Type: field.TypeInt, Default: 3},
 		{Name: "explore_ratio_pct", Type: field.TypeInt, Default: 10},
-		{Name: "shadow_min_users", Type: field.TypeInt, Default: 3},
+		{Name: "min_users", Type: field.TypeInt, Default: 3},
+		{Name: "min_goodput_bps", Type: field.TypeInt64, Default: 0},
 		{Name: "auto_promote", Type: field.TypeBool, Default: true},
 		{Name: "auto_quarantine", Type: field.TypeBool, Default: true},
 		{Name: "created_at", Type: field.TypeTime},
@@ -347,6 +349,40 @@ var (
 		Columns:    EdgePoolsColumns,
 		PrimaryKey: []*schema.Column{EdgePoolsColumns[0]},
 	}
+	// EdgeProbeSamplesColumns holds the columns for the "edge_probe_samples" table.
+	EdgeProbeSamplesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "candidate_code", Type: field.TypeString, Size: 16},
+		{Name: "vantage", Type: field.TypeEnum, Enums: []string{"local_scout", "overseas_gate", "center"}},
+		{Name: "executor_gate_id", Type: field.TypeInt, Default: 0},
+		{Name: "executor_bucket_id", Type: field.TypeString, Size: 64, Default: ""},
+		{Name: "stage", Type: field.TypeString, Size: 32, Default: ""},
+		{Name: "http_status", Type: field.TypeInt, Default: 0},
+		{Name: "bytes", Type: field.TypeInt64, Default: 0},
+		{Name: "duration_ms", Type: field.TypeInt64, Default: 0},
+		{Name: "ok", Type: field.TypeBool, Default: false},
+		{Name: "why", Type: field.TypeString, Size: 255, Default: ""},
+		{Name: "at", Type: field.TypeTime},
+	}
+	// EdgeProbeSamplesTable holds the schema information for the "edge_probe_samples" table.
+	EdgeProbeSamplesTable = &schema.Table{
+		Name:       "edge_probe_samples",
+		Columns:    EdgeProbeSamplesColumns,
+		PrimaryKey: []*schema.Column{EdgeProbeSamplesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgeprobesample_node_cand_vantage_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeProbeSamplesColumns[1], EdgeProbeSamplesColumns[2], EdgeProbeSamplesColumns[3], EdgeProbeSamplesColumns[12]},
+			},
+			{
+				Name:    "edgeprobesample_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeProbeSamplesColumns[12]},
+			},
+		},
+	}
 	// EdgeScoresColumns holds the columns for the "edge_scores" table.
 	EdgeScoresColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -355,11 +391,17 @@ var (
 		{Name: "bucket_id", Type: field.TypeString, Size: 64},
 		{Name: "source_bucket_id", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "distinct_users", Type: field.TypeInt, Default: 0},
+		{Name: "k_anon_ready", Type: field.TypeBool, Default: false},
 		{Name: "active_client_hours", Type: field.TypeInt, Default: 0},
 		{Name: "hit_client_hours", Type: field.TypeInt, Default: 0},
+		{Name: "traffic_conns", Type: field.TypeInt64, Default: 0},
 		{Name: "reachability", Type: field.TypeFloat64, Nullable: true},
 		{Name: "goodput_p50_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "low_goodput_ratio", Type: field.TypeFloat64, Nullable: true},
 		{Name: "err_rate", Type: field.TypeFloat64, Nullable: true},
+		{Name: "local_probe_ok_rate", Type: field.TypeFloat64, Nullable: true},
+		{Name: "local_probe_goodput_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "origin_check_ok", Type: field.TypeBool, Nullable: true},
 		{Name: "composite_score", Type: field.TypeFloat64, Nullable: true},
 		{Name: "computed_at", Type: field.TypeTime},
 	}
@@ -1203,6 +1245,7 @@ var (
 		EdgeCandidatesTable,
 		EdgeObsRollupsTable,
 		EdgePoolsTable,
+		EdgeProbeSamplesTable,
 		EdgeScoresTable,
 		ExitsTable,
 		ExitBindingsTable,

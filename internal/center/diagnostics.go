@@ -315,7 +315,7 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 		} else {
 			e.Limitations = append(e.Limitations, "事件来源位置未核实")
 		}
-		e.ExternalData["diagnostic_text"] = diagnostic.Text(r.ExternalData.Text)
+		e.ExternalData["diagnostic_text"] = diagnostic.Text(sanitizeObservationText(r.Point, r.ExternalData.Text, time.Now().UTC()))
 		e.ExternalData["conclusion"] = diagnostic.Text(r.ExternalData.Conclusion)
 		e.ExternalData["tool_calls"] = diagnostic.Text(jsonText(r.ExternalData.ToolCalls))
 		e.Limitations = append(e.Limitations, "内容垃圾判断只提供审核建议，不调用 dsh、不自动永久删除；模型内部不可观测。")

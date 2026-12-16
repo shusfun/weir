@@ -546,6 +546,11 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   edge_pool_sync_failed: "入口池已保存，但节点凭据同步未完成，请稍后刷新核对。",
   edge_invalid_port: "CF 优选仅支持非特权 HTTPS 端口：2053、2083、2087、2096、8443。",
   edge_no_free_port: "这台 VPS 的 Cloudflare HTTPS 支持端口（2053/2083/2087/2096/8443）均已被占用，请先释放端口后再开启优选。",
+  edge_invalid_top_k: "单桶下发 Top-K 须为 1 至 20 之间的整数。",
+  edge_invalid_explore_ratio: "灰度探索比例须为 0 至 50 之间的整数。",
+  edge_invalid_min_users: "最小独立用户数须为 1 至 100 之间的整数（设为 1 可开启单用户私有自愈，AI / Laya 仍要求 k-匿名 ≥ 3）。",
+  edge_invalid_min_goodput_bps: "最低吞吐门限无效，请填写非负速率（0 表示关闭）。",
+  job_failed: "后台任务执行失败，请查看失败原因后重试。",
   cf_record_not_found: "该 Cloudflare DNS 托管记录已不存在或已被清理。",
   invalid_alert_rules: "提醒规则设置无效，请检查流量阈值与开关配置。",
   invalid_alert_kind: "包含不支持的提醒事件类型，请刷新后重试。",
@@ -727,6 +732,49 @@ async function settle(path: string, first: Job, onJob?: (j: Job) => void) {
   if (j.status === "cancelled") throw new ApiError(j.error || "已取消。", "job_cancelled", 409);
   if (!res.status) throw new ApiError(j.error || "操作没有完成。", "internal_error", 500);
   if (res.status >= 400) throw errorFrom(path, res.status, res.body);
+  if (j.status === "failed") {
+    const body = res.body && typeof res.body === "object" ? (res.body as Record<string, any>) : null;
+    const reasons: string[] = [];
+    const pushReason = (v: unknown) => {
+      if (typeof v !== "string") return;
+      const trimmed = v.trim();
+      if (trimmed && !reasons.includes(trimmed)) reasons.push(trimmed);
+    };
+    const edgeResults =
+      body?.edge_results && typeof body.edge_results === "object"
+        ? (body.edge_results as Record<string, any>)
+        : body?.test?.edge_results && typeof body.test.edge_results === "object"
+          ? (body.test.edge_results as Record<string, any>)
+          : null;
+    if (edgeResults) {
+      for (const item of Object.values(edgeResults)) {
+        if (item && typeof item === "object" && item.status === "failed") {
+          pushReason(item.why || item.tcp?.why || item.udp?.why);
+        }
+      }
+    }
+    if (body?.test && typeof body.test === "object" && body.test.status === "failed") {
+      pushReason(body.test.why || body.test.tcp?.why || body.test.udp?.why);
+    }
+    if (reasons.length === 0) {
+      pushReason(body?.probe_why);
+      pushReason(body?.why);
+    }
+    const detail = reasons.join("；");
+    const base = (j.error || "操作没有完成。").replace(/\n+/g, "；").trim();
+    const message = detail ? joinMessage(base, detail) : base;
+    if (!path.startsWith("/admin/dsh/context") && !path.startsWith("/admin/dsh/navigation")) {
+      reportError("job_failed", message);
+    }
+    const extra: Record<string, unknown> = {
+      job_id: j.id,
+      job_status: j.status,
+      ...(j.error ? { job_error: j.error } : {}),
+      ...(detail ? { probe_why: detail } : {}),
+      ...(body ? { body } : {}),
+    };
+    throw new ApiError(message, "job_failed", res.status, extra);
+  }
   return res.body ?? null;
 }
 

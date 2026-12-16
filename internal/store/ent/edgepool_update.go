@@ -127,24 +127,45 @@ func (_u *EdgePoolUpdate) AddExploreRatioPct(v int) *EdgePoolUpdate {
 	return _u
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (_u *EdgePoolUpdate) SetShadowMinUsers(v int) *EdgePoolUpdate {
-	_u.mutation.ResetShadowMinUsers()
-	_u.mutation.SetShadowMinUsers(v)
+// SetMinUsers sets the "min_users" field.
+func (_u *EdgePoolUpdate) SetMinUsers(v int) *EdgePoolUpdate {
+	_u.mutation.ResetMinUsers()
+	_u.mutation.SetMinUsers(v)
 	return _u
 }
 
-// SetNillableShadowMinUsers sets the "shadow_min_users" field if the given value is not nil.
-func (_u *EdgePoolUpdate) SetNillableShadowMinUsers(v *int) *EdgePoolUpdate {
+// SetNillableMinUsers sets the "min_users" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableMinUsers(v *int) *EdgePoolUpdate {
 	if v != nil {
-		_u.SetShadowMinUsers(*v)
+		_u.SetMinUsers(*v)
 	}
 	return _u
 }
 
-// AddShadowMinUsers adds value to the "shadow_min_users" field.
-func (_u *EdgePoolUpdate) AddShadowMinUsers(v int) *EdgePoolUpdate {
-	_u.mutation.AddShadowMinUsers(v)
+// AddMinUsers adds value to the "min_users" field.
+func (_u *EdgePoolUpdate) AddMinUsers(v int) *EdgePoolUpdate {
+	_u.mutation.AddMinUsers(v)
+	return _u
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (_u *EdgePoolUpdate) SetMinGoodputBps(v int64) *EdgePoolUpdate {
+	_u.mutation.ResetMinGoodputBps()
+	_u.mutation.SetMinGoodputBps(v)
+	return _u
+}
+
+// SetNillableMinGoodputBps sets the "min_goodput_bps" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableMinGoodputBps(v *int64) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetMinGoodputBps(*v)
+	}
+	return _u
+}
+
+// AddMinGoodputBps adds value to the "min_goodput_bps" field.
+func (_u *EdgePoolUpdate) AddMinGoodputBps(v int64) *EdgePoolUpdate {
+	_u.mutation.AddMinGoodputBps(v)
 	return _u
 }
 
@@ -278,11 +299,17 @@ func (_u *EdgePoolUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AddedExploreRatioPct(); ok {
 		_spec.AddField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
 	}
-	if value, ok := _u.mutation.ShadowMinUsers(); ok {
-		_spec.SetField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	if value, ok := _u.mutation.MinUsers(); ok {
+		_spec.SetField(edgepool.FieldMinUsers, field.TypeInt, value)
 	}
-	if value, ok := _u.mutation.AddedShadowMinUsers(); ok {
-		_spec.AddField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	if value, ok := _u.mutation.AddedMinUsers(); ok {
+		_spec.AddField(edgepool.FieldMinUsers, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.MinGoodputBps(); ok {
+		_spec.SetField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedMinGoodputBps(); ok {
+		_spec.AddField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.AutoPromote(); ok {
 		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
@@ -413,24 +440,45 @@ func (_u *EdgePoolUpdateOne) AddExploreRatioPct(v int) *EdgePoolUpdateOne {
 	return _u
 }
 
-// SetShadowMinUsers sets the "shadow_min_users" field.
-func (_u *EdgePoolUpdateOne) SetShadowMinUsers(v int) *EdgePoolUpdateOne {
-	_u.mutation.ResetShadowMinUsers()
-	_u.mutation.SetShadowMinUsers(v)
+// SetMinUsers sets the "min_users" field.
+func (_u *EdgePoolUpdateOne) SetMinUsers(v int) *EdgePoolUpdateOne {
+	_u.mutation.ResetMinUsers()
+	_u.mutation.SetMinUsers(v)
 	return _u
 }
 
-// SetNillableShadowMinUsers sets the "shadow_min_users" field if the given value is not nil.
-func (_u *EdgePoolUpdateOne) SetNillableShadowMinUsers(v *int) *EdgePoolUpdateOne {
+// SetNillableMinUsers sets the "min_users" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableMinUsers(v *int) *EdgePoolUpdateOne {
 	if v != nil {
-		_u.SetShadowMinUsers(*v)
+		_u.SetMinUsers(*v)
 	}
 	return _u
 }
 
-// AddShadowMinUsers adds value to the "shadow_min_users" field.
-func (_u *EdgePoolUpdateOne) AddShadowMinUsers(v int) *EdgePoolUpdateOne {
-	_u.mutation.AddShadowMinUsers(v)
+// AddMinUsers adds value to the "min_users" field.
+func (_u *EdgePoolUpdateOne) AddMinUsers(v int) *EdgePoolUpdateOne {
+	_u.mutation.AddMinUsers(v)
+	return _u
+}
+
+// SetMinGoodputBps sets the "min_goodput_bps" field.
+func (_u *EdgePoolUpdateOne) SetMinGoodputBps(v int64) *EdgePoolUpdateOne {
+	_u.mutation.ResetMinGoodputBps()
+	_u.mutation.SetMinGoodputBps(v)
+	return _u
+}
+
+// SetNillableMinGoodputBps sets the "min_goodput_bps" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableMinGoodputBps(v *int64) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetMinGoodputBps(*v)
+	}
+	return _u
+}
+
+// AddMinGoodputBps adds value to the "min_goodput_bps" field.
+func (_u *EdgePoolUpdateOne) AddMinGoodputBps(v int64) *EdgePoolUpdateOne {
+	_u.mutation.AddMinGoodputBps(v)
 	return _u
 }
 
@@ -594,11 +642,17 @@ func (_u *EdgePoolUpdateOne) sqlSave(ctx context.Context) (_node *EdgePool, err 
 	if value, ok := _u.mutation.AddedExploreRatioPct(); ok {
 		_spec.AddField(edgepool.FieldExploreRatioPct, field.TypeInt, value)
 	}
-	if value, ok := _u.mutation.ShadowMinUsers(); ok {
-		_spec.SetField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	if value, ok := _u.mutation.MinUsers(); ok {
+		_spec.SetField(edgepool.FieldMinUsers, field.TypeInt, value)
 	}
-	if value, ok := _u.mutation.AddedShadowMinUsers(); ok {
-		_spec.AddField(edgepool.FieldShadowMinUsers, field.TypeInt, value)
+	if value, ok := _u.mutation.AddedMinUsers(); ok {
+		_spec.AddField(edgepool.FieldMinUsers, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.MinGoodputBps(); ok {
+		_spec.SetField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedMinGoodputBps(); ok {
+		_spec.AddField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
 	}
 	if value, ok := _u.mutation.AutoPromote(); ok {
 		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)

@@ -23,8 +23,12 @@ func TestSingboxWebSocketDoesNotSendEmptyHost(t *testing.T) {
 		}
 		found = true
 		tr := o["transport"].(map[string]any)
-		if tr["headers"] != nil {
+		headers, _ := tr["headers"].(map[string]any)
+		if _, hasHost := headers["Host"]; hasHost {
 			t.Fatal("empty Host header would cause an HTTP 400")
+		}
+		if headers["User-Agent"] != defaultBrowserUserAgent {
+			t.Fatalf("expected default browser User-Agent header, got %+v", headers)
 		}
 		if tr["path"] != "/weir" {
 			t.Fatal("WebSocket path lost")

@@ -12,7 +12,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent/audit"
+	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/sample"
@@ -641,5 +643,146 @@ func TestGroupRulesPresetInheritanceAndStrictReject(t *testing.T) {
 	mRemaining := mAfterDel["custom"].(map[string]any)["entries"].([]any)
 	if len(mRemaining) != 1 || mRemaining[0].(map[string]any)["value"] != "github.com" || mRemaining[0].(map[string]any)["target"] != "direct" {
 		t.Fatalf("管理员删组后普通用户规则清理异常：%v", mRemaining)
+	}
+}
+
+func TestProxyGroupEdgeInterval600sLazyAndNonEdge30s(t *testing.T) {
+	s, admin, fg := setupGate(t)
+	ctx := t.Context()
+	db := s.Store.Ent
+
+	cert := db.Certificate.Create().
+		SetName("edge-group-cert").
+		SetDomain("origin.example.test").
+		SetSource(certificate.SourceAcme).
+		SetCertPem("").
+		SetKeyPem("").
+		SetNotAfter(time.Now().Add(24 * time.Hour)).
+		SaveX(ctx)
+	pool := db.EdgePool.Create().SetName("分组优选池").SaveX(ctx)
+	db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("12340001").SetAddr("104.16.70.1").SetLabel("E1").SetState(edgecandidate.StateActive).SaveX(ctx)
+
+	edgeNodeRes := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":      int(fg.id),
+		"preset":       "vless-ws-tls",
+		"cert_id":      cert.ID,
+		"port":         2053,
+		"name":         "CF优选节点",
+		"edge_mode":    "edge",
+		"edge_pool_id": pool.ID,
+		"settings":     map[string]any{"cdn_host": "cdn.example.test", "ws_path": "/ws"},
+		"skip_probe":   true,
+	}, 200)
+	edgeNodeID := int(edgeNodeRes["id"].(float64))
+
+	plainNodeRes := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":    int(fg.id),
+		"preset":     "ss2022",
+		"name":       "普通直连节点",
+		"skip_probe": true,
+	}, 200)
+	plainNodeID := int(plainNodeRes["id"].(float64))
+
+	createdUser := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{
+		"email":     "pg-edge@example.test",
+		"password":  "GroupEdge2026",
+		"all_nodes": true,
+		"unlimited": true,
+	}, 200)
+	uid := int(createdUser["id"].(float64))
+	userDetail := mustJSON(t, admin, "GET", "/api/v1/admin/users/"+itoa(uid), nil, 200)
+	token := userDetail["link_items"].([]any)[0].(map[string]any)["token"].(string)
+
+	userClient := login(t, s, "pg-edge@example.test", "GroupEdge2026")
+	view := mustJSON(t, userClient, "GET", "/api/v1/proxy", nil, 200)
+	rev := int(view["policy"].(map[string]any)["revision"].(float64))
+
+	// 创建 1 个仅含 CF 节点的组（请求间隔 30s -> 输出时升至 600s + lazy:true）和 1 个仅含普通节点的组（保留 30s + lazy:false）
+	cfCreated := mustJSON(t, userClient, "POST", "/api/v1/proxy/groups", map[string]any{
+		"revision":         rev,
+		"name":             "优选测速组",
+		"kind":             "url-test",
+		"members":          []string{"node:" + itoa(edgeNodeID)},
+		"interval_seconds": 30,
+	}, 200)
+	rev = int(cfCreated["policy"].(map[string]any)["revision"].(float64))
+	mustJSON(t, userClient, "POST", "/api/v1/proxy/groups", map[string]any{
+		"revision":         rev,
+		"name":             "普通测速组",
+		"kind":             "url-test",
+		"members":          []string{"node:" + itoa(plainNodeID)},
+		"interval_seconds": 30,
+	}, 200)
+
+	// 1. mihomo 订阅校验
+	mihomoResp := admin.do("GET", "/sub/"+token+"?target=mihomo", nil, nil)
+	if mihomoResp.Code != 200 {
+		t.Fatalf("mihomo sub = %d %s", mihomoResp.Code, mihomoResp.Body.String())
+	}
+	if strings.Contains(mihomoResp.Body.String(), "Weir · 候选探测") {
+		t.Fatalf("mihomo sub must not contain hidden probe group: %s", mihomoResp.Body.String())
+	}
+	var mihomoDoc struct {
+		Groups    []map[string]any `yaml:"proxy-groups"`
+		Providers map[string]struct {
+			Health map[string]any `yaml:"health-check"`
+		} `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(mihomoResp.Body.Bytes(), &mihomoDoc); err != nil {
+		t.Fatal(err)
+	}
+	seenGroups := map[string]bool{}
+	for _, g := range mihomoDoc.Groups {
+		name, _ := g["name"].(string)
+		if g["type"] == "select" {
+			continue
+		}
+		seenGroups[name] = true
+		wantInterval, wantLazy := 30, false
+		if name == "自动选择" || name == "优选测速组 · 自动选择" {
+			wantInterval, wantLazy = contracts.DefaultEdgeGroupIntervalSeconds, true
+		} else if name != "普通测速组 · 自动选择" {
+			t.Fatalf("unexpected url-test group %q", name)
+		}
+		if g["interval"] != wantInterval || g["lazy"] != wantLazy {
+			t.Fatalf("mihomo group %q interval=%v lazy=%v, want interval=%d lazy=%v", name, g["interval"], g["lazy"], wantInterval, wantLazy)
+		}
+		uses := g["use"].([]any)
+		hc := mihomoDoc.Providers[uses[0].(string)].Health
+		if hc["interval"] != wantInterval || hc["lazy"] != wantLazy {
+			t.Fatalf("mihomo provider %v health=%+v, want interval=%d lazy=%v", uses[0], hc, wantInterval, wantLazy)
+		}
+	}
+	if len(seenGroups) != 3 {
+		t.Fatalf("expected 3 automatic groups, got %+v", seenGroups)
+	}
+
+	// 2. sing-box 订阅校验：CF 组 600s、非 CF 组 30s
+	sbResp := admin.do("GET", "/sub/"+token+"?target=sing-box", nil, nil)
+	if sbResp.Code != 200 {
+		t.Fatalf("sing-box sub = %d %s", sbResp.Code, sbResp.Body.String())
+	}
+	var sbDoc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err := json.Unmarshal(sbResp.Body.Bytes(), &sbDoc); err != nil {
+		t.Fatal(err)
+	}
+	sbIntervals := map[string]string{}
+	for _, ob := range sbDoc.Outbounds {
+		if ob["type"] == "urltest" {
+			tag, _ := ob["tag"].(string)
+			iv, _ := ob["interval"].(string)
+			sbIntervals[tag] = iv
+		}
+	}
+	for tag, want := range map[string]string{
+		"自动选择":         "600s",
+		"优选测速组 · 自动选择": "600s",
+		"普通测速组 · 自动选择": "30s",
+	} {
+		if sbIntervals[tag] != want {
+			t.Fatalf("singbox %q interval=%q want %q (all=%+v)", tag, sbIntervals[tag], want, sbIntervals)
+		}
 	}
 }

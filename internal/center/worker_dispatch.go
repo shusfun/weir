@@ -45,7 +45,7 @@ func (s *Server) workerCandidatesFor(ctx context.Context, kind string, requireme
 		if !gateOnline(g) || requirements.TargetGateID != 0 && requirements.TargetGateID != g.ID {
 			continue
 		}
-		if (kind == contracts.TaskEdgeDiscover || kind == contracts.TaskEdgeMeasure) && g.Role != gate.RoleScout {
+		if kind == contracts.TaskEdgeDiscover && g.Role != gate.RoleScout {
 			continue
 		}
 		caps, e := s.Store.Tasks.Capabilities(ctx, g.ID)
@@ -128,7 +128,7 @@ func (s *Server) dispatchScoutTask(ctx context.Context, kind string, payload any
 	if err != nil {
 		return nil, 0, err
 	}
-	// edge.discover/edge.measure 在 taskqueue 中非可重定位：选定最优在线 scout 后锁定 TargetGateID 与单候选队列入队。
+	// edge.discover 在 taskqueue 中非可重定位：选定最优在线 scout 后锁定 TargetGateID 与单候选队列入队。
 	req.TargetGateID = candidates[0]
 	return s.dispatchWorkerTask(ctx, kind, payload, req, candidates[:1])
 }
@@ -144,21 +144,6 @@ func (s *Server) dispatchEdgeDiscover(ctx context.Context, payload contracts.Edg
 	}
 	if err := contracts.DecodeStrict(raw, &out, 256<<10); err != nil {
 		return out, gid, errors.New("edge_discover_result_invalid")
-	}
-	return out, gid, nil
-}
-
-func (s *Server) dispatchEdgeMeasure(ctx context.Context, payload contracts.EdgeMeasureTask, preferredScout int) (contracts.EdgeMeasureResult, int, error) {
-	var out contracts.EdgeMeasureResult
-	if err := payload.Validate(); err != nil {
-		return out, 0, err
-	}
-	raw, gid, err := s.dispatchScoutTask(ctx, contracts.TaskEdgeMeasure, payload, preferredScout)
-	if err != nil {
-		return out, gid, err
-	}
-	if err := contracts.DecodeStrict(raw, &out, 256<<10); err != nil {
-		return out, gid, errors.New("edge_measure_result_invalid")
 	}
 	return out, gid, nil
 }

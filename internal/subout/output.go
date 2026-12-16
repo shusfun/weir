@@ -6,10 +6,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/shusfun/weir/internal/subscription"
 	"gopkg.in/yaml.v3"
 )
+
+const defaultBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+func firstNonEmptyString(values ...string) string {
+	for _, v := range values {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func supportsTLSFingerprint(protocol string) bool {
+	switch protocol {
+	case "vless", "vmess", "trojan":
+		return true
+	default:
+		return false
+	}
+}
 
 // ClashProxy 与订阅共用单节点渲染，不依赖分组、规则或 provider。
 func ClashProxy(link string) (map[string]any, error) {
@@ -135,28 +156,53 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["client-fingerprint"] = settings.Fingerprint
 		}
 		if settings.Network == "ws" {
-			ws := map[string]any{"path": settings.Path}
-			if settings.Host != "" {
-				ws["headers"] = map[string]any{"Host": settings.Host}
+			headers := map[string]any{
+				"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent),
 			}
-			p["ws-opts"] = ws
+			if settings.Host != "" {
+				headers["Host"] = settings.Host
+			}
+			p["ws-opts"] = map[string]any{"path": settings.Path, "headers": headers}
 		}
 		if settings.Network == "httpupgrade" {
 			path := settings.Path
 			if path == "" {
 				path = "/"
 			}
-			ws := map[string]any{"path": path, "v2ray-http-upgrade": true}
-			if settings.Host != "" {
-				ws["headers"] = map[string]any{"Host": settings.Host}
+			headers := map[string]any{
+				"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent),
 			}
-			p["ws-opts"] = ws
+			if settings.Host != "" {
+				headers["Host"] = settings.Host
+			}
+			p["ws-opts"] = map[string]any{"path": path, "v2ray-http-upgrade": true, "headers": headers}
 		}
 		if settings.Network == "grpc" {
 			p["grpc-opts"] = map[string]any{"grpc-service-name": settings.ServiceName}
 		}
 		if settings.Network == "xhttp" {
-			p["xhttp-opts"] = map[string]any{"host": settings.Host, "path": settings.Path, "mode": settings.Mode}
+			xo := map[string]any{
+				"host":    settings.Host,
+				"path":    settings.Path,
+				"mode":    settings.Mode,
+				"headers": map[string]any{"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent)},
+			}
+			if settings.XPaddingBytes != "" {
+				xo["x-padding-bytes"] = settings.XPaddingBytes
+			}
+			if settings.XPaddingObfsMode != nil {
+				xo["x-padding-obfs-mode"] = *settings.XPaddingObfsMode
+			}
+			if settings.XPaddingKey != "" {
+				xo["x-padding-key"] = settings.XPaddingKey
+			}
+			if settings.XPaddingHeader != "" {
+				xo["x-padding-header"] = settings.XPaddingHeader
+			}
+			if settings.XPaddingPlacement != "" {
+				xo["x-padding-placement"] = settings.XPaddingPlacement
+			}
+			p["xhttp-opts"] = xo
 		}
 		if len(settings.ALPN) > 0 {
 			p["alpn"] = settings.ALPN
@@ -164,8 +210,12 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 		if settings.AllowInsecure {
 			p["skip-cert-verify"] = true
 		}
-		if settings.Fingerprint != "" {
-			p["client-fingerprint"] = settings.Fingerprint
+		fp := settings.Fingerprint
+		if fp == "" && (settings.TLS || settings.Security == "tls" || settings.Reality) && supportsTLSFingerprint(n.Protocol) {
+			fp = "chrome"
+		}
+		if fp != "" {
+			p["client-fingerprint"] = fp
 		}
 		proxies = append(proxies, p)
 		names = append(names, name)
@@ -283,23 +333,32 @@ func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, 
 			} else if settings.CertificatePin != "" {
 				return nil, nil, nil, fmt.Errorf("certificate pin conversion requires SPKI")
 			}
+			fp := settings.Fingerprint
+			if fp == "" && supportsTLSFingerprint(n.Protocol) {
+				fp = "chrome"
+			}
 			if settings.Reality {
 				tls["reality"] = map[string]any{"enabled": true, "public_key": settings.PublicKey, "short_id": settings.ShortID}
-				tls["utls"] = map[string]any{"enabled": true, "fingerprint": settings.Fingerprint}
-			} else if settings.Fingerprint != "" {
-				tls["utls"] = map[string]any{"enabled": true, "fingerprint": settings.Fingerprint}
+				tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
+			} else if fp != "" {
+				tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 			}
 			p["tls"] = tls
 		}
 		if settings.Network == "ws" {
-			transport := map[string]any{"type": "ws", "path": settings.Path}
-			if settings.Host != "" {
-				transport["headers"] = map[string]string{"Host": settings.Host}
+			headers := map[string]string{
+				"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent),
 			}
-			p["transport"] = transport
+			if settings.Host != "" {
+				headers["Host"] = settings.Host
+			}
+			p["transport"] = map[string]any{"type": "ws", "path": settings.Path, "headers": headers}
 		}
 		if settings.Network == "httpupgrade" {
-			transport := map[string]any{"type": "httpupgrade"}
+			transport := map[string]any{
+				"type":    "httpupgrade",
+				"headers": map[string]string{"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent)},
+			}
 			if settings.Path != "" {
 				transport["path"] = settings.Path
 			}
@@ -340,7 +399,10 @@ func supportedSubscriptionSettings(protocol string, s subscription.Settings) boo
 		return false
 	}
 	httpTransport := s.Network == "ws" || s.Network == "xhttp" || s.Network == "httpupgrade"
-	if s.Host != "" && !httpTransport || s.Path != "" && !httpTransport || s.ServiceName != "" && s.Network != "grpc" || s.Flow != "" && protocol != "vless" || !s.Reality && (s.PublicKey != "" || s.ShortID != "") {
+	if s.Host != "" && !httpTransport || s.Path != "" && !httpTransport || s.UserAgent != "" && !httpTransport || s.ServiceName != "" && s.Network != "grpc" || s.Flow != "" && protocol != "vless" || !s.Reality && (s.PublicKey != "" || s.ShortID != "") {
+		return false
+	}
+	if s.Network != "xhttp" && (s.XPaddingBytes != "" || s.XPaddingObfsMode != nil || s.XPaddingKey != "" || s.XPaddingHeader != "" || s.XPaddingPlacement != "") {
 		return false
 	}
 	tls := s.TLS || s.Reality || s.Security == "tls"

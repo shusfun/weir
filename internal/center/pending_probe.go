@@ -22,8 +22,18 @@ type pendingNodeProbe struct {
 
 const pendingNodeProbePrefix = "pending-node-probe:"
 
+func (s *Server) clearNodePendingProbe(ctx context.Context, nodeID int) {
+	if s == nil || s.Store == nil {
+		return
+	}
+	s.nodeProbes.Lock()
+	_ = s.Store.KV.Del(ctx, pendingNodeProbePrefix+itoa(nodeID))
+	s.nodeProbes.Unlock()
+}
+
 func (s *Server) queueNodeProbe(ctx context.Context, n *ent.Node, actor int) error {
-	if isRelayNode(n) {
+	if isRelayNode(n) || !nodeHasEffectiveDirectRoute(n) {
+		s.clearNodePendingProbe(ctx, n.ID)
 		return nil
 	}
 	g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
@@ -96,6 +106,10 @@ func (s *Server) resumePendingNodeProbes(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		if isRelayNode(n) || !n.Enabled || !nodeHasEffectiveDirectRoute(n) {
+			_ = s.clearPendingNodeProbe(ctx, key, raw)
+			continue
+		}
 		g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
 		if err != nil || g.Status != "active" || g.AppliedRevision < g.ConfigRevision || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
 			continue
@@ -153,6 +167,9 @@ func (s *Server) resumePendingNodeProbes(ctx context.Context) {
 				current, err := s.Store.Ent.Node.Get(bg, p.NodeID)
 				if err != nil {
 					return err
+				}
+				if isRelayNode(current) || !current.Enabled || !nodeHasEffectiveDirectRoute(current) {
+					return s.clearPendingNodeProbe(bg, key, raw)
 				}
 				gate, err := s.Store.Ent.Gate.Get(bg, current.GateID)
 				if err != nil {

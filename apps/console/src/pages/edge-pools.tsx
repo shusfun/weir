@@ -47,10 +47,20 @@ import { AlertTriangle, FlaskConical, Pencil, Plus, RefreshCw, Trash2 } from "lu
 import { api, ApiError } from "../api";
 import { ConflictNotice, State } from "../components/feedback";
 import { ObjectLink } from "../components/object-link";
-import type { NodeWithEdge } from "../components/node-test";
+import type { NodeTestWithEdge, NodeWithEdge } from "../components/node-test";
 import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { useFormGuard } from "../lib/dirty";
+import {
+  EDGE_CANDIDATE_STATES,
+  allowedCandidateTransitions,
+  candidateStateMeta,
+  formatEdgeSource,
+  formatEdgeStateReason,
+  getCandidateStateMeta,
+  summarizeProbeWhy,
+  transitionActionLabel,
+} from "../lib/edge-meta";
 import { rateText } from "../lib/linkmap";
 import {
   date,
@@ -59,7 +69,7 @@ import {
   type EdgePoolPolicy,
   type EdgeScoreRow,
 } from "../lib/models";
-import { formatHost, usePrivacy } from "../lib/privacy";
+import { formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { useQuery } from "../lib/query";
 
 export interface EdgePool {
@@ -69,7 +79,8 @@ export interface EdgePool {
   position: number;
   top_k: number;
   explore_ratio_pct: number;
-  shadow_min_users: number;
+  min_users: number;
+  min_goodput_bps: number;
   auto_promote: boolean;
   auto_quarantine: boolean;
   policy: EdgePoolPolicy;
@@ -99,44 +110,10 @@ export interface EdgePoolDeletePreview {
 export const DEFAULT_EDGE_POOL_POLICY: EdgePoolPolicy = {
   top_k: 3,
   explore_ratio_pct: 10,
-  shadow_min_users: 3,
+  min_users: 3,
+  min_goodput_bps: 0,
   auto_promote: true,
   auto_quarantine: true,
-};
-
-export const EDGE_CANDIDATE_STATES: readonly EdgeCandidateState[] = [
-  "proposed",
-  "shadow",
-  "active",
-  "quarantined",
-  "retired",
-] as const;
-
-export const candidateStateMeta: Record<
-  EdgeCandidateState,
-  { label: string; tone: "ok" | "info" | "warn" | "bad" | "neutral"; lamp: "ok" | "info" | "warn" | "bad" | "off" }
-> = {
-  proposed: { label: "待验证", tone: "neutral", lamp: "off" },
-  shadow: { label: "灰度", tone: "info", lamp: "info" },
-  active: { label: "启用", tone: "ok", lamp: "ok" },
-  quarantined: { label: "已隔离", tone: "warn", lamp: "warn" },
-  retired: { label: "已退役", tone: "neutral", lamp: "off" },
-};
-
-export const allowedCandidateTransitions: Record<EdgeCandidateState, readonly EdgeCandidateState[]> = {
-  proposed: ["shadow", "active", "retired"],
-  shadow: ["active", "quarantined", "retired"],
-  active: ["shadow", "quarantined", "retired"],
-  quarantined: ["shadow", "active", "retired"],
-  retired: ["shadow"],
-};
-
-const transitionActionLabel: Record<EdgeCandidateState, string> = {
-  proposed: "待验证",
-  shadow: "转灰度",
-  active: "启用",
-  quarantined: "隔离",
-  retired: "退役",
 };
 
 const edgeModeText: Record<string, string> = {
@@ -216,6 +193,36 @@ function formatComposite(v: number | null | undefined): string {
   return `${Math.round(v * 100)} 分`;
 }
 
+function formatCount(v: number | null | undefined, unit: string): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return `${unit}未知`;
+  return `${v} ${unit}`;
+}
+
+function formatOriginCheck(v: boolean | null | undefined): string {
+  if (v === true) return "正常";
+  if (v === false) return "异常";
+  return "未知";
+}
+
+function formatMinGoodputKiB(bps: number): string {
+  if (!Number.isFinite(bps) || bps <= 0) return "关闭";
+  const kib = Math.round(bps / 1024);
+  return `${kib} KiB/s`;
+}
+
+function extractCandidateProbe(raw: unknown, code: string): NodeTestWithEdge | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const body = (obj.body && typeof obj.body === "object" ? obj.body : obj) as {
+    test?: NodeTestWithEdge;
+    edge_results?: Record<string, NodeTestWithEdge>;
+  };
+  const fromEdge = body.edge_results?.[code] ?? body.test?.edge_results?.[code];
+  if (fromEdge) return fromEdge;
+  if (body.test && body.test.status && body.test.status !== "unknown") return body.test;
+  return null;
+}
+
 function bucketDepth(b: string): number {
   if (!b || b === "global") return 0;
   return b.split(":").length;
@@ -225,7 +232,8 @@ function poolPolicyOf(pool: EdgePool): EdgePoolPolicy {
   return {
     top_k: pool.policy?.top_k ?? pool.top_k ?? DEFAULT_EDGE_POOL_POLICY.top_k,
     explore_ratio_pct: pool.policy?.explore_ratio_pct ?? pool.explore_ratio_pct ?? DEFAULT_EDGE_POOL_POLICY.explore_ratio_pct,
-    shadow_min_users: pool.policy?.shadow_min_users ?? pool.shadow_min_users ?? DEFAULT_EDGE_POOL_POLICY.shadow_min_users,
+    min_users: pool.policy?.min_users ?? pool.min_users ?? DEFAULT_EDGE_POOL_POLICY.min_users,
+    min_goodput_bps: pool.policy?.min_goodput_bps ?? pool.min_goodput_bps ?? DEFAULT_EDGE_POOL_POLICY.min_goodput_bps,
     auto_promote: pool.policy?.auto_promote ?? pool.auto_promote ?? DEFAULT_EDGE_POOL_POLICY.auto_promote,
     auto_quarantine: pool.policy?.auto_quarantine ?? pool.auto_quarantine ?? DEFAULT_EDGE_POOL_POLICY.auto_quarantine,
   };
@@ -263,7 +271,7 @@ export function EdgePoolsPage() {
   });
 
   return (
-    <div className="stack">
+    <div className="stack min-w-0">
       <PageHeader
         size="data"
         title="CF 优选候选池"
@@ -279,8 +287,8 @@ export function EdgePoolsPage() {
       <MetricStrip
         items={[
           { label: "优选池", value: pools.isSuccess ? items.length : null },
-          { label: "启用候选（Active）", value: pools.isSuccess ? totalActive : null },
-          { label: "灰度候选（Shadow）", value: pools.isSuccess ? totalShadow : null },
+          { label: "启用候选", value: pools.isSuccess ? totalActive : null },
+          { label: "灰度候选", value: pools.isSuccess ? totalShadow : null },
           { label: "候选总数", value: pools.isSuccess ? totalCandidates : null },
           { label: "已关联节点", value: pools.isSuccess ? totalNodes : null },
         ]}
@@ -364,6 +372,7 @@ function EdgePoolCard({
   const [stateFilter, setStateFilter] = useState<"all" | EdgeCandidateState>("all");
   const [candDialog, setCandDialog] = useState<EdgeCandidateDTO | "new" | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<number>(() => nodes.find((n) => n.enabled)?.id ?? nodes[0]?.id ?? 0);
+  const [liveProbes, setLiveProbes] = useState<Record<string, NodeTestWithEdge>>({});
   const { run, isBusy } = useRowAction<string>({
     invalidate: [["edge-pools"], ["nodes"], ["edge-scores", pool.id]],
   });
@@ -391,11 +400,19 @@ function EdgePoolCard({
     nodes.find((n) => n.enabled) ??
     null;
 
+  const nodeCandidateByCode = useMemo(() => {
+    const map = new Map<string, NonNullable<NodeWithEdge["edge_candidates"]>[number]>();
+    for (const c of probeNode?.edge_candidates ?? []) {
+      map.set(c.code, c);
+    }
+    return map;
+  }, [probeNode]);
+
   const handleTransition = async (cand: EdgeCandidateDTO, toState: EdgeCandidateState) => {
     if (toState === "retired") {
       const ok = await confirm({
-        title: `将候选「${cand.label || cand.addr}」设为退役？`,
-        description: "退役后不再参与订阅下发或自动晋升；后续如需恢复可手动转回灰度（shadow）重新观测。",
+        title: `将候选「${formatEdgeCandidateLabel(cand, masked)}」设为退役？`,
+        description: "退役后不再参与订阅下发或自动晋升；后续如需恢复可手动转回灰度重新观测。",
         confirmText: "确认退役",
         tone: "danger",
       });
@@ -417,14 +434,14 @@ function EdgePoolCard({
           throw err;
         }
       },
-      `候选「${cand.label || cand.addr}」已切换为${candidateStateMeta[toState].label}`,
+      `候选「${formatEdgeCandidateLabel(cand, masked)}」已切换为${candidateStateMeta[toState].label}`,
       { fail: "候选状态迁移失败" },
     );
   };
 
   const handleDeleteCandidate = async (cand: EdgeCandidateDTO) => {
     const ok = await confirm({
-      title: `删除候选「${cand.label || cand.addr}」？`,
+      title: `删除候选「${formatEdgeCandidateLabel(cand, masked)}」？`,
       description: `地址 ${formatHost(cand.addr, masked)}（代码 ${cand.code}）将被永久移除，且不再保留关联历史。`,
       confirmText: "确认删除",
       tone: "danger",
@@ -433,24 +450,49 @@ function EdgePoolCard({
     await run(
       `del:${cand.code}`,
       () => api(`/admin/edge-pools/${pool.id}/candidates/${cand.code}?revision=${pool.revision}`, "DELETE"),
-      `已删除候选「${cand.label || cand.addr}」`,
+      `已删除候选「${formatEdgeCandidateLabel(cand, masked)}」`,
       { fail: "删除候选失败" },
     );
   };
 
   const handleProbeCandidate = async (cand: EdgeCandidateDTO) => {
     if (!probeNode) return;
+    const probeKey = `${probeNode.id}:${cand.code}`;
     await run(
       `probe:${cand.code}`,
-      (track) =>
-        api(
-          `/admin/nodes/${probeNode.id}/test`,
-          "POST",
-          { gate_id: 0, candidate_code: cand.code },
-          track,
-        ),
-      `候选「${cand.label || cand.addr}」实测完成`,
-      { fail: "候选实测失败" },
+      async (track) => {
+        try {
+          const res = await api(
+            `/admin/nodes/${probeNode.id}/test`,
+            "POST",
+            { gate_id: 0, candidate_code: cand.code },
+            track,
+          );
+          const item = extractCandidateProbe(res, cand.code);
+          if (item) {
+            setLiveProbes((prev) => ({ ...prev, [probeKey]: item }));
+            if (item.status === "failed") {
+              throw new ApiError(
+                item.why || item.tcp?.why || item.udp?.why || "优选候选实测失败",
+                "job_failed",
+                200,
+                { body: res, probe_why: item.why },
+              );
+            }
+          }
+          return res;
+        } catch (err) {
+          if (err instanceof ApiError && err.extra?.body) {
+            const item = extractCandidateProbe(err.extra.body, cand.code);
+            if (item) {
+              setLiveProbes((prev) => ({ ...prev, [probeKey]: item }));
+            }
+          }
+          throw err;
+        }
+      },
+      `候选「${formatEdgeCandidateLabel(cand, masked)}」实测通过`,
+      { fail: `候选「${formatEdgeCandidateLabel(cand, masked)}」实测失败` },
     );
     await client.invalidateQueries({ queryKey: ["nodes"] });
   };
@@ -482,7 +524,8 @@ function EdgePoolCard({
       }
       description={
         <span>
-          策略：Top-{policy.top_k} · 探索 {policy.explore_ratio_pct}% · 灰度最少 {policy.shadow_min_users} 位独立用户 ·{" "}
+          策略：Top-{policy.top_k} · 探索 {policy.explore_ratio_pct}% · 最少 {policy.min_users} 位独立用户
+          {policy.min_users === 1 ? "（单用户私有自愈）" : ""} · 最低吞吐 {formatMinGoodputKiB(policy.min_goodput_bps)} ·{" "}
           自动晋升{policy.auto_promote ? "开" : "关"} · 自动隔离{policy.auto_quarantine ? "开" : "关"}
           {pool.updated_at ? ` · 更新于 ${date(pool.updated_at)}` : ""}
         </span>
@@ -505,7 +548,7 @@ function EdgePoolCard({
     >
       {retireWarnCount > 0 && (
         <Notice tone="warn">
-          该优选池中有 {retireWarnCount} 条候选累计隔离次数已达阈值（≥3 次），系统建议评估后将其退役（retired）。
+          该优选池中有 {retireWarnCount} 条候选累计隔离次数已达阈值（≥3 次），系统建议评估后将其退役。
         </Notice>
       )}
 
@@ -560,9 +603,25 @@ function EdgePoolCard({
           ) : (
             <InsetRows className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] px-[var(--weir-space-3)]">
               {visibleCandidates.map((cand) => {
-                const st = candidateStateMeta[cand.state] ?? candidateStateMeta.proposed;
+                const st = getCandidateStateMeta(cand.state);
                 const nextStates = allowedCandidateTransitions[cand.state] ?? [];
-                const displayLabel = cand.label?.trim() || formatHost(cand.addr, masked);
+                const displayLabel = formatEdgeCandidateLabel(cand, masked);
+                const nodeCand = nodeCandidateByCode.get(cand.code);
+                const liveProbe = probeNode ? liveProbes[`${probeNode.id}:${cand.code}`] : undefined;
+                const probeStatus = liveProbe?.status ?? nodeCand?.probe_status ?? null;
+                const probeLatency = liveProbe?.tcp?.latency_ms ?? nodeCand?.probe_latency_ms;
+                const probeTone: "ok" | "bad" | "neutral" =
+                  probeStatus === "passed" ? "ok" : probeStatus === "failed" ? "bad" : "neutral";
+                const probeLabel =
+                  probeStatus === "passed"
+                    ? typeof probeLatency === "number" && Number.isFinite(probeLatency)
+                      ? `实测通过 ${Math.round(probeLatency)} ms`
+                      : "实测通过"
+                    : probeStatus === "failed"
+                      ? "实测失败"
+                      : "实测未知";
+                const probeWhy = summarizeProbeWhy(liveProbe?.why || nodeCand?.probe_why);
+                const reasonText = cand.state_reason ? formatEdgeStateReason(cand.state_reason) : "";
                 return (
                   <InsetRow key={cand.code} className="grid gap-2">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -573,6 +632,15 @@ function EdgePoolCard({
                             <StatusLamp size="sm" tone={st.lamp} />
                             {st.label}
                           </Badge>
+                          {(probeNode || probeStatus !== null) && (
+                            <Badge variant="status" tone={probeTone} className="tabular-nums">
+                              <StatusLamp
+                                size="sm"
+                                tone={isBusy(`probe:${cand.code}`) ? "active" : probeTone === "neutral" ? "unknown" : probeTone}
+                              />
+                              {isBusy(`probe:${cand.code}`) ? "实测中" : probeLabel}
+                            </Badge>
+                          )}
                           <Badge variant="tag" className="font-[family-name:var(--weir-mono)] tabular-nums">
                             {cand.code}
                           </Badge>
@@ -589,11 +657,22 @@ function EdgePoolCard({
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta text-[var(--weir-ink-3)]">
                           <span className="font-[family-name:var(--weir-mono)]">{formatHost(cand.addr, masked)}</span>
                           <span className="tabular-nums">优先级 {cand.priority}</span>
-                          <span>来源：{cand.source || "manual"}</span>
+                          <span>来源：{formatEdgeSource(cand.source)}</span>
                           {cand.quarantine_count > 0 && <span className="tabular-nums">累计隔离 {cand.quarantine_count} 次</span>}
-                          {cand.state_reason && <span className="truncate max-w-[261px]" title={cand.state_reason}>原因：{cand.state_reason}</span>}
+                          {reasonText && <span className="truncate max-w-[261px]" title={reasonText}>原因：{reasonText}</span>}
                           {cand.last_state_at && <span className="tabular-nums">状态更新：{date(cand.last_state_at)}</span>}
                         </div>
+                        {probeWhy.short && (
+                          <small
+                            className={
+                              "block truncate text-fine " +
+                              (probeStatus === "failed" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]")
+                            }
+                            title={maskSensitiveText(probeWhy.full, masked)}
+                          >
+                            实测详情：{maskSensitiveText(probeWhy.short, masked)}
+                          </small>
+                        )}
                       </div>
 
                       <ActionGroup wrap>
@@ -742,7 +821,7 @@ function EdgePoolScoreMatrix({
   }
 
   return (
-    <div className="stack">
+    <div className="stack min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-[221px] max-w-full">
@@ -786,7 +865,7 @@ function EdgePoolScoreMatrix({
       </div>
 
       <small className="text-[var(--weir-ink-3)]">
-        独立用户数低于最小阈值（k-匿名门限）时自动上卷继承父桶评分；无样本或缺失指标严格显示「未知」，绝不以 0 代替。
+        独立用户数低于最小阈值时自动上卷继承父桶评分；少于 3 位独立用户的评分标为「私有」，仅供本地自愈，AI / Laya 仍严格要求 k-匿名 ≥ 3；缺失指标一律显示「未知」。
       </small>
 
       {scoresQ.isPending || scoresQ.error ? (
@@ -794,13 +873,15 @@ function EdgePoolScoreMatrix({
       ) : candidates.length === 0 || buckets.length === 0 ? (
         <State empty="暂无已物化的 NetBucket 评分数据" detail="等待客户端产生真实观测并完成物化后将自动展示；在此之前所有指标均为未知。" />
       ) : (
-        <div className="overflow-x-auto rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)]">
+        <div className="min-w-0 max-w-full overflow-hidden rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)]">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>候选入口</TableHead>
+                <TableHead className="sticky left-0 z-10 border-r border-[var(--weir-line-soft)] bg-[var(--weir-panel)] whitespace-nowrap">
+                  候选入口
+                </TableHead>
                 {buckets.map((b) => (
-                  <TableHead key={b} className="font-[family-name:var(--weir-mono)] whitespace-nowrap">
+                  <TableHead key={b} className="min-w-[161px] font-[family-name:var(--weir-mono)] whitespace-nowrap">
                     {b}
                   </TableHead>
                 ))}
@@ -808,13 +889,13 @@ function EdgePoolScoreMatrix({
             </TableHeader>
             <TableBody>
               {candidates.map((cand) => {
-                const st = candidateStateMeta[cand.state] ?? candidateStateMeta.proposed;
+                const st = getCandidateStateMeta(cand.state);
                 return (
                   <TableRow key={cand.code}>
-                    <TableCell className="whitespace-nowrap">
+                    <TableCell className="sticky left-0 z-10 border-r border-[var(--weir-line-soft)] bg-[var(--weir-panel)] whitespace-nowrap">
                       <div className="stack-tight">
                         <div className="flex items-center gap-1.5">
-                          <strong className="text-meta text-[var(--weir-ink)]">{cand.label || formatHost(cand.addr, masked)}</strong>
+                          <strong className="text-meta text-[var(--weir-ink)]">{formatEdgeCandidateLabel(cand, masked)}</strong>
                           <Badge variant="soft" tone={st.tone}>{st.label}</Badge>
                         </div>
                         <small className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
@@ -826,13 +907,17 @@ function EdgePoolScoreMatrix({
                       const cell = cellMap.get(`${cand.code}::${bucket}`);
                       if (!cell) {
                         return (
-                          <TableCell key={bucket} className="align-top">
+                          <TableCell key={bucket} className="min-w-[161px] whitespace-nowrap align-top">
                             <Badge variant="soft" tone="neutral">未知</Badge>
                           </TableCell>
                         );
                       }
                       const rolledUp = Boolean(cell.source_bucket_id && cell.source_bucket_id !== cell.bucket_id);
                       const hasGoodput = typeof cell.goodput_p50_bps === "number" && Number.isFinite(cell.goodput_p50_bps) && cell.goodput_p50_bps > 0;
+                      const hasLocalGoodput =
+                        typeof cell.local_probe_goodput_bps === "number" &&
+                        Number.isFinite(cell.local_probe_goodput_bps) &&
+                        cell.local_probe_goodput_bps > 0;
                       const scoreKnown = typeof cell.composite_score === "number" && Number.isFinite(cell.composite_score);
                       const scoreTone: "ok" | "warn" | "bad" | "neutral" =
                         !scoreKnown
@@ -843,12 +928,26 @@ function EdgePoolScoreMatrix({
                               ? "warn"
                               : "bad";
                       return (
-                        <TableCell key={bucket} className="min-w-[161px] align-top tabular-nums">
+                        <TableCell key={bucket} className="min-w-[161px] whitespace-nowrap align-top tabular-nums">
                           <div className="stack-tight">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex items-center gap-1.5">
                               <Badge variant="soft" tone={scoreTone}>
                                 {formatComposite(cell.composite_score)}
                               </Badge>
+                              {cell.k_anon_ready === false && (
+                                <Badge
+                                  variant="soft"
+                                  tone="info"
+                                  title="未达到 k-匿名门限（少于 3 位独立用户），仅作私有自愈参考，不输入 AI / Laya"
+                                >
+                                  私有
+                                </Badge>
+                              )}
+                              {cell.origin_check_ok === false && (
+                                <Badge variant="soft" tone="bad" title="回源校验未通过">
+                                  回源异常
+                                </Badge>
+                              )}
                               {rolledUp && (
                                 <Badge variant="tag" title={`样本不足，上卷继承自 ${cell.source_bucket_id}`}>
                                   ↑ {cell.source_bucket_id}
@@ -856,10 +955,13 @@ function EdgePoolScoreMatrix({
                               )}
                             </div>
                             <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)]">
-                              可达 {formatRatioPct(cell.reachability)} · 错率 {formatRatioPct(cell.err_rate)}
+                              可达 {formatRatioPct(cell.reachability)} · 错率 {formatRatioPct(cell.err_rate)} · 低速 {formatRatioPct(cell.low_goodput_ratio)}
                             </small>
                             <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                              P50 {hasGoodput ? rateText(cell.goodput_p50_bps) : "未知"} · {cell.distinct_users} 用户
+                              P50 {hasGoodput ? rateText(cell.goodput_p50_bps) : "未知"} · {formatCount(cell.traffic_conns, "连接")} · {formatCount(cell.distinct_users, "用户")}
+                            </small>
+                            <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
+                              探活 {formatRatioPct(cell.local_probe_ok_rate)} / {hasLocalGoodput ? rateText(cell.local_probe_goodput_bps) : "未知"} · 回源 {formatOriginCheck(cell.origin_check_ok)}
                             </small>
                           </div>
                         </TableCell>
@@ -890,13 +992,16 @@ function EdgePoolPolicyDialog({
   const [name, setName] = useState(initial?.name ?? "");
   const [topK, setTopK] = useState(String(basePolicy.top_k));
   const [exploreRatio, setExploreRatio] = useState(String(basePolicy.explore_ratio_pct));
-  const [shadowMinUsers, setShadowMinUsers] = useState(String(basePolicy.shadow_min_users));
+  const [minUsers, setMinUsers] = useState(String(basePolicy.min_users));
+  const [minGoodputKiB, setMinGoodputKiB] = useState(
+    basePolicy.min_goodput_bps > 0 ? String(Math.round(basePolicy.min_goodput_bps / 1024)) : "0",
+  );
   const [autoPromote, setAutoPromote] = useState(basePolicy.auto_promote);
   const [autoQuarantine, setAutoQuarantine] = useState(basePolicy.auto_quarantine);
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
 
   const guard = useFormGuard(
-    { name, topK, exploreRatio, shadowMinUsers, autoPromote, autoQuarantine },
+    { name, topK, exploreRatio, minUsers, minGoodputKiB, autoPromote, autoQuarantine },
     close,
   );
 
@@ -907,7 +1012,8 @@ function EdgePoolPolicyDialog({
       field("name", "优选池名称", name),
       field("top_k", "Top-K 下发数量", topK),
       field("explore_ratio_pct", "探索比例（%）", exploreRatio),
-      field("shadow_min_users", "灰度最小独立用户数", shadowMinUsers),
+      field("min_users", "最小独立用户数", minUsers),
+      field("min_goodput_bps", "最低吞吐门限（KiB/s）", minGoodputKiB),
     ],
   });
 
@@ -916,11 +1022,17 @@ function EdgePoolPolicyDialog({
       const errs: Record<string, string> = {};
       const parsedTopK = Number(topK);
       const parsedExplore = Number(exploreRatio);
-      const parsedMinUsers = Number(shadowMinUsers);
+      const parsedMinUsers = Number(minUsers);
+      const parsedMinGoodputKiB = minGoodputKiB.trim() === "" ? 0 : Number(minGoodputKiB);
       if (!name.trim()) errs.name = "请填写优选池名称";
       if (!Number.isInteger(parsedTopK) || parsedTopK < 1 || parsedTopK > 20) errs.top_k = "Top-K 须为 1–20 的整数";
       if (!Number.isInteger(parsedExplore) || parsedExplore < 0 || parsedExplore > 50) errs.explore_ratio_pct = "探索比例须为 0–50 的整数";
-      if (!Number.isInteger(parsedMinUsers) || parsedMinUsers < 1 || parsedMinUsers > 100) errs.shadow_min_users = "最小独立用户数须为 1–100 的整数";
+      if (!Number.isInteger(parsedMinUsers) || parsedMinUsers < 1 || parsedMinUsers > 100) {
+        errs.min_users = "最小独立用户数须为 1–100 的整数";
+      }
+      if (!Number.isInteger(parsedMinGoodputKiB) || parsedMinGoodputKiB < 0) {
+        errs.min_goodput_bps = "最低吞吐门限须为非负整数（KiB/s，0 表示关闭）";
+      }
       setLocalErrors(errs);
       if (Object.keys(errs).length > 0) {
         throw new Error(Object.values(errs)[0]);
@@ -930,7 +1042,8 @@ function EdgePoolPolicyDialog({
         ...(initial ? { revision: initial.revision, position: initial.position } : {}),
         top_k: parsedTopK,
         explore_ratio_pct: parsedExplore,
-        shadow_min_users: parsedMinUsers,
+        min_users: parsedMinUsers,
+        min_goodput_bps: parsedMinGoodputKiB * 1024,
         auto_promote: autoPromote,
         auto_quarantine: autoQuarantine,
       };
@@ -946,7 +1059,8 @@ function EdgePoolPolicyDialog({
         invalid_name: "name",
         edge_invalid_top_k: "top_k",
         edge_invalid_explore_ratio: "explore_ratio_pct",
-        edge_invalid_shadow_min_users: "shadow_min_users",
+        edge_invalid_min_users: "min_users",
+        edge_invalid_min_goodput_bps: "min_goodput_bps",
       },
       onSuccess: async () => {
         await Promise.all([
@@ -991,7 +1105,7 @@ function EdgePoolPolicyDialog({
             />
           </Field>
           <FormGrid>
-            <Field label="单桶下发 Top-K" name="top_k" required hint="1–20，默认 3；每个网络桶按综合评分取前 K 条 active 候选">
+            <Field label="单桶下发 Top-K" name="top_k" required hint="1–20，默认 3；每个网络桶按综合评分取前 K 条启用候选">
               <Input
                 type="number"
                 min={1}
@@ -1003,7 +1117,7 @@ function EdgePoolPolicyDialog({
                 }}
               />
             </Field>
-            <Field label="灰度探索比例（%）" name="explore_ratio_pct" required hint="0–50，默认 10%；向订阅按比例注入 shadow 候选采样">
+            <Field label="灰度探索比例（%）" name="explore_ratio_pct" required hint="0–50，默认 10%；向订阅按比例注入灰度候选采样">
               <Input
                 type="number"
                 min={0}
@@ -1015,15 +1129,37 @@ function EdgePoolPolicyDialog({
                 }}
               />
             </Field>
-            <Field label="k-匿名最小独立用户数" name="shadow_min_users" required hint="1–100，默认 3；不足此门限时评分自动上卷继承父桶">
+            <Field
+              label="最小独立用户数"
+              name="min_users"
+              required
+              hint="1–100，默认 3；设为 1 开启单用户私有自愈，AI / Laya 仍严格要求 k-匿名 ≥ 3"
+            >
               <Input
                 type="number"
                 min={1}
                 max={100}
-                value={shadowMinUsers}
+                value={minUsers}
                 onChange={(e) => {
-                  setShadowMinUsers(e.target.value);
-                  setLocalErrors((prev) => ({ ...prev, shadow_min_users: "" }));
+                  setMinUsers(e.target.value);
+                  setLocalErrors((prev) => ({ ...prev, min_users: "" }));
+                }}
+              />
+            </Field>
+            <Field
+              label="最低吞吐门限（KiB/s）"
+              name="min_goodput_bps"
+              hint="0 表示关闭；常用建议 128 或 256 KiB/s，低于此吞吐的样本计入低吞吐占比"
+            >
+              <Input
+                type="number"
+                min={0}
+                step={1}
+                placeholder="0（关闭），建议 128 或 256"
+                value={minGoodputKiB}
+                onChange={(e) => {
+                  setMinGoodputKiB(e.target.value);
+                  setLocalErrors((prev) => ({ ...prev, min_goodput_bps: "" }));
                 }}
               />
             </Field>
@@ -1031,15 +1167,15 @@ function EdgePoolPolicyDialog({
           <SwitchGroup>
             <SwitchField
               placement="end"
-              label="自动晋升健康灰度候选（shadow → active）"
+              label="自动晋升健康灰度候选（灰度 → 启用）"
               description="当灰度候选在足够独立用户与活跃小时下达到可达率与低错率阈值时自动转为启用。"
               checked={autoPromote}
               onCheckedChange={setAutoPromote}
             />
             <SwitchField
               placement="end"
-              label="自动隔离劣化启用候选（active → quarantined）"
-              description="当启用候选出现显著不可达或高错率且关联节点仍有可用兜底路径时自动隔离。"
+              label="自动隔离劣化启用候选（启用 → 已隔离）"
+              description="当启用候选出现显著不可达、高错率或低吞吐且关联节点仍有可用兜底路径时自动隔离。"
               checked={autoQuarantine}
               onCheckedChange={setAutoQuarantine}
             />
@@ -1070,6 +1206,7 @@ function EdgeCandidateDialog({
   reload: () => void;
 }) {
   const client = useQueryClient();
+  const { masked } = usePrivacy();
   const [addr, setAddr] = useState(initial?.addr ?? "");
   const [label, setLabel] = useState(initial ? (initial.label === initial.addr ? "" : initial.label) : "");
   const [coloHint, setColoHint] = useState(initial?.colo_hint ?? "");
@@ -1139,7 +1276,7 @@ function EdgeCandidateDialog({
   return (
     <Dialog open onOpenChange={(o) => !o && !save.busy && void guard.close()}>
       <DialogContent size="md">
-        <DialogTitle>{initial ? `编辑候选 · ${initial.label || initial.addr}` : `向「${pool.name}」添加候选`}</DialogTitle>
+        <DialogTitle>{initial ? `编辑候选 · ${formatEdgeCandidateLabel(initial, masked)}` : `向「${pool.name}」添加候选`}</DialogTitle>
         <DialogDescription>
           填写公网 IPv4 / IPv6 或域名（不含协议与端口）。展示标签为可选项，留空时服务端自动使用地址本身。
         </DialogDescription>
@@ -1202,7 +1339,7 @@ function EdgeCandidateDialog({
                   <SelectContent>
                     {EDGE_CANDIDATE_STATES.map((st) => (
                       <SelectItem key={st} value={st}>
-                        {candidateStateMeta[st].label}（{st}）
+                        {candidateStateMeta[st].label}
                       </SelectItem>
                     ))}
                   </SelectContent>
