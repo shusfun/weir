@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button, Card, CardContent, Kbd, Notice } from "@weir/ui";
 import { BookOpen, RotateCcw, X } from "lucide-react";
+import { api } from "../api";
+import { useQuery } from "../lib/query";
 import { snapshot, subscribeContext, type CtxLayer } from "../lib/console-context";
 import { contextGuide, onboarding, type Guide, type GuideIdentity } from "../lib/guide-catalog";
 import { beginGuide, endGuide, guideStage, guideStep, onGuideRequest } from "../lib/guide-events";
 import { useBrand } from "../lib/brand";
 
-type GuideService = { current: Guide | null; beginner?: Guide; seen: boolean; updated: boolean; active: boolean; welcome: boolean; start: (guide?: Guide) => void; dismissWelcome: () => void; identify: (identity: GuideIdentity) => void };
+type GuideService = { current: Guide | null; beginner?: Guide; role: GuideIdentity["role"]; seen: boolean; updated: boolean; active: boolean; welcome: boolean; start: (guide?: Guide) => void; dismissWelcome: () => void; identify: (identity: GuideIdentity) => void };
 const GuideContext = createContext<GuideService | null>(null);
 export function useGuide() { const value = useContext(GuideContext); if (!value) throw new Error("GuideProvider is missing"); return value; }
 type History = { welcome?: boolean; tours: Record<string, number> };
@@ -187,7 +189,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const seenVersion = current ? history.tours[current.id] : undefined;
-  const value: GuideService = { current, beginner: identity.role === "admin" ? onboarding : undefined, seen: seenVersion !== undefined, updated: seenVersion !== undefined && seenVersion < (current?.version ?? 0), active: !!run, welcome: !history.welcome, start, dismissWelcome, identify };
+  const value: GuideService = { current, beginner: identity.role === "admin" ? onboarding : undefined, role: identity.role, seen: seenVersion !== undefined, updated: seenVersion !== undefined && seenVersion < (current?.version ?? 0), active: !!run, welcome: !history.welcome, start, dismissWelcome, identify };
   const dialogRun = !!host;
   return <GuideContext.Provider value={value}>
     {children}
@@ -223,7 +225,24 @@ export function GuideButton({ standalone = false }: { standalone?: boolean }) {
 export function GuideWelcome() {
   const guide = useGuide();
   const brand = useBrand();
+  const checkExisting = guide.role === "admin" && guide.welcome && !guide.active && Boolean(guide.current);
+  const gates = useQuery({
+    queryKey: ["gates"],
+    queryFn: async () => (await api("/admin/gates")).items as { id: number }[],
+    enabled: checkExisting,
+    staleTime: 60_000,
+  });
+  const nodes = useQuery({
+    queryKey: ["nodes"],
+    queryFn: async () => (await api("/admin/nodes")).items as { id: number }[],
+    enabled: checkExisting,
+    staleTime: 60_000,
+  });
   if (!guide.welcome || guide.active || !guide.current) return null;
+  if (checkExisting) {
+    if (gates.isPending || nodes.isPending) return null;
+    if ((gates.data?.length ?? 0) > 0 || (nodes.data?.length ?? 0) > 0) return null;
+  }
   return <Card className="guide-welcome"><CardContent className="guide-welcome-content"><div><strong>第一次使用 {brand.name}？</strong><p>跟着页面一步步操作，随时按 Esc 跳过，也可以从右上角重新开始。</p></div><div className="actions"><Button variant="ghost" size="sm" onClick={guide.dismissWelcome}>暂时不用</Button><Button size="sm" onClick={() => guide.start(guide.beginner)}>开始教程</Button></div></CardContent></Card>;
 }
 export function StartGuideButton() { const guide = useGuide(); return <Button variant="outline" size="sm" onClick={() => guide.start(onboarding)}><RotateCcw />跟着教程操作</Button>; }

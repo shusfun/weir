@@ -31,12 +31,19 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/store/ent/gatearchive"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/gateeventrecord"
+	"github.com/shusfun/weir/internal/store/ent/gatehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/kerneldriver"
 	"github.com/shusfun/weir/internal/store/ent/kv"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
+	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -134,12 +141,19 @@ func checkColumn(t, c string) error {
 			exitbinding.Table:            exitbinding.ValidColumn,
 			gate.Table:                   gate.ValidColumn,
 			gateaction.Table:             gateaction.ValidColumn,
+			gatearchive.Table:            gatearchive.ValidColumn,
+			gatedailyrollup.Table:        gatedailyrollup.ValidColumn,
+			gateeventrecord.Table:        gateeventrecord.ValidColumn,
+			gatehourlyrollup.Table:       gatehourlyrollup.ValidColumn,
 			kv.Table:                     kv.ValidColumn,
 			kerneldriver.Table:           kerneldriver.ValidColumn,
 			link.Table:                   link.ValidColumn,
 			node.Table:                   node.ValidColumn,
+			nodeprobehistory.Table:       nodeprobehistory.ValidColumn,
 			passkey.Table:                passkey.ValidColumn,
 			proxygroupversion.Table:      proxygroupversion.ValidColumn,
+			ratedailyrollup.Table:        ratedailyrollup.ValidColumn,
+			ratehourlyrollup.Table:       ratehourlyrollup.ValidColumn,
 			ratesample.Table:             ratesample.ValidColumn,
 			recoverycode.Table:           recoverycode.ValidColumn,
 			resource.Table:               resource.ValidColumn,

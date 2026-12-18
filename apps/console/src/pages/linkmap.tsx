@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 // 链路页（设计稿 ALinkmap）：大字结论下是一条条链路卡（用户 → 入口 VPS → 出口，点线亮度随实时速率）；背景地球画出航线。
 // 平面地图与详情、全部路径表折叠在下面（键盘与读屏用表格）。管理员看全部，可按用户、VPS 筛选；普通用户只看自己的。
 import { useSearchParams } from "react-router-dom";
-import { Badge, Card, CardContent, Collapsible, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, ScrollArea } from "@weir/ui";
+import { Badge, Card, CardContent, Collapsible, PageHeader, ResizableSplit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, ScrollArea } from "@weir/ui";
 import { State } from "../components/feedback";
 import { LinkMapCanvas } from "../components/link-map-canvas";
 import { LinkMapDetail } from "../components/link-map-detail";
@@ -110,25 +110,35 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
       )}
       <p className="m-0 text-fine text-[var(--weir-ink-3)]">位置按 IP 估算，只对管理员显示；普通用户只看到自己的链路，背景地球也只显示自己能用的节点。{m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ` IP 定位：${m.geo.error ?? "未就绪"}。`}</p>
       <Collapsible title="平面地图与详情" open={detailOpen} onOpenChange={setDetailOpen}>
-      {/* 宽屏：详情不参与行高（contain:size），高度跟左边的地图一列一样、内部滚动；选中别的对象时地图与下面的列表不移动 */}
-      <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="stack gap-2 min-w-0">
-          <LinkMapCanvas map={m} store={store} focus={{ user, gate }} selected={selected} onSelect={(id) => set({ sel: id ?? undefined })} tooltip={tooltip} />
-          <small className="text-[var(--weir-ink-3)]">
-            {store.connected ? "实时连接正常" : "实时连接中断，正在重连"} · 圆点是 VPS，菱形是出口，VPS 外的虚线圈是直接出去；线越粗流动越快表示速率越高，灰色虚线表示速率未知。
-            {m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ` IP 定位：${m.geo.error ?? "未就绪"}。`}
-          </small>
-          {unknownPlaces.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-meta">
-              <span className="text-[var(--weir-ink-3)]">位置未知：</span>
-              {unknownPlaces.map((u) => (
-                <button key={u.id} type="button" className="rounded-[var(--weir-radius-sm)] border border-[var(--weir-line)] px-1.5 py-0.5 hover:bg-[var(--weir-well)]" title={u.why} onClick={() => set({ sel: u.id })}>{u.name}</button>
-              ))}
-            </div>
-          )}
-        </div>
-        <Card className="flex flex-col lg:[contain:size]" data-linkmap-detail><ScrollArea className="min-h-0 flex-1"><CardContent><LinkMapDetail m={m} store={store} selected={selected} /></CardContent></ScrollArea></Card>
-      </div>
+      {/* 宽屏：ResizableSplit 拖动调整地图与详情宽度；窄屏自动堆叠 */}
+      <ResizableSplit
+        orientation="horizontal"
+        defaultRatio={0.68}
+        minRatio={0.45}
+        maxRatio={0.8}
+        collapseBelow={900}
+        aria-label="调整地图与详情宽度"
+        first={
+          <div className="stack gap-2 min-w-0">
+            <LinkMapCanvas map={m} store={store} focus={{ user, gate }} selected={selected} onSelect={(id) => set({ sel: id ?? undefined })} tooltip={tooltip} />
+            <small className="text-[var(--weir-ink-3)]">
+              {store.connected ? "实时连接正常" : "实时连接中断，正在重连"} · 圆点是 VPS，菱形是出口，VPS 外的虚线圈是直接出去；线越粗流动越快表示速率越高，灰色虚线表示速率未知。
+              {m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ` IP 定位：${m.geo.error ?? "未就绪"}。`}
+            </small>
+            {unknownPlaces.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-meta">
+                <span className="text-[var(--weir-ink-3)]">位置未知：</span>
+                {unknownPlaces.map((u) => (
+                  <button key={u.id} type="button" className="rounded-[var(--weir-radius-sm)] border border-[var(--weir-line)] px-1.5 py-0.5 hover:bg-[var(--weir-well)]" title={u.why} onClick={() => set({ sel: u.id })}>{u.name}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        }
+        second={
+          <Card className="flex h-full flex-col lg:[contain:size]" data-linkmap-detail><ScrollArea className="min-h-0 flex-1"><CardContent><LinkMapDetail m={m} store={store} selected={selected} /></CardContent></ScrollArea></Card>
+        }
+      />
       </Collapsible>
       <Collapsible title={`全部路径（${visible.length}）`}>
       <Card>

@@ -214,14 +214,68 @@
   .weir-key[aria-disabled="true"] {
     scale: none;
   }
+  /* 浮层磨砂材质：仅完整档开启 backdrop-filter，均衡与省电档保持实底 */
+  [data-motion="full"] .weir-overlay-glass {
+    background-color: var(--weir-glass-overlay);
+    -webkit-backdrop-filter: blur(var(--weir-glass-blur)) saturate(1.2);
+    backdrop-filter: blur(var(--weir-glass-blur)) saturate(1.2);
+  }
+
+  /* 按钮组：相邻按钮合并边框与内侧圆角，悬停/聚焦时提层避免被邻居裁边 */
+  .weir-button-group {
+    display: inline-flex;
+    align-items: stretch;
+  }
+  .weir-button-group[data-orientation="vertical"] {
+    flex-direction: column;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="horizontal"] > [data-slot="button"]:not(:first-child) {
+    margin-left: -1px;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="horizontal"] > [data-slot="button"]:not(:last-child) {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="vertical"] > [data-slot="button"]:not(:first-child) {
+    margin-top: -1px;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="vertical"] > [data-slot="button"]:not(:last-child) {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .weir-button-group[data-attached="true"] > [data-slot="button"]:is(:hover, :focus-visible, [data-popup-open]) {
+    z-index: 1;
+  }
+
   /* 输入框、下拉、可点标签：白底细边框。放在 .weir-key 之后，下拉触发键同时带这两个类时用这里的底色与边框 */
   .weir-input {
     background: var(--weir-input);
     border: 1px solid var(--weir-input-line);
     border-radius: var(--weir-radius);
+    transition:
+      border-color var(--weir-fast) var(--weir-ease),
+      box-shadow var(--weir-fast) var(--weir-ease);
   }
   @media (hover: hover) {
-    .weir-input:hover:not(:disabled, [data-disabled], :focus) { border-color: var(--weir-input-line-hi); }
+    .weir-input:hover:not(:disabled, [data-disabled], :focus, :focus-within) { border-color: var(--weir-input-line-hi); }
+  }
+  .weir-input:focus:not(:focus-visible),
+  .weir-input:focus {
+    border-color: var(--weir-focus);
+  }
+  /* 聚焦微光：仅在非省电档铺一层克制的 --weir-ring 光晕 */
+  :root:not([data-motion="lite"]) .weir-input:is(:focus, :has([data-slot="input-group-control"]:focus)) {
+    border-color: var(--weir-focus);
+    box-shadow: 0 0 0 3px var(--weir-ring);
+  }
+  :root:not([data-motion="lite"]) .weir-input[aria-invalid="true"]:focus,
+  :root:not([data-motion="lite"]) .weir-input:has([data-slot][aria-invalid="true"]:focus) {
+    border-color: var(--weir-bad);
+    box-shadow: 0 0 0 3px var(--weir-bad-soft-hi);
   }
   @media (forced-colors: active) {
     .weir-key { border-color: ButtonText; }
@@ -318,4 +372,14 @@
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
   scroll-behavior: auto !important;
+}
+
+/* 主题切换 View Transition 扫光（仅 full 档由 ThemeToggle 激活） */
+html[data-theme-transition="radial"]::view-transition-old(root),
+html[data-theme-transition="radial"]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html[data-theme-transition="radial"]::view-transition-new(root) {
+  z-index: 9999;
 }

@@ -366,6 +366,7 @@ func (s *Server) confirmLayaHosting(c *gin.Context) {
 		c.JSON(200, gin.H{"operation": op, "duplicate": true})
 		return
 	}
+	s.notifyConsole("laya", op.ID)
 	job := s.jobs.StartWith(jobSpec{ID: "laya:" + op.ID, Kind: "laya", Title: "中心 Laya 托管", Owner: op.Actor, Trace: op.TraceID, CancelMsg: "已请求取消；Docker 操作可能已完成，请刷新运行状态后重新预演"}, func(ctx context.Context, run JobRun) (map[string]any, error) {
 		return s.runLayaHosting(ctx, doc, op, run)
 	})
@@ -373,7 +374,11 @@ func (s *Server) confirmLayaHosting(c *gin.Context) {
 }
 
 func (s *Server) saveLayaHostOperation(ctx context.Context, op layaHostOperation) error {
-	return s.Store.Ent.Resource.Update().Where(resource.KindEQ(layaOperationKind), resource.KeyEQ(s.layaHostKey(op.ID))).SetData(toMap(op)).Exec(ctx)
+	err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(layaOperationKind), resource.KeyEQ(s.layaHostKey(op.ID))).SetData(toMap(op)).Exec(ctx)
+	if err == nil {
+		s.notifyConsole("laya", op.ID)
+	}
+	return err
 }
 
 func (s *Server) runLayaHosting(ctx context.Context, doc layahost.Deployment, op layaHostOperation, run JobRun) (result map[string]any, err error) {

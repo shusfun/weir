@@ -7,7 +7,7 @@ import { State } from "../../components/feedback";
 import { ObjectLink } from "../../components/object-link";
 import type { Cert, Gate } from "../../lib/core";
 import { date } from "../../lib/models";
-import { useQuery } from "../../lib/query";
+import { useLiveRefetch, useQuery } from "../../lib/query";
 import { overviewDemo } from "./health-overview-demo";
 import {
   deadLetterOperation,
@@ -40,7 +40,7 @@ const hotspotAnchor = "runtime-hotspots";
 const operationAnchor = (operation: HotspotOperation) => hotspotAnchor + "-" + operation;
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
 const maxAge = 90_000;
-const refresh = { refetchInterval: 30_000, refetchIntervalInBackground: false, refetchOnWindowFocus: true } as const;
+const refreshBase = { refetchIntervalInBackground: false, refetchOnWindowFocus: true } as const;
 
 export type OverviewGate = Pick<Gate, "id" | "name" | "status" | "online" | "state" | "last_seen_at" | "config_revision" | "applied_revision" | "last_error">;
 export type OverviewCert = Pick<Cert, "id" | "name" | "domain" | "not_after" | "health" | "degraded"> & { source?: string };
@@ -65,8 +65,10 @@ function useReading<Data>(query: UseQueryResult<Data>, observedAt = query.dataUp
 }
 
 function useHotspots() {
+  const refetchInterval = useLiveRefetch(30_000, 120_000);
   const query = useQuery({
-    ...refresh,
+    ...refreshBase,
+    refetchInterval,
     queryKey: ["ops-hotspots"],
     queryFn: async ({ signal }) => {
       const response = (await api("/admin/ops/hotspots", "GET", undefined, { signal })) as Partial<Hotspots> | undefined;
@@ -82,8 +84,10 @@ function useHotspots() {
 
 function LiveOverview({ onDemo }: { onDemo: () => void }) {
   const gates = useObserveGates();
+  const refetchInterval = useLiveRefetch(30_000, 120_000);
   const certs = useQuery({
-    ...refresh,
+    ...refreshBase,
+    refetchInterval,
     queryKey: ["certs"],
     queryFn: async ({ signal }) => ((await api("/admin/certs", "GET", undefined, { signal })).items ?? []) as Cert[],
   });

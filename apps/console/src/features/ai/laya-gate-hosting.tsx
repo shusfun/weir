@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionGroup, Badge, Button, InsetRow, InsetRows, Notice, useConfirm } from "@weir/ui";
 import { api } from "../../api";
-import { useQuery } from "../../lib/query";
+import { useLiveRefetch, useQuery } from "../../lib/query";
 import type { Job } from "../../lib/jobs";
 import { State } from "../../components/feedback";
 import { JobByID } from "../../components/job";
@@ -27,7 +27,8 @@ type Hosting = {
 // GateLayaHosting：仅在「系统设置 → Laya」内使用，负责指定远端 VPS 的准备/安装/移除生命周期。
 export function GateLayaHosting({ gateId, onChanged }: { gateId: number; onChanged?: () => void }) {
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["gate-laya", gateId], queryFn: () => api(`/admin/gates/${gateId}/laya`) as Promise<Hosting>, enabled: gateId > 0, refetchInterval: 5000 });
+  const gateLayaInterval = useLiveRefetch(5000, 60_000);
+  const q = useQuery({ queryKey: ["gate-laya", gateId], queryFn: () => api(`/admin/gates/${gateId}/laya`) as Promise<Hosting>, enabled: gateId > 0, refetchInterval: gateLayaInterval });
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,7 +92,8 @@ export function GateLayaHosting({ gateId, onChanged }: { gateId: number; onChang
 
 // GateLayaStatus：VPS 详情页的只读状态视图，所有部署与切换操作统一收敛在「系统设置 → Laya」。
 export function GateLayaStatus({ gateId, colocated }: { gateId: number; colocated: boolean }) {
-  const q = useQuery({ queryKey: ["laya-targets"], queryFn: () => api("/admin/defense/laya/targets") as Promise<LayaTargetsResponse>, refetchInterval: 10000 });
+  const targetsInterval = useLiveRefetch(10_000, 60_000);
+  const q = useQuery({ queryKey: ["laya-targets"], queryFn: () => api("/admin/defense/laya/targets") as Promise<LayaTargetsResponse>, refetchInterval: targetsInterval });
   const target = (q.data?.targets ?? []).find((t) => (colocated ? t.mode === "center" : t.gate_id === gateId));
   const targetHref = `/system?setting=laya&host=${encodeURIComponent(colocated ? "center" : `gate:${gateId}`)}`;
 

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionGroup, Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, InsetRow, InsetRows, Notice, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirm } from "@weir/ui";
 import { api } from "../../api";
-import { useQuery } from "../../lib/query";
+import { useLiveRefetch, useQuery } from "../../lib/query";
 import { useConsoleContext } from "../../lib/console-context";
 import type { Job } from "../../lib/jobs";
 import { date } from "../../lib/models";
@@ -22,7 +22,8 @@ const states: Record<string, string> = { running: "运行中", stopped: "已停�
 export function LayaHosting({ onChanged }: { onChanged?: () => void }) {
   const ask = useConfirm();
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["laya-hosting"], queryFn: ({ signal }) => api("/admin/defense/laya/hosting", "GET", undefined, { signal }) as Promise<Hosting>, refetchInterval: 5000 });
+  const layaInterval = useLiveRefetch(5000, 60_000);
+  const q = useQuery({ queryKey: ["laya-hosting"], queryFn: ({ signal }) => api("/admin/defense/laya/hosting", "GET", undefined, { signal }) as Promise<Hosting>, refetchInterval: layaInterval });
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

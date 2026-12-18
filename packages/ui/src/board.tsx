@@ -1,11 +1,12 @@
 // 画板反复出现的形态。页面只传入真实数据；数量、地址、版本缺失显示「未知」，不补示例。
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { cn } from "cn";
 import { CopyButton } from "./copy-button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog";
 import { Sheet, SheetContent } from "./overlay";
 import { PrivacyEyeIcon } from "./privacy-icon";
+import { useMotionTier } from "./motion-tier";
 
 type FlowStatus = "complete" | "current" | "upcoming" | "fail" | "unknown";
 
@@ -119,6 +120,8 @@ type TicketProps = {
   days?: ("ok" | "warn" | "none")[] | null;
   note?: ReactNode;
   actions?: ReactNode;
+  /** 可选紧凑分享/导出工具区扩展插槽 */
+  tools?: ReactNode;
   /** 存根里二维码下方的按钮（默认复制） */
   stub?: ReactNode;
   /** 底部扩展区（如凭据折叠明细） */
@@ -139,13 +142,16 @@ function Ticket({
   days,
   note = "最近 21 天的拉取",
   actions,
+  tools,
   stub,
   footer,
   className,
 }: TicketProps) {
+  const tier = useMotionTier();
   const [zoomOpen, setZoomOpen] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const hasMask = Boolean(qrMask);
+  const tiltEnabled = tier === "full" && !disabled;
 
   useEffect(() => {
     if (!hasMask) setRevealed(false);
@@ -157,8 +163,33 @@ function Ticket({
 
   const masked = hasMask && !revealed;
 
+  const onPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    if (!tiltEnabled) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
+    e.currentTarget.style.setProperty("--ticket-px", ((rx - 0.5) * 2).toFixed(3));
+    e.currentTarget.style.setProperty("--ticket-py", ((ry - 0.5) * 2).toFixed(3));
+    e.currentTarget.style.setProperty("--ticket-mx", `${(rx * 100).toFixed(1)}%`);
+    e.currentTarget.style.setProperty("--ticket-my", `${(ry * 100).toFixed(1)}%`);
+  };
+
+  const onPointerLeave = (e: ReactPointerEvent<HTMLElement>) => {
+    if (!tiltEnabled) return;
+    e.currentTarget.style.setProperty("--ticket-px", "0");
+    e.currentTarget.style.setProperty("--ticket-py", "0");
+  };
+
   return (
-    <article data-slot="ticket" data-disabled={disabled || undefined} aria-disabled={disabled || undefined} className={cn("weir-ticket", className)}>
+    <article
+      data-slot="ticket"
+      data-disabled={disabled || undefined}
+      aria-disabled={disabled || undefined}
+      onPointerMove={tiltEnabled ? onPointerMove : undefined}
+      onPointerLeave={tiltEnabled ? onPointerLeave : undefined}
+      className={cn("weir-ticket", className)}
+    >
+      {tiltEnabled && <span aria-hidden className="weir-ticket-sheen" />}
       <div className="weir-ticket-body">
         <div className="weir-ticket-main">
           <div className="flex items-center justify-between gap-[var(--weir-gap-9)]">
@@ -176,6 +207,7 @@ function Ticket({
             </div>
           )}
           {note && <div className="mt-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">{note}</div>}
+          {tools && <div className="weir-ticket-tools">{tools}</div>}
           {actions && <div className="weir-ticket-actions">{actions}</div>}
         </div>
         <div className="weir-ticket-stub">

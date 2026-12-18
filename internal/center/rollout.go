@@ -364,6 +364,7 @@ func (s *Server) saveRolloutSetting(ctx context.Context, key string, doc any, ne
 			}
 			return err
 		}
+		s.notifyConsole("rollout", key)
 		return nil
 	}
 	affected, err := s.Store.Ent.Setting.Update().
@@ -378,6 +379,7 @@ func (s *Server) saveRolloutSetting(ctx context.Context, key string, doc any, ne
 	if affected == 0 {
 		return errRolloutConflict
 	}
+	s.notifyConsole("rollout", key)
 	return nil
 }
 

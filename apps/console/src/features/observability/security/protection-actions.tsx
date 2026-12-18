@@ -1,7 +1,7 @@
 import { ActionGroup, Badge, Button, Notice, SectionHeader, useConfirm } from "@weir/ui";
 import type { ReactNode } from "react";
 import { api } from "../../../api";
-import { useQuery, queryClient } from "../../../lib/query";
+import { useLiveRefetch, useQuery, queryClient } from "../../../lib/query";
 import { useRowAction } from "../../../lib/action";
 import { date } from "../../../lib/models";
 import { reopenDrafts } from "../../../components/draft-confirm";
@@ -27,8 +27,9 @@ type Action = {
 
 export function ProtectionActions({ pick }: { pick?: (id:string,name:string)=>ReactNode }) {
   const confirm = useConfirm();
+  const actionsInterval = useLiveRefetch(10_000, 60_000);
   const q = useQuery({ queryKey: ["protection-actions"], queryFn: async () =>
-    (await api("/admin/defense/automatic")).items as Action[], refetchInterval: 10000 });
+    (await api("/admin/defense/automatic")).items as Action[], refetchInterval: actionsInterval });
   const guard = useQuery({ queryKey: ["protection-policy"], queryFn: () => api("/admin/defense/policy") });
   const action = useRowAction<string>({ refetch: () => { void q.refetch(); void guard.refetch(); } });
   const revoke = async (item: Action) => {

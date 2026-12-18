@@ -9,7 +9,7 @@ import { Pause, Play, RefreshCw, Square } from "lucide-react";
 import { api, isConflict } from "../api";
 import type { Gate, RolloutGateView, RolloutMode, RolloutState } from "../lib/core";
 import { date } from "../lib/models";
-import { useQuery } from "../lib/query";
+import { liveRefetch, useQuery } from "../lib/query";
 import { ConflictNotice, State } from "./feedback";
 import { legacyReadonlyInstallLock } from "./gate-version";
 import { dataObject, ObjectLink } from "./object-link";
@@ -114,7 +114,7 @@ function GateRolloutSection() {
   const rolloutQuery = useQuery({
     queryKey: ["rollout-gate"],
     queryFn: () => api("/admin/rollout/gate") as Promise<RolloutGateView>,
-    refetchInterval: (query) => (query.state.data?.state === "running" ? 3000 : 15_000),
+    refetchInterval: (query) => liveRefetch(query.state.data?.state === "running" ? 3000 : 15_000, 60_000),
   });
   const gatesQuery = useQuery({
     queryKey: ["gates"],
@@ -122,7 +122,7 @@ function GateRolloutSection() {
     refetchInterval: (query) => {
       const rs = rolloutQuery.data;
       if (!rs) return false;
-      if (rs.state === "running") return 5000;
+      if (rs.state === "running") return liveRefetch(5000, 30_000);
       if (rs.mode === "auto") {
         const items = query.state.data ?? [];
         const syncing = items.some(
@@ -133,7 +133,7 @@ function GateRolloutSection() {
               g.self_update?.state === "downloading" ||
               g.self_update?.state === "replacing"),
         );
-        return syncing ? 5000 : false;
+        return syncing ? liveRefetch(5000, 30_000) : false;
       }
       return false;
     },

@@ -63,17 +63,23 @@
     translate: calc(var(--sw-w) - var(--sw-knob) - var(--sw-pad) * 2) 0;
     transform-origin: right center;
   }
-  .weir-switch:not([data-disabled]):active .weir-switch-thumb {
-    scale: 1.2 1;
+  .weir-switch:not([data-disabled]):active .weir-switch-thumb,
+  .weir-switch[data-toggling="true"]:not([data-disabled]) .weir-switch-thumb {
+    scale: 1.26 0.94;
     transition-duration: var(--weir-press);
     transition-timing-function: var(--weir-ease);
+  }
+  [data-motion="lite"] .weir-switch:not([data-disabled]):is(:active, [data-toggling="true"]) .weir-switch-thumb {
+    scale: 1;
   }
 
   /*
    * 分段控件：iOS UISegmentedControl。填充底座，选中项是白色滑块（深色下为灰色）带投影；各项高度一致。
    * 桌面 28 高（sm 24），触屏每项 44（底座内边距 2px，整体 48）。
+   * 交互参考 LeiBox / iOS Segmented 滑动指示条，实现为自写。
    */
   .weir-segmented {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -85,10 +91,30 @@
     border-radius: var(--weir-radius);
     background: var(--weir-fill-3);
   }
+  .weir-segmented[data-orientation="vertical"] {
+    flex-direction: column;
+    align-items: stretch;
+    overflow-x: visible;
+  }
+  .weir-segmented-indicator {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    border-radius: var(--weir-radius-9);
+    background: var(--weir-key-selected);
+    box-shadow:
+      0 0 0 0.5px var(--weir-key-selected-ring),
+      0 3px 8px var(--weir-key-selected-glow);
+    pointer-events: none;
+    transform-origin: center center;
+  }
   /* 不撑满时只占内容宽度：放在网格 / 纵向 flex 里也不会被拉成整行 */
   .weir-segmented:not([data-full-width]) { justify-self: start; align-self: flex-start; }
-  .weir-segmented > .weir-key { background: transparent; border-radius: var(--weir-radius-9); }
+  .weir-segmented > .weir-key { position: relative; z-index: 1; background: transparent; border-radius: var(--weir-radius-9); }
   .weir-segmented > .weir-key.is-pressed { background: var(--weir-key-selected); }
+  .weir-segmented[data-has-indicator="true"] > .weir-key.is-pressed { background: transparent; box-shadow: none; }
+  .weir-segmented[data-orientation="vertical"] > .weir-key { justify-content: flex-start; }
   /* 底座横向可滚动，外扩的焦点环会被裁：改为内描边 */
   .weir-segmented > .weir-key:focus-visible { outline-offset: -2px; }
   .weir-segmented[data-full-width="always"] { display: flex; width: 100%; }
@@ -320,10 +346,61 @@ html:has(.weir-page-scroll) body {
     .weir-dialog-footer { padding-block: var(--weir-space-3); }
   }
 }
-.weir-tabs-list { gap: var(--weir-gap-3); }
+.weir-tabs-list { position: relative; gap: var(--weir-gap-3); }
+.weir-tabs-list[data-orientation="vertical"] {
+  flex-direction: column;
+  align-items: stretch;
+  overflow-x: visible;
+  overflow-y: auto;
+  box-shadow: inset 1px 0 0 var(--weir-line-soft);
+}
+.weir-tabs-list[data-orientation="vertical"] > .weir-tabs-tab {
+  justify-content: flex-start;
+  border-bottom-width: 0;
+  border-left-width: 2px;
+}
+.weir-tabs-list[data-has-indicator="true"] > .weir-tabs-tab {
+  border-color: transparent;
+}
+.weir-tabs-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  border-radius: var(--weir-radius-full);
+  background: var(--weir-accent);
+  pointer-events: none;
+  transform-origin: center center;
+}
 .weir-tabs-tab { height: var(--weir-tab-height); padding-inline: var(--weir-gap-13); }
 @media (pointer: coarse), (max-width: 767px) {
   .weir-tabs-tab { min-height: var(--weir-tap-touch); min-width: var(--weir-tap-touch); }
+}
+
+.weir-collapsible-panel {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--weir-spring-dur) var(--weir-spring),
+    opacity var(--weir-mid) var(--weir-ease);
+}
+.weir-collapsible-panel:is([data-starting-style], [data-ending-style]),
+.weir-collapsible-panel[data-closed]:not([data-ending-style]) {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.weir-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+[data-motion="lite"] .weir-collapsible-panel {
+  transition-property: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .weir-collapsible-panel {
+    transition-property: none;
+  }
 }
 
 .weir-overlay-body { min-height: 0; min-width: 0; }

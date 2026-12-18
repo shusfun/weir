@@ -59,7 +59,9 @@ import { GateCerts } from "./node-certs";
 import { ProcessUsage, freshHost } from "./resource-usage";
 import { NodeSummary } from "./node-summary";
 import { HistoryCharts } from "./history-charts";
+import { GateRateHistory } from "./gate-rate-history";
 import { GateTopology } from "./gate-topology";
+import { rateText } from "../lib/linkmap";
 
 import { ObjectLink } from "./object-link";
 import { exitKindName, probeText } from "./chain-exit";
@@ -294,11 +296,21 @@ export function GateDetail({
           <div className="rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-4">
             <div className="detail-grid">
               <div><span>CPU</span><strong>{pct(h.cpu_percent)}</strong></div>
-              <div><span>负载</span><strong>{typeof h.load1 === "number" ? h.load1.toFixed(2) : unknown}</strong></div>
+              <div><span>CPU 抢占</span><strong>{typeof h.health?.cpu_steal === "number" ? `${h.health.cpu_steal.toFixed(1)}%` : unknown}</strong></div>
+              <div><span>负载 (1/5/15)</span><strong>{typeof h.load1 === "number" ? `${h.load1.toFixed(2)} / ${typeof h.load5 === "number" ? h.load5.toFixed(2) : unknown} / ${typeof h.load15 === "number" ? h.load15.toFixed(2) : unknown}` : unknown}</strong></div>
               <div><span>运行时间</span><strong>{uptime(h.uptime_secs)}</strong></div>
               <div><span>内存</span><strong>{size(h.mem_used)} / {size(h.mem_total)}</strong></div>
+              <div><span>Swap</span><strong>{h.swap_total != null ? `${size(h.swap_used)} / ${size(h.swap_total)}` : unknown}</strong></div>
               <div><span>磁盘</span><strong>{size(h.disk_used)} / {size(h.disk_total)}</strong></div>
+              <div><span>实时吞吐</span><strong>{h.net_rx_bps != null || h.net_tx_bps != null ? `↓ ${rateText(h.net_rx_bps)} · ↑ ${rateText(h.net_tx_bps)}` : unknown}</strong></div>
               <div><span>网卡累计</span><strong>↓ {size(h.net_rx_bytes)} · ↑ {size(h.net_tx_bytes)}</strong></div>
+              <div><span>TCP / UDP 连接</span><strong>{h.tcp_conns != null || h.udp_conns != null ? `${h.tcp_conns ?? unknown} / ${h.udp_conns ?? unknown}` : unknown}</strong></div>
+              <div><span>CPU 规格</span><strong>{h.cpu_model ? `${h.cpu_model}${h.cpu_cores ? ` (${h.cpu_cores}C)` : ""}` : h.cpu_cores != null ? `${h.cpu_cores} 核` : unknown}</strong></div>
+              <div><span>系统 / 内核</span><strong>{[h.os_name, h.kernel_version].filter(Boolean).join(" · ") || unknown}</strong></div>
+              <div><span>虚拟化 / 架构</span><strong>{[h.virtualization, gate.arch].filter(Boolean).join(" · ") || unknown}</strong></div>
+              <div><span>在线率 (7d/30d/90d)</span><strong>{[gate.uptime_7d_pct, gate.uptime_30d_pct, gate.uptime_90d_pct].some((v) => typeof v === "number") ? [gate.uptime_7d_pct, gate.uptime_30d_pct, gate.uptime_90d_pct].map((v) => (typeof v === "number" ? `${v.toFixed(1)}%` : unknown)).join(" / ") : unknown}</strong></div>
+              <div><span>代理流量 (24h / 7d)</span><strong>{gate.proxy_traffic_24h != null || gate.proxy_traffic_7d != null ? `${gate.proxy_traffic_24h != null ? bytes(gate.proxy_traffic_24h) : unknown} / ${gate.proxy_traffic_7d != null ? bytes(gate.proxy_traffic_7d) : unknown}` : unknown}</strong></div>
+              <div><span>24h 活跃用户 / P90</span><strong>{`${gate.active_users_24h != null ? `${gate.active_users_24h} 人` : unknown} · ${gate.rate_p90_bps != null && gate.rate_p90_bps > 0 ? rateText(gate.rate_p90_bps) : unknown}`}</strong></div>
             </div>
           </div>
           {(() => {
@@ -496,6 +508,7 @@ export function GateDetail({
           <GateTraffic gateID={gate.id} />
           <SectionHeader flush title="流量与主机曲线" />
           <HistoryCharts path={`/admin/gates/${gate.id}/history`} host />
+          {!scout && <GateRateHistory gateID={gate.id} />}
           <SectionHeader flush title="本机防火墙" description={fw?.managed_version ? "自动放行带 Weir 标记的节点端口；云安全组需在云厂商后台放行。" : "此版本暂不支持自动管理节点端口；请在宿主机与云安全组放行。"} />
           <small>
             {!fw ? unknown : fw.error ? `${fw.tool}：读取失败（${fw.error}）` : fw.tool === "none" ? "没有检测到防火墙" : !fw.active ? `${fw.tool} 未启用（全部放行）` : `${fw.tool} 已启用，放行 ${fw.rules?.length ? fw.rules.join("、") : "无端口"}`}

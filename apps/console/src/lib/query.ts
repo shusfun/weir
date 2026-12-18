@@ -1,9 +1,19 @@
 import { useSyncExternalStore } from "react";
 import { QueryClient, useQuery as useRawQuery, type Query } from "@tanstack/react-query";
 import { isTransient } from "../api";
+export { liveRefetch, useLiveRefetch } from "./live";
 
 export const transientGrace = 120_000;
-export const queryClient = new QueryClient({defaultOptions:{queries:{retry:1,refetchOnWindowFocus:false,staleTime:15000}}});
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      refetchIntervalInBackground: false,
+      staleTime: 15000,
+    },
+  },
+});
 type Failure = {since:number;error:unknown;query:Query;timer:ReturnType<typeof setTimeout>};
 const failures=new Map<string,Failure>();
 const listeners=new Set<()=>void>();
@@ -34,7 +44,7 @@ function visibleError(error:unknown,since:number){return !isTransient(error)||Da
 // reports background failures without replacing the page or its form.
 export const useQuery: typeof useRawQuery = ((options:any, client?:QueryClient)=>{
   const interval=options.refetchInterval;
-  const result=useRawQuery({...options,refetchInterval:(q:Query)=>isTransient(q.state.error)?5000:typeof interval==="function"?interval(q):interval},client);
+  const result=useRawQuery({refetchIntervalInBackground:false,...options,refetchInterval:(q:Query)=>isTransient(q.state.error)?5000:typeof interval==="function"?interval(q):interval},client);
   useSyncExternalStore(subscribe,snapshot,snapshot);
   const q=(client??queryClient).getQueryCache().find({queryKey:options.queryKey,exact:true});
   const failure=q?failures.get(q.queryHash):undefined;

@@ -14,7 +14,7 @@ import type { Health, ProxyView, UserItem } from "../lib/core";
 import { useUnsavedChanges } from "../lib/dirty";
 import { rateText } from "../lib/linkmap";
 import { proxyURL } from "../lib/proxy-targets";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { CustomRulesCard } from "../components/custom-rules";
 import { DomainCandidates } from "../components/domain-candidates";
 import { State } from "../components/feedback";
@@ -33,7 +33,8 @@ export function ProxyPage({ admin }: { admin: boolean }) {
   const [params, setParams] = useSearchParams();
   const uid = admin ? Number(params.get("user")) || null : null;
   const base = uid ? `/admin/users/${uid}` : "/me";
-  const view = useQuery({ queryKey: ["proxy", base], queryFn: () => api(proxyURL(base)) as Promise<ProxyView>, refetchInterval: 30_000 });
+  const viewInterval = useLiveRefetch(30_000, 120_000);
+  const view = useQuery({ queryKey: ["proxy", base], queryFn: () => api(proxyURL(base)) as Promise<ProxyView>, refetchInterval: viewInterval });
   const chains = useChains(base);
   const restoreAction = useRowAction<string>();
   const updateView = (updated: ProxyView) => {

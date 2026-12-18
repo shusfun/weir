@@ -173,6 +173,7 @@ func (s *Server) saveDSHSettings(ctx context.Context, v DSHSettings) error {
 	err := s.Store.Ent.Setting.Create().SetKey(dshSettingKey).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
 	if err == nil {
 		s.wakeDSH()
+		s.notifyConsole("dsh", "")
 	}
 	return err
 }
@@ -357,6 +358,7 @@ func (s *Server) reconcileDSH(ctx context.Context) {
 	s.dsh.mu.Lock()
 	s.dsh.desired, s.dsh.force = want, false
 	s.dsh.mu.Unlock()
+	s.notifyConsole("dsh", "")
 }
 
 func (s *Server) pauseDSHAnalysis(reason string) {

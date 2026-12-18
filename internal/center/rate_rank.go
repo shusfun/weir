@@ -2,14 +2,22 @@ package center
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
+	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -27,9 +35,14 @@ const (
 )
 
 func (s *Server) pruneRates(ctx context.Context, now time.Time) error {
-	ids, err := s.Store.Ent.RateSample.Query().Where(ratesample.AtLT(now.Add(-sampleKeep))).Order(ratesample.ByAt()).Limit(s.Config.Store.Maintenance.Effective().RecordBatch).IDs(ctx)
+	doc, err := s.retentionPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	cutoff := now.AddDate(0, 0, -doc.Policy.DetailDays)
+	ids, err := s.Store.Ent.RateSample.Query().Where(ratesample.AtLT(cutoff)).Order(ratesample.ByAt()).Limit(s.Config.Store.Maintenance.Effective().RecordBatch).IDs(ctx)
 	if err == nil && len(ids) > 0 {
-		_, err = s.Store.Ent.RateSample.Delete().Where(ratesample.IDIn(ids...), ratesample.AtLT(now.Add(-sampleKeep))).Exec(ctx)
+		_, err = s.Store.Ent.RateSample.Delete().Where(ratesample.IDIn(ids...), ratesample.AtLT(cutoff)).Exec(ctx)
 	}
 	return err
 }
@@ -392,4 +405,268 @@ func rankKey(e Entry) string {
 		key += "/" + e.EdgeCandidateCode
 	}
 	return key
+}
+
+type gateRatePoint struct {
+	At           time.Time `json:"at"`
+	P50Bps       *float64  `json:"p50_bps"`
+	P90Bps       *float64  `json:"p90_bps"`
+	PeakP90Bps   *float64  `json:"peak_p90_bps,omitempty"`
+	MaxBps       *float64  `json:"max_bps"`
+	ValidMinutes *int      `json:"valid_minutes,omitempty"`
+	TotalBytes   *int64    `json:"total_bytes,omitempty"`
+}
+
+type gateRateSeries struct {
+	NodeID   int             `json:"node_id"`
+	ChainID  *int            `json:"chain_id,omitempty"`
+	NodeName string          `json:"node_name"`
+	Points   []gateRatePoint `json:"points"`
+}
+
+type gateRateProbe struct {
+	At              time.Time `json:"at"`
+	NodeID          int       `json:"node_id"`
+	NodeName        string    `json:"node_name"`
+	Status          string    `json:"status"`
+	TCPMs           *float64  `json:"tcp_ms,omitempty"`
+	UDPStatus       string    `json:"udp_status,omitempty"`
+	ProbeBps        *float64  `json:"probe_bps,omitempty"`
+	Location        string    `json:"location,omitempty"`
+	ExecutionGateID *int      `json:"execution_gate_id,omitempty"`
+	Why             string    `json:"why,omitempty"`
+}
+
+type gateRatesResponse struct {
+	Range       string           `json:"range"`
+	Granularity string           `json:"granularity"`
+	Archived    bool             `json:"archived"`
+	Series      []gateRateSeries `json:"series"`
+	Probes      []gateRateProbe  `json:"probes"`
+}
+
+func (s *Server) gateRateNameMaps(ctx context.Context, gid int, archive *ent.GateArchive) (nodeNames, chainNames map[int]string, err error) {
+	nodeNames = map[int]string{}
+	chainNames = map[int]string{}
+	if archive != nil {
+		for key, name := range archive.NodeNamesJSON {
+			if strings.HasPrefix(key, "node:") {
+				if id := atoiOr(strings.TrimPrefix(key, "node:")); id > 0 && strings.TrimSpace(name) != "" {
+					nodeNames[id] = name
+				}
+			} else if strings.HasPrefix(key, "chain:") {
+				if id := atoiOr(strings.TrimPrefix(key, "chain:")); id > 0 && strings.TrimSpace(name) != "" {
+					chainNames[id] = name
+				}
+			}
+		}
+	}
+	ns, err := s.Store.Ent.Node.Query().Where(node.GateIDEQ(gid)).All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	nodeIDs := make([]int, 0, len(ns))
+	for _, n := range ns {
+		nodeNames[n.ID] = n.Name
+		nodeIDs = append(nodeIDs, n.ID)
+	}
+	if len(nodeIDs) > 0 {
+		chs, err := s.Store.Ent.Chain.Query().Where(chain.EntryNodeIDIn(nodeIDs...)).All(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, ch := range chs {
+			chainNames[ch.ID] = ch.Name
+		}
+	}
+	return nodeNames, chainNames, nil
+}
+
+func resolveRateSeriesName(nodeID, chainID int, rowName string, nodeNames, chainNames map[int]string) string {
+	if nodeID > 0 {
+		if name := strings.TrimSpace(nodeNames[nodeID]); name != "" {
+			return name
+		}
+	}
+	if chainID > 0 {
+		if name := strings.TrimSpace(chainNames[chainID]); name != "" {
+			return name
+		}
+	}
+	if name := strings.TrimSpace(rowName); name != "" {
+		return name
+	}
+	if nodeID > 0 {
+		return "节点 #" + itoa(nodeID)
+	}
+	if chainID > 0 {
+		return "链式 #" + itoa(chainID)
+	}
+	return "未知节点"
+}
+
+func (s *Server) gateRates(ctx context.Context, gid int, rangeSpec string) (gateRatesResponse, error) {
+	_, archive, archived, err := s.resolveGateOrArchive(ctx, gid)
+	if err != nil {
+		return gateRatesResponse{}, err
+	}
+	if rangeSpec == "" {
+		rangeSpec = "7d"
+	}
+	days := map[string]int{"7d": 7, "30d": 30, "90d": 90}[rangeSpec]
+	if days == 0 {
+		return gateRatesResponse{}, errors.New("invalid_range")
+	}
+	nodeNames, chainNames, err := s.gateRateNameMaps(ctx, gid, archive)
+	if err != nil {
+		return gateRatesResponse{}, err
+	}
+	now := time.Now().UTC()
+	seriesMap := map[[2]int]*gateRateSeries{}
+	ensureSeries := func(nodeID, chainID int, rowName string) *gateRateSeries {
+		key := [2]int{nodeID, chainID}
+		if s, ok := seriesMap[key]; ok {
+			return s
+		}
+		var cid *int
+		if chainID > 0 {
+			v := chainID
+			cid = &v
+		}
+		s := &gateRateSeries{
+			NodeID:   nodeID,
+			ChainID:  cid,
+			NodeName: resolveRateSeriesName(nodeID, chainID, rowName, nodeNames, chainNames),
+			Points:   []gateRatePoint{},
+		}
+		seriesMap[key] = s
+		return s
+	}
+	granularity := "hour"
+	var probeStart time.Time
+	if rangeSpec == "90d" {
+		granularity = "day"
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		fromDate := today.AddDate(0, 0, -(days - 1))
+		probeStart = fromDate
+		fromDay := fromDate.Format("2006-01-02")
+		rows, err := s.Store.Ent.RateDailyRollup.Query().
+			Where(ratedailyrollup.GateIDEQ(gid), ratedailyrollup.DayGTE(fromDay)).
+			Order(ent.Asc(ratedailyrollup.FieldDay)).
+			All(ctx)
+		if err != nil {
+			return gateRatesResponse{}, err
+		}
+		for _, r := range rows {
+			at, parseErr := time.ParseInLocation("2006-01-02", r.Day, time.UTC)
+			if parseErr != nil {
+				continue
+			}
+			vm, tb := r.ValidMinutes, r.TotalBytes
+			sr := ensureSeries(r.NodeID, r.ChainID, r.NodeName)
+			sr.Points = append(sr.Points, gateRatePoint{
+				At:           at,
+				P50Bps:       r.P50Bps,
+				P90Bps:       r.P90Bps,
+				PeakP90Bps:   r.PeakP90Bps,
+				MaxBps:       r.MaxBps,
+				ValidMinutes: &vm,
+				TotalBytes:   &tb,
+			})
+		}
+	} else {
+		end := now.Truncate(time.Hour).Add(time.Hour)
+		start := end.Add(-time.Duration(days) * 24 * time.Hour)
+		probeStart = start
+		rows, err := s.Store.Ent.RateHourlyRollup.Query().
+			Where(ratehourlyrollup.GateIDEQ(gid), ratehourlyrollup.BucketAtGTE(start)).
+			Order(ent.Asc(ratehourlyrollup.FieldBucketAt)).
+			All(ctx)
+		if err != nil {
+			return gateRatesResponse{}, err
+		}
+		for _, r := range rows {
+			vm, tb := r.ValidMinutes, r.TotalBytes
+			sr := ensureSeries(r.NodeID, r.ChainID, r.NodeName)
+			sr.Points = append(sr.Points, gateRatePoint{
+				At:           r.BucketAt.UTC(),
+				P50Bps:       r.P50Bps,
+				P90Bps:       r.P90Bps,
+				MaxBps:       r.MaxBps,
+				ValidMinutes: &vm,
+				TotalBytes:   &tb,
+			})
+		}
+	}
+	series := make([]gateRateSeries, 0, len(seriesMap))
+	for _, sr := range seriesMap {
+		sort.Slice(sr.Points, func(i, j int) bool { return sr.Points[i].At.Before(sr.Points[j].At) })
+		series = append(series, *sr)
+	}
+	sort.Slice(series, func(i, j int) bool {
+		if series[i].NodeID != series[j].NodeID {
+			return series[i].NodeID < series[j].NodeID
+		}
+		ci, cj := 0, 0
+		if series[i].ChainID != nil {
+			ci = *series[i].ChainID
+		}
+		if series[j].ChainID != nil {
+			cj = *series[j].ChainID
+		}
+		return ci < cj
+	})
+	probeRows, err := s.Store.Ent.NodeProbeHistory.Query().
+		Where(nodeprobehistory.GateIDEQ(gid), nodeprobehistory.AtGTE(probeStart)).
+		Order(ent.Desc(nodeprobehistory.FieldAt), ent.Desc(nodeprobehistory.FieldID)).
+		Limit(200).
+		All(ctx)
+	if err != nil {
+		return gateRatesResponse{}, err
+	}
+	probes := make([]gateRateProbe, 0, len(probeRows))
+	for _, p := range probeRows {
+		probes = append(probes, gateRateProbe{
+			At:              p.At.UTC(),
+			NodeID:          p.NodeID,
+			NodeName:        resolveRateSeriesName(p.NodeID, 0, p.NodeName, nodeNames, chainNames),
+			Status:          p.Status,
+			TCPMs:           p.TCPMs,
+			UDPStatus:       p.UDPStatus,
+			ProbeBps:        p.ProbeBps,
+			Location:        p.Location,
+			ExecutionGateID: p.ExecutionGateID,
+			Why:             p.Why,
+		})
+	}
+	return gateRatesResponse{
+		Range:       rangeSpec,
+		Granularity: granularity,
+		Archived:    archived,
+		Series:      series,
+		Probes:      probes,
+	}, nil
+}
+
+func (s *Server) getGateRates(c *gin.Context) {
+	id := atoiOr(c.Param("id"))
+	if id <= 0 {
+		failure(c, 400, "invalid_id")
+		return
+	}
+	rangeSpec := c.DefaultQuery("range", "7d")
+	if rangeSpec != "7d" && rangeSpec != "30d" && rangeSpec != "90d" {
+		failure(c, 400, "invalid_query")
+		return
+	}
+	res, err := s.gateRates(c.Request.Context(), id, rangeSpec)
+	if errors.Is(err, errGateHistoryNotFound) {
+		failure(c, 404, "gate_not_found")
+		return
+	}
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	c.JSON(200, res)
 }

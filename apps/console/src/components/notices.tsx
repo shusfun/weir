@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
+import { useLiveRefetch } from "../lib/live";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Badge,
+  BouncyGroup,
   Button,
   Dialog,
   DialogContent,
@@ -129,10 +131,11 @@ export function NoticesButton() {
   const nav = useNavigate();
   const client = useQueryClient();
 
+  const noticesInterval = useLiveRefetch(60_000, 120_000);
   const openQuery = useQuery({
     queryKey: ["notices"],
     queryFn: () => api("/admin/notices") as Promise<AdminNoticesResponse>,
-    refetchInterval: 60000,
+    refetchInterval: noticesInterval,
   });
   const allQuery = useQuery({
     queryKey: ["notices", "all"],
@@ -226,87 +229,135 @@ export function NoticesButton() {
             )
           ) : (
             <ScrollArea className="max-h-[60vh]">
-              <ul className="m-0 list-none p-0">
-                {list.map((n) => {
-                  const isDismissed = Boolean(n.dismissed);
-                  const reasonText = typeof n.extra?.reason === "string" ? n.extra.reason : "";
-                  const isRenew = n.action?.kind === "renew";
-                  const canQuickRenew = Boolean(isRenew && n.action?.can_quick_renew);
-                  return (
-                    <li
-                      key={n.id}
-                      className={
-                        "stack border-b border-[var(--weir-line)] px-3 py-2 last:border-0 " +
-                        (isDismissed ? "bg-[var(--weir-well)] opacity-65" : "")
-                      }
-                    >
-                      <div className="flex flex-wrap items-start gap-2">
-                        <Badge variant="soft" tone={isDismissed ? "neutral" : n.level === "warn" ? "warn" : "neutral"}>
-                          {isDismissed ? "已忽略" : n.level === "warn" ? "待处理" : "提示"}
-                        </Badge>
-                        <strong className="min-w-0 flex-1 break-words text-body">{maskSensitiveText(n.title, masked)}</strong>
-                      </div>
-                      {n.detail && <small className="break-words text-[var(--weir-ink-2)]">{maskSensitiveText(n.detail, masked)}</small>}
-                      {reasonText && <small className="break-words text-[var(--weir-ink-3)]">{maskSensitiveText(reasonText, masked)}</small>}
-                      {isRenew && !canQuickRenew && (
-                        <small className="text-[var(--weir-ink-3)]">尚未设置续费周期，请前往编辑补充周期。</small>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        {n.action && !isRenew && (
+              {scope === "open" ? (
+                <BouncyGroup
+                  defaultExpanded
+                  title={`待处理提醒（${list.length}）`}
+                  onDismiss={(id) =>
+                    void run(
+                      id + ":dismiss",
+                      () => api(`/admin/notices/${encodeURIComponent(id)}/dismiss`, "POST"),
+                      "已忽略",
+                    )
+                  }
+                  items={list.map((n) => {
+                    const reasonText = typeof n.extra?.reason === "string" ? n.extra.reason : "";
+                    const isRenew = n.action?.kind === "renew";
+                    const canQuickRenew = Boolean(isRenew && n.action?.can_quick_renew);
+                    return {
+                      id: n.id,
+                      tone: n.level === "warn" ? "warn" : "info",
+                      title: maskSensitiveText(n.title, masked),
+                      description: (
+                        <>
+                          {n.detail && <span className="block break-words">{maskSensitiveText(n.detail, masked)}</span>}
+                          {reasonText && <span className="block break-words text-[var(--weir-ink-3)]">{maskSensitiveText(reasonText, masked)}</span>}
+                          {isRenew && !canQuickRenew && (
+                            <span className="block text-[var(--weir-ink-3)]">尚未设置续费周期，请前往编辑补充周期。</span>
+                          )}
+                        </>
+                      ),
+                      action: n.action ? (
+                        !isRenew ? (
                           <Button size="xs" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
                             {n.action.label}
                           </Button>
-                        )}
-                        {isRenew && canQuickRenew && (
+                        ) : canQuickRenew ? (
                           <Button size="xs" disabled={isBusy()} onClick={() => void act(n)}>
                             我已续费
                           </Button>
-                        )}
-                        {isRenew && !canQuickRenew && (
+                        ) : (
                           <Button size="xs" variant="outline" disabled={isBusy()} onClick={() => void act(n)}>
                             补充续费周期
                           </Button>
+                        )
+                      ) : undefined,
+                    };
+                  })}
+                />
+              ) : (
+                <ul className="m-0 list-none p-0">
+                  {list.map((n) => {
+                    const isDismissed = Boolean(n.dismissed);
+                    const reasonText = typeof n.extra?.reason === "string" ? n.extra.reason : "";
+                    const isRenew = n.action?.kind === "renew";
+                    const canQuickRenew = Boolean(isRenew && n.action?.can_quick_renew);
+                    return (
+                      <li
+                        key={n.id}
+                        className={
+                          "stack border-b border-[var(--weir-line)] px-3 py-2 last:border-0 " +
+                          (isDismissed ? "bg-[var(--weir-well)] opacity-65" : "")
+                        }
+                      >
+                        <div className="flex flex-wrap items-start gap-2">
+                          <Badge variant="soft" tone={isDismissed ? "neutral" : n.level === "warn" ? "warn" : "neutral"}>
+                            {isDismissed ? "已忽略" : n.level === "warn" ? "待处理" : "提示"}
+                          </Badge>
+                          <strong className="min-w-0 flex-1 break-words text-body">{maskSensitiveText(n.title, masked)}</strong>
+                        </div>
+                        {n.detail && <small className="break-words text-[var(--weir-ink-2)]">{maskSensitiveText(n.detail, masked)}</small>}
+                        {reasonText && <small className="break-words text-[var(--weir-ink-3)]">{maskSensitiveText(reasonText, masked)}</small>}
+                        {isRenew && !canQuickRenew && (
+                          <small className="text-[var(--weir-ink-3)]">尚未设置续费周期，请前往编辑补充周期。</small>
                         )}
-                        {isDismissed ? (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={isBusy()}
-                            busy={isBusy(n.id + ":undismiss")}
-                            busyText="正在恢复…"
-                            onClick={() =>
-                              void run(
-                                n.id + ":undismiss",
-                                () => api(`/admin/notices/${encodeURIComponent(n.id)}/undismiss`, "POST"),
-                                "已恢复提醒",
-                              )
-                            }
-                          >
-                            恢复提醒
-                          </Button>
-                        ) : (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            disabled={isBusy()}
-                            busy={isBusy(n.id + ":dismiss")}
-                            busyText="正在忽略…"
-                            onClick={() =>
-                              void run(
-                                n.id + ":dismiss",
-                                () => api(`/admin/notices/${encodeURIComponent(n.id)}/dismiss`, "POST"),
-                                "已忽略",
-                              )
-                            }
-                          >
-                            忽略
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                        <div className="flex flex-wrap gap-2">
+                          {n.action && !isRenew && (
+                            <Button size="xs" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
+                              {n.action.label}
+                            </Button>
+                          )}
+                          {isRenew && canQuickRenew && (
+                            <Button size="xs" disabled={isBusy()} onClick={() => void act(n)}>
+                              我已续费
+                            </Button>
+                          )}
+                          {isRenew && !canQuickRenew && (
+                            <Button size="xs" variant="outline" disabled={isBusy()} onClick={() => void act(n)}>
+                              补充续费周期
+                            </Button>
+                          )}
+                          {isDismissed ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={isBusy()}
+                              busy={isBusy(n.id + ":undismiss")}
+                              busyText="正在恢复…"
+                              onClick={() =>
+                                void run(
+                                  n.id + ":undismiss",
+                                  () => api(`/admin/notices/${encodeURIComponent(n.id)}/undismiss`, "POST"),
+                                  "已恢复提醒",
+                                )
+                              }
+                            >
+                              恢复提醒
+                            </Button>
+                          ) : (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={isBusy()}
+                              busy={isBusy(n.id + ":dismiss")}
+                              busyText="正在忽略…"
+                              onClick={() =>
+                                void run(
+                                  n.id + ":dismiss",
+                                  () => api(`/admin/notices/${encodeURIComponent(n.id)}/dismiss`, "POST"),
+                                  "已忽略",
+                                )
+                              }
+                            >
+                              忽略
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </ScrollArea>
           )}
           <div className="border-t border-[var(--weir-line)] px-3 py-2">

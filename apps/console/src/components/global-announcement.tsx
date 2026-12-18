@@ -2,7 +2,7 @@
 import { useState, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDraft } from "../lib/dirty";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import {
   Field,
   Form,
@@ -56,12 +56,14 @@ const initial: Announcement = {
 };
 export function GlobalAnnouncement({ audience }: { audience: "authenticated" | "public" }) {
   const queryClient = useQueryClient();
+  // 已登录页面接入 SSE 慢校对；公开匿名页无 SSE 连接，按 30s 保底刷新
+  const authInterval = useLiveRefetch(30_000, 120_000);
   const q = useQuery({
     queryKey: ["global-announcement", audience],
     queryFn: () =>
       api(audience === "public" ? "/announcements/public" : "/announcements") as Promise<PublishedAnnouncementResponse>,
     retry: false,
-    refetchInterval: 30000,
+    refetchInterval: audience === "public" ? 30_000 : authInterval,
   });
   // R1-21：读取阶段不渲染占位骨架，杜绝无公告时的首屏布局跳动（CLS = 0）。
   if (q.isPending) return null;

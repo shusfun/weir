@@ -53,9 +53,14 @@ func advanceRevocations(ctx context.Context, tx *ent.Tx, ids []int) (err error) 
 }
 
 func (s *Server) notifyRevocations(ctx context.Context, ids []int) {
-	for _, id := range dedupe(ids) {
+	unique := dedupe(ids)
+	for _, id := range unique {
 		s.waiters.notify(id)
 		_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(id))
+		s.notifyConsole("gate", itoa(id))
+	}
+	if len(unique) > 0 {
+		s.notifyConsole("sync", "")
 	}
 }
 
@@ -184,6 +189,8 @@ func (s *Server) bumpGatesWithRevisions(ctx context.Context, gids []int) (map[in
 		if s.Store != nil && s.Store.Notifications != nil {
 			_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(gid))
 		}
+		s.notifyConsole("gate", itoa(gid))
 	}
+	s.notifyConsole("sync", "")
 	return revs, nil
 }

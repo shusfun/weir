@@ -2,7 +2,7 @@
 // 分区记在地址栏 ?tab=（版本 / 驱动 / 订阅检查）。
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../lib/query";
+import { liveRefetch, useLiveRefetch, useQuery } from "../lib/query";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { ActionGroup, Badge, Button, Card, CheckboxField, CodeBlock, Collapsible, Field, FormGrid, Input, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Progress, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, SkeletonList, StatusLamp, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
 import { Download, Pause, Play, Square, Star, Trash2 } from "lucide-react";
@@ -184,12 +184,13 @@ function KernelRolloutSection() {
   const rolloutQuery = useQuery({
     queryKey: ["rollout-kernel"],
     queryFn: () => api("/admin/rollout/kernel") as Promise<RolloutKernelView>,
-    refetchInterval: (query) => (query.state.data?.state === "running" ? 3000 : 15_000),
+    refetchInterval: (query) => liveRefetch(query.state.data?.state === "running" ? 3000 : 15_000, 60_000),
   });
+  const gatesInterval = useLiveRefetch(rolloutQuery.data?.state === "running" ? 5000 : false, rolloutQuery.data?.state === "running" ? 60_000 : false);
   const gatesQuery = useQuery({
     queryKey: ["gates"],
     queryFn: async () => (await api("/admin/gates")).items as Gate[],
-    refetchInterval: rolloutQuery.data?.state === "running" ? 5000 : false,
+    refetchInterval: gatesInterval,
   });
   const kernelsQuery = useQuery({
     queryKey: ["kernels"],
@@ -711,7 +712,8 @@ function UpdateAdvice({ kernel, onSetDefault, busy }: { kernel: string; onSetDef
 
 // SubChecks：中心用 mihomo -t / sing-box check 检查生成的 Clash / sing-box 订阅；这里列出各订阅最近一次的结果。
 function SubChecks() {
-  const q = useQuery({ queryKey: ["sub-checks"], queryFn: () => api("/admin/sub-checks") as Promise<{ kernels: Record<string, { available: boolean; version?: string; error?: string }>; items: SubCheck[] }>, refetchInterval: 60000 });
+  const checksInterval = useLiveRefetch(60_000, 120_000);
+  const q = useQuery({ queryKey: ["sub-checks"], queryFn: () => api("/admin/sub-checks") as Promise<{ kernels: Record<string, { available: boolean; version?: string; error?: string }>; items: SubCheck[] }>, refetchInterval: checksInterval });
   return (
     <InsetGroup title="订阅语法检查" description="客户端拉取 Clash / sing-box 订阅后，中心后台校验配置合法性（非 Linux 环境显示未知）。">
         {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} skeleton={<SkeletonList rows={2} />} /> : (

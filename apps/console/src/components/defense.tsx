@@ -3,8 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../lib/query";
-import { ActionGroup, Badge, Button, Collapsible, Field, Form, FormGrid, Input, Notice, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PasswordInput, useConfirm } from "@weir/ui";
+import { useLiveRefetch, useQuery } from "../lib/query";
+import { ActionGroup, Badge, Button, Collapsible, DotPulse, Field, Form, FormGrid, Input, Notice, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PasswordInput, useConfirm } from "@weir/ui";
 import { api } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { ActionsWait } from "./wait";
@@ -50,8 +50,9 @@ export function LayaCard({ hosting = true }: { hosting?: boolean }) {
     if (initialHost) setManagedId(initialHost);
   }, [initialHost]);
 
+  const targetsInterval = useLiveRefetch(5000, 60_000);
   const q = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<LayaView> });
-  const targetsQ = useQuery({ queryKey: ["laya-targets"], queryFn: () => api("/admin/defense/laya/targets") as Promise<LayaTargetsResponse>, enabled: hosting, refetchInterval: 5000 });
+  const targetsQ = useQuery({ queryKey: ["laya-targets"], queryFn: () => api("/admin/defense/laya/targets") as Promise<LayaTargetsResponse>, enabled: hosting, refetchInterval: targetsInterval });
   const draft = useDraft({ mode: q.data?.mode ?? "center", gate_id: q.data?.gate_id ?? 0, enabled: q.data?.enabled ?? false, url: q.data?.url ?? "", model: q.data?.model || "laya:multilingual", warmup_seconds: q.data?.warmup_seconds ?? 300 });
   const setDraft = draft.set;
   const [key, setKey] = useState("");
@@ -300,12 +301,14 @@ const statuses: Record<string, [string, "ok" | "warn" | "bad" | "neutral"]> = {
 };
 
 export function EventsCard({ dshReady, pick }: { dshReady: boolean; pick?: (id: number, name: string) => ReactNode }) {
-  const q = useQuery({ queryKey: ["defense-events"], queryFn: () => api("/admin/defense/events") as Promise<{ events: SecurityEvent[]; analyzing: string }>, refetchInterval: 5000 });
+  const eventsInterval = useLiveRefetch(5000, 60_000);
+  const q = useQuery({ queryKey: ["defense-events"], queryFn: () => api("/admin/defense/events") as Promise<{ events: SecurityEvent[]; analyzing: string }>, refetchInterval: eventsInterval });
   const { run, isBusy } = useRowAction<number>({ refetch: q.refetch });
   const act = (id: number, path: string, ok: string) => run(id, () => api(path, "POST"), ok);
   const [acting, setActing] = useState<"analyze" | "dismiss">("dismiss");
   return (
     <Section title="安全事件" description="规则发现的异常（连续登录失败、触发限流）。可直接让 dsh 分析或忽略；也可勾选记录用于顶部诊断包预览。dsh 认为需要处置时会弹窗请你确认封禁。">
+      {Boolean(q.data?.analyzing) && <DotPulse label="dsh 正在分析安全事件" tone="accent" className="mb-2" />}
       {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : q.data.events.length === 0 ? <State empty="还没有安全事件" /> : (
         <Table>
           <TableHeader><TableRow>{pick && <TableHead className="w-[45px]"><span className="sr-only">选择</span></TableHead>}<TableHead>时间</TableHead><TableHead>事件</TableHead><TableHead>来源</TableHead><TableHead>Laya</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
@@ -347,7 +350,8 @@ interface Block {
 }
 
 export function BlocksCard() {
-  const q = useQuery({ queryKey: ["defense-blocks"], queryFn: async () => (await api("/admin/defense/blocks")).blocks as Block[], refetchInterval: 15000 });
+  const blocksInterval = useLiveRefetch(15000, 120_000);
+  const q = useQuery({ queryKey: ["defense-blocks"], queryFn: async () => (await api("/admin/defense/blocks")).blocks as Block[], refetchInterval: blocksInterval });
   const { run, isBusy } = useRowAction<string>({ refetch: q.refetch });
   const unblock = (b: Block) => run(b.key, () => api("/admin/defense/blocks/" + b.key, "DELETE"), `已解封 ${b.ip}`, { fail: "解封失败" });
   return (

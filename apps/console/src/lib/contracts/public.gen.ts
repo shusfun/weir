@@ -28,7 +28,12 @@ export interface components {
             observation_days: number;
             task_days: number;
             laya_days: number;
-            sample_hours: number;
+            /** @default 7 */
+            detail_days: number;
+            /** @default 30 */
+            hourly_days: number;
+            /** @default 90 */
+            daily_days: number;
             pull_days: number;
             /** @description 0 preserves audit history; otherwise at least 30 days. */
             audit_days: number;

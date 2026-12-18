@@ -328,6 +328,15 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 			return "", fmt.Errorf("VPS %d 不存在", id)
 		}
 		return g.Name, nil
+	case "gate_or_archive":
+		g, a, archived, err := s.resolveGateOrArchive(ctx, id)
+		if err != nil {
+			return "", fmt.Errorf("VPS 或归档 %d 不存在", id)
+		}
+		if archived && a != nil {
+			return a.Name + "（已退役归档）", nil
+		}
+		return g.Name, nil
 	case "link":
 		l, err := s.Store.Ent.Link.Get(ctx, id)
 		if err != nil {
@@ -443,11 +452,11 @@ func (s *Server) exitDisplayName(ctx context.Context, o *ent.Exit) string {
 	return firstNonEmpty(string(o.Kind), "未命名出口")
 }
 
-var objectNames = map[string]string{"account_plan": "套餐", "user": "用户", "node": "节点", "gate": "VPS", "link": "链接", "event": "安全事件", "edge_pool": "优选入口池",
+var objectNames = map[string]string{"account_plan": "套餐", "user": "用户", "node": "节点", "gate": "VPS", "gate_or_archive": "VPS", "link": "链接", "event": "安全事件", "edge_pool": "优选入口池",
 	"exit": "出口", "route": "分流规则", "source": "订阅源", "profile": "订阅组", "template": "规则模板", "manual": "手动节点", "cert": "证书"}
 
 // listTools 是查各类对象编号的只读工具，写进参数说明与报错里。
-var listTools = map[string]string{"account_plan": "list_account_plans", "user": "list_users", "node": "list_nodes", "gate": "list_gates", "link": "get_user", "event": "list_security_events", "edge_pool": "edge_pools",
+var listTools = map[string]string{"account_plan": "list_account_plans", "user": "list_users", "node": "list_nodes", "gate": "list_gates", "gate_or_archive": "list_gates", "link": "get_user", "event": "list_security_events", "edge_pool": "edge_pools",
 	"exit": "list_exits", "route": "list_routes", "source": "list_sources", "profile": "list_profiles", "template": "list_templates",
 	"manual": "list_manual_nodes", "cert": "list_certs"}
 

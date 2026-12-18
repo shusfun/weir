@@ -74,6 +74,26 @@ func CPU(v float64) predicate.Sample {
 	return predicate.Sample(sql.FieldEQ(FieldCPU, v))
 }
 
+// Load1 applies equality check predicate on the "load1" field. It's identical to Load1EQ.
+func Load1(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldLoad1, v))
+}
+
+// CPUSteal applies equality check predicate on the "cpu_steal" field. It's identical to CPUStealEQ.
+func CPUSteal(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldCPUSteal, v))
+}
+
+// NetRxBps applies equality check predicate on the "net_rx_bps" field. It's identical to NetRxBpsEQ.
+func NetRxBps(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldNetRxBps, v))
+}
+
+// NetTxBps applies equality check predicate on the "net_tx_bps" field. It's identical to NetTxBpsEQ.
+func NetTxBps(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldNetTxBps, v))
+}
+
 // MemUsed applies equality check predicate on the "mem_used" field. It's identical to MemUsedEQ.
 func MemUsed(v int64) predicate.Sample {
 	return predicate.Sample(sql.FieldEQ(FieldMemUsed, v))
@@ -297,6 +317,206 @@ func CPUIsNil() predicate.Sample {
 // CPUNotNil applies the NotNil predicate on the "cpu" field.
 func CPUNotNil() predicate.Sample {
 	return predicate.Sample(sql.FieldNotNull(FieldCPU))
+}
+
+// Load1EQ applies the EQ predicate on the "load1" field.
+func Load1EQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldLoad1, v))
+}
+
+// Load1NEQ applies the NEQ predicate on the "load1" field.
+func Load1NEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNEQ(FieldLoad1, v))
+}
+
+// Load1In applies the In predicate on the "load1" field.
+func Load1In(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldIn(FieldLoad1, vs...))
+}
+
+// Load1NotIn applies the NotIn predicate on the "load1" field.
+func Load1NotIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNotIn(FieldLoad1, vs...))
+}
+
+// Load1GT applies the GT predicate on the "load1" field.
+func Load1GT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGT(FieldLoad1, v))
+}
+
+// Load1GTE applies the GTE predicate on the "load1" field.
+func Load1GTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGTE(FieldLoad1, v))
+}
+
+// Load1LT applies the LT predicate on the "load1" field.
+func Load1LT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLT(FieldLoad1, v))
+}
+
+// Load1LTE applies the LTE predicate on the "load1" field.
+func Load1LTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLTE(FieldLoad1, v))
+}
+
+// Load1IsNil applies the IsNil predicate on the "load1" field.
+func Load1IsNil() predicate.Sample {
+	return predicate.Sample(sql.FieldIsNull(FieldLoad1))
+}
+
+// Load1NotNil applies the NotNil predicate on the "load1" field.
+func Load1NotNil() predicate.Sample {
+	return predicate.Sample(sql.FieldNotNull(FieldLoad1))
+}
+
+// CPUStealEQ applies the EQ predicate on the "cpu_steal" field.
+func CPUStealEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldCPUSteal, v))
+}
+
+// CPUStealNEQ applies the NEQ predicate on the "cpu_steal" field.
+func CPUStealNEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNEQ(FieldCPUSteal, v))
+}
+
+// CPUStealIn applies the In predicate on the "cpu_steal" field.
+func CPUStealIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldIn(FieldCPUSteal, vs...))
+}
+
+// CPUStealNotIn applies the NotIn predicate on the "cpu_steal" field.
+func CPUStealNotIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNotIn(FieldCPUSteal, vs...))
+}
+
+// CPUStealGT applies the GT predicate on the "cpu_steal" field.
+func CPUStealGT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGT(FieldCPUSteal, v))
+}
+
+// CPUStealGTE applies the GTE predicate on the "cpu_steal" field.
+func CPUStealGTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGTE(FieldCPUSteal, v))
+}
+
+// CPUStealLT applies the LT predicate on the "cpu_steal" field.
+func CPUStealLT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLT(FieldCPUSteal, v))
+}
+
+// CPUStealLTE applies the LTE predicate on the "cpu_steal" field.
+func CPUStealLTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLTE(FieldCPUSteal, v))
+}
+
+// CPUStealIsNil applies the IsNil predicate on the "cpu_steal" field.
+func CPUStealIsNil() predicate.Sample {
+	return predicate.Sample(sql.FieldIsNull(FieldCPUSteal))
+}
+
+// CPUStealNotNil applies the NotNil predicate on the "cpu_steal" field.
+func CPUStealNotNil() predicate.Sample {
+	return predicate.Sample(sql.FieldNotNull(FieldCPUSteal))
+}
+
+// NetRxBpsEQ applies the EQ predicate on the "net_rx_bps" field.
+func NetRxBpsEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldNetRxBps, v))
+}
+
+// NetRxBpsNEQ applies the NEQ predicate on the "net_rx_bps" field.
+func NetRxBpsNEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNEQ(FieldNetRxBps, v))
+}
+
+// NetRxBpsIn applies the In predicate on the "net_rx_bps" field.
+func NetRxBpsIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldIn(FieldNetRxBps, vs...))
+}
+
+// NetRxBpsNotIn applies the NotIn predicate on the "net_rx_bps" field.
+func NetRxBpsNotIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNotIn(FieldNetRxBps, vs...))
+}
+
+// NetRxBpsGT applies the GT predicate on the "net_rx_bps" field.
+func NetRxBpsGT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGT(FieldNetRxBps, v))
+}
+
+// NetRxBpsGTE applies the GTE predicate on the "net_rx_bps" field.
+func NetRxBpsGTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGTE(FieldNetRxBps, v))
+}
+
+// NetRxBpsLT applies the LT predicate on the "net_rx_bps" field.
+func NetRxBpsLT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLT(FieldNetRxBps, v))
+}
+
+// NetRxBpsLTE applies the LTE predicate on the "net_rx_bps" field.
+func NetRxBpsLTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLTE(FieldNetRxBps, v))
+}
+
+// NetRxBpsIsNil applies the IsNil predicate on the "net_rx_bps" field.
+func NetRxBpsIsNil() predicate.Sample {
+	return predicate.Sample(sql.FieldIsNull(FieldNetRxBps))
+}
+
+// NetRxBpsNotNil applies the NotNil predicate on the "net_rx_bps" field.
+func NetRxBpsNotNil() predicate.Sample {
+	return predicate.Sample(sql.FieldNotNull(FieldNetRxBps))
+}
+
+// NetTxBpsEQ applies the EQ predicate on the "net_tx_bps" field.
+func NetTxBpsEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldEQ(FieldNetTxBps, v))
+}
+
+// NetTxBpsNEQ applies the NEQ predicate on the "net_tx_bps" field.
+func NetTxBpsNEQ(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNEQ(FieldNetTxBps, v))
+}
+
+// NetTxBpsIn applies the In predicate on the "net_tx_bps" field.
+func NetTxBpsIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldIn(FieldNetTxBps, vs...))
+}
+
+// NetTxBpsNotIn applies the NotIn predicate on the "net_tx_bps" field.
+func NetTxBpsNotIn(vs ...float64) predicate.Sample {
+	return predicate.Sample(sql.FieldNotIn(FieldNetTxBps, vs...))
+}
+
+// NetTxBpsGT applies the GT predicate on the "net_tx_bps" field.
+func NetTxBpsGT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGT(FieldNetTxBps, v))
+}
+
+// NetTxBpsGTE applies the GTE predicate on the "net_tx_bps" field.
+func NetTxBpsGTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldGTE(FieldNetTxBps, v))
+}
+
+// NetTxBpsLT applies the LT predicate on the "net_tx_bps" field.
+func NetTxBpsLT(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLT(FieldNetTxBps, v))
+}
+
+// NetTxBpsLTE applies the LTE predicate on the "net_tx_bps" field.
+func NetTxBpsLTE(v float64) predicate.Sample {
+	return predicate.Sample(sql.FieldLTE(FieldNetTxBps, v))
+}
+
+// NetTxBpsIsNil applies the IsNil predicate on the "net_tx_bps" field.
+func NetTxBpsIsNil() predicate.Sample {
+	return predicate.Sample(sql.FieldIsNull(FieldNetTxBps))
+}
+
+// NetTxBpsNotNil applies the NotNil predicate on the "net_tx_bps" field.
+func NetTxBpsNotNil() predicate.Sample {
+	return predicate.Sample(sql.FieldNotNull(FieldNetTxBps))
 }
 
 // MemUsedEQ applies the EQ predicate on the "mem_used" field.

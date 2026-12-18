@@ -5,8 +5,10 @@ package hoststats
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,15 +23,20 @@ type counter struct {
 }
 
 type Sampler struct {
-	mu                  sync.Mutex
-	ProcRoot            string
-	prevTotal, prevBusy uint64
-	prevAt              time.Time
-	processes           map[string]counter
-	CertDir             string
-	DNS                 func(context.Context) (string, bool)
-	dnsValue            *string
-	dnsAt               time.Time
+	mu                              sync.Mutex
+	ProcRoot                        string
+	SysRoot                         string
+	EtcRoot                         string
+	prevTotal, prevBusy, prevSteal  uint64
+	prevAt                          time.Time
+	prevRxBytes, prevTxBytes        uint64
+	hasPrevNet                      bool
+	prevNetAt                       time.Time
+	processes                       map[string]counter
+	CertDir                         string
+	DNS                             func(context.Context) (string, bool)
+	dnsValue                        *string
+	dnsAt                           time.Time
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -38,8 +45,16 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	root := s.ProcRoot
+	sysRoot := s.SysRoot
+	etcRoot := s.EtcRoot
 	if root == "" {
 		root = "/proc"
+		if sysRoot == "" {
+			sysRoot = "/sys"
+		}
+		if etcRoot == "" {
+			etcRoot = "/etc"
+		}
 	}
 	now := time.Now().UTC()
 	h := &contracts.HostSample{ObservedAt: now, Processes: map[string]contracts.ProcessSample{}, Health: readHealth(root)}
@@ -56,7 +71,11 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 		h.Health.DNS = &v
 	}
 	read := func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(root, name)) }
-	var total, busy uint64
+	h.CPUCores, h.CPUModel = readCPUInfo(root)
+	h.Virtualization = readVirtualization(root, sysRoot)
+	h.OSName = readOSName(etcRoot)
+	h.KernelVersion = readKernelVersion(root)
+	var total, busy, steal uint64
 	if b, err := read("stat"); err == nil {
 		line, _, _ := strings.Cut(string(b), "\n")
 		f := strings.Fields(line)
@@ -73,6 +92,7 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 					total += n
 				}
 				busy = total - v[3] - v[4]
+				steal = v[7]
 			}
 		}
 	}
@@ -80,6 +100,12 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 	validCPU := s.prevTotal > 0 && !s.prevAt.IsZero() && interval > 0 && interval <= time.Minute && total > s.prevTotal && busy >= s.prevBusy
 	if validCPU {
 		h.CPUPercent = ptr(float64(busy-s.prevBusy) * 100 / float64(total-s.prevTotal))
+		if steal >= s.prevSteal {
+			if h.Health == nil {
+				h.Health = &contracts.HealthCheck{}
+			}
+			h.Health.CPUSteal = ptr(float64(steal-s.prevSteal) * 100 / float64(total-s.prevTotal))
+		}
 	}
 	if b, err := read("meminfo"); err == nil {
 		mem := map[string]uint64{}
@@ -97,13 +123,27 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 		if tok && aok && t > 0 && a <= t {
 			h.MemTotal, h.MemUsed = ptr(t), ptr(t-a)
 		}
+		st, stok := mem["SwapTotal"]
+		sf, sfok := mem["SwapFree"]
+		if stok && sfok && sf <= st {
+			h.SwapTotal, h.SwapUsed = ptr(st), ptr(st-sf)
+		}
 	}
 	if b, err := read("loadavg"); err == nil {
-		if f := strings.Fields(string(b)); len(f) > 0 {
-			if n, err := strconv.ParseFloat(f[0], 64); err == nil {
-				h.Load1 = ptr(n)
+		f := strings.Fields(string(b))
+		parseLoad := func(idx int) *float64 {
+			if len(f) <= idx {
+				return nil
 			}
+			n, err := strconv.ParseFloat(f[idx], 64)
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
+				return nil
+			}
+			return ptr(n)
 		}
+		h.Load1 = parseLoad(0)
+		h.Load5 = parseLoad(1)
+		h.Load15 = parseLoad(2)
 	}
 	if b, err := read("uptime"); err == nil {
 		if f := strings.Fields(string(b)); len(f) > 0 {
@@ -136,8 +176,18 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 		}
 		if valid {
 			h.NetRxBytes, h.NetTxBytes = ptr(rx), ptr(tx)
+			netInterval := now.Sub(s.prevNetAt)
+			if s.hasPrevNet && !s.prevNetAt.IsZero() && netInterval > 0 && netInterval <= 5*time.Minute && rx >= s.prevRxBytes && tx >= s.prevTxBytes {
+				secs := netInterval.Seconds()
+				h.NetRxBps = ptr(float64(rx-s.prevRxBytes) / secs)
+				h.NetTxBps = ptr(float64(tx-s.prevTxBytes) / secs)
+			}
+			s.prevRxBytes, s.prevTxBytes, s.prevNetAt, s.hasPrevNet = rx, tx, now, true
+		} else {
+			s.hasPrevNet = false
 		}
 	}
+	h.TCPConns, h.UDPConns = readSockstat(root)
 	h.DiskTotal, h.DiskUsed = diskUsage(disk)
 	next := map[string]counter{}
 	for name, pid := range pids {
@@ -191,8 +241,173 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 		h.Processes[name] = p
 	}
 	s.processes = next
-	s.prevTotal, s.prevBusy, s.prevAt = total, busy, now
+	s.prevTotal, s.prevBusy, s.prevSteal, s.prevAt = total, busy, steal, now
 	return h
+}
+
+func readCPUInfo(procRoot string) (*int, *string) {
+	var cores int
+	var model string
+	if b, err := os.ReadFile(filepath.Join(procRoot, "cpuinfo")); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			k, v, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			switch k {
+			case "processor":
+				cores++
+			case "model name":
+				if model == "" && v != "" {
+					model = v
+				}
+			}
+		}
+	}
+	if cores <= 0 {
+		if n := runtime.NumCPU(); n > 0 {
+			cores = n
+		}
+	}
+	var coresPtr *int
+	if cores > 0 {
+		coresPtr = ptr(cores)
+	}
+	var modelPtr *string
+	if model != "" {
+		modelPtr = ptr(model)
+	}
+	return coresPtr, modelPtr
+}
+
+func readVirtualization(procRoot, sysRoot string) *string {
+	if sysRoot != "" {
+		if b, err := os.ReadFile(filepath.Join(sysRoot, "hypervisor/type")); err == nil {
+			v := strings.ToLower(strings.TrimSpace(string(b)))
+			switch {
+			case strings.Contains(v, "xen"):
+				return ptr("xen")
+			case strings.Contains(v, "kvm"):
+				return ptr("kvm")
+			}
+		}
+		product := ""
+		vendor := ""
+		if b, err := os.ReadFile(filepath.Join(sysRoot, "class/dmi/id/product_name")); err == nil {
+			product = strings.ToLower(strings.TrimSpace(string(b)))
+		}
+		if b, err := os.ReadFile(filepath.Join(sysRoot, "class/dmi/id/sys_vendor")); err == nil {
+			vendor = strings.ToLower(strings.TrimSpace(string(b)))
+		}
+		combined := product + " " + vendor
+		switch {
+		case strings.Contains(combined, "kvm") || strings.Contains(combined, "qemu") || strings.Contains(combined, "standard pc") || strings.Contains(combined, "bochs") || strings.Contains(combined, "openstack") || strings.Contains(combined, "proxmox") || strings.Contains(combined, "ovirt") || strings.Contains(combined, "rhev"):
+			return ptr("kvm")
+		case strings.Contains(combined, "vmware"):
+			return ptr("vmware")
+		case strings.Contains(combined, "virtualbox") || strings.Contains(combined, "vbox"):
+			return ptr("virtualbox")
+		case strings.Contains(combined, "hyper-v") || (strings.Contains(product, "virtual machine") && strings.Contains(vendor, "microsoft")):
+			return ptr("hyper-v")
+		case strings.Contains(combined, "xen") || strings.Contains(product, "hvm domu"):
+			return ptr("xen")
+		case strings.Contains(combined, "bhyve"):
+			return ptr("bhyve")
+		case strings.Contains(combined, "parallels"):
+			return ptr("parallels")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(procRoot, "vz")); err == nil {
+		if _, err := os.Stat(filepath.Join(procRoot, "bc")); err != nil {
+			return ptr("openvz")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(procRoot, "xen")); err == nil {
+		return ptr("xen")
+	}
+	return nil
+}
+
+func readOSName(etcRoot string) *string {
+	if etcRoot == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(etcRoot, "os-release"))
+	if err != nil {
+		return nil
+	}
+	kv := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+			v = v[1 : len(v)-1]
+		}
+		kv[strings.TrimSpace(k)] = v
+	}
+	if pretty := strings.TrimSpace(kv["PRETTY_NAME"]); pretty != "" {
+		return ptr(pretty)
+	}
+	name := strings.TrimSpace(kv["NAME"])
+	if name == "" {
+		return nil
+	}
+	if ver := strings.TrimSpace(kv["VERSION_ID"]); ver != "" {
+		return ptr(name + " " + ver)
+	}
+	return ptr(name)
+}
+
+func readKernelVersion(procRoot string) *string {
+	b, err := os.ReadFile(filepath.Join(procRoot, "sys/kernel/osrelease"))
+	if err != nil {
+		return nil
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "" {
+		return nil
+	}
+	return ptr(v)
+}
+
+func readSockstat(procRoot string) (*int, *int) {
+	b, err := os.ReadFile(filepath.Join(procRoot, "net/sockstat"))
+	if err != nil {
+		return nil, nil
+	}
+	var tcpConns, udpConns *int
+	parseInuse := func(fields []string) *int {
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "inuse" {
+				if n, err := strconv.Atoi(fields[i+1]); err == nil && n >= 0 {
+					return ptr(n)
+				}
+			}
+		}
+		return nil
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		switch f[0] {
+		case "TCP:":
+			tcpConns = parseInuse(f[1:])
+		case "UDP:":
+			udpConns = parseInuse(f[1:])
+		}
+	}
+	return tcpConns, udpConns
 }
 
 // RefreshDNS 最多每 5 分钟查一次。查不到就保持未知，不把失败写成正常。

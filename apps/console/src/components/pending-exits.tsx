@@ -1,6 +1,6 @@
 import { ActionGroup, Badge, Button, InsetGroup, InsetRow, InsetRows, useConfirm } from "@weir/ui";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { useRowAction } from "../lib/action";
 import { proxyURL } from "../lib/proxy-targets";
 import { State } from "./feedback";
@@ -25,7 +25,8 @@ const kinds: Record<string, string> = { "node.create": "新建节点", "node.upd
 
 export function PendingExits({ base = "/me", candidate, all = false, gateId, nodeId }: { base?: string; candidate?: string; all?: boolean; gateId?: number; nodeId?: number }) {
   const url = proxyURL(base, "/pending-exits");
-  const list = useQuery({ queryKey: ["pending-exits", base, all], queryFn: async () => (await api(url + (all ? (url.includes("?") ? "&" : "?") + "all=true" : ""))).items as PendingExit[], refetchInterval: 5000 });
+  const pendingInterval = useLiveRefetch(5000, 60_000);
+  const list = useQuery({ queryKey: ["pending-exits", base, all], queryFn: async () => (await api(url + (all ? (url.includes("?") ? "&" : "?") + "all=true" : ""))).items as PendingExit[], refetchInterval: pendingInterval });
   const action = useRowAction<string>({ refetch: () => list.refetch(), invalidate: [["nodes"], ["chains"], ["exits"], ["proxy"], ["gates"]] });
   const confirm = useConfirm();
   const items = (list.data ?? []).filter((p) => (candidate ? p.id === candidate : !["applied", "discarded"].includes(p.status)) && (!gateId || p.gate_id === gateId) && (!nodeId || p.node_id === nodeId));

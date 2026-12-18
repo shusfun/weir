@@ -32,7 +32,7 @@ import {
   TableRow,
 } from "@weir/ui";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { useQuery, useLiveRefetch } from "../lib/query";
 import { useFormAction } from "../lib/action";
 import { bytes } from "../lib/models";
 import { field, useConsoleContext } from "../lib/console-context";
@@ -46,16 +46,18 @@ const modeLabels: Record<string, string> = {
   max: "取较大一方",
 };
 
-export function GateTraffic({ gateID }: { gateID: number }) {
-  const [days, setDays] = useState<"7" | "30">("7");
+export function GateTraffic({ gateID, archived = false }: { gateID: number; archived?: boolean }) {
+  const [days, setDays] = useState<"7" | "30" | "90">("7");
+  const refetchInterval = useLiveRefetch(archived ? false : 30_000, archived ? false : 120_000);
   const q = useQuery({
     queryKey: ["gate-traffic", gateID, days],
     queryFn: () => api(`/admin/gates/${gateID}/traffic?days=${days}`) as Promise<GateTrafficView>,
-    refetchInterval: 30000,
+    refetchInterval,
   });
   const dialog = useStringDialogParam("traffic");
   if (q.isPending || q.error) return <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} />;
   const data = q.data;
+  const isArchived = archived || Boolean(data.archived);
   const configured = data.settings.quota > 0;
   const billed = data.billed ?? data.used;
   const modeLabel = modeLabels[data.settings.mode] ?? data.settings.mode;
@@ -75,16 +77,20 @@ export function GateTraffic({ gateID }: { gateID: number }) {
         title="供应商月流量"
         description={configured ? `${resetText} 重置（UTC）` : "网卡用量独立于用户账单"}
         actions={
-          <Button size="sm" variant="outline" onClick={() => dialog.open(String(gateID))}>
-            {configured ? (
-              "额度与校准"
-            ) : (
-              <>
-                <Settings2 />
-                设置流量
-              </>
-            )}
-          </Button>
+          isArchived ? (
+            <Badge variant="soft" tone="neutral">已退役归档 · 只读</Badge>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => dialog.open(String(gateID))}>
+              {configured ? (
+                "额度与校准"
+              ) : (
+                <>
+                  <Settings2 />
+                  设置流量
+                </>
+              )}
+            </Button>
+          )
         }
       />
 
@@ -156,6 +162,7 @@ export function GateTraffic({ gateID }: { gateID: number }) {
                   options={[
                     ["7", "近 7 天"],
                     ["30", "近 30 天"],
+                    ["90", "近 90 天"],
                   ]}
                 />
               }
@@ -218,7 +225,7 @@ export function GateTraffic({ gateID }: { gateID: number }) {
         </>
       )}
 
-      {dialog.value === String(gateID) && (
+      {!isArchived && dialog.value === String(gateID) && (
         <TrafficForm
           gateID={gateID}
           data={data}

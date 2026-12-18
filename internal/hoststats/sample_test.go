@@ -1,6 +1,7 @@
 package hoststats
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,5 +69,81 @@ func TestSamplerProcessIdentityAndUnknown(t *testing.T) {
 	write("meminfo", "MemTotal: 1000 kB\n")
 	if h := s.Sample("", nil); h.MemUsed != nil {
 		t.Fatal("missing available memory became zero")
+	}
+}
+
+func TestSamplerExtendedSpecsTelemetryAndDeltaCPUSteal(t *testing.T) {
+	base := t.TempDir()
+	procRoot := filepath.Join(base, "proc")
+	sysRoot := filepath.Join(base, "sys")
+	etcRoot := filepath.Join(base, "etc")
+	s := Sampler{ProcRoot: procRoot, SysRoot: sysRoot, EtcRoot: etcRoot}
+	write := func(root, name, text string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(procRoot, "cpuinfo", "processor\t: 0\nmodel name\t: AMD EPYC 7763\n\nprocessor\t: 1\nmodel name\t: AMD EPYC 7763\n")
+	write(sysRoot, "class/dmi/id/product_name", "Standard PC (Q35 + ICH9, 2009)\n")
+	write(etcRoot, "os-release", "NAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nPRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\n")
+	write(procRoot, "sys/kernel/osrelease", "6.1.0-21-amd64\n")
+	write(procRoot, "loadavg", "0.25 0.50 0.75 1/120 4321\n")
+	write(procRoot, "meminfo", "MemTotal: 2048 kB\nMemAvailable: 1024 kB\nSwapTotal: 1000 kB\nSwapFree: 250 kB\n")
+	write(procRoot, "net/sockstat", "sockets: used 88\nTCP: inuse 17 orphan 0 tw 3 alloc 20 mem 2\nUDP: inuse 6 mem 1\n")
+	write(procRoot, "net/dev", "Inter-|   Receive\n face |bytes    packets errs drop fifo frame compressed multicast|bytes\n    lo: 99999 0 0 0 0 0 0 0 99999\n  eth0: 1000 0 0 0 0 0 0 0 2000\n")
+	write(procRoot, "stat", "cpu 100 0 0 800 0 0 0 100 0 0\n")
+
+	first := s.Sample("", nil)
+	if first.CPUCores == nil || *first.CPUCores != 2 || first.CPUModel == nil || *first.CPUModel != "AMD EPYC 7763" {
+		t.Fatalf("cpu info mismatch: %+v", first)
+	}
+	if first.Virtualization == nil || *first.Virtualization != "kvm" {
+		t.Fatalf("virt mismatch: %+v", first.Virtualization)
+	}
+	if first.OSName == nil || *first.OSName != "Debian GNU/Linux 12 (bookworm)" || first.KernelVersion == nil || *first.KernelVersion != "6.1.0-21-amd64" {
+		t.Fatalf("os/kernel mismatch: %+v", first)
+	}
+	if first.Load5 == nil || *first.Load5 != 0.5 || first.Load15 == nil || *first.Load15 != 0.75 {
+		t.Fatalf("loads mismatch: %+v", first)
+	}
+	if first.SwapTotal == nil || *first.SwapTotal != 1000*1024 || first.SwapUsed == nil || *first.SwapUsed != 750*1024 {
+		t.Fatalf("swap mismatch: %+v", first)
+	}
+	if first.TCPConns == nil || *first.TCPConns != 17 || first.UDPConns == nil || *first.UDPConns != 6 {
+		t.Fatalf("sockstat mismatch: %+v", first)
+	}
+	if first.NetRxBps != nil || first.NetTxBps != nil {
+		t.Fatalf("first net bps must be nil: rx=%v tx=%v", first.NetRxBps, first.NetTxBps)
+	}
+	if first.Health == nil || first.Health.CPUSteal != nil {
+		t.Fatalf("first cpu_steal must be nil (no cumulative boot avg): %+v", first.Health)
+	}
+
+	// Simulate 10 seconds elapsed for deterministic delta CPU steal and net bps.
+	s.prevAt = time.Now().UTC().Add(-10 * time.Second)
+	s.prevNetAt = s.prevAt
+	write(procRoot, "stat", "cpu 150 0 0 830 0 0 0 120 0 0\n") // +50 user, +30 idle, +20 steal -> total +100, steal=20%
+	write(procRoot, "net/dev", "    lo: 1 0 0 0 0 0 0 0 1\n  eth0: 11000 0 0 0 0 0 0 0 22000\n")
+
+	second := s.Sample("", nil)
+	if second.Health == nil || second.Health.CPUSteal == nil || math.Abs(*second.Health.CPUSteal-20) > 0.01 {
+		t.Fatalf("delta cpu_steal mismatch: %+v", second.Health)
+	}
+	if second.NetRxBps == nil || second.NetTxBps == nil || *second.NetRxBps <= 0 || *second.NetTxBps <= 0 {
+		t.Fatalf("net bps mismatch: rx=%v tx=%v", second.NetRxBps, second.NetTxBps)
+	}
+
+	// Counter rollback or unknown virtualization should omit values (nil).
+	write(procRoot, "net/dev", "  eth0: 500 0 0 0 0 0 0 0 500\n")
+	write(sysRoot, "class/dmi/id/product_name", "BareMetal-XYZ\n")
+	third := s.Sample("", nil)
+	if third.NetRxBps != nil || third.NetTxBps != nil || third.Virtualization != nil {
+		t.Fatalf("rollback/unknown virt must be nil: rx=%v tx=%v virt=%v", third.NetRxBps, third.NetTxBps, third.Virtualization)
 	}
 }

@@ -300,8 +300,8 @@ func readGateTrafficDaily(ctx context.Context, db *ent.Client, gid int, now time
 	if days < 1 {
 		days = 1
 	}
-	if days > 35 {
-		days = 35
+	if days > 90 {
+		days = 90
 	}
 	nowUTC := now.UTC()
 	today := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
@@ -354,9 +354,6 @@ func readGateTrafficDaily(ctx context.Context, db *ent.Client, gid int, now time
 }
 
 func (s *Server) pruneGateTrafficDaily(ctx context.Context, now time.Time, keepDays int) error {
-	if keepDays < 35 {
-		keepDays = 35
-	}
 	cutoff := now.UTC().AddDate(0, 0, -keepDays).Format("2006-01-02") + ":"
 	return s.pruneResources(ctx, resource.KindEQ(gateTrafficDailyKind), resource.KeyLT(cutoff))
 }
@@ -380,27 +377,37 @@ func networkAlert(settings gateTrafficSettings, usage gateNetworkUsage, now time
 }
 
 func (s *Server) getGateTraffic(c *gin.Context) {
-	g, ok := s.gateParam(c)
-	if !ok {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		failure(c, 400, "invalid_id")
+		return
+	}
+	ctx := c.Request.Context()
+	_, _, archived, err := s.resolveGateOrArchive(ctx, id)
+	if errors.Is(err, errGateHistoryNotFound) {
+		failure(c, 404, "gate_not_found")
+		return
+	}
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	days := 30
 	if rawDays := c.Query("days"); rawDays != "" {
 		d, err := strconv.Atoi(rawDays)
-		if err != nil || d < 1 || d > 35 {
+		if err != nil || d < 1 || d > 90 {
 			failure(c, 400, "invalid_query")
 			return
 		}
 		days = d
 	}
-	ctx := c.Request.Context()
-	settings, usage, err := readGateTraffic(ctx, s.Store.Ent, g.ID)
+	settings, usage, err := readGateTraffic(ctx, s.Store.Ent, id)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	now := time.Now()
-	daily, err := readGateTrafficDaily(ctx, s.Store.Ent, g.ID, now, days)
+	daily, err := readGateTrafficDaily(ctx, s.Store.Ent, id, now, days)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
@@ -408,6 +415,7 @@ func (s *Server) getGateTraffic(c *gin.Context) {
 	view := gateTrafficView(settings, usage, now)
 	view["days"] = days
 	view["daily"] = daily
+	view["archived"] = archived
 	c.JSON(200, view)
 }
 
@@ -477,5 +485,6 @@ func (s *Server) putGateTraffic(c *gin.Context) {
 		return
 	}
 	s.audit(c, "gate.traffic.configure", itoa(g.ID), "ok")
+	s.notifyConsole("gate", itoa(g.ID))
 	c.JSON(200, view)
 }

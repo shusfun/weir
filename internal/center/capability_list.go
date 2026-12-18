@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,6 +19,8 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	entnode "github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/predicate"
+	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/route"
 	"github.com/shusfun/weir/internal/store/ent/ruletemplate"
 	"github.com/shusfun/weir/internal/store/ent/subgrant"
@@ -700,6 +705,42 @@ var opReadCaps = []Capability{
 		read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
 			return s.readVia(ctx, s.getGateTraffic, "GET", pathOf("id", itoa(intArg(args, "gate_id"))), nil, nil)
 		}},
+	{Name: "list_gate_archives", Title: "已退役 VPS 归档", Purpose: "列出已退役 VPS 归档的基本信息、地域与历史节点名（已脱敏，不含财务与凭据）。", Kind: "read",
+		read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
+			rows, err := s.listGateArchives(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]map[string]any, 0, len(rows))
+			for _, a := range rows {
+				var place any
+				if len(a.PlaceJSON) > 0 {
+					place = maps.Clone(a.PlaceJSON)
+				}
+				out = append(out, map[string]any{
+					"gate_id":     a.GateID,
+					"name":        a.Name,
+					"role":        a.Role,
+					"hostname":    a.Hostname,
+					"public_host": a.PublicHost,
+					"arch":        a.Arch,
+					"version":     a.Version,
+					"place":       place,
+					"node_names":  gateArchiveNodeNames(a.NodeNamesJSON),
+					"created_at":  a.CreatedAt,
+					"deleted_at":  a.DeletedAt,
+				})
+			}
+			return out, nil
+		}},
+	{Name: "get_gate_history", Title: "VPS 历史与归档详情", Purpose: "查询活跃或已退役 VPS 的历史概览、三层资源统计、速率聚合汇总与近 24 小时内核事件（已脱敏，不含财务与凭据）。", Kind: "read",
+		Params: []Param{
+			{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate_or_archive", Required: true},
+			{Key: "range", Label: "时间范围", Kind: "enum", Options: [][2]string{{"1h", "1 小时"}, {"6h", "6 小时"}, {"24h", "24 小时"}, {"7d", "7 天"}, {"30d", "30 天"}, {"90d", "90 天"}}},
+		},
+		read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+			return s.readGateHistoryForDSH(ctx, intArg(args, "gate_id"), stringArg(args, "range"))
+		}},
 	{Name: "get_node_usage", Title: "节点用量排行", Purpose: "读取近 30 天已观测的节点与用户用量，内部中转不重复扣费；机场直用未知，断线补报记到收到当天。", Kind: "read",
 		Params: []Param{{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node", Required: true}},
 		read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
@@ -914,4 +955,327 @@ var opReadCaps = []Capability{
 				return map[string]any{"id": a.ID, "actor": a.Actor, "action": a.Action, "target": a.Target, "result": a.Result, "created_at": a.CreatedAt}
 			}), err
 		}},
+}
+
+func stringArg(args map[string]any, key string) string {
+	v, _ := args[key].(string)
+	return strings.TrimSpace(v)
+}
+
+func (s *Server) readGateHistoryForDSH(ctx context.Context, gid int, rangeSpec string) (any, error) {
+	if rangeSpec == "" {
+		rangeSpec = "7d"
+	}
+	g, a, archived, err := s.resolveGateOrArchive(ctx, gid)
+	if err != nil {
+		return nil, errors.New("VPS 或归档不存在")
+	}
+	granularity, _, points, err := s.gateHistory(ctx, gid, rangeSpec)
+	if err != nil {
+		return nil, err
+	}
+	rateRange := rangeSpec
+	if rateRange != "30d" && rateRange != "90d" {
+		rateRange = "7d"
+	}
+	rates, err := s.gateRates(ctx, gid, rateRange)
+	if err != nil {
+		return nil, err
+	}
+	gateInfo := map[string]any{"gate_id": gid, "archived": archived}
+	if archived && a != nil {
+		var place any
+		if len(a.PlaceJSON) > 0 {
+			place = maps.Clone(a.PlaceJSON)
+		}
+		gateInfo["name"] = a.Name
+		gateInfo["role"] = a.Role
+		gateInfo["hostname"] = a.Hostname
+		gateInfo["public_host"] = a.PublicHost
+		gateInfo["arch"] = a.Arch
+		gateInfo["version"] = a.Version
+		gateInfo["online"] = false
+		gateInfo["place"] = place
+		gateInfo["node_names"] = gateArchiveNodeNames(a.NodeNamesJSON)
+		gateInfo["created_at"] = a.CreatedAt
+		gateInfo["deleted_at"] = a.DeletedAt
+	} else if g != nil {
+		gateInfo["name"] = g.Name
+		gateInfo["role"] = contracts.EffectiveGateRole(string(g.Role))
+		gateInfo["hostname"] = g.Hostname
+		gateInfo["public_host"] = g.PublicHost
+		gateInfo["arch"] = g.Arch
+		gateInfo["version"] = g.Version
+		gateInfo["online"] = gateOnline(g)
+		gateInfo["place"] = s.locate(ctx, g.PublicHost)
+		gateInfo["created_at"] = g.CreatedAt
+	}
+
+	var trafficTotal *int64
+	var cpuSum, memPctSum, loadSum, stealSum, rxSum, txSum, uptimeSum float64
+	var cpuCnt, memCnt, loadCnt, stealCnt, rxCnt, txCnt, uptimeCnt, nonEmpty int
+	var cpuMax, diskPctMax *float64
+	for _, p := range points {
+		hasAny := p.Traffic != nil || p.CPU != nil || p.MemPct != nil || p.DiskPct != nil || p.Load1 != nil || p.CPUSteal != nil || p.NetRxBps != nil || p.NetTxBps != nil || p.UptimePct != nil
+		if hasAny {
+			nonEmpty++
+		}
+		if p.Traffic != nil {
+			v := *p.Traffic
+			if trafficTotal != nil {
+				v += *trafficTotal
+			}
+			trafficTotal = &v
+		}
+		if p.CPU != nil {
+			cpuSum += *p.CPU
+			cpuCnt++
+			if cpuMax == nil || *p.CPU > *cpuMax {
+				v := *p.CPU
+				cpuMax = &v
+			}
+		}
+		if p.CPUMax != nil && (cpuMax == nil || *p.CPUMax > *cpuMax) {
+			v := *p.CPUMax
+			cpuMax = &v
+		}
+		if p.MemPct != nil {
+			memPctSum += *p.MemPct
+			memCnt++
+		}
+		if p.DiskPct != nil && (diskPctMax == nil || *p.DiskPct > *diskPctMax) {
+			v := *p.DiskPct
+			diskPctMax = &v
+		}
+		if p.Load1 != nil {
+			loadSum += *p.Load1
+			loadCnt++
+		}
+		if p.CPUSteal != nil {
+			stealSum += *p.CPUSteal
+			stealCnt++
+		}
+		if p.NetRxBps != nil {
+			rxSum += *p.NetRxBps
+			rxCnt++
+		}
+		if p.NetTxBps != nil {
+			txSum += *p.NetTxBps
+			txCnt++
+		}
+		if p.UptimePct != nil {
+			uptimeSum += *p.UptimePct
+			uptimeCnt++
+		}
+	}
+	avgOrNil := func(sum float64, cnt int) *float64 {
+		if cnt == 0 {
+			return nil
+		}
+		v := sum / float64(cnt)
+		return &v
+	}
+
+	rateSummaries, err := s.gateHistoryRateSummaries(ctx, gid, rateRange, archived, rates)
+	if err != nil {
+		return nil, err
+	}
+	recentProbes := rates.Probes
+	if len(recentProbes) > 20 {
+		recentProbes = recentProbes[:20]
+	}
+
+	return map[string]any{
+		"gate":        gateInfo,
+		"range":       rangeSpec,
+		"granularity": granularity,
+		"archived":    archived,
+		"summary": map[string]any{
+			"bucket_count":   len(points),
+			"sample_buckets": nonEmpty,
+			"traffic_total":  trafficTotal,
+			"cpu_avg":        avgOrNil(cpuSum, cpuCnt),
+			"cpu_max":        cpuMax,
+			"mem_pct_avg":    avgOrNil(memPctSum, memCnt),
+			"disk_pct_max":   diskPctMax,
+			"load1_avg":      avgOrNil(loadSum, loadCnt),
+			"cpu_steal_avg":  avgOrNil(stealSum, stealCnt),
+			"net_rx_bps_avg": avgOrNil(rxSum, rxCnt),
+			"net_tx_bps_avg": avgOrNil(txSum, txCnt),
+			"uptime_pct_avg": avgOrNil(uptimeSum, uptimeCnt),
+		},
+		"rate_summary":  rateSummaries,
+		"recent_probes": recentProbes,
+		"kernel_events": s.kernelEvents(ctx, gid),
+	}, nil
+}
+
+func (s *Server) gateHistoryRateSummaries(ctx context.Context, gid int, rateRange string, archived bool, rates gateRatesResponse) ([]map[string]any, error) {
+	detailDays := 7
+	if doc, err := s.retentionPolicy(ctx); err == nil && doc.Policy.DetailDays > 0 {
+		detailDays = doc.Policy.DetailDays
+	}
+	windowDays := map[string]int{"7d": 7, "30d": 30, "90d": 90}[rateRange]
+	useRawQuantiles := !archived && windowDays > 0 && windowDays <= detailDays
+
+	if useRawQuantiles {
+		nodeNames, chainNames, err := s.gateRateNameMaps(ctx, gid, nil)
+		if err != nil {
+			return nil, err
+		}
+		nodeIDs := make([]int, 0, len(nodeNames))
+		for id := range nodeNames {
+			nodeIDs = append(nodeIDs, id)
+		}
+		chainIDs := make([]int, 0, len(chainNames))
+		for id := range chainNames {
+			chainIDs = append(chainIDs, id)
+		}
+		rawBySeries := map[[2]int][]*ent.RateSample{}
+		if len(nodeIDs) > 0 || len(chainIDs) > 0 {
+			var preds []predicate.RateSample
+			if len(nodeIDs) > 0 {
+				preds = append(preds, ratesample.NodeIDIn(nodeIDs...))
+			}
+			if len(chainIDs) > 0 {
+				preds = append(preds, ratesample.ChainIDIn(chainIDs...))
+			}
+			now := time.Now().UTC()
+			start := now.Add(-time.Duration(windowDays) * 24 * time.Hour)
+			rows, qErr := s.Store.Ent.RateSample.Query().
+				Where(ratesample.Or(preds...), ratesample.AtGTE(start), ratesample.AtLT(now)).
+				All(ctx)
+			if qErr != nil {
+				return nil, qErr
+			}
+			for _, row := range rows {
+				if row.NodeID > 0 && nodeNames[row.NodeID] == "" {
+					continue
+				}
+				if row.ChainID > 0 && chainNames[row.ChainID] == "" {
+					continue
+				}
+				k := [2]int{row.NodeID, row.ChainID}
+				rawBySeries[k] = append(rawBySeries[k], row)
+			}
+		}
+		seriesByKey := map[[2]int]gateRateSeries{}
+		var keys [][2]int
+		for _, sr := range rates.Series {
+			cid := 0
+			if sr.ChainID != nil {
+				cid = *sr.ChainID
+			}
+			k := [2]int{sr.NodeID, cid}
+			seriesByKey[k] = sr
+			keys = append(keys, k)
+		}
+		for k := range rawBySeries {
+			if _, ok := seriesByKey[k]; !ok {
+				keys = append(keys, k)
+			}
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			return keys[i][0] < keys[j][0] || keys[i][0] == keys[j][0] && keys[i][1] < keys[j][1]
+		})
+		out := make([]map[string]any, 0, len(keys))
+		for _, k := range keys {
+			sr := seriesByKey[k]
+			nodeName := sr.NodeName
+			if nodeName == "" {
+				nodeName = resolveRateSeriesName(k[0], k[1], "", nodeNames, chainNames)
+			}
+			var chainIDPtr *int
+			if k[1] > 0 {
+				v := k[1]
+				chainIDPtr = &v
+			}
+			rawRows := rawBySeries[k]
+			p50, p90, maxBps, totalBytes := rollupRateRows(rawRows)
+			peakP90 := rollupPeakP90(rawRows)
+			validMinutes := rateValidMinutes(rawRows)
+			if len(rawRows) == 0 {
+				for _, pt := range sr.Points {
+					if pt.MaxBps != nil && (maxBps == nil || *pt.MaxBps > *maxBps) {
+						v := *pt.MaxBps
+						maxBps = &v
+					}
+					if pt.TotalBytes != nil {
+						totalBytes += *pt.TotalBytes
+					}
+					if pt.ValidMinutes != nil {
+						validMinutes += *pt.ValidMinutes
+					}
+				}
+			}
+			out = append(out, map[string]any{
+				"node_id":         k[0],
+				"chain_id":        chainIDPtr,
+				"node_name":       nodeName,
+				"quantile_source": "raw_samples",
+				"p50_bps":         p50,
+				"p90_bps":         p90,
+				"peak_p90_bps":    peakP90,
+				"max_bps":         maxBps,
+				"bucket_count":    len(sr.Points),
+				"valid_minutes":   validMinutes,
+				"total_bytes":     totalBytes,
+			})
+		}
+		return out, nil
+	}
+
+	out := make([]map[string]any, 0, len(rates.Series))
+	for _, sr := range rates.Series {
+		var maxBps, maxBucketP90, maxBucketPeakP90, latestBucketP50, latestBucketP90 *float64
+		var totalBytes int64
+		var validMinutes int
+		for _, pt := range sr.Points {
+			if pt.MaxBps != nil && (maxBps == nil || *pt.MaxBps > *maxBps) {
+				v := *pt.MaxBps
+				maxBps = &v
+			}
+			if pt.P90Bps != nil && (maxBucketP90 == nil || *pt.P90Bps > *maxBucketP90) {
+				v := *pt.P90Bps
+				maxBucketP90 = &v
+			}
+			if pt.PeakP90Bps != nil && (maxBucketPeakP90 == nil || *pt.PeakP90Bps > *maxBucketPeakP90) {
+				v := *pt.PeakP90Bps
+				maxBucketPeakP90 = &v
+			}
+			if pt.P50Bps != nil {
+				v := *pt.P50Bps
+				latestBucketP50 = &v
+			}
+			if pt.P90Bps != nil {
+				v := *pt.P90Bps
+				latestBucketP90 = &v
+			}
+			if pt.TotalBytes != nil {
+				totalBytes += *pt.TotalBytes
+			}
+			if pt.ValidMinutes != nil {
+				validMinutes += *pt.ValidMinutes
+			}
+		}
+		_ = slices.Clip(sr.Points)
+		out = append(out, map[string]any{
+			"node_id":                 sr.NodeID,
+			"chain_id":                sr.ChainID,
+			"node_name":               sr.NodeName,
+			"quantile_source":         "rollup_buckets",
+			"p50_bps":                 (*float64)(nil),
+			"p90_bps":                 (*float64)(nil),
+			"peak_p90_bps":            (*float64)(nil),
+			"max_bps":                 maxBps,
+			"max_bucket_p90_bps":      maxBucketP90,
+			"max_bucket_peak_p90_bps": maxBucketPeakP90,
+			"latest_bucket_p50_bps":   latestBucketP50,
+			"latest_bucket_p90_bps":   latestBucketP90,
+			"bucket_count":            len(sr.Points),
+			"valid_minutes":           validMinutes,
+			"total_bytes":             totalBytes,
+		})
+	}
+	return out, nil
 }

@@ -1,7 +1,7 @@
 // 登录会话：本人或管理员查看有效会话并撤销；撤销当前会话后需要重新登录。
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { PageState, Field, Notice, Pager, SectionHeader, Badge, Button, Card, CardContent, Input, Segmented, useConfirm } from "@weir/ui";
 import { api } from "../api";
 import { useRowAction } from "../lib/action";
@@ -47,10 +47,11 @@ export function UserSessions({ userId, onCurrentRevoked }: { userId?: number; on
   const [notice, setNotice] = useState("");
   const base = self ? "/sessions" : `/admin/users/${userId}/sessions`;
   const key = self ? ["self-sessions"] : ["user-sessions", userId];
+  const sessionsInterval = useLiveRefetch(30_000, 120_000);
   const query = useQuery({
     queryKey: [...key, page, search, scope],
     queryFn: () => api(base + "?" + new URLSearchParams({ page: String(page), page_size: "10", q: search, scope })) as Promise<Directory>,
-    refetchInterval: 30000,
+    refetchInterval: sessionsInterval,
   });
   const { run, isBusy } = useRowAction<string>();
   async function revoke(target: Session | "others") {

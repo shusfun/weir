@@ -1,7 +1,7 @@
 // 证书：全部证书一览与手动上传（高级选项）。节点证书通常由系统按 VPS 自动准备（见 node-certs.tsx）。私钥只进不出。
 import { useState } from "react";
 import { useQuery } from "../lib/query";
-import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, Input, Notice, Segmented, Textarea, useConfirm } from "@weir/ui";
+import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, Input, Notice, Segmented, Textarea, useConfirm } from "@weir/ui";
 import { api } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { date } from "../lib/models";
@@ -22,6 +22,7 @@ export function CertManager({ open, close }: { open: boolean; close: () => void 
   const [domain, setDomain] = useState("");
   const [certPem, setCertPem] = useState("");
   const [keyPem, setKeyPem] = useState("");
+  const [fileError, setFileError] = useState("");
   const { run, isBusy } = useRowAction<number>({ refetch: certs.refetch });
   const add = useFormAction(() => api("/admin/certs", "POST", { domain, self_signed: mode === "self", cert_pem: certPem, key_pem: keyPem }), {
     ok: "证书已添加",
@@ -73,12 +74,42 @@ export function CertManager({ open, close }: { open: boolean; close: () => void 
           </Field>
           {mode === "upload" && (
             <>
-              <Field label="证书（PEM，含中间证书）" name="cert">
-                <Textarea required rows={4} className="font-mono text-meta" value={certPem} onChange={(e) => setCertPem(e.target.value)} />
+              <Field label="证书（PEM，含中间证书）" name="cert" customError={fileError}>
+                <div className="stack">
+                  <FilePicker
+                    accept=".pem,.crt,.cer,.txt"
+                    anyType
+                    maxBytes={256 * 1024}
+                    onError={(msg) => setFileError(msg)}
+                    onClear={() => setFileError("")}
+                    onFile={(f) => {
+                      setFileError("");
+                      void f.text().then((text) => setCertPem(text.trim()));
+                    }}
+                  >
+                    选择或拖入证书文件，或在下方直接粘贴
+                  </FilePicker>
+                  <Textarea required rows={4} className="font-mono text-meta" value={certPem} onChange={(e) => setCertPem(e.target.value)} />
+                </div>
               </Field>
               {/* 私钥是粘贴的多行 PEM，需要核对粘贴内容，因此不做遮罩；保存后服务端加密，不再返回 */}
               <Field label="私钥（PEM）" hint="加密保存，不会再显示。">
-                <Textarea required rows={4} spellCheck={false} autoComplete="off" className="font-mono text-meta" value={keyPem} onChange={(e) => setKeyPem(e.target.value)} />
+                <div className="stack">
+                  <FilePicker
+                    accept=".key,.pem,.txt"
+                    anyType
+                    maxBytes={256 * 1024}
+                    onError={(msg) => setFileError(msg)}
+                    onClear={() => setFileError("")}
+                    onFile={(f) => {
+                      setFileError("");
+                      void f.text().then((text) => setKeyPem(text.trim()));
+                    }}
+                  >
+                    选择或拖入私钥文件，或在下方直接粘贴
+                  </FilePicker>
+                  <Textarea required rows={4} spellCheck={false} autoComplete="off" className="font-mono text-meta" value={keyPem} onChange={(e) => setKeyPem(e.target.value)} />
+                </div>
               </Field>
             </>
           )}

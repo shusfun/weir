@@ -2,7 +2,7 @@
 // 原始结果码映射成中文，trace、版本号、模型等内部字段和外部数据原文收进每条的「详情」。
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { Badge, Button, Card, CardContent, Checkbox, CodeBlock, Collapsible, MetricStrip, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, TraceSheet, useToast } from "@weir/ui";
+import { Badge, Button, Card, CardContent, Checkbox, CodeBlock, Collapsible, MetricStrip, ResizableSplit, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, TraceSheet, useToast } from "@weir/ui";
 import { X } from "lucide-react";
 import { formatTokens, resolveAICostDisplay, resolveTodayUsageSummary, useAIUsage, type AIUsageResponse } from "../components/ai-optimization";
 import { formatMinorMoney } from "../components/expiry-fields";
@@ -11,7 +11,7 @@ import { HealthOverview } from "../features/observability/health-overview";
 import { sourceLabel } from "../components/subscription-sources";
 import { useSources } from "../lib/subscription-sources";
 import { api } from "../api";
-import { useQuery, queryClient } from "../lib/query";
+import { useLiveRefetch, useQuery, queryClient } from "../lib/query";
 import { State } from "../components/feedback";
 import { date } from "../lib/models";
 import { useConsoleContext } from "../lib/console-context";
@@ -317,8 +317,15 @@ export function ObservePage() {
   const normalizedRawTab = legacyTabMap[rawTab] ?? rawTab;
   const layaSetting = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
   const observationFilter = params.get("outcome") === "not_needed" ? "not_needed" : "";
-  const analyses = useQuery({ queryKey: ["observe-analyses"], refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/analyses")).items as Analysis[], refetchInterval: normalizedRawTab === "laya" ? 5000 : false });
-  const observations = useQuery({ queryKey: ["observe-observations", observationFilter], refetchIntervalInBackground: false, queryFn: async () => (await api(`/admin/workers/observations${observationFilter ? "?outcome=not_needed" : ""}`)).items as Observation[], refetchInterval: normalizedRawTab === "laya" ? 10000 : false });
+  const analysesInterval = useLiveRefetch(normalizedRawTab === "laya" ? 5000 : false, normalizedRawTab === "laya" ? 60_000 : false);
+  const obsInterval = useLiveRefetch(normalizedRawTab === "laya" ? 10000 : false, normalizedRawTab === "laya" ? 60_000 : false);
+  const tasksInterval = useLiveRefetch(10_000, 60_000);
+  const statsInterval = useLiveRefetch(15_000, 120_000);
+  const runsInterval = useLiveRefetch(15_000, 60_000);
+  const commInterval = useLiveRefetch(60_000, 120_000);
+  const obsDaysInterval = useLiveRefetch(60_000, 120_000);
+  const analyses = useQuery({ queryKey: ["observe-analyses"], refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/analyses")).items as Analysis[], refetchInterval: analysesInterval });
+  const observations = useQuery({ queryKey: ["observe-observations", observationFilter], refetchIntervalInBackground: false, queryFn: async () => (await api(`/admin/workers/observations${observationFilter ? "?outcome=not_needed" : ""}`)).items as Observation[], refetchInterval: obsInterval });
   const showLaya = !!(layaSetting.data?.enabled || (observations.data?.length ?? 0) > 0 || (analyses.data?.length ?? 0) > 0 || rawTab === "laya");
   const visibleTabs = [
     { key: "system", label: "系统与任务" },
@@ -334,17 +341,17 @@ export function ObservePage() {
   const [timelineTaskId, setTimelineTaskId] = useState("");
   const [timelineTask, setTimelineTask] = useState<{ title: string; gate: string } | null>(null);
   const [timeline, setTimeline] = useState<Timeline | null>(null);
-  const tasks = useQuery({ queryKey: ["observe-tasks"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/tasks")).items as WorkerTask[], refetchInterval: 10000 });
-  const statistics = useQuery({ queryKey: ["observe-task-statistics"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: () => api("/admin/workers/statistics?range=24h") as Promise<WorkerStatisticsData>, refetchInterval: 15000 });
+  const tasks = useQuery({ queryKey: ["observe-tasks"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/tasks")).items as WorkerTask[], refetchInterval: tasksInterval });
+  const statistics = useQuery({ queryKey: ["observe-task-statistics"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: () => api("/admin/workers/statistics?range=24h") as Promise<WorkerStatisticsData>, refetchInterval: statsInterval });
   const gates = useObserveGates(tab === "system" || tab === "laya");
   const dsh = useDsh(tab === "security");
-  const runs = useQuery({ queryKey: ["observe-subscription-runs"], enabled: tab === "subscriptions", queryFn: async () => (await api("/admin/subscriptions/runs")).items as SubscriptionRun[], refetchInterval: 15000 });
+  const runs = useQuery({ queryKey: ["observe-subscription-runs"], enabled: tab === "subscriptions", queryFn: async () => (await api("/admin/subscriptions/runs")).items as SubscriptionRun[], refetchInterval: runsInterval });
   const sources = useSources(tab === "subscriptions");
   const profiles = useQuery({ queryKey: ["subscription-profiles"], enabled: tab === "subscriptions", queryFn: async () => (await api("/admin/subscriptions/profiles")).items as { id: number; name: string }[] });
   const profile = useQuery({ queryKey: ["observe-ai-profile"], enabled: tab === "system", queryFn: () => api("/admin/ai/profile") as Promise<{ revision: string; effective: { observations?: Record<string, { enabled: boolean; confidence: number }> } }> });
   const accountPolicy = useQuery({ queryKey: ["observe-account-policy"], enabled: tab === "system", queryFn: () => api("/admin/settings/account-policy") as Promise<{ revision: string; sources: Record<string, string> }> });
-  const communication = useQuery({ queryKey: ["observe-communication"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => await api("/admin/workers/communication?range=24h") as { items: { gate_id: number; route: string; requests: number; received_body_bytes: number; sent_body_bytes: number; errors: number }[]; complete: boolean }, refetchInterval: 60000 });
-  const observationDays = useQuery({ queryKey: ["observe-observation-days"], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/observations/daily")).items as ObservationDay[], refetchInterval: 60000 });
+  const communication = useQuery({ queryKey: ["observe-communication"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => await api("/admin/workers/communication?range=24h") as { items: { gate_id: number; route: string; requests: number; received_body_bytes: number; sent_body_bytes: number; errors: number }[]; complete: boolean }, refetchInterval: commInterval });
+  const observationDays = useQuery({ queryKey: ["observe-observation-days"], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/observations/daily")).items as ObservationDay[], refetchInterval: obsDaysInterval });
   const aiUsage = useAIUsage(30, tab === "laya");
   useConsoleContext({ page: "运行观测", tab: visibleTabs.find((item) => item.key === tab)?.label, list: { filters: { 分区: visibleTabs.find((item) => item.key === tab)?.label ?? "系统与任务", 已选: selected.map((item) => names[selectionKey(item)] ?? item.id).join("、") }, total: selected.length } });
 
@@ -415,10 +422,23 @@ export function ObservePage() {
         {tab === "system" && <HealthOverview />}
         <SystemHealth active={tab === "system"} pick={pick} taskLabels={taskKind} />
         {loadError(gates) ?? loadError(tasks) ?? loadError(communication) ?? <>
-          <section className="stack"><h2>后台任务{failedTasks > 0 ? `：${failedTasks} 个失败` : ""}</h2>{recentTasks.length === 0 ? <State empty="还没有任务记录" /> : recentTasks.slice(0, 30).map((task) => { const kind = taskKind[task.task.kind] ?? "其他任务"; return <div key={task.task.id} className="stack border-b border-[var(--weir-line)] py-2">
-            <div className="flex flex-wrap items-center justify-between gap-3">{pick("task", task.task.id, `${kind} · ${gateName(task.gate_id)}`)}<span className="min-w-0 flex-1"><strong>{kind}</strong><small className="block">{gateName(task.gate_id)}{task.task.attempt > 1 ? ` · 第 ${task.task.attempt} 次尝试` : ""}{timeline?.records && task.task.id === timelineTaskId ? ` · ${timeline.records.length} 个本地环节` : ""}</small>{task.error && <small className="block text-[var(--weir-bad-ink)]">在{formatOrigin(task.error.origin)}失败{taskErrorLabel[task.error.code] ? `：${taskErrorLabel[task.error.code]}` : ""}</small>}</span><StatusBadge status={task.status} /><Button size="sm" variant="outline" disabled={!task.gate_id || task.task.kind === "trace.read" || Boolean(timelineId)} busy={timelineId === task.task.id} onClick={() => void readTimeline(task)}>读取时间线</Button></div>
-            <Details lines={[`关联编号 ${task.task.trace_id}`, `任务编号 ${task.task.id}`, `任务类型 ${task.task.kind}`, task.error && `错误码 ${task.error.code}`, `截止 ${date(task.task.deadline)}`]} />
-          </div>; })}</section>
+          <ResizableSplit
+            orientation="horizontal"
+            defaultRatio={0.58}
+            minRatio={0.35}
+            maxRatio={0.75}
+            collapseBelow={900}
+            aria-label="调整后台任务与通信统计分栏宽度"
+            first={
+              <section className="stack"><h2>后台任务{failedTasks > 0 ? `：${failedTasks} 个失败` : ""}</h2>{recentTasks.length === 0 ? <State empty="还没有任务记录" /> : recentTasks.slice(0, 30).map((task) => { const kind = taskKind[task.task.kind] ?? "其他任务"; return <div key={task.task.id} className="stack border-b border-[var(--weir-line)] py-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">{pick("task", task.task.id, `${kind} · ${gateName(task.gate_id)}`)}<span className="min-w-0 flex-1"><strong>{kind}</strong><small className="block">{gateName(task.gate_id)}{task.task.attempt > 1 ? ` · 第 ${task.task.attempt} 次尝试` : ""}{timeline?.records && task.task.id === timelineTaskId ? ` · ${timeline.records.length} 个本地环节` : ""}</small>{task.error && <small className="block text-[var(--weir-bad-ink)]">在{formatOrigin(task.error.origin)}失败{taskErrorLabel[task.error.code] ? `：${taskErrorLabel[task.error.code]}` : ""}</small>}</span><StatusBadge status={task.status} /><Button size="sm" variant="outline" disabled={!task.gate_id || task.task.kind === "trace.read" || Boolean(timelineId)} busy={timelineId === task.task.id} onClick={() => void readTimeline(task)}>读取时间线</Button></div>
+                <Details lines={[`关联编号 ${task.task.trace_id}`, `任务编号 ${task.task.id}`, `任务类型 ${task.task.kind}`, task.error && `错误码 ${task.error.code}`, `截止 ${date(task.task.deadline)}`]} />
+              </div>; })}</section>
+            }
+            second={
+              <section className="stack"><h2>VPS 与中心的通信（24 小时）</h2>{(communication.data?.items ?? []).length === 0 ? <State empty={communication.data?.complete === false ? "统计不完整，部分 VPS 未上报" : "还没有通信统计"} /> : problemsFirst(communication.data!.items, (item) => item.errors > 0).map((item) => <div key={`${item.gate_id}-${item.route}`} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--weir-line)] py-2"><span className="min-w-0">{gateName(item.gate_id)}<small className="block break-all">{item.route} · {item.requests} 次 · 收 {item.received_body_bytes} B · 发 {item.sent_body_bytes} B</small></span>{item.errors > 0 && <Badge variant="status" tone="bad">{item.errors} 次失败</Badge>}</div>)}</section>
+            }
+          />
           <TraceSheet
             open={!!timeline}
             onOpenChange={(open) => { if (!open) { setTimeline(null); setTimelineTask(null); } }}
@@ -427,7 +447,6 @@ export function ObservePage() {
           >
             {timeline && (timeline.records.length === 0 ? <State empty="Gate 未保留匹配的环节记录" /> : <Timeline label="Gate 环节">{timeline.records.map((record, index) => <TimelineItem key={`${record.task_id}-${index}`} time={stageTime(record.finished)} tone={record.outcome === "failed" || record.outcome === "timeout" || record.outcome === "timed_out" ? "fail" : record.outcome === "unknown" ? "unknown" : "neutral"} title={`${formatTaskStage(record.stage)} · ${taskStatus[record.outcome] ?? "未知"}`} description={`${formatOrigin(record.origin)}${record.error_code ? ` · ${taskErrorLabel[record.error_code] ?? "执行失败"}` : ""}`} tags={<><span>用时 {ms(record.started, record.finished)}</span>{record.error_code && <Badge variant="soft" tone="neutral">{record.error_code}</Badge>}</>} />)}</Timeline>)}
           </TraceSheet>
-          <section className="stack"><h2>VPS 与中心的通信（24 小时）</h2>{(communication.data?.items ?? []).length === 0 ? <State empty={communication.data?.complete === false ? "统计不完整，部分 VPS 未上报" : "还没有通信统计"} /> : problemsFirst(communication.data!.items, (item) => item.errors > 0).map((item) => <div key={`${item.gate_id}-${item.route}`} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--weir-line)] py-2"><span className="min-w-0">{gateName(item.gate_id)}<small className="block break-all">{item.route} · {item.requests} 次 · 收 {item.received_body_bytes} B · 发 {item.sent_body_bytes} B</small></span>{item.errors > 0 && <Badge variant="status" tone="bad">{item.errors} 次失败</Badge>}</div>)}</section>
         </>}
         <WorkerStatistics data={statistics.data} loading={statistics.isPending} error={statistics.error} onRetry={() => { void statistics.refetch(); }} labels={taskKind} />
         <WorkerPolicy />

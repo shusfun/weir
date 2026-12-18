@@ -61,6 +61,116 @@ export interface Gate {
   renewal_currency?: string;
   kernel_pins?: Record<string, string>;
   created_at?: string;
+  place?: GatePlace | string | null;
+  traffic_used?: number | null;
+  traffic_quota?: number | null;
+  rate_p90_bps?: number | null;
+  proxy_traffic_24h?: number | null;
+  proxy_traffic_7d?: number | null;
+  active_users_24h?: number | null;
+  uptime_7d_pct?: number | null;
+  uptime_30d_pct?: number | null;
+  uptime_90d_pct?: number | null;
+}
+
+export interface GatePlace {
+  known?: boolean;
+  country?: string;
+  region?: string;
+  city?: string;
+  isp?: string;
+  asn?: number | string;
+  org?: string;
+  lat?: number;
+  lon?: number;
+  why?: string;
+}
+
+export interface GateArchiveItem {
+  gate_id: number;
+  name: string;
+  role?: string;
+  hostname?: string;
+  public_host?: string;
+  arch?: string;
+  version?: string;
+  place?: GatePlace | string | null;
+  node_names?: string[] | null;
+  asset?: {
+    provider_name?: string;
+    provider_url?: string;
+    renewal_cycle?: RenewalCycle | "";
+    renewal_amount_minor?: number | null;
+    renewal_currency?: string;
+    expires_at?: string | null;
+    expires_date?: string;
+    billing_note?: string;
+  } | null;
+  created_at?: string;
+  deleted_at: string;
+}
+
+export interface GateHistoryPoint {
+  processes?: Record<string, ProcessSample>;
+  at: string;
+  traffic: number | null;
+  cpu?: number | null;
+  cpu_max?: number | null;
+  mem_used?: number | null;
+  mem_total?: number | null;
+  mem_pct?: number | null;
+  disk_used?: number | null;
+  disk_total?: number | null;
+  disk_pct?: number | null;
+  load1?: number | null;
+  cpu_steal?: number | null;
+  net_rx_bps?: number | null;
+  net_tx_bps?: number | null;
+  uptime_pct?: number | null;
+}
+
+export interface GateHistoryResponse {
+  granularity?: "minute" | "hour" | "day" | string;
+  archived?: boolean;
+  points: GateHistoryPoint[];
+}
+
+export interface GateRatePoint {
+  at: string;
+  p50_bps: number | null;
+  p90_bps: number | null;
+  peak_p90_bps?: number | null;
+  max_bps: number | null;
+  valid_minutes?: number | null;
+  total_bytes?: number | null;
+}
+
+export interface GateRateSeries {
+  node_id: number;
+  chain_id?: number | null;
+  node_name: string;
+  points: GateRatePoint[];
+}
+
+export interface GateRateProbe {
+  at: string;
+  node_id: number;
+  node_name: string;
+  status: string;
+  tcp_ms?: number | null;
+  udp_status?: string | null;
+  probe_bps?: number | null;
+  location?: string | null;
+  execution_gate_id?: number | null;
+  why?: string | null;
+}
+
+export interface GateRatesResponse {
+  range: "7d" | "30d" | "90d" | string;
+  granularity: "minute" | "hour" | "day" | string;
+  archived?: boolean;
+  series: GateRateSeries[];
+  probes: GateRateProbe[];
 }
 
 export interface KernelEvent {
@@ -76,7 +186,34 @@ export interface KernelEvent {
 
 export interface ProcessSample { observed_at: string; state: "running" | "stopped" | "unknown"; cpu_percent?: number; memory_rss?: number; error?: string }
 export interface GateHealth { dns?: string; congestion?: string; udp_buffer?: number; cpu_steal?: number; ipv6?: boolean; mtu?: number; conntrack_free?: number; file_handles_free?: number; cert_days?: number; cert_id?: number; cert_expires_at?: string; cert_observed_at?: string }
-export interface GateHost { observed_at?: string; observation_id?: string; cpu_percent?: number; load1?: number; mem_used?: number; mem_total?: number; disk_used?: number; disk_total?: number; net_rx_bytes?: number; net_tx_bytes?: number; uptime_secs?: number; processes?: Record<string, ProcessSample>; health?: GateHealth | null }
+export interface GateHost {
+  observed_at?: string;
+  observation_id?: string;
+  cpu_percent?: number;
+  cpu_cores?: number | null;
+  cpu_model?: string | null;
+  virtualization?: string | null;
+  os_name?: string | null;
+  kernel_version?: string | null;
+  load1?: number;
+  load5?: number | null;
+  load15?: number | null;
+  mem_used?: number;
+  mem_total?: number;
+  swap_total?: number | null;
+  swap_used?: number | null;
+  disk_used?: number;
+  disk_total?: number;
+  net_rx_bytes?: number;
+  net_tx_bytes?: number;
+  net_rx_bps?: number | null;
+  net_tx_bps?: number | null;
+  tcp_conns?: number | null;
+  udp_conns?: number | null;
+  uptime_secs?: number;
+  processes?: Record<string, ProcessSample>;
+  health?: GateHealth | null;
+}
 export interface DisplaySummary { name: string; kind: string; region: string }
 export interface NodeChoice { id: number; role?: NodeRole; name: string; display_name?: string; protocol?: string; network?: string; security?: string; gate_id?: number; gate_name?: string; host?: string; port?: number | null; tags?: string[]; exit_summary?: DisplaySummary }
 export const isRelayNode = (n?: Pick<NodeChoice, "role"> | null) => n?.role === "relay";
@@ -113,6 +250,7 @@ export interface ExitProbe {
   at: string;
   location?: "center" | "gate";
   gate_id?: number;
+  probe_source_gate_name?: string;
   download_bytes?: number;
   download_ms?: number;
   rate_bps?: number;
@@ -251,6 +389,20 @@ export interface NodeItem extends NodeChoice {
   // 近 7 天已收到的用量计数；known 为 false 表示这段时间没有任何上报，不等于零流量
   usage?: { known: boolean; bytes: string; users: number; observed_at: string | null; days: number };
   usage_error?: string;
+  relay_refs?: NodeRelayRef[];
+  relay_exit_id?: number | null;
+  relay_remark?: string | null;
+}
+
+export interface NodeRelayRef {
+  id?: number;
+  node_id?: number;
+  name?: string;
+  node_name?: string;
+  gate_id?: number;
+  gate_name?: string;
+  online?: boolean;
+  gate_online?: boolean;
 }
 
 export interface Cert {
@@ -560,8 +712,41 @@ export const protocolNames: Record<string, string> = {
   anytls: "AnyTLS",
 };
 
-export function nodeStatus(n: NodeItem, _g?: Gate): [string, LampTone, string] {
+export function nodeStatus(n: NodeItem, g?: Gate): [string, Exclude<LampTone, "active">, string] {
+  if (!n.enabled) return ["已停用", "off", n.object_state?.reason || "节点已停用"];
+  if (g && g.status === "revoked") return ["VPS 已撤销", "off", "所属 VPS 身份已撤销"];
+  if ((g && !g.online) || n.object_state?.blocked_by_gate) {
+    return ["VPS 离线", "bad", n.object_state?.reason || "所属 VPS 当前离线，暂无法连接或实测"];
+  }
   return objectStatus(n.object_state);
+}
+
+// isNodeUsable：判断节点当前是否可用；不把超过 5 分钟未测、本机未外测、仅 TCP 通过或近期可达误算作不可用。
+export function isNodeUsable(n: NodeItem, g?: Gate): boolean {
+  if (!n.enabled) return false;
+  if (g && (g.status !== "active" || !g.online)) return false;
+  if (n.object_state?.blocked_by_gate) return false;
+  const st = n.object_state?.status;
+  if (st === "failed" || st === "disabled" || st === "revoked" || st === "unavailable") return false;
+  if (n.readiness?.state === "credentials" || n.readiness?.state === "kernel" || n.readiness?.state === "listener") {
+    return false;
+  }
+  if (st === "ok") return true;
+  if (isRelayNode(n)) {
+    return n.readiness?.state === "ready" || n.application?.state === "applied";
+  }
+  if (st === "partial" || st === "stale" || st === "warning" || st === "pending") {
+    if (
+      n.test?.external === "passed" ||
+      n.test?.tcp?.status === "passed" ||
+      n.test?.status === "passed" ||
+      n.reach?.status === "ok" ||
+      n.readiness?.state === "ready"
+    ) {
+      return n.test?.status !== "failed" && n.reach?.status !== "failed";
+    }
+  }
+  return false;
 }
 
 // relativeTime：「30 秒前」「5 分钟前」；没有时间时为「未知时间」，不当成刚刚。
@@ -576,7 +761,7 @@ export function relativeTime(value?: string | null) {
 }
 
 export interface ExitReference { type: "node" | "chain" | "route"; id: number; name: string; owner?: number; enabled: boolean }
-export interface ExitUse { gate_id: number; name?: string; status: string; reason?: string; verified_at?: string; probe?: ExitProbe }
+export interface ExitUse { id?: number; gate_id: number; name?: string; online?: boolean; status: string; reason?: string; verified_at?: string; probe?: ExitProbe }
 export interface ExitItem extends ExitSpec {
  object_state?: ObjectState;
  has_password?: boolean; has_link?: boolean;
@@ -673,6 +858,7 @@ export interface GateTrafficView {
   state: ObjectState;
   alert: "none" | "warning" | "critical" | "unknown" | string;
   auto_deprioritized: boolean;
+  archived?: boolean;
 }
 
 // ---- 已撤销凭据流量泄漏 ----

@@ -291,6 +291,7 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 			}
 			if ctx.Err() == nil {
 				s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, "", r.Binding, r))
+				s.tasks.note("node-probe-history", s.recordNodeProbeHistory(cleanup, n, r))
 			}
 			_, auditErr := s.Store.Ent.Audit.Create().SetActor(actor).SetAction("node.test").SetTarget("node:" + itoa(id)).SetResult(r.Status).SetIP(ip).
 				SetDetail(map[string]any{"trace_id": ht.ID, "request_id": request, "job_id": r.JobID, "user_id": r.UserID, "link_id": r.LinkID, "location": r.Location, "execution_gate_id": r.ExecutionGateID, "tcp": r.TCP.Status, "udp": r.UDP.Status}).Save(cleanup)
@@ -885,6 +886,42 @@ func classifyProbeSampleOutcome(r nodeTestResult, probeErr error) (stage string,
 	return stage, httpStatus, bytesCount, durationMS, false, why
 }
 
+func (s *Server) recordNodeProbeHistory(ctx context.Context, n *ent.Node, r nodeTestResult) error {
+	if s == nil || s.Store == nil || s.Store.Ent == nil || n == nil || n.GateID <= 0 {
+		return nil
+	}
+	if r.Status != "passed" && r.Status != "failed" && r.Status != "unknown" {
+		return nil
+	}
+	at := r.At.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	create := s.Store.Ent.NodeProbeHistory.Create().
+		SetGateID(n.GateID).
+		SetNodeID(n.ID).
+		SetNodeName(n.Name).
+		SetAt(at).
+		SetStatus(r.Status).
+		SetUDPStatus(r.UDP.Status).
+		SetLocation(r.Location).
+		SetWhy(truncateRunes(safeCheckOutput(r.Why), 500))
+	if r.TCP.LatencyMS > 0 || r.TCP.Status == "passed" {
+		create.SetTCPMs(float64(r.TCP.LatencyMS))
+	}
+	probeBps := r.ProbeBps
+	if probeBps == nil {
+		_, _, probeBps, _, _ = candidateProbeView(&r)
+	}
+	if probeBps != nil && *probeBps > 0 {
+		create.SetProbeBps(*probeBps)
+	}
+	if r.ExecutionGateID > 0 {
+		create.SetExecutionGateID(r.ExecutionGateID)
+	}
+	return create.Exec(ctx)
+}
+
 func (s *Server) recordEdgeProbeSample(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate, r nodeTestResult, probeErr error) error {
 	if s == nil || s.Store == nil || s.Store.Ent == nil || n == nil || c == nil {
 		return nil
@@ -970,6 +1007,7 @@ func (s *Server) probeEdgeCandidate(ctx context.Context, n *ent.Node, c *ent.Edg
 			if sampleErr := s.recordEdgeProbeSample(cleanup, n, c, r, err); sampleErr != nil {
 				slog.Warn("record edge probe sample failed", "node_id", n.ID, "candidate_code", c.Code, "err", safeCheckOutput(sampleErr.Error()))
 			}
+			s.tasks.note("node-probe-history", s.recordNodeProbeHistory(cleanup, n, r))
 		}
 		cancel()
 		if saveErr != nil {
@@ -1178,6 +1216,7 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 				outcome = errors.Join(outcome, err)
 			} else if ctx.Err() == nil {
 				s.tasks.note("observe-path-probes", s.recordPathProbe(cleanup, n, "", r.Binding, r))
+				s.tasks.note("node-probe-history", s.recordNodeProbeHistory(cleanup, n, r))
 			}
 			cancel()
 			body["test"] = r

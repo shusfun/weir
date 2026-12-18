@@ -1,6 +1,7 @@
 // 自更新的进度查询与版本监视。常驻控制台外壳：离开设置页、刷新过页面后，更新完成仍能发现。
 import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../lib/query";
+import { liveRefetch } from "../lib/live";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button, useToast, type Job } from "@weir/ui";
 import { ArrowUpCircle } from "lucide-react";
@@ -44,7 +45,7 @@ export function useUpdateStatus() {
   return useQuery({
     queryKey: updateStatusKey,
     queryFn: async () => parseUpdateStatus(await api("/admin/system/update/status")),
-    refetchInterval: (query) => (query.state.data?.run?.status === "running" || query.state.data?.check.checking ? 1500 : 30_000),
+    refetchInterval: (query) => liveRefetch(query.state.data?.run?.status === "running" || query.state.data?.check.checking ? 1500 : 30_000, 60_000),
     retry: false,
   });
 }

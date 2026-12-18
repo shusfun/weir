@@ -8,15 +8,16 @@ import { api } from "../api";
 import { useRowAction } from "../lib/action";
 import { startEvents } from "../lib/events";
 import { fetchJob, isJobGone, jobGoneText, jobKey, jobRefetch, jobRetry, type Job } from "../lib/jobs";
-import { isLive, pollingNote, useLive } from "../lib/live";
+import { liveRefetch, pollingNote, useLive } from "../lib/live";
 
 export type { Job };
 
 export const size = formatSize;
 
-// listRefetch：事件流连着时任务的变化由它推送，只留 60 秒一次的核对；断开时有任务在跑每秒一次，否则 15 秒。
+// listRefetch：事件流连着时任务的变化由它推送，只留 120 秒一次的校对；断开时有任务在跑按 fast 降级，否则 slow。
 function listRefetch(fast: number, slow: number) {
-  return (query: { state: { data?: Job[] } }) => (isLive() ? 60_000 : (query.state.data ?? []).some((j) => j.status === "running") ? fast : slow);
+  return (query: { state: { data?: Job[] } }) =>
+    liveRefetch((query.state.data ?? []).some((j) => j.status === "running") ? fast : slow, 120_000);
 }
 
 // useJobs 列出某类任务（管理员）。

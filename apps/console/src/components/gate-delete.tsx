@@ -4,10 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, Clock, ShieldOff, Trash2 } from "lucide-react";
 import {
   Badge, Button, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle,
-  Field, Form, Input, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, SectionHeader, TextLink, useConfirm,
+  Field, Form, Input, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, SectionHeader, SlideToConfirm, TextLink, useConfirm,
 } from "@weir/ui";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { useFormAction, useRowAction } from "../lib/action";
 import type { Gate } from "../lib/core";
 import { date } from "../lib/models";
@@ -247,11 +247,15 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
 
   const tombstoneId = result?.tombstone_id;
   const shouldPollTombstone = Boolean(result && result.waiting_confirm && tombstoneId);
+  const tombstoneInterval = useLiveRefetch<TombstoneStatus>(
+    (query) => (query.state.data?.rejected ? false : 2500),
+    15_000,
+  );
   const tombstone = useQuery({
     queryKey: ["gate-tombstone", tombstoneId],
     enabled: shouldPollTombstone,
     queryFn: () => api(`/admin/gates/tombstones/${tombstoneId}`) as Promise<TombstoneStatus>,
-    refetchInterval: (query) => (query.state.data?.rejected ? false : 2500),
+    refetchInterval: tombstoneInterval,
     refetchOnWindowFocus: false,
   });
 
@@ -541,14 +545,21 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
                   />
                 </Field>
               )}
+              <SlideToConfirm
+                tone="danger"
+                disabled={!p || q.isFetching || !nameMatches}
+                busy={action.busy}
+                label={p?.will_revoke ? "向右滑动确认撤销并删除" : "向右滑动确认删除 VPS"}
+                busyLabel="正在删除…"
+                onConfirm={() => {
+                  if (!q.isFetching && nameMatches) void action.submit();
+                }}
+              />
             </div>
 
             <DialogFooter error={action.error}>
               <Button type="button" variant="outline" disabled={action.busy} onClick={finishClose}>取消</Button>
               <Button type="button" variant="outline" disabled={action.busy} busy={q.isFetching} onClick={() => void q.refetch()}>重新预览</Button>
-              <Button type="submit" variant="destructive" disabled={!p || q.isFetching || !nameMatches} busy={action.busy} busyText="正在删除…">
-                {p?.will_revoke ? "确认撤销并删除" : "确认删除"}
-              </Button>
             </DialogFooter>
           </Form>
         )}

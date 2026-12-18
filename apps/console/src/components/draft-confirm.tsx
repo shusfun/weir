@@ -5,7 +5,7 @@
 // 常规修改使用单击确认，危险操作保留 HoldButton 长按确认。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import {
   Badge,
   Button,
@@ -17,7 +17,7 @@ import {
   DialogTitle,
   DraftRecheck,
   FlowBoard,
-  HoldButton,
+  InlineMorph,
   Input,
   Notice,
   PasswordInput,
@@ -26,6 +26,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SlideToConfirm,
   StatusLamp,
   Steps,
   Switch,
@@ -253,11 +254,11 @@ function StepCard({
 
 // 待确认的草稿：事件流连着时 dsh 一提交就收到提醒，不轮询；断开时只在页面可见时每 4 秒查一次。
 export function useDrafts() {
-  const live = useLive();
+  const refetchInterval = useLiveRefetch(4000);
   return useQuery({
     queryKey: ["ai-drafts"],
     queryFn: async () => (await api("/admin/ai/drafts")).drafts as Draft[],
-    refetchInterval: live ? false : 4000,
+    refetchInterval,
     refetchIntervalInBackground: false,
   });
 }
@@ -362,7 +363,7 @@ function DraftOutcome({ outcome, close }: { outcome: Outcome; close: () => void 
       .every((n) => n.readiness?.state === "ready" || n.readiness?.state === "credentials");
   };
   const [settledNow, setSettledNow] = useState(false);
-  const poll = expired || settledNow ? false : 2000;
+  const poll = useLiveRefetch(expired || settledNow ? false : 2000, 30_000);
   const nodes = useQuery({
     queryKey: ["nodes"],
     enabled: watching,
@@ -584,7 +585,7 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
           </Badge>
           {pending > 1 && (
             <Badge variant="soft" tone="warn">
-              还有 {pending - 1} 份待确认
+              还有 <InlineMorph value={pending - 1} /> 份待确认
             </Badge>
           )}
         </DialogTitle>
@@ -639,9 +640,15 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
             放弃
           </Button>
           {isDanger ? (
-            <HoldButton variant="destructive" disabled={busy} onHold={() => decide(true)}>
-              按住确认执行
-            </HoldButton>
+            <SlideToConfirm
+              tone="danger"
+              disabled={busy}
+              busy={busy}
+              label="向右滑动确认执行高危草稿"
+              busyLabel="正在执行…"
+              className="w-full sm:w-[241px]"
+              onConfirm={() => decide(true)}
+            />
           ) : (
             <Button type="button" disabled={busy} busy={busy} busyText="正在执行…" onClick={() => decide(true)}>
               确认执行

@@ -2,13 +2,18 @@ package center
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
+	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 func TestExitCredentialsRequireExplicitAuditedAdminReveal(t *testing.T) {
@@ -94,4 +99,134 @@ func TestExitDirectoryGroupsDeploymentsWithoutMergingConflictingCredentials(t *t
 	if len(groups) != 4 || len(groups[0]["deployments"].([]gin.H)) != 2 || groups[0]["conflict"] != true || groups[1]["conflict"] != true || groups[2]["conflict"] != false || groups[3]["kind"] != "blackhole" {
 		t.Fatalf("directory = %#v", groups)
 	}
+}
+
+func TestExitsExcludeKindNodeAndActiveReferenceFiltering(t *testing.T) {
+	s, admin, entry := setupGate(t)
+	ctx := t.Context()
+	backend := pairFakeGate(t, admin)
+	if code, _ := backend.sendHeartbeat(contracts.Heartbeat{NodeTestVersion: 3, Version: "test", Hostname: "backend", Arch: "amd64"}); code != 200 {
+		t.Fatalf("backend heartbeat = %d", code)
+	}
+	for _, gid := range []int{int(entry.id), int(backend.id)} {
+		if err := s.Store.Tasks.SetCapabilities(ctx, gid, contracts.CapabilityDocument{
+			Protocol: contracts.AgentProtocol, Version: "test", Arch: "amd64",
+			Tasks:          map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion, contracts.ActionChainProbe: 1},
+			ConfigFeatures: map[string]int{contracts.ConfigUoT: 1, contracts.ConfigOutboundBridges: 1, contracts.ConfigFirewall: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	followGateApply(t, s, backend)
+	probeStop, probeDone := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(probeStop); <-probeDone })
+	go func() {
+		defer close(probeDone)
+		for {
+			select {
+			case <-probeStop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			code, body := entry.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{Protocol: contracts.AgentProtocol, ConfigRevision: 0, Resources: contracts.WorkerResources{Concurrency: 1}})
+			if code == 409 {
+				continue
+			}
+			var reply contracts.AgentPollReply
+			if code != 200 || json.Unmarshal(body, &reply) != nil {
+				return
+			}
+			for _, task := range reply.Tasks {
+				_, _ = entry.call("POST", "/api/v1/agent/tasks/"+task.ID+"/result", contracts.TaskUpdate{
+					Attempt:    task.Attempt,
+					LeaseToken: task.LeaseToken,
+					Result:     json.RawMessage(`{"latency_ms":1}`),
+				})
+			}
+		}
+	}()
+
+	relayResp := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(backend.id), "role": "relay", "name": "Relay-A"}, 200)
+	relayID := int(relayResp["id"].(float64))
+	entryResp := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":    int(entry.id),
+		"preset":     "vless-reality",
+		"name":       "Entry-A",
+		"skip_probe": true,
+		"exit":       map[string]any{"kind": "node", "node_id": relayID, "remark": "InitRelayRemark"},
+	}, 200)
+	entryNodeID := int(entryResp["id"].(float64))
+	relayExitID := int(entryResp["exit_id"].(float64))
+
+	// /admin/exits (without gate_id) must exclude kind == "node" from items and directory.
+	exitsList := mustJSON(t, admin, "GET", "/api/v1/admin/exits", nil, 200)
+	for _, raw := range exitsList["items"].([]any) {
+		if raw.(map[string]any)["kind"] == "node" {
+			t.Fatalf("kind=node leaked in /admin/exits items: %v", raw)
+		}
+	}
+	for _, raw := range exitsList["directory"].([]any) {
+		if raw.(map[string]any)["kind"] == "node" {
+			t.Fatalf("kind=node leaked in /admin/exits directory: %v", raw)
+		}
+	}
+
+	// ?gate_id=... must also exclude kind == "node", while direct /admin/exits/:eid and /routes resolve names cleanly.
+	scoped := mustJSON(t, admin, "GET", "/api/v1/admin/exits?gate_id="+itoa(int(entry.id)), nil, 200)
+	for _, raw := range scoped["items"].([]any) {
+		if raw.(map[string]any)["kind"] == "node" {
+			t.Fatalf("kind=node leaked in /admin/exits?gate_id=%d items: %v", entry.id, raw)
+		}
+	}
+	directRelay := mustJSON(t, admin, "GET", "/api/v1/admin/exits/"+itoa(relayExitID), nil, 200)
+	if int(directRelay["id"].(float64)) != relayExitID {
+		t.Fatalf("direct lookup for kind=node exit failed: %v", directRelay)
+	}
+
+	// PATCH /admin/exits/:eid with remark only on kind=node returns 200.
+	patched := mustJSON(t, admin, "PATCH", "/api/v1/admin/exits/"+itoa(relayExitID), map[string]any{"remark": "UpdatedRelayRemark"}, 200)
+	if patched["remark"] != "UpdatedRelayRemark" {
+		t.Fatalf("remark patch failed: %v", patched)
+	}
+	createdRoute := mustJSON(t, admin, "POST", "/api/v1/admin/gates/"+itoa(int(entry.id))+"/routes", map[string]any{
+		"exit_id": relayExitID,
+		"domain":  "example.com",
+		"enabled": true,
+	}, 200)
+	routesList := mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(int(entry.id))+"/routes", nil, 200)
+	routeItems := routesList["items"].([]any)
+	if len(routeItems) != 1 || routeItems[0].(map[string]any)["exit_name"] != "UpdatedRelayRemark" {
+		t.Fatalf("expected route exit_name UpdatedRelayRemark, got %v", routeItems)
+	}
+	mustJSON(t, admin, "DELETE", "/api/v1/admin/gates/"+itoa(int(entry.id))+"/routes/"+itoa(int(createdRoute["id"].(float64))), nil, 204)
+
+	// Active referencingGates / references include entry gate; disabling node or revoking gate filters it out.
+	gates, err := s.referencingGates(ctx, relayExitID)
+	if err != nil || len(gates) != 1 || gates[0] != int(entry.id) {
+		t.Fatalf("expected referencingGates=[%d], got %v err=%v", entry.id, gates, err)
+	}
+	// Check uses[].online & probe_source_gate_name.
+	if err := s.saveLocatedProbe(ctx, exitOwner(relayExitID), "gate", int(entry.id), &exitProbe{OK: true, Mode: "proxy", LatencyMS: 12}); err != nil {
+		t.Fatal(err)
+	}
+	detail := mustJSON(t, admin, "GET", "/api/v1/admin/exits/"+itoa(relayExitID), nil, 200)
+	uses := detail["uses"].([]any)
+	if len(uses) != 1 || uses[0].(map[string]any)["online"] != true || uses[0].(map[string]any)["probe"].(map[string]any)["probe_source_gate_name"] == "" {
+		t.Fatalf("exit usage view missing online or probe_source_gate_name: %v", uses)
+	}
+
+	// Disable entry node -> filtered out from referencingGates & references.
+	s.Store.Ent.Node.UpdateOneID(entryNodeID).SetEnabled(false).ExecX(ctx)
+	gatesAfterDisable, err := s.referencingGates(ctx, relayExitID)
+	if err != nil || len(gatesAfterDisable) != 0 {
+		t.Fatalf("disabled node not filtered from referencingGates: %v err=%v", gatesAfterDisable, err)
+	}
+	// Re-enable node, revoke gate -> filtered out.
+	s.Store.Ent.Node.UpdateOneID(entryNodeID).SetEnabled(true).ExecX(ctx)
+	s.Store.Ent.Gate.UpdateOneID(int(entry.id)).SetStatus(gate.StatusRevoked).ExecX(ctx)
+	gatesAfterRevoke, err := s.referencingGates(ctx, relayExitID)
+	if err != nil || len(gatesAfterRevoke) != 0 {
+		t.Fatalf("revoked gate not filtered from referencingGates: %v err=%v", gatesAfterRevoke, err)
+	}
+	_ = node.FieldEnabled
 }

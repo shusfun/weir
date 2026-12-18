@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	entnode "github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/route"
 	"strconv"
@@ -66,13 +67,59 @@ func (s *Server) listRoutes(c *gin.Context) {
 	if !ok {
 		return
 	}
-	items, err := s.Store.Ent.Route.Query().Where(route.GateIDEQ(g.ID)).Order(ent.Asc(route.FieldPriority), ent.Asc(route.FieldID)).All(c.Request.Context())
+	ctx := c.Request.Context()
+	items, err := s.Store.Ent.Route.Query().Where(route.GateIDEQ(g.ID)).Order(ent.Asc(route.FieldPriority), ent.Asc(route.FieldID)).All(ctx)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	exitIDs := make([]int, 0, len(items))
+	seenExit := map[int]bool{}
+	for _, r := range items {
+		if r.ExitID > 0 && !seenExit[r.ExitID] {
+			seenExit[r.ExitID] = true
+			exitIDs = append(exitIDs, r.ExitID)
+		}
+	}
+	exitNames := map[int]string{}
+	if len(exitIDs) > 0 {
+		exits, exErr := s.Store.Ent.Exit.Query().Where(entexit.IDIn(exitIDs...)).All(ctx)
+		if exErr != nil {
+			failInternal(c, 503, "query_failed", exErr)
+			return
+		}
+		var nodeIDs []int
+		seenNode := map[int]bool{}
+		for _, ex := range exits {
+			if ex.Kind == entexit.KindNode && strings.TrimSpace(ex.Remark) == "" && ex.ExitNodeID != nil && *ex.ExitNodeID > 0 && !seenNode[*ex.ExitNodeID] {
+				seenNode[*ex.ExitNodeID] = true
+				nodeIDs = append(nodeIDs, *ex.ExitNodeID)
+			}
+		}
+		nodeNames := map[int]string{}
+		if len(nodeIDs) > 0 {
+			nodes, nErr := s.Store.Ent.Node.Query().Where(entnode.IDIn(nodeIDs...)).Select(entnode.FieldID, entnode.FieldName).All(ctx)
+			if nErr != nil {
+				failInternal(c, 503, "query_failed", nErr)
+				return
+			}
+			for _, n := range nodes {
+				nodeNames[n.ID] = n.Name
+			}
+		}
+		for _, ex := range exits {
+			name := strings.TrimSpace(ex.Remark)
+			if name == "" && ex.Kind == entexit.KindNode && ex.ExitNodeID != nil {
+				name = strings.TrimSpace(nodeNames[*ex.ExitNodeID])
+			}
+			if name == "" {
+				name = exitKindLabel(string(ex.Kind))
+			}
+			exitNames[ex.ID] = name
+		}
+	}
 	out := make([]gin.H, 0, len(items))
-	usage, err := s.ruleUsageViews(c.Request.Context(), g, items, time.Now().UTC())
+	usage, err := s.ruleUsageViews(ctx, g, items, time.Now().UTC())
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
@@ -80,6 +127,9 @@ func (s *Server) listRoutes(c *gin.Context) {
 	for _, r := range items {
 		v := routeView(r)
 		v["usage"] = usage[r.ID]
+		if name := exitNames[r.ExitID]; name != "" {
+			v["exit_name"] = name
+		}
 		out = append(out, v)
 	}
 	c.JSON(200, gin.H{"items": out})

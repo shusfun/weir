@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Badge, Button, Card, CardContent, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, Notice, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirm } from "@weir/ui";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { bytes, date } from "../lib/models";
@@ -23,7 +23,8 @@ interface Candidates {
 export function DomainCandidates({ gateId, defaultUserId }: { gateId?: number; defaultUserId?: number }) {
   const [showIgnored, setShowIgnored] = useState(false);
   const dialog = useStringDialogParam("domain");
-  const q = useQuery({ queryKey: ["domain-candidates", gateId], queryFn: () => api(`/admin/domain-candidates${gateId ? `?gate=${gateId}` : ""}`) as Promise<Candidates>, refetchInterval: 30000 });
+  const candInterval = useLiveRefetch(30_000, 120_000);
+  const q = useQuery({ queryKey: ["domain-candidates", gateId], queryFn: () => api(`/admin/domain-candidates${gateId ? `?gate=${gateId}` : ""}`) as Promise<Candidates>, refetchInterval: candInterval });
   const selected = useQuery({ queryKey: ["domain-candidate", dialog.value, gateId], queryFn: () => api(`/admin/domain-candidates?domain=${encodeURIComponent(dialog.value!)}${gateId ? `&gate=${gateId}` : ""}`) as Promise<Candidates>, enabled: !!dialog.value });
   const items = q.data?.items.filter(d => showIgnored || !d.ignored) ?? [];
   return <section className="stack" data-tour="domain-candidates">

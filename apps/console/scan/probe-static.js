@@ -152,8 +152,8 @@ S.checkMotion = (scope, tok, col) => {
       if (!d || p === "none") return;
       // The reduced motion stylesheet keeps completion events at 1ms.
       if (reduced && d <= 1) return;
-      // 豁免：折叠区面板按 Base UI 的 --collapsible-panel-height 过渡 height，内容高度未知只能这样展开（design.html#console-visual）
-      if (p === "height" && el.matches("[data-slot=collapsible-panel]")) return;
+      // 豁免：折叠区面板按 Base UI 的 --collapsible-panel-height 过渡 height 或 grid-template-rows，内容高度未知只能这样展开（design.html#console-visual）
+      if ((p === "height" || p === "grid-template-rows") && el.matches("[data-slot=collapsible-panel]")) return;
       if (layoutProps.has(p)) col.add("motion", el, "transition-property", p, "只过渡 transform / opacity / 颜色");
       if (!durOk(d)) col.add("motion", el, "transition-duration", `${p} ${d}ms`, durList);
     });

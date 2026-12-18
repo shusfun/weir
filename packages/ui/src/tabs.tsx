@@ -1,9 +1,30 @@
-// Weir 页内标签：底部细分隔线，选中项下沿为主色。按下缩小并叠填充色（.weir-press），只过渡颜色与缩放，不移动指示器。
+// Weir 页内标签：底部（或垂直左侧）细分隔线 + 连续弹性滑动指示条；lite 档直接切位。
+// 交互参考 LeiBox / Base UI Tabs Indicator，实现为自写。
+import { createContext, useContext, useRef } from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
+import { useSlidingIndicator } from "./sliding-indicator";
 
-function Tabs({ className, ...props }: TabsPrimitive.Root.Props) {
-  return <TabsPrimitive.Root data-slot="tabs" className={cn("flex min-w-0 flex-col gap-4", className)} {...props} />;
+const TabsContext = createContext<{ orientation: "horizontal" | "vertical"; value?: TabsPrimitive.Tab.Value }>({
+  orientation: "horizontal",
+});
+
+function Tabs({ className, orientation = "horizontal", value, ...props }: TabsPrimitive.Root.Props) {
+  return (
+    <TabsContext.Provider value={{ orientation, value }}>
+      <TabsPrimitive.Root
+        data-slot="tabs"
+        orientation={orientation}
+        value={value}
+        className={cn(
+          "flex min-w-0 gap-4",
+          orientation === "vertical" ? "flex-row items-start" : "flex-col",
+          className,
+        )}
+        {...props}
+      />
+    </TabsContext.Provider>
+  );
 }
 
 // 标签条与标签项的样式同时导出：路由型标签（每项是一个链接）复用同一外观，不另写一套 CSS。
@@ -12,8 +33,31 @@ function Tabs({ className, ...props }: TabsPrimitive.Root.Props) {
 export const tabListClass =
   "weir-tabs-list flex min-w-0 items-end overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--weir-line-soft)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
 
-function TabsList({ className, ...props }: TabsPrimitive.List.Props) {
-  return <TabsPrimitive.List data-slot="tabs-list" className={cn(tabListClass, className)} {...props} />;
+function TabsList({ className, children, ...props }: TabsPrimitive.List.Props) {
+  const { orientation, value } = useContext(TabsContext);
+  const listRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const hasIndicator = useSlidingIndicator({
+    containerRef: listRef,
+    indicatorRef,
+    activeSelector: "[aria-selected='true'], [aria-current='page']",
+    mode: "bar",
+    orientation,
+    triggerKey: value,
+  });
+
+  return (
+    <TabsPrimitive.List
+      ref={listRef}
+      data-slot="tabs-list"
+      data-has-indicator={hasIndicator ? "true" : undefined}
+      className={cn(tabListClass, className)}
+      {...props}
+    >
+      {children}
+      <span ref={indicatorRef} aria-hidden className="weir-tabs-indicator" style={{ opacity: 0 }} />
+    </TabsPrimitive.List>
+  );
 }
 
 export const tabTriggerClass =
@@ -30,7 +74,7 @@ function TabsPanel({ className, ...props }: TabsPrimitive.Panel.Props) {
     <TabsPrimitive.Panel
       data-slot="tabs-panel"
       data-tour="tab-panel"
-      className={cn("min-w-0 rounded-[var(--weir-radius-sm)] focus-visible:outline-offset-[-2px]", className)}
+      className={cn("min-w-0 flex-1 rounded-[var(--weir-radius-sm)] focus-visible:outline-offset-[-2px]", className)}
       {...props}
     />
   );

@@ -65,10 +65,24 @@ func validHeartbeatHost(h *contracts.HostSample, now time.Time) bool {
 	finite := func(v *float64, max float64) bool {
 		return v == nil || !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v >= 0 && *v <= max
 	}
-	if !finite(h.CPUPercent, 100) || !finite(h.Load1, 100000) {
+	if !finite(h.CPUPercent, 100) || !finite(h.Load1, 100000) || !finite(h.Load5, 100000) || !finite(h.Load15, 100000) ||
+		!finite(h.NetRxBps, 1e14) || !finite(h.NetTxBps, 1e14) {
 		return false
 	}
-	for _, v := range []*uint64{h.MemTotal, h.MemUsed, h.DiskTotal, h.DiskUsed} {
+	if h.CPUCores != nil && (*h.CPUCores < 0 || *h.CPUCores > 65536) {
+		return false
+	}
+	for _, s := range []*string{h.CPUModel, h.Virtualization, h.OSName, h.KernelVersion} {
+		if s != nil && len(*s) > 255 {
+			return false
+		}
+	}
+	for _, v := range []*int{h.TCPConns, h.UDPConns} {
+		if v != nil && (*v < 0 || *v > 10_000_000) {
+			return false
+		}
+	}
+	for _, v := range []*uint64{h.MemTotal, h.MemUsed, h.SwapTotal, h.SwapUsed, h.DiskTotal, h.DiskUsed} {
 		if v != nil && *v > math.MaxInt64 {
 			return false
 		}
@@ -76,7 +90,13 @@ func validHeartbeatHost(h *contracts.HostSample, now time.Time) bool {
 	if h.MemUsed != nil && h.MemTotal != nil && *h.MemUsed > *h.MemTotal {
 		return false
 	}
+	if h.SwapUsed != nil && h.SwapTotal != nil && *h.SwapUsed > *h.SwapTotal {
+		return false
+	}
 	if h.DiskUsed != nil && h.DiskTotal != nil && *h.DiskUsed > *h.DiskTotal {
+		return false
+	}
+	if h.Health != nil && !finite(h.Health.CPUSteal, 100) {
 		return false
 	}
 	for name, p := range h.Processes {
@@ -197,8 +217,16 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		failInternal(c, 503, "save_failed", err)
 		return
 	}
+	for _, ev := range h.KernelEvents {
+		if ev.Kind == "crash" || ev.Kind == "recover" {
+			s.notifyConsole("gate", itoa(g.ID))
+			s.notifyConsole("notices", "")
+			break
+		}
+	}
 	now := time.Now().UTC()
 	reply := contracts.HeartbeatReply{HeartbeatProtocol: contracts.HeartbeatProtocol, ConfigRevision: g.ConfigRevision}
+	var telemetryToPublish *gateTelemetry
 	err := s.Store.Lock.Do(ctx, "gate-heartbeat:"+itoa(g.ID), func(ctx context.Context) error {
 		observed, err := s.Store.GateObservation(ctx, g.ID)
 		if err != nil {
@@ -207,13 +235,22 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		if observed == nil {
 			observed = &store.GateObservation{}
 		}
+		wasOffline := (!observed.SeenAt.IsZero() && now.Sub(observed.SeenAt) >= 90*time.Second) ||
+			(observed.SeenAt.IsZero() && g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) >= 90*time.Second)
 		if !h.Full && observed.Digest != h.Digest {
 			reply.NeedFull = true
 			// Receipt proves liveness, but does not acknowledge a missing snapshot.
 			observed.SeenAt = now
-			return s.Store.SetGateObservation(ctx, g.ID, *observed)
+			if err := s.Store.SetGateObservation(ctx, g.ID, *observed); err != nil {
+				return err
+			}
+			if wasOffline {
+				s.notifyConsole("gate", itoa(g.ID))
+			}
+			return nil
 		}
 		first := g.LastSeenAt == nil
+		snapshotChanged := false
 		if h.Full {
 			g, err = s.Store.Ent.Gate.Get(ctx, g.ID)
 			if err != nil {
@@ -224,6 +261,7 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 			if err != nil {
 				return err
 			}
+			snapshotChanged = changed
 			if g.PublicHost == "" {
 				ip := publicAddress(c.ClientIP())
 				// 同机 Gate 经回环配对；只对直接回环请求读取中心网卡，
@@ -260,6 +298,7 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 					return err
 				}
 				if g.ConfigRevision != before {
+					snapshotChanged = true
 					s.waiters.notify(g.ID)
 					_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(g.ID))
 				}
@@ -281,12 +320,23 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 			if err = s.recordGateNetwork(ctx, g.ID, h.Host, now); err != nil {
 				return err
 			}
+			tel := buildGateTelemetry(g.ID, h.Host, now, nil)
+			if settings, usage, tErr := readGateTraffic(ctx, s.Store.Ent, g.ID); tErr == nil {
+				start, _ := networkPeriod(now, settings.ResetDay)
+				if usage.Start.Equal(start) && !usage.ObservedAt.IsZero() {
+					if used := billedNetworkBytes(settings, usage); used <= math.MaxInt64 {
+						v := int64(used)
+						tel.TrafficUsed = &v
+					}
+				}
+			}
+			telemetryToPublish = &tel
 		}
 		observed.SeenAt = now
 		if err = s.Store.SetGateObservation(ctx, g.ID, *observed); err != nil {
 			return err
 		}
-		if first {
+		if first || wasOffline || snapshotChanged {
 			s.notifyConsole("gate", itoa(g.ID))
 		}
 		reply.Digest = h.Digest
@@ -296,6 +346,9 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 	if err != nil {
 		failInternal(c, 503, "heartbeat_unavailable", err)
 		return
+	}
+	if telemetryToPublish != nil {
+		s.publishGateTelemetry(*telemetryToPublish)
 	}
 	if g.AppliedRevision > 0 {
 		s.tasks.note("tombstone-applied", s.markTombstonesApplied(ctx, g.ID, g.AppliedRevision, now))
@@ -323,10 +376,58 @@ func (s *Server) CheckpointOfflineGates(ctx context.Context, now time.Time) erro
 		if observed == nil || now.Sub(observed.SeenAt) < 90*time.Second {
 			continue
 		}
-		if _, err = s.Store.Ent.Gate.Update().Where(gate.IDEQ(g.ID), gate.Or(gate.LastSeenAtIsNil(), gate.LastSeenAtLT(observed.SeenAt))).SetLastSeenAt(observed.SeenAt).Save(ctx); err != nil {
+		updated, err := s.Store.Ent.Gate.Update().Where(gate.IDEQ(g.ID), gate.Or(gate.LastSeenAtIsNil(), gate.LastSeenAtLT(observed.SeenAt))).SetLastSeenAt(observed.SeenAt).Save(ctx)
+		if err != nil {
 			return err
+		}
+		if updated > 0 {
+			s.notifyConsole("gate", itoa(g.ID))
+			s.notifyConsole("sync", "")
 		}
 		s.triggerOps(ctx, g.ID, "gate.offline", "VPS 超过 90 秒没有心跳，最后一次在 "+observed.SeenAt.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+func buildGateTelemetry(gid int, h *contracts.HostSample, now time.Time, trafficUsed *int64) gateTelemetry {
+	tel := gateTelemetry{
+		GateID:      gid,
+		Online:      true,
+		LastSeenAt:  now,
+		CPU:         h.CPUPercent,
+		Load1:       h.Load1,
+		NetRxBps:    h.NetRxBps,
+		NetTxBps:    h.NetTxBps,
+		TCPConns:    h.TCPConns,
+		UDPConns:    h.UDPConns,
+		TrafficUsed: trafficUsed,
+	}
+	if h.MemUsed != nil {
+		v := int64(*h.MemUsed)
+		tel.MemUsed = &v
+	}
+	if h.MemTotal != nil {
+		v := int64(*h.MemTotal)
+		tel.MemTotal = &v
+	}
+	if h.SwapUsed != nil {
+		v := int64(*h.SwapUsed)
+		tel.SwapUsed = &v
+	}
+	if h.SwapTotal != nil {
+		v := int64(*h.SwapTotal)
+		tel.SwapTotal = &v
+	}
+	if h.DiskUsed != nil {
+		v := int64(*h.DiskUsed)
+		tel.DiskUsed = &v
+	}
+	if h.DiskTotal != nil {
+		v := int64(*h.DiskTotal)
+		tel.DiskTotal = &v
+	}
+	if h.Health != nil {
+		tel.CPUSteal = h.Health.CPUSteal
+	}
+	return tel
 }

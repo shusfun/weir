@@ -100,7 +100,11 @@ func TestProcessHistoryAggregationExpiryAndRetention(t *testing.T) {
 	if p.CPUPercent != nil || p.MemoryRSS != nil || p.State != "unknown" {
 		t.Fatalf("stale=%+v", p)
 	}
-	old, err := s.Store.Ent.Sample.Create().SetScope(sample.ScopeCenter).SetSubjectID(1).SetAt(now.Add(-26 * time.Hour)).Save(ctx)
+	withinDetail, err := s.Store.Ent.Sample.Create().SetScope(sample.ScopeCenter).SetSubjectID(1).SetAt(now.Add(-26 * time.Hour)).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.Store.Ent.Sample.Create().SetScope(sample.ScopeCenter).SetSubjectID(1).SetAt(now.Add(-8 * 24 * time.Hour)).Save(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +114,10 @@ func TestProcessHistoryAggregationExpiryAndRetention(t *testing.T) {
 	if ok, _ := s.Store.Ent.Sample.Query().Where(sample.IDEQ(old.ID)).Exist(ctx); ok {
 		t.Fatal("expired center observation survived cleanup")
 	}
-	if count, _ := s.Store.Ent.Sample.Query().Where(sample.ScopeEQ(sample.ScopeCenter)).Count(ctx); count != 3 {
+	if ok, _ := s.Store.Ent.Sample.Query().Where(sample.IDEQ(withinDetail.ID)).Exist(ctx); !ok {
+		t.Fatal("26h observation within 7d detail retention was removed early")
+	}
+	if count, _ := s.Store.Ent.Sample.Query().Where(sample.ScopeEQ(sample.ScopeCenter)).Count(ctx); count != 4 {
 		t.Fatalf("recent observations=%d", count)
 	}
 }

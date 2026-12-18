@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -100,5 +103,85 @@ func TestMeterRecordsRate(t *testing.T) {
 	r := v["ranking"].([]any)[0].(map[string]any)["rate"].(map[string]any)
 	if r["from"] != "self" || r["minutes"].(float64) != 1 {
 		t.Fatalf("proxy ranking rate = %v", r)
+	}
+}
+
+func TestRateHistoryEndpointAndArchiveFallback(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+	gid := int(g.id)
+	now := time.Now().UTC()
+	hourAt := now.Truncate(time.Hour).Add(-time.Hour)
+	day := now.Format("2006-01-02")
+
+	s.Store.Ent.RateHourlyRollup.Create().
+		SetGateID(gid).SetNodeID(51).SetChainID(0).SetBucketAt(hourAt).SetNodeName("fallback-node").
+		SetP50Bps(1000).SetP90Bps(2000).SetMaxBps(3000).SetValidMinutes(5).SetTotalBytes(1024).
+		ExecX(ctx)
+	s.Store.Ent.RateDailyRollup.Create().
+		SetGateID(gid).SetNodeID(51).SetChainID(0).SetDay(day).SetNodeName("fallback-node").
+		SetP50Bps(1100).SetP90Bps(2100).SetPeakP90Bps(2500).SetMaxBps(3200).SetValidMinutes(12).SetTotalBytes(4096).
+		ExecX(ctx)
+	s.Store.Ent.NodeProbeHistory.Create().
+		SetGateID(gid).SetNodeID(51).SetNodeName("fallback-node").SetAt(now.Add(-10 * time.Minute)).
+		SetStatus("passed").SetTCPMs(25).SetUDPStatus("passed").SetProbeBps(500000).SetLocation("gate").SetExecutionGateID(gid).
+		ExecX(ctx)
+
+	mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(gid)+"/rates?range=1h", nil, 400)
+	mustJSON(t, admin, "GET", "/api/v1/admin/gates/99999/rates?range=7d", nil, 404)
+
+	r7 := mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(gid)+"/rates?range=7d", nil, 200)
+	if r7["granularity"] != "hour" || r7["archived"] != false || len(r7["series"].([]any)) != 1 || len(r7["probes"].([]any)) != 1 {
+		t.Fatalf("unexpected 7d rates: %v", r7)
+	}
+	r90 := mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(gid)+"/rates?range=90d", nil, 200)
+	if r90["granularity"] != "day" {
+		t.Fatalf("unexpected 90d granularity: %v", r90)
+	}
+	pt90 := r90["series"].([]any)[0].(map[string]any)["points"].([]any)[0].(map[string]any)
+	if pt90["peak_p90_bps"] != float64(2500) {
+		t.Fatalf("missing peak_p90_bps in 90d rates: %v", pt90)
+	}
+
+	// Archived Gate with NodeNamesJSON fallback.
+	archID := 606
+	s.Store.Ent.GateArchive.Create().
+		SetGateID(archID).SetName("arch-rate").SetRole("worker").
+		SetNodeNamesJSON(map[string]string{"node:88": "archived-hk"}).
+		SetCreatedAt(now.Add(-24 * time.Hour)).SetDeletedAt(now).ExecX(ctx)
+	s.Store.Ent.RateHourlyRollup.Create().
+		SetGateID(archID).SetNodeID(88).SetChainID(0).SetBucketAt(hourAt).
+		SetP50Bps(500).SetP90Bps(900).SetMaxBps(1200).ExecX(ctx)
+	archRates := mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(archID)+"/rates?range=30d", nil, 200)
+	if archRates["archived"] != true {
+		t.Fatalf("expected archived=true, got %v", archRates)
+	}
+	sr := archRates["series"].([]any)[0].(map[string]any)
+	if sr["node_name"] != "archived-hk" {
+		t.Fatalf("expected node_name from GateArchive, got %v", sr)
+	}
+}
+
+func TestProbeHistoryRecordedOnNodeProbe(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+	nResp := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)
+	n := s.Store.Ent.Node.Query().Where(node.IDEQ(int(nResp["id"].(float64)))).OnlyX(ctx)
+	bps := 250000.0
+	res := nodeTestResult{
+		Status:          "passed",
+		At:              time.Now().UTC(),
+		Location:        "gate",
+		ExecutionGateID: int(g.id),
+		TCP:             nodeprobe.Check{Status: "passed", LatencyMS: 18},
+		UDP:             nodeprobe.Check{Status: "passed"},
+		ProbeBps:        &bps,
+	}
+	if err := s.recordNodeProbeHistory(ctx, n, res); err != nil {
+		t.Fatal(err)
+	}
+	rows := s.Store.Ent.NodeProbeHistory.Query().Where(nodeprobehistory.GateIDEQ(int(g.id)), nodeprobehistory.NodeIDEQ(n.ID)).AllX(ctx)
+	if len(rows) != 1 || rows[0].Status != "passed" || rows[0].TCPMs == nil || *rows[0].TCPMs != 18 || rows[0].ProbeBps == nil || *rows[0].ProbeBps != bps {
+		t.Fatalf("probe history mismatch: %+v", rows)
 	}
 }

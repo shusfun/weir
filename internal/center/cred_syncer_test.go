@@ -59,3 +59,28 @@ func TestCredSyncerCoalesces(t *testing.T) {
 		t.Fatal("syncer goroutine leaked after stop")
 	}
 }
+
+func TestSyncStatusOnlineOfflinePendingSplit(t *testing.T) {
+	s, admin, onlineGate := setupGate(t)
+	ctx := t.Context()
+	offlineGate := pairFakeGate(t, admin)
+
+	// Mark onlineGate pending & online; offlineGate pending & offline; plus a failed active online gate.
+	s.Store.Ent.Gate.UpdateOneID(int(onlineGate.id)).SetConfigRevision(3).SetAppliedRevision(1).SetFailedRevision(3).ExecX(ctx)
+	s.Store.Ent.Gate.UpdateOneID(int(offlineGate.id)).SetConfigRevision(2).SetAppliedRevision(0).SetLastSeenAt(time.Now().UTC().Add(-5 * time.Minute)).ExecX(ctx)
+
+	st := mustJSON(t, admin, "GET", "/api/v1/admin/sync-status", nil, 200)
+	if st["gates_pending"] != float64(1) {
+		t.Fatalf("expected gates_pending=1 (online only), got %v", st)
+	}
+	if st["gates_offline_pending"] != float64(1) {
+		t.Fatalf("expected gates_offline_pending=1, got %v", st)
+	}
+	if st["gates_failed"] != float64(1) {
+		t.Fatalf("expected gates_failed=1, got %v", st)
+	}
+	offlineList := st["offline_pending_gates"].([]any)
+	if len(offlineList) != 1 || offlineList[0].(map[string]any)["id"] != float64(offlineGate.id) {
+		t.Fatalf("offline_pending_gates mismatch: %v", offlineList)
+	}
+}

@@ -29,6 +29,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/route"
+	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
 	"github.com/shusfun/weir/internal/store/ent/workerattempt"
@@ -84,6 +85,7 @@ type gateDeletePlan struct {
 	UninstallCommand                                                         string             `json:"uninstall_command"`
 	Notes                                                                    []string           `json:"notes"`
 	gate                                                                     *ent.Gate
+	place                                                                    geoPlace
 	taskIDs                                                                  []string
 	subscriptionSettings                                                     *ent.Setting
 	certificates                                                             []*ent.Certificate
@@ -466,6 +468,14 @@ func (s *Server) deleteGate(c *gin.Context) {
 						if err != nil {
 							return err
 						}
+						if err = s.flushGateRollups(ctx, gid, time.Now().UTC()); err != nil {
+							return err
+						}
+						gateRow, err := s.Store.Ent.Gate.Get(ctx, gid)
+						if err != nil {
+							return err
+						}
+						place := s.locate(ctx, gateRow.PublicHost)
 						tx, err := s.Store.Ent.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 						if err != nil {
 							return err
@@ -475,6 +485,7 @@ func (s *Server) deleteGate(c *gin.Context) {
 						if err != nil {
 							return err
 						}
+						plan.place = place
 						if plan.RequireConfirmName && (req.ConfirmName == nil || *req.ConfirmName != plan.Gate.Name) {
 							return errGateDeleteName
 						}
@@ -523,6 +534,10 @@ func (s *Server) deleteGate(c *gin.Context) {
 			warnings = append(warnings, "配置已更新，等待 VPS 下次轮询领取")
 		}
 	}
+	s.notifyConsole("gate", itoa(gid))
+	s.notifyConsole("exits", "")
+	s.notifyConsole("notices", "")
+	s.notifyConsole("sync", "")
 	if plan.WillStopLaya {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		mode, _ := plan.laya.Value["mode"].(string)
@@ -554,7 +569,31 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 	// A retained identity tombstone distinguishes an explicit deletion from a
 	// database outage. The old device must still receive a revocation response.
 	at := time.Now().UTC()
-	err := tx.Resource.Create().SetKind(deletedGateKind).SetKey(itoa(gid)).SetData(map[string]any{
+	nodeRows, err := tx.Node.Query().Where(node.GateIDEQ(gid)).All(ctx)
+	if err != nil {
+		return err
+	}
+	nodeNames := make(map[string]string, len(nodeRows))
+	for _, n := range nodeRows {
+		nodeNames["node:"+itoa(n.ID)] = n.Name
+	}
+	for _, ch := range p.Chains {
+		nodeNames["chain:"+itoa(ch.ID)] = ch.Name
+	}
+	g := p.gate
+	asset := map[string]any{"expires_at": g.ExpiresAt, "provider_name": g.ProviderName, "provider_url": g.ProviderURL, "renewal_cycle": g.RenewalCycle, "renewal_amount_minor": g.RenewalAmountMinor, "renewal_currency": g.RenewalCurrency, "billing_note": g.BillingNote}
+	placeJSON := map[string]any{}
+	if raw, marshalErr := json.Marshal(p.place); marshalErr == nil {
+		_ = json.Unmarshal(raw, &placeJSON)
+	}
+	archive := tx.GateArchive.Create().SetGateID(gid).SetName(g.Name).SetRole(string(g.Role)).SetHostname(g.Hostname).SetPublicHost(g.PublicHost).SetArch(g.Arch).SetVersion(g.Version).SetNodeNamesJSON(nodeNames).SetAssetJSON(asset).SetCreatedAt(g.CreatedAt).SetDeletedAt(at)
+	if len(placeJSON) > 0 {
+		archive.SetPlaceJSON(placeJSON)
+	}
+	if err := archive.Exec(ctx); err != nil {
+		return err
+	}
+	err = tx.Resource.Create().SetKind(deletedGateKind).SetKey(itoa(gid)).SetData(map[string]any{
 		"gate_id": gid, "name": p.Gate.Name, "center": p.gate.CenterURL, "public_key": p.gate.PublicKey,
 		"revoked_at": at, "trace_id": taskTrace(ctx),
 	}).Exec(ctx)
@@ -692,13 +731,13 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 	if _, err := tx.RateSample.Delete().Where(ratesample.Or(ratesample.NodeIDIn(p.nodeIDs...), ratesample.ChainIDIn(p.chainIDs...))).Exec(ctx); err != nil {
 		return err
 	}
+	if _, err := tx.Sample.Delete().Where(sample.ScopeEQ(sample.ScopeGate), sample.SubjectIDEQ(gid)).Exec(ctx); err != nil {
+		return err
+	}
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(gateTrafficKind, gateTrafficConfigKind), resource.KeyEQ(itoa(gid))).Exec(ctx); err != nil {
 		return err
 	}
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(credTombstoneKind, trafficLeakKind), resource.Or(resource.OwnerIDEQ(gid), resource.KeyHasPrefix(itoa(gid)+":"))).Exec(ctx); err != nil {
-		return err
-	}
-	if _, err := tx.Resource.Delete().Where(resource.KindEQ(gateTrafficDailyKind), resource.Or(resource.OwnerIDEQ(gid), resource.KeyHasSuffix(":"+itoa(gid)))).Exec(ctx); err != nil {
 		return err
 	}
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(ruleMeterKind, ruleDailyKind, domainDailyKind, domainBaselineKind, domainCoverageKind, browserConfigKind, browserSessionKind, exitRevokeKind), resource.OwnerIDEQ(gid)).Exec(ctx); err != nil {

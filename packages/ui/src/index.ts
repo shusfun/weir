@@ -84,10 +84,18 @@ export * from "./metric-strip";
 export * from "./health-list";
 export * from "./motion-tier";
 export * from "./board";
+export * from "./stacked-tags";
+export * from "./slide-to-confirm";
+export * from "./otp-input";
+export * from "./border-beam";
+export * from "./resizable-split";
+export * from "./bouncy-group";
+export * from "./orbit-not-found";
 
 export { TrafficUsage, TrafficRing, trafficReading, type TrafficUsageProps } from "./traffic-usage";
 
 export { OverlayBody, ActionGroup } from "./overlay-layout";
 
-export { ThemeIcon } from "./theme-icon";
+export { ThemeIcon, ThemeToggle, type ThemeMode, type ThemeToggleProps } from "./theme-icon";
 export { PrivacyEyeIcon, type PrivacyEyeIconProps } from "./privacy-icon";
+export { Tooltip, TooltipProvider, type TooltipProps } from "./tooltip";

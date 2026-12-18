@@ -147,6 +147,13 @@ func (s *Server) agentState(c *gin.Context) {
 			failInternal(c, 500, "save_failed", err)
 			return
 		}
+		for _, ev := range st.Apply.Events {
+			if ev.Kind == "crash" || ev.Kind == "recover" {
+				s.notifyConsole("gate", itoa(g.ID))
+				s.notifyConsole("notices", "")
+				break
+			}
+		}
 	}
 	// 纯记账回执（ApplyUnchanged）没有改动内核配置，不写入配置应用审计，避免 30 秒周期刷屏。
 	if advanced || st.FailedRevision > 0 || st.ConflictPort > 0 || (st.Apply != nil && st.Apply.Mode != "" && st.Apply.Mode != contracts.ApplyUnchanged) {
@@ -164,6 +171,10 @@ func (s *Server) agentState(c *gin.Context) {
 		}
 		_, recordErr := s.Store.Ent.Audit.Create().SetAction("gate.config.apply").SetTarget(itoa(g.ID)).SetResult(result).SetDetail(detail).Save(ctx)
 		s.tasks.note("gate-config-record", recordErr)
+	}
+	if advanced || st.FailedRevision > 0 || st.ConflictPort > 0 || st.CertSynced {
+		s.notifyConsole("gate", itoa(g.ID))
+		s.notifyConsole("sync", "")
 	}
 	c.JSON(200, gin.H{"ok": true})
 }

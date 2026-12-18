@@ -653,6 +653,143 @@ var (
 			},
 		},
 	}
+	// GateArchivesColumns holds the columns for the "gate_archives" table.
+	GateArchivesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt, Unique: true},
+		{Name: "name", Type: field.TypeString},
+		{Name: "role", Type: field.TypeString},
+		{Name: "hostname", Type: field.TypeString, Default: ""},
+		{Name: "public_host", Type: field.TypeString, Default: ""},
+		{Name: "arch", Type: field.TypeString, Default: ""},
+		{Name: "version", Type: field.TypeString, Default: ""},
+		{Name: "place_json", Type: field.TypeJSON, Nullable: true},
+		{Name: "node_names_json", Type: field.TypeJSON, Nullable: true},
+		{Name: "asset_json", Type: field.TypeJSON, Nullable: true},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "deleted_at", Type: field.TypeTime},
+	}
+	// GateArchivesTable holds the schema information for the "gate_archives" table.
+	GateArchivesTable = &schema.Table{
+		Name:       "gate_archives",
+		Columns:    GateArchivesColumns,
+		PrimaryKey: []*schema.Column{GateArchivesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "gatearchive_deleted_at",
+				Unique:  false,
+				Columns: []*schema.Column{GateArchivesColumns[12]},
+			},
+		},
+	}
+	// GateDailyRollupsColumns holds the columns for the "gate_daily_rollups" table.
+	GateDailyRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "day", Type: field.TypeString, Size: 10},
+		{Name: "cpu_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "cpu_max", Type: field.TypeFloat64, Nullable: true},
+		{Name: "mem_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "mem_max", Type: field.TypeFloat64, Nullable: true},
+		{Name: "disk_max", Type: field.TypeFloat64, Nullable: true},
+		{Name: "load1_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "steal_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "rx_bps_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "tx_bps_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "sample_count", Type: field.TypeInt, Default: 0},
+		{Name: "online_minutes", Type: field.TypeInt, Default: 0},
+		{Name: "uptime_pct", Type: field.TypeFloat64, Nullable: true},
+		{Name: "rx_bytes", Type: field.TypeInt64, Default: 0},
+		{Name: "tx_bytes", Type: field.TypeInt64, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// GateDailyRollupsTable holds the schema information for the "gate_daily_rollups" table.
+	GateDailyRollupsTable = &schema.Table{
+		Name:       "gate_daily_rollups",
+		Columns:    GateDailyRollupsColumns,
+		PrimaryKey: []*schema.Column{GateDailyRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "gatedailyrollup_gate_id_day",
+				Unique:  true,
+				Columns: []*schema.Column{GateDailyRollupsColumns[1], GateDailyRollupsColumns[2]},
+			},
+			{
+				Name:    "gatedailyrollup_day",
+				Unique:  false,
+				Columns: []*schema.Column{GateDailyRollupsColumns[2]},
+			},
+		},
+	}
+	// GateEventRecordsColumns holds the columns for the "gate_event_records" table.
+	GateEventRecordsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "at", Type: field.TypeTime},
+		{Name: "kernel", Type: field.TypeString},
+		{Name: "event", Type: field.TypeString},
+		{Name: "revision", Type: field.TypeInt64, Default: 0},
+		{Name: "pid", Type: field.TypeInt, Nullable: true},
+		{Name: "disconnects", Type: field.TypeInt, Nullable: true},
+		{Name: "reason", Type: field.TypeString, Default: ""},
+		{Name: "trace_id", Type: field.TypeString, Default: ""},
+		{Name: "detail", Type: field.TypeString, Default: ""},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// GateEventRecordsTable holds the schema information for the "gate_event_records" table.
+	GateEventRecordsTable = &schema.Table{
+		Name:       "gate_event_records",
+		Columns:    GateEventRecordsColumns,
+		PrimaryKey: []*schema.Column{GateEventRecordsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "gateeventrecord_gate_id_at",
+				Unique:  false,
+				Columns: []*schema.Column{GateEventRecordsColumns[1], GateEventRecordsColumns[2]},
+			},
+			{
+				Name:    "gateeventrecord_at",
+				Unique:  false,
+				Columns: []*schema.Column{GateEventRecordsColumns[2]},
+			},
+		},
+	}
+	// GateHourlyRollupsColumns holds the columns for the "gate_hourly_rollups" table.
+	GateHourlyRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "bucket_at", Type: field.TypeTime},
+		{Name: "cpu_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "cpu_max", Type: field.TypeFloat64, Nullable: true},
+		{Name: "mem_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "mem_max", Type: field.TypeFloat64, Nullable: true},
+		{Name: "disk_max", Type: field.TypeFloat64, Nullable: true},
+		{Name: "load1_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "steal_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "rx_bps_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "tx_bps_avg", Type: field.TypeFloat64, Nullable: true},
+		{Name: "sample_count", Type: field.TypeInt, Default: 0},
+		{Name: "online_minutes", Type: field.TypeInt, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// GateHourlyRollupsTable holds the schema information for the "gate_hourly_rollups" table.
+	GateHourlyRollupsTable = &schema.Table{
+		Name:       "gate_hourly_rollups",
+		Columns:    GateHourlyRollupsColumns,
+		PrimaryKey: []*schema.Column{GateHourlyRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "gatehourlyrollup_gate_id_bucket_at",
+				Unique:  true,
+				Columns: []*schema.Column{GateHourlyRollupsColumns[1], GateHourlyRollupsColumns[2]},
+			},
+			{
+				Name:    "gatehourlyrollup_bucket_at",
+				Unique:  false,
+				Columns: []*schema.Column{GateHourlyRollupsColumns[2]},
+			},
+		},
+	}
 	// KernelDriversColumns holds the columns for the "kernel_drivers" table.
 	KernelDriversColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -758,6 +895,45 @@ var (
 			},
 		},
 	}
+	// NodeProbeHistoriesColumns holds the columns for the "node_probe_histories" table.
+	NodeProbeHistoriesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "node_name", Type: field.TypeString, Default: ""},
+		{Name: "at", Type: field.TypeTime},
+		{Name: "status", Type: field.TypeString},
+		{Name: "tcp_ms", Type: field.TypeFloat64, Nullable: true},
+		{Name: "udp_status", Type: field.TypeString, Default: ""},
+		{Name: "probe_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "location", Type: field.TypeString, Default: ""},
+		{Name: "execution_gate_id", Type: field.TypeInt, Nullable: true},
+		{Name: "why", Type: field.TypeString, Default: ""},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// NodeProbeHistoriesTable holds the schema information for the "node_probe_histories" table.
+	NodeProbeHistoriesTable = &schema.Table{
+		Name:       "node_probe_histories",
+		Columns:    NodeProbeHistoriesColumns,
+		PrimaryKey: []*schema.Column{NodeProbeHistoriesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "nodeprobehistory_gate_id_at",
+				Unique:  false,
+				Columns: []*schema.Column{NodeProbeHistoriesColumns[1], NodeProbeHistoriesColumns[4]},
+			},
+			{
+				Name:    "nodeprobehistory_node_id_at",
+				Unique:  false,
+				Columns: []*schema.Column{NodeProbeHistoriesColumns[2], NodeProbeHistoriesColumns[4]},
+			},
+			{
+				Name:    "nodeprobehistory_at",
+				Unique:  false,
+				Columns: []*schema.Column{NodeProbeHistoriesColumns[4]},
+			},
+		},
+	}
 	// PasskeysColumns holds the columns for the "passkeys" table.
 	PasskeysColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -806,6 +982,83 @@ var (
 				Name:    "proxygroupversion_owner_id_valid_until",
 				Unique:  false,
 				Columns: []*schema.Column{ProxyGroupVersionsColumns[1], ProxyGroupVersionsColumns[5]},
+			},
+		},
+	}
+	// RateDailyRollupsColumns holds the columns for the "rate_daily_rollups" table.
+	RateDailyRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "chain_id", Type: field.TypeInt, Default: 0},
+		{Name: "day", Type: field.TypeString, Size: 10},
+		{Name: "node_name", Type: field.TypeString, Default: ""},
+		{Name: "p50_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "p90_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "peak_p90_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "max_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "valid_minutes", Type: field.TypeInt, Default: 0},
+		{Name: "total_bytes", Type: field.TypeInt64, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// RateDailyRollupsTable holds the schema information for the "rate_daily_rollups" table.
+	RateDailyRollupsTable = &schema.Table{
+		Name:       "rate_daily_rollups",
+		Columns:    RateDailyRollupsColumns,
+		PrimaryKey: []*schema.Column{RateDailyRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "ratedailyrollup_gate_id_node_id_chain_id_day",
+				Unique:  true,
+				Columns: []*schema.Column{RateDailyRollupsColumns[1], RateDailyRollupsColumns[2], RateDailyRollupsColumns[3], RateDailyRollupsColumns[4]},
+			},
+			{
+				Name:    "ratedailyrollup_day",
+				Unique:  false,
+				Columns: []*schema.Column{RateDailyRollupsColumns[4]},
+			},
+			{
+				Name:    "ratedailyrollup_gate_id_day",
+				Unique:  false,
+				Columns: []*schema.Column{RateDailyRollupsColumns[1], RateDailyRollupsColumns[4]},
+			},
+		},
+	}
+	// RateHourlyRollupsColumns holds the columns for the "rate_hourly_rollups" table.
+	RateHourlyRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "gate_id", Type: field.TypeInt},
+		{Name: "node_id", Type: field.TypeInt},
+		{Name: "chain_id", Type: field.TypeInt, Default: 0},
+		{Name: "bucket_at", Type: field.TypeTime},
+		{Name: "node_name", Type: field.TypeString, Default: ""},
+		{Name: "p50_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "p90_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "max_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "valid_minutes", Type: field.TypeInt, Default: 0},
+		{Name: "total_bytes", Type: field.TypeInt64, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// RateHourlyRollupsTable holds the schema information for the "rate_hourly_rollups" table.
+	RateHourlyRollupsTable = &schema.Table{
+		Name:       "rate_hourly_rollups",
+		Columns:    RateHourlyRollupsColumns,
+		PrimaryKey: []*schema.Column{RateHourlyRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "ratehourlyrollup_gate_id_node_id_chain_id_bucket_at",
+				Unique:  true,
+				Columns: []*schema.Column{RateHourlyRollupsColumns[1], RateHourlyRollupsColumns[2], RateHourlyRollupsColumns[3], RateHourlyRollupsColumns[4]},
+			},
+			{
+				Name:    "ratehourlyrollup_bucket_at",
+				Unique:  false,
+				Columns: []*schema.Column{RateHourlyRollupsColumns[4]},
+			},
+			{
+				Name:    "ratehourlyrollup_gate_id_bucket_at",
+				Unique:  false,
+				Columns: []*schema.Column{RateHourlyRollupsColumns[1], RateHourlyRollupsColumns[4]},
 			},
 		},
 	}
@@ -947,6 +1200,10 @@ var (
 		{Name: "at", Type: field.TypeTime},
 		{Name: "traffic", Type: field.TypeInt64, Default: 0},
 		{Name: "cpu", Type: field.TypeFloat64, Nullable: true},
+		{Name: "load1", Type: field.TypeFloat64, Nullable: true},
+		{Name: "cpu_steal", Type: field.TypeFloat64, Nullable: true},
+		{Name: "net_rx_bps", Type: field.TypeFloat64, Nullable: true},
+		{Name: "net_tx_bps", Type: field.TypeFloat64, Nullable: true},
 		{Name: "mem_used", Type: field.TypeInt64, Nullable: true},
 		{Name: "mem_total", Type: field.TypeInt64, Nullable: true},
 		{Name: "disk_used", Type: field.TypeInt64, Nullable: true},
@@ -1302,11 +1559,18 @@ var (
 		ExitBindingsTable,
 		GatesTable,
 		GateActionsTable,
+		GateArchivesTable,
+		GateDailyRollupsTable,
+		GateEventRecordsTable,
+		GateHourlyRollupsTable,
 		KernelDriversTable,
 		LinksTable,
 		NodesTable,
+		NodeProbeHistoriesTable,
 		PasskeysTable,
 		ProxyGroupVersionsTable,
+		RateDailyRollupsTable,
+		RateHourlyRollupsTable,
 		RateSamplesTable,
 		RecoveryCodesTable,
 		ResourcesTable,

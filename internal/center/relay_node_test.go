@@ -207,6 +207,30 @@ func TestRelayNodeCreationCompilationAuthAndViews(t *testing.T) {
 	if !sawRelayInAdmin {
 		t.Fatalf("admin linkmap missing relay node role: %+v", adminMap.Gates)
 	}
+
+	// Relay node detail & list expose relay_refs, relay_exit_id, relay_remark.
+	relayList := mustJSON(t, admin, "GET", "/api/v1/admin/nodes", nil, 200)["items"].([]any)
+	var relayItem map[string]any
+	for _, raw := range relayList {
+		m := raw.(map[string]any)
+		if int(m["id"].(float64)) == r1ID {
+			relayItem = m
+			break
+		}
+	}
+	if relayItem == nil || relayItem["relay_exit_id"] == nil {
+		t.Fatalf("relay item missing relay_exit_id in /admin/nodes: %v", relayItem)
+	}
+	refs := relayItem["relay_refs"].([]any)
+	if len(refs) == 0 || refs[0].(map[string]any)["node_id"] != float64(entryNodeID) || refs[0].(map[string]any)["gate_online"] != true {
+		t.Fatalf("unexpected relay_refs in list: %v", refs)
+	}
+	relayExitID := int(relayItem["relay_exit_id"].(float64))
+	mustJSON(t, admin, "PATCH", "/api/v1/admin/exits/"+itoa(relayExitID), map[string]any{"remark": "东京落地备注"}, 200)
+	relaySingle := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(r1ID), nil, 200)
+	if relaySingle["relay_remark"] != "东京落地备注" || len(relaySingle["relay_refs"].([]any)) == 0 {
+		t.Fatalf("unexpected relay single view after remark patch: %v", relaySingle)
+	}
 }
 
 func TestRelayNodeCreatesExitBindingImmediately(t *testing.T) {

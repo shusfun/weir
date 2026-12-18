@@ -1,8 +1,8 @@
 // 应用入口：启动检测 → 初始化 / 登录 / 控制台。路由按功能分区。
 import { Component, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, PageState, useToast } from "@weir/ui";
+import { Button, OrbitNotFound, PageState, useToast } from "@weir/ui";
 import { Workspace } from "./components/workspace";
 import { GlobalAnnouncement } from "./components/global-announcement";
 import { lazyPage, PageSwitch, preloadWhenIdle, SlowHint, type Loader } from "./shell/page-switch";
@@ -119,6 +119,19 @@ type Account = {
   password_weak?: boolean;
   password_weak_reason?: string;
 };
+function NotFoundPage({ home }: { home: string }) {
+  const navigate = useNavigate();
+  return (
+    <OrbitNotFound
+      code="404"
+      title="找不到这个页面"
+      description="链接可能已失效，或当前账号没有对应路由。"
+      action={<Button render={<Link to={home} />}>返回首页</Button>}
+      secondaryAction={<Button variant="outline" onClick={() => navigate(-1)}>返回上一页</Button>}
+    />
+  );
+}
+
 const loading = (title: string) => <PageState kind="loading" title={title} />;
 function BrandTitle({ title }: { title?: string }) {
   useDocumentTitle(title);
@@ -238,7 +251,7 @@ function Console() {
               <Route path="/my/linkmap" element={<Navigate to={{ pathname: "/my/nodes", search: linkMapTabSearch(location.search), hash: location.hash }} replace />} />
               <Route path="/security" element={<SecurityPage loginRequired={loginRequired} />} />
               {DevUiPage && <Route path="/dev/ui" element={guard(<DevUiPage />)} />}
-              <Route path="*" element={<Navigate to={home} replace />} />
+              <Route path="*" element={<NotFoundPage home={home} />} />
             </Routes>
           </Suspense>
           </div>

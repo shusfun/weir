@@ -16,7 +16,16 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/gatearchive"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/gateeventrecord"
+	"github.com/shusfun/weir/internal/store/ent/gatehourlyrollup"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
+	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -121,6 +130,55 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	}
 	mustJSON(t, admin, "POST", "/api/v1/agent/challenge", map[string]any{"gate_id": gid}, 200)
 	mustJSON(t, admin, "DELETE", base, confirm, 404)
+}
+
+func TestGateDeleteArchivesRollupsAndPrunesSamples(t *testing.T) {
+	s, admin := newInstalledServer(t)
+	ctx := t.Context()
+	fg := pairFakeGate(t, admin)
+	gateID := int(fg.id)
+	now := time.Now().UTC()
+	s.GeoDB = fakeGeo{"8.8.4.4": {IP: "8.8.4.4", City: "Mountain View", Country: "US"}}
+	s.Store.Ent.Gate.UpdateOneID(gateID).SetPublicHost("8.8.4.4").SetProviderName("Provider").SetProviderURL("https://provider.invalid").SetRenewalCycle("monthly").SetRenewalAmountMinor(1200).SetRenewalCurrency("USD").SetBillingNote("invoice note").ExecX(ctx)
+	direct := s.Store.Ent.Exit.Query().Where(entexit.GateIDEQ(gateID)).OnlyX(ctx)
+	n := s.Store.Ent.Node.Create().SetGateID(gateID).SetExitID(direct.ID).SetName("archived-node").SetKernel("xray").SetProtocol("vless").SetPort(24001).SaveX(ctx)
+	u := s.Store.Ent.User.Create().SetEmail("archive-rollup@example.test").SetPasswordHash("x").SaveX(ctx)
+	ch := s.Store.Ent.Chain.Create().SetUserID(u.ID).SetEntryNodeID(n.ID).SetExitID(direct.ID).SetName("archived-chain").SaveX(ctx)
+	bytes := int64(rateMinMinuteBytes + 50)
+	s.Store.Ent.RateSample.Create().SetUserID(u.ID).SetNodeID(n.ID).SetAt(now.Truncate(time.Minute)).SetBytes(bytes).SetSeconds(1).SaveX(ctx)
+	s.Store.Ent.RateSample.Create().SetUserID(u.ID).SetNodeID(n.ID).SetChainID(ch.ID).SetAt(now.Truncate(time.Minute)).SetBytes(bytes).SetSeconds(1).SaveX(ctx)
+	s.Store.Ent.Sample.Create().SetScope(sample.ScopeGate).SetSubjectID(gateID).SetAt(now.Truncate(time.Minute)).SaveX(ctx)
+	s.Store.Ent.GateEventRecord.Create().SetGateID(gateID).SetAt(now.Add(-time.Minute)).SetKernel("xray").SetEvent("crash").SetRevision(3).SetReason("process exited").SetTraceID("archive-event").ExecX(ctx)
+	s.Store.Ent.NodeProbeHistory.Create().SetGateID(gateID).SetNodeID(n.ID).SetNodeName(n.Name).SetAt(now.Add(-time.Minute)).SetStatus("ok").SetLocation("center").ExecX(ctx)
+	response := admin.do("DELETE", "/api/v1/admin/gates/"+itoa(gateID), map[string]any{}, nil)
+	if response.Code != 200 {
+		t.Fatalf("delete failed: %d %s", response.Code, response.Body)
+	}
+	archive := s.Store.Ent.GateArchive.Query().Where(gatearchive.GateIDEQ(gateID)).OnlyX(ctx)
+	if archive.PlaceJSON["known"] != true || archive.PlaceJSON["country"] != "US" {
+		t.Fatalf("place snapshot missing: %v", archive.PlaceJSON)
+	}
+	if archive.NodeNamesJSON["node:"+itoa(n.ID)] != n.Name || archive.NodeNamesJSON["chain:"+itoa(ch.ID)] != ch.Name {
+		t.Fatalf("node and chain labels missing: %v", archive.NodeNamesJSON)
+	}
+	assetJSON := jsonText(archive.AssetJSON)
+	for _, forbidden := range []string{"public_key", "private_key", "password", "token", "uuid", "secret"} {
+		if strings.Contains(strings.ToLower(assetJSON), forbidden) {
+			t.Fatalf("sensitive field %q entered archive asset: %s", forbidden, assetJSON)
+		}
+	}
+	if archive.AssetJSON["provider_name"] != "Provider" || archive.AssetJSON["billing_note"] != "invoice note" {
+		t.Fatalf("asset snapshot incomplete: %v", archive.AssetJSON)
+	}
+	if s.Store.Ent.Sample.Query().Where(sample.ScopeEQ(sample.ScopeGate), sample.SubjectIDEQ(gateID)).CountX(ctx) != 0 || s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDEQ(n.ID)).CountX(ctx) != 0 {
+		t.Fatal("deleted Gate left minute-detail rows")
+	}
+	if !s.Store.Ent.GateHourlyRollup.Query().Where(gatehourlyrollup.GateIDEQ(gateID)).ExistX(ctx) || !s.Store.Ent.GateDailyRollup.Query().Where(gatedailyrollup.GateIDEQ(gateID)).ExistX(ctx) || !s.Store.Ent.RateHourlyRollup.Query().Where(ratehourlyrollup.GateIDEQ(gateID)).ExistX(ctx) || !s.Store.Ent.RateDailyRollup.Query().Where(ratedailyrollup.GateIDEQ(gateID)).ExistX(ctx) {
+		t.Fatal("rollups were not retained with archive")
+	}
+	if !s.Store.Ent.GateEventRecord.Query().Where(gateeventrecord.GateIDEQ(gateID)).ExistX(ctx) || !s.Store.Ent.NodeProbeHistory.Query().Where(nodeprobehistory.GateIDEQ(gateID)).ExistX(ctx) {
+		t.Fatal("event or probe archive was not retained")
+	}
 }
 
 type pausedGateMeterLock struct {

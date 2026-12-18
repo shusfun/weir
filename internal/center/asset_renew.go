@@ -561,6 +561,8 @@ func (s *Server) renewGate(c *gin.Context) {
 		failRenewError(c, err)
 		return
 	}
+	s.notifyConsole("gate", itoa(id))
+	s.notifyConsole("notices", "")
 	view := gateView(g)
 	gateAssetAdminFields(view, g)
 	c.JSON(200, view)
@@ -580,6 +582,8 @@ func (s *Server) renewExit(c *gin.Context) {
 		failRenewError(c, err)
 		return
 	}
+	s.notifyConsole("exits", itoa(id))
+	s.notifyConsole("notices", "")
 	v, err := s.exitResourceView(c.Request.Context(), e)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)

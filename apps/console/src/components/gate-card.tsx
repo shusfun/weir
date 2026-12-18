@@ -30,7 +30,7 @@ import { NodeWizard } from "./node-wizard";
 import { date } from "../lib/models";
 import { rateText } from "../lib/linkmap";
 import { field, useConsoleContext } from "../lib/console-context";
-import { objectStatus, nodeStatus, protocolNames, relativeTime, type Gate, type NodeItem } from "../lib/core";
+import { isNodeUsable, objectStatus, nodeStatus, protocolNames, relativeTime, type Gate, type NodeItem } from "../lib/core";
 import { GettingStarted } from "./getting-started";
 
 
@@ -67,7 +67,7 @@ const navigate=useNavigate();
         const [label, tone] = gateStatus(g);
         const [stateLabel, stateTone] = stateText[g.state];
         const list = nodes;
-        const usable = list.filter((n) => nodeStatus(n, g)[1] === "ok").length;
+        const usable = list.filter((n) => isNodeUsable(n, g)).length;
         // 离线时不把上一次的主机数据当成现在的
         const host = freshHost(g.host,g.online) ?? {};
         return (

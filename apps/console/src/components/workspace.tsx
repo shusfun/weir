@@ -17,7 +17,7 @@ import { NoticesButton } from "./notices";
 import { ConsoleEvents, JobWatcher } from "./job";
 import { UpdateWatcher, UpdateButton } from "./update-watcher";
 import { FocusFromURL } from "./object-link";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { api } from "../api";
 import type { LinkMap } from "../lib/linkmap";
 import { GuideButton, GuideWelcome } from "./guide";
@@ -135,10 +135,11 @@ export function Workspace({
     ));
   };
 
+  const mapInterval = useLiveRefetch(60_000, 120_000);
   const map = useQuery({
     queryKey: ["globe", admin],
     queryFn: async () => api(admin ? "/admin/linkmap" : "/me/linkmap") as Promise<LinkMap>,
-    refetchInterval: 60_000,
+    refetchInterval: mapInterval,
   });
   const globeNodes = useMemo(() => {
     const gates = (map.data?.gates ?? []).flatMap((g) => g.place?.known && g.place.lat != null && g.place.lon != null ? [{ id: `g${g.id}`, lat: g.place.lat, lon: g.place.lon, tone: !g.online ? "bad" as const : g.state === "failed" || g.state === "pending" ? "warn" as const : "ok" as const, label: maskSensitiveText(g.name || g.place.city || "", masked) }] : []);

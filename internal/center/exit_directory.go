@@ -19,7 +19,7 @@ func (s *Server) exitDirectory(ctx context.Context, exits []*ent.Exit, views []g
 	identities := map[string]int{}
 	endpoints := map[string][]int{}
 	for i, e := range exits {
-		if e.Kind == "freedom" {
+		if e.Kind == "freedom" || e.Kind == "node" {
 			continue
 		}
 		spec, err := s.exitSpec(e)

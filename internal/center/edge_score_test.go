@@ -315,11 +315,13 @@ func TestEdgeObsIngestValidationIdempotencyHoldCancelAndRetention(t *testing.T) 
 		t.Fatalf("Link.LastBucketID = %q, want cn:ct:guangdong", gotLink.LastBucketID)
 	}
 
-	// 4. 14 天清理：插入 15 天前（应删除）和 1 天前（应保留）的过期样本
-	staleHour := now.Add(-15 * 24 * time.Hour)
+	// 4. 90 天清理（DailyDays）：插入 91 天前（应删除）和 15 天 / 1 天前（应保留）的样本
+	staleHour := now.Add(-91 * 24 * time.Hour)
+	withinPolicyHour := now.Add(-15 * 24 * time.Hour)
 	freshHour := now.Add(-24 * time.Hour)
 	db.EdgeObsRollup.Create().SetNodeID(n.ID).SetCandidateCode(cand.Code).SetBucketID("cn:ct").SetColo("LAX").SetHourAt(staleHour).SetHcHits(1).ExecX(ctx)
 	db.EdgeBucketUser.Create().SetNodeID(n.ID).SetCandidateCode(cand.Code).SetBucketID("cn:ct").SetHourAt(staleHour).SetUserID(u.ID).SetOffered(true).SetHit(true).ExecX(ctx)
+	db.EdgeObsRollup.Create().SetNodeID(n.ID).SetCandidateCode(cand.Code).SetBucketID("cn:ct").SetColo("LAX").SetHourAt(withinPolicyHour).SetHcHits(1).ExecX(ctx)
 	db.EdgeObsRollup.Create().SetNodeID(n.ID).SetCandidateCode(cand.Code).SetBucketID("cn:ct").SetColo("LAX").SetHourAt(freshHour).SetHcHits(1).ExecX(ctx)
 	db.EdgeBucketUser.Create().SetNodeID(n.ID).SetCandidateCode(cand.Code).SetBucketID("cn:ct").SetHourAt(freshHour).SetUserID(u.ID).SetOffered(true).SetHit(true).ExecX(ctx)
 
@@ -359,7 +361,7 @@ func TestEdgeObsIngestValidationIdempotencyHoldCancelAndRetention(t *testing.T) 
 		t.Fatalf("cancelled HoldSession mutated rollup retention")
 	}
 
-	// 恢复正常提交并验证 14 天清理完成
+	// 恢复正常提交并验证 90 天清理完成，15 天与 1 天前记录均保留
 	armed.Store(false)
 	s.Store.Lock = origLock
 	if err := s.MaterializeEdgeScores(ctx, now); err != nil {
@@ -367,11 +369,12 @@ func TestEdgeObsIngestValidationIdempotencyHoldCancelAndRetention(t *testing.T) 
 	}
 	if db.EdgeObsRollup.Query().Where(edgeobsrollup.HourAtEQ(staleHour)).CountX(ctx) != 0 ||
 		db.EdgeBucketUser.Query().Where(edgebucketuser.HourAtEQ(staleHour)).CountX(ctx) != 0 {
-		t.Fatalf("14-day retention failed to prune stale rollup/bucket_user")
+		t.Fatalf("daily_days retention failed to prune stale rollup/bucket_user")
 	}
-	if db.EdgeObsRollup.Query().Where(edgeobsrollup.HourAtEQ(freshHour)).CountX(ctx) != 1 ||
+	if db.EdgeObsRollup.Query().Where(edgeobsrollup.HourAtEQ(withinPolicyHour)).CountX(ctx) != 1 ||
+		db.EdgeObsRollup.Query().Where(edgeobsrollup.HourAtEQ(freshHour)).CountX(ctx) != 1 ||
 		db.EdgeBucketUser.Query().Where(edgebucketuser.HourAtEQ(freshHour)).CountX(ctx) != 1 {
-		t.Fatalf("14-day retention erroneously pruned fresh records")
+		t.Fatalf("daily_days retention erroneously pruned fresh records")
 	}
 }
 

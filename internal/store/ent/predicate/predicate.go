@@ -60,6 +60,18 @@ type Gate func(*sql.Selector)
 // GateAction is the predicate function for gateaction builders.
 type GateAction func(*sql.Selector)
 
+// GateArchive is the predicate function for gatearchive builders.
+type GateArchive func(*sql.Selector)
+
+// GateDailyRollup is the predicate function for gatedailyrollup builders.
+type GateDailyRollup func(*sql.Selector)
+
+// GateEventRecord is the predicate function for gateeventrecord builders.
+type GateEventRecord func(*sql.Selector)
+
+// GateHourlyRollup is the predicate function for gatehourlyrollup builders.
+type GateHourlyRollup func(*sql.Selector)
+
 // KV is the predicate function for kv builders.
 type KV func(*sql.Selector)
 
@@ -72,11 +84,20 @@ type Link func(*sql.Selector)
 // Node is the predicate function for node builders.
 type Node func(*sql.Selector)
 
+// NodeProbeHistory is the predicate function for nodeprobehistory builders.
+type NodeProbeHistory func(*sql.Selector)
+
 // Passkey is the predicate function for passkey builders.
 type Passkey func(*sql.Selector)
 
 // ProxyGroupVersion is the predicate function for proxygroupversion builders.
 type ProxyGroupVersion func(*sql.Selector)
+
+// RateDailyRollup is the predicate function for ratedailyrollup builders.
+type RateDailyRollup func(*sql.Selector)
+
+// RateHourlyRollup is the predicate function for ratehourlyrollup builders.
+type RateHourlyRollup func(*sql.Selector)
 
 // RateSample is the predicate function for ratesample builders.
 type RateSample func(*sql.Selector)

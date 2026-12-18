@@ -31,13 +31,20 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/store/ent/gatearchive"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/gateeventrecord"
+	"github.com/shusfun/weir/internal/store/ent/gatehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/kerneldriver"
 	"github.com/shusfun/weir/internal/store/ent/kv"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/predicate"
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
+	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -87,12 +94,19 @@ const (
 	TypeExitBinding            = "ExitBinding"
 	TypeGate                   = "Gate"
 	TypeGateAction             = "GateAction"
+	TypeGateArchive            = "GateArchive"
+	TypeGateDailyRollup        = "GateDailyRollup"
+	TypeGateEventRecord        = "GateEventRecord"
+	TypeGateHourlyRollup       = "GateHourlyRollup"
 	TypeKV                     = "KV"
 	TypeKernelDriver           = "KernelDriver"
 	TypeLink                   = "Link"
 	TypeNode                   = "Node"
+	TypeNodeProbeHistory       = "NodeProbeHistory"
 	TypePasskey                = "Passkey"
 	TypeProxyGroupVersion      = "ProxyGroupVersion"
+	TypeRateDailyRollup        = "RateDailyRollup"
+	TypeRateHourlyRollup       = "RateHourlyRollup"
 	TypeRateSample             = "RateSample"
 	TypeRecoveryCode           = "RecoveryCode"
 	TypeResource               = "Resource"
@@ -22964,6 +22978,5567 @@ func (m *GateActionMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown GateAction edge %s", name)
 }
 
+// GateArchiveMutation represents an operation that mutates the GateArchive nodes in the graph.
+type GateArchiveMutation struct {
+	config
+	op              Op
+	typ             string
+	id              *int
+	gate_id         *int
+	addgate_id      *int
+	name            *string
+	role            *string
+	hostname        *string
+	public_host     *string
+	arch            *string
+	version         *string
+	place_json      *map[string]interface{}
+	node_names_json *map[string]string
+	asset_json      *map[string]interface{}
+	created_at      *time.Time
+	deleted_at      *time.Time
+	clearedFields   map[string]struct{}
+	done            bool
+	oldValue        func(context.Context) (*GateArchive, error)
+	predicates      []predicate.GateArchive
+}
+
+var _ ent.Mutation = (*GateArchiveMutation)(nil)
+
+// gatearchiveOption allows management of the mutation configuration using functional options.
+type gatearchiveOption func(*GateArchiveMutation)
+
+// newGateArchiveMutation creates new mutation for the GateArchive entity.
+func newGateArchiveMutation(c config, op Op, opts ...gatearchiveOption) *GateArchiveMutation {
+	m := &GateArchiveMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeGateArchive,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withGateArchiveID sets the ID field of the mutation.
+func withGateArchiveID(id int) gatearchiveOption {
+	return func(m *GateArchiveMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *GateArchive
+		)
+		m.oldValue = func(ctx context.Context) (*GateArchive, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().GateArchive.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withGateArchive sets the old GateArchive of the mutation.
+func withGateArchive(node *GateArchive) gatearchiveOption {
+	return func(m *GateArchiveMutation) {
+		m.oldValue = func(context.Context) (*GateArchive, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m GateArchiveMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m GateArchiveMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *GateArchiveMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *GateArchiveMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().GateArchive.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *GateArchiveMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *GateArchiveMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *GateArchiveMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *GateArchiveMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *GateArchiveMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetName sets the "name" field.
+func (m *GateArchiveMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *GateArchiveMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *GateArchiveMutation) ResetName() {
+	m.name = nil
+}
+
+// SetRole sets the "role" field.
+func (m *GateArchiveMutation) SetRole(s string) {
+	m.role = &s
+}
+
+// Role returns the value of the "role" field in the mutation.
+func (m *GateArchiveMutation) Role() (r string, exists bool) {
+	v := m.role
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRole returns the old "role" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldRole(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRole is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRole requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRole: %w", err)
+	}
+	return oldValue.Role, nil
+}
+
+// ResetRole resets all changes to the "role" field.
+func (m *GateArchiveMutation) ResetRole() {
+	m.role = nil
+}
+
+// SetHostname sets the "hostname" field.
+func (m *GateArchiveMutation) SetHostname(s string) {
+	m.hostname = &s
+}
+
+// Hostname returns the value of the "hostname" field in the mutation.
+func (m *GateArchiveMutation) Hostname() (r string, exists bool) {
+	v := m.hostname
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHostname returns the old "hostname" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldHostname(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHostname is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHostname requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHostname: %w", err)
+	}
+	return oldValue.Hostname, nil
+}
+
+// ResetHostname resets all changes to the "hostname" field.
+func (m *GateArchiveMutation) ResetHostname() {
+	m.hostname = nil
+}
+
+// SetPublicHost sets the "public_host" field.
+func (m *GateArchiveMutation) SetPublicHost(s string) {
+	m.public_host = &s
+}
+
+// PublicHost returns the value of the "public_host" field in the mutation.
+func (m *GateArchiveMutation) PublicHost() (r string, exists bool) {
+	v := m.public_host
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPublicHost returns the old "public_host" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldPublicHost(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPublicHost is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPublicHost requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPublicHost: %w", err)
+	}
+	return oldValue.PublicHost, nil
+}
+
+// ResetPublicHost resets all changes to the "public_host" field.
+func (m *GateArchiveMutation) ResetPublicHost() {
+	m.public_host = nil
+}
+
+// SetArch sets the "arch" field.
+func (m *GateArchiveMutation) SetArch(s string) {
+	m.arch = &s
+}
+
+// Arch returns the value of the "arch" field in the mutation.
+func (m *GateArchiveMutation) Arch() (r string, exists bool) {
+	v := m.arch
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldArch returns the old "arch" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldArch(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldArch is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldArch requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldArch: %w", err)
+	}
+	return oldValue.Arch, nil
+}
+
+// ResetArch resets all changes to the "arch" field.
+func (m *GateArchiveMutation) ResetArch() {
+	m.arch = nil
+}
+
+// SetVersion sets the "version" field.
+func (m *GateArchiveMutation) SetVersion(s string) {
+	m.version = &s
+}
+
+// Version returns the value of the "version" field in the mutation.
+func (m *GateArchiveMutation) Version() (r string, exists bool) {
+	v := m.version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVersion returns the old "version" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldVersion(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVersion: %w", err)
+	}
+	return oldValue.Version, nil
+}
+
+// ResetVersion resets all changes to the "version" field.
+func (m *GateArchiveMutation) ResetVersion() {
+	m.version = nil
+}
+
+// SetPlaceJSON sets the "place_json" field.
+func (m *GateArchiveMutation) SetPlaceJSON(value map[string]interface{}) {
+	m.place_json = &value
+}
+
+// PlaceJSON returns the value of the "place_json" field in the mutation.
+func (m *GateArchiveMutation) PlaceJSON() (r map[string]interface{}, exists bool) {
+	v := m.place_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlaceJSON returns the old "place_json" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldPlaceJSON(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlaceJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlaceJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlaceJSON: %w", err)
+	}
+	return oldValue.PlaceJSON, nil
+}
+
+// ClearPlaceJSON clears the value of the "place_json" field.
+func (m *GateArchiveMutation) ClearPlaceJSON() {
+	m.place_json = nil
+	m.clearedFields[gatearchive.FieldPlaceJSON] = struct{}{}
+}
+
+// PlaceJSONCleared returns if the "place_json" field was cleared in this mutation.
+func (m *GateArchiveMutation) PlaceJSONCleared() bool {
+	_, ok := m.clearedFields[gatearchive.FieldPlaceJSON]
+	return ok
+}
+
+// ResetPlaceJSON resets all changes to the "place_json" field.
+func (m *GateArchiveMutation) ResetPlaceJSON() {
+	m.place_json = nil
+	delete(m.clearedFields, gatearchive.FieldPlaceJSON)
+}
+
+// SetNodeNamesJSON sets the "node_names_json" field.
+func (m *GateArchiveMutation) SetNodeNamesJSON(value map[string]string) {
+	m.node_names_json = &value
+}
+
+// NodeNamesJSON returns the value of the "node_names_json" field in the mutation.
+func (m *GateArchiveMutation) NodeNamesJSON() (r map[string]string, exists bool) {
+	v := m.node_names_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeNamesJSON returns the old "node_names_json" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldNodeNamesJSON(ctx context.Context) (v map[string]string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeNamesJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeNamesJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeNamesJSON: %w", err)
+	}
+	return oldValue.NodeNamesJSON, nil
+}
+
+// ClearNodeNamesJSON clears the value of the "node_names_json" field.
+func (m *GateArchiveMutation) ClearNodeNamesJSON() {
+	m.node_names_json = nil
+	m.clearedFields[gatearchive.FieldNodeNamesJSON] = struct{}{}
+}
+
+// NodeNamesJSONCleared returns if the "node_names_json" field was cleared in this mutation.
+func (m *GateArchiveMutation) NodeNamesJSONCleared() bool {
+	_, ok := m.clearedFields[gatearchive.FieldNodeNamesJSON]
+	return ok
+}
+
+// ResetNodeNamesJSON resets all changes to the "node_names_json" field.
+func (m *GateArchiveMutation) ResetNodeNamesJSON() {
+	m.node_names_json = nil
+	delete(m.clearedFields, gatearchive.FieldNodeNamesJSON)
+}
+
+// SetAssetJSON sets the "asset_json" field.
+func (m *GateArchiveMutation) SetAssetJSON(value map[string]interface{}) {
+	m.asset_json = &value
+}
+
+// AssetJSON returns the value of the "asset_json" field in the mutation.
+func (m *GateArchiveMutation) AssetJSON() (r map[string]interface{}, exists bool) {
+	v := m.asset_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAssetJSON returns the old "asset_json" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldAssetJSON(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAssetJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAssetJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAssetJSON: %w", err)
+	}
+	return oldValue.AssetJSON, nil
+}
+
+// ClearAssetJSON clears the value of the "asset_json" field.
+func (m *GateArchiveMutation) ClearAssetJSON() {
+	m.asset_json = nil
+	m.clearedFields[gatearchive.FieldAssetJSON] = struct{}{}
+}
+
+// AssetJSONCleared returns if the "asset_json" field was cleared in this mutation.
+func (m *GateArchiveMutation) AssetJSONCleared() bool {
+	_, ok := m.clearedFields[gatearchive.FieldAssetJSON]
+	return ok
+}
+
+// ResetAssetJSON resets all changes to the "asset_json" field.
+func (m *GateArchiveMutation) ResetAssetJSON() {
+	m.asset_json = nil
+	delete(m.clearedFields, gatearchive.FieldAssetJSON)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *GateArchiveMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *GateArchiveMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *GateArchiveMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetDeletedAt sets the "deleted_at" field.
+func (m *GateArchiveMutation) SetDeletedAt(t time.Time) {
+	m.deleted_at = &t
+}
+
+// DeletedAt returns the value of the "deleted_at" field in the mutation.
+func (m *GateArchiveMutation) DeletedAt() (r time.Time, exists bool) {
+	v := m.deleted_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDeletedAt returns the old "deleted_at" field's value of the GateArchive entity.
+// If the GateArchive object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateArchiveMutation) OldDeletedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDeletedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDeletedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDeletedAt: %w", err)
+	}
+	return oldValue.DeletedAt, nil
+}
+
+// ResetDeletedAt resets all changes to the "deleted_at" field.
+func (m *GateArchiveMutation) ResetDeletedAt() {
+	m.deleted_at = nil
+}
+
+// Where appends a list predicates to the GateArchiveMutation builder.
+func (m *GateArchiveMutation) Where(ps ...predicate.GateArchive) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the GateArchiveMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *GateArchiveMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.GateArchive, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *GateArchiveMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *GateArchiveMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (GateArchive).
+func (m *GateArchiveMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *GateArchiveMutation) Fields() []string {
+	fields := make([]string, 0, 12)
+	if m.gate_id != nil {
+		fields = append(fields, gatearchive.FieldGateID)
+	}
+	if m.name != nil {
+		fields = append(fields, gatearchive.FieldName)
+	}
+	if m.role != nil {
+		fields = append(fields, gatearchive.FieldRole)
+	}
+	if m.hostname != nil {
+		fields = append(fields, gatearchive.FieldHostname)
+	}
+	if m.public_host != nil {
+		fields = append(fields, gatearchive.FieldPublicHost)
+	}
+	if m.arch != nil {
+		fields = append(fields, gatearchive.FieldArch)
+	}
+	if m.version != nil {
+		fields = append(fields, gatearchive.FieldVersion)
+	}
+	if m.place_json != nil {
+		fields = append(fields, gatearchive.FieldPlaceJSON)
+	}
+	if m.node_names_json != nil {
+		fields = append(fields, gatearchive.FieldNodeNamesJSON)
+	}
+	if m.asset_json != nil {
+		fields = append(fields, gatearchive.FieldAssetJSON)
+	}
+	if m.created_at != nil {
+		fields = append(fields, gatearchive.FieldCreatedAt)
+	}
+	if m.deleted_at != nil {
+		fields = append(fields, gatearchive.FieldDeletedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *GateArchiveMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case gatearchive.FieldGateID:
+		return m.GateID()
+	case gatearchive.FieldName:
+		return m.Name()
+	case gatearchive.FieldRole:
+		return m.Role()
+	case gatearchive.FieldHostname:
+		return m.Hostname()
+	case gatearchive.FieldPublicHost:
+		return m.PublicHost()
+	case gatearchive.FieldArch:
+		return m.Arch()
+	case gatearchive.FieldVersion:
+		return m.Version()
+	case gatearchive.FieldPlaceJSON:
+		return m.PlaceJSON()
+	case gatearchive.FieldNodeNamesJSON:
+		return m.NodeNamesJSON()
+	case gatearchive.FieldAssetJSON:
+		return m.AssetJSON()
+	case gatearchive.FieldCreatedAt:
+		return m.CreatedAt()
+	case gatearchive.FieldDeletedAt:
+		return m.DeletedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *GateArchiveMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case gatearchive.FieldGateID:
+		return m.OldGateID(ctx)
+	case gatearchive.FieldName:
+		return m.OldName(ctx)
+	case gatearchive.FieldRole:
+		return m.OldRole(ctx)
+	case gatearchive.FieldHostname:
+		return m.OldHostname(ctx)
+	case gatearchive.FieldPublicHost:
+		return m.OldPublicHost(ctx)
+	case gatearchive.FieldArch:
+		return m.OldArch(ctx)
+	case gatearchive.FieldVersion:
+		return m.OldVersion(ctx)
+	case gatearchive.FieldPlaceJSON:
+		return m.OldPlaceJSON(ctx)
+	case gatearchive.FieldNodeNamesJSON:
+		return m.OldNodeNamesJSON(ctx)
+	case gatearchive.FieldAssetJSON:
+		return m.OldAssetJSON(ctx)
+	case gatearchive.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case gatearchive.FieldDeletedAt:
+		return m.OldDeletedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown GateArchive field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateArchiveMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case gatearchive.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case gatearchive.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case gatearchive.FieldRole:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRole(v)
+		return nil
+	case gatearchive.FieldHostname:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHostname(v)
+		return nil
+	case gatearchive.FieldPublicHost:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPublicHost(v)
+		return nil
+	case gatearchive.FieldArch:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetArch(v)
+		return nil
+	case gatearchive.FieldVersion:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVersion(v)
+		return nil
+	case gatearchive.FieldPlaceJSON:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlaceJSON(v)
+		return nil
+	case gatearchive.FieldNodeNamesJSON:
+		v, ok := value.(map[string]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeNamesJSON(v)
+		return nil
+	case gatearchive.FieldAssetJSON:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAssetJSON(v)
+		return nil
+	case gatearchive.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case gatearchive.FieldDeletedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDeletedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateArchive field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *GateArchiveMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, gatearchive.FieldGateID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *GateArchiveMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case gatearchive.FieldGateID:
+		return m.AddedGateID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateArchiveMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case gatearchive.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateArchive numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *GateArchiveMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(gatearchive.FieldPlaceJSON) {
+		fields = append(fields, gatearchive.FieldPlaceJSON)
+	}
+	if m.FieldCleared(gatearchive.FieldNodeNamesJSON) {
+		fields = append(fields, gatearchive.FieldNodeNamesJSON)
+	}
+	if m.FieldCleared(gatearchive.FieldAssetJSON) {
+		fields = append(fields, gatearchive.FieldAssetJSON)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *GateArchiveMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *GateArchiveMutation) ClearField(name string) error {
+	switch name {
+	case gatearchive.FieldPlaceJSON:
+		m.ClearPlaceJSON()
+		return nil
+	case gatearchive.FieldNodeNamesJSON:
+		m.ClearNodeNamesJSON()
+		return nil
+	case gatearchive.FieldAssetJSON:
+		m.ClearAssetJSON()
+		return nil
+	}
+	return fmt.Errorf("unknown GateArchive nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *GateArchiveMutation) ResetField(name string) error {
+	switch name {
+	case gatearchive.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case gatearchive.FieldName:
+		m.ResetName()
+		return nil
+	case gatearchive.FieldRole:
+		m.ResetRole()
+		return nil
+	case gatearchive.FieldHostname:
+		m.ResetHostname()
+		return nil
+	case gatearchive.FieldPublicHost:
+		m.ResetPublicHost()
+		return nil
+	case gatearchive.FieldArch:
+		m.ResetArch()
+		return nil
+	case gatearchive.FieldVersion:
+		m.ResetVersion()
+		return nil
+	case gatearchive.FieldPlaceJSON:
+		m.ResetPlaceJSON()
+		return nil
+	case gatearchive.FieldNodeNamesJSON:
+		m.ResetNodeNamesJSON()
+		return nil
+	case gatearchive.FieldAssetJSON:
+		m.ResetAssetJSON()
+		return nil
+	case gatearchive.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case gatearchive.FieldDeletedAt:
+		m.ResetDeletedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown GateArchive field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *GateArchiveMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *GateArchiveMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *GateArchiveMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *GateArchiveMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *GateArchiveMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *GateArchiveMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *GateArchiveMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown GateArchive unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *GateArchiveMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown GateArchive edge %s", name)
+}
+
+// GateDailyRollupMutation represents an operation that mutates the GateDailyRollup nodes in the graph.
+type GateDailyRollupMutation struct {
+	config
+	op                Op
+	typ               string
+	id                *int
+	gate_id           *int
+	addgate_id        *int
+	day               *string
+	cpu_avg           *float64
+	addcpu_avg        *float64
+	cpu_max           *float64
+	addcpu_max        *float64
+	mem_avg           *float64
+	addmem_avg        *float64
+	mem_max           *float64
+	addmem_max        *float64
+	disk_max          *float64
+	adddisk_max       *float64
+	load1_avg         *float64
+	addload1_avg      *float64
+	steal_avg         *float64
+	addsteal_avg      *float64
+	rx_bps_avg        *float64
+	addrx_bps_avg     *float64
+	tx_bps_avg        *float64
+	addtx_bps_avg     *float64
+	sample_count      *int
+	addsample_count   *int
+	online_minutes    *int
+	addonline_minutes *int
+	uptime_pct        *float64
+	adduptime_pct     *float64
+	rx_bytes          *int64
+	addrx_bytes       *int64
+	tx_bytes          *int64
+	addtx_bytes       *int64
+	created_at        *time.Time
+	clearedFields     map[string]struct{}
+	done              bool
+	oldValue          func(context.Context) (*GateDailyRollup, error)
+	predicates        []predicate.GateDailyRollup
+}
+
+var _ ent.Mutation = (*GateDailyRollupMutation)(nil)
+
+// gatedailyrollupOption allows management of the mutation configuration using functional options.
+type gatedailyrollupOption func(*GateDailyRollupMutation)
+
+// newGateDailyRollupMutation creates new mutation for the GateDailyRollup entity.
+func newGateDailyRollupMutation(c config, op Op, opts ...gatedailyrollupOption) *GateDailyRollupMutation {
+	m := &GateDailyRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeGateDailyRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withGateDailyRollupID sets the ID field of the mutation.
+func withGateDailyRollupID(id int) gatedailyrollupOption {
+	return func(m *GateDailyRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *GateDailyRollup
+		)
+		m.oldValue = func(ctx context.Context) (*GateDailyRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().GateDailyRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withGateDailyRollup sets the old GateDailyRollup of the mutation.
+func withGateDailyRollup(node *GateDailyRollup) gatedailyrollupOption {
+	return func(m *GateDailyRollupMutation) {
+		m.oldValue = func(context.Context) (*GateDailyRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m GateDailyRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m GateDailyRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *GateDailyRollupMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *GateDailyRollupMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().GateDailyRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *GateDailyRollupMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *GateDailyRollupMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *GateDailyRollupMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *GateDailyRollupMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *GateDailyRollupMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetDay sets the "day" field.
+func (m *GateDailyRollupMutation) SetDay(s string) {
+	m.day = &s
+}
+
+// Day returns the value of the "day" field in the mutation.
+func (m *GateDailyRollupMutation) Day() (r string, exists bool) {
+	v := m.day
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDay returns the old "day" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldDay(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDay is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDay requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDay: %w", err)
+	}
+	return oldValue.Day, nil
+}
+
+// ResetDay resets all changes to the "day" field.
+func (m *GateDailyRollupMutation) ResetDay() {
+	m.day = nil
+}
+
+// SetCPUAvg sets the "cpu_avg" field.
+func (m *GateDailyRollupMutation) SetCPUAvg(f float64) {
+	m.cpu_avg = &f
+	m.addcpu_avg = nil
+}
+
+// CPUAvg returns the value of the "cpu_avg" field in the mutation.
+func (m *GateDailyRollupMutation) CPUAvg() (r float64, exists bool) {
+	v := m.cpu_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCPUAvg returns the old "cpu_avg" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldCPUAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCPUAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCPUAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCPUAvg: %w", err)
+	}
+	return oldValue.CPUAvg, nil
+}
+
+// AddCPUAvg adds f to the "cpu_avg" field.
+func (m *GateDailyRollupMutation) AddCPUAvg(f float64) {
+	if m.addcpu_avg != nil {
+		*m.addcpu_avg += f
+	} else {
+		m.addcpu_avg = &f
+	}
+}
+
+// AddedCPUAvg returns the value that was added to the "cpu_avg" field in this mutation.
+func (m *GateDailyRollupMutation) AddedCPUAvg() (r float64, exists bool) {
+	v := m.addcpu_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCPUAvg clears the value of the "cpu_avg" field.
+func (m *GateDailyRollupMutation) ClearCPUAvg() {
+	m.cpu_avg = nil
+	m.addcpu_avg = nil
+	m.clearedFields[gatedailyrollup.FieldCPUAvg] = struct{}{}
+}
+
+// CPUAvgCleared returns if the "cpu_avg" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) CPUAvgCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldCPUAvg]
+	return ok
+}
+
+// ResetCPUAvg resets all changes to the "cpu_avg" field.
+func (m *GateDailyRollupMutation) ResetCPUAvg() {
+	m.cpu_avg = nil
+	m.addcpu_avg = nil
+	delete(m.clearedFields, gatedailyrollup.FieldCPUAvg)
+}
+
+// SetCPUMax sets the "cpu_max" field.
+func (m *GateDailyRollupMutation) SetCPUMax(f float64) {
+	m.cpu_max = &f
+	m.addcpu_max = nil
+}
+
+// CPUMax returns the value of the "cpu_max" field in the mutation.
+func (m *GateDailyRollupMutation) CPUMax() (r float64, exists bool) {
+	v := m.cpu_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCPUMax returns the old "cpu_max" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldCPUMax(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCPUMax is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCPUMax requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCPUMax: %w", err)
+	}
+	return oldValue.CPUMax, nil
+}
+
+// AddCPUMax adds f to the "cpu_max" field.
+func (m *GateDailyRollupMutation) AddCPUMax(f float64) {
+	if m.addcpu_max != nil {
+		*m.addcpu_max += f
+	} else {
+		m.addcpu_max = &f
+	}
+}
+
+// AddedCPUMax returns the value that was added to the "cpu_max" field in this mutation.
+func (m *GateDailyRollupMutation) AddedCPUMax() (r float64, exists bool) {
+	v := m.addcpu_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCPUMax clears the value of the "cpu_max" field.
+func (m *GateDailyRollupMutation) ClearCPUMax() {
+	m.cpu_max = nil
+	m.addcpu_max = nil
+	m.clearedFields[gatedailyrollup.FieldCPUMax] = struct{}{}
+}
+
+// CPUMaxCleared returns if the "cpu_max" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) CPUMaxCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldCPUMax]
+	return ok
+}
+
+// ResetCPUMax resets all changes to the "cpu_max" field.
+func (m *GateDailyRollupMutation) ResetCPUMax() {
+	m.cpu_max = nil
+	m.addcpu_max = nil
+	delete(m.clearedFields, gatedailyrollup.FieldCPUMax)
+}
+
+// SetMemAvg sets the "mem_avg" field.
+func (m *GateDailyRollupMutation) SetMemAvg(f float64) {
+	m.mem_avg = &f
+	m.addmem_avg = nil
+}
+
+// MemAvg returns the value of the "mem_avg" field in the mutation.
+func (m *GateDailyRollupMutation) MemAvg() (r float64, exists bool) {
+	v := m.mem_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMemAvg returns the old "mem_avg" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldMemAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMemAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMemAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMemAvg: %w", err)
+	}
+	return oldValue.MemAvg, nil
+}
+
+// AddMemAvg adds f to the "mem_avg" field.
+func (m *GateDailyRollupMutation) AddMemAvg(f float64) {
+	if m.addmem_avg != nil {
+		*m.addmem_avg += f
+	} else {
+		m.addmem_avg = &f
+	}
+}
+
+// AddedMemAvg returns the value that was added to the "mem_avg" field in this mutation.
+func (m *GateDailyRollupMutation) AddedMemAvg() (r float64, exists bool) {
+	v := m.addmem_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearMemAvg clears the value of the "mem_avg" field.
+func (m *GateDailyRollupMutation) ClearMemAvg() {
+	m.mem_avg = nil
+	m.addmem_avg = nil
+	m.clearedFields[gatedailyrollup.FieldMemAvg] = struct{}{}
+}
+
+// MemAvgCleared returns if the "mem_avg" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) MemAvgCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldMemAvg]
+	return ok
+}
+
+// ResetMemAvg resets all changes to the "mem_avg" field.
+func (m *GateDailyRollupMutation) ResetMemAvg() {
+	m.mem_avg = nil
+	m.addmem_avg = nil
+	delete(m.clearedFields, gatedailyrollup.FieldMemAvg)
+}
+
+// SetMemMax sets the "mem_max" field.
+func (m *GateDailyRollupMutation) SetMemMax(f float64) {
+	m.mem_max = &f
+	m.addmem_max = nil
+}
+
+// MemMax returns the value of the "mem_max" field in the mutation.
+func (m *GateDailyRollupMutation) MemMax() (r float64, exists bool) {
+	v := m.mem_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMemMax returns the old "mem_max" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldMemMax(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMemMax is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMemMax requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMemMax: %w", err)
+	}
+	return oldValue.MemMax, nil
+}
+
+// AddMemMax adds f to the "mem_max" field.
+func (m *GateDailyRollupMutation) AddMemMax(f float64) {
+	if m.addmem_max != nil {
+		*m.addmem_max += f
+	} else {
+		m.addmem_max = &f
+	}
+}
+
+// AddedMemMax returns the value that was added to the "mem_max" field in this mutation.
+func (m *GateDailyRollupMutation) AddedMemMax() (r float64, exists bool) {
+	v := m.addmem_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearMemMax clears the value of the "mem_max" field.
+func (m *GateDailyRollupMutation) ClearMemMax() {
+	m.mem_max = nil
+	m.addmem_max = nil
+	m.clearedFields[gatedailyrollup.FieldMemMax] = struct{}{}
+}
+
+// MemMaxCleared returns if the "mem_max" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) MemMaxCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldMemMax]
+	return ok
+}
+
+// ResetMemMax resets all changes to the "mem_max" field.
+func (m *GateDailyRollupMutation) ResetMemMax() {
+	m.mem_max = nil
+	m.addmem_max = nil
+	delete(m.clearedFields, gatedailyrollup.FieldMemMax)
+}
+
+// SetDiskMax sets the "disk_max" field.
+func (m *GateDailyRollupMutation) SetDiskMax(f float64) {
+	m.disk_max = &f
+	m.adddisk_max = nil
+}
+
+// DiskMax returns the value of the "disk_max" field in the mutation.
+func (m *GateDailyRollupMutation) DiskMax() (r float64, exists bool) {
+	v := m.disk_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDiskMax returns the old "disk_max" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldDiskMax(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDiskMax is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDiskMax requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDiskMax: %w", err)
+	}
+	return oldValue.DiskMax, nil
+}
+
+// AddDiskMax adds f to the "disk_max" field.
+func (m *GateDailyRollupMutation) AddDiskMax(f float64) {
+	if m.adddisk_max != nil {
+		*m.adddisk_max += f
+	} else {
+		m.adddisk_max = &f
+	}
+}
+
+// AddedDiskMax returns the value that was added to the "disk_max" field in this mutation.
+func (m *GateDailyRollupMutation) AddedDiskMax() (r float64, exists bool) {
+	v := m.adddisk_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearDiskMax clears the value of the "disk_max" field.
+func (m *GateDailyRollupMutation) ClearDiskMax() {
+	m.disk_max = nil
+	m.adddisk_max = nil
+	m.clearedFields[gatedailyrollup.FieldDiskMax] = struct{}{}
+}
+
+// DiskMaxCleared returns if the "disk_max" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) DiskMaxCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldDiskMax]
+	return ok
+}
+
+// ResetDiskMax resets all changes to the "disk_max" field.
+func (m *GateDailyRollupMutation) ResetDiskMax() {
+	m.disk_max = nil
+	m.adddisk_max = nil
+	delete(m.clearedFields, gatedailyrollup.FieldDiskMax)
+}
+
+// SetLoad1Avg sets the "load1_avg" field.
+func (m *GateDailyRollupMutation) SetLoad1Avg(f float64) {
+	m.load1_avg = &f
+	m.addload1_avg = nil
+}
+
+// Load1Avg returns the value of the "load1_avg" field in the mutation.
+func (m *GateDailyRollupMutation) Load1Avg() (r float64, exists bool) {
+	v := m.load1_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLoad1Avg returns the old "load1_avg" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldLoad1Avg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLoad1Avg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLoad1Avg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLoad1Avg: %w", err)
+	}
+	return oldValue.Load1Avg, nil
+}
+
+// AddLoad1Avg adds f to the "load1_avg" field.
+func (m *GateDailyRollupMutation) AddLoad1Avg(f float64) {
+	if m.addload1_avg != nil {
+		*m.addload1_avg += f
+	} else {
+		m.addload1_avg = &f
+	}
+}
+
+// AddedLoad1Avg returns the value that was added to the "load1_avg" field in this mutation.
+func (m *GateDailyRollupMutation) AddedLoad1Avg() (r float64, exists bool) {
+	v := m.addload1_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLoad1Avg clears the value of the "load1_avg" field.
+func (m *GateDailyRollupMutation) ClearLoad1Avg() {
+	m.load1_avg = nil
+	m.addload1_avg = nil
+	m.clearedFields[gatedailyrollup.FieldLoad1Avg] = struct{}{}
+}
+
+// Load1AvgCleared returns if the "load1_avg" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) Load1AvgCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldLoad1Avg]
+	return ok
+}
+
+// ResetLoad1Avg resets all changes to the "load1_avg" field.
+func (m *GateDailyRollupMutation) ResetLoad1Avg() {
+	m.load1_avg = nil
+	m.addload1_avg = nil
+	delete(m.clearedFields, gatedailyrollup.FieldLoad1Avg)
+}
+
+// SetStealAvg sets the "steal_avg" field.
+func (m *GateDailyRollupMutation) SetStealAvg(f float64) {
+	m.steal_avg = &f
+	m.addsteal_avg = nil
+}
+
+// StealAvg returns the value of the "steal_avg" field in the mutation.
+func (m *GateDailyRollupMutation) StealAvg() (r float64, exists bool) {
+	v := m.steal_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStealAvg returns the old "steal_avg" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldStealAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStealAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStealAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStealAvg: %w", err)
+	}
+	return oldValue.StealAvg, nil
+}
+
+// AddStealAvg adds f to the "steal_avg" field.
+func (m *GateDailyRollupMutation) AddStealAvg(f float64) {
+	if m.addsteal_avg != nil {
+		*m.addsteal_avg += f
+	} else {
+		m.addsteal_avg = &f
+	}
+}
+
+// AddedStealAvg returns the value that was added to the "steal_avg" field in this mutation.
+func (m *GateDailyRollupMutation) AddedStealAvg() (r float64, exists bool) {
+	v := m.addsteal_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearStealAvg clears the value of the "steal_avg" field.
+func (m *GateDailyRollupMutation) ClearStealAvg() {
+	m.steal_avg = nil
+	m.addsteal_avg = nil
+	m.clearedFields[gatedailyrollup.FieldStealAvg] = struct{}{}
+}
+
+// StealAvgCleared returns if the "steal_avg" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) StealAvgCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldStealAvg]
+	return ok
+}
+
+// ResetStealAvg resets all changes to the "steal_avg" field.
+func (m *GateDailyRollupMutation) ResetStealAvg() {
+	m.steal_avg = nil
+	m.addsteal_avg = nil
+	delete(m.clearedFields, gatedailyrollup.FieldStealAvg)
+}
+
+// SetRxBpsAvg sets the "rx_bps_avg" field.
+func (m *GateDailyRollupMutation) SetRxBpsAvg(f float64) {
+	m.rx_bps_avg = &f
+	m.addrx_bps_avg = nil
+}
+
+// RxBpsAvg returns the value of the "rx_bps_avg" field in the mutation.
+func (m *GateDailyRollupMutation) RxBpsAvg() (r float64, exists bool) {
+	v := m.rx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRxBpsAvg returns the old "rx_bps_avg" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldRxBpsAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRxBpsAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRxBpsAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRxBpsAvg: %w", err)
+	}
+	return oldValue.RxBpsAvg, nil
+}
+
+// AddRxBpsAvg adds f to the "rx_bps_avg" field.
+func (m *GateDailyRollupMutation) AddRxBpsAvg(f float64) {
+	if m.addrx_bps_avg != nil {
+		*m.addrx_bps_avg += f
+	} else {
+		m.addrx_bps_avg = &f
+	}
+}
+
+// AddedRxBpsAvg returns the value that was added to the "rx_bps_avg" field in this mutation.
+func (m *GateDailyRollupMutation) AddedRxBpsAvg() (r float64, exists bool) {
+	v := m.addrx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearRxBpsAvg clears the value of the "rx_bps_avg" field.
+func (m *GateDailyRollupMutation) ClearRxBpsAvg() {
+	m.rx_bps_avg = nil
+	m.addrx_bps_avg = nil
+	m.clearedFields[gatedailyrollup.FieldRxBpsAvg] = struct{}{}
+}
+
+// RxBpsAvgCleared returns if the "rx_bps_avg" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) RxBpsAvgCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldRxBpsAvg]
+	return ok
+}
+
+// ResetRxBpsAvg resets all changes to the "rx_bps_avg" field.
+func (m *GateDailyRollupMutation) ResetRxBpsAvg() {
+	m.rx_bps_avg = nil
+	m.addrx_bps_avg = nil
+	delete(m.clearedFields, gatedailyrollup.FieldRxBpsAvg)
+}
+
+// SetTxBpsAvg sets the "tx_bps_avg" field.
+func (m *GateDailyRollupMutation) SetTxBpsAvg(f float64) {
+	m.tx_bps_avg = &f
+	m.addtx_bps_avg = nil
+}
+
+// TxBpsAvg returns the value of the "tx_bps_avg" field in the mutation.
+func (m *GateDailyRollupMutation) TxBpsAvg() (r float64, exists bool) {
+	v := m.tx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTxBpsAvg returns the old "tx_bps_avg" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldTxBpsAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTxBpsAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTxBpsAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTxBpsAvg: %w", err)
+	}
+	return oldValue.TxBpsAvg, nil
+}
+
+// AddTxBpsAvg adds f to the "tx_bps_avg" field.
+func (m *GateDailyRollupMutation) AddTxBpsAvg(f float64) {
+	if m.addtx_bps_avg != nil {
+		*m.addtx_bps_avg += f
+	} else {
+		m.addtx_bps_avg = &f
+	}
+}
+
+// AddedTxBpsAvg returns the value that was added to the "tx_bps_avg" field in this mutation.
+func (m *GateDailyRollupMutation) AddedTxBpsAvg() (r float64, exists bool) {
+	v := m.addtx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTxBpsAvg clears the value of the "tx_bps_avg" field.
+func (m *GateDailyRollupMutation) ClearTxBpsAvg() {
+	m.tx_bps_avg = nil
+	m.addtx_bps_avg = nil
+	m.clearedFields[gatedailyrollup.FieldTxBpsAvg] = struct{}{}
+}
+
+// TxBpsAvgCleared returns if the "tx_bps_avg" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) TxBpsAvgCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldTxBpsAvg]
+	return ok
+}
+
+// ResetTxBpsAvg resets all changes to the "tx_bps_avg" field.
+func (m *GateDailyRollupMutation) ResetTxBpsAvg() {
+	m.tx_bps_avg = nil
+	m.addtx_bps_avg = nil
+	delete(m.clearedFields, gatedailyrollup.FieldTxBpsAvg)
+}
+
+// SetSampleCount sets the "sample_count" field.
+func (m *GateDailyRollupMutation) SetSampleCount(i int) {
+	m.sample_count = &i
+	m.addsample_count = nil
+}
+
+// SampleCount returns the value of the "sample_count" field in the mutation.
+func (m *GateDailyRollupMutation) SampleCount() (r int, exists bool) {
+	v := m.sample_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSampleCount returns the old "sample_count" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldSampleCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSampleCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSampleCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSampleCount: %w", err)
+	}
+	return oldValue.SampleCount, nil
+}
+
+// AddSampleCount adds i to the "sample_count" field.
+func (m *GateDailyRollupMutation) AddSampleCount(i int) {
+	if m.addsample_count != nil {
+		*m.addsample_count += i
+	} else {
+		m.addsample_count = &i
+	}
+}
+
+// AddedSampleCount returns the value that was added to the "sample_count" field in this mutation.
+func (m *GateDailyRollupMutation) AddedSampleCount() (r int, exists bool) {
+	v := m.addsample_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSampleCount resets all changes to the "sample_count" field.
+func (m *GateDailyRollupMutation) ResetSampleCount() {
+	m.sample_count = nil
+	m.addsample_count = nil
+}
+
+// SetOnlineMinutes sets the "online_minutes" field.
+func (m *GateDailyRollupMutation) SetOnlineMinutes(i int) {
+	m.online_minutes = &i
+	m.addonline_minutes = nil
+}
+
+// OnlineMinutes returns the value of the "online_minutes" field in the mutation.
+func (m *GateDailyRollupMutation) OnlineMinutes() (r int, exists bool) {
+	v := m.online_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOnlineMinutes returns the old "online_minutes" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldOnlineMinutes(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOnlineMinutes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOnlineMinutes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOnlineMinutes: %w", err)
+	}
+	return oldValue.OnlineMinutes, nil
+}
+
+// AddOnlineMinutes adds i to the "online_minutes" field.
+func (m *GateDailyRollupMutation) AddOnlineMinutes(i int) {
+	if m.addonline_minutes != nil {
+		*m.addonline_minutes += i
+	} else {
+		m.addonline_minutes = &i
+	}
+}
+
+// AddedOnlineMinutes returns the value that was added to the "online_minutes" field in this mutation.
+func (m *GateDailyRollupMutation) AddedOnlineMinutes() (r int, exists bool) {
+	v := m.addonline_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOnlineMinutes resets all changes to the "online_minutes" field.
+func (m *GateDailyRollupMutation) ResetOnlineMinutes() {
+	m.online_minutes = nil
+	m.addonline_minutes = nil
+}
+
+// SetUptimePct sets the "uptime_pct" field.
+func (m *GateDailyRollupMutation) SetUptimePct(f float64) {
+	m.uptime_pct = &f
+	m.adduptime_pct = nil
+}
+
+// UptimePct returns the value of the "uptime_pct" field in the mutation.
+func (m *GateDailyRollupMutation) UptimePct() (r float64, exists bool) {
+	v := m.uptime_pct
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUptimePct returns the old "uptime_pct" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldUptimePct(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUptimePct is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUptimePct requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUptimePct: %w", err)
+	}
+	return oldValue.UptimePct, nil
+}
+
+// AddUptimePct adds f to the "uptime_pct" field.
+func (m *GateDailyRollupMutation) AddUptimePct(f float64) {
+	if m.adduptime_pct != nil {
+		*m.adduptime_pct += f
+	} else {
+		m.adduptime_pct = &f
+	}
+}
+
+// AddedUptimePct returns the value that was added to the "uptime_pct" field in this mutation.
+func (m *GateDailyRollupMutation) AddedUptimePct() (r float64, exists bool) {
+	v := m.adduptime_pct
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearUptimePct clears the value of the "uptime_pct" field.
+func (m *GateDailyRollupMutation) ClearUptimePct() {
+	m.uptime_pct = nil
+	m.adduptime_pct = nil
+	m.clearedFields[gatedailyrollup.FieldUptimePct] = struct{}{}
+}
+
+// UptimePctCleared returns if the "uptime_pct" field was cleared in this mutation.
+func (m *GateDailyRollupMutation) UptimePctCleared() bool {
+	_, ok := m.clearedFields[gatedailyrollup.FieldUptimePct]
+	return ok
+}
+
+// ResetUptimePct resets all changes to the "uptime_pct" field.
+func (m *GateDailyRollupMutation) ResetUptimePct() {
+	m.uptime_pct = nil
+	m.adduptime_pct = nil
+	delete(m.clearedFields, gatedailyrollup.FieldUptimePct)
+}
+
+// SetRxBytes sets the "rx_bytes" field.
+func (m *GateDailyRollupMutation) SetRxBytes(i int64) {
+	m.rx_bytes = &i
+	m.addrx_bytes = nil
+}
+
+// RxBytes returns the value of the "rx_bytes" field in the mutation.
+func (m *GateDailyRollupMutation) RxBytes() (r int64, exists bool) {
+	v := m.rx_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRxBytes returns the old "rx_bytes" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldRxBytes(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRxBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRxBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRxBytes: %w", err)
+	}
+	return oldValue.RxBytes, nil
+}
+
+// AddRxBytes adds i to the "rx_bytes" field.
+func (m *GateDailyRollupMutation) AddRxBytes(i int64) {
+	if m.addrx_bytes != nil {
+		*m.addrx_bytes += i
+	} else {
+		m.addrx_bytes = &i
+	}
+}
+
+// AddedRxBytes returns the value that was added to the "rx_bytes" field in this mutation.
+func (m *GateDailyRollupMutation) AddedRxBytes() (r int64, exists bool) {
+	v := m.addrx_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRxBytes resets all changes to the "rx_bytes" field.
+func (m *GateDailyRollupMutation) ResetRxBytes() {
+	m.rx_bytes = nil
+	m.addrx_bytes = nil
+}
+
+// SetTxBytes sets the "tx_bytes" field.
+func (m *GateDailyRollupMutation) SetTxBytes(i int64) {
+	m.tx_bytes = &i
+	m.addtx_bytes = nil
+}
+
+// TxBytes returns the value of the "tx_bytes" field in the mutation.
+func (m *GateDailyRollupMutation) TxBytes() (r int64, exists bool) {
+	v := m.tx_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTxBytes returns the old "tx_bytes" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldTxBytes(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTxBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTxBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTxBytes: %w", err)
+	}
+	return oldValue.TxBytes, nil
+}
+
+// AddTxBytes adds i to the "tx_bytes" field.
+func (m *GateDailyRollupMutation) AddTxBytes(i int64) {
+	if m.addtx_bytes != nil {
+		*m.addtx_bytes += i
+	} else {
+		m.addtx_bytes = &i
+	}
+}
+
+// AddedTxBytes returns the value that was added to the "tx_bytes" field in this mutation.
+func (m *GateDailyRollupMutation) AddedTxBytes() (r int64, exists bool) {
+	v := m.addtx_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTxBytes resets all changes to the "tx_bytes" field.
+func (m *GateDailyRollupMutation) ResetTxBytes() {
+	m.tx_bytes = nil
+	m.addtx_bytes = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *GateDailyRollupMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *GateDailyRollupMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the GateDailyRollup entity.
+// If the GateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateDailyRollupMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *GateDailyRollupMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the GateDailyRollupMutation builder.
+func (m *GateDailyRollupMutation) Where(ps ...predicate.GateDailyRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the GateDailyRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *GateDailyRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.GateDailyRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *GateDailyRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *GateDailyRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (GateDailyRollup).
+func (m *GateDailyRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *GateDailyRollupMutation) Fields() []string {
+	fields := make([]string, 0, 17)
+	if m.gate_id != nil {
+		fields = append(fields, gatedailyrollup.FieldGateID)
+	}
+	if m.day != nil {
+		fields = append(fields, gatedailyrollup.FieldDay)
+	}
+	if m.cpu_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldCPUAvg)
+	}
+	if m.cpu_max != nil {
+		fields = append(fields, gatedailyrollup.FieldCPUMax)
+	}
+	if m.mem_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldMemAvg)
+	}
+	if m.mem_max != nil {
+		fields = append(fields, gatedailyrollup.FieldMemMax)
+	}
+	if m.disk_max != nil {
+		fields = append(fields, gatedailyrollup.FieldDiskMax)
+	}
+	if m.load1_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldLoad1Avg)
+	}
+	if m.steal_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldStealAvg)
+	}
+	if m.rx_bps_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldRxBpsAvg)
+	}
+	if m.tx_bps_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldTxBpsAvg)
+	}
+	if m.sample_count != nil {
+		fields = append(fields, gatedailyrollup.FieldSampleCount)
+	}
+	if m.online_minutes != nil {
+		fields = append(fields, gatedailyrollup.FieldOnlineMinutes)
+	}
+	if m.uptime_pct != nil {
+		fields = append(fields, gatedailyrollup.FieldUptimePct)
+	}
+	if m.rx_bytes != nil {
+		fields = append(fields, gatedailyrollup.FieldRxBytes)
+	}
+	if m.tx_bytes != nil {
+		fields = append(fields, gatedailyrollup.FieldTxBytes)
+	}
+	if m.created_at != nil {
+		fields = append(fields, gatedailyrollup.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *GateDailyRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case gatedailyrollup.FieldGateID:
+		return m.GateID()
+	case gatedailyrollup.FieldDay:
+		return m.Day()
+	case gatedailyrollup.FieldCPUAvg:
+		return m.CPUAvg()
+	case gatedailyrollup.FieldCPUMax:
+		return m.CPUMax()
+	case gatedailyrollup.FieldMemAvg:
+		return m.MemAvg()
+	case gatedailyrollup.FieldMemMax:
+		return m.MemMax()
+	case gatedailyrollup.FieldDiskMax:
+		return m.DiskMax()
+	case gatedailyrollup.FieldLoad1Avg:
+		return m.Load1Avg()
+	case gatedailyrollup.FieldStealAvg:
+		return m.StealAvg()
+	case gatedailyrollup.FieldRxBpsAvg:
+		return m.RxBpsAvg()
+	case gatedailyrollup.FieldTxBpsAvg:
+		return m.TxBpsAvg()
+	case gatedailyrollup.FieldSampleCount:
+		return m.SampleCount()
+	case gatedailyrollup.FieldOnlineMinutes:
+		return m.OnlineMinutes()
+	case gatedailyrollup.FieldUptimePct:
+		return m.UptimePct()
+	case gatedailyrollup.FieldRxBytes:
+		return m.RxBytes()
+	case gatedailyrollup.FieldTxBytes:
+		return m.TxBytes()
+	case gatedailyrollup.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *GateDailyRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case gatedailyrollup.FieldGateID:
+		return m.OldGateID(ctx)
+	case gatedailyrollup.FieldDay:
+		return m.OldDay(ctx)
+	case gatedailyrollup.FieldCPUAvg:
+		return m.OldCPUAvg(ctx)
+	case gatedailyrollup.FieldCPUMax:
+		return m.OldCPUMax(ctx)
+	case gatedailyrollup.FieldMemAvg:
+		return m.OldMemAvg(ctx)
+	case gatedailyrollup.FieldMemMax:
+		return m.OldMemMax(ctx)
+	case gatedailyrollup.FieldDiskMax:
+		return m.OldDiskMax(ctx)
+	case gatedailyrollup.FieldLoad1Avg:
+		return m.OldLoad1Avg(ctx)
+	case gatedailyrollup.FieldStealAvg:
+		return m.OldStealAvg(ctx)
+	case gatedailyrollup.FieldRxBpsAvg:
+		return m.OldRxBpsAvg(ctx)
+	case gatedailyrollup.FieldTxBpsAvg:
+		return m.OldTxBpsAvg(ctx)
+	case gatedailyrollup.FieldSampleCount:
+		return m.OldSampleCount(ctx)
+	case gatedailyrollup.FieldOnlineMinutes:
+		return m.OldOnlineMinutes(ctx)
+	case gatedailyrollup.FieldUptimePct:
+		return m.OldUptimePct(ctx)
+	case gatedailyrollup.FieldRxBytes:
+		return m.OldRxBytes(ctx)
+	case gatedailyrollup.FieldTxBytes:
+		return m.OldTxBytes(ctx)
+	case gatedailyrollup.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown GateDailyRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateDailyRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case gatedailyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case gatedailyrollup.FieldDay:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDay(v)
+		return nil
+	case gatedailyrollup.FieldCPUAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCPUAvg(v)
+		return nil
+	case gatedailyrollup.FieldCPUMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCPUMax(v)
+		return nil
+	case gatedailyrollup.FieldMemAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMemAvg(v)
+		return nil
+	case gatedailyrollup.FieldMemMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMemMax(v)
+		return nil
+	case gatedailyrollup.FieldDiskMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDiskMax(v)
+		return nil
+	case gatedailyrollup.FieldLoad1Avg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLoad1Avg(v)
+		return nil
+	case gatedailyrollup.FieldStealAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStealAvg(v)
+		return nil
+	case gatedailyrollup.FieldRxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRxBpsAvg(v)
+		return nil
+	case gatedailyrollup.FieldTxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTxBpsAvg(v)
+		return nil
+	case gatedailyrollup.FieldSampleCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSampleCount(v)
+		return nil
+	case gatedailyrollup.FieldOnlineMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOnlineMinutes(v)
+		return nil
+	case gatedailyrollup.FieldUptimePct:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUptimePct(v)
+		return nil
+	case gatedailyrollup.FieldRxBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRxBytes(v)
+		return nil
+	case gatedailyrollup.FieldTxBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTxBytes(v)
+		return nil
+	case gatedailyrollup.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateDailyRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *GateDailyRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, gatedailyrollup.FieldGateID)
+	}
+	if m.addcpu_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldCPUAvg)
+	}
+	if m.addcpu_max != nil {
+		fields = append(fields, gatedailyrollup.FieldCPUMax)
+	}
+	if m.addmem_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldMemAvg)
+	}
+	if m.addmem_max != nil {
+		fields = append(fields, gatedailyrollup.FieldMemMax)
+	}
+	if m.adddisk_max != nil {
+		fields = append(fields, gatedailyrollup.FieldDiskMax)
+	}
+	if m.addload1_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldLoad1Avg)
+	}
+	if m.addsteal_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldStealAvg)
+	}
+	if m.addrx_bps_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldRxBpsAvg)
+	}
+	if m.addtx_bps_avg != nil {
+		fields = append(fields, gatedailyrollup.FieldTxBpsAvg)
+	}
+	if m.addsample_count != nil {
+		fields = append(fields, gatedailyrollup.FieldSampleCount)
+	}
+	if m.addonline_minutes != nil {
+		fields = append(fields, gatedailyrollup.FieldOnlineMinutes)
+	}
+	if m.adduptime_pct != nil {
+		fields = append(fields, gatedailyrollup.FieldUptimePct)
+	}
+	if m.addrx_bytes != nil {
+		fields = append(fields, gatedailyrollup.FieldRxBytes)
+	}
+	if m.addtx_bytes != nil {
+		fields = append(fields, gatedailyrollup.FieldTxBytes)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *GateDailyRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case gatedailyrollup.FieldGateID:
+		return m.AddedGateID()
+	case gatedailyrollup.FieldCPUAvg:
+		return m.AddedCPUAvg()
+	case gatedailyrollup.FieldCPUMax:
+		return m.AddedCPUMax()
+	case gatedailyrollup.FieldMemAvg:
+		return m.AddedMemAvg()
+	case gatedailyrollup.FieldMemMax:
+		return m.AddedMemMax()
+	case gatedailyrollup.FieldDiskMax:
+		return m.AddedDiskMax()
+	case gatedailyrollup.FieldLoad1Avg:
+		return m.AddedLoad1Avg()
+	case gatedailyrollup.FieldStealAvg:
+		return m.AddedStealAvg()
+	case gatedailyrollup.FieldRxBpsAvg:
+		return m.AddedRxBpsAvg()
+	case gatedailyrollup.FieldTxBpsAvg:
+		return m.AddedTxBpsAvg()
+	case gatedailyrollup.FieldSampleCount:
+		return m.AddedSampleCount()
+	case gatedailyrollup.FieldOnlineMinutes:
+		return m.AddedOnlineMinutes()
+	case gatedailyrollup.FieldUptimePct:
+		return m.AddedUptimePct()
+	case gatedailyrollup.FieldRxBytes:
+		return m.AddedRxBytes()
+	case gatedailyrollup.FieldTxBytes:
+		return m.AddedTxBytes()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateDailyRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case gatedailyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	case gatedailyrollup.FieldCPUAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCPUAvg(v)
+		return nil
+	case gatedailyrollup.FieldCPUMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCPUMax(v)
+		return nil
+	case gatedailyrollup.FieldMemAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMemAvg(v)
+		return nil
+	case gatedailyrollup.FieldMemMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMemMax(v)
+		return nil
+	case gatedailyrollup.FieldDiskMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDiskMax(v)
+		return nil
+	case gatedailyrollup.FieldLoad1Avg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLoad1Avg(v)
+		return nil
+	case gatedailyrollup.FieldStealAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddStealAvg(v)
+		return nil
+	case gatedailyrollup.FieldRxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRxBpsAvg(v)
+		return nil
+	case gatedailyrollup.FieldTxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTxBpsAvg(v)
+		return nil
+	case gatedailyrollup.FieldSampleCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSampleCount(v)
+		return nil
+	case gatedailyrollup.FieldOnlineMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOnlineMinutes(v)
+		return nil
+	case gatedailyrollup.FieldUptimePct:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUptimePct(v)
+		return nil
+	case gatedailyrollup.FieldRxBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRxBytes(v)
+		return nil
+	case gatedailyrollup.FieldTxBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTxBytes(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateDailyRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *GateDailyRollupMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(gatedailyrollup.FieldCPUAvg) {
+		fields = append(fields, gatedailyrollup.FieldCPUAvg)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldCPUMax) {
+		fields = append(fields, gatedailyrollup.FieldCPUMax)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldMemAvg) {
+		fields = append(fields, gatedailyrollup.FieldMemAvg)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldMemMax) {
+		fields = append(fields, gatedailyrollup.FieldMemMax)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldDiskMax) {
+		fields = append(fields, gatedailyrollup.FieldDiskMax)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldLoad1Avg) {
+		fields = append(fields, gatedailyrollup.FieldLoad1Avg)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldStealAvg) {
+		fields = append(fields, gatedailyrollup.FieldStealAvg)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldRxBpsAvg) {
+		fields = append(fields, gatedailyrollup.FieldRxBpsAvg)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldTxBpsAvg) {
+		fields = append(fields, gatedailyrollup.FieldTxBpsAvg)
+	}
+	if m.FieldCleared(gatedailyrollup.FieldUptimePct) {
+		fields = append(fields, gatedailyrollup.FieldUptimePct)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *GateDailyRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *GateDailyRollupMutation) ClearField(name string) error {
+	switch name {
+	case gatedailyrollup.FieldCPUAvg:
+		m.ClearCPUAvg()
+		return nil
+	case gatedailyrollup.FieldCPUMax:
+		m.ClearCPUMax()
+		return nil
+	case gatedailyrollup.FieldMemAvg:
+		m.ClearMemAvg()
+		return nil
+	case gatedailyrollup.FieldMemMax:
+		m.ClearMemMax()
+		return nil
+	case gatedailyrollup.FieldDiskMax:
+		m.ClearDiskMax()
+		return nil
+	case gatedailyrollup.FieldLoad1Avg:
+		m.ClearLoad1Avg()
+		return nil
+	case gatedailyrollup.FieldStealAvg:
+		m.ClearStealAvg()
+		return nil
+	case gatedailyrollup.FieldRxBpsAvg:
+		m.ClearRxBpsAvg()
+		return nil
+	case gatedailyrollup.FieldTxBpsAvg:
+		m.ClearTxBpsAvg()
+		return nil
+	case gatedailyrollup.FieldUptimePct:
+		m.ClearUptimePct()
+		return nil
+	}
+	return fmt.Errorf("unknown GateDailyRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *GateDailyRollupMutation) ResetField(name string) error {
+	switch name {
+	case gatedailyrollup.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case gatedailyrollup.FieldDay:
+		m.ResetDay()
+		return nil
+	case gatedailyrollup.FieldCPUAvg:
+		m.ResetCPUAvg()
+		return nil
+	case gatedailyrollup.FieldCPUMax:
+		m.ResetCPUMax()
+		return nil
+	case gatedailyrollup.FieldMemAvg:
+		m.ResetMemAvg()
+		return nil
+	case gatedailyrollup.FieldMemMax:
+		m.ResetMemMax()
+		return nil
+	case gatedailyrollup.FieldDiskMax:
+		m.ResetDiskMax()
+		return nil
+	case gatedailyrollup.FieldLoad1Avg:
+		m.ResetLoad1Avg()
+		return nil
+	case gatedailyrollup.FieldStealAvg:
+		m.ResetStealAvg()
+		return nil
+	case gatedailyrollup.FieldRxBpsAvg:
+		m.ResetRxBpsAvg()
+		return nil
+	case gatedailyrollup.FieldTxBpsAvg:
+		m.ResetTxBpsAvg()
+		return nil
+	case gatedailyrollup.FieldSampleCount:
+		m.ResetSampleCount()
+		return nil
+	case gatedailyrollup.FieldOnlineMinutes:
+		m.ResetOnlineMinutes()
+		return nil
+	case gatedailyrollup.FieldUptimePct:
+		m.ResetUptimePct()
+		return nil
+	case gatedailyrollup.FieldRxBytes:
+		m.ResetRxBytes()
+		return nil
+	case gatedailyrollup.FieldTxBytes:
+		m.ResetTxBytes()
+		return nil
+	case gatedailyrollup.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown GateDailyRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *GateDailyRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *GateDailyRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *GateDailyRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *GateDailyRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *GateDailyRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *GateDailyRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *GateDailyRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown GateDailyRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *GateDailyRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown GateDailyRollup edge %s", name)
+}
+
+// GateEventRecordMutation represents an operation that mutates the GateEventRecord nodes in the graph.
+type GateEventRecordMutation struct {
+	config
+	op             Op
+	typ            string
+	id             *int
+	gate_id        *int
+	addgate_id     *int
+	at             *time.Time
+	kernel         *string
+	event          *string
+	revision       *int64
+	addrevision    *int64
+	pid            *int
+	addpid         *int
+	disconnects    *int
+	adddisconnects *int
+	reason         *string
+	trace_id       *string
+	detail         *string
+	created_at     *time.Time
+	clearedFields  map[string]struct{}
+	done           bool
+	oldValue       func(context.Context) (*GateEventRecord, error)
+	predicates     []predicate.GateEventRecord
+}
+
+var _ ent.Mutation = (*GateEventRecordMutation)(nil)
+
+// gateeventrecordOption allows management of the mutation configuration using functional options.
+type gateeventrecordOption func(*GateEventRecordMutation)
+
+// newGateEventRecordMutation creates new mutation for the GateEventRecord entity.
+func newGateEventRecordMutation(c config, op Op, opts ...gateeventrecordOption) *GateEventRecordMutation {
+	m := &GateEventRecordMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeGateEventRecord,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withGateEventRecordID sets the ID field of the mutation.
+func withGateEventRecordID(id int) gateeventrecordOption {
+	return func(m *GateEventRecordMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *GateEventRecord
+		)
+		m.oldValue = func(ctx context.Context) (*GateEventRecord, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().GateEventRecord.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withGateEventRecord sets the old GateEventRecord of the mutation.
+func withGateEventRecord(node *GateEventRecord) gateeventrecordOption {
+	return func(m *GateEventRecordMutation) {
+		m.oldValue = func(context.Context) (*GateEventRecord, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m GateEventRecordMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m GateEventRecordMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *GateEventRecordMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *GateEventRecordMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().GateEventRecord.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *GateEventRecordMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *GateEventRecordMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *GateEventRecordMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *GateEventRecordMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *GateEventRecordMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetAt sets the "at" field.
+func (m *GateEventRecordMutation) SetAt(t time.Time) {
+	m.at = &t
+}
+
+// At returns the value of the "at" field in the mutation.
+func (m *GateEventRecordMutation) At() (r time.Time, exists bool) {
+	v := m.at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAt returns the old "at" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAt: %w", err)
+	}
+	return oldValue.At, nil
+}
+
+// ResetAt resets all changes to the "at" field.
+func (m *GateEventRecordMutation) ResetAt() {
+	m.at = nil
+}
+
+// SetKernel sets the "kernel" field.
+func (m *GateEventRecordMutation) SetKernel(s string) {
+	m.kernel = &s
+}
+
+// Kernel returns the value of the "kernel" field in the mutation.
+func (m *GateEventRecordMutation) Kernel() (r string, exists bool) {
+	v := m.kernel
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKernel returns the old "kernel" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldKernel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKernel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKernel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKernel: %w", err)
+	}
+	return oldValue.Kernel, nil
+}
+
+// ResetKernel resets all changes to the "kernel" field.
+func (m *GateEventRecordMutation) ResetKernel() {
+	m.kernel = nil
+}
+
+// SetEvent sets the "event" field.
+func (m *GateEventRecordMutation) SetEvent(s string) {
+	m.event = &s
+}
+
+// Event returns the value of the "event" field in the mutation.
+func (m *GateEventRecordMutation) Event() (r string, exists bool) {
+	v := m.event
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEvent returns the old "event" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldEvent(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEvent is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEvent requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEvent: %w", err)
+	}
+	return oldValue.Event, nil
+}
+
+// ResetEvent resets all changes to the "event" field.
+func (m *GateEventRecordMutation) ResetEvent() {
+	m.event = nil
+}
+
+// SetRevision sets the "revision" field.
+func (m *GateEventRecordMutation) SetRevision(i int64) {
+	m.revision = &i
+	m.addrevision = nil
+}
+
+// Revision returns the value of the "revision" field in the mutation.
+func (m *GateEventRecordMutation) Revision() (r int64, exists bool) {
+	v := m.revision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRevision returns the old "revision" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldRevision(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRevision is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRevision requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRevision: %w", err)
+	}
+	return oldValue.Revision, nil
+}
+
+// AddRevision adds i to the "revision" field.
+func (m *GateEventRecordMutation) AddRevision(i int64) {
+	if m.addrevision != nil {
+		*m.addrevision += i
+	} else {
+		m.addrevision = &i
+	}
+}
+
+// AddedRevision returns the value that was added to the "revision" field in this mutation.
+func (m *GateEventRecordMutation) AddedRevision() (r int64, exists bool) {
+	v := m.addrevision
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRevision resets all changes to the "revision" field.
+func (m *GateEventRecordMutation) ResetRevision() {
+	m.revision = nil
+	m.addrevision = nil
+}
+
+// SetPid sets the "pid" field.
+func (m *GateEventRecordMutation) SetPid(i int) {
+	m.pid = &i
+	m.addpid = nil
+}
+
+// Pid returns the value of the "pid" field in the mutation.
+func (m *GateEventRecordMutation) Pid() (r int, exists bool) {
+	v := m.pid
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPid returns the old "pid" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldPid(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPid is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPid requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPid: %w", err)
+	}
+	return oldValue.Pid, nil
+}
+
+// AddPid adds i to the "pid" field.
+func (m *GateEventRecordMutation) AddPid(i int) {
+	if m.addpid != nil {
+		*m.addpid += i
+	} else {
+		m.addpid = &i
+	}
+}
+
+// AddedPid returns the value that was added to the "pid" field in this mutation.
+func (m *GateEventRecordMutation) AddedPid() (r int, exists bool) {
+	v := m.addpid
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearPid clears the value of the "pid" field.
+func (m *GateEventRecordMutation) ClearPid() {
+	m.pid = nil
+	m.addpid = nil
+	m.clearedFields[gateeventrecord.FieldPid] = struct{}{}
+}
+
+// PidCleared returns if the "pid" field was cleared in this mutation.
+func (m *GateEventRecordMutation) PidCleared() bool {
+	_, ok := m.clearedFields[gateeventrecord.FieldPid]
+	return ok
+}
+
+// ResetPid resets all changes to the "pid" field.
+func (m *GateEventRecordMutation) ResetPid() {
+	m.pid = nil
+	m.addpid = nil
+	delete(m.clearedFields, gateeventrecord.FieldPid)
+}
+
+// SetDisconnects sets the "disconnects" field.
+func (m *GateEventRecordMutation) SetDisconnects(i int) {
+	m.disconnects = &i
+	m.adddisconnects = nil
+}
+
+// Disconnects returns the value of the "disconnects" field in the mutation.
+func (m *GateEventRecordMutation) Disconnects() (r int, exists bool) {
+	v := m.disconnects
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDisconnects returns the old "disconnects" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldDisconnects(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDisconnects is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDisconnects requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDisconnects: %w", err)
+	}
+	return oldValue.Disconnects, nil
+}
+
+// AddDisconnects adds i to the "disconnects" field.
+func (m *GateEventRecordMutation) AddDisconnects(i int) {
+	if m.adddisconnects != nil {
+		*m.adddisconnects += i
+	} else {
+		m.adddisconnects = &i
+	}
+}
+
+// AddedDisconnects returns the value that was added to the "disconnects" field in this mutation.
+func (m *GateEventRecordMutation) AddedDisconnects() (r int, exists bool) {
+	v := m.adddisconnects
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearDisconnects clears the value of the "disconnects" field.
+func (m *GateEventRecordMutation) ClearDisconnects() {
+	m.disconnects = nil
+	m.adddisconnects = nil
+	m.clearedFields[gateeventrecord.FieldDisconnects] = struct{}{}
+}
+
+// DisconnectsCleared returns if the "disconnects" field was cleared in this mutation.
+func (m *GateEventRecordMutation) DisconnectsCleared() bool {
+	_, ok := m.clearedFields[gateeventrecord.FieldDisconnects]
+	return ok
+}
+
+// ResetDisconnects resets all changes to the "disconnects" field.
+func (m *GateEventRecordMutation) ResetDisconnects() {
+	m.disconnects = nil
+	m.adddisconnects = nil
+	delete(m.clearedFields, gateeventrecord.FieldDisconnects)
+}
+
+// SetReason sets the "reason" field.
+func (m *GateEventRecordMutation) SetReason(s string) {
+	m.reason = &s
+}
+
+// Reason returns the value of the "reason" field in the mutation.
+func (m *GateEventRecordMutation) Reason() (r string, exists bool) {
+	v := m.reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReason returns the old "reason" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldReason(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReason: %w", err)
+	}
+	return oldValue.Reason, nil
+}
+
+// ResetReason resets all changes to the "reason" field.
+func (m *GateEventRecordMutation) ResetReason() {
+	m.reason = nil
+}
+
+// SetTraceID sets the "trace_id" field.
+func (m *GateEventRecordMutation) SetTraceID(s string) {
+	m.trace_id = &s
+}
+
+// TraceID returns the value of the "trace_id" field in the mutation.
+func (m *GateEventRecordMutation) TraceID() (r string, exists bool) {
+	v := m.trace_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTraceID returns the old "trace_id" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldTraceID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTraceID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTraceID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTraceID: %w", err)
+	}
+	return oldValue.TraceID, nil
+}
+
+// ResetTraceID resets all changes to the "trace_id" field.
+func (m *GateEventRecordMutation) ResetTraceID() {
+	m.trace_id = nil
+}
+
+// SetDetail sets the "detail" field.
+func (m *GateEventRecordMutation) SetDetail(s string) {
+	m.detail = &s
+}
+
+// Detail returns the value of the "detail" field in the mutation.
+func (m *GateEventRecordMutation) Detail() (r string, exists bool) {
+	v := m.detail
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDetail returns the old "detail" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldDetail(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDetail is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDetail requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDetail: %w", err)
+	}
+	return oldValue.Detail, nil
+}
+
+// ResetDetail resets all changes to the "detail" field.
+func (m *GateEventRecordMutation) ResetDetail() {
+	m.detail = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *GateEventRecordMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *GateEventRecordMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the GateEventRecord entity.
+// If the GateEventRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateEventRecordMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *GateEventRecordMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the GateEventRecordMutation builder.
+func (m *GateEventRecordMutation) Where(ps ...predicate.GateEventRecord) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the GateEventRecordMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *GateEventRecordMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.GateEventRecord, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *GateEventRecordMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *GateEventRecordMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (GateEventRecord).
+func (m *GateEventRecordMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *GateEventRecordMutation) Fields() []string {
+	fields := make([]string, 0, 11)
+	if m.gate_id != nil {
+		fields = append(fields, gateeventrecord.FieldGateID)
+	}
+	if m.at != nil {
+		fields = append(fields, gateeventrecord.FieldAt)
+	}
+	if m.kernel != nil {
+		fields = append(fields, gateeventrecord.FieldKernel)
+	}
+	if m.event != nil {
+		fields = append(fields, gateeventrecord.FieldEvent)
+	}
+	if m.revision != nil {
+		fields = append(fields, gateeventrecord.FieldRevision)
+	}
+	if m.pid != nil {
+		fields = append(fields, gateeventrecord.FieldPid)
+	}
+	if m.disconnects != nil {
+		fields = append(fields, gateeventrecord.FieldDisconnects)
+	}
+	if m.reason != nil {
+		fields = append(fields, gateeventrecord.FieldReason)
+	}
+	if m.trace_id != nil {
+		fields = append(fields, gateeventrecord.FieldTraceID)
+	}
+	if m.detail != nil {
+		fields = append(fields, gateeventrecord.FieldDetail)
+	}
+	if m.created_at != nil {
+		fields = append(fields, gateeventrecord.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *GateEventRecordMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case gateeventrecord.FieldGateID:
+		return m.GateID()
+	case gateeventrecord.FieldAt:
+		return m.At()
+	case gateeventrecord.FieldKernel:
+		return m.Kernel()
+	case gateeventrecord.FieldEvent:
+		return m.Event()
+	case gateeventrecord.FieldRevision:
+		return m.Revision()
+	case gateeventrecord.FieldPid:
+		return m.Pid()
+	case gateeventrecord.FieldDisconnects:
+		return m.Disconnects()
+	case gateeventrecord.FieldReason:
+		return m.Reason()
+	case gateeventrecord.FieldTraceID:
+		return m.TraceID()
+	case gateeventrecord.FieldDetail:
+		return m.Detail()
+	case gateeventrecord.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *GateEventRecordMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case gateeventrecord.FieldGateID:
+		return m.OldGateID(ctx)
+	case gateeventrecord.FieldAt:
+		return m.OldAt(ctx)
+	case gateeventrecord.FieldKernel:
+		return m.OldKernel(ctx)
+	case gateeventrecord.FieldEvent:
+		return m.OldEvent(ctx)
+	case gateeventrecord.FieldRevision:
+		return m.OldRevision(ctx)
+	case gateeventrecord.FieldPid:
+		return m.OldPid(ctx)
+	case gateeventrecord.FieldDisconnects:
+		return m.OldDisconnects(ctx)
+	case gateeventrecord.FieldReason:
+		return m.OldReason(ctx)
+	case gateeventrecord.FieldTraceID:
+		return m.OldTraceID(ctx)
+	case gateeventrecord.FieldDetail:
+		return m.OldDetail(ctx)
+	case gateeventrecord.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown GateEventRecord field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateEventRecordMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case gateeventrecord.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case gateeventrecord.FieldAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAt(v)
+		return nil
+	case gateeventrecord.FieldKernel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKernel(v)
+		return nil
+	case gateeventrecord.FieldEvent:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEvent(v)
+		return nil
+	case gateeventrecord.FieldRevision:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRevision(v)
+		return nil
+	case gateeventrecord.FieldPid:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPid(v)
+		return nil
+	case gateeventrecord.FieldDisconnects:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDisconnects(v)
+		return nil
+	case gateeventrecord.FieldReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReason(v)
+		return nil
+	case gateeventrecord.FieldTraceID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTraceID(v)
+		return nil
+	case gateeventrecord.FieldDetail:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDetail(v)
+		return nil
+	case gateeventrecord.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateEventRecord field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *GateEventRecordMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, gateeventrecord.FieldGateID)
+	}
+	if m.addrevision != nil {
+		fields = append(fields, gateeventrecord.FieldRevision)
+	}
+	if m.addpid != nil {
+		fields = append(fields, gateeventrecord.FieldPid)
+	}
+	if m.adddisconnects != nil {
+		fields = append(fields, gateeventrecord.FieldDisconnects)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *GateEventRecordMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case gateeventrecord.FieldGateID:
+		return m.AddedGateID()
+	case gateeventrecord.FieldRevision:
+		return m.AddedRevision()
+	case gateeventrecord.FieldPid:
+		return m.AddedPid()
+	case gateeventrecord.FieldDisconnects:
+		return m.AddedDisconnects()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateEventRecordMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case gateeventrecord.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	case gateeventrecord.FieldRevision:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRevision(v)
+		return nil
+	case gateeventrecord.FieldPid:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPid(v)
+		return nil
+	case gateeventrecord.FieldDisconnects:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDisconnects(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateEventRecord numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *GateEventRecordMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(gateeventrecord.FieldPid) {
+		fields = append(fields, gateeventrecord.FieldPid)
+	}
+	if m.FieldCleared(gateeventrecord.FieldDisconnects) {
+		fields = append(fields, gateeventrecord.FieldDisconnects)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *GateEventRecordMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *GateEventRecordMutation) ClearField(name string) error {
+	switch name {
+	case gateeventrecord.FieldPid:
+		m.ClearPid()
+		return nil
+	case gateeventrecord.FieldDisconnects:
+		m.ClearDisconnects()
+		return nil
+	}
+	return fmt.Errorf("unknown GateEventRecord nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *GateEventRecordMutation) ResetField(name string) error {
+	switch name {
+	case gateeventrecord.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case gateeventrecord.FieldAt:
+		m.ResetAt()
+		return nil
+	case gateeventrecord.FieldKernel:
+		m.ResetKernel()
+		return nil
+	case gateeventrecord.FieldEvent:
+		m.ResetEvent()
+		return nil
+	case gateeventrecord.FieldRevision:
+		m.ResetRevision()
+		return nil
+	case gateeventrecord.FieldPid:
+		m.ResetPid()
+		return nil
+	case gateeventrecord.FieldDisconnects:
+		m.ResetDisconnects()
+		return nil
+	case gateeventrecord.FieldReason:
+		m.ResetReason()
+		return nil
+	case gateeventrecord.FieldTraceID:
+		m.ResetTraceID()
+		return nil
+	case gateeventrecord.FieldDetail:
+		m.ResetDetail()
+		return nil
+	case gateeventrecord.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown GateEventRecord field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *GateEventRecordMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *GateEventRecordMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *GateEventRecordMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *GateEventRecordMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *GateEventRecordMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *GateEventRecordMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *GateEventRecordMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown GateEventRecord unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *GateEventRecordMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown GateEventRecord edge %s", name)
+}
+
+// GateHourlyRollupMutation represents an operation that mutates the GateHourlyRollup nodes in the graph.
+type GateHourlyRollupMutation struct {
+	config
+	op                Op
+	typ               string
+	id                *int
+	gate_id           *int
+	addgate_id        *int
+	bucket_at         *time.Time
+	cpu_avg           *float64
+	addcpu_avg        *float64
+	cpu_max           *float64
+	addcpu_max        *float64
+	mem_avg           *float64
+	addmem_avg        *float64
+	mem_max           *float64
+	addmem_max        *float64
+	disk_max          *float64
+	adddisk_max       *float64
+	load1_avg         *float64
+	addload1_avg      *float64
+	steal_avg         *float64
+	addsteal_avg      *float64
+	rx_bps_avg        *float64
+	addrx_bps_avg     *float64
+	tx_bps_avg        *float64
+	addtx_bps_avg     *float64
+	sample_count      *int
+	addsample_count   *int
+	online_minutes    *int
+	addonline_minutes *int
+	created_at        *time.Time
+	clearedFields     map[string]struct{}
+	done              bool
+	oldValue          func(context.Context) (*GateHourlyRollup, error)
+	predicates        []predicate.GateHourlyRollup
+}
+
+var _ ent.Mutation = (*GateHourlyRollupMutation)(nil)
+
+// gatehourlyrollupOption allows management of the mutation configuration using functional options.
+type gatehourlyrollupOption func(*GateHourlyRollupMutation)
+
+// newGateHourlyRollupMutation creates new mutation for the GateHourlyRollup entity.
+func newGateHourlyRollupMutation(c config, op Op, opts ...gatehourlyrollupOption) *GateHourlyRollupMutation {
+	m := &GateHourlyRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeGateHourlyRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withGateHourlyRollupID sets the ID field of the mutation.
+func withGateHourlyRollupID(id int) gatehourlyrollupOption {
+	return func(m *GateHourlyRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *GateHourlyRollup
+		)
+		m.oldValue = func(ctx context.Context) (*GateHourlyRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().GateHourlyRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withGateHourlyRollup sets the old GateHourlyRollup of the mutation.
+func withGateHourlyRollup(node *GateHourlyRollup) gatehourlyrollupOption {
+	return func(m *GateHourlyRollupMutation) {
+		m.oldValue = func(context.Context) (*GateHourlyRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m GateHourlyRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m GateHourlyRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *GateHourlyRollupMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *GateHourlyRollupMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().GateHourlyRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *GateHourlyRollupMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *GateHourlyRollupMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *GateHourlyRollupMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *GateHourlyRollupMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetBucketAt sets the "bucket_at" field.
+func (m *GateHourlyRollupMutation) SetBucketAt(t time.Time) {
+	m.bucket_at = &t
+}
+
+// BucketAt returns the value of the "bucket_at" field in the mutation.
+func (m *GateHourlyRollupMutation) BucketAt() (r time.Time, exists bool) {
+	v := m.bucket_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBucketAt returns the old "bucket_at" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldBucketAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBucketAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBucketAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBucketAt: %w", err)
+	}
+	return oldValue.BucketAt, nil
+}
+
+// ResetBucketAt resets all changes to the "bucket_at" field.
+func (m *GateHourlyRollupMutation) ResetBucketAt() {
+	m.bucket_at = nil
+}
+
+// SetCPUAvg sets the "cpu_avg" field.
+func (m *GateHourlyRollupMutation) SetCPUAvg(f float64) {
+	m.cpu_avg = &f
+	m.addcpu_avg = nil
+}
+
+// CPUAvg returns the value of the "cpu_avg" field in the mutation.
+func (m *GateHourlyRollupMutation) CPUAvg() (r float64, exists bool) {
+	v := m.cpu_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCPUAvg returns the old "cpu_avg" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldCPUAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCPUAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCPUAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCPUAvg: %w", err)
+	}
+	return oldValue.CPUAvg, nil
+}
+
+// AddCPUAvg adds f to the "cpu_avg" field.
+func (m *GateHourlyRollupMutation) AddCPUAvg(f float64) {
+	if m.addcpu_avg != nil {
+		*m.addcpu_avg += f
+	} else {
+		m.addcpu_avg = &f
+	}
+}
+
+// AddedCPUAvg returns the value that was added to the "cpu_avg" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedCPUAvg() (r float64, exists bool) {
+	v := m.addcpu_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCPUAvg clears the value of the "cpu_avg" field.
+func (m *GateHourlyRollupMutation) ClearCPUAvg() {
+	m.cpu_avg = nil
+	m.addcpu_avg = nil
+	m.clearedFields[gatehourlyrollup.FieldCPUAvg] = struct{}{}
+}
+
+// CPUAvgCleared returns if the "cpu_avg" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) CPUAvgCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldCPUAvg]
+	return ok
+}
+
+// ResetCPUAvg resets all changes to the "cpu_avg" field.
+func (m *GateHourlyRollupMutation) ResetCPUAvg() {
+	m.cpu_avg = nil
+	m.addcpu_avg = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldCPUAvg)
+}
+
+// SetCPUMax sets the "cpu_max" field.
+func (m *GateHourlyRollupMutation) SetCPUMax(f float64) {
+	m.cpu_max = &f
+	m.addcpu_max = nil
+}
+
+// CPUMax returns the value of the "cpu_max" field in the mutation.
+func (m *GateHourlyRollupMutation) CPUMax() (r float64, exists bool) {
+	v := m.cpu_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCPUMax returns the old "cpu_max" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldCPUMax(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCPUMax is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCPUMax requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCPUMax: %w", err)
+	}
+	return oldValue.CPUMax, nil
+}
+
+// AddCPUMax adds f to the "cpu_max" field.
+func (m *GateHourlyRollupMutation) AddCPUMax(f float64) {
+	if m.addcpu_max != nil {
+		*m.addcpu_max += f
+	} else {
+		m.addcpu_max = &f
+	}
+}
+
+// AddedCPUMax returns the value that was added to the "cpu_max" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedCPUMax() (r float64, exists bool) {
+	v := m.addcpu_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCPUMax clears the value of the "cpu_max" field.
+func (m *GateHourlyRollupMutation) ClearCPUMax() {
+	m.cpu_max = nil
+	m.addcpu_max = nil
+	m.clearedFields[gatehourlyrollup.FieldCPUMax] = struct{}{}
+}
+
+// CPUMaxCleared returns if the "cpu_max" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) CPUMaxCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldCPUMax]
+	return ok
+}
+
+// ResetCPUMax resets all changes to the "cpu_max" field.
+func (m *GateHourlyRollupMutation) ResetCPUMax() {
+	m.cpu_max = nil
+	m.addcpu_max = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldCPUMax)
+}
+
+// SetMemAvg sets the "mem_avg" field.
+func (m *GateHourlyRollupMutation) SetMemAvg(f float64) {
+	m.mem_avg = &f
+	m.addmem_avg = nil
+}
+
+// MemAvg returns the value of the "mem_avg" field in the mutation.
+func (m *GateHourlyRollupMutation) MemAvg() (r float64, exists bool) {
+	v := m.mem_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMemAvg returns the old "mem_avg" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldMemAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMemAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMemAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMemAvg: %w", err)
+	}
+	return oldValue.MemAvg, nil
+}
+
+// AddMemAvg adds f to the "mem_avg" field.
+func (m *GateHourlyRollupMutation) AddMemAvg(f float64) {
+	if m.addmem_avg != nil {
+		*m.addmem_avg += f
+	} else {
+		m.addmem_avg = &f
+	}
+}
+
+// AddedMemAvg returns the value that was added to the "mem_avg" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedMemAvg() (r float64, exists bool) {
+	v := m.addmem_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearMemAvg clears the value of the "mem_avg" field.
+func (m *GateHourlyRollupMutation) ClearMemAvg() {
+	m.mem_avg = nil
+	m.addmem_avg = nil
+	m.clearedFields[gatehourlyrollup.FieldMemAvg] = struct{}{}
+}
+
+// MemAvgCleared returns if the "mem_avg" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) MemAvgCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldMemAvg]
+	return ok
+}
+
+// ResetMemAvg resets all changes to the "mem_avg" field.
+func (m *GateHourlyRollupMutation) ResetMemAvg() {
+	m.mem_avg = nil
+	m.addmem_avg = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldMemAvg)
+}
+
+// SetMemMax sets the "mem_max" field.
+func (m *GateHourlyRollupMutation) SetMemMax(f float64) {
+	m.mem_max = &f
+	m.addmem_max = nil
+}
+
+// MemMax returns the value of the "mem_max" field in the mutation.
+func (m *GateHourlyRollupMutation) MemMax() (r float64, exists bool) {
+	v := m.mem_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMemMax returns the old "mem_max" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldMemMax(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMemMax is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMemMax requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMemMax: %w", err)
+	}
+	return oldValue.MemMax, nil
+}
+
+// AddMemMax adds f to the "mem_max" field.
+func (m *GateHourlyRollupMutation) AddMemMax(f float64) {
+	if m.addmem_max != nil {
+		*m.addmem_max += f
+	} else {
+		m.addmem_max = &f
+	}
+}
+
+// AddedMemMax returns the value that was added to the "mem_max" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedMemMax() (r float64, exists bool) {
+	v := m.addmem_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearMemMax clears the value of the "mem_max" field.
+func (m *GateHourlyRollupMutation) ClearMemMax() {
+	m.mem_max = nil
+	m.addmem_max = nil
+	m.clearedFields[gatehourlyrollup.FieldMemMax] = struct{}{}
+}
+
+// MemMaxCleared returns if the "mem_max" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) MemMaxCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldMemMax]
+	return ok
+}
+
+// ResetMemMax resets all changes to the "mem_max" field.
+func (m *GateHourlyRollupMutation) ResetMemMax() {
+	m.mem_max = nil
+	m.addmem_max = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldMemMax)
+}
+
+// SetDiskMax sets the "disk_max" field.
+func (m *GateHourlyRollupMutation) SetDiskMax(f float64) {
+	m.disk_max = &f
+	m.adddisk_max = nil
+}
+
+// DiskMax returns the value of the "disk_max" field in the mutation.
+func (m *GateHourlyRollupMutation) DiskMax() (r float64, exists bool) {
+	v := m.disk_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDiskMax returns the old "disk_max" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldDiskMax(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDiskMax is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDiskMax requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDiskMax: %w", err)
+	}
+	return oldValue.DiskMax, nil
+}
+
+// AddDiskMax adds f to the "disk_max" field.
+func (m *GateHourlyRollupMutation) AddDiskMax(f float64) {
+	if m.adddisk_max != nil {
+		*m.adddisk_max += f
+	} else {
+		m.adddisk_max = &f
+	}
+}
+
+// AddedDiskMax returns the value that was added to the "disk_max" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedDiskMax() (r float64, exists bool) {
+	v := m.adddisk_max
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearDiskMax clears the value of the "disk_max" field.
+func (m *GateHourlyRollupMutation) ClearDiskMax() {
+	m.disk_max = nil
+	m.adddisk_max = nil
+	m.clearedFields[gatehourlyrollup.FieldDiskMax] = struct{}{}
+}
+
+// DiskMaxCleared returns if the "disk_max" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) DiskMaxCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldDiskMax]
+	return ok
+}
+
+// ResetDiskMax resets all changes to the "disk_max" field.
+func (m *GateHourlyRollupMutation) ResetDiskMax() {
+	m.disk_max = nil
+	m.adddisk_max = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldDiskMax)
+}
+
+// SetLoad1Avg sets the "load1_avg" field.
+func (m *GateHourlyRollupMutation) SetLoad1Avg(f float64) {
+	m.load1_avg = &f
+	m.addload1_avg = nil
+}
+
+// Load1Avg returns the value of the "load1_avg" field in the mutation.
+func (m *GateHourlyRollupMutation) Load1Avg() (r float64, exists bool) {
+	v := m.load1_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLoad1Avg returns the old "load1_avg" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldLoad1Avg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLoad1Avg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLoad1Avg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLoad1Avg: %w", err)
+	}
+	return oldValue.Load1Avg, nil
+}
+
+// AddLoad1Avg adds f to the "load1_avg" field.
+func (m *GateHourlyRollupMutation) AddLoad1Avg(f float64) {
+	if m.addload1_avg != nil {
+		*m.addload1_avg += f
+	} else {
+		m.addload1_avg = &f
+	}
+}
+
+// AddedLoad1Avg returns the value that was added to the "load1_avg" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedLoad1Avg() (r float64, exists bool) {
+	v := m.addload1_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLoad1Avg clears the value of the "load1_avg" field.
+func (m *GateHourlyRollupMutation) ClearLoad1Avg() {
+	m.load1_avg = nil
+	m.addload1_avg = nil
+	m.clearedFields[gatehourlyrollup.FieldLoad1Avg] = struct{}{}
+}
+
+// Load1AvgCleared returns if the "load1_avg" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) Load1AvgCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldLoad1Avg]
+	return ok
+}
+
+// ResetLoad1Avg resets all changes to the "load1_avg" field.
+func (m *GateHourlyRollupMutation) ResetLoad1Avg() {
+	m.load1_avg = nil
+	m.addload1_avg = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldLoad1Avg)
+}
+
+// SetStealAvg sets the "steal_avg" field.
+func (m *GateHourlyRollupMutation) SetStealAvg(f float64) {
+	m.steal_avg = &f
+	m.addsteal_avg = nil
+}
+
+// StealAvg returns the value of the "steal_avg" field in the mutation.
+func (m *GateHourlyRollupMutation) StealAvg() (r float64, exists bool) {
+	v := m.steal_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStealAvg returns the old "steal_avg" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldStealAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStealAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStealAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStealAvg: %w", err)
+	}
+	return oldValue.StealAvg, nil
+}
+
+// AddStealAvg adds f to the "steal_avg" field.
+func (m *GateHourlyRollupMutation) AddStealAvg(f float64) {
+	if m.addsteal_avg != nil {
+		*m.addsteal_avg += f
+	} else {
+		m.addsteal_avg = &f
+	}
+}
+
+// AddedStealAvg returns the value that was added to the "steal_avg" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedStealAvg() (r float64, exists bool) {
+	v := m.addsteal_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearStealAvg clears the value of the "steal_avg" field.
+func (m *GateHourlyRollupMutation) ClearStealAvg() {
+	m.steal_avg = nil
+	m.addsteal_avg = nil
+	m.clearedFields[gatehourlyrollup.FieldStealAvg] = struct{}{}
+}
+
+// StealAvgCleared returns if the "steal_avg" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) StealAvgCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldStealAvg]
+	return ok
+}
+
+// ResetStealAvg resets all changes to the "steal_avg" field.
+func (m *GateHourlyRollupMutation) ResetStealAvg() {
+	m.steal_avg = nil
+	m.addsteal_avg = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldStealAvg)
+}
+
+// SetRxBpsAvg sets the "rx_bps_avg" field.
+func (m *GateHourlyRollupMutation) SetRxBpsAvg(f float64) {
+	m.rx_bps_avg = &f
+	m.addrx_bps_avg = nil
+}
+
+// RxBpsAvg returns the value of the "rx_bps_avg" field in the mutation.
+func (m *GateHourlyRollupMutation) RxBpsAvg() (r float64, exists bool) {
+	v := m.rx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRxBpsAvg returns the old "rx_bps_avg" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldRxBpsAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRxBpsAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRxBpsAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRxBpsAvg: %w", err)
+	}
+	return oldValue.RxBpsAvg, nil
+}
+
+// AddRxBpsAvg adds f to the "rx_bps_avg" field.
+func (m *GateHourlyRollupMutation) AddRxBpsAvg(f float64) {
+	if m.addrx_bps_avg != nil {
+		*m.addrx_bps_avg += f
+	} else {
+		m.addrx_bps_avg = &f
+	}
+}
+
+// AddedRxBpsAvg returns the value that was added to the "rx_bps_avg" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedRxBpsAvg() (r float64, exists bool) {
+	v := m.addrx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearRxBpsAvg clears the value of the "rx_bps_avg" field.
+func (m *GateHourlyRollupMutation) ClearRxBpsAvg() {
+	m.rx_bps_avg = nil
+	m.addrx_bps_avg = nil
+	m.clearedFields[gatehourlyrollup.FieldRxBpsAvg] = struct{}{}
+}
+
+// RxBpsAvgCleared returns if the "rx_bps_avg" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) RxBpsAvgCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldRxBpsAvg]
+	return ok
+}
+
+// ResetRxBpsAvg resets all changes to the "rx_bps_avg" field.
+func (m *GateHourlyRollupMutation) ResetRxBpsAvg() {
+	m.rx_bps_avg = nil
+	m.addrx_bps_avg = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldRxBpsAvg)
+}
+
+// SetTxBpsAvg sets the "tx_bps_avg" field.
+func (m *GateHourlyRollupMutation) SetTxBpsAvg(f float64) {
+	m.tx_bps_avg = &f
+	m.addtx_bps_avg = nil
+}
+
+// TxBpsAvg returns the value of the "tx_bps_avg" field in the mutation.
+func (m *GateHourlyRollupMutation) TxBpsAvg() (r float64, exists bool) {
+	v := m.tx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTxBpsAvg returns the old "tx_bps_avg" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldTxBpsAvg(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTxBpsAvg is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTxBpsAvg requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTxBpsAvg: %w", err)
+	}
+	return oldValue.TxBpsAvg, nil
+}
+
+// AddTxBpsAvg adds f to the "tx_bps_avg" field.
+func (m *GateHourlyRollupMutation) AddTxBpsAvg(f float64) {
+	if m.addtx_bps_avg != nil {
+		*m.addtx_bps_avg += f
+	} else {
+		m.addtx_bps_avg = &f
+	}
+}
+
+// AddedTxBpsAvg returns the value that was added to the "tx_bps_avg" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedTxBpsAvg() (r float64, exists bool) {
+	v := m.addtx_bps_avg
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTxBpsAvg clears the value of the "tx_bps_avg" field.
+func (m *GateHourlyRollupMutation) ClearTxBpsAvg() {
+	m.tx_bps_avg = nil
+	m.addtx_bps_avg = nil
+	m.clearedFields[gatehourlyrollup.FieldTxBpsAvg] = struct{}{}
+}
+
+// TxBpsAvgCleared returns if the "tx_bps_avg" field was cleared in this mutation.
+func (m *GateHourlyRollupMutation) TxBpsAvgCleared() bool {
+	_, ok := m.clearedFields[gatehourlyrollup.FieldTxBpsAvg]
+	return ok
+}
+
+// ResetTxBpsAvg resets all changes to the "tx_bps_avg" field.
+func (m *GateHourlyRollupMutation) ResetTxBpsAvg() {
+	m.tx_bps_avg = nil
+	m.addtx_bps_avg = nil
+	delete(m.clearedFields, gatehourlyrollup.FieldTxBpsAvg)
+}
+
+// SetSampleCount sets the "sample_count" field.
+func (m *GateHourlyRollupMutation) SetSampleCount(i int) {
+	m.sample_count = &i
+	m.addsample_count = nil
+}
+
+// SampleCount returns the value of the "sample_count" field in the mutation.
+func (m *GateHourlyRollupMutation) SampleCount() (r int, exists bool) {
+	v := m.sample_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSampleCount returns the old "sample_count" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldSampleCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSampleCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSampleCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSampleCount: %w", err)
+	}
+	return oldValue.SampleCount, nil
+}
+
+// AddSampleCount adds i to the "sample_count" field.
+func (m *GateHourlyRollupMutation) AddSampleCount(i int) {
+	if m.addsample_count != nil {
+		*m.addsample_count += i
+	} else {
+		m.addsample_count = &i
+	}
+}
+
+// AddedSampleCount returns the value that was added to the "sample_count" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedSampleCount() (r int, exists bool) {
+	v := m.addsample_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSampleCount resets all changes to the "sample_count" field.
+func (m *GateHourlyRollupMutation) ResetSampleCount() {
+	m.sample_count = nil
+	m.addsample_count = nil
+}
+
+// SetOnlineMinutes sets the "online_minutes" field.
+func (m *GateHourlyRollupMutation) SetOnlineMinutes(i int) {
+	m.online_minutes = &i
+	m.addonline_minutes = nil
+}
+
+// OnlineMinutes returns the value of the "online_minutes" field in the mutation.
+func (m *GateHourlyRollupMutation) OnlineMinutes() (r int, exists bool) {
+	v := m.online_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOnlineMinutes returns the old "online_minutes" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldOnlineMinutes(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOnlineMinutes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOnlineMinutes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOnlineMinutes: %w", err)
+	}
+	return oldValue.OnlineMinutes, nil
+}
+
+// AddOnlineMinutes adds i to the "online_minutes" field.
+func (m *GateHourlyRollupMutation) AddOnlineMinutes(i int) {
+	if m.addonline_minutes != nil {
+		*m.addonline_minutes += i
+	} else {
+		m.addonline_minutes = &i
+	}
+}
+
+// AddedOnlineMinutes returns the value that was added to the "online_minutes" field in this mutation.
+func (m *GateHourlyRollupMutation) AddedOnlineMinutes() (r int, exists bool) {
+	v := m.addonline_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOnlineMinutes resets all changes to the "online_minutes" field.
+func (m *GateHourlyRollupMutation) ResetOnlineMinutes() {
+	m.online_minutes = nil
+	m.addonline_minutes = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *GateHourlyRollupMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *GateHourlyRollupMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the GateHourlyRollup entity.
+// If the GateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateHourlyRollupMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *GateHourlyRollupMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the GateHourlyRollupMutation builder.
+func (m *GateHourlyRollupMutation) Where(ps ...predicate.GateHourlyRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the GateHourlyRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *GateHourlyRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.GateHourlyRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *GateHourlyRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *GateHourlyRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (GateHourlyRollup).
+func (m *GateHourlyRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *GateHourlyRollupMutation) Fields() []string {
+	fields := make([]string, 0, 14)
+	if m.gate_id != nil {
+		fields = append(fields, gatehourlyrollup.FieldGateID)
+	}
+	if m.bucket_at != nil {
+		fields = append(fields, gatehourlyrollup.FieldBucketAt)
+	}
+	if m.cpu_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldCPUAvg)
+	}
+	if m.cpu_max != nil {
+		fields = append(fields, gatehourlyrollup.FieldCPUMax)
+	}
+	if m.mem_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldMemAvg)
+	}
+	if m.mem_max != nil {
+		fields = append(fields, gatehourlyrollup.FieldMemMax)
+	}
+	if m.disk_max != nil {
+		fields = append(fields, gatehourlyrollup.FieldDiskMax)
+	}
+	if m.load1_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldLoad1Avg)
+	}
+	if m.steal_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldStealAvg)
+	}
+	if m.rx_bps_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldRxBpsAvg)
+	}
+	if m.tx_bps_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldTxBpsAvg)
+	}
+	if m.sample_count != nil {
+		fields = append(fields, gatehourlyrollup.FieldSampleCount)
+	}
+	if m.online_minutes != nil {
+		fields = append(fields, gatehourlyrollup.FieldOnlineMinutes)
+	}
+	if m.created_at != nil {
+		fields = append(fields, gatehourlyrollup.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *GateHourlyRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case gatehourlyrollup.FieldGateID:
+		return m.GateID()
+	case gatehourlyrollup.FieldBucketAt:
+		return m.BucketAt()
+	case gatehourlyrollup.FieldCPUAvg:
+		return m.CPUAvg()
+	case gatehourlyrollup.FieldCPUMax:
+		return m.CPUMax()
+	case gatehourlyrollup.FieldMemAvg:
+		return m.MemAvg()
+	case gatehourlyrollup.FieldMemMax:
+		return m.MemMax()
+	case gatehourlyrollup.FieldDiskMax:
+		return m.DiskMax()
+	case gatehourlyrollup.FieldLoad1Avg:
+		return m.Load1Avg()
+	case gatehourlyrollup.FieldStealAvg:
+		return m.StealAvg()
+	case gatehourlyrollup.FieldRxBpsAvg:
+		return m.RxBpsAvg()
+	case gatehourlyrollup.FieldTxBpsAvg:
+		return m.TxBpsAvg()
+	case gatehourlyrollup.FieldSampleCount:
+		return m.SampleCount()
+	case gatehourlyrollup.FieldOnlineMinutes:
+		return m.OnlineMinutes()
+	case gatehourlyrollup.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *GateHourlyRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case gatehourlyrollup.FieldGateID:
+		return m.OldGateID(ctx)
+	case gatehourlyrollup.FieldBucketAt:
+		return m.OldBucketAt(ctx)
+	case gatehourlyrollup.FieldCPUAvg:
+		return m.OldCPUAvg(ctx)
+	case gatehourlyrollup.FieldCPUMax:
+		return m.OldCPUMax(ctx)
+	case gatehourlyrollup.FieldMemAvg:
+		return m.OldMemAvg(ctx)
+	case gatehourlyrollup.FieldMemMax:
+		return m.OldMemMax(ctx)
+	case gatehourlyrollup.FieldDiskMax:
+		return m.OldDiskMax(ctx)
+	case gatehourlyrollup.FieldLoad1Avg:
+		return m.OldLoad1Avg(ctx)
+	case gatehourlyrollup.FieldStealAvg:
+		return m.OldStealAvg(ctx)
+	case gatehourlyrollup.FieldRxBpsAvg:
+		return m.OldRxBpsAvg(ctx)
+	case gatehourlyrollup.FieldTxBpsAvg:
+		return m.OldTxBpsAvg(ctx)
+	case gatehourlyrollup.FieldSampleCount:
+		return m.OldSampleCount(ctx)
+	case gatehourlyrollup.FieldOnlineMinutes:
+		return m.OldOnlineMinutes(ctx)
+	case gatehourlyrollup.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown GateHourlyRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateHourlyRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case gatehourlyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case gatehourlyrollup.FieldBucketAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBucketAt(v)
+		return nil
+	case gatehourlyrollup.FieldCPUAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCPUAvg(v)
+		return nil
+	case gatehourlyrollup.FieldCPUMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCPUMax(v)
+		return nil
+	case gatehourlyrollup.FieldMemAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMemAvg(v)
+		return nil
+	case gatehourlyrollup.FieldMemMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMemMax(v)
+		return nil
+	case gatehourlyrollup.FieldDiskMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDiskMax(v)
+		return nil
+	case gatehourlyrollup.FieldLoad1Avg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLoad1Avg(v)
+		return nil
+	case gatehourlyrollup.FieldStealAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStealAvg(v)
+		return nil
+	case gatehourlyrollup.FieldRxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRxBpsAvg(v)
+		return nil
+	case gatehourlyrollup.FieldTxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTxBpsAvg(v)
+		return nil
+	case gatehourlyrollup.FieldSampleCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSampleCount(v)
+		return nil
+	case gatehourlyrollup.FieldOnlineMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOnlineMinutes(v)
+		return nil
+	case gatehourlyrollup.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateHourlyRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *GateHourlyRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, gatehourlyrollup.FieldGateID)
+	}
+	if m.addcpu_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldCPUAvg)
+	}
+	if m.addcpu_max != nil {
+		fields = append(fields, gatehourlyrollup.FieldCPUMax)
+	}
+	if m.addmem_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldMemAvg)
+	}
+	if m.addmem_max != nil {
+		fields = append(fields, gatehourlyrollup.FieldMemMax)
+	}
+	if m.adddisk_max != nil {
+		fields = append(fields, gatehourlyrollup.FieldDiskMax)
+	}
+	if m.addload1_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldLoad1Avg)
+	}
+	if m.addsteal_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldStealAvg)
+	}
+	if m.addrx_bps_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldRxBpsAvg)
+	}
+	if m.addtx_bps_avg != nil {
+		fields = append(fields, gatehourlyrollup.FieldTxBpsAvg)
+	}
+	if m.addsample_count != nil {
+		fields = append(fields, gatehourlyrollup.FieldSampleCount)
+	}
+	if m.addonline_minutes != nil {
+		fields = append(fields, gatehourlyrollup.FieldOnlineMinutes)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *GateHourlyRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case gatehourlyrollup.FieldGateID:
+		return m.AddedGateID()
+	case gatehourlyrollup.FieldCPUAvg:
+		return m.AddedCPUAvg()
+	case gatehourlyrollup.FieldCPUMax:
+		return m.AddedCPUMax()
+	case gatehourlyrollup.FieldMemAvg:
+		return m.AddedMemAvg()
+	case gatehourlyrollup.FieldMemMax:
+		return m.AddedMemMax()
+	case gatehourlyrollup.FieldDiskMax:
+		return m.AddedDiskMax()
+	case gatehourlyrollup.FieldLoad1Avg:
+		return m.AddedLoad1Avg()
+	case gatehourlyrollup.FieldStealAvg:
+		return m.AddedStealAvg()
+	case gatehourlyrollup.FieldRxBpsAvg:
+		return m.AddedRxBpsAvg()
+	case gatehourlyrollup.FieldTxBpsAvg:
+		return m.AddedTxBpsAvg()
+	case gatehourlyrollup.FieldSampleCount:
+		return m.AddedSampleCount()
+	case gatehourlyrollup.FieldOnlineMinutes:
+		return m.AddedOnlineMinutes()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GateHourlyRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case gatehourlyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	case gatehourlyrollup.FieldCPUAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCPUAvg(v)
+		return nil
+	case gatehourlyrollup.FieldCPUMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCPUMax(v)
+		return nil
+	case gatehourlyrollup.FieldMemAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMemAvg(v)
+		return nil
+	case gatehourlyrollup.FieldMemMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMemMax(v)
+		return nil
+	case gatehourlyrollup.FieldDiskMax:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDiskMax(v)
+		return nil
+	case gatehourlyrollup.FieldLoad1Avg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLoad1Avg(v)
+		return nil
+	case gatehourlyrollup.FieldStealAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddStealAvg(v)
+		return nil
+	case gatehourlyrollup.FieldRxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRxBpsAvg(v)
+		return nil
+	case gatehourlyrollup.FieldTxBpsAvg:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTxBpsAvg(v)
+		return nil
+	case gatehourlyrollup.FieldSampleCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSampleCount(v)
+		return nil
+	case gatehourlyrollup.FieldOnlineMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOnlineMinutes(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GateHourlyRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *GateHourlyRollupMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(gatehourlyrollup.FieldCPUAvg) {
+		fields = append(fields, gatehourlyrollup.FieldCPUAvg)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldCPUMax) {
+		fields = append(fields, gatehourlyrollup.FieldCPUMax)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldMemAvg) {
+		fields = append(fields, gatehourlyrollup.FieldMemAvg)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldMemMax) {
+		fields = append(fields, gatehourlyrollup.FieldMemMax)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldDiskMax) {
+		fields = append(fields, gatehourlyrollup.FieldDiskMax)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldLoad1Avg) {
+		fields = append(fields, gatehourlyrollup.FieldLoad1Avg)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldStealAvg) {
+		fields = append(fields, gatehourlyrollup.FieldStealAvg)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldRxBpsAvg) {
+		fields = append(fields, gatehourlyrollup.FieldRxBpsAvg)
+	}
+	if m.FieldCleared(gatehourlyrollup.FieldTxBpsAvg) {
+		fields = append(fields, gatehourlyrollup.FieldTxBpsAvg)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *GateHourlyRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *GateHourlyRollupMutation) ClearField(name string) error {
+	switch name {
+	case gatehourlyrollup.FieldCPUAvg:
+		m.ClearCPUAvg()
+		return nil
+	case gatehourlyrollup.FieldCPUMax:
+		m.ClearCPUMax()
+		return nil
+	case gatehourlyrollup.FieldMemAvg:
+		m.ClearMemAvg()
+		return nil
+	case gatehourlyrollup.FieldMemMax:
+		m.ClearMemMax()
+		return nil
+	case gatehourlyrollup.FieldDiskMax:
+		m.ClearDiskMax()
+		return nil
+	case gatehourlyrollup.FieldLoad1Avg:
+		m.ClearLoad1Avg()
+		return nil
+	case gatehourlyrollup.FieldStealAvg:
+		m.ClearStealAvg()
+		return nil
+	case gatehourlyrollup.FieldRxBpsAvg:
+		m.ClearRxBpsAvg()
+		return nil
+	case gatehourlyrollup.FieldTxBpsAvg:
+		m.ClearTxBpsAvg()
+		return nil
+	}
+	return fmt.Errorf("unknown GateHourlyRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *GateHourlyRollupMutation) ResetField(name string) error {
+	switch name {
+	case gatehourlyrollup.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case gatehourlyrollup.FieldBucketAt:
+		m.ResetBucketAt()
+		return nil
+	case gatehourlyrollup.FieldCPUAvg:
+		m.ResetCPUAvg()
+		return nil
+	case gatehourlyrollup.FieldCPUMax:
+		m.ResetCPUMax()
+		return nil
+	case gatehourlyrollup.FieldMemAvg:
+		m.ResetMemAvg()
+		return nil
+	case gatehourlyrollup.FieldMemMax:
+		m.ResetMemMax()
+		return nil
+	case gatehourlyrollup.FieldDiskMax:
+		m.ResetDiskMax()
+		return nil
+	case gatehourlyrollup.FieldLoad1Avg:
+		m.ResetLoad1Avg()
+		return nil
+	case gatehourlyrollup.FieldStealAvg:
+		m.ResetStealAvg()
+		return nil
+	case gatehourlyrollup.FieldRxBpsAvg:
+		m.ResetRxBpsAvg()
+		return nil
+	case gatehourlyrollup.FieldTxBpsAvg:
+		m.ResetTxBpsAvg()
+		return nil
+	case gatehourlyrollup.FieldSampleCount:
+		m.ResetSampleCount()
+		return nil
+	case gatehourlyrollup.FieldOnlineMinutes:
+		m.ResetOnlineMinutes()
+		return nil
+	case gatehourlyrollup.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown GateHourlyRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *GateHourlyRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *GateHourlyRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *GateHourlyRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *GateHourlyRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *GateHourlyRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *GateHourlyRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *GateHourlyRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown GateHourlyRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *GateHourlyRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown GateHourlyRollup edge %s", name)
+}
+
 // KVMutation represents an operation that mutates the KV nodes in the graph.
 type KVMutation struct {
 	config
@@ -27031,6 +32606,1157 @@ func (m *NodeMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Node edge %s", name)
 }
 
+// NodeProbeHistoryMutation represents an operation that mutates the NodeProbeHistory nodes in the graph.
+type NodeProbeHistoryMutation struct {
+	config
+	op                   Op
+	typ                  string
+	id                   *int
+	gate_id              *int
+	addgate_id           *int
+	node_id              *int
+	addnode_id           *int
+	node_name            *string
+	at                   *time.Time
+	status               *string
+	tcp_ms               *float64
+	addtcp_ms            *float64
+	udp_status           *string
+	probe_bps            *float64
+	addprobe_bps         *float64
+	location             *string
+	execution_gate_id    *int
+	addexecution_gate_id *int
+	why                  *string
+	created_at           *time.Time
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*NodeProbeHistory, error)
+	predicates           []predicate.NodeProbeHistory
+}
+
+var _ ent.Mutation = (*NodeProbeHistoryMutation)(nil)
+
+// nodeprobehistoryOption allows management of the mutation configuration using functional options.
+type nodeprobehistoryOption func(*NodeProbeHistoryMutation)
+
+// newNodeProbeHistoryMutation creates new mutation for the NodeProbeHistory entity.
+func newNodeProbeHistoryMutation(c config, op Op, opts ...nodeprobehistoryOption) *NodeProbeHistoryMutation {
+	m := &NodeProbeHistoryMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeNodeProbeHistory,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withNodeProbeHistoryID sets the ID field of the mutation.
+func withNodeProbeHistoryID(id int) nodeprobehistoryOption {
+	return func(m *NodeProbeHistoryMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *NodeProbeHistory
+		)
+		m.oldValue = func(ctx context.Context) (*NodeProbeHistory, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().NodeProbeHistory.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withNodeProbeHistory sets the old NodeProbeHistory of the mutation.
+func withNodeProbeHistory(node *NodeProbeHistory) nodeprobehistoryOption {
+	return func(m *NodeProbeHistoryMutation) {
+		m.oldValue = func(context.Context) (*NodeProbeHistory, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m NodeProbeHistoryMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m NodeProbeHistoryMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *NodeProbeHistoryMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *NodeProbeHistoryMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().NodeProbeHistory.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *NodeProbeHistoryMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *NodeProbeHistoryMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *NodeProbeHistoryMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *NodeProbeHistoryMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *NodeProbeHistoryMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetNodeID sets the "node_id" field.
+func (m *NodeProbeHistoryMutation) SetNodeID(i int) {
+	m.node_id = &i
+	m.addnode_id = nil
+}
+
+// NodeID returns the value of the "node_id" field in the mutation.
+func (m *NodeProbeHistoryMutation) NodeID() (r int, exists bool) {
+	v := m.node_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeID returns the old "node_id" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldNodeID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeID: %w", err)
+	}
+	return oldValue.NodeID, nil
+}
+
+// AddNodeID adds i to the "node_id" field.
+func (m *NodeProbeHistoryMutation) AddNodeID(i int) {
+	if m.addnode_id != nil {
+		*m.addnode_id += i
+	} else {
+		m.addnode_id = &i
+	}
+}
+
+// AddedNodeID returns the value that was added to the "node_id" field in this mutation.
+func (m *NodeProbeHistoryMutation) AddedNodeID() (r int, exists bool) {
+	v := m.addnode_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetNodeID resets all changes to the "node_id" field.
+func (m *NodeProbeHistoryMutation) ResetNodeID() {
+	m.node_id = nil
+	m.addnode_id = nil
+}
+
+// SetNodeName sets the "node_name" field.
+func (m *NodeProbeHistoryMutation) SetNodeName(s string) {
+	m.node_name = &s
+}
+
+// NodeName returns the value of the "node_name" field in the mutation.
+func (m *NodeProbeHistoryMutation) NodeName() (r string, exists bool) {
+	v := m.node_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeName returns the old "node_name" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldNodeName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeName: %w", err)
+	}
+	return oldValue.NodeName, nil
+}
+
+// ResetNodeName resets all changes to the "node_name" field.
+func (m *NodeProbeHistoryMutation) ResetNodeName() {
+	m.node_name = nil
+}
+
+// SetAt sets the "at" field.
+func (m *NodeProbeHistoryMutation) SetAt(t time.Time) {
+	m.at = &t
+}
+
+// At returns the value of the "at" field in the mutation.
+func (m *NodeProbeHistoryMutation) At() (r time.Time, exists bool) {
+	v := m.at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAt returns the old "at" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAt: %w", err)
+	}
+	return oldValue.At, nil
+}
+
+// ResetAt resets all changes to the "at" field.
+func (m *NodeProbeHistoryMutation) ResetAt() {
+	m.at = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *NodeProbeHistoryMutation) SetStatus(s string) {
+	m.status = &s
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *NodeProbeHistoryMutation) Status() (r string, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *NodeProbeHistoryMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetTCPMs sets the "tcp_ms" field.
+func (m *NodeProbeHistoryMutation) SetTCPMs(f float64) {
+	m.tcp_ms = &f
+	m.addtcp_ms = nil
+}
+
+// TCPMs returns the value of the "tcp_ms" field in the mutation.
+func (m *NodeProbeHistoryMutation) TCPMs() (r float64, exists bool) {
+	v := m.tcp_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTCPMs returns the old "tcp_ms" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldTCPMs(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTCPMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTCPMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTCPMs: %w", err)
+	}
+	return oldValue.TCPMs, nil
+}
+
+// AddTCPMs adds f to the "tcp_ms" field.
+func (m *NodeProbeHistoryMutation) AddTCPMs(f float64) {
+	if m.addtcp_ms != nil {
+		*m.addtcp_ms += f
+	} else {
+		m.addtcp_ms = &f
+	}
+}
+
+// AddedTCPMs returns the value that was added to the "tcp_ms" field in this mutation.
+func (m *NodeProbeHistoryMutation) AddedTCPMs() (r float64, exists bool) {
+	v := m.addtcp_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTCPMs clears the value of the "tcp_ms" field.
+func (m *NodeProbeHistoryMutation) ClearTCPMs() {
+	m.tcp_ms = nil
+	m.addtcp_ms = nil
+	m.clearedFields[nodeprobehistory.FieldTCPMs] = struct{}{}
+}
+
+// TCPMsCleared returns if the "tcp_ms" field was cleared in this mutation.
+func (m *NodeProbeHistoryMutation) TCPMsCleared() bool {
+	_, ok := m.clearedFields[nodeprobehistory.FieldTCPMs]
+	return ok
+}
+
+// ResetTCPMs resets all changes to the "tcp_ms" field.
+func (m *NodeProbeHistoryMutation) ResetTCPMs() {
+	m.tcp_ms = nil
+	m.addtcp_ms = nil
+	delete(m.clearedFields, nodeprobehistory.FieldTCPMs)
+}
+
+// SetUDPStatus sets the "udp_status" field.
+func (m *NodeProbeHistoryMutation) SetUDPStatus(s string) {
+	m.udp_status = &s
+}
+
+// UDPStatus returns the value of the "udp_status" field in the mutation.
+func (m *NodeProbeHistoryMutation) UDPStatus() (r string, exists bool) {
+	v := m.udp_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUDPStatus returns the old "udp_status" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldUDPStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUDPStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUDPStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUDPStatus: %w", err)
+	}
+	return oldValue.UDPStatus, nil
+}
+
+// ResetUDPStatus resets all changes to the "udp_status" field.
+func (m *NodeProbeHistoryMutation) ResetUDPStatus() {
+	m.udp_status = nil
+}
+
+// SetProbeBps sets the "probe_bps" field.
+func (m *NodeProbeHistoryMutation) SetProbeBps(f float64) {
+	m.probe_bps = &f
+	m.addprobe_bps = nil
+}
+
+// ProbeBps returns the value of the "probe_bps" field in the mutation.
+func (m *NodeProbeHistoryMutation) ProbeBps() (r float64, exists bool) {
+	v := m.probe_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProbeBps returns the old "probe_bps" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldProbeBps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProbeBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProbeBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProbeBps: %w", err)
+	}
+	return oldValue.ProbeBps, nil
+}
+
+// AddProbeBps adds f to the "probe_bps" field.
+func (m *NodeProbeHistoryMutation) AddProbeBps(f float64) {
+	if m.addprobe_bps != nil {
+		*m.addprobe_bps += f
+	} else {
+		m.addprobe_bps = &f
+	}
+}
+
+// AddedProbeBps returns the value that was added to the "probe_bps" field in this mutation.
+func (m *NodeProbeHistoryMutation) AddedProbeBps() (r float64, exists bool) {
+	v := m.addprobe_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearProbeBps clears the value of the "probe_bps" field.
+func (m *NodeProbeHistoryMutation) ClearProbeBps() {
+	m.probe_bps = nil
+	m.addprobe_bps = nil
+	m.clearedFields[nodeprobehistory.FieldProbeBps] = struct{}{}
+}
+
+// ProbeBpsCleared returns if the "probe_bps" field was cleared in this mutation.
+func (m *NodeProbeHistoryMutation) ProbeBpsCleared() bool {
+	_, ok := m.clearedFields[nodeprobehistory.FieldProbeBps]
+	return ok
+}
+
+// ResetProbeBps resets all changes to the "probe_bps" field.
+func (m *NodeProbeHistoryMutation) ResetProbeBps() {
+	m.probe_bps = nil
+	m.addprobe_bps = nil
+	delete(m.clearedFields, nodeprobehistory.FieldProbeBps)
+}
+
+// SetLocation sets the "location" field.
+func (m *NodeProbeHistoryMutation) SetLocation(s string) {
+	m.location = &s
+}
+
+// Location returns the value of the "location" field in the mutation.
+func (m *NodeProbeHistoryMutation) Location() (r string, exists bool) {
+	v := m.location
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLocation returns the old "location" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldLocation(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLocation is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLocation requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLocation: %w", err)
+	}
+	return oldValue.Location, nil
+}
+
+// ResetLocation resets all changes to the "location" field.
+func (m *NodeProbeHistoryMutation) ResetLocation() {
+	m.location = nil
+}
+
+// SetExecutionGateID sets the "execution_gate_id" field.
+func (m *NodeProbeHistoryMutation) SetExecutionGateID(i int) {
+	m.execution_gate_id = &i
+	m.addexecution_gate_id = nil
+}
+
+// ExecutionGateID returns the value of the "execution_gate_id" field in the mutation.
+func (m *NodeProbeHistoryMutation) ExecutionGateID() (r int, exists bool) {
+	v := m.execution_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutionGateID returns the old "execution_gate_id" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldExecutionGateID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutionGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutionGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutionGateID: %w", err)
+	}
+	return oldValue.ExecutionGateID, nil
+}
+
+// AddExecutionGateID adds i to the "execution_gate_id" field.
+func (m *NodeProbeHistoryMutation) AddExecutionGateID(i int) {
+	if m.addexecution_gate_id != nil {
+		*m.addexecution_gate_id += i
+	} else {
+		m.addexecution_gate_id = &i
+	}
+}
+
+// AddedExecutionGateID returns the value that was added to the "execution_gate_id" field in this mutation.
+func (m *NodeProbeHistoryMutation) AddedExecutionGateID() (r int, exists bool) {
+	v := m.addexecution_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearExecutionGateID clears the value of the "execution_gate_id" field.
+func (m *NodeProbeHistoryMutation) ClearExecutionGateID() {
+	m.execution_gate_id = nil
+	m.addexecution_gate_id = nil
+	m.clearedFields[nodeprobehistory.FieldExecutionGateID] = struct{}{}
+}
+
+// ExecutionGateIDCleared returns if the "execution_gate_id" field was cleared in this mutation.
+func (m *NodeProbeHistoryMutation) ExecutionGateIDCleared() bool {
+	_, ok := m.clearedFields[nodeprobehistory.FieldExecutionGateID]
+	return ok
+}
+
+// ResetExecutionGateID resets all changes to the "execution_gate_id" field.
+func (m *NodeProbeHistoryMutation) ResetExecutionGateID() {
+	m.execution_gate_id = nil
+	m.addexecution_gate_id = nil
+	delete(m.clearedFields, nodeprobehistory.FieldExecutionGateID)
+}
+
+// SetWhy sets the "why" field.
+func (m *NodeProbeHistoryMutation) SetWhy(s string) {
+	m.why = &s
+}
+
+// Why returns the value of the "why" field in the mutation.
+func (m *NodeProbeHistoryMutation) Why() (r string, exists bool) {
+	v := m.why
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWhy returns the old "why" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldWhy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWhy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWhy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWhy: %w", err)
+	}
+	return oldValue.Why, nil
+}
+
+// ResetWhy resets all changes to the "why" field.
+func (m *NodeProbeHistoryMutation) ResetWhy() {
+	m.why = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *NodeProbeHistoryMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *NodeProbeHistoryMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the NodeProbeHistory entity.
+// If the NodeProbeHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeProbeHistoryMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *NodeProbeHistoryMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the NodeProbeHistoryMutation builder.
+func (m *NodeProbeHistoryMutation) Where(ps ...predicate.NodeProbeHistory) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the NodeProbeHistoryMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *NodeProbeHistoryMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.NodeProbeHistory, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *NodeProbeHistoryMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *NodeProbeHistoryMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (NodeProbeHistory).
+func (m *NodeProbeHistoryMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *NodeProbeHistoryMutation) Fields() []string {
+	fields := make([]string, 0, 12)
+	if m.gate_id != nil {
+		fields = append(fields, nodeprobehistory.FieldGateID)
+	}
+	if m.node_id != nil {
+		fields = append(fields, nodeprobehistory.FieldNodeID)
+	}
+	if m.node_name != nil {
+		fields = append(fields, nodeprobehistory.FieldNodeName)
+	}
+	if m.at != nil {
+		fields = append(fields, nodeprobehistory.FieldAt)
+	}
+	if m.status != nil {
+		fields = append(fields, nodeprobehistory.FieldStatus)
+	}
+	if m.tcp_ms != nil {
+		fields = append(fields, nodeprobehistory.FieldTCPMs)
+	}
+	if m.udp_status != nil {
+		fields = append(fields, nodeprobehistory.FieldUDPStatus)
+	}
+	if m.probe_bps != nil {
+		fields = append(fields, nodeprobehistory.FieldProbeBps)
+	}
+	if m.location != nil {
+		fields = append(fields, nodeprobehistory.FieldLocation)
+	}
+	if m.execution_gate_id != nil {
+		fields = append(fields, nodeprobehistory.FieldExecutionGateID)
+	}
+	if m.why != nil {
+		fields = append(fields, nodeprobehistory.FieldWhy)
+	}
+	if m.created_at != nil {
+		fields = append(fields, nodeprobehistory.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *NodeProbeHistoryMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case nodeprobehistory.FieldGateID:
+		return m.GateID()
+	case nodeprobehistory.FieldNodeID:
+		return m.NodeID()
+	case nodeprobehistory.FieldNodeName:
+		return m.NodeName()
+	case nodeprobehistory.FieldAt:
+		return m.At()
+	case nodeprobehistory.FieldStatus:
+		return m.Status()
+	case nodeprobehistory.FieldTCPMs:
+		return m.TCPMs()
+	case nodeprobehistory.FieldUDPStatus:
+		return m.UDPStatus()
+	case nodeprobehistory.FieldProbeBps:
+		return m.ProbeBps()
+	case nodeprobehistory.FieldLocation:
+		return m.Location()
+	case nodeprobehistory.FieldExecutionGateID:
+		return m.ExecutionGateID()
+	case nodeprobehistory.FieldWhy:
+		return m.Why()
+	case nodeprobehistory.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *NodeProbeHistoryMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case nodeprobehistory.FieldGateID:
+		return m.OldGateID(ctx)
+	case nodeprobehistory.FieldNodeID:
+		return m.OldNodeID(ctx)
+	case nodeprobehistory.FieldNodeName:
+		return m.OldNodeName(ctx)
+	case nodeprobehistory.FieldAt:
+		return m.OldAt(ctx)
+	case nodeprobehistory.FieldStatus:
+		return m.OldStatus(ctx)
+	case nodeprobehistory.FieldTCPMs:
+		return m.OldTCPMs(ctx)
+	case nodeprobehistory.FieldUDPStatus:
+		return m.OldUDPStatus(ctx)
+	case nodeprobehistory.FieldProbeBps:
+		return m.OldProbeBps(ctx)
+	case nodeprobehistory.FieldLocation:
+		return m.OldLocation(ctx)
+	case nodeprobehistory.FieldExecutionGateID:
+		return m.OldExecutionGateID(ctx)
+	case nodeprobehistory.FieldWhy:
+		return m.OldWhy(ctx)
+	case nodeprobehistory.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown NodeProbeHistory field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *NodeProbeHistoryMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case nodeprobehistory.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case nodeprobehistory.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeID(v)
+		return nil
+	case nodeprobehistory.FieldNodeName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeName(v)
+		return nil
+	case nodeprobehistory.FieldAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAt(v)
+		return nil
+	case nodeprobehistory.FieldStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case nodeprobehistory.FieldTCPMs:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTCPMs(v)
+		return nil
+	case nodeprobehistory.FieldUDPStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUDPStatus(v)
+		return nil
+	case nodeprobehistory.FieldProbeBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProbeBps(v)
+		return nil
+	case nodeprobehistory.FieldLocation:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLocation(v)
+		return nil
+	case nodeprobehistory.FieldExecutionGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutionGateID(v)
+		return nil
+	case nodeprobehistory.FieldWhy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWhy(v)
+		return nil
+	case nodeprobehistory.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown NodeProbeHistory field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *NodeProbeHistoryMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, nodeprobehistory.FieldGateID)
+	}
+	if m.addnode_id != nil {
+		fields = append(fields, nodeprobehistory.FieldNodeID)
+	}
+	if m.addtcp_ms != nil {
+		fields = append(fields, nodeprobehistory.FieldTCPMs)
+	}
+	if m.addprobe_bps != nil {
+		fields = append(fields, nodeprobehistory.FieldProbeBps)
+	}
+	if m.addexecution_gate_id != nil {
+		fields = append(fields, nodeprobehistory.FieldExecutionGateID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *NodeProbeHistoryMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case nodeprobehistory.FieldGateID:
+		return m.AddedGateID()
+	case nodeprobehistory.FieldNodeID:
+		return m.AddedNodeID()
+	case nodeprobehistory.FieldTCPMs:
+		return m.AddedTCPMs()
+	case nodeprobehistory.FieldProbeBps:
+		return m.AddedProbeBps()
+	case nodeprobehistory.FieldExecutionGateID:
+		return m.AddedExecutionGateID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *NodeProbeHistoryMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case nodeprobehistory.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	case nodeprobehistory.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNodeID(v)
+		return nil
+	case nodeprobehistory.FieldTCPMs:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTCPMs(v)
+		return nil
+	case nodeprobehistory.FieldProbeBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddProbeBps(v)
+		return nil
+	case nodeprobehistory.FieldExecutionGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddExecutionGateID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown NodeProbeHistory numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *NodeProbeHistoryMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(nodeprobehistory.FieldTCPMs) {
+		fields = append(fields, nodeprobehistory.FieldTCPMs)
+	}
+	if m.FieldCleared(nodeprobehistory.FieldProbeBps) {
+		fields = append(fields, nodeprobehistory.FieldProbeBps)
+	}
+	if m.FieldCleared(nodeprobehistory.FieldExecutionGateID) {
+		fields = append(fields, nodeprobehistory.FieldExecutionGateID)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *NodeProbeHistoryMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *NodeProbeHistoryMutation) ClearField(name string) error {
+	switch name {
+	case nodeprobehistory.FieldTCPMs:
+		m.ClearTCPMs()
+		return nil
+	case nodeprobehistory.FieldProbeBps:
+		m.ClearProbeBps()
+		return nil
+	case nodeprobehistory.FieldExecutionGateID:
+		m.ClearExecutionGateID()
+		return nil
+	}
+	return fmt.Errorf("unknown NodeProbeHistory nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *NodeProbeHistoryMutation) ResetField(name string) error {
+	switch name {
+	case nodeprobehistory.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case nodeprobehistory.FieldNodeID:
+		m.ResetNodeID()
+		return nil
+	case nodeprobehistory.FieldNodeName:
+		m.ResetNodeName()
+		return nil
+	case nodeprobehistory.FieldAt:
+		m.ResetAt()
+		return nil
+	case nodeprobehistory.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case nodeprobehistory.FieldTCPMs:
+		m.ResetTCPMs()
+		return nil
+	case nodeprobehistory.FieldUDPStatus:
+		m.ResetUDPStatus()
+		return nil
+	case nodeprobehistory.FieldProbeBps:
+		m.ResetProbeBps()
+		return nil
+	case nodeprobehistory.FieldLocation:
+		m.ResetLocation()
+		return nil
+	case nodeprobehistory.FieldExecutionGateID:
+		m.ResetExecutionGateID()
+		return nil
+	case nodeprobehistory.FieldWhy:
+		m.ResetWhy()
+		return nil
+	case nodeprobehistory.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown NodeProbeHistory field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *NodeProbeHistoryMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *NodeProbeHistoryMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *NodeProbeHistoryMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *NodeProbeHistoryMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *NodeProbeHistoryMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *NodeProbeHistoryMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *NodeProbeHistoryMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown NodeProbeHistory unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *NodeProbeHistoryMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown NodeProbeHistory edge %s", name)
+}
+
 // PasskeyMutation represents an operation that mutates the Passkey nodes in the graph.
 type PasskeyMutation struct {
 	config
@@ -28370,6 +35096,2505 @@ func (m *ProxyGroupVersionMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *ProxyGroupVersionMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown ProxyGroupVersion edge %s", name)
+}
+
+// RateDailyRollupMutation represents an operation that mutates the RateDailyRollup nodes in the graph.
+type RateDailyRollupMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	gate_id          *int
+	addgate_id       *int
+	node_id          *int
+	addnode_id       *int
+	chain_id         *int
+	addchain_id      *int
+	day              *string
+	node_name        *string
+	p50_bps          *float64
+	addp50_bps       *float64
+	p90_bps          *float64
+	addp90_bps       *float64
+	peak_p90_bps     *float64
+	addpeak_p90_bps  *float64
+	max_bps          *float64
+	addmax_bps       *float64
+	valid_minutes    *int
+	addvalid_minutes *int
+	total_bytes      *int64
+	addtotal_bytes   *int64
+	created_at       *time.Time
+	clearedFields    map[string]struct{}
+	done             bool
+	oldValue         func(context.Context) (*RateDailyRollup, error)
+	predicates       []predicate.RateDailyRollup
+}
+
+var _ ent.Mutation = (*RateDailyRollupMutation)(nil)
+
+// ratedailyrollupOption allows management of the mutation configuration using functional options.
+type ratedailyrollupOption func(*RateDailyRollupMutation)
+
+// newRateDailyRollupMutation creates new mutation for the RateDailyRollup entity.
+func newRateDailyRollupMutation(c config, op Op, opts ...ratedailyrollupOption) *RateDailyRollupMutation {
+	m := &RateDailyRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeRateDailyRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withRateDailyRollupID sets the ID field of the mutation.
+func withRateDailyRollupID(id int) ratedailyrollupOption {
+	return func(m *RateDailyRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *RateDailyRollup
+		)
+		m.oldValue = func(ctx context.Context) (*RateDailyRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().RateDailyRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withRateDailyRollup sets the old RateDailyRollup of the mutation.
+func withRateDailyRollup(node *RateDailyRollup) ratedailyrollupOption {
+	return func(m *RateDailyRollupMutation) {
+		m.oldValue = func(context.Context) (*RateDailyRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m RateDailyRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m RateDailyRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *RateDailyRollupMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *RateDailyRollupMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().RateDailyRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *RateDailyRollupMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *RateDailyRollupMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *RateDailyRollupMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *RateDailyRollupMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *RateDailyRollupMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetNodeID sets the "node_id" field.
+func (m *RateDailyRollupMutation) SetNodeID(i int) {
+	m.node_id = &i
+	m.addnode_id = nil
+}
+
+// NodeID returns the value of the "node_id" field in the mutation.
+func (m *RateDailyRollupMutation) NodeID() (r int, exists bool) {
+	v := m.node_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeID returns the old "node_id" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldNodeID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeID: %w", err)
+	}
+	return oldValue.NodeID, nil
+}
+
+// AddNodeID adds i to the "node_id" field.
+func (m *RateDailyRollupMutation) AddNodeID(i int) {
+	if m.addnode_id != nil {
+		*m.addnode_id += i
+	} else {
+		m.addnode_id = &i
+	}
+}
+
+// AddedNodeID returns the value that was added to the "node_id" field in this mutation.
+func (m *RateDailyRollupMutation) AddedNodeID() (r int, exists bool) {
+	v := m.addnode_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetNodeID resets all changes to the "node_id" field.
+func (m *RateDailyRollupMutation) ResetNodeID() {
+	m.node_id = nil
+	m.addnode_id = nil
+}
+
+// SetChainID sets the "chain_id" field.
+func (m *RateDailyRollupMutation) SetChainID(i int) {
+	m.chain_id = &i
+	m.addchain_id = nil
+}
+
+// ChainID returns the value of the "chain_id" field in the mutation.
+func (m *RateDailyRollupMutation) ChainID() (r int, exists bool) {
+	v := m.chain_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChainID returns the old "chain_id" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldChainID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChainID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChainID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChainID: %w", err)
+	}
+	return oldValue.ChainID, nil
+}
+
+// AddChainID adds i to the "chain_id" field.
+func (m *RateDailyRollupMutation) AddChainID(i int) {
+	if m.addchain_id != nil {
+		*m.addchain_id += i
+	} else {
+		m.addchain_id = &i
+	}
+}
+
+// AddedChainID returns the value that was added to the "chain_id" field in this mutation.
+func (m *RateDailyRollupMutation) AddedChainID() (r int, exists bool) {
+	v := m.addchain_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetChainID resets all changes to the "chain_id" field.
+func (m *RateDailyRollupMutation) ResetChainID() {
+	m.chain_id = nil
+	m.addchain_id = nil
+}
+
+// SetDay sets the "day" field.
+func (m *RateDailyRollupMutation) SetDay(s string) {
+	m.day = &s
+}
+
+// Day returns the value of the "day" field in the mutation.
+func (m *RateDailyRollupMutation) Day() (r string, exists bool) {
+	v := m.day
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDay returns the old "day" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldDay(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDay is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDay requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDay: %w", err)
+	}
+	return oldValue.Day, nil
+}
+
+// ResetDay resets all changes to the "day" field.
+func (m *RateDailyRollupMutation) ResetDay() {
+	m.day = nil
+}
+
+// SetNodeName sets the "node_name" field.
+func (m *RateDailyRollupMutation) SetNodeName(s string) {
+	m.node_name = &s
+}
+
+// NodeName returns the value of the "node_name" field in the mutation.
+func (m *RateDailyRollupMutation) NodeName() (r string, exists bool) {
+	v := m.node_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeName returns the old "node_name" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldNodeName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeName: %w", err)
+	}
+	return oldValue.NodeName, nil
+}
+
+// ResetNodeName resets all changes to the "node_name" field.
+func (m *RateDailyRollupMutation) ResetNodeName() {
+	m.node_name = nil
+}
+
+// SetP50Bps sets the "p50_bps" field.
+func (m *RateDailyRollupMutation) SetP50Bps(f float64) {
+	m.p50_bps = &f
+	m.addp50_bps = nil
+}
+
+// P50Bps returns the value of the "p50_bps" field in the mutation.
+func (m *RateDailyRollupMutation) P50Bps() (r float64, exists bool) {
+	v := m.p50_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldP50Bps returns the old "p50_bps" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldP50Bps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldP50Bps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldP50Bps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldP50Bps: %w", err)
+	}
+	return oldValue.P50Bps, nil
+}
+
+// AddP50Bps adds f to the "p50_bps" field.
+func (m *RateDailyRollupMutation) AddP50Bps(f float64) {
+	if m.addp50_bps != nil {
+		*m.addp50_bps += f
+	} else {
+		m.addp50_bps = &f
+	}
+}
+
+// AddedP50Bps returns the value that was added to the "p50_bps" field in this mutation.
+func (m *RateDailyRollupMutation) AddedP50Bps() (r float64, exists bool) {
+	v := m.addp50_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearP50Bps clears the value of the "p50_bps" field.
+func (m *RateDailyRollupMutation) ClearP50Bps() {
+	m.p50_bps = nil
+	m.addp50_bps = nil
+	m.clearedFields[ratedailyrollup.FieldP50Bps] = struct{}{}
+}
+
+// P50BpsCleared returns if the "p50_bps" field was cleared in this mutation.
+func (m *RateDailyRollupMutation) P50BpsCleared() bool {
+	_, ok := m.clearedFields[ratedailyrollup.FieldP50Bps]
+	return ok
+}
+
+// ResetP50Bps resets all changes to the "p50_bps" field.
+func (m *RateDailyRollupMutation) ResetP50Bps() {
+	m.p50_bps = nil
+	m.addp50_bps = nil
+	delete(m.clearedFields, ratedailyrollup.FieldP50Bps)
+}
+
+// SetP90Bps sets the "p90_bps" field.
+func (m *RateDailyRollupMutation) SetP90Bps(f float64) {
+	m.p90_bps = &f
+	m.addp90_bps = nil
+}
+
+// P90Bps returns the value of the "p90_bps" field in the mutation.
+func (m *RateDailyRollupMutation) P90Bps() (r float64, exists bool) {
+	v := m.p90_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldP90Bps returns the old "p90_bps" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldP90Bps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldP90Bps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldP90Bps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldP90Bps: %w", err)
+	}
+	return oldValue.P90Bps, nil
+}
+
+// AddP90Bps adds f to the "p90_bps" field.
+func (m *RateDailyRollupMutation) AddP90Bps(f float64) {
+	if m.addp90_bps != nil {
+		*m.addp90_bps += f
+	} else {
+		m.addp90_bps = &f
+	}
+}
+
+// AddedP90Bps returns the value that was added to the "p90_bps" field in this mutation.
+func (m *RateDailyRollupMutation) AddedP90Bps() (r float64, exists bool) {
+	v := m.addp90_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearP90Bps clears the value of the "p90_bps" field.
+func (m *RateDailyRollupMutation) ClearP90Bps() {
+	m.p90_bps = nil
+	m.addp90_bps = nil
+	m.clearedFields[ratedailyrollup.FieldP90Bps] = struct{}{}
+}
+
+// P90BpsCleared returns if the "p90_bps" field was cleared in this mutation.
+func (m *RateDailyRollupMutation) P90BpsCleared() bool {
+	_, ok := m.clearedFields[ratedailyrollup.FieldP90Bps]
+	return ok
+}
+
+// ResetP90Bps resets all changes to the "p90_bps" field.
+func (m *RateDailyRollupMutation) ResetP90Bps() {
+	m.p90_bps = nil
+	m.addp90_bps = nil
+	delete(m.clearedFields, ratedailyrollup.FieldP90Bps)
+}
+
+// SetPeakP90Bps sets the "peak_p90_bps" field.
+func (m *RateDailyRollupMutation) SetPeakP90Bps(f float64) {
+	m.peak_p90_bps = &f
+	m.addpeak_p90_bps = nil
+}
+
+// PeakP90Bps returns the value of the "peak_p90_bps" field in the mutation.
+func (m *RateDailyRollupMutation) PeakP90Bps() (r float64, exists bool) {
+	v := m.peak_p90_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPeakP90Bps returns the old "peak_p90_bps" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldPeakP90Bps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPeakP90Bps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPeakP90Bps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPeakP90Bps: %w", err)
+	}
+	return oldValue.PeakP90Bps, nil
+}
+
+// AddPeakP90Bps adds f to the "peak_p90_bps" field.
+func (m *RateDailyRollupMutation) AddPeakP90Bps(f float64) {
+	if m.addpeak_p90_bps != nil {
+		*m.addpeak_p90_bps += f
+	} else {
+		m.addpeak_p90_bps = &f
+	}
+}
+
+// AddedPeakP90Bps returns the value that was added to the "peak_p90_bps" field in this mutation.
+func (m *RateDailyRollupMutation) AddedPeakP90Bps() (r float64, exists bool) {
+	v := m.addpeak_p90_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearPeakP90Bps clears the value of the "peak_p90_bps" field.
+func (m *RateDailyRollupMutation) ClearPeakP90Bps() {
+	m.peak_p90_bps = nil
+	m.addpeak_p90_bps = nil
+	m.clearedFields[ratedailyrollup.FieldPeakP90Bps] = struct{}{}
+}
+
+// PeakP90BpsCleared returns if the "peak_p90_bps" field was cleared in this mutation.
+func (m *RateDailyRollupMutation) PeakP90BpsCleared() bool {
+	_, ok := m.clearedFields[ratedailyrollup.FieldPeakP90Bps]
+	return ok
+}
+
+// ResetPeakP90Bps resets all changes to the "peak_p90_bps" field.
+func (m *RateDailyRollupMutation) ResetPeakP90Bps() {
+	m.peak_p90_bps = nil
+	m.addpeak_p90_bps = nil
+	delete(m.clearedFields, ratedailyrollup.FieldPeakP90Bps)
+}
+
+// SetMaxBps sets the "max_bps" field.
+func (m *RateDailyRollupMutation) SetMaxBps(f float64) {
+	m.max_bps = &f
+	m.addmax_bps = nil
+}
+
+// MaxBps returns the value of the "max_bps" field in the mutation.
+func (m *RateDailyRollupMutation) MaxBps() (r float64, exists bool) {
+	v := m.max_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMaxBps returns the old "max_bps" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldMaxBps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMaxBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMaxBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMaxBps: %w", err)
+	}
+	return oldValue.MaxBps, nil
+}
+
+// AddMaxBps adds f to the "max_bps" field.
+func (m *RateDailyRollupMutation) AddMaxBps(f float64) {
+	if m.addmax_bps != nil {
+		*m.addmax_bps += f
+	} else {
+		m.addmax_bps = &f
+	}
+}
+
+// AddedMaxBps returns the value that was added to the "max_bps" field in this mutation.
+func (m *RateDailyRollupMutation) AddedMaxBps() (r float64, exists bool) {
+	v := m.addmax_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearMaxBps clears the value of the "max_bps" field.
+func (m *RateDailyRollupMutation) ClearMaxBps() {
+	m.max_bps = nil
+	m.addmax_bps = nil
+	m.clearedFields[ratedailyrollup.FieldMaxBps] = struct{}{}
+}
+
+// MaxBpsCleared returns if the "max_bps" field was cleared in this mutation.
+func (m *RateDailyRollupMutation) MaxBpsCleared() bool {
+	_, ok := m.clearedFields[ratedailyrollup.FieldMaxBps]
+	return ok
+}
+
+// ResetMaxBps resets all changes to the "max_bps" field.
+func (m *RateDailyRollupMutation) ResetMaxBps() {
+	m.max_bps = nil
+	m.addmax_bps = nil
+	delete(m.clearedFields, ratedailyrollup.FieldMaxBps)
+}
+
+// SetValidMinutes sets the "valid_minutes" field.
+func (m *RateDailyRollupMutation) SetValidMinutes(i int) {
+	m.valid_minutes = &i
+	m.addvalid_minutes = nil
+}
+
+// ValidMinutes returns the value of the "valid_minutes" field in the mutation.
+func (m *RateDailyRollupMutation) ValidMinutes() (r int, exists bool) {
+	v := m.valid_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValidMinutes returns the old "valid_minutes" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldValidMinutes(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValidMinutes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValidMinutes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValidMinutes: %w", err)
+	}
+	return oldValue.ValidMinutes, nil
+}
+
+// AddValidMinutes adds i to the "valid_minutes" field.
+func (m *RateDailyRollupMutation) AddValidMinutes(i int) {
+	if m.addvalid_minutes != nil {
+		*m.addvalid_minutes += i
+	} else {
+		m.addvalid_minutes = &i
+	}
+}
+
+// AddedValidMinutes returns the value that was added to the "valid_minutes" field in this mutation.
+func (m *RateDailyRollupMutation) AddedValidMinutes() (r int, exists bool) {
+	v := m.addvalid_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetValidMinutes resets all changes to the "valid_minutes" field.
+func (m *RateDailyRollupMutation) ResetValidMinutes() {
+	m.valid_minutes = nil
+	m.addvalid_minutes = nil
+}
+
+// SetTotalBytes sets the "total_bytes" field.
+func (m *RateDailyRollupMutation) SetTotalBytes(i int64) {
+	m.total_bytes = &i
+	m.addtotal_bytes = nil
+}
+
+// TotalBytes returns the value of the "total_bytes" field in the mutation.
+func (m *RateDailyRollupMutation) TotalBytes() (r int64, exists bool) {
+	v := m.total_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalBytes returns the old "total_bytes" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldTotalBytes(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalBytes: %w", err)
+	}
+	return oldValue.TotalBytes, nil
+}
+
+// AddTotalBytes adds i to the "total_bytes" field.
+func (m *RateDailyRollupMutation) AddTotalBytes(i int64) {
+	if m.addtotal_bytes != nil {
+		*m.addtotal_bytes += i
+	} else {
+		m.addtotal_bytes = &i
+	}
+}
+
+// AddedTotalBytes returns the value that was added to the "total_bytes" field in this mutation.
+func (m *RateDailyRollupMutation) AddedTotalBytes() (r int64, exists bool) {
+	v := m.addtotal_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalBytes resets all changes to the "total_bytes" field.
+func (m *RateDailyRollupMutation) ResetTotalBytes() {
+	m.total_bytes = nil
+	m.addtotal_bytes = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *RateDailyRollupMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *RateDailyRollupMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the RateDailyRollup entity.
+// If the RateDailyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateDailyRollupMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *RateDailyRollupMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the RateDailyRollupMutation builder.
+func (m *RateDailyRollupMutation) Where(ps ...predicate.RateDailyRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the RateDailyRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *RateDailyRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.RateDailyRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *RateDailyRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *RateDailyRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (RateDailyRollup).
+func (m *RateDailyRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *RateDailyRollupMutation) Fields() []string {
+	fields := make([]string, 0, 12)
+	if m.gate_id != nil {
+		fields = append(fields, ratedailyrollup.FieldGateID)
+	}
+	if m.node_id != nil {
+		fields = append(fields, ratedailyrollup.FieldNodeID)
+	}
+	if m.chain_id != nil {
+		fields = append(fields, ratedailyrollup.FieldChainID)
+	}
+	if m.day != nil {
+		fields = append(fields, ratedailyrollup.FieldDay)
+	}
+	if m.node_name != nil {
+		fields = append(fields, ratedailyrollup.FieldNodeName)
+	}
+	if m.p50_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldP50Bps)
+	}
+	if m.p90_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldP90Bps)
+	}
+	if m.peak_p90_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldPeakP90Bps)
+	}
+	if m.max_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldMaxBps)
+	}
+	if m.valid_minutes != nil {
+		fields = append(fields, ratedailyrollup.FieldValidMinutes)
+	}
+	if m.total_bytes != nil {
+		fields = append(fields, ratedailyrollup.FieldTotalBytes)
+	}
+	if m.created_at != nil {
+		fields = append(fields, ratedailyrollup.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *RateDailyRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case ratedailyrollup.FieldGateID:
+		return m.GateID()
+	case ratedailyrollup.FieldNodeID:
+		return m.NodeID()
+	case ratedailyrollup.FieldChainID:
+		return m.ChainID()
+	case ratedailyrollup.FieldDay:
+		return m.Day()
+	case ratedailyrollup.FieldNodeName:
+		return m.NodeName()
+	case ratedailyrollup.FieldP50Bps:
+		return m.P50Bps()
+	case ratedailyrollup.FieldP90Bps:
+		return m.P90Bps()
+	case ratedailyrollup.FieldPeakP90Bps:
+		return m.PeakP90Bps()
+	case ratedailyrollup.FieldMaxBps:
+		return m.MaxBps()
+	case ratedailyrollup.FieldValidMinutes:
+		return m.ValidMinutes()
+	case ratedailyrollup.FieldTotalBytes:
+		return m.TotalBytes()
+	case ratedailyrollup.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *RateDailyRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case ratedailyrollup.FieldGateID:
+		return m.OldGateID(ctx)
+	case ratedailyrollup.FieldNodeID:
+		return m.OldNodeID(ctx)
+	case ratedailyrollup.FieldChainID:
+		return m.OldChainID(ctx)
+	case ratedailyrollup.FieldDay:
+		return m.OldDay(ctx)
+	case ratedailyrollup.FieldNodeName:
+		return m.OldNodeName(ctx)
+	case ratedailyrollup.FieldP50Bps:
+		return m.OldP50Bps(ctx)
+	case ratedailyrollup.FieldP90Bps:
+		return m.OldP90Bps(ctx)
+	case ratedailyrollup.FieldPeakP90Bps:
+		return m.OldPeakP90Bps(ctx)
+	case ratedailyrollup.FieldMaxBps:
+		return m.OldMaxBps(ctx)
+	case ratedailyrollup.FieldValidMinutes:
+		return m.OldValidMinutes(ctx)
+	case ratedailyrollup.FieldTotalBytes:
+		return m.OldTotalBytes(ctx)
+	case ratedailyrollup.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown RateDailyRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RateDailyRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case ratedailyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case ratedailyrollup.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeID(v)
+		return nil
+	case ratedailyrollup.FieldChainID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChainID(v)
+		return nil
+	case ratedailyrollup.FieldDay:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDay(v)
+		return nil
+	case ratedailyrollup.FieldNodeName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeName(v)
+		return nil
+	case ratedailyrollup.FieldP50Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetP50Bps(v)
+		return nil
+	case ratedailyrollup.FieldP90Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetP90Bps(v)
+		return nil
+	case ratedailyrollup.FieldPeakP90Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPeakP90Bps(v)
+		return nil
+	case ratedailyrollup.FieldMaxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMaxBps(v)
+		return nil
+	case ratedailyrollup.FieldValidMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValidMinutes(v)
+		return nil
+	case ratedailyrollup.FieldTotalBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalBytes(v)
+		return nil
+	case ratedailyrollup.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RateDailyRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *RateDailyRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, ratedailyrollup.FieldGateID)
+	}
+	if m.addnode_id != nil {
+		fields = append(fields, ratedailyrollup.FieldNodeID)
+	}
+	if m.addchain_id != nil {
+		fields = append(fields, ratedailyrollup.FieldChainID)
+	}
+	if m.addp50_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldP50Bps)
+	}
+	if m.addp90_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldP90Bps)
+	}
+	if m.addpeak_p90_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldPeakP90Bps)
+	}
+	if m.addmax_bps != nil {
+		fields = append(fields, ratedailyrollup.FieldMaxBps)
+	}
+	if m.addvalid_minutes != nil {
+		fields = append(fields, ratedailyrollup.FieldValidMinutes)
+	}
+	if m.addtotal_bytes != nil {
+		fields = append(fields, ratedailyrollup.FieldTotalBytes)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *RateDailyRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case ratedailyrollup.FieldGateID:
+		return m.AddedGateID()
+	case ratedailyrollup.FieldNodeID:
+		return m.AddedNodeID()
+	case ratedailyrollup.FieldChainID:
+		return m.AddedChainID()
+	case ratedailyrollup.FieldP50Bps:
+		return m.AddedP50Bps()
+	case ratedailyrollup.FieldP90Bps:
+		return m.AddedP90Bps()
+	case ratedailyrollup.FieldPeakP90Bps:
+		return m.AddedPeakP90Bps()
+	case ratedailyrollup.FieldMaxBps:
+		return m.AddedMaxBps()
+	case ratedailyrollup.FieldValidMinutes:
+		return m.AddedValidMinutes()
+	case ratedailyrollup.FieldTotalBytes:
+		return m.AddedTotalBytes()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RateDailyRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case ratedailyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	case ratedailyrollup.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNodeID(v)
+		return nil
+	case ratedailyrollup.FieldChainID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddChainID(v)
+		return nil
+	case ratedailyrollup.FieldP50Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddP50Bps(v)
+		return nil
+	case ratedailyrollup.FieldP90Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddP90Bps(v)
+		return nil
+	case ratedailyrollup.FieldPeakP90Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPeakP90Bps(v)
+		return nil
+	case ratedailyrollup.FieldMaxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMaxBps(v)
+		return nil
+	case ratedailyrollup.FieldValidMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddValidMinutes(v)
+		return nil
+	case ratedailyrollup.FieldTotalBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalBytes(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RateDailyRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *RateDailyRollupMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(ratedailyrollup.FieldP50Bps) {
+		fields = append(fields, ratedailyrollup.FieldP50Bps)
+	}
+	if m.FieldCleared(ratedailyrollup.FieldP90Bps) {
+		fields = append(fields, ratedailyrollup.FieldP90Bps)
+	}
+	if m.FieldCleared(ratedailyrollup.FieldPeakP90Bps) {
+		fields = append(fields, ratedailyrollup.FieldPeakP90Bps)
+	}
+	if m.FieldCleared(ratedailyrollup.FieldMaxBps) {
+		fields = append(fields, ratedailyrollup.FieldMaxBps)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *RateDailyRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *RateDailyRollupMutation) ClearField(name string) error {
+	switch name {
+	case ratedailyrollup.FieldP50Bps:
+		m.ClearP50Bps()
+		return nil
+	case ratedailyrollup.FieldP90Bps:
+		m.ClearP90Bps()
+		return nil
+	case ratedailyrollup.FieldPeakP90Bps:
+		m.ClearPeakP90Bps()
+		return nil
+	case ratedailyrollup.FieldMaxBps:
+		m.ClearMaxBps()
+		return nil
+	}
+	return fmt.Errorf("unknown RateDailyRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *RateDailyRollupMutation) ResetField(name string) error {
+	switch name {
+	case ratedailyrollup.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case ratedailyrollup.FieldNodeID:
+		m.ResetNodeID()
+		return nil
+	case ratedailyrollup.FieldChainID:
+		m.ResetChainID()
+		return nil
+	case ratedailyrollup.FieldDay:
+		m.ResetDay()
+		return nil
+	case ratedailyrollup.FieldNodeName:
+		m.ResetNodeName()
+		return nil
+	case ratedailyrollup.FieldP50Bps:
+		m.ResetP50Bps()
+		return nil
+	case ratedailyrollup.FieldP90Bps:
+		m.ResetP90Bps()
+		return nil
+	case ratedailyrollup.FieldPeakP90Bps:
+		m.ResetPeakP90Bps()
+		return nil
+	case ratedailyrollup.FieldMaxBps:
+		m.ResetMaxBps()
+		return nil
+	case ratedailyrollup.FieldValidMinutes:
+		m.ResetValidMinutes()
+		return nil
+	case ratedailyrollup.FieldTotalBytes:
+		m.ResetTotalBytes()
+		return nil
+	case ratedailyrollup.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown RateDailyRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *RateDailyRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *RateDailyRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *RateDailyRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *RateDailyRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *RateDailyRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *RateDailyRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *RateDailyRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown RateDailyRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *RateDailyRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown RateDailyRollup edge %s", name)
+}
+
+// RateHourlyRollupMutation represents an operation that mutates the RateHourlyRollup nodes in the graph.
+type RateHourlyRollupMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	gate_id          *int
+	addgate_id       *int
+	node_id          *int
+	addnode_id       *int
+	chain_id         *int
+	addchain_id      *int
+	bucket_at        *time.Time
+	node_name        *string
+	p50_bps          *float64
+	addp50_bps       *float64
+	p90_bps          *float64
+	addp90_bps       *float64
+	max_bps          *float64
+	addmax_bps       *float64
+	valid_minutes    *int
+	addvalid_minutes *int
+	total_bytes      *int64
+	addtotal_bytes   *int64
+	created_at       *time.Time
+	clearedFields    map[string]struct{}
+	done             bool
+	oldValue         func(context.Context) (*RateHourlyRollup, error)
+	predicates       []predicate.RateHourlyRollup
+}
+
+var _ ent.Mutation = (*RateHourlyRollupMutation)(nil)
+
+// ratehourlyrollupOption allows management of the mutation configuration using functional options.
+type ratehourlyrollupOption func(*RateHourlyRollupMutation)
+
+// newRateHourlyRollupMutation creates new mutation for the RateHourlyRollup entity.
+func newRateHourlyRollupMutation(c config, op Op, opts ...ratehourlyrollupOption) *RateHourlyRollupMutation {
+	m := &RateHourlyRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeRateHourlyRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withRateHourlyRollupID sets the ID field of the mutation.
+func withRateHourlyRollupID(id int) ratehourlyrollupOption {
+	return func(m *RateHourlyRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *RateHourlyRollup
+		)
+		m.oldValue = func(ctx context.Context) (*RateHourlyRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().RateHourlyRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withRateHourlyRollup sets the old RateHourlyRollup of the mutation.
+func withRateHourlyRollup(node *RateHourlyRollup) ratehourlyrollupOption {
+	return func(m *RateHourlyRollupMutation) {
+		m.oldValue = func(context.Context) (*RateHourlyRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m RateHourlyRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m RateHourlyRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *RateHourlyRollupMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *RateHourlyRollupMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().RateHourlyRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGateID sets the "gate_id" field.
+func (m *RateHourlyRollupMutation) SetGateID(i int) {
+	m.gate_id = &i
+	m.addgate_id = nil
+}
+
+// GateID returns the value of the "gate_id" field in the mutation.
+func (m *RateHourlyRollupMutation) GateID() (r int, exists bool) {
+	v := m.gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGateID returns the old "gate_id" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldGateID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGateID: %w", err)
+	}
+	return oldValue.GateID, nil
+}
+
+// AddGateID adds i to the "gate_id" field.
+func (m *RateHourlyRollupMutation) AddGateID(i int) {
+	if m.addgate_id != nil {
+		*m.addgate_id += i
+	} else {
+		m.addgate_id = &i
+	}
+}
+
+// AddedGateID returns the value that was added to the "gate_id" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedGateID() (r int, exists bool) {
+	v := m.addgate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetGateID resets all changes to the "gate_id" field.
+func (m *RateHourlyRollupMutation) ResetGateID() {
+	m.gate_id = nil
+	m.addgate_id = nil
+}
+
+// SetNodeID sets the "node_id" field.
+func (m *RateHourlyRollupMutation) SetNodeID(i int) {
+	m.node_id = &i
+	m.addnode_id = nil
+}
+
+// NodeID returns the value of the "node_id" field in the mutation.
+func (m *RateHourlyRollupMutation) NodeID() (r int, exists bool) {
+	v := m.node_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeID returns the old "node_id" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldNodeID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeID: %w", err)
+	}
+	return oldValue.NodeID, nil
+}
+
+// AddNodeID adds i to the "node_id" field.
+func (m *RateHourlyRollupMutation) AddNodeID(i int) {
+	if m.addnode_id != nil {
+		*m.addnode_id += i
+	} else {
+		m.addnode_id = &i
+	}
+}
+
+// AddedNodeID returns the value that was added to the "node_id" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedNodeID() (r int, exists bool) {
+	v := m.addnode_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetNodeID resets all changes to the "node_id" field.
+func (m *RateHourlyRollupMutation) ResetNodeID() {
+	m.node_id = nil
+	m.addnode_id = nil
+}
+
+// SetChainID sets the "chain_id" field.
+func (m *RateHourlyRollupMutation) SetChainID(i int) {
+	m.chain_id = &i
+	m.addchain_id = nil
+}
+
+// ChainID returns the value of the "chain_id" field in the mutation.
+func (m *RateHourlyRollupMutation) ChainID() (r int, exists bool) {
+	v := m.chain_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChainID returns the old "chain_id" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldChainID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChainID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChainID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChainID: %w", err)
+	}
+	return oldValue.ChainID, nil
+}
+
+// AddChainID adds i to the "chain_id" field.
+func (m *RateHourlyRollupMutation) AddChainID(i int) {
+	if m.addchain_id != nil {
+		*m.addchain_id += i
+	} else {
+		m.addchain_id = &i
+	}
+}
+
+// AddedChainID returns the value that was added to the "chain_id" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedChainID() (r int, exists bool) {
+	v := m.addchain_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetChainID resets all changes to the "chain_id" field.
+func (m *RateHourlyRollupMutation) ResetChainID() {
+	m.chain_id = nil
+	m.addchain_id = nil
+}
+
+// SetBucketAt sets the "bucket_at" field.
+func (m *RateHourlyRollupMutation) SetBucketAt(t time.Time) {
+	m.bucket_at = &t
+}
+
+// BucketAt returns the value of the "bucket_at" field in the mutation.
+func (m *RateHourlyRollupMutation) BucketAt() (r time.Time, exists bool) {
+	v := m.bucket_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBucketAt returns the old "bucket_at" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldBucketAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBucketAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBucketAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBucketAt: %w", err)
+	}
+	return oldValue.BucketAt, nil
+}
+
+// ResetBucketAt resets all changes to the "bucket_at" field.
+func (m *RateHourlyRollupMutation) ResetBucketAt() {
+	m.bucket_at = nil
+}
+
+// SetNodeName sets the "node_name" field.
+func (m *RateHourlyRollupMutation) SetNodeName(s string) {
+	m.node_name = &s
+}
+
+// NodeName returns the value of the "node_name" field in the mutation.
+func (m *RateHourlyRollupMutation) NodeName() (r string, exists bool) {
+	v := m.node_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNodeName returns the old "node_name" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldNodeName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNodeName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNodeName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNodeName: %w", err)
+	}
+	return oldValue.NodeName, nil
+}
+
+// ResetNodeName resets all changes to the "node_name" field.
+func (m *RateHourlyRollupMutation) ResetNodeName() {
+	m.node_name = nil
+}
+
+// SetP50Bps sets the "p50_bps" field.
+func (m *RateHourlyRollupMutation) SetP50Bps(f float64) {
+	m.p50_bps = &f
+	m.addp50_bps = nil
+}
+
+// P50Bps returns the value of the "p50_bps" field in the mutation.
+func (m *RateHourlyRollupMutation) P50Bps() (r float64, exists bool) {
+	v := m.p50_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldP50Bps returns the old "p50_bps" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldP50Bps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldP50Bps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldP50Bps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldP50Bps: %w", err)
+	}
+	return oldValue.P50Bps, nil
+}
+
+// AddP50Bps adds f to the "p50_bps" field.
+func (m *RateHourlyRollupMutation) AddP50Bps(f float64) {
+	if m.addp50_bps != nil {
+		*m.addp50_bps += f
+	} else {
+		m.addp50_bps = &f
+	}
+}
+
+// AddedP50Bps returns the value that was added to the "p50_bps" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedP50Bps() (r float64, exists bool) {
+	v := m.addp50_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearP50Bps clears the value of the "p50_bps" field.
+func (m *RateHourlyRollupMutation) ClearP50Bps() {
+	m.p50_bps = nil
+	m.addp50_bps = nil
+	m.clearedFields[ratehourlyrollup.FieldP50Bps] = struct{}{}
+}
+
+// P50BpsCleared returns if the "p50_bps" field was cleared in this mutation.
+func (m *RateHourlyRollupMutation) P50BpsCleared() bool {
+	_, ok := m.clearedFields[ratehourlyrollup.FieldP50Bps]
+	return ok
+}
+
+// ResetP50Bps resets all changes to the "p50_bps" field.
+func (m *RateHourlyRollupMutation) ResetP50Bps() {
+	m.p50_bps = nil
+	m.addp50_bps = nil
+	delete(m.clearedFields, ratehourlyrollup.FieldP50Bps)
+}
+
+// SetP90Bps sets the "p90_bps" field.
+func (m *RateHourlyRollupMutation) SetP90Bps(f float64) {
+	m.p90_bps = &f
+	m.addp90_bps = nil
+}
+
+// P90Bps returns the value of the "p90_bps" field in the mutation.
+func (m *RateHourlyRollupMutation) P90Bps() (r float64, exists bool) {
+	v := m.p90_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldP90Bps returns the old "p90_bps" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldP90Bps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldP90Bps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldP90Bps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldP90Bps: %w", err)
+	}
+	return oldValue.P90Bps, nil
+}
+
+// AddP90Bps adds f to the "p90_bps" field.
+func (m *RateHourlyRollupMutation) AddP90Bps(f float64) {
+	if m.addp90_bps != nil {
+		*m.addp90_bps += f
+	} else {
+		m.addp90_bps = &f
+	}
+}
+
+// AddedP90Bps returns the value that was added to the "p90_bps" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedP90Bps() (r float64, exists bool) {
+	v := m.addp90_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearP90Bps clears the value of the "p90_bps" field.
+func (m *RateHourlyRollupMutation) ClearP90Bps() {
+	m.p90_bps = nil
+	m.addp90_bps = nil
+	m.clearedFields[ratehourlyrollup.FieldP90Bps] = struct{}{}
+}
+
+// P90BpsCleared returns if the "p90_bps" field was cleared in this mutation.
+func (m *RateHourlyRollupMutation) P90BpsCleared() bool {
+	_, ok := m.clearedFields[ratehourlyrollup.FieldP90Bps]
+	return ok
+}
+
+// ResetP90Bps resets all changes to the "p90_bps" field.
+func (m *RateHourlyRollupMutation) ResetP90Bps() {
+	m.p90_bps = nil
+	m.addp90_bps = nil
+	delete(m.clearedFields, ratehourlyrollup.FieldP90Bps)
+}
+
+// SetMaxBps sets the "max_bps" field.
+func (m *RateHourlyRollupMutation) SetMaxBps(f float64) {
+	m.max_bps = &f
+	m.addmax_bps = nil
+}
+
+// MaxBps returns the value of the "max_bps" field in the mutation.
+func (m *RateHourlyRollupMutation) MaxBps() (r float64, exists bool) {
+	v := m.max_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMaxBps returns the old "max_bps" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldMaxBps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMaxBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMaxBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMaxBps: %w", err)
+	}
+	return oldValue.MaxBps, nil
+}
+
+// AddMaxBps adds f to the "max_bps" field.
+func (m *RateHourlyRollupMutation) AddMaxBps(f float64) {
+	if m.addmax_bps != nil {
+		*m.addmax_bps += f
+	} else {
+		m.addmax_bps = &f
+	}
+}
+
+// AddedMaxBps returns the value that was added to the "max_bps" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedMaxBps() (r float64, exists bool) {
+	v := m.addmax_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearMaxBps clears the value of the "max_bps" field.
+func (m *RateHourlyRollupMutation) ClearMaxBps() {
+	m.max_bps = nil
+	m.addmax_bps = nil
+	m.clearedFields[ratehourlyrollup.FieldMaxBps] = struct{}{}
+}
+
+// MaxBpsCleared returns if the "max_bps" field was cleared in this mutation.
+func (m *RateHourlyRollupMutation) MaxBpsCleared() bool {
+	_, ok := m.clearedFields[ratehourlyrollup.FieldMaxBps]
+	return ok
+}
+
+// ResetMaxBps resets all changes to the "max_bps" field.
+func (m *RateHourlyRollupMutation) ResetMaxBps() {
+	m.max_bps = nil
+	m.addmax_bps = nil
+	delete(m.clearedFields, ratehourlyrollup.FieldMaxBps)
+}
+
+// SetValidMinutes sets the "valid_minutes" field.
+func (m *RateHourlyRollupMutation) SetValidMinutes(i int) {
+	m.valid_minutes = &i
+	m.addvalid_minutes = nil
+}
+
+// ValidMinutes returns the value of the "valid_minutes" field in the mutation.
+func (m *RateHourlyRollupMutation) ValidMinutes() (r int, exists bool) {
+	v := m.valid_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValidMinutes returns the old "valid_minutes" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldValidMinutes(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValidMinutes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValidMinutes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValidMinutes: %w", err)
+	}
+	return oldValue.ValidMinutes, nil
+}
+
+// AddValidMinutes adds i to the "valid_minutes" field.
+func (m *RateHourlyRollupMutation) AddValidMinutes(i int) {
+	if m.addvalid_minutes != nil {
+		*m.addvalid_minutes += i
+	} else {
+		m.addvalid_minutes = &i
+	}
+}
+
+// AddedValidMinutes returns the value that was added to the "valid_minutes" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedValidMinutes() (r int, exists bool) {
+	v := m.addvalid_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetValidMinutes resets all changes to the "valid_minutes" field.
+func (m *RateHourlyRollupMutation) ResetValidMinutes() {
+	m.valid_minutes = nil
+	m.addvalid_minutes = nil
+}
+
+// SetTotalBytes sets the "total_bytes" field.
+func (m *RateHourlyRollupMutation) SetTotalBytes(i int64) {
+	m.total_bytes = &i
+	m.addtotal_bytes = nil
+}
+
+// TotalBytes returns the value of the "total_bytes" field in the mutation.
+func (m *RateHourlyRollupMutation) TotalBytes() (r int64, exists bool) {
+	v := m.total_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalBytes returns the old "total_bytes" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldTotalBytes(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalBytes: %w", err)
+	}
+	return oldValue.TotalBytes, nil
+}
+
+// AddTotalBytes adds i to the "total_bytes" field.
+func (m *RateHourlyRollupMutation) AddTotalBytes(i int64) {
+	if m.addtotal_bytes != nil {
+		*m.addtotal_bytes += i
+	} else {
+		m.addtotal_bytes = &i
+	}
+}
+
+// AddedTotalBytes returns the value that was added to the "total_bytes" field in this mutation.
+func (m *RateHourlyRollupMutation) AddedTotalBytes() (r int64, exists bool) {
+	v := m.addtotal_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalBytes resets all changes to the "total_bytes" field.
+func (m *RateHourlyRollupMutation) ResetTotalBytes() {
+	m.total_bytes = nil
+	m.addtotal_bytes = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *RateHourlyRollupMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *RateHourlyRollupMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the RateHourlyRollup entity.
+// If the RateHourlyRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RateHourlyRollupMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *RateHourlyRollupMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the RateHourlyRollupMutation builder.
+func (m *RateHourlyRollupMutation) Where(ps ...predicate.RateHourlyRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the RateHourlyRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *RateHourlyRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.RateHourlyRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *RateHourlyRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *RateHourlyRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (RateHourlyRollup).
+func (m *RateHourlyRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *RateHourlyRollupMutation) Fields() []string {
+	fields := make([]string, 0, 11)
+	if m.gate_id != nil {
+		fields = append(fields, ratehourlyrollup.FieldGateID)
+	}
+	if m.node_id != nil {
+		fields = append(fields, ratehourlyrollup.FieldNodeID)
+	}
+	if m.chain_id != nil {
+		fields = append(fields, ratehourlyrollup.FieldChainID)
+	}
+	if m.bucket_at != nil {
+		fields = append(fields, ratehourlyrollup.FieldBucketAt)
+	}
+	if m.node_name != nil {
+		fields = append(fields, ratehourlyrollup.FieldNodeName)
+	}
+	if m.p50_bps != nil {
+		fields = append(fields, ratehourlyrollup.FieldP50Bps)
+	}
+	if m.p90_bps != nil {
+		fields = append(fields, ratehourlyrollup.FieldP90Bps)
+	}
+	if m.max_bps != nil {
+		fields = append(fields, ratehourlyrollup.FieldMaxBps)
+	}
+	if m.valid_minutes != nil {
+		fields = append(fields, ratehourlyrollup.FieldValidMinutes)
+	}
+	if m.total_bytes != nil {
+		fields = append(fields, ratehourlyrollup.FieldTotalBytes)
+	}
+	if m.created_at != nil {
+		fields = append(fields, ratehourlyrollup.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *RateHourlyRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case ratehourlyrollup.FieldGateID:
+		return m.GateID()
+	case ratehourlyrollup.FieldNodeID:
+		return m.NodeID()
+	case ratehourlyrollup.FieldChainID:
+		return m.ChainID()
+	case ratehourlyrollup.FieldBucketAt:
+		return m.BucketAt()
+	case ratehourlyrollup.FieldNodeName:
+		return m.NodeName()
+	case ratehourlyrollup.FieldP50Bps:
+		return m.P50Bps()
+	case ratehourlyrollup.FieldP90Bps:
+		return m.P90Bps()
+	case ratehourlyrollup.FieldMaxBps:
+		return m.MaxBps()
+	case ratehourlyrollup.FieldValidMinutes:
+		return m.ValidMinutes()
+	case ratehourlyrollup.FieldTotalBytes:
+		return m.TotalBytes()
+	case ratehourlyrollup.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *RateHourlyRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case ratehourlyrollup.FieldGateID:
+		return m.OldGateID(ctx)
+	case ratehourlyrollup.FieldNodeID:
+		return m.OldNodeID(ctx)
+	case ratehourlyrollup.FieldChainID:
+		return m.OldChainID(ctx)
+	case ratehourlyrollup.FieldBucketAt:
+		return m.OldBucketAt(ctx)
+	case ratehourlyrollup.FieldNodeName:
+		return m.OldNodeName(ctx)
+	case ratehourlyrollup.FieldP50Bps:
+		return m.OldP50Bps(ctx)
+	case ratehourlyrollup.FieldP90Bps:
+		return m.OldP90Bps(ctx)
+	case ratehourlyrollup.FieldMaxBps:
+		return m.OldMaxBps(ctx)
+	case ratehourlyrollup.FieldValidMinutes:
+		return m.OldValidMinutes(ctx)
+	case ratehourlyrollup.FieldTotalBytes:
+		return m.OldTotalBytes(ctx)
+	case ratehourlyrollup.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown RateHourlyRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RateHourlyRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case ratehourlyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGateID(v)
+		return nil
+	case ratehourlyrollup.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeID(v)
+		return nil
+	case ratehourlyrollup.FieldChainID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChainID(v)
+		return nil
+	case ratehourlyrollup.FieldBucketAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBucketAt(v)
+		return nil
+	case ratehourlyrollup.FieldNodeName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNodeName(v)
+		return nil
+	case ratehourlyrollup.FieldP50Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetP50Bps(v)
+		return nil
+	case ratehourlyrollup.FieldP90Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetP90Bps(v)
+		return nil
+	case ratehourlyrollup.FieldMaxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMaxBps(v)
+		return nil
+	case ratehourlyrollup.FieldValidMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValidMinutes(v)
+		return nil
+	case ratehourlyrollup.FieldTotalBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalBytes(v)
+		return nil
+	case ratehourlyrollup.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RateHourlyRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *RateHourlyRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addgate_id != nil {
+		fields = append(fields, ratehourlyrollup.FieldGateID)
+	}
+	if m.addnode_id != nil {
+		fields = append(fields, ratehourlyrollup.FieldNodeID)
+	}
+	if m.addchain_id != nil {
+		fields = append(fields, ratehourlyrollup.FieldChainID)
+	}
+	if m.addp50_bps != nil {
+		fields = append(fields, ratehourlyrollup.FieldP50Bps)
+	}
+	if m.addp90_bps != nil {
+		fields = append(fields, ratehourlyrollup.FieldP90Bps)
+	}
+	if m.addmax_bps != nil {
+		fields = append(fields, ratehourlyrollup.FieldMaxBps)
+	}
+	if m.addvalid_minutes != nil {
+		fields = append(fields, ratehourlyrollup.FieldValidMinutes)
+	}
+	if m.addtotal_bytes != nil {
+		fields = append(fields, ratehourlyrollup.FieldTotalBytes)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *RateHourlyRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case ratehourlyrollup.FieldGateID:
+		return m.AddedGateID()
+	case ratehourlyrollup.FieldNodeID:
+		return m.AddedNodeID()
+	case ratehourlyrollup.FieldChainID:
+		return m.AddedChainID()
+	case ratehourlyrollup.FieldP50Bps:
+		return m.AddedP50Bps()
+	case ratehourlyrollup.FieldP90Bps:
+		return m.AddedP90Bps()
+	case ratehourlyrollup.FieldMaxBps:
+		return m.AddedMaxBps()
+	case ratehourlyrollup.FieldValidMinutes:
+		return m.AddedValidMinutes()
+	case ratehourlyrollup.FieldTotalBytes:
+		return m.AddedTotalBytes()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RateHourlyRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case ratehourlyrollup.FieldGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGateID(v)
+		return nil
+	case ratehourlyrollup.FieldNodeID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNodeID(v)
+		return nil
+	case ratehourlyrollup.FieldChainID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddChainID(v)
+		return nil
+	case ratehourlyrollup.FieldP50Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddP50Bps(v)
+		return nil
+	case ratehourlyrollup.FieldP90Bps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddP90Bps(v)
+		return nil
+	case ratehourlyrollup.FieldMaxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMaxBps(v)
+		return nil
+	case ratehourlyrollup.FieldValidMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddValidMinutes(v)
+		return nil
+	case ratehourlyrollup.FieldTotalBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalBytes(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RateHourlyRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *RateHourlyRollupMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(ratehourlyrollup.FieldP50Bps) {
+		fields = append(fields, ratehourlyrollup.FieldP50Bps)
+	}
+	if m.FieldCleared(ratehourlyrollup.FieldP90Bps) {
+		fields = append(fields, ratehourlyrollup.FieldP90Bps)
+	}
+	if m.FieldCleared(ratehourlyrollup.FieldMaxBps) {
+		fields = append(fields, ratehourlyrollup.FieldMaxBps)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *RateHourlyRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *RateHourlyRollupMutation) ClearField(name string) error {
+	switch name {
+	case ratehourlyrollup.FieldP50Bps:
+		m.ClearP50Bps()
+		return nil
+	case ratehourlyrollup.FieldP90Bps:
+		m.ClearP90Bps()
+		return nil
+	case ratehourlyrollup.FieldMaxBps:
+		m.ClearMaxBps()
+		return nil
+	}
+	return fmt.Errorf("unknown RateHourlyRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *RateHourlyRollupMutation) ResetField(name string) error {
+	switch name {
+	case ratehourlyrollup.FieldGateID:
+		m.ResetGateID()
+		return nil
+	case ratehourlyrollup.FieldNodeID:
+		m.ResetNodeID()
+		return nil
+	case ratehourlyrollup.FieldChainID:
+		m.ResetChainID()
+		return nil
+	case ratehourlyrollup.FieldBucketAt:
+		m.ResetBucketAt()
+		return nil
+	case ratehourlyrollup.FieldNodeName:
+		m.ResetNodeName()
+		return nil
+	case ratehourlyrollup.FieldP50Bps:
+		m.ResetP50Bps()
+		return nil
+	case ratehourlyrollup.FieldP90Bps:
+		m.ResetP90Bps()
+		return nil
+	case ratehourlyrollup.FieldMaxBps:
+		m.ResetMaxBps()
+		return nil
+	case ratehourlyrollup.FieldValidMinutes:
+		m.ResetValidMinutes()
+		return nil
+	case ratehourlyrollup.FieldTotalBytes:
+		m.ResetTotalBytes()
+		return nil
+	case ratehourlyrollup.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown RateHourlyRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *RateHourlyRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *RateHourlyRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *RateHourlyRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *RateHourlyRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *RateHourlyRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *RateHourlyRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *RateHourlyRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown RateHourlyRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *RateHourlyRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown RateHourlyRollup edge %s", name)
 }
 
 // RateSampleMutation represents an operation that mutates the RateSample nodes in the graph.
@@ -31806,6 +41031,14 @@ type SampleMutation struct {
 	addtraffic     *int64
 	cpu            *float64
 	addcpu         *float64
+	load1          *float64
+	addload1       *float64
+	cpu_steal      *float64
+	addcpu_steal   *float64
+	net_rx_bps     *float64
+	addnet_rx_bps  *float64
+	net_tx_bps     *float64
+	addnet_tx_bps  *float64
 	mem_used       *int64
 	addmem_used    *int64
 	mem_total      *int64
@@ -32174,6 +41407,286 @@ func (m *SampleMutation) ResetCPU() {
 	m.cpu = nil
 	m.addcpu = nil
 	delete(m.clearedFields, sample.FieldCPU)
+}
+
+// SetLoad1 sets the "load1" field.
+func (m *SampleMutation) SetLoad1(f float64) {
+	m.load1 = &f
+	m.addload1 = nil
+}
+
+// Load1 returns the value of the "load1" field in the mutation.
+func (m *SampleMutation) Load1() (r float64, exists bool) {
+	v := m.load1
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLoad1 returns the old "load1" field's value of the Sample entity.
+// If the Sample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SampleMutation) OldLoad1(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLoad1 is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLoad1 requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLoad1: %w", err)
+	}
+	return oldValue.Load1, nil
+}
+
+// AddLoad1 adds f to the "load1" field.
+func (m *SampleMutation) AddLoad1(f float64) {
+	if m.addload1 != nil {
+		*m.addload1 += f
+	} else {
+		m.addload1 = &f
+	}
+}
+
+// AddedLoad1 returns the value that was added to the "load1" field in this mutation.
+func (m *SampleMutation) AddedLoad1() (r float64, exists bool) {
+	v := m.addload1
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLoad1 clears the value of the "load1" field.
+func (m *SampleMutation) ClearLoad1() {
+	m.load1 = nil
+	m.addload1 = nil
+	m.clearedFields[sample.FieldLoad1] = struct{}{}
+}
+
+// Load1Cleared returns if the "load1" field was cleared in this mutation.
+func (m *SampleMutation) Load1Cleared() bool {
+	_, ok := m.clearedFields[sample.FieldLoad1]
+	return ok
+}
+
+// ResetLoad1 resets all changes to the "load1" field.
+func (m *SampleMutation) ResetLoad1() {
+	m.load1 = nil
+	m.addload1 = nil
+	delete(m.clearedFields, sample.FieldLoad1)
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (m *SampleMutation) SetCPUSteal(f float64) {
+	m.cpu_steal = &f
+	m.addcpu_steal = nil
+}
+
+// CPUSteal returns the value of the "cpu_steal" field in the mutation.
+func (m *SampleMutation) CPUSteal() (r float64, exists bool) {
+	v := m.cpu_steal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCPUSteal returns the old "cpu_steal" field's value of the Sample entity.
+// If the Sample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SampleMutation) OldCPUSteal(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCPUSteal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCPUSteal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCPUSteal: %w", err)
+	}
+	return oldValue.CPUSteal, nil
+}
+
+// AddCPUSteal adds f to the "cpu_steal" field.
+func (m *SampleMutation) AddCPUSteal(f float64) {
+	if m.addcpu_steal != nil {
+		*m.addcpu_steal += f
+	} else {
+		m.addcpu_steal = &f
+	}
+}
+
+// AddedCPUSteal returns the value that was added to the "cpu_steal" field in this mutation.
+func (m *SampleMutation) AddedCPUSteal() (r float64, exists bool) {
+	v := m.addcpu_steal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCPUSteal clears the value of the "cpu_steal" field.
+func (m *SampleMutation) ClearCPUSteal() {
+	m.cpu_steal = nil
+	m.addcpu_steal = nil
+	m.clearedFields[sample.FieldCPUSteal] = struct{}{}
+}
+
+// CPUStealCleared returns if the "cpu_steal" field was cleared in this mutation.
+func (m *SampleMutation) CPUStealCleared() bool {
+	_, ok := m.clearedFields[sample.FieldCPUSteal]
+	return ok
+}
+
+// ResetCPUSteal resets all changes to the "cpu_steal" field.
+func (m *SampleMutation) ResetCPUSteal() {
+	m.cpu_steal = nil
+	m.addcpu_steal = nil
+	delete(m.clearedFields, sample.FieldCPUSteal)
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (m *SampleMutation) SetNetRxBps(f float64) {
+	m.net_rx_bps = &f
+	m.addnet_rx_bps = nil
+}
+
+// NetRxBps returns the value of the "net_rx_bps" field in the mutation.
+func (m *SampleMutation) NetRxBps() (r float64, exists bool) {
+	v := m.net_rx_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNetRxBps returns the old "net_rx_bps" field's value of the Sample entity.
+// If the Sample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SampleMutation) OldNetRxBps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNetRxBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNetRxBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNetRxBps: %w", err)
+	}
+	return oldValue.NetRxBps, nil
+}
+
+// AddNetRxBps adds f to the "net_rx_bps" field.
+func (m *SampleMutation) AddNetRxBps(f float64) {
+	if m.addnet_rx_bps != nil {
+		*m.addnet_rx_bps += f
+	} else {
+		m.addnet_rx_bps = &f
+	}
+}
+
+// AddedNetRxBps returns the value that was added to the "net_rx_bps" field in this mutation.
+func (m *SampleMutation) AddedNetRxBps() (r float64, exists bool) {
+	v := m.addnet_rx_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearNetRxBps clears the value of the "net_rx_bps" field.
+func (m *SampleMutation) ClearNetRxBps() {
+	m.net_rx_bps = nil
+	m.addnet_rx_bps = nil
+	m.clearedFields[sample.FieldNetRxBps] = struct{}{}
+}
+
+// NetRxBpsCleared returns if the "net_rx_bps" field was cleared in this mutation.
+func (m *SampleMutation) NetRxBpsCleared() bool {
+	_, ok := m.clearedFields[sample.FieldNetRxBps]
+	return ok
+}
+
+// ResetNetRxBps resets all changes to the "net_rx_bps" field.
+func (m *SampleMutation) ResetNetRxBps() {
+	m.net_rx_bps = nil
+	m.addnet_rx_bps = nil
+	delete(m.clearedFields, sample.FieldNetRxBps)
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (m *SampleMutation) SetNetTxBps(f float64) {
+	m.net_tx_bps = &f
+	m.addnet_tx_bps = nil
+}
+
+// NetTxBps returns the value of the "net_tx_bps" field in the mutation.
+func (m *SampleMutation) NetTxBps() (r float64, exists bool) {
+	v := m.net_tx_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNetTxBps returns the old "net_tx_bps" field's value of the Sample entity.
+// If the Sample object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SampleMutation) OldNetTxBps(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNetTxBps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNetTxBps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNetTxBps: %w", err)
+	}
+	return oldValue.NetTxBps, nil
+}
+
+// AddNetTxBps adds f to the "net_tx_bps" field.
+func (m *SampleMutation) AddNetTxBps(f float64) {
+	if m.addnet_tx_bps != nil {
+		*m.addnet_tx_bps += f
+	} else {
+		m.addnet_tx_bps = &f
+	}
+}
+
+// AddedNetTxBps returns the value that was added to the "net_tx_bps" field in this mutation.
+func (m *SampleMutation) AddedNetTxBps() (r float64, exists bool) {
+	v := m.addnet_tx_bps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearNetTxBps clears the value of the "net_tx_bps" field.
+func (m *SampleMutation) ClearNetTxBps() {
+	m.net_tx_bps = nil
+	m.addnet_tx_bps = nil
+	m.clearedFields[sample.FieldNetTxBps] = struct{}{}
+}
+
+// NetTxBpsCleared returns if the "net_tx_bps" field was cleared in this mutation.
+func (m *SampleMutation) NetTxBpsCleared() bool {
+	_, ok := m.clearedFields[sample.FieldNetTxBps]
+	return ok
+}
+
+// ResetNetTxBps resets all changes to the "net_tx_bps" field.
+func (m *SampleMutation) ResetNetTxBps() {
+	m.net_tx_bps = nil
+	m.addnet_tx_bps = nil
+	delete(m.clearedFields, sample.FieldNetTxBps)
 }
 
 // SetMemUsed sets the "mem_used" field.
@@ -32647,7 +42160,7 @@ func (m *SampleMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SampleMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 17)
 	if m.scope != nil {
 		fields = append(fields, sample.FieldScope)
 	}
@@ -32662,6 +42175,18 @@ func (m *SampleMutation) Fields() []string {
 	}
 	if m.cpu != nil {
 		fields = append(fields, sample.FieldCPU)
+	}
+	if m.load1 != nil {
+		fields = append(fields, sample.FieldLoad1)
+	}
+	if m.cpu_steal != nil {
+		fields = append(fields, sample.FieldCPUSteal)
+	}
+	if m.net_rx_bps != nil {
+		fields = append(fields, sample.FieldNetRxBps)
+	}
+	if m.net_tx_bps != nil {
+		fields = append(fields, sample.FieldNetTxBps)
 	}
 	if m.mem_used != nil {
 		fields = append(fields, sample.FieldMemUsed)
@@ -32705,6 +42230,14 @@ func (m *SampleMutation) Field(name string) (ent.Value, bool) {
 		return m.Traffic()
 	case sample.FieldCPU:
 		return m.CPU()
+	case sample.FieldLoad1:
+		return m.Load1()
+	case sample.FieldCPUSteal:
+		return m.CPUSteal()
+	case sample.FieldNetRxBps:
+		return m.NetRxBps()
+	case sample.FieldNetTxBps:
+		return m.NetTxBps()
 	case sample.FieldMemUsed:
 		return m.MemUsed()
 	case sample.FieldMemTotal:
@@ -32740,6 +42273,14 @@ func (m *SampleMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldTraffic(ctx)
 	case sample.FieldCPU:
 		return m.OldCPU(ctx)
+	case sample.FieldLoad1:
+		return m.OldLoad1(ctx)
+	case sample.FieldCPUSteal:
+		return m.OldCPUSteal(ctx)
+	case sample.FieldNetRxBps:
+		return m.OldNetRxBps(ctx)
+	case sample.FieldNetTxBps:
+		return m.OldNetTxBps(ctx)
 	case sample.FieldMemUsed:
 		return m.OldMemUsed(ctx)
 	case sample.FieldMemTotal:
@@ -32799,6 +42340,34 @@ func (m *SampleMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetCPU(v)
+		return nil
+	case sample.FieldLoad1:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLoad1(v)
+		return nil
+	case sample.FieldCPUSteal:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCPUSteal(v)
+		return nil
+	case sample.FieldNetRxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNetRxBps(v)
+		return nil
+	case sample.FieldNetTxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNetTxBps(v)
 		return nil
 	case sample.FieldMemUsed:
 		v, ok := value.(int64)
@@ -32873,6 +42442,18 @@ func (m *SampleMutation) AddedFields() []string {
 	if m.addcpu != nil {
 		fields = append(fields, sample.FieldCPU)
 	}
+	if m.addload1 != nil {
+		fields = append(fields, sample.FieldLoad1)
+	}
+	if m.addcpu_steal != nil {
+		fields = append(fields, sample.FieldCPUSteal)
+	}
+	if m.addnet_rx_bps != nil {
+		fields = append(fields, sample.FieldNetRxBps)
+	}
+	if m.addnet_tx_bps != nil {
+		fields = append(fields, sample.FieldNetTxBps)
+	}
 	if m.addmem_used != nil {
 		fields = append(fields, sample.FieldMemUsed)
 	}
@@ -32899,6 +42480,14 @@ func (m *SampleMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedTraffic()
 	case sample.FieldCPU:
 		return m.AddedCPU()
+	case sample.FieldLoad1:
+		return m.AddedLoad1()
+	case sample.FieldCPUSteal:
+		return m.AddedCPUSteal()
+	case sample.FieldNetRxBps:
+		return m.AddedNetRxBps()
+	case sample.FieldNetTxBps:
+		return m.AddedNetTxBps()
 	case sample.FieldMemUsed:
 		return m.AddedMemUsed()
 	case sample.FieldMemTotal:
@@ -32936,6 +42525,34 @@ func (m *SampleMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddCPU(v)
+		return nil
+	case sample.FieldLoad1:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLoad1(v)
+		return nil
+	case sample.FieldCPUSteal:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCPUSteal(v)
+		return nil
+	case sample.FieldNetRxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNetRxBps(v)
+		return nil
+	case sample.FieldNetTxBps:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNetTxBps(v)
 		return nil
 	case sample.FieldMemUsed:
 		v, ok := value.(int64)
@@ -32976,6 +42593,18 @@ func (m *SampleMutation) ClearedFields() []string {
 	if m.FieldCleared(sample.FieldCPU) {
 		fields = append(fields, sample.FieldCPU)
 	}
+	if m.FieldCleared(sample.FieldLoad1) {
+		fields = append(fields, sample.FieldLoad1)
+	}
+	if m.FieldCleared(sample.FieldCPUSteal) {
+		fields = append(fields, sample.FieldCPUSteal)
+	}
+	if m.FieldCleared(sample.FieldNetRxBps) {
+		fields = append(fields, sample.FieldNetRxBps)
+	}
+	if m.FieldCleared(sample.FieldNetTxBps) {
+		fields = append(fields, sample.FieldNetTxBps)
+	}
 	if m.FieldCleared(sample.FieldMemUsed) {
 		fields = append(fields, sample.FieldMemUsed)
 	}
@@ -33007,6 +42636,18 @@ func (m *SampleMutation) ClearField(name string) error {
 	switch name {
 	case sample.FieldCPU:
 		m.ClearCPU()
+		return nil
+	case sample.FieldLoad1:
+		m.ClearLoad1()
+		return nil
+	case sample.FieldCPUSteal:
+		m.ClearCPUSteal()
+		return nil
+	case sample.FieldNetRxBps:
+		m.ClearNetRxBps()
+		return nil
+	case sample.FieldNetTxBps:
+		m.ClearNetTxBps()
 		return nil
 	case sample.FieldMemUsed:
 		m.ClearMemUsed()
@@ -33045,6 +42686,18 @@ func (m *SampleMutation) ResetField(name string) error {
 		return nil
 	case sample.FieldCPU:
 		m.ResetCPU()
+		return nil
+	case sample.FieldLoad1:
+		m.ResetLoad1()
+		return nil
+	case sample.FieldCPUSteal:
+		m.ResetCPUSteal()
+		return nil
+	case sample.FieldNetRxBps:
+		m.ResetNetRxBps()
+		return nil
+	case sample.FieldNetTxBps:
+		m.ResetNetTxBps()
 		return nil
 	case sample.FieldMemUsed:
 		m.ResetMemUsed()

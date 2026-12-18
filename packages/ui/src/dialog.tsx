@@ -29,7 +29,7 @@ import { cn } from "cn";
 // assets
 import { XIcon } from "lucide-react";
 import { originFor, pressOrigin } from "./press-origin";
-import { prefersReducedMotion } from "./motion";
+import { useMotionTier } from "./motion-tier";
 import { OverlayBody } from "./overlay-layout";
 
 type DialogSlots = { host: HTMLElement | null; formId: string | null };
@@ -218,17 +218,18 @@ function DialogLayer({
   ...props
 }: Omit<ContentProps, "children"> & { id: string; formId: string | null; header: ReactNode[]; body: ReactNode[] }) {
   const depth = useDialogDepth(id);
+  const tier = useMotionTier();
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [popup, setPopup] = useState<HTMLElement | null>(null);
   const slots = useMemo(() => ({ host, formId }), [host, formId]);
   const sheet = placement === "top";
   // 从点击的地方展开：挂载时（首帧绘制前）把按压点设为缩放中心，0.96→1 的缩放朝按压点收拢；关闭时沿用同一中心收回去。
-  // 窄屏是底部抽屉（不缩放），减少动态效果时只淡入。
+  // 窄屏是底部抽屉（不缩放），省电档只淡入不缩放。
   useLayoutEffect(() => {
     const p = pressOrigin();
-    if (!popup || !p || prefersReducedMotion()) return;
+    if (!popup || !p || tier === "lite") return;
     popup.style.transformOrigin = originFor(popup, p);
-  }, [popup]);
+  }, [popup, tier]);
   return (
     <>
       <DialogOverlay depth={depth} className={layer === "top" ? "z-[57]" : undefined} />
@@ -242,7 +243,8 @@ function DialogLayer({
         style={{ "--weir-dialog-depth": depth, ...(style as CSSProperties) } as CSSProperties}
         className={cn(
           layer === "top" ? "z-[57]" : "z-50",
-          "weir-dialog group/dialog fixed inset-x-0 mx-auto flex w-full max-w-[calc(100%-var(--weir-space-8))] flex-col gap-[var(--weir-space-4)] overflow-hidden rounded-[var(--weir-radius-dialog)] border border-[var(--weir-line)] bg-[var(--weir-raised)] p-[var(--weir-dialog-padding)] text-body text-card-foreground shadow-[var(--weir-highlight),var(--weir-shadow-float)] outline-none [corner-shape:squircle] [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]",
+          "weir-dialog weir-overlay-glass group/dialog fixed inset-x-0 mx-auto flex w-full max-w-[calc(100%-var(--weir-space-8))] flex-col gap-[var(--weir-space-4)] overflow-hidden rounded-[var(--weir-radius-dialog)] border border-[var(--weir-line)] bg-[var(--weir-raised)] p-[var(--weir-dialog-padding)] text-body text-card-foreground shadow-[var(--weir-highlight),var(--weir-shadow-float)] outline-none [corner-shape:squircle] [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]",
+          tier === "lite" && "data-[starting-style]:scale-100 data-[ending-style]:scale-100",
           placement === "palette" ? "top-[var(--weir-dialog-palette-top)] max-h-[calc(100dvh-var(--weir-dialog-palette-top)-var(--weir-space-4))]" : cn(anchored, sheetBase, size === "sm" ? sheetFit : sheetFull),
           dialogSizes[size],
           className,
@@ -326,7 +328,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "weir-dialog-footer flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] rounded-b-[var(--weir-radius-dialog)] border-t border-[var(--weir-line-soft)] bg-[var(--weir-raised)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end",
+        "weir-dialog-footer flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] rounded-b-[var(--weir-radius-dialog)] border-t border-[var(--weir-line-soft)] bg-transparent sm:flex-row sm:flex-wrap sm:items-center sm:justify-end",
         className,
       )}
       {...props}

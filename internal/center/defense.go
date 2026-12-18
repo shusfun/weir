@@ -150,6 +150,8 @@ func (s *Server) markEvent(ctx context.Context, id int, status, analysis string)
 		}
 		_ = s.saveEvent(ctx, e)
 		s.tasks.note("observation-producer", s.recordSecurityObservation(ctx, e))
+		s.notifyConsole("defense", itoa(id))
+		s.notifyConsole("notices", "")
 	}
 }
 
@@ -189,6 +191,8 @@ func (s *Server) ObserveSecurity(ctx context.Context, now time.Time) error {
 		if err := s.saveEvent(ctx, e); err != nil {
 			return err
 		}
+		s.notifyConsole("defense", itoa(e.ID))
+		s.notifyConsole("notices", "")
 		if err := s.recordSecurityObservation(eventCtx, e); err != nil {
 			return err
 		}
@@ -389,6 +393,7 @@ func (s *Server) unblock(c *gin.Context) {
 	}
 	_ = s.Store.KV.Del(c.Request.Context(), blockPrefix+key)
 	s.audit(c, "defense.unblock", key[:12], "ok")
+	s.notifyConsole("defense", key)
 	c.Status(204)
 }
 
@@ -560,6 +565,8 @@ func (s *Server) putLaya(c *gin.Context) {
 		s.probeCenterLaya(ctx)
 	}
 	s.audit(c, "defense.laya", "", "ok")
+	s.notifyConsole("laya", "")
+	s.notifyConsole("defense", "")
 	c.JSON(200, gin.H{"enabled": l.Enabled, "mode": l.Mode, "gate_id": l.GateID, "url": l.URL, "model": l.Model, "key_set": l.Key != ""})
 }
 
@@ -575,6 +582,8 @@ func (s *Server) deleteLaya(c *gin.Context) {
 		return
 	}
 	s.audit(c, "defense.laya.delete", "", "ok")
+	s.notifyConsole("laya", "")
+	s.notifyConsole("defense", "")
 	c.Status(204)
 }
 

@@ -29,12 +29,14 @@ components:
     RetentionPolicy:
       type: object
       additionalProperties: false
-      required: [observation_days, task_days, laya_days, sample_hours, pull_days, audit_days, max_records]
+      required: [observation_days, task_days, laya_days, detail_days, hourly_days, daily_days, pull_days, audit_days, max_records]
       properties:
         observation_days: {type: integer, minimum: 1, maximum: 90}
         task_days: {type: integer, minimum: 1, maximum: 90}
         laya_days: {type: integer, minimum: 1, maximum: 90}
-        sample_hours: {type: integer, minimum: 25, maximum: 2160}
+        detail_days: {type: integer, minimum: 1, maximum: 30, default: 7}
+        hourly_days: {type: integer, minimum: 7, maximum: 90, default: 30}
+        daily_days: {type: integer, minimum: 30, maximum: 90, default: 90}
         pull_days: {type: integer, minimum: 30, maximum: 90}
         audit_days: {type: integer, minimum: 0, maximum: 3650, description: '0 preserves audit history; otherwise at least 30 days.'}
         max_records: {type: integer, minimum: 100, maximum: 1000000}

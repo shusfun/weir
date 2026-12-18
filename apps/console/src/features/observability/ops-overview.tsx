@@ -3,9 +3,9 @@
 // 数据来自草稿（/admin/ai/drafts）、运维草稿记录（/admin/ops/records）与观察点判断。
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Badge, Button, Card, CardContent, InsetRow, InsetRows, DotRing, FlowBoard, HoldButton, Segmented, SectionHeader } from "@weir/ui";
+import { Badge, BorderBeam, Button, Card, CardContent, DotPulse, InsetRow, InsetRows, DotRing, FlowBoard, HoldButton, Segmented, SectionHeader } from "@weir/ui";
 import { api } from "../../api";
-import { useQuery } from "../../lib/query";
+import { useLiveRefetch, useQuery } from "../../lib/query";
 import { State } from "../../components/feedback";
 import type { Gate } from "../../lib/core";
 import { date } from "../../lib/models";
@@ -28,10 +28,11 @@ export const observationPointLabels: Record<string, string> = {
 const opsOriginLabel: Record<string, string> = { "gate.offline": "VPS 离线", "kernel.crash": "内核异常退出", "node.test": "节点实测失败", "host.health": "主机体检异常" };
 
 export function useObserveGates(enabled = true) {
+  const refetchInterval = useLiveRefetch(30_000, 120_000);
   return useQuery({
     queryKey: ["observe-gates"],
     enabled,
-    refetchInterval: 30_000,
+    refetchInterval,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => ((await api("/admin/gates", "GET", undefined, { signal })).items ?? []) as Gate[],
@@ -69,7 +70,8 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
   const origin = resolveDraftOrigin(d);
   const showLayaStages = !isInteractiveDraftOrigin(origin);
   return (
-    <Card className="weir-draft-card">
+    <BorderBeam active tone="accent" radius="card">
+      <Card className="weir-draft-card">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="font-[family-name:var(--weir-mono)] text-meta text-[var(--weir-ink-3)]">
@@ -108,13 +110,16 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
         <HoldButton disabled={busy} onHold={() => void decide(true)}>按住确认执行</HoldButton>
       </div>
     </Card>
+    </BorderBeam>
   );
 }
 
 export function OpsOverview() {
   const drafts = useDrafts();
-  const records = useQuery({ queryKey: ["ops-records"], queryFn: async () => ((await api("/admin/ops/records")) as { items: OpsRecord[] }).items, refetchInterval: 15000 });
-  const observations = useQuery({ queryKey: ["observe-observations", ""], queryFn: async () => (await api("/admin/workers/observations")).items as Observation[], refetchInterval: 10000 });
+  const recordsInterval = useLiveRefetch(15_000, 60_000);
+  const obsInterval = useLiveRefetch(10_000, 60_000);
+  const records = useQuery({ queryKey: ["ops-records"], queryFn: async () => ((await api("/admin/ops/records")) as { items: OpsRecord[] }).items, refetchInterval: recordsInterval });
+  const observations = useQuery({ queryKey: ["observe-observations", ""], queryFn: async () => (await api("/admin/workers/observations")).items as Observation[], refetchInterval: obsInterval });
   const gates = useObserveGates();
   const [column, setColumn] = useState<Column>("pending");
   const pending = drafts.data ?? [];

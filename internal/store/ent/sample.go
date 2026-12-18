@@ -29,6 +29,14 @@ type Sample struct {
 	Traffic int64 `json:"traffic,omitempty"`
 	// CPU holds the value of the "cpu" field.
 	CPU *float64 `json:"cpu,omitempty"`
+	// Load1 holds the value of the "load1" field.
+	Load1 *float64 `json:"load1,omitempty"`
+	// CPUSteal holds the value of the "cpu_steal" field.
+	CPUSteal *float64 `json:"cpu_steal,omitempty"`
+	// NetRxBps holds the value of the "net_rx_bps" field.
+	NetRxBps *float64 `json:"net_rx_bps,omitempty"`
+	// NetTxBps holds the value of the "net_tx_bps" field.
+	NetTxBps *float64 `json:"net_tx_bps,omitempty"`
 	// MemUsed holds the value of the "mem_used" field.
 	MemUsed *int64 `json:"mem_used,omitempty"`
 	// MemTotal holds the value of the "mem_total" field.
@@ -55,7 +63,7 @@ func (*Sample) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case sample.FieldProcesses:
 			values[i] = new([]byte)
-		case sample.FieldCPU:
+		case sample.FieldCPU, sample.FieldLoad1, sample.FieldCPUSteal, sample.FieldNetRxBps, sample.FieldNetTxBps:
 			values[i] = new(sql.NullFloat64)
 		case sample.FieldID, sample.FieldSubjectID, sample.FieldTraffic, sample.FieldMemUsed, sample.FieldMemTotal, sample.FieldDiskUsed, sample.FieldDiskTotal:
 			values[i] = new(sql.NullInt64)
@@ -114,6 +122,34 @@ func (_m *Sample) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.CPU = new(float64)
 				*_m.CPU = value.Float64
+			}
+		case sample.FieldLoad1:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field load1", values[i])
+			} else if value.Valid {
+				_m.Load1 = new(float64)
+				*_m.Load1 = value.Float64
+			}
+		case sample.FieldCPUSteal:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field cpu_steal", values[i])
+			} else if value.Valid {
+				_m.CPUSteal = new(float64)
+				*_m.CPUSteal = value.Float64
+			}
+		case sample.FieldNetRxBps:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field net_rx_bps", values[i])
+			} else if value.Valid {
+				_m.NetRxBps = new(float64)
+				*_m.NetRxBps = value.Float64
+			}
+		case sample.FieldNetTxBps:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field net_tx_bps", values[i])
+			} else if value.Valid {
+				_m.NetTxBps = new(float64)
+				*_m.NetTxBps = value.Float64
 			}
 		case sample.FieldMemUsed:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -219,6 +255,26 @@ func (_m *Sample) String() string {
 	builder.WriteString(", ")
 	if v := _m.CPU; v != nil {
 		builder.WriteString("cpu=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.Load1; v != nil {
+		builder.WriteString("load1=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.CPUSteal; v != nil {
+		builder.WriteString("cpu_steal=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.NetRxBps; v != nil {
+		builder.WriteString("net_rx_bps=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.NetTxBps; v != nil {
+		builder.WriteString("net_tx_bps=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteString(", ")

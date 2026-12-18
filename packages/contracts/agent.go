@@ -117,20 +117,33 @@ type ListeningPort struct {
 
 // HostSample 只读主机观测；读取失败的字段保持为空，中心显示为「未知」。
 type HostSample struct {
-	BootID        string                   `json:"boot_id,omitempty"`
-	Processes     map[string]ProcessSample `json:"processes,omitempty"`
-	ObservationID string                   `json:"observation_id,omitempty"`
-	ObservedAt    time.Time                `json:"observed_at"`
-	CPUPercent    *float64                 `json:"cpu_percent,omitempty"`
-	Load1         *float64                 `json:"load1,omitempty"`
-	MemTotal      *uint64                  `json:"mem_total,omitempty"`
-	MemUsed       *uint64                  `json:"mem_used,omitempty"`
-	DiskTotal     *uint64                  `json:"disk_total,omitempty"`
-	DiskUsed      *uint64                  `json:"disk_used,omitempty"`
-	NetRxBytes    *uint64                  `json:"net_rx_bytes,omitempty"`
-	NetTxBytes    *uint64                  `json:"net_tx_bytes,omitempty"`
-	UptimeSecs    *uint64                  `json:"uptime_secs,omitempty"`
-	Health        *HealthCheck             `json:"health,omitempty"`
+	BootID         string                   `json:"boot_id,omitempty"`
+	Processes      map[string]ProcessSample `json:"processes,omitempty"`
+	ObservationID  string                   `json:"observation_id,omitempty"`
+	ObservedAt     time.Time                `json:"observed_at"`
+	CPUPercent     *float64                 `json:"cpu_percent,omitempty"`
+	CPUCores       *int                     `json:"cpu_cores,omitempty"`
+	CPUModel       *string                  `json:"cpu_model,omitempty"`
+	Virtualization *string                  `json:"virtualization,omitempty"`
+	OSName         *string                  `json:"os_name,omitempty"`
+	KernelVersion  *string                  `json:"kernel_version,omitempty"`
+	Load1          *float64                 `json:"load1,omitempty"`
+	Load5          *float64                 `json:"load5,omitempty"`
+	Load15         *float64                 `json:"load15,omitempty"`
+	MemTotal       *uint64                  `json:"mem_total,omitempty"`
+	MemUsed        *uint64                  `json:"mem_used,omitempty"`
+	SwapTotal      *uint64                  `json:"swap_total,omitempty"`
+	SwapUsed       *uint64                  `json:"swap_used,omitempty"`
+	DiskTotal      *uint64                  `json:"disk_total,omitempty"`
+	DiskUsed       *uint64                  `json:"disk_used,omitempty"`
+	NetRxBytes     *uint64                  `json:"net_rx_bytes,omitempty"`
+	NetTxBytes     *uint64                  `json:"net_tx_bytes,omitempty"`
+	NetRxBps       *float64                 `json:"net_rx_bps,omitempty"`
+	NetTxBps       *float64                 `json:"net_tx_bps,omitempty"`
+	TCPConns       *int                     `json:"tcp_conns,omitempty"`
+	UDPConns       *int                     `json:"udp_conns,omitempty"`
+	UptimeSecs     *uint64                  `json:"uptime_secs,omitempty"`
+	Health         *HealthCheck             `json:"health,omitempty"`
 }
 
 // HealthCheck 的字段都是指针。读不到时省略，控制台显示「未知」，不能写成 0 或正常。

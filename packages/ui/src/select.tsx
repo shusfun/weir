@@ -1,11 +1,13 @@
 "use client";
 
-import { ComponentProps } from "react";
+import { useLayoutEffect, useState, type ComponentProps } from "react";
 
 // third-party
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { cn } from "cn";
 import { ScrollArea } from "./scroll-area";
+import { originFor, pressOrigin } from "./press-origin";
+import { useMotionTier } from "./motion-tier";
 
 // assets
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
@@ -76,6 +78,13 @@ function SelectContent({
     SelectPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
   >) {
+  const tier = useMotionTier();
+  const [popup, setPopup] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const p = pressOrigin();
+    if (!popup || !p || tier === "lite") return;
+    popup.style.transformOrigin = originFor(popup, p);
+  }, [popup, tier]);
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner
@@ -87,11 +96,13 @@ function SelectContent({
         className="isolate z-50"
       >
         <SelectPrimitive.Popup
+          ref={setPopup}
           data-slot="select-content"
           data-align-trigger={alignItemWithTrigger}
           className={cn(
-            // 弹出：从触发键处按轻快弹簧放大并淡入，退场只淡出
-            "relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-popover p-1 text-popover-foreground shadow-[0_8px_28px_-6px_var(--weir-shade-strong)] [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]",
+            // 弹出：按压点源点感知，按轻快弹簧放大并淡入，full 档带克制磨砂，lite 档只淡入不缩放
+            "weir-overlay-glass relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-popover p-1 text-popover-foreground shadow-[0_8px_28px_-6px_var(--weir-shade-strong)] [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]",
+            tier === "lite" && "data-[starting-style]:scale-100",
             className,
           )}
           {...props}

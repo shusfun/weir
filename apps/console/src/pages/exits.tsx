@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActionGroup, Badge, Button, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Badge, Button, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
 import { Activity, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
@@ -28,18 +28,17 @@ import {
 } from "../components/expiry-fields";
 import { ObjectLink, dataObject, useDialogParam } from "../components/object-link";
 import { State } from "../components/feedback";
-import { SyncLine } from "../components/sync-line";
 import { ExitSummary } from "../components/node-summary";
 import { WaitText } from "../components/wait";
 import { ExitProbe } from "../components/exit-probe";
 import { ExitCredentials } from "../components/exit-credentials";
 import { MainlineBar } from "../components/mainline-bar";
 
-interface RouteItem {id:number;gate_id:number;exit_id:number;domain:string;ip:string;priority:number;enabled:boolean;node_id?:number;user_id?:number;usage?:{bytes:number|null;observed_at:string|null;coverage:string;reason:string}}
+interface RouteItem {id:number;gate_id:number;exit_id:number;exit_name?:string;domain:string;ip:string;priority:number;enabled:boolean;node_id?:number;user_id?:number;usage?:{bytes:number|null;observed_at:string|null;coverage:string;reason:string}}
 
 export function ProxiesPage() {
   const catalog = useExitCatalog(true);
-  const items = catalog.data?.items.filter((exit) => exit.kind !== "freedom");
+  const items = catalog.data?.items.filter((exit) => exit.kind !== "freedom" && exit.kind !== "node");
   const detail = useDialogParam("exit", items, catalog.isSuccess);
   const [creating, setCreating] = useState(false);
   const [probe, setProbe] = useState<ExitItem | null>(null);
@@ -47,11 +46,14 @@ export function ProxiesPage() {
   const edit = creating ? "new" : detail.current;
   const renewExit = renewExitId != null ? items?.find((exit) => exit.id === renewExitId && isRenewableExit(exit.kind)) ?? null : null;
   const nodes = useQuery({ queryKey: ["nodes"], queryFn: async () => (await api("/admin/nodes")).items as NodeItem[] });
-  const gates = useQuery({ queryKey: ["gates"], enabled: !!edit || !!probe, queryFn: async () => (await api("/admin/gates")).items as Gate[] });
+  const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as Gate[] });
   const owners = new Map<number | null, NonNullable<typeof catalog.data>["directory"]>();
   for (const group of catalog.data?.directory ?? []) {
+    if (group.kind === "node") continue;
+    const deployments = group.deployments.filter((exit) => exit.kind !== "node");
+    if (deployments.length === 0) continue;
     const groups = owners.get(group.owner_user_id) ?? [];
-    groups.push(group);
+    groups.push({ ...group, deployments });
     owners.set(group.owner_user_id, groups);
   }
   const refresh = async () => (await catalog.refetch()).isSuccess;
@@ -63,7 +65,7 @@ export function ProxiesPage() {
   useConsoleContext({ page: "落地代理", list: { total: items?.length ?? 0, items: (items ?? []).slice(0, 20).map((exit) => ({ type: "exit", id: exit.id, name: exitTitle(exit) })) } });
 
   return <div className="stack">
-    <PageHeader size="data" title="落地代理" description={<span className="weir-sum"><span><b>{items?.length ?? "未知"}</b> 条可复用出口资料</span><SyncLine /></span>} actions={<Button data-tour="add-proxy" onClick={() => setCreating(true)}><Plus aria-hidden />添加落地代理</Button>} />
+    <PageHeader size="data" title="落地代理" description={<span className="weir-sum"><span><b>{items?.length ?? "未知"}</b> 条可复用出口资料</span></span>} actions={<Button data-tour="add-proxy" onClick={() => setCreating(true)}><Plus aria-hidden />添加落地代理</Button>} />
     <MainlineBar current="proxies" />
     <div className="stack" data-tour="proxy-library">
       {catalog.isError && <State error={catalog.error} onRetry={refresh} />}
@@ -76,6 +78,7 @@ export function ProxiesPage() {
                   key={exit.id}
                   exit={exit}
                   nodes={nodes.data ?? []}
+                  gates={gates.data ?? []}
                   nodesLoading={nodes.isPending}
                   conflict={group.conflict ? group.reason : undefined}
                   refresh={refresh}
@@ -118,7 +121,7 @@ export function ProxiesPage() {
 
 interface ExitDeletePreview { preview: string[]; removes: { type: "node" | "chain" | "route"; id: number; name: string }[]; blocked_by_exits: number[]; preview_token: string }
 
-function latestProbeSummary(exit: ExitItem): { tone: "neutral" | "bad"; text: string } | null {
+function latestProbeSummary(exit: ExitItem, gates: Gate[]): { tone: "neutral" | "bad"; text: string } | null {
   if (exit.kind === "blackhole") return null;
   const all: ExitProbeSample[] = [
     ...(exit.probes ?? []),
@@ -128,16 +131,23 @@ function latestProbeSummary(exit: ExitItem): { tone: "neutral" | "bad"; text: st
   if (!all.length) return { tone: "neutral", text: "尚未实测" };
   all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const latest = all[0];
+  const sourceName =
+    latest.probe_source_gate_name?.trim() ||
+    (latest.location === "center"
+      ? "控制中心"
+      : latest.gate_id
+        ? gates.find((g) => g.id === latest.gate_id)?.name || "来源未知"
+        : "来源未知");
   if (latest.ok) {
-    const parts = ["最近实测通过", latest.latency_ms ? `${latest.latency_ms} ms` : undefined, relativeTime(latest.at)].filter(Boolean);
+    const parts = ["最近实测通过", latest.latency_ms ? `${latest.latency_ms} ms` : undefined, relativeTime(latest.at), `来源 ${sourceName}`].filter(Boolean);
     return { tone: "neutral", text: parts.join(" · ") };
   }
   const err = latest.error?.trim() || "连接失败";
   const brief = err.length > 72 ? `${err.slice(0, 71)}…` : err;
-  return { tone: "bad", text: `最近实测失败 · ${relativeTime(latest.at)} · ${brief}` };
+  return { tone: "bad", text: `最近实测失败 · ${relativeTime(latest.at)} · 来源 ${sourceName} · ${brief}` };
 }
 
-function ProxyRow({ exit, nodes, nodesLoading, conflict, refresh, onEdit, onProbe, onRenew }: { exit: ExitItem; nodes: NodeItem[]; nodesLoading: boolean; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void; onRenew?: () => void }) {
+function ProxyRow({ exit, nodes, gates, nodesLoading, conflict, refresh, onEdit, onProbe, onRenew }: { exit: ExitItem; nodes: NodeItem[]; gates: Gate[]; nodesLoading: boolean; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
   const { masked } = usePrivacy();
@@ -154,7 +164,7 @@ function ProxyRow({ exit, nodes, nodesLoading, conflict, refresh, onEdit, onProb
   const [statusLabel, statusTone, statusReason] = objectStatus(exit.object_state);
   const badgeTone = statusTone === "off" || statusTone === "unknown" ? "neutral" : statusTone;
   const showStateReason = !!exit.object_state && exit.object_state.status !== "ok" && exit.object_state.status !== "disabled" && !!statusReason;
-  const probeSummary = latestProbeSummary(exit);
+  const probeSummary = latestProbeSummary(exit, gates);
   const rawAddress = exit.address && exit.port ? `${exit.address.includes(":") ? `[${exit.address.replace(/^\[|\]$/g, "")}]` : exit.address}:${exit.port}` : exit.address;
   const displayAddress = rawAddress ? formatAddr(rawAddress, masked) : undefined;
   const metadata = [exit.label, rawAddress === title ? undefined : displayAddress, exit.udp === "unsupported" ? "仅 TCP" : undefined].filter(Boolean).join(" · ");
@@ -213,15 +223,15 @@ function ProxyRow({ exit, nodes, nodesLoading, conflict, refresh, onEdit, onProb
   }
 
   return <InsetRow as="li" {...dataObject({ type: "exit", id: exit.id })} className="grid gap-[var(--weir-space-2)]">
-    <div className="flex flex-wrap items-start justify-between gap-[var(--weir-space-2)]">
+    <div className="flex flex-col gap-[var(--weir-space-2)] sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
-          <strong className="min-w-0 break-all text-body">{title}</strong>
+          <strong className="min-w-0 break-words text-body">{title}</strong>
           {!exit.enabled ? <Badge variant="soft" tone="neutral">已停用</Badge> : exit.object_state && <Badge variant="status" tone={badgeTone} title={statusReason}>{statusLabel}</Badge>}
           <ExitPinBadge exit={exit} />
           <ExpiryBadge status={exit.expiry_status} daysLeft={exit.expiry_days_left} expiresAt={exit.expires_at} expiresDate={exit.expires_date} showActive />
         </div>
-        <div className="break-all text-meta text-[var(--weir-ink-3)]">{metadata}</div>
+        <div className="break-words text-meta text-[var(--weir-ink-3)]">{metadata}</div>
         {exit.kind === "node" && (
           <div className="mt-1 flex flex-wrap items-center gap-x-[var(--weir-space-2)] gap-y-1 text-meta text-[var(--weir-ink-3)]">
             <span>指向节点：</span>
@@ -310,7 +320,19 @@ function ProxyRow({ exit, nodes, nodesLoading, conflict, refresh, onEdit, onProb
     {conflict && <div className="text-meta text-[var(--weir-warn-ink)]">{conflict}</div>}
     <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--weir-space-3)] gap-y-[var(--weir-space-1)] text-meta">
       <span className="text-[var(--weir-ink-3)]">引用 VPS</span>
-      {uses.length ? uses.map((use) => <ObjectLink key={use.gate_id} to={{ type: "gate", id: use.gate_id, name: use.name ?? `VPS #${use.gate_id}` }} className="max-w-full" />) :
+      {uses.length ? uses.map((use) => {
+        const gid = use.gate_id ?? use.id;
+        const gateObj = gid ? gates.find((g) => g.id === gid) : undefined;
+        const online = use.online ?? gateObj?.online;
+        const lampTone = online === true ? "ok" : online === false ? "bad" : "unknown";
+        const label = online === true ? "在线" : online === false ? "离线" : "未知";
+        return (
+          <span key={gid ?? use.name} className="inline-flex max-w-full items-center gap-1.5">
+            <StatusLamp size="sm" tone={lampTone} label={label} />
+            <ObjectLink to={{ type: "gate", id: gid, name: use.name ?? gateObj?.name ?? (gid ? `VPS #${gid}` : "VPS") }} className="max-w-full" />
+          </span>
+        );
+      }) :
         <span className="text-[var(--weir-ink-3)]">{referenceCount ? "仅规则或链式引用" : "未引用"}</span>}
     </div>
     {referenceCount > 0 && <Collapsible title={`被 ${referenceCount} 个对象引用 · 删除时一并删除`}>
@@ -541,7 +563,7 @@ export function GateServerRoutes({gate, defaultExpanded}:{gate:Gate; defaultExpa
   const q=useQuery({queryKey:["routes",gate.id],queryFn:async()=>(await api(base)).items as RouteItem[]});
   const [edit,setEdit]=useState<RouteItem|"new"|null>(null), confirm=useConfirm();
   const action=useRowAction<number>({refetch:()=>q.refetch(),invalidate:[["exits"]]});
-  return <InsetGroup data-expanded={defaultExpanded ? "1" : undefined} title="服务端出站路由" description="仅在直接分享裸节点链接、或需要在服务端封堵黑洞目标时使用。" actions={<Button size="sm" variant="outline" onClick={()=>setEdit("new")}><Plus />添加规则</Button>}>{!q.data?<State loading={q.isPending} error={q.error} onRetry={()=>q.refetch()}/>:!q.data.length?<State empty="还没有服务端路由规则"/>:<InsetRows>{q.data.map(r=><InsetRow key={r.id} {...dataObject({type:"route",id:r.id})} className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 space-y-1 break-words"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-meta text-[var(--weir-ink-3)]">#{r.priority}</span><strong className="font-mono text-body">{[r.domain, r.ip].filter(Boolean).join(" · ")}</strong><Badge variant="soft" tone={r.enabled ? "info" : "neutral"}>⇢ {exits.find(e=>e.id===r.exit_id)?exitTitle(exits.find(e=>e.id===r.exit_id)!):`出口 #${r.exit_id}`}{!r.enabled&&" · 停用"}</Badge></div><small className="block text-[var(--weir-ink-3)]" title={r.usage?.reason}>近 30 天 {r.usage?.bytes == null ? "用量未知" : bytes(r.usage.bytes)} · {r.usage?.coverage === "native" ? "原生计数" : r.usage?.coverage === "partial" ? "部分覆盖" : "尚无观测"}{r.usage?.observed_at && ` · ${new Date(r.usage.observed_at).toLocaleString()}`}</small></div><ActionGroup wrap={false}><Button size="sm" variant="outline" onClick={()=>setEdit(r)}><Pencil />编辑</Button><Button size="icon-sm" variant="ghost" aria-label={`删除规则 #${r.priority}`} onClick={async()=>{if(await confirm({title:"删除服务端路由规则？",tone:"danger",confirmText:"删除"}))void action.run(r.id,()=>api(`${base}/${r.id}`,"DELETE"),"已删除");}}><Trash2 /></Button></ActionGroup></InsetRow>)}</InsetRows>}{edit&&<RouteEditor value={edit} base={base} gateId={gate.id} close={()=>setEdit(null)} saved={()=>{setEdit(null);void q.refetch();}}/>}</InsetGroup>;
+  return <InsetGroup data-expanded={defaultExpanded ? "1" : undefined} title="服务端出站路由" description="仅在直接分享裸节点链接、或需要在服务端封堵黑洞目标时使用。" actions={<Button size="sm" variant="outline" onClick={()=>setEdit("new")}><Plus />添加规则</Button>}>{!q.data?<State loading={q.isPending} error={q.error} onRetry={()=>q.refetch()}/>:!q.data.length?<State empty="还没有服务端路由规则"/>:<InsetRows>{q.data.map(r=><InsetRow key={r.id} {...dataObject({type:"route",id:r.id})} className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 space-y-1 break-words"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-meta text-[var(--weir-ink-3)]">#{r.priority}</span><strong className="font-mono text-body">{[r.domain, r.ip].filter(Boolean).join(" · ")}</strong><Badge variant="soft" tone={r.enabled ? "info" : "neutral"}>⇢ {exits.find(e=>e.id===r.exit_id)?exitTitle(exits.find(e=>e.id===r.exit_id)!):(r.exit_name||`出口 #${r.exit_id}`)}{!r.enabled&&" · 停用"}</Badge></div><small className="block text-[var(--weir-ink-3)]" title={r.usage?.reason}>近 30 天 {r.usage?.bytes == null ? "用量未知" : bytes(r.usage.bytes)} · {r.usage?.coverage === "native" ? "原生计数" : r.usage?.coverage === "partial" ? "部分覆盖" : "尚无观测"}{r.usage?.observed_at && ` · ${new Date(r.usage.observed_at).toLocaleString()}`}</small></div><ActionGroup wrap={false}><Button size="sm" variant="outline" onClick={()=>setEdit(r)}><Pencil />编辑</Button><Button size="icon-sm" variant="ghost" aria-label={`删除规则 #${r.priority}`} onClick={async()=>{if(await confirm({title:"删除服务端路由规则？",tone:"danger",confirmText:"删除"}))void action.run(r.id,()=>api(`${base}/${r.id}`,"DELETE"),"已删除");}}><Trash2 /></Button></ActionGroup></InsetRow>)}</InsetRows>}{edit&&<RouteEditor value={edit} base={base} gateId={gate.id} close={()=>setEdit(null)} saved={()=>{setEdit(null);void q.refetch();}}/>}</InsetGroup>;
 }
 function RouteEditor({value,base,gateId,close,saved}:{value:RouteItem|"new";base:string;gateId:number;close:()=>void;saved:()=>void}) {
   const catalog = useExitCatalog(true);

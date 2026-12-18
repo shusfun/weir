@@ -4,7 +4,7 @@ import { ClientDistribution } from "../components/client-distribution";
 // 操作平铺在每条链接卡片上；换地址、换凭据、删除在编辑弹窗里；最近 30 天的拉取按客户端、来源汇总。
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { Badge, Card, CardContent, CopyField, Input, InsetGroup, InsetRow, InsetRows, Meter, Notice, PageHeader, Readout, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards } from "@weir/ui";
 import { api } from "../api";
 import { client } from "../lib/client";
@@ -64,10 +64,11 @@ function formatTrafficCaption(unlimited: boolean, quota: number, trafficState?: 
 }
 
 function useStats(admin: boolean, user: number | null) {
+  const statsInterval = useLiveRefetch(30_000, 120_000);
   return useQuery({
     queryKey: ["link-stats", admin, user],
     queryFn: async () => (await api(admin ? `/admin/link-stats${user ? "?user=" + user : ""}` : "/me/link-stats")).items as LinkStats[],
-    refetchInterval: 30_000,
+    refetchInterval: statsInterval,
   });
 }
 
@@ -198,7 +199,8 @@ function StatsOverview({ stats, scope }: { stats: ReturnType<typeof useStats>; s
 }
 
 function MyLinks({ admin, stats, query, attention }: { admin: boolean; stats: Map<number, LinkStats>; query: string; attention: "all" | "care" | "off" }) {
-  const summary = useQuery({ queryKey: ["me-subscription"], queryFn: () => api("/me/subscription") as Promise<Summary>, refetchInterval: 30_000 });
+  const summaryInterval = useLiveRefetch(30_000, 120_000);
+  const summary = useQuery({ queryKey: ["me-subscription"], queryFn: () => api("/me/subscription") as Promise<Summary>, refetchInterval: summaryInterval });
   const nodes = useQuery({ queryKey: ["me-nodes"], queryFn: async () => (await api("/me/nodes")).items as NodeOption[] });
   if (summary.isPending || nodes.isPending || summary.error || nodes.error)
     return <State loading={summary.isPending || nodes.isPending} error={summary.error ?? nodes.error} onRetry={() => { void summary.refetch(); void nodes.refetch(); }} skeleton={<SkeletonCards count={2} lines={2} />} />;

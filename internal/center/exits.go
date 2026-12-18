@@ -373,7 +373,7 @@ func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
 		return nil, err
 	}
 	v["uses"] = uses
-	v["probes"] = probes
+	v["probes"] = r.exitProbeViews(probes)
 	v["place"] = r.exitPlace(e)
 	v["object_state"] = state
 	v["summary"] = r.exitSummary(e, "")
@@ -454,7 +454,7 @@ func exitParamWith(c *gin.Context, db *ent.Client, admin bool) (*ent.Exit, bool)
 
 func (s *Server) listExits(c *gin.Context, admin bool) {
 	ctx := c.Request.Context()
-	q := s.Store.Ent.Exit.Query()
+	q := s.Store.Ent.Exit.Query().Where(entexit.KindNEQ(entexit.KindNode))
 	if !admin {
 		q.Where(entexit.OwnerUserIDEQ(c.GetInt("user_id")))
 	}
@@ -701,6 +701,10 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			return
 		}
 		s.audit(c, "exit.save", exitOwner(saved.ID), "ok")
+		s.notifyConsole("exits", itoa(saved.ID))
+		if !admin && saved.OwnerUserID != nil {
+			s.notifyConsoleUser(*saved.OwnerUserID, "me", "")
+		}
 		v, qErr := s.exitResourceView(ctx, saved)
 		if qErr != nil {
 			outcome = qErr
@@ -1213,6 +1217,10 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		}
 	}
 	s.audit(c, "exit.save", exitOwner(e.ID), "ok")
+	s.notifyConsole("exits", itoa(e.ID))
+	if !admin && e.OwnerUserID != nil {
+		s.notifyConsoleUser(*e.OwnerUserID, "me", "")
+	}
 	v, err := s.exitResourceView(ctx, e)
 	if err != nil {
 		outcome = err
@@ -1298,6 +1306,10 @@ func (s *Server) deleteExitConfirmed(c *gin.Context, admin, draft bool) {
 	keys = append(keys, sourceExitKey(exitOwner(e.ID)))
 	_ = s.Store.KV.Del(ctx, keys...)
 	s.audit(c, "exit.delete", exitOwner(e.ID), fmt.Sprintf("ok nodes=%d chains=%d routes=%d", len(plan.nodes), len(plan.chains), len(plan.routes)))
+	s.notifyConsole("exits", itoa(e.ID))
+	if !admin && e.OwnerUserID != nil {
+		s.notifyConsoleUser(*e.OwnerUserID, "me", "")
+	}
 	c.Status(204)
 }
 
@@ -1434,7 +1446,8 @@ func (s *Server) probeSavedExit(c *gin.Context, admin bool) {
 	}
 	s.noteProbeResult(ctx, p)
 	s.audit(c, "exit.probe", exitOwner(e.ID), "ok")
-	c.JSON(200, p)
+	s.notifyConsole("exits", itoa(e.ID))
+	c.JSON(200, s.liveNodeViewReader(ctx).exitProbeView(*p))
 }
 
 func (s *Server) noteProbeResult(ctx context.Context, p *exitProbe) {

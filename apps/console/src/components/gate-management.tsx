@@ -24,17 +24,20 @@ type GateWithRole = Gate & { role?: GateRole };
 // 节点详情弹窗统一由 GatesPage 顶层持有唯一 useDialogParam("node")，本组件仅通过回调或路由跳转打开。
 export function GateManagement({
   gate,
+  gates,
   nodes,
   details = false,
   compact = false,
   onOpenNode,
 }: {
   gate: GateWithRole;
+  gates?: GateWithRole[];
   nodes: NodeItem[];
   details?: boolean;
   compact?: boolean;
   onOpenNode?: (node: NodeItem) => void;
 }) {
+  const allGates = gates && gates.length > 0 ? gates : [gate];
   const navigate = useNavigate();
   const [wizard, setWizard] = useState(false);
   const [editing, setEditing] = useState<NodeItem | null>(null);
@@ -83,7 +86,7 @@ export function GateManagement({
         const label = nodeTitle(n);
         const relay = isRelayNode(n);
         const [statusLabel, statusTone, statusReason] = nodeStatus(n, gate);
-        const chain = nodeChainRoute(n, nodes, [gate]);
+        const chain = nodeChainRoute(n, nodes, allGates);
         return <div className="weir-set-row weir-node-management-row py-3" key={n.id}>
         <div className="weir-node-management-summary space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +117,7 @@ export function GateManagement({
     )}
     {editing && <NodeEdit node={editing} nodes={nodes} close={() => setEditing(null)} />}
     {editGate && <GateEdit gate={gate} close={() => setEditGate(false)} saved={() => { setEditGate(false); void refresh(); }} />}
-    {!scout && <NodeWizard open={wizard} gateId={gate.id} gates={[gate]} nodes={nodes} close={() => setWizard(false)} done={() => void refresh()} />}
+    {!scout && <NodeWizard open={wizard} gateId={gate.id} gates={allGates} nodes={nodes} close={() => setWizard(false)} done={() => void refresh()} />}
     {deleteTarget && (
       <NodeDeletePreviewDialog
         node={deleteTarget}

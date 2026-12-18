@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Field, Form, Notice, PasswordInput } from "@weir/ui";
 import { api } from "../../api";
-import { useQuery } from "../../lib/query";
+import { liveRefetch, useQuery } from "../../lib/query";
 import { useFormAction } from "../../lib/action";
 import { useConsoleContext } from "../../lib/console-context";
 import { State } from "../../components/feedback";
@@ -14,7 +14,11 @@ import type { CodePage } from "./types";
 export function RedeemCard() {
   const status = useQuery({ queryKey: ["redemption-status"], queryFn: () => api("/me/redemption") as Promise<{ enabled: boolean }> });
   const [page, setPage] = useState(1);
-  const history = useQuery({ queryKey: ["me-redemptions", page], queryFn: () => api(`/me/redemptions?page=${page}`) as Promise<CodePage>, refetchInterval: (q) => q.state.data?.items.some((c) => c.synchronization === "pending") ? 5000 : false });
+  const history = useQuery({
+    queryKey: ["me-redemptions", page],
+    queryFn: () => api(`/me/redemptions?page=${page}`) as Promise<CodePage>,
+    refetchInterval: (q) => (q.state.data?.items.some((c) => c.synchronization === "pending") ? liveRefetch(5000, 60_000) : false),
+  });
   const client = useQueryClient();
   const [code, setCode] = useState("");
   const [result, setResult] = useState("");

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Collapsible, Field, Form, FormGrid, Input, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useConfirm } from "@weir/ui";
 import { useFormAction } from "../lib/action";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { liveRefetch, useQuery } from "../lib/query";
 import { browserSession, measureBrowserPath, type BrowserResult, type BrowserSession, type TestPurpose } from "../lib/browser-test";
 import { field, useConsoleContext } from "../lib/console-context";
 import { State } from "./feedback";
@@ -76,7 +76,11 @@ type TestConfig = { config: { host: string; cert_id: number; port: number; rtc_p
 type Cert = { id: number; name: string; domain: string; gate_id?: number; not_after?: string };
 // GateBrowserTest 按「现在能不能测」组织：未启用只给启用入口；已保存等 VPS 回执；就绪后才出现测试按钮。
 export function GateBrowserTest({ gateId }: { gateId: number }) {
-  const q = useQuery({ queryKey: ["browser-test-config", gateId], queryFn: () => api(`/admin/gates/${gateId}/browser-test`) as Promise<TestConfig>, refetchInterval: (query) => query.state.data?.config && !query.state.data.observation ? 5000 : false });
+  const q = useQuery({
+    queryKey: ["browser-test-config", gateId],
+    queryFn: () => api(`/admin/gates/${gateId}/browser-test`) as Promise<TestConfig>,
+    refetchInterval: (query) => (query.state.data?.config && !query.state.data.observation ? liveRefetch(5000, 60_000) : false),
+  });
   const certs = useQuery({ queryKey: ["browser-test-certs"], queryFn: () => api("/admin/certs") as Promise<{ items: Cert[] }> });
   const [editing, setEditing] = useState(false);
   const [host, setHost] = useState<string | null>(null), [cert, setCert] = useState<string | null>(null);

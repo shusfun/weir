@@ -55,7 +55,11 @@ func (s *Server) queueNodeProbe(ctx context.Context, n *ent.Node, actor int) err
 	if err != nil {
 		return err
 	}
-	return s.storeNodeTest(ctx, n.ID, nodeTestResult{Status: "pending", Why: "待实测：等待配置应用、VPS 在线及测试内核就绪", TraceID: trace.ID, At: time.Now().UTC(), Location: "gate", External: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, Binding: binding})
+	err = s.storeNodeTest(ctx, n.ID, nodeTestResult{Status: "pending", Why: "待实测：等待配置应用、VPS 在线及测试内核就绪", TraceID: trace.ID, At: time.Now().UTC(), Location: "gate", External: "unknown", TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, Binding: binding})
+	if err == nil {
+		s.notifyConsole("gate", itoa(n.GateID))
+	}
+	return err
 }
 
 func (s *Server) clearPendingNodeProbe(ctx context.Context, key, expected string) error {
@@ -216,6 +220,7 @@ func (s *Server) resumePendingNodeProbes(ctx context.Context) {
 				if err = s.storeNodeTest(cleanup, p.NodeID, r); err != nil {
 					return err
 				}
+				s.tasks.note("node-probe-history", s.recordNodeProbeHistory(cleanup, current, r))
 				if err = s.clearPendingNodeProbe(cleanup, key, raw); err != nil {
 					return err
 				}

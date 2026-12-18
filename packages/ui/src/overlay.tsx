@@ -1,19 +1,34 @@
-// Weir 浮层：菜单、气泡、提示、侧边面板。浮层是圆角 12 的抬高面板，从触发处按轻快弹簧放大并淡入，退场只淡出；不使用模糊。
+// Weir 浮层：菜单、气泡、提示、侧边面板。浮层从按压处/触发处按轻快弹簧放大并淡入，退场只淡出；
+// 仅 full 档叠加克制磨砂层次，balanced / lite 档保持实底，lite 档只淡入不缩放。
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { Tooltip, TooltipProvider } from "./tooltip";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { cn } from "cn";
-import { XIcon } from "lucide-react";
+import { CheckIcon, XIcon } from "lucide-react";
 import { OverlayBody, ActionGroup } from "./overlay-layout";
 import { Button } from "./button";
-import type { ReactNode } from "react";
+import { originFor, pressOrigin } from "./press-origin";
+import { useMotionTier } from "./motion-tier";
+import { useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 const floating =
-  "z-50 min-w-44 rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-popover p-1 text-popover-foreground shadow-[0_8px_28px_-6px_var(--weir-shade-strong)] outline-none [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] origin-(--transform-origin) data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]";
+  "weir-overlay-glass z-50 min-w-44 rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-popover p-1 text-popover-foreground shadow-[0_8px_28px_-6px_var(--weir-shade-strong)] outline-none [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] origin-(--transform-origin) data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]";
+
+function usePopupOrigin(popup: HTMLElement | null) {
+  const tier = useMotionTier();
+  useLayoutEffect(() => {
+    const p = pressOrigin();
+    if (!popup || !p || tier === "lite") return;
+    popup.style.transformOrigin = originFor(popup, p);
+  }, [popup, tier]);
+  return tier;
+}
 
 const Menu = MenuPrimitive.Root;
 const MenuTrigger = MenuPrimitive.Trigger;
+const MenuGroup = MenuPrimitive.Group;
+const MenuRadioGroup = MenuPrimitive.RadioGroup;
 
 function MenuContent({
   className,
@@ -22,26 +37,48 @@ function MenuContent({
   sideOffset = 6,
   ...props
 }: MenuPrimitive.Popup.Props & { side?: "top" | "bottom" | "left" | "right"; align?: "start" | "center" | "end"; sideOffset?: number }) {
+  const [popup, setPopup] = useState<HTMLElement | null>(null);
+  const tier = usePopupOrigin(popup);
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50">
-        <MenuPrimitive.Popup data-slot="menu-content" className={cn(floating, className)} {...props} />
+        <MenuPrimitive.Popup
+          ref={setPopup}
+          data-slot="menu-content"
+          className={cn(floating, tier === "lite" && "data-[starting-style]:scale-100", className)}
+          {...props}
+        />
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   );
 }
 
+const menuItemClass =
+  "weir-press-fill flex min-h-8 cursor-default items-center gap-2 rounded-[var(--weir-radius-sm)] px-3 text-body outline-none select-none touch:min-h-11 data-[highlighted]:bg-[var(--weir-fill-3)] active:bg-[var(--weir-fill-2)] data-[highlighted]:active:bg-[var(--weir-fill-2)] data-disabled:opacity-50 [&_svg]:size-4 [&_svg]:text-[var(--weir-ink-3)]";
+
 function MenuItem({ className, ...props }: MenuPrimitive.Item.Props) {
+  return <MenuPrimitive.Item data-slot="menu-item" className={cn(menuItemClass, className)} {...props} />;
+}
+
+function MenuCheckboxItem({ className, children, ...props }: MenuPrimitive.CheckboxItem.Props) {
   return (
-    <MenuPrimitive.Item
-      data-slot="menu-item"
-      className={cn(
-        // 行高桌面 32、触屏 44；高亮（悬停 / 方向键）叠浅填充，按下再深一档
-        "weir-press-fill flex min-h-8 cursor-default items-center gap-2 rounded-[var(--weir-radius-sm)] px-3 text-body outline-none select-none touch:min-h-11 data-[highlighted]:bg-[var(--weir-fill-3)] active:bg-[var(--weir-fill-2)] data-[highlighted]:active:bg-[var(--weir-fill-2)] data-disabled:opacity-50 [&_svg]:size-4 [&_svg]:text-[var(--weir-ink-3)]",
-        className,
-      )}
-      {...props}
-    />
+    <MenuPrimitive.CheckboxItem data-slot="menu-checkbox-item" className={cn(menuItemClass, "justify-between", className)} {...props}>
+      <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+      <MenuPrimitive.CheckboxItemIndicator className="inline-flex size-4 shrink-0 items-center justify-center text-[var(--weir-accent-text)]">
+        <CheckIcon className="!text-[var(--weir-accent-text)]" />
+      </MenuPrimitive.CheckboxItemIndicator>
+    </MenuPrimitive.CheckboxItem>
+  );
+}
+
+function MenuRadioItem({ className, children, ...props }: MenuPrimitive.RadioItem.Props) {
+  return (
+    <MenuPrimitive.RadioItem data-slot="menu-radio-item" className={cn(menuItemClass, "justify-between", className)} {...props}>
+      <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+      <MenuPrimitive.RadioItemIndicator className="inline-flex size-4 shrink-0 items-center justify-center text-[var(--weir-accent-text)]">
+        <CheckIcon className="!text-[var(--weir-accent-text)]" />
+      </MenuPrimitive.RadioItemIndicator>
+    </MenuPrimitive.RadioItem>
   );
 }
 
@@ -53,22 +90,47 @@ function MenuSeparator({ className }: { className?: string }) {
   return <MenuPrimitive.Separator className={cn("mx-2 my-1 h-px bg-[var(--weir-line-soft)]", className)} />;
 }
 
+function MenuShortcut({ className, ...props }: ComponentProps<"span">) {
+  return <span className={cn("ml-auto font-mono text-fine text-[var(--weir-ink-3)]", className)} {...props} />;
+}
+
 const Popover = PopoverPrimitive.Root;
 const PopoverTrigger = PopoverPrimitive.Trigger;
+const PopoverClose = PopoverPrimitive.Close;
 
 function PopoverContent({
   className,
+  side = "bottom",
   align = "end",
   sideOffset = 8,
   ...props
-}: PopoverPrimitive.Popup.Props & { align?: "start" | "center" | "end"; sideOffset?: number }) {
+}: PopoverPrimitive.Popup.Props & { side?: "top" | "bottom" | "left" | "right"; align?: "start" | "center" | "end"; sideOffset?: number }) {
+  const [popup, setPopup] = useState<HTMLElement | null>(null);
+  const tier = usePopupOrigin(popup);
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner align={align} sideOffset={sideOffset} className="z-50">
-        <PopoverPrimitive.Popup data-slot="popover-content" className={cn(floating, "w-80 p-0", className)} {...props} />
+      <PopoverPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50">
+        <PopoverPrimitive.Popup
+          ref={setPopup}
+          data-slot="popover-content"
+          className={cn(floating, "w-80 p-0", tier === "lite" && "data-[starting-style]:scale-100", className)}
+          {...props}
+        />
       </PopoverPrimitive.Positioner>
     </PopoverPrimitive.Portal>
   );
+}
+
+function PopoverHeader({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="popover-header" className={cn("flex flex-col gap-1 border-b border-[var(--weir-line-soft)] px-4 py-3", className)} {...props} />;
+}
+
+function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
+  return <PopoverPrimitive.Title data-slot="popover-title" className={cn("text-body font-semibold text-[var(--weir-ink)]", className)} {...props} />;
+}
+
+function PopoverDescription({ className, ...props }: PopoverPrimitive.Description.Props) {
+  return <PopoverPrimitive.Description data-slot="popover-description" className={cn("text-meta text-[var(--weir-ink-3)]", className)} {...props} />;
 }
 
 // 侧边面板：移动导航与宽编辑面板。只位移 transform，按轻快弹簧滑入，不改变尺寸。
@@ -135,8 +197,8 @@ function SheetContent({
 }
 
 export {
-  Menu, MenuTrigger, MenuContent, MenuItem, MenuLabel, MenuSeparator,
-  Popover, PopoverTrigger, PopoverContent,
+  Menu, MenuTrigger, MenuContent, MenuGroup, MenuItem, MenuCheckboxItem, MenuRadioGroup, MenuRadioItem, MenuLabel, MenuSeparator, MenuShortcut,
+  Popover, PopoverTrigger, PopoverContent, PopoverHeader, PopoverTitle, PopoverDescription, PopoverClose,
   TooltipProvider, Tooltip,
   Sheet, SheetContent, SheetClose,
 };

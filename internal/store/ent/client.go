@@ -33,12 +33,19 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/store/ent/gatearchive"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/gateeventrecord"
+	"github.com/shusfun/weir/internal/store/ent/gatehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/kerneldriver"
 	"github.com/shusfun/weir/internal/store/ent/kv"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
+	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -103,6 +110,14 @@ type Client struct {
 	Gate *GateClient
 	// GateAction is the client for interacting with the GateAction builders.
 	GateAction *GateActionClient
+	// GateArchive is the client for interacting with the GateArchive builders.
+	GateArchive *GateArchiveClient
+	// GateDailyRollup is the client for interacting with the GateDailyRollup builders.
+	GateDailyRollup *GateDailyRollupClient
+	// GateEventRecord is the client for interacting with the GateEventRecord builders.
+	GateEventRecord *GateEventRecordClient
+	// GateHourlyRollup is the client for interacting with the GateHourlyRollup builders.
+	GateHourlyRollup *GateHourlyRollupClient
 	// KV is the client for interacting with the KV builders.
 	KV *KVClient
 	// KernelDriver is the client for interacting with the KernelDriver builders.
@@ -111,10 +126,16 @@ type Client struct {
 	Link *LinkClient
 	// Node is the client for interacting with the Node builders.
 	Node *NodeClient
+	// NodeProbeHistory is the client for interacting with the NodeProbeHistory builders.
+	NodeProbeHistory *NodeProbeHistoryClient
 	// Passkey is the client for interacting with the Passkey builders.
 	Passkey *PasskeyClient
 	// ProxyGroupVersion is the client for interacting with the ProxyGroupVersion builders.
 	ProxyGroupVersion *ProxyGroupVersionClient
+	// RateDailyRollup is the client for interacting with the RateDailyRollup builders.
+	RateDailyRollup *RateDailyRollupClient
+	// RateHourlyRollup is the client for interacting with the RateHourlyRollup builders.
+	RateHourlyRollup *RateHourlyRollupClient
 	// RateSample is the client for interacting with the RateSample builders.
 	RateSample *RateSampleClient
 	// RecoveryCode is the client for interacting with the RecoveryCode builders.
@@ -182,12 +203,19 @@ func (c *Client) init() {
 	c.ExitBinding = NewExitBindingClient(c.config)
 	c.Gate = NewGateClient(c.config)
 	c.GateAction = NewGateActionClient(c.config)
+	c.GateArchive = NewGateArchiveClient(c.config)
+	c.GateDailyRollup = NewGateDailyRollupClient(c.config)
+	c.GateEventRecord = NewGateEventRecordClient(c.config)
+	c.GateHourlyRollup = NewGateHourlyRollupClient(c.config)
 	c.KV = NewKVClient(c.config)
 	c.KernelDriver = NewKernelDriverClient(c.config)
 	c.Link = NewLinkClient(c.config)
 	c.Node = NewNodeClient(c.config)
+	c.NodeProbeHistory = NewNodeProbeHistoryClient(c.config)
 	c.Passkey = NewPasskeyClient(c.config)
 	c.ProxyGroupVersion = NewProxyGroupVersionClient(c.config)
+	c.RateDailyRollup = NewRateDailyRollupClient(c.config)
+	c.RateHourlyRollup = NewRateHourlyRollupClient(c.config)
 	c.RateSample = NewRateSampleClient(c.config)
 	c.RecoveryCode = NewRecoveryCodeClient(c.config)
 	c.Resource = NewResourceClient(c.config)
@@ -317,12 +345,19 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ExitBinding:            NewExitBindingClient(cfg),
 		Gate:                   NewGateClient(cfg),
 		GateAction:             NewGateActionClient(cfg),
+		GateArchive:            NewGateArchiveClient(cfg),
+		GateDailyRollup:        NewGateDailyRollupClient(cfg),
+		GateEventRecord:        NewGateEventRecordClient(cfg),
+		GateHourlyRollup:       NewGateHourlyRollupClient(cfg),
 		KV:                     NewKVClient(cfg),
 		KernelDriver:           NewKernelDriverClient(cfg),
 		Link:                   NewLinkClient(cfg),
 		Node:                   NewNodeClient(cfg),
+		NodeProbeHistory:       NewNodeProbeHistoryClient(cfg),
 		Passkey:                NewPasskeyClient(cfg),
 		ProxyGroupVersion:      NewProxyGroupVersionClient(cfg),
+		RateDailyRollup:        NewRateDailyRollupClient(cfg),
+		RateHourlyRollup:       NewRateHourlyRollupClient(cfg),
 		RateSample:             NewRateSampleClient(cfg),
 		RecoveryCode:           NewRecoveryCodeClient(cfg),
 		Resource:               NewResourceClient(cfg),
@@ -379,12 +414,19 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ExitBinding:            NewExitBindingClient(cfg),
 		Gate:                   NewGateClient(cfg),
 		GateAction:             NewGateActionClient(cfg),
+		GateArchive:            NewGateArchiveClient(cfg),
+		GateDailyRollup:        NewGateDailyRollupClient(cfg),
+		GateEventRecord:        NewGateEventRecordClient(cfg),
+		GateHourlyRollup:       NewGateHourlyRollupClient(cfg),
 		KV:                     NewKVClient(cfg),
 		KernelDriver:           NewKernelDriverClient(cfg),
 		Link:                   NewLinkClient(cfg),
 		Node:                   NewNodeClient(cfg),
+		NodeProbeHistory:       NewNodeProbeHistoryClient(cfg),
 		Passkey:                NewPasskeyClient(cfg),
 		ProxyGroupVersion:      NewProxyGroupVersionClient(cfg),
+		RateDailyRollup:        NewRateDailyRollupClient(cfg),
+		RateHourlyRollup:       NewRateHourlyRollupClient(cfg),
 		RateSample:             NewRateSampleClient(cfg),
 		RecoveryCode:           NewRecoveryCodeClient(cfg),
 		Resource:               NewResourceClient(cfg),
@@ -436,11 +478,13 @@ func (c *Client) Use(hooks ...Hook) {
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
 		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed, c.EdgeObsRollup,
 		c.EdgePool, c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate,
-		c.GateAction, c.KV, c.KernelDriver, c.Link, c.Node, c.Passkey,
-		c.ProxyGroupVersion, c.RateSample, c.RecoveryCode, c.Resource, c.Route,
-		c.RuleTemplate, c.Sample, c.Setting, c.SubGrant, c.SubNode, c.SubProfile,
-		c.SubPull, c.SubSource, c.SubscriptionCacheEntry, c.User, c.WorkerActivity,
-		c.WorkerAttempt, c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
+		c.GateAction, c.GateArchive, c.GateDailyRollup, c.GateEventRecord,
+		c.GateHourlyRollup, c.KV, c.KernelDriver, c.Link, c.Node, c.NodeProbeHistory,
+		c.Passkey, c.ProxyGroupVersion, c.RateDailyRollup, c.RateHourlyRollup,
+		c.RateSample, c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample,
+		c.Setting, c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
+		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
+		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Use(hooks...)
 	}
@@ -453,11 +497,13 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
 		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed, c.EdgeObsRollup,
 		c.EdgePool, c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate,
-		c.GateAction, c.KV, c.KernelDriver, c.Link, c.Node, c.Passkey,
-		c.ProxyGroupVersion, c.RateSample, c.RecoveryCode, c.Resource, c.Route,
-		c.RuleTemplate, c.Sample, c.Setting, c.SubGrant, c.SubNode, c.SubProfile,
-		c.SubPull, c.SubSource, c.SubscriptionCacheEntry, c.User, c.WorkerActivity,
-		c.WorkerAttempt, c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
+		c.GateAction, c.GateArchive, c.GateDailyRollup, c.GateEventRecord,
+		c.GateHourlyRollup, c.KV, c.KernelDriver, c.Link, c.Node, c.NodeProbeHistory,
+		c.Passkey, c.ProxyGroupVersion, c.RateDailyRollup, c.RateHourlyRollup,
+		c.RateSample, c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample,
+		c.Setting, c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
+		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
+		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -502,6 +548,14 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Gate.mutate(ctx, m)
 	case *GateActionMutation:
 		return c.GateAction.mutate(ctx, m)
+	case *GateArchiveMutation:
+		return c.GateArchive.mutate(ctx, m)
+	case *GateDailyRollupMutation:
+		return c.GateDailyRollup.mutate(ctx, m)
+	case *GateEventRecordMutation:
+		return c.GateEventRecord.mutate(ctx, m)
+	case *GateHourlyRollupMutation:
+		return c.GateHourlyRollup.mutate(ctx, m)
 	case *KVMutation:
 		return c.KV.mutate(ctx, m)
 	case *KernelDriverMutation:
@@ -510,10 +564,16 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Link.mutate(ctx, m)
 	case *NodeMutation:
 		return c.Node.mutate(ctx, m)
+	case *NodeProbeHistoryMutation:
+		return c.NodeProbeHistory.mutate(ctx, m)
 	case *PasskeyMutation:
 		return c.Passkey.mutate(ctx, m)
 	case *ProxyGroupVersionMutation:
 		return c.ProxyGroupVersion.mutate(ctx, m)
+	case *RateDailyRollupMutation:
+		return c.RateDailyRollup.mutate(ctx, m)
+	case *RateHourlyRollupMutation:
+		return c.RateHourlyRollup.mutate(ctx, m)
 	case *RateSampleMutation:
 		return c.RateSample.mutate(ctx, m)
 	case *RecoveryCodeMutation:
@@ -3047,6 +3107,538 @@ func (c *GateActionClient) mutate(ctx context.Context, m *GateActionMutation) (V
 	}
 }
 
+// GateArchiveClient is a client for the GateArchive schema.
+type GateArchiveClient struct {
+	config
+}
+
+// NewGateArchiveClient returns a client for the GateArchive from the given config.
+func NewGateArchiveClient(c config) *GateArchiveClient {
+	return &GateArchiveClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `gatearchive.Hooks(f(g(h())))`.
+func (c *GateArchiveClient) Use(hooks ...Hook) {
+	c.hooks.GateArchive = append(c.hooks.GateArchive, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `gatearchive.Intercept(f(g(h())))`.
+func (c *GateArchiveClient) Intercept(interceptors ...Interceptor) {
+	c.inters.GateArchive = append(c.inters.GateArchive, interceptors...)
+}
+
+// Create returns a builder for creating a GateArchive entity.
+func (c *GateArchiveClient) Create() *GateArchiveCreate {
+	mutation := newGateArchiveMutation(c.config, OpCreate)
+	return &GateArchiveCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of GateArchive entities.
+func (c *GateArchiveClient) CreateBulk(builders ...*GateArchiveCreate) *GateArchiveCreateBulk {
+	return &GateArchiveCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GateArchiveClient) MapCreateBulk(slice any, setFunc func(*GateArchiveCreate, int)) *GateArchiveCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GateArchiveCreateBulk{err: fmt.Errorf("calling to GateArchiveClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GateArchiveCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GateArchiveCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for GateArchive.
+func (c *GateArchiveClient) Update() *GateArchiveUpdate {
+	mutation := newGateArchiveMutation(c.config, OpUpdate)
+	return &GateArchiveUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GateArchiveClient) UpdateOne(_m *GateArchive) *GateArchiveUpdateOne {
+	mutation := newGateArchiveMutation(c.config, OpUpdateOne, withGateArchive(_m))
+	return &GateArchiveUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GateArchiveClient) UpdateOneID(id int) *GateArchiveUpdateOne {
+	mutation := newGateArchiveMutation(c.config, OpUpdateOne, withGateArchiveID(id))
+	return &GateArchiveUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for GateArchive.
+func (c *GateArchiveClient) Delete() *GateArchiveDelete {
+	mutation := newGateArchiveMutation(c.config, OpDelete)
+	return &GateArchiveDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GateArchiveClient) DeleteOne(_m *GateArchive) *GateArchiveDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GateArchiveClient) DeleteOneID(id int) *GateArchiveDeleteOne {
+	builder := c.Delete().Where(gatearchive.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GateArchiveDeleteOne{builder}
+}
+
+// Query returns a query builder for GateArchive.
+func (c *GateArchiveClient) Query() *GateArchiveQuery {
+	return &GateArchiveQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGateArchive},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a GateArchive entity by its id.
+func (c *GateArchiveClient) Get(ctx context.Context, id int) (*GateArchive, error) {
+	return c.Query().Where(gatearchive.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GateArchiveClient) GetX(ctx context.Context, id int) *GateArchive {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *GateArchiveClient) Hooks() []Hook {
+	return c.hooks.GateArchive
+}
+
+// Interceptors returns the client interceptors.
+func (c *GateArchiveClient) Interceptors() []Interceptor {
+	return c.inters.GateArchive
+}
+
+func (c *GateArchiveClient) mutate(ctx context.Context, m *GateArchiveMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GateArchiveCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GateArchiveUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GateArchiveUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GateArchiveDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown GateArchive mutation op: %q", m.Op())
+	}
+}
+
+// GateDailyRollupClient is a client for the GateDailyRollup schema.
+type GateDailyRollupClient struct {
+	config
+}
+
+// NewGateDailyRollupClient returns a client for the GateDailyRollup from the given config.
+func NewGateDailyRollupClient(c config) *GateDailyRollupClient {
+	return &GateDailyRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `gatedailyrollup.Hooks(f(g(h())))`.
+func (c *GateDailyRollupClient) Use(hooks ...Hook) {
+	c.hooks.GateDailyRollup = append(c.hooks.GateDailyRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `gatedailyrollup.Intercept(f(g(h())))`.
+func (c *GateDailyRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.GateDailyRollup = append(c.inters.GateDailyRollup, interceptors...)
+}
+
+// Create returns a builder for creating a GateDailyRollup entity.
+func (c *GateDailyRollupClient) Create() *GateDailyRollupCreate {
+	mutation := newGateDailyRollupMutation(c.config, OpCreate)
+	return &GateDailyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of GateDailyRollup entities.
+func (c *GateDailyRollupClient) CreateBulk(builders ...*GateDailyRollupCreate) *GateDailyRollupCreateBulk {
+	return &GateDailyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GateDailyRollupClient) MapCreateBulk(slice any, setFunc func(*GateDailyRollupCreate, int)) *GateDailyRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GateDailyRollupCreateBulk{err: fmt.Errorf("calling to GateDailyRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GateDailyRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GateDailyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for GateDailyRollup.
+func (c *GateDailyRollupClient) Update() *GateDailyRollupUpdate {
+	mutation := newGateDailyRollupMutation(c.config, OpUpdate)
+	return &GateDailyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GateDailyRollupClient) UpdateOne(_m *GateDailyRollup) *GateDailyRollupUpdateOne {
+	mutation := newGateDailyRollupMutation(c.config, OpUpdateOne, withGateDailyRollup(_m))
+	return &GateDailyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GateDailyRollupClient) UpdateOneID(id int) *GateDailyRollupUpdateOne {
+	mutation := newGateDailyRollupMutation(c.config, OpUpdateOne, withGateDailyRollupID(id))
+	return &GateDailyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for GateDailyRollup.
+func (c *GateDailyRollupClient) Delete() *GateDailyRollupDelete {
+	mutation := newGateDailyRollupMutation(c.config, OpDelete)
+	return &GateDailyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GateDailyRollupClient) DeleteOne(_m *GateDailyRollup) *GateDailyRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GateDailyRollupClient) DeleteOneID(id int) *GateDailyRollupDeleteOne {
+	builder := c.Delete().Where(gatedailyrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GateDailyRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for GateDailyRollup.
+func (c *GateDailyRollupClient) Query() *GateDailyRollupQuery {
+	return &GateDailyRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGateDailyRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a GateDailyRollup entity by its id.
+func (c *GateDailyRollupClient) Get(ctx context.Context, id int) (*GateDailyRollup, error) {
+	return c.Query().Where(gatedailyrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GateDailyRollupClient) GetX(ctx context.Context, id int) *GateDailyRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *GateDailyRollupClient) Hooks() []Hook {
+	return c.hooks.GateDailyRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *GateDailyRollupClient) Interceptors() []Interceptor {
+	return c.inters.GateDailyRollup
+}
+
+func (c *GateDailyRollupClient) mutate(ctx context.Context, m *GateDailyRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GateDailyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GateDailyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GateDailyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GateDailyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown GateDailyRollup mutation op: %q", m.Op())
+	}
+}
+
+// GateEventRecordClient is a client for the GateEventRecord schema.
+type GateEventRecordClient struct {
+	config
+}
+
+// NewGateEventRecordClient returns a client for the GateEventRecord from the given config.
+func NewGateEventRecordClient(c config) *GateEventRecordClient {
+	return &GateEventRecordClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `gateeventrecord.Hooks(f(g(h())))`.
+func (c *GateEventRecordClient) Use(hooks ...Hook) {
+	c.hooks.GateEventRecord = append(c.hooks.GateEventRecord, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `gateeventrecord.Intercept(f(g(h())))`.
+func (c *GateEventRecordClient) Intercept(interceptors ...Interceptor) {
+	c.inters.GateEventRecord = append(c.inters.GateEventRecord, interceptors...)
+}
+
+// Create returns a builder for creating a GateEventRecord entity.
+func (c *GateEventRecordClient) Create() *GateEventRecordCreate {
+	mutation := newGateEventRecordMutation(c.config, OpCreate)
+	return &GateEventRecordCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of GateEventRecord entities.
+func (c *GateEventRecordClient) CreateBulk(builders ...*GateEventRecordCreate) *GateEventRecordCreateBulk {
+	return &GateEventRecordCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GateEventRecordClient) MapCreateBulk(slice any, setFunc func(*GateEventRecordCreate, int)) *GateEventRecordCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GateEventRecordCreateBulk{err: fmt.Errorf("calling to GateEventRecordClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GateEventRecordCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GateEventRecordCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for GateEventRecord.
+func (c *GateEventRecordClient) Update() *GateEventRecordUpdate {
+	mutation := newGateEventRecordMutation(c.config, OpUpdate)
+	return &GateEventRecordUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GateEventRecordClient) UpdateOne(_m *GateEventRecord) *GateEventRecordUpdateOne {
+	mutation := newGateEventRecordMutation(c.config, OpUpdateOne, withGateEventRecord(_m))
+	return &GateEventRecordUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GateEventRecordClient) UpdateOneID(id int) *GateEventRecordUpdateOne {
+	mutation := newGateEventRecordMutation(c.config, OpUpdateOne, withGateEventRecordID(id))
+	return &GateEventRecordUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for GateEventRecord.
+func (c *GateEventRecordClient) Delete() *GateEventRecordDelete {
+	mutation := newGateEventRecordMutation(c.config, OpDelete)
+	return &GateEventRecordDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GateEventRecordClient) DeleteOne(_m *GateEventRecord) *GateEventRecordDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GateEventRecordClient) DeleteOneID(id int) *GateEventRecordDeleteOne {
+	builder := c.Delete().Where(gateeventrecord.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GateEventRecordDeleteOne{builder}
+}
+
+// Query returns a query builder for GateEventRecord.
+func (c *GateEventRecordClient) Query() *GateEventRecordQuery {
+	return &GateEventRecordQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGateEventRecord},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a GateEventRecord entity by its id.
+func (c *GateEventRecordClient) Get(ctx context.Context, id int) (*GateEventRecord, error) {
+	return c.Query().Where(gateeventrecord.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GateEventRecordClient) GetX(ctx context.Context, id int) *GateEventRecord {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *GateEventRecordClient) Hooks() []Hook {
+	return c.hooks.GateEventRecord
+}
+
+// Interceptors returns the client interceptors.
+func (c *GateEventRecordClient) Interceptors() []Interceptor {
+	return c.inters.GateEventRecord
+}
+
+func (c *GateEventRecordClient) mutate(ctx context.Context, m *GateEventRecordMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GateEventRecordCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GateEventRecordUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GateEventRecordUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GateEventRecordDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown GateEventRecord mutation op: %q", m.Op())
+	}
+}
+
+// GateHourlyRollupClient is a client for the GateHourlyRollup schema.
+type GateHourlyRollupClient struct {
+	config
+}
+
+// NewGateHourlyRollupClient returns a client for the GateHourlyRollup from the given config.
+func NewGateHourlyRollupClient(c config) *GateHourlyRollupClient {
+	return &GateHourlyRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `gatehourlyrollup.Hooks(f(g(h())))`.
+func (c *GateHourlyRollupClient) Use(hooks ...Hook) {
+	c.hooks.GateHourlyRollup = append(c.hooks.GateHourlyRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `gatehourlyrollup.Intercept(f(g(h())))`.
+func (c *GateHourlyRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.GateHourlyRollup = append(c.inters.GateHourlyRollup, interceptors...)
+}
+
+// Create returns a builder for creating a GateHourlyRollup entity.
+func (c *GateHourlyRollupClient) Create() *GateHourlyRollupCreate {
+	mutation := newGateHourlyRollupMutation(c.config, OpCreate)
+	return &GateHourlyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of GateHourlyRollup entities.
+func (c *GateHourlyRollupClient) CreateBulk(builders ...*GateHourlyRollupCreate) *GateHourlyRollupCreateBulk {
+	return &GateHourlyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GateHourlyRollupClient) MapCreateBulk(slice any, setFunc func(*GateHourlyRollupCreate, int)) *GateHourlyRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GateHourlyRollupCreateBulk{err: fmt.Errorf("calling to GateHourlyRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GateHourlyRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GateHourlyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for GateHourlyRollup.
+func (c *GateHourlyRollupClient) Update() *GateHourlyRollupUpdate {
+	mutation := newGateHourlyRollupMutation(c.config, OpUpdate)
+	return &GateHourlyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GateHourlyRollupClient) UpdateOne(_m *GateHourlyRollup) *GateHourlyRollupUpdateOne {
+	mutation := newGateHourlyRollupMutation(c.config, OpUpdateOne, withGateHourlyRollup(_m))
+	return &GateHourlyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GateHourlyRollupClient) UpdateOneID(id int) *GateHourlyRollupUpdateOne {
+	mutation := newGateHourlyRollupMutation(c.config, OpUpdateOne, withGateHourlyRollupID(id))
+	return &GateHourlyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for GateHourlyRollup.
+func (c *GateHourlyRollupClient) Delete() *GateHourlyRollupDelete {
+	mutation := newGateHourlyRollupMutation(c.config, OpDelete)
+	return &GateHourlyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GateHourlyRollupClient) DeleteOne(_m *GateHourlyRollup) *GateHourlyRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GateHourlyRollupClient) DeleteOneID(id int) *GateHourlyRollupDeleteOne {
+	builder := c.Delete().Where(gatehourlyrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GateHourlyRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for GateHourlyRollup.
+func (c *GateHourlyRollupClient) Query() *GateHourlyRollupQuery {
+	return &GateHourlyRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGateHourlyRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a GateHourlyRollup entity by its id.
+func (c *GateHourlyRollupClient) Get(ctx context.Context, id int) (*GateHourlyRollup, error) {
+	return c.Query().Where(gatehourlyrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GateHourlyRollupClient) GetX(ctx context.Context, id int) *GateHourlyRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *GateHourlyRollupClient) Hooks() []Hook {
+	return c.hooks.GateHourlyRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *GateHourlyRollupClient) Interceptors() []Interceptor {
+	return c.inters.GateHourlyRollup
+}
+
+func (c *GateHourlyRollupClient) mutate(ctx context.Context, m *GateHourlyRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GateHourlyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GateHourlyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GateHourlyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GateHourlyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown GateHourlyRollup mutation op: %q", m.Op())
+	}
+}
+
 // KVClient is a client for the KV schema.
 type KVClient struct {
 	config
@@ -3595,6 +4187,139 @@ func (c *NodeClient) mutate(ctx context.Context, m *NodeMutation) (Value, error)
 	}
 }
 
+// NodeProbeHistoryClient is a client for the NodeProbeHistory schema.
+type NodeProbeHistoryClient struct {
+	config
+}
+
+// NewNodeProbeHistoryClient returns a client for the NodeProbeHistory from the given config.
+func NewNodeProbeHistoryClient(c config) *NodeProbeHistoryClient {
+	return &NodeProbeHistoryClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `nodeprobehistory.Hooks(f(g(h())))`.
+func (c *NodeProbeHistoryClient) Use(hooks ...Hook) {
+	c.hooks.NodeProbeHistory = append(c.hooks.NodeProbeHistory, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `nodeprobehistory.Intercept(f(g(h())))`.
+func (c *NodeProbeHistoryClient) Intercept(interceptors ...Interceptor) {
+	c.inters.NodeProbeHistory = append(c.inters.NodeProbeHistory, interceptors...)
+}
+
+// Create returns a builder for creating a NodeProbeHistory entity.
+func (c *NodeProbeHistoryClient) Create() *NodeProbeHistoryCreate {
+	mutation := newNodeProbeHistoryMutation(c.config, OpCreate)
+	return &NodeProbeHistoryCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of NodeProbeHistory entities.
+func (c *NodeProbeHistoryClient) CreateBulk(builders ...*NodeProbeHistoryCreate) *NodeProbeHistoryCreateBulk {
+	return &NodeProbeHistoryCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *NodeProbeHistoryClient) MapCreateBulk(slice any, setFunc func(*NodeProbeHistoryCreate, int)) *NodeProbeHistoryCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &NodeProbeHistoryCreateBulk{err: fmt.Errorf("calling to NodeProbeHistoryClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*NodeProbeHistoryCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &NodeProbeHistoryCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for NodeProbeHistory.
+func (c *NodeProbeHistoryClient) Update() *NodeProbeHistoryUpdate {
+	mutation := newNodeProbeHistoryMutation(c.config, OpUpdate)
+	return &NodeProbeHistoryUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *NodeProbeHistoryClient) UpdateOne(_m *NodeProbeHistory) *NodeProbeHistoryUpdateOne {
+	mutation := newNodeProbeHistoryMutation(c.config, OpUpdateOne, withNodeProbeHistory(_m))
+	return &NodeProbeHistoryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *NodeProbeHistoryClient) UpdateOneID(id int) *NodeProbeHistoryUpdateOne {
+	mutation := newNodeProbeHistoryMutation(c.config, OpUpdateOne, withNodeProbeHistoryID(id))
+	return &NodeProbeHistoryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for NodeProbeHistory.
+func (c *NodeProbeHistoryClient) Delete() *NodeProbeHistoryDelete {
+	mutation := newNodeProbeHistoryMutation(c.config, OpDelete)
+	return &NodeProbeHistoryDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *NodeProbeHistoryClient) DeleteOne(_m *NodeProbeHistory) *NodeProbeHistoryDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *NodeProbeHistoryClient) DeleteOneID(id int) *NodeProbeHistoryDeleteOne {
+	builder := c.Delete().Where(nodeprobehistory.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &NodeProbeHistoryDeleteOne{builder}
+}
+
+// Query returns a query builder for NodeProbeHistory.
+func (c *NodeProbeHistoryClient) Query() *NodeProbeHistoryQuery {
+	return &NodeProbeHistoryQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeNodeProbeHistory},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a NodeProbeHistory entity by its id.
+func (c *NodeProbeHistoryClient) Get(ctx context.Context, id int) (*NodeProbeHistory, error) {
+	return c.Query().Where(nodeprobehistory.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *NodeProbeHistoryClient) GetX(ctx context.Context, id int) *NodeProbeHistory {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *NodeProbeHistoryClient) Hooks() []Hook {
+	return c.hooks.NodeProbeHistory
+}
+
+// Interceptors returns the client interceptors.
+func (c *NodeProbeHistoryClient) Interceptors() []Interceptor {
+	return c.inters.NodeProbeHistory
+}
+
+func (c *NodeProbeHistoryClient) mutate(ctx context.Context, m *NodeProbeHistoryMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&NodeProbeHistoryCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&NodeProbeHistoryUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&NodeProbeHistoryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&NodeProbeHistoryDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown NodeProbeHistory mutation op: %q", m.Op())
+	}
+}
+
 // PasskeyClient is a client for the Passkey schema.
 type PasskeyClient struct {
 	config
@@ -3858,6 +4583,272 @@ func (c *ProxyGroupVersionClient) mutate(ctx context.Context, m *ProxyGroupVersi
 		return (&ProxyGroupVersionDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown ProxyGroupVersion mutation op: %q", m.Op())
+	}
+}
+
+// RateDailyRollupClient is a client for the RateDailyRollup schema.
+type RateDailyRollupClient struct {
+	config
+}
+
+// NewRateDailyRollupClient returns a client for the RateDailyRollup from the given config.
+func NewRateDailyRollupClient(c config) *RateDailyRollupClient {
+	return &RateDailyRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `ratedailyrollup.Hooks(f(g(h())))`.
+func (c *RateDailyRollupClient) Use(hooks ...Hook) {
+	c.hooks.RateDailyRollup = append(c.hooks.RateDailyRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `ratedailyrollup.Intercept(f(g(h())))`.
+func (c *RateDailyRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RateDailyRollup = append(c.inters.RateDailyRollup, interceptors...)
+}
+
+// Create returns a builder for creating a RateDailyRollup entity.
+func (c *RateDailyRollupClient) Create() *RateDailyRollupCreate {
+	mutation := newRateDailyRollupMutation(c.config, OpCreate)
+	return &RateDailyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RateDailyRollup entities.
+func (c *RateDailyRollupClient) CreateBulk(builders ...*RateDailyRollupCreate) *RateDailyRollupCreateBulk {
+	return &RateDailyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RateDailyRollupClient) MapCreateBulk(slice any, setFunc func(*RateDailyRollupCreate, int)) *RateDailyRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RateDailyRollupCreateBulk{err: fmt.Errorf("calling to RateDailyRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RateDailyRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RateDailyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RateDailyRollup.
+func (c *RateDailyRollupClient) Update() *RateDailyRollupUpdate {
+	mutation := newRateDailyRollupMutation(c.config, OpUpdate)
+	return &RateDailyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RateDailyRollupClient) UpdateOne(_m *RateDailyRollup) *RateDailyRollupUpdateOne {
+	mutation := newRateDailyRollupMutation(c.config, OpUpdateOne, withRateDailyRollup(_m))
+	return &RateDailyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RateDailyRollupClient) UpdateOneID(id int) *RateDailyRollupUpdateOne {
+	mutation := newRateDailyRollupMutation(c.config, OpUpdateOne, withRateDailyRollupID(id))
+	return &RateDailyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RateDailyRollup.
+func (c *RateDailyRollupClient) Delete() *RateDailyRollupDelete {
+	mutation := newRateDailyRollupMutation(c.config, OpDelete)
+	return &RateDailyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RateDailyRollupClient) DeleteOne(_m *RateDailyRollup) *RateDailyRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RateDailyRollupClient) DeleteOneID(id int) *RateDailyRollupDeleteOne {
+	builder := c.Delete().Where(ratedailyrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RateDailyRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for RateDailyRollup.
+func (c *RateDailyRollupClient) Query() *RateDailyRollupQuery {
+	return &RateDailyRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRateDailyRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RateDailyRollup entity by its id.
+func (c *RateDailyRollupClient) Get(ctx context.Context, id int) (*RateDailyRollup, error) {
+	return c.Query().Where(ratedailyrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RateDailyRollupClient) GetX(ctx context.Context, id int) *RateDailyRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *RateDailyRollupClient) Hooks() []Hook {
+	return c.hooks.RateDailyRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *RateDailyRollupClient) Interceptors() []Interceptor {
+	return c.inters.RateDailyRollup
+}
+
+func (c *RateDailyRollupClient) mutate(ctx context.Context, m *RateDailyRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RateDailyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RateDailyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RateDailyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RateDailyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RateDailyRollup mutation op: %q", m.Op())
+	}
+}
+
+// RateHourlyRollupClient is a client for the RateHourlyRollup schema.
+type RateHourlyRollupClient struct {
+	config
+}
+
+// NewRateHourlyRollupClient returns a client for the RateHourlyRollup from the given config.
+func NewRateHourlyRollupClient(c config) *RateHourlyRollupClient {
+	return &RateHourlyRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `ratehourlyrollup.Hooks(f(g(h())))`.
+func (c *RateHourlyRollupClient) Use(hooks ...Hook) {
+	c.hooks.RateHourlyRollup = append(c.hooks.RateHourlyRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `ratehourlyrollup.Intercept(f(g(h())))`.
+func (c *RateHourlyRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RateHourlyRollup = append(c.inters.RateHourlyRollup, interceptors...)
+}
+
+// Create returns a builder for creating a RateHourlyRollup entity.
+func (c *RateHourlyRollupClient) Create() *RateHourlyRollupCreate {
+	mutation := newRateHourlyRollupMutation(c.config, OpCreate)
+	return &RateHourlyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RateHourlyRollup entities.
+func (c *RateHourlyRollupClient) CreateBulk(builders ...*RateHourlyRollupCreate) *RateHourlyRollupCreateBulk {
+	return &RateHourlyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RateHourlyRollupClient) MapCreateBulk(slice any, setFunc func(*RateHourlyRollupCreate, int)) *RateHourlyRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RateHourlyRollupCreateBulk{err: fmt.Errorf("calling to RateHourlyRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RateHourlyRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RateHourlyRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RateHourlyRollup.
+func (c *RateHourlyRollupClient) Update() *RateHourlyRollupUpdate {
+	mutation := newRateHourlyRollupMutation(c.config, OpUpdate)
+	return &RateHourlyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RateHourlyRollupClient) UpdateOne(_m *RateHourlyRollup) *RateHourlyRollupUpdateOne {
+	mutation := newRateHourlyRollupMutation(c.config, OpUpdateOne, withRateHourlyRollup(_m))
+	return &RateHourlyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RateHourlyRollupClient) UpdateOneID(id int) *RateHourlyRollupUpdateOne {
+	mutation := newRateHourlyRollupMutation(c.config, OpUpdateOne, withRateHourlyRollupID(id))
+	return &RateHourlyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RateHourlyRollup.
+func (c *RateHourlyRollupClient) Delete() *RateHourlyRollupDelete {
+	mutation := newRateHourlyRollupMutation(c.config, OpDelete)
+	return &RateHourlyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RateHourlyRollupClient) DeleteOne(_m *RateHourlyRollup) *RateHourlyRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RateHourlyRollupClient) DeleteOneID(id int) *RateHourlyRollupDeleteOne {
+	builder := c.Delete().Where(ratehourlyrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RateHourlyRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for RateHourlyRollup.
+func (c *RateHourlyRollupClient) Query() *RateHourlyRollupQuery {
+	return &RateHourlyRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRateHourlyRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RateHourlyRollup entity by its id.
+func (c *RateHourlyRollupClient) Get(ctx context.Context, id int) (*RateHourlyRollup, error) {
+	return c.Query().Where(ratehourlyrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RateHourlyRollupClient) GetX(ctx context.Context, id int) *RateHourlyRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *RateHourlyRollupClient) Hooks() []Hook {
+	return c.hooks.RateHourlyRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *RateHourlyRollupClient) Interceptors() []Interceptor {
+	return c.inters.RateHourlyRollup
+}
+
+func (c *RateHourlyRollupClient) mutate(ctx context.Context, m *RateHourlyRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RateHourlyRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RateHourlyRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RateHourlyRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RateHourlyRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RateHourlyRollup mutation op: %q", m.Op())
 	}
 }
 
@@ -6409,21 +7400,24 @@ type (
 	hooks struct {
 		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
 		EdgeBucketUser, EdgeCandidate, EdgeFeed, EdgeObsRollup, EdgePool,
-		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, KV,
-		KernelDriver, Link, Node, Passkey, ProxyGroupVersion, RateSample, RecoveryCode,
-		Resource, Route, RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile,
-		SubPull, SubSource, SubscriptionCacheEntry, User, WorkerActivity,
-		WorkerAttempt, WorkerCapability, WorkerCommunication, WorkerTask []ent.Hook
+		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, GateArchive,
+		GateDailyRollup, GateEventRecord, GateHourlyRollup, KV, KernelDriver, Link,
+		Node, NodeProbeHistory, Passkey, ProxyGroupVersion, RateDailyRollup,
+		RateHourlyRollup, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
+		Sample, Setting, SubGrant, SubNode, SubProfile, SubPull, SubSource,
+		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
+		WorkerCommunication, WorkerTask []ent.Hook
 	}
 	inters struct {
 		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
 		EdgeBucketUser, EdgeCandidate, EdgeFeed, EdgeObsRollup, EdgePool,
-		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, KV,
-		KernelDriver, Link, Node, Passkey, ProxyGroupVersion, RateSample, RecoveryCode,
-		Resource, Route, RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile,
-		SubPull, SubSource, SubscriptionCacheEntry, User, WorkerActivity,
-		WorkerAttempt, WorkerCapability, WorkerCommunication,
-		WorkerTask []ent.Interceptor
+		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, GateArchive,
+		GateDailyRollup, GateEventRecord, GateHourlyRollup, KV, KernelDriver, Link,
+		Node, NodeProbeHistory, Passkey, ProxyGroupVersion, RateDailyRollup,
+		RateHourlyRollup, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
+		Sample, Setting, SubGrant, SubNode, SubProfile, SubPull, SubSource,
+		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
+		WorkerCommunication, WorkerTask []ent.Interceptor
 	}
 )
 

@@ -14,7 +14,12 @@ import (
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/laya"
 )
@@ -39,6 +44,10 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.POST("/gates/:id/update", s.updateGateRelease)
 	admin.GET("/gates/:id/config", s.previewGateConfig)
 	admin.GET("/gates/:id/check-port", s.checkGatePort)
+	admin.GET("/gate-archives", s.listGateArchivesHandler)
+	admin.GET("/gate-archives/:id", s.getGateArchiveHandler)
+	admin.DELETE("/gate-archives/:id", s.deleteGateArchiveHandler)
+	admin.DELETE("/gate-archives", s.deleteAllGateArchivesHandler)
 	admin.GET("/assets/summary", s.assetSummaryHandler)
 }
 
@@ -182,6 +191,214 @@ func (s *Server) readGateTrafficBatch(ctx context.Context, gates []*ent.Gate) (m
 	return settingsByGate, usageByGate, nil
 }
 
+func (s *Server) enrichGateViews(ctx context.Context, items []*ent.Gate, views []gin.H, settingsByGate map[int]gateTrafficSettings, usageByGate map[int]gateNetworkUsage, trafficErr error, now time.Time) {
+	if len(items) == 0 {
+		return
+	}
+	gateIDs := make([]int, 0, len(items))
+	gateSet := make(map[int]bool, len(items))
+	for _, g := range items {
+		gateIDs = append(gateIDs, g.ID)
+		gateSet[g.ID] = true
+	}
+
+	nowUTC := now.UTC()
+	today := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
+	from7d := today.AddDate(0, 0, -6).Format("2006-01-02")
+	from30d := today.AddDate(0, 0, -29).Format("2006-01-02")
+	from90d := today.AddDate(0, 0, -89).Format("2006-01-02")
+
+	// 1. 24h 直连 P90 速率与 24h 活跃用户（RateSample + 24h Sample + 7d dailyUsage）
+	ratesByGate := map[int][]float64{}
+	activeUsers24h := map[int]map[int]bool{}
+	hasRateUsers24h := map[int]bool{}
+	addActiveUser := func(gid, uid int) {
+		if gid <= 0 || uid <= 0 {
+			return
+		}
+		if activeUsers24h[gid] == nil {
+			activeUsers24h[gid] = map[int]bool{}
+		}
+		activeUsers24h[gid][uid] = true
+	}
+	nodeToGate := map[int]int{}
+	if ns, err := s.Store.Ent.Node.Query().Where(node.GateIDIn(gateIDs...)).Select(node.FieldID, node.FieldGateID).All(ctx); err == nil {
+		nodeIDs := make([]int, 0, len(ns))
+		for _, n := range ns {
+			nodeToGate[n.ID] = n.GateID
+			nodeIDs = append(nodeIDs, n.ID)
+		}
+		if len(nodeIDs) > 0 {
+			if rateRows, rErr := s.Store.Ent.RateSample.Query().
+				Where(ratesample.NodeIDIn(nodeIDs...), ratesample.ChainIDEQ(0), ratesample.AtGTE(nowUTC.Add(-rateWindow)), ratesample.AtLT(minuteOf(nowUTC))).
+				All(ctx); rErr == nil {
+				for _, r := range rateRows {
+					gid := nodeToGate[r.NodeID]
+					if r.Bytes > 0 {
+						addActiveUser(gid, r.UserID)
+						hasRateUsers24h[gid] = true
+					}
+					if r.Bytes >= rateMinMinuteBytes && r.Seconds > 0 {
+						ratesByGate[gid] = append(ratesByGate[gid], rowRate(r))
+					}
+				}
+			}
+		}
+	}
+	var fallbackRateGates []int
+	for _, gid := range gateIDs {
+		if len(ratesByGate[gid]) == 0 {
+			fallbackRateGates = append(fallbackRateGates, gid)
+		}
+	}
+	if len(fallbackRateGates) > 0 {
+		if hrRows, hrErr := s.Store.Ent.RateHourlyRollup.Query().
+			Where(ratehourlyrollup.GateIDIn(fallbackRateGates...), ratehourlyrollup.ChainIDEQ(0), ratehourlyrollup.BucketAtGTE(nowUTC.Add(-rateWindow))).
+			All(ctx); hrErr == nil {
+			for _, r := range hrRows {
+				if r.P90Bps != nil && *r.P90Bps > 0 {
+					ratesByGate[r.GateID] = append(ratesByGate[r.GateID], *r.P90Bps)
+				}
+			}
+		}
+	}
+
+	// 2. 24h / 7d 代理流量
+	sampleTraffic24h := map[int]int64{}
+	hasSampleTraffic24h := map[int]bool{}
+	if sampleRows, sErr := s.Store.Ent.Sample.Query().
+		Where(sample.ScopeEQ(sample.ScopeGate), sample.SubjectIDIn(gateIDs...), sample.AtGTE(nowUTC.Add(-24*time.Hour))).
+		All(ctx); sErr == nil {
+		for _, r := range sampleRows {
+			if r.Traffic > 0 {
+				sampleTraffic24h[r.SubjectID] += r.Traffic
+				hasSampleTraffic24h[r.SubjectID] = true
+			}
+		}
+	}
+	traffic7d := map[int]int64{}
+	has7d := map[int]bool{}
+	hasDaily24h := map[int]bool{}
+	if dailyRows, dErr := s.Store.Ent.Resource.Query().
+		Where(resource.KindEQ(dailyUsageKind), resource.KeyGTE(from7d+":")).
+		All(ctx); dErr == nil {
+		cutoff24h := nowUTC.Add(-24 * time.Hour)
+		for _, row := range dailyRows {
+			var v dailyUsage
+			if decodeResource(row, &v) != nil || !gateSet[v.GateID] {
+				continue
+			}
+			traffic7d[v.GateID] += v.Bytes
+			has7d[v.GateID] = true
+			if !v.ObservedAt.IsZero() && !v.ObservedAt.Before(cutoff24h) {
+				hasDaily24h[v.GateID] = true
+				if v.Bytes > 0 {
+					addActiveUser(v.GateID, v.UserID)
+				}
+			}
+		}
+	}
+
+	// 3. 7d / 30d / 90d 在线率
+	type uptimeAcc struct {
+		sum7, sum30, sum90 float64
+		cnt7, cnt30, cnt90 int
+	}
+	uptimeByGate := map[int]*uptimeAcc{}
+	if rollupRows, uErr := s.Store.Ent.GateDailyRollup.Query().
+		Where(gatedailyrollup.GateIDIn(gateIDs...), gatedailyrollup.DayGTE(from90d)).
+		All(ctx); uErr == nil {
+		for _, r := range rollupRows {
+			if r.UptimePct == nil {
+				continue
+			}
+			acc := uptimeByGate[r.GateID]
+			if acc == nil {
+				acc = &uptimeAcc{}
+				uptimeByGate[r.GateID] = acc
+			}
+			v := *r.UptimePct
+			acc.sum90 += v
+			acc.cnt90++
+			if r.Day >= from30d {
+				acc.sum30 += v
+				acc.cnt30++
+			}
+			if r.Day >= from7d {
+				acc.sum7 += v
+				acc.cnt7++
+			}
+		}
+	}
+
+	avgPct := func(sum float64, cnt int) *float64 {
+		if cnt == 0 {
+			return nil
+		}
+		v := sum / float64(cnt)
+		return &v
+	}
+
+	for i, g := range items {
+		view := views[i]
+		view["place"] = s.locate(ctx, g.PublicHost)
+		if trafficErr != nil {
+			view["traffic_used"] = (*uint64)(nil)
+			view["traffic_quota"] = (*uint64)(nil)
+		} else {
+			settings := settingsByGate[g.ID]
+			usage := usageByGate[g.ID]
+			start, _ := networkPeriod(now, settings.ResetDay)
+			if usage.Start.Equal(start) && !usage.ObservedAt.IsZero() {
+				used := billedNetworkBytes(settings, usage)
+				view["traffic_used"] = used
+			} else {
+				view["traffic_used"] = (*uint64)(nil)
+			}
+			if settings.Quota > 0 {
+				q := settings.Quota
+				view["traffic_quota"] = q
+			} else {
+				view["traffic_quota"] = (*uint64)(nil)
+			}
+		}
+		view["rate_p90_bps"] = RollupPercentile(ratesByGate[g.ID], 0.9)
+		if hasSampleTraffic24h[g.ID] {
+			v := sampleTraffic24h[g.ID]
+			view["proxy_traffic_24h"] = v
+		} else if hasDaily24h[g.ID] {
+			v := int64(0)
+			view["proxy_traffic_24h"] = v
+		} else {
+			view["proxy_traffic_24h"] = (*int64)(nil)
+		}
+		if has7d[g.ID] {
+			v := traffic7d[g.ID]
+			view["proxy_traffic_7d"] = v
+		} else if hasSampleTraffic24h[g.ID] {
+			v := sampleTraffic24h[g.ID]
+			view["proxy_traffic_7d"] = v
+		} else {
+			view["proxy_traffic_7d"] = (*int64)(nil)
+		}
+		if hasSampleTraffic24h[g.ID] || hasDaily24h[g.ID] || hasRateUsers24h[g.ID] {
+			cnt := len(activeUsers24h[g.ID])
+			view["active_users_24h"] = cnt
+		} else {
+			view["active_users_24h"] = (*int)(nil)
+		}
+		if acc := uptimeByGate[g.ID]; acc != nil {
+			view["uptime_7d_pct"] = avgPct(acc.sum7, acc.cnt7)
+			view["uptime_30d_pct"] = avgPct(acc.sum30, acc.cnt30)
+			view["uptime_90d_pct"] = avgPct(acc.sum90, acc.cnt90)
+		} else {
+			view["uptime_7d_pct"] = (*float64)(nil)
+			view["uptime_30d_pct"] = (*float64)(nil)
+			view["uptime_90d_pct"] = (*float64)(nil)
+		}
+	}
+}
+
 func (s *Server) listGates(c *gin.Context) {
 	ctx := c.Request.Context()
 	items, err := s.Store.Ent.Gate.Query().Order(ent.Asc(gate.FieldID)).All(ctx)
@@ -216,6 +433,7 @@ func (s *Server) listGates(c *gin.Context) {
 		gateAssetAdminFields(view, g)
 		out = append(out, view)
 	}
+	s.enrichGateViews(ctx, items, out, settingsByGate, usageByGate, trafficErr, now)
 	c.JSON(200, gin.H{"items": out})
 }
 
@@ -232,15 +450,18 @@ func (s *Server) getGate(c *gin.Context) {
 	view["cf_dns_hostname"] = s.gateCFDNSHostname(ctx, g.ID)
 	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
-	if settings, usage, err := readGateTraffic(ctx, s.Store.Ent, g.ID); err != nil {
+	now := time.Now()
+	settings, usage, tErr := readGateTraffic(ctx, s.Store.Ent, g.ID)
+	if tErr != nil {
 		view["traffic_state"] = "unknown"
 		view["reset_in_days"] = (*int)(nil)
 	} else {
-		ts, rid := gateTrafficState(settings, usage, time.Now())
+		ts, rid := gateTrafficState(settings, usage, now)
 		view["traffic_state"] = ts
 		view["reset_in_days"] = rid
 	}
 	gateAssetAdminFields(view, g)
+	s.enrichGateViews(ctx, []*ent.Gate{g}, []gin.H{view}, map[int]gateTrafficSettings{g.ID: settings}, map[int]gateNetworkUsage{g.ID: usage}, tErr, now)
 	c.JSON(200, view)
 }
 
@@ -454,7 +675,10 @@ func (s *Server) updateGate(c *gin.Context) {
 	if configChanged {
 		s.waiters.notify(g.ID)
 		_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))
+		s.notifyConsole("sync", "")
 	}
+	s.notifyConsole("gate", itoa(g.ID))
+	s.notifyConsole("notices", "")
 	s.audit(c, "gate.update", strconv.Itoa(g.ID), "ok")
 	// 写入返回的是持久化字段；重新查询才能合并瞬时心跳和主机观测。
 	g, err = s.Store.Ent.Gate.Get(c.Request.Context(), g.ID)
@@ -490,6 +714,8 @@ func (s *Server) revokeGate(c *gin.Context) {
 	}
 	s.waiters.notify(g.ID)
 	_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))
+	s.notifyConsole("gate", itoa(g.ID))
+	s.notifyConsole("sync", "")
 	s.audit(c, "gate.revoke", strconv.Itoa(g.ID), "ok")
 	c.JSON(200, gateView(g))
 }

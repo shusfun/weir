@@ -2,7 +2,7 @@
 // 顶部常驻提示，确认后改为当前地址（已配对的 Gate 经心跳跟随切换）。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Form, Notice, useToast } from "@weir/ui";
 import { api, clause } from "../api";
 import { useFormAction } from "../lib/action";
@@ -30,7 +30,8 @@ function dismissed(a: string, b: string) {
 }
 
 export function useCenterOrigin() {
-  return useQuery({ queryKey: ["center-origin"], queryFn: () => api("/admin/center-origin") as Promise<CenterOrigin>, refetchInterval: 60000 });
+  const originInterval = useLiveRefetch(60_000, 120_000);
+  return useQuery({ queryKey: ["center-origin"], queryFn: () => api("/admin/center-origin") as Promise<CenterOrigin>, refetchInterval: originInterval });
 }
 
 export function CenterOriginBanner() {

@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Badge, Button, Notice, useConfirm } from "@weir/ui";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { State } from "./feedback";
 import { useConsoleContext } from "../lib/console-context";
 import { HostOperation, type RootOperation } from "./host-operation";
@@ -21,7 +21,8 @@ const labels: Record<string, string> = {
 
 export function LocalGateControl() {
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["local-gate"], queryFn: () => api("/admin/center/local-gate") as Promise<LocalGate>, refetchInterval: 5000 });
+  const localInterval = useLiveRefetch(5000, 60_000);
+  const q = useQuery({ queryKey: ["local-gate"], queryFn: () => api("/admin/center/local-gate") as Promise<LocalGate>, refetchInterval: localInterval });
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

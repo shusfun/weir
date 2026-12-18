@@ -7,7 +7,7 @@ import {
   ArrowRight,
   ShieldCheck,
 } from "lucide-react";
-import { Field, Form, GlobeBackground, Notice, Button, Card, CardContent, Input, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@weir/ui";
+import { Field, Form, GlobeBackground, InlineMorph, Notice, Button, Card, CardContent, Input, OtpInput, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@weir/ui";
 import laneAccounts from "../../scan/lane-accounts.json";
 import { api, ApiError, fieldErrors, formError, type FormError } from "../api";
 import { HumanVerification, type HumanVerificationHandle } from "../components/human-verification";
@@ -80,7 +80,8 @@ export function LoginPage({ done }: { done: () => void }) {
     ? developmentAccounts.find((account) => account.email === email && account.password === password)
     : undefined;
   const [challenge, setChallenge] = useState(""),
-    [code, setCode] = useState("");
+    [code, setCode] = useState(""),
+    [useRecovery, setUseRecovery] = useState(false);
   const [inviteCode,setInviteCode]=useState("");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<FormError<LoginField> | null>(null),
@@ -108,6 +109,7 @@ export function LoginPage({ done }: { done: () => void }) {
   const [passkeyError, setPasskeyError] = useState("");
   useEffect(() => {
     setPasskeyError("");
+    setUseRecovery(false);
     if (mode !== "login" || challenge || !policy.data?.passkey_enabled) return;
     const controller = new AbortController();
     passkeyAttempt.current = controller;
@@ -371,15 +373,48 @@ export function LoginPage({ done }: { done: () => void }) {
                   </Field>
                 )}
                 {showCode && (
-                  <Field label={challenge ? "验证码 / 恢复码" : "邮箱验证码"} htmlFor={id + "code"} name="code">
-                    <Input
-                      id={id + "code"}
-                      autoComplete="one-time-code"
-                      autoFocus={!!challenge}
-                      required
-                      value={code}
-                      onChange={(e) => setCode(e.target.value.trim())}
-                    />
+                  <Field
+                    label={challenge ? (useRecovery ? "恢复码" : "二次验证码") : "邮箱验证码"}
+                    htmlFor={id + "code"}
+                    name="code"
+                    hint={
+                      challenge ? (
+                        <button
+                          type="button"
+                          className="weir-link text-meta"
+                          onClick={() => {
+                            setUseRecovery((v) => !v);
+                            setCode("");
+                          }}
+                        >
+                          {useRecovery ? "改用 6 位验证器动态码" : "无法打开验证器？改用恢复码"}
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    {challenge && useRecovery ? (
+                      <Input
+                        id={id + "code"}
+                        autoComplete="one-time-code"
+                        autoFocus
+                        required
+                        placeholder="输入 16 位一次性恢复码"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value.trim())}
+                      />
+                    ) : (
+                      <OtpInput
+                        id={id + "code"}
+                        length={6}
+                        mode="numeric"
+                        groupSize={3}
+                        autoFocus={!!challenge}
+                        invalid={Boolean(errors?.code)}
+                        focusFirstOnInvalid
+                        value={code}
+                        onValueChange={setCode}
+                      />
+                    )}
                     {!challenge && (
                       <Button
                         type="button"
@@ -387,7 +422,7 @@ export function LoginPage({ done }: { done: () => void }) {
                         disabled={cooldown > 0}
                         onClick={requestCode}
                       >
-                        {cooldown ? `${cooldown} 秒后重新发送` : "发送验证码"}
+                        {cooldown ? <><InlineMorph value={cooldown} /> 秒后重新发送</> : "发送验证码"}
                       </Button>
                     )}
                   </Field>

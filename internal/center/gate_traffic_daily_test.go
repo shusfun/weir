@@ -94,10 +94,14 @@ func TestGateTrafficDailyAccumulationAndView(t *testing.T) {
 		t.Fatalf("unexpected today daily point: %v", last)
 	}
 
-	// Invalid ?days bounds rejected with 400.
+	// Invalid ?days bounds rejected with 400; 90 days allowed.
 	mustJSON(t, admin, "GET", path+"?days=0", nil, 400)
-	mustJSON(t, admin, "GET", path+"?days=36", nil, 400)
+	mustJSON(t, admin, "GET", path+"?days=91", nil, 400)
 	mustJSON(t, admin, "GET", path+"?days=bad", nil, 400)
+	view90 := mustJSON(t, admin, "GET", path+"?days=90", nil, 200)
+	if len(view90["daily"].([]any)) != 90 {
+		t.Fatalf("expected 90 daily points, got %d", len(view90["daily"].([]any)))
+	}
 
 	// Crossing a billing period boundary must not spill old period's baseline into daily delta.
 	putBody := map[string]any{"quota": 10000, "mode": "outbound", "reset_day": now.Day(), "revision": view7["revision"]}
@@ -145,8 +149,8 @@ func TestGateTrafficDailyPrune(t *testing.T) {
 	seedDay(-10)
 	seedDay(0)
 
-	// keepDays < 35 must clamp to 35.
-	if err := s.pruneGateTrafficDaily(ctx, now, 7); err != nil {
+	// Prune respects the caller's keepDays directly (no 35-day clamp).
+	if err := s.pruneGateTrafficDaily(ctx, now, 35); err != nil {
 		t.Fatal(err)
 	}
 	rows := s.Store.Ent.Resource.Query().Where(resource.KindEQ(gateTrafficDailyKind)).AllX(ctx)
@@ -167,4 +171,29 @@ func TestGateTrafficDailyPrune(t *testing.T) {
 			t.Fatalf("expected day %s to be preserved", day)
 		}
 	}
+	if err := s.pruneGateTrafficDaily(ctx, now, 7); err != nil {
+		t.Fatal(err)
+	}
+	rowsAfter := s.Store.Ent.Resource.Query().Where(resource.KindEQ(gateTrafficDailyKind)).AllX(ctx)
+	if len(rowsAfter) != 1 {
+		t.Fatalf("expected only today preserved after 7-day prune, got %d", len(rowsAfter))
+	}
+}
+
+func TestGateTrafficArchivedReadOnly(t *testing.T) {
+	s, admin, _ := setupGate(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	archID := 808
+	s.Store.Ent.GateArchive.Create().SetGateID(archID).SetName("archived-traffic").SetRole("worker").SetCreatedAt(now.Add(-24 * time.Hour)).SetDeletedAt(now).ExecX(ctx)
+	day := now.Format("2006-01-02")
+	d := gateTrafficDaily{Day: day, GateID: archID, RX: 120, TX: 240, Billed: 360, Mode: "sum", ObservedAt: now}
+	s.Store.Ent.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(day+":"+itoa(archID)).SetOwnerID(archID).SetData(toMap(d)).ExecX(ctx)
+
+	res := mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(archID)+"/traffic?days=7", nil, 200)
+	if res["archived"] != true || len(res["daily"].([]any)) != 7 {
+		t.Fatalf("expected archived=true and 7 daily points, got %v", res)
+	}
+	mustJSON(t, admin, "PUT", "/api/v1/admin/gates/"+itoa(archID)+"/traffic", map[string]any{"quota": 1000, "mode": "sum", "reset_day": 1}, 404)
+	mustJSON(t, admin, "GET", "/api/v1/admin/gates/99999/traffic?days=7", nil, 404)
 }

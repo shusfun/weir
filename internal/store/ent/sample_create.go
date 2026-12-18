@@ -69,6 +69,62 @@ func (_c *SampleCreate) SetNillableCPU(v *float64) *SampleCreate {
 	return _c
 }
 
+// SetLoad1 sets the "load1" field.
+func (_c *SampleCreate) SetLoad1(v float64) *SampleCreate {
+	_c.mutation.SetLoad1(v)
+	return _c
+}
+
+// SetNillableLoad1 sets the "load1" field if the given value is not nil.
+func (_c *SampleCreate) SetNillableLoad1(v *float64) *SampleCreate {
+	if v != nil {
+		_c.SetLoad1(*v)
+	}
+	return _c
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (_c *SampleCreate) SetCPUSteal(v float64) *SampleCreate {
+	_c.mutation.SetCPUSteal(v)
+	return _c
+}
+
+// SetNillableCPUSteal sets the "cpu_steal" field if the given value is not nil.
+func (_c *SampleCreate) SetNillableCPUSteal(v *float64) *SampleCreate {
+	if v != nil {
+		_c.SetCPUSteal(*v)
+	}
+	return _c
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (_c *SampleCreate) SetNetRxBps(v float64) *SampleCreate {
+	_c.mutation.SetNetRxBps(v)
+	return _c
+}
+
+// SetNillableNetRxBps sets the "net_rx_bps" field if the given value is not nil.
+func (_c *SampleCreate) SetNillableNetRxBps(v *float64) *SampleCreate {
+	if v != nil {
+		_c.SetNetRxBps(*v)
+	}
+	return _c
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (_c *SampleCreate) SetNetTxBps(v float64) *SampleCreate {
+	_c.mutation.SetNetTxBps(v)
+	return _c
+}
+
+// SetNillableNetTxBps sets the "net_tx_bps" field if the given value is not nil.
+func (_c *SampleCreate) SetNillableNetTxBps(v *float64) *SampleCreate {
+	if v != nil {
+		_c.SetNetTxBps(*v)
+	}
+	return _c
+}
+
 // SetMemUsed sets the "mem_used" field.
 func (_c *SampleCreate) SetMemUsed(v int64) *SampleCreate {
 	_c.mutation.SetMemUsed(v)
@@ -301,6 +357,22 @@ func (_c *SampleCreate) createSpec() (*Sample, *sqlgraph.CreateSpec) {
 		_spec.SetField(sample.FieldCPU, field.TypeFloat64, value)
 		_node.CPU = &value
 	}
+	if value, ok := _c.mutation.Load1(); ok {
+		_spec.SetField(sample.FieldLoad1, field.TypeFloat64, value)
+		_node.Load1 = &value
+	}
+	if value, ok := _c.mutation.CPUSteal(); ok {
+		_spec.SetField(sample.FieldCPUSteal, field.TypeFloat64, value)
+		_node.CPUSteal = &value
+	}
+	if value, ok := _c.mutation.NetRxBps(); ok {
+		_spec.SetField(sample.FieldNetRxBps, field.TypeFloat64, value)
+		_node.NetRxBps = &value
+	}
+	if value, ok := _c.mutation.NetTxBps(); ok {
+		_spec.SetField(sample.FieldNetTxBps, field.TypeFloat64, value)
+		_node.NetTxBps = &value
+	}
 	if value, ok := _c.mutation.MemUsed(); ok {
 		_spec.SetField(sample.FieldMemUsed, field.TypeInt64, value)
 		_node.MemUsed = &value
@@ -466,6 +538,102 @@ func (u *SampleUpsert) AddCPU(v float64) *SampleUpsert {
 // ClearCPU clears the value of the "cpu" field.
 func (u *SampleUpsert) ClearCPU() *SampleUpsert {
 	u.SetNull(sample.FieldCPU)
+	return u
+}
+
+// SetLoad1 sets the "load1" field.
+func (u *SampleUpsert) SetLoad1(v float64) *SampleUpsert {
+	u.Set(sample.FieldLoad1, v)
+	return u
+}
+
+// UpdateLoad1 sets the "load1" field to the value that was provided on create.
+func (u *SampleUpsert) UpdateLoad1() *SampleUpsert {
+	u.SetExcluded(sample.FieldLoad1)
+	return u
+}
+
+// AddLoad1 adds v to the "load1" field.
+func (u *SampleUpsert) AddLoad1(v float64) *SampleUpsert {
+	u.Add(sample.FieldLoad1, v)
+	return u
+}
+
+// ClearLoad1 clears the value of the "load1" field.
+func (u *SampleUpsert) ClearLoad1() *SampleUpsert {
+	u.SetNull(sample.FieldLoad1)
+	return u
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (u *SampleUpsert) SetCPUSteal(v float64) *SampleUpsert {
+	u.Set(sample.FieldCPUSteal, v)
+	return u
+}
+
+// UpdateCPUSteal sets the "cpu_steal" field to the value that was provided on create.
+func (u *SampleUpsert) UpdateCPUSteal() *SampleUpsert {
+	u.SetExcluded(sample.FieldCPUSteal)
+	return u
+}
+
+// AddCPUSteal adds v to the "cpu_steal" field.
+func (u *SampleUpsert) AddCPUSteal(v float64) *SampleUpsert {
+	u.Add(sample.FieldCPUSteal, v)
+	return u
+}
+
+// ClearCPUSteal clears the value of the "cpu_steal" field.
+func (u *SampleUpsert) ClearCPUSteal() *SampleUpsert {
+	u.SetNull(sample.FieldCPUSteal)
+	return u
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (u *SampleUpsert) SetNetRxBps(v float64) *SampleUpsert {
+	u.Set(sample.FieldNetRxBps, v)
+	return u
+}
+
+// UpdateNetRxBps sets the "net_rx_bps" field to the value that was provided on create.
+func (u *SampleUpsert) UpdateNetRxBps() *SampleUpsert {
+	u.SetExcluded(sample.FieldNetRxBps)
+	return u
+}
+
+// AddNetRxBps adds v to the "net_rx_bps" field.
+func (u *SampleUpsert) AddNetRxBps(v float64) *SampleUpsert {
+	u.Add(sample.FieldNetRxBps, v)
+	return u
+}
+
+// ClearNetRxBps clears the value of the "net_rx_bps" field.
+func (u *SampleUpsert) ClearNetRxBps() *SampleUpsert {
+	u.SetNull(sample.FieldNetRxBps)
+	return u
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (u *SampleUpsert) SetNetTxBps(v float64) *SampleUpsert {
+	u.Set(sample.FieldNetTxBps, v)
+	return u
+}
+
+// UpdateNetTxBps sets the "net_tx_bps" field to the value that was provided on create.
+func (u *SampleUpsert) UpdateNetTxBps() *SampleUpsert {
+	u.SetExcluded(sample.FieldNetTxBps)
+	return u
+}
+
+// AddNetTxBps adds v to the "net_tx_bps" field.
+func (u *SampleUpsert) AddNetTxBps(v float64) *SampleUpsert {
+	u.Add(sample.FieldNetTxBps, v)
+	return u
+}
+
+// ClearNetTxBps clears the value of the "net_tx_bps" field.
+func (u *SampleUpsert) ClearNetTxBps() *SampleUpsert {
+	u.SetNull(sample.FieldNetTxBps)
 	return u
 }
 
@@ -747,6 +915,118 @@ func (u *SampleUpsertOne) UpdateCPU() *SampleUpsertOne {
 func (u *SampleUpsertOne) ClearCPU() *SampleUpsertOne {
 	return u.Update(func(s *SampleUpsert) {
 		s.ClearCPU()
+	})
+}
+
+// SetLoad1 sets the "load1" field.
+func (u *SampleUpsertOne) SetLoad1(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetLoad1(v)
+	})
+}
+
+// AddLoad1 adds v to the "load1" field.
+func (u *SampleUpsertOne) AddLoad1(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddLoad1(v)
+	})
+}
+
+// UpdateLoad1 sets the "load1" field to the value that was provided on create.
+func (u *SampleUpsertOne) UpdateLoad1() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateLoad1()
+	})
+}
+
+// ClearLoad1 clears the value of the "load1" field.
+func (u *SampleUpsertOne) ClearLoad1() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearLoad1()
+	})
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (u *SampleUpsertOne) SetCPUSteal(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetCPUSteal(v)
+	})
+}
+
+// AddCPUSteal adds v to the "cpu_steal" field.
+func (u *SampleUpsertOne) AddCPUSteal(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddCPUSteal(v)
+	})
+}
+
+// UpdateCPUSteal sets the "cpu_steal" field to the value that was provided on create.
+func (u *SampleUpsertOne) UpdateCPUSteal() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateCPUSteal()
+	})
+}
+
+// ClearCPUSteal clears the value of the "cpu_steal" field.
+func (u *SampleUpsertOne) ClearCPUSteal() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearCPUSteal()
+	})
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (u *SampleUpsertOne) SetNetRxBps(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetNetRxBps(v)
+	})
+}
+
+// AddNetRxBps adds v to the "net_rx_bps" field.
+func (u *SampleUpsertOne) AddNetRxBps(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddNetRxBps(v)
+	})
+}
+
+// UpdateNetRxBps sets the "net_rx_bps" field to the value that was provided on create.
+func (u *SampleUpsertOne) UpdateNetRxBps() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateNetRxBps()
+	})
+}
+
+// ClearNetRxBps clears the value of the "net_rx_bps" field.
+func (u *SampleUpsertOne) ClearNetRxBps() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearNetRxBps()
+	})
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (u *SampleUpsertOne) SetNetTxBps(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetNetTxBps(v)
+	})
+}
+
+// AddNetTxBps adds v to the "net_tx_bps" field.
+func (u *SampleUpsertOne) AddNetTxBps(v float64) *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddNetTxBps(v)
+	})
+}
+
+// UpdateNetTxBps sets the "net_tx_bps" field to the value that was provided on create.
+func (u *SampleUpsertOne) UpdateNetTxBps() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateNetTxBps()
+	})
+}
+
+// ClearNetTxBps clears the value of the "net_tx_bps" field.
+func (u *SampleUpsertOne) ClearNetTxBps() *SampleUpsertOne {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearNetTxBps()
 	})
 }
 
@@ -1217,6 +1497,118 @@ func (u *SampleUpsertBulk) UpdateCPU() *SampleUpsertBulk {
 func (u *SampleUpsertBulk) ClearCPU() *SampleUpsertBulk {
 	return u.Update(func(s *SampleUpsert) {
 		s.ClearCPU()
+	})
+}
+
+// SetLoad1 sets the "load1" field.
+func (u *SampleUpsertBulk) SetLoad1(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetLoad1(v)
+	})
+}
+
+// AddLoad1 adds v to the "load1" field.
+func (u *SampleUpsertBulk) AddLoad1(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddLoad1(v)
+	})
+}
+
+// UpdateLoad1 sets the "load1" field to the value that was provided on create.
+func (u *SampleUpsertBulk) UpdateLoad1() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateLoad1()
+	})
+}
+
+// ClearLoad1 clears the value of the "load1" field.
+func (u *SampleUpsertBulk) ClearLoad1() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearLoad1()
+	})
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (u *SampleUpsertBulk) SetCPUSteal(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetCPUSteal(v)
+	})
+}
+
+// AddCPUSteal adds v to the "cpu_steal" field.
+func (u *SampleUpsertBulk) AddCPUSteal(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddCPUSteal(v)
+	})
+}
+
+// UpdateCPUSteal sets the "cpu_steal" field to the value that was provided on create.
+func (u *SampleUpsertBulk) UpdateCPUSteal() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateCPUSteal()
+	})
+}
+
+// ClearCPUSteal clears the value of the "cpu_steal" field.
+func (u *SampleUpsertBulk) ClearCPUSteal() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearCPUSteal()
+	})
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (u *SampleUpsertBulk) SetNetRxBps(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetNetRxBps(v)
+	})
+}
+
+// AddNetRxBps adds v to the "net_rx_bps" field.
+func (u *SampleUpsertBulk) AddNetRxBps(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddNetRxBps(v)
+	})
+}
+
+// UpdateNetRxBps sets the "net_rx_bps" field to the value that was provided on create.
+func (u *SampleUpsertBulk) UpdateNetRxBps() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateNetRxBps()
+	})
+}
+
+// ClearNetRxBps clears the value of the "net_rx_bps" field.
+func (u *SampleUpsertBulk) ClearNetRxBps() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearNetRxBps()
+	})
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (u *SampleUpsertBulk) SetNetTxBps(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.SetNetTxBps(v)
+	})
+}
+
+// AddNetTxBps adds v to the "net_tx_bps" field.
+func (u *SampleUpsertBulk) AddNetTxBps(v float64) *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.AddNetTxBps(v)
+	})
+}
+
+// UpdateNetTxBps sets the "net_tx_bps" field to the value that was provided on create.
+func (u *SampleUpsertBulk) UpdateNetTxBps() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.UpdateNetTxBps()
+	})
+}
+
+// ClearNetTxBps clears the value of the "net_tx_bps" field.
+func (u *SampleUpsertBulk) ClearNetTxBps() *SampleUpsertBulk {
+	return u.Update(func(s *SampleUpsert) {
+		s.ClearNetTxBps()
 	})
 }
 

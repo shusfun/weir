@@ -1,7 +1,7 @@
 // 系统设置卡片：安全策略、邮件服务、通知、WebDAV 备份、订阅备份导入导出、API 令牌。
 // 设置保存直接生效；导入或恢复备份、创建 API 令牌要重新输入密码。
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "../lib/query";
+import { liveRefetch, useQuery } from "../lib/query";
 import { Badge, Button, Collapsible, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, FormGrid, Input, Notice, PasswordInput, SplitButton, StatusLamp, SwitchField, Textarea, useConfirm, InsetGroup } from "@weir/ui";
 import { Download, Trash2 } from "lucide-react";
 import { api, reauthFields } from "../api";
@@ -186,7 +186,7 @@ export function NotifyCard() {
   const q = useQuery({
     queryKey: ["notify-settings"],
     queryFn: () => api("/admin/settings/notify") as Promise<NotifyView>,
-    refetchInterval: (query) => (query.state.data?.interactive_enabled ? 15_000 : false),
+    refetchInterval: (query) => (query.state.data?.interactive_enabled ? liveRefetch(15_000, 60_000) : false),
   });
   if (q.isPending || q.error)
     return (

@@ -20,6 +20,10 @@ func (Sample) Fields() []ent.Field {
 		field.Time("at"), // 分钟起点（UTC）
 		field.Int64("traffic").Default(0),
 		field.Float("cpu").Optional().Nillable(),
+		field.Float("load1").Optional().Nillable(),
+		field.Float("cpu_steal").Optional().Nillable(),
+		field.Float("net_rx_bps").Optional().Nillable(),
+		field.Float("net_tx_bps").Optional().Nillable(),
 		field.Int64("mem_used").Optional().Nillable(),
 		field.Int64("mem_total").Optional().Nillable(),
 		field.Int64("disk_used").Optional().Nillable(),

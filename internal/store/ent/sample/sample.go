@@ -24,6 +24,14 @@ const (
 	FieldTraffic = "traffic"
 	// FieldCPU holds the string denoting the cpu field in the database.
 	FieldCPU = "cpu"
+	// FieldLoad1 holds the string denoting the load1 field in the database.
+	FieldLoad1 = "load1"
+	// FieldCPUSteal holds the string denoting the cpu_steal field in the database.
+	FieldCPUSteal = "cpu_steal"
+	// FieldNetRxBps holds the string denoting the net_rx_bps field in the database.
+	FieldNetRxBps = "net_rx_bps"
+	// FieldNetTxBps holds the string denoting the net_tx_bps field in the database.
+	FieldNetTxBps = "net_tx_bps"
 	// FieldMemUsed holds the string denoting the mem_used field in the database.
 	FieldMemUsed = "mem_used"
 	// FieldMemTotal holds the string denoting the mem_total field in the database.
@@ -52,6 +60,10 @@ var Columns = []string{
 	FieldAt,
 	FieldTraffic,
 	FieldCPU,
+	FieldLoad1,
+	FieldCPUSteal,
+	FieldNetRxBps,
+	FieldNetTxBps,
 	FieldMemUsed,
 	FieldMemTotal,
 	FieldDiskUsed,
@@ -138,6 +150,26 @@ func ByTraffic(opts ...sql.OrderTermOption) OrderOption {
 // ByCPU orders the results by the cpu field.
 func ByCPU(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCPU, opts...).ToFunc()
+}
+
+// ByLoad1 orders the results by the load1 field.
+func ByLoad1(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLoad1, opts...).ToFunc()
+}
+
+// ByCPUSteal orders the results by the cpu_steal field.
+func ByCPUSteal(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCPUSteal, opts...).ToFunc()
+}
+
+// ByNetRxBps orders the results by the net_rx_bps field.
+func ByNetRxBps(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldNetRxBps, opts...).ToFunc()
+}
+
+// ByNetTxBps orders the results by the net_tx_bps field.
+func ByNetTxBps(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldNetTxBps, opts...).ToFunc()
 }
 
 // ByMemUsed orders the results by the mem_used field.

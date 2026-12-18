@@ -351,6 +351,7 @@
   /* ========== 3. 材质（亮色；暗色在 .dark 里覆盖） ========== */
   --weir-glass: var(--weir-swatch-day-glass);
   --weir-glass-line: var(--weir-swatch-day-glass-line);
+  --weir-glass-overlay: rgb(249 249 247 / 0.85);
   --weir-glass-blur: 17px; /* 只在完整档用于浮层与文件夹前板 */
   --weir-globe: 0.41; /* 背景地球不透明度 */
   --weir-globe-size: 79vw; /* 直径；球心在视口右下角 */
@@ -481,6 +482,7 @@
   --weir-scroll-thumb-active: rgb(255 255 255 / 0.37);
   --weir-glass: var(--weir-swatch-night-glass);
   --weir-glass-line: var(--weir-swatch-night-glass-line);
+  --weir-glass-overlay: rgb(27 28 34 / 0.85);
   --weir-globe: 0.53;
   --weir-glow: var(--weir-swatch-night-glow);
   --weir-dot: var(--weir-swatch-night-dot);

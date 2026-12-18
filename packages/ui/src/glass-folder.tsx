@@ -98,12 +98,12 @@ function GlassFolder({
       ))}
       <span className="weir-folder-front">
         <span className="weir-folder-head">
-          <span className="min-w-0">
-            <span className="weir-folder-name">{name}</span>
-            {address !== undefined && <span className="weir-folder-addr">{address == null || address === "" ? "未知" : address}</span>}
+          <span className="min-w-0 flex-1">
+            <span className="weir-folder-name truncate">{name}</span>
+            {address !== undefined && <span className="weir-folder-addr truncate">{address == null || address === "" ? "未知" : address}</span>}
           </span>
           {(headEnd || status) && (
-            <span className="flex shrink-0 flex-wrap items-center justify-end gap-[var(--weir-gap-5)]">
+            <span className="flex max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-[var(--weir-gap-5)]">
               {headEnd}
               {status && (
                 <Badge variant="soft" tone={status.tone === "neutral" ? "neutral" : status.tone}>

@@ -154,6 +154,9 @@ func (r nodeViewReader) referencingGates(exitID int) ([]int, error) {
 	for _, ch := range chs {
 		n, err := r.node(ch.EntryNodeID)
 		if err != nil {
+			if ent.IsNotFound(err) {
+				continue
+			}
 			return nil, err
 		}
 		ids = append(ids, n.GateID)
@@ -222,6 +225,26 @@ func (s *Server) attachMatchingProbe(ctx context.Context, v gin.H, exitID, gateI
 	s.liveNodeViewReader(ctx).attachMatchingProbe(v, exitID, gateID)
 }
 
+func (r nodeViewReader) exitProbeView(p exitProbe) gin.H {
+	b, _ := json.Marshal(p)
+	m := gin.H{}
+	_ = json.Unmarshal(b, &m)
+	if p.Location == "gate" && p.GateID > 0 {
+		if g, err := r.gate(p.GateID); err == nil && g != nil {
+			m["probe_source_gate_name"] = g.Name
+		}
+	}
+	return m
+}
+
+func (r nodeViewReader) exitProbeViews(probes []exitProbe) []gin.H {
+	out := make([]gin.H, 0, len(probes))
+	for _, p := range probes {
+		out = append(out, r.exitProbeView(p))
+	}
+	return out
+}
+
 func (r nodeViewReader) attachMatchingProbe(v gin.H, exitID, gateID int) {
 	if v == nil {
 		return
@@ -234,7 +257,7 @@ func (r nodeViewReader) attachMatchingProbe(v gin.H, exitID, gateID int) {
 		return
 	}
 	if p, ok := r.locatedProbe(exitID, "gate", gateID); ok {
-		v["probe"] = p
+		v["probe"] = r.exitProbeView(p)
 	}
 }
 
@@ -406,6 +429,7 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 	if err = s.saveLocatedProbe(ctx, exitOwner(e.ID), "gate", g.ID, p); err != nil {
 		s.tasks.note("exit-probe-save-"+itoa(e.ID), err)
 	}
+	s.notifyConsole("exits", itoa(e.ID))
 	result.Status = "applied"
 	return
 }
@@ -491,7 +515,11 @@ func (s *Server) noteExitApplyRetry(c *gin.Context, exitID int) error {
 	p.Status = "waiting"
 	p.Reason = "mihomo 正在下载，完成后自动验证"
 	p.ExitID = exitID
-	return s.savePendingExit(c.Request.Context(), p)
+	err := s.savePendingExit(c.Request.Context(), p)
+	if err == nil {
+		s.notifyConsole("pending-exits", itoa(exitID))
+	}
+	return err
 }
 
 func (s *Server) bindingsNeedApply(ctx context.Context, e *ent.Exit, spec ExitSpec) (bool, error) {
@@ -560,14 +588,16 @@ func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, object
 	for _, gid := range gates {
 		g, err := r.gate(gid)
 		name := "VPS " + itoa(gid)
-		if err == nil {
+		online := false
+		if err == nil && g != nil {
 			name = g.Name
+			online = gateOnline(g)
 		}
 		b, err := r.binding(e.ID, gid)
 		if err != nil {
 			return nil, nil, objectState{}, err
 		}
-		item := gin.H{"gate_id": gid, "name": name, "status": "unknown", "reason": "这台 VPS 还没有验证通过的生效配置"}
+		item := gin.H{"gate_id": gid, "name": name, "gate_name": name, "online": online, "status": "unknown", "reason": "这台 VPS 还没有验证通过的生效配置"}
 		if b != nil {
 			item["status"] = string(b.Status)
 			item["reason"] = b.Reason
@@ -585,7 +615,7 @@ func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, object
 			}
 		}
 		if p, ok := r.locatedProbe(e.ID, "gate", gid); ok {
-			item["probe"] = p
+			item["probe"] = r.exitProbeView(p)
 			probes = append(probes, p)
 		}
 		uses = append(uses, item)

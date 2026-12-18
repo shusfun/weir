@@ -23,12 +23,19 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/store/ent/gatearchive"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/gateeventrecord"
+	"github.com/shusfun/weir/internal/store/ent/gatehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/kerneldriver"
 	"github.com/shusfun/weir/internal/store/ent/kv"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
+	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -961,6 +968,86 @@ func init() {
 	gateactionDescCreatedAt := gateactionFields[7].Descriptor()
 	// gateaction.DefaultCreatedAt holds the default value on creation for the created_at field.
 	gateaction.DefaultCreatedAt = gateactionDescCreatedAt.Default.(func() time.Time)
+	gatearchiveFields := schema.GateArchive{}.Fields()
+	_ = gatearchiveFields
+	// gatearchiveDescHostname is the schema descriptor for hostname field.
+	gatearchiveDescHostname := gatearchiveFields[3].Descriptor()
+	// gatearchive.DefaultHostname holds the default value on creation for the hostname field.
+	gatearchive.DefaultHostname = gatearchiveDescHostname.Default.(string)
+	// gatearchiveDescPublicHost is the schema descriptor for public_host field.
+	gatearchiveDescPublicHost := gatearchiveFields[4].Descriptor()
+	// gatearchive.DefaultPublicHost holds the default value on creation for the public_host field.
+	gatearchive.DefaultPublicHost = gatearchiveDescPublicHost.Default.(string)
+	// gatearchiveDescArch is the schema descriptor for arch field.
+	gatearchiveDescArch := gatearchiveFields[5].Descriptor()
+	// gatearchive.DefaultArch holds the default value on creation for the arch field.
+	gatearchive.DefaultArch = gatearchiveDescArch.Default.(string)
+	// gatearchiveDescVersion is the schema descriptor for version field.
+	gatearchiveDescVersion := gatearchiveFields[6].Descriptor()
+	// gatearchive.DefaultVersion holds the default value on creation for the version field.
+	gatearchive.DefaultVersion = gatearchiveDescVersion.Default.(string)
+	gatedailyrollupFields := schema.GateDailyRollup{}.Fields()
+	_ = gatedailyrollupFields
+	// gatedailyrollupDescDay is the schema descriptor for day field.
+	gatedailyrollupDescDay := gatedailyrollupFields[1].Descriptor()
+	// gatedailyrollup.DayValidator is a validator for the "day" field. It is called by the builders before save.
+	gatedailyrollup.DayValidator = gatedailyrollupDescDay.Validators[0].(func(string) error)
+	// gatedailyrollupDescSampleCount is the schema descriptor for sample_count field.
+	gatedailyrollupDescSampleCount := gatedailyrollupFields[11].Descriptor()
+	// gatedailyrollup.DefaultSampleCount holds the default value on creation for the sample_count field.
+	gatedailyrollup.DefaultSampleCount = gatedailyrollupDescSampleCount.Default.(int)
+	// gatedailyrollupDescOnlineMinutes is the schema descriptor for online_minutes field.
+	gatedailyrollupDescOnlineMinutes := gatedailyrollupFields[12].Descriptor()
+	// gatedailyrollup.DefaultOnlineMinutes holds the default value on creation for the online_minutes field.
+	gatedailyrollup.DefaultOnlineMinutes = gatedailyrollupDescOnlineMinutes.Default.(int)
+	// gatedailyrollupDescRxBytes is the schema descriptor for rx_bytes field.
+	gatedailyrollupDescRxBytes := gatedailyrollupFields[14].Descriptor()
+	// gatedailyrollup.DefaultRxBytes holds the default value on creation for the rx_bytes field.
+	gatedailyrollup.DefaultRxBytes = gatedailyrollupDescRxBytes.Default.(int64)
+	// gatedailyrollupDescTxBytes is the schema descriptor for tx_bytes field.
+	gatedailyrollupDescTxBytes := gatedailyrollupFields[15].Descriptor()
+	// gatedailyrollup.DefaultTxBytes holds the default value on creation for the tx_bytes field.
+	gatedailyrollup.DefaultTxBytes = gatedailyrollupDescTxBytes.Default.(int64)
+	// gatedailyrollupDescCreatedAt is the schema descriptor for created_at field.
+	gatedailyrollupDescCreatedAt := gatedailyrollupFields[16].Descriptor()
+	// gatedailyrollup.DefaultCreatedAt holds the default value on creation for the created_at field.
+	gatedailyrollup.DefaultCreatedAt = gatedailyrollupDescCreatedAt.Default.(func() time.Time)
+	gateeventrecordFields := schema.GateEventRecord{}.Fields()
+	_ = gateeventrecordFields
+	// gateeventrecordDescRevision is the schema descriptor for revision field.
+	gateeventrecordDescRevision := gateeventrecordFields[4].Descriptor()
+	// gateeventrecord.DefaultRevision holds the default value on creation for the revision field.
+	gateeventrecord.DefaultRevision = gateeventrecordDescRevision.Default.(int64)
+	// gateeventrecordDescReason is the schema descriptor for reason field.
+	gateeventrecordDescReason := gateeventrecordFields[7].Descriptor()
+	// gateeventrecord.DefaultReason holds the default value on creation for the reason field.
+	gateeventrecord.DefaultReason = gateeventrecordDescReason.Default.(string)
+	// gateeventrecordDescTraceID is the schema descriptor for trace_id field.
+	gateeventrecordDescTraceID := gateeventrecordFields[8].Descriptor()
+	// gateeventrecord.DefaultTraceID holds the default value on creation for the trace_id field.
+	gateeventrecord.DefaultTraceID = gateeventrecordDescTraceID.Default.(string)
+	// gateeventrecordDescDetail is the schema descriptor for detail field.
+	gateeventrecordDescDetail := gateeventrecordFields[9].Descriptor()
+	// gateeventrecord.DefaultDetail holds the default value on creation for the detail field.
+	gateeventrecord.DefaultDetail = gateeventrecordDescDetail.Default.(string)
+	// gateeventrecordDescCreatedAt is the schema descriptor for created_at field.
+	gateeventrecordDescCreatedAt := gateeventrecordFields[10].Descriptor()
+	// gateeventrecord.DefaultCreatedAt holds the default value on creation for the created_at field.
+	gateeventrecord.DefaultCreatedAt = gateeventrecordDescCreatedAt.Default.(func() time.Time)
+	gatehourlyrollupFields := schema.GateHourlyRollup{}.Fields()
+	_ = gatehourlyrollupFields
+	// gatehourlyrollupDescSampleCount is the schema descriptor for sample_count field.
+	gatehourlyrollupDescSampleCount := gatehourlyrollupFields[11].Descriptor()
+	// gatehourlyrollup.DefaultSampleCount holds the default value on creation for the sample_count field.
+	gatehourlyrollup.DefaultSampleCount = gatehourlyrollupDescSampleCount.Default.(int)
+	// gatehourlyrollupDescOnlineMinutes is the schema descriptor for online_minutes field.
+	gatehourlyrollupDescOnlineMinutes := gatehourlyrollupFields[12].Descriptor()
+	// gatehourlyrollup.DefaultOnlineMinutes holds the default value on creation for the online_minutes field.
+	gatehourlyrollup.DefaultOnlineMinutes = gatehourlyrollupDescOnlineMinutes.Default.(int)
+	// gatehourlyrollupDescCreatedAt is the schema descriptor for created_at field.
+	gatehourlyrollupDescCreatedAt := gatehourlyrollupFields[13].Descriptor()
+	// gatehourlyrollup.DefaultCreatedAt holds the default value on creation for the created_at field.
+	gatehourlyrollup.DefaultCreatedAt = gatehourlyrollupDescCreatedAt.Default.(func() time.Time)
 	kvFields := schema.KV{}.Fields()
 	_ = kvFields
 	// kvDescExpiresAt is the schema descriptor for expires_at field.
@@ -1089,6 +1176,28 @@ func init() {
 	nodeDescCreatedAt := nodeFields[17].Descriptor()
 	// node.DefaultCreatedAt holds the default value on creation for the created_at field.
 	node.DefaultCreatedAt = nodeDescCreatedAt.Default.(func() time.Time)
+	nodeprobehistoryFields := schema.NodeProbeHistory{}.Fields()
+	_ = nodeprobehistoryFields
+	// nodeprobehistoryDescNodeName is the schema descriptor for node_name field.
+	nodeprobehistoryDescNodeName := nodeprobehistoryFields[2].Descriptor()
+	// nodeprobehistory.DefaultNodeName holds the default value on creation for the node_name field.
+	nodeprobehistory.DefaultNodeName = nodeprobehistoryDescNodeName.Default.(string)
+	// nodeprobehistoryDescUDPStatus is the schema descriptor for udp_status field.
+	nodeprobehistoryDescUDPStatus := nodeprobehistoryFields[6].Descriptor()
+	// nodeprobehistory.DefaultUDPStatus holds the default value on creation for the udp_status field.
+	nodeprobehistory.DefaultUDPStatus = nodeprobehistoryDescUDPStatus.Default.(string)
+	// nodeprobehistoryDescLocation is the schema descriptor for location field.
+	nodeprobehistoryDescLocation := nodeprobehistoryFields[8].Descriptor()
+	// nodeprobehistory.DefaultLocation holds the default value on creation for the location field.
+	nodeprobehistory.DefaultLocation = nodeprobehistoryDescLocation.Default.(string)
+	// nodeprobehistoryDescWhy is the schema descriptor for why field.
+	nodeprobehistoryDescWhy := nodeprobehistoryFields[10].Descriptor()
+	// nodeprobehistory.DefaultWhy holds the default value on creation for the why field.
+	nodeprobehistory.DefaultWhy = nodeprobehistoryDescWhy.Default.(string)
+	// nodeprobehistoryDescCreatedAt is the schema descriptor for created_at field.
+	nodeprobehistoryDescCreatedAt := nodeprobehistoryFields[11].Descriptor()
+	// nodeprobehistory.DefaultCreatedAt holds the default value on creation for the created_at field.
+	nodeprobehistory.DefaultCreatedAt = nodeprobehistoryDescCreatedAt.Default.(func() time.Time)
 	passkeyFields := schema.Passkey{}.Fields()
 	_ = passkeyFields
 	// passkeyDescName is the schema descriptor for name field.
@@ -1113,6 +1222,54 @@ func init() {
 	proxygroupversion.DefaultTraceID = proxygroupversionDescTraceID.Default.(string)
 	// proxygroupversion.TraceIDValidator is a validator for the "trace_id" field. It is called by the builders before save.
 	proxygroupversion.TraceIDValidator = proxygroupversionDescTraceID.Validators[0].(func(string) error)
+	ratedailyrollupFields := schema.RateDailyRollup{}.Fields()
+	_ = ratedailyrollupFields
+	// ratedailyrollupDescChainID is the schema descriptor for chain_id field.
+	ratedailyrollupDescChainID := ratedailyrollupFields[2].Descriptor()
+	// ratedailyrollup.DefaultChainID holds the default value on creation for the chain_id field.
+	ratedailyrollup.DefaultChainID = ratedailyrollupDescChainID.Default.(int)
+	// ratedailyrollupDescDay is the schema descriptor for day field.
+	ratedailyrollupDescDay := ratedailyrollupFields[3].Descriptor()
+	// ratedailyrollup.DayValidator is a validator for the "day" field. It is called by the builders before save.
+	ratedailyrollup.DayValidator = ratedailyrollupDescDay.Validators[0].(func(string) error)
+	// ratedailyrollupDescNodeName is the schema descriptor for node_name field.
+	ratedailyrollupDescNodeName := ratedailyrollupFields[4].Descriptor()
+	// ratedailyrollup.DefaultNodeName holds the default value on creation for the node_name field.
+	ratedailyrollup.DefaultNodeName = ratedailyrollupDescNodeName.Default.(string)
+	// ratedailyrollupDescValidMinutes is the schema descriptor for valid_minutes field.
+	ratedailyrollupDescValidMinutes := ratedailyrollupFields[9].Descriptor()
+	// ratedailyrollup.DefaultValidMinutes holds the default value on creation for the valid_minutes field.
+	ratedailyrollup.DefaultValidMinutes = ratedailyrollupDescValidMinutes.Default.(int)
+	// ratedailyrollupDescTotalBytes is the schema descriptor for total_bytes field.
+	ratedailyrollupDescTotalBytes := ratedailyrollupFields[10].Descriptor()
+	// ratedailyrollup.DefaultTotalBytes holds the default value on creation for the total_bytes field.
+	ratedailyrollup.DefaultTotalBytes = ratedailyrollupDescTotalBytes.Default.(int64)
+	// ratedailyrollupDescCreatedAt is the schema descriptor for created_at field.
+	ratedailyrollupDescCreatedAt := ratedailyrollupFields[11].Descriptor()
+	// ratedailyrollup.DefaultCreatedAt holds the default value on creation for the created_at field.
+	ratedailyrollup.DefaultCreatedAt = ratedailyrollupDescCreatedAt.Default.(func() time.Time)
+	ratehourlyrollupFields := schema.RateHourlyRollup{}.Fields()
+	_ = ratehourlyrollupFields
+	// ratehourlyrollupDescChainID is the schema descriptor for chain_id field.
+	ratehourlyrollupDescChainID := ratehourlyrollupFields[2].Descriptor()
+	// ratehourlyrollup.DefaultChainID holds the default value on creation for the chain_id field.
+	ratehourlyrollup.DefaultChainID = ratehourlyrollupDescChainID.Default.(int)
+	// ratehourlyrollupDescNodeName is the schema descriptor for node_name field.
+	ratehourlyrollupDescNodeName := ratehourlyrollupFields[4].Descriptor()
+	// ratehourlyrollup.DefaultNodeName holds the default value on creation for the node_name field.
+	ratehourlyrollup.DefaultNodeName = ratehourlyrollupDescNodeName.Default.(string)
+	// ratehourlyrollupDescValidMinutes is the schema descriptor for valid_minutes field.
+	ratehourlyrollupDescValidMinutes := ratehourlyrollupFields[8].Descriptor()
+	// ratehourlyrollup.DefaultValidMinutes holds the default value on creation for the valid_minutes field.
+	ratehourlyrollup.DefaultValidMinutes = ratehourlyrollupDescValidMinutes.Default.(int)
+	// ratehourlyrollupDescTotalBytes is the schema descriptor for total_bytes field.
+	ratehourlyrollupDescTotalBytes := ratehourlyrollupFields[9].Descriptor()
+	// ratehourlyrollup.DefaultTotalBytes holds the default value on creation for the total_bytes field.
+	ratehourlyrollup.DefaultTotalBytes = ratehourlyrollupDescTotalBytes.Default.(int64)
+	// ratehourlyrollupDescCreatedAt is the schema descriptor for created_at field.
+	ratehourlyrollupDescCreatedAt := ratehourlyrollupFields[10].Descriptor()
+	// ratehourlyrollup.DefaultCreatedAt holds the default value on creation for the created_at field.
+	ratehourlyrollup.DefaultCreatedAt = ratehourlyrollupDescCreatedAt.Default.(func() time.Time)
 	ratesampleFields := schema.RateSample{}.Fields()
 	_ = ratesampleFields
 	// ratesampleDescChainID is the schema descriptor for chain_id field.
@@ -1196,15 +1353,15 @@ func init() {
 	// sample.DefaultTraffic holds the default value on creation for the traffic field.
 	sample.DefaultTraffic = sampleDescTraffic.Default.(int64)
 	// sampleDescObservationID is the schema descriptor for observation_id field.
-	sampleDescObservationID := sampleFields[10].Descriptor()
+	sampleDescObservationID := sampleFields[14].Descriptor()
 	// sample.DefaultObservationID holds the default value on creation for the observation_id field.
 	sample.DefaultObservationID = sampleDescObservationID.Default.(string)
 	// sampleDescTraceID is the schema descriptor for trace_id field.
-	sampleDescTraceID := sampleFields[11].Descriptor()
+	sampleDescTraceID := sampleFields[15].Descriptor()
 	// sample.DefaultTraceID holds the default value on creation for the trace_id field.
 	sample.DefaultTraceID = sampleDescTraceID.Default.(string)
 	// sampleDescCreatedAt is the schema descriptor for created_at field.
-	sampleDescCreatedAt := sampleFields[12].Descriptor()
+	sampleDescCreatedAt := sampleFields[16].Descriptor()
 	// sample.DefaultCreatedAt holds the default value on creation for the created_at field.
 	sample.DefaultCreatedAt = sampleDescCreatedAt.Default.(func() time.Time)
 	settingFields := schema.Setting{}.Fields()

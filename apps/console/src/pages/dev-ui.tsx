@@ -1,44 +1,31 @@
-import { ThemeControl } from "../theme";
+import { applyTheme, readTheme, ThemeControl, type ThemeMode } from "../theme";
 // 动效样例页：只在开发环境注册（app.tsx 路由与 navigation.ts 菜单都在 import.meta.env.DEV 分支里），生产构建不包含。
-// 在控制台外壳里打开（侧边栏「开发 → 动效样例」），主题切换用顶栏的。
-// 逐条展示 @weir/ui 的 13 种交互反馈，以及表单（校验、确认框、单选、折叠）的写法，用于验收手感与亮暗主题、窄屏、键盘、减少动态效果下的表现。
+// 在控制台外壳里打开（侧边栏「开发 → 动效样例」），主题切换用顶栏或页内样例的 ThemeToggle。
+// 逐条展示 @weir/ui 的交互反馈、Wave 1B 18 项原语升级与新增样例，以及表单（校验、确认框、单选、折叠）的写法。
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Button,
-  Badge,
+  ActionButton,
   ActionGroup,
-  CheckboxField,
-  Collapsible,
-  Field,
-  Form,
-  FormGrid,
-  FormSection,
-  Input,
-  Notice,
-  PasswordInput,
-  Radio,
-  RadioGroup,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  SwitchField,
-  SwitchGroup,
-  useConfirm,
-  usePrompt,
+  Badge,
+  BorderBeam,
+  BouncyGroup,
+  Button,
+  ButtonGroup,
+  BulkBar,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
   CardFooter,
-  ScrollArea,
-  TextLink,
+  CardHeader,
   CardStack,
+  CardTitle,
   Carousel,
   CheckMark,
   Checkbox,
+  CheckboxField,
+  Chip,
+  ChoiceBoard,
   ChoiceCard,
+  Collapsible,
   CopyButton,
   CopyField,
   Dialog,
@@ -46,47 +33,112 @@ import {
   DialogDescription,
   DialogFooter,
   DialogTitle,
+  DotCrowd,
+  DotMatrix,
+  DotPulse,
+  DraftRecheck,
   Drawer,
   DrawerClose,
   DrawerContent,
   DrawerTrigger,
+  DshFrame,
+  Field,
+  FilePicker,
   FlipCard,
   FlipCardToggle,
+  FlowBoard,
+  FolderGrid,
+  FolderSlot,
+  Form,
+  FormGrid,
+  FormSection,
+  GlassFolder,
+  GlobeBackground,
+  HealthList,
+  HoldButton,
+  InlineMorph,
+  Input,
+  InsightBanner,
+  LaneMap,
+  Menu,
+  MenuCheckboxItem,
+  MenuContent,
+  MenuGroup,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
   MenuToggle,
+  MetricStrip,
+  MotionProvider,
+  Notice,
   OptionRow,
+  OrbitNotFound,
+  OtpInput,
   PageHeader,
+  PasswordInput,
+  PhoneFrame,
+  PipelineBoard,
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+  PrivacyEyeIcon,
+  Radio,
+  RadioGroup,
   Readout,
+  ResizableSplit,
+  ScrollArea,
+  SearchInput,
   SectionHeader,
+  Segmented,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   SkeletonTable,
+  SlideToConfirm,
   Slider,
+  Sparkline,
+  SplitButton,
+  Squircle,
+  StackedTags,
+  SwitchField,
+  SwitchGroup,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
-  useBurst,
-  useToast,
-  Chip,
-  SplitButton,
-  DotCrowd,
-  DotMatrix,
-  DshFrame,
-  FolderSlot,
-  FolderGrid,
-  GlassFolder,
-  GlobeBackground,
-  HealthList,
-  BulkBar, ChoiceBoard, DraftRecheck, FlowBoard, HoldButton, PipelineBoard, TrafficUsage, TrafficRing, LaneMap, PhoneFrame, Ticket, TraceSheet, VersionCell,
-  InsightBanner,
-  MetricStrip,
-  MotionProvider,
-  PrivacyEyeIcon,
-  Sparkline,
-  Squircle,
+  Tabs,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+  TextLink,
+  ThemeIcon,
+  ThemeToggle,
+  Ticket,
   Timeline,
   TimelineItem,
+  Tooltip,
+  TooltipProvider,
+  TraceSheet,
+  TrafficRing,
+  TrafficUsage,
+  VersionCell,
+  useBurst,
+  useConfirm,
   useMotionTier,
+  usePrompt,
+  useToast,
+  type ActionState,
+  type BouncyGroupItem,
 } from "@weir/ui";
 import { Sparkles } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -402,6 +454,7 @@ export function DevUiPage() {
         </div>
         <FormDemo />
         <MaterialDemos />
+        <Wave1BDemos />
     </div>
     </>
   );
@@ -474,6 +527,7 @@ function MaterialDemos() {
           name="样例 VPS"
           address={null}
           status={{ tone: "bad", text: "DNS 被污染" }}
+          headEnd={<StackedTags interactive={false} items={[{ label: "VLESS", tone: "info" }, { label: "REALITY", tone: "ok" }, "Hysteria2", "Trojan"]} maxVisible={2} />}
           cpu={22}
           traffic={{ percent: 84, text: "840 GB / 1 TB", caption: "周期流量" }}
           caption="CPU 22% · 2 个节点"
@@ -551,6 +605,12 @@ function MaterialDemos() {
             qr={<QRCodeSVG value="https://example.com/sub/demo-token" size={77} bgColor="transparent" fgColor="currentColor" title="样例订阅二维码" />}
             qrZoomTitle="样例扫码导入"
             qrMask={ticketMasked}
+            tools={
+              <ButtonGroup attached>
+                <Button type="button" size="xs" variant="outline" onClick={() => toast("导出 Clash 配置")}>Clash</Button>
+                <Button type="button" size="xs" variant="outline" onClick={() => toast("导出 Loon 配置")}>Loon</Button>
+              </ButtonGroup>
+            }
             footer={
               <Collapsible title="凭据明细">
                 <span className="text-fine text-[var(--weir-ink-2)]">VLESS · REALITY · 端口 443</span>
@@ -653,5 +713,298 @@ function FormDemo() {
         </div>
       </Form>
     </Demo>
+  );
+}
+
+const initialBouncyItems: BouncyGroupItem[] = [
+  { id: "d1", tone: "info", title: "Laya 起草完成：Tokyo-01 证书自动续签策略", description: "影响 1 台 VPS，可展开后确认或逐条清除。", meta: "2 分钟前" },
+  { id: "d2", tone: "warn", title: "节点端口 443 检测到高频探测", description: "建议切换至 REALITY 备用端口组。", meta: "8 分钟前" },
+  { id: "d3", tone: "ok", title: "订阅组「主力分流」已同步", description: "已推送至 3 个出口。", meta: "15 分钟前" },
+];
+
+function Wave1BDemos() {
+  const toast = useToast();
+  const tier = useMotionTier();
+  const [segH, setSegH] = useState<"all" | "online" | "warn">("all");
+  const [segV, setSegV] = useState<"overview" | "nodes" | "audit">("overview");
+  const [tabH, setTabH] = useState<string>("status");
+  const [tabV, setTabV] = useState<string>("basic");
+  const [asyncTabs, setAsyncTabs] = useState<string[]>(["a", "b"]);
+  const [actionState, setActionState] = useState<ActionState>("idle");
+  const [search, setSearch] = useState("VLESS");
+  const [menuAuto, setMenuAuto] = useState(true);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readTheme());
+  const [otpCode, setOtpCode] = useState("");
+  const [redeemCode, setRedeemCode] = useState("");
+  const [otpInvalid, setOtpInvalid] = useState(false);
+  const [slideBusy, setSlideBusy] = useState(false);
+  const [morphIdx, setMorphIdx] = useState(0);
+  const [beamOn, setBeamOn] = useState(true);
+  const [splitRatio, setSplitRatio] = useState(0.45);
+  const [bouncyItems, setBouncyItems] = useState<BouncyGroupItem[]>(initialBouncyItems);
+  const morphLabels = ["下次实测 30 秒", "正在探测出口…", "实测通过 · 142 ms", "状态未知"];
+
+  const runActionDemo = () => {
+    setActionState("busy");
+    setTimeout(() => setActionState("ok"), 700);
+    setTimeout(() => setActionState("idle"), 2100);
+  };
+
+  return (
+    <div className="grid gap-[var(--weir-space-4)] lg:grid-cols-2">
+      <Demo index={23} title="滑动指示条（Segmented & Tabs）" description="物理弹簧跟随激活项；支持 fullWidth、水平/垂直方向与异步挂载，lite 档直接切位。">
+        <div className="grid gap-[var(--weir-space-3)]">
+          <Segmented
+            aria-label="筛选节点"
+            value={segH}
+            onValueChange={setSegH}
+            fullWidth
+            options={[["all", "全部 12"], ["online", "在线 10"], ["warn", "需要注意 2"]] as const}
+          />
+          <div className="flex flex-wrap items-start gap-[var(--weir-space-4)]">
+            <Segmented
+              aria-label="垂直导航"
+              orientation="vertical"
+              size="sm"
+              value={segV}
+              onValueChange={setSegV}
+              options={[["overview", "运行概览"], ["nodes", "节点拓扑"], ["audit", "变更审计"]] as const}
+            />
+            <div className="min-w-0 flex-1">
+              <Tabs value={tabH} onValueChange={(v) => setTabH(String(v))}>
+                <TabsList aria-label="横向标签">
+                  <TabsTab value="status">实时状态</TabsTab>
+                  <TabsTab value="traffic">周期用量</TabsTab>
+                  {asyncTabs.map((id) => (
+                    <TabsTab key={id} value={id}>异步项 {id.toUpperCase()}</TabsTab>
+                  ))}
+                </TabsList>
+                <TabsPanel value="status"><p className="m-0 text-meta text-[var(--weir-ink-3)]">当前标签：{tabH}</p></TabsPanel>
+                <TabsPanel value="traffic"><p className="m-0 text-meta text-[var(--weir-ink-3)]">周期流量读数视图</p></TabsPanel>
+                {asyncTabs.map((id) => (
+                  <TabsPanel key={id} value={id}><p className="m-0 text-meta text-[var(--weir-ink-3)]">异步挂载面板 {id.toUpperCase()}</p></TabsPanel>
+                ))}
+              </Tabs>
+              <div className="mt-[var(--weir-gap-9)] flex flex-wrap gap-[var(--weir-gap-7)]">
+                <Button type="button" size="xs" variant="outline" onClick={() => setAsyncTabs((prev) => prev.includes("c") ? ["a", "b"] : [...prev, "c"])}>
+                  {asyncTabs.includes("c") ? "移除异步标签" : "挂载新标签 C"}
+                </Button>
+              </div>
+            </div>
+          </div>
+          <Tabs orientation="vertical" value={tabV} onValueChange={(v) => setTabV(String(v))}>
+            <TabsList aria-label="纵向标签">
+              <TabsTab value="basic">基础设置</TabsTab>
+              <TabsTab value="certs">证书轮换</TabsTab>
+            </TabsList>
+            <TabsPanel value="basic"><p className="m-0 text-meta text-[var(--weir-ink-3)]">纵向标签内容：基础设置</p></TabsPanel>
+            <TabsPanel value="certs"><p className="m-0 text-meta text-[var(--weir-ink-3)]">纵向标签内容：证书轮换</p></TabsPanel>
+          </Tabs>
+        </div>
+      </Demo>
+
+      <Demo index={24} title="按钮组、状态形变与搜索清除" description="ButtonGroup 边框贴合不裁焦点环；ActionButton 五态防跳宽；SearchInput 弹簧清除键。">
+        <div className="grid gap-[var(--weir-space-3)]">
+          <div className="flex flex-wrap items-center gap-[var(--weir-space-3)]">
+            <ActionButton variant="outline" state={actionState} onClick={runActionDemo}>测试下发</ActionButton>
+            <ButtonGroup aria-label="状态切换">
+              {(["idle", "busy", "ok", "warn", "error"] as const).map((s) => (
+                <Button key={s} size="xs" variant={actionState === s ? "secondary" : "outline"} onClick={() => setActionState(s)}>{s}</Button>
+              ))}
+            </ButtonGroup>
+          </div>
+          <SearchInput
+            aria-label="搜索节点"
+            placeholder="输入关键字试试一键清除…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onClear={() => setSearch("")}
+          />
+          <p className="m-0 text-meta text-[var(--weir-ink-3)]">当前检索词：{search || "（空）"}</p>
+        </div>
+      </Demo>
+
+      <Demo index={25} title="源点浮层、流态提示与主题扫光" description="Menu/Popover 在 full 档开启克制磨砂与源点弹入；Tooltip 同组快速切换带流态定位；ThemeToggle 支持 full 档扫光。">
+        <div className="flex flex-wrap items-center gap-[var(--weir-space-3)]">
+          <Menu>
+            <MenuTrigger render={<Button variant="outline" size="sm" />}>展开菜单</MenuTrigger>
+            <MenuContent align="start">
+              <MenuLabel>节点操作</MenuLabel>
+              <MenuGroup>
+                <MenuItem onClick={() => toast("已复制配置")}>复制配置 <MenuShortcut>⌘C</MenuShortcut></MenuItem>
+                <MenuCheckboxItem checked={menuAuto} onCheckedChange={setMenuAuto}>自动测速</MenuCheckboxItem>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuItem className="text-[var(--weir-bad-ink)]" onClick={() => toast("已停用", { tone: "warn" })}>停用节点</MenuItem>
+            </MenuContent>
+          </Menu>
+
+          <Popover>
+            <PopoverTrigger render={<Button variant="outline" size="sm" />}>气泡面板</PopoverTrigger>
+            <PopoverContent align="start">
+              <PopoverHeader>
+                <PopoverTitle>源点展开气泡</PopoverTitle>
+                <PopoverDescription>full 档带克制磨砂材质，balanced/lite 退为实底。</PopoverDescription>
+              </PopoverHeader>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-meta text-[var(--weir-ink-2)]">当前动效：{tier}</span>
+                <PopoverClose render={<Button size="xs" variant="outline" />}>关闭</PopoverClose>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <TooltipProvider delay={150} timeout={500}>
+            <ButtonGroup aria-label="提示组">
+              <Tooltip title="快捷刷新" shortcut="R" content="立即重测当前 VPS 连通性" side="top">
+                <Button size="sm" variant="outline">探测</Button>
+              </Tooltip>
+              <Tooltip title="同步凭据" shortcut="S" content="合并推送并更新所有授权节点" side="top">
+                <Button size="sm" variant="outline">同步</Button>
+              </Tooltip>
+              <Tooltip content="只读查看诊断摘要" side="top">
+                <Button size="sm" variant="outline">摘要</Button>
+              </Tooltip>
+            </ButtonGroup>
+          </TooltipProvider>
+
+          <ThemeToggle
+            mode={themeMode}
+            withLabel
+            onModeChange={setThemeMode}
+            applyTheme={(next) => {
+              try { localStorage.setItem("weir-theme", next); } catch {}
+              applyTheme(next);
+            }}
+          />
+          <span className="inline-flex items-center gap-1 text-meta text-[var(--weir-ink-3)]">
+            <ThemeIcon mode={themeMode} /> 单图标变形
+          </span>
+        </div>
+      </Demo>
+
+      <Demo index={26} title="防误触滑块与分段验证码" description="SlideToConfirm 支持拖拽回弹与方向键/长按确认；OtpInput 支持自动前进、整串粘贴与错误抖动清空。">
+        <div className="grid gap-[var(--weir-space-4)]">
+          <SlideToConfirm
+            tone="danger"
+            busy={slideBusy}
+            label="向右滑动确认重建内核"
+            onConfirm={() => {
+              setSlideBusy(true);
+              setTimeout(() => {
+                setSlideBusy(false);
+                toast("高危操作已确认执行", { tone: "ok" });
+              }, 800);
+            }}
+          />
+          <div className="grid gap-[var(--weir-gap-9)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-meta font-medium text-[var(--weir-ink-2)]">2FA / TOTP（6 位数字，输 000000 触发抖动清空）</span>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setOtpInvalid((v) => !v)}>触发错误抖动</Button>
+            </div>
+            <OtpInput
+              length={6}
+              groupSize={3}
+              mode="numeric"
+              value={otpCode}
+              invalid={otpInvalid}
+              clearOnInvalid
+              onValueChange={(v) => {
+                setOtpInvalid(false);
+                setOtpCode(v);
+              }}
+              onComplete={(v) => {
+                if (v === "000000") setOtpInvalid(true);
+                else toast(`已输入 6 位码：${v}`, { tone: "ok" });
+              }}
+            />
+            <span className="text-meta font-medium text-[var(--weir-ink-2)]">兑换码 / 配对码（8 位字母数字自动大写）</span>
+            <OtpInput
+              length={8}
+              groupSize={4}
+              mode="alphanumeric"
+              uppercase
+              value={redeemCode}
+              onValueChange={setRedeemCode}
+              onComplete={(v) => toast(`已识别配对码：${v}`, { tone: "info" })}
+            />
+          </div>
+        </div>
+      </Demo>
+
+      <Demo index={27} title="叠放标签、脉冲点阵与边框流光" description="StackedTags 节省行宽且不撑高行高；DotPulse 仅 full 档脉冲；BorderBeam 仅 full 档开启。">
+        <div className="grid gap-[var(--weir-space-4)]">
+          <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)] rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] px-[var(--weir-space-3)] py-[var(--weir-gap-9)]">
+            <span className="text-body font-medium">Tokyo-Edge-01</span>
+            <StackedTags
+              items={[
+                { label: "VLESS", tone: "info" },
+                { label: "REALITY", tone: "ok" },
+                { label: "IPv6", tone: "neutral" },
+                { label: "BBR", tone: "ok" },
+                "443",
+              ]}
+              maxVisible={3}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-[var(--weir-space-3)]">
+            <DotPulse label="Laya 正在核查规则" tone="accent" />
+            <div className="flex items-center gap-[var(--weir-gap-9)]">
+              <InlineMorph value={morphLabels[morphIdx]} className="text-body font-medium text-[var(--weir-ink)]" />
+              <Button type="button" size="xs" variant="outline" onClick={() => setMorphIdx((i) => (i + 1) % morphLabels.length)}>切换状态</Button>
+            </div>
+          </div>
+          <BorderBeam active={beamOn} tone="accent" radius="card">
+            <div className="flex items-center justify-between gap-[var(--weir-space-3)] rounded-[var(--weir-radius-card)] bg-[var(--weir-panel)] p-[var(--weir-space-3)]">
+              <div className="min-w-0">
+                <strong className="block text-body">BorderBeam 活动包裹器</strong>
+                <span className="text-meta text-[var(--weir-ink-3)]">full 档沿圆角缓行 1px 流光，balanced / lite 档静态显示。</span>
+              </div>
+              <Button type="button" size="xs" variant="outline" onClick={() => setBeamOn((v) => !v)}>{beamOn ? "停用" : "启用"}</Button>
+            </div>
+          </BorderBeam>
+        </div>
+      </Demo>
+
+      <Demo index={28} title="弹性分栏、文件选择器、提示栈与 404" description="ResizableSplit 极值阻尼与窄屏堆叠；FilePicker 磁性高亮；BouncyGroup 叠放展开；OrbitNotFound 轨道空状态。">
+        <div className="grid gap-[var(--weir-space-4)]">
+          <ResizableSplit
+            defaultRatio={0.45}
+            ratio={splitRatio}
+            onRatioChange={setSplitRatio}
+            collapseBelow={420}
+            className="rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-[var(--weir-gap-9)]"
+            first={
+              <div className="rounded-[var(--weir-radius-sm)] bg-[var(--weir-panel)] p-[var(--weir-space-3)]">
+                <strong className="text-meta">左栏 ({Math.round(splitRatio * 100)}%)</strong>
+                <p className="m-0 mt-1 text-fine text-[var(--weir-ink-3)]">双击分隔条复位，方向键步进。</p>
+              </div>
+            }
+            second={
+              <div className="rounded-[var(--weir-radius-sm)] bg-[var(--weir-panel)] p-[var(--weir-space-3)]">
+                <strong className="text-meta">右栏 ({Math.round((1 - splitRatio) * 100)}%)</strong>
+                <p className="m-0 mt-1 text-fine text-[var(--weir-ink-3)]">拖到极值再松手观察阻尼回弹。</p>
+              </div>
+            }
+          />
+          <FilePicker accept=".json,.pem,.txt" maxBytes={512 * 1024} onFile={(f) => toast(`已选中 ${f.name}`)} onError={(msg) => toast(msg, { tone: "bad" })} />
+          <BouncyGroup
+            title="待确认草稿叠放"
+            items={bouncyItems}
+            onDismiss={(id) => setBouncyItems((prev) => prev.filter((x) => x.id !== id))}
+            onDismissAll={() => setBouncyItems([])}
+            empty={
+              <div className="flex items-center justify-between rounded-[var(--weir-radius)] border border-dashed border-[var(--weir-line)] px-[var(--weir-space-3)] py-[var(--weir-gap-9)] text-meta text-[var(--weir-ink-3)]">
+                <span>已清空全部提示</span>
+                <Button type="button" size="xs" variant="outline" onClick={() => setBouncyItems(initialBouncyItems)}>恢复样例</Button>
+              </div>
+            }
+          />
+          <OrbitNotFound
+            action={<Button type="button" size="sm" onClick={() => toast("返回控制台概览")}>返回概览</Button>}
+            secondaryAction={<Button type="button" size="sm" variant="outline" onClick={() => toast("重试请求")}>重新加载</Button>}
+          />
+        </div>
+      </Demo>
+    </div>
   );
 }

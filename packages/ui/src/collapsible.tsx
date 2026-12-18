@@ -1,6 +1,5 @@
-// 折叠区：基于 @base-ui/react collapsible，替代原生 <details>。标题为强调色文字 + 旋转箭头，展开 / 收起按轻快弹簧过渡高度。
-// 高度过渡是规范里唯一允许的布局属性过渡：内容高度未知，只能按 Base UI 的 --collapsible-panel-height 展开（见 design.html#console-visual）。
-// section 用于功能分区，收起时保留状态摘要；inline 与 card 保持轻量入口和独立分块的用途。
+// 折叠区：基于 @base-ui/react collapsible，使用纯 CSS grid-template-rows: 0fr -> 1fr + 内部 overflow: hidden
+// 实现无跳变高度展开/收起；lite 档瞬切。section 用于功能分区，收起时保留状态摘要。
 import type { ReactNode } from "react";
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
 import { ChevronRight } from "lucide-react";
@@ -51,12 +50,11 @@ function Collapsible({
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Panel
         data-slot="collapsible-panel"
-        className={cn(
-          "h-[var(--collapsible-panel-height)] overflow-hidden transition-[height] duration-[var(--weir-spring-dur)] ease-[var(--weir-spring)] data-[ending-style]:h-0 data-[starting-style]:h-0",
-          panelClassName,
-        )}
+        className={cn("weir-collapsible-panel", panelClassName)}
       >
-        <div className={cn(variant === "section" ? "weir-collapsible-section-body" : variant === "card" ? "px-3 pb-3" : "pt-2")}>{children}</div>
+        <div className="weir-collapsible-inner">
+          <div className={cn(variant === "section" ? "weir-collapsible-section-body" : variant === "card" ? "px-3 pb-3" : "pt-2")}>{children}</div>
+        </div>
       </CollapsiblePrimitive.Panel>
     </CollapsiblePrimitive.Root>
   );

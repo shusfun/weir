@@ -1,4 +1,5 @@
 // 来源 codedthemes/uiable button；按设计稿改为：墨色胶囊主键、卡片底描边次键、透明键，按下缩到 0.97 并叠填充色（.weir-key），松手弹簧回弹。
+import type { ComponentProps, ReactNode } from "react";
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
 import { LoaderCircle } from "lucide-react";
@@ -56,23 +57,26 @@ function Button({
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { busy?: boolean; busyText?: string }) {
   const form = useFormContext();
   const iconOnly = typeof size === "string" && size.startsWith("icon");
+  const isBusy = Boolean(busy);
   const label =
     busy === undefined ? children : iconOnly ? (
       <span className="grid place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
-        <span className={cn("inline-flex", busy && "invisible")} aria-hidden={busy || undefined}>{children}</span>
-        {busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+        <span className="weir-button-layer" data-active={!isBusy} aria-hidden={isBusy || undefined}>{children}</span>
+        <span className="weir-button-layer" data-active={isBusy} aria-hidden={!isBusy || undefined}>
+          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        </span>
       </span>
     ) : (
       <span className="grid items-center justify-items-center gap-[inherit] [&>*]:col-start-1 [&>*]:row-start-1">
-        <span className={cn("inline-flex items-center gap-[inherit]", busy && "invisible")} aria-hidden={busy || undefined}>{children}</span>
-        {busy ? (
-          <span>{busyText}</span>
+        <span className="weir-button-layer" data-active={!isBusy} aria-hidden={isBusy || undefined}>{children}</span>
+        {isBusy ? (
+          <span className="weir-button-layer" data-active="true">{busyText}</span>
         ) : (
           <span className="weir-button-busy-sizer" data-busy-text={busyText} aria-hidden="true" />
         )}
       </span>
     );
-  const effectiveAriaLabel = iconOnly && busy ? busyText : ariaLabel;
+  const effectiveAriaLabel = iconOnly && isBusy ? busyText : ariaLabel;
   const button = (
     <ButtonPrimitive
       data-slot="button"
@@ -81,8 +85,8 @@ function Button({
       className={cn(buttonVariants({ variant, size, className }))}
       // 以链接等非 <button> 元素渲染时（render={<Link/>}）告知 Base UI，避免丢失按钮语义的警告
       nativeButton={nativeButton ?? !props.render}
-      disabled={disabled || busy || (props.type === "submit" && form?.busy)}
-      aria-busy={busy || undefined}
+      disabled={disabled || isBusy || (props.type === "submit" && form?.busy)}
+      aria-busy={isBusy || undefined}
       aria-label={effectiveAriaLabel}
       {...props}
       form={props.form ?? (props.type === "submit" ? form?.id : undefined)}
@@ -93,4 +97,33 @@ function Button({
   return iconOnly && props.title ? <Tooltip content={props.title} side="bottom">{button}</Tooltip> : button;
 }
 
-export { Button, buttonVariants };
+type ButtonGroupProps = ComponentProps<"div"> & {
+  orientation?: "horizontal" | "vertical";
+  attached?: boolean;
+  children: ReactNode;
+};
+
+// 按钮组：把同一语境的一组次要/工具按钮收拢并对齐，支持贴合描边（attached）或间距排布。
+function ButtonGroup({
+  orientation = "horizontal",
+  attached = true,
+  className,
+  children,
+  ...props
+}: ButtonGroupProps) {
+  return (
+    <div
+      role="group"
+      data-slot="button-group"
+      data-orientation={orientation}
+      data-attached={attached ? "true" : undefined}
+      className={cn("weir-button-group", !attached && "gap-[var(--weir-gap-5)]", className)}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+export { Button, ButtonGroup, buttonVariants };
+export type { ButtonGroupProps };

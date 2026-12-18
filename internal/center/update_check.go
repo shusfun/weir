@@ -150,6 +150,7 @@ func (s *Server) checkUpdates(parent context.Context, source string, done chan s
 	u.done = nil
 	close(done)
 	u.Unlock()
+	s.notifyConsole("update", "")
 }
 
 func (s *Server) queryUpdateReleases(ctx context.Context) (out []weirRelease, err error) {

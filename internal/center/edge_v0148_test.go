@@ -180,9 +180,11 @@ func TestEdgeV0148EdgeProbeSampleVantageHTTPStatusExclusionAndRetention(t *testi
 	db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(c2.Code).SetVantage(edgeprobesample.VantageCenter).
 		SetStage("transfer").SetBytes(400000).SetDurationMs(1000).SetOk(true).SetAt(now).ExecX(ctx)
 
-	// 15 天前过期样本应随锁会话同事务清理。
-	expired := db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(c1.Code).SetVantage(edgeprobesample.VantageLocalScout).
+	// 91 天前过期样本应跟随 DailyDays (90d) 随锁会话同事务清理；15 天前仍保留。
+	withinPolicy := db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(c1.Code).SetVantage(edgeprobesample.VantageLocalScout).
 		SetStage("transfer").SetOk(false).SetAt(now.Add(-15 * 24 * time.Hour)).SaveX(ctx)
+	expired := db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(c1.Code).SetVantage(edgeprobesample.VantageLocalScout).
+		SetStage("transfer").SetOk(false).SetAt(now.Add(-91 * 24 * time.Hour)).SaveX(ctx)
 
 	if err := s.MaterializeEdgeScores(ctx, now); err != nil {
 		t.Fatal(err)
@@ -210,6 +212,9 @@ func TestEdgeV0148EdgeProbeSampleVantageHTTPStatusExclusionAndRetention(t *testi
 	existsExpired, err := db.EdgeProbeSample.Query().Where(edgeprobesample.IDEQ(expired.ID)).Exist(ctx)
 	if err != nil || existsExpired {
 		t.Fatalf("expected expired EdgeProbeSample deleted (exist=%v err=%v)", existsExpired, err)
+	}
+	if existsWithin, e := db.EdgeProbeSample.Query().Where(edgeprobesample.IDEQ(withinPolicy.ID)).Exist(ctx); e != nil || !existsWithin {
+		t.Fatalf("expected 15d EdgeProbeSample preserved within 90d retention (exist=%v err=%v)", existsWithin, e)
 	}
 }
 

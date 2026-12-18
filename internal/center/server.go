@@ -364,6 +364,7 @@ func (s *Server) maintenance(ctx context.Context) {
 					note("automatic-protection-notify", s.retryProtectionNotifications(ctx, now))
 					note("reclaim-budgets", s.ReclaimStaleBudgets(ctx, now))
 					note("renew-certs", s.RenewCerts(ctx, now))
+					note("rollup-history", s.RollupHistory(ctx, now))
 					note("prune-samples", s.PruneSamples(ctx, now))
 					note("rollout-timeout", s.CheckRolloutTimeouts(ctx, now))
 					s.CheckReachabilityAll(ctx, now)

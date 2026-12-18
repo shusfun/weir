@@ -287,6 +287,7 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 	view["probe_why"] = probeWhy
 	view["subscription_coverage"] = r.subscriptionCoverage(n)
 	r.attachEdgeView(n, view)
+	r.attachRelayView(n, view)
 	return view
 }
 
@@ -493,9 +494,53 @@ func (r nodeViewReader) sourceExitView(id int) map[string]any {
 	return storedExitView(v)
 }
 
+func (r nodeViewReader) gateIsActive(gateID int) bool {
+	if gateID <= 0 {
+		return false
+	}
+	g, err := r.gate(gateID)
+	return err == nil && g != nil && g.Status == gate.StatusActive
+}
+
+func (r nodeViewReader) filterActiveReferences(ns []*ent.Node, cs []*ent.Chain, rs []*ent.Route) ([]*ent.Node, []*ent.Chain, []*ent.Route) {
+	outN := make([]*ent.Node, 0, len(ns))
+	for _, n := range ns {
+		if n == nil || !n.Enabled || !r.gateIsActive(n.GateID) {
+			continue
+		}
+		outN = append(outN, n)
+	}
+	outC := make([]*ent.Chain, 0, len(cs))
+	for _, ch := range cs {
+		if ch == nil || !ch.Enabled {
+			continue
+		}
+		entry, err := r.node(ch.EntryNodeID)
+		if err != nil || entry == nil || !entry.Enabled || !r.gateIsActive(entry.GateID) {
+			continue
+		}
+		outC = append(outC, ch)
+	}
+	outR := make([]*ent.Route, 0, len(rs))
+	for _, rt := range rs {
+		if rt == nil || !rt.Enabled || !r.gateIsActive(rt.GateID) {
+			continue
+		}
+		if rt.NodeID != nil {
+			n, err := r.node(*rt.NodeID)
+			if err != nil || n == nil || !n.Enabled {
+				continue
+			}
+		}
+		outR = append(outR, rt)
+	}
+	return outN, outC, outR
+}
+
 func (r nodeViewReader) references(id int) ([]*ent.Node, []*ent.Chain, []*ent.Route, error) {
 	if r.snapshot != nil {
-		return r.snapshot.refNodes[id], r.snapshot.refChains[id], r.snapshot.refRoutes[id], nil
+		ns, cs, rs := r.filterActiveReferences(r.snapshot.refNodes[id], r.snapshot.refChains[id], r.snapshot.refRoutes[id])
+		return ns, cs, rs, nil
 	}
 	db := r.server.Store.Ent
 	ns, err := db.Node.Query().Where(node.ExitIDEQ(id)).Order(ent.Asc(node.FieldID)).All(r.ctx)
@@ -507,7 +552,107 @@ func (r nodeViewReader) references(id int) ([]*ent.Node, []*ent.Chain, []*ent.Ro
 		return nil, nil, nil, err
 	}
 	rs, err := db.Route.Query().Where(route.ExitIDEQ(id)).Order(ent.Asc(route.FieldID)).All(r.ctx)
-	return ns, cs, rs, err
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fns, fcs, frs := r.filterActiveReferences(ns, cs, rs)
+	return fns, fcs, frs, nil
+}
+
+func (r nodeViewReader) relayExits(nodeID int) ([]*ent.Exit, error) {
+	if r.snapshot != nil {
+		return r.snapshot.relayExitsByNode[nodeID], nil
+	}
+	return r.server.Store.Ent.Exit.Query().
+		Where(entexit.KindEQ(entexit.KindNode), entexit.ExitNodeIDEQ(nodeID)).
+		Order(ent.Asc(entexit.FieldID)).
+		All(r.ctx)
+}
+
+func (r nodeViewReader) attachRelayView(n *ent.Node, view gin.H) {
+	relayExits, err := r.relayExits(n.ID)
+	if err != nil {
+		return
+	}
+	if !isRelayNode(n) && len(relayExits) == 0 {
+		return
+	}
+	var sharedExit *ent.Exit
+	refs := []gin.H{}
+	for _, ex := range relayExits {
+		if ex.OwnerUserID == nil && sharedExit == nil {
+			sharedExit = ex
+		}
+		ns, cs, rs, refErr := r.references(ex.ID)
+		if refErr != nil {
+			continue
+		}
+		for _, entry := range ns {
+			eg, _ := r.gate(entry.GateID)
+			gateName := ""
+			if eg != nil {
+				gateName = eg.Name
+			}
+			refs = append(refs, gin.H{
+				"type":        "node",
+				"node_id":     entry.ID,
+				"node_name":   entry.Name,
+				"gate_id":     entry.GateID,
+				"gate_name":   gateName,
+				"gate_online": eg != nil && gateOnline(eg),
+			})
+		}
+		for _, ch := range cs {
+			entry, nErr := r.node(ch.EntryNodeID)
+			if nErr != nil || entry == nil {
+				continue
+			}
+			eg, _ := r.gate(entry.GateID)
+			gateName := ""
+			if eg != nil {
+				gateName = eg.Name
+			}
+			refs = append(refs, gin.H{
+				"type":        "chain",
+				"chain_id":    ch.ID,
+				"chain_name":  ch.Name,
+				"node_id":     entry.ID,
+				"node_name":   entry.Name,
+				"gate_id":     entry.GateID,
+				"gate_name":   gateName,
+				"gate_online": eg != nil && gateOnline(eg),
+			})
+		}
+		for _, rt := range rs {
+			eg, _ := r.gate(rt.GateID)
+			gateName := ""
+			if eg != nil {
+				gateName = eg.Name
+			}
+			item := gin.H{
+				"type":        "route",
+				"route_id":    rt.ID,
+				"gate_id":     rt.GateID,
+				"gate_name":   gateName,
+				"gate_online": eg != nil && gateOnline(eg),
+			}
+			if rt.NodeID != nil {
+				if entry, nErr := r.node(*rt.NodeID); nErr == nil && entry != nil {
+					item["node_id"] = entry.ID
+					item["node_name"] = entry.Name
+				}
+			}
+			refs = append(refs, item)
+		}
+	}
+	view["relay_refs"] = refs
+	if sharedExit != nil {
+		view["relay_exit_id"] = sharedExit.ID
+		view["relay_remark"] = sharedExit.Remark
+	} else {
+		view["relay_exit_id"] = (*int)(nil)
+		view["relay_remark"] = (*string)(nil)
+	}
 }
 
 func (r nodeViewReader) exitForNode(e *ent.Exit, gateID int) gin.H {
@@ -681,9 +826,10 @@ type nodeViewSnapshot struct {
 	exits          map[int]*ent.Exit
 	certificates   map[int]*ent.Certificate
 	bindings       map[[2]int]*ent.ExitBinding
-	refNodes       map[int][]*ent.Node
-	refChains      map[int][]*ent.Chain
-	refRoutes      map[int][]*ent.Route
+	refNodes         map[int][]*ent.Node
+	refChains        map[int][]*ent.Chain
+	refRoutes        map[int][]*ent.Route
+	relayExitsByNode map[int][]*ent.Exit
 	routesByGate   map[int][]*ent.Route
 	uot            map[string]*uotEndpoint
 	uotCaps        map[int]nodeUoTCapability
@@ -776,6 +922,7 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 		nodes: indexNodeViewRows(items, func(n *ent.Node) int { return n.ID }),
 		exits: map[int]*ent.Exit{}, bindings: map[[2]int]*ent.ExitBinding{},
 		refNodes: map[int][]*ent.Node{}, refChains: map[int][]*ent.Chain{}, refRoutes: map[int][]*ent.Route{},
+		relayExitsByNode: map[int][]*ent.Exit{},
 		routesByGate: map[int][]*ent.Route{}, uot: map[string]*uotEndpoint{}, uotCaps: map[int]nodeUoTCapability{},
 		exitBaseCache: map[int]gin.H{}, exitPlaces: map[int]geoPlace{}, geoCache: map[string]geoPlace{}, sourceConfigs: map[[2]int]nodeFingerprint{},
 	}
@@ -787,6 +934,37 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 			relayGateIDs = append(relayGateIDs, n.GateID)
 		}
 	}
+	relayNodeIDs := dedupeSortedInts(nodeIDs)
+	baseExitIDs := dedupeSortedInts(rootExitIDs)
+	depth0Exits, rErr := nodeViewMapEither(baseExitIDs, relayNodeIDs, func(exitIDs, targetNodeIDs []int) ([]*ent.Exit, error) {
+		var preds []predicate.Exit
+		if len(exitIDs) > 0 {
+			preds = append(preds, entexit.IDIn(exitIDs...))
+		}
+		if len(targetNodeIDs) > 0 {
+			preds = append(preds, entexit.And(entexit.KindEQ(entexit.KindNode), entexit.ExitNodeIDIn(targetNodeIDs...)))
+		}
+		return db.Exit.Query().Where(entexit.Or(preds...)).Order(ent.Asc(entexit.FieldID)).All(ctx)
+	}, func(e *ent.Exit) int { return e.ID })
+	if rErr != nil {
+		return nil, fmt.Errorf("节点出口: %w", rErr)
+	}
+	nodeIDSet := make(map[int]bool, len(nodeIDs))
+	for _, id := range nodeIDs {
+		nodeIDSet[id] = true
+	}
+	depth0List := make([]*ent.Exit, 0, len(depth0Exits))
+	for _, ex := range depth0Exits {
+		depth0List = append(depth0List, ex)
+		d.exits[ex.ID] = ex
+		if ex.Kind == entexit.KindNode && ex.ExitNodeID != nil && nodeIDSet[*ex.ExitNodeID] {
+			d.relayExitsByNode[*ex.ExitNodeID] = append(d.relayExitsByNode[*ex.ExitNodeID], ex)
+			rootExitIDs = append(rootExitIDs, ex.ID)
+		}
+	}
+	for _, list := range d.relayExitsByNode {
+		slices.SortFunc(list, func(a, b *ent.Exit) int { return a.ID - b.ID })
+	}
 	rootExitIDs = dedupeSortedInts(rootExitIDs)
 	var err error
 	d.credentials, err = s.readNodeCredentials(ctx, items, rootExitIDs)
@@ -794,7 +972,7 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 		return nil, fmt.Errorf("节点凭据或链式代理: %w", err)
 	}
 	entryNodes := d.indexChainReferences(rootExitIDs)
-	uotKeys, err := d.readExitPaths(ctx, db, rootExitIDs, entryNodes)
+	uotKeys, err := d.readExitPaths(ctx, db, rootExitIDs, depth0List, entryNodes)
 	if err != nil {
 		return nil, fmt.Errorf("出口路径: %w", err)
 	}
@@ -886,17 +1064,26 @@ func (d *nodeViewSnapshot) indexChainReferences(exits []int) []int {
 
 // Walk desired paths for fingerprints and locations, and applied paths for UDP.
 // The three consumers cap their traversal at eight links (nine entities).
-func (d *nodeViewSnapshot) readExitPaths(ctx context.Context, db *ent.Client, rootExitIDs, entryNodes []int) ([]string, error) {
+func (d *nodeViewSnapshot) readExitPaths(ctx context.Context, db *ent.Client, rootExitIDs []int, depth0Exits []*ent.Exit, entryNodes []int) ([]string, error) {
 	seenExits, seenNodes, seenRouteGates := map[int]bool{}, map[int]bool{}, map[int]bool{}
 	var keys []string
 	exitIDs := rootExitIDs
 	for depth := 0; depth <= 8 && (len(exitIDs) != 0 || len(entryNodes) != 0); depth++ {
 		exitIDs = markNodeViewIDs(seenExits, exitIDs)
-		exits, err := nodeViewRows(exitIDs, func(ids []int) ([]*ent.Exit, error) {
-			return db.Exit.Query().Where(entexit.IDIn(ids...)).All(ctx)
-		})
-		if err != nil {
-			return nil, err
+		var exits []*ent.Exit
+		var err error
+		if depth == 0 {
+			exits = depth0Exits
+			for _, e := range exits {
+				seenExits[e.ID] = true
+			}
+		} else {
+			exits, err = nodeViewRows(exitIDs, func(ids []int) ([]*ent.Exit, error) {
+				return db.Exit.Query().Where(entexit.IDIn(ids...)).All(ctx)
+			})
+			if err != nil {
+				return nil, err
+			}
 		}
 		bindingIDs := exitIDs
 		if depth > 0 {

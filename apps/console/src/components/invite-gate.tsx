@@ -6,7 +6,7 @@ import { hasUnsavedChanges, useUnsavedChanges } from "../lib/dirty";
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "../lib/query";
 import {
-  Button, CodeBlock, Collapsible, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, Input, Notice, PasswordInput, Segmented, Step, Steps,
+  Button, CodeBlock, Collapsible, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotPulse, Field, FilePicker, Form, InlineMorph, Input, Notice, PasswordInput, Segmented, Step, Steps,
   SwitchField, SwitchGroup, Textarea, useConfirm,
 } from "@weir/ui";
 import { ShieldCheck } from "lucide-react";
@@ -17,7 +17,7 @@ import { field, useConsoleContext } from "../lib/console-context";
 import { objectHref } from "../lib/objects";
 import { JobByID, type Job } from "./job";
 import { useTick, WaitText } from "./wait";
-import { pollingNote, useLive } from "../lib/live";
+import { liveRefetch, pollingNote, useLive } from "../lib/live";
 import { formatHost, maskSensitiveText, maskURLHost, usePrivacy } from "../lib/privacy";
 import type { GateRole } from "../lib/models";
 
@@ -376,7 +376,7 @@ function PairingProgress({
   const q = useQuery({
     queryKey: ["pairing", digest],
     queryFn: () => api("/admin/gates/pairing/" + digest) as Promise<Pairing>,
-    refetchInterval: (query) => (["online", "expired", "removed"].includes(query.state.data?.state ?? "") ? false : live ? 30_000 : 3000),
+    refetchInterval: (query) => (["online", "expired", "removed"].includes(query.state.data?.state ?? "") ? false : liveRefetch(3000, 60_000)),
   });
   const st = q.data?.state;
   useTick(st !== "online" && st !== "expired" && st !== "removed");
@@ -404,10 +404,15 @@ function PairingProgress({
     );
   if (st === "expired") return <Notice tone="warn" role="status">这条命令已过期或已经用掉，没有配出设备。点「重新生成」换一条。</Notice>;
   if (st === "removed") return <Notice tone="warn" role="status">配出的设备已被删除。</Notice>;
-  const text = st === "paired" ? `已配对「${q.data?.name}」，等它第一次心跳 · 已等 ${secs} 秒${note}` : `等待在目标设备上执行命令 · 已等 ${secs} 秒${note}`;
+  const labelPrefix = st === "paired" ? `已配对「${q.data?.name}」，等它第一次心跳` : "等待在目标设备上执行命令";
   return (
     <Notice role="status">
-      <span className="tabular-nums">{text}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <DotPulse tone="accent" label={labelPrefix} />
+        <span className="tabular-nums text-meta text-[var(--weir-ink-2)]">
+          已等 <InlineMorph value={secs} /> 秒{note}
+        </span>
+      </div>
       {st !== "paired" && secs >= 120 && origin && (
         <small className="mt-1 block">还没有配对：在设备上运行 <code>curl -sS {maskURLHost(origin, masked)}/healthz</code>，确认它能用 HTTPS 连到中心（防火墙、DNS、证书）；连不上中心时这里不会有任何变化。</small>
       )}

@@ -225,6 +225,54 @@ func (f GateActionFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, 
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GateActionMutation", m)
 }
 
+// The GateArchiveFunc type is an adapter to allow the use of ordinary
+// function as GateArchive mutator.
+type GateArchiveFunc func(context.Context, *ent.GateArchiveMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f GateArchiveFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.GateArchiveMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GateArchiveMutation", m)
+}
+
+// The GateDailyRollupFunc type is an adapter to allow the use of ordinary
+// function as GateDailyRollup mutator.
+type GateDailyRollupFunc func(context.Context, *ent.GateDailyRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f GateDailyRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.GateDailyRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GateDailyRollupMutation", m)
+}
+
+// The GateEventRecordFunc type is an adapter to allow the use of ordinary
+// function as GateEventRecord mutator.
+type GateEventRecordFunc func(context.Context, *ent.GateEventRecordMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f GateEventRecordFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.GateEventRecordMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GateEventRecordMutation", m)
+}
+
+// The GateHourlyRollupFunc type is an adapter to allow the use of ordinary
+// function as GateHourlyRollup mutator.
+type GateHourlyRollupFunc func(context.Context, *ent.GateHourlyRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f GateHourlyRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.GateHourlyRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GateHourlyRollupMutation", m)
+}
+
 // The KVFunc type is an adapter to allow the use of ordinary
 // function as KV mutator.
 type KVFunc func(context.Context, *ent.KVMutation) (ent.Value, error)
@@ -273,6 +321,18 @@ func (f NodeFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error)
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.NodeMutation", m)
 }
 
+// The NodeProbeHistoryFunc type is an adapter to allow the use of ordinary
+// function as NodeProbeHistory mutator.
+type NodeProbeHistoryFunc func(context.Context, *ent.NodeProbeHistoryMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f NodeProbeHistoryFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.NodeProbeHistoryMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.NodeProbeHistoryMutation", m)
+}
+
 // The PasskeyFunc type is an adapter to allow the use of ordinary
 // function as Passkey mutator.
 type PasskeyFunc func(context.Context, *ent.PasskeyMutation) (ent.Value, error)
@@ -295,6 +355,30 @@ func (f ProxyGroupVersionFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ProxyGroupVersionMutation", m)
+}
+
+// The RateDailyRollupFunc type is an adapter to allow the use of ordinary
+// function as RateDailyRollup mutator.
+type RateDailyRollupFunc func(context.Context, *ent.RateDailyRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RateDailyRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RateDailyRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RateDailyRollupMutation", m)
+}
+
+// The RateHourlyRollupFunc type is an adapter to allow the use of ordinary
+// function as RateHourlyRollup mutator.
+type RateHourlyRollupFunc func(context.Context, *ent.RateHourlyRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RateHourlyRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RateHourlyRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RateHourlyRollupMutation", m)
 }
 
 // The RateSampleFunc type is an adapter to allow the use of ordinary

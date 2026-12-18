@@ -1,13 +1,14 @@
 import { Notice, SectionHeader, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
 import { api } from "../api";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { bytes, date } from "../lib/models";
 import { ObjectLink } from "./object-link";
 import { State } from "./feedback";
 
 interface UsageRank { user_id: number; node_id: number; chain_id: number; bytes: number; observed_at: string }
 export function UsageRanking({ path, byUser = false }: { path: string; byUser?: boolean }) {
-  const q = useQuery({ queryKey: ["usage-ranking", path], queryFn: () => api(path) as Promise<{items: UsageRank[]; reason: string}>, refetchInterval: 30000 });
+  const rankInterval = useLiveRefetch(30_000, 120_000);
+  const q = useQuery({ queryKey: ["usage-ranking", path], queryFn: () => api(path) as Promise<{items: UsageRank[]; reason: string}>, refetchInterval: rankInterval });
   return <section className="stack"><SectionHeader flush title="近 30 天已观测用量" />
     {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : <>
       <Notice>{q.data.reason}</Notice>

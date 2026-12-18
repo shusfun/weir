@@ -1,11 +1,12 @@
 // Weir 轻提示：操作结果的短暂反馈。错误与需要核对的结果仍在页面内常驻显示。
-// 抬高面板、圆角 12，从下方按轻快弹簧升起并淡入，退场只淡出。
+// 多条提醒堆叠与微涟漪入场/收起动效；严格保留 --weir-toast-bottom / --weir-toast-right 避让 dsh 浮窗。
 import { Toast } from "@base-ui/react/toast";
 import { XIcon } from "lucide-react";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, type CSSProperties, type ReactNode } from "react";
 import { cn } from "cn";
 import { StatusLamp, type LampTone } from "./lamp";
 import { CheckMark } from "./check-mark";
+import { useMotionTier } from "./motion-tier";
 
 function ToastViewport({
   formatText,
@@ -15,6 +16,7 @@ function ToastViewport({
   className?: string;
 }) {
   const { toasts } = Toast.useToastManager();
+  const tier = useMotionTier();
   return (
     <Toast.Portal>
       <Toast.Viewport
@@ -24,14 +26,17 @@ function ToastViewport({
           className,
         )}
       >
-        {toasts.map((toast) => {
+        {toasts.map((toast, idx) => {
           const title = typeof toast.title === "string" && formatText ? formatText(toast.title) : toast.title;
           const description = typeof toast.description === "string" && formatText ? formatText(toast.description) : toast.description;
+          const depth = Math.max(0, toasts.length - 1 - idx);
+          const scale = tier === "lite" ? 1 : Math.max(0.94, 1 - depth * 0.025);
           return (
             <Toast.Root
               key={toast.id}
               toast={toast}
-              className="flex items-start gap-[var(--weir-gap-13)] rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-[var(--weir-raised)] py-[var(--weir-gap-13)] pr-[var(--weir-gap-9)] pl-[var(--weir-gap-17)] shadow-[0_7px_27px_-7px_var(--weir-shade-strong)] [transition:opacity_var(--weir-mid)_var(--weir-ease),translate_var(--weir-spring-dur)_var(--weir-spring)] data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
+              style={{ "--weir-toast-depth": depth, scale: String(scale) } as CSSProperties}
+              className="weir-toast-root weir-overlay-glass flex items-start gap-[var(--weir-gap-13)] rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-[var(--weir-raised)] py-[var(--weir-gap-13)] pr-[var(--weir-gap-9)] pl-[var(--weir-gap-17)] shadow-[0_7px_27px_-7px_var(--weir-shade-strong)] hover:!scale-100"
             >
               {/* 成功提示：圈和对勾依次画出；其他语气仍用指示灯 */}
               {toast.type === "ok" ? (

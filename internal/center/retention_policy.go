@@ -16,11 +16,11 @@ import (
 const retentionPolicyKey = "retention-policy"
 
 func defaultRetentionPolicy() contracts.RetentionPolicy {
-	return contracts.RetentionPolicy{ObservationDays: 14, TaskDays: 14, LayaDays: 14, SampleHours: 25, PullDays: 30, AuditDays: 0, MaxRecords: 1_000_000}
+	return contracts.RetentionPolicy{ObservationDays: 14, TaskDays: 14, LayaDays: 14, DetailDays: 7, HourlyDays: 30, DailyDays: 90, PullDays: 30, AuditDays: 0, MaxRecords: 1_000_000}
 }
 
 func validateRetentionPolicy(p contracts.RetentionPolicy) error {
-	if p.ObservationDays < 1 || p.ObservationDays > 90 || p.TaskDays < 1 || p.TaskDays > 90 || p.LayaDays < 1 || p.LayaDays > 90 || p.SampleHours < 25 || p.SampleHours > 2160 || p.PullDays < 30 || p.PullDays > 90 || p.AuditDays != 0 && (p.AuditDays < 30 || p.AuditDays > 3650) || p.MaxRecords < 100 || p.MaxRecords > 1_000_000 {
+	if p.ObservationDays < 1 || p.ObservationDays > 90 || p.TaskDays < 1 || p.TaskDays > 90 || p.LayaDays < 1 || p.LayaDays > 90 || p.DetailDays < 1 || p.DetailDays > 30 || p.HourlyDays < 7 || p.HourlyDays > 90 || p.HourlyDays < p.DetailDays || p.DailyDays < 30 || p.DailyDays > 90 || p.DailyDays < p.HourlyDays || p.PullDays < 30 || p.PullDays > 90 || p.AuditDays != 0 && (p.AuditDays < 30 || p.AuditDays > 3650) || p.MaxRecords < 100 || p.MaxRecords > 1_000_000 {
 		return errors.New("invalid retention policy limits")
 	}
 	return nil
@@ -103,6 +103,7 @@ func (s *Server) retentionPolicyRoutes(admin *gin.RouterGroup) {
 		}
 		raw, _ := json.Marshal(req.Policy)
 		req.Revision = digest(string(raw))
+		s.notifyConsole("retention", "")
 		c.JSON(200, req)
 	})
 }

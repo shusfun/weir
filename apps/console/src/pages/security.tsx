@@ -6,7 +6,11 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   Badge,
   CodeBlock,
+  Field as UIField,
+  InlineMorph,
+  Input,
   Notice,
+  OtpInput,
   PageHeader,
   PageState,
   SectionHeader,
@@ -73,6 +77,7 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
   const [action, setAction] = useState<Action | null>(null),
     [password, setPassword] = useState(""),
     [code, setCode] = useState(""),
+    [useRecovery, setUseRecovery] = useState(false),
     [next, setNext] = useState(""),
     [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false),
@@ -96,6 +101,7 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
   function clearInputs() {
     setPassword("");
     setCode("");
+    setUseRecovery(false);
     setNext("");
     setRepeat("");
   }
@@ -284,14 +290,19 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
                       <CodeBlock>{enrollment.secret}</CodeBlock>
                     </div>
                   </div>
-                  <TextField
-                    name={id + "confirm-code"}
-                    label="身份验证器动态码"
-                    required
-                    value={code}
-                    onChange={setCode}
-                    autoComplete="one-time-code"
-                  />
+                  <UIField label="身份验证器动态码" name="code" htmlFor={id + "confirm-code"}>
+                    <OtpInput
+                      id={id + "confirm-code"}
+                      length={6}
+                      mode="numeric"
+                      groupSize={3}
+                      autoFocus
+                      invalid={Boolean(errors?.code)}
+                      focusFirstOnInvalid
+                      value={code}
+                      onValueChange={setCode}
+                    />
+                  </UIField>
                 </>
               ) : (
                 <>
@@ -306,15 +317,45 @@ export function SecurityPage({ loginRequired }: { loginRequired: () => void }) {
                     autoComplete="current-password"
                   />
                   {account.data?.totp_enrolled && (
-                    <TextField
-                      name={id + "code"}
-                      field="code"
-                      label="二次验证码 / 恢复码"
-                      required
-                      value={code}
-                      onChange={setCode}
-                      autoComplete="one-time-code"
-                    />
+                    <UIField
+                      label={useRecovery ? "恢复码" : "二次验证码"}
+                      name="code"
+                      htmlFor={id + "code"}
+                      hint={
+                        <button
+                          type="button"
+                          className="weir-link text-meta"
+                          onClick={() => {
+                            setUseRecovery((v) => !v);
+                            setCode("");
+                          }}
+                        >
+                          {useRecovery ? "改用 6 位验证器动态码" : "丢失验证器？改用恢复码"}
+                        </button>
+                      }
+                    >
+                      {useRecovery ? (
+                        <Input
+                          id={id + "code"}
+                          autoComplete="one-time-code"
+                          required
+                          placeholder="输入 16 位一次性恢复码"
+                          value={code}
+                          onChange={(e) => setCode(e.target.value.trim())}
+                        />
+                      ) : (
+                        <OtpInput
+                          id={id + "code"}
+                          length={6}
+                          mode="numeric"
+                          groupSize={3}
+                          invalid={Boolean(errors?.code)}
+                          focusFirstOnInvalid
+                          value={code}
+                          onValueChange={setCode}
+                        />
+                      )}
+                    </UIField>
                   )}
                   {action === "password" && (
                     <>

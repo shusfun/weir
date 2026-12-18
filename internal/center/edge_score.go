@@ -814,7 +814,11 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 	nowHour := nowUTC.Truncate(time.Hour)
 	windowStart := nowHour.Add(-23 * time.Hour)
 	probeWindowStart := nowUTC.Add(-24 * time.Hour)
-	retentionCutoff := nowHour.Add(-time.Duration(th.RollupRetentionDays) * 24 * time.Hour)
+	retention, err := s.retentionPolicy(subCtx)
+	if err != nil {
+		return err
+	}
+	retentionCutoff := nowHour.AddDate(0, 0, -retention.Policy.DailyDays)
 
 	pools, err := s.Store.Ent.EdgePool.Query().All(subCtx)
 	if err != nil {
@@ -1531,14 +1535,33 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		}
 	}
 
-	if _, err := tx.EdgeObsRollup.Delete().Where(edgeobsrollup.HourAtLT(retentionCutoff)).Exec(subCtx); err != nil {
+	batch := s.Config.Store.Maintenance.Effective().RecordBatch
+	rollupIDs, err := tx.EdgeObsRollup.Query().Where(edgeobsrollup.HourAtLT(retentionCutoff)).Order(ent.Asc(edgeobsrollup.FieldID)).Limit(batch).IDs(subCtx)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.EdgeBucketUser.Delete().Where(edgebucketuser.HourAtLT(retentionCutoff)).Exec(subCtx); err != nil {
+	if len(rollupIDs) > 0 {
+		if _, err = tx.EdgeObsRollup.Delete().Where(edgeobsrollup.IDIn(rollupIDs...), edgeobsrollup.HourAtLT(retentionCutoff)).Exec(subCtx); err != nil {
+			return err
+		}
+	}
+	userIDs, err := tx.EdgeBucketUser.Query().Where(edgebucketuser.HourAtLT(retentionCutoff)).Order(ent.Asc(edgebucketuser.FieldID)).Limit(batch).IDs(subCtx)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.EdgeProbeSample.Delete().Where(edgeprobesample.AtLT(retentionCutoff)).Exec(subCtx); err != nil {
+	if len(userIDs) > 0 {
+		if _, err = tx.EdgeBucketUser.Delete().Where(edgebucketuser.IDIn(userIDs...), edgebucketuser.HourAtLT(retentionCutoff)).Exec(subCtx); err != nil {
+			return err
+		}
+	}
+	probeIDs, err := tx.EdgeProbeSample.Query().Where(edgeprobesample.AtLT(retentionCutoff)).Order(ent.Asc(edgeprobesample.FieldID)).Limit(batch).IDs(subCtx)
+	if err != nil {
 		return err
+	}
+	if len(probeIDs) > 0 {
+		if _, err = tx.EdgeProbeSample.Delete().Where(edgeprobesample.IDIn(probeIDs...), edgeprobesample.AtLT(retentionCutoff)).Exec(subCtx); err != nil {
+			return err
+		}
 	}
 
 	if err := subCtx.Err(); err != nil {

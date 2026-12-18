@@ -50,6 +50,14 @@ type Tx struct {
 	Gate *GateClient
 	// GateAction is the client for interacting with the GateAction builders.
 	GateAction *GateActionClient
+	// GateArchive is the client for interacting with the GateArchive builders.
+	GateArchive *GateArchiveClient
+	// GateDailyRollup is the client for interacting with the GateDailyRollup builders.
+	GateDailyRollup *GateDailyRollupClient
+	// GateEventRecord is the client for interacting with the GateEventRecord builders.
+	GateEventRecord *GateEventRecordClient
+	// GateHourlyRollup is the client for interacting with the GateHourlyRollup builders.
+	GateHourlyRollup *GateHourlyRollupClient
 	// KV is the client for interacting with the KV builders.
 	KV *KVClient
 	// KernelDriver is the client for interacting with the KernelDriver builders.
@@ -58,10 +66,16 @@ type Tx struct {
 	Link *LinkClient
 	// Node is the client for interacting with the Node builders.
 	Node *NodeClient
+	// NodeProbeHistory is the client for interacting with the NodeProbeHistory builders.
+	NodeProbeHistory *NodeProbeHistoryClient
 	// Passkey is the client for interacting with the Passkey builders.
 	Passkey *PasskeyClient
 	// ProxyGroupVersion is the client for interacting with the ProxyGroupVersion builders.
 	ProxyGroupVersion *ProxyGroupVersionClient
+	// RateDailyRollup is the client for interacting with the RateDailyRollup builders.
+	RateDailyRollup *RateDailyRollupClient
+	// RateHourlyRollup is the client for interacting with the RateHourlyRollup builders.
+	RateHourlyRollup *RateHourlyRollupClient
 	// RateSample is the client for interacting with the RateSample builders.
 	RateSample *RateSampleClient
 	// RecoveryCode is the client for interacting with the RecoveryCode builders.
@@ -249,12 +263,19 @@ func (tx *Tx) init() {
 	tx.ExitBinding = NewExitBindingClient(tx.config)
 	tx.Gate = NewGateClient(tx.config)
 	tx.GateAction = NewGateActionClient(tx.config)
+	tx.GateArchive = NewGateArchiveClient(tx.config)
+	tx.GateDailyRollup = NewGateDailyRollupClient(tx.config)
+	tx.GateEventRecord = NewGateEventRecordClient(tx.config)
+	tx.GateHourlyRollup = NewGateHourlyRollupClient(tx.config)
 	tx.KV = NewKVClient(tx.config)
 	tx.KernelDriver = NewKernelDriverClient(tx.config)
 	tx.Link = NewLinkClient(tx.config)
 	tx.Node = NewNodeClient(tx.config)
+	tx.NodeProbeHistory = NewNodeProbeHistoryClient(tx.config)
 	tx.Passkey = NewPasskeyClient(tx.config)
 	tx.ProxyGroupVersion = NewProxyGroupVersionClient(tx.config)
+	tx.RateDailyRollup = NewRateDailyRollupClient(tx.config)
+	tx.RateHourlyRollup = NewRateHourlyRollupClient(tx.config)
 	tx.RateSample = NewRateSampleClient(tx.config)
 	tx.RecoveryCode = NewRecoveryCodeClient(tx.config)
 	tx.Resource = NewResourceClient(tx.config)

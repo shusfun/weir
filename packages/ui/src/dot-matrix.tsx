@@ -1,7 +1,9 @@
 // 点阵：DotMatrix 用固定格数表示负载或额度，缺数据整块显示「未知」，不涂成 0。
 // DotCrowd 是集合页群像：一个成员一个点，悬停说出是谁，点击交给调用方去定位列表行。
+// DotPulse 是克制的点阵思考/生成脉冲（交互参考 LeiBox 思考步骤粒子变形，实现为自写），仅 full 档律动，balanced/lite 退化为静态点阵加状态文字。
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "cn";
+import { useMotionTier } from "./motion-tier";
 
 type DotTone = "accent" | "ok" | "warn" | "bad" | "off" | "unknown";
 
@@ -89,5 +91,45 @@ function DotCrowd({
   );
 }
 
-export { DotMatrix, DotCrowd };
-export type { DotTone, CrowdTone };
+type DotPulseProps = {
+  label?: ReactNode;
+  tone?: "accent" | "ok" | "warn" | "bad" | "neutral";
+  dots?: number;
+  active?: boolean;
+  className?: string;
+};
+
+function DotPulse({
+  label,
+  tone = "accent",
+  dots = 5,
+  active = true,
+  className,
+}: DotPulseProps) {
+  const tier = useMotionTier();
+  const animate = active && tier === "full";
+  const shownLabel = label ?? (tier !== "full" && active ? "处理中…" : undefined);
+
+  return (
+    <span
+      data-slot="dot-pulse"
+      data-tone={tone}
+      data-active={animate ? "true" : undefined}
+      role="status"
+      aria-live="polite"
+      className={cn("weir-dot-pulse", className)}
+    >
+      <span className="weir-dot-pulse-dots" aria-hidden>
+        {Array.from({ length: dots }, (_, i) => (
+          <span key={i} className="weir-dot-pulse-dot" style={{ "--dot-i": String(i) } as CSSProperties} />
+        ))}
+      </span>
+      {shownLabel != null && shownLabel !== "" && (
+        <span className="truncate text-meta text-[var(--weir-ink-2)]">{shownLabel}</span>
+      )}
+    </span>
+  );
+}
+
+export { DotMatrix, DotCrowd, DotPulse };
+export type { DotTone, CrowdTone, DotPulseProps };

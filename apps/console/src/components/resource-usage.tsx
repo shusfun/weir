@@ -1,5 +1,5 @@
 import { SectionHeader } from "@weir/ui";
-import { useQuery } from "../lib/query";
+import { useLiveRefetch, useQuery } from "../lib/query";
 import { api } from "../api";
 import type { GateHost } from "../lib/core";
 import { bytes, date } from "../lib/models";
@@ -41,10 +41,11 @@ function HostUsage({ host }: { host?: GateHost | null }) {
 }
 
 export function LocalGateSettingsPanel() {
+  const resInterval = useLiveRefetch(10_000, 60_000);
   const q = useQuery({
     queryKey: ["center-resources"],
     queryFn: async () => (await api("/admin/center/resources")) as { host?: GateHost },
-    refetchInterval: 10_000,
+    refetchInterval: resInterval,
   });
   return (
     <div className="stack">

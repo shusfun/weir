@@ -1,12 +1,12 @@
 // 液态滑块：基于 Base UI Slider（键盘、读屏、表单语义照旧）。轨道填充、滑钮、数值气泡由同一个
 // CSS 变量 --weir-slider-p 驱动，用同一条曲线、同一时长（--weir-settle / --weir-decel）一起走，数字用
 // Counter 滚动且时长相同——三条动画同频，看起来是同一个东西。
-// 拖动时（reason = drag）去掉过渡直接跟手；点击轨道、键盘调整时三者一起滑到位。
-// 只动 transform：滑钮位置 = 比例 × 轨道宽度（ResizeObserver 写入 --weir-slider-w），填充用 scaleX。
+// 拖动时（reason = drag）去掉过渡直接跟手；点击轨道、键盘调整时三者一起滑到位；lite 档直接换数字与位置。
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Slider as SliderPrimitive } from "@base-ui/react/slider";
 import { cn } from "cn";
 import { Counter } from "./counter";
+import { useMotionTier } from "./motion-tier";
 
 function Slider({
   value,
@@ -28,6 +28,7 @@ function Slider({
   showValue?: boolean;
   "aria-label"?: string;
 }) {
+  const tier = useMotionTier();
   const [inner, setInner] = useState(defaultValue ?? min);
   const [follow, setFollow] = useState(false);
   const [width, setWidth] = useState(0);
@@ -58,7 +59,7 @@ function Slider({
   return (
     <SliderPrimitive.Root
       data-slot="slider"
-      data-follow={follow || still || undefined}
+      data-follow={follow || still || tier === "lite" || undefined}
       className={cn("weir-slider", className)}
       style={{ "--weir-slider-p": ratio, "--weir-slider-w": width + "px" } as CSSProperties}
       value={current}
@@ -84,8 +85,8 @@ function Slider({
             <span className="weir-slider-knob" aria-hidden />
             {showValue && (
               <span className="weir-slider-bubble" aria-hidden>
-                {/* 拖动时数字直接跟手；松手或键盘调整时与滑钮同频滚动 */}
-                {!follow && typeof shown === "number" ? <Counter value={shown} /> : shown}
+                {/* 拖动或 lite 档直接跟手显示；松手或键盘调整时与滑钮同频滚动 */}
+                {!follow && tier !== "lite" && typeof shown === "number" ? <Counter value={shown} /> : shown}
               </span>
             )}
           </SliderPrimitive.Thumb>

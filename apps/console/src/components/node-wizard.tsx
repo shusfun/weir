@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { X } from "lucide-react";
 import { useQuery as useStrictQuery, useQueryClient } from "@tanstack/react-query";
 import { useUnsavedChanges } from "../lib/dirty";
-import { useQuery } from "../lib/query";
+import { liveRefetch, useQuery } from "../lib/query";
 import {
   Badge,
   Button,
@@ -1172,7 +1172,7 @@ function CreatedAccess({ node, gate }: { node: NodeItem; gate?: Gate }) {
     queryKey: ["node", node.id, "reach"],
     queryFn: () => api("/admin/nodes/" + node.id) as Promise<NodeItem>,
     initialData: node,
-    refetchInterval: (query) => (checked(query.state.data) && query.state.data?.test?.status !== "pending" || Date.now() - since > 100_000 ? false : 2000),
+    refetchInterval: (query) => (checked(query.state.data) && query.state.data?.test?.status !== "pending" || Date.now() - since > 100_000 ? false : liveRefetch(2000, 15_000)),
   });
   const n = q.data ?? node;
   if (isRelayNode(n)) {

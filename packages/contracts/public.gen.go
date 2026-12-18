@@ -153,11 +153,13 @@ type RetentionDocument struct {
 type RetentionPolicy struct {
 	// AuditDays 0 preserves audit history; otherwise at least 30 days.
 	AuditDays       int `json:"audit_days"`
+	DailyDays       int `json:"daily_days"`
+	DetailDays      int `json:"detail_days"`
+	HourlyDays      int `json:"hourly_days"`
 	LayaDays        int `json:"laya_days"`
 	MaxRecords      int `json:"max_records"`
 	ObservationDays int `json:"observation_days"`
 	PullDays        int `json:"pull_days"`
-	SampleHours     int `json:"sample_hours"`
 	TaskDays        int `json:"task_days"`
 }
 

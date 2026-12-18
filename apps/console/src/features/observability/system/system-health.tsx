@@ -5,7 +5,7 @@ import { State } from "../../../components/feedback";
 import { ObjectLink, dataObject } from "../../../components/object-link";
 import type { DiagnosticSelection } from "../../../components/diagnostic-export";
 import { date, isScoutGate } from "../../../lib/models";
-import { useQuery } from "../../../lib/query";
+import { useLiveRefetch, useQuery } from "../../../lib/query";
 
 type Host = { observed_at: string; cpu_percent?: number; mem_total?: number; mem_used?: number; disk_total?: number; disk_used?: number };
 type Health = { state: string; code?: string; observed_at?: string; version?: string; model?: string; digest?: string };
@@ -116,10 +116,11 @@ function ResourceReadings({ host }: { host: Host | null }) {
 
 export function SystemHealth({ active, pick, taskLabels }: { active: boolean; pick: (kind: DiagnosticSelection["kind"], id: string | number, name: string) => ReactNode; taskLabels?: Record<string, string> }) {
   const [live, setLive] = useLiveSwitch("observe-system-health");
+  const healthInterval = useLiveRefetch(30_000, 120_000);
   const query = useQuery({
     queryKey: ["observe-system-health"], enabled: active && live,
     queryFn: ({ signal }) => api("/admin/workers/system", "GET", undefined, { signal }) as Promise<SystemSnapshot>,
-    refetchInterval: active && live ? 30000 : false,
+    refetchInterval: active && live ? healthInterval : false,
   });
   const data = query.data;
   const netbucket = data?.netbucket ?? data?.center?.netbucket ?? null;

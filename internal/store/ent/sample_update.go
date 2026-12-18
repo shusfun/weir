@@ -127,6 +127,114 @@ func (_u *SampleUpdate) ClearCPU() *SampleUpdate {
 	return _u
 }
 
+// SetLoad1 sets the "load1" field.
+func (_u *SampleUpdate) SetLoad1(v float64) *SampleUpdate {
+	_u.mutation.ResetLoad1()
+	_u.mutation.SetLoad1(v)
+	return _u
+}
+
+// SetNillableLoad1 sets the "load1" field if the given value is not nil.
+func (_u *SampleUpdate) SetNillableLoad1(v *float64) *SampleUpdate {
+	if v != nil {
+		_u.SetLoad1(*v)
+	}
+	return _u
+}
+
+// AddLoad1 adds value to the "load1" field.
+func (_u *SampleUpdate) AddLoad1(v float64) *SampleUpdate {
+	_u.mutation.AddLoad1(v)
+	return _u
+}
+
+// ClearLoad1 clears the value of the "load1" field.
+func (_u *SampleUpdate) ClearLoad1() *SampleUpdate {
+	_u.mutation.ClearLoad1()
+	return _u
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (_u *SampleUpdate) SetCPUSteal(v float64) *SampleUpdate {
+	_u.mutation.ResetCPUSteal()
+	_u.mutation.SetCPUSteal(v)
+	return _u
+}
+
+// SetNillableCPUSteal sets the "cpu_steal" field if the given value is not nil.
+func (_u *SampleUpdate) SetNillableCPUSteal(v *float64) *SampleUpdate {
+	if v != nil {
+		_u.SetCPUSteal(*v)
+	}
+	return _u
+}
+
+// AddCPUSteal adds value to the "cpu_steal" field.
+func (_u *SampleUpdate) AddCPUSteal(v float64) *SampleUpdate {
+	_u.mutation.AddCPUSteal(v)
+	return _u
+}
+
+// ClearCPUSteal clears the value of the "cpu_steal" field.
+func (_u *SampleUpdate) ClearCPUSteal() *SampleUpdate {
+	_u.mutation.ClearCPUSteal()
+	return _u
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (_u *SampleUpdate) SetNetRxBps(v float64) *SampleUpdate {
+	_u.mutation.ResetNetRxBps()
+	_u.mutation.SetNetRxBps(v)
+	return _u
+}
+
+// SetNillableNetRxBps sets the "net_rx_bps" field if the given value is not nil.
+func (_u *SampleUpdate) SetNillableNetRxBps(v *float64) *SampleUpdate {
+	if v != nil {
+		_u.SetNetRxBps(*v)
+	}
+	return _u
+}
+
+// AddNetRxBps adds value to the "net_rx_bps" field.
+func (_u *SampleUpdate) AddNetRxBps(v float64) *SampleUpdate {
+	_u.mutation.AddNetRxBps(v)
+	return _u
+}
+
+// ClearNetRxBps clears the value of the "net_rx_bps" field.
+func (_u *SampleUpdate) ClearNetRxBps() *SampleUpdate {
+	_u.mutation.ClearNetRxBps()
+	return _u
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (_u *SampleUpdate) SetNetTxBps(v float64) *SampleUpdate {
+	_u.mutation.ResetNetTxBps()
+	_u.mutation.SetNetTxBps(v)
+	return _u
+}
+
+// SetNillableNetTxBps sets the "net_tx_bps" field if the given value is not nil.
+func (_u *SampleUpdate) SetNillableNetTxBps(v *float64) *SampleUpdate {
+	if v != nil {
+		_u.SetNetTxBps(*v)
+	}
+	return _u
+}
+
+// AddNetTxBps adds value to the "net_tx_bps" field.
+func (_u *SampleUpdate) AddNetTxBps(v float64) *SampleUpdate {
+	_u.mutation.AddNetTxBps(v)
+	return _u
+}
+
+// ClearNetTxBps clears the value of the "net_tx_bps" field.
+func (_u *SampleUpdate) ClearNetTxBps() *SampleUpdate {
+	_u.mutation.ClearNetTxBps()
+	return _u
+}
+
 // SetMemUsed sets the "mem_used" field.
 func (_u *SampleUpdate) SetMemUsed(v int64) *SampleUpdate {
 	_u.mutation.ResetMemUsed()
@@ -362,6 +470,42 @@ func (_u *SampleUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.CPUCleared() {
 		_spec.ClearField(sample.FieldCPU, field.TypeFloat64)
 	}
+	if value, ok := _u.mutation.Load1(); ok {
+		_spec.SetField(sample.FieldLoad1, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLoad1(); ok {
+		_spec.AddField(sample.FieldLoad1, field.TypeFloat64, value)
+	}
+	if _u.mutation.Load1Cleared() {
+		_spec.ClearField(sample.FieldLoad1, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.CPUSteal(); ok {
+		_spec.SetField(sample.FieldCPUSteal, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCPUSteal(); ok {
+		_spec.AddField(sample.FieldCPUSteal, field.TypeFloat64, value)
+	}
+	if _u.mutation.CPUStealCleared() {
+		_spec.ClearField(sample.FieldCPUSteal, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.NetRxBps(); ok {
+		_spec.SetField(sample.FieldNetRxBps, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedNetRxBps(); ok {
+		_spec.AddField(sample.FieldNetRxBps, field.TypeFloat64, value)
+	}
+	if _u.mutation.NetRxBpsCleared() {
+		_spec.ClearField(sample.FieldNetRxBps, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.NetTxBps(); ok {
+		_spec.SetField(sample.FieldNetTxBps, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedNetTxBps(); ok {
+		_spec.AddField(sample.FieldNetTxBps, field.TypeFloat64, value)
+	}
+	if _u.mutation.NetTxBpsCleared() {
+		_spec.ClearField(sample.FieldNetTxBps, field.TypeFloat64)
+	}
 	if value, ok := _u.mutation.MemUsed(); ok {
 		_spec.SetField(sample.FieldMemUsed, field.TypeInt64, value)
 	}
@@ -526,6 +670,114 @@ func (_u *SampleUpdateOne) AddCPU(v float64) *SampleUpdateOne {
 // ClearCPU clears the value of the "cpu" field.
 func (_u *SampleUpdateOne) ClearCPU() *SampleUpdateOne {
 	_u.mutation.ClearCPU()
+	return _u
+}
+
+// SetLoad1 sets the "load1" field.
+func (_u *SampleUpdateOne) SetLoad1(v float64) *SampleUpdateOne {
+	_u.mutation.ResetLoad1()
+	_u.mutation.SetLoad1(v)
+	return _u
+}
+
+// SetNillableLoad1 sets the "load1" field if the given value is not nil.
+func (_u *SampleUpdateOne) SetNillableLoad1(v *float64) *SampleUpdateOne {
+	if v != nil {
+		_u.SetLoad1(*v)
+	}
+	return _u
+}
+
+// AddLoad1 adds value to the "load1" field.
+func (_u *SampleUpdateOne) AddLoad1(v float64) *SampleUpdateOne {
+	_u.mutation.AddLoad1(v)
+	return _u
+}
+
+// ClearLoad1 clears the value of the "load1" field.
+func (_u *SampleUpdateOne) ClearLoad1() *SampleUpdateOne {
+	_u.mutation.ClearLoad1()
+	return _u
+}
+
+// SetCPUSteal sets the "cpu_steal" field.
+func (_u *SampleUpdateOne) SetCPUSteal(v float64) *SampleUpdateOne {
+	_u.mutation.ResetCPUSteal()
+	_u.mutation.SetCPUSteal(v)
+	return _u
+}
+
+// SetNillableCPUSteal sets the "cpu_steal" field if the given value is not nil.
+func (_u *SampleUpdateOne) SetNillableCPUSteal(v *float64) *SampleUpdateOne {
+	if v != nil {
+		_u.SetCPUSteal(*v)
+	}
+	return _u
+}
+
+// AddCPUSteal adds value to the "cpu_steal" field.
+func (_u *SampleUpdateOne) AddCPUSteal(v float64) *SampleUpdateOne {
+	_u.mutation.AddCPUSteal(v)
+	return _u
+}
+
+// ClearCPUSteal clears the value of the "cpu_steal" field.
+func (_u *SampleUpdateOne) ClearCPUSteal() *SampleUpdateOne {
+	_u.mutation.ClearCPUSteal()
+	return _u
+}
+
+// SetNetRxBps sets the "net_rx_bps" field.
+func (_u *SampleUpdateOne) SetNetRxBps(v float64) *SampleUpdateOne {
+	_u.mutation.ResetNetRxBps()
+	_u.mutation.SetNetRxBps(v)
+	return _u
+}
+
+// SetNillableNetRxBps sets the "net_rx_bps" field if the given value is not nil.
+func (_u *SampleUpdateOne) SetNillableNetRxBps(v *float64) *SampleUpdateOne {
+	if v != nil {
+		_u.SetNetRxBps(*v)
+	}
+	return _u
+}
+
+// AddNetRxBps adds value to the "net_rx_bps" field.
+func (_u *SampleUpdateOne) AddNetRxBps(v float64) *SampleUpdateOne {
+	_u.mutation.AddNetRxBps(v)
+	return _u
+}
+
+// ClearNetRxBps clears the value of the "net_rx_bps" field.
+func (_u *SampleUpdateOne) ClearNetRxBps() *SampleUpdateOne {
+	_u.mutation.ClearNetRxBps()
+	return _u
+}
+
+// SetNetTxBps sets the "net_tx_bps" field.
+func (_u *SampleUpdateOne) SetNetTxBps(v float64) *SampleUpdateOne {
+	_u.mutation.ResetNetTxBps()
+	_u.mutation.SetNetTxBps(v)
+	return _u
+}
+
+// SetNillableNetTxBps sets the "net_tx_bps" field if the given value is not nil.
+func (_u *SampleUpdateOne) SetNillableNetTxBps(v *float64) *SampleUpdateOne {
+	if v != nil {
+		_u.SetNetTxBps(*v)
+	}
+	return _u
+}
+
+// AddNetTxBps adds value to the "net_tx_bps" field.
+func (_u *SampleUpdateOne) AddNetTxBps(v float64) *SampleUpdateOne {
+	_u.mutation.AddNetTxBps(v)
+	return _u
+}
+
+// ClearNetTxBps clears the value of the "net_tx_bps" field.
+func (_u *SampleUpdateOne) ClearNetTxBps() *SampleUpdateOne {
+	_u.mutation.ClearNetTxBps()
 	return _u
 }
 
@@ -793,6 +1045,42 @@ func (_u *SampleUpdateOne) sqlSave(ctx context.Context) (_node *Sample, err erro
 	}
 	if _u.mutation.CPUCleared() {
 		_spec.ClearField(sample.FieldCPU, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.Load1(); ok {
+		_spec.SetField(sample.FieldLoad1, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedLoad1(); ok {
+		_spec.AddField(sample.FieldLoad1, field.TypeFloat64, value)
+	}
+	if _u.mutation.Load1Cleared() {
+		_spec.ClearField(sample.FieldLoad1, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.CPUSteal(); ok {
+		_spec.SetField(sample.FieldCPUSteal, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCPUSteal(); ok {
+		_spec.AddField(sample.FieldCPUSteal, field.TypeFloat64, value)
+	}
+	if _u.mutation.CPUStealCleared() {
+		_spec.ClearField(sample.FieldCPUSteal, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.NetRxBps(); ok {
+		_spec.SetField(sample.FieldNetRxBps, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedNetRxBps(); ok {
+		_spec.AddField(sample.FieldNetRxBps, field.TypeFloat64, value)
+	}
+	if _u.mutation.NetRxBpsCleared() {
+		_spec.ClearField(sample.FieldNetRxBps, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.NetTxBps(); ok {
+		_spec.SetField(sample.FieldNetTxBps, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedNetTxBps(); ok {
+		_spec.AddField(sample.FieldNetTxBps, field.TypeFloat64, value)
+	}
+	if _u.mutation.NetTxBpsCleared() {
+		_spec.ClearField(sample.FieldNetTxBps, field.TypeFloat64)
 	}
 	if value, ok := _u.mutation.MemUsed(); ok {
 		_spec.SetField(sample.FieldMemUsed, field.TypeInt64, value)

@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { reopenDrafts, useDrafts } from "./draft-confirm";
 import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../lib/query";
-import { ActionGroup, Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogTitle, Field, Form, Input, Notice, ScrollArea, SkeletonList, StatusLamp, SwitchField, useConfirm, useMotionTier } from "@weir/ui";
+import { liveRefetch, useQuery } from "../lib/query";
+import { ActionGroup, Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogTitle, DotPulse, Field, Form, Input, Notice, ScrollArea, SkeletonList, StatusLamp, SwitchField, useConfirm, useMotionTier } from "@weir/ui";
 import { Bot, CircleHelp, Cloud, Download, Maximize2, Minimize2, Minus, Plus, RotateCcw, Star, Trash2, X } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -77,8 +77,13 @@ const stateLabel: Record<string, [string, "ok" | "warn" | "bad" | "off" | "info"
 };
 
 export function useDsh(enabled = true) {
-  // 已启用但还没在运行（刚保存、正在启动、刚重启）时 3 秒刷新一次，步骤清单与入口及时变成「运行中」
-  return useQuery({ queryKey: ["dsh"], queryFn: () => api("/admin/dsh") as Promise<DshView>, enabled, refetchInterval: (q) => (q.state.data?.settings.enabled && q.state.data.status.state !== "running" ? 3000 : 30000) });
+  // 已启用但还没在运行（刚保存、正在启动、刚重启）时 3 秒刷新一次；SSE 在线时退为 120s 慢校对
+  return useQuery({
+    queryKey: ["dsh"],
+    queryFn: () => api("/admin/dsh") as Promise<DshView>,
+    enabled,
+    refetchInterval: (q) => liveRefetch(q.state.data?.settings.enabled && q.state.data.status.state !== "running" ? 3000 : 30000, 120_000),
+  });
 }
 
 // 其他页面通过事件打开 dsh 窗口（例如节点上的「AI 调整」），附带上下文。
@@ -405,14 +410,17 @@ export function DshWindow() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <StatusLamp tone={loadDiagnostic?.phase === "stuck" ? "warn" : motionTier === "lite" ? "info" : "active"} />
-                      <strong className="text-meta">
-                        {loadDiagnostic?.phase === "stuck"
-                          ? "dsh 页面加载超时"
-                          : loadDiagnostic?.phase === "checking"
-                            ? "正在诊断加载卡点…"
-                            : "正在连接 dsh…"}
-                      </strong>
+                      <DotPulse
+                        tone={loadDiagnostic?.phase === "stuck" ? "warn" : "accent"}
+                        active={loadDiagnostic?.phase !== "stuck"}
+                        label={
+                          loadDiagnostic?.phase === "stuck"
+                            ? "dsh 页面加载超时"
+                            : loadDiagnostic?.phase === "checking"
+                              ? "正在诊断加载卡点…"
+                              : "正在连接 dsh…"
+                        }
+                      />
                     </div>
                     <ActionGroup wrap={false}>
                       <Button size="xs" variant="outline" onClick={() => void ticket()}>

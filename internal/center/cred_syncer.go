@@ -9,6 +9,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/gin-gonic/gin"
 
+	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 )
 
@@ -34,16 +35,24 @@ const (
 	credSyncRetry    = 5 * time.Second
 )
 
+type offlinePendingGate struct {
+	ID         int        `json:"id"`
+	Name       string     `json:"name"`
+	LastSeenAt *time.Time `json:"last_seen_at"`
+}
+
 // CredSyncStatus 是 /sync-status 的返回：requested > done 表示还有改动没下发到 VPS。
 type CredSyncStatus struct {
-	Requested    uint64     `json:"requested"`
-	Done         uint64     `json:"done"`
-	Running      bool       `json:"running"`
-	LastError    string     `json:"last_error,omitempty"`
-	LastTrace    string     `json:"last_trace,omitempty"`
-	LastAt       *time.Time `json:"last_at,omitempty"`
-	GatesPending int        `json:"gates_pending"`
-	GatesFailed  int        `json:"gates_failed"`
+	Requested           uint64               `json:"requested"`
+	Done                uint64               `json:"done"`
+	Running             bool                 `json:"running"`
+	LastError           string               `json:"last_error,omitempty"`
+	LastTrace           string               `json:"last_trace,omitempty"`
+	LastAt              *time.Time           `json:"last_at,omitempty"`
+	GatesPending        int                  `json:"gates_pending"`
+	GatesOfflinePending int                  `json:"gates_offline_pending"`
+	OfflinePendingGates []offlinePendingGate `json:"offline_pending_gates"`
+	GatesFailed         int                  `json:"gates_failed"`
 }
 
 // RequestCredSync 登记一次全量凭据同步，返回本次登记的序号。
@@ -62,12 +71,14 @@ func (s *Server) RequestCredSync(ctx context.Context) (uint64, error) {
 	if !started {
 		err := s.SyncAll(ctx)
 		q.finish(seq, nil, err)
+		s.notifyConsole("sync", "")
 		return seq, err
 	}
 	select {
 	case q.wake <- struct{}{}:
 	default:
 	}
+	s.notifyConsole("sync", "")
 	return seq, nil
 }
 
@@ -152,6 +163,7 @@ func (s *Server) runCredSync(ctx context.Context) {
 		s.state.RUnlock()
 		finish(err)
 		q.finish(seq, traces, err)
+		s.notifyConsole("sync", "")
 		if err != nil {
 			slog.Warn("cred sync", "seq", seq, "trace", round, "err", redact(err.Error()))
 			retry = time.After(credSyncRetry)
@@ -162,20 +174,36 @@ func (s *Server) runCredSync(ctx context.Context) {
 func (s *Server) credSyncRoutes(auth, admin *gin.RouterGroup) {
 	admin.GET("/sync-status", func(c *gin.Context) {
 		status := s.credSyncStatus()
-		pending := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive), func(selector *entsql.Selector) {
-			selector.Where(entsql.ColumnsLT(selector.C(gate.FieldAppliedRevision), selector.C(gate.FieldConfigRevision)))
-		})
+		status.OfflinePendingGates = []offlinePendingGate{}
 		ctx := c.Request.Context()
-		var err error
-		status.GatesPending, err = pending.Clone().Count(ctx)
-		if err == nil {
-			status.GatesFailed, err = pending.Where(func(selector *entsql.Selector) {
-				selector.Where(entsql.ColumnsEQ(selector.C(gate.FieldFailedRevision), selector.C(gate.FieldConfigRevision)))
-			}).Count(ctx)
-		}
+		pendingGates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive), func(selector *entsql.Selector) {
+			selector.Where(entsql.ColumnsLT(selector.C(gate.FieldAppliedRevision), selector.C(gate.FieldConfigRevision)))
+		}).Order(ent.Asc(gate.FieldID)).All(ctx)
 		if err != nil {
 			failInternal(c, 503, "query_failed", err)
 			return
+		}
+		now := time.Now()
+		for _, g := range pendingGates {
+			seenAt, seenErr := s.effectiveGateSeenAt(ctx, g)
+			if seenErr != nil {
+				failInternal(c, 503, "query_failed", seenErr)
+				return
+			}
+			online := seenAt != nil && now.Sub(*seenAt) < 90*time.Second
+			if online {
+				status.GatesPending++
+			} else {
+				status.GatesOfflinePending++
+				status.OfflinePendingGates = append(status.OfflinePendingGates, offlinePendingGate{
+					ID:         g.ID,
+					Name:       g.Name,
+					LastSeenAt: seenAt,
+				})
+			}
+			if g.FailedRevision >= g.ConfigRevision && g.ConfigRevision > 0 {
+				status.GatesFailed++
+			}
 		}
 		c.JSON(200, status)
 	})

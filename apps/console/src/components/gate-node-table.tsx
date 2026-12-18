@@ -14,6 +14,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  StackedTags,
   Table,
   TableBody,
   TableCell,
@@ -297,18 +298,25 @@ export function GateNodeTable({
                             .filter(Boolean)
                             .join(" · ")}
                         </small>
-                        {admin && (n.admin_only || (n.tags?.length ?? 0) > 0) && (
-                          <div className="mt-[var(--weir-gap-5)] flex flex-wrap gap-[var(--weir-gap-5)]">
+                        {admin && (n.admin_only || (n.tags?.length ?? 0) > 0 || (n.relay_refs?.length ?? 0) > 0) && (
+                          <div className="mt-[var(--weir-gap-5)] flex flex-wrap items-center gap-[var(--weir-gap-5)]">
                             {n.admin_only && !isRelayNode(n) && (
                               <Badge variant="soft" tone="info">
                                 仅管理员
                               </Badge>
                             )}
-                            {(n.tags ?? []).map((tag) => (
-                              <Badge key={tag} variant="tag">
-                                {tag}
+                            {(n.relay_refs?.length ?? 0) > 0 && (
+                              <Badge variant="soft" tone="neutral">
+                                被 {n.relay_refs!.length} 个入口引用
                               </Badge>
-                            ))}
+                            )}
+                            {(n.tags?.length ?? 0) > 0 && (
+                              <StackedTags
+                                interactive={false}
+                                maxVisible={3}
+                                items={n.tags!.map((tag) => ({ id: tag, label: tag, tone: "neutral" }))}
+                              />
+                            )}
                           </div>
                         )}
                       </div>

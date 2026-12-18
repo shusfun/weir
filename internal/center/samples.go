@@ -2,20 +2,22 @@ package center
 
 import (
 	"context"
+	"errors"
+	"math"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
+	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
+	"github.com/shusfun/weir/internal/store/ent/gatehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/workertask"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-// 流量与主机历史：每分钟一条，保留 25 小时。某分钟没有记录即「未知」，图表不补零、缺口不连线。
-
-const sampleKeep = 25 * time.Hour
+var errGateHistoryNotFound = errors.New("gate_not_found")
 
 func minuteOf(t time.Time) time.Time { return t.UTC().Truncate(time.Minute) }
 
@@ -46,14 +48,42 @@ func (s *Server) recordResourceHost(ctx context.Context, scope sample.Scope, id 
 		}
 		processes[name] = p
 	}
-	c := s.Store.Ent.Sample.Create().SetScope(scope).SetSubjectID(id).SetAt(minuteOf(now)).SetNillableCPU(h.CPUPercent).SetProcesses(processes).SetObservationID(h.ObservationID).SetTraceID(trace.ID)
+	var cpuSteal *float64
+	if h.Health != nil {
+		cpuSteal = h.Health.CPUSteal
+	}
+	c := s.Store.Ent.Sample.Create().
+		SetScope(scope).
+		SetSubjectID(id).
+		SetAt(minuteOf(now)).
+		SetNillableCPU(h.CPUPercent).
+		SetNillableLoad1(h.Load1).
+		SetNillableCPUSteal(cpuSteal).
+		SetNillableNetRxBps(h.NetRxBps).
+		SetNillableNetTxBps(h.NetTxBps).
+		SetProcesses(processes).
+		SetObservationID(h.ObservationID).
+		SetTraceID(trace.ID)
 	if h.MemUsed != nil && h.MemTotal != nil {
 		c.SetMemUsed(int64(*h.MemUsed)).SetMemTotal(int64(*h.MemTotal))
 	}
 	if h.DiskUsed != nil && h.DiskTotal != nil {
 		c.SetDiskUsed(int64(*h.DiskUsed)).SetDiskTotal(int64(*h.DiskTotal))
 	}
-	return c.OnConflictColumns(sample.FieldScope, sample.FieldSubjectID, sample.FieldAt).UpdateCPU().UpdateMemUsed().UpdateMemTotal().UpdateDiskUsed().UpdateDiskTotal().UpdateProcesses().UpdateObservationID().UpdateTraceID().Exec(ctx)
+	return c.OnConflictColumns(sample.FieldScope, sample.FieldSubjectID, sample.FieldAt).
+		UpdateCPU().
+		UpdateLoad1().
+		UpdateCPUSteal().
+		UpdateNetRxBps().
+		UpdateNetTxBps().
+		UpdateMemUsed().
+		UpdateMemTotal().
+		UpdateDiskUsed().
+		UpdateDiskTotal().
+		UpdateProcesses().
+		UpdateObservationID().
+		UpdateTraceID().
+		Exec(ctx)
 }
 
 // PruneSamples 删除超过保留期的记录（每 10 分钟一次）。
@@ -65,7 +95,7 @@ func (s *Server) PruneSamples(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	cutoff := now.Add(-time.Duration(doc.Policy.SampleHours) * time.Hour)
+	cutoff := now.AddDate(0, 0, -doc.Policy.DetailDays)
 	ids, err := s.Store.Ent.Sample.Query().Where(sample.AtLT(cutoff)).Order(sample.ByAt()).Limit(s.Config.Store.Maintenance.Effective().RecordBatch).IDs(ctx)
 	if err == nil && len(ids) > 0 {
 		_, err = s.Store.Ent.Sample.Delete().Where(sample.IDIn(ids...), sample.AtLT(cutoff)).Exec(ctx)
@@ -76,7 +106,10 @@ func (s *Server) PruneSamples(ctx context.Context, now time.Time) error {
 	if rerr := s.pruneRates(ctx, now); err == nil {
 		err = rerr
 	}
-	if rerr := s.pruneDailyUsage(ctx, now, doc.Policy.PullDays); err == nil {
+	if rerr := s.pruneDailyUsage(ctx, now, doc.Policy.DailyDays); err == nil {
+		err = rerr
+	}
+	if rerr := s.pruneHistoryRollups(ctx, now, doc.Policy); err == nil {
 		err = rerr
 	}
 	// 链路页每 30 秒续一次实时上报：这类动作只在当时有用，一小时后删掉，不留在动作记录里。
@@ -90,7 +123,7 @@ func (s *Server) PruneSamples(ctx context.Context, now time.Time) error {
 	if terr := s.pruneTrafficLeakData(ctx, now); err == nil {
 		err = terr
 	}
-	if gerr := s.pruneGateTrafficDaily(ctx, now, doc.Policy.PullDays); err == nil {
+	if gerr := s.pruneGateTrafficDaily(ctx, now, doc.Policy.DailyDays); err == nil {
 		err = gerr
 	}
 	return err
@@ -122,30 +155,42 @@ type Point struct {
 	At        time.Time                          `json:"at"`
 	Traffic   *int64                             `json:"traffic"`
 	CPU       *float64                           `json:"cpu,omitempty"`
+	CPUMax    *float64                           `json:"cpu_max,omitempty"`
 	MemUsed   *int64                             `json:"mem_used,omitempty"`
 	MemTotal  *int64                             `json:"mem_total,omitempty"`
+	MemPct    *float64                           `json:"mem_pct,omitempty"`
 	Disk      *int64                             `json:"disk_used,omitempty"`
 	DiskMax   *int64                             `json:"disk_total,omitempty"`
+	DiskPct   *float64                           `json:"disk_pct,omitempty"`
+	Load1     *float64                           `json:"load1,omitempty"`
+	CPUSteal  *float64                           `json:"cpu_steal,omitempty"`
+	NetRxBps  *float64                           `json:"net_rx_bps,omitempty"`
+	NetTxBps  *float64                           `json:"net_tx_bps,omitempty"`
+	UptimePct *float64                           `json:"uptime_pct,omitempty"`
 }
 
-// history 按时间段分桶：1 小时 1 分钟一格、6 小时 5 分钟、24 小时 15 分钟。流量求和，CPU 取平均，内存与磁盘取最后一次。
-func (s *Server) history(ctx context.Context, scope sample.Scope, id int, hours int) ([]Point, error) {
-	step := map[int]time.Duration{1: time.Minute, 6: 5 * time.Minute, 24: 15 * time.Minute}[hours]
-	if step == 0 {
-		hours, step = 1, time.Minute
-	}
-	end := minuteOf(time.Now()).Add(time.Minute)
-	start := end.Add(-time.Duration(hours) * time.Hour)
-	rows, err := s.Store.Ent.Sample.Query().Where(sample.ScopeEQ(scope), sample.SubjectIDEQ(id), sample.AtGTE(start), sample.AtLT(end)).Order(sample.ByAt()).All(ctx)
-	if err != nil {
-		return nil, err
-	}
+func bucketHistorySamples(scope sample.Scope, rows []*ent.Sample, start, end time.Time, step time.Duration, includeCPUMax bool) []Point {
 	n := int(end.Sub(start) / step)
 	out := make([]Point, n)
 	cpuN := make([]int, n)
+	loadN := make([]int, n)
+	stealN := make([]int, n)
+	rxN := make([]int, n)
+	txN := make([]int, n)
 	procN := make([]map[string]int, n)
 	for i := range out {
 		out[i].At = start.Add(time.Duration(i) * step)
+	}
+	addAvg := func(dst **float64, cnt *int, v *float64) {
+		if v == nil {
+			return
+		}
+		sum := *v
+		if *dst != nil {
+			sum += **dst
+		}
+		*dst = &sum
+		*cnt++
 	}
 	for _, r := range rows {
 		i := int(r.At.Sub(start) / step)
@@ -180,16 +225,37 @@ func (s *Server) history(ctx context.Context, scope sample.Scope, id int, hours 
 				p.Processes[name] = cur
 			}
 		}
-		if r.CPU != nil {
-			c := *r.CPU
-			if p.CPU != nil {
-				c += *p.CPU
+		addAvg(&p.CPU, &cpuN[i], r.CPU)
+		if includeCPUMax && r.CPU != nil {
+			if p.CPUMax == nil || *r.CPU > *p.CPUMax {
+				v := *r.CPU
+				p.CPUMax = &v
 			}
-			p.CPU = &c
-			cpuN[i]++
 		}
-		p.MemUsed, p.MemTotal = r.MemUsed, r.MemTotal
-		p.Disk, p.DiskMax = r.DiskUsed, r.DiskTotal
+		addAvg(&p.Load1, &loadN[i], r.Load1)
+		addAvg(&p.CPUSteal, &stealN[i], r.CPUSteal)
+		addAvg(&p.NetRxBps, &rxN[i], r.NetRxBps)
+		addAvg(&p.NetTxBps, &txN[i], r.NetTxBps)
+		if r.MemUsed != nil || r.MemTotal != nil {
+			p.MemUsed, p.MemTotal = r.MemUsed, r.MemTotal
+			if r.MemUsed != nil && r.MemTotal != nil && *r.MemTotal > 0 {
+				v := float64(*r.MemUsed) / float64(*r.MemTotal) * 100
+				p.MemPct = &v
+			}
+		}
+		if r.DiskUsed != nil || r.DiskTotal != nil {
+			p.Disk, p.DiskMax = r.DiskUsed, r.DiskTotal
+			if r.DiskUsed != nil && r.DiskTotal != nil && *r.DiskTotal > 0 {
+				v := float64(*r.DiskUsed) / float64(*r.DiskTotal) * 100
+				p.DiskPct = &v
+			}
+		}
+	}
+	finishAvg := func(dst **float64, cnt int) {
+		if cnt > 1 && *dst != nil {
+			avg := **dst / float64(cnt)
+			*dst = &avg
+		}
 	}
 	for i := range out {
 		for name, p := range out[i].Processes {
@@ -199,12 +265,289 @@ func (s *Server) history(ctx context.Context, scope sample.Scope, id int, hours 
 				out[i].Processes[name] = p
 			}
 		}
-		if cpuN[i] > 1 {
-			avg := *out[i].CPU / float64(cpuN[i])
-			out[i].CPU = &avg
+		finishAvg(&out[i].CPU, cpuN[i])
+		finishAvg(&out[i].Load1, loadN[i])
+		finishAvg(&out[i].CPUSteal, stealN[i])
+		finishAvg(&out[i].NetRxBps, rxN[i])
+		finishAvg(&out[i].NetTxBps, txN[i])
+	}
+	return out
+}
+
+// history 按时间段分桶：1 小时 1 分钟一格、6 小时 5 分钟、24 小时 15 分钟。流量求和，CPU 取平均，内存与磁盘取最后一次。
+func (s *Server) history(ctx context.Context, scope sample.Scope, id int, hours int) ([]Point, error) {
+	step := map[int]time.Duration{1: time.Minute, 6: 5 * time.Minute, 24: 15 * time.Minute}[hours]
+	if step == 0 {
+		hours, step = 1, time.Minute
+	}
+	end := minuteOf(time.Now()).Add(time.Minute)
+	start := end.Add(-time.Duration(hours) * time.Hour)
+	rows, err := s.Store.Ent.Sample.Query().Where(sample.ScopeEQ(scope), sample.SubjectIDEQ(id), sample.AtGTE(start), sample.AtLT(end)).Order(sample.ByAt()).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return bucketHistorySamples(scope, rows, start, end, step, hours > 1), nil
+}
+
+func (s *Server) gateCapacityTotalsHint(ctx context.Context, id int, g *ent.Gate) (*int64, *int64) {
+	var memTotal, diskTotal *int64
+	if g != nil && len(g.Host) > 0 {
+		if v, ok := hostMapInt64(g.Host, "mem_total"); ok && v > 0 {
+			memTotal = &v
+		}
+		if v, ok := hostMapInt64(g.Host, "disk_total"); ok && v > 0 {
+			diskTotal = &v
 		}
 	}
+	if memTotal != nil && diskTotal != nil {
+		return memTotal, diskTotal
+	}
+	row, err := s.Store.Ent.Sample.Query().
+		Where(sample.ScopeEQ(sample.ScopeGate), sample.SubjectIDEQ(id)).
+		Order(ent.Desc(sample.FieldAt)).
+		First(ctx)
+	if err == nil && row != nil {
+		if memTotal == nil && row.MemTotal != nil && *row.MemTotal > 0 {
+			v := *row.MemTotal
+			memTotal = &v
+		}
+		if diskTotal == nil && row.DiskTotal != nil && *row.DiskTotal > 0 {
+			v := *row.DiskTotal
+			diskTotal = &v
+		}
+	}
+	return memTotal, diskTotal
+}
+
+func hostMapInt64(m map[string]any, key string) (int64, bool) {
+	raw, ok := m[key]
+	if !ok || raw == nil {
+		return 0, false
+	}
+	switch v := raw.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(v), true
+	case int64:
+		return v, v >= 0
+	case int:
+		return int64(v), v >= 0
+	}
+	return 0, false
+}
+
+func rollupPointMemoryDisk(p *Point, memAvg, diskMax *float64, memTotalHint, diskTotalHint *int64) {
+	if memAvg != nil {
+		v := int64(math.Round(*memAvg))
+		p.MemUsed = &v
+		if memTotalHint != nil && *memTotalHint > 0 {
+			t := *memTotalHint
+			p.MemTotal = &t
+			pct := *memAvg / float64(t) * 100
+			p.MemPct = &pct
+		}
+	}
+	if diskMax != nil {
+		v := int64(math.Round(*diskMax))
+		p.Disk = &v
+		if diskTotalHint != nil && *diskTotalHint > 0 {
+			t := *diskTotalHint
+			p.DiskMax = &t
+			pct := *diskMax / float64(t) * 100
+			p.DiskPct = &pct
+		}
+	}
+}
+
+func (s *Server) gateHourlyRollupPoints(ctx context.Context, id int, start, end time.Time, memTotalHint, diskTotalHint *int64) ([]Point, error) {
+	rows, err := s.Store.Ent.GateHourlyRollup.Query().
+		Where(gatehourlyrollup.GateIDEQ(id), gatehourlyrollup.BucketAtGTE(start), gatehourlyrollup.BucketAtLT(end)).
+		Order(ent.Asc(gatehourlyrollup.FieldBucketAt)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byHour := make(map[int64]*ent.GateHourlyRollup, len(rows))
+	for _, r := range rows {
+		byHour[r.BucketAt.UTC().Truncate(time.Hour).Unix()] = r
+	}
+	n := int(end.Sub(start) / time.Hour)
+	out := make([]Point, n)
+	for i := range out {
+		at := start.Add(time.Duration(i) * time.Hour)
+		out[i].At = at
+		r, ok := byHour[at.Unix()]
+		if !ok {
+			continue
+		}
+		out[i].CPU = r.CPUAvg
+		out[i].CPUMax = r.CPUMax
+		out[i].Load1 = r.Load1Avg
+		out[i].CPUSteal = r.StealAvg
+		out[i].NetRxBps = r.RxBpsAvg
+		out[i].NetTxBps = r.TxBpsAvg
+		if r.OnlineMinutes > 0 {
+			up := math.Min(100, float64(r.OnlineMinutes)/60.0*100.0)
+			out[i].UptimePct = &up
+		}
+		rollupPointMemoryDisk(&out[i], r.MemAvg, r.DiskMax, memTotalHint, diskTotalHint)
+	}
 	return out, nil
+}
+
+func (s *Server) gateDailyRollupPoints(ctx context.Context, id int, now time.Time, days int, memTotalHint, diskTotalHint *int64) ([]Point, error) {
+	nowUTC := now.UTC()
+	today := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
+	fromDate := today.AddDate(0, 0, -(days - 1))
+	fromDay := fromDate.Format("2006-01-02")
+	toDay := today.Format("2006-01-02")
+	rows, err := s.Store.Ent.GateDailyRollup.Query().
+		Where(gatedailyrollup.GateIDEQ(id), gatedailyrollup.DayGTE(fromDay), gatedailyrollup.DayLTE(toDay)).
+		Order(ent.Asc(gatedailyrollup.FieldDay)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byDay := make(map[string]*ent.GateDailyRollup, len(rows))
+	for _, r := range rows {
+		byDay[r.Day] = r
+	}
+	out := make([]Point, days)
+	for i := 0; i < days; i++ {
+		at := fromDate.AddDate(0, 0, i)
+		day := at.Format("2006-01-02")
+		out[i].At = at
+		r, ok := byDay[day]
+		if !ok {
+			continue
+		}
+		total := r.RxBytes + r.TxBytes
+		out[i].Traffic = &total
+		out[i].CPU = r.CPUAvg
+		out[i].CPUMax = r.CPUMax
+		out[i].Load1 = r.Load1Avg
+		out[i].CPUSteal = r.StealAvg
+		out[i].NetRxBps = r.RxBpsAvg
+		out[i].NetTxBps = r.TxBpsAvg
+		out[i].UptimePct = r.UptimePct
+		rollupPointMemoryDisk(&out[i], r.MemAvg, r.DiskMax, memTotalHint, diskTotalHint)
+	}
+	return out, nil
+}
+
+func parseGateHistoryRange(rangeQuery, hoursQuery string) (string, bool) {
+	if rangeQuery != "" {
+		switch rangeQuery {
+		case "1h", "6h", "24h", "7d", "30d", "90d":
+			return rangeQuery, true
+		default:
+			return "", false
+		}
+	}
+	if hoursQuery != "" {
+		switch hoursQuery {
+		case "1":
+			return "1h", true
+		case "6":
+			return "6h", true
+		case "24":
+			return "24h", true
+		case "168":
+			return "7d", true
+		case "720":
+			return "30d", true
+		case "2160":
+			return "90d", true
+		default:
+			return "", false
+		}
+	}
+	return "1h", true
+}
+
+func (s *Server) resolveGateOrArchive(ctx context.Context, id int) (*ent.Gate, *ent.GateArchive, bool, error) {
+	g, err := s.Store.Ent.Gate.Get(ctx, id)
+	if err == nil {
+		return g, nil, false, nil
+	}
+	if !ent.IsNotFound(err) {
+		return nil, nil, false, err
+	}
+	a, aerr := s.getGateArchive(ctx, id)
+	if aerr == nil {
+		return nil, a, true, nil
+	}
+	if ent.IsNotFound(aerr) {
+		return nil, nil, false, errGateHistoryNotFound
+	}
+	return nil, nil, false, aerr
+}
+
+func (s *Server) gateHistory(ctx context.Context, id int, rangeSpec string) (granularity string, archived bool, points []Point, err error) {
+	g, _, archived, err := s.resolveGateOrArchive(ctx, id)
+	if err != nil {
+		return "", false, nil, err
+	}
+	now := time.Now().UTC()
+	switch rangeSpec {
+	case "1h", "6h", "24h":
+		hours := map[string]int{"1h": 1, "6h": 6, "24h": 24}[rangeSpec]
+		pts, err := s.history(ctx, sample.ScopeGate, id, hours)
+		return "minute", archived, pts, err
+	case "7d":
+		end := now.Truncate(time.Hour).Add(time.Hour)
+		start := end.Add(-7 * 24 * time.Hour)
+		rows, err := s.Store.Ent.Sample.Query().
+			Where(sample.ScopeEQ(sample.ScopeGate), sample.SubjectIDEQ(id), sample.AtGTE(start), sample.AtLT(end)).
+			Order(sample.ByAt()).
+			All(ctx)
+		if err != nil {
+			return "", false, nil, err
+		}
+		if len(rows) > 0 {
+			return "hour", archived, bucketHistorySamples(sample.ScopeGate, rows, start, end, time.Hour, true), nil
+		}
+		memHint, diskHint := s.gateCapacityTotalsHint(ctx, id, g)
+		pts, err := s.gateHourlyRollupPoints(ctx, id, start, end, memHint, diskHint)
+		return "hour", archived, pts, err
+	case "30d":
+		end := now.Truncate(time.Hour).Add(time.Hour)
+		start := end.Add(-30 * 24 * time.Hour)
+		memHint, diskHint := s.gateCapacityTotalsHint(ctx, id, g)
+		pts, err := s.gateHourlyRollupPoints(ctx, id, start, end, memHint, diskHint)
+		return "hour", archived, pts, err
+	case "90d":
+		memHint, diskHint := s.gateCapacityTotalsHint(ctx, id, g)
+		pts, err := s.gateDailyRollupPoints(ctx, id, now, 90, memHint, diskHint)
+		return "day", archived, pts, err
+	default:
+		return "", false, nil, errors.New("invalid_range")
+	}
+}
+
+func (s *Server) gateHistoryHandler(c *gin.Context) {
+	id := atoiOr(c.Param("id"))
+	if id <= 0 {
+		failure(c, 400, "invalid_id")
+		return
+	}
+	rangeSpec, ok := parseGateHistoryRange(c.Query("range"), c.Query("hours"))
+	if !ok {
+		failure(c, 400, "invalid_query")
+		return
+	}
+	granularity, archived, points, err := s.gateHistory(c.Request.Context(), id, rangeSpec)
+	if errors.Is(err, errGateHistoryNotFound) {
+		failure(c, 404, "gate_not_found")
+		return
+	}
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	c.JSON(200, gin.H{"granularity": granularity, "archived": archived, "points": points})
 }
 
 func (s *Server) historyHandler(scope sample.Scope, param string) gin.HandlerFunc {
@@ -227,6 +570,7 @@ func (s *Server) historyHandler(scope sample.Scope, param string) gin.HandlerFun
 func (s *Server) sampleRoutes(admin *gin.RouterGroup) {
 	admin.GET("/center/resources", s.centerResources)
 	admin.GET("/center/resources/history", s.centerHistory)
-	admin.GET("/gates/:id/history", s.historyHandler(sample.ScopeGate, "id"))
+	admin.GET("/gates/:id/history", s.gateHistoryHandler)
+	admin.GET("/gates/:id/rates", s.getGateRates)
 	admin.GET("/users/:uid/history", s.historyHandler(sample.ScopeUser, "uid"))
 }

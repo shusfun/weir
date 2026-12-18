@@ -2,8 +2,10 @@ package center
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,22 +22,75 @@ import (
 // hello 里 reset 为真，页面重新读取全部。一次连接最多 2 分钟，每 15 秒一次 ping，与链路页的实时流相同。
 // 连不上事件流时页面退回轮询，并写明「实时推送不可用」。
 
-const eventsKeep = 100
+const eventsKeep = 256
 
 type consoleNudge struct {
-	seq  uint64
-	Kind string `json:"kind"` // pairing（键为凭证摘要）/ gate（键为 VPS 编号）/ drafts
-	Key  string `json:"key,omitempty"`
+	seq   uint64
+	Kind  string `json:"kind"` // pairing（键为凭证摘要）/ gate（键为 VPS 编号）/ drafts
+	Key   string `json:"key,omitempty"`
+	Scope string `json:"scope"`
+	UID   int    `json:"uid,omitempty"`
+}
+
+type gateTelemetry struct {
+	GateID      int      `json:"gate_id"`
+	Online      bool     `json:"online"`
+	LastSeenAt  any      `json:"last_seen_at"`
+	CPU         *float64 `json:"cpu"`
+	MemUsed     *int64   `json:"mem_used"`
+	MemTotal    *int64   `json:"mem_total"`
+	SwapUsed    *int64   `json:"swap_used"`
+	SwapTotal   *int64   `json:"swap_total"`
+	DiskUsed    *int64   `json:"disk_used"`
+	DiskTotal   *int64   `json:"disk_total"`
+	Load1       *float64 `json:"load1"`
+	CPUSteal    *float64 `json:"cpu_steal"`
+	NetRxBps    *float64 `json:"net_rx_bps"`
+	NetTxBps    *float64 `json:"net_tx_bps"`
+	TCPConns    *int     `json:"tcp_conns"`
+	UDPConns    *int     `json:"udp_conns"`
+	TrafficUsed *int64   `json:"traffic_used"`
 }
 
 type eventHub struct {
-	mu     sync.Mutex
-	boot   string
-	seq    uint64
-	recent []consoleNudge
-	notify chan struct{}
-	stop   chan struct{}
-	once   sync.Once
+	mu                 sync.Mutex
+	boot               string
+	seq                uint64
+	recent             []consoleNudge
+	telemetry          map[int]gateTelemetry
+	telemetrySeqByGate map[int]uint64
+	telemetrySeq       uint64
+	notify             chan struct{}
+	stop               chan struct{}
+	once               sync.Once
+	relayOnce          sync.Once
+}
+
+func (h *eventHub) publishTelemetry(t gateTelemetry) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.telemetry == nil {
+		h.telemetry = map[int]gateTelemetry{}
+		h.telemetrySeqByGate = map[int]uint64{}
+	}
+	h.telemetry[t.GateID] = t
+	h.telemetrySeq++
+	h.telemetrySeqByGate[t.GateID] = h.telemetrySeq
+}
+
+func (h *eventHub) telemetrySince(seq uint64) ([]gateTelemetry, uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]gateTelemetry, 0, len(h.telemetry))
+	if seq == h.telemetrySeq {
+		return out, seq
+	}
+	for gateID, item := range h.telemetry {
+		if h.telemetrySeqByGate[gateID] > seq {
+			out = append(out, item)
+		}
+	}
+	return out, h.telemetrySeq
 }
 
 func (h *eventHub) bootID() string {
@@ -48,11 +103,11 @@ func (h *eventHub) bootID() string {
 }
 
 // publish 记下一条提醒并唤醒所有连接。
-func (h *eventHub) publish(kind, key string) {
+func (h *eventHub) publish(kind, key, scope string, uid int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.seq++
-	h.recent = append(h.recent, consoleNudge{seq: h.seq, Kind: kind, Key: key})
+	h.recent = append(h.recent, consoleNudge{seq: h.seq, Kind: kind, Key: key, Scope: scope, UID: uid})
 	if len(h.recent) > eventsKeep {
 		h.recent = h.recent[len(h.recent)-eventsKeep:]
 	}
@@ -104,7 +159,78 @@ func (h *eventHub) close() {
 // StopStreams 结束所有长连接（事件流、链路页实时流）；在 HTTP 服务开始关闭时调用。
 func (s *Server) StopStreams() { s.events.close() }
 
-func (s *Server) notifyConsole(kind, key string) { s.events.publish(kind, key) }
+type consoleEventBroadcast struct {
+	OriginBoot string         `json:"origin_boot"`
+	Kind       string         `json:"kind"`
+	Nudge      *consoleNudge  `json:"nudge,omitempty"`
+	Telemetry  *gateTelemetry `json:"telemetry,omitempty"`
+}
+
+func (s *Server) ensureConsoleEventRelay() {
+	if s.Store == nil || s.Store.Notifications == nil {
+		return
+	}
+	s.events.relayOnce.Do(func() {
+		ch, unsubscribe := s.Store.Notifications.SubscribeConsoleEvents()
+		stop := s.events.stopped()
+		go func() {
+			defer unsubscribe()
+			for {
+				select {
+				case <-stop:
+					return
+				case payload := <-ch:
+					var event consoleEventBroadcast
+					if json.Unmarshal(payload, &event) != nil || event.OriginBoot == s.events.bootID() {
+						continue
+					}
+					switch event.Kind {
+					case "nudge":
+						if event.Nudge != nil {
+							s.events.publish(event.Nudge.Kind, event.Nudge.Key, event.Nudge.Scope, event.Nudge.UID)
+						}
+					case "telemetry":
+						if event.Telemetry != nil {
+							s.events.publishTelemetry(*event.Telemetry)
+						}
+					}
+				}
+			}
+		}()
+	})
+}
+
+func (s *Server) broadcastConsoleEvent(event consoleEventBroadcast) {
+	if s.Store == nil || s.Store.Notifications == nil {
+		return
+	}
+	s.ensureConsoleEventRelay()
+	event.OriginBoot = s.events.bootID()
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	if err := s.Store.Notifications.PublishConsoleEvent(context.Background(), payload); err != nil {
+		slog.Warn("failed to broadcast console event", "error", err)
+	}
+}
+
+func (s *Server) notifyConsole(kind, key string) {
+	nudge := consoleNudge{Kind: kind, Key: key, Scope: "admin"}
+	s.events.publish(nudge.Kind, nudge.Key, nudge.Scope, nudge.UID)
+	s.broadcastConsoleEvent(consoleEventBroadcast{Kind: "nudge", Nudge: &nudge})
+}
+func (s *Server) notifyConsoleUser(uid int, kind, key string) {
+	if uid > 0 {
+		s.events.publish(kind, key, "user", uid)
+		nudge := consoleNudge{Kind: kind, Key: key, Scope: "user", UID: uid}
+		s.broadcastConsoleEvent(consoleEventBroadcast{Kind: "nudge", Nudge: &nudge})
+	}
+}
+func (s *Server) publishGateTelemetry(t gateTelemetry) {
+	s.events.publishTelemetry(t)
+	s.broadcastConsoleEvent(consoleEventBroadcast{Kind: "telemetry", Telemetry: &t})
+}
 
 // parseEventID 解析「启动编号.任务版本.提醒序号」；不是这次启动的编号时返回 false。
 func parseEventID(id, boot string) (rev, seq uint64, ok bool) {
@@ -119,6 +245,7 @@ func parseEventID(id, boot string) (rev, seq uint64, ok bool) {
 
 func (s *Server) consoleEvents(c *gin.Context) {
 	ctx := c.Request.Context()
+	s.ensureConsoleEventRelay()
 	v := viewerOf(c)
 	boot := s.events.bootID()
 	last := firstNonEmpty(c.GetHeader("Last-Event-ID"), c.Query("since"))
@@ -162,7 +289,7 @@ func (s *Server) consoleEvents(c *gin.Context) {
 	}
 	nudge := func(list []consoleNudge) {
 		for _, n := range list {
-			if v.admin {
+			if n.Scope == "admin" && v.admin || n.Scope == "user" && n.UID == v.uid {
 				frame("nudge", n)
 			}
 		}
@@ -179,6 +306,21 @@ func (s *Server) consoleEvents(c *gin.Context) {
 	defer end.Stop()
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
+	telemetryTick := time.NewTicker(2 * time.Second)
+	defer telemetryTick.Stop()
+	var telemetrySeq uint64
+	sendTelemetry := func() bool {
+		if !v.admin {
+			return true
+		}
+		items, seq := s.events.telemetrySince(telemetrySeq)
+		if seq == telemetrySeq || len(items) == 0 {
+			return true
+		}
+		telemetrySeq = seq
+		frame("telemetry", gin.H{"items": items})
+		return flush()
+	}
 	var sent time.Time
 	for {
 		select {
@@ -191,6 +333,10 @@ func (s *Server) consoleEvents(c *gin.Context) {
 		case <-ping.C:
 			frame("ping", gin.H{})
 			if !flush() {
+				return
+			}
+		case <-telemetryTick.C:
+			if !sendTelemetry() {
 				return
 			}
 		case <-jobWait:

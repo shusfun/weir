@@ -474,6 +474,8 @@ func (s *Server) redeemAccessCode(c *gin.Context) {
 		return
 	}
 	slog.InfoContext(ctx, "account grant committed", "trace", taskTrace(ctx), "user", uid, "code_id", code.ID, "ms", time.Since(started).Milliseconds())
+	s.notifyConsoleUser(uid, "redemptions", "")
+	s.notifyConsoleUser(uid, "me", "")
 	// Committed grants are authoritative; reconciliation can be retried without
 	// ever consuming the code or issuing the allowance again.
 	if err = s.reconcileAccountGrant(ctx, syncID); err != nil {
@@ -525,6 +527,10 @@ func (s *Server) reconcileAccountGrantLocked(ctx context.Context, id int) error 
 	err = s.recordAccountGrantSync(ctx, r, "ok")
 	if err == nil {
 		slog.InfoContext(ctx, "account grant reconciled", "trace", taskTrace(ctx), "user", r.OwnerID, "marker", r.ID)
+		if r.OwnerID > 0 {
+			s.notifyConsoleUser(r.OwnerID, "redemptions", "")
+			s.notifyConsoleUser(r.OwnerID, "me", "")
+		}
 	}
 	return err
 }

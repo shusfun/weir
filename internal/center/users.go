@@ -439,6 +439,7 @@ func (s *Server) updateUser(c *gin.Context) {
 		return
 	}
 	s.audit(c, "user.update", "user:"+itoa(u.ID), "ok")
+	s.notifyConsoleUser(u.ID, "me", "")
 	out := s.adminUserView(ctx, u)
 	out["renewal"] = renewal
 	c.JSON(200, out)
@@ -538,7 +539,11 @@ func (s *Server) ResetUsage(ctx context.Context, uid int, at time.Time) error {
 	if _, err := s.Store.Ent.Link.Update().Where(link.UserIDEQ(uid)).SetUsed(0).Save(ctx); err != nil {
 		return err
 	}
-	return s.Rebalance(ctx, uid)
+	err := s.Rebalance(ctx, uid)
+	if err == nil {
+		s.notifyConsoleUser(uid, "me", "")
+	}
+	return err
 }
 
 func (s *Server) resetUsageHandler(c *gin.Context) {
@@ -857,6 +862,7 @@ func (s *Server) createLink(c *gin.Context, admin bool) {
 		return
 	}
 	s.audit(c, "link.create", "link:"+itoa(l.ID), "ok")
+	s.notifyConsoleUser(u.ID, "me", "")
 	s.respondLink(c, u, l.ID)
 }
 
@@ -906,6 +912,7 @@ func (s *Server) updateLink(c *gin.Context, admin bool) {
 		return
 	}
 	s.audit(c, "link.update", "link:"+itoa(l.ID), "ok")
+	s.notifyConsoleUser(u.ID, "me", "")
 	s.respondLink(c, u, l.ID)
 }
 
@@ -949,6 +956,7 @@ func (s *Server) deleteLink(c *gin.Context, admin bool) {
 		return
 	}
 	s.audit(c, "link.delete", "link:"+itoa(l.ID), "ok")
+	s.notifyConsoleUser(u.ID, "me", "")
 	c.Status(204)
 }
 
@@ -998,6 +1006,7 @@ func (s *Server) rotateLink(c *gin.Context, admin bool) {
 		}
 	}
 	s.audit(c, "link.rotate", "link:"+itoa(l.ID), "ok")
+	s.notifyConsoleUser(u.ID, "me", "")
 	s.respondLink(c, u, l.ID)
 }
 
@@ -1208,7 +1217,11 @@ func (s *Server) afterChainChange(ctx context.Context, uid int) error {
 	if _, err := s.RequestCredSync(ctx); err != nil {
 		return err
 	}
-	return s.SyncUser(ctx, uid)
+	err := s.SyncUser(ctx, uid)
+	if err == nil {
+		s.notifyConsoleUser(uid, "me", "")
+	}
+	return err
 }
 
 func (s *Server) respondChain(c *gin.Context, u *ent.User, id int) {

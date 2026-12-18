@@ -1,9 +1,11 @@
-// Weir 分段控件（iOS UISegmentedControl）：单选筛选、指标切换。填充底座，当前项是白色滑块（.is-pressed）。
+// Weir 分段控件（iOS UISegmentedControl）：单选筛选、指标切换。填充底座，当前项是连续弹性滑动指示块。
 // 所有“几个按钮里选一个”的场景都用它，不要用 Button + aria-pressed 手拼。
+// 交互参考 LeiBox / iOS 分段滑块，实现为自写。
 import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { Toggle } from "@base-ui/react/toggle";
 import { cn } from "cn";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useSlidingIndicator } from "./sliding-indicator";
 
 function Segmented<T extends string>({
   value,
@@ -11,6 +13,7 @@ function Segmented<T extends string>({
   options,
   size = "default",
   fullWidth = false,
+  orientation = "horizontal",
   disabled = false,
   className,
   id,
@@ -22,15 +25,30 @@ function Segmented<T extends string>({
   size?: "sm" | "default";
   // true：始终撑满；"mobile"：仅窄屏撑满（工具栏里的筛选）
   fullWidth?: boolean | "mobile";
+  orientation?: "horizontal" | "vertical";
   disabled?: boolean;
   className?: string;
   id?: string;
   "aria-label": string;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const hasIndicator = useSlidingIndicator({
+    containerRef,
+    indicatorRef,
+    activeSelector: ".weir-key.is-pressed",
+    mode: "pill",
+    orientation,
+    triggerKey: value,
+  });
+
   return (
     <ToggleGroup
+      ref={containerRef}
       id={id}
       data-slot="segmented"
+      data-has-indicator={hasIndicator ? "true" : undefined}
+      orientation={orientation}
       aria-label={ariaLabel}
       disabled={disabled}
       value={[value]}
@@ -43,6 +61,7 @@ function Segmented<T extends string>({
       data-full-width={fullWidth === true ? "always" : fullWidth === "mobile" ? "mobile" : undefined}
       className={cn("weir-segmented", disabled && "pointer-events-none opacity-60", className)}
     >
+      <span ref={indicatorRef} aria-hidden className="weir-segmented-indicator" style={{ opacity: 0 }} />
       {options.map(([key, label]) => (
         <Toggle
           key={key}

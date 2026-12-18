@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Badge, Button, Card, InsetGroup, InsetRow, InsetRows, MetricStrip, Notice, PageHeader, SectionHeader, Segmented, TextLink } from "@weir/ui";
+import { Badge, BorderBeam, Button, Card, InsetGroup, InsetRow, InsetRows, MetricStrip, Notice, PageHeader, SectionHeader, Segmented, TextLink } from "@weir/ui";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, translateErrorCode } from "../api";
@@ -341,71 +341,73 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
             ))}
 
           {showLeaks && (
-            <Card className="overflow-hidden border-[var(--weir-bad)] bg-[var(--weir-bad-soft)] p-0" role="region" aria-label="活跃流量泄漏">
-              <div className="border-b border-[var(--weir-bad)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
-                <Notice tone="bad" className="bg-transparent p-0 before:hidden">
-                  检测到 {leakRows.length} 条已停用/已撤销凭据的活跃流量泄漏，请核对对应 VPS 配置是否已下发或连接是否已断开。
-                </Notice>
-              </div>
-              <InsetRows as="ul">
-                {leakRows.map(({ group, item }) => {
-                  const actionKey = `${item.gate_id}:${item.stats_key}`;
-                  const snapshotName = maskSensitiveText(formatLeakSnapshot(group, item), masked);
-                  const reasonLabel = leakReasonLabels[item.reason || group.reason] ?? (item.reason || group.reason || "凭据已停用");
-                  const canDismiss = item.gate_id > 0 && Boolean(item.stats_key);
-                  return (
-                    <InsetRow
-                      as="li"
-                      key={actionKey}
-                      className="flex flex-wrap items-start justify-between gap-[var(--weir-space-3)]"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1 break-words">
-                        <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
-                          <Badge variant="status" tone="bad">流量泄漏</Badge>
-                          <strong className="text-[var(--weir-bad-ink)]">{snapshotName}</strong>
-                          <Badge variant="soft" tone="bad">{reasonLabel}</Badge>
+            <BorderBeam active tone="warn" radius="card">
+              <Card className="overflow-hidden border-[var(--weir-bad)] bg-[var(--weir-bad-soft)] p-0" role="region" aria-label="活跃流量泄漏">
+                <div className="border-b border-[var(--weir-bad)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
+                  <Notice tone="bad" className="bg-transparent p-0 before:hidden">
+                    检测到 {leakRows.length} 条已停用/已撤销凭据的活跃流量泄漏，请核对对应 VPS 配置是否已下发或连接是否已断开。
+                  </Notice>
+                </div>
+                <InsetRows as="ul">
+                  {leakRows.map(({ group, item }) => {
+                    const actionKey = `${item.gate_id}:${item.stats_key}`;
+                    const snapshotName = maskSensitiveText(formatLeakSnapshot(group, item), masked);
+                    const reasonLabel = leakReasonLabels[item.reason || group.reason] ?? (item.reason || group.reason || "凭据已停用");
+                    const canDismiss = item.gate_id > 0 && Boolean(item.stats_key);
+                    return (
+                      <InsetRow
+                        as="li"
+                        key={actionKey}
+                        className="flex flex-wrap items-start justify-between gap-[var(--weir-space-3)]"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1 break-words">
+                          <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
+                            <Badge variant="status" tone="bad">流量泄漏</Badge>
+                            <strong className="text-[var(--weir-bad-ink)]">{snapshotName}</strong>
+                            <Badge variant="soft" tone="bad">{reasonLabel}</Badge>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-[var(--weir-space-3)] gap-y-1 text-meta text-[var(--weir-ink-2)]">
+                            <span>
+                              涉及 VPS：
+                              {item.gate_id > 0 ? (
+                                <ObjectLink to={{ type: "gate", id: item.gate_id, name: item.gate_name || `VPS #${item.gate_id}` }} />
+                              ) : (
+                                item.gate_name || "未知"
+                              )}
+                            </span>
+                            <span>停用后又跑了 {bytes(item.leak_bytes)}</span>
+                            <span>最近上报 {relativeTime(item.last_seen_at)}（{date(item.last_seen_at)}）</span>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-[var(--weir-space-3)] gap-y-1 text-meta text-[var(--weir-ink-2)]">
-                          <span>
-                            涉及 VPS：
-                            {item.gate_id > 0 ? (
-                              <ObjectLink to={{ type: "gate", id: item.gate_id, name: item.gate_name || `VPS #${item.gate_id}` }} />
-                            ) : (
-                              item.gate_name || "未知"
-                            )}
-                          </span>
-                          <span>停用后又跑了 {bytes(item.leak_bytes)}</span>
-                          <span>最近上报 {relativeTime(item.last_seen_at)}（{date(item.last_seen_at)}）</span>
-                        </div>
-                      </div>
-                      {canDismiss && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={dismissLeak.isBusy()}
-                          busy={dismissLeak.isBusy(actionKey)}
-                          busyText="正在忽略…"
-                          onClick={() =>
-                            void dismissLeak.run(
-                              actionKey,
-                              () =>
-                                api(
-                                  `/admin/traffic-leaks/${item.gate_id}/${encodeURIComponent(item.stats_key)}/dismiss`,
-                                  "POST",
-                                ),
-                              "已重设流量泄漏基线",
-                              { fail: "忽略流量泄漏失败" },
-                            )
-                          }
-                        >
-                          忽略（重设基线）
-                        </Button>
-                      )}
-                    </InsetRow>
-                  );
-                })}
-              </InsetRows>
-            </Card>
+                        {canDismiss && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={dismissLeak.isBusy()}
+                            busy={dismissLeak.isBusy(actionKey)}
+                            busyText="正在忽略…"
+                            onClick={() =>
+                              void dismissLeak.run(
+                                actionKey,
+                                () =>
+                                  api(
+                                    `/admin/traffic-leaks/${item.gate_id}/${encodeURIComponent(item.stats_key)}/dismiss`,
+                                    "POST",
+                                  ),
+                                "已重设流量泄漏基线",
+                                { fail: "忽略流量泄漏失败" },
+                              )
+                            }
+                          >
+                            忽略（重设基线）
+                          </Button>
+                        )}
+                      </InsetRow>
+                    );
+                  })}
+                </InsetRows>
+              </Card>
+            </BorderBeam>
           )}
 
           {visible.length > 0 ? (

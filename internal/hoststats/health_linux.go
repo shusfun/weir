@@ -51,30 +51,6 @@ func readHealth(procRoot string) *contracts.HealthCheck {
 	if procRoot == "" {
 		procRoot = "/proc"
 	}
-	if text, err := os.ReadFile(procRoot + "/stat"); err == nil {
-		for _, line := range strings.Split(string(text), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) >= 9 && fields[0] == "cpu" {
-				var total, steal uint64
-				ok := true
-				for i := 1; i < len(fields) && i <= 8; i++ {
-					n, err := strconv.ParseUint(fields[i], 10, 64)
-					if err != nil {
-						ok = false
-						break
-					}
-					total += n
-					if i == 8 {
-						steal = n
-					}
-				}
-				if ok && total > 0 {
-					pct := float64(steal) * 100 / float64(total)
-					h.CPUSteal = &pct
-				}
-			}
-		}
-	}
 	if ipv6, known := ipv6Usable(procRoot); known {
 		h.IPv6 = &ipv6
 	}

@@ -15,7 +15,10 @@ import {
   DialogDescription,
   DialogFooter,
   DialogTitle,
+  Input,
   InsetGroup,
+  InsetRow,
+  InsetRows,
   Notice,
   ObjectHeader,
   SkeletonList,
@@ -56,6 +59,7 @@ import {
   type NodeAuthUserResult,
   type NodeDeletePreviewResponse,
   type NodeItem,
+  type NodeRelayRef,
   type NodeTestCheck,
   type PutAuthorizedUsersResponse,
 } from "../lib/core";
@@ -851,17 +855,69 @@ export function NodeDetailPage({
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
+  const toast = useToast();
   const [deleteOpen, setDeleteOpen] = useState(false);
 
+  const detailQ = useQuery({
+    queryKey: ["node", n.id],
+    queryFn: () => api(`/admin/nodes/${n.id}`) as Promise<NodeItem>,
+  });
+  const nodeData = detailQ.data ? { ...n, ...detailQ.data } : n;
+  const cachedNodes = client.getQueryData<NodeItem[]>(["nodes"]) ?? [];
+  const cachedGates = client.getQueryData<Gate[]>(["gates"]) ?? [];
+
   const tab = params.get(tabKey) || "chain";
-  const relay = isRelayNode(n);
-  const edgeNode = n as NodeWithEdge;
+  const relay = isRelayNode(nodeData);
+  const edgeNode = nodeData as NodeWithEdge;
   const edgeMode = edgeNode.edge_mode ?? "off";
   const allCandidates = edgeNode.edge_candidates ?? [];
   const hasEdge = !relay && (edgeMode !== "off" || allCandidates.length > 0);
   const activeCandidateCount = allCandidates.filter((c) => c.state === "active").length;
   const shadowCandidateCount = allCandidates.filter((c) => c.state === "shadow").length;
-  const cdnHost = typeof n.settings?.cdn_host === "string" ? n.settings.cdn_host : "";
+  const cdnHost = typeof nodeData.settings?.cdn_host === "string" ? nodeData.settings.cdn_host : "";
+
+  const derivedRelayRefs = useMemo<NodeRelayRef[]>(() => {
+    if (Array.isArray(nodeData.relay_refs)) return nodeData.relay_refs;
+    return cachedNodes
+      .filter((x) => x.exit?.kind === "node" && x.exit?.node_id === nodeData.id)
+      .map((x) => {
+        const gt = cachedGates.find((gItem) => gItem.id === x.gate_id);
+        return {
+          node_id: x.id,
+          node_name: x.name,
+          gate_id: x.gate_id,
+          gate_name: gt?.name ?? x.gate_name,
+          gate_online: gt?.online,
+        };
+      });
+  }, [nodeData.relay_refs, nodeData.id, cachedNodes, cachedGates]);
+
+  const showRelayPanel = relay || Boolean(nodeData.relay_exit_id) || derivedRelayRefs.length > 0;
+  const [editingRemark, setEditingRemark] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState(nodeData.relay_remark ?? "");
+  const [savingRemark, setSavingRemark] = useState(false);
+  useEffect(() => {
+    if (!editingRemark) setRemarkDraft(nodeData.relay_remark ?? "");
+  }, [nodeData.relay_remark, editingRemark]);
+
+  async function saveRelayRemark() {
+    if (!nodeData.relay_exit_id || savingRemark) return;
+    setSavingRemark(true);
+    try {
+      await api(`/admin/exits/${nodeData.relay_exit_id}`, "PATCH", { remark: remarkDraft.trim() });
+      setEditingRemark(false);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["node", n.id] }),
+        client.invalidateQueries({ queryKey: ["nodes"] }),
+        client.invalidateQueries({ queryKey: ["exits"] }),
+      ]);
+      toast("中转备注已更新", { tone: "ok" });
+    } catch (err) {
+      toast("更新中转备注失败", { tone: "bad", description: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSavingRemark(false);
+    }
+  }
 
   const [label, tone] = nodeStatus(n, g);
   const tcpOnly = n.exit?.udp === "unsupported";
@@ -1080,6 +1136,97 @@ export function NodeDetailPage({
               <SwitchField label="启用" className="[&_label]:sr-only" checked={n.enabled} disabled={busy} onCheckedChange={onToggle} />
             </div>
           </Card>
+
+          {showRelayPanel && (
+            <InsetGroup
+              title={`引用本中转的入口节点与 VPS（${derivedRelayRefs.length}）`}
+              description="跨机内部中转关系与备注在此维护，不重复出现在「落地代理」页。"
+              actions={
+                nodeData.relay_exit_id ? (
+                  editingRemark ? undefined : (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setRemarkDraft(nodeData.relay_remark ?? "");
+                        setEditingRemark(true);
+                      }}
+                    >
+                      {nodeData.relay_remark ? "编辑备注" : "添加备注"}
+                    </Button>
+                  )
+                ) : undefined
+              }
+            >
+              {(nodeData.relay_remark || editingRemark) && (
+                <div className="mb-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2 text-meta">
+                  {editingRemark ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        className="max-w-[281px]"
+                        maxLength={100}
+                        aria-label="编辑中转备注"
+                        placeholder="输入中转备注（留空清除）"
+                        value={remarkDraft}
+                        disabled={savingRemark}
+                        onChange={(e) => setRemarkDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void saveRelayRemark();
+                          } else if (e.key === "Escape") {
+                            setEditingRemark(false);
+                          }
+                        }}
+                      />
+                      <Button size="xs" busy={savingRemark} busyText="保存中…" onClick={() => void saveRelayRemark()}>
+                        保存
+                      </Button>
+                      <Button size="xs" variant="ghost" disabled={savingRemark} onClick={() => setEditingRemark(false)}>
+                        取消
+                      </Button>
+                    </div>
+                  ) : (
+                    <span>中转备注：<strong className="text-[var(--weir-ink)]">{nodeData.relay_remark}</strong></span>
+                  )}
+                </div>
+              )}
+              {derivedRelayRefs.length === 0 ? (
+                <State empty="当前没有入口节点引用此中转" detail="在新建或编辑其他 VPS 的入口节点时，可选择此节点作为跨机中转落地。" />
+              ) : (
+                <InsetRows>
+                  {derivedRelayRefs.map((ref, idx) => {
+                    const refNodeId = ref.node_id ?? ref.id;
+                    const refNodeName = ref.node_name || ref.name || (refNodeId ? `节点 #${refNodeId}` : "入口节点");
+                    const gateObj = ref.gate_id ? cachedGates.find((gItem) => gItem.id === ref.gate_id) : undefined;
+                    const refGateName = ref.gate_name || gateObj?.name || (ref.gate_id ? `VPS #${ref.gate_id}` : "未知 VPS");
+                    const online = ref.gate_online ?? ref.online ?? gateObj?.online;
+                    const lampTone = online === true ? "ok" : online === false ? "bad" : "unknown";
+                    const lampLabel = online === true ? "在线" : online === false ? "离线" : "未知";
+                    return (
+                      <InsetRow key={`${refNodeId ?? idx}-${ref.gate_id ?? 0}`} className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <ObjectLink to={{ type: "node", id: refNodeId, name: refNodeName }} />
+                          <span className="text-meta text-[var(--weir-ink-3)]">来自</span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <StatusLamp size="sm" tone={lampTone} label={lampLabel} />
+                            {ref.gate_id ? (
+                              <ObjectLink to={{ type: "gate", id: ref.gate_id, name: refGateName }} />
+                            ) : (
+                              <span className="text-meta text-[var(--weir-ink-2)]">{refGateName}</span>
+                            )}
+                          </span>
+                        </div>
+                        <Badge variant="soft" tone={online === true ? "ok" : online === false ? "bad" : "neutral"}>
+                          {lampLabel}
+                        </Badge>
+                      </InsetRow>
+                    );
+                  })}
+                </InsetRows>
+              )}
+            </InsetGroup>
+          )}
 
           {hasEdge && (
             <InsetGroup

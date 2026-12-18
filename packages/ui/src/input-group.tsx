@@ -1,5 +1,6 @@
 // 来源 codedthemes/uiable src/components/ui/input-group.tsx。去掉 use client，改为本地引用以适配 Vite。
-import { ComponentProps } from "react";
+// SearchInput 内置一键清除按钮（弹簧淡入/缩回出现），支持受控与非受控输入。
+import { useRef, useState, type ComponentProps } from "react";
 
 import { Button } from "./button";
 import { Input } from "./input";
@@ -7,7 +8,7 @@ import { Textarea } from "./textarea";
 
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import { SearchIcon } from "lucide-react";
+import { SearchIcon, XIcon } from "lucide-react";
 
 function InputGroup({ className, ...props }: ComponentProps<"div">) {
   return (
@@ -15,8 +16,8 @@ function InputGroup({ className, ...props }: ComponentProps<"div">) {
       data-slot="input-group"
       role="group"
       className={cn(
-        // 外框画底色、细边框与焦点描边，里面的输入框透明；焦点只认输入框本身（组里的按钮聚焦时画按钮自己的焦点环）
-        "weir-input group/input-group relative flex h-8 w-full min-w-0 items-center transition-colors touch:h-11 has-[[data-slot=input-group-control]:focus]:outline-2 has-[[data-slot=input-group-control]:focus]:outline-offset-0 has-[[data-slot=input-group-control]:focus]:outline-[var(--weir-focus)] has-disabled:opacity-50 has-[[data-slot][aria-invalid=true]]:border-destructive has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto has-[>[data-align=block-end]]:[&>input]:pt-3 has-[>[data-align=block-start]]:[&>input]:pb-3 has-[>[data-align=inline-end]]:[&>input]:pr-1 has-[>[data-align=inline-start]]:[&>input]:pl-1",
+        // 外框画底色、细边框与聚焦微光，里面的输入框透明；焦点只认输入框本身（组里的按钮聚焦时画按钮自己的焦点环）
+        "weir-input group/input-group relative flex h-8 w-full min-w-0 items-center touch:h-11 has-disabled:opacity-50 has-[[data-slot][aria-invalid=true]]:border-[var(--weir-bad)] has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto has-[>[data-align=block-end]]:[&>input]:pt-3 has-[>[data-align=block-start]]:[&>input]:pb-3 has-[>[data-align=inline-end]]:[&>input]:pr-1 has-[>[data-align=inline-start]]:[&>input]:pl-1",
         className,
       )}
       {...props}
@@ -135,14 +136,76 @@ function InputGroupTextarea({ className, ...props }: ComponentProps<"textarea">)
   );
 }
 
-// 列表 / 工具栏搜索框：前置放大镜图标，默认 280px，窄屏撑满。className 作用于外层组。
-function SearchInput({ className, ...props }: ComponentProps<"input">) {
+type SearchInputProps = ComponentProps<"input"> & {
+  clearable?: boolean;
+  clearLabel?: string;
+  onClear?: () => void;
+};
+
+// 列表 / 工具栏搜索框：前置放大镜图标，内置一键清除按钮（弹簧缩放淡入/缩回），默认 280px，窄屏撑满。className 作用于外层组。
+function SearchInput({
+  className,
+  clearable = true,
+  clearLabel = "清除搜索",
+  onClear,
+  value,
+  defaultValue,
+  onChange,
+  disabled,
+  readOnly,
+  ...props
+}: SearchInputProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [inner, setInner] = useState(() => (defaultValue == null ? "" : String(defaultValue)));
+  const current = value !== undefined ? String(value) : inner;
+  const hasValue = current.length > 0 && !disabled && !readOnly;
+
+  const handleClear = () => {
+    const el = inputRef.current;
+    if (value === undefined) setInner("");
+    if (el) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(el, "");
+      if (!onClear) {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      el.focus();
+    }
+    onClear?.();
+  };
+
   return (
-    <InputGroup className={cn("w-[280px] max-w-full max-sm:w-full", className)}>
+    <InputGroup data-slot="search-input" className={cn("w-[280px] max-w-full max-sm:w-full", className)}>
       <InputGroupAddon>
         <SearchIcon className="text-[var(--weir-ink-3)]" />
       </InputGroupAddon>
-      <InputGroupInput {...props} />
+      <InputGroupInput
+        ref={inputRef}
+        value={value}
+        defaultValue={defaultValue}
+        disabled={disabled}
+        readOnly={readOnly}
+        onChange={(e) => {
+          if (value === undefined) setInner(e.target.value);
+          onChange?.(e);
+        }}
+        {...props}
+      />
+      {clearable && (
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-xs"
+            aria-label={clearLabel}
+            data-visible={hasValue ? "true" : "false"}
+            tabIndex={hasValue ? 0 : -1}
+            aria-hidden={!hasValue || undefined}
+            className="weir-search-clear rounded-full text-[var(--weir-ink-3)] hover:text-[var(--weir-ink)]"
+            onClick={handleClear}
+          >
+            <XIcon />
+          </InputGroupButton>
+        </InputGroupAddon>
+      )}
     </InputGroup>
   );
 }
@@ -156,3 +219,4 @@ export {
   InputGroupTextarea,
   SearchInput,
 };
+export type { SearchInputProps };
