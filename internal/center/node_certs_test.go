@@ -20,6 +20,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -358,6 +359,58 @@ func TestEdgeDomainFallback(t *testing.T) {
 	router.ServeHTTP(w, req)
 	if w.Code != 404 {
 		t.Fatalf("challenge on another host = %d", w.Code)
+	}
+}
+
+func TestHysteria2TrustedDomainCertUsesClashSNI(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ca := useFakeCA(t)
+	router := s.Router()
+	ca.Fetch = func(ident, token string) (string, error) {
+		req := httptest.NewRequest("GET", "http://"+ident+acmeChallengePath+token, nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Header.Set("X-Forwarded-Proto", "http")
+		req.Header.Set("X-Forwarded-For", "198.51.100.20")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != 200 {
+			return "", errors.New("challenge " + itoa(w.Code))
+		}
+		b, _ := io.ReadAll(w.Body)
+		return string(b), nil
+	}
+	heartbeat(t, g, contracts.Heartbeat{ListeningPorts: []contracts.ListeningPort{{Port: 80, Proto: "tcp", Process: "nginx"}}})
+	mustJSON(t, admin, "PUT", "/api/v1/admin/node-certs", map[string]any{"edge_domain": "edge.example.com", "email": "ops@example.com"}, 200)
+	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "hysteria2", "skip_probe": true}, 200)
+	ct, _ := s.Store.Ent.Certificate.Get(t.Context(), int(n["cert_id"].(float64)))
+	if ct.Source != certificate.SourceEdge || n["settings"].(map[string]any)["tls_sni"] != "edge.example.com" {
+		t.Fatalf("expected trusted edge_domain cert for hysteria2, got cert=%+v settings=%v", ct, n["settings"])
+	}
+
+	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "hy2@example.test"}, 200)
+	detail := mustJSON(t, admin, "GET", "/api/v1/admin/users/"+itoa(int(u["id"].(float64))), nil, 200)
+	uri := detail["link_items"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)["uri"].(string)
+
+	proxy, err := subout.ClashProxy(uri)
+	if err != nil {
+		t.Fatalf("subout.ClashProxy(%q): %v", uri, err)
+	}
+	if proxy["type"] != "hysteria2" || proxy["server"] != "192.0.2.1" || proxy["sni"] != "edge.example.com" {
+		t.Fatalf("unexpected clash proxy: %+v", proxy)
+	}
+	if _, hasServername := proxy["servername"]; hasServername {
+		t.Fatalf("hysteria2 proxy must not emit servername: %+v", proxy)
+	}
+
+	client := contracts.NodeTestClient{Target: fmt.Sprint(proxy["name"]), Proxies: []map[string]any{proxy}}
+	if err := client.Loopback(23456); err != nil {
+		t.Fatalf("Loopback: %v", err)
+	}
+	if proxy["server"] != "127.0.0.1" || proxy["port"] != 23456 || proxy["sni"] != "edge.example.com" {
+		t.Fatalf("unexpected loopback proxy: %+v", proxy)
+	}
+	if _, hasServername := proxy["servername"]; hasServername {
+		t.Fatalf("loopback hysteria2 proxy must not emit servername: %+v", proxy)
 	}
 }
 

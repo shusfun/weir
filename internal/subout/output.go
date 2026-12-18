@@ -139,7 +139,12 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["tls"] = true
 		}
 		if settings.SNI != "" {
-			p["servername"] = settings.SNI
+			switch n.Protocol {
+			case "vless", "vmess":
+				p["servername"] = settings.SNI
+			case "trojan", "hysteria2", "tuic", "anytls", "http", "socks5":
+				p["sni"] = settings.SNI
+			}
 		}
 		if settings.Network != "" && settings.Network != "tcp" && n.Protocol != "hysteria2" && n.Protocol != "tuic" {
 			if settings.Network == "httpupgrade" {

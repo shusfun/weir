@@ -1,6 +1,7 @@
 package subout
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -211,5 +212,95 @@ func TestNoHiddenShadowProbeGroupAndRegularEdgeExploreRendering(t *testing.T) {
 	}
 	if strings.Contains(string(sbBody), "Weir · 候选探测") || !strings.Contains(string(sbBody), `"104.16.0.9"`) || !strings.Contains(string(sbBody), `"interval": "600s"`) {
 		t.Fatalf("singbox edge explore output mismatch: %s", sbBody)
+	}
+}
+
+func TestClashSNIFieldMatrix(t *testing.T) {
+	const (
+		ip   = "198.51.100.1"
+		uuid = "03618a13-809f-4cbe-9a75-521f2e0b32a9"
+		sni  = "cert.example.test"
+	)
+	encodeVMess := func(tls string, sniVal string) string {
+		doc := map[string]string{
+			"v": "2", "ps": "vmess-node", "add": ip, "port": "443", "id": uuid,
+			"aid": "0", "scy": "auto", "net": "tcp", "type": "none", "tls": tls, "sni": sniVal,
+		}
+		raw, _ := json.Marshal(doc)
+		return "vmess://" + base64.StdEncoding.EncodeToString(raw)
+	}
+
+	cases := []struct {
+		name      string
+		link      string
+		wantField string // "sni", "servername", or ""
+		wantVal   string
+	}{
+		{name: "hysteria2", link: "hysteria2://secret@" + ip + ":443?sni=" + sni + "#hy2", wantField: "sni", wantVal: sni},
+		{name: "tuic", link: "tuic://" + uuid + ":secret@" + ip + ":443?sni=" + sni + "#tuic", wantField: "sni", wantVal: sni},
+		{name: "trojan", link: "trojan://secret@" + ip + ":443?sni=" + sni + "#trojan", wantField: "sni", wantVal: sni},
+		{name: "anytls", link: "anytls://secret@" + ip + ":443?sni=" + sni + "#anytls", wantField: "sni", wantVal: sni},
+		{name: "http-tls", link: "https://user:pass@" + ip + ":443?sni=" + sni + "#https", wantField: "sni", wantVal: sni},
+		{name: "socks5-tls", link: "socks5-tls://user:pass@" + ip + ":443?sni=" + sni + "#socks5-tls", wantField: "sni", wantVal: sni},
+		{name: "vless-tls", link: "vless://" + uuid + "@" + ip + ":443?security=tls&sni=" + sni + "#vless", wantField: "servername", wantVal: sni},
+		{name: "vmess-tls", link: encodeVMess("tls", sni), wantField: "servername", wantVal: sni},
+		{name: "vless-no-sni", link: "vless://" + uuid + "@" + ip + ":80?security=none#vless-plain", wantField: ""},
+		{name: "vmess-no-sni", link: encodeVMess("", ""), wantField: ""},
+		{name: "http-no-sni", link: "http://user:pass@" + ip + ":8080#http-plain", wantField: ""},
+		{name: "socks5-no-sni", link: "socks5://user:pass@" + ip + ":1080#socks5-plain", wantField: ""},
+	}
+
+	assertProxy := func(t *testing.T, label string, p map[string]any, wantField, wantVal string) {
+		t.Helper()
+		if p["server"] != ip {
+			t.Fatalf("%s server = %v, want %s", label, p["server"], ip)
+		}
+		_, hasSNI := p["sni"]
+		_, hasServername := p["servername"]
+		switch wantField {
+		case "sni":
+			if !hasSNI || p["sni"] != wantVal {
+				t.Fatalf("%s sni = %v (present=%v), want %q: %+v", label, p["sni"], hasSNI, wantVal, p)
+			}
+			if hasServername {
+				t.Fatalf("%s must not emit servername: %+v", label, p)
+			}
+		case "servername":
+			if !hasServername || p["servername"] != wantVal {
+				t.Fatalf("%s servername = %v (present=%v), want %q: %+v", label, p["servername"], hasServername, wantVal, p)
+			}
+			if hasSNI {
+				t.Fatalf("%s must not emit sni: %+v", label, p)
+			}
+		case "":
+			if hasSNI || hasServername {
+				t.Fatalf("%s must not emit empty sni or servername: %+v", label, p)
+			}
+		}
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := ClashProxy(tc.link)
+			if err != nil {
+				t.Fatalf("ClashProxy: %v", err)
+			}
+			assertProxy(t, "ClashProxy", p, tc.wantField, tc.wantVal)
+
+			body, _, err := Render([]string{tc.link}, "clash")
+			if err != nil {
+				t.Fatalf("Render clash: %v", err)
+			}
+			var doc struct {
+				Proxies []map[string]any `yaml:"proxies"`
+			}
+			if err := yaml.Unmarshal(body, &doc); err != nil {
+				t.Fatalf("yaml.Unmarshal: %v", err)
+			}
+			if len(doc.Proxies) != 1 {
+				t.Fatalf("expected 1 rendered proxy, got %d", len(doc.Proxies))
+			}
+			assertProxy(t, "Render(clash)", doc.Proxies[0], tc.wantField, tc.wantVal)
+		})
 	}
 }
