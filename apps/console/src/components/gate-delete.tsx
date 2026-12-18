@@ -36,6 +36,7 @@ interface DeleteImpact {
   will_revoke?: boolean;
   will_stop_laya?: boolean;
   sub_sources?: DeleteObject[];
+  edge_feeds?: DeleteObject[];
   default_fetch_gate?: boolean;
   pending_tasks?: number;
   cf_dns_hostname?: string;
@@ -416,6 +417,19 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
                     {p.sub_sources!.map((s) => (
                       <li key={s.id}>
                         <Badge variant="soft" tone="neutral"><ObjectLink to={{ type: "source", id: s.id }}>{s.name}</ObjectLink></Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {(p.edge_feeds?.length ?? 0) > 0 && (
+                <div>
+                  <SectionHeader flush title={`停用并解除优选源抓取绑定（${p.edge_feeds!.length}）`} />
+                  <ul className="m-0 mt-1 flex flex-wrap gap-1.5 list-none p-0">
+                    {p.edge_feeds!.map((f) => (
+                      <li key={f.id}>
+                        <Badge variant="soft" tone="neutral">{f.name}</Badge>
                       </li>
                     ))}
                   </ul>

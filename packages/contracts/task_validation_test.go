@@ -50,15 +50,25 @@ func TestHostRepairTaskValidation(t *testing.T) {
 		value   string
 		wantErr bool
 	}{
-		// 全部 10 组白名单正例
+		// 既有与新增 TCP 调优白名单正例
 		{name: "valid tcp_congestion_control bbr", key: "net.ipv4.tcp_congestion_control", value: "bbr"},
 		{name: "valid tcp_congestion_control cubic", key: "net.ipv4.tcp_congestion_control", value: "cubic"},
 		{name: "valid default_qdisc fq", key: "net.core.default_qdisc", value: "fq"},
 		{name: "valid default_qdisc fq_codel", key: "net.core.default_qdisc", value: "fq_codel"},
 		{name: "valid rmem_max 16777216", key: "net.core.rmem_max", value: "16777216"},
 		{name: "valid rmem_max 8388608", key: "net.core.rmem_max", value: "8388608"},
+		{name: "valid rmem_max 212992", key: "net.core.rmem_max", value: "212992"},
 		{name: "valid wmem_max 16777216", key: "net.core.wmem_max", value: "16777216"},
 		{name: "valid wmem_max 8388608", key: "net.core.wmem_max", value: "8388608"},
+		{name: "valid wmem_max 212992", key: "net.core.wmem_max", value: "212992"},
+		{name: "valid tcp_slow_start_after_idle 0", key: "net.ipv4.tcp_slow_start_after_idle", value: "0"},
+		{name: "valid tcp_slow_start_after_idle 1", key: "net.ipv4.tcp_slow_start_after_idle", value: "1"},
+		{name: "valid tcp_mtu_probing 1", key: "net.ipv4.tcp_mtu_probing", value: "1"},
+		{name: "valid tcp_fastopen 3", key: "net.ipv4.tcp_fastopen", value: "3"},
+		{name: "valid tcp_notsent_lowat 16384", key: "net.ipv4.tcp_notsent_lowat", value: "16384"},
+		{name: "valid tcp_notsent_lowat 4294967295", key: "net.ipv4.tcp_notsent_lowat", value: "4294967295"},
+		{name: "valid tcp_tw_reuse 1", key: "net.ipv4.tcp_tw_reuse", value: "1"},
+		{name: "valid tcp_tw_reuse 2", key: "net.ipv4.tcp_tw_reuse", value: "2"},
 		{name: "valid dns.resolvers public", key: "dns.resolvers", value: "public"},
 		{name: "valid dns.recheck read", key: "dns.recheck", value: "read"},
 
@@ -82,6 +92,11 @@ func TestHostRepairTaskValidation(t *testing.T) {
 		{name: "mismatched value for dns.resolvers", key: "dns.resolvers", value: "read", wantErr: true},
 		{name: "invalid rmem_max", key: "net.core.rmem_max", value: "33554432", wantErr: true},
 		{name: "zero wmem_max", key: "net.core.wmem_max", value: "0", wantErr: true},
+		{name: "invalid tcp_slow_start_after_idle", key: "net.ipv4.tcp_slow_start_after_idle", value: "2", wantErr: true},
+		{name: "invalid tcp_mtu_probing", key: "net.ipv4.tcp_mtu_probing", value: "3", wantErr: true},
+		{name: "invalid tcp_fastopen", key: "net.ipv4.tcp_fastopen", value: "2", wantErr: true},
+		{name: "invalid tcp_notsent_lowat", key: "net.ipv4.tcp_notsent_lowat", value: "1024", wantErr: true},
+		{name: "invalid tcp_tw_reuse", key: "net.ipv4.tcp_tw_reuse", value: "3", wantErr: true},
 
 		// 脏值（含 \r / \n / \x00）
 		{name: "newline in value", key: "net.ipv4.tcp_congestion_control", value: "bbr\n", wantErr: true},

@@ -270,6 +270,20 @@ func (_u *NodeUpdate) SetNillableEnabled(v *bool) *NodeUpdate {
 	return _u
 }
 
+// SetAdminOnly sets the "admin_only" field.
+func (_u *NodeUpdate) SetAdminOnly(v bool) *NodeUpdate {
+	_u.mutation.SetAdminOnly(v)
+	return _u
+}
+
+// SetNillableAdminOnly sets the "admin_only" field if the given value is not nil.
+func (_u *NodeUpdate) SetNillableAdminOnly(v *bool) *NodeUpdate {
+	if v != nil {
+		_u.SetAdminOnly(*v)
+	}
+	return _u
+}
+
 // SetTags sets the "tags" field.
 func (_u *NodeUpdate) SetTags(v []string) *NodeUpdate {
 	_u.mutation.SetTags(v)
@@ -476,6 +490,9 @@ func (_u *NodeUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AdminOnly(); ok {
+		_spec.SetField(node.FieldAdminOnly, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Tags(); ok {
 		_spec.SetField(node.FieldTags, field.TypeJSON, value)
@@ -779,6 +796,20 @@ func (_u *NodeUpdateOne) SetNillableEnabled(v *bool) *NodeUpdateOne {
 	return _u
 }
 
+// SetAdminOnly sets the "admin_only" field.
+func (_u *NodeUpdateOne) SetAdminOnly(v bool) *NodeUpdateOne {
+	_u.mutation.SetAdminOnly(v)
+	return _u
+}
+
+// SetNillableAdminOnly sets the "admin_only" field if the given value is not nil.
+func (_u *NodeUpdateOne) SetNillableAdminOnly(v *bool) *NodeUpdateOne {
+	if v != nil {
+		_u.SetAdminOnly(*v)
+	}
+	return _u
+}
+
 // SetTags sets the "tags" field.
 func (_u *NodeUpdateOne) SetTags(v []string) *NodeUpdateOne {
 	_u.mutation.SetTags(v)
@@ -1015,6 +1046,9 @@ func (_u *NodeUpdateOne) sqlSave(ctx context.Context) (_node *Node, err error) {
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AdminOnly(); ok {
+		_spec.SetField(node.FieldAdminOnly, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Tags(); ok {
 		_spec.SetField(node.FieldTags, field.TypeJSON, value)

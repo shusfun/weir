@@ -42,12 +42,25 @@ class ExportTests(GitFixture):
 
     def test_decisions_doc_and_private_dir_excluded(self):
         rules = policy()
-        for path in ("docs/decisions.html", "private/edge-feeds.json", "apps/private/secret.json", "Private/feeds.json", ".github/release-notes/v0.1.48.md"):
+        for path in (
+            "docs/decisions.html",
+            "docs/Decisions.html",
+            "DOCS/DECISIONS.HTML",
+            "docs/Evidence/report.txt",
+            "private/edge-feeds.json",
+            "apps/private/secret.json",
+            "Private/feeds.json",
+            ".github/release-notes/v0.1.48.md",
+            ".github/release-notes/V0.1.48.MD",
+        ):
             self.assertFalse(public_path(path, rules), path)
         for idx, (path, data) in enumerate((
             ("docs/decisions.html", "private decisions"),
+            ("docs/Decisions.html", "mixed case private decisions"),
+            ("docs/Evidence/report.txt", "mixed case evidence"),
             ("private/edge-feeds.json", "{\"feeds\":[]}\n"),
-            (".github/release-notes/v0.1.48.md", "abandoned v0.1.48 notes"),
+            (".github/release-notes/V0.1.48.MD", "abandoned v0.1.48 notes"),
+            ("examples/.ENV", "SECRET=1\n"),
         )):
             repo = self.root / f"strict_{idx}"
             init(repo)
@@ -80,9 +93,10 @@ class ExportTests(GitFixture):
 
     def test_private_names_case_and_credential_paths(self):
         rules = policy()
-        for path in ("apps/a/agents.MD", "packages/a/CLAUDE.md", "apps/a/.claude/skills/SKILL.md", "examples/.env", "examples/server.key"):
+        for path in ("apps/a/agents.MD", "packages/a/CLAUDE.md", "apps/a/.claude/skills/SKILL.md", "examples/.env", "examples/.ENV", "examples/server.key"):
             self.assertFalse(public_path(path, rules), path)
         self.assertTrue(public_path("examples/.env.example", rules))
+        self.assertTrue(public_path("examples/.ENV.EXAMPLE", rules))
         with self.assertRaises(ValueError):
             public_path("../outside", rules)
 

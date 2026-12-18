@@ -272,7 +272,7 @@ func browserNodeAccess(ctx context.Context, db *ent.Client, uid, nid int) (*ent.
 	if err != nil {
 		return nil, err
 	}
-	if !u.Enabled || u.ExpiresAt != nil && !u.ExpiresAt.After(time.Now()) || !n.Enabled || !u.AllNodes && !slices.Contains(u.NodeIds, nid) {
+	if !u.Enabled || u.ExpiresAt != nil && !u.ExpiresAt.After(time.Now()) || !n.Enabled || !userCanAccessNode(u, n) || (!u.AllNodes && !slices.Contains(u.NodeIds, nid)) {
 		return nil, errors.New("node access denied")
 	}
 	return n, nil

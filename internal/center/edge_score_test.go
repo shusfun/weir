@@ -32,6 +32,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
+	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/link"
@@ -996,5 +997,175 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 	}
 	if ex1.ID != ex2.ID || ex2.Remark != "原位更新备注" {
 		t.Fatalf("persistExit kind=node did not lookup-or-create and update Remark in place: ex1=(%d,%q) ex2=(%d,%q)", ex1.ID, ex1.Remark, ex2.ID, ex2.Remark)
+	}
+}
+
+func TestEdgeScoreOrphanCleanupAndAutoAdoptProbed(t *testing.T) {
+	s, _, _, n, pool, _ := setupEdgeGateNodeFixture(t, "edge")
+	ctx := t.Context()
+	db := s.Store.Ent
+	now := time.Now().UTC()
+	hour := now.Truncate(time.Hour)
+
+	cActive := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("aa110001").SetAddr("198.51.100.1").SetLabel("A").SetState(edgecandidate.StateActive).SetPriority(1).SaveX(ctx)
+	cDeleted := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("2bdbe3fb").SetAddr("198.51.100.2").SetLabel("Del").SetState(edgecandidate.StateProposed).SetPriority(2).SaveX(ctx)
+	cLocalPass := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("aa110003").SetAddr("198.51.100.3").SetLabel("LP").SetState(edgecandidate.StateProposed).SetPriority(3).SaveX(ctx)
+	cLocalFailOverseasPass := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("aa110004").SetAddr("198.51.100.4").SetLabel("Veto").SetState(edgecandidate.StateProposed).SetPriority(4).SaveX(ctx)
+	cOverseasOnly := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("aa110005").SetAddr("198.51.100.5").SetLabel("OV").SetState(edgecandidate.StateProposed).SetPriority(5).SaveX(ctx)
+
+	// 1. 制造历史观测与旧 EdgeScore，随后从 EdgeCandidate 删除 2bdbe3fb（模拟残留 rollup/sample/score）
+	db.EdgeObsRollup.Create().SetNodeID(n.ID).SetCandidateCode(cDeleted.Code).SetBucketID("global").SetColo("HKG").SetHourAt(hour).SetHcHits(3).ExecX(ctx)
+	db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(cDeleted.Code).SetVantage(edgeprobesample.VantageLocalScout).SetOk(true).SetDurationMs(20).SetAt(now).ExecX(ctx)
+	db.EdgeScore.Create().SetNodeID(n.ID).SetCandidateCode(cDeleted.Code).SetBucketID("global").SetSourceBucketID("global").SetComputedAt(now.Add(-time.Hour)).ExecX(ctx)
+	db.EdgeCandidate.DeleteOneID(cDeleted.ID).ExecX(ctx)
+
+	// 2. 注入 proposed 候选探活样本，先在 auto_adopt_probed=false 时物化
+	db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(cLocalPass.Code).SetVantage(edgeprobesample.VantageLocalScout).SetOk(true).SetDurationMs(1000).SetBytes(131072).SetAt(now).ExecX(ctx)
+	db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(cLocalFailOverseasPass.Code).SetVantage(edgeprobesample.VantageLocalScout).SetOk(false).SetDurationMs(500).SetAt(now).ExecX(ctx)
+	db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(cLocalFailOverseasPass.Code).SetVantage(edgeprobesample.VantageOverseasGate).SetOk(true).SetDurationMs(10).SetAt(now).ExecX(ctx)
+	db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(cOverseasOnly.Code).SetVantage(edgeprobesample.VantageCenter).SetOk(true).SetDurationMs(18).SetAt(now).ExecX(ctx)
+
+	if err := s.MaterializeEdgeScores(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	// 孤儿评分必须被自动清理
+	if cnt := db.EdgeScore.Query().Where(edgescore.CandidateCodeEQ("2bdbe3fb")).CountX(ctx); cnt != 0 {
+		t.Fatalf("expected orphan edge_scores for deleted candidate 2bdbe3fb cleaned, found %d", cnt)
+	}
+	if cnt := db.EdgeScore.Query().Where(edgescore.CandidateCodeEQ(cActive.Code)).CountX(ctx); cnt == 0 {
+		t.Fatalf("expected active candidate score preserved")
+	}
+	// auto_adopt_probed=false 时，健康 proposed 不应自动转灰度
+	if st := db.EdgeCandidate.GetX(ctx, cLocalPass.ID).State; st != edgecandidate.StateProposed {
+		t.Fatalf("expected cLocalPass stay proposed when auto_adopt_probed=false, got %s", st)
+	}
+
+	// 3. 开启 auto_adopt_probed=true 且 top_k=1 (shadowCap=6)，再追加 7 个健康 proposed 校验上限拦截与本地失败一票否决
+	db.EdgePool.UpdateOneID(pool.ID).SetTopK(1).SetAutoAdoptProbed(true).ExecX(ctx)
+	var extraCands []*ent.EdgeCandidate
+	for i := 0; i < 7; i++ {
+		ec := db.EdgeCandidate.Create().
+			SetPoolID(pool.ID).
+			SetCode("aa11010" + itoa(i)).
+			SetAddr("198.51.100." + itoa(20+i)).
+			SetLabel("Cap" + itoa(i)).
+			SetState(edgecandidate.StateProposed).
+			SetPriority(10 + i).
+			SaveX(ctx)
+		db.EdgeProbeSample.Create().SetNodeID(n.ID).SetCandidateCode(ec.Code).SetVantage(edgeprobesample.VantageLocalScout).SetOk(true).SetDurationMs(20).SetAt(now).ExecX(ctx)
+		extraCands = append(extraCands, ec)
+	}
+
+	if err := s.MaterializeEdgeScores(ctx, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	lpAfter := db.EdgeCandidate.GetX(ctx, cLocalPass.ID)
+	vetoAfter := db.EdgeCandidate.GetX(ctx, cLocalFailOverseasPass.ID)
+	ovAfter := db.EdgeCandidate.GetX(ctx, cOverseasOnly.ID)
+	if lpAfter.State != edgecandidate.StateShadow || lpAfter.StateReason != "auto_adopt_probed" {
+		t.Fatalf("expected cLocalPass -> shadow (auto_adopt_probed), got state=%s reason=%s", lpAfter.State, lpAfter.StateReason)
+	}
+	if vetoAfter.State != edgecandidate.StateProposed {
+		t.Fatalf("expected local failure veto even when overseas probe ok, got %s", vetoAfter.State)
+	}
+	if ovAfter.State != edgecandidate.StateShadow {
+		t.Fatalf("expected cOverseasOnly -> shadow when local sample nil and overseas/center ok, got %s", ovAfter.State)
+	}
+	if act := db.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pool.ID), edgecandidate.StateEQ(edgecandidate.StateActive)).CountX(ctx); act != 1 {
+		t.Fatalf("auto_adopt_probed must never jump proposed -> active directly, activeCount=%d", act)
+	}
+	if shCnt := db.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pool.ID), edgecandidate.StateEQ(edgecandidate.StateShadow)).CountX(ctx); shCnt != 6 {
+		t.Fatalf("expected shadow capped at max(top_k*2, 6)=6, got %d (extra[0]=%s, extra[4]=%s)", shCnt, db.EdgeCandidate.GetX(ctx, extraCands[0].ID).State, db.EdgeCandidate.GetX(ctx, extraCands[4].ID).State)
+	}
+}
+
+func TestEdgePoolBatchProbeAndImmediateMaterialize(t *testing.T) {
+	s, admin, fg, n, pool, _ := setupEdgeGateNodeFixture(t, "edge")
+	ctx := t.Context()
+	db := s.Store.Ent
+
+	origExt := externalProbeSupported
+	externalProbeSupported = func() bool { return true }
+	t.Cleanup(func() { externalProbeSupported = origExt })
+
+	db.EdgePool.UpdateOneID(pool.ID).SetAutoAdoptProbed(true).ExecX(ctx)
+	cAct := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("bb220001").SetAddr("198.51.101.1").SetPort(2053).SetState(edgecandidate.StateActive).SetPriority(1).SaveX(ctx)
+	cGood := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("bb220002").SetAddr("198.51.101.2").SetPort(8443).SetState(edgecandidate.StateProposed).SetPriority(2).SaveX(ctx)
+	cBad := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("bb220003").SetAddr("198.51.101.3").SetPort(2083).SetState(edgecandidate.StateProposed).SetPriority(3).SaveX(ctx)
+
+	probePath := "/api/v1/admin/edge-pools/" + itoa(pool.ID) + "/probe"
+
+	// 非管理员禁止触发批量探测（403）与参数校验
+	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "probenorm@test.example", "password": "Passw0rd"}, 200)
+	ordinary := login(t, s, "probenorm@test.example", "Passw0rd")
+	ordinary.router = admin.router
+	mustJSON(t, ordinary, "POST", probePath, map[string]any{}, 403)
+	mustJSON(t, admin, "POST", probePath, map[string]any{"limit": 25}, 400)
+
+	// 让 fg 上报内核运行态、拉取配置并标记 AppliedRevision 就绪
+	db.Gate.UpdateOneID(int(fg.id)).SetKernelsRunning(map[string]string{"xray": "26.3.27"}).ExecX(ctx)
+	if _, err := s.bumpGate(ctx, int(fg.id)); err != nil {
+		t.Fatal(err)
+	}
+	pCode, pBody := fg.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{
+		Protocol: contracts.AgentProtocol, ConfigRevision: 0, Resources: contracts.WorkerResources{Concurrency: 2},
+	})
+	var fgReply contracts.AgentPollReply
+	if err := json.Unmarshal(pBody, &fgReply); err != nil || fgReply.Config == nil {
+		t.Fatalf("fg poll = %d %s (%v)", pCode, pBody, err)
+	}
+	if code, body := fg.call("POST", "/api/v1/agent/state", contracts.GateState{AppliedRevision: fgReply.Config.Revision}); code != 200 {
+		t.Fatalf("fg state = %d %s", code, body)
+	}
+
+	stubDeployedProbe(t, func(_ context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
+		addr := ""
+		if len(opt.Client.Proxies) > 0 {
+			addr, _ = opt.Client.Proxies[0]["server"].(string)
+		}
+		if addr == cGood.Addr {
+			return nodeprobe.Result{
+				TCP: nodeprobe.Check{Status: "passed", LatencyMS: 18, Bytes: 131072},
+				UDP: nodeprobe.Check{Status: "passed"},
+			}, nil
+		}
+		return nodeprobe.Result{
+			TCP: nodeprobe.Check{Status: "failed", LatencyMS: 50},
+			UDP: nodeprobe.Check{Status: "unknown"},
+		}, errors.New("dial tcp: i/o timeout")
+	})
+
+	startRes := mustJSON(t, admin, "POST", probePath, map[string]any{
+		"node_id": n.ID,
+		"states":  []string{"proposed"},
+		"limit":   10,
+	}, 202)
+	jobID := startRes["job"].(map[string]any)["id"].(string)
+
+	var jobObj map[string]any
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		jobObj = mustJSON(t, admin, "GET", "/api/v1/admin/jobs/"+jobID, nil, 200)["job"].(map[string]any)
+		st := jobObj["status"].(string)
+		if st == jobDone || st == jobFailed || st == jobCancelled {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if jobObj["status"] != jobDone {
+		t.Fatalf("expected batch probe job done even with one failed candidate, got %v", jobObj)
+	}
+	bodyMap := jobObj["result"].(map[string]any)["body"].(map[string]any)
+	if bodyMap["total"] != float64(2) || bodyMap["passed"] != float64(1) || bodyMap["failed"] != float64(1) {
+		t.Fatalf("unexpected batch probe summary: %v", bodyMap)
+	}
+	if st := db.EdgeCandidate.GetX(ctx, cGood.ID).State; st != edgecandidate.StateShadow {
+		t.Fatalf("expected passed candidate auto_adopted to shadow immediately, got %s", st)
+	}
+	if st := db.EdgeCandidate.GetX(ctx, cBad.ID).State; st != edgecandidate.StateProposed {
+		t.Fatalf("expected failed candidate remain proposed, got %s", st)
+	}
+	if st := db.EdgeCandidate.GetX(ctx, cAct.ID).State; st != edgecandidate.StateActive {
+		t.Fatalf("expected active candidate untouched, got %s", st)
 	}
 }

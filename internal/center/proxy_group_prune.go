@@ -165,7 +165,11 @@ func (s *Server) liveLineRefs(ctx context.Context, u *ent.User, p contracts.Prox
 	}
 	alive := map[string]bool{}
 	if len(nodeIDs) > 0 {
-		ids, err := s.Store.Ent.Node.Query().Where(node.IDIn(nodeIDs...)).IDs(ctx)
+		q := s.Store.Ent.Node.Query().Where(node.IDIn(nodeIDs...))
+		if u.Role != user.RoleAdmin {
+			q = q.Where(node.AdminOnlyEQ(false))
+		}
+		ids, err := q.IDs(ctx)
 		if err != nil {
 			return nil, err
 		}

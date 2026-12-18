@@ -19,7 +19,7 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const schemaVersion = "2026121602"
+const schemaVersion = "2026121702"
 
 //go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go raw_edge_upgrade.go raw_edge_salt.go
 var schemaInputs embed.FS
@@ -69,6 +69,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 			{"user-allowance", func(ctx context.Context) error { return migrateUserQuota(ctx, s.DB, s.Driver) }},
 			{"rate-sample-dedup", s.migrateRateSampleDedup},
 			{"credential-edge-dedup", s.migrateLegacyEdgeCredentials},
+			{"edge-candidate-port-index", s.migrateEdgeCandidatePortIndex},
 			{"ent-atlas", func(ctx context.Context) error { return s.Ent.Schema.Create(ctx, options...) }},
 			{"kv", func(ctx context.Context) error {
 				if s.Driver != DriverSQLite {

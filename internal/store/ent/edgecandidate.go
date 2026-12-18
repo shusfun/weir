@@ -23,12 +23,16 @@ type EdgeCandidate struct {
 	Code string `json:"code,omitempty"`
 	// Addr holds the value of the "addr" field.
 	Addr string `json:"addr,omitempty"`
+	// Port holds the value of the "port" field.
+	Port int `json:"port,omitempty"`
 	// Label holds the value of the "label" field.
 	Label string `json:"label,omitempty"`
 	// State holds the value of the "state" field.
 	State edgecandidate.State `json:"state,omitempty"`
 	// Source holds the value of the "source" field.
 	Source string `json:"source,omitempty"`
+	// FeedID holds the value of the "feed_id" field.
+	FeedID *int `json:"feed_id,omitempty"`
 	// ColoHint holds the value of the "colo_hint" field.
 	ColoHint string `json:"colo_hint,omitempty"`
 	// Priority holds the value of the "priority" field.
@@ -37,6 +41,8 @@ type EdgeCandidate struct {
 	QuarantineCount int `json:"quarantine_count,omitempty"`
 	// LastStateAt holds the value of the "last_state_at" field.
 	LastStateAt *time.Time `json:"last_state_at,omitempty"`
+	// LastSeenAt holds the value of the "last_seen_at" field.
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
 	// StateReason holds the value of the "state_reason" field.
 	StateReason string `json:"state_reason,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
@@ -51,11 +57,11 @@ func (*EdgeCandidate) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case edgecandidate.FieldID, edgecandidate.FieldPoolID, edgecandidate.FieldPriority, edgecandidate.FieldQuarantineCount:
+		case edgecandidate.FieldID, edgecandidate.FieldPoolID, edgecandidate.FieldPort, edgecandidate.FieldFeedID, edgecandidate.FieldPriority, edgecandidate.FieldQuarantineCount:
 			values[i] = new(sql.NullInt64)
 		case edgecandidate.FieldCode, edgecandidate.FieldAddr, edgecandidate.FieldLabel, edgecandidate.FieldState, edgecandidate.FieldSource, edgecandidate.FieldColoHint, edgecandidate.FieldStateReason:
 			values[i] = new(sql.NullString)
-		case edgecandidate.FieldLastStateAt, edgecandidate.FieldCreatedAt, edgecandidate.FieldUpdatedAt:
+		case edgecandidate.FieldLastStateAt, edgecandidate.FieldLastSeenAt, edgecandidate.FieldCreatedAt, edgecandidate.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -96,6 +102,12 @@ func (_m *EdgeCandidate) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Addr = value.String
 			}
+		case edgecandidate.FieldPort:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field port", values[i])
+			} else if value.Valid {
+				_m.Port = int(value.Int64)
+			}
 		case edgecandidate.FieldLabel:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field label", values[i])
@@ -113,6 +125,13 @@ func (_m *EdgeCandidate) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field source", values[i])
 			} else if value.Valid {
 				_m.Source = value.String
+			}
+		case edgecandidate.FieldFeedID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field feed_id", values[i])
+			} else if value.Valid {
+				_m.FeedID = new(int)
+				*_m.FeedID = int(value.Int64)
 			}
 		case edgecandidate.FieldColoHint:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -138,6 +157,13 @@ func (_m *EdgeCandidate) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.LastStateAt = new(time.Time)
 				*_m.LastStateAt = value.Time
+			}
+		case edgecandidate.FieldLastSeenAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field last_seen_at", values[i])
+			} else if value.Valid {
+				_m.LastSeenAt = new(time.Time)
+				*_m.LastSeenAt = value.Time
 			}
 		case edgecandidate.FieldStateReason:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -202,6 +228,9 @@ func (_m *EdgeCandidate) String() string {
 	builder.WriteString("addr=")
 	builder.WriteString(_m.Addr)
 	builder.WriteString(", ")
+	builder.WriteString("port=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Port))
+	builder.WriteString(", ")
 	builder.WriteString("label=")
 	builder.WriteString(_m.Label)
 	builder.WriteString(", ")
@@ -210,6 +239,11 @@ func (_m *EdgeCandidate) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("source=")
 	builder.WriteString(_m.Source)
+	builder.WriteString(", ")
+	if v := _m.FeedID; v != nil {
+		builder.WriteString("feed_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("colo_hint=")
 	builder.WriteString(_m.ColoHint)
@@ -222,6 +256,11 @@ func (_m *EdgeCandidate) String() string {
 	builder.WriteString(", ")
 	if v := _m.LastStateAt; v != nil {
 		builder.WriteString("last_state_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.LastSeenAt; v != nil {
+		builder.WriteString("last_seen_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteString(", ")

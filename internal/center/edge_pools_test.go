@@ -1,16 +1,24 @@
 package center
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shusfun/weir/internal/kernelconf"
+	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
@@ -247,5 +255,344 @@ func TestShareLinkCloudflareXHTTP(t *testing.T) {
 	huParsed, err := url.Parse(huRaw)
 	if err != nil || huParsed.Query().Get("type") != "httpupgrade" || huParsed.Query().Get("path") != huDial.path || strings.Contains(huRaw, "allowInsecure") {
 		t.Fatalf("invalid httpupgrade output: %s (%v)", huRaw, err)
+	}
+}
+
+func TestEdgeCandidateMultiPortLifecycleAndSubscriptionOutput(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+
+	poolRes := mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools", map[string]any{
+		"name":              "多端口池",
+		"min_users":         1,
+		"auto_adopt_probed": true,
+	}, 200)
+	pid := int(poolRes["id"].(float64))
+	if poolRes["auto_adopt_probed"] != true {
+		t.Fatalf("expected auto_adopt_probed=true, got %v", poolRes["auto_adopt_probed"])
+	}
+	candPath := "/api/v1/admin/edge-pools/" + itoa(pid) + "/candidates"
+
+	// 端口脏值与冲突校验
+	mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10", "port": -1, "state": "active"}, 400)
+	mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10", "port": 65536, "state": "active"}, 400)
+	mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10:443", "port": 2053, "state": "active"}, 400)
+
+	// 同 IP 不同端口允许共存；同 IP 同端口被唯一约束拒绝
+	c0 := mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10", "state": "active"}, 200)
+	c443 := mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10:443", "state": "active"}, 200)
+	c2087 := mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10", "port": 2087, "label": "专用端口", "state": "active"}, 200)
+	mustJSON(t, admin, "POST", candPath, map[string]any{"addr": "104.16.0.10", "port": 443, "state": "active"}, 409)
+	if c0["port"] != float64(0) || c443["addr"] != "104.16.0.10" || c443["port"] != float64(443) || c443["label"] != "104.16.0.10:443" || c2087["port"] != float64(2087) {
+		t.Fatalf("unexpected multi-port candidates: c0=%v c443=%v c2087=%v", c0, c443, c2087)
+	}
+
+	// 普通用户无权操作优选池/候选管理接口
+	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "norm@test.example", "password": "Passw0rd"}, 200)
+	ordinary := login(t, s, "norm@test.example", "Passw0rd")
+	ordinary.router = admin.router
+	mustJSON(t, ordinary, "POST", candPath, map[string]any{"addr": "104.16.0.11"}, 403)
+
+	// 创建兼容 node (2053) + 校验 VLESS 与 VMess 订阅输出及改端口后探测绑定失效
+	cert := s.Store.Ent.Certificate.Create().SetName("edge cert").SetDomain("origin.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
+	nRes := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":      int(g.id),
+		"preset":       "vless-ws-tls",
+		"cert_id":      cert.ID,
+		"port":         2053,
+		"name":         "多端口实验",
+		"skip_probe":   true,
+		"edge_mode":    "edge",
+		"edge_pool_id": pid,
+		"settings":     map[string]any{"cdn_host": "cdn.example.test", "ws_path": "/wsp"},
+	}, 200)
+	nid := int(nRes["id"].(float64))
+
+	u := s.Store.Ent.User.Create().SetEmail("edgeport@test.example").SetPasswordHash("test").SetRole(user.RoleUser).SetAllNodes(true).SetUnlimited(true).SaveX(ctx)
+	l := s.Store.Ent.Link.Create().SetUserID(u.ID).SetName("主线").SetToken(randomHex(16)).SetAllNodes(true).SaveX(ctx)
+	if err := s.SyncUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.linkEntries(ctx, u, l)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("expected 3 multi-port entries, got %d (%v)", len(entries), err)
+	}
+	portsByCode := map[string]int{}
+	for _, e := range entries {
+		parsed, pErr := url.Parse(e.URI)
+		if pErr != nil {
+			t.Fatalf("parse uri %q: %v", e.URI, pErr)
+		}
+		portsByCode[e.EdgeCandidateCode] = e.Port
+		if e.EdgeCandidateCode == c0["code"].(string) && parsed.Port() != "2053" {
+			t.Fatalf("port=0 candidate should follow node port 2053, got uri=%s", e.URI)
+		}
+		if e.EdgeCandidateCode == c443["code"].(string) && parsed.Port() != "443" {
+			t.Fatalf("port=443 candidate should emit :443, got uri=%s", e.URI)
+		}
+		if e.EdgeCandidateCode == c2087["code"].(string) && parsed.Port() != "2087" {
+			t.Fatalf("port=2087 candidate should emit :2087, got uri=%s", e.URI)
+		}
+	}
+	if portsByCode[c0["code"].(string)] != 2053 || portsByCode[c443["code"].(string)] != 443 || portsByCode[c2087["code"].(string)] != 2087 {
+		t.Fatalf("unexpected entry ports: %v", portsByCode)
+	}
+
+	// 验证 VMess 链接 JSON 里的 port 也跟随候选 port=443
+	nPort := 2053
+	vmNode := &ent.Node{ID: nid, Port: &nPort, Network: "ws", Protocol: "vmess", Security: "tls", Settings: map[string]any{"cdn_host": "cdn.example.test", "ws_path": "/vm"}}
+	vmRaw, err := shareLink(vmNode, subscriptionDial{server: "104.16.0.10", port: 443, sni: "cdn.example.test", host: "cdn.example.test", path: "/s/abc/"}, &ent.Credential{UUID: "03618a13-809f-4cbe-9a75-521f2e0b32a9"}, "VM443", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmJSON, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(vmRaw, "vmess://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vmDoc map[string]string
+	if err := json.Unmarshal(vmJSON, &vmDoc); err != nil || vmDoc["port"] != "443" {
+		t.Fatalf("expected vmess port 443, got %s (%v)", vmJSON, err)
+	}
+
+	// 校验 edgeTestBinding 在修改候选端口后失效缓存
+	nRow := s.Store.Ent.Node.GetX(ctx, nid)
+	cRow443 := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pid), edgecandidate.CodeEQ(c443["code"].(string))).OnlyX(ctx)
+	bBefore := edgeTestBinding(nRow, cRow443, "base-fp")
+	mustJSON(t, admin, "PATCH", candPath+"/"+c443["code"].(string), map[string]any{"port": 8443}, 200)
+	cRow8443 := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pid), edgecandidate.CodeEQ(c443["code"].(string))).OnlyX(ctx)
+	if cRow8443.Port != 8443 || edgeTestBinding(nRow, cRow8443, "base-fp") == bBefore {
+		t.Fatalf("expected candidate port change to update port and invalidate edgeTestBinding")
+	}
+}
+
+func TestCreateHTTPUpgradeEdgeNode(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+
+	poolRes := mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools", map[string]any{
+		"name":      "HTTPUpgrade测试池",
+		"min_users": 1,
+	}, 200)
+	pid := int(poolRes["id"].(float64))
+	candPath := "/api/v1/admin/edge-pools/" + itoa(pid) + "/candidates"
+	candRes := mustJSON(t, admin, "POST", candPath, map[string]any{
+		"addr":  "104.16.0.44",
+		"port":  2087,
+		"state": "active",
+	}, 200)
+	candCode := candRes["code"].(string)
+
+	cert := s.Store.Ent.Certificate.Create().
+		SetName("hu-cert").
+		SetDomain("hu-origin.example.test").
+		SetSource(certificate.SourceUpload).
+		SetCertPem("").
+		SetKeyPem("").
+		SetNotAfter(time.Now().Add(time.Hour)).
+		SaveX(ctx)
+
+	nRes := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":      int(g.id),
+		"preset":       "vless-httpupgrade-tls",
+		"cert_id":      cert.ID,
+		"port":         2087,
+		"name":         "HTTPUpgrade优选节点",
+		"skip_probe":   true,
+		"edge_mode":    "edge+direct",
+		"edge_pool_id": pid,
+		"settings": map[string]any{
+			"httpupgrade_path": "/hu-bench",
+			"httpupgrade_host": "cdn.example.test",
+			"cdn_host":         "cdn.example.test",
+		},
+	}, 200)
+	nid := int64(nRes["id"].(float64))
+
+	gateRow := s.Store.Ent.Gate.GetX(ctx, int(g.id))
+	cfg, err := s.compileGateConfig(ctx, gateRow)
+	if err != nil {
+		t.Fatalf("compileGateConfig: %v", err)
+	}
+	salt, err := s.Store.EnsureEdgeRouteSalt(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix, _ := contracts.EdgeCandidateRoutePrefix(salt, nid, candCode, contracts.EdgeTransportHTTPUpgrade)
+
+	var foundCandRoute, foundDirectRoute bool
+	var backendPort int
+	for _, ln := range cfg.EdgeFront.Listeners {
+		if ln.Port != 2087 {
+			continue
+		}
+		for _, rt := range ln.Routes {
+			if rt.NodeID != nid || rt.Transport != contracts.EdgeTransportHTTPUpgrade {
+				continue
+			}
+			if rt.OrigPath != "/hu-bench" {
+				t.Fatalf("expected OrigPath /hu-bench, got %q", rt.OrigPath)
+			}
+			backendPort = rt.BackendPort
+			if rt.Direct {
+				foundDirectRoute = true
+			} else if rt.CandidateCode == candCode && rt.PathPrefix == wantPrefix {
+				foundCandRoute = true
+			}
+		}
+	}
+	if !foundCandRoute || !foundDirectRoute || backendPort <= 0 {
+		t.Fatalf("missing httpupgrade EdgeFront routes: cand=%v direct=%v backendPort=%d", foundCandRoute, foundDirectRoute, backendPort)
+	}
+
+	certDir := t.TempDir()
+	for _, ext := range []string{".crt", ".key"} {
+		if err := os.WriteFile(filepath.Join(certDir, itoa(cert.ID)+ext), []byte("placeholder"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	built, err := kernelconf.Build(cfg, kernelconf.Options{CertDir: certDir, Now: time.Now()})
+	if err != nil {
+		t.Fatalf("kernelconf.Build: %v", err)
+	}
+	var xrayDoc map[string]any
+	if err := json.Unmarshal([]byte(built.Xray), &xrayDoc); err != nil {
+		t.Fatalf("unmarshal built xray json: %v", err)
+	}
+	inbounds, _ := xrayDoc["inbounds"].([]any)
+	var matchedBackend bool
+	for _, item := range inbounds {
+		ib, _ := item.(map[string]any)
+		p, _ := ib["port"].(float64)
+		if int(p) != backendPort {
+			continue
+		}
+		ss, _ := ib["streamSettings"].(map[string]any)
+		if ss["network"] != "httpupgrade" {
+			t.Fatalf("backend inbound streamSettings network = %v, want httpupgrade", ss["network"])
+		}
+		hu, _ := ss["httpupgradeSettings"].(map[string]any)
+		if hu["path"] != "/hu-bench" || hu["host"] != "cdn.example.test" {
+			t.Fatalf("unexpected backend httpupgradeSettings: %+v", hu)
+		}
+		matchedBackend = true
+	}
+	if !matchedBackend {
+		t.Fatalf("backend inbound on port %d not found in built xray config", backendPort)
+	}
+	if tag := nodeShortTransportTag(s.Store.Ent.Node.GetX(ctx, int(nid))); tag != "HTTPUpgrade" {
+		t.Fatalf("nodeShortTransportTag(httpupgrade) = %q, want HTTPUpgrade", tag)
+	}
+}
+
+func TestEdgeDraftAutoAdoptProbedPortAndRollback(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+
+	poolRes := mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools", map[string]any{
+		"name":              "AI草稿参数验证池",
+		"min_users":         1,
+		"auto_adopt_probed": false,
+	}, 200)
+	pid := int(poolRes["id"].(float64))
+	c443 := mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools/"+itoa(pid)+"/candidates", map[string]any{"addr": "104.16.0.99", "port": 443, "state": "active"}, 200)
+	c2053 := mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools/"+itoa(pid)+"/candidates", map[string]any{"addr": "104.16.0.99", "port": 2053, "state": "active"}, 200)
+	mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools/"+itoa(pid)+"/candidates", map[string]any{"addr": "104.16.0.100", "port": 443, "state": "active"}, 200)
+
+	cert := s.Store.Ent.Certificate.Create().SetName("draft cert").SetDomain("draft.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
+	nRes := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id": int(g.id), "preset": "vless-ws-tls", "cert_id": cert.ID, "port": 2053, "name": "DraftEdge", "skip_probe": true,
+		"edge_mode": "edge+direct", "edge_pool_id": pid, "settings": map[string]any{"cdn_host": "cdn.example.test", "ws_path": "/w"},
+	}, 200)
+	nid := int(nRes["id"].(float64))
+
+	// 1. edge.pool.update_policy 的 auto_adopt_probed 放行并落库（经 admin_chat draft_edge_change），且 modelEdgePools 透出
+	poolsSummaryRaw, err := s.modelEdgePools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolItems := poolsSummaryRaw.(map[string]any)["items"].([]map[string]any)
+	if poolItems[0]["auto_adopt_probed"] != false {
+		t.Fatalf("expected modelEdgePools auto_adopt_probed=false, got %v", poolItems[0]["auto_adopt_probed"])
+	}
+
+	m := &mcpServer{webToken: randomToken(32)}
+	h := s.mcpHandler(m)
+	out, failed := toolText(t, h, m.webToken, "draft_edge_change", map[string]any{
+		"explain":           "启用批量实测自动转灰度",
+		"action":            "edge.pool.update_policy",
+		"edge_pool_id":      pid,
+		"auto_adopt_probed": true,
+		"dry_run":           false,
+	})
+	if failed {
+		t.Fatalf("draft_edge_change(update_policy auto_adopt_probed) failed: %s", out)
+	}
+	var d1 struct {
+		ID string `json:"draft_id"`
+	}
+	if err := json.Unmarshal([]byte(out), &d1); err != nil || d1.ID == "" {
+		t.Fatalf("parse draft_id: %v (%s)", err, out)
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d1.ID+"/apply", map[string]any{}, 200)
+	if pAfter := s.Store.Ent.EdgePool.Query().Where(edgepool.IDEQ(pid)).OnlyX(ctx); !pAfter.AutoAdoptProbed {
+		t.Fatalf("expected AutoAdoptProbed=true after apply")
+	}
+
+	// 2. 验证 rollback 会把 AutoAdoptProbed 还原回 true（单草稿每池限调一次：用第二个池子 adopt 失败触发整份草稿倒序回滚）
+	pool2Res := mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools", map[string]any{"name": "回滚对照池", "min_users": 1}, 200)
+	pid2 := int(pool2Res["id"].(float64))
+	mustJSON(t, admin, "POST", "/api/v1/admin/edge-pools/"+itoa(pid2)+"/candidates", map[string]any{"addr": "104.16.0.102", "port": 443, "state": "active"}, 200)
+	n2Res := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id": int(g.id), "preset": "vless-ws-tls", "cert_id": cert.ID, "port": 2083, "name": "DraftEdge2", "skip_probe": true,
+		"edge_mode": "edge+direct", "edge_pool_id": pid2, "settings": map[string]any{"cdn_host": "cdn.example.test", "ws_path": "/w2"},
+	}, 200)
+	nid2 := int(n2Res["id"].(float64))
+
+	stubDeployedProbe(t, func(_ context.Context, _ nodeprobe.Options) (nodeprobe.Result, error) {
+		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil
+	})
+	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": opsLaya(t, "suspicious").URL, "model": "observer"})
+	nRow := s.Store.Ent.Node.GetX(ctx, nid)
+	c443Row := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pid), edgecandidate.CodeEQ(c443["code"].(string))).OnlyX(ctx)
+	seedEdgeDraftProbe(t, s, nRow, c443Row, "failed", 0)
+	_ = nid
+
+	// 第1步把 pid 的 auto_adopt_probed 改回 false，第2步对 pid2 adopt 必因复测失败触发回滚 -> pid.AutoAdoptProbed 应恢复为 true
+	d2, err := s.submitActionDraft(ctx, DraftOriginLayaRemediation, "测试 update_policy 回滚", []DraftStep{
+		{Action: "edge.pool.update_policy", Args: map[string]any{"edge_pool_id": float64(pid), "auto_adopt_probed": false}},
+		{Action: "edge.pool.adopt_candidate", Args: map[string]any{"edge_pool_id": float64(pid2), "node_id": float64(nid2), "addr": "104.16.0.101", "state": "active"}},
+	})
+	if err != nil {
+		t.Fatalf("submitActionDraft: %v", err)
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d2.ID+"/apply", map[string]any{}, 422)
+	if pRolledBack := s.Store.Ent.EdgePool.Query().Where(edgepool.IDEQ(pid)).OnlyX(ctx); !pRolledBack.AutoAdoptProbed {
+		t.Fatalf("expected AutoAdoptProbed restored to true after rollback")
+	}
+
+	// 3. retire_candidate 传 port 区分同 IP 多端口候选（不报歧义冲突，精确退役 2053 端口）
+	out3, failed3 := toolText(t, h, m.webToken, "draft_edge_change", map[string]any{
+		"explain":      "精确退役 2053 端口候选",
+		"action":       "edge.pool.retire_candidate",
+		"edge_pool_id": pid,
+		"addr":         "104.16.0.99",
+		"port":         2053,
+		"dry_run":      false,
+	})
+	if failed3 {
+		t.Fatalf("retire_candidate with port failed: %s", out3)
+	}
+	var d3 struct {
+		ID string `json:"draft_id"`
+	}
+	if err := json.Unmarshal([]byte(out3), &d3); err != nil || d3.ID == "" {
+		t.Fatalf("parse d3: %v (%s)", err, out3)
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d3.ID+"/apply", map[string]any{}, 200)
+	if c2053After := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pid), edgecandidate.CodeEQ(c2053["code"].(string))).OnlyX(ctx); c2053After.State != edgecandidate.StateRetired {
+		t.Fatalf("expected 2053 candidate retired, got %s", c2053After.State)
+	}
+	if c443After := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pid), edgecandidate.CodeEQ(c443["code"].(string))).OnlyX(ctx); c443After.State != edgecandidate.StateActive {
+		t.Fatalf("expected 443 sibling candidate preserved as active, got %s", c443After.State)
 	}
 }

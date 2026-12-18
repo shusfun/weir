@@ -464,6 +464,7 @@ func (s *Server) observationLoop(ctx context.Context) {
 	defer tick.Stop()
 	nextRates := time.Time{}
 	nextEdgeScores := time.Time{}
+	nextEdgeFeeds := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -479,6 +480,10 @@ func (s *Server) observationLoop(ctx context.Context) {
 				if !now.Before(nextEdgeScores) {
 					nextEdgeScores = now.Add(5 * time.Minute)
 					s.tasks.note("materialize-edge-scores", s.MaterializeEdgeScores(ctx, now))
+				}
+				if !now.Before(nextEdgeFeeds) {
+					nextEdgeFeeds = now.Add(edgeFeedSyncCheckInterval)
+					s.tasks.note("sync-edge-feeds", s.SyncDueEdgeFeeds(ctx, now))
 				}
 				s.tasks.note("ai-optimization", s.RunAIOptimization(ctx, time.Now()))
 				// A database lock serializes inference across centers; configuration

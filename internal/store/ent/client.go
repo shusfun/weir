@@ -24,6 +24,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgefeed"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
@@ -84,6 +85,8 @@ type Client struct {
 	EdgeBucketUser *EdgeBucketUserClient
 	// EdgeCandidate is the client for interacting with the EdgeCandidate builders.
 	EdgeCandidate *EdgeCandidateClient
+	// EdgeFeed is the client for interacting with the EdgeFeed builders.
+	EdgeFeed *EdgeFeedClient
 	// EdgeObsRollup is the client for interacting with the EdgeObsRollup builders.
 	EdgeObsRollup *EdgeObsRollupClient
 	// EdgePool is the client for interacting with the EdgePool builders.
@@ -170,6 +173,7 @@ func (c *Client) init() {
 	c.Credential = NewCredentialClient(c.config)
 	c.EdgeBucketUser = NewEdgeBucketUserClient(c.config)
 	c.EdgeCandidate = NewEdgeCandidateClient(c.config)
+	c.EdgeFeed = NewEdgeFeedClient(c.config)
 	c.EdgeObsRollup = NewEdgeObsRollupClient(c.config)
 	c.EdgePool = NewEdgePoolClient(c.config)
 	c.EdgeProbeSample = NewEdgeProbeSampleClient(c.config)
@@ -304,6 +308,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Credential:             NewCredentialClient(cfg),
 		EdgeBucketUser:         NewEdgeBucketUserClient(cfg),
 		EdgeCandidate:          NewEdgeCandidateClient(cfg),
+		EdgeFeed:               NewEdgeFeedClient(cfg),
 		EdgeObsRollup:          NewEdgeObsRollupClient(cfg),
 		EdgePool:               NewEdgePoolClient(cfg),
 		EdgeProbeSample:        NewEdgeProbeSampleClient(cfg),
@@ -365,6 +370,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Credential:             NewCredentialClient(cfg),
 		EdgeBucketUser:         NewEdgeBucketUserClient(cfg),
 		EdgeCandidate:          NewEdgeCandidateClient(cfg),
+		EdgeFeed:               NewEdgeFeedClient(cfg),
 		EdgeObsRollup:          NewEdgeObsRollupClient(cfg),
 		EdgePool:               NewEdgePoolClient(cfg),
 		EdgeProbeSample:        NewEdgeProbeSampleClient(cfg),
@@ -428,13 +434,13 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeObsRollup, c.EdgePool,
-		c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate, c.GateAction,
-		c.KV, c.KernelDriver, c.Link, c.Node, c.Passkey, c.ProxyGroupVersion,
-		c.RateSample, c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample,
-		c.Setting, c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
-		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
-		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
+		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed, c.EdgeObsRollup,
+		c.EdgePool, c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate,
+		c.GateAction, c.KV, c.KernelDriver, c.Link, c.Node, c.Passkey,
+		c.ProxyGroupVersion, c.RateSample, c.RecoveryCode, c.Resource, c.Route,
+		c.RuleTemplate, c.Sample, c.Setting, c.SubGrant, c.SubNode, c.SubProfile,
+		c.SubPull, c.SubSource, c.SubscriptionCacheEntry, c.User, c.WorkerActivity,
+		c.WorkerAttempt, c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Use(hooks...)
 	}
@@ -445,13 +451,13 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeObsRollup, c.EdgePool,
-		c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate, c.GateAction,
-		c.KV, c.KernelDriver, c.Link, c.Node, c.Passkey, c.ProxyGroupVersion,
-		c.RateSample, c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample,
-		c.Setting, c.SubGrant, c.SubNode, c.SubProfile, c.SubPull, c.SubSource,
-		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
-		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
+		c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed, c.EdgeObsRollup,
+		c.EdgePool, c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate,
+		c.GateAction, c.KV, c.KernelDriver, c.Link, c.Node, c.Passkey,
+		c.ProxyGroupVersion, c.RateSample, c.RecoveryCode, c.Resource, c.Route,
+		c.RuleTemplate, c.Sample, c.Setting, c.SubGrant, c.SubNode, c.SubProfile,
+		c.SubPull, c.SubSource, c.SubscriptionCacheEntry, c.User, c.WorkerActivity,
+		c.WorkerAttempt, c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -478,6 +484,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.EdgeBucketUser.mutate(ctx, m)
 	case *EdgeCandidateMutation:
 		return c.EdgeCandidate.mutate(ctx, m)
+	case *EdgeFeedMutation:
+		return c.EdgeFeed.mutate(ctx, m)
 	case *EdgeObsRollupMutation:
 		return c.EdgeObsRollup.mutate(ctx, m)
 	case *EdgePoolMutation:
@@ -1759,6 +1767,139 @@ func (c *EdgeCandidateClient) mutate(ctx context.Context, m *EdgeCandidateMutati
 		return (&EdgeCandidateDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown EdgeCandidate mutation op: %q", m.Op())
+	}
+}
+
+// EdgeFeedClient is a client for the EdgeFeed schema.
+type EdgeFeedClient struct {
+	config
+}
+
+// NewEdgeFeedClient returns a client for the EdgeFeed from the given config.
+func NewEdgeFeedClient(c config) *EdgeFeedClient {
+	return &EdgeFeedClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgefeed.Hooks(f(g(h())))`.
+func (c *EdgeFeedClient) Use(hooks ...Hook) {
+	c.hooks.EdgeFeed = append(c.hooks.EdgeFeed, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgefeed.Intercept(f(g(h())))`.
+func (c *EdgeFeedClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgeFeed = append(c.inters.EdgeFeed, interceptors...)
+}
+
+// Create returns a builder for creating a EdgeFeed entity.
+func (c *EdgeFeedClient) Create() *EdgeFeedCreate {
+	mutation := newEdgeFeedMutation(c.config, OpCreate)
+	return &EdgeFeedCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgeFeed entities.
+func (c *EdgeFeedClient) CreateBulk(builders ...*EdgeFeedCreate) *EdgeFeedCreateBulk {
+	return &EdgeFeedCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgeFeedClient) MapCreateBulk(slice any, setFunc func(*EdgeFeedCreate, int)) *EdgeFeedCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgeFeedCreateBulk{err: fmt.Errorf("calling to EdgeFeedClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgeFeedCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgeFeedCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgeFeed.
+func (c *EdgeFeedClient) Update() *EdgeFeedUpdate {
+	mutation := newEdgeFeedMutation(c.config, OpUpdate)
+	return &EdgeFeedUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgeFeedClient) UpdateOne(_m *EdgeFeed) *EdgeFeedUpdateOne {
+	mutation := newEdgeFeedMutation(c.config, OpUpdateOne, withEdgeFeed(_m))
+	return &EdgeFeedUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgeFeedClient) UpdateOneID(id int) *EdgeFeedUpdateOne {
+	mutation := newEdgeFeedMutation(c.config, OpUpdateOne, withEdgeFeedID(id))
+	return &EdgeFeedUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgeFeed.
+func (c *EdgeFeedClient) Delete() *EdgeFeedDelete {
+	mutation := newEdgeFeedMutation(c.config, OpDelete)
+	return &EdgeFeedDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgeFeedClient) DeleteOne(_m *EdgeFeed) *EdgeFeedDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgeFeedClient) DeleteOneID(id int) *EdgeFeedDeleteOne {
+	builder := c.Delete().Where(edgefeed.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgeFeedDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgeFeed.
+func (c *EdgeFeedClient) Query() *EdgeFeedQuery {
+	return &EdgeFeedQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgeFeed},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgeFeed entity by its id.
+func (c *EdgeFeedClient) Get(ctx context.Context, id int) (*EdgeFeed, error) {
+	return c.Query().Where(edgefeed.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgeFeedClient) GetX(ctx context.Context, id int) *EdgeFeed {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *EdgeFeedClient) Hooks() []Hook {
+	return c.hooks.EdgeFeed
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgeFeedClient) Interceptors() []Interceptor {
+	return c.inters.EdgeFeed
+}
+
+func (c *EdgeFeedClient) mutate(ctx context.Context, m *EdgeFeedMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgeFeedCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgeFeedUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgeFeedUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgeFeedDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgeFeed mutation op: %q", m.Op())
 	}
 }
 
@@ -6267,21 +6408,22 @@ func (c *WorkerTaskClient) mutate(ctx context.Context, m *WorkerTaskMutation) (V
 type (
 	hooks struct {
 		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
-		EdgeBucketUser, EdgeCandidate, EdgeObsRollup, EdgePool, EdgeProbeSample,
-		EdgeScore, Exit, ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node,
-		Passkey, ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route,
-		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
-		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
-		WorkerCapability, WorkerCommunication, WorkerTask []ent.Hook
+		EdgeBucketUser, EdgeCandidate, EdgeFeed, EdgeObsRollup, EdgePool,
+		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, KV,
+		KernelDriver, Link, Node, Passkey, ProxyGroupVersion, RateSample, RecoveryCode,
+		Resource, Route, RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile,
+		SubPull, SubSource, SubscriptionCacheEntry, User, WorkerActivity,
+		WorkerAttempt, WorkerCapability, WorkerCommunication, WorkerTask []ent.Hook
 	}
 	inters struct {
 		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, Credential,
-		EdgeBucketUser, EdgeCandidate, EdgeObsRollup, EdgePool, EdgeProbeSample,
-		EdgeScore, Exit, ExitBinding, Gate, GateAction, KV, KernelDriver, Link, Node,
-		Passkey, ProxyGroupVersion, RateSample, RecoveryCode, Resource, Route,
-		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
-		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
-		WorkerCapability, WorkerCommunication, WorkerTask []ent.Interceptor
+		EdgeBucketUser, EdgeCandidate, EdgeFeed, EdgeObsRollup, EdgePool,
+		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, KV,
+		KernelDriver, Link, Node, Passkey, ProxyGroupVersion, RateSample, RecoveryCode,
+		Resource, Route, RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile,
+		SubPull, SubSource, SubscriptionCacheEntry, User, WorkerActivity,
+		WorkerAttempt, WorkerCapability, WorkerCommunication,
+		WorkerTask []ent.Interceptor
 	}
 )
 

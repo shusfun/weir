@@ -65,7 +65,7 @@ func (s *Server) userNodeIDs(ctx context.Context, u *ent.User) (map[int]*ent.Nod
 	}
 	out := make(map[int]*ent.Node, len(nodes))
 	for _, n := range nodes {
-		if clientAuthorizableNode(n) && nonScout[n.GateID] {
+		if userCanAccessNode(u, n) && nonScout[n.GateID] {
 			out[n.ID] = n
 		}
 	}

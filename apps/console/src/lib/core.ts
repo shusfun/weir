@@ -80,6 +80,13 @@ export interface GateHost { observed_at?: string; observation_id?: string; cpu_p
 export interface DisplaySummary { name: string; kind: string; region: string }
 export interface NodeChoice { id: number; role?: NodeRole; name: string; display_name?: string; protocol?: string; network?: string; security?: string; gate_id?: number; gate_name?: string; host?: string; port?: number | null; tags?: string[]; exit_summary?: DisplaySummary }
 export const isRelayNode = (n?: Pick<NodeChoice, "role"> | null) => n?.role === "relay";
+export const isAdminOnlyNode = (n?: Pick<NodeItem, "admin_only"> | null) => Boolean(n?.admin_only);
+export const isOrdinaryUserAuthorizableNode = (n?: Pick<NodeItem, "role" | "admin_only"> | null) =>
+  !isRelayNode(n) && !isAdminOnlyNode(n);
+export const canUserAccessNode = (
+  n?: Pick<NodeItem, "role" | "admin_only"> | null,
+  role?: string | null,
+) => !isRelayNode(n) && (!isAdminOnlyNode(n) || role === "admin");
 
 // GateSelfUpdate：state 为 downloading 时 done / total / source 是下载进度与当前来源；replacing 是正在替换程序；
 // failed（或只有 error）是失败原因，失败后 10 分钟内 Gate 不自动重试，手动更新不受限。
@@ -225,6 +232,7 @@ export interface NodeItem extends NodeChoice {
   network: string;
   security: string;
   enabled: boolean;
+  admin_only?: boolean;
   tags?: string[];
   credentials: number;
   readiness?: { state: "ready" | "credentials" | "pending" | "kernel" | "listener" | "unknown"; why: string };
@@ -948,6 +956,7 @@ export interface NodeAuthGroupSummary {
 export interface AuthorizedUsersResponse {
   node_id: number;
   node_name: string;
+  admin_only?: boolean;
   credential_count: number;
   items: NodeAuthUserItem[];
   group_inheritance: {

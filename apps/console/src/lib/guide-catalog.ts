@@ -53,13 +53,13 @@ const versions: Record<string, number> = {
   "page:/system:AI": 13,
   "page:/gates": 19,
   "page:/edge-pools": 2,
-  "dialog:新建节点": 8,
+  "dialog:新建节点": 9,
   "dialog:节点详情": 3,
   "dialog:添加 VPS": 4,
   "dialog:VPS 详情": 2,
   "dialog:诊断包预览": 2,
   "dialog:版本与更新": 2,
-  "getting-started": 7,
+  "getting-started": 8,
   "page:/ops/audit": 4,
   "page:/overview": 6,
   "page:/ops/observe": 10,
@@ -271,7 +271,7 @@ const dialogs: Record<string, GuideStep[]> = {
     step(
       "preset",
       "选 VPS、角色与协议方案",
-      "支持客户端入口节点（开放端口供订阅使用）与隐藏中转落地节点（无公网端口、经内部加密 UoT 承载）。仅 VLESS/VMess/Trojan + WS/XHTTP/gRPC + TLS 且非自签证书方案支持开启 CF CDN 优选；REALITY、TCP+TLS、QUIC、WireGuard 等不支持的方案会明确提示原因。",
+      "支持客户端入口节点（开放端口供订阅使用）与隐藏中转落地节点（无公网端口、经内部加密 UoT 承载）。仅 VLESS/VMess/Trojan + WS/HTTPUpgrade/XHTTP/gRPC + TLS 且非自签证书方案支持开启 CF CDN 优选；REALITY、TCP+TLS、QUIC、WireGuard 等不支持的方案会明确提示原因。",
       "node-preset",
     ),
     step(
@@ -306,7 +306,7 @@ const dialogs: Record<string, GuideStep[]> = {
 
 export const onboarding: Guide = {
   id: "getting-started",
-  version: 1,
+  version: versions["getting-started"],
   title: "从初始化到上线验证",
   steps: [
     step(
@@ -329,7 +329,7 @@ export const onboarding: Guide = {
       ...step(
         "node",
         "3. 新建并实测第一个节点（可选 CF 优选）",
-        "点击「新建节点」：直连首选 VLESS + REALITY；若需套 Cloudflare 优选，请选择 VLESS/VMess/Trojan + WS/XHTTP/gRPC + TLS，选用全局优选入口池并使用非特权 HTTPS 端口（2053 / 2083 / 2087 / 2096 / 8443，避开反代 443）。创建后在节点详情实测直连与优选入口。",
+        "点击「新建节点」：直连首选 VLESS + REALITY；若需套 Cloudflare 优选，请选择 VLESS/VMess/Trojan + WS/HTTPUpgrade/XHTTP/gRPC + TLS，选用全局优选入口池并使用非特权 HTTPS 端口（2053 / 2083 / 2087 / 2096 / 8443，避开反代 443）。创建后在节点详情实测直连与优选入口。",
         "new-node",
       ),
       condition: '[data-tour-has-nodes="true"]',

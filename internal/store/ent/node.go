@@ -47,6 +47,8 @@ type Node struct {
 	EdgeMode string `json:"edge_mode,omitempty"`
 	// Enabled holds the value of the "enabled" field.
 	Enabled bool `json:"enabled,omitempty"`
+	// AdminOnly holds the value of the "admin_only" field.
+	AdminOnly bool `json:"admin_only,omitempty"`
 	// Tags holds the value of the "tags" field.
 	Tags []string `json:"tags,omitempty"`
 	// ExitID holds the value of the "exit_id" field.
@@ -86,7 +88,7 @@ func (*Node) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case node.FieldSettings, node.FieldTags:
 			values[i] = new([]byte)
-		case node.FieldEnabled:
+		case node.FieldEnabled, node.FieldAdminOnly:
 			values[i] = new(sql.NullBool)
 		case node.FieldID, node.FieldGateID, node.FieldPort, node.FieldCertID, node.FieldEdgePoolID, node.FieldExitID:
 			values[i] = new(sql.NullInt64)
@@ -204,6 +206,12 @@ func (_m *Node) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Enabled = value.Bool
 			}
+		case node.FieldAdminOnly:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field admin_only", values[i])
+			} else if value.Valid {
+				_m.AdminOnly = value.Bool
+			}
 		case node.FieldTags:
 			if value, ok := values[i].(*[]byte); !ok {
 				return fmt.Errorf("unexpected type %T for field tags", values[i])
@@ -312,6 +320,9 @@ func (_m *Node) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("enabled=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Enabled))
+	builder.WriteString(", ")
+	builder.WriteString("admin_only=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AdminOnly))
 	builder.WriteString(", ")
 	builder.WriteString("tags=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Tags))

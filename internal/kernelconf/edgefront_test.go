@@ -34,10 +34,21 @@ func TestXrayHTTPUpgradeDriverInheritanceAndRendering(t *testing.T) {
 						Network:  "httpupgrade",
 						Security: "none",
 					},
+					{
+						ID:       3,
+						Tag:      "hu-preset-keys",
+						Kernel:   "xray",
+						Protocol: "vless",
+						Port:     24013,
+						Network:  "httpupgrade",
+						Security: "none",
+						Settings: map[string]any{"httpupgrade_path": "/hu-secret", "httpupgrade_host": "hu.example.test"},
+					},
 				},
 				Credentials: []contracts.Credential{
 					{ID: 11, InboundID: 1, StatsKey: "c11", UserKey: "u1", UUID: "11111111-1111-4111-8111-111111111111"},
 					{ID: 12, InboundID: 2, StatsKey: "c12", UserKey: "u2", UUID: "22222222-2222-4222-8222-222222222222"},
+					{ID: 13, InboundID: 3, StatsKey: "c13", UserKey: "u3", UUID: "33333333-3333-4333-8333-333333333333"},
 				},
 			}
 			out, err := Build(cfg, Options{CertDir: t.TempDir()})
@@ -62,6 +73,11 @@ func TestXrayHTTPUpgradeDriverInheritanceAndRendering(t *testing.T) {
 			}
 			if _, hasHost := hu2["host"]; hasHost {
 				t.Fatalf("%s unexpected empty host in httpupgradeSettings: %+v", drvName, hu2)
+			}
+			in3 := ins[2].(map[string]any)["streamSettings"].(map[string]any)
+			hu3 := in3["httpupgradeSettings"].(map[string]any)
+			if hu3["path"] != "/hu-secret" || hu3["host"] != "hu.example.test" {
+				t.Fatalf("%s preset httpupgradeSettings = %+v", drvName, hu3)
 			}
 		})
 	}
@@ -291,5 +307,30 @@ func TestEnforceXrayLoopbackAndLogAccess(t *testing.T) {
 				t.Fatalf("got err=%v, want substring %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestHTTPUpgradeSettingsOverrideResidualWSKeys(t *testing.T) {
+	in := contracts.Inbound{
+		ID:       1,
+		Tag:      "hu-override",
+		Kernel:   "xray",
+		Protocol: "vless",
+		Port:     2087,
+		Network:  "httpupgrade",
+		Security: "none",
+		Settings: map[string]any{
+			"ws_path":          "/old-ws",
+			"ws_host":          "old.example.test",
+			"httpupgrade_path": "/new-hu",
+			"httpupgrade_host": "cdn.example.test",
+		},
+	}
+	converted, _, _, err := toInbounds(contracts.GateConfig{Inbounds: []contracts.Inbound{in}}, Options{})
+	if err != nil || len(converted) != 1 {
+		t.Fatalf("convertInbounds failed: %v", err)
+	}
+	if converted[0].WsPath != "/new-hu" || converted[0].WsHost != "cdn.example.test" {
+		t.Fatalf("expected httpupgrade_* to override residual ws_*, got path=%q host=%q", converted[0].WsPath, converted[0].WsHost)
 	}
 }

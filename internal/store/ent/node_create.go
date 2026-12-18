@@ -179,6 +179,20 @@ func (_c *NodeCreate) SetNillableEnabled(v *bool) *NodeCreate {
 	return _c
 }
 
+// SetAdminOnly sets the "admin_only" field.
+func (_c *NodeCreate) SetAdminOnly(v bool) *NodeCreate {
+	_c.mutation.SetAdminOnly(v)
+	return _c
+}
+
+// SetNillableAdminOnly sets the "admin_only" field if the given value is not nil.
+func (_c *NodeCreate) SetNillableAdminOnly(v *bool) *NodeCreate {
+	if v != nil {
+		_c.SetAdminOnly(*v)
+	}
+	return _c
+}
+
 // SetTags sets the "tags" field.
 func (_c *NodeCreate) SetTags(v []string) *NodeCreate {
 	_c.mutation.SetTags(v)
@@ -269,6 +283,10 @@ func (_c *NodeCreate) defaults() {
 		v := node.DefaultEnabled
 		_c.mutation.SetEnabled(v)
 	}
+	if _, ok := _c.mutation.AdminOnly(); !ok {
+		v := node.DefaultAdminOnly
+		_c.mutation.SetAdminOnly(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := node.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -346,6 +364,9 @@ func (_c *NodeCreate) check() error {
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "Node.enabled"`)}
+	}
+	if _, ok := _c.mutation.AdminOnly(); !ok {
+		return &ValidationError{Name: "admin_only", err: errors.New(`ent: missing required field "Node.admin_only"`)}
 	}
 	if _, ok := _c.mutation.ExitID(); !ok {
 		return &ValidationError{Name: "exit_id", err: errors.New(`ent: missing required field "Node.exit_id"`)}
@@ -438,6 +459,10 @@ func (_c *NodeCreate) createSpec() (*Node, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(node.FieldEnabled, field.TypeBool, value)
 		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.AdminOnly(); ok {
+		_spec.SetField(node.FieldAdminOnly, field.TypeBool, value)
+		_node.AdminOnly = value
 	}
 	if value, ok := _c.mutation.Tags(); ok {
 		_spec.SetField(node.FieldTags, field.TypeJSON, value)
@@ -729,6 +754,18 @@ func (u *NodeUpsert) SetEnabled(v bool) *NodeUpsert {
 // UpdateEnabled sets the "enabled" field to the value that was provided on create.
 func (u *NodeUpsert) UpdateEnabled() *NodeUpsert {
 	u.SetExcluded(node.FieldEnabled)
+	return u
+}
+
+// SetAdminOnly sets the "admin_only" field.
+func (u *NodeUpsert) SetAdminOnly(v bool) *NodeUpsert {
+	u.Set(node.FieldAdminOnly, v)
+	return u
+}
+
+// UpdateAdminOnly sets the "admin_only" field to the value that was provided on create.
+func (u *NodeUpsert) UpdateAdminOnly() *NodeUpsert {
+	u.SetExcluded(node.FieldAdminOnly)
 	return u
 }
 
@@ -1056,6 +1093,20 @@ func (u *NodeUpsertOne) SetEnabled(v bool) *NodeUpsertOne {
 func (u *NodeUpsertOne) UpdateEnabled() *NodeUpsertOne {
 	return u.Update(func(s *NodeUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetAdminOnly sets the "admin_only" field.
+func (u *NodeUpsertOne) SetAdminOnly(v bool) *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetAdminOnly(v)
+	})
+}
+
+// UpdateAdminOnly sets the "admin_only" field to the value that was provided on create.
+func (u *NodeUpsertOne) UpdateAdminOnly() *NodeUpsertOne {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateAdminOnly()
 	})
 }
 
@@ -1554,6 +1605,20 @@ func (u *NodeUpsertBulk) SetEnabled(v bool) *NodeUpsertBulk {
 func (u *NodeUpsertBulk) UpdateEnabled() *NodeUpsertBulk {
 	return u.Update(func(s *NodeUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetAdminOnly sets the "admin_only" field.
+func (u *NodeUpsertBulk) SetAdminOnly(v bool) *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.SetAdminOnly(v)
+	})
+}
+
+// UpdateAdminOnly sets the "admin_only" field to the value that was provided on create.
+func (u *NodeUpsertBulk) UpdateAdminOnly() *NodeUpsertBulk {
+	return u.Update(func(s *NodeUpsert) {
+		s.UpdateAdminOnly()
 	})
 }
 

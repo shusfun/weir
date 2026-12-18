@@ -313,7 +313,7 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 		if err != nil {
 			return "", fmt.Errorf("节点 %d 不存在", id)
 		}
-		p.versions[key] = version([]any{n.Name, n.Enabled, nodePort(n), n.Settings, n.CertID, n.ExitID, n.EdgeMode, n.EdgePoolID})
+		p.versions[key] = version([]any{n.Name, n.Enabled, n.AdminOnly, nodePort(n), n.Settings, n.CertID, n.ExitID, n.EdgeMode, n.EdgePoolID})
 		return n.Name, nil
 	case "edge_pool":
 		pool, err := s.Store.Ent.EdgePool.Get(ctx, id)

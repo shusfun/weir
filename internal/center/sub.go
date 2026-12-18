@@ -87,6 +87,7 @@ func certPins(certPEM string) (string, string) {
 // shareLink 生成节点的标准节点链接；参数与入站配置一致，自签证书时附带指纹固定。
 type subscriptionDial struct {
 	server, sni, host, authority, path, serviceName string
+	port                                            int
 	stripPin                                        bool
 }
 
@@ -96,7 +97,11 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 		return "", fmt.Errorf("VPS 没有公网地址")
 	}
 	st := n.Settings
-	addr := net.JoinHostPort(host, strconv.Itoa(nodePort(n)))
+	portNum := nodePort(n)
+	if dial.port > 0 {
+		portNum = dial.port
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(portNum))
 	q := url.Values{}
 	frag := "#" + url.PathEscape(name)
 	pin, spki := "", ""
@@ -188,7 +193,7 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 		if n.Network == "httpupgrade" {
 			vmessPath = firstNonEmpty(dial.path, nodeSetting(st, "httpupgrade_path"), nodeSetting(st, "ws_path"), "/")
 		}
-		doc := map[string]string{"v": "2", "ps": name, "add": host, "port": strconv.Itoa(nodePort(n)), "id": cred.UUID, "aid": "0", "scy": "auto", "net": n.Network, "type": "none",
+		doc := map[string]string{"v": "2", "ps": name, "add": host, "port": strconv.Itoa(portNum), "id": cred.UUID, "aid": "0", "scy": "auto", "net": n.Network, "type": "none",
 			"path": vmessPath, "host": firstNonEmpty(dial.host, nodeSetting(st, "httpupgrade_host"), nodeSetting(st, "ws_host")), "tls": "", "sni": "", "alpn": ""}
 		if n.Network == "grpc" {
 			doc["path"] = firstNonEmpty(dial.serviceName, nodeSetting(st, "grpc_service_name"))

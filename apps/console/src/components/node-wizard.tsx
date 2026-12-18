@@ -88,13 +88,15 @@ export function inferPresetTransport(preset?: PresetWithTransport): { network: s
     preset.network ||
     (id.includes("-ws-") || id.endsWith("-ws")
       ? "ws"
-      : id.includes("-xhttp-") || id.endsWith("-xhttp")
-        ? "xhttp"
-        : id.includes("-grpc-") || id.endsWith("-grpc")
-          ? "grpc"
-          : ["hysteria2", "tuic", "wireguard"].includes(preset.protocol)
-            ? "udp"
-            : "tcp");
+      : id.includes("-httpupgrade-") || id.endsWith("-httpupgrade")
+        ? "httpupgrade"
+        : id.includes("-xhttp-") || id.endsWith("-xhttp")
+          ? "xhttp"
+          : id.includes("-grpc-") || id.endsWith("-grpc")
+            ? "grpc"
+            : ["hysteria2", "tuic", "wireguard"].includes(preset.protocol)
+              ? "udp"
+              : "tcp");
   const security =
     preset.security ||
     (id.includes("reality")
@@ -122,14 +124,14 @@ export function cdnEligibility(params: {
   }
   if (!["vless", "vmess", "trojan"].includes(protocol)) {
     const label = protocolNames[protocol] ?? (protocol ? protocol.toUpperCase() : "当前协议");
-    return { eligible: false, reason: `${label} 不支持 Cloudflare HTTPS CDN 中转；仅 VLESS / VMess / Trojan（WS / XHTTP / gRPC + TLS）支持。` };
+    return { eligible: false, reason: `${label} 不支持 Cloudflare HTTPS CDN 中转；仅 VLESS / VMess / Trojan（WS / HTTPUpgrade / XHTTP / gRPC + TLS）支持。` };
   }
   if (security !== "tls") {
     return { eligible: false, reason: "当前传输安全层未使用 TLS，Cloudflare CDN 回源要求完整 TLS 加密。" };
   }
-  if (!["ws", "xhttp", "grpc"].includes(network)) {
+  if (!["ws", "xhttp", "grpc", "httpupgrade"].includes(network)) {
     const netLabel = network ? network.toUpperCase() : "TCP";
-    return { eligible: false, reason: `当前传输层为 ${netLabel}（如 TCP+TLS），Cloudflare CDN 仅支持 WebSocket / XHTTP / gRPC 传输。` };
+    return { eligible: false, reason: `当前传输层为 ${netLabel}（如 TCP+TLS），Cloudflare CDN 仅支持 WebSocket / HTTPUpgrade / XHTTP / gRPC 传输。` };
   }
   if (certSource === "self_signed" || certMode === "self_signed_ok") {
     return { eligible: false, reason: "当前选用自签证书，Cloudflare CDN 回源不支持非受信任自签证书，请改用受信任证书或系统准备。" };
@@ -426,6 +428,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
   const [exitId, setExitId] = useState(0);
   const [chain, setChain] = useState<ExitSpec>({ kind: "freedom" });
   const [name, setName] = useState("");
+  const [adminOnly, setAdminOnly] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [port, setPort] = useState("");
   const [target, setTarget] = useState("");
@@ -543,6 +546,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               role: "client",
               preset,
               name: name.trim(),
+              admin_only: adminOnly,
               tags,
               port: Number(port) || 0,
               cert_id: certId || 0,
@@ -551,7 +555,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               edge_mode: activeEdgeMode,
               edge_pool_id: cdnActive ? edgePoolId || null : null,
               settings: mergedSettings,
-              user_ids: me.data ? [me.data.id] : [],
+              user_ids: adminOnly ? [] : me.data ? [me.data.id] : [],
             };
       return api("/admin/nodes", "POST", payload, { ...track, traceId }) as Promise<
         (NodeItem & { shares?: Share[] }) | { pending: PendingExit }
@@ -596,6 +600,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
       role !== "client" ||
       preset !== "vless-reality" ||
       name !== "" ||
+      adminOnly ||
       tags.length > 0 ||
       port !== "" ||
       target !== "" ||
@@ -629,6 +634,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     setChain({ kind: "freedom" });
     setExitId(0);
     setName("");
+    setAdminOnly(false);
     setTags([]);
     setPort("");
     setTarget("");
@@ -659,6 +665,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
     setChain({ kind: "freedom" });
     setExitId(0);
     setName("");
+    setAdminOnly(false);
     setTags([]);
     setPort("");
     setTarget("");
@@ -698,6 +705,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
               : []),
             ...(chain.kind === "link" ? [field("chain_link", "节点链接", chain.link, true)] : []),
             field("name", "节点名称", name),
+            ...(role === "client" && adminOnly ? [field("admin_only", "可见范围", "仅管理员")] : []),
             ...(tags.length > 0 ? [field("tags", "用途标签", tags.join("、"))] : []),
             ...(role === "client"
               ? [
@@ -1045,6 +1053,16 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
             中设置。
           </small>
           <NodeTagsField value={tags} onChange={setTags} disabled={save.busy || address.busy} />
+          {role === "client" && (
+            <SwitchField
+              placement="end"
+              label="仅管理员可见"
+              description="开启后仅管理员可使用与测试，所有普通用户（含全部节点用户）不可见也不分配凭据。"
+              disabled={save.busy || address.busy}
+              checked={adminOnly}
+              onCheckedChange={setAdminOnly}
+            />
+          )}
           {role === "client" && (
             <div data-tour="node-options">
               <Collapsible key={more ? "more" : "less"} title="高级：名称、端口、证书" defaultOpen={more}>

@@ -32,6 +32,8 @@ type Tx struct {
 	EdgeBucketUser *EdgeBucketUserClient
 	// EdgeCandidate is the client for interacting with the EdgeCandidate builders.
 	EdgeCandidate *EdgeCandidateClient
+	// EdgeFeed is the client for interacting with the EdgeFeed builders.
+	EdgeFeed *EdgeFeedClient
 	// EdgeObsRollup is the client for interacting with the EdgeObsRollup builders.
 	EdgeObsRollup *EdgeObsRollupClient
 	// EdgePool is the client for interacting with the EdgePool builders.
@@ -238,6 +240,7 @@ func (tx *Tx) init() {
 	tx.Credential = NewCredentialClient(tx.config)
 	tx.EdgeBucketUser = NewEdgeBucketUserClient(tx.config)
 	tx.EdgeCandidate = NewEdgeCandidateClient(tx.config)
+	tx.EdgeFeed = NewEdgeFeedClient(tx.config)
 	tx.EdgeObsRollup = NewEdgeObsRollupClient(tx.config)
 	tx.EdgePool = NewEdgePoolClient(tx.config)
 	tx.EdgeProbeSample = NewEdgeProbeSampleClient(tx.config)

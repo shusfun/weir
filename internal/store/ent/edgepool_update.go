@@ -169,6 +169,20 @@ func (_u *EdgePoolUpdate) AddMinGoodputBps(v int64) *EdgePoolUpdate {
 	return _u
 }
 
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (_u *EdgePoolUpdate) SetAutoAdoptProbed(v bool) *EdgePoolUpdate {
+	_u.mutation.SetAutoAdoptProbed(v)
+	return _u
+}
+
+// SetNillableAutoAdoptProbed sets the "auto_adopt_probed" field if the given value is not nil.
+func (_u *EdgePoolUpdate) SetNillableAutoAdoptProbed(v *bool) *EdgePoolUpdate {
+	if v != nil {
+		_u.SetAutoAdoptProbed(*v)
+	}
+	return _u
+}
+
 // SetAutoPromote sets the "auto_promote" field.
 func (_u *EdgePoolUpdate) SetAutoPromote(v bool) *EdgePoolUpdate {
 	_u.mutation.SetAutoPromote(v)
@@ -310,6 +324,9 @@ func (_u *EdgePoolUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedMinGoodputBps(); ok {
 		_spec.AddField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AutoAdoptProbed(); ok {
+		_spec.SetField(edgepool.FieldAutoAdoptProbed, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.AutoPromote(); ok {
 		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
@@ -479,6 +496,20 @@ func (_u *EdgePoolUpdateOne) SetNillableMinGoodputBps(v *int64) *EdgePoolUpdateO
 // AddMinGoodputBps adds value to the "min_goodput_bps" field.
 func (_u *EdgePoolUpdateOne) AddMinGoodputBps(v int64) *EdgePoolUpdateOne {
 	_u.mutation.AddMinGoodputBps(v)
+	return _u
+}
+
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (_u *EdgePoolUpdateOne) SetAutoAdoptProbed(v bool) *EdgePoolUpdateOne {
+	_u.mutation.SetAutoAdoptProbed(v)
+	return _u
+}
+
+// SetNillableAutoAdoptProbed sets the "auto_adopt_probed" field if the given value is not nil.
+func (_u *EdgePoolUpdateOne) SetNillableAutoAdoptProbed(v *bool) *EdgePoolUpdateOne {
+	if v != nil {
+		_u.SetAutoAdoptProbed(*v)
+	}
 	return _u
 }
 
@@ -653,6 +684,9 @@ func (_u *EdgePoolUpdateOne) sqlSave(ctx context.Context) (_node *EdgePool, err 
 	}
 	if value, ok := _u.mutation.AddedMinGoodputBps(); ok {
 		_spec.AddField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AutoAdoptProbed(); ok {
+		_spec.SetField(edgepool.FieldAutoAdoptProbed, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.AutoPromote(); ok {
 		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)

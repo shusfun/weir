@@ -22,6 +22,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgefeed"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
@@ -77,6 +78,7 @@ const (
 	TypeCredential             = "Credential"
 	TypeEdgeBucketUser         = "EdgeBucketUser"
 	TypeEdgeCandidate          = "EdgeCandidate"
+	TypeEdgeFeed               = "EdgeFeed"
 	TypeEdgeObsRollup          = "EdgeObsRollup"
 	TypeEdgePool               = "EdgePool"
 	TypeEdgeProbeSample        = "EdgeProbeSample"
@@ -7558,15 +7560,20 @@ type EdgeCandidateMutation struct {
 	addpool_id          *int
 	code                *string
 	addr                *string
+	port                *int
+	addport             *int
 	label               *string
 	state               *edgecandidate.State
 	source              *string
+	feed_id             *int
+	addfeed_id          *int
 	colo_hint           *string
 	priority            *int
 	addpriority         *int
 	quarantine_count    *int
 	addquarantine_count *int
 	last_state_at       *time.Time
+	last_seen_at        *time.Time
 	state_reason        *string
 	created_at          *time.Time
 	updated_at          *time.Time
@@ -7802,6 +7809,62 @@ func (m *EdgeCandidateMutation) ResetAddr() {
 	m.addr = nil
 }
 
+// SetPort sets the "port" field.
+func (m *EdgeCandidateMutation) SetPort(i int) {
+	m.port = &i
+	m.addport = nil
+}
+
+// Port returns the value of the "port" field in the mutation.
+func (m *EdgeCandidateMutation) Port() (r int, exists bool) {
+	v := m.port
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPort returns the old "port" field's value of the EdgeCandidate entity.
+// If the EdgeCandidate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeCandidateMutation) OldPort(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPort is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPort requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPort: %w", err)
+	}
+	return oldValue.Port, nil
+}
+
+// AddPort adds i to the "port" field.
+func (m *EdgeCandidateMutation) AddPort(i int) {
+	if m.addport != nil {
+		*m.addport += i
+	} else {
+		m.addport = &i
+	}
+}
+
+// AddedPort returns the value that was added to the "port" field in this mutation.
+func (m *EdgeCandidateMutation) AddedPort() (r int, exists bool) {
+	v := m.addport
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPort resets all changes to the "port" field.
+func (m *EdgeCandidateMutation) ResetPort() {
+	m.port = nil
+	m.addport = nil
+}
+
 // SetLabel sets the "label" field.
 func (m *EdgeCandidateMutation) SetLabel(s string) {
 	m.label = &s
@@ -7908,6 +7971,76 @@ func (m *EdgeCandidateMutation) OldSource(ctx context.Context) (v string, err er
 // ResetSource resets all changes to the "source" field.
 func (m *EdgeCandidateMutation) ResetSource() {
 	m.source = nil
+}
+
+// SetFeedID sets the "feed_id" field.
+func (m *EdgeCandidateMutation) SetFeedID(i int) {
+	m.feed_id = &i
+	m.addfeed_id = nil
+}
+
+// FeedID returns the value of the "feed_id" field in the mutation.
+func (m *EdgeCandidateMutation) FeedID() (r int, exists bool) {
+	v := m.feed_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFeedID returns the old "feed_id" field's value of the EdgeCandidate entity.
+// If the EdgeCandidate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeCandidateMutation) OldFeedID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFeedID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFeedID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFeedID: %w", err)
+	}
+	return oldValue.FeedID, nil
+}
+
+// AddFeedID adds i to the "feed_id" field.
+func (m *EdgeCandidateMutation) AddFeedID(i int) {
+	if m.addfeed_id != nil {
+		*m.addfeed_id += i
+	} else {
+		m.addfeed_id = &i
+	}
+}
+
+// AddedFeedID returns the value that was added to the "feed_id" field in this mutation.
+func (m *EdgeCandidateMutation) AddedFeedID() (r int, exists bool) {
+	v := m.addfeed_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearFeedID clears the value of the "feed_id" field.
+func (m *EdgeCandidateMutation) ClearFeedID() {
+	m.feed_id = nil
+	m.addfeed_id = nil
+	m.clearedFields[edgecandidate.FieldFeedID] = struct{}{}
+}
+
+// FeedIDCleared returns if the "feed_id" field was cleared in this mutation.
+func (m *EdgeCandidateMutation) FeedIDCleared() bool {
+	_, ok := m.clearedFields[edgecandidate.FieldFeedID]
+	return ok
+}
+
+// ResetFeedID resets all changes to the "feed_id" field.
+func (m *EdgeCandidateMutation) ResetFeedID() {
+	m.feed_id = nil
+	m.addfeed_id = nil
+	delete(m.clearedFields, edgecandidate.FieldFeedID)
 }
 
 // SetColoHint sets the "colo_hint" field.
@@ -8107,6 +8240,55 @@ func (m *EdgeCandidateMutation) ResetLastStateAt() {
 	delete(m.clearedFields, edgecandidate.FieldLastStateAt)
 }
 
+// SetLastSeenAt sets the "last_seen_at" field.
+func (m *EdgeCandidateMutation) SetLastSeenAt(t time.Time) {
+	m.last_seen_at = &t
+}
+
+// LastSeenAt returns the value of the "last_seen_at" field in the mutation.
+func (m *EdgeCandidateMutation) LastSeenAt() (r time.Time, exists bool) {
+	v := m.last_seen_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSeenAt returns the old "last_seen_at" field's value of the EdgeCandidate entity.
+// If the EdgeCandidate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeCandidateMutation) OldLastSeenAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSeenAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSeenAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSeenAt: %w", err)
+	}
+	return oldValue.LastSeenAt, nil
+}
+
+// ClearLastSeenAt clears the value of the "last_seen_at" field.
+func (m *EdgeCandidateMutation) ClearLastSeenAt() {
+	m.last_seen_at = nil
+	m.clearedFields[edgecandidate.FieldLastSeenAt] = struct{}{}
+}
+
+// LastSeenAtCleared returns if the "last_seen_at" field was cleared in this mutation.
+func (m *EdgeCandidateMutation) LastSeenAtCleared() bool {
+	_, ok := m.clearedFields[edgecandidate.FieldLastSeenAt]
+	return ok
+}
+
+// ResetLastSeenAt resets all changes to the "last_seen_at" field.
+func (m *EdgeCandidateMutation) ResetLastSeenAt() {
+	m.last_seen_at = nil
+	delete(m.clearedFields, edgecandidate.FieldLastSeenAt)
+}
+
 // SetStateReason sets the "state_reason" field.
 func (m *EdgeCandidateMutation) SetStateReason(s string) {
 	m.state_reason = &s
@@ -8249,7 +8431,7 @@ func (m *EdgeCandidateMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EdgeCandidateMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 16)
 	if m.pool_id != nil {
 		fields = append(fields, edgecandidate.FieldPoolID)
 	}
@@ -8259,6 +8441,9 @@ func (m *EdgeCandidateMutation) Fields() []string {
 	if m.addr != nil {
 		fields = append(fields, edgecandidate.FieldAddr)
 	}
+	if m.port != nil {
+		fields = append(fields, edgecandidate.FieldPort)
+	}
 	if m.label != nil {
 		fields = append(fields, edgecandidate.FieldLabel)
 	}
@@ -8267,6 +8452,9 @@ func (m *EdgeCandidateMutation) Fields() []string {
 	}
 	if m.source != nil {
 		fields = append(fields, edgecandidate.FieldSource)
+	}
+	if m.feed_id != nil {
+		fields = append(fields, edgecandidate.FieldFeedID)
 	}
 	if m.colo_hint != nil {
 		fields = append(fields, edgecandidate.FieldColoHint)
@@ -8279,6 +8467,9 @@ func (m *EdgeCandidateMutation) Fields() []string {
 	}
 	if m.last_state_at != nil {
 		fields = append(fields, edgecandidate.FieldLastStateAt)
+	}
+	if m.last_seen_at != nil {
+		fields = append(fields, edgecandidate.FieldLastSeenAt)
 	}
 	if m.state_reason != nil {
 		fields = append(fields, edgecandidate.FieldStateReason)
@@ -8303,12 +8494,16 @@ func (m *EdgeCandidateMutation) Field(name string) (ent.Value, bool) {
 		return m.Code()
 	case edgecandidate.FieldAddr:
 		return m.Addr()
+	case edgecandidate.FieldPort:
+		return m.Port()
 	case edgecandidate.FieldLabel:
 		return m.Label()
 	case edgecandidate.FieldState:
 		return m.State()
 	case edgecandidate.FieldSource:
 		return m.Source()
+	case edgecandidate.FieldFeedID:
+		return m.FeedID()
 	case edgecandidate.FieldColoHint:
 		return m.ColoHint()
 	case edgecandidate.FieldPriority:
@@ -8317,6 +8512,8 @@ func (m *EdgeCandidateMutation) Field(name string) (ent.Value, bool) {
 		return m.QuarantineCount()
 	case edgecandidate.FieldLastStateAt:
 		return m.LastStateAt()
+	case edgecandidate.FieldLastSeenAt:
+		return m.LastSeenAt()
 	case edgecandidate.FieldStateReason:
 		return m.StateReason()
 	case edgecandidate.FieldCreatedAt:
@@ -8338,12 +8535,16 @@ func (m *EdgeCandidateMutation) OldField(ctx context.Context, name string) (ent.
 		return m.OldCode(ctx)
 	case edgecandidate.FieldAddr:
 		return m.OldAddr(ctx)
+	case edgecandidate.FieldPort:
+		return m.OldPort(ctx)
 	case edgecandidate.FieldLabel:
 		return m.OldLabel(ctx)
 	case edgecandidate.FieldState:
 		return m.OldState(ctx)
 	case edgecandidate.FieldSource:
 		return m.OldSource(ctx)
+	case edgecandidate.FieldFeedID:
+		return m.OldFeedID(ctx)
 	case edgecandidate.FieldColoHint:
 		return m.OldColoHint(ctx)
 	case edgecandidate.FieldPriority:
@@ -8352,6 +8553,8 @@ func (m *EdgeCandidateMutation) OldField(ctx context.Context, name string) (ent.
 		return m.OldQuarantineCount(ctx)
 	case edgecandidate.FieldLastStateAt:
 		return m.OldLastStateAt(ctx)
+	case edgecandidate.FieldLastSeenAt:
+		return m.OldLastSeenAt(ctx)
 	case edgecandidate.FieldStateReason:
 		return m.OldStateReason(ctx)
 	case edgecandidate.FieldCreatedAt:
@@ -8388,6 +8591,13 @@ func (m *EdgeCandidateMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetAddr(v)
 		return nil
+	case edgecandidate.FieldPort:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPort(v)
+		return nil
 	case edgecandidate.FieldLabel:
 		v, ok := value.(string)
 		if !ok {
@@ -8408,6 +8618,13 @@ func (m *EdgeCandidateMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSource(v)
+		return nil
+	case edgecandidate.FieldFeedID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFeedID(v)
 		return nil
 	case edgecandidate.FieldColoHint:
 		v, ok := value.(string)
@@ -8436,6 +8653,13 @@ func (m *EdgeCandidateMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetLastStateAt(v)
+		return nil
+	case edgecandidate.FieldLastSeenAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSeenAt(v)
 		return nil
 	case edgecandidate.FieldStateReason:
 		v, ok := value.(string)
@@ -8469,6 +8693,12 @@ func (m *EdgeCandidateMutation) AddedFields() []string {
 	if m.addpool_id != nil {
 		fields = append(fields, edgecandidate.FieldPoolID)
 	}
+	if m.addport != nil {
+		fields = append(fields, edgecandidate.FieldPort)
+	}
+	if m.addfeed_id != nil {
+		fields = append(fields, edgecandidate.FieldFeedID)
+	}
 	if m.addpriority != nil {
 		fields = append(fields, edgecandidate.FieldPriority)
 	}
@@ -8485,6 +8715,10 @@ func (m *EdgeCandidateMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case edgecandidate.FieldPoolID:
 		return m.AddedPoolID()
+	case edgecandidate.FieldPort:
+		return m.AddedPort()
+	case edgecandidate.FieldFeedID:
+		return m.AddedFeedID()
 	case edgecandidate.FieldPriority:
 		return m.AddedPriority()
 	case edgecandidate.FieldQuarantineCount:
@@ -8504,6 +8738,20 @@ func (m *EdgeCandidateMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddPoolID(v)
+		return nil
+	case edgecandidate.FieldPort:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPort(v)
+		return nil
+	case edgecandidate.FieldFeedID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFeedID(v)
 		return nil
 	case edgecandidate.FieldPriority:
 		v, ok := value.(int)
@@ -8527,8 +8775,14 @@ func (m *EdgeCandidateMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *EdgeCandidateMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(edgecandidate.FieldFeedID) {
+		fields = append(fields, edgecandidate.FieldFeedID)
+	}
 	if m.FieldCleared(edgecandidate.FieldLastStateAt) {
 		fields = append(fields, edgecandidate.FieldLastStateAt)
+	}
+	if m.FieldCleared(edgecandidate.FieldLastSeenAt) {
+		fields = append(fields, edgecandidate.FieldLastSeenAt)
 	}
 	return fields
 }
@@ -8544,8 +8798,14 @@ func (m *EdgeCandidateMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *EdgeCandidateMutation) ClearField(name string) error {
 	switch name {
+	case edgecandidate.FieldFeedID:
+		m.ClearFeedID()
+		return nil
 	case edgecandidate.FieldLastStateAt:
 		m.ClearLastStateAt()
+		return nil
+	case edgecandidate.FieldLastSeenAt:
+		m.ClearLastSeenAt()
 		return nil
 	}
 	return fmt.Errorf("unknown EdgeCandidate nullable field %s", name)
@@ -8564,6 +8824,9 @@ func (m *EdgeCandidateMutation) ResetField(name string) error {
 	case edgecandidate.FieldAddr:
 		m.ResetAddr()
 		return nil
+	case edgecandidate.FieldPort:
+		m.ResetPort()
+		return nil
 	case edgecandidate.FieldLabel:
 		m.ResetLabel()
 		return nil
@@ -8572,6 +8835,9 @@ func (m *EdgeCandidateMutation) ResetField(name string) error {
 		return nil
 	case edgecandidate.FieldSource:
 		m.ResetSource()
+		return nil
+	case edgecandidate.FieldFeedID:
+		m.ResetFeedID()
 		return nil
 	case edgecandidate.FieldColoHint:
 		m.ResetColoHint()
@@ -8584,6 +8850,9 @@ func (m *EdgeCandidateMutation) ResetField(name string) error {
 		return nil
 	case edgecandidate.FieldLastStateAt:
 		m.ResetLastStateAt()
+		return nil
+	case edgecandidate.FieldLastSeenAt:
+		m.ResetLastSeenAt()
 		return nil
 	case edgecandidate.FieldStateReason:
 		m.ResetStateReason()
@@ -8644,6 +8913,1546 @@ func (m *EdgeCandidateMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *EdgeCandidateMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown EdgeCandidate edge %s", name)
+}
+
+// EdgeFeedMutation represents an operation that mutates the EdgeFeed nodes in the graph.
+type EdgeFeedMutation struct {
+	config
+	op                   Op
+	typ                  string
+	id                   *int
+	pool_id              *int
+	addpool_id           *int
+	name                 *string
+	url                  *string
+	format               *edgefeed.Format
+	enabled              *bool
+	interval_minutes     *int
+	addinterval_minutes  *int
+	max_candidates       *int
+	addmax_candidates    *int
+	default_port         *int
+	adddefault_port      *int
+	target_state         *edgefeed.TargetState
+	fetch_gate_id        *int
+	addfetch_gate_id     *int
+	auto_retire_stale    *bool
+	prune_after_hours    *int
+	addprune_after_hours *int
+	last_sync_at         *time.Time
+	last_status          *string
+	last_error           *string
+	last_count           *int
+	addlast_count        *int
+	created_at           *time.Time
+	updated_at           *time.Time
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*EdgeFeed, error)
+	predicates           []predicate.EdgeFeed
+}
+
+var _ ent.Mutation = (*EdgeFeedMutation)(nil)
+
+// edgefeedOption allows management of the mutation configuration using functional options.
+type edgefeedOption func(*EdgeFeedMutation)
+
+// newEdgeFeedMutation creates new mutation for the EdgeFeed entity.
+func newEdgeFeedMutation(c config, op Op, opts ...edgefeedOption) *EdgeFeedMutation {
+	m := &EdgeFeedMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeEdgeFeed,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withEdgeFeedID sets the ID field of the mutation.
+func withEdgeFeedID(id int) edgefeedOption {
+	return func(m *EdgeFeedMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *EdgeFeed
+		)
+		m.oldValue = func(ctx context.Context) (*EdgeFeed, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().EdgeFeed.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withEdgeFeed sets the old EdgeFeed of the mutation.
+func withEdgeFeed(node *EdgeFeed) edgefeedOption {
+	return func(m *EdgeFeedMutation) {
+		m.oldValue = func(context.Context) (*EdgeFeed, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m EdgeFeedMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m EdgeFeedMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *EdgeFeedMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *EdgeFeedMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().EdgeFeed.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetPoolID sets the "pool_id" field.
+func (m *EdgeFeedMutation) SetPoolID(i int) {
+	m.pool_id = &i
+	m.addpool_id = nil
+}
+
+// PoolID returns the value of the "pool_id" field in the mutation.
+func (m *EdgeFeedMutation) PoolID() (r int, exists bool) {
+	v := m.pool_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPoolID returns the old "pool_id" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldPoolID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPoolID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPoolID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPoolID: %w", err)
+	}
+	return oldValue.PoolID, nil
+}
+
+// AddPoolID adds i to the "pool_id" field.
+func (m *EdgeFeedMutation) AddPoolID(i int) {
+	if m.addpool_id != nil {
+		*m.addpool_id += i
+	} else {
+		m.addpool_id = &i
+	}
+}
+
+// AddedPoolID returns the value that was added to the "pool_id" field in this mutation.
+func (m *EdgeFeedMutation) AddedPoolID() (r int, exists bool) {
+	v := m.addpool_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPoolID resets all changes to the "pool_id" field.
+func (m *EdgeFeedMutation) ResetPoolID() {
+	m.pool_id = nil
+	m.addpool_id = nil
+}
+
+// SetName sets the "name" field.
+func (m *EdgeFeedMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *EdgeFeedMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *EdgeFeedMutation) ResetName() {
+	m.name = nil
+}
+
+// SetURL sets the "url" field.
+func (m *EdgeFeedMutation) SetURL(s string) {
+	m.url = &s
+}
+
+// URL returns the value of the "url" field in the mutation.
+func (m *EdgeFeedMutation) URL() (r string, exists bool) {
+	v := m.url
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldURL returns the old "url" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldURL(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldURL is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldURL requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldURL: %w", err)
+	}
+	return oldValue.URL, nil
+}
+
+// ResetURL resets all changes to the "url" field.
+func (m *EdgeFeedMutation) ResetURL() {
+	m.url = nil
+}
+
+// SetFormat sets the "format" field.
+func (m *EdgeFeedMutation) SetFormat(e edgefeed.Format) {
+	m.format = &e
+}
+
+// Format returns the value of the "format" field in the mutation.
+func (m *EdgeFeedMutation) Format() (r edgefeed.Format, exists bool) {
+	v := m.format
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFormat returns the old "format" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldFormat(ctx context.Context) (v edgefeed.Format, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFormat is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFormat requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFormat: %w", err)
+	}
+	return oldValue.Format, nil
+}
+
+// ResetFormat resets all changes to the "format" field.
+func (m *EdgeFeedMutation) ResetFormat() {
+	m.format = nil
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *EdgeFeedMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *EdgeFeedMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *EdgeFeedMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetIntervalMinutes sets the "interval_minutes" field.
+func (m *EdgeFeedMutation) SetIntervalMinutes(i int) {
+	m.interval_minutes = &i
+	m.addinterval_minutes = nil
+}
+
+// IntervalMinutes returns the value of the "interval_minutes" field in the mutation.
+func (m *EdgeFeedMutation) IntervalMinutes() (r int, exists bool) {
+	v := m.interval_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIntervalMinutes returns the old "interval_minutes" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldIntervalMinutes(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIntervalMinutes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIntervalMinutes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIntervalMinutes: %w", err)
+	}
+	return oldValue.IntervalMinutes, nil
+}
+
+// AddIntervalMinutes adds i to the "interval_minutes" field.
+func (m *EdgeFeedMutation) AddIntervalMinutes(i int) {
+	if m.addinterval_minutes != nil {
+		*m.addinterval_minutes += i
+	} else {
+		m.addinterval_minutes = &i
+	}
+}
+
+// AddedIntervalMinutes returns the value that was added to the "interval_minutes" field in this mutation.
+func (m *EdgeFeedMutation) AddedIntervalMinutes() (r int, exists bool) {
+	v := m.addinterval_minutes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetIntervalMinutes resets all changes to the "interval_minutes" field.
+func (m *EdgeFeedMutation) ResetIntervalMinutes() {
+	m.interval_minutes = nil
+	m.addinterval_minutes = nil
+}
+
+// SetMaxCandidates sets the "max_candidates" field.
+func (m *EdgeFeedMutation) SetMaxCandidates(i int) {
+	m.max_candidates = &i
+	m.addmax_candidates = nil
+}
+
+// MaxCandidates returns the value of the "max_candidates" field in the mutation.
+func (m *EdgeFeedMutation) MaxCandidates() (r int, exists bool) {
+	v := m.max_candidates
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMaxCandidates returns the old "max_candidates" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldMaxCandidates(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMaxCandidates is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMaxCandidates requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMaxCandidates: %w", err)
+	}
+	return oldValue.MaxCandidates, nil
+}
+
+// AddMaxCandidates adds i to the "max_candidates" field.
+func (m *EdgeFeedMutation) AddMaxCandidates(i int) {
+	if m.addmax_candidates != nil {
+		*m.addmax_candidates += i
+	} else {
+		m.addmax_candidates = &i
+	}
+}
+
+// AddedMaxCandidates returns the value that was added to the "max_candidates" field in this mutation.
+func (m *EdgeFeedMutation) AddedMaxCandidates() (r int, exists bool) {
+	v := m.addmax_candidates
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMaxCandidates resets all changes to the "max_candidates" field.
+func (m *EdgeFeedMutation) ResetMaxCandidates() {
+	m.max_candidates = nil
+	m.addmax_candidates = nil
+}
+
+// SetDefaultPort sets the "default_port" field.
+func (m *EdgeFeedMutation) SetDefaultPort(i int) {
+	m.default_port = &i
+	m.adddefault_port = nil
+}
+
+// DefaultPort returns the value of the "default_port" field in the mutation.
+func (m *EdgeFeedMutation) DefaultPort() (r int, exists bool) {
+	v := m.default_port
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultPort returns the old "default_port" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldDefaultPort(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultPort is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultPort requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultPort: %w", err)
+	}
+	return oldValue.DefaultPort, nil
+}
+
+// AddDefaultPort adds i to the "default_port" field.
+func (m *EdgeFeedMutation) AddDefaultPort(i int) {
+	if m.adddefault_port != nil {
+		*m.adddefault_port += i
+	} else {
+		m.adddefault_port = &i
+	}
+}
+
+// AddedDefaultPort returns the value that was added to the "default_port" field in this mutation.
+func (m *EdgeFeedMutation) AddedDefaultPort() (r int, exists bool) {
+	v := m.adddefault_port
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetDefaultPort resets all changes to the "default_port" field.
+func (m *EdgeFeedMutation) ResetDefaultPort() {
+	m.default_port = nil
+	m.adddefault_port = nil
+}
+
+// SetTargetState sets the "target_state" field.
+func (m *EdgeFeedMutation) SetTargetState(es edgefeed.TargetState) {
+	m.target_state = &es
+}
+
+// TargetState returns the value of the "target_state" field in the mutation.
+func (m *EdgeFeedMutation) TargetState() (r edgefeed.TargetState, exists bool) {
+	v := m.target_state
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTargetState returns the old "target_state" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldTargetState(ctx context.Context) (v edgefeed.TargetState, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTargetState is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTargetState requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTargetState: %w", err)
+	}
+	return oldValue.TargetState, nil
+}
+
+// ResetTargetState resets all changes to the "target_state" field.
+func (m *EdgeFeedMutation) ResetTargetState() {
+	m.target_state = nil
+}
+
+// SetFetchGateID sets the "fetch_gate_id" field.
+func (m *EdgeFeedMutation) SetFetchGateID(i int) {
+	m.fetch_gate_id = &i
+	m.addfetch_gate_id = nil
+}
+
+// FetchGateID returns the value of the "fetch_gate_id" field in the mutation.
+func (m *EdgeFeedMutation) FetchGateID() (r int, exists bool) {
+	v := m.fetch_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFetchGateID returns the old "fetch_gate_id" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldFetchGateID(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFetchGateID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFetchGateID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFetchGateID: %w", err)
+	}
+	return oldValue.FetchGateID, nil
+}
+
+// AddFetchGateID adds i to the "fetch_gate_id" field.
+func (m *EdgeFeedMutation) AddFetchGateID(i int) {
+	if m.addfetch_gate_id != nil {
+		*m.addfetch_gate_id += i
+	} else {
+		m.addfetch_gate_id = &i
+	}
+}
+
+// AddedFetchGateID returns the value that was added to the "fetch_gate_id" field in this mutation.
+func (m *EdgeFeedMutation) AddedFetchGateID() (r int, exists bool) {
+	v := m.addfetch_gate_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearFetchGateID clears the value of the "fetch_gate_id" field.
+func (m *EdgeFeedMutation) ClearFetchGateID() {
+	m.fetch_gate_id = nil
+	m.addfetch_gate_id = nil
+	m.clearedFields[edgefeed.FieldFetchGateID] = struct{}{}
+}
+
+// FetchGateIDCleared returns if the "fetch_gate_id" field was cleared in this mutation.
+func (m *EdgeFeedMutation) FetchGateIDCleared() bool {
+	_, ok := m.clearedFields[edgefeed.FieldFetchGateID]
+	return ok
+}
+
+// ResetFetchGateID resets all changes to the "fetch_gate_id" field.
+func (m *EdgeFeedMutation) ResetFetchGateID() {
+	m.fetch_gate_id = nil
+	m.addfetch_gate_id = nil
+	delete(m.clearedFields, edgefeed.FieldFetchGateID)
+}
+
+// SetAutoRetireStale sets the "auto_retire_stale" field.
+func (m *EdgeFeedMutation) SetAutoRetireStale(b bool) {
+	m.auto_retire_stale = &b
+}
+
+// AutoRetireStale returns the value of the "auto_retire_stale" field in the mutation.
+func (m *EdgeFeedMutation) AutoRetireStale() (r bool, exists bool) {
+	v := m.auto_retire_stale
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAutoRetireStale returns the old "auto_retire_stale" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldAutoRetireStale(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAutoRetireStale is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAutoRetireStale requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAutoRetireStale: %w", err)
+	}
+	return oldValue.AutoRetireStale, nil
+}
+
+// ResetAutoRetireStale resets all changes to the "auto_retire_stale" field.
+func (m *EdgeFeedMutation) ResetAutoRetireStale() {
+	m.auto_retire_stale = nil
+}
+
+// SetPruneAfterHours sets the "prune_after_hours" field.
+func (m *EdgeFeedMutation) SetPruneAfterHours(i int) {
+	m.prune_after_hours = &i
+	m.addprune_after_hours = nil
+}
+
+// PruneAfterHours returns the value of the "prune_after_hours" field in the mutation.
+func (m *EdgeFeedMutation) PruneAfterHours() (r int, exists bool) {
+	v := m.prune_after_hours
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPruneAfterHours returns the old "prune_after_hours" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldPruneAfterHours(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPruneAfterHours is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPruneAfterHours requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPruneAfterHours: %w", err)
+	}
+	return oldValue.PruneAfterHours, nil
+}
+
+// AddPruneAfterHours adds i to the "prune_after_hours" field.
+func (m *EdgeFeedMutation) AddPruneAfterHours(i int) {
+	if m.addprune_after_hours != nil {
+		*m.addprune_after_hours += i
+	} else {
+		m.addprune_after_hours = &i
+	}
+}
+
+// AddedPruneAfterHours returns the value that was added to the "prune_after_hours" field in this mutation.
+func (m *EdgeFeedMutation) AddedPruneAfterHours() (r int, exists bool) {
+	v := m.addprune_after_hours
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPruneAfterHours resets all changes to the "prune_after_hours" field.
+func (m *EdgeFeedMutation) ResetPruneAfterHours() {
+	m.prune_after_hours = nil
+	m.addprune_after_hours = nil
+}
+
+// SetLastSyncAt sets the "last_sync_at" field.
+func (m *EdgeFeedMutation) SetLastSyncAt(t time.Time) {
+	m.last_sync_at = &t
+}
+
+// LastSyncAt returns the value of the "last_sync_at" field in the mutation.
+func (m *EdgeFeedMutation) LastSyncAt() (r time.Time, exists bool) {
+	v := m.last_sync_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSyncAt returns the old "last_sync_at" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldLastSyncAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSyncAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSyncAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSyncAt: %w", err)
+	}
+	return oldValue.LastSyncAt, nil
+}
+
+// ClearLastSyncAt clears the value of the "last_sync_at" field.
+func (m *EdgeFeedMutation) ClearLastSyncAt() {
+	m.last_sync_at = nil
+	m.clearedFields[edgefeed.FieldLastSyncAt] = struct{}{}
+}
+
+// LastSyncAtCleared returns if the "last_sync_at" field was cleared in this mutation.
+func (m *EdgeFeedMutation) LastSyncAtCleared() bool {
+	_, ok := m.clearedFields[edgefeed.FieldLastSyncAt]
+	return ok
+}
+
+// ResetLastSyncAt resets all changes to the "last_sync_at" field.
+func (m *EdgeFeedMutation) ResetLastSyncAt() {
+	m.last_sync_at = nil
+	delete(m.clearedFields, edgefeed.FieldLastSyncAt)
+}
+
+// SetLastStatus sets the "last_status" field.
+func (m *EdgeFeedMutation) SetLastStatus(s string) {
+	m.last_status = &s
+}
+
+// LastStatus returns the value of the "last_status" field in the mutation.
+func (m *EdgeFeedMutation) LastStatus() (r string, exists bool) {
+	v := m.last_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastStatus returns the old "last_status" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldLastStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastStatus: %w", err)
+	}
+	return oldValue.LastStatus, nil
+}
+
+// ResetLastStatus resets all changes to the "last_status" field.
+func (m *EdgeFeedMutation) ResetLastStatus() {
+	m.last_status = nil
+}
+
+// SetLastError sets the "last_error" field.
+func (m *EdgeFeedMutation) SetLastError(s string) {
+	m.last_error = &s
+}
+
+// LastError returns the value of the "last_error" field in the mutation.
+func (m *EdgeFeedMutation) LastError() (r string, exists bool) {
+	v := m.last_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastError returns the old "last_error" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldLastError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastError: %w", err)
+	}
+	return oldValue.LastError, nil
+}
+
+// ResetLastError resets all changes to the "last_error" field.
+func (m *EdgeFeedMutation) ResetLastError() {
+	m.last_error = nil
+}
+
+// SetLastCount sets the "last_count" field.
+func (m *EdgeFeedMutation) SetLastCount(i int) {
+	m.last_count = &i
+	m.addlast_count = nil
+}
+
+// LastCount returns the value of the "last_count" field in the mutation.
+func (m *EdgeFeedMutation) LastCount() (r int, exists bool) {
+	v := m.last_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastCount returns the old "last_count" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldLastCount(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastCount: %w", err)
+	}
+	return oldValue.LastCount, nil
+}
+
+// AddLastCount adds i to the "last_count" field.
+func (m *EdgeFeedMutation) AddLastCount(i int) {
+	if m.addlast_count != nil {
+		*m.addlast_count += i
+	} else {
+		m.addlast_count = &i
+	}
+}
+
+// AddedLastCount returns the value that was added to the "last_count" field in this mutation.
+func (m *EdgeFeedMutation) AddedLastCount() (r int, exists bool) {
+	v := m.addlast_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearLastCount clears the value of the "last_count" field.
+func (m *EdgeFeedMutation) ClearLastCount() {
+	m.last_count = nil
+	m.addlast_count = nil
+	m.clearedFields[edgefeed.FieldLastCount] = struct{}{}
+}
+
+// LastCountCleared returns if the "last_count" field was cleared in this mutation.
+func (m *EdgeFeedMutation) LastCountCleared() bool {
+	_, ok := m.clearedFields[edgefeed.FieldLastCount]
+	return ok
+}
+
+// ResetLastCount resets all changes to the "last_count" field.
+func (m *EdgeFeedMutation) ResetLastCount() {
+	m.last_count = nil
+	m.addlast_count = nil
+	delete(m.clearedFields, edgefeed.FieldLastCount)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *EdgeFeedMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *EdgeFeedMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *EdgeFeedMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *EdgeFeedMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *EdgeFeedMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the EdgeFeed entity.
+// If the EdgeFeed object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeFeedMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *EdgeFeedMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// Where appends a list predicates to the EdgeFeedMutation builder.
+func (m *EdgeFeedMutation) Where(ps ...predicate.EdgeFeed) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the EdgeFeedMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *EdgeFeedMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.EdgeFeed, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *EdgeFeedMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *EdgeFeedMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (EdgeFeed).
+func (m *EdgeFeedMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *EdgeFeedMutation) Fields() []string {
+	fields := make([]string, 0, 18)
+	if m.pool_id != nil {
+		fields = append(fields, edgefeed.FieldPoolID)
+	}
+	if m.name != nil {
+		fields = append(fields, edgefeed.FieldName)
+	}
+	if m.url != nil {
+		fields = append(fields, edgefeed.FieldURL)
+	}
+	if m.format != nil {
+		fields = append(fields, edgefeed.FieldFormat)
+	}
+	if m.enabled != nil {
+		fields = append(fields, edgefeed.FieldEnabled)
+	}
+	if m.interval_minutes != nil {
+		fields = append(fields, edgefeed.FieldIntervalMinutes)
+	}
+	if m.max_candidates != nil {
+		fields = append(fields, edgefeed.FieldMaxCandidates)
+	}
+	if m.default_port != nil {
+		fields = append(fields, edgefeed.FieldDefaultPort)
+	}
+	if m.target_state != nil {
+		fields = append(fields, edgefeed.FieldTargetState)
+	}
+	if m.fetch_gate_id != nil {
+		fields = append(fields, edgefeed.FieldFetchGateID)
+	}
+	if m.auto_retire_stale != nil {
+		fields = append(fields, edgefeed.FieldAutoRetireStale)
+	}
+	if m.prune_after_hours != nil {
+		fields = append(fields, edgefeed.FieldPruneAfterHours)
+	}
+	if m.last_sync_at != nil {
+		fields = append(fields, edgefeed.FieldLastSyncAt)
+	}
+	if m.last_status != nil {
+		fields = append(fields, edgefeed.FieldLastStatus)
+	}
+	if m.last_error != nil {
+		fields = append(fields, edgefeed.FieldLastError)
+	}
+	if m.last_count != nil {
+		fields = append(fields, edgefeed.FieldLastCount)
+	}
+	if m.created_at != nil {
+		fields = append(fields, edgefeed.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, edgefeed.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *EdgeFeedMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case edgefeed.FieldPoolID:
+		return m.PoolID()
+	case edgefeed.FieldName:
+		return m.Name()
+	case edgefeed.FieldURL:
+		return m.URL()
+	case edgefeed.FieldFormat:
+		return m.Format()
+	case edgefeed.FieldEnabled:
+		return m.Enabled()
+	case edgefeed.FieldIntervalMinutes:
+		return m.IntervalMinutes()
+	case edgefeed.FieldMaxCandidates:
+		return m.MaxCandidates()
+	case edgefeed.FieldDefaultPort:
+		return m.DefaultPort()
+	case edgefeed.FieldTargetState:
+		return m.TargetState()
+	case edgefeed.FieldFetchGateID:
+		return m.FetchGateID()
+	case edgefeed.FieldAutoRetireStale:
+		return m.AutoRetireStale()
+	case edgefeed.FieldPruneAfterHours:
+		return m.PruneAfterHours()
+	case edgefeed.FieldLastSyncAt:
+		return m.LastSyncAt()
+	case edgefeed.FieldLastStatus:
+		return m.LastStatus()
+	case edgefeed.FieldLastError:
+		return m.LastError()
+	case edgefeed.FieldLastCount:
+		return m.LastCount()
+	case edgefeed.FieldCreatedAt:
+		return m.CreatedAt()
+	case edgefeed.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *EdgeFeedMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case edgefeed.FieldPoolID:
+		return m.OldPoolID(ctx)
+	case edgefeed.FieldName:
+		return m.OldName(ctx)
+	case edgefeed.FieldURL:
+		return m.OldURL(ctx)
+	case edgefeed.FieldFormat:
+		return m.OldFormat(ctx)
+	case edgefeed.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case edgefeed.FieldIntervalMinutes:
+		return m.OldIntervalMinutes(ctx)
+	case edgefeed.FieldMaxCandidates:
+		return m.OldMaxCandidates(ctx)
+	case edgefeed.FieldDefaultPort:
+		return m.OldDefaultPort(ctx)
+	case edgefeed.FieldTargetState:
+		return m.OldTargetState(ctx)
+	case edgefeed.FieldFetchGateID:
+		return m.OldFetchGateID(ctx)
+	case edgefeed.FieldAutoRetireStale:
+		return m.OldAutoRetireStale(ctx)
+	case edgefeed.FieldPruneAfterHours:
+		return m.OldPruneAfterHours(ctx)
+	case edgefeed.FieldLastSyncAt:
+		return m.OldLastSyncAt(ctx)
+	case edgefeed.FieldLastStatus:
+		return m.OldLastStatus(ctx)
+	case edgefeed.FieldLastError:
+		return m.OldLastError(ctx)
+	case edgefeed.FieldLastCount:
+		return m.OldLastCount(ctx)
+	case edgefeed.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case edgefeed.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown EdgeFeed field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeFeedMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case edgefeed.FieldPoolID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPoolID(v)
+		return nil
+	case edgefeed.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case edgefeed.FieldURL:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetURL(v)
+		return nil
+	case edgefeed.FieldFormat:
+		v, ok := value.(edgefeed.Format)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFormat(v)
+		return nil
+	case edgefeed.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case edgefeed.FieldIntervalMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIntervalMinutes(v)
+		return nil
+	case edgefeed.FieldMaxCandidates:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMaxCandidates(v)
+		return nil
+	case edgefeed.FieldDefaultPort:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultPort(v)
+		return nil
+	case edgefeed.FieldTargetState:
+		v, ok := value.(edgefeed.TargetState)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTargetState(v)
+		return nil
+	case edgefeed.FieldFetchGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFetchGateID(v)
+		return nil
+	case edgefeed.FieldAutoRetireStale:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAutoRetireStale(v)
+		return nil
+	case edgefeed.FieldPruneAfterHours:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPruneAfterHours(v)
+		return nil
+	case edgefeed.FieldLastSyncAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSyncAt(v)
+		return nil
+	case edgefeed.FieldLastStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastStatus(v)
+		return nil
+	case edgefeed.FieldLastError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastError(v)
+		return nil
+	case edgefeed.FieldLastCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastCount(v)
+		return nil
+	case edgefeed.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case edgefeed.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeFeed field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *EdgeFeedMutation) AddedFields() []string {
+	var fields []string
+	if m.addpool_id != nil {
+		fields = append(fields, edgefeed.FieldPoolID)
+	}
+	if m.addinterval_minutes != nil {
+		fields = append(fields, edgefeed.FieldIntervalMinutes)
+	}
+	if m.addmax_candidates != nil {
+		fields = append(fields, edgefeed.FieldMaxCandidates)
+	}
+	if m.adddefault_port != nil {
+		fields = append(fields, edgefeed.FieldDefaultPort)
+	}
+	if m.addfetch_gate_id != nil {
+		fields = append(fields, edgefeed.FieldFetchGateID)
+	}
+	if m.addprune_after_hours != nil {
+		fields = append(fields, edgefeed.FieldPruneAfterHours)
+	}
+	if m.addlast_count != nil {
+		fields = append(fields, edgefeed.FieldLastCount)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *EdgeFeedMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case edgefeed.FieldPoolID:
+		return m.AddedPoolID()
+	case edgefeed.FieldIntervalMinutes:
+		return m.AddedIntervalMinutes()
+	case edgefeed.FieldMaxCandidates:
+		return m.AddedMaxCandidates()
+	case edgefeed.FieldDefaultPort:
+		return m.AddedDefaultPort()
+	case edgefeed.FieldFetchGateID:
+		return m.AddedFetchGateID()
+	case edgefeed.FieldPruneAfterHours:
+		return m.AddedPruneAfterHours()
+	case edgefeed.FieldLastCount:
+		return m.AddedLastCount()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeFeedMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case edgefeed.FieldPoolID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPoolID(v)
+		return nil
+	case edgefeed.FieldIntervalMinutes:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddIntervalMinutes(v)
+		return nil
+	case edgefeed.FieldMaxCandidates:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMaxCandidates(v)
+		return nil
+	case edgefeed.FieldDefaultPort:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDefaultPort(v)
+		return nil
+	case edgefeed.FieldFetchGateID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFetchGateID(v)
+		return nil
+	case edgefeed.FieldPruneAfterHours:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPruneAfterHours(v)
+		return nil
+	case edgefeed.FieldLastCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLastCount(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeFeed numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *EdgeFeedMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(edgefeed.FieldFetchGateID) {
+		fields = append(fields, edgefeed.FieldFetchGateID)
+	}
+	if m.FieldCleared(edgefeed.FieldLastSyncAt) {
+		fields = append(fields, edgefeed.FieldLastSyncAt)
+	}
+	if m.FieldCleared(edgefeed.FieldLastCount) {
+		fields = append(fields, edgefeed.FieldLastCount)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *EdgeFeedMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *EdgeFeedMutation) ClearField(name string) error {
+	switch name {
+	case edgefeed.FieldFetchGateID:
+		m.ClearFetchGateID()
+		return nil
+	case edgefeed.FieldLastSyncAt:
+		m.ClearLastSyncAt()
+		return nil
+	case edgefeed.FieldLastCount:
+		m.ClearLastCount()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeFeed nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *EdgeFeedMutation) ResetField(name string) error {
+	switch name {
+	case edgefeed.FieldPoolID:
+		m.ResetPoolID()
+		return nil
+	case edgefeed.FieldName:
+		m.ResetName()
+		return nil
+	case edgefeed.FieldURL:
+		m.ResetURL()
+		return nil
+	case edgefeed.FieldFormat:
+		m.ResetFormat()
+		return nil
+	case edgefeed.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case edgefeed.FieldIntervalMinutes:
+		m.ResetIntervalMinutes()
+		return nil
+	case edgefeed.FieldMaxCandidates:
+		m.ResetMaxCandidates()
+		return nil
+	case edgefeed.FieldDefaultPort:
+		m.ResetDefaultPort()
+		return nil
+	case edgefeed.FieldTargetState:
+		m.ResetTargetState()
+		return nil
+	case edgefeed.FieldFetchGateID:
+		m.ResetFetchGateID()
+		return nil
+	case edgefeed.FieldAutoRetireStale:
+		m.ResetAutoRetireStale()
+		return nil
+	case edgefeed.FieldPruneAfterHours:
+		m.ResetPruneAfterHours()
+		return nil
+	case edgefeed.FieldLastSyncAt:
+		m.ResetLastSyncAt()
+		return nil
+	case edgefeed.FieldLastStatus:
+		m.ResetLastStatus()
+		return nil
+	case edgefeed.FieldLastError:
+		m.ResetLastError()
+		return nil
+	case edgefeed.FieldLastCount:
+		m.ResetLastCount()
+		return nil
+	case edgefeed.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case edgefeed.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeFeed field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *EdgeFeedMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *EdgeFeedMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *EdgeFeedMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *EdgeFeedMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *EdgeFeedMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *EdgeFeedMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *EdgeFeedMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown EdgeFeed unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *EdgeFeedMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown EdgeFeed edge %s", name)
 }
 
 // EdgeObsRollupMutation represents an operation that mutates the EdgeObsRollup nodes in the graph.
@@ -9819,6 +11628,7 @@ type EdgePoolMutation struct {
 	addmin_users         *int
 	min_goodput_bps      *int64
 	addmin_goodput_bps   *int64
+	auto_adopt_probed    *bool
 	auto_promote         *bool
 	auto_quarantine      *bool
 	created_at           *time.Time
@@ -10299,6 +12109,42 @@ func (m *EdgePoolMutation) ResetMinGoodputBps() {
 	m.addmin_goodput_bps = nil
 }
 
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (m *EdgePoolMutation) SetAutoAdoptProbed(b bool) {
+	m.auto_adopt_probed = &b
+}
+
+// AutoAdoptProbed returns the value of the "auto_adopt_probed" field in the mutation.
+func (m *EdgePoolMutation) AutoAdoptProbed() (r bool, exists bool) {
+	v := m.auto_adopt_probed
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAutoAdoptProbed returns the old "auto_adopt_probed" field's value of the EdgePool entity.
+// If the EdgePool object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgePoolMutation) OldAutoAdoptProbed(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAutoAdoptProbed is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAutoAdoptProbed requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAutoAdoptProbed: %w", err)
+	}
+	return oldValue.AutoAdoptProbed, nil
+}
+
+// ResetAutoAdoptProbed resets all changes to the "auto_adopt_probed" field.
+func (m *EdgePoolMutation) ResetAutoAdoptProbed() {
+	m.auto_adopt_probed = nil
+}
+
 // SetAutoPromote sets the "auto_promote" field.
 func (m *EdgePoolMutation) SetAutoPromote(b bool) {
 	m.auto_promote = &b
@@ -10477,7 +12323,7 @@ func (m *EdgePoolMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EdgePoolMutation) Fields() []string {
-	fields := make([]string, 0, 11)
+	fields := make([]string, 0, 12)
 	if m.name != nil {
 		fields = append(fields, edgepool.FieldName)
 	}
@@ -10498,6 +12344,9 @@ func (m *EdgePoolMutation) Fields() []string {
 	}
 	if m.min_goodput_bps != nil {
 		fields = append(fields, edgepool.FieldMinGoodputBps)
+	}
+	if m.auto_adopt_probed != nil {
+		fields = append(fields, edgepool.FieldAutoAdoptProbed)
 	}
 	if m.auto_promote != nil {
 		fields = append(fields, edgepool.FieldAutoPromote)
@@ -10533,6 +12382,8 @@ func (m *EdgePoolMutation) Field(name string) (ent.Value, bool) {
 		return m.MinUsers()
 	case edgepool.FieldMinGoodputBps:
 		return m.MinGoodputBps()
+	case edgepool.FieldAutoAdoptProbed:
+		return m.AutoAdoptProbed()
 	case edgepool.FieldAutoPromote:
 		return m.AutoPromote()
 	case edgepool.FieldAutoQuarantine:
@@ -10564,6 +12415,8 @@ func (m *EdgePoolMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldMinUsers(ctx)
 	case edgepool.FieldMinGoodputBps:
 		return m.OldMinGoodputBps(ctx)
+	case edgepool.FieldAutoAdoptProbed:
+		return m.OldAutoAdoptProbed(ctx)
 	case edgepool.FieldAutoPromote:
 		return m.OldAutoPromote(ctx)
 	case edgepool.FieldAutoQuarantine:
@@ -10629,6 +12482,13 @@ func (m *EdgePoolMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetMinGoodputBps(v)
+		return nil
+	case edgepool.FieldAutoAdoptProbed:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAutoAdoptProbed(v)
 		return nil
 	case edgepool.FieldAutoPromote:
 		v, ok := value.(bool)
@@ -10802,6 +12662,9 @@ func (m *EdgePoolMutation) ResetField(name string) error {
 		return nil
 	case edgepool.FieldMinGoodputBps:
 		m.ResetMinGoodputBps()
+		return nil
+	case edgepool.FieldAutoAdoptProbed:
+		m.ResetAutoAdoptProbed()
 		return nil
 	case edgepool.FieldAutoPromote:
 		m.ResetAutoPromote()
@@ -23641,6 +25504,7 @@ type NodeMutation struct {
 	addedge_pool_id *int
 	edge_mode       *string
 	enabled         *bool
+	admin_only      *bool
 	tags            *[]string
 	appendtags      []string
 	created_at      *time.Time
@@ -24389,6 +26253,42 @@ func (m *NodeMutation) ResetEnabled() {
 	m.enabled = nil
 }
 
+// SetAdminOnly sets the "admin_only" field.
+func (m *NodeMutation) SetAdminOnly(b bool) {
+	m.admin_only = &b
+}
+
+// AdminOnly returns the value of the "admin_only" field in the mutation.
+func (m *NodeMutation) AdminOnly() (r bool, exists bool) {
+	v := m.admin_only
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAdminOnly returns the old "admin_only" field's value of the Node entity.
+// If the Node object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NodeMutation) OldAdminOnly(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAdminOnly is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAdminOnly requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAdminOnly: %w", err)
+	}
+	return oldValue.AdminOnly, nil
+}
+
+// ResetAdminOnly resets all changes to the "admin_only" field.
+func (m *NodeMutation) ResetAdminOnly() {
+	m.admin_only = nil
+}
+
 // SetTags sets the "tags" field.
 func (m *NodeMutation) SetTags(s []string) {
 	m.tags = &s
@@ -24587,7 +26487,7 @@ func (m *NodeMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *NodeMutation) Fields() []string {
-	fields := make([]string, 0, 17)
+	fields := make([]string, 0, 18)
 	if m.gate_id != nil {
 		fields = append(fields, node.FieldGateID)
 	}
@@ -24629,6 +26529,9 @@ func (m *NodeMutation) Fields() []string {
 	}
 	if m.enabled != nil {
 		fields = append(fields, node.FieldEnabled)
+	}
+	if m.admin_only != nil {
+		fields = append(fields, node.FieldAdminOnly)
 	}
 	if m.tags != nil {
 		fields = append(fields, node.FieldTags)
@@ -24675,6 +26578,8 @@ func (m *NodeMutation) Field(name string) (ent.Value, bool) {
 		return m.EdgeMode()
 	case node.FieldEnabled:
 		return m.Enabled()
+	case node.FieldAdminOnly:
+		return m.AdminOnly()
 	case node.FieldTags:
 		return m.Tags()
 	case node.FieldExitID:
@@ -24718,6 +26623,8 @@ func (m *NodeMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldEdgeMode(ctx)
 	case node.FieldEnabled:
 		return m.OldEnabled(ctx)
+	case node.FieldAdminOnly:
+		return m.OldAdminOnly(ctx)
 	case node.FieldTags:
 		return m.OldTags(ctx)
 	case node.FieldExitID:
@@ -24830,6 +26737,13 @@ func (m *NodeMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetEnabled(v)
+		return nil
+	case node.FieldAdminOnly:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAdminOnly(v)
 		return nil
 	case node.FieldTags:
 		v, ok := value.([]string)
@@ -25026,6 +26940,9 @@ func (m *NodeMutation) ResetField(name string) error {
 		return nil
 	case node.FieldEnabled:
 		m.ResetEnabled()
+		return nil
+	case node.FieldAdminOnly:
+		m.ResetAdminOnly()
 		return nil
 	case node.FieldTags:
 		m.ResetTags()

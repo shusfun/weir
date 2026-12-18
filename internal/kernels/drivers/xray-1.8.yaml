@@ -48,6 +48,21 @@ presets:
       - {key: ws_host, label: WebSocket Host, kind: text, hint: 留空时用连接地址}
       - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 h2,http/1.1"}
       - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
+  - id: vless-httpupgrade-tls
+    order: 23
+    name: VLESS + HTTPUpgrade + TLS
+    summary: HTTPUpgrade 升级传输，需要可信证书，适合套 Cloudflare CDN
+    protocol: vless
+    network: httpupgrade
+    security: tls
+    cert: required
+    chain_exit: true
+    settings: {httpupgrade_path: "/$gen:hex12", tls_alpn: http/1.1}
+    fields:
+      - {key: httpupgrade_path, label: HTTPUpgrade 路径, kind: text, hint: 以 / 开头}
+      - {key: httpupgrade_host, label: HTTPUpgrade Host, kind: text, hint: 留空时用连接地址}
+      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 http/1.1"}
+      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
   - id: vmess-ws-tls
     order: 30
     name: VMess + WebSocket + TLS

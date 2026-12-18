@@ -38,7 +38,7 @@ import { FlaskConical, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { describeResult, originOf } from "../lib/audit-view";
-import { formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { formatEdgeCandidateAddr, formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { ExitSummary } from "./node-summary";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
@@ -228,7 +228,7 @@ function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
   const toast = useToast();
   const authQ = useQuery({
     queryKey: ["node-authorized-users", node.id],
-    enabled: !relay,
+    enabled: !relay && !node.admin_only,
     queryFn: () => api(`/admin/nodes/${node.id}/authorized-users`) as Promise<AuthorizedUsersResponse>,
   });
 
@@ -263,6 +263,14 @@ function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
     return (
       <Notice tone="info">
         隐藏中转节点不对外授权给普通用户，也不生成客户端凭据；仅由入口 VPS 使用系统内部加密 UoT 凭据转发连接。
+      </Notice>
+    );
+  }
+
+  if (node.admin_only) {
+    return (
+      <Notice tone="info">
+        该节点已设为仅管理员可见：所有普通用户（含全部节点用户）不可见且不会分配订阅凭据，也不参与普通用户分组继承。
       </Notice>
     );
   }
@@ -943,16 +951,25 @@ export function NodeDetailPage({
         status={[label, tcpOnly ? "仅 TCP" : null].filter(Boolean).join(" · ")}
         title={n.name}
         meta={
-          <span className="weir-tags">
-            {tags.map((t) => (
-              <span key={t}>{t}</span>
-            ))}
-            {(n.tags ?? []).map((t) => (
-              <Badge key={`tag:${t}`} variant="tag">
-                {t}
+          <div className="flex flex-wrap items-center gap-2">
+            {n.admin_only && !relay && (
+              <Badge variant="soft" tone="info">
+                仅管理员
               </Badge>
-            ))}
-          </span>
+            )}
+            {(tags.length > 0 || (n.tags?.length ?? 0) > 0) && (
+              <span className="weir-tags">
+                {tags.map((t) => (
+                  <span key={t}>{t}</span>
+                ))}
+                {(n.tags ?? []).map((t) => (
+                  <Badge key={`tag:${t}`} variant="tag">
+                    {t}
+                  </Badge>
+                ))}
+              </span>
+            )}
+          </div>
         }
         banner={
           <p className="m-0 max-w-[521px] text-lead text-[var(--weir-ink-2)]">
@@ -1170,7 +1187,7 @@ export function NodeDetailPage({
                                   )}
                                 </div>
                                 <span className="block truncate font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                                  {formatHost(cand.addr, masked)}
+                                  {formatEdgeCandidateAddr(cand, masked)}
                                   {cand.colo_hint ? ` · ${cand.colo_hint}` : ""}
                                 </span>
                               </div>

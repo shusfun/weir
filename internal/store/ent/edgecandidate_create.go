@@ -40,6 +40,20 @@ func (_c *EdgeCandidateCreate) SetAddr(v string) *EdgeCandidateCreate {
 	return _c
 }
 
+// SetPort sets the "port" field.
+func (_c *EdgeCandidateCreate) SetPort(v int) *EdgeCandidateCreate {
+	_c.mutation.SetPort(v)
+	return _c
+}
+
+// SetNillablePort sets the "port" field if the given value is not nil.
+func (_c *EdgeCandidateCreate) SetNillablePort(v *int) *EdgeCandidateCreate {
+	if v != nil {
+		_c.SetPort(*v)
+	}
+	return _c
+}
+
 // SetLabel sets the "label" field.
 func (_c *EdgeCandidateCreate) SetLabel(v string) *EdgeCandidateCreate {
 	_c.mutation.SetLabel(v)
@@ -78,6 +92,20 @@ func (_c *EdgeCandidateCreate) SetSource(v string) *EdgeCandidateCreate {
 func (_c *EdgeCandidateCreate) SetNillableSource(v *string) *EdgeCandidateCreate {
 	if v != nil {
 		_c.SetSource(*v)
+	}
+	return _c
+}
+
+// SetFeedID sets the "feed_id" field.
+func (_c *EdgeCandidateCreate) SetFeedID(v int) *EdgeCandidateCreate {
+	_c.mutation.SetFeedID(v)
+	return _c
+}
+
+// SetNillableFeedID sets the "feed_id" field if the given value is not nil.
+func (_c *EdgeCandidateCreate) SetNillableFeedID(v *int) *EdgeCandidateCreate {
+	if v != nil {
+		_c.SetFeedID(*v)
 	}
 	return _c
 }
@@ -134,6 +162,20 @@ func (_c *EdgeCandidateCreate) SetLastStateAt(v time.Time) *EdgeCandidateCreate 
 func (_c *EdgeCandidateCreate) SetNillableLastStateAt(v *time.Time) *EdgeCandidateCreate {
 	if v != nil {
 		_c.SetLastStateAt(*v)
+	}
+	return _c
+}
+
+// SetLastSeenAt sets the "last_seen_at" field.
+func (_c *EdgeCandidateCreate) SetLastSeenAt(v time.Time) *EdgeCandidateCreate {
+	_c.mutation.SetLastSeenAt(v)
+	return _c
+}
+
+// SetNillableLastSeenAt sets the "last_seen_at" field if the given value is not nil.
+func (_c *EdgeCandidateCreate) SetNillableLastSeenAt(v *time.Time) *EdgeCandidateCreate {
+	if v != nil {
+		_c.SetLastSeenAt(*v)
 	}
 	return _c
 }
@@ -215,6 +257,10 @@ func (_c *EdgeCandidateCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *EdgeCandidateCreate) defaults() {
+	if _, ok := _c.mutation.Port(); !ok {
+		v := edgecandidate.DefaultPort
+		_c.mutation.SetPort(v)
+	}
 	if _, ok := _c.mutation.Label(); !ok {
 		v := edgecandidate.DefaultLabel
 		_c.mutation.SetLabel(v)
@@ -273,6 +319,9 @@ func (_c *EdgeCandidateCreate) check() error {
 		if err := edgecandidate.AddrValidator(v); err != nil {
 			return &ValidationError{Name: "addr", err: fmt.Errorf(`ent: validator failed for field "EdgeCandidate.addr": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.Port(); !ok {
+		return &ValidationError{Name: "port", err: errors.New(`ent: missing required field "EdgeCandidate.port"`)}
 	}
 	if _, ok := _c.mutation.Label(); !ok {
 		return &ValidationError{Name: "label", err: errors.New(`ent: missing required field "EdgeCandidate.label"`)}
@@ -365,6 +414,10 @@ func (_c *EdgeCandidateCreate) createSpec() (*EdgeCandidate, *sqlgraph.CreateSpe
 		_spec.SetField(edgecandidate.FieldAddr, field.TypeString, value)
 		_node.Addr = value
 	}
+	if value, ok := _c.mutation.Port(); ok {
+		_spec.SetField(edgecandidate.FieldPort, field.TypeInt, value)
+		_node.Port = value
+	}
 	if value, ok := _c.mutation.Label(); ok {
 		_spec.SetField(edgecandidate.FieldLabel, field.TypeString, value)
 		_node.Label = value
@@ -376,6 +429,10 @@ func (_c *EdgeCandidateCreate) createSpec() (*EdgeCandidate, *sqlgraph.CreateSpe
 	if value, ok := _c.mutation.Source(); ok {
 		_spec.SetField(edgecandidate.FieldSource, field.TypeString, value)
 		_node.Source = value
+	}
+	if value, ok := _c.mutation.FeedID(); ok {
+		_spec.SetField(edgecandidate.FieldFeedID, field.TypeInt, value)
+		_node.FeedID = &value
 	}
 	if value, ok := _c.mutation.ColoHint(); ok {
 		_spec.SetField(edgecandidate.FieldColoHint, field.TypeString, value)
@@ -392,6 +449,10 @@ func (_c *EdgeCandidateCreate) createSpec() (*EdgeCandidate, *sqlgraph.CreateSpe
 	if value, ok := _c.mutation.LastStateAt(); ok {
 		_spec.SetField(edgecandidate.FieldLastStateAt, field.TypeTime, value)
 		_node.LastStateAt = &value
+	}
+	if value, ok := _c.mutation.LastSeenAt(); ok {
+		_spec.SetField(edgecandidate.FieldLastSeenAt, field.TypeTime, value)
+		_node.LastSeenAt = &value
 	}
 	if value, ok := _c.mutation.StateReason(); ok {
 		_spec.SetField(edgecandidate.FieldStateReason, field.TypeString, value)
@@ -499,6 +560,24 @@ func (u *EdgeCandidateUpsert) UpdateAddr() *EdgeCandidateUpsert {
 	return u
 }
 
+// SetPort sets the "port" field.
+func (u *EdgeCandidateUpsert) SetPort(v int) *EdgeCandidateUpsert {
+	u.Set(edgecandidate.FieldPort, v)
+	return u
+}
+
+// UpdatePort sets the "port" field to the value that was provided on create.
+func (u *EdgeCandidateUpsert) UpdatePort() *EdgeCandidateUpsert {
+	u.SetExcluded(edgecandidate.FieldPort)
+	return u
+}
+
+// AddPort adds v to the "port" field.
+func (u *EdgeCandidateUpsert) AddPort(v int) *EdgeCandidateUpsert {
+	u.Add(edgecandidate.FieldPort, v)
+	return u
+}
+
 // SetLabel sets the "label" field.
 func (u *EdgeCandidateUpsert) SetLabel(v string) *EdgeCandidateUpsert {
 	u.Set(edgecandidate.FieldLabel, v)
@@ -532,6 +611,30 @@ func (u *EdgeCandidateUpsert) SetSource(v string) *EdgeCandidateUpsert {
 // UpdateSource sets the "source" field to the value that was provided on create.
 func (u *EdgeCandidateUpsert) UpdateSource() *EdgeCandidateUpsert {
 	u.SetExcluded(edgecandidate.FieldSource)
+	return u
+}
+
+// SetFeedID sets the "feed_id" field.
+func (u *EdgeCandidateUpsert) SetFeedID(v int) *EdgeCandidateUpsert {
+	u.Set(edgecandidate.FieldFeedID, v)
+	return u
+}
+
+// UpdateFeedID sets the "feed_id" field to the value that was provided on create.
+func (u *EdgeCandidateUpsert) UpdateFeedID() *EdgeCandidateUpsert {
+	u.SetExcluded(edgecandidate.FieldFeedID)
+	return u
+}
+
+// AddFeedID adds v to the "feed_id" field.
+func (u *EdgeCandidateUpsert) AddFeedID(v int) *EdgeCandidateUpsert {
+	u.Add(edgecandidate.FieldFeedID, v)
+	return u
+}
+
+// ClearFeedID clears the value of the "feed_id" field.
+func (u *EdgeCandidateUpsert) ClearFeedID() *EdgeCandidateUpsert {
+	u.SetNull(edgecandidate.FieldFeedID)
 	return u
 }
 
@@ -598,6 +701,24 @@ func (u *EdgeCandidateUpsert) UpdateLastStateAt() *EdgeCandidateUpsert {
 // ClearLastStateAt clears the value of the "last_state_at" field.
 func (u *EdgeCandidateUpsert) ClearLastStateAt() *EdgeCandidateUpsert {
 	u.SetNull(edgecandidate.FieldLastStateAt)
+	return u
+}
+
+// SetLastSeenAt sets the "last_seen_at" field.
+func (u *EdgeCandidateUpsert) SetLastSeenAt(v time.Time) *EdgeCandidateUpsert {
+	u.Set(edgecandidate.FieldLastSeenAt, v)
+	return u
+}
+
+// UpdateLastSeenAt sets the "last_seen_at" field to the value that was provided on create.
+func (u *EdgeCandidateUpsert) UpdateLastSeenAt() *EdgeCandidateUpsert {
+	u.SetExcluded(edgecandidate.FieldLastSeenAt)
+	return u
+}
+
+// ClearLastSeenAt clears the value of the "last_seen_at" field.
+func (u *EdgeCandidateUpsert) ClearLastSeenAt() *EdgeCandidateUpsert {
+	u.SetNull(edgecandidate.FieldLastSeenAt)
 	return u
 }
 
@@ -719,6 +840,27 @@ func (u *EdgeCandidateUpsertOne) UpdateAddr() *EdgeCandidateUpsertOne {
 	})
 }
 
+// SetPort sets the "port" field.
+func (u *EdgeCandidateUpsertOne) SetPort(v int) *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.SetPort(v)
+	})
+}
+
+// AddPort adds v to the "port" field.
+func (u *EdgeCandidateUpsertOne) AddPort(v int) *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.AddPort(v)
+	})
+}
+
+// UpdatePort sets the "port" field to the value that was provided on create.
+func (u *EdgeCandidateUpsertOne) UpdatePort() *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.UpdatePort()
+	})
+}
+
 // SetLabel sets the "label" field.
 func (u *EdgeCandidateUpsertOne) SetLabel(v string) *EdgeCandidateUpsertOne {
 	return u.Update(func(s *EdgeCandidateUpsert) {
@@ -758,6 +900,34 @@ func (u *EdgeCandidateUpsertOne) SetSource(v string) *EdgeCandidateUpsertOne {
 func (u *EdgeCandidateUpsertOne) UpdateSource() *EdgeCandidateUpsertOne {
 	return u.Update(func(s *EdgeCandidateUpsert) {
 		s.UpdateSource()
+	})
+}
+
+// SetFeedID sets the "feed_id" field.
+func (u *EdgeCandidateUpsertOne) SetFeedID(v int) *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.SetFeedID(v)
+	})
+}
+
+// AddFeedID adds v to the "feed_id" field.
+func (u *EdgeCandidateUpsertOne) AddFeedID(v int) *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.AddFeedID(v)
+	})
+}
+
+// UpdateFeedID sets the "feed_id" field to the value that was provided on create.
+func (u *EdgeCandidateUpsertOne) UpdateFeedID() *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.UpdateFeedID()
+	})
+}
+
+// ClearFeedID clears the value of the "feed_id" field.
+func (u *EdgeCandidateUpsertOne) ClearFeedID() *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.ClearFeedID()
 	})
 }
 
@@ -835,6 +1005,27 @@ func (u *EdgeCandidateUpsertOne) UpdateLastStateAt() *EdgeCandidateUpsertOne {
 func (u *EdgeCandidateUpsertOne) ClearLastStateAt() *EdgeCandidateUpsertOne {
 	return u.Update(func(s *EdgeCandidateUpsert) {
 		s.ClearLastStateAt()
+	})
+}
+
+// SetLastSeenAt sets the "last_seen_at" field.
+func (u *EdgeCandidateUpsertOne) SetLastSeenAt(v time.Time) *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.SetLastSeenAt(v)
+	})
+}
+
+// UpdateLastSeenAt sets the "last_seen_at" field to the value that was provided on create.
+func (u *EdgeCandidateUpsertOne) UpdateLastSeenAt() *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.UpdateLastSeenAt()
+	})
+}
+
+// ClearLastSeenAt clears the value of the "last_seen_at" field.
+func (u *EdgeCandidateUpsertOne) ClearLastSeenAt() *EdgeCandidateUpsertOne {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.ClearLastSeenAt()
 	})
 }
 
@@ -1126,6 +1317,27 @@ func (u *EdgeCandidateUpsertBulk) UpdateAddr() *EdgeCandidateUpsertBulk {
 	})
 }
 
+// SetPort sets the "port" field.
+func (u *EdgeCandidateUpsertBulk) SetPort(v int) *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.SetPort(v)
+	})
+}
+
+// AddPort adds v to the "port" field.
+func (u *EdgeCandidateUpsertBulk) AddPort(v int) *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.AddPort(v)
+	})
+}
+
+// UpdatePort sets the "port" field to the value that was provided on create.
+func (u *EdgeCandidateUpsertBulk) UpdatePort() *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.UpdatePort()
+	})
+}
+
 // SetLabel sets the "label" field.
 func (u *EdgeCandidateUpsertBulk) SetLabel(v string) *EdgeCandidateUpsertBulk {
 	return u.Update(func(s *EdgeCandidateUpsert) {
@@ -1165,6 +1377,34 @@ func (u *EdgeCandidateUpsertBulk) SetSource(v string) *EdgeCandidateUpsertBulk {
 func (u *EdgeCandidateUpsertBulk) UpdateSource() *EdgeCandidateUpsertBulk {
 	return u.Update(func(s *EdgeCandidateUpsert) {
 		s.UpdateSource()
+	})
+}
+
+// SetFeedID sets the "feed_id" field.
+func (u *EdgeCandidateUpsertBulk) SetFeedID(v int) *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.SetFeedID(v)
+	})
+}
+
+// AddFeedID adds v to the "feed_id" field.
+func (u *EdgeCandidateUpsertBulk) AddFeedID(v int) *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.AddFeedID(v)
+	})
+}
+
+// UpdateFeedID sets the "feed_id" field to the value that was provided on create.
+func (u *EdgeCandidateUpsertBulk) UpdateFeedID() *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.UpdateFeedID()
+	})
+}
+
+// ClearFeedID clears the value of the "feed_id" field.
+func (u *EdgeCandidateUpsertBulk) ClearFeedID() *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.ClearFeedID()
 	})
 }
 
@@ -1242,6 +1482,27 @@ func (u *EdgeCandidateUpsertBulk) UpdateLastStateAt() *EdgeCandidateUpsertBulk {
 func (u *EdgeCandidateUpsertBulk) ClearLastStateAt() *EdgeCandidateUpsertBulk {
 	return u.Update(func(s *EdgeCandidateUpsert) {
 		s.ClearLastStateAt()
+	})
+}
+
+// SetLastSeenAt sets the "last_seen_at" field.
+func (u *EdgeCandidateUpsertBulk) SetLastSeenAt(v time.Time) *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.SetLastSeenAt(v)
+	})
+}
+
+// UpdateLastSeenAt sets the "last_seen_at" field to the value that was provided on create.
+func (u *EdgeCandidateUpsertBulk) UpdateLastSeenAt() *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.UpdateLastSeenAt()
+	})
+}
+
+// ClearLastSeenAt clears the value of the "last_seen_at" field.
+func (u *EdgeCandidateUpsertBulk) ClearLastSeenAt() *EdgeCandidateUpsertBulk {
+	return u.Update(func(s *EdgeCandidateUpsert) {
+		s.ClearLastSeenAt()
 	})
 }
 

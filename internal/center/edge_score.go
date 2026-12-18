@@ -873,12 +873,25 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		return err
 	}
 
+	validNodeCand := make(map[edgeScoreNodeCandKey]bool)
+	for _, n := range edgeNodes {
+		if n.EdgePoolID == nil {
+			continue
+		}
+		for _, cd := range candsByPool[*n.EdgePoolID] {
+			validNodeCand[edgeScoreNodeCandKey{nodeID: n.ID, code: strings.ToLower(strings.TrimSpace(cd.Code))}] = true
+		}
+	}
+
 	probeStats := make(map[edgeScoreNodeCandKey]*edgeProbeAgg)
 	for _, pr := range probeRows {
 		if pr.Stage == "route_pending" || (pr.Stage == "http" && (pr.HTTPStatus == 403 || pr.HTTPStatus == 404)) {
 			continue
 		}
 		nk := edgeScoreNodeCandKey{nodeID: pr.NodeID, code: strings.ToLower(strings.TrimSpace(pr.CandidateCode))}
+		if !validNodeCand[nk] {
+			continue
+		}
 		pa := probeStats[nk]
 		if pa == nil {
 			pa = &edgeProbeAgg{}
@@ -942,7 +955,10 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		if !u.Offered && !u.Hit {
 			continue
 		}
-		nk := edgeScoreNodeCandKey{nodeID: u.NodeID, code: u.CandidateCode}
+		nk := edgeScoreNodeCandKey{nodeID: u.NodeID, code: strings.ToLower(strings.TrimSpace(u.CandidateCode))}
+		if !validNodeCand[nk] {
+			continue
+		}
 		uh := edgeUserHourKey{userID: u.UserID, hourAt: u.HourAt.UTC().Truncate(time.Hour)}
 		var mask uint8 = 1
 		if u.Hit {
@@ -962,6 +978,9 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 	for _, r := range rollupRows {
 		code := strings.ToLower(strings.TrimSpace(r.CandidateCode))
 		nk := edgeScoreNodeCandKey{nodeID: r.NodeID, code: code}
+		if !validNodeCand[nk] {
+			continue
+		}
 		var bps float64
 		hasBps := r.BytesDown > 0 && r.DurationMs > 0
 		if hasBps {
@@ -1131,6 +1150,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		consecutiveBadWindows int
 		localProbeOKRate      *float64
 		localProbeGoodputBps  *float64
+		originCheckOK         *bool
 	}
 	poolCandGlobal := make(map[poolCandAggKey]poolCandGlobalState)
 	for pID, nodes := range enabledNodesByPool {
@@ -1142,6 +1162,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 			var goodputSamples []float64
 			var localOKSum, localTotalSum int
 			var localGoodputSamples []float64
+			var originOKCount, originTotal int
 			for _, n := range nodes {
 				nk := edgeScoreNodeCandKey{nodeID: n.ID, code: cd.Code}
 				if byB := data[nk]; byB != nil {
@@ -1160,6 +1181,12 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 					localOKSum += pa.localOK
 					localTotalSum += pa.localTotal
 					localGoodputSamples = append(localGoodputSamples, pa.localGoodputBps...)
+					if pa.originCheckOK != nil {
+						originTotal++
+						if *pa.originCheckOK {
+							originOKCount++
+						}
+					}
 				}
 			}
 			distinct := make(map[int]bool, len(userHours))
@@ -1198,6 +1225,11 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				r := float64(localOKSum) / float64(localTotalSum)
 				localOKRate = &r
 			}
+			var originOK *bool
+			if originTotal > 0 {
+				v := originOKCount*2 >= originTotal
+				originOK = &v
+			}
 			pk := poolCandAggKey{poolID: pID, code: cd.Code}
 			poolCandGlobal[pk] = poolCandGlobalState{
 				score: edgeComputedScore{
@@ -1215,6 +1247,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				consecutiveBadWindows: consecutiveBadGoodputWindows(poolCandHours[pk], policy.MinGoodputBps),
 				localProbeOKRate:      localOKRate,
 				localProbeGoodputBps:  medianFloat64(localGoodputSamples),
+				originCheckOK:         originOK,
 			}
 		}
 	}
@@ -1293,7 +1326,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 			continue
 		}
 		policy := edgePoolPolicyFromEnt(p)
-		if !policy.AutoPromote && !policy.AutoQuarantine {
+		if !policy.AutoAdoptProbed && !policy.AutoPromote && !policy.AutoQuarantine {
 			continue
 		}
 		minUsers := max(1, policy.MinUsers)
@@ -1303,11 +1336,14 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 		}
 		candStates := make(map[string]contracts.EdgeCandidateState, len(candsByPool[pID]))
 		activeCount := 0
+		shadowCount := 0
 		for _, cd := range candsByPool[pID] {
 			st := contracts.EdgeCandidateState(cd.State)
 			candStates[cd.Code] = st
 			if st == contracts.EdgeCandidateActive {
 				activeCount++
+			} else if st == contracts.EdgeCandidateShadow {
+				shadowCount++
 			}
 		}
 		poolChanged := false
@@ -1342,6 +1378,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				candStates[cd.Code] = dec.ToState
 				if dec.ToState == contracts.EdgeCandidateActive {
 					activeCount++
+					shadowCount--
 				}
 				poolChanged = true
 			}
@@ -1452,6 +1489,7 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 				}
 				candStates[best.Code] = contracts.EdgeCandidateActive
 				activeCount++
+				shadowCount--
 				evalIn.PoolActiveCount = activeCount
 				qDec := contracts.EvalAutoCandidateTransition(evalIn)
 				if qDec.ShouldTransition {
@@ -1461,6 +1499,30 @@ func (s *Server) materializeEdgeScoresLocked(subCtx context.Context, now time.Ti
 					candStates[cd.Code] = qDec.ToState
 					activeCount--
 				}
+				poolChanged = true
+			}
+		}
+		if policy.AutoAdoptProbed {
+			shadowCap := max(policy.TopK*2, 6)
+			for _, cd := range candsByPool[pID] {
+				if shadowCount >= shadowCap {
+					break
+				}
+				if candStates[cd.Code] != contracts.EdgeCandidateProposed {
+					continue
+				}
+				gst := poolCandGlobal[poolCandAggKey{poolID: pID, code: cd.Code}]
+				localFailed := gst.localProbeOKRate != nil && *gst.localProbeOKRate < 0.5
+				localHealthy := gst.localProbeOKRate != nil && *gst.localProbeOKRate >= 0.5
+				originHealthy := gst.originCheckOK != nil && *gst.originCheckOK
+				if localFailed || (!localHealthy && !(gst.localProbeOKRate == nil && originHealthy)) {
+					continue
+				}
+				if _, err := transitionCandidateStateTx(subCtx, tx, pID, 0, cd.Code, contracts.EdgeCandidateShadow, "auto_adopt_probed", "auto:edge-probe"); err != nil {
+					return err
+				}
+				candStates[cd.Code] = contracts.EdgeCandidateShadow
+				shadowCount++
 				poolChanged = true
 			}
 		}

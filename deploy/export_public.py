@@ -59,9 +59,11 @@ def public_path(name, rules):
         return False
     if path.name.casefold() in {p.casefold() for p in rules["private_names"]}:
         return False
-    if (path.name.startswith(".env") and path.name != ".env.example") or path.suffix.lower() in {".pem", ".key", ".p12", ".pyc"}:
+    folded_name_part = path.name.casefold()
+    if (folded_name_part.startswith(".env") and folded_name_part != ".env.example") or path.suffix.casefold() in {".pem", ".key", ".p12", ".pyc"}:
         return False
-    if any(name == p or name.startswith(p + "/") for p in rules["private_paths"]):
+    folded_path = name.casefold()
+    if any(folded_path == p.casefold() or folded_path.startswith(p.casefold() + "/") for p in rules["private_paths"]):
         return False
     if path.parts[0] == ".github":
         if any(fnmatch.fnmatchcase(name, p) for p in rules["github"]):

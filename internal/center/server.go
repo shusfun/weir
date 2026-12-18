@@ -49,10 +49,11 @@ type Server struct {
 	Assets           fs.FS
 
 	// state 保护 Config / Store 的切换：普通请求持读锁，安装完成的切换持写锁。
-	state      sync.RWMutex
-	installMu  sync.Mutex
-	cfAPIBase  string
-	storeReady chan struct{}
+	state                   sync.RWMutex
+	installMu               sync.Mutex
+	cfAPIBase               string
+	edgePoolAfterMutateHook func(context.Context, int) error
+	storeReady              chan struct{}
 	// waiters 唤醒配置长轮询；actionWaiters 唤醒动作长轮询；actionDone 唤醒等待动作结果的管理请求。
 	waiters       gateWaiters
 	actionWaiters gateWaiters

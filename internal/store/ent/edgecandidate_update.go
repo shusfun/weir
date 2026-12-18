@@ -78,6 +78,27 @@ func (_u *EdgeCandidateUpdate) SetNillableAddr(v *string) *EdgeCandidateUpdate {
 	return _u
 }
 
+// SetPort sets the "port" field.
+func (_u *EdgeCandidateUpdate) SetPort(v int) *EdgeCandidateUpdate {
+	_u.mutation.ResetPort()
+	_u.mutation.SetPort(v)
+	return _u
+}
+
+// SetNillablePort sets the "port" field if the given value is not nil.
+func (_u *EdgeCandidateUpdate) SetNillablePort(v *int) *EdgeCandidateUpdate {
+	if v != nil {
+		_u.SetPort(*v)
+	}
+	return _u
+}
+
+// AddPort adds value to the "port" field.
+func (_u *EdgeCandidateUpdate) AddPort(v int) *EdgeCandidateUpdate {
+	_u.mutation.AddPort(v)
+	return _u
+}
+
 // SetLabel sets the "label" field.
 func (_u *EdgeCandidateUpdate) SetLabel(v string) *EdgeCandidateUpdate {
 	_u.mutation.SetLabel(v)
@@ -117,6 +138,33 @@ func (_u *EdgeCandidateUpdate) SetNillableSource(v *string) *EdgeCandidateUpdate
 	if v != nil {
 		_u.SetSource(*v)
 	}
+	return _u
+}
+
+// SetFeedID sets the "feed_id" field.
+func (_u *EdgeCandidateUpdate) SetFeedID(v int) *EdgeCandidateUpdate {
+	_u.mutation.ResetFeedID()
+	_u.mutation.SetFeedID(v)
+	return _u
+}
+
+// SetNillableFeedID sets the "feed_id" field if the given value is not nil.
+func (_u *EdgeCandidateUpdate) SetNillableFeedID(v *int) *EdgeCandidateUpdate {
+	if v != nil {
+		_u.SetFeedID(*v)
+	}
+	return _u
+}
+
+// AddFeedID adds value to the "feed_id" field.
+func (_u *EdgeCandidateUpdate) AddFeedID(v int) *EdgeCandidateUpdate {
+	_u.mutation.AddFeedID(v)
+	return _u
+}
+
+// ClearFeedID clears the value of the "feed_id" field.
+func (_u *EdgeCandidateUpdate) ClearFeedID() *EdgeCandidateUpdate {
+	_u.mutation.ClearFeedID()
 	return _u
 }
 
@@ -193,6 +241,26 @@ func (_u *EdgeCandidateUpdate) SetNillableLastStateAt(v *time.Time) *EdgeCandida
 // ClearLastStateAt clears the value of the "last_state_at" field.
 func (_u *EdgeCandidateUpdate) ClearLastStateAt() *EdgeCandidateUpdate {
 	_u.mutation.ClearLastStateAt()
+	return _u
+}
+
+// SetLastSeenAt sets the "last_seen_at" field.
+func (_u *EdgeCandidateUpdate) SetLastSeenAt(v time.Time) *EdgeCandidateUpdate {
+	_u.mutation.SetLastSeenAt(v)
+	return _u
+}
+
+// SetNillableLastSeenAt sets the "last_seen_at" field if the given value is not nil.
+func (_u *EdgeCandidateUpdate) SetNillableLastSeenAt(v *time.Time) *EdgeCandidateUpdate {
+	if v != nil {
+		_u.SetLastSeenAt(*v)
+	}
+	return _u
+}
+
+// ClearLastSeenAt clears the value of the "last_seen_at" field.
+func (_u *EdgeCandidateUpdate) ClearLastSeenAt() *EdgeCandidateUpdate {
+	_u.mutation.ClearLastSeenAt()
 	return _u
 }
 
@@ -327,6 +395,12 @@ func (_u *EdgeCandidateUpdate) sqlSave(ctx context.Context) (_node int, err erro
 	if value, ok := _u.mutation.Addr(); ok {
 		_spec.SetField(edgecandidate.FieldAddr, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.Port(); ok {
+		_spec.SetField(edgecandidate.FieldPort, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedPort(); ok {
+		_spec.AddField(edgecandidate.FieldPort, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.Label(); ok {
 		_spec.SetField(edgecandidate.FieldLabel, field.TypeString, value)
 	}
@@ -335,6 +409,15 @@ func (_u *EdgeCandidateUpdate) sqlSave(ctx context.Context) (_node int, err erro
 	}
 	if value, ok := _u.mutation.Source(); ok {
 		_spec.SetField(edgecandidate.FieldSource, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.FeedID(); ok {
+		_spec.SetField(edgecandidate.FieldFeedID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedFeedID(); ok {
+		_spec.AddField(edgecandidate.FieldFeedID, field.TypeInt, value)
+	}
+	if _u.mutation.FeedIDCleared() {
+		_spec.ClearField(edgecandidate.FieldFeedID, field.TypeInt)
 	}
 	if value, ok := _u.mutation.ColoHint(); ok {
 		_spec.SetField(edgecandidate.FieldColoHint, field.TypeString, value)
@@ -356,6 +439,12 @@ func (_u *EdgeCandidateUpdate) sqlSave(ctx context.Context) (_node int, err erro
 	}
 	if _u.mutation.LastStateAtCleared() {
 		_spec.ClearField(edgecandidate.FieldLastStateAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastSeenAt(); ok {
+		_spec.SetField(edgecandidate.FieldLastSeenAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastSeenAtCleared() {
+		_spec.ClearField(edgecandidate.FieldLastSeenAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.StateReason(); ok {
 		_spec.SetField(edgecandidate.FieldStateReason, field.TypeString, value)
@@ -434,6 +523,27 @@ func (_u *EdgeCandidateUpdateOne) SetNillableAddr(v *string) *EdgeCandidateUpdat
 	return _u
 }
 
+// SetPort sets the "port" field.
+func (_u *EdgeCandidateUpdateOne) SetPort(v int) *EdgeCandidateUpdateOne {
+	_u.mutation.ResetPort()
+	_u.mutation.SetPort(v)
+	return _u
+}
+
+// SetNillablePort sets the "port" field if the given value is not nil.
+func (_u *EdgeCandidateUpdateOne) SetNillablePort(v *int) *EdgeCandidateUpdateOne {
+	if v != nil {
+		_u.SetPort(*v)
+	}
+	return _u
+}
+
+// AddPort adds value to the "port" field.
+func (_u *EdgeCandidateUpdateOne) AddPort(v int) *EdgeCandidateUpdateOne {
+	_u.mutation.AddPort(v)
+	return _u
+}
+
 // SetLabel sets the "label" field.
 func (_u *EdgeCandidateUpdateOne) SetLabel(v string) *EdgeCandidateUpdateOne {
 	_u.mutation.SetLabel(v)
@@ -473,6 +583,33 @@ func (_u *EdgeCandidateUpdateOne) SetNillableSource(v *string) *EdgeCandidateUpd
 	if v != nil {
 		_u.SetSource(*v)
 	}
+	return _u
+}
+
+// SetFeedID sets the "feed_id" field.
+func (_u *EdgeCandidateUpdateOne) SetFeedID(v int) *EdgeCandidateUpdateOne {
+	_u.mutation.ResetFeedID()
+	_u.mutation.SetFeedID(v)
+	return _u
+}
+
+// SetNillableFeedID sets the "feed_id" field if the given value is not nil.
+func (_u *EdgeCandidateUpdateOne) SetNillableFeedID(v *int) *EdgeCandidateUpdateOne {
+	if v != nil {
+		_u.SetFeedID(*v)
+	}
+	return _u
+}
+
+// AddFeedID adds value to the "feed_id" field.
+func (_u *EdgeCandidateUpdateOne) AddFeedID(v int) *EdgeCandidateUpdateOne {
+	_u.mutation.AddFeedID(v)
+	return _u
+}
+
+// ClearFeedID clears the value of the "feed_id" field.
+func (_u *EdgeCandidateUpdateOne) ClearFeedID() *EdgeCandidateUpdateOne {
+	_u.mutation.ClearFeedID()
 	return _u
 }
 
@@ -549,6 +686,26 @@ func (_u *EdgeCandidateUpdateOne) SetNillableLastStateAt(v *time.Time) *EdgeCand
 // ClearLastStateAt clears the value of the "last_state_at" field.
 func (_u *EdgeCandidateUpdateOne) ClearLastStateAt() *EdgeCandidateUpdateOne {
 	_u.mutation.ClearLastStateAt()
+	return _u
+}
+
+// SetLastSeenAt sets the "last_seen_at" field.
+func (_u *EdgeCandidateUpdateOne) SetLastSeenAt(v time.Time) *EdgeCandidateUpdateOne {
+	_u.mutation.SetLastSeenAt(v)
+	return _u
+}
+
+// SetNillableLastSeenAt sets the "last_seen_at" field if the given value is not nil.
+func (_u *EdgeCandidateUpdateOne) SetNillableLastSeenAt(v *time.Time) *EdgeCandidateUpdateOne {
+	if v != nil {
+		_u.SetLastSeenAt(*v)
+	}
+	return _u
+}
+
+// ClearLastSeenAt clears the value of the "last_seen_at" field.
+func (_u *EdgeCandidateUpdateOne) ClearLastSeenAt() *EdgeCandidateUpdateOne {
+	_u.mutation.ClearLastSeenAt()
 	return _u
 }
 
@@ -713,6 +870,12 @@ func (_u *EdgeCandidateUpdateOne) sqlSave(ctx context.Context) (_node *EdgeCandi
 	if value, ok := _u.mutation.Addr(); ok {
 		_spec.SetField(edgecandidate.FieldAddr, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.Port(); ok {
+		_spec.SetField(edgecandidate.FieldPort, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedPort(); ok {
+		_spec.AddField(edgecandidate.FieldPort, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.Label(); ok {
 		_spec.SetField(edgecandidate.FieldLabel, field.TypeString, value)
 	}
@@ -721,6 +884,15 @@ func (_u *EdgeCandidateUpdateOne) sqlSave(ctx context.Context) (_node *EdgeCandi
 	}
 	if value, ok := _u.mutation.Source(); ok {
 		_spec.SetField(edgecandidate.FieldSource, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.FeedID(); ok {
+		_spec.SetField(edgecandidate.FieldFeedID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedFeedID(); ok {
+		_spec.AddField(edgecandidate.FieldFeedID, field.TypeInt, value)
+	}
+	if _u.mutation.FeedIDCleared() {
+		_spec.ClearField(edgecandidate.FieldFeedID, field.TypeInt)
 	}
 	if value, ok := _u.mutation.ColoHint(); ok {
 		_spec.SetField(edgecandidate.FieldColoHint, field.TypeString, value)
@@ -742,6 +914,12 @@ func (_u *EdgeCandidateUpdateOne) sqlSave(ctx context.Context) (_node *EdgeCandi
 	}
 	if _u.mutation.LastStateAtCleared() {
 		_spec.ClearField(edgecandidate.FieldLastStateAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.LastSeenAt(); ok {
+		_spec.SetField(edgecandidate.FieldLastSeenAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastSeenAtCleared() {
+		_spec.ClearField(edgecandidate.FieldLastSeenAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.StateReason(); ok {
 		_spec.SetField(edgecandidate.FieldStateReason, field.TypeString, value)

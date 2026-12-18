@@ -5,6 +5,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,16 +81,135 @@ type EdgeCandidateDTO struct {
 	PoolID          int                `json:"pool_id"`
 	Code            string             `json:"code"`
 	Addr            string             `json:"addr"`
+	Port            int                `json:"port"`
 	Label           string             `json:"label"`
 	State           EdgeCandidateState `json:"state"`
 	Source          string             `json:"source"`
+	FeedID          *int               `json:"feed_id,omitempty"`
 	ColoHint        string             `json:"colo_hint,omitempty"`
 	Priority        int                `json:"priority"`
 	QuarantineCount int                `json:"quarantine_count"`
 	RecommendRetire bool               `json:"recommend_retire"`
 	LastStateAt     *time.Time         `json:"last_state_at,omitempty"`
+	LastSeenAt      *time.Time         `json:"last_seen_at,omitempty"`
 	StateReason     string             `json:"state_reason,omitempty"`
 	CreatedAt       time.Time          `json:"created_at"`
+}
+
+// EdgeFeedFormat 定义优选源解析格式。
+type EdgeFeedFormat string
+
+const (
+	EdgeFeedFormatAuto    EdgeFeedFormat = "auto"
+	EdgeFeedFormatText    EdgeFeedFormat = "text"
+	EdgeFeedFormatCFSTCSV EdgeFeedFormat = "cfst_csv"
+	EdgeFeedFormatJSON    EdgeFeedFormat = "json"
+)
+
+// ValidEdgeFeedFormat 判断优选源格式是否属于已定义的枚举值。
+func ValidEdgeFeedFormat(f EdgeFeedFormat) bool {
+	switch f {
+	case EdgeFeedFormatAuto, EdgeFeedFormatText, EdgeFeedFormatCFSTCSV, EdgeFeedFormatJSON:
+		return true
+	default:
+		return false
+	}
+}
+
+// EdgeFeedDTO 描述优选源配置及最近一次同步状态（未同步时 last_status 为 unknown、last_count 为 nil）。
+type EdgeFeedDTO struct {
+	ID              int            `json:"id"`
+	PoolID          int            `json:"pool_id"`
+	Name            string         `json:"name"`
+	URL             string         `json:"url"`
+	Format          EdgeFeedFormat `json:"format"`
+	Enabled         bool           `json:"enabled"`
+	IntervalMinutes int            `json:"interval_minutes"`
+	MaxCandidates   int            `json:"max_candidates"`
+	DefaultPort     int            `json:"default_port"`
+	TargetState     string         `json:"target_state"`
+	FetchGateID     *int           `json:"fetch_gate_id,omitempty"`
+	AutoRetireStale bool           `json:"auto_retire_stale"`
+	PruneAfterHours int            `json:"prune_after_hours"`
+	LastSyncAt      *time.Time     `json:"last_sync_at,omitempty"`
+	LastStatus      string         `json:"last_status"`
+	LastError       string         `json:"last_error,omitempty"`
+	LastCount       *int           `json:"last_count,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+// ValidEdgeCandidatePort 校验优选候选端口范围（0 表示跟随节点原端口，1..65535 表示显式指定端口）。
+func ValidEdgeCandidatePort(port int) bool {
+	return port >= 0 && port <= 65535
+}
+
+func parseExplicitPort(raw string) (int, bool) {
+	if raw == "" || len(raw) > 5 {
+		return 0, false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, false
+	}
+	return p, true
+}
+
+// ParseEdgeAddrPort 解析并规范化优选候选地址与可选端口（ip、ip:port、ipv6、[ipv6]:port、domain、domain:port）。
+// 仅省略端口时返回 port=0；显式写出端口时要求 1..65535。
+func ParseEdgeAddrPort(raw string) (addr string, port int, ok bool) {
+	v := strings.TrimSpace(raw)
+	if v == "" || strings.Contains(v, "://") || strings.ContainsAny(v, "/?#\\@ \t\r\n") {
+		return "", 0, false
+	}
+	if strings.HasPrefix(v, "[") {
+		idx := strings.IndexByte(v, ']')
+		if idx <= 1 {
+			return "", 0, false
+		}
+		host := v[1:idx]
+		if net.ParseIP(host) == nil {
+			return "", 0, false
+		}
+		addr = NormalizeEdgeAddr(host)
+		if addr == "" {
+			return "", 0, false
+		}
+		rest := v[idx+1:]
+		if rest == "" {
+			return addr, 0, true
+		}
+		if !strings.HasPrefix(rest, ":") {
+			return "", 0, false
+		}
+		p, pok := parseExplicitPort(rest[1:])
+		if !pok {
+			return "", 0, false
+		}
+		return addr, p, true
+	}
+	if strings.Count(v, ":") == 1 {
+		host, portStr, _ := strings.Cut(v, ":")
+		p, pok := parseExplicitPort(portStr)
+		if !pok {
+			return "", 0, false
+		}
+		addr = NormalizeEdgeAddr(host)
+		if addr == "" {
+			return "", 0, false
+		}
+		return addr, p, true
+	}
+	addr = NormalizeEdgeAddr(v)
+	if addr == "" {
+		return "", 0, false
+	}
+	return addr, 0, true
 }
 
 const (
@@ -195,6 +315,7 @@ type EdgePoolPolicy struct {
 	ExploreRatioPct int   `json:"explore_ratio_pct"`
 	MinUsers        int   `json:"min_users"`
 	MinGoodputBps   int64 `json:"min_goodput_bps"`
+	AutoAdoptProbed bool  `json:"auto_adopt_probed"`
 	AutoPromote     bool  `json:"auto_promote"`
 	AutoQuarantine  bool  `json:"auto_quarantine"`
 }

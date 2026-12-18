@@ -135,6 +135,10 @@ func newEdgeFrontService(certsDir, netbucketDir, listenHost string) *edgeFrontSe
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 			ResponseHeaderTimeout: 30 * time.Second,
 			DisableCompression:    true,
+			MaxIdleConns:          256,
+			MaxIdleConnsPerHost:   128,
+			WriteBufferSize:       128 << 10,
+			ReadBufferSize:        128 << 10,
 		},
 		obs: newEdgeObsAggregator(),
 	}
@@ -526,7 +530,11 @@ func (s *edgeFrontService) Apply(cfg *contracts.EdgeFrontConfig) error {
 			ErrorLog:          s.errLog,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
-		_ = http2.ConfigureServer(srv, &http2.Server{})
+		_ = http2.ConfigureServer(srv, &http2.Server{
+			MaxUploadBufferPerConnection: 4 << 20,
+			MaxUploadBufferPerStream:     2 << 20,
+			MaxReadFrameSize:             1 << 20,
+		})
 		ln.srv = srv
 		s.listeners[p.port] = ln
 		go func(l *edgeFrontListener, inner net.Listener) {
@@ -951,12 +959,41 @@ func closeWriteSide(c net.Conn) {
 	_ = c.Close()
 }
 
+var edgeUpgradeCopyBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 128<<10)
+		return &buf
+	},
+}
+
+func enableTCPNoDelay(c net.Conn) {
+	for c != nil {
+		if tc, ok := c.(*net.TCPConn); ok {
+			_ = tc.SetNoDelay(true)
+			return
+		}
+		if wrapped, ok := c.(interface{ NetConn() net.Conn }); ok {
+			c = wrapped.NetConn()
+			continue
+		}
+		return
+	}
+}
+
+func copyWithPooledBuf(dst io.Writer, src io.Reader) error {
+	bp := edgeUpgradeCopyBufPool.Get().(*[]byte)
+	defer edgeUpgradeCopyBufPool.Put(bp)
+	_, err := io.CopyBuffer(dst, src, *bp)
+	return err
+}
+
 func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request, backendPort int, rewrittenPath string, started time.Time) (int64, time.Duration, bool) {
 	backendConn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(r.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(backendPort)))
 	if err != nil {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return 0, 0, true
 	}
+	enableTCPNoDelay(backendConn)
 
 	outReq := r.Clone(r.Context())
 	outReq.Proto = "HTTP/1.1"
@@ -1010,6 +1047,7 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 	}
 	defer clientConn.Close()
 	defer backendConn.Close()
+	enableTCPNoDelay(clientConn)
 	_ = clientConn.SetDeadline(time.Time{})
 
 	var hdrBuf strings.Builder
@@ -1038,14 +1076,14 @@ func (s *edgeFrontService) forwardUpgrade(w http.ResponseWriter, r *http.Request
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if _, err := io.Copy(downCounter, backendConn); err != nil && !errors.Is(err, net.ErrClosed) {
+		if err := copyWithPooledBuf(downCounter, backendConn); err != nil && !errors.Is(err, net.ErrClosed) {
 			copyErr.Store(true)
 		}
 		closeWriteSide(clientConn)
 	}()
 	go func() {
 		defer wg.Done()
-		if _, err := io.Copy(backendConn, clientConn); err != nil && !errors.Is(err, net.ErrClosed) {
+		if err := copyWithPooledBuf(backendConn, clientConn); err != nil && !errors.Is(err, net.ErrClosed) {
 			copyErr.Store(true)
 		}
 		closeWriteSide(backendConn)

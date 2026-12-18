@@ -18,6 +18,7 @@ func (EdgePool) Fields() []ent.Field {
 		field.Int("explore_ratio_pct").Default(10),
 		field.Int("min_users").Default(3),
 		field.Int64("min_goodput_bps").Default(0),
+		field.Bool("auto_adopt_probed").Default(false),
 		field.Bool("auto_promote").Default(true),
 		field.Bool("auto_quarantine").Default(true),
 		field.Time("created_at").Default(time.Now).Immutable(),

@@ -27,6 +27,8 @@ const (
 	FieldMinUsers = "min_users"
 	// FieldMinGoodputBps holds the string denoting the min_goodput_bps field in the database.
 	FieldMinGoodputBps = "min_goodput_bps"
+	// FieldAutoAdoptProbed holds the string denoting the auto_adopt_probed field in the database.
+	FieldAutoAdoptProbed = "auto_adopt_probed"
 	// FieldAutoPromote holds the string denoting the auto_promote field in the database.
 	FieldAutoPromote = "auto_promote"
 	// FieldAutoQuarantine holds the string denoting the auto_quarantine field in the database.
@@ -49,6 +51,7 @@ var Columns = []string{
 	FieldExploreRatioPct,
 	FieldMinUsers,
 	FieldMinGoodputBps,
+	FieldAutoAdoptProbed,
 	FieldAutoPromote,
 	FieldAutoQuarantine,
 	FieldCreatedAt,
@@ -80,6 +83,8 @@ var (
 	DefaultMinUsers int
 	// DefaultMinGoodputBps holds the default value on creation for the "min_goodput_bps" field.
 	DefaultMinGoodputBps int64
+	// DefaultAutoAdoptProbed holds the default value on creation for the "auto_adopt_probed" field.
+	DefaultAutoAdoptProbed bool
 	// DefaultAutoPromote holds the default value on creation for the "auto_promote" field.
 	DefaultAutoPromote bool
 	// DefaultAutoQuarantine holds the default value on creation for the "auto_quarantine" field.
@@ -133,6 +138,11 @@ func ByMinUsers(opts ...sql.OrderTermOption) OrderOption {
 // ByMinGoodputBps orders the results by the min_goodput_bps field.
 func ByMinGoodputBps(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldMinGoodputBps, opts...).ToFunc()
+}
+
+// ByAutoAdoptProbed orders the results by the auto_adopt_probed field.
+func ByAutoAdoptProbed(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAutoAdoptProbed, opts...).ToFunc()
 }
 
 // ByAutoPromote orders the results by the auto_promote field.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/kernelconf/model"
@@ -46,6 +47,14 @@ func toInbounds(cfg contracts.GateConfig, opt Options) ([]model.Inbound, map[str
 		}
 		item.ID, item.Protocol, item.Core, item.Port = in.ID, in.Protocol, in.Kernel, in.Port
 		item.Network, item.Security, item.Enabled, item.Remark = in.Network, in.Security, true, in.Tag
+		if strings.EqualFold(item.Network, "httpupgrade") {
+			if v, _ := in.Settings["httpupgrade_path"].(string); strings.TrimSpace(v) != "" {
+				item.WsPath = strings.TrimSpace(v)
+			}
+			if v, _ := in.Settings["httpupgrade_host"].(string); strings.TrimSpace(v) != "" {
+				item.WsHost = strings.TrimSpace(v)
+			}
+		}
 		if in.CertID > 0 {
 			item.CertificateID = in.CertID
 			item.TLSCertFile = filepath.Join(opt.CertDir, fmt.Sprintf("%d.crt", in.CertID))

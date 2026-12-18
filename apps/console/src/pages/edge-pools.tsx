@@ -43,9 +43,11 @@ import {
   TabsTab,
   useConfirm,
 } from "@weir/ui";
-import { AlertTriangle, FlaskConical, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, FlaskConical, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { api, ApiError } from "../api";
+import { EdgeCandidateImportDialog, EdgeFeedsTabPanel } from "../components/edge-feeds-panel";
 import { ConflictNotice, State } from "../components/feedback";
+import { JobLine, useJobs, useStartedJob } from "../components/job";
 import { ObjectLink } from "../components/object-link";
 import type { NodeTestWithEdge, NodeWithEdge } from "../components/node-test";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -69,7 +71,13 @@ import {
   type EdgePoolPolicy,
   type EdgeScoreRow,
 } from "../lib/models";
-import { formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
+import {
+  formatEdgeCandidateAddr,
+  formatEdgeCandidateLabel,
+  formatHost,
+  maskSensitiveText,
+  usePrivacy,
+} from "../lib/privacy";
 import { useQuery } from "../lib/query";
 
 export interface EdgePool {
@@ -83,6 +91,7 @@ export interface EdgePool {
   min_goodput_bps: number;
   auto_promote: boolean;
   auto_quarantine: boolean;
+  auto_adopt_probed?: boolean;
   policy: EdgePoolPolicy;
   candidates: EdgeCandidateDTO[];
   candidate_count: number;
@@ -97,6 +106,7 @@ export interface EdgePoolDeletePreview {
   name: string;
   revision: number;
   candidate_count: number;
+  feed_count?: number;
   node_count: number;
   referencing_nodes: {
     id: number;
@@ -114,6 +124,7 @@ export const DEFAULT_EDGE_POOL_POLICY: EdgePoolPolicy = {
   min_goodput_bps: 0,
   auto_promote: true,
   auto_quarantine: true,
+  auto_adopt_probed: false,
 };
 
 const edgeModeText: Record<string, string> = {
@@ -160,27 +171,62 @@ function isValidHostname(addr: string): boolean {
   return !/^\d+$/.test(tld);
 }
 
-export function normalizeEdgeAddr(raw: string): string {
+export function splitEdgeAddrAndPort(raw: string): { addr: string; port: number | null; portError: string } {
   const trimmed = raw.trim();
-  if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.includes(":")) {
-    return trimmed.slice(1, -1);
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx > 1) {
+      const inner = trimmed.slice(1, closeIdx);
+      const rest = trimmed.slice(closeIdx + 1);
+      if (rest === "") {
+        return { addr: inner, port: null, portError: "" };
+      }
+      if (rest.startsWith(":")) {
+        const pStr = rest.slice(1);
+        if (!/^\d+$/.test(pStr)) {
+          return { addr: inner, port: null, portError: "端口须为 1 至 65535 的整数" };
+        }
+        const p = Number(pStr);
+        if (!Number.isInteger(p) || p < 1 || p > 65535) {
+          return { addr: inner, port: null, portError: "端口须在 1 至 65535 之间" };
+        }
+        return { addr: inner, port: p, portError: "" };
+      }
+    }
   }
-  return trimmed;
+  const colonCount = (trimmed.match(/:/g) ?? []).length;
+  if (colonCount === 1) {
+    const idx = trimmed.indexOf(":");
+    const host = trimmed.slice(0, idx);
+    const pStr = trimmed.slice(idx + 1);
+    if (!/^\d+$/.test(pStr)) {
+      return { addr: trimmed, port: null, portError: "端口须为 1 至 65535 的整数" };
+    }
+    const p = Number(pStr);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) {
+      return { addr: trimmed, port: null, portError: "端口须在 1 至 65535 之间" };
+    }
+    return { addr: host, port: p, portError: "" };
+  }
+  return { addr: trimmed, port: null, portError: "" };
+}
+
+export function normalizeEdgeAddr(raw: string): string {
+  return splitEdgeAddrAndPort(raw).addr;
 }
 
 export function validateEdgeAddr(raw: string): string {
   const value = raw.trim();
   if (!value) return "请填写候选 IP 或域名";
   if (/^[a-zA-Z]+:\/\//.test(value) || value.includes("/")) {
-    return "只填 IP 或域名本身，不要带协议或路径";
+    return "只填 IP[:端口] 或域名[:端口]，不要带协议或路径";
   }
-  if (isValidIPv4(value)) return "";
-  if (isValidIPv6(value)) return "";
-  if (/:\d+$/.test(value)) {
-    return "不要附带端口（端口统一在节点设置）";
-  }
-  if (isValidHostname(value)) return "";
-  return "请输入有效的公网 IPv4、IPv6 或域名";
+  const { addr, portError } = splitEdgeAddrAndPort(value);
+  if (portError) return portError;
+  if (isValidIPv4(addr)) return "";
+  if (isValidIPv6(addr)) return "";
+  if (isValidHostname(addr)) return "";
+  return "请输入有效的公网 IPv4、IPv6 或域名（可选 :端口）";
 }
 
 function formatRatioPct(v: number | null | undefined): string {
@@ -236,6 +282,7 @@ function poolPolicyOf(pool: EdgePool): EdgePoolPolicy {
     min_goodput_bps: pool.policy?.min_goodput_bps ?? pool.min_goodput_bps ?? DEFAULT_EDGE_POOL_POLICY.min_goodput_bps,
     auto_promote: pool.policy?.auto_promote ?? pool.auto_promote ?? DEFAULT_EDGE_POOL_POLICY.auto_promote,
     auto_quarantine: pool.policy?.auto_quarantine ?? pool.auto_quarantine ?? DEFAULT_EDGE_POOL_POLICY.auto_quarantine,
+    auto_adopt_probed: pool.policy?.auto_adopt_probed ?? pool.auto_adopt_probed ?? DEFAULT_EDGE_POOL_POLICY.auto_adopt_probed,
   };
 }
 
@@ -306,7 +353,7 @@ export function EdgePoolsPage() {
           <div className="stack">
             <State
               empty="还没有 CF 优选候选池"
-              detail="新建候选池并配置 Top-K 策略与候选 IP / 域名后，即可在兼容节点（VLESS/VMess/Trojan + WS/XHTTP/gRPC + TLS）中开启 CDN 优选接入。"
+              detail="新建候选池并配置 Top-K 策略与候选 IP / 域名后，即可在兼容节点（VLESS/VMess/Trojan + WS/HTTPUpgrade/XHTTP/gRPC + TLS）中开启 CDN 优选接入。"
             />
             <div className="flex justify-center">
               <Button variant="outline" onClick={() => setEditingPool("new")}>
@@ -371,8 +418,12 @@ function EdgePoolCard({
   const [tab, setTab] = useState("candidates");
   const [stateFilter, setStateFilter] = useState<"all" | EdgeCandidateState>("all");
   const [candDialog, setCandDialog] = useState<EdgeCandidateDTO | "new" | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [batchProbeJobId, setBatchProbeJobId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<number>(() => nodes.find((n) => n.enabled)?.id ?? nodes[0]?.id ?? 0);
   const [liveProbes, setLiveProbes] = useState<Record<string, NodeTestWithEdge>>({});
+  const actionJobs = useJobs("action");
+  const startedJob = useStartedJob();
   const { run, isBusy } = useRowAction<string>({
     invalidate: [["edge-pools"], ["nodes"], ["edge-scores", pool.id]],
   });
@@ -442,7 +493,7 @@ function EdgePoolCard({
   const handleDeleteCandidate = async (cand: EdgeCandidateDTO) => {
     const ok = await confirm({
       title: `删除候选「${formatEdgeCandidateLabel(cand, masked)}」？`,
-      description: `地址 ${formatHost(cand.addr, masked)}（代码 ${cand.code}）将被永久移除，且不再保留关联历史。`,
+      description: `地址 ${formatEdgeCandidateAddr(cand, masked)}（代码 ${cand.code}）将被永久移除，且不再保留关联历史。`,
       confirmText: "确认删除",
       tone: "danger",
     });
@@ -526,15 +577,65 @@ function EdgePoolCard({
         <span>
           策略：Top-{policy.top_k} · 探索 {policy.explore_ratio_pct}% · 最少 {policy.min_users} 位独立用户
           {policy.min_users === 1 ? "（单用户私有自愈）" : ""} · 最低吞吐 {formatMinGoodputKiB(policy.min_goodput_bps)} ·{" "}
-          自动晋升{policy.auto_promote ? "开" : "关"} · 自动隔离{policy.auto_quarantine ? "开" : "关"}
+          自动晋升{policy.auto_promote ? "开" : "关"} · 自动隔离{policy.auto_quarantine ? "开" : "关"} · 探活自动转灰度
+          {policy.auto_adopt_probed ? "开" : "关"}
           {pool.updated_at ? ` · 更新于 ${date(pool.updated_at)}` : ""}
         </span>
       }
       actions={
-        <ActionGroup wrap={false}>
+        <ActionGroup>
           <Button size="sm" variant="outline" onClick={() => setCandDialog("new")}>
             <Plus />
             添加候选
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload />
+            批量导入
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!probeNode || isBusy()}
+            busy={isBusy("batch-probe")}
+            busyText="批量实测中…"
+            title={probeNode ? "按当前节点对未验证/灰度候选执行批量实测并自动评估" : "请先为该优选池关联至少一个已启用优选节点"}
+            onClick={() => {
+              if (!probeNode) return;
+              void run(
+                "batch-probe",
+                async (track) => {
+                  const res = (await api(
+                    `/admin/edge-pools/${pool.id}/probe`,
+                    "POST",
+                    {
+                      node_id: probeNode.id,
+                      limit: 10,
+                    },
+                    {
+                      onJob: (j) => {
+                        track.onJob(j);
+                        startedJob(j.id);
+                        setBatchProbeJobId(j.id);
+                      },
+                    },
+                  )) as { total?: number; passed?: number; failed?: number; unknown?: number };
+                  return res;
+                },
+                (raw) => {
+                  const r = (raw ?? {}) as { total?: number; passed?: number; failed?: number; unknown?: number };
+                  const passed = typeof r.passed === "number" ? r.passed : 0;
+                  const failed = typeof r.failed === "number" ? r.failed : 0;
+                  const unknown = typeof r.unknown === "number" ? r.unknown : 0;
+                  const total = typeof r.total === "number" ? r.total : passed + failed + unknown;
+                  return `批量实测完成：通过 ${passed} · 失败 ${failed}${unknown > 0 ? ` · 未知 ${unknown}` : ""}（共 ${total} 条）`;
+                },
+                { fail: "优选池批量实测失败" },
+              );
+            }}
+          >
+            <FlaskConical />
+            批量实测
           </Button>
           <Button size="sm" variant="outline" onClick={onEditPool}>
             <Pencil />
@@ -552,10 +653,28 @@ function EdgePoolCard({
         </Notice>
       )}
 
+      {batchProbeJobId && (
+        <JobLine
+          id={batchProbeJobId}
+          job={(actionJobs.data ?? []).find((j) => j.id === batchProbeJobId)}
+          idle="正在等待批量实测状态…"
+          detailDescription="逐个测试候选可达性与回源状态，并在结束后立即汇总评分。"
+          onFinish={() => {
+            void Promise.all([
+              client.invalidateQueries({ queryKey: ["edge-pools"] }),
+              client.invalidateQueries({ queryKey: ["edge-scores", pool.id] }),
+              client.invalidateQueries({ queryKey: ["nodes"] }),
+            ]);
+            onReload();
+          }}
+        />
+      )}
+
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList aria-label={`${pool.name} 管理标签`}>
           <TabsTab value="candidates">候选池（{candidates.length}）</TabsTab>
           <TabsTab value="scores">NetBucket 评分矩阵</TabsTab>
+          <TabsTab value="feeds">优选源</TabsTab>
         </TabsList>
 
         <TabsPanel value="candidates" className="stack">
@@ -584,7 +703,7 @@ function EdgePoolCard({
                     </SelectTrigger>
                     <SelectContent>
                       {nodes.map((n) => (
-                        <SelectItem key={n.id} value={String(n.id)}>
+                        <SelectItem key={n.id} value={String(n.id)} disabled={!n.enabled}>
                           {maskSensitiveText(n.name, masked)}{n.enabled ? "" : "（已停用）"}
                         </SelectItem>
                       ))}
@@ -655,11 +774,13 @@ function EdgePoolCard({
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta text-[var(--weir-ink-3)]">
-                          <span className="font-[family-name:var(--weir-mono)]">{formatHost(cand.addr, masked)}</span>
+                          <span className="font-[family-name:var(--weir-mono)]">{formatEdgeCandidateAddr(cand, masked)}</span>
+                          <Badge variant="tag">{cand.port && cand.port > 0 ? `端口 ${cand.port}` : "跟随节点"}</Badge>
                           <span className="tabular-nums">优先级 {cand.priority}</span>
                           <span>来源：{formatEdgeSource(cand.source)}</span>
                           {cand.quarantine_count > 0 && <span className="tabular-nums">累计隔离 {cand.quarantine_count} 次</span>}
                           {reasonText && <span className="truncate max-w-[261px]" title={reasonText}>原因：{reasonText}</span>}
+                          {cand.last_seen_at && <span className="tabular-nums">最近同步：{date(cand.last_seen_at)}</span>}
                           {cand.last_state_at && <span className="tabular-nums">状态更新：{date(cand.last_state_at)}</span>}
                         </div>
                         {probeWhy.short && (
@@ -741,7 +862,27 @@ function EdgePoolCard({
         <TabsPanel value="scores" className="stack">
           <EdgePoolScoreMatrix pool={pool} nodes={nodes} masked={masked} />
         </TabsPanel>
+
+        <TabsPanel value="feeds" className="stack">
+          <EdgeFeedsTabPanel poolId={pool.id} poolName={pool.name} masked={masked} onPoolChanged={onReload} />
+        </TabsPanel>
       </Tabs>
+
+      {importOpen && (
+        <EdgeCandidateImportDialog
+          poolId={pool.id}
+          poolName={pool.name}
+          masked={masked}
+          close={() => setImportOpen(false)}
+          imported={() => {
+            void Promise.all([
+              client.invalidateQueries({ queryKey: ["edge-pools"] }),
+              client.invalidateQueries({ queryKey: ["nodes"] }),
+            ]);
+            onReload();
+          }}
+        />
+      )}
 
       {candDialog && (
         <EdgeCandidateDialog
@@ -904,7 +1045,7 @@ function EdgePoolScoreMatrix({
                           <Badge variant="soft" tone={st.tone}>{st.label}</Badge>
                         </div>
                         <small className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                          {formatHost(cand.addr, masked)}
+                          {formatEdgeCandidateAddr(cand, masked)}
                         </small>
                       </div>
                     </TableCell>
@@ -1003,10 +1144,11 @@ function EdgePoolPolicyDialog({
   );
   const [autoPromote, setAutoPromote] = useState(basePolicy.auto_promote);
   const [autoQuarantine, setAutoQuarantine] = useState(basePolicy.auto_quarantine);
+  const [autoAdoptProbed, setAutoAdoptProbed] = useState(basePolicy.auto_adopt_probed ?? false);
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
 
   const guard = useFormGuard(
-    { name, topK, exploreRatio, minUsers, minGoodputKiB, autoPromote, autoQuarantine },
+    { name, topK, exploreRatio, minUsers, minGoodputKiB, autoPromote, autoQuarantine, autoAdoptProbed },
     close,
   );
 
@@ -1051,6 +1193,7 @@ function EdgePoolPolicyDialog({
         min_goodput_bps: parsedMinGoodputKiB * 1024,
         auto_promote: autoPromote,
         auto_quarantine: autoQuarantine,
+        auto_adopt_probed: autoAdoptProbed,
       };
       return (initial
         ? api(`/admin/edge-pools/${initial.id}`, "PATCH", payload)
@@ -1184,6 +1327,13 @@ function EdgePoolPolicyDialog({
               checked={autoQuarantine}
               onCheckedChange={setAutoQuarantine}
             />
+            <SwitchField
+              placement="end"
+              label="探活通过自动转灰度（待验证 → 灰度）"
+              description="当待验证候选的本地探测通过或回源检测正常时，自动转入灰度池（上限 max(2×Top-K, 6)），绝不跨级直接启用。"
+              checked={autoAdoptProbed}
+              onCheckedChange={setAutoAdoptProbed}
+            />
           </SwitchGroup>
           <DialogFooter error={save.error}>
             <Button type="button" variant="ghost" disabled={save.busy} onClick={() => void guard.close()}>
@@ -1213,19 +1363,36 @@ function EdgeCandidateDialog({
   const client = useQueryClient();
   const { masked } = usePrivacy();
   const [addr, setAddr] = useState(initial?.addr ?? "");
-  const [label, setLabel] = useState(initial ? (initial.label === initial.addr ? "" : initial.label) : "");
+  const [port, setPort] = useState(initial?.port && initial.port > 0 ? String(initial.port) : "");
+  const [label, setLabel] = useState(
+    initial
+      ? initial.label === initial.addr || initial.label === formatEdgeCandidateAddr(initial, false)
+        ? ""
+        : initial.label
+      : "",
+  );
   const [coloHint, setColoHint] = useState(initial?.colo_hint ?? "");
   const [priority, setPriority] = useState(String(initial?.priority ?? 0));
   const [state, setState] = useState<EdgeCandidateState>(initial?.state ?? "shadow");
 
+  const splitAddr = splitEdgeAddrAndPort(addr);
+  const portText = port.trim();
+  const explicitPortNum = portText === "" ? null : Number(portText);
+  const portFieldError =
+    portText !== "" && (!/^\d+$/.test(portText) || !Number.isInteger(explicitPortNum) || explicitPortNum! < 0 || explicitPortNum! > 65535)
+      ? "端口须为 0（跟随节点）或 1 至 65535 之间的整数"
+      : splitAddr.port !== null && explicitPortNum !== null && splitAddr.port !== explicitPortNum
+        ? "独立端口与地址内的 :端口 不一致，请只保留一处或保持一致"
+        : "";
   const addrError = addr.trim() ? validateEdgeAddr(addr) : "";
-  const guard = useFormGuard({ addr, label, coloHint, priority, state }, close);
+  const guard = useFormGuard({ addr, port, label, coloHint, priority, state }, close);
 
   useConsoleContext({
     dialog: { title: initial ? "编辑优选候选" : "添加优选候选" },
     object: { type: "edge_pool", id: pool.id, name: pool.name },
     form: [
       field("addr", "候选地址", addr),
+      field("port", "候选端口（可选）", port),
       field("label", "展示标签（可选）", label),
       field("colo_hint", "机房提示（可选）", coloHint),
       field("priority", "优先级", priority),
@@ -1234,14 +1401,17 @@ function EdgeCandidateDialog({
 
   const save = useFormAction(
     () => {
-      const normalized = normalizeEdgeAddr(addr);
-      const err = validateEdgeAddr(normalized);
+      const err = validateEdgeAddr(addr);
       if (err) throw new Error(err);
+      if (portFieldError) throw new Error(portFieldError);
+      const parsedPort = explicitPortNum !== null && explicitPortNum > 0 ? explicitPortNum : (splitAddr.port ?? 0);
+      const normalized = splitAddr.addr;
       const parsedPriority = Number(priority) || 0;
       if (initial) {
         return api(`/admin/edge-pools/${pool.id}/candidates/${initial.code}`, "PATCH", {
           revision: pool.revision,
           addr: normalized,
+          port: parsedPort,
           label: label.trim(),
           colo_hint: coloHint.trim(),
           priority: Math.trunc(parsedPriority),
@@ -1250,6 +1420,7 @@ function EdgeCandidateDialog({
       return api(`/admin/edge-pools/${pool.id}/candidates`, "POST", {
         revision: pool.revision,
         addr: normalized,
+        port: parsedPort,
         label: label.trim(),
         state,
         source: "manual",
@@ -1262,6 +1433,7 @@ function EdgeCandidateDialog({
       fields: {
         invalid_edge_candidate_addr: "addr",
         duplicate_edge_candidate_addr: "addr",
+        invalid_edge_candidate_port: "port",
         invalid_edge_candidate_code: "addr",
         duplicate_edge_candidate_code: "addr",
         invalid_candidate_state: "state",
@@ -1283,7 +1455,7 @@ function EdgeCandidateDialog({
       <DialogContent size="md">
         <DialogTitle>{initial ? `编辑候选 · ${formatEdgeCandidateLabel(initial, masked)}` : `向「${pool.name}」添加候选`}</DialogTitle>
         <DialogDescription>
-          填写公网 IPv4 / IPv6 或域名（不含协议与端口）。展示标签为可选项，留空时服务端自动使用地址本身。
+          填写公网 IPv4 / IPv6 或域名，支持 <code>ip:port</code> 写法；使用 443 端口时需在 Cloudflare 设置同步 Origin Rules。
         </DialogDescription>
         <Form
           busy={save.busy}
@@ -1299,18 +1471,30 @@ function EdgeCandidateDialog({
               close();
             }}
           />
-          <Field label="候选地址（IP / 域名）" name="addr" required customError={addrError || undefined}>
-            <Input
-              required
-              autoComplete="off"
-              className="font-[family-name:var(--weir-mono)]"
-              placeholder="例如 104.16.123.96 或 cf.example.com"
-              value={addr}
-              onChange={(e) => setAddr(e.target.value)}
-            />
-          </Field>
           <FormGrid>
-            <Field label="展示标签（可选）" name="label" hint="留空默认显示候选地址">
+            <Field label="候选地址（IP / 域名）" name="addr" required customError={addrError || undefined}>
+              <Input
+                required
+                autoComplete="off"
+                className="font-[family-name:var(--weir-mono)]"
+                placeholder="例如 104.16.123.96 或 104.16.123.96:443"
+                value={addr}
+                onChange={(e) => setAddr(e.target.value)}
+              />
+            </Field>
+            <Field label="候选端口（可选）" name="port" customError={portFieldError || undefined} hint="留空或填 0 表示跟随节点端口；若用 443 需启用 Origin Rules。">
+              <Input
+                type="number"
+                min={0}
+                max={65535}
+                placeholder="0（跟随节点），如 443 / 2053 / 8443"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+              />
+            </Field>
+          </FormGrid>
+          <FormGrid>
+            <Field label="展示标签（可选）" name="label" hint="留空默认显示候选地址[:端口]">
               <Input
                 maxLength={60}
                 placeholder="例如 香港移动优选"
@@ -1356,7 +1540,7 @@ function EdgeCandidateDialog({
             <Button type="button" variant="ghost" disabled={save.busy} onClick={() => void guard.close()}>
               取消
             </Button>
-            <Button type="submit" disabled={!addr.trim() || !!addrError} busy={save.busy} busyText="正在保存…">
+            <Button type="submit" disabled={!addr.trim() || !!addrError || !!portFieldError} busy={save.busy} busyText="正在保存…">
               {initial ? "保存修改" : "添加候选"}
             </Button>
           </DialogFooter>
@@ -1440,7 +1624,7 @@ function EdgePoolDeleteDialog({
           </div>
         ) : (
           <Notice tone="info">
-            当前没有节点引用优选池「{pool.name}」（包含 {pool.candidates?.length ?? pool.candidate_count ?? 0} 条候选），确认后将一并删除且不可恢复。
+            当前没有节点引用优选池「{pool.name}」（包含 {preview.data?.candidate_count ?? pool.candidates?.length ?? pool.candidate_count ?? 0} 条候选{(preview.data?.feed_count ?? 0) > 0 ? `及 ${preview.data!.feed_count} 个优选源` : ""}），确认后将一并删除且不可恢复。
           </Notice>
         )}
 

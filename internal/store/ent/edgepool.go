@@ -31,6 +31,8 @@ type EdgePool struct {
 	MinUsers int `json:"min_users,omitempty"`
 	// MinGoodputBps holds the value of the "min_goodput_bps" field.
 	MinGoodputBps int64 `json:"min_goodput_bps,omitempty"`
+	// AutoAdoptProbed holds the value of the "auto_adopt_probed" field.
+	AutoAdoptProbed bool `json:"auto_adopt_probed,omitempty"`
 	// AutoPromote holds the value of the "auto_promote" field.
 	AutoPromote bool `json:"auto_promote,omitempty"`
 	// AutoQuarantine holds the value of the "auto_quarantine" field.
@@ -47,7 +49,7 @@ func (*EdgePool) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case edgepool.FieldAutoPromote, edgepool.FieldAutoQuarantine:
+		case edgepool.FieldAutoAdoptProbed, edgepool.FieldAutoPromote, edgepool.FieldAutoQuarantine:
 			values[i] = new(sql.NullBool)
 		case edgepool.FieldID, edgepool.FieldRevision, edgepool.FieldPosition, edgepool.FieldTopK, edgepool.FieldExploreRatioPct, edgepool.FieldMinUsers, edgepool.FieldMinGoodputBps:
 			values[i] = new(sql.NullInt64)
@@ -117,6 +119,12 @@ func (_m *EdgePool) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field min_goodput_bps", values[i])
 			} else if value.Valid {
 				_m.MinGoodputBps = value.Int64
+			}
+		case edgepool.FieldAutoAdoptProbed:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field auto_adopt_probed", values[i])
+			} else if value.Valid {
+				_m.AutoAdoptProbed = value.Bool
 			}
 		case edgepool.FieldAutoPromote:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -198,6 +206,9 @@ func (_m *EdgePool) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("min_goodput_bps=")
 	builder.WriteString(fmt.Sprintf("%v", _m.MinGoodputBps))
+	builder.WriteString(", ")
+	builder.WriteString("auto_adopt_probed=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AutoAdoptProbed))
 	builder.WriteString(", ")
 	builder.WriteString("auto_promote=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AutoPromote))

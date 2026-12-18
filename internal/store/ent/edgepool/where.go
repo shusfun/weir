@@ -89,6 +89,11 @@ func MinGoodputBps(v int64) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldEQ(FieldMinGoodputBps, v))
 }
 
+// AutoAdoptProbed applies equality check predicate on the "auto_adopt_probed" field. It's identical to AutoAdoptProbedEQ.
+func AutoAdoptProbed(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldAutoAdoptProbed, v))
+}
+
 // AutoPromote applies equality check predicate on the "auto_promote" field. It's identical to AutoPromoteEQ.
 func AutoPromote(v bool) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldEQ(FieldAutoPromote, v))
@@ -412,6 +417,16 @@ func MinGoodputBpsLT(v int64) predicate.EdgePool {
 // MinGoodputBpsLTE applies the LTE predicate on the "min_goodput_bps" field.
 func MinGoodputBpsLTE(v int64) predicate.EdgePool {
 	return predicate.EdgePool(sql.FieldLTE(FieldMinGoodputBps, v))
+}
+
+// AutoAdoptProbedEQ applies the EQ predicate on the "auto_adopt_probed" field.
+func AutoAdoptProbedEQ(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldEQ(FieldAutoAdoptProbed, v))
+}
+
+// AutoAdoptProbedNEQ applies the NEQ predicate on the "auto_adopt_probed" field.
+func AutoAdoptProbedNEQ(v bool) predicate.EdgePool {
+	return predicate.EdgePool(sql.FieldNEQ(FieldAutoAdoptProbed, v))
 }
 
 // AutoPromoteEQ applies the EQ predicate on the "auto_promote" field.

@@ -3,26 +3,34 @@ import { Button, CheckboxField, Dialog, DialogContent, DialogDescription, Dialog
 import { api } from "../../api";
 import { useFormAction } from "../../lib/action";
 import { useConsoleContext } from "../../lib/console-context";
-import { toUnits, units, type NodeItem, type Unit } from "../../lib/core";
+import { isOrdinaryUserAuthorizableNode, toUnits, units, type NodeItem, type Unit } from "../../lib/core";
 import { emptyGrant, grantInput, GrantSummary } from "./grant";
 import type { Grant, Plan } from "./types";
 
 export function PlanForm({ value, nodes, profiles, close, saved }: { value: Plan | "new"; nodes: NodeItem[]; profiles: { id: number; name: string }[]; close: () => void; saved: () => void }) {
   const p = value === "new" ? undefined : value;
+  const authorizableNodes = nodes.filter(isOrdinaryUserAuthorizableNode);
+  const authorizableIdSet = new Set(authorizableNodes.map((n) => n.id));
   const [name, setName] = useState(p?.name ?? "");
   const [enabled, setEnabled] = useState(p?.enabled ?? true);
   const [grant, setGrant] = useState<Grant>(p?.grant ?? emptyGrant());
   const [initialQuota, initialUnit] = toUnits(p?.grant.quota ?? 0);
   const [quota, setQuota] = useState(p?.grant.quota ? initialQuota : "");
   const [unit, setUnit] = useState<Unit>(initialUnit);
-  const effectiveGrant = grantInput(grant, quota, unit);
+  const sanitizedGrant: Grant = grant.all_nodes
+    ? grant
+    : { ...grant, node_ids: (grant.node_ids ?? []).filter((id) => authorizableIdSet.has(id)) };
+  const effectiveGrant = grantInput(sanitizedGrant, quota, unit);
   const update = <K extends keyof Grant>(key: K, v: Grant[K]) => setGrant((g) => ({ ...g, [key]: v }));
   const save = useFormAction(
     () => api("/admin/account-plans" + (p ? "/" + p.id : ""), p ? "PUT" : "POST", { name, enabled, grant: effectiveGrant, revision: p?.revision }),
     { fields: { invalid_plan_name: "name", invalid_plan_grant: "grant" }, onSuccess: (r) => { if (r) saved(); } },
   );
   useConsoleContext({ dialog: { title: p ? "编辑套餐" : "新建套餐" }, object: p ? { type: "account_plan", id: p.id, name: p.name } : undefined, form: [{ key: "account_plan", label: "套餐配置", value: JSON.stringify({ name, enabled, grant: effectiveGrant }) }] });
-  const pick = (key: "node_ids" | "profile_ids", id: number, checked: boolean) => update(key, checked ? [...(grant[key] ?? []), id] : (grant[key] ?? []).filter((x) => x !== id));
+  const pick = (key: "node_ids" | "profile_ids", id: number, checked: boolean) => {
+    const current = key === "node_ids" ? (sanitizedGrant.node_ids ?? []) : (grant[key] ?? []);
+    update(key, checked ? [...current.filter((x) => x !== id), id] : current.filter((x) => x !== id));
+  };
   return (
     <Dialog open onOpenChange={(o) => !o && !save.busy && close()}>
       <DialogContent size="md">
@@ -64,11 +72,11 @@ export function PlanForm({ value, nodes, profiles, close, saved }: { value: Plan
             </SwitchGroup>
             {!grant.all_nodes && (
               <div className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
-                <div className="mb-2 text-fine font-semibold text-[var(--weir-ink-2)]">指定自有节点（已选 {grant.node_ids?.length ?? 0}）</div>
+                <div className="mb-2 text-fine font-semibold text-[var(--weir-ink-2)]">指定自有节点（已选 {sanitizedGrant.node_ids?.length ?? 0}）</div>
                 <div className="grid max-h-36 gap-2 overflow-y-auto">
-                  {nodes.length ? nodes.map((n) => (
-                    <CheckboxField key={n.id} label={n.name || `${n.protocol} #${n.id}`} checked={grant.node_ids?.includes(n.id) ?? false} onCheckedChange={(v) => pick("node_ids", n.id, v)} />
-                  )) : <small className="text-[var(--weir-ink-3)]">尚无节点，可稍后编辑补充。</small>}
+                  {authorizableNodes.length ? authorizableNodes.map((n) => (
+                    <CheckboxField key={n.id} label={n.name || `${n.protocol} #${n.id}`} checked={sanitizedGrant.node_ids?.includes(n.id) ?? false} onCheckedChange={(v) => pick("node_ids", n.id, v)} />
+                  )) : <small className="text-[var(--weir-ink-3)]">尚无可分配的普通用户节点，可稍后编辑补充。</small>}
                 </div>
               </div>
             )}

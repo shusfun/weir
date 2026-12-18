@@ -22,6 +22,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgefeed"
 	"github.com/shusfun/weir/internal/store/ent/edgeobsrollup"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
@@ -124,6 +125,7 @@ func checkColumn(t, c string) error {
 			credential.Table:             credential.ValidColumn,
 			edgebucketuser.Table:         edgebucketuser.ValidColumn,
 			edgecandidate.Table:          edgecandidate.ValidColumn,
+			edgefeed.Table:               edgefeed.ValidColumn,
 			edgeobsrollup.Table:          edgeobsrollup.ValidColumn,
 			edgepool.Table:               edgepool.ValidColumn,
 			edgeprobesample.Table:        edgeprobesample.ValidColumn,

@@ -605,6 +605,8 @@ var edgePoolParam = Param{Key: "edge_pool_id", Label: "优选入口池", Kind: "
 var edgeCandCodeParam = Param{Key: "candidate_code", Label: "候选编号", Kind: "string"}
 var edgeReqCandCodeParam = Param{Key: "candidate_code", Label: "候选编号", Kind: "string", Required: true}
 var edgeHostParam = Param{Key: "cdn_host", Label: "Cloudflare 代理域名", Kind: "string", Required: true}
+var edgePortParam = Param{Key: "port", Label: "候选端口", Kind: "int", Min: num(0), Max: num(65535), Hint: "0 表示跟随节点原端口"}
+var edgeAutoAdoptParam = Param{Key: "auto_adopt_probed", Label: "自动采纳探活通过候选", Kind: "bool"}
 
 func edgeCapabilities() []Capability {
 	return []Capability{
@@ -630,6 +632,7 @@ func edgeCapabilities() []Capability {
 				edgeNodeParam,
 				edgeCandCodeParam,
 				{Key: "addr", Label: "候选公网地址", Kind: "string"},
+				edgePortParam,
 				{Key: "label", Label: "候选显示标签", Kind: "string"},
 				{Key: "colo_hint", Label: "节点数据中心提示", Kind: "string"},
 				{Key: "state", Label: "目标状态", Kind: "enum", Options: [][2]string{{"shadow", "影子候选"}, {"active", "活跃候选"}}},
@@ -637,6 +640,7 @@ func edgeCapabilities() []Capability {
 				{Key: "explore_ratio_pct", Label: "影子探索比例", Kind: "int", Unit: "%", Min: num(0), Max: num(50)},
 				{Key: "min_users", Label: "k-匿名最少用户数", Kind: "int", Min: num(1), Max: num(100)},
 				{Key: "min_goodput_bps", Label: "最低有效吞吐阈值", Kind: "int", Unit: "B/s", Min: num(0), Max: num(float64(contracts.MaxEdgeMinGoodputBps))},
+				edgeAutoAdoptParam,
 				{Key: "auto_promote", Label: "自动晋升", Kind: "bool"},
 				{Key: "auto_quarantine", Label: "自动隔离", Kind: "bool"},
 				{Key: "reason", Label: "变更依据", Kind: "string"},
@@ -650,6 +654,7 @@ func edgeCapabilities() []Capability {
 				edgeNodeParam,
 				edgeCandCodeParam,
 				{Key: "addr", Label: "候选公网地址", Kind: "string"},
+				edgePortParam,
 				{Key: "label", Label: "候选显示标签", Kind: "string"},
 				{Key: "colo_hint", Label: "节点数据中心提示", Kind: "string"},
 				{Key: "state", Label: "目标状态", Kind: "enum", Options: [][2]string{{"shadow", "影子候选"}, {"active", "活跃候选"}}},
@@ -663,6 +668,7 @@ func edgeCapabilities() []Capability {
 				{Key: "explore_ratio_pct", Label: "影子探索比例", Kind: "int", Unit: "%", Min: num(0), Max: num(50)},
 				{Key: "min_users", Label: "k-匿名最少用户数", Kind: "int", Min: num(1), Max: num(100)},
 				{Key: "min_goodput_bps", Label: "最低有效吞吐阈值", Kind: "int", Unit: "B/s", Min: num(0), Max: num(float64(contracts.MaxEdgeMinGoodputBps))},
+				edgeAutoAdoptParam,
 				{Key: "auto_promote", Label: "自动晋升", Kind: "bool"},
 				{Key: "auto_quarantine", Label: "自动隔离", Kind: "bool"},
 			}, plan: planEdgeChange, exec: execEdgeChange},
@@ -671,6 +677,7 @@ func edgeCapabilities() []Capability {
 				edgePoolParam,
 				edgeCandCodeParam,
 				{Key: "addr", Label: "候选公网地址", Kind: "string"},
+				edgePortParam,
 				{Key: "label", Label: "候选显示标签", Kind: "string"},
 				edgeNodeParam,
 				{Key: "reason", Label: "变更依据", Kind: "string"},
@@ -783,8 +790,8 @@ var opReadCaps = []Capability{
 	{Name: "host.repair", Title: "宿主修复", Purpose: "按白名单修改一台 VPS 的系统参数或把被污染的系统 DNS 改到公网解析器。执行前备份，执行后按体检同样的方法复测，没有改善就回退，不重启代理内核。只能在管理员确认并且 Laya 复判通过后执行。", Kind: "draft", Risk: "normal", Object: "gate", Sources: []string{"dsh", "analysis"},
 		Params: []Param{
 			{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate", Required: true},
-			{Key: "key", Label: "项目", Kind: "enum", Required: true, Options: [][2]string{{"net.ipv4.tcp_congestion_control", "拥塞控制"}, {"net.core.default_qdisc", "排队规则"}, {"net.core.rmem_max", "接收缓冲"}, {"net.core.wmem_max", "发送缓冲"}, {"dns.resolvers", "系统 DNS"}}},
-			{Key: "value", Label: "目标值", Kind: "string", Required: true, Hint: "拥塞控制用 bbr 或 cubic；排队规则用 fq 或 fq_codel；缓冲用 16777216 或 8388608；系统 DNS 用 public"},
+			{Key: "key", Label: "项目", Kind: "enum", Required: true, Options: [][2]string{{"net.ipv4.tcp_congestion_control", "拥塞控制"}, {"net.core.default_qdisc", "排队规则"}, {"net.core.rmem_max", "接收缓冲"}, {"net.core.wmem_max", "发送缓冲"}, {"net.ipv4.tcp_slow_start_after_idle", "空闲慢启动"}, {"net.ipv4.tcp_mtu_probing", "MTU 探测"}, {"net.ipv4.tcp_fastopen", "TCP Fast Open"}, {"net.ipv4.tcp_notsent_lowat", "未发缓冲低水位"}, {"net.ipv4.tcp_tw_reuse", "TIME_WAIT 复用"}, {"dns.resolvers", "系统 DNS"}}},
+			{Key: "value", Label: "目标值", Kind: "string", Required: true, Hint: "拥塞控制 bbr/cubic；排队规则 fq/fq_codel；缓冲 16777216/8388608/212992；空闲慢启动 0/1；MTU 探测 0/1/2；Fast Open 0/1/3；低水位 16384/131072/4294967295；TIME_WAIT 复用 0/1/2；系统 DNS 用 public"},
 		},
 		plan: func(ctx context.Context, s *Server, _ *planCtx, st *DraftStep) error {
 			key, _ := st.Args["key"].(string)

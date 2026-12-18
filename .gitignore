@@ -14,3 +14,4 @@ __pycache__/
 *.pyc
 docs/evidence/
 apps/console/scan/out/
+private/fleet.json

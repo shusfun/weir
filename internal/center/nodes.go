@@ -61,6 +61,10 @@ func clientAuthorizableNode(n *ent.Node) bool {
 	return n != nil && n.Role != node.RoleRelay
 }
 
+func userCanAccessNode(u *ent.User, n *ent.Node) bool {
+	return clientAuthorizableNode(n) && (!n.AdminOnly || (u != nil && u.Role == user.RoleAdmin))
+}
+
 func (s *Server) nodeRoutes(admin *gin.RouterGroup) {
 	admin.GET("/presets", func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -226,7 +230,7 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 		"object_state": computeNodeObjectState(n, g, state, why, test, reach, hasReach, r.now),
 		"id":           n.ID, "gate_id": n.GateID, "role": string(n.Role), "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
 		"port": n.Port, "network": n.Network, "security": n.Security, "settings": n.Settings, "cert_id": n.CertID,
-		"enabled": n.Enabled, "tags": func() []string {
+		"enabled": n.Enabled, "admin_only": n.AdminOnly, "tags": func() []string {
 			if len(n.Tags) == 0 {
 				return []string{}
 			}
@@ -613,7 +617,7 @@ func (r nodeViewReader) subscriptionCoverage(n *ent.Node) gin.H {
 	}
 	authUsers := map[int]bool{}
 	for _, u := range users {
-		if !u.Enabled || !clientAuthorizableNode(n) {
+		if !u.Enabled || !userCanAccessNode(u, n) {
 			continue
 		}
 		if u.ExpiresAt != nil && !u.ExpiresAt.After(r.now) {
@@ -1524,6 +1528,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		Exit          *ExitSpec      `json:"exit"`
 		Settings      map[string]any `json:"settings"` // 高级：只能改预设列出的字段
 		Tags          []string       `json:"tags"`
+		AdminOnly     bool           `json:"admin_only"`
 		SkipProbe     bool           `json:"skip_probe"`
 		// UserIDs 是建节点时勾选的用户：把这个节点分给他们，保存后返回他们的节点链接。
 		UserIDs []int `json:"user_ids"`
@@ -1563,8 +1568,8 @@ func (s *Server) createNodeNow(c *gin.Context) {
 			failDetail(c, 400, "relay_node_no_public_listener", "中转节点不监听公网端口或客户端协议参数", nil)
 			return
 		}
-		if len(req.UserIDs) > 0 {
-			failDetail(c, 400, "relay_node_not_authorizable", "中转节点不面向客户端开放，不能分配给用户", nil)
+		if len(req.UserIDs) > 0 || req.AdminOnly {
+			failDetail(c, 400, "relay_node_not_authorizable", "中转节点不面向客户端开放，不能分配给用户或设为仅管理员可见", nil)
 			return
 		}
 		if g.PublicHost == "" {
@@ -1697,6 +1702,10 @@ func (s *Server) createNodeNow(c *gin.Context) {
 	p, ok := s.presetByID(ctx, req.Preset)
 	if !ok {
 		failure(c, 400, "unknown_preset")
+		return
+	}
+	if req.AdminOnly && len(req.UserIDs) > 0 {
+		failure(c, 400, "admin_only_node_forbidden")
 		return
 	}
 	jobTitle(ctx, "在 "+g.Name+" 上新建 "+p.Name+" 节点")
@@ -1874,6 +1883,9 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		if certID != nil {
 			r.Preview = append(r.Preview, "使用证书 "+nodeSetting(st, "tls_sni"))
 		}
+		if req.AdminOnly {
+			r.Preview = append(r.Preview, "仅管理员可见：普通用户不可见也不生成订阅凭据")
+		}
 		dryRun(c, r)
 		return
 	}
@@ -1924,7 +1936,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		if txErr = validateNodeEdge(runCtx, tx.Client(), edgeConfig); txErr != nil {
 			return txErr
 		}
-		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetTags(tags).SetNillableCertID(certID).SetExitID(curSelected.ID).SetEdgeMode(edgeConfig.EdgeMode).SetNillableEdgePoolID(edgeConfig.EdgePoolID).Save(runCtx)
+		created, txErr := tx.Node.Create().SetGateID(g.ID).SetName(name).SetPreset(p.ID).SetKernel(p.Kernel).SetProtocol(p.Protocol).SetPort(req.Port).SetNetwork(p.Network).SetSecurity(p.Security).SetSettings(st).SetTags(tags).SetAdminOnly(req.AdminOnly).SetNillableCertID(certID).SetExitID(curSelected.ID).SetEdgeMode(edgeConfig.EdgeMode).SetNillableEdgePoolID(edgeConfig.EdgePoolID).Save(runCtx)
 		if txErr != nil {
 			return txErr
 		}
@@ -1973,7 +1985,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		}
 	}
 	// 请求里指定的用户：没有「全部节点」的用户把这个节点加进可用节点（「全部节点」的用户本来就有）。
-	if clientAuthorizableNode(n) {
+	if clientAuthorizableNode(n) && !n.AdminOnly {
 		uids := dedupe(req.UserIDs)
 		slices.Sort(uids)
 		for _, uid := range uids {
@@ -2172,6 +2184,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		Exit          *ExitSpec      `json:"exit"`
 		RealityTarget *string        `json:"reality_target"`
 		Tags          *[]string      `json:"tags"`
+		AdminOnly     *bool          `json:"admin_only"`
 		SkipProbe     bool           `json:"skip_probe"`
 	}
 	if !bind(c, &req) {
@@ -2204,6 +2217,10 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 			failure(c, 400, "invalid_name")
 			return
 		}
+	}
+	if isRelayNode(n) && req.AdminOnly != nil && *req.AdminOnly {
+		failDetail(c, 400, "relay_node_not_authorizable", "中转节点不面向客户端开放，无需设置仅管理员可见", nil)
+		return
 	}
 	if isRelayNode(n) && ((req.Port != nil && *req.Port != 0) || (req.CertID != nil && *req.CertID != 0) || (req.RealityTarget != nil && strings.TrimSpace(*req.RealityTarget) != "") || len(req.Settings) > 0) {
 		failDetail(c, 400, "relay_node_no_public_listener", "中转节点不监听公网端口或客户端协议参数", nil)
@@ -2336,6 +2353,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	newExit := exitChanged && selected == nil
 	exitID := n.ExitID
 	var revokeRecorded bool
+	var becameAdminOnly bool
 	updateCommit := func(runCtx context.Context) error {
 		tx, txErr := s.Store.Ent.Tx(runCtx)
 		if txErr != nil {
@@ -2410,6 +2428,9 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 			if req.Tags != nil {
 				m.SetTags(nextTags)
 			}
+			if req.AdminOnly != nil {
+				m.SetAdminOnly(*req.AdminOnly)
+			}
 			if req.CertID != nil && *req.CertID > 0 {
 				m.SetCertID(*req.CertID)
 			} else if req.CertID != nil {
@@ -2419,6 +2440,7 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		}
 		var newPoolID int
 		if txErr == nil {
+			becameAdminOnly = (!currentNode.AdminOnly || !previous.AdminOnly) && savedNode.AdminOnly
 			newPoolID = edgeMembershipPoolID(savedNode)
 			if oldPoolID != newPoolID {
 				txErr = bumpEdgePoolRevisions(runCtx, tx.Client(), oldPoolID, newPoolID)
@@ -2507,8 +2529,19 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 		}
 	}
 	warnings := []string{}
+	if n.AdminOnly && (becameAdminOnly || !previous.AdminOnly) {
+		// 必须在 edgePoolLock 释放后再逐用户按 uid 升序持 user-write 锁清理，避免与 nodeCatalog 等路径交叉死锁并消除竞态覆盖。
+		if pErr := s.purgeNodeFromOrdinaryUsers(ctx, n.ID); pErr != nil {
+			warnings = append(warnings, "已切换为仅管理员可见，但清理普通用户残留节点授权失败")
+		}
+	}
 	if err = s.afterNodeChange(WithRevisionCause(ctx, "node.update", c.GetInt("user_id")), n); err != nil {
 		warnings = append(warnings, "配置尚未下发，请在节点详情重试应用")
+	}
+	if n.AdminOnly && (becameAdminOnly || !previous.AdminOnly) {
+		if _, pErr := s.pruneGroupMembers(WithRevisionCause(ctx, "node.update", c.GetInt("user_id"))); pErr != nil {
+			warnings = append(warnings, "已切换为仅管理员可见，但清理普通用户客户端分组残留成员失败")
+		}
 	}
 	s.audit(c, "node.update", "node:"+itoa(n.ID), "ok")
 	if !isRelayNode(n) && (nodePort(n) != nodePort(previous) || n.ExitID != previous.ExitID || n.Enabled != previous.Enabled || n.EdgeMode != previous.EdgeMode || !reflect.DeepEqual(n.EdgePoolID, previous.EdgePoolID) || !reflect.DeepEqual(n.Settings, previous.Settings) || !reflect.DeepEqual(n.CertID, previous.CertID)) {
@@ -2525,6 +2558,77 @@ func (s *Server) updateNodeNow(c *gin.Context) {
 	view["saved"] = true
 	view["warnings"] = warnings
 	c.JSON(200, view)
+}
+
+// purgeNodeFromOrdinaryUsers 在节点提交且释放 edgePoolLock 后，严格按 user_id 升序持 user-write 锁，
+// 从所有普通用户及其链接中移除已切换为 admin_only 的节点。
+func (s *Server) purgeNodeFromOrdinaryUsers(ctx context.Context, nodeID int) error {
+	nonAdmins, err := s.Store.Ent.User.Query().
+		Where(user.RoleNEQ(user.RoleAdmin)).
+		Order(ent.Asc(user.FieldID)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	remove := []int{nodeID}
+	for _, item := range nonAdmins {
+		uid := item.ID
+		if lockErr := s.withUserWriteLock(ctx, uid, func(lockCtx context.Context) error {
+			tx, txErr := s.Store.Ent.Tx(lockCtx)
+			if txErr != nil {
+				return txErr
+			}
+			defer tx.Rollback()
+
+			freshNode, nodeErr := tx.Node.Get(lockCtx, nodeID)
+			if ent.IsNotFound(nodeErr) {
+				return nil
+			}
+			if nodeErr != nil {
+				return nodeErr
+			}
+			if !freshNode.AdminOnly {
+				return nil
+			}
+
+			u, txErr := tx.User.Get(lockCtx, uid)
+			if ent.IsNotFound(txErr) {
+				return nil
+			}
+			if txErr != nil {
+				return txErr
+			}
+			if u.Role == user.RoleAdmin {
+				return nil
+			}
+			changed := false
+			if slices.Contains(u.NodeIds, nodeID) {
+				if txErr = tx.User.UpdateOneID(u.ID).SetNodeIds(withoutIDs(u.NodeIds, remove)).Exec(lockCtx); txErr != nil {
+					return txErr
+				}
+				changed = true
+			}
+			links, lErr := tx.Link.Query().Where(link.UserIDEQ(u.ID)).All(lockCtx)
+			if lErr != nil {
+				return lErr
+			}
+			for _, l := range links {
+				if slices.Contains(l.NodeIds, nodeID) {
+					if txErr = tx.Link.UpdateOneID(l.ID).SetNodeIds(withoutIDs(l.NodeIds, remove)).Exec(lockCtx); txErr != nil {
+						return txErr
+					}
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
+			return tx.Commit()
+		}); lockErr != nil {
+			return lockErr
+		}
+	}
+	return nil
 }
 
 func (s *Server) rotateNodeProbe(c *gin.Context) {

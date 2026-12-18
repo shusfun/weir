@@ -35,7 +35,8 @@ func taskNetworkInput(secret FetchSecrets, limit int64) bool {
 	return taskURL(secret.URL) && taskHeader(secret.Authorization, 8192) && limit > 0 && limit <= 10<<20
 }
 
-func hostRepairValid(key, value string) bool {
+// HostRepairAllowed 校验宿主机修复参数与目标值是否在白名单内，作为中心与 Gate 唯一真源。
+func HostRepairAllowed(key, value string) bool {
 	if key == "" || len(key) > 64 || value == "" || len(value) > 64 {
 		return false
 	}
@@ -48,7 +49,17 @@ func hostRepairValid(key, value string) bool {
 	case "net.core.default_qdisc":
 		return value == "fq" || value == "fq_codel"
 	case "net.core.rmem_max", "net.core.wmem_max":
-		return value == "16777216" || value == "8388608"
+		return value == "16777216" || value == "8388608" || value == "212992"
+	case "net.ipv4.tcp_slow_start_after_idle":
+		return value == "0" || value == "1"
+	case "net.ipv4.tcp_mtu_probing":
+		return value == "0" || value == "1" || value == "2"
+	case "net.ipv4.tcp_fastopen":
+		return value == "0" || value == "1" || value == "3"
+	case "net.ipv4.tcp_notsent_lowat":
+		return value == "16384" || value == "131072" || value == "4294967295"
+	case "net.ipv4.tcp_tw_reuse":
+		return value == "0" || value == "1" || value == "2"
 	case "dns.resolvers":
 		return value == "public"
 	case "dns.recheck":
@@ -56,6 +67,10 @@ func hostRepairValid(key, value string) bool {
 	default:
 		return false
 	}
+}
+
+func hostRepairValid(key, value string) bool {
+	return HostRepairAllowed(key, value)
 }
 
 func taskKernelRefs(refs map[string]Kernel) bool {

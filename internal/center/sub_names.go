@@ -328,6 +328,9 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			}
 			if cand != nil {
 				item.EdgeCandidateCode = cand.Code
+				if cand.Port > 0 {
+					item.Port = cand.Port
+				}
 			}
 			return item
 		}
@@ -422,7 +425,7 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionE
 			}
 		}
 		if e.candidate != nil {
-			e.Name += " · " + firstNonEmpty(e.candidate.Label, e.candidate.Addr)
+			e.Name += " · " + firstNonEmpty(e.candidate.Label, formatEdgeAddrPort(e.candidate.Addr, e.candidate.Port))
 		}
 		counts[e.Name]++
 	}

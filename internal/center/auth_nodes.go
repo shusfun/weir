@@ -17,9 +17,10 @@ import (
 )
 
 var (
-	errUnknownNode        = errors.New("unknown_node")
-	errRelayNodeForbidden = errors.New("relay_node_forbidden")
-	errAdminAllNodes      = errors.New("admin_all_nodes")
+	errUnknownNode            = errors.New("unknown_node")
+	errRelayNodeForbidden     = errors.New("relay_node_forbidden")
+	errAdminOnlyNodeForbidden = errors.New("admin_only_node_forbidden")
+	errAdminAllNodes          = errors.New("admin_all_nodes")
 )
 
 type userWriteLockNode struct {
@@ -95,6 +96,9 @@ func (s *Server) normalizeClientNodeIDs(ctx context.Context, db *ent.Client, raw
 	for _, n := range rows {
 		if !clientAuthorizableNode(n) {
 			return nil, errRelayNodeForbidden
+		}
+		if n.AdminOnly {
+			return nil, errAdminOnlyNodeForbidden
 		}
 	}
 	return ids, nil
@@ -242,6 +246,9 @@ func (s *Server) UpdateNodeAuthorizedUsers(ctx context.Context, nodeID int, targ
 	if !clientAuthorizableNode(n) {
 		return nil, errRelayNodeForbidden
 	}
+	if n.AdminOnly {
+		return nil, errAdminOnlyNodeForbidden
+	}
 
 	targetSet := make(map[int]bool, len(targetUserIDs))
 	invalidIDs := make([]int, 0)
@@ -319,6 +326,18 @@ func (s *Server) UpdateNodeAuthorizedUsers(ctx context.Context, nodeID int, targ
 			}
 
 			want := targetSet[uid]
+			if want {
+				freshNode, nodeErr := tx.Node.Get(lockCtx, nodeID)
+				if nodeErr != nil {
+					return nodeErr
+				}
+				if !clientAuthorizableNode(freshNode) {
+					return errRelayNodeForbidden
+				}
+				if freshNode.AdminOnly {
+					return errAdminOnlyNodeForbidden
+				}
+			}
 			has := slices.Contains(u.NodeIds, nodeID)
 			if want == has {
 				item = nodeAuthUserResult{
@@ -355,11 +374,24 @@ func (s *Server) UpdateNodeAuthorizedUsers(ctx context.Context, nodeID int, targ
 			return nil
 		})
 		if lockErr != nil {
+			errCode := "authorize_failed"
+			errMsg := lockErr.Error()
+			switch {
+			case errors.Is(lockErr, errAdminOnlyNodeForbidden):
+				errCode = errAdminOnlyNodeForbidden.Error()
+				errMsg = "仅管理员实验节点不可授权给普通用户"
+			case errors.Is(lockErr, errRelayNodeForbidden):
+				errCode = errRelayNodeForbidden.Error()
+				errMsg = "中继节点不可授权给普通用户"
+			case ent.IsNotFound(lockErr):
+				errCode = errUnknownNode.Error()
+				errMsg = "节点不存在"
+			}
 			item = nodeAuthUserResult{
 				UserID:       uid,
 				OK:           false,
-				ErrorCode:    "authorize_failed",
-				ErrorMessage: lockErr.Error(),
+				ErrorCode:    errCode,
+				ErrorMessage: errMsg,
 			}
 		}
 		results = append(results, item)
@@ -455,30 +487,32 @@ func (s *Server) getNodeAuthorizedUsers(c *gin.Context) {
 	}
 	clientNodes := make(map[int]bool, len(allNodes))
 	for _, item := range allNodes {
-		if clientAuthorizableNode(item) {
+		if clientAuthorizableNode(item) && !item.AdminOnly {
 			clientNodes[item.ID] = true
 		}
 	}
 
 	var activeGroups []*ent.ProxyGroupVersion
-	primary, adminErr := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).Order(ent.Asc(user.FieldCreatedAt, user.FieldID)).First(ctx)
-	if adminErr == nil {
-		rows, gErr := s.Store.Ent.ProxyGroupVersion.Query().
-			Where(proxygroupversion.OwnerIDEQ(primary.ID), proxygroupversion.ValidUntilIsNil()).
-			Order(ent.Asc(proxygroupversion.FieldGroupID)).All(ctx)
-		if gErr != nil {
-			failInternal(c, 503, "query_failed", gErr)
+	if !n.AdminOnly {
+		primary, adminErr := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).Order(ent.Asc(user.FieldCreatedAt, user.FieldID)).First(ctx)
+		if adminErr == nil {
+			rows, gErr := s.Store.Ent.ProxyGroupVersion.Query().
+				Where(proxygroupversion.OwnerIDEQ(primary.ID), proxygroupversion.ValidUntilIsNil()).
+				Order(ent.Asc(proxygroupversion.FieldGroupID)).All(ctx)
+			if gErr != nil {
+				failInternal(c, 503, "query_failed", gErr)
+				return
+			}
+			nodeRef := "node:" + itoa(nodeID)
+			for _, gv := range rows {
+				if slices.Contains(gv.Snapshot.Members, nodeRef) {
+					activeGroups = append(activeGroups, gv)
+				}
+			}
+		} else if !ent.IsNotFound(adminErr) {
+			failInternal(c, 503, "query_failed", adminErr)
 			return
 		}
-		nodeRef := "node:" + itoa(nodeID)
-		for _, gv := range rows {
-			if slices.Contains(gv.Snapshot.Members, nodeRef) {
-				activeGroups = append(activeGroups, gv)
-			}
-		}
-	} else if !ent.IsNotFound(adminErr) {
-		failInternal(c, 503, "query_failed", adminErr)
-		return
 	}
 
 	groupSummaries := make([]nodeAuthGroupSummary, 0, len(activeGroups))
@@ -487,13 +521,15 @@ func (s *Server) getNodeAuthorizedUsers(c *gin.Context) {
 
 	items := make([]nodeAuthUserItem, 0, len(users))
 	for _, u := range users {
-		direct := !u.AllNodes && slices.Contains(u.NodeIds, nodeID)
-		authorized := u.AllNodes || direct
+		direct := !n.AdminOnly && !u.AllNodes && slices.Contains(u.NodeIds, nodeID)
+		authorized := !n.AdminOnly && (u.AllNodes || direct)
 		mode := "none"
-		if u.AllNodes {
-			mode = "all_nodes"
-		} else if direct {
-			mode = "direct"
+		if !n.AdminOnly {
+			if u.AllNodes {
+				mode = "all_nodes"
+			} else if direct {
+				mode = "direct"
+			}
 		}
 
 		allowedRefs := make(map[string]bool, len(clientNodes))
@@ -560,7 +596,7 @@ func (s *Server) getNodeAuthorizedUsers(c *gin.Context) {
 			Enabled:         u.Enabled,
 			AllNodes:        u.AllNodes,
 			Direct:          direct,
-			Inherited:       u.AllNodes,
+			Inherited:       !n.AdminOnly && u.AllNodes,
 			Authorized:      authorized,
 			AuthMode:        mode,
 			CredentialCount: credCounts[u.ID],
@@ -590,6 +626,7 @@ func (s *Server) getNodeAuthorizedUsers(c *gin.Context) {
 	c.JSON(200, gin.H{
 		"node_id":          n.ID,
 		"node_name":        n.Name,
+		"admin_only":       n.AdminOnly,
 		"credential_count": len(creds),
 		"items":            items,
 		"group_inheritance": gin.H{
@@ -620,8 +657,8 @@ func (s *Server) putNodeAuthorizedUsers(c *gin.Context) {
 		failure(c, 404, "node_not_found")
 		return
 	}
-	if errors.Is(err, errRelayNodeForbidden) {
-		failure(c, 400, errRelayNodeForbidden.Error())
+	if errors.Is(err, errRelayNodeForbidden) || errors.Is(err, errAdminOnlyNodeForbidden) {
+		failure(c, 400, err.Error())
 		return
 	}
 	if err != nil {

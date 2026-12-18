@@ -44,16 +44,20 @@ var (
 )
 
 type cfAccount struct {
-	Enabled        bool                       `json:"enabled"`
-	Token          string                     `json:"api_token"`
-	ZoneID         string                     `json:"zone_id"`
-	ZoneName       string                     `json:"zone_name"`
-	Prefix         string                     `json:"subdomain_prefix"`
-	WildcardCertID int                        `json:"wildcard_cert_id"`
-	VerifiedAt     *time.Time                 `json:"verified_at"`
-	Records        map[int]cfManagedRecord    `json:"managed_records"`
-	ServiceRecords map[string]cfServiceRecord `json:"service_records,omitempty"`
-	LastError      string                     `json:"last_error"`
+	Enabled             bool                       `json:"enabled"`
+	Token               string                     `json:"api_token"`
+	ZoneID              string                     `json:"zone_id"`
+	ZoneName            string                     `json:"zone_name"`
+	Prefix              string                     `json:"subdomain_prefix"`
+	WildcardCertID      int                        `json:"wildcard_cert_id"`
+	VerifiedAt          *time.Time                 `json:"verified_at"`
+	Records             map[int]cfManagedRecord    `json:"managed_records"`
+	ServiceRecords      map[string]cfServiceRecord `json:"service_records,omitempty"`
+	LastError           string                     `json:"last_error"`
+	OriginRulesStatus   string                     `json:"origin_rules_status,omitempty"`
+	OriginRulesCount    *int                       `json:"origin_rules_count,omitempty"`
+	OriginRulesSyncedAt *time.Time                 `json:"origin_rules_synced_at,omitempty"`
+	OriginRulesError    string                     `json:"origin_rules_error,omitempty"`
 }
 
 type cfServiceRecord struct {
@@ -99,6 +103,7 @@ func (s *Server) cloudflareRoutes(admin *gin.RouterGroup) {
 	admin.DELETE("/settings/cloudflare/records/:id", s.deleteCFManagedRecord)
 	admin.POST("/settings/cloudflare/test", s.testCFAccount)
 	admin.POST("/settings/cloudflare/migrate", s.migrateCFRecords)
+	admin.POST("/settings/cloudflare/origin-rules/sync", s.syncCFOriginRulesHandler)
 	admin.POST("/gates/:id/cf-dns", s.createGateCFDNS)
 	admin.DELETE("/gates/:id/cf-dns", s.deleteGateCFDNS)
 }
@@ -269,6 +274,12 @@ func (s *Server) cfAccountView(ctx context.Context, a cfAccount) (gin.H, error) 
 		"stale_records_count":    len(staleRecordIDSet),
 		"stale_records":          staleRecords,
 		"last_error":             a.LastError,
+		"origin_rules": gin.H{
+			"status":    firstNonEmpty(a.OriginRulesStatus, "unknown"),
+			"count":     a.OriginRulesCount,
+			"synced_at": a.OriginRulesSyncedAt,
+			"error":     a.OriginRulesError,
+		},
 	}
 	if a.WildcardCertID > 0 {
 		v["wildcard_cert_id"] = a.WildcardCertID
@@ -408,6 +419,12 @@ func (s *Server) putCFAccount(c *gin.Context) {
 		if scopeChanged {
 			a.WildcardCertID = 0
 		}
+		if credOrZoneChanged {
+			a.OriginRulesStatus = ""
+			a.OriginRulesCount = nil
+			a.OriginRulesSyncedAt = nil
+			a.OriginRulesError = ""
+		}
 		if newToken != "" && req.ZoneID != "" {
 			if rawTS, ok, kvErr := s.Store.KV.Get(ctx, cfVerifiedKey(newToken, req.ZoneID)); kvErr == nil && ok && rawTS != "" {
 				if parsed, pErr := time.Parse(time.RFC3339Nano, rawTS); pErr == nil {
@@ -434,20 +451,26 @@ func (s *Server) putCFAccount(c *gin.Context) {
 }
 
 var (
-	errCFUnconfigured        = errors.New("cloudflare_not_configured")
-	errCFRecordsInUse        = errors.New("cloudflare_managed_records_in_use")
-	errCFOriginIP            = errors.New("cloudflare_invalid_origin_ip")
-	errCFGateNotFound        = errors.New("gate_not_found")
-	errCFGateNotActive       = errors.New("gate_not_active")
-	errCFRecordConflict      = errors.New("cf_record_conflict")
-	errCFMigrationInProgress = errors.New("cf_migration_in_progress")
-	errCFHostOutOfZone       = errors.New("cf_host_out_of_zone")
+	errCFUnconfigured          = errors.New("cloudflare_not_configured")
+	errCFRecordsInUse          = errors.New("cloudflare_managed_records_in_use")
+	errCFOriginIP              = errors.New("cloudflare_invalid_origin_ip")
+	errCFGateNotFound          = errors.New("gate_not_found")
+	errCFGateNotActive         = errors.New("gate_not_active")
+	errCFRecordConflict        = errors.New("cf_record_conflict")
+	errCFMigrationInProgress   = errors.New("cf_migration_in_progress")
+	errCFHostOutOfZone         = errors.New("cf_host_out_of_zone")
+	errCFOriginRulesPermission = errors.New("cf_origin_rules_permission_required")
+	errCFOriginRulePortConflict = errors.New("cf_origin_rule_port_conflict")
 )
 
 func failCF(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, errCFUnconfigured), errors.Is(err, errCFOriginIP), errors.Is(err, errCFHostOutOfZone):
 		failure(c, 422, err.Error())
+	case errors.Is(err, errCFOriginRulesPermission):
+		failDetail(c, 403, errCFOriginRulesPermission.Error(), trimErr(err), nil)
+	case errors.Is(err, errCFOriginRulePortConflict):
+		failDetail(c, 409, errCFOriginRulePortConflict.Error(), trimErr(err), nil)
 	case errors.Is(err, errCFRecordsInUse), errors.Is(err, errCFGateNotActive), errors.Is(err, errCFRecordConflict), errors.Is(err, errCFMigrationInProgress):
 		failure(c, 409, err.Error())
 	default:
@@ -1778,4 +1801,170 @@ func nodeCertificateSNI(cert *ent.Certificate, settings map[string]any) string {
 		}
 	}
 	return cert.Domain
+}
+
+const weirOriginRuleRefPrefix = "weir-origin-"
+
+func cfOriginRulePermissionDenied(err error) bool {
+	var apiErr *cfAPIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusUnauthorized
+}
+
+func cloneCFCustomOriginRule(raw map[string]any) map[string]any {
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		if k == "version" || k == "last_updated" {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Server) syncCFOriginRulesHandler(c *gin.Context) {
+	res, err := s.syncCFOriginRules(c.Request.Context())
+	if err != nil {
+		s.audit(c, "settings.cloudflare.origin_rules", cfAccountKey, "failed")
+		failCF(c, err)
+		return
+	}
+	s.audit(c, "settings.cloudflare.origin_rules", cfAccountKey, "ok")
+	c.JSON(200, res)
+}
+
+// syncCFOriginRules 按托管 zone 下启用了 CF 优选的节点汇总 hostname -> nodePort，
+// 通过 Cloudflare Rulesets API (http_request_origin) 仅维护 weir-origin-* 规则并保留用户既有规则。
+func (s *Server) syncCFOriginRules(ctx context.Context) (gin.H, error) {
+	var res gin.H
+	err := s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+		a, err := s.readCFAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if !a.Enabled || a.Token == "" || a.ZoneID == "" || a.ZoneName == "" {
+			return errCFUnconfigured
+		}
+
+		edgeNodes, err := s.Store.Ent.Node.Query().
+			Where(node.EnabledEQ(true), node.EdgeModeIn("edge", "edge+direct")).
+			Order(node.ByID()).
+			All(ctx)
+		if err != nil {
+			return err
+		}
+		desired := map[string]int{}
+		for _, n := range edgeNodes {
+			if !supportsNodeEdge(n) {
+				continue
+			}
+			host := normalizeEdgeAddr(nodeSetting(n.Settings, "cdn_host"))
+			if host == "" {
+				continue
+			}
+			if !isFirstLevelCFHostname(a.ZoneName, host) && !isLegacyCFHostname(a, host) {
+				continue
+			}
+			port := nodePort(n)
+			if port <= 0 {
+				continue
+			}
+			if prevPort, exists := desired[host]; exists && prevPort != port {
+				return fmt.Errorf("%w: %s 同时指向端口 %d 与 %d", errCFOriginRulePortConflict, host, prevPort, port)
+			}
+			desired[host] = port
+		}
+
+		entrypointPath := "/zones/" + url.PathEscape(a.ZoneID) + "/rulesets/phases/http_request_origin/entrypoint"
+		var entrypoint struct {
+			ID    string           `json:"id"`
+			Rules []map[string]any `json:"rules"`
+		}
+		rulesetMissing := false
+		if err := s.cfAPI(ctx, a.Token, http.MethodGet, entrypointPath, nil, &entrypoint); err != nil {
+			var apiErr *cfAPIError
+			if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+				rulesetMissing = true
+			} else if cfOriginRulePermissionDenied(err) {
+				a.OriginRulesStatus = "permission_missing"
+				a.OriginRulesError = "Cloudflare API Token 缺少 Origin Rules 编辑权限（需开通 Zone: Origin Rules: Edit）"
+				_ = s.saveCFAccount(context.WithoutCancel(ctx), a)
+				return fmt.Errorf("%w: %s", errCFOriginRulesPermission, a.OriginRulesError)
+			} else {
+				a.OriginRulesStatus = "error"
+				a.OriginRulesError = trimErr(err)
+				_ = s.saveCFAccount(context.WithoutCancel(ctx), a)
+				return err
+			}
+		}
+
+		merged := make([]map[string]any, 0, len(entrypoint.Rules)+len(desired))
+		preservedCustom := 0
+		for _, r := range entrypoint.Rules {
+			ref, _ := r["ref"].(string)
+			if strings.HasPrefix(ref, weirOriginRuleRefPrefix) {
+				continue
+			}
+			merged = append(merged, cloneCFCustomOriginRule(r))
+			preservedCustom++
+		}
+
+		hosts := make([]string, 0, len(desired))
+		for h := range desired {
+			hosts = append(hosts, h)
+		}
+		sort.Strings(hosts)
+		for _, h := range hosts {
+			port := desired[h]
+			merged = append(merged, map[string]any{
+				"ref":         weirOriginRuleRefPrefix + digest(h)[:16],
+				"expression":  fmt.Sprintf("(http.host eq %q)", h),
+				"description": "Weir managed origin port for " + h,
+				"action":      "route",
+				"action_parameters": map[string]any{
+					"origin": map[string]any{
+						"port": port,
+					},
+				},
+				"enabled": true,
+			})
+		}
+
+		if !(rulesetMissing && len(desired) == 0 && len(merged) == 0) {
+			body := map[string]any{"rules": merged}
+			if err := s.cfAPI(ctx, a.Token, http.MethodPut, entrypointPath, body, &entrypoint); err != nil {
+				if cfOriginRulePermissionDenied(err) {
+					a.OriginRulesStatus = "permission_missing"
+					a.OriginRulesError = "Cloudflare API Token 缺少 Origin Rules 编辑权限（需开通 Zone: Origin Rules: Edit）"
+					_ = s.saveCFAccount(context.WithoutCancel(ctx), a)
+					return fmt.Errorf("%w: %s", errCFOriginRulesPermission, a.OriginRulesError)
+				}
+				a.OriginRulesStatus = "error"
+				a.OriginRulesError = trimErr(err)
+				_ = s.saveCFAccount(context.WithoutCancel(ctx), a)
+				return err
+			}
+		}
+
+		now := time.Now().UTC()
+		cnt := len(desired)
+		a.OriginRulesStatus = "ok"
+		a.OriginRulesCount = &cnt
+		a.OriginRulesSyncedAt = &now
+		a.OriginRulesError = ""
+		if err := s.saveCFAccount(context.WithoutCancel(ctx), a); err != nil {
+			return err
+		}
+		res = gin.H{
+			"ok":               true,
+			"managed_rules":    cnt,
+			"preserved_custom": preservedCustom,
+			"synced_at":        now,
+			"rules":            hosts,
+		}
+		return nil
+	})
+	return res, err
 }

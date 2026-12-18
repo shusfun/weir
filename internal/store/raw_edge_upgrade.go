@@ -716,12 +716,13 @@ func (s *Store) migrateEdgeV0148Upgrade(ctx context.Context) error {
 						explore_ratio_pct integer NOT NULL DEFAULT 10,
 						min_users integer NOT NULL DEFAULT 3,
 						min_goodput_bps integer NOT NULL DEFAULT 0,
+						auto_adopt_probed bool NOT NULL DEFAULT false,
 						auto_promote bool NOT NULL DEFAULT true,
 						auto_quarantine bool NOT NULL DEFAULT true,
 						created_at datetime NOT NULL,
 						updated_at datetime NOT NULL
 					)`,
-					`INSERT INTO edge_pools_v0148_tmp (id, name, revision, position, top_k, explore_ratio_pct, min_users, min_goodput_bps, auto_promote, auto_quarantine, created_at, updated_at) SELECT id, name, revision, position, top_k, explore_ratio_pct, min_users, min_goodput_bps, auto_promote, auto_quarantine, created_at, updated_at FROM edge_pools`,
+					`INSERT INTO edge_pools_v0148_tmp (id, name, revision, position, top_k, explore_ratio_pct, min_users, min_goodput_bps, auto_adopt_probed, auto_promote, auto_quarantine, created_at, updated_at) SELECT id, name, revision, position, top_k, explore_ratio_pct, min_users, min_goodput_bps, auto_adopt_probed, auto_promote, auto_quarantine, created_at, updated_at FROM edge_pools`,
 					`DROP TABLE edge_pools`,
 					`ALTER TABLE edge_pools_v0148_tmp RENAME TO edge_pools`,
 					`CREATE UNIQUE INDEX IF NOT EXISTS edge_pools_name_key ON edge_pools (name)`,
@@ -745,5 +746,74 @@ func (s *Store) migrateEdgeV0148Upgrade(ctx context.Context) error {
 		}
 	}
 
+	return tx.Commit()
+}
+
+// migrateEdgeCandidatePortIndex 在 Atlas 添加 EdgeCandidate.port 与复合唯一索引 (pool_id, addr, port) 之前，
+// 移除旧的 (pool_id, addr) 唯一索引或约束，保证同 IP 多端口候选举平滑升级。
+func (s *Store) migrateEdgeCandidatePortIndex(ctx context.Context) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	exists, err := tableExists(ctx, tx, s.Driver, "edge_candidates")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return tx.Commit()
+	}
+	hasPort, err := columnExists(ctx, tx, s.Driver, "edge_candidates", "port")
+	if err != nil {
+		return err
+	}
+	if hasPort {
+		return tx.Commit()
+	}
+
+	if s.Driver == DriverPostgres {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT c.conname
+			FROM pg_constraint c
+			JOIN pg_class t ON t.oid = c.conrelid
+			JOIN pg_namespace ns ON ns.oid = t.relnamespace
+			JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+			WHERE ns.nspname = 'weir'
+			  AND t.relname = 'edge_candidates'
+			  AND c.contype = 'u'
+			  AND a.attname = 'addr'
+			ORDER BY c.conname`)
+		if err != nil {
+			return err
+		}
+		var cons []string
+		for rows.Next() {
+			var name string
+			if scanErr := rows.Scan(&name); scanErr != nil {
+				rows.Close()
+				return scanErr
+			}
+			cons = append(cons, name)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, cname := range cons {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE edge_candidates DROP CONSTRAINT IF EXISTS `+quoteSQLIdent(cname)); err != nil {
+				return fmt.Errorf("drop constraint %s on edge_candidates: %w", cname, err)
+			}
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS edgecandidate_pool_id_addr`); err != nil {
+		return fmt.Errorf("drop edgecandidate_pool_id_addr: %w", err)
+	}
+	if err := dropColumnIndexes(ctx, tx, s.Driver, "edge_candidates", "addr"); err != nil {
+		return err
+	}
 	return tx.Commit()
 }

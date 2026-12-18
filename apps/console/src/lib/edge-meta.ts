@@ -1,6 +1,6 @@
 // CF 优选候选元数据唯一真源：统一收口候选五态中文标签与色调、状态迁移原因、来源枚举及探活原因摘要，
 // 避免在 edge-pools、node-detail-page、node-test 中重复定义或向界面外露原始英文枚举。
-import type { EdgeCandidateState } from "./models";
+import type { EdgeCandidateState, EdgeFeedFormat } from "./models";
 
 export const EDGE_CANDIDATE_STATES: readonly EdgeCandidateState[] = [
   "proposed",
@@ -57,6 +57,8 @@ const EDGE_SOURCE_LABELS: Record<string, string> = {
   manual: "手动添加",
   draft: "AI 草稿",
   migration: "迁移导入",
+  feed: "优选源同步",
+  import: "批量导入",
 };
 
 export function formatEdgeSource(source?: string | null): string {
@@ -73,6 +75,9 @@ const EDGE_STATE_REASON_LABELS: Record<string, string> = {
   auto_quarantine_low_reachability: "自动隔离（可达率过低）",
   auto_quarantine_high_err_rate: "自动隔离（错误率过高）",
   auto_quarantine_low_goodput: "自动隔离（有效吞吐过低）",
+  auto_adopt_probed: "自动采纳（探活通过）",
+  feed_stale_retired: "优选源过期退役",
+  import: "批量导入",
   route_pending: "等待路由就绪",
   created: "初始创建",
   rollback: "回滚恢复",
@@ -111,7 +116,29 @@ export function formatEdgeStateReason(reason?: string | null): string {
     }
     return "AI 草稿变更";
   }
+  if (raw.startsWith("feed:")) {
+    const feedName = raw.slice("feed:".length).trim();
+    return feedName ? `优选源：${feedName}` : "优选源同步";
+  }
   return "未知";
+}
+
+export const EDGE_FEED_FORMAT_LABELS: Record<EdgeFeedFormat, string> = {
+  auto: "自动识别",
+  text: "纯文本列表",
+  cfst_csv: "CFST CSV",
+  json: "JSON 列表",
+};
+
+export function formatEdgeFeedStatus(status?: string | null): {
+  label: string;
+  tone: "ok" | "bad" | "neutral";
+  lamp: "ok" | "bad" | "unknown";
+} {
+  const s = (status ?? "").trim().toLowerCase();
+  if (s === "ok") return { label: "同步成功", tone: "ok", lamp: "ok" };
+  if (s === "error") return { label: "同步失败", tone: "bad", lamp: "bad" };
+  return { label: "未知", tone: "neutral", lamp: "unknown" };
 }
 
 // 对原始探活原因（probe_why）做可读收敛与截断：保留完整原因到 title，表格与行内只展示紧凑可读的一句结论。

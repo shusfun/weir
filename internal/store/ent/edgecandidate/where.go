@@ -69,9 +69,19 @@ func Addr(v string) predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldEQ(FieldAddr, v))
 }
 
+// Port applies equality check predicate on the "port" field. It's identical to PortEQ.
+func Port(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldEQ(FieldPort, v))
+}
+
 // Source applies equality check predicate on the "source" field. It's identical to SourceEQ.
 func Source(v string) predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldEQ(FieldSource, v))
+}
+
+// FeedID applies equality check predicate on the "feed_id" field. It's identical to FeedIDEQ.
+func FeedID(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldEQ(FieldFeedID, v))
 }
 
 // ColoHint applies equality check predicate on the "colo_hint" field. It's identical to ColoHintEQ.
@@ -92,6 +102,11 @@ func QuarantineCount(v int) predicate.EdgeCandidate {
 // LastStateAt applies equality check predicate on the "last_state_at" field. It's identical to LastStateAtEQ.
 func LastStateAt(v time.Time) predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldEQ(FieldLastStateAt, v))
+}
+
+// LastSeenAt applies equality check predicate on the "last_seen_at" field. It's identical to LastSeenAtEQ.
+func LastSeenAt(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldEQ(FieldLastSeenAt, v))
 }
 
 // StateReason applies equality check predicate on the "state_reason" field. It's identical to StateReasonEQ.
@@ -279,6 +294,46 @@ func AddrContainsFold(v string) predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldContainsFold(FieldAddr, v))
 }
 
+// PortEQ applies the EQ predicate on the "port" field.
+func PortEQ(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldEQ(FieldPort, v))
+}
+
+// PortNEQ applies the NEQ predicate on the "port" field.
+func PortNEQ(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNEQ(FieldPort, v))
+}
+
+// PortIn applies the In predicate on the "port" field.
+func PortIn(vs ...int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldIn(FieldPort, vs...))
+}
+
+// PortNotIn applies the NotIn predicate on the "port" field.
+func PortNotIn(vs ...int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNotIn(FieldPort, vs...))
+}
+
+// PortGT applies the GT predicate on the "port" field.
+func PortGT(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldGT(FieldPort, v))
+}
+
+// PortGTE applies the GTE predicate on the "port" field.
+func PortGTE(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldGTE(FieldPort, v))
+}
+
+// PortLT applies the LT predicate on the "port" field.
+func PortLT(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldLT(FieldPort, v))
+}
+
+// PortLTE applies the LTE predicate on the "port" field.
+func PortLTE(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldLTE(FieldPort, v))
+}
+
 // LabelEQ applies the EQ predicate on the "label" field.
 func LabelEQ(v string) predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldEQ(FieldLabel, v))
@@ -427,6 +482,56 @@ func SourceEqualFold(v string) predicate.EdgeCandidate {
 // SourceContainsFold applies the ContainsFold predicate on the "source" field.
 func SourceContainsFold(v string) predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldContainsFold(FieldSource, v))
+}
+
+// FeedIDEQ applies the EQ predicate on the "feed_id" field.
+func FeedIDEQ(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldEQ(FieldFeedID, v))
+}
+
+// FeedIDNEQ applies the NEQ predicate on the "feed_id" field.
+func FeedIDNEQ(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNEQ(FieldFeedID, v))
+}
+
+// FeedIDIn applies the In predicate on the "feed_id" field.
+func FeedIDIn(vs ...int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldIn(FieldFeedID, vs...))
+}
+
+// FeedIDNotIn applies the NotIn predicate on the "feed_id" field.
+func FeedIDNotIn(vs ...int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNotIn(FieldFeedID, vs...))
+}
+
+// FeedIDGT applies the GT predicate on the "feed_id" field.
+func FeedIDGT(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldGT(FieldFeedID, v))
+}
+
+// FeedIDGTE applies the GTE predicate on the "feed_id" field.
+func FeedIDGTE(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldGTE(FieldFeedID, v))
+}
+
+// FeedIDLT applies the LT predicate on the "feed_id" field.
+func FeedIDLT(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldLT(FieldFeedID, v))
+}
+
+// FeedIDLTE applies the LTE predicate on the "feed_id" field.
+func FeedIDLTE(v int) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldLTE(FieldFeedID, v))
+}
+
+// FeedIDIsNil applies the IsNil predicate on the "feed_id" field.
+func FeedIDIsNil() predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldIsNull(FieldFeedID))
+}
+
+// FeedIDNotNil applies the NotNil predicate on the "feed_id" field.
+func FeedIDNotNil() predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNotNull(FieldFeedID))
 }
 
 // ColoHintEQ applies the EQ predicate on the "colo_hint" field.
@@ -622,6 +727,56 @@ func LastStateAtIsNil() predicate.EdgeCandidate {
 // LastStateAtNotNil applies the NotNil predicate on the "last_state_at" field.
 func LastStateAtNotNil() predicate.EdgeCandidate {
 	return predicate.EdgeCandidate(sql.FieldNotNull(FieldLastStateAt))
+}
+
+// LastSeenAtEQ applies the EQ predicate on the "last_seen_at" field.
+func LastSeenAtEQ(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldEQ(FieldLastSeenAt, v))
+}
+
+// LastSeenAtNEQ applies the NEQ predicate on the "last_seen_at" field.
+func LastSeenAtNEQ(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNEQ(FieldLastSeenAt, v))
+}
+
+// LastSeenAtIn applies the In predicate on the "last_seen_at" field.
+func LastSeenAtIn(vs ...time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldIn(FieldLastSeenAt, vs...))
+}
+
+// LastSeenAtNotIn applies the NotIn predicate on the "last_seen_at" field.
+func LastSeenAtNotIn(vs ...time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNotIn(FieldLastSeenAt, vs...))
+}
+
+// LastSeenAtGT applies the GT predicate on the "last_seen_at" field.
+func LastSeenAtGT(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldGT(FieldLastSeenAt, v))
+}
+
+// LastSeenAtGTE applies the GTE predicate on the "last_seen_at" field.
+func LastSeenAtGTE(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldGTE(FieldLastSeenAt, v))
+}
+
+// LastSeenAtLT applies the LT predicate on the "last_seen_at" field.
+func LastSeenAtLT(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldLT(FieldLastSeenAt, v))
+}
+
+// LastSeenAtLTE applies the LTE predicate on the "last_seen_at" field.
+func LastSeenAtLTE(v time.Time) predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldLTE(FieldLastSeenAt, v))
+}
+
+// LastSeenAtIsNil applies the IsNil predicate on the "last_seen_at" field.
+func LastSeenAtIsNil() predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldIsNull(FieldLastSeenAt))
+}
+
+// LastSeenAtNotNil applies the NotNil predicate on the "last_seen_at" field.
+func LastSeenAtNotNil() predicate.EdgeCandidate {
+	return predicate.EdgeCandidate(sql.FieldNotNull(FieldLastSeenAt))
 }
 
 // StateReasonEQ applies the EQ predicate on the "state_reason" field.

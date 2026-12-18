@@ -15,7 +15,7 @@ import { UsageRanking } from "./usage-ranking";
 import { UserForm } from "./user-form";
 import { CatalogGrants, type CatalogNode } from "./node-catalog";
 import { dataObject, ObjectLink } from "./object-link";
-import { isRelayNode, objectStatus, protocolNames, type NodeItem, type UserItem } from "../lib/core";
+import { canUserAccessNode, objectStatus, protocolNames, type NodeItem, type UserItem } from "../lib/core";
 import { useRowAction } from "../lib/action";
 
 type UserAuditItem = {
@@ -51,7 +51,7 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
   const tab = params.get("detail_tab") || "overview";
   const [title, lead] = conclusion(user);
   const idx = users.findIndex((x) => x.id === user.id);
-  const mine = (nodes.data ?? []).filter((n) => n.enabled && !isRelayNode(n) && (user.all_nodes || (user.node_ids ?? []).includes(n.id)));
+  const mine = (nodes.data ?? []).filter((n) => n.enabled && canUserAccessNode(n, user.role) && (user.all_nodes || (user.node_ids ?? []).includes(n.id)));
   return (
     <div className="stack">
       <ObjectHeader

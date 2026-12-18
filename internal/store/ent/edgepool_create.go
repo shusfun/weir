@@ -112,6 +112,20 @@ func (_c *EdgePoolCreate) SetNillableMinGoodputBps(v *int64) *EdgePoolCreate {
 	return _c
 }
 
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (_c *EdgePoolCreate) SetAutoAdoptProbed(v bool) *EdgePoolCreate {
+	_c.mutation.SetAutoAdoptProbed(v)
+	return _c
+}
+
+// SetNillableAutoAdoptProbed sets the "auto_adopt_probed" field if the given value is not nil.
+func (_c *EdgePoolCreate) SetNillableAutoAdoptProbed(v *bool) *EdgePoolCreate {
+	if v != nil {
+		_c.SetAutoAdoptProbed(*v)
+	}
+	return _c
+}
+
 // SetAutoPromote sets the "auto_promote" field.
 func (_c *EdgePoolCreate) SetAutoPromote(v bool) *EdgePoolCreate {
 	_c.mutation.SetAutoPromote(v)
@@ -227,6 +241,10 @@ func (_c *EdgePoolCreate) defaults() {
 		v := edgepool.DefaultMinGoodputBps
 		_c.mutation.SetMinGoodputBps(v)
 	}
+	if _, ok := _c.mutation.AutoAdoptProbed(); !ok {
+		v := edgepool.DefaultAutoAdoptProbed
+		_c.mutation.SetAutoAdoptProbed(v)
+	}
 	if _, ok := _c.mutation.AutoPromote(); !ok {
 		v := edgepool.DefaultAutoPromote
 		_c.mutation.SetAutoPromote(v)
@@ -272,6 +290,9 @@ func (_c *EdgePoolCreate) check() error {
 	}
 	if _, ok := _c.mutation.MinGoodputBps(); !ok {
 		return &ValidationError{Name: "min_goodput_bps", err: errors.New(`ent: missing required field "EdgePool.min_goodput_bps"`)}
+	}
+	if _, ok := _c.mutation.AutoAdoptProbed(); !ok {
+		return &ValidationError{Name: "auto_adopt_probed", err: errors.New(`ent: missing required field "EdgePool.auto_adopt_probed"`)}
 	}
 	if _, ok := _c.mutation.AutoPromote(); !ok {
 		return &ValidationError{Name: "auto_promote", err: errors.New(`ent: missing required field "EdgePool.auto_promote"`)}
@@ -339,6 +360,10 @@ func (_c *EdgePoolCreate) createSpec() (*EdgePool, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.MinGoodputBps(); ok {
 		_spec.SetField(edgepool.FieldMinGoodputBps, field.TypeInt64, value)
 		_node.MinGoodputBps = value
+	}
+	if value, ok := _c.mutation.AutoAdoptProbed(); ok {
+		_spec.SetField(edgepool.FieldAutoAdoptProbed, field.TypeBool, value)
+		_node.AutoAdoptProbed = value
 	}
 	if value, ok := _c.mutation.AutoPromote(); ok {
 		_spec.SetField(edgepool.FieldAutoPromote, field.TypeBool, value)
@@ -525,6 +550,18 @@ func (u *EdgePoolUpsert) UpdateMinGoodputBps() *EdgePoolUpsert {
 // AddMinGoodputBps adds v to the "min_goodput_bps" field.
 func (u *EdgePoolUpsert) AddMinGoodputBps(v int64) *EdgePoolUpsert {
 	u.Add(edgepool.FieldMinGoodputBps, v)
+	return u
+}
+
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (u *EdgePoolUpsert) SetAutoAdoptProbed(v bool) *EdgePoolUpsert {
+	u.Set(edgepool.FieldAutoAdoptProbed, v)
+	return u
+}
+
+// UpdateAutoAdoptProbed sets the "auto_adopt_probed" field to the value that was provided on create.
+func (u *EdgePoolUpsert) UpdateAutoAdoptProbed() *EdgePoolUpsert {
+	u.SetExcluded(edgepool.FieldAutoAdoptProbed)
 	return u
 }
 
@@ -746,6 +783,20 @@ func (u *EdgePoolUpsertOne) AddMinGoodputBps(v int64) *EdgePoolUpsertOne {
 func (u *EdgePoolUpsertOne) UpdateMinGoodputBps() *EdgePoolUpsertOne {
 	return u.Update(func(s *EdgePoolUpsert) {
 		s.UpdateMinGoodputBps()
+	})
+}
+
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (u *EdgePoolUpsertOne) SetAutoAdoptProbed(v bool) *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetAutoAdoptProbed(v)
+	})
+}
+
+// UpdateAutoAdoptProbed sets the "auto_adopt_probed" field to the value that was provided on create.
+func (u *EdgePoolUpsertOne) UpdateAutoAdoptProbed() *EdgePoolUpsertOne {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateAutoAdoptProbed()
 	})
 }
 
@@ -1139,6 +1190,20 @@ func (u *EdgePoolUpsertBulk) AddMinGoodputBps(v int64) *EdgePoolUpsertBulk {
 func (u *EdgePoolUpsertBulk) UpdateMinGoodputBps() *EdgePoolUpsertBulk {
 	return u.Update(func(s *EdgePoolUpsert) {
 		s.UpdateMinGoodputBps()
+	})
+}
+
+// SetAutoAdoptProbed sets the "auto_adopt_probed" field.
+func (u *EdgePoolUpsertBulk) SetAutoAdoptProbed(v bool) *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.SetAutoAdoptProbed(v)
+	})
+}
+
+// UpdateAutoAdoptProbed sets the "auto_adopt_probed" field to the value that was provided on create.
+func (u *EdgePoolUpsertBulk) UpdateAutoAdoptProbed() *EdgePoolUpsertBulk {
+	return u.Update(func(s *EdgePoolUpsert) {
+		s.UpdateAutoAdoptProbed()
 	})
 }
 

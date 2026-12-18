@@ -294,7 +294,7 @@ func (s *Server) nodeDeletePlan(ctx context.Context, db *ent.Client, id int) (*n
 	explicitUsers := []deletePreviewUser{}
 	allNodesUsers := []deletePreviewUser{}
 	for _, u := range allUsers {
-		if slices.Contains(u.NodeIds, n.ID) {
+		if slices.Contains(u.NodeIds, n.ID) && userCanAccessNode(u, n) {
 			explicitUsers = append(explicitUsers, deletePreviewUser{
 				ID:    u.ID,
 				Email: u.Email,
@@ -302,7 +302,7 @@ func (s *Server) nodeDeletePlan(ctx context.Context, db *ent.Client, id int) (*n
 				Scope: "explicit",
 			})
 		}
-		if u.AllNodes && clientAuthorizableNode(n) {
+		if u.AllNodes && userCanAccessNode(u, n) {
 			allNodesUsers = append(allNodesUsers, deletePreviewUser{
 				ID:    u.ID,
 				Email: u.Email,

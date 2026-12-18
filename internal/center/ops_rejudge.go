@@ -457,6 +457,7 @@ func (s *Server) modelEdgePools(ctx context.Context) (any, error) {
 			"explore_ratio_pct": view["explore_ratio_pct"],
 			"min_users":         view["min_users"],
 			"min_goodput_bps":   view["min_goodput_bps"],
+			"auto_adopt_probed": view["auto_adopt_probed"],
 			"auto_promote":      view["auto_promote"],
 			"auto_quarantine":   view["auto_quarantine"],
 		})

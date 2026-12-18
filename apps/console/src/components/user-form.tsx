@@ -7,7 +7,7 @@ import { api, clause } from "../api";
 import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
 import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
-import { fromLocalInput, fromUnits, isRelayNode, localInput, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
+import { fromLocalInput, fromUnits, isOrdinaryUserAuthorizableNode, localInput, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
 import { useQuery } from "../lib/query";
 
 // nodesState：节点列表还在读取或读取失败时写明原因，不能显示成「还没有节点」
@@ -18,7 +18,8 @@ export function UserForm({ value, nodes, nodesState, close, saved }: { value: Us
 }
 
 function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: UserItem | "new"; nodes: NodeItem[]; nodesState: NodesState; close: () => void; saved: (u: UserItem) => void }) {
-  const clientNodes = nodes.filter((n) => !isRelayNode(n));
+  const clientNodes = nodes.filter(isOrdinaryUserAuthorizableNode);
+  const allowedIds = new Set(clientNodes.map((n) => n.id));
   const isNew = value === "new";
   const u = isNew ? undefined : value;
   const [initQuota, initUnit] = toUnits(u?.quota ?? 0);
@@ -32,6 +33,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
   const [monthly, setMonthly] = useState(u?.monthly_reset ?? false);
   const [all, setAll] = useState(u?.all_nodes ?? true);
   const [picked, setPicked] = useState<number[]>(u?.node_ids ?? []);
+  const effectivePicked = nodesState.loading || nodesState.error ? picked : picked.filter((id) => allowedIds.has(id));
   const [chain, setChain] = useState(u?.allow_chain ?? true);
   const [enabled, setEnabled] = useState(u?.enabled ?? true);
   const [issuerPlans, setIssuerPlans] = useState((u?.code_issuer_plan_ids ?? []).map(String));
@@ -42,7 +44,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
     () => {
       const plan = {
         name: name.trim(), quota: fromUnits(quota, unit), unlimited, expires_at: fromLocalInput(expiry), monthly_reset: monthly,
-        all_nodes: all || u?.role === "admin", node_ids: all || u?.role === "admin" ? [] : picked, allow_chain: chain, enabled,
+        all_nodes: all || u?.role === "admin", node_ids: all || u?.role === "admin" ? [] : effectivePicked, allow_chain: chain, enabled,
         code_issuer_plan_ids: issuerPlans.map(Number).filter(Number.isFinite), code_issuer_daily_limit: Math.max(0, Number(issuerLimit) || 0),
       };
       return (isNew
@@ -61,7 +63,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
     form: [
       field("email", "邮箱", email), field("name", "备注名", name), field("password", "密码", password, true),
       field("quota", "额度", unlimited ? "不限" : `${quota} ${unit}`), field("unlimited", "不限额度", unlimited ? "是" : "否"), field("expires_at", "到期", expiry || "长期"), field("monthly_reset", "按月重置", monthly ? "是" : "否"),
-      field("all_nodes", "全部节点", all ? "是" : "否"), field("node_ids", "选中的节点", clientNodes.filter((n) => picked.includes(n.id)).map(nodeTitle).join("、")),
+      field("all_nodes", "全部节点", all ? "是" : "否"), field("node_ids", "选中的节点", clientNodes.filter((n) => effectivePicked.includes(n.id)).map(nodeTitle).join("、")),
       field("allow_chain", "允许自建链式代理", chain ? "是" : "否"), field("enabled", "启用", enabled ? "是" : "否"),
     ],
   });
@@ -145,14 +147,14 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
             {!all && u?.role !== "admin" && (
               <div className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-fine font-semibold text-[var(--weir-ink-2)]">可用节点（已选 {picked.length}{nodesState.loading ? "" : ` / ${clientNodes.length}`}）</span>
+                  <span className="text-fine font-semibold text-[var(--weir-ink-2)]">可用节点（已选 {effectivePicked.length}{nodesState.loading ? "" : ` / ${clientNodes.length}`}）</span>
                   {clientNodes.length > 0 && (
                     <button
                       type="button"
                       className="weir-press cursor-pointer border-0 bg-transparent p-0 text-fine font-semibold text-[var(--weir-accent-text)] hover:underline"
-                      onClick={() => setPicked(picked.length === clientNodes.length ? [] : clientNodes.map((n) => n.id))}
+                      onClick={() => setPicked(effectivePicked.length === clientNodes.length ? [] : clientNodes.map((n) => n.id))}
                     >
-                      {picked.length === clientNodes.length ? "清空" : "全选"}
+                      {effectivePicked.length === clientNodes.length ? "清空" : "全选"}
                     </button>
                   )}
                 </div>
@@ -161,8 +163,8 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
                     <CheckboxField
                       key={n.id}
                       label={<NodeSummary node={n} />}
-                      checked={picked.includes(n.id)}
-                      onCheckedChange={(v) => setPicked(v ? [...picked, n.id] : picked.filter((x) => x !== n.id))}
+                      checked={effectivePicked.includes(n.id)}
+                      onCheckedChange={(v) => setPicked(v ? [...effectivePicked.filter((x) => x !== n.id), n.id] : effectivePicked.filter((x) => x !== n.id))}
                     />
                   ))}
                 </div>

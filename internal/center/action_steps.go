@@ -168,6 +168,9 @@ func edgePolicyReqFromArgs(args map[string]any) edgePoolRequest {
 		gp := int64(v)
 		req.MinGoodputBps = &gp
 	}
+	if v, ok := args["auto_adopt_probed"].(bool); ok {
+		req.AutoAdoptProbed = &v
+	}
 	if v, ok := args["auto_promote"].(bool); ok {
 		req.AutoPromote = &v
 	}
@@ -177,7 +180,33 @@ func edgePolicyReqFromArgs(args map[string]any) edgePoolRequest {
 	return req
 }
 
-func resolveEdgeCandidateSelector(cands []*ent.EdgeCandidate, candCode, rawAddr, rawLabel string) (*ent.EdgeCandidate, error) {
+func parseDraftOptionalPort(args map[string]any) (*int, error) {
+	if args == nil {
+		return nil, nil
+	}
+	raw, exists := args["port"]
+	if !exists || raw == nil {
+		return nil, nil
+	}
+	var p int
+	switch v := raw.(type) {
+	case float64:
+		if v != float64(int(v)) {
+			return nil, newEdgeGuardErr("invalid_edge_candidate_port", "候选端口必须为 0–65535 的整数")
+		}
+		p = int(v)
+	case int:
+		p = v
+	default:
+		return nil, newEdgeGuardErr("invalid_edge_candidate_port", "候选端口必须为 0–65535 的整数")
+	}
+	if !contracts.ValidEdgeCandidatePort(p) {
+		return nil, newEdgeGuardErr("invalid_edge_candidate_port", "候选端口必须为 0–65535 的整数")
+	}
+	return &p, nil
+}
+
+func resolveEdgeCandidateSelector(cands []*ent.EdgeCandidate, candCode, rawAddr string, explicitPort *int, rawLabel string) (*ent.EdgeCandidate, error) {
 	code := strings.ToLower(strings.TrimSpace(candCode))
 	if code != "" {
 		for _, cd := range cands {
@@ -188,16 +217,35 @@ func resolveEdgeCandidateSelector(cands []*ent.EdgeCandidate, candCode, rawAddr,
 		return nil, newEdgeGuardErr("edge_candidate_not_found", "指定的候选不存在")
 	}
 	if addrTrim := strings.TrimSpace(rawAddr); addrTrim != "" {
-		norm, ok := validEdgeCandidateAddr(addrTrim)
-		if !ok {
+		norm, port, parseCode := resolveCandidateAddrPort(addrTrim, explicitPort)
+		if parseCode != "" {
+			if parseCode == "invalid_edge_candidate_port" {
+				return nil, newEdgeGuardErr(parseCode, "候选端口无效或与地址端口冲突")
+			}
 			return nil, newEdgeGuardErr("invalid_edge_candidate_addr", "候选公网地址无效或不属于公网地址")
 		}
+		if port > 0 || explicitPort != nil {
+			for _, cd := range cands {
+				if cd.Addr == norm && cd.Port == port {
+					return cd, nil
+				}
+			}
+			return nil, nil
+		}
+		var matches []*ent.EdgeCandidate
 		for _, cd := range cands {
 			if cd.Addr == norm {
-				return cd, nil
+				matches = append(matches, cd)
 			}
 		}
-		return nil, nil
+		switch len(matches) {
+		case 0:
+			return nil, nil
+		case 1:
+			return matches[0], nil
+		default:
+			return nil, newEdgeGuardErr("edge_candidate_ambiguous", "多个候选使用了相同地址的不同端口，请指定 port 或 candidate_code")
+		}
 	}
 	if labelTrim := strings.TrimSpace(rawLabel); labelTrim != "" {
 		var matches []*ent.EdgeCandidate
@@ -296,7 +344,11 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		}
 		rawAddr, _ := st.Args["addr"].(string)
 		rawLabel, _ := st.Args["label"].(string)
-		sel, selErr := resolveEdgeCandidateSelector(cands, candCode, rawAddr, rawLabel)
+		explicitPort, pErr := parseDraftOptionalPort(st.Args)
+		if pErr != nil {
+			return pErr
+		}
+		sel, selErr := resolveEdgeCandidateSelector(cands, candCode, rawAddr, explicitPort, rawLabel)
 		if selErr != nil {
 			return selErr
 		}
@@ -324,7 +376,10 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 			before.PrevQuarantineCount = matched.QuarantineCount
 			before.PrevStateReason = matched.StateReason
 		} else {
-			if _, ok := validEdgeCandidateAddr(rawAddr); !ok {
+			if _, _, parseCode := resolveCandidateAddrPort(rawAddr, explicitPort); parseCode != "" {
+				if parseCode == "invalid_edge_candidate_port" {
+					return newEdgeGuardErr(parseCode, "候选端口无效或与地址端口冲突")
+				}
 				return newEdgeGuardErr("invalid_edge_candidate_addr", "采纳候选须提供有效的公网地址 addr 或既有 candidate_code / 唯一 label")
 			}
 		}
@@ -357,7 +412,11 @@ func planEdgeChange(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		}
 		rawAddr, _ := st.Args["addr"].(string)
 		rawLabel, _ := st.Args["label"].(string)
-		sel, selErr := resolveEdgeCandidateSelector(cands, candCode, rawAddr, rawLabel)
+		explicitPort, pErr := parseDraftOptionalPort(st.Args)
+		if pErr != nil {
+			return pErr
+		}
+		sel, selErr := resolveEdgeCandidateSelector(cands, candCode, rawAddr, explicitPort, rawLabel)
 		if selErr != nil {
 			return selErr
 		}
@@ -458,6 +517,7 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 				SetExploreRatioPct(nextPolicy.ExploreRatioPct).
 				SetMinUsers(nextPolicy.MinUsers).
 				SetMinGoodputBps(nextPolicy.MinGoodputBps).
+				SetAutoAdoptProbed(nextPolicy.AutoAdoptProbed).
 				SetAutoPromote(nextPolicy.AutoPromote).
 				SetAutoQuarantine(nextPolicy.AutoQuarantine).
 				AddRevision(1).
@@ -491,8 +551,16 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 				guard.newCandidateCode = updated.Code
 				guard.newCandidatePrevState = before.PrevState
 			} else {
-				addr, ok := validEdgeCandidateAddr(fmt.Sprint(resolved["addr"]))
-				if !ok {
+				rawAddr, _ := resolved["addr"].(string)
+				explicitPort, pErr := parseDraftOptionalPort(resolved)
+				if pErr != nil {
+					return pErr
+				}
+				addr, port, parseCode := resolveCandidateAddrPort(rawAddr, explicitPort)
+				if parseCode != "" {
+					if parseCode == "invalid_edge_candidate_port" {
+						return newEdgeGuardErr(parseCode, "无效的优选候选端口")
+					}
 					return newEdgeGuardErr("invalid_edge_candidate_addr", "无效的优选候选公网地址")
 				}
 				n, err := tx.EdgePool.Update().Where(edgepool.IDEQ(poolID), edgepool.RevisionEQ(before.PoolRevision)).AddRevision(1).Save(ctx)
@@ -509,13 +577,14 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 				label, _ := resolved["label"].(string)
 				label = strings.TrimSpace(label)
 				if label == "" {
-					label = code
+					label = formatEdgeAddrPort(addr, port)
 				}
 				coloHint, _ := resolved["colo_hint"].(string)
 				if _, cErr := tx.EdgeCandidate.Create().
 					SetPoolID(poolID).
 					SetCode(code).
 					SetAddr(addr).
+					SetPort(port).
 					SetLabel(label).
 					SetColoHint(strings.TrimSpace(coloHint)).
 					SetState(edgecandidate.State(toState)).
@@ -608,6 +677,7 @@ func execEdgeChange(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 						SetExploreRatioPct(pb.ExploreRatioPct).
 						SetMinUsers(pb.MinUsers).
 						SetMinGoodputBps(pb.MinGoodputBps).
+						SetAutoAdoptProbed(pb.AutoAdoptProbed).
 						SetAutoPromote(pb.AutoPromote).
 						SetAutoQuarantine(pb.AutoQuarantine).
 						AddRevision(1).

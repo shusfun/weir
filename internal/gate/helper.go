@@ -110,6 +110,10 @@ type Helper struct {
 	fwAt         time.Time
 	firewallExec        firewallRunner
 	listeningFn         func(string) ([]contracts.ListeningPort, map[int][]int)
+	sysctlMu            sync.Mutex
+	sysctlRoot          string
+	sysctlDropIn        string
+	modprobeFn          func(context.Context, string) error
 	// 内核启停事件。读不到 PID 或断连数时字段省略，页面显示未知。
 	eventsMu sync.Mutex
 	events   []contracts.KernelEvent

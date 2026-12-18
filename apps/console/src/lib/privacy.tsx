@@ -299,14 +299,35 @@ export function maskSensitiveText(text: string, masked: boolean): string {
   return out;
 }
 
+export function formatEdgeCandidateAddr(
+  cand: { addr: string; port?: number | null },
+  masked: boolean,
+): string {
+  const host = formatHost(cand.addr, masked);
+  const port = typeof cand.port === "number" && Number.isFinite(cand.port) && cand.port > 0 ? Math.trunc(cand.port) : 0;
+  if (port <= 0) {
+    return host;
+  }
+  const bare = host.trim();
+  const formattedHost = bare.includes(":") && !(bare.startsWith("[") && bare.endsWith("]")) ? `[${bare}]` : bare;
+  return `${formattedHost}:${port}`;
+}
+
 export function formatEdgeCandidateLabel(
-  cand: { label?: string | null; addr: string },
+  cand: { label?: string | null; addr: string; port?: number | null },
   masked: boolean,
 ): string {
   const raw = cand.label?.trim() ?? "";
   const addr = cand.addr.trim();
-  if (!raw || raw === addr) {
-    return formatHost(cand.addr, masked);
+  const port = typeof cand.port === "number" && Number.isFinite(cand.port) && cand.port > 0 ? Math.trunc(cand.port) : 0;
+  const addrWithPort =
+    port > 0
+      ? addr.includes(":") && !(addr.startsWith("[") && addr.endsWith("]"))
+        ? `[${addr}]:${port}`
+        : `${addr}:${port}`
+      : addr;
+  if (!raw || raw === addr || raw === addrWithPort) {
+    return formatEdgeCandidateAddr(cand, masked);
   }
   return maskSensitiveText(raw, masked);
 }

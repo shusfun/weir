@@ -115,6 +115,11 @@ func Enabled(v bool) predicate.Node {
 	return predicate.Node(sql.FieldEQ(FieldEnabled, v))
 }
 
+// AdminOnly applies equality check predicate on the "admin_only" field. It's identical to AdminOnlyEQ.
+func AdminOnly(v bool) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldAdminOnly, v))
+}
+
 // ExitID applies equality check predicate on the "exit_id" field. It's identical to ExitIDEQ.
 func ExitID(v int) predicate.Node {
 	return predicate.Node(sql.FieldEQ(FieldExitID, v))
@@ -808,6 +813,16 @@ func EnabledEQ(v bool) predicate.Node {
 // EnabledNEQ applies the NEQ predicate on the "enabled" field.
 func EnabledNEQ(v bool) predicate.Node {
 	return predicate.Node(sql.FieldNEQ(FieldEnabled, v))
+}
+
+// AdminOnlyEQ applies the EQ predicate on the "admin_only" field.
+func AdminOnlyEQ(v bool) predicate.Node {
+	return predicate.Node(sql.FieldEQ(FieldAdminOnly, v))
+}
+
+// AdminOnlyNEQ applies the NEQ predicate on the "admin_only" field.
+func AdminOnlyNEQ(v bool) predicate.Node {
+	return predicate.Node(sql.FieldNEQ(FieldAdminOnly, v))
 }
 
 // TagsIsNil applies the IsNil predicate on the "tags" field.

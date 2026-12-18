@@ -132,12 +132,36 @@ func TestOpsAutoQuietWithoutLaya(t *testing.T) {
 	}
 }
 
-// 管理员在 VPS 上点「修复」生成运维草稿：编号要能通过草稿校验。
+// 管理员在 VPS 上点「修复」生成运维草稿：全部白名单参数都必须通过草稿校验，非法值被拒绝。
 func TestRepairGateHostCreatesDraft(t *testing.T) {
 	_, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
-	w := admin.do("POST", "/api/v1/admin/gates/"+itoa(int(g.id))+"/host/repair", map[string]string{"key": "dns.resolvers", "value": "public"}, nil)
-	if w.Code != 202 {
-		t.Fatalf("repair = %d %s", w.Code, w.Body.String())
+	validPairs := [][2]string{
+		{"net.ipv4.tcp_congestion_control", "bbr"},
+		{"net.core.default_qdisc", "fq"},
+		{"net.core.rmem_max", "16777216"},
+		{"net.core.wmem_max", "16777216"},
+		{"net.ipv4.tcp_slow_start_after_idle", "0"},
+		{"net.ipv4.tcp_mtu_probing", "1"},
+		{"net.ipv4.tcp_fastopen", "3"},
+		{"net.ipv4.tcp_notsent_lowat", "16384"},
+		{"net.ipv4.tcp_tw_reuse", "1"},
+		{"dns.resolvers", "public"},
+	}
+	for _, kv := range validPairs {
+		w := admin.do("POST", "/api/v1/admin/gates/"+itoa(int(g.id))+"/host/repair", map[string]string{"key": kv[0], "value": kv[1]}, nil)
+		if w.Code != 202 {
+			t.Fatalf("repair %s=%s = %d %s", kv[0], kv[1], w.Code, w.Body.String())
+		}
+	}
+	for _, bad := range [][2]string{
+		{"net.ipv4.tcp_fastopen", "99"},
+		{"net.ipv4.tcp_congestion_control", "fq"},
+		{"net.ipv4.ip_forward", "1"},
+	} {
+		w := admin.do("POST", "/api/v1/admin/gates/"+itoa(int(g.id))+"/host/repair", map[string]string{"key": bad[0], "value": bad[1]}, nil)
+		if w.Code != 400 {
+			t.Fatalf("invalid repair %s=%s = %d %s", bad[0], bad[1], w.Code, w.Body.String())
+		}
 	}
 }

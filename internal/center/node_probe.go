@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgeprobesample"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
@@ -750,7 +752,7 @@ func nodeEdgeTestKey(id int, candCode string) string {
 }
 
 func edgeTestBinding(n *ent.Node, c *ent.EdgeCandidate, base string) string {
-	return version([]any{base, n.EdgeMode, n.EdgePoolID, nodeSetting(n.Settings, "cdn_host"), c.Code, c.Addr, c.State})
+	return version([]any{base, n.EdgeMode, n.EdgePoolID, nodeSetting(n.Settings, "cdn_host"), c.Code, c.Addr, c.Port, c.State})
 }
 
 func (s *Server) loadCandidateNodeTest(ctx context.Context, n *ent.Node, c *ent.EdgeCandidate) *nodeTestResult {
@@ -1199,6 +1201,219 @@ func (s *Server) startEdgeNodeTest(c *gin.Context, n *ent.Node, executor int, se
 		}
 		s.notifyConsole("gate", itoa(n.GateID))
 		return map[string]any{"status": 200, "body": body}, errors.Join(outcome, ctx.Err())
+	})
+	s.nodeProbes.Unlock()
+	c.JSON(202, gin.H{"job": j})
+}
+
+type edgePoolProbeReq struct {
+	NodeID          int      `json:"node_id"`
+	States          []string `json:"states"`
+	CandidateCodes  []string `json:"candidate_codes"`
+	Limit           int      `json:"limit"`
+	ExecutionGateID int      `json:"execution_gate_id"`
+}
+
+func (s *Server) startEdgePoolProbe(c *gin.Context) {
+	poolID, ok := parseEdgePoolRouteID(c)
+	if !ok {
+		return
+	}
+	var req edgePoolProbeReq
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		failure(c, 400, "invalid_request")
+		return
+	}
+	limit := req.Limit
+	if limit == 0 {
+		limit = 10
+	}
+	if limit < 0 || limit > 20 {
+		failure(c, 400, "invalid_edge_probe_limit")
+		return
+	}
+
+	ctx := c.Request.Context()
+	pool, err := s.Store.Ent.EdgePool.Get(ctx, poolID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			failure(c, 404, "edge_pool_not_found")
+			return
+		}
+		failInternal(c, 500, "probe_unavailable", err)
+		return
+	}
+
+	var targetNode *ent.Node
+	if req.NodeID > 0 {
+		n, err := s.Store.Ent.Node.Get(ctx, req.NodeID)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				failure(c, 404, "node_not_found")
+				return
+			}
+			failInternal(c, 500, "probe_unavailable", err)
+			return
+		}
+		if !n.Enabled || !hasNodeEdgePool(n) || *n.EdgePoolID != poolID {
+			failure(c, 422, "edge_pool_has_no_enabled_nodes")
+			return
+		}
+		targetNode = n
+	} else {
+		attached, err := s.Store.Ent.Node.Query().
+			Where(node.EdgePoolIDEQ(poolID), node.EnabledEQ(true), node.EdgeModeNEQ(""), node.EdgeModeNEQ("off")).
+			Order(node.ByID()).
+			All(ctx)
+		if err != nil {
+			failInternal(c, 500, "probe_unavailable", err)
+			return
+		}
+		for _, n := range attached {
+			if hasNodeEdgePool(n) {
+				targetNode = n
+				break
+			}
+		}
+		if targetNode == nil {
+			failure(c, 422, "edge_pool_has_no_enabled_nodes")
+			return
+		}
+	}
+
+	executor := 0
+	if req.ExecutionGateID > 0 {
+		executors, err := s.availableProbeExecutors(ctx, targetNode)
+		if err != nil {
+			failInternal(c, 503, "probe_unavailable", err)
+			return
+		}
+		found := false
+		for _, g := range executors {
+			if g.ID == req.ExecutionGateID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			failure(c, 422, "probe_executor_unavailable")
+			return
+		}
+		executor = req.ExecutionGateID
+	} else {
+		executor = s.selectCFProbeExecutor(ctx, targetNode)
+	}
+	if executor == 0 && !externalProbeSupported() {
+		failure(c, 503, "probe_unavailable")
+		return
+	}
+
+	stateSet := make(map[contracts.EdgeCandidateState]bool)
+	for _, rawState := range req.States {
+		st := contracts.EdgeCandidateState(strings.ToLower(strings.TrimSpace(rawState)))
+		if !contracts.ValidEdgeCandidateState(st) {
+			failure(c, 400, "invalid_candidate_state")
+			return
+		}
+		stateSet[st] = true
+	}
+	codeSet := make(map[string]bool)
+	for _, rawCode := range req.CandidateCodes {
+		code := strings.ToLower(strings.TrimSpace(rawCode))
+		if code != "" {
+			codeSet[code] = true
+		}
+	}
+	if len(stateSet) == 0 && len(codeSet) == 0 {
+		stateSet[contracts.EdgeCandidateProposed] = true
+		stateSet[contracts.EdgeCandidateShadow] = true
+	}
+
+	allCands, err := s.nodeEdgeCandidates(ctx, poolID)
+	if err != nil {
+		failInternal(c, 503, "probe_unavailable", err)
+		return
+	}
+	var targets []*ent.EdgeCandidate
+	for _, cd := range allCands {
+		if len(codeSet) > 0 && !codeSet[strings.ToLower(strings.TrimSpace(cd.Code))] {
+			continue
+		}
+		if len(stateSet) > 0 && !stateSet[contracts.EdgeCandidateState(cd.State)] {
+			continue
+		}
+		targets = append(targets, cd)
+		if len(targets) >= limit {
+			break
+		}
+	}
+	if len(targets) == 0 {
+		failure(c, 422, "edge_candidate_unavailable")
+		return
+	}
+
+	actor := c.GetInt("user_id")
+	ht, _ := ctx.Value(httpTraceKey{}).(httpTrace)
+	if ht.ID == "" {
+		ht = newHTTPTrace(c.GetString("request_id"))
+	}
+	s.nodeProbes.Lock()
+	if s.nodeProbes.jobs == nil {
+		s.nodeProbes.jobs = map[int]string{}
+	}
+	if current, ok := s.jobs.Get(s.nodeProbes.jobs[targetNode.ID]); ok && current.Status == jobRunning {
+		s.nodeProbes.Unlock()
+		c.JSON(202, gin.H{"job": current})
+		return
+	}
+	jobID := nodeTestJobID(targetNode.ID) + ":pool:" + randomHex(6)
+	s.nodeProbes.jobs[targetNode.ID] = jobID
+	j := s.jobs.StartWith(jobSpec{ID: jobID, Kind: "action", Title: "批量实测优选池「" + pool.Name + "」", Owner: actor, Trace: ht.ID, CancelMsg: "优选池批量实测已取消"}, func(runCtx context.Context, job JobRun) (map[string]any, error) {
+		runCtx = context.WithValue(runCtx, nodeProbeExecutionKey{}, executor)
+		runCtx = context.WithValue(withTrace(runCtx, ht.ID), httpTraceKey{}, ht)
+		runCtx = context.WithValue(runCtx, jobCtxKey{}, &job)
+		s.state.RLock()
+		defer s.state.RUnlock()
+		results := make(map[string]nodeTestResult, len(targets))
+		passed, failed, unknown := 0, 0, 0
+		for i, cd := range targets {
+			if runCtx.Err() != nil {
+				break
+			}
+			job.Step(fmt.Sprintf("正在实测候选 %d/%d（%s）", i+1, len(targets), formatEdgeAddrPort(cd.Addr, cd.Port)))
+			r, err := s.probeEdgeCandidate(withEdgeProbeBypassCooldown(runCtx), targetNode, cd, actor, job)
+			if r.Why == "" && err != nil {
+				r.Why = safeCheckOutput(err.Error())
+			}
+			switch r.Status {
+			case "passed":
+				passed++
+			case "failed":
+				failed++
+			default:
+				unknown++
+			}
+			results[cd.Code] = r
+		}
+		var matErr error
+		if runCtx.Err() == nil {
+			job.Step("正在汇总探活评分并评估自动转灰度")
+			matErr = s.MaterializeEdgeScores(runCtx, time.Now().UTC())
+		}
+		s.notifyConsole("gate", itoa(targetNode.GateID))
+		return map[string]any{
+			"status": 200,
+			"body": map[string]any{
+				"pool_id":      poolID,
+				"node_id":      targetNode.ID,
+				"total":        len(targets),
+				"passed":       passed,
+				"failed":       failed,
+				"unknown":      unknown,
+				"edge_results": results,
+			},
+		}, errors.Join(matErr, runCtx.Err())
 	})
 	s.nodeProbes.Unlock()
 	c.JSON(202, gin.H{"job": j})

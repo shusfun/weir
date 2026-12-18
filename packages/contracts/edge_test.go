@@ -145,6 +145,59 @@ func TestNormalizeEdgeAddrAndVantage(t *testing.T) {
 	}
 }
 
+func TestParseEdgeAddrPortAndFeedFormat(t *testing.T) {
+	if !ValidEdgeCandidatePort(0) || !ValidEdgeCandidatePort(443) || !ValidEdgeCandidatePort(65535) {
+		t.Fatal("expected valid edge candidate ports 0, 443, 65535")
+	}
+	if ValidEdgeCandidatePort(-1) || ValidEdgeCandidatePort(65536) {
+		t.Fatal("expected invalid edge candidate ports -1 and 65536")
+	}
+
+	good := []struct {
+		raw      string
+		wantAddr string
+		wantPort int
+	}{
+		{" 104.16.0.1 ", "104.16.0.1", 0},
+		{"104.16.0.1:443", "104.16.0.1", 443},
+		{"EDGE.Example.TEST:2053", "edge.example.test", 2053},
+		{"[2606:4700:4700::1111]", "2606:4700:4700::1111", 0},
+		{"[2606:4700:4700::1111]:8443", "2606:4700:4700::1111", 8443},
+		{"2606:4700:4700::1111", "2606:4700:4700::1111", 0},
+		{"::ffff:104.16.0.2", "104.16.0.2", 0},
+		{"[::ffff:104.16.0.2]:2083", "104.16.0.2", 2083},
+	}
+	for _, tc := range good {
+		addr, port, ok := ParseEdgeAddrPort(tc.raw)
+		if !ok || addr != tc.wantAddr || port != tc.wantPort {
+			t.Errorf("ParseEdgeAddrPort(%q) = (%q, %d, %v), want (%q, %d, true)", tc.raw, addr, port, ok, tc.wantAddr, tc.wantPort)
+		}
+	}
+
+	bad := []string{
+		"", "   ", "127.0.0.1:443", "10.0.0.1", "[::1]:443",
+		"104.16.0.1:0", "104.16.0.1:65536", "104.16.0.1:-1", "104.16.0.1:+443", "104.16.0.1:abc",
+		"[2606:4700::1]:0", "[2606:4700::1]8443", "[example.com]:443",
+		"https://104.16.0.1:443", "104.16.0.1:443/ws", "user@104.16.0.1:443",
+	}
+	for _, raw := range bad {
+		if addr, port, ok := ParseEdgeAddrPort(raw); ok {
+			t.Errorf("ParseEdgeAddrPort(%q) = (%q, %d, true), want false", raw, addr, port)
+		}
+	}
+
+	for _, f := range []EdgeFeedFormat{EdgeFeedFormatAuto, EdgeFeedFormatText, EdgeFeedFormatCFSTCSV, EdgeFeedFormatJSON} {
+		if !ValidEdgeFeedFormat(f) {
+			t.Errorf("expected format %q to be valid", f)
+		}
+	}
+	for _, f := range []EdgeFeedFormat{"", "csv", "yaml"} {
+		if ValidEdgeFeedFormat(f) {
+			t.Errorf("expected format %q to be invalid", f)
+		}
+	}
+}
+
 func TestHasSpareActiveForNodesAndRetire(t *testing.T) {
 	cases := []struct {
 		name   string

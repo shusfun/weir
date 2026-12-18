@@ -117,6 +117,18 @@ func (f EdgeCandidateFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Valu
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeCandidateMutation", m)
 }
 
+// The EdgeFeedFunc type is an adapter to allow the use of ordinary
+// function as EdgeFeed mutator.
+type EdgeFeedFunc func(context.Context, *ent.EdgeFeedMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeFeedFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeFeedMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeFeedMutation", m)
+}
+
 // The EdgeObsRollupFunc type is an adapter to allow the use of ordinary
 // function as EdgeObsRollup mutator.
 type EdgeObsRollupFunc func(context.Context, *ent.EdgeObsRollupMutation) (ent.Value, error)

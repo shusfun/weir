@@ -16,6 +16,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
+	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/subscription"
 )
 
@@ -290,6 +291,9 @@ func (s *Server) nodeCatalog(ctx context.Context, subject *ent.User, all bool) (
 		if !clientAuthorizableNode(n) {
 			continue
 		}
+		if n.AdminOnly && (subject == nil || subject.Role != user.RoleAdmin) {
+			continue
+		}
 		authorized := subject != nil && (subject.AllNodes || containsInt(subject.NodeIds, n.ID))
 		if !all && !authorized {
 			continue
@@ -488,9 +492,13 @@ func (s *Server) putCatalogGrants(c *gin.Context) {
 				return e
 			}
 			defer tx.Rollback()
-			native, e = s.normalizeClientNodeIDs(ctx, tx.Client(), native)
-			if e != nil {
-				return e
+			if u.Role == user.RoleAdmin {
+				native = []int{}
+			} else {
+				native, e = s.normalizeClientNodeIDs(ctx, tx.Client(), native)
+				if e != nil {
+					return e
+				}
 			}
 			if e = tx.User.UpdateOneID(u.ID).SetAllNodes(u.Role == "admin").SetNodeIds(native).Exec(ctx); e != nil {
 				return e

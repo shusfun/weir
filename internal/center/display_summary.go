@@ -156,6 +156,8 @@ func nodeShortTransportTag(n *ent.Node) string {
 		return "Trojan-gRPC"
 	case n.Network == "xhttp":
 		return "XHTTP"
+	case n.Network == "httpupgrade":
+		return "HTTPUpgrade"
 	case n.Network == "grpc":
 		return "gRPC"
 	case n.Network == "ws":

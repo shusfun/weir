@@ -69,6 +69,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
   const initialCdnHost = String(node.settings?.cdn_host ?? "");
 
   const [name, setName] = useState(node.name);
+  const [adminOnly, setAdminOnly] = useState(Boolean(node.admin_only));
   const [tags, setTags] = useState<string[]>(node.tags ?? []);
   const [port, setPort] = useState(node.port != null ? String(node.port) : "");
   const [exitId, setExitId] = useState<number | undefined>(node.exit_id);
@@ -173,6 +174,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
             }
           : {
               name: name.trim(),
+              admin_only: adminOnly,
               tags,
               port: Number(port),
               settings: nextSettings,
@@ -189,6 +191,7 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
         invalid_reality_target: "target",
         reality_probe_failed: "target",
         invalid_name: "name",
+        admin_only_node_forbidden: "name",
         invalid_node_tags: "tags",
         node_role_immutable: "name",
         invalid_port: "port",
@@ -219,11 +222,15 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
       },
     },
   );
-  const guard = useFormGuard({ name, tags, port, exitId, exit, settings, target, edgeMode, edgePoolId, cdnHost }, close, save.busy);
+  const guard = useFormGuard({ name, adminOnly, tags, port, exitId, exit, settings, target, edgeMode, edgePoolId, cdnHost }, close, save.busy);
   useConsoleContext({
     object: { type: "node", id: node.id, name: nodeTitle(node) },
     dialog: { title: "编辑节点" },
-    form: [field("name", "节点名称", name), ...(tags.length > 0 ? [field("tags", "用途标签", tags.join("、"))] : [])],
+    form: [
+      field("name", "节点名称", name),
+      ...(!relay && adminOnly ? [field("admin_only", "可见范围", "仅管理员")] : []),
+      ...(tags.length > 0 ? [field("tags", "用途标签", tags.join("、"))] : []),
+    ],
   });
 
   const cdnInvalid = !relay && cdnActive && (!edgePoolId || !cdnHost.trim());
@@ -294,6 +301,16 @@ export function NodeEdit({ node, nodes, close }: { node: NodeItem; nodes: NodeIt
               </>
             )}
             <NodeTagsField value={tags} onChange={setTags} disabled={save.busy} />
+            {!relay && (
+              <SwitchField
+                placement="end"
+                label="仅管理员可见"
+                description="开启后仅管理员可使用与测试，所有普通用户（含全部节点用户）不可见也不分配凭据。"
+                disabled={save.busy}
+                checked={adminOnly}
+                onCheckedChange={setAdminOnly}
+              />
+            )}
           </FormSection>
 
           <FormSection title="CF CDN 优选接入">

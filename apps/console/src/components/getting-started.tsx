@@ -150,7 +150,7 @@ export function GettingStarted({
       label: "添加并实测第一个节点",
       detail: hasAnyNode && !hasTestedNode
         ? "已创建节点，请前往节点详情完成一次实测以验证端口与链路可用（可选开启 CF 优选）。"
-        : "确认公网地址并选择协议方案（VLESS/VMess/Trojan + WS/XHTTP/gRPC + TLS 可选开启 CF 优选）。",
+        : "确认公网地址并选择协议方案（VLESS/VMess/Trojan + WS/HTTPUpgrade/XHTTP/gRPC + TLS 可选开启 CF 优选）。",
       autoDone: autoChecks.node,
       manualDone: persisted.has("node"),
       done: autoChecks.node || persisted.has("node"),

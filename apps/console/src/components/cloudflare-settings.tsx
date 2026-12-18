@@ -92,6 +92,12 @@ export interface CloudflareSettings {
   stale_records_count?: number | null;
   stale_records?: CloudflareStaleRecord[] | null;
   last_error?: string | null;
+  origin_rules?: {
+    status?: string | null;
+    count?: number | null;
+    synced_at?: string | null;
+    error?: string | null;
+  } | null;
 }
 
 export function countCloudflareStaleRecords(value: CloudflareSettings): number {
@@ -218,6 +224,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
   const dirty = draft.changed;
 
   const [testOutcome, setTestOutcome] = useState<{ tone: "ok" | "warn" | "bad"; text: string; zones?: CloudflareZoneOption[] } | null>(null);
+  const [originRulesError, setOriginRulesError] = useState<string | null>(null);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
   const [migrateJobId, setMigrateJobId] = useState<string | null>(null);
   const [migrateError, setMigrateError] = useState<string | null>(null);
@@ -294,6 +301,69 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
       : testOutcome?.tone === "bad"
         ? "error"
         : "idle";
+
+  const originRulesInfo = value.origin_rules ?? null;
+  const originRulesStatusRaw = (originRulesInfo?.status ?? "").trim().toLowerCase();
+  const originRulesBadge: { label: string; tone: "ok" | "warn" | "bad" | "neutral"; lamp: "ok" | "warn" | "bad" | "unknown" } =
+    originRulesStatusRaw === "ok"
+      ? { label: "已同步", tone: "ok", lamp: "ok" }
+      : originRulesStatusRaw === "permission_missing"
+        ? { label: "缺少权限", tone: "warn", lamp: "warn" }
+        : originRulesStatusRaw === "error"
+          ? { label: "同步失败", tone: "bad", lamp: "bad" }
+          : { label: "未知", tone: "neutral", lamp: "unknown" };
+  const originRulesCount =
+    typeof originRulesInfo?.count === "number" && Number.isFinite(originRulesInfo.count)
+      ? Math.max(0, Math.trunc(originRulesInfo.count))
+      : null;
+  const originRulesState: ActionState = isBusy("origin-rules")
+    ? "busy"
+    : originRulesStatusRaw === "ok" && !originRulesError
+      ? "ok"
+      : originRulesError || originRulesStatusRaw === "error"
+        ? "error"
+        : "idle";
+
+  const handleSyncOriginRules = async () => {
+    setOriginRulesError(null);
+    let captured = "";
+    const ok = await run(
+      "origin-rules",
+      async (track) => {
+        try {
+          const res = (await api("/admin/settings/cloudflare/origin-rules/sync", "POST", {}, track)) as {
+            ok?: boolean;
+            managed_rules?: number;
+            preserved_custom?: number;
+            synced_at?: string;
+          };
+          const managedCount = typeof res?.managed_rules === "number" ? res.managed_rules : null;
+          const preservedCount = typeof res?.preserved_custom === "number" && res.preserved_custom > 0 ? res.preserved_custom : 0;
+          toast("Cloudflare Origin Rules 已同步", {
+            tone: "ok",
+            description:
+              managedCount !== null
+                ? `已同步 ${managedCount} 条 443 回源规则${preservedCount > 0 ? `（已保留 ${preservedCount} 条用户自定义规则）` : "（已保留用户原有规则）"}。`
+                : "443 回源规则已同步完成。",
+          });
+          await refreshRelated();
+          return res;
+        } catch (err) {
+          captured = err instanceof Error ? err.message : String(err);
+          await client.invalidateQueries({ queryKey: ["cloudflare-settings"] });
+          throw err;
+        }
+      },
+      undefined,
+      {
+        fail: "同步 Cloudflare Origin Rules 失败",
+        wait: { label: "正在同步 Cloudflare Origin Rules（443 回源端口改写）", max: 20 },
+      },
+    );
+    if (!ok && captured) {
+      setOriginRulesError(captured);
+    }
+  };
 
   const handleTestClick = async () => {
     setTestOutcome(null);
@@ -512,7 +582,7 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
   return (
     <div className="stack">
       <Notice tone="info">
-        最小权限要求：请在 Cloudflare 控制台创建仅限目标域名的自定义 API Token，只需授予 <strong>Zone:DNS:Edit</strong> 与 <strong>Zone:Read</strong>；每台 VPS 使用一级子域名与独立 DNS-01 精确证书，兼容 Cloudflare 免费版 Universal SSL。
+        最小权限要求：请在 Cloudflare 控制台创建仅限目标域名的自定义 API Token，只需授予 <strong>Zone:DNS:Edit</strong> 与 <strong>Zone:Read</strong>；每台 VPS 使用一级子域名与独立 DNS-01 精确证书，兼容 Cloudflare 免费版 Universal SSL。若需在客户端通过 <strong>443 端口</strong>接入且 VPS 仅开放非特权回源端口（2053/8443 等），请额外授予 <strong>Zone:Origin Rules:Edit</strong>。
       </Notice>
 
       {value.last_error && (
@@ -583,7 +653,54 @@ function CloudflareSettingsForm({ value, refetch }: { value: CloudflareSettings;
             </Badge>
           </div>
         </InsetRow>
+
+        <InsetRow className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="text-body">Cloudflare Origin Rules（443 端口解锁）</strong>
+              <Badge variant="status" tone={originRulesBadge.tone}>
+                <StatusLamp size="sm" tone={originRulesBadge.lamp} />
+                {originRulesBadge.label}
+              </Badge>
+              <Badge variant="soft" tone="neutral" className="tabular-nums">
+                {originRulesCount === null ? "规则数未知" : `${originRulesCount} 条规则`}
+              </Badge>
+            </div>
+            <small className="block text-[var(--weir-ink-3)]">
+              按托管主机名将 Cloudflare 443 回源重写为对应节点 CF 支持端口（自动保留非 Weir 既有规则）；最近同步：
+              {originRulesInfo?.synced_at ? date(originRulesInfo.synced_at) : "未知"}
+            </small>
+            {(originRulesError || originRulesInfo?.error || originRulesStatusRaw === "permission_missing") && (
+              <small
+                className={
+                  "block " +
+                  (originRulesStatusRaw === "permission_missing"
+                    ? "text-[var(--weir-warn-ink)]"
+                    : "text-[var(--weir-bad-ink)]")
+                }
+              >
+                {originRulesError ||
+                  originRulesInfo?.error ||
+                  "API Token 缺少 Zone:Origin Rules:Edit 权限，未影响现有 DNS 托管。"}
+              </small>
+            )}
+          </div>
+          <ActionButton
+            type="button"
+            size="sm"
+            variant="outline"
+            className="self-start shrink-0 sm:self-center"
+            state={originRulesState}
+            busyText="正在同步…"
+            disabled={save.busy || isBusy() || !value.enabled || !value.token_set || !value.zone_id}
+            onClick={() => void handleSyncOriginRules()}
+          >
+            同步 Origin Rules
+          </ActionButton>
+        </InsetRow>
       </InsetRows>
+
+      <ActionsWait wait={waitFor("origin-rules")} />
 
       {(migrationPending || latestMigrateJob) && (
         <div className="stack rounded-[var(--weir-radius)] border border-[var(--weir-line)] bg-[var(--weir-well)] p-[var(--weir-space-4)]">

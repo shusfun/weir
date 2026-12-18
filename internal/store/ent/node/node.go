@@ -43,6 +43,8 @@ const (
 	FieldEdgeMode = "edge_mode"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
+	// FieldAdminOnly holds the string denoting the admin_only field in the database.
+	FieldAdminOnly = "admin_only"
 	// FieldTags holds the string denoting the tags field in the database.
 	FieldTags = "tags"
 	// FieldExitID holds the string denoting the exit_id field in the database.
@@ -79,6 +81,7 @@ var Columns = []string{
 	FieldEdgePoolID,
 	FieldEdgeMode,
 	FieldEnabled,
+	FieldAdminOnly,
 	FieldTags,
 	FieldExitID,
 	FieldCreatedAt,
@@ -119,6 +122,8 @@ var (
 	EdgeModeValidator func(string) error
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
 	DefaultEnabled bool
+	// DefaultAdminOnly holds the default value on creation for the "admin_only" field.
+	DefaultAdminOnly bool
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 )
@@ -220,6 +225,11 @@ func ByEdgeMode(opts ...sql.OrderTermOption) OrderOption {
 // ByEnabled orders the results by the enabled field.
 func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByAdminOnly orders the results by the admin_only field.
+func ByAdminOnly(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAdminOnly, opts...).ToFunc()
 }
 
 // ByExitID orders the results by the exit_id field.

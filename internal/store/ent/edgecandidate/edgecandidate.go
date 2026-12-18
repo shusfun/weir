@@ -20,12 +20,16 @@ const (
 	FieldCode = "code"
 	// FieldAddr holds the string denoting the addr field in the database.
 	FieldAddr = "addr"
+	// FieldPort holds the string denoting the port field in the database.
+	FieldPort = "port"
 	// FieldLabel holds the string denoting the label field in the database.
 	FieldLabel = "label"
 	// FieldState holds the string denoting the state field in the database.
 	FieldState = "state"
 	// FieldSource holds the string denoting the source field in the database.
 	FieldSource = "source"
+	// FieldFeedID holds the string denoting the feed_id field in the database.
+	FieldFeedID = "feed_id"
 	// FieldColoHint holds the string denoting the colo_hint field in the database.
 	FieldColoHint = "colo_hint"
 	// FieldPriority holds the string denoting the priority field in the database.
@@ -34,6 +38,8 @@ const (
 	FieldQuarantineCount = "quarantine_count"
 	// FieldLastStateAt holds the string denoting the last_state_at field in the database.
 	FieldLastStateAt = "last_state_at"
+	// FieldLastSeenAt holds the string denoting the last_seen_at field in the database.
+	FieldLastSeenAt = "last_seen_at"
 	// FieldStateReason holds the string denoting the state_reason field in the database.
 	FieldStateReason = "state_reason"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
@@ -50,13 +56,16 @@ var Columns = []string{
 	FieldPoolID,
 	FieldCode,
 	FieldAddr,
+	FieldPort,
 	FieldLabel,
 	FieldState,
 	FieldSource,
+	FieldFeedID,
 	FieldColoHint,
 	FieldPriority,
 	FieldQuarantineCount,
 	FieldLastStateAt,
+	FieldLastSeenAt,
 	FieldStateReason,
 	FieldCreatedAt,
 	FieldUpdatedAt,
@@ -77,6 +86,8 @@ var (
 	CodeValidator func(string) error
 	// AddrValidator is a validator for the "addr" field. It is called by the builders before save.
 	AddrValidator func(string) error
+	// DefaultPort holds the default value on creation for the "port" field.
+	DefaultPort int
 	// DefaultLabel holds the default value on creation for the "label" field.
 	DefaultLabel string
 	// LabelValidator is a validator for the "label" field. It is called by the builders before save.
@@ -157,6 +168,11 @@ func ByAddr(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAddr, opts...).ToFunc()
 }
 
+// ByPort orders the results by the port field.
+func ByPort(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPort, opts...).ToFunc()
+}
+
 // ByLabel orders the results by the label field.
 func ByLabel(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLabel, opts...).ToFunc()
@@ -170,6 +186,11 @@ func ByState(opts ...sql.OrderTermOption) OrderOption {
 // BySource orders the results by the source field.
 func BySource(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSource, opts...).ToFunc()
+}
+
+// ByFeedID orders the results by the feed_id field.
+func ByFeedID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFeedID, opts...).ToFunc()
 }
 
 // ByColoHint orders the results by the colo_hint field.
@@ -190,6 +211,11 @@ func ByQuarantineCount(opts ...sql.OrderTermOption) OrderOption {
 // ByLastStateAt orders the results by the last_state_at field.
 func ByLastStateAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastStateAt, opts...).ToFunc()
+}
+
+// ByLastSeenAt orders the results by the last_seen_at field.
+func ByLastSeenAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastSeenAt, opts...).ToFunc()
 }
 
 // ByStateReason orders the results by the state_reason field.

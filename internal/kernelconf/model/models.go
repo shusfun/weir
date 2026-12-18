@@ -36,6 +36,8 @@ type Inbound struct {
 	Enabled               bool     `json:"enabled"`
 	WsPath                string   `json:"ws_path"`
 	WsHost                string   `json:"ws_host"`
+	HTTPUpgradePath       string   `json:"httpupgrade_path"`
+	HTTPUpgradeHost       string   `json:"httpupgrade_host"`
 	GrpcServiceName       string   `json:"grpc_service_name"`
 	RealityDest           string   `json:"reality_dest"`
 	RealityServerNames    string   `json:"reality_server_names"`

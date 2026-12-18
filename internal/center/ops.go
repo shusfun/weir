@@ -101,20 +101,7 @@ func (s *Server) listAudit(c *gin.Context) {
 }
 
 func hostRepairAllowed(key, value string) bool {
-	switch key {
-	case "net.ipv4.tcp_congestion_control":
-		return value == "bbr" || value == "cubic"
-	case "net.core.default_qdisc":
-		return value == "fq" || value == "fq_codel"
-	case "net.core.rmem_max", "net.core.wmem_max":
-		return value == "16777216" || value == "8388608"
-	case "dns.resolvers":
-		return value == "public"
-	case "dns.recheck":
-		return value == "read"
-	default:
-		return false
-	}
+	return contracts.HostRepairAllowed(key, value)
 }
 
 func (s *Server) applyHostRepair(ctx context.Context, gateID int, key, value string) (string, error) {

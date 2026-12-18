@@ -1538,3 +1538,205 @@ func TestCloudflareVerifiedAtPreserveOnSaveAndClearOnChange(t *testing.T) {
 		t.Fatalf("expected GET verified_at nil, got %v", view["verified_at"])
 	}
 }
+
+func TestCloudflareOriginRulesSyncLifecycleAndPermissions(t *testing.T) {
+	s, admin, fg := setupGate(t)
+	ctx := t.Context()
+
+	var rulesMu sync.Mutex
+	var currentRules []map[string]any
+	rulesetMissing := true
+	force403 := false
+
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/zones/zone-or/rulesets/phases/http_request_origin/entrypoint":
+			rulesMu.Lock()
+			defer rulesMu.Unlock()
+			if force403 {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`))
+				return
+			}
+			if r.Method == http.MethodGet {
+				if rulesetMissing {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":20210,"message":"ruleset not found"}]}`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": true,
+					"result": map[string]any{
+						"id":    "rs-origin-1",
+						"rules": currentRules,
+					},
+				})
+				return
+			}
+			if r.Method == http.MethodPut {
+				var body struct {
+					Rules []map[string]any `json:"rules"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					w.WriteHeader(400)
+					return
+				}
+				rulesetMissing = false
+				currentRules = body.Rules
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": true,
+					"result": map[string]any{
+						"id":    "rs-origin-1",
+						"rules": currentRules,
+					},
+				})
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(cf.Close)
+	s.cfAPIBase = cf.URL
+
+	token, err := s.Crypto.Encrypt("cf-origin-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveCFAccount(ctx, cfAccount{
+		Enabled:  true,
+		Token:    token,
+		ZoneID:   "zone-or",
+		ZoneName: "example.test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 普通用户无权同步 Origin Rules
+	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "or-user@example.test", "password": "Passw0rd"}, 200)
+	ordinary := login(t, s, "or-user@example.test", "Passw0rd")
+	ordinary.router = admin.router
+	mustJSON(t, ordinary, "POST", "/api/v1/admin/settings/cloudflare/origin-rules/sync", nil, 403)
+
+	// 未同步前 origin_rules.status 必须为 unknown 且 count 为 nil
+	initView := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)
+	orInit := initView["origin_rules"].(map[string]any)
+	if orInit["status"] != "unknown" || orInit["count"] != nil {
+		t.Fatalf("expected unknown/nil origin_rules initially, got %v", orInit)
+	}
+
+	// 建立 CF 节点（端口 2053，cdn_host=n1.example.test）
+	pool := s.Store.Ent.EdgePool.Create().SetName("or-pool").SaveX(ctx)
+	cert := s.Store.Ent.Certificate.Create().SetName("n1-cert").SetDomain("n1.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)
+	n1 := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":      int(fg.id),
+		"preset":       "vless-ws-tls",
+		"cert_id":      cert.ID,
+		"port":         2053,
+		"name":         "OR-N1",
+		"skip_probe":   true,
+		"edge_mode":    "edge+direct",
+		"edge_pool_id": pool.ID,
+		"settings":     map[string]any{"cdn_host": "n1.example.test", "ws_path": "/ws1"},
+	}, 200)
+
+	// 1. 首次 404 自动 PUT 创建 entrypoint ruleset
+	sync1 := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/origin-rules/sync", nil, 200)
+	if sync1["ok"] != true || sync1["managed_rules"] != float64(1) {
+		t.Fatalf("sync1 unexpected: %v", sync1)
+	}
+	if len(currentRules) != 1 || !strings.HasPrefix(currentRules[0]["ref"].(string), weirOriginRuleRefPrefix) {
+		t.Fatalf("expected 1 weir-origin rule, got %+v", currentRules)
+	}
+	ap := currentRules[0]["action_parameters"].(map[string]any)["origin"].(map[string]any)
+	if ap["port"] != float64(2053) || !strings.Contains(currentRules[0]["expression"].(string), "n1.example.test") {
+		t.Fatalf("unexpected origin rule payload: %+v", currentRules[0])
+	}
+
+	// 2. 在 zone 已有用户自定义规则（含只读 version/last_updated 字段）和过期 weir-origin-* 规则时，完整保留用户规则
+	rulesMu.Lock()
+	currentRules = []map[string]any{
+		{
+			"id":           "custom-rule-1",
+			"ref":          "user-custom-rule",
+			"expression":   `(http.host eq "other.example.test")`,
+			"action":       "route",
+			"version":      "1",
+			"last_updated": "2026-01-01T00:00:00Z",
+			"enabled":      true,
+		},
+		{
+			"id":         "stale-weir-1",
+			"ref":        "weir-origin-deadbeef00001111",
+			"expression": `(http.host eq "removed.example.test")`,
+			"action":     "route",
+		},
+	}
+	rulesMu.Unlock()
+
+	sync2 := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/origin-rules/sync", nil, 200)
+	if sync2["preserved_custom"] != float64(1) || sync2["managed_rules"] != float64(1) {
+		t.Fatalf("sync2 unexpected: %v", sync2)
+	}
+	if len(currentRules) != 2 || currentRules[0]["ref"] != "user-custom-rule" {
+		t.Fatalf("expected user custom rule preserved, got %+v", currentRules)
+	}
+	if _, hasVer := currentRules[0]["version"]; hasVer {
+		t.Fatalf("expected read-only version stripped from cloned user rule: %+v", currentRules[0])
+	}
+
+	// 3. 同域名冲突不同端口返回 409 cf_origin_rule_port_conflict
+	n2 := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
+		"gate_id":      int(fg.id),
+		"preset":       "vless-ws-tls",
+		"cert_id":      cert.ID,
+		"port":         2083,
+		"name":         "OR-N2-CONFLICT",
+		"skip_probe":   true,
+		"edge_mode":    "edge",
+		"edge_pool_id": pool.ID,
+		"settings":     map[string]any{"cdn_host": "n1.example.test", "ws_path": "/ws2"},
+	}, 200)
+	conflictOut := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/origin-rules/sync", nil, 409)
+	if errMap(conflictOut)["code"] != "cf_origin_rule_port_conflict" {
+		t.Fatalf("expected cf_origin_rule_port_conflict, got %v", conflictOut)
+	}
+	mustJSON(t, admin, "DELETE", "/api/v1/admin/nodes/"+itoa(int(n2["id"].(float64))), nil, 204)
+
+	// 4. Token 缺少权限返回 403 并落盘 permission_missing
+	rulesMu.Lock()
+	force403 = true
+	rulesMu.Unlock()
+	permOut := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/origin-rules/sync", nil, 403)
+	if errMap(permOut)["code"] != "cf_origin_rules_permission_required" {
+		t.Fatalf("expected cf_origin_rules_permission_required, got %v", permOut)
+	}
+	after403 := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)["origin_rules"].(map[string]any)
+	if after403["status"] != "permission_missing" || after403["error"] == "" {
+		t.Fatalf("expected permission_missing state, got %v", after403)
+	}
+
+	// 5. 停用节点后恢复同步：删除全部 weir-origin-* 规则但保留 user-custom-rule
+	rulesMu.Lock()
+	force403 = false
+	rulesMu.Unlock()
+	mustJSON(t, admin, "DELETE", "/api/v1/admin/nodes/"+itoa(int(n1["id"].(float64))), nil, 204)
+	sync3 := mustJSON(t, admin, "POST", "/api/v1/admin/settings/cloudflare/origin-rules/sync", nil, 200)
+	if sync3["managed_rules"] != float64(0) || sync3["preserved_custom"] != float64(1) {
+		t.Fatalf("sync3 unexpected: %v", sync3)
+	}
+	if len(currentRules) != 1 || currentRules[0]["ref"] != "user-custom-rule" {
+		t.Fatalf("expected only user custom rule remaining, got %+v", currentRules)
+	}
+
+	// 6. 变更 ZoneID 后重置陈旧 Origin Rules 状态，不能沿用旧 Zone 的已同步记录
+	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/cloudflare", map[string]any{
+		"enabled":          true,
+		"zone_id":          "zone-or-2",
+		"zone_name":        "example.test",
+		"subdomain_prefix": "",
+	}, 200)
+	afterZoneChange := mustJSON(t, admin, "GET", "/api/v1/admin/settings/cloudflare", nil, 200)["origin_rules"].(map[string]any)
+	if afterZoneChange["status"] != "unknown" || afterZoneChange["count"] != nil || afterZoneChange["synced_at"] != nil || afterZoneChange["error"] != "" {
+		t.Fatalf("expected origin_rules reset after zone change, got %v", afterZoneChange)
+	}
+}

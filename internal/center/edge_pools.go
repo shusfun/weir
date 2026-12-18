@@ -20,6 +20,7 @@ import (
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/edgefeed"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/packages/contracts"
@@ -62,6 +63,13 @@ func (s *Server) edgePoolRoutes(admin *gin.RouterGroup) {
 	admin.PATCH("/edge-pools/:id/candidates/:code", s.updateEdgeCandidate)
 	admin.DELETE("/edge-pools/:id/candidates/:code", s.deleteEdgeCandidate)
 	admin.POST("/edge-pools/:id/candidates/:code/transition", s.transitionEdgeCandidate)
+	admin.POST("/edge-pools/:id/candidates/import", s.importEdgeCandidates)
+	admin.POST("/edge-pools/:id/probe", s.startEdgePoolProbe)
+	admin.GET("/edge-pools/:id/feeds", s.listEdgeFeeds)
+	admin.POST("/edge-pools/:id/feeds", s.createEdgeFeed)
+	admin.PATCH("/edge-pools/:id/feeds/:feed_id", s.updateEdgeFeed)
+	admin.DELETE("/edge-pools/:id/feeds/:feed_id", s.deleteEdgeFeed)
+	admin.POST("/edge-pools/:id/feeds/:feed_id/sync", s.syncEdgeFeedNow)
 	admin.GET("/edge-pools/:id/scores", s.listEdgeScores)
 }
 
@@ -74,6 +82,7 @@ func edgePoolPolicyFromEnt(p *ent.EdgePool) contracts.EdgePoolPolicy {
 		ExploreRatioPct: p.ExploreRatioPct,
 		MinUsers:        p.MinUsers,
 		MinGoodputBps:   p.MinGoodputBps,
+		AutoAdoptProbed: p.AutoAdoptProbed,
 		AutoPromote:     p.AutoPromote,
 		AutoQuarantine:  p.AutoQuarantine,
 	}
@@ -85,14 +94,17 @@ func edgeCandidateDTO(c *ent.EdgeCandidate) contracts.EdgeCandidateDTO {
 		PoolID:          c.PoolID,
 		Code:            c.Code,
 		Addr:            c.Addr,
+		Port:            c.Port,
 		Label:           c.Label,
 		State:           contracts.EdgeCandidateState(c.State),
 		Source:          c.Source,
+		FeedID:          c.FeedID,
 		ColoHint:        c.ColoHint,
 		Priority:        c.Priority,
 		QuarantineCount: c.QuarantineCount,
 		RecommendRetire: contracts.ShouldRecommendRetire(c.QuarantineCount),
 		LastStateAt:     c.LastStateAt,
+		LastSeenAt:      c.LastSeenAt,
 		StateReason:     c.StateReason,
 		CreatedAt:       c.CreatedAt,
 	}
@@ -159,6 +171,7 @@ func (s *Server) buildEdgePoolViews(ctx context.Context, db *ent.Client, pools [
 			"explore_ratio_pct": policy.ExploreRatioPct,
 			"min_users":         policy.MinUsers,
 			"min_goodput_bps":   policy.MinGoodputBps,
+			"auto_adopt_probed": policy.AutoAdoptProbed,
 			"auto_promote":      policy.AutoPromote,
 			"auto_quarantine":   policy.AutoQuarantine,
 			"policy":            policy,
@@ -221,6 +234,34 @@ func validEdgeCandidateAddr(raw string) (string, bool) {
 	return norm, norm != ""
 }
 
+func formatEdgeAddrPort(addr string, port int) string {
+	if port <= 0 {
+		return addr
+	}
+	return net.JoinHostPort(addr, strconv.Itoa(port))
+}
+
+// resolveCandidateAddrPort 统一解析并校验候选地址与端口：支持 addr 或 addr:port，显式 port 与 addr 内端口冲突时返回 invalid_edge_candidate_port。
+func resolveCandidateAddrPort(rawAddr string, explicitPort *int) (addr string, port int, errCode string) {
+	parsedAddr, parsedPort, ok := contracts.ParseEdgeAddrPort(rawAddr)
+	if !ok {
+		return "", 0, "invalid_edge_candidate_addr"
+	}
+	if explicitPort != nil {
+		if !contracts.ValidEdgeCandidatePort(*explicitPort) {
+			return "", 0, "invalid_edge_candidate_port"
+		}
+		if parsedPort > 0 && *explicitPort > 0 && *explicitPort != parsedPort {
+			return "", 0, "invalid_edge_candidate_port"
+		}
+		if *explicitPort > 0 {
+			return parsedAddr, *explicitPort, ""
+		}
+		return parsedAddr, parsedPort, ""
+	}
+	return parsedAddr, parsedPort, ""
+}
+
 func generateEdgeCandidateCode(ctx context.Context, tx *ent.Tx, poolID int) (string, error) {
 	for attempt := 0; attempt < 32; attempt++ {
 		var buf [4]byte
@@ -242,6 +283,7 @@ func generateEdgeCandidateCode(ctx context.Context, tx *ent.Tx, poolID int) (str
 type edgeCandidateInput struct {
 	Code     string `json:"code"`
 	Addr     string `json:"addr"`
+	Port     *int   `json:"port"`
 	Label    string `json:"label"`
 	State    string `json:"state"`
 	Source   string `json:"source"`
@@ -257,6 +299,7 @@ type edgePoolRequest struct {
 	ExploreRatioPct *int                  `json:"explore_ratio_pct"`
 	MinUsers        *int                  `json:"min_users"`
 	MinGoodputBps   *int64                `json:"min_goodput_bps"`
+	AutoAdoptProbed *bool                 `json:"auto_adopt_probed"`
 	AutoPromote     *bool                 `json:"auto_promote"`
 	AutoQuarantine  *bool                 `json:"auto_quarantine"`
 	Candidates      *[]edgeCandidateInput `json:"candidates"`
@@ -274,6 +317,9 @@ func applyPoolPolicyPatch(base contracts.EdgePoolPolicy, req edgePoolRequest) (c
 	}
 	if req.MinGoodputBps != nil {
 		base.MinGoodputBps = *req.MinGoodputBps
+	}
+	if req.AutoAdoptProbed != nil {
+		base.AutoAdoptProbed = *req.AutoAdoptProbed
 	}
 	if req.AutoPromote != nil {
 		base.AutoPromote = *req.AutoPromote
@@ -330,6 +376,7 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 				SetExploreRatioPct(policy.ExploreRatioPct).
 				SetMinUsers(policy.MinUsers).
 				SetMinGoodputBps(policy.MinGoodputBps).
+				SetAutoAdoptProbed(policy.AutoAdoptProbed).
 				SetAutoPromote(policy.AutoPromote).
 				SetAutoQuarantine(policy.AutoQuarantine).
 				Save(ctx)
@@ -337,20 +384,25 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 				return err
 			}
 			if req.Candidates != nil {
-				seenAddr := make(map[string]bool, len(*req.Candidates))
+				type candAddrPortKey struct {
+					addr string
+					port int
+				}
+				seenAddr := make(map[candAddrPortKey]bool, len(*req.Candidates))
 				seenCode := make(map[string]bool, len(*req.Candidates))
 				now := time.Now().UTC()
 				for _, in := range *req.Candidates {
-					addr, ok := validEdgeCandidateAddr(in.Addr)
-					if !ok {
-						status, errCode = 400, "invalid_edge_candidate_addr"
+					addr, port, parseCode := resolveCandidateAddrPort(in.Addr, in.Port)
+					if parseCode != "" {
+						status, errCode = 400, parseCode
 						return errors.New(errCode)
 					}
-					if seenAddr[addr] {
+					apKey := candAddrPortKey{addr: addr, port: port}
+					if seenAddr[apKey] {
 						status, errCode = 409, "duplicate_edge_candidate_addr"
 						return errEdgeCandidateConflict
 					}
-					seenAddr[addr] = true
+					seenAddr[apKey] = true
 					code := strings.ToLower(strings.TrimSpace(in.Code))
 					if code != "" {
 						if !edgeCodePattern.MatchString(code) {
@@ -370,7 +422,7 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 					seenCode[code] = true
 					label := strings.TrimSpace(in.Label)
 					if label == "" {
-						label = addr
+						label = formatEdgeAddrPort(addr, port)
 					}
 					st := contracts.EdgeCandidateProposed
 					if strings.TrimSpace(in.State) != "" {
@@ -388,6 +440,7 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 						SetPoolID(created.ID).
 						SetCode(code).
 						SetAddr(addr).
+						SetPort(port).
 						SetLabel(label).
 						SetState(edgecandidate.State(st)).
 						SetSource(src).
@@ -441,6 +494,7 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 			SetExploreRatioPct(policy.ExploreRatioPct).
 			SetMinUsers(policy.MinUsers).
 			SetMinGoodputBps(policy.MinGoodputBps).
+			SetAutoAdoptProbed(policy.AutoAdoptProbed).
 			SetAutoPromote(policy.AutoPromote).
 			SetAutoQuarantine(policy.AutoQuarantine).
 			AddRevision(1).
@@ -524,6 +578,7 @@ type candidateCreateRequest struct {
 	Revision *int   `json:"revision"`
 	Code     string `json:"code"`
 	Addr     string `json:"addr"`
+	Port     *int   `json:"port"`
 	Label    string `json:"label"`
 	State    string `json:"state"`
 	Source   string `json:"source"`
@@ -541,14 +596,14 @@ func (s *Server) createEdgeCandidate(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	addr, ok := validEdgeCandidateAddr(req.Addr)
-	if !ok {
-		failure(c, 400, "invalid_edge_candidate_addr")
+	addr, port, parseCode := resolveCandidateAddrPort(req.Addr, req.Port)
+	if parseCode != "" {
+		failure(c, 400, parseCode)
 		return
 	}
 	label := strings.TrimSpace(req.Label)
 	if label == "" {
-		label = addr
+		label = formatEdgeAddrPort(addr, port)
 	}
 	st := contracts.EdgeCandidateProposed
 	if strings.TrimSpace(req.State) != "" {
@@ -584,7 +639,7 @@ func (s *Server) createEdgeCandidate(c *gin.Context) {
 			status, errCode = 409, "edge_pool_conflict"
 			return errEdgePoolConflict
 		}
-		if dup, err := tx.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(poolID), edgecandidate.AddrEQ(addr)).Exist(ctx); err != nil {
+		if dup, err := tx.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(poolID), edgecandidate.AddrEQ(addr), edgecandidate.PortEQ(port)).Exist(ctx); err != nil {
 			return err
 		} else if dup {
 			status, errCode = 409, "duplicate_edge_candidate_addr"
@@ -614,6 +669,7 @@ func (s *Server) createEdgeCandidate(c *gin.Context) {
 			SetPoolID(poolID).
 			SetCode(code).
 			SetAddr(addr).
+			SetPort(port).
 			SetLabel(label).
 			SetState(edgecandidate.State(st)).
 			SetSource(src).
@@ -669,6 +725,7 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 	type patchReq struct {
 		Revision *int    `json:"revision"`
 		Addr     *string `json:"addr"`
+		Port     *int    `json:"port"`
 		Label    *string `json:"label"`
 		ColoHint *string `json:"colo_hint"`
 		Priority *int    `json:"priority"`
@@ -678,6 +735,10 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 	var req patchReq
 	if err := json.Unmarshal(rawBytes, &req); err != nil {
 		failure(c, 400, "invalid_request")
+		return
+	}
+	if req.Port != nil && !contracts.ValidEdgeCandidatePort(*req.Port) {
+		failure(c, 400, "invalid_edge_candidate_port")
 		return
 	}
 	ctx := c.Request.Context()
@@ -706,34 +767,40 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 			return err
 		}
 		addr := cand.Addr
+		port := cand.Port
 		if req.Addr != nil {
-			norm, ok := validEdgeCandidateAddr(*req.Addr)
-			if !ok {
-				status, errCode = 400, "invalid_edge_candidate_addr"
+			norm, parsedPort, parseCode := resolveCandidateAddrPort(*req.Addr, req.Port)
+			if parseCode != "" {
+				status, errCode = 400, parseCode
 				return errors.New(errCode)
 			}
-			if norm != cand.Addr {
-				dup, err := tx.EdgeCandidate.Query().
-					Where(edgecandidate.PoolIDEQ(poolID), edgecandidate.AddrEQ(norm), edgecandidate.IDNEQ(cand.ID)).
-					Exist(ctx)
-				if err != nil {
-					return err
-				}
-				if dup {
-					status, errCode = 409, "duplicate_edge_candidate_addr"
-					return errEdgeCandidateConflict
-				}
-			}
 			addr = norm
+			if req.Port != nil || parsedPort > 0 {
+				port = parsedPort
+			}
+		} else if req.Port != nil {
+			port = *req.Port
+		}
+		if addr != cand.Addr || port != cand.Port {
+			dup, err := tx.EdgeCandidate.Query().
+				Where(edgecandidate.PoolIDEQ(poolID), edgecandidate.AddrEQ(addr), edgecandidate.PortEQ(port), edgecandidate.IDNEQ(cand.ID)).
+				Exist(ctx)
+			if err != nil {
+				return err
+			}
+			if dup {
+				status, errCode = 409, "duplicate_edge_candidate_addr"
+				return errEdgeCandidateConflict
+			}
 		}
 		label := cand.Label
 		if req.Label != nil {
 			label = strings.TrimSpace(*req.Label)
 			if label == "" {
-				label = addr
+				label = formatEdgeAddrPort(addr, port)
 			}
 		} else if strings.TrimSpace(label) == "" {
-			label = addr
+			label = formatEdgeAddrPort(addr, port)
 		}
 		coloHint := cand.ColoHint
 		if req.ColoHint != nil {
@@ -757,6 +824,7 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 		}
 		updated, err = tx.EdgeCandidate.UpdateOneID(cand.ID).
 			SetAddr(addr).
+			SetPort(port).
 			SetLabel(label).
 			SetColoHint(coloHint).
 			SetPriority(priority).
@@ -1039,6 +1107,9 @@ func (s *Server) invalidateEdgePoolSubCache(ctx context.Context) error {
 }
 
 func (s *Server) afterEdgePoolMutation(ctx context.Context, poolID int) error {
+	if s.edgePoolAfterMutateHook != nil {
+		return s.edgePoolAfterMutateHook(ctx, poolID)
+	}
 	cleanup := context.WithoutCancel(ctx)
 	err := s.invalidateEdgePoolSubCache(cleanup)
 	err = errors.Join(err, s.bumpEdgePoolGateConfigs(cleanup, poolID))
@@ -1075,11 +1146,17 @@ func (s *Server) edgePoolDeletePreview(c *gin.Context) {
 		failInternal(c, 500, "preview_edge_pool_failed", err)
 		return
 	}
+	feedCount, err := s.Store.Ent.EdgeFeed.Query().Where(edgefeed.PoolIDEQ(id)).Count(ctx)
+	if err != nil {
+		failInternal(c, 500, "preview_edge_pool_failed", err)
+		return
+	}
 	c.JSON(200, gin.H{
 		"id":                p.ID,
 		"name":              p.Name,
 		"revision":          p.Revision,
 		"candidate_count":   candCount,
+		"feed_count":        feedCount,
 		"node_count":        len(refs),
 		"referencing_nodes": refs,
 		"can_delete":        len(refs) == 0,
@@ -1095,23 +1172,28 @@ func (s *Server) deleteEdgePool(c *gin.Context) {
 	ctx := c.Request.Context()
 	var status int
 	var errCode string
-	err = s.withEntTx(ctx, func(tx *ent.Tx) error {
-		if exists, err := tx.EdgePool.Query().Where(edgepool.IDEQ(id)).Exist(ctx); err != nil {
-			return err
-		} else if !exists {
-			status, errCode = 404, "edge_pool_not_found"
-			return errEdgePoolNotFound
-		}
-		if used, err := tx.Node.Query().Where(node.EdgePoolIDEQ(id)).Exist(ctx); err != nil {
-			return err
-		} else if used {
-			status, errCode = 409, "edge_pool_in_use"
-			return errors.New(errCode)
-		}
-		if _, err := tx.EdgeCandidate.Delete().Where(edgecandidate.PoolIDEQ(id)).Exec(ctx); err != nil {
-			return err
-		}
-		return tx.EdgePool.DeleteOneID(id).Exec(ctx)
+	err = s.Store.Lock.Do(ctx, "edge-feed-pool:"+itoa(id), func(lockCtx context.Context) error {
+		return s.withEntTx(lockCtx, func(tx *ent.Tx) error {
+			if exists, err := tx.EdgePool.Query().Where(edgepool.IDEQ(id)).Exist(lockCtx); err != nil {
+				return err
+			} else if !exists {
+				status, errCode = 404, "edge_pool_not_found"
+				return errEdgePoolNotFound
+			}
+			if used, err := tx.Node.Query().Where(node.EdgePoolIDEQ(id)).Exist(lockCtx); err != nil {
+				return err
+			} else if used {
+				status, errCode = 409, "edge_pool_in_use"
+				return errors.New(errCode)
+			}
+			if _, err := tx.EdgeFeed.Delete().Where(edgefeed.PoolIDEQ(id)).Exec(lockCtx); err != nil {
+				return err
+			}
+			if _, err := tx.EdgeCandidate.Delete().Where(edgecandidate.PoolIDEQ(id)).Exec(lockCtx); err != nil {
+				return err
+			}
+			return tx.EdgePool.DeleteOneID(id).Exec(lockCtx)
+		})
 	})
 	if err != nil {
 		if status != 0 {
@@ -1318,8 +1400,12 @@ func (s *Server) nodeEdgeCandidates(ctx context.Context, poolID int) ([]*ent.Edg
 // 普通非优选节点（edge_mode == "off"）绝不覆写 SNI/Host 也不剥离自签证书指纹。
 func nodeEdgeDialWithSalt(salt string, n *ent.Node, g *ent.Gate, cand *ent.EdgeCandidate, linkTag string) (subscriptionDial, error) {
 	server := ""
+	port := 0
 	if cand != nil {
 		server = cand.Addr
+		if cand.Port > 0 {
+			port = cand.Port
+		}
 	} else if g != nil {
 		server = g.PublicHost
 	}
@@ -1327,7 +1413,7 @@ func nodeEdgeDialWithSalt(salt string, n *ent.Node, g *ent.Gate, cand *ent.EdgeC
 		return subscriptionDial{server: server}, nil
 	}
 	host := normalizeEdgeAddr(nodeSetting(n.Settings, "cdn_host"))
-	d := subscriptionDial{server: server, sni: host, host: host, stripPin: cand != nil}
+	d := subscriptionDial{server: server, port: port, sni: host, host: host, stripPin: cand != nil}
 	if cand == nil {
 		return d, nil
 	}
@@ -1510,14 +1596,17 @@ func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 			"pool_id":                 dto.PoolID,
 			"code":                    dto.Code,
 			"addr":                    dto.Addr,
+			"port":                    dto.Port,
 			"label":                   dto.Label,
 			"state":                   dto.State,
 			"source":                  dto.Source,
+			"feed_id":                 dto.FeedID,
 			"colo_hint":               dto.ColoHint,
 			"priority":                dto.Priority,
 			"quarantine_count":        dto.QuarantineCount,
 			"recommend_retire":        dto.RecommendRetire,
 			"last_state_at":           dto.LastStateAt,
+			"last_seen_at":            dto.LastSeenAt,
 			"state_reason":            dto.StateReason,
 			"created_at":              dto.CreatedAt,
 			"probe_status":            status,

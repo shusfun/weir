@@ -146,6 +146,31 @@ export interface EdgePoolPolicy {
   min_goodput_bps: number;
   auto_promote: boolean;
   auto_quarantine: boolean;
+  auto_adopt_probed?: boolean;
+}
+
+export type EdgeFeedFormat = "auto" | "text" | "cfst_csv" | "json";
+
+export interface EdgeFeedDTO {
+  id: number;
+  pool_id: number;
+  name: string;
+  url: string;
+  format: EdgeFeedFormat;
+  enabled: boolean;
+  interval_minutes: number;
+  max_candidates: number;
+  default_port: number;
+  target_state: "proposed" | "shadow";
+  fetch_gate_id?: number | null;
+  auto_retire_stale: boolean;
+  prune_after_hours: number;
+  last_sync_at?: string | null;
+  last_status: string;
+  last_error?: string;
+  last_count?: number | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface EdgeCandidateDTO {
@@ -153,14 +178,17 @@ export interface EdgeCandidateDTO {
   pool_id: number;
   code: string;
   addr: string;
+  port?: number;
   label: string;
   state: EdgeCandidateState;
   source: string;
+  feed_id?: number | null;
   colo_hint?: string;
   priority: number;
   quarantine_count: number;
   recommend_retire: boolean;
   last_state_at?: string | null;
+  last_seen_at?: string | null;
   state_reason?: string;
   created_at?: string;
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/edgefeed"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -74,6 +75,7 @@ type gateDeletePlan struct {
 	WillRevoke                                                               bool               `json:"will_revoke"`
 	WillStopLaya                                                             bool               `json:"will_stop_laya"`
 	SubSources                                                               []gateDeleteObject `json:"sub_sources"`
+	EdgeFeeds                                                                []gateDeleteObject `json:"edge_feeds"`
 	DefaultFetchGate                                                         bool               `json:"default_fetch_gate"`
 	PendingTasks                                                             int                `json:"pending_tasks"`
 	CFDNSHostname                                                            string             `json:"cf_dns_hostname"`
@@ -88,7 +90,7 @@ type gateDeletePlan struct {
 	laya                                                                     *ent.Setting
 	Revision                                                                 string `json:"-"`
 	nodeIDs, chainIDs, exitIDs, blockedExitIDs, pinnedExitIDs, affectedGates []int
-	edgePoolIDs                                                              []int
+	edgePoolIDs, edgeFeedIDs                                                 []int
 	users                                                                    []*ent.User
 	links                                                                    []*ent.Link
 }
@@ -106,7 +108,7 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int, observed *ti
 	p.Online, p.Colocated = g.Status == gate.StatusActive && seen != nil && time.Since(*seen) < 90*time.Second, colocated(g)
 	p.EverSeen = seen != nil
 	p.RequireConfirmName, p.WillRevoke = p.EverSeen, p.EverSeen
-	p.Notes, p.SubSources = []string{}, []gateDeleteObject{}
+	p.Notes, p.SubSources, p.EdgeFeeds = []string{}, []gateDeleteObject{}, []gateDeleteObject{}
 	if p.Colocated {
 		p.VerifyStopCommand = "systemctl status weir-helper.service --no-pager"
 		p.Notes = append(p.Notes, "单机版托管内核运行在 weir-helper.service 进程树内，切勿执行整机卸载以免删掉控制中心与本地数据；需要恢复时可前往「系统设置 → 本机执行端」重新启用本机执行端。")
@@ -124,6 +126,17 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int, observed *ti
 	}
 	for _, src := range sources {
 		p.SubSources = append(p.SubSources, gateDeleteObject{src.ID, src.Name})
+	}
+	feeds, err := db.EdgeFeed.Query().Where(edgefeed.FetchGateIDEQ(gid)).Select(edgefeed.FieldID, edgefeed.FieldName).Order(edgefeed.ByID()).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, feed := range feeds {
+		p.EdgeFeeds = append(p.EdgeFeeds, gateDeleteObject{feed.ID, feed.Name})
+		p.edgeFeedIDs = append(p.edgeFeedIDs, feed.ID)
+	}
+	if len(p.EdgeFeeds) > 0 {
+		p.Notes = append(p.Notes, "该 VPS 上绑定了 "+itoa(len(p.EdgeFeeds))+" 个优选源抓取出口，删除后将自动停用并解除绑定，不会静默切换回中心直接抓取。")
 	}
 	if row, err := db.Setting.Query().Where(setting.KeyEQ(subscriptionSettingKey)).Only(ctx); err == nil {
 		var cfg SubscriptionSettings
@@ -550,6 +563,17 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 	}
 	if err := tx.SubSource.Update().Where(subsource.GateIDEQ(gid)).SetGateID(0).Exec(ctx); err != nil {
 		return err
+	}
+	if len(p.edgeFeedIDs) > 0 {
+		if err := tx.EdgeFeed.Update().
+			Where(edgefeed.IDIn(p.edgeFeedIDs...)).
+			SetEnabled(false).
+			ClearFetchGateID().
+			SetLastStatus("error").
+			SetLastError("原抓取 VPS 已删除，已自动停用该优选源，请重新指定抓取出口后再启用").
+			Exec(ctx); err != nil {
+			return err
+		}
 	}
 	if p.subscriptionSettings != nil {
 		values := p.subscriptionSettings.Value

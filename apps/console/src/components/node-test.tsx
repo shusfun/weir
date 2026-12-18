@@ -8,7 +8,7 @@ import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Jo
 import { getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
 import { date, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
 import { isRelayNode, type Gate, type NodeItem, type NodeTest, type NodeTestCheck } from "../lib/core";
-import { formatEdgeCandidateLabel, formatHost, maskJob, maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { formatEdgeCandidateAddr, formatEdgeCandidateLabel, maskJob, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
 
@@ -343,7 +343,7 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
                     <Badge variant="soft" tone={stateMeta.tone} className="ml-1.5">
                       {stateMeta.label}
                     </Badge>
-                    <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{formatHost(cand.addr, masked)}</span>
+                    <span className="ml-1.5 font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">{formatEdgeCandidateAddr(cand, masked)}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-2)] tabular-nums">

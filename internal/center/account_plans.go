@@ -47,7 +47,7 @@ func validateGrantResources(ctx context.Context, client *ent.Client, g accountpl
 		ids   []int
 		count func(context.Context) (int, error)
 	}{
-		{g.NodeIDs, client.Node.Query().Where(node.IDIn(g.NodeIDs...), node.RoleNEQ(node.RoleRelay)).Count},
+		{g.NodeIDs, client.Node.Query().Where(node.IDIn(g.NodeIDs...), node.RoleNEQ(node.RoleRelay), node.AdminOnlyEQ(false)).Count},
 		{g.ProfileIDs, client.SubProfile.Query().Where(subprofile.IDIn(g.ProfileIDs...)).Count},
 	} {
 		if len(v.ids) > 0 {
@@ -362,12 +362,12 @@ func applyAccountGrant(ctx context.Context, tx *ent.Tx, u *ent.User, g accountpl
 		return err
 	}
 	if len(a.NodeIDs) > 0 {
-		relayIDs, err := tx.Node.Query().Where(node.IDIn(a.NodeIDs...), node.RoleEQ(node.RoleRelay)).IDs(ctx)
+		blockedIDs, err := tx.Node.Query().Where(node.IDIn(a.NodeIDs...), node.Or(node.RoleEQ(node.RoleRelay), node.AdminOnlyEQ(true))).IDs(ctx)
 		if err != nil {
 			return err
 		}
-		if len(relayIDs) > 0 {
-			a.NodeIDs = withoutIDs(a.NodeIDs, relayIDs)
+		if len(blockedIDs) > 0 {
+			a.NodeIDs = withoutIDs(a.NodeIDs, blockedIDs)
 		}
 	}
 	if err = tx.User.UpdateOneID(u.ID).SetQuota(a.Quota).SetUnlimited(a.Unlimited).SetAllNodes(a.AllNodes).SetNodeIds(a.NodeIDs).SetNillableExpiresAt(a.ExpiresAt).Exec(ctx); err != nil {

@@ -33,6 +33,9 @@ type EdgeBucketUser func(*sql.Selector)
 // EdgeCandidate is the predicate function for edgecandidate builders.
 type EdgeCandidate func(*sql.Selector)
 
+// EdgeFeed is the predicate function for edgefeed builders.
+type EdgeFeed func(*sql.Selector)
+
 // EdgeObsRollup is the predicate function for edgeobsrollup builders.
 type EdgeObsRollup func(*sql.Selector)
 
