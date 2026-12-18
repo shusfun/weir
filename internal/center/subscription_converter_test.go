@@ -7,6 +7,7 @@ import (
 )
 
 func TestExternalConversionRemovedWithoutSilentFallback(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	for _, method := range []string{"GET", "PUT"} {
 		w := admin.do(method, "/api/v1/admin/subscriptions/converter", map[string]any{"enabled": true}, nil)

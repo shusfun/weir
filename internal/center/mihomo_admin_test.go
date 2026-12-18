@@ -11,6 +11,7 @@ import (
 )
 
 func TestMihomoDriverWithoutServerPresets(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	if _, err := s.kernelCache().Put("mihomo", "1.19.33", runtime.GOARCH, []byte("#!/bin/sh\nexit 0\n")); err != nil {
 		t.Fatal(err)
@@ -24,6 +25,7 @@ func TestMihomoDriverWithoutServerPresets(t *testing.T) {
 }
 
 func TestCachedMihomoMustPassDriverBeforeDefault(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS != "linux" {
 		t.Skip("需要运行 Linux 内核检查命令")
 	}

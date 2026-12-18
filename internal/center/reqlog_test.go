@@ -22,7 +22,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 
 func TestRequestLogKeepsCauseAndDropsSecrets(t *testing.T) {
 	buf := captureLog(t)
-	gin.SetMode(gin.ReleaseMode)
+	ginModeOnce.Do(func() { gin.SetMode(gin.ReleaseMode) })
 	r := gin.New()
 	r.Use(requestLog)
 	r.GET("/sub/:token", func(c *gin.Context) {
@@ -76,7 +76,7 @@ func TestRouterSetsRequestID(t *testing.T) {
 
 func TestRequestLogPropagatesTraceparentAndRecordsSuccess(t *testing.T) {
 	buf := captureLog(t)
-	gin.SetMode(gin.ReleaseMode)
+	ginModeOnce.Do(func() { gin.SetMode(gin.ReleaseMode) })
 	r := gin.New()
 	r.Use(requestLog)
 	r.PUT("/api/v1/proxy/custom", func(c *gin.Context) {

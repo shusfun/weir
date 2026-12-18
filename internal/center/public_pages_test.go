@@ -9,6 +9,7 @@ import (
 )
 
 func TestPublicPageCardsAndGuestbook(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	anon := &testClient{t: t, router: admin.router}
 	mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/nodes", map[string]any{"url": "trojan://p@198.51.100.1:443?sni=example.com#HK"}, 200)

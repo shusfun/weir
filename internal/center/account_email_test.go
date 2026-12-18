@@ -20,6 +20,7 @@ type emailDNSFunc func(context.Context, string) ([]*net.MX, error)
 func (f emailDNSFunc) LookupMX(ctx context.Context, d string) ([]*net.MX, error) { return f(ctx, d) }
 
 func TestRegistrationEmailPolicyPrecedesAccountLookupAndCodeIssue(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.Mail = &fakeMail{}
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/smtp", map[string]any{"host": "smtp.example.test", "port": 465, "from": "noreply@example.test"}, 200)
@@ -62,6 +63,7 @@ func TestRegistrationEmailPolicyPrecedesAccountLookupAndCodeIssue(t *testing.T) 
 }
 
 func TestRegistrationMXFailureAndDisposableRefusal(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/security", map[string]any{"registration_enabled": true}, 200)
 	anon := &testClient{t: t, router: s.Router()}
@@ -93,6 +95,7 @@ func TestRegistrationMXFailureAndDisposableRefusal(t *testing.T) {
 }
 
 func TestRegistrationAliasConcurrencyAndLegacyAccounts(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/security", map[string]any{"registration_enabled": true}, 200)
 	var wg sync.WaitGroup

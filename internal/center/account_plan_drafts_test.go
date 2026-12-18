@@ -8,6 +8,7 @@ import (
 )
 
 func TestAccountPlanDraftNeedsApprovalAndRejectsStale(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	p := mustJSON(t, admin, "POST", "/api/v1/admin/account-plans", map[string]any{"name": "初始", "enabled": true, "grant": accountplan.Grant{Quota: 1024}}, 200)

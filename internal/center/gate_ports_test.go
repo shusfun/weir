@@ -3,6 +3,7 @@ package center
 import "testing"
 
 func TestStatsPortAllocationReadsCurrentGate(t *testing.T) {
+	parallelTest(t)
 	s, _, fake := setupGate(t)
 	ctx := t.Context()
 	stale := s.Store.Ent.Gate.GetX(ctx, int(fake.id))

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -19,6 +20,37 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
+
+type testClock struct {
+	mu     sync.Mutex
+	offset time.Duration
+}
+
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().UTC().Add(c.offset)
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.offset += d
+	c.mu.Unlock()
+}
+
+var routerClocks sync.Map // *gin.Engine -> *testClock
+
+func testClockFor(router *gin.Engine) *testClock {
+	if router == nil {
+		return nil
+	}
+	v, ok := routerClocks.Load(router)
+	if !ok {
+		return nil
+	}
+	clk, _ := v.(*testClock)
+	return clk
+}
 
 type testClient struct {
 	t      *testing.T
@@ -56,9 +88,14 @@ func (tc *testClient) do(method, path string, body any, header map[string]string
 								tc.t.Fatalf("human fixture solve: %v", err)
 							}
 							proof, _ := json.Marshal(altcha.Payload{Challenge: ch, Solution: *sol})
-							// 最短等待从服务端签发算起。请求本身超过余量时，从客户端发起时刻倒推会早于 NotBefore。
-							if wait := time.Duration(ch.Parameters.Data["minimumSeconds"].(float64))*time.Second - time.Since(issued) + 20*time.Millisecond; wait > 0 {
-								time.Sleep(wait)
+							// 最短等待从服务端签发算起。测试下优先推进与 Server 绑定的虚拟时钟，避免真实等待 2s。
+							minWait := time.Duration(ch.Parameters.Data["minimumSeconds"].(float64)) * time.Second
+							if wait := minWait - time.Since(issued) + 20*time.Millisecond; wait > 0 {
+								if clk := testClockFor(tc.router); clk != nil {
+									clk.advance(minWait + 50*time.Millisecond)
+								} else {
+									time.Sleep(wait)
+								}
 							}
 							fields["altcha"] = base64.StdEncoding.EncodeToString(proof)
 							b, _ = json.Marshal(fields)
@@ -110,7 +147,11 @@ func decode(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 func newInstalledServer(t *testing.T) (*Server, *testClient) {
 	t.Helper()
 	dir := t.TempDir()
-	storage := testStore(t, dir)
+	return newInstalledServerWithStore(t, dir, testStore(t, dir))
+}
+
+func newInstalledServerWithStore(t *testing.T, dir string, storage map[string]any) (*Server, *testClient) {
+	t.Helper()
 	path := filepath.Join(dir, "center.json")
 	cfg, err := LoadConfig(path)
 	if err != nil {
@@ -127,9 +168,14 @@ func newInstalledServer(t *testing.T) (*Server, *testClient) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	clk := &testClock{}
+	s.humanNow = clk.now
 	t.Cleanup(s.Close)
 	s.EmailDNS = fixtureEmailDNS{}
-	tc := &testClient{t: t, router: s.Router()}
+	router := s.Router()
+	routerClocks.Store(router, clk)
+	t.Cleanup(func() { routerClocks.Delete(router) })
+	tc := &testClient{t: t, router: router}
 	if w := tc.do("POST", "/api/v1/auth/login", map[string]string{"email": "a@b.c", "password": "x"}, nil); w.Code != 503 {
 		t.Fatalf("login before install = %d", w.Code)
 	}
@@ -160,6 +206,7 @@ func (fixtureEmailDNS) LookupMX(context.Context, string) ([]*net.MX, error) {
 }
 
 func TestInstallLoginSessionsLogout(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	me := decode(t, admin.do("GET", "/api/v1/me", nil, nil))
 	if me["role"] != "admin" || me["email"] != "admin@example.test" {
@@ -203,6 +250,7 @@ func TestInstallLoginSessionsLogout(t *testing.T) {
 }
 
 func TestCrossSiteWriteRejected(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	w := admin.do("POST", "/api/v1/auth/logout", nil, map[string]string{"Sec-Fetch-Site": "cross-site"})
 	if w.Code != 403 {
@@ -211,6 +259,7 @@ func TestCrossSiteWriteRejected(t *testing.T) {
 }
 
 func TestTOTPEnrollAndSecondFactorLogin(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	setup := decode(t, admin.do("POST", "/api/v1/security/totp/setup", map[string]string{"password": "Passw0rd"}, nil))
 	secret, _ := setup["secret"].(string)
@@ -252,11 +301,26 @@ func TestTOTPEnrollAndSecondFactorLogin(t *testing.T) {
 }
 
 func TestSPAFallbackAndAPINotFound(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	if w := admin.do("GET", "/users/12", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "console") {
 		t.Fatalf("spa = %d %q", w.Code, w.Body.String())
 	}
 	if w := admin.do("GET", "/api/v1/nope", nil, nil); w.Code != 404 {
 		t.Fatalf("api 404 = %d", w.Code)
+	}
+}
+
+func TestFreshSQLiteFileInstall(t *testing.T) {
+	parallelTest(t)
+	dir := t.TempDir()
+	storage := map[string]any{"driver": "sqlite", "sqlite_path": filepath.Join(dir, "fresh-install.db")}
+	s, admin := newInstalledServerWithStore(t, dir, storage)
+	if s.Store == nil || s.Store.Driver != "sqlite" {
+		t.Fatalf("unexpected store: %+v", s.Store)
+	}
+	me := decode(t, admin.do("GET", "/api/v1/me", nil, nil))
+	if me["role"] != "admin" {
+		t.Fatalf("fresh sqlite admin = %v", me)
 	}
 }

@@ -36,6 +36,7 @@ const upstreamBackup = `{
 }`
 
 func TestSubscriptionBackupImportExportAndWebdav(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/backup/import", map[string]any{"content": upstreamBackup, "password": "wrong"}, 401)
 	st := importPreviewedBackup(t, admin, upstreamBackup)
@@ -157,6 +158,7 @@ func TestBackupPreviewBindingAndStaleness(t *testing.T) {
 }
 
 func TestBackupPreviewActorOriginAndExpiry(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	preview := mustJSON(t, admin, "POST", "/api/v1/admin/backup/import/preview", map[string]any{"content": upstreamBackup}, 200)
 	token := preview["preview_token"].(string)
@@ -196,6 +198,7 @@ func TestBackupPreviewActorOriginAndExpiry(t *testing.T) {
 }
 
 func TestBackupFailureRollsBackDataAndReceipt(t *testing.T) {
+	parallelTest(t)
 	for _, stage := range []string{"profile", "receipt"} {
 		t.Run(stage, func(t *testing.T) {
 			s, admin := newInstalledServer(t)

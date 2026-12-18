@@ -12,6 +12,7 @@ import (
 )
 
 func TestProxyTaskCapabilitiesConfirmAndDryRun(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	ctx := t.Context()
 	u := s.Store.Ent.User.GetX(ctx, 1)
@@ -62,6 +63,7 @@ func TestProxyTaskCapabilitiesConfirmAndDryRun(t *testing.T) {
 }
 
 func TestDraftPendingCandidateCompensation(t *testing.T) {
+	parallelTest(t)
 	s, _, _ := setupGate(t)
 	ctx := t.Context()
 	actor, err := s.systemActor(ctx)

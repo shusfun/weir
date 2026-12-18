@@ -30,11 +30,25 @@ type releaseAssetInfo struct {
 
 type releaseCache struct {
 	mu      sync.Mutex
+	wg      sync.WaitGroup
 	version string
 	assets  map[string]releaseAssetInfo // 架构 → 发布包
 	err     error
 	at      time.Time
 	loading chan struct{}
+	cancel  context.CancelFunc
+	closed  bool
+}
+
+func (s *Server) stopReleaseCache() {
+	c := &s.weirRel
+	c.mu.Lock()
+	c.closed = true
+	if c.cancel != nil {
+		c.cancel()
+	}
+	c.mu.Unlock()
+	c.wg.Wait()
 }
 
 // weirReleaseAssets 返回中心同版本发布包的信息。wait 为假时不等 GitHub：没有缓存就在后台去取，先返回空。
@@ -52,19 +66,33 @@ func (s *Server) weirReleaseAssetsState(ctx context.Context, wait bool) (map[str
 	c := &s.weirRel
 	version := buildinfo.Version
 	c.mu.Lock()
+	if c.closed {
+		err := c.err
+		c.mu.Unlock()
+		if err == nil {
+			err = context.Canceled
+		}
+		return nil, false, err
+	}
 	if c.version == version && c.assets != nil {
 		out := c.assets
 		c.mu.Unlock()
 		return out, false, nil
 	}
 	if c.version != version {
-		c.version, c.assets, c.err, c.at, c.loading = version, nil, nil, time.Time{}, nil
+		if c.cancel != nil {
+			c.cancel()
+		}
+		c.version, c.assets, c.err, c.at, c.loading, c.cancel = version, nil, nil, time.Time{}, nil, nil
 	}
 	if c.loading == nil && (c.err == nil || time.Since(c.at) > releaseRetry) {
 		ch := make(chan struct{})
+		lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		c.loading = ch
+		c.cancel = cancel
+		c.wg.Add(1)
 		go func() {
-			lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer c.wg.Done()
 			defer cancel()
 			assets, err := s.loadReleaseAssets(lctx, version)
 			c.mu.Lock()
@@ -72,6 +100,7 @@ func (s *Server) weirReleaseAssetsState(ctx context.Context, wait bool) (map[str
 				c.assets, c.err, c.at = assets, err, time.Now()
 				if c.loading == ch {
 					c.loading = nil
+					c.cancel = nil
 				}
 			}
 			c.mu.Unlock()

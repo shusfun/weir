@@ -24,6 +24,7 @@ func (m *brandTestMailer) Send(_ mailer.SMTPConfig, _, subject, _ string) error 
 }
 
 func TestBrandNotificationMailAndTelegram(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	const settings = "/api/v1/admin/settings/"
@@ -94,6 +95,7 @@ func TestBrandNotificationMailAndTelegram(t *testing.T) {
 }
 
 func TestBrandUninitializedDSHFallsBackToDefault(t *testing.T) {
+	parallelTest(t)
 	s := &Server{}
 	if msg, failed := s.callTool(t.Context(), "dsh", "site_status", nil); !failed || msg != "Weir 尚未初始化" {
 		t.Fatalf("uninitialized dsh response = %q, %t", msg, failed)
@@ -101,6 +103,7 @@ func TestBrandUninitializedDSHFallsBackToDefault(t *testing.T) {
 }
 
 func TestBrandPublicAndSubscriptionMetadata(t *testing.T) {
+	parallelTest(t)
 	empty := &Server{}
 	public := &testClient{t: t, router: empty.Router()}
 	got := mustJSON(t, public, "GET", "/api/v1/brand", nil, 200)
@@ -133,6 +136,7 @@ func TestBrandPublicAndSubscriptionMetadata(t *testing.T) {
 }
 
 func TestBrandSingboxGroupUsesHeaders(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	const support = "https://help.example.test/contact"
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/brand", map[string]string{"name": "微澜", "support_url": support}, 200)

@@ -23,6 +23,7 @@ import (
 )
 
 func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx, now := t.Context(), time.Now().UTC()
@@ -133,6 +134,7 @@ func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T)
 }
 
 func TestGateDeletionOnlineCleansBindingsAndRecordsRejectedReconnect(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	fg := pairFakeGate(t, admin)
 	ctx, gid := t.Context(), int(fg.id)
@@ -202,6 +204,7 @@ func TestGateDeletionOnlineCleansBindingsAndRecordsRejectedReconnect(t *testing.
 }
 
 func TestLocalGateRetiredVerifiedIdentityAndBackups(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	fg := pairFakeGate(t, admin)
 	gid := int(fg.id)
@@ -250,6 +253,7 @@ func TestLocalGateRetiredVerifiedIdentityAndBackups(t *testing.T) {
 }
 
 func TestUserListIncludesBoundedLinkNames(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	u := s.Store.Ent.User.Create().SetEmail("links@example.test").SetPasswordHash("fixture").SaveX(ctx)
@@ -271,6 +275,7 @@ func TestUserListIncludesBoundedLinkNames(t *testing.T) {
 }
 
 func TestSubSourceViewDistinguishesUnknownQuota(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	for raw, want := range map[string]any{
 		"upload=100; download=200; total=0":    nil,
@@ -286,6 +291,7 @@ func TestSubSourceViewDistinguishesUnknownQuota(t *testing.T) {
 }
 
 func TestLiveStateKeepsMissingCountersUnknown(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx, gid := t.Context(), int(g.id)
@@ -328,6 +334,7 @@ func TestLiveStateKeepsMissingCountersUnknown(t *testing.T) {
 }
 
 func TestNoticeColdRecommendationReturnsImmediately(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	state := s.recommendationRuntime()
 	state.mu.Lock()
@@ -348,6 +355,7 @@ func TestNoticeColdRecommendationReturnsImmediately(t *testing.T) {
 }
 
 func TestLiveSSEHelloIncludesGateState(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)

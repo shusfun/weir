@@ -15,6 +15,7 @@ import (
 )
 
 func TestRollupRateUsesOriginalSamplesAndPeakWindow(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	fg := pairFakeGate(t, admin)
@@ -53,6 +54,7 @@ func TestRollupRateUsesOriginalSamplesAndPeakWindow(t *testing.T) {
 }
 
 func TestRollupGateDailyUptimeTrafficAndTargetFlush(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	first, second := pairFakeGate(t, admin), pairFakeGate(t, admin)
@@ -86,6 +88,7 @@ func TestRollupGateDailyUptimeTrafficAndTargetFlush(t *testing.T) {
 }
 
 func TestRollupHistoryFollowsConfiguredDetailDays(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	fg := pairFakeGate(t, admin)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestNotifyAlertsOnceAndExternalAPI(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	var mu sync.Mutex
 	var msgs []string
@@ -82,6 +83,7 @@ func TestNotifyAlertsOnceAndExternalAPI(t *testing.T) {
 }
 
 func TestSecurityRequiresTOTPForAdminMFA(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/security", map[string]any{"totp_enabled": false, "passkey_enabled": true, "require_admin_mfa": true}, 400)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/security", map[string]any{"totp_enabled": true, "passkey_enabled": true, "require_admin_mfa": true}, 200)

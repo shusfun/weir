@@ -13,6 +13,7 @@ import (
 )
 
 func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	profile, err := s.aiProfile(t.Context())
 	if err != nil {
@@ -94,6 +95,7 @@ func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
 }
 
 func TestInvalidAIProfilePausesPreviouslyVerifiedAnalysis(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	s.dsh.verified = true
 	if err := s.Store.Ent.Setting.Create().SetKey(aiProfileKey).SetValue(map[string]any{"schema": 99}).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(t.Context()); err != nil {
@@ -108,6 +110,7 @@ func TestInvalidAIProfilePausesPreviouslyVerifiedAnalysis(t *testing.T) {
 }
 
 func TestLayaPrefersChoiceProbabilityOverEntropyConfidence(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

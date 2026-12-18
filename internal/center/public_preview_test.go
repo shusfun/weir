@@ -6,6 +6,7 @@ import (
 )
 
 func TestPublicPreviewAllowsOnlySameOriginPublicDocuments(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	for _, path := range []string{"/p/demo", "/pages", "/users", "/api/v1/pages/demo", "/api/v1/admin/public-pages"} {
 		w := admin.do("GET", path, nil, nil)
@@ -20,6 +21,7 @@ func TestPublicPreviewAllowsOnlySameOriginPublicDocuments(t *testing.T) {
 }
 
 func TestConsolePolicyAllowsHTTPSBrowserTestsWithoutOpeningScripts(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	policy := admin.do("GET", "/gates", nil, nil).Header().Get("Content-Security-Policy")
 	directives := map[string]string{}

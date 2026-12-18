@@ -13,6 +13,7 @@ import (
 )
 
 func TestPruneGateLayaJobKeysRemovesCorruptAndOrphanPointers(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := t.Context()
@@ -35,6 +36,7 @@ func TestPruneGateLayaJobKeysRemovesCorruptAndOrphanPointers(t *testing.T) {
 }
 
 func TestConfirmGateLayaTreatsMissingTaskPointerAsExpired(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := t.Context()
@@ -55,6 +57,7 @@ func TestConfirmGateLayaTreatsMissingTaskPointerAsExpired(t *testing.T) {
 }
 
 func TestGateLayaGetAndConfirmRecoverFromPrunedTask(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -83,6 +86,7 @@ func TestGateLayaGetAndConfirmRecoverFromPrunedTask(t *testing.T) {
 }
 
 func TestPruneGateLayaJobKeysRespectsTaskStatusAndGraceWindow(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -126,6 +130,7 @@ func TestPruneGateLayaJobKeysRespectsTaskStatusAndGraceWindow(t *testing.T) {
 }
 
 func TestPruneGateLayaJobKeysPagesPastBacklogAndKeepsActiveTask(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := t.Context()
@@ -163,6 +168,7 @@ func TestPruneGateLayaJobKeysPagesPastBacklogAndKeepsActiveTask(t *testing.T) {
 }
 
 func TestAuditGateLayaTaskUsesSameFiniteTTLForExistingAndNewAudit(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := t.Context()

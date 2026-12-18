@@ -9,6 +9,7 @@ import (
 
 // 管理员安装后就有默认链接，新节点不用任何分配直接进他的订阅。
 func TestAdminDefaultLinkGetsNewNodes(t *testing.T) {
+	parallelTest(t)
 	_, admin, g := setupGate(t)
 	links := mustJSON(t, admin, "GET", "/api/v1/me/links", nil, 200)["items"].([]any)
 	if len(links) != 1 || links[0].(map[string]any)["all_nodes"] != true {
@@ -24,6 +25,7 @@ func TestAdminDefaultLinkGetsNewNodes(t *testing.T) {
 
 // 管理员不能被缩小节点范围；普通用户默认全部、也能单选；旧数据由维护任务改回来。
 func TestAdminsAlwaysHaveAllNodes(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	me := mustJSON(t, admin, "GET", "/api/v1/me", nil, 200)

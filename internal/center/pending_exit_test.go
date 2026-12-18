@@ -13,6 +13,7 @@ import (
 )
 
 func TestPendingExitEncryptionAtomicApplyAndRevocation(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	var fail atomic.Bool
@@ -137,6 +138,7 @@ func TestPendingExitEncryptionAtomicApplyAndRevocation(t *testing.T) {
 }
 
 func TestPendingTypeExitAllNodesAndPermissions(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	var failing atomic.Bool

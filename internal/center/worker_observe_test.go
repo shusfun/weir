@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkerCommunicationBatchesActualBodyBytes(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("gate", &ent.Gate{ID: 3}); c.Next() })
@@ -48,6 +49,7 @@ func TestWorkerCommunicationBatchesActualBodyBytes(t *testing.T) {
 }
 
 func TestWorkerTaskTimelineReadsOnlyFromOriginalGate(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -130,6 +132,7 @@ func TestWorkerTaskTimelineReadsOnlyFromOriginalGate(t *testing.T) {
 }
 
 func TestWorkerObservationRequiresAdministrator(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "worker-user@example.test", "password": "Passw0rd"}, 200)
 	u := login(t, s, "worker-user@example.test", "Passw0rd")

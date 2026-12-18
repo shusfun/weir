@@ -13,6 +13,7 @@ import (
 )
 
 func TestLayaDiscoveryRequiresConfirmationAndKeepsSecretsEncrypted(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	var inference atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +68,7 @@ func TestLayaDiscoveryRequiresConfirmationAndKeepsSecretsEncrypted(t *testing.T)
 }
 
 func TestLayaDiscoveryRejectsChangedInstancesAndNonAdministrators(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	var changed atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestPreviewNodesUsesCache(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	var hits atomic.Int32
@@ -93,6 +94,7 @@ func TestPreviewNodesUsesCache(t *testing.T) {
 }
 
 func TestGrantsBothSidesKeepTokens(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	a := s.Store.Ent.User.Create().SetEmail("both-a@example.test").SetName("甲").SetPasswordHash("fixture").SaveX(ctx)

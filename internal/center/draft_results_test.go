@@ -30,6 +30,7 @@ func latestDraft(t *testing.T, admin *testClient) map[string]any {
 
 // 节点的全部流量经代理：密码只在确认窗里填；没填不能确认；确认时 VPS 真连，不通就不生效；结果 dsh 下一轮读得到。
 func TestNodeChainProxyDraft(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	m, _ := s.ensureMCP()
 	h := s.mcpHandler(m)
@@ -104,6 +105,7 @@ func TestNodeChainProxyDraft(t *testing.T) {
 
 // 新建出口与分流规则放进一份草稿；出口有用户名时密码必填；不通时一步都不执行。
 func TestOutboundAndRouteInOneDraft(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	m, _ := s.ensureMCP()
 	h := s.mcpHandler(m)
@@ -153,6 +155,7 @@ func TestOutboundAndRouteInOneDraft(t *testing.T) {
 
 // 撤回只限提交它的 dsh 会话；撤回后不再弹确认窗，dsh 读得到结果。
 func TestWithdrawDraftOnlyFromSameSession(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	m, _ := s.ensureMCP()
 	h := s.mcpHandler(m)
@@ -183,6 +186,7 @@ func TestWithdrawDraftOnlyFromSameSession(t *testing.T) {
 
 // 给 VPS 时列出每个方案能不能用及原因，dsh 与建节点页面都不用逐个试。
 func TestPresetsForGate(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	m, _ := s.ensureMCP()
 	h := s.mcpHandler(m)

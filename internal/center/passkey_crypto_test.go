@@ -85,6 +85,7 @@ func (a testAuthenticator) assertion(t *testing.T, challenge string, uid int, co
 }
 
 func TestDiscoverablePasskeySignedLoginAndWrongUserHandle(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	u := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).OnlyX(t.Context())
 	a := newTestAuthenticator(t)

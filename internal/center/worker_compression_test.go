@@ -11,6 +11,7 @@ import (
 )
 
 func TestWorkerCompressionBoundsAndMalformedInput(t *testing.T) {
+	parallelTest(t)
 	r := gin.New()
 	r.POST("/payload", func(c *gin.Context) {
 		var out struct {

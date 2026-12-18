@@ -11,6 +11,7 @@ import (
 )
 
 func TestNoticeDismissEvictsOldestOver500AndKeepsNewest(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	aid := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).FirstX(ctx).ID
@@ -51,6 +52,7 @@ func TestNoticeDismissEvictsOldestOver500AndKeepsNewest(t *testing.T) {
 }
 
 func TestNoticeDismissAndUndismissConcurrentLocking(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	aid := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).FirstX(ctx).ID
@@ -106,6 +108,7 @@ func TestNoticeDismissAndUndismissConcurrentLocking(t *testing.T) {
 }
 
 func TestNoticeIncludeDismissedUndismissAndQuickRenewAction(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

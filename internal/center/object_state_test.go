@@ -14,6 +14,7 @@ import (
 )
 
 func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
+	parallelTest(t)
 	s, admin, node := readyDeployedNode(t, "ss2022")
 	ctx := t.Context()
 	device := s.Store.Ent.Gate.GetX(ctx, node.GateID)
@@ -66,6 +67,7 @@ func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
 }
 
 func TestObjectStateMissingStaleRevokedAndFailed(t *testing.T) {
+	parallelTest(t)
 	g := &ent.Gate{Status: gate.StatusActive, ConfigRevision: 1, AppliedRevision: 1}
 	if v := gateObjectState(g); v.Status != "unknown" {
 		t.Fatalf("missing: %+v", v)
@@ -92,6 +94,7 @@ func TestObjectStateMissingStaleRevokedAndFailed(t *testing.T) {
 }
 
 func TestNodeStateRequiresCurrentExternalProtocolEvidence(t *testing.T) {
+	parallelTest(t)
 	now := time.Now()
 	for _, tc := range []struct {
 		name, status, external, udp, want string
@@ -116,6 +119,7 @@ func TestNodeStateRequiresCurrentExternalProtocolEvidence(t *testing.T) {
 }
 
 func TestObjectStateProxyEvidenceCoverage(t *testing.T) {
+	parallelTest(t)
 	now := time.Now()
 	g := &ent.Gate{Status: gate.StatusActive, LastSeenAt: &now, ConfigRevision: 2, AppliedRevision: 2}
 	e := &ent.Exit{Enabled: true, Kind: "socks5"}
@@ -151,6 +155,7 @@ func TestObjectStateProxyEvidenceCoverage(t *testing.T) {
 }
 
 func TestObjectStateSourceCacheIsNotConnectivity(t *testing.T) {
+	parallelTest(t)
 	now, old := time.Now(), time.Now().Add(-48*time.Hour)
 	for _, tc := range []struct {
 		name   string
@@ -177,6 +182,7 @@ func TestObjectStateSourceCacheIsNotConnectivity(t *testing.T) {
 }
 
 func TestColocatedNodeAndReachFreshnessWindow(t *testing.T) {
+	parallelTest(t)
 	s, _, n := readyDeployedNode(t, "ss2022")
 	ctx := t.Context()
 	g := s.Store.Ent.Gate.GetX(ctx, n.GateID)
@@ -208,6 +214,7 @@ func TestColocatedNodeAndReachFreshnessWindow(t *testing.T) {
 }
 
 func TestExitUsageViewRecognizesAppliedBindingStatus(t *testing.T) {
+	parallelTest(t)
 	s, _, n := readyDeployedNode(t, "ss2022")
 	ctx := t.Context()
 	e := s.Store.Ent.Exit.Create().
@@ -237,6 +244,7 @@ func TestExitUsageViewRecognizesAppliedBindingStatus(t *testing.T) {
 }
 
 func TestDisabledLayaCompatibilityAndCertExpiryNotices(t *testing.T) {
+	parallelTest(t)
 	s, _, n := readyDeployedNode(t, "ss2022")
 	ctx := t.Context()
 	compat := s.currentLayaCompatibility(ctx, layaSettings{Enabled: false, Mode: "center"})

@@ -63,6 +63,7 @@ func TestExitCredentialsRequireExplicitAuditedAdminReveal(t *testing.T) {
 }
 
 func TestExitDirectoryGroupsDeploymentsWithoutMergingConflictingCredentials(t *testing.T) {
+	parallelTest(t)
 	s, _, g := setupGate(t)
 	uid := 8
 	items := []*ent.Exit{}
@@ -102,6 +103,7 @@ func TestExitDirectoryGroupsDeploymentsWithoutMergingConflictingCredentials(t *t
 }
 
 func TestExitsExcludeKindNodeAndActiveReferenceFiltering(t *testing.T) {
+	parallelTest(t)
 	s, admin, entry := setupGate(t)
 	ctx := t.Context()
 	backend := pairFakeGate(t, admin)

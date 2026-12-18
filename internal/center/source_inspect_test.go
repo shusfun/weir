@@ -23,6 +23,7 @@ func trojanLine(i int, name string) string {
 
 // 没有可用 Gate 时：首选与默认 Gate 都记下跳过原因，最后由中心直连，并标明未检测。
 func TestSourceFetchPlanOrder(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	offline := pairFakeGate(t, admin)
@@ -47,6 +48,7 @@ func TestSourceFetchPlanOrder(t *testing.T) {
 
 // 中心兜底拉取不做检测：全部节点记为未检测，并写明原因。
 func TestCenterFallbackMarksUnchecked(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	raw := []string{trojanLine(1, "香港 01 x2"), trojanLine(2, "日本 02")}
 	in, err := s.probeSourceNodes(t.Context(), 7, raw, "center-fallback", nil)
@@ -63,6 +65,7 @@ func TestCenterFallbackMarksUnchecked(t *testing.T) {
 
 // 检测结果按连接身份与内容版本对齐：改名仍对得上，地址变了算新节点，内容版本变了旧结果作废。
 func TestHealthKeyedByIdentityAndGeneration(t *testing.T) {
+	parallelTest(t)
 	a := trojanLine(1, "HK-01")
 	renamed := trojanLine(1, "香港-01")
 	if subscription.InventoryIdentity(a) != subscription.InventoryIdentity(renamed) {
@@ -84,6 +87,7 @@ func TestHealthKeyedByIdentityAndGeneration(t *testing.T) {
 
 // 两次拉取之间的变化按身份统计：新增、移除、改名。
 func TestSourceChangeSummary(t *testing.T) {
+	parallelTest(t)
 	prev := sourceHealth{Nodes: map[string]sourceNodeHealth{"a": {Name: "A"}, "b": {Name: "B"}, "c": {Name: "C"}}}
 	next := sourceHealth{Nodes: map[string]sourceNodeHealth{"a": {Name: "A"}, "b": {Name: "B2"}, "d": {Name: "D"}, "e": {Name: "E"}}}
 	ch := diffSourceNodes(&prev, next)
@@ -97,6 +101,7 @@ func TestSourceChangeSummary(t *testing.T) {
 
 // 按源刷新：源自己的间隔优先，未设置跟随全局，两者都为 0 不自动刷新；从没尝试过立即到期。
 func TestRefreshSourcesPerSourceInterval(t *testing.T) {
+	parallelTest(t)
 	now := time.Now()
 	past := now.Add(-3 * time.Hour)
 	cases := []struct {
@@ -126,6 +131,7 @@ func TestRefreshSourcesPerSourceInterval(t *testing.T) {
 
 // 试拉后保存：带上 inspection_id 时不再拉取，节点数、检测摘要与首选 Gate 都写入。
 func TestInspectThenSaveReusesResult(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.AllowPrivateSources = true
 	var hits atomic.Int32
@@ -153,6 +159,7 @@ func TestInspectThenSaveReusesResult(t *testing.T) {
 }
 
 func TestSourceInspectionRejectsChangedInputsAndOlderResults(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	first, second := pairFakeGate(t, admin), pairFakeGate(t, admin)
@@ -201,6 +208,7 @@ func TestSourceInspectionRejectsChangedInputsAndOlderResults(t *testing.T) {
 }
 
 func TestSourceDraftTransportErrorDoesNotExposeURL(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.AllowPrivateSources = true
 	upstream := httptest.NewServer(http.NotFoundHandler())
@@ -215,6 +223,7 @@ func TestSourceDraftTransportErrorDoesNotExposeURL(t *testing.T) {
 
 // 旧库加列后原有行与编号不变，新字段取默认值。
 func TestSourceSchemaMigrationKeepsRows(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	src := s.Store.Ent.SubSource.Create().SetName("旧源").SetURL("https://source.example/a").SetNodeCount(5).SaveX(ctx)
@@ -226,6 +235,7 @@ func TestSourceSchemaMigrationKeepsRows(t *testing.T) {
 
 // Gate 负载过高时本轮检测让路：不派发检测，节点记为未检测并写明原因。
 func TestProbeYieldsUnderLoad(t *testing.T) {
+	parallelTest(t)
 	s, _, g := setupGate(t)
 	ctx := t.Context()
 	load := 0.95

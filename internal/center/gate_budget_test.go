@@ -23,6 +23,7 @@ func reserved(plan map[int]int64, rows []*ent.Budget) int64 {
 }
 
 func TestPlanSingleGateGetsEverything(t *testing.T) {
+	parallelTest(t)
 	plan := planBudgets(10<<30, []*ent.Budget{budgetRow(1, 0, 0, 3<<30, 0)}, nil)
 	if plan[1] != 13<<30 {
 		t.Fatalf("plan = %d", plan[1])
@@ -30,6 +31,7 @@ func TestPlanSingleGateGetsEverything(t *testing.T) {
 }
 
 func TestPlanMultiGateChunksAndNeverOverAllocates(t *testing.T) {
+	parallelTest(t)
 	const gib = int64(1 << 30)
 	rows := []*ent.Budget{budgetRow(1, 0, 0, 0, 0), budgetRow(2, 0, 0, 0, float64(5*gib)/86400)}
 	plan := planBudgets(100*gib, rows, nil)
@@ -47,6 +49,7 @@ func TestPlanMultiGateChunksAndNeverOverAllocates(t *testing.T) {
 }
 
 func TestPlanShrinkWaitsForConfirmation(t *testing.T) {
+	parallelTest(t)
 	const gib = int64(1 << 30)
 	// 用户原来只在 Gate 1 上，整份 10 GiB 已确认；现在多了 Gate 2。
 	rows := []*ent.Budget{budgetRow(1, 10*gib, 10*gib, 1*gib, 0), budgetRow(2, 0, 0, 0, 0)}
@@ -75,6 +78,7 @@ func TestPlanShrinkWaitsForConfirmation(t *testing.T) {
 // 一台 Gate 的上调已经下发、还没确认时又要下调：它可能已按上调后的值放行，另一台不能按「已下调」来拿额度。
 // （容器验收 QUOTA-01 实测到两台合计 336 MiB > 200 MiB 额度。）
 func TestPlanUnconfirmedRaiseStillCounts(t *testing.T) {
+	parallelTest(t)
 	const mib = int64(1 << 20)
 	busy := float64(3 * mib) // 3 MiB/s：24 小时一块远大于剩余额度
 	rows := []*ent.Budget{budgetRow(1, 168*mib, 32*mib, 4*mib, busy), budgetRow(2, 32*mib, 32*mib, 5*mib, busy)}
@@ -86,6 +90,7 @@ func TestPlanUnconfirmedRaiseStillCounts(t *testing.T) {
 }
 
 func TestPlanExhaustedUserGetsNothingMore(t *testing.T) {
+	parallelTest(t)
 	rows := []*ent.Budget{budgetRow(1, 5<<30, 5<<30, 5<<30, 0), budgetRow(2, 1<<30, 1<<30, 1<<30, 0)}
 	plan := planBudgets(0, rows, nil)
 	if plan[1] != 5<<30 || plan[2] != 1<<30 {
@@ -94,6 +99,7 @@ func TestPlanExhaustedUserGetsNothingMore(t *testing.T) {
 }
 
 func TestPlanDoesNotTurnMeterOvershootIntoGrant(t *testing.T) {
+	parallelTest(t)
 	const mib = int64(1 << 20)
 	rows := []*ent.Budget{budgetRow(1, 160*mib, 168*mib, 36*mib, 3*float64(mib)), budgetRow(2, 32*mib, 32*mib, 37*mib, 3*float64(mib))}
 	plan := planBudgets(127*mib, rows, nil)
@@ -103,6 +109,7 @@ func TestPlanDoesNotTurnMeterOvershootIntoGrant(t *testing.T) {
 }
 
 func TestPlanReclaimsFromLongOfflineGate(t *testing.T) {
+	parallelTest(t)
 	const gib = int64(1 << 30)
 	// Gate 1 持有已确认的 10 GiB 后长期离线，一直没有确认下调；Gate 2 在线。
 	rows := []*ent.Budget{budgetRow(1, 2*gib, 10*gib, 1*gib, 0), budgetRow(2, 0, 0, 0, 0)}
@@ -126,6 +133,7 @@ func TestPlanReclaimsFromLongOfflineGate(t *testing.T) {
 }
 
 func TestPlanHighWaterHysteresisAvoidsDecayChurn(t *testing.T) {
+	parallelTest(t)
 	const mib = int64(1 << 20)
 	// Gate 1 持有 150 MiB，当前速率对应 chunk = 100 MiB（在 [chunk, 2*chunk] 滞回区内），不应触发回收抖动。
 	rows := []*ent.Budget{

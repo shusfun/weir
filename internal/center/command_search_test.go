@@ -36,6 +36,7 @@ func searchGroupByKind(res map[string]any, kind string) map[string]any {
 }
 
 func TestCommandSearchAdminAndStatusKeywords(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg1 := setupGate(t)
 	mountCommandSearchForTest(s, admin.router)
 	ctx := t.Context()
@@ -206,6 +207,7 @@ func TestCommandSearchAdminAndStatusKeywords(t *testing.T) {
 }
 
 func TestCommandSearchRegularUserStrictIsolation(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	mountCommandSearchForTest(s, admin.router)
 	ctx := t.Context()

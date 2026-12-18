@@ -276,7 +276,7 @@ func (s *Server) agentTaskUpdate(c *gin.Context) {
 					return
 				}
 			}
-			if r.Task.Kind == contracts.TaskNodeProbe || r.Task.Kind == contracts.TaskNodeProbeXray || r.Task.Kind == contracts.TaskSubscriptionProbe {
+			if r.Task.Kind == contracts.TaskNodeProbe || r.Task.Kind == contracts.TaskNodeProbeXray || r.Task.Kind == contracts.TaskSubscriptionProbe || r.Task.Kind == contracts.TaskConcurrencyProbe {
 				if e = s.validateProbeResult(ctx, r, u.Result); e != nil {
 					failure(c, 400, "invalid_probe_result")
 					return

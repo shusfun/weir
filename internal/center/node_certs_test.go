@@ -21,10 +21,13 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/packages/contracts"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // 中心测试一律不访问真实的 Let's Encrypt：默认指向一个连不上的地址，需要签发的测试换成假 CA。
 func TestMain(m *testing.M) {
+	passwordHashCost = bcrypt.MinCost
+	nonexistentAccountHash, _ = bcrypt.GenerateFromPassword([]byte("weir-nonexistent-account"), passwordHashCost)
 	acmeDirectory = func(NodeCertSettings) string { return "http://127.0.0.1:1/directory" }
 	// VPS 公网地址里的域名不查真实 DNS：只认 testHosts 里的名称，其余当作不存在。
 	lookupPublicHost = func(_ context.Context, host string) ([]net.IP, error) {

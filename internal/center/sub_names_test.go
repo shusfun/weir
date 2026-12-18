@@ -16,6 +16,7 @@ import (
 )
 
 func TestSubscriptionPlacesAndCandidateNames(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		country string
 		lon     float64
@@ -32,6 +33,7 @@ func TestSubscriptionPlacesAndCandidateNames(t *testing.T) {
 }
 
 func TestSubscriptionNameFallbacksAndOrder(t *testing.T) {
+	parallelTest(t)
 	s, _, g := setupGate(t)
 	s.GeoDB = fakeGeo{"203.0.113.1": {Country: "US", Lon: -120}, "203.0.113.2": {Country: "JP"}}
 	gate := &ent.Gate{ID: int(g.id), PublicHost: "203.0.113.1"}
@@ -53,6 +55,7 @@ func TestSubscriptionNameFallbacksAndOrder(t *testing.T) {
 }
 
 func TestChainedNamesIncludeEntryGate(t *testing.T) {
+	parallelTest(t)
 	s, _, _ := setupGate(t)
 	exit := &ent.Exit{Kind: "socks5", Remark: "落地", Address: "203.0.113.2"}
 	es := []subscriptionEntry{
@@ -70,6 +73,7 @@ func TestChainedNamesIncludeEntryGate(t *testing.T) {
 }
 
 func TestSubscriptionInfoLinksUseRemainingAndEffectiveExpiry(t *testing.T) {
+	parallelTest(t)
 	userEnd := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	linkEnd := userEnd.Add(-24 * time.Hour)
 	u := &ent.User{Quota: 1 << 30, Used: 2 << 30, ExpiresAt: &userEnd}
@@ -92,6 +96,7 @@ func TestSubscriptionInfoLinksUseRemainingAndEffectiveExpiry(t *testing.T) {
 }
 
 func TestSubscriptionTransportTagsForDefaultDirectNodeNames(t *testing.T) {
+	parallelTest(t)
 	s, _, _ := setupGate(t)
 	ctx := t.Context()
 	s.GeoDB = fakeGeo{"203.0.113.1": {Country: "HK"}, "203.0.113.2": {Country: "JP"}}
@@ -139,6 +144,7 @@ func TestSubscriptionTransportTagsForDefaultDirectNodeNames(t *testing.T) {
 }
 
 func TestDisplaySummaryShortTransportTags(t *testing.T) {
+	parallelTest(t)
 	if nodeShortTransportTag(nil) != "" {
 		t.Fatal("nil node must have no transport tag")
 	}
@@ -158,6 +164,7 @@ func TestDisplaySummaryShortTransportTags(t *testing.T) {
 }
 
 func TestSelectEdgeCandidatesShadowExploreOnlyAndMinUsersOne(t *testing.T) {
+	parallelTest(t)
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	scoreAt := func(v float64, at time.Time) *ent.EdgeScore {
 		s := v
@@ -262,6 +269,7 @@ func TestSelectEdgeCandidatesShadowExploreOnlyAndMinUsersOne(t *testing.T) {
 }
 
 func TestShareLinkTLSFingerprintUserAgentAndXPadding(t *testing.T) {
+	parallelTest(t)
 	port := 443
 	cred := &ent.Credential{UUID: "03618a13-809f-4cbe-9a75-521f2e0b32a9", Password: "secret"}
 	wsNode := &ent.Node{

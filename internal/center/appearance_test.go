@@ -4,6 +4,7 @@ import "testing"
 
 // 外观偏好跟着账号保存，只接受可选值，按账号隔离。
 func TestAppearanceFollowsAccount(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	if r := mustJSON(t, admin, "GET", "/api/v1/me/appearance", nil, 200); r["saved"] != false {
 		t.Fatalf("fresh account = %v", r)

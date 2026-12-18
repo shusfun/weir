@@ -13,6 +13,7 @@ import (
 )
 
 func TestWorkerPollDeliversCertReplacementWithoutRevisionBump(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	caps := contracts.CapabilityDocument{Protocol: 2, Version: "test", Arch: "amd64", Tasks: map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion}}
@@ -35,6 +36,7 @@ func TestWorkerPollDeliversCertReplacementWithoutRevisionBump(t *testing.T) {
 }
 
 func TestWorkerPollDeliversExecutionWithoutRevisionBump(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	caps := contracts.CapabilityDocument{Protocol: 2, Version: "test", Arch: "amd64", Tasks: map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion}}
@@ -80,6 +82,7 @@ func TestWorkerPollDeliversExecutionWithoutRevisionBump(t *testing.T) {
 }
 
 func TestWorkerChannelConfigurationTaskAndLease(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := context.Background()
@@ -145,6 +148,7 @@ func TestWorkerChannelConfigurationTaskAndLease(t *testing.T) {
 }
 
 func TestWorkerAcknowledgesCancellation(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := context.Background()
@@ -189,6 +193,7 @@ func TestWorkerAcknowledgesCancellation(t *testing.T) {
 }
 
 func TestWorkerChannelStrictEnvelope(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	for _, req := range []any{
@@ -204,6 +209,7 @@ func TestWorkerChannelStrictEnvelope(t *testing.T) {
 }
 
 func TestWorkerProjectionSettlesDeletedAction(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := t.Context()
@@ -233,6 +239,7 @@ func TestWorkerProjectionSettlesDeletedAction(t *testing.T) {
 }
 
 func TestWorkerPermanentProjectionDeadLetter(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx := t.Context()

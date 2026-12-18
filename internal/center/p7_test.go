@@ -134,6 +134,7 @@ func waitJob(t *testing.T, admin *testClient, id string) map[string]any {
 }
 
 func TestKernelJobsArchesRecommendationAndNotices(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	downloads := fakeReleases(t, s)
@@ -225,6 +226,7 @@ func TestKernelJobsArchesRecommendationAndNotices(t *testing.T) {
 }
 
 func TestSelfUpdateEndpointsInDevelopmentBuild(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	s.updates.ctx = t.Context()
 	s.GitHub = &ghrelease.Client{Query: func(_ context.Context, _, _ string, count, _ int) ([]ghrelease.Release, error) {
@@ -250,6 +252,7 @@ func TestSelfUpdateEndpointsInDevelopmentBuild(t *testing.T) {
 
 // GitHub 很慢时：通知先写「正在查询」，不当成连不上，也不缓存成失败；查询在后台完成后下一次直接命中。
 func TestSlowGitHubIsNotReportedAsUnreachable(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	var srv *httptest.Server
 	slow := make(chan struct{})

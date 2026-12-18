@@ -41,6 +41,7 @@ func cookieHeaderMap(w *httptest.ResponseRecorder, name string) *http.Cookie {
 }
 
 func TestSessionSlidingRenewalLifecycle(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -209,6 +210,7 @@ func TestSessionSlidingRenewalLifecycle(t *testing.T) {
 }
 
 func TestAssessAccountPasswordMatrix(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name       string
 		password   string
@@ -249,6 +251,7 @@ func TestAssessAccountPasswordMatrix(t *testing.T) {
 }
 
 func TestWeakPasswordEndToEndRemindOnly(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 

@@ -76,6 +76,7 @@ func toolText(t *testing.T, h http.Handler, token, name string, args any) (strin
 }
 
 func TestDSHNodeDraftNeverLeaksSecretsAndNeedsPassingTest(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	node := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "vless-reality", "skip_probe": true}, 200)
 	nid := int(node["id"].(float64))

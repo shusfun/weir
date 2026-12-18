@@ -7,6 +7,7 @@ import (
 )
 
 func TestSubscriptionRenderingValidationAndInheritance(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	settings := toMap(defaultSubscriptionSettings())

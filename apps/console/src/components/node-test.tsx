@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, JobLine, StatusLamp } from "@weir/ui";
-import { FlaskConical } from "lucide-react";
+import { FlaskConical, Gauge } from "lucide-react";
 import { api, ApiError } from "../api";
 import { queryClient } from "../lib/query";
 import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Job } from "../lib/jobs";
@@ -9,6 +9,7 @@ import { getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
 import { date, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
 import { isRelayNode, type Gate, type NodeItem, type NodeTest, type NodeTestCheck } from "../lib/core";
 import { formatEdgeCandidateAddr, formatEdgeCandidateLabel, maskJob, maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { ConcurrencyProbeDialog } from "./concurrency-probe-dialog";
 import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
 
@@ -194,6 +195,7 @@ export function nodeTestBlocked(node: NodeItem, gate?: Gate) {
 
 export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem; gate?: Gate; detail?: boolean }) {
   const [executionGate, setExecutionGate] = useState(0);
+  const [concTarget, setConcTarget] = useState<{ code?: string; label?: string } | null>(null);
   const { masked } = usePrivacy();
   const t = useNodeTest(node, executionGate);
   const disabledReason = nodeTestBlocked(node, gate);
@@ -220,20 +222,38 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
 
   if (!detail) {
     return (
+      <>
       <div className="flex min-w-0 items-start gap-2">
-        <Button
-          className="order-last"
-          size="icon-sm"
-          variant="ghost"
-          busy={t.busy}
-          busyText={`正在测试 ${title}`}
-          disabled={!!disabledReason}
-          title={safeDisabledReason || "实测节点"}
-          aria-label={`实测节点 ${title}`}
-          onClick={() => void t.run()}
-        >
-          <FlaskConical />
-        </Button>
+        <div className="order-last flex items-center gap-0.5">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            busy={t.busy}
+            busyText={`正在测试 ${title}`}
+            disabled={!!disabledReason}
+            title={safeDisabledReason || "实测节点"}
+            aria-label={`实测节点 ${title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void t.run();
+            }}
+          >
+            <FlaskConical />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={!!disabledReason}
+            title={safeDisabledReason || "并发压测节点"}
+            aria-label={`并发压测 ${title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setConcTarget({});
+            }}
+          >
+            <Gauge />
+          </Button>
+        </div>
         <div className={"grid min-h-24 min-w-0 flex-1 content-center text-meta " + tone} role="status" aria-live="polite" aria-atomic="true">
           <span className="block truncate">
             {t.busy ? "正在实测…" : t.error ? "实测未完成" : !r ? "尚未实测" : r.status === "pending" ? "已保存 · 待实测" : r.status === "passed" ? "实测通过" : r.status === "failed" ? "实测失败" : "实测未知"}
@@ -251,6 +271,20 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
           </span>
         </div>
       </div>
+      {concTarget && (
+        <ConcurrencyProbeDialog
+          targetKind="node"
+          targetId={node.id}
+          targetName={nodeTitle(node)}
+          role="admin"
+          gates={gate ? [gate] : []}
+          candidateCode={concTarget.code}
+          candidateLabel={concTarget.label}
+          blockedReason={disabledReason}
+          close={() => setConcTarget(null)}
+        />
+      )}
+      </>
     );
   }
 
@@ -272,6 +306,16 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
           >
             <FlaskConical />
             {hasEdge ? "直连实测" : "实测"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!disabledReason}
+            title={safeDisabledReason || "复用临时内核多路并发压测此节点"}
+            onClick={() => setConcTarget({})}
+          >
+            <Gauge />
+            并发压测
           </Button>
           {hasEdge && (
             <Button
@@ -366,6 +410,17 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
                       <FlaskConical />
                       实测
                     </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={!!disabledReason}
+                      title={safeDisabledReason || `并发压测候选 ${displayLabel}`}
+                      onClick={() => setConcTarget({ code: cand.code, label: displayLabel })}
+                    >
+                      <Gauge />
+                      并发
+                    </Button>
                   </div>
                 </div>
                 {why.short && (
@@ -386,6 +441,19 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
       )}
 
       <JobLine job={maskJob(t.job, masked)} idle="尚未开始实测" note="内部测试不计用户用量" />
+      {concTarget && (
+        <ConcurrencyProbeDialog
+          targetKind="node"
+          targetId={node.id}
+          targetName={nodeTitle(node)}
+          role="admin"
+          gates={gate ? [gate] : []}
+          candidateCode={concTarget.code}
+          candidateLabel={concTarget.label}
+          blockedReason={disabledReason}
+          close={() => setConcTarget(null)}
+        />
+      )}
     </div>
   );
 }

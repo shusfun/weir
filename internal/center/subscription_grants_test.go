@@ -11,6 +11,7 @@ import (
 )
 
 func TestProfileGrantReplacementIsAtomic(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	a := s.Store.Ent.User.Create().SetEmail("grant-a@example.test").SetPasswordHash("fixture").SaveX(ctx)

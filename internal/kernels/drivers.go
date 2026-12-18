@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/shusfun/weir/internal/kernelconf"
 )
@@ -12,15 +13,79 @@ import (
 //go:embed drivers/*.yaml
 var builtinFS embed.FS
 
-// Builtin 返回内置驱动：名称 → 原文。
-func Builtin() map[string]string {
-	out := map[string]string{}
-	files, _ := builtinFS.ReadDir("drivers")
-	for _, f := range files {
-		b, err := builtinFS.ReadFile("drivers/" + f.Name())
-		if err == nil {
-			out[strings.TrimSuffix(f.Name(), ".yaml")] = string(b)
+type resolvedDriver struct {
+	drv  kernelconf.Driver
+	full string
+	err  error
+}
+
+type driverResolveCache struct {
+	snapshot map[string]Saved
+	mu       sync.RWMutex
+	entries  map[string]resolvedDriver
+}
+
+var (
+	builtinOnce          sync.Once
+	builtinDrivers       map[string]string
+	builtinDriverNames   []string
+	builtinResolvedOnce  sync.Once
+	builtinResolvedCache map[string]resolvedDriver
+)
+
+func loadBuiltin() {
+	builtinOnce.Do(func() {
+		out := map[string]string{}
+		files, _ := builtinFS.ReadDir("drivers")
+		for _, f := range files {
+			b, err := builtinFS.ReadFile("drivers/" + f.Name())
+			if err == nil {
+				out[strings.TrimSuffix(f.Name(), ".yaml")] = string(b)
+			}
 		}
+		names := make([]string, 0, len(out))
+		for n := range out {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		builtinDrivers = out
+		builtinDriverNames = names
+	})
+}
+
+func builtinMap() map[string]string {
+	loadBuiltin()
+	return builtinDrivers
+}
+
+func builtinNames() []string {
+	loadBuiltin()
+	return append([]string(nil), builtinDriverNames...)
+}
+
+func builtinResolvedMap() map[string]resolvedDriver {
+	builtinResolvedOnce.Do(func() {
+		src := builtinMap()
+		lookup := func(name string) (string, bool) {
+			t, ok := src[name]
+			return t, ok
+		}
+		out := make(map[string]resolvedDriver, len(src))
+		for name, text := range src {
+			drv, full, err := resolveDriverText(name, text, lookup)
+			out[name] = resolvedDriver{drv: drv, full: full, err: err}
+		}
+		builtinResolvedCache = out
+	})
+	return builtinResolvedCache
+}
+
+// Builtin 返回内置驱动的只读副本：名称 → 原文。
+func Builtin() map[string]string {
+	src := builtinMap()
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		out[k] = v
 	}
 	return out
 }
@@ -35,6 +100,49 @@ type Saved struct {
 // Drivers 合并内置与保存的驱动，按名称解析 extends，按内核版本选用。
 type Drivers struct {
 	Saved map[string]Saved // 每个名称最新的保存版本
+	cache *driverResolveCache
+}
+
+// NewDrivers 构造带并发安全解析缓存的驱动集合；独立复制 Saved 快照并在原地改写 Saved 时自动失效缓存。
+func NewDrivers(saved map[string]Saved) Drivers {
+	var cloned, snapshot map[string]Saved
+	if len(saved) > 0 {
+		cloned = make(map[string]Saved, len(saved))
+		snapshot = make(map[string]Saved, len(saved))
+		for k, v := range saved {
+			cloned[k] = v
+			snapshot[k] = v
+		}
+	}
+	return Drivers{
+		Saved: cloned,
+		cache: &driverResolveCache{
+			snapshot: snapshot,
+			entries:  map[string]resolvedDriver{},
+		},
+	}
+}
+
+func (d Drivers) cacheValid() bool {
+	if d.cache == nil || len(d.Saved) != len(d.cache.snapshot) {
+		return false
+	}
+	for k, v := range d.Saved {
+		sv, ok := d.cache.snapshot[k]
+		if !ok || sv != v {
+			return false
+		}
+	}
+	return true
+}
+
+func (d Drivers) hasTextOverride() bool {
+	for _, s := range d.Saved {
+		if s.Text != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Entry 是管理页上的一个驱动。
@@ -55,17 +163,12 @@ func (d Drivers) source(name string) (string, bool) {
 	if s, ok := d.Saved[name]; ok && s.Text != "" {
 		return s.Text, true
 	}
-	t, ok := Builtin()[name]
+	t, ok := builtinMap()[name]
 	return t, ok
 }
 
-// Resolve 解析某名称的驱动，返回展开后的驱动与全文。
-func (d Drivers) Resolve(name string) (kernelconf.Driver, string, error) {
-	text, ok := d.source(name)
-	if !ok {
-		return kernelconf.Driver{}, "", fmt.Errorf("没有驱动 %s", name)
-	}
-	drv, full, err := kernelconf.Resolve(text, d.source)
+func resolveDriverText(name, text string, lookup func(string) (string, bool)) (kernelconf.Driver, string, error) {
+	drv, full, err := kernelconf.Resolve(text, lookup)
 	if err != nil {
 		return drv, "", fmt.Errorf("%s：%w", name, err)
 	}
@@ -75,9 +178,52 @@ func (d Drivers) Resolve(name string) (kernelconf.Driver, string, error) {
 	return drv, full, nil
 }
 
+func (d Drivers) resolveUncached(name string) resolvedDriver {
+	text, ok := d.source(name)
+	if !ok {
+		return resolvedDriver{err: fmt.Errorf("没有驱动 %s", name)}
+	}
+	drv, full, err := resolveDriverText(name, text, d.source)
+	return resolvedDriver{drv: drv, full: full, err: err}
+}
+
+// Resolve 解析某名称的驱动，返回展开后的驱动与全文。
+func (d Drivers) Resolve(name string) (kernelconf.Driver, string, error) {
+	if !d.hasTextOverride() {
+		if res, ok := builtinResolvedMap()[name]; ok {
+			return res.drv.Clone(), res.full, res.err
+		}
+		return kernelconf.Driver{}, "", fmt.Errorf("没有驱动 %s", name)
+	}
+	useCache := d.cacheValid()
+	if useCache {
+		d.cache.mu.RLock()
+		res, hit := d.cache.entries[name]
+		d.cache.mu.RUnlock()
+		if hit {
+			return res.drv.Clone(), res.full, res.err
+		}
+	}
+	res := d.resolveUncached(name)
+	if useCache {
+		d.cache.mu.Lock()
+		if prev, hit := d.cache.entries[name]; hit {
+			res = prev
+		} else {
+			d.cache.entries[name] = res
+		}
+		d.cache.mu.Unlock()
+	}
+	return res.drv.Clone(), res.full, res.err
+}
+
 func (d Drivers) names() []string {
-	set := map[string]bool{}
-	for n := range Builtin() {
+	if !d.hasTextOverride() {
+		return builtinNames()
+	}
+	builtin := builtinMap()
+	set := make(map[string]bool, len(builtin)+len(d.Saved))
+	for n := range builtin {
 		set[n] = true
 	}
 	for n, s := range d.Saved {
@@ -152,7 +298,7 @@ func (d Drivers) Newest(kernel string) (kernelconf.Driver, bool) {
 
 // List 列出全部驱动（管理页与 dsh 查看用）。
 func (d Drivers) List() []Entry {
-	builtin := Builtin()
+	builtin := builtinMap()
 	out := []Entry{}
 	for _, name := range d.names() {
 		text, _ := d.source(name)

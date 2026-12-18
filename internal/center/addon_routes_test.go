@@ -7,6 +7,7 @@ import (
 
 // 公告按受众投影：登录受众只给已登录用户，匿名受众只给未登录访问；草稿不投影；旧版本号保存被拒绝。
 func TestAnnouncementAudiences(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "erin@example.test", "password": "Passw0rd"}, 200)
 	erin := login(t, s, "erin@example.test", "Passw0rd")

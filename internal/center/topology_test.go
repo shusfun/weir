@@ -6,6 +6,7 @@ import (
 )
 
 func TestGateTopologyUsersNodesRoutesExits(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	followProbeRevisions(t, s)
 	g.serveActions(t, s, nil)

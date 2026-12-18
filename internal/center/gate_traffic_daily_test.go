@@ -11,6 +11,7 @@ import (
 )
 
 func TestGateTrafficDailyAccumulationAndView(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)
@@ -133,6 +134,7 @@ func TestGateTrafficDailyAccumulationAndView(t *testing.T) {
 }
 
 func TestGateTrafficDailyPrune(t *testing.T) {
+	parallelTest(t)
 	s, _, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)
@@ -181,6 +183,7 @@ func TestGateTrafficDailyPrune(t *testing.T) {
 }
 
 func TestGateTrafficArchivedReadOnly(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	ctx := t.Context()
 	now := time.Now().UTC()

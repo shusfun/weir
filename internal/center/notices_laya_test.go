@@ -12,6 +12,7 @@ import (
 )
 
 func TestCenterLayaStatusFailuresAreNotCached(t *testing.T) {
+	parallelTest(t)
 	for _, test := range []struct {
 		name  string
 		cause error
@@ -49,6 +50,7 @@ func TestCenterLayaStatusFailuresAreNotCached(t *testing.T) {
 }
 
 func TestCenterLayaOldStatusCannotRefillAfterGenerationChanges(t *testing.T) {
+	parallelTest(t)
 	s := &Server{}
 	statusStarted, releaseStatus := make(chan struct{}), make(chan struct{})
 	var once sync.Once

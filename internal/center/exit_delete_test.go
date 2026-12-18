@@ -70,6 +70,7 @@ func TestDeleteExitCascades(t *testing.T) {
 
 // 历史残留的失效成员在启动清理时移除；再跑一次不再改动。
 func TestGroupMemberPruneIdempotent(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)
@@ -95,6 +96,7 @@ func TestGroupMemberPruneIdempotent(t *testing.T) {
 
 // 删除节点时同步摘掉分组里的这个节点。
 func TestDeleteNodePrunesGroupMembers(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	g.serveActions(t, s, nil)
 	ctx := t.Context()

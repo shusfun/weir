@@ -16,6 +16,7 @@ import (
 )
 
 func TestHotspotWindow(t *testing.T) {
+	parallelTest(t)
 	var metrics hotspotMetrics
 	now := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
 	for sample := range 5 {
@@ -33,6 +34,7 @@ func TestHotspotWindow(t *testing.T) {
 }
 
 func TestHotspotFailedStepsAtMinuteBoundary(t *testing.T) {
+	parallelTest(t)
 	var metrics hotspotMetrics
 	started := time.Date(2026, 11, 18, 10, 0, 59, 950_000_000, time.UTC)
 	finished := started.Add(100 * time.Millisecond)
@@ -45,6 +47,7 @@ func TestHotspotFailedStepsAtMinuteBoundary(t *testing.T) {
 }
 
 func TestProjectionDeadLetterRecordsSuccessfulOccurrenceAsAnomaly(t *testing.T) {
+	parallelTest(t)
 	var metrics hotspotMetrics
 	now := time.Date(2026, 11, 18, 10, 3, 0, 0, time.UTC)
 	metrics.record(projectionDeadLetterOperation, "dead-letter-trace", now, 20*time.Millisecond, false)
@@ -64,6 +67,7 @@ func (fixture hotspotGeoFixture) CountryNetworks(string) ([]netip.Prefix, geoip.
 }
 
 func TestHotspotCountrySnapshotConcurrent(t *testing.T) {
+	parallelTest(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	server := &Server{GeoDB: hotspotGeoFixture{geoip.Status{Ready: true, Built: now, Fetched: now}}}
 	router := gin.New()
@@ -94,6 +98,7 @@ func TestHotspotCountrySnapshotConcurrent(t *testing.T) {
 }
 
 func TestHotspotTaskSummarySkipsHistoricalPayloads(t *testing.T) {
+	parallelTest(t)
 	server, admin := newInstalledServer(t)
 	ctx := t.Context()
 	now := time.Now()

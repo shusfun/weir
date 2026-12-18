@@ -16,6 +16,7 @@ import (
 )
 
 func TestLayaAsyncCoalescesAndRejectsStaleOrCancelledResults(t *testing.T) {
+	parallelTest(t)
 	for _, outcome := range []string{"success", "changed", "cancelled"} {
 		t.Run(outcome, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
@@ -90,6 +91,7 @@ func TestLayaAsyncCoalescesAndRejectsStaleOrCancelledResults(t *testing.T) {
 }
 
 func TestLayaQueueBudgetExpiresBeforeInference(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -108,6 +110,7 @@ func TestLayaQueueBudgetExpiresBeforeInference(t *testing.T) {
 }
 
 func TestLayaManualBudgetAllowsSlowInference(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

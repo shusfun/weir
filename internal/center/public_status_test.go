@@ -16,6 +16,7 @@ import (
 )
 
 func TestPublicStatusBoardValidationAndLifecycle(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	anon := &testClient{t: t, router: admin.router}
 
@@ -229,6 +230,7 @@ func TestPublicStatusBoardValidationAndLifecycle(t *testing.T) {
 }
 
 func TestPublicStatusBoardMetricsAndPrivacy(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	anon := &testClient{t: t, router: admin.router}
 	ctx := t.Context()

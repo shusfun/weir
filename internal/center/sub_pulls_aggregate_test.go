@@ -9,6 +9,7 @@ import (
 )
 
 func TestLinkStatsAggregateIsBoundedAndIsolated(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx, now := t.Context(), time.Now().UTC()
 	a := s.Store.Ent.User.Create().SetEmail("stats-a@example.test").SetPasswordHash("fixture").SaveX(ctx)

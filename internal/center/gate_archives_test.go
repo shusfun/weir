@@ -19,6 +19,7 @@ import (
 )
 
 func TestGateArchivePurgeIsAtomicAndAudited(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	createArchiveFixtures(t, s, ctx, 901)
@@ -51,6 +52,7 @@ func TestGateArchivePurgeIsAtomicAndAudited(t *testing.T) {
 }
 
 func TestGateArchivePurgeAllIsAtomicAndAudited(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	createArchiveFixtures(t, s, ctx, 902, 903)
@@ -87,6 +89,7 @@ func TestGateArchivePurgeAllIsAtomicAndAudited(t *testing.T) {
 }
 
 func TestGateArchiveHTTPEndpointsAndAuth(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	createArchiveFixtures(t, s, ctx, 911, 912)

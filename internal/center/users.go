@@ -300,7 +300,7 @@ func (s *Server) createUser(c *gin.Context) {
 		failure(c, 400, "invalid_user_role")
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), passwordHashCost)
 	if err != nil {
 		failInternal(c, 500, "hash_failed", err)
 		return
@@ -418,7 +418,7 @@ func (s *Server) updateUser(c *gin.Context) {
 			failure(c, 400, "weak_password")
 			return
 		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), passwordHashCost)
 		if err != nil {
 			failInternal(c, 500, "hash_failed", err)
 			return

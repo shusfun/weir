@@ -9,6 +9,7 @@ import (
 )
 
 func TestStorageQueryPlans(t *testing.T) {
+	parallelTest(t)
 	if os.Getenv("WEIR_STORAGE_SCALE") != "1" {
 		t.Skip("opt-in storage execution plans")
 	}

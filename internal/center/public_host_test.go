@@ -14,6 +14,7 @@ var testHosts = map[string]string{
 }
 
 func TestNormalizePublicHost(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{
 		"https://mi.caowo.baby/":            "mi.caowo.baby",
 		"  HTTP://Mi.Caowo.Baby:8443/a?b#c": "mi.caowo.baby",
@@ -39,6 +40,7 @@ func TestNormalizePublicHost(t *testing.T) {
 
 // 公网地址按整理后的值保存；整理后仍不能用的分别给出原因，原值不变。
 func TestUpdateGatePublicHost(t *testing.T) {
+	parallelTest(t)
 	_, admin, g := setupGate(t)
 	path := "/api/v1/admin/gates/" + itoa(int(g.id))
 	for _, c := range [][2]string{

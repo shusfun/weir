@@ -284,6 +284,9 @@ func TestRolloutGateFailureAutoPauseResumeAndAbort(t *testing.T) {
 	}
 
 	// 手动恢复后清除失败态并递增 RolloutRevision；旧失败（At 早于 resume）也不得再次打回。
+	for !time.Now().UTC().After(su.At) {
+		time.Sleep(time.Millisecond)
+	}
 	if w := admin.do("POST", "/api/v1/admin/rollout/gate/resume", nil, nil); w.Code != 200 {
 		t.Fatalf("resume = %d %s", w.Code, w.Body.String())
 	}

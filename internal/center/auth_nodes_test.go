@@ -79,6 +79,7 @@ func enableGateRelayCapability(t *testing.T, s *Server, gid int) {
 }
 
 func TestAuthNodesAuthorizeUserNodesAndRelayReject(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -139,6 +140,7 @@ func TestAuthNodesAuthorizeUserNodesAndRelayReject(t *testing.T) {
 }
 
 func TestAuthNodesHTTPGetAndPutWithInheritedReadOnlyAndADR0036(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -257,6 +259,7 @@ func TestAuthNodesHTTPGetAndPutWithInheritedReadOnlyAndADR0036(t *testing.T) {
 }
 
 func TestAuthNodesAscendingLockOrderPreventsDeadlock(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

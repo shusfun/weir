@@ -6,6 +6,7 @@ import (
 )
 
 func TestOptimizeCustomRules(t *testing.T) {
+	parallelTest(t)
 	res := optimizeCustomRules(strings.Join([]string{
 		"# 注释", "payload:", "",
 		"netflix.com", ".netflix.com", "+.Netflix.COM", "*.netflix.com", "www.netflix.com",
@@ -66,6 +67,7 @@ func TestOptimizeCustomRules(t *testing.T) {
 }
 
 func TestLegacyCustomRulesSubscription(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "vless-reality", "skip_probe": true}, 200)
 	u := s.Store.Ent.User.GetX(t.Context(), 1)

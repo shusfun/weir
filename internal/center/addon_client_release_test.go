@@ -13,6 +13,7 @@ type releaseTransport func(*http.Request) (*http.Response, error)
 
 func (f releaseTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestClientReleaseProjection(t *testing.T) {
+	parallelTest(t)
 	now := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
 	valid := `{"tag_name":"v1.2.3","html_url":"https://github.com/owner/project/releases/tag/v1.2.3","published_at":"2026-10-18T12:00:00Z","body":"private discarded field"}`
 	for _, test := range []struct {
@@ -63,6 +64,7 @@ func TestClientReleaseProjection(t *testing.T) {
 }
 
 func TestClientReleaseRedirectBoundary(t *testing.T) {
+	parallelTest(t)
 	for _, test := range []struct {
 		url     string
 		allowed bool

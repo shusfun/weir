@@ -16,6 +16,7 @@ import (
 )
 
 func TestSubscriptionFetchUsesWorkerAndChecksDigest(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -101,6 +102,7 @@ func TestSubscriptionFetchUsesWorkerAndChecksDigest(t *testing.T) {
 }
 
 func TestWorkerNotificationCrossInstance(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	if s.Store.Driver != store.DriverPostgres {
 		t.Skip("requires PostgreSQL + Redis")

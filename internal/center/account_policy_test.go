@@ -20,6 +20,7 @@ import (
 )
 
 func TestAccountPolicyApprovalHistoryRollbackAndPermissions(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	before, err := s.accountPolicy(t.Context())
 	if err != nil {
@@ -113,6 +114,7 @@ func TestAccountPolicyApprovalHistoryRollbackAndPermissions(t *testing.T) {
 }
 
 func TestAccountPolicyStaleDraftAndAuditFailureRollback(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	v, _ := s.accountPolicy(t.Context())
 	doc := policydata.Empty()
@@ -147,6 +149,7 @@ func TestAccountPolicyStaleDraftAndAuditFailureRollback(t *testing.T) {
 }
 
 func TestAccountMailBudgetAtomicAndFailClosed(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.Mail = &fakeMail{}
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/smtp", map[string]any{"host": "smtp.example.test", "port": 465, "from": "noreply@example.test", "use_tls": true}, 200)
@@ -209,6 +212,7 @@ func (mailCounterFailure) Incr(context.Context, string, time.Duration) (int64, e
 }
 
 func TestInvalidStoredAccountPolicyRejectsMail(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.Mail = &fakeMail{}
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/smtp", map[string]any{"host": "smtp.example.test", "port": 465, "from": "noreply@example.test", "use_tls": true}, 200)

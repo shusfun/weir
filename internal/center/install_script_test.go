@@ -10,6 +10,7 @@ import (
 )
 
 func TestGateInstallPairingFailureHandling(t *testing.T) {
+	parallelTest(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("shell script execution requires sh")
@@ -67,6 +68,7 @@ esac
 }
 
 func TestGateInstallCommandFailureAndCleanup(t *testing.T) {
+	parallelTest(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("shell script execution requires sh")

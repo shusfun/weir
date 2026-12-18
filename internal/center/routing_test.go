@@ -8,6 +8,7 @@ import (
 )
 
 func TestExitsAndRoutes(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	gid := int(g.id)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gid, "preset": "vless-reality", "skip_probe": true}, 200)

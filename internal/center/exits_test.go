@@ -12,6 +12,7 @@ const ss2022Link = "ss://2022-blake3-aes-128-gcm:AAAAAAAAAAAAAAAAAAAAAA%3D%3D@20
 
 // 单条节点链接作出口：能表达的协议都转成出口；订阅地址、跳过证书校验、证书指纹一律明确拒绝。
 func TestParseExitLink(t *testing.T) {
+	parallelTest(t)
 	for raw, want := range map[string]string{
 		ss2022Link: "shadowsocks",
 		"hysteria2://pw@203.0.113.21:443?sni=a.example.com&obfs=salamander&obfs-password=x#HY":                                               "hysteria2",
@@ -44,6 +45,7 @@ func TestParseExitLink(t *testing.T) {
 
 // 用户自建链式代理的出口：HTTP / HTTPS 代理、单条节点链接都能用，按入口内核检查，实测结果（实际出口 IP）记在链上。
 func TestUserChainExitKinds(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	gid := int(g.id)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gid, "preset": "vless-reality", "skip_probe": true}, 200)
@@ -100,6 +102,7 @@ func TestUserChainExitKinds(t *testing.T) {
 
 // 没有公网地址时不建节点（建出来也生成不了链接）；节点视图列出要放行的端口并对照本机防火墙。
 func TestNodeNeedsPublicHostAndShowsPorts(t *testing.T) {
+	parallelTest(t)
 	_, admin, g := setupGate(t)
 	gid := itoa(int(g.id))
 	mustJSON(t, admin, "PATCH", "/api/v1/admin/gates/"+gid, map[string]any{"public_host": ""}, 200)

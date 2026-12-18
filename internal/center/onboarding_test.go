@@ -6,6 +6,7 @@ import (
 )
 
 func TestOnboardingPersistsValidatedProgress(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	path := "/api/v1/admin/onboarding"
 	initial := mustJSON(t, admin, "GET", path, nil, 200)

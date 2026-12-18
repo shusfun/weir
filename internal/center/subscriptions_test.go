@@ -12,6 +12,7 @@ import (
 )
 
 func TestSubscriptionSettingsMigratesSourceRefresh(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	_, err := s.Store.Ent.Setting.Create().SetKey(notifyKey).SetValue(map[string]any{"source_refresh_hours": 12}).Save(ctx)
@@ -33,6 +34,7 @@ func TestSubscriptionSettingsMigratesSourceRefresh(t *testing.T) {
 }
 
 func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.AllowPrivateSources = true // 测试源在本机回环；生产默认拒绝
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

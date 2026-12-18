@@ -11,6 +11,7 @@ import (
 )
 
 func TestBudgetExecutionReclaimAndUnlimitedTransitions(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	u := s.Store.Ent.User.Create().SetEmail("budget-execution@test.local").SetPasswordHash("unused").SetQuota(200 << 20).SaveX(ctx)
@@ -60,6 +61,7 @@ func TestBudgetExecutionReclaimAndUnlimitedTransitions(t *testing.T) {
 }
 
 func TestBudgetMeterCommitDuringRebalanceDoesNotGrantTwice(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	g := pairFakeGate(t, admin)
@@ -101,6 +103,7 @@ func TestBudgetMeterCommitDuringRebalanceDoesNotGrantTwice(t *testing.T) {
 }
 
 func TestApplyUnchangedAccountingDoesNotSpamAudit(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	g := pairFakeGate(t, admin)

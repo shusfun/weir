@@ -3,6 +3,7 @@ package center
 import "testing"
 
 func TestPresetFieldsAlwaysAnArray(t *testing.T) {
+	parallelTest(t)
 	_, admin, _ := setupGate(t)
 	list := mustJSON(t, admin, "GET", "/api/v1/admin/presets", nil, 200)["items"].([]any)
 	if len(list) != 15 {

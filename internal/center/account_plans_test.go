@@ -43,6 +43,7 @@ func issueCode(t *testing.T, admin *testClient, kind string, planID int) string 
 }
 
 func TestAccessCodeSnapshotAndRegisterTransaction(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "ss2022", "skip_probe": true}, 200)
@@ -115,6 +116,7 @@ func TestAccessCodeSnapshotAndRegisterTransaction(t *testing.T) {
 }
 
 func TestAccessCodeConcurrentRedeemAndRollback(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	setAccessPolicy(t, s, false, true)
@@ -180,6 +182,7 @@ func TestAccessCodeConcurrentRedeemAndRollback(t *testing.T) {
 }
 
 func TestUserAccessCodeIssuerAuthorization(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	plan := mustJSON(t, admin, "POST", "/api/v1/admin/account-plans", map[string]any{"name": "可发放", "enabled": true, "grant": accountplan.Grant{Quota: 10}}, 200)
@@ -210,6 +213,7 @@ func TestUserAccessCodeIssuerAuthorization(t *testing.T) {
 }
 
 func TestInvitationConcurrentClaimAndRevocation(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	setAccessPolicy(t, s, true, false)

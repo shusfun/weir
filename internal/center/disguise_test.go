@@ -6,6 +6,7 @@ import (
 )
 
 func TestDisguiseHidesBrowserPageButNotClients(t *testing.T) {
+	parallelTest(t)
 	_, admin, g := setupGate(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "d@example.test"}, 200)

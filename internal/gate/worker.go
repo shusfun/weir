@@ -70,7 +70,7 @@ func (w *workerRunner) start(ctx context.Context, task contracts.Task, run func(
 
 func workerCapabilities() contracts.CapabilityDocument {
 	tasks := map[string]int{}
-	for _, kind := range []string{contracts.TaskSubscriptionFetch, contracts.TaskReleaseQuery, contracts.TaskTraceRead, contracts.TaskCoreInstall, contracts.TaskNodeProbe, contracts.TaskNodeProbeXray, contracts.TaskSubscriptionProbe} {
+	for _, kind := range []string{contracts.TaskSubscriptionFetch, contracts.TaskReleaseQuery, contracts.TaskTraceRead, contracts.TaskCoreInstall, contracts.TaskNodeProbe, contracts.TaskNodeProbeXray, contracts.TaskSubscriptionProbe, contracts.TaskConcurrencyProbe} {
 		tasks[kind] = contracts.TaskSchemaVersion(kind)
 	}
 	for _, kind := range []string{contracts.ActionAssetFetch, contracts.ActionSourceProbe, contracts.ActionNodeTest, contracts.ActionOutboundProbe, contracts.ActionChainProbe, contracts.ActionRealityProbe, contracts.ActionPanelConfigure, contracts.ActionPanelCert, contracts.ActionPanelDiscover, contracts.ActionPanelRemove, contracts.ActionACMEHTTP01, contracts.ActionDiagnostics, contracts.ActionCoreRestart, contracts.ActionHostRepair, contracts.ActionLiveStart, contracts.ActionReleaseReplace, contracts.ActionUninstall} {
@@ -404,6 +404,20 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 		}
 	} else if err == nil && (t.Kind == contracts.TaskNodeProbe || t.Kind == contracts.TaskNodeProbeXray || t.Kind == contracts.TaskSubscriptionProbe) {
 		raw, e := a.probeTask(ctx, t)
+		err = e
+		if e == nil {
+			result.OK = true
+			_ = json.Unmarshal(raw, &result.Result)
+		}
+	} else if err == nil && t.Kind == contracts.TaskConcurrencyProbe {
+		raw, e := a.concurrencyProbeTask(ctx, t, func(p contracts.TaskProgress) {
+			progressCtx, progressCancel := context.WithTimeout(ctx, 3*time.Second)
+			defer progressCancel()
+			update := contracts.TaskUpdate{Attempt: t.Attempt, LeaseToken: t.LeaseToken, Progress: &p}
+			if code, _ := a.center.call(progressCtx, "POST", "/agent/tasks/"+t.ID+"/progress", update, nil); code == 409 {
+				cancel()
+			}
+		})
 		err = e
 		if e == nil {
 			result.OK = true

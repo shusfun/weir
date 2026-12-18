@@ -21,6 +21,7 @@ import (
 )
 
 func TestAdminOnlyNodeIsolationLifecycle(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -317,6 +318,7 @@ func (l *hookLocker) Do(ctx context.Context, name string, fn func(context.Contex
 }
 
 func TestAdminOnlyNodeToggleConcurrentAuthRace(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -472,6 +474,7 @@ func TestAdminOnlyNodeToggleConcurrentAuthRace(t *testing.T) {
 }
 
 func TestAdminOnlyNodeDraftStaleOnToggle(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -530,6 +533,7 @@ func TestAdminOnlyNodeDraftStaleOnToggle(t *testing.T) {
 }
 
 func TestAdminOnlyNodeToggleConcurrentSaveLinkRace(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

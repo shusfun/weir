@@ -162,6 +162,7 @@ func login(t *testing.T, s *Server, email, password string) *testClient {
 }
 
 func TestNodeWizardUsersLinksChainsAndSubscription(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)
@@ -380,6 +381,7 @@ func TestNodeWizardUsersLinksChainsAndSubscription(t *testing.T) {
 }
 
 func TestLaterProbeRevisionIsApplied(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	followProbeRevisions(t, s)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)
@@ -398,6 +400,7 @@ func TestLaterProbeRevisionIsApplied(t *testing.T) {
 }
 
 func TestNodeChainThroughAnotherNode(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	followProbeRevisions(t, s)
 	gid := int(g.id)
@@ -434,6 +437,7 @@ func TestNodeChainThroughAnotherNode(t *testing.T) {
 }
 
 func TestNextReset(t *testing.T) {
+	parallelTest(t)
 	loc := time.UTC
 	cases := [][2]time.Time{
 		{time.Date(2026, 1, 31, 8, 0, 0, 0, loc), time.Date(2026, 2, 28, 8, 0, 0, 0, loc)},
@@ -449,6 +453,7 @@ func TestNextReset(t *testing.T) {
 
 // 中心还没下载内核时建节点：报内核拿不到的真实原因，不当作参数无效。
 func TestCreateNodeWithoutKernelReportsKernelUnavailable(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	if code, _ := g.sendHeartbeat(contracts.Heartbeat{Version: "test", Hostname: "hk", Arch: "amd64"}); code != 200 {
@@ -461,6 +466,7 @@ func TestCreateNodeWithoutKernelReportsKernelUnavailable(t *testing.T) {
 }
 
 func TestNodeListeningPortPreflight(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	gid := int(g.id)
 	occupied := 23123
@@ -481,6 +487,7 @@ func TestNodeListeningPortPreflight(t *testing.T) {
 }
 
 func TestNodeEdgePortAllocationAndConflictRecovery(t *testing.T) {
+	parallelTest(t)
 	s, admin, fake := setupGate(t)
 	ctx := t.Context()
 	g := s.Store.Ent.Gate.GetX(ctx, int(fake.id))
@@ -522,6 +529,7 @@ func TestNodeEdgePortAllocationAndConflictRecovery(t *testing.T) {
 }
 
 func TestNodeLegacyEdgePortCanBeDisabledAndMigrated(t *testing.T) {
+	parallelTest(t)
 	s, admin, fake := setupGate(t)
 	ctx := t.Context()
 	cert := s.Store.Ent.Certificate.Create().SetName("test cert").SetDomain("origin.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(ctx)

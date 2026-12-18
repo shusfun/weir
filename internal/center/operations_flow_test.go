@@ -14,6 +14,7 @@ import (
 )
 
 func TestGateLayaDurableOperationTrace(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -91,6 +92,7 @@ func TestGateLayaDurableOperationTrace(t *testing.T) {
 }
 
 func TestAuditFiltersAndSummaryIncludeAllPages(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	builders := make([]*ent.AuditCreate, 1105)
@@ -118,6 +120,7 @@ func TestAuditFiltersAndSummaryIncludeAllPages(t *testing.T) {
 }
 
 func TestSubscriptionPreviewAuthorizationAndNoPullRecord(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "ss2022"}, 200)
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "preview@example.test", "password": "Passw0rd", "quota": int64(10 << 30), "all_nodes": false, "node_ids": []int{int(n["id"].(float64))}}, 200)
@@ -144,6 +147,7 @@ func equalTime(a, b *time.Time) bool {
 }
 
 func TestDeletedNodeCancelsPendingProbeAndRejectsLateResult(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	created := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "ss2022"}, 200)
 	id := int(created["id"].(float64))
@@ -159,6 +163,7 @@ func TestDeletedNodeCancelsPendingProbeAndRejectsLateResult(t *testing.T) {
 }
 
 func TestLayaCanVerifySavedConfigurationBeforeEnabling(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	instance := opsLaya(t, "suspicious")
 	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "observer", "key": "fixture-only-key"}, 409)
@@ -183,6 +188,7 @@ func TestLayaCanVerifySavedConfigurationBeforeEnabling(t *testing.T) {
 }
 
 func TestLayaUnknownCannotEnableJudgment(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	instance := opsLaya(t, "unknown")
 	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": false, "url": instance.URL, "model": "observer"}, 200)

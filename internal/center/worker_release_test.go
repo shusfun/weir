@@ -13,6 +13,7 @@ import (
 )
 
 func TestReleaseMetadataUsesWorkerAndRejectsForgedOwnership(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})

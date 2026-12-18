@@ -199,6 +199,9 @@ func (a *Agent) ensureKernels(ctx context.Context, cfg contracts.GateConfig) err
 	if a.isScout() {
 		return a.ensureScoutKernels(ctx, cfg)
 	}
+	if a.helper == nil {
+		return errors.New("helper unavailable")
+	}
 	_, background := ctx.Value(taskLeaseKey{}).(taskLease)
 	release, err := a.downloads.acquire(ctx, !background)
 	if err != nil {

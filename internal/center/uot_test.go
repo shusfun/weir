@@ -160,6 +160,7 @@ func followGateApply(t *testing.T, s *Server, g *fakeGate) {
 }
 
 func TestUoTMultiEntryZeroDowntimeAndProbeReuse(t *testing.T) {
+	parallelTest(t)
 	s, admin, entry1 := setupGate(t)
 	ctx := t.Context()
 	entry2 := pairFakeGate(t, admin)
@@ -290,6 +291,7 @@ func TestUoTMultiEntryZeroDowntimeAndProbeReuse(t *testing.T) {
 }
 
 func TestUoTSwitchToSocks5PreservesReceiverUntilACKAndCleansRevokedAndOffline(t *testing.T) {
+	parallelTest(t)
 	s, admin, entry := setupGate(t)
 	ctx := t.Context()
 	target := pairFakeGate(t, admin)
@@ -409,6 +411,7 @@ func TestUoTSwitchToSocks5PreservesReceiverUntilACKAndCleansRevokedAndOffline(t 
 }
 
 func TestUoTSyncAllReconcilesFailedSwitchProvisioningReadyCredsAndRevokedBindings(t *testing.T) {
+	parallelTest(t)
 	s, admin, entry1 := setupGate(t)
 	ctx := t.Context()
 	entry2 := pairFakeGate(t, admin)

@@ -305,18 +305,22 @@ function ThemeSwatch({ preview }: { preview: "light" | "dark" | "system" }) {
 
 function BulkBar({
   count,
+  unit = "人",
+  label,
   children,
   className,
 }: {
   count: number;
+  unit?: string;
+  label?: ReactNode;
   children?: ReactNode;
   className?: string;
 }) {
   if (!count) return null;
   return (
     <div data-slot="bulk-bar" className={cn("weir-bulk", className)} role="status">
-      <span>已选 {count} 人</span>
-      <div className="weir-ticket-actions">{children}</div>
+      <span>{label ?? `已选 ${count} ${unit}`}</span>
+      <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">{children}</div>
     </div>
   );
 }

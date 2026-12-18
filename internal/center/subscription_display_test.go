@@ -13,6 +13,7 @@ import (
 )
 
 func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "name": "原备注", "skip_probe": true}, 200)
 	// A standard SS cipher is representable by every supported client, including QuanX.
@@ -217,6 +218,7 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 }
 
 func TestSubscriptionCompatibilityUsesEffectivePolicy(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "hysteria2", "name": "compatibility-fixture", "skip_probe": true}, 200)
 	links := mustJSON(t, admin, "GET", "/api/v1/me/links", nil, 200)["items"].([]any)

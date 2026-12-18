@@ -540,3 +540,84 @@ func (d Driver) SortedPresets() []Preset {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
 	return out
 }
+
+func cloneStringSlice(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	return append([]string(nil), in...)
+}
+
+func cloneAnyValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[k] = cloneAnyValue(item)
+		}
+		return out
+	case map[any]any:
+		out := make(map[any]any, len(val))
+		for k, item := range val {
+			out[k] = cloneAnyValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = cloneAnyValue(item)
+		}
+		return out
+	case []string:
+		return append([]string(nil), val...)
+	default:
+		return v
+	}
+}
+
+func cloneAnyMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneAnyValue(v)
+	}
+	return out
+}
+
+// Clone 返回驱动的深拷贝，隔离所有切片、模板与方案设置映射，防止共享缓存对象被外部篡改。
+func (d Driver) Clone() Driver {
+	out := d
+	out.Protocols = cloneStringSlice(d.Protocols)
+	out.Networks = cloneStringSlice(d.Networks)
+	out.Securities = cloneStringSlice(d.Securities)
+	out.OutboundNetworks = cloneStringSlice(d.OutboundNetworks)
+	out.Features = cloneStringSlice(d.Features)
+	if d.Compat != nil {
+		out.Compat = append([]Compat(nil), d.Compat...)
+	}
+	out.Run = cloneStringSlice(d.Run)
+	out.Check = cloneStringSlice(d.Check)
+	out.Strip = cloneStringSlice(d.Strip)
+	out.Templates = cloneAnyMap(d.Templates)
+	if d.Presets != nil {
+		out.Presets = make([]Preset, len(d.Presets))
+		for i, p := range d.Presets {
+			pc := p
+			pc.Settings = cloneAnyMap(p.Settings)
+			if p.Fields != nil {
+				pc.Fields = make([]PresetField, len(p.Fields))
+				for j, f := range p.Fields {
+					fc := f
+					if f.Options != nil {
+						fc.Options = append([][2]string(nil), f.Options...)
+					}
+					pc.Fields[j] = fc
+				}
+			}
+			out.Presets[i] = pc
+		}
+	}
+	return out
+}

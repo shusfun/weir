@@ -14,6 +14,7 @@ import (
 )
 
 func TestSubscriptionTimelinePersistsNestedStagesAndDiagnostic(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	node := s.Store.Ent.SubNode.Create().SetName("leaf").SetURL("trojan://sensitive-password@203.0.113.1:443#leaf").SaveX(ctx)
@@ -62,6 +63,7 @@ func TestSubscriptionTimelinePersistsNestedStagesAndDiagnostic(t *testing.T) {
 }
 
 func TestSubscriptionTimelineRenderFailureIsNotSuccess(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	p := s.Store.Ent.SubProfile.Create().SetName("render failure").SaveX(t.Context())
 	w := admin.do("POST", "/api/v1/admin/subscriptions/profiles/"+itoa(p.ID)+"/preview", map[string]any{"target": "unsupported-format"}, nil)
@@ -79,6 +81,7 @@ func TestSubscriptionTimelineRenderFailureIsNotSuccess(t *testing.T) {
 }
 
 func TestSubscriptionTimelineCancellationAndDeadline(t *testing.T) {
+	parallelTest(t)
 	for _, outcome := range []string{"cancelled", "timed_out"} {
 		t.Run(outcome, func(t *testing.T) {
 			s, _ := newInstalledServer(t)
@@ -102,6 +105,7 @@ func TestSubscriptionTimelineCancellationAndDeadline(t *testing.T) {
 }
 
 func TestSubscriptionTimelineBoundedRedactedAndPruned(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx, finish := s.startSubscriptionRun(t.Context(), 0)
 	now := time.Now().UTC()

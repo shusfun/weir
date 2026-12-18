@@ -11,6 +11,7 @@ import (
 )
 
 func TestSourceNodeAsExitFollowsRefreshAndKeepsLastGood(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	// 这台 Gate 上要有节点，才知道用到哪些内核、能否自动切换。
@@ -74,6 +75,7 @@ func TestSourceNodeAsExitFollowsRefreshAndKeepsLastGood(t *testing.T) {
 }
 
 func TestSourceGroupNeedsKernelSupport(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "vless-reality", "skip_probe": true}, 200)
@@ -93,6 +95,7 @@ func TestSourceGroupNeedsKernelSupport(t *testing.T) {
 }
 
 func TestChainStepThreeSourceAndUserRestriction(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	g.serveActions(t, s, nil)
 	ctx := t.Context()

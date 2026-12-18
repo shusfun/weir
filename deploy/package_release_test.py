@@ -1,11 +1,14 @@
 import hashlib
 import io
 import json
+import pathlib
+import subprocess
+import sys
 import tarfile
 import unittest
 
 from export_public import manifest, snapshot, write_tree
-from package_release import checksums, package
+from package_release import checksums, checksums_for_arches, package
 from public_test_support import GitFixture, commit, init, working_directory, write
 
 
@@ -64,6 +67,34 @@ class PackageTests(GitFixture):
         write(staging, "install.sh", "different script")
         with working_directory(self.export), self.assertRaisesRegex(ValueError, "differs from public source"):
             package("1.0.0", "amd64")
+
+    def test_checksums_only_matches_full_packaging_and_rejects_missing_archive(self):
+        self.public_source()
+        script = pathlib.Path(__file__).resolve().with_name("package_release.py")
+        with working_directory(self.export):
+            archives = [package("1.0.0", arch) for arch in ("amd64", "arm64")]
+            checksums(archives)
+            expected = (self.export / "dist/checksums.txt").read_text(encoding="utf-8")
+            (self.export / "dist/checksums.txt").unlink()
+
+            subprocess.run(
+                [sys.executable, str(script), "--checksums-only", "1.0.0", "amd64", "arm64"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual((self.export / "dist/checksums.txt").read_text(encoding="utf-8"), expected)
+
+            (self.export / "dist/weir-1.0.0-linux-arm64.tar.gz").unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "release archives are missing"):
+                checksums_for_arches("1.0.0", ["amd64", "arm64"])
+            proc = subprocess.run(
+                [sys.executable, str(script), "--checksums-only", "1.0.0", "amd64", "arm64"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("release archives are missing", proc.stderr)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import (
 
 // 下载新版本不能悄悄替换 Gate 正在运行的内核；只有管理员设置默认或锁定版本后才切换。
 func TestNewKernelDownloadDoesNotReplaceRunningVersion(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "vless-reality", "skip_probe": true}, 200)
 	if code, _ := g.sendHeartbeat(contracts.Heartbeat{Version: "test", Hostname: "hk", Arch: "amd64", Kernels: map[string]string{"xray": "26.3.27"}}); code != 200 {

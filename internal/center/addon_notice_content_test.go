@@ -6,6 +6,7 @@ import (
 )
 
 func TestNoticeContentWhitelist(t *testing.T) {
+	parallelTest(t)
 	input := `<p><strong>维护通知</strong><br>请先阅读 <a href="https://example.com/help?a=1&amp;b=2" target="_blank" rel="opener">使用指南</a></p><ul><li><code>config</code></li></ul><pre>line 1
 line 2</pre>`
 	nodes, e := parseNoticeContent(input, "html")

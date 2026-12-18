@@ -7,6 +7,7 @@ import (
 )
 
 func TestDiscoverablePasskeyOptionsAndDisabledPolicy(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	anon := &testClient{t: t, router: s.Router()}
 	for _, email := range []string{"", "unknown@example.test", "admin@example.test"} {

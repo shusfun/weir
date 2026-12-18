@@ -12,6 +12,7 @@ import (
 )
 
 func TestAIProfileLayersAndRegisteredBoundaries(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	v, err := s.aiProfile(t.Context())
 	if err != nil {
@@ -62,6 +63,7 @@ func TestAIProfileLayersAndRegisteredBoundaries(t *testing.T) {
 }
 
 func TestAIProfileDraftApprovalHistoryAndRollback(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	before, err := s.aiProfile(ctx)
@@ -154,6 +156,7 @@ func TestAIProfileDraftApprovalHistoryAndRollback(t *testing.T) {
 }
 
 func TestAIProfileConcurrentChangeInvalidatesDraft(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := context.Background()
 	v, _ := s.aiProfile(ctx)

@@ -14,6 +14,7 @@ import (
 )
 
 func TestLayaGateUsesBoundLeasedTaskAndValidatesAnswer(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -89,6 +90,7 @@ func TestLayaGateUsesBoundLeasedTaskAndValidatesAnswer(t *testing.T) {
 }
 
 func TestLayaClassifyStopsWhenSnapshotDropsRuntime(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -126,6 +128,7 @@ func TestLayaClassifyStopsWhenSnapshotDropsRuntime(t *testing.T) {
 }
 
 func TestLayaWorkerFailurePreservesCodeAndSource(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -168,6 +171,7 @@ func TestLayaWorkerFailurePreservesCodeAndSource(t *testing.T) {
 }
 
 func TestLayaDeploymentResultMustMatchApprovedVersionAndDigests(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	image := "sha256:" + strings.Repeat("a", 64)
 	req := contracts.LayaInstallTask{DeploymentVersion: "v0.18.0", Manifest: json.RawMessage(`{"image_digest":"` + image + `"}`)}
@@ -195,6 +199,7 @@ func TestLayaDeploymentResultMustMatchApprovedVersionAndDigests(t *testing.T) {
 }
 
 func TestLayaCenterLoopbackDoesNotRequireAPIKey(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": "http://127.0.0.1:11435", "model": "laya:multilingual"})
 	if _, ok := s.layaConfig(t.Context()); !ok {

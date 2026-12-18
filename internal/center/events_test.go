@@ -11,6 +11,7 @@ import (
 )
 
 func TestConsoleEventsNudgeScopeAndTelemetryIsolation(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	defer s.StopStreams()
 	s.events.publish("pairing", "admin-only", "admin", 0)
@@ -47,6 +48,7 @@ func TestConsoleEventsNudgeScopeAndTelemetryIsolation(t *testing.T) {
 }
 
 func TestConsoleEventsTelemetryDoesNotWakeNudgeWaiters(t *testing.T) {
+	parallelTest(t)
 	hub := eventHub{}
 	wait := hub.wait()
 	for i := 0; i < 100; i++ {
@@ -63,6 +65,7 @@ func TestConsoleEventsTelemetryDoesNotWakeNudgeWaiters(t *testing.T) {
 }
 
 func TestConsoleEventsSQLiteNotificationBroadcast(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	defer s.StopStreams()
 	events, unsubscribe := s.Store.Notifications.SubscribeConsoleEvents()

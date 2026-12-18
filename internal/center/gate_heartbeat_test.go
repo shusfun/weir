@@ -13,6 +13,7 @@ import (
 )
 
 func TestHeartbeatV2AvoidsUnchangedBusinessWritesAndKeepsPresence(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	var writes atomic.Int64
@@ -102,6 +103,7 @@ func TestHeartbeatV2AvoidsUnchangedBusinessWritesAndKeepsPresence(t *testing.T) 
 }
 
 func TestHeartbeatV2OfflineCheckpointIsConditional(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})

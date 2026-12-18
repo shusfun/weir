@@ -9,6 +9,7 @@ import (
 )
 
 func TestUserNodeSummaryUsesEffectiveExitAndKeepsAdminEndpointPrivate(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	g.serveActions(t, s, nil)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "name": "入口备注", "skip_probe": true, "exit": map[string]any{"kind": "socks5", "remark": "管理员出口", "address": "203.0.113.99", "port": 1080, "password": "admin-private-password"}}, 200)
@@ -60,6 +61,7 @@ func TestUserNodeSummaryUsesEffectiveExitAndKeepsAdminEndpointPrivate(t *testing
 }
 
 func TestDownstreamChangeInvalidatesExitIPObservation(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	followProbeRevisions(t, s)
 	g2 := pairFakeGate(t, admin)

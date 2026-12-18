@@ -24,6 +24,7 @@ func relayFixture(body []byte) contracts.AssetFetch {
 }
 
 func TestRelayChunksSurviveCenterReplacementAndFencePreviousConsumer(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	body := bytes.Repeat([]byte("x"), contracts.UploadChunk+13)
@@ -86,6 +87,7 @@ func TestRelayChunksSurviveCenterReplacementAndFencePreviousConsumer(t *testing.
 }
 
 func TestRelayRejectsCorruptionWithoutReplacingDestinationAndPrunesExpiredChunks(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	req := relayFixture([]byte("expected"))
@@ -120,6 +122,7 @@ func TestRelayRejectsCorruptionWithoutReplacingDestinationAndPrunesExpiredChunks
 }
 
 func TestRelayUploadRequiresTheCurrentWorkerLease(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -162,6 +165,7 @@ func TestRelayUploadRequiresTheCurrentWorkerLease(t *testing.T) {
 }
 
 func TestRelayChecksLeaseAfterRateWaitAndCleansExpiredSession(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	session, err := s.openRelay(t.Context(), int(g.id), relayFixture([]byte("data")))

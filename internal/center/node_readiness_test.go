@@ -8,6 +8,7 @@ import (
 )
 
 func TestNodeReadiness(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	// 新安装的管理员有默认链接，新节点马上有凭据；这里按删掉了链接的管理员测「没有任何凭据」。
@@ -39,6 +40,7 @@ func TestNodeReadiness(t *testing.T) {
 }
 
 func TestCompleteNodeTestPayloadForDependentProtocols(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	g.serveActions(t, s, map[string]func(contracts.Action) contracts.ActionResult{contracts.ActionNodeTest: func(a contracts.Action) contracts.ActionResult {

@@ -115,6 +115,7 @@ func (g *fakeGate) config(since int64) contracts.GateConfig {
 }
 
 func TestGatePairConfigMeterAndRevoke(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := context.Background()
 	if _, err := s.kernelCache().Put("xray", "26.3.27", "amd64", []byte("xray-binary")); err != nil {
@@ -249,6 +250,7 @@ func TestGatePairConfigMeterAndRevoke(t *testing.T) {
 }
 
 func TestGateAuthRejectsBadSignatureAndReplay(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	ch := decode(t, g.c.do("POST", "/api/v1/agent/challenge", map[string]int64{"gate_id": g.id}, nil))["challenge"].(string)

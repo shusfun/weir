@@ -12,6 +12,7 @@ import (
 )
 
 func TestSystemStatusMissingAndStaleRemainUnknown(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	now := time.Now().UTC()
 	gate := pairFakeGate(t, admin)
@@ -54,6 +55,7 @@ func TestSystemStatusMissingAndStaleRemainUnknown(t *testing.T) {
 }
 
 func TestSystemStatusDSHProjectionExcludesTokensAndOldHeartbeat(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, Version: "test", AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
@@ -86,6 +88,7 @@ func TestSystemStatusDSHProjectionExcludesTokensAndOldHeartbeat(t *testing.T) {
 }
 
 func TestSystemStatusLayaSnapshotFollowsConfiguration(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	configured := layaSettings{Enabled: true, Mode: "center", URL: "http://127.0.0.1:11435", Model: laya.DefaultModel}
 	if _, err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(toMap(configured)).Save(t.Context()); err != nil {
@@ -109,6 +112,7 @@ func TestSystemStatusLayaSnapshotFollowsConfiguration(t *testing.T) {
 }
 
 func TestSystemStatusAndAdminDSHGenerationConsistent(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, Domain: "dsh.example.com", Version: "test", AutoAnalyze: true}); err != nil {
 		t.Fatal(err)

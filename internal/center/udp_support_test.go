@@ -8,6 +8,7 @@ import (
 )
 
 func TestUDPPathIncludesRoutingAndUserChains(t *testing.T) {
+	parallelTest(t)
 	s, admin, gate := setupGate(t)
 	ctx := t.Context()
 	gid := int(gate.id)
@@ -58,6 +59,7 @@ func TestUDPPathIncludesRoutingAndUserChains(t *testing.T) {
 }
 
 func TestUDPMembersSkipUnknownAndHTTP(t *testing.T) {
+	parallelTest(t)
 	members := []contracts.Outbound{{Protocol: "freedom"}, {Protocol: "http"}, {Protocol: "socks5"}}
 	got := udpMembers(members)
 	if len(got) != 1 || got[0].Protocol != "freedom" {
@@ -66,6 +68,7 @@ func TestUDPMembersSkipUnknownAndHTTP(t *testing.T) {
 }
 
 func TestUDPMembersUsesMeasuredSOCKS(t *testing.T) {
+	parallelTest(t)
 	yes, no := true, false
 	members := []contracts.Outbound{
 		{Protocol: "socks", Settings: map[string]any{"udp": yes}},
@@ -82,6 +85,7 @@ func TestUDPMembersUsesMeasuredSOCKS(t *testing.T) {
 }
 
 func TestGroupExitUDP(t *testing.T) {
+	parallelTest(t)
 	supported, known := groupExitUDP(contracts.Outbound{Protocol: "group", Settings: map[string]any{"udp_members": 2}})
 	if !supported || !known {
 		t.Fatal("members that support UDP must be known supported")
@@ -97,6 +101,7 @@ func TestGroupExitUDP(t *testing.T) {
 }
 
 func TestUDPKind(t *testing.T) {
+	parallelTest(t)
 	yes := true
 	no := false
 	cases := []struct {

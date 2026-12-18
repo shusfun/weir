@@ -17,6 +17,7 @@ import (
 // Opt-in measurements compare the former N+1 projection with the same query
 // and DTO using batch grants. They do not measure HTTP or browser latency.
 func TestStorageScaleMeasurements(t *testing.T) {
+	parallelTest(t)
 	if os.Getenv("WEIR_STORAGE_SCALE") != "1" {
 		t.Skip("opt-in bounded storage measurements")
 	}

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ActionGroup, Badge, Button, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
-import { Activity, Pencil, Plus, Trash2 } from "lucide-react";
+import { ActionGroup, Badge, BulkBar, Button, Checkbox, CheckboxField, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, SwitchField, SwitchGroup, Textarea, useConfirm, useToast } from "@weir/ui";
+import { Activity, Gauge, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { bytes } from "../lib/models";
@@ -31,6 +31,7 @@ import { State } from "../components/feedback";
 import { ExitSummary } from "../components/node-summary";
 import { WaitText } from "../components/wait";
 import { ExitProbe } from "../components/exit-probe";
+import { BatchProbeDialog } from "../components/batch-probe-dialog";
 import { ExitCredentials } from "../components/exit-credentials";
 import { MainlineBar } from "../components/mainline-bar";
 
@@ -41,7 +42,9 @@ export function ProxiesPage() {
   const items = catalog.data?.items.filter((exit) => exit.kind !== "freedom" && exit.kind !== "node");
   const detail = useDialogParam("exit", items, catalog.isSuccess);
   const [creating, setCreating] = useState(false);
-  const [probe, setProbe] = useState<ExitItem | null>(null);
+  const [probe, setProbe] = useState<{ exit: ExitItem; tab: "single" | "concurrency" } | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [batch, setBatch] = useState<{ ids: number[] } | null>(null);
   const [renewExitId, setRenewExitId] = useState<number | null>(null);
   const edit = creating ? "new" : detail.current;
   const renewExit = renewExitId != null ? items?.find((exit) => exit.id === renewExitId && isRenewableExit(exit.kind)) ?? null : null;
@@ -64,9 +67,44 @@ export function ProxiesPage() {
 
   useConsoleContext({ page: "落地代理", list: { total: items?.length ?? 0, items: (items ?? []).slice(0, 20).map((exit) => ({ type: "exit", id: exit.id, name: exitTitle(exit) })) } });
 
+  const probeableItems = (items ?? []).filter((exit) => exit.kind !== "blackhole");
+  const probeableIds = new Set(probeableItems.map((e) => e.id));
+  const selectedIds = picked.filter((id) => probeableIds.has(id));
+  const allSelected = probeableItems.length > 0 && selectedIds.length === probeableItems.length;
+  const togglePick = (id: number, checked: boolean) => {
+    setPicked((prev) => (checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
+  };
+
   return <div className="stack">
-    <PageHeader size="data" title="落地代理" description={<span className="weir-sum"><span><b>{items?.length ?? "未知"}</b> 条可复用出口资料</span></span>} actions={<Button data-tour="add-proxy" onClick={() => setCreating(true)}><Plus aria-hidden />添加落地代理</Button>} />
+    <PageHeader
+      size="data"
+      title="落地代理"
+      description={<span className="weir-sum"><span><b>{items?.length ?? "未知"}</b> 条可复用出口资料</span></span>}
+      actions={
+        <div className="flex flex-wrap gap-2">
+          {probeableItems.length > 0 && (
+            <Button variant="outline" onClick={() => setBatch({ ids: [] })}>
+              <Activity aria-hidden />批量实测
+            </Button>
+          )}
+          <Button data-tour="add-proxy" onClick={() => setCreating(true)}><Plus aria-hidden />添加落地代理</Button>
+        </div>
+      }
+    />
     <MainlineBar current="proxies" />
+    {probeableItems.length > 0 && (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <CheckboxField
+          checked={allSelected}
+          onCheckedChange={(checked) => setPicked(checked ? probeableItems.map((e) => e.id) : [])}
+          label={allSelected ? `已全选 ${probeableItems.length} 条可实测代理` : `全选可实测代理（${probeableItems.length}）`}
+        />
+        <BulkBar count={selectedIds.length} unit="条">
+          <Button size="sm" variant="outline" onClick={() => setBatch({ ids: selectedIds })}>批量实测已选</Button>
+          <Button size="sm" variant="outline" onClick={() => setPicked([])}>清空</Button>
+        </BulkBar>
+      </div>
+    )}
     <div className="stack" data-tour="proxy-library">
       {catalog.isError && <State error={catalog.error} onRetry={refresh} />}
       {!catalog.data ? !catalog.isError && <State loading /> : !owners.size ? <State empty="还没有落地代理" detail="家宽 SOCKS5、静态 ISP 或外部节点存到这里，可被多台 VPS 与链式线路复用。" /> :
@@ -82,8 +120,11 @@ export function ProxiesPage() {
                   nodesLoading={nodes.isPending}
                   conflict={group.conflict ? group.reason : undefined}
                   refresh={refresh}
+                  checked={selectedIds.includes(exit.id)}
+                  onToggle={exit.kind !== "blackhole" ? (c) => togglePick(exit.id, c) : undefined}
                   onEdit={() => detail.open(exit)}
-                  onProbe={() => setProbe(exit)}
+                  onProbe={() => setProbe({ exit, tab: "single" })}
+                  onConcurrencyProbe={() => setProbe({ exit, tab: "concurrency" })}
                   onRenew={isRenewableExit(exit.kind) ? () => setRenewExitId(exit.id) : undefined}
                 />
               )))}
@@ -93,7 +134,8 @@ export function ProxiesPage() {
     </div>
     <PendingExits all />
     {edit && <ExitEditor key={edit === "new" ? "new" : edit.id} value={edit} nodes={nodes.data ?? []} nodesLoading={nodes.isPending} nodesError={nodes.error} onRetryNodes={() => void nodes.refetch()} gates={gates.data ?? []} gatesLoading={gates.isPending} gatesError={gates.error} onRetryGates={() => void gates.refetch()} close={closeEditor} saved={closeEditor} />}
-    {probe && <ExitProbe exit={probe} base="/admin" gates={gates.data ?? []} loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} close={() => setProbe(null)} saved={() => void refresh()} />}
+    {probe && <ExitProbe exit={probe.exit} initialTab={probe.tab} base="/admin" gates={gates.data ?? []} loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} close={() => setProbe(null)} saved={() => void refresh()} />}
+    {batch && <BatchProbeDialog kind="exit" role="admin" selectedIds={batch.ids} selectedCount={batch.ids.length} gates={gates.data ?? []} close={() => setBatch(null)} onFinished={() => void refresh()} />}
     {renewExit && (
       <AssetRenewDialog
         target={{
@@ -147,7 +189,7 @@ function latestProbeSummary(exit: ExitItem, gates: Gate[]): { tone: "neutral" | 
   return { tone: "bad", text: `最近实测失败 · ${relativeTime(latest.at)} · 来源 ${sourceName} · ${brief}` };
 }
 
-function ProxyRow({ exit, nodes, gates, nodesLoading, conflict, refresh, onEdit, onProbe, onRenew }: { exit: ExitItem; nodes: NodeItem[]; gates: Gate[]; nodesLoading: boolean; conflict?: string; refresh: () => Promise<boolean>; onEdit: () => void; onProbe: () => void; onRenew?: () => void }) {
+function ProxyRow({ exit, nodes, gates, nodesLoading, conflict, refresh, checked = false, onToggle, onEdit, onProbe, onConcurrencyProbe, onRenew }: { exit: ExitItem; nodes: NodeItem[]; gates: Gate[]; nodesLoading: boolean; conflict?: string; refresh: () => Promise<boolean>; checked?: boolean; onToggle?: (checked: boolean) => void; onEdit: () => void; onProbe: () => void; onConcurrencyProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
   const { masked } = usePrivacy();
@@ -226,6 +268,13 @@ function ProxyRow({ exit, nodes, gates, nodesLoading, conflict, refresh, onEdit,
     <div className="flex flex-col gap-[var(--weir-space-2)] sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
+          {onToggle && (
+            <Checkbox
+              aria-label={`选择 ${title}`}
+              checked={checked}
+              onCheckedChange={(v) => onToggle(v)}
+            />
+          )}
           <strong className="min-w-0 break-words text-body">{title}</strong>
           {!exit.enabled ? <Badge variant="soft" tone="neutral">已停用</Badge> : exit.object_state && <Badge variant="status" tone={badgeTone} title={statusReason}>{statusLabel}</Badge>}
           <ExitPinBadge exit={exit} />
@@ -314,6 +363,7 @@ function ProxyRow({ exit, nodes, gates, nodesLoading, conflict, refresh, onEdit,
         {renewable && onRenew && <Button size="sm" variant="outline" disabled={busy} onClick={onRenew}>我已续费</Button>}
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>
         {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="实测" aria-label={`实测 ${title}`} disabled={busy} onClick={onProbe}><Activity aria-hidden /></Button>}
+        {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="并发压测" aria-label={`并发压测 ${title}`} disabled={busy} onClick={onConcurrencyProbe}><Gauge aria-hidden /></Button>}
         <Button size="icon-sm" variant="ghost" title="删除" aria-label={`删除 ${title}`} busy={busy || preparing} busyText={preparing ? "正在读取影响" : "正在删除"} onClick={() => void remove()}><Trash2 aria-hidden /></Button>
       </ActionGroup>
     </div>

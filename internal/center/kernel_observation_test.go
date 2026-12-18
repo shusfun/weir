@@ -10,6 +10,7 @@ import (
 )
 
 func TestKernelDiagnosticsEnqueuesTextAndAvoidsAssistantFeedback(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	g.serveActions(t, s, map[string]func(contracts.Action) contracts.ActionResult{
 		contracts.ActionDiagnostics: func(contracts.Action) contracts.ActionResult {
@@ -42,6 +43,7 @@ func TestKernelDiagnosticsEnqueuesTextAndAvoidsAssistantFeedback(t *testing.T) {
 }
 
 func TestKernelDiagnosticRejectsInvalidLogs(t *testing.T) {
+	parallelTest(t)
 	for _, tail := range []any{[]any{true}, []string{strings.Repeat("x", 8193)}, make([]string, 51), json.RawMessage(`{"command":"sh"}`)} {
 		if _, err := kernelDiagnosticText(map[string]any{"tail": tail}); err == nil {
 			t.Fatal("invalid logs accepted")

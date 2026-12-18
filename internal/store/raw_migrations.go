@@ -10,19 +10,19 @@ import (
 // schema_migrations 记录迁移阶段，必须在 Atlas 运行之前存在并可读写（它记录的正是 Atlas 那一步），
 // 不能交给 Ent schema 管理。
 
-func (s *Store) appliedSchema(ctx context.Context) (version, checksum string, err error) {
+func (s *Store) appliedSchema(ctx context.Context) (version, checksum, stage, status string, err error) {
 	exists, err := tableExists(ctx, s.DB, s.Driver, "schema_migrations")
 	if err != nil {
-		return "", "", err
+		return "", "", "", "", err
 	}
 	if !exists {
-		return "", "", nil
+		return "", "", "", "", nil
 	}
-	err = s.DB.QueryRowContext(ctx, `SELECT version,checksum FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &checksum)
+	err = s.DB.QueryRowContext(ctx, `SELECT version,checksum,stage,status FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version, &checksum, &stage, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
-	return version, checksum, err
+	return version, checksum, stage, status, err
 }
 
 func (s *Store) recordSchemaStage(ctx context.Context, stage, status string) error {

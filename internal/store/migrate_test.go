@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -861,6 +862,115 @@ func TestUpgradeFromV0145EdgeSchema(t *testing.T) {
 					t.Fatalf("schema_migrations mutated on pre-check rejection: version=%s checksum=%s stage=%s status=%s", ver, checksum, stage, status)
 				}
 			})
+		})
+	}
+}
+
+func TestMigrationFastPathAndGuards(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("sqlite_reopen_fastpath_initializes_kv", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "fastpath.db")
+		cfg := Config{Driver: DriverSQLite, SQLitePath: dbPath}
+		s1, err := Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s1.KV.Set(ctx, "fastpath-probe", "ok", 0); err != nil {
+			t.Fatal(err)
+		}
+		var firstUpdatedAt int64
+		if err := s1.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&firstUpdatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if err := s1.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		// 再次 Open 应命中已完成快路径（updated_at 不变）且正确装配 SQLite KV。
+		s2, err := Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s2.Close()
+
+		var secondUpdatedAt int64
+		if err := s2.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&secondUpdatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if secondUpdatedAt != firstUpdatedAt {
+			t.Fatalf("expected fast path to skip rewriting schema_migrations (updated_at %d -> %d)", firstUpdatedAt, secondUpdatedAt)
+		}
+		val, ok, err := s2.KV.Get(ctx, "fastpath-probe")
+		if err != nil || !ok || val != "ok" {
+			t.Fatalf("reopened fast-path KV get = (%q, %v, %v)", val, ok, err)
+		}
+	})
+
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			if s.Driver == DriverPostgres {
+				lock := s.Lock.(pgLocker)
+				lock.db.SetMaxOpenConns(1)
+			}
+
+			var firstUpdatedAt int64
+			if err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&firstUpdatedAt); err != nil {
+				t.Fatal(err)
+			}
+			// 同版本 complete/applied 二次迁移直接走快路径，不改写 schema_migrations。
+			if err := s.migrate(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+			var secondUpdatedAt int64
+			if err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&secondUpdatedAt); err != nil {
+				t.Fatal(err)
+			}
+			if secondUpdatedAt != firstUpdatedAt {
+				t.Fatalf("fast path unexpectedly rewrote schema_migrations: %d -> %d", firstUpdatedAt, secondUpdatedAt)
+			}
+
+			// 同版本 status='running' 不得命中快路径，必须完整跑通并恢复为 applied。
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET stage='workers',status='running',updated_at=0 WHERE version=$1`, schemaVersion); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.migrate(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+			var stage, status string
+			var recoveredAt int64
+			if err := s.DB.QueryRowContext(ctx, `SELECT stage, status, updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&stage, &status, &recoveredAt); err != nil {
+				t.Fatal(err)
+			}
+			if stage != "complete" || status != "applied" || recoveredAt <= 0 {
+				t.Fatalf("running stage did not recover via full migration: stage=%s status=%s updated_at=%d", stage, status, recoveredAt)
+			}
+
+			// 即使 schema_migrations 为 complete/applied，快路径前仍须执行 checkExitConstraints。
+			g := s.Ent.Gate.Create().SetName("fp-dup-gate").SetPublicKey("pk-fp-dup").SaveX(ctx)
+			directExit := s.Ent.Exit.Create().SetGateID(g.ID).SetKind("freedom").SetTag("direct").SaveX(ctx)
+			targetNode := s.Ent.Node.Create().SetGateID(g.ID).SetName("fp-target").SetKernel("sing-box").SetProtocol("vless").SetPort(22019).SetExitID(directExit.ID).SaveX(ctx)
+			if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS exits_node_global_unique`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS exits_node_owner_unique`); err != nil {
+				t.Fatal(err)
+			}
+			s.Ent.Exit.Create().SetKind("node").SetExitNodeID(targetNode.ID).SetTag("fp-dup-1").SaveX(ctx)
+			s.Ent.Exit.Create().SetKind("node").SetExitNodeID(targetNode.ID).SetTag("fp-dup-2").SaveX(ctx)
+			err := s.migrate(ctx, "")
+			if err == nil || !strings.Contains(err.Error(), "duplicate kind='node' exits") {
+				t.Fatalf("expected fast-path pre-check to reject duplicate exits, got %v", err)
+			}
+
+			// 同版本校验和不匹配必须拒绝。
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET checksum='stale-checksum' WHERE version=$1`, schemaVersion); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.migrate(ctx, ""); err == nil || !strings.Contains(err.Error(), "incompatible with this binary") {
+				t.Fatalf("expected checksum mismatch error, got %v", err)
+			}
 		})
 	}
 }

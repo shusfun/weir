@@ -172,6 +172,8 @@ func NewTaskRequest(kind string, version int) (any, error) {
 		return new(NodeProbeTask), nil
 	case TaskSubscriptionProbe:
 		return new(SubscriptionProbeTask), nil
+	case TaskConcurrencyProbe:
+		return new(ConcurrencyProbeTask), nil
 	case TaskCoreInstall:
 		return new(KernelInstallTask), nil
 	case ActionAssetFetch:

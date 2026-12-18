@@ -6,6 +6,7 @@ import (
 )
 
 func TestValidAccountPassword(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		name     string
 		password string

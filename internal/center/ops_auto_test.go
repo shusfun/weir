@@ -52,6 +52,7 @@ func waitOpsRecord(t *testing.T, admin *testClient, done func(map[string]any) bo
 
 // Laya 运维闭环：内核崩溃 → Laya 判断需要处理 → dsh 起草 → 草稿带上记录与关联编号；放弃后记录如实回写。
 func TestOpsAutoDraftsAfterKernelCrash(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	laya := opsLaya(t, "suspicious")
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": laya.URL, "model": "observer"})
@@ -104,6 +105,7 @@ func TestOpsAutoDraftsAfterKernelCrash(t *testing.T) {
 
 // Laya 判断不需要处理时不调用 dsh；记录写明原因。
 func TestOpsAutoSkipsWhenLayaSaysNotNeeded(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	laya := opsLaya(t, "normal")
 	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": laya.URL, "model": "observer"})
@@ -124,6 +126,7 @@ func TestOpsAutoSkipsWhenLayaSaysNotNeeded(t *testing.T) {
 
 // Laya 没配置时不触发、不记录，基础功能不受影响。
 func TestOpsAutoQuietWithoutLaya(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	s.triggerOps(t.Context(), int(g.id), "gate.offline", "x")
@@ -134,6 +137,7 @@ func TestOpsAutoQuietWithoutLaya(t *testing.T) {
 
 // 管理员在 VPS 上点「修复」生成运维草稿：全部白名单参数都必须通过草稿校验，非法值被拒绝。
 func TestRepairGateHostCreatesDraft(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	validPairs := [][2]string{

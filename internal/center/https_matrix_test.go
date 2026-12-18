@@ -7,6 +7,7 @@ import (
 
 // CENTER-01：中心只接受 HTTPS（本机回环直连除外），只信任本机回环反代的转发头。
 func TestCenterHTTPSMatrix(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	cases := []struct {
 		name    string

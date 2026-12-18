@@ -12,6 +12,7 @@ import (
 )
 
 func TestProxyLegacyTextPreservesOrder(t *testing.T) {
+	parallelTest(t)
 	raw := map[string]any{"custom": map[string]any{"mode": "only", "lines": []string{"IP-CIDR,203.0.113.0/24", "DOMAIN-SUFFIX,example.test", "DOMAIN,first.example.test", "DOMAIN-KEYWORD,keyword"}}}
 	p := loadPolicy(&ent.User{ProxyPolicy: raw})
 	var kinds []string
@@ -28,6 +29,7 @@ func TestProxyLegacyTextPreservesOrder(t *testing.T) {
 
 // 直接走实际计划入口，保证展示排序不能掩盖订阅的授权和候选过滤。
 func TestProxyPlanEntriesAutoAndAuthorization(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	var nodes []*ent.Node

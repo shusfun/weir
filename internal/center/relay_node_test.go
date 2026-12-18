@@ -12,6 +12,7 @@ import (
 )
 
 func TestRelayNodeCreationCompilationAuthAndViews(t *testing.T) {
+	parallelTest(t)
 	s, admin, entry := setupGate(t)
 	ctx := t.Context()
 	backend := pairFakeGate(t, admin)
@@ -234,6 +235,7 @@ func TestRelayNodeCreationCompilationAuthAndViews(t *testing.T) {
 }
 
 func TestRelayNodeCreatesExitBindingImmediately(t *testing.T) {
+	parallelTest(t)
 	s, admin, backend := setupGate(t)
 	ctx := t.Context()
 	if err := s.Store.Tasks.SetCapabilities(ctx, int(backend.id), contracts.CapabilityDocument{

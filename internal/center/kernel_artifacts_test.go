@@ -8,6 +8,7 @@ import (
 )
 
 func TestGateKernelManifestDoesNotRequireCenterBinary(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
@@ -44,6 +45,7 @@ func TestGateKernelManifestDoesNotRequireCenterBinary(t *testing.T) {
 }
 
 func TestKernelConfigurationRejectsUnsupportedInstallContract(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	row := s.Store.Ent.Gate.GetX(t.Context(), int(g.id))

@@ -9,6 +9,7 @@ import (
 )
 
 func TestRetentionBoundsBacklogAndPreservesLiveData(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	s.Config.Store.Maintenance.RecordBatch = 2
 	ctx, now := t.Context(), time.Now()

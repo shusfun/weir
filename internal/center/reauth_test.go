@@ -4,6 +4,7 @@ import "testing"
 
 // 普通设置不带密码直接保存；改密码与二次验证、通行密钥、API 令牌、导入或恢复备份仍要求重新验证身份。
 func TestReauthOnlyForAccountSecurityAndRestore(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/security", map[string]any{"totp_enabled": true, "passkey_enabled": true}, 200)

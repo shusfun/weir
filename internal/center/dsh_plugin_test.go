@@ -11,6 +11,7 @@ import (
 )
 
 func TestBuiltinPluginIsValidAndRejectsDangerousEdits(t *testing.T) {
+	parallelTest(t)
 	files := builtinPluginFiles()
 	meta, err := validatePlugin(files)
 	if err != nil {
@@ -77,6 +78,7 @@ func TestBuiltinPluginIsValidAndRejectsDangerousEdits(t *testing.T) {
 
 // 插件随 Weir 发版：已验证范围内加载内置插件并写好 skill；超出范围时只启用基础预设、后台分析暂停，页面说明原因。
 func TestUnverifiedDSHVersionKeepsBasicPresetAndPausesAnalysis(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := context.Background()
 	dir, label, note, verified := s.activePlugin("0.2.1-rc.2")

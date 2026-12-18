@@ -36,6 +36,7 @@ func (f *fakeMail) lastCode(t *testing.T) string {
 }
 
 func TestPasswordResetAndRegistration(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mail := &fakeMail{}
 	s.Mail = mail

@@ -43,7 +43,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 		defer release()
 	}
 	return s.Lock.Do(ctx, "schema-migration", func(ctx context.Context) error {
-		version, checksum, err := s.appliedSchema(ctx)
+		version, checksum, stage, status, err := s.appliedSchema(ctx)
 		if err != nil {
 			return err
 		}
@@ -53,6 +53,16 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 		// 必须在写入 schema_migrations 或执行任何 DDL 前阻断重复 kind='node' exits，避免拒绝启动后污染版本记录锁死回滚。
 		if err = s.checkExitConstraints(ctx); err != nil {
 			return fmt.Errorf("check exit-constraints: %w", err)
+		}
+		if version == schemaVersion && checksum == schemaChecksum() && stage == "complete" && status == "applied" {
+			if s.Driver == DriverSQLite && s.KV == nil {
+				kv, err := newSQLiteKV(ctx, s.Ent, s.DB)
+				if err != nil {
+					return fmt.Errorf("migrate kv: %w", err)
+				}
+				s.KV = kv
+			}
+			return nil
 		}
 		options := []entschema.MigrateOption{entschema.WithDiffHook(keepWorkerIdemConstraint), entschema.WithDiffHook(keepRawPartialIndexes)}
 		if s.Driver == DriverSQLite {

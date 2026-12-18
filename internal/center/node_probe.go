@@ -402,6 +402,105 @@ func (s *Server) runDeployedNodeTest(ctx context.Context, id, actor int, job Job
 	return r, resultErr
 }
 
+type preparedNodeProbe struct {
+	Client   contracts.NodeTestClient
+	Selected *ent.Credential
+	Binding  string
+	UDP      bool
+}
+
+// prepareNodeProbeClient 统一校验节点、Gate、配置收敛并构造用于单次探测与并发压测的客户端配置。
+func (s *Server) prepareNodeProbeClient(ctx context.Context, n *ent.Node, g *ent.Gate, candCode string) (preparedNodeProbe, error) {
+	var out preparedNodeProbe
+	if n == nil || g == nil {
+		return out, errors.New("节点或 VPS 不可用")
+	}
+	if !n.Enabled || g.Status != "active" || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
+		return out, errors.New("节点已停用或 VPS 离线／已撤销")
+	}
+	if g.FailedRevision >= g.ConfigRevision && g.FailedRevision > 0 {
+		return out, errors.New("VPS 配置应用失败：" + g.LastError)
+	}
+	if g.AppliedRevision < g.ConfigRevision {
+		return out, errors.New("VPS 尚未应用最新配置，请稍后重试")
+	}
+	if g.KernelsRunning[n.Kernel] == "" {
+		return out, errors.New("节点已停用或服务端内核尚未运行")
+	}
+	selected, err := s.probeCredential(ctx, n)
+	if err != nil {
+		return out, err
+	}
+	out.Selected = selected
+	out.Binding, err = s.nodeTestBinding(ctx, n, g, selected)
+	if err != nil {
+		return out, err
+	}
+	var cert *ent.Certificate
+	if n.CertID != nil {
+		cert, err = s.Store.Ent.Certificate.Get(ctx, *n.CertID)
+		if err != nil {
+			return out, err
+		}
+	}
+	var cand *ent.EdgeCandidate
+	if candCode != "" {
+		pool, err := s.nodeEdgePool(ctx, n)
+		if err != nil {
+			return out, err
+		}
+		if pool == nil {
+			return out, errors.New("节点未关联优选入口池")
+		}
+		entry, err := s.Store.Ent.EdgeCandidate.Query().
+			Where(edgecandidate.PoolIDEQ(pool.ID), edgecandidate.CodeEQ(candCode)).
+			Only(ctx)
+		if err != nil {
+			return out, errors.New("优选候选不存在或已变更")
+		}
+		dialCand := *entry
+		if ip := net.ParseIP(dialCand.Addr); ip != nil {
+			if !publicAddr(ip) {
+				return out, errors.New("优选候选不使用公网地址")
+			}
+		} else {
+			resolved := resolveHost(ctx, dialCand.Addr)
+			if ip := net.ParseIP(resolved); ip == nil || !publicAddr(ip) {
+				return out, errors.New("优选候选域名没有解析到公网地址")
+			}
+			dialCand.Addr = resolved
+		}
+		cand = &dialCand
+	}
+	var salt string
+	linkTag := ""
+	if cand != nil {
+		salt, err = s.Store.EnsureEdgeRouteSalt(ctx)
+		if err != nil {
+			return out, err
+		}
+		linkTag = contracts.EdgeInternalProbeLinkTag
+	}
+	dial, err := nodeEdgeDialWithSalt(salt, n, g, cand, linkTag)
+	if err != nil {
+		return out, err
+	}
+	link, err := shareLink(n, dial, selected, "node-test", cert)
+	if err != nil {
+		return out, err
+	}
+	client, err := nodeClient(link)
+	if err != nil {
+		return out, err
+	}
+	out.Client = client
+	out.UDP = n.Protocol != "http" && n.Protocol != "shadowtls"
+	if supported, known := s.nodeUDP(ctx, n); known && !supported {
+		out.UDP = false
+	}
+	return out, nil
+}
+
 func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job JobRun) (r nodeTestResult, resultErr error) {
 	finish := operationStage(ctx, "node.probe.execute", "node_id", id, "actor_id", actor)
 	defer func() {

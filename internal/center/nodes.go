@@ -297,6 +297,7 @@ type nodeViewReader struct {
 	server       *Server
 	ctx          context.Context
 	now          time.Time
+	presets      map[string]Preset
 	snapshot     *nodeViewSnapshot
 	fingerprints map[int]nodeFingerprint
 }
@@ -346,6 +347,10 @@ func (r nodeViewReader) certificate(id int) (*ent.Certificate, error) {
 }
 
 func (r nodeViewReader) preset(id string) (Preset, bool) {
+	if r.presets != nil {
+		v, ok := r.presets[id]
+		return v, ok
+	}
 	if r.snapshot != nil {
 		v, ok := r.snapshot.presets[id]
 		return v, ok

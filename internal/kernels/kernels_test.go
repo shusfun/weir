@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shusfun/weir/internal/fetch"
@@ -208,4 +209,112 @@ func TestFetchRejectsDigestMismatch(t *testing.T) {
 	if _, _, err := f.Cache.Get("xray", "26.3.27", "amd64"); err == nil {
 		t.Fatal("tampered download cached")
 	}
+}
+
+func TestDriverBuiltinIsolationAndNewDriversCache(t *testing.T) {
+	b1 := Builtin()
+	base, ok := b1["xray-1.8"]
+	if !ok || base == "" {
+		t.Fatal("missing xray-1.8 builtin")
+	}
+	// 修改 Builtin() 返回值不得污染后续调用与内置解析缓存。
+	b1["xray-1.8"] = "broken"
+	delete(b1, "xray-26.3")
+
+	b2 := Builtin()
+	if b2["xray-1.8"] != base || b2["xray-26.3"] == "" {
+		t.Fatal("mutating Builtin() output affected subsequent calls")
+	}
+
+	// 新建带父驱动文本覆盖的 NewDrivers：子驱动应继承覆盖后的文本，未覆盖实例保持原内置文本。
+	saved := map[string]Saved{
+		"xray-1.8": {Name: "xray-1.8", Text: strings.Replace(base, "loglevel: warning", "loglevel: error", 1)},
+	}
+	overridden := NewDrivers(saved)
+	// 调用后立即改传入的 saved，不应影响 overridden 实例内的隔离快照与缓存。
+	saved["xray-1.8"] = Saved{Name: "xray-1.8", Text: "broken"}
+
+	if _, full, err := overridden.Resolve("xray-26.3"); err != nil || !strings.Contains(full, "loglevel: error") {
+		t.Fatalf("overridden NewDrivers child resolve: err=%v", err)
+	}
+	plain := NewDrivers(nil)
+	if _, full, err := plain.Resolve("xray-26.3"); err != nil || !strings.Contains(full, "loglevel: warning") {
+		t.Fatalf("plain NewDrivers leaked override: err=%v", err)
+	}
+
+	// Disabled + Text=="" 仍跳过选用但允许子驱动继承。
+	withDisabled := NewDrivers(map[string]Saved{
+		"xray-26.3": {Name: "xray-26.3", Disabled: true},
+	})
+	if drv, _, err := withDisabled.Select("xray", "26.3.27"); err == nil || !strings.Contains(err.Error(), "没有适用于") {
+		t.Fatalf("disabled driver should not be selected: drv=%+v err=%v", drv, err)
+	}
+	if drv, _, err := withDisabled.Select("xray", "26.10.17"); err != nil || drv.Name != "xray-26.10" {
+		t.Fatalf("child of disabled builtin should still select: drv=%+v err=%v", drv, err)
+	}
+	if drv, ok := withDisabled.Newest("xray"); !ok || drv.Name != "xray-26.10" {
+		t.Fatalf("Newest should skip disabled and keep xray-26.10: ok=%v drv=%+v", ok, drv)
+	}
+
+	// 并发调用 NewDrivers 与 plain Resolve / Select 不得触发数据竞争；同时验证返回 Driver 已深拷贝隔离，且原地改 d.Saved 不会命中陈旧缓存。
+	drv1, _, err := plain.Resolve("xray-26.3")
+	if err != nil || len(drv1.Protocols) == 0 || len(drv1.Presets) == 0 {
+		t.Fatalf("resolve xray-26.3 for clone check: %v", err)
+	}
+	origProto := drv1.Protocols[0]
+	drv1.Protocols[0] = "tampered-proto"
+	if root, ok := drv1.Templates["root"].(map[string]any); ok {
+		root["tampered"] = true
+	}
+	drv1.Presets[0].Settings["tampered"] = "yes"
+	for i := range drv1.Presets {
+		if len(drv1.Presets[i].Fields) > 0 {
+			drv1.Presets[i].Fields[0].Label = "tampered-label"
+			break
+		}
+	}
+
+	drv2, _, err := plain.Resolve("xray-26.3")
+	if err != nil {
+		t.Fatalf("re-resolve xray-26.3: %v", err)
+	}
+	if drv2.Protocols[0] != origProto {
+		t.Fatalf("mutating returned Protocols polluted cache: got=%s want=%s", drv2.Protocols[0], origProto)
+	}
+	if root, ok := drv2.Templates["root"].(map[string]any); ok && root["tampered"] != nil {
+		t.Fatalf("mutating returned Templates polluted cache: %+v", root["tampered"])
+	}
+	if drv2.Presets[0].Settings["tampered"] != nil {
+		t.Fatal("mutating returned Presets.Settings polluted cache")
+	}
+	for _, p := range drv2.Presets {
+		for _, f := range p.Fields {
+			if f.Label == "tampered-label" {
+				t.Fatal("mutating returned Presets.Fields polluted cache")
+			}
+		}
+	}
+
+	// 验证在 NewDrivers 实例上原地修改 Saved 后缓存自动失效并反映最新内容。
+	overridden.Saved["xray-1.8"] = Saved{Name: "xray-1.8", Text: strings.Replace(base, "loglevel: warning", "loglevel: debug", 1)}
+	if _, full, err := overridden.Resolve("xray-26.3"); err != nil || !strings.Contains(full, "loglevel: debug") {
+		t.Fatalf("in-place mutation of Drivers.Saved served stale cache: err=%v", err)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				if drv, _, err := plain.Select("sing-box", "1.14.4"); err != nil || drv.Kernel != "sing-box" {
+					t.Errorf("concurrent plain Select: %v", err)
+				}
+				if _, full, err := overridden.Resolve("xray-26.10"); err != nil || !strings.Contains(full, "loglevel: debug") {
+					t.Errorf("concurrent overridden Resolve: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

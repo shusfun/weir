@@ -29,13 +29,19 @@ func httpHumanProof(t *testing.T, client *testClient, purpose string) string {
 		t.Fatal("solve", err)
 	}
 	b, _ := json.Marshal(altcha.Payload{Challenge: ch, Solution: *sol})
-	if d := time.Duration(ch.Parameters.Data["minimumSeconds"].(float64))*time.Second - time.Since(start) + 20*time.Millisecond; d > 0 {
-		time.Sleep(d)
+	minWait := time.Duration(ch.Parameters.Data["minimumSeconds"].(float64)) * time.Second
+	if d := minWait - time.Since(start) + 20*time.Millisecond; d > 0 {
+		if clk := testClockFor(client.router); clk != nil {
+			clk.advance(minWait + 50*time.Millisecond)
+		} else {
+			time.Sleep(d)
+		}
 	}
 	return base64.StdEncoding.EncodeToString(b)
 }
 
 func TestHumanHTTPProtectedActionsAndReplay(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	if w := admin.do("PUT", "/api/v1/admin/settings/security", map[string]bool{"registration_enabled": true}, nil); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -68,6 +74,7 @@ func TestHumanHTTPProtectedActionsAndReplay(t *testing.T) {
 }
 
 func TestHumanHTTPLoginThresholdAndHoneypot(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	login := map[string]string{"email": "admin@example.test", "password": "bad", "altcha": ""}
 	for range 5 {
@@ -102,6 +109,7 @@ func TestHumanHTTPLoginThresholdAndHoneypot(t *testing.T) {
 
 // AUTH-02：换 IP 继续猜同一个账号也要过人机验证；只要求验证，不锁账号。
 func TestLoginFailuresCountedPerAccount(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	login := map[string]string{"email": "admin@example.test", "password": "bad", "altcha": ""}
 	for range 5 {
@@ -131,6 +139,7 @@ func TestLoginFailuresCountedPerAccount(t *testing.T) {
 
 // AUTH-02：登录接口按来源限速，超过后返回 429。
 func TestLoginRateLimited(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	if err := s.Store.KV.Set(t.Context(), "limit:login:"+digest("192.0.2.1"), "20", time.Minute); err != nil {
 		t.Fatal(err)

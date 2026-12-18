@@ -14,6 +14,7 @@ import (
 )
 
 func TestGateAdminEnrichedFieldsAndNonNullEvents(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)
@@ -163,6 +164,7 @@ func TestGateAdminEnrichedFieldsAndNonNullEvents(t *testing.T) {
 }
 
 func TestDSHArchiveAndHistoryToolsRedactFinancialFields(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)
@@ -378,6 +380,7 @@ func TestDSHArchiveAndHistoryToolsRedactFinancialFields(t *testing.T) {
 }
 
 func TestSSEBusinessEmissions(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestWorkerCandidateFilteringPrecedesPreference(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	first, second := pairFakeGate(t, admin), pairFakeGate(t, admin)
 	memory, disk := uint64(8<<30), uint64(16<<30)
@@ -37,6 +38,7 @@ func TestWorkerCandidateFilteringPrecedesPreference(t *testing.T) {
 }
 
 func TestWorkerCandidatesPreferRequestedThenIdleLowLoad(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	first, second := pairFakeGate(t, admin), pairFakeGate(t, admin)
 	for _, g := range []*fakeGate{first, second} {

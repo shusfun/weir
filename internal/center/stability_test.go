@@ -9,6 +9,7 @@ import (
 // 稳定性：周期维护任务（额度分配与回收、凭据清理、证书续签、全量同步、订阅源刷新等）不得改变内核配置。
 // 配置版本不变，Gate 就不会重新应用、不会重启内核。
 func TestMaintenanceTasksKeepKernelConfig(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	if _, err := s.kernelCache().Put("xray", "26.3.27", "amd64", []byte("xray-binary")); err != nil {
 		t.Fatal(err)

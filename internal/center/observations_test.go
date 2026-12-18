@@ -20,6 +20,7 @@ import (
 )
 
 func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
+	parallelTest(t)
 	for _, mode := range []string{"laya-off", "dsh-off", "auto-off"} {
 		t.Run(mode, func(t *testing.T) {
 			s, admin, n, pool := edgeDraftFixture(t)
@@ -89,6 +90,7 @@ func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
 }
 
 func TestObservationPathRatesRequiresBothHalvesAndOnlinePresence(t *testing.T) {
+	parallelTest(t)
 	s, admin, n, _ := edgeDraftFixture(t)
 	ctx := t.Context()
 	createdFast := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
@@ -122,6 +124,7 @@ func TestObservationPathRatesRequiresBothHalvesAndOnlinePresence(t *testing.T) {
 }
 
 func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
+	parallelTest(t)
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
 	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
@@ -189,6 +192,7 @@ func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 }
 
 func TestObservationAIAlertsDoNotSendOrRecoverWhileMuted(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx, now := t.Context(), time.Now().UTC()
 	model := opsLaya(t, "normal")
@@ -237,6 +241,7 @@ func readObservation(t *testing.T, s *Server, id string) observationRecord {
 }
 
 func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	choice := "normal"
 	confidence := 0.9
@@ -335,6 +340,7 @@ func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 }
 
 func TestObservationFreezesConfigAndPreservesUnknown(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	before, _ := s.aiProfile(t.Context())
 	id, err := s.enqueueObservation(t.Context(), observationInput{Point: "content.spam", Resource: "page:1", Text: "external text"})
@@ -378,6 +384,7 @@ func TestObservationFreezesConfigAndPreservesUnknown(t *testing.T) {
 }
 
 func TestObservationTimezoneAndCriteriaValidation(t *testing.T) {
+	parallelTest(t)
 	p, err := builtinAIProfile()
 	if err != nil {
 		t.Fatal(err)

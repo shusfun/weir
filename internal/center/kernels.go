@@ -33,15 +33,16 @@ func (s *Server) drivers(ctx context.Context) kernels.Drivers {
 	if s.driverCache.value != nil && time.Since(s.driverCache.at) < time.Minute {
 		return *s.driverCache.value
 	}
-	d := kernels.Drivers{Saved: map[string]kernels.Saved{}}
+	saved := map[string]kernels.Saved{}
 	if s.Store != nil {
 		rows, err := s.Store.Ent.KernelDriver.Query().Order(ent.Asc(kerneldriver.FieldRevision)).All(ctx)
 		if err == nil {
 			for _, r := range rows {
-				d.Saved[r.Name] = kernels.Saved{Name: r.Name, Text: r.Text, Disabled: r.Disabled}
+				saved[r.Name] = kernels.Saved{Name: r.Name, Text: r.Text, Disabled: r.Disabled}
 			}
 		}
 	}
+	d := kernels.NewDrivers(saved)
 	s.driverCache.value, s.driverCache.at = &d, time.Now()
 	return d
 }

@@ -8,6 +8,7 @@ import (
 )
 
 func TestAccessGuardSubjectsCooldownAndStoreFailure(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	ctx := t.Context()

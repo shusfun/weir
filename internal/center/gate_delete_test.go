@@ -133,6 +133,7 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 }
 
 func TestGateDeleteArchivesRollupsAndPrunesSamples(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	fg := pairFakeGate(t, admin)
@@ -201,6 +202,7 @@ func (l *pausedGateMeterLock) Do(ctx context.Context, name string, fn func(conte
 }
 
 func TestGateDeletionDiscardsWaitingMeterWrites(t *testing.T) {
+	parallelTest(t)
 	for _, kind := range []string{"settings", "sample"} {
 		t.Run(kind, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
@@ -248,6 +250,7 @@ func TestGateDeletionDiscardsWaitingMeterWrites(t *testing.T) {
 }
 
 func TestGateDeletionRollsBackOnAuditFailure(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	fg := pairFakeGate(t, admin) // No heartbeat: deleting an unused pairing is allowed.
 	ctx := t.Context()
@@ -282,6 +285,7 @@ func TestGateDeletionRollsBackOnAuditFailure(t *testing.T) {
 }
 
 func TestGateDeletionColocatedOffersReadOnlyVerification(t *testing.T) {
+	parallelTest(t)
 	for _, state := range []string{"online", "offline", "never_seen"} {
 		t.Run(state, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
@@ -321,6 +325,7 @@ func TestGateDeletionColocatedOffersReadOnlyVerification(t *testing.T) {
 }
 
 func TestGateDeletionRejectsForeignExpiredAndForgedPreview(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

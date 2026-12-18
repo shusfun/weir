@@ -7,6 +7,7 @@ import (
 )
 
 func TestClientCatalogSafety(t *testing.T) {
+	parallelTest(t)
 	defaults := defaultClientCatalog()
 	if validateClientCatalog(defaults) != nil {
 		t.Fatal("defaults invalid")

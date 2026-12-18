@@ -20,6 +20,7 @@ import (
 )
 
 func TestAccountGrantPendingRecoversWithoutReissuing(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	setAccessPolicy(t, s, false, true)
@@ -81,6 +82,7 @@ func TestAccountGrantPendingRecoversWithoutReissuing(t *testing.T) {
 }
 
 func TestAccessCodeIssuanceRollbackExpiryAndMailPrecheck(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	s.Mail = &fakeMail{}
@@ -123,6 +125,7 @@ func TestAccessCodeIssuanceRollbackExpiryAndMailPrecheck(t *testing.T) {
 }
 
 func TestAccessCodesDifferentCodesStackConcurrently(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	setAccessPolicy(t, s, false, true)

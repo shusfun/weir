@@ -21,6 +21,7 @@ func u64p(v uint64) *uint64 { return &v }
 // 链路页：管理员看全部、用户只看自己的；管理员配的出口对用户只留类型与地区；
 // 实时速率按相邻两次计数算，用户的出口速率只算自己的路径（出口计数里有别人的流量）。
 func TestLinkMapScopesAndLiveRates(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	g.serveActions(t, s, nil)
 	gid := int(g.id)

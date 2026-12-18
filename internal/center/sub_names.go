@@ -386,6 +386,11 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 }
 
 func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionEntry) {
+	if len(es) == 0 {
+		return
+	}
+	reader := s.liveNodeViewReader(ctx)
+	reader.presets = s.presetMap(ctx, nil)
 	type nodeKey struct {
 		gateID, nodeID int
 		node           *ent.Node
@@ -403,7 +408,7 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionE
 		}
 		defaultName, seen := defaultByNode[key]
 		if !seen {
-			defaultName = s.isDefaultDirectNodeName(ctx, e.node, e.gate, e.exit)
+			defaultName = reader.isDefaultDirectNodeName(e.node, e.gate, e.exit)
 			defaultByNode[key] = defaultName
 			if defaultName {
 				defaultCount[e.gate.ID]++
@@ -416,9 +421,9 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, es []subscriptionE
 		e := &es[i]
 		defaultName := defaultNames[i]
 		if e.chain != nil || e.Chained {
-			defaultName = s.isDefaultDirectNodeName(ctx, e.node, e.gate, e.exit)
+			defaultName = reader.isDefaultDirectNodeName(e.node, e.gate, e.exit)
 		}
-		e.Name = s.nodeDisplayNameWithDefault(ctx, e.node, e.gate, e.exit, e.chain, defaultName)
+		e.Name = reader.nodeDisplayNameWithDefault(e.node, e.gate, e.exit, e.chain, defaultName)
 		if defaultNames[i] && defaultCount[e.gate.ID] > 1 {
 			if tag := nodeShortTransportTag(e.node); tag != "" {
 				e.Name += " · " + tag

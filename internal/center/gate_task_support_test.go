@@ -9,6 +9,7 @@ import (
 )
 
 func TestTaskCapabilitiesRequireExplicitDeclaration(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := context.Background()
 	g := &ent.Gate{ID: 971, Host: map[string]any{"node_test_version": 3}}

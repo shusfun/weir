@@ -20,6 +20,7 @@ import (
 )
 
 func TestTombstoneCreationSnapshotAndSyncReasons(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -82,6 +83,7 @@ func TestTombstoneCreationSnapshotAndSyncReasons(t *testing.T) {
 }
 
 func TestTombstoneTransactionRevisionAlignmentAndApplyMark(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -160,6 +162,7 @@ func TestTombstoneTransactionRevisionAlignmentAndApplyMark(t *testing.T) {
 }
 
 func TestTrafficLeakInspectionGracePeriodThresholdAndSanitizedAlert(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -325,6 +328,7 @@ func TestTrafficLeakInspectionGracePeriodThresholdAndSanitizedAlert(t *testing.T
 }
 
 func TestTrafficLeakAggregateSurvivesDeletedUserDismissBatchAndRecovery(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg1 := setupGate(t)
 	fg2 := pairFakeGate(t, admin)
 	if code, _ := fg2.sendHeartbeat(contracts.Heartbeat{NodeTestVersion: 3, Version: "test", Hostname: "sg", Arch: "amd64"}); code != 200 {
@@ -502,6 +506,7 @@ func TestTrafficLeakAggregateSurvivesDeletedUserDismissBatchAndRecovery(t *testi
 }
 
 func TestSyncRevokeReasonInferenceAllPaths(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -590,6 +595,7 @@ func TestSyncRevokeReasonInferenceAllPaths(t *testing.T) {
 }
 
 func TestTombstoneAndLeakRetentionPruneSamples(t *testing.T) {
+	parallelTest(t)
 	s, _, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	doc := policydata.Empty()
@@ -73,6 +74,7 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 }
 
 func TestProtectionActionRevisionIgnoresDeliveryButDetectsRevocation(t *testing.T) {
+	parallelTest(t)
 	a := protectionAction{ID: "action", Kind: "block", IP: "203.0.113.7", Until: time.Now().Add(time.Hour), Notification: "pending"}
 	revision := protectionActionRevision(a)
 	a.Notification = "failed"

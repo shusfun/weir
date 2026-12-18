@@ -19,6 +19,7 @@ type turnstileTransport func(*http.Request) (*http.Response, error)
 func (f turnstileTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestTurnstileHostActionExpiryAndFailure(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	secret, err := s.Crypto.Encrypt("test-only-secret")
 	if err != nil {
@@ -81,6 +82,7 @@ func TestTurnstileHostActionExpiryAndFailure(t *testing.T) {
 }
 
 func TestTurnstileSettingsApprovalAndLocalLogin(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	request := map[string]any{"site_key": "test-site", "secret": "test-only-secret", "hostnames": []string{"example.test"}}
 	w := admin.do("PUT", "/api/v1/admin/settings/turnstile", request, nil)
@@ -113,7 +115,11 @@ func TestTurnstileSettingsApprovalAndLocalLogin(t *testing.T) {
 	encoded, _ := json.Marshal(map[string]any{"challenge": map[string]any{"signature": challenge["signature"]}})
 	ticket := base64.StdEncoding.EncodeToString(encoded)
 	if wait := 2*time.Second - time.Since(start) + 20*time.Millisecond; wait > 0 {
-		time.Sleep(wait)
+		if clk := testClockFor(admin.router); clk != nil {
+			clk.advance(2*time.Second + 50*time.Millisecond)
+		} else {
+			time.Sleep(wait)
+		}
 	}
 	if w := admin.do("PUT", "/api/v1/admin/settings/security", map[string]bool{"registration_enabled": true}, nil); w.Code != 200 {
 		t.Fatal(w.Code)

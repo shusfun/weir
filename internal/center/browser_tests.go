@@ -263,7 +263,8 @@ func (s *Server) putBrowserTestConfig(c *gin.Context) {
 	s.getBrowserTestConfig(c)
 }
 
-func browserNodeAccess(ctx context.Context, db *ent.Client, uid, nid int) (*ent.Node, error) {
+// userNodeAccess 校验普通用户对指定启用client节点的访问权限（复用为节点测试与并发压测唯一真源）。
+func userNodeAccess(ctx context.Context, db *ent.Client, uid, nid int) (*ent.Node, error) {
 	u, err := db.User.Get(ctx, uid)
 	if err != nil {
 		return nil, err
@@ -276,6 +277,10 @@ func browserNodeAccess(ctx context.Context, db *ent.Client, uid, nid int) (*ent.
 		return nil, errors.New("node access denied")
 	}
 	return n, nil
+}
+
+func browserNodeAccess(ctx context.Context, db *ent.Client, uid, nid int) (*ent.Node, error) {
+	return userNodeAccess(ctx, db, uid, nid)
 }
 
 // browserTestReadiness 是「现在能不能做浏览器测试」的唯一判定：创建会话与页面上的按钮都用它。

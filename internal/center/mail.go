@@ -327,7 +327,7 @@ func (s *Server) resetPassword(c *gin.Context) {
 		failure(c, 400, "invalid_email_code")
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), passwordHashCost)
 	if err != nil {
 		failInternal(c, 500, "hash_failed", err)
 		return
@@ -410,7 +410,7 @@ func (s *Server) register(c *gin.Context) {
 			return
 		}
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), passwordHashCost)
 	if err != nil {
 		failInternal(c, 500, "hash_failed", err)
 		return

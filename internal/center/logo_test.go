@@ -13,6 +13,7 @@ import (
 )
 
 func TestLogoSettings(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	anon := &testClient{t: t, router: admin.router}
 	if w := anon.do("GET", "/api/v1/logo", nil, nil); w.Code != 404 {

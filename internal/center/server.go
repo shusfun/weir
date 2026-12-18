@@ -93,8 +93,9 @@ type Server struct {
 	live liveHub
 	// events 是控制台事件流的提醒与停止信号（见 events.go）。
 	events      eventHub
-	reachChecks nodeReachChecks
-	nodeProbes  nodeProbeState
+	reachChecks       nodeReachChecks
+	nodeProbes        nodeProbeState
+	concurrencyProbes concurrencyProbeState
 	// tasks 是周期任务正在失败的项（见 tasks.go），管理员通知据此提示。
 	tasks         taskLog
 	communication communicationBuffer
@@ -115,6 +116,7 @@ type Server struct {
 	prepareWG     sync.WaitGroup
 	preparing     map[string]bool
 	netbucketURLs map[string][]string // 仅测试注入
+	humanNow      func() time.Time    // 仅测试注入人机验证虚拟时钟
 }
 
 func New(c Config, path string, assets fs.FS) (*Server, error) {
@@ -265,6 +267,7 @@ func (s *Server) pacedHTTPClient(ctx context.Context, base *http.Client) (*http.
 
 func (s *Server) Close() {
 	s.stopUpdateChecks()
+	s.stopReleaseCache()
 	// 先结束长连接与还能取消的后台任务：它们不持有 state 锁之外的东西，但可能还在用存储
 	s.events.close()
 	s.jobs.Shutdown(5 * time.Second)
@@ -435,9 +438,11 @@ func traceDetail(c *gin.Context) map[string]any {
 	return map[string]any{"trace_id": c.GetString("trace_id"), "span_id": c.GetString("span_id"), "request_id": c.GetString("request_id")}
 }
 
+var ginModeOnce sync.Once
+
 func (s *Server) Router() *gin.Engine {
 	s.initDistRuntime()
-	gin.SetMode(gin.ReleaseMode)
+	ginModeOnce.Do(func() { gin.SetMode(gin.ReleaseMode) })
 	r := gin.New()
 	r.Use(recovery)
 	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
@@ -519,6 +524,7 @@ func (s *Server) Router() *gin.Engine {
 	// 回显来源 IP：链式代理实测时经出口访问它，得到实际出口 IP（只信任本机回环反代的转发头）。
 	ready.GET("/ip", func(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.JSON(200, gin.H{"ip": c.ClientIP()}) })
 	ready.GET("/probe/payload", s.probePayload)
+	ready.GET("/probe/concurrency", s.concurrencyProbeEndpoint)
 	ready.GET("/node-test/download", s.nodeTestDownload)
 	ready.POST("/auth/login", s.login)
 	ready.GET("/auth/human/challenge", s.humanChallenge)
@@ -557,6 +563,7 @@ func (s *Server) Router() *gin.Engine {
 	s.accountPlanRoutes(auth, admin)
 	s.pullRoutes(auth, admin)
 	s.proxyRoutes(auth, admin)
+	s.concurrencyProbeRoutes(auth, admin)
 	s.sshInstallRoutes(admin)
 	s.linkMapRoutes(auth, admin)
 	s.subRoutes(r, ready)
@@ -774,7 +781,7 @@ func completeInstall(ctx context.Context, path string, cfg Config, email, passwo
 // createFirstAdmin 在同名锁下检查「尚无管理员」再创建，已有数据时拒绝覆盖。
 // 同时建一条默认链接，这样新节点一建好就在管理员的订阅里；链接建不成就撤掉管理员，免得卡在「已有安装」。
 func createFirstAdmin(ctx context.Context, st *store.Store, email, password string) (*entUser, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordHashCost)
 	if err != nil {
 		return nil, err
 	}

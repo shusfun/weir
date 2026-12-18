@@ -23,6 +23,7 @@ const kernelImportServiceGID = 65533
 const kernelImportFixture = "offline kernel fixture"
 
 func TestKernelImportServiceOwnership(t *testing.T) {
+	parallelTest(t)
 	// Reuse this test executable after dropping privileges in a separate process.
 	if dir := os.Getenv("WEIR_TEST_KERNEL_IMPORT_ROOT"); dir != "" {
 		checkImportedKernelAsService(t, dir)

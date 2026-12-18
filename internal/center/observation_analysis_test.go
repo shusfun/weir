@@ -17,6 +17,7 @@ import (
 )
 
 func TestObservationAnalysisUsesReviewedSnapshotDeduplicatesAndRecords(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	var calls atomic.Int32
 	entered := make(chan dsh.JobRequest, 1)
@@ -97,6 +98,7 @@ func TestObservationAnalysisUsesReviewedSnapshotDeduplicatesAndRecords(t *testin
 }
 
 func TestObservationAnalysisRetentionLeavesOtherResources(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	now := time.Now()
@@ -131,6 +133,7 @@ func TestObservationAnalysisRetentionLeavesOtherResources(t *testing.T) {
 }
 
 func TestObservationAnalysisFailureCancellationAndMissingCompletion(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct{ name, status, code string }{{"failure", "failed", "analysis_unavailable"}, {"cancel", "cancelled", "analysis_cancelled"}, {"incomplete", "unknown", "analysis_incomplete"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := newInstalledServer(t)
@@ -181,6 +184,7 @@ func TestObservationAnalysisFailureCancellationAndMissingCompletion(t *testing.T
 }
 
 func TestObservationAnalysisPermissions(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "analysis-user@example.test", "password": "Passw0rd"}, 200)
 	u := login(t, s, "analysis-user@example.test", "Passw0rd")

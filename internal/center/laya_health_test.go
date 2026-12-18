@@ -57,6 +57,7 @@ func saveCenterLayaSettings(t *testing.T, s *Server, value layaSettings) {
 }
 
 func TestPutLayaProbeFailureDoesNotFailSave(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	values := map[string]any{"enabled": false, "mode": "center", "url": "http://127.0.0.1:1", "model": "observer"}
@@ -90,6 +91,7 @@ func TestPutLayaProbeFailureDoesNotFailSave(t *testing.T) {
 }
 
 func TestDeleteLayaClearsCenterObservation(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.layaHealth.revision = "stale"
 	s.layaHealth.model = contracts.ComponentObservation{State: "available"}
@@ -104,6 +106,7 @@ func TestDeleteLayaClearsCenterObservation(t *testing.T) {
 }
 
 func TestPutLayaLateDisableDoesNotClearNewEnableProbe(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	modelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/show" {
@@ -147,6 +150,7 @@ func TestPutLayaLateDisableDoesNotClearNewEnableProbe(t *testing.T) {
 }
 
 func TestProbeCenterLayaKeepsNewestValidGeneration(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	firstShow, secondShow := make(chan struct{}), make(chan struct{})
 	releaseFirst, releaseSecond := make(chan struct{}), make(chan struct{})
@@ -202,6 +206,7 @@ func TestProbeCenterLayaKeepsNewestValidGeneration(t *testing.T) {
 }
 
 func TestProbeCenterLayaDiscardsOldRevision(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	var count int
@@ -238,6 +243,7 @@ func TestProbeCenterLayaDiscardsOldRevision(t *testing.T) {
 }
 
 func TestProbeCenterLayaFencesRevisionABA(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

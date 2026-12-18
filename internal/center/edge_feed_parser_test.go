@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseEdgeFeedFormatsAndValidation(t *testing.T) {
+	parallelTest(t)
 	t.Run("text format with comments ports ipv6 and private filtering", func(t *testing.T) {
 		raw := []byte("\xef\xbb\xbf# comment header\n" +
 			"198.51.100.10#HKG-fast\n" +

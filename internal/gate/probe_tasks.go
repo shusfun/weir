@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/nodeprobe"
@@ -73,6 +75,125 @@ func (a *Agent) probeTask(ctx context.Context, task contracts.Task) (json.RawMes
 		checks[name] = check
 	}
 	return json.Marshal(contracts.SubscriptionProbeResult{Checks: checks})
+}
+
+func (a *Agent) concurrencyProbeTask(ctx context.Context, task contracts.Task, report func(contracts.TaskProgress)) (json.RawMessage, error) {
+	var req contracts.ConcurrencyProbeTask
+	if err := contracts.DecodeStrict(task.Payload, &req, contracts.MaxTaskPayload); err != nil {
+		return nil, err
+	}
+	if err := contracts.ValidateTaskPayload(task.Kind, task.Version, task.Payload); err != nil {
+		return nil, err
+	}
+	cfg := contracts.GateConfig{Kernels: req.Kernels, Drivers: req.Drivers}
+	kernel := req.Client.Kernel()
+	if req.Native != nil {
+		kernel = "sing-box"
+	}
+	k, ok := cfg.Kernels[kernel]
+	if !ok || len(cfg.Kernels) != 1 {
+		return nil, errors.New("probe_kernel_missing")
+	}
+	if err := a.ensureKernels(ctx, cfg); err != nil {
+		return nil, err
+	}
+	d, err := kernelconf.DriverFor(cfg, kernel)
+	if err != nil || d == nil {
+		return nil, errors.New("probe_driver_invalid")
+	}
+	finish := beginTaskStage(ctx, "concurrency.probe", "gate.concurrencyProbeTask")
+	defer func() { finish(err) }()
+	bin := filepath.Join(a.kernelsDir(), kernel+"-"+k.Version)
+
+	mode := "step"
+	if len(req.Levels) == 1 {
+		mode = "fixed"
+	}
+	maxDur := time.Duration(req.MaxDurationSec) * time.Second
+	if maxDur <= 0 {
+		maxDur = time.Duration(contracts.DefaultConcurrencyDuration) * time.Second
+	}
+	opts := nodeprobe.ConcurrencyOptions{
+		Binary:        bin,
+		Run:           d.Run,
+		Check:         d.Check,
+		Client:        req.Client,
+		Target:        req.Credentials.URL,
+		Token:         strings.TrimPrefix(req.Credentials.Authorization, "Bearer "),
+		Engine:        kernel,
+		PublicOnly:    req.PublicOnly,
+		Mode:          mode,
+		Levels:        req.Levels,
+		Rounds:        req.Rounds,
+		PayloadBytes:  req.PayloadBytes,
+		StopOnDegrade: req.StopOnDegrade,
+		MaxDuration:   maxDur,
+		OnStageDone: func(_ contracts.ConcurrencyStageResult, index, total int) {
+			if report != nil {
+				tot := int64(total)
+				report(contracts.TaskProgress{Stage: "executing", Done: int64(index + 1), Total: &tot})
+			}
+		},
+	}
+
+	if req.Native != nil {
+		if req.PublicOnly {
+			ips, err := net.DefaultResolver.LookupIP(ctx, "ip", req.Native.Address)
+			if err != nil || len(ips) == 0 {
+				return nil, &contracts.TaskError{Code: "exit_probe_dns_failed", Origin: "gate.concurrencyProbeTask", Retryable: true}
+			}
+			for _, ip := range ips {
+				if !publicIP(ip) {
+					return nil, &contracts.TaskError{Code: "exit_probe_public_address_failed", Origin: "gate.concurrencyProbeTask"}
+				}
+			}
+		}
+		native := *req.Native
+		native.ID, native.Tag = 1, "probe-exit"
+		if !kernelconf.NativeOutbound(*d, native) {
+			return nil, errors.New("probe_driver_invalid")
+		}
+		socks, err := freeLoopbackPort()
+		if err != nil {
+			return nil, err
+		}
+		stats, err := freeLoopbackPort(socks)
+		if err != nil {
+			return nil, err
+		}
+		user := "probe-user"
+		pass, err := randomProbeSecret()
+		if err != nil {
+			return nil, err
+		}
+		cfg.Ports = contracts.PortPlan{SingboxStats: stats}
+		cfg.Outbounds = []contracts.Outbound{native}
+		cfg.Bridges = []contracts.OutboundBridge{{FromKernel: "xray", Kernel: "sing-box", OutboundTag: native.Tag, Port: socks, Username: user, Password: pass}}
+		built, err := kernelconf.Build(cfg, kernelconf.Options{})
+		if err != nil {
+			return nil, err
+		}
+		opts.PrebuiltConfig = built.Singbox
+		opts.PrebuiltSOCKS = socks
+		opts.ProxyUser = user
+		opts.ProxyPass = pass
+	}
+
+	result, runErr := nodeprobe.RunConcurrency(ctx, opts)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+		return nil, err
+	}
+	if runErr != nil && result.Status == "unknown" {
+		if result.Why == "" {
+			result.Why = "并发压测执行失败"
+		}
+		return nil, &contracts.TaskError{Code: "concurrency_probe_failed", Origin: "gate.concurrencyProbeTask", Retryable: false}
+	}
+	if err = result.Validate(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
 }
 
 func probeReason(raw string) string {

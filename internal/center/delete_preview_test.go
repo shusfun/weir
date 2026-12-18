@@ -22,6 +22,7 @@ func mountDeletePreviewForTest(s *Server, r *gin.Engine) {
 }
 
 func TestNodeDeletePreviewImpactBlockingAndTokenVerification(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	mountDeletePreviewForTest(s, admin.router)
 	ctx := t.Context()
@@ -178,6 +179,7 @@ func TestNodeDeletePreviewImpactBlockingAndTokenVerification(t *testing.T) {
 }
 
 func TestSubSourceDeletePreviewAndDeleteTokenVerification(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	mountDeletePreviewForTest(s, admin.router)
 	ctx := t.Context()

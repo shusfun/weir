@@ -10,6 +10,7 @@ import (
 
 // SEC-01：动作只属于目标设备；另一台 VPS 既领不到，也不能替它回报结果。
 func TestGateActionBoundToTargetDevice(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	a := pairFakeGate(t, admin)
 	b := pairFakeGate(t, admin)

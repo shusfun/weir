@@ -58,6 +58,7 @@ func (l *previewLockCounter) HoldSession(context.Context, string, time.Duration,
 }
 
 func TestExitPreviewWrappersDoNotWrite(t *testing.T) {
+	parallelTest(t)
 	s, _, _ := setupGate(t)
 	ctx := t.Context()
 	actor, err := s.systemActor(ctx)
@@ -107,6 +108,7 @@ func TestExitPreviewWrappersDoNotWrite(t *testing.T) {
 }
 
 func TestRetainedExitBindingPreventsSourceDeletion(t *testing.T) {
+	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
 	source := s.Store.Ent.SubSource.Create().SetName("retained").SetURL("https://example.test/sub").SaveX(ctx)
@@ -125,6 +127,7 @@ func TestRetainedExitBindingPreventsSourceDeletion(t *testing.T) {
 }
 
 func TestRoutePreviewWithFetchedProfileDoesNotWrite(t *testing.T) {
+	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
 	s.AllowPrivateSources = true
@@ -172,6 +175,7 @@ func TestRoutePreviewWithFetchedProfileDoesNotWrite(t *testing.T) {
 }
 
 func TestRoutePreviewAndFailureDoNotPublishBinding(t *testing.T) {
+	parallelTest(t)
 	s, admin, agent := setupGate(t)
 	ctx := t.Context()
 	ex := s.Store.Ent.Exit.Create().SetKind(entexit.KindBlackhole).SetTag("preview-exit").SaveX(ctx)
@@ -198,6 +202,7 @@ func TestRoutePreviewAndFailureDoNotPublishBinding(t *testing.T) {
 }
 
 func TestExitPublishFailureRetainsSnapshot(t *testing.T) {
+	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
 	g := s.Store.Ent.Gate.GetX(ctx, int(agent.id))
@@ -229,6 +234,7 @@ func TestExitPublishFailureRetainsSnapshot(t *testing.T) {
 }
 
 func TestExitSnapshotsAndProbesAreIsolatedByGate(t *testing.T) {
+	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
 	gid := int(agent.id)
@@ -267,6 +273,7 @@ func TestExitSnapshotsAndProbesAreIsolatedByGate(t *testing.T) {
 }
 
 func TestPendingExitPartialResultIsNotApplied(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct{ body, status string }{
 		{`{"applications":[{"gate_id":1,"status":"applied"}]}`, "applied"},
 		{`{"applications":[{"gate_id":1,"status":"applied"},{"gate_id":2,"status":"kept","reason":"unreachable"}]}`, "failed"},
@@ -283,6 +290,7 @@ func TestPendingExitPartialResultIsNotApplied(t *testing.T) {
 }
 
 func TestSourceRefreshPublishFailureKeepsGateSnapshot(t *testing.T) {
+	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
 	gid := int(agent.id)
@@ -316,6 +324,7 @@ func TestSourceRefreshPublishFailureKeepsGateSnapshot(t *testing.T) {
 }
 
 func TestExitApplyChecksEveryGateKernel(t *testing.T) {
+	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
 	gid := int(agent.id)

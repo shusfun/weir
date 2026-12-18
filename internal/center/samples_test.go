@@ -10,6 +10,7 @@ import (
 )
 
 func TestHistoryRecordsKnownZeroAndLeavesGapsUnknown(t *testing.T) {
+	parallelTest(t)
 	_, admin, g := setupGate(t)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "h@example.test"}, 200)
@@ -68,6 +69,7 @@ func TestHistoryRecordsKnownZeroAndLeavesGapsUnknown(t *testing.T) {
 }
 
 func TestHeartbeatExtendedValidationAndTelemetryAndSampleFields(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -174,6 +176,7 @@ func TestHeartbeatExtendedValidationAndTelemetryAndSampleFields(t *testing.T) {
 }
 
 func TestGateHistoryRangesAndArchiveFallback(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	gid := int(g.id)

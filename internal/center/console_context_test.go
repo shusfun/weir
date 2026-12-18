@@ -6,6 +6,7 @@ import (
 )
 
 func TestConsoleContextPerDrawerRedactedAndNavigation(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	m, _ := s.ensureMCP()
 	h := s.mcpHandler(m)

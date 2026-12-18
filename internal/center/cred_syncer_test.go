@@ -8,6 +8,7 @@ import (
 
 // 没有后台协程时登记即同步执行；启动后多次登记合并，done 追上 requested，停止后协程退出。
 func TestCredSyncerCoalesces(t *testing.T) {
+	parallelTest(t)
 	s, _, _ := setupGate(t)
 	ctx := t.Context()
 	seq, err := s.RequestCredSync(ctx)
@@ -61,6 +62,7 @@ func TestCredSyncerCoalesces(t *testing.T) {
 }
 
 func TestSyncStatusOnlineOfflinePendingSplit(t *testing.T) {
+	parallelTest(t)
 	s, admin, onlineGate := setupGate(t)
 	ctx := t.Context()
 	offlineGate := pairFakeGate(t, admin)

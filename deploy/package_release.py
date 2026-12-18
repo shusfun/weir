@@ -1,4 +1,5 @@
 """Package binaries with the exact, verified public Git source tree."""
+import argparse
 import datetime
 import gzip
 import hashlib
@@ -66,9 +67,35 @@ def checksums(archives):
     pathlib.Path("dist/checksums.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
-if __name__ == "__main__":
-    version = os.environ.get("VERSION") or sys.argv[1]
-    arches = sys.argv[2:] or [a for a in ARCHES if pathlib.Path(f"dist/weir-{version}-linux-{a}/weir").is_file()]
+def checksums_for_arches(version, arches):
     if not arches:
-        raise SystemExit("release binaries are missing")
-    checksums([package(version, a) for a in arches])
+        raise ValueError("release architectures are required")
+    for arch in arches:
+        if arch not in ARCHES:
+            raise ValueError("unsupported release architecture")
+    archives = [pathlib.Path(f"dist/weir-{version}-linux-{arch}.tar.gz") for arch in arches]
+    missing = [str(p) for p in archives if not p.is_file() or p.is_symlink()]
+    if missing:
+        raise FileNotFoundError("release archives are missing: " + ", ".join(missing))
+    checksums(archives)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checksums-only", action="store_true", help="Write dist/checksums.txt from existing archives without packaging.")
+    parser.add_argument("version", nargs="?", default=os.environ.get("VERSION"))
+    parser.add_argument("arches", nargs="*")
+    args = parser.parse_args()
+    version = args.version
+    if not version:
+        raise SystemExit("release version is required")
+    if args.checksums_only:
+        try:
+            checksums_for_arches(version, args.arches or list(ARCHES))
+        except (FileNotFoundError, ValueError) as exc:
+            raise SystemExit(str(exc)) from exc
+    else:
+        arches = args.arches or [a for a in ARCHES if pathlib.Path(f"dist/weir-{version}-linux-{a}/weir").is_file()]
+        if not arches:
+            raise SystemExit("release binaries are missing")
+        checksums([package(version, a) for a in arches])

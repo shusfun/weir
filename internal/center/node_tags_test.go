@@ -9,6 +9,7 @@ import (
 )
 
 func TestNodeTagsNormalizeAndValidation(t *testing.T) {
+	parallelTest(t)
 	// NFKC normalization, trim, lowercase, and order-preserving deduplication.
 	got, err := normalizeNodeTags([]string{"  ＨＫ ", "BGP", "hk", "ａｂｃ－１", "bgp", "专线"})
 	if err != nil {
@@ -51,6 +52,7 @@ func TestNodeTagsNormalizeAndValidation(t *testing.T) {
 }
 
 func TestNodeTagsCRUDAndSubscriptionIsolation(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	s.GeoDB = fakeGeo{"203.0.113.1": {Country: "HK"}}
 	s.Store.Ent.Gate.UpdateOneID(int(g.id)).SetPublicHost("203.0.113.1").ExecX(t.Context())

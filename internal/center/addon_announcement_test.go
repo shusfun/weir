@@ -21,6 +21,7 @@ func mountAnnouncementReadForTest(s *Server, r *gin.Engine) {
 }
 
 func TestAnnouncementValidation(t *testing.T) {
+	parallelTest(t)
 	a := defaultAnnouncement()
 	raw, _ := json.Marshal(a)
 	if _, e := decodeAnnouncement(raw); e != nil {
@@ -42,6 +43,7 @@ func TestAnnouncementValidation(t *testing.T) {
 }
 
 func TestAnnouncementCrossDeviceReadAndEviction(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	mountAnnouncementReadForTest(s, admin.router)
 

@@ -10,6 +10,7 @@ import (
 )
 
 func TestKernelEventsReadsDurableEventsAfterHotUserKVChurn(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	gateID := int(pairFakeGate(t, admin).id)

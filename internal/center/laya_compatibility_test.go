@@ -9,6 +9,7 @@ import (
 )
 
 func TestLayaCompatibilityLayersAndUnknown(t *testing.T) {
+	parallelTest(t)
 	doc := aiProfileDocument{Schema: 1, External: aiProfileLayer{Schema: 1}, Site: aiProfileLayer{Schema: 1}}
 	doc.External.LayaCompatibility = &layaCompatibilityConfig{VerifiedRange: ">=0.18.0 <0.20.0", OutOfRange: laya.DegradeReject}
 	doc.Site.LayaCompatibility = &layaCompatibilityConfig{VerifiedRange: "=0.19.0", OutOfRange: laya.DegradeBaseOnly}
@@ -35,6 +36,7 @@ func TestLayaCompatibilityLayersAndUnknown(t *testing.T) {
 }
 
 func TestLayaOutOfRangeKeepsBasicDecisionButPausesAutomaticAnalysis(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/show" {

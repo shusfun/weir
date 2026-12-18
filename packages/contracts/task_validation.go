@@ -99,6 +99,8 @@ func validateTaskRequest(value any) error {
 		valid = taskURL(req.Credentials.URL) && taskHeader(req.Credentials.Authorization, 256) && req.Client.Validate() == nil && taskKernelRefs(req.Kernels)
 	case *SubscriptionProbeTask:
 		valid = taskURL(req.Target) && len(req.Proxies) > 0 && len(req.Proxies) <= 200 && taskKernelRefs(req.Kernels)
+	case *ConcurrencyProbeTask:
+		return req.Validate()
 	case *EmptyTask:
 	case *ReleaseQueryTask:
 		return req.Validate()

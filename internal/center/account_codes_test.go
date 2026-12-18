@@ -19,6 +19,7 @@ import (
 )
 
 func TestEmailCodesDigestExpiryAndAtomicConsumption(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	codes := s.emailCodes()
 	now := time.Now().UTC()
@@ -110,6 +111,7 @@ func TestEmailCodesDigestExpiryAndAtomicConsumption(t *testing.T) {
 }
 
 func TestEmailCodesCooldownAndStorageFailure(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	codes := s.emailCodes()
 	now := time.Now().UTC()
@@ -146,6 +148,7 @@ func (codeCounterFailure) Incr(context.Context, string, time.Duration) (int64, e
 }
 
 func TestRegistrationRollsBackLinkAndAuditFailures(t *testing.T) {
+	parallelTest(t)
 	for _, stage := range []string{"link", "audit"} {
 		t.Run(stage, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
@@ -187,6 +190,7 @@ func TestRegistrationRollsBackLinkAndAuditFailures(t *testing.T) {
 }
 
 func TestEmailEndpointCooldownDoesNotExposeAccountExistence(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.Mail = &fakeMail{}
 	s.Store.Ent.User.Create().SetEmail("known@example.test").SetPasswordHash("unused").SaveX(t.Context())

@@ -35,6 +35,7 @@ func hostingPreview(t *testing.T, admin *testClient, operation string) layaHostP
 }
 
 func TestLayaHostingPreviewCannotMutateAndApprovalCannotDrift(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	doc, mutations := approvedCenterLaya(), 0
 	s.layaHosting.load = func() (layahost.Deployment, error) { return doc, nil }
@@ -65,6 +66,7 @@ func TestLayaHostingPreviewCannotMutateAndApprovalCannotDrift(t *testing.T) {
 }
 
 func TestLayaHostingConfirmationIsIdempotentAndActivitiesSurviveJobs(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	doc := approvedCenterLaya()
 	var mu sync.Mutex
@@ -112,6 +114,7 @@ func TestLayaHostingConfirmationIsIdempotentAndActivitiesSurviveJobs(t *testing.
 }
 
 func TestLayaHostingPreviewBoundToActorHostAndExpiry(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	doc := approvedCenterLaya()
 	s.layaHosting.load = func() (layahost.Deployment, error) { return doc, nil }
@@ -149,6 +152,7 @@ func TestLayaHostingPreviewBoundToActorHostAndExpiry(t *testing.T) {
 }
 
 func TestLayaHostingInterruptedResultsRemainUnknownWithoutReplaying(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	now := time.Now().UTC()
 	op := layaHostOperation{ID: strings.Repeat("a", 48), Status: "running", Stage: "container.ensure", TraceID: strings.Repeat("b", 32), CreatedAt: now.Add(-time.Hour), Deadline: now.Add(-30 * time.Minute)}
@@ -169,6 +173,7 @@ func TestLayaHostingInterruptedResultsRemainUnknownWithoutReplaying(t *testing.T
 }
 
 func TestLayaHostingRetryChecksIncrementalStorageAndPreservesExistingContainer(t *testing.T) {
+	parallelTest(t)
 	for _, storage := range []*layahost.ModelStorage{nil, {RequiredBytes: 10, AvailableBytes: 9}} {
 		s, admin := newInstalledServer(t)
 		doc := approvedCenterLaya()

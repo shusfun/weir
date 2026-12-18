@@ -23,6 +23,7 @@ func rate(bps float64) rateStat {
 }
 
 func TestRankEntriesByRate(t *testing.T) {
+	parallelTest(t)
 	in := rankInput{keys: []string{"slow", "fast", "unknown", "down"}, health: []nodeHealth{ok(), ok(), ok(), down()}, rates: []rateStat{rate(1e6), rate(9e6), rate(0), rate(20e6)}}
 	r := rankEntries(in)
 	if r[0].Rank != 2 || r[1].Rank != 1 || r[2].Rank != 3 || r[3].Rank != 0 {
@@ -36,6 +37,7 @@ func TestRankEntriesByRate(t *testing.T) {
 }
 
 func TestP90(t *testing.T) {
+	parallelTest(t)
 	v := []float64{}
 	for i := 1; i <= 10; i++ {
 		v = append(v, float64(i))
@@ -47,6 +49,7 @@ func TestP90(t *testing.T) {
 
 // 速率来自 Gate 按凭据上报的计数：相邻两次的下载增量 / 间隔；内核重启（纪元变化）与间隔过长不算。
 func TestMeterRecordsRate(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)
@@ -107,6 +110,7 @@ func TestMeterRecordsRate(t *testing.T) {
 }
 
 func TestRateHistoryEndpointAndArchiveFallback(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	gid := int(g.id)
@@ -163,6 +167,7 @@ func TestRateHistoryEndpointAndArchiveFallback(t *testing.T) {
 }
 
 func TestProbeHistoryRecordedOnNodeProbe(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	nResp := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)

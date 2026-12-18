@@ -304,7 +304,7 @@ func ResetAdminPassword(ctx context.Context, cfg Config, email, password string)
 		return err
 	}
 	defer st.Close()
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordHashCost)
 	if err != nil {
 		return err
 	}

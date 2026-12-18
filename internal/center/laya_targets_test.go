@@ -9,6 +9,7 @@ import (
 )
 
 func TestListLayaTargetsEligibility(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	now := time.Now().UTC()

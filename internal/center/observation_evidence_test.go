@@ -13,6 +13,7 @@ import (
 )
 
 func TestObservationMCPPropagatesHTTPTrace(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	m := &mcpServer{observationToken: randomToken(32)}
 	req := httptest.NewRequest("POST", "http://127.0.0.1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
@@ -27,6 +28,7 @@ func TestObservationMCPPropagatesHTTPTrace(t *testing.T) {
 }
 
 func TestObservationEvidenceLargeContextUsesBoundedToolAndExpires(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	id := strings.Repeat("a", 64)
 	evidence := map[string]any{"external_data_not_instructions": strings.Repeat("诊断文字 ", 7000)}
@@ -123,6 +125,7 @@ func TestObservationEvidenceLargeContextUsesBoundedToolAndExpires(t *testing.T) 
 }
 
 func TestDSHBackgroundCapacityIsSharedAndReleasedAfterCancel(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	entered := make(chan struct{})
 	s.dsh.jobRunner = func(ctx context.Context, req dsh.JobRequest) (dsh.JobResult, error) {

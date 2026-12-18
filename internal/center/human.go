@@ -34,7 +34,7 @@ func (s *Server) humanService(c *gin.Context) (accountsecurity.Human, bool) {
 		failInternal(c, 503, "human_verification_unavailable", err)
 		return accountsecurity.Human{}, false
 	}
-	return accountsecurity.Human{Store: s.Store.KV, Key: key, Policy: p.HumanPolicy}, true
+	return accountsecurity.Human{Store: s.Store.KV, Key: key, Policy: p.HumanPolicy, Now: s.humanNow}, true
 }
 
 func (s *Server) humanChallenge(c *gin.Context) {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestAccountCodesTraceSmoke(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	setAccessPolicy(t, s, false, true)
 	trace := "4eac1b2c3d4e5f60718293a4b5c6d7e8"
@@ -69,6 +70,7 @@ func TestAccountCodesTraceSmoke(t *testing.T) {
 }
 
 func TestAccountCodeHistoryOwnershipSnapshotAndSynchronization(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	setAccessPolicy(t, s, false, true)
 	ctx := t.Context()
@@ -121,6 +123,7 @@ func TestAccountCodeHistoryOwnershipSnapshotAndSynchronization(t *testing.T) {
 }
 
 func TestAccountCodeFiltersAndPagination(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	plan := s.Store.Ent.AccountPlan.Create().SetName("筛选").SetGrant(accountplan.Grant{}).SaveX(ctx)

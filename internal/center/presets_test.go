@@ -12,6 +12,7 @@ import (
 )
 
 func TestNewPresetsAdvancedFieldsAndChosenUsers(t *testing.T) {
+	parallelTest(t)
 	_, admin, g := setupGate(t)
 	gid := int(g.id)
 	// 一个不限额度、一个有额度、一个只有部分节点的用户。
@@ -119,6 +120,7 @@ func TestNewPresetsAdvancedFieldsAndChosenUsers(t *testing.T) {
 }
 
 func TestPresetsPreviewWithCandidatePublicHost(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	if err := s.Store.Ent.Gate.UpdateOneID(int(g.id)).SetPublicHost("").Exec(context.Background()); err != nil {
 		t.Fatalf("clear public_host: %v", err)

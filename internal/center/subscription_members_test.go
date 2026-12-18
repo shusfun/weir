@@ -12,6 +12,7 @@ import (
 )
 
 func TestSubscriptionNestedMembersValidationAndPermissions(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	node := s.Store.Ent.SubNode.Create().SetName("node").SetURL("trojan://p@203.0.113.1:443#leaf").SaveX(ctx)
@@ -74,6 +75,7 @@ func TestSubscriptionNestedMembersValidationAndPermissions(t *testing.T) {
 }
 
 func TestSubscriptionNestedDraftUndoAndDeletion(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	n := s.Store.Ent.SubNode.Create().SetName("node").SetURL("trojan://p@203.0.113.1:443#leaf").SaveX(ctx)
@@ -115,6 +117,7 @@ func TestSubscriptionNestedDraftUndoAndDeletion(t *testing.T) {
 }
 
 func TestSubscriptionNestedConcurrentCycle(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	a := s.Store.Ent.SubProfile.Create().SetName("a").SaveX(ctx)
@@ -148,6 +151,7 @@ func TestSubscriptionNestedConcurrentCycle(t *testing.T) {
 }
 
 func TestSubscriptionNestedExpansionBudget(t *testing.T) {
+	parallelTest(t)
 	leaf := &ent.SubProfile{ID: 1, Members: []contracts.SubscriptionMember{}}
 	for i := 1; i <= maxSubscriptionMembers/2; i++ {
 		leaf.Members = append(leaf.Members, contracts.SubscriptionMember{Kind: "node", ID: i})
@@ -171,6 +175,7 @@ func TestSubscriptionNestedExpansionBudget(t *testing.T) {
 }
 
 func TestSubscriptionNestedOrderingCacheAndBackup(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	a := s.Store.Ent.SubNode.Create().SetName("first").SetURL("trojan://p@203.0.113.1:443#first").SaveX(ctx)

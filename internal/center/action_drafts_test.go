@@ -17,6 +17,7 @@ import (
 )
 
 func TestMultiStepDraftRefsEditsAndRollback(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	m, _ := s.ensureMCP()
 	h := s.mcpHandler(m)
@@ -123,6 +124,7 @@ func TestMultiStepDraftRefsEditsAndRollback(t *testing.T) {
 }
 
 func TestDraftOriginFiveStatesDirtyValuesAndPolicyEquivalence(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -220,6 +222,7 @@ func TestDraftOriginFiveStatesDirtyValuesAndPolicyEquivalence(t *testing.T) {
 }
 
 func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
+	parallelTest(t)
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
 	cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
@@ -334,6 +337,7 @@ func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
 }
 
 func TestDraftTopoExecutionCycleAndUndefinedAliasRejection(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	m, _ := s.ensureMCP()
@@ -396,6 +400,7 @@ func TestDraftTopoExecutionCycleAndUndefinedAliasRejection(t *testing.T) {
 }
 
 func TestNodeUpdateDraftEdgeModeAndPoolWithRollback(t *testing.T) {
+	parallelTest(t)
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
 	// 从 off 状态开始，改设 edge+direct 与 edge_pool_id

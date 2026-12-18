@@ -4,8 +4,10 @@ import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Badge,
+  BulkBar,
   Button,
   Card,
+  Checkbox,
   SearchInput,
   Segmented,
   SectionHeader,
@@ -23,9 +25,11 @@ import {
   TableRow,
   TextLink,
 } from "@weir/ui";
+import { Activity } from "lucide-react";
 import { isRelayNode, nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
 import { bytes, date } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { BatchProbeDialog } from "./batch-probe-dialog";
 import { dataObject } from "./object-link";
 import { nodeChainRoute, nodeTitle } from "./node-summary";
 
@@ -71,6 +75,8 @@ export function GateNodeTable({
   const [gateFilter, setGateFilter] = useState("all");
   const [tagFilter, setTagFilter] = useState("all");
   const [providerFilter, setProviderFilter] = useState("all");
+  const [picked, setPicked] = useState<number[]>([]);
+  const [batchIds, setBatchIds] = useState<number[] | null>(null);
 
   const gateById = useMemo(() => new Map(gates.map((g) => [g.id, g])), [gates]);
 
@@ -173,6 +179,34 @@ export function GateNodeTable({
     setProviderFilter("all");
   };
 
+  const probeableAllIds = useMemo(
+    () => new Set(nodes.filter((n) => n.enabled && !isRelayNode(n)).map((n) => n.id)),
+    [nodes],
+  );
+  const selectedIds = useMemo(
+    () => picked.filter((id) => probeableAllIds.has(id)),
+    [picked, probeableAllIds],
+  );
+  const shownProbeableIds = useMemo(
+    () => shown.filter(({ n }) => n.enabled && !isRelayNode(n)).map(({ n }) => n.id),
+    [shown],
+  );
+  const allShownSelected =
+    shownProbeableIds.length > 0 && shownProbeableIds.every((id) => selectedIds.includes(id));
+
+  const toggleAllShown = (checked: boolean) => {
+    if (checked) {
+      setPicked((prev) => Array.from(new Set([...prev, ...shownProbeableIds])));
+    } else {
+      const shownSet = new Set(shownProbeableIds);
+      setPicked((prev) => prev.filter((id) => !shownSet.has(id)));
+    }
+  };
+
+  const toggleOne = (id: number, checked: boolean) => {
+    setPicked((prev) => (checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
+  };
+
   return (
     <>
       <SectionHeader
@@ -180,19 +214,39 @@ export function GateNodeTable({
         className="mt-[var(--weir-gap-33)]"
         title="节点"
         actions={
-          <Segmented
-            aria-label="筛选节点"
-            value={filter}
-            onValueChange={setFilter}
-            options={[
-              ["all", `全部 ${baseMatched.length}`],
-              ["chained", `链式 ${chained.length}`],
-              ["attention", `需要注意 ${attention.length}`],
-              ["tcp", `仅 TCP ${tcp.length}`],
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-[var(--weir-gap-9)]">
+            {admin && probeableAllIds.size > 0 && (
+              <Button size="sm" variant="outline" onClick={() => setBatchIds([])}>
+                <Activity aria-hidden />
+                批量实测
+              </Button>
+            )}
+            <Segmented
+              aria-label="筛选节点"
+              value={filter}
+              onValueChange={setFilter}
+              options={[
+                ["all", `全部 ${baseMatched.length}`],
+                ["chained", `链式 ${chained.length}`],
+                ["attention", `需要注意 ${attention.length}`],
+                ["tcp", `仅 TCP ${tcp.length}`],
+              ]}
+            />
+          </div>
         }
       />
+      {admin && selectedIds.length > 0 && (
+        <div className="mb-[var(--weir-gap-9)] flex flex-wrap items-center justify-end">
+          <BulkBar count={selectedIds.length} unit="个节点">
+            <Button size="sm" variant="outline" onClick={() => setBatchIds(selectedIds)}>
+              批量实测已选
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setPicked([])}>
+              清空
+            </Button>
+          </BulkBar>
+        </div>
+      )}
       <div className="mb-[var(--weir-gap-13)] flex flex-wrap items-center gap-[var(--weir-gap-9)]">
         <SearchInput
           aria-label="搜索节点"
@@ -257,6 +311,16 @@ export function GateNodeTable({
         <Table>
           <TableHeader>
             <TableRow>
+              {admin && (
+                <TableHead className="w-[41px]">
+                  <Checkbox
+                    aria-label="全选当前筛选节点"
+                    checked={allShownSelected}
+                    disabled={shownProbeableIds.length === 0}
+                    onCheckedChange={(v) => toggleAllShown(v)}
+                  />
+                </TableHead>
+              )}
               <TableHead>节点</TableHead>
               <TableHead>出口走向</TableHead>
               <TableHead>近 7 天用量</TableHead>
@@ -267,7 +331,7 @@ export function GateNodeTable({
           <TableBody>
             {groups.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-[var(--weir-ink-3)]">
+                <TableCell colSpan={admin ? 6 : 5} className="text-[var(--weir-ink-3)]">
                   没有符合条件的节点
                 </TableCell>
               </TableRow>
@@ -275,12 +339,24 @@ export function GateNodeTable({
             {groups.map((group) => (
               <Fragment key={group.key}>
                 <TableRow data-group-row="">
-                  <TableCell colSpan={5}>
+                  <TableCell colSpan={admin ? 6 : 5}>
                     {group.title} · {group.list.length}
                   </TableCell>
                 </TableRow>
-                {group.list.map(({ n, g, provider, label, tone, udp, chain }) => (
+                {group.list.map(({ n, g, provider, label, tone, udp, chain }) => {
+                  const canPick = admin && n.enabled && !isRelayNode(n);
+                  return (
                   <TableRow key={n.id} {...dataObject({ type: "node", id: n.id })} onClick={() => openNode(n)}>
+                    {admin && (
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          aria-label={`选择节点 ${nodeTitle(n)}`}
+                          checked={canPick && selectedIds.includes(n.id)}
+                          disabled={!canPick}
+                          onCheckedChange={(v) => toggleOne(n.id, v)}
+                        />
+                      </TableCell>
+                    )}
                     <TableCell>
                       <div className="min-w-0">
                         <b>{nodeTitle(n)}</b>
@@ -362,12 +438,23 @@ export function GateNodeTable({
                       )}
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
               </Fragment>
             ))}
           </TableBody>
         </Table>
       </Card>
+      {batchIds !== null && (
+        <BatchProbeDialog
+          kind="node"
+          role="admin"
+          selectedIds={batchIds}
+          selectedCount={batchIds.length}
+          gates={gates}
+          close={() => setBatchIds(null)}
+        />
+      )}
     </>
   );
 }

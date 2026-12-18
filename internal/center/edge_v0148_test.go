@@ -955,19 +955,6 @@ func TestEdgeV0148ProbeLinkTagExcludedFromPassiveObsAndMixedBatchAccepted(t *tes
 	t.Cleanup(beSrv.Close)
 	bePort := beSrv.Listener.Addr().(*net.TCPAddr).Port
 
-	tmpLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	efPort := tmpLn.Addr().(*net.TCPAddr).Port
-	_ = tmpLn.Close()
-
-	efCfg := cfg.EdgeFront
-	efCfg.TrustedCloudflare = []string{"127.0.0.1/32"}
-	efCfg.Listeners[0].Port = efPort
-	efCfg.Listeners[0].Routes[0].BackendPort = bePort
-	routePrefix := efCfg.Listeners[0].Routes[0].PathPrefix
-
 	rootDir := t.TempDir()
 	certsDir := filepath.Join(rootDir, "certs")
 	if err := os.MkdirAll(certsDir, 0750); err != nil {
@@ -991,8 +978,29 @@ func TestEdgeV0148ProbeLinkTagExcludedFromPassiveObsAndMixedBatchAccepted(t *tes
 		Root:       rootDir,
 	})
 	helper.ProcRoot = t.TempDir()
-	if res := helper.Apply(ctx, gatehost.ApplyRequest{EdgeFront: efCfg}); !res.OK {
-		t.Fatalf("helper.Apply failed: %+v", res)
+
+	efCfg := cfg.EdgeFront
+	efCfg.TrustedCloudflare = []string{"127.0.0.1/32"}
+	efCfg.Listeners[0].Routes[0].BackendPort = bePort
+	routePrefix := efCfg.Listeners[0].Routes[0].PathPrefix
+
+	var efPort int
+	var applyRes gatehost.ApplyResult
+	for range 5 {
+		tmpLn, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		efPort = tmpLn.Addr().(*net.TCPAddr).Port
+		_ = tmpLn.Close()
+		efCfg.Listeners[0].Port = efPort
+		applyRes = helper.Apply(ctx, gatehost.ApplyRequest{EdgeFront: efCfg})
+		if applyRes.OK || applyRes.ConflictPort == 0 {
+			break
+		}
+	}
+	if !applyRes.OK {
+		t.Fatalf("helper.Apply failed: %+v", applyRes)
 	}
 	t.Cleanup(func() {
 		_, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -53,6 +53,7 @@ func seedDegradedEdgeBucketScore(t *testing.T, s *Server, nodeID int, candCode, 
 }
 
 func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
+	parallelTest(t)
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
 
@@ -192,6 +193,7 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 }
 
 func TestAICostPolicyPricingRoundingDirtyInputAndUnpricedUnknown(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 
 	// 1. 策略校验（币种白名单、负数/越界拦截，含 cache_write_per_million）
@@ -321,6 +323,7 @@ func TestAICostPolicyPricingRoundingDirtyInputAndUnpricedUnknown(t *testing.T) {
 }
 
 func TestAIRunGateConcurrencyBudgetCooldownAlertAndLaya(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -502,6 +505,7 @@ func TestAIRunGateConcurrencyBudgetCooldownAlertAndLaya(t *testing.T) {
 }
 
 func TestAIUsageTimezoneSplitWebStatusUnknownAndRetentionPrune(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	// 设置站点时区为 Asia/Shanghai
@@ -613,6 +617,7 @@ func TestAIUsageTimezoneSplitWebStatusUnknownAndRetentionPrune(t *testing.T) {
 }
 
 func TestAICacheWritePricingAndBudgetGate(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
@@ -727,6 +732,7 @@ func TestAICacheWritePricingAndBudgetGate(t *testing.T) {
 }
 
 func TestAIUsageStrictUnknownWhenHeadlessUsageMissingRunsPositive(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -868,6 +874,7 @@ func TestAIUsageStrictUnknownWhenHeadlessUsageMissingRunsPositive(t *testing.T) 
 }
 
 func TestAIEdgeOptDailyRunsHardGateRollbackManualAndScheduleSkip(t *testing.T) {
+	parallelTest(t)
 	// 1. 默认上限 4：第 5 次优选自动任务被拦，observation 自动任务可继续跑到 10，手动任务不受次数限制，/admin/ai/usage 暴露字段
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
@@ -1061,6 +1068,7 @@ func TestAIEdgeOptDailyRunsHardGateRollbackManualAndScheduleSkip(t *testing.T) {
 }
 
 func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
+	parallelTest(t)
 	// 场景 A：同轮双节点受 max_daily_runs=1 节流停止后续入队；同身份 !created 释放刚占冷却；每日全局上限同样截断后续入队
 	setupDualNodes := func(maxDailyRuns, dailyAutoLimit int) (*Server, *testClient, *ent.Node, *ent.Node, *ent.EdgePool) {
 		t.Helper()
@@ -1433,6 +1441,7 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 }
 
 func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
+	parallelTest(t)
 	setupAutoEnv := func(t *testing.T, layaURL string) *Server {
 		t.Helper()
 		srv, srvAdmin := newInstalledServer(t)
@@ -1800,6 +1809,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 }
 
 func TestAIRunGateSharedLockAndAtomicSnapshot(t *testing.T) {
+	parallelTest(t)
 	// 1. 初始 AutoRuns=1, EdgeOptAutoRuns=1, 全局=10, 优选=1（初始即拒）：
 	//    通过锁替身/屏障确保竞争 checkAndReserveAIRun 全部抵达 ai-cost-gate 闸门后，
 	//    再按序执行 PUT cost-policy(10->1) 与 PUT optimization(1->4)，验证全程严拒、永不读到 (10,4) 混合快照且严格互斥。
@@ -2096,6 +2106,7 @@ func TestAIRunGateSharedLockAndAtomicSnapshot(t *testing.T) {
 }
 
 func TestAIDSHJobDispatchFailureRollbackAndTimeoutRetention(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
@@ -2166,6 +2177,7 @@ func TestAIDSHJobDispatchFailureRollbackAndTimeoutRetention(t *testing.T) {
 }
 
 func TestAIOptimizationExplicitNullAndDirtyTypeValidation(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 
 	// 先存 max_daily_runs=0
@@ -2299,6 +2311,7 @@ func (k *testHookKV) Set(ctx context.Context, key, value string, ttl time.Durati
 }
 
 func TestAIDSHDispatchStatusPreCancelKVFailureVsPostCancel(t *testing.T) {
+	parallelTest(t)
 	layaSrv := opsLaya(t, "suspicious")
 
 	setupEnv := func(t *testing.T) (*Server, *testClient) {
@@ -2670,6 +2683,7 @@ func TestAIDSHDispatchStatusPreCancelKVFailureVsPostCancel(t *testing.T) {
 }
 
 func TestAIOptimizationTickFixedBaselineExternalLedgerIncrement(t *testing.T) {
+	parallelTest(t)
 	s, admin, n1, pool := edgeDraftFixture(t)
 	ctx := t.Context()
 	created2 := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
@@ -2753,6 +2767,7 @@ func TestAIOptimizationTickFixedBaselineExternalLedgerIncrement(t *testing.T) {
 }
 
 func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *testing.T) {
+	parallelTest(t)
 	// 1. AST 静态不变量断言：ai_optimization.go 严禁直调 transitionCandidateStateTx / probeEdgeCandidate，严禁导入或引用 edgebucketuser。
 	fset := token.NewFileSet()
 	astFile, err := parser.ParseFile(fset, "ai_optimization.go", nil, 0)
@@ -2787,7 +2802,7 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 
 	// 写入 EdgeBucketUser 明细行，确保即使表中有真实用户 ID，策略层也绝不会读取或写入模型。
 	hour := time.Now().UTC().Truncate(time.Hour)
-	for _, uid := range []int{9901, 9902, 9903, 9904} {
+	for _, uid := range []int{99010001, 99020002, 99030003, 99040004} {
 		s.Store.Ent.EdgeBucketUser.Create().
 			SetNodeID(n.ID).
 			SetCandidateCode(cands[0].Code).
@@ -2859,8 +2874,15 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("expected 1 enqueued edge.bucket observation, got %d (%v)", len(pending), err)
 	}
-	obsJSON := jsonText(pending[0].Data)
-	for _, forbidden := range []string{secretIP, "9901", "9902", "9903", "9904"} {
+	sanitizedObs := make(map[string]any, len(pending[0].Data))
+	for k, v := range pending[0].Data {
+		if k == "trace_id" {
+			continue
+		}
+		sanitizedObs[k] = v
+	}
+	obsJSON := jsonText(sanitizedObs)
+	for _, forbidden := range []string{secretIP, "99010001", "99020002", "99030003", "99040004"} {
 		if strings.Contains(obsJSON, forbidden) {
 			t.Fatalf("privacy leak: %q appeared in observation payload: %s", forbidden, obsJSON)
 		}
@@ -2870,7 +2892,7 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 	mcp := s.mcpHandler(&mcpServer{})
 	var submittedID string
 	s.dsh.jobRunner = func(_ context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
-		for _, forbidden := range []string{secretIP, "9901", "9902", "9903", "9904"} {
+		for _, forbidden := range []string{secretIP, "99010001", "99020002", "99030003", "99040004"} {
 			if strings.Contains(req.Task, forbidden) {
 				return dsh.JobResult{}, fmt.Errorf("privacy leak %q in task prompt", forbidden)
 			}

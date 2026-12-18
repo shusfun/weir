@@ -9,6 +9,7 @@ import (
 )
 
 func TestDriverAdminSaveHistoryRollbackRestore(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	// Linux 上检查会真的运行缓存里的内核：换成一个总是通过的假程序（其他平台只做生成检查）。
 	if _, err := s.kernelCache().Put("xray", "26.3.27", runtime.GOARCH, []byte("#!/bin/sh\nexit 0\n")); err != nil {

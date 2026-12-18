@@ -12,6 +12,7 @@ import { buildExitPayload, exitInput, exitPinErrorFields, exitTitle, useExitCata
 import { objectStatus, type ExitItem, type ExitPinMode, type ExitSpec } from "../lib/core";
 
 import { ObjectLink, dataObject, useDialogParam } from "./object-link";
+import { BatchProbeDialog } from "./batch-probe-dialog";
 import { ExitProbe } from "./exit-probe";
 
 export function MyExits({ canSave }: { canSave: boolean }) {
@@ -25,11 +26,22 @@ export function MyExits({ canSave }: { canSave: boolean }) {
     setCreating(value === "new");
     if (value && value !== "new") detail.open(value); else detail.close();
   };
-  const [probe, setProbe] = useState<ExitItem | null>(null);
+  const [probe, setProbe] = useState<{ exit: ExitItem; tab: "single" | "concurrency" } | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const probeable = (exits.data?.items ?? []).filter((e) => e.kind !== "blackhole" && e.kind !== "freedom");
   useConsoleContext({ list: { total: exits.data?.items.length ?? 0, items: (exits.data?.items ?? []).slice(0, 20).map(e => ({ type: "exit", id: e.id, name: exitTitle(e) })) } });
   if (exits.error instanceof ApiError && exits.error.status === 403) return <PageState kind="forbidden" title="无权管理代理资料" detail={exits.error.message} />;
   return (
-    <InsetGroup title="我的落地代理" description={canSave ? "先保存地址和凭据。在节点里使用时，才由那台 VPS 验证。" : "管理员已关闭自建链式线路。你仍可查看已有资料。"} actions={canSave && <Button size="sm" onClick={() => setEdit("new")}>添加落地代理</Button>}>
+    <InsetGroup
+      title="我的落地代理"
+      description={canSave ? "先保存地址和凭据。在节点里使用时，才由那台 VPS 验证。" : "管理员已关闭自建链式线路。你仍可查看已有资料。"}
+      actions={(canSave || probeable.length > 0) && (
+        <div className="flex flex-wrap gap-2">
+          {probeable.length > 0 && <Button size="sm" variant="outline" onClick={() => setBatchOpen(true)}>批量实测</Button>}
+          {canSave && <Button size="sm" onClick={() => setEdit("new")}>添加落地代理</Button>}
+        </div>
+      )}
+    >
       {!exits.data ? <State loading={exits.isPending} error={exits.error} onRetry={() => exits.refetch()} /> : exits.data.items.length === 0 ? <State empty="还没有自己的代理" /> : (
         <InsetRows>
           {exits.data.items.map((e) => {
@@ -59,7 +71,8 @@ export function MyExits({ canSave }: { canSave: boolean }) {
                 </div>
                 <ActionGroup wrap={false}>
                   {canSave && <Button size="sm" variant="outline" onClick={() => setEdit(e)}>{e.pin_mode === "pending_rebind" ? "重新绑定" : "编辑"}</Button>}
-                  <Button size="sm" variant="ghost" onClick={() => setProbe(e)}>实测</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setProbe({ exit: e, tab: "single" })}>实测</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setProbe({ exit: e, tab: "concurrency" })}>并发</Button>
                 </ActionGroup>
               </InsetRow>
             );
@@ -78,7 +91,8 @@ export function MyExits({ canSave }: { canSave: boolean }) {
           saved={() => { setEdit(null); void exits.refetch(); }}
         />
       )}
-      {probe && <ExitProbe exit={probe} base="/me" loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} gates={gateOptions} close={() => setProbe(null)} saved={() => void exits.refetch()} />}
+      {probe && <ExitProbe exit={probe.exit} initialTab={probe.tab} base="/me" loading={gates.isPending} error={gates.error} retry={() => void gates.refetch()} gates={gateOptions} close={() => setProbe(null)} saved={() => void exits.refetch()} />}
+      {batchOpen && <BatchProbeDialog kind="exit" role="user" gates={gateOptions} close={() => setBatchOpen(false)} onFinished={() => void exits.refetch()} />}
     </InsetGroup>
   );
 }

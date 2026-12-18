@@ -16,6 +16,7 @@ import (
 )
 
 func TestComputeExpiryCalendarDays(t *testing.T) {
+	parallelTest(t)
 	loc := time.Local
 	now := time.Date(2026, 6, 10, 14, 30, 0, 0, loc)
 	if st, days := computeExpiry(nil, now); st != "unset" || days != nil {
@@ -40,6 +41,7 @@ func TestComputeExpiryCalendarDays(t *testing.T) {
 }
 
 func TestGateAndExitExpiryMetadataZeroReloadAndValidation(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	var probeCalls atomic.Int32
@@ -216,6 +218,7 @@ func TestGateAndExitExpiryMetadataZeroReloadAndValidation(t *testing.T) {
 }
 
 func TestNotifyExpirySanitizedAndTriStateDays(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	var mu sync.Mutex

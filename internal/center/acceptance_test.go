@@ -75,6 +75,7 @@ func (g *fakeGate) serveChainProbes(unreachable string, stop chan struct{}) {
 }
 
 func TestAcceptanceSecondFactorAndLoginLimits(t *testing.T) {
+	parallelTest(t)
 	_, admin := newInstalledServer(t)
 	secret := decode(t, admin.do("POST", "/api/v1/security/totp/setup", map[string]string{"password": "Passw0rd"}, nil))["secret"].(string)
 	opts := totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1}
@@ -119,6 +120,7 @@ func TestAcceptanceSecondFactorAndLoginLimits(t *testing.T) {
 }
 
 func TestAcceptanceUserIsolationAuditAndSubscriptions(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := context.Background()
 	gid := int(g.id)

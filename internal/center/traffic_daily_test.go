@@ -61,6 +61,7 @@ func TestDailyUsageRetriesEpochAndInternalHop(t *testing.T) {
 }
 
 func TestNetworkPeriodClampAndCounterReboot(t *testing.T) {
+	parallelTest(t)
 	for _, at := range []string{"2028-02-28T23:00:00Z", "2028-02-29T01:00:00Z", "2027-02-28T01:00:00Z", "2028-03-01T01:00:00Z", "2028-01-01T01:00:00Z"} {
 		now, _ := time.Parse(time.RFC3339, at)
 		start, next := networkPeriod(now, 31)
@@ -109,6 +110,7 @@ func TestNetworkPeriodClampAndCounterReboot(t *testing.T) {
 }
 
 func TestResetDueUsageKeepsCurrentPeriod(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	dueAt := time.Date(2026, 1, 31, 8, 0, 0, 0, time.UTC)

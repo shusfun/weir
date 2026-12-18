@@ -15,6 +15,7 @@ import (
 )
 
 func TestAssetRenewMonthEndClamping(t *testing.T) {
+	parallelTest(t)
 	loc := time.Local
 	cases := []struct {
 		name   string
@@ -70,6 +71,7 @@ func TestAssetRenewMonthEndClamping(t *testing.T) {
 }
 
 func TestAssetValidationAndPairedPricing(t *testing.T) {
+	parallelTest(t)
 	// 1. parseAssetFields: nil vs 0 严格区分，成对校验，URL/周期/长度/币种白名单。
 	validCases := []map[string]any{
 		{"provider_name": "  Bandwagon  ", "provider_url": "https://bwh81.net/billing?a=1", "renewal_cycle": "annual", "renewal_amount_minor": 0, "renewal_currency": "usd"},
@@ -150,6 +152,7 @@ func TestAssetValidationAndPairedPricing(t *testing.T) {
 func int64Ptr(v int64) *int64 { return &v }
 
 func TestAssetRenewGateAndExitLifecycleAndZeroReload(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	var probeCalls atomic.Int32
@@ -348,6 +351,7 @@ func TestAssetRenewGateAndExitLifecycleAndZeroReload(t *testing.T) {
 }
 
 func TestAssetSummaryOriginalCurrencyAndUnsetCount(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 
@@ -459,6 +463,7 @@ func TestAssetSummaryOriginalCurrencyAndUnsetCount(t *testing.T) {
 }
 
 func TestSubInfoAndGateTrafficBackendStatusFields(t *testing.T) {
+	parallelTest(t)
 	loc := time.Local
 	now := time.Date(2026, 6, 10, 14, 0, 0, 0, loc)
 
@@ -554,6 +559,7 @@ func TestSubInfoAndGateTrafficBackendStatusFields(t *testing.T) {
 func uint64Ptr(v uint64) *uint64 { return &v }
 
 func TestAssetWhitelistAntiLeakageAcrossAllNonAdminAndAIVews(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	gid := int(g.id)
@@ -748,6 +754,7 @@ func TestAssetWhitelistAntiLeakageAcrossAllNonAdminAndAIVews(t *testing.T) {
 }
 
 func TestCheckExpectedExpiresAtSubSecondCAS(t *testing.T) {
+	parallelTest(t)
 	cur := time.Date(2026, 11, 30, 23, 59, 59, 987654321, time.UTC)
 	matchInputs := []string{
 		"2026-11-30T23:59:59Z",
@@ -778,6 +785,7 @@ func TestCheckExpectedExpiresAtSubSecondCAS(t *testing.T) {
 }
 
 func TestSourceExitRejectsExpiryAssetsAndSkipsExpiryAlerts(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	ctx := t.Context()
 
@@ -906,6 +914,7 @@ func TestSourceExitRejectsExpiryAssetsAndSkipsExpiryAlerts(t *testing.T) {
 }
 
 func TestAgentStateMarksTombstonesApplied(t *testing.T) {
+	parallelTest(t)
 	s, _, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

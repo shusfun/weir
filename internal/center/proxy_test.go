@@ -11,6 +11,7 @@ import (
 
 // 代理页：按类型开关、类型出口、分流规则校验、自动选择（中心排序）、Weir 格式；链接的生效时间；拉取统计。
 func TestProxyPolicyWindowsAndPulls(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	gid := int(g.id)
 	stop := make(chan struct{})

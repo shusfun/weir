@@ -12,6 +12,7 @@ import (
 )
 
 func TestClientIconCanonicalRaster(t *testing.T) {
+	parallelTest(t)
 	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
 	img.Set(0, 0, color.NRGBA{R: 255, A: 255})
 	for _, kind := range []string{"png", "jpeg"} {

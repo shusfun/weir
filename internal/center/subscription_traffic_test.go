@@ -10,6 +10,7 @@ import (
 )
 
 func TestSubscriptionTrafficRefreshMetadataAndTrace(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	s.AllowPrivateSources = true
 	var mode atomic.Int32
@@ -116,6 +117,7 @@ func TestSubscriptionTrafficRefreshMetadataAndTrace(t *testing.T) {
 }
 
 func TestSubscriptionTrafficPartialInvalidAndZero(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		raw   string
 		known bool

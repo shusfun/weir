@@ -29,6 +29,7 @@ const (
 	TaskNodeProbe         = "node.probe"
 	TaskNodeProbeXray     = "node.probe.xray"
 	TaskSubscriptionProbe = "subscription.probe"
+	TaskConcurrencyProbe  = "concurrency.probe"
 	TaskEdgeDiscover      = "edge.discover"
 )
 

@@ -7,6 +7,7 @@ import (
 )
 
 func TestServerCloseStopsMCPListener(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	m, err := s.ensureMCP()
 	if err != nil {

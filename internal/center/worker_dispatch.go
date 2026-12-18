@@ -31,6 +31,9 @@ func (s *Server) workerCandidatesFor(ctx context.Context, kind string, requireme
 	if !contracts.KnownTask(kind) {
 		return nil, errors.New("unknown_task_type")
 	}
+	if s == nil || s.Store == nil {
+		return nil, errNoWorker
+	}
 	gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).All(ctx)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 )
 
 func TestCatalogLinkSaveWithOnlineGate(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "ss2022", "skip_probe": true}, 200)
@@ -37,6 +38,7 @@ func TestCatalogLinkSaveWithOnlineGate(t *testing.T) {
 }
 
 func TestCatalogRevisionIgnoresObservations(t *testing.T) {
+	parallelTest(t)
 	items := []catalogNode{{Ref: "node:1", Selected: true, Authorized: true, ChainEntry: true}}
 	before := nodeCatalogRevision(items)
 	now := time.Now()
@@ -124,6 +126,7 @@ func catalogItem(t *testing.T, view map[string]any, ref string) map[string]any {
 }
 
 func TestCatalogRevokeBlocksChainEntryAndForeignGrant(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "ss2022", "skip_probe": true}, 200)
@@ -192,6 +195,7 @@ func TestCatalogRevokeBlocksChainEntryAndForeignGrant(t *testing.T) {
 }
 
 func TestStaleCatalogRefreshDoesNotRestoreNodes(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
 	src := s.Store.Ent.SubSource.Create().SetName("airport").SetURL("https://airport.example/sub").SaveX(ctx)

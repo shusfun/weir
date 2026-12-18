@@ -8,6 +8,7 @@ import (
 )
 
 func TestDisplaySummaryUsesRemarksOrObservedExit(t *testing.T) {
+	parallelTest(t)
 	s, _, g := setupGate(t)
 	ctx := t.Context()
 	s.GeoDB = fakeGeo{"203.0.113.1": {Country: "US", Lon: -120}, "203.0.113.2": {Country: "JP"}}

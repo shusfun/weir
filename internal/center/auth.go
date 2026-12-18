@@ -55,7 +55,10 @@ type Session struct {
 	IP          string    `json:"ip"`
 }
 
-var nonexistentAccountHash, _ = bcrypt.GenerateFromPassword([]byte("weir-nonexistent-account"), bcrypt.DefaultCost)
+// passwordHashCost 在生产构建固定为 bcrypt.DefaultCost，测试环境由 TestMain 调整为 bcrypt.MinCost。
+var passwordHashCost = bcrypt.DefaultCost
+
+var nonexistentAccountHash, _ = bcrypt.GenerateFromPassword([]byte("weir-nonexistent-account"), passwordHashCost)
 
 func sessionPrefix(uid int) string            { return fmt.Sprintf("session:%d:", uid) }
 func sessionKey(uid int, token string) string { return sessionPrefix(uid) + digest(token) }
@@ -654,7 +657,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		failure(c, 400, "password_policy")
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), passwordHashCost)
 	if err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return

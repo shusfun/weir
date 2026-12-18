@@ -22,6 +22,7 @@ import (
 )
 
 func TestEdgeFeedLifecycleSSRFADR0008AndImport(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 
@@ -249,6 +250,7 @@ func containsToken(haystack, needle string) bool {
 }
 
 func TestEdgeFeedAuditCascadeRootGuardManualClaimAndSyncFailure(t *testing.T) {
+	parallelTest(t)
 	s, admin, g := setupGate(t)
 	ctx := t.Context()
 
@@ -454,6 +456,7 @@ func TestEdgeFeedAuditCascadeRootGuardManualClaimAndSyncFailure(t *testing.T) {
 }
 
 func TestEdgeFeedDeleteConcurrentWithSyncNoOrphanCandidates(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	ctx := t.Context()
 	s.AllowPrivateSources = true
@@ -642,6 +645,7 @@ func (l *edgeFeedPoolLockHook) HoldSession(ctx context.Context, name string, pro
 }
 
 func TestEdgeFeedConcurrentUpdateAndPoolDeleteSafety(t *testing.T) {
+	parallelTest(t)
 	s, admin, _ := setupGate(t)
 	ctx := t.Context()
 	s.AllowPrivateSources = true

@@ -11,6 +11,7 @@ import (
 )
 
 func TestBulkRenewDryRunAndExecute(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -172,6 +173,7 @@ func TestBulkRenewDryRunAndExecute(t *testing.T) {
 }
 
 func TestBulkDisableDryRunExecuteAndLockOrder(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)
@@ -276,6 +278,7 @@ func TestBulkDisableDryRunExecuteAndLockOrder(t *testing.T) {
 }
 
 func TestMySubscriptionStatusFields(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -316,6 +319,7 @@ func TestMySubscriptionStatusFields(t *testing.T) {
 }
 
 func TestUserLinkRotateChainDeletionsProduceTombstones(t *testing.T) {
+	parallelTest(t)
 	s, admin, fg := setupGate(t)
 	ctx := t.Context()
 	gid := int(fg.id)

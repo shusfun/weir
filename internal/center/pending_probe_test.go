@@ -10,6 +10,7 @@ import (
 )
 
 func TestPendingNodeProbeRestoresDeduplicatesAndInvalidates(t *testing.T) {
+	parallelTest(t)
 	s, admin, gate := setupGate(t)
 	ctx := t.Context()
 	created := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gate.id, "preset": "ss2022", "skip_probe": true}, 200)

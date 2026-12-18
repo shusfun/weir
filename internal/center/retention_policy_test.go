@@ -8,6 +8,7 @@ import (
 )
 
 func TestRetentionPolicyValidationConflictAndAudit(t *testing.T) {
+	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	path := "/api/v1/admin/settings/retention"
 	doc := mustJSON(t, admin, "GET", path, nil, 200)
@@ -42,6 +43,7 @@ func TestRetentionPolicyValidationConflictAndAudit(t *testing.T) {
 }
 
 func TestAuditRetentionDefaultPreservesAndPrunesBoundedBatch(t *testing.T) {
+	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx, now := t.Context(), time.Now()
 	s.Config.Store.Maintenance.RecordBatch = 2

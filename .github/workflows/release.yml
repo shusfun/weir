@@ -26,7 +26,7 @@ env:
   WEIR_OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  build:
+  prepare:
     if: github.repository == 'shusfun/weir'
     runs-on: ubuntu-latest
     outputs:
@@ -54,6 +54,14 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY_RUN:-false}" >> "$GITHUB_OUTPUT"
+
+  verify-frontend:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10.17.1
@@ -61,10 +69,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: false
+          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm build
@@ -72,6 +77,53 @@ jobs:
         run: |
           git diff --exit-code -- apps/weir/static
           test -z "$(git ls-files --others --exclude-standard apps/weir/static)"
+
+  verify-deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check deployment scripts
+        run: |
+          set -euo pipefail
+          sh -n deploy/install.sh
+          bash -n deploy/install-online.sh
+          python3 -m unittest discover -s deploy -p '*_test.py'
+
+  test-go:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v4
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'packages/*/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'packages/*/go.sum') }}-
+            go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Go workspace modules
         run: |
           set -euo pipefail
@@ -88,52 +140,101 @@ jobs:
           set -euo pipefail
           go test -c -o "$RUNNER_TEMP/weir-selfupdate.test" ./internal/selfupdate
           sudo "$RUNNER_TEMP/weir-selfupdate.test" -test.v
-      - name: Check deployment scripts
-        run: |
-          set -euo pipefail
-          sh -n deploy/install.sh
-          bash -n deploy/install-online.sh
-          python3 -m unittest discover -s deploy -p '*_test.py'
-      - name: Package linux/amd64 and linux/arm64
+      - if: steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  package-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v4
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-pkg-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum', 'packages/*/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-pkg-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum', 'packages/*/go.sum') }}-
+            go-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'packages/*/go.sum') }}-
+            go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-${{ runner.arch }}-
+      - name: Package linux/${{ matrix.arch }}
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          PUBLIC_COMMIT: ${{ steps.version.outputs.commit }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PUBLIC_COMMIT: ${{ needs.prepare.outputs.commit }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           flags="-s -w -X github.com/shusfun/weir/internal/buildinfo.Version=${VERSION} -X github.com/shusfun/weir/internal/buildinfo.Revision=${PUBLIC_COMMIT}"
-          for arch in amd64 arm64; do
-            release="dist/weir-${VERSION}-linux-${arch}"
-            mkdir -p "$release"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags "$flags" -o "$release/weir" ./apps/weir
-            cp deploy/install.sh deploy/sources.json deploy/version.py VERSION "$release/"
-          done
-          python3 deploy/package_release.py "$VERSION" amd64 arm64
+          release="dist/weir-${VERSION}-linux-${TARGET_ARCH}"
+          mkdir -p "$release"
+          CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" go build -trimpath -buildvcs=false -ldflags "$flags" -o "$release/weir" ./apps/weir
+          cp deploy/install.sh deploy/sources.json deploy/version.py VERSION "$release/"
+          python3 deploy/package_release.py "$VERSION" "$TARGET_ARCH"
+      - if: steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
-          name: weir-linux
-          path: |
-            dist/weir-*-linux-*.tar.gz
-            dist/checksums.txt
+          name: weir-linux-${{ matrix.arch }}
+          path: dist/weir-*-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   publish:
-    needs: build
-    if: needs.build.outputs.dry_run != 'true'
+    needs: [prepare, verify-frontend, verify-deploy, test-go, package-linux]
+    if: needs.prepare.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.build.outputs.commit }}
+          ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: weir-linux
+          pattern: weir-linux-*
+          merge-multiple: true
           path: dist
+      - name: Generate release checksums
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 deploy/package_release.py --checksums-only "$VERSION" amd64 arm64
       - name: Publish verified public assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          PUBLIC_COMMIT: ${{ needs.build.outputs.commit }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          PUBLIC_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: python3 deploy/release_public.py publish --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --commit "$PUBLIC_COMMIT"
