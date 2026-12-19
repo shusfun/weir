@@ -212,7 +212,7 @@ function SubscriptionPreview({ view }: { view: ProxyView }) {
           aria-label="预览格式"
           value={fmt}
           onValueChange={setFmt}
-          options={[["clash", "Clash"], ["surge", "Surge"], ["singbox", "sing-box"], ["base64", "小火箭"]] as const}
+          options={[["clash", "Clash"], ["surge", "Surge"], ["singbox", "sing-box"], ["shadowrocket", "Shadowrocket"], ["base64", "Base64"]] as const}
         />
       </div>
       {preview.isPending || preview.error ? (

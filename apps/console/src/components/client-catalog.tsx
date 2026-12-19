@@ -61,6 +61,7 @@ const formats = [
   ["loon", "Loon"],
   ["quanx", "Quantumult X"],
   ["egern", "Egern"],
+  ["shadowrocket", "Shadowrocket"],
 ];
 const matches = (v: CatalogClient, search: string) =>
   [v.name, v.description, ...v.platforms.map((p) => platformNames[p] ?? p)].join(" ").toLocaleLowerCase().includes(search.toLocaleLowerCase());

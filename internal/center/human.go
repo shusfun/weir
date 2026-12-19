@@ -115,18 +115,36 @@ func (s *Server) verifyHuman(c *gin.Context, purpose string, proof humanProof) b
 	return false
 }
 
+// loginIPFailureThreshold 返回来源 IP 的登录失败人机验证阈值。
+// 己方未撤销 Gate / 启用 Exit 的公网出口 IP 保留计数与告警，仅放宽为有界值 min(max(base,1)*3, 25)，防止共享出口误连坐。
+func (s *Server) loginIPFailureThreshold(ctx context.Context, clientIP string, base int) int {
+	if base < 1 {
+		base = 1
+	}
+	if s.isKnownOwnEgressIP(ctx, clientIP) {
+		return min(base*3, 25)
+	}
+	return base
+}
+
 // loginHumanRequired 看来源 IP 与（已知时）目标账号的失败次数，任一达到阈值就要求人机验证。
+// 来源 IP 与有界防连坐阈值比较；目标账号严格与 h.Policy.LoginFailures 比较。
 func (s *Server) loginHumanRequired(c *gin.Context, email string) (bool, bool) {
 	h, ok := s.humanService(c)
 	if !ok {
 		return false, false
 	}
-	keys := []string{failedLoginIPKey(c)}
-	if email != "" {
-		keys = append(keys, failedLoginAccountKey(email))
+	type check struct {
+		key       string
+		threshold int
 	}
-	for _, key := range keys {
-		raw, exists, err := s.Store.KV.Get(c.Request.Context(), key)
+	ipThreshold := s.loginIPFailureThreshold(c.Request.Context(), c.ClientIP(), h.Policy.LoginFailures)
+	checks := []check{{key: failedLoginIPKey(c), threshold: ipThreshold}}
+	if email != "" {
+		checks = append(checks, check{key: failedLoginAccountKey(email), threshold: h.Policy.LoginFailures})
+	}
+	for _, ch := range checks {
+		raw, exists, err := s.Store.KV.Get(c.Request.Context(), ch.key)
 		if err != nil {
 			failInternal(c, 503, "human_verification_unavailable", err)
 			return false, false
@@ -139,7 +157,7 @@ func (s *Server) loginHumanRequired(c *gin.Context, email string) (bool, bool) {
 			failInternal(c, 503, "human_verification_unavailable", err)
 			return false, false
 		}
-		if n >= h.Policy.LoginFailures {
+		if n >= ch.threshold {
 			return true, true
 		}
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shusfun/weir/internal/sub"
 	js "github.com/shusfun/weir/internal/sub/jscompat"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 // Template 是订阅组使用的规则模板：内置（6 个）、自定义（存在中心）或远程地址（中心拉取并缓存）。
@@ -56,11 +57,29 @@ type RenderOptions struct {
 }
 
 // Formats 是支持的订阅目标格式。
-var Formats = []string{"base64", "clash", "singbox", "surge", "loon", "quanx", "egern"}
+var Formats = contracts.SubscriptionFormats
 
-// Target 按查询参数与 UA 判断目标格式（对应上游 determineTargetFormat）。
+// Target 按查询参数与 UA 判断目标格式（对应上游 determineTargetFormat，并将 Shadowrocket 升级为原生托管 .conf）。
 func Target(userAgent, rawQuery string) string {
-	return sub.DetermineTargetFormat(userAgent, js.ParseSearchParams(rawQuery))
+	sp := js.ParseSearchParams(rawQuery)
+	if explicit, ok := sp.Get("target"); ok && strings.TrimSpace(explicit) != "" {
+		if strings.EqualFold(strings.TrimSpace(explicit), "shadowrocket") {
+			return "shadowrocket"
+		}
+		return sub.DetermineTargetFormat(userAgent, sp)
+	}
+	if sp.Has("shadowrocket") {
+		return "shadowrocket"
+	}
+	for _, f := range []string{"clash", "singbox", "surge", "loon", "base64", "v2ray", "trojan", "quanx", "egern", "nodes"} {
+		if sp.Has(f) {
+			return sub.DetermineTargetFormat(userAgent, sp)
+		}
+	}
+	if strings.Contains(strings.ToLower(userAgent), "shadowrocket") {
+		return "shadowrocket"
+	}
+	return sub.DetermineTargetFormat(userAgent, sp)
 }
 
 // IsBrowser 判断是否浏览器访问。
@@ -88,11 +107,18 @@ func (o RenderOptions) object() *js.Object {
 	)
 }
 
-// Render 输出订阅内容：base64 直接编码；其他格式用内置生成器，有 ini 模板时按模板渲染策略组与规则，
-// 有 Clash YAML 完整配置模板时只替换其中的节点。返回内容与 Content-Type。
+// Render 输出订阅内容：base64 直接编码；shadowrocket 输出原生托管 .conf（有 ManagedURL 时走 policy-path）；
+// 其他格式用内置生成器，有 ini 模板时按模板渲染策略组与规则，有 Clash YAML 完整配置模板时只替换其中的节点。返回内容与 Content-Type。
 func Render(nodeList, target string, o RenderOptions, t Template) ([]byte, string, error) {
 	if target == "base64" || target == "" || target == "v2ray" || target == "trojan" || target == "nodes" {
 		return []byte(base64.StdEncoding.EncodeToString([]byte(nodeList))), "text/plain; charset=utf-8", nil
+	}
+	if strings.EqualFold(target, "shadowrocket") {
+		body, err := renderShadowrocket(nodeList, o, t)
+		if err != nil {
+			return nil, "", err
+		}
+		return body, "text/plain; charset=utf-8", nil
 	}
 	if t.INI && t.Text != "" {
 		if err := CheckTemplate("ini", t.Text); err != nil {

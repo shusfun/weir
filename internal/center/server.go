@@ -142,6 +142,10 @@ func NewWait(ctx context.Context, c Config, path string, assets fs.FS) (*Server,
 			s.Store.Close()
 			return nil, err
 		}
+		if err := s.migrateGroupInterval300(ctx); err != nil {
+			s.Store.Close()
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -374,6 +378,7 @@ func (s *Server) maintenance(ctx context.Context) {
 					go s.resumePendingNodeProbes(context.WithoutCancel(ctx))
 					go s.resumePendingExits(context.WithoutCancel(ctx))
 					s.RefreshGeoIP(ctx, now)
+					note("migrate-group-interval-300", s.migrateGroupInterval300(ctx))
 					s.dropLegacyAIProvider(ctx)
 					return nil
 				})
@@ -591,7 +596,13 @@ func (s *Server) Router() *gin.Engine {
 	s.rolloutRoutes(admin)
 	s.extRoutes(r, admin)
 
-	r.NoRoute(s.spa)
+	r.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/sub/") {
+			failure(c, 404, "not_found")
+			return
+		}
+		s.spa(c)
+	})
 	return r
 }
 

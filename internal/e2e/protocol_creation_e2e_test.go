@@ -168,7 +168,7 @@ func TestAllPresetsCreationAndTraffic(t *testing.T) {
 			t.Errorf("subscription missing %s", preset)
 		}
 	}
-	b, _ = e.get("/sub/"+token+"/provider/single", nil)
+	b, _ = e.get("/sub/"+token+"?target=clash", nil)
 	var mhDoc struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}

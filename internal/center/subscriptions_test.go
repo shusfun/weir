@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -87,6 +88,13 @@ func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
 	if n := len(pre["nodes"].([]any)); n != 14 || !strings.Contains(pre["output"].(string), "proxy-groups:") { // 2 条提示 + 1 手动 + 11 机场
 		t.Fatalf("preview %d nodes, output_error=%v", n, pre["output_error"])
 	}
+	preSR := mustJSON(t, admin, "POST", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/preview", pid), map[string]any{"target": "shadowrocket"}, 200)
+	srPreviewOut, _ := preSR["output"].(string)
+	for _, want := range []string{"[General]", "[Proxy Group]", "[Rule]"} {
+		if !strings.Contains(srPreviewOut, want) {
+			t.Fatalf("shadowrocket preview missing %q: output_error=%v out=%.200s", want, preSR["output_error"], srPreviewOut)
+		}
+	}
 
 	// 分配给用户：用户在个人中心看到独立地址；撤销后立即失效。
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "carol@example.test", "password": "Passw0rd"}, 200)
@@ -99,10 +107,37 @@ func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
 	}
 	gurl := groups[0].(map[string]any)["url"].(string)
 	path := gurl[strings.Index(gurl, "/sub/g/"):]
-	for ua, want := range map[string]string{"clash.meta/1.19": "proxy-groups:", "sing-box/1.12": `"outbounds"`, "v2rayN/7": ""} {
+	for ua, want := range map[string]string{"clash.meta/1.19": "proxy-groups:", "sing-box/1.12": `"outbounds"`, "Shadowrocket/2.2.50": "[Proxy Group]", "v2rayN/7": ""} {
 		w := carol.do("GET", path, nil, map[string]string{"User-Agent": ua})
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s: %d cc=%q %.200s", ua, w.Code, w.Header().Get("Cache-Control"), w.Body.String())
+		}
+		if ua == "Shadowrocket/2.2.50" {
+			body := w.Body.String()
+			idx := strings.Index(body, "policy-path=")
+			if idx < 0 {
+				t.Fatalf("shadowrocket group conf missing policy-path:\n%s", body)
+			}
+			rest := body[idx+len("policy-path="):]
+			if cut := strings.IndexAny(rest, ",\r\n"); cut >= 0 {
+				rest = rest[:cut]
+			}
+			parsedURL, err := url.Parse(strings.TrimSpace(rest))
+			if err != nil {
+				t.Fatalf("invalid shadowrocket policy-path %q: %v", rest, err)
+			}
+			gResp := carol.do("GET", parsedURL.RequestURI(), nil, map[string]string{"User-Agent": ua})
+			if gResp.Code != 200 || gResp.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("shadowrocket policy-path fetch = %d cc=%q body=%s", gResp.Code, gResp.Header().Get("Cache-Control"), gResp.Body.String())
+			}
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(gResp.Body.String()))
+			if err != nil || !strings.Contains(string(decoded), "://") {
+				t.Fatalf("shadowrocket policy-path base64 invalid: err=%v body=%q", err, string(decoded))
+			}
+			miss := carol.do("GET", path+"?target=base64&group=nonexistent-group", nil, map[string]string{"User-Agent": ua})
+			if miss.Code != 404 || miss.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("missing group expected 404 no-store, got %d cc=%q", miss.Code, miss.Header().Get("Cache-Control"))
+			}
 		}
 	}
 	mustJSON(t, carol, "GET", "/api/v1/admin/subscriptions/profiles", nil, 403)
@@ -120,6 +155,9 @@ func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
 	spath := sh["url"].(string)[strings.Index(sh["url"].(string), "/sub/g/"):]
 	if w := admin.do("GET", spath, nil, map[string]string{"User-Agent": "clash.meta"}); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("share = %d cc=%q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	if w := admin.do("GET", spath, nil, map[string]string{"User-Agent": "Shadowrocket/2.2.50"}); w.Code != 200 || !strings.Contains(w.Body.String(), "[Proxy Group]") || !strings.Contains(w.Body.String(), "policy-path=") || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("shadowrocket share = %d cc=%q %.200s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
 	}
 	stored, _ := s.Store.Ent.SubProfile.Get(t.Context(), pid)
 	if strings.HasSuffix(spath, stored.ShareToken) {

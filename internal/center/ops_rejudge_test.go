@@ -11,6 +11,7 @@ import (
 
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/packages/laya"
@@ -115,11 +116,11 @@ func seedEdgeDraftProbe(t *testing.T, s *Server, n *ent.Node, c *ent.EdgeCandida
 }
 
 func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
-	for _, scenario := range []string{"retire", "adopt", "update_policy", "retest_failed", "rollback_conflict", "new_member", "stale", "disabled_laya"} {
+	for _, scenario := range []string{"retire", "adopt", "update_policy", "retest_failed", "rollback_conflict", "new_member", "stale", "disabled_laya", "disabled_laya_retest_failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, admin, n, pool := edgeDraftFixture(t)
 			ctx := t.Context()
-			if scenario != "disabled_laya" {
+			if scenario != "disabled_laya" && scenario != "disabled_laya_retest_failed" {
 				model := opsLaya(t, "suspicious")
 				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
 			}
@@ -142,7 +143,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 						"edge_mode": "edge+direct", "edge_pool_id": pool.ID, "settings": map[string]any{"cdn_host": "cdn.example.test"}}, 200)
 					newNodeIDs <- int(created["id"].(float64))
 				}
-				if scenario == "retest_failed" || scenario == "rollback_conflict" || scenario == "new_member" {
+				if scenario == "retest_failed" || scenario == "rollback_conflict" || scenario == "new_member" || scenario == "disabled_laya_retest_failed" {
 					return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil
 				}
 				return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 9}, UDP: nodeprobe.Check{Status: "passed"}}, nil
@@ -161,7 +162,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			}
 			args := map[string]any{"explain": "入口连续失败，调整候选池策略", "action": "edge.pool.retire_candidate", "node_id": n.ID, "edge_pool_id": pool.ID, "candidate_code": cands[0].Code}
 			switch scenario {
-			case "adopt", "retest_failed", "rollback_conflict", "new_member":
+			case "adopt", "retest_failed", "rollback_conflict", "new_member", "disabled_laya_retest_failed":
 				args = map[string]any{"explain": "采纳健康新候选替换失效入口", "action": "edge.pool.adopt_candidate", "node_id": n.ID, "edge_pool_id": pool.ID, "addr": "104.16.1.4", "state": "active"}
 			case "update_policy":
 				args = map[string]any{"explain": "放宽入口池策略参数", "action": "edge.pool.update_policy", "node_id": n.ID, "edge_pool_id": pool.ID, "top_k": 4, "min_users": 5}
@@ -196,9 +197,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			case "stale":
 				s.Store.Ent.EdgePool.UpdateOneID(pool.ID).AddRevision(1).ExecX(ctx)
 				want = 409
-			case "disabled_laya":
-				want = 409
-			case "retest_failed", "rollback_conflict", "new_member":
+			case "retest_failed", "rollback_conflict", "new_member", "disabled_laya_retest_failed":
 				want = 422
 			}
 			out := mustJSON(t, admin, "POST", path, map[string]any{}, want)
@@ -217,16 +216,19 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 				return
 			}
 			wantAddr := "104.16.1.4"
-			if scenario == "retire" {
+			if scenario == "retire" || scenario == "disabled_laya" {
 				wantAddr = "104.16.1.3"
 			}
 			if len(probes) != 1 || <-probes != wantAddr {
 				t.Fatal("wrong entry retested")
 			}
 			switch scenario {
-			case "retest_failed":
+			case "retest_failed", "disabled_laya_retest_failed":
 				if actual.Revision <= pool.Revision || len(actualCands) != 2 || !strings.Contains(jsonText(out), "rolled_back") {
 					t.Fatal(actualCands, out)
+				}
+				if scenario == "disabled_laya_retest_failed" && !strings.Contains(jsonText(out), "Laya 未启用，由管理员确认并执行后复测") {
+					t.Fatalf("missing Laya-skipped note on rollback: %v", out)
 				}
 			case "rollback_conflict":
 				if actual.Name != "管理员同时修改" || !strings.Contains(jsonText(out), "rollback_failed") {
@@ -240,9 +242,15 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 				if edgeMembershipPoolID(newNode) != pool.ID {
 					t.Fatal("new member lost its pool", newNode.ID)
 				}
-			case "retire":
+			case "retire", "disabled_laya":
 				if actual.Revision != pool.Revision+1 || actualCands[0].State != edgecandidate.StateRetired || out["ops_status"] != "applied" {
 					t.Fatal(actualCands, out)
+				}
+				if scenario == "disabled_laya" {
+					a := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("ai.apply")).OnlyX(ctx)
+					if a.Detail["rejudge_note"] != "Laya 未启用，由管理员确认并执行后复测" {
+						t.Fatalf("missing rejudge_note in audit: %v", a.Detail)
+					}
 				}
 			case "adopt":
 				if actual.Revision != pool.Revision+1 || len(actualCands) != 3 || actualCands[2].Addr != wantAddr || actualCands[2].State != edgecandidate.StateActive || out["ops_status"] != "applied" {

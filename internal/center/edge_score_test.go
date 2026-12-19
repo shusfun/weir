@@ -615,7 +615,7 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. 拉取 mihomo/clash：彻底移除 Weir · 候选探测 隐藏组与内联 shadow proxies，所有入选条目走 proxy-providers 且 CF 组使用 600s + lazy:true
+	// 1. 拉取 mihomo/clash：彻底移除 Weir · 候选探测 隐藏组与 proxy-providers，所有入选条目内联在 proxies 且 CF 组使用 600s + lazy:true
 	clashReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"?target=mihomo", nil)
 	clashReq.TLS = &tls.ConnectionState{}
 	clashRec := httptest.NewRecorder()
@@ -631,8 +631,8 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 	if err := yaml.Unmarshal(clashRec.Body.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Proxies) != 0 || len(doc.ProxyProviders) == 0 {
-		t.Fatalf("expected no inline proxies and non-empty proxy-providers in mihomo, got proxies=%+v providers=%+v", doc.Proxies, doc.ProxyProviders)
+	if len(doc.Proxies) == 0 || len(doc.ProxyProviders) != 0 {
+		t.Fatalf("expected inline proxies and no proxy-providers in mihomo, got proxies=%+v providers=%+v", doc.Proxies, doc.ProxyProviders)
 	}
 	var autoGroup map[string]any
 	for _, pg := range doc.ProxyGroups {
@@ -646,15 +646,11 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 	if autoGroup == nil || autoGroup["type"] != "url-test" || autoGroup["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || autoGroup["lazy"] != true {
 		t.Fatalf("expected 自动选择 CF group 600s+lazy:true, got %+v", autoGroup)
 	}
-	pAutoHC, _ := doc.ProxyProviders["p-auto"]["health-check"].(map[string]any)
-	if pAutoHC["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || pAutoHC["lazy"] != true {
-		t.Fatalf("expected p-auto health-check 600s+lazy:true, got %+v", pAutoHC)
-	}
 	if offeredCount := db.EdgeBucketUser.Query().Where(edgebucketuser.UserIDEQ(u.ID), edgebucketuser.OfferedEQ(true)).CountX(ctx); offeredCount != 3 {
 		t.Fatalf("expected 3 offered EdgeBucketUser rows (Top-2 + 1 explore), got %d", offeredCount)
 	}
 
-	// 验证 provider 列表包含 Top-2 + 1 探索位（前 2 严格为 a1/a2，第 3 位为探索位），携带不透明 /s/<12-hex>/<tag> 且含 fp=chrome / User-Agent
+	// 验证内联 proxies 列表包含 Top-2 + 1 探索位（前 2 严格为 a1/a2，第 3 位为探索位），携带不透明 /s/<12-hex>/<tag> 且含 fp=chrome / User-Agent
 	edgeSalt, err := s.Store.EnsureEdgeRouteSalt(ctx)
 	if err != nil || edgeSalt == "" {
 		t.Fatalf("EnsureEdgeRouteSalt failed: %v", err)
@@ -666,30 +662,17 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		a4.Addr: a4.Code,
 		sh.Addr: sh.Code,
 	}
-	provReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"/provider/auto", nil)
-	provReq.TLS = &tls.ConnectionState{}
-	provRec := httptest.NewRecorder()
-	s.Router().ServeHTTP(provRec, provReq)
-	if provRec.Code != 200 {
-		t.Fatalf("mihomo provider = %d %s", provRec.Code, provRec.Body.String())
+	if len(doc.Proxies) != 3 {
+		t.Fatalf("expected 3 proxies (Top2+Explore) inline, got %d (%+v)", len(doc.Proxies), doc.Proxies)
 	}
-	var provDoc struct {
-		Proxies []map[string]any `yaml:"proxies"`
+	if doc.Proxies[0]["server"] != a1.Addr || doc.Proxies[1]["server"] != a2.Addr {
+		t.Fatalf("Top-2 must strictly be [a1, a2], got [%v, %v]", doc.Proxies[0]["server"], doc.Proxies[1]["server"])
 	}
-	if err := yaml.Unmarshal(provRec.Body.Bytes(), &provDoc); err != nil {
-		t.Fatal(err)
-	}
-	if len(provDoc.Proxies) != 3 {
-		t.Fatalf("expected 3 proxies (Top2+Explore) in provider, got %d (%+v)", len(provDoc.Proxies), provDoc.Proxies)
-	}
-	if provDoc.Proxies[0]["server"] != a1.Addr || provDoc.Proxies[1]["server"] != a2.Addr {
-		t.Fatalf("Top-2 must strictly be [a1, a2], got [%v, %v]", provDoc.Proxies[0]["server"], provDoc.Proxies[1]["server"])
-	}
-	exploreSrv, _ := provDoc.Proxies[2]["server"].(string)
+	exploreSrv, _ := doc.Proxies[2]["server"].(string)
 	if exploreSrv != a3.Addr && exploreSrv != a4.Addr && exploreSrv != sh.Addr {
 		t.Fatalf("unexpected 3rd explore candidate %q", exploreSrv)
 	}
-	for _, p := range provDoc.Proxies {
+	for _, p := range doc.Proxies {
 		srv, _ := p["server"].(string)
 		code := addrToCode[srv]
 		wantPrefix, _ := contracts.EdgeCandidateRoutePrefix(edgeSalt, int64(n.ID), code, contracts.EdgeTransportWS)
@@ -697,10 +680,10 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 		wsHeaders, _ := wsOpts["headers"].(map[string]any)
 		wsPath, _ := wsOpts["path"].(string)
 		if !strings.HasPrefix(wsPath, "/s/") || strings.Contains(wsPath, "/w/") || wsPath != wantPrefix+"/"+*l.EdgeLinkTag {
-			t.Fatalf("provider %s ws path = %q, want %q", srv, wsPath, wantPrefix+"/"+*l.EdgeLinkTag)
+			t.Fatalf("proxy %s ws path = %q, want %q", srv, wsPath, wantPrefix+"/"+*l.EdgeLinkTag)
 		}
 		if p["client-fingerprint"] != "chrome" || strings.TrimSpace(fmt.Sprint(wsHeaders["User-Agent"])) == "" {
-			t.Fatalf("provider %s missing fp=chrome or User-Agent: %+v", srv, p)
+			t.Fatalf("proxy %s missing fp=chrome or User-Agent: %+v", srv, p)
 		}
 	}
 
@@ -734,17 +717,17 @@ func TestEdgeSubscriptionBucketTopKExploreAndMihomoShadow(t *testing.T) {
 	db.EdgePool.UpdateOneID(pool.ID).SetTopK(3).SetExploreRatioPct(10).SetMinUsers(1).ExecX(ctx)
 	db.EdgeScore.Create().SetNodeID(n.ID).SetCandidateCode(sh.Code).SetBucketID("cn:ct:guangdong").SetSourceBucketID("cn:ct:guangdong").
 		SetDistinctUsers(1).SetActiveClientHours(2).SetHitClientHours(2).SetReachability(0.99).SetCompositeScore(0.99).SetComputedAt(now).ExecX(ctx)
-	min1ProvReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"/provider/auto", nil)
-	min1ProvReq.TLS = &tls.ConnectionState{}
-	min1ProvRec := httptest.NewRecorder()
-	s.Router().ServeHTTP(min1ProvRec, min1ProvReq)
-	if min1ProvRec.Code != 200 {
-		t.Fatalf("min_users=1 provider = %d %s", min1ProvRec.Code, min1ProvRec.Body.String())
+	min1Req := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"?target=mihomo", nil)
+	min1Req.TLS = &tls.ConnectionState{}
+	min1Rec := httptest.NewRecorder()
+	s.Router().ServeHTTP(min1Rec, min1Req)
+	if min1Rec.Code != 200 {
+		t.Fatalf("min_users=1 mihomo = %d %s", min1Rec.Code, min1Rec.Body.String())
 	}
 	var min1Doc struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
-	if err := yaml.Unmarshal(min1ProvRec.Body.Bytes(), &min1Doc); err != nil {
+	if err := yaml.Unmarshal(min1Rec.Body.Bytes(), &min1Doc); err != nil {
 		t.Fatal(err)
 	}
 	if len(min1Doc.Proxies) != 3 || min1Doc.Proxies[0]["server"] != a1.Addr || min1Doc.Proxies[1]["server"] != a2.Addr || min1Doc.Proxies[2]["server"] != sh.Addr {

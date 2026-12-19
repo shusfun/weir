@@ -201,7 +201,6 @@ export function missingOptimizationPrereqs(r?: AIOptimizationReadiness | null): 
   if (!r) return [];
   const missing: string[] = [];
   if (!r.dsh_enabled) missing.push("启用 dsh");
-  if (!r.laya_enabled) missing.push("启用 Laya 自动初筛");
   if (!r.auto_analyze) missing.push("开启可疑事件自动交给 dsh 分析");
   if (!r.edge_observation_enabled) missing.push("开启 edge.bucket 观察点");
   if (!r.cost_limit_configured) missing.push("配置日或月费用预算上限");
@@ -505,11 +504,12 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
   const degradedBuckets = typeof r.degraded_buckets_count === "number" && Number.isFinite(r.degraded_buckets_count) ? r.degraded_buckets_count : null;
   const readinessItems: { label: string; ok: boolean; detail: string }[] = [
     { label: "dsh 服务已启用", ok: r.dsh_enabled, detail: r.dsh_enabled ? "已开启" : "需在 AI 设置中启用 dsh" },
-    { label: "Laya 自动初筛已启用", ok: r.laya_enabled, detail: r.laya_enabled ? "已开启" : "需启用 Laya 初筛与执行前复判" },
+    { label: "Laya 自动初筛（可选）", ok: r.laya_enabled, detail: r.laya_enabled ? "已开启" : "可选（开启时用于初筛与执行前复判；未开启时仍可在预算护栏内运行并由管理员确认）" },
     { label: "可疑事件自动交给 dsh 分析", ok: r.auto_analyze, detail: r.auto_analyze ? "已开启" : "需在 AI 设置中开启自动分析开关" },
     { label: "CF 优选网络桶观察点（edge.bucket）", ok: r.edge_observation_enabled, detail: r.edge_observation_enabled ? "已开启" : "需在「AI 偏好与观察点」开启" },
     { label: "模型费用日/月预算上限", ok: r.cost_limit_configured, detail: r.cost_limit_configured ? "已配置" : "请在下方设置至少一项日或月预算上限" },
   ];
+  const ready = missingOptimizationPrereqs(r).length === 0;
 
   return (
     <div className="stack">
@@ -523,9 +523,9 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
               <span className="font-[family-name:var(--weir-mono)] tabular-nums">{degradedBuckets ?? "未知"}</span> 个
             </small>
           </div>
-          <Badge variant="status" tone={r.ready ? "ok" : "warn"}>
-            <StatusLamp size="sm" tone={r.ready ? "ok" : "warn"} />
-            {r.ready ? "已就绪" : "缺少前置条件"}
+          <Badge variant="status" tone={ready ? "ok" : "warn"}>
+            <StatusLamp size="sm" tone={ready ? "ok" : "warn"} />
+            {ready ? "已就绪" : "缺少前置条件"}
           </Badge>
         </InsetRow>
         {readinessItems.map((item) => (

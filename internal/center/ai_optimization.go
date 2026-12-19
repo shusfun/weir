@@ -138,7 +138,7 @@ func (s *Server) aiOptimizationReadiness(ctx context.Context) (aiOptimizationRea
 	}
 	r.ActiveBucketsCount = activeCount
 	r.DegradedBucketsCount = degradedCount
-	r.Ready = r.DSHEnabled && r.AutoAnalyze && r.EdgeObservationEnabled && r.CostLimitConfigured && r.LayaEnabled
+	r.Ready = r.DSHEnabled && r.AutoAnalyze && r.EdgeObservationEnabled && r.CostLimitConfigured
 	return r, nil
 }
 

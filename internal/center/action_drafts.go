@@ -20,6 +20,15 @@ import (
 
 var refNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
 
+func (s *Server) automaticDraftAllowed(ctx context.Context, origin DraftOrigin) bool {
+	if origin == DraftOriginLayaRemediation {
+		d := s.dshSettings(ctx)
+		return d.Enabled && d.AutoAnalyze
+	}
+	_, enabled := s.automaticAI(ctx)
+	return enabled
+}
+
 // submitActionDraft 校验并试运行一份草稿；不通过返回原因，通过后保存等管理员确认。
 // origin 必须属于五态 DraftOrigin，空值或未知值一律硬拒绝 invalid_draft_origin，绝不默认回落。
 func (s *Server) submitActionDraft(ctx context.Context, origin DraftOrigin, explain string, steps []DraftStep) (*Draft, error) {
@@ -27,10 +36,8 @@ func (s *Server) submitActionDraft(ctx context.Context, origin DraftOrigin, expl
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Value(automaticDraftKey{}) != nil {
-		if _, enabled := s.automaticAI(ctx); !enabled {
-			return nil, errors.New("自动运维已关闭")
-		}
+	if ctx.Value(automaticDraftKey{}) != nil && !s.automaticDraftAllowed(ctx, origin) {
+		return nil, errors.New("自动运维已关闭")
 	}
 	explain = strings.TrimSpace(explain)
 	if explain == "" || len(explain) > 2000 {
@@ -58,10 +65,8 @@ func (s *Server) submitActionDraft(ctx context.Context, origin DraftOrigin, expl
 			return d, nil
 		}
 	}
-	if ctx.Value(automaticDraftKey{}) != nil {
-		if _, enabled := s.automaticAI(ctx); !enabled {
-			return nil, errors.New("自动运维已关闭")
-		}
+	if ctx.Value(automaticDraftKey{}) != nil && !s.automaticDraftAllowed(ctx, origin) {
+		return nil, errors.New("自动运维已关闭")
 	}
 	d.Status = "passed"
 	if err := s.saveDraft(ctx, d); err != nil {
@@ -344,13 +349,15 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 		}
 	}
 	judged := policy.NeedsLayaRejudge
+	rejudgeNote := ""
 	if judged {
-		reason, blocked := s.rejudgeOpsDraft(ctx, d)
+		var blocked bool
+		rejudgeNote, blocked = s.rejudgeOpsDraft(ctx, d)
 		if blocked {
 			d.OpsStatus = "blocked"
 			_ = s.saveDraft(ctx, d)
-			s.markOpsRecord(ctx, d, "blocked", reason)
-			failDetail(c, 409, "draft_blocked", reason, gin.H{"ops_status": "blocked"})
+			s.markOpsRecord(ctx, d, "blocked", rejudgeNote)
+			failDetail(c, 409, "draft_blocked", rejudgeNote, gin.H{"ops_status": "blocked"})
 			return
 		}
 	}
@@ -426,12 +433,18 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 			}
 			d.OpsStatus = "rolled_back"
 			msg := "执行后复测没有改善，已回退：" + reason
+			if rejudgeNote != "" {
+				msg = rejudgeNote + "；" + msg
+			}
 			if len(kept) > 0 {
 				msg += "。无法撤回：" + strings.Join(kept, "、")
 			}
 			if len(failed) > 0 {
 				d.OpsStatus = "rollback_failed"
 				msg = "执行后复测未通过，回退未完成：" + reason + "。" + strings.Join(failed, "；")
+				if rejudgeNote != "" {
+					msg = rejudgeNote + "；" + msg
+				}
 			}
 			s.recordDraft(bg, d, draftFailed, msg, nil, nil)
 			s.markOpsRecord(bg, d, d.OpsStatus, msg)
@@ -439,10 +452,18 @@ func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
 			return
 		}
 		d.OpsStatus = "applied"
-		s.markOpsRecord(ctx, d, "applied", "已执行，复测有改善")
+		appliedNote := "已执行，复测有改善"
+		if rejudgeNote != "" {
+			appliedNote = rejudgeNote + "；" + appliedNote
+		}
+		s.markOpsRecord(ctx, d, "applied", appliedNote)
+	}
+	auditDetail := map[string]any{"origin": string(d.Origin), "explain": d.Explain, "steps": steps, "trace_id": taskTrace(ctx), "request_id": c.GetString("request_id")}
+	if rejudgeNote != "" {
+		auditDetail["rejudge_note"] = rejudgeNote
 	}
 	_, _ = s.Store.Ent.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("ai.apply").SetTarget("dsh 草稿 · 管理员确认 " + d.ID).SetResult("ok").SetIP(c.ClientIP()).
-		SetDetail(map[string]any{"origin": string(d.Origin), "explain": d.Explain, "steps": steps, "trace_id": taskTrace(ctx), "request_id": c.GetString("request_id")}).Save(ctx)
+		SetDetail(auditDetail).Save(ctx)
 	s.recordDraft(ctx, d, draftApplied, "", x.nodes, x.gates)
 	c.JSON(200, gin.H{"applied": len(d.Steps), "outputs": x.outputs, "node_ids": x.nodes, "gate_ids": x.gates, "ops_status": d.OpsStatus})
 }

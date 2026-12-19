@@ -130,7 +130,7 @@ func customTraceRoute(route string) bool {
 	if strings.HasPrefix(route, "/api/v1/admin/workers/") {
 		return true
 	}
-	if strings.Contains(route, "/proxy") || strings.Contains(route, "/link-stats") || strings.Contains(route, "/pulls") || strings.Contains(route, "/provider/") || route == "/api/v1/agent/meter" || route == "/api/v1/agent/live" {
+	if strings.Contains(route, "/proxy") || strings.Contains(route, "/link-stats") || strings.Contains(route, "/pulls") || route == "/sub/:token/group/:key" || route == "/api/v1/agent/meter" || route == "/api/v1/agent/live" {
 		return true
 	}
 	if route == "/api/v1/node-test/download" {

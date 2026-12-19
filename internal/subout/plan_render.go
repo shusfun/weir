@@ -1,17 +1,23 @@
 package subout
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/shusfun/weir/internal/sub"
+	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+// ErrGroupEmpty indicates the requested group key exists but has no compatible direct members.
+var ErrGroupEmpty = errors.New("group has no available members")
 
 // RenderPlan 按计划输出带分组与分流的订阅；plan 为空时与 Render 相同。
 func RenderPlan(items []Item, target string, plan *Plan) ([]byte, string, error) {
@@ -54,7 +60,7 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 		filtered.Rules = rejectAuto(filtered.Rules)
 	}
 	if len(items) == 0 {
-		return nil, "", report, fmt.Errorf("no compatible nodes for %s", report.Target)
+		return nil, "", report, noCompatibleNodesError(report)
 	}
 	appendBypassCompatibilityWarnings(target, collectBypassFromPlan(filtered), &report)
 	if plan == nil || target == "" || target == "base64" {
@@ -81,6 +87,9 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 	case "surge", "loon", "quanx":
 		b, err := iniPlan(items, target, filtered)
 		return b, "text/plain; charset=utf-8", report, err
+	case "shadowrocket":
+		b, err := shadowrocketPlan(items, filtered)
+		return b, "text/plain; charset=utf-8", report, err
 	case "egern":
 		b, err := egernPlan(items, filtered)
 		return b, "application/yaml; charset=utf-8", report, err
@@ -90,16 +99,10 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 	return b, contentType, report, err
 }
 
-// ClashProvider 先为全部节点统一分配名称，再按用途截取，避免子集里的重名编号漂移。
-func ClashProvider(items []Item, plan *Plan, key string) ([]byte, error) {
-	body, _, err := ClashProviderDetailed(items, plan, key)
-	return body, err
-}
-
-// ClashProviderDetailed reports the number of members actually emitted after compatibility filtering.
-func ClashProviderDetailed(items []Item, plan *Plan, key string) ([]byte, int, error) {
+// GroupBase64Detailed returns Base64-encoded node links for a specific group key (auto / single / group-<id>).
+func GroupBase64Detailed(items []Item, plan *Plan, key string) ([]byte, int, error) {
 	var report CompatibilityReport
-	items, report = compatibleItems(items, "clash")
+	items, report = compatibleItems(items, "shadowrocket")
 	if plan != nil {
 		report.ExcludedNodes = append(report.ExcludedNodes, plan.ExcludedNodes...)
 	}
@@ -107,45 +110,42 @@ func ClashProviderDetailed(items []Item, plan *Plan, key string) ([]byte, int, e
 	if plan == nil {
 		plan = &Plan{}
 	}
-	proxies, names, err := clashProxies(linksOf(items), reservedNames(plan))
+	names, err := shadowrocketNames(items, plan)
 	if err != nil {
 		return nil, 0, err
 	}
-	applyClashUDP(proxies, items)
 	lay := plan.layout(names, items)
 	if len(lay.Groups[0].Members) == 0 {
-		return nil, 0, fmt.Errorf("PROXY 没有可输出成员")
+		return nil, 0, fmt.Errorf("PROXY 没有可输出成员: %w", ErrGroupEmpty)
+	}
+	nameToLink := make(map[string]string, len(names))
+	for i, name := range names {
+		nameToLink[name] = items[i].Link
 	}
 	var wanted []string
-	if key == AllProvider {
-		wanted = names
-	} else if key == SingleProvider {
-		for _, name := range lay.Groups[0].Members {
-			if slices.Contains(names, name) {
-				wanted = append(wanted, name)
+	if key == SingleProvider {
+		for _, member := range lay.Groups[0].Members {
+			if link, ok := nameToLink[member]; ok {
+				wanted = append(wanted, link)
 			}
 		}
 	} else {
 		for _, g := range lay.Groups {
 			if !g.Root && g.Provider == key {
-				wanted = g.Members
+				for _, member := range g.Members {
+					if link, ok := nameToLink[member]; ok {
+						wanted = append(wanted, link)
+					}
+				}
 				break
 			}
 		}
 	}
 	if len(wanted) == 0 {
-		return nil, 0, fmt.Errorf("节点列表 %s 没有可用成员", key)
+		return nil, 0, fmt.Errorf("节点列表 %s 没有可用成员: %w", key, ErrGroupEmpty)
 	}
-	picked := make([]map[string]any, 0, len(wanted))
-	for _, name := range wanted {
-		for _, proxy := range proxies {
-			if proxy["name"] == name {
-				picked = append(picked, proxy)
-			}
-		}
-	}
-	body, err := yaml.Marshal(map[string]any{"proxies": picked})
-	return body, len(picked), err
+	encoded := base64.StdEncoding.EncodeToString([]byte(strings.Join(wanted, "\n")))
+	return []byte(encoded), len(wanted), nil
 }
 
 func itemsForTarget(items []Item, target string) []Item {
@@ -294,42 +294,10 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 		return nil, fmt.Errorf("PROXY 没有可输出成员")
 	}
 	var groups []any
-	providers := map[string]any{}
 	for _, g := range lay.Groups {
-		m := map[string]any{"name": g.Name, "type": g.Kind, "hidden": g.Hidden, "empty-fallback": "REJECT"}
-		if plan.Providers == nil {
-			m["proxies"] = g.Members
-		} else {
-			var fixed, nodes []string
-			for _, name := range g.Members {
-				if isGroupName(lay, name) {
-					fixed = append(fixed, name)
-				} else {
-					nodes = append(nodes, name)
-				}
-			}
-			if len(fixed) > 0 {
-				m["proxies"] = fixed
-			}
-			if len(nodes) > 0 {
-				key := "p-" + g.Provider
-				health := map[string]any{"enable": false}
-				if g.Kind != "select" {
-					health = map[string]any{"enable": true, "url": g.testURL(), "interval": g.effectiveInterval(), "lazy": g.HasEdge, "timeout": SubscriptionProbeTimeoutMS, "expected-status": SubscriptionProbeExpectedStatus}
-				}
-				// 可见选择组与内部自动组共用列表，健康检查由自动组决定。
-				if providers[key] == nil || g.Kind != "select" {
-					// 节点列表下载不能依赖列表里的节点。
-					providers[key] = map[string]any{
-						"type": "http", "url": plan.Providers(g.Provider), "proxy": "DIRECT",
-						"interval": plan.interval(), "health-check": health,
-					}
-				}
-				m["use"] = []string{key}
-			}
-		}
+		m := map[string]any{"name": g.Name, "type": g.Kind, "hidden": g.Hidden, "empty-fallback": "REJECT", "proxies": g.Members}
 		if g.Kind != "select" {
-			m["url"], m["interval"], m["lazy"] = g.testURL(), g.effectiveInterval(), g.HasEdge
+			m["url"], m["interval"], m["lazy"] = g.testURL(), g.effectiveInterval(), true
 			m["timeout"], m["expected-status"] = SubscriptionProbeTimeoutMS, SubscriptionProbeExpectedStatus
 			if g.Kind == "url-test" {
 				m["tolerance"] = g.ToleranceMS
@@ -337,14 +305,12 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 		}
 		groups = append(groups, m)
 	}
-	if plan.Providers == nil {
-		cfg["proxies"] = proxies
-	} else {
-		cfg["proxy-providers"] = providers
-	}
+	cfg["proxies"] = proxies
 	bypass := collectBypass(lay)
 	if bypass.hasDomains() {
 		cfg["dns"] = clashBypassDNS(bypass)
+	} else if clashHasDomainServer(proxies) {
+		cfg["dns"] = clashProxyServerDNS()
 	}
 	if bypass.hasCIDRs() {
 		cfg["tun"] = clashBypassTUN(bypass)
@@ -360,6 +326,28 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 	}
 	cfg["rules"] = append(rules, "MATCH,"+lay.Final)
 	return yaml.Marshal(cfg)
+}
+
+func clashProxyServerDNS() map[string]any {
+	return map[string]any{
+		"enable":                  true,
+		"default-nameserver":      []string{"223.5.5.5", "119.29.29.29"},
+		"proxy-server-nameserver": []string{"223.5.5.5", "119.29.29.29"},
+	}
+}
+
+func clashHasDomainServer(proxies []map[string]any) bool {
+	for _, p := range proxies {
+		host, _ := p["server"].(string)
+		host = strings.TrimSpace(strings.Trim(host, "[]"))
+		if host == "" {
+			continue
+		}
+		if net.ParseIP(host) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func isGroupName(lay layout, name string) bool {
@@ -421,7 +409,11 @@ func singboxPlan(items []Item, plan *Plan) ([]byte, error) {
 			}
 			rule = map[string]any{"rule_set": []string{"geoip-cn"}}
 			if len(sets) == 0 {
-				sets = append(sets, map[string]any{"type": "remote", "tag": "geoip-cn", "format": "binary", "url": sub.RemoteSources["geoip-cn"].Singbox, "download_detour": GroupProxy})
+				sets = append(sets, map[string]any{
+					"type":  "inline",
+					"tag":   "geoip-cn",
+					"rules": []map[string]any{{"ip_cidr": geoipCNCIDRs()}},
+				})
 			}
 		default:
 			continue
@@ -504,6 +496,88 @@ func iniPlan(items []Item, target string, plan *Plan) ([]byte, error) {
 		}
 	}
 	fmt.Fprintf(&b, "FINAL, %s\n\n%s", lay.Final, strings.Join(sections, "\n\n"))
+	return []byte(b.String()), nil
+}
+
+// ---- Shadowrocket ----
+
+func shadowrocketNames(items []Item, plan *Plan) ([]string, error) {
+	parsed, err := subscription.ParseLinks(linksOf(items))
+	if err != nil || len(parsed.Nodes) != len(items) || len(parsed.Skipped) > 0 {
+		return nil, fmt.Errorf("invalid shadowrocket node")
+	}
+	used := reservedNames(plan, "direct", "reject")
+	names := make([]string, len(parsed.Nodes))
+	for i, n := range parsed.Nodes {
+		names[i] = uniqueNodeName(iniNodeName(n.Remark), used)
+	}
+	return names, nil
+}
+
+func shadowrocketPlan(items []Item, plan *Plan) ([]byte, error) {
+	names, err := shadowrocketNames(items, plan)
+	if err != nil {
+		return nil, err
+	}
+	lay := plan.layout(names, items)
+	var b strings.Builder
+	b.WriteString("[General]\nbypass-system = true\nproxy-test-url = " + plan.testURL() + "\n")
+	writeINIBypassGeneral(&b, "shadowrocket", collectBypass(lay))
+	if plan.GroupURL == nil {
+		b.WriteString("\n[Proxy]\n")
+		for i, item := range items {
+			fmt.Fprintf(&b, "%s = %s\n", names[i], item.Link)
+		}
+	}
+	b.WriteString("\n[Proxy Group]\n")
+	for _, g := range lay.Groups {
+		opts := []string{g.Kind}
+		if plan.GroupURL != nil {
+			var fixed, nodes []string
+			for _, member := range g.Members {
+				if isGroupName(lay, member) {
+					fixed = append(fixed, member)
+				} else {
+					nodes = append(nodes, member)
+				}
+			}
+			opts = append(opts, fixed...)
+			if len(nodes) > 0 {
+				opts = append(opts, "policy-path="+plan.GroupURL(g.Provider))
+			}
+		} else {
+			opts = append(opts, g.Members...)
+		}
+		if g.Kind != "select" {
+			opts = append(opts, "url="+g.testURL(), fmt.Sprintf("interval=%d", g.effectiveInterval()), "timeout=5")
+			if g.Kind == "url-test" {
+				opts = append(opts, fmt.Sprintf("tolerance=%d", g.ToleranceMS))
+			}
+		}
+		fmt.Fprintf(&b, "%s = %s\n", g.Name, strings.Join(opts, ", "))
+	}
+	b.WriteString("\n[Rule]\n")
+	for _, r := range lay.Rules {
+		for _, v := range r.Values {
+			switch r.Kind {
+			case "domain":
+				fmt.Fprintf(&b, "DOMAIN, %s, %s\n", v, r.Policy)
+			case "domain_suffix":
+				fmt.Fprintf(&b, "DOMAIN-SUFFIX, %s, %s\n", v, r.Policy)
+			case "domain_keyword":
+				fmt.Fprintf(&b, "DOMAIN-KEYWORD, %s, %s\n", v, r.Policy)
+			case "ip_cidr":
+				kw := "IP-CIDR"
+				if strings.Contains(v, ":") {
+					kw = "IP-CIDR6"
+				}
+				fmt.Fprintf(&b, "%s, %s, %s, no-resolve\n", kw, v, r.Policy)
+			case "geoip":
+				fmt.Fprintf(&b, "GEOIP, %s, %s\n", strings.ToUpper(v), r.Policy)
+			}
+		}
+	}
+	fmt.Fprintf(&b, "FINAL, %s\n", lay.Final)
 	return []byte(b.String()), nil
 }
 

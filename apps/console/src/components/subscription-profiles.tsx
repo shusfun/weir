@@ -462,7 +462,7 @@ function DraftPreviewPanel({ state, onShowOutput }: { state: DraftPreview; onSho
   );
 }
 
-const targets = [["clash", "Clash"], ["singbox", "sing-box"], ["surge", "Surge"], ["loon", "Loon"], ["quanx", "QuanX"], ["egern", "Egern"], ["base64", "Base64"]] as const;
+const targets = [["clash", "Clash"], ["singbox", "sing-box"], ["surge", "Surge"], ["loon", "Loon"], ["quanx", "QuanX"], ["egern", "Egern"], ["shadowrocket", "Shadowrocket"], ["base64", "Base64"]] as const;
 
 function ProfilePreview({ profile, close }: { profile: Profile; close: () => void }) {
   const [target, setTarget] = useState<(typeof targets)[number][0]>("clash");

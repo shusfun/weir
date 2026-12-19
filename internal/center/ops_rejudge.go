@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"slices"
 	"strings"
@@ -150,6 +151,7 @@ func judgeForDraft(d *Draft) draftJudge {
 
 // rejudgeOpsDraft 按策略分组在第一次系统写入前重新采集当前状态再判断。
 // 任一组不需要、低置信度、未知或 Laya 不可用即整份草稿拦下；不用旧草稿说明代替当前观测。
+// laya_remediation 草稿永不自动执行且强制管理员确认：Laya 未启用时不卡死，仅采集基线并记录提示，执行后仍照常复测与回滚。
 func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 	groups := draftJudgeGroups(d)
 	if len(groups) == 0 {
@@ -158,6 +160,8 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 		}
 		return "草稿没有匹配可复判的运维策略分组，已拦下", true
 	}
+	_, layaConfigured := s.layaConfig(ctx)
+	skipLaya := d.Origin == DraftOriginLayaRemediation && !layaConfigured
 	beforeGroups := make(map[string]string, len(groups))
 	minConfidence := -1.0
 	for _, g := range groups {
@@ -167,6 +171,9 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 			return "没有采集到当前状态（" + g.Key + "），已拦下", true
 		}
 		beforeGroups[g.Key] = text
+		if skipLaya {
+			continue
+		}
 		v, reason, blocked := s.judgeObservationText(ctx, g.Observation, text)
 		if blocked {
 			return reason, true
@@ -179,6 +186,11 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 	d.OpsBefore = string(encoded)
 	if minConfidence >= 0 {
 		d.Confidence = minConfidence
+	}
+	if skipLaya {
+		note := "Laya 未启用，由管理员确认并执行后复测"
+		slog.InfoContext(ctx, "draft rejudge skipped", "trace", taskTrace(ctx), "draft", d.ID, "origin", string(d.Origin), "reason", note)
+		return note, false
 	}
 	return "", false
 }

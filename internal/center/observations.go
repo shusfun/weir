@@ -536,6 +536,12 @@ func (s *Server) processObservation(ctx context.Context) error {
 	}
 	if def.ContentOnly {
 		r.DSHStatus = "not_applicable"
+	} else if r.Point == "edge.bucket" && r.Origin == "center.RunAIOptimization" && !configured {
+		if d := s.dshSettings(ctx); d.Enabled && d.AutoAnalyze {
+			r.DSHStatus = "queued"
+		} else {
+			r.DSHStatus, r.DSHCode = "not_requested", "automatic_ai_disabled"
+		}
 	} else if v.Outcome != "needed" || v.Category == "unknown" || v.Confidence < v.Threshold {
 		r.DSHStatus, r.DSHCode = "blocked", "laya_not_actionable"
 	} else if _, enabled := s.automaticAI(ctx); enabled {
@@ -700,7 +706,12 @@ func (s *Server) analyzeObservation(ctx context.Context, id int, r *observationR
 			s.releaseAIOptNodeCooldown(ctx, r.CooldownKey, r.CooldownToken)
 		}
 	}()
-	if _, enabled := s.automaticAI(ctx); !enabled {
+	_, allowAnalyze := s.automaticAI(ctx)
+	if !allowAnalyze && r.Point == "edge.bucket" && r.Origin == "center.RunAIOptimization" {
+		d := s.dshSettings(ctx)
+		allowAnalyze = d.Enabled && d.AutoAnalyze
+	}
+	if !allowAnalyze {
 		r.DSHStatus, r.DSHCode = "not_requested", "automatic_ai_disabled"
 		return s.saveObservationAnalysis(ctx, id, r)
 	}

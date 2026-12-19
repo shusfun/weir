@@ -1,5 +1,4 @@
 const enc = encodeURIComponent;
-const b64 = (s: string) => btoa(unescape(enc(s)));
 
 export type ClientPlatform = "windows" | "macos" | "linux" | "ios" | "android";
 
@@ -34,7 +33,7 @@ export const importClients: ImportClient[] = [
   { name: "sing-box", platforms: "全平台", target: "singbox", href: (u, n) => `sing-box://import-remote-profile?url=${enc(u)}#${enc(n)}` },
   { name: "Hiddify", platforms: "全平台", target: "singbox", href: (u, n) => `hiddify://import/${enc(u)}#${enc(n)}` },
   { name: "Karing", platforms: "全平台", target: "singbox", href: (u, n) => `karing://install-config?url=${enc(u)}&name=${enc(n)}` },
-  { name: "Shadowrocket", platforms: "iOS", target: "base64", href: (u, n) => `shadowrocket://add/sub://${b64(u)}?remark=${enc(n)}` },
+  { name: "Shadowrocket", platforms: "iOS", target: "shadowrocket", href: (u) => `shadowrocket://config/add/${enc(u)}` },
   { name: "Quantumult X", platforms: "iOS", target: "quanx", href: (u, n) => `quantumult-x:///add-resource?remote-resource=${enc(JSON.stringify({ server_remote: [`${u}, tag=${n}`] }))}` },
   { name: "Surge", platforms: "iOS · macOS", target: "surge", href: (u, n) => `surge:///install-config?url=${enc(u)}&name=${enc(n)}` },
   { name: "Loon", platforms: "iOS", target: "loon", href: (u) => `loon://import?sub=${enc(u)}` },

@@ -69,6 +69,52 @@ func migrateProxyTargets(p contracts.ProxyPolicy) contracts.ProxyPolicy {
 	return p
 }
 
+const groupInterval300MigrationKey = "migration:group-interval-300"
+
+// migrateGroupInterval300 将存量默认 30s 的普通分组幂等升级为 300s，KV 标记确保只执行一次。
+func (s *Server) migrateGroupInterval300(ctx context.Context) error {
+	if s.Store == nil {
+		return nil
+	}
+	if _, done, err := s.Store.KV.Get(ctx, groupInterval300MigrationKey); err != nil {
+		return err
+	} else if done {
+		return nil
+	}
+	users, err := s.Store.Ent.User.Query().Order(ent.Asc(user.FieldID)).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		err = s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(u.ID), func(ctx context.Context) error {
+			latest, e := s.Store.Ent.User.Get(ctx, u.ID)
+			if e != nil {
+				if ent.IsNotFound(e) {
+					return nil
+				}
+				return e
+			}
+			p := loadPolicy(latest)
+			changed := false
+			for i := range p.Groups {
+				if p.Groups[i].IntervalSeconds == 30 {
+					p.Groups[i].IntervalSeconds = contracts.DefaultGroupIntervalSeconds
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
+			p.Revision++
+			return latest.Update().SetProxyPolicy(policyMap(p)).Exec(ctx)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return s.Store.KV.Set(ctx, groupInterval300MigrationKey, "1", 0)
+}
+
 func cloneStringMap(src map[string]string) map[string]string {
 	dst := map[string]string{}
 	for k, v := range src {

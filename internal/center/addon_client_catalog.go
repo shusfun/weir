@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 type catalogClient struct {
@@ -93,7 +95,7 @@ func validateClientCatalog(items []catalogClient) error {
 	}
 	seen := map[string]bool{}
 	for _, v := range items {
-		if !catalogID.MatchString(v.ID) || seen[v.ID] || !catalogText(v.Name, 120, true) || !catalogText(v.Description, 600, false) || !catalogChoice(v.Format, "base64", "clash", "singbox", "surge", "loon", "quanx", "egern") || !catalogChoice(v.Import, "copy", "clash") || v.Import == "clash" && v.Format != "clash" || !catalogChoice(v.Icon, "monitor", "phone", "globe", "shield") {
+		if !catalogID.MatchString(v.ID) || seen[v.ID] || !catalogText(v.Name, 120, true) || !catalogText(v.Description, 600, false) || !slices.Contains(contracts.SubscriptionFormats, v.Format) || !catalogChoice(v.Import, "copy", "clash") || v.Import == "clash" && v.Format != "clash" || !catalogChoice(v.Icon, "monitor", "phone", "globe", "shield") {
 			return errors.New("invalid_catalog_client")
 		}
 		if _, e := normalizeClientIcon(v.IconData); e != nil {

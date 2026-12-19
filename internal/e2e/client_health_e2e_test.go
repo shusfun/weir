@@ -190,59 +190,35 @@ func (c *healthClient) body(target string) (string, error) {
 }
 
 func (c *healthClient) health() map[string]bool {
-	return c.providerHealth("p-group-1")
-}
-
-func (c *healthClient) providerHealth(provider string) map[string]bool {
 	result := map[string]bool{}
-	v := c.get("/providers/proxies/" + provider)
-	proxies, _ := v["proxies"].([]any)
-	for _, raw := range proxies {
+	v := c.get("/proxies")
+	proxies, _ := v["proxies"].(map[string]any)
+	for _, name := range []string{"entry-0", "entry-1", "entry-2"} {
+		raw, ok := proxies[name]
+		if !ok {
+			continue
+		}
 		p := raw.(map[string]any)
-		name, _ := p["name"].(string)
 		history, _ := p["history"].([]any)
 		if len(history) == 0 {
 			continue
 		}
 		alive, _ := p["alive"].(bool)
-		// URL-specific health includes expected-status rejection.
 		extra, _ := p["extra"].(map[string]any)
-		for _, raw := range extra {
-			alive = raw.(map[string]any)["alive"].(bool)
+		for _, rawExtra := range extra {
+			alive = rawExtra.(map[string]any)["alive"].(bool)
 		}
 		result[name] = alive
 	}
 	return result
 }
 
-func startHealthClient(t *testing.T, n *healthNetwork, interval int, providerMode *atomic.Int32) *healthClient {
+func startHealthClient(t *testing.T, n *healthNetwork, interval int) *healthClient {
 	t.Helper()
 	plan := &subout.Plan{TestURL: n.targets[0].URL, Groups: []contracts.ProxyGroup{
 		{ID: 1, Name: "链式", Kind: "url-test", Members: []string{"chain:1", "chain:2", "chain:3"}, IntervalSeconds: interval, ToleranceMS: 50},
 		{ID: 2, Name: "其他组", Kind: "url-test", Members: []string{"chain:4"}, IntervalSeconds: interval, ToleranceMS: 50},
 	}}
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		state := providerMode.Load()
-		if r.URL.Path == "/group-2" {
-			state = 0 // A healthy out-of-group route must never become a fallback.
-		}
-		switch state {
-		case 1:
-			http.Error(w, "provider unavailable", 503)
-			return
-		case 2:
-			fmt.Fprint(w, "proxies: []\n")
-			return
-		}
-		body, err := subout.ClashProvider(n.items, plan, strings.TrimPrefix(r.URL.Path, "/"))
-		if err != nil {
-			http.Error(w, "fixture render failed", 500)
-			return
-		}
-		w.Write(body)
-	}))
-	t.Cleanup(provider.Close)
-	plan.Providers = func(key string) string { return provider.URL + "/" + key }
 	body, _, err := subout.RenderPlan(n.items, "mihomo", plan)
 	if err != nil {
 		t.Fatal(err)
@@ -251,13 +227,17 @@ func startHealthClient(t *testing.T, n *healthNetwork, interval int, providerMod
 	if err := yaml.Unmarshal(body, &cfg); err != nil {
 		t.Fatal(err)
 	}
+	if groups, ok := cfg["proxy-groups"].([]any); ok {
+		for _, raw := range groups {
+			if g, ok := raw.(map[string]any); ok && g["type"] == "url-test" {
+				g["lazy"] = false
+			}
+		}
+	}
 	controller, port := freePort(t), freePort(t)
 	cfg["external-controller"], cfg["mixed-port"] = fmt.Sprintf("127.0.0.1:%d", controller), port
 	cfg["log-level"], cfg["unified-delay"] = "debug", true
-	// Bootstrap only the subscription endpoint directly. The local traffic target
-	// must enter PROXY: a blanket LAN exemption would mask an escape.
-	providerURL, _ := url.Parse(provider.URL)
-	cfg["rules"] = []string{"DST-PORT," + providerURL.Port() + ",DIRECT", "MATCH,PROXY"}
+	cfg["rules"] = []string{"MATCH,PROXY"}
 	cfg["profile"] = map[string]any{"store-selected": false}
 	dir := t.TempDir()
 	file, ca := filepath.Join(dir, "config.json"), filepath.Join(dir, "ca.pem")
@@ -290,8 +270,7 @@ func TestClientHealthRealKernels(t *testing.T) {
 		n := newHealthNetwork(t)
 		n.modes[1].Store(1)
 		n.modes[2].Store(2)
-		var mode atomic.Int32
-		c := startHealthClient(t, n, 2, &mode)
+		c := startHealthClient(t, n, 2)
 		eventually(t, 15*time.Second, "strict HTTPS 204 health", func() bool {
 			h := c.health()
 			return len(h) == 3 && h["entry-0"] && !h["entry-1"] && !h["entry-2"]
@@ -302,25 +281,14 @@ func TestClientHealthRealKernels(t *testing.T) {
 		timeoutStarted := time.Now()
 		n.modes[2].Store(3)
 		eventually(t, 12*time.Second, "timeout recorded", func() bool {
-			p := c.get("/providers/proxies/p-group-1")
-			proxies, _ := p["proxies"].([]any)
-			if len(proxies) != 3 {
+			p := c.get("/proxies/entry-2")
+			history, _ := p["history"].([]any)
+			if len(history) == 0 {
 				return false
 			}
-			for _, raw := range proxies {
-				p := raw.(map[string]any)
-				if p["name"] != "entry-2" {
-					continue
-				}
-				history, _ := p["history"].([]any)
-				if len(history) == 0 {
-					return false
-				}
-				last := history[len(history)-1].(map[string]any)
-				stamp, _ := time.Parse(time.RFC3339Nano, last["time"].(string))
-				return stamp.After(timeoutStarted.Add(5*time.Second)) && !c.health()["entry-2"]
-			}
-			return false
+			last := history[len(history)-1].(map[string]any)
+			stamp, _ := time.Parse(time.RFC3339Nano, last["time"].(string))
+			return stamp.After(timeoutStarted.Add(5*time.Second)) && !c.health()["entry-2"]
 		})
 		previousHeads := n.heads[0].Load()
 		n.modes[0].Store(4)
@@ -339,30 +307,12 @@ func TestClientHealthRealKernels(t *testing.T) {
 			t.Fatal("traffic escaped fixed exit")
 		}
 	})
-	t.Run("provider_unavailable_and_empty", func(t *testing.T) {
-		for _, state := range []int32{1, 2} {
-			t.Run(strconv.Itoa(int(state)), func(t *testing.T) {
-				n := newHealthNetwork(t)
-				var mode atomic.Int32
-				mode.Store(state)
-				c := startHealthClient(t, n, 2, &mode)
-				eventually(t, 10*time.Second, "out-of-group member is healthy", func() bool { return c.providerHealth("p-group-2")["entry-3"] })
-				if _, err := c.body(n.targets[0].URL); err == nil {
-					t.Fatal("empty provider must reject")
-				}
-				if n.leaks.Load() != 0 {
-					t.Fatal("empty provider fell back to DIRECT")
-				}
-			})
-		}
-	})
 	t.Run("scheduled_switch_30_seconds", func(t *testing.T) {
 		n := newHealthNetwork(t)
-		var mode atomic.Int32
 		n.delays[0].Store(10)
 		n.delays[1].Store(20)
 		n.delays[2].Store(30)
-		c := startHealthClient(t, n, 30, &mode)
+		c := startHealthClient(t, n, 30)
 		eventually(t, 15*time.Second, "all candidates healthy", func() bool { h := c.health(); return len(h) == 3 && h["entry-0"] && h["entry-1"] && h["entry-2"] })
 		selected := c.selected()
 		i, err := strconv.Atoi(strings.TrimPrefix(selected, "entry-"))

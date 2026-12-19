@@ -25,28 +25,28 @@ func TestAutomaticGroupAllowsManualSelection(t *testing.T) {
 			if automatic.Kind != kind || !automatic.Hidden || automatic.IntervalSeconds != 120 || automatic.ToleranceMS != 75 || !reflect.DeepEqual(automatic.MemberRefs, []string{"chain:2", "node:3"}) {
 				t.Fatalf("自动策略或顺序丢失：%+v", automatic)
 			}
-			p.Providers = func(key string) string { return "https://center.example/provider/" + key }
 			body, _, err := RenderPlan(items, "mihomo", p)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var cfg struct {
+				Proxies []struct {
+					Name string `yaml:"name"`
+				} `yaml:"proxies"`
 				Groups []struct {
 					Name    string   `yaml:"name"`
 					Proxies []string `yaml:"proxies"`
-					Use     []string `yaml:"use"`
 				} `yaml:"proxy-groups"`
-				Providers map[string]struct {
-					Health struct {
-						Enable bool `yaml:"enable"`
-					} `yaml:"health-check"`
-				} `yaml:"proxy-providers"`
+				Providers map[string]any `yaml:"proxy-providers"`
 			}
 			if err := yaml.Unmarshal(body, &cfg); err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(cfg.Groups[2].Proxies, []string{automatic.Name}) || !reflect.DeepEqual(cfg.Groups[2].Use, []string{"p-group-1"}) || !reflect.DeepEqual(cfg.Groups[3].Use, []string{"p-group-1"}) || !cfg.Providers["p-group-1"].Health.Enable {
-				t.Fatalf("外层和自动组应共用原 provider 并启用健康检查：%s", body)
+			if len(cfg.Providers) != 0 || len(cfg.Proxies) != 3 {
+				t.Fatalf("expected inline proxies without proxy-providers: %s", body)
+			}
+			if !reflect.DeepEqual(cfg.Groups[2].Proxies, []string{automatic.Name, "JP", "US"}) || !reflect.DeepEqual(cfg.Groups[3].Proxies, []string{"JP", "US"}) {
+				t.Fatalf("外层和自动组应内联引用成员：%s", body)
 			}
 		})
 	}

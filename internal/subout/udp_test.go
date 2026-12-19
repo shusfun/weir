@@ -8,35 +8,27 @@ import (
 
 func TestUDPExportCapability(t *testing.T) {
 	yes, no := true, false
-	for _, provider := range []bool{false, true} {
-		for _, planEnabled := range []bool{false, true} {
-			p, items := testPlan()
-			items[0].UDP, items[1].UDP = &yes, &no
-			if !planEnabled {
-				p = nil
-			}
-			var body []byte
-			var err error
-			if provider {
-				body, err = ClashProvider(items, p, AllProvider)
-			} else {
-				body, _, err = RenderPlan(items, "clash", p)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			var doc struct {
-				Proxies []map[string]any `yaml:"proxies"`
-			}
-			if err = yaml.Unmarshal(body, &doc); err != nil {
-				t.Fatal(err)
-			}
-			if len(doc.Proxies) != 3 || doc.Proxies[0]["udp"] != true || doc.Proxies[1]["udp"] != false {
-				t.Fatalf("capabilities lost: %s", body)
-			}
-			if _, known := doc.Proxies[2]["udp"]; known {
-				t.Fatal("unknown capability claimed as known")
-			}
+	for _, planEnabled := range []bool{false, true} {
+		p, items := testPlan()
+		items[0].UDP, items[1].UDP = &yes, &no
+		if !planEnabled {
+			p = nil
+		}
+		body, _, err := RenderPlan(items, "clash", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Proxies []map[string]any `yaml:"proxies"`
+		}
+		if err = yaml.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Proxies) != 3 || doc.Proxies[0]["udp"] != true || doc.Proxies[1]["udp"] != false {
+			t.Fatalf("capabilities lost: %s", body)
+		}
+		if _, known := doc.Proxies[2]["udp"]; known {
+			t.Fatal("unknown capability claimed as known")
 		}
 	}
 	for _, target := range []string{"singbox", "surge", "loon", "quanx", "base64", "egern"} {

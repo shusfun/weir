@@ -27,65 +27,45 @@ func TestRawClashEmptyFallback(t *testing.T) {
 }
 
 func TestProbePolicyAndEmptyGroups(t *testing.T) {
-	for _, provider := range []bool{false, true} {
-		for _, target := range []string{"clash", "mihomo"} {
-			p, items := testPlan()
-			p.Groups[0].IntervalSeconds = 123
-			p.TestURL = SubscriptionProbeURL
-			if provider {
-				p.Providers = func(key string) string { return "https://example.test/provider/" + key }
+	for _, target := range []string{"clash", "mihomo"} {
+		p, items := testPlan()
+		p.Groups[0].IntervalSeconds = 123
+		p.TestURL = SubscriptionProbeURL
+		body, _, err := RenderPlan(items, target, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Proxies   []map[string]any          `yaml:"proxies"`
+			Groups    []map[string]any          `yaml:"proxy-groups"`
+			Providers map[string]map[string]any `yaml:"proxy-providers"`
+		}
+		if err := yaml.Unmarshal(body, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Proxies) != len(items) || len(cfg.Providers) != 0 {
+			t.Fatalf("%s expected inline proxies and no proxy-providers, got proxies=%d providers=%+v", target, len(cfg.Proxies), cfg.Providers)
+		}
+		check := func(h map[string]any) {
+			t.Helper()
+			if h["url"] != "https://www.gstatic.com/generate_204" || h["expected-status"] != "204" || h["timeout"] != 5000 || h["lazy"] != true {
+				t.Fatalf("unsafe probe: %+v", h)
 			}
-			body, _, err := RenderPlan(items, target, p)
-			if err != nil {
-				t.Fatal(err)
+		}
+		for _, g := range cfg.Groups {
+			if g["empty-fallback"] != "REJECT" {
+				t.Fatalf("empty group can escape: %+v", g)
 			}
-			var cfg struct {
-				Groups    []map[string]any `yaml:"proxy-groups"`
-				Providers map[string]struct {
-					Proxy  string         `yaml:"proxy"`
-					Health map[string]any `yaml:"health-check"`
-				} `yaml:"proxy-providers"`
+			if g["type"] == "select" {
+				continue
 			}
-			if err := yaml.Unmarshal(body, &cfg); err != nil {
-				t.Fatal(err)
+			check(g)
+			want := 123
+			if g["name"] == GroupAuto {
+				want = contracts.DefaultGroupIntervalSeconds
 			}
-			if provider && len(cfg.Providers) == 0 {
-				t.Fatalf("%s did not render any providers", target)
-			}
-			for key, entry := range cfg.Providers {
-				if entry.Proxy != "DIRECT" {
-					t.Errorf("%s provider %s download proxy = %q, want DIRECT", target, key, entry.Proxy)
-				}
-			}
-			check := func(h map[string]any) {
-				t.Helper()
-				if h["url"] != "https://www.gstatic.com/generate_204" || h["expected-status"] != "204" || h["timeout"] != 5000 || h["lazy"] != false {
-					t.Fatalf("unsafe probe: %+v", h)
-				}
-			}
-			for _, g := range cfg.Groups {
-				if g["empty-fallback"] != "REJECT" {
-					t.Fatalf("empty group can escape: %+v", g)
-				}
-				if g["type"] == "select" {
-					continue
-				}
-				check(g)
-				want := 123
-				if g["name"] == GroupAuto {
-					want = contracts.DefaultGroupIntervalSeconds
-				}
-				if g["interval"] != want {
-					t.Fatalf("interval not preserved: %+v", g)
-				}
-				if provider {
-					key := g["use"].([]any)[0].(string)
-					h := cfg.Providers[key].Health
-					check(h)
-					if h["interval"] != g["interval"] {
-						t.Fatal("group/provider intervals disagree")
-					}
-				}
+			if g["interval"] != want {
+				t.Fatalf("interval not preserved: %+v", g)
 			}
 		}
 	}
@@ -110,60 +90,50 @@ func TestEdgeGroupProbePolicy600sAndLazy(t *testing.T) {
 		}
 	}
 
-	for _, provider := range []bool{false, true} {
-		for _, target := range []string{"clash", "mihomo"} {
-			p := makePlan()
-			if provider {
-				p.Providers = func(key string) string { return "https://example.test/provider/" + key }
+	for _, target := range []string{"clash", "mihomo"} {
+		p := makePlan()
+		body, _, err := RenderPlan(items, target, p)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		var cfg struct {
+			Proxies   []map[string]any          `yaml:"proxies"`
+			Groups    []map[string]any          `yaml:"proxy-groups"`
+			Providers map[string]map[string]any `yaml:"proxy-providers"`
+		}
+		if err := yaml.Unmarshal(body, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Proxies) != len(items) || len(cfg.Providers) != 0 {
+			t.Fatalf("%s expected inline proxies and no proxy-providers", target)
+		}
+		seen := map[string]bool{}
+		for _, g := range cfg.Groups {
+			name, _ := g["name"].(string)
+			if name == "Weir · 候选探测" {
+				t.Fatalf("unexpected hidden probe group in %s: %+v", target, g)
 			}
-			body, _, err := RenderPlan(items, target, p)
-			if err != nil {
-				t.Fatalf("%s (provider=%v): %v", target, provider, err)
+			if g["type"] == "select" {
+				continue
 			}
-			var cfg struct {
-				Groups    []map[string]any `yaml:"proxy-groups"`
-				Providers map[string]struct {
-					Health map[string]any `yaml:"health-check"`
-				} `yaml:"proxy-providers"`
+			seen[name] = true
+			wantInterval, wantLazy := 30, true
+			switch name {
+			case GroupAuto, "CF优选组 · 自动选择", "混合组 · 主备切换":
+				wantInterval = contracts.DefaultEdgeGroupIntervalSeconds
+			case "CF长间隔组 · 自动选择":
+				wantInterval = 900
+			case "普通链式组 · 自动选择":
+				wantInterval = 30
+			default:
+				t.Fatalf("unexpected automatic group %q", name)
 			}
-			if err := yaml.Unmarshal(body, &cfg); err != nil {
-				t.Fatal(err)
+			if g["interval"] != wantInterval || g["lazy"] != wantLazy {
+				t.Fatalf("%s group %q got interval=%v lazy=%v, want interval=%d lazy=%v", target, name, g["interval"], g["lazy"], wantInterval, wantLazy)
 			}
-			seen := map[string]bool{}
-			for _, g := range cfg.Groups {
-				name, _ := g["name"].(string)
-				if name == "Weir · 候选探测" {
-					t.Fatalf("unexpected hidden probe group in %s: %+v", target, g)
-				}
-				if g["type"] == "select" {
-					continue
-				}
-				seen[name] = true
-				wantInterval, wantLazy := 30, false
-				switch name {
-				case GroupAuto, "CF优选组 · 自动选择", "混合组 · 主备切换":
-					wantInterval, wantLazy = contracts.DefaultEdgeGroupIntervalSeconds, true
-				case "CF长间隔组 · 自动选择":
-					wantInterval, wantLazy = 900, true
-				case "普通链式组 · 自动选择":
-					wantInterval, wantLazy = 30, false
-				default:
-					t.Fatalf("unexpected automatic group %q", name)
-				}
-				if g["interval"] != wantInterval || g["lazy"] != wantLazy {
-					t.Fatalf("%s group %q got interval=%v lazy=%v, want interval=%d lazy=%v", target, name, g["interval"], g["lazy"], wantInterval, wantLazy)
-				}
-				if provider {
-					key := g["use"].([]any)[0].(string)
-					h := cfg.Providers[key].Health
-					if h["interval"] != wantInterval || h["lazy"] != wantLazy {
-						t.Fatalf("%s provider %q health=%+v, want interval=%d lazy=%v", target, key, h, wantInterval, wantLazy)
-					}
-				}
-			}
-			if len(seen) != 5 {
-				t.Fatalf("missing expected groups: %+v", seen)
-			}
+		}
+		if len(seen) != 5 {
+			t.Fatalf("missing expected groups: %+v", seen)
 		}
 	}
 

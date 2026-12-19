@@ -24,8 +24,11 @@ type ProxyPolicy struct {
 	Custom             CustomRules             `json:"custom"`
 }
 
+// SubscriptionFormats 是全仓唯一的订阅目标格式真源。
+var SubscriptionFormats = []string{"base64", "clash", "singbox", "shadowrocket", "surge", "loon", "quanx", "egern"}
+
 const MaxProxyGroups = 20
-const DefaultGroupIntervalSeconds = 30
+const DefaultGroupIntervalSeconds = 300
 
 // DefaultEdgeGroupIntervalSeconds 为 CF 优选代理分组的默认探测间隔（秒），兼顾低探测频次与切换开销。
 const DefaultEdgeGroupIntervalSeconds = 600

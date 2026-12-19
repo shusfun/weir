@@ -164,45 +164,35 @@ func TestNoHiddenShadowProbeGroupAndRegularEdgeExploreRendering(t *testing.T) {
 		Auto:              true,
 	}
 
-	for _, withProviders := range []bool{false, true} {
-		for _, target := range []string{"clash", "mihomo"} {
-			p := &Plan{}
-			if withProviders {
-				p.Providers = func(key string) string { return "https://example.test/sub/tok/provider/" + key }
+	for _, target := range []string{"clash", "mihomo"} {
+		p := &Plan{}
+		body, _, _, err := RenderPlanDetailed([]Item{mainItem, exploreItem}, target, p)
+		if err != nil {
+			t.Fatalf("%s failed: %v", target, err)
+		}
+		if strings.Contains(string(body), "Weir · 候选探测") {
+			t.Fatalf("%s must not emit hidden shadow probe group: %s", target, body)
+		}
+		var doc struct {
+			DNS            map[string]any            `yaml:"dns"`
+			Proxies        []map[string]any          `yaml:"proxies"`
+			ProxyGroups    []map[string]any          `yaml:"proxy-groups"`
+			ProxyProviders map[string]map[string]any `yaml:"proxy-providers"`
+		}
+		if err := yaml.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Proxies) != 2 || len(doc.ProxyProviders) != 0 {
+			t.Fatalf("%s expected 2 inline proxies and no proxy-providers, got proxies=%d providers=%+v", target, len(doc.Proxies), doc.ProxyProviders)
+		}
+		var autoGroup map[string]any
+		for _, g := range doc.ProxyGroups {
+			if g["name"] == GroupAuto {
+				autoGroup = g
 			}
-			body, _, _, err := RenderPlanDetailed([]Item{mainItem, exploreItem}, target, p)
-			if err != nil {
-				t.Fatalf("%s (providers=%v) failed: %v", target, withProviders, err)
-			}
-			if strings.Contains(string(body), "Weir · 候选探测") {
-				t.Fatalf("%s must not emit hidden shadow probe group: %s", target, body)
-			}
-			var doc struct {
-				Proxies        []map[string]any          `yaml:"proxies"`
-				ProxyGroups    []map[string]any          `yaml:"proxy-groups"`
-				ProxyProviders map[string]map[string]any `yaml:"proxy-providers"`
-			}
-			if err := yaml.Unmarshal(body, &doc); err != nil {
-				t.Fatal(err)
-			}
-			if !withProviders && len(doc.Proxies) != 2 {
-				t.Fatalf("%s expected 2 regular proxies, got %d", target, len(doc.Proxies))
-			}
-			var autoGroup map[string]any
-			for _, g := range doc.ProxyGroups {
-				if g["name"] == GroupAuto {
-					autoGroup = g
-				}
-			}
-			if autoGroup == nil || autoGroup["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || autoGroup["lazy"] != true {
-				t.Fatalf("%s auto group should use 600s + lazy:true, got %+v", target, autoGroup)
-			}
-			if withProviders {
-				hc, _ := doc.ProxyProviders["p-auto"]["health-check"].(map[string]any)
-				if hc["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || hc["lazy"] != true {
-					t.Fatalf("%s p-auto health-check mismatch: %+v", target, hc)
-				}
-			}
+		}
+		if autoGroup == nil || autoGroup["interval"] != contracts.DefaultEdgeGroupIntervalSeconds || autoGroup["lazy"] != true {
+			t.Fatalf("%s auto group should use 600s + lazy:true, got %+v", target, autoGroup)
 		}
 	}
 
@@ -302,5 +292,43 @@ func TestClashSNIFieldMatrix(t *testing.T) {
 			}
 			assertProxy(t, "Render(clash)", doc.Proxies[0], tc.wantField, tc.wantVal)
 		})
+	}
+}
+
+func TestClashDomainNodeEmitsProxyServerNameserver(t *testing.T) {
+	items := []Item{
+		{Link: "trojan://secret@node.example.test:443?security=tls&sni=node.example.test#DomainNode", Ref: "node:1", Direct: true, Auto: true},
+	}
+	body, _, err := RenderPlan(items, "clash", &Plan{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		DNS map[string]any `yaml:"dns"`
+	}
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.DNS == nil || doc.DNS["enable"] != true {
+		t.Fatalf("expected dns enabled for domain server: %s", body)
+	}
+	psns := toStringSlice(doc.DNS["proxy-server-nameserver"])
+	defns := toStringSlice(doc.DNS["default-nameserver"])
+	if len(psns) == 0 || psns[0] != "223.5.5.5" || len(defns) == 0 || defns[0] != "223.5.5.5" {
+		t.Fatalf("unexpected dns nameservers: %+v", doc.DNS)
+	}
+	// IP-only nodes without bypass rules should not emit dns block.
+	ipBody, _, err := RenderPlan([]Item{{Link: "trojan://secret@203.0.113.1:443?security=tls&sni=node.example.test#IPNode", Ref: "node:2", Direct: true, Auto: true}}, "clash", &Plan{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ipDoc struct {
+		DNS map[string]any `yaml:"dns"`
+	}
+	if err := yaml.Unmarshal(ipBody, &ipDoc); err != nil {
+		t.Fatal(err)
+	}
+	if ipDoc.DNS != nil {
+		t.Fatalf("did not expect dns block for IP-only nodes without bypass: %+v", ipDoc.DNS)
 	}
 }

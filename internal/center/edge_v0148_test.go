@@ -391,12 +391,12 @@ func TestEdgeV0148LegacyEdgeDirectRootPathSkippedWithoutBlockingPeers(t *testing
 	if err := s.SyncUser(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
-	subReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"/provider/auto", nil)
+	subReq := httptest.NewRequest("GET", "https://center.example.test/sub/"+l.Token+"?target=clash", nil)
 	subReq.TLS = &tls.ConnectionState{}
 	subRec := httptest.NewRecorder()
 	s.Router().ServeHTTP(subRec, subReq)
 	if subRec.Code != 200 {
-		t.Fatalf("legacy root provider = %d %s", subRec.Code, subRec.Body.String())
+		t.Fatalf("legacy root clash = %d %s", subRec.Code, subRec.Body.String())
 	}
 	var subDoc struct {
 		Proxies []map[string]any `yaml:"proxies"`
@@ -427,6 +427,7 @@ func TestEdgeV0148LegacyEdgeDirectRootPathSkippedWithoutBlockingPeers(t *testing
 	db.Node.UpdateOneID(peerNode.ID).SetEnabled(false).ExecX(ctx)
 	db.EdgePool.UpdateOneID(pool.ID).SetMinUsers(1).SetAutoQuarantine(true).ExecX(ctx)
 	now := time.Now().UTC().Truncate(time.Hour)
+	db.EdgeBucketUser.Delete().Where(edgebucketuser.NodeIDEQ(legacyNode.ID), edgebucketuser.UserIDEQ(u.ID)).ExecX(ctx)
 	for i := 0; i < 3; i++ {
 		h := now.Add(-time.Duration(i) * time.Hour)
 		db.EdgeBucketUser.Create().SetNodeID(legacyNode.ID).SetCandidateCode("14840001").SetBucketID("global").SetHourAt(h).SetUserID(u.ID).SetOffered(true).SetHit(false).ExecX(ctx)
@@ -828,13 +829,13 @@ func TestEdgeV0148NonEdgeSelfSignedPinPreservedAndStaleCDNHostIgnored(t *testing
 		}
 	}
 
-	// 验证管理员完整 Clash provider 订阅输出 Hysteria2 真实 fingerprint。
+	// 验证管理员完整 Clash 订阅输出 Hysteria2 真实 fingerprint。
 	adminDetail := mustJSON(t, admin, "GET", "/api/v1/admin/users/1", nil, 200)
 	adminLinks := adminDetail["link_items"].([]any)
 	adminToken := adminLinks[0].(map[string]any)["token"].(string)
-	wProv := admin.do("GET", "/sub/"+adminToken+"/provider/auto", nil, map[string]string{"User-Agent": "clash.meta/1.19"})
+	wProv := admin.do("GET", "/sub/"+adminToken+"?target=clash", nil, map[string]string{"User-Agent": "clash.meta/1.19"})
 	if wProv.Code != 200 {
-		t.Fatalf("clash provider = %d %s", wProv.Code, wProv.Body.String())
+		t.Fatalf("clash sub = %d %s", wProv.Code, wProv.Body.String())
 	}
 	var clashDoc struct {
 		Proxies []map[string]any `yaml:"proxies"`

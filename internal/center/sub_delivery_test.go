@@ -24,11 +24,11 @@ func TestSubscriptionDeliveryRevision(t *testing.T) {
 	created := decode(t, w)
 	groupID := int(created["id"].(float64))
 	policy := created["policy"].(map[string]any)
-	if int(policy["groups"].([]any)[0].(map[string]any)["interval_seconds"].(float64)) != 30 {
-		t.Fatal("new groups must default to 30 seconds")
+	if int(policy["groups"].([]any)[0].(map[string]any)["interval_seconds"].(float64)) != 300 {
+		t.Fatal("new groups must default to 300 seconds")
 	}
 	want := itoa(revision + 1)
-	for _, suffix := range []string{"?target=clash", "/provider/auto", "/provider/group-" + itoa(groupID)} {
+	for _, suffix := range []string{"?target=clash", "/group/auto", "/group/group-" + itoa(groupID)} {
 		w = admin.do("GET", "/sub/"+token+suffix, nil, headers)
 		if w.Code != 200 || w.Header().Get("X-Weir-Policy-Revision") != want || w.Header().Get("X-Trace-Id") != trace {
 			t.Fatalf("delivery metadata: %d %v", w.Code, w.Header())
@@ -38,30 +38,33 @@ func TestSubscriptionDeliveryRevision(t *testing.T) {
 		}
 		if suffix == "?target=clash" {
 			var cfg struct {
-				Providers map[string]struct {
-					Proxy string `yaml:"proxy"`
-				} `yaml:"proxy-providers"`
+				Proxies   []map[string]any `yaml:"proxies"`
+				Providers map[string]any   `yaml:"proxy-providers"`
 			}
 			if err := yaml.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
 				t.Fatal(err)
 			}
-			if len(cfg.Providers) == 0 {
-				t.Fatalf("expected proxy-providers in clash subscription: %s", w.Body.String())
-			}
-			for key, entry := range cfg.Providers {
-				if entry.Proxy != "DIRECT" {
-					t.Fatalf("provider %s proxy = %q, want DIRECT", key, entry.Proxy)
-				}
+			if len(cfg.Proxies) == 0 || len(cfg.Providers) != 0 {
+				t.Fatalf("expected inline proxies and no proxy-providers in clash subscription: %s", w.Body.String())
 			}
 		}
 	}
-	w = admin.do("GET", "/sub/"+token+"/provider/group-999999", nil, headers)
+	w = admin.do("GET", "/sub/"+token+"/group/group-999999", nil, headers)
 	if w.Code != 404 {
 		t.Fatal(w.Code)
 	}
-	w = admin.do("GET", "/sub/invalid-token/provider/auto", nil, headers)
+	w = admin.do("GET", "/sub/invalid-token/group/auto", nil, headers)
 	if w.Code != 404 || w.Header().Get("X-Weir-Policy-Revision") != "" {
 		t.Fatal("unauthorized revision disclosure")
+	}
+	w = admin.do("GET", "/sub/"+token+"/group/all", nil, headers)
+	if w.Code != 404 {
+		t.Fatalf("dirty group key expected 404, got %d", w.Code)
+	}
+	// Removed /provider/ route falls through to NoRoute SPA fallback instead of serving YAML proxies.
+	w = admin.do("GET", "/sub/"+token+"/provider/auto", nil, headers)
+	if strings.Contains(w.Header().Get("Content-Type"), "yaml") || strings.Contains(w.Body.String(), "proxies:") {
+		t.Fatalf("removed provider route still served yaml: %d %s %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 	}
 	text := buf.String()
 	for _, value := range []string{"subscription delivery", "proxy group saved", "policy_revision=" + want, "provider=group-" + itoa(groupID), "member_count=1", "result=failed", "trace=" + trace} {

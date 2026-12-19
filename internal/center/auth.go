@@ -110,10 +110,16 @@ func failedLoginIPKey(c *gin.Context) string { return "failed-login:" + digest(c
 func failedLoginAccountKey(email string) string { return "failed-login-account:" + digest(email) }
 
 func (s *Server) failedLoginEvent(c *gin.Context, email string) bool {
+	h, ok := s.humanService(c)
+	if !ok {
+		return false
+	}
+	accountThreshold := int64(h.Policy.LoginFailures)
+	ipThreshold := int64(s.loginIPFailureThreshold(c.Request.Context(), c.ClientIP(), h.Policy.LoginFailures))
 	n, err := s.Store.KV.Incr(c.Request.Context(), failedLoginIPKey(c), 10*time.Minute)
 	if err == nil && email != "" {
 		var m int64
-		if m, err = s.Store.KV.Incr(c.Request.Context(), failedLoginAccountKey(email), 10*time.Minute); err == nil && m == 5 && n < 5 {
+		if m, err = s.Store.KV.Incr(c.Request.Context(), failedLoginAccountKey(email), 10*time.Minute); err == nil && m == accountThreshold && n < ipThreshold {
 			s.securityEvent(c, "repeated-login-failure", "authentication", "warning")
 		}
 	}
@@ -121,7 +127,7 @@ func (s *Server) failedLoginEvent(c *gin.Context, email string) bool {
 		failInternal(c, 503, "human_verification_unavailable", err)
 		return false
 	}
-	if n == 5 {
+	if n == ipThreshold {
 		s.securityEvent(c, "repeated-login-failure", "authentication", "warning")
 	}
 	return true

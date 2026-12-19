@@ -116,8 +116,8 @@ function AccountPolicyForm({ view, onRefresh }: { view: View; onRefresh: () => v
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="登录失败要求验证次数" hint="连续失败达到此次数后要求人机验证">
-                <Input type="number" min={1} max={20} disabled={!parsed} value={asNum(effective.human_login_failures, 3)} onChange={(e) => patchSite({ human_login_failures: Number(e.target.value) })} />
+              <Field label="登录失败要求验证次数" hint="连续失败达到此次数后要求人机验证（1–10 次，默认 5 次）">
+                <Input type="number" min={1} max={10} disabled={!parsed} value={asNum(effective.human_login_failures, 5)} onChange={(e) => patchSite({ human_login_failures: Number(e.target.value) })} />
               </Field>
               <Field label="邮箱验证码有效期（秒）" hint="60–1800 秒，默认 600 秒">
                 <Input type="number" min={60} max={1800} disabled={!parsed} value={asNum(effective.code_lifetime_seconds, 600)} onChange={(e) => patchSite({ code_lifetime_seconds: Number(e.target.value) })} />

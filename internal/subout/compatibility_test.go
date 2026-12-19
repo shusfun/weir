@@ -21,22 +21,18 @@ func TestCompatibilityEmptyLinksAndArrayContract(t *testing.T) {
 	}
 }
 
-func TestCompatibilityUnavailableProviderNameParity(t *testing.T) {
+func TestCompatibilityUnavailableNodeName(t *testing.T) {
 	p := &Plan{Groups: []contracts.ProxyGroup{{ID: 1, Name: "same", Members: []string{"node:missing"}}}, ExcludedNodes: []NodeExclusion{{Ref: "node:missing", Name: "offline"}}}
 	items := []Item{{Link: "trojan://synthetic@example.com:443#same", Ref: "node:1", Direct: true, Auto: true}}
 	body, _, report, err := RenderPlanDetailed(items, "clash", p)
 	if err != nil || len(report.AffectedGroups) != 1 || !report.AffectedGroups[0].Removed {
 		t.Fatalf("%+v %v", report, err)
 	}
-	provider, err := ClashProvider(items, p, AllProvider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var main, part struct {
+	var main struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
-	if yaml.Unmarshal(body, &main) != nil || yaml.Unmarshal(provider, &part) != nil || len(main.Proxies) != 1 || len(part.Proxies) != 1 || main.Proxies[0]["name"] != part.Proxies[0]["name"] {
-		t.Fatal("provider names differ")
+	if yaml.Unmarshal(body, &main) != nil || len(main.Proxies) != 1 || main.Proxies[0]["name"] != "same" {
+		t.Fatalf("unexpected clash proxies: %s", body)
 	}
 	_, _, report, err = RenderPlanDetailed(items, "base64", p)
 	if err != nil || report.IncludedNodes != 1 || len(report.ExcludedNodes) != 1 || len(report.AffectedGroups) != 0 {

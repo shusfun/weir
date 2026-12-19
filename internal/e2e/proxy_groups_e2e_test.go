@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -88,21 +87,6 @@ func TestProxyGroupsRealKernels(t *testing.T) {
 			t.Fatalf("%s 配置检查：%v %s", target, err, out)
 		}
 	}
-	var mu sync.Mutex
-	providers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		body, err := subout.ClashProvider(items, plan, strings.TrimPrefix(r.URL.Path, "/"))
-		if err != nil {
-			http.Error(w, err.Error(), 422)
-			return
-		}
-		w.Write(body)
-	}))
-	defer providers.Close()
-	const providerHost = "provider.weir.test"
-	providerOrigin := strings.Replace(providers.URL, "127.0.0.1", providerHost, 1)
-	plan.Providers = func(key string) string { return providerOrigin + "/" + key }
 	body, _, err := subout.RenderPlan(items, "clash", plan)
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +99,6 @@ func TestProxyGroupsRealKernels(t *testing.T) {
 	seedSubscriptionGeoIP(t, dir)
 	controller := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	cfg["external-controller"], cfg["mixed-port"], cfg["log-level"] = controller, freePort(t), "warning"
-	cfg["hosts"] = map[string]string{providerHost: "127.0.0.1"}
-	cfg["rules"] = append([]any{"DOMAIN," + providerHost + ",REJECT"}, cfg["rules"].([]any)...)
 	// 只缩短内核的探测节拍，生成器本身仍受 30 秒下限约束。
 	for _, raw := range cfg["proxy-groups"].([]any) {
 		g := raw.(map[string]any)
@@ -124,7 +106,6 @@ func TestProxyGroupsRealKernels(t *testing.T) {
 			g["interval"] = 1
 		}
 	}
-	cfg["proxy-providers"].(map[string]any)["p-group-1"].(map[string]any)["health-check"].(map[string]any)["interval"] = 1
 	body, _ = json.Marshal(cfg)
 	file := filepath.Join(dir, "config.json")
 	os.WriteFile(file, body, 0600)
@@ -183,12 +164,6 @@ func TestProxyGroupsRealKernels(t *testing.T) {
 	choose("手动", members[1].(string))
 	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", cfg["mixed-port"].(int)))
 	traffic := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 5 * time.Second}
-	if rejected, err := traffic.Get(providerOrigin + "/group-1"); err == nil {
-		rejected.Body.Close()
-		if rejected.StatusCode < 400 {
-			t.Fatalf("普通流量未被测试规则拦截：HTTP %d", rejected.StatusCode)
-		}
-	}
 	resp, err := traffic.Get("http://probe.example.test/")
 	if err != nil {
 		t.Fatal(err)
@@ -230,12 +205,6 @@ func TestProxyGroupsRealKernels(t *testing.T) {
 	choose("PROXY", "自动选择")
 	eventually(t, 10*time.Second, "主用可用", func() bool { return get("/proxies/" + url.PathEscape("主备 · 主备切换"))["now"] == "Primary" })
 	primary.Close()
-	// 触发对应集合健康检查并核对内核实际切到备用。
-	resp, err = client.Get("http://" + controller + "/providers/proxies/p-group-1/healthcheck")
-	if err == nil {
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-	}
 	eventually(t, 15*time.Second, "故障切换备用", func() bool { return get("/proxies/" + url.PathEscape("主备 · 主备切换"))["now"] == "Secondary" })
 	choose("PROXY", "主备")
 	resp, err = traffic.Get("http://probe.example.test/")
@@ -247,21 +216,5 @@ func TestProxyGroupsRealKernels(t *testing.T) {
 	if err != nil || string(gotBody) != "secondary" {
 		t.Fatalf("主备入口未保留自动切换流量：%q %v", gotBody, err)
 	}
-	mu.Lock()
-	plan.Groups[0].Members = []string{"chain:2", "node:1"}
-	mu.Unlock()
-	req, _ := http.NewRequest("PUT", "http://"+controller+"/providers/proxies/p-group-1", nil)
-	resp, err = client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("刷新 provider：HTTP %d", resp.StatusCode)
-	}
-	eventually(t, 10*time.Second, "集合刷新后成员重排", func() bool {
-		return reflect.DeepEqual(get("/proxies/" + url.PathEscape("主备"))["all"], []any{"主备 · 主备切换", "Secondary", "Primary"}) && reflect.DeepEqual(get("/proxies/" + url.PathEscape("主备 · 主备切换"))["all"], []any{"Secondary", "Primary"})
-	})
-	t.Log("真实内核：配置加载、PROXY 默认、成员顺序、provider 刷新和故障转移通过")
+	t.Log("真实内核：配置加载、PROXY 默认、成员顺序和故障转移通过")
 }

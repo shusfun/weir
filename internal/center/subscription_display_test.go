@@ -92,15 +92,6 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 					if err := yaml.Unmarshal(body, &doc); err != nil {
 						t.Fatal(err)
 					}
-					if len(doc.Proxies) == 0 {
-						provider := admin.do("GET", "/sub/"+token+"/provider/single", nil, nil)
-						if provider.Code != 200 {
-							t.Fatalf("provider=%d %s", provider.Code, provider.Body)
-						}
-						if err := yaml.Unmarshal(provider.Body.Bytes(), &doc); err != nil {
-							t.Fatal(err)
-						}
-					}
 					if len(doc.Proxies) != 1 || doc.Proxies[0].Name != "地区未知 · "+remark {
 						t.Fatalf("clash names=%v", doc.Proxies)
 					}
@@ -108,13 +99,28 @@ func TestSubscriptionNamesReachEveryFormatAndRefresh(t *testing.T) {
 					for _, p := range doc.Proxies {
 						allowed[p.Name] = true
 					}
-					// provider 刷新与主配置使用相同名称，不能残留改名前的节点引用。
 					for _, group := range doc.Groups {
 						for _, ref := range group.Proxies {
 							if strings.Contains(ref, "备注") && !allowed[ref] {
 								t.Fatalf("stale reference=%s", ref)
 							}
 						}
+					}
+				case "shadowrocket":
+					if !strings.Contains(string(body), "policy-path=") || !strings.Contains(string(body), "/sub/"+token+"/group/single") {
+						t.Fatalf("shadowrocket conf missing policy-path: %s", body)
+					}
+					grp := admin.do("GET", "/sub/"+token+"/group/single", nil, nil)
+					if grp.Code != 200 || grp.Header().Get("Cache-Control") != "no-store" {
+						t.Fatalf("shadowrocket group=%d %v %s", grp.Code, grp.Header(), grp.Body)
+					}
+					decoded, err := base64.StdEncoding.DecodeString(grp.Body.String())
+					if err != nil {
+						t.Fatal(err)
+					}
+					parsed, err := subscription.ParseBody(decoded)
+					if err != nil || len(parsed) != 1 || parsed[0].Remark != "地区未知 · "+remark {
+						t.Fatalf("shadowrocket group nodes=%+v err=%v", parsed, err)
 					}
 				case "singbox":
 					var doc struct {

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -26,7 +27,7 @@ import (
 func (s *Server) subRoutes(r *gin.Engine, ready *gin.RouterGroup) {
 	r.GET("/sub/:token", s.serveSub)
 	r.GET("/sub/:token/info", s.subInfo)
-	r.GET("/sub/:token/provider/:key", s.serveProvider)
+	r.GET("/sub/:token/group/:key", s.serveGroupNodes)
 	ready.GET("/sub-info/:token", s.subInfo)
 	s.edgeObsRoutes(ready)
 }
@@ -418,7 +419,7 @@ func (s *Server) serveSub(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d", u.Used, total, expire))
-	// 整份配置按小时更新（客户端只认小时）；节点列表另按代理页的刷新间隔经 proxy-providers 更新
+	// 整份配置按小时更新（客户端只认小时）
 	c.Header("Profile-Update-Interval", strconv.Itoa(max(1, (p.Policy.Auto.RefreshMinutes+59)/60)))
 	brand, err := s.readBrand(ctx)
 	if err != nil {
@@ -442,9 +443,9 @@ func (s *Server) serveSub(c *gin.Context) {
 	c.Data(200, contentType, body)
 }
 
-// serveProvider 是 Clash proxy-providers 的一份节点列表（全部线路、自动候选或用户分组），客户端按代理页的刷新间隔拉取。
-// 生效时间与主订阅相同；不单独计一次拉取（刷新频繁，统计里只看整份配置的拉取）。
-func (s *Server) serveProvider(c *gin.Context) {
+// serveGroupNodes 返回指定分组的 Base64 节点列表（供 Shadowrocket policy-path 按组拉取）。
+// 生效时间与主订阅相同；不单独计一次拉取。
+func (s *Server) serveGroupNodes(c *gin.Context) {
 	if !s.Config.Installed || s.Store == nil {
 		failure(c, 503, "setup_required")
 		return
@@ -461,6 +462,7 @@ func (s *Server) serveProvider(c *gin.Context) {
 		failure(c, 403, "subscription_"+state)
 		return
 	}
+	key := c.Param("key")
 	delivery.stage = "plan"
 	planCtx := withSubscriptionClientIP(ctx, c.ClientIP())
 	entries, bucketID, err := s.linkEntriesWithBucket(planCtx, u, l)
@@ -476,25 +478,27 @@ func (s *Server) serveProvider(c *gin.Context) {
 	p.BucketID = bucketID
 	delivery.setRevision(p.Policy.Revision)
 	plan, items := s.subPlan(ctx, p)
-	key := c.Param("key")
 	found := key == subout.AutoProvider || key == subout.SingleProvider
 	for _, g := range plan.Groups {
 		found = found || key == "group-"+itoa(g.ID)
 	}
 	if !found {
-		// 分组已不存在时返回 404，避免旧配置收到一份空列表。
-		failure(c, 404, "provider_not_found")
+		failure(c, 404, "group_not_found")
 		return
 	}
 	delivery.provider, delivery.stage = key, "render"
-	body, count, err := subout.ClashProviderDetailed(items, plan, key)
+	body, count, err := subout.GroupBase64Detailed(items, plan, key)
 	if err != nil {
+		if errors.Is(err, subout.ErrGroupEmpty) {
+			failure(c, 404, "group_not_found")
+			return
+		}
 		failDetail(c, 422, "format_conversion_failed", err.Error(), nil)
 		return
 	}
 	delivery.members, delivery.stage = count, "delivered"
 	c.Header("Cache-Control", "no-store")
-	c.Data(200, "application/yaml; charset=utf-8", body)
+	c.Data(200, "text/plain; charset=utf-8", body)
 }
 
 // weirSubscription 是 target=weir 的内容：节点仍是节点链接，带名次、状况与分组、规则。
@@ -622,10 +626,10 @@ func (s *Server) renderSubscriptionDetailed(c *gin.Context, u *ent.User, l *ent.
 		plan, items := s.subPlan(ctx, p)
 		origin := s.siteOrigin(c)
 		switch target {
-		case "clash", "mihomo":
-			plan.Providers = func(key string) string { return origin + "/sub/" + l.Token + "/provider/" + url.PathEscape(key) }
 		case "surge":
 			plan.ManagedURL = origin + "/sub/" + l.Token + "?target=surge"
+		case "shadowrocket":
+			plan.GroupURL = func(key string) string { return origin + "/sub/" + l.Token + "/group/" + url.PathEscape(key) }
 		}
 		body, contentType, report, err = subout.RenderPlanDetailed(items, target, plan)
 		if target == "base64" && err == nil {

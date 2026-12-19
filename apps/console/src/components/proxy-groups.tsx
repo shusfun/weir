@@ -145,12 +145,12 @@ function GroupDialog({ base, view, value, close, saved }: { base: string; view: 
   const [kind, setKind] = useState<ProxyGroup["kind"]>(value?.kind ?? "url-test");
   const [members, setMembers] = useState(value?.members ?? []);
   const membersControl = useRef<HTMLDivElement>(null);
-  const [interval, setInterval] = useState(String(value?.interval_seconds ?? 30));
+  const [interval, setInterval] = useState(String(value?.interval_seconds ?? 300));
   const [tolerance, setTolerance] = useState(String(value?.tolerance_ms ?? 50));
   const [memberError, setMemberError] = useState("");
   const [conflicted, setConflicted] = useState(false);
   const confirm = useConfirm();
-  const dirty = name !== (value?.name ?? "") || kind !== (value?.kind ?? "url-test") || JSON.stringify(members) !== JSON.stringify(value?.members ?? []) || interval !== String(value?.interval_seconds ?? 30) || tolerance !== String(value?.tolerance_ms ?? 50);
+  const dirty = name !== (value?.name ?? "") || kind !== (value?.kind ?? "url-test") || JSON.stringify(members) !== JSON.stringify(value?.members ?? []) || interval !== String(value?.interval_seconds ?? 300) || tolerance !== String(value?.tolerance_ms ?? 50);
   const markSaved = useUnsavedChanges(dirty);
   const save = useFormAction<ProxyView>(() => api(proxyURL(base, `/groups${value ? `/${value.id}` : ""}`), value ? "PUT" : "POST", { revision, name, kind, members, interval_seconds: Number(interval), tolerance_ms: Number(tolerance) }) as Promise<ProxyView>, {
     fields: { invalid_group_name: "name", invalid_group_members: "members", invalid_group_kind: "kind", invalid_group_interval_seconds: "interval_seconds", invalid_group_tolerance_ms: "tolerance_ms" }, onSuccess: (updated) => { markSaved(); saved(updated); },
@@ -246,7 +246,7 @@ function GroupDialog({ base, view, value, close, saved }: { base: string; view: 
       {kind !== "select" && (
         <Collapsible title={`探测参数（当前 ${interval} 秒${kind === "url-test" ? ` · 容差 ${tolerance} ms` : ""}）`}>
           <FormGrid>
-            <Field name="interval_seconds" label="探测间隔（秒）" required><Input type="number" min={30} max={86400} step={1} required value={interval} onChange={(e) => setInterval(e.target.value)} /></Field>
+            <Field name="interval_seconds" label="探测间隔（秒）" required hint="默认 300 秒；含 CF 优选线路的分组自动保底 600 秒"><Input type="number" min={30} max={86400} step={1} required value={interval} onChange={(e) => setInterval(e.target.value)} /></Field>
             {kind === "url-test" && <Field name="tolerance_ms" label="延迟容差（毫秒）" required><Input type="number" min={0} max={10000} step={1} required value={tolerance} onChange={(e) => setTolerance(e.target.value)} /></Field>}
           </FormGrid>
         </Collapsible>

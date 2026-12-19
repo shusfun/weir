@@ -2,6 +2,7 @@ package center
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/url"
 	"reflect"
@@ -218,12 +219,13 @@ func TestPartialNodeGrantsFollowAdminGroupVersions(t *testing.T) {
 		t.Fatalf("主订阅没有应用继承策略：HTTP %d", main.Code)
 	}
 	for _, key := range []string{"auto", "single", "group-" + itoa(id)} {
-		res := owner.do("GET", sub+"/provider/"+key, nil, headers)
-		var cfg struct {
-			Proxies []struct{ Name string }
+		res := owner.do("GET", sub+"/group/"+key, nil, headers)
+		decoded, err := base64.StdEncoding.DecodeString(res.Body.String())
+		if res.Code != 200 || res.Header().Get("X-Weir-Policy-Revision") != itoa(p.Revision) || res.Header().Get("Cache-Control") != "no-store" || err != nil || strings.Contains(string(decoded), "未授权丙") {
+			t.Fatalf("group %s 未按授权交付：HTTP %d err=%v", key, res.Code, err)
 		}
-		if res.Code != 200 || res.Header().Get("X-Weir-Policy-Revision") != itoa(p.Revision) || yaml.Unmarshal(res.Body.Bytes(), &cfg) != nil || len(cfg.Proxies) != 2 || strings.Contains(res.Body.String(), "未授权丙") {
-			t.Fatalf("provider %s 未按授权交付：HTTP %d", key, res.Code)
+		if len(strings.Split(strings.TrimSpace(string(decoded)), "\n")) != 2 {
+			t.Fatalf("group %s expected 2 nodes, got %q", key, decoded)
 		}
 	}
 	if !strings.Contains(buf.String(), "proxy.group.inherit") || !strings.Contains(buf.String(), "subscription delivery") || !strings.Contains(buf.String(), "trace="+trace) {
@@ -234,16 +236,16 @@ func TestPartialNodeGrantsFollowAdminGroupVersions(t *testing.T) {
 	}
 	single := mustJSON(t, owner, "POST", "/api/v1/me/links", map[string]any{"all_nodes": false, "node_ids": ids[:1]}, 200)
 	limited := owner.do("GET", "/sub/"+single["token"].(string)+"?target=clash", nil, headers)
-	if limited.Code != 200 || strings.Contains(limited.Body.String(), "管理员主备") || !strings.Contains(limited.Body.String(), "p-single") {
-		t.Fatalf("只含一个继承成员的链接应保留单节点：HTTP %d", limited.Code)
+	if limited.Code != 200 || strings.Contains(limited.Body.String(), "管理员主备") || !strings.Contains(limited.Body.String(), "proxies:") || strings.Contains(limited.Body.String(), "proxy-providers:") {
+		t.Fatalf("只含一个继承成员的链接应保留单节点：HTTP %d %s", limited.Code, limited.Body.String())
 	}
 
 	mustJSON(t, owner, "POST", groups, map[string]any{"revision": p.Revision, "name": "越权组", "members": refs[2:]}, 400)
 	mustJSON(t, owner, "POST", groups, map[string]any{"revision": p.Revision, "name": "我的组", "members": refs[:1]}, 200)
 	userPath := "/api/v1/admin/users/" + itoa(uid)
 	mustJSON(t, admin, "PATCH", userPath, map[string]any{"node_ids": ids[:1]}, 200)
-	if res := owner.do("GET", sub+"/provider/group-"+itoa(id), nil, headers); res.Code != 404 {
-		t.Fatalf("授权降到一条后旧 provider 未下线：HTTP %d", res.Code)
+	if res := owner.do("GET", sub+"/group/group-"+itoa(id), nil, headers); res.Code != 404 {
+		t.Fatalf("授权降到一条后旧分组入口未下线：HTTP %d", res.Code)
 	}
 	if p = policy(); len(p.Groups) != 1 || p.Groups[0].Name != "我的组" {
 		t.Fatalf("撤权后应保留用户自己的组：%+v", p.Groups)
@@ -723,13 +725,15 @@ func TestProxyGroupEdgeInterval600sLazyAndNonEdge30s(t *testing.T) {
 		t.Fatalf("mihomo sub must not contain hidden probe group: %s", mihomoResp.Body.String())
 	}
 	var mihomoDoc struct {
-		Groups    []map[string]any `yaml:"proxy-groups"`
-		Providers map[string]struct {
-			Health map[string]any `yaml:"health-check"`
-		} `yaml:"proxy-providers"`
+		Proxies   []map[string]any          `yaml:"proxies"`
+		Groups    []map[string]any          `yaml:"proxy-groups"`
+		Providers map[string]map[string]any `yaml:"proxy-providers"`
 	}
 	if err := yaml.Unmarshal(mihomoResp.Body.Bytes(), &mihomoDoc); err != nil {
 		t.Fatal(err)
+	}
+	if len(mihomoDoc.Proxies) == 0 || len(mihomoDoc.Providers) != 0 {
+		t.Fatalf("expected inline proxies and no proxy-providers in mihomo sub: %s", mihomoResp.Body.String())
 	}
 	seenGroups := map[string]bool{}
 	for _, g := range mihomoDoc.Groups {
@@ -738,19 +742,14 @@ func TestProxyGroupEdgeInterval600sLazyAndNonEdge30s(t *testing.T) {
 			continue
 		}
 		seenGroups[name] = true
-		wantInterval, wantLazy := 30, false
+		wantInterval, wantLazy := 30, true
 		if name == "自动选择" || name == "优选测速组 · 自动选择" {
-			wantInterval, wantLazy = contracts.DefaultEdgeGroupIntervalSeconds, true
+			wantInterval = contracts.DefaultEdgeGroupIntervalSeconds
 		} else if name != "普通测速组 · 自动选择" {
 			t.Fatalf("unexpected url-test group %q", name)
 		}
 		if g["interval"] != wantInterval || g["lazy"] != wantLazy {
 			t.Fatalf("mihomo group %q interval=%v lazy=%v, want interval=%d lazy=%v", name, g["interval"], g["lazy"], wantInterval, wantLazy)
-		}
-		uses := g["use"].([]any)
-		hc := mihomoDoc.Providers[uses[0].(string)].Health
-		if hc["interval"] != wantInterval || hc["lazy"] != wantLazy {
-			t.Fatalf("mihomo provider %v health=%+v, want interval=%d lazy=%v", uses[0], hc, wantInterval, wantLazy)
 		}
 	}
 	if len(seenGroups) != 3 {
@@ -784,5 +783,40 @@ func TestProxyGroupEdgeInterval600sLazyAndNonEdge30s(t *testing.T) {
 		if sbIntervals[tag] != want {
 			t.Fatalf("singbox %q interval=%q want %q (all=%+v)", tag, sbIntervals[tag], want, sbIntervals)
 		}
+	}
+}
+
+func TestMigrateGroupInterval300Idempotent(t *testing.T) {
+	s, admin, g := setupGate(t)
+	ctx := t.Context()
+	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": g.id, "preset": "ss2022", "skip_probe": true}, 200)
+	nid := int(n["id"].(float64))
+	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "mig300@example.test", "password": "Mig300Password", "all_nodes": true}, 200)
+	uid := int(u["id"].(float64))
+	userRow := s.Store.Ent.User.GetX(ctx, uid)
+	pol := contracts.ProxyPolicy{
+		Version:  3,
+		Revision: 1,
+		Groups: []contracts.ProxyGroup{
+			{ID: 1, Name: "旧默认30", Kind: "url-test", Members: []string{"node:" + itoa(nid)}, IntervalSeconds: 30, ToleranceMS: 50},
+			{ID: 2, Name: "自定义60", Kind: "fallback", Members: []string{"node:" + itoa(nid)}, IntervalSeconds: 60, ToleranceMS: 50},
+		},
+	}
+	userRow.Update().SetProxyPolicy(policyMap(pol)).ExecX(ctx)
+	if err := s.migrateGroupInterval300(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	if after.Groups[0].IntervalSeconds != 300 || after.Groups[1].IntervalSeconds != 60 || after.Revision != 2 {
+		t.Fatalf("unexpected migrated policy: %+v", after)
+	}
+	after.Groups[0].IntervalSeconds = 30
+	s.Store.Ent.User.UpdateOneID(uid).SetProxyPolicy(policyMap(after)).ExecX(ctx)
+	if err := s.migrateGroupInterval300(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	if reloaded.Groups[0].IntervalSeconds != 30 {
+		t.Fatalf("migration was not idempotent: %+v", reloaded)
 	}
 }

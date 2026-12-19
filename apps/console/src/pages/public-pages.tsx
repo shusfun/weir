@@ -67,7 +67,7 @@ const blankStatusBoard: StatusBoardConfig = {
   gates: [],
 };
 const blank: PageData = { enabled: false, title: "", description: "", notice: "", notice_title: "", notice_type: "info", notice_dismissible: true, show_login: true, theme: "violet", show_share: false, cards: [], status_board: blankStatusBoard };
-const targets = [["clash", "Clash"], ["singbox", "sing-box"], ["surge", "Surge"], ["loon", "Loon"], ["quanx", "QuanX"], ["egern", "Egern"], ["base64", "Base64"]] as const;
+const targets = [["clash", "Clash"], ["singbox", "sing-box"], ["surge", "Surge"], ["loon", "Loon"], ["quanx", "QuanX"], ["egern", "Egern"], ["shadowrocket", "Shadowrocket"], ["base64", "Base64"]] as const;
 
 export function PublicPagesPage() {
   const [params, setParams] = useSearchParams();

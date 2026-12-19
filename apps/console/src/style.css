@@ -19,5 +19,74 @@
 @import "./styles/auth.css";
 @import "./styles/content.css";
 @import "./styles/guide.css";
- .auth-honeypot { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
- .human-verification { min-height: 76px; min-width: 0; --altcha-max-width: 100%; }
+.auth-honeypot { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.human-verification-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-9);
+  min-width: 0;
+  min-height: var(--weir-tab-height);
+  padding: var(--weir-gap-5) var(--weir-gap-13);
+  border: 1px solid var(--weir-input-line);
+  border-radius: var(--weir-radius);
+  corner-shape: squircle;
+  background: var(--weir-input);
+  color: var(--weir-ink-2);
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+}
+.human-verification-bar[data-state="verified"] {
+  color: var(--weir-ok-ink);
+}
+.human-verification-bar[data-state="error"] {
+  flex-wrap: wrap;
+  border-color: var(--weir-bad);
+  background: var(--weir-bad-soft);
+  color: var(--weir-bad-ink);
+}
+.human-verification-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.human-verification-spinner {
+  width: var(--weir-icon-sm);
+  height: var(--weir-icon-sm);
+  flex: 0 0 var(--weir-icon-sm);
+  border-radius: var(--weir-radius-full);
+  border: 1px solid var(--weir-line);
+  border-top-color: var(--weir-accent);
+  animation: human-verification-spin 900ms linear infinite;
+}
+.human-verification-altcha-host {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.human-verification-external {
+  min-width: 0;
+}
+@keyframes human-verification-spin {
+  to { transform: rotate(360deg); }
+}
+[data-motion="lite"] .human-verification-spinner {
+  animation: none;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-color: var(--weir-accent);
+  background: var(--weir-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .human-verification-spinner {
+    animation: none;
+    width: 7px;
+    height: 7px;
+    flex: 0 0 7px;
+    border-color: var(--weir-accent);
+    background: var(--weir-accent);
+  }
+}

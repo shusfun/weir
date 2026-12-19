@@ -87,7 +87,7 @@
     "url": "https://apps.apple.com/us/app/shadowrocket/id932747118",
     "repo": "",
     "icon": "phone",
-    "format": "base64",
+    "format": "shadowrocket",
     "import": "copy",
     "enabled": true
   },

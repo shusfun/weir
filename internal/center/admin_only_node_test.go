@@ -169,8 +169,7 @@ func TestAdminOnlyNodeIsolationLifecycle(t *testing.T) {
 	assertSubContains := func(token string, wantPresent, wantAbsent []string) {
 		t.Helper()
 		for _, path := range []string{
-			"/sub/" + token + "/provider/single",
-			"/sub/" + token + "/provider/auto",
+			"/sub/" + token + "?target=clash",
 			"/sub/" + token + "?target=singbox",
 		} {
 			resp := admin.do("GET", path, nil, nil)
@@ -286,8 +285,7 @@ func TestAdminOnlyNodeIsolationLifecycle(t *testing.T) {
 	}
 	for _, tok := range []string{uAllLink.Token, uDirectLink.Token} {
 		for _, path := range []string{
-			"/sub/" + tok + "/provider/single",
-			"/sub/" + tok + "/provider/auto",
+			"/sub/" + tok + "?target=clash",
 			"/sub/" + tok + "?target=singbox",
 		} {
 			respAfter := admin.do("GET", path, nil, nil)

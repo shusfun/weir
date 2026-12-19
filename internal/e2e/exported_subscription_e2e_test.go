@@ -53,18 +53,18 @@ func TestExportedSubscriptionRealClients(t *testing.T) {
 	if json.Unmarshal(raw, &sb) != nil {
 		t.Fatal("invalid sing-box export")
 	}
-	var provider struct {
+	var clashDoc struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
-	if yaml.Unmarshal(mustRead(t, filepath.Join(dir, "clash-nodes.yaml")), &provider) != nil {
-		t.Fatal("invalid Clash provider export")
+	if yaml.Unmarshal(mustRead(t, filepath.Join(dir, "clash-explicit.txt")), &clashDoc) != nil {
+		t.Fatal("invalid Clash export")
 	}
 	for _, core := range []string{"mihomo", "sing-box"} {
 		t.Run(core, func(t *testing.T) {
 			bin := os.Getenv("WEIR_E2E_MIHOMO")
 			name := "clash-explicit.txt"
 			args := []string{"-t", "-d", dir, "-f", filepath.Join(dir, name)}
-			nodes := provider.Proxies
+			nodes := clashDoc.Proxies
 			if core == "sing-box" {
 				bin = os.Getenv("WEIR_E2E_SINGBOX")
 				name = "singbox-explicit.txt"
@@ -237,7 +237,6 @@ func seedExportedSubscriptionFixture(t *testing.T) (string, string, string, *x50
 	for filename, suffix := range map[string]string{
 		"singbox-explicit.txt": "?target=sing-box",
 		"clash-explicit.txt":   "?target=clash",
-		"clash-nodes.yaml":     "/provider/single",
 	} {
 		response, err := e.admin.Get(e.url + basePath + suffix)
 		if err != nil {

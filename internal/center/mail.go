@@ -338,6 +338,9 @@ func (s *Server) resetPassword(c *gin.Context) {
 		return
 	}
 	s.dropSessions(ctx, u.ID)
+	if err := s.Store.KV.Del(ctx, failedLoginAccountKey(u.Email)); err != nil {
+		slog.WarnContext(ctx, "clear failed login account counter failed", "user_id", u.ID, "error", err)
+	}
 	_, _ = s.Store.Ent.Audit.Create().SetActor(u.ID).SetAction("auth.reset").SetTarget("user:" + strconv.Itoa(u.ID)).SetResult("ok").SetIP(c.ClientIP()).SetDetail(traceDetail(c)).Save(ctx)
 	c.JSON(200, gin.H{"reset": true})
 }

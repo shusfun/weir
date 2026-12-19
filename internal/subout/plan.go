@@ -18,7 +18,7 @@ type Plan struct {
 	Rules                  []Rule
 	TestURL                string
 	IntervalSec            int
-	Providers              func(key string) string
+	GroupURL               func(key string) string
 	ManagedURL             string
 	UpdateSec              int
 	Custom                 []Rule
@@ -31,7 +31,6 @@ const GroupAuto = "自动选择"
 const GroupProxy = "PROXY"
 const SingleProvider = "single"
 const AutoProvider = "auto"
-const AllProvider = "all"
 
 // SubscriptionProbeURL requires an authenticated HTTPS response from the probe target.
 const SubscriptionProbeURL = "https://www.gstatic.com/generate_204"

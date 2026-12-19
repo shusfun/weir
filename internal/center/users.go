@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"net"
 	"net/netip"
@@ -433,6 +434,11 @@ func (s *Server) updateUser(c *gin.Context) {
 	}
 	if (req.Enabled != nil && !*req.Enabled) || req.Password != "" {
 		s.dropSessions(ctx, u.ID)
+	}
+	if req.Password != "" {
+		if err := s.Store.KV.Del(ctx, failedLoginAccountKey(u.Email)); err != nil {
+			slog.WarnContext(ctx, "clear failed login account counter failed", "user_id", u.ID, "error", err)
+		}
 	}
 	if err = s.SyncUser(ctx, u.ID); err != nil {
 		failInternal(c, 500, "sync_failed", err)

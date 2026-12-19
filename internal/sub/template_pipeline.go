@@ -49,6 +49,11 @@ func objs(list []*js.Object) *js.Array {
 	return a
 }
 
+// BuildIniTemplateModel 从 INI 模板与节点列表构建经智能优化的统一模板模型。
+func BuildIniTemplateModel(templateText any, options *js.Object) *js.Object {
+	return buildIniModel(templateText, options)
+}
+
 // RenderClashFromIniTemplate 对应 renderClashFromIniTemplate。
 func RenderClashFromIniTemplate(templateText any, options *js.Object) (string, error) {
 	return RenderClashFromTemplateModel(buildIniModel(templateText, options))

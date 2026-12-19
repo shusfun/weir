@@ -858,6 +858,31 @@ func (s *Server) writeGroup(c *gin.Context, p *ent.SubProfile, forced string) {
 	meta := brand.forSubscription(p.Name)
 	options := s.renderOptions(p, g, ua, c.Request.URL.RawQuery, managed)
 	options.FileName = meta.ImportName
+	if groupName := strings.TrimSpace(c.Query("group")); groupName != "" &&
+		strings.EqualFold(strings.TrimSpace(c.Query("target")), "base64") &&
+		(forced == "" || strings.EqualFold(forced, "shadowrocket")) {
+		c.Header("Cache-Control", "no-store")
+		if options.Engine == "external" {
+			runErr = errors.New("external_conversion_removed")
+			failure(c, 422, "format_conversion_failed")
+			return
+		}
+		body, ct, err := subgroup.RenderGroupNodes(list, groupName, options, tpl)
+		if err == nil && len(body) > maxSubscriptionOutputBytes {
+			body, err = nil, errors.New("profile_output_too_large")
+		}
+		if err != nil {
+			runErr = err
+			if errors.Is(err, subgroup.ErrGroupNotFound) {
+				failure(c, 404, "group_not_found")
+				return
+			}
+			failure(c, 422, "format_conversion_failed")
+			return
+		}
+		runErr = writeSubscriptionBody(c, ctx, p.ID, ct, body)
+		return
+	}
 	body, ct, err := s.renderGroup(ctx, p, list, target, options, tpl)
 	if err != nil {
 		runErr = err

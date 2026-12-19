@@ -33,7 +33,12 @@ export function SubscriptionGuide({ items }: { items: GuideSubscription[] }) {
       {client && <small>{client.name} · {client.platforms}</small>}
       {client?.target === "clash" && (
         <Notice tone="info">
-          FlClash 提示：FlClash 默认每 1440 分钟（24 小时）更新主配置并忽略 <code>Profile-Update-Interval</code>，节点列表会经 30 分钟 provider 自动刷新；如需更频繁同步规则与分组，可在客户端手动调小更新间隔。
+          Clash / Mihomo 订阅为完整内联配置；FlClash 默认每 1440 分钟（24 小时）更新主配置并忽略 <code>Profile-Update-Interval</code>，可在客户端手动调小更新间隔。
+        </Notice>
+      )}
+      {client?.target === "shadowrocket" && (
+        <Notice tone="info">
+          Shadowrocket 配置模式会自动导入完整代理分组与分流规则，并按分组自动更新节点。
         </Notice>
       )}
     </div>

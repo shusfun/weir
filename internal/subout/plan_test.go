@@ -26,7 +26,7 @@ func TestPlanLayout(t *testing.T) {
 	if len(l.Groups) != 4 || l.Groups[0].Name != "PROXY" || l.Groups[0].Kind != "select" || !reflect.DeepEqual(l.Groups[0].Members, []string{"自动选择", "主备", "HK"}) {
 		t.Fatalf("布局=%+v", l.Groups)
 	}
-	if !reflect.DeepEqual(l.Groups[1].Members, []string{"HK", "US"}) || !l.Groups[1].Hidden || l.Groups[1].IntervalSec != 30 || l.Groups[1].ToleranceMS != 50 {
+	if !reflect.DeepEqual(l.Groups[1].Members, []string{"HK", "US"}) || !l.Groups[1].Hidden || l.Groups[1].IntervalSec != contracts.DefaultGroupIntervalSeconds || l.Groups[1].ToleranceMS != 50 {
 		t.Fatalf("自动选择=%+v", l.Groups[1])
 	}
 	if l.Groups[2].Hidden || l.Groups[2].Kind != "select" || !reflect.DeepEqual(l.Groups[2].MemberRefs, []string{"group:1:auto", "chain:2", "node:3"}) {
@@ -82,7 +82,7 @@ func TestManualGroupVisibleInFormats(t *testing.T) {
 			}
 			items[1].Link = strings.Replace(items[1].Link, "#JP", "#美东", 1)
 			items[2].Link = strings.Replace(items[2].Link, "#US", "#美东", 1)
-			for _, target := range []string{"clash", "mihomo", "singbox", "surge", "loon", "quanx", "egern"} {
+			for _, target := range []string{"clash", "mihomo", "singbox", "shadowrocket", "surge", "loon", "quanx", "egern"} {
 				t.Run(target, func(t *testing.T) {
 					body, _, err := RenderPlan(items, target, p)
 					if err != nil || !strings.Contains(string(body), "手动") {
@@ -159,13 +159,9 @@ func TestManualGroupVisibleInFormats(t *testing.T) {
 					}
 				})
 			}
-			provider, err := ClashProvider(items, p, "group-1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got map[string][]map[string]any
-			if err := yaml.Unmarshal(provider, &got); err != nil || len(got["proxies"]) != 2 || got["proxies"][0]["name"] == got["proxies"][1]["name"] {
-				t.Fatalf("同名成员 provider 不完整：%s %v", provider, err)
+			groupB64, count, err := GroupBase64Detailed(items, p, "group-1")
+			if err != nil || count != 2 || len(groupB64) == 0 {
+				t.Fatalf("同名成员 group base64 不完整：count=%d err=%v", count, err)
 			}
 		})
 	}
@@ -241,7 +237,7 @@ func TestHiddenLinesRestorePreference(t *testing.T) {
 }
 func TestRenderPlanFormats(t *testing.T) {
 	p, items := testPlan()
-	for _, target := range []string{"clash", "mihomo", "singbox", "surge", "loon", "quanx", "egern", "base64"} {
+	for _, target := range []string{"clash", "mihomo", "singbox", "shadowrocket", "surge", "loon", "quanx", "egern", "base64"} {
 		t.Run(target, func(t *testing.T) {
 			b, _, err := RenderPlan(items, target, p)
 			if err != nil {
@@ -251,12 +247,29 @@ func TestRenderPlanFormats(t *testing.T) {
 			switch target {
 			case "clash", "mihomo":
 				var v map[string]any
-				if yaml.Unmarshal(b, &v) != nil || !strings.Contains(text, "hidden: true") || !strings.Contains(text, "MATCH,PROXY") {
+				if yaml.Unmarshal(b, &v) != nil || !strings.Contains(text, "hidden: true") || !strings.Contains(text, "MATCH,PROXY") || strings.Contains(text, "proxy-providers:") {
 					t.Fatal(text)
 				}
 			case "singbox":
-				var v map[string]any
-				if json.Unmarshal(b, &v) != nil || !strings.Contains(text, "geoip-cn") || strings.Contains(text, `"type": "fallback"`) {
+				var v struct {
+					Route struct {
+						RuleSet []struct {
+							Type  string `json:"type"`
+							Tag   string `json:"tag"`
+							Rules []struct {
+								IPCIDR []string `json:"ip_cidr"`
+							} `json:"rules"`
+						} `json:"rule_set"`
+					} `json:"route"`
+				}
+				if json.Unmarshal(b, &v) != nil || !strings.Contains(text, "geoip-cn") || strings.Contains(text, `"type": "fallback"`) || strings.Contains(text, "download_detour") || strings.Contains(text, "raw.githubusercontent.com") {
+					t.Fatal(text)
+				}
+				if len(v.Route.RuleSet) != 1 || v.Route.RuleSet[0].Type != "inline" || v.Route.RuleSet[0].Tag != "geoip-cn" || len(v.Route.RuleSet[0].Rules) != 1 || len(v.Route.RuleSet[0].Rules[0].IPCIDR) <= 7000 {
+					t.Fatalf("expected inline geoip-cn with >7000 CIDRs, got %+v", v.Route.RuleSet)
+				}
+			case "shadowrocket":
+				if !strings.Contains(text, "[General]") || !strings.Contains(text, "bypass-system = true") || !strings.Contains(text, "[Proxy Group]") || !strings.Contains(text, "主备 · 主备切换 = fallback") || !strings.Contains(text, "timeout=5") || !strings.Contains(text, "[Rule]") || !strings.Contains(text, "FINAL, PROXY") {
 					t.Fatal(text)
 				}
 			case "surge":
@@ -295,35 +308,58 @@ func TestRenderPlanFormats(t *testing.T) {
 		}
 	}
 }
-func TestClashProviders(t *testing.T) {
+func TestShadowrocketConfAndGroupBase64(t *testing.T) {
 	p, items := testPlan()
-	p.Providers = func(key string) string { return "https://center.example/sub/token/provider/" + key }
-	b, _, err := RenderPlan(items, "mihomo", p)
+	p.GroupURL = func(key string) string { return "https://center.example/sub/token/group/" + key }
+	b, ct, err := RenderPlan(items, "shadowrocket", p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"p-auto", "p-single", "p-group-1"} {
-		if !strings.Contains(string(b), key) {
-			t.Fatal("provider不稳定", key)
+	if ct != "text/plain; charset=utf-8" {
+		t.Fatalf("content-type = %q", ct)
+	}
+	text := string(b)
+	for _, want := range []string{
+		"bypass-system = true",
+		"policy-path=https://center.example/sub/token/group/single",
+		"policy-path=https://center.example/sub/token/group/auto",
+		"policy-path=https://center.example/sub/token/group/group-1",
+		"interval=300, timeout=5, tolerance=50",
+		"interval=60, timeout=5",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("shadowrocket conf missing %q:\n%s", want, text)
 		}
 	}
 	for _, tt := range []struct {
 		key   string
 		count int
 	}{{"auto", 2}, {"single", 1}, {"group-1", 2}} {
-		b, err := ClashProvider(items, p, tt.key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var v struct {
-			Proxies []map[string]any `yaml:"proxies"`
-		}
-		if yaml.Unmarshal(b, &v) != nil || len(v.Proxies) != tt.count {
-			t.Fatal(tt.key, string(b))
+		gb, count, err := GroupBase64Detailed(items, p, tt.key)
+		if err != nil || count != tt.count || len(gb) == 0 {
+			t.Fatalf("group %s: count=%d err=%v body=%s", tt.key, count, err, gb)
 		}
 	}
-	if _, err = ClashProvider(items, p, "group-999"); err == nil {
-		t.Fatal("不存在的provider不能输出凭据")
+	if _, _, err = GroupBase64Detailed(items, p, "group-999"); err == nil {
+		t.Fatal("不存在的分组不能输出凭据")
+	}
+	if got := TargetForUA("Shadowrocket/2.2.50 (iPhone; iOS 18.0)"); got != "shadowrocket" {
+		t.Fatalf("TargetForUA(Shadowrocket) = %q", got)
+	}
+}
+
+func TestNoCompatibleNodesListsExcludedProtocols(t *testing.T) {
+	items := []Item{
+		{Link: "vless://03618a13-809f-4cbe-9a75-521f2e0b32a9@203.0.113.1:443?security=reality&pbk=key&sid=abcd#v1", Ref: "node:1"},
+		{Link: "hysteria2://secret@203.0.113.2:443?sni=hy2.example.test#h1", Ref: "node:2"},
+	}
+	_, _, _, err := RenderPlanDetailed(items, "quanx", &Plan{})
+	if err == nil {
+		t.Fatal("expected error for quanx with incompatible protocols")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "no compatible nodes for quanx") || !strings.Contains(msg, "hysteria2") || !strings.Contains(msg, "vless") {
+		t.Fatalf("expected excluded protocol summary, got %q", msg)
 	}
 }
 func TestPlanMatch(t *testing.T) {

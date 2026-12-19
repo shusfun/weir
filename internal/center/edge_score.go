@@ -183,13 +183,13 @@ func (s *Server) lookupBucketInMemory(rawIP string) string {
 }
 
 func (s *Server) resolveSubscriptionBucket(l *ent.Link, clientIP string) string {
+	if b := s.lookupBucketInMemory(clientIP); strings.HasPrefix(b, "cn:") {
+		return b
+	}
 	if l != nil {
 		if b := strings.TrimSpace(l.LastBucketID); b != "" && b != netbucket.BucketUnknown {
 			return b
 		}
-	}
-	if b := s.lookupBucketInMemory(clientIP); b != "" && b != netbucket.BucketUnknown {
-		return b
 	}
 	return netbucket.BucketGlobal
 }

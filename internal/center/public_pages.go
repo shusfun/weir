@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -205,7 +206,7 @@ func (s *Server) savePage(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	for _, card := range d.Cards {
-		if _, err := s.Store.Ent.SubProfile.Get(ctx, card.ProfileID); err != nil || !catalogChoice(card.Target, "clash", "singbox", "surge", "loon", "quanx", "egern", "base64") || !validText(card.Title, 100) {
+		if _, err := s.Store.Ent.SubProfile.Get(ctx, card.ProfileID); err != nil || !slices.Contains(contracts.SubscriptionFormats, card.Target) || !validText(card.Title, 100) {
 			failure(c, 400, "invalid_page_card")
 			return
 		}

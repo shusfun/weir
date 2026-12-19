@@ -239,21 +239,18 @@ func TestNodeWizardUsersLinksChainsAndSubscription(t *testing.T) {
 	if !foundHy2URI {
 		t.Fatalf("hysteria2 uri not found in base64 subscription: %v", uris)
 	}
-	// Clash：分组与规则在整份配置里，节点放在 proxy-providers（按类型各一份、自动选择一份），按代理页的间隔刷新。
-	if w = admin.do("GET", "/sub/"+token, nil, map[string]string{"User-Agent": "clash.meta/1.19"}); w.Code != 200 || !strings.Contains(w.Body.String(), "proxy-providers:") || !strings.Contains(w.Body.String(), "/sub/"+token+"/provider/auto") {
+	// Clash：内联 proxies 与分组规则都在整份配置里，不再使用 proxy-providers。
+	if w = admin.do("GET", "/sub/"+token, nil, map[string]string{"User-Agent": "clash.meta/1.19"}); w.Code != 200 || !strings.Contains(w.Body.String(), "proxies:") || strings.Contains(w.Body.String(), "proxy-providers:") {
 		t.Fatalf("clash sub = %d %s", w.Code, w.Body.String())
 	}
-	if w = admin.do("GET", "/sub/"+token+"/provider/auto", nil, map[string]string{"User-Agent": "clash.meta/1.19"}); w.Code != 200 || !strings.Contains(w.Body.String(), "proxies:") {
-		t.Fatalf("clash provider = %d %s", w.Code, w.Body.String())
-	}
-	var clashProvider struct {
+	var clashDoc struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
-	if err := yaml.Unmarshal(w.Body.Bytes(), &clashProvider); err != nil {
-		t.Fatalf("unmarshal clash provider: %v", err)
+	if err := yaml.Unmarshal(w.Body.Bytes(), &clashDoc); err != nil {
+		t.Fatalf("unmarshal clash sub: %v", err)
 	}
 	foundHy2Clash := false
-	for _, px := range clashProvider.Proxies {
+	for _, px := range clashDoc.Proxies {
 		if px["type"] == "hysteria2" {
 			foundHy2Clash = true
 			if px["fingerprint"] != wantHy2Pin {
@@ -262,10 +259,10 @@ func TestNodeWizardUsersLinksChainsAndSubscription(t *testing.T) {
 		}
 	}
 	if !foundHy2Clash {
-		t.Fatalf("clash provider missing hysteria2 proxy: %+v", clashProvider.Proxies)
+		t.Fatalf("clash sub missing hysteria2 proxy: %+v", clashDoc.Proxies)
 	}
-	if w = admin.do("GET", "/sub/"+token+"/provider/no-such-type", nil, nil); w.Code != 404 {
-		t.Fatalf("unknown provider = %d", w.Code)
+	if w = admin.do("GET", "/sub/"+token+"/group/no-such-type", nil, nil); w.Code != 404 {
+		t.Fatalf("unknown group = %d", w.Code)
 	}
 	if w = admin.do("GET", "/sub/"+token, nil, map[string]string{"User-Agent": "SFA/1.12"}); w.Code != 200 || !strings.Contains(w.Body.String(), `"outbounds"`) {
 		t.Fatalf("sing-box sub = %d %s", w.Code, w.Body.String())
