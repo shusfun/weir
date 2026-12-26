@@ -327,8 +327,11 @@ def _line_has_local_user_path(line):
 
 def check_content(files, deny=None):
     findings = []
-    exempt_paths = deny["exempt_paths"] if deny else ()
-    ipv4_allow = deny["ipv4_allow"] if deny else ()
+    # Data-file exemptions and fixture IPv4 allowances hold no secrets, so they live in the public
+    # policy: the public release check runs without the private deny list and must see them too.
+    rules = policy()
+    exempt_paths = tuple(rules.get("content_exempt_paths", ())) + (deny["exempt_paths"] if deny else ())
+    ipv4_allow = tuple((rule, tuple(ipaddress.IPv4Network(n, strict=False) for n in nets)) for rule, nets in rules.get("content_ipv4_allow", {}).items()) + (deny["ipv4_allow"] if deny else ())
     literals = deny["literals"] if deny else ()
     patterns = deny["patterns"] if deny else ()
     for name in sorted(files):

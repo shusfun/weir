@@ -4,5 +4,18 @@
   "github": [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/sing-box.yml", ".github/release-notes/*"],
   "private_paths": ["docs/decisions.html", "docs/design.html", "docs/implementation.html", "docs/evidence", "apps/console/scan", ".github/workflows/export-public.yml", ".github/release-notes/v0.1.48.md"],
   "private_directories": [".agents", ".claude", ".codex", ".freebuff", "private", "node_modules", "__pycache__", ".cache", "dist", "coverage"],
-  "private_names": ["AGENTS.md", "CLAUDE.md"]
+  "private_names": ["AGENTS.md", "CLAUDE.md"],
+  "content_exempt_paths": ["deploy/public-export.json", "internal/subout/data/", "internal/accountsecurity/data/", "third_party/subscription-reference/"],
+  "content_ipv4_allow": {
+    "internal/netbucket/netbucket_test.go": ["0.0.0.0/0"],
+    "internal/center/bg_lifecycle_continuation_repro_test.go": ["113.108.0.0/16"],
+    "internal/center/bucket_resolve_test.go": ["113.108.0.0/16"],
+    "internal/center/edge_score_test.go": ["113.108.0.0/16", "198.51.101.0/24"],
+    "internal/center/edge_v0148_test.go": ["113.108.0.0/16"],
+    "internal/center/proxy_policy.go": ["91.108.0.0/16", "149.154.160.0/20"],
+    "internal/kernelconf/driver_range_test.go": ["25.0.0.0/8", "26.0.0.0/8"],
+    "internal/kernels/driver_range_test.go": ["25.0.0.0/8", "26.0.0.0/8"],
+    "internal/e2e/wizard_e2e_test.go": ["11.0.0.1/32"],
+    "internal/sub/render_test.go": ["28.0.0.1/32"]
+  }
 }
