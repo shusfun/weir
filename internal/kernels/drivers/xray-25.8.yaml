@@ -1,0 +1,12 @@
+# Xray 25.8.29 起：包含上游提交 93598441（feat(api): update timestamp for existing IPs in AddIP instead of skipping, #4989）。
+# 经 GitHub Releases 核实：v25.8.3 早于该提交（behind=3），v25.8.29 为首个包含该提交的 release tag（prerelease，ahead=39），v25.9.5 为首个 stable tag。
+kernel: xray
+name: xray-25.8
+extends: xray-1.8
+min_version: 25.8.29
+max_version: 26.3.27
+notes: 25.8.29 起包含 lastSeen 刷新修复（#4989），开启 statsUserOnline。
+templates:
+  policy:
+    levels: {"0": {statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true}}
+    system: {statsInboundUplink: true, statsInboundDownlink: true, statsOutboundUplink: true, statsOutboundDownlink: true}

@@ -1,0 +1,1 @@
+function p(o){return[["proxy","走 PROXY"],["auto","自动选择"],["direct","直连"],...o.groups.map(r=>["group:"+r.group.id,r.group.name])]}function n(o,r=""){var e;const u=(e=/\/admin\/users\/(\d+)/.exec(o))==null?void 0:e[1];return"/proxy"+r+(u?"?user="+u:"")}export{p as a,n as p};

@@ -1,0 +1,40 @@
+name: weir-local-test
+# Explicit benchmark-only subnet avoids exhausting Docker Desktop's default
+# pools when unrelated workspaces keep their own networks. Override if needed.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${WEIR_TEST_SUBNET:-198.18.191.0/28}
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: "no"
+    mem_limit: 3g
+    # 中心测试启用 t.Parallel()（540+ 并行用例），每实例独立库且 pool/lock_pool 上限为 4+4=8；
+    # 考虑 24-32 核并行度、部分用例同时创建 2-3 个服务实例及管理/系统保留连接，取 max_connections=500，
+    # max_locks_per_transaction=128 应对并行 Atlas 迁移的 DDL 锁表压力。
+    command:
+      - postgres
+      - -c
+      - max_connections=500
+      - -c
+      - max_locks_per_transaction=128
+    environment:
+      POSTGRES_DB: weir
+      POSTGRES_USER: weir
+      POSTGRES_PASSWORD: local-test-only
+    ports: ["127.0.0.1:25432:5432"]
+    tmpfs: ["/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weir -d weir"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  redis:
+    image: redis:8-alpine
+    restart: "no"
+    mem_limit: 512m
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--aclfile", "/etc/redis/test.acl"]
+    volumes: ["./test-redis.acl:/etc/redis/test.acl:ro"]
+    ports: ["127.0.0.1:26379:6379"]

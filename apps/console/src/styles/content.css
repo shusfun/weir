@@ -1,0 +1,107 @@
+/* 公告、富文本、留言、命令面板与任务托盘。 */
+.global-announcement { margin-bottom: var(--weir-space-1); }
+/* --notice-accent 驱动边框与图标；文字与链接用 --notice-ink，避免浅底上的亮绿 / 橙字对比不足；不用左侧色条 */
+.published-announcement { --notice-accent: var(--public-accent, var(--weir-info)); --notice-border: var(--weir-line-soft); --notice-ink: var(--public-accent, var(--weir-ink)); --notice-soft: var(--public-soft, var(--weir-panel)); border: 1px solid var(--notice-border); background: var(--notice-soft); }
+.published-announcement .published-section-title { display: flex; align-items: center; gap: var(--weir-space-2); color: var(--notice-ink); }
+.published-announcement h2 { font-size: var(--weir-text-heading); line-height: var(--weir-leading-heading); margin: 0; }
+.published-announcement[data-notice-type="success"] { --notice-accent: var(--weir-ok); --notice-border: var(--weir-ok); --notice-ink: var(--weir-ok-ink); --notice-soft: var(--weir-ok-soft); }
+.published-announcement[data-notice-type="warning"] { --notice-accent: var(--weir-warn); --notice-border: var(--weir-warn); --notice-ink: var(--weir-warn-ink); --notice-soft: var(--weir-warn-soft); }
+.published-announcement[data-notice-type="error"] { --notice-accent: var(--weir-bad); --notice-border: var(--weir-bad); --notice-ink: var(--weir-bad-ink); --notice-soft: var(--weir-bad-soft); }
+/* 公告正文：字号与行高成对给出，不继承卡片或 p 的行高 */
+.published-notice-content { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--weir-text-body); line-height: var(--weir-leading-body); }
+.announcement-preview { padding: var(--weir-space-3); border-radius: var(--weir-radius-card); border: 1px dashed var(--weir-line-opaque); }
+.announcement-preview .published-announcement { margin-top: var(--weir-space-2); }
+.announcement-editor fieldset { min-width: 0; padding: var(--weir-space-4); border-radius: var(--weir-radius-card); border: 1px solid var(--weir-line); }
+.notice-rich-content { white-space: normal; overflow-wrap: anywhere; }
+.notice-rich-content p { margin: var(--weir-space-2) 0; font-size: inherit; line-height: inherit; }
+.notice-rich-content ul { list-style: disc; padding-left: var(--weir-space-6); }
+.notice-rich-content a { color: var(--notice-ink, var(--weir-accent-text)); text-decoration: underline; text-underline-offset: 3px; transition: opacity var(--weir-fast) var(--weir-ease); }
+/* 文字链接按下变淡（iOS 的文字按钮），与 ObjectLink 一致 */
+.notice-rich-content a:active { opacity: 0.6; transition-duration: var(--weir-press); }
+.notice-rich-content code { padding: 0 var(--weir-space-1); border-radius: var(--weir-radius-xs); background: var(--weir-fill-3); }
+
+.command-search { display: flex; align-items: center; gap: var(--weir-space-3); padding: var(--weir-space-2) var(--weir-space-4); border-bottom: 1px solid var(--weir-line); }
+.command-search > svg { color: var(--weir-ink-3); }
+/* 搜索框不画边框；键盘焦点环由组件库给出（主色 2px），间距收窄到 1px 免得被弹窗裁掉 */
+.command-search input { flex: 1; min-height: var(--weir-tap); border: 0; border-radius: var(--weir-radius-xs); background: transparent; font-size: var(--weir-text-control); line-height: var(--weir-leading-control); color: var(--weir-ink); }
+.command-search input:focus-visible { outline-offset: 1px; }
+.command-list-scroll { max-height: min(52vh, 421px); }
+.command-list { padding: var(--weir-space-2); margin: 0; list-style: none; }
+.command-group { padding: var(--weir-space-2) var(--weir-space-3) var(--weir-space-1); }
+/* 结果项按菜单项处理：桌面 37 高、触屏 45；按下缩放并叠填充（同 .weir-press） */
+.command-item { display: flex; align-items: center; gap: var(--weir-space-3); min-height: 37px; padding: 0 var(--weir-space-3); border-radius: var(--weir-radius-sm); cursor: pointer; font-size: var(--weir-text-body); line-height: var(--weir-leading-body); color: var(--weir-ink-2); transition: scale var(--weir-spring-dur) var(--weir-spring), background-color var(--weir-fast) var(--weir-ease), color var(--weir-fast) var(--weir-ease); }
+.command-item:active { scale: var(--weir-press-scale); background-color: var(--weir-fill-2); transition-duration: var(--weir-press); transition-timing-function: var(--weir-ease); }
+@media (pointer: coarse), (max-width: 767.98px) {
+  .command-search input { min-height: var(--weir-tap-touch); }
+  .command-item { min-height: var(--weir-tap-touch); }
+}
+.command-item svg { width: 17px; height: 17px; flex-shrink: 0; color: var(--weir-ink-3); }
+.command-item small { margin-left: auto; max-width: 45%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--weir-mono); font-size: var(--weir-text-fine); line-height: var(--weir-leading-fine); }
+.command-item[aria-selected="true"] { color: var(--weir-accent-soft-ink); background: var(--weir-accent-soft); }
+.command-item[aria-selected="true"] svg { color: var(--weir-accent-text); }
+.command-foot { display: flex; align-items: center; gap: var(--weir-space-4); padding: var(--weir-space-2) var(--weir-space-4); font-size: var(--weir-text-fine); line-height: var(--weir-leading-fine); color: var(--weir-ink-3); border-top: 1px solid var(--weir-line); }
+.command-foot span { display: inline-flex; align-items: center; gap: var(--weir-space-1); }
+
+.tray-head { display: flex; align-items: center; justify-content: space-between; gap: var(--weir-space-3); padding: var(--weir-space-3) var(--weir-space-4); border-bottom: 1px solid var(--weir-line-soft); }
+.tray-head strong { font-size: var(--weir-text-body); line-height: var(--weir-leading-body); }
+.tray-list { padding: var(--weir-space-1) var(--weir-space-2); }
+.tray-item { display: flex; align-items: center; gap: var(--weir-space-3); min-height: var(--weir-tap-touch); padding: var(--weir-space-2); border-radius: var(--weir-radius-sm); text-decoration: none; color: inherit; transition: scale var(--weir-spring-dur) var(--weir-spring), background-color var(--weir-fast) var(--weir-ease); }
+@media (hover: hover) { .tray-item:hover { background: var(--weir-fill-4); } }
+.tray-item:active { scale: var(--weir-press-scale); background: var(--weir-fill-2); transition-duration: var(--weir-press); }
+.tray-item > div { flex: 1; min-width: 0; }
+.tray-item strong { display: block; font-size: var(--weir-text-body); line-height: var(--weir-leading-body); font-weight: var(--weir-weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tray-item small { display: block; font-size: var(--weir-text-fine); line-height: var(--weir-leading-fine); }
+.tray-foot { padding: var(--weir-space-1) var(--weir-space-2); border-top: 1px solid var(--weir-line-soft); }
+.tray-foot a { display: flex; align-items: center; justify-content: center; min-height: var(--weir-tap-touch); border-radius: var(--weir-radius-sm); font-size: var(--weir-text-body); line-height: var(--weir-leading-body); color: var(--weir-accent-text); text-decoration: none; transition: scale var(--weir-spring-dur) var(--weir-spring), background-color var(--weir-fast) var(--weir-ease); }
+.tray-foot a:active { scale: var(--weir-press-scale); background: var(--weir-fill-2); transition-duration: var(--weir-press); }
+
+
+.public-guestbook, .guestbook-manager { min-width: 0; }
+
+/* 手机预览与左侧页面卡片并排（左窄卡列 + 右预览舞台）；桌面宽预览占整行。 */
+.public-page-board { display: grid; align-items: start; gap: var(--weir-space-5); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1025px) {
+  .public-page-board[data-device="phone"] { grid-template-columns: minmax(321px, 421px) minmax(0, 1fr); }
+}
+
+.weir-user-traffic-aside { display: flex; justify-content: end; width: 100%; }
+
+.subscription-guide { display: grid; min-width: 0; gap: var(--weir-gap-29); margin-block: var(--weir-gap-33); }
+.subscription-guide > div:first-child > h2 { margin: 0; font-size: var(--weir-text-title1); line-height: var(--weir-leading-title1); }
+.subscription-guide-eyebrow { margin: 0 0 var(--weir-gap-9); color: var(--weir-accent-text); font-size: var(--weir-text-meta); }
+.subscription-guide-lead { margin: var(--weir-gap-13) 0 0; color: var(--weir-ink-2); }
+.subscription-guide-devices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--weir-gap-13); }
+.subscription-guide-devices button { align-items: start; text-align: start; }
+.subscription-guide-devices small, .subscription-guide-clients > small { color: var(--weir-ink-3); overflow-wrap: anywhere; }
+.subscription-guide-clients, .subscription-guide-results, .subscription-guide-result { display: grid; min-width: 0; gap: var(--weir-gap-17); }
+.subscription-guide-clients [data-slot="segmented"] { flex-wrap: wrap; justify-content: start; max-width: 100%; }
+.subscription-guide-actions { display: flex; flex-wrap: wrap; gap: var(--weir-gap-9); }
+.subscription-guide-qr { display: grid; justify-content: center; padding: var(--weir-gap-17); }
+.subscription-guide-qr svg { max-width: 100%; height: auto; background: var(--weir-qr-paper); padding: var(--weir-gap-13); box-sizing: content-box; }
+@media (max-width: 541px) {
+  .subscription-guide-devices { grid-template-columns: minmax(0, 1fr); gap: var(--weir-gap-9); }
+  .subscription-guide-devices button { padding: var(--weir-gap-13); }
+}
+
+.weir-user-detail-columns { display: grid; gap: var(--weir-gap-29); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1025px) {
+ .weir-user-detail-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 0.61fr); grid-template-rows: auto auto; }
+ .weir-user-detail-columns > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; gap: 0; align-content: start; }
+ .weir-user-detail-columns [data-slot="section-header"] { min-height: var(--weir-tap-sm); }
+}
+
+/* 订阅组编辑：左侧表单，右侧实时节点预览；窄屏时预览排在表单下方。 */
+.weir-profile-editor { display: grid; gap: var(--weir-gap-21); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1025px) {
+ .weir-profile-editor { grid-template-columns: minmax(0, 1fr) minmax(0, 0.81fr); }
+ .weir-profile-preview { position: sticky; top: 0; padding-left: var(--weir-gap-21); border-left: 1px solid var(--weir-line-soft); }
+}
+
+
+.subscription-import-page { display: grid; width: 100%; max-width: var(--weir-public-width); margin-inline: auto; gap: var(--weir-gap-17); padding: var(--weir-gap-17); }
+.subscription-import-page .sub-readout-text .weir-readout-value { font-family: var(--weir-font); font-weight: var(--weir-weight-medium); letter-spacing: 0; }
+
+.account-grant-summary { color: var(--weir-ink-2); overflow-wrap: anywhere; }
+.account-history-entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--weir-space-3); width: 100%; }
+
+.stack-tight { display: flex; flex-direction: column; gap: var(--weir-space-1); min-width: 0; }

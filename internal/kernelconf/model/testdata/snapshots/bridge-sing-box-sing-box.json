@@ -1,0 +1,58 @@
+{
+  "experimental": {
+    "v2ray_api": {
+      "listen": "127.0.0.1:21002",
+      "stats": {
+        "enabled": true,
+        "outbounds": [
+          "singbox-out-2147483647",
+          "weir-bridge-1-target"
+        ]
+      }
+    }
+  },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 25001,
+      "tag": "weir-bridge-1",
+      "type": "socks",
+      "users": [
+        {
+          "password": "bridge-password-at-least-24-characters",
+          "username": "bridge-user"
+        }
+      ]
+    }
+  ],
+  "log": {
+    "level": "warn"
+  },
+  "outbounds": [
+    {
+      "tag": "singbox-out-2147483647",
+      "type": "direct"
+    },
+    {
+      "password": "exit-password",
+      "server": "exit.example.test",
+      "server_port": 443,
+      "tag": "weir-bridge-1-target",
+      "tls": {
+        "enabled": true,
+        "server_name": "exit.example.test"
+      },
+      "type": "anytls"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": [
+          "weir-bridge-1"
+        ],
+        "outbound": "weir-bridge-1-target"
+      }
+    ]
+  }
+}

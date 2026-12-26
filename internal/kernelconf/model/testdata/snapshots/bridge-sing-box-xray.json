@@ -1,0 +1,98 @@
+{
+  "api": {
+    "services": [
+      "StatsService",
+      "HandlerService"
+    ],
+    "tag": "api"
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 24001,
+      "protocol": "socks",
+      "settings": {
+        "accounts": [
+          {
+            "pass": "entry-password",
+            "user": "entry-user"
+          }
+        ],
+        "auth": "password",
+        "udp": true
+      },
+      "tag": "inbound-1-socks"
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": 21001,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "127.0.0.1"
+      },
+      "tag": "api"
+    }
+  ],
+  "log": {
+    "access": "none",
+    "loglevel": "warning"
+  },
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "settings": {},
+      "tag": "xray-out-2147483647"
+    },
+    {
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "127.0.0.1",
+            "port": 25001,
+            "users": [
+              {
+                "pass": "bridge-password-at-least-24-characters",
+                "user": "bridge-user"
+              }
+            ]
+          }
+        ]
+      },
+      "tag": "xray-out-10"
+    }
+  ],
+  "policy": {
+    "levels": {
+      "0": {
+        "statsUserDownlink": true,
+        "statsUserOnline": true,
+        "statsUserUplink": true
+      }
+    },
+    "system": {
+      "statsInboundDownlink": true,
+      "statsInboundUplink": true,
+      "statsOutboundDownlink": true,
+      "statsOutboundUplink": true
+    }
+  },
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "inboundTag": [
+          "api"
+        ],
+        "outboundTag": "api"
+      },
+      {
+        "inboundTag": [
+          "inbound-1-socks"
+        ],
+        "outboundTag": "xray-out-10"
+      }
+    ]
+  },
+  "stats": {}
+}

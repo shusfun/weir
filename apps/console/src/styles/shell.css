@@ -1,0 +1,607 @@
+/* 外壳（设计稿 .v-side / .v-top / .v-main）：导航栏与页面同底、不画面板；只有文字，当前项是墨色胶囊；顶栏透明，搜索框浮在页面上。 */
+.shell {
+  display: grid;
+  grid-template-columns: 221px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.shell[data-collapsed="true"] {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: var(--weir-gap-13);
+  background: var(--weir-base);
+  z-index: 20;
+}
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-9);
+  padding: var(--weir-gap-3) var(--weir-gap-9) var(--weir-gap-9);
+  border-radius: var(--weir-radius);
+  text-decoration: none;
+  color: var(--weir-ink);
+}
+.rail-mark {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  overflow: hidden;
+  border-radius: var(--weir-radius-9);
+}
+.rail-brand strong {
+  display: block;
+  font-size: var(--weir-text-subheadline);
+  line-height: var(--weir-leading-subheadline);
+  font-weight: var(--weir-weight-bold);
+  letter-spacing: -0.02em;
+}
+/* 导航滚动区（ScrollArea）：根占满剩余高度，视口里留出焦点环的空间，避免被滚动容器裁切 */
+.rail-nav {
+  flex: 1;
+  min-height: 0;
+}
+.rail-nav-viewport {
+  padding: var(--weir-space-1) var(--weir-space-2) var(--weir-space-1) var(--weir-space-1);
+}
+.rail-group {
+  display: grid;
+  gap: 0;
+}
+.rail-group + .rail-group[data-headless] {
+  margin-top: var(--weir-gap-9);
+}
+.rail-group-label {
+  padding: var(--weir-gap-9) var(--weir-gap-13) var(--weir-gap-3);
+  font-size: var(--weir-text-caption2);
+  line-height: var(--weir-leading-caption2);
+  color: var(--weir-ink-3);
+}
+.rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-9);
+  /* 桌面 33（稿子 .v-nav），触屏（含窄屏导航抽屉）45 */
+  min-height: var(--weir-tap);
+  padding: 0 var(--weir-gap-13);
+  border-radius: var(--weir-radius);
+  color: var(--weir-ink-2);
+  font-size: var(--weir-text-body);
+  line-height: var(--weir-leading-body);
+  text-decoration: none;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .rail-item {
+    min-height: var(--weir-tap-touch);
+  }
+}
+.rail-item > .rail-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 展开时只有文字（稿子没有图标）；收起后才用图标 */
+.rail-item svg {
+  display: none;
+  width: 17px;
+  height: 17px;
+  color: var(--weir-ink-3);
+}
+.shell[data-collapsed="true"] .rail-item svg {
+  display: block;
+}
+.rail-item:hover {
+  color: var(--weir-ink);
+}
+/* 当前项：墨色胶囊加投影（稿子 .v-nav.on） */
+.rail-item.active {
+  background: var(--weir-pill);
+  color: var(--weir-pill-ink);
+  font-weight: var(--weir-weight-semibold);
+  box-shadow: var(--weir-shadow-pill);
+}
+.rail-item.active svg {
+  color: var(--weir-pill-ink);
+}
+.rail-foot {
+  display: grid;
+  gap: var(--weir-space-2);
+  padding-top: var(--weir-gap-13);
+}
+/* 左下角个人中心：点开向上弹出菜单 */
+.rail-account {
+  display: flex;
+  align-items: center;
+  gap: var(--weir-space-3);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--weir-tap-touch);
+  padding: var(--weir-space-1) var(--weir-space-2);
+  border-radius: var(--weir-radius);
+  color: var(--weir-ink);
+  text-align: left;
+}
+.rail-account-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.rail-account-text strong {
+  font-size: var(--weir-text-body);
+  line-height: var(--weir-leading-body);
+  font-weight: var(--weir-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-account-text small {
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+}
+.rail-account > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--weir-ink-3);
+}
+.shell[data-collapsed="true"] .rail {
+  padding-inline: 10px;
+}
+.shell[data-collapsed="true"] .rail-group-label,
+.shell[data-collapsed="true"] .rail-account-text,
+.shell[data-collapsed="true"] .rail-account > svg {
+  display: none;
+}
+.shell[data-collapsed="true"] .rail-brand:has(.rail-mark) > strong { display: none; }
+.shell[data-collapsed="true"] .rail-brand > strong { font-size: var(--weir-text-meta); }
+/* 收起后文字只对读屏保留：链接的可访问名称来自这段文字，display: none 会让它变成无名链接 */
+.shell[data-collapsed="true"] .rail-item > .rail-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* 收起后没有分组标题，用细线分开各组 */
+.shell[data-collapsed="true"] .rail-group {
+  margin-bottom: var(--weir-space-3);
+}
+.shell[data-collapsed="true"] .rail-group + .rail-group {
+  padding-top: var(--weir-space-3);
+  border-top: 1px solid var(--weir-line-soft);
+}
+.shell[data-collapsed="true"] .rail-brand,
+.shell[data-collapsed="true"] .rail-item,
+.shell[data-collapsed="true"] .rail-account {
+  justify-content: center;
+  padding-inline: 0;
+}
+.shell-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-13);
+  min-height: 71px;
+  padding: var(--weir-gap-17) var(--weir-gap-41) var(--weir-gap-17) var(--weir-gap-21);
+  /* 桌面顶栏与窄屏一致使用实底与细分隔线，滚动时避免透出下层步骤条或副标题文字 */
+  background: var(--weir-base);
+  border-bottom: 1px solid var(--weir-line-soft);
+}
+.topbar-title {
+  min-width: 0;
+}
+.topbar-tools {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--weir-space-2);
+}
+/* 搜索框（稿子 .v-cmd）：卡片底、细描边、卡片投影 */
+.command-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-9);
+  min-width: 261px;
+  height: 35px;
+  padding: 0 var(--weir-gap-13);
+  border-radius: var(--weir-radius);
+  background: var(--weir-panel);
+  border: 1px solid var(--weir-line-soft);
+  box-shadow: var(--weir-shadow-card);
+  color: var(--weir-ink-3);
+  font-size: var(--weir-text-body);
+  cursor: pointer;
+}
+.command-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .command-trigger { min-width: var(--weir-tap-touch); height: var(--weir-tap-touch); flex: 1 1 auto; justify-content: center; }
+}
+.topbar-title > span {
+  /* 顶栏标题：iOS 导航栏标题（headline）。桌面端页面标题在 PageHeader，这里只在窄屏显示 */
+  display: none;
+  font-size: var(--weir-text-headline);
+  line-height: var(--weir-leading-headline);
+  font-weight: var(--weir-weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-tool-secondary {
+  display: inline-flex;
+  align-items: center;
+}
+.topbar-more-trigger {
+  display: none;
+}
+.topbar-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weir-gap-5);
+  min-height: var(--weir-tap-sm);
+  padding: 0 var(--weir-gap-9);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-full);
+  background: var(--weir-panel);
+  color: var(--weir-ink-2);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (min-width: 641px) {
+  .topbar-status-pill[data-slot="live-status"] {
+    min-width: 77px;
+    justify-content: center;
+  }
+}
+@media (max-width: 480px) {
+  .topbar-status-pill {
+    display: none;
+  }
+}
+.command-trigger .weir-kbd {
+  margin-left: auto;
+}
+.origin-banner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--weir-space-2);
+  width: 100%;
+  margin: 0;
+  padding: var(--weir-gap-17) calc(var(--weir-gap-41) + var(--weir-fab-safe-right)) 0 var(--weir-gap-21);
+}
+@media (max-width: 900px) {
+  .origin-banner {
+    padding: var(--weir-space-3) var(--weir-space-4) 0;
+  }
+}
+.shell-body > .guide-welcome {
+  position: relative;
+  z-index: 1;
+}
+/* 主区铺满侧栏右边的全部宽度；需要控制行长的文字（导语等）各自限宽 */
+.shell-main {
+  width: 100%;
+  margin: 0;
+  /* 底部固定预留提示条与 dsh 按钮的位置：提示条出现时不改变布局，避免版面跳动。 */
+  padding: var(--weir-gap-25) calc(var(--weir-gap-41) + var(--weir-fab-safe-right)) calc(var(--weir-gap-41) * 2 + var(--weir-fab-safe-bottom)) var(--weir-gap-21);
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+}
+/*
+ * 页面切换（shell/page-switch.tsx）：视图过渡只作用于内容区，侧边导航、顶栏属于根快照、直接切换。
+ * 根快照不做交叉淡化；内容区旧画面淡出，新画面淡入并上移 6px。高度不同的两页不做尺寸动画。
+ * 减少动态效果时脚本不启动视图过渡。
+ */
+.page-content {
+  view-transition-name: weir-page;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-group(weir-page) {
+  animation: none;
+}
+::view-transition-image-pair(weir-page) {
+  isolation: auto;
+}
+::view-transition-old(weir-page) {
+  animation: weir-page-out var(--weir-fast) var(--weir-ease) both;
+  height: 100%;
+  object-fit: none;
+  object-position: top;
+}
+::view-transition-new(weir-page) {
+  animation: weir-page-in var(--weir-mid) var(--weir-decel) both;
+  height: 100%;
+  object-fit: none;
+  object-position: top;
+}
+@keyframes weir-page-out {
+  to { opacity: 0; }
+}
+@keyframes weir-page-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+/* 切换超过 300 ms 才出现的提示：浮在内容区顶部，不占位 */
+/* 全局读取状态（components/query-status.tsx）：浮在左下角（避开右侧主操作按钮与右下角 dsh 按钮），不占布局，也不盖住页头或侧栏底部账户菜单 */
+.query-status {
+  position: fixed;
+  bottom: calc(var(--weir-gap-13) + env(safe-area-inset-bottom));
+  left: var(--weir-gap-25);
+  z-index: var(--weir-z-query-status);
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-9);
+  width: min(421px, calc(100vw - 2 * var(--weir-gap-17)));
+  padding: var(--weir-gap-7) var(--weir-gap-9) var(--weir-gap-7) var(--weir-gap-13);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius);
+  background: var(--weir-raised);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-float);
+  color: var(--weir-ink-2);
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+  corner-shape: squircle;
+  animation: query-status-in var(--weir-mid) var(--weir-decel) both;
+}
+:root:has(.shell:not([data-collapsed="true"])) .query-status {
+  left: calc(221px + var(--weir-gap-21));
+  width: min(421px, calc(100vw - 221px - 2 * var(--weir-gap-21)));
+}
+:root:has(.shell[data-collapsed="true"]) .query-status {
+  left: calc(72px + var(--weir-gap-21));
+  width: min(421px, calc(100vw - 72px - 2 * var(--weir-gap-21)));
+}
+.query-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.query-status-lamp {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--weir-warn);
+}
+.query-status[data-tone="bad"] .query-status-lamp { background: var(--weir-bad); }
+@keyframes query-status-in {
+  from { opacity: 0; translate: 0 5px; }
+}
+[data-motion="lite"] .query-status { animation: none; }
+@media (max-width: 900px) {
+  .query-status,
+  :root:has(.shell:not([data-collapsed="true"])) .query-status,
+  :root:has(.shell[data-collapsed="true"]) .query-status {
+    left: var(--weir-gap-13);
+    right: var(--weir-gap-13);
+    width: auto;
+    bottom: calc(var(--weir-gap-13) + env(safe-area-inset-bottom));
+  }
+  :root:has(.shell:not([data-collapsed="true"])):has(.dsh-fab) .query-status,
+  :root:has(.shell[data-collapsed="true"]):has(.dsh-fab) .query-status,
+  :root:has(.shell:not([data-collapsed="true"])):has(.weir-dsh-capsule) .query-status,
+  :root:has(.shell[data-collapsed="true"]):has(.weir-dsh-capsule) .query-status {
+    right: calc(var(--weir-gap-13) + var(--weir-tap-touch) + var(--weir-gap-9));
+  }
+}
+.page-switch-hint {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  z-index: 5;
+  translate: -50% 0;
+  padding: 2px var(--weir-space-3);
+  border-radius: var(--weir-radius-full);
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+  color: var(--weir-ink-3);
+  background: var(--weir-panel);
+  border: 1px solid var(--weir-line-soft);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--weir-mid) var(--weir-ease);
+}
+.page-switch-hint[data-show] { opacity: 1; }
+.page-switch-hint:empty { border-color: transparent; background: transparent; }
+
+
+@media (max-width: 1100px) {
+  .command-trigger > span:not(.weir-kbd) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .shell,
+  .shell[data-collapsed="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    display: none;
+  }
+  /* 窄屏：按钮自身 44×44 已带内边距，收紧外层间距给 5 字页面标题留足宽度；不透明底色避免滚动副标题透出重叠 */
+  .topbar {
+    gap: var(--weir-space-1);
+    padding: 0 var(--weir-space-1);
+    min-height: 52px;
+    z-index: 20;
+    background: var(--weir-base);
+    border-bottom: 1px solid var(--weir-line-soft);
+  }
+  .topbar-tools {
+    gap: 0;
+  }
+  .shell-main {
+    padding: var(--weir-space-4) var(--weir-space-4) calc(var(--weir-space-8) + var(--weir-gap-25) + var(--weir-fab-safe-bottom));
+  }
+  /* 窄屏标题在顶栏：页头不再重复，h1 留给读屏 */
+  .topbar-title > span {
+    display: block;
+    font-size: var(--weir-text-body);
+    line-height: var(--weir-leading-body);
+  }
+  .topbar-title {
+    flex: 1;
+  }
+  .topbar .command-trigger {
+    min-width: var(--weir-tap-touch);
+    flex: 0 0 var(--weir-tap-touch);
+    justify-content: center;
+  }
+  .topbar-tools .guide-trigger {
+    width: var(--weir-tap-touch);
+    padding-inline: 0;
+  }
+  .topbar-tools .guide-trigger > span:not(.guide-update-dot) {
+    display: none;
+  }
+  .shell-main [data-slot="page-header"] {
+    min-height: 0;
+  }
+  .shell-main [data-slot="page-header"]:not(.weir-workbench-heading) [data-slot="page-title"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .shell-main [data-slot="page-header"] p {
+    margin-top: 0;
+  }
+
+  .command-trigger .weir-kbd {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .topbar-tool-secondary {
+    display: none;
+  }
+  .topbar-more-trigger {
+    display: inline-flex;
+  }
+}
+/* dsh 关闭态入口：右下角浮动图标按钮，避开移动端底部安全区。
+   窗口外框与缩小胶囊样式统一由 @weir/ui 的 DshFrame（.weir-dsh*）提供。 */
+.dsh-fab {
+  position: fixed;
+  right: var(--weir-gap-25);
+  bottom: calc(var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+  z-index: var(--weir-z-dsh);
+  border-radius: var(--weir-radius-full);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-float);
+  transition: translate var(--weir-fast) var(--weir-ease);
+}
+[data-motion="lite"] .dsh-fab {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-fab {
+    transition: none;
+  }
+}
+@media (max-width: 900px) {
+  .dsh-fab {
+    right: var(--weir-gap-17);
+    bottom: calc(var(--weir-gap-17) + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 640px) {
+  .dsh-fab {
+    z-index: var(--weir-z-dock);
+    right: var(--weir-gap-13);
+    bottom: calc(var(--weir-gap-13) + env(safe-area-inset-bottom, 0px));
+    --weir-button-height: var(--weir-tap-touch);
+  }
+}
+
+/* 任意侧边面板、弹窗或底部抽屉打开时，dsh 入口与缩小胶囊自动让位，避免盖住底栏按钮（如 TraceSheet） */
+body:has([data-slot="sheet-content"]) .dsh-fab,
+body:has([data-slot="dialog-content"]) .dsh-fab,
+body:has([data-slot="drawer-content"]) .dsh-fab,
+body:has([data-slot="sheet-content"]) .weir-dsh-capsule,
+body:has([data-slot="dialog-content"]) .weir-dsh-capsule,
+body:has([data-slot="drawer-content"]) .weir-dsh-capsule {
+  z-index: var(--weir-z-dock);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* DshFrame 内容区承载整屏 iframe 与自有滚动区，去掉外层默认内边距避免双层留白 */
+.weir-dsh.dsh-shell-frame > .weir-dsh-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* 右下角 dsh 悬浮按钮与缩小胶囊安全区变量：让主内容区底部避让占用空间 */
+:root {
+  --weir-fab-safe-right: 0px;
+  --weir-fab-safe-bottom: 0px;
+}
+:root:has(.dsh-fab),
+:root:has(.weir-dsh-capsule) {
+  --weir-fab-safe-right: var(--weir-tap-lg);
+  --weir-fab-safe-bottom: calc(var(--weir-tap-lg) + var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 900px) {
+  :root:has(.dsh-fab),
+  :root:has(.weir-dsh-capsule) {
+    --weir-fab-safe-right: 0px;
+    --weir-fab-safe-bottom: calc(var(--weir-tap-lg) + var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Toast 避让右下角 dsh 入口、缩小胶囊与浮窗（层级取 --weir-z-toast）：按 :root 变量透传给 Portal 内的 ToastViewport */
+:root:has(.dsh-fab),
+:root:has(.weir-dsh-capsule) {
+  --weir-toast-right: var(--weir-gap-25);
+  --weir-toast-bottom: calc(var(--weir-gap-25) + var(--weir-tap-touch) + var(--weir-gap-13) + env(safe-area-inset-bottom, 0px));
+}
+:root:has([data-dsh-window]:not([hidden])) {
+  --weir-toast-right: calc(var(--weir-dsh-w) + var(--weir-gap-25) + var(--weir-gap-17));
+  --weir-toast-bottom: calc(var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 960px) {
+  :root:has(.dsh-fab),
+  :root:has(.weir-dsh-capsule) {
+    --weir-toast-right: var(--weir-gap-17);
+    --weir-toast-bottom: calc(var(--weir-gap-17) + var(--weir-tap-touch) + var(--weir-gap-9) + env(safe-area-inset-bottom, 0px));
+  }
+  :root:has([data-dsh-window]:not([hidden])) {
+    --weir-toast-right: var(--weir-gap-17);
+    --weir-toast-bottom: calc(100dvh - 151px);
+  }
+}
+@media (max-width: 640px) {
+  :root:has([data-dsh-window]:not([hidden])) {
+    --weir-toast-right: var(--weir-gap-17);
+    --weir-toast-bottom: calc(73dvh + var(--weir-gap-13));
+  }
+}

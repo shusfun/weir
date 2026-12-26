@@ -1,0 +1,405 @@
+/* Tailwind 语义色、字号、时长映射到 Weir 变量；深色只需在 tokens.css 的 .dark 里重定义 --weir-*。 */
+@theme inline {
+  --color-background: var(--weir-base);
+  --color-foreground: var(--weir-ink);
+  --color-card: var(--weir-panel);
+  --color-card-foreground: var(--weir-ink);
+  --color-popover: var(--weir-raised);
+  --color-popover-foreground: var(--weir-ink);
+  --color-primary: var(--weir-accent);
+  --color-primary-600: var(--weir-accent-lo);
+  --color-primary-foreground: var(--weir-accent-ink);
+  --color-secondary: var(--weir-accent-soft);
+  --color-secondary-foreground: var(--weir-accent-soft-ink);
+  --color-accent: var(--weir-accent-soft);
+  --color-accent-foreground: var(--weir-accent-soft-ink);
+  --color-muted: var(--weir-well);
+  --color-muted-foreground: var(--weir-ink-3);
+  --color-border: var(--weir-line);
+  --color-input: var(--weir-well);
+  --color-ring: var(--weir-focus);
+  --color-destructive: var(--weir-bad);
+  --font-sans: var(--weir-font);
+  --font-mono: var(--weir-mono);
+  --radius: var(--weir-radius);
+
+  /*
+   * 字号：组件用角色类 text-body / text-meta / text-fine / text-control / text-heading / text-dialog / text-title / text-display，
+   * 也可直接用 iOS 层级 text-large-title … text-caption2。每个类同时给出字号与行高。
+   * Tailwind 自带的 text-xs … text-4xl 改为指向同一套层级，页面里的旧写法也落在层级上。
+   */
+  --text-body: var(--weir-text-body);
+  --text-body--line-height: var(--weir-leading-body);
+  --text-meta: var(--weir-text-meta);
+  --text-meta--line-height: var(--weir-leading-meta);
+  --text-fine: var(--weir-text-fine);
+  --text-fine--line-height: var(--weir-leading-fine);
+  --text-control: var(--weir-text-control);
+  --text-control--line-height: var(--weir-leading-control);
+  --text-heading: var(--weir-text-heading);
+  --text-heading--line-height: var(--weir-leading-heading);
+  --text-dialog: var(--weir-text-dialog);
+  --text-dialog--line-height: var(--weir-leading-dialog);
+  --text-title: var(--weir-text-title);
+  --text-title--line-height: var(--weir-leading-title);
+  --text-display: var(--weir-text-display);
+  --text-display--line-height: var(--weir-leading-display);
+  --text-hero: var(--weir-text-hero);
+  --text-hero--line-height: var(--weir-leading-hero);
+  --text-detail: var(--weir-text-detail);
+  --text-detail--line-height: var(--weir-leading-detail);
+  --text-large-title: var(--weir-text-large-title);
+  --text-large-title--line-height: var(--weir-leading-large-title);
+  --text-title1: var(--weir-text-title1);
+  --text-title1--line-height: var(--weir-leading-title1);
+  --text-title2: var(--weir-text-title2);
+  --text-title2--line-height: var(--weir-leading-title2);
+  --text-title3: var(--weir-text-title3);
+  --text-title3--line-height: var(--weir-leading-title3);
+  --text-headline: var(--weir-text-headline);
+  --text-headline--line-height: var(--weir-leading-headline);
+  --text-callout: var(--weir-text-callout);
+  --text-callout--line-height: var(--weir-leading-callout);
+  --text-subheadline: var(--weir-text-subheadline);
+  --text-subheadline--line-height: var(--weir-leading-subheadline);
+  --text-lead: var(--weir-text-lead);
+  --text-lead--line-height: var(--weir-leading-lead);
+  --text-name: var(--weir-text-name);
+  --text-name--line-height: var(--weir-leading-name);
+  --text-footnote: var(--weir-text-footnote);
+  --text-footnote--line-height: var(--weir-leading-footnote);
+  --text-caption1: var(--weir-text-caption1);
+  --text-caption1--line-height: var(--weir-leading-caption1);
+  --text-caption2: var(--weir-text-caption2);
+  --text-caption2--line-height: var(--weir-leading-caption2);
+  --text-xs: var(--weir-text-meta);
+  --text-xs--line-height: var(--weir-leading-meta);
+  --text-sm: var(--weir-text-body);
+  --text-sm--line-height: var(--weir-leading-body);
+  --text-base: var(--weir-text-callout);
+  --text-base--line-height: var(--weir-leading-callout);
+  --text-lg: var(--weir-text-headline);
+  --text-lg--line-height: var(--weir-leading-headline);
+  --text-xl: var(--weir-text-title3);
+  --text-xl--line-height: var(--weir-leading-title3);
+  --text-2xl: var(--weir-text-title2);
+  --text-2xl--line-height: var(--weir-leading-title2);
+  --text-3xl: var(--weir-text-title1);
+  --text-3xl--line-height: var(--weir-leading-title1);
+  --text-4xl: var(--weir-text-large-title);
+  --text-4xl--line-height: var(--weir-leading-large-title);
+
+  --radius-xs: var(--weir-radius-xs);
+  --radius-sm: var(--weir-radius-sm);
+  --radius-md: var(--weir-radius);
+  --radius-lg: var(--weir-radius-card);
+  --radius-xl: var(--weir-radius-dialog);
+  --radius-2xl: var(--weir-radius-sheet);
+
+  /* Tailwind 的 transition-* 默认时长与曲线（原为 150ms 与 ease-in-out） */
+  --default-transition-duration: var(--weir-fast);
+  --default-transition-timing-function: var(--weir-ease);
+  --ease-spring: var(--weir-spring);
+  --ease-bounce: var(--weir-bounce);
+}
+
+/* 触屏变体：touch:h-11 等。与 tokens.css 的触屏判定一致（pointer: coarse 或宽度 < 768px） */
+@custom-variant touch {
+  @media (pointer: coarse), (max-width: 767.98px) {
+    @slot;
+  }
+}
+
+/* 切换明暗主题的那一刻关掉过渡：颜色立即换成新主题，不从旧主题渐变过来 */
+.weir-theme-switching,
+.weir-theme-switching *,
+.weir-theme-switching *::before,
+.weir-theme-switching *::after {
+  transition: none !important;
+}
+
+@layer base {
+  /* 浏览器默认 small 为 smaller（约 83%），落在层级之外：统一成说明文字 */
+  small {
+    font-size: var(--weir-text-meta);
+    line-height: var(--weir-leading-meta);
+  }
+  /* 键盘焦点环：主色 2px 外描边。组件可收窄间距（滚动容器内 1px），不能去掉 */
+  :focus-visible {
+    outline: 2px solid var(--weir-focus);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* 面板（稿子 .v-card）：卡片底、细描边、顶部高光与卡片投影 */
+  .weir-panel {
+    background: var(--weir-panel);
+    border: 1px solid var(--weir-line-soft);
+    border-radius: var(--weir-radius-surface);
+    box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+    corner-shape: squircle;
+  }
+  /* 填充底：代码块、计数窗（iOS 的 tertiarySystemFill） */
+  .weir-well {
+    background: var(--weir-well);
+    border: 1px solid transparent;
+    border-radius: var(--weir-radius);
+  }
+  .weir-raised {
+    background: var(--weir-key);
+    border: 1px solid transparent;
+  }
+
+  /*
+   * 可按的键（按钮、分段项、标签键、导航项）。
+   * 按下：缩到 --weir-press-scale，::after 叠一层 systemFill；实心键（.weir-key-solid）同时降不透明度。
+   * 按下用 --weir-press 快速到位，松开按 --weir-spring 回弹。位移和缩放用独立的 scale 属性，不覆盖业务类里的 transform。
+   * ::before 留给触屏扩大命中区（.weir-hit），这里不用。
+   */
+  .weir-key {
+    position: relative;
+    isolation: isolate;
+    background: var(--weir-key);
+    border: 1px solid transparent;
+    transition:
+      scale var(--weir-spring-dur) var(--weir-spring),
+      opacity var(--weir-fast) var(--weir-ease),
+      background-color var(--weir-fast) var(--weir-ease),
+      color var(--weir-fast) var(--weir-ease);
+  }
+  .weir-key::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--weir-fill);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--weir-fast) var(--weir-ease);
+  }
+  .weir-key:active {
+    scale: var(--weir-press-scale);
+    transition:
+      scale var(--weir-press) var(--weir-ease),
+      opacity var(--weir-press) var(--weir-ease),
+      background-color var(--weir-press) var(--weir-ease),
+      color var(--weir-press) var(--weir-ease);
+  }
+  .weir-key:active::after { opacity: 1; transition-duration: var(--weir-press); }
+  .weir-key-solid:active { opacity: var(--weir-press-opacity); }
+  .weir-key-solid::after { display: none; }
+  /* 展开中的下拉 / 菜单触发键：保持一层填充 */
+  .weir-key[data-popup-open]::after { opacity: 1; }
+  /*
+   * 常驻选中（分段控件当前项、导航当前项）：iOS 分段控件的白色滑块，带一层很淡的投影。
+   * 选中只认组件显式给出的 .is-pressed；不匹配 aria-pressed / data-pressed，
+   * 这些属性由 Base UI 在弹窗、菜单触发键按下时自动加上。
+   */
+  .weir-key.is-pressed {
+    background: var(--weir-key-selected);
+    box-shadow:
+      0 0 0 0.5px var(--weir-key-selected-ring),
+      0 3px 8px var(--weir-key-selected-glow);
+  }
+  /* 幽灵键：静止时透明，悬停叠一层浅填充 */
+  .weir-key-ghost {
+    background: transparent;
+  }
+  @media (hover: hover) {
+    .weir-key-ghost:hover { background: var(--weir-fill-4); }
+  }
+  .weir-key:disabled,
+  .weir-key[aria-disabled="true"] {
+    scale: none;
+  }
+  /* 浮层磨砂材质：仅极致档开启 backdrop-filter，均衡与省电档保持实底 */
+  [data-motion="full"] .weir-overlay-glass {
+    background-color: var(--weir-glass-overlay);
+    -webkit-backdrop-filter: blur(var(--weir-glass-blur)) saturate(1.35);
+    backdrop-filter: blur(var(--weir-glass-blur)) saturate(1.35);
+  }
+
+  /* 按钮组：相邻按钮合并边框与内侧圆角，悬停/聚焦时提层避免被邻居裁边 */
+  .weir-button-group {
+    display: inline-flex;
+    align-items: stretch;
+  }
+  .weir-button-group[data-orientation="vertical"] {
+    flex-direction: column;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="horizontal"] > [data-slot="button"]:not(:first-child) {
+    margin-left: -1px;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="horizontal"] > [data-slot="button"]:not(:last-child) {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="vertical"] > [data-slot="button"]:not(:first-child) {
+    margin-top: -1px;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  .weir-button-group[data-attached="true"][data-orientation="vertical"] > [data-slot="button"]:not(:last-child) {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .weir-button-group[data-attached="true"] > [data-slot="button"]:is(:hover, :focus-visible, [data-popup-open]) {
+    z-index: 1;
+  }
+
+  /* 输入框、下拉、可点标签：白底细边框。放在 .weir-key 之后，下拉触发键同时带这两个类时用这里的底色与边框 */
+  .weir-input {
+    background: var(--weir-input);
+    border: 1px solid var(--weir-input-line);
+    border-radius: var(--weir-radius);
+    transition:
+      border-color var(--weir-fast) var(--weir-ease),
+      box-shadow var(--weir-fast) var(--weir-ease);
+  }
+  @media (hover: hover) {
+    .weir-input:not([data-slot="input-group-control"]):hover:not(:disabled, [data-disabled], :focus, :focus-within) { border-color: var(--weir-input-line-hi); }
+  }
+  .weir-input:not([data-slot="input-group-control"]):is(:focus, :focus-within:has([data-slot="input-group-control"]:focus)) {
+    border-color: var(--weir-focus);
+  }
+  /* 组合输入框内控件不单独画边框/光晕，统一由外层 .weir-input 经 :focus-within 渲染 */
+  .weir-input [data-slot="input-group-control"]:is(:focus, :focus-visible) {
+    outline: none;
+    box-shadow: none;
+    border-color: transparent;
+  }
+  /* 聚焦微光：仅在非省电档铺一层克制的 --weir-ring 光晕 */
+  :root:not([data-motion="lite"]) .weir-input:not([data-slot="input-group-control"]):is(:focus, :focus-within:has([data-slot="input-group-control"]:focus)) {
+    border-color: var(--weir-focus);
+    box-shadow: 0 0 0 3px var(--weir-ring);
+  }
+  :root:not([data-motion="lite"]) .weir-input:not([data-slot="input-group-control"])[aria-invalid="true"]:focus,
+  :root:not([data-motion="lite"]) .weir-input:not([data-slot="input-group-control"]):focus-within:has([data-slot="input-group-control"][aria-invalid="true"]:focus) {
+    border-color: var(--weir-bad);
+    box-shadow: 0 0 0 3px var(--weir-bad-soft-hi);
+  }
+  @media (forced-colors: active) {
+    .weir-key { border-color: ButtonText; }
+    .weir-key.is-pressed { border-width: 2px; }
+  }
+
+  /*
+   * 其他可按元素（列表行、可点卡片、菜单项、标签页、折叠标题）：按下缩小并叠填充色。
+   * .weir-press 缩放 + 填充；.weir-press-fill 只叠填充（表格行这类不宜缩放的元素）。
+   */
+  .weir-press {
+    transition:
+      scale var(--weir-spring-dur) var(--weir-spring),
+      background-color var(--weir-fast) var(--weir-ease),
+      color var(--weir-fast) var(--weir-ease);
+  }
+  .weir-press:active {
+    scale: var(--weir-press-scale);
+    transition-duration: var(--weir-press);
+    transition-timing-function: var(--weir-ease);
+  }
+  .weir-press-fill {
+    transition: background-color var(--weir-fast) var(--weir-ease);
+  }
+  .weir-press:active,
+  .weir-press-fill:active {
+    background-color: var(--weir-fill-2);
+  }
+
+  /*
+   * 触屏命中区：视觉小于 44 的控件用透明伪元素把命中区扩到 --weir-tap-touch，居中，元素本身不变。
+   * 宿主要是定位元素（relative / absolute）；相邻的小控件之间要留足间距，扩出来的部分不能互相盖住。
+   */
+  @media (pointer: coarse), (max-width: 767.98px) {
+    .weir-hit::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      z-index: 1;
+      width: max(100%, var(--weir-tap-touch));
+      height: max(100%, var(--weir-tap-touch));
+      translate: -50% -50%;
+      background: transparent;
+      pointer-events: auto;
+    }
+    /* 独立文字链接在 flex / grid 中会被块化，直接占位到触屏最小命中区，避免相邻换行链接的伪元素互相遮挡；正文行内链接仍保持 inline，不受影响。 */
+    .weir-text-link {
+      min-width: var(--weir-tap-touch);
+      min-height: var(--weir-tap-touch);
+      align-content: center;
+    }
+  }
+
+  /* 区块标题默认下边距：在 .stack 等纵向 gap 容器里由父级 gap 统一控制，避免双倍间距；放 @layer components 让显式 mb-* 工具类仍可覆盖 */
+  .weir-section-header { margin-bottom: var(--weir-space-4); }
+  .weir-section-header[data-size="sm"] { margin-bottom: var(--weir-space-1); }
+  .weir-section-header[data-flush] { margin-bottom: 0; }
+  .stack > [data-slot="section-header"] { margin-bottom: 0; }
+
+  /* 标注：表头、分组标题的小字（iOS 分组标题用次要文字，不加粗、不全大写） */
+  .weir-engraved {
+    color: var(--weir-ink-engraved);
+    font-size: var(--weir-text-meta);
+    line-height: var(--weir-leading-meta);
+    font-weight: var(--weir-weight-medium);
+  }
+  .weir-digits {
+    font-family: var(--weir-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* 截断的对象链接自身或外层 strong 带 overflow: hidden 时会裁掉 .weir-hit::before 扩区；放在 @layer 外以压过 Tailwind utilities 的 .truncate，仅在内部已有独立 .truncate 节点承载省略号时放开外层裁剪。 */
+@media (pointer: coarse), (max-width: 767.98px) {
+  a.weir-hit.truncate:has(> .truncate),
+  .truncate:has(> a.weir-hit.truncate) {
+    overflow: visible;
+  }
+}
+
+/*
+ * 减少动态效果：不缩放、不位移，只保留颜色与透明度的变化（立即切换）。
+ * 时长压到 1ms 而不是 0：transitionend / animationend 仍会触发，依赖它们的组件不卡住。
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root { --weir-press-scale: 1; --weir-glow: none; }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 省电档：与「减少动态效果」一样只留颜色变化。时长用 1ms 而不是 0，避免依赖 transitionend 的组件卡住。 */
+[data-motion="lite"] {
+  --weir-press-scale: 1;
+  --weir-glow: none;
+}
+[data-motion="lite"],
+[data-motion="lite"] *,
+[data-motion="lite"] *::before,
+[data-motion="lite"] *::after {
+  transition-duration: 1ms !important;
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+
+/* 主题切换 View Transition 扫光（仅 full 档由 ThemeToggle 激活） */
+html[data-theme-transition="radial"]::view-transition-old(root),
+html[data-theme-transition="radial"]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html[data-theme-transition="radial"]::view-transition-new(root) {
+  z-index: var(--weir-z-theme-sweep);
+}

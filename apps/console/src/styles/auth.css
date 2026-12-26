@@ -1,0 +1,55 @@
+/* 登录与初始化：居中一块面板，底色为分组背景。 */
+.auth { max-width: 501px; margin: 10vh auto; padding: 0 var(--weir-space-5); display: grid; gap: var(--weir-space-3); justify-items: center; color: var(--weir-ink-2); }
+/* 登录（设计稿 ALogin）：左侧一列，Logo、大字问候、导语、卡片；右下角是机房航线地球 */
+.auth-screen { position: relative; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 41px var(--weir-space-5); background: var(--weir-base); }
+.auth-screen:not(.setup-screen) { align-items: flex-start; justify-content: flex-start; padding: 161px var(--weir-space-5) 61px 221px; overflow: hidden; }
+.auth-container { position: relative; z-index: 1; width: 100%; max-width: 421px; min-width: 0; }
+.auth-brand { display: inline-flex; align-items: center; gap: var(--weir-space-3); font-size: var(--weir-text-display); line-height: var(--weir-leading-display); font-weight: var(--weir-weight-bold); letter-spacing: -0.02em; text-decoration: none; color: var(--weir-ink); }
+.auth-title { margin: 21px 0 0; font-size: var(--weir-text-detail); line-height: var(--weir-leading-detail); font-weight: var(--weir-weight-bold); letter-spacing: -0.03em; }
+.auth-screen:not(.setup-screen) .auth-footer { justify-content: flex-start; margin-top: var(--weir-gap-9); }
+.auth-footnote { margin: 21px 0 0; font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); color: var(--weir-ink-3); }
+/* 应用图标：iOS 图标的圆角约为边长的 22%，44 × 0.22 ≈ 10 */
+.auth-brand > span { display: grid; place-items: center; width: 45px; height: 45px; overflow: hidden; border-radius: var(--weir-radius-15); }
+.auth-brand > span > span { font-size: var(--weir-text-title3); border-radius: var(--weir-radius-15); }
+.auth-subtitle { margin: 9px 0 29px; font-size: var(--weir-text-subheadline); line-height: 25px; color: var(--weir-ink-2); }
+.auth-heading { text-align: center; margin-bottom: var(--weir-space-5); }
+.auth-heading h1 { margin: 0 0 var(--weir-space-2); }
+.auth-heading p { margin: 0; font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); }
+/* 登录与初始化的输入框、主按钮都是 44 高（iOS 表单行高） */
+.auth-form input, .auth-form [data-slot=input-group] { height: var(--weir-tap-touch); }
+.auth-form [data-slot=input-group] input { height: 100%; }
+.auth-form > button { min-height: var(--weir-tap-touch); }
+.auth-divider { display: flex; align-items: center; gap: var(--weir-space-3); font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-3); }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--weir-line); }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--weir-space-1); margin-top: var(--weir-space-4); }
+.auth-hint { margin-bottom: var(--weir-space-3); font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-3); }
+.auth-footer { display: flex; align-items: center; justify-content: center; gap: var(--weir-space-2); margin: var(--weir-space-6) 0 0; font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-3); }
+
+.setup-container { width: 100%; max-width: 921px; min-width: 0; }
+.setup-heading { text-align: center; margin-bottom: var(--weir-space-6); }
+.setup-heading h1 { font-size: var(--weir-text-display); line-height: var(--weir-leading-display); margin: var(--weir-space-5) 0 var(--weir-space-2); }
+.setup-heading > p { font-size: var(--weir-text-body); line-height: var(--weir-leading-body); }
+.setup-workspace { display: grid; grid-template-columns: 221px minmax(0, 1fr); gap: var(--weir-space-8); }
+.setup-progress { padding-top: var(--weir-space-3); }
+.setup-progress > p { max-width: 205px; margin: var(--weir-space-6) 0 0; font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); }
+.setup-section-heading { margin-bottom: var(--weir-space-5); }
+.setup-section-heading > small { color: var(--weir-ink-3); }
+.setup-section-heading h2 { font-size: var(--weir-text-title); line-height: var(--weir-leading-title); margin: var(--weir-space-2) 0; }
+.setup-section-heading p { font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); }
+.setup-fields input, .setup-fields [data-slot=input-group] { height: var(--weir-tap-touch); }
+.setup-fields [data-slot=input-group] input { height: 100%; }
+.setup-info { margin: 0; padding: var(--weir-space-3) var(--weir-space-4); font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-2); border-radius: var(--weir-radius-card); background: var(--weir-well); }
+.setup-info code { overflow-wrap: anywhere; }
+.setup-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--weir-space-3); margin-top: var(--weir-space-1); }
+
+@media (max-width: 1101px) {
+  .auth-screen:not(.setup-screen) { padding-left: var(--weir-space-5); justify-content: center; }
+}
+@media (max-width: 761px) {
+  .setup-workspace { grid-template-columns: 1fr; gap: var(--weir-space-5); }
+  .setup-progress { padding: 0; }
+  .setup-progress > p { display: none; }
+}
+@media (max-width: 481px) {
+  .auth-screen { padding: var(--weir-space-6) var(--weir-space-4); align-items: flex-start; justify-content: center; }
+}

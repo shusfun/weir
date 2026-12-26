@@ -1,0 +1,34 @@
+Weir
+Copyright (c) 2026 shusfun
+Licensed under the MIT License (see LICENSE).
+
+This repository bundles third-party components and data that keep their own
+licenses. Go and npm dependencies are pinned in go.sum and pnpm-lock.yaml and
+are distributed under their respective licenses.
+
+packages/ui
+  Component sources from UIAble (https://github.com/codedthemes/uiable).
+  MIT License, Copyright (c) 2026 CodedThemes. See packages/ui/LICENSE.
+
+third_party/subscription-reference
+  JavaScript reference implementation used only by tests and local checks.
+  MIT License, Copyright (c) 2026 MiSub Contributors.
+  See third_party/subscription-reference/LICENSE.
+
+internal/accountsecurity/data/disposable_email_blocklist.conf
+  From disposable-email-domains
+  (https://github.com/disposable-email-domains/disposable-email-domains).
+  CC0 1.0 Universal. See internal/accountsecurity/data/LICENSE.txt.
+
+internal/subout/data/cn-domains.txt
+  Derived from accelerated-domains.china.conf in dnsmasq-china-list
+  (https://github.com/felixonmars/dnsmasq-china-list),
+  Copyright (c) 2013 Felix Yan, WTFPL Version 2.
+
+internal/subout/data/geoip-cn.txt
+  Generated from APNIC's publicly available delegated-apnic allocation
+  statistics (https://ftp.apnic.net/stats/apnic/delegated-apnic-latest;
+  format documented at
+  https://www.apnic.net/about-apnic/corporate-documents/documents/resource-guidelines/rir-statistics-exchange-format/).
+  APNIC publishes these files freely for download and use without warranty;
+  see the CONDITIONS OF USE header in the source file.

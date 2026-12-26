@@ -1,0 +1,915 @@
+/*
+ * 动效组件：勾选描绘、爆散、骨架行、汉堡变叉、底部抽屉、液态滑块、翻面卡片、卡片堆叠、轮播。
+ * 除对勾描绘（16px 内的小 SVG 描边，一次性）外只动 transform / opacity；不做常驻循环动画。
+ * 减少动态效果由 theme.css 的全局规则统一压到 1ms，JS 动效另行读取 prefersReducedMotion()。
+ */
+@layer components {
+  .weir-button-busy-sizer { visibility: hidden; pointer-events: none; user-select: none; }
+  .weir-button-busy-sizer::after { content: attr(data-busy-text); }
+  .weir-button-layer {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: inherit;
+    transition:
+      opacity var(--weir-fast) var(--weir-ease),
+      transform var(--weir-mid) var(--weir-spring);
+  }
+  .weir-button-layer[data-active="false"] {
+    opacity: 0;
+    transform: scale(0.82) translateY(3px);
+    pointer-events: none;
+  }
+  .weir-button-layer[data-active="true"] {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  .weir-action-content { display: inline-grid; align-items: center; justify-items: center; gap: inherit; }
+  .weir-action-content > span {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: inherit;
+    visibility: hidden;
+    opacity: 0;
+    transform: scale(0.75) translateY(3px);
+    pointer-events: none;
+    transition:
+      opacity var(--weir-fast) var(--weir-ease),
+      transform var(--weir-mid) var(--weir-spring);
+  }
+  .weir-action-content[data-state="idle"] > .weir-action-rest,
+  .weir-action-content[data-state="busy"] > .weir-action-busy,
+  .weir-action-content[data-state="ok"] > .weir-action-ok,
+  .weir-action-content[data-state="warn"] > .weir-action-warn,
+  .weir-action-content[data-state="error"] > .weir-action-error {
+    visibility: visible;
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  .weir-action-ok { color: var(--weir-ok-ink); }
+  .weir-action-warn { color: var(--weir-warn-ink); }
+  .weir-action-error { color: var(--weir-bad-ink); }
+  .weir-key-solid .weir-action-ok,
+  .weir-key-solid .weir-action-warn,
+  .weir-key-solid .weir-action-error { color: var(--weir-pill-ink); }
+
+  /* 勾选框微弹打勾 */
+  [data-slot="checkbox"][data-checked][data-moved="true"] {
+    animation: weir-checkbox-pop var(--weir-spring-dur) var(--weir-bounce);
+  }
+  @keyframes weir-checkbox-pop {
+    0% { scale: 0.88; }
+    55% { scale: 1.09; }
+    100% { scale: 1; }
+  }
+  [data-motion="lite"] [data-slot="checkbox"][data-checked][data-moved="true"] {
+    animation: none;
+  }
+
+  /* 搜索框清除按钮：弹簧缩放淡入/缩回 */
+  .weir-search-clear {
+    transition:
+      opacity var(--weir-fast) var(--weir-ease),
+      scale var(--weir-spring-dur) var(--weir-spring);
+  }
+  .weir-search-clear[data-visible="false"] {
+    opacity: 0;
+    scale: 0.6;
+    pointer-events: none;
+  }
+  .weir-search-clear[data-visible="true"] {
+    opacity: 1;
+    scale: 1;
+    pointer-events: auto;
+  }
+  .weir-rule-row { transition: opacity var(--weir-mid) var(--weir-ease), transform var(--weir-mid) var(--weir-ease); }
+  .weir-rule-row[data-removing] { opacity: 0; transform: translateX(12px); pointer-events: none; }
+  .weir-rule-row[data-disabled] { background: var(--weir-fill-4); }
+  .weir-rule-test { animation: weir-rule-enter var(--weir-mid) var(--weir-ease); }
+  @keyframes weir-rule-enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+  /* 成功勾选：pathLength=1，dasharray/offset 从 1 走到 0 即一笔画完；有外圈时先画圈再画勾 */
+  .weir-check-mark[data-animate] :is(path, circle) {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: weir-draw var(--weir-slow) var(--weir-decel) forwards;
+  }
+  .weir-check-mark[data-animate][data-circle] .weir-check-mark-ring { animation-duration: var(--weir-spring-dur); }
+  .weir-check-mark[data-animate][data-circle] .weir-check-mark-tick { animation-delay: var(--weir-slow); }
+
+  /* 复制图标：复制与对勾叠在同一格，复制成功时复制图标缩小淡出、对勾回弹放大并描绘；切回时反向 */
+  .weir-copy-icon {
+    display: inline-grid;
+    place-items: center;
+  }
+  .weir-copy-icon > * {
+    grid-area: 1 / 1;
+    transition: opacity var(--weir-fast) var(--weir-ease), transform var(--weir-bounce-dur) var(--weir-bounce);
+  }
+  .weir-copy-icon-check { opacity: 0; transform: scale(0.4); color: var(--weir-ok-ink); }
+  .weir-copy-icon[data-copied] .weir-copy-icon-copy { opacity: 0; transform: scale(0.4) rotate(-30deg); }
+  .weir-copy-icon[data-copied] .weir-copy-icon-check { opacity: 1; transform: scale(1); }
+
+
+  /* 进度未知：一小段来回流动；减少动态时只显示一条静止的浅色 */
+  .weir-progress-indicator[data-indeterminate] {
+    width: 35%;
+    animation: weir-progress-slide 1.4s var(--weir-ease) infinite alternate;
+  }
+  [data-slot="progress"][data-tone="bad"] .weir-progress-indicator { background: var(--weir-bad-ink); }
+  @keyframes weir-progress-slide {
+    from { transform: translateX(0); }
+    to { transform: translateX(186%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .weir-progress-indicator[data-indeterminate] { width: 100%; opacity: 0.35; animation: none; }
+  }
+
+  /* 爆散：粒子沿各自角度飞出、缩小、淡出；中心一圈冲击环 */
+  .weir-burst {
+    position: fixed;
+    z-index: var(--weir-z-burst);
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+  .weir-burst > span {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--weir-burst-size, 6px);
+    height: var(--weir-burst-size, 6px);
+    margin: calc(var(--weir-burst-size, 6px) / -2) 0 0 calc(var(--weir-burst-size, 6px) / -2);
+    border-radius: 50%;
+    background: var(--weir-burst-color, var(--weir-accent));
+    animation: weir-burst-fly var(--weir-settle) linear forwards;
+  }
+  /* 条形粒子沿半径方向（旋转后 X 轴即飞行方向） */
+  .weir-burst > span[data-shape="bar"] {
+    width: 10px;
+    height: 3px;
+    margin: -1.5px 0 0 -5px;
+    border-radius: var(--weir-radius-full);
+  }
+  .weir-burst > .weir-burst-ring {
+    width: 64px;
+    height: 64px;
+    margin: -32px 0 0 -32px;
+    background: transparent;
+    border: 2px solid var(--weir-accent);
+    animation: weir-burst-ring var(--weir-settle) var(--weir-ease) forwards;
+  }
+
+  /*
+   * 骨架行：高度正好是当前字号下的一行（1lh），条本身只占 0.72em 并垂直居中。
+   * 骨架放进真实的表格、卡片、列表容器里，内容到达时高度不跳。
+   */
+  .weir-skeleton-line {
+    position: relative;
+    display: block;
+    width: var(--weir-skeleton-w, 100%);
+    max-width: 100%;
+    height: 1lh;
+  }
+  .weir-skeleton-line::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 0.72em;
+    translate: 0 -50%;
+    border-radius: var(--weir-radius-sm);
+    background: var(--weir-well);
+  }
+
+  /*
+   * 汉堡变叉：同一个 SVG 里三条线。打开：上下两条先并到中线，再各自转 45°；中线收起。
+   * 关闭时顺序反过来：先转回水平，再分开。用户全程看到的是同一个元件。
+   */
+  /* follow 模式下 --weir-menu-delay 让抽屉先滑到位再变形，变形发生在用户原来看的位置上 */
+  .weir-menu-toggle { --weir-menu-delay: 0ms; }
+  .weir-menu-toggle[data-follow] { --weir-menu-delay: var(--weir-mid); }
+  .weir-menu-toggle rect {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition:
+      translate var(--weir-fast) var(--weir-ease) var(--weir-fast),
+      rotate var(--weir-mid) var(--weir-ease) 0ms,
+      scale var(--weir-fast) var(--weir-ease) var(--weir-press),
+      opacity var(--weir-press) var(--weir-ease) var(--weir-press);
+  }
+  .weir-menu-toggle[data-open] rect,
+  [data-open]:not([data-starting-style]) .weir-menu-toggle[data-follow] rect {
+    transition:
+      translate var(--weir-fast) var(--weir-ease) var(--weir-menu-delay),
+      /* 旋转落位带一点过冲（--weir-bounce 约 8%） */
+      rotate var(--weir-bounce-dur) var(--weir-bounce) calc(var(--weir-menu-delay) + var(--weir-fast)),
+      scale var(--weir-fast) var(--weir-ease) var(--weir-menu-delay),
+      opacity var(--weir-press) var(--weir-ease) var(--weir-menu-delay);
+  }
+  .weir-menu-toggle[data-open] .weir-menu-toggle-top,
+  [data-open]:not([data-starting-style]) .weir-menu-toggle[data-follow] .weir-menu-toggle-top { translate: 0 6px; rotate: 45deg; }
+  .weir-menu-toggle[data-open] .weir-menu-toggle-mid,
+  [data-open]:not([data-starting-style]) .weir-menu-toggle[data-follow] .weir-menu-toggle-mid { scale: 0 1; opacity: 0; }
+  .weir-menu-toggle[data-open] .weir-menu-toggle-bottom,
+  [data-open]:not([data-starting-style]) .weir-menu-toggle[data-follow] .weir-menu-toggle-bottom { translate: 0 -6px; rotate: -45deg; }
+
+  /*
+   * 底部抽屉（Base UI Drawer）：iOS sheet，圆角顶、顶部把手。--bleed：面板向下多画 3rem，往上拖过头时底部不露缝。
+   * 拖动跟手用 transform（Base UI 写入 --drawer-swipe-movement-y）；入场用 translate 关键帧按 --weir-spring 升起，两者互不干扰。
+   */
+  .weir-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--weir-z-dialog);
+    min-height: 100dvh;
+    background: var(--weir-scrim);
+    opacity: calc(1 - var(--drawer-swipe-progress, 0));
+    transition: opacity var(--weir-mid) var(--weir-ease);
+  }
+  .weir-drawer-backdrop[data-starting-style],
+  .weir-drawer-backdrop[data-ending-style] { opacity: 0; }
+  .weir-drawer-backdrop[data-swiping] { transition-duration: 0ms; }
+  .weir-drawer-backdrop[data-ending-style] { transition-duration: calc(var(--drawer-swipe-strength, 1) * var(--weir-slow)); }
+  .weir-drawer-viewport {
+    position: fixed;
+    inset: 0;
+    z-index: var(--weir-z-dialog);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .weir-drawer-popup {
+    --bleed: 3rem;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 640px;
+    max-height: calc(88dvh + var(--bleed));
+    margin-bottom: calc(-1 * var(--bleed));
+    padding: var(--weir-space-2) var(--weir-space-5) calc(var(--weir-space-5) + env(safe-area-inset-bottom, 0px) + var(--bleed));
+    border-radius: var(--weir-radius-sheet) var(--weir-radius-sheet) 0 0;
+    background: var(--weir-raised);
+    box-shadow: 0 -8px 32px -12px var(--weir-shade-strong);
+    color: var(--weir-ink);
+    outline: none;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    transform: translateY(var(--drawer-swipe-movement-y, 0px));
+    transition: transform var(--weir-slow) var(--weir-decel);
+  }
+  .weir-drawer-popup[data-open] { animation: weir-sheet-rise var(--weir-spring-dur) var(--weir-spring); }
+  .weir-drawer-popup[data-swiping] { transition-duration: 0ms; user-select: none; }
+  .weir-drawer-popup[data-ending-style] {
+    transform: translateY(calc(100% - var(--bleed) + 2px));
+    transition-duration: calc(var(--drawer-swipe-strength, 1) * var(--weir-slow));
+    transition-timing-function: var(--weir-ease-in);
+  }
+  /* 把手：iOS grabber 36×5，tertiaryLabel 色 */
+  .weir-drawer-handle,
+  .weir-sheet-handle {
+    flex-shrink: 0;
+    width: var(--weir-space-8);
+    height: 5px;
+    margin: 0 auto var(--weir-space-3);
+    border-radius: var(--weir-radius-full);
+    background: var(--weir-ink-4);
+  }
+  .weir-drawer-content {
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+  }
+  .weir-drawer-content > :not(.weir-overlay-body) { flex-shrink: 0; }
+  .weir-drawer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: var(--weir-space-4);
+    font-size: var(--weir-text-body);
+    line-height: var(--weir-leading-body);
+  }
+
+
+  /*
+   * 液态滑块：--weir-slider-p（0–1）与 --weir-slider-w（轨道像素宽）由组件写入。
+   * 填充 scaleX、滑钮 translate、气泡跟随滑钮，三者同一时长同一曲线；拖动时（data-follow）全部去掉过渡。
+   */
+  .weir-slider { position: relative; width: 100%; touch-action: none; }
+  .weir-slider[data-disabled] { opacity: 0.5; }
+  .weir-slider-control {
+    display: flex;
+    align-items: center;
+    height: 28px;
+    cursor: pointer;
+  }
+  .weir-slider[data-disabled] .weir-slider-control { cursor: not-allowed; }
+  .weir-slider-track {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--weir-well);
+  }
+  /* 填充放在圆角裁剪层里，scaleX 时两端圆角不被压扁 */
+  .weir-slider-fill-clip {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+  }
+  .weir-slider-fill {
+    position: absolute;
+    inset: 0;
+    background: var(--weir-blue);
+    transform-origin: left center;
+    scale: var(--weir-slider-p) 1;
+    transition: scale var(--weir-settle) var(--weir-decel);
+  }
+  .weir-slider-thumb {
+    /* 覆盖 Base UI 内联的 left 百分比定位：位置改由 translate 表达 */
+    inset-inline-start: 0 !important;
+    top: 50% !important;
+    translate: calc(var(--weir-slider-p) * var(--weir-slider-w) - 50%) -50% !important;
+    width: 22px;
+    height: 22px;
+    outline: none;
+    transition: translate var(--weir-settle) var(--weir-decel);
+  }
+  .weir-slider[data-follow] :is(.weir-slider-fill, .weir-slider-thumb) { transition: none; }
+  .weir-slider-knob {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--weir-knob);
+    box-shadow: 0 0 0 0.5px var(--weir-shade), 0 3px 8px var(--weir-shade-strong);
+    transition: scale var(--weir-spring-dur) var(--weir-spring);
+  }
+  .weir-slider[data-dragging] .weir-slider-knob,
+  .weir-slider-thumb:active .weir-slider-knob { scale: 1.18; transition-duration: var(--weir-press); transition-timing-function: var(--weir-ease); }
+  .weir-slider-thumb:is(:hover, :focus-visible, :has(:focus-visible)) .weir-slider-knob { scale: 1.09; }
+  .weir-slider-thumb:is(:focus-visible, :has(:focus-visible)) .weir-slider-knob { outline: 2px solid var(--weir-focus); outline-offset: 2px; }
+  .weir-slider-bubble {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    min-width: 30px;
+    padding: 0 var(--weir-space-2);
+    border-radius: var(--weir-radius-xs);
+    background: var(--weir-ink);
+    color: var(--weir-base);
+    font: var(--weir-weight-semibold) var(--weir-text-fine) / var(--weir-leading-fine) var(--weir-mono);
+    padding-block: 3px;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    translate: -50% 0;
+    transform-origin: 50% 100%;
+    opacity: 0;
+    scale: 0.6;
+    /* 气泡从 0.6 弹出：轻快弹簧几乎不过冲，不会冲到 1.2 倍 */
+    transition:
+      opacity var(--weir-fast) var(--weir-ease),
+      scale var(--weir-spring-dur) var(--weir-spring);
+  }
+  .weir-slider:hover .weir-slider-bubble,
+  .weir-slider[data-dragging] .weir-slider-bubble,
+  .weir-slider-thumb:is(:focus-visible, :has(:focus-visible), :focus-within) .weir-slider-bubble { opacity: 1; scale: 1; }
+  [data-motion="lite"] .weir-slider :is(.weir-slider-knob, .weir-slider-bubble) { scale: 1; }
+
+  /* 卡片翻面：两面叠在同一格，各自隐藏背面；轻微过冲的曲线让翻转落定有分量 */
+  .weir-flip { perspective: 1200px; }
+  .weir-flip-inner {
+    display: grid;
+    transform-style: preserve-3d;
+    transition: rotate var(--weir-bounce-dur) var(--weir-bounce);
+  }
+  .weir-flip-inner[data-flipped] { rotate: y 180deg; }
+  .weir-flip-face {
+    grid-area: 1 / 1;
+    min-width: 0;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }
+  .weir-flip-back { rotate: y 180deg; }
+
+  /* 卡片堆叠：--weir-stack-k 是卡在堆里的位置（0 为顶卡），越往后越小、越低、越淡，底边露出来 */
+  .weir-stack { display: grid; gap: var(--weir-space-3); }
+  .weir-stack-deck {
+    display: grid;
+    padding-bottom: var(--weir-space-6);
+    border-radius: var(--weir-radius-card);
+    outline: none;
+    touch-action: pan-y;
+  }
+  .weir-stack-deck:focus-visible { outline: 2px solid var(--weir-focus); outline-offset: 4px; }
+  .weir-stack-card {
+    grid-area: 1 / 1;
+    min-width: 0;
+    border: 1px solid var(--weir-line-soft);
+    border-radius: var(--weir-radius-card);
+    background: var(--weir-panel);
+    box-shadow: 0 10px 24px -14px var(--weir-shade-strong);
+    transform-origin: 50% 100%;
+    translate: 0 calc(var(--weir-stack-k) * 13px);
+    scale: calc(1 - var(--weir-stack-k) * 0.06);
+    opacity: calc(1 - var(--weir-stack-k) * 0.18);
+    user-select: none;
+    transition:
+      translate var(--weir-spring-dur) var(--weir-spring),
+      rotate var(--weir-spring-dur) var(--weir-spring),
+      scale var(--weir-spring-dur) var(--weir-spring),
+      opacity var(--weir-spring-dur) var(--weir-ease);
+  }
+  .weir-stack-card[data-top] { cursor: grab; }
+  .weir-stack-card[data-dragging] { cursor: grabbing; transition: none; }
+  .weir-stack-card[data-leaving] { opacity: 0; transition-duration: var(--weir-slow); }
+  .weir-stack-card[data-entering] { transition: none; }
+  .weir-stack-controls,
+  .weir-carousel-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--weir-space-3);
+  }
+
+  /*
+   * 轮播：--weir-carousel-pos 是连续位置（已注册为 <number>，可直接过渡）。
+   * 轨道位移和每张图的 rotateY / 缩放都由它算出：d = 图序号 − 位置，离中心越远转得越多。
+   */
+  .weir-carousel { display: grid; gap: var(--weir-space-3); }
+  .weir-carousel-viewport {
+    --weir-carousel-pos: 0;
+    overflow: hidden;
+    padding-block: var(--weir-space-2);
+    border-radius: var(--weir-radius-card);
+    outline: none;
+    perspective: 1100px;
+    touch-action: pan-y;
+    user-select: none;
+    cursor: grab;
+    transition: --weir-carousel-pos var(--weir-settle) var(--weir-decel);
+  }
+  .weir-carousel-viewport:focus-visible { outline: 2px solid var(--weir-focus); outline-offset: 2px; }
+  .weir-carousel-viewport[data-dragging] { cursor: grabbing; transition: none; }
+  .weir-carousel-track {
+    display: flex;
+    gap: var(--weir-carousel-gap);
+    transform-style: preserve-3d;
+    translate: calc((100% - var(--weir-carousel-slide)) / 2 - var(--weir-carousel-pos) * (var(--weir-carousel-slide) + var(--weir-carousel-gap))) 0;
+  }
+  .weir-carousel-slide {
+    --weir-carousel-d: clamp(-1, calc(var(--weir-carousel-k) - var(--weir-carousel-pos)), 1);
+    flex: 0 0 var(--weir-carousel-slide);
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--weir-radius-card);
+    /* 以靠近中心的一侧为轴转：右边的图绕左边缘、左边的图绕右边缘，转起来时边缘仍露在两侧 */
+    transform-origin: calc(50% - var(--weir-carousel-d) * 50%) 50%;
+    rotate: y calc(var(--weir-carousel-d) * -34deg);
+    scale: calc(1 - 0.1 * max(var(--weir-carousel-d), -1 * var(--weir-carousel-d)));
+    opacity: calc(1 - 0.35 * max(var(--weir-carousel-d), -1 * var(--weir-carousel-d)));
+  }
+  .weir-carousel-slide :is(img, svg) { display: block; width: 100%; pointer-events: none; -webkit-user-drag: none; }
+  /* 圆点：按钮本身是命中区（桌面 20、触屏 44），圆点画在 ::after 上；只动 scale 与颜色 */
+  .weir-carousel-dots { display: flex; align-items: center; gap: 0; }
+  .weir-carousel-dot {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--weir-radius-full);
+    background: transparent;
+    cursor: pointer;
+  }
+  @media (pointer: coarse), (max-width: 767.98px) {
+    .weir-carousel-dot { width: 44px; height: 44px; }
+  }
+  .weir-carousel-dot::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: var(--weir-radius-full);
+    background: var(--weir-ink-4);
+    transition: scale var(--weir-spring-dur) var(--weir-spring), background-color var(--weir-fast) var(--weir-ease);
+  }
+  .weir-carousel-dot[aria-current]::after { background: var(--weir-ink); scale: 1.25; }
+  .weir-carousel-dot:active::after { scale: 0.8; transition-duration: var(--weir-press); }
+  .weir-carousel-dot:focus-visible { outline: 2px solid var(--weir-focus); outline-offset: -2px; }
+}
+
+@property --weir-carousel-pos {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@keyframes weir-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+/* 前 30% 冲出四分之三距离并略放大，之后慢慢飘到终点、缩小淡出——爆发有冲劲，收尾不突兀 */
+@keyframes weir-burst-fly {
+  0% { transform: rotate(var(--weir-burst-angle)) translateX(0) scale(0.4); opacity: 1; animation-timing-function: cubic-bezier(0.2, 0.8, 0.4, 1); }
+  30% { transform: rotate(var(--weir-burst-angle)) translateX(calc(var(--weir-burst-distance) * 0.75)) scale(1.15); animation-timing-function: ease-out; }
+  65% { opacity: 1; }
+  100% { transform: rotate(var(--weir-burst-angle)) translateX(var(--weir-burst-distance)) scale(0.3); opacity: 0; }
+}
+@keyframes weir-burst-ring {
+  0% { scale: 0.2; opacity: 0.8; }
+  100% { scale: 1.6; opacity: 0; }
+}
+/* 底部抽屉升起：只动 translate，曲线由使用处给（--weir-spring） */
+@keyframes weir-sheet-rise {
+  from { translate: 0 100%; }
+  to { translate: 0 0; }
+}
+
+/* 表单校验提示：从输入框下沿轻落出现（参照 Element Plus el-form-item__error） */
+@keyframes weir-field-error {
+  from { opacity: 0; translate: 0 -4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@layer components {
+  .weir-theme-icon { width: var(--weir-icon); height: var(--weir-icon); flex-shrink: 0; transition: rotate var(--weir-spring-dur) var(--weir-spring), scale var(--weir-fast) var(--weir-ease); }
+  .weir-theme-icon path { transition: d var(--weir-mid) var(--weir-ease); }
+  :is(button, a, [role="button"]):not(:disabled):is(:hover, :focus-visible) > .weir-theme-icon { rotate: -12deg; scale: 1.08; }
+  [data-motion="lite"] .weir-theme-icon,
+  [data-motion="lite"] .weir-theme-icon path { rotate: none; scale: 1; transition-duration: 1ms; }
+  .weir-privacy-icon { display: inline-block; width: var(--weir-icon); height: var(--weir-icon); flex-shrink: 0; transition: scale var(--weir-fast) var(--weir-ease); }
+  .weir-privacy-icon path { transition: d var(--weir-mid) var(--weir-ease), opacity var(--weir-fast) var(--weir-ease); }
+  .weir-privacy-icon-pupil { opacity: 1; }
+  .weir-privacy-icon[data-masked] .weir-privacy-icon-pupil { opacity: 0; }
+  .weir-privacy-icon-lash { opacity: 0; }
+  .weir-privacy-icon[data-masked] .weir-privacy-icon-lash { opacity: 1; }
+  :is(button, a, [role="button"]):not(:disabled):is(:hover, :focus-visible) > .weir-privacy-icon,
+  .weir-privacy-icon:hover { scale: 1.09; }
+  .weir-button svg { transition: translate var(--weir-fast) var(--weir-ease), scale var(--weir-fast) var(--weir-ease); }
+  .weir-button:not(:disabled):is(:hover, :focus-visible) svg { translate: 0 -1px; scale: 1.09; }
+  .weir-button:not(:disabled):active svg { translate: 0 1px; scale: .93; }
+  .weir-folder-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; align-content: start; gap: var(--weir-space-5); isolation: isolate; overflow-anchor: none; }
+  .weir-folder-cell { position: relative; min-width: 0; transform-origin: top left; }
+  .weir-folder-cell[data-expanded] { grid-column: 1 / -1; padding: var(--weir-space-5); }
+  .weir-folder-cell:is([data-phase="opening"], [data-phase="closing"]) { z-index: 1; }
+  .weir-folder-trigger { position: relative; transform-origin: top left; }
+  .weir-folder-cell[data-expanded] > .weir-folder-trigger { max-width: min(100%, var(--weir-folder-expanded-max)); }
+  .weir-folder-surface { position: absolute; inset: 0; border: 1px solid var(--weir-line); border-radius: var(--weir-radius-card); background: var(--weir-panel); transform-origin: top left; pointer-events: none; opacity: 0; }
+  .weir-folder-cell[data-expanded] > .weir-folder-surface { opacity: 1; }
+  .weir-folder-content { position: relative; margin-top: var(--weir-space-5); transform-origin: top center; }
+  .weir-folder-cell[data-phase="closing"] > .weir-folder-content { position: absolute; margin-top: 0; opacity: 0; pointer-events: none; }
+  .weir-folder-close { display: flex; justify-content: end; }
+  @media (min-width: 48rem) { .weir-folder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 80rem) { .weir-folder-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 96rem) { .weir-folder-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .weir-node-folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--weir-node-folder-min)), 1fr)); gap: var(--weir-space-5); }
+  .weir-folder-front { transform-origin: center bottom; transition: transform var(--weir-spring-dur) var(--weir-spring), border-color var(--weir-fast) var(--weir-ease); }
+  /* 底轴微倾角悬停透视与纸张扇形微张：transform-origin 在底边，下沿命中区不移动、不闪动 */
+  :is(a.weir-folder, button.weir-folder):is(:hover, :focus-visible) .weir-folder-front {
+    border-color: var(--weir-focus);
+    transform: perspective(var(--weir-folder-perspective)) rotateX(-7deg);
+  }
+  :is(a.weir-folder, button.weir-folder):is(:hover, :focus-visible) .weir-folder-file {
+    transform: rotate(calc(var(--tilt, 0deg) * 1.35)) translateY(-7px);
+  }
+  button.weir-folder[aria-expanded="true"] .weir-folder-front { transform: perspective(var(--weir-folder-perspective)) rotateX(-15deg); }
+  :is(a.weir-folder, button.weir-folder):active .weir-folder-front { transform: perspective(var(--weir-folder-perspective)) rotateX(-11deg); }
+  button.weir-folder[aria-expanded="true"] .weir-folder-file { transform: rotate(calc(var(--tilt, 0deg) * 1.35)) translateY(-9px); }
+  button.weir-folder-compact { cursor: pointer; }
+  [data-motion="lite"] .weir-button:not(:disabled):is(:hover, :focus-visible, :active) svg { translate: none; scale: none; }
+  [data-motion="lite"] .weir-privacy-icon,
+  [data-motion="lite"] .weir-privacy-icon path,
+  [data-motion="lite"] :is(button, a, [role="button"]):is(:hover, :focus-visible) > .weir-privacy-icon,
+  [data-motion="lite"] .weir-privacy-icon:hover { scale: none; transition-duration: 1ms; }
+  [data-motion="lite"] :is(a.weir-folder, button.weir-folder) .weir-folder-front { transform: none; }
+  [data-motion="lite"] :is(a.weir-folder, button.weir-folder) .weir-folder-file { transform: rotate(var(--tilt, 0deg)); }
+  [data-motion="lite"] :is(a.weir-folder, button.weir-folder):is(:hover, :focus-visible, [aria-expanded="true"]) .weir-folder-front { border-color: var(--weir-focus); }
+  [data-motion="lite"] .weir-folder-slot .weir-folder-slot-plus { transform: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .weir-button:not(:disabled):is(:hover, :focus-visible, :active) svg { translate: none; scale: none; }
+    .weir-privacy-icon,
+    .weir-privacy-icon path,
+    :is(button, a, [role="button"]):is(:hover, :focus-visible) > .weir-privacy-icon,
+    .weir-privacy-icon:hover { scale: none; transition-duration: 1ms; }
+    :is(a.weir-folder, button.weir-folder) .weir-folder-front { transform: none; }
+    :is(a.weir-folder, button.weir-folder) .weir-folder-file { transform: rotate(var(--tilt, 0deg)); }
+    :is(a.weir-folder, button.weir-folder):is(:hover, :focus-visible, [aria-expanded="true"]) .weir-folder-front { border-color: var(--weir-focus); }
+    .weir-folder-slot .weir-folder-slot-plus { transform: none; }
+  }
+
+  /* Toast 堆叠与微涟漪入场/收起 */
+  .weir-toast-root {
+    position: relative;
+    transform-origin: bottom right;
+    transition:
+      opacity var(--weir-mid) var(--weir-ease),
+      transform var(--weir-spring-dur) var(--weir-spring),
+      scale var(--weir-spring-dur) var(--weir-spring);
+  }
+  .weir-toast-root[data-starting-style] {
+    opacity: 0;
+    transform: translateY(13px) scale(0.95);
+  }
+  .weir-toast-root[data-ending-style] {
+    opacity: 0;
+    transform: translateX(17px) scale(0.96);
+    transition-duration: var(--weir-fast);
+    transition-timing-function: var(--weir-ease-in);
+  }
+  [data-motion="full"] .weir-toast-root::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    border: 1px solid var(--weir-ring);
+    pointer-events: none;
+    opacity: 0;
+    animation: weir-toast-ripple var(--weir-bounce-dur) var(--weir-decel) 1 forwards;
+  }
+  @keyframes weir-toast-ripple {
+    0% { opacity: 0.75; scale: 0.98; }
+    100% { opacity: 0; scale: 1.03; }
+  }
+  [data-motion="lite"] .weir-toast-root[data-starting-style],
+  [data-motion="lite"] .weir-toast-root[data-ending-style] {
+    transform: none;
+  }
+
+  /* Tooltip 流态胶囊入场 */
+  .weir-tooltip-popup {
+    pointer-events: none;
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity var(--weir-fast) var(--weir-ease),
+      transform var(--weir-spring-dur) var(--weir-spring),
+      scale var(--weir-spring-dur) var(--weir-spring);
+  }
+  .weir-tooltip-popup[data-starting-style] {
+    opacity: 0;
+    scale: 0.94;
+  }
+  .weir-tooltip-popup[data-side="top"][data-starting-style] { transform: translateY(5px); }
+  .weir-tooltip-popup[data-side="bottom"][data-starting-style] { transform: translateY(-5px); }
+  .weir-tooltip-popup[data-side="left"][data-starting-style] { transform: translateX(5px); }
+  .weir-tooltip-popup[data-side="right"][data-starting-style] { transform: translateX(-5px); }
+  .weir-tooltip-popup[data-ending-style] {
+    opacity: 0;
+    scale: 0.96;
+    transition-duration: var(--weir-fast);
+  }
+  [data-motion="lite"] .weir-tooltip-popup[data-starting-style],
+  [data-motion="lite"] .weir-tooltip-popup[data-ending-style] {
+    scale: 1;
+    transform: none;
+  }
+
+  /* 叠放标签（StackedTags）：节省行宽，展开时用纯 transform FLIP 过渡，不改行高 */
+  .weir-stacked-tags {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    height: 25px;
+    max-width: 100%;
+    vertical-align: middle;
+    border-radius: var(--weir-radius-xs);
+    outline: none;
+  }
+  .weir-stacked-tags:focus-visible {
+    outline: 2px solid var(--weir-focus);
+    outline-offset: 2px;
+  }
+  .weir-stacked-tag {
+    position: relative;
+    transition: transform var(--weir-spring-dur) var(--weir-spring);
+    box-shadow: 0 0 0 1px var(--weir-panel);
+  }
+  .weir-stacked-tags[data-expanded="false"] > .weir-stacked-tag + .weir-stacked-tag {
+    margin-inline-start: -7px;
+  }
+  .weir-stacked-tags[data-expanded="true"] > .weir-stacked-tag + .weir-stacked-tag {
+    margin-inline-start: var(--weir-gap-5);
+  }
+
+  /* 分段验证码（OtpInput） */
+  .weir-otp[data-shake="true"] {
+    animation: weir-otp-shake var(--weir-slow) var(--weir-ease);
+  }
+  @keyframes weir-otp-shake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-5px); }
+    40% { transform: translateX(5px); }
+    60% { transform: translateX(-3px); }
+    80% { transform: translateX(3px); }
+  }
+  [data-motion="lite"] .weir-otp[data-shake="true"] { animation: none; }
+
+  /* 点阵脉冲（DotPulse）：仅 full 档律动，balanced / lite 退化为静态点阵加文字 */
+  .weir-dot-pulse {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--weir-gap-9);
+    min-width: 0;
+  }
+  .weir-dot-pulse-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--weir-gap-3);
+  }
+  .weir-dot-pulse-dot {
+    width: var(--weir-dot-size);
+    height: var(--weir-dot-size);
+    border-radius: var(--weir-radius-full);
+    background: var(--weir-accent);
+  }
+  .weir-dot-pulse[data-tone="ok"] .weir-dot-pulse-dot { background: var(--weir-ok); }
+  .weir-dot-pulse[data-tone="warn"] .weir-dot-pulse-dot { background: var(--weir-warn); }
+  .weir-dot-pulse[data-tone="bad"] .weir-dot-pulse-dot { background: var(--weir-bad); }
+  .weir-dot-pulse[data-tone="neutral"] .weir-dot-pulse-dot { background: var(--weir-ink-3); }
+  [data-motion="full"] .weir-dot-pulse[data-active="true"] .weir-dot-pulse-dot {
+    animation: weir-dot-pulse 1.1s var(--weir-ease) infinite;
+    animation-delay: calc(var(--dot-i, 0) * 130ms);
+  }
+  @keyframes weir-dot-pulse {
+    0%, 100% { opacity: 0.33; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1.15); }
+  }
+
+  /* 行内文字微过渡（InlineMorph） */
+  .weir-inline-morph {
+    display: inline-grid;
+    align-items: baseline;
+    overflow: hidden;
+    vertical-align: baseline;
+  }
+  .weir-inline-morph > span {
+    grid-area: 1 / 1;
+  }
+  .weir-inline-morph-enter {
+    animation: weir-morph-in var(--weir-mid) var(--weir-spring) forwards;
+  }
+  .weir-inline-morph-exit {
+    animation: weir-morph-out var(--weir-mid) var(--weir-ease) forwards;
+    pointer-events: none;
+  }
+  @keyframes weir-morph-in {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes weir-morph-out {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(-5px); }
+  }
+  [data-motion="lite"] .weir-inline-morph-enter,
+  [data-motion="lite"] .weir-inline-morph-exit {
+    animation: none;
+  }
+
+  /* 极细边框流光（BorderBeam）：仅 full 档启用，纯 transform 旋转 */
+  .weir-border-beam {
+    position: relative;
+  }
+  .weir-border-beam-layer {
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    pointer-events: none;
+    overflow: hidden;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .weir-border-beam-layer::before {
+    content: "";
+    position: absolute;
+    inset: -75%;
+    background: conic-gradient(from 0deg, transparent 0deg, transparent 290deg, var(--weir-beam-color, var(--weir-accent)) 335deg, transparent 360deg);
+    opacity: 0.55;
+    animation: weir-border-beam-spin 4.2s linear infinite;
+  }
+  @keyframes weir-border-beam-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  /* 双栏弹性分隔（ResizableSplit） */
+  .weir-split {
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+  }
+  .weir-split[data-stacked="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--weir-space-3);
+  }
+  .weir-split-pane {
+    min-width: 0;
+    min-height: 0;
+  }
+  .weir-split-handle {
+    position: relative;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--weir-ink-4);
+    touch-action: none;
+    outline: none;
+  }
+  .weir-split-handle[aria-orientation="vertical"] { cursor: col-resize; width: 11px; height: 100%; }
+  .weir-split-handle[aria-orientation="horizontal"] { cursor: row-resize; height: 11px; width: 100%; }
+  .weir-split-handle::before {
+    content: "";
+    border-radius: var(--weir-radius-full);
+    background: var(--weir-line);
+    transition:
+      background-color var(--weir-fast) var(--weir-ease),
+      scale var(--weir-press) var(--weir-ease),
+      box-shadow var(--weir-fast) var(--weir-ease);
+  }
+  .weir-split-handle[aria-orientation="vertical"]::before { width: 3px; height: 29px; }
+  .weir-split-handle[aria-orientation="horizontal"]::before { width: 29px; height: 3px; }
+  .weir-split-handle:is(:hover, :focus-visible, :active, [data-dragging="true"])::before {
+    background: var(--weir-accent);
+  }
+  .weir-split-handle:is(:active, [data-dragging="true"])::before {
+    box-shadow: 0 0 0 3px var(--weir-ring);
+  }
+  .weir-split-handle[aria-orientation="vertical"]:is(:active, [data-dragging="true"])::before {
+    scale: 1.35 1.15;
+  }
+  .weir-split-handle[aria-orientation="horizontal"]:is(:active, [data-dragging="true"])::before {
+    scale: 1.15 1.35;
+  }
+  .weir-split-handle:focus-visible::before {
+    outline: 2px solid var(--weir-focus);
+    outline-offset: 2px;
+  }
+  [data-motion="lite"] .weir-split-handle::before {
+    transition-property: background-color, box-shadow;
+  }
+  [data-motion="lite"] .weir-split-handle:is(:active, [data-dragging="true"])::before {
+    scale: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .weir-split-handle::before {
+      transition-property: background-color, box-shadow;
+    }
+    .weir-split-handle:is(:active, [data-dragging="true"])::before {
+      scale: none;
+    }
+  }
+
+  /* 弹跳提示栈（BouncyGroup） */
+  .weir-bouncy-item {
+    transition:
+      opacity var(--weir-mid) var(--weir-ease),
+      transform var(--weir-spring-dur) var(--weir-bounce),
+      scale var(--weir-spring-dur) var(--weir-bounce);
+  }
+  .weir-bouncy-item[data-dismissing="true"] {
+    opacity: 0;
+    transform: translateX(17px);
+    scale: 0.95;
+    pointer-events: none;
+    transition-duration: var(--weir-fast);
+    transition-timing-function: var(--weir-ease-in);
+  }
+  [data-motion="lite"] .weir-bouncy-item[data-dismissing="true"] {
+    transform: none;
+    scale: 1;
+  }
+
+  /* 404 轨道空状态（OrbitNotFound）：仅 full 档轨道点缓行 */
+  .weir-orbit-ring {
+    transform-origin: center;
+  }
+  [data-motion="full"] .weir-orbit-ring[data-speed="slow"] {
+    animation: weir-orbit-spin 29s linear infinite;
+  }
+  [data-motion="full"] .weir-orbit-ring[data-speed="mid"] {
+    animation: weir-orbit-spin 19s linear infinite reverse;
+  }
+  @keyframes weir-orbit-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+}
+
+@layer components {
+  [data-slot="collapsible-trigger"] svg { transition: rotate var(--weir-mid) var(--weir-ease), scale var(--weir-fast) var(--weir-ease); }
+  [data-slot="collapsible-trigger"]:is(:hover, :focus-visible) svg { scale: 1.13; }
+  [data-slot="collapsible-trigger"]:active svg { scale: .93; }
+  [data-motion="lite"] [data-slot="collapsible-trigger"]:is(:hover, :focus-visible, :active) svg { scale: none; }
+  @media (prefers-reduced-motion: reduce) { [data-slot="collapsible-trigger"]:is(:hover, :focus-visible, :active) svg { scale: none; } }
+}

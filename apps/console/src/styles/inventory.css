@@ -1,0 +1,6 @@
+/* 订阅流水线：运营方处理步骤。 */
+
+/* 处理步骤：填充底的分组块 */
+.operator-step { display: grid; gap: var(--weir-space-3); padding: var(--weir-space-4); border-radius: var(--weir-radius-card); border: 1px solid transparent; background: var(--weir-well); }
+.operator-step strong { font-size: var(--weir-text-body); line-height: var(--weir-leading-body); }
+.operator-choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--weir-space-2); padding: var(--weir-space-2) 0; }

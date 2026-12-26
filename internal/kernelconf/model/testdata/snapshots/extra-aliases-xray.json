@@ -1,0 +1,134 @@
+{
+  "api": {
+    "services": [
+      "StatsService",
+      "HandlerService"
+    ],
+    "tag": "api"
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 26001,
+      "protocol": "socks",
+      "settings": {
+        "accounts": [
+          {
+            "pass": "pw1",
+            "user": "socks-login-1"
+          }
+        ],
+        "auth": "password",
+        "udp": true
+      },
+      "tag": "inbound-101-socks"
+    },
+    {
+      "listen": "0.0.0.0",
+      "port": 26002,
+      "protocol": "http",
+      "settings": {
+        "accounts": [
+          {
+            "pass": "pw2",
+            "user": "http-login-1"
+          }
+        ]
+      },
+      "tag": "inbound-102-http"
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": 21001,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "127.0.0.1"
+      },
+      "tag": "api"
+    }
+  ],
+  "log": {
+    "access": "none",
+    "loglevel": "warning"
+  },
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "settings": {},
+      "tag": "xray-out-2147483647"
+    },
+    {
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "203.0.113.20",
+            "port": 1080
+          }
+        ]
+      },
+      "tag": "xray-out-301"
+    },
+    {
+      "protocol": "freedom",
+      "settings": {},
+      "tag": "xray-out-302"
+    },
+    {
+      "protocol": "blackhole",
+      "settings": {},
+      "tag": "xray-out-303"
+    }
+  ],
+  "policy": {
+    "levels": {
+      "0": {
+        "statsUserDownlink": true,
+        "statsUserOnline": true,
+        "statsUserUplink": true
+      }
+    },
+    "system": {
+      "statsInboundDownlink": true,
+      "statsInboundUplink": true,
+      "statsOutboundDownlink": true,
+      "statsOutboundUplink": true
+    }
+  },
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "inboundTag": [
+          "api"
+        ],
+        "outboundTag": "api"
+      },
+      {
+        "inboundTag": [
+          "inbound-101-socks"
+        ],
+        "outboundTag": "xray-out-301",
+        "user": [
+          "socks-login-1"
+        ]
+      },
+      {
+        "inboundTag": [
+          "inbound-102-http"
+        ],
+        "outboundTag": "xray-out-302",
+        "user": [
+          "http-login-1"
+        ]
+      },
+      {
+        "domain": [
+          "blocked.example"
+        ],
+        "outboundTag": "xray-out-303"
+      }
+    ]
+  },
+  "stats": {}
+}

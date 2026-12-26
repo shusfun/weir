@@ -1,0 +1,5 @@
+/* 业务弹窗内部布局。尺寸固定，不做尺寸过渡。 */
+
+/* 选择一组资源（适用平台、显示受众、订阅卡片）：填充底的分组框 */
+.resource-selector { min-width: 0; margin: 0; padding: var(--weir-space-3) var(--weir-space-4); border-radius: var(--weir-radius-card); border: 1px solid transparent; background: var(--weir-well); }
+.resource-selector legend { padding: 0 var(--weir-space-1); font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-2); }

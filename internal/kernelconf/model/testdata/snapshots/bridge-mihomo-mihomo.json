@@ -1,0 +1,34 @@
+{
+  "allow-lan": false,
+  "bind-address": "127.0.0.1",
+  "listeners": [
+    {
+      "listen": "127.0.0.1",
+      "name": "weir-bridge-1",
+      "port": 25001,
+      "proxy": "weir-bridge-1-target",
+      "type": "socks",
+      "udp": true,
+      "users": [
+        {
+          "password": "bridge-password-at-least-24-characters",
+          "username": "bridge-user"
+        }
+      ]
+    }
+  ],
+  "mode": "rule",
+  "proxies": [
+    {
+      "name": "weir-bridge-1-target",
+      "port": 443,
+      "psk": "exit-password",
+      "server": "exit.example.test",
+      "type": "snell",
+      "version": 3
+    }
+  ],
+  "rules": [
+    "MATCH,REJECT"
+  ]
+}

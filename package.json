@@ -1,0 +1,20 @@
+{
+  "name": "weir-monorepo",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @weir/console dev",
+    "build": "pnpm --filter @weir/console build",
+    "check": "pnpm --filter @weir/console check",
+    "test": "go test ./... && pnpm check && pnpm test:ui && pnpm test:console",
+    "test:ui": "pnpm --filter @weir/ui test",
+    "test:console": "node --max-old-space-size=8192 --test \"apps/console/test/*.test.mjs\"",
+    "test:scan": "node --max-old-space-size=8192 --test \"apps/console/scan/test/*.test.mjs\"",
+    "release": "powershell -NoProfile -File deploy/build.ps1",
+    "contracts:generate": "openapi-typescript packages/contracts/public.openapi.yaml -o apps/console/src/lib/contracts/public.gen.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "playwright": "^1.64.1",
+    "prettier": "^3.9.10"
+  }
+}

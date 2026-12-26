@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "name": "UIAble",
+      "url": "https://github.com/codedthemes/uiable",
+      "commit": "e182f747a5597cc2e856f4eaffdeacefcea72f2a",
+      "license": "MIT",
+      "use": "packages/ui component sources",
+      "changes": "Relative component imports; local cn utility; Vite aliases and Tailwind theme; Checkbox copied from src/components/ui/checkbox.tsx unchanged; Chart copied from src/components/ui/chart.tsx, cn import adapted to local module; fixed Recharts 3.9.2 matches upstream; only fixed local config passed to ChartStyle"
+    }
+  ],
+  "template_reference": "JS 参考实现 4952c16: template-model.js, template-pipeline.js and render-singbox.js/render-egern.js copied unchanged to third_party/subscription-reference/reference. Go bounded templates cover groups, ordered local rules, encrypted DNS and explicit HTTPS remote rule-set declarations (Clash yaml/text; sing-box source/binary). Credential-bearing URLs and arbitrary paths reject. Full renderer and preset parity pending. Explicit region/protocol automatic groups use the pinned geo-utils metadata; only authorized links expand; name collisions preserve existing groups.",
+  "ini_reference": "JS 参考实现 4952c16: builtin-surge-generator.js, builtin-loon-generator.js and builtin-quanx-generator.js copied unchanged, MIT. Node mapper functions exercised by local vm-only oracle (never on application server). 17 conversions compared ignoring decorative remote icons; unsupported fields and incompatible protocols reject. Commercial clients not yet validated.",
+  "distribution": "Preserve notices and corresponding modified source. Review LGPL obligations before publishing binaries. Locked Go and pnpm dependencies are part of source distribution.",
+  "public_page_reference": "JS 参考实现 4952c16 src/views/PublicProfilesView.vue and components/public/ProfileCard.vue: hero, announcement, card grid and share interaction reference. Reimplemented in React + UIAble without Vue runtime. Security adaptation: directory only selects explicitly published text pages; no private inventory/token/anonymous subscription export, guestbook or executable custom renderer. Full migration still pending.",
+  "ini_import_reference": "JS 参考实现 4952c16 functions/modules/utils/node-parser.js parseSurgeOrQxLine adapted to internal/subscription/inventory_ini.go (MIT). Strict options/quotes/conflicts; only local proxy sections imported; rules/policies not applied; unknown protocols/options reject. 19 existing Go renderer roundtrips; full upstream parser parity and commercial clients pending.",
+  "source_name_options_reference": "JS 参考实现 4952c16 functions/modules/utils/node-cleaner.js copied unchanged (MIT), local vm oracle only. Go URI fragment plusAsSpace opt-in preserves credentials/query/%2B and structured/VMess names; deliberately no repeated percent decoding. 8 fixed-source name comparisons; full source-filter/metadata parity pending.",
+  "source_filters_reference": "JS 参考实现 4952c16 node-cleaner.js parseFilterRuleText/buildRuleSet/filterNodeUrls/applyFilterRules; unchanged fixed reference, local vm oracle. 24 filter combinations compared. Go strict RE2/limits/unknown protocol rejection; VMess decoded names instead of missing fragment URL. React UIAble visual keyword/protocol/preset chips and advanced text; no Vue runtime.",
+  "loon_wireguard_reference": "JS 参考实现 4952c16 render-loon.js copied unchanged (MIT), local Node VM comparison only. Go bounded nested peer grammar preserves dual-stack, DNS, PSK, allowed IPs, MTU and reserved; old builtin subset compatible, keepalive and excess DNS explicitly refused. No commercial Loon device claim.",
+  "outbound_pool_tools_reference": "Weir fixed OutboundsPage / ProxyPoolModal and outbound_subscriptions: manual full-snapshot order, pool display priority/prepend, explicit armed auto materialization, per-pool refresh results. Public SOCKS/HTTP/HTTPS directory uses only fixed official EDT-Pages GitHub paths (replacing the third-party mirror); bounded encrypted metadata cache. TCP-only Agent probe validates committed inventory/public numeric IP, pins DNS, never arbitrary commands or throughput claims."
+}

@@ -1,0 +1,65 @@
+# Xray 26.12.22 起：上游提交 5780f0df (#7505) 与 4bcc8d55 (#7599) 移除了全部代理出站的 settings.vnext / settings.servers 嵌套写法，
+# 改为把 address / port 与认证字段平铺到 settings 下。
+kernel: xray
+name: xray-26.12
+extends: xray-26.10
+min_version: 26.12.22
+notes: 26.12.22 起代理出站使用平铺 settings（移除 vnext / servers）。
+templates:
+  outbound.socks:
+    tag: "${ob.tag}"
+    protocol: socks
+    settings:
+      $merge:
+        - address: "${ob.address}"
+          port: "${ob.port}"
+        - $if: "ob.username | trim"
+          $then: {user: "${ob.username | trim}", "pass?": "${ob.password}"}
+    streamSettings?: {$use: ostream}
+  outbound.http: &httpOut
+    tag: "${ob.tag}"
+    protocol: http
+    settings:
+      $merge:
+        - address: "${ob.address}"
+          port: "${ob.port}"
+        - $if: "ob.username | trim"
+          $then: {user: "${ob.username | trim}", "pass?": "${ob.password}"}
+    streamSettings?: {$use: ostream}
+  outbound.https: *httpOut
+  outbound.vmess:
+    tag: "${ob.tag}"
+    protocol: vmess
+    settings:
+      address: "${ob.address}"
+      port: "${ob.port}"
+      id: "${ob.username | trim}"
+      security: "${ob.s.method | trim | default('auto')}"
+    streamSettings?: {$use: ostream}
+  outbound.vless:
+    tag: "${ob.tag}"
+    protocol: vless
+    settings:
+      address: "${ob.address}"
+      port: "${ob.port}"
+      id: "${ob.username | trim}"
+      encryption: none
+      flow?: "${ob.s.flow}"
+    streamSettings?: {$use: ostream}
+  outbound.trojan:
+    tag: "${ob.tag}"
+    protocol: trojan
+    settings:
+      address: "${ob.address}"
+      port: "${ob.port}"
+      password: "${ob.password | trim | first(ob.username | trim)}"
+    streamSettings?: {$use: ostream}
+  outbound.shadowsocks:
+    tag: "${ob.tag}"
+    protocol: shadowsocks
+    settings:
+      address: "${ob.address}"
+      port: "${ob.port}"
+      method: "${ob.username | trim | first(ob.s.method | trim, 'aes-128-gcm')}"
+      password: "${ob.password}"
+    streamSettings?: {$use: ostream}

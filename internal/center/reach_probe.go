@@ -1,0 +1,259 @@
+package center
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/shusfun/weir/internal/nodeprobe"
+	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/packages/contracts"
+)
+
+func (s *Server) checkReachabilities(ctx context.Context, ids []int) {
+	s.checkStaleReachabilities(ctx, ids, 0)
+}
+
+// checkStaleReachabilities 持锁后再次复检每个节点的新鲜度与配置指纹，
+// 避免并发排队的自动检查在前一轮刚测完后立即重复拉起 mihomo。
+func (s *Server) checkStaleReachabilities(ctx context.Context, ids []int, maxAge time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	select {
+	case s.probeSlots() <- struct{}{}:
+		defer func() { <-s.probeSlots() }()
+	case <-ctx.Done():
+		return
+	}
+	if err := s.Store.Lock.Do(ctx, "internal-node-probes", func(ctx context.Context) error {
+		s.checkReachabilitiesNow(ctx, ids, maxAge)
+		return ctx.Err()
+	}); err != nil && ctx.Err() == nil {
+		slog.Error("外部检查排队失败", "err", redact(err.Error()))
+	}
+}
+
+func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge time.Duration) {
+	trace, _ := ctx.Value(httpTraceKey{}).(httpTrace)
+	if trace.ID == "" {
+		trace = newHTTPTrace("")
+		ctx = context.WithValue(ctx, httpTraceKey{}, trace)
+	}
+	type candidate struct {
+		n      *ent.Node
+		g      *ent.Gate
+		result reachResult
+		proxy  map[string]any
+	}
+	var candidates []candidate
+	var proxies []map[string]any
+	bin, _, driver, binaryErr := s.deployedProbeBinaryFn()(s, ctx, "mihomo")
+	for _, id := range ids {
+		n, err := s.Store.Ent.Node.Get(ctx, id)
+		if err != nil || !n.Enabled || isRelayNode(n) {
+			continue
+		}
+		g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
+		if err != nil {
+			continue
+		}
+		binding, err := s.probeFingerprint(ctx, n, g)
+		if err != nil {
+			continue
+		}
+		if maxAge > 0 {
+			if existing, valid := s.loadReach(ctx, id); valid && existing.Binding == binding && time.Since(existing.At) < maxAge {
+				continue
+			}
+		}
+		r := reachResult{Status: "unknown", At: time.Now().UTC(), Revision: g.ConfigRevision, Host: g.PublicHost, Port: nodePort(n), Binding: binding, TraceID: trace.ID}
+		c := candidate{n: n, g: g, result: r}
+		switch {
+		case !nodeHasEffectiveDirectRoute(n):
+			c.result.Why = "节点仅启用优选入口，直连可达性未测"
+			if nodeEdgeDirectRootForbidden(n) {
+				c.result.Why = "节点直连根路径已被跳过，仅通过优选入口提供服务"
+			}
+		case colocated(g):
+			c.result.Why = "中心与这台 VPS 在同一台机器上，无法验证外部连接"
+		case !s.externalProbeSupportedFn()():
+			c.result.Why = "中心不是 Linux amd64／arm64，无法执行外部实测"
+		case binaryErr != nil:
+			c.result.Why = "mihomo 未就绪：" + safeCheckOutput(binaryErr.Error())
+			s.autoKernelFetch(ctx, "mihomo", s.newestAnyArch(ctx, "mihomo"))
+		case g.PublicHost == "":
+			c.result.Why = "VPS 没有公网地址"
+		case g.Status != "active" || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second:
+			c.result.Why = "VPS 离线或已撤销"
+		default:
+			credential, err := s.probeCredential(ctx, n)
+			if err != nil {
+				c.result.Why = "无法准备内部测试授权"
+				break
+			}
+			var cert *ent.Certificate
+			if n.CertID != nil {
+				cert, err = s.Store.Ent.Certificate.Get(ctx, *n.CertID)
+				if err != nil {
+					c.result.Why = "无法读取节点证书"
+					break
+				}
+			}
+			link, err := shareLink(n, subscriptionDial{server: g.PublicHost}, credential, "probe-"+itoa(n.ID), cert)
+			if err != nil {
+				c.result.Why = safeCheckOutput(err.Error())
+				break
+			}
+			client, err := nodeClient(link)
+			if err != nil {
+				c.result.Why = safeCheckOutput(err.Error())
+				break
+			}
+			if client.XHTTP != nil {
+				c.result.Why = "XHTTP 不支持 mihomo 批量延迟测试，请使用节点实测"
+				break
+			}
+			c.proxy = client.Proxies[0]
+		}
+		candidates = append(candidates, c)
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	gateErrors := map[int]error{}
+	for i := range candidates {
+		c := &candidates[i]
+		if c.proxy == nil {
+			continue
+		}
+		if _, checked := gateErrors[c.g.ID]; !checked {
+			_, gateErrors[c.g.ID] = s.waitProbeApplied(ctx, c.n)
+		}
+		if err := gateErrors[c.g.ID]; err != nil {
+			c.result.Why = safeCheckOutput(err.Error())
+			c.proxy = nil
+			continue
+		}
+		proxies = append(proxies, c.proxy)
+	}
+	var (
+		results map[string]nodeprobe.Check
+		err     error
+	)
+	if len(proxies) > 0 {
+		results, err = s.batchNodeProbeFn()(ctx, nodeprobe.BatchOptions{Binary: bin, Run: driver.Run, Check: driver.Check, Proxies: proxies, Target: contracts.GroupProbeURL})
+	}
+	finishedAt := time.Now().UTC()
+	var groupedChecks []probeGroupCheck
+	if err == nil {
+		for _, c := range candidates {
+			if c.proxy == nil {
+				continue
+			}
+			groupedChecks = append(groupedChecks, probeGroupCheck{
+				group: reachProbeGroup(c.n),
+				check: results[fmt.Sprint(c.proxy["name"])],
+			})
+		}
+	}
+	allTimedOut := timedOutProbeGroups(groupedChecks)
+	for _, c := range candidates {
+		r := c.result
+		r.At = finishedAt
+		if c.proxy != nil {
+			if err != nil {
+				r.Why = safeCheckOutput(err.Error())
+			} else {
+				check, ok := results[fmt.Sprint(c.proxy["name"])]
+				if !ok {
+					r.Why = "mihomo 没有返回此节点的结果"
+				} else {
+					r.Why, r.LatencyMS = safeCheckOutput(check.Why), int(check.LatencyMS)
+					switch check.Status {
+					case "passed":
+						r.Status = "ok"
+					case "failed":
+						r.Status = "failed"
+						group := reachProbeGroup(c.n)
+						if allTimedOut[group] {
+							r.Status = "unknown"
+							r.Why += fmt.Sprintf("（本轮此 VPS 的远程 %s 节点均超时，可能是中心本机 %s 出站网络或安全组受限，可在节点详情切换其他 VPS 实测）", group.transport, group.transport)
+						}
+					}
+				}
+			}
+		}
+		current, nerr := s.Store.Ent.Node.Get(ctx, c.n.ID)
+		g, gerr := s.Store.Ent.Gate.Get(ctx, c.g.ID)
+		if nerr != nil || gerr != nil {
+			continue
+		}
+		binding, ferr := s.probeFingerprint(ctx, current, g)
+		if ferr != nil || binding != r.Binding {
+			continue
+		}
+		previous, hadPrevious := s.loadReach(ctx, c.n.ID)
+		b, _ := json.Marshal(r)
+		if saveErr := s.Store.KV.Set(ctx, reachKey(c.n.ID), string(b), 24*time.Hour); saveErr != nil {
+			slog.Error("node reach save", "trace", trace.ID, "node", c.n.ID, "err", redact(saveErr.Error()))
+			continue
+		}
+		slog.Info("node reach", "trace", trace.ID, "node", c.n.ID, "status", r.Status, "detail", r.Why)
+		tested := c.proxy != nil
+		shouldAudit := tested && ((!hadPrevious && (r.Status == "ok" || r.Status == "failed")) || (hadPrevious && previous.Status != r.Status))
+		if shouldAudit {
+			if _, auditErr := s.Store.Ent.Audit.Create().SetActor(0).SetAction("node.reach").SetTarget("node:" + itoa(c.n.ID)).SetResult(r.Status).SetDetail(map[string]any{"trace_id": trace.ID, "automatic": true}).Save(ctx); auditErr != nil {
+				slog.Error("外部实测审计保存失败", "trace", trace.ID, "node", c.n.ID, "err", redact(auditErr.Error()))
+			}
+		}
+	}
+}
+
+func isUDPProbeProtocol(protocol string) bool {
+	switch protocol {
+	case "hysteria2", "tuic", "wireguard":
+		return true
+	default:
+		return false
+	}
+}
+
+type probeGroup struct {
+	gateID    int
+	transport string
+}
+
+func reachProbeGroup(n *ent.Node) probeGroup {
+	transport := "TCP"
+	if isUDPProbeProtocol(n.Protocol) {
+		transport = "UDP"
+	}
+	return probeGroup{gateID: n.GateID, transport: transport}
+}
+
+type probeGroupCheck struct {
+	group probeGroup
+	check nodeprobe.Check
+}
+
+func timedOutProbeGroups(checks []probeGroupCheck) map[probeGroup]bool {
+	type counts struct{ total, timeouts int }
+	groups := map[probeGroup]counts{}
+	for _, item := range checks {
+		count := groups[item.group]
+		count.total++
+		why := strings.ToLower(item.check.Why)
+		if item.check.Status == "failed" && (strings.Contains(why, "超时") || strings.Contains(why, "timeout")) {
+			count.timeouts++
+		}
+		groups[item.group] = count
+	}
+	timedOut := map[probeGroup]bool{}
+	for group, count := range groups {
+		timedOut[group] = count.total >= 2 && count.total == count.timeouts
+	}
+	return timedOut
+}

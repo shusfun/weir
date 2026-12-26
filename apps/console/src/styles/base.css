@@ -1,0 +1,140 @@
+/*
+ * 基础排版与全局元素。颜色全部来自 --mg-* 令牌，深色模式无需单独覆盖。
+ * 元素选择器必须放在 @layer base：未分层规则会压过 Tailwind utilities，
+ * 导致按钮、标题上的 text-* / bg-* 工具类失效（浅色主按钮曾因此变成深色字）。
+ */
+@layer base {
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--weir-scroll-thumb) transparent;
+}
+::-webkit-scrollbar {
+  width: var(--weir-scrollbar-size);
+  height: var(--weir-scrollbar-size);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: var(--weir-radius-full);
+  background: var(--weir-scroll-thumb);
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: var(--weir-scroll-thumb-active);
+}
+html,
+body {
+  margin: 0;
+}
+body {
+  min-height: 100dvh;
+  background: var(--weir-base);
+  color: var(--weir-ink);
+  /* 正文字号与行高来自字号层级（body 角色：桌面 13/18、触屏 15/20） */
+  font: var(--weir-text-body) / var(--weir-leading-body) var(--weir-font);
+  font-synthesis: none;
+  /* 数字等宽：进度、速度、计数、时间刷新时不左右抖动 */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+a {
+  color: inherit;
+  transition: opacity var(--weir-fast) var(--weir-ease);
+}
+a:active { opacity: var(--weir-press-opacity); }
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--weir-ink);
+  letter-spacing: -0.015em;
+}
+/* 标题层级：h1 页面标题（title），h2 区块标题（heading），h3 小节标题（body 加粗）。字号与行高成对给出 */
+h1 {
+  font-size: var(--weir-text-title);
+  line-height: var(--weir-leading-title);
+  font-weight: var(--weir-weight-semibold);
+}
+h2 {
+  font-size: var(--weir-text-heading);
+  line-height: var(--weir-leading-heading);
+  font-weight: var(--weir-weight-semibold);
+}
+h3 {
+  font-size: var(--weir-text-body);
+  line-height: var(--weir-leading-body);
+  font-weight: var(--weir-weight-semibold);
+}
+p {
+  color: var(--weir-ink-3);
+  margin: var(--weir-space-1) 0 0;
+}
+small {
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+  color: var(--weir-ink-3);
+}
+code,
+pre,
+kbd {
+  font-family: var(--weir-mono);
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+  max-height: 500px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--weir-space-3) var(--weir-space-4);
+  border-radius: var(--weir-radius);
+  background: var(--weir-well);
+}
+input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+}
+svg {
+  flex-shrink: 0;
+}
+/* 焦点环由组件库统一给出（theme.css：主色 2px 外描边），这里不再去掉 */
+a:focus-visible,
+summary:focus-visible {
+  border-radius: var(--weir-radius-xs);
+}
+details > summary {
+  cursor: pointer;
+  color: var(--weir-accent-text);
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+}
+fieldset {
+  min-width: 0;
+}
+::selection {
+  background: color-mix(in srgb, var(--weir-accent) 28%, transparent);
+}
+}
+
+/*
+ * 业务辅助类。sr-only / block / break-all / text-right / justify-end 与 Tailwind 工具类同名，
+ * 直接使用 Tailwind 版本：未分层的同名规则会压过组件里的响应式变体（如 max-md:hidden）。
+ */
+.muted {
+  color: var(--weir-ink-3);
+}
+

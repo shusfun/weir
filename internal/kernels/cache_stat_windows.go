@@ -1,0 +1,20 @@
+//go:build windows
+
+package kernels
+
+import "os"
+
+type fileFingerprint struct {
+	Size        int64
+	Mode        os.FileMode
+	ModTimeNano int64
+}
+
+func isRegularFile(info os.FileInfo) bool { return info != nil && info.Mode().IsRegular() }
+
+func makeFileFingerprint(info os.FileInfo) fileFingerprint {
+	if info == nil {
+		return fileFingerprint{}
+	}
+	return fileFingerprint{Size: info.Size(), Mode: info.Mode(), ModTimeNano: info.ModTime().UnixNano()}
+}

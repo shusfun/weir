@@ -1,0 +1,5 @@
+packages:
+  - apps/console
+  - packages/ui
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,677 @@
+/* 全球客户端地图与普通用户 Hero 舞台样式：只使用 packages/ui/src/styles/tokens.css 的 --weir-* 变量与奇数刻度。 */
+
+.geo-map-frame {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-21);
+  background: var(--weir-panel);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+  corner-shape: squircle;
+}
+
+.geo-map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background:
+    radial-gradient(67% 55% at 50% 45%, color-mix(in srgb, var(--weir-accent) 7%, transparent), transparent 71%),
+    var(--weir-well);
+}
+.geo-map-canvas:focus-visible {
+  outline: 2px solid var(--weir-focus);
+  outline-offset: -2px;
+}
+
+.geo-map-stage {
+  position: relative;
+  width: 100%;
+  height: 433px;
+  min-height: 301px;
+}
+@media (max-width: 767.98px) {
+  .geo-map-stage {
+    height: 321px;
+    min-height: 261px;
+  }
+}
+
+/* 顶部居中聚焦胶囊（参考 NetBird Control Center） */
+.geo-focus-pill {
+  position: absolute;
+  top: var(--weir-gap-13);
+  left: 50%;
+  z-index: 4;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weir-gap-7);
+  max-width: calc(100% - 121px);
+  padding: var(--weir-gap-3) var(--weir-gap-5) var(--weir-gap-3) var(--weir-gap-13);
+  border: 1px solid color-mix(in srgb, var(--weir-accent) 45%, var(--weir-line));
+  border-radius: var(--weir-radius-full);
+  background: var(--weir-glass-overlay);
+  color: var(--weir-ink);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  white-space: nowrap;
+}
+[data-motion="full"] .geo-focus-pill {
+  backdrop-filter: blur(var(--weir-glass-blur));
+}
+.geo-focus-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 右上角缩放工具组 */
+.geo-map-controls {
+  position: absolute;
+  top: var(--weir-gap-13);
+  right: var(--weir-gap-13);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-5);
+  padding: var(--weir-gap-3);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-13);
+  background: var(--weir-glass-overlay);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+  corner-shape: squircle;
+}
+[data-motion="full"] .geo-map-controls {
+  backdrop-filter: blur(var(--weir-glass-blur));
+}
+
+/* 左上角层级与位置未知提示 */
+.geo-map-top-left {
+  position: absolute;
+  top: var(--weir-gap-13);
+  left: var(--weir-gap-13);
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--weir-gap-7);
+  max-width: calc(100% - 73px);
+}
+
+.geo-map-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weir-gap-5);
+  height: 27px;
+  padding: 0 var(--weir-gap-9);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-9);
+  background: var(--weir-glass-overlay);
+  color: var(--weir-ink-2);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  font-family: var(--weir-mono);
+  white-space: nowrap;
+  corner-shape: squircle;
+}
+
+/* 底部紧凑图例 + 性能角标 */
+.geo-map-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--weir-gap-9) var(--weir-gap-17);
+  padding: var(--weir-gap-9) var(--weir-gap-17);
+  border-top: 1px solid var(--weir-line-soft);
+  background: var(--weir-panel);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  color: var(--weir-ink-3);
+}
+.geo-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--weir-gap-7) var(--weir-gap-13);
+}
+.geo-legend-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weir-gap-5);
+  white-space: nowrap;
+}
+.geo-legend-glyph {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: var(--weir-radius-full);
+}
+.geo-legend-glyph[data-shape="gate"] {
+  border-radius: 0;
+  border: 1.5px solid var(--weir-ok);
+  background: var(--weir-panel);
+}
+.geo-legend-glyph[data-shape="exit"] {
+  border-radius: 0;
+  transform: rotate(45deg) scale(0.85);
+  background: var(--weir-accent-text);
+}
+.geo-legend-glyph[data-shape="ok"] { background: var(--weir-ok); }
+.geo-legend-glyph[data-shape="warn"] { background: var(--weir-warn); }
+.geo-legend-glyph[data-shape="bad"] { background: var(--weir-bad); }
+.geo-legend-glyph[data-shape="unknown"] {
+  background: transparent;
+  border: 1.5px dashed var(--weir-ink-3);
+}
+.geo-legend-line {
+  display: inline-block;
+  width: 19px;
+  height: 0;
+  border-top: 2px solid var(--weir-accent-text);
+}
+.geo-legend-line[data-dash="true"] {
+  border-top-style: dashed;
+}
+.geo-map-perf {
+  font-family: var(--weir-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--weir-ink-3);
+  white-space: nowrap;
+}
+
+/* 浮动 Tooltip（跟随指针） */
+.geo-map-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+  max-width: 241px;
+  padding: var(--weir-gap-7) var(--weir-gap-13);
+  border: 1px solid var(--weir-line);
+  border-radius: var(--weir-radius-13);
+  background: var(--weir-glass-overlay);
+  color: var(--weir-ink);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-meta);
+  white-space: pre-line;
+  corner-shape: squircle;
+}
+[data-motion="full"] .geo-map-tip {
+  backdrop-filter: blur(var(--weir-glass-blur));
+}
+
+/* 分布占比条（管理员城市详情 ASN / 运营商 / CF 机房） */
+.geo-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--weir-gap-13);
+}
+@media (max-width: 639.98px) {
+  .geo-stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.geo-stat-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-7);
+  padding: var(--weir-gap-13);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-13);
+  background: var(--weir-well);
+  corner-shape: squircle;
+  min-width: 0;
+}
+.geo-stat-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-3);
+}
+.geo-stat-bar-track {
+  height: 5px;
+  border-radius: var(--weir-radius-full);
+  background: var(--weir-fill-2);
+  overflow: hidden;
+}
+.geo-stat-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--weir-accent);
+  transition: width var(--weir-mid) var(--weir-ease);
+}
+[data-motion="lite"] .geo-stat-bar-fill {
+  transition: none;
+}
+
+/* ========== 普通用户「我的订阅」Hero 舞台（沿用 Weir 三层变量与 ALinkmap 大字语言） ========== */
+.user-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-25);
+  background:
+    radial-gradient(61% 79% at 79% 41%, color-mix(in srgb, var(--weir-accent) 13%, transparent), transparent 69%),
+    radial-gradient(45% 55% at 13% 11%, color-mix(in srgb, var(--weir-ok) 7%, transparent), transparent 71%),
+    var(--weir-panel);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+  corner-shape: squircle;
+}
+[data-motion="lite"] .user-hero {
+  background: var(--weir-panel);
+  box-shadow: none;
+  border-color: var(--weir-line);
+}
+
+.user-hero-copy {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--weir-gap-13);
+  padding: var(--weir-gap-21) var(--weir-gap-25);
+  min-width: 0;
+}
+
+.user-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weir-gap-7);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  font-weight: var(--weir-weight-semibold);
+  color: var(--weir-ink-3);
+  letter-spacing: 0.05em;
+}
+
+.user-hero-headline {
+  margin: 0;
+  font-size: var(--weir-text-title1);
+  line-height: var(--weir-leading-title1);
+  font-weight: var(--weir-weight-bold);
+  letter-spacing: -0.025em;
+  color: var(--weir-ink);
+  font-variant-numeric: tabular-nums;
+}
+.user-hero-headline-accent {
+  color: var(--weir-accent-text);
+  font-family: var(--weir-mono);
+}
+
+.user-hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--weir-gap-13);
+  padding-top: var(--weir-gap-13);
+  border-top: 1px solid var(--weir-line-soft);
+}
+.user-hero-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-3);
+  min-width: 0;
+}
+.user-hero-metric-label {
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  color: var(--weir-ink-3);
+}
+.user-hero-metric-val {
+  font-family: var(--weir-mono);
+  font-size: var(--weir-text-heading);
+  line-height: var(--weir-leading-heading);
+  font-weight: var(--weir-weight-semibold);
+  color: var(--weir-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-hero-devices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--weir-gap-7);
+}
+
+.user-hero-map {
+  position: relative;
+  min-height: 221px;
+  border-left: 1px solid var(--weir-line-soft);
+  background:
+    radial-gradient(71% 71% at 55% 47%, color-mix(in srgb, var(--weir-accent) 9%, transparent), transparent 71%),
+    var(--weir-well);
+}
+.user-hero-map canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.user-hero-map-overlay {
+  position: absolute;
+  right: var(--weir-gap-13);
+  bottom: var(--weir-gap-13);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--weir-gap-7);
+}
+
+@media (max-width: 900px) {
+  .user-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .user-hero-map {
+    order: -1;
+    height: 181px;
+    min-height: 181px;
+    border-left: 0;
+    border-bottom: 1px solid var(--weir-line-soft);
+  }
+  .user-hero-copy {
+    padding: var(--weir-gap-17);
+    gap: var(--weir-gap-9);
+  }
+  .user-hero-headline {
+    font-size: var(--weir-text-title3);
+    line-height: var(--weir-leading-title3);
+  }
+  .user-hero-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--weir-gap-9);
+    padding-top: var(--weir-gap-9);
+  }
+  .user-hero-metric-val {
+    font-size: var(--weir-text-body);
+    line-height: var(--weir-leading-body);
+  }
+}
+
+/* 普通用户个人地图设备卡网格 */
+.user-device-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--weir-gap-13);
+}
+@media (max-width: 1024px) {
+  .user-device-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639.98px) {
+  .user-device-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.user-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-9);
+  padding: var(--weir-gap-13) var(--weir-gap-17);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-17);
+  background: var(--weir-panel);
+  box-shadow: var(--weir-highlight), var(--weir-shadow-card);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  corner-shape: squircle;
+  transition: border-color var(--weir-fast) var(--weir-ease), background-color var(--weir-fast) var(--weir-ease), scale var(--weir-press) var(--weir-ease);
+}
+.user-device-card:hover {
+  border-color: var(--weir-input-line-hi);
+  background: var(--weir-raised);
+}
+.user-device-card:active {
+  scale: 0.99;
+}
+.user-device-card:focus-visible {
+  outline: 2px solid var(--weir-focus);
+  outline-offset: 2px;
+}
+.user-device-card[data-active="true"] {
+  border-color: var(--weir-accent);
+  background: var(--weir-raised);
+  box-shadow: 0 0 0 2px var(--weir-accent-soft), var(--weir-highlight);
+}
+[data-motion="lite"] .user-device-card {
+  box-shadow: none;
+  transition: border-color 1ms;
+}
+[data-motion="lite"] .user-device-card:active {
+  scale: 1;
+}
+
+/* ========== 3D 关系地球舞台（只使用 --weir-* 变量与奇数刻度） ========== */
+.geo-globe-stage {
+  height: clamp(521px, 67vh, 761px);
+  min-height: 321px;
+  background: radial-gradient(75% 75% at 50% 47%, var(--weir-raised), var(--weir-well) 79%);
+}
+.geo-globe-stage[data-dark="true"] {
+  background: radial-gradient(67% 67% at 50% 45%, color-mix(in srgb, var(--weir-accent) 13%, var(--weir-panel)), var(--weir-base) 81%);
+}
+@media (max-width: 767.98px) {
+  .geo-globe-stage {
+    height: 391px;
+    min-height: 321px;
+  }
+}
+
+.geo-globe-canvas {
+  background: transparent;
+}
+
+.geo-globe-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--weir-ink-3);
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+}
+
+.geo-globe-controls {
+  position: absolute;
+  top: var(--weir-gap-13);
+  right: var(--weir-gap-13);
+  z-index: 4;
+}
+
+.geo-layer-popover {
+  width: 321px;
+  max-width: calc(100vw - 27px);
+  overflow: hidden;
+}
+.geo-layer-scroll {
+  max-height: min(373px, calc(100vh - 141px));
+}
+.geo-layer-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-9);
+}
+.geo-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-5);
+}
+.geo-layer-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--weir-gap-9);
+  padding: var(--weir-gap-7) var(--weir-gap-9);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-13);
+  background: var(--weir-well);
+  corner-shape: squircle;
+}
+.geo-layer-row[data-unavailable="true"] {
+  opacity: 0.72;
+}
+.geo-layer-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--weir-gap-3);
+  min-width: 0;
+}
+.geo-layer-name {
+  font-size: var(--weir-text-meta);
+  line-height: var(--weir-leading-meta);
+  font-weight: var(--weir-weight-semibold);
+  color: var(--weir-ink);
+}
+.geo-layer-desc {
+  margin: 0;
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  color: var(--weir-ink-2);
+}
+.geo-layer-status {
+  margin: 0;
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  color: var(--weir-ink-2);
+}
+.geo-layer-attr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--weir-gap-3);
+  margin: 0;
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  color: var(--weir-ink-3);
+  font-family: var(--weir-mono);
+}
+.geo-layer-license {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weir-gap-3);
+  color: var(--weir-accent-text);
+  text-decoration: none;
+}
+.geo-layer-license:hover {
+  text-decoration: underline;
+}
+.geo-layer-license:focus-visible {
+  outline: 2px solid var(--weir-focus);
+  outline-offset: 2px;
+  border-radius: var(--weir-radius-5);
+}
+
+.geo-globe-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+.geo-globe-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 1px var(--weir-gap-7);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-7);
+  background: var(--weir-glass-overlay);
+  color: var(--weir-ink-2);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  font-weight: var(--weir-weight-medium);
+  white-space: nowrap;
+  will-change: transform;
+  corner-shape: squircle;
+}
+.geo-globe-label[data-kind="gate"] {
+  color: var(--weir-ink);
+  font-weight: var(--weir-weight-semibold);
+  border-color: color-mix(in srgb, var(--weir-ok) 45%, var(--weir-line));
+}
+.geo-globe-label[data-health="bad"] {
+  border-color: color-mix(in srgb, var(--weir-bad) 55%, var(--weir-line));
+  color: var(--weir-bad-ink);
+}
+.geo-globe-label[data-health="warn"] {
+  border-color: color-mix(in srgb, var(--weir-warn) 55%, var(--weir-line));
+  color: var(--weir-warn-ink);
+}
+.geo-globe-label[data-active="true"] {
+  color: var(--weir-ink);
+  border-color: var(--weir-accent);
+  background: var(--weir-raised);
+}
+
+.geo-globe-attr {
+  position: absolute;
+  right: var(--weir-gap-13);
+  bottom: var(--weir-gap-9);
+  z-index: 3;
+  pointer-events: none;
+  padding: 1px var(--weir-gap-7);
+  border: 1px solid var(--weir-line-soft);
+  border-radius: var(--weir-radius-7);
+  background: var(--weir-glass-overlay);
+  color: var(--weir-ink-3);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+  font-family: var(--weir-mono);
+  white-space: nowrap;
+}
+
+.geo-globe-fallback {
+  position: absolute;
+  inset: var(--weir-gap-17);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.geo-globe-warn-chip {
+  position: absolute;
+  left: var(--weir-gap-13);
+  bottom: var(--weir-gap-9);
+  z-index: 3;
+  padding: 1px var(--weir-gap-9);
+  border: 1px solid color-mix(in srgb, var(--weir-warn) 45%, var(--weir-line));
+  border-radius: var(--weir-radius-7);
+  background: var(--weir-glass-overlay);
+  color: var(--weir-warn-ink);
+  font-size: var(--weir-text-fine);
+  line-height: var(--weir-leading-fine);
+}
+
+@media (max-width: 767.98px) {
+  .geo-globe-stage .geo-map-top-left {
+    top: var(--weir-gap-9);
+    left: var(--weir-gap-9);
+    max-width: calc(100% - 19px);
+  }
+  .geo-globe-controls {
+    top: auto;
+    bottom: var(--weir-gap-9);
+    right: var(--weir-gap-9);
+    flex-direction: row;
+  }
+  .geo-globe-attr {
+    display: none;
+  }
+}

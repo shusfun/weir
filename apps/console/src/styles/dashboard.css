@@ -1,0 +1,21 @@
+/* 二维码、客户端下载来源与客户端目录。 */
+
+/* 二维码必须保持白底，否则部分扫码器识别不了深色底 */
+.qr-code { display: inline-block; margin: var(--weir-space-4) auto var(--weir-space-3); padding: var(--weir-space-3); border-radius: var(--weir-radius-card); background: #fff; border: 1px solid var(--weir-line); }
+
+/* 下载来源：ChoiceCard 横排，左侧单选框 + 状态灯 */
+.download-sources { display: grid; gap: var(--weir-space-2); }
+.download-source { flex-direction: row; align-items: center; min-height: var(--weir-tap-touch); padding: var(--weir-space-2) var(--weir-space-3); cursor: pointer; }
+.download-source > span:last-child { min-width: 0; display: grid; }
+.download-source strong { font-size: var(--weir-text-body); line-height: var(--weir-leading-body); font-weight: var(--weir-weight-medium); overflow-wrap: anywhere; }
+.download-source small { font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); font-family: var(--weir-mono); }
+
+/* 客户端目录的一行：图标 + 名称与说明 */
+.catalog-identity { display: flex; gap: var(--weir-space-3); align-items: center; min-width: 0; }
+.catalog-identity > svg { color: var(--weir-accent-text); }
+.catalog-identity > div { min-width: 0; }
+.catalog-identity strong, .catalog-identity small { overflow-wrap: anywhere; }
+.catalog-uploaded-icon { object-fit: contain; flex-shrink: 0; border-radius: var(--weir-radius-xs); }
+.client-release { display: block; margin-top: var(--weir-space-1); overflow-wrap: anywhere; }
+.client-release a { color: var(--weir-accent-text); text-decoration: underline; text-underline-offset: 3px; transition: opacity var(--weir-fast) var(--weir-ease); }
+.client-release a:active { opacity: 0.6; transition-duration: var(--weir-press); }

@@ -1,0 +1,71 @@
+{
+  "experimental": {
+    "v2ray_api": {
+      "listen": "127.0.0.1:21002",
+      "stats": {
+        "enabled": true,
+        "inbounds": [
+          "inbound-103-shadowsocks"
+        ],
+        "outbounds": [
+          "singbox-out-2147483647",
+          "singbox-out-301",
+          "singbox-out-302",
+          "singbox-out-303"
+        ],
+        "users": [
+          "s203"
+        ]
+      }
+    }
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "listen_port": 26003,
+      "method": "2022-blake3-aes-128-gcm",
+      "password": "c2VydmVyLWtleS0xNi1iMDE=",
+      "tag": "inbound-103-shadowsocks",
+      "type": "shadowsocks",
+      "users": [
+        {
+          "name": "s203",
+          "password": "pw3"
+        }
+      ]
+    }
+  ],
+  "log": {
+    "level": "warn"
+  },
+  "outbounds": [
+    {
+      "tag": "singbox-out-2147483647",
+      "type": "direct"
+    },
+    {
+      "server": "203.0.113.20",
+      "server_port": 1080,
+      "tag": "singbox-out-301",
+      "type": "socks"
+    },
+    {
+      "tag": "singbox-out-302",
+      "type": "direct"
+    },
+    {
+      "tag": "singbox-out-303",
+      "type": "block"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "domain": [
+          "blocked.example"
+        ],
+        "outbound": "singbox-out-303"
+      }
+    ]
+  }
+}

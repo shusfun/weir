@@ -1,0 +1,63 @@
+/* 运维与账户安全：审计、会话、二次验证。 */
+
+/* 一行里有两行可点的对象链接：上下留 16，触屏下扩到 44 的命中区不伸进相邻行 */
+.audit-row { gap: var(--weir-space-4); flex-wrap: wrap; padding-block: var(--weir-space-4); }
+.audit-row > div:first-child { flex: 1; }
+
+.security-method-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--weir-space-4); }
+.security-session > div { min-width: 0; overflow-wrap: anywhere; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--weir-space-2); }
+.totp-setup { display: flex; gap: var(--weir-space-4); align-items: center; flex-wrap: wrap; }
+.totp-setup > div { flex: 1; min-width: 151px; }
+.session-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--weir-space-3); margin: var(--weir-space-4) 0; }
+.session-filters > [data-slot=field] { min-width: 181px; flex: 1; }
+.session-list .security-session { gap: var(--weir-space-3); }
+
+.exit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--weir-gap-21); }
+
+@media (max-width: 1001px) {
+  .security-method-grid, .exit-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 601px) {
+  .session-list .security-session { flex-direction: column; align-items: flex-start; }
+  .audit-row > .actions { width: 100%; }
+}
+
+.weir-observe-columns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--weir-gap-29); margin-top: var(--weir-gap-41); }
+.weir-observe-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--weir-gap-13); }
+.weir-observe-row > :last-child { flex-shrink: 0; }
+.weir-observe-row > div { overflow-wrap: anywhere; }
+.weir-observe-row[id], #runtime-hotspots { scroll-margin-block-start: var(--weir-gap-21); }
+.weir-observe-row:target { background: var(--weir-fill-4); border-radius: var(--weir-radius-sm); }
+.weir-observe-dashboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "readings" "inventory" "hotspots" "health";
+  align-items: start;
+  gap: var(--weir-gap-29);
+}
+.weir-observe-dashboard > [data-tour="observe-readings"] { grid-area: readings; align-self: center; }
+.weir-workbench-heading [data-slot="page-title"] { letter-spacing: 0; }
+.weir-observe-metrics { gap: var(--weir-gap-13) var(--weir-gap-17); }
+.weir-observe-metrics .weir-readout { flex-direction: column; justify-content: flex-start; }
+.weir-observe-metrics .weir-readout-value { order: -1; }
+.weir-observe-inventory { grid-area: inventory; }
+.weir-observe-hotspots { grid-area: hotspots; }
+.weir-observe-health { grid-area: health; min-width: 0; }
+.weir-observe-health-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--weir-gap-17);
+}
+.weir-observe-legend { flex: 1 1 151px; min-width: 0; }
+@media (min-width: 1025px) {
+  .weir-observe-dashboard {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    grid-template-areas: "readings health" "inventory hotspots";
+  }
+  .weir-observe-columns { grid-template-columns: minmax(0, 1.61fr) minmax(0, 1fr); grid-template-rows: auto auto; }
+  .weir-observe-columns > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; gap: 0; }
+  .weir-observe-columns [data-slot="section-header"] { min-height: var(--weir-tap); }
+}

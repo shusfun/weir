@@ -1,0 +1,542 @@
+/*
+ * Weir 设计变量，三层：
+ * 1. 色板：原料色。组件不直接引用 --weir-swatch-*。
+ * 2. 语义：页面与旧组件只用这一层的 --weir-*（名字保留，旧页面继续可用）。
+ *    取值按设计稿（mockups/source/assets/weir-v6.css）对到色板；旧语义名保留，旧页面继续可用。
+ * 3. 材质：玻璃、地球、点阵、纸面、胶囊。取值来自 design.html#console-visual 与 weir-v6.css。
+ * 间距、字号、圆角走奇数刻度，页面不写死 px。触屏 = pointer: coarse 或宽度 < 768px。
+ */
+:root {
+  /* ========== 1. 色板 ========== */
+  /* 精密暗色 / 亮色（design.html#console-visual） */
+  --weir-swatch-day-bg: #ebebe9;
+  --weir-swatch-day-card: #f5f5f3;
+  --weir-swatch-day-raise: #f9f9f7;
+  --weir-swatch-day-well: #efefec;
+  --weir-swatch-day-ink: #1b1c1f;
+  --weir-swatch-day-ink-2: #4f5259;
+  /* 稿子 #6b6e75 在 #ebebe9 上只有 4.28，加深一档到 4.5 以上（肉眼几乎看不出差别） */
+  --weir-swatch-day-ink-3: #606369;
+  --weir-swatch-day-line: rgb(27 28 31 / 0.09);
+  --weir-swatch-day-line-2: rgb(27 28 31 / 0.15);
+  --weir-swatch-day-acc: #4f5bd5;
+  --weir-swatch-day-acc-ink: #3d49c1;
+  --weir-swatch-day-ok: #1a7f4b;
+  --weir-swatch-day-warn: #8f5300;
+  --weir-swatch-day-bad: #bd292e;
+  --weir-swatch-night-bg: #08090b;
+  --weir-swatch-night-side: #0d0e11;
+  --weir-swatch-night-card: #111216;
+  --weir-swatch-night-well: #17181d;
+  --weir-swatch-night-raise: #1b1c22;
+  --weir-swatch-night-ink: #e9eaed;
+  --weir-swatch-night-ink-2: #a3a8b2;
+  /* 稿子 #7b808a 在 #17181d 上只有 4.47，提亮一档到 4.5 以上 */
+  --weir-swatch-night-ink-3: #868b95;
+  --weir-swatch-night-line: rgb(255 255 255 / 0.07);
+  --weir-swatch-night-line-2: rgb(255 255 255 / 0.13);
+  --weir-swatch-night-acc: #6c78e8;
+  --weir-swatch-night-acc-ink: #a7b1ff;
+  --weir-swatch-night-ok: #5fd39b;
+  --weir-swatch-night-warn: #f1bd69;
+  --weir-swatch-night-bad: #ff8f8f;
+  /* 材质原料（weir-v6.css 的 --glass / --dot / --paper / --pill） */
+  --weir-swatch-day-glass: rgb(243 243 239 / 0.61);
+  --weir-swatch-day-glass-line: rgb(255 255 255 / 0.55);
+  --weir-swatch-day-dot: rgb(27 28 31 / 0.15);
+  --weir-swatch-day-dot-line: #4f5bd5;
+  --weir-swatch-day-paper: #f9f9f7;
+  --weir-swatch-day-pill: #1b1c1f;
+  --weir-swatch-day-pill-ink: #f5f5f3;
+  --weir-swatch-night-glass: rgb(23 24 29 / 0.57);
+  --weir-swatch-night-glass-line: rgb(255 255 255 / 0.11);
+  --weir-swatch-night-dot: rgb(255 255 255 / 0.11);
+  --weir-swatch-night-dot-line: #a7b1ff;
+  --weir-swatch-night-glow: drop-shadow(0 0 5px rgb(167 177 255 / 0.55));
+  --weir-swatch-night-paper: #1d1e24;
+  --weir-swatch-night-pill: #e9eaed;
+  --weir-swatch-night-pill-ink: #0b0c0e;
+
+  /* ========== 2. 语义 ========== */
+  /* ---- 底色与表面（亮色：AVpsLight / AOpsLight 色板） ---- */
+  --weir-base: var(--weir-swatch-day-bg);
+  --weir-base-deep: #e3e3df;
+  --weir-panel: var(--weir-swatch-day-card);
+  --weir-panel-top: var(--weir-swatch-day-card);
+  --weir-raised: var(--weir-swatch-day-raise);
+  --weir-fill: rgb(27 28 31 / 0.11);
+  --weir-fill-2: rgb(27 28 31 / 0.08);
+  --weir-fill-3: var(--weir-swatch-day-well);
+  --weir-fill-4: rgb(27 28 31 / 0.04);
+  --weir-well: var(--weir-swatch-day-well);
+  --weir-well-deep: #e7e7e3;
+  --weir-key: var(--weir-swatch-day-card);
+  /* 输入框：比卡片深一档的凹面加细描边（稿子 .v-in） */
+  --weir-input: var(--weir-swatch-day-well);
+  --weir-input-line: var(--weir-swatch-day-line-2);
+  --weir-input-line-hi: rgb(27 28 31 / 0.29);
+  /* 选中项：分段控件当前项浮起一层（稿子 .v-seg span.on） */
+  --weir-key-selected: var(--weir-swatch-day-raise);
+  --weir-key-selected-ring: var(--weir-swatch-day-line);
+  --weir-key-selected-glow: rgb(27 28 31 / 0.09);
+
+  /* ---- 分隔线 ---- */
+  --weir-line: var(--weir-swatch-day-line-2);
+  --weir-line-soft: var(--weir-swatch-day-line);
+  --weir-line-opaque: #d7d7d3;
+
+  /* ---- 高光与阴影（稿子 --hl / --sh / --sh2） ---- */
+  /* 阴影的颜色单独成变量，阴影只组合它们 */
+  --weir-highlight-color: rgb(255 255 255 / 0.55);
+  --weir-shade-faint: rgb(27 28 31 / 0.05);
+  --weir-shade: rgb(27 28 31 / 0.07);
+  --weir-shade-strong: rgb(27 28 31 / 0.17);
+  --weir-shade-float: rgb(27 28 31 / 0.19);
+  --weir-shade-pill: rgb(0 0 0 / 0.21);
+  --weir-highlight: inset 0 1px 0 var(--weir-highlight-color);
+  --weir-shadow-card: 0 1px 3px var(--weir-shade-faint), 0 13px 33px var(--weir-shade);
+  --weir-shadow-float: 0 29px 69px var(--weir-shade-float);
+  --weir-shadow-pill: 0 7px 17px var(--weir-shade-pill);
+  --weir-inset: transparent;
+  --weir-neu-hi: transparent;
+  --weir-neu-lo: transparent;
+
+  /* ---- 文字 ---- */
+  --weir-ink: var(--weir-swatch-day-ink);
+  --weir-ink-2: var(--weir-swatch-day-ink-2);
+  --weir-ink-3: var(--weir-swatch-day-ink-3);
+  --weir-ink-engraved: var(--weir-swatch-day-ink-3);
+  --weir-ink-4: rgb(27 28 31 / 0.33);
+
+  /* ---- 主色：靛蓝。主按钮用墨色胶囊（--weir-pill），强调色给链接、选中、进度与焦点 ---- */
+  --weir-blue: var(--weir-swatch-day-acc);
+  --weir-indicator: var(--weir-swatch-day-acc);
+  --weir-accent: var(--weir-swatch-day-acc);
+  --weir-accent-hi: #5c68dd;
+  --weir-accent-lo: var(--weir-swatch-day-acc-ink);
+  --weir-accent-ink: #ffffff;
+  --weir-accent-text: var(--weir-swatch-day-acc-ink);
+  --weir-accent-soft: rgb(79 91 213 / 0.11);
+  --weir-accent-soft-ink: var(--weir-swatch-day-acc-ink);
+  --weir-accent-soft-hi: rgb(79 91 213 / 0.17);
+  --weir-focus: var(--weir-swatch-day-acc);
+  --weir-ring: rgb(79 91 213 / 0.33);
+
+  /* ---- 状态色：浅底标签是原色文字 + 11% 浅底（稿子 .v-pill.ok/.wn/.bd） ---- */
+  --weir-ok: var(--weir-swatch-day-ok);
+  --weir-ok-soft: rgb(26 127 75 / 0.11);
+  /* 亮色状态文字比原色深一档：叠在 11% 浅底上也要 4.5 以上 */
+  --weir-ok-ink: #16703f;
+  --weir-warn: var(--weir-swatch-day-warn);
+  --weir-warn-soft: rgb(143 83 0 / 0.11);
+  --weir-warn-ink: #844c00;
+  --weir-bad: var(--weir-swatch-day-bad);
+  --weir-bad-soft: rgb(191 42 47 / 0.09);
+  /* 亮色错误文字加深一档，叠在浅红底及卡片/凹面上均维持 4.5 以上对比度 */
+  --weir-bad-ink: #a32125;
+  --weir-bad-soft-hi: rgb(191 42 47 / 0.15);
+  --weir-info: var(--weir-swatch-day-acc);
+  --weir-info-soft: rgb(79 91 213 / 0.11);
+  --weir-info-ink: var(--weir-swatch-day-acc-ink);
+  --weir-off: var(--weir-swatch-day-ink-3);
+  --weir-switch-on: var(--weir-swatch-day-ok);
+  --weir-knob: var(--weir-swatch-day-raise);
+  --weir-control-border: rgb(27 28 31 / 0.29);
+  --weir-badge: var(--weir-swatch-day-acc);
+  /* 需要处理的白字角标：两种主题都用深红，白字 5.7 */
+  --weir-badge-bad: #c4281f;
+  --weir-badge-ink: #ffffff;
+  --weir-scrim: rgb(27 28 31 / 0.41);
+
+  --weir-lamp-bezel-top: transparent;
+  --weir-lamp-bezel-bottom: transparent;
+  --weir-lcd: var(--weir-swatch-day-well);
+  --weir-lcd-ink: var(--weir-swatch-day-ink);
+  --weir-lcd-dim: var(--weir-swatch-day-ink-3);
+
+  /* 图表与拓扑连线：由组件以 var() 引用，随主题切换 */
+  --weir-chart-1: var(--weir-swatch-day-acc);
+  --weir-edge: rgb(27 28 31 / 0.21);
+  --weir-edge-strong: rgb(27 28 31 / 0.37);
+  --weir-edge-active: var(--weir-swatch-day-acc);
+  --weir-edge-bad: var(--weir-swatch-day-bad);
+  --weir-minimap-node: rgb(79 91 213 / 0.37);
+  --weir-minimap-mask: rgb(235 235 233 / 0.61);
+  --weir-scroll-thumb: rgb(27 28 31 / 0.25);
+  --weir-scroll-thumb-active: rgb(27 28 31 / 0.41);
+
+  /*
+   * 公开页（/p/<名称>）的可选主题色：管理员给公开页选「紫 / 海蓝 / 森林」，只在公开页内使用。
+   * -ink 是文字、图标、边框色，-fill 是白字按钮底色，-soft 是浅底；三种主题的文字与白字底都 ≥ 4.5。
+   */
+  --weir-public-violet-ink: #6d50d1; /* 在页面灰底上保持正文对比度 */
+  --weir-public-violet-fill: #7154d8;
+  --weir-public-fill-ink: #ffffff;
+  --weir-public-violet-soft: #f0ebff;
+  --weir-public-ocean-ink: #187598; /* 白底 5.2 */
+  --weir-public-ocean-fill: #187598;
+  --weir-public-ocean-soft: #e7f5fa;
+  --weir-public-forest-ink: #277559; /* 白底 5.6 */
+  --weir-public-forest-fill: #277559;
+  --weir-public-forest-soft: #e8f4ee;
+
+  /* ---- 字体 ---- */
+  /* 设计稿字体：Inter / JetBrains Mono（控制台本地打包），中文回落到系统字体 */
+  --weir-font: "Inter Variable", Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  /* 等宽字体没有中文，中文回落到与正文同一套无衬线，避免出现宋体 */
+  --weir-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  /*
+   * ---- 字号层级：字号 --weir-text-<名> 与行高 --weir-leading-<名> 成对，一律奇数 ----
+   * 扫描脚本按这些成对的变量判定「字号层级」；新增层级要同时给出字号与行高。
+   * 旧名字保留。偶数档改到奇数：正文 13/21、次要 13/17、标注 11/15、数据页标题 21/29、关键数字 25/29。
+   * hero / detail 是状态页大标题与详情页标题，不占用旧的 large-title / title1，避免公开页标题突然变大。
+   */
+  --weir-text-hero: 57px;
+  --weir-leading-hero: 61px;
+  --weir-text-detail: 45px;
+  --weir-leading-detail: 49px;
+  --weir-text-large-title: 35px;
+  --weir-leading-large-title: 41px;
+  --weir-text-title1: 29px;
+  --weir-leading-title1: 35px;
+  --weir-text-title2: 25px;
+  --weir-leading-title2: 29px;
+  --weir-text-title3: 21px;
+  --weir-leading-title3: 29px;
+  --weir-text-headline: 17px;
+  --weir-leading-headline: 25px;
+  --weir-text-callout: 17px;
+  --weir-leading-callout: 21px;
+  --weir-text-subheadline: 15px;
+  --weir-leading-subheadline: 21px;
+  --weir-text-footnote: 13px;
+  --weir-leading-footnote: 21px;
+  --weir-text-caption1: 13px;
+  --weir-leading-caption1: 17px;
+  --weir-text-caption2: 11px;
+  --weir-leading-caption2: 15px;
+  /* 设计稿额外的两档：状态页导语 15/25（.v-lead）、卡片里的对象名 21/25（文件夹、出口卡） */
+  --weir-text-lead: 15px;
+  --weir-leading-lead: 25px;
+  --weir-text-name: 21px;
+  --weir-leading-name: 25px;
+  --weir-weight-regular: 400;
+  --weir-weight-medium: 500;
+  --weir-weight-semibold: 600;
+  --weir-weight-bold: 700;
+  /*
+   * 字号角色：组件只用角色，桌面与触屏取不同层级（见文件末尾的触屏覆盖）。
+   * body 正文与按钮、meta 说明与次要文字、fine 标注与徽标、control 输入框、
+   * heading 区块标题、dialog 弹窗标题、title 页面标题、display 大读数。
+   */
+  --weir-text-body: var(--weir-text-footnote);
+  --weir-leading-body: var(--weir-leading-footnote);
+  --weir-text-meta: var(--weir-text-caption1);
+  --weir-leading-meta: var(--weir-leading-caption1);
+  --weir-text-fine: var(--weir-text-caption2);
+  --weir-leading-fine: var(--weir-leading-caption2);
+  --weir-text-control: var(--weir-text-footnote);
+  --weir-leading-control: var(--weir-leading-footnote);
+  --weir-text-heading: var(--weir-text-subheadline);
+  --weir-leading-heading: var(--weir-leading-subheadline);
+  --weir-text-dialog: var(--weir-text-headline);
+  --weir-leading-dialog: var(--weir-leading-headline);
+  --weir-text-title: var(--weir-text-title3);
+  --weir-leading-title: var(--weir-leading-title3);
+  --weir-text-display: var(--weir-text-title2);
+  --weir-leading-display: var(--weir-leading-title2);
+
+  /* ---- 圆角：奇数刻度。小控件 5–7，按钮与输入框 13，大卡片 21，弹窗与文件夹 25 ---- */
+  --weir-radius-5: 5px;
+  --weir-radius-7: 7px;
+  --weir-radius-9: 9px;
+  --weir-radius-13: 13px;
+  --weir-radius-15: 15px;
+  --weir-radius-17: 17px;
+  --weir-radius-21: 21px;
+  --weir-radius-25: 25px;
+  --weir-radius-xs: var(--weir-radius-5); /* 原 6：键位提示、勾选框、小色块 */
+  --weir-radius-sm: var(--weir-radius-7); /* 原 8：菜单项、徽标、分段控件选中块 */
+  --weir-radius: var(--weir-radius-13); /* 原 10：按钮、输入框、下拉 */
+  --weir-radius-card: var(--weir-radius-13); /* 原 12：旧卡片继续用这个名字 */
+  --weir-radius-lg: var(--weir-radius-card); /* 旧名：等同卡片 */
+  --weir-radius-dialog: var(--weir-radius-25); /* 桌面弹窗（同 .v-dlg 25px 超椭圆） */
+  --weir-radius-sheet: var(--weir-radius-17); /* 原 16：底部抽屉的圆角顶 */
+  --weir-radius-surface: var(--weir-radius-21); /* 新范式大卡片 */
+  --weir-radius-stage: var(--weir-radius-25); /* 弹窗、玻璃文件夹 */
+  --weir-radius-full: 9999px;
+
+  /* ---- 间距：3 / 5 / 7 / 9 / 13 / 17 / 21 / 25 / 29 / 33 / 41。旧名对到最近的一档 ---- */
+  --weir-gap-3: 3px;
+  --weir-gap-5: 5px;
+  --weir-gap-7: 7px;
+  --weir-gap-9: 9px;
+  --weir-gap-13: 13px;
+  --weir-gap-17: 17px;
+  --weir-gap-21: 21px;
+  --weir-gap-25: 25px;
+  --weir-gap-29: 29px;
+  --weir-gap-33: 33px;
+  --weir-gap-41: 41px;
+  --weir-space-1: var(--weir-gap-5); /* 原 4 */
+  --weir-space-2: var(--weir-gap-9); /* 原 8 */
+  --weir-space-3: var(--weir-gap-13); /* 原 12 */
+  --weir-space-4: var(--weir-gap-17); /* 原 16 */
+  --weir-space-5: var(--weir-gap-21); /* 原 20 */
+  --weir-space-6: var(--weir-gap-25); /* 原 24 */
+  --weir-space-8: var(--weir-gap-33); /* 原 32 */
+
+  /* ---- 点击区域 ---- */
+  --weir-track-heading: -0.015em;
+  --weir-public-width: 1121px;
+  --weir-public-hero-width: 851px;
+  --weir-public-hero-space: 65px;
+  --weir-qr-paper: #fff;
+  --weir-tab-height: 43px;
+  --weir-traffic-ring: 321px;
+  --weir-draft-peek-height: 61px;
+  --weir-tap: 33px; /* 桌面按钮高度 */
+  --weir-tap-xs: 25px;
+  --weir-icon: 17px;
+  --weir-icon-sm: 15px;
+  --weir-tap-sm: 29px; /* 桌面小按钮、图标按钮 */
+  --weir-tap-touch: 45px; /* 触屏最小命中区域 */
+  --weir-input-h: 41px;
+  --weir-tap-lg: 45px;
+  /* 焦点环最大外扩：描边与间距都取奇数变量 */
+  --weir-focus-gutter: var(--weir-gap-5);
+
+  /*
+   * ---- 动效：时长 ----
+   * press 按下；fast 颜色与悬停；mid 淡入、菜单；slow 退场；spring-dur 轻快弹簧；bounce-dur 有回弹的弹簧；settle 落定（数字滚动、滑块）。
+   */
+  --weir-press: 100ms;
+  --weir-fast: 150ms;
+  --weir-mid: 250ms;
+  --weir-slow: 350ms;
+  --weir-spring-dur: 400ms;
+  --weir-bounce-dur: 600ms;
+  --weir-settle: 600ms;
+  /*
+   * ---- 动效：曲线 ----
+   * ease：减速（UIView 默认 easeOut 的近似）；ease-in：退场加速。
+   * spring：轻快弹簧，近似 iOS 默认 spring（阻尼 0.9、响应 0.36s，400ms 内落定，几乎不过冲）。
+   * bounce：有回弹的弹簧（阻尼 0.62、响应 0.42s，过冲约 8%，600ms）。两条都按阻尼振动公式采样成 linear()。
+   * decel：长距离位移（数字滚动、滑块、轮播吸附）先快后慢。
+   */
+  --weir-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --weir-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --weir-spring: linear(0, 0.073 6%, 0.227 13%, 0.398 19%, 0.553 25%, 0.683 31%, 0.783 38%, 0.856 44%, 0.909 50%, 0.944 56%, 0.968 63%, 0.983 69%, 0.992 75%, 0.997 81%, 1 88%, 1.001 94%, 1);
+  --weir-bounce: linear(0, 0.06 4%, 0.201 8%, 0.378 13%, 0.559 17%, 0.721 21%, 0.854 25%, 0.954 29%, 1.021 33%, 1.062 38%, 1.08 42%, 1.083 46%, 1.076 50%, 1.063 54%, 1.047 58%, 1.033 63%, 1.02 67%, 1.009 71%, 1.002 75%, 0.997 79%, 0.994 83%, 0.993 88%, 0.993 92%, 0.994 96%, 1);
+  --weir-decel: cubic-bezier(0.16, 1, 0.3, 1);
+  /* 按压：缩放与实心按钮的不透明度 */
+  --weir-press-scale: 0.97;
+  --weir-press-opacity: 0.8;
+  /* 滚动条：可点区宽度、拇指粗细（贴边留出的空隙 = 两者之差的一半）、停止滚动后再停留多久开始淡出 */
+  --weir-scrollbar-hit: 11px;
+  --weir-scrollbar-size: 7px;
+  --weir-scrollbar-linger: 100ms;
+  --weir-scrollbar-gutter: calc(var(--weir-scrollbar-hit) + var(--weir-focus-gutter));
+  --weir-dialog-sm: 385px;
+  --weir-dialog-md: 561px;
+  --weir-dialog-lg: 721px;
+  --weir-dialog-xl: 901px;
+  --weir-dialog-top: 13dvh;
+  --weir-dialog-sheet-top: 9dvh;
+  --weir-dialog-palette-top: 15dvh;
+  /*
+   * ---- 层级：单一来源 ----
+   * 页面弹窗 / 侧边面板 / 抽屉 < dsh 常驻浮窗（55）与全局读取状态（58） < 顶层弹窗（layer="top"）
+   * < 浮层（Select / Menu / Popover） < 提示（Tooltip） < 轻提示（Toast）。
+   * 教程遮罩与卡片（guide.css：10000 / 10001）单独位于主题切换扫光（9999）之上。
+   */
+  --weir-z-dialog: 50;
+  --weir-z-dialog-top: 60;
+  --weir-z-floating: 70;
+  --weir-z-tooltip: 80;
+  --weir-z-toast: 90;
+  /* 常驻与全屏层：右下角入口 < dsh 浮窗 < 全局读取状态；粒子特效在浮层与提示之间且不拦点击；主题扫光与教程在最上 */
+  --weir-z-dock: 40;
+  --weir-z-dsh: 55;
+  --weir-z-query-status: 58;
+  --weir-z-burst: 75;
+  --weir-z-theme-sweep: 9999;
+  --weir-z-guide: 10000;
+  --weir-z-guide-card: 10001;
+  /* 拖拽排序：拖动中的行放大多少（阴影复用 --weir-shade-strong） */
+  --weir-drag-scale: 1.015;
+
+  /* ========== 3. 材质（亮色；暗色在 .dark 里覆盖） ========== */
+  --weir-glass: var(--weir-swatch-day-glass);
+  --weir-glass-line: var(--weir-swatch-day-glass-line);
+  --weir-glass-overlay: rgb(249 249 247 / 0.96);
+  --weir-glass-blur: 21px; /* 只在极致档用于浮层与文件夹前板 */
+  --weir-globe: 0.41; /* 背景地球不透明度 */
+  --weir-globe-size: 79vw; /* 直径；球心在视口右下角 */
+  --weir-glow: none;
+  --weir-dot: var(--weir-swatch-day-dot);
+  --weir-dot-line: var(--weir-swatch-day-dot-line);
+  --weir-dot-size: 5px;
+  --weir-dot-gap: var(--weir-gap-3);
+  --weir-paper: var(--weir-swatch-day-paper);
+  --weir-pill: var(--weir-swatch-day-pill);
+  --weir-pill-ink: var(--weir-swatch-day-pill-ink);
+  --weir-folder-h: 301px;
+  --weir-folder-mobile-h: 241px;
+  --weir-node-folder-min: 251px;
+  --weir-folder-expanded-max: 541px;
+  --weir-folder-perspective: 751px;
+  /* 材质用到的中性色：纸片投影、拨杆凹槽、墨色条上的描边（稿子取值，两种主题相同） */
+  --weir-shade-paper: rgb(0 0 0 / 0.15);
+  --weir-shade-well: rgb(0 0 0 / 0.29);
+  --weir-shade-lift: rgb(0 0 0 / 0.33);
+  --weir-neutral-veil: rgb(127 127 127 / 0.25);
+  --weir-neutral-edge: rgb(127 127 127 / 0.37);
+  /* 文件夹背板色调（稿子 .fd-back 的两套渐变），叠在 --weir-well 上 */
+  --weir-folder-tint-0: radial-gradient(79% 69% at 15% 0%, rgb(150 200 240 / 0.21), transparent 69%), linear-gradient(165deg, rgb(110 160 220 / 0.21), rgb(90 135 205 / 0.13));
+  --weir-folder-tint-1: radial-gradient(79% 69% at 15% 0%, rgb(225 185 215 / 0.21), transparent 69%), linear-gradient(165deg, rgb(160 130 215 / 0.21), rgb(135 110 200 / 0.13));
+  --weir-spark-w: 97px;
+  --weir-spark-h: 29px;
+  --weir-dsh-w: 521px;
+  --weir-dsh-h: 641px;
+  --weir-dsh-min-w: 281px;
+  --weir-dsh-min-h: 241px;
+  --weir-tl-halo: 5px;
+  color-scheme: light;
+}
+
+.dark {
+  /* 精密暗色：取值与 mockups/source/assets/weir-v6.css 的 [data-theme=dark] 一致 */
+  --weir-base: var(--weir-swatch-night-bg);
+  --weir-base-deep: var(--weir-swatch-night-side);
+  --weir-panel: var(--weir-swatch-night-card);
+  --weir-panel-top: var(--weir-swatch-night-card);
+  --weir-raised: var(--weir-swatch-night-raise);
+  --weir-fill: rgb(255 255 255 / 0.11);
+  --weir-fill-2: rgb(255 255 255 / 0.07);
+  --weir-fill-3: var(--weir-swatch-night-well);
+  --weir-fill-4: rgb(255 255 255 / 0.03);
+  --weir-well: var(--weir-swatch-night-well);
+  --weir-well-deep: #0b0c0f;
+  --weir-key: var(--weir-swatch-night-card);
+  --weir-input: var(--weir-swatch-night-well);
+  --weir-input-line: var(--weir-swatch-night-line-2);
+  --weir-input-line-hi: rgb(255 255 255 / 0.25);
+  --weir-key-selected: var(--weir-swatch-night-raise);
+  --weir-key-selected-ring: var(--weir-swatch-night-line);
+  --weir-key-selected-glow: rgb(0 0 0 / 0.45);
+
+  --weir-line: var(--weir-swatch-night-line-2);
+  --weir-line-soft: var(--weir-swatch-night-line);
+  --weir-line-opaque: #24252b;
+
+  --weir-highlight-color: rgb(255 255 255 / 0.05);
+  --weir-shade-faint: rgb(255 255 255 / 0.03);
+  --weir-shade: rgb(0 0 0 / 0.45);
+  --weir-shade-strong: rgb(0 0 0 / 0.61);
+  --weir-shade-float: rgb(0 0 0 / 0.61);
+  --weir-shade-pill: rgb(0 0 0 / 0.19);
+  --weir-highlight: inset 0 1px 0 var(--weir-highlight-color);
+  --weir-shadow-card: 0 1px 0 var(--weir-shade-faint), 0 17px 41px var(--weir-shade);
+  --weir-shadow-float: 0 29px 69px var(--weir-shade-float);
+  --weir-shadow-pill: 0 7px 17px var(--weir-shade-pill);
+
+  --weir-ink: var(--weir-swatch-night-ink);
+  --weir-ink-2: var(--weir-swatch-night-ink-2);
+  --weir-ink-3: var(--weir-swatch-night-ink-3);
+  --weir-ink-engraved: var(--weir-swatch-night-ink-3);
+  --weir-ink-4: rgb(233 234 237 / 0.29);
+
+  --weir-blue: var(--weir-swatch-night-acc);
+  --weir-indicator: var(--weir-swatch-night-acc);
+  --weir-accent: var(--weir-swatch-night-acc);
+  --weir-accent-hi: #7a85ee;
+  --weir-accent-lo: #5d69d9;
+  --weir-accent-ink: var(--weir-swatch-night-bg);
+  --weir-accent-text: var(--weir-swatch-night-acc-ink);
+  --weir-accent-soft: rgb(108 120 232 / 0.13);
+  --weir-accent-soft-ink: var(--weir-swatch-night-acc-ink);
+  --weir-accent-soft-hi: rgb(108 120 232 / 0.21);
+  --weir-focus: var(--weir-swatch-night-acc-ink);
+  --weir-ring: rgb(167 177 255 / 0.37);
+
+  --weir-ok: var(--weir-swatch-night-ok);
+  --weir-ok-soft: rgb(95 211 155 / 0.11);
+  --weir-ok-ink: var(--weir-swatch-night-ok);
+  --weir-warn: var(--weir-swatch-night-warn);
+  --weir-warn-soft: rgb(241 189 105 / 0.11);
+  --weir-warn-ink: var(--weir-swatch-night-warn);
+  --weir-bad: var(--weir-swatch-night-bad);
+  --weir-bad-soft: rgb(255 143 143 / 0.11);
+  --weir-bad-ink: var(--weir-swatch-night-bad);
+  --weir-bad-soft-hi: rgb(255 143 143 / 0.17);
+  --weir-info: var(--weir-swatch-night-acc);
+  --weir-info-soft: rgb(108 120 232 / 0.13);
+  --weir-info-ink: var(--weir-swatch-night-acc-ink);
+  --weir-off: var(--weir-swatch-night-ink-3);
+  --weir-switch-on: var(--weir-swatch-night-ok);
+  --weir-knob: #f1f1ef;
+  --weir-control-border: var(--weir-swatch-night-line-2);
+  /* 白字角标：#6c78e8 上白字只有 3.8，用深一档的靛蓝 */
+  --weir-badge: #5d69d9;
+  --weir-badge-ink: #ffffff;
+  --weir-scrim: rgb(3 4 6 / 0.61);
+
+  --weir-lamp-bezel-top: transparent;
+  --weir-lamp-bezel-bottom: transparent;
+  --weir-lcd: var(--weir-swatch-night-well);
+  --weir-lcd-ink: var(--weir-swatch-night-ink);
+  --weir-lcd-dim: var(--weir-swatch-night-ink-3);
+
+  --weir-chart-1: var(--weir-swatch-night-acc-ink);
+  --weir-edge: rgb(255 255 255 / 0.13);
+  --weir-edge-strong: rgb(255 255 255 / 0.25);
+  --weir-edge-active: var(--weir-swatch-night-acc-ink);
+  --weir-edge-bad: var(--weir-swatch-night-bad);
+  --weir-minimap-node: rgb(108 120 232 / 0.41);
+  --weir-minimap-mask: rgb(8 9 11 / 0.61);
+  --weir-scroll-thumb: rgb(255 255 255 / 0.21);
+  --weir-scroll-thumb-active: rgb(255 255 255 / 0.37);
+  --weir-glass: var(--weir-swatch-night-glass);
+  --weir-glass-line: var(--weir-swatch-night-glass-line);
+  --weir-glass-overlay: rgb(27 28 34 / 0.94);
+  --weir-globe: 0.53;
+  --weir-glow: var(--weir-swatch-night-glow);
+  --weir-dot: var(--weir-swatch-night-dot);
+  --weir-dot-line: var(--weir-swatch-night-dot-line);
+  --weir-paper: var(--weir-swatch-night-paper);
+  --weir-pill: var(--weir-swatch-night-pill);
+  --weir-pill-ink: var(--weir-swatch-night-pill-ink);
+  --weir-folder-tint-0: radial-gradient(79% 69% at 15% 0%, rgb(150 200 240 / 0.27), transparent 69%), linear-gradient(165deg, rgb(110 160 220 / 0.29), rgb(90 135 205 / 0.19));
+  --weir-folder-tint-1: radial-gradient(79% 69% at 15% 0%, rgb(225 185 215 / 0.25), transparent 69%), linear-gradient(165deg, rgb(160 130 215 / 0.27), rgb(135 110 200 / 0.19));
+  /* 公开页主题色（深色）：文字色提亮到 4.5 以上；按钮底色保持浅色主题的原色以维持白字对比 */
+  --weir-public-violet-ink: #ab9cff;
+  --weir-public-violet-soft: #27213f;
+  --weir-public-ocean-ink: #5ec2e6;
+  --weir-public-ocean-soft: #132e39;
+  --weir-public-forest-ink: #63cf9e;
+  --weir-public-forest-soft: #142e25;
+  color-scheme: dark;
+}
+
+/*
+ * 触屏：正文不小于 15（subheadline），输入框不小于 17（字号小于 16 时 iOS 聚焦会放大整页）。
+ * 扫描在 390 宽、pointer: fine 下运行，按宽度命中这里。
+ */
+@media (pointer: coarse), (max-width: 767.98px) {
+  :root {
+    --weir-text-body: var(--weir-text-subheadline);
+    --weir-leading-body: var(--weir-leading-subheadline);
+    --weir-text-meta: var(--weir-text-footnote);
+    --weir-leading-meta: var(--weir-leading-footnote);
+    --weir-text-fine: var(--weir-text-caption1);
+    --weir-leading-fine: var(--weir-leading-caption1);
+    --weir-text-control: var(--weir-text-callout);
+    --weir-leading-control: var(--weir-leading-callout);
+    --weir-text-heading: var(--weir-text-headline);
+    --weir-leading-heading: var(--weir-leading-headline);
+  }
+}
+
+:root { --weir-sheet-width: 89vw; }
