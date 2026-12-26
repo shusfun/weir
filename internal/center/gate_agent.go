@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -66,6 +67,18 @@ func (s *Server) gateRoutes(ready, auth, admin *gin.RouterGroup) {
 	s.kernelAdminRoutes(admin)
 }
 
+// gateApplyFailAuditKey 持久记录每台 Gate 最近一次已写审计的失败指纹，中心重启后同一失败也不重复写。
+func gateApplyFailAuditKey(gid int) string { return "gate-apply-fail-audit:" + itoa(gid) }
+
+func gateApplyFailFingerprint(st contracts.GateState) string {
+	reason := ""
+	if st.Apply != nil {
+		reason = st.Apply.Reason
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%d\x00%s\x00%s", st.FailedRevision, st.ConflictPort, reason, st.Error)))
+	return hex.EncodeToString(sum[:])
+}
+
 // agentState 记录应用结果；新版本生效后确认对应额度，释放的额度分给其他 Gate。
 func (s *Server) agentState(c *gin.Context) {
 	var st contracts.GateState
@@ -81,40 +94,64 @@ func (s *Server) agentState(c *gin.Context) {
 		failure(c, 400, "invalid_gate_state")
 		return
 	}
+	isFailure := st.FailedRevision > 0 || st.ConflictPort > 0
+	failFP := ""
+	duplicateFailure := false
+	if isFailure {
+		failFP = gateApplyFailFingerprint(st)
+		prevFP, hasPrev, kvErr := s.Store.KV.Get(ctx, gateApplyFailAuditKey(g.ID))
+		if kvErr != nil {
+			failInternal(c, 500, "save_failed", kvErr)
+			return
+		}
+		duplicateFailure = hasPrev && prevFP == failFP
+	}
+	prevFailed := g.FailedRevision
 	stale := (g.AppliedRevision > 0 && st.AppliedRevision < g.AppliedRevision) ||
 		(g.FailedRevision > 0 && st.FailedRevision == 0 && st.AppliedRevision < g.FailedRevision)
 	upd := g.Update()
-	if !stale && !(st.Error == "" && st.FailedRevision == 0 && g.FailedRevision > st.AppliedRevision) {
+	gateChanged := false
+	if !stale && !(st.Error == "" && st.FailedRevision == 0 && g.FailedRevision > st.AppliedRevision) && st.Error != g.LastError {
 		upd.SetLastError(st.Error)
+		gateChanged = true
 	}
 	advanced := st.AppliedRevision > g.AppliedRevision
 	if advanced {
 		upd.SetAppliedRevision(st.AppliedRevision)
+		gateChanged = true
 	}
 	if st.FailedRevision > 0 && st.FailedRevision >= g.AppliedRevision && st.FailedRevision >= g.FailedRevision {
-		upd.SetFailedRevision(st.FailedRevision)
+		if st.FailedRevision != g.FailedRevision {
+			upd.SetFailedRevision(st.FailedRevision)
+			gateChanged = true
+		}
 	} else if st.FailedRevision == 0 && st.Error == "" && st.ConflictPort == 0 && g.FailedRevision > 0 && (advanced || st.AppliedRevision >= g.FailedRevision) {
 		upd.SetFailedRevision(0)
+		gateChanged = true
 	}
 	// 远端 VPS 的服务日志不在中心这台机器上：被拒绝的版本在中心也记一次（同一版本只记一次）。
-	if st.FailedRevision > g.FailedRevision {
+	if st.FailedRevision > prevFailed {
 		slog.Error("gate rejected revision", "gate", g.ID, "revision", st.FailedRevision, "applied", st.AppliedRevision, "err", redact(st.Error))
 		_, observeErr := s.enqueueObservation(ctx, observationInput{Point: "gate.kernel", Resource: "gate:" + itoa(g.ID), Text: st.Error, Origin: "center.agentState"})
 		s.tasks.note("observation-producer", observeErr)
 	}
-	g, err := upd.Save(ctx)
-	if err != nil {
-		failInternal(c, 500, "save_failed", err)
-		return
+	if gateChanged {
+		var err error
+		g, err = upd.Save(ctx)
+		if err != nil {
+			failInternal(c, 500, "save_failed", err)
+			return
+		}
 	}
-	if g.AppliedRevision > 0 {
+	var err error
+	if advanced || (!isFailure && g.AppliedRevision > 0) {
 		if err = clearExitRevokeOnAck(ctx, s.Store.Ent, g.ID, g.AppliedRevision); err != nil {
 			failInternal(c, 500, "save_failed", err)
 			return
 		}
 		s.tasks.note("tombstone-applied", s.markTombstonesApplied(ctx, g.ID, g.AppliedRevision, time.Now().UTC()))
 	}
-	if st.ConflictPort > 0 {
+	if st.ConflictPort > 0 && !duplicateFailure {
 		if err = s.resolvePortConflict(ctx, g, st.ConflictPort); err != nil {
 			_ = g.Update().SetLastError("端口冲突无法自动解决：" + err.Error()).Exec(ctx)
 		}
@@ -171,9 +208,11 @@ func (s *Server) agentState(c *gin.Context) {
 		}
 	}
 	// 纯记账回执（ApplyUnchanged）没有改动内核配置，不写入配置应用审计，避免 30 秒周期刷屏。
-	if advanced || st.FailedRevision > 0 || st.ConflictPort > 0 || (st.Apply != nil && st.Apply.Mode != "" && st.Apply.Mode != contracts.ApplyUnchanged) {
+	// 同一失败（failed_revision + conflict_port + reason + error 相同）只写入首条审计，状态变化或恢复后再写。
+	shouldAudit := advanced || isFailure || (st.Apply != nil && st.Apply.Mode != "" && st.Apply.Mode != contracts.ApplyUnchanged)
+	if shouldAudit && !(isFailure && duplicateFailure) {
 		result := "ok"
-		if st.FailedRevision > 0 || st.ConflictPort > 0 {
+		if isFailure {
 			result = "failed"
 		}
 		detail := traceDetail(c)
@@ -186,8 +225,17 @@ func (s *Server) agentState(c *gin.Context) {
 		}
 		_, recordErr := s.Store.Ent.Audit.Create().SetAction("gate.config.apply").SetTarget(itoa(g.ID)).SetResult(result).SetDetail(detail).Save(ctx)
 		s.tasks.note("gate-config-record", recordErr)
+		if recordErr == nil {
+			var kvErr error
+			if isFailure {
+				kvErr = s.Store.KV.Set(ctx, gateApplyFailAuditKey(g.ID), failFP, 0)
+			} else {
+				kvErr = s.Store.KV.Del(ctx, gateApplyFailAuditKey(g.ID))
+			}
+			s.tasks.note("gate-config-audit-dedupe", kvErr)
+		}
 	}
-	if advanced || st.FailedRevision > 0 || st.ConflictPort > 0 || st.CertSynced {
+	if advanced || (isFailure && !duplicateFailure) || st.CertSynced {
 		s.notifyConsole("gate", itoa(g.ID))
 		s.notifyConsole("sync", "")
 	}

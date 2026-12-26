@@ -3,7 +3,9 @@ import { useSyncExternalStore } from "react";
 import type { Query } from "@tanstack/react-query";
 
 let live = false;
+let lastEventAt = 0;
 const listeners = new Set<() => void>();
+const eventTimeListeners = new Set<() => void>();
 
 export function isLive() {
   return live;
@@ -13,6 +15,25 @@ export function setLive(next: boolean) {
   if (next === live) return;
   live = next;
   for (const f of listeners) f();
+}
+
+export function getLastLiveEventAt() {
+  return lastEventAt;
+}
+
+export function setLastLiveEventAt(ts: number) {
+  if (!Number.isFinite(ts) || ts <= 0 || ts === lastEventAt) return;
+  lastEventAt = ts;
+  for (const f of eventTimeListeners) f();
+}
+
+export function onLiveEventAtChange(f: () => void) {
+  eventTimeListeners.add(f);
+  return () => void eventTimeListeners.delete(f);
+}
+
+export function useLastLiveEventAt() {
+  return useSyncExternalStore(onLiveEventAtChange, getLastLiveEventAt, getLastLiveEventAt);
 }
 
 export function onLiveChange(f: () => void) {

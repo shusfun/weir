@@ -1,5 +1,9 @@
+import base64
 import json
+import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 import check_clients_docker as mod
 
@@ -119,6 +123,62 @@ class CheckClientsDockerTests(unittest.TestCase):
             mod.validate_shadowrocket_contract(swapped)
         with self.assertRaises(AssertionError):
             mod.validate_shadowrocket_contract(VALID_SHADOWROCKET.replace("DOMAIN-SET,", "RULE-SET,"))
+
+    def test_all_docker_run_commands_include_tmp_label(self):
+        recorded: list[list[str]] = []
+
+        def fake_run(cmd, env=None, timeout=60):
+            if cmd[:2] == ["docker", "run"]:
+                recorded.append(list(cmd))
+                if cmd[-1] == "version":
+                    return mock.Mock(returncode=0, stdout="Xray 26.12.22 (Xray, Penetrates Everything.)\n", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        def fake_popen(cmd, **kwargs):
+            if cmd[:2] == ["docker", "run"]:
+                recorded.append(list(cmd))
+            proc = mock.Mock()
+            proc.poll.return_value = None
+            proc.wait.return_value = 0
+            return proc
+
+        proxies = {n: {} for n in mod.EXPECTED_NODES | {"PROXY", "自动选择", "AI-Main", "CF-Fallback"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            fixture_dir = root / "fixtures"
+            workdir = root / "work"
+            fixture_dir.mkdir()
+            (fixture_dir / "clash.yaml").write_text(VALID_CLASH, encoding="utf-8")
+            (fixture_dir / f"{mod.CN_RULESET_TAG}.txt").write_text("example.com\n", encoding="utf-8")
+            (fixture_dir / "singbox.json").write_text(json.dumps(valid_singbox()), encoding="utf-8")
+            (fixture_dir / f"{mod.CN_RULESET_TAG}.json").write_text("{}", encoding="utf-8")
+            (fixture_dir / "shadowrocket.conf").write_text(VALID_SHADOWROCKET, encoding="utf-8")
+            uris = [
+                f"vless://123e4567-e89b-12d3-a456-426614174000@node-{i}.example:443?security=tls&type=tcp#n{i}"
+                for i in range(len(mod.EXPECTED_NODES))
+            ]
+            (fixture_dir / "base64.txt").write_text(
+                base64.b64encode("\n".join(uris).encode("utf-8")).decode("ascii"),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(mod, "run", side_effect=fake_run),
+                mock.patch.object(mod.subprocess, "Popen", side_effect=fake_popen),
+                mock.patch.object(mod, "wait_api"),
+                mock.patch.object(mod, "api_get", return_value={"proxies": proxies}),
+                mock.patch.object(mod.time, "sleep"),
+            ):
+                mod.check_mihomo_offline(fixture_dir, workdir)
+                mod.check_singbox_offline(fixture_dir, workdir)
+                mod.check_xray_and_shadowrocket(fixture_dir, workdir)
+
+        self.assertEqual(len(recorded), 7)
+        for cmd in recorded:
+            with self.subTest(cmd=cmd):
+                self.assertIn("--rm", cmd)
+                self.assertIn("--restart=no", cmd)
+                pairs = list(zip(cmd, cmd[1:]))
+                self.assertIn(("--label", mod.TMP_CONTAINER_LABEL), pairs)
 
 
 if __name__ == "__main__":

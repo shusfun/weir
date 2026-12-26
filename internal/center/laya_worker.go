@@ -63,6 +63,10 @@ func (s *Server) classifyOnGate(ctx context.Context, gateID int, request laya.Re
 	var response laya.Response
 	candidates, err := s.workerCandidates(ctx, contracts.TaskLayaClassify, gateID)
 	if err != nil {
+		// 还没排进队列就到期是排队超时，不是推理超时；与 dispatchWorkerTask 的归类一致。
+		if errors.Is(err, context.DeadlineExceeded) {
+			return response, &contracts.TaskError{Code: "queue_timeout", Origin: "center.classifyOnGate"}
+		}
 		return response, err
 	}
 	found := false

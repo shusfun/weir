@@ -290,9 +290,7 @@ export function Workspace({
             </button>
             <div className="topbar-tools">
               {admin && <AiStatusCapsules />}
-              {(needsLinkMapSnapshot || map.dataUpdatedAt > 0 || map.isError) && (
-                <LiveStatusPill dataUpdatedAt={map.dataUpdatedAt} isError={map.isError} />
-              )}
+              <LiveStatusPill dataUpdatedAt={map.dataUpdatedAt} isError={map.isError} />
               {admin && <JobTray />}
               <span className="topbar-tool-secondary"><GuideButton /></span>
               {admin && <span className="topbar-tool-secondary"><UpdateButton /></span>}

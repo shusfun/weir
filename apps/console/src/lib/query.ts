@@ -7,7 +7,7 @@ export const transientGrace = 120_000;
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: (count, error) => !(error instanceof ApiError && error.status === 401) && count < 1,
+      retry: (count, error) => !(error instanceof ApiError && (error.status === 401 || error.extra?.retryable === false)) && count < 1,
       refetchOnWindowFocus: false,
       refetchIntervalInBackground: false,
       staleTime: 15000,

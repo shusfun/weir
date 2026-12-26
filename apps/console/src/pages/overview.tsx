@@ -11,6 +11,7 @@ import { nodeTitle } from "../components/node-summary";
 import { ObjectLink } from "../components/object-link";
 import { sourceLabel } from "../components/subscription-sources";
 import { useRowAction } from "../lib/action";
+import { useConsoleAttention, usePublishAttentionSlice } from "../lib/console-attention";
 import { useConsoleContext } from "../lib/console-context";
 import {
   objectStatus,
@@ -230,6 +231,17 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
     queryKey: ["exits"],
     queryFn: async ({ signal }) => ((await api("/admin/exits", "GET", undefined, { signal }))?.items ?? []) as ExitItem[],
   });
+  const edgePools = useStrictQuery({
+    ...readOptions,
+    enabled: admin,
+    queryKey: ["edge-pools"],
+    queryFn: async ({ signal }) =>
+      ((await api("/admin/edge-pools", "GET", undefined, { signal }))?.edge_pools ?? []) as {
+        id: number;
+        name: string;
+        object_state?: ObjectState;
+      }[],
+  });
 
   const dismissLeak = useRowAction<string>({
     invalidate: [["traffic-leaks"], ["notices"]],
@@ -240,6 +252,7 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
   const nodeList = Array.isArray(nodes.data) ? nodes.data : [];
   const userList = Array.isArray(users.data) ? users.data : [];
   const sourceList = Array.isArray(sources.data?.items) ? sources.data.items : [];
+  const edgePoolList = admin && Array.isArray(edgePools.data) ? edgePools.data : [];
   const leakGroups = admin && Array.isArray(trafficLeaks.data?.items) ? trafficLeaks.data.items : [];
   const leakRows = leakGroups.flatMap((group) =>
     (group.items.length > 0
@@ -304,6 +317,13 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
         ),
       ];
     }),
+    ...edgePoolList.flatMap((pool) => {
+      const state = pool.object_state;
+      if (!state || (state.status !== "failed" && state.status !== "warning")) return [];
+      return [
+        workItem("node", "CF 优选池", { type: "edge_pool", id: pool.id, name: pool.name }, state),
+      ];
+    }),
     ...sourceList.flatMap((source) => {
       if (!source.enabled) return [];
       const state = source.object_state;
@@ -321,18 +341,21 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
 
   const leakQueries = admin ? [{ key: "traffic-leaks", label: "流量泄漏", query: trafficLeaks }] : [];
   const assetQueries = admin ? [{ key: "assets-summary", label: "资产到期与成本", query: assetSummary }] : [];
+  const edgePoolQueries = admin ? [{ key: "edge-pools", label: "CF 优选池", query: edgePools }] : [];
   const selectedQueries =
     category === "all"
-      ? [...leakQueries, ...assetQueries, ...inventory]
+      ? [...leakQueries, ...assetQueries, ...edgePoolQueries, ...inventory]
       : category === "leak"
         ? leakQueries
         : category === "asset"
           ? assetQueries
-          : inventory.filter((item) => item.key === category);
+          : category === "node"
+            ? [...edgePoolQueries, ...inventory.filter((item) => item.key === "node")]
+            : inventory.filter((item) => item.key === category);
 
   const showLeaks = admin && leakRows.length > 0 && (category === "all" || category === "leak");
   const visible = filterOverviewTodos(attention, category);
-  const allMonitoredQueries = [...leakQueries, ...assetQueries, ...inventory];
+  const allMonitoredQueries = [...leakQueries, ...assetQueries, ...edgePoolQueries, ...inventory];
   const incomplete = allMonitoredQueries.filter((item) => !item.query.isSuccess).length;
   const empty = inventory.every((item) => item.count === 0) && gates.isSuccess && gateList.length === 0;
   const checkedAtMs = allMonitoredQueries.reduce(
@@ -346,8 +369,25 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
     emptyInventory: empty,
     checkedAtMs,
   });
-  const conclusion = todoSummary.headline;
-  const summary = todoSummary.detail;
+  usePublishAttentionSlice("business", {
+    businessActionable: incomplete === allMonitoredQueries.length ? null : todoSummary.actionable,
+    businessUnobserved: todoSummary.unobserved,
+    incompleteQueries: todoSummary.incomplete,
+    emptyInventory: todoSummary.empty,
+  });
+  const globalAttention = useConsoleAttention({
+    businessActionable: incomplete === allMonitoredQueries.length ? null : todoSummary.actionable,
+    businessUnobserved: todoSummary.unobserved,
+    incompleteQueries: todoSummary.incomplete,
+    emptyInventory: todoSummary.empty,
+  });
+  const conclusion = globalAttention.headline;
+  const summary = [
+    globalAttention.detail,
+    globalAttention.pending > 0 && todoSummary.actionable === 0
+      ? "业务待办 0 项，其他待办请看通知铃铛或运行观测"
+      : "",
+  ].filter(Boolean).join(" · ");
   const checkedAtText = checkedAtMs > 0 ? date(new Date(checkedAtMs).toISOString()) : "未知";
   const firstTodoHref = leakRows.length > 0 && leakRows[0].item.gate_id > 0
     ? objectHref({ type: "gate", id: leakRows[0].item.gate_id, name: leakRows[0].item.gate_name })
@@ -393,23 +433,36 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
         <CardContent className="flex flex-wrap items-center justify-between gap-[var(--weir-space-3)] py-[var(--weir-gap-9)]">
           <div className="flex min-w-0 flex-wrap items-center gap-[var(--weir-space-2)]">
             <StatusLamp
-              tone={todoSummary.actionable > 0 ? "warn" : todoSummary.incomplete > 0 ? "unknown" : "ok"}
-              label={todoSummary.headline}
+              tone={
+                todoSummary.actionable > 0
+                  ? "warn"
+                  : todoSummary.incomplete > 0 || todoSummary.unobserved > 0
+                    ? "unknown"
+                    : globalAttention.pending > 0
+                      ? globalAttention.tone
+                      : "ok"
+              }
+              label={todoSummary.actionable > 0 ? todoSummary.headline : globalAttention.headline}
             />
             <span className="text-body font-medium text-[var(--weir-ink)] tabular-nums">
               {todoSummary.actionable > 0
                 ? categoryCounts.join(" · ") || `${todoSummary.actionable} 项业务待办`
-                : todoSummary.allClear
+                : todoSummary.allClear && globalAttention.allClear
                   ? "业务状态都正常"
-                  : todoSummary.headline}
+                  : todoSummary.actionable === 0 && globalAttention.pending > 0
+                    ? `业务待办 0 项 · 另有待处理 ${globalAttention.pending} 项`
+                    : todoSummary.headline}
             </span>
             <span className="text-meta text-[var(--weir-ink-3)] tabular-nums">
-              {todoSummary.allClear
+              {todoSummary.allClear && globalAttention.allClear
                 ? `最近检查 ${checkedAtText}`
-                : `不含运行基础设施故障 · 检查于 ${checkedAtText}`}
+                : `本栏仅列业务待办 · 检查于 ${checkedAtText}`}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-[var(--weir-space-3)]">
+            {todoSummary.actionable === 0 && globalAttention.pending > 0 && (
+              <TextLink className="whitespace-nowrap" render={<Link to="/ops/observe" />}>去运行观测 →</TextLink>
+            )}
             {todoSummary.actionable > 0 && (
               <TextLink
                 className="whitespace-nowrap"

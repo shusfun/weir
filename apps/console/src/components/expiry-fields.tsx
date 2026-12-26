@@ -4,6 +4,7 @@ import { ExternalLink, RefreshCw } from "lucide-react";
 import {
   Badge,
   Button,
+  DateTimePicker,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -395,14 +396,15 @@ export function ExpiryFields({
     <FormGrid>
       {showDate && (
         <Field label="到期日期（可选）" name="expires_at" hint={dateHint ?? "按服务器当地日历日计算；留空表示长期或未记录"}>
-          <div className="flex items-center gap-2">
-            <Input type="date" value={expiresAt} disabled={disabled} onChange={(e) => onExpiresAt(e.target.value)} />
-            {expiresAt && (
-              <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onExpiresAt("")}>
-                清空
-              </Button>
-            )}
-          </div>
+          <DateTimePicker
+            mode="date"
+            value={expiresAt}
+            disabled={disabled}
+            clearable
+            clearLabel="清空到期日期"
+            placeholder="留空长期或未记录"
+            onValueChange={(v) => onExpiresAt(v ?? "")}
+          />
         </Field>
       )}
       {showStructured && (
@@ -795,12 +797,14 @@ export function AssetRenewDialog({
               </FormGrid>
             ) : (
               <Field label="目标到期日期" name="target_date" required hint="将设为所选日期当地 23:59:59">
-                <Input
-                  type="date"
+                <DateTimePicker
+                  mode="date"
                   required
+                  clearable={false}
                   disabled={save.busy}
                   value={targetDate}
-                  onChange={(e) => setTargetDate(e.target.value)}
+                  placeholder="选择目标到期日期"
+                  onValueChange={(v) => setTargetDate(v ?? "")}
                 />
               </Field>
             )}

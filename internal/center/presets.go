@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -93,11 +94,27 @@ func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resourc
 			return ""
 		}
 		best := ""
+		pick := func(v string) {
+			if best == "" {
+				if _, err := kernels.ParseVersion(v); err != nil {
+					slog.WarnContext(ctx, "skipping kernel version with invalid format in presets", "kernel", kernel, "version", v, "err", err)
+					return
+				}
+				best = v
+				return
+			}
+			cmp, err := kernels.CompareVersionsStrict(v, best)
+			if err != nil {
+				slog.WarnContext(ctx, "skipping kernel version with invalid format in presets", "kernel", kernel, "version", v, "err", err)
+				return
+			}
+			if cmp > 0 {
+				best = v
+			}
+		}
 		for _, arch := range []string{"amd64", "arm64"} {
 			for _, v := range s.kernelCache().Versions(kernel, arch) {
-				if best == "" || kernels.CompareVersions(v, best) > 0 {
-					best = v
-				}
+				pick(v)
 			}
 		}
 		for _, row := range artifacts {
@@ -108,9 +125,7 @@ func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resourc
 			if decodeStrict(row.Data, &a) != nil || a.Validate(kernel, a.Version, a.Arch) != nil || row.Key != kernelArtifactKey(kernel, a.Version, a.Arch) {
 				return ""
 			}
-			if best == "" || kernels.CompareVersions(a.Version, best) > 0 {
-				best = a.Version
-			}
+			pick(a.Version)
 		}
 		return best
 	}

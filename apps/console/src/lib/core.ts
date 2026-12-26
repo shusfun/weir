@@ -498,6 +498,26 @@ export interface LinkStats {
   timezone?: string;
 }
 
+export interface AdminUserSummary {
+  id: number;
+  name: string;
+  email: string;
+  enabled: boolean;
+  used: number;
+  unlimited: boolean;
+  quota: number;
+  expires_at?: string | null;
+  traffic_state?: TrafficState;
+  expiry_status?: SubscriptionExpiryStatus;
+  days_left?: number | null;
+}
+
+export interface AdminUserLinksGroup {
+  user: AdminUserSummary;
+  links: LinkItem[];
+  nodes: (NodeChoice & { gate_id: number })[];
+}
+
 export interface Pull {
   at: string;
   target: string;
@@ -732,19 +752,6 @@ export function sumUsageForCatalogItem(
     }
   }
   return found ? { bytes: total, observed_at: latest } : null;
-}
-
-// localInput / fromLocalInput 在 datetime-local 与 ISO 时间之间换算（按浏览器时区）。
-export function localInput(iso?: string | null) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(+d)) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-export function fromLocalInput(v: string) {
-  return v ? new Date(v).toISOString() : null;
 }
 
 // dateInput 将服务端业务日期（YYYY-MM-DD）或时间字符串规范为 YYYY-MM-DD，优先避免跨时区漂移。

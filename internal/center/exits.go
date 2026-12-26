@@ -1302,9 +1302,7 @@ func (s *Server) deleteExitConfirmed(c *gin.Context, admin, draft bool) {
 	}
 	_, err = s.pruneGroupMembers(ctx)
 	s.logDeletionCleanup(ctx, "proxy.group.prune", err)
-	keys, _ := s.Store.KV.Keys(ctx, exitProbeKey(exitOwner(e.ID)), 100)
-	keys = append(keys, sourceExitKey(exitOwner(e.ID)))
-	_ = s.Store.KV.Del(ctx, keys...)
+	s.logDeletionCleanup(ctx, "exit.state.cleanup", s.forgetExitState(ctx, e.ID))
 	s.audit(c, "exit.delete", exitOwner(e.ID), fmt.Sprintf("ok nodes=%d chains=%d routes=%d", len(plan.nodes), len(plan.chains), len(plan.routes)))
 	s.notifyConsole("exits", itoa(e.ID))
 	if !admin && e.OwnerUserID != nil {

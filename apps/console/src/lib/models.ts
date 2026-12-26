@@ -234,6 +234,23 @@ export interface EdgeScoreRow {
   computed_at?: string;
 }
 
+export interface EdgeScoreCandidate {
+  code: string;
+  addr: string;
+  port?: number;
+  label: string;
+  state: EdgeCandidateState;
+}
+
+export interface EdgePoolCandidatesResponse {
+  total: number;
+  filtered_total: number;
+  counts: Partial<Record<EdgeCandidateState, number>>;
+  limit: number;
+  offset: number;
+  candidates: EdgeCandidateDTO[];
+}
+
 export interface SubscriptionCoverage {
   authorized_users: number;
   active_links: number;

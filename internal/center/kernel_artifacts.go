@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"runtime"
 	"sort"
 
@@ -76,8 +77,28 @@ func (s *Server) kernelVersions(ctx context.Context, kernel string) ([]string, e
 	for version := range set {
 		out = append(out, version)
 	}
-	sort.Slice(out, func(i, j int) bool { return kernels.CompareVersions(out[i], out[j]) > 0 })
+	for _, version := range out {
+		if _, err := kernels.ParseVersion(version); err != nil {
+			slog.WarnContext(ctx, "kernel version catalog contains invalid version", "kernel", kernel, "version", version, "err", err)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return compareKernelVersionsDesc(out[i], out[j]) })
 	return out, nil
+}
+
+func compareKernelVersionsDesc(a, b string) bool {
+	_, errA := kernels.ParseVersion(a)
+	_, errB := kernels.ParseVersion(b)
+	if errA != nil || errB != nil {
+		if errA != nil && errB != nil {
+			return a < b
+		}
+		return errA == nil
+	}
+	if cmp, err := kernels.CompareVersionsStrict(a, b); err == nil && cmp != 0 {
+		return cmp > 0
+	}
+	return a < b
 }
 
 func (s *Server) gateDownloadsKernels(ctx context.Context, id int) (bool, error) {

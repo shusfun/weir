@@ -7,7 +7,10 @@ import (
 )
 
 func TestSingBoxDNSPrefersDoH(t *testing.T) {
-	out := withDNS([]byte(`{"outbounds":[]}`), "sing-box", "1.12.0", true)
+	out, err := withDNS([]byte(`{"outbounds":[]}`), "sing-box", "1.12.0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var doc map[string]any
 	if json.Unmarshal(out, &doc) != nil {
 		t.Fatal("dns config is not json")
@@ -27,7 +30,10 @@ func TestSingBoxDNSPrefersDoH(t *testing.T) {
 
 func TestXrayDirectUsesKernelDNS(t *testing.T) {
 	in := []byte(`{"routing":{"domainStrategy":"AsIs"},"outbounds":[{"protocol":"freedom","tag":"direct","settings":{}}]}`)
-	out := withDNS(in, "xray", "26.3.27", true)
+	out, err := withDNS(in, "xray", "26.3.27", true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var doc map[string]any
 	if json.Unmarshal(out, &doc) != nil {
 		t.Fatal(string(out))
@@ -57,7 +63,10 @@ func TestXrayDirectUsesKernelDNS(t *testing.T) {
 }
 
 func TestSingBox114FallsBackAfterDoH(t *testing.T) {
-	out := withDNS([]byte(`{"outbounds":[]}`), "sing-box", "1.14.4", true)
+	out, err := withDNS([]byte(`{"outbounds":[]}`), "sing-box", "1.14.4", true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var doc map[string]any
 	if json.Unmarshal(out, &doc) != nil {
 		t.Fatal(string(out))

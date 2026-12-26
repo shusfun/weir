@@ -21,6 +21,7 @@ import {
   InsetRows,
   Notice,
   ObjectHeader,
+  Segmented,
   SkeletonList,
   StatusLamp,
   SwitchField,
@@ -46,7 +47,7 @@ import { ExitSummary } from "./node-summary";
 import { ExitSelector } from "./exit-selector";
 import { exitErrorFields, exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
-import { NodeTestControl, nodeTestBlocked, useNodeTest, type NodeWithEdge } from "./node-test";
+import { NodeTestControl, nodeTestBlocked, useNodeEdgeCandidates, useNodeTest, type NodeWithEdge } from "./node-test";
 import { ObjectContext } from "./object-context";
 import { ObjectLink, dataObject } from "./object-link";
 import { PendingExitStatusLine, type PendingExit } from "./pending-exits";
@@ -73,7 +74,7 @@ import {
 import { rateText } from "../lib/linkmap";
 import { formatEdgeDirectWarning, getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
 import { isGateOnline } from "../lib/lines-view";
-import { bytes, date, type Items, type NodeEdgeCandidate } from "../lib/models";
+import { bytes, date, type EdgeCandidateState, type Items, type NodeEdgeCandidate } from "../lib/models";
 
 const securityNames: Record<string, string> = { reality: "REALITY", tls: "TLS" };
 
@@ -883,10 +884,26 @@ export function NodeDetailPage({
   const relay = isRelayNode(nodeData);
   const edgeNode = nodeData as NodeWithEdge;
   const edgeMode = edgeNode.edge_mode ?? "off";
-  const allCandidates = edgeNode.edge_candidates ?? [];
-  const hasEdge = !relay && (edgeMode !== "off" || allCandidates.length > 0);
-  const activeCandidateCount = allCandidates.filter((c) => c.state === "active").length;
-  const shadowCandidateCount = allCandidates.filter((c) => c.state === "shadow").length;
+  const edgeSummary = edgeNode.edge_summary;
+  const hasEdge = !relay && (edgeMode !== "off" || (edgeSummary?.total ?? 0) > 0);
+  const [edgeStateFilter, setEdgeStateFilter] = useState<"all" | EdgeCandidateState>("all");
+  const [edgePage, setEdgePage] = useState(0);
+  const edgePageSize = 50;
+  const edgeCandidatesQ = useNodeEdgeCandidates(
+    n.id,
+    {
+      state: edgeStateFilter === "all" ? undefined : edgeStateFilter,
+      limit: edgePageSize,
+      offset: edgePage * edgePageSize,
+    },
+    { enabled: hasEdge && tab === "chain" },
+  );
+  const allCandidates = edgeCandidatesQ.data?.edge_candidates ?? [];
+  const edgeCounts = edgeCandidatesQ.data?.counts ?? edgeSummary?.counts ?? {};
+  const edgeTotal = edgeCandidatesQ.data?.total ?? edgeSummary?.total ?? 0;
+  const edgeFilteredTotal = edgeCandidatesQ.data?.filtered_total ?? edgeTotal;
+  const activeCandidateCount = edgeSummary?.active_count ?? edgeCounts.active ?? 0;
+  const shadowCandidateCount = edgeSummary?.shadow_count ?? edgeCounts.shadow ?? 0;
   const cdnHost = typeof nodeData.settings?.cdn_host === "string" ? nodeData.settings.cdn_host : "";
 
   const derivedRelayRefs = useMemo<NodeRelayRef[]>(() => {
@@ -1226,10 +1243,63 @@ export function NodeDetailPage({
               }
             >
               {test.edgeError && <Notice tone="bad">{maskSensitiveText(test.edgeError, masked)}</Notice>}
-              {allCandidates.length === 0 ? (
+              {edgeTotal > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Segmented
+                    aria-label="按候选状态筛选"
+                    size="sm"
+                    value={edgeStateFilter}
+                    onValueChange={(v) => {
+                      setEdgeStateFilter(v as "all" | EdgeCandidateState);
+                      setEdgePage(0);
+                    }}
+                    options={[
+                      ["all", `全部 ${edgeTotal}`],
+                      ["active", `启用 ${edgeCounts.active ?? 0}`],
+                      ["shadow", `灰度 ${edgeCounts.shadow ?? 0}`],
+                      ["proposed", `待验证 ${edgeCounts.proposed ?? 0}`],
+                      ["quarantined", `隔离 ${edgeCounts.quarantined ?? 0}`],
+                      ["retired", `退役 ${edgeCounts.retired ?? 0}`],
+                    ]}
+                  />
+                  {edgeFilteredTotal > edgePageSize && (
+                    <div className="flex items-center gap-2 text-fine text-[var(--weir-ink-3)] tabular-nums">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={edgePage === 0 || edgeCandidatesQ.isFetching}
+                        onClick={() => setEdgePage((p) => Math.max(0, p - 1))}
+                      >
+                        上一页
+                      </Button>
+                      <span>
+                        第 {edgePage + 1} / {Math.max(1, Math.ceil(edgeFilteredTotal / edgePageSize))} 页（共 {edgeFilteredTotal} 条）
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={(edgePage + 1) * edgePageSize >= edgeFilteredTotal || edgeCandidatesQ.isFetching}
+                        onClick={() => setEdgePage((p) => p + 1)}
+                      >
+                        下一页
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {edgeCandidatesQ.isPending || edgeCandidatesQ.error ? (
                 <State
-                  empty="当前优选池暂无候选入口"
-                  detail="可在 CF 优选候选池中新增候选并调整状态。"
+                  loading={edgeCandidatesQ.isPending}
+                  error={edgeCandidatesQ.error}
+                  onRetry={() => void edgeCandidatesQ.refetch()}
+                  skeleton={<SkeletonList rows={3} />}
+                />
+              ) : allCandidates.length === 0 ? (
+                <State
+                  empty={edgeTotal === 0 ? "当前优选池暂无候选入口" : "当前筛选状态下没有候选入口"}
+                  detail={edgeTotal === 0 ? "可在 CF 优选候选池中新增候选并调整状态。" : undefined}
                 />
               ) : (
                 <div className="min-w-0 max-w-full overflow-hidden">

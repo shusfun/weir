@@ -81,7 +81,7 @@ func doSingleflightKernel(ctx context.Context, cacheDir, sha string, fn func(con
 func (f Fetcher) ResolveArtifact(ctx context.Context, kernel, version, arch string) (contracts.KernelArtifact, error) {
 	var out contracts.KernelArtifact
 	src, ok := sources[kernel]
-	if !ok || !safeVersion.MatchString(version) || !safeArch.MatchString(arch) {
+	if !ok || !validVersion(version) || !safeArch.MatchString(arch) {
 		return out, errors.New("invalid kernel reference")
 	}
 	release, err := f.gh().Tag(ctx, src.repo, src.tagPrefix+version)

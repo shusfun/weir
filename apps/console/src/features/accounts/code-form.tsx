@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { Button, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, Segmented, useConfirm, useToast } from "@weir/ui";
+import { Button, CopyButton, DateTimePicker, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, Input, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, Segmented, useConfirm, useToast } from "@weir/ui";
 import { api } from "../../api";
 import { useFormAction } from "../../lib/action";
 import { useConsoleContext } from "../../lib/console-context";
-import { fromLocalInput } from "../../lib/core";
 import { GrantSummary } from "./grant";
 import type { Plan, CodeKind } from "./types";
 
@@ -18,7 +17,7 @@ export function CodeForm({ initialKind = "redeem", initialPlanId, plans, onCreat
     else if (kind === "redeem" && plan === "none" && firstEnabledId != null) setPlan(String(firstEnabledId));
   }, [initialPlanId, kind, plan, firstEnabledId]);
   const [count, setCount] = useState(1);
-  const [expiry, setExpiry] = useState("");
+  const [expiry, setExpiry] = useState<string | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const confirm = useConfirm();
   const toast = useToast();
@@ -27,7 +26,7 @@ export function CodeForm({ initialKind = "redeem", initialPlanId, plans, onCreat
   const [copyError, setCopyError] = useState("");
   const validCount = Number.isInteger(count) && count >= 1 && count <= 100;
   const action = useFormAction(
-    () => api(basePath, "POST", { kind, count, plan_id: plan === "none" ? null : Number(plan), expires_at: fromLocalInput(expiry) }),
+    () => api(basePath, "POST", { kind, count, plan_id: plan === "none" ? null : Number(plan), expires_at: expiry }),
     { fields: { account_plan_not_available: "plan" }, onSuccess: (r) => { if (r) { setCodes(r.items.map((v: { code: string }) => v.code)); saved(); } } },
   );
   useConsoleContext({ dialog: { title: kind === "invite" ? "生成邀请码" : "生成兑换码" }, form: [{ key: "issued_codes", label: "生成的码", secret: true, filled: !!codes }, { key: "code_plan", label: "发放套餐", value: plan }] });
@@ -95,7 +94,7 @@ export function CodeForm({ initialKind = "redeem", initialPlanId, plans, onCreat
                 <Input required type="number" className="tabular-nums" min="1" max="100" step="1" value={count || ""} onChange={(e) => setCount(e.target.value === "" ? 0 : Number(e.target.value))} />
               </Field>
               <Field label="码本身到期时间" hint="留空不限；与套餐天数独立">
-                <Input type="datetime-local" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+                <DateTimePicker value={expiry} onValueChange={setExpiry} placeholder="留空不限" clearLabel="清空到期时间" />
               </Field>
             </FormGrid>
             <DialogFooter error={action.error}>

@@ -6,19 +6,26 @@ import { useNavigate } from "react-router-dom";
 import { Button, StatusLamp, Tooltip, type LampTone } from "@weir/ui";
 import { useQuery } from "../lib/query";
 import { api } from "../api";
-import { useLive } from "../lib/live";
+import { useLastLiveEventAt, useLive } from "../lib/live";
+import { useConsoleAttention } from "../lib/console-attention";
 import { openDsh, type DshView } from "./dsh";
 
 const FRESH_MS = 30_000;
 
+export function useTopbarPendingCount(): number {
+  return useConsoleAttention().topbarCount;
+}
+
 export function LiveStatusPill({
-  dataUpdatedAt,
-  isError,
+  dataUpdatedAt = 0,
+  isError = false,
 }: {
-  dataUpdatedAt: number;
-  isError: boolean;
+  dataUpdatedAt?: number;
+  isError?: boolean;
 }) {
   const live = useLive();
+  const lastEventAt = useLastLiveEventAt();
+  const freshAt = Math.max(dataUpdatedAt, lastEventAt);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -30,27 +37,27 @@ export function LiveStatusPill({
   let label: string;
   let tooltip: string;
 
-  if (isError) {
+  if (isError && lastEventAt <= 0) {
     tone = "unknown";
     label = "未知";
-    tooltip = "实时快照读取失败，请检查网络连接";
-  } else if (dataUpdatedAt > 0 && now - dataUpdatedAt >= FRESH_MS) {
-    const mins = Math.max(1, Math.floor((now - dataUpdatedAt) / 60_000));
+    tooltip = "实时连接或快照读取失败，请检查网络连接";
+  } else if (freshAt > 0 && now - freshAt >= FRESH_MS) {
+    const mins = Math.max(1, Math.floor((now - freshAt) / 60_000));
     tone = "warn";
     label = `${mins} 分钟前`;
-    tooltip = live ? `事件流已连接，最近快照 ${mins} 分钟前` : `事件流未连接，最近快照 ${mins} 分钟前`;
+    tooltip = live ? `事件流已连接，最近同步 ${mins} 分钟前` : `事件流未连接，最近同步 ${mins} 分钟前`;
   } else if (live) {
     tone = "ok";
     label = "实时";
-    tooltip = "事件流已连接，快照新鲜（<30 秒）";
-  } else if (dataUpdatedAt > 0) {
+    tooltip = "事件流已连接，数据实时同步中（<30 秒）";
+  } else if (freshAt > 0) {
     tone = "warn";
     label = "轮询";
-    tooltip = "事件流未连接，正在保底轮询（快照 <30 秒）";
+    tooltip = "事件流未连接，正在保底轮询（<30 秒）";
   } else {
     tone = "unknown";
     label = "未知";
-    tooltip = "尚未取得实时快照";
+    tooltip = "尚未取得实时连接状态";
   }
 
   return (

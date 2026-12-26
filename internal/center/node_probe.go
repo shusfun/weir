@@ -844,16 +844,29 @@ func (r nodeViewReader) loadCandidateNodeTest(n *ent.Node, c *ent.EdgeCandidate)
 		return nil
 	}
 	raw, ok := r.readKV(nodeEdgeTestKey(n.ID, c.Code))
-	var stored storedNodeTest
-	if !ok || json.Unmarshal([]byte(raw), &stored) != nil {
+	if !ok {
 		return nil
 	}
+	return candidateNodeTestFrom(n, c, r.candidateTestBase(n), raw)
+}
+
+// candidateTestBase 是节点实测指纹；读不到 Gate 或算不出指纹时为空，此时任何候选实测都不可信。
+func (r nodeViewReader) candidateTestBase(n *ent.Node) string {
 	g, err := r.gate(n.GateID)
 	if err != nil {
-		return nil
+		return ""
 	}
 	base, err := r.nodeTestFingerprint(n, g)
-	if err != nil || stored.Binding != edgeTestBinding(n, c, base) {
+	if err != nil {
+		return ""
+	}
+	return base
+}
+
+// candidateNodeTestFrom 解出 KV 里存的候选实测，绑定与当前节点、候选不一致（配置已变）时丢弃。
+func candidateNodeTestFrom(n *ent.Node, c *ent.EdgeCandidate, base, raw string) *nodeTestResult {
+	var stored storedNodeTest
+	if base == "" || raw == "" || json.Unmarshal([]byte(raw), &stored) != nil || stored.Binding != edgeTestBinding(n, c, base) {
 		return nil
 	}
 	_, _, stored.Result.ProbeBps, _, _ = candidateProbeView(&stored.Result)

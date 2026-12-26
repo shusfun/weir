@@ -3,7 +3,6 @@ package nodeprobe
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/shusfun/weir/internal/kernels"
@@ -14,18 +13,16 @@ import (
 // settings.vnext / settings.servers in favor of flat outbound settings.
 const xrayFlatOutboundMinVersion = "26.12.22"
 
-var numericKernelVersionRE = regexp.MustCompile(`^v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z._+-]+)?$`)
-
 func buildClientConfig(client contracts.NodeTestClient, port int, kernelVersion string) (map[string]any, error) {
 	if client.XHTTP == nil {
 		return client.MihomoConfig(port)
 	}
 	ver := strings.TrimSpace(kernelVersion)
-	if ver == "" || !numericKernelVersionRE.MatchString(ver) {
-		return nil, fmt.Errorf("xray kernel version unknown or invalid: %q", kernelVersion)
+	cmp, err := kernels.CompareVersionsStrict(ver, xrayFlatOutboundMinVersion)
+	if err != nil {
+		return nil, fmt.Errorf("xray kernel version unknown or invalid: %q: %w", kernelVersion, err)
 	}
-	flat := kernels.CompareVersions(ver, xrayFlatOutboundMinVersion) >= 0
-	return client.XHTTPConfig(port, flat)
+	return client.XHTTPConfig(port, cmp >= 0)
 }
 
 // setXrayOutboundAddress pins the first outbound's target address while keeping

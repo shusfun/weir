@@ -2,15 +2,19 @@
 # 安装本机已上传并解压的发布包（目标机器不编译源码）。
 #   sh install.sh standalone|center [监听地址]   单机 / 管理端（默认 127.0.0.1:19810）
 #   sh install.sh gate                           只装 Gate 执行端
-#   sh install.sh uninstall [--purge]            卸载；--purge 同时删除配置与数据目录
+#   sh install.sh uninstall-plan                 只读输出本机角色的卸载范围（机读 key=value，值为空格分隔列表）：
+#                                                role / program / services / config / data / kernels / logs
+#   sh install.sh uninstall --purge|--keep-data  卸载：--purge 全部删除（含配置、数据与内核缓存），--keep-data 仅删程序并保留数据与内核缓存
 # 新版直接覆盖旧版：发现旧版服务单元与程序目录时停止并删除；旧数据目录只列出，不自动删除。
 set -eu
 umask 077
 
-usage() { echo 'usage: sh install.sh standalone|center [listen] | gate | uninstall [--purge]' >&2; exit 2; }
-[ "$(id -u)" = 0 ] || { echo 'root required' >&2; exit 1; }
+usage() { echo 'usage: sh install.sh standalone|center [listen] | gate | uninstall-plan | uninstall <--purge|--keep-data>' >&2; exit 2; }
 action=${1:-}
-case "$action" in standalone|center|gate|uninstall) ;; *) usage;; esac
+case "$action" in standalone|center|gate|uninstall|uninstall-plan) ;; *) usage;; esac
+if [ "$action" != uninstall-plan ]; then
+ [ "$(id -u)" = 0 ] || { echo 'root required' >&2; exit 1; }
+fi
 
 base=/opt/weir
 etc=/etc/weir
@@ -21,14 +25,74 @@ case "$update_id" in ''|*[!a-zA-Z0-9._-]*) update_id=install-$$;; esac
 # weir-update.service 不在这里：自更新时 install.sh 由它运行，停掉它会连带结束安装本身。
 all_units="weir-center.service weir-dsh.service weir-laya-helper.service weir-gate.service weir-helper.service weir-local-pair.service weir-update.path"
 
+read_installed_role() {
+ [ -f "$etc/role" ] || return 1
+ tr -d '[:space:]' < "$etc/role"
+}
+
+# 单一来源：uninstall-plan 输出与 uninstall 实际停删均遍历这一组变量。
+set_uninstall_plan() {
+ plan_role=$1
+ plan_program="/usr/local/bin/weir /usr/local/lib/weir $base/releases $base/current $base/previous"
+ plan_services=""
+ plan_config="$etc/role"
+ plan_data="$lib/update ${lib}-update-work"
+ plan_kernels=""
+ plan_logs=""
+ case "$plan_role" in
+  center)
+   plan_program="$plan_program $base/center-laya"
+   plan_services="weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path weir-update.service weir-install-recover.service"
+   plan_config="$plan_config $etc/center"
+   plan_data="$plan_data $lib/center $lib/dsh"
+   plan_kernels="$lib/center/kernels"
+   plan_logs="weir-center weir-dsh weir-laya-helper weir-update"
+   ;;
+  gate)
+   plan_services="weir-gate.service weir-helper.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service"
+   plan_config="$plan_config $etc/gate"
+   plan_data="$plan_data $lib/gate"
+   plan_kernels="$base/cores $lib/gate/kernels"
+   plan_logs="weir-gate weir-helper"
+   ;;
+  standalone)
+   plan_program="$plan_program $base/center-laya"
+   plan_services="weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path weir-update.service weir-helper.service weir-local-pair.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service"
+   plan_config="$plan_config $etc/center $etc/gate"
+   plan_data="$plan_data $lib/center $lib/gate $lib/dsh"
+   plan_kernels="$lib/center/kernels $base/cores $lib/gate/kernels"
+   plan_logs="weir-center weir-helper weir-dsh weir-laya-helper weir-update"
+   ;;
+  *)
+   return 1
+   ;;
+ esac
+}
+
 stop_units() {
  for unit in $all_units; do
   systemctl disable --now "$unit" >/dev/null 2>&1 || true
  done
 }
 
+if [ "$action" = uninstall-plan ]; then
+ [ "$#" -eq 1 ] || usage
+ plan_role=$(read_installed_role || true)
+ set_uninstall_plan "$plan_role" || { echo "No valid installed role found at $etc/role" >&2; exit 1; }
+ printf 'role=%s\n' "$plan_role"
+ printf 'program=%s\n' "$plan_program"
+ printf 'services=%s\n' "$plan_services"
+ printf 'config=%s\n' "$plan_config"
+ printf 'data=%s\n' "$plan_data"
+ printf 'kernels=%s\n' "$plan_kernels"
+ printf 'logs=%s\n' "$plan_logs"
+ exit 0
+fi
+
 if [ "$action" = uninstall ]; then
- purge=${2:-}
+ mode=${2:-}
+ [ "$#" -eq 2 ] || usage
+ case "$mode" in --purge|--keep-data) ;; *) usage;; esac
  if [ -d "$(dirname -- "$lib")" ]; then
   exec 8>"${lib}-update-work.lock"
   flock -n 8 || { echo 'Another update or installation is running' >&2; exit 1; }
@@ -37,18 +101,62 @@ if [ "$action" = uninstall ]; then
   exec 9>/run/lock/weir-install.lock
   flock -n 9 || { echo 'Another installation is running' >&2; exit 1; }
  fi
- stop_units
- systemctl stop weir-update.service >/dev/null 2>&1 || true
- systemctl disable --now weir-install-recover.service >/dev/null 2>&1 || true
- for unit in $all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service; do rm -f "$units_dir/$unit"; done
+ plan_role=$(read_installed_role || true)
+ if ! set_uninstall_plan "$plan_role"; then
+  plan_program="/usr/local/bin/weir /usr/local/lib/weir $base/releases $base/current $base/previous $base/center-laya"
+  plan_services="$all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service"
+  plan_config="$etc"
+  plan_data="$lib ${lib}-update-work"
+  plan_kernels="$base/cores $lib/center/kernels $lib/gate/kernels"
+ fi
+ for unit in $plan_services; do
+  case "$unit" in
+   *@*) ;;
+   weir-update.service) systemctl stop "$unit" >/dev/null 2>&1 || true ;;
+   *) systemctl disable --now "$unit" >/dev/null 2>&1 || true ;;
+  esac
+ done
+ # 同步清理可能残留的其他角色旧单元。
+ for unit in $all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service; do
+  case " $plan_services " in *" $unit "*) ;; *)
+   case "$unit" in
+    *@*) ;;
+    weir-update.service) systemctl stop "$unit" >/dev/null 2>&1 || true ;;
+    *) systemctl disable --now "$unit" >/dev/null 2>&1 || true ;;
+   esac
+   ;;
+  esac
+ done
+ for unit in $plan_services; do rm -f "$units_dir/$unit"; done
+ for unit in $all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service; do
+  rm -f "$units_dir/$unit"
+ done
  systemctl daemon-reload
- rm -f /usr/local/bin/weir
- rm -rf "$base" /usr/local/lib/weir
- if [ "$purge" = --purge ]; then
-  rm -rf "$etc" "$lib" "${lib}-update-work" "${lib}-update-work.lock"
-  echo 'Removed program, configuration and data. A PostgreSQL weir schema or Redis weir:* keys, if used, are not touched.'
+ for p in $plan_program; do rm -rf "$p"; done
+ rm -rf "$base/.install-pending"
+ for snap in "$base"/.rollback.*; do
+  [ -e "$snap" ] || [ -L "$snap" ] || continue
+  rm -rf "$snap"
+ done
+ if [ "$mode" = --purge ]; then
+  for p in $plan_config $plan_data $plan_kernels; do rm -rf "$p"; done
+  rm -rf "$base" "$etc" "$lib" "${lib}-update-work.lock"
+  echo 'Removed program, services, configuration, data and downloaded kernel cache. Systemd journal logs (journalctl -u weir-*) and any PostgreSQL weir schema or Redis weir:* keys are not touched.'
  else
-  echo "Removed program and services. Kept configuration and data: $etc $lib"
+  # 保留数据模式须保留内核缓存与数据目录，只删除程序与临时回滚目录。
+  rmdir "$base" 2>/dev/null || true
+  kept=''
+  for p in $plan_config $plan_data $plan_kernels; do
+   [ -e "$p" ] || [ -L "$p" ] || continue
+   case " $kept " in *" $p "*) continue ;; esac
+   kept=${kept:+$kept }$p
+  done
+  for p in "$base/cores" "$lib/center/kernels" "$lib/gate/kernels"; do
+   [ -d "$p" ] || continue
+   case " $kept " in *" $p "*) continue ;; esac
+   kept=${kept:+$kept }$p
+  done
+  echo "Removed program and services. Kept configuration, data and downloaded kernel cache: $kept. Systemd journal logs (journalctl -u weir-*) are not touched."
  fi
  exit 0
 fi

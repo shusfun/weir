@@ -77,7 +77,7 @@ VPS 与节点页面：从服务器上线、状态摘要与月均成本概览开�
 
 ## 日常维护
 
-root 在终端执行 `weir` 打开中文菜单：服务状态、启动、停止、重启、重设管理员密码（不需要旧密码，并撤销该管理员的全部登录）、卸载。
+root 在终端执行 `weir` 按本机角色打开中文菜单：中心 / 单机包含服务状态、启动、停止、重启、重设管理员密码（不需要旧密码，并撤销该管理员的全部登录）、更新 / 切回版本、卸载；Gate 子机仅包含服务状态、启动、停止、重启、查看日志、重连中心、更新 / 切回版本、卸载（不列中心专属命令）。
 
 更新：控制台「系统设置 → 版本与下载」里点更新（要当前密码与二次验证码）。由 root 的 `weir-update` 服务自己从 GitHub 下载、按官方摘要校验、安装，启动失败自动切回；也可以切回上一版本。Gate 随后可按「自动跟随」或「手动灰度」双轨策略升级到同一版本（优先从 GitHub 下载，失败退回从中心下载；自动跟随失败后 10 分钟内不自动重试）；内核版本同样支持在「内核与驱动」页按批次灰度滚动升级，也可在 VPS 卡片上手动执行单台更新。终端里也可以：
 
@@ -96,13 +96,13 @@ weir version
 
 ## 卸载
 
-`weir` 菜单 `8`，或：
+在 `weir` 菜单里的「卸载」，或：
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/shusfun/weir/main/deploy/install-online.sh | bash -s -- uninstall
 ```
 
-两种方式都先确认，再问是否同时删除配置和数据，默认保留。没有终端时要写 `-y`，删除数据要写 `--purge`。PostgreSQL 的 `weir` schema、Redis 的 `weir:` 键、数据库实例、1Panel、反代和 x-ui 都不会动。
+交互卸载不再默认保留数据：会先按本机角色列出程序、服务、配置、数据库/数据目录、已下载内核缓存（中心 `/var/lib/weir/center/kernels`、Gate `/opt/weir/cores` 及 `/var/lib/weir/gate/kernels`）与日志说明，再明确二选一：「仅卸载程序，保留数据（可重装恢复）」或「全部删除」（连同配置、数据与已下载内核缓存一并删除）。无终端或 `WEIR_NONINTERACTIVE=1` 时必须显式传入 `--keep-data` 或 `--purge` 之一（仅传 `-y` 会报错退出并提示用法）。本地 `/usr/local/lib/weir/install.sh uninstall` 同样要求 `--keep-data` 或 `--purge`。PostgreSQL 的 `weir` schema、Redis 的 `weir:` 键、系统 journal 日志（`journalctl -u weir-*`）、数据库实例、1Panel、反代和 x-ui 都不会动。
 
 ## 目录
 

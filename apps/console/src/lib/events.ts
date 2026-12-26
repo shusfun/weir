@@ -4,7 +4,7 @@
 // 断开期间页面退回保底轮询（见 live.ts）；重连后 hello 说要重新读取（中心重启过）时，关键状态重新读取；切回可见标签页时立刻核查连接并补拉。
 import type { Gate, GateHost, GateTrafficView } from "./core";
 import { isAwaited, putJob, type Job } from "./jobs";
-import { setLive } from "./live";
+import { setLastLiveEventAt, setLive } from "./live";
 import { queryClient } from "./query";
 import { parseEventJson } from "./sse";
 
@@ -200,11 +200,16 @@ function onJob(j: Job) {
   }, 3000);
 }
 
-function connect() {
+function markHeard() {
   heardAt = Date.now();
+  setLastLiveEventAt(heardAt);
+}
+
+function connect() {
+  markHeard();
   es = new EventSource("/api/v1/me/events" + (lastId ? "?since=" + encodeURIComponent(lastId) : ""));
   es.addEventListener("hello", (e) => {
-    heardAt = Date.now();
+    markHeard();
     const h = parseEventJson<{ reset?: boolean; uid?: number }>((e as MessageEvent).data);
     if (!h || typeof h.uid !== "number") return;
     me = h.uid;
@@ -213,20 +218,20 @@ function connect() {
     live(true);
   });
   es.addEventListener("job", (e) => {
-    heardAt = Date.now();
+    markHeard();
     const job = parseEventJson<Job>((e as MessageEvent).data);
     if (!job || typeof job.id !== "string") return;
     onJob(job);
   });
   es.addEventListener("telemetry", (e) => {
-    heardAt = Date.now();
+    markHeard();
     const payload = parseEventJson<{ items?: TelemetryItem[] }>((e as MessageEvent).data);
     if (Array.isArray(payload?.items) && payload.items.length > 0) {
       applyTelemetry(payload.items);
     }
   });
   es.addEventListener("nudge", (e) => {
-    heardAt = Date.now();
+    markHeard();
     const n = parseEventJson<{ kind?: string; key?: string }>((e as MessageEvent).data);
     if (!n || typeof n.kind !== "string") return;
     const targets = NUDGE_TARGETS[n.kind];
@@ -234,9 +239,9 @@ function connect() {
       queueNudgeKeys(targets);
     }
   });
-  es.addEventListener("ping", () => (heardAt = Date.now()));
+  es.addEventListener("ping", () => markHeard());
   es.addEventListener("sync", (e) => {
-    heardAt = Date.now();
+    markHeard();
     lastId = (e as MessageEvent).lastEventId || lastId;
   });
   es.onerror = () => {

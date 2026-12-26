@@ -3,21 +3,20 @@ import { ClientDistribution } from "../components/client-distribution";
 // 订阅链接：管理员默认查看全部用户（?user=me 看自己、?user=编号 看指定用户），普通用户只看自己；支持 ?node= 按节点筛选。
 // 操作平铺在每条链接卡片上；换地址、换凭据、删除在编辑弹窗里；最近 30 天的拉取按客户端、来源汇总。
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { useQueries } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { useLiveRefetch, useQuery } from "../lib/query";
-import { Badge, Button, Card, CardContent, CopyButton, CopyField, InsetGroup, InsetRow, InsetRows, Meter, Notice, PageHeader, Readout, SearchInput, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, useToast } from "@weir/ui";
+import { Badge, Button, Card, CardContent, CopyButton, CopyField, InsetGroup, InsetRow, InsetRows, Meter, Notice, PageHeader, Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger, Readout, SearchInput, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, useToast } from "@weir/ui";
 import { pullStatusMeta, subscriptionTargetLabel } from "../lib/distribution-view";
 import { api } from "../api";
 import { client } from "../lib/client";
 import { ClientDownload } from "../components/client-download";
 import { ClientIcon } from "../components/client-icon";
 import { State } from "../components/feedback";
-import { LinkPanel, useLinks, type NodeOption } from "../components/link-panel";
+import { LinkPanel, linkVisible, stateText, useLinks, type NodeOption } from "../components/link-panel";
 import { bytes, date } from "../lib/models";
 import { formatDisplayIP, maskURLHost, usePrivacy } from "../lib/privacy";
-import type { LinkItem, LinkStats, SubscriptionExpiryStatus, TrafficState, UserItem, Withheld } from "../lib/core";
+import type { AdminUserLinksGroup, AdminUserSummary, LinkStats, SubscriptionExpiryStatus, TrafficState, Withheld } from "../lib/core";
 import { isTrafficIdle, trafficCaption, userQuotaSummary } from "../lib/traffic-state";
 import { useConsoleContext } from "../lib/console-context";
 import { RedeemCard } from "../features/accounts/redeem";
@@ -111,12 +110,13 @@ export function LinksPage({ admin }: { admin: boolean }) {
       { replace: true },
     );
   };
-  const usersQuery = useQuery({
-    queryKey: ["users"],
+  const adminAllQuery = useQuery({
+    queryKey: ["admin-links", "all"],
     enabled: admin,
-    queryFn: async () => (await api("/admin/users")).items as UserItem[],
+    queryFn: async () => (await api("/admin/links")).items as AdminUserLinksGroup[],
   });
-  const currentUserObj = userParam ? usersQuery.data?.find((u) => u.id === userParam) : undefined;
+  const adminUsers = useMemo(() => (adminAllQuery.data ?? []).map((g) => g.user), [adminAllQuery.data]);
+  const currentUserObj = userParam ? adminUsers.find((u) => u.id === userParam) : undefined;
   const scopeLabel = !admin
     ? undefined
     : isSelf
@@ -129,10 +129,22 @@ export function LinksPage({ admin }: { admin: boolean }) {
   const [query, setQuery] = useState("");
   const [attention, setAttention] = useState<"all" | "care" | "off">("all");
   const pulled = (stats.data ?? []).filter((s) => s.pulls_24h > 0).length;
-  const refused = (stats.data ?? []).reduce((n, s) => n + s.refused_30d, 0);
+  const refusedItems = useMemo(
+    () => (stats.data ?? []).filter((s) => s.refused_30d > 0).sort((a, b) => b.refused_30d - a.refused_30d),
+    [stats.data],
+  );
+  const refused = refusedItems.reduce((n, s) => n + s.refused_30d, 0);
   const showFilters = admin || (stats.data?.length ?? 0) > 1 || Boolean(nodeParam);
   const activeQuery = showFilters ? query : "";
   const activeAttention = showFilters ? attention : "all";
+  const locateLink = (s: LinkStats) => {
+    setQuery("");
+    setAttention("all");
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-object="${CSS.escape(`link:${s.id}`)}"]`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
   const header = (
     <PageHeader
       title={admin ? "订阅链接" : "我的订阅"}
@@ -143,7 +155,7 @@ export function LinksPage({ admin }: { admin: boolean }) {
             <>
               <span><b>{stats.data.length}</b> 条链接</span>
               <span><b>{pulled}</b> 条 24 小时内拉取过</span>
-              {refused > 0 && <span className="text-[var(--weir-warn-ink)]">{refused} 次不在生效时间内</span>}
+              {refused > 0 && <RefusedPullsPopover refused={refused} items={refusedItems} admin={!isSelf} onLocate={locateLink} />}
             </>
           ) : (
             <span>拉取统计未知</span>
@@ -153,6 +165,7 @@ export function LinksPage({ admin }: { admin: boolean }) {
       actions={
         admin ? (
           <UserFilter
+            users={adminUsers}
             value={scope}
             onChange={(v) =>
               setParams(
@@ -223,7 +236,14 @@ export function LinksPage({ admin }: { admin: boolean }) {
         </div>
       )}
       {!isSelf ? (
-        <AdminLinks user={userParam} stats={byLink} query={activeQuery} attention={activeAttention} nodeFilter={nodeParam ?? undefined} />
+        <AdminLinks
+          user={userParam}
+          allGroups={adminAllQuery}
+          stats={byLink}
+          query={activeQuery}
+          attention={activeAttention}
+          nodeFilter={nodeParam ?? undefined}
+        />
       ) : (
         <MyLinks
           admin={admin}
@@ -287,9 +307,74 @@ function RecentPulls({ stats, admin }: { stats: ReturnType<typeof useStats>; adm
   );
 }
 
-function UserFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const users = useQuery({ queryKey: ["users"], queryFn: async () => (await api("/admin/users")).items as UserItem[] });
-  const current = users.data?.find((u) => String(u.id) === value);
+function RefusedPullsPopover({
+  refused,
+  items,
+  admin,
+  onLocate,
+}: {
+  refused: number;
+  items: LinkStats[];
+  admin: boolean;
+  onLocate: (s: LinkStats) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="h-auto gap-[var(--weir-gap-3)] px-[var(--weir-gap-5)] py-0 text-[var(--weir-warn-ink)] hover:text-[var(--weir-warn-ink)]"
+          />
+        }
+      >
+        <span>近 30 天 {refused} 次拉取未通过</span>
+        <ChevronDown aria-hidden className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[341px] max-w-[calc(100vw-32px)]">
+        <PopoverHeader>
+          <PopoverTitle>近 30 天拉取未通过（{refused} 次）</PopoverTitle>
+          <PopoverDescription>
+            客户端尝试更新这些链接时，因未到开始时间、已过结束时间（含套餐到期）或生成失败被拒绝。点选下方链接可定位并编辑生效时段。
+          </PopoverDescription>
+        </PopoverHeader>
+        <div className="max-h-64 overflow-y-auto p-1">
+          {items.map((s) => {
+            const [label, tone] = !s.enabled ? ["已停用", "warn" as const] : stateText[s.state ?? "active"];
+            return (
+              <Button
+                key={s.id}
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-auto w-full justify-between gap-[var(--weir-gap-9)] py-[var(--weir-gap-7)] text-left"
+                onClick={() => {
+                  setOpen(false);
+                  onLocate(s);
+                }}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-[var(--weir-ink)]">{s.name || "未命名"}</span>
+                  {admin && s.user && <span className="block truncate text-fine text-[var(--weir-ink-3)]">{s.user}</span>}
+                </span>
+                <span className="flex shrink-0 items-center gap-[var(--weir-gap-7)]">
+                  <Badge variant="soft" tone={tone}>{label}</Badge>
+                  <span className="tabular-nums text-meta text-[var(--weir-warn-ink)]">{s.refused_30d} 次</span>
+                </span>
+              </Button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function UserFilter({ users, value, onChange }: { users: AdminUserSummary[]; value: string; onChange: (v: string) => void }) {
+  const current = users.find((u) => String(u.id) === value);
   return (
     <Select value={value} onValueChange={(v) => onChange(String(v))}>
       <SelectTrigger aria-label="查看谁的订阅" className="min-w-44">
@@ -298,7 +383,7 @@ function UserFilter({ value, onChange }: { value: string; onChange: (v: string) 
       <SelectContent>
         <SelectItem value="all">全部用户</SelectItem>
         <SelectItem value="me">我自己</SelectItem>
-        {(users.data ?? []).map((u) => <SelectItem key={u.id} value={String(u.id)}>{u.name ? `${u.name}（${u.email}）` : u.email}</SelectItem>)}
+        {users.map((u) => <SelectItem key={u.id} value={String(u.id)}>{u.name ? `${u.name}（${u.email}）` : u.email}</SelectItem>)}
       </SelectContent>
     </Select>
   );
@@ -318,7 +403,7 @@ function StatsOverview({ stats, scope }: { stats: ReturnType<typeof useStats>; s
       <CardContent className="grid grid-cols-2 gap-[var(--weir-space-3)] sm:grid-cols-3 sm:gap-[var(--weir-space-4)]">
         <Readout label="生效中的链接" value={`${active} / ${items.length}`} caption={scope} />
         <Readout label="近 24 小时拉取" value={`${sum((s) => s.pulls_24h)} 次`} />
-        <Readout label="近 30 天拉取" value={`${sum((s) => s.pulls_30d)} 次`} caption={sum((s) => s.refused_30d) > 0 ? `其中 ${sum((s) => s.refused_30d)} 次不在生效时间内` : undefined} />
+        <Readout label="近 30 天拉取" value={`${sum((s) => s.pulls_30d)} 次`} caption={sum((s) => s.refused_30d) > 0 ? `其中 ${sum((s) => s.refused_30d)} 次未通过（不在生效时间或失败）` : undefined} />
         <div className="col-span-2 stack sm:col-span-3"><strong className="text-meta">常用客户端</strong><ClientDistribution clients={[...clients].map(([name,count]) => ({ name,count }))} /></div>
       </CardContent>
     </Card>
@@ -434,51 +519,64 @@ function MyLinks({
   );
 }
 
-// AdminLinks：选了用户时只看这个用户；全部用户时每人一段，各自的「新链接」建在这个用户名下。
-function AdminLinks({ user, stats, query, attention, nodeFilter }: { user: number | null; stats: Map<number, LinkStats>; query: string; attention: "all" | "care" | "off"; nodeFilter?: number }) {
-  const users = useQuery({ queryKey: ["users"], queryFn: async () => (await api("/admin/users")).items as UserItem[] });
-  const list = user ? (users.data ?? []).filter((u) => u.id === user) : (users.data ?? []);
-  const userLinks = useQueries({
-    queries: list.map((u) => ({
-      queryKey: ["links", `/admin/users/${u.id}`],
-      enabled: Boolean(nodeFilter) && users.isSuccess,
-      queryFn: async () => (await api(`/admin/users/${u.id}/links`)).items as LinkItem[],
-    })),
+// AdminLinks：一次请求取齐全部用户摘要、链接与节点摘要；单用户时再按需取该用户的 entries 凭据原文。
+function AdminLinks({
+  user,
+  allGroups,
+  stats,
+  query,
+  attention,
+  nodeFilter,
+}: {
+  user: number | null;
+  allGroups: { data?: AdminUserLinksGroup[]; isPending: boolean; error: unknown; refetch: () => unknown };
+  stats: Map<number, LinkStats>;
+  query: string;
+  attention: "all" | "care" | "off";
+  nodeFilter?: number;
+}) {
+  const singleGroup = useQuery({
+    queryKey: ["admin-links", user],
+    enabled: Boolean(user),
+    queryFn: async () => (await api(`/admin/links?user=${user}`)).items as AdminUserLinksGroup[],
   });
-  if (users.isPending || users.error)
-    return <State loading={users.isPending} error={users.error} onRetry={() => void users.refetch()} skeleton={<SkeletonCards count={2} lines={2} />} />;
-  if (list.length === 0) return <State empty={user ? "这个用户已不存在" : "还没有用户"} />;
-  const linksLoading = Boolean(nodeFilter) && userLinks.some((q) => q.isPending);
-  const filteredList = nodeFilter
-    ? list.filter((_, idx) => {
-        const q = userLinks[idx];
-        if (!q || q.isPending || q.error) return true;
-        return (q.data ?? []).some((l) => l.all_nodes || (l.node_ids ?? []).includes(nodeFilter));
-      })
-    : list;
-  if (linksLoading) return <State loading skeleton={<SkeletonCards count={2} lines={2} />} />;
-  if (filteredList.length === 0) return <State empty={`没有包含节点 #${nodeFilter} 的订阅链接`} />;
+  const active = user ? singleGroup : allGroups;
+  if (active.isPending || active.error)
+    return <State loading={active.isPending} error={active.error} onRetry={() => void active.refetch()} skeleton={<SkeletonCards count={2} lines={2} />} />;
+  const groups = active.data ?? [];
+  if (groups.length === 0) return <State empty={user ? "这个用户已不存在" : "还没有用户"} />;
+  const filteredGroups = nodeFilter
+    ? groups.filter((g) => g.links.some((l) => l.all_nodes || (l.node_ids ?? []).includes(nodeFilter)))
+    : groups;
+  if (filteredGroups.length === 0) return <State empty={`没有包含节点 #${nodeFilter} 的订阅链接`} />;
   return (
-    <>
-      {filteredList.map((u) => (
-        <Card key={u.id}>
-          <CardContent>
-            <LinkPanel
-              base={`/admin/users/${u.id}`}
-              planEnds={u.expires_at}
-              stats={stats}
-              variant="tickets"
-              query={query}
-              attention={attention}
-              nodeFilter={nodeFilter}
-              showCredentials={!!user}
-              title={u.name ? `${u.name}（${u.email}）` : u.email}
-              description={`${userQuotaSummary(u.used, u.unlimited, u.quota, u.traffic_state, bytes)} · 套餐${formatExpiryValue(u.expiry_status, u.days_left, u.expires_at)}${u.enabled ? "" : " · 账户已停用"}`}
-            />
-          </CardContent>
-        </Card>
-      ))}
-    </>
+    <div className="grid grid-cols-1 gap-[var(--weir-gap-17)] xl:grid-cols-2">
+      {filteredGroups.map((group) => {
+        const u = group.user;
+        const visibleCount = group.links.filter((l) => linkVisible(l, stats.get(l.id), query, attention, nodeFilter)).length;
+        const spanFull = Boolean(user) || visibleCount > 1;
+        return (
+          <Card key={u.id} className={spanFull ? "xl:col-span-2" : undefined}>
+            <CardContent>
+              <LinkPanel
+                base={"/admin/users/" + u.id}
+                preloadedLinks={group.links}
+                preloadedNodes={group.nodes}
+                planEnds={u.expires_at}
+                stats={stats}
+                variant="tickets"
+                query={query}
+                attention={attention}
+                nodeFilter={nodeFilter}
+                showCredentials={!!user}
+                title={u.name ? `${u.name}（${u.email}）` : u.email}
+                description={`${userQuotaSummary(u.used, u.unlimited, u.quota, u.traffic_state, bytes)} · 套餐${formatExpiryValue(u.expiry_status, u.days_left, u.expires_at)}${u.enabled ? "" : " · 账户已停用"}`}
+              />
+            </CardContent>
+          </Card>
+        );
+      })}
+    </div>
   );
 }
 

@@ -141,6 +141,86 @@ func (a *Agent) sleepWorker(ctx context.Context, d time.Duration) {
 	sleep(ctx, d)
 }
 
+const (
+	defaultApplyBackoffBase = 2 * time.Second
+	defaultApplyBackoffMax  = 5 * time.Minute
+)
+
+// applyBackoff 让同一失败修订（或执行序号）按指数退避重试，封顶 max；中心对未生效修订会立即重发，
+// 不退避就会每秒重应用并上报一次。调用方负责加锁（workerLoop 用 applyMu）。
+type applyBackoff struct {
+	base     time.Duration
+	max      time.Duration
+	now      func() time.Time
+	revision int64
+	execSeq  int64
+	attempts int
+	nextAt   time.Time
+}
+
+func newApplyBackoff(base, max time.Duration, now func() time.Time) *applyBackoff {
+	if base <= 0 {
+		base = defaultApplyBackoffBase
+	}
+	if max < base {
+		max = base
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &applyBackoff{base: base, max: max, now: now}
+}
+
+func (b *applyBackoff) allow(cfg contracts.GateConfig) bool {
+	if b.attempts == 0 {
+		return true
+	}
+	if cfg.Revision != b.revision || cfg.ExecutionSeq != b.execSeq {
+		b.reset()
+		return true
+	}
+	return !b.now().Before(b.nextAt)
+}
+
+func (b *applyBackoff) remaining(cfg contracts.GateConfig) time.Duration {
+	if b.attempts == 0 || cfg.Revision != b.revision || cfg.ExecutionSeq != b.execSeq {
+		return 0
+	}
+	if rem := b.nextAt.Sub(b.now()); rem > 0 {
+		return rem
+	}
+	return 0
+}
+
+func (b *applyBackoff) recordFailure(cfg contracts.GateConfig) time.Duration {
+	if b.attempts > 0 && (cfg.Revision != b.revision || cfg.ExecutionSeq != b.execSeq) {
+		b.attempts = 0
+	}
+	b.revision = cfg.Revision
+	b.execSeq = cfg.ExecutionSeq
+	wait := b.base
+	for i := 0; i < b.attempts && wait < b.max; i++ {
+		if wait > b.max/2 {
+			wait = b.max
+			break
+		}
+		wait *= 2
+	}
+	if wait > b.max {
+		wait = b.max
+	}
+	b.attempts++
+	b.nextAt = b.now().Add(wait)
+	return wait
+}
+
+func (b *applyBackoff) reset() {
+	b.revision = 0
+	b.execSeq = 0
+	b.attempts = 0
+	b.nextAt = time.Time{}
+}
+
 func (a *Agent) workerLoop(ctx context.Context) {
 	ctx, cancelLoop := context.WithCancel(ctx)
 	w := &workerRunner{running: map[string]context.CancelFunc{}}
@@ -154,6 +234,7 @@ func (a *Agent) workerLoop(ctx context.Context) {
 	a.mu.Unlock()
 	var applyMu sync.Mutex
 	applying := false
+	backoff := newApplyBackoff(defaultApplyBackoffBase, defaultApplyBackoffMax, nil)
 	var pendingState *contracts.GateState
 	var pendingSeq uint64
 	reportState := func(reportCtx context.Context, seq uint64, st contracts.GateState) bool {
@@ -244,6 +325,7 @@ func (a *Agent) workerLoop(ctx context.Context) {
 				cancel()
 			}
 		}
+		pollSleep := time.Second
 		if reply.Config != nil && a.isScout() {
 			if isEmptyScoutConfig(*reply.Config) {
 				rev := reply.Config.Revision
@@ -277,7 +359,8 @@ func (a *Agent) workerLoop(ctx context.Context) {
 			continue
 		} else if reply.Config != nil {
 			applyMu.Lock()
-			if !applying {
+			allowed := backoff.allow(*reply.Config)
+			if !applying && allowed {
 				applying = true
 				cfg := *reply.Config
 				configCtx := configurationContext(ctx, cfg)
@@ -286,21 +369,39 @@ func (a *Agent) workerLoop(ctx context.Context) {
 					defer applyWG.Done()
 					defer func() { applyMu.Lock(); applying = false; applyMu.Unlock() }()
 					state, e := a.applySyncedConfig(configCtx, cfg)
+					applyMu.Lock()
+					if e != nil || state.FailedRevision > 0 {
+						wait := backoff.recordFailure(cfg)
+						log.Printf("worker configuration failed revision=%d retry_in=%s", cfg.Revision, wait)
+					} else {
+						backoff.reset()
+					}
+					applyMu.Unlock()
 					if e != nil {
-						log.Printf("worker configuration failed revision=%d", cfg.Revision)
 						return
 					}
 					if state.AppliedRevision > applied.Load() {
 						applied.Store(state.AppliedRevision)
 					}
 					cp := state
+					// 先由本协程上报；只有上报失败才登记为待补发，否则主循环会在上报途中再发一份同样的回执。
 					applyMu.Lock()
 					pendingSeq++
 					seq := pendingSeq
-					pendingState = &cp
+					pendingState = nil
 					applyMu.Unlock()
-					reportState(configCtx, seq, cp)
+					if !reportState(configCtx, seq, cp) {
+						applyMu.Lock()
+						if pendingSeq == seq {
+							pendingState = &cp
+						}
+						applyMu.Unlock()
+					}
 				}()
+			} else if !applying && !allowed {
+				if rem := backoff.remaining(*reply.Config); rem > 0 {
+					pollSleep = min(rem, 5*time.Second)
+				}
 			}
 			applyMu.Unlock()
 		}
@@ -308,9 +409,9 @@ func (a *Agent) workerLoop(ctx context.Context) {
 			w.start(ctx, task, a.executeTask)
 		}
 		// An unapplied revision is returned immediately. Pace retries while an
-		// application is running rather than opening a busy poll loop.
+		// application is running or backing off rather than opening a busy poll loop.
 		if reply.Config != nil {
-			a.sleepWorker(ctx, time.Second)
+			a.sleepWorker(ctx, pollSleep)
 		}
 	}
 }

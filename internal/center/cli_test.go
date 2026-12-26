@@ -93,22 +93,53 @@ func TestSetupCLICancelWritesNothing(t *testing.T) {
 	}
 }
 
-// 菜单的卸载只调用本机安装脚本：取消不调用，确认后按选择传 uninstall / uninstall --purge，卸载后菜单退出。
-func TestOperatorMenuUninstallDelegatesToInstaller(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("installer delegates to a POSIX shell; exercised on Linux")
+func requirePOSIXShell(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err == nil {
+		return
 	}
+	if runtime.GOOS == "windows" {
+		gitBin := `C:\Program Files\Git\bin`
+		if _, err := os.Stat(filepath.Join(gitBin, "sh.exe")); err == nil {
+			t.Setenv("PATH", gitBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			return
+		}
+	}
+	t.Skip("POSIX sh is not available")
+}
+
+// 菜单的卸载只调用本机安装脚本：清单来自 uninstall-plan，取消或空白不调用，明确选 1/2 传 uninstall --keep-data / uninstall --purge，卸载后菜单退出。
+func TestOperatorMenuUninstallDelegatesToInstaller(t *testing.T) {
+	requirePOSIXShell(t)
 	dir := t.TempDir()
-	record := filepath.Join(dir, "args")
+	record := filepath.ToSlash(filepath.Join(dir, "args"))
 	script := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(script, []byte("echo \"$@\" > '"+record+"'\n"), 0o755); err != nil {
+	body := `#!/bin/sh
+if [ "$1" = "uninstall-plan" ]; then
+  cat <<'EOF'
+role=center
+program=/opt/sentinel-center-bin
+services=weir-sentinel-center.service
+config=/etc/sentinel-center-cfg
+data=/var/lib/sentinel-center-data
+kernels=/var/lib/sentinel-center-kernels
+logs=weir-sentinel-center
+EOF
+  exit 0
+fi
+echo "$@" > '` + record + `'
+if [ "$1" = "uninstall" ] && [ "$2" = "--keep-data" ]; then
+  echo "Removed program and services. Kept configuration, data and downloaded kernel cache: /sentinel/center-kept."
+fi
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "center.json")
-	for _, tc := range []struct{ input, want string }{
-		{"8\nn\n0\n", ""},
-		{"8\ny\n\n", "uninstall"},
-		{"8\ny\ny\n", "uninstall --purge"},
+	for _, tc := range []struct{ input, want, wantOut string }{
+		{"8\n0\n0\n", "", "/opt/sentinel-center-bin"},
+		{"8\n\n1\n", "uninstall --keep-data", "/sentinel/center-kept"},
+		{"8\n2\n", "uninstall --purge", "weir-sentinel-center.service"},
 	} {
 		os.Remove(record)
 		var out bytes.Buffer
@@ -119,11 +150,93 @@ func TestOperatorMenuUninstallDelegatesToInstaller(t *testing.T) {
 		if strings.TrimSpace(string(got)) != tc.want {
 			t.Fatalf("%q: installer args = %q, want %q\n%s", tc.input, got, tc.want, out.String())
 		}
+		for _, token := range []string{"/opt/sentinel-center-bin", "weir-sentinel-center.service", "/etc/sentinel-center-cfg", "/var/lib/sentinel-center-data", "/var/lib/sentinel-center-kernels", "journalctl -u weir-sentinel-center", tc.wantOut} {
+			if !strings.Contains(out.String(), token) {
+				t.Fatalf("%q: output missing %q:\n%s", tc.input, token, out.String())
+			}
+		}
+		for _, oldPath := range []string{"/usr/local/bin/weir", "/etc/weir/center", "weir-center.service"} {
+			if strings.Contains(out.String(), oldPath) {
+				t.Fatalf("%q: output must not hardcode %q:\n%s", tc.input, oldPath, out.String())
+			}
+		}
 	}
+
+	failScript := filepath.Join(dir, "fail-install.sh")
+	if err := os.WriteFile(failScript, []byte("#!/bin/sh\necho 'plan boom' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var failOut bytes.Buffer
+	if err := runOperatorMenuWith(path, strings.NewReader("8\n0\n"), &failOut, operatorMenuOptions{installer: failScript}); err != nil {
+		t.Fatalf("failed plan should report and stay in menu: %v", err)
+	}
+	if !strings.Contains(failOut.String(), "读取卸载清单失败") || !strings.Contains(failOut.String(), "plan boom") {
+		t.Fatalf("expected plan failure details, got:\n%s", failOut.String())
+	}
+
 	missing := filepath.Join(dir, "missing.sh")
 	var out bytes.Buffer
 	if err := runOperatorMenuWith(path, strings.NewReader("8\n0\n"), &out, operatorMenuOptions{installer: missing}); err != nil || !strings.Contains(out.String(), "找不到安装脚本") {
 		t.Fatalf("missing installer: %v\n%s", err, out.String())
+	}
+}
+
+func TestGateMenuUninstallUsesPlanFromInstaller(t *testing.T) {
+	requirePOSIXShell(t)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "install.sh")
+	body := `#!/bin/sh
+if [ "$1" = "uninstall-plan" ]; then
+  cat <<'EOF'
+role=gate
+program=/opt/sentinel-gate-bin
+services=weir-sentinel-gate.service
+config=/etc/sentinel-gate-cfg
+data=/var/lib/sentinel-gate-data
+kernels=/opt/sentinel-gate-kernels
+logs=weir-sentinel-gate
+EOF
+  exit 0
+fi
+exit 0
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runGateMenuWith(strings.NewReader("8\n0\n0\n"), &out, operatorMenuOptions{
+		installer:      script,
+		gateConfigPath: filepath.Join(dir, "missing-agent.json"),
+	}); err != nil {
+		t.Fatalf("runGateMenuWith: %v", err)
+	}
+	for _, want := range []string{"/opt/sentinel-gate-bin", "weir-sentinel-gate.service", "/etc/sentinel-gate-cfg", "/var/lib/sentinel-gate-data", "/opt/sentinel-gate-kernels", "journalctl -u weir-sentinel-gate"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("gate menu uninstall missing %q:\n%s", want, out.String())
+		}
+	}
+	for _, forbid := range []string{"weir-center.service", "weir-dsh.service", "/var/lib/weir/center", "外部 PostgreSQL"} {
+		if strings.Contains(out.String(), forbid) {
+			t.Fatalf("gate menu uninstall must not contain %q:\n%s", forbid, out.String())
+		}
+	}
+}
+
+func TestRunGateMenuOmitsCenterCommands(t *testing.T) {
+	var out bytes.Buffer
+	if err := runGateMenuWith(strings.NewReader("0\n"), &out, operatorMenuOptions{gateConfigPath: filepath.Join(t.TempDir(), "missing-agent.json")}); err != nil {
+		t.Fatalf("runGateMenuWith: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{"Weir Gate", "服务状态", "查看日志", "重连中心", "更新 / 切回版本", "卸载"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("gate menu missing %q:\n%s", want, got)
+		}
+	}
+	for _, forbid := range []string{"终端初始化", "初始化凭证", "重设管理员密码", "weir-center", "weir-dsh", "Weir 中心"} {
+		if strings.Contains(got, forbid) {
+			t.Fatalf("gate menu must not contain center item %q:\n%s", forbid, got)
+		}
 	}
 }
 
@@ -447,7 +560,7 @@ func TestOperatorMenuSelfUpdate(t *testing.T) {
 			if err := runOperatorMenuWith(e.cfgPath, strings.NewReader("9\n0\n"), &out, operatorMenuOptions{isRoot: func() bool { return true }}); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(out.String(), "不是用安装脚本装的") {
+			if !strings.Contains(out.String(), "不是用对应角色的安装脚本装的") {
 				t.Fatalf("role %q: expected rejection, got:\n%s", role, out.String())
 			}
 		}

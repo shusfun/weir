@@ -715,11 +715,12 @@
   .weir-confirm-impact-row dd[data-tone="bad"] { color: var(--weir-bad-ink); }
   .weir-confirm-impact-row dd[data-tone="unknown"] { color: var(--weir-ink-3); font-weight: var(--weir-weight-regular); }
 
-  /* 24 小时健康条（HealthStrip）：缺样本为虚线空心灰格，绝不伪造为正常或 0 */
+  /* 24 小时健康条（HealthStrip）：缺样本为矮灰短杠（全部未知时收紧为淡灰点阵并显式标「未知」），避免空心胶囊像一串 0 */
   .weir-health-strip {
     display: inline-flex;
     align-items: center;
     gap: 3px;
+    min-height: 13px;
     vertical-align: middle;
   }
   .weir-health-strip i {
@@ -733,9 +734,22 @@
   .weir-health-strip i[data-bucket="degraded"] { background: var(--weir-warn); }
   .weir-health-strip i[data-bucket="down"] { background: var(--weir-bad); }
   .weir-health-strip i[data-bucket="unknown"] {
-    background: transparent;
-    box-shadow: inset 0 0 0 1px var(--weir-ink-3);
-    opacity: 0.65;
+    height: 3px;
+    border-radius: 1px;
+    background: var(--weir-ink-3);
+    opacity: 0.45;
+  }
+  .weir-health-strip[data-all-unknown="true"] i[data-bucket="unknown"] {
+    width: 3px;
+    height: 3px;
+    opacity: 0.4;
+  }
+  .weir-health-strip-note {
+    margin-left: 5px;
+    font-size: var(--weir-text-fine);
+    line-height: 1;
+    color: var(--weir-ink-3);
+    white-space: nowrap;
   }
 
   .weir-dsh {
@@ -1032,7 +1046,7 @@
   .weir-ticket-body::before, .weir-ticket-body::after { content: ""; position: absolute; right: 111px; width: 21px; height: 21px; border-radius: 50%; background: var(--weir-base); pointer-events: none; }
   .weir-ticket-body::before { top: -11px; }
   .weir-ticket-body::after { bottom: -11px; }
-  .weir-ticket-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 441px), 1fr)); gap: var(--weir-gap-21); }
+  .weir-ticket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 401px), 1fr)); gap: var(--weir-gap-21); }
   .weir-ticket-main { min-width: 0; padding: 19px var(--weir-gap-21); }
   .weir-ticket-stub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--weir-gap-7); padding: var(--weir-gap-13); border-left: 1px dashed var(--weir-line); }
   .weir-ticket-qr { position: relative; display: grid; place-items: center; width: 77px; height: 77px; padding: 0; border: 0; border-radius: var(--weir-radius-sm); background: transparent; color: inherit; cursor: pointer; }
@@ -1045,14 +1059,23 @@
   .weir-ticket-qr-zoom { display: inline-flex; align-items: center; justify-content: center; margin-inline: auto; padding: var(--weir-space-3); border: 1px solid var(--weir-line); border-radius: var(--weir-radius-card); background: var(--weir-qr-paper); color: var(--weir-swatch-day-ink); }
   .weir-ticket-qr-zoom svg { display: block; width: 201px; height: 201px; }
   .weir-ticket-footer { min-width: 0; padding: var(--weir-gap-13) var(--weir-gap-21); border-top: 1px solid var(--weir-line-soft); }
-  .weir-ticket-url { margin-top: var(--weir-gap-13); padding: 9px 11px; overflow: hidden; border: 1px solid var(--weir-line-soft); border-radius: var(--weir-radius-9); background: var(--weir-well); color: var(--weir-ink-2); font-family: var(--weir-mono); font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); text-overflow: ellipsis; white-space: nowrap; corner-shape: squircle; }
+  .weir-ticket-url-row { display: flex; align-items: center; gap: var(--weir-gap-7); margin-top: var(--weir-gap-13); min-width: 0; }
+  .weir-ticket-url { flex: 1 1 auto; min-width: 0; padding: 9px 11px; overflow: hidden; border: 1px solid var(--weir-line-soft); border-radius: var(--weir-radius-9); background: var(--weir-well); color: var(--weir-ink-2); font-family: var(--weir-mono); font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); text-overflow: ellipsis; white-space: nowrap; corner-shape: squircle; }
+  .weir-ticket-url-action { flex: 0 0 auto; display: inline-flex; align-items: center; }
   .weir-ticket-days { display: flex; gap: 3px; margin-top: var(--weir-gap-13); }
   .weir-ticket-days i { width: 5px; height: 13px; border-radius: var(--weir-radius-full); background: var(--weir-dot); }
   .weir-ticket-days i[data-day="ok"] { background: var(--weir-dot-line); filter: var(--weir-glow); }
   .weir-ticket-days i[data-day="warn"] { background: var(--weir-warn); }
   .weir-ticket-days i[data-day="unknown"] { background: transparent; box-shadow: inset 0 0 0 1px var(--weir-dot); }
   .weir-ticket-actions { margin-top: var(--weir-gap-13); }
-  .weir-ticket-actions, .weir-bulk { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--weir-space-2); }
+  .weir-ticket-actions, .weir-bulk { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: var(--weir-gap-7); overflow-x: auto; }
+  .weir-bulk { flex-wrap: wrap; justify-content: space-between; overflow-x: visible; }
+  @media (max-width: 480px) {
+    .weir-ticket-body { grid-template-columns: minmax(0, 1fr); }
+    .weir-ticket-body::before, .weir-ticket-body::after { display: none; }
+    .weir-ticket-main { padding: 15px var(--weir-gap-15); }
+    .weir-ticket-stub { flex-direction: row; justify-content: flex-start; border-left: 0; border-top: 1px dashed var(--weir-line); }
+  }
   .weir-phone { width: min(100%, 321px); margin-inline: auto; overflow: hidden; border: 1px solid var(--weir-line); border-radius: var(--weir-radius-lg); background: var(--weir-base); corner-shape: squircle; }
   .weir-phone[data-device="desktop"] { width: 100%; }
   .weir-phone iframe { display: block; width: 100%; height: 70vh; border: 0; background: var(--weir-base); }

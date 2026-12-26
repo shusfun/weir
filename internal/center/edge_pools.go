@@ -17,11 +17,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/shusfun/weir/internal/netbucket"
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgefeed"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
+	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -121,6 +123,107 @@ func (s *Server) edgePoolView(ctx context.Context, p *ent.EdgePool) (gin.H, erro
 	return views[0], nil
 }
 
+// edgeCandidateSummary 聚合某个优选池的候选状态计数，供节点列表和详情摘要使用。
+type edgeCandidateSummary struct {
+	Total       int            `json:"total"`
+	ActiveCount int            `json:"active_count"`
+	ShadowCount int            `json:"shadow_count"`
+	Counts      map[string]int `json:"counts"`
+}
+
+func emptyCandidateCounts() map[string]int {
+	return map[string]int{
+		string(contracts.EdgeCandidateProposed):    0,
+		string(contracts.EdgeCandidateShadow):      0,
+		string(contracts.EdgeCandidateActive):      0,
+		string(contracts.EdgeCandidateQuarantined): 0,
+		string(contracts.EdgeCandidateRetired):     0,
+	}
+}
+
+func newEdgeCandidateSummary() edgeCandidateSummary {
+	return edgeCandidateSummary{Counts: emptyCandidateCounts()}
+}
+
+func (s *edgeCandidateSummary) add(state string, n int) {
+	if s.Counts == nil {
+		s.Counts = emptyCandidateCounts()
+	}
+	s.Total += n
+	s.Counts[state] += n
+	switch contracts.EdgeCandidateState(state) {
+	case contracts.EdgeCandidateActive:
+		s.ActiveCount += n
+	case contracts.EdgeCandidateShadow:
+		s.ShadowCount += n
+	}
+}
+
+// computeEdgePoolObjectState 是优选池健康状态的唯一判定源：
+// /admin/edge-pools 与 /objects/edge_pool/:id/context 共同复用。
+func computeEdgePoolObjectState(nodeCount, edgeOnlyNodeCount, activeCount, shadowCount int) (objectState, int) {
+	if nodeCount == 0 {
+		return objectState{
+			Status: "idle",
+			Label:  "未绑定",
+			Reason: "尚未有节点绑定到此优选池",
+			Next:   []string{"details"},
+		}, 0
+	}
+	if activeCount == 0 {
+		extra := ""
+		if shadowCount > 0 {
+			extra = fmt.Sprintf("；另有 %d 条灰度候选", shadowCount)
+		}
+		if edgeOnlyNodeCount > 0 {
+			return objectState{
+				Status: "failed",
+				Label:  "无可用 IP",
+				Reason: fmt.Sprintf("没有可用 IP，%d 个节点受影响（其中 %d 个仅优选，已无可用路径%s）", nodeCount, edgeOnlyNodeCount, extra),
+				Next:   []string{"details"},
+			}, nodeCount
+		}
+		return objectState{
+			Status: "warning",
+			Label:  "无可用 IP",
+			Reason: fmt.Sprintf("没有可用 IP，%d 个节点受影响（当前仅直连回退%s）", nodeCount, extra),
+			Next:   []string{"details"},
+		}, nodeCount
+	}
+	return objectState{
+		Status: "ok",
+		Label:  "正常",
+		Reason: fmt.Sprintf("启用 %d 条候选，服务 %d 个节点", activeCount, nodeCount),
+		Next:   []string{"details"},
+	}, 0
+}
+
+func (s *Server) edgePoolNodeUsage(ctx context.Context, db *ent.Client, poolIDs []int) (nodeCounts map[int]int, edgeOnlyCounts map[int]int, err error) {
+	nodeCounts = make(map[int]int, len(poolIDs))
+	edgeOnlyCounts = make(map[int]int, len(poolIDs))
+	if len(poolIDs) == 0 {
+		return nodeCounts, edgeOnlyCounts, nil
+	}
+	nodeRows, err := db.Node.Query().
+		Where(node.EdgePoolIDIn(poolIDs...)).
+		Select(node.FieldID, node.FieldEdgePoolID, node.FieldEdgeMode).
+		All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, n := range nodeRows {
+		if n.EdgePoolID == nil {
+			continue
+		}
+		pid := *n.EdgePoolID
+		nodeCounts[pid]++
+		if effectiveEdgeMode(n.EdgeMode) == "edge" {
+			edgeOnlyCounts[pid]++
+		}
+	}
+	return nodeCounts, edgeOnlyCounts, nil
+}
+
 func (s *Server) buildEdgePoolViews(ctx context.Context, db *ent.Client, pools []*ent.EdgePool) ([]gin.H, error) {
 	if len(pools) == 0 {
 		return []gin.H{}, nil
@@ -129,58 +232,51 @@ func (s *Server) buildEdgePoolViews(ctx context.Context, db *ent.Client, pools [
 	for _, p := range pools {
 		poolIDs = append(poolIDs, p.ID)
 	}
-	cands, err := db.EdgeCandidate.Query().
-		Where(edgecandidate.PoolIDIn(poolIDs...)).
-		Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
-		All(ctx)
+	summaries, err := readEdgeCandidateSummariesByPool(ctx, db, poolIDs)
 	if err != nil {
 		return nil, err
 	}
-	byPool := make(map[int][]contracts.EdgeCandidateDTO, len(pools))
-	activeCounts := make(map[int]int, len(pools))
-	for _, c := range cands {
-		dto := edgeCandidateDTO(c)
-		byPool[c.PoolID] = append(byPool[c.PoolID], dto)
-		if dto.State == contracts.EdgeCandidateActive {
-			activeCounts[c.PoolID]++
-		}
-	}
-	nodeRows, err := db.Node.Query().Where(node.EdgePoolIDIn(poolIDs...)).Select(node.FieldID, node.FieldEdgePoolID).All(ctx)
+	retireCounts, err := readEdgePoolRetireWarnCounts(ctx, db, poolIDs)
 	if err != nil {
 		return nil, err
 	}
-	nodeCounts := make(map[int]int, len(pools))
-	for _, n := range nodeRows {
-		if n.EdgePoolID != nil {
-			nodeCounts[*n.EdgePoolID]++
-		}
+	nodeCounts, edgeOnlyCounts, err := s.edgePoolNodeUsage(ctx, db, poolIDs)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]gin.H, 0, len(pools))
 	for _, p := range pools {
-		list := byPool[p.ID]
-		if list == nil {
-			list = []contracts.EdgeCandidateDTO{}
+		sum := summaries[p.ID]
+		if sum.Counts == nil {
+			sum = newEdgeCandidateSummary()
 		}
+		nodeCount := nodeCounts[p.ID]
+		edgeOnlyCount := edgeOnlyCounts[p.ID]
+		objState, affectedCount := computeEdgePoolObjectState(nodeCount, edgeOnlyCount, sum.ActiveCount, sum.ShadowCount)
 		policy := edgePoolPolicyFromEnt(p)
 		out = append(out, gin.H{
-			"id":                p.ID,
-			"name":              p.Name,
-			"revision":          p.Revision,
-			"position":          p.Position,
-			"top_k":             policy.TopK,
-			"explore_ratio_pct": policy.ExploreRatioPct,
-			"min_users":         policy.MinUsers,
-			"min_goodput_bps":   policy.MinGoodputBps,
-			"auto_adopt_probed": policy.AutoAdoptProbed,
-			"auto_promote":      policy.AutoPromote,
-			"auto_quarantine":   policy.AutoQuarantine,
-			"policy":            policy,
-			"candidates":        list,
-			"candidate_count":   len(list),
-			"active_count":      activeCounts[p.ID],
-			"node_count":        nodeCounts[p.ID],
-			"created_at":        p.CreatedAt,
-			"updated_at":        p.UpdatedAt,
+			"id":                     p.ID,
+			"name":                   p.Name,
+			"revision":               p.Revision,
+			"position":               p.Position,
+			"top_k":                  policy.TopK,
+			"explore_ratio_pct":      policy.ExploreRatioPct,
+			"min_users":              policy.MinUsers,
+			"min_goodput_bps":        policy.MinGoodputBps,
+			"auto_adopt_probed":      policy.AutoAdoptProbed,
+			"auto_promote":           policy.AutoPromote,
+			"auto_quarantine":        policy.AutoQuarantine,
+			"policy":                 policy,
+			"candidate_count":        sum.Total,
+			"active_count":           sum.ActiveCount,
+			"counts":                 sum.Counts,
+			"recommend_retire_count": retireCounts[p.ID],
+			"node_count":             nodeCount,
+			"edge_only_node_count":   edgeOnlyCount,
+			"affected_node_count":    affectedCount,
+			"object_state":           objState,
+			"created_at":             p.CreatedAt,
+			"updated_at":             p.UpdatedAt,
 		})
 	}
 	return out, nil
@@ -545,6 +641,29 @@ func (s *Server) listEdgeCandidates(c *gin.Context) {
 		failure(c, 400, "invalid_edge_pool_id")
 		return
 	}
+	stateFilter := strings.TrimSpace(c.Query("state"))
+	if stateFilter != "" && !contracts.ValidEdgeCandidateState(contracts.EdgeCandidateState(stateFilter)) {
+		failure(c, 400, "invalid_candidate_state")
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > 500 {
+			failure(c, 400, "invalid_limit")
+			return
+		}
+		limit = v
+	}
+	offset := 0
+	if raw := strings.TrimSpace(c.Query("offset")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 0 {
+			failure(c, 400, "invalid_offset")
+			return
+		}
+		offset = v
+	}
 	ctx := c.Request.Context()
 	if exists, err := s.Store.Ent.EdgePool.Query().Where(edgepool.IDEQ(poolID)).Exist(ctx); err != nil {
 		failInternal(c, 500, "list_candidates_failed", err)
@@ -553,16 +672,21 @@ func (s *Server) listEdgeCandidates(c *gin.Context) {
 		failure(c, 404, "edge_pool_not_found")
 		return
 	}
-	q := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(poolID))
-	if st := strings.TrimSpace(c.Query("state")); st != "" {
-		cs := contracts.EdgeCandidateState(st)
-		if !contracts.ValidEdgeCandidateState(cs) {
-			failure(c, 400, "invalid_candidate_state")
-			return
-		}
-		q = q.Where(edgecandidate.StateEQ(edgecandidate.State(cs)))
+	summary, err := s.readEdgeCandidateSummary(ctx, poolID)
+	if err != nil {
+		failInternal(c, 500, "list_candidates_failed", err)
+		return
 	}
-	rows, err := q.Order(edgecandidate.ByPriority(), edgecandidate.ByID()).All(ctx)
+	filteredTotal := summary.Total
+	q := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(poolID))
+	if stateFilter != "" {
+		filteredTotal = summary.Counts[stateFilter]
+		q = q.Where(edgecandidate.StateEQ(edgecandidate.State(stateFilter)))
+	}
+	rows, err := q.Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
+		Offset(offset).
+		Limit(limit).
+		All(ctx)
 	if err != nil {
 		failInternal(c, 500, "list_candidates_failed", err)
 		return
@@ -571,7 +695,14 @@ func (s *Server) listEdgeCandidates(c *gin.Context) {
 	for _, row := range rows {
 		out = append(out, edgeCandidateDTO(row))
 	}
-	c.JSON(200, gin.H{"candidates": out})
+	c.JSON(200, gin.H{
+		"total":          summary.Total,
+		"filtered_total": filteredTotal,
+		"counts":         summary.Counts,
+		"limit":          limit,
+		"offset":         offset,
+		"candidates":     out,
+	})
 }
 
 type candidateCreateRequest struct {
@@ -1520,9 +1651,77 @@ func (s *Server) readNodeEdgePools(ctx context.Context, nodes []*ent.Node) (map[
 	return pools, nil
 }
 
-func (s *Server) readNodeEdgeCandidates(ctx context.Context, pools map[int]*ent.EdgePool) (map[int][]*ent.EdgeCandidate, error) {
+func readEdgeCandidateSummariesByPool(ctx context.Context, db *ent.Client, poolIDs []int) (map[int]edgeCandidateSummary, error) {
+	out := make(map[int]edgeCandidateSummary, len(poolIDs))
+	if len(poolIDs) == 0 {
+		return out, nil
+	}
+	ids := make([]int, 0, len(poolIDs))
+	for _, id := range poolIDs {
+		if id > 0 {
+			ids = append(ids, id)
+			out[id] = newEdgeCandidateSummary()
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	for chunk := range slices.Chunk(dedupeSortedInts(ids), 500) {
+		var rows []struct {
+			PoolID int    `json:"pool_id"`
+			State  string `json:"state"`
+			Count  int    `json:"count"`
+		}
+		err := db.EdgeCandidate.Query().
+			Where(edgecandidate.PoolIDIn(chunk...)).
+			GroupBy(edgecandidate.FieldPoolID, edgecandidate.FieldState).
+			Aggregate(ent.Count()).
+			Scan(ctx, &rows)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			sum := out[row.PoolID]
+			sum.add(row.State, row.Count)
+			out[row.PoolID] = sum
+		}
+	}
+	return out, nil
+}
+
+func readEdgePoolRetireWarnCounts(ctx context.Context, db *ent.Client, poolIDs []int) (map[int]int, error) {
+	out := make(map[int]int, len(poolIDs))
+	if len(poolIDs) == 0 {
+		return out, nil
+	}
+	threshold := contracts.DefaultEdgeScoreThresholds().RetireQuarantineCount
+	for chunk := range slices.Chunk(dedupeSortedInts(poolIDs), 500) {
+		var rows []struct {
+			PoolID int `json:"pool_id"`
+			Count  int `json:"count"`
+		}
+		err := db.EdgeCandidate.Query().
+			Where(
+				edgecandidate.PoolIDIn(chunk...),
+				edgecandidate.StateNEQ(edgecandidate.StateRetired),
+				edgecandidate.QuarantineCountGTE(threshold),
+			).
+			GroupBy(edgecandidate.FieldPoolID).
+			Aggregate(ent.Count()).
+			Scan(ctx, &rows)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.PoolID] = row.Count
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) readNodeEdgeCandidateSummaries(ctx context.Context, pools map[int]*ent.EdgePool) (map[int]edgeCandidateSummary, error) {
 	if len(pools) == 0 {
-		return map[int][]*ent.EdgeCandidate{}, nil
+		return map[int]edgeCandidateSummary{}, nil
 	}
 	ids := make([]int, 0, len(pools))
 	for id := range pools {
@@ -1530,20 +1729,60 @@ func (s *Server) readNodeEdgeCandidates(ctx context.Context, pools map[int]*ent.
 			ids = append(ids, id)
 		}
 	}
-	rows, err := nodeViewRows(ids, func(ids []int) ([]*ent.EdgeCandidate, error) {
-		return s.Store.Ent.EdgeCandidate.Query().
-			Where(edgecandidate.PoolIDIn(ids...)).
-			Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
-			All(ctx)
-	})
+	return readEdgeCandidateSummariesByPool(ctx, s.Store.Ent, ids)
+}
+
+func (s *Server) readEdgeCandidateSummary(ctx context.Context, poolID int) (edgeCandidateSummary, error) {
+	if poolID <= 0 {
+		return newEdgeCandidateSummary(), nil
+	}
+	m, err := s.readNodeEdgeCandidateSummaries(ctx, map[int]*ent.EdgePool{poolID: {ID: poolID}})
 	if err != nil {
-		return nil, err
+		return newEdgeCandidateSummary(), err
 	}
-	out := make(map[int][]*ent.EdgeCandidate, len(pools))
-	for _, c := range rows {
-		out[c.PoolID] = append(out[c.PoolID], c)
+	return m[poolID], nil
+}
+
+func edgeCandidateItemView(c *ent.EdgeCandidate, res *nodeTestResult, sc *ent.EdgeScore) gin.H {
+	dto := edgeCandidateDTO(c)
+	status, latency, bps, why, at := candidateProbeView(res)
+	proj := projectEdgeScore(sc, false)
+	return gin.H{
+		"id":                      dto.ID,
+		"pool_id":                 dto.PoolID,
+		"code":                    dto.Code,
+		"addr":                    dto.Addr,
+		"port":                    dto.Port,
+		"label":                   dto.Label,
+		"state":                   dto.State,
+		"source":                  dto.Source,
+		"feed_id":                 dto.FeedID,
+		"colo_hint":               dto.ColoHint,
+		"priority":                dto.Priority,
+		"quarantine_count":        dto.QuarantineCount,
+		"recommend_retire":        dto.RecommendRetire,
+		"last_state_at":           dto.LastStateAt,
+		"last_seen_at":            dto.LastSeenAt,
+		"state_reason":            dto.StateReason,
+		"created_at":              dto.CreatedAt,
+		"probe_status":            status,
+		"probe_why":               why,
+		"probe_latency_ms":        latency,
+		"probe_bps":               bps,
+		"probe_at":                at,
+		"k_anon_ready":            proj.KAnonReady,
+		"traffic_conns":           proj.TrafficConns,
+		"reachability":            proj.Reachability,
+		"goodput_p50_bps":         proj.GoodputP50Bps,
+		"low_goodput_ratio":       proj.LowGoodputRatio,
+		"err_rate":                proj.ErrRate,
+		"local_probe_ok_rate":     proj.LocalProbeOKRate,
+		"local_probe_goodput_bps": proj.LocalProbeGoodputBps,
+		"origin_check_ok":         proj.OriginCheckOK,
+		"composite_score":         proj.CompositeScore,
+		"distinct_users":          proj.DistinctUsers,
+		"source_bucket_id":        proj.SourceBucketID,
 	}
-	return out, nil
 }
 
 func candidateProbeView(res *nodeTestResult) (status string, latency *int64, bps *float64, why string, at *time.Time) {
@@ -1569,8 +1808,9 @@ func candidateProbeView(res *nodeTestResult) (status string, latency *int64, bps
 }
 
 func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
+	summary := newEdgeCandidateSummary()
 	v["edge_mode"], v["edge_pool_id"], v["edge_pool_name"] = effectiveEdgeMode(n.EdgeMode), n.EdgePoolID, ""
-	v["edge_candidates"] = []gin.H{}
+	v["edge_summary"] = summary
 	if nodeEdgeDirectRootForbidden(n) {
 		v["edge_direct_warning"] = "edge_direct_root_path_skipped"
 	} else {
@@ -1581,62 +1821,160 @@ func (r nodeViewReader) attachEdgeView(n *ent.Node, v gin.H) {
 		return
 	}
 	v["edge_pool_name"] = pool.Name
-	cands, err := r.edgeCandidates(pool.ID)
-	if err != nil {
+	if sum, ok := r.edgeCandidateSummary(pool.ID); ok {
+		v["edge_summary"] = sum
+	}
+}
+
+// listNodeEdgeCandidates 按需分页返回节点关联优选池的候选明细（附带该节点实测与全局评分）。
+func (s *Server) listNodeEdgeCandidates(c *gin.Context) {
+	n, ok := s.nodeParam(c)
+	if !ok {
 		return
 	}
-	scores := r.edgeScores(n.ID)
-	items := make([]gin.H, 0, len(cands))
-	for _, c := range cands {
-		dto := edgeCandidateDTO(c)
-		status, latency, bps, why, at := candidateProbeView(r.loadCandidateNodeTest(n, c))
-		proj := projectEdgeScore(scores[c.Code], false)
-		items = append(items, gin.H{
-			"id":                      dto.ID,
-			"pool_id":                 dto.PoolID,
-			"code":                    dto.Code,
-			"addr":                    dto.Addr,
-			"port":                    dto.Port,
-			"label":                   dto.Label,
-			"state":                   dto.State,
-			"source":                  dto.Source,
-			"feed_id":                 dto.FeedID,
-			"colo_hint":               dto.ColoHint,
-			"priority":                dto.Priority,
-			"quarantine_count":        dto.QuarantineCount,
-			"recommend_retire":        dto.RecommendRetire,
-			"last_state_at":           dto.LastStateAt,
-			"last_seen_at":            dto.LastSeenAt,
-			"state_reason":            dto.StateReason,
-			"created_at":              dto.CreatedAt,
-			"probe_status":            status,
-			"probe_why":               why,
-			"probe_latency_ms":        latency,
-			"probe_bps":               bps,
-			"probe_at":                at,
-			"k_anon_ready":            proj.KAnonReady,
-			"traffic_conns":           proj.TrafficConns,
-			"reachability":            proj.Reachability,
-			"goodput_p50_bps":         proj.GoodputP50Bps,
-			"low_goodput_ratio":       proj.LowGoodputRatio,
-			"err_rate":                proj.ErrRate,
-			"local_probe_ok_rate":     proj.LocalProbeOKRate,
-			"local_probe_goodput_bps": proj.LocalProbeGoodputBps,
-			"origin_check_ok":         proj.OriginCheckOK,
-			"composite_score":         proj.CompositeScore,
-			"distinct_users":          proj.DistinctUsers,
-			"source_bucket_id":        proj.SourceBucketID,
-		})
+	stateFilter := strings.TrimSpace(c.Query("state"))
+	if stateFilter != "" && !contracts.ValidEdgeCandidateState(contracts.EdgeCandidateState(stateFilter)) {
+		failure(c, 400, "invalid_candidate_state")
+		return
 	}
-	slices.SortStableFunc(items, func(a, b gin.H) int {
-		pa, _ := a["priority"].(int)
-		pb, _ := b["priority"].(int)
-		if pa != pb {
-			return pa - pb
+	limit := 50
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > 500 {
+			failure(c, 400, "invalid_limit")
+			return
 		}
-		ida, _ := a["id"].(int)
-		idb, _ := b["id"].(int)
-		return ida - idb
+		limit = v
+	}
+	offset := 0
+	if raw := strings.TrimSpace(c.Query("offset")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 0 {
+			failure(c, 400, "invalid_offset")
+			return
+		}
+		offset = v
+	}
+	hasProbeOnly := c.Query("has_probe") == "1" || strings.EqualFold(c.Query("has_probe"), "true")
+
+	ctx := c.Request.Context()
+	pool, err := s.nodeEdgePool(ctx, n)
+	if err != nil {
+		failInternal(c, 500, "list_node_edge_candidates_failed", err)
+		return
+	}
+	if pool == nil {
+		c.JSON(200, gin.H{
+			"edge_pool_id":    nil,
+			"edge_pool_name":  "",
+			"total":           0,
+			"filtered_total":  0,
+			"counts":          emptyCandidateCounts(),
+			"limit":           limit,
+			"offset":          offset,
+			"edge_candidates": []gin.H{},
+		})
+		return
+	}
+	summary, err := s.readEdgeCandidateSummary(ctx, pool.ID)
+	if err != nil {
+		failInternal(c, 500, "list_node_edge_candidates_failed", err)
+		return
+	}
+	q := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pool.ID))
+	if stateFilter != "" {
+		q = q.Where(edgecandidate.StateEQ(edgecandidate.State(stateFilter)))
+	}
+	filteredTotal := summary.Total
+	if stateFilter != "" {
+		filteredTotal = summary.Counts[stateFilter]
+	}
+	probeBase := s.liveNodeViewReader(ctx).candidateTestBase(n)
+
+	var rows []*ent.EdgeCandidate
+	if hasProbeOnly {
+		allRows, err := q.Order(edgecandidate.ByPriority(), edgecandidate.ByID()).All(ctx)
+		if err != nil {
+			failInternal(c, 500, "list_node_edge_candidates_failed", err)
+			return
+		}
+		probeKeys := make([]string, 0, len(allRows))
+		for _, cand := range allRows {
+			probeKeys = append(probeKeys, nodeEdgeTestKey(n.ID, cand.Code))
+		}
+		kvMap := map[string]string{}
+		if len(probeKeys) > 0 {
+			if got, mErr := s.Store.KV.MGet(ctx, probeKeys...); mErr == nil {
+				kvMap = got
+			}
+		}
+		probedRows := make([]*ent.EdgeCandidate, 0)
+		for _, cand := range allRows {
+			res := candidateNodeTestFrom(n, cand, probeBase, kvMap[nodeEdgeTestKey(n.ID, cand.Code)])
+			if res == nil || res.Status == "" || res.Status == "unknown" {
+				continue
+			}
+			probedRows = append(probedRows, cand)
+		}
+		filteredTotal = len(probedRows)
+		if offset < len(probedRows) {
+			end := min(offset+limit, len(probedRows))
+			rows = probedRows[offset:end]
+		}
+	} else {
+		rows, err = q.Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
+			Offset(offset).
+			Limit(limit).
+			All(ctx)
+		if err != nil {
+			failInternal(c, 500, "list_node_edge_candidates_failed", err)
+			return
+		}
+	}
+
+	// 只为当前页的候选读取 KV 探测结果与全局评分。
+	probeByCode := make(map[string]*nodeTestResult, len(rows))
+	scoreByCode := make(map[string]*ent.EdgeScore, len(rows))
+	if len(rows) > 0 {
+		keys := make([]string, 0, len(rows))
+		codes := make([]string, 0, len(rows))
+		for _, cand := range rows {
+			keys = append(keys, nodeEdgeTestKey(n.ID, cand.Code))
+			codes = append(codes, cand.Code)
+		}
+		if kvMap, mErr := s.Store.KV.MGet(ctx, keys...); mErr == nil {
+			for _, cand := range rows {
+				if res := candidateNodeTestFrom(n, cand, probeBase, kvMap[nodeEdgeTestKey(n.ID, cand.Code)]); res != nil {
+					probeByCode[cand.Code] = res
+				}
+			}
+		}
+		nowUTC := time.Now().UTC()
+		if scoreRows, sErr := s.Store.Ent.EdgeScore.Query().
+			Where(
+				edgescore.NodeIDEQ(n.ID),
+				edgescore.BucketIDEQ(netbucket.BucketGlobal),
+				edgescore.CandidateCodeIn(codes...),
+				edgescore.ComputedAtGTE(nowUTC.Add(-edgeScoreMaxAge)),
+			).All(ctx); sErr == nil {
+			for _, sc := range scoreRows {
+				scoreByCode[sc.CandidateCode] = sc
+			}
+		}
+	}
+
+	items := make([]gin.H, 0, len(rows))
+	for _, cand := range rows {
+		items = append(items, edgeCandidateItemView(cand, probeByCode[cand.Code], scoreByCode[cand.Code]))
+	}
+	c.JSON(200, gin.H{
+		"edge_pool_id":    pool.ID,
+		"edge_pool_name":  pool.Name,
+		"total":           summary.Total,
+		"filtered_total":  filteredTotal,
+		"counts":          summary.Counts,
+		"limit":           limit,
+		"offset":          offset,
+		"edge_candidates": items,
 	})
-	v["edge_candidates"] = items
 }

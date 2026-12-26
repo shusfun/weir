@@ -23,6 +23,16 @@ var Names = []string{"xray", "sing-box", "mihomo"}
 var safeVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`)
 var safeArch = regexp.MustCompile(`^(amd64|arm64)$`)
 
+// validVersion 要求版本既能安全用作目录名与发布标签，又是可比较的数字版本；
+// "latest" 这类名字若进入缓存，会在排序与选驱动时无从比较。
+func validVersion(v string) bool {
+	if !safeVersion.MatchString(v) {
+		return false
+	}
+	_, err := ParseVersion(v)
+	return err == nil
+}
+
 func known(name string) bool {
 	for _, n := range Names {
 		if n == name {
@@ -75,7 +85,7 @@ func storeCacheDigest(key string, entry cacheDigestEntry) {
 }
 
 func (c Cache) path(kernel, version, arch string) (string, error) {
-	if !known(kernel) || !safeVersion.MatchString(version) || !safeArch.MatchString(arch) {
+	if !known(kernel) || !validVersion(version) || !safeArch.MatchString(arch) {
 		return "", fmt.Errorf("invalid kernel reference %s %s %s", kernel, version, arch)
 	}
 	return filepath.Join(c.Dir, kernel, version, arch), nil
@@ -366,6 +376,19 @@ func (c Cache) Versions(kernel, arch string) []string {
 			out = append(out, e.Name())
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return CompareVersions(out[i], out[j]) > 0 })
+	sort.Slice(out, func(i, j int) bool {
+		_, errI := ParseVersion(out[i])
+		_, errJ := ParseVersion(out[j])
+		if errI != nil || errJ != nil {
+			if errI != nil && errJ != nil {
+				return out[i] < out[j]
+			}
+			return errI == nil
+		}
+		if cmp, err := CompareVersionsStrict(out[i], out[j]); err == nil && cmp != 0 {
+			return cmp > 0
+		}
+		return out[i] < out[j]
+	})
 	return out
 }

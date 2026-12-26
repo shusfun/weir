@@ -15,6 +15,7 @@
     "internal/center/proxy_policy.go": ["91.108.0.0/16", "149.154.160.0/20"],
     "internal/kernelconf/driver_range_test.go": ["25.0.0.0/8", "26.0.0.0/8"],
     "internal/kernels/driver_range_test.go": ["25.0.0.0/8", "26.0.0.0/8"],
+    "internal/kernelconf/version_strict_repro_test.go": ["25.0.0.0/8"],
     "internal/e2e/wizard_e2e_test.go": ["11.0.0.1/32"],
     "internal/sub/render_test.go": ["28.0.0.1/32"]
   }

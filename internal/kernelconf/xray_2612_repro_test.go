@@ -37,7 +37,11 @@ func TestXray2612UsesFlatOutboundSettings(t *testing.T) {
 		if drv.Kernel != "xray" || !drv.Covers("26.12.22") {
 			continue
 		}
-		if best.Name == "" || CompareVersions(drv.MinVersion, best.MinVersion) > 0 {
+		if best.Name == "" {
+			best, bestFull = drv, full
+		} else if cmp, err := CompareVersionsStrict(drv.MinVersion, best.MinVersion); err != nil {
+			t.Fatalf("compare %s and %s: %v", drv.MinVersion, best.MinVersion, err)
+		} else if cmp > 0 {
 			best, bestFull = drv, full
 		}
 	}

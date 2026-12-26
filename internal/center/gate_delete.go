@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -528,12 +529,21 @@ func (s *Server) deleteGate(c *gin.Context) {
 		gateDeleteFailure(c, err)
 		return
 	}
-	if err := s.Store.KV.Del(ctx, "laya-gate-job:"+itoa(gid)); err != nil {
-		slog.WarnContext(ctx, "failed to clear Gate Laya job pointer", "gate_id", gid, "error", err)
-	}
-	// Invalidate pending probes only after commit. KV cleanup cannot roll back
-	// SQL; missing nodes already prevent late results from restoring references.
+	// Invalidate gate and pending probe state only after commit. KV cleanup cannot
+	// roll back SQL; missing rows already prevent late results from restoring references.
 	warnings := []string{}
+	if err := s.forgetGateState(ctx, gid); err != nil {
+		slog.WarnContext(ctx, "failed to clear Gate KV state", "gate_id", gid, "error", err)
+		warnings = append(warnings, "VPS 状态记录清理待重试")
+	}
+	var exitCleanupErr error
+	for _, eid := range plan.exitIDs {
+		exitCleanupErr = errors.Join(exitCleanupErr, s.forgetExitState(ctx, eid))
+	}
+	if exitCleanupErr != nil {
+		slog.WarnContext(ctx, "failed to clear Gate exit KV state", "gate_id", gid, "error", exitCleanupErr)
+		warnings = append(warnings, "出口实测记录清理待重试")
+	}
 	plan.CFDNSHostname = s.gateCFDNSHostname(ctx, gid)
 	if w := s.cleanupGateCFDNS(ctx, gid); w != "" {
 		warnings = append(warnings, w)
@@ -567,6 +577,81 @@ func (s *Server) deleteGate(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"deleted": true, "impact": plan, "tombstone_id": plan.Gate.ID, "waiting_confirm": plan.EverSeen,
 		"warnings": warnings, "verify_stop_command": plan.VerifyStopCommand, "verify_log_command": plan.VerifyLogCommand, "uninstall_command": plan.UninstallCommand})
+}
+
+func (s *Server) forgetGateState(ctx context.Context, gid int) error {
+	sid := itoa(gid)
+	exact := []string{
+		"laya-gate-job:" + sid,
+		gateApplyFailAuditKey(gid),
+		"gate-kernel-events:" + sid,
+		certPushKey(gid),
+		executionKey(gid),
+		"cf-migrate-fail:" + sid,
+		"cf-migrate-wait:" + sid,
+	}
+	err := s.Store.KV.Del(ctx, exact...)
+	prefixes := []string{
+		"cert-grant:" + sid + ":",
+		"gate-challenge:" + sid + ":",
+		"ops-auto:" + sid + ":",
+		alertStatePrefix + alertGateOffline + ":gate:" + sid + "|",
+		alertStatePrefix + alertVPSTraffic + ":gate:" + sid + "|",
+		alertStatePrefix + alertGateExpiry + ":gate:" + sid + "|",
+		alertStatePrefix + alertTrafficLeak + ":gate:" + sid + ":",
+	}
+	for _, prefix := range prefixes {
+		err = errors.Join(err, s.Store.KV.DelPrefix(ctx, prefix))
+	}
+	gateSuffix := ":gate:" + sid
+	for _, prefix := range []string{"exit-probe:", "source-exit:"} {
+		err = errors.Join(err, s.deleteKVBySuffix(ctx, prefix, gateSuffix))
+	}
+	if s.Store.Transient != nil {
+		err = errors.Join(err, s.Store.Transient.Del(ctx, "browser-test:"+sid, "worker-resources:"+sid))
+	}
+	return err
+}
+
+func (s *Server) forgetExitState(ctx context.Context, exitID int) error {
+	owner := exitOwner(exitID)
+	err := s.Store.KV.Del(ctx, exitProbeKey(owner), sourceExitKey(owner), concurrencySnapshotKey("exit", exitID))
+	prefixes := []string{
+		exitProbeKey(owner) + ":",
+		sourceExitKey(owner) + ":",
+		alertStatePrefix + alertExitExpiry + ":exit:" + itoa(exitID) + "|",
+	}
+	for _, prefix := range prefixes {
+		err = errors.Join(err, s.Store.KV.DelPrefix(ctx, prefix))
+	}
+	return err
+}
+
+func (s *Server) deleteKVBySuffix(ctx context.Context, prefix, suffix string) error {
+	cursor := ""
+	var outErr error
+	for {
+		keys, next, err := s.Store.KV.KeysPage(ctx, prefix, cursor, 200)
+		if err != nil {
+			return errors.Join(outErr, err)
+		}
+		var matched []string
+		for _, k := range keys {
+			if strings.HasSuffix(k, suffix) {
+				matched = append(matched, k)
+			}
+		}
+		if len(matched) > 0 {
+			outErr = errors.Join(outErr, s.Store.KV.Del(ctx, matched...))
+		}
+		if next == "" {
+			return outErr
+		}
+		if next == cursor {
+			return errors.Join(outErr, errors.New("kv pagination cursor did not advance"))
+		}
+		cursor = next
+	}
 }
 
 func (s *Server) stopDeletedGateLaya(ctx context.Context, mode string) (err error) {
@@ -777,7 +862,7 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(gateTrafficKind, gateTrafficConfigKind), resource.KeyEQ(itoa(gid))).Exec(ctx); err != nil {
 		return err
 	}
-	if _, err := tx.Resource.Delete().Where(resource.KindIn(credTombstoneKind, trafficLeakKind), resource.Or(resource.OwnerIDEQ(gid), resource.KeyHasPrefix(itoa(gid)+":"))).Exec(ctx); err != nil {
+	if _, err := tx.Resource.Delete().Where(resource.KindIn(credTombstoneKind, trafficLeakKind, "gate-meter-epoch"), resource.Or(resource.OwnerIDEQ(gid), resource.KeyHasPrefix(itoa(gid)+":"))).Exec(ctx); err != nil {
 		return err
 	}
 	if _, err := tx.Resource.Delete().Where(resource.KindIn(ruleMeterKind, ruleDailyKind, domainDailyKind, domainBaselineKind, domainCoverageKind, browserConfigKind, browserSessionKind, exitRevokeKind), resource.OwnerIDEQ(gid)).Exec(ctx); err != nil {

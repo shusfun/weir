@@ -124,8 +124,19 @@ func (d Driver) validate() error {
 		return errors.New("驱动：min_version 必填")
 	case d.MaxVersion != "" && !safeVersion.MatchString(d.MaxVersion):
 		return errors.New("驱动：max_version 格式无效")
-	case d.MaxVersion != "" && CompareVersions(d.MaxVersion, d.MinVersion) <= 0:
-		return errors.New("驱动：max_version 必须大于 min_version（半开区间 [min_version, max_version)）")
+	}
+	minVer, err := ParseVersion(d.MinVersion)
+	if err != nil {
+		return fmt.Errorf("驱动：min_version 无效：%w", err)
+	}
+	if d.MaxVersion != "" {
+		maxVer, err := ParseVersion(d.MaxVersion)
+		if err != nil {
+			return fmt.Errorf("驱动：max_version 无效：%w", err)
+		}
+		if compareParsedVersions(maxVer, minVer) <= 0 {
+			return errors.New("驱动：max_version 必须大于 min_version（半开区间 [min_version, max_version)）")
+		}
 	}
 	for _, c := range d.Compat {
 		if c.Kernel == "" || c.Range == "" || c.Reason == "" {
@@ -319,7 +330,15 @@ func (d Driver) OutboundAllows(protocol, network string) error {
 
 // Covers 判断某内核版本是否在驱动的半开版本区间 [min_version, max_version) 里（含 min_version，不含 max_version）。
 func (d Driver) Covers(version string) bool {
-	return CompareVersions(version, d.MinVersion) >= 0 && (d.MaxVersion == "" || CompareVersions(version, d.MaxVersion) < 0)
+	cMin, err := CompareVersionsStrict(version, d.MinVersion)
+	if err != nil || cMin < 0 {
+		return false
+	}
+	if d.MaxVersion == "" {
+		return true
+	}
+	cMax, err := CompareVersionsStrict(version, d.MaxVersion)
+	return err == nil && cMax < 0
 }
 
 // Preset 按 id 找方案。
@@ -456,21 +475,51 @@ func RawField(text, key string) string {
 	return s
 }
 
-// CompareVersions 按数字段比较版本号（忽略前缀 v 与 "-" 之后的后缀）：a<b 返回负数。
-func CompareVersions(a, b string) int {
-	parse := func(v string) []int {
-		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-		if i := strings.IndexAny(v, "-+"); i >= 0 {
-			v = v[:i]
-		}
-		var out []int
-		for _, part := range strings.Split(v, ".") {
-			n, _ := strconv.Atoi(part)
-			out = append(out, n)
-		}
-		return out
+// ParseVersion 严格解析内核版本号：可选单个前缀 v，忽略 "-"/"+" 之后的预发布与构建后缀，
+// 其余每段必须是十进制非负整数，至少一段。
+func ParseVersion(v string) ([]int, error) {
+	s := strings.TrimSpace(v)
+	s = strings.TrimPrefix(s, "v")
+	if i := strings.IndexAny(s, "-+"); i >= 0 {
+		s = s[:i]
 	}
-	x, y := parse(a), parse(b)
+	if s == "" {
+		return nil, fmt.Errorf("版本 %q 无效：缺少数字段", v)
+	}
+	parts := strings.Split(s, ".")
+	out := make([]int, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			return nil, fmt.Errorf("版本 %q 无效：存在空数字段", v)
+		}
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return nil, fmt.Errorf("版本 %q 无效：段 %q 不是非负十进制整数", v, part)
+			}
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, fmt.Errorf("版本 %q 无效：段 %q 溢出", v, part)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// CompareVersionsStrict 严格解析并按数字段比较两个版本号：a<b 返回负数。
+func CompareVersionsStrict(a, b string) (int, error) {
+	x, err := ParseVersion(a)
+	if err != nil {
+		return 0, err
+	}
+	y, err := ParseVersion(b)
+	if err != nil {
+		return 0, err
+	}
+	return compareParsedVersions(x, y), nil
+}
+
+func compareParsedVersions(x, y []int) int {
 	for i := 0; i < len(x) || i < len(y); i++ {
 		var p, q int
 		if i < len(x) {
@@ -488,6 +537,10 @@ func CompareVersions(a, b string) int {
 
 // InRange 判断版本是否满足空格分隔的比较式（>=、>、<=、<、=），全部满足才算。
 func InRange(version, rng string) (bool, error) {
+	ver, err := ParseVersion(version)
+	if err != nil {
+		return false, err
+	}
 	parts := strings.Fields(rng)
 	if len(parts) == 0 {
 		return false, errors.New("空的版本范围")
@@ -498,7 +551,11 @@ func InRange(version, rng string) (bool, error) {
 		if v == "" || !safeVersion.MatchString(v) {
 			return false, fmt.Errorf("版本范围 %q 无效", p)
 		}
-		c := CompareVersions(version, v)
+		bound, err := ParseVersion(v)
+		if err != nil {
+			return false, fmt.Errorf("版本范围 %q 无效：%w", p, err)
+		}
+		c := compareParsedVersions(ver, bound)
 		ok := false
 		switch op {
 		case ">=":

@@ -346,6 +346,161 @@ class InstallCleanupTests(unittest.TestCase):
         self.assertTrue((self.root / "etc/systemd/system/weir-local-pair.service").is_file())
         self.assertFalse(gate_unit.exists())
 
+    def test_uninstall_requires_explicit_mode_flag(self):
+        self.install("1.0.0")
+        installer = self.root / "usr/local/lib/weir/install.sh"
+        res = subprocess.run(["sh", str(installer), "uninstall"], env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("--purge", res.stderr)
+        self.assertIn("--keep-data", res.stderr)
+        self.assertTrue((self.root / "usr/local/bin/weir").is_symlink())
+        self.assertTrue((self.root / "etc/weir/role").is_file())
+
+    def test_uninstall_keep_data_preserves_kernel_cache_and_data(self):
+        self.install("1.0.0")
+        gate_core = self.root / "opt/weir/cores/xray-1.8.0"
+        gate_core.parent.mkdir(parents=True, exist_ok=True)
+        gate_core.write_text("xray", encoding="utf-8")
+        gate_fallback_core = self.root / "var/lib/weir/gate/kernels/mihomo-1.0.0"
+        gate_fallback_core.parent.mkdir(parents=True, exist_ok=True)
+        gate_fallback_core.write_text("mihomo", encoding="utf-8")
+        center_core = self.root / "var/lib/weir/center/kernels/sing-box-1.0.0"
+        center_core.parent.mkdir(parents=True, exist_ok=True)
+        center_core.write_text("sing-box", encoding="utf-8")
+        gate_state = self.root / "var/lib/weir/gate/state.json"
+        gate_state.write_text("{}", encoding="utf-8")
+        gate_cfg = self.root / "etc/weir/gate/agent.json"
+        gate_cfg.parent.mkdir(parents=True, exist_ok=True)
+        gate_cfg.write_text('{"gate_id":1}\n', encoding="utf-8")
+
+        installer = self.root / "usr/local/lib/weir/install.sh"
+        res = subprocess.run(["sh", str(installer), "uninstall", "--keep-data"], env=self.env, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse((self.root / "usr/local/bin/weir").exists())
+        self.assertFalse((self.root / "usr/local/lib/weir").exists())
+        self.assertFalse((self.root / "opt/weir/current").exists())
+        self.assertFalse((self.root / "opt/weir/releases").exists())
+        self.assertTrue(gate_core.is_file())
+        self.assertTrue(gate_fallback_core.is_file())
+        self.assertTrue(center_core.is_file())
+        self.assertTrue(gate_state.is_file())
+        self.assertTrue(gate_cfg.is_file())
+        self.assertIn(str(self.root / "opt/weir/cores"), res.stdout)
+        self.assertIn(str(self.root / "var/lib/weir/center/kernels"), res.stdout)
+        self.assertIn(str(self.root / "var/lib/weir/gate/kernels"), res.stdout)
+
+    def test_uninstall_purge_removes_kernel_cache_and_data(self):
+        self.install("1.0.0")
+        gate_core = self.root / "opt/weir/cores/xray-1.8.0"
+        gate_core.parent.mkdir(parents=True, exist_ok=True)
+        gate_core.write_text("xray", encoding="utf-8")
+        center_core = self.root / "var/lib/weir/center/kernels/sing-box-1.0.0"
+        center_core.parent.mkdir(parents=True, exist_ok=True)
+        center_core.write_text("sing-box", encoding="utf-8")
+        gate_state = self.root / "var/lib/weir/gate/state.json"
+        gate_state.parent.mkdir(parents=True, exist_ok=True)
+        gate_state.write_text("{}", encoding="utf-8")
+
+        installer = self.root / "usr/local/lib/weir/install.sh"
+        res = subprocess.run(["sh", str(installer), "uninstall", "--purge"], env=self.env, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse((self.root / "usr/local/bin/weir").exists())
+        self.assertFalse((self.root / "usr/local/lib/weir").exists())
+        self.assertFalse((self.root / "opt/weir").exists())
+        self.assertFalse((self.root / "var/lib/weir").exists())
+        self.assertFalse((self.root / "etc/weir").exists())
+        self.assertIn("kernel cache", res.stdout.lower())
+
+    def _parse_plan(self, text):
+        plan = {}
+        for line in text.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                plan[key.strip()] = value.strip()
+        return plan
+
+    def _install_role(self, version, role):
+        if role in ("center", "standalone"):
+            cfg_dir = self.root / "etc/weir/center"
+            cfg_dir.mkdir(parents=True, exist_ok=True)
+            (cfg_dir / "config.json").write_text('{"installed":true,"listen":"127.0.0.1:19810"}\n', encoding="utf-8")
+        p = self.package(version)
+        res = subprocess.run(["sh", str(p / "install.sh"), role], env=self.env, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return p
+
+    def test_uninstall_plan_matches_purge_and_keep_data(self):
+        missing_res = subprocess.run(
+            ["sh", str(self.package("0.9.0") / "install.sh"), "uninstall-plan"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(missing_res.returncode, 0)
+
+        for role in ("center", "gate", "standalone"):
+            with self.subTest(role=role):
+                if (self.root / "etc/weir").exists():
+                    shutil.rmtree(self.root / "etc/weir")
+                if (self.root / "var/lib/weir").exists():
+                    shutil.rmtree(self.root / "var/lib/weir")
+                if (self.root / "var/lib/weir-update-work").exists():
+                    shutil.rmtree(self.root / "var/lib/weir-update-work")
+                if (self.root / "opt/weir").exists():
+                    shutil.rmtree(self.root / "opt/weir")
+
+                # keep-data 模式验证：program/services 删除，config/data/kernels 保留
+                self._install_role("1.0.0", role)
+                installer = self.root / "usr/local/lib/weir/install.sh"
+                plan_res = subprocess.run(["sh", str(installer), "uninstall-plan"], env=self.env, text=True, capture_output=True)
+                self.assertEqual(plan_res.returncode, 0, plan_res.stdout + plan_res.stderr)
+                plan = self._parse_plan(plan_res.stdout)
+                self.assertEqual(plan.get("role"), role)
+                for key in ("program", "services", "config", "data", "kernels", "logs"):
+                    self.assertTrue(plan.get(key), f"role={role} missing plan key {key}: {plan_res.stdout}")
+
+                for path_str in (*plan["config"].split(), *plan["data"].split(), *plan["kernels"].split()):
+                    target = pathlib.Path(path_str)
+                    if target.name in ("role",):
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        if not target.exists():
+                            target.write_text(role + "\n", encoding="utf-8")
+                    else:
+                        target.mkdir(parents=True, exist_ok=True)
+                        (target / ".keep-marker").write_text("keep", encoding="utf-8")
+                units_dir = self.root / "etc/systemd/system"
+                for unit in plan["services"].split():
+                    unit_file = units_dir / unit
+                    if not unit_file.exists():
+                        unit_file.write_text("[Unit]\nDescription=stub\n", encoding="utf-8")
+
+                keep_res = subprocess.run(["sh", str(installer), "uninstall", "--keep-data"], env=self.env, text=True, capture_output=True)
+                self.assertEqual(keep_res.returncode, 0, keep_res.stdout + keep_res.stderr)
+                for path_str in plan["program"].split():
+                    self.assertFalse(pathlib.Path(path_str).exists(), f"role={role} keep-data left program path {path_str}")
+                for unit in plan["services"].split():
+                    self.assertFalse((units_dir / unit).exists(), f"role={role} keep-data left unit {unit}")
+                for path_str in (*plan["config"].split(), *plan["data"].split(), *plan["kernels"].split()):
+                    self.assertTrue(pathlib.Path(path_str).exists(), f"role={role} keep-data deleted {path_str}")
+                    self.assertIn(path_str, keep_res.stdout)
+
+                # purge 模式验证：uninstall-plan 输出的每个路径与单元均不存在
+                self._install_role("1.0.0", role)
+                purge_plan_res = subprocess.run(["sh", str(installer), "uninstall-plan"], env=self.env, text=True, capture_output=True)
+                self.assertEqual(purge_plan_res.returncode, 0, purge_plan_res.stdout + purge_plan_res.stderr)
+                purge_plan = self._parse_plan(purge_plan_res.stdout)
+                for path_str in (*purge_plan["config"].split(), *purge_plan["data"].split(), *purge_plan["kernels"].split()):
+                    target = pathlib.Path(path_str)
+                    if target.name != "role":
+                        target.mkdir(parents=True, exist_ok=True)
+                        (target / ".purge-marker").write_text("purge", encoding="utf-8")
+                purge_res = subprocess.run(["sh", str(installer), "uninstall", "--purge"], env=self.env, text=True, capture_output=True)
+                self.assertEqual(purge_res.returncode, 0, purge_res.stdout + purge_res.stderr)
+                for path_str in (*purge_plan["program"].split(), *purge_plan["config"].split(), *purge_plan["data"].split(), *purge_plan["kernels"].split()):
+                    self.assertFalse(pathlib.Path(path_str).exists(), f"role={role} purge left path {path_str}")
+                for unit in purge_plan["services"].split():
+                    self.assertFalse((units_dir / unit).exists(), f"role={role} purge left unit {unit}")
+
 
 if __name__ == "__main__":
     unittest.main()

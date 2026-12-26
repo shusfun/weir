@@ -53,14 +53,14 @@ export function WeakPasswordBanner({
 
   return (
     <div className="origin-banner" data-tour="weak-password-banner">
-      <Notice tone="warn" role="status">
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-          <span className="min-w-0 sm:flex-1">{passwordWeakMessage(passwordWeakReason)}</span>
-          <span className="flex shrink-0 flex-wrap gap-2">
-            <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => navigate(securityHref)}>
+      <Notice tone="warn" role="status" className="max-sm:px-[var(--weir-gap-13)] max-sm:py-[var(--weir-gap-7)]">
+        <div className="flex flex-wrap items-center gap-x-[var(--weir-gap-9)] gap-y-[var(--weir-gap-5)]">
+          <span className="min-w-0 flex-1 text-meta sm:text-body">{passwordWeakMessage(passwordWeakReason)}</span>
+          <span className="flex shrink-0 items-center gap-[var(--weir-gap-5)]">
+            <Button size="xs" variant="outline" className="whitespace-nowrap" onClick={() => navigate(securityHref)}>
               去修改密码
             </Button>
-            <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={dismiss}>
+            <Button size="xs" variant="ghost" className="whitespace-nowrap" onClick={dismiss}>
               暂不提醒
             </Button>
           </span>

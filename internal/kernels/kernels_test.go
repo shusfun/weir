@@ -27,7 +27,10 @@ func TestCompareVersions(t *testing.T) {
 		sign int
 	}{{"26.3.27", "26.10.17", -1}, {"v1.14.3", "1.14.3", 0}, {"1.14.3-weir.1", "1.14.3", 0}, {"1.12.0", "1.9.9", 1}}
 	for _, c := range cases {
-		got := CompareVersions(c.a, c.b)
+		got, err := CompareVersionsStrict(c.a, c.b)
+		if err != nil {
+			t.Fatalf("CompareVersionsStrict(%s,%s) unexpected error: %v", c.a, c.b, err)
+		}
 		if got < 0 && c.sign >= 0 || got > 0 && c.sign <= 0 || got == 0 && c.sign != 0 {
 			t.Fatalf("Compare(%s,%s) = %d", c.a, c.b, got)
 		}

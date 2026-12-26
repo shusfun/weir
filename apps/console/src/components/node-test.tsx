@@ -7,23 +7,65 @@ import { api, ApiError } from "../api";
 import { queryClient } from "../lib/query";
 import { fetchJob, isJobGone, jobKey, jobRefetch, jobRetry, jobGoneText, type Job } from "../lib/jobs";
 import { getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
-import { date, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
+import { date, type EdgeCandidateState, type NodeEdgeCandidate, type SubscriptionCoverage } from "../lib/models";
 import { isRelayNode, type Gate, type NodeItem, type NodeTest, type NodeTestCheck } from "../lib/core";
 import { formatEdgeCandidateAddr, formatEdgeCandidateLabel, maskJob, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { ConcurrencyProbeDialog } from "./concurrency-probe-dialog";
 import { nodeTitle } from "./node-summary";
 import { ProbeLocation } from "./probe-location";
 
+export type EdgeCandidateSummary = {
+  total: number;
+  active_count: number;
+  shadow_count: number;
+  counts?: Partial<Record<EdgeCandidateState, number>>;
+};
+
+export type NodeEdgeCandidatesResponse = {
+  edge_pool_id: number | null;
+  edge_pool_name: string;
+  total: number;
+  filtered_total: number;
+  counts: Partial<Record<EdgeCandidateState, number>>;
+  limit: number;
+  offset: number;
+  edge_candidates: NodeEdgeCandidate[];
+};
+
 export type NodeWithEdge = NodeItem & {
   edge_mode?: "off" | "edge" | "edge+direct";
   edge_pool_id?: number | null;
   edge_pool_name?: string;
   edge_direct_warning?: string;
-  edge_candidates?: NodeEdgeCandidate[];
+  edge_summary?: EdgeCandidateSummary | null;
   probe_bps?: number | null;
   probe_why?: string;
   subscription_coverage?: SubscriptionCoverage | null;
 };
+
+export function useNodeEdgeCandidates(
+  nodeId: number | null | undefined,
+  params?: { state?: EdgeCandidateState; has_probe?: boolean; limit?: number; offset?: number },
+  options?: { enabled?: boolean },
+) {
+  const state = params?.state;
+  const hasProbe = Boolean(params?.has_probe);
+  const limit = params?.limit ?? 50;
+  const offset = params?.offset ?? 0;
+  const enabled = Boolean(nodeId && nodeId > 0) && (options?.enabled ?? true);
+  return useStrictQuery<NodeEdgeCandidatesResponse>({
+    queryKey: ["node-edge-candidates", nodeId ?? 0, state ?? "all", hasProbe ? 1 : 0, limit, offset],
+    enabled,
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (state) qs.set("state", state);
+      if (hasProbe) qs.set("has_probe", "1");
+      qs.set("limit", String(limit));
+      qs.set("offset", String(offset));
+      return api(`/admin/nodes/${nodeId}/edge-candidates?${qs.toString()}`) as Promise<NodeEdgeCandidatesResponse>;
+    },
+  });
+}
 
 export type NodeTestWithEdge = NodeTest & {
   probe_bps?: number | null;
@@ -97,8 +139,9 @@ export function useNodeTest(n: NodeItem, gateID: number) {
       }
       void queryClient.invalidateQueries({ queryKey: ["nodes"] });
       void queryClient.invalidateQueries({ queryKey: ["node"] });
+      void queryClient.invalidateQueries({ queryKey: ["node-edge-candidates", n.id] });
     }
-  }, [id, status, job.error, job.data?.result, local.scope]);
+  }, [id, status, job.error, job.data?.result, local.scope, n.id]);
 
   const { main: completedMain, edgeMap: completedEdgeMap } = extractTestPayload(job.data?.result);
   const isSingleEntryScope = !!local.scope && local.scope !== "direct" && local.scope !== "all";
@@ -164,6 +207,7 @@ export function useNodeTest(n: NodeItem, gateID: number) {
       setLocal((old) => ({ ...old, submitting: false }));
       void queryClient.invalidateQueries({ queryKey: ["nodes"] });
       void queryClient.invalidateQueries({ queryKey: ["node"] });
+      void queryClient.invalidateQueries({ queryKey: ["node-edge-candidates", n.id] });
     }
   };
 
@@ -206,7 +250,8 @@ export function NodeTestControl({ node, gate, detail = false }: { node: NodeItem
   const r = t.result;
   const edgeNode = node as NodeWithEdge;
   const hasEdge = !!edgeNode.edge_mode && edgeNode.edge_mode !== "off";
-  const edgeCandidates = edgeNode.edge_candidates ?? [];
+  const edgeCandsQ = useNodeEdgeCandidates(node.id, { limit: 50, offset: 0 }, { enabled: detail && hasEdge });
+  const edgeCandidates = edgeCandsQ.data?.edge_candidates ?? [];
   const tone =
     t.error || r?.status === "failed"
       ? "text-[var(--weir-bad-ink)]"

@@ -1,7 +1,7 @@
 // CF 优选池管理页（路由 /edge-pools）：采用池列表 + 单池详情（?pool=<id>）布局，
 // 维护优选池策略、候选五态生命周期、外部优选源与按需展开的网络分区评分。
 // 空/缺失评分指标一律展示「未知」，绝不伪装成 0。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -55,7 +55,8 @@ import { ConflictNotice, State } from "../components/feedback";
 import { JobLine, useJobs, useStartedJob } from "../components/job";
 import { ObjectContext } from "../components/object-context";
 import { ObjectLink } from "../components/object-link";
-import type { NodeTestWithEdge, NodeWithEdge } from "../components/node-test";
+import { useNodeEdgeCandidates, type NodeTestWithEdge, type NodeWithEdge } from "../components/node-test";
+import { objectStatus, type ObjectState } from "../lib/core";
 import { healthBucketsByKey, useObjectHealth } from "../lib/objects";
 import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
@@ -75,7 +76,9 @@ import {
   date,
   type EdgeCandidateDTO,
   type EdgeCandidateState,
+  type EdgePoolCandidatesResponse,
   type EdgePoolPolicy,
+  type EdgeScoreCandidate,
   type EdgeScoreRow,
 } from "../lib/models";
 import {
@@ -100,10 +103,14 @@ export interface EdgePool {
   auto_quarantine: boolean;
   auto_adopt_probed?: boolean;
   policy: EdgePoolPolicy;
-  candidates: EdgeCandidateDTO[];
   candidate_count: number;
   active_count: number;
+  counts?: Partial<Record<EdgeCandidateState, number>>;
+  recommend_retire_count?: number;
   node_count: number;
+  edge_only_node_count?: number;
+  affected_node_count?: number;
+  object_state?: ObjectState;
   created_at?: string;
   updated_at?: string;
 }
@@ -148,6 +155,25 @@ export function useEdgePools(enabled = true) {
       return (res?.edge_pools ?? []) as EdgePool[];
     },
     enabled,
+  });
+}
+
+function useEdgePoolCandidates(
+  poolId: number,
+  params: { state?: EdgeCandidateState; limit: number; offset: number },
+  enabled = true,
+) {
+  const { state, limit, offset } = params;
+  return useQuery({
+    queryKey: ["edge-pool-candidates", poolId, state ?? "all", limit, offset],
+    queryFn: async () => {
+      const qs = new URLSearchParams();
+      if (state) qs.set("state", state);
+      qs.set("limit", String(limit));
+      qs.set("offset", String(offset));
+      return api(`/admin/edge-pools/${poolId}/candidates?${qs.toString()}`) as Promise<EdgePoolCandidatesResponse>;
+    },
+    enabled: enabled && poolId > 0,
   });
 }
 
@@ -327,15 +353,9 @@ export function EdgePoolsPage() {
     setParams(next, { replace: true });
   };
 
-  const totalCandidates = items.reduce((sum, p) => sum + (p.candidates?.length ?? p.candidate_count ?? 0), 0);
-  const totalActive = items.reduce(
-    (sum, p) => sum + (p.candidates ? p.candidates.filter((c) => c.state === "active").length : (p.active_count ?? 0)),
-    0,
-  );
-  const totalShadow = items.reduce(
-    (sum, p) => sum + (p.candidates ?? []).filter((c) => c.state === "shadow").length,
-    0,
-  );
+  const totalCandidates = items.reduce((sum, p) => sum + (p.candidate_count ?? 0), 0);
+  const totalActive = items.reduce((sum, p) => sum + (p.active_count ?? p.counts?.active ?? 0), 0);
+  const totalShadow = items.reduce((sum, p) => sum + (p.counts?.shadow ?? 0), 0);
   const totalNodes = items.reduce((sum, p) => sum + (p.node_count ?? 0), 0);
 
   useConsoleContext({
@@ -415,10 +435,11 @@ export function EdgePoolsPage() {
               )}
               <InsetRows as="ul">
                 {items.map((pool) => {
-                  const activeCount = pool.candidates
-                    ? pool.candidates.filter((c) => c.state === "active").length
-                    : (pool.active_count ?? 0);
-                  const totalCount = pool.candidates?.length ?? pool.candidate_count ?? 0;
+                  const activeCount = pool.active_count ?? pool.counts?.active ?? 0;
+                  const totalCount = pool.candidate_count ?? 0;
+                  const [poolStateLabel, poolStateTone] = pool.object_state
+                    ? objectStatus(pool.object_state)
+                    : [activeCount > 0 ? "正常" : "未知", activeCount > 0 ? "ok" : "unknown"] as const;
                   const isSelected = selectedPool?.id === pool.id;
                   return (
                     <InsetRow as="li" key={pool.id} className="p-0" data-object={`edge_pool:${pool.id}`}>
@@ -432,13 +453,14 @@ export function EdgePoolsPage() {
                         <span className="flex w-full items-center justify-between gap-2">
                           <span className="min-w-0 flex-1 stack-tight">
                             <span className="flex items-center gap-1.5">
-                              <StatusLamp size="sm" tone={activeCount > 0 ? "ok" : "off"} />
+                              <StatusLamp size="sm" tone={poolStateTone} label={poolStateLabel} />
                               <span className={`truncate text-body ${isSelected ? "font-semibold text-[var(--weir-ink)]" : "font-medium text-[var(--weir-ink)]"}`}>
                                 {pool.name}
                               </span>
                             </span>
                             <small className="tabular-nums text-fine text-[var(--weir-ink-3)]">
                               启用 {activeCount}/{totalCount} · 节点 {typeof pool.node_count === "number" ? pool.node_count : "未知"}
+                              {pool.object_state && pool.object_state.status !== "ok" && pool.object_state.status !== "idle" ? ` · ${poolStateLabel}` : ""}
                             </small>
                           </span>
                           <ChevronRight className="size-4 shrink-0 text-[var(--weir-ink-3)]" aria-hidden />
@@ -515,6 +537,8 @@ function EdgePoolCard({
   const [tab, setTab] = useState("candidates");
   const [scoresOpen, setScoresOpen] = useState(false);
   const [stateFilter, setStateFilter] = useState<"all" | EdgeCandidateState>("all");
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
   const [candDialog, setCandDialog] = useState<EdgeCandidateDTO | "new" | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [batchProbeJobId, setBatchProbeJobId] = useState<string | null>(null);
@@ -523,39 +547,71 @@ function EdgePoolCard({
   const actionJobs = useJobs("action");
   const startedJob = useStartedJob();
   const { run, isBusy } = useRowAction<string>({
-    invalidate: [["edge-pools"], ["nodes"], ["edge-scores", pool.id]],
+    invalidate: [["edge-pools"], ["edge-pool-candidates", pool.id], ["nodes"], ["edge-scores", pool.id]],
   });
 
   const policy = poolPolicyOf(pool);
-  const candidates = pool.candidates ?? [];
-  const counts = useMemo(() => {
-    const map: Record<EdgeCandidateState, number> = {
-      proposed: 0,
-      shadow: 0,
-      active: 0,
-      quarantined: 0,
-      retired: 0,
+  const candidatesQ = useEdgePoolCandidates(
+    pool.id,
+    {
+      state: stateFilter === "all" ? undefined : stateFilter,
+      limit: pageSize,
+      offset: page * pageSize,
+    },
+    true,
+  );
+  const visibleCandidates = candidatesQ.data?.candidates ?? [];
+  const counts = useMemo<Record<EdgeCandidateState, number>>(() => {
+    const src = candidatesQ.data?.counts ?? pool.counts ?? {};
+    return {
+      proposed: src.proposed ?? 0,
+      shadow: src.shadow ?? 0,
+      active: src.active ?? 0,
+      quarantined: src.quarantined ?? 0,
+      retired: src.retired ?? 0,
     };
-    for (const c of candidates) {
-      if (c.state in map) map[c.state]++;
+  }, [candidatesQ.data?.counts, pool.counts]);
+  const totalCandidatesCount = candidatesQ.data?.total ?? pool.candidate_count ?? 0;
+  const filteredTotal =
+    candidatesQ.data?.filtered_total ?? (stateFilter === "all" ? totalCandidatesCount : counts[stateFilter]);
+  const retireWarnCount = pool.recommend_retire_count ?? 0;
+
+  useEffect(() => {
+    if (!candidatesQ.isSuccess || page === 0) return;
+    if (page * pageSize >= filteredTotal) {
+      setPage(Math.max(0, Math.ceil(filteredTotal / pageSize) - 1));
     }
-    return map;
-  }, [candidates]);
-  const retireWarnCount = candidates.filter((c) => c.recommend_retire && c.state !== "retired").length;
-  const visibleCandidates = stateFilter === "all" ? candidates : candidates.filter((c) => c.state === stateFilter);
+  }, [candidatesQ.isSuccess, filteredTotal, page, pageSize]);
 
   const probeNode =
     nodes.find((n) => n.id === selectedNodeId && n.enabled) ??
     nodes.find((n) => n.enabled) ??
     null;
 
+  const probeCandidatesQ = useNodeEdgeCandidates(
+    probeNode?.id,
+    { has_probe: true, limit: 500, offset: 0 },
+    { enabled: Boolean(probeNode?.id) },
+  );
   const nodeCandidateByCode = useMemo(() => {
-    const map = new Map<string, NonNullable<NodeWithEdge["edge_candidates"]>[number]>();
-    for (const c of probeNode?.edge_candidates ?? []) {
+    const map = new Map<string, NonNullable<typeof probeCandidatesQ.data>["edge_candidates"][number]>();
+    for (const c of probeCandidatesQ.data?.edge_candidates ?? []) {
       map.set(c.code, c);
     }
     return map;
-  }, [probeNode]);
+  }, [probeCandidatesQ.data]);
+
+  const [poolStateLabel, poolStateTone, poolStateReason] = pool.object_state
+    ? objectStatus(pool.object_state)
+    : [counts.active > 0 ? "正常" : "未知", counts.active > 0 ? "ok" : "unknown", ""] as const;
+  const poolBadgeTone: "ok" | "warn" | "bad" | "neutral" =
+    poolStateTone === "ok"
+      ? "ok"
+      : poolStateTone === "bad"
+        ? "bad"
+        : poolStateTone === "warn"
+          ? "warn"
+          : "neutral";
 
   const handleTransition = async (cand: EdgeCandidateDTO, toState: EdgeCandidateState) => {
     if (toState === "retired") {
@@ -579,6 +635,7 @@ function EdgePoolCard({
         } catch (err) {
           if (err instanceof ApiError && err.code === "edge_pool_conflict") {
             onReload();
+            void client.invalidateQueries({ queryKey: ["edge-pool-candidates", pool.id] });
           }
           throw err;
         }
@@ -644,6 +701,7 @@ function EdgePoolCard({
       { fail: `候选「${formatEdgeCandidateLabel(cand, masked)}」实测失败` },
     );
     await client.invalidateQueries({ queryKey: ["nodes"] });
+    await client.invalidateQueries({ queryKey: ["node-edge-candidates", probeNode.id] });
   };
 
   return (
@@ -653,8 +711,8 @@ function EdgePoolCard({
         <span className="inline-flex flex-wrap items-center gap-2">
           <span>{pool.name}</span>
           <Badge variant="tag" className="tabular-nums">v{pool.revision}</Badge>
-          <Badge variant="soft" tone={counts.active > 0 ? "ok" : "neutral"} className="tabular-nums">
-            启用 {counts.active} / {candidates.length}
+          <Badge variant="soft" tone={poolBadgeTone} className="tabular-nums">
+            启用 {counts.active} / {totalCandidatesCount}
           </Badge>
           {counts.shadow > 0 && (
             <Badge variant="soft" tone="info" className="tabular-nums">
@@ -746,6 +804,11 @@ function EdgePoolCard({
         </ActionGroup>
       }
     >
+      {pool.object_state && (pool.object_state.status === "failed" || pool.object_state.status === "warning") && (
+        <Notice tone={pool.object_state.status === "failed" ? "bad" : "warn"}>
+          {poolStateLabel}：{poolStateReason}
+        </Notice>
+      )}
       {retireWarnCount > 0 && (
         <Notice tone="warn">
           该优选池中有 {retireWarnCount} 条候选累计隔离次数已达阈值（≥3 次），系统建议评估后将其退役。
@@ -763,8 +826,10 @@ function EdgePoolCard({
           onFinish={() => {
             void Promise.all([
               client.invalidateQueries({ queryKey: ["edge-pools"] }),
+              client.invalidateQueries({ queryKey: ["edge-pool-candidates", pool.id] }),
               client.invalidateQueries({ queryKey: ["edge-scores", pool.id] }),
               client.invalidateQueries({ queryKey: ["nodes"] }),
+              ...(probeNode ? [client.invalidateQueries({ queryKey: ["node-edge-candidates", probeNode.id] })] : []),
             ]);
             onReload();
           }}
@@ -773,7 +838,7 @@ function EdgePoolCard({
 
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList aria-label={`${pool.name} 管理标签`}>
-          <TabsTab value="candidates">候选地址（{candidates.length}）</TabsTab>
+          <TabsTab value="candidates">候选地址（{totalCandidatesCount}）</TabsTab>
           <TabsTab value="feeds">外部优选源</TabsTab>
         </TabsList>
 
@@ -783,9 +848,12 @@ function EdgePoolCard({
               aria-label="按候选状态筛选"
               size="sm"
               value={stateFilter}
-              onValueChange={(v) => setStateFilter(v as "all" | EdgeCandidateState)}
+              onValueChange={(v) => {
+                setStateFilter(v as "all" | EdgeCandidateState);
+                setPage(0);
+              }}
               options={[
-                ["all", `全部 ${candidates.length}`],
+                ["all", `全部 ${totalCandidatesCount}`],
                 ["active", `启用 ${counts.active}`],
                 ["shadow", `灰度 ${counts.shadow}`],
                 ["proposed", `待验证 ${counts.proposed}`],
@@ -793,31 +861,65 @@ function EdgePoolCard({
                 ["retired", `退役 ${counts.retired}`],
               ]}
             />
-            {nodes.length > 1 && probeNode && (
-              <div className="flex items-center gap-2">
-                <small className="text-[var(--weir-ink-3)]">实测节点：</small>
-                <div className="w-[181px] max-w-full">
-                  <Select value={String(probeNode.id)} onValueChange={(v) => setSelectedNodeId(Number(v))}>
-                    <SelectTrigger aria-label={`选择 ${pool.name} 实测节点`}>
-                      <SelectValue>{maskSensitiveText(probeNode.name, masked)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {nodes.map((n) => (
-                        <SelectItem key={n.id} value={String(n.id)} disabled={!n.enabled}>
-                          {maskSensitiveText(n.name, masked)}{n.enabled ? "" : "（已停用）"}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+            <div className="flex flex-wrap items-center gap-3">
+              {filteredTotal > pageSize && (
+                <div className="flex items-center gap-2 text-fine text-[var(--weir-ink-3)] tabular-nums">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={page === 0 || candidatesQ.isFetching}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  >
+                    上一页
+                  </Button>
+                  <span>
+                    第 {page + 1} / {Math.max(1, Math.ceil(filteredTotal / pageSize))} 页（共 {filteredTotal} 条）
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={(page + 1) * pageSize >= filteredTotal || candidatesQ.isFetching}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    下一页
+                  </Button>
                 </div>
-              </div>
-            )}
+              )}
+              {nodes.length > 1 && probeNode && (
+                <div className="flex items-center gap-2">
+                  <small className="text-[var(--weir-ink-3)]">实测节点：</small>
+                  <div className="w-[181px] max-w-full">
+                    <Select value={String(probeNode.id)} onValueChange={(v) => setSelectedNodeId(Number(v))}>
+                      <SelectTrigger aria-label={`选择 ${pool.name} 实测节点`}>
+                        <SelectValue>{maskSensitiveText(probeNode.name, masked)}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {nodes.map((n) => (
+                          <SelectItem key={n.id} value={String(n.id)} disabled={!n.enabled}>
+                            {maskSensitiveText(n.name, masked)}{n.enabled ? "" : "（已停用）"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          {visibleCandidates.length === 0 ? (
+          {candidatesQ.isPending || candidatesQ.error ? (
             <State
-              empty={candidates.length === 0 ? "当前优选池尚无候选地址" : "当前筛选状态下没有候选地址"}
-              detail={candidates.length === 0 ? "点击右上角「添加候选」录入公网 IP 或域名。" : undefined}
+              loading={candidatesQ.isPending}
+              error={candidatesQ.error}
+              onRetry={() => void candidatesQ.refetch()}
+              skeleton={<SkeletonList rows={3} />}
+            />
+          ) : visibleCandidates.length === 0 ? (
+            <State
+              empty={totalCandidatesCount === 0 ? "当前优选池尚无候选地址" : "当前筛选状态下没有候选地址"}
+              detail={totalCandidatesCount === 0 ? "点击右上角「添加候选」录入公网 IP 或域名。" : undefined}
             />
           ) : (
             <InsetRows className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] px-[var(--weir-space-3)]">
@@ -991,6 +1093,7 @@ function EdgePoolCard({
           imported={() => {
             void Promise.all([
               client.invalidateQueries({ queryKey: ["edge-pools"] }),
+              client.invalidateQueries({ queryKey: ["edge-pool-candidates", pool.id] }),
               client.invalidateQueries({ queryKey: ["nodes"] }),
             ]);
             onReload();
@@ -1037,12 +1140,15 @@ function EdgePoolScoreMatrix({
       if (effectiveNodeId) qs.set("node_id", effectiveNodeId);
       if (filterBucket.trim()) qs.set("bucket_id", filterBucket.trim());
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
-      const res = (await api(`/admin/edge-pools/${pool.id}/scores${suffix}`)) as { scores?: EdgeScoreRow[] | null };
-      return res.scores ?? [];
+      const res = (await api(`/admin/edge-pools/${pool.id}/scores${suffix}`)) as {
+        scores?: EdgeScoreRow[] | null;
+        candidates?: EdgeScoreCandidate[] | null;
+      };
+      return { scores: res.scores ?? [], candidates: res.candidates ?? [] };
     },
   });
 
-  const rows = scoresQ.data ?? [];
+  const rows = scoresQ.data?.scores ?? [];
   const buckets = useMemo(() => {
     const set = new Set<string>();
     for (const r of rows) {
@@ -1064,7 +1170,7 @@ function EdgePoolScoreMatrix({
     return map;
   }, [rows]);
 
-  const candidates = pool.candidates ?? [];
+  const candidates = scoresQ.data?.candidates ?? [];
 
   if (nodes.length === 0) {
     return (
@@ -1558,6 +1664,7 @@ function EdgeCandidateDialog({
       onSuccess: async () => {
         await Promise.all([
           client.invalidateQueries({ queryKey: ["edge-pools"] }),
+          client.invalidateQueries({ queryKey: ["edge-pool-candidates", pool.id] }),
           client.invalidateQueries({ queryKey: ["nodes"] }),
           client.invalidateQueries({ queryKey: ["edge-scores", pool.id] }),
         ]);
@@ -1744,7 +1851,7 @@ function EdgePoolDeleteDialog({
           </div>
         ) : (
           <Notice tone="info">
-            当前没有节点引用优选池「{pool.name}」（包含 {preview.data?.candidate_count ?? pool.candidates?.length ?? pool.candidate_count ?? 0} 条候选{(preview.data?.feed_count ?? 0) > 0 ? `及 ${preview.data!.feed_count} 个优选源` : ""}），确认后将一并删除且不可恢复。
+            当前没有节点引用优选池「{pool.name}」（包含 {preview.data?.candidate_count ?? pool.candidate_count ?? 0} 条候选{(preview.data?.feed_count ?? 0) > 0 ? `及 ${preview.data!.feed_count} 个优选源` : ""}），确认后将一并删除且不可恢复。
           </Notice>
         )}
 

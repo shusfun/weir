@@ -25,13 +25,10 @@ import (
 
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernelconf/model"
-	"github.com/shusfun/weir/internal/netbucket"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
-	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
-	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
@@ -90,6 +87,7 @@ func (s *Server) nodeRoutes(admin *gin.RouterGroup) {
 	admin.GET("/nodes", s.listNodes)
 	admin.POST("/nodes", s.asJob("新建节点", "已取消，节点没有建出来", s.createNode))
 	admin.GET("/nodes/:id", s.getNode)
+	admin.GET("/nodes/:id/edge-candidates", s.listNodeEdgeCandidates)
 	admin.PATCH("/nodes/:id", s.updateNode)
 	admin.DELETE("/nodes/:id", s.deleteNode)
 	admin.POST("/nodes/:id/probe-credential", s.rotateNodeProbe)
@@ -713,39 +711,19 @@ func (r nodeViewReader) edgePool(n *ent.Node) (*ent.EdgePool, error) {
 	return nil, nil
 }
 
-func (r nodeViewReader) edgeCandidates(poolID int) ([]*ent.EdgeCandidate, error) {
+func (r nodeViewReader) edgeCandidateSummary(poolID int) (edgeCandidateSummary, bool) {
 	if poolID <= 0 {
-		return nil, nil
+		return newEdgeCandidateSummary(), false
 	}
 	if r.snapshot != nil {
-		return r.snapshot.candidates[poolID], nil
+		sum, ok := r.snapshot.edgeSummaries[poolID]
+		return sum, ok
 	}
-	return r.server.nodeEdgeCandidates(r.ctx, poolID)
-}
-
-func (r nodeViewReader) edgeScores(nodeID int) map[string]*ent.EdgeScore {
-	if r.snapshot != nil {
-		return r.snapshot.edgeScores[nodeID]
-	}
-	nowUTC := r.now.UTC()
-	if nowUTC.IsZero() {
-		nowUTC = time.Now().UTC()
-	}
-	rows, err := r.server.Store.Ent.EdgeScore.Query().
-		Where(
-			edgescore.NodeIDEQ(nodeID),
-			edgescore.BucketIDEQ(netbucket.BucketGlobal),
-			edgescore.ComputedAtGTE(nowUTC.Add(-edgeScoreMaxAge)),
-		).
-		All(r.ctx)
+	sum, err := r.server.readEdgeCandidateSummary(r.ctx, poolID)
 	if err != nil {
-		return nil
+		return newEdgeCandidateSummary(), false
 	}
-	out := make(map[string]*ent.EdgeScore, len(rows))
-	for _, sc := range rows {
-		out[sc.CandidateCode] = sc
-	}
-	return out
+	return sum, true
 }
 
 func (r nodeViewReader) subscriptionCoverage(n *ent.Node) gin.H {
@@ -797,15 +775,9 @@ func (r nodeViewReader) subscriptionCoverage(n *ent.Node) gin.H {
 	}
 	activeCands, shadowCands := 0, 0
 	if hasNodeEdgePool(n) && n.EdgePoolID != nil {
-		if cands, err := r.edgeCandidates(*n.EdgePoolID); err == nil {
-			for _, c := range cands {
-				switch c.State {
-				case edgecandidate.StateActive:
-					activeCands++
-				case edgecandidate.StateShadow:
-					shadowCands++
-				}
-			}
+		if sum, ok := r.edgeCandidateSummary(*n.EdgePoolID); ok {
+			activeCands = sum.ActiveCount
+			shadowCands = sum.ShadowCount
 		}
 	}
 	return gin.H{
@@ -840,8 +812,7 @@ type nodeViewSnapshot struct {
 	uotCaps          map[int]nodeUoTCapability
 	credentials      nodeCredentials
 	pools            map[int]*ent.EdgePool
-	candidates       map[int][]*ent.EdgeCandidate
-	edgeScores       map[int]map[string]*ent.EdgeScore
+	edgeSummaries    map[int]edgeCandidateSummary
 	coverageUsers    []*ent.User
 	coverageLinks    []*ent.Link
 	coverageLoaded   bool
@@ -931,7 +902,7 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 		routesByGate:     map[int][]*ent.Route{}, uot: map[string]*uotEndpoint{}, uotCaps: map[int]nodeUoTCapability{},
 		exitBaseCache: map[int]gin.H{}, exitPlaces: map[int]geoPlace{}, geoCache: map[string]geoPlace{}, sourceConfigs: map[[2]int]nodeFingerprint{},
 	}
-	var nodeIDs, rootExitIDs, relayGateIDs, edgeNodeIDs []int
+	var nodeIDs, rootExitIDs, relayGateIDs []int
 	for _, n := range items {
 		nodeIDs = append(nodeIDs, n.ID)
 		rootExitIDs = append(rootExitIDs, n.ExitID)
@@ -1021,20 +992,11 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 	if err != nil {
 		return nil, fmt.Errorf("优选入口池: %w", err)
 	}
-	d.candidates, err = s.readNodeEdgeCandidates(ctx, d.pools)
+	d.edgeSummaries, err = s.readNodeEdgeCandidateSummaries(ctx, d.pools)
 	if err != nil {
-		return nil, fmt.Errorf("优选候选: %w", err)
-	}
-	for _, n := range items {
-		if d.pools[edgeMembershipPoolID(n)] != nil {
-			edgeNodeIDs = append(edgeNodeIDs, n.ID)
-		}
+		return nil, fmt.Errorf("优选候选摘要: %w", err)
 	}
 	d.rates, d.rateErr = s.nodeRates(ctx, nodeIDs)
-	d.edgeScores, err = s.readNodeEdgeGlobalScores(ctx, edgeNodeIDs)
-	if err != nil {
-		return nil, fmt.Errorf("优选评分: %w", err)
-	}
 	if len(items) > 0 {
 		d.coverageUsers, err = db.User.Query().Where(user.EnabledEQ(true)).All(ctx)
 		if err != nil {
@@ -1311,11 +1273,6 @@ func (d *nodeViewSnapshot) observationKeys(items []*ent.Node, rootExitIDs []int)
 	addProbe := func(id, gid int) { keys[exitProbeKey(exitProbeLocationOwner(exitOwner(id), "gate", gid))] = true }
 	for _, n := range items {
 		keys[reachKey(n.ID)], keys[nodeTestKey(n.ID)] = true, true
-		if p := d.pools[edgeMembershipPoolID(n)]; p != nil {
-			for _, cand := range d.candidates[p.ID] {
-				keys[nodeEdgeTestKey(n.ID, cand.Code)] = true
-			}
-		}
 	}
 	for _, id := range rootExitIDs {
 		if e := d.exits[id]; e != nil && e.Kind == entexit.KindSource {
@@ -3013,7 +2970,7 @@ func removeNodeTx(ctx context.Context, tx *ent.Tx, n *ent.Node, chains []*ent.Ch
 	return tx.Node.DeleteOne(n).Exec(ctx)
 }
 
-// forgetNodeProbes 取消已删除节点的实测任务并清掉排队与结果。
+// forgetNodeProbes 取消已删除节点的实测任务并清掉排队、结果与观测冷却状态。
 func (s *Server) forgetNodeProbes(ctx context.Context, id int) error {
 	s.nodeProbes.Lock()
 	defer s.nodeProbes.Unlock()
@@ -3021,7 +2978,27 @@ func (s *Server) forgetNodeProbes(ctx context.Context, id int) error {
 		_ = s.jobs.Cancel(jobViewer{admin: true}, jobID)
 		delete(s.nodeProbes.jobs, id)
 	}
-	return errors.Join(s.Store.KV.Del(ctx, pendingNodeProbePrefix+itoa(id)), s.Store.KV.Del(ctx, nodeTestKey(id)))
+	sid := itoa(id)
+	exact := []string{
+		pendingNodeProbePrefix + sid,
+		nodeTestKey(id),
+		reachKey(id),
+		concurrencySnapshotKey("node", id),
+		aiOptimizationNodeCooldownPrefix + sid,
+		"observation-streak:node:" + sid,
+		"observation-rate:node:" + sid,
+	}
+	err := s.Store.KV.Del(ctx, exact...)
+	prefixes := []string{
+		nodeTestKey(id) + ":edge:",
+		"edge-probe-cd:" + sid + ":",
+		"observation-streak:node:" + sid + ":",
+		"observation-rate:node:" + sid + ":",
+	}
+	for _, prefix := range prefixes {
+		err = errors.Join(err, s.Store.KV.DelPrefix(ctx, prefix))
+	}
+	return err
 }
 
 // suitableTargets 取 REALITY 实测结果中合适的站点，按延迟从低到高。

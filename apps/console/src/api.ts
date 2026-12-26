@@ -792,6 +792,8 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   invalid_operation: "不支持的操作。",
   invalid_origin: "来源地址（Origin）格式无效。",
   invalid_page_size: "每页数量参数无效。",
+  invalid_limit: "每页数量须在 1 至 500 之间。",
+  invalid_offset: "分页位置参数无效。",
   invalid_range: "时间范围参数无效。",
   invalid_refresh_hours: "刷新间隔小时数超出允许范围。",
   invalid_region_overrides: "地区分组覆写规则格式无效。",
@@ -823,6 +825,7 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   list_candidates_failed: "读取优选候选列表失败，请稍后重试。",
   list_edge_feeds_failed: "读取优选源列表失败，请稍后重试。",
   list_edge_pools_failed: "读取优选池列表失败，请稍后重试。",
+  list_node_edge_candidates_failed: "读取节点的优选候选失败，请稍后重试。",
   list_edge_scores_failed: "读取优选评分列表失败，请稍后重试。",
   local_gate_identity_conflict: "本机执行端身份标识冲突，请核对当前设备记录。",
   method_not_allowed: "不支持的请求方法。",
@@ -864,6 +867,28 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   query_failed: "读取数据失败，请稍后重试。",
   query_timeout: "查询超时，请缩小查询范围或稍后重试。",
   rate_limit_unavailable: "限速服务暂不可用，请稍后重试。",
+  release_address_private: "发布源地址指向非公网地址，已被安全策略拒绝，请检查代理或镜像配置。",
+  release_asset_invalid: "发布资源信息校验未通过，已拒绝使用该响应，请稍后检查上游发布数据。",
+  release_connection_failed: "连接发布源失败，请检查 VPS 网络连通性后重试。",
+  release_digest_invalid: "发布资源校验和格式无效，已拒绝使用该响应。",
+  release_dns_failed: "无法解析发布源域名，请检查 VPS DNS 设置后重试。",
+  release_http_rejected: "发布源拒绝了本次请求，这不是临时网络故障，请检查上游状态或访问限制。",
+  release_http_server_error: "发布源服务异常（HTTP 5xx），请稍后重试。",
+  release_http_unauthorized: "发布源鉴权失败（HTTP 401），请检查访问凭证配置。",
+  release_latest_invalid: "最新发布信息无效（可能为草稿或预发布），已拒绝使用。",
+  release_not_found: "未找到对应的发布仓库或版本标签，请核对上游仓库地址。",
+  release_query_failed: "查询发布版本失败，请稍后重试。",
+  release_query_invalid: "发布查询参数无效，请检查请求参数或更新 Weir。",
+  release_rate_limited: "GitHub API 触发限流，请稍后再试。",
+  release_read_failed: "读取发布源响应中断，请稍后重试。",
+  release_redirect_rejected: "发布源重定向目标被拒绝，请检查代理或镜像配置。",
+  release_response_invalid: "发布源返回的数据格式无效，这不是临时网络故障，请检查代理/镜像或更新 Weir。",
+  release_response_too_large: "发布源响应超出大小限制，这不是临时网络故障，不会自动重试；请减少单页拉取数量或更新 Weir。",
+  release_result_invalid: "发布结果校验未通过，请检查上游发布数据或更新 Weir。",
+  release_result_ownership_invalid: "发布结果归属校验未通过，已拒绝使用该响应。",
+  release_result_too_large: "发布结果超出大小限制，这不是临时网络故障，不会自动重试；请更新 Weir 或手动指定版本。",
+  release_timeout: "请求发布源超时，请稍后重试。",
+  release_tls_failed: "发布源 TLS 校验失败，请检查 VPS 时间与证书链。",
   relay_node_no_public_probe: "中转节点不开放公网探测。",
   reset_failed: "重置失败，请稍后重试。",
   resource_not_found: "未找到对应的资源。",
@@ -887,9 +912,11 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   sync_edge_feed_failed: "同步优选源失败，请检查源地址与网络状态。",
   system_exit: "系统内置出口不可删除或修改。",
   task_activity_unavailable: "无法读取任务活动记录，请稍后重试。",
+  task_cancelled: "查询任务已取消。",
   task_not_cancellable: "该任务当前状态不支持取消。",
   task_not_found: "未找到对应的任务记录。",
   task_statistics_unavailable: "无法读取任务统计信息，请稍后重试。",
+  task_timeout: "任务执行超时，请稍后重试。",
   tasks_unavailable: "任务记录暂不可用，请稍后重试。",
   totp_disabled: "当前账号尚未启用两步验证。",
   transition_candidate_failed: "更新优选候选状态失败，请稍后重试。",
@@ -933,7 +960,15 @@ export function isConflict(e: unknown) {
 }
 
 export function isTransient(e: unknown) {
-  return e instanceof ApiError && (e.status === 502 || e.status === 503 || e.status === 0) || e instanceof TypeError || e instanceof DOMException && (e.name === "NetworkError" || e.name === "AbortError");
+  if (e instanceof ApiError) {
+    if (e.extra?.retryable === false) return false;
+    if (e.status === 0) return true;
+    if (e.status === 502 || e.status === 503) {
+      return e.code === "upstream_unavailable" || e.extra?.retryable === true;
+    }
+    return false;
+  }
+  return e instanceof TypeError || e instanceof DOMException && (e.name === "NetworkError" || e.name === "AbortError");
 }
 
 // 表单错误：错误码能对应到字段的标在该字段下方（<Form errors> 按 name 分发），其余显示在表单底部。
@@ -1008,7 +1043,7 @@ function isAuthBypassPath(path: string): boolean {
 }
 
 export function errorFrom(path: string, status: number, data: any): ApiError {
-  if (status >= 500 && (!data?.error?.code || data.error.code === "upstream_unavailable")) return new ApiError(upstreamMessage(status), "upstream_unavailable", status);
+  if (status >= 500 && (!data?.error?.code || (data.error.code === "upstream_unavailable" && !data?.error?.detail))) return new ApiError(upstreamMessage(status), "upstream_unavailable", status);
   const code = String(data?.error?.code ?? "http_" + status);
   const base = errorMessage(code);
   const message = joinMessage(base, data?.error?.detail ? String(data.error.detail) : "");

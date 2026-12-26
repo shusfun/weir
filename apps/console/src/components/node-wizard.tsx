@@ -995,8 +995,8 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
                         </SelectTrigger>
                         <SelectContent>
                           {poolList.map((p) => {
-                            const activeCount = p.active_count ?? (p.candidates ?? []).filter((c) => c.state === "active").length;
-                            const totalCount = p.candidate_count ?? (p.candidates ?? []).length;
+                            const activeCount = p.active_count ?? p.counts?.active ?? 0;
+                            const totalCount = p.candidate_count ?? 0;
                             return (
                               <SelectItem key={p.id} value={String(p.id)}>
                                 {p.name}（{activeCount}/{totalCount} 条启用）

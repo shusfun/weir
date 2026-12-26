@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"runtime"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/buildinfo"
+	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/layahost"
@@ -23,6 +25,7 @@ import (
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/laya"
 )
 
@@ -237,12 +240,99 @@ func (s *Server) listNotices(c *gin.Context) {
 }
 
 type recommendationSnapshot struct {
-	Rec       Recommendation `json:"rec"`
-	CheckedAt time.Time      `json:"checked_at"`
-	Error     string         `json:"error,omitempty"`
+	Rec          Recommendation `json:"rec"`
+	CheckedAt    time.Time      `json:"checked_at"`
+	Error        string         `json:"error,omitempty"`
+	Code         string         `json:"code,omitempty"`
+	NonRetryable bool           `json:"non_retryable,omitempty"`
 }
 
-const recommendationInterval = 30 * time.Minute
+const (
+	recommendationInterval   = 30 * time.Minute
+	retryableRecommendErrTTL = 10 * time.Minute
+	nonRetryableRecommendTTL = 6 * time.Hour
+)
+
+// recommendErrTTL 决定查询失败后多久再查：暂态错误与「还没有能执行查询的 VPS」都短（接入 VPS 后很快恢复），
+// 其余确定性错误（响应超限、格式无效等）长，避免后台空转。
+func recommendErrTTL(code string, retryable bool) time.Duration {
+	if retryable || code == "no_capable_gate" {
+		return retryableRecommendErrTTL
+	}
+	return nonRetryableRecommendTTL
+}
+
+// releaseErrDetail 给出错误详情；底层错误只是错误码本身时不重复，控制台按错误码显示中文说明即可。
+func releaseErrDetail(prefix string, err error, code string) string {
+	msg := redact(err.Error())
+	if msg == code {
+		return ""
+	}
+	return prefix + msg
+}
+
+type recommendedErrorCache struct {
+	Message   string `json:"message"`
+	Code      string `json:"code"`
+	Retryable bool   `json:"retryable"`
+}
+
+type cachedReleaseError struct {
+	message   string
+	code      string
+	retryable bool
+}
+
+func (e cachedReleaseError) Error() string { return e.message }
+
+// classifyReleaseErr 将上游版本查询错误归一到固定错误码与可重试标记，
+// 使确定性错误（响应超限、格式无效、未找到等）不会再被当成暂态故障无限重试。
+func classifyReleaseErr(err error) (code string, retryable bool) {
+	if err == nil {
+		return "upstream_unavailable", true
+	}
+	var cached cachedReleaseError
+	if errors.As(err, &cached) {
+		if cached.code == "" {
+			return "upstream_unavailable", cached.retryable
+		}
+		return cached.code, cached.retryable
+	}
+	var taskErr *contracts.TaskError
+	if errors.As(err, &taskErr) && taskErr.Code != "" {
+		return taskErr.Code, taskErr.Retryable
+	}
+	switch {
+	case errors.Is(err, errNoWorker):
+		return "no_capable_gate", false
+	case errors.Is(err, ghrelease.ErrResponseTooLarge):
+		return "release_response_too_large", false
+	case errors.Is(err, ghrelease.ErrResponseInvalid):
+		return "release_response_invalid", false
+	case errors.Is(err, ghrelease.ErrNotFound):
+		return "release_not_found", false
+	case errors.Is(err, ghrelease.ErrRateLimited):
+		return "release_rate_limited", true
+	case errors.Is(err, ghrelease.ErrReadFailed):
+		return "release_read_failed", true
+	case errors.Is(err, context.DeadlineExceeded):
+		return "release_timeout", true
+	case errors.Is(err, context.Canceled):
+		return "task_cancelled", false
+	}
+	var statusErr ghrelease.StatusError
+	if errors.As(err, &statusErr) {
+		switch {
+		case statusErr.Code == 401:
+			return "release_http_unauthorized", false
+		case statusErr.Code >= 500 && statusErr.Code <= 599:
+			return "release_http_server_error", true
+		default:
+			return "release_http_rejected", false
+		}
+	}
+	return "upstream_unavailable", true
+}
 
 type recommendationRuntime struct {
 	mu             sync.Mutex
@@ -314,6 +404,10 @@ func (s *Server) triggerRecommendation(kernel string) {
 		state.mu.Unlock()
 		return
 	}
+	if snap, has := state.snapshots[kernel]; has && snap.NonRetryable && time.Since(snap.CheckedAt) < recommendErrTTL(snap.Code, false) {
+		state.mu.Unlock()
+		return
+	}
 	state.running[kernel] = true
 	parent := state.lifetime
 	state.mu.Unlock()
@@ -345,8 +439,11 @@ func (s *Server) triggerRecommendation(kernel string) {
 		snap := recommendationSnapshot{Rec: rec, CheckedAt: time.Now().UTC()}
 		state.mu.Lock()
 		if err != nil {
+			code, retryable := classifyReleaseErr(err)
 			snap.Rec = state.snapshots[kernel].Rec
 			snap.Error = redact(err.Error())
+			snap.Code = code
+			snap.NonRetryable = !retryable
 		}
 		state.snapshots[kernel] = snap
 		state.mu.Unlock()
@@ -362,13 +459,19 @@ func (s *Server) readRecommendation(kernel string) (Recommendation, error) {
 	state.mu.Lock()
 	snap, available := state.snapshots[kernel]
 	state.mu.Unlock()
-	if !available || time.Since(snap.CheckedAt) >= recommendationInterval {
+	due := !available ||
+		(!snap.NonRetryable && time.Since(snap.CheckedAt) >= recommendationInterval) ||
+		(snap.NonRetryable && time.Since(snap.CheckedAt) >= recommendErrTTL(snap.Code, false))
+	if due {
 		s.triggerRecommendation(kernel)
 	}
 	if !available {
 		return Recommendation{}, errChecking
 	}
 	if snap.Error != "" {
+		if snap.NonRetryable {
+			return snap.Rec, cachedReleaseError{message: snap.Error, code: snap.Code, retryable: false}
+		}
 		return snap.Rec, errors.New(snap.Error)
 	}
 	return snap.Rec, nil
@@ -438,9 +541,13 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		// 有默认版本、推荐版本更新时提示一条（升级会切换 VPS 上的内核，只建议、不自动做）
 		if cur := defaults[kernel]; cur != "" {
 			rec, err := s.readRecommendation(kernel)
-			if err == nil && rec.Version != "" && kernels.CompareVersions(rec.Version, cur) > 0 {
-				out = append(out, Notice{ID: "kernel-update:" + kernel + ":" + rec.Version, Level: "info", Title: fmt.Sprintf("%s 建议更新到 %s", kernelTitle(kernel), rec.Version),
-					Detail: "当前默认 " + cur + "。" + rec.Reason + "。", Action: &NoticeAction{Kind: "open", Label: "去内核页", To: "/kernels"}})
+			if err == nil && rec.Version != "" {
+				if cmp, cmpErr := kernels.CompareVersionsStrict(rec.Version, cur); cmpErr != nil {
+					slog.WarnContext(ctx, "skipping kernel update notice with invalid version", "kernel", kernel, "recommended", rec.Version, "current", cur, "err", cmpErr)
+				} else if cmp > 0 {
+					out = append(out, Notice{ID: "kernel-update:" + kernel + ":" + rec.Version, Level: "info", Title: fmt.Sprintf("%s 建议更新到 %s", kernelTitle(kernel), rec.Version),
+						Detail: "当前默认 " + cur + "。" + rec.Reason + "。", Action: &NoticeAction{Kind: "open", Label: "去内核页", To: "/kernels"}})
+				}
 			}
 		}
 		if kernel == "mihomo" {
@@ -690,12 +797,17 @@ func (s *Server) recommended(ctx context.Context, kernel string) (Recommendation
 			return r, nil
 		}
 	}
-	if msg, ok, _ := s.Store.KV.Get(ctx, key+":error"); ok {
-		return Recommendation{}, errors.New(msg)
+	if raw, ok, _ := s.Store.KV.Get(ctx, key+":error"); ok {
+		var cached recommendedErrorCache
+		if json.Unmarshal([]byte(raw), &cached) == nil && cached.Message != "" {
+			return Recommendation{}, cachedReleaseError{message: cached.Message, code: cached.Code, retryable: cached.Retryable}
+		}
 	}
 	list, err := s.fetcher().Releases(ctx, kernel)
 	if err != nil {
-		_ = s.Store.KV.Set(ctx, key+":error", err.Error(), 10*time.Minute)
+		code, retryable := classifyReleaseErr(err)
+		entry, _ := json.Marshal(recommendedErrorCache{Message: redact(err.Error()), Code: code, Retryable: retryable})
+		_ = s.Store.KV.Set(ctx, key+":error", string(entry), recommendErrTTL(code, retryable))
 		return Recommendation{}, err
 	}
 	d := s.drivers(ctx)
@@ -796,7 +908,8 @@ func (s *Server) recommendedHandler(c *gin.Context) {
 	rec, err := s.recommended(c.Request.Context(), kernel)
 	if err != nil {
 		_ = c.Error(err)
-		failDetail(c, 502, "upstream_unavailable", "无法读取上游版本："+redact(err.Error()), nil)
+		code, retryable := classifyReleaseErr(err)
+		failDetail(c, 502, code, releaseErrDetail("无法读取上游版本：", err, code), gin.H{"retryable": retryable})
 		return
 	}
 	ctx := c.Request.Context()
@@ -810,6 +923,14 @@ func (s *Server) recommendedHandler(c *gin.Context) {
 			cached = false
 		}
 	}
+	update := false
+	if base != "" && rec.Version != "" {
+		if cmp, cmpErr := kernels.CompareVersionsStrict(rec.Version, base); cmpErr != nil {
+			slog.WarnContext(ctx, "invalid version comparing kernel recommendation", "kernel", kernel, "recommended", rec.Version, "current", base, "err", cmpErr)
+		} else {
+			update = cmp > 0
+		}
+	}
 	c.JSON(200, gin.H{"recommended": rec, "arch": runtime.GOARCH, "current": base, "cached": cached,
-		"update": base != "" && rec.Version != "" && kernels.CompareVersions(rec.Version, base) > 0})
+		"update": update})
 }

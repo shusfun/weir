@@ -137,6 +137,7 @@ export function EdgeFeedsTabPanel({
     await Promise.all([
       client.invalidateQueries({ queryKey: ["edge-feeds", poolId] }),
       client.invalidateQueries({ queryKey: ["edge-pools"] }),
+      client.invalidateQueries({ queryKey: ["edge-pool-candidates", poolId] }),
     ]);
     onPoolChanged();
   };

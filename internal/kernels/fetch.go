@@ -20,12 +20,18 @@ import (
 	"github.com/shusfun/weir/internal/netbudget"
 )
 
-const maxDownload = 200 << 20
+const (
+	maxDownload      = 200 << 20
+	releaseListLimit = 20
+)
 
 // source 描述一个内核在 GitHub 上的发布方式。
+// perPage / maxPages 按各仓库单条 release 的 JSON 体积限制单页大小，避免触发 Gate 的响应体上限。
 type source struct {
 	repo      string
 	tagPrefix string
+	perPage   int
+	maxPages  int
 	asset     func(version, arch string) string
 	extract   func(archive []byte, version, arch string) ([]byte, error)
 }
@@ -38,9 +44,11 @@ func xrayAsset(_, arch string) string {
 }
 
 var sources = map[string]source{
-	"xray":   {repo: "XTLS/Xray-core", tagPrefix: "v", asset: xrayAsset, extract: func(a []byte, _, _ string) ([]byte, error) { return fromZip(a, "xray") }},
-	"mihomo": {repo: "MetaCubeX/mihomo", tagPrefix: "v", asset: func(v, arch string) string { return "mihomo-linux-" + arch + "-v" + v + ".gz" }, extract: func(a []byte, _, _ string) ([]byte, error) { return fromGzip(a) }},
-	"sing-box": {repo: "shusfun/weir", tagPrefix: "sing-box-v", asset: func(v, arch string) string { return "sing-box-" + v + "-linux-" + arch + ".tar.gz" }, extract: func(a []byte, v, arch string) ([]byte, error) {
+	"xray": {repo: "XTLS/Xray-core", tagPrefix: "v", perPage: 20, maxPages: 3, asset: xrayAsset, extract: func(a []byte, _, _ string) ([]byte, error) { return fromZip(a, "xray") }},
+	// mihomo 单条 Release 附带大量平台/变体资产，per_page=50 极易超过 Gate 的 8 MiB 上限；按 10 条分页保持单页有界。
+	"mihomo": {repo: "MetaCubeX/mihomo", tagPrefix: "v", perPage: 10, maxPages: 5, asset: func(v, arch string) string { return "mihomo-linux-" + arch + "-v" + v + ".gz" }, extract: func(a []byte, _, _ string) ([]byte, error) { return fromGzip(a) }},
+	// sing-box 与 Weir 程序发布在同一仓库，单条体积较小，按 25 条分页最多查 2 页（共 50 条）筛选 sing-box-v 前缀。
+	"sing-box": {repo: "shusfun/weir", tagPrefix: "sing-box-v", perPage: 25, maxPages: 2, asset: func(v, arch string) string { return "sing-box-" + v + "-linux-" + arch + ".tar.gz" }, extract: func(a []byte, v, arch string) ([]byte, error) {
 		return fromTarGz(a, "sing-box-"+v+"-linux-"+arch+"/sing-box")
 	}},
 }
@@ -124,27 +132,50 @@ func (f Fetcher) gh() ghrelease.Client {
 	return ghrelease.Client{Query: f.Query, HTTP: f.HTTP, API: f.API, Host: f.DownloadHost, Mirrors: f.Mirrors, Sources: f.Sources}
 }
 
+func (f Fetcher) listReleases(ctx context.Context, repo string, perPage, maxPages, want int, keep func(ghrelease.Release) bool) ([]ghrelease.Release, error) {
+	if perPage <= 0 {
+		perPage = 10
+	}
+	if maxPages <= 0 {
+		maxPages = 1
+	}
+	var out []ghrelease.Release
+	for page := 1; page <= maxPages; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batch, err := f.gh().ListPage(ctx, repo, perPage, page)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range batch {
+			if keep != nil && !keep(r) {
+				continue
+			}
+			out = append(out, r)
+			if want > 0 && len(out) >= want {
+				return out, nil
+			}
+		}
+		if len(batch) < perPage {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (f Fetcher) releases(ctx context.Context, kernel string) ([]ghrelease.Release, error) {
 	src, ok := sources[kernel]
 	if !ok {
 		return nil, fmt.Errorf("unknown kernel %q", kernel)
 	}
-	all, err := f.gh().List(ctx, src.repo, 50)
-	if err != nil {
-		return nil, err
-	}
-	var out []ghrelease.Release
-	for _, r := range all {
+	return f.listReleases(ctx, src.repo, src.perPage, src.maxPages, releaseListLimit, func(r ghrelease.Release) bool {
 		// sing-box 与 Weir 程序发布在同一仓库，只认 sing-box-v 前缀；其余仓库只认正式版。
-		if r.Draft || !strings.HasPrefix(r.Tag, src.tagPrefix) || src.tagPrefix == "v" && r.Prerelease {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out, nil
+		return !r.Draft && strings.HasPrefix(r.Tag, src.tagPrefix) && !(src.tagPrefix == "v" && r.Prerelease)
+	})
 }
 
-// Releases 列出上游正式版本（新到旧），附各架构下载量。
+// Releases 列出上游正式版本（新到旧，最多 20 个），附各架构下载量。
 func (f Fetcher) Releases(ctx context.Context, kernel string) ([]Release, error) {
 	rs, err := f.releases(ctx, kernel)
 	if err != nil {
@@ -152,11 +183,24 @@ func (f Fetcher) Releases(ctx context.Context, kernel string) ([]Release, error)
 	}
 	src := sources[kernel]
 	var stats map[string]ghrelease.Release
-	if sr, ok := statsRepo[kernel]; ok {
+	if sr, ok := statsRepo[kernel]; ok && len(rs) > 0 {
 		stats = map[string]ghrelease.Release{}
-		if list, err := f.gh().List(ctx, sr.repo, 50); err == nil {
+		needed := make(map[string]bool, len(rs))
+		for _, r := range rs {
+			needed[strings.TrimPrefix(r.Tag, src.tagPrefix)] = true
+		}
+		for page := 1; page <= 3 && len(needed) > 0; page++ {
+			list, err := f.gh().ListPage(ctx, sr.repo, 20, page)
+			if err != nil {
+				break
+			}
 			for _, r := range list {
-				stats[strings.TrimPrefix(r.Tag, "v")] = r
+				v := strings.TrimPrefix(r.Tag, "v")
+				stats[v] = r
+				delete(needed, v)
+			}
+			if len(list) < 20 {
+				break
 			}
 		}
 	}
@@ -192,7 +236,7 @@ func (f Fetcher) Fetch(ctx context.Context, kernel, version, arch string) (strin
 	if !ok {
 		return "", fmt.Errorf("unknown kernel %q", kernel)
 	}
-	if !safeVersion.MatchString(version) || !safeArch.MatchString(arch) {
+	if !validVersion(version) || !safeArch.MatchString(arch) {
 		return "", fmt.Errorf("invalid kernel reference %s %s %s", kernel, version, arch)
 	}
 	f.step("读取发布信息")

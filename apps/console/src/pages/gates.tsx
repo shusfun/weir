@@ -8,6 +8,7 @@ import { useLiveRefetch, useQuery } from "../lib/query";
 import {
   Badge,
   Button,
+  Collapsible,
   FolderGrid,
   FolderSlot,
   GlassFolder,
@@ -203,6 +204,8 @@ export function GatesPage() {
       },
       { replace: true },
     );
+
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   const refresh = () => Promise.all([gates.refetch(), nodes.refetch()]);
 
@@ -406,6 +409,7 @@ export function GatesPage() {
   const header = (
     <PageHeader
       size="hero"
+      className="max-sm:gap-[var(--weir-gap-9)]"
       title={
         gates.isPending ? (
           "正在加载 VPS"
@@ -565,73 +569,75 @@ export function GatesPage() {
           />
         );
       })()}
-      <MetricStrip
-        items={[
-          {
-            label: "在线 VPS",
-            value: (
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                className={metricActionClass}
-                onClick={() => jumpToGateFilter("online")}
-              >
-                {onlineCount} / {activeGates.length}
-              </Button>
-            ),
-          },
-          {
-            label: "VPS 需要注意",
-            value: (
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                className={metricActionClass}
-                onClick={() => jumpToGateFilter("attention")}
-              >
-                {attention}
-              </Button>
-            ),
-          },
-          {
-            label: "可用节点",
-            value: (
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                className={metricActionClass}
-                onClick={() => setView("nodes")}
-              >
-                {usableNodes} / {nodes.data.length}
-              </Button>
-            ),
-          },
-          { label: "24 小时内核启停", value: restarts24h },
-          {
-            label: "待确认草稿",
-            value: drafts.data ? (
-              drafts.data.length > 0 ? (
+      <div className="hidden sm:block">
+        <MetricStrip
+          items={[
+            {
+              label: "在线 VPS",
+              value: (
                 <Button
                   type="button"
                   variant="link"
                   size="sm"
                   className={metricActionClass}
-                  onClick={reopenDrafts}
+                  onClick={() => jumpToGateFilter("online")}
                 >
-                  {drafts.data.length}
+                  {onlineCount} / {activeGates.length}
                 </Button>
-              ) : (
-                0
-              )
-            ) : null,
-          },
-        ]}
-      />
+              ),
+            },
+            {
+              label: "VPS 需要注意",
+              value: (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className={metricActionClass}
+                  onClick={() => jumpToGateFilter("attention")}
+                >
+                  {attention}
+                </Button>
+              ),
+            },
+            {
+              label: "可用节点",
+              value: (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className={metricActionClass}
+                  onClick={() => setView("nodes")}
+                >
+                  {usableNodes} / {nodes.data.length}
+                </Button>
+              ),
+            },
+            { label: "24 小时内核启停", value: restarts24h },
+            {
+              label: "待确认草稿",
+              value: drafts.data ? (
+                drafts.data.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className={metricActionClass}
+                    onClick={reopenDrafts}
+                  >
+                    {drafts.data.length}
+                  </Button>
+                ) : (
+                  0
+                )
+              ) : null,
+            },
+          ]}
+        />
+      </div>
 
-      <div className="mt-[var(--weir-gap-25)] flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)] sm:mt-[var(--weir-gap-25)]">
         <Segmented
           aria-label="节点视图"
           value={view}
@@ -642,7 +648,7 @@ export function GatesPage() {
             ["routes", "服务端分流"],
           ]}
         />
-        <span className="text-meta text-[var(--weir-ink-3)]">
+        <span className="text-meta text-[var(--weir-ink-3)] max-sm:hidden">
           {view === "vps"
             ? "点开文件夹查看系统摘要并管理节点与流量额度，完整趋势在详情查看"
             : view === "nodes"
@@ -653,7 +659,7 @@ export function GatesPage() {
 
       {view === "vps" ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="hidden flex-wrap items-center justify-between gap-3 sm:flex">
             <Segmented
               aria-label="筛选 VPS 状态"
               size="sm"
@@ -676,6 +682,51 @@ export function GatesPage() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
+          </div>
+
+          <div className="sm:hidden">
+            <Collapsible
+              variant="section"
+              open={mobileToolsOpen}
+              onOpenChange={setMobileToolsOpen}
+              title={`统计与筛选${filter !== "all" || searchQuery.trim() ? "（已筛选）" : ""}`}
+              summary={`在线 ${onlineCount}/${activeGates.length} · 节点 ${usableNodes}/${nodes.data.length}${attention > 0 ? ` · 注意 ${attention}` : ""}`}
+            >
+              <div className="stack gap-[var(--weir-gap-13)] pt-[var(--weir-gap-5)]">
+                <MetricStrip
+                  items={[
+                    { label: "在线 VPS", value: `${onlineCount} / ${activeGates.length}` },
+                    { label: "需要注意", value: attention },
+                    { label: "可用节点", value: `${usableNodes} / ${nodes.data.length}` },
+                    { label: "24h 启停", value: restarts24h },
+                    { label: "待确认草稿", value: drafts.data ? drafts.data.length : null },
+                  ]}
+                />
+                <Segmented
+                  aria-label="筛选 VPS 状态（移动端）"
+                  size="sm"
+                  fullWidth="mobile"
+                  overflow="scroll"
+                  value={filter}
+                  onValueChange={setFilter}
+                  options={[
+                    ["all", `全部 ${activeGates.length}`],
+                    ["online", `在线 ${onlineCount}`],
+                    ["attention", `注意 ${attention}`],
+                    ["offline", `离线 ${offlineCount}`],
+                    ["expiring", `到期 ${expiringCount}`],
+                    ["traffic", `流量紧张 ${trafficTightCount}`],
+                  ]}
+                />
+                <SearchInput
+                  className="w-full"
+                  aria-label="搜索 VPS（移动端）"
+                  placeholder="搜索名称、地址或服务商…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+            </Collapsible>
           </div>
 
           {gateHealthQuery.isError && (

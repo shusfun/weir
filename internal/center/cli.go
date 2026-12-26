@@ -2,6 +2,7 @@ package center
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/shusfun/weir/internal/buildinfo"
+	"github.com/shusfun/weir/internal/gate"
 	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent/user"
@@ -26,6 +28,12 @@ import (
 
 // ServiceUnit 是中心的 systemd 单元名。
 const ServiceUnit = "weir-center.service"
+
+// GateServiceUnit 与 HelperServiceUnit 是 Gate 的 systemd 单元名。
+const (
+	GateServiceUnit   = "weir-gate.service"
+	HelperServiceUnit = "weir-helper.service"
+)
 
 // SelectCLIMode 决定无参数运行时做什么：systemd 下（INVOCATION_ID）必须后台服务。
 func SelectCLIMode() string {
@@ -338,11 +346,12 @@ func ResetAdminPassword(ctx context.Context, cfg Config, email, password string)
 }
 
 type operatorMenuOptions struct {
-	installer string
-	isRoot    func() bool
+	installer      string
+	isRoot         func() bool
+	gateConfigPath string
 }
 
-// RunOperatorMenu 是 root 在终端运行 weir 时的中文菜单。
+// RunOperatorMenu 是 root 在终端运行 weir 时的中心 / 单机中文菜单。
 func RunOperatorMenu(path string, in io.Reader, out io.Writer) error {
 	return runOperatorMenuWith(path, in, out, operatorMenuOptions{})
 }
@@ -354,11 +363,16 @@ func runOperatorMenuWith(path string, in io.Reader, out io.Writer, opts operator
 		if err != nil {
 			return err
 		}
+		role := selfupdate.LocalRole()
+		title := "Weir 中心"
+		if role == "standalone" {
+			title = "Weir 单机（中心 + 本机 Gate）"
+		}
 		state := "未初始化"
 		if cfg.Installed {
 			state = "已初始化（" + cfg.Store.Driver + "）"
 		}
-		fmt.Fprintf(out, "\nWeir 中心 %s · %s · 监听 %s\n", buildinfo.Version, state, cfg.Listen)
+		fmt.Fprintf(out, "\n%s %s · %s · 监听 %s\n", title, buildinfo.Version, state, cfg.Listen)
 		fmt.Fprintln(out, "  1) 服务状态   2) 启动   3) 停止   4) 重启")
 		if cfg.Installed {
 			fmt.Fprintln(out, "  5) 重设管理员密码")
@@ -377,7 +391,11 @@ func runOperatorMenuWith(path string, in io.Reader, out io.Writer, opts operator
 		case choice == "0":
 			return nil
 		case choice == "1":
-			systemctl(out, "status", "--no-pager", ServiceUnit)
+			if role == "standalone" {
+				systemctl(out, "status", "--no-pager", ServiceUnit, HelperServiceUnit)
+			} else {
+				systemctl(out, "status", "--no-pager", ServiceUnit)
+			}
 		case choice == "2", choice == "3", choice == "4":
 			action := map[string]string{"2": "start", "3": "stop", "4": "restart"}[choice]
 			if action != "start" {
@@ -416,7 +434,77 @@ func runOperatorMenuWith(path string, in io.Reader, out io.Writer, opts operator
 				return nil
 			}
 		case choice == "9":
-			if done, err := p.selfUpdate(); err != nil {
+			if done, err := p.selfUpdate("standalone", "center"); err != nil {
+				report(out, err, "")
+			} else if done {
+				return nil
+			}
+		default:
+			fmt.Fprintln(out, "无效选项。")
+		}
+	}
+}
+
+// RunGateMenu 是 root 在 Gate 子机终端运行 weir 时的中文菜单（不含中心专属命令）。
+func RunGateMenu(in io.Reader, out io.Writer) error {
+	return runGateMenuWith(in, out, operatorMenuOptions{})
+}
+
+func runGateMenuWith(in io.Reader, out io.Writer, opts operatorMenuOptions) error {
+	p := prompter{in: bufio.NewReader(in), out: out, readSecret: ReadSecret, installer: opts.installer, isRoot: opts.isRoot}
+	gateCfgPath := opts.gateConfigPath
+	if gateCfgPath == "" {
+		gateCfgPath = gate.DefaultPaths().Config
+	}
+	for {
+		state := "未配对"
+		if gcfg, err := gate.LoadConfig(gateCfgPath); err == nil {
+			state = "已配对中心 " + gcfg.Center
+		}
+		fmt.Fprintf(out, "\nWeir Gate %s · %s\n", buildinfo.Version, state)
+		fmt.Fprintln(out, "  1) 服务状态   2) 启动   3) 停止   4) 重启")
+		fmt.Fprintln(out, "  5) 查看日志   6) 重连中心")
+		fmt.Fprintln(out, "  7) 更新 / 切回版本   8) 卸载   0) 退出")
+		choice, err := p.ask("请选择", "")
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "0":
+			return nil
+		case "1":
+			systemctl(out, "status", "--no-pager", GateServiceUnit, HelperServiceUnit)
+		case "2":
+			systemctl(out, "start", HelperServiceUnit, GateServiceUnit)
+		case "3":
+			if answer, _ := p.ask("确认 stop？ [y/N]", "N"); !strings.EqualFold(answer, "y") {
+				continue
+			}
+			systemctl(out, "stop", GateServiceUnit, HelperServiceUnit)
+		case "4":
+			if answer, _ := p.ask("确认 restart？ [y/N]", "N"); !strings.EqualFold(answer, "y") {
+				continue
+			}
+			systemctl(out, "restart", HelperServiceUnit, GateServiceUnit)
+		case "5":
+			runOutput(out, "journalctl", "-u", "weir-gate", "-u", "weir-helper", "-n", "50", "--no-pager")
+		case "6":
+			if answer, _ := p.ask("确认重启 Gate Agent 以重连中心？ [y/N]", "N"); !strings.EqualFold(answer, "y") {
+				continue
+			}
+			systemctl(out, "restart", GateServiceUnit)
+			fmt.Fprintln(out, "如中心地址变化或设备已撤销，请执行：weir gate pair --center <中心地址> --token <配对凭证> --replace")
+		case "7":
+			if done, err := p.selfUpdate("gate"); err != nil {
+				report(out, err, "")
+			} else if done {
+				return nil
+			}
+		case "8":
+			if done, err := p.uninstall(); err != nil {
 				report(out, err, "")
 			} else if done {
 				return nil
@@ -472,37 +560,158 @@ func PrintSetupToken(out io.Writer, label, token string) {
 // defaultInstaller 是每次安装都会复制到本机的安装脚本；卸载只交给它做，菜单不另写一套。
 const defaultInstaller = "/usr/local/lib/weir/install.sh"
 
-// uninstall 确认后调用安装脚本卸载；默认保留配置与数据。返回 done=true 表示已卸载，菜单随即退出。
+type uninstallPlan struct {
+	Role     string
+	Program  []string
+	Services []string
+	Config   []string
+	Data     []string
+	Kernels  []string
+	Logs     []string
+}
+
+func loadUninstallPlan(installer string) (uninstallPlan, error) {
+	cmd := exec.Command("sh", installer, "uninstall-plan")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return uninstallPlan{}, fmt.Errorf("读取卸载清单失败：%w（%s）", err, msg)
+		}
+		return uninstallPlan{}, fmt.Errorf("读取卸载清单失败：%w", err)
+	}
+	var plan uninstallPlan
+	for _, rawLine := range strings.Split(string(out), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "role":
+			plan.Role = strings.TrimSpace(val)
+		case "program":
+			plan.Program = strings.Fields(val)
+		case "services":
+			plan.Services = strings.Fields(val)
+		case "config":
+			plan.Config = strings.Fields(val)
+		case "data":
+			plan.Data = strings.Fields(val)
+		case "kernels":
+			plan.Kernels = strings.Fields(val)
+		case "logs":
+			plan.Logs = strings.Fields(val)
+		}
+	}
+	switch plan.Role {
+	case "center", "gate", "standalone":
+	default:
+		return uninstallPlan{}, fmt.Errorf("卸载清单角色无效：%q", plan.Role)
+	}
+	if len(plan.Program) == 0 || len(plan.Services) == 0 || len(plan.Config) == 0 || len(plan.Data) == 0 || len(plan.Kernels) == 0 || len(plan.Logs) == 0 {
+		return uninstallPlan{}, errors.New("卸载清单不完整")
+	}
+	return plan, nil
+}
+
+func uninstallRoleLabel(role string) string {
+	switch role {
+	case "gate":
+		return "Gate"
+	case "standalone":
+		return "单机（中心 + 本机 Gate）"
+	case "center":
+		return "中心"
+	default:
+		return role
+	}
+}
+
+func renderUninstallPlan(out io.Writer, plan uninstallPlan) {
+	fmt.Fprintln(out, "即将卸载 Weir。以下内容按本机角色列出：")
+	fmt.Fprintf(out, "  本机角色：%s\n", uninstallRoleLabel(plan.Role))
+	fmt.Fprintf(out, "  - 程序（都会删除）：%s\n", strings.Join(plan.Program, "、"))
+	fmt.Fprintf(out, "  - 服务（都会停用并删除）：%s\n", strings.Join(plan.Services, "、"))
+	fmt.Fprintf(out, "  - 配置（选 2 全部删除时删除）：%s\n", strings.Join(plan.Config, "、"))
+	dataLine := strings.Join(plan.Data, "、")
+	if plan.Role == "center" || plan.Role == "standalone" {
+		dataLine += "（外部 PostgreSQL weir schema 与 Redis weir:* 键不会删除）"
+	}
+	fmt.Fprintf(out, "  - 数据库/数据目录（选 2 全部删除时删除）：%s\n", dataLine)
+	fmt.Fprintf(out, "  - 已下载内核缓存（选 2 全部删除时删除）：%s\n", strings.Join(plan.Kernels, "、"))
+	fmt.Fprintf(out, "  - 日志（不删除）：systemd journal 日志（journalctl -u %s）\n", strings.Join(plan.Logs, " / "))
+}
+
+// uninstall 调用本机安装脚本读取卸载范围并要求用户明确二选一，无默认保留。返回 done=true 表示已卸载，菜单随即退出。
 func (p prompter) uninstall() (bool, error) {
 	installer := p.installerPath()
 	if _, err := os.Stat(installer); err != nil {
 		return false, fmt.Errorf("找不到安装脚本 %s，请用在线脚本卸载", installer)
 	}
-	fmt.Fprintln(p.out, "将停止并移除 Weir 的程序和服务。PostgreSQL 的 weir schema 与 Redis 的 weir: 键不会删除。")
-	if answer, err := p.ask("确认卸载？ [y/N]", "N"); err != nil || !strings.EqualFold(answer, "y") {
+	plan, err := loadUninstallPlan(installer)
+	if err != nil {
 		return false, err
 	}
-	args := []string{installer, "uninstall"}
-	if answer, err := p.ask("同时删除配置和数据（/etc/weir、/var/lib/weir）？ [y/N]", "N"); err != nil {
-		return false, err
-	} else if strings.EqualFold(answer, "y") {
-		args = append(args, "--purge")
+	renderUninstallPlan(p.out, plan)
+	fmt.Fprintln(p.out, "")
+	fmt.Fprintln(p.out, "  1) 仅卸载程序，保留数据（可重装恢复）")
+	fmt.Fprintln(p.out, "  2) 全部删除（含配置、数据目录与已下载内核缓存）")
+	fmt.Fprintln(p.out, "  0) 取消卸载")
+	var mode string
+	for {
+		answer, err := p.ask("请输入选项（1/2/0）", "")
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				fmt.Fprintln(p.out, "卸载已取消。")
+				return false, nil
+			}
+			return false, err
+		}
+		switch answer {
+		case "1":
+			mode = "--keep-data"
+		case "2":
+			mode = "--purge"
+		case "0":
+			fmt.Fprintln(p.out, "卸载已取消。")
+			return false, nil
+		default:
+			fmt.Fprintln(p.out, "无效选项，请输入 1、2 或 0。")
+			continue
+		}
+		break
 	}
-	cmd := exec.Command("sh", args...)
+	cmd := exec.Command("sh", installer, "uninstall", mode)
 	cmd.Stdout, cmd.Stderr = p.out, p.out
 	if err := cmd.Run(); err != nil {
 		return false, fmt.Errorf("卸载失败：%w", err)
+	}
+	if mode == "--purge" {
+		fmt.Fprintln(p.out, "已删除程序、服务、配置、数据与已下载内核缓存（系统 journal 日志与外部 PostgreSQL/Redis 未动）。")
 	}
 	return true, nil
 }
 
 // selfUpdate 在运维菜单中直接执行更新或切回上一版本（不打开中心数据库，也不写 request.json）。
-func (p prompter) selfUpdate() (bool, error) {
+func (p prompter) selfUpdate(allowedRoles ...string) (bool, error) {
 	if !p.checkRoot() {
 		return false, errors.New("需要 root 权限才能更新，请以 root 运行 weir")
 	}
-	if role := selfupdate.LocalRole(); role != "standalone" && role != "center" {
-		return false, errors.New("这台中心不是用安装脚本装的，请用安装脚本升级")
+	role := selfupdate.LocalRole()
+	allowed := false
+	for _, want := range allowedRoles {
+		if role == want {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false, errors.New("这台机器不是用对应角色的安装脚本装的，请用安装脚本升级")
 	}
 	queryCtx, queryCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	releases, listErr := selectUpdateReleases(queryCtx, selfupdate.GitHub(), weirRepo())
@@ -633,12 +842,16 @@ func chooseSelfUpdateAction(p prompter, latest *weirRelease, prev string) (selfu
 	}
 }
 
-func systemctl(out io.Writer, args ...string) {
-	b, err := exec.Command("systemctl", args...).CombinedOutput()
+func runOutput(out io.Writer, name string, args ...string) {
+	b, err := exec.Command(name, args...).CombinedOutput()
 	fmt.Fprint(out, string(b))
 	if err != nil {
-		fmt.Fprintln(out, "systemctl:", err)
+		fmt.Fprintf(out, "%s: %v\n", name, err)
 	}
+}
+
+func systemctl(out io.Writer, args ...string) {
+	runOutput(out, "systemctl", args...)
 }
 
 func report(out io.Writer, err error, ok string) {

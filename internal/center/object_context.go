@@ -667,10 +667,17 @@ func (s *Server) buildObjectContext(ctx context.Context, ref objectRef, viewer *
 		if err != nil {
 			return nil, 0, "", err
 		}
-		resp.State = objectState{Status: "ok", Label: "正常", Reason: "CF 优选池已配置", Next: []string{"details"}}
-		if len(nodes) == 0 {
-			resp.State = objectState{Status: "idle", Label: "未绑定", Reason: "尚未有节点绑定到此优选池", Next: []string{"details"}}
+		sum, err := s.readEdgeCandidateSummary(ctx, p.ID)
+		if err != nil {
+			return nil, 0, "", err
 		}
+		edgeOnlyCount := 0
+		for _, n := range nodes {
+			if effectiveEdgeMode(n.EdgeMode) == "edge" {
+				edgeOnlyCount++
+			}
+		}
+		resp.State, _ = computeEdgePoolObjectState(len(nodes), edgeOnlyCount, sum.ActiveCount, sum.ShadowCount)
 		for _, n := range nodes {
 			resp.Downstream = append(resp.Downstream, contextLink{
 				Ref:      objectRef{Type: "node", ID: n.ID, Key: itoa(n.ID), Name: n.Name},

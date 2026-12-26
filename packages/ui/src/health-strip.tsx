@@ -46,10 +46,10 @@ function HealthStrip({
   const counts = { ok: 0, degraded: 0, down: 0, unknown: 0 };
   for (const b of items) counts[b] += 1;
 
-  const summary =
-    counts.unknown === n
-      ? `${label}：全部未知`
-      : `${label}：正常 ${counts.ok}，降级 ${counts.degraded}，故障 ${counts.down}，未知 ${counts.unknown}`;
+  const allUnknown = counts.unknown === n;
+  const summary = allUnknown
+    ? `${label}：全部未知`
+    : `${label}：正常 ${counts.ok}，降级 ${counts.degraded}，故障 ${counts.down}，未知 ${counts.unknown}`;
 
   const parsedFrom = bucketsFrom ? Date.parse(bucketsFrom) : Number.NaN;
   const fromMs = Number.isFinite(parsedFrom) ? parsedFrom : null;
@@ -57,6 +57,7 @@ function HealthStrip({
   return (
     <span
       data-slot="health-strip"
+      data-all-unknown={allUnknown ? "true" : undefined}
       className={cn("weir-health-strip", className)}
       role="img"
       aria-label={summary}
@@ -67,6 +68,11 @@ function HealthStrip({
         const title = hour ? `${hour} · ${bucketLabel[b]}` : bucketLabel[b];
         return <i key={i} data-bucket={b} title={title} />;
       })}
+      {allUnknown && (
+        <span className="weir-health-strip-note" aria-hidden="true">
+          未知
+        </span>
+      )}
     </span>
   );
 }

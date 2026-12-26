@@ -222,7 +222,10 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 			if cfg.Kernels != nil {
 				version = cfg.Kernels[kernel].Version
 			}
-			body = withDNS(body, kernel, version, cfg.Meta["direct_ipv4"] != "0")
+			body, err = withDNS(body, kernel, version, cfg.Meta["direct_ipv4"] != "0")
+			if err != nil {
+				return out, err
+			}
 		}
 		var reject []string
 		for _, in := range cfg.Inbounds {

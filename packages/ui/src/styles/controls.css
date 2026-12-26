@@ -455,3 +455,127 @@ html:has(.weir-page-scroll) body {
 @media (prefers-reduced-motion: reduce) {
   [data-slot="collapsible"][data-variant="section"] :is([data-slot="collapsible-panel"], [data-slot="collapsible-chevron"]) { transition-property: none; }
 }
+
+@layer components {
+  /* 日期时间选择浮层：固定 6 行月历，全部尺寸取奇数刻度与变量。 */
+  .weir-dtp-panel {
+    display: grid;
+    gap: var(--weir-gap-9);
+    padding: var(--weir-gap-13);
+  }
+  .weir-dtp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--weir-gap-5);
+  }
+  .weir-dtp-month {
+    font-size: var(--weir-text-body);
+    line-height: var(--weir-leading-body);
+    font-weight: var(--weir-weight-semibold);
+    font-variant-numeric: tabular-nums;
+    color: var(--weir-ink);
+    text-align: center;
+  }
+  .weir-dtp-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: var(--weir-gap-3);
+  }
+  .weir-dtp-weekday {
+    font-size: var(--weir-text-fine);
+    line-height: var(--weir-leading-fine);
+    font-weight: var(--weir-weight-medium);
+    color: var(--weir-ink-3);
+    text-align: center;
+  }
+  .weir-dtp-grid {
+    display: grid;
+    gap: var(--weir-gap-3);
+  }
+  .weir-dtp-row {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: var(--weir-gap-3);
+  }
+  .weir-dtp-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+  }
+  .weir-dtp-day {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 35px;
+    border-radius: var(--weir-radius-sm);
+    font-size: var(--weir-text-meta);
+    line-height: var(--weir-leading-meta);
+    font-variant-numeric: tabular-nums;
+    color: var(--weir-ink);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition:
+      background-color var(--weir-fast) var(--weir-ease),
+      color var(--weir-fast) var(--weir-ease),
+      border-color var(--weir-fast) var(--weir-ease);
+  }
+  .weir-dtp-day[data-outside="true"] {
+    color: var(--weir-ink-3);
+    opacity: 0.55;
+  }
+  .weir-dtp-day[data-today="true"]:not([data-selected="true"]) {
+    border-color: var(--weir-accent);
+    color: var(--weir-accent-text);
+    font-weight: var(--weir-weight-semibold);
+  }
+  @media (hover: hover) {
+    .weir-dtp-day:hover:not(:disabled, [data-selected="true"]) {
+      background: var(--weir-fill-3);
+    }
+  }
+  .weir-dtp-day[data-selected="true"] {
+    background: var(--weir-accent);
+    color: var(--weir-accent-ink);
+    font-weight: var(--weir-weight-semibold);
+    opacity: 1;
+  }
+  .weir-dtp-day:focus-visible {
+    outline: 2px solid var(--weir-focus);
+    outline-offset: 1px;
+  }
+  .weir-dtp-day:disabled {
+    cursor: not-allowed;
+    opacity: 0.33;
+    text-decoration: line-through;
+  }
+  .weir-dtp-time {
+    display: flex;
+    align-items: center;
+    gap: var(--weir-gap-7);
+    border-top: 1px solid var(--weir-line-soft);
+    padding-top: var(--weir-gap-9);
+  }
+  .weir-dtp-time-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--weir-gap-5);
+    margin-left: auto;
+  }
+  .weir-dtp-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--weir-gap-7);
+    border-top: 1px solid var(--weir-line-soft);
+    padding-top: var(--weir-gap-9);
+  }
+  @media (pointer: coarse), (max-width: 767.98px) {
+    .weir-dtp-day {
+      height: 39px;
+    }
+  }
+}

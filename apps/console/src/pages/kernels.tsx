@@ -6,7 +6,7 @@ import { liveRefetch, useLiveRefetch, useQuery } from "../lib/query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ActionGroup, Badge, Button, Card, CheckboxField, CodeBlock, Collapsible, DotMatrix, Field, FormGrid, Input, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, PageState, Progress, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, SkeletonList, StatusLamp, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
 import { Download, Pause, Play, Square, Star, Trash2 } from "lucide-react";
-import { api, isConflict } from "../api";
+import { api, isConflict, isTransient } from "../api";
 import { useRowAction } from "../lib/action";
 import { ConflictNotice, State } from "../components/feedback";
 import type { Gate, RolloutKernelView, RolloutState } from "../lib/core";
@@ -378,12 +378,12 @@ function KernelRolloutSection() {
     : !r
       ? "未知"
       : inProgress
-        ? `${kernelRolloutStateLabel[r.state].text} · ${r.completed_gates.length}/${totalPlanned} 台`
+        ? `${r.completed_gates.length}/${totalPlanned} 台`
         : !gatesQuery.isPending && !hasActiveGates
           ? "需先添加 VPS"
           : !kernelsQuery.isPending && !hasAnyCachedVersion
             ? "需先缓存版本"
-            : kernelRolloutStateLabel[r.state].text;
+            : "";
 
   return (
     <Collapsible
@@ -399,7 +399,7 @@ function KernelRolloutSection() {
               {kernelRolloutStateLabel[r.state].text}
             </Badge>
           )}
-          <small className="font-normal text-[var(--weir-ink-3)]">{summaryText}</small>
+          {summaryText && <small className="font-normal text-[var(--weir-ink-3)]">{summaryText}</small>}
         </span>
       }
       className="bg-[var(--weir-panel)]"
@@ -772,15 +772,21 @@ function Versions() {
           />
         </InsetGroup>
       )}
-      <div className="grid items-start gap-[var(--weir-space-4)] md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-[var(--weir-space-4)] md:grid-cols-2 xl:grid-cols-3">
         {sortedKernels.map(([kernel, k]) => {
           const job = latestJob(jobs.data, `kernel:${kernel}:`);
           return (
             <InsetGroup
               key={kernel}
+              className="flex h-full flex-col"
+              contentClassName="flex-1"
               {...dataObject({ type: "kernel", key: kernel })}
               title={kernelNames[kernel] ?? kernel}
-              description={`${kernelUses[kernel] ?? ""}${k.default ? ` · 默认 ${k.default}` : ""}`}
+              description={
+                <span className="block min-h-[calc(var(--weir-leading-meta)*2)]">
+                  {kernelUses[kernel] ?? ""}{k.default ? ` · 默认 ${k.default}` : ""}
+                </span>
+              }
               actions={<Button size="sm" variant="outline" onClick={() => setReleases(kernel)}><Download />拉取版本</Button>}
             >
                 {job && (
@@ -805,7 +811,7 @@ function Versions() {
                     })()}
                   </div>
                 )}
-                {k.versions.length > 0 && <UpdateAdvice kernel={kernel} onSetDefault={setDefault} busy={isBusy} />}
+                <UpdateAdvice kernel={kernel} onSetDefault={setDefault} busy={isBusy} />
                 {k.versions.length === 0 ? <small className="text-[var(--weir-ink-3)]">{allEmpty ? "暂无缓存版本" : "尚未缓存版本，可点击「拉取版本」或在创建对应协议节点时自动准备。"}</small> : (
                 <InsetRows as="ul">
                   {k.versions.map((v) => {
@@ -863,6 +869,13 @@ function UpdateAdvice({ kernel, onSetDefault, busy }: { kernel: string; onSetDef
   const confirm = useConfirm();
   const r = q.data?.recommended;
   const name = kernelNames[kernel] ?? kernel;
+  if (q.error && !isTransient(q.error)) {
+    return (
+      <Notice tone="warn" className="text-meta">
+        推荐版本读取失败：{String(q.error)}
+      </Notice>
+    );
+  }
   if (!q.data?.update || !r?.version) return null;
   const apply = async () => {
     const yes = await confirm({ title: `把 ${name} 默认版本换成 ${r.version}？`, description: q.data!.cached ? "未锁定版本的 VPS 会在数秒内切换。" : "先下载这个版本，下载成功后设为默认，未锁定版本的 VPS 随之切换；下载失败时默认版本不变。", confirmText: q.data!.cached ? "设为默认" : "下载并设为默认" });

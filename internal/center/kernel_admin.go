@@ -156,7 +156,9 @@ func (s *Server) listKernels(c *gin.Context) {
 			list = append(list, item)
 		}
 		sort.Slice(list, func(i, j int) bool {
-			return kernels.CompareVersions(list[i]["version"].(string), list[j]["version"].(string)) > 0
+			vi := list[i]["version"].(string)
+			vj := list[j]["version"].(string)
+			return compareKernelVersionsDesc(vi, vj)
 		})
 		var centerRunning *string
 		if name == "mihomo" {
@@ -181,7 +183,8 @@ func (s *Server) kernelReleases(c *gin.Context) {
 	list, err := s.fetcher().Releases(c.Request.Context(), name)
 	if err != nil {
 		_ = c.Error(err)
-		c.AbortWithStatusJSON(502, gin.H{"error": gin.H{"code": "upstream_unavailable", "message": "无法获取上游版本：" + err.Error()}})
+		code, retryable := classifyReleaseErr(err)
+		failDetail(c, 502, code, releaseErrDetail("无法获取上游版本：", err, code), gin.H{"retryable": retryable})
 		return
 	}
 	if len(list) > 20 {

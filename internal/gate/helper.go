@@ -1076,7 +1076,8 @@ func agentUnit() string {
 	return "weir-gate.service"
 }
 
-// uninstall 只在本机角色为 Gate 时执行，调用安装器的卸载（保留配置与数据）。
+// uninstall 只在本机角色为 Gate 时执行，调用安装器全部删除：与删除 VPS 时给出的手动卸载命令一致，
+// VPS 已从中心删除后，这台机器上的配置、数据与内核缓存不再有用。
 func (h *Helper) uninstall(w http.ResponseWriter, _ *http.Request) {
 	role, _ := os.ReadFile("/etc/weir/role")
 	if strings.TrimSpace(string(role)) != "gate" {
@@ -1086,7 +1087,9 @@ func (h *Helper) uninstall(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, ApplyResult{OK: true})
 	go func() {
 		time.Sleep(time.Second)
-		_ = exec.Command("sh", "/usr/local/lib/weir/install.sh", "uninstall").Run()
+		if out, err := exec.Command("sh", "/usr/local/lib/weir/install.sh", "uninstall", "--purge").CombinedOutput(); err != nil {
+			log.Printf("remote uninstall failed: %v: %s", err, strings.TrimSpace(string(out)))
+		}
 	}()
 }
 

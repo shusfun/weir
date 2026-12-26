@@ -2,12 +2,12 @@ import { useFormGuard } from "../lib/dirty";
 import { NodeSummary, nodeTitle } from "./node-summary";
 // 一个窗口建 / 改用户：账号、额度、周期、按月重置、节点范围、是否允许自建链式代理。
 import { useState } from "react";
-import { Button, CheckboxField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup } from "@weir/ui";
+import { Button, CheckboxField, DateTimePicker, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, fromLocalInput, localInput } from "@weir/ui";
 import { api, clause } from "../api";
 import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
 import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
-import { fromLocalInput, fromUnits, isOrdinaryUserAuthorizableNode, localInput, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
+import { fromUnits, isOrdinaryUserAuthorizableNode, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
 import { useQuery } from "../lib/query";
 
 // nodesState：节点列表还在读取或读取失败时写明原因，不能显示成「还没有节点」
@@ -29,7 +29,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
   const [quota, setQuota] = useState(initQuota);
   const [unlimited, setUnlimited] = useState(u?.unlimited ?? false);
   const [unit, setUnit] = useState<Unit>(initUnit);
-  const [expiry, setExpiry] = useState(localInput(u?.expires_at));
+  const [expiry, setExpiry] = useState<string | null>(() => fromLocalInput(localInput(u?.expires_at)));
   const [monthly, setMonthly] = useState(u?.monthly_reset ?? false);
   const [all, setAll] = useState(u?.all_nodes ?? true);
   const [picked, setPicked] = useState<number[]>(u?.node_ids ?? []);
@@ -43,7 +43,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
   const save = useFormAction(
     () => {
       const plan = {
-        name: name.trim(), quota: fromUnits(quota, unit), unlimited, expires_at: fromLocalInput(expiry), monthly_reset: monthly,
+        name: name.trim(), quota: fromUnits(quota, unit), unlimited, expires_at: expiry, monthly_reset: monthly,
         all_nodes: all || u?.role === "admin", node_ids: all || u?.role === "admin" ? [] : effectivePicked, allow_chain: chain, enabled,
         code_issuer_plan_ids: issuerPlans.map(Number).filter(Number.isFinite), code_issuer_daily_limit: Math.max(0, Number(issuerLimit) || 0),
       };
@@ -62,7 +62,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
     object: u ? { type: "user", name: u.name || u.email, id: u.id } : undefined,
     form: [
       field("email", "邮箱", email), field("name", "备注名", name), field("password", "密码", password, true),
-      field("quota", "额度", unlimited ? "不限" : `${quota} ${unit}`), field("unlimited", "不限额度", unlimited ? "是" : "否"), field("expires_at", "到期", expiry || "长期"), field("monthly_reset", "按月重置", monthly ? "是" : "否"),
+      field("quota", "额度", unlimited ? "不限" : `${quota} ${unit}`), field("unlimited", "不限额度", unlimited ? "是" : "否"), field("expires_at", "到期", localInput(expiry) || "长期"), field("monthly_reset", "按月重置", monthly ? "是" : "否"),
       field("all_nodes", "全部节点", all ? "是" : "否"), field("node_ids", "选中的节点", clientNodes.filter((n) => effectivePicked.includes(n.id)).map(nodeTitle).join("、")),
       field("allow_chain", "允许自建链式代理", chain ? "是" : "否"), field("enabled", "启用", enabled ? "是" : "否"),
     ],
@@ -141,7 +141,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
                 </div>
               </Field>
               <Field label="到期时间" name="expiry" hint="留空为长期有效">
-                <Input type="datetime-local" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+                <DateTimePicker value={expiry} onValueChange={setExpiry} placeholder="留空长期有效" clearLabel="清空用户到期时间" />
               </Field>
             </FormGrid>
           </FormSection>

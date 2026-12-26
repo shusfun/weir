@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "../lib/query";
-import { ActionGroup, Avatar, Badge, BulkBar, Button, Card, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotCrowd, Field, HealthStrip, Input, Notice, PageHeader, PageState, Radio, RadioGroup, SearchInput, Segmented, SkeletonList, SkeletonTable, StatusLamp, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TrafficUsage, CopyButton, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Avatar, Badge, BulkBar, Button, Card, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotCrowd, Field, HealthStrip, Input, InsetRow, InsetRows, Notice, PageHeader, PageState, Radio, RadioGroup, SearchInput, Segmented, SkeletonList, SkeletonTable, StatusLamp, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TrafficUsage, CopyButton, useConfirm, useToast } from "@weir/ui";
 import { ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, clause } from "../api";
 import { useRowAction } from "../lib/action";
@@ -176,168 +176,240 @@ export function UsersPage() {
           action={<Button variant="outline" onClick={() => setForm("new")}><Plus />新建用户</Button>}
         />
       ) : (
-        <Card className="overflow-hidden p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[41px]"><span className="sr-only">选择</span></TableHead><TableHead>用户</TableHead>
-                  <TableHead>本月流量</TableHead>
-                  <TableHead className="whitespace-nowrap">节点</TableHead>
-                  <TableHead>链接</TableHead>
-                  <TableHead>到期 / 重置</TableHead>
-                  <TableHead className="whitespace-nowrap">状态 / 24h 健康</TableHead>
-                  <TableHead><span className="sr-only">操作</span></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(() => {
-                  const keyword = query.trim().toLowerCase();
-                  const hideNormal = groupBy === "status" && keyword === "" && !showNormal;
-                  const filtered = [...users.data]
-                    .filter((u) => `${u.email} ${u.name ?? ""}`.toLowerCase().includes(keyword))
-                    .sort((a, b) =>
-                      groupBy === "traffic"
-                        ? b.used - a.used
-                        : groupBy === "all"
-                          ? a.id - b.id
-                          : statusGroupOrder[userStatusGroup(a)] - statusGroupOrder[userStatusGroup(b)] || a.id - b.id,
-                    );
-                  if (filtered.length === 0) {
-                    return (
-                      <TableRow className="hover:bg-transparent">
-                        <TableCell colSpan={8}>
-                          <PageState
-                            size="sm"
-                            kind="empty"
-                            title="没有匹配的用户"
-                            detail="换个关键词，或清除搜索条件查看全部用户。"
-                            action={<Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setQuery("")}>清除搜索</Button>}
-                          />
-                        </TableCell>
-                      </TableRow>
-                    );
-                  }
-                  const groupCounts = new Map<UserStatusGroupKind, number>();
-                  for (const item of filtered) {
-                    const g = userStatusGroup(item);
-                    groupCounts.set(g, (groupCounts.get(g) ?? 0) + 1);
-                  }
-                  return filtered.map((u, i, sorted) => {
-                    const grp = userStatusGroup(u);
-                    const prevGrp = i > 0 ? userStatusGroup(sorted[i - 1]) : null;
-                    const groupCount = groupCounts.get(grp) ?? 0;
-                    return (
-                      <Fragment key={u.id}>
-                        {groupBy === "status" && grp !== prevGrp && (
-                          <TableRow data-group-row="">
-                            <TableCell colSpan={8}>
-                              {grp === "care" ? (
-                                <span className="tabular-nums">需要处理 · {groupCount}</span>
-                              ) : grp === "unknown" ? (
-                                <span className="tabular-nums">状态未知 · {groupCount}</span>
-                              ) : grp === "idle" ? (
-                                <span className="tabular-nums">待分配额度 · {groupCount}</span>
-                              ) : grp === "disabled" ? (
-                                <span className="tabular-nums">已停用 · {groupCount}</span>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-auto px-0 py-0.5 font-semibold text-inherit hover:bg-transparent"
-                                  aria-expanded={!hideNormal}
-                                  aria-label={!hideNormal ? "收起正常用户" : "展开正常用户"}
-                                  onClick={() => setShowNormal((v) => !v)}
-                                >
-                                  <span className="tabular-nums">正常 · {groupCount}</span>
-                                  <ChevronRight className={`size-4 transition-[rotate] duration-[var(--weir-spring-dur)] ease-[var(--weir-spring)] ${!hideNormal ? "rotate-90" : "rotate-0"}`} />
-                                </Button>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        )}
-                        {grp === "ok" && hideNormal ? null : (
-                          <TableRow data-state={picked.includes(u.id) ? "selected" : undefined} {...dataObject({ type: "user", id: u.id })}>
-                            <TableCell><Checkbox aria-label={"选择 " + u.email} checked={picked.includes(u.id)} onCheckedChange={(on) => setPicked((ids) => on ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /></TableCell>
-                            <TableCell className="max-w-[231px]">
-                              <span className="flex min-w-0 items-center gap-[var(--weir-gap-9)]">
-                                <Avatar name={u.name || u.email} />
-                                <span className="min-w-0 flex-1">
-                                  <ObjectLink className="block max-w-full truncate text-left font-bold" to={{ type: "user", id: u.id, name: u.name || u.email }}><span className="block truncate">{u.name || u.email.split("@")[0]}</span></ObjectLink>
-                                  <small className="block truncate text-fine text-[var(--weir-ink-3)]">{u.email}{u.role === "admin" ? " · 管理员" : ""}</small>
+        (() => {
+          const keyword = query.trim().toLowerCase();
+          const hideNormal = groupBy === "status" && keyword === "" && !showNormal;
+          const filtered = [...users.data]
+            .filter((u) => `${u.email} ${u.name ?? ""}`.toLowerCase().includes(keyword))
+            .sort((a, b) =>
+              groupBy === "traffic"
+                ? b.used - a.used
+                : groupBy === "all"
+                  ? a.id - b.id
+                  : statusGroupOrder[userStatusGroup(a)] - statusGroupOrder[userStatusGroup(b)] || a.id - b.id,
+            );
+          if (filtered.length === 0) {
+            return (
+              <Card className="overflow-hidden p-0">
+                <PageState
+                  size="sm"
+                  kind="empty"
+                  title="没有匹配的用户"
+                  detail="换个关键词，或清除搜索条件查看全部用户。"
+                  action={<Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setQuery("")}>清除搜索</Button>}
+                />
+              </Card>
+            );
+          }
+          const groupCounts = new Map<UserStatusGroupKind, number>();
+          for (const item of filtered) {
+            const g = userStatusGroup(item);
+            groupCounts.set(g, (groupCounts.get(g) ?? 0) + 1);
+          }
+          const renderGroupLabel = (grp: UserStatusGroupKind, groupCount: number) =>
+            grp === "care" ? (
+              <span className="tabular-nums">需要处理 · {groupCount}</span>
+            ) : grp === "unknown" ? (
+              <span className="tabular-nums">状态未知 · {groupCount}</span>
+            ) : grp === "idle" ? (
+              <span className="tabular-nums">待分配额度 · {groupCount}</span>
+            ) : grp === "disabled" ? (
+              <span className="tabular-nums">已停用 · {groupCount}</span>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-auto px-0 py-0.5 font-semibold text-inherit hover:bg-transparent"
+                aria-expanded={!hideNormal}
+                aria-label={!hideNormal ? "收起正常用户" : "展开正常用户"}
+                onClick={() => setShowNormal((v) => !v)}
+              >
+                <span className="tabular-nums">正常 · {groupCount}</span>
+                <ChevronRight className={`size-4 transition-[rotate] duration-[var(--weir-spring-dur)] ease-[var(--weir-spring)] ${!hideNormal ? "rotate-90" : "rotate-0"}`} />
+              </Button>
+            );
+          const renderStatusBadge = (u: UserItem, grp: UserStatusGroupKind) =>
+            grp === "care" ? (
+              <Badge variant="status" tone={objectStatus(u.object_state)[1] === "bad" ? "bad" : objectStatus(u.object_state)[1] === "warn" ? "warn" : "neutral"}>{careLabel(u) || objectStatus(u.object_state)[0] || "未知"}</Badge>
+            ) : grp === "idle" ? (
+              <Badge variant="soft" tone="neutral">{objectStatus(u.object_state)[0]}</Badge>
+            ) : grp === "disabled" ? (
+              <Badge variant="soft" tone="neutral">已停用</Badge>
+            ) : grp === "unknown" ? (
+              <Badge variant="status" tone="neutral"><StatusLamp tone="unknown" />未知</Badge>
+            ) : (
+              <span className="text-meta text-[var(--weir-ink-3)]">可使用</span>
+            );
+          const renderTraffic = (u: UserItem) =>
+            isTrafficIdle(u.traffic_state, u.unlimited, u.quota) ? (
+              <span className="text-meta text-[var(--weir-ink-3)]">
+                {trafficWidgetValueText({
+                  known: true,
+                  pending: false,
+                  used: u.used,
+                  quota: u.quota,
+                  unlimited: u.unlimited,
+                  hasQuota: false,
+                  trafficState: u.traffic_state,
+                  formatBytes: bytes,
+                })}
+              </span>
+            ) : (
+              <TrafficUsage used={u.used} quota={u.quota} unlimited={u.unlimited} />
+            );
+          const renderRowActions = (u: UserItem) => (
+            <ActionGroup align="end" wrap={false}>
+              <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={() => detailParam.open(u.id)}>详情</Button>
+              <Button size="icon-sm" variant="ghost" title="编辑用户" aria-label={"编辑 " + u.email} onClick={() => setForm(u)}><Pencil /></Button>
+              <Button size="icon-sm" variant="ghost" title="清零本周期用量" aria-label={"清零用量 " + u.email} disabled={isBusy()} busy={isBusy("reset:" + u.id)} onClick={async () => (await confirm({ title: `清零 ${u.email} 本周期用量？`, confirmText: "清零", tone: "danger" })) && act("reset:" + u.id, () => api(`/admin/users/${u.id}/reset-usage`, "POST"), "用量已清零")}><RotateCcw /></Button>
+              <Button size="icon-sm" variant="ghost" title="删除用户" aria-label={"删除 " + u.email} disabled={isBusy()} busy={isBusy("del:" + u.id)} onClick={async () => (await confirm({ title: `删除用户 ${u.email}？`, description: "其所有链接立即失效。", confirmText: "删除", tone: "danger" })) && act("del:" + u.id, () => api("/admin/users/" + u.id, "DELETE"), undefined, { toast: deleteUserToast })}><Trash2 /></Button>
+            </ActionGroup>
+          );
+          return (
+            <Card className="overflow-hidden p-0">
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[41px]"><span className="sr-only">选择</span></TableHead><TableHead>用户</TableHead>
+                      <TableHead>本月流量</TableHead>
+                      <TableHead className="whitespace-nowrap">节点</TableHead>
+                      <TableHead>链接</TableHead>
+                      <TableHead>到期 / 重置</TableHead>
+                      <TableHead className="whitespace-nowrap">状态 / 24h 健康</TableHead>
+                      <TableHead><span className="sr-only">操作</span></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filtered.map((u, i, sorted) => {
+                      const grp = userStatusGroup(u);
+                      const prevGrp = i > 0 ? userStatusGroup(sorted[i - 1]) : null;
+                      const groupCount = groupCounts.get(grp) ?? 0;
+                      return (
+                        <Fragment key={u.id}>
+                          {groupBy === "status" && grp !== prevGrp && (
+                            <TableRow data-group-row="">
+                              <TableCell colSpan={8}>{renderGroupLabel(grp, groupCount)}</TableCell>
+                            </TableRow>
+                          )}
+                          {grp === "ok" && hideNormal ? null : (
+                            <TableRow data-state={picked.includes(u.id) ? "selected" : undefined} {...dataObject({ type: "user", id: u.id })}>
+                              <TableCell><Checkbox aria-label={"选择 " + u.email} checked={picked.includes(u.id)} onCheckedChange={(on) => setPicked((ids) => on ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /></TableCell>
+                              <TableCell className="max-w-[231px]">
+                                <span className="flex min-w-0 items-center gap-[var(--weir-gap-9)]">
+                                  <Avatar name={u.name || u.email} />
+                                  <span className="min-w-0 flex-1">
+                                    <ObjectLink className="block max-w-full truncate text-left font-bold" to={{ type: "user", id: u.id, name: u.name || u.email }}><span className="block truncate">{u.name || u.email.split("@")[0]}</span></ObjectLink>
+                                    <small className="block truncate text-fine text-[var(--weir-ink-3)]">{u.email}{u.role === "admin" ? " · 管理员" : ""}</small>
+                                  </span>
                                 </span>
-                              </span>
-                            </TableCell>
-                            <TableCell className="min-w-40">
-                              {isTrafficIdle(u.traffic_state, u.unlimited, u.quota) ? (
-                                <span className="text-meta text-[var(--weir-ink-3)]">
-                                  {trafficWidgetValueText({
-                                    known: true,
-                                    pending: false,
-                                    used: u.used,
-                                    quota: u.quota,
-                                    unlimited: u.unlimited,
-                                    hasQuota: false,
-                                    trafficState: u.traffic_state,
-                                    formatBytes: bytes,
-                                  })}
-                                </span>
-                              ) : (
-                                <TrafficUsage used={u.used} quota={u.quota} unlimited={u.unlimited} />
-                              )}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap font-[family-name:var(--weir-mono)] tabular-nums">{u.all_nodes ? "全部" : u.node_ids?.length ?? 0}</TableCell>
-                            <TableCell><LinkNames user={u} /></TableCell>
-                            <TableCell className="whitespace-nowrap">
-                              <div className="flex flex-col gap-0.5">
-                                <span className="tabular-nums">
-                                  <span className="font-[family-name:var(--weir-mono)]">{u.expires_at ? shortDate(u.expires_at) : "长期"}</span>
-                                  {u.expires_at && <span className="ml-[var(--weir-gap-5)] text-meta text-[var(--weir-ink-3)]">到期</span>}
-                                </span>
-                                {u.monthly_reset && <span className="text-fine text-[var(--weir-ink-3)]">每月重置</span>}
+                              </TableCell>
+                              <TableCell className="min-w-40">{renderTraffic(u)}</TableCell>
+                              <TableCell className="whitespace-nowrap font-[family-name:var(--weir-mono)] tabular-nums">{u.all_nodes ? "全部" : u.node_ids?.length ?? 0}</TableCell>
+                              <TableCell><LinkNames user={u} /></TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="tabular-nums">
+                                    <span className="font-[family-name:var(--weir-mono)]">{u.expires_at ? shortDate(u.expires_at) : "长期"}</span>
+                                    {u.expires_at && <span className="ml-[var(--weir-gap-5)] text-meta text-[var(--weir-ink-3)]">到期</span>}
+                                  </span>
+                                  {u.monthly_reset && <span className="text-fine text-[var(--weir-ink-3)]">每月重置</span>}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex flex-col items-start gap-1">
+                                  {renderStatusBadge(u, grp)}
+                                  {userHealthQ.error ? (
+                                    <span className="text-fine text-[var(--weir-ink-3)]" title={clause(userHealthQ.error)}>健康未知</span>
+                                  ) : (
+                                    <HealthStrip
+                                      buckets={userHealthMap.get(String(u.id))}
+                                      bucketsFrom={userHealthQ.data?.buckets_from}
+                                      label={`${u.name || u.email} 近 24 小时健康`}
+                                    />
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell>{renderRowActions(u)}</TableCell>
+                            </TableRow>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+              <InsetRows as="ul" className="md:hidden" aria-label="用户列表（移动端）">
+                {filtered.map((u, i, sorted) => {
+                  const grp = userStatusGroup(u);
+                  const prevGrp = i > 0 ? userStatusGroup(sorted[i - 1]) : null;
+                  const groupCount = groupCounts.get(grp) ?? 0;
+                  return (
+                    <Fragment key={u.id}>
+                      {groupBy === "status" && grp !== prevGrp && (
+                        <InsetRow as="li" className="bg-[var(--weir-well)] py-[var(--weir-gap-7)] text-meta font-semibold text-[var(--weir-ink-2)]">
+                          {renderGroupLabel(grp, groupCount)}
+                        </InsetRow>
+                      )}
+                      {grp === "ok" && hideNormal ? null : (
+                        <InsetRow
+                          as="li"
+                          className="stack gap-[var(--weir-gap-9)] py-[var(--weir-gap-13)]"
+                          {...dataObject({ type: "user", id: u.id })}
+                        >
+                          <div className="flex min-w-0 items-start justify-between gap-[var(--weir-gap-9)]">
+                            <div className="flex min-w-0 flex-1 items-center gap-[var(--weir-gap-9)]">
+                              <Checkbox
+                                aria-label={"选择 " + u.email}
+                                checked={picked.includes(u.id)}
+                                onCheckedChange={(on) => setPicked((ids) => on ? [...ids, u.id] : ids.filter((id) => id !== u.id))}
+                              />
+                              <Avatar name={u.name || u.email} size="md" />
+                              <div className="min-w-0 flex-1">
+                                <ObjectLink className="block max-w-full truncate text-left font-bold" to={{ type: "user", id: u.id, name: u.name || u.email }}>
+                                  <span className="block truncate">{u.name || u.email.split("@")[0]}</span>
+                                </ObjectLink>
+                                <small className="block truncate text-fine text-[var(--weir-ink-3)]">
+                                  {u.email}{u.role === "admin" ? " · 管理员" : ""}
+                                </small>
                               </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex flex-col items-start gap-1">
-                                {grp === "care" ? (
-                                  <Badge variant="status" tone={objectStatus(u.object_state)[1] === "bad" ? "bad" : objectStatus(u.object_state)[1] === "warn" ? "warn" : "neutral"}>{careLabel(u) || objectStatus(u.object_state)[0] || "未知"}</Badge>
-                                ) : grp === "idle" ? (
-                                  <Badge variant="soft" tone="neutral">{objectStatus(u.object_state)[0]}</Badge>
-                                ) : grp === "disabled" ? (
-                                  <Badge variant="soft" tone="neutral">已停用</Badge>
-                                ) : grp === "unknown" ? (
-                                  <Badge variant="status" tone="neutral"><StatusLamp tone="unknown" />未知</Badge>
-                                ) : (
-                                  <span className="text-meta text-[var(--weir-ink-3)]">可使用</span>
-                                )}
-                                {userHealthQ.error ? (
-                                  <span className="text-fine text-[var(--weir-ink-3)]" title={clause(userHealthQ.error)}>健康未知</span>
-                                ) : (
-                                  <HealthStrip
-                                    buckets={userHealthMap.get(String(u.id))}
-                                    bucketsFrom={userHealthQ.data?.buckets_from}
-                                    label={`${u.name || u.email} 近 24 小时健康`}
-                                  />
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <ActionGroup align="end" wrap={false}>
-                                <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={() => detailParam.open(u.id)}>详情</Button>
-                                <Button size="icon-sm" variant="ghost" title="编辑用户" aria-label={"编辑 " + u.email} onClick={() => setForm(u)}><Pencil /></Button>
-                                <Button size="icon-sm" variant="ghost" title="清零本周期用量" aria-label={"清零用量 " + u.email} disabled={isBusy()} busy={isBusy("reset:" + u.id)} onClick={async () => (await confirm({ title: `清零 ${u.email} 本周期用量？`, confirmText: "清零", tone: "danger" })) && act("reset:" + u.id, () => api(`/admin/users/${u.id}/reset-usage`, "POST"), "用量已清零")}><RotateCcw /></Button>
-                                <Button size="icon-sm" variant="ghost" title="删除用户" aria-label={"删除 " + u.email} disabled={isBusy()} busy={isBusy("del:" + u.id)} onClick={async () => (await confirm({ title: `删除用户 ${u.email}？`, description: "其所有链接立即失效。", confirmText: "删除", tone: "danger" })) && act("del:" + u.id, () => api("/admin/users/" + u.id, "DELETE"), undefined, { toast: deleteUserToast })}><Trash2 /></Button>
-                              </ActionGroup>
-                            </TableCell>
-                          </TableRow>
-                        )}
-                      </Fragment>
-                    );
-                  });
-                })()}
-              </TableBody>
-            </Table>
-        </Card>
+                            </div>
+                            <div className="shrink-0">{renderStatusBadge(u, grp)}</div>
+                          </div>
+                          <div className="min-w-0 pl-[var(--weir-gap-29)]">
+                            <div className="text-fine text-[var(--weir-ink-3)]">本月流量</div>
+                            <div className="mt-[2px] min-w-0">{renderTraffic(u)}</div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-[var(--weir-gap-13)] gap-y-[var(--weir-gap-5)] pl-[var(--weir-gap-29)] text-meta text-[var(--weir-ink-2)]">
+                            <span className="tabular-nums">节点 {u.all_nodes ? "全部" : u.node_ids?.length ?? 0}</span>
+                            <span className="tabular-nums">
+                              {u.expires_at ? `${shortDate(u.expires_at)} 到期` : "长期"}
+                              {u.monthly_reset ? " · 每月重置" : ""}
+                            </span>
+                            <LinkNames user={u} />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)] pl-[var(--weir-gap-29)]">
+                            {userHealthQ.error ? (
+                              <span className="text-fine text-[var(--weir-ink-3)]" title={clause(userHealthQ.error)}>健康未知</span>
+                            ) : (
+                              <HealthStrip
+                                buckets={userHealthMap.get(String(u.id))}
+                                bucketsFrom={userHealthQ.data?.buckets_from}
+                                label={`${u.name || u.email} 近 24 小时健康`}
+                              />
+                            )}
+                            {renderRowActions(u)}
+                          </div>
+                        </InsetRow>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </InsetRows>
+            </Card>
+          );
+        })()
       )}
       <UserForm
         value={form}

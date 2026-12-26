@@ -111,3 +111,47 @@ func TestKVKeysPageContract(t *testing.T) {
 		})
 	}
 }
+
+func TestKVDelPrefixContract(t *testing.T) {
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			ctx := t.Context()
+			if err := s.KV.DelPrefix(ctx, ""); err == nil {
+				t.Fatal("expected error for empty prefix")
+			}
+			base := fmt.Sprintf("delprefix:%d:", time.Now().UnixNano())
+			targetPrefix := base + "1:"
+			deleteKeys := []string{
+				targetPrefix + "a",
+				targetPrefix + "b",
+				targetPrefix + "nested:c",
+			}
+			keepKeys := []string{
+				base + "10:a",
+				base + "2:a",
+			}
+			t.Cleanup(func() {
+				_ = s.KV.Del(context.Background(), append(append([]string{}, deleteKeys...), keepKeys...)...)
+			})
+			for _, k := range append(append([]string{}, deleteKeys...), keepKeys...) {
+				if err := s.KV.Set(ctx, k, "v", time.Minute); err != nil {
+					t.Fatalf("seed %s: %v", k, err)
+				}
+			}
+			if err := s.KV.DelPrefix(ctx, targetPrefix); err != nil {
+				t.Fatalf("DelPrefix: %v", err)
+			}
+			for _, k := range deleteKeys {
+				if _, found, err := s.KV.Get(ctx, k); err != nil || found {
+					t.Fatalf("key %s should be deleted: found=%v err=%v", k, found, err)
+				}
+			}
+			for _, k := range keepKeys {
+				if _, found, err := s.KV.Get(ctx, k); err != nil || !found {
+					t.Fatalf("key %s should remain: found=%v err=%v", k, found, err)
+				}
+			}
+		})
+	}
+}

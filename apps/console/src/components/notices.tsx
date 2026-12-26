@@ -25,6 +25,7 @@ import {
 import { Bell } from "lucide-react";
 import { api, isConflict, translateErrorCode } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
+import { useConsoleAttention } from "../lib/console-attention";
 import { dateInput, type AdminNotice, type AdminNoticesResponse } from "../lib/core";
 import { date } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
@@ -147,9 +148,14 @@ export function NoticesButton() {
   const { run, isBusy } = useRowAction<string>({ invalidate: [["notices"]] });
   const openList = openQuery.data?.notices ?? [];
   const list = activeQuery.data?.notices ?? [];
-  const drafts = useDrafts().data?.length ?? 0;
-  const count = openList.length + drafts;
-  const warn = drafts > 0 || openList.some((n) => n.level === "warn");
+  const draftsQuery = useDrafts();
+  const drafts = draftsQuery.data?.length ?? 0;
+  const attention = useConsoleAttention({
+    noticeCount: openQuery.isSuccess ? openList.length : null,
+    draftCount: draftsQuery.isSuccess ? drafts : null,
+  });
+  const count = attention.bellCount;
+  const warn = attention.tone === "bad" || drafts > 0 || openList.some((n) => n.level === "warn");
 
   const act = (n: AdminNotice) => {
     const a = n.action!;
@@ -361,8 +367,15 @@ export function NoticesButton() {
               )}
             </ScrollArea>
           )}
-          <div className="border-t border-[var(--weir-line)] px-3 py-2">
-            <TextLink render={<Link to="/ops/observe" onClick={() => setOpen(false)} />}>在运行观测里查看全部</TextLink>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--weir-line)] px-3 py-2">
+            <TextLink render={<Link to="/ops/observe" onClick={() => setOpen(false)} />}>
+              {attention.observe != null && attention.observe > 0 ? `运行观测（${attention.observe} 项）` : "在运行观测里查看全部"}
+            </TextLink>
+            {attention.business != null && attention.business > 0 && (
+              <TextLink render={<Link to="/overview#overview-todos" onClick={() => setOpen(false)} />}>
+                业务待办（{attention.business} 项）
+              </TextLink>
+            )}
           </div>
         </PopoverContent>
       </Popover>

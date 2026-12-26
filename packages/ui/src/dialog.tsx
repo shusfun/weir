@@ -320,6 +320,7 @@ function DialogFooter({
   showCloseButton = false,
   error,
   status,
+  inline = false,
   children,
   ...props
 }: ComponentProps<"div"> & {
@@ -327,6 +328,8 @@ function DialogFooter({
   error?: ReactNode;
   // status：等待提示或结果（<WaitText>），与错误共用按钮左侧这一位；有错误时只显示错误
   status?: ReactNode;
+  // inline：不 portal 到弹窗最底部，保留在表单原位（如表单下方还有独立的「危险操作」分区时）
+  inline?: boolean;
 }) {
   const slot = useContext(DialogSlotContext);
   const compact = slot?.size === "sm";
@@ -346,7 +349,8 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "weir-dialog-footer flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] rounded-b-[var(--weir-radius-dialog)] border-t border-[var(--weir-line-soft)] bg-transparent",
+        "flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] border-t border-[var(--weir-line-soft)] bg-transparent",
+        inline ? "pt-[var(--weir-space-3)]" : "weir-dialog-footer rounded-b-[var(--weir-radius-dialog)]",
         !compact &&
           (hasMessage
             ? "sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between sm:gap-[var(--weir-space-4)]"
@@ -391,7 +395,7 @@ function DialogFooter({
       ) : null}
     </div>
   );
-  if (!slot) return footer;
+  if (inline || !slot) return footer;
   if (!slot.host) return null;
   return createPortal(footer, slot.host);
 }

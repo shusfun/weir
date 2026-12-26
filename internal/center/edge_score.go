@@ -511,10 +511,22 @@ func (s *Server) listEdgeScores(c *gin.Context) {
 		return
 	}
 	if len(nodeIDs) == 0 {
-		c.JSON(200, gin.H{"scores": []gin.H{}})
+		c.JSON(200, gin.H{"scores": []gin.H{}, "candidates": []gin.H{}})
 		return
 	}
-	cands, err := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(poolID)).All(ctx)
+	cands, err := s.Store.Ent.EdgeCandidate.Query().
+		Where(edgecandidate.PoolIDEQ(poolID)).
+		Select(
+			edgecandidate.FieldID,
+			edgecandidate.FieldCode,
+			edgecandidate.FieldAddr,
+			edgecandidate.FieldPort,
+			edgecandidate.FieldLabel,
+			edgecandidate.FieldState,
+			edgecandidate.FieldPriority,
+		).
+		Order(edgecandidate.ByPriority(), edgecandidate.ByID()).
+		All(ctx)
 	if err != nil {
 		failInternal(c, 500, "list_edge_scores_failed", err)
 		return
@@ -524,7 +536,7 @@ func (s *Server) listEdgeScores(c *gin.Context) {
 		candCodes = append(candCodes, cd.Code)
 	}
 	if len(candCodes) == 0 {
-		c.JSON(200, gin.H{"scores": []gin.H{}})
+		c.JSON(200, gin.H{"scores": []gin.H{}, "candidates": []gin.H{}})
 		return
 	}
 	q := s.Store.Ent.EdgeScore.Query().
@@ -542,8 +554,10 @@ func (s *Server) listEdgeScores(c *gin.Context) {
 		failInternal(c, 500, "list_edge_scores_failed", err)
 		return
 	}
+	scoredCodes := make(map[string]struct{}, len(rows))
 	items := make([]gin.H, 0, len(rows))
 	for _, r := range rows {
+		scoredCodes[r.CandidateCode] = struct{}{}
 		proj := projectEdgeScore(r, false)
 		items = append(items, gin.H{
 			"node_id":                 r.NodeID,
@@ -566,7 +580,20 @@ func (s *Server) listEdgeScores(c *gin.Context) {
 			"computed_at":             r.ComputedAt,
 		})
 	}
-	c.JSON(200, gin.H{"scores": items})
+	chartCandidates := make([]gin.H, 0, len(scoredCodes))
+	for _, cd := range cands {
+		if _, ok := scoredCodes[cd.Code]; !ok {
+			continue
+		}
+		chartCandidates = append(chartCandidates, gin.H{
+			"code":  cd.Code,
+			"addr":  cd.Addr,
+			"port":  cd.Port,
+			"label": cd.Label,
+			"state": contracts.EdgeCandidateState(cd.State),
+		})
+	}
+	c.JSON(200, gin.H{"scores": items, "candidates": chartCandidates})
 }
 
 type edgeScoreNodeCandKey struct {

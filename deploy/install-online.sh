@@ -33,8 +33,8 @@ ROLE=""
 EXPLICIT_ROLE=false
 EXPLICIT_LISTEN=false
 TARGET_VERSION=""
-FORCE_YES=false
-PURGE=false
+UNINSTALL_MODE=""
+UNINSTALL_MODE_CONFLICT=false
 WORKDIR=""
 READ_EOF=false
 MIRRORS=()
@@ -78,19 +78,39 @@ declare -A MSG=(
   [zh.unknown]="未知"
   [zh.invalid_choice]="无效选项，请重新输入"
   [zh.reinstall_cancelled]="已取消重新安装"
-  [zh.uninstall_confirm]="这将移除 Weir 程序和服务。"
+  [zh.uninstall_confirm]="即将卸载 Weir。以下内容按本机角色列出："
   [zh.are_you_sure]="确认继续？[y/N] "
   [zh.cancelled]="卸载已取消"
-  [zh.purge_prompt]="同时清除配置和数据？默认保留 [y/N] "
-  [zh.kept]="已保留配置和数据"
-  [zh.purged]="已备份并清除本项目数据"
-  [zh.need_yes]="没有终端。卸载请追加 -y"
+  [zh.uninstall_mode_keep]="仅卸载程序，保留数据（可重装恢复）"
+  [zh.uninstall_mode_purge]="全部删除（含配置、数据目录与已下载内核缓存）"
+  [zh.uninstall_mode_cancel]="取消卸载"
+  [zh.uninstall_choice_prompt]="请输入选项（1/2/0）: "
+  [zh.uninstall_plan_role]="本机角色"
+  [zh.uninstall_plan_program]="程序（都会删除）"
+  [zh.uninstall_plan_services]="服务（都会停用并删除）"
+  [zh.uninstall_plan_config]="配置（选 2 全部删除时删除）"
+  [zh.uninstall_plan_data]="数据库/数据目录（选 2 全部删除时删除）"
+  [zh.uninstall_plan_kernels]="已下载内核缓存（选 2 全部删除时删除）"
+  [zh.uninstall_plan_logs]="日志（不删除）"
+  [zh.uninstall_plan_pg_note]="外部 PostgreSQL weir schema 与 Redis weir:* 键不会删除"
+  [zh.uninstall_plan_logs_note]="systemd journal 日志不会被卸载脚本清理"
+  [zh.uninstall_selected_keep]="已选择：仅卸载程序，保留数据与已下载内核缓存"
+  [zh.uninstall_selected_purge]="已选择：全部删除（含配置、数据目录与已下载内核缓存）"
+  [zh.uninstall_plan_failed]="无法读取卸载清单（install.sh uninstall-plan 失败或输出无效）"
+  [zh.purged]="已删除程序、服务、配置、数据与已下载内核缓存（系统 journal 日志与外部 PostgreSQL/Redis 未动）"
+  [zh.need_uninstall_mode]="没有终端或处于非交互模式。卸载必须显式指定 --purge 或 --keep-data（不会默认保留或删除）"
+  [zh.uninstall_mode_conflict]="参数冲突：--purge 与 --keep-data 不能同时使用"
+  [zh.unknown_option]="未知参数"
   [zh.usage]="用法"
   [zh.cmd_install]="安装最新正式版"
   [zh.cmd_upgrade]="升级到最新正式版"
   [zh.cmd_rollback]="回退到指定版本"
   [zh.cmd_versions]="列出 GitHub Release"
-  [zh.cmd_uninstall]="卸载程序，默认保留数据"
+  [zh.cmd_uninstall]="卸载（非交互须显式指定 --purge 或 --keep-data）"
+  [zh.opt_version]="指定版本，例如 v0.1.10"
+  [zh.opt_keep_data]="仅卸载程序，保留配置、数据与已下载内核缓存"
+  [zh.opt_purge]="全部删除（含程序、服务、配置、数据与已下载内核缓存）"
+  [zh.env_mirrors]="加速镜像主机名，逗号分隔；off 关闭"
   [zh.direct_slow]="直连 GitHub 下载过慢或失败，改用加速镜像"
   [zh.mirror_failed]="镜像不可用"
   [zh.mirror_bad_sum]="镜像返回的安装包校验不一致，已丢弃"
@@ -130,19 +150,39 @@ declare -A MSG=(
   [en.unknown]="unknown"
   [en.invalid_choice]="Invalid choice, please try again"
   [en.reinstall_cancelled]="Reinstall cancelled"
-  [en.uninstall_confirm]="This removes the Weir program and service."
+  [en.uninstall_confirm]="About to uninstall Weir. Items for this machine role:"
   [en.are_you_sure]="Continue? [y/N] "
   [en.cancelled]="Uninstall cancelled"
-  [en.purge_prompt]="Also remove configuration and data? Default is keep [y/N] "
-  [en.kept]="Configuration and data kept"
-  [en.purged]="Program, configuration and data removed"
-  [en.need_yes]="Non-interactive mode detected. Add -y to confirm uninstall."
+  [en.uninstall_mode_keep]="Uninstall program only, keep data (can reinstall to restore)"
+  [en.uninstall_mode_purge]="Delete everything (including configuration, data and downloaded kernel cache)"
+  [en.uninstall_mode_cancel]="Cancel uninstall"
+  [en.uninstall_choice_prompt]="Enter choice (1/2/0): "
+  [en.uninstall_plan_role]="Installed role"
+  [en.uninstall_plan_program]="Program (always removed)"
+  [en.uninstall_plan_services]="Services (always stopped and removed)"
+  [en.uninstall_plan_config]="Configuration (removed when choosing 2)"
+  [en.uninstall_plan_data]="Database/data directories (removed when choosing 2)"
+  [en.uninstall_plan_kernels]="Downloaded kernel cache (removed when choosing 2)"
+  [en.uninstall_plan_logs]="Logs (kept)"
+  [en.uninstall_plan_pg_note]="external PostgreSQL weir schema and Redis weir:* keys are not touched"
+  [en.uninstall_plan_logs_note]="systemd journal logs are not cleared by the uninstaller"
+  [en.uninstall_selected_keep]="Selected: uninstall program only, keep data and downloaded kernel cache"
+  [en.uninstall_selected_purge]="Selected: delete everything (including configuration, data and downloaded kernel cache)"
+  [en.uninstall_plan_failed]="Failed to read uninstall plan (install.sh uninstall-plan failed or returned invalid output)"
+  [en.purged]="Removed program, services, configuration, data and downloaded kernel cache (systemd journal logs and external PostgreSQL/Redis untouched)"
+  [en.need_uninstall_mode]="Non-interactive mode detected. Uninstall requires --purge or --keep-data explicitly (no silent default)."
+  [en.uninstall_mode_conflict]="Conflicting options: --purge and --keep-data cannot be used together."
+  [en.unknown_option]="Unknown option"
   [en.usage]="Usage"
   [en.cmd_install]="Install the latest stable release"
   [en.cmd_upgrade]="Upgrade to the latest stable release"
   [en.cmd_rollback]="Roll back to a version"
   [en.cmd_versions]="List GitHub releases"
-  [en.cmd_uninstall]="Uninstall the program and keep data by default"
+  [en.cmd_uninstall]="Uninstall (non-interactive requires --purge or --keep-data)"
+  [en.opt_version]="Specify version, e.g. v0.1.10"
+  [en.opt_keep_data]="Uninstall program only; keep configuration, data and downloaded kernel cache"
+  [en.opt_purge]="Delete everything (program, services, configuration, data and downloaded kernel cache)"
+  [en.env_mirrors]="Mirror hostnames separated by commas; off to disable"
   [en.direct_slow]="Direct GitHub download is slow or failed; trying mirrors"
   [en.mirror_failed]="Mirror unavailable"
   [en.mirror_bad_sum]="Mirror archive checksum mismatch; discarded"
@@ -624,34 +664,123 @@ handle_existing_install() {
   done
 }
 
+role_label() {
+  case "$1" in
+    center) msg role_control ;;
+    gate) msg role_gate ;;
+    standalone) msg role_standalone ;;
+    *) echo "$1" ;;
+  esac
+}
+
+format_plan_list() {
+  local out="" item
+  for item in $1; do
+    out="${out:+$out, }$item"
+  done
+  printf '%s' "$out"
+}
+
+format_log_list() {
+  local out="" item
+  for item in $1; do
+    out="${out:+$out / }$item"
+  done
+  printf 'journalctl -u %s' "$out"
+}
+
+render_uninstall_plan() {
+  local installer=$1 raw line key val
+  local plan_role="" plan_program="" plan_services="" plan_config="" plan_data="" plan_kernels="" plan_logs=""
+  if ! raw=$(sh "$installer" uninstall-plan); then
+    print_error "$(msg uninstall_plan_failed)"
+    exit 1
+  fi
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line == *=* ]] || continue
+    key=${line%%=*}
+    val=${line#*=}
+    case "$key" in
+      role) plan_role=$val ;;
+      program) plan_program=$val ;;
+      services) plan_services=$val ;;
+      config) plan_config=$val ;;
+      data) plan_data=$val ;;
+      kernels) plan_kernels=$val ;;
+      logs) plan_logs=$val ;;
+    esac
+  done <<< "$raw"
+  case "$plan_role" in
+    center|gate|standalone) ;;
+    *) print_error "$(msg uninstall_plan_failed)"; exit 1 ;;
+  esac
+  if [[ -z $plan_program || -z $plan_services || -z $plan_config || -z $plan_data || -z $plan_kernels || -z $plan_logs ]]; then
+    print_error "$(msg uninstall_plan_failed)"
+    exit 1
+  fi
+  echo "  $(msg uninstall_plan_role): $(role_label "$plan_role")"
+  echo "  - $(msg uninstall_plan_program): $(format_plan_list "$plan_program")"
+  echo "  - $(msg uninstall_plan_services): $(format_plan_list "$plan_services")"
+  echo "  - $(msg uninstall_plan_config): $(format_plan_list "$plan_config")"
+  if [[ $plan_role == center || $plan_role == standalone ]]; then
+    echo "  - $(msg uninstall_plan_data): $(format_plan_list "$plan_data") ($(msg uninstall_plan_pg_note))"
+  else
+    echo "  - $(msg uninstall_plan_data): $(format_plan_list "$plan_data")"
+  fi
+  echo "  - $(msg uninstall_plan_kernels): $(format_plan_list "$plan_kernels")"
+  echo "  - $(msg uninstall_plan_logs): $(format_log_list "$plan_logs") ($(msg uninstall_plan_logs_note))"
+}
+
 run_uninstall() {
   check_root
   local installer=${WEIR_LOCAL_INSTALLER:-/usr/local/lib/weir/install.sh}
-  [[ -f $installer && -n $(installed_role || true) ]] || { print_error "$(msg not_installed)"; exit 1; }
+  local role
+  role=$(installed_role || true)
+  [[ -f $installer && -n $role ]] || { print_error "$(msg not_installed)"; exit 1; }
   print_warning "$(msg uninstall_confirm)"
   if ! is_interactive; then
-    if [[ $FORCE_YES != true ]]; then
-      print_error "$(msg need_yes)"
+    if [[ -z $UNINSTALL_MODE ]]; then
+      print_error "$(msg need_uninstall_mode)"
+      show_help >&2
       exit 1
     fi
   else
-    echo -n "$(msg are_you_sure)"
-    read_tty
+    render_uninstall_plan "$installer"
     echo ""
-    [[ $REPLY =~ ^[Yy]$ ]] || { print_info "$(msg cancelled)"; exit 0; }
-    if [[ $PURGE != true ]]; then
-      echo -n "$(msg purge_prompt)"
-      read_tty
+    if [[ -z $UNINSTALL_MODE ]]; then
+      echo "  1) $(msg uninstall_mode_keep)"
+      echo "  2) $(msg uninstall_mode_purge)"
+      echo "  0) $(msg uninstall_mode_cancel)"
       echo ""
-      [[ $REPLY =~ ^[Yy]$ ]] && PURGE=true
+      while true; do
+        prompt_tty "$(msg uninstall_choice_prompt)"
+        if [[ $READ_EOF == true ]]; then
+          print_error "$(msg invalid_choice)"
+          exit 1
+        fi
+        case "$REPLY" in
+          1) UNINSTALL_MODE=keep-data; break ;;
+          2) UNINSTALL_MODE=purge; break ;;
+          0) print_info "$(msg cancelled)"; exit 0 ;;
+          *) print_error "$(msg invalid_choice)" ;;
+        esac
+      done
+    else
+      if [[ $UNINSTALL_MODE == purge ]]; then
+        print_warning "$(msg uninstall_selected_purge)"
+      else
+        print_info "$(msg uninstall_selected_keep)"
+      fi
+      prompt_tty "$(msg are_you_sure)"
+      [[ $REPLY =~ ^[Yy]$ ]] || { print_info "$(msg cancelled)"; exit 0; }
     fi
   fi
-  if [[ $PURGE == true ]]; then
+  if [[ $UNINSTALL_MODE == purge ]]; then
     sh "$installer" uninstall --purge
     print_success "$(msg purged)"
   else
-    sh "$installer" uninstall
-    print_warning "$(msg kept): /etc/weir /var/lib/weir"
+    sh "$installer" uninstall --keep-data
   fi
 }
 
@@ -675,18 +804,19 @@ show_help() {
   echo "Roles: standalone | center | gate"
   echo ""
   echo "Options:"
-  echo "  -v, --version <ver>  指定版本，例如 v0.1.10"
-  echo "  -y, --yes            没有终端时确认卸载"
-  echo "  --purge              卸载时同时删除配置与数据目录"
+  echo "  -v, --version <ver>  $(msg opt_version)"
+  echo "  --keep-data          $(msg opt_keep_data)"
+  echo "  --purge              $(msg opt_purge)"
   echo ""
   echo "Environment:"
-  echo "  WEIR_GITHUB_MIRRORS  加速镜像主机名，逗号分隔；off 关闭"
+  echo "  WEIR_GITHUB_MIRRORS  $(msg env_mirrors)"
   echo ""
   echo "Examples:"
   echo "  curl -sSL https://raw.githubusercontent.com/shusfun/weir/main/deploy/install-online.sh | bash"
   echo "  $0 install standalone"
   echo "  $0 upgrade"
   echo "  $0 rollback v0.1.10"
+  echo "  $0 uninstall --keep-data"
   echo "  $0 uninstall --purge"
 }
 
@@ -694,18 +824,32 @@ main() {
   local positional=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -y|--yes) FORCE_YES=true; shift ;;
-      --purge) PURGE=true; shift ;;
+      --purge)
+        [[ $UNINSTALL_MODE == keep-data ]] && UNINSTALL_MODE_CONFLICT=true
+        UNINSTALL_MODE=purge; shift ;;
+      --keep-data)
+        [[ $UNINSTALL_MODE == purge ]] && UNINSTALL_MODE_CONFLICT=true
+        UNINSTALL_MODE=keep-data; shift ;;
       -v|--version)
         TARGET_VERSION=${2:-}
         [[ -n $TARGET_VERSION ]] || { print_error "版本号无效"; exit 1; }
         shift 2 ;;
       --version=*) TARGET_VERSION=${1#*=}; shift ;;
+      --help|-h) positional+=("$1"); shift ;;
+      -*)
+        print_error "$(msg unknown_option): $1"
+        show_help >&2
+        exit 1 ;;
       *) positional+=("$1"); shift ;;
     esac
   done
   set -- "${positional[@]}"
   select_language
+  if [[ $UNINSTALL_MODE_CONFLICT == true ]]; then
+    print_error "$(msg uninstall_mode_conflict)"
+    show_help >&2
+    exit 1
+  fi
   echo ""
   echo "=============================================="
   echo "       $(msg title)"

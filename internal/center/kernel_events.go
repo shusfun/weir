@@ -57,13 +57,15 @@ func (s *Server) appendKernelEvents(ctx context.Context, gateID int, revision in
 	for _, item := range current {
 		seen[kernelEventKey(item)] = true
 	}
+	changed := false
 	for _, e := range events {
-		if e.Kind == "crash" {
-			s.triggerOps(ctx, gateID, "kernel.crash", e.Kernel+" 异常退出："+e.Reason)
-		}
 		item := map[string]any{
 			"at": e.At, "kernel": e.Kernel, "kind": e.Kind, "pid": e.PID, "disconnects": e.Disconnects,
 			"reason": e.Reason, "trace_id": firstNonEmpty(e.TraceID, trace), "revision": revision,
+		}
+		itemKey := kernelEventKey(item)
+		if e.Kind == "crash" && !seen[itemKey] {
+			s.triggerOps(ctx, gateID, "kernel.crash", e.Kernel+" 异常退出："+e.Reason)
 		}
 		if e.Kind != "hot_users" {
 			count, queryErr := s.Store.Ent.GateEventRecord.Query().Where(gateeventrecord.GateIDEQ(gateID), gateeventrecord.AtEQ(e.At.UTC()), gateeventrecord.KernelEQ(e.Kernel), gateeventrecord.EventEQ(e.Kind), gateeventrecord.RevisionEQ(revision)).Count(ctx)
@@ -83,11 +85,15 @@ func (s *Server) appendKernelEvents(ctx context.Context, gateID int, revision in
 				}
 			}
 		}
-		if seen[kernelEventKey(item)] {
+		if seen[itemKey] {
 			continue
 		}
-		seen[kernelEventKey(item)] = true
+		seen[itemKey] = true
 		current = append(current, item)
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	if len(current) > kernelEventLimit {
 		current = current[len(current)-kernelEventLimit:]

@@ -263,7 +263,12 @@ func (d Drivers) Select(kernel, version string) (kernelconf.Driver, string, erro
 		if drv.Kernel != kernel || !drv.Covers(version) {
 			continue
 		}
-		if best == nil || kernelconf.CompareVersions(drv.MinVersion, best.MinVersion) > 0 {
+		if best == nil {
+			c := drv
+			best, bestText = &c, full
+		} else if cmp, err := kernelconf.CompareVersionsStrict(drv.MinVersion, best.MinVersion); err != nil {
+			return kernelconf.Driver{}, "", err
+		} else if cmp > 0 {
 			c := drv
 			best, bestText = &c, full
 		}
@@ -285,7 +290,10 @@ func (d Drivers) Newest(kernel string) (kernelconf.Driver, bool) {
 		if err != nil || drv.Kernel != kernel {
 			continue
 		}
-		if best == nil || kernelconf.CompareVersions(drv.MinVersion, best.MinVersion) > 0 {
+		if best == nil {
+			c := drv
+			best = &c
+		} else if cmp, err := kernelconf.CompareVersionsStrict(drv.MinVersion, best.MinVersion); err == nil && cmp > 0 {
 			c := drv
 			best = &c
 		}
@@ -323,5 +331,10 @@ func (d Drivers) List() []Entry {
 	return out
 }
 
-// CompareVersions 按数字段比较版本号（忽略前缀 v 与 "-" 之后的后缀）：a<b 返回负数。
-func CompareVersions(a, b string) int { return kernelconf.CompareVersions(a, b) }
+// ParseVersion 严格解析内核版本号。
+func ParseVersion(v string) ([]int, error) { return kernelconf.ParseVersion(v) }
+
+// CompareVersionsStrict 严格解析并按数字段比较两个版本号：a<b 返回负数。
+func CompareVersionsStrict(a, b string) (int, error) {
+	return kernelconf.CompareVersionsStrict(a, b)
+}

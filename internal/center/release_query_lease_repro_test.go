@@ -23,16 +23,23 @@ func TestReleaseQueryRetryableResultIdempotentAndDeadlineNotCancelled(t *testing
 		Arch:     "amd64",
 		Tasks:    map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion, contracts.TaskReleaseQuery: contracts.TaskSchemaVersion(contracts.TaskReleaseQuery)},
 	}
+	configRev := map[int64]int64{}
 	for _, g := range []*fakeGate{g1, g2} {
 		heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
 		code, body := g.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{
-			Protocol:     contracts.AgentProtocol,
-			Capabilities: &caps,
-			Resources:    contracts.WorkerResources{Concurrency: 1, SourcesObservedAt: &now},
+			Protocol:       contracts.AgentProtocol,
+			ConfigRevision: -1,
+			Capabilities:   &caps,
+			Resources:      contracts.WorkerResources{Concurrency: 1, SourcesObservedAt: &now},
 		})
 		if code != 200 {
 			t.Fatalf("initial poll gate=%d: %d %s", g.id, code, body)
 		}
+		var initPoll contracts.AgentPollReply
+		if err := json.Unmarshal(body, &initPoll); err != nil || initPoll.Config == nil {
+			t.Fatalf("initial poll reply gate=%d: %d %s %v", g.id, code, body, err)
+		}
+		configRev[g.id] = initPoll.Config.Revision
 	}
 
 	// 1. Retryable failure /result retry from the same Gate before G2 claims must be idempotent (204, not 409 task_lease_lost).
@@ -46,8 +53,9 @@ func TestReleaseQueryRetryableResultIdempotentAndDeadlineNotCancelled(t *testing
 			done <- err
 		}()
 		code, body := g1.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{
-			Protocol:  contracts.AgentProtocol,
-			Resources: contracts.WorkerResources{Concurrency: 1, SourcesObservedAt: &now},
+			Protocol:       contracts.AgentProtocol,
+			ConfigRevision: configRev[g1.id],
+			Resources:      contracts.WorkerResources{Concurrency: 1, SourcesObservedAt: &now},
 		})
 		var poll contracts.AgentPollReply
 		if err := json.Unmarshal(body, &poll); err != nil || code != 200 || len(poll.Tasks) != 1 {
@@ -80,8 +88,9 @@ func TestReleaseQueryRetryableResultIdempotentAndDeadlineNotCancelled(t *testing
 			done <- err
 		}()
 		code, body := g1.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{
-			Protocol:  contracts.AgentProtocol,
-			Resources: contracts.WorkerResources{Concurrency: 1, SourcesObservedAt: &now},
+			Protocol:       contracts.AgentProtocol,
+			ConfigRevision: configRev[g1.id],
+			Resources:      contracts.WorkerResources{Concurrency: 1, SourcesObservedAt: &now},
 		})
 		var poll contracts.AgentPollReply
 		if err := json.Unmarshal(body, &poll); err != nil || code != 200 || len(poll.Tasks) != 1 {

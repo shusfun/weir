@@ -25,11 +25,14 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/clientgeominute"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/link"
+	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/objecthealthhourly"
 	"github.com/shusfun/weir/internal/store/ent/passkey"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subpull"
@@ -47,6 +50,7 @@ func (s *Server) userRoutes(auth, admin *gin.RouterGroup) {
 	s.credSyncRoutes(auth, admin)
 	s.authNodeRoutes(admin)
 	admin.GET("/users", s.listUsers)
+	admin.GET("/links", s.listAllAdminLinks)
 	admin.POST("/users", s.createUser)
 	admin.POST("/users/bulk-renew", s.bulkRenewUsers)
 	admin.POST("/users/bulk-disable", s.bulkDisableUsers)
@@ -856,40 +860,205 @@ func (s *Server) linkParam(c *gin.Context, u *ent.User) (*ent.Link, bool) {
 	return l, true
 }
 
+func formatLinkView(origin string, u *ent.User, l *ent.Link, now time.Time, nodeCount int, refs []string, entries []Entry, withCreds bool) gin.H {
+	if refs == nil {
+		refs = []string{}
+	}
+	v := gin.H{
+		"id": l.ID, "name": l.Name, "token": l.Token, "url": origin + "/sub/" + l.Token,
+		"all_nodes": l.AllNodes, "node_ids": l.NodeIds, "chain_ids": l.ChainIds, "enabled": l.Enabled,
+		"used": l.Used, "last_used_at": l.LastUsedAt, "created_at": l.CreatedAt,
+		"starts_at": l.StartsAt, "ends_at": l.EndsAt, "state": windowState(u, l, now),
+		"nodes": nodeCount, "catalog_refs": refs,
+	}
+	// 实际结束时间：链接的结束与用户到期取早的那个（用户到期更早时页面要说明是套餐到期）
+	if _, end := linkWindow(u, l); end != nil {
+		v["effective_ends_at"] = end
+	}
+	if withCreds {
+		v["entries"] = entries
+	}
+	return v
+}
+
 func (s *Server) linkViews(c *gin.Context, u *ent.User, withCreds bool) ([]gin.H, error) {
 	ctx := c.Request.Context()
 	links, err := s.Store.Ent.Link.Query().Where(link.UserIDEQ(u.ID)).Order(ent.Asc(link.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
+	origin := s.siteOrigin(c)
+	now := time.Now()
 	out := make([]gin.H, 0, len(links))
 	for _, l := range links {
-		v := gin.H{
-			"id": l.ID, "name": l.Name, "token": l.Token, "url": s.siteOrigin(c) + "/sub/" + l.Token,
-			"all_nodes": l.AllNodes, "node_ids": l.NodeIds, "chain_ids": l.ChainIds, "enabled": l.Enabled,
-			"used": l.Used, "last_used_at": l.LastUsedAt, "created_at": l.CreatedAt,
-			"starts_at": l.StartsAt, "ends_at": l.EndsAt, "state": windowState(u, l, time.Now()),
-		}
-		// 实际结束时间：链接的结束与用户到期取早的那个（用户到期更早时页面要说明是套餐到期）
-		if _, end := linkWindow(u, l); end != nil {
-			v["effective_ends_at"] = end
-		}
 		entries, err := s.linkEntries(ctx, u, l)
 		if err != nil {
 			return nil, err
 		}
-		v["nodes"] = len(entries)
 		refs, err := s.linkCatalogRefs(ctx, u.ID, l.ID)
 		if err != nil {
 			return nil, err
 		}
-		v["catalog_refs"] = refs
-		if withCreds {
-			v["entries"] = entries
-		}
-		out = append(out, v)
+		out = append(out, formatLinkView(origin, u, l, now, len(entries), refs, entries, withCreds))
 	}
 	return out, nil
+}
+
+// listAllAdminLinks 一次返回订阅链接页所需的全部用户摘要、链接与节点摘要。
+// 默认不下发 entries 凭据原文；传入 ?user=<uid> 时仅查该用户并包含 entries 供凭据折叠区展示。
+func (s *Server) listAllAdminLinks(c *gin.Context) {
+	ctx := c.Request.Context()
+	includeEntries := false
+	uq := s.Store.Ent.User.Query().Order(ent.Asc(user.FieldID))
+	if rawUID := strings.TrimSpace(c.Query("user")); rawUID != "" {
+		uid, err := strconv.Atoi(rawUID)
+		if err != nil || uid <= 0 {
+			failure(c, 400, "invalid_id")
+			return
+		}
+		uq = uq.Where(user.IDEQ(uid))
+		includeEntries = true
+	}
+	users, err := uq.All(ctx)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	if includeEntries && len(users) == 0 {
+		failure(c, 404, "user_not_found")
+		return
+	}
+	if len(users) == 0 {
+		c.JSON(200, gin.H{"items": []gin.H{}})
+		return
+	}
+	userIDs := make([]int, 0, len(users))
+	for _, u := range users {
+		userIDs = append(userIDs, u.ID)
+	}
+	links, err := s.Store.Ent.Link.Query().Where(link.UserIDIn(userIDs...)).Order(ent.Asc(link.FieldID)).All(ctx)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	linksByUser := make(map[int][]*ent.Link, len(users))
+	for _, l := range links {
+		linksByUser[l.UserID] = append(linksByUser[l.UserID], l)
+	}
+	chains, err := s.Store.Ent.Chain.Query().Where(
+		chain.UserIDIn(userIDs...),
+		chain.EnabledEQ(true),
+		chain.HasExitWith(entexit.PolicyTypeNEQ("")),
+	).WithExit().All(ctx)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	effectiveByUser := make(map[int]map[int]*ent.Chain, len(users))
+	for _, ch := range chains {
+		if effectiveByUser[ch.UserID] == nil {
+			effectiveByUser[ch.UserID] = map[int]*ent.Chain{}
+		}
+		effectiveByUser[ch.UserID][ch.EntryNodeID] = ch
+	}
+	allNodes, err := s.Store.Ent.Node.Query().Where(node.EnabledEQ(true)).Order(ent.Asc(node.FieldID)).All(ctx)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	now := time.Now()
+	var snap *nodeViewSnapshot
+	if len(allNodes) > 0 {
+		snap, err = s.readNodeViewSnapshot(ctx, allNodes)
+		if err != nil {
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
+		for _, ch := range chains {
+			if ch.Edges.Exit != nil && snap.exits[ch.ExitID] == nil {
+				snap.exits[ch.ExitID] = ch.Edges.Exit
+			}
+		}
+	}
+	snapReader := nodeViewReader{server: s, ctx: ctx, now: now, snapshot: snap}
+	refRows, err := s.Store.Ent.Resource.Query().Where(
+		resource.KindEQ("catalog-link"),
+		resource.OwnerIDIn(userIDs...),
+	).All(ctx)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	type linkRefKey struct{ uid, lid int }
+	refsByLink := make(map[linkRefKey][]string, len(refRows))
+	for _, row := range refRows {
+		lid, convErr := strconv.Atoi(row.Key)
+		if convErr != nil {
+			continue
+		}
+		refs := []string{}
+		b, mErr := json.Marshal(row.Data["refs"])
+		if mErr == nil {
+			if uErr := json.Unmarshal(b, &refs); uErr != nil {
+				failInternal(c, 503, "query_failed", uErr)
+				return
+			}
+		}
+		refsByLink[linkRefKey{row.OwnerID, lid}] = refs
+	}
+	brand, err := s.readBrand(ctx)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	origin := s.siteOrigin(c)
+	out := make([]gin.H, 0, len(users))
+	for _, u := range users {
+		allowedSet := map[int]bool{}
+		if !u.AllNodes {
+			for _, id := range u.NodeIds {
+				allowedSet[id] = true
+			}
+		}
+		effective := effectiveByUser[u.ID]
+		nodeItems := []gin.H{}
+		for _, n := range allNodes {
+			if !u.AllNodes && !allowedSet[n.ID] {
+				continue
+			}
+			if !userCanAccessNode(u, n) {
+				continue
+			}
+			g, gErr := snapReader.gate(n.GateID)
+			if gErr != nil || g == nil || g.Role == gate.RoleScout {
+				continue
+			}
+			item := snapReader.nodeChoice(n, g, effective[n.ID])
+			item["gate_name"] = g.Name
+			nodeItems = append(nodeItems, item)
+		}
+		uLinks := linksByUser[u.ID]
+		linkItems := make([]gin.H, 0, len(uLinks))
+		for _, l := range uLinks {
+			entries, eErr := s.linkEntries(ctx, u, l)
+			if eErr != nil {
+				failInternal(c, 503, "query_failed", eErr)
+				return
+			}
+			refs := refsByLink[linkRefKey{u.ID, l.ID}]
+			v := formatLinkView(origin, u, l, now, len(entries), refs, entries, includeEntries)
+			brand.forSubscription(l.Name).fields(v)
+			linkItems = append(linkItems, v)
+		}
+		status := subscriptionStatusFields(u, u.ExpiresAt, now)
+		uSummary := gin.H{
+			"id": u.ID, "name": u.Name, "email": u.Email, "enabled": u.Enabled,
+			"used": u.Used, "unlimited": u.Unlimited, "quota": u.Quota, "expires_at": u.ExpiresAt,
+			"traffic_state": status["traffic_state"], "expiry_status": status["expiry_status"], "days_left": status["days_left"],
+		}
+		out = append(out, gin.H{"user": uSummary, "links": linkItems, "nodes": nodeItems})
+	}
+	c.JSON(200, gin.H{"items": out})
 }
 
 func (s *Server) listLinks(c *gin.Context, admin bool) {

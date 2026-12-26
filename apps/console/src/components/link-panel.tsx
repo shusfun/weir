@@ -23,6 +23,7 @@ import {
   CodeBlock,
   Collapsible,
   CopyField,
+  DateTimePicker,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -37,6 +38,11 @@ import {
   InsetRow,
   InsetRows,
   InsetGroup,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
   Notice,
   SectionHeader,
   Select,
@@ -44,6 +50,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Separator,
   SkeletonList,
   SplitButton,
   Switch,
@@ -55,11 +62,13 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  fromLocalInput,
+  localInput,
   useToast,
   useConfirm,
   SecretText,
 } from "@weir/ui";
-import { ArrowUpRight, CirclePause, CirclePlay, ExternalLink, History, Pencil, Plus, QrCode, RefreshCw, KeyRound, Trash2 } from "lucide-react";
+import { ArrowUpRight, CirclePause, CirclePlay, ExternalLink, History, KeyRound, MoreHorizontal, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api, clause } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -68,7 +77,7 @@ import { bytes, date } from "../lib/models";
 import { useBrand } from "../lib/brand";
 import { detectPlatform, recommendedClientsFor, withTarget } from "../lib/import-clients";
 import { formatDisplayIP, formatHost, MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
-import { fromLocalInput, isRelayNode, localInput, type ChainItem, type Entry, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type SourceResolved } from "../lib/core";
+import { isRelayNode, type ChainItem, type Entry, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type SourceResolved } from "../lib/core";
 import { ExitFields, exitErrorFields, exitKindName, probeText } from "./chain-exit";
 import { ExitSelector } from "./exit-selector";
 import { State } from "./feedback";
@@ -76,13 +85,14 @@ import type { CatalogNode } from "./node-catalog";
 
 export interface NodeOption extends NodeChoice { gate_id: number }
 
-export function useLinks(base: string) {
-  return useQuery({ queryKey: ["links", base], queryFn: async () => (await api(base + "/links")).items as LinkItem[] });
+export function useLinks(base: string, enabled = true) {
+  return useQuery({ queryKey: ["links", base], enabled, queryFn: async () => (await api(base + "/links")).items as LinkItem[] });
 }
 
-export function useChains(base: string) {
+export function useChains(base: string, enabled = true) {
   return useQuery({
     queryKey: ["chains", base],
+    enabled,
     queryFn: async () => (await api(base + "/chains")) as { items: ChainItem[]; allow_chain: boolean },
   });
 }
@@ -109,6 +119,8 @@ export function LinkPanel({
   inlineQr,
   planEnds,
   stats,
+  preloadedLinks,
+  preloadedNodes,
   title = "订阅链接",
   description = "每条链接凭据独立、共用同一份额度；最多 10 条。",
   variant = "rows",
@@ -125,6 +137,9 @@ export function LinkPanel({
   planEnds?: string | null;
   // stats：订阅链接页传入的拉取统计（按链接编号）
   stats?: Map<number, LinkStats>;
+  // preloadedLinks / preloadedNodes：由批量接口预加载时传入，避免按用户重复发请求
+  preloadedLinks?: LinkItem[];
+  preloadedNodes?: NodeOption[];
   title?: ReactNode;
   description?: ReactNode;
   variant?: "rows" | "tickets";
@@ -136,14 +151,20 @@ export function LinkPanel({
 }) {
   const toast = useToast();
   const client = useQueryClient();
-  const links = useLinks(base);
-  const chains = useChains(base);
-  const choices = useNodeChoices(base);
-  const nodes = choices.data ?? [];
   const [edit, setEdit] = useState<LinkItem | "new" | null>(null);
-  // 链接变了，订阅链接页上方的统计（生效中的链接数等）跟着刷新
+  const links = useLinks(base, preloadedLinks === undefined);
+  const chains = useChains(base, Boolean(edit));
+  const choices = useNodeChoices(base, preloadedNodes === undefined);
+  const linkItems = preloadedLinks ?? links.data;
+  const nodes = preloadedNodes ?? choices.data ?? [];
+  const linksLoading = preloadedLinks === undefined && links.isPending;
+  const linksError = preloadedLinks === undefined ? links.error : null;
+  const nodesPending = preloadedNodes === undefined && choices.isPending;
+  const nodesError = preloadedNodes === undefined ? choices.error : null;
+  // 链接变了，订阅链接页的批量列表与统计（生效中的链接数等）跟着刷新
   const refetch = () => {
-    void links.refetch();
+    if (preloadedLinks === undefined) void links.refetch();
+    void client.invalidateQueries({ queryKey: ["admin-links"] });
     void client.invalidateQueries({ queryKey: ["link-stats"] });
   };
   return (
@@ -152,25 +173,25 @@ export function LinkPanel({
         title={title}
         description={description}
         actions={
-          <Button size="sm" variant={actionVariant} disabled={(links.data?.length ?? 0) >= 10} onClick={() => setEdit("new")}>
+          <Button size="sm" variant={actionVariant} disabled={(linkItems?.length ?? 0) >= 10} onClick={() => setEdit("new")}>
             <Plus />
             新链接
           </Button>
         }
       />
-      {links.isPending || links.error ? (
+      {linksLoading || linksError || !linkItems ? (
         <State
-          loading={links.isPending}
-          error={links.error}
+          loading={linksLoading}
+          error={linksError}
           onRetry={() => links.refetch()}
           skeleton={<SkeletonList rows={2} lines={2} className="stack" />}
         />
-      ) : links.data.length === 0 ? (
+      ) : linkItems.length === 0 ? (
         <State empty="还没有链接" detail="订阅链接导入客户端后才能上网。点上方「新链接」生成一条；默认包含全部节点，以后新增的自动加入。" />
       ) : (
-        <LinkList variant={variant} links={links.data.filter((l) => linkVisible(l, stats?.get(l.id), query, attention, nodeFilter))} base={base} nodes={nodes} stats={stats} showCredentials={showCredentials} inlineQr={inlineQr || variant === "tickets"} onEdit={setEdit} refetch={refetch} />
+        <LinkList variant={variant} links={linkItems.filter((l) => linkVisible(l, stats?.get(l.id), query, attention, nodeFilter))} base={base} nodes={nodes} stats={stats} showCredentials={showCredentials} inlineQr={inlineQr || variant === "tickets"} onEdit={setEdit} refetch={refetch} />
       )}
-      {edit && (choices.isPending || choices.error ? <State loading={choices.isPending} error={choices.error} onRetry={() => choices.refetch()} /> : (
+      {edit && (nodesPending || nodesError ? <State loading={nodesPending} error={nodesError} onRetry={() => choices.refetch()} /> : (
         <LinkForm
           base={base}
           value={edit}
@@ -193,7 +214,7 @@ export function LinkPanel({
   );
 }
 
-function linkVisible(l: LinkItem, stats: LinkStats | undefined, query: string, attention: "all" | "care" | "off", nodeFilter?: number) {
+export function linkVisible(l: LinkItem, stats: LinkStats | undefined, query: string, attention: "all" | "care" | "off", nodeFilter?: number) {
   if (nodeFilter && !(l.all_nodes || (l.node_ids ?? []).includes(nodeFilter))) return false;
   const text = `${l.name ?? ""} ${stats?.user ?? ""}`.toLowerCase();
   if (query && !text.includes(query.trim().toLowerCase())) return false;
@@ -243,10 +264,12 @@ function buildLinkActions({
           variant="outline"
           disabled={!l.enabled}
           menuLabel="更多客户端导入"
+          className="shrink-0 whitespace-nowrap"
           main={
             <Button
               size="sm"
               variant="outline"
+              className="whitespace-nowrap"
               disabled={!l.enabled}
               title={`一键导入到 ${primaryClient.name}`}
               render={l.enabled ? <a href={primaryClient.href(withTarget(l.url, primaryClient.target), importName)} /> : undefined}
@@ -275,35 +298,68 @@ function buildLinkActions({
           ]}
         />
       ) : (
-        <Button size="sm" variant={btnVariant} onClick={() => window.open(l.url, "_blank", "noopener,noreferrer")}>
+        <Button size="sm" variant={btnVariant} className="shrink-0 whitespace-nowrap" onClick={() => window.open(l.url, "_blank", "noopener,noreferrer")}>
           <ExternalLink />
           导入页
         </Button>
       )}
-      {variant === "rows" && (
-        <Button size="sm" variant="outline" disabled={!l.enabled} onClick={onOpenQr}>
-          <QrCode />
-          二维码
-        </Button>
+      {variant === "rows" ? (
+        <>
+          <Button size="sm" variant="outline" className="shrink-0 whitespace-nowrap" disabled={!l.enabled} onClick={onOpenQr}>
+            <QrCode />
+            二维码
+          </Button>
+          <Button size="sm" variant={btnVariant} className="shrink-0 whitespace-nowrap" onClick={onOpenPulls}>
+            <History />
+            拉取记录
+          </Button>
+          <Button size="sm" variant={btnVariant} className="shrink-0 whitespace-nowrap" onClick={onEdit}>
+            <Pencil />
+            编辑
+          </Button>
+          <Button
+            size="sm"
+            variant={btnVariant}
+            className="shrink-0 whitespace-nowrap"
+            disabled={busy}
+            busy={busy}
+            busyText="处理中"
+            onClick={onToggleEnabled}
+          >
+            {l.enabled ? <><CirclePause />停用</> : <><CirclePlay />启用</>}
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button size="sm" variant={btnVariant} className="shrink-0 whitespace-nowrap" onClick={onEdit}>
+            <Pencil />
+            编辑
+          </Button>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button size="icon-sm" variant="ghost" className="shrink-0" aria-label="更多操作" title="更多操作" disabled={busy}>
+                  <MoreHorizontal />
+                </Button>
+              }
+            />
+            <MenuContent align="end">
+              <MenuItem onClick={onOpenPulls}>
+                <History />
+                拉取记录
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                disabled={busy}
+                onClick={onToggleEnabled}
+                className={l.enabled ? "text-[var(--weir-bad-ink)] [&_svg]:!text-[var(--weir-bad-ink)]" : undefined}
+              >
+                {l.enabled ? <><CirclePause />停用</> : <><CirclePlay />启用</>}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </>
       )}
-      <Button size="sm" variant={btnVariant} onClick={onOpenPulls}>
-        <History />
-        拉取记录
-      </Button>
-      <Button size="sm" variant={btnVariant} onClick={onEdit}>
-        <Pencil />
-        编辑
-      </Button>
-      <Button
-        size="sm"
-        variant={btnVariant}
-        disabled={busy}
-        busy={busy}
-        busyText="处理中"
-        onClick={onToggleEnabled}
-      >
-        {l.enabled ? <><CirclePause />停用</> : <><CirclePlay />启用</>}
-      </Button>
     </>
   );
 }
@@ -448,10 +504,11 @@ function LinkRow({ base, nodes, link: l, stats, showCredentials, inlineQr, ticke
           name={l.name || "未命名"}
           meta={`${ownerPrefix}${windowText(l)} · ${l.nodes} 个节点`}
           url={maskURLHost(l.url, masked)}
-          stub={
+          urlAction={
             <CopyButton
               value={l.url}
               size="sm"
+              className="whitespace-nowrap"
               onError={() => toast("复制失败", { description: "浏览器未允许复制，请在地址框里手动复制。", tone: "warn" })}
             >
               复制
@@ -625,11 +682,11 @@ function LinkForm({
   const [pickedCatalog, setPickedCatalog] = useState<string[]>(l?.catalog_refs ?? []);
   const catalog = useQuery({ queryKey: ["node-catalog", base], queryFn: async () => (await api(`${base}/node-catalog`)).items as CatalogNode[] });
   const [enabled, setEnabled] = useState(l?.enabled ?? true);
-  const [start, setStart] = useState(localInput(l?.starts_at));
-  const [end, setEnd] = useState(localInput(l?.ends_at));
+  const [start, setStart] = useState<string | null>(() => fromLocalInput(localInput(l?.starts_at)));
+  const [end, setEnd] = useState<string | null>(() => fromLocalInput(localInput(l?.ends_at)));
   const save = useFormAction(
     () => {
-      const body = { name: name.trim(), all_nodes: all, node_ids: all ? [] : picked, chain_ids: all ? [] : pickedChains, catalog_refs: all ? [] : pickedCatalog, enabled, starts_at: fromLocalInput(start), ends_at: fromLocalInput(end) };
+      const body = { name: name.trim(), all_nodes: all, node_ids: all ? [] : picked, chain_ids: all ? [] : pickedChains, catalog_refs: all ? [] : pickedCatalog, enabled, starts_at: start, ends_at: end };
       return l ? api(`${base}/links/${l.id}`, "PATCH", body) : api(base + "/links", "POST", body);
     },
     { fields: { link_window_order: "ends_at", link_window_exceeds_plan: "ends_at", invalid_link_window: "starts_at" }, onSuccess: saved },
@@ -643,7 +700,7 @@ function LinkForm({
     form: [
       field("name", "名称", name), field("all_nodes", "全部节点", all ? "是" : "否"), field("node_ids", "选中的节点", nodes.filter((n) => picked.includes(n.id)).map(nodeTitle).join("、")),
       field("chain_ids", "选中的链式代理", chains.filter((c) => pickedChains.includes(c.id)).map((c) => c.display_name || c.name).join("、")), field("enabled", "启用", enabled ? "是" : "否"),
-      field("starts_at", "开始时间", start || "不限"), field("ends_at", "结束时间", end || "不限"),
+      field("starts_at", "开始时间", localInput(start) || "不限"), field("ends_at", "结束时间", localInput(end) || "不限"),
     ],
   });
   return (
@@ -658,10 +715,10 @@ function LinkForm({
             </Field>
             <FormGrid>
               <Field label="生效开始时间" name="starts_at" hint="留空立即生效">
-                <Input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
+                <DateTimePicker value={start} onValueChange={setStart} max={end || undefined} placeholder="立即生效" clearLabel="清空生效开始时间" />
               </Field>
               <Field label="失效结束时间" name="ends_at" hint={planEnds ? `留空跟随套餐（${date(planEnds)}）` : "留空长期有效"} customError={order || overPlan}>
-                <Input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
+                <DateTimePicker value={end} onValueChange={setEnd} min={start || undefined} max={planEnds || undefined} placeholder={planEnds ? "跟随套餐" : "长期有效"} clearLabel="清空失效结束时间" />
               </Field>
             </FormGrid>
           </FormSection>
@@ -701,20 +758,48 @@ function LinkForm({
             )}
           </FormSection>
 
-          {l && (
-            <FormSection title="安全与轮换" description="地址或凭据泄露时立即轮换，无需点保存">
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" variant="outline" disabled={isBusy() || save.busy} busy={isBusy("address")} busyText="正在更换…" onClick={() => void rotate(false)}><RefreshCw />更换订阅地址</Button>
-                <Button type="button" size="sm" variant="outline" disabled={isBusy() || save.busy} busy={isBusy("credentials")} busyText="正在更换…" onClick={() => void rotate(true)}><KeyRound />重签节点凭据</Button>
-                <Button type="button" size="sm" variant="destructive" disabled={isBusy() || save.busy} busy={isBusy("delete")} busyText="正在删除…" onClick={async () => { if (await confirm({ title: `删除链接「${l.name || "未命名"}」？`, confirmText: "删除", tone: "danger" })) void run("delete", () => api(`${base}/links/${l.id}`, "DELETE"), "链接已删除"); }}><Trash2 />删除链接</Button>
-              </div>
-            </FormSection>
-          )}
-          <DialogFooter error={save.error}>
+          <DialogFooter inline={Boolean(l)} error={save.error}>
             <Button type="button" variant="ghost" disabled={save.busy} onClick={close}>取消</Button>
             <Button type="submit" disabled={save.busy || !!order || !!overPlan} busy={save.busy} busyText="正在保存…">保存</Button>
           </DialogFooter>
         </Form>
+        {l && (
+          <>
+            <Separator />
+            <section
+              aria-label="危险操作"
+              className="stack gap-[var(--weir-space-3)] rounded-[var(--weir-radius-card)] border border-[color-mix(in_oklab,var(--weir-bad)_30%,transparent)] bg-[var(--weir-bad-soft)] p-[var(--weir-space-4)]"
+            >
+              <div className="stack gap-[var(--weir-gap-3)]">
+                <h3 className="m-0 text-body font-semibold text-[var(--weir-bad-ink)]">危险操作</h3>
+                <p className="m-0 text-meta text-[var(--weir-ink-2)]">以下操作确认后立即生效，不需要保存；上方「取消」无法撤回。</p>
+              </div>
+              <div className="grid gap-[var(--weir-gap-9)]">
+                <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)] border-b border-[var(--weir-line-soft)] pb-[var(--weir-gap-9)]">
+                  <div className="min-w-0">
+                    <strong className="block text-body">更换订阅地址</strong>
+                    <small className="block text-[var(--weir-ink-3)]">旧地址立即失效，已导入客户端的节点仍可用</small>
+                  </div>
+                  <Button type="button" size="sm" variant="outline" className="shrink-0 whitespace-nowrap" disabled={isBusy() || save.busy} busy={isBusy("address")} busyText="正在更换…" onClick={() => void rotate(false)}><RefreshCw />更换订阅地址</Button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)] border-b border-[var(--weir-line-soft)] pb-[var(--weir-gap-9)]">
+                  <div className="min-w-0">
+                    <strong className="block text-body">重签节点凭据</strong>
+                    <small className="block text-[var(--weir-ink-3)]">现有连接会断开，客户端需要重新更新订阅</small>
+                  </div>
+                  <Button type="button" size="sm" variant="outline" className="shrink-0 whitespace-nowrap" disabled={isBusy() || save.busy} busy={isBusy("credentials")} busyText="正在更换…" onClick={() => void rotate(true)}><KeyRound />重签节点凭据</Button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)]">
+                  <div className="min-w-0">
+                    <strong className="block text-body">删除链接</strong>
+                    <small className="block text-[var(--weir-ink-3)]">删除后无法恢复，对应凭据全部移除</small>
+                  </div>
+                  <Button type="button" size="sm" variant="destructive" className="shrink-0 whitespace-nowrap" disabled={isBusy() || save.busy} busy={isBusy("delete")} busyText="正在删除…" onClick={async () => { if (await confirm({ title: `删除链接「${l.name || "未命名"}」？`, description: "删除后立即生效且无法恢复，对应凭据将被移除。", confirmText: "删除", tone: "danger" })) void run("delete", () => api(`${base}/links/${l.id}`, "DELETE"), "链接已删除"); }}><Trash2 />删除链接</Button>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

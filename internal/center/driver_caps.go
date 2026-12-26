@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/shusfun/weir/internal/kernelconf"
@@ -62,10 +63,33 @@ var driverReadCaps = []Capability{
 			if err != nil {
 				return nil, err
 			}
+			if _, err := kernelconf.ParseVersion(to); err != nil {
+				return nil, fmt.Errorf("参数 to 版本无效：%w", err)
+			}
+			if from != "" {
+				if _, err := kernelconf.ParseVersion(from); err != nil {
+					return nil, fmt.Errorf("参数 from 版本无效：%w", err)
+				}
+			}
 			out := []map[string]any{}
 			for _, r := range list {
-				if kernelconf.CompareVersions(r.Version, to) > 0 || from != "" && kernelconf.CompareVersions(r.Version, from) <= 0 {
+				cmpTo, err := kernelconf.CompareVersionsStrict(r.Version, to)
+				if err != nil {
+					slog.WarnContext(ctx, "skipping kernel release with invalid version", "kernel", kernel, "version", r.Version, "err", err)
 					continue
+				}
+				if cmpTo > 0 {
+					continue
+				}
+				if from != "" {
+					cmpFrom, err := kernelconf.CompareVersionsStrict(r.Version, from)
+					if err != nil {
+						slog.WarnContext(ctx, "skipping kernel release with invalid version", "kernel", kernel, "version", r.Version, "err", err)
+						continue
+					}
+					if cmpFrom <= 0 {
+						continue
+					}
 				}
 				notes := r.Notes
 				if len(notes) > 12000 {

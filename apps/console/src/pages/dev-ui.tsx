@@ -27,6 +27,7 @@ import {
   Collapsible,
   CopyButton,
   CopyField,
+  DateTimePicker,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -791,6 +792,36 @@ function Wave1BDemos() {
   const [beamOn, setBeamOn] = useState(true);
   const [splitRatio, setSplitRatio] = useState(0.45);
   const [bouncyItems, setBouncyItems] = useState<BouncyGroupItem[]>(initialBouncyItems);
+  const [dtEmpty, setDtEmpty] = useState<string | null>(null);
+  const [dtFilled, setDtFilled] = useState<string | null>(() => {
+    const d = new Date();
+    d.setHours(18, 30, 0, 0);
+    return d.toISOString();
+  });
+  const [dtBounded, setDtBounded] = useState<string | null>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(12, 0, 0, 0);
+    return d.toISOString();
+  });
+  const [dtMin] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 2);
+    d.setHours(9, 0, 0, 0);
+    return d.toISOString();
+  });
+  const [dtMax] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 5);
+    d.setHours(18, 0, 0, 0);
+    return d.toISOString();
+  });
+  const [dateOnly, setDateOnly] = useState<string | null>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  });
   const [ctxScenario, setCtxScenario] = useState<ObjectContextDemoScenario>("normal");
   const ctxDemo = buildObjectContextDemo(ctxScenario);
   const morphLabels = ["下次实测 30 秒", "正在探测出口…", "实测通过 · 142 ms", "状态未知"];
@@ -1063,6 +1094,52 @@ function Wave1BDemos() {
           objectKey={ctxDemo.context?.object.id ?? 1}
           demoData={ctxDemo}
         />
+      </Demo>
+      </div>
+
+      <div className="lg:col-span-2">
+      <Demo index={30} title="日期时间选择（DateTimePicker）" description="统一替代原生 datetime-local 与 date 输入框；支持时间模式（ISO 回调）与纯日期模式（YYYY-MM-DD 回调）、min/max、清空、键盘导航与 Portal 层级。">
+        <FormGrid>
+          <Field label="时间模式 · 空值" hint={dtEmpty ? `当前值：${dtEmpty}` : "当前值：空（null）"}>
+            <DateTimePicker
+              value={dtEmpty}
+              onValueChange={setDtEmpty}
+              placeholder="留空立即生效"
+              clearLabel="清空空值示例"
+            />
+          </Field>
+          <Field label="时间模式 · 有值" hint={dtFilled ? `当前值：${dtFilled}` : "当前值：空（null）"}>
+            <DateTimePicker
+              value={dtFilled}
+              onValueChange={setDtFilled}
+              clearLabel="清空有值示例"
+            />
+          </Field>
+          <Field label="时间模式 · 带 min / max" hint="仅可选前 2 天 09:00 至后 5 天 18:00，边界日保留时分调整">
+            <DateTimePicker
+              value={dtBounded}
+              onValueChange={setDtBounded}
+              min={dtMin}
+              max={dtMax}
+              clearLabel="清空范围示例"
+            />
+          </Field>
+          <Field label="时间模式 · 禁用" hint="禁用态不可打开浮层，也不显示清空按钮">
+            <DateTimePicker
+              value={dtFilled}
+              disabled
+            />
+          </Field>
+          <Field label="日期模式（mode=&quot;date&quot;）" hint={dateOnly ? `当前值：${dateOnly}` : "当前值：空（null）"}>
+            <DateTimePicker
+              mode="date"
+              value={dateOnly}
+              onValueChange={setDateOnly}
+              placeholder="选择到期日期"
+              clearLabel="清空日期示例"
+            />
+          </Field>
+        </FormGrid>
       </Demo>
       </div>
     </div>

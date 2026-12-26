@@ -3,13 +3,13 @@ import { useFormGuard } from "../lib/dirty";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "../lib/query";
-import { ActionGroup, Badge, Button, CheckboxField, Chip, CodeBlock, Collapsible, CopyButton, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageState, Readout, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SortableList, StatusLamp, SwitchField, Textarea, useToast, useConfirm, ScrollArea } from "@weir/ui";
+import { ActionGroup, Badge, Button, CheckboxField, Chip, CodeBlock, Collapsible, CopyButton, CopyField, DateTimePicker, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageState, Readout, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SortableList, StatusLamp, SwitchField, Textarea, fromLocalInput, localInput, useToast, useConfirm, ScrollArea } from "@weir/ui";
 import { SUBSCRIPTION_TARGETS } from "../lib/distribution-view";
 import { Activity, Download, Ellipsis, FileCode, Pencil, Plus, Share2, Trash2, Users } from "lucide-react";
 import { api, translateErrorCode } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { date } from "../lib/models";
-import { fromLocalInput, localInput, type UserItem } from "../lib/core";
+import { type UserItem } from "../lib/core";
 import { ruleLevels, type BuiltinTemplate, type CustomTemplate, type Profile, type ProfileNodePreview, type ProfilePick, type ProfileSettings } from "../lib/subscriptions";
 import { OperatorEditor, type Operator } from "./operator-editor";
 import { useSources } from "../lib/subscription-sources";
@@ -212,7 +212,7 @@ function ProfileForm({ value, close, saved }: { value: Profile | "new"; close: (
   const [members, setMembers] = useState<Member[]>(p?.members ?? [...(p?.node_ids ?? []).map((id) => ({ kind: "node" as const, id })), ...(p?.source_ids ?? []).map((id) => ({ kind: "source" as const, id }))]);
   const [settings, setSettings] = useState<ProfileSettings>(p?.settings ?? {});
   const [ops, setOps] = useState<Operator[]>(p?.operators ?? []);
-  const [expiry, setExpiry] = useState(localInput(p?.expires_at));
+  const [expiry, setExpiry] = useState<string | null>(() => fromLocalInput(localInput(p?.expires_at)));
   const [showOutput, setShowOutput] = useState(false);
   const loadingMembers = sources.isPending || nodes.isPending || profiles.isPending;
   const membersError = sources.error || nodes.error || profiles.error;
@@ -244,7 +244,7 @@ function ProfileForm({ value, close, saved }: { value: Profile | "new"; close: (
   const guard = useFormGuard({ name, enabled, all, members, settings, ops, expiry }, close);
   const save = useFormAction(
     () => {
-      const body = { name: name.trim(), enabled, all_sources: all, members: all ? null : members, settings, operators: ops, expires_at: fromLocalInput(expiry) };
+      const body = { name: name.trim(), enabled, all_sources: all, members: all ? null : members, settings, operators: ops, expires_at: expiry };
       return p ? api("/admin/subscriptions/profiles/" + p.id, "PATCH", body) : api("/admin/subscriptions/profiles", "POST", body);
     },
     { fields: { invalid_template: "template", invalid_profile_members: "members", invalid_pick: "pick", ...renderingErrorFields }, onSuccess: () => { guard.commit(); saved(); } },
@@ -252,7 +252,7 @@ function ProfileForm({ value, close, saved }: { value: Profile | "new"; close: (
   useConsoleContext({
     dialog: { title: p ? "编辑订阅组" : "新建订阅组" }, object: p ? { type: "profile", name: p.name, id: p.id } : undefined,
     form: [field("name", "名称", name), field("enabled", "启用", enabled ? "是" : "否"), field("all_sources", "全部订阅源", all ? "是" : "否"), field("members", "有序成员", members.map(memberName).join("、")),
-      field("pick", "挑选条件", pickSummary(pick)), field("expires_at", "到期", expiry || "长期"), field("preview", "预览节点数", preview.data ? String(preview.data.nodes.length) : "未知")],
+      field("pick", "挑选条件", pickSummary(pick)), field("expires_at", "到期", localInput(expiry) || "长期"), field("preview", "预览节点数", preview.data ? String(preview.data.nodes.length) : "未知")],
   });
   const advancedCount = ops.length + (settings.filter_include ? 1 : 0) + (settings.filter_exclude ? 1 : 0);
   return (
@@ -265,7 +265,7 @@ function ProfileForm({ value, close, saved }: { value: Profile | "new"; close: (
             <div className="stack min-w-0">
               <FormGrid>
                 <Field label="名称" name="name" required hint="也是客户端里显示的配置名。"><Input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-                <Field label="到期时间（可选）" hint="到期后拒绝下载并返回 403，请先续期。"><Input type="datetime-local" value={expiry} onChange={(e) => setExpiry(e.target.value)} /></Field>
+                <Field label="到期时间（可选）" hint="到期后拒绝下载并返回 403，请先续期。"><DateTimePicker value={expiry} onValueChange={setExpiry} placeholder="留空长期有效" clearLabel="清空订阅组到期时间" /></Field>
               </FormGrid>
               <FormSection title="来源" description="勾选订阅源、手动节点或其他订阅组，拖动调整顺序；子组最多嵌套三层。">
                 <SwitchField label="包含全部已启用的订阅源与手动节点" checked={all} onCheckedChange={setAll} />

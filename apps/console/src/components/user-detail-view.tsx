@@ -112,6 +112,7 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
     <div className="stack">
       <ObjectHeader
         keepAside
+        className="weir-user-detail-header"
         back={<Link to="/users">用户</Link>}
         crumb={user.name || user.email.split("@")[0]}
         actions={<>
@@ -141,7 +142,7 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
             )}
           </span>
         }
-        banner={<p className="m-0 max-w-[521px] text-lead text-[var(--weir-ink-2)]">{lead}</p>}
+        banner={<p className="m-0 max-w-[521px] text-meta text-[var(--weir-ink-2)]">{lead}</p>}
         aside={<div className="weir-user-traffic-aside"><TrafficRing used={user.used} quota={user.quota} unlimited={user.unlimited} /></div>}
       />
       <Tabs value={tab} onValueChange={(v) => setParams((p) => { p.set("detail_tab", String(v)); return p; }, { replace: true })}>

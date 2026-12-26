@@ -34,6 +34,12 @@ SINGBOX_IMAGE = os.environ.get("WEIR_SINGBOX_IMAGE", "ghcr.io/sagernet/sing-box:
 XRAY_IMAGE = os.environ.get("WEIR_XRAY_IMAGE", "ghcr.io/xtls/xray-core:latest")
 EXPECTED_NODES = {"LA-Hy2", "LA-REALITY", "Origin-Direct", "CF-Domain-Edge"}
 CN_RULESET_TAG = "weir-cn-domains"
+TMP_CONTAINER_LABEL = "weir.tmp=check-clients"
+
+
+def docker_run_cmd(*args: str) -> list[str]:
+    """Build a docker run invocation with consistent ephemeral and label flags."""
+    return ["docker", "run", "--rm", "--restart=no", "--label", TMP_CONTAINER_LABEL, *args]
 
 
 def validate_clash_contract(raw: str) -> None:
@@ -160,25 +166,25 @@ def check_mihomo_offline(fixture_dir: pathlib.Path, workdir: pathlib.Path) -> No
     (mdir / "config.yaml").write_text(cfg_text, encoding="utf-8")
 
     # 1) Offline syntax check with --network none (using image's bundled geodata dir + seeded ruleset)
-    res = run([
-        "docker", "run", "--rm", "--restart=no", "--network", "none",
+    res = run(docker_run_cmd(
+        "--network", "none",
         "-v", f"{mdir}:/work",
         "-v", f"{ruleset_dir}:/root/.config/mihomo/ruleset:ro",
         MIHOMO_IMAGE, "-t", "-d", "/root/.config/mihomo", "-f", "/work/config.yaml",
-    ], timeout=30)
+    ), timeout=30)
     if res.returncode != 0:
         raise AssertionError(f"mihomo -t failed:\n{res.stdout}\n{res.stderr}")
 
     # 2) Live API verification: all 4 real nodes must be registered in /proxies (zero 404s)
     cname = f"weir-gate-mihomo-{os.getpid()}"
     run(["docker", "rm", "-f", cname], timeout=10)
-    proc = subprocess.Popen([
-        "docker", "run", "--rm", "--restart=no", "--name", cname,
+    proc = subprocess.Popen(docker_run_cmd(
+        "--name", cname,
         "-p", "127.0.0.1:19290:9090",
         "-v", f"{mdir}:/work",
         "-v", f"{ruleset_dir}:/root/.config/mihomo/ruleset:ro",
         MIHOMO_IMAGE, "-d", "/root/.config/mihomo", "-f", "/work/config.yaml",
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    ), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         wait_api("http://127.0.0.1:19290", deadline_sec=15)
         proxies = api_get("http://127.0.0.1:19290/proxies").get("proxies", {})
@@ -207,11 +213,11 @@ def check_singbox_offline(fixture_dir: pathlib.Path, workdir: pathlib.Path) -> N
     shutil.copy2(fixture_dir / f"{CN_RULESET_TAG}.json", sdir / f"{CN_RULESET_TAG}.json")
 
     # 1) Offline check on unmodified raw.json with --network none and zero legacy deprecation warnings
-    res = run([
-        "docker", "run", "--rm", "--restart=no", "--network", "none",
+    res = run(docker_run_cmd(
+        "--network", "none",
         "-v", f"{sdir}:/work",
         SINGBOX_IMAGE, "check", "-c", "/work/raw.json",
-    ], timeout=30)
+    ), timeout=30)
     combined = (res.stdout + "\n" + res.stderr).strip()
     if res.returncode != 0:
         raise AssertionError(f"sing-box check failed:\n{combined}")
@@ -232,11 +238,11 @@ def check_singbox_offline(fixture_dir: pathlib.Path, workdir: pathlib.Path) -> N
 
     cname_off = f"weir-gate-sb-off-{os.getpid()}"
     run(["docker", "rm", "-f", cname_off], timeout=10)
-    proc_off = subprocess.Popen([
-        "docker", "run", "--rm", "--restart=no", "--network", "none", "--name", cname_off,
+    proc_off = subprocess.Popen(docker_run_cmd(
+        "--network", "none", "--name", cname_off,
         "-v", f"{sdir}:/work",
         SINGBOX_IMAGE, "run", "-c", "/work/run.json",
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    ), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         time.sleep(2.5)
         if proc_off.poll() is not None:
@@ -252,12 +258,12 @@ def check_singbox_offline(fixture_dir: pathlib.Path, workdir: pathlib.Path) -> N
     # 3) Verify Clash API outbounds match expected nodes
     cname = f"weir-gate-sb-{os.getpid()}"
     run(["docker", "rm", "-f", cname], timeout=10)
-    proc = subprocess.Popen([
-        "docker", "run", "--rm", "--restart=no", "--name", cname,
+    proc = subprocess.Popen(docker_run_cmd(
+        "--name", cname,
         "-p", "127.0.0.1:19291:9090",
         "-v", f"{sdir}:/work",
         SINGBOX_IMAGE, "run", "-c", "/work/run.json",
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    ), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         wait_api("http://127.0.0.1:19291", deadline_sec=15)
         proxies = api_get("http://127.0.0.1:19291/proxies").get("proxies", {})
@@ -274,11 +280,7 @@ def check_singbox_offline(fixture_dir: pathlib.Path, workdir: pathlib.Path) -> N
 
 
 def detect_xray_version(image: str) -> tuple[int, int, int]:
-    res = run([
-        "docker", "run", "--rm", "--restart=no", "--network", "none",
-        "--label", "weir.tmp=check-clients",
-        image, "version",
-    ], timeout=30)
+    res = run(docker_run_cmd("--network", "none", image, "version"), timeout=30)
     if res.returncode != 0:
         raise AssertionError(f"xray version failed:\n{res.stdout}\n{res.stderr}")
     m = re.search(r"\bXray\s+(\d+)\.(\d+)\.(\d+)\b", f"{res.stdout}\n{res.stderr}")
@@ -348,12 +350,11 @@ def check_xray_and_shadowrocket(fixture_dir: pathlib.Path, workdir: pathlib.Path
         "outbounds": vless_obs,
     }
     (xdir / "config.json").write_text(json.dumps(xcfg, ensure_ascii=False), encoding="utf-8")
-    res = run([
-        "docker", "run", "--rm", "--restart=no", "--network", "none",
-        "--label", "weir.tmp=check-clients",
+    res = run(docker_run_cmd(
+        "--network", "none",
         "-v", f"{xdir}:/work",
         XRAY_IMAGE, "run", "-test", "-c", "/work/config.json",
-    ], timeout=30)
+    ), timeout=30)
     if res.returncode != 0:
         raise AssertionError(f"xray run -test failed:\n{res.stdout}\n{res.stderr}")
     print(f"  OK: Shadowrocket .conf valid + Xray verified {len(vless_obs)} VLESS URIs offline (--network none).")

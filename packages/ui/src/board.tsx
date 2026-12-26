@@ -245,8 +245,10 @@ type TicketProps = {
   actions?: ReactNode;
   /** 可选紧凑分享/导出工具区扩展插槽 */
   tools?: ReactNode;
-  /** 存根里二维码下方的按钮（默认复制） */
+  /** 存根里二维码下方的按钮（默认复制；传 urlAction 时自动隐藏避免重复，也可显式传 null 或自定义节点） */
   stub?: ReactNode;
+  /** 紧挨订阅地址右侧的操作按钮（如复制按钮） */
+  urlAction?: ReactNode;
   /** 底部扩展区（如凭据折叠明细） */
   footer?: ReactNode;
   className?: string;
@@ -267,6 +269,7 @@ function Ticket({
   actions,
   tools,
   stub,
+  urlAction,
   footer,
   className,
 }: TicketProps) {
@@ -323,7 +326,10 @@ function Ticket({
             </span>
           </div>
           {meta && <div className="mt-[var(--weir-gap-3)] truncate text-fine text-[var(--weir-ink-3)]">{meta}</div>}
-          <div className="weir-ticket-url">{url ?? "地址未知"}</div>
+          <div className="weir-ticket-url-row">
+            <div className="weir-ticket-url">{url ?? "地址未知"}</div>
+            {urlAction && <div className="weir-ticket-url-action">{urlAction}</div>}
+          </div>
           {(() => {
             const normalizedDays: TicketDay[] = Array.from({ length: 21 }, (_, k) => {
               const d = days?.[k];
@@ -379,7 +385,7 @@ function Ticket({
           ) : (
             <span className="text-fine text-[var(--weir-ink-3)]">已停用</span>
           )}
-          {stub ?? (url && <CopyButton value={url} size="sm">复制</CopyButton>)}
+          {stub !== undefined ? stub : (!urlAction && url && <CopyButton value={url} size="sm">复制</CopyButton>)}
         </div>
       </div>
       {footer && <div className="weir-ticket-footer">{footer}</div>}

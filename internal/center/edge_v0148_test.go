@@ -1233,11 +1233,15 @@ func TestEdgeV0148ExpiredEdgeScorePurgedOnMaterializeAndFilteredInModelViews(t *
 		}
 	}
 	nodeResp := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID), nil, 200)
-	for _, rawCand := range nodeResp["edge_candidates"].([]any) {
+	if _, exists := nodeResp["edge_candidates"]; exists {
+		t.Fatalf("node detail must not embed edge_candidates")
+	}
+	candResp := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID)+"/edge-candidates", nil, 200)
+	for _, rawCand := range candResp["edge_candidates"].([]any) {
 		cm := rawCand.(map[string]any)
 		if cm["code"] == c.Code {
 			if cm["composite_score"] != nil || cm["reachability"] != nil || cm["k_anon_ready"] != false {
-				t.Fatalf("nodeView leaked stale >24h global score for %s: %+v", c.Code, cm)
+				t.Fatalf("listNodeEdgeCandidates leaked stale >24h global score for %s: %+v", c.Code, cm)
 			}
 		}
 	}

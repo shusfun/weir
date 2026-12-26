@@ -16,17 +16,18 @@ export function trafficReading({ used, quota, unlimited = false }: TrafficUsageP
   const unit = ["B", "KiB", "MiB", "GiB", "TiB"][power];
   const number = (n: number) => (n / 1024 ** power).toLocaleString("zh-CN", { maximumFractionDigits: 1 });
   const value = valid(used) ? number(used) : "未知";
+  const valueWithUnit = valid(used) ? `${value} ${unit}` : value;
   const limit = unlimited ? "不限额度" : valid(quota) ? `${number(quota)} ${unit}` : "额度未知";
   const ratio = !unlimited && valid(used) && valid(quota) && quota > 0 ? used / quota : null;
   const state = unlimited ? "不限额度" : !valid(quota) ? "额度未知" : quota === 0 ? "零额度" : ratio == null ? "用量未知" : `${Math.round(ratio * 100)}%`;
-  return { value, unit, limit, ratio, state, text: `${value}${valid(used) && (unlimited || !valid(quota)) ? ` ${unit}` : ""} / ${limit}` };
+  return { value, unit, limit, ratio, state, text: `${valueWithUnit} / ${limit}` };
 }
 
 export function TrafficUsage(props: TrafficUsageProps) {
   const r = trafficReading(props);
   const count = r.ratio == null ? 0 : Math.min(21, Math.round(r.ratio * 21));
   return <span className={cn("weir-traffic-usage", props.className)}>
-    <span className="weir-digits" aria-label={r.text}><strong className="weir-traffic-value">{r.value}{(props.unlimited || !valid(props.quota)) && valid(props.used) ? ` ${r.unit}` : ""}</strong><span className="weir-traffic-limit"> / {r.limit}</span></span>
+    <span className="weir-digits" aria-label={r.text}><strong className="weir-traffic-value">{r.value}{valid(props.used) ? ` ${r.unit}` : ""}</strong><span className="weir-traffic-limit"> / {r.limit}</span></span>
     {r.ratio == null ? (r.state !== r.limit && <small>{r.state}</small>) : <span className="weir-mini-dots" role="img" aria-label={`已用 ${r.state}`}>
       {Array.from({ length: 21 }, (_, i) => <i key={i} data-on={i < count ? (r.ratio! >= 1 ? "bad" : r.ratio! >= 0.9 ? "warn" : "accent") : undefined} />)}
     </span>}

@@ -17,15 +17,17 @@ func TestDriverHalfOpenCoversAndValidate(t *testing.T) {
 		Templates:  map[string]any{"root": map[string]any{}},
 	}
 
-	// 四段版本与预发布后缀在 CompareVersions 下的语义：
+	// 四段版本与预发布后缀在 CompareVersionsStrict 下的语义：
 	// 四段号按数字逐段补零比较（25.8.28 < 25.8.28.1 < 25.8.29）；
 	// "-" 与 "+" 后缀被剥离（26.3.27-beta 与 26.3.27 相等）。
-	if !(CompareVersions("25.8.28", "25.8.28.1") < 0 && CompareVersions("25.8.28.1", "25.8.29") < 0) {
-		t.Fatalf("unexpected 4-segment ordering: cmp(25.8.28,25.8.28.1)=%d cmp(25.8.28.1,25.8.29)=%d",
-			CompareVersions("25.8.28", "25.8.28.1"), CompareVersions("25.8.28.1", "25.8.29"))
+	c1, err1 := CompareVersionsStrict("25.8.28", "25.8.28.1")
+	c2, err2 := CompareVersionsStrict("25.8.28.1", "25.8.29")
+	if err1 != nil || err2 != nil || !(c1 < 0 && c2 < 0) {
+		t.Fatalf("unexpected 4-segment ordering: cmp(25.8.28,25.8.28.1)=(%d,%v) cmp(25.8.28.1,25.8.29)=(%d,%v)",
+			c1, err1, c2, err2)
 	}
-	if got := CompareVersions("26.3.27-beta", "26.3.27"); got != 0 {
-		t.Fatalf("CompareVersions(26.3.27-beta, 26.3.27) = %d, want 0", got)
+	if got, err := CompareVersionsStrict("26.3.27-beta", "26.3.27"); err != nil || got != 0 {
+		t.Fatalf("CompareVersionsStrict(26.3.27-beta, 26.3.27) = (%d, %v), want (0, nil)", got, err)
 	}
 
 	cases := []struct {

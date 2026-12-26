@@ -104,18 +104,26 @@ function PopoverContent({
   side = "bottom",
   align = "end",
   sideOffset = 8,
+  collisionPadding,
   ...props
 }: PopoverPrimitive.Popup.Props & {
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   sideOffset?: number;
+  collisionPadding?: number;
   positionerClassName?: string;
 }) {
   const [popup, setPopup] = useState<HTMLElement | null>(null);
   const tier = usePopupOrigin(popup);
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className={cn("z-[var(--weir-z-floating)]", positionerClassName)}>
+      <PopoverPrimitive.Positioner
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
+        className={cn("z-[var(--weir-z-floating)]", positionerClassName)}
+      >
         <PopoverPrimitive.Popup
           ref={setPopup}
           data-slot="popover-content"

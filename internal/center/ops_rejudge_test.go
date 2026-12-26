@@ -351,10 +351,14 @@ func TestEdgeImprovedCriteriaAndStandbyEvidenceView(t *testing.T) {
 		t.Fatalf("shadow evidence missing in edgeEntryStats: %+v", ev.Entries)
 	}
 	nodeDetail := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID), nil, 200)
-	viewCands := nodeDetail["edge_candidates"].([]any)
+	if _, exists := nodeDetail["edge_candidates"]; exists {
+		t.Fatalf("node detail must not embed edge_candidates")
+	}
+	candDetail := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(n.ID)+"/edge-candidates", nil, 200)
+	viewCands := candDetail["edge_candidates"].([]any)
 	shadowView := viewCands[1].(map[string]any)
 	if shadowView["state"] != "shadow" || shadowView["probe_status"] != "passed" || shadowView["probe_latency_ms"] != float64(22) || shadowView["probe_bps"] == nil {
-		t.Fatalf("attachEdgeView did not expose shadow probe details: %v", shadowView)
+		t.Fatalf("listNodeEdgeCandidates did not expose shadow probe details: %v", shadowView)
 	}
 }
 

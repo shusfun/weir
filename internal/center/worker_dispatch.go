@@ -153,11 +153,25 @@ func (s *Server) dispatchEdgeDiscover(ctx context.Context, payload contracts.Edg
 
 func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload any, requirements contracts.TaskRequirements, candidates []int) (json.RawMessage, int, error) {
 	var out json.RawMessage
+	leased := false
+	timeoutError := func() error {
+		if kind == contracts.TaskLayaClassify {
+			code := "queue_timeout"
+			if leased {
+				code = "inference_timeout"
+			}
+			return &contracts.TaskError{Code: code, Origin: "center.dispatchWorkerTask"}
+		}
+		return context.DeadlineExceeded
+	}
 	if requirements.Source == "" {
 		requirements.Source = networkTaskSource(kind, payload)
 	}
 	eligible, err := s.workerCandidatesFor(ctx, kind, requirements)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return out, 0, timeoutError()
+		}
 		return out, 0, err
 	}
 	allowed := make(map[int]bool, len(eligible))
@@ -195,8 +209,15 @@ func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload an
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	r, err := s.Store.Tasks.Enqueue(ctx, taskqueue.Request{Kind: kind, TraceID: taskTrace(ctx), Key: "worker:" + randomHex(16), Payload: raw, Requirements: requirements, Candidates: candidates, Deadline: deadline}, sealed, time.Now())
+	now := time.Now()
+	if !deadline.After(now) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return out, 0, timeoutError()
+	}
+	r, err := s.Store.Tasks.Enqueue(ctx, taskqueue.Request{Kind: kind, TraceID: taskTrace(ctx), Key: "worker:" + randomHex(16), Payload: raw, Requirements: requirements, Candidates: candidates, Deadline: deadline}, sealed, now)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return out, 0, timeoutError()
+		}
 		return out, 0, err
 	}
 	_ = s.Store.Notifications.Publish(ctx, "workers")
@@ -205,17 +226,6 @@ func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload an
 	wake, unsubscribe := s.Store.Notifications.Subscribe("task:" + r.Task.ID)
 	defer unsubscribe()
 	lastStage := ""
-	leased := false
-	timeoutError := func() error {
-		if kind == contracts.TaskLayaClassify {
-			code := "queue_timeout"
-			if leased {
-				code = "inference_timeout"
-			}
-			return &contracts.TaskError{Code: code, Origin: "center.dispatchWorkerTask"}
-		}
-		return context.DeadlineExceeded
-	}
 	for {
 		current, e := s.Store.Tasks.Get(ctx, r.Task.ID)
 		if e != nil {

@@ -30,11 +30,19 @@ func TestBuiltinDriverRangesContiguous(t *testing.T) {
 	for _, kernel := range kernels {
 		list := byKernel[kernel]
 		sort.Slice(list, func(i, j int) bool {
-			return CompareVersions(list[i].MinVersion, list[j].MinVersion) < 0
+			cmp, err := CompareVersionsStrict(list[i].MinVersion, list[j].MinVersion)
+			if err != nil {
+				t.Fatalf("compare driver min_version %q vs %q: %v", list[i].MinVersion, list[j].MinVersion, err)
+			}
+			return cmp < 0
 		})
 		for i := 0; i < len(list)-1; i++ {
 			cur, next := list[i], list[i+1]
-			if CompareVersions(cur.MinVersion, next.MinVersion) == 0 {
+			cmp, err := CompareVersionsStrict(cur.MinVersion, next.MinVersion)
+			if err != nil {
+				t.Fatalf("compare driver min_version %q vs %q: %v", cur.MinVersion, next.MinVersion, err)
+			}
+			if cmp == 0 {
 				t.Errorf("%s: duplicate min_version %q between %s and %s", kernel, cur.MinVersion, cur.Name, next.Name)
 			}
 			if cur.MaxVersion == "" {

@@ -294,7 +294,8 @@ func TestRecommendedHandlerLogsRedactedErrAndMasksResponse(t *testing.T) {
 	ctx := t.Context()
 
 	secretErr := "fetch https://user:secretpass@github.example.com/private/path?token=xyz failed"
-	if err := s.Store.KV.Set(ctx, "kernel-recommend:xray:error", secretErr, 10*time.Minute); err != nil {
+	cached, _ := json.Marshal(recommendedErrorCache{Message: secretErr, Code: "upstream_unavailable", Retryable: true})
+	if err := s.Store.KV.Set(ctx, "kernel-recommend:xray:error", string(cached), 10*time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer

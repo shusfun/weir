@@ -34,6 +34,8 @@ type KV interface {
 	// GetDel 原子地读取并删除，用于一次性凭证。
 	GetDel(ctx context.Context, key string) (string, bool, error)
 	Del(ctx context.Context, keys ...string) error
+	// DelPrefix 删除所有以 prefix 为前缀的键（不含存储前缀）。prefix 不能为空。
+	DelPrefix(ctx context.Context, prefix string) error
 	// DelIfValue 仅当键存在（且未过期）且值等于 value 时原子删除，返回是否删除成功。
 	DelIfValue(ctx context.Context, key, value string) (bool, error)
 	// Incr 原子加一；键首次出现时设置 ttl。用于限速计数。
@@ -186,6 +188,46 @@ func (r redisKV) Del(ctx context.Context, keys ...string) error {
 		full[i] = r.prefix + k
 	}
 	return r.c.Del(ctx, full...).Err()
+}
+
+func (r redisKV) DelPrefix(ctx context.Context, prefix string) error {
+	if prefix == "" {
+		return errors.New("kv: empty prefix")
+	}
+	fullPrefix := r.prefix + prefix
+	pattern := r.prefix + escapeGlob(prefix) + "*"
+	var cursor uint64
+	const batchLimit = 200
+	var batch []string
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		err := r.c.Del(ctx, batch...).Err()
+		batch = batch[:0]
+		return err
+	}
+	for {
+		keys, next, err := r.c.Scan(ctx, cursor, pattern, batchLimit).Result()
+		if err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if !strings.HasPrefix(k, fullPrefix) {
+				continue
+			}
+			batch = append(batch, k)
+			if len(batch) >= batchLimit {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		if next == 0 {
+			return flush()
+		}
+		cursor = next
+	}
 }
 
 // delIfValueScript 仅在当前值与调用方持有的值完全相等时删除键，避免过期后误删新持有者。
@@ -393,6 +435,14 @@ func (s *sqliteKV) Del(ctx context.Context, keys ...string) error {
 		return nil
 	}
 	_, err := s.ent.KV.Delete().Where(kv.IDIn(keys...)).Exec(ctx)
+	return err
+}
+
+func (s *sqliteKV) DelPrefix(ctx context.Context, prefix string) error {
+	if prefix == "" {
+		return errors.New("kv: empty prefix")
+	}
+	_, err := s.ent.KV.Delete().Where(kv.IDGTE(prefix), kv.IDLT(prefix+"\U0010ffff")).Exec(ctx)
 	return err
 }
 

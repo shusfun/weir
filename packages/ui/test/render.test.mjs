@@ -169,13 +169,13 @@ test("TrafficUsage 覆盖未知 / 0 / 正常三态与边界", () => {
 
   // 0：正常零用量 & 零额度 & 不限额度
   const zeroUsed = render(h(TrafficUsage, { used: 0, quota: 1024 }));
-  assert.match(zeroUsed, /aria-label="0 \/ 1 KiB"/);
+  assert.match(zeroUsed, /aria-label="0 KiB \/ 1 KiB"/);
   assert.match(zeroUsed, /aria-label="已用 0%"/);
   assert.equal((zeroUsed.match(/<i(?:\s|>)/g) ?? []).length, 21);
   assert.equal((zeroUsed.match(/data-on="/g) ?? []).length, 0);
 
   const zeroQuota = render(h(TrafficUsage, { used: 0, quota: 0 }));
-  assert.match(zeroQuota, /aria-label="0 \/ 0 B"/);
+  assert.match(zeroQuota, /aria-label="0 B \/ 0 B"/);
   assert.match(zeroQuota, /<small>零额度<\/small>/);
   assert.doesNotMatch(zeroQuota, /weir-mini-dots/);
 
@@ -185,7 +185,7 @@ test("TrafficUsage 覆盖未知 / 0 / 正常三态与边界", () => {
 
   // 正常 / 警告 / 超额
   const normal = render(h(TrafficUsage, { used: 512, quota: 1024 }));
-  assert.match(normal, /aria-label="0\.5 \/ 1 KiB"/);
+  assert.match(normal, /aria-label="0\.5 KiB \/ 1 KiB"/);
   assert.match(normal, /aria-label="已用 50%"/);
   assert.equal((normal.match(/data-on="accent"/g) ?? []).length, 11);
 

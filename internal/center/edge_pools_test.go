@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
@@ -103,8 +102,15 @@ func TestEdgePoolCredentialLifecycleAndRate(t *testing.T) {
 	req := map[string]any{"gate_id": gid, "preset": "vless-grpc-tls", "cert_id": cert.ID, "port": 2053, "name": "入口节点", "skip_probe": true, "edge_mode": "edge+direct", "edge_pool_id": pid, "settings": map[string]any{"cdn_host": "cdn.example.test"}}
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", req, 200)
 	nid := int(n["id"].(float64))
-	if n["edge_mode"] != "edge+direct" || n["edge_pool_name"] != "线路池" || len(n["edge_candidates"].([]any)) != 3 {
+	if n["edge_mode"] != "edge+direct" || n["edge_pool_name"] != "线路池" {
 		t.Fatalf("node view: %v", n)
+	}
+	if _, exists := n["edge_candidates"]; exists {
+		t.Fatalf("node view must not embed edge_candidates: %v", n)
+	}
+	candList := mustJSON(t, admin, "GET", "/api/v1/admin/nodes/"+itoa(nid)+"/edge-candidates", nil, 200)
+	if candList["total"] != float64(3) || len(candList["edge_candidates"].([]any)) != 3 {
+		t.Fatalf("node edge-candidates: %v", candList)
 	}
 	mustJSON(t, admin, "DELETE", path, nil, 409)
 	preview := mustJSON(t, admin, "POST", path+"/delete-preview", nil, 200)
@@ -197,8 +203,12 @@ func TestEdgePoolCredentialLifecycleAndRate(t *testing.T) {
 	}
 
 	view := s.nodeView(ctx, s.Store.Ent.Node.GetX(ctx, nid))
-	if _, ok := view["edge_candidates"].([]gin.H); !ok {
-		t.Fatalf("expected []gin.H edge_candidates in nodeView: %T", view["edge_candidates"])
+	if _, exists := view["edge_candidates"]; exists {
+		t.Fatalf("nodeView must not embed edge_candidates: %v", view)
+	}
+	summary, ok := view["edge_summary"].(edgeCandidateSummary)
+	if !ok || summary.Total != 3 {
+		t.Fatalf("expected edge_summary with Total=3 in nodeView: %#v", view["edge_summary"])
 	}
 }
 

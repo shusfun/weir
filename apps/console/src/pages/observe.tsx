@@ -14,6 +14,7 @@ import { api, translateErrorCode } from "../api";
 import { useLiveRefetch, useQuery, queryClient } from "../lib/query";
 import { State } from "../components/feedback";
 import { bytes, date } from "../lib/models";
+import { useConsoleAttention, usePublishAttentionSlice } from "../lib/console-attention";
 import { useConsoleContext } from "../lib/console-context";
 import { DiagnosticExport, selectionKey, type DiagnosticSelection } from "../components/diagnostic-export";
 import { ProtectionActions } from "../features/observability/security/protection-actions";
@@ -528,35 +529,7 @@ export function ObservePage() {
   const pendingEvents = defenseEvents.isSuccess ? (defenseEvents.data.events ?? []).filter((e) => e.status === "new").length : null;
   const pendingDrafts = drafts.isSuccess ? (drafts.data ?? []).length : null;
   const queueKnownCount = [failedTasks, pendingEvents, pendingDrafts].filter((v) => v != null).length;
-  const queueIssues = [failedTasks, pendingEvents, pendingDrafts].reduce<number>((sum, v) => sum + (v ?? 0), 0);
   const healthSummary = computeHealthOverviewState(healthReadings.gates, healthReadings.certs, healthReadings.hotspots);
-  const queuePartial = queueKnownCount < 3;
-  const heroTitle = queueIssues > 0 && healthSummary.alerts > 0
-    ? `${queuePartial ? "至少 " : ""}${queueIssues} 项待关注，${healthSummary.alerts} 类运行告警${queuePartial ? "（部分未知）" : ""}`
-    : queueIssues > 0
-      ? `${queuePartial ? "至少 " : ""}${queueIssues} 项待你关注${queuePartial ? "（部分未知）" : ""}`
-      : healthSummary.alerts > 0
-        ? `${healthSummary.alerts} 类运行告警${queuePartial ? "（部分队列未知）" : ""}`
-        : (tasks.isError || defenseEvents.isError || drafts.isError || healthSummary.hasError)
-          ? "部分观测读取失败"
-          : (queuePartial || healthSummary.observing)
-            ? "正在读取运行状态"
-            : healthSummary.unknown > 0
-              ? "观测尚未覆盖全部"
-              : "运行平稳，暂无异常";
-  const heroLead = [
-    `失败任务 ${failedTasks == null ? "未知" : failedTasks}`,
-    `待处理安全事件 ${pendingEvents == null ? "未知" : pendingEvents}`,
-    `待确认草稿 ${pendingDrafts == null ? "未知" : pendingDrafts}`,
-    healthSummary.unknown > 0 ? `${healthSummary.unknown} 项未确认` : "",
-  ].filter(Boolean).join(" · ");
-  const heroRingLabel = healthSummary.alerts > 0 || queueIssues > 0
-    ? "有待处理项"
-    : healthSummary.unknown > 0
-      ? `${healthSummary.unknown} 项未确认`
-      : healthSummary.healthy === healthSummary.categories.length && queueKnownCount === 3
-        ? "全部平稳"
-        : "状态未知";
   const infraTodos = buildObserveTodos({
     gates: gates.data,
     nodes: nodes.data,
@@ -578,6 +551,37 @@ export function ObservePage() {
     failedQueries: todoFailed,
     checkedAtMs: todoCheckedAtMs,
   });
+  const observeKnown = todoSources.some((q) => q.isSuccess) || !healthReadings.certs.loading;
+  usePublishAttentionSlice("observe", {
+    observeActionable: observeKnown ? todoSummary.actionable : null,
+    healthAlerts: healthSummary.alerts,
+    healthUnknown: healthSummary.unknown,
+    failedQueries: todoFailed,
+    critical: todoSummary.tone === "bad",
+  });
+  const globalAttention = useConsoleAttention({
+    observeActionable: observeKnown ? todoSummary.actionable : null,
+    healthAlerts: healthSummary.alerts,
+    healthUnknown: healthSummary.unknown,
+    failedQueries: todoFailed,
+    critical: todoSummary.tone === "bad",
+  });
+  const heroTitle = globalAttention.headline;
+  const heroLead = [
+    `失败任务 ${failedTasks == null ? "未知" : failedTasks}`,
+    `待处理安全事件 ${pendingEvents == null ? "未知" : pendingEvents}`,
+    `待确认草稿 ${pendingDrafts == null ? "未知" : pendingDrafts}`,
+    healthSummary.alerts > 0 ? `${healthSummary.alerts} 类运行告警` : "",
+    globalAttention.business != null && globalAttention.business > 0 ? `另有业务待办 ${globalAttention.business} 项` : "",
+    healthSummary.unknown > 0 ? `${healthSummary.unknown} 项未确认` : "",
+  ].filter(Boolean).join(" · ");
+  const heroRingLabel = globalAttention.pending > 0 || healthSummary.alerts > 0
+    ? "有待处理项"
+    : healthSummary.unknown > 0 || globalAttention.unobserved > 0
+      ? `${Math.max(healthSummary.unknown, globalAttention.unobserved)} 项未确认`
+      : healthSummary.healthy === healthSummary.categories.length && queueKnownCount === 3 && globalAttention.allClear
+        ? "全部平稳"
+        : "状态未知";
   const stageCheck = timeline ? computeMissingStages(timelineTask?.kind, timeline.records) : null;
   const unselect = (key: string) => setSelected((previous) => previous.filter((entry) => selectionKey(entry) !== key));
   const pick = (kind: DiagnosticSelection["kind"], id: string | number, name: string) => {
@@ -608,7 +612,7 @@ export function ObservePage() {
         </div>
         <Badge
           variant="soft"
-          tone={healthSummary.alerts > 0 || queueIssues > 0 ? "warn" : healthSummary.unknown > 0 ? "neutral" : "ok"}
+          tone={healthSummary.alerts > 0 || globalAttention.pending > 0 ? "warn" : healthSummary.unknown > 0 || globalAttention.unobserved > 0 ? "neutral" : "ok"}
         >
           {heroRingLabel}
         </Badge>
@@ -618,8 +622,19 @@ export function ObservePage() {
       <CardContent className="stack-tight py-[var(--weir-gap-7)]">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-[var(--weir-space-2)] gap-y-[var(--weir-gap-5)] sm:flex sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-[var(--weir-space-2)] sm:flex-1 sm:flex-wrap">
-            <StatusLamp tone={todoSummary.tone} label={todoSummary.headline} />
-            <strong className="shrink-0 text-body font-semibold text-[var(--weir-ink)] tabular-nums">{todoSummary.headline}</strong>
+            <StatusLamp
+              tone={todoSummary.actionable > 0 ? todoSummary.tone : healthSummary.unknown > 0 ? "unknown" : todoSummary.tone}
+              label={todoSummary.headline}
+            />
+            <strong className="shrink-0 text-body font-semibold text-[var(--weir-ink)] tabular-nums">
+              {todoSummary.actionable > 0
+                ? `运行待办 ${todoSummary.actionable} 项`
+                : todoSummary.allClear && healthSummary.unknown > 0
+                  ? "运行观测部分未知"
+                  : todoSummary.allClear && globalAttention.pending > 0
+                    ? `运行待办 0 项 · 另有待处理 ${globalAttention.pending} 项`
+                    : todoSummary.headline}
+            </strong>
             <span className="hidden text-meta text-[var(--weir-ink-3)] tabular-nums sm:inline">
               {todoSummary.allClear
                 ? `最近检查 ${todoCheckedAtText}${healthSummary.unknown > 0 ? ` · 另有 ${healthSummary.unknown} 类观测未覆盖` : ""}`
