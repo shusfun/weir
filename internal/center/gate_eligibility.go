@@ -18,8 +18,10 @@ const (
 	// 单线程 15 MB 测速下，直连优质 9929/CN2 线路常见实测 30–80 Mbps，真正被 ISP 限速（如 10–15 Mbps）会低于 25 Mbps。
 	advisorRateLimitedMbps = 25.0
 	advisorPeakDropWarnPct = 50.0
-	// CPU steal >= 5% 说明宿主机超售或邻居争抢严重，提示调优或迁移。
+	// CPU steal >= 5% 提示宿主机超售或邻居争抢，仅用于告警标签与调优建议，不触发硬排除。
 	advisorCPUStealWarnPct = 5.0
+	// 近 1 小时平均 CPU steal >= 30% 视为宿主机严重争抢，触发硬排除。
+	advisorCPUStealExcludePct = 30.0
 )
 
 type gateEligibilityPurpose string
@@ -31,14 +33,14 @@ const (
 
 // 缺失维度：只标未知，不推断受限。
 type gateEligibilityFacts struct {
-	Online, Colocated, QuotaProtected, RateLimited, StealSustained bool
-	RateLimitReason                                                string
-	StealAvg1h                                                     *float64 // 近 1h 主机采样 CPUSteal 均值；无样本为 nil
-	ExitRTTMS                                                      *float64 // 仅 ai 且 aiExitID>0 时填：本 Gate 到该出口实测 RTT
-	Bench                                                          *contracts.GateBenchmark
-	MaxDropPct                                                     *float64
-	Forecast                                                       gateTrafficForecast
-	Missing                                                        []string // 例如 "benchmark"、"cpu_steal_1h"、"exit_rtt"
+	Online, Colocated, QuotaProtected, RateLimited, StealWarn, StealSustained bool
+	RateLimitReason                                                           string
+	StealAvg1h                                                                *float64 // 近 1h 主机采样 CPUSteal 均值；无样本为 nil
+	ExitRTTMS                                                                 *float64 // 仅 ai 且 aiExitID>0 时填：本 Gate 到该出口实测 RTT
+	Bench                                                                     *contracts.GateBenchmark
+	MaxDropPct                                                                *float64
+	Forecast                                                                  gateTrafficForecast
+	Missing                                                                   []string // 例如 "benchmark"、"cpu_steal_1h"、"exit_rtt"
 }
 
 type gateEligibilityResult struct {
@@ -104,7 +106,8 @@ func evaluateGateEligibility(in gateEligibilityInput) gateEligibilityResult {
 	}
 	facts.QuotaProtected = isQuotaProtected(in.Forecast)
 	facts.RateLimited, facts.RateLimitReason = gateRateLimited(in.Bench, facts.MaxDropPct)
-	facts.StealSustained = facts.StealAvg1h != nil && *facts.StealAvg1h >= advisorCPUStealWarnPct
+	facts.StealWarn = facts.StealAvg1h != nil && *facts.StealAvg1h >= advisorCPUStealWarnPct
+	facts.StealSustained = facts.StealAvg1h != nil && *facts.StealAvg1h >= advisorCPUStealExcludePct
 
 	if in.Bench == nil {
 		facts.Missing = appendMissingKey(facts.Missing, "benchmark")
@@ -135,7 +138,7 @@ func evaluateGateEligibility(in gateEligibilityInput) gateEligibilityResult {
 		reasons = append(reasons, facts.RateLimitReason)
 	}
 	if facts.StealSustained {
-		reasons = append(reasons, fmt.Sprintf("近 1 小时平均 CPU steal 达 %.1f%%（阈值 %.0f%%）", *facts.StealAvg1h, advisorCPUStealWarnPct))
+		reasons = append(reasons, fmt.Sprintf("近 1 小时平均 CPU steal 达 %.1f%%（阈值 %.0f%%）", *facts.StealAvg1h, advisorCPUStealExcludePct))
 	}
 
 	return gateEligibilityResult{

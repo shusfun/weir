@@ -23,14 +23,18 @@ var gateEligibilityForbiddenCalls = map[string]bool{
 	"isQuotaProtected": true,
 }
 
-const gateEligibilityForbiddenIdent = "advisorCPUStealWarnPct"
+var gateEligibilityForbiddenIdents = map[string]bool{
+	"advisorCPUStealWarnPct":    true,
+	"advisorCPUStealExcludePct": true,
+}
 
 // gateEligibilitySymbolHomes 规定资格判定相关函数/常量的唯一定义位置。
 var gateEligibilitySymbolHomes = map[string]string{
-	"gateRateLimited":        "gate_eligibility.go",
-	"isQuotaProtected":       "gate_eligibility.go",
-	"advisorCPUStealWarnPct": "gate_eligibility.go",
-	"colocated":              "node_access.go",
+	"gateRateLimited":           "gate_eligibility.go",
+	"isQuotaProtected":          "gate_eligibility.go",
+	"advisorCPUStealWarnPct":    "gate_eligibility.go",
+	"advisorCPUStealExcludePct": "gate_eligibility.go",
+	"colocated":                 "node_access.go",
 }
 
 // inspectGateEligibilityUsage 检查单个源码文件是否绕过 gateEligibilityBatch 直接调用底层判定函数或引用阈值常量。
@@ -48,7 +52,7 @@ func inspectGateEligibilityUsage(fset *token.FileSet, filename string, src any) 
 				violations = append(violations, pos.String()+": forbidden call "+ident.Name+"(...)")
 			}
 		case *ast.Ident:
-			if node.Name == gateEligibilityForbiddenIdent {
+			if gateEligibilityForbiddenIdents[node.Name] {
 				pos := fset.Position(node.Pos())
 				violations = append(violations, pos.String()+": forbidden identifier "+node.Name)
 			}
@@ -140,5 +144,21 @@ func probe(g *int) bool {
 	}
 	if !strings.Contains(strings.Join(violations, "\n"), "colocated") {
 		t.Fatalf("expected violation mentioning colocated, got %v", violations)
+	}
+
+	badExcludeSrc := `package center
+func probeSteal(v float64) bool {
+	return v >= advisorCPUStealExcludePct
+}
+`
+	excludeViolations, err := inspectGateEligibilityUsage(fset, "sample_exclude.go", badExcludeSrc)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if len(excludeViolations) == 0 {
+		t.Fatal("expected guard to catch advisorCPUStealExcludePct reference, got none")
+	}
+	if !strings.Contains(strings.Join(excludeViolations, "\n"), "advisorCPUStealExcludePct") {
+		t.Fatalf("expected violation mentioning advisorCPUStealExcludePct, got %v", excludeViolations)
 	}
 }

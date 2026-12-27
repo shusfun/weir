@@ -297,7 +297,7 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 			rateLimitReason: res.Facts.RateLimitReason,
 			highBandwidth:   highBW,
 			stealAvg1h:      res.Facts.StealAvg1h,
-			stealWarn:       res.Facts.StealSustained,
+			stealWarn:       res.Facts.StealWarn,
 			nonProxyWarn:    nonProxyWarn,
 			qdiscNeedsTune:  qdiscNeedsTune,
 			benchStale:      benchStale,

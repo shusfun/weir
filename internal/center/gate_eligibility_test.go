@@ -203,7 +203,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Gate:       makeTestGate(1, "steal-hi", gate.StatusActive, publicCenter, &onlineAt, nil),
 				Bench:      makeTestBench(floatPtr(100), aiExitID, floatPtr(120)),
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
-				StealAvg1h: floatPtr(5.0),
+				StealAvg1h: floatPtr(30.0),
 			},
 			wantEligible:    false,
 			wantReasonParts: []string{"CPU steal"},
@@ -281,7 +281,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Bench:      makeTestBench(floatPtr(10), aiExitID, floatPtr(585)),
 				MaxDropPct: floatPtr(60),
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskCritical},
-				StealAvg1h: floatPtr(9.0),
+				StealAvg1h: floatPtr(35.0),
 			},
 			wantEligible:    false,
 			wantReasonParts: []string{"中心同机", "离线", "未启用", "配额告急", "限速机", "CPU steal"},
@@ -490,14 +490,14 @@ func TestGateEligibilityBatch(t *testing.T) {
 		c.ExecX(ctx)
 	}
 
-	// gateB: inside 1h avg = (4+8)/2 = 6.0 (>= 5.0 -> excluded); outside 1h samples (0.0) and nil sample ignored.
-	seedSample(f.gateB.ID, now.Add(-10*time.Minute), floatPtr(4.0))
-	seedSample(f.gateB.ID, now.Add(-30*time.Minute), floatPtr(8.0))
+	// gateB: inside 1h avg = (32+36)/2 = 34.0 (>= 30.0 -> excluded); outside 1h samples (0.0) and nil sample ignored.
+	seedSample(f.gateB.ID, now.Add(-10*time.Minute), floatPtr(32.0))
+	seedSample(f.gateB.ID, now.Add(-30*time.Minute), floatPtr(36.0))
 	seedSample(f.gateB.ID, now.Add(-40*time.Minute), nil)
 	seedSample(f.gateB.ID, now.Add(-61*time.Minute), floatPtr(0.0))
 	seedSample(f.gateB.ID, now.Add(-2*time.Hour), floatPtr(0.0))
 
-	// gateD: inside 1h avg = (2+4)/2 = 3.0 (< 5.0 -> allowed); outside 1h sample (50.0) ignored.
+	// gateD: inside 1h avg = (2+4)/2 = 3.0 (< 30.0 -> allowed); outside 1h sample (50.0) ignored.
 	seedSample(f.gateD.ID, now.Add(-5*time.Minute), floatPtr(2.0))
 	seedSample(f.gateD.ID, now.Add(-55*time.Minute), floatPtr(4.0))
 	seedSample(f.gateD.ID, now.Add(-65*time.Minute), floatPtr(50.0))
@@ -546,7 +546,7 @@ func TestGateEligibilityBatch(t *testing.T) {
 		Bench:      benches[f.gateB.ID],
 		MaxDropPct: floatPtr(10),
 		Forecast:   forecasts[f.gateB.ID],
-		StealAvg1h: floatPtr(6.0),
+		StealAvg1h: floatPtr(34.0),
 	})
 	wantD := evaluateGateEligibility(gateEligibilityInput{
 		Gate:       f.gateD,
@@ -562,7 +562,7 @@ func TestGateEligibilityBatch(t *testing.T) {
 		t.Fatalf("gateD batch mismatch:\ngot =%+v\nwant=%+v", gotDaily[f.gateD.ID], wantD)
 	}
 	if gotDaily[f.gateB.ID].Eligible {
-		t.Fatalf("gateB should be excluded due to 1h steal avg 6.0")
+		t.Fatalf("gateB should be excluded due to 1h steal avg 34.0")
 	}
 	if !gotDaily[f.gateD.ID].Eligible {
 		t.Fatalf("gateD should stay eligible (1h steal avg 3.0 despite single sample 25.0): reasons=%v", gotDaily[f.gateD.ID].Reasons)
@@ -635,7 +635,7 @@ func TestGateEligibilityBatch(t *testing.T) {
 	}
 
 	// Float precision check for avg.
-	if gotDaily[f.gateB.ID].Facts.StealAvg1h == nil || math.Abs(*gotDaily[f.gateB.ID].Facts.StealAvg1h-6.0) > 1e-9 {
-		t.Fatalf("gateB StealAvg1h = %v, want 6.0", gotDaily[f.gateB.ID].Facts.StealAvg1h)
+	if gotDaily[f.gateB.ID].Facts.StealAvg1h == nil || math.Abs(*gotDaily[f.gateB.ID].Facts.StealAvg1h-34.0) > 1e-9 {
+		t.Fatalf("gateB StealAvg1h = %v, want 34.0", gotDaily[f.gateB.ID].Facts.StealAvg1h)
 	}
 }

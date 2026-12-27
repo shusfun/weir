@@ -61,8 +61,8 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 	}
 	for _, g := range allGates {
 		if g.ID == gSteal.ID {
-			seedSteal(g.ID, now.Add(-10*time.Minute), 7.5)
-			seedSteal(g.ID, now.Add(-30*time.Minute), 6.5)
+			seedSteal(g.ID, now.Add(-10*time.Minute), 32.0)
+			seedSteal(g.ID, now.Add(-30*time.Minute), 36.0)
 		} else {
 			seedSteal(g.ID, now.Add(-10*time.Minute), 1.0)
 			seedSteal(g.ID, now.Add(-30*time.Minute), 1.5)
