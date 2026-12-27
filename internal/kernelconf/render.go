@@ -60,9 +60,16 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 		opt.Now = time.Now()
 	}
 	out := Output{Args: map[string]KernelArgs{}}
+	origCfg := cfg
 	cfg, groups, err := expandGroups(cfg)
 	if err != nil {
 		return out, err
+	}
+	groupTagByID := make(map[int64]string, len(groups))
+	for _, o := range origCfg.Outbounds {
+		if o.Protocol == "group" {
+			groupTagByID[o.ID] = o.Tag
+		}
 	}
 	bridges, err := bridgeViews(cfg)
 	if err != nil {
@@ -159,9 +166,69 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 		if stats <= 0 {
 			return out, fmt.Errorf("%s stats port not allocated", kernel)
 		}
+		var kernelRefs map[string]bool
+		if len(list) > 0 && len(origCfg.Routes) > 0 {
+			kernelRefs = ReferencedOutboundTags(origCfg, kernel)
+		}
+		kernelCfg := cfg
+		if len(bridges) > 0 {
+			kernelCfg = bridgedConfig(cfg, kernel, bridges)
+		}
+		rawOutByTag := make(map[string]contracts.Outbound, len(kernelCfg.Outbounds))
+		for _, co := range kernelCfg.Outbounds {
+			rawOutByTag[co.Tag] = co
+		}
+		kernelOutbounds := outbounds
+		if len(bridges) > 0 {
+			kernelOutbounds, _, err = toOutbounds(kernelCfg)
+			if err != nil {
+				return out, err
+			}
+		}
+		droppedOutIDs := map[int64]bool{}
+		// No public sing-box inbound means only the explicit helper routes apply.
+		kernelRoutes := routes
+		if len(list) == 0 {
+			kernelRoutes = nil
+			kernelOutbounds = outbounds[:1]
+		} else if kernelRefs != nil {
+			filtered := make([]model.Outbound, 0, len(kernelOutbounds))
+			for _, o := range kernelOutbounds {
+				if o.ID != directID && !kernelRefs[o.Tag] {
+					if co, ok := rawOutByTag[o.Tag]; ok && co.Protocol != "blackhole" && co.Protocol != "freedom" {
+						uot := model.ParseOutboundSettings(o.SettingsJSON).UDPOverTCP && (kernel != "sing-box" || !d.Has("udp-over-tcp"))
+						unsupported := co.ClientOnly || !model.OutboundSupportsCore(model.Outbound{Protocol: co.Protocol}, kernel)
+						if uot || unsupported {
+							droppedOutIDs[o.ID] = true
+							continue
+						}
+					}
+				}
+				filtered = append(filtered, o)
+			}
+			kernelOutbounds = filtered
+		}
 		kernelGroups := groups
 		if len(list) == 0 {
 			kernelGroups = nil
+		} else if len(droppedOutIDs) > 0 && len(groups) > 0 {
+			filtered := make([]group, 0, len(groups))
+			for _, g := range groups {
+				if !kernelRefs[groupTagByID[g.id]] {
+					hasDropped := false
+					for _, mid := range g.members {
+						if droppedOutIDs[mid] {
+							hasDropped = true
+							break
+						}
+					}
+					if hasDropped {
+						continue
+					}
+				}
+				filtered = append(filtered, g)
+			}
+			kernelGroups = filtered
 		}
 		if len(kernelGroups) > 0 {
 			need := []string{"balancer", "observatory"}
@@ -173,19 +240,6 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 					return out, fmt.Errorf("%s %s 不支持出口自动切换（驱动没有 %s）", kernel, d.MinVersion, f)
 				}
 			}
-		}
-		kernelOutbounds := outbounds
-		if len(bridges) > 0 {
-			kernelOutbounds, _, err = toOutbounds(bridgedConfig(cfg, kernel, bridges))
-			if err != nil {
-				return out, err
-			}
-		}
-		// No public sing-box inbound means only the explicit helper routes apply.
-		kernelRoutes := routes
-		if len(list) == 0 {
-			kernelRoutes = nil
-			kernelOutbounds = outbounds[:1]
 		}
 		for _, o := range kernelOutbounds {
 			if model.ParseOutboundSettings(o.SettingsJSON).UDPOverTCP && (kernel != "sing-box" || !d.Has("udp-over-tcp")) {

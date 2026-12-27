@@ -38,6 +38,71 @@ func ExpandedOutbounds(cfg contracts.GateConfig) ([]contracts.Outbound, error) {
 	return expanded.Outbounds, err
 }
 
+// ReferencedOutboundTags collects outbound tags referenced by routes belonging
+// to `kernel` (inbound-specific, credential-bound, or global), recursively
+// expanding outbound groups to their deterministic member tags (`<tag>-m<N>`).
+// When neither Inbounds nor Routes are present (synthetic outbound-only configs),
+// nil is returned so callers retain all outbounds.
+func ReferencedOutboundTags(cfg contracts.GateConfig, kernel string) map[string]bool {
+	if len(cfg.Inbounds) == 0 && len(cfg.Routes) == 0 {
+		return nil
+	}
+	inboundKernel := make(map[string]string, len(cfg.Inbounds))
+	inboundIDKernel := make(map[int64]string, len(cfg.Inbounds))
+	for _, in := range cfg.Inbounds {
+		inboundKernel[in.Tag] = in.Kernel
+		inboundIDKernel[in.ID] = in.Kernel
+	}
+	credKernels := make(map[string]map[string]bool, len(cfg.Credentials))
+	for _, cred := range cfg.Credentials {
+		if k := inboundIDKernel[cred.InboundID]; k != "" && cred.StatsKey != "" {
+			if credKernels[cred.StatsKey] == nil {
+				credKernels[cred.StatsKey] = map[string]bool{}
+			}
+			credKernels[cred.StatsKey][k] = true
+		}
+	}
+	groupMembers := make(map[string][]string)
+	for _, o := range cfg.Outbounds {
+		if o.Protocol == "group" {
+			members := make([]string, 0, len(o.Members))
+			for i := range o.Members {
+				members = append(members, fmt.Sprintf("%s-m%d", o.Tag, i+1))
+			}
+			groupMembers[o.Tag] = members
+		}
+	}
+	refs := map[string]bool{}
+	var addTag func(tag string)
+	addTag = func(tag string) {
+		if tag == "" || refs[tag] {
+			return
+		}
+		refs[tag] = true
+		for _, m := range groupMembers[tag] {
+			addTag(m)
+		}
+	}
+	for _, r := range cfg.Routes {
+		if r.InboundTag != "" {
+			if inboundKernel[r.InboundTag] == kernel {
+				addTag(r.OutboundTag)
+			}
+			continue
+		}
+		if r.StatsKey != "" {
+			if ks, ok := credKernels[r.StatsKey]; ok {
+				if ks[kernel] {
+					addTag(r.OutboundTag)
+				}
+				continue
+			}
+		}
+		addTag(r.OutboundTag)
+	}
+	return refs
+}
+
 type bridgeView struct {
 	plan   contracts.OutboundBridge
 	target contracts.Outbound

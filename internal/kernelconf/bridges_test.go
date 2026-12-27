@@ -112,3 +112,39 @@ func TestSingboxBridgeRejectsMissingTarget(t *testing.T) {
 		t.Fatal("accepted direct as helper target")
 	}
 }
+
+func TestBuildFiltersUnreferencedSingboxUoTOutboundFromXray(t *testing.T) {
+	cfg := contracts.GateConfig{
+		Ports:   contracts.PortPlan{XrayStats: 21001, SingboxStats: 21002},
+		Drivers: map[string]string{"xray": driverText(t, "xray-26.3"), "sing-box": driverText(t, "sing-box-1.12")},
+		Inbounds: []contracts.Inbound{
+			{ID: 1, Tag: "in-xray", Kernel: "xray", Protocol: "socks", Network: "tcp", Port: 24001},
+			{ID: 2, Tag: "in-sb", Kernel: "sing-box", Protocol: "socks", Network: "tcp", Port: 24002},
+		},
+		Credentials: []contracts.Credential{
+			cred(1, 1, "xray-user", "xray-password"),
+			cred(2, 2, "sb-user", "sb-password"),
+		},
+		Outbounds: []contracts.Outbound{
+			{ID: 10, Tag: "exit-socks", Protocol: "socks", Address: "203.0.113.10", Port: 1080},
+			{ID: 11, Tag: "exit-uot", Protocol: "shadowsocks", Address: "203.0.113.11", Port: 2443, Username: "2022-blake3-aes-128-gcm", Password: "YWJjZGVmZ2hpamtsbW5vcA==", Settings: map[string]any{"udp_over_tcp": true}},
+		},
+		Routes: []contracts.Route{
+			{ID: 1, InboundTag: "in-xray", OutboundTag: "exit-socks"},
+			{ID: 2, InboundTag: "in-sb", OutboundTag: "exit-uot"},
+		},
+	}
+	out, err := Build(cfg, Options{})
+	if err != nil {
+		t.Fatalf("Build rejected unreferenced sing-box UoT outbound on xray: %v", err)
+	}
+	if strings.Contains(string(out.Xray), "203.0.113.11") {
+		t.Fatalf("xray config should not contain sing-box-only UoT outbound: %s", out.Xray)
+	}
+	if !strings.Contains(string(out.Xray), "203.0.113.10") {
+		t.Fatalf("xray config missing its own socks outbound: %s", out.Xray)
+	}
+	if !strings.Contains(string(out.Singbox), "203.0.113.11") {
+		t.Fatalf("sing-box config missing its UoT outbound: %s", out.Singbox)
+	}
+}

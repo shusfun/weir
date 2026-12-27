@@ -172,7 +172,7 @@ func (s *Server) validateScenarioPlan(ctx context.Context, req contracts.Scenari
 			return nil, &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("AI 入口 VPS「%s」为%s，不能用于 AI 组", g.Name, reason)}
 		}
 		nodes, err := s.Store.Ent.Node.Query().
-			Where(node.GateIDEQ(g.ID), node.EnabledEQ(true), node.ExitIDEQ(aiExit.ID)).
+			Where(node.GateIDEQ(g.ID), node.RoleEQ(node.RoleClient), node.EnabledEQ(true), node.ExitIDEQ(aiExit.ID)).
 			Order(ent.Asc(node.FieldID)).
 			All(ctx)
 		if err != nil {
@@ -211,7 +211,7 @@ func (s *Server) validateScenarioPlan(ctx context.Context, req contracts.Scenari
 			return nil, &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("日常入口 VPS「%s」是中心机（同机部署），不能用于日常直连组", g.Name)}
 		}
 		nodes, err := s.Store.Ent.Node.Query().
-			Where(node.GateIDEQ(g.ID), node.EnabledEQ(true), node.HasExitWith(entexit.KindEQ(entexit.KindFreedom))).
+			Where(node.GateIDEQ(g.ID), node.RoleEQ(node.RoleClient), node.EnabledEQ(true), node.HasExitWith(entexit.KindEQ(entexit.KindFreedom))).
 			Order(ent.Asc(node.FieldID)).
 			All(ctx)
 		if err != nil {

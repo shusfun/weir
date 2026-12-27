@@ -161,71 +161,6 @@ func (s *Server) allocateOutboundBridges(ctx context.Context, g *ent.Gate, reque
 	return selected, nil
 }
 
-// kernelReferencedOutboundTags collects outbound tags referenced by routes
-// belonging to kernel `from` (inbound-specific, credential-bound, or global),
-// recursively expanding outbound groups to their deterministic member tags.
-// When neither Inbounds nor Routes are present (synthetic unit tests passing
-// only Outbounds), nil is returned to preserve checking all outbounds.
-func kernelReferencedOutboundTags(cfg contracts.GateConfig, from string) map[string]bool {
-	if len(cfg.Inbounds) == 0 && len(cfg.Routes) == 0 {
-		return nil
-	}
-	inboundKernel := make(map[string]string, len(cfg.Inbounds))
-	inboundIDKernel := make(map[int64]string, len(cfg.Inbounds))
-	for _, in := range cfg.Inbounds {
-		inboundKernel[in.Tag] = in.Kernel
-		inboundIDKernel[in.ID] = in.Kernel
-	}
-	credKernels := make(map[string]map[string]bool, len(cfg.Credentials))
-	for _, cred := range cfg.Credentials {
-		if k := inboundIDKernel[cred.InboundID]; k != "" && cred.StatsKey != "" {
-			if credKernels[cred.StatsKey] == nil {
-				credKernels[cred.StatsKey] = map[string]bool{}
-			}
-			credKernels[cred.StatsKey][k] = true
-		}
-	}
-	groupMembers := make(map[string][]string)
-	for _, o := range cfg.Outbounds {
-		if o.Protocol == "group" {
-			members := make([]string, 0, len(o.Members))
-			for i := range o.Members {
-				members = append(members, fmt.Sprintf("%s-m%d", o.Tag, i+1))
-			}
-			groupMembers[o.Tag] = members
-		}
-	}
-	refs := map[string]bool{}
-	var addTag func(tag string)
-	addTag = func(tag string) {
-		if tag == "" || refs[tag] {
-			return
-		}
-		refs[tag] = true
-		for _, m := range groupMembers[tag] {
-			addTag(m)
-		}
-	}
-	for _, r := range cfg.Routes {
-		if r.InboundTag != "" {
-			if inboundKernel[r.InboundTag] == from {
-				addTag(r.OutboundTag)
-			}
-			continue
-		}
-		if r.StatsKey != "" {
-			if ks, ok := credKernels[r.StatsKey]; ok {
-				if ks[from] {
-					addTag(r.OutboundTag)
-				}
-				continue
-			}
-		}
-		addTag(r.OutboundTag)
-	}
-	return refs
-}
-
 func (s *Server) compileOutboundBridges(ctx context.Context, g *ent.Gate, cfg *contracts.GateConfig, need map[string]bool) (err error) {
 	finish := operationStage(ctx, "proxy.execution.plan", "gate_id", g.ID)
 	defer func() { finish(err) }()
@@ -238,7 +173,7 @@ func (s *Server) compileOutboundBridges(ctx context.Context, g *ent.Gate, cfg *c
 		if !need[from] {
 			continue
 		}
-		refs := kernelReferencedOutboundTags(*cfg, from)
+		refs := kernelconf.ReferencedOutboundTags(*cfg, from)
 		for _, o := range outs {
 			if o.Protocol == "blackhole" {
 				continue

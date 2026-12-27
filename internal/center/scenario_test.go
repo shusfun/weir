@@ -13,6 +13,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -415,6 +416,57 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 	}
 	if n := f.s.Store.Ent.Audit.Query().Where(audit.ActionEQ("scenario.apply")).CountX(ctx); n < 2 {
 		t.Fatalf("expected scenario.apply audits >= 2, got %d", n)
+	}
+
+	// 入口 VPS 同时存在 relay（隐藏落地）与 client 直出节点时，高速直连组只收录 client 节点。
+	directExitB, err := f.s.directExit(ctx, f.s.Store.Ent, f.gateB.ID)
+	if err != nil {
+		t.Fatalf("directExit gateB: %v", err)
+	}
+	relayNode := f.s.Store.Ent.Node.Create().
+		SetGateID(f.gateB.ID).
+		SetRole(node.RoleRelay).
+		SetName("B-Relay").
+		SetPreset("").
+		SetKernel("").
+		SetProtocol("").
+		SetNetwork("").
+		SetSecurity("").
+		SetExitID(directExitB.ID).
+		SetEnabled(true).
+		SaveX(ctx)
+	directClient := f.s.Store.Ent.Node.Create().
+		SetGateID(f.gateB.ID).
+		SetRole(node.RoleClient).
+		SetName("B-Direct").
+		SetPreset("hysteria2").
+		SetKernel("sing-box").
+		SetProtocol("hysteria2").
+		SetNetwork("udp").
+		SetSecurity("tls").
+		SetPort(29888).
+		SetExitID(directExitB.ID).
+		SetEnabled(true).
+		SaveX(ctx)
+	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
+		"ai_exit_id":        f.exitX.ID,
+		"ai_entry_gate_ids": []int{f.gateB.ID},
+		"daily_gate_ids":    []int{f.gateB.ID},
+		"direct_domains":    []string{"app.example.com"},
+		"direct_bypass":     true,
+	}, 200)
+	pol3 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	var dailyGrp *contracts.ProxyGroup
+	for i := range pol3.Groups {
+		if pol3.Groups[i].Name == contracts.ScenarioDailyGroupName {
+			dailyGrp = &pol3.Groups[i]
+		}
+	}
+	if dailyGrp == nil {
+		t.Fatalf("missing daily group %q", contracts.ScenarioDailyGroupName)
+	}
+	if !slices.Contains(dailyGrp.Members, "node:"+itoa(directClient.ID)) || slices.Contains(dailyGrp.Members, "node:"+itoa(relayNode.ID)) {
+		t.Fatalf("daily group members=%v, must include client node %d and exclude relay node %d", dailyGrp.Members, directClient.ID, relayNode.ID)
 	}
 }
 
