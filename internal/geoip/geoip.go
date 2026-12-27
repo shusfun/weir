@@ -52,8 +52,8 @@ const (
 	asnFile      = "dbip-asn-lite.mmdb"
 	asnGZFile    = "dbip-asn-lite.mmdb.gz"
 	asnMetaFile  = "dbip-asn-lite.meta.json"
-	maxAge  = 35 * 24 * time.Hour
-	maxSize = 512 << 20
+	maxAge       = 35 * 24 * time.Hour
+	maxSize      = 512 << 20
 )
 
 // 连续失败时的渐进退避阶梯：首次失败 5 分钟后重试，第四次起封顶 6 小时。
