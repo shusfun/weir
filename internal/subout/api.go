@@ -237,8 +237,7 @@ func TargetForUA(ua string) string {
 		return "singbox"
 	case strings.Contains(ua, "clash") || strings.Contains(ua, "mihomo") || strings.Contains(ua, "stash") || strings.Contains(ua, "flclash") || strings.Contains(ua, "nyanpasu") || strings.Contains(ua, "verge"):
 		return "clash"
-	case strings.Contains(ua, "shadowrocket"):
-		return "shadowrocket"
+	// Shadowrocket 不在此识别：按「订阅」添加时只解析节点列表，托管 .conf 只经显式 ?target=shadowrocket 输出。
 	case strings.Contains(ua, "surge"):
 		return "surge"
 	case strings.Contains(ua, "loon"):

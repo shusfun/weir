@@ -60,7 +60,7 @@ type RenderOptions struct {
 // Formats 是支持的订阅目标格式。
 var Formats = contracts.SubscriptionFormats
 
-// Target 按查询参数与 UA 判断目标格式（对应上游 determineTargetFormat，并将 Shadowrocket 升级为原生托管 .conf）。
+// Target 按查询参数与 UA 判断目标格式（对应上游 determineTargetFormat；Shadowrocket 托管 .conf 仅经显式 target=shadowrocket / shadowrocket=1 输出）。
 func Target(userAgent, rawQuery string) string {
 	sp := js.ParseSearchParams(rawQuery)
 	if explicit, ok := sp.Get("target"); ok && strings.TrimSpace(explicit) != "" {
@@ -77,9 +77,7 @@ func Target(userAgent, rawQuery string) string {
 			return sub.DetermineTargetFormat(userAgent, sp)
 		}
 	}
-	if strings.Contains(strings.ToLower(userAgent), "shadowrocket") {
-		return "shadowrocket"
-	}
+	// Shadowrocket 按「订阅」添加时只解析节点列表，仅凭 UA 必须给 base64；托管 .conf 只经显式 target 输出。
 	return sub.DetermineTargetFormat(userAgent, sp)
 }
 

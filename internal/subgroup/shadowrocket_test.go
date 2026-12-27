@@ -14,7 +14,7 @@ func TestShadowrocketTargetDetection(t *testing.T) {
 		query string
 		want  string
 	}{
-		{"Shadowrocket/2.2.50 CFNetwork/1496.0.7 Darwin/23.5.0", "", "shadowrocket"},
+		{"Shadowrocket/2.2.50 CFNetwork/1496.0.7 Darwin/23.5.0", "", "base64"},
 		{"curl/8.4.0", "target=shadowrocket", "shadowrocket"},
 		{"curl/8.4.0", "shadowrocket=1", "shadowrocket"},
 		// policy-path 回调必须保留显式 base64，不回环到 .conf

@@ -353,8 +353,8 @@ func TestShadowrocketConfAndGroupBase64(t *testing.T) {
 	if _, _, err = GroupBase64Detailed(items, p, "group-999"); err == nil {
 		t.Fatal("不存在的分组不能输出凭据")
 	}
-	if got := TargetForUA("Shadowrocket/2.2.50 (iPhone; iOS 18.0)"); got != "shadowrocket" {
-		t.Fatalf("TargetForUA(Shadowrocket) = %q", got)
+	if got := TargetForUA("Shadowrocket/2.2.50 (iPhone; iOS 18.0)"); got != "base64" {
+		t.Fatalf("TargetForUA(Shadowrocket) = %q, want %q", got, "base64")
 	}
 }
 
