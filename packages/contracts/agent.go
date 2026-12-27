@@ -36,6 +36,22 @@ type Heartbeat struct {
 	SelfUpdate *SelfUpdateStatus `json:"self_update,omitempty"`
 	// KernelEvents 是上次心跳之后发生的内核启停。崩溃发生在两次应用之间时也从这里上报。
 	KernelEvents []KernelEvent `json:"kernel_events,omitempty"`
+	// ExitConnections 是 sing-box 链式出口的连接直方图（每个链式出口一条，零连接也列出），
+	// 随每次心跳上报、不计入摘要；为空表示这台 Gate 没有可观测的链式出口或本轮读不到，中心显示「未知」。
+	ExitConnections []ExitConnStat `json:"exit_connections,omitempty"`
+}
+
+// MaxExitConnStats 是一次心跳里出口连接直方图的条数上限。
+const MaxExitConnStats = 64
+
+// ExitConnStat 是某个链式出口（GateConfig 里的出口 Tag）此刻的连接数。IdleTCP 是连续
+// ConnectionReaperPlan.IdleSec 以上没有字节增量的 TCP；ReapedTotal 是 Gate 进程启动以来因超软水位关闭的空闲 TCP 累计数。
+type ExitConnStat struct {
+	OutboundTag string `json:"outbound_tag"`
+	ActiveTCP   int    `json:"active_tcp"`
+	IdleTCP     int    `json:"idle_tcp"`
+	UDP         int    `json:"udp"`
+	ReapedTotal int64  `json:"reaped_total,omitempty"`
 }
 
 // SelfUpdateStatus 是 Gate 自更新到中心版本的进度或失败原因。State：downloading（Done / Total / Source 为进度）、

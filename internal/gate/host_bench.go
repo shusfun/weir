@@ -31,8 +31,8 @@ const (
 
 var (
 	benchSpeedURLs = []string{
-		"https://speed.cloudflare.com/__down?bytes=%d",
-		"https://proof.ovh.net/files/10Mb.dat",
+		contracts.ProbeCDNCloudflareDownloadURL,
+		contracts.ProbeCDNOVHDownloadURL,
 	}
 	benchPublicIPURLs = []string{
 		"https://api.ipify.org",

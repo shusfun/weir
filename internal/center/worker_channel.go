@@ -75,7 +75,9 @@ func (s *Server) agentPoll(c *gin.Context) {
 			if err != nil && !errors.Is(err, taskqueue.ErrNotFound) && !invalid {
 				return err
 			}
-			if invalid || previous.ConfigFeatures[contracts.ConfigDomainObservation] != req.Capabilities.ConfigFeatures[contracts.ConfigDomainObservation] {
+			// 建连准入能力变化同样改变下发内容：限流出口在不支持的 Gate 上编译为阻断，升级后要重新下发。
+			if invalid || previous.ConfigFeatures[contracts.ConfigDomainObservation] != req.Capabilities.ConfigFeatures[contracts.ConfigDomainObservation] ||
+				previous.ConfigFeatures[contracts.ConfigExitShaper] != req.Capabilities.ConfigFeatures[contracts.ConfigExitShaper] {
 				// Advance first: a failed capability write can safely retry, whereas
 				// publishing the capability first could permanently skip deployment.
 				// An invalid cache has no trustworthy features to compare.

@@ -18,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ type ApplyRequest struct {
 	Firewall     *contracts.FirewallPlan    `json:"firewall,omitempty"`
 	BrowserTest  *contracts.BrowserTestPlan `json:"browser_test,omitempty"`
 	EdgeFront    *contracts.EdgeFrontConfig `json:"edge_front,omitempty"`
+	// ExitShapers 非空时由降权子进程在回环端口上做建连准入；与内核同批应用、同批回滚。
+	ExitShapers []contracts.ExitShaperSpec `json:"exit_shapers,omitempty"`
 }
 
 type ApplyResult struct {
@@ -87,6 +90,9 @@ type Helper struct {
 	edgeFront           *edgeFrontService
 	edgeFrontCfg        *contracts.EdgeFrontConfig
 	edgeFrontListenHost string
+	shaper              shaperRunner
+	shaperSpecs         []contracts.ExitShaperSpec
+	shaperFactory       func() shaperRunner
 	laya                layaHelperState
 	resourceMu          sync.RWMutex
 	resourceHost        *contracts.HostSample
@@ -180,6 +186,12 @@ func (h *Helper) Boot() {
 		h.stopManagedKernels()
 		return
 	}
+	if err := h.bootShaper(); err != nil {
+		log.Printf("exit shaper boot failed, managed kernels remain stopped: %v", err)
+		h.closeEdgeFront()
+		h.stopManagedKernels()
+		return
+	}
 }
 
 func (h *Helper) Handler() http.Handler {
@@ -189,6 +201,7 @@ func (h *Helper) Handler() http.Handler {
 	mux.HandleFunc("POST /disable", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		h.closeEdgeFront()
+		h.closeShaper()
 		h.mu.Unlock()
 		h.disable(w, r)
 	})
@@ -546,7 +559,18 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 	for _, pid := range h.Sup.Running() {
 		ours[pid] = true
 	}
+	if pid := h.shaperPID(); pid > 0 {
+		ours[pid] = true
+	}
+	if err := contracts.ValidateExitShapers(req.ExitShapers); err != nil {
+		return ApplyResult{Error: err.Error()}
+	}
 	checkPorts := append([]int(nil), req.Ports...)
+	for _, p := range contracts.ExitShaperPorts(req.ExitShapers) {
+		if !slices.Contains(checkPorts, p) {
+			checkPorts = append(checkPorts, p)
+		}
+	}
 	if req.EdgeFront != nil {
 		seen := map[int]bool{}
 		for _, p := range checkPorts {
@@ -608,6 +632,8 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 	probeTouched := false
 	previousEdgeFront := cloneEdgeFrontConfig(h.edgeFrontCfg)
 	edgeFrontTouched := false
+	previousShaper := slices.Clone(h.shaperSpecs)
+	shaperTouched := false
 	defer func() {
 		if result.OK {
 			return
@@ -620,15 +646,29 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 		if edgeFrontTouched {
 			efErr = errors.Join(h.applyEdgeFront(previousEdgeFront), h.persistEdgeFront(previousEdgeFront))
 		}
+		var shaperErr error
+		if shaperTouched {
+			shaperErr = h.applyShaper(previousShaper)
+		}
 		kernelErr := h.restoreKernels(before, touched)
 		firewallErr := undoFirewall()
-		if rollbackErr := errors.Join(kernelErr, firewallErr, probeErr, efErr); rollbackErr != nil {
+		if rollbackErr := errors.Join(kernelErr, firewallErr, probeErr, efErr, shaperErr); rollbackErr != nil {
 			result.Error += "；整体回滚未完成：" + rollbackErr.Error()
-		} else if len(touched) > 0 || edgeFrontTouched || probeTouched {
+		} else if len(touched) > 0 || edgeFrontTouched || probeTouched || shaperTouched {
 			result.Error += "；已恢复本批配置与防火墙规则"
 		}
 		result.PID = h.Sup.Running()
 	}()
+	// 准入器先于内核就位：内核一启动就可能拨改写后的回环端口。
+	shaperTouched = true
+	if err := h.applyShaper(req.ExitShapers); err != nil {
+		res := ApplyResult{Error: err.Error()}
+		var bindErr *shaperBindError
+		if errors.As(err, &bindErr) {
+			res.ConflictPort = bindErr.port
+		}
+		return res
+	}
 	res := ApplyResult{OK: true, Mode: contracts.ApplyUnchanged, PID: h.Sup.Running(), Disconnects: map[string]*int{}}
 	for _, name := range helperKernels {
 		cur := h.Sup.config(name)
@@ -1142,6 +1182,7 @@ func ServeHelper(ctx context.Context, h *Helper) error {
 		<-resourceCtx.Done()
 		h.mu.Lock()
 		h.closeEdgeFront()
+		h.closeShaper()
 		h.closeBrowserTest()
 		h.mu.Unlock()
 		for _, name := range helperKernels {

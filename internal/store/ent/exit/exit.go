@@ -65,6 +65,12 @@ const (
 	FieldRenewalAmountMinor = "renewal_amount_minor"
 	// FieldRenewalCurrency holds the string denoting the renewal_currency field in the database.
 	FieldRenewalCurrency = "renewal_currency"
+	// FieldMaxConcurrency holds the string denoting the max_concurrency field in the database.
+	FieldMaxConcurrency = "max_concurrency"
+	// FieldQueueMs holds the string denoting the queue_ms field in the database.
+	FieldQueueMs = "queue_ms"
+	// FieldIdleEvictSec holds the string denoting the idle_evict_sec field in the database.
+	FieldIdleEvictSec = "idle_evict_sec"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// EdgeNodes holds the string denoting the nodes edge name in mutations.
@@ -135,6 +141,9 @@ var Columns = []string{
 	FieldRenewalCycle,
 	FieldRenewalAmountMinor,
 	FieldRenewalCurrency,
+	FieldMaxConcurrency,
+	FieldQueueMs,
+	FieldIdleEvictSec,
 	FieldCreatedAt,
 }
 
@@ -201,6 +210,12 @@ var (
 	DefaultRenewalCurrency string
 	// RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
 	RenewalCurrencyValidator func(string) error
+	// DefaultMaxConcurrency holds the default value on creation for the "max_concurrency" field.
+	DefaultMaxConcurrency int
+	// DefaultQueueMs holds the default value on creation for the "queue_ms" field.
+	DefaultQueueMs int
+	// DefaultIdleEvictSec holds the default value on creation for the "idle_evict_sec" field.
+	DefaultIdleEvictSec int
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 )
@@ -387,6 +402,21 @@ func ByRenewalAmountMinor(opts ...sql.OrderTermOption) OrderOption {
 // ByRenewalCurrency orders the results by the renewal_currency field.
 func ByRenewalCurrency(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRenewalCurrency, opts...).ToFunc()
+}
+
+// ByMaxConcurrency orders the results by the max_concurrency field.
+func ByMaxConcurrency(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMaxConcurrency, opts...).ToFunc()
+}
+
+// ByQueueMs orders the results by the queue_ms field.
+func ByQueueMs(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldQueueMs, opts...).ToFunc()
+}
+
+// ByIdleEvictSec orders the results by the idle_evict_sec field.
+func ByIdleEvictSec(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldIdleEvictSec, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

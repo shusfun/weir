@@ -1,0 +1,261 @@
+package center
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/packages/contracts"
+)
+
+func selectorProtocolPriority(protocol string) int {
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "hysteria2":
+		return 0
+	case "tuic":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func clonePolicyForSelector(policy contracts.ProxyPolicy) contracts.ProxyPolicy {
+	out := policy
+	if policy.Groups != nil {
+		out.Groups = slices.Clone(policy.Groups)
+		for i := range out.Groups {
+			if out.Groups[i].Selector != nil {
+				sel := *out.Groups[i].Selector
+				out.Groups[i].Selector = &sel
+			}
+			if out.Groups[i].Members != nil {
+				out.Groups[i].Members = slices.Clone(out.Groups[i].Members)
+			}
+		}
+	}
+	return out
+}
+
+// expandSelectorGroups 返回在内存副本里展开了 Selector 组成员的策略；绝不写库。
+func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy contracts.ProxyPolicy, entries []Entry, ranked []rankedEntry, gates map[int]*ent.Gate) (contracts.ProxyPolicy, error) {
+	out := clonePolicyForSelector(policy)
+
+	exitSet := make(map[int]struct{})
+	hasSelector := false
+	for _, g := range out.Groups {
+		if g.Selector == nil {
+			continue
+		}
+		hasSelector = true
+		if g.Selector.ExitID > 0 {
+			exitSet[g.Selector.ExitID] = struct{}{}
+		}
+	}
+	if !hasSelector {
+		return out, nil
+	}
+	if u == nil {
+		return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组失败: 用户为空")
+	}
+	if len(entries) != len(ranked) {
+		return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组失败: 线路数量 %d 与健康结果数量 %d 不一致", len(entries), len(ranked))
+	}
+
+	type rawCand struct {
+		ref    string
+		nodeID int
+	}
+	rawCands := make([]rawCand, 0, len(entries))
+	nodeIDSet := make(map[int]struct{}, len(entries))
+	nodeIDs := make([]int, 0, len(entries))
+	seenRef := make(map[string]struct{}, len(entries))
+	for i, e := range entries {
+		// 仅收录节点默认线路；CF 优选候选由后续 edgeOutputPolicy 扩展。
+		if e.ChainID != 0 || e.EdgeCandidateCode != "" || e.NodeID <= 0 {
+			continue
+		}
+		if ranked[i].Health.Status == "down" {
+			continue
+		}
+		if _, dup := seenRef[e.Ref]; dup {
+			continue
+		}
+		seenRef[e.Ref] = struct{}{}
+		rawCands = append(rawCands, rawCand{ref: e.Ref, nodeID: e.NodeID})
+		if _, ok := nodeIDSet[e.NodeID]; !ok {
+			nodeIDSet[e.NodeID] = struct{}{}
+			nodeIDs = append(nodeIDs, e.NodeID)
+		}
+	}
+
+	if len(nodeIDs) == 0 || len(exitSet) == 0 {
+		for i := range out.Groups {
+			if out.Groups[i].Selector != nil {
+				out.Groups[i].Members = []string{}
+			}
+		}
+		return out, nil
+	}
+	if s == nil || s.Store == nil || s.Store.Ent == nil {
+		return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组失败: store 未初始化")
+	}
+
+	// 单次批量查库取得候选节点，避免按用户×节点循环查询。
+	nodeRows, err := s.Store.Ent.Node.Query().
+		Where(node.IDIn(nodeIDs...)).
+		All(ctx)
+	if err != nil {
+		return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组批量读取节点失败: %w", err)
+	}
+	nodeByID := make(map[int]*ent.Node, len(nodeRows))
+	for _, n := range nodeRows {
+		nodeByID[n.ID] = n
+	}
+
+	type nodeCand struct {
+		ref      string
+		nodeID   int
+		gateID   int
+		protocol string
+	}
+	candsByExit := make(map[int][]nodeCand, len(exitSet))
+	missingGateSet := make(map[int]struct{})
+	for _, rc := range rawCands {
+		n := nodeByID[rc.nodeID]
+		if n == nil || n.Kernel != "sing-box" || n.Role == node.RoleRelay {
+			continue
+		}
+		if _, needed := exitSet[n.ExitID]; !needed {
+			continue
+		}
+		candsByExit[n.ExitID] = append(candsByExit[n.ExitID], nodeCand{
+			ref:      rc.ref,
+			nodeID:   n.ID,
+			gateID:   n.GateID,
+			protocol: n.Protocol,
+		})
+		if gates[n.GateID] == nil {
+			missingGateSet[n.GateID] = struct{}{}
+		}
+	}
+
+	// 不修改调用方传入的 gates map；缺失条目单次批量补齐。
+	gateByID := make(map[int]*ent.Gate, len(gates)+len(missingGateSet))
+	for id, g := range gates {
+		if g != nil {
+			gateByID[id] = g
+		}
+	}
+	if len(missingGateSet) > 0 {
+		missingIDs := make([]int, 0, len(missingGateSet))
+		for id := range missingGateSet {
+			missingIDs = append(missingIDs, id)
+		}
+		fetched, gErr := s.Store.Ent.Gate.Query().
+			Where(gate.IDIn(missingIDs...)).
+			All(ctx)
+		if gErr != nil {
+			return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组批量读取 VPS 失败: %w", gErr)
+		}
+		for _, g := range fetched {
+			gateByID[g.ID] = g
+		}
+	}
+
+	exitIDs := make([]int, 0, len(exitSet))
+	for id := range exitSet {
+		exitIDs = append(exitIDs, id)
+	}
+	sort.Ints(exitIDs)
+
+	now := time.Now().UTC()
+	expandedByExit := make(map[int][]string, len(exitIDs))
+	for _, exitID := range exitIDs {
+		cands := candsByExit[exitID]
+		if len(cands) == 0 {
+			expandedByExit[exitID] = []string{}
+			continue
+		}
+		gateSeen := make(map[int]struct{}, len(cands))
+		gateList := make([]*ent.Gate, 0, len(cands))
+		for _, c := range cands {
+			if _, ok := gateSeen[c.gateID]; ok {
+				continue
+			}
+			gateSeen[c.gateID] = struct{}{}
+			if g := gateByID[c.gateID]; g != nil {
+				gateList = append(gateList, g)
+			}
+		}
+		if len(gateList) == 0 {
+			expandedByExit[exitID] = []string{}
+			continue
+		}
+
+		elig, err := s.gateEligibilityBatch(ctx, gateList, gatePurposeAI, exitID, now)
+		if err != nil {
+			return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组评估出口 %d 的 VPS 资格失败: %w", exitID, err)
+		}
+
+		byGate := make(map[int][]nodeCand, len(elig))
+		for _, c := range cands {
+			if res, ok := elig[c.gateID]; ok && res.Eligible {
+				byGate[c.gateID] = append(byGate[c.gateID], c)
+			}
+		}
+		if len(byGate) == 0 {
+			expandedByExit[exitID] = []string{}
+			continue
+		}
+
+		gs := make([]int, 0, len(byGate))
+		for gid := range byGate {
+			gs = append(gs, gid)
+		}
+		sort.Ints(gs)
+
+		// 同一 (userID, exitID) 永久稳定的分片轮转顺序。
+		offset := ((u.ID - 1) + exitID) % len(gs)
+		if offset < 0 {
+			offset += len(gs)
+		}
+		rot := make([]int, 0, len(gs))
+		rot = append(rot, gs[offset:]...)
+		rot = append(rot, gs[:offset]...)
+
+		members := make([]string, 0, len(cands))
+		for _, gid := range rot {
+			list := byGate[gid]
+			sort.Slice(list, func(i, j int) bool {
+				pi, pj := selectorProtocolPriority(list[i].protocol), selectorProtocolPriority(list[j].protocol)
+				if pi != pj {
+					return pi < pj
+				}
+				return list[i].nodeID < list[j].nodeID
+			})
+			for _, item := range list {
+				members = append(members, item.ref)
+			}
+		}
+		expandedByExit[exitID] = members
+	}
+
+	for i := range out.Groups {
+		if out.Groups[i].Selector == nil {
+			continue
+		}
+		members := expandedByExit[out.Groups[i].Selector.ExitID]
+		if len(members) == 0 {
+			out.Groups[i].Members = []string{}
+			continue
+		}
+		out.Groups[i].Members = slices.Clone(members)
+	}
+	return out, nil
+}

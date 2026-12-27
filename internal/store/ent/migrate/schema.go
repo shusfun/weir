@@ -568,6 +568,9 @@ var (
 		{Name: "renewal_cycle", Type: field.TypeString, Nullable: true, Size: 20, Default: ""},
 		{Name: "renewal_amount_minor", Type: field.TypeInt64, Nullable: true},
 		{Name: "renewal_currency", Type: field.TypeString, Nullable: true, Size: 8, Default: ""},
+		{Name: "max_concurrency", Type: field.TypeInt, Default: 0},
+		{Name: "queue_ms", Type: field.TypeInt, Default: 1500},
+		{Name: "idle_evict_sec", Type: field.TypeInt, Default: 120},
 		{Name: "created_at", Type: field.TypeTime},
 	}
 	// ExitsTable holds the schema information for the "exits" table.

@@ -3,7 +3,10 @@ package contracts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -26,8 +29,12 @@ type GateConfig struct {
 	Firewall    *FirewallPlan                 `json:"firewall,omitempty"`
 	Bridges     []OutboundBridge              `json:"bridges,omitempty"`
 	Observers   map[string]ConnectionObserver `json:"observers,omitempty"`
-	BrowserTest *BrowserTestPlan              `json:"browser_test,omitempty"`
-	EdgeFront   *EdgeFrontConfig              `json:"edge_front,omitempty"`
+	// ConnectionReaper 非空时 Gate 经 Observers["sing-box"] 观测链式出口连接并回收空闲 TCP。
+	ConnectionReaper *ConnectionReaperPlan `json:"connection_reaper,omitempty"`
+	// ExitShapers 是配置了并发上限的 SOCKS5 出口的建连准入计划；内核把这些出站改连回环准入端口。
+	ExitShapers []ExitShaperSpec `json:"exit_shapers,omitempty"`
+	BrowserTest *BrowserTestPlan `json:"browser_test,omitempty"`
+	EdgeFront   *EdgeFrontConfig `json:"edge_front,omitempty"`
 	// ExecutionOnly 为真时，这份正文只携带额度等执行状态，不能当作内核配置应用。
 	// CertOnly 为真时只同步证书文件，不应用内核配置、不推进已应用版本。
 	ExecutionOnly   bool  `json:"execution_only,omitempty"`
@@ -96,6 +103,176 @@ type OutboundBridge struct {
 
 const ConfigOutboundBridges = "outbound-bridges"
 const ConfigUoT = "udp-over-tcp"
+
+// 空闲连接回收的边界。sing-box 对中继 TCP 只有 10 分钟 keep-alive、没有空闲回收；
+// SSE 等流式回复的思考阶段可能超过 60 秒没有字节，所以空闲判定不低于 300 秒。
+const (
+	ConnectionReaperMinIdleSec   = 300
+	ConnectionReaperMaxIdleSec   = 86400
+	ConnectionReaperDefaultWater = 48
+	ConnectionReaperMaxWater     = 4096
+)
+
+// ConnectionReaperPlan 是 Gate 链式出口的空闲 TCP 回收计划。某出口的连接总数（TCP + UDP）
+// 超过软水位时，只关闭连续 IdleSec 以上没有字节增量的 TCP，从空闲最久的开始，最多关到回到水位；
+// UDP 与有字节增量的连接永不关闭，不超水位不关闭任何连接。PerOutbound 按出口 Tag 覆盖默认水位。
+type ConnectionReaperPlan struct {
+	Enabled      bool           `json:"enabled"`
+	IdleSec      int            `json:"idle_sec"`
+	DefaultWater int            `json:"default_water"`
+	PerOutbound  map[string]int `json:"per_outbound,omitempty"`
+}
+
+// DefaultConnectionReaperPlan 是中心对存在 sing-box 链式出口的 Gate 默认下发的计划。
+func DefaultConnectionReaperPlan() ConnectionReaperPlan {
+	return ConnectionReaperPlan{Enabled: true, IdleSec: ConnectionReaperMinIdleSec, DefaultWater: ConnectionReaperDefaultWater}
+}
+
+func (p ConnectionReaperPlan) Validate() error {
+	if p.IdleSec < ConnectionReaperMinIdleSec || p.IdleSec > ConnectionReaperMaxIdleSec {
+		return fmt.Errorf("connection reaper idle_sec must be %d-%d", ConnectionReaperMinIdleSec, ConnectionReaperMaxIdleSec)
+	}
+	if p.DefaultWater < 1 || p.DefaultWater > ConnectionReaperMaxWater {
+		return fmt.Errorf("connection reaper default_water must be 1-%d", ConnectionReaperMaxWater)
+	}
+	if len(p.PerOutbound) > MaxExitConnStats {
+		return fmt.Errorf("connection reaper per_outbound allows at most %d outbounds", MaxExitConnStats)
+	}
+	for tag, water := range p.PerOutbound {
+		if tag == "" || len(tag) > 128 || water < 1 || water > ConnectionReaperMaxWater {
+			return fmt.Errorf("connection reaper watermark for %q must be 1-%d", tag, ConnectionReaperMaxWater)
+		}
+	}
+	return nil
+}
+
+// ConfigExitShaper 是 Gate 声明能托管建连准入器（第二档出口连接治理）的配置特性。
+const ConfigExitShaper = "exit-shaper"
+
+// 建连准入器的边界。排队上限必须严格小于 sing-box v1.12 的 TCP 拨号超时（constant.TCPConnectTimeout = 5s），
+// 否则内核先放弃拨号，准入器之后放行的连接会成为没人接的半开连接。
+const (
+	SingboxTCPConnectTimeoutMS = 5000
+	DefaultExitShaperQueueMS   = 1500
+	MinExitShaperQueueMS       = 100
+	MaxExitShaperQueueMS       = 2500
+	DefaultExitShaperIdleSec   = 120
+	MinExitShaperIdleSec       = 30
+	MaxExitShaperIdleSec       = 3600
+	MaxExitShaperConcurrency   = 512
+	DefaultExitShaperMaxConns  = 512
+	// MaxExitShapers 是一台 Gate 上准入计划的条数上限（出口 Tag 与分流规则计量副本合计）。
+	MaxExitShapers = 256
+)
+
+// 编译期断言：排队上限严格小于 sing-box 默认 TCP 拨号超时。
+var _ [SingboxTCPConnectTimeoutMS - MaxExitShaperQueueMS - 1]byte
+
+// ExitShaperSpec 是一个出站经回环准入端口连上游 SOCKS5 的计划。同一上游的多个出站 Tag
+// （出口本身与分流规则计量副本）共用同一个 ListenPort，参数必须完全一致，共享同一份并发配额。
+// MaxConcurrency 是本 Gate 分得的 TCP 并发配额；UDP ASSOCIATE 控制连接不计入、永不驱逐。
+type ExitShaperSpec struct {
+	OutboundTag    string `json:"outbound_tag"`
+	ListenPort     int    `json:"listen_port"`
+	UpstreamAddr   string `json:"upstream_addr"`
+	UpstreamPort   int    `json:"upstream_port"`
+	MaxConcurrency int    `json:"max_concurrency"`
+	QueueMS        int    `json:"queue_ms"`
+	IdleEvictSec   int    `json:"idle_evict_sec"`
+	MaxTotalConns  int    `json:"max_total_conns"`
+}
+
+// Validate 检查单条计划的取值范围；端口冲突与同端口一致性由 ValidateExitShapers 检查。
+func (s ExitShaperSpec) Validate() error {
+	switch {
+	case s.OutboundTag == "" || len(s.OutboundTag) > 128:
+		return errors.New("exit shaper outbound_tag must be 1-128 bytes")
+	case s.ListenPort < 1 || s.ListenPort > 65535:
+		return fmt.Errorf("exit shaper %q listen_port must be 1-65535", s.OutboundTag)
+	case strings.TrimSpace(s.UpstreamAddr) == "" || len(s.UpstreamAddr) > 255:
+		return fmt.Errorf("exit shaper %q upstream_addr missing", s.OutboundTag)
+	case s.UpstreamPort < 1 || s.UpstreamPort > 65535:
+		return fmt.Errorf("exit shaper %q upstream_port must be 1-65535", s.OutboundTag)
+	case s.MaxConcurrency < 1 || s.MaxConcurrency > MaxExitShaperConcurrency:
+		return fmt.Errorf("exit shaper %q max_concurrency must be 1-%d", s.OutboundTag, MaxExitShaperConcurrency)
+	case s.QueueMS < MinExitShaperQueueMS || s.QueueMS > MaxExitShaperQueueMS:
+		return fmt.Errorf("exit shaper %q queue_ms must be %d-%d", s.OutboundTag, MinExitShaperQueueMS, MaxExitShaperQueueMS)
+	case s.IdleEvictSec < MinExitShaperIdleSec || s.IdleEvictSec > MaxExitShaperIdleSec:
+		return fmt.Errorf("exit shaper %q idle_evict_sec must be %d-%d", s.OutboundTag, MinExitShaperIdleSec, MaxExitShaperIdleSec)
+	case s.MaxTotalConns < s.MaxConcurrency || s.MaxTotalConns > 4*DefaultExitShaperMaxConns:
+		return fmt.Errorf("exit shaper %q max_total_conns must be %d-%d", s.OutboundTag, s.MaxConcurrency, 4*DefaultExitShaperMaxConns)
+	}
+	return nil
+}
+
+// sameListener 报告两条计划是否可共用一个准入端口（除 OutboundTag 外完全一致）。
+func (s ExitShaperSpec) sameListener(o ExitShaperSpec) bool {
+	s.OutboundTag, o.OutboundTag = "", ""
+	return s == o
+}
+
+// ValidateExitShapers 检查整批计划：每条取值合法、Tag 不重复、共用端口的计划参数一致。
+func ValidateExitShapers(specs []ExitShaperSpec) error {
+	if len(specs) > MaxExitShapers {
+		return fmt.Errorf("at most %d exit shapers", MaxExitShapers)
+	}
+	tags := map[string]bool{}
+	byPort := map[int]ExitShaperSpec{}
+	for _, s := range specs {
+		if err := s.Validate(); err != nil {
+			return err
+		}
+		if tags[s.OutboundTag] {
+			return fmt.Errorf("exit shaper %q declared twice", s.OutboundTag)
+		}
+		tags[s.OutboundTag] = true
+		if prev, ok := byPort[s.ListenPort]; ok && !prev.sameListener(s) {
+			return fmt.Errorf("exit shapers %q and %q share port %d with different parameters", prev.OutboundTag, s.OutboundTag, s.ListenPort)
+		}
+		byPort[s.ListenPort] = s
+	}
+	return nil
+}
+
+// ExitShaperPorts 返回整批计划占用的回环端口（去重、升序）。
+func ExitShaperPorts(specs []ExitShaperSpec) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, s := range specs {
+		if !seen[s.ListenPort] {
+			seen[s.ListenPort] = true
+			out = append(out, s.ListenPort)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+// Watermark 返回某出口的软水位。
+func (p ConnectionReaperPlan) Watermark(outboundTag string) int {
+	if w, ok := p.PerOutbound[outboundTag]; ok {
+		return w
+	}
+	return p.DefaultWater
+}
+
+// ChainedOutbound 判断经此出口的流量是否还要再走一跳（直连、阻断、DNS 是 Gate 本机动作，不算）。
+// 「一组」出口只要有一个成员是链式就算。
+func ChainedOutbound(o Outbound) bool {
+	if o.Protocol == "group" {
+		for _, m := range o.Members {
+			if ChainedOutbound(m) {
+				return true
+			}
+		}
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(o.Protocol)) {
+	case "", "freedom", "direct", "blackhole", "block", "dns":
+		return false
+	}
+	return true
+}
 
 // MaxGroupMembers 是「一组」出口的成员上限。
 const MaxGroupMembers = 50

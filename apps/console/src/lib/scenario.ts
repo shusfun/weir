@@ -59,6 +59,7 @@ export interface ScenarioRecommendedPlan {
   excluded_gate_ids?: number[];
   direct_domains: string[];
   direct_bypass?: boolean;
+  include_cloudflare_challenge?: boolean;
   summary_lines?: string[];
   changes_preview?: string[];
 }
@@ -81,6 +82,7 @@ export interface ScenarioApplyRequest {
   daily_gate_ids: number[];
   direct_domains: string[];
   direct_bypass?: boolean;
+  include_cloudflare_challenge: boolean;
 }
 
 export interface ScenarioApplyResponse {
@@ -94,47 +96,7 @@ export interface ScenarioDraft {
   dailyGateIds: number[];
   directDomainsText: string;
   directBypass: boolean;
-}
-
-export interface ExitPurityResult {
-  risk: string | null;
-  type: string | null;
-  googleOk: boolean | null;
-  udpOk: boolean | null;
-  aiOk: boolean | null;
-  measuredAt: string | null;
-  raw: unknown;
-}
-
-export type ExitPurityRiskTone = "ok" | "warn" | "bad" | "neutral";
-
-export function exitPurityRiskBadge(risk?: string | null): {
-  label: string;
-  tone: ExitPurityRiskTone;
-} {
-  const trimmed = asNonEmptyString(risk);
-  if (!trimmed) return { label: "未知", tone: "neutral" };
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.includes("高") ||
-    lower.includes("high") ||
-    lower.includes("severe") ||
-    lower.includes("critical")
-  ) {
-    return { label: trimmed, tone: "bad" };
-  }
-  if (
-    lower.includes("中") ||
-    lower.includes("medium") ||
-    lower.includes("moderate") ||
-    lower.includes("warn")
-  ) {
-    return { label: trimmed, tone: "warn" };
-  }
-  if (lower.includes("低") || lower.includes("low")) {
-    return { label: trimmed, tone: "ok" };
-  }
-  return { label: trimmed, tone: "neutral" };
+  includeCloudflareChallenge: boolean;
 }
 
 export function dedupeAssetBadges(
@@ -197,6 +159,19 @@ export interface FollowerStats {
   unknownCount: number;
   totalNonAdmin: number;
   known: boolean;
+}
+
+export const SCENARIO_AI_GROUP_NAME = "AI 专线";
+
+/**
+ * 判定分组是否为动态选择器组：仅当 selector 为非数组对象且 exit_id 为正整数时返回 true。
+ */
+export function isSelectorGroup(
+  group?: { selector?: { exit_id?: unknown } | null } | null,
+): boolean {
+  const sel = group?.selector;
+  if (!sel || typeof sel !== "object" || Array.isArray(sel)) return false;
+  return typeof sel.exit_id === "number" && Number.isInteger(sel.exit_id) && sel.exit_id > 0;
 }
 
 export const PROXY_MODE_LABELS: Record<ProxyMode, string> = {
@@ -374,6 +349,10 @@ export function planToDraft(plan?: Partial<ScenarioRecommendedPlan> | null): Sce
     dailyGateIds: normalizePositiveIds(plan?.daily_gate_ids),
     directDomainsText: domains.join("\n"),
     directBypass: Boolean(plan?.direct_bypass),
+    includeCloudflareChallenge:
+      typeof plan?.include_cloudflare_challenge === "boolean"
+        ? plan.include_cloudflare_challenge
+        : true,
   };
 }
 
@@ -394,31 +373,17 @@ export function buildScenarioApplyPayload(draft: ScenarioDraft): {
       daily_gate_ids: normalizePositiveIds(draft.dailyGateIds),
       direct_domains: domains,
       direct_bypass: Boolean(draft.directBypass),
+      include_cloudflare_challenge:
+        typeof draft.includeCloudflareChallenge === "boolean"
+          ? draft.includeCloudflareChallenge
+          : true,
     },
     invalid,
     duplicates,
   };
 }
 
+
 function asNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-}
-
-function asNullableBool(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
-}
-
-export function parseExitPurity(raw: unknown): ExitPurityResult {
-  const obj = raw && typeof raw === "object" && !Array.isArray(raw)
-    ? (raw as Record<string, unknown>)
-    : null;
-  return {
-    risk: asNonEmptyString(obj?.risk),
-    type: asNonEmptyString(obj?.type),
-    googleOk: asNullableBool(obj?.google_ok),
-    udpOk: asNullableBool(obj?.udp_ok),
-    aiOk: asNullableBool(obj?.ai_ok),
-    measuredAt: asNonEmptyString(obj?.measured_at),
-    raw,
-  };
 }

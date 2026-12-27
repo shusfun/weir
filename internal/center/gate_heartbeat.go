@@ -24,12 +24,12 @@ func validHeartbeatV2(h contracts.Heartbeat) bool {
 	if h.Host != nil && !validHeartbeatHost(h.Host, time.Now()) {
 		return false
 	}
-	if !validKernelEvents(h.KernelEvents) {
+	if !validKernelEvents(h.KernelEvents) || !validExitConnStats(h.ExitConnections) {
 		return false
 	}
 	if !h.Full {
 		copy := h
-		copy.Protocol, copy.Digest, copy.Host, copy.KernelEvents = 0, "", nil, nil
+		copy.Protocol, copy.Digest, copy.Host, copy.KernelEvents, copy.ExitConnections = 0, "", nil, nil, nil
 		return jsonText(copy) == jsonText(contracts.Heartbeat{})
 	}
 	if len(h.Version) == 0 || len(h.Version) > 100 || len(h.Hostname) > 255 || (h.Arch != "amd64" && h.Arch != "arm64") || len(h.Center) > 255 || len(h.ListeningPorts) > 4096 || len(h.Kernels) > 4 || len(h.PanelCerts) > 200 {
@@ -213,6 +213,7 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		return
 	}
 	g, ctx := gateFrom(c), c.Request.Context()
+	s.absorbExitConnections(ctx, g.ID, h.ExitConnections, time.Now())
 	if err := s.appendKernelEvents(ctx, g.ID, g.ConfigRevision, "", h.KernelEvents); err != nil {
 		failInternal(c, 503, "save_failed", err)
 		return

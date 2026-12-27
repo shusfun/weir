@@ -75,6 +75,13 @@ func (s *Server) gateManagedPortsDB(ctx context.Context, db *ent.Client, g *ent.
 	for _, o := range observers {
 		own[o.Port] = true
 	}
+	shaperPorts, err := exitShaperManagedPorts(ctx, db, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range shaperPorts {
+		own[p] = true
+	}
 	probe, err := readBrowserConfig(ctx, db, g.ID)
 	if err != nil {
 		return nil, err
@@ -320,6 +327,9 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 			}
 		}
 		return db.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(ctx)
+	}
+	if released, err := releaseExitShaperPortDB(ctx, db, g.ID, port); err != nil || released {
+		return err
 	}
 	observerRow, observers, err := s.loadDomainObservers(ctx, db, g.ID)
 	if err != nil {

@@ -165,6 +165,21 @@ func RenewalCurrency(v string) predicate.Exit {
 	return predicate.Exit(sql.FieldEQ(FieldRenewalCurrency, v))
 }
 
+// MaxConcurrency applies equality check predicate on the "max_concurrency" field. It's identical to MaxConcurrencyEQ.
+func MaxConcurrency(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldMaxConcurrency, v))
+}
+
+// QueueMs applies equality check predicate on the "queue_ms" field. It's identical to QueueMsEQ.
+func QueueMs(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldQueueMs, v))
+}
+
+// IdleEvictSec applies equality check predicate on the "idle_evict_sec" field. It's identical to IdleEvictSecEQ.
+func IdleEvictSec(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldIdleEvictSec, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.Exit {
 	return predicate.Exit(sql.FieldEQ(FieldCreatedAt, v))
@@ -1493,6 +1508,126 @@ func RenewalCurrencyEqualFold(v string) predicate.Exit {
 // RenewalCurrencyContainsFold applies the ContainsFold predicate on the "renewal_currency" field.
 func RenewalCurrencyContainsFold(v string) predicate.Exit {
 	return predicate.Exit(sql.FieldContainsFold(FieldRenewalCurrency, v))
+}
+
+// MaxConcurrencyEQ applies the EQ predicate on the "max_concurrency" field.
+func MaxConcurrencyEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyNEQ applies the NEQ predicate on the "max_concurrency" field.
+func MaxConcurrencyNEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyIn applies the In predicate on the "max_concurrency" field.
+func MaxConcurrencyIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldMaxConcurrency, vs...))
+}
+
+// MaxConcurrencyNotIn applies the NotIn predicate on the "max_concurrency" field.
+func MaxConcurrencyNotIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldMaxConcurrency, vs...))
+}
+
+// MaxConcurrencyGT applies the GT predicate on the "max_concurrency" field.
+func MaxConcurrencyGT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyGTE applies the GTE predicate on the "max_concurrency" field.
+func MaxConcurrencyGTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyLT applies the LT predicate on the "max_concurrency" field.
+func MaxConcurrencyLT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldMaxConcurrency, v))
+}
+
+// MaxConcurrencyLTE applies the LTE predicate on the "max_concurrency" field.
+func MaxConcurrencyLTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldMaxConcurrency, v))
+}
+
+// QueueMsEQ applies the EQ predicate on the "queue_ms" field.
+func QueueMsEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldQueueMs, v))
+}
+
+// QueueMsNEQ applies the NEQ predicate on the "queue_ms" field.
+func QueueMsNEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldQueueMs, v))
+}
+
+// QueueMsIn applies the In predicate on the "queue_ms" field.
+func QueueMsIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldQueueMs, vs...))
+}
+
+// QueueMsNotIn applies the NotIn predicate on the "queue_ms" field.
+func QueueMsNotIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldQueueMs, vs...))
+}
+
+// QueueMsGT applies the GT predicate on the "queue_ms" field.
+func QueueMsGT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldQueueMs, v))
+}
+
+// QueueMsGTE applies the GTE predicate on the "queue_ms" field.
+func QueueMsGTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldQueueMs, v))
+}
+
+// QueueMsLT applies the LT predicate on the "queue_ms" field.
+func QueueMsLT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldQueueMs, v))
+}
+
+// QueueMsLTE applies the LTE predicate on the "queue_ms" field.
+func QueueMsLTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldQueueMs, v))
+}
+
+// IdleEvictSecEQ applies the EQ predicate on the "idle_evict_sec" field.
+func IdleEvictSecEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldEQ(FieldIdleEvictSec, v))
+}
+
+// IdleEvictSecNEQ applies the NEQ predicate on the "idle_evict_sec" field.
+func IdleEvictSecNEQ(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldNEQ(FieldIdleEvictSec, v))
+}
+
+// IdleEvictSecIn applies the In predicate on the "idle_evict_sec" field.
+func IdleEvictSecIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldIn(FieldIdleEvictSec, vs...))
+}
+
+// IdleEvictSecNotIn applies the NotIn predicate on the "idle_evict_sec" field.
+func IdleEvictSecNotIn(vs ...int) predicate.Exit {
+	return predicate.Exit(sql.FieldNotIn(FieldIdleEvictSec, vs...))
+}
+
+// IdleEvictSecGT applies the GT predicate on the "idle_evict_sec" field.
+func IdleEvictSecGT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGT(FieldIdleEvictSec, v))
+}
+
+// IdleEvictSecGTE applies the GTE predicate on the "idle_evict_sec" field.
+func IdleEvictSecGTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldGTE(FieldIdleEvictSec, v))
+}
+
+// IdleEvictSecLT applies the LT predicate on the "idle_evict_sec" field.
+func IdleEvictSecLT(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLT(FieldIdleEvictSec, v))
+}
+
+// IdleEvictSecLTE applies the LTE predicate on the "idle_evict_sec" field.
+func IdleEvictSecLTE(v int) predicate.Exit {
+	return predicate.Exit(sql.FieldLTE(FieldIdleEvictSec, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

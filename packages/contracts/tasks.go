@@ -303,9 +303,11 @@ func ValidateTaskPayload(kind string, version int, raw json.RawMessage) error {
 }
 
 // TaskSchemaVersion prevents dispatching paginated release queries to workers
-// that cannot return upload state or understand the page field.
+// that cannot return upload state or understand the page field, and concurrency
+// probes to workers that predate the split stages, CDN whitelist and byte budget.
 func TaskSchemaVersion(kind string) int {
-	if kind == TaskReleaseQuery {
+	switch kind {
+	case TaskReleaseQuery, TaskConcurrencyProbe:
 		return 2
 	}
 	return TaskVersion

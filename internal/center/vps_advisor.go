@@ -24,21 +24,15 @@ import (
 const (
 	// 下行带宽 >= 300 Mbps 视为高带宽入口机。
 	advisorHighBandwidthMbps = 300.0
-	// 下行带宽 < 25 Mbps 或晚高峰 P90 跌幅 >= 50% 视为限速机，不进 AI 与高速直连推荐。
-	// 单线程 15 MB 测速下，直连优质 9929/CN2 线路常见实测 30–80 Mbps，真正被 ISP 限速（如 10–15 Mbps）会低于 25 Mbps。
-	advisorRateLimitedMbps = 25.0
-	advisorPeakDropWarnPct = 50.0
 	// 晚高峰对比默认回溯 7 天，兼顾样本量与近期线路变化。
 	advisorPeakCompareDays = 7
-	// CPU steal >= 5% 说明宿主机超售或邻居争抢严重，提示调优或迁移。
-	advisorCPUStealWarnPct = 5.0
 	// 出口或 VPS 到期临近窗口为 7 天，便于提前续费或切换。
 	advisorExitExpiringDays = 7
 	// 基准体检结果超过 7 天视为过期，建议重测。
 	advisorBenchmarkStaleDays = 7
 	// AI 出口跳数硬上限：0 跳直出或 1 跳固定落地，杜绝多层套娃。
 	advisorMaxAIHops = 1
-	// AI 极速组默认最多推荐 2 台低延迟健康入口 VPS。
+	// AI 专线组默认最多推荐 2 台低延迟健康入口 VPS。
 	advisorMaxAIEntryGates = 2
 	// exitHops 递归深度上限，防止异常引用链耗尽栈或产生长循环。
 	advisorMaxExitHopDepth = 4
@@ -87,10 +81,6 @@ func (s *Server) advisorGateTrafficForecastFn(ctx context.Context, gateID int, n
 	return computeGateTrafficForecast(settings, usage, daily, now), nil
 }
 
-func isQuotaProtected(f gateTrafficForecast) bool {
-	return f.QuotaRisk == forecastRiskCritical || f.QuotaRisk == forecastRiskWarn
-}
-
 func quotaExcludedReason(f gateTrafficForecast) string {
 	label := "配额预警"
 	if f.QuotaRisk == forecastRiskCritical {
@@ -133,20 +123,6 @@ func peakMaxDropPct(pc contracts.PeakCompare) *float64 {
 		}
 	}
 	return best
-}
-
-func gateRateLimited(bench *contracts.GateBenchmark, maxDrop *float64) (bool, string) {
-	var reasons []string
-	if bench != nil && bench.DownloadMbps != nil && *bench.DownloadMbps < advisorRateLimitedMbps {
-		reasons = append(reasons, fmt.Sprintf("下行带宽 %.1f Mbps（低于 %.0f Mbps）", *bench.DownloadMbps, advisorRateLimitedMbps))
-	}
-	if maxDrop != nil && *maxDrop >= advisorPeakDropWarnPct {
-		reasons = append(reasons, fmt.Sprintf("晚高峰跌幅 %.1f%%（达到 %.0f%%）", *maxDrop, advisorPeakDropWarnPct))
-	}
-	if len(reasons) == 0 {
-		return false, ""
-	}
-	return true, "限速机：" + strings.Join(reasons, "，")
 }
 
 func exitLabel(e *ent.Exit) string {
@@ -232,12 +208,14 @@ type advisorGateInfo struct {
 	rateLimited     bool
 	rateLimitReason string
 	highBandwidth   bool
+	stealAvg1h      *float64
 	stealWarn       bool
 	nonProxyWarn    bool
 	qdiscNeedsTune  bool
 	benchStale      bool
 	enabledNodes    int
 	eligible        bool
+	reasons         []string
 }
 
 type advisorExitInfo struct {
@@ -293,51 +271,39 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 		exitRefCount[n.ExitID]++
 	}
 
+	dailyEligibility, err := s.gateEligibilityBatch(ctx, gates, gatePurposeDaily, 0, now)
+	if err != nil {
+		return contracts.ScenarioAdvisor{}, err
+	}
 	gateInfos := make([]advisorGateInfo, 0, len(gates))
 	for _, g := range gates {
-		bench, err := s.advisorGateBenchmarkFn(ctx, g.ID)
-		if err != nil {
-			return contracts.ScenarioAdvisor{}, fmt.Errorf("读取 VPS %d 基准体检失败: %w", g.ID, err)
-		}
-		pc, err := s.advisorPeakCompareFn(ctx, g.ID, advisorPeakCompareDays)
-		if err != nil {
-			return contracts.ScenarioAdvisor{}, fmt.Errorf("读取 VPS %d 晚高峰对比失败: %w", g.ID, err)
-		}
-		forecast, err := s.advisorGateTrafficForecastFn(ctx, g.ID, now)
-		if err != nil {
-			return contracts.ScenarioAdvisor{}, fmt.Errorf("读取 VPS %d 流量配额预测失败: %w", g.ID, err)
-		}
+		res := dailyEligibility[g.ID]
 		hc := hostHealth(g)
-		maxDrop := peakMaxDropPct(pc)
-		limited, limitReason := gateRateLimited(bench, maxDrop)
-		quotaProt := isQuotaProtected(forecast)
-		online := gateOnline(g)
-		isColocated := colocated(g)
-		stealWarn := hc != nil && hc.CPUSteal != nil && *hc.CPUSteal >= advisorCPUStealWarnPct
 		nonProxyWarn := hc != nil && len(hc.TopNonProxyProcs) > 0
 		qdiscNeedsTune := hc != nil && hc.ActualQdisc != nil && *hc.ActualQdisc != "fq"
-		highBW := bench != nil && bench.DownloadMbps != nil && *bench.DownloadMbps >= advisorHighBandwidthMbps
-		benchStale := bench == nil || bench.MeasuredAt.IsZero() || now.Sub(bench.MeasuredAt) > advisorBenchmarkStaleDays*24*time.Hour
+		highBW := res.Facts.Bench != nil && res.Facts.Bench.DownloadMbps != nil && *res.Facts.Bench.DownloadMbps >= advisorHighBandwidthMbps
+		benchStale := res.Facts.Bench == nil || res.Facts.Bench.MeasuredAt.IsZero() || now.Sub(res.Facts.Bench.MeasuredAt) > advisorBenchmarkStaleDays*24*time.Hour
 		enabledCnt := gateEnabledNodes[g.ID]
-		eligible := online && !isColocated && !limited && !quotaProt
 		gateInfos = append(gateInfos, advisorGateInfo{
 			gate:            g,
-			online:          online,
-			colocated:       isColocated,
+			online:          res.Facts.Online,
+			colocated:       res.Facts.Colocated,
 			health:          hc,
-			bench:           bench,
-			maxDropPct:      maxDrop,
-			forecast:        forecast,
-			quotaProtected:  quotaProt,
-			rateLimited:     limited,
-			rateLimitReason: limitReason,
+			bench:           res.Facts.Bench,
+			maxDropPct:      res.Facts.MaxDropPct,
+			forecast:        res.Facts.Forecast,
+			quotaProtected:  res.Facts.QuotaProtected,
+			rateLimited:     res.Facts.RateLimited,
+			rateLimitReason: res.Facts.RateLimitReason,
 			highBandwidth:   highBW,
-			stealWarn:       stealWarn,
+			stealAvg1h:      res.Facts.StealAvg1h,
+			stealWarn:       res.Facts.StealSustained,
 			nonProxyWarn:    nonProxyWarn,
 			qdiscNeedsTune:  qdiscNeedsTune,
 			benchStale:      benchStale,
 			enabledNodes:    enabledCnt,
-			eligible:        eligible,
+			eligible:        res.Eligible,
+			reasons:         res.Reasons,
 		})
 	}
 
@@ -381,6 +347,41 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 		}
 		return aiCandidates[i].exit.ID < aiCandidates[j].exit.ID
 	})
+
+	var aiEligibility map[int]gateEligibilityResult
+	hasSingBoxAI := make(map[int]bool, len(gates))
+	hasXrayAI := make(map[int]bool, len(gates))
+	if len(aiCandidates) > 0 {
+		chosenExitID := aiCandidates[0].exit.ID
+		for _, n := range allNodes {
+			if !n.Enabled || n.Role != node.RoleClient || n.ExitID != chosenExitID {
+				continue
+			}
+			switch n.Kernel {
+			case "sing-box":
+				hasSingBoxAI[n.GateID] = true
+			case "xray":
+				hasXrayAI[n.GateID] = true
+			}
+		}
+		// 延迟基准仅纳入有指向该出口的启用 client sing-box 节点的 Gate，避免无 AI 节点的 Gate 拉低 best RTT。
+		aiBenchGates := make([]*ent.Gate, 0, len(hasSingBoxAI))
+		for _, g := range gates {
+			if hasSingBoxAI[g.ID] {
+				aiBenchGates = append(aiBenchGates, g)
+			}
+		}
+		aiEligibility, err = s.gateEligibilityBatch(ctx, aiBenchGates, gatePurposeAI, chosenExitID, now)
+		if err != nil {
+			return contracts.ScenarioAdvisor{}, err
+		}
+		// 仅有 Xray 节点的 Gate 不参与 AI 延迟基准，沿用 daily 资格保留补建 sing-box 节点的提示。
+		for _, g := range gates {
+			if !hasSingBoxAI[g.ID] && hasXrayAI[g.ID] {
+				aiEligibility[g.ID] = dailyEligibility[g.ID]
+			}
+		}
+	}
 
 	assets := make([]contracts.ScenarioAsset, 0, len(gateInfos)+len(exitInfos))
 	advice := make([]contracts.ScenarioAdvice, 0)
@@ -450,6 +451,19 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 		if gi.stealWarn {
 			badges = append(badges, "CPU 争抢")
 		}
+		if len(aiCandidates) > 0 && aiEligibility[gi.gate.ID].Eligible && !hasSingBoxAI[gi.gate.ID] && hasXrayAI[gi.gate.ID] {
+			badges = append(badges, "仅有 Xray 节点")
+			advice = append(advice, contracts.ScenarioAdvice{
+				ID:          fmt.Sprintf("gate-%d-ai-xray-only", gi.gate.ID),
+				Severity:    "warn",
+				TargetKind:  "gate",
+				TargetID:    gi.gate.ID,
+				Title:       gi.gate.Name + " 需创建 sing-box 入口节点",
+				Reason:      "该入口仅有 Xray 节点，请在该 VPS 创建 sing-box 的 Hysteria2/TUIC 节点",
+				ActionLabel: "查看详情",
+				ActionKind:  "open_detail",
+			})
+		}
 		if gi.nonProxyWarn {
 			badges = append(badges, "非代理高占")
 		}
@@ -472,7 +486,11 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 				reasonParts = append(reasonParts, fmt.Sprintf("实际 qdisc 为 %s（非 fq）", *gi.health.ActualQdisc))
 			}
 			if gi.stealWarn {
-				reasonParts = append(reasonParts, fmt.Sprintf("CPU steal 达 %.1f%%（阈值 %.0f%%）", *gi.health.CPUSteal, advisorCPUStealWarnPct))
+				if gi.stealAvg1h != nil {
+					reasonParts = append(reasonParts, fmt.Sprintf("近 1 小时平均 CPU steal 达 %.1f%%（阈值 %.0f%%）", *gi.stealAvg1h, gateStealThresholdPct()))
+				} else {
+					reasonParts = append(reasonParts, fmt.Sprintf("CPU steal 达阈值 %.0f%%", gateStealThresholdPct()))
+				}
 			}
 			advice = append(advice, contracts.ScenarioAdvice{
 				ID:          fmt.Sprintf("gate-%d-optimize", gi.gate.ID),
@@ -687,7 +705,7 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 	}
 	checklist = append(checklist, benchItem)
 
-	plan := buildRecommendedPlan(gateInfos, aiCandidates, directDomains)
+	plan := buildRecommendedPlan(gateInfos, aiCandidates, aiEligibility, hasSingBoxAI, hasXrayAI, directDomains)
 	return contracts.ScenarioAdvisor{
 		Scope:           scope,
 		UserID:          target.ID,
@@ -800,14 +818,15 @@ func exitRTTMS(bench *contracts.GateBenchmark, exitID int) (float64, bool) {
 	return 0, false
 }
 
-func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInfo, directDomains []string) contracts.ScenarioPlan {
+func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInfo, aiEligibility map[int]gateEligibilityResult, hasSingBoxAI, hasXrayAI map[int]bool, directDomains []string) contracts.ScenarioPlan {
 	plan := contracts.ScenarioPlan{
-		AIEntryGateIDs:  make([]int, 0),
-		DailyGateIDs:    make([]int, 0),
-		ExcludedGateIDs: make([]int, 0),
-		DirectDomains:   directDomains,
-		SummaryLines:    make([]string, 0),
-		ChangesPreview:  make([]string, 0),
+		AIEntryGateIDs:             make([]int, 0),
+		DailyGateIDs:               make([]int, 0),
+		ExcludedGateIDs:            make([]int, 0),
+		DirectDomains:              directDomains,
+		IncludeCloudflareChallenge: true,
+		SummaryLines:               make([]string, 0),
+		ChangesPreview:             make([]string, 0),
 	}
 	eligible := make([]advisorGateInfo, 0)
 	for _, gi := range gates {
@@ -817,20 +836,7 @@ func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInf
 			continue
 		}
 		plan.ExcludedGateIDs = append(plan.ExcludedGateIDs, gi.gate.ID)
-		var reasons []string
-		if gi.colocated {
-			reasons = append(reasons, "中心同机")
-		}
-		if !gi.online {
-			reasons = append(reasons, "离线")
-		}
-		if gi.quotaProtected {
-			reasons = append(reasons, quotaExcludedReason(gi.forecast))
-		}
-		if gi.rateLimited {
-			reasons = append(reasons, gi.rateLimitReason)
-		}
-		plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("已排除 VPS「%s」：%s", gi.gate.Name, strings.Join(reasons, "；")))
+		plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("已排除 VPS「%s」：%s", gi.gate.Name, strings.Join(gi.reasons, "；")))
 	}
 	sort.Ints(plan.DailyGateIDs)
 	sort.Ints(plan.ExcludedGateIDs)
@@ -840,10 +846,24 @@ func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInf
 		id := chosen.ID
 		plan.AIExitID = &id
 		plan.AIExitName = exitLabel(chosen)
-		aiEligible := append([]advisorGateInfo(nil), eligible...)
+		aiEligible := make([]advisorGateInfo, 0, len(eligible))
+		for _, gi := range eligible {
+			aiRes, ok := aiEligibility[gi.gate.ID]
+			if ok && !aiRes.Eligible {
+				plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("已从 AI 入口排除 VPS「%s」：%s", gi.gate.Name, strings.Join(aiRes.Reasons, "；")))
+				continue
+			}
+			if !hasSingBoxAI[gi.gate.ID] {
+				if hasXrayAI[gi.gate.ID] {
+					plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("VPS「%s」仅存在指向落地「%s」的 Xray 节点，请创建 sing-box 的 Hysteria2/TUIC 节点", gi.gate.Name, plan.AIExitName))
+				}
+				continue
+			}
+			aiEligible = append(aiEligible, gi)
+		}
 		sort.Slice(aiEligible, func(i, j int) bool {
-			ri, oki := exitRTTMS(aiEligible[i].bench, id)
-			rj, okj := exitRTTMS(aiEligible[j].bench, id)
+			ri, oki := exitRTTFromEligibility(aiEligibility[aiEligible[i].gate.ID], aiEligible[i].bench, id)
+			rj, okj := exitRTTFromEligibility(aiEligibility[aiEligible[j].gate.ID], aiEligible[j].bench, id)
 			if oki != okj {
 				return oki
 			}
@@ -857,21 +877,28 @@ func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInf
 			plan.AIEntryGateIDs = append(plan.AIEntryGateIDs, gi.gate.ID)
 		}
 		plan.ChangesPreview = append(plan.ChangesPreview,
-			fmt.Sprintf("创建或更新固定分组「%s」，仅使用落地「%s」和 %d 台入口 VPS", contracts.ScenarioAIGroupName, plan.AIExitName, len(plan.AIEntryGateIDs)))
+			fmt.Sprintf("创建或更新 %s（fallback，按用户错峰，落地「%s」）", contracts.ScenarioAIGroupName, plan.AIExitName))
 		plan.ChangesPreview = append(plan.ChangesPreview,
-			fmt.Sprintf("写入 %d 条 AI 与登录鉴权域名规则，全部指向「%s」", len(mergedAIDomains()), contracts.ScenarioAIGroupName))
+			fmt.Sprintf("写入 %d 条 AI 与登录鉴权域名规则，全部指向「%s」", len(mergedAIDomains(plan.IncludeCloudflareChallenge)), contracts.ScenarioAIGroupName))
 	} else {
-		plan.SummaryLines = append(plan.SummaryLines, "暂无可用 AI 固定落地，暂无法生成「AI 极速」编排")
+		plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("暂无可用 AI 固定落地，暂无法生成「%s」编排", contracts.ScenarioAIGroupName))
 	}
 	if len(plan.DailyGateIDs) > 0 {
 		plan.ChangesPreview = append(plan.ChangesPreview,
-			fmt.Sprintf("创建或更新自动测速分组「%s」，包含 %d 台健康直出 VPS", contracts.ScenarioDailyGroupName, len(plan.DailyGateIDs)))
+			fmt.Sprintf("内置自动选择将包含 %d 台合格 VPS（不合格的仅保留手选）", len(plan.DailyGateIDs)))
 	}
 	if len(directDomains) > 0 {
 		plan.ChangesPreview = append(plan.ChangesPreview,
 			fmt.Sprintf("保留/写入 %d 个自建直连域名规则并默认开启彻底绕过", len(directDomains)))
 	}
 	return plan
+}
+
+func exitRTTFromEligibility(res gateEligibilityResult, bench *contracts.GateBenchmark, exitID int) (float64, bool) {
+	if res.Facts.ExitRTTMS != nil {
+		return *res.Facts.ExitRTTMS, true
+	}
+	return exitRTTMS(bench, exitID)
 }
 
 // exitHops 是 AI 出口 <=1 跳不变量的唯一实现：freedom=0，外链出口=1，node=1+目标节点出口跳数。

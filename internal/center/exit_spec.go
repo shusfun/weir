@@ -249,6 +249,23 @@ type exitProbe struct {
 	RateBps       *int64    `json:"rate_bps,omitempty"`
 	DownloadError string    `json:"download_error,omitempty"`
 	Place         *geoPlace `json:"place,omitempty"`
+	// AI 是经该出口实测的三家 AI 固定端点分类结果，键限于 contracts.AIProbeProviders()。
+	AI map[string]string `json:"ai,omitempty"`
+}
+
+type aiProbeCtxKey struct{}
+
+// withAIProbe 标记本次出口实测要求 Gate 同步探测三家 AI 固定端点。
+func withAIProbe(ctx context.Context) context.Context {
+	return context.WithValue(ctx, aiProbeCtxKey{}, true)
+}
+
+func aiProbeRequested(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(aiProbeCtxKey{}).(bool)
+	return v
 }
 
 func exitProbeKey(owner string) string { return "exit-probe:" + owner }
@@ -312,6 +329,9 @@ func (s *Server) probeExit(ctx context.Context, entry *ent.Gate, ex resolvedExit
 			return nil, fmt.Errorf("出口客户端配置无法生成：%w", err)
 		}
 		payload := map[string]any{"address": m.Address, "port": m.Port, "public_only": publicOnly, "target": s.probeTarget(ctx)}
+		if aiProbeRequested(ctx) {
+			payload["ai_probe"] = true
+		}
 		if download := s.probeDownload(ctx); download != "" {
 			payload["download"] = download
 		}
@@ -390,6 +410,19 @@ func applyProbeFields(p *exitProbe, res map[string]any) {
 	}
 	if v, ok := res["download_error"].(string); ok {
 		p.DownloadError = v
+	}
+	if raw, ok := res["ai"].(map[string]any); ok {
+		ai := make(map[string]string)
+		for _, provider := range contracts.AIProbeProviders() {
+			v, ok := raw[provider].(string)
+			if !ok || !contracts.ValidAIProbeStatus(v) {
+				continue
+			}
+			ai[provider] = v
+		}
+		if len(ai) > 0 {
+			p.AI = ai
+		}
 	}
 }
 

@@ -293,7 +293,7 @@ func detachDeletedGroupRules(entries []contracts.CustomEntry, groupID int, group
 	return out, changed
 }
 
-func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int) []gin.H {
+func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string) []gin.H {
 	byRef := map[string]proxyLine{}
 	for _, l := range lines {
 		byRef[l.Ref] = l
@@ -311,39 +311,61 @@ func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[in
 	for _, g := range p.Groups {
 		members := []gin.H{}
 		valid := 0
-		for _, ref := range g.Members {
-			l, ok := byRef[ref]
-			why := l.Why
-			if !ok {
-				why = "线路已删除或取消授权"
-			}
-			if ok && l.Available {
+		if g.Selector != nil {
+			for _, ref := range expanded[g.ID] {
+				l := byRef[ref]
+				members = append(members, gin.H{"ref": ref, "line": l, "available": true, "reason": ""})
 				valid++
 			}
-			members = append(members, gin.H{"ref": ref, "line": l, "available": ok && l.Available, "reason": why})
+		} else {
+			for _, ref := range g.Members {
+				l, ok := byRef[ref]
+				why := l.Why
+				if !ok {
+					why = "线路已删除或取消授权"
+				}
+				if ok && l.Available {
+					valid++
+				}
+				members = append(members, gin.H{"ref": ref, "line": l, "available": ok && l.Available, "reason": why})
+			}
 		}
 		used := usedBy[g.ID]
 		if used == nil {
 			used = []string{}
 		}
 		minimum := max(1, minimums[g.ID])
-		out = append(out, gin.H{"group": g, "members": members, "valid_members": valid, "used_by": used, "effective_target": func() string {
-			if valid >= minimum {
-				return "group:" + itoa(g.ID)
+		effective := "reject"
+		reason := ""
+		if g.Selector != nil {
+			if valid > 0 {
+				effective = "group:" + itoa(g.ID)
+			} else {
+				reason = "AI 专线暂无合格入口"
 			}
-			return "reject"
-		}()})
+		} else if valid >= minimum {
+			effective = "group:" + itoa(g.ID)
+		}
+		item := gin.H{"group": g, "members": members, "valid_members": valid, "used_by": used, "effective_target": effective}
+		if reason != "" {
+			item["reason"] = reason
+		}
+		if g.Selector != nil {
+			item["selector"] = g.Selector
+		}
+		out = append(out, item)
 	}
 	return out
 }
 
 type proxyGroupRequest struct {
-	Name            string   `json:"name"`
-	Kind            string   `json:"kind"`
-	Members         []string `json:"members"`
-	ToleranceMS     *int     `json:"tolerance_ms"`
-	Revision        *int     `json:"revision"`
-	IntervalSeconds int      `json:"interval_seconds"`
+	Name            string                        `json:"name"`
+	Kind            string                        `json:"kind"`
+	Members         []string                      `json:"members"`
+	Selector        *contracts.ProxyGroupSelector `json:"selector,omitempty"`
+	ToleranceMS     *int                          `json:"tolerance_ms"`
+	Revision        *int                          `json:"revision"`
+	IntervalSeconds int                           `json:"interval_seconds"`
 }
 
 func validateProxyGroup(g contracts.ProxyGroup, p contracts.ProxyPolicy, targets map[string]bool) (string, string) {
@@ -364,15 +386,27 @@ func validateProxyGroup(g contracts.ProxyGroup, p contracts.ProxyPolicy, targets
 	if g.Kind != "select" && g.Kind != "url-test" && g.Kind != "fallback" {
 		return "kind", "请选择分组方式"
 	}
-	if len(g.Members) < 1 || len(g.Members) > contracts.MaxGroupMembers {
-		return "members", "请选择 1 至 50 条线路"
-	}
-	seen := map[string]bool{}
-	for _, ref := range g.Members {
-		if seen[ref] || !(strings.HasPrefix(ref, "node:") || strings.HasPrefix(ref, "chain:")) || !targets[ref] {
-			return "members", "成员只能是已授权且启用的具体线路，不能重复或引用分组"
+	if g.Selector != nil {
+		if g.Selector.ExitID <= 0 {
+			return "selector", "选择器出口编号须大于 0"
 		}
-		seen[ref] = true
+		if g.Kind != "fallback" {
+			return "selector", "选择器组方式须为 fallback"
+		}
+		if len(g.Members) > 0 {
+			return "members", "选择器组不能指定静态成员"
+		}
+	} else {
+		if len(g.Members) < 1 || len(g.Members) > contracts.MaxGroupMembers {
+			return "members", "请选择 1 至 50 条线路"
+		}
+		seen := map[string]bool{}
+		for _, ref := range g.Members {
+			if seen[ref] || !(strings.HasPrefix(ref, "node:") || strings.HasPrefix(ref, "chain:")) || !targets[ref] {
+				return "members", "成员只能是已授权且启用的具体线路，不能重复或引用分组"
+			}
+			seen[ref] = true
+		}
 	}
 	if g.ToleranceMS < 0 || g.ToleranceMS > 10000 {
 		return "tolerance_ms", "延迟容差须为 0 至 10000 毫秒"
@@ -405,7 +439,7 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 	var result contracts.ProxyGroup
 	var field, detail string
 	conflict := errors.New("proxy revision conflict")
-	notFound, invalid := errors.New("group not found"), errors.New("invalid group")
+	notFound, invalid, unprocessable := errors.New("group not found"), errors.New("invalid group"), errors.New("unprocessable group")
 	err = s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(u.ID), func(ctx context.Context) error {
 		latest, e := s.Store.Ent.User.Get(ctx, u.ID)
 		if e != nil {
@@ -430,9 +464,25 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 				field, detail = "name", "每个用户最多 20 个分组"
 				return invalid
 			}
-			result = contracts.ProxyGroup{ID: id, Name: strings.TrimSpace(req.Name), Kind: req.Kind, Members: req.Members, IntervalSeconds: req.IntervalSeconds, ToleranceMS: 50}
+			var selector *contracts.ProxyGroupSelector
+			if req.Selector != nil {
+				copied := *req.Selector
+				selector = &copied
+			} else if id > 0 && p.Groups[i].Selector != nil && len(req.Members) == 0 {
+				copied := *p.Groups[i].Selector
+				selector = &copied
+			}
+			if selector != nil && len(req.Members) > 0 {
+				field, detail = "members", "选择器组不能同时指定静态成员"
+				return unprocessable
+			}
+			result = contracts.ProxyGroup{ID: id, Name: strings.TrimSpace(req.Name), Kind: req.Kind, Members: req.Members, Selector: selector, IntervalSeconds: req.IntervalSeconds, ToleranceMS: 50}
 			if result.Kind == "" {
-				result.Kind = "url-test"
+				if result.Selector != nil {
+					result.Kind = "fallback"
+				} else {
+					result.Kind = "url-test"
+				}
 			}
 			if req.ToleranceMS != nil {
 				result.ToleranceMS = *req.ToleranceMS
@@ -440,15 +490,34 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 			if result.IntervalSeconds == 0 {
 				result.IntervalSeconds = contracts.DefaultGroupIntervalSeconds
 			}
-			lines, e := s.proxyLines(ctx, latest, s.actorIsAdmin(c))
-			targets := map[string]bool{}
-			for _, line := range lines {
-				if line.Available {
-					targets[line.Ref] = true
+			var targets map[string]bool
+			if result.Selector != nil {
+				result.Members = nil
+				if result.Selector.ExitID > 0 {
+					ex, exErr := s.Store.Ent.Exit.Get(ctx, result.Selector.ExitID)
+					if ent.IsNotFound(exErr) {
+						field, detail = "selector", "选择器出口不存在"
+						return unprocessable
+					}
+					if exErr != nil {
+						return exErr
+					}
+					if !ex.Enabled {
+						field, detail = "selector", "选择器出口已停用"
+						return unprocessable
+					}
 				}
-			}
-			if e != nil {
-				return e
+			} else {
+				lines, e := s.proxyLines(ctx, latest, s.actorIsAdmin(c))
+				if e != nil {
+					return e
+				}
+				targets = map[string]bool{}
+				for _, line := range lines {
+					if line.Available {
+						targets[line.Ref] = true
+					}
+				}
 			}
 			field, detail = validateProxyGroup(result, p, targets)
 			if field != "" {
@@ -504,6 +573,10 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 	}
 	if errors.Is(err, notFound) {
 		failure(c, 404, "proxy_group_not_found")
+		return
+	}
+	if errors.Is(err, unprocessable) {
+		failDetail(c, 422, "invalid_group_"+field, detail, gin.H{"field": field})
 		return
 	}
 	if errors.Is(err, invalid) {

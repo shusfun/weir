@@ -35,15 +35,21 @@ const DefaultGroupIntervalSeconds = 300
 // DefaultEdgeGroupIntervalSeconds 为 CF 优选代理分组的默认探测间隔（秒），兼顾低探测频次与切换开销。
 const DefaultEdgeGroupIntervalSeconds = 600
 
+// ProxyGroupSelector 描述按出口动态筛选入口成员的选择器组条件。
+type ProxyGroupSelector struct {
+	ExitID int `json:"exit_id"`
+}
+
 // ProxyGroup 的创建顺序与 Members 顺序稳定，不受观测变化影响。
 type ProxyGroup struct {
-	ID              int         `json:"id"`
-	Name            string      `json:"name"`
-	Kind            string      `json:"kind"`
-	Members         []string    `json:"members"`
-	IntervalSeconds int         `json:"interval_seconds"`
-	ToleranceMS     int         `json:"tolerance_ms"`
-	Rules           []GroupRule `json:"rules,omitempty"`
+	ID              int                 `json:"id"`
+	Name            string              `json:"name"`
+	Kind            string              `json:"kind"`
+	Members         []string            `json:"members"`
+	Selector        *ProxyGroupSelector `json:"selector,omitempty"`
+	IntervalSeconds int                 `json:"interval_seconds"`
+	ToleranceMS     int                 `json:"tolerance_ms"`
+	Rules           []GroupRule         `json:"rules,omitempty"`
 }
 
 // GroupRule 记录管理员分组版本快照关联的有序清单规则。

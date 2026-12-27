@@ -1,6 +1,7 @@
 import { useQuery } from "./query";
 import { api } from "../api";
 import type { ExitItem, ExitList, ExitPinMode, ExitSpec } from "./core";
+import { admissionChanged, admissionPayload } from "./exit-conn";
 
 export const exitKindName: Record<string, string> = {};
 export function useExitCatalog(admin: boolean, gateId?: number) {
@@ -36,10 +37,13 @@ export const exitPinErrorFields: Record<string, string> = {
   exit_pending_rebind: "pin_mode",
 };
 
+function stripAdmission(s: ExitSpec): Omit<ExitSpec, "max_concurrency" | "queue_ms" | "idle_evict_sec"> {
+  const { max_concurrency: _m, queue_ms: _q, idle_evict_sec: _i, ...rest } = s;
+  return { ...rest, remark: "" };
+}
+
 export function exitSpecConnectionChanged(old: ExitItem, next: ExitSpec): boolean {
-  const prev = { ...exitInput(old), remark: "" };
-  const curr = { ...next, remark: "" };
-  return JSON.stringify(prev) !== JSON.stringify(curr);
+  return JSON.stringify(stripAdmission(exitInput(old))) !== JSON.stringify(stripAdmission(next));
 }
 
 export function buildExitPayload({
@@ -69,6 +73,12 @@ export function buildExitPayload({
     pinMode !== (old.pin_mode || "unrestricted") ||
     (pinMode === "pinned" ? pinnedGateId : null) !== (old.pinned_gate_id ?? null)
   );
+  const hasExplicitAdmission = spec.kind === "socks5" && (
+    spec.max_concurrency !== undefined ||
+    spec.queue_ms !== undefined ||
+    spec.idle_evict_sec !== undefined
+  );
+  const adm = hasExplicitAdmission ? admissionPayload(spec.kind, spec, old) : {};
   if (old && !exitSpecConnectionChanged(old, spec) && (enabled === undefined || enabled === old.enabled) && !pinChanged) {
     const meta: Record<string, unknown> = {};
     if ((spec.remark ?? "") !== (old.remark ?? "")) meta.remark = spec.remark ?? "";
@@ -76,10 +86,15 @@ export function buildExitPayload({
       if (expiry.expiresAt !== expiry.initExpiresAt) meta.expires_at = expiry.expiresAt || null;
       if (expiry.billingNote.trim() !== (old.billing_note ?? "")) meta.billing_note = expiry.billingNote.trim();
     }
+    if (hasExplicitAdmission && admissionChanged(old, adm)) {
+      Object.assign(meta, adm);
+    }
     if (Object.keys(meta).length === 0) meta.remark = spec.remark ?? "";
     return meta;
   }
-  const payload: Record<string, unknown> = { ...spec };
+  const { max_concurrency: _m, queue_ms: _q, idle_evict_sec: _i, ...specWithoutAdmission } = spec;
+  const payload: Record<string, unknown> = { ...specWithoutAdmission };
+  if (hasExplicitAdmission) Object.assign(payload, adm);
   if (enabled !== undefined) payload.enabled = enabled;
   if (supportsPin && pinMode !== "pending_rebind") {
     payload.pin_mode = pinMode;

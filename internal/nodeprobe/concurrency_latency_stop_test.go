@@ -48,6 +48,7 @@ func TestRunConcurrencyStepStopsOnLatencyDegraded(t *testing.T) {
 		PayloadBytes:  payloadBytes,
 		StopOnDegrade: true,
 		MaxDuration:   15 * time.Second,
+		Plan:          contracts.ProbeStagePlan{Stage: contracts.ProbeStageConcurrency},
 		OnStageDone: func(contracts.ConcurrencyStageResult, int, int) {
 			stageCallbacks++
 		},
@@ -99,6 +100,7 @@ func TestRunConcurrencyFixedModeIgnoresLatencyDegraded(t *testing.T) {
 		PayloadBytes:  payloadBytes,
 		StopOnDegrade: true,
 		MaxDuration:   15 * time.Second,
+		Plan:          contracts.ProbeStagePlan{Stage: contracts.ProbeStageConcurrency},
 	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -142,6 +144,7 @@ func TestRunConcurrencyStepLatencyDegradeBelowDeltaDoesNotStop(t *testing.T) {
 		PayloadBytes:  payloadBytes,
 		StopOnDegrade: true,
 		MaxDuration:   15 * time.Second,
+		Plan:          contracts.ProbeStagePlan{Stage: contracts.ProbeStageConcurrency},
 	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

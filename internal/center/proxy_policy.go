@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
@@ -51,16 +52,48 @@ func aiDomains() []string {
 		"x.ai", "grok.com", "perplexity.ai", "mistral.ai", "poe.com", "huggingface.co", "openrouter.ai"}
 }
 
-// aiLoginDomains 是仅由「AI 极速」场景编排合并使用的登录鉴权与验证域名，避免账号会话与 API 出口 IP 分裂。
+// aiLoginDomains 是仅由「AI 专线」场景编排合并使用的登录鉴权域名，避免账号会话与 API 出口 IP 分裂。
 func aiLoginDomains() []string {
 	return []string{
 		"accounts.google.com", "accounts.youtube.com", "myaccount.google.com",
-		"oauth2.googleapis.com", "www.googleapis.com", "apis.google.com", "ssl.gstatic.com",
+		"oauth2.googleapis.com", "apis.google.com",
 		"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com",
 		"auth.openai.com", "auth0.openai.com", "ab.chatgpt.com",
 		"console.anthropic.com", "api.anthropic.com", "statsig.anthropic.com",
-		"challenges.cloudflare.com",
 	}
+}
+
+// aiExtendedLoginDomains 是可按需并入 AI 专线的扩展验证域名。
+func aiExtendedLoginDomains() []string {
+	return []string{"challenges.cloudflare.com"}
+}
+
+// aiDemotedLoginDomains 是从 AI 登录域名降级、不再默认并入 AI 专线的域名，迁移与场景编排据此清理旧指向。
+func aiDemotedLoginDomains() []string {
+	return []string{"www.googleapis.com", "ssl.gstatic.com"}
+}
+
+func mergedAIDomains(includeCF bool) []string {
+	groups := [][]string{aiDomains(), aiLoginDomains()}
+	capHint := len(groups[0]) + len(groups[1])
+	if includeCF {
+		ext := aiExtendedLoginDomains()
+		groups = append(groups, ext)
+		capHint += len(ext)
+	}
+	seen := make(map[string]bool, capHint)
+	out := make([]string, 0, capHint)
+	for _, group := range groups {
+		for _, d := range group {
+			d = strings.ToLower(strings.TrimSpace(d))
+			if d == "" || seen[d] {
+				continue
+			}
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // loadPolicy 读用户的代理设置（缺省为默认值）。
@@ -187,7 +220,7 @@ func (s *Server) subPlan(ctx context.Context, p planned) (*subout.Plan, []subout
 	p.Policy = migrateProxyTargets(p.Policy)
 	items := make([]subout.Item, len(p.Entries))
 	for i, e := range p.Entries {
-		items[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, EdgeCandidateCode: e.EdgeCandidateCode, Auto: p.Ranked[i].Auto, Direct: !e.Chained, UDP: e.UDP, Deprioritized: p.Ranked[i].Deprioritized}
+		items[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, EdgeCandidateCode: e.EdgeCandidateCode, Auto: p.Ranked[i].Auto, Direct: !e.Chained, UDP: e.UDP}
 	}
 	plan := &subout.Plan{Groups: p.Policy.Groups, HiddenLines: p.Policy.HiddenLines, IntervalSec: p.Policy.Auto.RefreshMinutes * 60, UpdateSec: p.Policy.Auto.RefreshMinutes * 60, TestURL: subout.SubscriptionProbeURL}
 	plan.InheritedGroupMinimums = p.InheritedGroupMinimums
@@ -200,6 +233,16 @@ func (s *Server) subPlan(ctx context.Context, p planned) (*subout.Plan, []subout
 			plan.ExcludedNodes = append(plan.ExcludedNodes, subout.NodeExclusion{
 				Ref: e.Ref, Name: e.Name, Protocol: e.Protocol,
 				ReasonCode: "node_unavailable", Reason: "节点当前不可用或已在代理设置中停用",
+			})
+		}
+	}
+	for _, g := range p.Policy.Groups {
+		if g.Selector != nil && len(g.Members) == 0 {
+			plan.ExcludedNodes = append(plan.ExcludedNodes, subout.NodeExclusion{
+				Ref:        fmt.Sprintf("group:%d", g.ID),
+				Name:       g.Name,
+				ReasonCode: "ai_selector_empty",
+				Reason:     "AI 专线暂无合格入口",
 			})
 		}
 	}

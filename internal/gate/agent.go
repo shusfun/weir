@@ -77,6 +77,7 @@ type Agent struct {
 	workerObserved    workerObservations
 	downloads         downloadCoordinator
 	domains           domainCollector
+	reaper            connReaper
 	netbucketMu       sync.Mutex
 	netbucket         *netbucket.VIndexCache
 	netbucketAssets   map[string]contracts.NetbucketAsset
@@ -375,6 +376,7 @@ func (a *Agent) applyConfig(ctx context.Context, cfg contracts.GateConfig, custo
 	req.Firewall = cfg.Firewall
 	req.BrowserTest = cfg.BrowserTest
 	req.EdgeFront = cfg.EdgeFront
+	req.ExitShapers = cfg.ExitShapers
 	for name, k := range cfg.Kernels {
 		req.Kernels[name] = k.Version
 	}
@@ -390,6 +392,7 @@ func (a *Agent) applyConfig(ctx context.Context, cfg contracts.GateConfig, custo
 		}
 	}
 	req.Ports = append(req.Ports, cfg.Ports.XrayStats, cfg.Ports.SingboxStats)
+	req.Ports = append(req.Ports, contracts.ExitShaperPorts(cfg.ExitShapers)...)
 	for _, bridge := range cfg.Bridges {
 		req.Ports = append(req.Ports, bridge.Port)
 		req.HealthPorts[bridge.Kernel] = append(req.HealthPorts[bridge.Kernel], bridge.Port)
@@ -703,10 +706,16 @@ func (a *Agent) meter(ctx context.Context) error {
 		a.applyMu.Unlock()
 	}
 
-	a.mu.Lock()
-	a.collectDomains(ctx, cfg)
+	// One native snapshot per engine per round; the reaper runs first, outside
+	// a.mu, because its loopback DELETE calls must not block heartbeats.
+	round := &nativeRound{}
 	if !a.isScout() {
-		a.collectSingboxClientGeo(ctx, cfg, time.Now().UTC())
+		a.reapConnections(ctx, cfg, round, time.Now().UTC())
+	}
+	a.mu.Lock()
+	a.collectDomains(ctx, cfg, round)
+	if !a.isScout() {
+		a.collectSingboxClientGeo(ctx, cfg, round, time.Now().UTC())
 	}
 	a.st.Seq++
 	if a.ReportEvery > 1 && a.st.Seq%a.ReportEvery != 0 && !restarted {
@@ -741,6 +750,7 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	hb.Center = a.center.origin()
 	if !a.isScout() {
 		hb.NodeTestVersion = 3
+		hb.ExitConnections = a.reaper.snapshot()
 		hb.Kernels = map[string]string{}
 		panelCerts := map[int64]string{}
 		a.mu.Lock()

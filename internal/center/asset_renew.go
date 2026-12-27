@@ -590,6 +590,10 @@ func (s *Server) renewExit(c *gin.Context) {
 		return
 	}
 	exitAssetAdminFields(v, e)
+	if err = s.exitShaperAdminFields(c.Request.Context(), v, e); err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
 	c.JSON(200, v)
 }
 

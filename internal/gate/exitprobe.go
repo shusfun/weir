@@ -24,7 +24,7 @@ import (
 
 // clientProbe 按出口协议真连一次：用 mihomo 客户端（中心按订阅里的写法生成的出站）在本机回环起一个代理，
 // 经它访问 target（中心的回显接口），返回延迟与实际出口 IP。public_only 时出口地址解析后必须都是公网地址。
-// payload：address、port、public_only、client（mihomo 出站）、kernels / drivers（mihomo）、target（https）。
+// payload：address、port、public_only、client（mihomo 出站）、kernels / drivers（mihomo）、target（https）、ai_probe（可选布尔）。
 func (a *Agent) clientProbe(ctx context.Context, p map[string]any) (result map[string]any, resultErr error) {
 	stage := "prepare"
 	defer func() {
@@ -201,6 +201,9 @@ func (a *Agent) clientProbe(ctx context.Context, p map[string]any) (result map[s
 		if download := str(p, "download"); download != "" {
 			recordProbeDownload(runCtx, hc, download, out)
 		}
+		if aiProbeRequested(p) {
+			out["ai"] = nodeprobe.ProbeAI(runCtx, hc)
+		}
 		// 测上游 SOCKS 自己的 UDP 关联。本地 mihomo 端口总是接受关联，不能当成出口能力。
 		if typ, _ := client["type"].(string); typ == "socks5" || typ == "socks" {
 			user, _ := client["username"].(string)
@@ -213,6 +216,12 @@ func (a *Agent) clientProbe(ctx context.Context, p map[string]any) (result map[s
 	}
 	diagnostic := maskIPs(lastLines(logs.String(), 20))
 	return map[string]any{"mode": "proxy", "client_log": diagnostic}, fmt.Errorf("经出口连接失败：%v；%s：%s", trimProxyError(last), engine, diagnostic)
+}
+
+// aiProbeRequested 仅在载荷显式携带布尔值 ai_probe: true 时返回真。
+func aiProbeRequested(p map[string]any) bool {
+	v, ok := p["ai_probe"].(bool)
+	return ok && v
 }
 
 // recordProbeDownload 在回显成功后测量固定下载。失败只记原因，不推翻连通结果。

@@ -71,13 +71,21 @@ func normalizeTimeouts(dial, tlsDur, transfer time.Duration) stagedTimeouts {
 }
 
 func newStagedTransport(proxyURL *url.URL, t stagedTimeouts) *http.Transport {
+	return newProbeTransport(proxyURL, t, false, 0)
+}
+
+func newProbeTransport(proxyURL *url.URL, t stagedTimeouts, keepAlive bool, maxConns int) *http.Transport {
 	t = normalizeTimeouts(t.dial, t.tls, t.transfer)
 	baseDialer := &net.Dialer{Timeout: t.dial}
 	tr := &http.Transport{
 		DialContext:           baseDialer.DialContext,
 		TLSHandshakeTimeout:   t.tls,
 		ResponseHeaderTimeout: t.transfer,
-		DisableKeepAlives:     true,
+		DisableKeepAlives:     !keepAlive,
+	}
+	if keepAlive && maxConns > 0 {
+		tr.MaxConnsPerHost = maxConns
+		tr.MaxIdleConnsPerHost = maxConns
 	}
 	if proxyURL == nil {
 		return tr

@@ -2,7 +2,6 @@ package center
 
 import (
 	"context"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,16 +15,6 @@ func TestGateCapacityNoticesAndAutomaticPlan(t *testing.T) {
 	ctx := context.WithValue(t.Context(), httpTraceKey{}, httpTrace{ID: "2c3a17b1d47b4bd3aa8f692b26357a11"})
 	other := pairFakeGate(t, admin)
 	s.Store.Ent.Gate.UpdateOneID(int(other.id)).SetLastSeenAt(time.Now()).ExecX(ctx)
-	var entries []Entry
-	for i, gid := range []int{int(fg.id), int(other.id)} {
-		ex, err := s.directExit(ctx, s.Store.Ent, gid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := s.Store.Ent.Node.Create().SetGateID(gid).SetExitID(ex.ID).SetName("capacity-" + itoa(i)).SetKernel("xray").SetProtocol("vless").SetPort(31050 + i).SaveX(ctx)
-		entries = append(entries, Entry{NodeID: n.ID, Ref: "node:" + itoa(n.ID), Name: n.Name, Type: "vless", URI: "vless://test@203.0.113.1:443?security=tls#" + n.Name})
-	}
-	u := s.Store.Ent.User.Create().SetEmail("capacity@example.test").SetPasswordHash("x").SetAllNodes(true).SaveX(ctx)
 	path := "/api/v1/admin/gates/" + itoa(int(fg.id)) + "/traffic"
 	v := mustJSON(t, admin, "GET", path, nil, 200)
 	body := map[string]any{"quota": 1000, "mode": "sum", "reset_day": 1, "revision": v["revision"]}
@@ -52,44 +41,25 @@ func TestGateCapacityNoticesAndAutomaticPlan(t *testing.T) {
 	if len(critical) != 1 || critical[0].ID == warning[0].ID || critical[0].Extra["alert"] != "critical" {
 		t.Fatal(critical)
 	}
-	assertOrder := func(want []string) {
-		t.Helper()
-		p, err := s.planEntries(ctx, u, entries, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(p.Entries, entries) {
-			t.Fatal("manual order changed", p.Entries)
-		}
-		plan, items := s.subPlan(ctx, p)
-		names := []string{entries[0].Name, entries[1].Name}
-		groups, _ := plan.Layout(names, items)
-		for _, g := range groups {
-			if g.Ref == "auto" {
-				if !reflect.DeepEqual(g.MemberRefs, want) {
-					t.Fatal(g.MemberRefs, want)
-				}
-				return
-			}
-		}
-		t.Fatal("automatic group missing")
+	if strings.Contains(critical[0].Detail, "已自动移出内置自动选择") {
+		t.Fatal("auto-exclude text shown while switch is off:", critical[0].Detail)
 	}
-	assertOrder([]string{entries[0].Ref, entries[1].Ref})
 	v = mustJSON(t, admin, "GET", path, nil, 200)
 	body["revision"] = v["revision"]
 	body["auto_deprioritize"] = true
 	mustJSON(t, admin, "PUT", path, body, 200)
-	assertOrder([]string{entries[1].Ref, entries[0].Ref})
+	critical = s.gateTrafficNotices(ctx)
+	if len(critical) != 1 || !strings.Contains(critical[0].Detail, "；该 VPS 的节点已自动移出内置自动选择，仅保留手选") {
+		t.Fatal("missing auto-exclude notice text:", critical)
+	}
 	// A stale high total is still a known lower bound within the same period.
 	usage.ObservedAt = now.Add(-5 * time.Minute)
 	saveUsage()
-	assertOrder([]string{entries[1].Ref, entries[0].Ref})
 	if !strings.Contains(s.gateTrafficNotices(ctx)[0].Detail, "过期") {
 		t.Fatal("stale status hidden")
 	}
 	usage.Start = start.AddDate(0, -1, 0)
 	saveUsage()
-	assertOrder([]string{entries[0].Ref, entries[1].Ref})
 	if len(s.gateTrafficNotices(ctx)) != 0 {
 		t.Fatal("prior period still alerts")
 	}

@@ -77,15 +77,17 @@ type NodeTestTask struct {
 	Client NodeTestClient `json:"client"`
 }
 type OutboundProbeTask struct {
-	Native     *Outbound         `json:"native,omitempty"`
-	Address    string            `json:"address"`
-	Port       int               `json:"port"`
-	PublicOnly bool              `json:"public_only"`
-	Target     string            `json:"target"`
-	Download   string            `json:"download,omitempty"`
-	Client     json.RawMessage   `json:"client"`
-	Kernels    map[string]Kernel `json:"kernels"`
-	Drivers    map[string]string `json:"drivers"`
+	Native     *Outbound `json:"native,omitempty"`
+	Address    string    `json:"address"`
+	Port       int       `json:"port"`
+	PublicOnly bool      `json:"public_only"`
+	Target     string    `json:"target"`
+	Download   string    `json:"download,omitempty"`
+	// AIProbe 要求 Gate 回显成功后经出口探测三家 AI 固定端点，结果放在返回的 "ai" 键。
+	AIProbe bool              `json:"ai_probe,omitempty"`
+	Client  json.RawMessage   `json:"client"`
+	Kernels map[string]Kernel `json:"kernels"`
+	Drivers map[string]string `json:"drivers"`
 }
 
 // Secrets are transported in memory and excluded from progress and journals.

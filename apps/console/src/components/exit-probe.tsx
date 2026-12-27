@@ -34,7 +34,14 @@ import { relativeTime, type ExitItem } from "../lib/core";
 import { exitTitle } from "../lib/exits";
 import { shortDateTime } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
-import { exitPurityRiskBadge, parseExitPurity, type ExitPurityResult } from "../lib/scenario";
+import {
+  aiReachBadge,
+  exitPurityRiskBadge,
+  parseExitPurity,
+  summarizePurityErrors,
+  type AIReachStatus,
+  type ExitPurityResult,
+} from "../lib/exit-purity";
 import { exitKindName, ProbeReadouts } from "./chain-exit";
 import { ConcurrencyProbePanel } from "./concurrency-probe-dialog";
 import { State } from "./feedback";
@@ -61,6 +68,8 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
     initialTab === "purity" && !isAdmin ? "single" : initialTab,
   );
   const [where, setWhere] = useState(pinnedOnly ? String(exit.pinned_gate_id) : "center");
+  // 并发压测默认由服务端自动选最优入口 VPS，控制中心只在显式选择时使用；单次实测接口不支持自动，两者分开记。
+  const [concWhere, setConcWhere] = useState(pinnedOnly ? String(exit.pinned_gate_id) : "auto");
   const [result, setResult] = useState<ExitItem["probe"] | null>(null);
   const [concurrencyBusy, setConcurrencyBusy] = useState(false);
   const [purityBusy, setPurityBusy] = useState(false);
@@ -91,6 +100,9 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
   const choose = (value: string | null) => {
     if (value && value !== where && !busy) { setWhere(value); setResult(null); }
   };
+  const chooseConc = (value: string | null) => {
+    if (value && value !== concWhere && !busy) setConcWhere(value);
+  };
 
   const pinnedLabel = exit.pinned_gate_name || gates.find((g) => g.id === exit.pinned_gate_id)?.name || (exit.pinned_gate_id ? `VPS #${exit.pinned_gate_id}` : "锁定入口 VPS");
   const locationLabel = where === "center" ? "中心" : gates.find((g) => String(g.id) === where)?.name ?? pinnedLabel;
@@ -106,7 +118,7 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
 
   useConsoleContext({ dialog: { title: "实测代理" } });
 
-  const locationSelector = pendingRebind ? (
+  const renderLocation = (value: string, onValueChange: (v: string | null) => void, withAuto: boolean) => pendingRebind ? (
     <Notice tone="warn">原绑定入口「{maskSensitiveText(exit.pinned_gate_name || "已删除 VPS", masked)}」已删除；请先编辑代理并重新绑定新入口 VPS，或改为不限制后再实测。</Notice>
   ) : pinnedOnly ? (
     <>
@@ -115,32 +127,33 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
         <Segmented
           fullWidth="mobile"
           aria-label="测试发起位置"
-          value={where}
+          value={value}
           disabled={busy}
-          onValueChange={choose}
+          onValueChange={onValueChange}
           options={[[String(exit.pinned_gate_id), pinnedLabel] as const]}
         />
       </Field>
     </>
   ) : (
     <Field label="测试发起位置" name="location">
-      {visibleGates.length > 0 && visibleGates.length <= 3 ? (
+      {visibleGates.length > 0 && visibleGates.length <= (withAuto ? 2 : 3) ? (
         <Segmented
           fullWidth="mobile"
           aria-label="测试发起位置"
-          value={where}
+          value={value}
           disabled={busy}
-          onValueChange={choose}
-          options={[["center", "控制中心"], ...visibleGates.map((g) => [String(g.id), g.name] as const)]}
+          onValueChange={onValueChange}
+          options={[...(withAuto ? [["auto", "自动选最优入口"] as const] : []), ["center", "控制中心"], ...visibleGates.map((g) => [String(g.id), g.name] as const)]}
         />
       ) : (
-        <Select value={where} onValueChange={choose} disabled={busy}>
-          <SelectTrigger><SelectValue>{locationLabel}</SelectValue></SelectTrigger>
-          <SelectContent><SelectItem value="center">控制中心</SelectItem>{visibleGates.map((g) => <SelectItem key={g.id} value={String(g.id)}>{g.name}</SelectItem>)}</SelectContent>
+        <Select value={value} onValueChange={onValueChange} disabled={busy}>
+          <SelectTrigger><SelectValue>{value === "auto" ? "自动选最优入口" : value === "center" ? "控制中心" : gates.find((g) => String(g.id) === value)?.name ?? pinnedLabel}</SelectValue></SelectTrigger>
+          <SelectContent>{withAuto && <SelectItem value="auto">自动选最优入口</SelectItem>}<SelectItem value="center">控制中心</SelectItem>{visibleGates.map((g) => <SelectItem key={g.id} value={String(g.id)}>{g.name}</SelectItem>)}</SelectContent>
         </Select>
       )}
     </Field>
   );
+  const locationSelector = renderLocation(where, choose, false);
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>
@@ -151,7 +164,7 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
         </DialogTitle>
         <DialogDescription>
           {tab === "purity"
-            ? "按需探测该落地出口的 IP 风险等级、类型及 Google / UDP / AI 连通性。"
+            ? "按需探测该落地出口的 IP 风险等级、类型、UDP 及 OpenAI / Anthropic / Gemini 实测连通性。"
             : "支持单次连通吞吐检查，以及复用临时内核的阶梯/固定并发压测；中心测通不代表指定 VPS 可用。"}
         </DialogDescription>
 
@@ -188,13 +201,13 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
                 targetId={exit.id}
                 targetName={targetName}
                 role={base === "/admin" ? "admin" : "user"}
-                location={where === "center" ? "center" : "gate"}
-                gateId={where === "center" ? undefined : Number(where)}
-                gateName={locationLabel}
-                blockedReason={locationBlocked || undefined}
+                location={concWhere === "auto" || concWhere === "center" ? concWhere : "gate"}
+                gateId={concWhere === "auto" || concWhere === "center" ? undefined : Number(concWhere)}
+                gateName={concWhere === "auto" ? "自动选最优入口" : concWhere === "center" ? "中心" : gates.find((g) => String(g.id) === concWhere)?.name ?? pinnedLabel}
+                blockedReason={pendingRebind ? locationBlocked : concWhere !== "auto" && concWhere !== "center" && (loading || !!error) ? "正在等待可用 VPS 列表加载完成。" : undefined}
                 topSlot={
                   <>
-                    {locationSelector}
+                    {renderLocation(concWhere, chooseConc, isAdmin)}
                     {(loading || error) ? <State loading={loading && !error} error={error} onRetry={retry} /> : null}
                   </>
                 }
@@ -225,6 +238,7 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
                   {purityError && <Notice tone="bad" role="alert">{purityError}</Notice>}
                   {purityResult ? (() => {
                     const riskBadge = exitPurityRiskBadge(purityResult.risk);
+                    const errorSummary = summarizePurityErrors(purityResult.errors);
                     const measuredValid = Boolean(
                       purityResult.measuredAt && Number.isFinite(new Date(purityResult.measuredAt).getTime()),
                     );
@@ -249,10 +263,6 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
                               <PurityBoolBadge value={purityResult.udpOk} />
                             </InsetRow>
                             <InsetRow className="flex items-center justify-between gap-2">
-                              <span className="text-meta text-[var(--weir-ink-2)]">AI 连通</span>
-                              <PurityBoolBadge value={purityResult.aiOk} />
-                            </InsetRow>
-                            <InsetRow className="flex items-center justify-between gap-2">
                               <span className="text-meta text-[var(--weir-ink-2)]">检测时间</span>
                               <span
                                 className="text-right text-meta tabular-nums text-[var(--weir-ink-2)]"
@@ -265,6 +275,25 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
                             </InsetRow>
                           </InsetRows>
                         </InsetGroup>
+                        <InsetGroup title="AI 连通">
+                          <InsetRows>
+                            <AIReachRow label="OpenAI" status={purityResult.ai.openai} />
+                            <AIReachRow label="Anthropic（Claude）" status={purityResult.ai.anthropic} />
+                            <AIReachRow label="Gemini" status={purityResult.ai.gemini} />
+                          </InsetRows>
+                        </InsetGroup>
+                        {errorSummary.visible.length > 0 && (
+                          <Notice tone="warn">
+                            <ul className="space-y-0.5 break-words">
+                              {errorSummary.visible.map((msg, idx) => (
+                                <li key={`${idx}-${msg}`}>{msg}</li>
+                              ))}
+                              {errorSummary.extra > 0 && (
+                                <li className="text-[var(--weir-ink-2)]">另 {errorSummary.extra} 条</li>
+                              )}
+                            </ul>
+                          </Notice>
+                        )}
                         <Collapsible title="查看原始响应 JSON">
                           <CodeBlock>{JSON.stringify(purityResult.raw ?? {}, null, 2)}</CodeBlock>
                         </Collapsible>
@@ -283,6 +312,30 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
         </Tabs>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function AIReachRow({ label, status }: { label: string; status: AIReachStatus }) {
+  const badge = aiReachBadge(status);
+  return (
+    <InsetRow className="flex flex-col gap-1">
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <span className="min-w-0 text-meta text-[var(--weir-ink-2)]">{label}</span>
+        <Badge
+          variant="soft"
+          tone={badge.tone}
+          className="shrink-0 whitespace-nowrap"
+          title={badge.hint}
+        >
+          {badge.label}
+        </Badge>
+      </div>
+      {badge.hint && (
+        <span className="min-w-0 break-words text-left text-meta text-[var(--weir-ink-3)]">
+          {badge.hint}
+        </span>
+      )}
+    </InsetRow>
   );
 }
 

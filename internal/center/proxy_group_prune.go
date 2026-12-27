@@ -98,6 +98,10 @@ func (s *Server) pruneUserGroupMembersLocked(ctx context.Context, uid int, dropp
 	groups := p.Groups[:0]
 	var edited, deleted []contracts.ProxyGroup
 	for _, g := range p.Groups {
+		if g.Selector != nil {
+			groups = append(groups, g)
+			continue
+		}
 		originalCount := len(g.Members)
 		kept := g.Members[:0]
 		for _, ref := range g.Members {
@@ -162,6 +166,9 @@ func (s *Server) pruneUserGroupMembersLocked(ctx context.Context, uid int, dropp
 func (s *Server) liveLineRefs(ctx context.Context, u *ent.User, p contracts.ProxyPolicy) (map[string]bool, error) {
 	nodeIDs, chainIDs := []int{}, []int{}
 	for _, g := range p.Groups {
+		if g.Selector != nil {
+			continue
+		}
 		for _, ref := range g.Members {
 			kind, id, ok := strings.Cut(ref, ":")
 			n, err := strconv.Atoi(id)

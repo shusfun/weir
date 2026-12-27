@@ -251,8 +251,29 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 		return ri < rj
 	})
 	minimums := groupInheritanceMinimums(u, pol)
-	groups := proxyGroupsView(pol, lines, minimums)
-	custom := customView(pol, lines, minimums)
+	expanded := make(map[int][]string)
+	for _, g := range preview.Policy.Groups {
+		if g.Selector != nil {
+			expanded[g.ID] = g.Members
+		}
+	}
+	autoAvailable := false
+	autoRefs := make(map[string]bool, len(preview.Ranked))
+	for i, r := range preview.Ranked {
+		if r.Auto {
+			autoAvailable = true
+			autoRefs[preview.Entries[i].Ref] = true
+		}
+	}
+	// 布局预览与订阅同口径：自动池取 planEntries 的资格结论，选择器组用展开后的成员。
+	layoutGroups := slices.Clone(pol.Groups)
+	for i := range layoutGroups {
+		if layoutGroups[i].Selector != nil {
+			layoutGroups[i].Members = expanded[layoutGroups[i].ID]
+		}
+	}
+	groups := proxyGroupsView(pol, lines, minimums, expanded)
+	custom := customView(pol, lines, minimums, expanded, autoAvailable)
 	custom["revision"] = pol.Revision
 	names, planItems := []string{}, []subout.Item{}
 	usedNames := map[string]bool{}
@@ -273,9 +294,9 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 		}
 		usedNames[name] = true
 		names = append(names, name)
-		planItems = append(planItems, subout.Item{Ref: line.Ref, Direct: !line.Chained, Auto: !line.Chained && line.Health != "down"})
+		planItems = append(planItems, subout.Item{Ref: line.Ref, Direct: !line.Chained, Auto: autoRefs[line.Ref]})
 	}
-	plan := subout.Plan{Groups: pol.Groups, InheritedGroupMinimums: minimums, HiddenLines: pol.HiddenLines}
+	plan := subout.Plan{Groups: layoutGroups, InheritedGroupMinimums: minimums, HiddenLines: pol.HiddenLines}
 	layout, _ := plan.Layout(names, planItems)
 	presets := []gin.H{}
 	for _, rc := range ruleCategories {

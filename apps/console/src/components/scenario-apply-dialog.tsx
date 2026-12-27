@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Field,
   Form,
+  InsetGroup,
   Notice,
   Select,
   SelectContent,
@@ -29,6 +30,7 @@ import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { discardChangesConfirm, useUnsavedChanges } from "../lib/dirty";
 import {
+  SCENARIO_AI_GROUP_NAME,
   buildScenarioApplyPayload,
   planToDraft,
   scenarioApplyUrl,
@@ -130,11 +132,16 @@ export function ScenarioApplyDialog({
     dialog: { title: "预览并确认场景编排" },
     form: [
       field("scenario.scope", "作用域", scopeLabel),
-      field("scenario.ai_exit_id", "AI 固定落地", selectedExitLabel),
-      field("scenario.ai_entry_gate_ids", "AI 入口 VPS", draft.aiEntryGateIds.join(",")),
-      field("scenario.daily_gate_ids", "日常 VPS", draft.dailyGateIds.join(",")),
+      field("scenario.ai_exit_id", `${SCENARIO_AI_GROUP_NAME} · 固定落地`, selectedExitLabel),
+      field("scenario.ai_entry_gate_ids", `${SCENARIO_AI_GROUP_NAME} · 入口 VPS`, draft.aiEntryGateIds.join(",")),
+      field("scenario.daily_gate_ids", "自动选择入口 VPS", draft.dailyGateIds.join(",")),
       field("scenario.direct_domains", "直连绕过域名", draft.directDomainsText),
       field("scenario.direct_bypass", "彻底绕过", String(draft.directBypass)),
+      field(
+        "scenario.include_cloudflare_challenge",
+        "AI 规则包含 Cloudflare 人机验证域名",
+        String(draft.includeCloudflareChallenge),
+      ),
     ],
   });
 
@@ -168,88 +175,96 @@ export function ScenarioApplyDialog({
             void save.submit();
           }}
         >
-          <Field name="ai_exit_id" label="AI 固定落地">
-            <Select
-              value={draft.aiExitId != null ? String(draft.aiExitId) : "none"}
-              onValueChange={(value) => {
-                setDraft((prev) => ({
-                  ...prev,
-                  aiExitId: value === "none" ? null : Number(value),
-                }));
-              }}
-              disabled={save.busy}
-            >
-              <SelectTrigger aria-label="AI 固定落地" className="w-full">
-                <SelectValue>{selectedExitLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">不指定（直接出站）</SelectItem>
-                {draft.aiExitId != null && !selectedExitAsset && (
-                  <SelectItem value={String(draft.aiExitId)}>{selectedExitLabel}</SelectItem>
-                )}
-                {exitAssets.map((exit) => (
-                  <SelectItem key={exit.id} value={String(exit.id)}>
-                    {exit.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <Field
-            name="ai_entry_gate_ids"
-            label={`AI 入口 VPS（已选 ${draft.aiEntryGateIds.length}）`}
+          <InsetGroup
+            title={`${SCENARIO_AI_GROUP_NAME}：固定落地，按用户分片主备，不跳 IP`}
+            description="成员由服务端按授权与实时资格动态纳管，不固定绑死单台入口。"
           >
-            <div className="flex flex-wrap gap-[var(--weir-gap-7)]">
-              {gateAssets.length === 0 && extraAiGateIds.length === 0 ? (
-                <span className="text-meta text-[var(--weir-ink-3)]">暂无推荐 VPS 资产</span>
-              ) : (
-                <>
-                  {gateAssets.map((gate) => {
-                    const selected = draft.aiEntryGateIds.includes(gate.id);
-                    return (
-                      <Chip
-                        key={`ai-gate-${gate.id}`}
-                        selected={selected}
-                        aria-pressed={selected}
-                        disabled={save.busy}
-                        onClick={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            aiEntryGateIds: toggleId(prev.aiEntryGateIds, gate.id),
-                          }))
-                        }
-                      >
-                        {selected && <Check aria-hidden />}
-                        {gate.name}
-                      </Chip>
-                    );
-                  })}
-                  {extraAiGateIds.map((id) => (
-                    <Chip
-                      key={`ai-gate-extra-${id}`}
-                      selected
-                      aria-pressed
-                      disabled={save.busy}
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          aiEntryGateIds: prev.aiEntryGateIds.filter((x) => x !== id),
-                        }))
-                      }
-                    >
-                      <Check aria-hidden />
-                      VPS #{id}
-                    </Chip>
-                  ))}
-                </>
-              )}
+            <div className="stack">
+              <Field name="ai_exit_id" label="AI 固定落地">
+                <Select
+                  value={draft.aiExitId != null ? String(draft.aiExitId) : "none"}
+                  onValueChange={(value) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      aiExitId: value === "none" ? null : Number(value),
+                    }));
+                  }}
+                  disabled={save.busy}
+                >
+                  <SelectTrigger aria-label="AI 固定落地" className="w-full">
+                    <SelectValue>{selectedExitLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">不指定（直接出站）</SelectItem>
+                    {draft.aiExitId != null && !selectedExitAsset && (
+                      <SelectItem value={String(draft.aiExitId)}>{selectedExitLabel}</SelectItem>
+                    )}
+                    {exitAssets.map((exit) => (
+                      <SelectItem key={exit.id} value={String(exit.id)}>
+                        {exit.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field
+                name="ai_entry_gate_ids"
+                label={`AI 入口 VPS（已选 ${draft.aiEntryGateIds.length}）`}
+              >
+                <div className="flex flex-wrap gap-[var(--weir-gap-7)]">
+                  {gateAssets.length === 0 && extraAiGateIds.length === 0 ? (
+                    <span className="text-meta text-[var(--weir-ink-3)]">暂无推荐 VPS 资产</span>
+                  ) : (
+                    <>
+                      {gateAssets.map((gate) => {
+                        const selected = draft.aiEntryGateIds.includes(gate.id);
+                        return (
+                          <Chip
+                            key={`ai-gate-${gate.id}`}
+                            selected={selected}
+                            aria-pressed={selected}
+                            disabled={save.busy}
+                            onClick={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                aiEntryGateIds: toggleId(prev.aiEntryGateIds, gate.id),
+                              }))
+                            }
+                          >
+                            {selected && <Check aria-hidden />}
+                            {gate.name}
+                          </Chip>
+                        );
+                      })}
+                      {extraAiGateIds.map((id) => (
+                        <Chip
+                          key={`ai-gate-extra-${id}`}
+                          selected
+                          aria-pressed
+                          disabled={save.busy}
+                          onClick={() =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              aiEntryGateIds: prev.aiEntryGateIds.filter((x) => x !== id),
+                            }))
+                          }
+                        >
+                          <Check aria-hidden />
+                          VPS #{id}
+                        </Chip>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </Field>
             </div>
-          </Field>
+          </InsetGroup>
 
           <Field
             name="daily_gate_ids"
-            label={`日常 VPS（已选 ${draft.dailyGateIds.length}）`}
+            label={`自动选择入口 VPS（已选 ${draft.dailyGateIds.length}）`}
+            hint="内置「自动选择」按测速在这些合格 VPS 间切换，承担日常直连"
           >
             <div className="flex flex-wrap gap-[var(--weir-gap-7)]">
               {gateAssets.length === 0 && extraDailyGateIds.length === 0 ? (
@@ -332,6 +347,17 @@ export function ScenarioApplyDialog({
             checked={draft.directBypass}
             disabled={save.busy}
             onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, directBypass: checked }))}
+          />
+
+          <SwitchField
+            placement="end"
+            label="AI 规则包含 Cloudflare 人机验证域名"
+            description="关闭后全网 Turnstile 验证不再走 AI 出口"
+            checked={draft.includeCloudflareChallenge}
+            disabled={save.busy}
+            onCheckedChange={(checked) =>
+              setDraft((prev) => ({ ...prev, includeCloudflareChallenge: checked }))
+            }
           />
 
           {summaryLines.length > 0 && (

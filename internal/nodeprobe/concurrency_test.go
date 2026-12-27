@@ -118,7 +118,7 @@ func TestRunConcurrencyOverProxyStepAndEarlyStop(t *testing.T) {
 	var maxActive atomic.Int32
 	var hits atomic.Int32
 	token := "test-token-123"
-	payloadBytes := contracts.ConcurrencyPayloadSmall
+	payloadBytes := contracts.ConcurrencyPayloadNone
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
@@ -164,6 +164,7 @@ func TestRunConcurrencyOverProxyStepAndEarlyStop(t *testing.T) {
 		PayloadBytes:  payloadBytes,
 		StopOnDegrade: true,
 		MaxDuration:   15 * time.Second,
+		Plan:          contracts.ProbeStagePlan{Stage: contracts.ProbeStageConcurrency},
 		OnStageDone: func(stage contracts.ConcurrencyStageResult, idx, total int) {
 			stageCallbacks++
 		},
@@ -189,8 +190,8 @@ func TestRunConcurrencyOverProxyStepAndEarlyStop(t *testing.T) {
 	if res.IPDrift == nil || !*res.IPDrift || len(res.ExitIPs) != 2 {
 		t.Fatalf("expected IP drift across 2 exit IPs, got drift=%v ips=%v", res.IPDrift, res.ExitIPs)
 	}
-	if res.PeakAggregateBps == nil || *res.PeakAggregateBps <= 0 {
-		t.Fatalf("expected positive peak aggregate bps, got %v", res.PeakAggregateBps)
+	if res.PeakAggregateBps != nil {
+		t.Fatalf("expected nil peak aggregate bps for 0-payload concurrency stage, got %v", res.PeakAggregateBps)
 	}
 	if res.Status != "degraded" {
 		t.Fatalf("expected degraded status, got %q", res.Status)
@@ -214,6 +215,7 @@ func TestRunConcurrencyAllFailedReturnsNilMetricsAndCancelStops(t *testing.T) {
 		Levels:       []int{2},
 		Rounds:       1,
 		PayloadBytes: contracts.ConcurrencyPayloadNone,
+		Plan:         contracts.ProbeStagePlan{Stage: contracts.ProbeStageConcurrency},
 	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -243,6 +245,7 @@ func TestRunConcurrencyAllFailedReturnsNilMetricsAndCancelStops(t *testing.T) {
 		Levels:       []int{2},
 		Rounds:       1,
 		PayloadBytes: 0,
+		Plan:         contracts.ProbeStagePlan{Stage: contracts.ProbeStageConcurrency},
 	}, nil)
 	if !errors.Is(cerr, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", cerr)

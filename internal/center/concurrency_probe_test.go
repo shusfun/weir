@@ -106,7 +106,7 @@ func TestConcurrencyEndpointBoundedGrantAndHits(t *testing.T) {
 		t.Fatalf("missing bearer = %d", w.Code)
 	}
 
-	token, revoke, err := s.issueConcurrencyGrant(t.Context(), 3, contracts.ConcurrencyPayloadSmall)
+	token, revoke, err := s.issueConcurrencyGrant(t.Context(), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +117,8 @@ func TestConcurrencyEndpointBoundedGrantAndHits(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("hit %d = %d %s", i+1, w.Code, w.Body.String())
 		}
-		if w.Body.Len() != contracts.ConcurrencyPayloadSmall {
-			t.Fatalf("hit %d len = %d want %d", i+1, w.Body.Len(), contracts.ConcurrencyPayloadSmall)
+		if w.Body.String() != nodeprobe.ConcurrencyPingPayload {
+			t.Fatalf("hit %d body = %q want %q", i+1, w.Body.String(), nodeprobe.ConcurrencyPingPayload)
 		}
 		if w.Header().Get(nodeprobe.ConcurrencyHeaderIP) == "" || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("hit %d headers invalid: %+v", i+1, w.Header())
@@ -129,7 +129,7 @@ func TestConcurrencyEndpointBoundedGrantAndHits(t *testing.T) {
 		t.Fatalf("4th hit over maxHits = %d, want 404", w.Code)
 	}
 
-	token2, revoke2, err := s.issueConcurrencyGrant(t.Context(), 5, contracts.ConcurrencyPayloadNone)
+	token2, revoke2, err := s.issueConcurrencyGrant(t.Context(), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestExitConcurrencyProbePinAuthQuotaAndSnapshot(t *testing.T) {
 	// 给 g1 补上 concurrency.probe 能力后下发远程压测应成功派发并返回结果
 	ctx := t.Context()
 	caps, _ := s.Store.Tasks.Capabilities(ctx, int(g1.id))
-	caps.Tasks[contracts.TaskConcurrencyProbe] = contracts.TaskVersion
+	caps.Tasks[contracts.TaskConcurrencyProbe] = contracts.TaskSchemaVersion(contracts.TaskConcurrencyProbe)
 	if err := s.Store.Tasks.SetCapabilities(ctx, int(g1.id), caps); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestExitConcurrencyProbePinAuthQuotaAndSnapshot(t *testing.T) {
 		res := contracts.ConcurrencyProbeResult{
 			Status:               "passed",
 			Mode:                 "step",
-			PayloadBytes:         contracts.ConcurrencyPayloadStandard,
+			PayloadBytes:         contracts.ConcurrencyPayloadNone,
 			MaxStableConcurrency: &maxC,
 			PeakAggregateBps:     &bps,
 			BestP50MS:            &p50,
@@ -226,7 +226,7 @@ func TestExitConcurrencyProbePinAuthQuotaAndSnapshot(t *testing.T) {
 				SuccessRate:  &rate,
 				DurationMS:   120,
 				LatencyP50MS: &p50,
-				TotalBytes:   4 * contracts.ConcurrencyPayloadStandard,
+				TotalBytes:   int64(4 * len(nodeprobe.ConcurrencyPingPayload)),
 				AggregateBps: &bps,
 				PerConnBps:   &bps,
 			}},
@@ -326,7 +326,7 @@ func TestNodeConcurrencyProbeUserIsolationAndRedaction(t *testing.T) {
 				SuccessRate:  &rate,
 				DurationMS:   150,
 				LatencyP50MS: &p50,
-				TotalBytes:   4 * contracts.ConcurrencyPayloadStandard,
+				TotalBytes:   int64(4 * len(nodeprobe.ConcurrencyPingPayload)),
 				AggregateBps: &bps,
 				PerConnBps:   &bps,
 				ExitIPs:      []string{"198.51.100.1"},

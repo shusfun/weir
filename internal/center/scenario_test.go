@@ -119,22 +119,22 @@ func newScenarioFixture(t *testing.T) scenarioFixture {
 		SetEnabled(true).
 		SaveX(ctx)
 
-	makeNode := func(g *ent.Gate, ex *ent.Exit, name string) *ent.Node {
+	makeNode := func(g *ent.Gate, ex *ent.Exit, name, kernel, protocol string) *ent.Node {
 		return s.Store.Ent.Node.Create().
 			SetGateID(g.ID).
 			SetName(name).
-			SetKernel("xray").
-			SetProtocol("vless").
+			SetKernel(kernel).
+			SetProtocol(protocol).
 			SetExitID(ex.ID).
 			SetEnabled(true).
 			SaveX(ctx)
 	}
-	nodeA := makeNode(gateA, exitF, "node-A-freedom")
-	nodeBX := makeNode(gateB, exitX, "node-B-exitX")
-	nodeBF := makeNode(gateB, exitF, "node-B-freedom")
-	nodeCX := makeNode(gateC, exitX, "node-C-exitX")
-	nodeDF := makeNode(gateD, exitF, "node-D-freedom")
-	nodeYS := makeNode(gateB, exitY, "node-target-Y")
+	nodeA := makeNode(gateA, exitF, "node-A-freedom", "xray", "vless")
+	nodeBX := makeNode(gateB, exitX, "node-B-exitX", "sing-box", "hysteria2")
+	nodeBF := makeNode(gateB, exitF, "node-B-freedom", "xray", "vless")
+	nodeCX := makeNode(gateC, exitX, "node-C-exitX", "sing-box", "hysteria2")
+	nodeDF := makeNode(gateD, exitF, "node-D-freedom", "xray", "vless")
+	nodeYS := makeNode(gateB, exitY, "node-target-Y", "xray", "vless")
 
 	exitZ := s.Store.Ent.Exit.Create().
 		SetRemark("chain-node-Z").
@@ -143,7 +143,7 @@ func newScenarioFixture(t *testing.T) scenarioFixture {
 		SetExitNodeID(nodeYS.ID).
 		SetEnabled(true).
 		SaveX(ctx)
-	nodeBZ := makeNode(gateB, exitZ, "node-B-exitZ")
+	nodeBZ := makeNode(gateB, exitZ, "node-B-exitZ", "sing-box", "hysteria2")
 
 	bwB := 400.0
 	bwC := 20.0
@@ -368,7 +368,7 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		t.Fatal("dry-run apply mutated ProxyPolicy")
 	}
 
-	// 4. 正常 apply + 幂等。
+	// 4. 正常 apply + 幂等（AI 专线为 fallback 选择器组，不创建「高速直连」静态组）。
 	applyBody := map[string]any{
 		"ai_exit_id":        f.exitX.ID,
 		"ai_entry_gate_ids": []int{f.gateB.ID},
@@ -385,15 +385,19 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		if pol.Groups[i].Name == contracts.ScenarioAIGroupName {
 			aiGrp = &pol.Groups[i]
 		}
+		if pol.Groups[i].Name == "高速直连" {
+			t.Fatalf("unexpected legacy daily static group %q: %+v", pol.Groups[i].Name, pol.Groups[i])
+		}
 	}
 	if aiGrp == nil {
 		t.Fatalf("missing group %q: %+v", contracts.ScenarioAIGroupName, pol.Groups)
 	}
-	if aiGrp.Kind != "select" || !slices.Equal(aiGrp.Members, []string{"node:" + itoa(f.nodeBX.ID)}) {
-		t.Fatalf("unexpected AI group: %+v", aiGrp)
+	if aiGrp.Kind != "fallback" || aiGrp.Selector == nil || aiGrp.Selector.ExitID != f.exitX.ID || len(aiGrp.Members) != 0 {
+		t.Fatalf("unexpected AI selector group: %+v", aiGrp)
 	}
-	hasAccountsGoogle, hasCloudCode, hasDirectApp := false, false, false
+	hasAccountsGoogle, hasCloudCode, hasDirectApp, hasCF := false, false, false, false
 	aiTarget := "group:" + itoa(aiGrp.ID)
+	demotedSet := map[string]bool{"www.googleapis.com": true, "ssl.gstatic.com": true}
 	for _, e := range pol.Custom.Entries {
 		if e.Value == "accounts.google.com" && e.Target == aiTarget && e.Enabled {
 			hasAccountsGoogle = true
@@ -401,12 +405,19 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		if e.Value == "cloudcode-pa.googleapis.com" && e.Target == aiTarget && e.Enabled {
 			hasCloudCode = true
 		}
+		if e.Value == "challenges.cloudflare.com" && e.Target == aiTarget && e.Enabled {
+			hasCF = true
+		}
+		if demotedSet[strings.ToLower(e.Value)] && e.Target == aiTarget {
+			t.Fatalf("demoted domain %q must not point to AI group %s", e.Value, aiTarget)
+		}
 		if e.Value == "app.example.com" && e.Target == "direct" && e.Bypass && e.Enabled {
 			hasDirectApp = true
 		}
 	}
-	if !hasAccountsGoogle || !hasCloudCode || !hasDirectApp {
-		t.Fatalf("missing expected rules: accounts.google.com=%t cloudcode-pa.googleapis.com=%t app.example.com=%t", hasAccountsGoogle, hasCloudCode, hasDirectApp)
+	if !hasAccountsGoogle || !hasCloudCode || !hasDirectApp || !hasCF {
+		t.Fatalf("missing expected rules: accounts.google.com=%t cloudcode-pa.googleapis.com=%t app.example.com=%t challenges.cloudflare.com=%t",
+			hasAccountsGoogle, hasCloudCode, hasDirectApp, hasCF)
 	}
 	groupCount := len(pol.Groups)
 	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", applyBody, 200)
@@ -418,55 +429,169 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		t.Fatalf("expected scenario.apply audits >= 2, got %d", n)
 	}
 
-	// 入口 VPS 同时存在 relay（隐藏落地）与 client 直出节点时，高速直连组只收录 client 节点。
-	directExitB, err := f.s.directExit(ctx, f.s.Store.Ent, f.gateB.ID)
-	if err != nil {
-		t.Fatalf("directExit gateB: %v", err)
+	// IncludeCloudflareChallenge=false 应删除指向 AI 组的 challenges.cloudflare.com，同时保留降级域名清理。
+	u := f.s.Store.Ent.User.GetX(ctx, f.adminU.ID)
+	seeded := loadPolicy(u)
+	seeded.Custom.Entries = append(seeded.Custom.Entries, contracts.CustomEntry{
+		ID: randomHex(12), Kind: "domain_suffix", Value: "www.googleapis.com", Target: aiTarget, Enabled: true,
+	}, contracts.CustomEntry{
+		ID: randomHex(12), Kind: "domain_suffix", Value: "ssl.gstatic.com", Target: aiTarget, Enabled: true,
+	})
+	u.Update().SetProxyPolicy(policyMap(seeded)).ExecX(ctx)
+	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
+		"ai_exit_id":                   f.exitX.ID,
+		"ai_entry_gate_ids":            []int{f.gateB.ID},
+		"daily_gate_ids":               []int{f.gateB.ID},
+		"direct_domains":               []string{"app.example.com"},
+		"direct_bypass":                true,
+		"include_cloudflare_challenge": false,
+	}, 200)
+	pol3 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	for _, g := range pol3.Groups {
+		if g.Name == "高速直连" {
+			t.Fatalf("daily static group must not be created: %+v", g)
+		}
 	}
-	relayNode := f.s.Store.Ent.Node.Create().
-		SetGateID(f.gateB.ID).
-		SetRole(node.RoleRelay).
-		SetName("B-Relay").
-		SetPreset("").
-		SetKernel("").
-		SetProtocol("").
-		SetNetwork("").
-		SetSecurity("").
-		SetExitID(directExitB.ID).
-		SetEnabled(true).
-		SaveX(ctx)
-	directClient := f.s.Store.Ent.Node.Create().
-		SetGateID(f.gateB.ID).
-		SetRole(node.RoleClient).
-		SetName("B-Direct").
-		SetPreset("hysteria2").
-		SetKernel("sing-box").
-		SetProtocol("hysteria2").
-		SetNetwork("udp").
-		SetSecurity("tls").
-		SetPort(29888).
-		SetExitID(directExitB.ID).
-		SetEnabled(true).
-		SaveX(ctx)
+	for _, e := range pol3.Custom.Entries {
+		if e.Value == "challenges.cloudflare.com" && e.Target == aiTarget {
+			t.Fatalf("challenges.cloudflare.com must be removed when include_cloudflare_challenge=false: %+v", e)
+		}
+		if demotedSet[strings.ToLower(e.Value)] && e.Target == aiTarget {
+			t.Fatalf("demoted domain %q must be removed from AI group: %+v", e.Value, e)
+		}
+	}
+
+	// nil（未传）应重新写入 challenges.cloudflare.com。
 	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
 		"ai_exit_id":        f.exitX.ID,
 		"ai_entry_gate_ids": []int{f.gateB.ID},
 		"daily_gate_ids":    []int{f.gateB.ID},
-		"direct_domains":    []string{"app.example.com"},
-		"direct_bypass":     true,
 	}, 200)
-	pol3 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
-	var dailyGrp *contracts.ProxyGroup
-	for i := range pol3.Groups {
-		if pol3.Groups[i].Name == contracts.ScenarioDailyGroupName {
-			dailyGrp = &pol3.Groups[i]
+	pol4 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	hasCF = false
+	for _, e := range pol4.Custom.Entries {
+		if e.Value == "challenges.cloudflare.com" && e.Target == aiTarget && e.Enabled {
+			hasCF = true
 		}
 	}
-	if dailyGrp == nil {
-		t.Fatalf("missing daily group %q", contracts.ScenarioDailyGroupName)
+	if !hasCF {
+		t.Fatalf("expected challenges.cloudflare.com when include_cloudflare_challenge is omitted")
 	}
-	if !slices.Contains(dailyGrp.Members, "node:"+itoa(directClient.ID)) || slices.Contains(dailyGrp.Members, "node:"+itoa(relayNode.ID)) {
-		t.Fatalf("daily group members=%v, must include client node %d and exclude relay node %d", dailyGrp.Members, directClient.ID, relayNode.ID)
+
+	// 推荐预览文案不得再出现「高速直连」，应提示内置自动选择与 fallback 选择器。
+	wPreview := f.admin.do("GET", "/api/v1/admin/scenario/advisor", nil, nil)
+	if wPreview.Code != 200 {
+		t.Fatalf("GET advisor = %d %s", wPreview.Code, wPreview.Body.String())
+	}
+	var advPreview contracts.ScenarioAdvisor
+	if err := json.Unmarshal(wPreview.Body.Bytes(), &advPreview); err != nil {
+		t.Fatal(err)
+	}
+	joinedPreview := strings.Join(advPreview.RecommendedPlan.ChangesPreview, "\n")
+	if strings.Contains(joinedPreview, "高速直连") {
+		t.Fatalf("ChangesPreview must not mention 高速直连: %q", joinedPreview)
+	}
+	if !strings.Contains(joinedPreview, "fallback") || !strings.Contains(joinedPreview, "内置自动选择") {
+		t.Fatalf("ChangesPreview missing fallback or 内置自动选择: %q", joinedPreview)
+	}
+}
+
+func TestScenarioAIEntryXrayOnlyAndSlowRTT(t *testing.T) {
+	f := newScenarioFixture(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+
+	// 新增 gateXrayOnly（仅 xray 节点指向 exitX）和 gateSlow（sing-box 节点但 RTT 585ms，vs 另一台 120ms）。
+	makeGate := func(name, publicHost string) *ent.Gate {
+		return f.s.Store.Ent.Gate.Create().
+			SetName(name).
+			SetPublicKey("pk-" + name).
+			SetStatus(gate.StatusActive).
+			SetCenterURL("https://center.example.test").
+			SetPublicHost(publicHost).
+			SetLastSeenAt(now).
+			SetHost(map[string]any{}).
+			SaveX(ctx)
+	}
+	gateFast := makeGate("ai-fast-120", "203.0.113.51")
+	gateSlow := makeGate("ai-slow-585", "203.0.113.52")
+	gateXrayOnly := makeGate("ai-xray-only", "203.0.113.53")
+
+	f.s.Store.Ent.Node.Create().
+		SetGateID(gateFast.ID).SetRole(node.RoleClient).SetName("fast-sb").
+		SetKernel("sing-box").SetProtocol("hysteria2").SetExitID(f.exitX.ID).SetEnabled(true).SaveX(ctx)
+	f.s.Store.Ent.Node.Create().
+		SetGateID(gateSlow.ID).SetRole(node.RoleClient).SetName("slow-sb").
+		SetKernel("sing-box").SetProtocol("hysteria2").SetExitID(f.exitX.ID).SetEnabled(true).SaveX(ctx)
+	f.s.Store.Ent.Node.Create().
+		SetGateID(gateXrayOnly.ID).SetRole(node.RoleClient).SetName("only-xray").
+		SetKernel("xray").SetProtocol("vless").SetExitID(f.exitX.ID).SetEnabled(true).SaveX(ctx)
+
+	// 禁用 fixture 原有 gateB 上的 AI sing-box 节点，避免干扰 120ms vs 585ms 对比。
+	f.nodeBX.Update().SetEnabled(false).ExecX(ctx)
+
+	googleOK := true
+	benches := map[int]*contracts.GateBenchmark{
+		gateFast.ID:     makeTestBench(floatPtr(300), f.exitX.ID, floatPtr(120)),
+		gateSlow.ID:     makeTestBench(floatPtr(300), f.exitX.ID, floatPtr(585)),
+		gateXrayOnly.ID: makeTestBench(floatPtr(300), f.exitX.ID, floatPtr(150)),
+		f.gateB.ID:      makeTestBench(floatPtr(400), f.exitX.ID, nil),
+		f.gateC.ID:      makeTestBench(floatPtr(20), f.exitX.ID, nil),
+	}
+	purities := map[int]*contracts.ExitPurity{
+		f.exitX.ID: {OK: true, ExitID: f.exitX.ID, MeasuredAt: now, Risk: "low", Type: "residential", GoogleOK: &googleOK},
+	}
+	installScenarioHooks(t, f.s, benches, purities, map[int]contracts.PeakCompare{}, nil)
+
+	// 1. 推荐不选 gateSlow (585ms) 也不选 gateXrayOnly，且建议中提示 sing-box。
+	w := f.admin.do("GET", "/api/v1/admin/scenario/advisor", nil, nil)
+	if w.Code != 200 {
+		t.Fatalf("GET advisor = %d %s", w.Code, w.Body.String())
+	}
+	var adv contracts.ScenarioAdvisor
+	if err := json.Unmarshal(w.Body.Bytes(), &adv); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateFast.ID) {
+		t.Fatalf("expected gateFast (%d) in AIEntryGateIDs, got %v", gateFast.ID, adv.RecommendedPlan.AIEntryGateIDs)
+	}
+	if slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateSlow.ID) {
+		t.Fatalf("slow 585ms gate (%d) must not be in AIEntryGateIDs: %v", gateSlow.ID, adv.RecommendedPlan.AIEntryGateIDs)
+	}
+	if slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateXrayOnly.ID) {
+		t.Fatalf("xray-only gate (%d) must not be in AIEntryGateIDs: %v", gateXrayOnly.ID, adv.RecommendedPlan.AIEntryGateIDs)
+	}
+	foundXrayAdvice := false
+	for _, a := range adv.Advice {
+		if a.TargetID == gateXrayOnly.ID && strings.Contains(a.Reason, "Xray") && strings.Contains(a.Reason, "sing-box") {
+			foundXrayAdvice = true
+		}
+	}
+	if !foundXrayAdvice {
+		t.Fatalf("expected xray-only advice mentioning sing-box for gate %d, got %+v", gateXrayOnly.ID, adv.Advice)
+	}
+
+	// 2. 落库：xray-only -> 422 scenario_missing_ai_node 且文案含 sing-box。
+	resXray := mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
+		"ai_exit_id":        f.exitX.ID,
+		"ai_entry_gate_ids": []int{gateXrayOnly.ID},
+	}, 422)
+	errXray, _ := resXray["error"].(map[string]any)
+	if errXray["code"] != "scenario_missing_ai_node" {
+		t.Fatalf("xray-only code = %v, want scenario_missing_ai_node", errXray["code"])
+	}
+	if detail, _ := errXray["detail"].(string); !strings.Contains(detail, "sing-box") {
+		t.Fatalf("xray-only detail missing sing-box: %q", detail)
+	}
+
+	// 3. 落库：585ms 慢入口 -> 422。
+	resSlow := mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
+		"ai_exit_id":        f.exitX.ID,
+		"ai_entry_gate_ids": []int{gateSlow.ID},
+	}, 422)
+	errSlow, _ := resSlow["error"].(map[string]any)
+	if detail, _ := errSlow["detail"].(string); !strings.Contains(detail, "585") {
+		t.Fatalf("slow RTT detail = %v, expected latency reason mentioning 585", resSlow)
 	}
 }
 
@@ -482,12 +607,14 @@ func TestAIRouteFindings(t *testing.T) {
 		"direct_bypass":     false,
 	}, 200)
 
-	// 手工把 2 跳节点 nodeBZ 加进 AI 极速，并把 X 设 3 天后到期，缓存 self.example.com -> gateB.PublicHost IP。
+	// 改为旧版静态成员组并加入 2 跳节点 nodeBZ，把 X 设 3 天后到期，缓存 self.example.com -> gateB.PublicHost IP。
 	u := f.s.Store.Ent.User.GetX(ctx, f.adminU.ID)
 	pol := loadPolicy(u)
 	for i := range pol.Groups {
 		if pol.Groups[i].Name == contracts.ScenarioAIGroupName {
-			pol.Groups[i].Members = append(pol.Groups[i].Members, "node:"+itoa(f.nodeBZ.ID))
+			pol.Groups[i].Kind = "select"
+			pol.Groups[i].Selector = nil
+			pol.Groups[i].Members = []string{"node:" + itoa(f.nodeBX.ID), "node:" + itoa(f.nodeBZ.ID)}
 		}
 	}
 	u.Update().SetProxyPolicy(policyMap(pol)).ExecX(ctx)

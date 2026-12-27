@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,8 +39,17 @@ func TestPlanLayout(t *testing.T) {
 	for i := range items {
 		items[i].Auto = false
 	}
-	if got := p.layout([]string{"HK", "JP", "US"}, items).Groups[1].Members; !reflect.DeepEqual(got, []string{"HK", "US"}) {
-		t.Fatal("全部 down 时必须只退回直连", got)
+	l = p.layout([]string{"HK", "JP", "US"}, items)
+	for _, g := range l.Groups {
+		if g.Ref == "auto" {
+			t.Fatalf("自动池为空时不能输出自动组：%+v", l.Groups)
+		}
+	}
+	if slices.Contains(l.Groups[0].MemberRefs, "auto") {
+		t.Fatalf("自动池为空时 PROXY 不能包含 auto：%+v", l.Groups[0])
+	}
+	if _, _, rep, err := RenderPlanDetailed(items, "clash", p); err != nil || !slices.ContainsFunc(rep.Warnings, func(w RuleImpact) bool { return w.ID == "auto" && w.Reason == AutoPoolEmptyReason }) {
+		t.Fatalf("自动池为空时兼容报告必须给出空池告警：%+v %v", rep.Warnings, err)
 	}
 	for i := range items {
 		items[i].Direct = false

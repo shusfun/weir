@@ -85,6 +85,10 @@ func (a *Agent) concurrencyProbeTask(ctx context.Context, task contracts.Task, r
 	if err := contracts.ValidateTaskPayload(task.Kind, task.Version, task.Payload); err != nil {
 		return nil, err
 	}
+	plan, err := req.StagePlan()
+	if err != nil {
+		return nil, err
+	}
 	cfg := contracts.GateConfig{Kernels: req.Kernels, Drivers: req.Drivers}
 	kernel := req.Client.Kernel()
 	if req.Native != nil {
@@ -129,6 +133,7 @@ func (a *Agent) concurrencyProbeTask(ctx context.Context, task contracts.Task, r
 		PayloadBytes:  req.PayloadBytes,
 		StopOnDegrade: req.StopOnDegrade,
 		MaxDuration:   maxDur,
+		Plan:          plan,
 		OnStageDone: func(_ contracts.ConcurrencyStageResult, index, total int) {
 			if report != nil {
 				tot := int64(total)

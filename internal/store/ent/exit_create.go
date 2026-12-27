@@ -352,6 +352,48 @@ func (_c *ExitCreate) SetNillableRenewalCurrency(v *string) *ExitCreate {
 	return _c
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_c *ExitCreate) SetMaxConcurrency(v int) *ExitCreate {
+	_c.mutation.SetMaxConcurrency(v)
+	return _c
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_c *ExitCreate) SetNillableMaxConcurrency(v *int) *ExitCreate {
+	if v != nil {
+		_c.SetMaxConcurrency(*v)
+	}
+	return _c
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (_c *ExitCreate) SetQueueMs(v int) *ExitCreate {
+	_c.mutation.SetQueueMs(v)
+	return _c
+}
+
+// SetNillableQueueMs sets the "queue_ms" field if the given value is not nil.
+func (_c *ExitCreate) SetNillableQueueMs(v *int) *ExitCreate {
+	if v != nil {
+		_c.SetQueueMs(*v)
+	}
+	return _c
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (_c *ExitCreate) SetIdleEvictSec(v int) *ExitCreate {
+	_c.mutation.SetIdleEvictSec(v)
+	return _c
+}
+
+// SetNillableIdleEvictSec sets the "idle_evict_sec" field if the given value is not nil.
+func (_c *ExitCreate) SetNillableIdleEvictSec(v *int) *ExitCreate {
+	if v != nil {
+		_c.SetIdleEvictSec(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *ExitCreate) SetCreatedAt(v time.Time) *ExitCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -525,6 +567,18 @@ func (_c *ExitCreate) defaults() {
 		v := exit.DefaultRenewalCurrency
 		_c.mutation.SetRenewalCurrency(v)
 	}
+	if _, ok := _c.mutation.MaxConcurrency(); !ok {
+		v := exit.DefaultMaxConcurrency
+		_c.mutation.SetMaxConcurrency(v)
+	}
+	if _, ok := _c.mutation.QueueMs(); !ok {
+		v := exit.DefaultQueueMs
+		_c.mutation.SetQueueMs(v)
+	}
+	if _, ok := _c.mutation.IdleEvictSec(); !ok {
+		v := exit.DefaultIdleEvictSec
+		_c.mutation.SetIdleEvictSec(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := exit.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -639,6 +693,15 @@ func (_c *ExitCreate) check() error {
 		if err := exit.RenewalCurrencyValidator(v); err != nil {
 			return &ValidationError{Name: "renewal_currency", err: fmt.Errorf(`ent: validator failed for field "Exit.renewal_currency": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.MaxConcurrency(); !ok {
+		return &ValidationError{Name: "max_concurrency", err: errors.New(`ent: missing required field "Exit.max_concurrency"`)}
+	}
+	if _, ok := _c.mutation.QueueMs(); !ok {
+		return &ValidationError{Name: "queue_ms", err: errors.New(`ent: missing required field "Exit.queue_ms"`)}
+	}
+	if _, ok := _c.mutation.IdleEvictSec(); !ok {
+		return &ValidationError{Name: "idle_evict_sec", err: errors.New(`ent: missing required field "Exit.idle_evict_sec"`)}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "Exit.created_at"`)}
@@ -769,6 +832,18 @@ func (_c *ExitCreate) createSpec() (*Exit, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.RenewalCurrency(); ok {
 		_spec.SetField(exit.FieldRenewalCurrency, field.TypeString, value)
 		_node.RenewalCurrency = value
+	}
+	if value, ok := _c.mutation.MaxConcurrency(); ok {
+		_spec.SetField(exit.FieldMaxConcurrency, field.TypeInt, value)
+		_node.MaxConcurrency = value
+	}
+	if value, ok := _c.mutation.QueueMs(); ok {
+		_spec.SetField(exit.FieldQueueMs, field.TypeInt, value)
+		_node.QueueMs = value
+	}
+	if value, ok := _c.mutation.IdleEvictSec(); ok {
+		_spec.SetField(exit.FieldIdleEvictSec, field.TypeInt, value)
+		_node.IdleEvictSec = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(exit.FieldCreatedAt, field.TypeTime, value)
@@ -1298,6 +1373,60 @@ func (u *ExitUpsert) ClearRenewalCurrency() *ExitUpsert {
 	return u
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *ExitUpsert) SetMaxConcurrency(v int) *ExitUpsert {
+	u.Set(exit.FieldMaxConcurrency, v)
+	return u
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *ExitUpsert) UpdateMaxConcurrency() *ExitUpsert {
+	u.SetExcluded(exit.FieldMaxConcurrency)
+	return u
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *ExitUpsert) AddMaxConcurrency(v int) *ExitUpsert {
+	u.Add(exit.FieldMaxConcurrency, v)
+	return u
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (u *ExitUpsert) SetQueueMs(v int) *ExitUpsert {
+	u.Set(exit.FieldQueueMs, v)
+	return u
+}
+
+// UpdateQueueMs sets the "queue_ms" field to the value that was provided on create.
+func (u *ExitUpsert) UpdateQueueMs() *ExitUpsert {
+	u.SetExcluded(exit.FieldQueueMs)
+	return u
+}
+
+// AddQueueMs adds v to the "queue_ms" field.
+func (u *ExitUpsert) AddQueueMs(v int) *ExitUpsert {
+	u.Add(exit.FieldQueueMs, v)
+	return u
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (u *ExitUpsert) SetIdleEvictSec(v int) *ExitUpsert {
+	u.Set(exit.FieldIdleEvictSec, v)
+	return u
+}
+
+// UpdateIdleEvictSec sets the "idle_evict_sec" field to the value that was provided on create.
+func (u *ExitUpsert) UpdateIdleEvictSec() *ExitUpsert {
+	u.SetExcluded(exit.FieldIdleEvictSec)
+	return u
+}
+
+// AddIdleEvictSec adds v to the "idle_evict_sec" field.
+func (u *ExitUpsert) AddIdleEvictSec(v int) *ExitUpsert {
+	u.Add(exit.FieldIdleEvictSec, v)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -1816,6 +1945,69 @@ func (u *ExitUpsertOne) UpdateRenewalCurrency() *ExitUpsertOne {
 func (u *ExitUpsertOne) ClearRenewalCurrency() *ExitUpsertOne {
 	return u.Update(func(s *ExitUpsert) {
 		s.ClearRenewalCurrency()
+	})
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *ExitUpsertOne) SetMaxConcurrency(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetMaxConcurrency(v)
+	})
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *ExitUpsertOne) AddMaxConcurrency(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddMaxConcurrency(v)
+	})
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdateMaxConcurrency() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateMaxConcurrency()
+	})
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (u *ExitUpsertOne) SetQueueMs(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetQueueMs(v)
+	})
+}
+
+// AddQueueMs adds v to the "queue_ms" field.
+func (u *ExitUpsertOne) AddQueueMs(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddQueueMs(v)
+	})
+}
+
+// UpdateQueueMs sets the "queue_ms" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdateQueueMs() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateQueueMs()
+	})
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (u *ExitUpsertOne) SetIdleEvictSec(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetIdleEvictSec(v)
+	})
+}
+
+// AddIdleEvictSec adds v to the "idle_evict_sec" field.
+func (u *ExitUpsertOne) AddIdleEvictSec(v int) *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddIdleEvictSec(v)
+	})
+}
+
+// UpdateIdleEvictSec sets the "idle_evict_sec" field to the value that was provided on create.
+func (u *ExitUpsertOne) UpdateIdleEvictSec() *ExitUpsertOne {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateIdleEvictSec()
 	})
 }
 
@@ -2503,6 +2695,69 @@ func (u *ExitUpsertBulk) UpdateRenewalCurrency() *ExitUpsertBulk {
 func (u *ExitUpsertBulk) ClearRenewalCurrency() *ExitUpsertBulk {
 	return u.Update(func(s *ExitUpsert) {
 		s.ClearRenewalCurrency()
+	})
+}
+
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (u *ExitUpsertBulk) SetMaxConcurrency(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetMaxConcurrency(v)
+	})
+}
+
+// AddMaxConcurrency adds v to the "max_concurrency" field.
+func (u *ExitUpsertBulk) AddMaxConcurrency(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddMaxConcurrency(v)
+	})
+}
+
+// UpdateMaxConcurrency sets the "max_concurrency" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdateMaxConcurrency() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateMaxConcurrency()
+	})
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (u *ExitUpsertBulk) SetQueueMs(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetQueueMs(v)
+	})
+}
+
+// AddQueueMs adds v to the "queue_ms" field.
+func (u *ExitUpsertBulk) AddQueueMs(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddQueueMs(v)
+	})
+}
+
+// UpdateQueueMs sets the "queue_ms" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdateQueueMs() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateQueueMs()
+	})
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (u *ExitUpsertBulk) SetIdleEvictSec(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.SetIdleEvictSec(v)
+	})
+}
+
+// AddIdleEvictSec adds v to the "idle_evict_sec" field.
+func (u *ExitUpsertBulk) AddIdleEvictSec(v int) *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.AddIdleEvictSec(v)
+	})
+}
+
+// UpdateIdleEvictSec sets the "idle_evict_sec" field to the value that was provided on create.
+func (u *ExitUpsertBulk) UpdateIdleEvictSec() *ExitUpsertBulk {
+	return u.Update(func(s *ExitUpsert) {
+		s.UpdateIdleEvictSec()
 	})
 }
 

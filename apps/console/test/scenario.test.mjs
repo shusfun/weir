@@ -5,13 +5,11 @@ import {
   checklistReadiness,
   countFollowers,
   dedupeAssetBadges,
-  exitPurityRiskBadge,
   formatGlobalScopeLabel,
   formatScenarioBannerProgress,
   isValidDomain,
   normalizeProxyMode,
   parseAndValidateDomains,
-  parseExitPurity,
   planToDraft,
   proxyModeLabel,
   scenarioAdvisorUrl,
@@ -147,6 +145,7 @@ test("planToDraft 与 buildScenarioApplyPayload 处理空数组、null 出口与
     dailyGateIds: [],
     directDomainsText: "",
     directBypass: false,
+    includeCloudflareChallenge: true,
   });
 
   const builtEmpty = buildScenarioApplyPayload({
@@ -155,6 +154,7 @@ test("planToDraft 与 buildScenarioApplyPayload 处理空数组、null 出口与
     dailyGateIds: [],
     directDomainsText: "",
     directBypass: false,
+    includeCloudflareChallenge: true,
   });
   assert.deepEqual(builtEmpty.payload, {
     ai_exit_id: null,
@@ -162,6 +162,7 @@ test("planToDraft 与 buildScenarioApplyPayload 处理空数组、null 出口与
     daily_gate_ids: [],
     direct_domains: [],
     direct_bypass: false,
+    include_cloudflare_challenge: true,
   });
   assert.deepEqual(builtEmpty.invalid, []);
 
@@ -171,6 +172,7 @@ test("planToDraft 与 buildScenarioApplyPayload 处理空数组、null 出口与
     dailyGateIds: [3, 3, Number.NaN],
     directDomainsText: "App.Example.Com\napp.example.com\nbad domain",
     directBypass: true,
+    includeCloudflareChallenge: false,
   });
   assert.deepEqual(builtDirty.payload, {
     ai_exit_id: null,
@@ -178,54 +180,17 @@ test("planToDraft 与 buildScenarioApplyPayload 处理空数组、null 出口与
     daily_gate_ids: [3],
     direct_domains: ["app.example.com"],
     direct_bypass: true,
+    include_cloudflare_challenge: false,
   });
   assert.deepEqual(builtDirty.duplicates, ["app.example.com"]);
   assert.deepEqual(builtDirty.invalid, ["bad domain"]);
 });
 
-test("scenarioRoleLabel 与 parseExitPurity 宽松解析缺失字段", () => {
+test("scenarioRoleLabel 将角色码翻成人话并兜底未知值", () => {
   assert.equal(scenarioRoleLabel("ai_fixed_exit"), "AI 固定落地");
   assert.equal(scenarioRoleLabel("idle_cleanup"), "闲置待清理");
   assert.equal(scenarioRoleLabel(null), "未知角色");
   assert.equal(scenarioRoleLabel("custom_role"), "custom_role");
-
-  const emptyPurity = parseExitPurity(null);
-  assert.equal(emptyPurity.risk, null);
-  assert.equal(emptyPurity.type, null);
-  assert.equal(emptyPurity.googleOk, null);
-  assert.equal(emptyPurity.udpOk, null);
-  assert.equal(emptyPurity.aiOk, null);
-  assert.equal(emptyPurity.measuredAt, null);
-
-  const partialPurity = parseExitPurity({
-    risk: "低风险",
-    type: "",
-    google_ok: true,
-    udp_ok: "yes",
-    ai_ok: false,
-    measured_at: "2026-12-27T05:00:00Z",
-  });
-  assert.equal(partialPurity.risk, "低风险");
-  assert.equal(partialPurity.type, null);
-  assert.equal(partialPurity.googleOk, true);
-  assert.equal(partialPurity.udpOk, null);
-  assert.equal(partialPurity.aiOk, false);
-  assert.equal(partialPurity.measuredAt, "2026-12-27T05:00:00Z");
-});
-
-test("exitPurityRiskBadge 将风险等级映射为 Badge 色调且缺失显示未知", () => {
-  assert.deepEqual(exitPurityRiskBadge("低风险 (12/100)"), { label: "低风险 (12/100)", tone: "ok" });
-  assert.deepEqual(exitPurityRiskBadge("Low risk"), { label: "Low risk", tone: "ok" });
-  assert.deepEqual(exitPurityRiskBadge("中风险 (55/100)"), { label: "中风险 (55/100)", tone: "warn" });
-  assert.deepEqual(exitPurityRiskBadge("Medium"), { label: "Medium", tone: "warn" });
-  assert.deepEqual(exitPurityRiskBadge("高风险 (88/100)"), { label: "高风险 (88/100)", tone: "bad" });
-  assert.deepEqual(exitPurityRiskBadge("HIGH"), { label: "HIGH", tone: "bad" });
-  assert.deepEqual(exitPurityRiskBadge("Critical"), { label: "Critical", tone: "bad" });
-  assert.deepEqual(exitPurityRiskBadge(null), { label: "未知", tone: "neutral" });
-  assert.deepEqual(exitPurityRiskBadge(undefined), { label: "未知", tone: "neutral" });
-  assert.deepEqual(exitPurityRiskBadge(""), { label: "未知", tone: "neutral" });
-  assert.deepEqual(exitPurityRiskBadge("   "), { label: "未知", tone: "neutral" });
-  assert.deepEqual(exitPurityRiskBadge("暂未评估"), { label: "暂未评估", tone: "neutral" });
 });
 
 test("dedupeAssetBadges 去除与角色名重复或冗余的徽标", () => {

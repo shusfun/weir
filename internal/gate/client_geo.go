@@ -779,13 +779,16 @@ func (a *Agent) getClientGeoCoverage() []contracts.ClientGeoCoverage {
 	return append([]contracts.ClientGeoCoverage(nil), a.clientGeoCoverage...)
 }
 
-func (a *Agent) collectSingboxClientGeo(ctx context.Context, cfg contracts.GateConfig, now time.Time) {
+func (a *Agent) collectSingboxClientGeo(ctx context.Context, cfg contracts.GateConfig, round *nativeRound, now time.Time) {
 	plan, ok := cfg.Observers["sing-box"]
 	if !ok || plan.Port <= 0 || len(plan.Secret) < 32 {
 		return
 	}
 	a.initClientGeo()
-	conns, err := readNativeConnections(ctx, plan)
+	if round == nil {
+		round = &nativeRound{}
+	}
+	conns, err := round.connections(ctx, "sing-box", plan)
 	if err != nil {
 		a.setClientGeoCoverage([]contracts.ClientGeoCoverage{{
 			Source: contracts.ClientGeoSourceSingBox,

@@ -1,14 +1,27 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ActionGroup, Badge, BulkBar, Button, Checkbox, CheckboxField, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Form, FormSection, HealthStrip, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, StatusLamp, SwitchField, SwitchGroup, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Badge, BulkBar, Button, Checkbox, CheckboxField, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, HealthStrip, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, StatusLamp, SwitchField, SwitchGroup, useConfirm, useToast } from "@weir/ui";
 import { Activity, Gauge, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem, type RenewalCycle } from "../lib/core";
 import { buildExitPayload, exitInput, exitPinErrorFields, exitSpecConnectionChanged, exitTitle, useExitCatalog } from "../lib/exits";
 import { useFormAction, useRowAction } from "../lib/action";
-import { useConsoleContext } from "../lib/console-context";
+import { field, useConsoleContext } from "../lib/console-context";
+import {
+  ADMISSION_DEFAULTS,
+  admissionDraftFromExit,
+  admissionErrorFields,
+  admissionPayload,
+  connByGate,
+  connSummary,
+  isAdmissionOff,
+  validateAdmission,
+  type AdmissionDraft,
+  type AdmissionKey,
+  type ConnSummaryLabel,
+} from "../lib/exit-conn";
 import { formatAddr, usePrivacy } from "../lib/privacy";
 import { PendingExits } from "../components/pending-exits";
 import { ExitFields, exitErrorFields } from "../components/chain-exit";
@@ -454,6 +467,13 @@ function RelayExitRow({
   );
 }
 
+const CONN_SHORT_LABEL: Record<ConnSummaryLabel, string> = {
+  "活跃 TCP": "活跃",
+  "空闲 TCP": "空闲",
+  UDP: "UDP",
+  "累计回收": "已回收",
+};
+
 function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, checked = false, onToggle, onEdit, onProbe, onConcurrencyProbe, onPurityProbe, onRenew }: { exit: ExitItem; gates: Gate[]; conflict?: string; healthBuckets?: HealthBucket[]; healthFrom?: string; refresh: () => Promise<boolean>; checked?: boolean; onToggle?: (checked: boolean) => void; onEdit: () => void; onProbe: () => void; onConcurrencyProbe: () => void; onPurityProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -468,6 +488,8 @@ function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, c
   const badgeTone = statusTone === "idle" || statusTone === "off" || statusTone === "unknown" ? "neutral" : statusTone;
   const showStateReason = !!exit.object_state && exit.object_state.status !== "ok" && exit.object_state.status !== "disabled" && !!statusReason;
   const probeSummary = latestProbeSummary(exit, gates);
+  const connectionSummary = connSummary(exit.connections);
+  const connectionGates = connByGate(exit.connections);
   const rawAddress = exit.address && exit.port ? `${exit.address.includes(":") ? `[${exit.address.replace(/^\[|\]$/g, "")}]` : exit.address}:${exit.port}` : exit.address;
   const displayAddress = rawAddress ? formatAddr(rawAddress, masked) : undefined;
   const metadata = [exit.label, rawAddress === title ? undefined : displayAddress, exit.udp === "unsupported" ? "仅 TCP" : undefined].filter(Boolean).join(" · ");
@@ -525,6 +547,9 @@ function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, c
           )}
           <strong className="min-w-0 break-words text-body" title={title}>{title}</strong>
           {!exit.enabled ? <Badge variant="soft" tone="neutral">已停用</Badge> : exit.object_state && <Badge variant="status" tone={badgeTone} title={statusReason}>{statusLabel}</Badge>}
+          {exit.kind === "socks5" && typeof exit.max_concurrency === "number" && exit.max_concurrency > 0 && (
+            <Badge variant="soft" tone="info">准入 {exit.max_concurrency} 路</Badge>
+          )}
           <ExitPinBadge exit={exit} />
           <ExpiryBadge status={exit.expiry_status} daysLeft={exit.expiry_days_left} expiresAt={exit.expires_at} expiresDate={exit.expires_date} showActive />
         </div>
@@ -584,6 +609,38 @@ function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, c
         label={`${title} 近 24 小时健康`}
       />
     </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--weir-space-2)] gap-y-[var(--weir-gap-3)] text-meta text-[var(--weir-ink-3)]">
+      <span>连接</span>
+      {connectionSummary.known ? (
+        <span className="min-w-0 break-words font-mono tabular-nums text-[var(--weir-ink-2)]">
+          {connectionSummary.items.map((item, idx) => (
+            <span key={item.label}>
+              {idx > 0 && <span className="mx-1 text-[var(--weir-ink-3)]">·</span>}
+              {CONN_SHORT_LABEL[item.label]} {item.value}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="font-mono tabular-nums text-[var(--weir-ink-3)]">{connectionSummary.text}</span>
+      )}
+    </div>
+    {connectionGates.length > 0 && (
+      <Collapsible title={`各入口连接与配额（${connectionGates.length}）`}>
+        <ul className="grid gap-[var(--weir-gap-5)] text-meta">
+          {connectionGates.map((row) => (
+            <li
+              key={row.gate_id}
+              className="flex min-w-0 flex-wrap items-center gap-x-[var(--weir-space-3)] gap-y-[var(--weir-gap-3)] border-t border-[var(--weir-line-soft)] pt-[var(--weir-gap-5)] first:border-t-0 first:pt-0"
+            >
+              <ObjectLink to={{ type: "gate", id: row.gate_id, name: row.gate_name || `VPS #${row.gate_id}` }} className="min-w-[10em] max-w-full" />
+              <span className="min-w-0 break-words font-mono tabular-nums text-[var(--weir-ink-2)]">
+                活跃 {row.active_tcp} · 空闲 {row.idle_tcp} · UDP {row.udp} · 已回收 {row.reaped_total} · 配额 {row.quota}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Collapsible>
+    )}
     {referenceCount > 0 && <Collapsible title={`被 ${referenceCount} 个对象引用 · 删除时一并删除`}>
       <div className="flex flex-wrap gap-[var(--weir-space-2)]">
         {exit.references.map((ref) => <Badge key={`${ref.type}:${ref.id}`} variant="soft" tone="neutral" className="max-w-full">
@@ -639,6 +696,11 @@ function ExitEditor({
   const [renewalCurrency, setRenewalCurrency] = useState((old?.renewal_currency ?? "").toUpperCase());
   const [renewOpen, setRenewOpen] = useState(false);
   const [applications, setApplications] = useState<ExitItem["applications"]>();
+  const [admission, setAdmission] = useState<AdmissionDraft>(() => admissionDraftFromExit(old));
+  const [admissionOpen, setAdmissionOpen] = useState(false);
+  const [admissionErrors, setAdmissionErrors] = useState<Partial<Record<AdmissionKey, string>>>({});
+  const isSocks5 = spec.kind === "socks5";
+  const admissionOff = isAdmissionOff(admission.max_concurrency);
   const supportsPin = spec.kind !== "blackhole" && spec.kind !== "freedom";
   const supportsExpiry = isRenewableExit(spec.kind);
   const canRenewHere = Boolean(baselineOld && isRenewableExit(baselineOld.kind));
@@ -658,9 +720,12 @@ function ExitEditor({
   };
   const save = useFormAction(async (track) => {
     if (affectsReferences && !await confirm({ title: "确认修改共享落地代理？", description: "以下对象都会受影响：" + baselineOld!.references.map(r => r.name).join("、"), confirmText: "保存并影响全部引用" })) return false;
+    const nextSpec: ExitSpec = isSocks5
+      ? { ...spec, ...admissionPayload(spec.kind, admission, baselineOld) }
+      : spec;
     const payload = buildExitPayload({
       old: baselineOld,
-      spec,
+      spec: nextSpec,
       enabled,
       supportsPin,
       pinMode,
@@ -676,6 +741,7 @@ function ExitEditor({
     onDetach: close,
     fields: {
       ...exitErrorFields(spec.kind),
+      ...admissionErrorFields,
       invalid_remark: "remark",
       exit_gate_rejected: "kind",
       ...exitPinErrorFields,
@@ -693,14 +759,54 @@ function ExitEditor({
       if (err instanceof ApiError && err.code === "exit_pin_confirm_offline") {
         setNeedsOfflineConfirm(true);
       }
+      if (err instanceof ApiError && err.code in admissionErrorFields) {
+        setAdmissionOpen(true);
+      }
     },
     onSuccess: (r) => {
       if (r && typeof r === "object" && "applications" in r) setApplications((r as ExitItem).applications);
       if (r !== false && !(r as ExitItem | undefined)?.applications?.some(item => item.status !== "applied")) saved();
     },
   });
-  useConsoleContext({ dialog: { title: baselineOld ? "编辑落地代理" : "添加落地代理" } });
+  const formErrors = useMemo(
+    () => (Object.keys(admissionErrors).length > 0 ? { ...admissionErrors, ...save.errors } : save.errors),
+    [admissionErrors, save.errors],
+  );
+  const updateAdmission = (key: AdmissionKey, value: string) => {
+    setAdmission((prev) => ({ ...prev, [key]: value }));
+    setAdmissionErrors((prev) => {
+      if (!(key in prev) && !(key === "max_concurrency" && isAdmissionOff(value))) return prev;
+      const next = { ...prev };
+      delete next[key];
+      if (key === "max_concurrency" && isAdmissionOff(value)) {
+        delete next.queue_ms;
+        delete next.idle_evict_sec;
+      }
+      return next;
+    });
+  };
+  useConsoleContext({
+    dialog: { title: baselineOld ? "编辑落地代理" : "添加落地代理" },
+    form: isSocks5
+      ? [
+          field("max_concurrency", "最大并发（0 = 关闭）", admission.max_concurrency),
+          field("queue_ms", "排队等待上限（毫秒）", admissionOff ? ADMISSION_DEFAULTS.queue_ms : admission.queue_ms),
+          field("idle_evict_sec", "空闲回收（秒）", admissionOff ? ADMISSION_DEFAULTS.idle_evict_sec : admission.idle_evict_sec),
+        ]
+      : undefined,
+  });
   const handleSubmit = (formEl: HTMLFormElement) => {
+    if (isSocks5) {
+      const localAdmErrors = validateAdmission(admission);
+      setAdmissionErrors(localAdmErrors);
+      if (Object.keys(localAdmErrors).length > 0) {
+        setAdmissionOpen(true);
+        requestAnimationFrame(() => formEl.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+        return;
+      }
+    } else if (Object.keys(admissionErrors).length > 0) {
+      setAdmissionErrors({});
+    }
     if (supportsExpiry) {
       const localErrors = validateAssetFields(assetDraft);
       if (Object.keys(localErrors).length > 0) {
@@ -710,7 +816,49 @@ function ExitEditor({
     }
     void save.submit();
   };
-  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{baselineOld ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期、服务商或财务字段不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription>{baselineOld && <ObjectContext type="exit" objectKey={baselineOld.id} compact />}<Form busy={save.busy} errors={save.errors} onSubmit={e => handleSubmit(e.currentTarget)}><ExitFields savedSecrets={baselineOld?.kind === spec.kind ? { password: baselineOld.has_password, link: baselineOld.has_link } : undefined} admin={!baselineOld?.owner_user_id} sourcePath={baselineOld?.owner_user_id ? `/admin/users/${baselineOld.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={setSpec} nodes={nodes} nodesLoading={nodesLoading} nodesError={nodesError} onRetryNodes={onRetryNodes} nodeHint="需要另一台 VPS 的节点" />{baselineOld && <ExitCredentials exit={baselineOld} />}
+  return <Dialog open onOpenChange={o => !o && !save.busy && close()}><DialogContent size="lg"><DialogTitle>{baselineOld ? "编辑落地代理" : "添加落地代理"}</DialogTitle><DialogDescription>保存可供节点与链式线路复用的连接资料；仅改到期、服务商或财务字段不会重测或重载，已被引用时修改线路须验证通过后才替换。</DialogDescription>{baselineOld && <ObjectContext type="exit" objectKey={baselineOld.id} compact />}<Form busy={save.busy} errors={formErrors} onSubmit={e => handleSubmit(e.currentTarget)}><ExitFields savedSecrets={baselineOld?.kind === spec.kind ? { password: baselineOld.has_password, link: baselineOld.has_link } : undefined} admin={!baselineOld?.owner_user_id} sourcePath={baselineOld?.owner_user_id ? `/admin/users/${baselineOld.owner_user_id}/chain-sources` : "/admin/chain-sources"} value={spec} onChange={(next) => { setSpec(next); if (next.kind !== "socks5" && Object.keys(admissionErrors).length > 0) setAdmissionErrors({}); }} nodes={nodes} nodesLoading={nodesLoading} nodesError={nodesError} onRetryNodes={onRetryNodes} nodeHint="需要另一台 VPS 的节点" />
+    {isSocks5 && (
+      <Collapsible
+        variant="section"
+        title="并发准入（进阶）"
+        summary={admissionOff ? "已关闭" : validateAdmission(admission).max_concurrency ? "待修正" : `上限 ${admission.max_concurrency} 路`}
+        open={admissionOpen}
+        onOpenChange={setAdmissionOpen}
+      >
+        <div className="grid min-w-0 gap-[var(--weir-gap-9)]">
+          <FormGrid cols={3}>
+            <Field name="max_concurrency" label="最大并发（0 = 关闭）" hint="范围 0–512，默认 0（关闭）">
+              <Input
+                inputMode="numeric"
+                value={admission.max_concurrency}
+                disabled={save.busy}
+                onChange={(e) => updateAdmission("max_concurrency", e.target.value)}
+              />
+            </Field>
+            <Field name="queue_ms" label="排队等待上限（毫秒）" hint="范围 100–2500，默认 1500">
+              <Input
+                inputMode="numeric"
+                value={admissionOff ? String(ADMISSION_DEFAULTS.queue_ms) : admission.queue_ms}
+                disabled={save.busy || admissionOff}
+                onChange={(e) => updateAdmission("queue_ms", e.target.value)}
+              />
+            </Field>
+            <Field name="idle_evict_sec" label="空闲回收（秒）" hint="范围 30–3600，默认 120">
+              <Input
+                inputMode="numeric"
+                value={admissionOff ? String(ADMISSION_DEFAULTS.idle_evict_sec) : admission.idle_evict_sec}
+                disabled={save.busy || admissionOff}
+                onChange={(e) => updateAdmission("idle_evict_sec", e.target.value)}
+              />
+            </Field>
+          </FormGrid>
+          <p className="text-meta text-[var(--weir-ink-3)]">
+            超过上限时先回收最久空闲连接，否则排队，超时快速断开；住宅代理 10–20 并发硬上限约可稳定服务 5 人。
+          </p>
+        </div>
+      </Collapsible>
+    )}
+    {baselineOld && <ExitCredentials exit={baselineOld} />}
     {supportsPin && (
       <FormSection title="单源入口锁定">
         <ExitPinFields

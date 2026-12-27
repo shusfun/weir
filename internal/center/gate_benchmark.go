@@ -203,6 +203,7 @@ func (s *Server) probeExitPurity(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	ctx = withAIProbe(ctx)
 	probe, err := s.verifyExitOnGate(ctx, g, e.ID, e.OwnerUserID, spec, true, true, "")
 	if err != nil {
 		if errors.Is(err, errGateOffline) {
@@ -221,15 +222,34 @@ func (s *Server) probeExitPurity(c *gin.Context) {
 			typ, risk = classifyIPType(loc.ASN, loc.Org, known)
 		}
 	}
+	aiStatus := func(provider string) string {
+		if probe == nil {
+			return contracts.AIProbeUnknown
+		}
+		st := probe.AI[provider]
+		if !contracts.ValidAIProbeStatus(st) {
+			return contracts.AIProbeUnknown
+		}
+		return st
+	}
+	openaiStatus := aiStatus(contracts.AIProviderOpenAI)
+	claudeStatus := aiStatus(contracts.AIProviderAnthropic)
+	googleStatus := aiStatus(contracts.AIProviderGoogle)
 	purity := contracts.ExitPurity{
-		OK:         probe != nil && probe.OK,
-		ExitID:     e.ID,
-		MeasuredAt: time.Now().UTC(),
-		Risk:       risk,
-		Type:       typ,
-		// 出口实测只请求中心自己的 /api/v1/ip，且 Gate 侧把非 2xx 当失败；AI 端点通常回 401/405，
-		// 所以这里测不出 AI 连通，三项保持 nil（未知），不能拿出口实测成功顶替。
-		Errors: []string{"AI 连通探测未执行：当前出口探测链路不支持自定义目标 URL 与 401/405 状态码"},
+		OK:           probe != nil && probe.OK,
+		ExitID:       e.ID,
+		MeasuredAt:   time.Now().UTC(),
+		Risk:         risk,
+		Type:         typ,
+		OpenAIStatus: openaiStatus,
+		OpenAIOK:     contracts.AIProbeOK(openaiStatus),
+		ClaudeStatus: claudeStatus,
+		ClaudeOK:     contracts.AIProbeOK(claudeStatus),
+		GoogleStatus: googleStatus,
+		GoogleOK:     contracts.AIProbeOK(googleStatus),
+	}
+	if openaiStatus == contracts.AIProbeUnknown && claudeStatus == contracts.AIProbeUnknown && googleStatus == contracts.AIProbeUnknown {
+		purity.Errors = []string{"VPS 未返回 AI 连通结果，可能需要升级 Gate"}
 	}
 	if probe != nil {
 		purity.UDPOK = probe.UDP

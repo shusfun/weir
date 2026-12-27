@@ -490,6 +490,69 @@ func (_u *ExitUpdate) ClearRenewalCurrency() *ExitUpdate {
 	return _u
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_u *ExitUpdate) SetMaxConcurrency(v int) *ExitUpdate {
+	_u.mutation.ResetMaxConcurrency()
+	_u.mutation.SetMaxConcurrency(v)
+	return _u
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableMaxConcurrency(v *int) *ExitUpdate {
+	if v != nil {
+		_u.SetMaxConcurrency(*v)
+	}
+	return _u
+}
+
+// AddMaxConcurrency adds value to the "max_concurrency" field.
+func (_u *ExitUpdate) AddMaxConcurrency(v int) *ExitUpdate {
+	_u.mutation.AddMaxConcurrency(v)
+	return _u
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (_u *ExitUpdate) SetQueueMs(v int) *ExitUpdate {
+	_u.mutation.ResetQueueMs()
+	_u.mutation.SetQueueMs(v)
+	return _u
+}
+
+// SetNillableQueueMs sets the "queue_ms" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableQueueMs(v *int) *ExitUpdate {
+	if v != nil {
+		_u.SetQueueMs(*v)
+	}
+	return _u
+}
+
+// AddQueueMs adds value to the "queue_ms" field.
+func (_u *ExitUpdate) AddQueueMs(v int) *ExitUpdate {
+	_u.mutation.AddQueueMs(v)
+	return _u
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (_u *ExitUpdate) SetIdleEvictSec(v int) *ExitUpdate {
+	_u.mutation.ResetIdleEvictSec()
+	_u.mutation.SetIdleEvictSec(v)
+	return _u
+}
+
+// SetNillableIdleEvictSec sets the "idle_evict_sec" field if the given value is not nil.
+func (_u *ExitUpdate) SetNillableIdleEvictSec(v *int) *ExitUpdate {
+	if v != nil {
+		_u.SetIdleEvictSec(*v)
+	}
+	return _u
+}
+
+// AddIdleEvictSec adds value to the "idle_evict_sec" field.
+func (_u *ExitUpdate) AddIdleEvictSec(v int) *ExitUpdate {
+	_u.mutation.AddIdleEvictSec(v)
+	return _u
+}
+
 // AddNodeIDs adds the "nodes" edge to the Node entity by IDs.
 func (_u *ExitUpdate) AddNodeIDs(ids ...int) *ExitUpdate {
 	_u.mutation.AddNodeIDs(ids...)
@@ -882,6 +945,24 @@ func (_u *ExitUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.RenewalCurrencyCleared() {
 		_spec.ClearField(exit.FieldRenewalCurrency, field.TypeString)
+	}
+	if value, ok := _u.mutation.MaxConcurrency(); ok {
+		_spec.SetField(exit.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedMaxConcurrency(); ok {
+		_spec.AddField(exit.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.QueueMs(); ok {
+		_spec.SetField(exit.FieldQueueMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedQueueMs(); ok {
+		_spec.AddField(exit.FieldQueueMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.IdleEvictSec(); ok {
+		_spec.SetField(exit.FieldIdleEvictSec, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedIdleEvictSec(); ok {
+		_spec.AddField(exit.FieldIdleEvictSec, field.TypeInt, value)
 	}
 	if _u.mutation.NodesCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1542,6 +1623,69 @@ func (_u *ExitUpdateOne) ClearRenewalCurrency() *ExitUpdateOne {
 	return _u
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (_u *ExitUpdateOne) SetMaxConcurrency(v int) *ExitUpdateOne {
+	_u.mutation.ResetMaxConcurrency()
+	_u.mutation.SetMaxConcurrency(v)
+	return _u
+}
+
+// SetNillableMaxConcurrency sets the "max_concurrency" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableMaxConcurrency(v *int) *ExitUpdateOne {
+	if v != nil {
+		_u.SetMaxConcurrency(*v)
+	}
+	return _u
+}
+
+// AddMaxConcurrency adds value to the "max_concurrency" field.
+func (_u *ExitUpdateOne) AddMaxConcurrency(v int) *ExitUpdateOne {
+	_u.mutation.AddMaxConcurrency(v)
+	return _u
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (_u *ExitUpdateOne) SetQueueMs(v int) *ExitUpdateOne {
+	_u.mutation.ResetQueueMs()
+	_u.mutation.SetQueueMs(v)
+	return _u
+}
+
+// SetNillableQueueMs sets the "queue_ms" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableQueueMs(v *int) *ExitUpdateOne {
+	if v != nil {
+		_u.SetQueueMs(*v)
+	}
+	return _u
+}
+
+// AddQueueMs adds value to the "queue_ms" field.
+func (_u *ExitUpdateOne) AddQueueMs(v int) *ExitUpdateOne {
+	_u.mutation.AddQueueMs(v)
+	return _u
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (_u *ExitUpdateOne) SetIdleEvictSec(v int) *ExitUpdateOne {
+	_u.mutation.ResetIdleEvictSec()
+	_u.mutation.SetIdleEvictSec(v)
+	return _u
+}
+
+// SetNillableIdleEvictSec sets the "idle_evict_sec" field if the given value is not nil.
+func (_u *ExitUpdateOne) SetNillableIdleEvictSec(v *int) *ExitUpdateOne {
+	if v != nil {
+		_u.SetIdleEvictSec(*v)
+	}
+	return _u
+}
+
+// AddIdleEvictSec adds value to the "idle_evict_sec" field.
+func (_u *ExitUpdateOne) AddIdleEvictSec(v int) *ExitUpdateOne {
+	_u.mutation.AddIdleEvictSec(v)
+	return _u
+}
+
 // AddNodeIDs adds the "nodes" edge to the Node entity by IDs.
 func (_u *ExitUpdateOne) AddNodeIDs(ids ...int) *ExitUpdateOne {
 	_u.mutation.AddNodeIDs(ids...)
@@ -1964,6 +2108,24 @@ func (_u *ExitUpdateOne) sqlSave(ctx context.Context) (_node *Exit, err error) {
 	}
 	if _u.mutation.RenewalCurrencyCleared() {
 		_spec.ClearField(exit.FieldRenewalCurrency, field.TypeString)
+	}
+	if value, ok := _u.mutation.MaxConcurrency(); ok {
+		_spec.SetField(exit.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedMaxConcurrency(); ok {
+		_spec.AddField(exit.FieldMaxConcurrency, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.QueueMs(); ok {
+		_spec.SetField(exit.FieldQueueMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedQueueMs(); ok {
+		_spec.AddField(exit.FieldQueueMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.IdleEvictSec(); ok {
+		_spec.SetField(exit.FieldIdleEvictSec, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedIdleEvictSec(); ok {
+		_spec.AddField(exit.FieldIdleEvictSec, field.TypeInt, value)
 	}
 	if _u.mutation.NodesCleared() {
 		edge := &sqlgraph.EdgeSpec{

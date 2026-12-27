@@ -25,7 +25,7 @@ func proxyGroupPath(_ context.Context, _ *Server, args map[string]any) (gin.Para
 }
 func proxyGroupBody(args map[string]any) map[string]any {
 	body := map[string]any{}
-	for _, k := range []string{"name", "revision", "kind", "tolerance_ms", "interval_seconds"} {
+	for _, k := range []string{"name", "revision", "kind", "tolerance_ms", "interval_seconds", "selector"} {
 		if v, ok := args[k]; ok {
 			body[k] = v
 		}
@@ -37,7 +37,9 @@ func proxyGroupBody(args map[string]any) map[string]any {
 				members = append(members, m)
 			}
 		}
-		body["members"] = members
+		if body["selector"] == nil || len(members) > 0 {
+			body["members"] = members
+		}
 	}
 	return body
 }
@@ -48,7 +50,12 @@ func loadProxyGroup(ctx context.Context, s *Server, args map[string]any) (map[st
 	}
 	for _, g := range loadPolicy(u).Groups {
 		if g.ID == numberOf(args["group_id"]) {
-			return map[string]any{"name": g.Name, "revision": loadPolicy(u).Revision, "kind": g.Kind, "members": strings.Join(g.Members, ","), "tolerance_ms": g.ToleranceMS, "interval_seconds": g.IntervalSeconds}, nil
+			out := map[string]any{"name": g.Name, "revision": loadPolicy(u).Revision, "kind": g.Kind, "members": strings.Join(g.Members, ","), "tolerance_ms": g.ToleranceMS, "interval_seconds": g.IntervalSeconds}
+			if g.Selector != nil {
+				out["members"] = ""
+				out["selector"] = g.Selector
+			}
+			return out, nil
 		}
 	}
 	return nil, errors.New("分组不存在")

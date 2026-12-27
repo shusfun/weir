@@ -60,13 +60,14 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 		report.ExcludedNodes = append(report.ExcludedNodes, plan.ExcludedNodes...)
 	}
 	filtered := FilterPlanForCompatibility(plan, &report)
-	if filtered != nil && target != "" && target != "base64" && !slices.ContainsFunc(items, func(item Item) bool { return item.Direct }) {
+	if filtered != nil && target != "" && target != "base64" && !slices.ContainsFunc(items, func(item Item) bool { return item.Direct && item.Auto }) {
+		report.Warnings = append(report.Warnings, RuleImpact{ID: "auto", Name: GroupAuto, Reason: AutoPoolEmptyReason})
 		rejectAuto := func(rules []Rule) []Rule {
 			out := make([]Rule, 0, len(rules))
 			for _, rule := range rules {
 				if rule.Target == "auto" {
 					name := ruleRuleName(rule)
-					report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: "当前没有可用的直连节点，已改为拒绝连接"})
+					report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: AutoPoolEmptyReason})
 					rule.Target = "reject"
 				}
 				out = append(out, rule)

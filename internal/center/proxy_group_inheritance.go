@@ -224,7 +224,11 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 	var activeInherited []inheritedGroupRules
 	for _, source := range sourceVersions {
 		group := source.Snapshot
-		if len(group.Members) < minimum || len(policy.Groups) >= contracts.MaxProxyGroups || groupNameTaken(policy.Groups, group.Name) {
+		if group.Selector != nil {
+			copied := *group.Selector
+			group.Selector = &copied
+		}
+		if (group.Selector == nil && len(group.Members) < minimum) || len(policy.Groups) >= contracts.MaxProxyGroups || groupNameTaken(policy.Groups, group.Name) {
 			continue
 		}
 		index := slices.IndexFunc(policy.GroupInheritance, func(binding contracts.ProxyGroupInheritance) bool {
@@ -386,8 +390,16 @@ func sameCustomEntry(left, right contracts.CustomEntry) bool {
 		left.Notice == right.Notice && sameInheritedRef(left.Inherited, right.Inherited)
 }
 
+func sameGroupSelector(left, right *contracts.ProxyGroupSelector) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
 func sameProxyGroup(left, right contracts.ProxyGroup) bool {
 	return left.ID == right.ID && left.Name == right.Name && left.Kind == right.Kind &&
+		sameGroupSelector(left.Selector, right.Selector) &&
 		left.IntervalSeconds == right.IntervalSeconds && left.ToleranceMS == right.ToleranceMS &&
 		slices.Equal(left.Members, right.Members) && slices.Equal(left.Rules, right.Rules)
 }
@@ -418,6 +430,9 @@ func (s *Server) activeGroupVersionsFor(ctx context.Context, ownerID int, accoun
 		allowed["node:"+itoa(id)] = true
 	}
 	for _, version := range versions {
+		if version.Snapshot.Selector != nil {
+			continue
+		}
 		version.Snapshot.Members = slices.DeleteFunc(version.Snapshot.Members, func(ref string) bool { return !allowed[ref] })
 	}
 	return versions, nil
@@ -431,9 +446,15 @@ func inheritedGroupMinMembers(account *ent.User) int {
 }
 
 func groupInheritanceMinimums(account *ent.User, policy contracts.ProxyPolicy) map[int]int {
+	selectors := make(map[int]bool, len(policy.Groups))
+	for _, g := range policy.Groups {
+		if g.Selector != nil {
+			selectors[g.ID] = true
+		}
+	}
 	minimums := make(map[int]int, len(policy.GroupInheritance))
 	for _, binding := range policy.GroupInheritance {
-		if binding.State == "" {
+		if binding.State == "" && !selectors[binding.LocalID] {
 			minimums[binding.LocalID] = inheritedGroupMinMembers(account)
 		}
 	}

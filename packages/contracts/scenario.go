@@ -132,6 +132,10 @@ type ExitPurity struct {
 	OpenAIOK   *bool     `json:"openai_ok"`
 	ClaudeOK   *bool     `json:"claude_ok"`
 	Errors     []string  `json:"errors,omitempty"`
+	// *Status 是三家 AI 固定端点的实测分类（AIProbe* 枚举），*OK 由 AIProbeOK 从它映射。
+	GoogleStatus string `json:"google_status,omitempty"`
+	OpenAIStatus string `json:"openai_status,omitempty"`
+	ClaudeStatus string `json:"claude_status,omitempty"`
 }
 
 const (
@@ -218,14 +222,15 @@ type ScenarioAdvice struct {
 }
 
 type ScenarioPlan struct {
-	AIExitID        *int     `json:"ai_exit_id"`
-	AIExitName      string   `json:"ai_exit_name"`
-	AIEntryGateIDs  []int    `json:"ai_entry_gate_ids"`
-	DailyGateIDs    []int    `json:"daily_gate_ids"`
-	ExcludedGateIDs []int    `json:"excluded_gate_ids"`
-	DirectDomains   []string `json:"direct_domains"`
-	SummaryLines    []string `json:"summary_lines"`
-	ChangesPreview  []string `json:"changes_preview"`
+	AIExitID                   *int     `json:"ai_exit_id"`
+	AIExitName                 string   `json:"ai_exit_name"`
+	AIEntryGateIDs             []int    `json:"ai_entry_gate_ids"`
+	DailyGateIDs               []int    `json:"daily_gate_ids"`
+	ExcludedGateIDs            []int    `json:"excluded_gate_ids"`
+	DirectDomains              []string `json:"direct_domains"`
+	IncludeCloudflareChallenge bool     `json:"include_cloudflare_challenge"`
+	SummaryLines               []string `json:"summary_lines"`
+	ChangesPreview             []string `json:"changes_preview"`
 }
 
 type ScenarioAdvisor struct {
@@ -241,11 +246,12 @@ type ScenarioAdvisor struct {
 }
 
 type ScenarioApplyRequest struct {
-	AIExitID       *int     `json:"ai_exit_id"`
-	AIEntryGateIDs []int    `json:"ai_entry_gate_ids"`
-	DailyGateIDs   []int    `json:"daily_gate_ids"`
-	DirectDomains  []string `json:"direct_domains"`
-	DirectBypass   *bool    `json:"direct_bypass,omitempty"`
+	AIExitID                   *int     `json:"ai_exit_id"`
+	AIEntryGateIDs             []int    `json:"ai_entry_gate_ids"`
+	DailyGateIDs               []int    `json:"daily_gate_ids"`
+	DirectDomains              []string `json:"direct_domains"`
+	DirectBypass               *bool    `json:"direct_bypass,omitempty"`
+	IncludeCloudflareChallenge *bool    `json:"include_cloudflare_challenge,omitempty"` // nil 视为 true
 }
 
 type ScenarioApplyResult struct {
@@ -253,8 +259,8 @@ type ScenarioApplyResult struct {
 	AppliedChanges []string `json:"applied_changes"`
 }
 
-// 一键场景编排生成的两个标准分组名。
+// 一键场景编排标准分组名；LegacyScenarioAIGroupName 仅用于定向迁移识别旧组。
 const (
-	ScenarioAIGroupName    = "AI 极速"
-	ScenarioDailyGroupName = "高速直连"
+	ScenarioAIGroupName       = "AI 专线"
+	LegacyScenarioAIGroupName = "AI 极速"
 )

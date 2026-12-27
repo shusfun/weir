@@ -158,6 +158,9 @@ type Server struct {
 
 	hooks   serverHooks
 	acmeDir atomic.Pointer[func(NodeCertSettings) string]
+
+	// exitConns 吸收心跳里的出口连接直方图（exit_conn_obs.go）。
+	exitConns exitConnObserver
 }
 
 func New(c Config, path string, assets fs.FS) (*Server, error) {
@@ -184,6 +187,10 @@ func NewWait(ctx context.Context, c Config, path string, assets fs.FS) (*Server,
 			return nil, err
 		}
 		if err := s.migrateGroupInterval300(ctx); err != nil {
+			s.Store.Close()
+			return nil, err
+		}
+		if err := s.migrateScenarioV2Groups(ctx); err != nil {
 			s.Store.Close()
 			return nil, err
 		}
@@ -558,6 +565,8 @@ func (s *Server) maintenance(ctx context.Context) {
 				note("prune-samples", s.PruneSamples(ctx, now))
 				note("rollout-timeout", s.CheckRolloutTimeouts(ctx, now))
 				note("migrate-group-interval-300", s.migrateGroupInterval300(ctx))
+				note("migrate-scenario-v2-groups", s.migrateScenarioV2Groups(ctx))
+				note("exit-shaper-rebalance", s.rebalanceExitShaperQuotas(ctx, now))
 				s.dropLegacyAIProvider(ctx)
 				return nil
 			})

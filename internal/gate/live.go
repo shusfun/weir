@@ -78,7 +78,7 @@ func (a *Agent) liveOnce(ctx context.Context) error {
 	if !a.isScout() {
 		geoDB := a.ensureGeoDB()
 		if _, ok := cfg.Observers["sing-box"]; ok {
-			a.collectSingboxClientGeo(ctx, cfg, now)
+			a.collectSingboxClientGeo(ctx, cfg, nil, now)
 		}
 		if cfg.Ports.XrayStats > 0 {
 			cov := a.xrayGeo.collect(ctx, cfg, pid, geoDB, a.clientGeoLive, a.clientGeoBatch, true, now, a.getStatsClient)

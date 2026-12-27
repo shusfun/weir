@@ -38,6 +38,10 @@ func (Exit) Fields() []ent.Field {
 		field.String("renewal_cycle").Optional().Default("").MaxLen(20),
 		field.Int64("renewal_amount_minor").Optional().Nillable(),
 		field.String("renewal_currency").Optional().Default("").MaxLen(8),
+		// max_concurrency > 0 时，引用它的 Gate 经回环准入器连这个 SOCKS5 出口：超上限先驱逐空闲 TCP，再排队 queue_ms。
+		field.Int("max_concurrency").Default(0),
+		field.Int("queue_ms").Default(1500),
+		field.Int("idle_evict_sec").Default(120),
 		field.Time("created_at").Default(time.Now).Immutable(),
 	}
 }

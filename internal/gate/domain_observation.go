@@ -30,7 +30,11 @@ type nativeConnection struct {
 	Start    string `json:"start"`
 	Upload   int64  `json:"upload"`
 	Download int64  `json:"download"`
+	// Chains is the outbound path with the final outbound first (sing-box
+	// reverses its recorded chain before encoding).
+	Chains   []string `json:"chains"`
 	Metadata struct {
+		Network       string `json:"network"`
 		Host          string `json:"host"`
 		DestinationIP string `json:"destinationIP"`
 		SourceIP      string `json:"sourceIP"`
@@ -38,6 +42,29 @@ type nativeConnection struct {
 		InboundUser   string `json:"inboundUser"`
 		Type          string `json:"type"`
 	} `json:"metadata"`
+}
+
+// nativeRound shares one native connection snapshot per engine across every
+// consumer of a meter round (domains, client geo, connection reaper).
+type nativeRound struct {
+	read map[string]nativeRead
+}
+
+type nativeRead struct {
+	connections []nativeConnection
+	err         error
+}
+
+func (r *nativeRound) connections(ctx context.Context, engine string, plan contracts.ConnectionObserver) ([]nativeConnection, error) {
+	if got, ok := r.read[engine]; ok {
+		return got.connections, got.err
+	}
+	connections, err := readNativeConnections(ctx, plan)
+	if r.read == nil {
+		r.read = map[string]nativeRead{}
+	}
+	r.read[engine] = nativeRead{connections, err}
+	return connections, err
 }
 
 type connectionBaseline struct {
@@ -304,7 +331,10 @@ func (d *domainCollector) absorb(st *State, cfg contracts.GateConfig, engine str
 	st.DomainCoverage[engine] = contracts.DomainCoverage{Engine: engine, Status: "partial", Reason: reason, ObservedAt: now}
 }
 
-func (a *Agent) collectDomains(ctx context.Context, cfg contracts.GateConfig) {
+func (a *Agent) collectDomains(ctx context.Context, cfg contracts.GateConfig, round *nativeRound) {
+	if round == nil {
+		round = &nativeRound{}
+	}
 	for engine := range a.st.DomainCoverage {
 		if _, ok := cfg.Observers[engine]; !ok {
 			delete(a.st.DomainCoverage, engine)
@@ -361,7 +391,7 @@ func (a *Agent) collectDomains(ctx context.Context, cfg contracts.GateConfig) {
 			err = errors.New("country_data_unavailable")
 		} else {
 			var connections []nativeConnection
-			connections, err = readNativeConnections(ctx, plan)
+			connections, err = round.connections(ctx, engine, plan)
 			if err == nil {
 				a.domains.absorb(&a.st, cfg, engine, plan, connections, now)
 			}

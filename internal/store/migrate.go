@@ -20,7 +20,7 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const schemaVersion = "2026122701"
+const schemaVersion = "2026122702"
 
 //go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go raw_edge_upgrade.go raw_edge_salt.go raw_release_query_cleanup.go
 var schemaInputs embed.FS

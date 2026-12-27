@@ -60,6 +60,11 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 		opt.Now = time.Now()
 	}
 	out := Output{Args: map[string]KernelArgs{}}
+	upstreams := shaperUpstreams(cfg)
+	cfg, err := applyExitShapers(cfg)
+	if err != nil {
+		return out, err
+	}
 	origCfg := cfg
 	cfg, groups, err := expandGroups(cfg)
 	if err != nil {
@@ -131,6 +136,9 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 			return out, errors.New("native observer port conflict")
 		}
 		ports[o.Port] = true
+	}
+	if err = checkShaperPorts(cfg.ExitShapers, ports, cfg.Ports.XrayStats, cfg.Ports.SingboxStats); err != nil {
+		return out, err
 	}
 	for _, k := range []struct {
 		name string
@@ -289,6 +297,9 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 		}
 		body = rejectUDP(body, kernel, reject)
 		body = selectGroupUDP(body, kernel, groups)
+		if err = enforceExitShapers(kernel, body, shapedKernelTags(kernel, kernelCfg), upstreams); err != nil {
+			return out, fmt.Errorf("%s 配置未经建连准入器：%w", kernel, err)
+		}
 		if kernel == "xray" {
 			out.Xray = body
 		} else {
@@ -300,6 +311,9 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 	out.Mihomo, args, err = renderMihomoBridges(cfg, bridges, opt)
 	if err != nil {
 		return out, err
+	}
+	if err = enforceExitShapers("mihomo", out.Mihomo, nil, upstreams); err != nil {
+		return out, fmt.Errorf("mihomo 配置未经建连准入器：%w", err)
 	}
 	if len(out.Mihomo) > 0 {
 		out.Args["mihomo"] = args

@@ -30,26 +30,40 @@ import {
 } from "@weir/ui";
 import { Gauge } from "lucide-react";
 import { api, ApiError } from "../api";
-import { useConsoleContext } from "../lib/console-context";
+import { field, useConsoleContext } from "../lib/console-context";
 import type { Gate } from "../lib/core";
 import type { Job } from "../lib/jobs";
 import { date } from "../lib/models";
 import { formatDisplayIP, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { useQuery } from "../lib/query";
 import {
+  DEFAULT_THROUGHPUT_CONNS,
+  DEFAULT_THROUGHPUT_MIB,
+  MAX_THROUGHPUT_CONNS,
+  MAX_THROUGHPUT_MIB,
+  MIN_THROUGHPUT_CONNS,
+  MIN_THROUGHPUT_MIB,
   adminStepPresets,
+  buildConcurrencyProbeRequest,
+  byteBudgetText,
   concurrencyStatusMeta,
   extractConcurrencyResult,
   formatConcurrencyProbeError,
   formatErrorBreakdown,
+  formatExecutionLocation,
   formatLatencyMs,
   formatMaxStableConcurrency,
+  formatPeakRate,
   formatStopReason,
   formatSuccessRate,
-  payloadOptions,
+  probeStageOptions,
+  stageCopy,
+  throughputSummary,
   userStepPresets,
-  type ConcurrencyProbeRequest,
+  validateThroughputParams,
   type ConcurrencyProbeResult,
+  type ProbeLocationMode,
+  type ProbeStage,
   type StepPresetKey,
 } from "../lib/concurrency-probe";
 import { formatByteRate } from "../lib/format-rate";
@@ -60,9 +74,10 @@ export interface ConcurrencyProbePanelProps {
   targetId: number;
   targetName: string;
   role: "admin" | "user";
-  location?: "center" | "gate";
+  location?: ProbeLocationMode;
   gateId?: number;
   gateName?: string;
+  gates?: Gate[];
   candidateCode?: string;
   candidateLabel?: string;
   blockedReason?: string;
@@ -80,6 +95,7 @@ export function ConcurrencyProbePanel({
   location,
   gateId,
   gateName,
+  gates,
   candidateCode,
   candidateLabel,
   blockedReason,
@@ -99,12 +115,14 @@ export function ConcurrencyProbePanel({
   const maxTotalRequests = role === "admin" ? 64 : 24;
   const stepPresets = role === "admin" ? adminStepPresets : userStepPresets;
 
+  const [stage, setStage] = useState<ProbeStage>("both");
   const [mode, setMode] = useState<"step" | "fixed">("step");
   const [preset, setPreset] = useState<StepPresetKey>("standard");
   const [fixedConcurrency, setFixedConcurrency] = useState("4");
   const [roundsText, setRoundsText] = useState("1");
-  const [payloadKey, setPayloadKey] = useState<"0" | "65536" | "262144">("262144");
   const [stopOnDegrade, setStopOnDegrade] = useState(true);
+  const [throughputConnsText, setThroughputConnsText] = useState(String(DEFAULT_THROUGHPUT_CONNS));
+  const [throughputMiBText, setThroughputMiBText] = useState(String(DEFAULT_THROUGHPUT_MIB));
 
   const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -112,6 +130,61 @@ export function ConcurrencyProbePanel({
   const [runResult, setRunResult] = useState<ConcurrencyProbeResult | null>(null);
   const [submitError, setSubmitError] = useState("");
   const [runNotice, setRunNotice] = useState("");
+
+  const runsConcurrency = stage === "both" || stage === "concurrency";
+  const runsThroughput = stage === "both" || stage === "throughput";
+  const copy = stageCopy(stage);
+
+  const activePreset = stepPresets.find((p) => p.key === preset) ?? stepPresets[1] ?? stepPresets[0];
+  const parsedRounds = Number(roundsText.trim());
+  const parsedFixed = Number(fixedConcurrency.trim());
+  const parsedThroughputConns = Number(throughputConnsText.trim());
+  const parsedThroughputMiB = Number(throughputMiBText.trim());
+
+  const roundsError = !roundsText.trim() || !Number.isInteger(parsedRounds) || parsedRounds < 1 || parsedRounds > 4
+    ? "单档轮次须为 1 至 4 的整数"
+    : "";
+
+  const fixedError = mode === "fixed" && (!fixedConcurrency.trim() || !Number.isInteger(parsedFixed) || parsedFixed < 1 || parsedFixed > maxConcurrency)
+    ? `并发数须为 1 至 ${maxConcurrency} 的整数`
+    : "";
+
+  const levels = mode === "step" ? activePreset.levels : Number.isInteger(parsedFixed) && parsedFixed >= 1 ? [parsedFixed] : [];
+  const totalRequests = !roundsError && levels.length > 0 ? levels.reduce((acc, lv) => acc + lv * parsedRounds, 0) : null;
+  const concurrencyBudgetError = totalRequests != null && totalRequests > maxTotalRequests
+    ? `预计总请求 ${totalRequests} 次，超过当前上限 ${maxTotalRequests} 次，请降低并发或轮次`
+    : "";
+
+  const effectiveRoundsError = runsConcurrency ? (roundsError || (mode === "step" ? concurrencyBudgetError : "")) : "";
+  const effectiveFixedError = runsConcurrency ? (fixedError || (mode === "fixed" ? concurrencyBudgetError : "")) : "";
+  const throughputValidation = validateThroughputParams(
+    throughputConnsText.trim() ? parsedThroughputConns : Number.NaN,
+    throughputMiBText.trim() ? parsedThroughputMiB : Number.NaN,
+  );
+  const hasValidationError =
+    (runsConcurrency && !!(effectiveRoundsError || effectiveFixedError)) ||
+    (runsThroughput && !throughputValidation.ok);
+
+  useConsoleContext({
+    form: [
+      field("stage", "测试内容", stage),
+      ...(runsConcurrency
+        ? [
+            field("mode", "压测模式", mode),
+            field("levels", "并发阶梯", mode === "step" ? activePreset.levels.join(",") : String(parsedFixed)),
+            field("rounds", "单档轮次", roundsText),
+            field("stop_on_degrade", "性能退化时早停", stopOnDegrade),
+          ]
+        : []),
+      ...(runsThroughput
+        ? [
+            field("throughput_conns", "长连接数", throughputConnsText),
+            field("throughput_bytes", "单连接下载量（MiB）", throughputMiBText),
+            field("byte_budget", "硬预算（MiB）", 20),
+          ]
+        : []),
+    ],
+  });
 
   useEffect(() => {
     onBusyChange?.(running);
@@ -129,41 +202,26 @@ export function ConcurrencyProbePanel({
     queryFn: async () => (await api(endpoint)).result as ConcurrencyProbeResult | null,
   });
 
-  const activePreset = stepPresets.find((p) => p.key === preset) ?? stepPresets[1] ?? stepPresets[0];
-  const parsedRounds = Number(roundsText.trim());
-  const parsedFixed = Number(fixedConcurrency.trim());
-
-  const roundsError = !roundsText.trim() || !Number.isInteger(parsedRounds) || parsedRounds < 1 || parsedRounds > 4
-    ? "单档轮次须为 1 至 4 的整数"
-    : "";
-
-  const fixedError = mode === "fixed" && (!fixedConcurrency.trim() || !Number.isInteger(parsedFixed) || parsedFixed < 1 || parsedFixed > maxConcurrency)
-    ? `并发数须为 1 至 ${maxConcurrency} 的整数`
-    : "";
-
-  const levels = mode === "step" ? activePreset.levels : Number.isInteger(parsedFixed) && parsedFixed >= 1 ? [parsedFixed] : [];
-  const totalRequests = !roundsError && levels.length > 0 ? levels.reduce((acc, lv) => acc + lv * parsedRounds, 0) : null;
-  const budgetError = totalRequests != null && totalRequests > maxTotalRequests
-    ? `预计总请求 ${totalRequests} 次，超过当前上限 ${maxTotalRequests} 次，请降低并发或轮次`
-    : "";
-
-  const effectiveRoundsError = roundsError || (mode === "step" ? budgetError : "");
-  const effectiveFixedError = fixedError || (mode === "fixed" ? budgetError : "");
-  const hasValidationError = !!(effectiveRoundsError || effectiveFixedError);
+  const adminGatesQuery = useQuery({
+    queryKey: ["gates"],
+    queryFn: async () => (await api("/admin/gates")).items as Gate[],
+    enabled: role === "admin",
+  });
+  const knownGates = adminGatesQuery.data?.length ? adminGatesQuery.data : gates;
 
   const shownResult = runResult ?? snapshot.data ?? null;
   const isHistorical = !runResult && !!snapshot.data;
 
   const progressValue = useMemo(() => {
     if (running) {
-      const doneStages = runResult?.stages?.length ?? 0;
-      const totalStages = mode === "fixed" ? 1 : activePreset.levels.length;
+      const doneStages = (runsConcurrency ? (runResult?.stages?.length ?? 0) : 0) + (runsThroughput && runResult?.throughput ? 1 : 0);
+      const totalStages = (runsConcurrency ? (mode === "fixed" ? 1 : activePreset.levels.length) : 0) + (runsThroughput ? 1 : 0);
       if (doneStages <= 0 || totalStages <= 0) return null;
       return Math.min(95, Math.round((doneStages / totalStages) * 100));
     }
     if (shownResult) return 100;
     return 0;
-  }, [running, runResult, mode, activePreset.levels.length, shownResult]);
+  }, [running, runResult, runsConcurrency, runsThroughput, mode, activePreset.levels.length, shownResult]);
 
   async function handleSubmit() {
     if (running || blockedReason || hasValidationError) return;
@@ -175,17 +233,19 @@ export function ConcurrencyProbePanel({
     setLiveJob(null);
     let lastOutput: unknown = null;
 
-    const payloadBytes = Number(payloadKey) as 0 | 65536 | 262144;
-    const req: ConcurrencyProbeRequest = {
+    const req = buildConcurrencyProbeRequest({
+      stage,
       mode,
+      levels: mode === "step" ? activePreset.levels : undefined,
+      concurrency: mode === "fixed" ? parsedFixed : undefined,
       rounds: parsedRounds,
-      payload_bytes: payloadBytes,
-      stop_on_degrade: stopOnDegrade,
-      ...(mode === "step" ? { levels: activePreset.levels } : { concurrency: parsedFixed }),
-      ...(location ? { location } : {}),
-      ...(location === "gate" && gateId ? { gate_id: gateId } : {}),
-      ...(candidateCode ? { candidate_code: candidateCode } : {}),
-    };
+      stopOnDegrade,
+      throughputConns: parsedThroughputConns,
+      throughputMiB: parsedThroughputMiB,
+      location: location ?? "auto",
+      gateId,
+      candidateCode,
+    });
 
     try {
       const resp = await api(endpoint, "POST", req, {
@@ -241,13 +301,14 @@ export function ConcurrencyProbePanel({
         ? `${visibleIPs.length} 个 IP`
         : "未知";
 
-  const executionLabel = shownResult
-    ? shownResult.location === "gate"
-      ? (gateName && shownResult.execution_gate_id === gateId ? gateName : shownResult.execution_gate_id ? `VPS #${shownResult.execution_gate_id}` : "VPS")
-      : shownResult.location === "center"
-        ? "控制中心"
-        : "执行位置未知"
-    : null;
+  const executionLabel = formatExecutionLocation(shownResult, {
+    gateName,
+    gateId,
+    gates: knownGates,
+  });
+  const stableReadout = formatMaxStableConcurrency(shownResult?.max_stable_concurrency, shownResult?.center_bottleneck);
+  const tpSummary = throughputSummary(shownResult?.throughput);
+  const budgetLine = byteBudgetText(shownResult?.byte_budget_used, shownResult?.byte_budget_limit);
 
   return (
     <Form busy={running} onSubmit={() => void handleSubmit()}>
@@ -256,84 +317,139 @@ export function ConcurrencyProbePanel({
       {blockedReason && <Notice tone="warn">{maskSensitiveText(blockedReason, masked)}</Notice>}
       {runNotice && <Notice tone="warn">{runNotice}</Notice>}
 
-      <FormSection title="并发策略" className="gap-[var(--weir-gap-7)]">
-        <FormGrid cols={2} className="gap-y-[var(--weir-gap-7)] sm:gap-y-[var(--weir-gap-9)]">
-          <Field label="压测模式" hint={mode === "step" ? "逐级爬坡测试拐点与最大稳定并发" : "固定并发反复压测验证持续稳定性"}>
-            <Segmented
-              aria-label="并发压测模式"
-              value={mode}
-              disabled={running}
-              onValueChange={(v) => {
-                setMode(v);
-                setRoundsText(v === "step" ? "1" : "2");
-              }}
-              options={[["step", "阶梯爬坡"], ["fixed", "固定并发"]] as const}
-            />
-          </Field>
+      <Field
+          label="测试内容"
+          hint={
+            stage === "both"
+              ? "并发段仅做 0 负载回显测稳定性；吞吐段从白名单 CDN 下载测带宽"
+              : stage === "concurrency"
+                ? "仅执行 0 负载并发阶梯，不消耗吞吐流量预算"
+                : "仅从白名单 CDN 下载测吞吐，跳过并发阶梯"
+          }
+        >
+          <Segmented
+            aria-label="测试内容"
+            value={stage}
+            disabled={running}
+            onValueChange={setStage}
+            options={probeStageOptions}
+          />
+        </Field>
 
-          {mode === "step" ? (
-            <Field label="并发阶梯" hint={`档位 [${activePreset.levels.join(" / ")}] · 上限 ${maxConcurrency} 路 / 总请求 ${maxTotalRequests} 次`}>
-              <Segmented
-                aria-label="并发阶梯预设"
-                value={activePreset.key}
-                disabled={running}
-                onValueChange={(v) => setPreset(v)}
-                options={stepPresets.map((p) => [p.key, p.label] as const)}
-              />
-            </Field>
-          ) : (
+      {runsConcurrency && (
+        <>
+          <FormSection title="并发策略" className="gap-[var(--weir-gap-7)]">
+            <FormGrid cols={2} className="gap-y-[var(--weir-gap-7)] sm:gap-y-[var(--weir-gap-9)]">
+              <Field label="压测模式" hint={mode === "step" ? "逐级爬坡测试拐点与最大稳定并发" : "固定并发反复压测验证持续稳定性"}>
+                <Segmented
+                  aria-label="并发压测模式"
+                  value={mode}
+                  disabled={running}
+                  onValueChange={(v) => {
+                    setMode(v);
+                    setRoundsText(v === "step" ? "1" : "2");
+                  }}
+                  options={[["step", "阶梯爬坡"], ["fixed", "固定并发"]] as const}
+                />
+              </Field>
+
+              {mode === "step" ? (
+                <Field label="并发阶梯" hint={`档位 [${activePreset.levels.join(" / ")}] · 上限 ${maxConcurrency} 路 / 总请求 ${maxTotalRequests} 次`}>
+                  <Segmented
+                    aria-label="并发阶梯预设"
+                    value={activePreset.key}
+                    disabled={running}
+                    onValueChange={(v) => setPreset(v)}
+                    options={stepPresets.map((p) => [p.key, p.label] as const)}
+                  />
+                </Field>
+              ) : (
+                <Field
+                  label={`并发路数（1–${maxConcurrency}）`}
+                  error={effectiveFixedError || undefined}
+                  hint={!effectiveFixedError ? `最多 ${maxConcurrency} 路并发` : undefined}
+                >
+                  <Input
+                    type="number"
+                    min={1}
+                    max={maxConcurrency}
+                    value={fixedConcurrency}
+                    disabled={running}
+                    onChange={(e) => setFixedConcurrency(e.target.value)}
+                  />
+                </Field>
+              )}
+            </FormGrid>
+          </FormSection>
+
+          <FormSection title="请求参数" className="gap-[var(--weir-gap-7)]">
             <Field
-              label={`并发路数（1–${maxConcurrency}）`}
-              error={effectiveFixedError || undefined}
-              hint={!effectiveFixedError ? `最多 ${maxConcurrency} 路并发` : undefined}
+              label="单档轮次（1–4）"
+              error={effectiveRoundsError || undefined}
+              hint={!effectiveRoundsError && totalRequests != null ? `预计总请求 ${totalRequests} / 上限 ${maxTotalRequests} 次（固定 0 负载回显）` : undefined}
             >
               <Input
                 type="number"
                 min={1}
-                max={maxConcurrency}
-                value={fixedConcurrency}
-                onChange={(e) => setFixedConcurrency(e.target.value)}
+                max={4}
+                value={roundsText}
+                disabled={running}
+                onChange={(e) => setRoundsText(e.target.value)}
               />
             </Field>
-          )}
-        </FormGrid>
-      </FormSection>
+          </FormSection>
 
-      <FormSection title="请求参数" className="gap-[var(--weir-gap-7)]">
-        <FormGrid cols={2} className="gap-y-[var(--weir-gap-7)] sm:gap-y-[var(--weir-gap-9)]">
-          <Field
-            label="单档轮次（1–4）"
-            error={effectiveRoundsError || undefined}
-            hint={!effectiveRoundsError && totalRequests != null ? `预计总请求 ${totalRequests} / 上限 ${maxTotalRequests} 次` : undefined}
-          >
-            <Input
-              type="number"
-              min={1}
-              max={4}
-              value={roundsText}
-              onChange={(e) => setRoundsText(e.target.value)}
-            />
-          </Field>
+          <SwitchField
+            checked={stopOnDegrade}
+            onCheckedChange={setStopOnDegrade}
+            disabled={running}
+            label="性能严重退化时提前停止"
+            description="某一档成功率显著下滑或延迟明显飙升时自动终止更高等级，保护出口稳定性。"
+          />
+        </>
+      )}
 
-          <Field label="单次请求载荷" hint="仅发往控制中心受控测试端点，按实际流量校验与统计">
-            <Segmented
-              aria-label="请求载荷档位"
-              value={payloadKey}
-              disabled={running}
-              onValueChange={setPayloadKey}
-              options={payloadOptions}
-            />
-          </Field>
-        </FormGrid>
-      </FormSection>
-
-      <SwitchField
-        checked={stopOnDegrade}
-        onCheckedChange={setStopOnDegrade}
-        disabled={running}
-        label="性能严重退化时提前停止"
-        description="某一档成功率显著下滑或延迟明显飙升时自动终止更高等级，保护出口稳定性。"
-      />
+      {runsThroughput && (
+        <FormSection title="吞吐参数" className="gap-[var(--weir-gap-7)]">
+          <FormGrid cols={2} className="gap-y-[var(--weir-gap-7)] sm:gap-y-[var(--weir-gap-9)]">
+            <Field
+              label={`长连接数（${MIN_THROUGHPUT_CONNS}–${MAX_THROUGHPUT_CONNS}）`}
+              error={throughputValidation.connsError || undefined}
+              hint={!throughputValidation.connsError ? "同时向白名单 CDN 下载的长连接数" : undefined}
+            >
+              <Input
+                type="number"
+                min={MIN_THROUGHPUT_CONNS}
+                max={MAX_THROUGHPUT_CONNS}
+                step={1}
+                value={throughputConnsText}
+                disabled={running}
+                onChange={(e) => setThroughputConnsText(e.target.value)}
+              />
+            </Field>
+            <Field
+              label={`单连接下载量（${MIN_THROUGHPUT_MIB}–${MAX_THROUGHPUT_MIB} MiB）`}
+              error={throughputValidation.sizeError || throughputValidation.budgetError || undefined}
+              hint={!throughputValidation.sizeError && !throughputValidation.budgetError ? "单条长连接的目标下载量" : undefined}
+            >
+              <Input
+                type="number"
+                min={MIN_THROUGHPUT_MIB}
+                max={MAX_THROUGHPUT_MIB}
+                step={1}
+                value={throughputMiBText}
+                disabled={running}
+                onChange={(e) => setThroughputMiBText(e.target.value)}
+              />
+            </Field>
+          </FormGrid>
+          <div className={`min-h-[21px] text-meta text-[var(--weir-ink-3)]`}>
+            {throughputValidation.estimatedMiB != null
+              ? `本次最多消耗约 ${throughputValidation.estimatedMiB} MiB 出口流量（硬预算 20 MiB）`
+              : "本次最多消耗约 未知 出口流量（硬预算 20 MiB）"}
+          </div>
+        </FormSection>
+      )}
 
       {/* 固定高度任务状态栏：运行与完成之间切换不推动上下布局 */}
       <div className="grid min-h-[72px] content-center gap-2 rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2.5" role="status" aria-live="polite">
@@ -343,23 +459,23 @@ export function ConcurrencyProbePanel({
           tone={shownResult?.status === "failed" || !!submitError ? "bad" : undefined}
           getAriaValueText={(formatted) =>
             running
-              ? maskSensitiveText(liveJob?.step || (formatted ? `进行中 ${formatted}` : "正在执行并发压测"), masked)
+              ? maskSensitiveText(liveJob?.step || (formatted ? `进行中 ${formatted}` : copy.busy.replace(/…$/, "")), masked)
               : snapshot.isPending && !shownResult
                 ? "正在读取上次压测快照"
                 : shownResult
                   ? `${isHistorical ? "上次快照：" : ""}${statusMeta.label}`
-                  : "尚未执行并发压测"
+                  : copy.empty
           }
         >
           <ProgressLabel className="flex flex-wrap items-center gap-2">
             <span>
               {running
-                ? maskSensitiveText(liveJob?.step || "正在执行并发压测…", masked)
+                ? maskSensitiveText(liveJob?.step || copy.busy, masked)
                 : snapshot.isPending && !shownResult
                   ? "正在读取上次压测快照…"
                   : shownResult
                     ? `${isHistorical ? "上次快照 · " : ""}${statusMeta.label}`
-                    : "尚未执行并发压测"}
+                    : copy.empty}
             </span>
             {candidateLabel && <Badge variant="soft" tone="info">入口 {candidateLabel}</Badge>}
             {!running && shownResult && (
@@ -380,6 +496,11 @@ export function ConcurrencyProbePanel({
         </Progress>
       </div>
 
+      {shownResult?.center_bottleneck && (
+        <Notice tone="warn">
+          结果受中心带宽限制，不能代表出口真实能力：{maskSensitiveText(shownResult.bottleneck_reason?.trim() || "原因未知", masked)}
+        </Notice>
+      )}
       {shownResult?.why && (
         <Notice tone={shownResult.status === "failed" ? "bad" : shownResult.status === "degraded" ? "warn" : "info"}>
           {maskSensitiveText(shownResult.why, masked)}
@@ -389,23 +510,18 @@ export function ConcurrencyProbePanel({
         <Notice tone="warn">已触发早停：{maskSensitiveText(formatStopReason(shownResult.stop_reason), masked)}</Notice>
       )}
 
-      {/* 核心读数：未得出或无效指标显示「未知」，已完成分档但无 ≥90% 稳定档位时显示「无稳定档位」 */}
+      {/* 核心读数：未得出、无效或受中心带宽限制时显示「未知」，已完成分档但无 ≥90% 稳定档位时显示「无稳定档位」 */}
       <div className={`grid gap-3 ${showExitIPs ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`}>
-        {(() => {
-          const stableReadout = formatMaxStableConcurrency(shownResult?.max_stable_concurrency);
-          return (
-            <Readout
-              framed
-              label="最大稳定并发"
-              value={stableReadout.value}
-              unit={stableReadout.unit}
-            />
-          );
-        })()}
+        <Readout
+          framed
+          label="最大稳定并发"
+          value={stableReadout.value}
+          unit={stableReadout.unit}
+        />
         <Readout
           framed
           label="峰值总吞吐"
-          value={formatByteRate(shownResult?.peak_aggregate_bps && shownResult.peak_aggregate_bps > 0 ? shownResult.peak_aggregate_bps : null)}
+          value={formatPeakRate(shownResult)}
         />
         <Readout
           framed
@@ -419,6 +535,65 @@ export function ConcurrencyProbePanel({
             value={ipValue}
             caption={visibleIPs.length > 0 ? visibleIPs.join("、") : undefined}
           />
+        )}
+      </div>
+
+      {/* 固定高度吞吐段区块：未测吞吐时显式占位，避免结果切换时跳动 */}
+      <div
+        className="grid min-h-[89px] content-start gap-2 rounded-[var(--weir-radius-sm)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2.5"
+        aria-label="吞吐段结果"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-meta font-medium text-[var(--weir-ink-1)]">吞吐段</span>
+            {tpSummary ? (
+              <>
+                <Badge variant="soft" tone={tpSummary.statusTone}>{tpSummary.statusLabel}</Badge>
+                <Badge variant="soft" tone="neutral">CDN {tpSummary.cdnLabel}</Badge>
+                {tpSummary.truncated && tpSummary.truncatedText && (
+                  <Badge variant="soft" tone="warn">{tpSummary.truncatedText}</Badge>
+                )}
+              </>
+            ) : null}
+          </div>
+          <span className="font-[family-name:var(--weir-mono)] text-fine tabular-nums text-[var(--weir-ink-3)]">
+            {budgetLine}
+          </span>
+        </div>
+        {tpSummary ? (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="min-w-0">
+                <div className="text-fine text-[var(--weir-ink-3)]">聚合速率</div>
+                <div className="font-[family-name:var(--weir-mono)] text-meta font-medium tabular-nums text-[var(--weir-ink-1)]">{tpSummary.aggregateRate}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-fine text-[var(--weir-ink-3)]">单连接速率</div>
+                <div className="font-[family-name:var(--weir-mono)] text-meta font-medium tabular-nums text-[var(--weir-ink-1)]">{tpSummary.perConnRate}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-fine text-[var(--weir-ink-3)]">连接数</div>
+                <div className="font-[family-name:var(--weir-mono)] text-meta tabular-nums text-[var(--weir-ink-1)]">{tpSummary.connectionsText}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-fine text-[var(--weir-ink-3)]">下载字节</div>
+                <div className="font-[family-name:var(--weir-mono)] text-meta tabular-nums text-[var(--weir-ink-1)]">{tpSummary.totalBytesText}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-fine text-[var(--weir-ink-3)]">耗时</div>
+                <div className="font-[family-name:var(--weir-mono)] text-meta tabular-nums text-[var(--weir-ink-1)]">{tpSummary.durationText}</div>
+              </div>
+            </div>
+            {tpSummary.why && (
+              <div className="break-words text-meta text-[var(--weir-ink-3)]">
+                {maskSensitiveText(tpSummary.why, masked)}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="text-meta text-[var(--weir-ink-3)]">
+            {running && runsThroughput ? "正在等待吞吐段回执…" : "本次未测吞吐"}
+          </div>
         )}
       </div>
 
@@ -439,7 +614,7 @@ export function ConcurrencyProbePanel({
             {(!shownResult || shownResult.stages.length === 0) ? (
               <TableRow>
                 <TableCell colSpan={7} className="text-left text-meta text-[var(--weir-ink-3)]">
-                  {running ? "正在等待首个并发档位回执…" : "点击「开始并发压测」后在此逐档显示实测指标"}
+                  {running ? "正在等待首个并发档位回执…" : `点击「${copy.start}」后在此逐档显示实测指标`}
                 </TableCell>
               </TableRow>
             ) : (
@@ -482,9 +657,9 @@ export function ConcurrencyProbePanel({
             关闭
           </Button>
         )}
-        <Button type="submit" busy={running} busyText="正在并发压测…" disabled={running || !!blockedReason || hasValidationError}>
+        <Button type="submit" busy={running} busyText={copy.busy} disabled={running || !!blockedReason || hasValidationError}>
           <Gauge aria-hidden />
-          {shownResult ? "重新压测" : "开始并发压测"}
+          {shownResult ? "重新压测" : copy.start}
         </Button>
       </DialogFooter>
     </Form>
@@ -516,12 +691,24 @@ export function ConcurrencyProbeDialog({
 }) {
   const { masked } = usePrivacy();
   const [busy, setBusy] = useState(false);
+  const [locationMode, setLocationMode] = useState<ProbeLocationMode>("auto");
   const [executionGateId, setExecutionGateId] = useState(0);
 
-  useConsoleContext({ dialog: { title: "并发压测" } });
+  const isAdmin = role === "admin";
+  const userNode = role === "user" && targetKind === "node";
+  const effectiveLocation: ProbeLocationMode = userNode ? "center" : isAdmin ? locationMode : "auto";
+  const effectiveGateId = isAdmin && locationMode === "gate" && executionGateId > 0 ? executionGateId : undefined;
+  const selectedGateName = effectiveGateId ? gates.find((g) => g.id === effectiveGateId)?.name : undefined;
 
-  const adminNode = role === "admin" && targetKind === "node";
-  const selectedGateName = executionGateId > 0 ? gates.find((g) => g.id === executionGateId)?.name : undefined;
+  useConsoleContext({
+    dialog: { title: "并发压测" },
+    form: isAdmin
+      ? [
+          field("location", "测试位置", locationMode),
+          ...(locationMode === "gate" ? [field("gate_id", "指定 VPS ID", executionGateId)] : []),
+        ]
+      : undefined,
+  });
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>
@@ -532,21 +719,34 @@ export function ConcurrencyProbeDialog({
           {candidateLabel && <Badge variant="soft" tone="info">优选入口 {candidateLabel}</Badge>}
         </DialogTitle>
         <DialogDescription>
-          复用临时内核客户端按阶梯或固定并发向控制中心受控端点发包，测量吞吐拐点、分档延迟与并发稳定性。
+          复用临时内核客户端执行 0 负载并发阶梯与白名单 CDN 吞吐测试，测量并发稳定性、延迟拐点与真实下载带宽。
         </DialogDescription>
         <ConcurrencyProbePanel
           targetKind={targetKind}
           targetId={targetId}
           targetName={targetName}
           role={role}
-          location={adminNode ? (executionGateId > 0 ? "gate" : "center") : targetKind === "node" ? "center" : undefined}
-          gateId={adminNode && executionGateId > 0 ? executionGateId : undefined}
+          location={effectiveLocation}
+          gateId={effectiveGateId}
           gateName={selectedGateName}
+          gates={gates}
           candidateCode={candidateCode}
           candidateLabel={candidateLabel}
           blockedReason={blockedReason}
-          topSlot={adminNode ? <ProbeLocation value={executionGateId} change={setExecutionGateId} disabled={busy} /> : undefined}
-          infoNotice={role === "user" && targetKind === "node" ? (
+          topSlot={isAdmin ? (
+            <ProbeLocation
+              allowAuto
+              mode={locationMode}
+              value={executionGateId}
+              change={setExecutionGateId}
+              onModeChange={(nextMode, nextGateId) => {
+                setLocationMode(nextMode);
+                setExecutionGateId(nextGateId);
+              }}
+              disabled={busy}
+            />
+          ) : undefined}
+          infoNotice={userNode ? (
             <Notice tone="info">普通用户节点并发压测固定从控制中心发起；同机节点无法从中心外部实测。</Notice>
           ) : undefined}
           onBusyChange={setBusy}

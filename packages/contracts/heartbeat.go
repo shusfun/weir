@@ -15,6 +15,8 @@ const HostSampleEvery = time.Minute
 // HeartbeatDigest covers component and configuration observations. Sampling
 // timestamps, resource counters and correlation IDs have their own cadence.
 func HeartbeatDigest(h Heartbeat) (string, error) {
+	// ExitConnections 每 10 秒都可能变化；计入摘要会让每次心跳都变成全量。
+	h.ExitConnections = nil
 	h.Protocol, h.Digest, h.Full, h.Host, h.KernelEvents = 0, "", false, nil, nil
 	if h.SelfUpdate != nil {
 		copy := *h.SelfUpdate

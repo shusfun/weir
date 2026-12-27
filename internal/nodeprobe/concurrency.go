@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -73,6 +74,11 @@ type ConcurrencyOptions struct {
 	MaxDuration                                       time.Duration
 	Timeouts                                          *stagedTimeouts
 	OnStageDone                                       func(stage contracts.ConcurrencyStageResult, index, total int)
+	// Plan 是分段与吞吐预算，调用方经 contracts.ResolveProbeStagePlan 得到；零值 Stage 按 both 处理。
+	Plan contracts.ProbeStagePlan
+	// 未导出测试钩子：生产路径为 nil 时分别使用 contracts.ResolveProbeCDNTarget 与 contracts.AllowedProbeCDNHost。
+	cdnResolve     func(key string, bytes int) (string, string, string, bool)
+	cdnHostAllowed func(host string) bool
 }
 
 type stageRequestOutcome struct {
@@ -84,23 +90,39 @@ type stageRequestOutcome struct {
 }
 
 func normalizeConcurrencyOptions(o ConcurrencyOptions) (ConcurrencyOptions, error) {
-	if o.Target == "" {
-		return o, errors.New("并发测试端点地址无效")
+	plan, err := contracts.ResolveProbeStagePlan(o.Plan.Stage, o.Plan.ThroughputBytes, o.Plan.ThroughputConns, o.Plan.ByteBudget, o.Plan.CDNTargets)
+	if err != nil {
+		return o, err
 	}
-	if _, err := url.Parse(o.Target); err != nil {
-		return o, errors.New("并发测试端点地址无效")
-	}
-	if len(o.Levels) == 0 || len(o.Levels) > contracts.MaxConcurrencyLevels {
-		return o, errors.New("并发阶梯数量无效")
-	}
-	if o.Rounds < 1 {
-		o.Rounds = 1
-	}
-	if o.Rounds > contracts.MaxConcurrencyRounds {
-		return o, errors.New("并发测试轮数超出上限")
-	}
+	o.Plan = plan
 	if !contracts.ValidConcurrencyPayload(o.PayloadBytes) {
 		return o, errors.New("并发测试负载大小无效")
+	}
+	if o.Plan.RunsConcurrency() {
+		if o.Target == "" {
+			return o, errors.New("并发测试端点地址无效")
+		}
+		if _, err := url.Parse(o.Target); err != nil {
+			return o, errors.New("并发测试端点地址无效")
+		}
+		if len(o.Levels) == 0 || len(o.Levels) > contracts.MaxConcurrencyLevels {
+			return o, errors.New("并发阶梯数量无效")
+		}
+		if o.Rounds < 1 {
+			o.Rounds = 1
+		}
+	} else {
+		if o.Target != "" {
+			if _, err := url.Parse(o.Target); err != nil {
+				return o, errors.New("并发测试端点地址无效")
+			}
+		}
+		if len(o.Levels) > contracts.MaxConcurrencyLevels {
+			return o, errors.New("并发阶梯数量无效")
+		}
+	}
+	if o.Rounds < 0 || o.Rounds > contracts.MaxConcurrencyRounds {
+		return o, errors.New("并发测试轮数超出上限")
 	}
 	totalReq := 0
 	for _, lv := range o.Levels {
@@ -109,14 +131,14 @@ func normalizeConcurrencyOptions(o ConcurrencyOptions) (ConcurrencyOptions, erro
 		}
 		totalReq += lv * o.Rounds
 	}
-	if totalReq <= 0 || totalReq > contracts.MaxAdminTotalRequests {
+	if (o.Plan.RunsConcurrency() && totalReq <= 0) || totalReq > contracts.MaxAdminTotalRequests {
 		return o, errors.New("并发总请求数超出上限")
 	}
 	if o.Mode != "fixed" && o.Mode != "step" {
-		if len(o.Levels) == 1 {
-			o.Mode = "fixed"
-		} else {
+		if o.Plan.RunsConcurrency() && len(o.Levels) > 1 {
 			o.Mode = "step"
+		} else {
+			o.Mode = "fixed"
 		}
 	}
 	if o.MaxDuration <= 0 {
@@ -126,6 +148,28 @@ func normalizeConcurrencyOptions(o ConcurrencyOptions) (ConcurrencyOptions, erro
 		o.MaxDuration = time.Duration(contracts.MaxConcurrencyDurationSec) * time.Second
 	}
 	return o, nil
+}
+
+func publicProxyHosts(ctx context.Context, proxies []map[string]any) (map[string]any, error) {
+	hosts := map[string]any{}
+	for _, proxy := range proxies {
+		host, ok := proxy["server"].(string)
+		if !ok || host == "" || proxy["dialer-proxy"] != nil || proxy["interface-name"] != nil {
+			return nil, errors.New("probe_endpoint_invalid")
+		}
+		ips, err := publicnet.Resolve(ctx, host, nil)
+		if err != nil {
+			return nil, err
+		}
+		if net.ParseIP(host) == nil {
+			addresses := make([]string, len(ips))
+			for i, ip := range ips {
+				addresses[i] = ip.String()
+			}
+			hosts[host] = addresses
+		}
+	}
+	return hosts, nil
 }
 
 // RunConcurrency 启动单个临时内核进程，按阶梯或固定并发发起多路独立请求并汇总统计。
@@ -174,7 +218,12 @@ func RunConcurrency(ctx context.Context, o ConcurrencyOptions) (contracts.Concur
 			if xray {
 				proxies = []map[string]any{{"server": o.Client.XHTTP.Server, "port": o.Client.XHTTP.Port}}
 			}
-			hosts, err := PublicHosts(ctx, proxies, o.Target)
+			var hosts map[string]any
+			if o.Target != "" {
+				hosts, err = PublicHosts(ctx, proxies, o.Target)
+			} else {
+				hosts, err = publicProxyHosts(ctx, proxies)
+			}
 			if err != nil {
 				return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: err.Error()}, err
 			}
@@ -186,7 +235,7 @@ func RunConcurrency(ctx context.Context, o ConcurrencyOptions) (contracts.Concur
 					}
 				}
 			}
-		} else {
+		} else if o.Target != "" {
 			endpoint, err := url.Parse(o.Target)
 			if err != nil || endpoint.Hostname() == "" {
 				return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: "测试端点地址无效"}, errors.New("测试端点地址无效")
@@ -283,171 +332,213 @@ func runConcurrencyOverProxy(ctx context.Context, proxyURL *url.URL, o Concurren
 	} else {
 		to = normalizeTimeouts(0, 0, 0)
 	}
-	expectedSize := int64(len(ConcurrencyPingPayload))
-	expectedPrefix := []byte(ConcurrencyPingPayload)
-	if o.PayloadBytes > 0 {
-		expectedSize = int64(o.PayloadBytes)
-		sum := sha256.Sum256([]byte(o.Token))
-		expectedPrefix = sum[:]
-	}
-
-	transport := newStagedTransport(proxyURL, to)
-	defer transport.CloseIdleConnections()
-	hc := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-
 	result := contracts.ConcurrencyProbeResult{
-		Status:       "unknown",
-		Mode:         o.Mode,
-		PayloadBytes: o.PayloadBytes,
-		At:           time.Now().UTC(),
-		Stages:       make([]contracts.ConcurrencyStageResult, 0, len(o.Levels)),
+		Status:          "unknown",
+		Mode:            o.Mode,
+		PayloadBytes:    o.PayloadBytes,
+		Stage:           o.Plan.Stage,
+		ByteBudgetLimit: o.Plan.ByteBudget,
+		At:              time.Now().UTC(),
+		Stages:          make([]contracts.ConcurrencyStageResult, 0, len(o.Levels)),
 	}
 
 	allIPSeen := map[string]bool{}
 	var allIPs []string
 	var bestStable *int
-	var peakBps *float64
 	var bestP50 *int64
 	var baselineP95 *int64
 	anySuccess := false
 	anyFailure := false
 
-	for idx, level := range o.Levels {
-		if runCtx.Err() != nil {
-			result.StoppedEarly = true
-			if errors.Is(ctx.Err(), context.Canceled) {
-				result.StopReason = contracts.ConcurrencyStopCancelled
-			} else {
-				result.StopReason = contracts.ConcurrencyStopMaxDuration
-			}
-			break
+	if o.Plan.RunsConcurrency() {
+		expectedSize := int64(len(ConcurrencyPingPayload))
+		expectedPrefix := []byte(ConcurrencyPingPayload)
+
+		transport := newStagedTransport(proxyURL, to)
+		defer transport.CloseIdleConnections()
+		hc := &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		}
 
-		stageStart := time.Now()
-		outcomes := make([]stageRequestOutcome, 0, level*o.Rounds)
-		for round := 0; round < o.Rounds; round++ {
+		for idx, level := range o.Levels {
 			if runCtx.Err() != nil {
+				result.StoppedEarly = true
+				if errors.Is(ctx.Err(), context.Canceled) {
+					result.StopReason = contracts.ConcurrencyStopCancelled
+				} else {
+					result.StopReason = contracts.ConcurrencyStopMaxDuration
+				}
 				break
 			}
-			roundOutcomes := make([]stageRequestOutcome, level)
-			var wg sync.WaitGroup
-			for i := 0; i < level; i++ {
-				wg.Add(1)
-				go func(slot int) {
-					defer wg.Done()
-					roundOutcomes[slot] = executeSingleConcurrencyRequest(runCtx, hc, to, o.Target, o.Token, o.Traceparent, expectedSize, expectedPrefix, logSnapshot)
-				}(i)
-			}
-			wg.Wait()
-			outcomes = append(outcomes, roundOutcomes...)
-		}
-		stageDurMS := max(1, time.Since(stageStart).Milliseconds())
-		if len(outcomes) == 0 {
-			result.StoppedEarly = true
-			result.StopReason = contracts.ConcurrencyStopMaxDuration
-			break
-		}
 
-		stage := summarizeStage(level, outcomes, stageDurMS, o.PayloadBytes)
-		result.Stages = append(result.Stages, stage)
-
-		for _, ip := range stage.ExitIPs {
-			if !allIPSeen[ip] && len(allIPs) < contracts.MaxConcurrencyExitIPs {
-				allIPSeen[ip] = true
-				allIPs = append(allIPs, ip)
+			stageStart := time.Now()
+			outcomes := make([]stageRequestOutcome, 0, level*o.Rounds)
+			for round := 0; round < o.Rounds; round++ {
+				if runCtx.Err() != nil {
+					break
+				}
+				roundOutcomes := make([]stageRequestOutcome, level)
+				var wg sync.WaitGroup
+				for i := 0; i < level; i++ {
+					wg.Add(1)
+					go func(slot int) {
+						defer wg.Done()
+						roundOutcomes[slot] = executeSingleConcurrencyRequest(runCtx, hc, to, o.Target, o.Token, o.Traceparent, expectedSize, expectedPrefix, logSnapshot)
+					}(i)
+				}
+				wg.Wait()
+				outcomes = append(outcomes, roundOutcomes...)
 			}
-		}
-		if stage.Succeeded > 0 {
-			anySuccess = true
-		}
-		if stage.Failed > 0 {
-			anyFailure = true
-		}
-		if stage.SuccessRate != nil && *stage.SuccessRate >= 0.9 {
-			if bestStable == nil || stage.Concurrency > *bestStable {
-				v := stage.Concurrency
-				bestStable = &v
-			}
-		}
-		if stage.AggregateBps != nil {
-			if peakBps == nil || *stage.AggregateBps > *peakBps {
-				v := *stage.AggregateBps
-				peakBps = &v
-			}
-		}
-		if stage.LatencyP50MS != nil {
-			if bestP50 == nil || *stage.LatencyP50MS < *bestP50 {
-				v := *stage.LatencyP50MS
-				bestP50 = &v
-			}
-		}
-		if o.Mode == "step" && baselineP95 == nil && stage.LatencyP95MS != nil && *stage.LatencyP95MS > 0 {
-			v := *stage.LatencyP95MS
-			baselineP95 = &v
-		}
-		if o.OnStageDone != nil {
-			o.OnStageDone(stage, idx, len(o.Levels))
-		}
-		if runCtx.Err() != nil {
-			result.StoppedEarly = true
-			if errors.Is(ctx.Err(), context.Canceled) {
-				result.StopReason = contracts.ConcurrencyStopCancelled
-			} else {
+			stageDurMS := max(1, time.Since(stageStart).Milliseconds())
+			if len(outcomes) == 0 {
+				result.StoppedEarly = true
 				result.StopReason = contracts.ConcurrencyStopMaxDuration
-			}
-			break
-		}
-		if o.StopOnDegrade && idx < len(o.Levels)-1 {
-			if stage.SuccessRate != nil && *stage.SuccessRate < ConcurrencyStopSuccessRateThreshold {
-				result.StoppedEarly = true
-				result.StopReason = contracts.ConcurrencyStopHighFailureRate
 				break
 			}
-			if o.Mode == "step" && baselineP95 != nil && stage.LatencyP95MS != nil && latencyDegraded(*baselineP95, *stage.LatencyP95MS) {
+
+			stage := summarizeStage(level, outcomes, stageDurMS, o.PayloadBytes)
+			result.Stages = append(result.Stages, stage)
+
+			for _, ip := range stage.ExitIPs {
+				if !allIPSeen[ip] && len(allIPs) < contracts.MaxConcurrencyExitIPs {
+					allIPSeen[ip] = true
+					allIPs = append(allIPs, ip)
+				}
+			}
+			if stage.Succeeded > 0 {
+				anySuccess = true
+			}
+			if stage.Failed > 0 {
+				anyFailure = true
+			}
+			if stage.SuccessRate != nil && *stage.SuccessRate >= 0.9 {
+				if bestStable == nil || stage.Concurrency > *bestStable {
+					v := stage.Concurrency
+					bestStable = &v
+				}
+			}
+			if stage.LatencyP50MS != nil {
+				if bestP50 == nil || *stage.LatencyP50MS < *bestP50 {
+					v := *stage.LatencyP50MS
+					bestP50 = &v
+				}
+			}
+			if o.Mode == "step" && baselineP95 == nil && stage.LatencyP95MS != nil && *stage.LatencyP95MS > 0 {
+				v := *stage.LatencyP95MS
+				baselineP95 = &v
+			}
+			if o.OnStageDone != nil {
+				o.OnStageDone(stage, idx, len(o.Levels))
+			}
+			if runCtx.Err() != nil {
 				result.StoppedEarly = true
-				result.StopReason = contracts.ConcurrencyStopLatencyDegraded
+				if errors.Is(ctx.Err(), context.Canceled) {
+					result.StopReason = contracts.ConcurrencyStopCancelled
+				} else {
+					result.StopReason = contracts.ConcurrencyStopMaxDuration
+				}
 				break
 			}
+			if o.StopOnDegrade && idx < len(o.Levels)-1 {
+				if stage.SuccessRate != nil && *stage.SuccessRate < ConcurrencyStopSuccessRateThreshold {
+					result.StoppedEarly = true
+					result.StopReason = contracts.ConcurrencyStopHighFailureRate
+					break
+				}
+				if o.Mode == "step" && baselineP95 != nil && stage.LatencyP95MS != nil && latencyDegraded(*baselineP95, *stage.LatencyP95MS) {
+					result.StoppedEarly = true
+					result.StopReason = contracts.ConcurrencyStopLatencyDegraded
+					break
+				}
+			}
+		}
+
+		if ctx.Err() != nil {
+			result.Status = "unknown"
+			result.Why = "并发压测已取消"
+			return result, ctx.Err()
+		}
+
+		if len(allIPs) > 0 {
+			result.ExitIPs = allIPs
+			drift := len(allIPs) > 1
+			result.IPDrift = &drift
+		}
+		if len(result.Stages) > 0 {
+			if bestStable == nil {
+				zero := 0
+				bestStable = &zero
+			}
+			result.MaxStableConcurrency = bestStable
+		}
+		result.BestP50MS = bestP50
+	}
+
+	if o.Plan.RunsThroughput() {
+		tp, budgetUsed := runThroughputStage(runCtx, proxyURL, to, o.Plan, o.cdnResolve, o.cdnHostAllowed)
+		result.Throughput = &tp
+		result.ByteBudgetUsed = budgetUsed
+		result.ByteBudgetLimit = o.Plan.ByteBudget
+		if ctx.Err() != nil {
+			result.Status = "unknown"
+			result.Why = "并发压测已取消"
+			return result, ctx.Err()
+		}
+		if tp.Status == contracts.ThroughputStatusOK {
+			result.PeakAggregateBps = tp.AggregateBps
 		}
 	}
 
-	if ctx.Err() != nil {
-		result.Status = "unknown"
-		result.Why = "并发压测已取消"
-		return result, ctx.Err()
-	}
-
-	if len(allIPs) > 0 {
-		result.ExitIPs = allIPs
-		drift := len(allIPs) > 1
-		result.IPDrift = &drift
-	}
-	if len(result.Stages) > 0 {
-		if bestStable == nil {
-			zero := 0
-			bestStable = &zero
+	switch o.Plan.Stage {
+	case contracts.ProbeStageConcurrency:
+		switch {
+		case len(result.Stages) == 0:
+			result.Status = "unknown"
+			result.Why = "未完成任何有效并发阶段"
+		case !anySuccess:
+			result.Status = "failed"
+			result.Why = "所有并发请求均失败"
+		case anyFailure || result.StoppedEarly:
+			result.Status = "degraded"
+		default:
+			result.Status = "passed"
 		}
-		result.MaxStableConcurrency = bestStable
-	}
-	result.PeakAggregateBps = peakBps
-	result.BestP50MS = bestP50
-
-	switch {
-	case len(result.Stages) == 0:
-		result.Status = "unknown"
-		result.Why = "未完成任何有效并发阶段"
-	case !anySuccess:
-		result.Status = "failed"
-		result.Why = "所有并发请求均失败"
-	case anyFailure || result.StoppedEarly:
-		result.Status = "degraded"
-	default:
-		result.Status = "passed"
+	case contracts.ProbeStageThroughput:
+		if result.Throughput != nil && result.Throughput.Status == contracts.ThroughputStatusOK {
+			result.Status = "passed"
+		} else {
+			result.Status = "failed"
+			if result.Throughput != nil && result.Throughput.Why != "" {
+				result.Why = result.Throughput.Why
+			} else {
+				result.Why = "吞吐段探测失败"
+			}
+		}
+	default: // both
+		concOK := len(result.Stages) > 0 && anySuccess && !anyFailure && !result.StoppedEarly
+		concFailed := len(result.Stages) == 0 || !anySuccess
+		tpOK := result.Throughput != nil && result.Throughput.Status == contracts.ThroughputStatusOK
+		switch {
+		case concFailed && !tpOK:
+			result.Status = "failed"
+			if result.Throughput != nil && result.Throughput.Why != "" {
+				result.Why = truncateUTF8Bytes("并发段与吞吐段均失败："+result.Throughput.Why, 512)
+			} else {
+				result.Why = "并发段与吞吐段均失败"
+			}
+		case concOK && tpOK:
+			result.Status = "passed"
+		default:
+			result.Status = "degraded"
+			if !tpOK && result.Throughput != nil && result.Throughput.Why != "" {
+				result.Why = result.Throughput.Why
+			} else if concFailed {
+				result.Why = "所有并发请求均失败"
+			}
+		}
 	}
 	return result, nil
 }

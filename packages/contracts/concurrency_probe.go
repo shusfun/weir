@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	ConcurrencyPayloadNone     = 0
-	ConcurrencyPayloadSmall    = 64 << 10
-	ConcurrencyPayloadStandard = ProbePayloadSize
+	// ConcurrencyPayloadNone 是并发段唯一负载档位：中心端点只做 0 负载 IP 回显，吞吐由吞吐段从白名单 CDN 测。
+	ConcurrencyPayloadNone = 0
+	// maxConcurrencyEchoBytes 是单次 IP 回显响应体的上限，用于约束阶段 TotalBytes。
+	maxConcurrencyEchoBytes = 4096
 
 	MaxAdminConcurrency        = 32
 	MaxAdminTotalRequests      = 64
@@ -43,6 +44,30 @@ type ConcurrencyProbeTask struct {
 	MaxDurationSec int               `json:"max_duration_sec,omitempty"`
 	Kernels        map[string]Kernel `json:"kernels"`
 	Drivers        map[string]string `json:"drivers"`
+	// 分段与吞吐预算，零值经 ResolveProbeStagePlan 取默认（Stage 空为 both）。
+	Stage           string   `json:"stage,omitempty"`
+	ThroughputBytes int      `json:"throughput_bytes,omitempty"`
+	ThroughputConns int      `json:"throughput_conns,omitempty"`
+	ByteBudget      int64    `json:"byte_budget,omitempty"`
+	CDNTargets      []string `json:"cdn_targets,omitempty"`
+}
+
+// StagePlan 解析任务里的分段参数。
+func (t *ConcurrencyProbeTask) StagePlan() (ProbeStagePlan, error) {
+	return ResolveProbeStagePlan(t.Stage, t.ThroughputBytes, t.ThroughputConns, t.ByteBudget, t.CDNTargets)
+}
+
+// ThroughputStageResult 记录吞吐段：1–4 条长连接从白名单 CDN 下载，受硬字节预算约束。
+type ThroughputStageResult struct {
+	Status       string   `json:"status"` // ok | failed | skipped
+	CDN          string   `json:"cdn,omitempty"`
+	Connections  int      `json:"connections"`
+	TotalBytes   int64    `json:"total_bytes"`
+	DurationMS   int64    `json:"duration_ms"`
+	AggregateBps *float64 `json:"aggregate_bps"`
+	PerConnBps   *float64 `json:"per_conn_bps"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	Why          string   `json:"why,omitempty"`
 }
 
 // ConcurrencyStageResult 记录单个并发阶梯的统计指标。
@@ -82,11 +107,18 @@ type ConcurrencyProbeResult struct {
 	TraceID              string                   `json:"trace_id,omitempty"`
 	JobID                string                   `json:"job_id,omitempty"`
 	Why                  string                   `json:"why,omitempty"`
+	Stage                string                   `json:"stage,omitempty"`
+	Throughput           *ThroughputStageResult   `json:"throughput,omitempty"`
+	ByteBudgetUsed       int64                    `json:"byte_budget_used,omitempty"`
+	ByteBudgetLimit      int64                    `json:"byte_budget_limit,omitempty"`
+	// CenterBottleneck 为真时速率受中心带宽限制，MaxStableConcurrency 与 PeakAggregateBps 必须为空，不能当出口真值。
+	CenterBottleneck bool   `json:"center_bottleneck,omitempty"`
+	BottleneckReason string `json:"bottleneck_reason,omitempty"`
 }
 
-// ValidConcurrencyPayload 校验并发压测每次请求的响应荷载档位。
+// ValidConcurrencyPayload 校验并发段每次请求的响应荷载档位：只允许 0 负载回显。
 func ValidConcurrencyPayload(bytes int) bool {
-	return bytes == ConcurrencyPayloadNone || bytes == ConcurrencyPayloadSmall || bytes == ConcurrencyPayloadStandard
+	return bytes == ConcurrencyPayloadNone
 }
 
 // ValidConcurrencyErrorKey 校验错误分类键名是否属于受控白名单。
@@ -107,7 +139,14 @@ func (t *ConcurrencyProbeTask) Validate() error {
 	if !taskURL(t.Credentials.URL) || !taskHeader(t.Credentials.Authorization, 256) || !taskKernelRefs(t.Kernels) {
 		return errors.New("task_payload_invalid")
 	}
-	if t.Rounds < 1 || t.Rounds > MaxConcurrencyRounds || len(t.Levels) < 1 || len(t.Levels) > MaxConcurrencyLevels {
+	plan, err := t.StagePlan()
+	if err != nil {
+		return errors.New("task_payload_invalid")
+	}
+	if plan.RunsConcurrency() && (t.Rounds < 1 || len(t.Levels) < 1) {
+		return errors.New("task_payload_invalid")
+	}
+	if t.Rounds < 0 || t.Rounds > MaxConcurrencyRounds || len(t.Levels) > MaxConcurrencyLevels {
 		return errors.New("task_payload_invalid")
 	}
 	if !ValidConcurrencyPayload(t.PayloadBytes) {
@@ -126,7 +165,7 @@ func (t *ConcurrencyProbeTask) Validate() error {
 		}
 		totalRequests += lv * t.Rounds
 	}
-	if totalRequests <= 0 || totalRequests > MaxAdminTotalRequests {
+	if (plan.RunsConcurrency() && totalRequests <= 0) || totalRequests > MaxAdminTotalRequests {
 		return errors.New("task_payload_invalid")
 	}
 	if t.Native != nil {
@@ -182,6 +221,30 @@ func (r *ConcurrencyProbeResult) Validate() error {
 	if !ValidConcurrencyPayload(r.PayloadBytes) || len(r.Stages) > MaxConcurrencyLevels || len(r.ExitIPs) > MaxConcurrencyExitIPs || len(r.StopReason) > 64 || len(r.Why) > 512 {
 		return errors.New("probe_result_invalid")
 	}
+	switch r.Stage {
+	case "", ProbeStageConcurrency, ProbeStageThroughput, ProbeStageBoth:
+	default:
+		return errors.New("probe_result_invalid")
+	}
+	if r.ByteBudgetLimit < 0 || r.ByteBudgetLimit > MaxThroughputByteBudget || r.ByteBudgetUsed < 0 || r.ByteBudgetUsed > r.ByteBudgetLimit {
+		return errors.New("probe_result_invalid")
+	}
+	if len(r.BottleneckReason) > 256 || (r.CenterBottleneck && (r.BottleneckReason == "" || r.MaxStableConcurrency != nil || r.PeakAggregateBps != nil)) {
+		return errors.New("probe_result_invalid")
+	}
+	if tp := r.Throughput; tp != nil {
+		switch tp.Status {
+		case ThroughputStatusOK, ThroughputStatusFailed, ThroughputStatusSkipped:
+		default:
+			return errors.New("probe_result_invalid")
+		}
+		if (tp.CDN != "" && !ValidProbeCDN(tp.CDN)) || tp.Connections < 0 || tp.Connections > MaxThroughputConns || tp.TotalBytes < 0 || tp.TotalBytes > MaxThroughputByteBudget || tp.DurationMS < 0 || tp.DurationMS > 600000 || len(tp.Why) > 512 {
+			return errors.New("probe_result_invalid")
+		}
+		if !validFiniteFloatPtr(tp.AggregateBps, 0, 10<<30) || !validFiniteFloatPtr(tp.PerConnBps, 0, 10<<30) {
+			return errors.New("probe_result_invalid")
+		}
+	}
 	if r.MaxStableConcurrency != nil && (*r.MaxStableConcurrency < 0 || *r.MaxStableConcurrency > MaxAdminConcurrency) {
 		return errors.New("probe_result_invalid")
 	}
@@ -197,7 +260,7 @@ func (r *ConcurrencyProbeResult) Validate() error {
 		}
 	}
 	for _, st := range r.Stages {
-		if st.Concurrency < 1 || st.Concurrency > MaxAdminConcurrency || st.Requests < 0 || st.Requests > MaxAdminTotalRequests || st.Succeeded < 0 || st.Failed < 0 || st.Succeeded+st.Failed != st.Requests || st.DurationMS < 0 || st.DurationMS > 600000 || st.TotalBytes < 0 || st.TotalBytes > int64(MaxAdminTotalRequests)*int64(ConcurrencyPayloadStandard) {
+		if st.Concurrency < 1 || st.Concurrency > MaxAdminConcurrency || st.Requests < 0 || st.Requests > MaxAdminTotalRequests || st.Succeeded < 0 || st.Failed < 0 || st.Succeeded+st.Failed != st.Requests || st.DurationMS < 0 || st.DurationMS > 600000 || st.TotalBytes < 0 || st.TotalBytes > int64(MaxAdminTotalRequests)*maxConcurrencyEchoBytes {
 			return errors.New("probe_result_invalid")
 		}
 		if !validFiniteFloatPtr(st.SuccessRate, 0, 1.0001) || !validFiniteFloatPtr(st.AggregateBps, 0, 10<<30) || !validFiniteFloatPtr(st.PerConnBps, 0, 10<<30) {

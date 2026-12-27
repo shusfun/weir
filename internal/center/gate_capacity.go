@@ -5,24 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 )
-
-func (s *Server) gateCapacityPriorities(ctx context.Context, gates map[int]*ent.Gate) (out map[int]bool, err error) {
-	finish := operationStage(ctx, "subscription.capacity.plan", "gate_count", len(gates))
-	defer func() { finish(err) }()
-	out = map[int]bool{}
-	now := time.Now()
-	for id := range gates {
-		settings, usage, e := readGateTraffic(ctx, s.Store.Ent, id)
-		if e != nil {
-			return nil, e
-		}
-		out[id] = settings.AutoDeprioritize && networkAlert(settings, usage, now) == "critical"
-	}
-	return out, nil
-}
 
 func (s *Server) gateTrafficNotices(ctx context.Context) (out []Notice) {
 	finish := operationStage(ctx, "traffic.host.notices")
@@ -55,7 +39,7 @@ func (s *Server) gateTrafficNotices(ctx context.Context) (out []Notice) {
 			detail += "；观测已过期，显示最后累计值"
 		}
 		if settings.AutoDeprioritize && level == "critical" {
-			detail += "；该 VPS 的节点已在内置自动候选中后移，客户端实际选择仍由其探测结果决定"
+			detail += "；该 VPS 的节点已自动移出内置自动选择，仅保留手选"
 		}
 		out = append(out, Notice{ID: fmt.Sprintf("gate-traffic:%d:%s:%s", g.ID, usage.Start.Format("2006-01-02"), level), Level: "warn", Title: g.Name + " 供应商流量提醒", Detail: detail + "。网卡观测可能不完整，可按供应商账单校准。", Action: action,
 			Extra: map[string]any{"gate_id": g.ID, "alert": level, "observed_at": usage.ObservedAt, "period_start": usage.Start}})

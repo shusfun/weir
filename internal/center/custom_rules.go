@@ -325,29 +325,32 @@ func customPlanRules(lines []string) []subout.Rule {
 	return out
 }
 
-func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int) gin.H {
+func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string, autoAvailable bool) gin.H {
 	c := pol.Custom
 	entries := c.Entries
 	if entries == nil {
 		entries = []contracts.CustomEntry{}
 	}
 	byRef := make(map[string]proxyLine, len(lines))
-	hasDirect := false
 	for _, l := range lines {
 		byRef[l.Ref] = l
-		if l.Available && !l.Chained {
-			hasDirect = true
-		}
 	}
 	groupValid := make(map[string]bool, len(pol.Groups))
+	groupSelector := make(map[string]bool, len(pol.Groups))
 	for _, g := range pol.Groups {
+		key := "group:" + itoa(g.ID)
+		if g.Selector != nil {
+			groupSelector[key] = true
+			groupValid[key] = len(expanded[g.ID]) > 0
+			continue
+		}
 		valid := 0
 		for _, ref := range g.Members {
 			if l, ok := byRef[ref]; ok && l.Available {
 				valid++
 			}
 		}
-		groupValid["group:"+itoa(g.ID)] = valid >= max(1, minimums[g.ID])
+		groupValid[key] = valid >= max(1, minimums[g.ID])
 	}
 	active := 0
 	entryViews := make([]gin.H, 0, len(entries))
@@ -359,12 +362,16 @@ func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]i
 		if e.Enabled {
 			active++
 			switch {
-			case e.Target == "auto" && !hasDirect:
+			case e.Target == "auto" && !autoAvailable:
 				ev["effective_target"] = "reject"
-				ev["warning"] = "当前没有可用的直连节点，客户端将拒绝连接以防串流"
+				ev["warning"] = "没有符合条件的高速 VPS，内置自动选择已停用，客户端将拒绝连接"
 			case strings.HasPrefix(e.Target, "group:") && !groupValid[e.Target]:
 				ev["effective_target"] = "reject"
-				ev["warning"] = "目标分组当前无可用节点，客户端将拒绝连接以防串流"
+				if groupSelector[e.Target] {
+					ev["warning"] = "AI 专线暂无合格入口，客户端将拒绝连接以防串流"
+				} else {
+					ev["warning"] = "目标分组当前无可用节点，客户端将拒绝连接以防串流"
+				}
 			default:
 				ev["effective_target"] = e.Target
 			}
@@ -401,11 +408,23 @@ func (s *Server) customPlanned(ctx context.Context, u *ent.User, pol contracts.P
 			return planned{}, err
 		}
 		if len(p.Entries) > 0 {
-			p.Policy = pol
+			expanded, err := s.expandSelectorGroups(ctx, u, pol, p.Entries, p.Ranked, nil)
+			if err != nil {
+				return planned{}, err
+			}
+			p.Policy = edgeOutputPolicy(expanded, p.Entries)
+			p.InheritedGroupMinimums = groupInheritanceMinimums(u, pol)
 			return p, nil
 		}
 	}
-	return planned{Policy: pol}, nil
+	expanded, err := s.expandSelectorGroups(ctx, u, pol, nil, nil, nil)
+	if err != nil {
+		return planned{}, err
+	}
+	return planned{
+		Policy:                 edgeOutputPolicy(expanded, nil),
+		InheritedGroupMinimums: groupInheritanceMinimums(u, pol),
+	}, nil
 }
 
 // checkCustomRules 用真实内核加载候选设置生成的 Clash 与 sing-box 配置（清单内联）。只证明客户端能加载，不证明网站命中。

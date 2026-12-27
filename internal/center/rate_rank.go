@@ -144,12 +144,11 @@ func pathRate(own map[string]rateStat, all map[int]rateStat, nodeID, chainID int
 
 // rankedEntry 保存展示名次和节点状况，与订阅成员顺序一一对应。
 type rankedEntry struct {
-	Index         int
-	Health        nodeHealth
-	Rate          rateStat
-	Rank          int
-	Auto          bool
-	Deprioritized bool
+	Index  int
+	Health nodeHealth
+	Rate   rateStat
+	Rank   int
+	Auto   bool
 }
 
 // rankInput 是展示名次所需的线路、状况与速率。
@@ -339,16 +338,29 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 		in.rates = append(in.rates, pathRate(own, all, e.NodeID, e.ChainID))
 	}
 	ranked := rankEntries(in)
-	priorities, err := s.gateCapacityPriorities(ctx, gates)
+	gateList := make([]*ent.Gate, 0, len(gates))
+	for _, g := range gates {
+		gateList = append(gateList, g)
+	}
+	daily, err := s.gateEligibilityBatch(ctx, gateList, gatePurposeDaily, 0, time.Now())
 	if err != nil {
 		return planned{}, err
 	}
 	p := planned{Policy: pol, Source: entries, InheritedGroupMinimums: groupInheritanceMinimums(u, pol)}
 	for i, entry := range kept {
-		ranked[i].Auto = !entry.Chained && ranked[i].Health.Status != "down"
-		ranked[i].Deprioritized = priorities[entryGates[entry.Ref]]
+		auto := !entry.Chained && ranked[i].Health.Status != "down"
+		if auto {
+			if gateID, ok := entryGates[entry.Ref]; ok {
+				auto = daily[gateID].Eligible
+			}
+		}
+		ranked[i].Auto = auto
 		p.Entries = append(p.Entries, entry)
 		p.Ranked = append(p.Ranked, ranked[i])
+	}
+	p.Policy, err = s.expandSelectorGroups(ctx, u, p.Policy, p.Entries, p.Ranked, gates)
+	if err != nil {
+		return planned{}, err
 	}
 	p.Policy = edgeOutputPolicy(p.Policy, p.Entries)
 	return p, nil

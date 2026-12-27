@@ -350,7 +350,16 @@ export interface ExitSpec {
   match?: string;
   identity?: string;
   insecure_identities?: string[];
+  // 第二档并发准入，仅 socks5 可配非 0：max_concurrency 0=关闭（0–512），queue_ms 100–2500，idle_evict_sec 30–3600。
+  max_concurrency?: number;
+  queue_ms?: number;
+  idle_evict_sec?: number;
 }
+
+// ExitConnections 是 Gate 上报的出口连接直方图（仅管理员可见）；整体为 null 表示没有数据，显示「未知」而不是 0。
+export interface ExitConnCounts { active_tcp: number; idle_tcp: number; udp: number; reaped_total: number }
+export interface ExitConnGate extends ExitConnCounts { gate_id: number; gate_name: string; shaper_quota?: number }
+export interface ExitConnections extends ExitConnCounts { by_gate?: ExitConnGate[] }
 
 // SourceResolved 是订阅源出口当前用的节点（一组时为全部成员）；resolved 为空表示还没解析成功。
 export interface SourceResolved {
@@ -572,6 +581,8 @@ export interface ProxyPolicy {
 export interface ProxyGroup {
   id: number; name: string; kind: "fallback" | "url-test" | "select";
   members: string[]; interval_seconds: number; tolerance_ms: number;
+  // selector 非空为动态选择器组：成员由服务端按用户与实时资格现算，只读，不可手改。
+  selector?: { exit_id: number } | null;
 }
 export interface ProxyLine {
   ref: string; name: string; node_id: number; chain_id?: number; gate_id: number; gate_name?: string;
@@ -580,6 +591,8 @@ export interface ProxyLine {
 export interface ProxyGroupView {
   group: ProxyGroup; members: { ref: string; line: ProxyLine; available: boolean; reason?: string }[];
   valid_members: number; used_by: string[]; effective_target: string;
+  // 动态选择器组暂无合格成员时服务端给出的原因
+  reason?: string;
 }
 
 export type CustomMode = "off" | "bypass" | "only";
@@ -846,6 +859,7 @@ export interface ExitItem extends ExitSpec {
  source?: {source_id?:number;profile_id?:number;mode?:"node"|"filter";match?:string;identity?:string;insecure_identities?:string[]};
  resolved?: SourceResolved; place?: {known:boolean;country?:string;city?:string;ip?:string;why?:string};
  applications?: { gate_id: number; name?: string; status: string; reason?: string }[];
+ connections?: ExitConnections | null;
 }
 export interface ExitKindInfo {kind:ExitKind;label:string;group:string;description:string;admin_only:boolean}
 export interface ExitDirectoryItem {id:number;owner_user_id:number|null;address:string;port:number;kind:ExitKind;conflict:boolean;reason:string;deployments:ExitItem[]}

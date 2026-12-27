@@ -17731,6 +17731,12 @@ type ExitMutation struct {
 	renewal_amount_minor    *int64
 	addrenewal_amount_minor *int64
 	renewal_currency        *string
+	max_concurrency         *int
+	addmax_concurrency      *int
+	queue_ms                *int
+	addqueue_ms             *int
+	idle_evict_sec          *int
+	addidle_evict_sec       *int
 	created_at              *time.Time
 	clearedFields           map[string]struct{}
 	nodes                   map[int]struct{}
@@ -19036,6 +19042,174 @@ func (m *ExitMutation) ResetRenewalCurrency() {
 	delete(m.clearedFields, exit.FieldRenewalCurrency)
 }
 
+// SetMaxConcurrency sets the "max_concurrency" field.
+func (m *ExitMutation) SetMaxConcurrency(i int) {
+	m.max_concurrency = &i
+	m.addmax_concurrency = nil
+}
+
+// MaxConcurrency returns the value of the "max_concurrency" field in the mutation.
+func (m *ExitMutation) MaxConcurrency() (r int, exists bool) {
+	v := m.max_concurrency
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMaxConcurrency returns the old "max_concurrency" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldMaxConcurrency(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMaxConcurrency is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMaxConcurrency requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMaxConcurrency: %w", err)
+	}
+	return oldValue.MaxConcurrency, nil
+}
+
+// AddMaxConcurrency adds i to the "max_concurrency" field.
+func (m *ExitMutation) AddMaxConcurrency(i int) {
+	if m.addmax_concurrency != nil {
+		*m.addmax_concurrency += i
+	} else {
+		m.addmax_concurrency = &i
+	}
+}
+
+// AddedMaxConcurrency returns the value that was added to the "max_concurrency" field in this mutation.
+func (m *ExitMutation) AddedMaxConcurrency() (r int, exists bool) {
+	v := m.addmax_concurrency
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMaxConcurrency resets all changes to the "max_concurrency" field.
+func (m *ExitMutation) ResetMaxConcurrency() {
+	m.max_concurrency = nil
+	m.addmax_concurrency = nil
+}
+
+// SetQueueMs sets the "queue_ms" field.
+func (m *ExitMutation) SetQueueMs(i int) {
+	m.queue_ms = &i
+	m.addqueue_ms = nil
+}
+
+// QueueMs returns the value of the "queue_ms" field in the mutation.
+func (m *ExitMutation) QueueMs() (r int, exists bool) {
+	v := m.queue_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldQueueMs returns the old "queue_ms" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldQueueMs(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldQueueMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldQueueMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldQueueMs: %w", err)
+	}
+	return oldValue.QueueMs, nil
+}
+
+// AddQueueMs adds i to the "queue_ms" field.
+func (m *ExitMutation) AddQueueMs(i int) {
+	if m.addqueue_ms != nil {
+		*m.addqueue_ms += i
+	} else {
+		m.addqueue_ms = &i
+	}
+}
+
+// AddedQueueMs returns the value that was added to the "queue_ms" field in this mutation.
+func (m *ExitMutation) AddedQueueMs() (r int, exists bool) {
+	v := m.addqueue_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetQueueMs resets all changes to the "queue_ms" field.
+func (m *ExitMutation) ResetQueueMs() {
+	m.queue_ms = nil
+	m.addqueue_ms = nil
+}
+
+// SetIdleEvictSec sets the "idle_evict_sec" field.
+func (m *ExitMutation) SetIdleEvictSec(i int) {
+	m.idle_evict_sec = &i
+	m.addidle_evict_sec = nil
+}
+
+// IdleEvictSec returns the value of the "idle_evict_sec" field in the mutation.
+func (m *ExitMutation) IdleEvictSec() (r int, exists bool) {
+	v := m.idle_evict_sec
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIdleEvictSec returns the old "idle_evict_sec" field's value of the Exit entity.
+// If the Exit object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExitMutation) OldIdleEvictSec(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIdleEvictSec is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIdleEvictSec requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIdleEvictSec: %w", err)
+	}
+	return oldValue.IdleEvictSec, nil
+}
+
+// AddIdleEvictSec adds i to the "idle_evict_sec" field.
+func (m *ExitMutation) AddIdleEvictSec(i int) {
+	if m.addidle_evict_sec != nil {
+		*m.addidle_evict_sec += i
+	} else {
+		m.addidle_evict_sec = &i
+	}
+}
+
+// AddedIdleEvictSec returns the value that was added to the "idle_evict_sec" field in this mutation.
+func (m *ExitMutation) AddedIdleEvictSec() (r int, exists bool) {
+	v := m.addidle_evict_sec
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetIdleEvictSec resets all changes to the "idle_evict_sec" field.
+func (m *ExitMutation) ResetIdleEvictSec() {
+	m.idle_evict_sec = nil
+	m.addidle_evict_sec = nil
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *ExitMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -19322,7 +19496,7 @@ func (m *ExitMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ExitMutation) Fields() []string {
-	fields := make([]string, 0, 26)
+	fields := make([]string, 0, 29)
 	if m.gate_id != nil {
 		fields = append(fields, exit.FieldGateID)
 	}
@@ -19398,6 +19572,15 @@ func (m *ExitMutation) Fields() []string {
 	if m.renewal_currency != nil {
 		fields = append(fields, exit.FieldRenewalCurrency)
 	}
+	if m.max_concurrency != nil {
+		fields = append(fields, exit.FieldMaxConcurrency)
+	}
+	if m.queue_ms != nil {
+		fields = append(fields, exit.FieldQueueMs)
+	}
+	if m.idle_evict_sec != nil {
+		fields = append(fields, exit.FieldIdleEvictSec)
+	}
 	if m.created_at != nil {
 		fields = append(fields, exit.FieldCreatedAt)
 	}
@@ -19459,6 +19642,12 @@ func (m *ExitMutation) Field(name string) (ent.Value, bool) {
 		return m.RenewalAmountMinor()
 	case exit.FieldRenewalCurrency:
 		return m.RenewalCurrency()
+	case exit.FieldMaxConcurrency:
+		return m.MaxConcurrency()
+	case exit.FieldQueueMs:
+		return m.QueueMs()
+	case exit.FieldIdleEvictSec:
+		return m.IdleEvictSec()
 	case exit.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -19520,6 +19709,12 @@ func (m *ExitMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldRenewalAmountMinor(ctx)
 	case exit.FieldRenewalCurrency:
 		return m.OldRenewalCurrency(ctx)
+	case exit.FieldMaxConcurrency:
+		return m.OldMaxConcurrency(ctx)
+	case exit.FieldQueueMs:
+		return m.OldQueueMs(ctx)
+	case exit.FieldIdleEvictSec:
+		return m.OldIdleEvictSec(ctx)
 	case exit.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	}
@@ -19706,6 +19901,27 @@ func (m *ExitMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetRenewalCurrency(v)
 		return nil
+	case exit.FieldMaxConcurrency:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMaxConcurrency(v)
+		return nil
+	case exit.FieldQueueMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetQueueMs(v)
+		return nil
+	case exit.FieldIdleEvictSec:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIdleEvictSec(v)
+		return nil
 	case exit.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -19742,6 +19958,15 @@ func (m *ExitMutation) AddedFields() []string {
 	if m.addrenewal_amount_minor != nil {
 		fields = append(fields, exit.FieldRenewalAmountMinor)
 	}
+	if m.addmax_concurrency != nil {
+		fields = append(fields, exit.FieldMaxConcurrency)
+	}
+	if m.addqueue_ms != nil {
+		fields = append(fields, exit.FieldQueueMs)
+	}
+	if m.addidle_evict_sec != nil {
+		fields = append(fields, exit.FieldIdleEvictSec)
+	}
 	return fields
 }
 
@@ -19764,6 +19989,12 @@ func (m *ExitMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedPolicyVersion()
 	case exit.FieldRenewalAmountMinor:
 		return m.AddedRenewalAmountMinor()
+	case exit.FieldMaxConcurrency:
+		return m.AddedMaxConcurrency()
+	case exit.FieldQueueMs:
+		return m.AddedQueueMs()
+	case exit.FieldIdleEvictSec:
+		return m.AddedIdleEvictSec()
 	}
 	return nil, false
 }
@@ -19821,6 +20052,27 @@ func (m *ExitMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddRenewalAmountMinor(v)
+		return nil
+	case exit.FieldMaxConcurrency:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMaxConcurrency(v)
+		return nil
+	case exit.FieldQueueMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddQueueMs(v)
+		return nil
+	case exit.FieldIdleEvictSec:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddIdleEvictSec(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Exit numeric field %s", name)
@@ -19992,6 +20244,15 @@ func (m *ExitMutation) ResetField(name string) error {
 		return nil
 	case exit.FieldRenewalCurrency:
 		m.ResetRenewalCurrency()
+		return nil
+	case exit.FieldMaxConcurrency:
+		m.ResetMaxConcurrency()
+		return nil
+	case exit.FieldQueueMs:
+		m.ResetQueueMs()
+		return nil
+	case exit.FieldIdleEvictSec:
+		m.ResetIdleEvictSec()
 		return nil
 	case exit.FieldCreatedAt:
 		m.ResetCreatedAt()

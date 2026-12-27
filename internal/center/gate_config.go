@@ -114,9 +114,14 @@ func (s *Server) compileGateConfig(ctx context.Context, g *ent.Gate) (contracts.
 		return cfg, err
 	}
 	guardGroups(&cfg, need)
+	// 准入端口先于观测端口分配：两者都从本 Gate 已占用的端口里避让。
+	if err = s.compileExitShapers(ctx, g, &cfg); err != nil {
+		return cfg, err
+	}
 	if err = s.compileDomainObservers(ctx, g, &cfg); err != nil {
 		return cfg, err
 	}
+	compileConnectionReaper(&cfg)
 	if caps, err := s.Store.Tasks.Capabilities(ctx, g.ID); err == nil && caps.ConfigFeatures[contracts.ConfigFirewall] >= 1 {
 		cfg.Firewall = contracts.InboundFirewall(cfg.Inbounds)
 	}

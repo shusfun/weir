@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,8 +34,7 @@ const (
 )
 
 type concurrencyGrant struct {
-	MaxHits      int64 `json:"max_hits"`
-	PayloadBytes int   `json:"payload_bytes"`
+	MaxHits int64 `json:"max_hits"`
 }
 
 type concurrencyProbeState struct {
@@ -100,12 +100,12 @@ func (s *Server) concurrencyProbeRoutes(auth, admin *gin.RouterGroup) {
 }
 
 // issueConcurrencyGrant 为单次并发压测签发有界多请求令牌，按总预算上限限制命中次数。
-func (s *Server) issueConcurrencyGrant(ctx context.Context, maxHits int, payloadBytes int) (string, func(), error) {
+func (s *Server) issueConcurrencyGrant(ctx context.Context, maxHits int) (string, func(), error) {
 	token := randomHex(24)
 	h := digest(token)
 	grantKey := concurrencyGrantPrefix + h
 	hitsKey := concurrencyHitsPrefix + h
-	raw, _ := json.Marshal(concurrencyGrant{MaxHits: int64(maxHits), PayloadBytes: payloadBytes})
+	raw, _ := json.Marshal(concurrencyGrant{MaxHits: int64(maxHits)})
 	if err := s.Store.KV.Set(ctx, grantKey, string(raw), concurrencyGrantTTL); err != nil {
 		return "", func() {}, err
 	}
@@ -116,7 +116,7 @@ func (s *Server) issueConcurrencyGrant(ctx context.Context, maxHits int, payload
 	}, nil
 }
 
-// concurrencyProbeEndpoint 是中心提供的有界并发压测目标端点，返回固定负载及观测到的源 IP。
+// concurrencyProbeEndpoint 是中心提供的有界并发压测目标端点，只做 0 负载回显并返回观测到的源 IP。
 func (s *Server) concurrencyProbeEndpoint(c *gin.Context) {
 	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 	if !validTraceHex(token, 48) {
@@ -134,7 +134,7 @@ func (s *Server) concurrencyProbeEndpoint(c *gin.Context) {
 		return
 	}
 	var grant concurrencyGrant
-	if json.Unmarshal([]byte(raw), &grant) != nil || grant.MaxHits <= 0 || !contracts.ValidConcurrencyPayload(grant.PayloadBytes) {
+	if json.Unmarshal([]byte(raw), &grant) != nil || grant.MaxHits <= 0 {
 		failure(c, 404, "not_found")
 		return
 	}
@@ -149,19 +149,24 @@ func (s *Server) concurrencyProbeEndpoint(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header(nodeprobe.ConcurrencyHeaderIP, c.ClientIP())
-	c.Data(http.StatusOK, "application/octet-stream", nodeprobe.PayloadSized(token, grant.PayloadBytes))
+	c.Data(http.StatusOK, "application/octet-stream", []byte(nodeprobe.ConcurrencyPingPayload))
 }
 
 type concurrencyProbeRequest struct {
-	Location      string `json:"location"`
-	GateID        int    `json:"gate_id"`
-	CandidateCode string `json:"candidate_code"`
-	Mode          string `json:"mode"`
-	Levels        []int  `json:"levels"`
-	Concurrency   int    `json:"concurrency"`
-	Rounds        int    `json:"rounds"`
-	PayloadBytes  *int   `json:"payload_bytes"`
-	StopOnDegrade *bool  `json:"stop_on_degrade"`
+	Location        string   `json:"location"`
+	GateID          int      `json:"gate_id"`
+	CandidateCode   string   `json:"candidate_code"`
+	Mode            string   `json:"mode"`
+	Levels          []int    `json:"levels"`
+	Concurrency     int      `json:"concurrency"`
+	Rounds          int      `json:"rounds"`
+	PayloadBytes    *int     `json:"payload_bytes"`
+	StopOnDegrade   *bool    `json:"stop_on_degrade"`
+	Stage           string   `json:"stage"`
+	ThroughputBytes int      `json:"throughput_bytes"`
+	ThroughputConns int      `json:"throughput_conns"`
+	ByteBudget      int64    `json:"byte_budget"`
+	CDNTargets      []string `json:"cdn_targets"`
 }
 
 type parsedConcurrencyParams struct {
@@ -171,6 +176,7 @@ type parsedConcurrencyParams struct {
 	PayloadBytes  int
 	StopOnDegrade bool
 	TotalRequests int
+	Plan          contracts.ProbeStagePlan
 }
 
 func parseConcurrencyParams(req concurrencyProbeRequest, admin bool) (parsedConcurrencyParams, error) {
@@ -181,6 +187,19 @@ func parseConcurrencyParams(req concurrencyProbeRequest, admin bool) (parsedConc
 		maxConc = contracts.MaxAdminConcurrency
 		maxTotal = contracts.MaxAdminTotalRequests
 		defaultLevels = []int{1, 4, 8, 16}
+	}
+
+	payloadBytes := contracts.ConcurrencyPayloadNone
+	if req.PayloadBytes != nil {
+		payloadBytes = *req.PayloadBytes
+	}
+	if !contracts.ValidConcurrencyPayload(payloadBytes) {
+		return parsedConcurrencyParams{}, errors.New("invalid_concurrency_params")
+	}
+
+	plan, err := contracts.ResolveProbeStagePlan(req.Stage, req.ThroughputBytes, req.ThroughputConns, req.ByteBudget, req.CDNTargets)
+	if err != nil {
+		return parsedConcurrencyParams{}, errors.New("invalid_concurrency_params")
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
@@ -195,17 +214,21 @@ func parseConcurrencyParams(req concurrencyProbeRequest, admin bool) (parsedConc
 		return parsedConcurrencyParams{}, errors.New("invalid_concurrency_params")
 	}
 
-	payloadBytes := contracts.ConcurrencyPayloadStandard
-	if req.PayloadBytes != nil {
-		payloadBytes = *req.PayloadBytes
-	}
-	if !contracts.ValidConcurrencyPayload(payloadBytes) {
-		return parsedConcurrencyParams{}, errors.New("invalid_concurrency_params")
-	}
-
 	stopOnDegrade := true
 	if req.StopOnDegrade != nil {
 		stopOnDegrade = *req.StopOnDegrade
+	}
+
+	if !plan.RunsConcurrency() {
+		return parsedConcurrencyParams{
+			Mode:          mode,
+			Levels:        nil,
+			Rounds:        0,
+			PayloadBytes:  payloadBytes,
+			StopOnDegrade: stopOnDegrade,
+			TotalRequests: 0,
+			Plan:          plan,
+		}, nil
 	}
 
 	var levels []int
@@ -265,6 +288,7 @@ func parseConcurrencyParams(req concurrencyProbeRequest, admin bool) (parsedConc
 		PayloadBytes:  payloadBytes,
 		StopOnDegrade: stopOnDegrade,
 		TotalRequests: total,
+		Plan:          plan,
 	}, nil
 }
 
@@ -355,6 +379,163 @@ func (s *Server) getNodeConcurrencyProbe(c *gin.Context, admin bool) {
 	c.JSON(200, gin.H{"result": res})
 }
 
+type probeGateError struct {
+	status int
+	code   string
+}
+
+func (e *probeGateError) Error() string { return e.code }
+
+// pickConcurrencyProbeGate 为出口压测自动选择带宽最高的合格入口 Gate；
+// 在线与日常资格统一走 gateEligibilityBatch，无合格 Gate 时返回 nil, nil 以回退中心检查。
+// pinned 出口只能经绑定 Gate 出去，只要求它在线，不再按日常质量排除。
+func (s *Server) pickConcurrencyProbeGate(ctx context.Context, e *ent.Exit, admin bool, actor int) (*ent.Gate, error) {
+	if e.PinMode == entexit.PinModePendingRebind {
+		return nil, checkExitPinPolicy(e, 0)
+	}
+	if e.PinMode == entexit.PinModePinned {
+		if e.PinnedGateID == nil || *e.PinnedGateID <= 0 {
+			return nil, &probeGateError{status: http.StatusUnprocessableEntity, code: "probe_gate_unavailable"}
+		}
+		g, err := s.Store.Ent.Gate.Get(ctx, *e.PinnedGateID)
+		if err != nil || g.Status != gate.StatusActive {
+			return nil, &probeGateError{status: http.StatusUnprocessableEntity, code: "probe_gate_unavailable"}
+		}
+		elig, eligErr := s.gateEligibilityBatch(ctx, []*ent.Gate{g}, gatePurposeDaily, 0, time.Now())
+		if eligErr != nil {
+			return nil, eligErr
+		}
+		if !elig[g.ID].Facts.Online {
+			return nil, &probeGateError{status: http.StatusUnprocessableEntity, code: "probe_gate_unavailable"}
+		}
+		supported, capErr := s.gateSupportsTask(ctx, g, contracts.TaskConcurrencyProbe)
+		if capErr != nil || !supported {
+			return nil, &probeGateError{status: http.StatusUnprocessableEntity, code: "probe_gate_unavailable"}
+		}
+		if !admin {
+			if err := s.userMayProbeGate(ctx, actor, g.ID); err != nil {
+				return nil, &probeGateError{status: http.StatusForbidden, code: err.Error()}
+			}
+		}
+		return g, nil
+	}
+
+	gateIDs, err := s.referencingGates(ctx, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	type gateCandidate struct {
+		gate  *ent.Gate
+		hasBM bool
+		mbps  float64
+	}
+	seen := map[int]bool{}
+	active := make([]*ent.Gate, 0, len(gateIDs))
+	for _, gid := range gateIDs {
+		if gid <= 0 || seen[gid] {
+			continue
+		}
+		seen[gid] = true
+		g, gerr := s.Store.Ent.Gate.Get(ctx, gid)
+		if gerr != nil || g.Status != gate.StatusActive {
+			continue
+		}
+		active = append(active, g)
+	}
+	elig, err := s.gateEligibilityBatch(ctx, active, gatePurposeDaily, 0, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]gateCandidate, 0, len(active))
+	for _, g := range active {
+		if !elig[g.ID].Eligible {
+			continue
+		}
+		if checkExitPinPolicy(e, g.ID) != nil {
+			continue
+		}
+		supported, capErr := s.gateSupportsTask(ctx, g, contracts.TaskConcurrencyProbe)
+		if capErr != nil || !supported {
+			continue
+		}
+		if !admin {
+			if s.userMayProbeGate(ctx, actor, g.ID) != nil {
+				continue
+			}
+		}
+		cand := gateCandidate{gate: g}
+		if bm, bmErr := s.cachedGateBenchmark(ctx, g.ID); bmErr == nil && bm != nil && bm.DownloadMbps != nil {
+			cand.hasBM = true
+			cand.mbps = *bm.DownloadMbps
+		}
+		candidates = append(candidates, cand)
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].hasBM != candidates[j].hasBM {
+			return candidates[i].hasBM
+		}
+		if candidates[i].hasBM && candidates[i].mbps != candidates[j].mbps {
+			return candidates[i].mbps > candidates[j].mbps
+		}
+		return candidates[i].gate.ID < candidates[j].gate.ID
+	})
+	return candidates[0].gate, nil
+}
+
+// centerDownloadMbps 读取在线同机 Gate 的基准下行带宽（Mbps）；缺失时返回 nil，不猜测。
+func (s *Server) centerDownloadMbps(ctx context.Context) *float64 {
+	if s == nil || s.Store == nil || s.Store.Ent == nil {
+		return nil
+	}
+	gates, err := s.Store.Ent.Gate.Query().
+		Where(gate.StatusEQ(gate.StatusActive)).
+		Order(ent.Asc(gate.FieldID)).
+		All(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, g := range gates {
+		if !gateOnline(g) || !colocated(g) {
+			continue
+		}
+		bm, bmErr := s.cachedGateBenchmark(ctx, g.ID)
+		if bmErr != nil || bm == nil || bm.DownloadMbps == nil || *bm.DownloadMbps <= 0 {
+			continue
+		}
+		v := *bm.DownloadMbps
+		return &v
+	}
+	return nil
+}
+
+// applyCenterBottleneck 在实测速率逼近中心基准带宽（>= 80%）时标记结果不可信并清空极值字段。
+func applyCenterBottleneck(res *contracts.ConcurrencyProbeResult, centerDownloadMbps *float64) {
+	if res == nil || centerDownloadMbps == nil || *centerDownloadMbps <= 0 {
+		return
+	}
+	var measuredBps *float64
+	if res.Throughput != nil && res.Throughput.AggregateBps != nil {
+		measuredBps = res.Throughput.AggregateBps
+	} else if res.PeakAggregateBps != nil {
+		measuredBps = res.PeakAggregateBps
+	}
+	if measuredBps == nil || *measuredBps <= 0 {
+		return
+	}
+	centerBps := *centerDownloadMbps * 1e6 / 8
+	if *measuredBps < 0.8*centerBps {
+		return
+	}
+	measuredMbps := *measuredBps * 8 / 1e6
+	res.CenterBottleneck = true
+	res.BottleneckReason = fmt.Sprintf("受中心带宽限制（中心基准 %.1f Mbps，实测 %.1f Mbps），结果不可信", *centerDownloadMbps, measuredMbps)
+	res.MaxStableConcurrency = nil
+	res.PeakAggregateBps = nil
+}
+
 func (s *Server) startExitConcurrencyProbe(c *gin.Context, admin bool) {
 	e, ok := s.exitParam(c, admin)
 	if !ok {
@@ -370,11 +551,15 @@ func (s *Server) startExitConcurrencyProbe(c *gin.Context, admin bool) {
 		return
 	}
 
-	centerLoc := req.Location == "center" || (req.Location == "" && req.GateID == 0)
-	if (req.Location == "center" && req.GateID > 0) || (req.Location != "" && req.Location != "center" && req.Location != "gate") || (req.Location == "gate" && req.GateID <= 0) || req.GateID < 0 {
+	if req.GateID < 0 ||
+		((req.Location == "center" || req.Location == "auto") && req.GateID > 0) ||
+		(req.Location != "" && req.Location != "auto" && req.Location != "center" && req.Location != "gate") ||
+		(req.Location == "gate" && req.GateID <= 0) {
 		failure(c, 400, "invalid_probe_location")
 		return
 	}
+	autoLoc := (req.Location == "" || req.Location == "auto") && req.GateID == 0
+	centerLoc := req.Location == "center"
 
 	ctx := c.Request.Context()
 	spec, err := s.exitSpec(e)
@@ -392,6 +577,27 @@ func (s *Server) startExitConcurrencyProbe(c *gin.Context, admin bool) {
 	publicOnly := !admin || e.OwnerUserID != nil
 
 	var targetGate *ent.Gate
+	if autoLoc {
+		targetGate, err = s.pickConcurrencyProbeGate(ctx, e, admin, actor)
+		if err != nil {
+			var ge *probeGateError
+			if errors.As(err, &ge) {
+				failure(c, ge.status, ge.code)
+				return
+			}
+			var pinErr *exitPinError
+			if errors.As(err, &pinErr) {
+				failWithPinError(c, 409, pinErr)
+				return
+			}
+			failInternal(c, 503, "probe_gate_unavailable", err)
+			return
+		}
+		if targetGate == nil {
+			centerLoc = true
+		}
+	}
+
 	if centerLoc {
 		if spec.Kind == "node" {
 			failDetail(c, 400, "probe_unsupported", "VPS 中转出口只能从入口 VPS 发起压测", nil)
@@ -405,7 +611,7 @@ func (s *Server) startExitConcurrencyProbe(c *gin.Context, admin bool) {
 			failure(c, 503, "probe_unavailable")
 			return
 		}
-	} else {
+	} else if targetGate == nil {
 		if !admin {
 			if err = s.userMayProbeGate(ctx, actor, req.GateID); err != nil {
 				failErr(c, 403, err)
@@ -527,14 +733,16 @@ func (s *Server) executeExitConcurrencyProbe(
 	traceID, jobID string,
 ) (contracts.ConcurrencyProbeResult, error) {
 	out := contracts.ConcurrencyProbeResult{
-		Status:       "unknown",
-		Mode:         params.Mode,
-		PayloadBytes: params.PayloadBytes,
-		Location:     "center",
-		At:           time.Now().UTC(),
-		TraceID:      traceID,
-		JobID:        jobID,
-		Stages:       []contracts.ConcurrencyStageResult{},
+		Status:          "unknown",
+		Mode:            params.Mode,
+		PayloadBytes:    params.PayloadBytes,
+		Location:        "center",
+		At:              time.Now().UTC(),
+		TraceID:         traceID,
+		JobID:           jobID,
+		Stage:           params.Plan.Stage,
+		ByteBudgetLimit: params.Plan.ByteBudget,
+		Stages:          []contracts.ConcurrencyStageResult{},
 	}
 	if targetGate != nil {
 		out.Location = "gate"
@@ -542,7 +750,12 @@ func (s *Server) executeExitConcurrencyProbe(
 	}
 
 	probeTarget := strings.TrimRight(origin, "/") + "/api/v1/probe/concurrency"
-	token, revokeGrant, err := s.issueConcurrencyGrant(ctx, params.TotalRequests, params.PayloadBytes)
+	maxHits := params.TotalRequests
+	if maxHits < 1 {
+		// 仅吞吐段无并发阶梯，但 ConcurrencyProbeTask.Validate 仍要求合法 Credentials；按 1 次最小配额签发。
+		maxHits = 1
+	}
+	token, revokeGrant, err := s.issueConcurrencyGrant(ctx, maxHits)
 	if err != nil {
 		return out, err
 	}
@@ -598,24 +811,31 @@ func (s *Server) executeExitConcurrencyProbe(
 			PayloadBytes:  params.PayloadBytes,
 			StopOnDegrade: params.StopOnDegrade,
 			MaxDuration:   time.Duration(contracts.DefaultConcurrencyDuration) * time.Second,
+			Plan:          params.Plan,
 			OnStageDone: func(stage contracts.ConcurrencyStageResult, idx, total int) {
 				stagesLive = append(stagesLive, stage)
 				job.SetOutput(map[string]any{
 					"result": contracts.ConcurrencyProbeResult{
-						Status:       "running",
-						Mode:         params.Mode,
-						PayloadBytes: params.PayloadBytes,
-						Location:     "center",
-						Stages:       append([]contracts.ConcurrencyStageResult(nil), stagesLive...),
-						At:           time.Now().UTC(),
-						TraceID:      traceID,
-						JobID:        jobID,
+						Status:          "running",
+						Mode:            params.Mode,
+						PayloadBytes:    params.PayloadBytes,
+						Location:        "center",
+						Stage:           params.Plan.Stage,
+						ByteBudgetLimit: params.Plan.ByteBudget,
+						Stages:          append([]contracts.ConcurrencyStageResult(nil), stagesLive...),
+						At:              time.Now().UTC(),
+						TraceID:         traceID,
+						JobID:           jobID,
 					},
 				})
 				job.StepFor(fmt.Sprintf("已完成并发 %d 级（%d/%d）", stage.Concurrency, idx+1, total), 2*time.Minute)
 			},
 		})
 		res.Location = "center"
+		if res.Stage == "" {
+			res.Stage = params.Plan.Stage
+		}
+		applyCenterBottleneck(&res, s.centerDownloadMbps(probeCtx))
 		return res, runErr
 	}
 
@@ -665,17 +885,22 @@ func (s *Server) executeExitConcurrencyProbe(
 		return out, err
 	}
 	taskReq := contracts.ConcurrencyProbeTask{
-		Client:         client,
-		Native:         nativeOB,
-		PublicOnly:     publicOnly,
-		Credentials:    contracts.FetchSecrets{URL: probeTarget, Authorization: "Bearer " + token},
-		Levels:         params.Levels,
-		Rounds:         params.Rounds,
-		PayloadBytes:   params.PayloadBytes,
-		StopOnDegrade:  params.StopOnDegrade,
-		MaxDurationSec: contracts.DefaultConcurrencyDuration,
-		Kernels:        kernels,
-		Drivers:        drivers,
+		Client:          client,
+		Native:          nativeOB,
+		PublicOnly:      publicOnly,
+		Credentials:     contracts.FetchSecrets{URL: probeTarget, Authorization: "Bearer " + token},
+		Levels:          params.Levels,
+		Rounds:          params.Rounds,
+		PayloadBytes:    params.PayloadBytes,
+		StopOnDegrade:   params.StopOnDegrade,
+		MaxDurationSec:  contracts.DefaultConcurrencyDuration,
+		Kernels:         kernels,
+		Drivers:         drivers,
+		Stage:           params.Plan.Stage,
+		ThroughputBytes: params.Plan.ThroughputBytes,
+		ThroughputConns: params.Plan.ThroughputConns,
+		ByteBudget:      params.Plan.ByteBudget,
+		CDNTargets:      append([]string(nil), params.Plan.CDNTargets...),
 	}
 	job.StepFor("正在 "+targetGate.Name+" 上执行并发压测", 3*time.Minute)
 	raw, _, err := s.dispatchWorkerTask(ctx, contracts.TaskConcurrencyProbe, taskReq, contracts.TaskRequirements{TargetGateID: targetGate.ID}, []int{targetGate.ID})
@@ -691,6 +916,9 @@ func (s *Server) executeExitConcurrencyProbe(
 	}
 	res.Location = "gate"
 	res.ExecutionGateID = targetGate.ID
+	if colocated(targetGate) {
+		applyCenterBottleneck(&res, s.centerDownloadMbps(ctx))
+	}
 	return res, nil
 }
 
@@ -884,14 +1112,16 @@ func (s *Server) executeNodeConcurrencyProbe(
 	traceID, jobID string,
 ) (contracts.ConcurrencyProbeResult, error) {
 	out := contracts.ConcurrencyProbeResult{
-		Status:       "unknown",
-		Mode:         params.Mode,
-		PayloadBytes: params.PayloadBytes,
-		Location:     "center",
-		At:           time.Now().UTC(),
-		TraceID:      traceID,
-		JobID:        jobID,
-		Stages:       []contracts.ConcurrencyStageResult{},
+		Status:          "unknown",
+		Mode:            params.Mode,
+		PayloadBytes:    params.PayloadBytes,
+		Location:        "center",
+		At:              time.Now().UTC(),
+		TraceID:         traceID,
+		JobID:           jobID,
+		Stage:           params.Plan.Stage,
+		ByteBudgetLimit: params.Plan.ByteBudget,
+		Stages:          []contracts.ConcurrencyStageResult{},
 	}
 	if targetGate != nil {
 		out.Location = "gate"
@@ -904,7 +1134,11 @@ func (s *Server) executeNodeConcurrencyProbe(
 	}
 
 	probeTarget := strings.TrimRight(origin, "/") + "/api/v1/probe/concurrency"
-	token, revokeGrant, err := s.issueConcurrencyGrant(ctx, params.TotalRequests, params.PayloadBytes)
+	maxHits := params.TotalRequests
+	if maxHits < 1 {
+		maxHits = 1
+	}
+	token, revokeGrant, err := s.issueConcurrencyGrant(ctx, maxHits)
 	if err != nil {
 		return out, err
 	}
@@ -934,26 +1168,33 @@ func (s *Server) executeNodeConcurrencyProbe(
 			PayloadBytes:  params.PayloadBytes,
 			StopOnDegrade: params.StopOnDegrade,
 			MaxDuration:   time.Duration(contracts.DefaultConcurrencyDuration) * time.Second,
+			Plan:          params.Plan,
 			OnStageDone: func(stage contracts.ConcurrencyStageResult, idx, total int) {
 				if !admin {
 					stage.ExitIPs = nil
 				}
 				stagesLive = append(stagesLive, stage)
 				liveRes := contracts.ConcurrencyProbeResult{
-					Status:       "running",
-					Mode:         params.Mode,
-					PayloadBytes: params.PayloadBytes,
-					Location:     "center",
-					Stages:       append([]contracts.ConcurrencyStageResult(nil), stagesLive...),
-					At:           time.Now().UTC(),
-					TraceID:      traceID,
-					JobID:        jobID,
+					Status:          "running",
+					Mode:            params.Mode,
+					PayloadBytes:    params.PayloadBytes,
+					Location:        "center",
+					Stage:           params.Plan.Stage,
+					ByteBudgetLimit: params.Plan.ByteBudget,
+					Stages:          append([]contracts.ConcurrencyStageResult(nil), stagesLive...),
+					At:              time.Now().UTC(),
+					TraceID:         traceID,
+					JobID:           jobID,
 				}
 				job.SetOutput(map[string]any{"result": liveRes})
 				job.StepFor(fmt.Sprintf("已完成并发 %d 级（%d/%d）", stage.Concurrency, idx+1, total), 2*time.Minute)
 			},
 		})
 		res.Location = "center"
+		if res.Stage == "" {
+			res.Stage = params.Plan.Stage
+		}
+		applyCenterBottleneck(&res, s.centerDownloadMbps(ctx))
 		if !admin {
 			stripNodeConcurrencyAdminFields(&res)
 		}
@@ -965,16 +1206,21 @@ func (s *Server) executeNodeConcurrencyProbe(
 		return out, err
 	}
 	taskReq := contracts.ConcurrencyProbeTask{
-		Client:         prep.Client,
-		PublicOnly:     false,
-		Credentials:    contracts.FetchSecrets{URL: probeTarget, Authorization: "Bearer " + token},
-		Levels:         params.Levels,
-		Rounds:         params.Rounds,
-		PayloadBytes:   params.PayloadBytes,
-		StopOnDegrade:  params.StopOnDegrade,
-		MaxDurationSec: contracts.DefaultConcurrencyDuration,
-		Kernels:        kernels,
-		Drivers:        drivers,
+		Client:          prep.Client,
+		PublicOnly:      false,
+		Credentials:     contracts.FetchSecrets{URL: probeTarget, Authorization: "Bearer " + token},
+		Levels:          params.Levels,
+		Rounds:          params.Rounds,
+		PayloadBytes:    params.PayloadBytes,
+		StopOnDegrade:   params.StopOnDegrade,
+		MaxDurationSec:  contracts.DefaultConcurrencyDuration,
+		Kernels:         kernels,
+		Drivers:         drivers,
+		Stage:           params.Plan.Stage,
+		ThroughputBytes: params.Plan.ThroughputBytes,
+		ThroughputConns: params.Plan.ThroughputConns,
+		ByteBudget:      params.Plan.ByteBudget,
+		CDNTargets:      append([]string(nil), params.Plan.CDNTargets...),
 	}
 	job.StepFor("正在 "+targetGate.Name+" 上执行节点并发压测", 3*time.Minute)
 	raw, _, err := s.dispatchWorkerTask(ctx, contracts.TaskConcurrencyProbe, taskReq, contracts.TaskRequirements{TargetGateID: targetGate.ID}, []int{targetGate.ID})
@@ -990,6 +1236,9 @@ func (s *Server) executeNodeConcurrencyProbe(
 	}
 	res.Location = "gate"
 	res.ExecutionGateID = targetGate.ID
+	if colocated(targetGate) {
+		applyCenterBottleneck(&res, s.centerDownloadMbps(ctx))
+	}
 	return res, nil
 }
 

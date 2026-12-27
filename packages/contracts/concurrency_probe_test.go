@@ -19,7 +19,7 @@ func validConcurrencyPayloadJSON(overrides string) json.RawMessage {
 		},
 		"levels":        []int{1, 4, 8, 16},
 		"rounds":        1,
-		"payload_bytes": ConcurrencyPayloadStandard,
+		"payload_bytes": ConcurrencyPayloadNone,
 		"kernels": map[string]any{
 			"mihomo": map[string]any{
 				"version": "1.19.33",
@@ -44,7 +44,7 @@ func validConcurrencyPayloadJSON(overrides string) json.RawMessage {
 }
 
 func TestConcurrencyProbeTaskValidation(t *testing.T) {
-	if err := ValidateTaskPayload(TaskConcurrencyProbe, 1, validConcurrencyPayloadJSON("")); err != nil {
+	if err := ValidateTaskPayload(TaskConcurrencyProbe, TaskSchemaVersion(TaskConcurrencyProbe), validConcurrencyPayloadJSON("")); err != nil {
 		t.Fatalf("expected valid payload, got %v", err)
 	}
 	// XHTTP client with xray kernel
@@ -52,7 +52,7 @@ func TestConcurrencyProbeTaskValidation(t *testing.T) {
 		"client": {"target":"node-test","xhttp":{"server":"203.0.113.10","port":443,"uuid":"11111111-1111-1111-1111-111111111111","sni":"example.com","path":"/p","mode":"auto"}},
 		"kernels": {"xray":{"version":"26.3.27","sha256":"` + strings.Repeat("b", 64) + `"}}
 	}`)
-	if err := ValidateTaskPayload(TaskConcurrencyProbe, 1, xhttpRaw); err != nil {
+	if err := ValidateTaskPayload(TaskConcurrencyProbe, TaskSchemaVersion(TaskConcurrencyProbe), xhttpRaw); err != nil {
 		t.Fatalf("expected valid xhttp payload, got %v", err)
 	}
 	// Native SS2022 UoT with sing-box
@@ -60,7 +60,7 @@ func TestConcurrencyProbeTaskValidation(t *testing.T) {
 		"native": {"protocol":"shadowsocks","address":"203.0.113.10","port":8388,"username":"2022-blake3-aes-128-gcm","password":"secret","settings":{"udp_over_tcp":true}},
 		"kernels": {"sing-box":{"version":"1.12.0","sha256":"` + strings.Repeat("c", 64) + `"}}
 	}`)
-	if err := ValidateTaskPayload(TaskConcurrencyProbe, 1, nativeRaw); err != nil {
+	if err := ValidateTaskPayload(TaskConcurrencyProbe, TaskSchemaVersion(TaskConcurrencyProbe), nativeRaw); err != nil {
 		t.Fatalf("expected valid native payload, got %v", err)
 	}
 
@@ -87,7 +87,7 @@ func TestConcurrencyProbeTaskValidation(t *testing.T) {
 			} else {
 				raw = validConcurrencyPayloadJSON(tc.raw)
 			}
-			if err := ValidateTaskPayload(TaskConcurrencyProbe, 1, raw); err == nil {
+			if err := ValidateTaskPayload(TaskConcurrencyProbe, TaskSchemaVersion(TaskConcurrencyProbe), raw); err == nil {
 				t.Fatalf("expected %s to fail validation", tc.name)
 			}
 		})
@@ -102,7 +102,7 @@ func TestConcurrencyProbeResultValidation(t *testing.T) {
 	ok := ConcurrencyProbeResult{
 		Status:               "passed",
 		Mode:                 "step",
-		PayloadBytes:         ConcurrencyPayloadSmall,
+		PayloadBytes:         ConcurrencyPayloadNone,
 		MaxStableConcurrency: &maxC,
 		PeakAggregateBps:     &bps,
 		BestP50MS:            &p50,
@@ -115,7 +115,7 @@ func TestConcurrencyProbeResultValidation(t *testing.T) {
 			SuccessRate:    &rate,
 			DurationMS:     200,
 			LatencyP50MS:   &p50,
-			TotalBytes:     4 * ConcurrencyPayloadSmall,
+			TotalBytes:     4 * 16,
 			AggregateBps:   &bps,
 			PerConnBps:     &bps,
 			ErrorBreakdown: map[string]int{},

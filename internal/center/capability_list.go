@@ -207,6 +207,9 @@ func exitParams(update bool) []Param {
 		{Key: "pin_mode", Label: "单源绑定", Kind: "enum", Options: [][2]string{{"unrestricted", "不限制入口"}, {"pinned", "锁定单一入口 VPS"}}, Hint: "静态家宽等只允许一个来源 IP 的出口建议设为 pinned"},
 		{Key: "pinned_gate_id", Label: "绑定入口 VPS", Kind: "ref", Ref: "gate", Hint: "pin_mode 为 pinned 时必填"},
 		{Key: "expires_at", Label: "到期时间", Kind: "string", Hint: "仅外部出口可用，YYYY-MM-DD 或 RFC3339，空串清除"},
+		{Key: "max_concurrency", Label: "建连并发上限", Kind: "int", Min: num(0), Max: num(contracts.MaxExitShaperConcurrency), Hint: "仅 SOCKS5 出口；0 表示不限制。多台入口 VPS 按近 1 小时需求分摊，每台至少 2 条"},
+		{Key: "queue_ms", Label: "满额排队毫秒", Kind: "int", Min: num(contracts.MinExitShaperQueueMS), Max: num(contracts.MaxExitShaperQueueMS), Hint: "并发满且没有可驱逐的空闲连接时最多等待多久，超时直接断开"},
+		{Key: "idle_evict_sec", Label: "空闲驱逐秒数", Kind: "int", Min: num(contracts.MinExitShaperIdleSec), Max: num(contracts.MaxExitShaperIdleSec), Hint: "并发满时优先关闭空闲至少这么久的 TCP 连接；UDP 不受影响"},
 	}
 	if update {
 		ps = append(ps,
@@ -254,6 +257,7 @@ func loadExit(ctx context.Context, s *Server, args map[string]any) (map[string]a
 	_ = json.Unmarshal(raw, &v)
 	v["enabled"] = o.Enabled
 	v["pin_mode"] = string(o.PinMode)
+	v["max_concurrency"], v["queue_ms"], v["idle_evict_sec"] = o.MaxConcurrency, o.QueueMs, o.IdleEvictSec
 	v["pinned_gate_id"] = nil
 	if o.PinnedGateID != nil {
 		v["pinned_gate_id"] = *o.PinnedGateID

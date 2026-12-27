@@ -26,7 +26,7 @@ func TestConcurrencyProbeTaskRejectsInvalidPayloadAndMissingKernel(t *testing.T)
 	badTask := contracts.Task{
 		ID:      strings.Repeat("a", 48),
 		Kind:    contracts.TaskConcurrencyProbe,
-		Version: 1,
+		Version: contracts.TaskSchemaVersion(contracts.TaskConcurrencyProbe),
 		Payload: json.RawMessage(`{"unknown_field": true}`),
 	}
 	if _, err := a.concurrencyProbeTask(t.Context(), badTask, nil); err == nil {
@@ -50,7 +50,7 @@ func TestConcurrencyProbeTaskRejectsInvalidPayloadAndMissingKernel(t *testing.T)
 	task := contracts.Task{
 		ID:       strings.Repeat("b", 48),
 		Kind:     contracts.TaskConcurrencyProbe,
-		Version:  1,
+		Version:  contracts.TaskSchemaVersion(contracts.TaskConcurrencyProbe),
 		Deadline: time.Now().Add(time.Minute),
 		Payload:  missingKernelPayload,
 	}

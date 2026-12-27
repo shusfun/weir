@@ -358,6 +358,7 @@ func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
 	delete(v, "link")
 	v["id"], v["gate_id"], v["owner_user_id"], v["tag"], v["enabled"], v["policy_type"], v["created_at"] = e.ID, e.GateID, e.OwnerUserID, e.Tag, e.Enabled, e.PolicyType, e.CreatedAt
 	v["pin_mode"], v["pinned_gate_id"], v["pinned_gate_name"], v["policy_version"] = string(e.PinMode), e.PinnedGateID, e.PinnedGateName, e.PolicyVersion
+	v["max_concurrency"], v["queue_ms"], v["idle_evict_sec"] = e.MaxConcurrency, e.QueueMs, e.IdleEvictSec
 	applyExpiryViewFields(v, e.ExpiresAt, r.now)
 	v["label"] = exitKindLabel(string(e.Kind))
 	v["references"], err = r.exitReferences(e.ID)
@@ -396,6 +397,9 @@ func stripNonAdminExitFields(v gin.H) gin.H {
 	delete(v, "renewal_cycle")
 	delete(v, "renewal_amount_minor")
 	delete(v, "renewal_currency")
+	// 连接直方图与分摊份额含 VPS 名称与各 VPS 用量，只给管理员。
+	delete(v, "connections")
+	delete(v, "shaper_quotas")
 	return v
 }
 
@@ -421,6 +425,10 @@ func (s *Server) exitRoutes(auth, admin *gin.RouterGroup) {
 				}
 				if a {
 					exitAssetAdminFields(v, e)
+					if err = s.exitShaperAdminFields(c.Request.Context(), v, e); err != nil {
+						failInternal(c, 503, "query_failed", err)
+						return
+					}
 				} else {
 					s.sanitizeMemberExitView(c.Request.Context(), v, e, c.GetInt("user_id"))
 				}
@@ -488,6 +496,10 @@ func (s *Server) listExits(c *gin.Context, admin bool) {
 		}
 		if admin {
 			exitAssetAdminFields(v, e)
+			if err = s.exitShaperAdminFields(ctx, v, e); err != nil {
+				failInternal(c, 503, "query_failed", err)
+				return
+			}
 		} else {
 			s.sanitizeMemberExitView(ctx, v, e, c.GetInt("user_id"))
 		}
@@ -573,11 +585,18 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			return
 		}
 	}
+	shaper, shaperErr := parseExitShaperInput(req, exitShaperFieldsOf(old), spec.Kind)
+	if shaperErr != nil {
+		outcome = shaperErr
+		failErr(c, 400, shaperErr)
+		return
+	}
+	shaperChanged := shaper != exitShaperFieldsOf(old) && (old != nil || shaper.MaxConcurrency > 0)
 	pureMetadataReq := old != nil && len(req) > 0
 	if pureMetadataReq {
 		for k := range req {
 			switch k {
-			case "remark", "expires_at", "billing_note", "provider_name", "provider_url", "renewal_cycle", "renewal_amount_minor", "renewal_currency":
+			case "remark", "expires_at", "billing_note", "provider_name", "provider_url", "renewal_cycle", "renewal_amount_minor", "renewal_currency", "max_concurrency", "queue_ms", "idle_evict_sec":
 			default:
 				pureMetadataReq = false
 			}
@@ -640,7 +659,11 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			failErr(c, 400, assetErr)
 			return
 		}
-		if dryRun(c, dryResult{Preview: []string{"保存出口备注与到期资料；不触发重测或配置重载"}}) {
+		preview := "保存出口备注与到期资料；不触发重测或配置重载"
+		if shaperChanged {
+			preview = "保存出口资料与建连并发上限；引用它的 VPS 重新下发准入计划，不重测出口、不断开已有连接"
+		}
+		if dryRun(c, dryResult{Preview: []string{preview}}) {
 			return
 		}
 		if !jobCommit(c) {
@@ -663,7 +686,12 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			if !exitKindRenewable(freshOld.Kind) && hasAnyExpiryOrAssetKey(req) {
 				return newExitPinError(400, "invalid_expiry_target", "直连、拦截、内部节点与订阅源出口不单独设置到期或资产信息")
 			}
+			if vErr := validateExitShaperFields(shaper, string(freshOld.Kind)); vErr != nil {
+				code, detail, _ := strings.Cut(vErr.Error(), ": ")
+				return newExitPinError(400, code, detail)
+			}
 			upd := tx.Exit.UpdateOneID(freshOld.ID)
+			applyExitShaperFieldsToUpdate(upd, shaper)
 			if hasRemark {
 				upd.SetRemark(remarkVal)
 			}
@@ -700,6 +728,13 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			failInternal(c, 500, "save_failed", err)
 			return
 		}
+		if shaperChanged {
+			if err = s.bumpExitShaperGates(ctx, saved.ID); err != nil {
+				outcome = err
+				failInternal(c, 500, "sync_failed", err)
+				return
+			}
+		}
 		s.audit(c, "exit.save", exitOwner(saved.ID), "ok")
 		s.notifyConsole("exits", itoa(saved.ID))
 		if !admin && saved.OwnerUserID != nil {
@@ -713,6 +748,11 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		}
 		if admin {
 			exitAssetAdminFields(v, saved)
+			if qErr = s.exitShaperAdminFields(ctx, v, saved); qErr != nil {
+				outcome = qErr
+				failInternal(c, 503, "query_failed", qErr)
+				return
+			}
 		} else {
 			s.sanitizeMemberExitView(ctx, v, saved, c.GetInt("user_id"))
 		}
@@ -1072,6 +1112,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			if hasAssets {
 				applyAssetFieldsToExitUpdate(upd, assets)
 			}
+			applyExitShaperFieldsToUpdate(upd, shaper)
 			savedExit, txErr = upd.Save(runCtx)
 			if txErr != nil {
 				return txErr
@@ -1100,6 +1141,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			} else if freshPolicyChanged {
 				upd.AddPolicyVersion(1)
 			}
+			applyExitShaperFieldsToUpdate(upd, shaper)
 			savedExit, txErr = upd.Save(runCtx)
 			if txErr != nil {
 				return txErr
@@ -1188,6 +1230,13 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 	for _, gid := range notifiedGates {
 		s.publishOperationRevision(ctx, gid)
 	}
+	if shaperChanged && old != nil {
+		if err = s.bumpExitShaperGates(ctx, e.ID); err != nil {
+			outcome = err
+			failInternal(c, 500, "sync_failed", err)
+			return
+		}
+	}
 	applications := []exitApplyResult{}
 	needApply := enabled && changed && len(refs) > 0
 	if enabled && !needApply && !metadataOnly {
@@ -1229,6 +1278,11 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 	}
 	if admin {
 		exitAssetAdminFields(v, e)
+		if err = s.exitShaperAdminFields(ctx, v, e); err != nil {
+			outcome = err
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
 	} else {
 		stripNonAdminExitFields(v)
 	}

@@ -13,7 +13,8 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-// runGate：Gate 执行端。run 为 Agent（weir-gate 身份），helper 为 root 辅助程序。
+// runGate：Gate 执行端。run 为 Agent（weir-gate 身份），helper 为 root 辅助程序，
+// shaper 为辅助程序托管、以 weir-gate 身份运行的建连准入器（--config 指向 shaper.json）。
 func runGate(args []string) int {
 	command := "run"
 	if len(args) > 0 {
@@ -52,6 +53,8 @@ func runGate(args []string) int {
 		err = gate.PairWithRole(ctx, p, *center, *token, *name, *caFile, *role, *replace)
 	case "local-pair":
 		err = gate.LocalPair(ctx, p, *center, *tokenFile)
+	case "shaper":
+		err = gate.RunShaper(ctx, p.Config)
 	case "helper-health":
 		err = gate.HelperHealth(ctx, p)
 	case "cpu-exec":

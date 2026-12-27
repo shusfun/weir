@@ -532,7 +532,7 @@ subscription_naming_changed:"前缀与地区设置已被修改，请取消并重
   gate_revoked: "目标入口 VPS 已被吊销，无法绑定。",
   exit_pending_rebind: "原绑定入口 VPS 已删除，请先重新绑定新入口 VPS 或改为不限制。",
   exit_pinned_to_other_gate: "这个出口已锁定单源出口 IP，不能在其他入口 VPS 或控制中心使用与实测。",
-  invalid_concurrency_params: "并发测试参数无效或超出当前权限上限，请检查并发级别、轮次与载荷大小。",
+  invalid_concurrency_params: "并发测试参数无效或超出当前权限上限，请检查并发级别、轮次与吞吐参数（单次硬预算 20 MiB）。",
   probe_quota_exceeded: "当前并发或批量实测任务已达上限，请等待已有任务完成后再试。",
   node_colocated_probe_unsupported: "同机节点无法从控制中心直接发起外部并发压测，请改选其他 VPS 执行。",
   agent_upgrade_required: "目标 VPS 上的 Gate 版本过旧，不支持当前实测能力，请先升级 Gate。",

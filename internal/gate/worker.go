@@ -83,6 +83,8 @@ func workerCapabilities() contracts.CapabilityDocument {
 	features[contracts.ConfigUoT] = 1
 	if runtime.GOOS == "linux" {
 		features[contracts.ConfigFirewall] = 1
+		// 建连准入器的空闲驱逐依赖 TCP_INFO、降权依赖 SysProcAttr.Credential，只在 Linux 上声明。
+		features[contracts.ConfigExitShaper] = 1
 	}
 	return contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: buildinfo.Version, Arch: runtime.GOARCH, OS: runtime.GOOS, Role: contracts.GateRoleGate, Tasks: tasks, ConfigFeatures: features}
 }

@@ -68,6 +68,12 @@ type Exit struct {
 	RenewalAmountMinor *int64 `json:"renewal_amount_minor,omitempty"`
 	// RenewalCurrency holds the value of the "renewal_currency" field.
 	RenewalCurrency string `json:"renewal_currency,omitempty"`
+	// MaxConcurrency holds the value of the "max_concurrency" field.
+	MaxConcurrency int `json:"max_concurrency,omitempty"`
+	// QueueMs holds the value of the "queue_ms" field.
+	QueueMs int `json:"queue_ms,omitempty"`
+	// IdleEvictSec holds the value of the "idle_evict_sec" field.
+	IdleEvictSec int `json:"idle_evict_sec,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -136,7 +142,7 @@ func (*Exit) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case exit.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case exit.FieldID, exit.FieldGateID, exit.FieldOwnerUserID, exit.FieldPort, exit.FieldExitNodeID, exit.FieldPinnedGateID, exit.FieldPolicyVersion, exit.FieldRenewalAmountMinor:
+		case exit.FieldID, exit.FieldGateID, exit.FieldOwnerUserID, exit.FieldPort, exit.FieldExitNodeID, exit.FieldPinnedGateID, exit.FieldPolicyVersion, exit.FieldRenewalAmountMinor, exit.FieldMaxConcurrency, exit.FieldQueueMs, exit.FieldIdleEvictSec:
 			values[i] = new(sql.NullInt64)
 		case exit.FieldRemark, exit.FieldKind, exit.FieldAddress, exit.FieldUsername, exit.FieldPassword, exit.FieldLink, exit.FieldTag, exit.FieldPolicyType, exit.FieldPinMode, exit.FieldPinnedGateName, exit.FieldBillingNote, exit.FieldProviderName, exit.FieldProviderURL, exit.FieldRenewalCycle, exit.FieldRenewalCurrency:
 			values[i] = new(sql.NullString)
@@ -321,6 +327,24 @@ func (_m *Exit) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.RenewalCurrency = value.String
 			}
+		case exit.FieldMaxConcurrency:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field max_concurrency", values[i])
+			} else if value.Valid {
+				_m.MaxConcurrency = int(value.Int64)
+			}
+		case exit.FieldQueueMs:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field queue_ms", values[i])
+			} else if value.Valid {
+				_m.QueueMs = int(value.Int64)
+			}
+		case exit.FieldIdleEvictSec:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field idle_evict_sec", values[i])
+			} else if value.Valid {
+				_m.IdleEvictSec = int(value.Int64)
+			}
 		case exit.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -467,6 +491,15 @@ func (_m *Exit) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("renewal_currency=")
 	builder.WriteString(_m.RenewalCurrency)
+	builder.WriteString(", ")
+	builder.WriteString("max_concurrency=")
+	builder.WriteString(fmt.Sprintf("%v", _m.MaxConcurrency))
+	builder.WriteString(", ")
+	builder.WriteString("queue_ms=")
+	builder.WriteString(fmt.Sprintf("%v", _m.QueueMs))
+	builder.WriteString(", ")
+	builder.WriteString("idle_evict_sec=")
+	builder.WriteString(fmt.Sprintf("%v", _m.IdleEvictSec))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

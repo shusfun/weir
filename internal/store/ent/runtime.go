@@ -950,8 +950,20 @@ func init() {
 	exit.DefaultRenewalCurrency = exitDescRenewalCurrency.Default.(string)
 	// exit.RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
 	exit.RenewalCurrencyValidator = exitDescRenewalCurrency.Validators[0].(func(string) error)
+	// exitDescMaxConcurrency is the schema descriptor for max_concurrency field.
+	exitDescMaxConcurrency := exitFields[25].Descriptor()
+	// exit.DefaultMaxConcurrency holds the default value on creation for the max_concurrency field.
+	exit.DefaultMaxConcurrency = exitDescMaxConcurrency.Default.(int)
+	// exitDescQueueMs is the schema descriptor for queue_ms field.
+	exitDescQueueMs := exitFields[26].Descriptor()
+	// exit.DefaultQueueMs holds the default value on creation for the queue_ms field.
+	exit.DefaultQueueMs = exitDescQueueMs.Default.(int)
+	// exitDescIdleEvictSec is the schema descriptor for idle_evict_sec field.
+	exitDescIdleEvictSec := exitFields[27].Descriptor()
+	// exit.DefaultIdleEvictSec holds the default value on creation for the idle_evict_sec field.
+	exit.DefaultIdleEvictSec = exitDescIdleEvictSec.Default.(int)
 	// exitDescCreatedAt is the schema descriptor for created_at field.
-	exitDescCreatedAt := exitFields[25].Descriptor()
+	exitDescCreatedAt := exitFields[28].Descriptor()
 	// exit.DefaultCreatedAt holds the default value on creation for the created_at field.
 	exit.DefaultCreatedAt = exitDescCreatedAt.Default.(func() time.Time)
 	exitbindingFields := schema.ExitBinding{}.Fields()

@@ -3,11 +3,13 @@ package subout
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+// AutoPoolEmptyReason 是自动池为空时写入兼容报告的原因；被排除的节点仍可在 PROXY 手选。
+const AutoPoolEmptyReason = "没有符合条件的高速 VPS，内置自动选择已停用，相关规则改为拒绝"
 
 // Plan 让全部格式、匹配预览与结构化订阅使用同一份分组和规则。
 type Plan struct {
@@ -49,7 +51,6 @@ type Item struct {
 	EdgeCandidateCode string
 	Auto              bool
 	Direct            bool
-	Deprioritized     bool
 }
 
 func (it Item) isEdge() bool { return strings.TrimSpace(it.EdgeCandidateCode) != "" }
@@ -157,21 +158,14 @@ func (p *Plan) automaticGroupNames(nodes []string) map[int]string {
 func (p *Plan) layout(names []string, items []Item) layout {
 	refs := map[string]string{}
 	edgeByRef := map[string]bool{}
-	var auto, autoRefs, direct, directRefs []string
-	var autoHasEdge, directHasEdge bool
+	var auto, autoRefs []string
+	var autoHasEdge bool
 	for i, item := range items {
 		isEdge := item.isEdge()
 		if item.Ref != "" {
 			refs[item.Ref] = names[i]
 			if isEdge {
 				edgeByRef[item.Ref] = true
-			}
-		}
-		if item.Direct {
-			direct = append(direct, names[i])
-			directRefs = append(directRefs, item.Ref)
-			if isEdge {
-				directHasEdge = true
 			}
 		}
 		if item.Direct && item.Auto {
@@ -182,25 +176,6 @@ func (p *Plan) layout(names []string, items []Item) layout {
 			}
 		}
 	}
-	if len(auto) == 0 {
-		auto, autoRefs, autoHasEdge = direct, directRefs, directHasEdge
-	}
-	// Capacity only changes the built-in automatic candidate order. Explicit
-	// selections and user-defined fallback order retain their original meaning.
-	deprioritized := map[string]bool{}
-	for _, item := range items {
-		deprioritized[item.Ref] = item.Deprioritized
-	}
-	order := make([]int, len(auto))
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(i, j int) bool { return !deprioritized[autoRefs[order[i]]] && deprioritized[autoRefs[order[j]]] })
-	namesSorted, refsSorted := make([]string, len(auto)), make([]string, len(auto))
-	for i, from := range order {
-		namesSorted[i], refsSorted[i] = auto[from], autoRefs[from]
-	}
-	auto, autoRefs = namesSorted, refsSorted
 	var custom, automatic []group
 	automaticNames := p.automaticGroupNames(names)
 	grouped := map[string]bool{}
