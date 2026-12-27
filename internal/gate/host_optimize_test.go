@@ -139,22 +139,41 @@ func TestHostOptimizeAllSuccess(t *testing.T) {
 
 func TestHostOptimizeMQReplacesChildrenOnly(t *testing.T) {
 	var cmds []recordedCmd
+	promoted := false
 	replaced := map[string]bool{}
 	h, _, _ := setupOptimizeTestEnv(t, "ens17", "1500", func(_ context.Context, name string, args ...string) (string, error) {
 		cmds = append(cmds, recordedCmd{name: name, args: append([]string(nil), args...)})
 		line := name + " " + strings.Join(args, " ")
 		if line == "tc qdisc show dev ens17" {
-			kind := "fq_codel"
-			if len(replaced) == 2 {
-				kind = "fq"
+			if !promoted {
+				return strings.Join([]string{
+					"qdisc mq 0: root",
+					"qdisc fq_codel 0: parent :2 limit 10240p",
+					"qdisc fq_codel 0: parent :1 limit 10240p",
+				}, "\n"), nil
+			}
+			kind1, kind2 := "fq_codel", "fq_codel"
+			if replaced["1:1"] {
+				kind1 = "fq"
+			}
+			if replaced["1:2"] {
+				kind2 = "fq"
 			}
 			return strings.Join([]string{
-				"qdisc mq 0: root",
-				"qdisc " + kind + " 0: parent :2 limit 10240p",
-				"qdisc " + kind + " 0: parent :1 limit 10240p",
+				"qdisc mq 1: root",
+				"qdisc " + kind2 + " 8002: parent 1:2 limit 10000p",
+				"qdisc " + kind1 + " 8001: parent 1:1 limit 10000p",
 			}, "\n"), nil
 		}
+		if line == "tc qdisc replace dev ens17 root handle 1: mq" {
+			promoted = true
+			return "", nil
+		}
 		if name == "tc" && len(args) == 7 && args[0] == "qdisc" && args[1] == "replace" && args[4] == "parent" && args[6] == "fq" {
+			// 真实 Linux 内核拒绝匿名句柄 0:*。
+			if strings.HasPrefix(args[5], "0:") {
+				return "", errors.New("Error: Failed to find specified qdisc.")
+			}
 			replaced[args[5]] = true
 			return "", nil
 		}
@@ -172,12 +191,12 @@ func TestHostOptimizeMQReplacesChildrenOnly(t *testing.T) {
 	}
 	for _, c := range cmds {
 		s := c.String()
-		if strings.Contains(s, "replace dev ens17 root") {
-			t.Fatalf("must not replace root on mq interface: %s", s)
+		if strings.Contains(s, "replace dev ens17 root fq") {
+			t.Fatalf("must not downgrade mq root to single-queue fq: %s", s)
 		}
 	}
-	if !replaced["0:1"] || !replaced["0:2"] {
-		t.Fatalf("expected parent 0:1 and 0:2 replaced, got %v (cmds=%v)", replaced, cmds)
+	if !promoted || !replaced["1:1"] || !replaced["1:2"] {
+		t.Fatalf("expected mq promoted to 1: and children 1:1/1:2 replaced, promoted=%v replaced=%v cmds=%v", promoted, replaced, cmds)
 	}
 }
 

@@ -24,8 +24,9 @@ import (
 const (
 	// 下行带宽 >= 300 Mbps 视为高带宽入口机。
 	advisorHighBandwidthMbps = 300.0
-	// 下行带宽 < 50 Mbps 或晚高峰 P90 跌幅 >= 50% 视为限速机，不进 AI 与高速直连推荐。
-	advisorRateLimitedMbps = 50.0
+	// 下行带宽 < 25 Mbps 或晚高峰 P90 跌幅 >= 50% 视为限速机，不进 AI 与高速直连推荐。
+	// 单线程 15 MB 测速下，直连优质 9929/CN2 线路常见实测 30–80 Mbps，真正被 ISP 限速（如 10–15 Mbps）会低于 25 Mbps。
+	advisorRateLimitedMbps = 25.0
 	advisorPeakDropWarnPct = 50.0
 	// 晚高峰对比默认回溯 7 天，兼顾样本量与近期线路变化。
 	advisorPeakCompareDays = 7

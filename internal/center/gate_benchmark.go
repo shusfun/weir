@@ -99,6 +99,19 @@ func (s *Server) runGateBenchmark(c *gin.Context) {
 	if bench.ExitRTTs == nil {
 		bench.ExitRTTs = []contracts.ExitRTT{}
 	}
+	// Gate 侧未同步本地 ASN 库时，中心用已缓存的 DB-IP ASN 库补全该 VPS 公网 IP 的纯净度归类。
+	if (bench.IPPurity == nil || bench.IPPurity.Risk == "" || bench.IPPurity.Risk == "unknown") && s.geoDB() != nil && s.geoDB().Status().Ready {
+		if ip := strings.Trim(strings.TrimSpace(g.PublicHost), "[]"); net.ParseIP(ip) != nil {
+			if loc, known := s.geoDB().Lookup(ip); known {
+				typ, risk := classifyIPType(loc.ASN, loc.Org, true)
+				if bench.IPPurity == nil {
+					bench.IPPurity = &contracts.IPPurity{}
+				}
+				bench.IPPurity.Type = typ
+				bench.IPPurity.Risk = risk
+			}
+		}
+	}
 	if err := s.saveGateBenchmark(ctx, bench); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return

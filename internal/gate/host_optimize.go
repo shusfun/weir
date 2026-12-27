@@ -279,12 +279,6 @@ func (a *Agent) hostOptimize(ctx context.Context, p map[string]any) (map[string]
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, err
 	}
-	if !res.OK {
-		msg := "调优失败，已按备份回退"
-		if len(res.Errors) > 0 && res.Errors[0].Error != "" {
-			msg = res.Errors[0].Error
-		}
-		return out, errors.New(msg)
-	}
+	// ok=false 时同样把完整的结构化回退与错误明细返给中心，由中心记 failed 审计并展示逐项原因。
 	return out, nil
 }

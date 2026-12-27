@@ -128,10 +128,39 @@ func (h *Helper) applyQdisc(ctx context.Context, value string) (prev, after stri
 	if value == "fq" {
 		_ = h.loadKernelModule(ctx, "sch_fq")
 	}
-	// mq 根下目标为 fq 时只替换各子队列，保留 mq 多队列调度避免多核网卡性能回退。
+	// mq 根下目标为 fq 时保留 mq 多队列调度避免多核网卡性能回退。
+	// Linux 启动默认创建的匿名 mq（handle 0:，子队列 parent :1..:N）不能直接对 parent 0:k 调 replace，
+	// 须先用 root handle 1: mq 赋予可寻址主句柄（内核会按 default_qdisc 重建子队列），再对非 fq 子队列逐个替换。
 	if isMQ && value == "fq" && len(children) > 0 {
+		hasAnonParent := false
+		for _, c := range children {
+			if strings.HasPrefix(c.Parent, "0:") {
+				hasAnonParent = true
+				break
+			}
+		}
+		if hasAnonParent {
+			if _, err := netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", iface, "root", "handle", "1:", "mq"); err != nil {
+				return prev, "", backup, "apply", fmt.Errorf("升级匿名 mq 句柄失败：%w", err)
+			}
+			// 备份里的子队列句柄同步改为 1:<minor>，回退时可恢复原始子队列类型。
+			for i := range backup.children {
+				if strings.HasPrefix(backup.children[i].Parent, "0:") {
+					backup.children[i].Parent = "1:" + strings.TrimPrefix(backup.children[i].Parent, "0:")
+				}
+			}
+			promotedOut, err := netCmdRunner(ctx, "tc", "qdisc", "show", "dev", iface)
+			if err != nil {
+				_ = rollbackQdisc(ctx, backup)
+				return prev, "", backup, "apply", fmt.Errorf("重读 mq 子队列失败：%w", err)
+			}
+			_, children = hoststats.ParseQdiscMQ(promotedOut)
+		}
 		var changed []hoststats.MQChild
 		for _, c := range children {
+			if c.Type == "fq" {
+				continue
+			}
 			if _, err := netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", iface, "parent", c.Parent, "fq"); err != nil {
 				for i := len(changed) - 1; i >= 0; i-- {
 					_, _ = netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", iface, "parent", changed[i].Parent, changed[i].Type)
