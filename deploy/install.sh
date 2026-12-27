@@ -271,13 +271,6 @@ set_uninstall_plan() {
  esac
 }
 
-configure_memory_limits
-dsh_default=false
-if [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-dsh.service' "$rollback_dir/enabled"; then dsh_default=true; fi
-laya_default=false
-if { [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-laya-helper.service' "$rollback_dir/enabled"; } || [ -f "$base/center-laya/runtime.json" ]; then laya_default=true; fi
-enable_dsh=$(resolve_optional_flag "${WEIR_ENABLE_DSH:-auto}" "$dsh_default" "WEIR_ENABLE_DSH")
-enable_laya=$(resolve_optional_flag "${WEIR_ENABLE_LAYA:-auto}" "$laya_default" "WEIR_ENABLE_LAYA")
 stop_units() {
  for unit in $all_units; do
   systemctl disable --now "$unit" >/dev/null 2>&1 || true
@@ -718,8 +711,12 @@ for unit in $active; do
 done
 if [ "$has_center" = true ]; then
  healthy=false
- for attempt in 1 2 3 4 5 6 7 8 9 10; do
+ health_wait=${WEIR_CENTER_HEALTH_TIMEOUT:-60}
+ case "$health_wait" in ''|0|*[!0-9]*) health_wait=60;; esac
+ attempt=0
+ while [ "$attempt" -lt "$health_wait" ]; do
   if "$base/current/weir" center --config "$etc/center/config.json" --health-check >/dev/null 2>&1; then healthy=true; break; fi
+  attempt=$((attempt + 1))
   sleep 1
  done
  [ "$healthy" = true ] || rollback

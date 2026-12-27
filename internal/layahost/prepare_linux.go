@@ -48,12 +48,14 @@ func Prepare(ctx context.Context, target string, progress ...func(string)) (Depl
 		return empty, err
 	}
 	defer unlock()
-	if _, err := os.Lstat(filepath.Join(dir, "runtime.json")); err == nil {
-		doc, err := ReadDeployment(dir)
-		if err == nil {
-			err = doc.Validate()
+	if info, err := os.Lstat(filepath.Join(dir, "runtime.json")); err == nil {
+		if !info.Mode().IsRegular() {
+			return empty, errors.New("laya approval file must be a regular file")
 		}
-		return doc, err
+		if doc, rerr := ReadDeployment(dir); rerr == nil && doc.Validate() == nil {
+			return doc, nil
+		}
+		// 现有常规档案已过期（如升级前缺少 memory_swap_bytes），继续走官方镜像核验并原子重写新档案。
 	} else if !os.IsNotExist(err) {
 		return empty, err
 	}

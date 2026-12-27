@@ -147,6 +147,17 @@ class InstallMemoryLimitsTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("WEIR_ENABLE_DSH", res.stderr)
 
+    def test_entrypoint_has_no_unbound_rollback_dir(self):
+        res = subprocess.run(
+            [sh_program(), self.install_sh.as_posix(), "uninstall-plan"],
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+        )
+        self.assertNotIn("unbound variable", res.stderr)
+        self.assertNotIn("parameter not set", res.stderr)
+        self.assertNotIn("rollback_dir", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
