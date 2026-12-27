@@ -3,8 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "../lib/query";
-import { ActionGroup, Avatar, Badge, BulkBar, Button, Card, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotCrowd, Field, HealthStrip, Input, InsetRow, InsetRows, Notice, PageHeader, PageState, Radio, RadioGroup, SearchInput, Segmented, SkeletonList, SkeletonTable, StatusLamp, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TrafficUsage, CopyButton, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Avatar, Badge, BulkBar, Button, Card, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotCrowd, Field, HealthStrip, Input, InsetRow, InsetRows, Notice, PageHeader, PageState, Radio, RadioGroup, SearchInput, Segmented, SkeletonList, SkeletonTable, StatusLamp, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextLink, TrafficUsage, CopyButton, useConfirm, useToast } from "@weir/ui";
 import { ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api, clause } from "../api";
 import { useRowAction } from "../lib/action";
 import { State } from "../components/feedback";
@@ -229,18 +230,38 @@ export function UsersPage() {
                 <ChevronRight className={`size-4 transition-[rotate] duration-[var(--weir-spring-dur)] ease-[var(--weir-spring)] ${!hideNormal ? "rotate-90" : "rotate-0"}`} />
               </Button>
             );
-          const renderStatusBadge = (u: UserItem, grp: UserStatusGroupKind) =>
-            grp === "care" ? (
-              <Badge variant="status" tone={objectStatus(u.object_state)[1] === "bad" ? "bad" : objectStatus(u.object_state)[1] === "warn" ? "warn" : "neutral"}>{careLabel(u) || objectStatus(u.object_state)[0] || "未知"}</Badge>
-            ) : grp === "idle" ? (
-              <Badge variant="soft" tone="neutral">{objectStatus(u.object_state)[0]}</Badge>
-            ) : grp === "disabled" ? (
-              <Badge variant="soft" tone="neutral">已停用</Badge>
-            ) : grp === "unknown" ? (
-              <Badge variant="status" tone="neutral"><StatusLamp tone="unknown" />未知</Badge>
-            ) : (
-              <span className="text-meta text-[var(--weir-ink-3)]">可使用</span>
+          const renderProxyModeBadge = (u: UserItem) => {
+            if (u.role === "admin") return null;
+            if (u.proxy_mode !== "inherit" && u.proxy_mode !== "custom") return null;
+            const isCustom = u.proxy_mode === "custom";
+            return (
+              <TextLink
+                render={<Link to={`/proxy?user=${u.id}`} />}
+                className="no-underline hover:no-underline"
+                aria-label={`前往特调 ${u.name || u.email} 的分组与分流`}
+              >
+                <Badge variant="soft" tone={isCustom ? "info" : "neutral"}>
+                  {isCustom ? "已特调" : "跟随全局"}
+                </Badge>
+              </TextLink>
             );
+          };
+          const renderStatusBadge = (u: UserItem, grp: UserStatusGroupKind) => (
+            <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)]">
+              {grp === "care" ? (
+                <Badge variant="status" tone={objectStatus(u.object_state)[1] === "bad" ? "bad" : objectStatus(u.object_state)[1] === "warn" ? "warn" : "neutral"}>{careLabel(u) || objectStatus(u.object_state)[0] || "未知"}</Badge>
+              ) : grp === "idle" ? (
+                <Badge variant="soft" tone="neutral">{objectStatus(u.object_state)[0]}</Badge>
+              ) : grp === "disabled" ? (
+                <Badge variant="soft" tone="neutral">已停用</Badge>
+              ) : grp === "unknown" ? (
+                <Badge variant="status" tone="neutral"><StatusLamp tone="unknown" />未知</Badge>
+              ) : (
+                <span className="text-meta text-[var(--weir-ink-3)]">可使用</span>
+              )}
+              {renderProxyModeBadge(u)}
+            </div>
+          );
           const renderTraffic = (u: UserItem) =>
             isTrafficIdle(u.traffic_state, u.unlimited, u.quota) ? (
               <span className="text-meta text-[var(--weir-ink-3)]">
@@ -261,6 +282,11 @@ export function UsersPage() {
           const renderRowActions = (u: UserItem) => (
             <ActionGroup align="end" wrap={false}>
               <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={() => detailParam.open(u.id)}>详情</Button>
+              {u.role !== "admin" && (
+                <Button size="sm" variant="ghost" className="whitespace-nowrap" render={<Link to={`/proxy?user=${u.id}`} />}>
+                  特调分流
+                </Button>
+              )}
               <Button size="icon-sm" variant="ghost" title="编辑用户" aria-label={"编辑 " + u.email} onClick={() => setForm(u)}><Pencil /></Button>
               <Button size="icon-sm" variant="ghost" title="清零本周期用量" aria-label={"清零用量 " + u.email} disabled={isBusy()} busy={isBusy("reset:" + u.id)} onClick={async () => (await confirm({ title: `清零 ${u.email} 本周期用量？`, confirmText: "清零", tone: "danger" })) && act("reset:" + u.id, () => api(`/admin/users/${u.id}/reset-usage`, "POST"), "用量已清零")}><RotateCcw /></Button>
               <Button size="icon-sm" variant="ghost" title="删除用户" aria-label={"删除 " + u.email} disabled={isBusy()} busy={isBusy("del:" + u.id)} onClick={async () => (await confirm({ title: `删除用户 ${u.email}？`, description: "其所有链接立即失效。", confirmText: "删除", tone: "danger" })) && act("del:" + u.id, () => api("/admin/users/" + u.id, "DELETE"), undefined, { toast: deleteUserToast })}><Trash2 /></Button>

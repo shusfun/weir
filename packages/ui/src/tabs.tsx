@@ -1,8 +1,9 @@
 // Weir 页内标签：底部（或垂直左侧）细分隔线 + 连续弹性滑动指示条；lite 档直接切位。
 // 交互参考 LeiBox / Base UI Tabs Indicator，实现为自写。
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
+import { useMotionTier } from "./motion-tier";
 import { useSlidingIndicator } from "./sliding-indicator";
 
 const TabsContext = createContext<{ orientation: "horizontal" | "vertical"; value?: TabsPrimitive.Tab.Value }>({
@@ -33,10 +34,13 @@ function Tabs({ className, orientation = "horizontal", value, ...props }: TabsPr
 export const tabListClass =
   "weir-tabs-list flex min-w-0 items-end overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--weir-line-soft)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
 
-function TabsList({ className, children, ...props }: TabsPrimitive.List.Props) {
+function TabsList({ className, children, style, ...props }: TabsPrimitive.List.Props) {
   const { orientation, value } = useContext(TabsContext);
+  const tier = useMotionTier();
   const listRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
+  const didMountRef = useRef(false);
+  const [fade, setFade] = useState({ left: false, right: false });
   const hasIndicator = useSlidingIndicator({
     containerRef: listRef,
     indicatorRef,
@@ -46,12 +50,69 @@ function TabsList({ className, children, ...props }: TabsPrimitive.List.Props) {
     triggerKey: value,
   });
 
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || orientation !== "horizontal") {
+      setFade((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const updateFade = () => {
+      const left = el.scrollLeft > 1;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    updateFade();
+    el.addEventListener("scroll", updateFade, { passive: true });
+    const ro = new ResizeObserver(updateFade);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    const mo = new MutationObserver(() => {
+      for (const child of Array.from(el.children)) ro.observe(child);
+      updateFade();
+    });
+    mo.observe(el, { childList: true });
+    return () => {
+      el.removeEventListener("scroll", updateFade);
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [orientation, value]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || orientation !== "horizontal") {
+      didMountRef.current = true;
+      return;
+    }
+    const active = el.querySelector<HTMLElement>("[aria-selected='true'], [aria-current='page']");
+    if (active && el.scrollWidth > el.clientWidth + 1) {
+      const reduced =
+        tier === "lite" ||
+        (typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      const behavior: ScrollBehavior = !didMountRef.current || reduced ? "auto" : "smooth";
+      if (typeof active.scrollIntoView === "function") {
+        active.scrollIntoView({ inline: "nearest", block: "nearest", behavior });
+      }
+    }
+    didMountRef.current = true;
+  }, [orientation, value, tier]);
+
+  const maskImage =
+    orientation === "horizontal" && (fade.left || fade.right)
+      ? `linear-gradient(to right, ${fade.left ? "transparent, black 29px" : "black 0px"}, ${fade.right ? "black calc(100% - 29px), transparent" : "black 100%"})`
+      : undefined;
+
   return (
     <TabsPrimitive.List
       ref={listRef}
       data-slot="tabs-list"
       data-has-indicator={hasIndicator ? "true" : undefined}
+      data-overflow-left={fade.left ? "true" : undefined}
+      data-overflow-right={fade.right ? "true" : undefined}
       className={cn(tabListClass, className)}
+      style={maskImage ? { ...style, maskImage, WebkitMaskImage: maskImage } : style}
       {...props}
     >
       {children}

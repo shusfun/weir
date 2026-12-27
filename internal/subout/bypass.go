@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 var (
@@ -13,9 +15,6 @@ var (
 	defaultEgernBypassProxy   = []string{"*.local", "localhost", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"}
 	defaultClashFakeIPFilter  = []string{"*.lan", "*.local", "*.localdomain", "*.arpa", "localhost", "time.*.com", "ntp.*.com", "+.pool.ntp.org"}
 	defaultClashSystemDomains = []string{"+.lan", "+.local", "+.localdomain", "+.arpa"}
-	domesticPlainDNS          = []string{"223.5.5.5", "119.29.29.29"}
-	domesticDoHServers        = []string{"https://223.5.5.5/dns-query", "https://doh.pub/dns-query"}
-	overseasDoHServers        = []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
 	clashFallbackIPCIDRs      = []string{"240.0.0.0/4"}
 )
 
@@ -146,30 +145,26 @@ func clashDNS(spec bypassSpec, hasCNRuleSet, hasGeoIP bool) map[string]any {
 		policy[d] = "system"
 	}
 	if hasCNRuleSet {
-		policy["rule-set:"+CNDomainsRuleSetTag] = slices.Clone(domesticDoHServers)
+		policy["rule-set:"+CNDomainsRuleSetTag] = subrender.DomesticDoHServers()
 	}
 	return map[string]any{
 		"enable":                          true,
-		"ipv6":                            false,
-		"enhanced-mode":                   "fake-ip",
-		"fake-ip-range":                   "198.18.0.1/16",
-		"fake-ip-filter-mode":             "blacklist",
+		"ipv6":                            subrender.DefaultDNSIPv6,
+		"enhanced-mode":                   subrender.DefaultEnhancedMode,
+		"fake-ip-range":                   subrender.DefaultFakeIPRange,
+		"fake-ip-filter-mode":             subrender.DefaultFakeIPFilterMode,
 		"fake-ip-filter":                  appendUniqueStrings(defaultClashFakeIPFilter, domainPatterns),
 		"use-hosts":                       true,
 		"use-system-hosts":                true,
 		"respect-rules":                   hasGeoIP,
-		"default-nameserver":              slices.Clone(domesticPlainDNS),
-		"proxy-server-nameserver":         slices.Clone(domesticPlainDNS),
-		"direct-nameserver":               slices.Clone(domesticPlainDNS),
+		"default-nameserver":              subrender.DomesticPlainDNS(),
+		"proxy-server-nameserver":         subrender.DomesticPlainDNS(),
+		"direct-nameserver":               subrender.DomesticPlainDNS(),
 		"direct-nameserver-follow-policy": true,
-		"nameserver":                      slices.Clone(domesticDoHServers),
-		"fallback":                        slices.Clone(overseasDoHServers),
-		"fallback-filter": map[string]any{
-			"geoip":      true,
-			"geoip-code": "CN",
-			"ipcidr":     slices.Clone(clashFallbackIPCIDRs),
-		},
-		"nameserver-policy": policy,
+		"nameserver":                      subrender.DomesticDoHServers(),
+		"fallback":                        subrender.OverseasDoHServers(),
+		"fallback-filter":                 subrender.BuildClashFallbackFilter(clashFallbackIPCIDRs),
+		"nameserver-policy":               policy,
 	}
 }
 
@@ -236,15 +231,15 @@ func writeINIDNSGeneral(b *strings.Builder, target string) {
 	switch target {
 	case "surge":
 		// Surge：配置 encrypted-dns-server 后普通查询仅走加密 DNS，dns-server 仅作 bootstrap 并发解析 DoH 域名。
-		fmt.Fprintf(b, "dns-server = %s\n", strings.Join(domesticPlainDNS, ", "))
-		fmt.Fprintf(b, "encrypted-dns-server = %s\n", strings.Join(domesticDoHServers, ", "))
+		fmt.Fprintf(b, "dns-server = %s\n", strings.Join(subrender.DomesticPlainDNS(), ", "))
+		fmt.Fprintf(b, "encrypted-dns-server = %s\n", strings.Join(subrender.DomesticDoHServers(), ", "))
 	case "loon":
 		// Loon：同项内多个服务器并发竞速，仅放国内 DNS/DoH 避免海外结果参与 GEOIP,CN 判定。
-		fmt.Fprintf(b, "dns-server = %s\n", strings.Join(domesticPlainDNS, ", "))
-		fmt.Fprintf(b, "doh-server = %s\n", strings.Join(domesticDoHServers, ", "))
+		fmt.Fprintf(b, "dns-server = %s\n", strings.Join(subrender.DomesticPlainDNS(), ", "))
+		fmt.Fprintf(b, "doh-server = %s\n", strings.Join(subrender.DomesticDoHServers(), ", "))
 	case "shadowrocket":
 		// Shadowrocket：主 DNS 仅国内；fallback-dns-server 仅在主 DNS 失败时兜底，回落 system 避免海外结果干扰 GeoIP。
-		fmt.Fprintf(b, "dns-server = %s\n", strings.Join(domesticPlainDNS, ", "))
+		fmt.Fprintf(b, "dns-server = %s\n", strings.Join(subrender.DomesticPlainDNS(), ", "))
 		b.WriteString("fallback-dns-server = system\n")
 	}
 }

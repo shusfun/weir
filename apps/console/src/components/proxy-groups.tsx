@@ -23,7 +23,7 @@ const quickNames = ["AI 专线", "流媒体", "主力节点", "备用线路"];
 const gateText = { online: "在线", offline: "离线", unknown: "未知" };
 const healthText = { ok: "可用", down: "不可用", unknown: "未知" };
 
-export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; view: ProxyView; onUpdated: (view: ProxyView) => void; admin: boolean }) {
+export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: { base: string; view: ProxyView; onUpdated: (view: ProxyView) => void; admin: boolean; readOnly?: boolean }) {
   const edit = useDialogParam("proxy_group", view.groups.map((g) => g.group), true);
   const create = useStringDialogParam("new_group");
   const confirm = useConfirm();
@@ -53,15 +53,15 @@ export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; vi
     const g = item.group;
     const usedNote = item.used_by.length > 0 ? ` 指向它的 ${item.used_by.length} 条清单规则将自动停用，需重新选择走向。` : "";
     return <ActionGroup wrap={false}>
-      <Button size="sm" variant="outline" aria-label={`编辑${g.name}`} onClick={() => edit.open(g)}><Pencil />配置成员</Button>
-      <Button size="icon-sm" variant="ghost" aria-label={`删除${g.name}`} disabled={action.isBusy()} busy={action.isBusy(`group:${g.id}`)} onClick={async () => {
+      <Button size="sm" variant="outline" aria-label={`编辑${g.name}`} disabled={readOnly} onClick={() => edit.open(g)}><Pencil />配置成员</Button>
+      <Button size="icon-sm" variant="ghost" aria-label={`删除${g.name}`} disabled={readOnly || action.isBusy()} busy={action.isBusy(`group:${g.id}`)} onClick={async () => {
         if (await confirm({ title: `删除分组「${g.name}」？`, description: "组内节点恢复各自原有的单独显示状态。" + usedNote, confirmText: "删除", tone: "danger" })) await action.run(`group:${g.id}`, () => apply(api(proxyURL(base, "/groups/" + g.id), "DELETE", { revision: view.policy.revision }) as Promise<ProxyView>));
       }}><Trash2 /></Button>
     </ActionGroup>;
   };
   return <>
     <div className="stack">
-      <InsetGroup title="客户端 PROXY 选项" description="决定客户端主代理组里出现哪些分组与单节点。" actions={<Button size="sm" disabled={view.groups.length >= 20} onClick={() => create.open("1")}><Plus />新建分组</Button>}>
+      <InsetGroup title="客户端 PROXY 选项" description="决定客户端主代理组里出现哪些分组与单节点。" actions={<Button size="sm" variant="outline" disabled={readOnly || view.groups.length >= 20} onClick={() => create.open("1")}><Plus />新建分组</Button>}>
         {!root?.members?.length ? <State empty="PROXY 没有可输出成员" detail="请开启单独节点，或新建包含有效节点的自定义分组。" /> : <InsetRows>
           {root.member_refs.map((ref, index) => {
             const group = view.groups.find((g) => `group:${g.group.id}` === ref);
@@ -106,7 +106,7 @@ export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; vi
                   <small className="col-start-1 row-start-2 min-w-0 pl-[calc(var(--weir-gap-25)+var(--weir-space-2))] leading-[var(--weir-leading-meta)] text-[var(--weir-ink-3)] [overflow-wrap:anywhere] sm:truncate" title={formatProxyLineMeta(line)}>{formatProxyLineMeta(line)}</small>
                   <label className="col-start-2 row-start-2 inline-flex min-h-[var(--weir-tap-touch)] shrink-0 cursor-pointer items-center gap-[var(--weir-space-2)] whitespace-nowrap text-meta text-[var(--weir-ink-3)] sm:row-span-2 sm:row-start-1 sm:self-center">
                     <span className="whitespace-nowrap">单独显示</span>
-                    <Switch aria-label={line.name + " 单独显示"} checked disabled={action.isBusy()} onCheckedChange={(on) => void toggle(line.ref, on)} />
+                    <Switch aria-label={line.name + " 单独显示"} checked disabled={readOnly || action.isBusy()} onCheckedChange={(on) => void toggle(line.ref, on)} />
                   </label>
                 </InsetRow>
               );
@@ -160,7 +160,7 @@ export function ProxyGroups({ base, view, onUpdated, admin }: { base: string; vi
                   <small className="col-start-1 row-start-2 min-w-0 leading-[var(--weir-leading-meta)] text-[var(--weir-ink-3)] [overflow-wrap:anywhere] sm:truncate" title={formatOmittedLineMeta(l)}>{formatOmittedLineMeta(l)}</small>
                   <label className="col-start-2 row-start-2 inline-flex min-h-[var(--weir-tap-touch)] shrink-0 cursor-pointer items-center gap-[var(--weir-space-2)] whitespace-nowrap text-meta text-[var(--weir-ink-3)] sm:row-span-2 sm:row-start-1 sm:self-center">
                     <span className="whitespace-nowrap">单独显示</span>
-                    <Switch aria-label={l.name + " 单独显示"} checked={!hidden.has(l.ref)} disabled={action.isBusy() || !l.available} onCheckedChange={(on) => void toggle(l.ref, on)} />
+                    <Switch aria-label={l.name + " 单独显示"} checked={!hidden.has(l.ref)} disabled={readOnly || action.isBusy() || !l.available} onCheckedChange={(on) => void toggle(l.ref, on)} />
                   </label>
                 </InsetRow>
               );

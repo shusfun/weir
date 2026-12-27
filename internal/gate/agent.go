@@ -90,6 +90,9 @@ type Agent struct {
 	clientGeoCoverage []contracts.ClientGeoCoverage
 	singboxGeo        singboxGeoCollector
 	xrayGeo           xrayGeoCollector
+	statsMu           sync.Mutex
+	statsClients      map[string]*xray.GRPCStatsClient
+	statsAddrs        map[string]string
 }
 
 func NewAgent(p Paths) (*Agent, error) {
@@ -132,6 +135,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.liveWG.Wait()
 		a.closeNetbucket()
 		a.closeGeoDB()
+		a.closeStatsClients()
 	}()
 	hostSampler.CertDir = a.P.CertsDir
 	hostSampler.DNS = hoststats.CompareDNS
@@ -561,8 +565,56 @@ func (a *Agent) forceRestart(cfg contracts.GateConfig, exhausted map[string]bool
 	return out
 }
 
+type statsClientFactory func(ctx context.Context, addr, engine, service string) (*xray.GRPCStatsClient, error)
+
+func (a *Agent) getStatsClient(ctx context.Context, addr, engine, service string) (*xray.GRPCStatsClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := engine + "\x00" + service
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
+	if a.statsClients == nil {
+		a.statsClients = map[string]*xray.GRPCStatsClient{}
+		a.statsAddrs = map[string]string{}
+	}
+	if existing := a.statsClients[key]; existing != nil && a.statsAddrs[key] == addr {
+		return existing, nil
+	}
+	if prevAddr := a.statsAddrs[key]; prevAddr != "" && prevAddr != addr {
+		xray.CloseStatsTransport(prevAddr)
+		delete(a.statsClients, key)
+		delete(a.statsAddrs, key)
+	}
+	client, err := xray.NewGRPCStatsClientWithEngineAndService(ctx, addr, engine, service)
+	if err != nil {
+		return nil, err
+	}
+	a.statsClients[key] = client
+	a.statsAddrs[key] = addr
+	return client, nil
+}
+
+func (a *Agent) closeStatsClients() {
+	a.statsMu.Lock()
+	addrs := make([]string, 0, len(a.statsAddrs))
+	for _, addr := range a.statsAddrs {
+		addrs = append(addrs, addr)
+	}
+	a.statsClients = nil
+	a.statsAddrs = nil
+	a.statsMu.Unlock()
+	for _, addr := range addrs {
+		xray.CloseStatsTransport(addr)
+	}
+}
+
 // readCounters 读取两个内核的按用户累计；某内核未运行时跳过。
 func readCounters(ctx context.Context, cfg contracts.GateConfig) (map[string]map[string]Counter, map[string]map[int64]Counter, bool) {
+	return readCountersWith(ctx, cfg, xray.NewGRPCStatsClientWithEngineAndService)
+}
+
+func readCountersWith(ctx context.Context, cfg contracts.GateConfig, getClient statsClientFactory) (map[string]map[string]Counter, map[string]map[int64]Counter, bool) {
 	raw, ok := map[string]map[string]Counter{}, true
 	rules := map[string]map[int64]Counter{}
 	names := kernelconf.RuleOutboundNames(cfg)
@@ -574,13 +626,12 @@ func readCounters(ctx context.Context, cfg contracts.GateConfig) (map[string]map
 		if _, used := cfg.Kernels[name]; !used || port == 0 {
 			continue
 		}
-		client, err := xray.NewGRPCStatsClientWithEngineAndService(ctx, fmt.Sprintf("127.0.0.1:%d", port), spec[0], spec[1])
+		client, err := getClient(ctx, fmt.Sprintf("127.0.0.1:%d", port), spec[0], spec[1])
 		if err != nil {
 			ok = false
 			continue
 		}
 		stats, err := client.QueryTrafficStats(ctx)
-		client.Close()
 		if err != nil {
 			ok = false
 			continue
@@ -625,7 +676,7 @@ func (a *Agent) meter(ctx context.Context) error {
 	cfg := *a.st.Config
 	a.mu.Unlock()
 
-	raw, ruleRaw, fresh := readCounters(ctx, cfg)
+	raw, ruleRaw, fresh := readCountersWith(ctx, cfg, a.getStatsClient)
 
 	a.mu.Lock()
 	a.st.markRulesUnavailable(kernelconf.RuleOutboundNames(cfg))

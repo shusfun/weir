@@ -13,7 +13,7 @@ import (
 
 func TestControllerOnlyUsesApprovedFixedActions(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	doc := Deployment{Schema: 1, Version: "v0.18.0", Model: laya.DefaultModel, Spec: laya.DockerSpec{Name: "test-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "test-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, CPUMillis: 1000}, Policy: laya.DockerPolicy{Repositories: []string{"ghcr.io/ollaya-dev/ollaya"}, Digests: []string{digest}, MaxMemoryBytes: 2 << 30, MaxCPUMillis: 1000}}
+	doc := Deployment{Schema: 1, Version: "v0.18.0", Model: laya.DefaultModel, Spec: laya.DockerSpec{Name: "test-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "test-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: laya.DefaultMemoryBytes, MemorySwapBytes: laya.DefaultMemorySwapBytes, CPUMillis: laya.DefaultCPUMillis}, Policy: laya.DockerPolicy{Repositories: []string{"ghcr.io/ollaya-dev/ollaya"}, Digests: []string{digest}, MaxMemoryBytes: laya.DefaultMaxMemoryBytes, MaxCPUMillis: laya.DefaultMaxCPUMillis}}
 	calls := 0
 	c := Controller{Load: func() (Deployment, error) { return doc, nil }, Execute: func(context.Context, []string) ([]byte, error) {
 		calls++
@@ -47,7 +47,7 @@ func TestControllerOnlyUsesApprovedFixedActions(t *testing.T) {
 
 func TestControllerReconcileRestartPolicy(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	doc := Deployment{Schema: 1, Version: "v0.18.0", Model: laya.DefaultModel, Spec: laya.DockerSpec{Name: "test-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "test-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, CPUMillis: 1000}, Policy: laya.DockerPolicy{Repositories: []string{"ghcr.io/ollaya-dev/ollaya"}, Digests: []string{digest}, MaxMemoryBytes: 2 << 30, MaxCPUMillis: 1000}}
+	doc := Deployment{Schema: 1, Version: "v0.18.0", Model: laya.DefaultModel, Spec: laya.DockerSpec{Name: "test-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "test-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: laya.DefaultMemoryBytes, MemorySwapBytes: laya.DefaultMemorySwapBytes, CPUMillis: laya.DefaultCPUMillis}, Policy: laya.DockerPolicy{Repositories: []string{"ghcr.io/ollaya-dev/ollaya"}, Digests: []string{digest}, MaxMemoryBytes: laya.DefaultMaxMemoryBytes, MaxCPUMillis: laya.DefaultMaxCPUMillis}}
 	for _, test := range []struct {
 		name      string
 		load      func() (Deployment, error)
@@ -88,11 +88,23 @@ func hostDockerInspection(doc Deployment, restartPolicy string) []byte {
 		"HostConfig": map[string]any{
 			"ReadonlyRootfs": true, "RestartPolicy": map[string]string{"Name": restartPolicy},
 			"CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges=true"},
-			"Memory": doc.Spec.MemoryBytes, "MemorySwap": doc.Spec.MemoryBytes, "NanoCpus": int64(doc.Spec.CPUMillis) * 1_000_000, "PidsLimit": 128,
+			"Memory": doc.Spec.MemoryBytes, "MemorySwap": doc.Spec.MemorySwapBytes, "NanoCpus": int64(doc.Spec.CPUMillis) * 1_000_000, "PidsLimit": 128,
 			"NetworkMode": "default", "PortBindings": map[string]any{"11435/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": "11435"}}},
 		},
 		"Mounts": []map[string]any{{"Type": "volume", "Name": doc.Spec.ModelVolume, "Destination": "/home/ollaya/.ollaya", "RW": true}},
 	}
 	b, _ := json.Marshal([]any{inspection})
 	return b
+}
+
+func TestDeploymentRejectsLegacyRuntimeWithoutMemorySwap(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	raw := `{"schema":1,"version":"v0.18.0","model":"` + laya.DefaultModel + `","spec":{"name":"test-laya","repository":"ghcr.io/ollaya-dev/ollaya","digest":"` + digest + `","model_volume":"test-models","uid":1000,"gid":1000,"host_port":11435,"memory_bytes":2147483648,"cpu_millis":2000},"policy":{"Repositories":["ghcr.io/ollaya-dev/ollaya"],"Digests":["` + digest + `"],"MaxMemoryBytes":2147483648,"MaxCPUMillis":2000}}`
+	var doc Deployment
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("unmarshal legacy deployment: %v", err)
+	}
+	if err := doc.Validate(); err == nil {
+		t.Fatal("Deployment.Validate accepted legacy runtime.json without memory_swap_bytes")
+	}
 }

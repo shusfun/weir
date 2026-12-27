@@ -198,6 +198,12 @@ func NewTaskRequest(kind string, version int) (any, error) {
 		return new(KernelTask), nil
 	case ActionHostRepair:
 		return new(HostRepairTask), nil
+	case ActionHostHealth:
+		return new(EmptyTask), nil
+	case ActionHostBench:
+		return new(HostBenchTask), nil
+	case ActionHostOptimize:
+		return new(HostOptimizeTask), nil
 	case ActionLiveStart:
 		return new(LiveTask), nil
 	case ActionReleaseReplace:

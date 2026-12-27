@@ -117,33 +117,35 @@ type ListeningPort struct {
 
 // HostSample 只读主机观测；读取失败的字段保持为空，中心显示为「未知」。
 type HostSample struct {
-	BootID         string                   `json:"boot_id,omitempty"`
-	Processes      map[string]ProcessSample `json:"processes,omitempty"`
-	ObservationID  string                   `json:"observation_id,omitempty"`
-	ObservedAt     time.Time                `json:"observed_at"`
-	CPUPercent     *float64                 `json:"cpu_percent,omitempty"`
-	CPUCores       *int                     `json:"cpu_cores,omitempty"`
-	CPUModel       *string                  `json:"cpu_model,omitempty"`
-	Virtualization *string                  `json:"virtualization,omitempty"`
-	OSName         *string                  `json:"os_name,omitempty"`
-	KernelVersion  *string                  `json:"kernel_version,omitempty"`
-	Load1          *float64                 `json:"load1,omitempty"`
-	Load5          *float64                 `json:"load5,omitempty"`
-	Load15         *float64                 `json:"load15,omitempty"`
-	MemTotal       *uint64                  `json:"mem_total,omitempty"`
-	MemUsed        *uint64                  `json:"mem_used,omitempty"`
-	SwapTotal      *uint64                  `json:"swap_total,omitempty"`
-	SwapUsed       *uint64                  `json:"swap_used,omitempty"`
-	DiskTotal      *uint64                  `json:"disk_total,omitempty"`
-	DiskUsed       *uint64                  `json:"disk_used,omitempty"`
-	NetRxBytes     *uint64                  `json:"net_rx_bytes,omitempty"`
-	NetTxBytes     *uint64                  `json:"net_tx_bytes,omitempty"`
-	NetRxBps       *float64                 `json:"net_rx_bps,omitempty"`
-	NetTxBps       *float64                 `json:"net_tx_bps,omitempty"`
-	TCPConns       *int                     `json:"tcp_conns,omitempty"`
-	UDPConns       *int                     `json:"udp_conns,omitempty"`
-	UptimeSecs     *uint64                  `json:"uptime_secs,omitempty"`
-	Health         *HealthCheck             `json:"health,omitempty"`
+	BootID                string                   `json:"boot_id,omitempty"`
+	Processes             map[string]ProcessSample `json:"processes,omitempty"`
+	ObservationID         string                   `json:"observation_id,omitempty"`
+	ObservedAt            time.Time                `json:"observed_at"`
+	CPUPercent            *float64                 `json:"cpu_percent,omitempty"`
+	CPUCores              *int                     `json:"cpu_cores,omitempty"`
+	CPUModel              *string                  `json:"cpu_model,omitempty"`
+	Virtualization        *string                  `json:"virtualization,omitempty"`
+	OSName                *string                  `json:"os_name,omitempty"`
+	KernelVersion         *string                  `json:"kernel_version,omitempty"`
+	Load1                 *float64                 `json:"load1,omitempty"`
+	Load5                 *float64                 `json:"load5,omitempty"`
+	Load15                *float64                 `json:"load15,omitempty"`
+	MemTotal              *uint64                  `json:"mem_total,omitempty"`
+	MemUsed               *uint64                  `json:"mem_used,omitempty"`
+	SwapTotal             *uint64                  `json:"swap_total,omitempty"`
+	SwapUsed              *uint64                  `json:"swap_used,omitempty"`
+	DiskTotal             *uint64                  `json:"disk_total,omitempty"`
+	DiskUsed              *uint64                  `json:"disk_used,omitempty"`
+	NetRxBytes            *uint64                  `json:"net_rx_bytes,omitempty"`
+	NetTxBytes            *uint64                  `json:"net_tx_bytes,omitempty"`
+	NetRxBps              *float64                 `json:"net_rx_bps,omitempty"`
+	NetTxBps              *float64                 `json:"net_tx_bps,omitempty"`
+	PhysicalIface         string                   `json:"physical_iface,omitempty"`
+	ExcludedVirtualIfaces []string                 `json:"excluded_virtual_ifaces,omitempty"`
+	TCPConns              *int                     `json:"tcp_conns,omitempty"`
+	UDPConns              *int                     `json:"udp_conns,omitempty"`
+	UptimeSecs            *uint64                  `json:"uptime_secs,omitempty"`
+	Health                *HealthCheck             `json:"health,omitempty"`
 }
 
 // HealthCheck 的字段都是指针。读不到时省略，控制台显示「未知」，不能写成 0 或正常。
@@ -160,6 +162,12 @@ type HealthCheck struct {
 	CertID         *int64     `json:"cert_id,omitempty"`
 	CertExpiresAt  *time.Time `json:"cert_expires_at,omitempty"`
 	CertObservedAt *time.Time `json:"cert_observed_at,omitempty"`
+	// ActualQdisc 是物理主网卡根上实际挂的 qdisc（tc 读到的），与 default_qdisc 不是一回事。
+	ActualQdisc      *string     `json:"actual_qdisc,omitempty"`
+	TCPRmemMax       *int        `json:"tcp_rmem_max,omitempty"`
+	TCPWmemMax       *int        `json:"tcp_wmem_max,omitempty"`
+	TCPMSSClamped    *bool       `json:"tcpmss_clamped,omitempty"`
+	TopNonProxyProcs []ProcUsage `json:"top_non_proxy_procs,omitempty"`
 }
 
 // ProcessSample distinguishes a confirmed stop from an unreadable observation.

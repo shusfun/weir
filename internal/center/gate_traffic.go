@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -55,15 +56,18 @@ type gateTrafficSettings struct {
 }
 
 type gateNetworkUsage struct {
-	Start      time.Time `json:"start"`
-	Next       time.Time `json:"next"`
-	ObservedAt time.Time `json:"observed_at"`
-	BootID     string    `json:"boot_id"`
-	RX         uint64    `json:"rx,string"`
-	TX         uint64    `json:"tx,string"`
-	TotalRX    uint64    `json:"total_rx,string"`
-	TotalTX    uint64    `json:"total_tx,string"`
-	Partial    bool      `json:"partial"`
+	Start         time.Time `json:"start"`
+	Next          time.Time `json:"next"`
+	ObservedAt    time.Time `json:"observed_at"`
+	BootID        string    `json:"boot_id"`
+	PhysicalIface string    `json:"physical_iface,omitempty"`
+	// Comma-joined so gateNetworkUsage remains comparable with == / !=.
+	ExcludedVirtualIfaces string `json:"excluded_virtual_ifaces,omitempty"`
+	RX                    uint64 `json:"rx,string"`
+	TX                    uint64 `json:"tx,string"`
+	TotalRX               uint64 `json:"total_rx,string"`
+	TotalTX               uint64 `json:"total_tx,string"`
+	Partial               bool   `json:"partial"`
 }
 
 type gateTrafficDaily struct {
@@ -144,6 +148,9 @@ func advanceNetworkUsageDelta(v gateNetworkUsage, h *contracts.HostSample, day i
 		if h.BootID != "" && v.BootID != "" && h.BootID != v.BootID {
 			drx, dtx = rx, tx
 			v.Partial = true
+		} else if h.PhysicalIface != "" && v.PhysicalIface != "" && h.PhysicalIface != v.PhysicalIface {
+			// Do not subtract counters across different physical interfaces.
+			v.Partial = true
 		} else if rx >= v.RX && tx >= v.TX {
 			drx, dtx = rx-v.RX, tx-v.TX
 		} else {
@@ -157,6 +164,10 @@ func advanceNetworkUsageDelta(v gateNetworkUsage, h *contracts.HostSample, day i
 		v.TotalTX += dtx
 	}
 	v.RX, v.TX, v.BootID, v.ObservedAt = rx, tx, h.BootID, h.ObservedAt.UTC()
+	if h.PhysicalIface != "" {
+		v.PhysicalIface = h.PhysicalIface
+		v.ExcludedVirtualIfaces = strings.Join(h.ExcludedVirtualIfaces, ",")
+	}
 	return v, drx, dtx, nil
 }
 
@@ -278,21 +289,35 @@ func gateTrafficView(settings gateTrafficSettings, usage gateNetworkUsage, now t
 		}
 	}
 	level := networkAlert(settings, usage, now)
+	var physicalIface *string
+	var excludedIfaces []string
+	if usage.PhysicalIface != "" {
+		p := usage.PhysicalIface
+		physicalIface = &p
+		excludedIfaces = []string{}
+		if usage.ExcludedVirtualIfaces != "" {
+			excludedIfaces = strings.Split(usage.ExcludedVirtualIfaces, ",")
+		}
+	}
 	return gin.H{
-		"settings":           settings,
-		"revision":           version(settings),
-		"meter_revision":     version(usage),
-		"used":               used,
-		"billed":             used,
-		"total_rx":           totalRX,
-		"total_tx":           totalTX,
-		"daily":              []gateTrafficDailyPoint{},
-		"period_start":       start,
-		"period_end":         next,
-		"timezone":           "UTC",
-		"state":              state,
-		"alert":              level,
-		"auto_deprioritized": settings.AutoDeprioritize && level == "critical",
+		"settings":                settings,
+		"revision":                version(settings),
+		"meter_revision":          version(usage),
+		"used":                    used,
+		"billed":                  used,
+		"total_rx":                totalRX,
+		"total_tx":                totalTX,
+		"daily":                   []gateTrafficDailyPoint{},
+		"period_start":            start,
+		"period_end":              next,
+		"timezone":                "UTC",
+		"state":                   state,
+		"alert":                   level,
+		"auto_deprioritized":      settings.AutoDeprioritize && level == "critical",
+		"physical_iface":          physicalIface,
+		"excluded_virtual_ifaces": excludedIfaces,
+		"breakdown":               emptyGateTrafficBreakdown(),
+		"forecast":                unknownGateTrafficForecast(),
 	}
 }
 
@@ -412,10 +437,17 @@ func (s *Server) getGateTraffic(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	breakdown, err := readGateTrafficBreakdown(ctx, s.Store.Ent, id, now, days, daily)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
 	view := gateTrafficView(settings, usage, now)
 	view["days"] = days
 	view["daily"] = daily
 	view["archived"] = archived
+	view["breakdown"] = breakdown
+	view["forecast"] = computeGateTrafficForecast(settings, usage, daily, now)
 	c.JSON(200, view)
 }
 
@@ -470,9 +502,15 @@ func (s *Server) putGateTraffic(c *gin.Context) {
 		if err != nil {
 			return err
 		}
+		breakdown, err := readGateTrafficBreakdown(ctx, db, g.ID, now, 30, daily)
+		if err != nil {
+			return err
+		}
 		view = gateTrafficView(settings, usage, now)
 		view["days"] = 30
 		view["daily"] = daily
+		view["breakdown"] = breakdown
+		view["forecast"] = computeGateTrafficForecast(settings, usage, daily, now)
 		return nil
 	})
 	finish(err)

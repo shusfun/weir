@@ -37,20 +37,22 @@ func TestInferAndResolveInboundCore(t *testing.T) {
 		in   model.Inbound
 		want string
 	}{
-		{model.Inbound{Protocol: "vless"}, model.CoreXray},
-		{model.Inbound{Protocol: "vmess"}, model.CoreXray},
-		{model.Inbound{Protocol: "trojan"}, model.CoreXray},
-		{model.Inbound{Protocol: "shadowsocks"}, model.CoreXray},
-		{model.Inbound{Protocol: "socks"}, model.CoreXray},
-		{model.Inbound{Protocol: "http"}, model.CoreXray},
-		{model.Inbound{Protocol: "anytls"}, model.CoreXray},
-		{model.Inbound{Protocol: ""}, model.CoreXray},
+		{model.Inbound{Protocol: "vless"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "vless", Network: "xhttp"}, model.CoreXray},
+		{model.Inbound{Protocol: "vmess"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "trojan"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "shadowsocks"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "socks"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "http"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "anytls"}, model.CoreSingbox},
+		{model.Inbound{Protocol: ""}, model.CoreSingbox},
 		{model.Inbound{Protocol: "hysteria2"}, model.CoreSingbox},
 		{model.Inbound{Protocol: " HYSTERIA2 "}, model.CoreSingbox},
 		{model.Inbound{Protocol: "tuic"}, model.CoreSingbox},
 		{model.Inbound{Protocol: "wireguard"}, model.CoreSingbox},
 		{model.Inbound{Protocol: "shadowtls"}, model.CoreSingbox},
 		{model.Inbound{Protocol: "vless", Core: "singbox"}, model.CoreSingbox},
+		{model.Inbound{Protocol: "vless", Core: "xray"}, model.CoreXray},
 		{model.Inbound{Protocol: "hysteria2", Core: "xray"}, model.CoreXray},
 		{model.Inbound{Protocol: "tuic", Core: "   "}, model.CoreSingbox},
 	}
@@ -242,8 +244,8 @@ func TestGeneratedTags(t *testing.T) {
 
 func TestRoutingRuleAppliesToCore(t *testing.T) {
 	inbounds := []model.Inbound{
-		{ID: 1, Protocol: "vless", Remark: "edge-xray", Enabled: true, Clients: []model.Client{{ID: 101}}},
-		{ID: 2, Protocol: "vless", Remark: "disabled-xray", Enabled: false, Clients: []model.Client{{ID: 102}}},
+		{ID: 1, Protocol: "vless", Core: model.CoreXray, Remark: "edge-xray", Enabled: true, Clients: []model.Client{{ID: 101}}},
+		{ID: 2, Protocol: "vless", Core: model.CoreXray, Remark: "disabled-xray", Enabled: false, Clients: []model.Client{{ID: 102}}},
 		{ID: 3, Protocol: "hysteria2", Remark: "edge-sb", Enabled: true, Clients: []model.Client{{ID: 103}}},
 	}
 	cases := []struct {

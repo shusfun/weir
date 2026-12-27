@@ -6,7 +6,8 @@ import type { NodeChoice } from "../lib/core";
 // 代理文本由用户点击解析；节点链接只接受单个节点，订阅地址会被拒绝。
 import { CheckboxField, Field, FormGrid, Input, Notice, PasswordInput, ChoiceCard, Radio, RadioGroup, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, StatusLamp, Textarea } from "@weir/ui";
 import type { ExitSpec, ExitKind, ExitProbe } from "../lib/core";
-import { placeText, rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import { placeText } from "../lib/linkmap";
 import { parseExitText, type ProxyKind } from "../lib/exit-parse";
 import { useExitCatalog } from "../lib/exits";
 import { State } from "./feedback";
@@ -43,7 +44,7 @@ export function probeText(p?: ExitProbe | null) {
   parts.push(p.exit_ip ? `落地 ${p.exit_ip}` : "落地未知");
   parts.push(placeText(p.place));
   if (p.latency_ms !== undefined) parts.push(`${p.latency_ms} ms`);
-  parts.push(`速率 ${rateText(p.rate_bps)}`);
+  parts.push(`速率 ${formatByteRate(p.rate_bps)}`);
   if (p.note && p.mode !== "proxy") parts.push(p.note);
   return parts.join(" · ");
 }
@@ -83,7 +84,7 @@ export function ProbeReadouts({ result, location, historical = false }: { result
         <div className="grid content-start gap-1 sm:pl-[var(--weir-space-3)]">
           <span className="text-fine text-[var(--weir-ink-3)]">下载吞吐</span>
           <span className={result?.rate_bps != null ? "font-mono text-subheadline font-semibold text-[var(--weir-ink)]" : "text-headline font-semibold text-[var(--weir-ink-3)]"}>
-            {result ? rateText(result.rate_bps) : "未知"}
+            {result ? formatByteRate(result.rate_bps) : "未知"}
           </span>
           <span className="text-fine text-[var(--weir-ink-3)] break-words">{result?.download_error || (result?.rate_bps == null ? "这次没有测下载" : "测试下载")}</span>
         </div>

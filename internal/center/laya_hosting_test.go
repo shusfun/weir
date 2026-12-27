@@ -20,7 +20,7 @@ import (
 func approvedCenterLaya() layahost.Deployment {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	return layahost.Deployment{Schema: 1, Version: "v0.18.0", Model: laya.DefaultModel,
-		Spec:   laya.DockerSpec{Name: "center-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "center-laya-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, CPUMillis: 1000},
+		Spec:   laya.DockerSpec{Name: "center-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "center-laya-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, MemorySwapBytes: 2 << 30, CPUMillis: 1000},
 		Policy: laya.DockerPolicy{Repositories: []string{"ghcr.io/ollaya-dev/ollaya"}, Digests: []string{digest}, MaxMemoryBytes: 2 << 30, MaxCPUMillis: 1000}}
 }
 

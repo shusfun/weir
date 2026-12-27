@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // GeoIPCNRuleSetTag is the sing-box rule_set tag for the embedded geoip-cn dataset.
-const GeoIPCNRuleSetTag = "geoip-cn"
+const GeoIPCNRuleSetTag = subrender.GeoIPCNRuleSetTag
 
 // Source: APNIC delegated-apnic-latest (snapshot date and SHA-256 recorded in data/geoip-cn.txt header).
 //
@@ -36,9 +38,5 @@ func GeoIPCNCIDRs() []string {
 
 // InlineGeoIPCNRuleSet builds the sing-box inline rule_set entry for geoip-cn.
 func InlineGeoIPCNRuleSet() map[string]any {
-	return map[string]any{
-		"type":  "inline",
-		"tag":   GeoIPCNRuleSetTag,
-		"rules": []map[string]any{{"ip_cidr": GeoIPCNCIDRs()}},
-	}
+	return subrender.BuildSingboxInlineRuleSet(GeoIPCNRuleSetTag, GeoIPCNCIDRs())
 }

@@ -5,6 +5,7 @@ import (
 
 	js "github.com/shusfun/weir/internal/sub/jscompat"
 	"github.com/shusfun/weir/internal/subout"
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // 移植自 functions/modules/subscription/template-renderers/render-singbox.js
@@ -23,6 +24,81 @@ func parsePortSB(port any) any {
 		return n
 	}
 	return nil
+}
+
+func sbValueToJS(v any) any {
+	switch x := v.(type) {
+	case int:
+		return float64(x)
+	case []string:
+		return js.StrArr(x)
+	case []int:
+		a := js.Arr()
+		for _, n := range x {
+			a.Push(float64(n))
+		}
+		return a
+	case []any:
+		a := js.Arr()
+		for _, item := range x {
+			a.Push(sbValueToJS(item))
+		}
+		return a
+	case map[string]string:
+		o := js.NewObject()
+		for k, val := range x {
+			o.Set(k, val)
+		}
+		return o
+	case map[string]any:
+		o := js.NewObject()
+		for k, val := range x {
+			o.Set(k, sbValueToJS(val))
+		}
+		return o
+	default:
+		return v
+	}
+}
+
+func sbBuildTransportJS(spec subrender.SingboxTransportSpec) *js.Object {
+	m, ok := subrender.BuildSingboxTransport(spec)
+	if !ok {
+		return nil
+	}
+	o := js.Obj("type", m["type"])
+	for _, key := range []string{"path", "host", "service_name", "headers"} {
+		if val, exists := m[key]; exists {
+			o.Set(key, sbValueToJS(val))
+		}
+	}
+	return o
+}
+
+func sbBuildTLSJS(cfg subrender.SingboxTLSConfig) *js.Object {
+	m := subrender.BuildSingboxTLS(cfg)
+	o := js.Obj("enabled", m["enabled"], "server_name", m["server_name"])
+	for _, key := range []string{"alpn", "insecure", "certificate_public_key_sha256"} {
+		if val, exists := m[key]; exists {
+			o.Set(key, sbValueToJS(val))
+		}
+	}
+	if utls, ok := m["utls"].(map[string]any); ok {
+		o.Set("utls", js.Obj("enabled", utls["enabled"], "fingerprint", utls["fingerprint"]))
+	}
+	if r, ok := m["reality"].(map[string]any); ok {
+		ro := js.Obj("enabled", r["enabled"], "public_key", r["public_key"], "short_id", r["short_id"])
+		if sx, exists := r["spider_x"]; exists {
+			ro.Set("spider_x", sx)
+		}
+		o.Set("reality", ro)
+	}
+	return o
+}
+
+func sbDefaultDomainResolverJS(tag string) *js.Object {
+	m := subrender.SingboxDefaultDomainResolver(tag)
+	return js.Obj("server", m["server"])
 }
 
 func sbTLS(proxy *js.Object, server any) *js.Object {
@@ -108,13 +184,31 @@ func sbBuildOutboundWithWarning(proxy *js.Object) (any, *subout.RuleImpact) {
 		switch network {
 		case "ws":
 			ws := js.Or(proxy.Get("ws-opts"), proxy.Get("wsOpts"))
-			ob.Set("transport", js.Obj("type", "ws", "path", js.Or(objGet(ws, "path"), "/"), "headers", js.Or(objGet(ws, "headers"), js.NewObject())))
+			tr := sbBuildTransportJS(subrender.SingboxTransportSpec{
+				Type:           "ws",
+				Path:           s(js.Or(objGet(ws, "path"), "/")),
+				AlwaysSendPath: true,
+				AlwaysSendHdrs: true,
+			})
+			tr.Set("headers", js.Or(objGet(ws, "headers"), js.NewObject()))
+			ob.Set("transport", tr)
 		case "grpc":
 			g := js.Or(proxy.Get("grpc-opts"), proxy.Get("grpcOpts"))
-			ob.Set("transport", js.Obj("type", "grpc", "service_name", js.Or(objGet(g, "grpc-service-name"), objGet(g, "serviceName"), "grpc")))
+			ob.Set("transport", sbBuildTransportJS(subrender.SingboxTransportSpec{
+				Type:        "grpc",
+				ServiceName: s(js.Or(objGet(g, "grpc-service-name"), objGet(g, "serviceName"), "grpc")),
+			}))
 		case "httpupgrade":
 			h := js.Or(proxy.Get("httpupgrade-opts"), proxy.Get("httpupgradeOpts"))
-			ob.Set("transport", js.Obj("type", "httpupgrade", "path", js.Or(objGet(h, "path"), "/"), "host", js.Or(objGet(h, "host"), "")))
+			ob.Set("transport", sbBuildTransportJS(subrender.SingboxTransportSpec{
+				Type:           "httpupgrade",
+				Path:           s(js.Or(objGet(h, "path"), "/")),
+				Host:           strOr(objGet(h, "host")),
+				AlwaysSendPath: true,
+			}))
+			if !js.Truthy(objGet(h, "host")) {
+				ob.Get("transport").(*js.Object).Set("host", "")
+			}
 		case "h2", "http", "quic":
 			w := sbSkipWarning(tag, network)
 			return nil, &w
@@ -136,37 +230,64 @@ func sbBuildOutboundWithWarning(proxy *js.Object) (any, *subout.RuleImpact) {
 		switch network {
 		case "ws":
 			ws := js.Or(proxy.Get("ws-opts"), proxy.Get("wsOpts"))
-			ob.Set("transport", js.Obj("type", "ws", "path", js.Or(objGet(ws, "path"), "/"), "headers", js.Or(objGet(ws, "headers"), js.NewObject())))
+			tr := sbBuildTransportJS(subrender.SingboxTransportSpec{
+				Type:           "ws",
+				Path:           s(js.Or(objGet(ws, "path"), "/")),
+				AlwaysSendPath: true,
+				AlwaysSendHdrs: true,
+			})
+			tr.Set("headers", js.Or(objGet(ws, "headers"), js.NewObject()))
+			ob.Set("transport", tr)
 		case "grpc":
 			g := js.Or(proxy.Get("grpc-opts"), proxy.Get("grpcOpts"))
-			ob.Set("transport", js.Obj("type", "grpc", "service_name", js.Or(objGet(g, "grpc-service-name"), objGet(g, "serviceName"), "grpc")))
+			ob.Set("transport", sbBuildTransportJS(subrender.SingboxTransportSpec{
+				Type:        "grpc",
+				ServiceName: s(js.Or(objGet(g, "grpc-service-name"), objGet(g, "serviceName"), "grpc")),
+			}))
 		case "httpupgrade":
 			h := js.Or(proxy.Get("httpupgrade-opts"), proxy.Get("httpupgradeOpts"))
-			ob.Set("transport", js.Obj("type", "httpupgrade", "path", js.Or(objGet(h, "path"), "/"), "host", js.Or(objGet(h, "host"), "")))
+			ob.Set("transport", sbBuildTransportJS(subrender.SingboxTransportSpec{
+				Type:           "httpupgrade",
+				Path:           s(js.Or(objGet(h, "path"), "/")),
+				Host:           strOr(objGet(h, "host")),
+				AlwaysSendPath: true,
+			}))
+			if !js.Truthy(objGet(h, "host")) {
+				ob.Get("transport").(*js.Object).Set("host", "")
+			}
 		}
 		if hasTLSHint {
-			tls := sbTLS(proxy, server)
-			fp := js.Or(proxy.Get("client-fingerprint"), proxy.Get("clientFingerprint"), proxy.Get("fp"))
+			tlsCfg := subrender.SingboxTLSConfig{
+				ServerName:  s(js.Coalesce(proxy.Get("servername"), proxy.Get("sni"), server)),
+				Insecure:    skipCertVerify(proxy),
+				Fingerprint: strOr(js.Or(proxy.Get("client-fingerprint"), proxy.Get("clientFingerprint"), proxy.Get("fp"))),
+			}
 			if ro := js.Or(proxy.Get("reality-opts"), proxy.Get("realityOpts")); js.Truthy(ro) {
-				if !js.Truthy(fp) {
-					fp = "chrome"
+				tlsCfg.Reality = &subrender.SingboxRealityConfig{
+					PublicKey: s(js.Or(objGet(ro, "public-key"), objGet(ro, "publicKey"), "")),
+					ShortID:   s(js.Or(objGet(ro, "short-id"), objGet(ro, "shortId"), "")),
+					SpiderX:   strOr(js.Or(objGet(ro, "spider-x"), objGet(ro, "spiderX"))),
 				}
-				reality := js.Obj("enabled", true, "public_key", js.Or(objGet(ro, "public-key"), objGet(ro, "publicKey"), ""),
-					"short_id", js.Or(objGet(ro, "short-id"), objGet(ro, "shortId"), ""))
-				if sx := js.Or(objGet(ro, "spider-x"), objGet(ro, "spiderX")); js.Truthy(sx) {
-					reality.Set("spider_x", sx)
-				}
-				tls.Set("reality", reality)
 			}
-			if js.Truthy(fp) {
-				tls.Set("utls", js.Obj("enabled", true, "fingerprint", fp))
-			}
-			ob.Set("tls", tls)
+			ob.Set("tls", sbBuildTLSJS(tlsCfg))
 		}
 		return ob, nil
 	case "hysteria2", "hy2":
-		return js.Obj("tag", tag, "type", "hysteria2", "server", server, "server_port", serverPort,
-			"password", js.Or(proxy.Get("password"), ""), "tls", sbTLS(proxy, server)), nil
+		ob := js.Obj("tag", tag, "type", "hysteria2", "server", server, "server_port", serverPort,
+			"password", js.Or(proxy.Get("password"), ""))
+		subrender.ApplyHysteria2SingboxOptions(
+			func(k string, v any) { ob.Set(k, sbValueToJS(v)) },
+			strOr(proxy.Get("obfs")),
+			strOr(proxy.Get("obfs-password")),
+			strOr(proxy.Get("up")),
+			strOr(proxy.Get("down")),
+		)
+		tls := sbTLS(proxy, server)
+		if alpn := proxy.Get("alpn"); js.Truthy(alpn) {
+			tls.Set("alpn", arrayWrap(alpn))
+		}
+		ob.Set("tls", tls)
+		return ob, nil
 	case "tuic":
 		ob := js.Obj("tag", tag, "type", "tuic", "server", server, "server_port", serverPort, "uuid", js.Or(proxy.Get("uuid"), ""),
 			"password", js.Or(proxy.Get("password"), ""), "tls", sbTLS(proxy, server))
@@ -201,21 +322,7 @@ func isSingboxRejectPolicy(v any) bool {
 	return false
 }
 
-func normalizeCIDRAddr(raw string) string {
-	a := strings.TrimSpace(raw)
-	if a == "" {
-		return ""
-	}
-	if strings.Contains(a, "/") {
-		return a
-	}
-	if strings.Contains(a, ":") {
-		return a + "/128"
-	}
-	return a + "/32"
-}
-
-// sbBuildWireGuardEndpoint 按 sing-box 1.11+ 的 endpoints 格式构建 WireGuard，与 internal/subout 口径一致。
+// sbBuildWireGuardEndpoint 按 sing-box 1.11+ 的 endpoints 格式构建 WireGuard，复用 internal/subrender。
 func sbBuildWireGuardEndpoint(proxy *js.Object, tag string) *js.Object {
 	if proxy == nil {
 		return nil
@@ -225,12 +332,12 @@ func sbBuildWireGuardEndpoint(proxy *js.Object, tag string) *js.Object {
 	if !js.Truthy(server) || !js.Truthy(port) {
 		return nil
 	}
-	address := js.Arr()
+	var addresses []string
 	seenAddr := map[string]bool{}
 	addAddr := func(v any) {
-		if a := normalizeCIDRAddr(strOr(v)); a != "" && !seenAddr[a] {
+		if a := subrender.NormalizeCIDRAddr(strOr(v)); a != "" && !seenAddr[a] {
 			seenAddr[a] = true
-			address.Push(a)
+			addresses = append(addresses, a)
 		}
 	}
 	if ip := proxy.Get("ip"); js.IsArray(ip) {
@@ -247,25 +354,42 @@ func sbBuildWireGuardEndpoint(proxy *js.Object, tag string) *js.Object {
 	} else if js.Truthy(ipv6) {
 		addAddr(ipv6)
 	}
-	allowed := js.Arr("0.0.0.0/0", "::/0")
+	var allowed []string
 	if a := proxy.Get("allowed-ips"); js.IsArray(a) && a.(*js.Array).Len() > 0 {
-		allowed = a.(*js.Array)
+		for _, item := range a.(*js.Array).Items {
+			allowed = append(allowed, strOr(item))
+		}
 	}
-	peer := js.Obj("address", server, "port", port, "public_key", js.Or(proxy.Get("public-key"), ""), "allowed_ips", allowed)
-	if psk := js.Or(proxy.Get("preshared-key"), proxy.Get("pre-shared-key")); js.Truthy(psk) {
-		peer.Set("pre_shared_key", psk)
-	}
+	var reserved []int
 	if res := proxy.Get("reserved"); js.IsArray(res) && res.(*js.Array).Len() > 0 {
-		peer.Set("reserved", res)
+		for _, item := range res.(*js.Array).Items {
+			if n := js.ToNumber(item); js.IsFinite(n) {
+				reserved = append(reserved, int(n))
+			}
+		}
 	}
+	keepalive := 0
 	if ka := js.ToNumber(js.Or(proxy.Get("persistent-keepalive"), proxy.Get("keepalive"))); js.IsFinite(ka) && ka > 0 {
-		peer.Set("persistent_keepalive_interval", ka)
+		keepalive = int(ka)
 	}
-	ep := js.Obj("type", "wireguard", "tag", tag, "system", false, "address", address, "private_key", js.Or(proxy.Get("private-key"), ""), "peers", js.Arr(peer))
-	if mtu := js.ToNumber(proxy.Get("mtu")); js.IsFinite(mtu) && mtu > 0 {
-		ep.Set("mtu", mtu)
+	mtu := 0
+	if m := js.ToNumber(proxy.Get("mtu")); js.IsFinite(m) && m > 0 {
+		mtu = int(m)
 	}
-	return ep
+	ep := subrender.BuildSingboxWireGuardEndpoint(subrender.SingboxWireGuardEndpointSpec{
+		Tag:          tag,
+		Server:       strOr(server),
+		Port:         port,
+		Address:      addresses,
+		PrivateKey:   strOr(js.Or(proxy.Get("private-key"), "")),
+		PublicKey:    strOr(js.Or(proxy.Get("public-key"), "")),
+		PresharedKey: strOr(js.Or(proxy.Get("preshared-key"), proxy.Get("pre-shared-key"))),
+		AllowedIPs:   allowed,
+		Reserved:     reserved,
+		MTU:          mtu,
+		Keepalive:    keepalive,
+	})
+	return sbValueToJS(ep).(*js.Object)
 }
 
 func dropDanglingDNSDetours(dns *js.Object, dropped map[string]bool) {
@@ -287,14 +411,8 @@ func dropDanglingDNSDetours(dns *js.Object, dropped map[string]bool) {
 	}
 }
 
-const sbFallbackWarningReason = "sing-box 不原生支持 fallback（主备切换）分组，已按 urltest 输出。"
-
 func mapSingboxGroupType(t any) string {
-	switch js.ToLower(strOr(t)) {
-	case "url-test", "fallback":
-		return "urltest"
-	}
-	return "selector"
+	return subrender.SingboxGroupType(strOr(t))
 }
 
 // sbGroupOutbounds 构建 sing-box 策略组：统一剔除 REJECT / REJECT-DROP 成员与不存在的引用（与 internal/subout 口径一致），
@@ -368,7 +486,7 @@ func sbGroupOutbounds(groups []*js.Object, validNodeTags map[string]bool) ([]any
 			continue
 		}
 		if g.isFallback {
-			warnings = append(warnings, subout.RuleImpact{Name: g.tag, Reason: sbFallbackWarningReason})
+			warnings = append(warnings, subout.RuleImpact{Name: g.tag, Reason: subrender.FallbackWarningReason})
 		}
 		ob := js.Obj("tag", g.tag, "type", g.mapped, "outbounds", g.members)
 		if g.mapped == "urltest" {
@@ -462,11 +580,11 @@ func RenderSingboxFromTemplateModel(modelVal any, options *js.Object) (string, [
 	settings := model.Get("settings")
 	dns := BuildSingboxDNSConfig(objGet(settings, "customDnsOverride"), SafeDNSOptions{Mode: objGet(settings, "dnsMode"), ProxyGroup: DNSProxyGroup})
 	dropDanglingDNSDetours(dns, dropped)
-	resolver := any("dns-cn-1")
+	resolver := "dns-cn-1"
 	if first := objGet(dns.Get("servers"), "0"); first != nil {
-		resolver = js.Or(objGet(first, "tag"), "dns-cn-1")
+		resolver = strOr(js.Or(objGet(first, "tag"), "dns-cn-1"))
 	}
-	route := js.Obj("auto_detect_interface", true, "default_domain_resolver", resolver)
+	route := js.Obj("auto_detect_interface", true, "default_domain_resolver", sbDefaultDomainResolverJS(resolver))
 	if isSingboxRejectPolicy(defaultOutbound) || dropped[strOr(defaultOutbound)] {
 		if routeRules.Len() == 0 || !isCatchAllRejectRule(routeRules.At(routeRules.Len()-1)) {
 			routeRules.Push(js.Obj("action", "reject"))

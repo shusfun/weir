@@ -360,6 +360,7 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 	}
 	jobStep(ctx, "保存清单", 0)
 	conflict := errors.New("custom settings changed during check")
+	ownerUpdated := false
 	err := s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(u.ID), func(ctx context.Context) error {
 		latest, err := s.Store.Ent.User.Get(ctx, u.ID)
 		if err != nil {
@@ -412,6 +413,7 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 			return err
 		}
 		u = updated.Unwrap()
+		ownerUpdated = latest.Role == user.RoleAdmin
 		return nil
 	})
 	if errors.Is(err, conflict) {
@@ -426,6 +428,9 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		s.audit(c, "proxy.custom_rules", "user:"+itoa(u.ID), "failed")
 		failDetail(c, 422, "custom_check_failed", check.Detail, nil)
 		return
+	}
+	if ownerUpdated {
+		s.refreshGlobalFollowers(ctx, u.ID)
 	}
 	s.audit(c, "proxy.custom_rules", "user:"+itoa(u.ID), "ok")
 	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))

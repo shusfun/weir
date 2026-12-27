@@ -110,7 +110,9 @@ func dryRunHTTPAllowed(method, fullPath string) bool {
 		"PUT /api/v1/proxy",
 		"PUT /api/v1/proxy/custom",
 		"PUT /api/v1/proxy/types/:type/exit",
-		"DELETE /api/v1/proxy/types/:type/exit":
+		"DELETE /api/v1/proxy/types/:type/exit",
+		"POST /api/v1/admin/gates/:id/optimize-network",
+		"POST /api/v1/admin/scenario/apply":
 		return true
 	default:
 		return false

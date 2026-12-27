@@ -6,12 +6,33 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+const (
+	crossGateProbeCooldown    = 10 * time.Minute
+	crossGateProbeTimeout     = 30 * time.Second
+	crossGateProbeConcurrency = 2
+)
+
+type crossGateTarget struct {
+	nodeID  int
+	gateID  int
+	binding string
+	traceID string
+	udpOnly bool
+}
+
+type crossGateTask struct {
+	target   crossGateTarget
+	execGate *ent.Gate
+}
 
 func (s *Server) checkReachabilities(ctx context.Context, ids []int) {
 	s.checkStaleReachabilities(ctx, ids, 0)
@@ -43,10 +64,11 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 		ctx = context.WithValue(ctx, httpTraceKey{}, trace)
 	}
 	type candidate struct {
-		n      *ent.Node
-		g      *ent.Gate
-		result reachResult
-		proxy  map[string]any
+		n             *ent.Node
+		g             *ent.Gate
+		result        reachResult
+		proxy         map[string]any
+		needCrossGate bool
 	}
 	var candidates []candidate
 	var proxies []map[string]any
@@ -79,6 +101,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 			}
 		case colocated(g):
 			c.result.Why = "中心与这台 VPS 在同一台机器上，无法验证外部连接"
+			c.needCrossGate = true
 		case !s.externalProbeSupportedFn()():
 			c.result.Why = "中心不是 Linux amd64／arm64，无法执行外部实测"
 		case binaryErr != nil:
@@ -160,6 +183,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 		}
 	}
 	allTimedOut := timedOutProbeGroups(groupedChecks)
+	var crossTargets []crossGateTarget
 	for _, c := range candidates {
 		r := c.result
 		r.At = finishedAt
@@ -181,6 +205,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 						if allTimedOut[group] {
 							r.Status = "unknown"
 							r.Why += fmt.Sprintf("（本轮此 VPS 的远程 %s 节点均超时，可能是中心本机 %s 出站网络或安全组受限，可在节点详情切换其他 VPS 实测）", group.transport, group.transport)
+							c.needCrossGate = true
 						}
 					}
 				}
@@ -208,6 +233,143 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 			if _, auditErr := s.Store.Ent.Audit.Create().SetActor(0).SetAction("node.reach").SetTarget("node:" + itoa(c.n.ID)).SetResult(r.Status).SetDetail(map[string]any{"trace_id": trace.ID, "automatic": true}).Save(ctx); auditErr != nil {
 				slog.Error("外部实测审计保存失败", "trace", trace.ID, "node", c.n.ID, "err", redact(auditErr.Error()))
 			}
+		}
+		if c.needCrossGate && r.Status == "unknown" && g.Status == gate.StatusActive && gateOnline(g) && g.PublicHost != "" {
+			crossTargets = append(crossTargets, crossGateTarget{
+				nodeID:  c.n.ID,
+				gateID:  c.g.ID,
+				binding: r.Binding,
+				traceID: trace.ID,
+				udpOnly: isUDPProbeProtocol(current.Protocol),
+			})
+		}
+	}
+	if len(crossTargets) > 0 {
+		s.scheduleCrossGateProbes(ctx, crossTargets)
+	}
+}
+
+func (s *Server) scheduleCrossGateProbes(ctx context.Context, targets []crossGateTarget) {
+	var tasks []crossGateTask
+	for _, target := range targets {
+		n, err := s.Store.Ent.Node.Get(ctx, target.nodeID)
+		if err != nil || !n.Enabled {
+			continue
+		}
+		// 先确认存在可用第三方 Gate 再占用 10 分钟冷却键，避免无可用执行方时白耗冷却窗口。
+		execGate, ok := s.pickCrossGateExecutor(ctx, n)
+		if !ok {
+			continue
+		}
+		acquired, cdErr := s.Store.KV.SetNX(ctx, "reach-cross:"+itoa(target.nodeID), "1", crossGateProbeCooldown)
+		if cdErr != nil || !acquired {
+			continue
+		}
+		tasks = append(tasks, crossGateTask{target: target, execGate: execGate})
+	}
+	if len(tasks) == 0 {
+		return
+	}
+	s.startBG(func(bgCtx context.Context) {
+		sem := make(chan struct{}, crossGateProbeConcurrency)
+		var wg sync.WaitGroup
+	loop:
+		for _, task := range tasks {
+			select {
+			case sem <- struct{}{}:
+			case <-bgCtx.Done():
+				break loop
+			}
+			if bgCtx.Err() != nil {
+				<-sem
+				break loop
+			}
+			wg.Add(1)
+			go func(t crossGateTask) {
+				defer func() {
+					<-sem
+					wg.Done()
+				}()
+				nctx, cancel := context.WithTimeout(bgCtx, crossGateProbeTimeout)
+				defer cancel()
+				runCtx := context.WithValue(nctx, nodeProbeExecutionKey{}, t.execGate.ID)
+				var (
+					res      nodeTestResult
+					probeErr error
+				)
+				if s != nil && s.hooks.crossGateNodeTest != nil {
+					res, probeErr = s.hooks.crossGateNodeTest(runCtx, t.target.nodeID, 0, JobRun{})
+				} else {
+					res, probeErr = s.runDeployedNodeTest(runCtx, t.target.nodeID, 0, JobRun{})
+				}
+				s.saveCrossGateReach(nctx, t, res, probeErr)
+			}(task)
+		}
+		wg.Wait()
+	})
+}
+
+func (s *Server) saveCrossGateReach(ctx context.Context, task crossGateTask, res nodeTestResult, probeErr error) {
+	if probeErr != nil || (res.Status != "passed" && res.Status != "failed") {
+		if probeErr != nil {
+			slog.Warn("node reach cross-gate failed", "trace", task.target.traceID, "node", task.target.nodeID, "executor_gate", task.execGate.ID, "err", redact(probeErr.Error()))
+		}
+		return
+	}
+	current, nerr := s.Store.Ent.Node.Get(ctx, task.target.nodeID)
+	g, gerr := s.Store.Ent.Gate.Get(ctx, task.target.gateID)
+	if nerr != nil || gerr != nil {
+		return
+	}
+	binding, ferr := s.probeFingerprint(ctx, current, g)
+	if ferr != nil || binding != task.target.binding {
+		return
+	}
+	r := reachResult{
+		Revision: g.ConfigRevision,
+		Host:     g.PublicHost,
+		Port:     nodePort(current),
+		At:       time.Now().UTC(),
+		Binding:  binding,
+		TraceID:  task.target.traceID,
+	}
+	if task.target.udpOnly && res.UDP.LatencyMS > 0 {
+		r.LatencyMS = int(res.UDP.LatencyMS)
+	} else if res.TCP.LatencyMS > 0 {
+		r.LatencyMS = int(res.TCP.LatencyMS)
+	} else if res.UDP.LatencyMS > 0 {
+		r.LatencyMS = int(res.UDP.LatencyMS)
+	}
+	if res.Status == "passed" {
+		r.Status = "ok"
+		// proxy_policy.go 的 healthOf 在 ok 分支会丢弃 Why，因此只有 ok 状态写 Gate 名不会经 proxy_routes 泄露给普通用户。
+		r.Why = fmt.Sprintf("由 %s 代测", task.execGate.Name)
+	} else {
+		r.Status = "failed"
+		// failed/unknown 分支的 Why 目前会被 healthOf -> proxy_routes 原样返回给普通用户，此处不写入 Gate 名以防泄露。
+		if detail := safeCheckOutput(res.Why); detail != "" {
+			r.Why = detail + "（由其他节点代测）"
+		} else {
+			r.Why = "由其他节点代测"
+		}
+	}
+	previous, hadPrevious := s.loadReach(ctx, task.target.nodeID)
+	b, _ := json.Marshal(r)
+	if saveErr := s.Store.KV.Set(ctx, reachKey(task.target.nodeID), string(b), 24*time.Hour); saveErr != nil {
+		slog.Error("node reach cross-gate save", "trace", task.target.traceID, "node", task.target.nodeID, "err", redact(saveErr.Error()))
+		return
+	}
+	slog.Info("node reach cross-gate", "trace", task.target.traceID, "node", task.target.nodeID, "executor_gate", task.execGate.ID, "status", r.Status, "detail", r.Why)
+	shouldAudit := (!hadPrevious && (r.Status == "ok" || r.Status == "failed")) || (hadPrevious && previous.Status != r.Status)
+	if shouldAudit {
+		detail := map[string]any{
+			"trace_id":         task.target.traceID,
+			"automatic":        true,
+			"cross_gate":       true,
+			"executor_gate_id": task.execGate.ID,
+		}
+		if _, auditErr := s.Store.Ent.Audit.Create().SetActor(0).SetAction("node.reach").SetTarget("node:" + itoa(task.target.nodeID)).SetResult(r.Status).SetDetail(detail).Save(ctx); auditErr != nil {
+			slog.Error("跨 Gate 实测审计保存失败", "trace", task.target.traceID, "node", task.target.nodeID, "err", redact(auditErr.Error()))
 		}
 	}
 }

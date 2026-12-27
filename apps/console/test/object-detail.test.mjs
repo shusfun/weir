@@ -3,21 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildObjectRedirectSearch,
   classifyCatalogReach,
-  formatByteRate,
   summarizeUserLiveUsage,
 } from "../src/lib/object-detail.ts";
-
-test("formatByteRate 对空/负/非法值返回 null，对 0 和正数按二进制单位格式化", () => {
-  assert.equal(formatByteRate(null), null);
-  assert.equal(formatByteRate(undefined), null);
-  assert.equal(formatByteRate(-1), null);
-  assert.equal(formatByteRate(Number.NaN), null);
-  assert.equal(formatByteRate(Number.POSITIVE_INFINITY), null);
-  assert.equal(formatByteRate(0), "0 B/s");
-  assert.equal(formatByteRate(512), "512 B/s");
-  assert.equal(formatByteRate(1024), "1.0 KiB/s");
-  assert.equal(formatByteRate(1024 * 1024 * 2.5), "2.5 MiB/s");
-});
 
 test("summarizeUserLiveUsage 缺失值保持未知，不落为 0", () => {
   const empty = summarizeUserLiveUsage(null);

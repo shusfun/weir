@@ -1,7 +1,8 @@
 // 2D 平面地图与 3D 地球共用的派生场景模型（纯 TS，无 React/DOM/d3 依赖）。
 // 统一构建 clusters、gate/exit 节点索引、聚合弧线（直连与 edge 拆分、同端点 bundle）、聚焦判断与 Tooltip 文案。
 import type { LinkMap, LiveStore, MapClientPlace, MapExit, MapGate } from "../lib/linkmap";
-import { placeText, rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import { placeText } from "../lib/linkmap";
 import { bytes } from "../lib/models";
 import {
   aggregateClientPlaces,
@@ -314,7 +315,7 @@ export function buildGeoTooltipText(
       cl.nodeScopedCount > 0
         ? `记录：${cl.clientCount} 条 · ${cl.userCount} 位已知用户（含 ${cl.nodeScopedCount} 条按节点统计）`
         : `客户端：${cl.clientCount} 个 · ${cl.userCount} 位用户`,
-      `速率：${formatSplitRate(cl, rateText)}`,
+      `速率：${formatSplitRate(cl, formatByteRate)}`,
       `流量（${opts.rangeLabel}）：${cl.bytes === null ? "未知" : bytes(cl.bytes)}`,
     ];
     if (!opts.userMode && cl.topAsns.length > 0) {
@@ -332,7 +333,7 @@ export function buildGeoTooltipText(
       `VPS：${g.name}`,
       `位置：${placeText(g.place)}`,
       `状态：${stale ? "数据中断" : g.online ? "在线" : "离线"}`,
-      ...(opts.userMode ? [] : [`总速率：${rateText(netRate)}`]),
+      ...(opts.userMode ? [] : [`总速率：${formatByteRate(netRate)}`]),
     ].join("\n");
   }
   if (id.startsWith("x:")) {

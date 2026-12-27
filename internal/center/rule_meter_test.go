@@ -73,14 +73,15 @@ func TestRuleMeterIsolatedLabelsReplayAndBilling(t *testing.T) {
 		t.Fatalf("delta %d %s", code, b)
 	}
 	check(150, 200)
-	// A rejected counter rollback must roll back the entire sequence as well.
+	// A single rule counter regression resets that rule's baseline with 0 delta
+	// instead of failing the batch and stalling user metering.
 	rep.Seq++
 	rep.Rules[0].Down = 1
-	if code, _ := g.call("POST", "/api/v1/agent/meter", rep); code != 500 {
-		t.Fatalf("regression %d", code)
+	if code, b := g.call("POST", "/api/v1/agent/meter", rep); code != 200 {
+		t.Fatalf("regression %d %s", code, b)
 	}
-	if got := s.Store.Ent.Gate.GetX(ctx, gate.ID).MeterSeq; got != 2 {
-		t.Fatal("rejected batch acknowledged")
+	if got := s.Store.Ent.Gate.GetX(ctx, gate.ID).MeterSeq; got != 3 {
+		t.Fatalf("regression batch not acknowledged: seq=%d", got)
 	}
 	check(150, 200)
 	rep.Epoch = "rules-b"

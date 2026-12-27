@@ -596,6 +596,7 @@ func (s *Server) maintenance(ctx context.Context) {
 			runNetStep("maintenance-certs", "renew-certs", func(ctx context.Context) error {
 				return s.RenewCerts(ctx, now)
 			})
+			runNetStep("maintenance-ai-route-patrol", "ai-route-patrol", s.patrolAIRoutesDue)
 			if ctx.Err() == nil {
 				_, _ = st.Lock.TryDo(ctx, "maintenance-reachability", 0, func(ctx context.Context) error {
 					s.CheckReachabilityAll(ctx, now)
@@ -798,6 +799,7 @@ func (s *Server) Router() *gin.Engine {
 	s.githubSourceRoutes(auth, admin)
 	s.pageRoutes(ready, admin)
 	s.opsRoutes(admin)
+	s.mountWave3Routes(admin)
 	s.dshRoutes(admin)
 	s.jobRoutes(auth, admin)
 	auth.GET("/me/events", s.consoleEvents)

@@ -118,6 +118,11 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
         actions={<>
           <Button variant="ghost" className="whitespace-nowrap" disabled={idx <= 0} onClick={() => navigate(`/users?user=${users[idx - 1].id}&detail_tab=${encodeURIComponent(tab)}`)}>上一个</Button>
           <Button variant="ghost" className="whitespace-nowrap" disabled={idx < 0 || idx >= users.length - 1} onClick={() => navigate(`/users?user=${users[idx + 1].id}&detail_tab=${encodeURIComponent(tab)}`)}>下一个</Button>
+          {user.role !== "admin" && (
+            <Button variant="outline" className="whitespace-nowrap" render={<Link to={`/proxy?user=${user.id}`} />}>
+              特调分流
+            </Button>
+          )}
           <Button variant="outline" className="whitespace-nowrap" onClick={() => setEditing(true)}>编辑</Button>
         </>}
         tone={objectStatus(user.object_state)[1]}
@@ -139,6 +144,17 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
               >
                 {titleStatus}
               </Badge>
+            )}
+            {user.role !== "admin" && (user.proxy_mode === "inherit" || user.proxy_mode === "custom") && (
+              <TextLink render={<Link to={`/proxy?user=${user.id}`} />} className="no-underline hover:no-underline">
+                <Badge
+                  variant="soft"
+                  tone={user.proxy_mode === "custom" ? "info" : "neutral"}
+                  className="shrink-0 whitespace-nowrap align-middle text-meta font-medium tracking-normal"
+                >
+                  {user.proxy_mode === "custom" ? "已特调" : "跟随全局"}
+                </Badge>
+              </TextLink>
             )}
           </span>
         }

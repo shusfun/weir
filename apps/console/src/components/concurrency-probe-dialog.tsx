@@ -44,7 +44,6 @@ import {
   formatErrorBreakdown,
   formatLatencyMs,
   formatMaxStableConcurrency,
-  formatRateBps,
   formatStopReason,
   formatSuccessRate,
   payloadOptions,
@@ -53,6 +52,7 @@ import {
   type ConcurrencyProbeResult,
   type StepPresetKey,
 } from "../lib/concurrency-probe";
+import { formatByteRate } from "../lib/format-rate";
 import { ProbeLocation } from "./probe-location";
 
 export interface ConcurrencyProbePanelProps {
@@ -405,7 +405,7 @@ export function ConcurrencyProbePanel({
         <Readout
           framed
           label="峰值总吞吐"
-          value={formatRateBps(shownResult?.peak_aggregate_bps)}
+          value={formatByteRate(shownResult?.peak_aggregate_bps && shownResult.peak_aggregate_bps > 0 ? shownResult.peak_aggregate_bps : null)}
         />
         <Readout
           framed
@@ -460,10 +460,10 @@ export function ConcurrencyProbePanel({
                       {formatLatencyMs(st.latency_p50_ms)} / {formatLatencyMs(st.latency_p95_ms)} / {formatLatencyMs(st.latency_max_ms)}
                     </TableCell>
                     <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums whitespace-nowrap">
-                      {formatRateBps(st.aggregate_bps)}
+                      {formatByteRate(st.aggregate_bps && st.aggregate_bps > 0 ? st.aggregate_bps : null)}
                     </TableCell>
                     <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums whitespace-nowrap">
-                      {formatRateBps(st.per_conn_bps)}
+                      {formatByteRate(st.per_conn_bps && st.per_conn_bps > 0 ? st.per_conn_bps : null)}
                     </TableCell>
                     <TableCell className="max-w-[220px] break-words text-meta text-[var(--weir-ink-3)]">
                       {errSummary || (st.failed > 0 ? "异常原因未知" : "—")}

@@ -754,7 +754,9 @@ func catalog(scope string) []Capability {
 					out = append(out, c)
 				}
 			case "observation":
-				observationAllowed := c.Name != "ai.profile.update" && (c.Kind == "draft" || c.Kind == "read" && containsStr([]string{"list_gates", "get_gate", "list_nodes", "list_presets", "get_kernel_diagnostics", "list_kernel_releases", "get_kernel_release_notes", "list_drivers", "get_driver", "get_observation_evidence"}, c.Name))
+				// 显式声明 Sources 含 "observation" 的能力（如 ADR 0054 的账号策略审批草稿）照常放行；
+				// 通配 draft 放行严格拦截高危/不可撤回删除及新建出口，防止自动巡检越权起草删除操作。
+				observationAllowed := c.Name != "ai.profile.update" && c.Name != "exit.create" && c.Risk != "danger" && !c.Last && (c.Kind == "draft" || c.Kind == "read" && containsStr([]string{"list_gates", "get_gate", "list_nodes", "list_presets", "get_kernel_diagnostics", "list_kernel_releases", "get_kernel_release_notes", "list_drivers", "get_driver", "get_observation_evidence"}, c.Name))
 				if containsStr(c.Sources, "observation") || observationAllowed {
 					out = append(out, c)
 				}

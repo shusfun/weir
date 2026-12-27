@@ -1,7 +1,10 @@
 import { useState } from "react";
+import { ShieldCheck } from "lucide-react";
 import {
   Badge,
   Button,
+  CodeBlock,
+  Collapsible,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -9,6 +12,9 @@ import {
   DialogTitle,
   Field,
   Form,
+  InsetGroup,
+  InsetRow,
+  InsetRows,
   Notice,
   Segmented,
   Select,
@@ -21,12 +27,14 @@ import {
   TabsPanel,
   TabsTab,
 } from "@weir/ui";
-import { api } from "../api";
+import { api, clause } from "../api";
 import { useFormAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
-import type { ExitItem } from "../lib/core";
+import { relativeTime, type ExitItem } from "../lib/core";
 import { exitTitle } from "../lib/exits";
+import { shortDateTime } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { exitPurityRiskBadge, parseExitPurity, type ExitPurityResult } from "../lib/scenario";
 import { exitKindName, ProbeReadouts } from "./chain-exit";
 import { ConcurrencyProbePanel } from "./concurrency-probe-dialog";
 import { State } from "./feedback";
@@ -42,23 +50,44 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
   retry: () => void;
   close: () => void;
   saved: () => void;
-  initialTab?: "single" | "concurrency";
+  initialTab?: "single" | "concurrency" | "purity";
 }) {
   const { masked } = usePrivacy();
+  const isAdmin = base === "/admin";
   const pinnedOnly = exit.pin_mode === "pinned" && !!exit.pinned_gate_id;
   const pendingRebind = exit.pin_mode === "pending_rebind";
   const visibleGates = pinnedOnly ? gates.filter((g) => g.id === exit.pinned_gate_id) : gates;
-  const [tab, setTab] = useState<"single" | "concurrency">(initialTab);
+  const [tab, setTab] = useState<"single" | "concurrency" | "purity">(
+    initialTab === "purity" && !isAdmin ? "single" : initialTab,
+  );
   const [where, setWhere] = useState(pinnedOnly ? String(exit.pinned_gate_id) : "center");
   const [result, setResult] = useState<ExitItem["probe"] | null>(null);
   const [concurrencyBusy, setConcurrencyBusy] = useState(false);
+  const [purityBusy, setPurityBusy] = useState(false);
+  const [purityError, setPurityError] = useState("");
+  const [purityResult, setPurityResult] = useState<ExitPurityResult | null>(null);
 
   const save = useFormAction(async (track) => {
     setResult(null);
     return api(`${base}/exits/${exit.id}/probe`, "POST", where === "center" ? { location: "center" } : { gate_id: Number(where) }, track);
   }, { onSuccess: (r: ExitItem["probe"]) => { setResult(r); saved(); } });
 
-  const busy = save.busy || concurrencyBusy;
+  const runPurity = async () => {
+    if (!isAdmin || purityBusy) return;
+    setPurityBusy(true);
+    setPurityError("");
+    try {
+      const raw = await api(`/admin/exits/${exit.id}/purity`, "POST");
+      setPurityResult(parseExitPurity(raw));
+    } catch (err) {
+      setPurityResult(null);
+      setPurityError(clause(err) || "IP 纯净度检测失败");
+    } finally {
+      setPurityBusy(false);
+    }
+  };
+
+  const busy = save.busy || concurrencyBusy || purityBusy;
   const choose = (value: string | null) => {
     if (value && value !== where && !busy) { setWhere(value); setResult(null); }
   };
@@ -120,17 +149,22 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
           <span className="break-all">实测 · {maskSensitiveText(targetName, masked)}</span>
           <Badge variant="soft" tone="neutral">{kindLabel}</Badge>
         </DialogTitle>
-        <DialogDescription>支持单次连通吞吐检查，以及复用临时内核的阶梯/固定并发压测；中心测通不代表指定 VPS 可用。</DialogDescription>
+        <DialogDescription>
+          {tab === "purity"
+            ? "按需探测该落地出口的 IP 风险等级、类型及 Google / UDP / AI 连通性。"
+            : "支持单次连通吞吐检查，以及复用临时内核的阶梯/固定并发压测；中心测通不代表指定 VPS 可用。"}
+        </DialogDescription>
 
         <Tabs
           value={tab}
           onValueChange={(next) => {
-            if (!busy && (next === "single" || next === "concurrency")) setTab(next);
+            if (!busy && (next === "single" || next === "concurrency" || (isAdmin && next === "purity"))) setTab(next);
           }}
         >
           <TabsList aria-label="实测模式切换">
             <TabsTab value="single">单次实测</TabsTab>
             <TabsTab value="concurrency">并发压测</TabsTab>
+            {isAdmin && <TabsTab value="purity">IP 纯净度</TabsTab>}
           </TabsList>
 
           <TabsPanel value="single">
@@ -170,8 +204,90 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
               />
             )}
           </TabsPanel>
+          {isAdmin && (
+            <TabsPanel value="purity">
+              {tab === "purity" && (
+                <div className="stack">
+                  <div className="flex flex-wrap items-center justify-end gap-[var(--weir-gap-9)]">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 whitespace-nowrap"
+                      busy={purityBusy}
+                      busyText="检测中…"
+                      onClick={() => void runPurity()}
+                    >
+                      <ShieldCheck aria-hidden />
+                      检测 IP 纯净度
+                    </Button>
+                  </div>
+                  {purityError && <Notice tone="bad" role="alert">{purityError}</Notice>}
+                  {purityResult ? (() => {
+                    const riskBadge = exitPurityRiskBadge(purityResult.risk);
+                    const measuredValid = Boolean(
+                      purityResult.measuredAt && Number.isFinite(new Date(purityResult.measuredAt).getTime()),
+                    );
+                    return (
+                      <div className="stack">
+                        <InsetGroup title="检测结果">
+                          <InsetRows>
+                            <InsetRow className="flex items-center justify-between gap-2">
+                              <span className="text-meta text-[var(--weir-ink-2)]">风险等级</span>
+                              <Badge variant="status" tone={riskBadge.tone}>{riskBadge.label}</Badge>
+                            </InsetRow>
+                            <InsetRow className="flex items-center justify-between gap-2">
+                              <span className="text-meta text-[var(--weir-ink-2)]">IP 类型</span>
+                              <span className="text-body font-medium">{purityResult.type ?? "未知"}</span>
+                            </InsetRow>
+                            <InsetRow className="flex items-center justify-between gap-2">
+                              <span className="text-meta text-[var(--weir-ink-2)]">Google 可用</span>
+                              <PurityBoolBadge value={purityResult.googleOk} />
+                            </InsetRow>
+                            <InsetRow className="flex items-center justify-between gap-2">
+                              <span className="text-meta text-[var(--weir-ink-2)]">UDP 支持</span>
+                              <PurityBoolBadge value={purityResult.udpOk} />
+                            </InsetRow>
+                            <InsetRow className="flex items-center justify-between gap-2">
+                              <span className="text-meta text-[var(--weir-ink-2)]">AI 连通</span>
+                              <PurityBoolBadge value={purityResult.aiOk} />
+                            </InsetRow>
+                            <InsetRow className="flex items-center justify-between gap-2">
+                              <span className="text-meta text-[var(--weir-ink-2)]">检测时间</span>
+                              <span
+                                className="text-right text-meta tabular-nums text-[var(--weir-ink-2)]"
+                                title={purityResult.measuredAt ?? undefined}
+                              >
+                                {measuredValid
+                                  ? `${shortDateTime(purityResult.measuredAt!)}（${relativeTime(purityResult.measuredAt)}）`
+                                  : "未知"}
+                              </span>
+                            </InsetRow>
+                          </InsetRows>
+                        </InsetGroup>
+                        <Collapsible title="查看原始响应 JSON">
+                          <CodeBlock>{JSON.stringify(purityResult.raw ?? {}, null, 2)}</CodeBlock>
+                        </Collapsible>
+                      </div>
+                    );
+                  })() : !purityError && !purityBusy ? (
+                    <Notice role="status">尚未检测，点击上方「检测 IP 纯净度」按需发起探测。</Notice>
+                  ) : null}
+                  <DialogFooter>
+                    <Button type="button" variant="ghost" onClick={close} disabled={purityBusy}>关闭</Button>
+                  </DialogFooter>
+                </div>
+              )}
+            </TabsPanel>
+          )}
         </Tabs>
       </DialogContent>
     </Dialog>
   );
+}
+
+function PurityBoolBadge({ value }: { value: boolean | null }) {
+  if (value === true) return <Badge variant="status" tone="ok">可用</Badge>;
+  if (value === false) return <Badge variant="status" tone="bad">不可用</Badge>;
+  return <Badge variant="status" tone="neutral">未知</Badge>;
 }

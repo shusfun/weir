@@ -71,7 +71,7 @@ import {
   summarizeProbeWhy,
   transitionActionLabel,
 } from "../lib/edge-meta";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import {
   date,
   type EdgeCandidateDTO,
@@ -1324,10 +1324,10 @@ function EdgePoolScoreMatrix({
                               可达 {formatRatioPct(cell.reachability)} · 错率 {formatRatioPct(cell.err_rate)} · 低速 {formatRatioPct(cell.low_goodput_ratio)}
                             </small>
                             <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                              P50 {hasGoodput ? rateText(cell.goodput_p50_bps) : "未知"} · {formatCount(cell.traffic_conns, "连接")} · {formatCount(cell.distinct_users, "用户")}
+                              P50 {hasGoodput ? formatByteRate(cell.goodput_p50_bps) : "未知"} · {formatCount(cell.traffic_conns, "连接")} · {formatCount(cell.distinct_users, "用户")}
                             </small>
                             <small className="block font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)]">
-                              探活 {formatRatioPct(cell.local_probe_ok_rate)} / {hasLocalGoodput ? rateText(cell.local_probe_goodput_bps) : "未知"} · 回源 {formatOriginCheck(cell.origin_check_ok)}
+                              探活 {formatRatioPct(cell.local_probe_ok_rate)} / {hasLocalGoodput ? formatByteRate(cell.local_probe_goodput_bps) : "未知"} · 回源 {formatOriginCheck(cell.origin_check_ok)}
                             </small>
                           </div>
                         </TableCell>

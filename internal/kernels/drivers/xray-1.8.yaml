@@ -12,100 +12,6 @@ features: [balancer, observatory, handler_users]
 run: [run, -config, "{config}"]
 check: [run, -test, -config, "{config}"]
 
-presets:
-  - id: vless-reality
-    order: 10
-    name: VLESS + REALITY
-    summary: 无需域名和证书，借用大站 TLS 握手，抗探测最好（推荐）
-    protocol: vless
-    network: tcp
-    security: reality
-    cert: none
-    chain_exit: true
-    reality: true
-    settings:
-      reality_private_key: "$gen:reality.private"
-      reality_public_key: "$gen:reality.public"
-      reality_short_id: "$gen:hex8"
-      tls_fingerprint: chrome
-    fields:
-      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
-      - {key: reality_short_id, label: Short ID, kind: text, hint: 0–16 位十六进制}
-      - {key: reality_dest, label: REALITY 目标, kind: text, hint: "地址:端口；一般留空，由 VPS 实测选择（第 ④ 步也可以只填域名）"}
-      - {key: reality_server_names, label: REALITY SNI, kind: text, hint: 填了 REALITY 目标时一起填，多个用逗号分隔}
-  - id: vless-ws-tls
-    order: 20
-    name: VLESS + WebSocket + TLS
-    summary: 用 VPS 公网 IP 的证书，不需要加解析；可套 CDN（需自备域名证书）
-    protocol: vless
-    network: ws
-    security: tls
-    cert: required
-    chain_exit: true
-    settings: {ws_path: "/$gen:hex12", tls_alpn: http/1.1}
-    fields: &wsFields
-      - {key: ws_path, label: WebSocket 路径, kind: text, hint: 以 / 开头}
-      - {key: ws_host, label: WebSocket Host, kind: text, hint: 留空时用连接地址}
-      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 h2,http/1.1"}
-      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
-  - id: vless-httpupgrade-tls
-    order: 23
-    name: VLESS + HTTPUpgrade + TLS
-    summary: HTTPUpgrade 升级传输，需要可信证书，适合套 Cloudflare CDN
-    protocol: vless
-    network: httpupgrade
-    security: tls
-    cert: required
-    chain_exit: true
-    settings: {httpupgrade_path: "/$gen:hex12", tls_alpn: http/1.1}
-    fields:
-      - {key: httpupgrade_path, label: HTTPUpgrade 路径, kind: text, hint: 以 / 开头}
-      - {key: httpupgrade_host, label: HTTPUpgrade Host, kind: text, hint: 留空时用连接地址}
-      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 http/1.1"}
-      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
-  - id: vmess-ws-tls
-    order: 30
-    name: VMess + WebSocket + TLS
-    summary: 老客户端兼容最好；用 VPS 公网 IP 的证书
-    protocol: vmess
-    network: ws
-    security: tls
-    cert: required
-    chain_exit: true
-    settings: {ws_path: "/$gen:hex12", tls_alpn: http/1.1}
-    fields: *wsFields
-  - id: trojan-tls
-    order: 40
-    name: Trojan + TLS
-    summary: 用 VPS 公网 IP 的证书，不需要加解析
-    protocol: trojan
-    network: tcp
-    security: tls
-    cert: required
-    chain_exit: true
-    settings: {tls_alpn: "h2,http/1.1"}
-    fields:
-      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 h2,http/1.1"}
-      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
-  - id: socks-local
-    order: 100
-    name: 本地 SOCKS5
-    summary: 带用户名密码的 SOCKS5（不加密），给只支持 SOCKS 的程序用
-    protocol: socks
-    network: tcp
-    security: none
-    cert: none
-    note: SOCKS5 不加密，流量在公网上是明文，只适合可信网络或再套一层加密。
-  - id: http-local
-    order: 110
-    name: 本地 HTTP 代理
-    summary: 带用户名密码的 HTTP 代理（不加密），给只支持 HTTP 代理的程序用
-    protocol: http
-    network: tcp
-    security: none
-    cert: none
-    note: HTTP 代理不加密，用户名密码与流量在公网上都是明文，只适合可信网络。
-
 templates:
   root:
     log: {access: none, loglevel: warning}
@@ -172,7 +78,7 @@ templates:
             id: "${c.credential}"
             email: "${c.stats_name}"
             flow?:
-              $if: "ib.security == 'reality' and ib.network != 'xhttp'"
+              $if: "ib.security == 'reality' and ib.network == 'tcp'"
               $then: xtls-rprx-vision
     streamSettings: {$use: stream}
   inbound.vmess:
@@ -235,7 +141,7 @@ templates:
       $then: {path: "${ib.ws_path | default('/')}", "host?": "${ib.ws_host}"}
     httpupgradeSettings?:
       $if: "ib.network == 'httpupgrade'"
-      $then: {path: "${ib.ws_path | default('/')}", "host?": "${ib.ws_host}"}
+      $then: {path: "${ib.httpupgrade_path | first(ib.ws_path, '/')}", "host?": "${ib.httpupgrade_host | first(ib.ws_host)}"}
     httpSettings?:
       $if: "ib.network == 'h2'"
       $then: {path: "${ib.ws_path | default('/')}", "host?": "${ib.ws_host | split}"}

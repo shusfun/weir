@@ -71,7 +71,7 @@ import {
   type Preset,
   type PutAuthorizedUsersResponse,
 } from "../lib/core";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import { formatEdgeDirectWarning, getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
 import { isGateOnline } from "../lib/lines-view";
 import { bytes, date, type EdgeCandidateState, type Items, type NodeEdgeCandidate } from "../lib/models";
@@ -132,7 +132,7 @@ function TestCard({ node }: { node: NodeItem }) {
   const udp = t?.udp?.status === "passed" ? "通过" : t?.udp?.status === "not_applicable" ? "不支持" : t?.udp?.status === "failed" ? "失败" : "未知";
   const has24hRate = Boolean(node.rate?.minutes);
   const hasProbeBps = typeof edgeNode.probe_bps === "number" && Number.isFinite(edgeNode.probe_bps) && edgeNode.probe_bps > 0;
-  const speedText = has24hRate ? rateText(node.rate!.p90_bps) : hasProbeBps ? rateText(edgeNode.probe_bps) : "未知";
+  const speedText = has24hRate ? formatByteRate(node.rate!.p90_bps) : hasProbeBps ? formatByteRate(edgeNode.probe_bps) : "未知";
   const speedLabel = has24hRate ? "24h 下载 P90" : hasProbeBps ? "单次实测速率" : "下载速率";
   const dots = Array.from({ length: 5 }, (_, k) =>
     Array.from({ length: 23 + k * 7 }, (_, i) => {
@@ -1085,7 +1085,7 @@ export function NodeDetailPage({
               index={0}
               kind={relay ? "入口来源" : "客户端"}
               title={relay ? "由入口 VPS 转发" : n.credentials ? `${n.credentials} 份凭据` : "还没有凭据"}
-              sub={relay ? "经内部加密 UoT 通道" : n.rate?.minutes ? `共 ${rateText(n.rate.p90_bps)} · 订阅里叫「${n.name}」` : `订阅里叫「${n.name}」`}
+              sub={relay ? "经内部加密 UoT 通道" : n.rate?.minutes ? `共 ${formatByteRate(n.rate.p90_bps)} · 订阅里叫「${n.name}」` : `订阅里叫「${n.name}」`}
             />
             <span className="weir-chain-dots" aria-hidden>
               <i />
@@ -1406,24 +1406,24 @@ export function NodeDetailPage({
                               <div className="stack-tight items-end">
                                 {hasGoodput ? (
                                   <>
-                                    <span className="font-[family-name:var(--weir-mono)]">{rateText(cand.goodput_p50_bps)}</span>
+                                    <span className="font-[family-name:var(--weir-mono)]">{formatByteRate(cand.goodput_p50_bps)}</span>
                                     <small className="text-fine text-[var(--weir-ink-3)]">
                                       24h P50 · 探活{" "}
                                       {hasLocalProbeGoodput
-                                        ? rateText(cand.local_probe_goodput_bps)
+                                        ? formatByteRate(cand.local_probe_goodput_bps)
                                         : hasProbeBps
-                                          ? rateText(st.probeBps)
+                                          ? formatByteRate(st.probeBps)
                                           : "未知"}
                                     </small>
                                   </>
                                 ) : hasLocalProbeGoodput ? (
                                   <>
-                                    <span className="font-[family-name:var(--weir-mono)]">{rateText(cand.local_probe_goodput_bps)}</span>
+                                    <span className="font-[family-name:var(--weir-mono)]">{formatByteRate(cand.local_probe_goodput_bps)}</span>
                                     <small className="text-fine text-[var(--weir-ink-3)]">探活吞吐 · 24h P50 未知</small>
                                   </>
                                 ) : hasProbeBps ? (
                                   <>
-                                    <span className="font-[family-name:var(--weir-mono)]">{rateText(st.probeBps)}</span>
+                                    <span className="font-[family-name:var(--weir-mono)]">{formatByteRate(st.probeBps)}</span>
                                     <small className="text-fine text-[var(--weir-ink-3)]">单次实测速率 · 24h P50 未知</small>
                                   </>
                                 ) : (

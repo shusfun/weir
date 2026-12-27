@@ -385,10 +385,22 @@ func enforce(kernel string, tree any, stats int, ports, edgeBackends map[int]boo
 			if port < 1 || port > 65535 {
 				return fmt.Errorf("invalid inbound port: %v", in["listen_port"])
 			}
+			if edgeBackends[port] {
+				if !isLoopback(listen) {
+					return fmt.Errorf("edgefront 回环后端端口 %d 必须只监听回环地址", port)
+				}
+				if t, ok := in["tls"].(map[string]any); ok && t["enabled"] == true {
+					return fmt.Errorf("edgefront 回环后端端口 %d 必须使用 security=none", port)
+				}
+				continue
+			}
 			if !ports[port] {
 				return fmt.Errorf("入站监听了没有分配的端口 %v", in["listen_port"])
 			}
 			if t, ok := in["tls"].(map[string]any); ok && t["enabled"] == true {
+				if r, ok := t["reality"].(map[string]any); ok && r["enabled"] == true {
+					continue
+				}
 				cp, _ := t["certificate_path"].(string)
 				kp, _ := t["key_path"].(string)
 				if cp == "" || kp == "" {

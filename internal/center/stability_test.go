@@ -11,7 +11,7 @@ import (
 func TestMaintenanceTasksKeepKernelConfig(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
-	if _, err := s.kernelCache().Put("xray", "26.3.27", "amd64", []byte("xray-binary")); err != nil {
+	if _, err := s.kernelCache().Put("sing-box", "1.12.4", "amd64", []byte("sing-box-binary")); err != nil {
 		t.Fatal(err)
 	}
 	g := pairFakeGate(t, admin)

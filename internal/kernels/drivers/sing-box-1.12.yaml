@@ -4,15 +4,101 @@ kernel: sing-box
 name: sing-box-1.12
 min_version: 1.12.0
 notes: 按用户统计流量需要 with_v2ray_api，由本项目 CI 跟随上游标签编译。
-protocols: [hysteria2, tuic, shadowsocks, shadowtls, wireguard, anytls]
-networks: [tcp, udp]
-securities: [tls]
+protocols: [vless, vmess, trojan, shadowsocks, socks, http, hysteria2, tuic, shadowtls, wireguard, anytls]
+networks: [tcp, udp, ws, grpc, httpupgrade]
+securities: [tls, reality]
 outbound_networks: [tcp, ws, grpc, httpupgrade]
 features: [urltest, hosted-outbounds, native-connections, udp-over-tcp]
 run: [run, -c, "{config}"]
 check: [check, -c, "{config}"]
 
 presets:
+  - id: vless-reality
+    order: 10
+    name: VLESS + REALITY
+    summary: 无需域名和证书，借用大站 TLS 握手，抗探测最好（推荐）
+    protocol: vless
+    network: tcp
+    security: reality
+    cert: none
+    chain_exit: true
+    reality: true
+    settings:
+      reality_private_key: "$gen:reality.private"
+      reality_public_key: "$gen:reality.public"
+      reality_short_id: "$gen:hex8"
+      tls_fingerprint: chrome
+    fields:
+      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
+      - {key: reality_short_id, label: Short ID, kind: text, hint: 0–16 位十六进制}
+      - {key: reality_dest, label: REALITY 目标, kind: text, hint: "地址:端口；一般留空，由 VPS 实测选择（第 ④ 步也可以只填域名）"}
+      - {key: reality_server_names, label: REALITY SNI, kind: text, hint: 填了 REALITY 目标时一起填，多个用逗号分隔}
+  - id: vless-ws-tls
+    order: 20
+    name: VLESS + WebSocket + TLS
+    summary: 用 VPS 公网 IP 的证书，不需要加解析；可套 CDN（需自备域名证书）
+    protocol: vless
+    network: ws
+    security: tls
+    cert: required
+    chain_exit: true
+    settings: {ws_path: "/$gen:hex12", tls_alpn: http/1.1}
+    fields: &wsFields
+      - {key: ws_path, label: WebSocket 路径, kind: text, hint: 以 / 开头}
+      - {key: ws_host, label: WebSocket Host, kind: text, hint: 留空时用连接地址}
+      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 h2,http/1.1"}
+      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
+  - id: vless-grpc-tls
+    order: 22
+    name: VLESS + gRPC + TLS
+    summary: HTTP/2 gRPC 传输，需要可信证书
+    protocol: vless
+    network: grpc
+    security: tls
+    cert: required
+    chain_exit: true
+    settings: {grpc_service_name: "$gen:hex12", tls_alpn: h2}
+    fields:
+      - {key: grpc_service_name, label: gRPC 服务名, kind: text}
+  - id: vless-httpupgrade-tls
+    order: 23
+    name: VLESS + HTTPUpgrade + TLS
+    summary: HTTPUpgrade 升级传输，需要可信证书，适合套 Cloudflare CDN
+    protocol: vless
+    network: httpupgrade
+    security: tls
+    cert: required
+    chain_exit: true
+    settings: {httpupgrade_path: "/$gen:hex12", tls_alpn: http/1.1}
+    fields:
+      - {key: httpupgrade_path, label: HTTPUpgrade 路径, kind: text, hint: 以 / 开头}
+      - {key: httpupgrade_host, label: HTTPUpgrade Host, kind: text, hint: 留空时用连接地址}
+      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 http/1.1"}
+      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
+  - id: vmess-ws-tls
+    order: 30
+    name: VMess + WebSocket + TLS
+    summary: 老客户端兼容最好；用 VPS 公网 IP 的证书
+    protocol: vmess
+    network: ws
+    security: tls
+    cert: required
+    chain_exit: true
+    settings: {ws_path: "/$gen:hex12", tls_alpn: http/1.1}
+    fields: *wsFields
+  - id: trojan-tls
+    order: 40
+    name: Trojan + TLS
+    summary: 用 VPS 公网 IP 的证书，不需要加解析
+    protocol: trojan
+    network: tcp
+    security: tls
+    cert: required
+    chain_exit: true
+    settings: {tls_alpn: "h2,http/1.1"}
+    fields:
+      - {key: tls_alpn, label: ALPN, kind: text, hint: "多个用逗号分隔，例如 h2,http/1.1"}
+      - {key: tls_fingerprint, label: TLS 指纹, kind: select, options: [[chrome, Chrome], [firefox, Firefox], [safari, Safari], [ios, iOS], [edge, Edge], [random, 随机]]}
   - id: anytls
     order: 75
     name: AnyTLS
@@ -81,6 +167,24 @@ presets:
     settings: {wg_private_key: "$gen:wg.private", wg_mtu: 1408, wg_address: 10.77.0.1/16}
     fields:
       - {key: wg_mtu, label: MTU, kind: number, hint: 默认 1408}
+  - id: socks-local
+    order: 100
+    name: 本地 SOCKS5
+    summary: 带用户名密码的 SOCKS5（不加密），给只支持 SOCKS 的程序用
+    protocol: socks
+    network: tcp
+    security: none
+    cert: none
+    note: SOCKS5 不加密，流量在公网上是明文，只适合可信网络或再套一层加密。
+  - id: http-local
+    order: 110
+    name: 本地 HTTP 代理
+    summary: 带用户名密码的 HTTP 代理（不加密），给只支持 HTTP 代理的程序用
+    protocol: http
+    network: tcp
+    security: none
+    cert: none
+    note: HTTP 代理不加密，用户名密码与流量在公网上都是明文，只适合可信网络。
 
 templates:
   root:
@@ -137,13 +241,13 @@ templates:
             - $each: "${inbounds}"
               $as: ib
               $do:
-                $if: "ib.protocol in ['hysteria2', 'tuic', 'shadowsocks', 'shadowtls', 'anytls']"
+                $if: "ib.protocol in ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'hysteria2', 'tuic', 'shadowtls', 'anytls']"
                 $then: "${ib.stats_tag}"
           users?:
             - $each: "${inbounds}"
               $as: ib
               $do:
-                $if: "ib.protocol in ['hysteria2', 'tuic', 'shadowsocks', 'shadowtls', 'anytls']"
+                $if: "ib.protocol in ['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria2', 'tuic', 'shadowtls', 'anytls']"
                 $then: {$use: stats.users, $spread: true}
           # 按出口计量（链路页的出口速率、一组里当前有流量的成员）。
           outbounds?:
@@ -157,6 +261,112 @@ templates:
       $do: "${c.stats_name}"
 
   # —— 入站 ——
+  sb.tls:
+    $if: "ib.security == 'reality'"
+    $then:
+      enabled: true
+      server_name: "${ib.reality_server_name | default('www.cloudflare.com')}"
+      reality:
+        enabled: true
+        handshake:
+          server: "${ib.reality_server | default('www.cloudflare.com')}"
+          server_port: "${ib.reality_port | default(443)}"
+        private_key?: "${ib.reality_private_key}"
+        short_id: ["${ib.reality_short_id}"]
+    $else:
+      $if: "ib.security == 'tls'"
+      $then:
+        enabled: true
+        certificate_path?:
+          $if: "ib.tls_cert_file and ib.tls_key_file"
+          $then: "${ib.tls_cert_file}"
+        key_path?:
+          $if: "ib.tls_cert_file and ib.tls_key_file"
+          $then: "${ib.tls_key_file}"
+        server_name?: "${ib.tls_sni}"
+        alpn?: "${ib.tls_alpn | split}"
+
+  sb.transport:
+    $if: "ib.network == 'ws'"
+    $then:
+      type: ws
+      path: "${ib.ws_path | default('/')}"
+      headers?:
+        $if: "ib.ws_host"
+        $then: {Host: "${ib.ws_host}"}
+    $else:
+      $if: "ib.network == 'httpupgrade'"
+      $then:
+        type: httpupgrade
+        path: "${ib.httpupgrade_path | first(ib.ws_path, '/')}"
+        host?: "${ib.httpupgrade_host | first(ib.ws_host)}"
+      $else:
+        $if: "ib.network == 'grpc'"
+        $then:
+          type: grpc
+          service_name: "${ib.grpc_service_name | default('weir')}"
+
+  inbound.vless:
+    type: vless
+    tag: "${ib.stats_tag}"
+    listen: "${ib.listen | default('0.0.0.0')}"
+    listen_port: "${ib.port}"
+    users:
+      - $each: "${ib.clients}"
+        $as: c
+        $do:
+          name: "${c.stats_name}"
+          uuid: "${c.credential}"
+          flow?:
+            $if: "ib.security == 'reality' and ib.network == 'tcp'"
+            $then: xtls-rprx-vision
+    tls?: {$use: sb.tls}
+    transport?: {$use: sb.transport}
+
+  inbound.vmess:
+    type: vmess
+    tag: "${ib.stats_tag}"
+    listen: "${ib.listen | default('0.0.0.0')}"
+    listen_port: "${ib.port}"
+    users:
+      - $each: "${ib.clients}"
+        $as: c
+        $do: {name: "${c.stats_name}", uuid: "${c.credential}", alterId: 0}
+    tls?: {$use: sb.tls}
+    transport?: {$use: sb.transport}
+
+  inbound.trojan:
+    type: trojan
+    tag: "${ib.stats_tag}"
+    listen: "${ib.listen | default('0.0.0.0')}"
+    listen_port: "${ib.port}"
+    users:
+      - $each: "${ib.clients}"
+        $as: c
+        $do: {name: "${c.stats_name}", password: "${c.password}"}
+    tls?: {$use: sb.tls}
+    transport?: {$use: sb.transport}
+
+  inbound.socks:
+    type: socks
+    tag: "${ib.stats_tag}"
+    listen: "${ib.listen | default('0.0.0.0')}"
+    listen_port: "${ib.port}"
+    users:
+      - $each: "${ib.clients}"
+        $as: c
+        $do: {username: "${c.route_user}", password: "${c.password}"}
+
+  inbound.http:
+    type: http
+    tag: "${ib.stats_tag}"
+    listen: "${ib.listen | default('0.0.0.0')}"
+    listen_port: "${ib.port}"
+    users:
+      - $each: "${ib.clients}"
+        $as: c
+        $do: {username: "${c.route_user}", password: "${c.password}"}
+
   inbound.anytls:
     type: anytls
     tag: "${ib.stats_tag}"

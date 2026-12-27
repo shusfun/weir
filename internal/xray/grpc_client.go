@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -20,7 +22,114 @@ const (
 	maxGRPCResponseBytes = 8 << 20
 	maxOnlineListEntries = 10000
 	maxProbeCachePIDs    = 64
+	maxStatsTransports   = 16
 )
+
+// DefaultStatsRPCTimeout caps a single StatsService RPC so a stalled core
+// cannot block Gate's 2s live or 10s meter collection loops indefinitely.
+const DefaultStatsRPCTimeout = 3 * time.Second
+
+// StatsRPCError records the gRPC method, stage, and reason code of a failed
+// StatsService call without exposing upstream response text.
+type StatsRPCError struct {
+	Method string
+	Stage  string
+	Code   string
+	Err    error
+}
+
+func (e *StatsRPCError) Error() string {
+	return fmt.Sprintf("stats grpc %s [%s]: %s", e.Method, e.Stage, e.Code)
+}
+
+func (e *StatsRPCError) Unwrap() error { return e.Err }
+
+type statsTransportPool struct {
+	mu         sync.Mutex
+	transports map[string]*http.Transport
+	order      []string
+}
+
+var sharedStatsTransports statsTransportPool
+
+func newH2CStatsTransport(dialAddr string) *http.Transport {
+	protos := new(http.Protocols)
+	protos.SetUnencryptedHTTP2(true)
+	dialer := &net.Dialer{
+		Timeout:   2 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	return &http.Transport{
+		Protocols:           protos,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     90 * time.Second,
+		DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(dctx, "tcp", dialAddr)
+		},
+	}
+}
+
+func (p *statsTransportPool) get(dialAddr string) *http.Transport {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.transports == nil {
+		p.transports = make(map[string]*http.Transport)
+	}
+	if tr, ok := p.transports[dialAddr]; ok {
+		return tr
+	}
+	for len(p.transports) >= maxStatsTransports && len(p.order) > 0 {
+		evictAddr := p.order[0]
+		p.order = p.order[1:]
+		if old, ok := p.transports[evictAddr]; ok {
+			delete(p.transports, evictAddr)
+			old.CloseIdleConnections()
+		}
+	}
+	tr := newH2CStatsTransport(dialAddr)
+	p.transports[dialAddr] = tr
+	p.order = append(p.order, dialAddr)
+	return tr
+}
+
+func (p *statsTransportPool) closeAddr(dialAddr string) {
+	p.mu.Lock()
+	tr, ok := p.transports[dialAddr]
+	if ok {
+		delete(p.transports, dialAddr)
+		p.order = slices.DeleteFunc(p.order, func(s string) bool { return s == dialAddr })
+	}
+	p.mu.Unlock()
+	if ok {
+		tr.CloseIdleConnections()
+	}
+}
+
+func (p *statsTransportPool) closeAll() {
+	p.mu.Lock()
+	all := p.transports
+	p.transports = nil
+	p.order = nil
+	p.mu.Unlock()
+	for _, tr := range all {
+		tr.CloseIdleConnections()
+	}
+}
+
+// CloseStatsTransport closes idle connections and removes the pooled h2c
+// transport for addr. Safe to call concurrently with active RPCs.
+func CloseStatsTransport(addr string) {
+	_, dialAddr, err := resolveStatsEndpoint(addr)
+	if err != nil {
+		return
+	}
+	sharedStatsTransports.closeAddr(dialAddr)
+}
+
+// CloseStatsTransports closes idle connections for all pooled h2c transports.
+func CloseStatsTransports() {
+	sharedStatsTransports.closeAll()
+}
 
 // ErrUnimplemented is returned when the core StatsService replies with gRPC
 // status 12 (UNIMPLEMENTED).
@@ -85,13 +194,18 @@ type grpcRoundTripper interface {
 }
 
 // GRPCStatsClient calls a local v2ray-compatible StatsService over cleartext
-// HTTP/2 (h2c) using a minimal protobuf/gRPC wire layer.
+// HTTP/2 (h2c) using a minimal protobuf/gRPC wire layer. Transports created by
+// NewGRPCStatsClient* are pooled per dial address and released via
+// CloseStatsTransport / CloseStatsTransports.
 type GRPCStatsClient struct {
 	addr      string
+	dialAddr  string
 	baseURL   string
 	service   string
 	engine    string
 	transport grpcRoundTripper
+	pooled    bool
+	timeout   time.Duration
 }
 
 // NewGRPCStatsClient creates a client for the default xray engine and service.
@@ -117,21 +231,15 @@ func NewGRPCStatsClientWithEngineAndService(ctx context.Context, addr, engine, s
 	if err != nil {
 		return nil, err
 	}
-	protos := new(http.Protocols)
-	protos.SetUnencryptedHTTP2(true)
-	dialer := &net.Dialer{}
-	rt := &http.Transport{
-		Protocols: protos,
-		DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(dctx, "tcp", dialAddr)
-		},
-	}
 	return &GRPCStatsClient{
 		addr:      addr,
+		dialAddr:  dialAddr,
 		baseURL:   origin,
 		service:   service,
 		engine:    engine,
-		transport: rt,
+		transport: sharedStatsTransports.get(dialAddr),
+		pooled:    true,
+		timeout:   DefaultStatsRPCTimeout,
 	}, nil
 }
 
@@ -179,8 +287,13 @@ func (c *GRPCStatsClient) GetAllOnlineUsers(ctx context.Context) ([]string, erro
 	return users, nil
 }
 
-// Close releases idle HTTP/2 connections held by the underlying transport.
+// Close releases idle HTTP/2 connections for unpooled transports. Pooled
+// transports stay alive for reuse and are released via CloseStatsTransport or
+// CloseStatsTransports.
 func (c *GRPCStatsClient) Close() error {
+	if c.pooled {
+		return nil
+	}
 	if tr, ok := c.transport.(*http.Transport); ok {
 		tr.CloseIdleConnections()
 	}
@@ -188,10 +301,17 @@ func (c *GRPCStatsClient) Close() error {
 }
 
 func (c *GRPCStatsClient) invoke(ctx context.Context, method string, body []byte) ([]byte, error) {
+	timeout := c.timeout
+	if timeout <= 0 {
+		timeout = DefaultStatsRPCTimeout
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	endpoint := c.baseURL + "/" + c.service + "/" + method
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(packGRPCMessage(body)))
+	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint, bytes.NewReader(packGRPCMessage(body)))
 	if err != nil {
-		return nil, errors.New("stats_grpc_request_invalid")
+		return nil, &StatsRPCError{Method: method, Stage: "build_request", Code: "stats_grpc_request_invalid", Err: err}
 	}
 	req.Header.Set("Content-Type", "application/grpc")
 	req.Header.Set("TE", "trailers")
@@ -200,6 +320,12 @@ func (c *GRPCStatsClient) invoke(ctx context.Context, method string, body []byte
 
 	resp, err := c.transport.RoundTrip(req)
 	if err != nil {
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return nil, &StatsRPCError{Method: method, Stage: "round_trip", Code: "timeout", Err: context.DeadlineExceeded}
+		}
+		if errors.Is(callCtx.Err(), context.Canceled) {
+			return nil, &StatsRPCError{Method: method, Stage: "round_trip", Code: "canceled", Err: context.Canceled}
+		}
 		return nil, errors.New("stats_grpc_unavailable")
 	}
 	defer resp.Body.Close()
@@ -213,6 +339,9 @@ func (c *GRPCStatsClient) invoke(ctx context.Context, method string, body []byte
 		return nil, fmt.Errorf("stats grpc %s: http %d", method, resp.StatusCode)
 	}
 	if readErr != nil {
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return nil, &StatsRPCError{Method: method, Stage: "read_body", Code: "timeout", Err: context.DeadlineExceeded}
+		}
 		return nil, fmt.Errorf("stats grpc %s: read_error", method)
 	}
 	if len(raw) > maxGRPCResponseBytes {

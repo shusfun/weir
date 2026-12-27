@@ -5,6 +5,7 @@ import (
 
 	js "github.com/shusfun/weir/internal/sub/jscompat"
 	"github.com/shusfun/weir/internal/subout"
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // 移植自 functions/modules/subscription/builtin-rules-provider.js
@@ -322,7 +323,7 @@ var RemoteSources = map[string]RemoteSource{
 }
 
 func isGeoIPCN(value any) bool {
-	return value != nil && strings.EqualFold(js.Trim(strOr(value)), "cn")
+	return value != nil && subrender.IsGeoIPCN(strOr(value))
 }
 
 // inlineGeoIPCNRuleSetJS 复用 internal/subout 的内嵌规则集生成，并按 sing-box 习惯字段顺序转为 jscompat 对象。
@@ -490,8 +491,9 @@ func GetRemoteProviderDefinitions(format string, ruleLines []any) *js.Object {
 			if !ok {
 				continue
 			}
-			providers.Set(tag, js.Obj("type", "http", "behavior", "classical", "url", PinRemoteRuleURL(valueOrUndefined(src.Clash), true),
-				"path", "./ruleset/"+tag+".yaml", "interval", 86400.0))
+			def := subrender.BuildClashHTTPRuleProvider("classical", "", s(PinRemoteRuleURL(valueOrUndefined(src.Clash), true)), "./ruleset/"+tag+".yaml", "")
+			providers.Set(tag, js.Obj("type", def["type"], "behavior", def["behavior"], "url", def["url"],
+				"path", def["path"], "interval", float64(def["interval"].(int))))
 		} else if tag == subout.GeoIPCNRuleSetTag {
 			providers.Set(tag, inlineGeoIPCNRuleSetJS())
 		}

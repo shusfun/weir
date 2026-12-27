@@ -3,7 +3,7 @@
 // IntersectionObserver（320px / 离开 700ms 停帧）、visibilitychange 停 rAF、
 // webglcontextlost/restored 恢复与降级、DOM 标签、Tooltip、紧凑控制列与聚焦胶囊。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Notice, useMotionTier } from "@weir/ui";
+import { Button, Notice, Slider, useMotionTier } from "@weir/ui";
 import { Focus, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { clause } from "../../api";
 import type { LinkMap, LiveStore, MapClientPlace } from "../../lib/linkmap";
@@ -21,7 +21,7 @@ import { readGeoThemeColors } from "../geo-world";
 import { GlobeEngine, type GlobeLabelItem, type GlobePublicLayersInput } from "./engine";
 import { GlobeLayerPanel } from "./layer-panel";
 import {
-  NASA_ATTRIBUTION,
+  VECTOR_ATTRIBUTION,
   type AtlasData,
   type GeoGlobeLayerId,
   type OONIData,
@@ -91,14 +91,13 @@ export default function GlobeView({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [labels, setLabels] = useState<GlobeLabelItem[]>([]);
   const [visibleLayers, setVisibleLayers] = useState<Record<GeoGlobeLayerId, boolean>>({
-    daynight: true,
     atlas: false,
     tor: false,
     ooni: false,
     radar: false,
   });
   const [contextLost, setContextLost] = useState(false);
-  const [textureWarning, setTextureWarning] = useState("");
+  const [zoomPct, setZoomPct] = useState(44);
   const [perf, setPerf] = useState<{ fps: number | null; firstFrameMs: number | null }>({
     fps: null,
     firstFrameMs: null,
@@ -140,7 +139,6 @@ export default function GlobeView({
 
   const profile = useMemo(() => getGlobeRenderProfile(tier), [tier]);
   const colors = useMemo(() => readGeoThemeColors(), [dark]);
-  const dayNightEnabled = Boolean(visibleLayers.daynight);
 
   const initialLon = useMemo(() => {
     const lons = extractSceneLongitudes(map, places);
@@ -244,7 +242,6 @@ export default function GlobeView({
           store: liveRef.current.store,
           colors,
           profile,
-          dayNightEnabled,
           publicLayers: liveRef.current.publicLayersInput,
           focusKey: liveRef.current.focusKey,
           selectedKey: liveRef.current.selectedKey,
@@ -291,9 +288,9 @@ export default function GlobeView({
               firstFrameMs: next.firstFrameMs !== null ? next.firstFrameMs : cur.firstFrameMs,
             }));
           },
+          onZoomChange: (pct) => setZoomPct((cur) => (cur === pct ? cur : pct)),
           onContextLost: () => setContextLost(true),
           onContextRestored: () => setContextLost(false),
-          onTextureError: (msg) => setTextureWarning(msg),
         },
       );
       engineRef.current = engine;
@@ -322,8 +319,8 @@ export default function GlobeView({
   }, [size.w, size.h]);
 
   useEffect(() => {
-    engineRef.current?.updateConfig({ colors, profile, dayNightEnabled });
-  }, [colors, profile, dayNightEnabled]);
+    engineRef.current?.updateConfig({ colors, profile });
+  }, [colors, profile]);
 
   useEffect(() => {
     engineRef.current?.updateSceneData(cityScene, countryScene, store, focusKey, selectedKey);
@@ -406,7 +403,7 @@ export default function GlobeView({
   };
 
   const activeAttributions = useMemo(() => {
-    const list = [NASA_ATTRIBUTION];
+    const list = [VECTOR_ATTRIBUTION];
     if (publicLayersInput.atlas) list.push("RIPE Atlas");
     if (publicLayersInput.tor) list.push("Tor Metrics");
     if (publicLayersInput.ooni) list.push("OONI");
@@ -441,7 +438,7 @@ export default function GlobeView({
               data-kind={lb.kind}
               data-health={lb.health}
               data-active={lb.active || undefined}
-              style={{ transform: `translate(${lb.x}px, ${lb.y}px) translate(-50%, -100%)` }}
+              style={{ transform: `translate(${lb.x}px, ${lb.y}px) translate(-50%, -50%)` }}
             >
               {maskSensitiveText(lb.text, masked)}
             </span>
@@ -497,12 +494,6 @@ export default function GlobeView({
             listError={layersListQ.error ? clause(layersListQ.error) : null}
             disabled={contextLost}
           />
-          <Button size="icon-sm" variant="ghost" aria-label="拉近地球" onClick={() => engineRef.current?.zoomBy(1.32)}>
-            <Plus />
-          </Button>
-          <Button size="icon-sm" variant="ghost" aria-label="拉远地球" onClick={() => engineRef.current?.zoomBy(1 / 1.32)}>
-            <Minus />
-          </Button>
           <Button
             size="icon-sm"
             variant={focusKey ? "secondary" : "ghost"}
@@ -550,34 +541,55 @@ export default function GlobeView({
           </div>
         )}
 
-        {textureWarning && !contextLost && (
-          <div className="geo-globe-warn-chip" role="status">
-            {textureWarning}，当前以基础球体显示
-          </div>
-        )}
-
         <div ref={tipRef} hidden className="geo-map-tip" />
       </div>
 
-      <div className="geo-map-foot">
-        <div className="geo-map-legend" aria-label="地图图例">
+      <div className="geo-map-foot geo-globe-foot">
+        <div className="geo-map-legend geo-globe-legend" aria-label="地图图例">
           <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="ok" />健康</span>
-          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="warn" />轻微波动</span>
-          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="bad" />失败率高</span>
+          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="warn" />波动</span>
+          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="bad" />失败</span>
           <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="unknown" />未知</span>
-          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="gate" />入口 VPS</span>
-          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="exit" />出口</span>
-          <span className="geo-legend-dot"><span className="geo-legend-line" />实测速率</span>
-          <span className="geo-legend-dot"><span className="geo-legend-line" data-dash="true" />速率未知 / 中转 / 中断</span>
+          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="center" />中心</span>
+          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="anchor" />入口</span>
+          <span className="geo-legend-dot"><span className="geo-legend-glyph" data-shape="ring" />出口</span>
+          <span className="geo-legend-dot"><span className="geo-legend-line" />实测</span>
+          <span className="geo-legend-dot"><span className="geo-legend-line" data-dash="true" />未知速率</span>
         </div>
-        <div className="flex flex-wrap items-center gap-[var(--weir-gap-13)]">
-          <span>{NASA_ATTRIBUTION} · 拖拽旋转 · 滚轮缩放 · 按 F 聚焦</span>
-          {import.meta.env.DEV && (
-            <span className="geo-map-perf">
-              {perf.firstFrameMs !== null ? `首帧 ${perf.firstFrameMs}ms` : ""}
-              {perf.fps !== null ? ` · ${perf.fps} fps` : ""} · {places.length} 客户端
-            </span>
-          )}
+        <div className="geo-globe-zoom" role="group" aria-label="缩放地球">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="拉远地球"
+            disabled={contextLost}
+            onClick={() => engineRef.current?.zoomBy(1 / 1.28)}
+          >
+            <Minus />
+          </Button>
+          <Slider
+            value={zoomPct}
+            min={0}
+            max={100}
+            step={1}
+            showValue={false}
+            disabled={contextLost}
+            aria-label="缩放级别"
+            className="geo-globe-zoom-slider"
+            onValueChange={(next) => {
+              const v = Math.round(Number(next));
+              setZoomPct(v);
+              engineRef.current?.setZoomProgress(v);
+            }}
+          />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="拉近地球"
+            disabled={contextLost}
+            onClick={() => engineRef.current?.zoomBy(1.28)}
+          >
+            <Plus />
+          </Button>
         </div>
       </div>
     </div>

@@ -51,6 +51,18 @@ func aiDomains() []string {
 		"x.ai", "grok.com", "perplexity.ai", "mistral.ai", "poe.com", "huggingface.co", "openrouter.ai"}
 }
 
+// aiLoginDomains 是仅由「AI 极速」场景编排合并使用的登录鉴权与验证域名，避免账号会话与 API 出口 IP 分裂。
+func aiLoginDomains() []string {
+	return []string{
+		"accounts.google.com", "accounts.youtube.com", "myaccount.google.com",
+		"oauth2.googleapis.com", "www.googleapis.com", "apis.google.com", "ssl.gstatic.com",
+		"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com",
+		"auth.openai.com", "auth0.openai.com", "ab.chatgpt.com",
+		"console.anthropic.com", "api.anthropic.com", "statsig.anthropic.com",
+		"challenges.cloudflare.com",
+	}
+}
+
 // loadPolicy 读用户的代理设置（缺省为默认值）。
 func loadPolicy(u *ent.User) contracts.ProxyPolicy {
 	var p contracts.ProxyPolicy
@@ -155,6 +167,19 @@ func (s *Server) healthOf(ctx context.Context, n *ent.Node, g *ent.Gate) nodeHea
 		h.Why = r.Why
 	}
 	return h
+}
+
+func redactHealthWhy(h nodeHealth) string {
+	switch {
+	case h.Status == "ok":
+		return ""
+	case h.Why == "还没有外部连接结果":
+		return h.Why
+	case h.Status == "down":
+		return "节点当前不可用"
+	default:
+		return "连接状态待确认"
+	}
 }
 
 // subPlan 把代理设置转成订阅的输出计划。

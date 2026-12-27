@@ -10,8 +10,8 @@ import (
 )
 
 func dockerFixture() (DockerRuntime, dockerInspection) {
-	s := DockerSpec{Name: "example-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: "sha256:" + strings.Repeat("a", 64), ModelVolume: "example-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, CPUMillis: 1000}
-	d := DockerRuntime{Spec: s, Policy: DockerPolicy{Repositories: []string{s.Repository}, Digests: []string{s.Digest}, MaxMemoryBytes: 4 << 30, MaxCPUMillis: 2000}}
+	s := DockerSpec{Name: "example-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: "sha256:" + strings.Repeat("a", 64), ModelVolume: "example-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: DefaultMemoryBytes, MemorySwapBytes: DefaultMemorySwapBytes, CPUMillis: DefaultCPUMillis}
+	d := DockerRuntime{Spec: s, Policy: DockerPolicy{Repositories: []string{s.Repository}, Digests: []string{s.Digest}, MaxMemoryBytes: DefaultMaxMemoryBytes, MaxCPUMillis: DefaultMaxCPUMillis}}
 	var i dockerInspection
 	i.Name = "/" + s.Name
 	i.Config.Image = s.Repository + "@" + s.Digest
@@ -23,7 +23,7 @@ func dockerFixture() (DockerRuntime, dockerInspection) {
 	i.HostConfig.CapDrop = []string{"ALL"}
 	i.HostConfig.SecurityOpt = []string{"no-new-privileges=true"}
 	i.HostConfig.Memory = int64(s.MemoryBytes)
-	i.HostConfig.MemorySwap = int64(s.MemoryBytes)
+	i.HostConfig.MemorySwap = int64(s.MemorySwapBytes)
 	i.HostConfig.NanoCpus = 1_000_000_000
 	i.HostConfig.PidsLimit = 128
 	i.HostConfig.NetworkMode = "default"

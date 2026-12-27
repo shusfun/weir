@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/shusfun/weir/internal/subrender"
 	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -81,7 +82,7 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 		}
 		for _, g := range filtered.Groups {
 			if g.Kind == "fallback" {
-				report.Warnings = append(report.Warnings, RuleImpact{ID: fmt.Sprintf("group:%d", g.ID), Name: g.Name, Reason: "sing-box 不原生支持 fallback（主备切换）分组，已按 urltest 输出。"})
+				report.Warnings = append(report.Warnings, RuleImpact{ID: fmt.Sprintf("group:%d", g.ID), Name: g.Name, Reason: subrender.FallbackWarningReason})
 			}
 		}
 	}
@@ -381,15 +382,7 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 					continue
 				}
 				if _, exists := ruleProviders[v]; !exists {
-					ruleProviders[v] = map[string]any{
-						"type":     "http",
-						"behavior": "domain",
-						"format":   "text",
-						"proxy":    "DIRECT",
-						"url":      plan.RuleSetURL(v, "clash"),
-						"path":     "./ruleset/" + v + ".txt",
-						"interval": 86400,
-					}
+					ruleProviders[v] = subrender.BuildClashHTTPRuleProvider("domain", "text", plan.RuleSetURL(v, "clash"), "./ruleset/"+v+".txt", "DIRECT")
 				}
 			}
 			if line := clashRule(r.Kind, v, r.Policy); line != "" {
@@ -419,8 +412,8 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 func clashProxyServerDNS() map[string]any {
 	return map[string]any{
 		"enable":                  true,
-		"default-nameserver":      []string{"223.5.5.5", "119.29.29.29"},
-		"proxy-server-nameserver": []string{"223.5.5.5", "119.29.29.29"},
+		"default-nameserver":      subrender.DomesticPlainDNS(),
+		"proxy-server-nameserver": subrender.DomesticPlainDNS(),
 	}
 }
 
@@ -484,7 +477,7 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 		for _, m := range g.Members {
 			members = append(members, tag(m))
 		}
-		if g.Kind == "url-test" || g.Kind == "fallback" {
+		if subrender.SingboxGroupType(g.Kind) == "urltest" {
 			iv := g.effectiveInterval()
 			groups = append(groups, map[string]any{"type": "urltest", "tag": g.Name, "outbounds": members, "url": g.testURL(), "interval": strconv.Itoa(iv) + "s", "idle_timeout": strconv.Itoa(max(1800, iv)) + "s", "tolerance": g.ToleranceMS})
 		} else {
@@ -516,14 +509,7 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 				if !addedSet[rsTag] {
 					addedSet[rsTag] = true
 					// sing-box 1.14+ replaces deprecated download_detour with shared http_clients.
-					sets = append(sets, map[string]any{
-						"type":            "remote",
-						"tag":             rsTag,
-						"format":          "source",
-						"url":             ruleSetURL(rsTag, "singbox"),
-						"http_client":     "http-direct",
-						"update_interval": "1d",
-					})
+					sets = append(sets, subrender.BuildSingboxRemoteRuleSet(rsTag, ruleSetURL(rsTag, "singbox")))
 				}
 			}
 			if len(tags) == 0 {
@@ -565,13 +551,14 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 	if layoutHasGeoIP(lay) || addedSet[CNDomainsRuleSetTag] || bypass.hasDomains() {
 		// sing-box 1.12+ typed DNS server format (legacy address field removed in 1.14).
 		// Default/final DNS uses domestic DoH so CN GeoIP evaluation never uses overseas answers.
+		domesticPlain := subrender.DomesticPlainDNS()
 		dnsServers := []map[string]any{
-			{"type": "https", "tag": "dns-cn", "server": "223.5.5.5", "server_port": 443, "path": "/dns-query"},
-			{"type": "udp", "tag": "dns-cn-backup", "server": "119.29.29.29"},
+			subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-cn", Type: "https", Server: domesticPlain[0]}),
+			subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-cn-backup", Type: "udp", Server: domesticPlain[1]}),
 		}
 		dnsRules := []map[string]any{}
 		if bypass.hasDomains() {
-			dnsServers = append(dnsServers, map[string]any{"type": "local", "tag": "dns-system"})
+			dnsServers = append(dnsServers, subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-system", Type: "local"}))
 			br := map[string]any{"server": "dns-system"}
 			if len(bypass.Domains) > 0 {
 				br["domain"] = slices.Clone(bypass.Domains)
@@ -584,12 +571,8 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 		if addedSet[CNDomainsRuleSetTag] {
 			dnsRules = append(dnsRules, map[string]any{"rule_set": []string{CNDomainsRuleSetTag}, "server": "dns-cn"})
 		}
-		dnsCfg := map[string]any{"servers": dnsServers, "final": "dns-cn"}
-		if len(dnsRules) > 0 {
-			dnsCfg["rules"] = dnsRules
-		}
-		cfg["dns"] = dnsCfg
-		route["default_domain_resolver"] = map[string]any{"server": "dns-cn"}
+		cfg["dns"] = subrender.BuildSingboxDNSMap(dnsServers, dnsRules, "dns-cn")
+		route["default_domain_resolver"] = subrender.SingboxDefaultDomainResolver("dns-cn")
 	}
 	if len(sets) > 0 {
 		route["rule_set"] = sets
@@ -598,7 +581,7 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 		// Explicit direct HTTP client avoids circular proxy dependency during cold start
 		// and avoids sing-box 1.14+ deprecation warnings for implicit default HTTP client.
 		cfg["http_clients"] = []map[string]any{
-			{"tag": "http-direct", "detour": "direct"},
+			{"tag": subrender.RuleSetHTTPClientTag, "detour": "direct"},
 		}
 		// Persist downloaded remote rule-sets across restarts so transient failures do not block boot.
 		cfg["experimental"] = map[string]any{
@@ -833,10 +816,10 @@ func quanxPlan(lines []string, lay layout, plan *Plan) ([]byte, error) {
 	if layoutHasGeoIP(lay) || (layoutHasCNRuleSet(lay) && plan.RuleSetURL != nil) || bypass.hasDomains() {
 		// Quantumult X：启用 doh-server 后会忽略系统 DNS 与普通 server，仅保留国内 DoH 确保 geoip,cn 走国内解析。
 		b.WriteString("\n[dns]\nno-system\n")
-		for _, srv := range domesticPlainDNS {
+		for _, srv := range subrender.DomesticPlainDNS() {
 			fmt.Fprintf(&b, "server = %s\n", srv)
 		}
-		fmt.Fprintf(&b, "doh-server = %s\n", strings.Join(domesticDoHServers, ", "))
+		fmt.Fprintf(&b, "doh-server = %s\n", strings.Join(subrender.DomesticDoHServers(), ", "))
 	}
 	b.WriteString("\n[server_local]\n" + strings.Join(lines, "\n") + "\n\n[policy]\n")
 	for _, g := range lay.Groups {
@@ -965,7 +948,7 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 	}
 	rules = append(rules, map[string]any{"default": map[string]any{"policy": lay.Final}})
 	// Egern general.dns_server 并发竞速，仅放国内 DNS 避免海外结果抢答导致 GEOIP,CN 失判。
-	general := map[string]any{"http_test_url": probe, "dns_server": slices.Clone(domesticPlainDNS), "ipv6": false}
+	general := map[string]any{"http_test_url": probe, "dns_server": subrender.DomesticPlainDNS(), "ipv6": subrender.DefaultDNSIPv6}
 	doc := map[string]any{"general": general, "proxies": proxies, "policy_groups": groups, "rules": rules}
 	applyEgernBypass(doc, general, collectBypass(lay))
 	return yaml.Marshal(doc)

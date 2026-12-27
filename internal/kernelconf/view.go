@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 
 	"github.com/shusfun/weir/internal/kernelconf/model"
@@ -16,8 +18,8 @@ import (
 // （Gate 按它们读流量），由引擎按内核类别算好；凭据只在这里注入，模板只能引用，不能生成。
 //
 //	ib   入站：节点参数（键名与节点 settings 一致）+ tag、stats_tag、protocol / network / security（已小写）、
-//	     clients（已启用的凭据）；Xray 另有 ss_password
-//	c    凭据：id、stats_name、credential、password、route_user（Xray）、tuic_uuid、wg_public、wg_address（sing-box）
+//	     clients（已启用的凭据）；Xray 另有 ss_password；sing-box REALITY 另有 reality_server、reality_port、reality_server_name
+//	c    凭据：id、stats_name、credential、password、route_user、tuic_uuid、wg_public、wg_address（sing-box）
 //	ob   出口：id、tag、protocol（已规范）、address、port、username、password、group（成员标签，非组为 null）、s（出口设置）
 //	r    规则：outbound、balancer（指向组）、inbound、user、domain、ip、protocol、reject（sing-box）
 //	stats 统计端口；groups 组（tag、members）；probe 组探测（url、interval）
@@ -140,6 +142,40 @@ func wgPublic(priv string) string {
 	return base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 }
 
+// parseRealityDest 把 REALITY 目标（host:port 或裸域名）拆成 handshake.server 与 handshake.server_port。
+func parseRealityDest(dest string) (string, int, error) {
+	dest = strings.TrimSpace(dest)
+	if dest == "" {
+		return "www.cloudflare.com", 443, nil
+	}
+	host, portStr, err := net.SplitHostPort(dest)
+	if err != nil {
+		if !strings.Contains(dest, ":") {
+			return dest, 443, nil
+		}
+		return "", 0, fmt.Errorf("invalid reality_dest %q: %w", dest, err)
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", 0, fmt.Errorf("invalid reality_dest %q: empty host", dest)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portStr))
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, fmt.Errorf("invalid reality_dest port %q", portStr)
+	}
+	return host, port, nil
+}
+
+// firstCSV 取逗号分隔列表里的首个非空项，全部为空时返回 fallback。
+func firstCSV(raw, fallback string) string {
+	for _, p := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(p); s != "" {
+			return s
+		}
+	}
+	return fallback
+}
+
 // outboundSettings 是出口设置的视图：按协议补齐默认（HTTPS 默认 TLS 与 http/1.1；Hysteria2 等必须 TLS）。
 func outboundSettings(ob model.Outbound, kernel string) (map[string]any, error) {
 	protocol := model.NormalizeOutboundProtocol(ob.Protocol)
@@ -208,13 +244,19 @@ func buildView(kernel string, inbounds []model.Inbound, outbounds []model.Outbou
 				method = "2022-blake3-aes-128-gcm"
 			}
 			m["ss_method"], m["ss_password"] = method, ssPassword(method, in.UUID)
+		} else if strings.EqualFold(strings.TrimSpace(in.Security), "reality") {
+			host, port, err := parseRealityDest(in.RealityDest)
+			if err != nil {
+				return v, fmt.Errorf("inbound %d: %w", in.ID, err)
+			}
+			m["reality_server"] = host
+			m["reality_port"] = port
+			m["reality_server_name"] = firstCSV(in.RealityServerNames, "www.cloudflare.com")
 		}
 		clients := []any{}
 		for _, c := range enabled(in.Clients) {
-			cm := map[string]any{"id": c.ID, "stats_name": statsName(c), "credential": c.CredentialIDValue(), "password": c.PasswordValue()}
-			if kernel == model.CoreXray {
-				cm["route_user"] = routeUser(in.Protocol, c)
-			} else {
+			cm := map[string]any{"id": c.ID, "stats_name": statsName(c), "credential": c.CredentialIDValue(), "password": c.PasswordValue(), "route_user": routeUser(in.Protocol, c)}
+			if kernel == model.CoreSingbox {
 				cm["tuic_uuid"] = tuicUUID(c.CredentialIDValue())
 				cm["wg_public"] = wgPublic(c.PasswordValue())
 				cm["wg_address"] = contracts.WGClientAddress(c.ID)
@@ -292,7 +334,8 @@ func routeViews(kernel string, inbounds []model.Inbound, outbounds []model.Outbo
 			alias[r] = tag
 		}
 		for _, c := range enabled(in.Clients) {
-			if kernel == model.CoreSingbox {
+			p := strings.ToLower(strings.TrimSpace(in.Protocol))
+			if kernel == model.CoreSingbox && p != "socks" && p != "http" {
 				clientUser[c.ID] = statsName(c)
 			} else {
 				clientUser[c.ID] = routeUser(in.Protocol, c)

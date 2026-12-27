@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	js "github.com/shusfun/weir/internal/sub/jscompat"
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // 移植自 functions/modules/subscription/safe-dns.js
@@ -15,9 +16,9 @@ const (
 )
 
 var (
-	defaultDomesticDNS = []string{"223.5.5.5", "119.29.29.29"}
-	defaultForeignDNS  = []string{"udp://8.8.8.8:53", "udp://1.1.1.1:53"}
-	defaultPollutedDNS = []string{"https://8.8.8.8/dns-query", "https://1.1.1.1/dns-query"}
+	defaultDomesticDNS = subrender.DomesticPlainDNS()
+	defaultForeignDNS  = subrender.ForeignPlainDNS()
+	defaultPollutedDNS = subrender.OverseasDoHServers()
 	safeDNSFields      = []string{"cache-algorithm", "fake-ip-range", "fake-ip-filter-mode", "fake-ip-ttl", "use-hosts", "use-system-hosts"}
 	reDNSHost          = js.MustRegExp(`^(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:]+\])$`, "i")
 	reDNSScheme        = js.MustRegExp(`^(?:udp|tcp|tls|https):\/\/`, "i")
@@ -205,10 +206,10 @@ func withProxyAll(values []string, proxyGroup string) *js.Array {
 func DefaultDNSConfig() *js.Object {
 	return js.Obj(
 		"enable", true,
-		"ipv6", false,
-		"enhanced-mode", "fake-ip",
-		"fake-ip-range", "198.18.0.1/16",
-		"fake-ip-filter-mode", "blacklist",
+		"ipv6", subrender.DefaultDNSIPv6,
+		"enhanced-mode", subrender.DefaultEnhancedMode,
+		"fake-ip-range", subrender.DefaultFakeIPRange,
+		"fake-ip-filter-mode", subrender.DefaultFakeIPFilterMode,
 		"fake-ip-filter", strs2("geosite:private", "geosite:category-ntp", "*.lan", "*.local", "localhost", "*.arpa"),
 		"use-hosts", true,
 		"use-system-hosts", true,
@@ -224,7 +225,7 @@ func DefaultDNSConfig() *js.Object {
 		"direct-nameserver", js.StrArr(defaultDomesticDNS),
 		"direct-nameserver-follow-policy", true,
 		"fallback", js.Arr(),
-		"fallback-filter", js.Obj("geoip", true, "geoip-code", "CN", "ipcidr", strs2("240.0.0.0/4", "0.0.0.0/32", "127.0.0.0/8", "100.64.0.0/10")),
+		"fallback-filter", js.Obj("geoip", true, "geoip-code", subrender.DefaultFallbackGeoIPCode, "ipcidr", strs2("240.0.0.0/4", "0.0.0.0/32", "127.0.0.0/8", "100.64.0.0/10")),
 	)
 }
 
@@ -317,8 +318,8 @@ func ResolveSafeDNSConfig(raw any, options SafeDNSOptions) *js.Object {
 		}
 	}
 	dns.Set("enable", true)
-	dns.Set("ipv6", false)
-	dns.Set("enhanced-mode", "fake-ip")
+	dns.Set("ipv6", subrender.DefaultDNSIPv6)
+	dns.Set("enhanced-mode", subrender.DefaultEnhancedMode)
 	dns.Set("respect-rules", true)
 	return dns
 }
@@ -337,24 +338,28 @@ func parseSingboxResolver(value, tag, detour string) *js.Object {
 	server := reBracketTrim.Replace(u.Hostname(), "")
 	port := js.ToNumber(u.PortString())
 	if !js.Truthy(port) {
-		switch typ {
-		case "https":
-			port = 443
-		case "tls":
-			port = 853
-		default:
-			port = 53
-		}
+		port = float64(subrender.DefaultDNSPort(typ))
 	}
-	result := js.Obj("tag", tag, "type", typ, "server", server, "server_port", port)
-	if detour != "" {
-		result.Set("detour", detour)
+	spec := subrender.SingboxDNSServerSpec{
+		Tag:        tag,
+		Type:       typ,
+		Server:     server,
+		ServerPort: int(port),
+		Detour:     detour,
 	}
 	if typ == "https" {
-		result.Set("path", js.Or(u.Pathname(), "/dns-query"))
+		spec.Path = s(js.Or(u.Pathname(), subrender.DefaultDoHPath))
 	}
-	if typ == "tls" {
-		result.Set("tls", js.Obj("enabled", true, "server_name", server))
+	m := subrender.SingboxDNSServerMap(spec)
+	result := js.Obj("tag", m["tag"], "type", m["type"], "server", m["server"], "server_port", float64(m["server_port"].(int)))
+	if d, ok := m["detour"].(string); ok && d != "" {
+		result.Set("detour", d)
+	}
+	if p, ok := m["path"].(string); ok && p != "" {
+		result.Set("path", p)
+	}
+	if tlsMap, ok := m["tls"].(map[string]any); ok {
+		result.Set("tls", js.Obj("enabled", tlsMap["enabled"], "server_name", tlsMap["server_name"]))
 	}
 	return result
 }
@@ -387,7 +392,7 @@ func BuildSingboxDNSConfig(raw any, options SafeDNSOptions) *js.Object {
 		servers.Push(s)
 	}
 	return js.Obj(
-		"strategy", "prefer_ipv4",
+		"strategy", subrender.DefaultSingboxDNSStrategy,
 		"servers", servers,
 		"rules", js.Arr(
 			js.Obj("domain_suffix", strs2(".cn", ".lan", ".local"), "action", "route", "server", domesticTag),

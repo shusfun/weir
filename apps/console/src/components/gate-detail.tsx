@@ -39,7 +39,7 @@ function KernelTimeline({ events }: { events?: KernelEvent[] }) {
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useQuery } from "../lib/query";
-import { Badge, Button, Card, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
+import { Badge, Button, Card, Collapsible, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
 import { GateLifecycle } from "./gate-delete";
 import { useCloudflareSettings } from "./cloudflare-settings";
 import { GateServerRoutes } from "./gate-server-routes";
@@ -63,7 +63,19 @@ import { NodeSummary } from "./node-summary";
 import { HistoryCharts } from "./history-charts";
 import { GateRateHistory } from "./gate-rate-history";
 import { GateTopology } from "./gate-topology";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import { useIsAdmin } from "../lib/role";
+import { resolveGateDetailTab, type GateHealthEx } from "../lib/gate-insights";
+import {
+  GateAdvisorBanner,
+  GateBenchmarkSection,
+  GateOptimizeControl,
+  GatePeakCompare,
+  GateRoleBadges,
+  findAdvisorForGate,
+  useGateOptimize,
+  useScenarioAdvisor,
+} from "./gate-optimize";
 
 import { ObjectContext } from "./object-context";
 import { ObjectLink } from "./object-link";
@@ -106,14 +118,32 @@ export function GateDetail({
   onOpenNode?: (node: NodeItem) => void;
 }) {
   const { masked } = usePrivacy();
+  const isAdmin = useIsAdmin();
   const scout = isScoutGate(gate);
+  const canOptimize = isAdmin && !scout;
   const [params, setParams] = useSearchParams();
   const tabKey = layout === "page" ? "tab" : "detail_tab";
   const rawTab = params.get(tabKey) || "overview";
-  const tab = scout && ["nodes", "routes", "kernels", "certs", "laya"].includes(rawTab) ? "overview" : rawTab;
+  const resolvedTab = resolveGateDetailTab(rawTab, { scout, isAdmin });
+  const tab = resolvedTab.tab;
+  const [peakOpen, setPeakOpen] = useState(resolvedTab.expandPeak);
+  useEffect(() => {
+    setPeakOpen(resolvedTab.expandPeak);
+  }, [gate.id, resolvedTab.expandPeak]);
   const setTab = (value: string) => setParams(p => { p.set(tabKey, value); return p; }, { replace: true });
   const [renewOpen, setRenewOpen] = useState(false);
-  useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", routes: "服务端分流", kernels: "内核", certs: "证书", health: "体检", laya: "Laya", timeline: "断线时间线" } as Record<string, string>)[tab] } });
+  const [healthOverride, setHealthOverride] = useState<GateHealthEx | null>(null);
+  useEffect(() => {
+    setHealthOverride(null);
+  }, [gate.id]);
+  useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", routes: "服务端分流", kernels: "内核", certs: "证书", traffic: "流量", health: "体检", laya: "Laya", timeline: "断线时间线" } as Record<string, string>)[tab] } });
+  const advisorQuery = useScenarioAdvisor(isAdmin);
+  const advisor = findAdvisorForGate(advisorQuery.data, gate.id);
+  const optimize = useGateOptimize({
+    gateId: gate.id,
+    gateName: gate.name,
+    onHealthUpdated: (next) => setHealthOverride((prev) => ({ ...(prev ?? {}), ...next })),
+  });
   const drafts = useDrafts();
   const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
   const showLaya = !scout && Boolean(gate.laya?.state === "active" || gate.laya?.state === "stopped" || laya.data?.enabled || tab === "laya");
@@ -125,6 +155,8 @@ export function GateDetail({
   const gateOnline = isGateOnline(gate);
   const gateConn = gateConnectionBadgeMeta(gate);
   const h = freshHost(gate.host, gateOnline) ?? {};
+  const mergedHealth: GateHealthEx | null =
+    h.health || healthOverride ? { ...(h.health ?? {}), ...(healthOverride ?? {}) } : null;
   // 本项目自己的端口：节点端口与两个内核的统计端口（只监听回环）。
   const own = new Set([...nodes.filter((n) => n.gate_id === gate.id && n.port != null).map((n) => n.port as number), gate.xray_stats_port ?? 0, gate.singbox_stats_port ?? 0]);
   const foreign = (gate.listening_ports ?? []).filter((p) => !own.has(p.port));
@@ -260,17 +292,41 @@ export function GateDetail({
               {!scout && <TabsTab value="routes">服务端分流</TabsTab>}
               {!scout && <TabsTab value="kernels">内核</TabsTab>}
               {!scout && <TabsTab value="certs">证书</TabsTab>}
+              <TabsTab value="traffic">流量</TabsTab>
               <TabsTab value="health">体检</TabsTab>
               {showLaya && <TabsTab value="laya">Laya</TabsTab>}
               <TabsTab value="timeline">断线时间线</TabsTab>
             </TabsList>
-            <TabsPanel value="health">
+            <TabsPanel value="traffic" className="stack">
+              <GateTraffic gateID={gate.id} />
+              {canOptimize && (
+                <Collapsible
+                  variant="card"
+                  title="白天 vs 晚高峰"
+                  open={peakOpen}
+                  onOpenChange={setPeakOpen}
+                >
+                  {peakOpen && <GatePeakCompare gateId={gate.id} embedded />}
+                </Collapsible>
+              )}
+            </TabsPanel>
+            <TabsPanel value="health" className="stack">
+              {canOptimize && (
+                <GateOptimizeControl
+                  gateOnline={gateOnline}
+                  busy={optimize.busy}
+                  result={optimize.result}
+                  health={mergedHealth}
+                  error={optimize.error}
+                  onOptimize={() => void optimize.runOptimize()}
+                />
+              )}
               <div className="grid items-start gap-[var(--weir-gap-29)] lg:grid-cols-[301px_minmax(0,1fr)]">
                 <Card className="flex flex-col items-center p-[var(--weir-gap-21)] text-center">
-                  <HealthRing segments={healthItems(h.health).map((i) => (i.status === "bad" ? "bad" : i.status === "warn" ? "warn" : i.status === "unknown" && i.label === "未知" ? "unknown" : "ok"))} title={`${healthItems(h.health).length} 项`} caption={(() => { const n = healthItems(h.health).filter((i) => i.status === "bad" || i.status === "warn").length; return n ? `${n} 项需要处理` : "没有需要处理的项"; })()} />
+                  <HealthRing segments={healthItems(mergedHealth).map((i) => (i.status === "bad" ? "bad" : i.status === "warn" ? "warn" : i.status === "unknown" && i.label === "未知" ? "unknown" : "ok"))} title={`${healthItems(mergedHealth).length} 项`} caption={(() => { const n = healthItems(mergedHealth).filter((i) => i.status === "bad" || i.status === "warn").length; return n ? `${n} 项需要处理` : "没有需要处理的项"; })()} />
                   <p className="mt-[var(--weir-gap-9)] mb-0 text-meta text-[var(--weir-ink-3)]">每次心跳随主机观测上报，不改系统、不重启内核</p>
                 </Card>
-                <Card className="overflow-hidden p-0"><GateHealthList health={h.health} /></Card>
+                <Card className="overflow-hidden p-0"><GateHealthList health={mergedHealth} /></Card>
               </div>
             </TabsPanel>
             {showLaya && <TabsPanel value="laya" className="stack">
@@ -280,6 +336,23 @@ export function GateDetail({
               <KernelTimeline events={gate.kernel_events} />
             </TabsPanel>
             <TabsPanel value="overview" className="stack">
+          {isAdmin && (
+            <GateAdvisorBanner
+              advices={advisor.advices}
+              canOptimize={canOptimize}
+              optimizeBusy={optimize.busy}
+              onOptimize={() => {
+                void optimize.runOptimize().then((ran) => {
+                  if (ran) setTab("health");
+                });
+              }}
+              onBenchmark={() => {
+                const el = document.getElementById(`gate-benchmark-${gate.id}`);
+                el?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              onOpenTab={setTab}
+            />
+          )}
           <ObjectContext type="gate" objectKey={gate.id} />
           {scout && (
             <Notice tone="info">
@@ -295,7 +368,7 @@ export function GateDetail({
               <div><span>内存</span><strong>{size(h.mem_used)} / {size(h.mem_total)}</strong></div>
               <div><span>Swap</span><strong>{h.swap_total != null ? `${size(h.swap_used)} / ${size(h.swap_total)}` : unknown}</strong></div>
               <div><span>磁盘</span><strong>{size(h.disk_used)} / {size(h.disk_total)}</strong></div>
-              <div><span>实时吞吐</span><strong>{h.net_rx_bps != null || h.net_tx_bps != null ? `↓ ${rateText(h.net_rx_bps)} · ↑ ${rateText(h.net_tx_bps)}` : unknown}</strong></div>
+              <div><span>实时吞吐</span><strong>{h.net_rx_bps != null || h.net_tx_bps != null ? `↓ ${formatByteRate(h.net_rx_bps)} · ↑ ${formatByteRate(h.net_tx_bps)}` : unknown}</strong></div>
               <div><span>网卡累计</span><strong>↓ {size(h.net_rx_bytes)} · ↑ {size(h.net_tx_bytes)}</strong></div>
               <div><span>TCP / UDP 连接</span><strong>{h.tcp_conns != null || h.udp_conns != null ? `${h.tcp_conns ?? unknown} / ${h.udp_conns ?? unknown}` : unknown}</strong></div>
               <div><span>CPU 规格</span><strong>{h.cpu_model ? `${h.cpu_model}${h.cpu_cores ? ` (${h.cpu_cores}C)` : ""}` : h.cpu_cores != null ? `${h.cpu_cores} 核` : unknown}</strong></div>
@@ -303,7 +376,7 @@ export function GateDetail({
               <div><span>虚拟化 / 架构</span><strong>{[h.virtualization, gate.arch].filter(Boolean).join(" · ") || unknown}</strong></div>
               <div><span>在线率 (7d/30d/90d)</span><strong>{[gate.uptime_7d_pct, gate.uptime_30d_pct, gate.uptime_90d_pct].some((v) => typeof v === "number") ? [gate.uptime_7d_pct, gate.uptime_30d_pct, gate.uptime_90d_pct].map((v) => (typeof v === "number" ? `${v.toFixed(1)}%` : unknown)).join(" / ") : unknown}</strong></div>
               <div><span>代理流量 (24h / 7d)</span><strong>{gate.proxy_traffic_24h != null || gate.proxy_traffic_7d != null ? `${gate.proxy_traffic_24h != null ? bytes(gate.proxy_traffic_24h) : unknown} / ${gate.proxy_traffic_7d != null ? bytes(gate.proxy_traffic_7d) : unknown}` : unknown}</strong></div>
-              <div><span>24h 活跃用户 / P90</span><strong>{`${gate.active_users_24h != null ? `${gate.active_users_24h} 人` : unknown} · ${gate.rate_p90_bps != null && gate.rate_p90_bps > 0 ? rateText(gate.rate_p90_bps) : unknown}`}</strong></div>
+              <div><span>24h 活跃用户 / P90</span><strong>{`${gate.active_users_24h != null ? `${gate.active_users_24h} 人` : unknown} · ${gate.rate_p90_bps != null && gate.rate_p90_bps > 0 ? formatByteRate(gate.rate_p90_bps) : unknown}`}</strong></div>
             </div>
           </div>
           {(() => {
@@ -498,7 +571,13 @@ export function GateDetail({
               )}
             </div>
           )}
-          <GateTraffic gateID={gate.id} />
+          {canOptimize && (
+            <GateBenchmarkSection
+              gateId={gate.id}
+              gateOnline={gateOnline}
+              sectionId={`gate-benchmark-${gate.id}`}
+            />
+          )}
           <SectionHeader flush title="流量与主机曲线" />
           <HistoryCharts path={`/admin/gates/${gate.id}/history`} host />
           {!scout && <GateRateHistory gateID={gate.id} />}
@@ -620,6 +699,7 @@ export function GateDetail({
         <div className="flex flex-wrap items-center gap-2">
           <span>{[scout ? "Scout 探针" : null, gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知"].filter(Boolean).join(" · ")}</span>
           {gateLags(gate) && <GateVersion gate={gate} />}
+          {isAdmin && <GateRoleBadges asset={advisor.asset} />}
         </div>
       }
       banner={

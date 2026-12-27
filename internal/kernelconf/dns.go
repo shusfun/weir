@@ -23,12 +23,34 @@ func withDNS(body []byte, kernel, version string, directIPv4 bool) ([]byte, erro
 	}
 	switch kernel {
 	case "xray":
-		// 串行：先等 DoH，失败再试下一个。并行时 UDP 几乎总是先返回，DoH 优先就看不到。
-		// domains 让 DoH 成为优先服务器；没匹配到的 UDP 只在优先服务器失败后作后备。
-		doh := func(url string) map[string]any {
-			return map[string]any{
-				"address": url, "domains": []any{"regexp:.*"}, "timeoutMs": 4000,
+		var hasTimeoutMs, hasParallelFlag bool
+		if version != "" {
+			cmp, err := CompareVersionsStrict(version, "25.8.29")
+			if err != nil {
+				return nil, fmt.Errorf("xray DNS 版本无效：%w", err)
 			}
+			if cmp >= 0 {
+				hasTimeoutMs = true
+				cmpParallel, err := CompareVersionsStrict(version, "26.3.27")
+				if err != nil {
+					return nil, fmt.Errorf("xray DNS 版本无效：%w", err)
+				}
+				hasParallelFlag = cmpParallel >= 0
+			}
+		}
+		// 保持串行：Xray enableParallelQuery 会通过 asyncQueryAll 并发发出 UDP 兜底查询，
+		// 虽按 policyID 分组等待 DoH 结果，仍会暴露明文 UDP 请求。每台 DoH timeoutMs 设为 1000ms，
+		// 两台串行最坏 2s 后落到 UDP。
+		// 版本门控：timeoutMs 引入于 Xray-core 1067171e (2025-03-21)，按驱动基线 >=25.8.29 下发；
+		// enableParallelQuery 引入于 f14fd1cb (2025-11-21)，按驱动基线 >=26.3.27 下发。
+		doh := func(url string) map[string]any {
+			s := map[string]any{
+				"address": url, "domains": []any{"regexp:.*"},
+			}
+			if hasTimeoutMs {
+				s["timeoutMs"] = 1000
+			}
+			return s
 		}
 		servers := []any{
 			doh("https://1.1.1.1/dns-query"),
@@ -40,9 +62,13 @@ func withDNS(body []byte, kernel, version string, directIPv4 bool) ([]byte, erro
 		if directIPv4 {
 			strategy = "UseIPv4"
 		}
-		doc["dns"] = map[string]any{
-			"servers": servers, "queryStrategy": strategy, "enableParallelQuery": false,
+		dns := map[string]any{
+			"servers": servers, "queryStrategy": strategy,
 		}
+		if hasParallelFlag {
+			dns["enableParallelQuery"] = false
+		}
+		doc["dns"] = dns
 		// 直连出站走内核 DNS。REALITY 伪装目标由 reality 模块用系统解析器拨号，不读这里的 domainStrategy。
 		routing, _ := doc["routing"].(map[string]any)
 		if routing == nil {

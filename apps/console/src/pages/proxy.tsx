@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Trash2 } from "lucide-react";
 import {
   Badge, Button, Collapsible, CopyButton, Field, Form, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, PageState,
-  ScrollArea, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards,
+  ScrollArea, Segmented, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, SkeletonCards,
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm,
 } from "@weir/ui";
 import { api, ApiError } from "../api";
@@ -12,9 +12,10 @@ import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import type { Health, ProxyView, UserItem } from "../lib/core";
 import { useUnsavedChanges } from "../lib/dirty";
+import { formatByteRate } from "../lib/format-rate";
 import { objectHref } from "../lib/objects";
-import { rateText } from "../lib/linkmap";
 import { proxyURL } from "../lib/proxy-targets";
+import { formatGlobalScopeLabel, normalizeProxyMode, proxyModeBadgeTone, proxyModeLabel, type ProxyMode } from "../lib/scenario";
 import { SUBSCRIPTION_TARGETS } from "../lib/distribution-view";
 import { buildNodeRefNameMap, compatibilityWarningReports, groupCompatibilityWarnings, groupExcludedNodes, type CompatibilityReport } from "../lib/public-pages";
 import { useLiveRefetch, useQuery } from "../lib/query";
@@ -26,6 +27,7 @@ import { MainlineBar } from "../components/mainline-bar";
 import { ExitSummary } from "../components/node-summary";
 import { ObjectLink, dataObject } from "../components/object-link";
 import { ProxyGroups, ProxyMigration } from "../components/proxy-groups";
+import { ScenarioAdvisor } from "../components/scenario-advisor";
 
 const healthText: Record<Health, string> = { ok: "可用", down: "不可用", unknown: "未知" };
 
@@ -57,13 +59,53 @@ export function ProxyPage({ admin }: { admin: boolean }) {
     enabled: admin,
     queryFn: async () => (await api("/admin/users")).items as UserItem[],
   });
+  const confirm = useConfirm();
+  const modeAction = useRowAction<string>({
+    invalidate: [["users"], ["proxy", base], ["scenario-advisor"]],
+  });
   const selectedUser = uid ? usersQuery.data?.find((u) => u.id === uid) : undefined;
+  const globalLabel = formatGlobalScopeLabel(usersQuery.data);
+  const effectiveMode: ProxyMode | null = uid
+    ? normalizeProxyMode(view.data?.proxy_mode ?? selectedUser?.proxy_mode)
+    : "global_owner";
+  const isInheritedUser = admin && Boolean(uid) && effectiveMode === "inherit";
+  const selectedUserName = selectedUser ? (selectedUser.name || selectedUser.email) : (uid ? `用户 #${uid}` : "");
   const editingLabel = !admin
     ? undefined
     : uid
-      ? (selectedUser ? (selectedUser.name || selectedUser.email) : `用户 #${uid}`)
-      : "我的分组（其他用户继承）";
+      ? selectedUserName
+      : globalLabel;
   const restoreAction = useRowAction<string>();
+  const switchUserParam = (id: number | null) => {
+    const p = new URLSearchParams(params);
+    if (id) p.set("user", String(id));
+    else p.delete("user");
+    p.delete("proxy_group");
+    p.delete("new_group");
+    p.delete("type_exit");
+    p.delete("scenario_detail");
+    setParams(p);
+  };
+  const switchProxyMode = async (nextMode: "inherit" | "custom") => {
+    if (!uid) return;
+    const isCustom = nextMode === "custom";
+    const ok = await confirm({
+      title: isCustom
+        ? `为「${selectedUserName}」开启独立特调？`
+        : `让「${selectedUserName}」恢复跟随全局？`,
+      description: isCustom
+        ? "将从当前全局共享配置复制一份独立分组与分流规则；此后全局共享的改动不再自动同步到该用户。"
+        : "将丢弃该用户的独立分组与分流规则，恢复跟随全局共享分组与共享直连清单。",
+      confirmText: isCustom ? "开启独立特调" : "恢复跟随全局",
+      tone: isCustom ? undefined : "danger",
+    });
+    if (!ok) return;
+    await modeAction.run(
+      `mode:${uid}`,
+      () => api(`/admin/users/${uid}/proxy-mode`, "PUT", { mode: nextMode }),
+      isCustom ? "已开启独立特调" : "已恢复跟随全局",
+    );
+  };
   const updateView = (updated: ProxyView) => {
     void client.cancelQueries({ queryKey: ["proxy", base], exact: true });
     client.setQueryData(["proxy", base], updated);
@@ -79,7 +121,7 @@ export function ProxyPage({ admin }: { admin: boolean }) {
     page: "分组与分流",
     tab: ({ clients: "策略分组", rules: "网站分流", nodes: "链式线路" })[tab],
     list: {
-      filters: admin ? { 正在编辑: editingLabel ?? "我的分组（其他用户继承）" } : undefined,
+      filters: admin ? { 正在编辑: editingLabel ?? globalLabel } : undefined,
       total: view.data?.groups.length ?? 0,
     },
   });
@@ -91,18 +133,43 @@ export function ProxyPage({ admin }: { admin: boolean }) {
       description={proxyLead(view.data, editingLabel)}
       actions={
         admin ? (
-          <UserPick
-            value={uid}
-            onChange={(id) => {
-              const p = new URLSearchParams(params);
-              if (id) p.set("user", String(id));
-              else p.delete("user");
-              p.delete("proxy_group");
-              p.delete("new_group");
-              p.delete("type_exit");
-              setParams(p);
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-[var(--weir-gap-7)]">
+            <UserPick
+              value={uid}
+              users={usersQuery.data}
+              globalLabel={globalLabel}
+              onChange={switchUserParam}
+            />
+            {uid && effectiveMode === "inherit" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="whitespace-nowrap"
+                disabled={modeAction.isBusy()}
+                busy={modeAction.isBusy(`mode:${uid}`)}
+                busyText="切换中…"
+                onClick={() => void switchProxyMode("custom")}
+              >
+                独立特调（脱离全局）
+              </Button>
+            )}
+            {uid && effectiveMode === "custom" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="whitespace-nowrap"
+                disabled={modeAction.isBusy()}
+                busy={modeAction.isBusy(`mode:${uid}`)}
+                busyText="切换中…"
+                onClick={() => void switchProxyMode("inherit")}
+              >
+                恢复跟随全局
+              </Button>
+            )}
+            {uid && effectiveMode === null && (
+              <Badge variant="soft" tone="neutral">分流模式未知</Badge>
+            )}
+          </div>
         ) : undefined
       }
     />
@@ -124,6 +191,36 @@ export function ProxyPage({ admin }: { admin: boolean }) {
     <div className="stack">
       {header}
       {admin && <MainlineBar current="proxy" />}
+      {admin && (
+        <ScenarioAdvisor
+          uid={uid}
+          base={base}
+          scopeLabel={editingLabel ?? globalLabel}
+        />
+      )}
+      {isInheritedUser && (
+        <Notice tone="info" role="status">
+          <div className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)]">
+            <span>正在跟随全局，改动请切到全局共享或先独立特调。</span>
+            <div className="flex flex-wrap items-center gap-[var(--weir-gap-7)]">
+              <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => switchUserParam(null)}>
+                切到全局共享
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="whitespace-nowrap"
+                disabled={modeAction.isBusy()}
+                busy={modeAction.isBusy(`mode:${uid}`)}
+                busyText="切换中…"
+                onClick={() => void switchProxyMode("custom")}
+              >
+                独立特调
+              </Button>
+            </div>
+          </div>
+        </Notice>
+      )}
       {disabledTypes.length > 0 && (
         <Notice tone="warn">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -181,7 +278,7 @@ export function ProxyPage({ admin }: { admin: boolean }) {
               {admin && <TabsTab value="nodes">链式线路</TabsTab>}
             </TabsList>
             <TabsPanel value="clients" className="stack">
-              <ProxyGroups key={base} base={base} view={v} admin={admin} onUpdated={updateView} />
+              <ProxyGroups key={base} base={base} view={v} admin={admin} readOnly={isInheritedUser} onUpdated={updateView} />
               {!admin && (
                 <>
                   {hasLegacyTypeExit && <LegacyTypeExitsCard base={base} view={v} onSaved={() => void view.refetch()} />}
@@ -202,7 +299,7 @@ export function ProxyPage({ admin }: { admin: boolean }) {
               )}
             </TabsPanel>
             <TabsPanel value="rules" className="stack">
-              <CustomRulesCard key={base} base={base} view={v} onSaved={() => view.refetch({ throwOnError: true })} />
+              <CustomRulesCard key={base} base={base} view={v} readOnly={isInheritedUser} onSaved={() => view.refetch({ throwOnError: true })} />
               {admin && <DomainCandidates defaultUserId={uid ?? v.user_id} />}
             </TabsPanel>
             {admin && (
@@ -399,19 +496,52 @@ function SubscriptionPreview({
   );
 }
 
-function UserPick({ value, onChange }: { value: number | null; onChange: (id: number | null) => void }) {
-  const users = useQuery({ queryKey: ["users"], queryFn: async () => (await api("/admin/users")).items as UserItem[] });
-  const current = users.data?.find((u) => u.id === value);
+function UserPick({
+  value,
+  users,
+  globalLabel,
+  onChange,
+}: {
+  value: number | null;
+  users?: UserItem[];
+  globalLabel: string;
+  onChange: (id: number | null) => void;
+}) {
+  const nonAdmins = (users ?? []).filter((u) => u.role !== "admin");
+  const current = value ? nonAdmins.find((u) => u.id === value) : undefined;
+  const triggerText = value
+    ? current
+      ? `${current.name || current.email}（${proxyModeLabel(current.proxy_mode)}）`
+      : `用户 #${value}`
+    : globalLabel;
   return (
     <Select value={value ? String(value) : "self"} onValueChange={(v) => onChange(v === "self" ? null : Number(v))}>
-      <SelectTrigger aria-label="查看哪个用户的代理设置" className="min-w-44">
-        <SelectValue>{current ? current.name || current.email : "我的分组（其他用户继承）"}</SelectValue>
+      <SelectTrigger aria-label="切换全局共享或单用户特调" className="min-w-48 max-w-full">
+        <SelectValue>{triggerText}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="self">我的分组（其他用户继承）</SelectItem>
-        {(users.data ?? []).filter((u) => u.role !== "admin").map((u) => (
-          <SelectItem key={u.id} value={String(u.id)}>{u.name ? `${u.name}（${u.email}）` : u.email}</SelectItem>
-        ))}
+        <SelectGroup className="p-1">
+          <SelectLabel>全局共享</SelectLabel>
+          <SelectItem value="self">{globalLabel}</SelectItem>
+        </SelectGroup>
+        {nonAdmins.length > 0 && (
+          <>
+            <SelectSeparator />
+            <SelectGroup className="p-1">
+              <SelectLabel>单独特调</SelectLabel>
+              {nonAdmins.map((u) => (
+                <SelectItem key={u.id} value={String(u.id)}>
+                  <span className="inline-flex min-w-0 items-center gap-[var(--weir-gap-7)]">
+                    <span className="truncate">{u.name || u.email}</span>
+                    <Badge variant="soft" tone={proxyModeBadgeTone(u.proxy_mode)}>
+                      {proxyModeLabel(u.proxy_mode)}
+                    </Badge>
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </>
+        )}
       </SelectContent>
     </Select>
   );
@@ -526,7 +656,7 @@ function RankingCard({ view, admin }: { view: ProxyView; admin: boolean }) {
                     {r.why && <p className="text-meta text-[var(--weir-ink-2)]">{r.why}</p>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {r.rate.minutes ? rateText(r.rate.p90_bps) : "未知"}
+                    {r.rate.minutes ? formatByteRate(r.rate.p90_bps) : "未知"}
                     {r.rate.from === "all" && <p className="text-meta text-[var(--weir-ink-2)]">全部用户</p>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{r.rate.minutes || "—"}</TableCell>

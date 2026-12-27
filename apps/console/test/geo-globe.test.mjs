@@ -23,7 +23,7 @@ import {
 import {
   GEO_GLOBE_LAYERS,
   LAYER_REASON_TEXT,
-  NASA_ATTRIBUTION,
+  VECTOR_ATTRIBUTION,
   buildOoniCountryRates,
   buildRadarCountryMarkers,
   formatPublicLayerStatusText,
@@ -37,38 +37,40 @@ const approx = (a, b, eps = 1e-6, msg) => {
   assert.ok(Math.abs(a - b) <= eps, msg ?? `expected ${a} ≈ ${b} (diff ${Math.abs(a - b)})`);
 };
 
-test("tier.ts 锁死三档不变量（full 满血 / balanced 3D 无自转 / lite demand 零持续）", () => {
+test("tier.ts 锁死三档不变量（full 粒子流 / balanced ≤30fps 静止即停 / lite demand 零持续且无贴图/星空/光柱字段）", () => {
   const full = getGlobeRenderProfile("full");
   assert.equal(full.frameMode, "continuous");
   assert.equal(full.continuousAnimation, true);
   assert.equal(full.maxFps, 0);
-  assert.ok(full.autoRotateSpeed > 0);
-  assert.equal(full.autoRotateResumeMs, 3000);
-  assert.equal(full.atmosphere, "dual");
-  assert.equal(full.bloomInDark, false);
-  assert.equal(full.glowInDark, true);
-  assert.equal(full.starfield, "drift");
-  assert.equal(full.dayNight, "realtime");
+  assert.equal(full.textureWidth, 4096);
   assert.equal(full.arcParticles, true);
   assert.ok(full.arcParticleMaxPerArc >= 1);
-  assert.equal(full.spikePulse, true);
-  assert.equal(full.cameraFlyMs, 700);
+  assert.equal(full.cameraFlyMs, 650);
   assert.ok(full.introDollyMs > 0);
   assert.ok(full.dprCap <= 2 && full.dprCap >= 1.5);
   assert.equal(full.antialias, true);
+  assert.deepEqual(Object.keys(full).sort(), [
+    "antialias",
+    "arcParticleMaxPerArc",
+    "arcParticles",
+    "cameraFlyMs",
+    "continuousAnimation",
+    "dprCap",
+    "frameMode",
+    "inertia",
+    "introDollyMs",
+    "maxFps",
+    "textureWidth",
+    "tier",
+  ]);
 
   const balanced = getGlobeRenderProfile("balanced");
   assert.equal(balanced.frameMode, "active");
   assert.equal(balanced.continuousAnimation, false);
   assert.equal(balanced.maxFps, 30);
-  assert.equal(balanced.autoRotateSpeed, 0);
-  assert.equal(balanced.atmosphere, "single");
-  assert.equal(balanced.bloomInDark, false);
-  assert.equal(balanced.starfield, "static");
-  assert.equal(balanced.dayNight, "static");
+  assert.equal(balanced.textureWidth, 4096);
   assert.equal(balanced.arcParticles, false);
   assert.equal(balanced.arcParticleMaxPerArc, 0);
-  assert.equal(balanced.spikePulse, false);
   assert.equal(balanced.cameraFlyMs, 300);
   assert.equal(balanced.introDollyMs, 0);
   assert.equal(balanced.dprCap, 1.5);
@@ -76,15 +78,9 @@ test("tier.ts 锁死三档不变量（full 满血 / balanced 3D 无自转 / lite
   const lite = getGlobeRenderProfile("lite");
   assert.equal(lite.frameMode, "demand");
   assert.equal(lite.continuousAnimation, false);
-  assert.equal(lite.autoRotateSpeed, 0);
-  assert.equal(lite.atmosphere, "contour");
-  assert.equal(lite.bloomInDark, false);
-  assert.equal(lite.starfield, "off");
-  assert.equal(lite.dayNight, "off");
-  assert.equal(lite.landDensity, "low");
+  assert.equal(lite.textureWidth, 2048);
   assert.equal(lite.arcParticles, false);
   assert.equal(lite.arcParticleMaxPerArc, 0);
-  assert.equal(lite.spikePulse, false);
   assert.equal(lite.cameraFlyMs, 0);
   assert.equal(lite.introDollyMs, 0);
   assert.ok(lite.dprCap <= 1);
@@ -237,13 +233,10 @@ test("projection.ts spreadCoincidentSphericalMarkers 按 VPS > 出口 > 客户�
 
 test("layers.ts 注册表、reason_code 人话翻译、普通用户脱敏与缺失不落 0", () => {
   const states = initialLayerStates();
-  assert.deepEqual(GEO_GLOBE_LAYERS.map((l) => l.id), ["daynight", "atlas", "tor", "ooni", "radar"]);
-  assert.equal(GEO_GLOBE_LAYERS[0].attribution, NASA_ATTRIBUTION);
-  assert.equal(states.daynight.enabled, true);
-  assert.equal(states.daynight.status, "builtin");
+  assert.deepEqual(GEO_GLOBE_LAYERS.map((l) => l.id), ["atlas", "tor", "ooni", "radar"]);
+  assert.ok(VECTOR_ATTRIBUTION.includes("Natural Earth"));
   for (const def of GEO_GLOBE_LAYERS) {
     assert.ok(def.licenseUrl.startsWith("https://"), `${def.id} 必须带 https 许可链接`);
-    if (def.builtin) continue;
     assert.equal(states[def.id].enabled, false);
     assert.equal(states[def.id].status, "disabled");
   }

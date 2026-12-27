@@ -9,7 +9,8 @@ import { Download, Gauge, RefreshCw } from "lucide-react";
 import { api, clause } from "../api";
 import { State } from "./feedback";
 import type { CatalogClient } from "../lib/models";
-import { assetsFor, candidates, detectPlatform, downloadVerified, probe, rank, speed, type BrowserSource, type ProbeResult, type ReleaseAsset } from "../lib/download";
+import { assetsFor, candidates, detectPlatform, downloadVerified, probe, rank, type BrowserSource, type ProbeResult, type ReleaseAsset } from "../lib/download";
+import { formatByteRate } from "../lib/format-rate";
 
 interface Release { status: string; version?: string; url?: string; assets?: ReleaseAsset[] }
 
@@ -130,7 +131,7 @@ function DownloadDialog({ client, close }: { client: CatalogClient; close: () =>
                     <StatusLamp tone={r.error ? "bad" : r.verifiable ? "ok" : "warn"} label={r.error ? "不可用" : r.verifiable ? "可校验" : "不可自动校验"} />
                     <span>
                       <strong>{r.mirror ? "镜像 · " + r.host : "GitHub 直连"}{i === 0 && !r.error && " · 最快"}</strong>
-                      <small>{r.error ?? (r.verifiable ? speed(r.bytesPerSecond) + " · 可校验" : (r.latencyMs ?? "未知") + " ms · 不可自动校验")}</small>
+                      <small>{r.error ?? (r.verifiable ? formatByteRate(r.bytesPerSecond || null) + " · 可校验" : (r.latencyMs ?? "未知") + " ms · 不可自动校验")}</small>
                     </span>
                   </ChoiceCard>
                 ))}

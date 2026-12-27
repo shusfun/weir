@@ -1,14 +1,6 @@
 // 对象详情与旧链接重定向纯函数：供组件复用并可直接用 node --test 校验边界与脏值。
 import type { ObjectContextData, ObjectContextRouteChain } from "./objects-core";
-
-export function formatByteRate(bps: number | null | undefined): string | null {
-  if (typeof bps !== "number" || !Number.isFinite(bps) || bps < 0) return null;
-  if (bps === 0) return "0 B/s";
-  const units = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
-  const power = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(Math.max(1, bps)) / Math.log(1024))));
-  const value = bps / 1024 ** power;
-  return `${value >= 100 || power === 0 ? Math.round(value) : value.toFixed(1)} ${units[power]}`;
-}
+import { byteRateOrNull } from "./format-rate.ts";
 
 export interface UserLiveUsageRow {
   key: string;
@@ -50,7 +42,7 @@ export function summarizeUserLiveUsage(ctx: ObjectContextData | null | undefined
     const rawRowConns = (rc as ObjectContextRouteChain & { conns?: number | null }).conns;
     const rowConns = typeof rawRowConns === "number" && Number.isFinite(rawRowConns) && rawRowConns >= 0 ? Math.floor(rawRowConns) : null;
     const rateBps = typeof rc.rate === "number" && Number.isFinite(rc.rate) && rc.rate >= 0 ? rc.rate : null;
-    const rateLabel = formatByteRate(rateBps) ?? "速率未知";
+    const rateLabel = byteRateOrNull(rateBps) ?? "速率未知";
     const key = `${rc.client || "client"}:${rc.node?.key ?? rc.node?.id ?? idx}:${rc.exit?.key ?? rc.exit?.id ?? "direct"}:${idx}`;
     return {
       key,
@@ -81,9 +73,9 @@ export function summarizeUserLiveUsage(ctx: ObjectContextData | null | undefined
   }
 
   const effectiveConns = conns ?? (rows.length > 0 ? rows.length : null);
-  const rateText = formatByteRate(totalRateBps);
+  const rateLabel = byteRateOrNull(totalRateBps);
   const connPart = effectiveConns === null ? "连接数未知" : `${effectiveConns} 条连接`;
-  const ratePart = rateText ?? "速率未知";
+  const ratePart = rateLabel ?? "速率未知";
   const summaryText = `${connPart} · ${ratePart}`;
 
   if (rows.length > 0 || (effectiveConns !== null && effectiveConns > 0) || (totalRateBps !== null && totalRateBps > 0)) {

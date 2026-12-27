@@ -39,7 +39,7 @@ func TestSourceNodeAsExitFollowsRefreshAndKeepsLastGood(t *testing.T) {
 	}
 	mustJSON(t, admin, "POST", "/api/v1/admin/exits", map[string]any{"kind": "source", "source_id": src.ID, "mode": "filter", "match": "("}, 422)
 
-	// 订阅源刷新后：一组的全部可用成员都下发，由内核自动选择与切换（跳过不能作出口的协议）。
+	// 订阅源刷新后：vless-reality 落在 sing-box，hysteria2 与 trojan 都可作为原生出口成员。
 	cache.Store(ctx, src.ID, []string{
 		"hysteria2://pw@198.51.100.9:443?sni=a.example.com#HK-QUIC",
 		"trojan://pw1@198.51.100.10:443?sni=b.example.com#HK-01",
@@ -48,13 +48,13 @@ func TestSourceNodeAsExitFollowsRefreshAndKeepsLastGood(t *testing.T) {
 	})
 	s.RefreshSourceExits(ctx)
 	ob := find(tag)
-	if ob.Protocol != "group" || len(ob.Members) != 2 || ob.Members[0].Address != "198.51.100.10" || ob.Members[1].Address != "198.51.100.11" {
+	if ob.Protocol != "group" || len(ob.Members) != 3 || ob.Members[0].Address != "198.51.100.9" || ob.Members[1].Address != "198.51.100.10" || ob.Members[2].Address != "198.51.100.11" {
 		t.Fatalf("group = %+v", ob)
 	}
 	// 刷新后没有匹配：保留上一次可用的。
 	cache.Store(ctx, src.ID, []string{"trojan://pw4@198.51.100.13:443?sni=e.example.com#JP-02"})
 	s.RefreshSourceExits(ctx)
-	if ob := find(tag); len(ob.Members) != 2 {
+	if ob := find(tag); len(ob.Members) != 3 {
 		t.Fatalf("must keep last good = %+v", ob)
 	}
 	// 单个节点：名称完全一致，得到普通出口。
@@ -82,8 +82,8 @@ func TestSourceGroupNeedsKernelSupport(t *testing.T) {
 	src, _ := s.Store.Ent.SubSource.Create().SetName("机场").SetURL("https://example.com/sub").Save(ctx)
 	kvCache{s}.Store(ctx, src.ID, []string{"trojan://pw1@198.51.100.10:443?sni=b.example.com#HK-01"})
 	g.serveActions(t, s, nil)
-	// 保存一个驱动：去掉 features，表示这个 Xray 版本不支持自动切换。
-	saveDriver(t, s, "xray-26.3", func(m map[string]any) { m["features"] = []any{} })
+	// 保存一个驱动：去掉 features，表示这个 sing-box 版本不支持自动切换。
+	saveDriver(t, s, "sing-box-1.12", func(m map[string]any) { m["features"] = []any{} })
 	saved := mustJSON(t, admin, "POST", "/api/v1/admin/exits", map[string]any{"kind": "source", "source_id": src.ID, "mode": "filter", "match": "."}, 200)
 	node := mustJSON(t, admin, "GET", "/api/v1/admin/nodes", nil, 200)["items"].([]any)[0].(map[string]any)
 	w := admin.do("PATCH", "/api/v1/admin/nodes/"+itoa(int(node["id"].(float64))), map[string]any{"exit_id": saved["id"]}, nil)

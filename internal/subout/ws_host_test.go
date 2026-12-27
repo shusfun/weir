@@ -3,6 +3,8 @@ package subout
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 func TestSingboxWebSocketDoesNotSendEmptyHost(t *testing.T) {
@@ -27,7 +29,7 @@ func TestSingboxWebSocketDoesNotSendEmptyHost(t *testing.T) {
 		if _, hasHost := headers["Host"]; hasHost {
 			t.Fatal("empty Host header would cause an HTTP 400")
 		}
-		if headers["User-Agent"] != defaultBrowserUserAgent {
+		if headers["User-Agent"] != subrender.DefaultBrowserUserAgent {
 			t.Fatalf("expected default browser User-Agent header, got %+v", headers)
 		}
 		if tr["path"] != "/weir" {

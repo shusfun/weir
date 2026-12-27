@@ -22,5 +22,10 @@ func (Resource) Fields() []ent.Field {
 }
 
 func (Resource) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("kind", "key").Unique(), index.Fields("kind", "owner_id", "id")}
+	return []ent.Index{
+		index.Fields("kind", "key").Unique(),
+		index.Fields("kind", "owner_id", "id"),
+		index.Fields("kind", "id"),
+		index.Fields("kind", "created_at"),
+	}
 }

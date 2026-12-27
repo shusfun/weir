@@ -2,7 +2,8 @@
 // 隐私口径：管理员看国家/城市 + ASN（国内附运营商 + 省份），绝不显示 IP；普通用户不显示 ASN / 运营商 / 他人数据。
 import { Badge, Button, ChipLabel, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Notice, OverlayBody, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
 import { Focus } from "lucide-react";
-import { rateText, type ClientGeoCoverage, type LinkMap, type LiveStore, type MapClientPlace } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import type { ClientGeoCoverage, LinkMap, LiveStore, MapClientPlace } from "../lib/linkmap";
 import { bytes } from "../lib/models";
 
 function compactTime(iso: string | undefined): string {
@@ -154,7 +155,7 @@ export function GeoMapDetailDialog({
               <div className="geo-stat-box">
                 <span className="text-fine text-[var(--weir-ink-3)]">聚合速率</span>
                 <strong className="font-[family-name:var(--weir-mono)] text-meta tabular-nums">
-                  {formatSplitRate(cluster, rateText, totalGateRate)}
+                  {formatSplitRate(cluster, formatByteRate, totalGateRate)}
                 </strong>
               </div>
               <div className="geo-stat-box">
@@ -291,8 +292,8 @@ export function GeoMapDetailDialog({
                         </TableCell>
                         <TableCell className="whitespace-nowrap font-[family-name:var(--weir-mono)] tabular-nums">
                           {cp.rate_split === "unsplit"
-                            ? <span className="text-[var(--weir-warn-ink)]">{formatSplitRate({ rate: null, rate_split: "unsplit" }, rateText, gRate)}</span>
-                            : rateText(cp.rate)}
+                            ? <span className="text-[var(--weir-warn-ink)]">{formatSplitRate({ rate: null, rate_split: "unsplit" }, formatByteRate, gRate)}</span>
+                            : formatByteRate(cp.rate)}
                         </TableCell>
                         <TableCell className="whitespace-nowrap font-[family-name:var(--weir-mono)] tabular-nums">
                           {cp.errors === null ? (

@@ -30,7 +30,7 @@ func TestAuditLabelsCoverRecentAndCommonActions(t *testing.T) {
 		"guestbook.delete", "guestbook.publish", "guestbook.hide", "guestbook.status", "guestbook.reply",
 		"laya.prepare", "node.authorize", "node.authorize_users", "node.catalog.select", "node.probe_rotate", "node.retest",
 		"notice.dismiss", "notice.undismiss", "ops.auto", "page.status_token.rotate",
-		"proxy.group.inherit", "proxy.group.prune", "proxy.uot.receiver-applied",
+		"proxy.group.inherit", "proxy.group.prune", "proxy.mode", "gate.optimize_network", "gate.benchmark", "exit.purity", "scenario.apply", "proxy.uot.receiver-applied",
 		"rollout.gate.mode", "rollout.gate.start", "rollout.gate.pause", "rollout.gate.resume", "rollout.gate.abort",
 		"rollout.kernel.start", "rollout.kernel.pause", "rollout.kernel.resume", "rollout.kernel.abort",
 		"security.disposable-email", "security.email-send-limit", "security.gate-pair-rejected",

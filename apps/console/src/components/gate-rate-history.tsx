@@ -21,7 +21,7 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@weir/ui/chart";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { api } from "../api";
 import type { GateRatesResponse } from "../lib/core";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import { date } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { useLiveRefetch, useQuery } from "../lib/query";
@@ -175,7 +175,7 @@ export function GateRateHistory({ gateID, archived = false }: { gateID: number; 
                 />
                 <YAxis
                   width={68}
-                  tickFormatter={(v: number) => rateText(v)}
+                  tickFormatter={(v: number) => formatByteRate(v)}
                   domain={[0, "auto"]}
                   tickLine={false}
                   axisLine={false}
@@ -196,7 +196,7 @@ export function GateRateHistory({ gateID, archived = false }: { gateID: number; 
                           ];
                           return items.map(([k, v]) => (
                             <div key={k}>
-                              {k}：{typeof v === "number" ? rateText(v) : "未知"}
+                              {k}：{typeof v === "number" ? formatByteRate(v) : "未知"}
                             </div>
                           ));
                         })()}
@@ -285,7 +285,7 @@ export function GateRateHistory({ gateID, archived = false }: { gateID: number; 
                             {p.udp_status ? (udpStatusMeta[p.udp_status] ?? p.udp_status) : "未知"}
                           </TableCell>
                           <TableCell className="text-right font-mono text-meta tabular-nums">
-                            {typeof p.probe_bps === "number" && p.probe_bps > 0 ? rateText(p.probe_bps) : "未知"}
+                            {typeof p.probe_bps === "number" && p.probe_bps > 0 ? formatByteRate(p.probe_bps) : "未知"}
                           </TableCell>
                           <TableCell className="max-w-[241px] truncate text-meta text-[var(--weir-ink-3)]" title={p.why ? maskSensitiveText(p.why, masked) : undefined}>
                             {loc}{p.why ? ` · ${maskSensitiveText(p.why, masked)}` : ""}

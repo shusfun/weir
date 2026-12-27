@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   Card,
+  Collapsible,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -37,6 +38,14 @@ import { useFormAction } from "../lib/action";
 import { bytes } from "../lib/models";
 import { field, useConsoleContext } from "../lib/console-context";
 import type { GateTrafficView } from "../lib/core";
+import {
+  computeTrafficBreakdown,
+  formatEstimatedDaysShort,
+  hasTrafficInsight,
+  quotaRiskMeta,
+  type BreakdownSegment,
+  type GateTrafficInsight,
+} from "../lib/gate-insights";
 import { State } from "./feedback";
 import { useStringDialogParam } from "./object-link";
 
@@ -46,12 +55,278 @@ const modeLabels: Record<string, string> = {
   max: "取较大一方",
 };
 
+const segmentBarColor: Record<BreakdownSegment["key"], string> = {
+  direct: "bg-[var(--weir-accent)]",
+  relay: "bg-[var(--weir-ok)]",
+  non_proxy: "bg-[var(--weir-warn)]",
+};
+
+const segmentDotColor: Record<BreakdownSegment["key"], string> = {
+  direct: "bg-[var(--weir-accent)]",
+  relay: "bg-[var(--weir-ok)]",
+  non_proxy: "bg-[var(--weir-warn)]",
+};
+
+function TrafficInsightSection({ data }: { data: GateTrafficInsight }) {
+  const hasAny = hasTrafficInsight(data);
+  const physical = data.physical_iface?.trim() || "";
+  const excluded = Array.isArray(data.excluded_virtual_ifaces)
+    ? data.excluded_virtual_ifaces.filter((x) => typeof x === "string" && x.trim() !== "")
+    : [];
+  const breakdown = computeTrafficBreakdown(data.breakdown);
+  const relayByEntry = Array.isArray(data.breakdown?.relay_by_entry)
+    ? data.breakdown.relay_by_entry
+    : [];
+  const relayByUser = Array.isArray(data.breakdown?.relay_by_user)
+    ? data.breakdown.relay_by_user
+    : [];
+  const forecast = data.forecast ?? null;
+  const risk = quotaRiskMeta(forecast?.quota_risk);
+  const hasForecastValues =
+    forecast != null &&
+    (typeof forecast.daily_avg_bytes === "number" ||
+      typeof forecast.projected_monthly_bytes === "number" ||
+      typeof forecast.estimated_days_left === "number" ||
+      risk.risk !== "unknown");
+
+  return (
+    <div className="stack-tight">
+      <SectionHeader
+        flush
+        size="sm"
+        title="流量去向"
+        description="区分直连代理、承接中转落地与非代理业务流量"
+      />
+
+      {!hasAny ? (
+        <Notice tone="info">流量去向未知（中心尚未上报）</Notice>
+      ) : (
+        <div className="stack-tight rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3">
+          {(physical || excluded.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 text-meta text-[var(--weir-ink-2)]">
+              <Badge variant="soft" tone="neutral">
+                物理网卡：{physical || "未知"}
+              </Badge>
+              {excluded.length > 0 &&
+                (excluded.length <= 2 ? (
+                  <span className="text-[var(--weir-ink-3)]">
+                    已排除虚拟网卡：{excluded.join("、")}
+                  </span>
+                ) : (
+                  <Collapsible
+                    variant="inline"
+                    title={`已排除虚拟网卡：${excluded.slice(0, 2).join("、")} 等 ${excluded.length} 个`}
+                  >
+                    <div className="flex flex-wrap gap-1.5">
+                      {excluded.map((iface) => (
+                        <Badge key={iface} variant="tag">
+                          {iface}
+                        </Badge>
+                      ))}
+                    </div>
+                  </Collapsible>
+                ))}
+            </div>
+          )}
+
+          {breakdown ? (
+            <div className="stack-tight">
+              <div
+                role="img"
+                aria-label={breakdown.segments
+                  .map((s) =>
+                    s.pct == null
+                      ? `${s.label} 未知`
+                      : `${s.label} ${s.pct.toFixed(1)}%`,
+                  )
+                  .join("，")}
+                className="flex h-[11px] w-full overflow-hidden rounded-full border border-[var(--weir-line-soft)] bg-[var(--weir-panel)]"
+              >
+                {breakdown.allZero
+                  ? null
+                  : breakdown.segments.map((seg) =>
+                      seg.widthPct > 0 ? (
+                        <div
+                          key={seg.key}
+                          className={`${segmentBarColor[seg.key]} h-full transition-[width] duration-[var(--weir-mid)] ease-[var(--weir-ease)]`}
+                          style={{ width: `${seg.widthPct}%` }}
+                          title={`${seg.label}：${seg.bytes == null ? "未知" : bytes(seg.bytes)}${seg.pct == null ? "" : ` (${seg.pct.toFixed(1)}%)`}`}
+                        />
+                      ) : null,
+                    )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {breakdown.segments.map((seg) => (
+                  <div
+                    key={seg.key}
+                    title={seg.label}
+                    className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-2.5 py-2 text-meta"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[var(--weir-ink-2)]">
+                      <span
+                        className={`size-[9px] shrink-0 rounded-full ${segmentDotColor[seg.key]}`}
+                        aria-hidden
+                      />
+                      <span>{seg.shortLabel}</span>
+                    </span>
+                    <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-[var(--weir-ink)]">
+                      {seg.bytes == null ? "未知" : bytes(seg.bytes)}
+                      <span className="ml-1 text-[var(--weir-ink-3)]">
+                        {seg.pct == null ? "未知" : `${seg.pct.toFixed(1)}%`}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {breakdown.partialMissing && (
+                <p className="m-0 text-meta text-[var(--weir-ink-3)]">
+                  部分分类尚未上报，缺失项显示「未知」，已上报占比仅按已知项计算。
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="m-0 text-meta text-[var(--weir-ink-3)]">
+              流量分类占比未知（中心尚未上报）
+            </p>
+          )}
+
+          {(relayByEntry.length > 0 || relayByUser.length > 0) && (
+            <Collapsible
+              variant="card"
+              title="中转归因明细"
+              summary={`入口 ${relayByEntry.length} · 用户 ${relayByUser.length}`}
+            >
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="stack-tight">
+                  <div className="text-fine font-semibold text-[var(--weir-ink-3)]">
+                    按入口 VPS
+                  </div>
+                  {relayByEntry.length === 0 ? (
+                    <span className="text-meta text-[var(--weir-ink-3)]">无记录</span>
+                  ) : (
+                    <Card className="overflow-hidden p-0">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>入口 VPS</TableHead>
+                            <TableHead className="text-right">流量</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {relayByEntry.map((row) => (
+                            <TableRow key={row.gate_id}>
+                              <TableCell className="truncate">{row.gate_name || `VPS ${row.gate_id}`}</TableCell>
+                              <TableCell className="text-right font-mono tabular-nums">
+                                {bytes(row.bytes)}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </Card>
+                  )}
+                </div>
+                <div className="stack-tight">
+                  <div className="text-fine font-semibold text-[var(--weir-ink-3)]">
+                    按用户
+                  </div>
+                  {relayByUser.length === 0 ? (
+                    <span className="text-meta text-[var(--weir-ink-3)]">无记录</span>
+                  ) : (
+                    <Card className="overflow-hidden p-0">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>用户</TableHead>
+                            <TableHead className="text-right">流量</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {relayByUser.map((row) => (
+                            <TableRow key={row.user_id}>
+                              <TableCell className="truncate">{row.user_name || `用户 ${row.user_id}`}</TableCell>
+                              <TableCell className="text-right font-mono tabular-nums">
+                                {bytes(row.bytes)}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </Card>
+                  )}
+                </div>
+              </div>
+            </Collapsible>
+          )}
+
+          <div className="stack-tight border-t border-[var(--weir-line-soft)] pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-meta">
+              <span className="font-semibold text-[var(--weir-ink-2)]">配额预测</span>
+              {risk.risk === "unknown" ? (
+                <Badge variant="soft" tone="neutral" className="border-dashed bg-transparent">
+                  未知
+                </Badge>
+              ) : (
+                <Badge
+                  variant="soft"
+                  tone={risk.tone === "bad" ? "bad" : risk.tone === "warn" ? "warn" : "ok"}
+                >
+                  {risk.label}
+                </Badge>
+              )}
+            </div>
+            {hasForecastValues ? (
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Readout
+                  label="日均用量"
+                  value={
+                    typeof forecast?.daily_avg_bytes === "number" && Number.isFinite(forecast.daily_avg_bytes)
+                      ? bytes(forecast.daily_avg_bytes)
+                      : null
+                  }
+                />
+                <Readout
+                  label="月度预计"
+                  value={
+                    typeof forecast?.projected_monthly_bytes === "number" &&
+                    Number.isFinite(forecast.projected_monthly_bytes)
+                      ? bytes(forecast.projected_monthly_bytes)
+                      : null
+                  }
+                />
+                <Readout
+                  label="剩余天数"
+                  value={formatEstimatedDaysShort(forecast?.estimated_days_left)}
+                  caption={
+                    formatEstimatedDaysShort(forecast?.estimated_days_left) != null
+                      ? "预计耗尽"
+                      : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <span className="text-meta text-[var(--weir-ink-3)]">预测未知（中心尚未上报）</span>
+            )}
+            {(risk.risk === "warn" || risk.risk === "critical") && (
+              <Notice tone={risk.risk === "critical" ? "bad" : "warn"}>
+                {risk.risk === "critical"
+                  ? "按当前消耗速度，本月配额预计将耗尽或严重超额，建议尽快分流或切换低占用节点。"
+                  : "按当前消耗速度，本月配额偏紧，建议关注高占用入口或中转流量。"}
+              </Notice>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function GateTraffic({ gateID, archived = false }: { gateID: number; archived?: boolean }) {
   const [days, setDays] = useState<"7" | "30" | "90">("7");
   const refetchInterval = useLiveRefetch(archived ? false : 30_000, archived ? false : 120_000);
   const q = useQuery({
     queryKey: ["gate-traffic", gateID, days],
-    queryFn: () => api(`/admin/gates/${gateID}/traffic?days=${days}`) as Promise<GateTrafficView>,
+    queryFn: () => api(`/admin/gates/${gateID}/traffic?days=${days}`) as Promise<GateTrafficInsight>,
     refetchInterval,
   });
   const dialog = useStringDialogParam("traffic");
@@ -68,7 +343,23 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
       ? `${((billed / data.settings.quota) * 100).toFixed(1)}%`
       : null;
   const dailyRows = [...(data.daily ?? [])].reverse();
+  const knownDailyCount = (data.daily ?? []).filter(
+    (d) => d.known && typeof d.billed === "number" && Number.isFinite(d.billed),
+  ).length;
   const sparkTone = data.alert === "critical" ? "bad" : data.alert === "warning" ? "warn" : "neutral";
+  const reasonText = data.state?.reason?.trim() || "";
+  const alertNotice =
+    data.alert === "critical"
+      ? reasonText
+        ? `${reasonText}，临近供应商额度。`
+        : "已使用至少 95%，临近供应商额度。"
+      : data.alert === "warning"
+        ? reasonText
+          ? `${reasonText}，请关注剩余额度。`
+          : "已使用至少 80%，请关注剩余额度。"
+        : reasonText
+          ? `${reasonText}。`
+          : "";
 
   return (
     <section className="stack" data-tour="gate-traffic">
@@ -93,6 +384,27 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
           )
         }
       />
+
+      {!configured && !hasAnyTraffic && (
+        <div className="grid gap-3 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3 sm:grid-cols-2">
+          <div className="min-w-0 space-y-1">
+            <span className="weir-engraved block">月度配额</span>
+            <strong className="block text-body font-semibold text-[var(--weir-ink)]">未设置配额</strong>
+            <span className="block text-meta text-[var(--weir-ink-3)]">
+              {isArchived ? "已退役归档 · 只读" : "可在上方「设置流量」中配置额度与重置日"}
+            </span>
+          </div>
+          <div className="min-w-0 space-y-1">
+            <span className="weir-engraved block">当前计费用量（{modeLabel}）</span>
+            <strong className="block text-body font-semibold text-[var(--weir-ink-3)]">
+              {billed == null ? "未知" : bytes(billed)}
+            </strong>
+            <span className="block text-meta text-[var(--weir-ink-3)]">
+              {reasonText || "尚未上报流量数据"}
+            </span>
+          </div>
+        </div>
+      )}
 
       {(configured || hasAnyTraffic) && (
         <>
@@ -122,12 +434,7 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
             <>
               <Meter value={billed} max={data.settings.quota} label="当前周期计费用量" />
               <Notice tone={data.alert === "critical" ? "bad" : data.alert === "warning" ? "warn" : "info"}>
-                {data.alert === "critical"
-                  ? "已使用至少 95%，临近供应商额度。"
-                  : data.alert === "warning"
-                    ? "已使用至少 80%，请关注剩余额度。"
-                    : ""}
-                {data.state.reason}。
+                {alertNotice}
                 {data.auto_deprioritized
                   ? "内置自动候选已后移，客户端仍按实际探测选路。"
                   : data.settings.auto_deprioritize
@@ -144,14 +451,18 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
               size="sm"
               title="每日流量明细（UTC）"
               description={
-                <span className="inline-flex items-center gap-2">
-                  <span>按 UTC 自然日统计</span>
-                  <Sparkline
-                    tone={sparkTone}
-                    label={`近 ${days} 天计费流量走势`}
-                    values={(data.daily ?? []).map((d) => (d.known ? d.billed : null))}
-                  />
-                </span>
+                knownDailyCount >= 3 ? (
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>按 UTC 自然日统计</span>
+                    <Sparkline
+                      tone={sparkTone}
+                      label={`近 ${days} 天计费流量走势`}
+                      values={(data.daily ?? []).map((d) => (d.known ? d.billed : null))}
+                    />
+                  </span>
+                ) : (
+                  "按 UTC 自然日统计"
+                )
               }
               actions={
                 <Segmented
@@ -189,12 +500,12 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
                           <TableCell className="text-right font-mono text-meta tabular-nums">
                             {known && point.billed != null ? (
                               <span className="inline-flex items-center justify-end gap-1.5">
-                                <span>{bytes(point.billed)}</span>
                                 {point.mode && (
                                   <Badge variant="soft" tone="neutral">
                                     {modeLabels[point.mode] ?? point.mode}
                                   </Badge>
                                 )}
+                                <span className="whitespace-nowrap">{bytes(point.billed)}</span>
                               </span>
                             ) : (
                               <span className="text-[var(--weir-ink-3)]">未知</span>
@@ -224,6 +535,8 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
           </div>
         </>
       )}
+
+      <TrafficInsightSection data={data} />
 
       {!isArchived && dialog.value === String(gateID) && (
         <TrafficForm

@@ -12,7 +12,7 @@ import (
 
 func TestLayaHelperRequiresApprovedFixedDeployment(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	doc := layaDeployment{Schema: 1, Version: "v0.18.0", Model: "laya:multilingual", Spec: laya.DockerSpec{Name: "example-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "example-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, CPUMillis: 1000}}
+	doc := layaDeployment{Schema: 1, Version: "v0.18.0", Model: "laya:multilingual", Spec: laya.DockerSpec{Name: "example-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "example-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, MemorySwapBytes: 2 << 30, CPUMillis: 1000}}
 	doc.Policy = laya.DockerPolicy{Repositories: []string{doc.Spec.Repository}, Digests: []string{digest}, MaxMemoryBytes: 4 << 30, MaxCPUMillis: 2000}
 	h := NewHelper(Paths{})
 	h.laya.load = func() (layaDeployment, error) { return doc, nil }

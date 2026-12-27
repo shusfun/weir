@@ -64,7 +64,7 @@ test("F2 复现：长弧线与对跖弧线抬升严格封顶于 maxLift (0.23R)"
   }
 });
 
-test("F2 复现：full 档不再启用 Bloom 后处理（改用着色器/sprite 发光）", () => {
+test("F2 复现：full 档不再保留 Bloom 后处理字段", () => {
   const full = getGlobeRenderProfile("full");
-  assert.equal(full.bloomInDark, false);
+  assert.equal("bloomInDark" in full, false);
 });

@@ -170,7 +170,8 @@ func (s *Server) ObserveSecurity(ctx context.Context, now time.Time) error {
 			cursor = int(v)
 		}
 	}
-	audits, err := s.Store.Ent.Audit.Query().Where(audit.IDGT(cursor), audit.ActionHasPrefix("security.")).Order(ent.Asc(audit.FieldID)).Limit(50).All(ctx)
+	// '.' (0x2E) .. '/' (0x2F) range matches prefix "security." strictly while enabling B-tree index scans.
+	audits, err := s.Store.Ent.Audit.Query().Where(audit.IDGT(cursor), audit.ActionGTE("security."), audit.ActionLT("security/")).Order(ent.Asc(audit.FieldID)).Limit(50).All(ctx)
 	if err != nil || len(audits) == 0 {
 		return err
 	}

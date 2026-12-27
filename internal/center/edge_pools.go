@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,10 +26,12 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
 const edgePoolLock = "cred-sync"
+const edgePoolEffectiveDigestKind = "edge-pool-effective-digest"
 
 var (
 	errEdgePoolNotFound           = errors.New("edge_pool_not_found")
@@ -623,6 +626,12 @@ func (s *Server) saveEdgePool(c *gin.Context) {
 			failInternal(c, 500, "edge_pool_sync_failed", err)
 			return
 		}
+		// Manual policy edits (e.g. top_k, min_users) affect subscription selection
+		// even when the Gate's effective candidate set is unchanged.
+		if err := s.invalidateEdgePoolSubCache(ctx); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
 		s.audit(c, "edge_pool.update", "edge_pool:"+itoa(saved.ID), "ok")
 	} else {
 		s.audit(c, "edge_pool.create", "edge_pool:"+itoa(saved.ID), "ok")
@@ -981,6 +990,12 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 			failInternal(c, 500, "edge_pool_sync_failed", err)
 			return
 		}
+		// Manual candidate edits (e.g. priority/label) affect subscriptions
+		// even when the Gate's effective candidate digest is unchanged.
+		if err := s.invalidateEdgePoolSubCache(ctx); err != nil {
+			failInternal(c, 500, "edge_pool_sync_failed", err)
+			return
+		}
 	}
 	s.audit(c, "edge_candidate.update", fmt.Sprintf("edge_pool:%d:cand:%s", poolID, updated.Code), "ok")
 	c.JSON(200, edgeCandidateDTO(updated))
@@ -1203,30 +1218,123 @@ func (s *Server) edgePoolChanged(ctx context.Context, id int) error {
 	return s.bumpEdgePoolGates(ctx, id)
 }
 
-func (s *Server) bumpEdgePoolGates(ctx context.Context, poolID int) error {
-	if poolID <= 0 {
-		return nil
-	}
-	nodes, err := s.Store.Ent.Node.Query().Where(node.EdgePoolIDEQ(poolID)).All(ctx)
+func edgePoolEffectiveDigest(ctx context.Context, db *ent.Client, poolID int) (string, int, error) {
+	pool, err := db.EdgePool.Get(ctx, poolID)
 	if err != nil {
-		return err
+		return "", 0, err
 	}
-	seen := map[int]bool{}
-	var gateIDs []int
-	for _, n := range nodes {
-		if !seen[n.GateID] {
-			seen[n.GateID] = true
-			gateIDs = append(gateIDs, n.GateID)
+	cands, err := db.EdgeCandidate.Query().
+		Where(
+			edgecandidate.PoolIDEQ(poolID),
+			edgecandidate.StateIn(edgecandidate.StateActive, edgecandidate.StateShadow, edgecandidate.StateProposed),
+		).
+		Select(edgecandidate.FieldCode, edgecandidate.FieldAddr, edgecandidate.FieldPort, edgecandidate.FieldState).
+		All(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	h := sha256.New()
+	if len(cands) == 0 {
+		_, _ = h.Write([]byte("empty"))
+		return hex.EncodeToString(h.Sum(nil)), 0, nil
+	}
+	slices.SortFunc(cands, func(a, b *ent.EdgeCandidate) int {
+		if c := strings.Compare(a.Code, b.Code); c != 0 {
+			return c
 		}
+		if c := strings.Compare(a.Addr, b.Addr); c != 0 {
+			return c
+		}
+		if a.Port != b.Port {
+			if a.Port < b.Port {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(string(a.State), string(b.State))
+	})
+	fmt.Fprintf(h, "min_goodput=%d\n", pool.MinGoodputBps)
+	for _, cd := range cands {
+		fmt.Fprintf(h, "%s\x00%s\x00%d\x00%s\n", cd.Code, cd.Addr, cd.Port, cd.State)
 	}
-	if len(gateIDs) == 0 {
+	return hex.EncodeToString(h.Sum(nil)), len(cands), nil
+}
+
+func saveEdgePoolEffectiveDigest(ctx context.Context, db *ent.Client, existing *ent.Resource, poolID int, digest string, count int) error {
+	data := map[string]any{"digest": digest, "count": count}
+	if existing != nil {
+		return db.Resource.UpdateOneID(existing.ID).SetData(data).Exec(ctx)
+	}
+	return db.Resource.Create().
+		SetKind(edgePoolEffectiveDigestKind).
+		SetKey(itoa(poolID)).
+		SetOwnerID(poolID).
+		SetData(data).
+		Exec(ctx)
+}
+
+func (s *Server) bumpEdgePoolGates(ctx context.Context, poolID int) error {
+	_, err := s.bumpEdgePoolGatesWithChange(ctx, poolID)
+	return err
+}
+
+func (s *Server) bumpEdgePoolGatesWithChange(ctx context.Context, poolID int) (bool, error) {
+	if poolID <= 0 || s == nil || s.Store == nil || s.Store.Ent == nil {
+		return false, nil
+	}
+	var changed bool
+	err := s.Store.Lock.Do(ctx, "edge-pool-digest:"+itoa(poolID), func(lockCtx context.Context) error {
+		digest, count, err := edgePoolEffectiveDigest(lockCtx, s.Store.Ent, poolID)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				return nil
+			}
+			return err
+		}
+		key := itoa(poolID)
+		existing, err := s.Store.Ent.Resource.Query().
+			Where(resource.KindEQ(edgePoolEffectiveDigestKind), resource.KeyEQ(key)).
+			Only(lockCtx)
+		if err != nil && !ent.IsNotFound(err) {
+			return err
+		}
+		if existing != nil {
+			prev, _ := existing.Data["digest"].(string)
+			if prev == digest {
+				return nil
+			}
+		} else if count == 0 {
+			// Record initial empty state without bumping Gates or emitting config.revision.
+			return saveEdgePoolEffectiveDigest(lockCtx, s.Store.Ent, nil, poolID, digest, 0)
+		}
+		nodes, err := s.Store.Ent.Node.Query().Where(node.EdgePoolIDEQ(poolID)).All(lockCtx)
+		if err != nil {
+			return err
+		}
+		seen := map[int]bool{}
+		var gateIDs []int
+		for _, n := range nodes {
+			if !seen[n.GateID] {
+				seen[n.GateID] = true
+				gateIDs = append(gateIDs, n.GateID)
+			}
+		}
+		if len(gateIDs) == 1 {
+			if _, err = s.bumpGate(lockCtx, gateIDs[0]); err != nil {
+				return err
+			}
+		} else if len(gateIDs) > 1 {
+			if err = s.bumpGates(lockCtx, gateIDs); err != nil {
+				return err
+			}
+		}
+		if err := saveEdgePoolEffectiveDigest(lockCtx, s.Store.Ent, existing, poolID, digest, count); err != nil {
+			return err
+		}
+		changed = true
 		return nil
-	}
-	if len(gateIDs) == 1 {
-		_, err = s.bumpGate(ctx, gateIDs[0])
-		return err
-	}
-	return s.bumpGates(ctx, gateIDs)
+	})
+	return changed, err
 }
 
 func (s *Server) bumpEdgePoolGateConfigs(ctx context.Context, poolID int) error {
@@ -1242,9 +1350,14 @@ func (s *Server) afterEdgePoolMutation(ctx context.Context, poolID int) error {
 		return s.edgePoolAfterMutateHook(ctx, poolID)
 	}
 	cleanup := context.WithoutCancel(ctx)
-	err := s.invalidateEdgePoolSubCache(cleanup)
-	err = errors.Join(err, s.bumpEdgePoolGateConfigs(cleanup, poolID))
-	return err
+	changed, err := s.bumpEdgePoolGatesWithChange(cleanup, poolID)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	return s.invalidateEdgePoolSubCache(cleanup)
 }
 
 func (s *Server) edgePoolDeletePreview(c *gin.Context) {
@@ -1321,6 +1434,9 @@ func (s *Server) deleteEdgePool(c *gin.Context) {
 				return err
 			}
 			if _, err := tx.EdgeCandidate.Delete().Where(edgecandidate.PoolIDEQ(id)).Exec(lockCtx); err != nil {
+				return err
+			}
+			if _, err := tx.Resource.Delete().Where(resource.KindEQ(edgePoolEffectiveDigestKind), resource.KeyEQ(itoa(id))).Exec(lockCtx); err != nil {
 				return err
 			}
 			return tx.EdgePool.DeleteOneID(id).Exec(lockCtx)

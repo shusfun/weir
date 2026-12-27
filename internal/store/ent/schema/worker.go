@@ -59,6 +59,8 @@ func (WorkerTask) Indexes() []ent.Index {
 		index.Fields("status", "created_at").StorageKey("worker_tasks_dispatch"),
 		index.Fields("gate_id", "status").StorageKey("worker_tasks_gate"),
 		index.Fields("legacy_id").StorageKey("worker_tasks_legacy"),
+		index.Fields("deadline", "id").StorageKey("worker_tasks_deadline"),
+		index.Fields("created_at", "id").StorageKey("worker_tasks_created"),
 	}
 }
 
@@ -81,7 +83,10 @@ func (WorkerActivity) Fields() []ent.Field {
 }
 
 func (WorkerActivity) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("task_id", "at").StorageKey("worker_activity_task")}
+	return []ent.Index{
+		index.Fields("task_id", "at").StorageKey("worker_activity_task"),
+		index.Fields("at", "id").StorageKey("worker_activity_at"),
+	}
 }
 
 // WorkerCapability 缓存 Gate 最近一次通过校验的能力文档，主键是 gate_id。

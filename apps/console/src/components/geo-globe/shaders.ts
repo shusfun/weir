@@ -1,6 +1,6 @@
 // 3D 地球自定义 GLSL 着色器集合（无 React 依赖）。
-// 地表为风格化配色：NASA 贴图只作海陆掩码与夜面城市灯光来源；主光固定在相机左上方，真实昼夜只作淡阴影。
-// 支持可选的 OONI 国家封锁率等距柱状叠加纹理（缺失区域透明，不着色成 0）。
+// 地表为程序化矢量等距柱状纹理（海面 + 经纬网 + 陆地 + 国界），叠加可选 OONI 国家异常率纹理；
+// 节点采用贴面 SDF 同心双环（内实心圆 + 外同心环），屏幕空间亚像素抗锯齿。
 
 export const EARTH_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
@@ -17,22 +17,13 @@ export const EARTH_VERTEX_SHADER = /* glsl */ `
 `;
 
 export const EARTH_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uDayMap;
-  uniform sampler2D uNightMap;
+  uniform sampler2D uMapTex;
   uniform sampler2D uOoniMap;
-  uniform vec3 uSunDir;
-  uniform vec3 uKeyDir;         // 相机相对的固定主光（左上方），保证任何时刻打开都有完整立体感
-  uniform vec3 uOceanDeep;
-  uniform vec3 uOceanLift;
-  uniform vec3 uLandFill;
+  uniform vec3 uKeyDir;
   uniform vec3 uRimColor;
-  uniform vec3 uCityColor;
-  uniform float uRimMix;
-  uniform float uNightShade;    // 真实夜面压暗强度
-  uniform float uNightBoost;    // 夜面城市灯光强度（亮色主题为 0）
-  uniform float uHasTextures;
+  uniform float uRimOpacity;
+  uniform float uShadeStrength;
   uniform float uHasOoni;
-  uniform float uDayNight;      // 1.0 叠加真实昼夜，0.0 关闭
 
   varying vec2 vUv;
   varying vec3 vNormalWorld;
@@ -42,170 +33,142 @@ export const EARTH_FRAGMENT_SHADER = /* glsl */ `
     vec3 N = normalize(vNormalWorld);
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 K = normalize(uKeyDir);
-    float ndv = clamp(dot(N, V), 0.0, 1.0);
-    float shade = pow(clamp(dot(N, K) * 0.5 + 0.5, 0.0, 1.0), 1.35);
 
-    // 贴图只用作海陆掩码与城市灯光来源，地表本身走风格化配色
-    float landMask = 0.0;
-    vec3 nightTex = vec3(0.0);
-    if (uHasTextures > 0.5) {
-      vec3 dayTex = texture2D(uDayMap, vUv).rgb;
-      float blueExcess = dayTex.b - max(dayTex.r, dayTex.g) * 0.82;
-      landMask = 1.0 - smoothstep(0.015, 0.14, blueExcess);
-      nightTex = texture2D(uNightMap, vUv).rgb;
-    }
+    vec3 color = texture2D(uMapTex, vUv).rgb;
 
-    vec3 ocean = mix(uOceanDeep, uOceanLift, shade);
-    vec3 land = mix(uOceanDeep, uLandFill, 0.3 + 0.7 * shade);
-    vec3 color = mix(ocean, land, landMask);
-
-    vec3 H = normalize(K + V);
-    color += uRimColor * pow(max(dot(N, H), 0.0), 28.0) * 0.12 * (1.0 - landMask);
-
-    if (uDayNight > 0.5) {
-      float ndl = dot(N, normalize(uSunDir));
-      float night = 1.0 - smoothstep(-0.16, 0.22, ndl);
-      color *= 1.0 - night * uNightShade;
-      float city = smoothstep(0.1, 0.62, dot(nightTex, vec3(0.35, 0.52, 0.13))) * landMask;
-      color += uCityColor * city * night * uNightBoost;
-    }
-
-    float rim = pow(1.0 - ndv, 3.2);
-    color = mix(color, uRimColor, rim * uRimMix);
+    // 极克制的立体明暗：保持高对比矢量色阶不发灰
+    float shade = clamp(dot(N, K) * 0.5 + 0.5, 0.0, 1.0);
+    color *= mix(1.0 - uShadeStrength, 1.0, smoothstep(0.0, 1.0, shade));
 
     // OONI 国家封锁率着色叠加（透明像素保留原地表，缺失不着色成 0）
     if (uHasOoni > 0.5) {
       vec4 ooni = texture2D(uOoniMap, vUv);
       if (ooni.a > 0.01) {
-        color = mix(color, ooni.rgb, clamp(ooni.a * 0.66, 0.0, 0.78));
+        color = mix(color, ooni.rgb, clamp(ooni.a * 0.68, 0.0, 0.8));
       }
     }
+
+    // 球边极细冷色轮廓（无厚重雾化大气光晕）
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float rim = smoothstep(0.18, 0.02, ndv);
+    color = mix(color, uRimColor, rim * uRimOpacity);
 
     gl_FragColor = vec4(color, 1.0);
     #include <colorspace_fragment>
   }
 `;
 
-export const LAND_DOT_VERTEX_SHADER = /* glsl */ `
-  uniform float uSize;
-  uniform float uPixelRatio;
-  uniform vec3 uKeyDir;
-  varying float vFacing;
-  varying float vKey;
+// 贴面同心双环节点：1 个 InstancedMesh 绘制全部客户端簇 / VPS 锚点 / 出口节点。
+// aGeom: (innerRadius, ringOuterRadius, ringWidth, borderWidth)，单位为 quad 半宽 [0..1]
+// aFlags: (dimFactor, nodeType)，nodeType: 0 = 普通实心圆+可选外环, 1 = VPS 锚点(高饱和强调色+反色细边), 2 = 未知状态(空心圆)
+export const NODE_RING_VERTEX_SHADER = /* glsl */ `
+  attribute vec4 aGeom;
+  attribute vec2 aFlags;
+  attribute vec3 aFillColor;
+  attribute vec3 aRingColor;
 
-  void main() {
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vec3 n = normalize(worldPos.xyz);
-    vFacing = dot(n, normalize(cameraPosition));
-    vKey = clamp(dot(n, normalize(uKeyDir)) * 0.5 + 0.5, 0.0, 1.0);
-    vec4 mvPos = viewMatrix * worldPos;
-    gl_PointSize = uSize * uPixelRatio * (10.0 / max(1.0, -mvPos.z));
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-export const LAND_DOT_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying float vFacing;
-  varying float vKey;
-
-  void main() {
-    vec2 c = gl_PointCoord - vec2(0.5);
-    float d = length(c);
-    if (d > 0.5) discard;
-    // 越靠近球缘越淡，背光侧略暗，点阵自带体积感
-    float alpha = smoothstep(0.5, 0.26, d) * uOpacity * smoothstep(0.0, 0.32, vFacing) * (0.42 + 0.58 * vKey);
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(uColor, alpha);
-    #include <colorspace_fragment>
-  }
-`;
-
-export const ATMOSPHERE_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vNormalWorld;
+  varying vec2 vLocal;
+  varying vec3 vFillColor;
+  varying vec3 vRingColor;
+  varying vec4 vGeom;
+  varying vec2 vFlags;
   varying vec3 vWorldPos;
 
   void main() {
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vLocal = position.xz;
+    vFillColor = aFillColor;
+    vRingColor = aRingColor;
+    vGeom = aGeom;
+    vFlags = aFlags;
+
+    vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
     vWorldPos = worldPos.xyz;
-    vNormalWorld = normalize(mat3(modelMatrix) * normal);
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
 `;
 
-export const ATMOSPHERE_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uColor;
-  uniform vec3 uSunDir;
-  uniform float uIntensity;
-  uniform float uPower;
-  uniform float uSunBias; // 1.0 太阳面增强，0.0 均匀轮廓
-  uniform float uEdge;    // 地球轮廓在壳面上对应的 rim 值：辉光在这里最亮，向壳外缘衰减到 0，不留硬边
+export const NODE_RING_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uBackdropColor;
+  uniform vec3 uAnchorEdgeColor;
 
-  varying vec3 vNormalWorld;
+  varying vec2 vLocal;
+  varying vec3 vFillColor;
+  varying vec3 vRingColor;
+  varying vec4 vGeom;
+  varying vec2 vFlags;
   varying vec3 vWorldPos;
 
   void main() {
-    vec3 N = normalize(vNormalWorld);
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    float rim = max(0.0, dot(-N, V));
-    float glow = pow(smoothstep(0.0, uEdge, rim), uPower) * (1.0 - smoothstep(uEdge, uEdge * 2.4, rim) * 0.85);
-    float sunFactor = mix(1.0, 0.42 + 0.68 * smoothstep(-0.4, 0.85, dot(N, normalize(uSunDir))), uSunBias);
-    float alpha = clamp(glow * uIntensity * sunFactor, 0.0, 0.92);
-    gl_FragColor = vec4(uColor * alpha * 1.4, alpha);
-    #include <colorspace_fragment>
-  }
-`;
+    float facing = dot(normalize(vWorldPos), normalize(cameraPosition));
+    float limbFade = smoothstep(0.06, 0.28, facing);
+    if (limbFade < 0.01) discard;
 
-export const LIGHT_HALO_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uIntensity;
-  uniform float uPower;
-  uniform float uEdge;
+    float d = length(vLocal);
+    if (d > 1.0) discard;
 
-  varying vec3 vNormalWorld;
-  varying vec3 vWorldPos;
+    float innerR = vGeom.x;
+    float outerR = vGeom.y;
+    float ringW = vGeom.z;
+    float borderW = vGeom.w;
+    float dim = vFlags.x;
+    float nodeType = vFlags.y;
 
-  void main() {
-    vec3 N = normalize(vNormalWorld);
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    float rim = max(0.0, dot(-N, V));
-    // 贴着地球轮廓的一圈柔和蓝晕，向外平滑衰减，不留硬边
-    float alpha = pow(smoothstep(0.0, uEdge, rim), uPower) * uIntensity;
-    gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 0.24));
-    #include <colorspace_fragment>
-  }
-`;
+    float aa = max(0.014, fwidth(d) * 1.1);
 
-export const STARFIELD_VERTEX_SHADER = /* glsl */ `
-  attribute float aSize;
-  attribute float aPhase;
-  uniform float uTime;
-  uniform float uDrift;
-  uniform float uPixelRatio;
+    vec3 outCol = vec3(0.0);
+    float outAlpha = 0.0;
 
-  varying float vTwinkle;
+    // 外同心环（承载 / 中转 / VPS 外环）
+    if (outerR > innerR + aa && ringW > 0.001) {
+      float ringIn = outerR - ringW;
+      float ringMask = smoothstep(ringIn - aa, ringIn + aa, d) * (1.0 - smoothstep(outerR - aa, outerR + aa, d));
+      // 环内外轻分隔，保持重叠区域可读
+      float gapOuter = outerR + borderW * 0.65;
+      float gapIn = max(0.0, ringIn - borderW * 0.65);
+      float ringGap = smoothstep(gapIn - aa, gapIn + aa, d) * (1.0 - smoothstep(gapOuter - aa, gapOuter + aa, d));
+      if (ringGap > 0.01) {
+        float gapA = ringGap * (nodeType > 0.5 && nodeType < 1.5 ? 0.52 : 0.28);
+        outCol = uBackdropColor;
+        outAlpha = gapA;
+      }
+      if (ringMask > 0.01) {
+        float rAlpha = ringMask * (nodeType > 0.5 && nodeType < 1.5 ? 0.96 : 0.88);
+        outCol = mix(outCol, vRingColor, ringMask);
+        outAlpha = max(outAlpha, rAlpha);
+      }
+    }
 
-  void main() {
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    float tw = 0.72 + 0.28 * sin(uTime * 0.9 + aPhase);
-    vTwinkle = mix(0.85, tw, uDrift);
-    gl_PointSize = aSize * uPixelRatio * (18.0 / max(4.0, -mvPos.z));
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
+    // 内圆（未知状态画空心环，不冒充健康实心）
+    float isAnchor = nodeType > 0.5 && nodeType < 1.5 ? 1.0 : 0.0;
+    float isUnknown = nodeType > 1.5 ? 1.0 : 0.0;
+    float discEdgeR = innerR + borderW * (isAnchor > 0.5 ? 1.1 : 0.72);
+    float edgeMask = 1.0 - smoothstep(discEdgeR - aa, discEdgeR + aa, d);
+    float innerMask = 1.0 - smoothstep(innerR - aa, innerR + aa, d);
 
-export const STARFIELD_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying float vTwinkle;
+    if (edgeMask > 0.01 && isUnknown < 0.5) {
+      vec3 edgeCol = isAnchor > 0.5 ? uAnchorEdgeColor : uBackdropColor;
+      float edgeA = edgeMask * (isAnchor > 0.5 ? 0.92 : 0.42);
+      outCol = mix(outCol, edgeCol, edgeMask * (1.0 - innerMask));
+      outAlpha = max(outAlpha, edgeA);
+    }
 
-  void main() {
-    vec2 c = gl_PointCoord - vec2(0.5);
-    float d = length(c);
-    if (d > 0.5) discard;
-    float alpha = smoothstep(0.5, 0.08, d) * vTwinkle * uOpacity;
-    gl_FragColor = vec4(uColor, alpha);
+    if (innerMask > 0.01) {
+      if (isUnknown > 0.5) {
+        float strokeW = max(0.14, innerR * 0.44);
+        float stroke = smoothstep(innerR - strokeW - aa, innerR - strokeW + aa, d) * innerMask;
+        float fillA = innerMask * 0.16;
+        outCol = mix(outCol, uBackdropColor, fillA);
+        outCol = mix(outCol, vFillColor, stroke);
+        outAlpha = max(outAlpha, max(fillA, stroke));
+      } else {
+        outCol = mix(outCol, vFillColor, innerMask);
+        outAlpha = max(outAlpha, innerMask * (isAnchor > 0.5 ? 1.0 : 0.95));
+      }
+    }
+
+    outAlpha *= limbFade * dim;
+    if (outAlpha < 0.015) discard;
+    gl_FragColor = vec4(outCol, clamp(outAlpha, 0.0, 1.0));
     #include <colorspace_fragment>
   }
 `;
@@ -235,8 +198,8 @@ export const ARC_FRAGMENT_SHADER = /* glsl */ `
     vec3 camDir = normalize(cameraPosition);
     vec3 posDir = normalize(vWorldPos);
     float facing = dot(posDir, camDir);
-    // 背面弧线按与视线夹角淡出（与 FlightRoutes 背面 z < -0.05 淡出一致）
-    float backFade = smoothstep(0.2, 0.52, facing);
+    if (facing <= 0.12) discard;
+    float backFade = smoothstep(0.12, 0.42, facing);
     float alpha = vAlpha * uOpacity * backFade;
     if (alpha < 0.01) discard;
     gl_FragColor = vec4(vColor, alpha);
@@ -262,59 +225,21 @@ export const ARC_PARTICLE_VERTEX_SHADER = /* glsl */ `
 
 export const ARC_PARTICLE_FRAGMENT_SHADER = /* glsl */ `
   uniform float uOpacity;
-  uniform float uDark;
   varying vec3 vColor;
   varying vec3 vWorldPos;
 
   void main() {
     float facing = dot(normalize(vWorldPos), normalize(cameraPosition));
-    float backFade = smoothstep(0.2, 0.5, facing);
+    if (facing <= 0.12) discard;
+    float backFade = smoothstep(0.12, 0.42, facing);
     if (backFade < 0.01) discard;
     vec2 c = gl_PointCoord - vec2(0.5);
     float d = length(c);
     if (d > 0.5) discard;
     float core = exp(-d * d * 24.0);
     float halo = smoothstep(0.5, 0.0, d);
-    float intensity = uDark > 0.5 ? (core * 0.98 + halo * halo * 0.36) : (core * 0.88 + halo * 0.28);
-    float alpha = clamp(intensity * uOpacity * backFade, 0.0, 1.0);
-    vec3 outCol = uDark > 0.5 ? mix(vColor, vec3(1.0), core * 0.25) : vColor;
-    gl_FragColor = vec4(outCol, alpha);
-    #include <colorspace_fragment>
-  }
-`;
-
-export const GLOW_HALO_VERTEX_SHADER = /* glsl */ `
-  attribute float aSize;
-  uniform float uPixelRatio;
-  varying vec3 vColor;
-  varying vec3 vWorldPos;
-
-  void main() {
-    vColor = color;
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
-    vec4 mvPos = viewMatrix * worldPos;
-    gl_PointSize = aSize * uPixelRatio * (3.5 / max(1.2, -mvPos.z));
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-export const GLOW_HALO_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uOpacity;
-  varying vec3 vColor;
-  varying vec3 vWorldPos;
-
-  void main() {
-    float facing = dot(normalize(vWorldPos), normalize(cameraPosition));
-    float backFade = smoothstep(0.04, 0.3, facing);
-    if (backFade < 0.01) discard;
-    vec2 c = gl_PointCoord - vec2(0.5);
-    float d = length(c);
-    if (d > 0.5) discard;
-    float core = exp(-d * d * 18.0);
-    float halo = pow(clamp(1.0 - d * 2.0, 0.0, 1.0), 2.5);
-    float alpha = clamp((core * 0.52 + halo * 0.28) * uOpacity * backFade, 0.0, 0.72);
-    gl_FragColor = vec4(vColor * (1.0 + core * 0.22), alpha);
+    float alpha = clamp((core * 0.94 + halo * halo * 0.28) * uOpacity * backFade, 0.0, 1.0);
+    gl_FragColor = vec4(vColor, alpha);
     #include <colorspace_fragment>
   }
 `;

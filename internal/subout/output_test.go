@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shusfun/weir/internal/subrender"
 	"github.com/shusfun/weir/packages/contracts"
 	"gopkg.in/yaml.v3"
 )
@@ -21,7 +22,7 @@ func TestSubscriptionXHTTPAndGRPCSettings(t *testing.T) {
 	xhHeaders, _ := opt["headers"].(map[string]any)
 	if !ok || p["network"] != "xhttp" || p["tls"] != true || p["client-fingerprint"] != "chrome" ||
 		opt["host"] != "cdn.example.test" || opt["path"] != "/weir" || opt["mode"] != "stream-one" ||
-		xhHeaders["User-Agent"] != defaultBrowserUserAgent ||
+		xhHeaders["User-Agent"] != subrender.DefaultBrowserUserAgent ||
 		opt["x-padding-bytes"] != "100-1000" || opt["x-padding-obfs-mode"] != true ||
 		opt["x-padding-key"] != "pad_k" || opt["x-padding-header"] != "Referer" || opt["x-padding-placement"] != "queryInHeader" {
 		t.Fatalf("XHTTP options: %+v", p)
@@ -64,7 +65,7 @@ func TestSubscriptionXHTTPAndGRPCSettings(t *testing.T) {
 	if _, hasHost := wsHeaders["Host"]; hasHost {
 		t.Fatal("empty WS Host was emitted")
 	}
-	if wsHeaders["User-Agent"] != defaultBrowserUserAgent || p["client-fingerprint"] != "chrome" {
+	if wsHeaders["User-Agent"] != subrender.DefaultBrowserUserAgent || p["client-fingerprint"] != "chrome" {
 		t.Fatalf("WS default UA or fp missing: %+v", p)
 	}
 
@@ -109,7 +110,7 @@ func TestHTTPUpgradeCapabilityMatrixAndRendering(t *testing.T) {
 	}
 	wsOpts, ok := p["ws-opts"].(map[string]any)
 	headers, _ := wsOpts["headers"].(map[string]any)
-	if !ok || p["network"] != "ws" || wsOpts["v2ray-http-upgrade"] != true || wsOpts["path"] != "/w/1/c001/tag1" || headers["Host"] != "cdn.example.test" || headers["User-Agent"] != defaultBrowserUserAgent || p["client-fingerprint"] != "chrome" {
+	if !ok || p["network"] != "ws" || wsOpts["v2ray-http-upgrade"] != true || wsOpts["path"] != "/w/1/c001/tag1" || headers["Host"] != "cdn.example.test" || headers["User-Agent"] != subrender.DefaultBrowserUserAgent || p["client-fingerprint"] != "chrome" {
 		t.Fatalf("unexpected clash httpupgrade proxy: %+v", p)
 	}
 
@@ -129,7 +130,7 @@ func TestHTTPUpgradeCapabilityMatrixAndRendering(t *testing.T) {
 			found = true
 			tr, _ := ob["transport"].(map[string]any)
 			trHeaders, _ := tr["headers"].(map[string]any)
-			if tr["type"] != "httpupgrade" || tr["path"] != "/w/1/c001/tag1" || tr["host"] != "cdn.example.test" || trHeaders["User-Agent"] != defaultBrowserUserAgent {
+			if tr["type"] != "httpupgrade" || tr["path"] != "/w/1/c001/tag1" || tr["host"] != "cdn.example.test" || trHeaders["User-Agent"] != subrender.DefaultBrowserUserAgent {
 				t.Fatalf("unexpected singbox httpupgrade transport: %+v", tr)
 			}
 		}

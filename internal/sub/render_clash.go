@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	js "github.com/shusfun/weir/internal/sub/jscompat"
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // 移植自 functions/modules/subscription/template-renderers/render-clash.js
@@ -254,7 +255,7 @@ func RenderClashFromTemplateModel(modelVal any) (string, error) {
 		"mixed-port", 7890.0,
 		"allow-lan", false,
 		"bind-address", "127.0.0.1",
-		"ipv6", false,
+		"ipv6", subrender.DefaultDNSIPv6,
 		"mode", "rule",
 		"log-level", "info",
 		"external-controller", "127.0.0.1:9090",

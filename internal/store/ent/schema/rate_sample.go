@@ -26,5 +26,11 @@ func (RateSample) Fields() []ent.Field {
 }
 
 func (RateSample) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("user_id", "node_id", "chain_id", "at").Unique().StorageKey("ratesample_user_id_node_id_chain_id_at"), index.Fields("node_id", "at"), index.Fields("at")}
+	return []ent.Index{
+		index.Fields("user_id", "node_id", "chain_id", "at").Unique().StorageKey("ratesample_user_id_node_id_chain_id_at"),
+		index.Fields("user_id", "at"),
+		index.Fields("node_id", "at"),
+		index.Fields("chain_id", "at"),
+		index.Fields("at"),
+	}
 }

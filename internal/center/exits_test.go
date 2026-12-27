@@ -4,7 +4,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -70,10 +72,8 @@ func TestUserChainExitKinds(t *testing.T) {
 		t.Fatalf("probe = %v", ch["exit"])
 	}
 	post(map[string]any{"kind": "link", "link": ss2022Link}, 200)
-	// Xray 入口连不了 Hysteria2：保存前就说明原因，不建一个下发失败的链。
-	if w := user.do("POST", "/api/v1/me/chains", map[string]any{"name": "x", "entry_node_id": entry, "exit": map[string]any{"kind": "link", "link": "hysteria2://pw@203.0.113.21:443?sni=a.example.com#HY"}}, nil); w.Code != 422 || !strings.Contains(w.Body.String(), "exit_unsupported") {
-		t.Fatalf("hy2 on xray = %d %s", w.Code, w.Body.String())
-	}
+	// sing-box 入口原生支持 Hysteria2 出口。
+	post(map[string]any{"kind": "link", "link": "hysteria2://pw@203.0.113.21:443?sni=a.example.com#HY"}, 200)
 	if w := user.do("POST", "/api/v1/me/chains", map[string]any{"name": "x", "entry_node_id": entry, "exit": map[string]any{"kind": "link", "link": "https://sub.example.com/link/abc?sub=1"}}, nil); w.Code != 422 || !strings.Contains(w.Body.String(), "订阅地址") {
 		t.Fatalf("subscription url = %d %s", w.Code, w.Body.String())
 	}
@@ -97,6 +97,14 @@ func TestUserChainExitKinds(t *testing.T) {
 	}
 	if o := byKind["shadowsocks"]; o.Address != "203.0.113.20" || o.Username != "2022-blake3-aes-128-gcm" {
 		t.Fatalf("link exit = %+v", o)
+	}
+	// Xray 入口（xhttp）连不了 Hysteria2：保存前就说明原因，不建一个下发失败的链。
+	// 放在 config(0) 断言之后，避免同 Gate 未声明 outbound_bridges 能力时 hy2 出口与新加的 xray 节点触发跨内核桥接检查。
+	cert := s.Store.Ent.Certificate.Create().SetName("xhttp cert").SetDomain("xhttp.example.test").SetSource(certificate.SourceUpload).SetCertPem("").SetKeyPem("").SetNotAfter(time.Now().Add(time.Hour)).SaveX(t.Context())
+	xn := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gid, "preset": "vless-xhttp-tls", "cert_id": cert.ID, "skip_probe": true}, 200)
+	xrayEntry := int(xn["id"].(float64))
+	if w := user.do("POST", "/api/v1/me/chains", map[string]any{"name": "x", "entry_node_id": xrayEntry, "exit": map[string]any{"kind": "link", "link": "hysteria2://pw@203.0.113.21:443?sni=a.example.com#HY"}}, nil); w.Code != 422 || !strings.Contains(w.Body.String(), "exit_unsupported") {
+		t.Fatalf("hy2 on xray = %d %s", w.Code, w.Body.String())
 	}
 }
 

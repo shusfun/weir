@@ -30,6 +30,7 @@ type Sampler struct {
 	prevTotal, prevBusy, prevSteal uint64
 	prevAt                         time.Time
 	prevRxBytes, prevTxBytes       uint64
+	prevPhysicalIface              string
 	hasPrevNet                     bool
 	prevNetAt                      time.Time
 	processes                      map[string]counter
@@ -152,40 +153,25 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 			}
 		}
 	}
-	if b, err := read("net/dev"); err == nil {
-		var rx, tx uint64
-		valid := true
-		for _, line := range strings.Split(string(b), "\n") {
-			name, rest, ok := strings.Cut(line, ":")
-			if !ok || strings.TrimSpace(name) == "lo" {
-				continue
-			}
-			f := strings.Fields(rest)
-			if len(f) < 9 {
-				valid = false
-				break
-			}
-			r, e1 := strconv.ParseUint(f[0], 10, 64)
-			t, e2 := strconv.ParseUint(f[8], 10, 64)
-			if e1 != nil || e2 != nil {
-				valid = false
-				break
-			}
-			rx += r
-			tx += t
+	if res, ok := ReadNetCounters(read); ok {
+		rx, tx := res.RxBytes, res.TxBytes
+		h.NetRxBytes, h.NetTxBytes = ptr(rx), ptr(tx)
+		h.PhysicalIface = res.PhysicalIface
+		if len(res.ExcludedVirtualIfaces) > 0 {
+			h.ExcludedVirtualIfaces = res.ExcludedVirtualIfaces
 		}
-		if valid {
-			h.NetRxBytes, h.NetTxBytes = ptr(rx), ptr(tx)
-			netInterval := now.Sub(s.prevNetAt)
-			if s.hasPrevNet && !s.prevNetAt.IsZero() && netInterval > 0 && netInterval <= 5*time.Minute && rx >= s.prevRxBytes && tx >= s.prevTxBytes {
-				secs := netInterval.Seconds()
-				h.NetRxBps = ptr(float64(rx-s.prevRxBytes) / secs)
-				h.NetTxBps = ptr(float64(tx-s.prevTxBytes) / secs)
-			}
-			s.prevRxBytes, s.prevTxBytes, s.prevNetAt, s.hasPrevNet = rx, tx, now, true
-		} else {
-			s.hasPrevNet = false
+		netInterval := now.Sub(s.prevNetAt)
+		// Do not diff counters across different physical interfaces to avoid fake rate spikes.
+		sameIface := s.prevPhysicalIface == res.PhysicalIface
+		if sameIface && s.hasPrevNet && !s.prevNetAt.IsZero() && netInterval > 0 && netInterval <= 5*time.Minute && rx >= s.prevRxBytes && tx >= s.prevTxBytes {
+			secs := netInterval.Seconds()
+			h.NetRxBps = ptr(float64(rx-s.prevRxBytes) / secs)
+			h.NetTxBps = ptr(float64(tx-s.prevTxBytes) / secs)
 		}
+		s.prevRxBytes, s.prevTxBytes, s.prevNetAt, s.prevPhysicalIface, s.hasPrevNet = rx, tx, now, res.PhysicalIface, true
+	} else {
+		s.hasPrevNet = false
+		s.prevPhysicalIface = ""
 	}
 	h.TCPConns, h.UDPConns = readSockstat(root)
 	h.DiskTotal, h.DiskUsed = diskUsage(disk)

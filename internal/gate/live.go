@@ -74,14 +74,14 @@ func (a *Agent) liveOnce(ctx context.Context) error {
 	now := time.Now().UTC()
 	rep := contracts.LiveReport{At: now}
 	rep.NetRx, rep.NetTx = netCounters()
-	rep.Users, rep.Outbounds = readLiveCounters(ctx, cfg, kernelconf.OutboundNames(cfg))
+	rep.Users, rep.Outbounds = readLiveCountersWith(ctx, cfg, kernelconf.OutboundNames(cfg), a.getStatsClient)
 	if !a.isScout() {
 		geoDB := a.ensureGeoDB()
 		if _, ok := cfg.Observers["sing-box"]; ok {
 			a.collectSingboxClientGeo(ctx, cfg, now)
 		}
 		if cfg.Ports.XrayStats > 0 {
-			cov := a.xrayGeo.collect(ctx, cfg, pid, geoDB, a.clientGeoLive, a.clientGeoBatch, true, now)
+			cov := a.xrayGeo.collect(ctx, cfg, pid, geoDB, a.clientGeoLive, a.clientGeoBatch, true, now, a.getStatsClient)
 			if len(cov) > 0 {
 				a.setClientGeoCoverage(cov)
 			}
@@ -121,6 +121,10 @@ func (a *Agent) liveOnce(ctx context.Context) error {
 // readLiveCounters 读取两个内核的按凭据与按出口累计；出口换算成 GateConfig 的标签（names），两个内核的同名出口相加。
 // 某个内核读不到时它的计数缺席，中心据此显示「未知」而不是 0。
 func readLiveCounters(ctx context.Context, cfg contracts.GateConfig, names map[string]string) (users, outbounds []contracts.MeterSample) {
+	return readLiveCountersWith(ctx, cfg, names, xray.NewGRPCStatsClientWithEngineAndService)
+}
+
+func readLiveCountersWith(ctx context.Context, cfg contracts.GateConfig, names map[string]string, getClient statsClientFactory) (users, outbounds []contracts.MeterSample) {
 	outs := map[string]*contracts.MeterSample{}
 	defer func() {
 		for _, o := range outs {
@@ -135,12 +139,11 @@ func readLiveCounters(ctx context.Context, cfg contracts.GateConfig, names map[s
 		if _, used := cfg.Kernels[name]; !used || port == 0 {
 			continue
 		}
-		client, err := xray.NewGRPCStatsClientWithEngineAndService(ctx, fmt.Sprintf("127.0.0.1:%d", port), spec[0], spec[1])
+		client, err := getClient(ctx, fmt.Sprintf("127.0.0.1:%d", port), spec[0], spec[1])
 		if err != nil {
 			continue
 		}
 		stats, err := client.QueryTrafficStats(ctx)
-		client.Close()
 		if err != nil {
 			continue
 		}

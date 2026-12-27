@@ -6,10 +6,25 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/packages/contracts"
 )
+
+// UoTInboundIDBase and UoTInboundTagPrefix match the synthetic sing-box UoT receiver
+// inbounds compiled by internal/center/uot.go (uotInboundBase = 1 << 42, tags
+// "weir-uot-%d-%d" and "weir-uot-probe-%d-%d").
+const (
+	UoTInboundIDBase    int64 = 1 << 42
+	UoTInboundTagPrefix       = "weir-uot-"
+)
+
+// IsSyntheticUoTInbound reports whether an inbound ID or tag belongs to a synthetic
+// UoT receiver inbound rather than a managed Node.
+func IsSyntheticUoTInbound(id int64, tag string) bool {
+	return id >= UoTInboundIDBase || strings.HasPrefix(tag, UoTInboundTagPrefix)
+}
 
 // NativeInboundNames shares the exact tags used by the selected server templates.
 func NativeInboundNames(cfg contracts.GateConfig, engine string) map[string]int64 {
@@ -23,6 +38,9 @@ func NativeInboundNames(cfg contracts.GateConfig, engine string) map[string]int6
 			continue
 		}
 		tag := statsTag(in)
+		if IsSyntheticUoTInbound(in.ID, in.Remark) || IsSyntheticUoTInbound(in.ID, tag) {
+			continue
+		}
 		result[tag] = in.ID
 		if in.Protocol == "shadowtls" {
 			result[tag+"-ss"] = in.ID

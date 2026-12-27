@@ -134,7 +134,7 @@ func (s *Server) accountPolicyRoutes(admin *gin.RouterGroup) {
 
 var accountPolicyCaps = []Capability{
 	{Name: "get_account_policy", Title: "账户验证码与发信策略", Kind: "read", Purpose: "读取内置、外部、站点三层策略、来源和版本。不返回邮箱、IP 或验证码。", read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) { return s.accountPolicy(ctx) }},
-	{Name: "account.policy.update", Title: "修改账户验证码与发信策略", Kind: "draft", Risk: "danger", Last: true, Purpose: "校验有界配置并提交完整差异。放宽和回滚均需管理员确认，不可自动生效。", Params: []Param{{Key: "text", Label: "策略文件（JSON）", Kind: "text", Required: true}},
+	{Name: "account.policy.update", Title: "修改账户验证码与发信策略", Kind: "draft", Risk: "danger", Last: true, Sources: []string{"dsh", "observation"}, Purpose: "校验有界配置并提交完整差异。放宽和回滚均需管理员确认，不可自动生效。", Params: []Param{{Key: "text", Label: "策略文件（JSON）", Kind: "text", Required: true}},
 		plan: func(ctx context.Context, s *Server, p *planCtx, st *DraftStep) error {
 			before, err := s.accountPolicy(ctx)
 			if err != nil {

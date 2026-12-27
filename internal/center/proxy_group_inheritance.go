@@ -90,14 +90,118 @@ func (s *Server) refreshGroupInheritance(ctx context.Context, uid int) (account 
 	return account, err
 }
 
+func (s *Server) globalOwner(ctx context.Context) (*ent.User, error) {
+	return s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).Order(ent.Asc(user.FieldCreatedAt, user.FieldID)).First(ctx)
+}
+
+func isGlobalFollower(u *ent.User) bool {
+	if u.Role != user.RoleUser {
+		return false
+	}
+	if !u.AllNodes && len(u.NodeIds) == 0 {
+		return false
+	}
+	return !loadPolicy(u).OverrideGlobal
+}
+
+// computeProxyModes 基于单次用户列表查询同时算出全局所有者、跟随者数量与每个用户的模式。
+func computeProxyModes(items []*ent.User) (ownerID int, followers int, modes map[int]string) {
+	var owner *ent.User
+	for _, u := range items {
+		if u.Role != user.RoleAdmin {
+			continue
+		}
+		if owner == nil || u.CreatedAt.Before(owner.CreatedAt) || (u.CreatedAt.Equal(owner.CreatedAt) && u.ID < owner.ID) {
+			owner = u
+		}
+	}
+	if owner != nil {
+		ownerID = owner.ID
+	}
+	modes = make(map[int]string, len(items))
+	for _, u := range items {
+		switch {
+		case owner != nil && u.ID == owner.ID:
+			modes[u.ID] = contracts.ProxyModeGlobalOwner
+		case u.Role == user.RoleAdmin:
+			modes[u.ID] = contracts.ProxyModeCustom
+		case loadPolicy(u).OverrideGlobal:
+			modes[u.ID] = contracts.ProxyModeCustom
+		default:
+			modes[u.ID] = contracts.ProxyModeInherit
+			if isGlobalFollower(u) {
+				followers++
+			}
+		}
+	}
+	return ownerID, followers, modes
+}
+
+// refreshGlobalFollowers 在全局所有者修改共享直连清单后同步所有跟随用户；单用户失败只记录告警，不影响已提交的所有者变更。
+// 调用方不应持有任何用户的 proxy-policy 锁，以免与并发请求产生锁顺序冲突。
+func (s *Server) refreshGlobalFollowers(ctx context.Context, ownerID int) {
+	owner, err := s.globalOwner(ctx)
+	if err != nil {
+		if !ent.IsNotFound(err) {
+			slog.WarnContext(ctx, "refresh global followers skipped: owner lookup failed", "trace", taskTrace(ctx), "owner_id", ownerID, "error", err)
+		}
+		return
+	}
+	if owner.ID != ownerID {
+		return
+	}
+	users, err := s.Store.Ent.User.Query().
+		Where(user.RoleEQ(user.RoleUser)).
+		Select(user.FieldID, user.FieldRole, user.FieldAllNodes, user.FieldNodeIds, user.FieldProxyPolicy).
+		Order(ent.Asc(user.FieldID)).
+		All(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "refresh global followers skipped: list users failed", "trace", taskTrace(ctx), "owner_id", ownerID, "error", err)
+		return
+	}
+	syncCtx := WithRevisionCause(ctx, "proxy.group", ownerID)
+	for _, u := range users {
+		if syncCtx.Err() != nil {
+			slog.WarnContext(syncCtx, "refresh global followers stopped: context canceled", "trace", taskTrace(syncCtx), "owner_id", ownerID, "error", syncCtx.Err())
+			return
+		}
+		pol := loadPolicy(u)
+		if pol.OverrideGlobal {
+			continue
+		}
+		hasInherited := len(pol.GroupInheritance) > 0 || slices.ContainsFunc(pol.Custom.Entries, func(e contracts.CustomEntry) bool { return e.Inherited != nil })
+		if !u.AllNodes && len(u.NodeIds) == 0 && !hasInherited {
+			continue
+		}
+		if _, err := s.refreshGroupInheritance(syncCtx, u.ID); err != nil {
+			slog.WarnContext(syncCtx, "refresh global follower failed", "trace", taskTrace(syncCtx), "owner_id", ownerID, "user_id", u.ID, "error", err)
+		}
+	}
+}
+
 func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.User, persist bool) (out *ent.User, err error) {
 	policy := loadPolicy(account)
-	if account.Role != user.RoleUser || !account.AllNodes && len(account.NodeIds) == 0 && len(policy.GroupInheritance) == 0 {
+	hasInheritedEntries := slices.ContainsFunc(policy.Custom.Entries, func(e contracts.CustomEntry) bool { return e.Inherited != nil })
+	if account.Role != user.RoleUser || policy.OverrideGlobal || (!account.AllNodes && len(account.NodeIds) == 0 && len(policy.GroupInheritance) == 0 && !hasInheritedEntries) {
 		return account, nil
 	}
-	sourceVersions, err := s.activeGroupVersions(ctx, account)
-	if err != nil {
-		return nil, err
+	var owner *ent.User
+	var sourceVersions []*ent.ProxyGroupVersion
+	var sharedDirect []contracts.CustomEntry
+	if account.AllNodes || len(account.NodeIds) > 0 {
+		owner, err = s.globalOwner(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sourceVersions, err = s.activeGroupVersionsFor(ctx, owner.ID, account)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range loadPolicy(owner).Custom.Entries {
+			if e.Enabled && e.Target == "direct" {
+				sharedDirect = append(sharedDirect, e)
+			}
+		}
 	}
 	before := slices.Clone(policy.Groups)
 	beforeEntries := slices.Clone(policy.Custom.Entries)
@@ -211,6 +315,25 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 			Inherited: &contracts.InheritedRuleRef{OwnerID: c.ownerID, GroupID: c.groupID},
 		})
 	}
+	// 共享直连条目排在分组继承规则之后，复用同一套去重、拒绝与上限约束。
+	if owner != nil {
+		for _, e := range sharedDirect {
+			rk := customRule{e.Kind, e.Value}
+			rejKey := contracts.RejectedInheritedRule{OwnerID: owner.ID, GroupID: 0, Kind: e.Kind, Value: e.Value}
+			if rejectedSet[rejKey] || seenRules[rk] || len(nextEntries) >= customMaxRules {
+				continue
+			}
+			seenRules[rk] = true
+			id := prevInheritedID[rejKey]
+			if id == "" {
+				id = "inh-" + digest(fmt.Sprintf("%d:0:%s:%s", owner.ID, e.Kind, e.Value))[:20]
+			}
+			nextEntries = append(nextEntries, contracts.CustomEntry{
+				ID: id, Kind: e.Kind, Value: e.Value, Target: "direct", Enabled: true, Bypass: e.Bypass,
+				Inherited: &contracts.InheritedRuleRef{OwnerID: owner.ID, GroupID: 0},
+			})
+		}
+	}
 
 	groupsSame := slices.EqualFunc(before, policy.Groups, sameProxyGroup)
 	entriesSame := slices.EqualFunc(beforeEntries, nextEntries, sameCustomEntry)
@@ -273,11 +396,15 @@ func (s *Server) activeGroupVersions(ctx context.Context, account *ent.User) ([]
 	if !account.AllNodes && len(account.NodeIds) == 0 {
 		return nil, nil
 	}
-	primary, err := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).Order(ent.Asc(user.FieldCreatedAt, user.FieldID)).First(ctx)
+	primary, err := s.globalOwner(ctx)
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.Store.Ent.ProxyGroupVersion.Query().Where(proxygroupversion.OwnerIDEQ(primary.ID), proxygroupversion.ValidUntilIsNil()).
+	return s.activeGroupVersionsFor(ctx, primary.ID, account)
+}
+
+func (s *Server) activeGroupVersionsFor(ctx context.Context, ownerID int, account *ent.User) ([]*ent.ProxyGroupVersion, error) {
+	versions, err := s.Store.Ent.ProxyGroupVersion.Query().Where(proxygroupversion.OwnerIDEQ(ownerID), proxygroupversion.ValidUntilIsNil()).
 		Order(ent.Asc(proxygroupversion.FieldGroupID)).All(ctx)
 	if err != nil || len(versions) == 0 {
 		return versions, err

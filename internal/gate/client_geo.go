@@ -147,7 +147,7 @@ func (a *clientGeoAggregator) Record(
 	colo string,
 	now time.Time,
 ) {
-	if nodeID <= 0 {
+	if nodeID <= 0 || kernelconf.IsSyntheticUoTInbound(nodeID, "") {
 		return
 	}
 	if !bytesKnown {
@@ -471,11 +471,11 @@ func (c *singboxGeoCollector) absorb(
 		}
 		inboundName := conn.inboundName("sing-box")
 		// ShadowTLS + SS2022 的回环内层入站跳过，避免双倍字节与 127.0.0.1 污染未知计数。
-		if strings.HasSuffix(inboundName, "-ss") {
+		if strings.HasSuffix(inboundName, "-ss") || kernelconf.IsSyntheticUoTInbound(0, inboundName) {
 			continue
 		}
 		nodeID := nativeNames[inboundName]
-		if nodeID <= 0 {
+		if nodeID <= 0 || kernelconf.IsSyntheticUoTInbound(nodeID, inboundName) {
 			continue
 		}
 		statsKey := ""
@@ -590,6 +590,7 @@ func (x *xrayGeoCollector) collect(
 	liveAgg, batchAgg *clientGeoAggregator,
 	live bool,
 	now time.Time,
+	getClient statsClientFactory,
 ) []contracts.ClientGeoCoverage {
 	port := cfg.Ports.XrayStats
 	if _, used := cfg.Kernels["xray"]; !used || port <= 0 {
@@ -611,7 +612,10 @@ func (x *xrayGeoCollector) collect(
 		defer x.mu.Unlock()
 		return append([]contracts.ClientGeoCoverage(nil), x.lastCoverage...)
 	}
-	client, err := xray.NewGRPCStatsClientWithEngineAndService(ctx, fmt.Sprintf("127.0.0.1:%d", port), "xray", "xray.app.stats.command.StatsService")
+	if getClient == nil {
+		getClient = xray.NewGRPCStatsClientWithEngineAndService
+	}
+	client, err := getClient(ctx, fmt.Sprintf("127.0.0.1:%d", port), "xray", "xray.app.stats.command.StatsService")
 	if err != nil {
 		return []contracts.ClientGeoCoverage{{
 			Source: contracts.ClientGeoSourceXray,
@@ -619,7 +623,6 @@ func (x *xrayGeoCollector) collect(
 			Reason: "Xray stats 接口不可用",
 		}}
 	}
-	defer client.Close()
 
 	x.mu.Lock()
 	x.lastPoll = now
@@ -810,7 +813,7 @@ func (a *Agent) reportClientGeo(ctx context.Context) error {
 
 	now := time.Now().UTC()
 	if cfg.Ports.XrayStats > 0 {
-		cov := a.xrayGeo.collect(ctx, cfg, pid, a.ensureGeoDB(), a.clientGeoLive, a.clientGeoBatch, false, now)
+		cov := a.xrayGeo.collect(ctx, cfg, pid, a.ensureGeoDB(), a.clientGeoLive, a.clientGeoBatch, false, now, a.getStatsClient)
 		if len(cov) > 0 {
 			a.setClientGeoCoverage(cov)
 		}

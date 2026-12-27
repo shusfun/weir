@@ -9,6 +9,7 @@ import (
 
 	"github.com/shusfun/weir/internal/sub"
 	js "github.com/shusfun/weir/internal/sub/jscompat"
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // ErrGroupNotFound 表示订阅组在当前模板下不存在该分组或该分组无可用节点。
@@ -307,7 +308,7 @@ func renderShadowrocket(nodeList string, o RenderOptions, t Template) ([]byte, e
 	b.WriteString("bypass-system = true\n")
 	b.WriteString("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, localhost, *.local, captive.apple.com\n")
 	b.WriteString("bypass-tun = 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10\n")
-	b.WriteString("dns-server = 223.5.5.5, 119.29.29.29\n")
+	b.WriteString("dns-server = " + strings.Join(subrender.DomesticPlainDNS(), ", ") + "\n")
 	b.WriteString("ipv6 = true\n")
 	b.WriteString("proxy-test-url = " + defaultShadowrocketTestURL + "\n")
 	b.WriteString("test-timeout = 5\n")

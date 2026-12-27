@@ -2,7 +2,8 @@
 // 统一使用 objectHref / ObjectLink 跳转对象真实归宿页；观测缺失一律显示「未知」。
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, OverlayBody, Sparkline } from "@weir/ui";
 import { useNavigate } from "react-router-dom";
-import { liveReasonText, placeText, rateText, type LiveStore, type Series } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import { liveReasonText, placeText, type LiveStore, type Series } from "../lib/linkmap";
 import { bytes, date } from "../lib/models";
 import { objectHref } from "../lib/objects";
 import { formatAddr, formatDisplayIP, maskSensitiveText, usePrivacy } from "../lib/privacy";
@@ -32,7 +33,7 @@ function LiveRateBlock({ series, rate, reason }: { series?: Series; rate: number
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-[var(--weir-gap-9)]">
       <strong className="font-[family-name:var(--weir-mono)] leading-[var(--weir-leading-body)] tabular-nums">
-        {rate === null ? "未知" : rateText(rate)}
+        {rate === null ? "未知" : formatByteRate(rate)}
       </strong>
       {rate === null && reason && <small className="text-[var(--weir-warn-ink)]">{reason}</small>}
       {series && series.v.length > 0 && (
@@ -209,7 +210,7 @@ export function RelationDetailDialog({
           <KvRow k="关联客户端">{relatedClients} 条</KvRow>
           {isRealtime && (
             <KvRow k="当前速率">
-              <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{node.rate === null ? "未知" : rateText(node.rate)}</strong>
+              <strong className="font-[family-name:var(--weir-mono)] tabular-nums">{node.rate === null ? "未知" : formatByteRate(node.rate)}</strong>
               {node.rate === null && node.staleReason && <small className="ml-2 text-[var(--weir-warn-ink)]">{node.staleReason}</small>}
             </KvRow>
           )}

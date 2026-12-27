@@ -14,7 +14,24 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/workerattempt"
 	"github.com/shusfun/weir/internal/store/ent/workercommunication"
 	"github.com/shusfun/weir/internal/store/ent/workertask"
+	"github.com/shusfun/weir/packages/contracts"
 )
+
+// readOnlyRetention bounds completed read-only/ephemeral tasks whose results are
+// only consumed by their one-shot waiter (or short-lived live push), avoiding
+// multi-day TOAST bloat in worker_tasks.
+const readOnlyRetention = time.Hour
+
+// readOnlyTaskKinds lists tasks that carry no lasting audit/diagnostic value
+// after completion: the relocatable read-only queries (contracts.Relocatable)
+// plus live.start. trace.read is excluded because diagnostics reads it back via
+// LatestSucceeded.
+var readOnlyTaskKinds = []string{
+	contracts.TaskReleaseQuery,
+	contracts.TaskSubscriptionFetch,
+	contracts.ActionSourceProbe,
+	contracts.ActionLiveStart,
+}
 
 // PruneObservations bounds worker history. Active work is never removed.
 // Each pass removes bounded batches so cleanup cannot monopolize the database.
@@ -30,9 +47,14 @@ func (q *Queue) PruneObservations(ctx context.Context, now time.Time, retention 
 		return errors.New("invalid worker maintenance batch")
 	}
 	cutoff := now.Add(-retention).UnixMilli()
+	shortCutoff := now.Add(-min(readOnlyRetention, retention)).UnixMilli()
 	return q.Lock.Do(ctx, "worker-retention", func(ctx context.Context) error {
 		return q.withTx(ctx, func(tx *ent.Tx) error {
 			if err := tx.WorkerTask.Update().Where(pruneOrphanLegacy(batch)).SetProjectionAfter(-1).Exec(ctx); err != nil {
+				return err
+			}
+			// 只读/临时任务先按更短保留期清理，避免大结果长期占住 TOAST。
+			if _, err := tx.WorkerTask.Delete().Where(pruneReadOnlyTasks(shortCutoff, batch)).Exec(ctx); err != nil {
 				return err
 			}
 			// 先按时间删除过期记录，再按条数上限删除最旧的记录，每步最多 batch 行。
@@ -89,6 +111,19 @@ func pruneCommunication(w window, batch int) predicate.WorkerCommunication {
 		keys := []string{r.C(workercommunication.FieldID), r.C(workercommunication.FieldGateID), r.C(workercommunication.FieldRoute)}
 		sub := w.limited(d.Select(keys...).From(r), keys[0], keys[1:]...).Limit(batch)
 		s.Where(tupleIn([]string{s.C(workercommunication.FieldID), s.C(workercommunication.FieldGateID), s.C(workercommunication.FieldRoute)}, sub))
+	}
+}
+
+// pruneReadOnlyTasks 只删除已结束、不再等待投影、且截止时间早于短保留阈值的只读/临时任务。
+func pruneReadOnlyTasks(cutoff int64, batch int) predicate.WorkerTask {
+	return func(s *entsql.Selector) {
+		d := entsql.Dialect(s.Dialect())
+		r := d.Table(workertask.Table).As("r")
+		sub := d.Select(r.C(workertask.FieldID)).From(r)
+		workertask.KindIn(readOnlyTaskKinds...)(sub)
+		workertask.StatusIn(terminalStatuses...)(sub)
+		workertask.Not(ProjectionPending())(sub)
+		s.Where(entsql.In(s.C(workertask.FieldID), window{cutoff: cutoff}.limited(sub, r.C(workertask.FieldDeadline), r.C(workertask.FieldID)).Limit(batch)))
 	}
 }
 

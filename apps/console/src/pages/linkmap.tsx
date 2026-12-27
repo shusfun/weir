@@ -28,7 +28,8 @@ import { buildRealtimeRelation, getLinkMapSearchPlaceholder, type RelationRange 
 import { RelationTable } from "../components/relation-table";
 import { field, useConsoleContext } from "../lib/console-context";
 import type { LinkMapDemoScenario } from "../lib/linkmap-demo";
-import { liveReasonText, rateText, useLinkMap, type LinkMap, type LiveStore, type MapClientPlace } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import { liveReasonText, useLinkMap, type LinkMap, type LiveStore, type MapClientPlace } from "../lib/linkmap";
 import { bytes } from "../lib/models";
 
 type LinkMapViewMode = "globe" | "map" | "graph" | "table";
@@ -384,7 +385,7 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
             aria-label="搜索关系"
           />
           <Button
-            size="sm"
+            size="xs"
             variant={activeOnly ? "secondary" : "outline"}
             aria-pressed={activeOnly}
             onClick={() => setActiveOnly((v) => !v)}
@@ -393,7 +394,7 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
           </Button>
         </div>
         {hasFilter && (
-          <Button size="sm" variant="ghost" onClick={resetFilters}>
+          <Button size="xs" variant="ghost" onClick={resetFilters}>
             重置筛选
           </Button>
         )}
@@ -525,8 +526,8 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
                         </span>
                         <span className="shrink-0 font-[family-name:var(--weir-mono)] text-fine tabular-nums text-[var(--weir-accent-text)]">
                           {cp.rate_split === "unsplit"
-                            ? formatSplitRate({ rate: null, rate_split: "unsplit" }, rateText, gRate)
-                            : rateText(cp.rate)}
+                            ? formatSplitRate({ rate: null, rate_split: "unsplit" }, formatByteRate, gRate)
+                            : formatByteRate(cp.rate)}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-2)]">
@@ -576,7 +577,7 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
           ? "管理员可见国家/城市与 ASN（国内另附运营商与省份），不显示客户端 IP；普通用户只看到本人设备所在城市与地区。"
           : "仅显示你的设备所在城市与线路状态，不显示 IP 与运营商。"}
         {m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ` IP 定位：${m.geo.error ?? "未就绪"}。`}
-        {view === "globe" && " 底图与夜光来自 NASA Earth Observatory（公有领域）。"}
+        {view === "globe" && " 底图来自 Natural Earth（公有领域）。"}
         {!isDemo && ` · ${store.connected ? "实时连接正常" : "实时连接中断，正在重连"}`}
         {view === "map" && ` · 缩放至 ${CITY_ZOOM_THRESHOLD.toFixed(1)}× 自动展开城市聚合`}
       </p>

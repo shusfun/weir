@@ -278,27 +278,71 @@ func (s *Server) wakeDSH() {
 	}
 }
 
-// superviseDSH 每 60 秒兜底（设置变化时由 wakeDSH 即时唤醒）让 dsh 进程与设置一致：启用且版本已安装就运行，否则停止。
+const (
+	dshActivePollInterval = 60 * time.Second
+	defaultDSHNodeOptions = "--max-old-space-size=256"
+)
+
+func (s *Server) dshActive(ctx context.Context) bool {
+	s.dsh.mu.Lock()
+	active := s.dsh.desired.Version != "" || s.dsh.agent != nil
+	s.dsh.mu.Unlock()
+	if active {
+		return true
+	}
+	return s.dshSettings(ctx).Enabled
+}
+
+// superviseDSH 仅在 dsh 启用或有托管运行态时以 60 秒 ticker 周期兜底；关闭态停止 ticker，只响应 ctx 取消或 wakeDSH 唤醒。
 func (s *Server) superviseDSH(ctx context.Context) {
 	s.wakeDSH()
-	tick := time.NewTicker(60 * time.Second)
-	defer tick.Stop()
 	defer s.stopAgent()
+	s.superviseDSHLoop(ctx, dshActivePollInterval, func(ctx context.Context) bool {
+		s.state.RLock()
+		ready := s.Config.Installed && s.Store != nil
+		s.state.RUnlock()
+		if !ready {
+			return false
+		}
+		s.reconcileDSH(ctx)
+		return s.dshActive(ctx)
+	})
+}
+
+func (s *Server) superviseDSHLoop(ctx context.Context, pollInterval time.Duration, reconcile func(context.Context) bool) {
+	var tick *time.Ticker
+	var tickC <-chan time.Time
+	stopTick := func() {
+		if tick != nil {
+			tick.Stop()
+			tick = nil
+			tickC = nil
+		}
+	}
+	defer stopTick()
+	startTick := func() {
+		if tick == nil && pollInterval > 0 {
+			tick = time.NewTicker(pollInterval)
+			tickC = tick.C
+		}
+	}
 	for {
 		s.dsh.mu.Lock()
+		if s.dsh.wake == nil {
+			s.dsh.wake = make(chan struct{}, 1)
+		}
 		wake := s.dsh.wake
 		s.dsh.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-tickC:
 		case <-wake:
 		}
-		s.state.RLock()
-		ready := s.Config.Installed && s.Store != nil
-		s.state.RUnlock()
-		if ready {
-			s.reconcileDSH(ctx)
+		if reconcile(ctx) {
+			startTick()
+		} else {
+			stopTick()
 		}
 	}
 }
@@ -444,6 +488,19 @@ func (s *Server) prepareDSHDirs() error {
 	return nil
 }
 
+func dshAgentEnv(getenv func(string) string) []string {
+	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
+	if v := getenv("WEIR_DSH_DEEPSEEK_BASE_URL"); v != "" {
+		env = append(env, "WEIR_DSH_DEEPSEEK_BASE_URL="+v)
+	}
+	if v := getenv("NODE_OPTIONS"); v != "" {
+		env = append(env, "NODE_OPTIONS="+v)
+	} else {
+		env = append(env, "NODE_OPTIONS="+defaultDSHNodeOptions)
+	}
+	return env
+}
+
 // ensureAgent 在没有 systemd 单元时由中心启动管理进程（以 root 运行且有 weir-dsh 用户时切换到该用户）。
 // 管理进程退出后 10 秒内不重复拉起；它自己负责 dsh 的失败退避。
 func (s *Server) ensureAgent() {
@@ -461,10 +518,7 @@ func (s *Server) ensureAgent() {
 	}
 	cmd := exec.Command(exe, "dsh", "agent", "--dir", s.dshDir())
 	cmd.Dir = s.dshDir()
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
-	if v := os.Getenv("WEIR_DSH_DEEPSEEK_BASE_URL"); v != "" {
-		cmd.Env = append(cmd.Env, "WEIR_DSH_DEEPSEEK_BASE_URL="+v)
-	}
+	cmd.Env = dshAgentEnv(os.Getenv)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	procAttr, err := dsh.AgentProcAttr("weir-dsh")
 	if err != nil {

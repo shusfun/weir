@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // CNDomainsRuleSetTag is the rule-set identifier for the embedded domestic domain suffix list.
-const CNDomainsRuleSetTag = "weir-cn-domains"
+const CNDomainsRuleSetTag = subrender.CNDomainsRuleSetTag
 
 // Source: felixonmars/dnsmasq-china-list commit cec9ce1eb38bc8feced1282cf494a82e4e8b1e5f (accelerated-domains.china.conf).
 // Refreshed via: python deploy/prepare_protocols.py --cn-domains

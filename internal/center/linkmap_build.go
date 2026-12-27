@@ -150,7 +150,7 @@ func (s *Server) buildLinkMapWithRange(ctx context.Context, viewer int, rng stri
 	}
 
 	// Collect all KV probe keys and traffic-day keys once to avoid per-object KV round trips.
-	today := time.Now().Format("20060102")
+	today := todayTrafficDay(time.Now())
 	kvKeySet := map[string]bool{}
 	addProbeKey := func(eid, gid int) {
 		if eid > 0 && gid > 0 {

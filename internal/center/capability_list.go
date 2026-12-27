@@ -473,7 +473,7 @@ var opDraftCaps = []Capability{
 		op: &opSpec{kind: "create", method: "POST", handler: h(func(s *Server) gin.HandlerFunc { return func(c *gin.Context) { s.saveExit(c, true) } }), path: noPath, body: exitBody,
 			needs: exitNeeds, secrets: exitSecrets, undo: "exit.delete", idKey: "exit_id"}},
 	{Name: "exit.update", Title: "修改出口", Purpose: "修改出口资料；没给的字段保持原样。标签固定；仍被启用对象引用时不能停用。只改备注不验证。连接参数变化后，每台正在使用的 VPS 验证通过才替换生效配置，失败的保留原配置并写明原因。",
-		Kind: "draft", Risk: "normal", Object: "exit", Params: exitParams(true),
+		Kind: "draft", Risk: "normal", Object: "exit", Sources: []string{"dsh", "observation"}, Params: exitParams(true),
 		op: &opSpec{kind: "update", method: "PATCH", handler: h(func(s *Server) gin.HandlerFunc { return func(c *gin.Context) { s.saveExit(c, true) } }), path: exitPath, body: exitBody, pathKeys: []string{"exit_id"},
 			self: "exit_id", load: loadExit, full: true, needs: exitNeeds, secrets: exitSecrets}},
 	{Name: "exit.delete", Title: "删除出口", Purpose: "删除出口；仍被节点、用户链路或分流引用时返回占用对象。系统直连不能删除。不能撤回，只能是最后一步。",

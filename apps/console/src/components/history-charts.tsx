@@ -7,7 +7,7 @@ import { api } from "../api";
 import { useQuery, useLiveRefetch } from "../lib/query";
 import type { GateHistoryPoint, GateHistoryResponse } from "../lib/core";
 import { bytes } from "../lib/models";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import { useBrand } from "../lib/brand";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { State } from "./feedback";
@@ -195,8 +195,8 @@ export function HistoryCharts({
               granularity={granularity}
               data={data}
               series={[
-                { key: "net_rx_bps", label: "网卡下行", color: "var(--weir-info)", format: (v) => rateText(v) },
-                { key: "net_tx_bps", label: "网卡上行", color: "var(--weir-accent)", format: (v) => rateText(v) },
+                { key: "net_rx_bps", label: "网卡下行", color: "var(--weir-info)", format: (v) => formatByteRate(v) },
+                { key: "net_tx_bps", label: "网卡上行", color: "var(--weir-accent)", format: (v) => formatByteRate(v) },
               ]}
             />
           )}

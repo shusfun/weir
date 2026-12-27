@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	js "github.com/shusfun/weir/internal/sub/jscompat"
+	"github.com/shusfun/weir/internal/subrender"
 )
 
 // 移植自 functions/modules/subscription/template-renderers/render-egern.js
@@ -240,7 +241,7 @@ func RenderEgernFromTemplateModel(modelVal any) (string, error) {
 		rules.Push(egernMapRule(objOrEmpty(r)))
 	}
 	config := js.Obj(
-		"general", js.Obj("dns_server", strs2("223.5.5.5", "114.114.114.114"), "ipv6", false),
+		"general", js.Obj("dns_server", strs2("223.5.5.5", "114.114.114.114"), "ipv6", subrender.DefaultDNSIPv6),
 		"proxies", proxies,
 		"policy_groups", groups,
 		"rules", rules,

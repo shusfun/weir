@@ -147,9 +147,3 @@ export function saveBlob(blob: Blob, name: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 60000);
 }
-
-export function speed(bytesPerSecond?: number) {
-  if (!bytesPerSecond) return "未知";
-  const mb = bytesPerSecond / 1024 / 1024;
-  return mb >= 1 ? mb.toFixed(1) + " MB/s" : (bytesPerSecond / 1024).toFixed(0) + " KB/s";
-}

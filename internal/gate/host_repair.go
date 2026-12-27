@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,271 @@ import (
 )
 
 const defaultSysctlDropIn = "/etc/sysctl.d/99-weir-host-repair.conf"
+
+type netCmdFunc func(ctx context.Context, name string, args ...string) (string, error)
+
+// 测试可替换以下包级变量以注入假命令执行器、网卡路由/MTU 与体检读取，不真跑 tc/iptables。
+var (
+	netCmdRunner     netCmdFunc = execNetCmd
+	hostNetRoutePath            = "/proc/net/route"
+	hostSysNetRoot              = "/sys/class/net"
+	readHostHealth              = func() *contracts.HealthCheck { return hoststats.ReadHealth("/proc") }
+)
+
+func execNetCmd(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		if msg != "" {
+			return stdout.String(), fmt.Errorf("%w (%s)", err, msg)
+		}
+		return stdout.String(), err
+	}
+	return stdout.String(), nil
+}
+
+func normalizeSysctlValue(v string) string {
+	return strings.Join(strings.Fields(v), " ")
+}
+
+type qdiscBackup struct {
+	iface    string
+	rootType string
+	wasMQ    bool
+	children []hoststats.MQChild
+}
+
+type tcpmssBackup struct {
+	mode        string // clamp | off
+	addedChains []string
+	removedFrom []string
+}
+
+type tcpmssNotNeededError struct {
+	iface string
+	mtu   int
+}
+
+func (e *tcpmssNotNeededError) Error() string {
+	return fmt.Sprintf("不需要 TCPMSS 钳制：主网卡 %s MTU=%d", e.iface, e.mtu)
+}
+
+var tcpmssChains = []string{"FORWARD", "OUTPUT"}
+
+func tcpmssRuleArgs(chain string) []string {
+	return []string{
+		chain, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
+		"-j", "TCPMSS", "--clamp-mss-to-pmtu",
+		"-m", "comment", "--comment", "weir-tcpmss",
+	}
+}
+
+func (h *Helper) primaryNetIface() (string, error) {
+	raw, err := os.ReadFile(hostNetRoutePath)
+	if err != nil {
+		return "", fmt.Errorf("读不到默认路由表：%w", err)
+	}
+	iface := hoststats.ParseDefaultRouteIface(string(raw))
+	if iface == "" {
+		return "", errors.New("找不到物理主网卡")
+	}
+	return iface, nil
+}
+
+func ifaceMTU(iface string) (int, error) {
+	raw, err := os.ReadFile(filepath.Join(hostSysNetRoot, iface, "mtu"))
+	if err != nil {
+		return 0, fmt.Errorf("读不到主网卡 %s 的 MTU：%w", iface, err)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("主网卡 %s 的 MTU 无效：%q", iface, strings.TrimSpace(string(raw)))
+	}
+	return n, nil
+}
+
+func (h *Helper) applyQdisc(ctx context.Context, value string) (prev, after string, backup qdiscBackup, stage string, err error) {
+	iface, err := h.primaryNetIface()
+	if err != nil {
+		return "", "", qdiscBackup{}, "apply", err
+	}
+	showOut, err := netCmdRunner(ctx, "tc", "qdisc", "show", "dev", iface)
+	if err != nil {
+		return "", "", qdiscBackup{}, "apply", fmt.Errorf("读取当前 qdisc 失败：%w", err)
+	}
+	prev = hoststats.ParseRootQdisc(showOut)
+	isMQ, children := hoststats.ParseQdiscMQ(showOut)
+	backup = qdiscBackup{
+		iface:    iface,
+		rootType: prev,
+		wasMQ:    isMQ,
+		children: children,
+	}
+	if value == "fq" {
+		_ = h.loadKernelModule(ctx, "sch_fq")
+	}
+	// mq 根下目标为 fq 时只替换各子队列，保留 mq 多队列调度避免多核网卡性能回退。
+	if isMQ && value == "fq" && len(children) > 0 {
+		var changed []hoststats.MQChild
+		for _, c := range children {
+			if _, err := netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", iface, "parent", c.Parent, "fq"); err != nil {
+				for i := len(changed) - 1; i >= 0; i-- {
+					_, _ = netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", iface, "parent", changed[i].Parent, changed[i].Type)
+				}
+				return prev, "", backup, "apply", fmt.Errorf("替换子队列 %s 失败：%w", c.Parent, err)
+			}
+			changed = append(changed, c)
+		}
+	} else {
+		if _, err := netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", iface, "root", value); err != nil {
+			return prev, "", backup, "apply", fmt.Errorf("替换 root qdisc 失败：%w", err)
+		}
+	}
+	afterOut, err := netCmdRunner(ctx, "tc", "qdisc", "show", "dev", iface)
+	if err != nil {
+		_ = rollbackQdisc(ctx, backup)
+		return prev, "", backup, "verify", fmt.Errorf("复读 qdisc 失败，已回退：%w", err)
+	}
+	after = hoststats.ParseRootQdisc(afterOut)
+	if after != value {
+		_ = rollbackQdisc(ctx, backup)
+		return prev, after, backup, "verify", fmt.Errorf("复测仍是 %s，期望 %s，已回退", after, value)
+	}
+	return prev, after, backup, "", nil
+}
+
+func rollbackQdisc(ctx context.Context, backup qdiscBackup) error {
+	if backup.iface == "" {
+		return nil
+	}
+	if backup.wasMQ && len(backup.children) > 0 {
+		var errs error
+		for _, c := range backup.children {
+			if c.Type == "" {
+				continue
+			}
+			if _, err := netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", backup.iface, "parent", c.Parent, c.Type); err != nil {
+				errs = errors.Join(errs, err)
+			}
+		}
+		return errs
+	}
+	if backup.rootType == "" {
+		return nil
+	}
+	_, err := netCmdRunner(ctx, "tc", "qdisc", "replace", "dev", backup.iface, "root", backup.rootType)
+	return err
+}
+
+func (h *Helper) applyTCPMSS(ctx context.Context, value string) (prev, after string, backup tcpmssBackup, stage string, err error) {
+	backup = tcpmssBackup{mode: value}
+	if value == "clamp" {
+		iface, err := h.primaryNetIface()
+		if err != nil {
+			return "", "", backup, "apply", err
+		}
+		mtu, err := ifaceMTU(iface)
+		if err != nil {
+			return "", "", backup, "apply", err
+		}
+		if mtu >= 1500 {
+			return "", "", backup, "apply", &tcpmssNotNeededError{iface: iface, mtu: mtu}
+		}
+		existed := make(map[string]bool, len(tcpmssChains))
+		existCount := 0
+		for _, chain := range tcpmssChains {
+			args := append([]string{"-t", "mangle", "-C"}, tcpmssRuleArgs(chain)...)
+			if _, err := netCmdRunner(ctx, "iptables", args...); err == nil {
+				existed[chain] = true
+				existCount++
+			}
+		}
+		switch existCount {
+		case len(tcpmssChains):
+			prev = "clamp"
+		case 0:
+			prev = "off"
+		default:
+			prev = "partial"
+		}
+		for _, chain := range tcpmssChains {
+			if existed[chain] {
+				continue
+			}
+			args := append([]string{"-t", "mangle", "-A"}, tcpmssRuleArgs(chain)...)
+			if _, err := netCmdRunner(ctx, "iptables", args...); err != nil {
+				_ = rollbackTCPMSS(ctx, backup)
+				return prev, "", backup, "apply", fmt.Errorf("添加 %s TCPMSS 规则失败：%w", chain, err)
+			}
+			backup.addedChains = append(backup.addedChains, chain)
+		}
+		for _, chain := range tcpmssChains {
+			args := append([]string{"-t", "mangle", "-C"}, tcpmssRuleArgs(chain)...)
+			if _, err := netCmdRunner(ctx, "iptables", args...); err != nil {
+				_ = rollbackTCPMSS(ctx, backup)
+				return prev, "", backup, "verify", fmt.Errorf("复测 %s TCPMSS 规则缺失，已回退：%w", chain, err)
+			}
+		}
+		return prev, "clamp", backup, "", nil
+	}
+	if value != "off" {
+		return "", "", backup, "apply", fmt.Errorf("不允许修改 net.tcpmss=%s", value)
+	}
+	existCount := 0
+	for _, chain := range tcpmssChains {
+		checkArgs := append([]string{"-t", "mangle", "-C"}, tcpmssRuleArgs(chain)...)
+		if _, err := netCmdRunner(ctx, "iptables", checkArgs...); err != nil {
+			continue
+		}
+		existCount++
+		delArgs := append([]string{"-t", "mangle", "-D"}, tcpmssRuleArgs(chain)...)
+		if _, err := netCmdRunner(ctx, "iptables", delArgs...); err != nil {
+			_ = rollbackTCPMSS(ctx, backup)
+			return "", "", backup, "apply", fmt.Errorf("删除 %s TCPMSS 规则失败：%w", chain, err)
+		}
+		backup.removedFrom = append(backup.removedFrom, chain)
+	}
+	switch existCount {
+	case len(tcpmssChains):
+		prev = "clamp"
+	case 0:
+		prev = "off"
+	default:
+		prev = "partial"
+	}
+	for _, chain := range tcpmssChains {
+		checkArgs := append([]string{"-t", "mangle", "-C"}, tcpmssRuleArgs(chain)...)
+		if _, err := netCmdRunner(ctx, "iptables", checkArgs...); err == nil {
+			_ = rollbackTCPMSS(ctx, backup)
+			return prev, "clamp", backup, "verify", fmt.Errorf("复测 %s 仍存在 weir-tcpmss 规则，已回退", chain)
+		}
+	}
+	return prev, "off", backup, "", nil
+}
+
+func rollbackTCPMSS(ctx context.Context, backup tcpmssBackup) error {
+	var errs error
+	for i := len(backup.addedChains) - 1; i >= 0; i-- {
+		args := append([]string{"-t", "mangle", "-D"}, tcpmssRuleArgs(backup.addedChains[i])...)
+		if _, err := netCmdRunner(ctx, "iptables", args...); err != nil {
+			errs = errors.Join(errs, err)
+		}
+	}
+	for i := len(backup.removedFrom) - 1; i >= 0; i-- {
+		args := append([]string{"-t", "mangle", "-A"}, tcpmssRuleArgs(backup.removedFrom[i])...)
+		if _, err := netCmdRunner(ctx, "iptables", args...); err != nil {
+			errs = errors.Join(errs, err)
+		}
+	}
+	return errs
+}
 
 func (h *Helper) repairHost(ctx context.Context, key, value string) (string, error) {
 	if !contracts.HostRepairAllowed(key, value) {
@@ -33,6 +300,14 @@ func (h *Helper) repairHost(ctx context.Context, key, value string) (string, err
 	}
 	h.sysctlMu.Lock()
 	defer h.sysctlMu.Unlock()
+	if key == "tc.qdisc" {
+		prev, _, _, _, err := h.applyQdisc(ctx, value)
+		return prev, err
+	}
+	if key == "net.tcpmss" {
+		prev, _, _, _, err := h.applyTCPMSS(ctx, value)
+		return prev, err
+	}
 	if key == "net.ipv4.tcp_congestion_control" && value == "bbr" {
 		avail, err := os.ReadFile(h.sysctlPath("net.ipv4.tcp_available_congestion_control"))
 		if err != nil || !slices.Contains(strings.Fields(string(avail)), "bbr") {
@@ -64,7 +339,7 @@ func (h *Helper) repairHost(ctx context.Context, key, value string) (string, err
 	}
 	time.Sleep(50 * time.Millisecond)
 	got, err := os.ReadFile(sysFile)
-	if err != nil || strings.TrimSpace(string(got)) != value {
+	if err != nil || normalizeSysctlValue(string(got)) != normalizeSysctlValue(value) {
 		_ = os.WriteFile(sysFile, current, 0644)
 		if err == nil {
 			err = fmt.Errorf("复测仍是 %s", strings.TrimSpace(string(got)))
@@ -97,6 +372,13 @@ func (h *Helper) loadKernelModule(ctx context.Context, mod string) error {
 }
 
 func (h *Helper) persistSysctl(key, value string) error {
+	return h.persistSysctlBatch([]contracts.HostRepairTask{{Key: key, Value: value}})
+}
+
+func (h *Helper) persistSysctlBatch(items []contracts.HostRepairTask) error {
+	if len(items) == 0 {
+		return nil
+	}
 	dropIn := h.sysctlDropIn
 	if dropIn == "" {
 		dropIn = defaultSysctlDropIn
@@ -114,24 +396,26 @@ func (h *Helper) persistSysctl(key, value string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	entry := key + " = " + value
-	replaced := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
-			continue
+	for _, item := range items {
+		entry := item.Key + " = " + item.Value
+		replaced := false
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+				continue
+			}
+			if k, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(k) == item.Key {
+				lines[i] = entry
+				replaced = true
+				break
+			}
 		}
-		if k, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(k) == key {
-			lines[i] = entry
-			replaced = true
-			break
+		if !replaced {
+			if len(lines) == 0 {
+				lines = []string{"# Managed by weir-helper host repair"}
+			}
+			lines = append(lines, entry)
 		}
-	}
-	if !replaced {
-		if len(lines) == 0 {
-			lines = []string{"# Managed by weir-helper host repair"}
-		}
-		lines = append(lines, entry)
 	}
 	body := []byte(strings.Join(lines, "\n") + "\n")
 	tmpFile, err := os.CreateTemp(filepath.Dir(dropIn), "."+filepath.Base(dropIn)+".*.tmp")

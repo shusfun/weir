@@ -24,7 +24,6 @@ import (
 
 const uotResourceKind = "gate-uot"
 const uotMethod = "2022-blake3-aes-128-gcm"
-const uotInboundBase int64 = 1 << 42
 const uotProbePrefix = "probe:"
 const uotProvisioningTTL = 5 * time.Minute
 
@@ -1400,8 +1399,8 @@ func (s *Server) compileUoTReceiversWithNodes(ctx context.Context, g *ent.Gate, 
 			if err != nil {
 				return err
 			}
-			id := uotInboundBase + int64(row.ID)
-			tag := fmt.Sprintf("weir-uot-probe-%d-%d", p.EntryID, p.NodeID)
+			id := kernelconf.UoTInboundIDBase + int64(row.ID)
+			tag := fmt.Sprintf("%sprobe-%d-%d", kernelconf.UoTInboundTagPrefix, p.EntryID, p.NodeID)
 			cfg.Inbounds = append(cfg.Inbounds, contracts.Inbound{
 				ID: id, Tag: tag, Kernel: "sing-box", Protocol: "shadowsocks", Port: p.Port, Network: "tcp",
 				Settings: map[string]any{"ss_method": uotMethod, "ss_password": server, "tcp_only": true, "reject_udp": rejectUDP},
@@ -1475,7 +1474,7 @@ func (s *Server) compileUoTReceiversWithNodes(ctx context.Context, g *ent.Gate, 
 			}
 			activeCreds = append(activeCreds, contracts.Credential{
 				ID:        int64(cred.ID),
-				InboundID: uotInboundBase + int64(row.ID),
+				InboundID: kernelconf.UoTInboundIDBase + int64(row.ID),
 				StatsKey:  cred.StatsKey,
 				UserKey:   "internal",
 				Password:  user,
@@ -1492,8 +1491,8 @@ func (s *Server) compileUoTReceiversWithNodes(ctx context.Context, g *ent.Gate, 
 		if err != nil {
 			return err
 		}
-		id := uotInboundBase + int64(row.ID)
-		tag := fmt.Sprintf("weir-uot-%d-%d", p.ExitID, p.NodeID)
+		id := kernelconf.UoTInboundIDBase + int64(row.ID)
+		tag := fmt.Sprintf("%s%d-%d", kernelconf.UoTInboundTagPrefix, p.ExitID, p.NodeID)
 		cfg.Inbounds = append(cfg.Inbounds, contracts.Inbound{
 			ID: id, Tag: tag, Kernel: "sing-box", Protocol: "shadowsocks", Port: p.Port, Network: "tcp",
 			Settings: map[string]any{"ss_method": uotMethod, "ss_password": server, "tcp_only": true, "reject_udp": rejectUDP},

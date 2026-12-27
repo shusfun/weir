@@ -148,9 +148,10 @@ func TestKernelJobsArchesRecommendationAndNotices(t *testing.T) {
 	if fmt.Sprint(k["arches"]) != "[amd64 arm64]" {
 		t.Fatalf("arches = %v", k["arches"])
 	}
-	// 推荐：26.10.17 下载量最高但发布不满 14 天；25.1.30 与 26.3.27 都有驱动，下载量 800 > 500。
+	// 推荐：26.10.17 下载量最高但发布不满 14 天；常规协议的方案都在 sing-box 驱动，Xray 只剩 26.3.27 起的 XHTTP 方案，
+	// 25.1.30 落在没有方案的 xray-1.8 驱动上，不能推荐。
 	rec := mustJSON(t, admin, "GET", "/api/v1/admin/kernels/xray/recommended", nil, 200)["recommended"].(map[string]any)
-	if rec["version"] != "25.1.30" || rec["latest"] != "26.10.17" || rec["latest_driver"] != "xray-26.10" {
+	if rec["version"] != "26.3.27" || rec["latest"] != "26.10.17" || rec["latest_driver"] != "xray-26.10" {
 		t.Fatalf("recommended = %v", rec)
 	}
 	// 通知只消费后台快照。冷启动时的非阻塞路径另由 TestNoticeColdRecommendationReturnsImmediately 覆盖。
@@ -170,7 +171,7 @@ func TestKernelJobsArchesRecommendationAndNotices(t *testing.T) {
 		ids[m["id"].(string)] = m
 	}
 	missing, ok := ids["kernel-missing:xray:arm64"]
-	if !ok || missing["action"].(map[string]any)["version"] != "25.1.30" {
+	if !ok || missing["action"].(map[string]any)["version"] != "26.3.27" {
 		t.Fatalf("notices = %v", notices)
 	}
 	if _, ok := ids["kernel-missing:xray:amd64"]; ok {

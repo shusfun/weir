@@ -73,7 +73,7 @@ func workerCapabilities() contracts.CapabilityDocument {
 	for _, kind := range []string{contracts.TaskSubscriptionFetch, contracts.TaskReleaseQuery, contracts.TaskTraceRead, contracts.TaskCoreInstall, contracts.TaskNodeProbe, contracts.TaskNodeProbeXray, contracts.TaskSubscriptionProbe, contracts.TaskConcurrencyProbe} {
 		tasks[kind] = contracts.TaskSchemaVersion(kind)
 	}
-	for _, kind := range []string{contracts.ActionAssetFetch, contracts.ActionSourceProbe, contracts.ActionNodeTest, contracts.ActionOutboundProbe, contracts.ActionChainProbe, contracts.ActionRealityProbe, contracts.ActionPanelConfigure, contracts.ActionPanelCert, contracts.ActionPanelDiscover, contracts.ActionPanelRemove, contracts.ActionACMEHTTP01, contracts.ActionDiagnostics, contracts.ActionCoreRestart, contracts.ActionHostRepair, contracts.ActionLiveStart, contracts.ActionReleaseReplace, contracts.ActionUninstall} {
+	for _, kind := range []string{contracts.ActionAssetFetch, contracts.ActionSourceProbe, contracts.ActionNodeTest, contracts.ActionOutboundProbe, contracts.ActionChainProbe, contracts.ActionRealityProbe, contracts.ActionPanelConfigure, contracts.ActionPanelCert, contracts.ActionPanelDiscover, contracts.ActionPanelRemove, contracts.ActionACMEHTTP01, contracts.ActionDiagnostics, contracts.ActionCoreRestart, contracts.ActionHostRepair, contracts.ActionHostHealth, contracts.ActionHostBench, contracts.ActionHostOptimize, contracts.ActionLiveStart, contracts.ActionReleaseReplace, contracts.ActionUninstall} {
 		tasks[kind] = contracts.TaskSchemaVersion(kind)
 	}
 	features := map[string]int{}

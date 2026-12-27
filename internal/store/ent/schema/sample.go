@@ -36,5 +36,9 @@ func (Sample) Fields() []ent.Field {
 }
 
 func (Sample) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("scope", "subject_id", "at").Unique(), index.Fields("at")}
+	return []ent.Index{
+		index.Fields("scope", "subject_id", "at").Unique(),
+		index.Fields("scope", "at"),
+		index.Fields("at"),
+	}
 }

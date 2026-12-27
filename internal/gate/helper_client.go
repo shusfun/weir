@@ -144,6 +144,28 @@ func (h *helperClient) RepairHost(ctx context.Context, key, value string) (strin
 	return out.Previous, nil
 }
 
+func (h *helperClient) OptimizeHost(ctx context.Context, task contracts.HostOptimizeTask) (contracts.HostOptimizeResult, error) {
+	body, err := json.Marshal(task)
+	if err != nil {
+		return contracts.HostOptimizeResult{}, err
+	}
+	var out contracts.HostOptimizeResult
+	if err := h.do(ctx, "POST", "/host/optimize", bytes.NewReader(body), map[string]string{"Content-Type": "application/json"}, &out); err != nil {
+		return contracts.HostOptimizeResult{}, err
+	}
+	return out, nil
+}
+
+func (h *helperClient) HostHealth(ctx context.Context) (*contracts.HealthCheck, error) {
+	var out struct {
+		Health *contracts.HealthCheck `json:"health"`
+	}
+	if err := h.do(ctx, "GET", "/host/health", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Health, nil
+}
+
 func (h *helperClient) Restart(ctx context.Context, name string) error {
 	var res ApplyResult
 	return h.do(ctx, "POST", "/restart?name="+url.QueryEscape(name), nil, nil, &res)

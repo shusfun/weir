@@ -169,7 +169,12 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 			return err
 		}
 		if g.Status != "active" {
-			available, why = false, "VPS 已撤销"
+			available = false
+			if admin {
+				why = "VPS 已撤销"
+			} else {
+				why = "节点当前不可用"
+			}
 		}
 		h := s.healthOf(ctx, n, g)
 		if ch != nil {
@@ -206,7 +211,11 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 		} else {
 			v = s.memberNodeChoice(ctx, n, g, ch, u.ID)
 		}
-		line := proxyLine{Ref: ref, Name: fmt.Sprint(v["display_name"]), NodeID: n.ID, GateID: g.ID, GateName: gateName, GateStatus: status, Health: h.Status, Why: h.Why, Available: available, Chained: ex.Kind != "freedom"}
+		lineWhy := h.Why
+		if !admin {
+			lineWhy = redactHealthWhy(h)
+		}
+		line := proxyLine{Ref: ref, Name: fmt.Sprint(v["display_name"]), NodeID: n.ID, GateID: g.ID, GateName: gateName, GateStatus: status, Health: h.Status, Why: lineWhy, Available: available, Chained: ex.Kind != "freedom"}
 		if ch != nil {
 			line.ChainID = ch.ID
 		}

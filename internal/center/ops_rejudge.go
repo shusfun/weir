@@ -49,9 +49,17 @@ var (
 	defenseDraftJudge = draftJudge{observation: "gate.kernel", matches: func(d *Draft) bool {
 		return draftActionPrefix("defense.block")(d) || draftActionPrefix("defense.tighten")(d)
 	}, current: (*Server).currentDefenseOpsText, retest: func(*Server, context.Context, *Draft) (string, bool) { return "", false }}
-	edgeDraftJudge = draftJudge{observation: "edge.bucket", matches: draftActionPrefix("edge."), current: (*Server).currentEdgeOpsText, retest: (*Server).retestEdgeDraft}
-	hostDraftJudge = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("host.repair"), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
-	gateDraftJudge = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("kernel."), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
+	edgeDraftJudge    = draftJudge{observation: "edge.bucket", matches: draftActionPrefix("edge."), current: (*Server).currentEdgeOpsText, retest: (*Server).retestEdgeDraft}
+	hostDraftJudge    = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("host.repair"), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
+	gateDraftJudge    = draftJudge{observation: "gate.kernel", matches: draftActionPrefix("kernel."), current: (*Server).currentGateOpsText, retest: (*Server).retestHostDraft}
+	aiRouteDraftJudge = draftJudge{
+		observation: "gate.kernel",
+		matches: func(d *Draft) bool {
+			return draftActionPrefix("proxy.")(d) || draftActionPrefix("node.")(d) || draftActionPrefix("exit.")(d)
+		},
+		current: (*Server).currentAIRouteOpsText,
+		retest:  (*Server).retestAIRouteDraft,
+	}
 )
 
 var draftJudges = []draftJudge{
@@ -59,6 +67,11 @@ var draftJudges = []draftJudge{
 	edgeDraftJudge,
 	hostDraftJudge,
 	gateDraftJudge,
+	aiRouteDraftJudge,
+}
+
+func isAIRouteAction(action string) bool {
+	return strings.HasPrefix(action, "proxy.") || strings.HasPrefix(action, "node.") || strings.HasPrefix(action, "exit.")
 }
 
 func judgeKeyForAction(action string) string {
@@ -74,20 +87,64 @@ func judgeKeyForAction(action string) string {
 	}
 }
 
+func judgeKeyForDraftAction(action string, isAIRoute bool) string {
+	if isAIRoute && isAIRouteAction(action) {
+		return "ai_route"
+	}
+	return judgeKeyForAction(action)
+}
+
 func judgeByKey(key string) draftJudge {
 	switch key {
 	case "defense":
 		return defenseDraftJudge
 	case "edge":
 		return edgeDraftJudge
+	case "ai_route":
+		return aiRouteDraftJudge
 	default:
 		return hostDraftJudge
 	}
 }
 
-// draftJudgeGroups 按策略分组（defense / edge / host）聚合异构草稿中的受监管步骤，
+func (s *Server) opsRecordForDraft(ctx context.Context, d *Draft) (*opsRecord, error) {
+	if s == nil || d == nil || d.OpsRecord == "" {
+		return nil, nil
+	}
+	st, ready := s.storeSnapshot()
+	if !ready || st == nil {
+		return nil, nil
+	}
+	raw, ok, err := st.KV.Get(ctx, opsRecordPrefix+d.OpsRecord)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
+	}
+	var r opsRecord
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Server) draftJudgeGroupsWithContext(ctx context.Context, d *Draft) ([]draftJudgeGroup, error) {
+	rec, err := s.opsRecordForDraft(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	isAIRoute := rec != nil && strings.HasPrefix(rec.Origin, aiRouteOriginPrefix)
+	return draftJudgeGroupsFor(d, isAIRoute), nil
+}
+
+// draftJudgeGroups 按策略分组（defense / edge / host / ai_route）聚合异构草稿中的受监管步骤，
 // 使每组可分别调用对应的观察点复判与执行后复测。
 func draftJudgeGroups(d *Draft) []draftJudgeGroup {
+	return draftJudgeGroupsFor(d, false)
+}
+
+func draftJudgeGroupsFor(d *Draft, isAIRoute bool) []draftJudgeGroup {
 	if d == nil {
 		return nil
 	}
@@ -106,7 +163,7 @@ func draftJudgeGroups(d *Draft) []draftJudgeGroup {
 	groups := []draftJudgeGroup{}
 	byKey := map[string]int{}
 	for _, idx := range order {
-		key := judgeKeyForAction(d.Steps[idx].Action)
+		key := judgeKeyForDraftAction(d.Steps[idx].Action, isAIRoute)
 		if key == "" {
 			continue
 		}
@@ -132,6 +189,7 @@ func subDraftForGroup(d *Draft, g draftJudgeGroup) *Draft {
 		Kind:      d.Kind,
 		Origin:    d.Origin,
 		OpsStatus: d.OpsStatus,
+		OpsRecord: d.OpsRecord,
 		GateID:    d.GateID,
 		TraceID:   d.TraceID,
 		Steps:     make([]DraftStep, 0, len(g.StepIndices)),
@@ -153,7 +211,10 @@ func judgeForDraft(d *Draft) draftJudge {
 // 任一组不需要、低置信度、未知或 Laya 不可用即整份草稿拦下；不用旧草稿说明代替当前观测。
 // laya_remediation 草稿永不自动执行且强制管理员确认：Laya 未启用时不卡死，仅采集基线并记录提示，执行后仍照常复测与回滚。
 func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
-	groups := draftJudgeGroups(d)
+	groups, err := s.draftJudgeGroupsWithContext(ctx, d)
+	if err != nil {
+		return "无法读取运维触发记录，已拦下", true
+	}
 	if len(groups) == 0 {
 		if d.Origin == DraftOriginOpsAnalysis {
 			return "", false
@@ -169,6 +230,11 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 		text, err := g.judge.current(s, ctx, sub)
 		if err != nil || strings.TrimSpace(text) == "" {
 			return "没有采集到当前状态（" + g.Key + "），已拦下", true
+		}
+		if g.Key == "ai_route" {
+			if resolved, reason := aiRouteBeforeResolved(text); resolved {
+				return reason, true
+			}
 		}
 		beforeGroups[g.Key] = text
 		if skipLaya {
@@ -197,7 +263,10 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 
 // retestOpsDraft 按策略分组在执行后重新采集并比较。任一组未改善或结果未知立即拦下并触发整体回退。
 func (s *Server) retestOpsDraft(ctx context.Context, d *Draft) (string, bool) {
-	groups := draftJudgeGroups(d)
+	groups, err := s.draftJudgeGroupsWithContext(ctx, d)
+	if err != nil {
+		return "无法读取运维触发记录，不能确认改善", true
+	}
 	if len(groups) == 0 {
 		return "", false
 	}
@@ -810,4 +879,141 @@ func edgeRevisionMatches(pool *ent.EdgePool, guard *edgeDraftGuard) bool {
 		return pool.Revision == guard.savedPool.Revision
 	}
 	return pool.Revision == guard.poolRevision
+}
+
+type aiRouteFindingSnapshot struct {
+	Kind    string `json:"kind"`
+	UserID  int    `json:"user_id,omitempty"`
+	GroupID int    `json:"group_id,omitempty"`
+	GateID  int    `json:"gate_id,omitempty"`
+	ExitID  int    `json:"exit_id,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+type aiRouteOpsSnapshot struct {
+	Origin        string                   `json:"origin"`
+	GateID        int                      `json:"gate_id"`
+	GateState     map[string]any           `json:"gate_state,omitempty"`
+	Findings      []aiRouteFindingSnapshot `json:"findings"`
+	FindingsCount int                      `json:"findings_count"`
+	TraceID       string                   `json:"trace_id,omitempty"`
+}
+
+func aiRouteFindingKey(f aiRouteFindingSnapshot) string {
+	return fmt.Sprintf("%s|%d|%d|%d|%d", f.Kind, f.GateID, f.GroupID, f.UserID, f.ExitID)
+}
+
+func aiRouteBeforeResolved(text string) (bool, string) {
+	var snap aiRouteOpsSnapshot
+	if err := json.Unmarshal([]byte(text), &snap); err != nil {
+		return false, ""
+	}
+	if snap.FindingsCount == 0 {
+		return true, "原 AI 线路发现已消失，不需要执行，已拦下"
+	}
+	return false, ""
+}
+
+func relatedAIRouteFindings(findings []aiRouteFinding, gid int, originKind string) []aiRouteFindingSnapshot {
+	out := []aiRouteFindingSnapshot{}
+	for _, f := range findings {
+		if gid > 0 && f.GateID != gid {
+			continue
+		}
+		if originKind != "" && f.Kind != originKind {
+			continue
+		}
+		out = append(out, aiRouteFindingSnapshot{
+			Kind:    f.Kind,
+			UserID:  f.UserID,
+			GroupID: f.GroupID,
+			GateID:  f.GateID,
+			ExitID:  f.ExitID,
+			Detail:  redactText(clipRunes(f.Detail, 300)),
+		})
+	}
+	return out
+}
+
+func (s *Server) currentAIRouteOpsText(ctx context.Context, d *Draft) (string, error) {
+	rec, err := s.opsRecordForDraft(ctx, d)
+	if err != nil {
+		return "", err
+	}
+	origin := ""
+	gid := d.GateID
+	if rec != nil {
+		origin = rec.Origin
+		if gid == 0 {
+			gid = rec.GateID
+		}
+	}
+	originKind := strings.TrimPrefix(origin, aiRouteOriginPrefix)
+	gateText, err := s.currentGateOpsText(ctx, &Draft{GateID: gid, TraceID: d.TraceID, Steps: d.Steps})
+	if err != nil {
+		return "", err
+	}
+	var gateState map[string]any
+	_ = json.Unmarshal([]byte(gateText), &gateState)
+	findings, err := s.fetchAIRouteFindings(ctx)
+	if err != nil {
+		return "", err
+	}
+	related := relatedAIRouteFindings(findings, gid, originKind)
+	snap := aiRouteOpsSnapshot{
+		Origin:        origin,
+		GateID:        gid,
+		GateState:     gateState,
+		Findings:      related,
+		FindingsCount: len(related),
+		TraceID:       d.TraceID,
+	}
+	b, err := json.Marshal(snap)
+	return string(b), err
+}
+
+func (s *Server) retestAIRouteDraft(ctx context.Context, d *Draft) (string, bool) {
+	var snap aiRouteOpsSnapshot
+	hasSnap := d.OpsBefore != "" && json.Unmarshal([]byte(d.OpsBefore), &snap) == nil
+	origin := snap.Origin
+	gid := snap.GateID
+	if origin == "" || gid == 0 {
+		rec, err := s.opsRecordForDraft(ctx, d)
+		if err != nil {
+			return "无法读取运维触发记录，不能确认改善", true
+		}
+		if rec != nil {
+			if origin == "" {
+				origin = rec.Origin
+			}
+			if gid == 0 {
+				gid = rec.GateID
+			}
+		}
+	}
+	if gid == 0 {
+		gid = d.GateID
+	}
+	originKind := strings.TrimPrefix(origin, aiRouteOriginPrefix)
+	beforeSet := map[string]bool{}
+	for _, f := range snap.Findings {
+		beforeSet[aiRouteFindingKey(f)] = true
+	}
+	after, err := s.fetchAIRouteFindings(ctx)
+	if err != nil {
+		return "执行后 AI 线路巡检失败，不能确认改善：" + err.Error(), true
+	}
+	for _, f := range after {
+		fs := aiRouteFindingSnapshot{Kind: f.Kind, UserID: f.UserID, GroupID: f.GroupID, GateID: f.GateID, ExitID: f.ExitID}
+		if originKind != "" && f.Kind == originKind && (gid <= 0 || f.GateID == gid) {
+			return fmt.Sprintf("执行后原 AI 线路发现 %s 仍在（VPS #%d）", f.Kind, f.GateID), true
+		}
+		if hasSnap && beforeSet[aiRouteFindingKey(fs)] {
+			return fmt.Sprintf("执行后原 AI 线路发现 %s 仍在（VPS #%d）", f.Kind, f.GateID), true
+		}
+		if (f.Kind == aiFindingMultiHop || f.Kind == aiFindingSplitExit) && (!hasSnap || !beforeSet[aiRouteFindingKey(fs)]) {
+			return fmt.Sprintf("执行后出现新的 %s（VPS #%d）", f.Kind, f.GateID), true
+		}
+	}
+	return "", false
 }

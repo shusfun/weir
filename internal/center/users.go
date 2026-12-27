@@ -165,9 +165,15 @@ func (s *Server) listUsers(c *gin.Context) {
 		x.chains = row.Count
 		summaries[row.UserID] = x
 	}
+	ownerID, followers, modes := computeProxyModes(items)
 	out := make([]gin.H, 0, len(items))
 	for _, u := range items {
-		out = append(out, s.adminUserView(ctx, u, summaries[u.ID]))
+		row := s.adminUserView(ctx, u, summaries[u.ID])
+		row["proxy_mode"] = modes[u.ID]
+		if ownerID > 0 && u.ID == ownerID {
+			row["followers_count"] = followers
+		}
+		out = append(out, row)
 	}
 	c.JSON(200, gin.H{"items": out})
 }

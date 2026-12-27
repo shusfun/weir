@@ -169,12 +169,41 @@ func addActivity(ctx context.Context, tx *ent.Tx, taskID string, gate, attempt i
 		SetAt(at.UnixMilli()).SetReason(reason).Exec(ctx)
 }
 
-// summaryFields 用于列表和清扫：不读取密文、租约令牌与结果正文。
+// summaryFields 用于列表：不读取密文、租约令牌与结果正文。
 var summaryFields = []string{
 	workertask.FieldID, workertask.FieldKind, workertask.FieldVersion, workertask.FieldTraceID, workertask.FieldIdem,
 	workertask.FieldRequirements, workertask.FieldCandidates, workertask.FieldDeadline, workertask.FieldCreatedAt,
 	workertask.FieldStatus, workertask.FieldGateID, workertask.FieldAttempt, workertask.FieldLeaseUntil,
 	workertask.FieldError, workertask.FieldLegacyID, workertask.FieldCandidateAt, workertask.FieldProgress,
+}
+
+// claimScanFields 仅选领取筛选与游标推进所需的列，不读取密文、结果正文、错误、进度与租约令牌。
+var claimScanFields = []string{
+	workertask.FieldID, workertask.FieldKind, workertask.FieldVersion,
+	workertask.FieldRequirements, workertask.FieldCandidates,
+	workertask.FieldDeadline, workertask.FieldCreatedAt, workertask.FieldAttempt,
+}
+
+// sweepFields 仅选清扫状态迁移所需的列，不读取密文、结果、错误、进度、请求参数或租约令牌。
+var sweepFields = []string{
+	workertask.FieldID, workertask.FieldKind, workertask.FieldStatus,
+	workertask.FieldAttempt, workertask.FieldLeaseUntil, workertask.FieldDeadline,
+	workertask.FieldCandidates, workertask.FieldCandidateAt,
+}
+
+// legacyFields 用于按 legacy_id 查适配任务：保留租约令牌供中转校验，不读取密文、结果、错误与进度。
+var legacyFields = []string{
+	workertask.FieldID, workertask.FieldKind, workertask.FieldVersion, workertask.FieldTraceID, workertask.FieldIdem,
+	workertask.FieldRequirements, workertask.FieldCandidates, workertask.FieldDeadline, workertask.FieldCreatedAt,
+	workertask.FieldStatus, workertask.FieldGateID, workertask.FieldAttempt, workertask.FieldLeaseToken,
+	workertask.FieldLeaseUntil, workertask.FieldLegacyID, workertask.FieldCandidateAt,
+}
+
+// finishFields 仅选结算所需的列，不读取密文、旧结果与进度。
+var finishFields = []string{
+	workertask.FieldID, workertask.FieldKind, workertask.FieldRequirements, workertask.FieldCandidates,
+	workertask.FieldDeadline, workertask.FieldStatus, workertask.FieldGateID, workertask.FieldAttempt,
+	workertask.FieldLeaseToken, workertask.FieldLeaseUntil, workertask.FieldError,
 }
 
 func record(t *ent.WorkerTask) (r Record, err error) {
@@ -281,7 +310,7 @@ func (q *Queue) Claim(ctx context.Context, gate int, caps contracts.CapabilityDo
 			if e := ctx.Err(); e != nil {
 				return e
 			}
-			query := q.Ent.WorkerTask.Query().Where(workertask.Status("pending"), workertask.DeadlineGT(now.UnixMilli())).
+			query := q.Ent.WorkerTask.Query().Select(claimScanFields...).Where(workertask.Status("pending"), workertask.DeadlineGT(now.UnixMilli())).
 				Order(workertask.ByCreatedAt(), workertask.ByID()).Limit(claimScanBatchSize)
 			if hasCursor {
 				query = query.Where(workertask.Or(

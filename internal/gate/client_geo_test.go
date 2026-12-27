@@ -339,7 +339,7 @@ func TestClientGeoCollectorsNoIPLeakInJSONOrLogs(t *testing.T) {
 			{ID: 1, InboundID: 1, StatsKey: "u1-k1"},
 		},
 	}
-	xCov := xc.collect(t.Context(), xcfg, 100, g, liveAgg, nil, true, now)
+	xCov := xc.collect(t.Context(), xcfg, 100, g, liveAgg, nil, true, now, nil)
 
 	samples, _, _ := liveAgg.Drain()
 

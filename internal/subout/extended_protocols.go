@@ -2,11 +2,13 @@ package subout
 
 import (
 	"fmt"
-	"github.com/shusfun/weir/internal/subscription"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/shusfun/weir/internal/subrender"
+	"github.com/shusfun/weir/internal/subscription"
 )
 
 func wireGuardINI(n subscription.ParsedLink, s subscription.Settings, name, target string) (string, string, error) {
@@ -66,7 +68,7 @@ func wireGuardINI(n subscription.ParsedLink, s subscription.Settings, name, targ
 	}
 	allowed := v.AllowedIPs
 	if len(allowed) == 0 {
-		allowed = []string{"0.0.0.0/0", "::/0"}
+		allowed = subrender.DefaultWireGuardAllowedIPs()
 	}
 	peer := []string{"public-key = " + v.PublicKey, `allowed-ips = "` + strings.Join(allowed, ", ") + `"`, "endpoint = " + net.JoinHostPort(n.Address, strconv.Itoa(n.Port))}
 	if v.PresharedKey != "" {
@@ -208,25 +210,19 @@ func wireGuardEndpoint(n subscription.ParsedLink, s subscription.Settings, name 
 	if len(v.DNS) > 0 {
 		return nil, fmt.Errorf("WireGuard interface DNS is not supported by sing-box endpoint output")
 	}
-	allowed := v.AllowedIPs
-	if len(allowed) == 0 {
-		allowed = []string{"0.0.0.0/0", "::/0"}
-	}
-	peer := map[string]any{"address": n.Address, "port": n.Port, "public_key": v.PublicKey, "allowed_ips": allowed}
-	if v.PresharedKey != "" {
-		peer["pre_shared_key"] = v.PresharedKey
-	}
-	if len(v.Reserved) > 0 {
-		peer["reserved"] = v.Reserved
-	}
-	if v.Keepalive > 0 {
-		peer["persistent_keepalive_interval"] = v.Keepalive
-	}
-	ep := map[string]any{"type": "wireguard", "tag": name, "system": false, "address": v.Address, "private_key": n.Password, "peers": []any{peer}}
-	if v.MTU > 0 {
-		ep["mtu"] = v.MTU
-	}
-	return ep, nil
+	return subrender.BuildSingboxWireGuardEndpoint(subrender.SingboxWireGuardEndpointSpec{
+		Tag:          name,
+		Server:       n.Address,
+		Port:         n.Port,
+		Address:      v.Address,
+		PrivateKey:   n.Password,
+		PublicKey:    v.PublicKey,
+		PresharedKey: v.PresharedKey,
+		AllowedIPs:   v.AllowedIPs,
+		Reserved:     v.Reserved,
+		MTU:          v.MTU,
+		Keepalive:    v.Keepalive,
+	}), nil
 }
 func snellINI(n subscription.ParsedLink, s subscription.Settings, name, target string) (string, error) {
 	v := s.Snell

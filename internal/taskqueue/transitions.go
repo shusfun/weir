@@ -19,7 +19,7 @@ import (
 
 // Legacy locates the one authoritative task behind a rollout adapter row.
 func (q *Queue) Legacy(ctx context.Context, id int) (Record, error) {
-	t, err := q.Ent.WorkerTask.Query().Where(workertask.LegacyID(id)).Only(ctx)
+	t, err := q.Ent.WorkerTask.Query().Select(legacyFields...).Where(workertask.LegacyID(id)).Only(ctx)
 	if err != nil {
 		return Record{}, notFound(err)
 	}
@@ -36,12 +36,12 @@ func currentLease(id string, gate int, u contracts.TaskUpdate, now time.Time) []
 
 func (q *Queue) Renew(ctx context.Context, id string, gate int, u contracts.TaskUpdate, now time.Time) (time.Time, error) {
 	until := now.Add(contracts.TaskLease)
-	r, err := q.Get(ctx, id)
+	t, err := q.Ent.WorkerTask.Query().Select(workertask.FieldDeadline).Where(workertask.ID(id)).Only(ctx)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, notFound(err)
 	}
-	if until.After(r.Task.Deadline) {
-		until = r.Task.Deadline
+	if deadline := time.UnixMilli(t.Deadline).UTC(); until.After(deadline) {
+		until = deadline
 	}
 	n, err := q.Ent.WorkerTask.Update().Where(currentLease(id, gate, u, now)...).SetLeaseUntil(until.UnixMilli()).Save(ctx)
 	if err != nil {
@@ -79,7 +79,7 @@ func (q *Queue) finish(ctx context.Context, id string, gate int, u contracts.Tas
 		return errors.New("invalid task result")
 	}
 	return q.withTx(ctx, func(tx *ent.Tx) error {
-		t, err := tx.WorkerTask.Get(ctx, id)
+		t, err := tx.WorkerTask.Query().Select(finishFields...).Where(workertask.ID(id)).Only(ctx)
 		if err != nil {
 			return notFound(err)
 		}
@@ -145,21 +145,19 @@ func (q *Queue) finish(ctx context.Context, id string, gate int, u contracts.Tas
 
 func (q *Queue) AcknowledgeCancel(ctx context.Context, id string, gate int, u contracts.TaskUpdate, now time.Time) error {
 	return q.withTx(ctx, func(tx *ent.Tx) error {
-		t, err := tx.WorkerTask.Get(ctx, id)
+		t, err := tx.WorkerTask.Query().
+			Select(workertask.FieldID, workertask.FieldStatus, workertask.FieldGateID, workertask.FieldAttempt, workertask.FieldLeaseToken, workertask.FieldLeaseUntil).
+			Where(workertask.ID(id)).Only(ctx)
 		if err != nil {
 			return notFound(err)
 		}
-		r, err := record(t)
-		if err != nil {
-			return err
-		}
-		if r.GateID != gate || r.Task.Attempt != u.Attempt || r.Task.LeaseToken != u.LeaseToken {
+		if t.GateID != gate || int(t.Attempt) != u.Attempt || t.LeaseToken != u.LeaseToken {
 			return ErrLease
 		}
-		if r.Status == "cancelled" {
+		if t.Status == "cancelled" {
 			return nil
 		}
-		if r.Status != "cancelling" || !r.Task.LeaseUntil.After(now) {
+		if t.Status != "cancelling" || !time.UnixMilli(t.LeaseUntil).After(now) {
 			return ErrLease
 		}
 		n, err := tx.WorkerTask.Update().
@@ -193,11 +191,11 @@ func (q *Queue) Cancel(ctx context.Context, id string) error {
 		return err
 	}
 	if n == 0 {
-		r, e := q.Get(ctx, id)
+		t, e := q.Ent.WorkerTask.Query().Select(workertask.FieldStatus).Where(workertask.ID(id)).Only(ctx)
 		if e != nil {
-			return e
+			return notFound(e)
 		}
-		if r.Status != "cancelled" && r.Status != "cancelling" {
+		if t.Status != "cancelled" && t.Status != "cancelling" {
 			return ErrLease
 		}
 	}
@@ -224,7 +222,7 @@ func (q *Queue) SweepTransitions(ctx context.Context, now time.Time) (changed []
 	at := now.UnixMilli()
 	pickup := now.Add(-contracts.TaskLease).UnixMilli()
 	err = q.Lock.Do(ctx, "worker-dispatch", func(ctx context.Context) error {
-		rows, err := q.Ent.WorkerTask.Query().Select(summaryFields...).Where(workertask.Or(
+		rows, err := q.Ent.WorkerTask.Query().Select(sweepFields...).Where(workertask.Or(
 			workertask.And(workertask.StatusIn(activeStatuses...), workertask.LeaseUntilLTE(at)),
 			workertask.And(workertask.Status("pending"), workertask.Or(
 				workertask.DeadlineLTE(at),
@@ -238,7 +236,7 @@ func (q *Queue) SweepTransitions(ctx context.Context, now time.Time) (changed []
 		}
 		var rowErrors error
 		for _, row := range rows {
-			r, err := record(row)
+			r, err := decodeSweepRecord(row)
 			if err != nil || len(r.Candidates) == 0 {
 				if err == nil {
 					err = errors.New("missing candidates")
@@ -261,6 +259,17 @@ func (q *Queue) SweepTransitions(ctx context.Context, now time.Time) (changed []
 		return rowErrors
 	})
 	return changed, err
+}
+
+func decodeSweepRecord(t *ent.WorkerTask) (Record, error) {
+	r := Record{Status: t.Status}
+	r.Task.ID, r.Task.Kind, r.Task.Attempt = t.ID, t.Kind, int(t.Attempt)
+	r.Task.Deadline = time.UnixMilli(t.Deadline).UTC()
+	r.Task.LeaseUntil = time.UnixMilli(t.LeaseUntil).UTC()
+	if err := json.Unmarshal([]byte(t.Candidates), &r.Candidates); err != nil {
+		return r, err
+	}
+	return r, nil
 }
 
 func (q *Queue) sweepOne(ctx context.Context, r Record, candidateAt int64, now time.Time) (moved bool, err error) {

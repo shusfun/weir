@@ -91,6 +91,16 @@ var (
 				Unique:  false,
 				Columns: []*schema.Column{AuditsColumns[1]},
 			},
+			{
+				Name:    "audit_target_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{AuditsColumns[3], AuditsColumns[7]},
+			},
+			{
+				Name:    "audit_action_result_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{AuditsColumns[2], AuditsColumns[4], AuditsColumns[7]},
+			},
 		},
 	}
 	// BudgetsColumns holds the columns for the "budgets" table.
@@ -1170,9 +1180,19 @@ var (
 				Columns: []*schema.Column{RateSamplesColumns[1], RateSamplesColumns[2], RateSamplesColumns[3], RateSamplesColumns[4]},
 			},
 			{
+				Name:    "ratesample_user_id_at",
+				Unique:  false,
+				Columns: []*schema.Column{RateSamplesColumns[1], RateSamplesColumns[4]},
+			},
+			{
 				Name:    "ratesample_node_id_at",
 				Unique:  false,
 				Columns: []*schema.Column{RateSamplesColumns[2], RateSamplesColumns[4]},
+			},
+			{
+				Name:    "ratesample_chain_id_at",
+				Unique:  false,
+				Columns: []*schema.Column{RateSamplesColumns[3], RateSamplesColumns[4]},
 			},
 			{
 				Name:    "ratesample_at",
@@ -1226,6 +1246,16 @@ var (
 				Name:    "resource_kind_owner_id_id",
 				Unique:  false,
 				Columns: []*schema.Column{ResourcesColumns[1], ResourcesColumns[3], ResourcesColumns[0]},
+			},
+			{
+				Name:    "resource_kind_id",
+				Unique:  false,
+				Columns: []*schema.Column{ResourcesColumns[1], ResourcesColumns[0]},
+			},
+			{
+				Name:    "resource_kind_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{ResourcesColumns[1], ResourcesColumns[5]},
 			},
 		},
 	}
@@ -1308,6 +1338,11 @@ var (
 				Name:    "sample_scope_subject_id_at",
 				Unique:  true,
 				Columns: []*schema.Column{SamplesColumns[1], SamplesColumns[2], SamplesColumns[3]},
+			},
+			{
+				Name:    "sample_scope_at",
+				Unique:  false,
+				Columns: []*schema.Column{SamplesColumns[1], SamplesColumns[3]},
 			},
 			{
 				Name:    "sample_at",
@@ -1562,6 +1597,11 @@ var (
 				Unique:  false,
 				Columns: []*schema.Column{WorkerActivityColumns[1], WorkerActivityColumns[4]},
 			},
+			{
+				Name:    "worker_activity_at",
+				Unique:  false,
+				Columns: []*schema.Column{WorkerActivityColumns[4], WorkerActivityColumns[0]},
+			},
 		},
 	}
 	// WorkerCapabilitiesColumns holds the columns for the "worker_capabilities" table.
@@ -1621,6 +1661,16 @@ var (
 				Name:    "worker_tasks_legacy",
 				Unique:  false,
 				Columns: []*schema.Column{WorkerTasksColumns[18]},
+			},
+			{
+				Name:    "worker_tasks_deadline",
+				Unique:  false,
+				Columns: []*schema.Column{WorkerTasksColumns[9], WorkerTasksColumns[0]},
+			},
+			{
+				Name:    "worker_tasks_created",
+				Unique:  false,
+				Columns: []*schema.Column{WorkerTasksColumns[10], WorkerTasksColumns[0]},
 			},
 		},
 	}

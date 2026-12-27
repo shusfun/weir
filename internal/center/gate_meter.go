@@ -651,6 +651,9 @@ func addRateAgg(aggs map[meterRateKey]meterRateAgg, cred *ent.Credential, epoch 
 	return nil
 }
 
+// todayTrafficDay 是按日流量缓存键里的日期段；与 dailyUsage、gateTrafficDaily、rule_meter 一样按 UTC 切日。
+func todayTrafficDay(t time.Time) string { return t.UTC().Format("20060102") }
+
 func dayTrafficKey(t time.Time, credID int) string {
-	return "traffic-day:" + t.Format("20060102") + ":" + itoa(credID)
+	return "traffic-day:" + todayTrafficDay(t) + ":" + itoa(credID)
 }

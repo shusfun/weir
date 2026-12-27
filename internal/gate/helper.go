@@ -227,6 +227,8 @@ func (h *Helper) Handler() http.Handler {
 	mux.HandleFunc("POST /panel/report", h.panelCertsReport)
 	mux.HandleFunc("POST /acme/http01", h.acmeHTTP01)
 	mux.HandleFunc("POST /host/repair", h.hostRepair)
+	mux.HandleFunc("POST /host/optimize", h.hostOptimize)
+	mux.HandleFunc("GET /host/health", h.hostHealth)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := releasefiles.WithTrace(r.Context(), r.Header.Get("traceparent"))
 		w.Header().Set("traceparent", releasefiles.Traceparent(ctx))
@@ -294,6 +296,19 @@ func (h *Helper) hostRepair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "previous": prev})
+}
+
+func (h *Helper) hostOptimize(w http.ResponseWriter, r *http.Request) {
+	var req contracts.HostOptimizeTask
+	if json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req) != nil {
+		writeJSON(w, 400, ApplyResult{Error: "invalid optimize request"})
+		return
+	}
+	writeJSON(w, 200, h.optimizeHost(r.Context(), req))
+}
+
+func (h *Helper) hostHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"health": readHostHealth()})
 }
 
 func (h *Helper) setCenter(w http.ResponseWriter, r *http.Request) {

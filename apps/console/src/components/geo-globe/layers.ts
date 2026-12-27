@@ -1,8 +1,8 @@
 // 3D 地球公开图层注册表、后端响应类型、reason_code 人话翻译与严格归一化（纯 TS，无 React/DOM/three 依赖）。
 // 对齐后端 internal/publiclayers 与 internal/center/public_layers.go，缺失值保持 null 不落 0。
 
-export type GeoGlobeLayerId = "daynight" | "atlas" | "tor" | "ooni" | "radar";
-export type RemotePublicLayerId = Exclude<GeoGlobeLayerId, "daynight">;
+export type GeoGlobeLayerId = "atlas" | "tor" | "ooni" | "radar";
+export type RemotePublicLayerId = GeoGlobeLayerId;
 
 export type PublicLayerStatus = "ready" | "stale" | "error" | "disabled" | "builtin" | "unknown";
 
@@ -179,7 +179,7 @@ export interface GeoGlobeLayerState {
   error: string | null;
 }
 
-export const NASA_ATTRIBUTION = "NASA Earth Observatory";
+export const VECTOR_ATTRIBUTION = "Natural Earth · world-atlas";
 export const REMOTE_LAYER_IDS: readonly RemotePublicLayerId[] = ["atlas", "tor", "ooni", "radar"];
 
 export const LAYER_REASON_TEXT: Readonly<Record<PublicLayerReasonCode, string>> = {
@@ -268,16 +268,6 @@ export function formatPublicLayerStatusText(
 
 export const GEO_GLOBE_LAYERS: readonly GeoGlobeLayerDef[] = [
   {
-    id: "daynight",
-    name: "昼夜与城市灯火",
-    description: "日面地形、夜面灯火与实时晨昏线",
-    builtin: true,
-    defaultVisible: true,
-    license: "Public Domain",
-    licenseUrl: "https://www.nasa.gov/nasa-brand-center/images-and-media/",
-    attribution: NASA_ATTRIBUTION,
-  },
-  {
     id: "atlas",
     name: "RIPE Atlas 探针",
     description: "全球测量探针与锚点分布热度",
@@ -290,7 +280,7 @@ export const GEO_GLOBE_LAYERS: readonly GeoGlobeLayerDef[] = [
   {
     id: "tor",
     name: "Tor 中继分布",
-    description: "按国家聚合的抗审查中继数与带宽光柱",
+    description: "按国家聚合的抗审查中继数与带宽环",
     builtin: false,
     defaultVisible: false,
     license: "CC0 1.0",
@@ -324,13 +314,6 @@ export const GEO_GLOBE_LAYERS: readonly GeoGlobeLayerDef[] = [
 
 export function initialLayerStates(): Record<GeoGlobeLayerId, GeoGlobeLayerState> {
   return {
-    daynight: {
-      id: "daynight",
-      enabled: true,
-      status: "builtin",
-      updatedAt: null,
-      error: null,
-    },
     atlas: { id: "atlas", enabled: false, status: "disabled", updatedAt: null, error: null },
     tor: { id: "tor", enabled: false, status: "disabled", updatedAt: null, error: null },
     ooni: { id: "ooni", enabled: false, status: "disabled", updatedAt: null, error: null },

@@ -272,7 +272,7 @@ func TestBatchProbeRedactsGateNameForMember(t *testing.T) {
 	g = s.Store.Ent.Gate.GetX(t.Context(), gid)
 	g = s.Store.Ent.Gate.UpdateOneID(gid).
 		SetAppliedRevision(g.ConfigRevision).
-		SetKernelsRunning(map[string]string{"xray": "1.8.0"}).
+		SetKernelsRunning(map[string]string{nd.Kernel: "1.14.4"}).
 		SaveX(t.Context())
 	memberNodeItem := s.runOneBatchNodeProbe(t.Context(), nd, g, g, "https://example.com", false, 0, httpTrace{}, "job-test")
 	if strings.Contains(memberNodeItem.GateName, "SECRET-ENTRY-VPS") || memberNodeItem.GateName != "" || memberNodeItem.GateID != 0 {

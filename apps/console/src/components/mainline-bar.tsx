@@ -60,7 +60,12 @@ export function MainlineBar({ current }: { current: MainlineStepKey }) {
         data-compact="true"
         className="flex min-w-0 items-center justify-between gap-[var(--weir-gap-5)] rounded-[var(--weir-radius-13)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-[var(--weir-gap-9)] py-[var(--weir-gap-5)] [corner-shape:squircle]"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-[var(--weir-gap-3)] overflow-x-auto [scrollbar-width:none]">
+        {active && (
+          <span className="min-w-0 flex-1 truncate px-1 text-meta text-[var(--weir-ink-2)] sm:hidden" aria-current="step">
+            当前第 <span className="font-mono tabular-nums text-[var(--weir-ink)]">{active.step}</span> / {steps.length} 步：<strong className="font-semibold text-[var(--weir-ink)]">{active.label}</strong>
+          </span>
+        )}
+        <div className="flex min-w-0 flex-1 items-center gap-[var(--weir-gap-3)] overflow-x-auto [scrollbar-width:none] max-sm:hidden">
           {steps.map((s, idx) => {
             const isCurrent = s.key === current;
             return (

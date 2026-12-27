@@ -464,30 +464,32 @@ func TestCreateHTTPUpgradeEdgeNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kernelconf.Build: %v", err)
 	}
-	var xrayDoc map[string]any
-	if err := json.Unmarshal([]byte(built.Xray), &xrayDoc); err != nil {
-		t.Fatalf("unmarshal built xray json: %v", err)
+	var sbDoc map[string]any
+	if err := json.Unmarshal([]byte(built.Singbox), &sbDoc); err != nil {
+		t.Fatalf("unmarshal built sing-box json: %v", err)
 	}
-	inbounds, _ := xrayDoc["inbounds"].([]any)
+	inbounds, _ := sbDoc["inbounds"].([]any)
 	var matchedBackend bool
 	for _, item := range inbounds {
 		ib, _ := item.(map[string]any)
-		p, _ := ib["port"].(float64)
+		p, _ := ib["listen_port"].(float64)
 		if int(p) != backendPort {
 			continue
 		}
-		ss, _ := ib["streamSettings"].(map[string]any)
-		if ss["network"] != "httpupgrade" {
-			t.Fatalf("backend inbound streamSettings network = %v, want httpupgrade", ss["network"])
+		if ib["listen"] != "127.0.0.1" {
+			t.Fatalf("backend inbound listen = %v, want 127.0.0.1", ib["listen"])
 		}
-		hu, _ := ss["httpupgradeSettings"].(map[string]any)
-		if hu["path"] != "/hu-bench" || hu["host"] != "cdn.example.test" {
-			t.Fatalf("unexpected backend httpupgradeSettings: %+v", hu)
+		tr, _ := ib["transport"].(map[string]any)
+		if tr["type"] != "httpupgrade" {
+			t.Fatalf("backend inbound transport type = %v, want httpupgrade", tr["type"])
+		}
+		if tr["path"] != "/hu-bench" || tr["host"] != "cdn.example.test" {
+			t.Fatalf("unexpected backend httpupgrade transport: %+v", tr)
 		}
 		matchedBackend = true
 	}
 	if !matchedBackend {
-		t.Fatalf("backend inbound on port %d not found in built xray config", backendPort)
+		t.Fatalf("backend inbound on port %d not found in built sing-box config", backendPort)
 	}
 	if tag := nodeShortTransportTag(s.Store.Ent.Node.GetX(ctx, int(nid))); tag != "HTTPUpgrade" {
 		t.Fatalf("nodeShortTransportTag(httpupgrade) = %q, want HTTPUpgrade", tag)

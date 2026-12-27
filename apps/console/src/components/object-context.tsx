@@ -23,7 +23,8 @@ import {
 } from "@weir/ui";
 import { ApiError } from "../api";
 import { objectStatus, relativeTime } from "../lib/core";
-import { bytes, date } from "../lib/models";
+import { byteRateOrNull } from "../lib/format-rate";
+import { date } from "../lib/models";
 import {
   computeRouteLevel,
   healthBucketsByKey,
@@ -73,11 +74,6 @@ function probeMeta(probe: ObjectContextData["reach"]["probe"]): { label: string;
     default:
       return { label: "实测未知", tone: "unknown" };
   }
-}
-
-function formatRate(bps: number | null | undefined): string | null {
-  if (typeof bps !== "number" || !Number.isFinite(bps) || bps < 0) return null;
-  return `${bytes(bps)}/s`;
 }
 
 function errorTraceId(err: unknown): string {
@@ -249,8 +245,8 @@ export function ObjectContext({
   const [stateLabel, stateTone, stateReason] = objectStatus(data.state);
   const ctrl = controlMeta(data.reach?.control ?? "unknown");
   const probe = probeMeta(data.reach?.probe ?? "unknown");
-  const upRate = formatRate(data.live?.rate_up);
-  const downRate = formatRate(data.live?.rate_down);
+  const upRate = byteRateOrNull(data.live?.rate_up);
+  const downRate = byteRateOrNull(data.live?.rate_down);
   const conns = typeof data.live?.conns === "number" && Number.isFinite(data.live.conns) ? data.live.conns : null;
   const issues = (data.issues ?? []).slice(0, 5);
   const routeChain = data.route_chain ?? [];
@@ -347,7 +343,7 @@ export function ObjectContext({
               <div className="grid gap-[var(--weir-space-2)]">
                 {routeChain.map((rc, idx) => {
                   const level = computeRouteLevel(rc.rate, maxRouteRate);
-                  const rateLabel = formatRate(rc.rate) ?? "速率未知";
+                  const rateLabel = byteRateOrNull(rc.rate) ?? "速率未知";
                   return (
                     <div
                       key={`${rc.client}:${rc.node.key ?? rc.node.id ?? idx}:${rc.exit?.key ?? rc.exit?.id ?? "direct"}`}

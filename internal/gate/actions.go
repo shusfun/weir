@@ -66,6 +66,12 @@ func (a *Agent) runAction(ctx context.Context, act contracts.Action) contracts.A
 		var prev string
 		prev, err = a.helper.RepairHost(ctx, str(p, "key"), str(p, "value"))
 		out = map[string]any{"previous": prev}
+	case contracts.ActionHostHealth:
+		out, err = a.hostHealth(ctx)
+	case contracts.ActionHostOptimize:
+		out, err = a.hostOptimize(ctx, p)
+	case contracts.ActionHostBench:
+		out, err = a.hostBench(ctx, p)
 	case contracts.ActionCoreRestart:
 		err = a.helper.Restart(ctx, str(p, "kernel"))
 	case contracts.ActionReleaseReplace:

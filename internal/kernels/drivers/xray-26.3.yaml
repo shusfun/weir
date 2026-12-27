@@ -19,17 +19,5 @@ presets:
     fields:
       - {key: xhttp_path, label: XHTTP 路径, kind: text, hint: 以 / 开头}
       - {key: xhttp_mode, label: 传输模式, kind: select, options: [[auto, 自动], [packet-up, packet-up], [stream-up, stream-up], [stream-one, stream-one]]}
-  - id: vless-grpc-tls
-    order: 22
-    name: VLESS + gRPC + TLS
-    summary: HTTP/2 gRPC 传输，需要可信证书
-    protocol: vless
-    network: grpc
-    security: tls
-    cert: required
-    chain_exit: true
-    settings: {grpc_service_name: "$gen:hex12", tls_alpn: h2}
-    fields:
-      - {key: grpc_service_name, label: gRPC 服务名, kind: text}
 strip:
   - outbounds.*.streamSettings.tlsSettings.allowInsecure

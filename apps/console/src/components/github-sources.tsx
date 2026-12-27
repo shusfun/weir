@@ -12,7 +12,7 @@ import { Gauge, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, isConflict } from "../api";
 import { useFormAction, type WaitSpec } from "../lib/action";
 import type { Job } from "../lib/jobs";
-import { speed } from "../lib/download";
+import { formatByteRate } from "../lib/format-rate";
 import type { Gate } from "../lib/core";
 import { ConflictNotice, State } from "./feedback";
 import { dataObject, ObjectLink } from "./object-link";
@@ -72,7 +72,7 @@ function probeText(r: ProbeResult | undefined, active: boolean) {
   if (!r) return { tone: "unknown" as const, text: "未测速" };
   if (r.error) return { tone: "bad" as const, text: r.error };
   const ttfb = typeof r.ttfb_ms === "number" ? `首字节 ${r.ttfb_ms} ms` : "首字节未知";
-  return { tone: "ok" as const, text: `${ttfb} · ${speed(r.speed)}` };
+  return { tone: "ok" as const, text: `${ttfb} · ${formatByteRate(r.speed || null)}` };
 }
 
 function mergeResults(prev: ProbeResult[] | null, incoming: ProbeResult[]) {

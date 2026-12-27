@@ -65,20 +65,19 @@ func NormalizeCore(name string) string {
 	return CoreXray
 }
 
-// InferInboundCore 按入站协议推断默认承载内核。
-func InferInboundCore(proto string) string {
-	switch strings.ToLower(strings.TrimSpace(proto)) {
-	case "hysteria2", "tuic", "wireguard", "shadowtls":
-		return CoreSingbox
-	default:
+// InferInboundCore 按入站协议与传输层推断默认承载内核。
+// 仅 Xray 独占能力（xhttp 传输）落在 Xray，其余常规协议默认收敛到 sing-box。
+func InferInboundCore(proto, network string) string {
+	if strings.EqualFold(strings.TrimSpace(network), "xhttp") {
 		return CoreXray
 	}
+	return CoreSingbox
 }
 
-// InboundCore 返回入站实际归属内核；未显式指定时按协议推断。
+// InboundCore 返回入站实际归属内核；未显式指定时按协议与传输层推断。
 func InboundCore(in Inbound) string {
 	if strings.TrimSpace(in.Core) == "" {
-		return InferInboundCore(in.Protocol)
+		return InferInboundCore(in.Protocol, in.Network)
 	}
 	return NormalizeCore(in.Core)
 }

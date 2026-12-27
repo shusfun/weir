@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { Badge, Button, Card, CardContent, ChipLabel, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import { bytes } from "../lib/models";
 import { buildRelationTableRows, formatBindingStatus, formatPriorityTag, type RelationGraphData } from "./relation-model";
 
@@ -124,7 +124,7 @@ export function RelationTable({
                       )}
                       {graph.mode === "realtime" && (
                         <TableCell className="whitespace-nowrap font-[family-name:var(--weir-mono)] tabular-nums" title={r.staleReason}>
-                          {r.rate === null ? <span className="text-[var(--weir-ink-3)]">未知</span> : rateText(r.rate)}
+                          {r.rate === null ? <span className="text-[var(--weir-ink-3)]">未知</span> : formatByteRate(r.rate)}
                         </TableCell>
                       )}
                       {graph.mode === "realtime" && (

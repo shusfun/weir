@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"time"
 
@@ -17,9 +18,10 @@ const ruleMeterKind = "rule-meter"
 const ruleDailyKind = "rule-traffic-daily"
 
 type ruleBaseline struct {
-	Epoch    string                    `json:"epoch"`
-	Revision int64                     `json:"revision"`
-	Sample   contracts.RuleMeterSample `json:"sample"`
+	Epoch       string                    `json:"epoch"`
+	Revision    int64                     `json:"revision"`
+	BaselineGen int64                     `json:"baseline_gen,omitempty"`
+	Sample      contracts.RuleMeterSample `json:"sample"`
 }
 
 type ruleDaily struct {
@@ -107,6 +109,12 @@ func (s *Server) collectRuleMeter(ctx context.Context, g *ent.Gate, gateNodes []
 	}
 	dailyState := make(map[string]*ruleDaily, len(dayKeys))
 	for _, item := range accepted {
+		if item.sample.Up < 0 || item.sample.Down < 0 || item.sample.Up > math.MaxInt64-item.sample.Down {
+			slog.WarnContext(ctx, "rule meter sample invalid; skipped",
+				"gate_id", g.ID, "rule_id", item.sample.RuleID, "engine", item.sample.Engine,
+				"epoch", rep.Epoch, "seq", rep.Seq, "up", item.sample.Up, "down", item.sample.Down)
+			continue
+		}
 		row := existingMeter[item.key]
 		var old ruleBaseline
 		if row != nil {
@@ -114,24 +122,38 @@ func (s *Server) collectRuleMeter(ctx context.Context, g *ent.Gate, gateNodes []
 				return nil, e
 			}
 		}
+		nextSample := item.sample
+		nextGen := old.BaselineGen
+		if old.Epoch == rep.Epoch && nextSample.ObservedAt.Before(old.Sample.ObservedAt) {
+			slog.WarnContext(ctx, "rule meter observation clock rolled back; clamped",
+				"gate_id", g.ID, "rule_id", item.sample.RuleID, "engine", item.sample.Engine,
+				"epoch", rep.Epoch, "seq", rep.Seq,
+				"prev_observed_at", old.Sample.ObservedAt, "new_observed_at", item.sample.ObservedAt)
+			nextSample.ObservedAt = old.Sample.ObservedAt
+		}
 		if _, ok := meterDelta(old.Epoch, old.Sample.Up, old.Sample.Down, rep.Epoch, item.sample.Up, item.sample.Down); !ok {
-			return nil, fmt.Errorf("rule counter regressed")
+			// Counter regressed within the same epoch: reset this rule's baseline with 0 delta
+			// instead of failing the batch and stalling user metering.
+			nextGen++
+			nextSample.Status = "reset"
+			slog.WarnContext(ctx, "rule meter counter regressed; baseline reset",
+				"gate_id", g.ID, "rule_id", item.sample.RuleID, "engine", item.sample.Engine,
+				"epoch", rep.Epoch, "seq", rep.Seq, "baseline_gen", nextGen,
+				"prev_up", old.Sample.Up, "prev_down", old.Sample.Down,
+				"new_up", item.sample.Up, "new_down", item.sample.Down)
+			next := ruleBaseline{Epoch: rep.Epoch, Revision: rep.Revision, BaselineGen: nextGen, Sample: nextSample}
+			mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: toMap(next)}
+			if row != nil {
+				mw.existingID = row.ID
+			}
+			writes = append(writes, mw)
+			continue
 		}
 		up, down := item.sample.Up, item.sample.Down
 		if old.Epoch == rep.Epoch {
 			up -= old.Sample.Up
 			down -= old.Sample.Down
 		}
-		if old.Epoch == rep.Epoch && item.sample.ObservedAt.Before(old.Sample.ObservedAt) {
-			return nil, fmt.Errorf("rule observation regressed")
-		}
-		next := ruleBaseline{Epoch: rep.Epoch, Revision: rep.Revision, Sample: item.sample}
-		mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: toMap(next)}
-		if row != nil {
-			mw.existingID = row.ID
-		}
-		writes = append(writes, mw)
-
 		d := dailyState[item.dayKey]
 		if d == nil {
 			d = &ruleDaily{RuleID: int(item.sample.RuleID)}
@@ -143,12 +165,22 @@ func (s *Server) collectRuleMeter(ctx context.Context, g *ent.Gate, gateNodes []
 			dailyState[item.dayKey] = d
 		}
 		if up > math.MaxInt64-d.Up || down > math.MaxInt64-d.Down {
-			return nil, fmt.Errorf("rule traffic overflow")
+			slog.WarnContext(ctx, "rule meter daily traffic overflow; skipped",
+				"gate_id", g.ID, "rule_id", item.sample.RuleID, "engine", item.sample.Engine,
+				"epoch", rep.Epoch, "seq", rep.Seq,
+				"daily_up", d.Up, "daily_down", d.Down, "delta_up", up, "delta_down", down)
+			continue
 		}
+		next := ruleBaseline{Epoch: rep.Epoch, Revision: rep.Revision, BaselineGen: nextGen, Sample: nextSample}
+		mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: toMap(next)}
+		if row != nil {
+			mw.existingID = row.ID
+		}
+		writes = append(writes, mw)
 		d.Up += up
 		d.Down += down
-		if item.sample.ObservedAt.After(d.ObservedAt) {
-			d.ObservedAt = item.sample.ObservedAt
+		if nextSample.ObservedAt.After(d.ObservedAt) {
+			d.ObservedAt = nextSample.ObservedAt
 		}
 	}
 	for dayKey, d := range dailyState {

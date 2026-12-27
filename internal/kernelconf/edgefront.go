@@ -105,8 +105,8 @@ func applyEdgeFrontInbounds(inbounds []model.Inbound, rawInbounds []contracts.In
 			return nil, nil, fmt.Errorf("inbound %d: invalid listen address %q", item.ID, item.Listen)
 		}
 		if spec, ok := plan.byNode[item.ID]; ok {
-			if item.Core != model.CoreXray {
-				return nil, nil, fmt.Errorf("inbound %d: edgefront backend requires xray kernel", item.ID)
+			if item.Core != model.CoreXray && item.Core != model.CoreSingbox {
+				return nil, nil, fmt.Errorf("inbound %d: edgefront backend requires xray or sing-box kernel", item.ID)
 			}
 			if item.Network != "" && !strings.EqualFold(item.Network, spec.Transport) {
 				return nil, nil, fmt.Errorf("inbound %d: edgefront transport %q mismatches inbound network %q", item.ID, spec.Transport, item.Network)
@@ -122,6 +122,9 @@ func applyEdgeFrontInbounds(inbounds []model.Inbound, rawInbounds []contracts.In
 				switch spec.Transport {
 				case contracts.EdgeTransportWS, contracts.EdgeTransportHTTPUpgrade:
 					item.WsPath = spec.OrigPath
+					if spec.Transport == contracts.EdgeTransportHTTPUpgrade {
+						item.HTTPUpgradePath = spec.OrigPath
+					}
 				case contracts.EdgeTransportXHTTP:
 					item.XHTTPPath = spec.OrigPath
 				}
@@ -135,7 +138,7 @@ func applyEdgeFrontInbounds(inbounds []model.Inbound, rawInbounds []contracts.In
 		if plan.backendPorts[item.Port] || plan.listenerPorts[item.Port] {
 			return nil, nil, fmt.Errorf("inbound %d: port %d conflicts with edgefront", item.ID, item.Port)
 		}
-		if item.Core == model.CoreXray && isLoopback(item.Listen) {
+		if (item.Core == model.CoreXray || item.Core == model.CoreSingbox) && isLoopback(item.Listen) {
 			managedBackends[item.Port] = true
 		}
 	}

@@ -38,12 +38,12 @@ import {
   batchItemStatusMeta,
   extractJobBody,
   formatLatencyMs,
-  formatRateBps,
   type BatchExitProbeItem,
   type BatchExitProbeOutput,
   type BatchNodeProbeItem,
   type BatchNodeProbeOutput,
 } from "../lib/concurrency-probe";
+import { formatByteRate } from "../lib/format-rate";
 import { ProbeLocation } from "./probe-location";
 
 export interface BatchProbeDialogProps {
@@ -354,7 +354,7 @@ export function BatchProbeDialog({
                           {formatLatencyMs(item.latency_ms)}
                         </TableCell>
                         <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums whitespace-nowrap">
-                          {formatRateBps(item.rate_bps)}
+                          {formatByteRate(item.rate_bps && item.rate_bps > 0 ? item.rate_bps : null)}
                         </TableCell>
                         <TableCell className="font-[family-name:var(--weir-mono)] text-meta">{ipText}</TableCell>
                         <TableCell className="max-w-[220px] break-words text-meta text-[var(--weir-ink-3)]">
@@ -379,7 +379,7 @@ export function BatchProbeDialog({
                           {formatLatencyMs(item.latency_ms)}
                         </TableCell>
                         <TableCell className="text-right font-[family-name:var(--weir-mono)] tabular-nums whitespace-nowrap">
-                          {formatRateBps(item.probe_bps)}
+                          {formatByteRate(item.probe_bps && item.probe_bps > 0 ? item.probe_bps : null)}
                         </TableCell>
                         <TableCell className="max-w-[220px] break-words text-meta text-[var(--weir-ink-3)]">
                           {item.why ? maskSensitiveText(item.why, masked) : "—"}

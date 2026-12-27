@@ -283,6 +283,14 @@ func (s *Server) agentTaskUpdate(c *gin.Context) {
 					return
 				}
 			}
+			if r.Task.Kind == contracts.TaskReleaseQuery {
+				trimmed, e := trimReleaseQueryResult(u.Result)
+				if e != nil {
+					failInternal(c, 500, "task_result_trim_failed", e)
+					return
+				}
+				u.Result = trimmed
+			}
 			sealed, e := s.Crypto.Encrypt(string(u.Result))
 			if e != nil {
 				failInternal(c, 500, "task_encryption_failed", e)

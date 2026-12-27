@@ -9,6 +9,208 @@
 set -eu
 umask 077
 
+read_memtotal_kib() {
+ meminfo_file=${1:-/proc/meminfo}
+ [ -r "$meminfo_file" ] || { echo "cannot read memory info: $meminfo_file" >&2; return 1; }
+ kib=$(awk '/^MemTotal:[[:space:]]+[0-9]+[[:space:]]+kB/ {print $2; exit}' "$meminfo_file")
+ case "$kib" in ''|0|*[!0-9]*) echo "invalid MemTotal in $meminfo_file" >&2; return 1;; esac
+ printf '%s\n' "$kib"
+}
+
+# 按宿主机 MemTotal 分档：
+#   < 1.5 GiB (1572864 KiB)：center 256MiB，其他 Go 进程 128MiB
+#   1.5–3 GiB (3145728 KiB)：center 320MiB，其他 Go 进程 160MiB
+#   >= 3 GiB：center 384MiB，其他 Go 进程 192MiB
+configure_memory_limits() {
+ memtotal_kib=$(read_memtotal_kib "${WEIR_MEMINFO:-/proc/meminfo}") || return 1
+ if [ "$memtotal_kib" -lt 1572864 ]; then
+  center_gomemlimit=256MiB
+  other_gomemlimit=128MiB
+ elif [ "$memtotal_kib" -lt 3145728 ]; then
+  center_gomemlimit=320MiB
+  other_gomemlimit=160MiB
+ else
+  center_gomemlimit=384MiB
+  other_gomemlimit=192MiB
+ fi
+ dsh_node_heap_mb=${WEIR_DSH_NODE_HEAP_MB:-256}
+ case "$dsh_node_heap_mb" in ''|0|*[!0-9]*) echo "invalid WEIR_DSH_NODE_HEAP_MB: $dsh_node_heap_mb" >&2; return 1;; esac
+}
+
+resolve_optional_flag() {
+ raw=$1
+ default_val=$2
+ name=$3
+ case "$raw" in
+  1|true|TRUE|yes|YES) printf 'true\n' ;;
+  0|false|FALSE|no|NO) printf 'false\n' ;;
+  auto|AUTO) printf '%s\n' "$default_val" ;;
+  *) echo "invalid $name: $raw (expected 0, 1, or auto)" >&2; return 1 ;;
+ esac
+}
+
+center_active_units() {
+ out='weir-center.service'
+ if [ "${enable_dsh:-false}" = true ]; then out="$out weir-dsh.service"; fi
+ if [ "${enable_laya:-false}" = true ]; then out="$out weir-laya-helper.service"; fi
+ printf '%s weir-update.path\n' "$out"
+}
+
+write_center_unit() {
+ laya_dep=''
+ if [ "${enable_laya:-false}" = true ]; then laya_dep=' weir-laya-helper.service'; fi
+ cat > "$units_dir/weir-center.service" <<UNIT
+[Unit]
+Description=Weir center
+After=network-online.target$laya_dep$local_after
+Wants=network-online.target$laya_dep$local_after
+# 开机时存储容器可能比中心晚起来：不限次数，每 5 秒重试一次，不会因为「启动太频繁」停在 failed
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=weir-center
+Group=weir-center
+SupplementaryGroups=$local_groups
+Environment=GOMEMLIMIT=$center_gomemlimit
+Environment=WEIR_DSH_DIR=/var/lib/weir/dsh
+Environment=WEIR_DSH_AGENT=systemd
+$local_env
+ExecStart=/opt/weir/current/weir center --config /etc/weir/center/config.json --serve
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Delegate=cpu
+ReadWritePaths=/etc/weir/center /var/lib/weir/center /var/lib/weir/dsh/runtime /var/lib/weir/dsh/control /var/lib/weir/update$local_paths
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+write_laya_helper_unit() {
+ # 专用 Laya 辅助程序不暴露 Gate 接口；中心只能请求 root 批准档案中的固定操作。
+ cat > "$units_dir/weir-laya-helper.service" <<UNIT
+[Unit]
+Description=Weir bounded Laya helper
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=root
+Group=weir-center
+Environment=GOMEMLIMIT=$other_gomemlimit
+ExecStart=/opt/weir/current/weir laya helper
+Restart=always
+RestartSec=5
+RuntimeDirectory=weir-laya
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/run/weir-laya
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+write_dsh_unit() {
+ # dsh 管理进程：只能写自己的状态与家目录，中心与 Gate 的配置、数据目录对它不可见。
+ cat > "$units_dir/weir-dsh.service" <<UNIT
+[Unit]
+Description=Weir dsh (DeepSeek Harness) agent
+After=network-online.target weir-center.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=weir-dsh
+Group=weir-dsh
+Environment=NODE_OPTIONS=--max-old-space-size=$dsh_node_heap_mb
+ExecStart=/opt/weir/current/weir dsh agent --dir /var/lib/weir/dsh
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/weir/dsh/status /var/lib/weir/dsh/state
+InaccessiblePaths=-/etc/weir -/var/lib/weir/center -/var/lib/weir/gate
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+write_helper_unit() {
+ cat > "$units_dir/weir-helper.service" <<UNIT
+[Unit]
+Description=Weir bounded core helper
+After=network-online.target ufw.service firewalld.service netfilter-persistent.service
+StartLimitIntervalSec=0
+[Service]
+Group=weir-gate
+Environment=GOMEMLIMIT=$other_gomemlimit
+RuntimeDirectory=weir
+RuntimeDirectoryMode=0750
+ExecStart=/opt/weir/current/weir gate helper
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/weir /etc/weir/gate /var/lib/weir/gate /opt/weir/cores /opt/weir
+ReadWritePaths=-/etc/sysctl.d
+ReadWritePaths=-/run/lock/weir-install.lock
+ExecStartPre=+/usr/bin/touch /run/lock/weir-install.lock
+ReadWritePaths=-/run/ufw.lock
+ExecStartPre=+/usr/bin/touch /run/ufw.lock
+ReadWritePaths=-/run/xtables.lock -/etc/ufw -/var/lib/ufw
+ExecStartPre=+/usr/bin/touch /run/xtables.lock
+ReadWritePaths=-/www/server/nginx/html/.well-known/acme-challenge
+ReadWritePaths=-/etc/resolv.conf -/etc/systemd/resolved.conf.d -/run/systemd/resolve
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+write_gate_unit() {
+ cat > "$units_dir/weir-gate.service" <<UNIT
+[Unit]
+Description=Weir Gate agent
+After=network-online.target weir-helper.service
+Requires=weir-helper.service
+ConditionPathExists=/etc/weir/gate/agent.json
+StartLimitIntervalSec=0
+[Service]
+User=weir-gate
+Group=weir-gate
+Environment=GOMEMLIMIT=$other_gomemlimit
+ExecStart=/opt/weir/current/weir gate run --config /etc/weir/gate/agent.json
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Delegate=cpu
+ReadWritePaths=/var/lib/weir/gate /run/weir
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+if [ "${WEIR_INSTALL_LIB_ONLY:-0}" = 1 ]; then
+ return 0
+fi
+
 usage() { echo 'usage: sh install.sh standalone|center [listen] | gate | uninstall-plan | uninstall <--purge|--keep-data>' >&2; exit 2; }
 action=${1:-}
 case "$action" in standalone|center|gate|uninstall|uninstall-plan) ;; *) usage;; esac
@@ -69,6 +271,13 @@ set_uninstall_plan() {
  esac
 }
 
+configure_memory_limits
+dsh_default=false
+if [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-dsh.service' "$rollback_dir/enabled"; then dsh_default=true; fi
+laya_default=false
+if { [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-laya-helper.service' "$rollback_dir/enabled"; } || [ -f "$base/center-laya/runtime.json" ]; then laya_default=true; fi
+enable_dsh=$(resolve_optional_flag "${WEIR_ENABLE_DSH:-auto}" "$dsh_default" "WEIR_ENABLE_DSH")
+enable_laya=$(resolve_optional_flag "${WEIR_ENABLE_LAYA:-auto}" "$laya_default" "WEIR_ENABLE_LAYA")
 stop_units() {
  for unit in $all_units; do
   systemctl disable --now "$unit" >/dev/null 2>&1 || true
@@ -343,6 +552,13 @@ rollback() {
 }
 trap '[ "$installation_complete" = true ] || rollback' EXIT
 trap 'exit 1' HUP INT TERM
+configure_memory_limits
+dsh_default=false
+if [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-dsh.service' "$rollback_dir/enabled"; then dsh_default=true; fi
+laya_default=false
+if { [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-laya-helper.service' "$rollback_dir/enabled"; } || [ -f "$base/center-laya/runtime.json" ]; then laya_default=true; fi
+enable_dsh=$(resolve_optional_flag "${WEIR_ENABLE_DSH:-auto}" "$dsh_default" "WEIR_ENABLE_DSH")
+enable_laya=$(resolve_optional_flag "${WEIR_ENABLE_LAYA:-auto}" "$laya_default" "WEIR_ENABLE_LAYA")
 stop_units
 if [ -n "$previous" ]; then ln -sfn "releases/$previous" "$base/previous"; fi
 ln -sfn "releases/$version" "$base/current"
@@ -385,84 +601,9 @@ if [ "$has_center" = true ]; then
   local_paths=' /var/lib/weir/gate /run/weir'
   local_after=' weir-helper.service'
  fi
- cat > "$units_dir/weir-center.service" <<UNIT
-[Unit]
-Description=Weir center
-After=network-online.target weir-laya-helper.service$local_after
-Wants=network-online.target weir-laya-helper.service$local_after
-# 开机时存储容器可能比中心晚起来：不限次数，每 5 秒重试一次，不会因为「启动太频繁」停在 failed
-StartLimitIntervalSec=0
-[Service]
-Type=simple
-User=weir-center
-Group=weir-center
-SupplementaryGroups=$local_groups
-Environment=WEIR_DSH_DIR=/var/lib/weir/dsh
-Environment=WEIR_DSH_AGENT=systemd
-$local_env
-ExecStart=/opt/weir/current/weir center --config /etc/weir/center/config.json --serve
-Restart=always
-RestartSec=5
-UMask=0077
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-Delegate=cpu
-ReadWritePaths=/etc/weir/center /var/lib/weir/center /var/lib/weir/dsh/runtime /var/lib/weir/dsh/control /var/lib/weir/update$local_paths
-[Install]
-WantedBy=multi-user.target
-UNIT
- # 专用 Laya 辅助程序不暴露 Gate 接口；中心只能请求 root 批准档案中的固定操作。
- cat > "$units_dir/weir-laya-helper.service" <<'UNIT'
-[Unit]
-Description=Weir bounded Laya helper
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=0
-[Service]
-Type=simple
-User=root
-Group=weir-center
-ExecStart=/opt/weir/current/weir laya helper
-Restart=always
-RestartSec=5
-RuntimeDirectory=weir-laya
-RuntimeDirectoryMode=0750
-UMask=0077
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/run/weir-laya
-[Install]
-WantedBy=multi-user.target
-UNIT
- # dsh 管理进程：只能写自己的状态与家目录，中心与 Gate 的配置、数据目录对它不可见。
- cat > "$units_dir/weir-dsh.service" <<'UNIT'
-[Unit]
-Description=Weir dsh (DeepSeek Harness) agent
-After=network-online.target weir-center.service
-Wants=network-online.target
-StartLimitIntervalSec=0
-[Service]
-Type=simple
-User=weir-dsh
-Group=weir-dsh
-ExecStart=/opt/weir/current/weir dsh agent --dir /var/lib/weir/dsh
-Restart=always
-RestartSec=5
-UMask=0077
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-ReadWritePaths=/var/lib/weir/dsh/status /var/lib/weir/dsh/state
-InaccessiblePaths=-/etc/weir -/var/lib/weir/center -/var/lib/weir/gate
-[Install]
-WantedBy=multi-user.target
-UNIT
+ write_center_unit
+ write_laya_helper_unit
+ write_dsh_unit
  # 自更新执行端：中心写入 request.json 后由 path 单元触发，以 root 运行一次。
  cat > "$units_dir/weir-update.path" <<'UNIT'
 [Unit]
@@ -482,7 +623,7 @@ ExecStart=/opt/weir/current/weir self-update --apply
 TimeoutStartSec=30min
 UMask=0027
 UNIT
- active="$active weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path"
+ active="$active $(center_active_units)"
 fi
 
 # —— Gate ——
@@ -504,62 +645,13 @@ if [ "$has_gate" = true ]; then
    [ -d /www/server/nginx/html/.well-known/acme-challenge ] || mkdir -m 0755 /www/server/nginx/html/.well-known/acme-challenge
   fi
  fi
- cat > "$units_dir/weir-helper.service" <<'UNIT'
-[Unit]
-Description=Weir bounded core helper
-After=network-online.target ufw.service firewalld.service netfilter-persistent.service
-StartLimitIntervalSec=0
-[Service]
-Group=weir-gate
-RuntimeDirectory=weir
-RuntimeDirectoryMode=0750
-ExecStart=/opt/weir/current/weir gate helper
-Restart=always
-RestartSec=5
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-ReadWritePaths=/run/weir /etc/weir/gate /var/lib/weir/gate /opt/weir/cores /opt/weir
-ReadWritePaths=-/etc/sysctl.d
-ReadWritePaths=-/run/lock/weir-install.lock
-ExecStartPre=+/usr/bin/touch /run/lock/weir-install.lock
-ReadWritePaths=-/run/ufw.lock
-ExecStartPre=+/usr/bin/touch /run/ufw.lock
-ReadWritePaths=-/run/xtables.lock -/etc/ufw -/var/lib/ufw
-ExecStartPre=+/usr/bin/touch /run/xtables.lock
-ReadWritePaths=-/www/server/nginx/html/.well-known/acme-challenge
-ReadWritePaths=-/etc/resolv.conf -/etc/systemd/resolved.conf.d -/run/systemd/resolve
-[Install]
-WantedBy=multi-user.target
-UNIT
+ write_helper_unit
  if [ "$role" = standalone ]; then
   # 旧版单机的独立 Agent 服务：合并进中心进程后删除。
   systemctl disable --now weir-gate.service >/dev/null 2>&1 || true
   rm -f "$units_dir/weir-gate.service"
  else
- cat > "$units_dir/weir-gate.service" <<'UNIT'
-[Unit]
-Description=Weir Gate agent
-After=network-online.target weir-helper.service
-Requires=weir-helper.service
-ConditionPathExists=/etc/weir/gate/agent.json
-StartLimitIntervalSec=0
-[Service]
-User=weir-gate
-Group=weir-gate
-ExecStart=/opt/weir/current/weir gate run --config /etc/weir/gate/agent.json
-Restart=always
-RestartSec=5
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-Delegate=cpu
-ReadWritePaths=/var/lib/weir/gate /run/weir
-[Install]
-WantedBy=multi-user.target
-UNIT
+  write_gate_unit
  fi
  # 内核由辅助程序作为子进程托管（降权为 weir-gate、崩溃自动重启），不再单独建 systemd 单元。
  rm -f "$units_dir/weir-xray.service" "$units_dir/weir-sing-box.service"

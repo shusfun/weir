@@ -265,7 +265,7 @@ func openSQLite(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	// SQLite 单写者：一个连接即可避免 SQLITE_BUSY，读写都经由同一连接串行。
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(sqliteMaxOpenConns)
 	client := ent.NewClient(ent.Driver(measuredDriver{entsql.OpenDB(dialect.SQLite, db)}))
 	registerLinkHooks(client)
 	s := &Store{Driver: DriverSQLite, DB: db, Ent: client, Lock: newLocalLocker(), Transient: &memoryTransient{}, closer: db.Close}

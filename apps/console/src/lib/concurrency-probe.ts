@@ -213,15 +213,6 @@ export function batchItemStatusMeta(status?: string | null): { label: string; to
   }
 }
 
-export function formatRateBps(bps?: number | null): string {
-  if (typeof bps !== "number" || !Number.isFinite(bps) || bps <= 0) return "未知";
-  const mb = bps / (1024 * 1024);
-  if (mb >= 1) return `${mb.toFixed(1)} MB/s`;
-  const kb = bps / 1024;
-  if (kb >= 1) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB/s`;
-  return `${Math.round(bps)} B/s`;
-}
-
 export function formatLatencyMs(ms?: number | null): string {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "未知";
   return `${Math.round(ms)} ms`;

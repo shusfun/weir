@@ -140,6 +140,26 @@ type AgentOptions struct {
 	ValidatePlugin PluginValidator
 }
 
+const (
+	agentActivePollInterval = 2 * time.Second
+	agentIdlePollInterval   = 15 * time.Second
+)
+
+func (a *agent) isActive() bool {
+	if a.desired.Version != "" || a.busy.Load() {
+		return true
+	}
+	st := a.runner.Status().State
+	return st == "running" || st == "starting"
+}
+
+func (a *agent) pollInterval() time.Duration {
+	if a.isActive() {
+		return agentActivePollInterval
+	}
+	return agentIdlePollInterval
+}
+
 func RunAgent(ctx context.Context, root string, options ...AgentOptions) error {
 	if err := Supported(); err != nil {
 		return err
@@ -170,10 +190,15 @@ func RunAgent(ctx context.Context, root string, options ...AgentOptions) error {
 		a.compatibility = options[0].Compatibility
 		a.validatePlugin = options[0].ValidatePlugin
 	}
-	tick := time.NewTicker(2 * time.Second)
+	interval := a.pollInterval()
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
 		a.step(ctx)
+		if next := a.pollInterval(); next != interval {
+			interval = next
+			tick.Reset(interval)
+		}
 		select {
 		case <-ctx.Done():
 			a.runner.Stop()

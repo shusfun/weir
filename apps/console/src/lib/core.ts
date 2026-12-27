@@ -498,6 +498,8 @@ export interface LinkStats {
   timezone?: string;
 }
 
+export type ProxyMode = "global_owner" | "inherit" | "custom";
+
 export interface AdminUserSummary {
   id: number;
   name: string;
@@ -510,6 +512,7 @@ export interface AdminUserSummary {
   traffic_state?: TrafficState;
   expiry_status?: SubscriptionExpiryStatus;
   days_left?: number | null;
+  proxy_mode?: ProxyMode;
 }
 
 export interface AdminUserLinksGroup {
@@ -638,6 +641,7 @@ export interface CustomMatch {
 
 export interface ProxyView {
   user_id: number;
+  proxy_mode?: ProxyMode;
   groups: ProxyGroupView[];
   lines: ProxyLine[];
   policy: ProxyPolicy;
@@ -687,6 +691,7 @@ export interface UserItem {
   links: number;
   link_names?: string[];
   chains: number;
+  proxy_mode?: ProxyMode;
   created_at?: string;
   usage_reset_at?: string | null;
   updated_at?: string;

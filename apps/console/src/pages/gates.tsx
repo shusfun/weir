@@ -50,7 +50,13 @@ import { InviteGate } from "../components/invite-gate";
 import { NodeWizard } from "../components/node-wizard";
 import { useConsoleContext } from "../lib/console-context";
 import { bytes, isScoutGate, type GateRole } from "../lib/models";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
+import { useIsAdmin } from "../lib/role";
+import {
+  GateRoleBadges,
+  findAdvisorForGate,
+  useScenarioAdvisor,
+} from "../components/gate-optimize";
 import {
   isNodeUsable,
   isRelayNode,
@@ -148,6 +154,8 @@ function formatPctValue(v: number | null | undefined): string {
 export function GatesPage() {
   const toast = useToast();
   const { masked } = usePrivacy();
+  const isAdmin = useIsAdmin();
+  const advisorQuery = useScenarioAdvisor(isAdmin);
   const gatesInterval = useLiveRefetch<GateWithRole[]>(
     (q) =>
       (q.state.data ?? []).some(
@@ -790,11 +798,11 @@ export function GatesPage() {
 
                 const throughputText =
                   fresh?.net_rx_bps != null || fresh?.net_tx_bps != null
-                    ? `↓${rateText(fresh.net_rx_bps)} ↑${rateText(fresh.net_tx_bps)}`
+                    ? `↓${formatByteRate(fresh.net_rx_bps)} ↑${formatByteRate(fresh.net_tx_bps)}`
                     : "吞吐未知";
                 const p90Text =
                   typeof g.rate_p90_bps === "number" && Number.isFinite(g.rate_p90_bps) && g.rate_p90_bps > 0
-                    ? `P90 ${rateText(g.rate_p90_bps)}`
+                    ? `P90 ${formatByteRate(g.rate_p90_bps)}`
                     : "P90 未知";
                 const specShort = [
                   fresh?.cpu_cores != null ? `${fresh.cpu_cores}C` : "",
@@ -841,6 +849,7 @@ export function GatesPage() {
                 if (layaBadge) stackTags.push({ id: "laya", label: layaBadge.text, tone: layaBadge.tone === "ok" ? "ok" : layaBadge.tone === "warn" ? "warn" : "neutral" });
 
                 const hasProvider = Boolean(g.provider_name?.trim() || safeHttpUrl(g.provider_url));
+                const advisorAsset = isAdmin ? findAdvisorForGate(advisorQuery.data, g.id).asset : null;
                 const { urgent: urgentTags, meta: metaTags } = splitFolderTags(stackTags);
                 const priceText = formatMinorMoney(g.renewal_amount_minor, g.renewal_currency);
                 const cycleText = renewalCycleLabel(g.renewal_cycle);
@@ -868,8 +877,9 @@ export function GatesPage() {
                       status={folderStatus}
                       traffic={folderTraffic}
                       headEnd={
-                        urgentTags.length > 0 || metaTags.length > 0 ? (
+                        advisorAsset || urgentTags.length > 0 || metaTags.length > 0 ? (
                           <span className="flex max-w-full flex-wrap items-center justify-end gap-[var(--weir-gap-5)]">
+                            {advisorAsset && <GateRoleBadges asset={advisorAsset} compact />}
                             {urgentTags.length > 0 && <StackedTags interactive={false} maxVisible={2} items={urgentTags} />}
                             {metaTags.length > 0 && (
                               <span className="hidden group-hover:inline-flex group-focus-visible:inline-flex group-aria-expanded:inline-flex">

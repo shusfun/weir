@@ -119,7 +119,7 @@ func (d DockerRuntime) Status(ctx context.Context) (status DockerStatus, err err
 func (d DockerRuntime) validateInspection(i dockerInspection) error {
 	s := d.Spec
 	h := i.HostConfig
-	if strings.TrimPrefix(i.Name, "/") != s.Name || i.Config.Image != s.Repository+"@"+s.Digest || i.Config.User != fmt.Sprintf("%d:%d", s.UID, s.GID) || i.Config.Labels["laya.managed"] != "true" || !h.ReadonlyRootfs || h.Privileged || len(h.CapAdd) != 0 || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, "no-new-privileges=true") || len(h.Binds) != 0 || len(h.VolumesFrom) != 0 || len(h.Devices) != 0 || len(h.DeviceRequests) != 0 || h.Memory != int64(s.MemoryBytes) || h.MemorySwap != int64(s.MemoryBytes) || h.NanoCpus != int64(s.CPUMillis)*1_000_000 || h.PidsLimit != 128 {
+	if strings.TrimPrefix(i.Name, "/") != s.Name || i.Config.Image != s.Repository+"@"+s.Digest || i.Config.User != fmt.Sprintf("%d:%d", s.UID, s.GID) || i.Config.Labels["laya.managed"] != "true" || !h.ReadonlyRootfs || h.Privileged || len(h.CapAdd) != 0 || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, "no-new-privileges=true") || len(h.Binds) != 0 || len(h.VolumesFrom) != 0 || len(h.Devices) != 0 || len(h.DeviceRequests) != 0 || h.Memory != int64(s.MemoryBytes) || h.MemorySwap != int64(s.MemorySwapBytes) || h.NanoCpus != int64(s.CPUMillis)*1_000_000 || h.PidsLimit != 128 {
 		return errors.New("container isolation does not match approved policy")
 	}
 	if h.PidMode != "" || (h.IpcMode != "" && h.IpcMode != "private") || (h.NetworkMode != "bridge" && h.NetworkMode != "default") || (h.Runtime != "" && h.Runtime != "runc") {

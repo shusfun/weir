@@ -97,7 +97,6 @@ func edgeDraftFixture(t *testing.T) (*Server, *testClient, *ent.Node, *ent.EdgeP
 	s.Store.Ent.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("a0010002").SetAddr("104.16.1.3").SetLabel("二").SetState(edgecandidate.StateActive).SaveX(ctx)
 	n = n.Update().SetPort(2053).SetNetwork("grpc").SetSecurity("tls").SetEdgeMode("edge+direct").SetEdgePoolID(pool.ID).
 		SetSettings(map[string]any{"cdn_host": "cdn.example.test", "grpc_service_name": "weir"}).SaveX(ctx)
-	s.Store.Ent.Gate.UpdateOneID(n.GateID).SetKernelsRunning(map[string]string{"xray": "26.3.27"}).ExecX(ctx)
 	return s, admin, n, pool
 }
 

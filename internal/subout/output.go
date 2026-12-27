@@ -8,29 +8,10 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/shusfun/weir/internal/subrender"
 	"github.com/shusfun/weir/internal/subscription"
 	"gopkg.in/yaml.v3"
 )
-
-const defaultBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-
-func firstNonEmptyString(values ...string) string {
-	for _, v := range values {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-func supportsTLSFingerprint(protocol string) bool {
-	switch protocol {
-	case "vless", "vmess", "trojan":
-		return true
-	default:
-		return false
-	}
-}
 
 // ClashProxy 与订阅共用单节点渲染，不依赖分组、规则或 provider。
 func ClashProxy(link string) (map[string]any, error) {
@@ -165,26 +146,14 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["client-fingerprint"] = settings.Fingerprint
 		}
 		if settings.Network == "ws" {
-			headers := map[string]any{
-				"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent),
-			}
-			if settings.Host != "" {
-				headers["Host"] = settings.Host
-			}
-			p["ws-opts"] = map[string]any{"path": settings.Path, "headers": headers}
+			p["ws-opts"] = map[string]any{"path": settings.Path, "headers": subrender.ClashHeaders(settings.UserAgent, settings.Host)}
 		}
 		if settings.Network == "httpupgrade" {
 			path := settings.Path
 			if path == "" {
 				path = "/"
 			}
-			headers := map[string]any{
-				"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent),
-			}
-			if settings.Host != "" {
-				headers["Host"] = settings.Host
-			}
-			p["ws-opts"] = map[string]any{"path": path, "v2ray-http-upgrade": true, "headers": headers}
+			p["ws-opts"] = map[string]any{"path": path, "v2ray-http-upgrade": true, "headers": subrender.ClashHeaders(settings.UserAgent, settings.Host)}
 		}
 		if settings.Network == "grpc" {
 			p["grpc-opts"] = map[string]any{"grpc-service-name": settings.ServiceName}
@@ -194,7 +163,7 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 				"host":    settings.Host,
 				"path":    settings.Path,
 				"mode":    settings.Mode,
-				"headers": map[string]any{"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent)},
+				"headers": subrender.ClashHeaders(settings.UserAgent, ""),
 			}
 			if settings.XPaddingBytes != "" {
 				xo["x-padding-bytes"] = settings.XPaddingBytes
@@ -220,8 +189,8 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["skip-cert-verify"] = true
 		}
 		fp := settings.Fingerprint
-		if fp == "" && (settings.TLS || settings.Security == "tls" || settings.Reality) && supportsTLSFingerprint(n.Protocol) {
-			fp = "chrome"
+		if fp == "" && (settings.TLS || settings.Security == "tls" || settings.Reality) {
+			fp = subrender.DefaultFingerprint(n.Protocol, "")
 		}
 		if fp != "" {
 			p["client-fingerprint"] = fp
@@ -307,7 +276,9 @@ func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, 
 				}
 				p["zero_rtt_handshake"] = settings.ZeroRTT
 			}
-			if settings.Obfs != "" {
+			if n.Protocol == "hysteria2" {
+				subrender.ApplyHysteria2SingboxOptions(func(k string, v any) { p[k] = v }, settings.Obfs, settings.ObfsPassword, "", "")
+			} else if settings.Obfs != "" {
 				p["obfs"] = map[string]any{"type": settings.Obfs, "password": settings.ObfsPassword}
 			}
 		case "ss", "shadowsocks":
@@ -330,54 +301,48 @@ func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, 
 			p["flow"] = settings.Flow
 		}
 		if settings.TLS || settings.Reality || settings.Security == "tls" {
-			tls := map[string]any{"enabled": true, "server_name": settings.SNI}
-			if len(settings.ALPN) > 0 {
-				tls["alpn"] = settings.ALPN
-			}
-			if settings.AllowInsecure {
-				tls["insecure"] = true
-			}
+			var spki []string
 			if settings.SPKI != "" {
-				tls["certificate_public_key_sha256"] = []string{settings.SPKI}
+				spki = []string{settings.SPKI}
 			} else if settings.CertificatePin != "" {
 				return nil, nil, nil, fmt.Errorf("certificate pin conversion requires SPKI")
 			}
-			fp := settings.Fingerprint
-			if fp == "" && supportsTLSFingerprint(n.Protocol) {
-				fp = "chrome"
-			}
+			var reality *subrender.SingboxRealityConfig
 			if settings.Reality {
-				tls["reality"] = map[string]any{"enabled": true, "public_key": settings.PublicKey, "short_id": settings.ShortID}
-				tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
-			} else if fp != "" {
-				tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
+				reality = &subrender.SingboxRealityConfig{
+					PublicKey: settings.PublicKey,
+					ShortID:   settings.ShortID,
+				}
 			}
-			p["tls"] = tls
+			p["tls"] = subrender.BuildSingboxTLS(subrender.SingboxTLSConfig{
+				ServerName:      settings.SNI,
+				ALPN:            settings.ALPN,
+				Insecure:        settings.AllowInsecure,
+				Fingerprint:     subrender.DefaultFingerprint(n.Protocol, settings.Fingerprint),
+				PublicKeySHA256: spki,
+				Reality:         reality,
+			})
 		}
-		if settings.Network == "ws" {
-			headers := map[string]string{
-				"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent),
+		if settings.Network == "ws" || settings.Network == "httpupgrade" || settings.Network == "grpc" {
+			ua := strings.TrimSpace(settings.UserAgent)
+			if ua == "" {
+				ua = subrender.DefaultBrowserUserAgent
 			}
-			if settings.Host != "" {
+			headers := map[string]string{"User-Agent": ua}
+			if settings.Network == "ws" && settings.Host != "" {
 				headers["Host"] = settings.Host
 			}
-			p["transport"] = map[string]any{"type": "ws", "path": settings.Path, "headers": headers}
-		}
-		if settings.Network == "httpupgrade" {
-			transport := map[string]any{
-				"type":    "httpupgrade",
-				"headers": map[string]string{"User-Agent": firstNonEmptyString(settings.UserAgent, defaultBrowserUserAgent)},
+			if tr, ok := subrender.BuildSingboxTransport(subrender.SingboxTransportSpec{
+				Type:           settings.Network,
+				Path:           settings.Path,
+				Host:           settings.Host,
+				ServiceName:    settings.ServiceName,
+				Headers:        headers,
+				AlwaysSendPath: settings.Network == "ws",
+				AlwaysSendHdrs: settings.Network == "ws",
+			}); ok {
+				p["transport"] = tr
 			}
-			if settings.Path != "" {
-				transport["path"] = settings.Path
-			}
-			if settings.Host != "" {
-				transport["host"] = settings.Host
-			}
-			p["transport"] = transport
-		}
-		if settings.Network == "grpc" {
-			p["transport"] = map[string]any{"type": "grpc", "service_name": settings.ServiceName}
 		}
 		out = append(out, p)
 		names = append(names, name)

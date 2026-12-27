@@ -45,20 +45,27 @@ const (
 // 零值安全：直接构造 &Server{} 的测试也会经由下方访问方法回落到生产默认值。
 // 约定：测试须在启动后台任务或发起请求前注入；运行期不改写这些字段。
 type serverHooks struct {
-	externalProbeSupported  func() bool
-	deployedNodeProbe       func(context.Context, nodeprobe.Options) (nodeprobe.Result, error)
-	deployedProbeBinary     func(*Server, context.Context, string) (string, string, kernelconf.Driver, error)
-	batchNodeProbe          func(context.Context, nodeprobe.BatchOptions) (map[string]nodeprobe.Check, error)
-	measureExitProxy        func(context.Context, nodeprobe.MeasureOptions) (nodeprobe.MeasureResult, error)
-	runConcurrencyProbe     func(context.Context, nodeprobe.ConcurrencyOptions) (contracts.ConcurrencyProbeResult, error)
-	runBatchSingleNodeProbe func(context.Context, nodeprobe.Options) (nodeprobe.Result, error)
-	subCheckBinary          func(*Server, context.Context, string) (string, string, error)
-	subCheckRun             func(context.Context, string, string, string, []byte) ([]byte, error)
-	netbucketAssetLookup    func(string) (contracts.NetbucketAsset, bool)
-	lookupPublicHost        func(context.Context, string) ([]net.IP, error)
-	cfLookupTXT             func(context.Context, string) ([]string, error)
-	localInterfaceAddrs     func() ([]net.Addr, error)
-	sshDial                 func(context.Context, string, int) (net.Conn, error)
+	externalProbeSupported     func() bool
+	deployedNodeProbe          func(context.Context, nodeprobe.Options) (nodeprobe.Result, error)
+	deployedProbeBinary        func(*Server, context.Context, string) (string, string, kernelconf.Driver, error)
+	batchNodeProbe             func(context.Context, nodeprobe.BatchOptions) (map[string]nodeprobe.Check, error)
+	measureExitProxy           func(context.Context, nodeprobe.MeasureOptions) (nodeprobe.MeasureResult, error)
+	runConcurrencyProbe        func(context.Context, nodeprobe.ConcurrencyOptions) (contracts.ConcurrencyProbeResult, error)
+	runBatchSingleNodeProbe    func(context.Context, nodeprobe.Options) (nodeprobe.Result, error)
+	subCheckBinary             func(*Server, context.Context, string) (string, string, error)
+	subCheckRun                func(context.Context, string, string, string, []byte) ([]byte, error)
+	netbucketAssetLookup       func(string) (contracts.NetbucketAsset, bool)
+	lookupPublicHost           func(context.Context, string) ([]net.IP, error)
+	cfLookupTXT                func(context.Context, string) ([]string, error)
+	localInterfaceAddrs        func() ([]net.Addr, error)
+	sshDial                    func(context.Context, string, int) (net.Conn, error)
+	advisorGateBenchmark       func(context.Context, int) (*contracts.GateBenchmark, error)
+	advisorExitPurity          func(context.Context, int) (*contracts.ExitPurity, error)
+	advisorPeakCompare         func(context.Context, int, int) (contracts.PeakCompare, error)
+	advisorUserProxyMode       func(context.Context, int) (string, int, error)
+	advisorGateTrafficForecast func(context.Context, int, time.Time) (gateTrafficForecast, error)
+	crossGateNodeTest          func(context.Context, int, int, JobRun) (nodeTestResult, error)
+	aiRouteFindings            func(context.Context) ([]aiRouteFinding, error)
 
 	passwordHashCost       int
 	nonexistentAccountHash []byte

@@ -93,8 +93,8 @@ func Prepare(ctx context.Context, target string, progress ...func(string)) (Depl
 		}
 	}
 	doc := Deployment{Schema: 1, Version: laya.OllayaVersion, Model: laya.DefaultModel,
-		Spec:   laya.DockerSpec{Name: name, Repository: repository, Digest: digest, ModelVolume: name + "-models", UID: 1000, GID: 1000, HostPort: port, MemoryBytes: 2 << 30, CPUMillis: 2000},
-		Policy: laya.DockerPolicy{Repositories: []string{repository}, Digests: []string{digest}, MaxMemoryBytes: 2 << 30, MaxCPUMillis: 2000}}
+		Spec:   laya.DockerSpec{Name: name, Repository: repository, Digest: digest, ModelVolume: name + "-models", UID: 1000, GID: 1000, HostPort: port, MemoryBytes: laya.DefaultMemoryBytes, MemorySwapBytes: laya.DefaultMemorySwapBytes, CPUMillis: laya.DefaultCPUMillis},
+		Policy: laya.DockerPolicy{Repositories: []string{repository}, Digests: []string{digest}, MaxMemoryBytes: laya.DefaultMaxMemoryBytes, MaxCPUMillis: laya.DefaultMaxCPUMillis}}
 	if err := doc.Validate(); err != nil {
 		return empty, err
 	}

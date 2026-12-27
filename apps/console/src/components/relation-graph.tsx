@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, ChipLabel, Collapsible, StatusLamp, useMotionTier } from "@weir/ui";
 import { ArrowRight } from "lucide-react";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import { bytes } from "../lib/models";
 import { formatAddr, usePrivacy } from "../lib/privacy";
 import { exitKindName } from "./chain-exit";
@@ -338,7 +338,7 @@ export function RelationGraph({
           <span className="rel-card-title" title={x.label}>{x.label}</span>
           {showRate && (
             <span className="rel-card-rate" data-unknown={x.rate === null || undefined} title={x.staleReason}>
-              {rateText(x.rate)}
+              {formatByteRate(x.rate)}
             </span>
           )}
         </div>
@@ -485,7 +485,7 @@ export function RelationGraph({
                   <span className="rel-card-title" title={c.label}>{c.label}</span>
                   {showRate && (
                     <span className="rel-card-rate" data-unknown={c.rate === null || undefined} title={c.staleReason}>
-                      {rateText(c.rate)}
+                      {formatByteRate(c.rate)}
                     </span>
                   )}
                 </div>
@@ -565,7 +565,7 @@ export function RelationGraph({
                           </span>
                           {graph.mode === "realtime" && (
                             <span className="rel-card-rate" data-unknown={n.rate === null || undefined} title={n.staleReason}>
-                              {rateText(n.rate)}
+                              {formatByteRate(n.rate)}
                             </span>
                           )}
                         </div>
@@ -636,7 +636,7 @@ export function RelationGraph({
                     <div className="rel-card-top">
                       <span className="rel-card-title">{c.label}</span>
                       {graph.mode === "realtime" && (
-                        <span className="rel-card-rate" data-unknown={c.rate === null || undefined}>{rateText(c.rate)}</span>
+                        <span className="rel-card-rate" data-unknown={c.rate === null || undefined}>{formatByteRate(c.rate)}</span>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">

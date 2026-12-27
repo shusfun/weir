@@ -137,9 +137,9 @@ export function greatCircleSamples(
   ny /= nLen;
   nz /= nLen;
 
-  const maxLift = opts.maxLift ?? 0.34;
+  const maxLift = opts.maxLift ?? 0.18;
   // 距离越远弧顶越高；极近点也有轻微抬起避免贴死球面闪烁
-  const liftPeak = Math.min(maxLift, 0.035 + (omega / Math.PI) * maxLift * 1.15);
+  const liftPeak = Math.min(maxLift, 0.025 + (omega / Math.PI) * maxLift * 1.1);
   const sinOmega = Math.sin(omega);
 
   const pts: Vec3[] = [];
@@ -422,4 +422,75 @@ export function spreadCoincidentSphericalMarkers<T extends SphericalMarkerInput>
   }
 
   return out;
+}
+
+/**
+ * 判断球面/空间点是否在当前相机朝向的可见半球内（防止背面点与飞线片段穿模露出）。
+ * 无效向量或零向量一律返回 false。
+ */
+export function isPointVisibleOnGlobe(point: Vec3, cameraPos: Vec3, minFacing = 0.14): boolean {
+  if (
+    !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z) ||
+    !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.y) || !Number.isFinite(cameraPos.z) ||
+    !Number.isFinite(minFacing)
+  ) {
+    return false;
+  }
+  const pLen = Math.hypot(point.x, point.y, point.z);
+  const cLen = Math.hypot(cameraPos.x, cameraPos.y, cameraPos.z);
+  if (pLen <= 1e-9 || cLen <= 1e-9) return false;
+  const facing = (point.x * cameraPos.x + point.y * cameraPos.y + point.z * cameraPos.z) / (pLen * cLen);
+  return facing >= minFacing;
+}
+
+export interface GlobeLabelCandidate {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  priority: number;
+  active: boolean;
+}
+
+export interface GlobeLabelSelectionOptions {
+  /** 窄屏（< 640px）默认隐藏常驻城市标签，仅保留 hover / 点选 / 聚焦标签 */
+  compact?: boolean;
+  padPx?: number;
+  maxCount?: number;
+}
+
+/** 按活跃态与优先级执行屏幕空间矩形碰撞避让，重叠时仅保留优先级更高的一项。 */
+export function selectVisibleGlobeLabels(
+  candidates: readonly GlobeLabelCandidate[],
+  opts: GlobeLabelSelectionOptions = {},
+): GlobeLabelCandidate[] {
+  const compact = Boolean(opts.compact);
+  const padPx = Math.max(0, opts.padPx ?? 8);
+  const maxCount = Math.max(0, Math.floor(opts.maxCount ?? 10));
+  if (maxCount === 0 || candidates.length === 0) return [];
+
+  const pool = compact ? candidates.filter((c) => c.active) : candidates.slice();
+  if (pool.length === 0) return [];
+
+  pool.sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    return a.id.localeCompare(b.id);
+  });
+
+  const kept: GlobeLabelCandidate[] = [];
+  for (const cand of pool) {
+    if (kept.length >= maxCount) break;
+    const overlaps = kept.some(
+      (k) =>
+        cand.x < k.x + k.w + padPx &&
+        cand.x + cand.w + padPx > k.x &&
+        cand.y < k.y + k.h + padPx &&
+        cand.y + cand.h + padPx > k.y,
+    );
+    if (!overlaps) kept.push(cand);
+  }
+  return kept;
 }

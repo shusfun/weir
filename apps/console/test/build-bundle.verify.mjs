@@ -3,7 +3,7 @@
 // 1. index.html 的 <script> 与 <link rel="modulepreload"> 不含 three chunk；
 // 2. 主入口 JS chunk 不含 three 核心符号（WebGLRenderer / SphereGeometry / UnrealBloomPass）；
 // 3. apps/weir/static/assets 不含 linkmap-demo 与 relation-demo-bar；
-// 4. 贴图已通过 ES import 输出到 /assets/ 且带哈希，不存在 public/textures 遗留目录。
+// 4. 程序化矢量球体：产物中不应再包含卫星贴图 earth-*.jpg 与 public/textures 目录，且 three 仍为异步分包。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -55,10 +55,12 @@ for (const name of jsFiles) {
   assert.ok(!code.includes("LINKMAP_DEMO_SCENARIOS") && !code.includes("buildLinkMapDemo"), `生产产物 JS 不应包含 demo 代码：${name}`);
 }
 
-// 4. 贴图必须在 /assets/ 下带哈希，不得留在 /textures/
+// 4. 禁止卫星贴图与 public/textures 遗留目录，且 three 仍为异步分包
 assert.ok(!fs.existsSync(path.join(staticDir, "textures")), "构建产物中不应再存在 public/textures 目录");
-assert.ok(files.some((f) => /^earth-day-2k-[A-Za-z0-9_-]+\.jpg$/.test(f)), "缺少带哈希的 earth-day-2k 贴图产物");
-assert.ok(files.some((f) => /^earth-night-2k-[A-Za-z0-9_-]+\.jpg$/.test(f)), "缺少带哈希的 earth-night-2k 贴图产物");
+const legacyTextures = files.filter((f) => /^earth-.*\.jpg$/i.test(f));
+assert.equal(legacyTextures.length, 0, `构建产物不应再包含卫星贴图：${legacyTextures.join(", ")}`);
+const threeChunk = files.find((f) => /^three-.*\.js$/.test(f)) ?? null;
+assert.ok(threeChunk !== null, "缺少异步分包的 three-*.js chunk");
 
 console.log(
   JSON.stringify(
@@ -66,8 +68,8 @@ console.log(
       ok: true,
       entryRefs: entryRefs.length,
       totalAssets: files.length,
-      threeChunk: files.find((f) => /^three-.*\.js$/.test(f)) ?? null,
-      textures: files.filter((f) => /^earth-(day|night)-2k-.*\.jpg$/.test(f)),
+      threeChunk,
+      legacyTextures,
     },
     null,
     2,

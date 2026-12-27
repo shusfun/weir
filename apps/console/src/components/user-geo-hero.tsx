@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 import { Badge, Button, CopyButton, Counter, StatusLamp, useMotionTier, useToast } from "@weir/ui";
 import { ArrowRight } from "lucide-react";
 import type { LinkMap, LiveStore, MapClientPlace } from "../lib/linkmap";
-import { rateText } from "../lib/linkmap";
+import { formatByteRate } from "../lib/format-rate";
 import { bytes } from "../lib/models";
 import { useIsDark } from "../theme";
 import {
@@ -437,11 +437,11 @@ export function UserGeoHero({
   const statusText = stats.health === "bad" ? "部分线路波动" : stats.health === "warn" ? "轻微波动" : stats.health === "ok" ? "全部畅通" : "未知";
   const rateDisplay = hasUnsplit
     ? stats.hasExact
-      ? `${rateText(stats.exactRateSum)} + 未知`
+      ? `${formatByteRate(stats.exactRateSum)} + 未知`
       : "分城市未知"
     : stats.totalRate === null
       ? "未知"
-      : rateText(stats.totalRate);
+      : formatByteRate(stats.totalRate);
 
   return (
     <section className="user-hero" aria-label="我的全球连接概览">

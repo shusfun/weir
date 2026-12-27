@@ -493,19 +493,6 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
   return { map, error, store: store.current, tick, reload };
 }
 
-// rateText：字节 / 秒换成易读的速率；null 是未知。
-export function rateText(v: number | null | undefined) {
-  if (v === null || v === undefined) return "未知";
-  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
-  let n = v;
-  let i = 0;
-  while (n >= 1000 && i < units.length - 1) {
-    n /= 1000;
-    i++;
-  }
-  return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
-}
-
 const liveStateLabels: Record<GateLiveStateKind, string> = {
   receiving: "正在接收上报",
   requested: "正在请求上报…",

@@ -486,7 +486,7 @@ func TestCreateNodeWithoutKernelReportsKernelUnavailable(t *testing.T) {
 		t.Fatalf("heartbeat = %d", code)
 	}
 	w := admin.do("POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "vless-reality", "skip_probe": true}, nil)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), `"kernel_unavailable"`) || !strings.Contains(w.Body.String(), "xray") {
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"kernel_unavailable"`) || !strings.Contains(w.Body.String(), "sing-box") {
 		t.Fatalf("create without kernel = %d %s", w.Code, w.Body.String())
 	}
 }

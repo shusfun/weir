@@ -21,7 +21,9 @@ type ProxyPolicy struct {
 	RejectedRules      []RejectedInheritedRule `json:"rejected_rules,omitempty"`
 	TargetMigration    []string                `json:"target_migration,omitempty"`
 	MigrationConfirmed bool                    `json:"migration_confirmed"`
-	Custom             CustomRules             `json:"custom"`
+	// OverrideGlobal 为 true 时该用户脱离全局共享：管理员全局分组与共享直连条目的后续变更都不再同步给他。
+	OverrideGlobal bool        `json:"override_global,omitempty"`
+	Custom         CustomRules `json:"custom"`
 }
 
 // SubscriptionFormats 是全仓唯一的订阅目标格式真源。

@@ -72,7 +72,7 @@ function LayerPanelBody({
         <Notice tone="info">
           {isDemo
             ? "当前为本地演示场景，不请求公开数据图层；切回真实数据后可启用。"
-            : "管理员已关闭公开数据图层，当前仅保留内置昼夜底图。"}
+            : "管理员已关闭公开数据图层，当前仅保留内置矢量底图。"}
         </Notice>
       )}
       {masterEnabled !== false && listError && (
@@ -175,7 +175,7 @@ export function GlobeLayerPanel({
   const triggerBtn = (
     <Button
       size="icon-sm"
-      variant={open || activeCount > 1 ? "secondary" : "ghost"}
+      variant={open || activeCount > 0 ? "secondary" : "ghost"}
       className="geo-layer-icon-btn"
       disabled={disabled}
       aria-label={`公开数据图层（已开 ${activeCount} 层）`}

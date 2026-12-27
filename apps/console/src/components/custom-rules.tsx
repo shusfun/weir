@@ -30,7 +30,7 @@ function TargetSelect({ value, onChange, targets, disabled }: { value: string; o
   </Select>;
 }
 
-export function CustomRulesCard({ base, view, onSaved }: { base: string; view: ProxyView; onSaved: () => Promise<unknown> }) {
+export function CustomRulesCard({ base, view, onSaved, readOnly = false }: { base: string; view: ProxyView; onSaved: () => Promise<unknown>; readOnly?: boolean }) {
   const c = view.custom;
   const [params, setParams] = useSearchParams();
   const confirm = useConfirm();
@@ -190,14 +190,14 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
     actions={
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => testRow === "all" ? setTestRow(null) : openTest(null)}><Search />测试规则</Button>
-        <Button size="sm" disabled={busy} onClick={() => { setParams((p)=>{p.set("rule","new");return p;}); setDialog("add"); setAddBypass(false); setParsed(null); setEditingRevision(c.revision); setErrorField(undefined); setMessage(""); }}><Plus />批量添加</Button>
+        <Button size="sm" disabled={readOnly || busy} onClick={() => { setParams((p)=>{p.set("rule","new");return p;}); setDialog("add"); setAddBypass(false); setParsed(null); setEditingRevision(c.revision); setErrorField(undefined); setMessage(""); }}><Plus />批量添加</Button>
       </div>
     }
   >
     {view.presets.length > 0 && (
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-fine text-[var(--weir-ink-3)]">快速导入：</span>
-        {view.presets.map((p) => <Button key={p.key} size="xs" variant="outline" disabled={busy} onClick={() => { setSource(p.domains.join("\n")); setDialog("add"); setAddBypass(false); setEditingRevision(c.revision); setParams((q) => { q.set("rule", "new"); return q; }); }}>+{p.label}</Button>)}
+        {view.presets.map((p) => <Button key={p.key} size="xs" variant="outline" disabled={readOnly || busy} onClick={() => { setSource(p.domains.join("\n")); setDialog("add"); setAddBypass(false); setEditingRevision(c.revision); setParams((q) => { q.set("rule", "new"); return q; }); }}>+{p.label}</Button>)}
       </div>
     )}
     {c.migration && <Notice tone="warn">{c.migration}</Notice>}
@@ -226,7 +226,7 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
         label="网站分流规则（按顺序优先匹配）"
         items={displayedEntries}
         getId={(e) => e.id}
-        disabled={busy}
+        disabled={readOnly || busy}
         onReorder={(next, from, to) => void handleReorder(next, from, to)}
         itemLabel={(e, i) => `第 ${i + 1} 条 ${e.value}`}
         className="gap-0 divide-y divide-[var(--weir-line-soft)]"
@@ -249,8 +249,8 @@ export function CustomRulesCard({ base, view, onSaved }: { base: string; view: P
                 <ActionGroup wrap={false} className="shrink-0" aria-label={e.value + " 的操作"}>
                   <Badge variant="soft" tone={!e.enabled ? "neutral" : shownTarget === "reject" ? "bad" : shownTarget === "direct" ? "neutral" : "info"}>{e.enabled ? targetText(shownTarget) : "已停用"}</Badge>
                   {displayedEntries.length > 1 && reorder}
-                  <Button size="icon-sm" variant="ghost" disabled={busy} title="编辑或测试" aria-label={"修改 " + e.value} onClick={() => { const norm = { ...e, bypass: Boolean(e.bypass) }; setParams((p)=>{p.set("rule",e.id);return p;}); setDialog(norm); setEditing({ ...norm }); setEditingRevision(c.revision); setTestRow(null); setResult(null); setErrorField(undefined); setMessage(""); }}><Pencil aria-hidden /></Button>
-                  <ActionButton size="icon-sm" variant="ghost" disabled={busy} state={state("delete:" + e.id)} title="删除" aria-label={"删除 " + e.value} onClick={async () => {
+                  <Button size="icon-sm" variant="ghost" disabled={readOnly || busy} title="编辑或测试" aria-label={"修改 " + e.value} onClick={() => { const norm = { ...e, bypass: Boolean(e.bypass) }; setParams((p)=>{p.set("rule",e.id);return p;}); setDialog(norm); setEditing({ ...norm }); setEditingRevision(c.revision); setTestRow(null); setResult(null); setErrorField(undefined); setMessage(""); }}><Pencil aria-hidden /></Button>
+                  <ActionButton size="icon-sm" variant="ghost" disabled={readOnly || busy} state={state("delete:" + e.id)} title="删除" aria-label={"删除 " + e.value} onClick={async () => {
                     if (await confirm({ title: "删除这条清单规则？", description: e.value, confirmText: "删除", tone: "danger" })) await run("delete:" + e.id, root + "/entries/" + encodeURIComponent(e.id), "DELETE", { revision: c.revision }, { save: true, remove: e.id });
                   }}><Trash2 aria-hidden /></ActionButton>
                 </ActionGroup>

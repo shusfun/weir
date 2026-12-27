@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionGroup, Badge, BulkBar, Button, Checkbox, CheckboxField, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Form, FormSection, HealthStrip, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, StatusLamp, SwitchField, SwitchGroup, useConfirm, useToast } from "@weir/ui";
-import { Activity, Gauge, Pencil, Plus, Trash2 } from "lucide-react";
+import { Activity, Gauge, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem, type RenewalCycle } from "../lib/core";
@@ -54,7 +54,7 @@ export function ProxiesPage() {
   const focusedExitId = Number(params.get("exit")) || 0;
   const pendingGateParam = Number(params.get("gate")) || null;
   const [creating, setCreating] = useState(false);
-  const [probe, setProbe] = useState<{ exit: ExitItem; tab: "single" | "concurrency" } | null>(null);
+  const [probe, setProbe] = useState<{ exit: ExitItem; tab: "single" | "concurrency" | "purity" } | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [batch, setBatch] = useState<{ ids: number[] } | null>(null);
   const [renewExitId, setRenewExitId] = useState<number | null>(null);
@@ -229,6 +229,7 @@ export function ProxiesPage() {
                   onEdit={() => detail.open(exit)}
                   onProbe={() => setProbe({ exit, tab: "single" })}
                   onConcurrencyProbe={() => setProbe({ exit, tab: "concurrency" })}
+                  onPurityProbe={() => setProbe({ exit, tab: "purity" })}
                   onRenew={isRenewableExit(exit.kind) ? () => setRenewExitId(exit.id) : undefined}
                 />
               )))}
@@ -453,7 +454,7 @@ function RelayExitRow({
   );
 }
 
-function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, checked = false, onToggle, onEdit, onProbe, onConcurrencyProbe, onRenew }: { exit: ExitItem; gates: Gate[]; conflict?: string; healthBuckets?: HealthBucket[]; healthFrom?: string; refresh: () => Promise<boolean>; checked?: boolean; onToggle?: (checked: boolean) => void; onEdit: () => void; onProbe: () => void; onConcurrencyProbe: () => void; onRenew?: () => void }) {
+function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, checked = false, onToggle, onEdit, onProbe, onConcurrencyProbe, onPurityProbe, onRenew }: { exit: ExitItem; gates: Gate[]; conflict?: string; healthBuckets?: HealthBucket[]; healthFrom?: string; refresh: () => Promise<boolean>; checked?: boolean; onToggle?: (checked: boolean) => void; onEdit: () => void; onProbe: () => void; onConcurrencyProbe: () => void; onPurityProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
   const { masked } = usePrivacy();
@@ -554,6 +555,7 @@ function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, c
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>
         {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="实测" aria-label={`实测 ${title}`} disabled={busy} onClick={onProbe}><Activity aria-hidden /></Button>}
         {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="并发压测" aria-label={`并发压测 ${title}`} disabled={busy} onClick={onConcurrencyProbe}><Gauge aria-hidden /></Button>}
+        {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="IP 纯净度检测" aria-label={`IP 纯净度检测 ${title}`} disabled={busy} onClick={onPurityProbe}><ShieldCheck aria-hidden /></Button>}
         <Button size="icon-sm" variant="ghost" title={preparing ? "正在读取删除影响" : busy ? "正在删除" : "删除"} aria-label={`删除 ${title}`} busy={busy || preparing} onClick={() => void remove()}><Trash2 aria-hidden /></Button>
       </ActionGroup>
     </div>

@@ -1154,6 +1154,35 @@ func (s *Server) selectCFProbeExecutor(ctx context.Context, n *ent.Node) int {
 	return 0
 }
 
+// pickCrossGateExecutor 选择用于自动互测的第三方 Gate：
+// 在线、active、支持对应实测任务、不是节点所在 Gate、也不与中心同机；
+// 优先 scout，其次按 ID 最小。没有可用执行方时返回 nil, false。
+func (s *Server) pickCrossGateExecutor(ctx context.Context, n *ent.Node) (*ent.Gate, bool) {
+	if s == nil || s.Store == nil || n == nil {
+		return nil, false
+	}
+	executors, err := s.availableProbeExecutors(ctx, n)
+	if err != nil {
+		return nil, false
+	}
+	var fallback *ent.Gate
+	for _, g := range executors {
+		if g.ID == n.GateID || colocated(g) {
+			continue
+		}
+		if g.Role == gate.RoleScout {
+			return g, true
+		}
+		if fallback == nil {
+			fallback = g
+		}
+	}
+	if fallback != nil {
+		return fallback, true
+	}
+	return nil, false
+}
+
 func (s *Server) startCFNodeFirstProbe(ctx context.Context, nodeID, actor int) {
 	if s == nil || s.Store == nil || nodeID <= 0 {
 		return

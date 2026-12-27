@@ -7,8 +7,8 @@ import (
 
 func TestDockerPolicyRequiresPinnedImageAndRestrictedExecution(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	s := DockerSpec{Name: "example-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "example-laya-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: 2 << 30, CPUMillis: 1000}
-	p := DockerPolicy{Repositories: []string{s.Repository}, Digests: []string{digest}, MaxMemoryBytes: 4 << 30, MaxCPUMillis: 2000}
+	s := DockerSpec{Name: "example-laya", Repository: "ghcr.io/ollaya-dev/ollaya", Digest: digest, ModelVolume: "example-laya-models", UID: 1000, GID: 1000, HostPort: 11435, MemoryBytes: DefaultMemoryBytes, MemorySwapBytes: DefaultMemorySwapBytes, CPUMillis: DefaultCPUMillis}
+	p := DockerPolicy{Repositories: []string{s.Repository}, Digests: []string{digest}, MaxMemoryBytes: DefaultMaxMemoryBytes, MaxCPUMillis: DefaultMaxCPUMillis}
 	args, err := DockerArguments("create", s, p)
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +24,7 @@ func TestDockerPolicyRequiresPinnedImageAndRestrictedExecution(t *testing.T) {
 		t.Fatal("root accepted")
 	}
 	joined := strings.Join(args, " ")
-	for _, required := range []string{"--user 1000:1000", "--read-only", "--cap-drop=ALL", "--security-opt no-new-privileges=true", "--restart unless-stopped", "--publish 127.0.0.1:11435:11435/tcp", "--memory 2147483648", "--cpus 1.000", "--pull=never", s.Repository + "@" + digest} {
+	for _, required := range []string{"--user 1000:1000", "--read-only", "--cap-drop=ALL", "--security-opt no-new-privileges=true", "--restart unless-stopped", "--publish 127.0.0.1:11435:11435/tcp", "--memory 2684354560", "--memory-swap 3221225472", "--cpus 1.000", "--pull=never", s.Repository + "@" + digest} {
 		if !strings.Contains(joined, required) {
 			t.Fatalf("missing %q: %v", required, args)
 		}

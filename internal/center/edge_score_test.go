@@ -944,7 +944,7 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 12, Bytes: 32768}, UDP: nodeprobe.Check{Status: "passed"}}, nil
 	})
 	cert2 := db.Certificate.GetX(ctx, *n.CertID)
-	db.Gate.UpdateOneID(int(fg.id)).SetKernelsRunning(map[string]string{"xray": "26.3.27"}).ExecX(ctx)
+	db.Gate.UpdateOneID(int(fg.id)).SetKernelsRunning(map[string]string{n.Kernel: "1.14.4"}).ExecX(ctx)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{
 		"gate_id":      int(fg.id),
 		"preset":       "vless-ws-tls",
@@ -1101,7 +1101,7 @@ func TestEdgePoolBatchProbeAndImmediateMaterialize(t *testing.T) {
 	mustJSON(t, admin, "POST", probePath, map[string]any{"limit": 25}, 400)
 
 	// 让 fg 上报内核运行态、拉取配置并标记 AppliedRevision 就绪
-	db.Gate.UpdateOneID(int(fg.id)).SetKernelsRunning(map[string]string{"xray": "26.3.27"}).ExecX(ctx)
+	db.Gate.UpdateOneID(int(fg.id)).SetKernelsRunning(map[string]string{n.Kernel: "1.14.4"}).ExecX(ctx)
 	if _, err := s.bumpGate(ctx, int(fg.id)); err != nil {
 		t.Fatal(err)
 	}

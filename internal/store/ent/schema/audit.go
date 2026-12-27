@@ -25,5 +25,10 @@ func (Audit) Fields() []ent.Field {
 }
 
 func (Audit) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("created_at"), index.Fields("actor")}
+	return []ent.Index{
+		index.Fields("created_at"),
+		index.Fields("actor"),
+		index.Fields("target", "created_at"),
+		index.Fields("action", "result", "created_at"),
+	}
 }

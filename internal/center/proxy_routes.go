@@ -15,6 +15,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -199,7 +200,11 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 			} else {
 				item = s.memberNodeChoice(ctx, n, g, byEntry[n.ID], u.ID)
 			}
-			item["health"], item["why"], item["rate"] = h.Status, h.Why, rate
+			why := h.Why
+			if !admin {
+				why = redactHealthWhy(h)
+			}
+			item["health"], item["why"], item["rate"] = h.Status, why, rate
 			nodes = append(nodes, item)
 		}
 		v := gin.H{"key": t.Key, "label": t.Label, "enabled": !disabled[t.Key], "nodes": nodes, "online": online, "missing_exit": missing, "udp": typeUDP(s, ctx, t.nodes)}
@@ -232,7 +237,11 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 				name = memberEntryGateLabel
 			}
 		}
-		ranking = append(ranking, gin.H{"ref": e.Ref, "node_id": e.NodeID, "chain_id": e.ChainID, "name": name, "type": e.Type, "health": r.Health.Status, "why": r.Health.Why, "rate": r.Rate, "rank": r.Rank, "auto": r.Auto})
+		why := r.Health.Why
+		if !admin {
+			why = redactHealthWhy(r.Health)
+		}
+		ranking = append(ranking, gin.H{"ref": e.Ref, "node_id": e.NodeID, "chain_id": e.ChainID, "name": name, "type": e.Type, "health": r.Health.Status, "why": why, "rate": r.Rate, "rank": r.Rank, "auto": r.Auto})
 	}
 	sort.SliceStable(ranking, func(i, j int) bool {
 		ri, rj := ranking[i]["rank"].(int), ranking[j]["rank"].(int)
@@ -275,9 +284,17 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 		}
 		presets = append(presets, gin.H{"key": rc.Key, "label": rc.Label, "domains": rc.Domains})
 	}
+	mode, followers, err := s.userProxyMode(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
 	pol.Custom = contracts.CustomRules{}
-	return gin.H{"user_id": u.ID, "policy": pol, "custom": custom, "types": items, "layout": layout, "presets": presets, "ranking": ranking, "allow_chain": u.AllowChain,
-		"min_refresh": contracts.MinRefreshMinutes, "groups": groups, "lines": lines}, nil
+	out := gin.H{"user_id": u.ID, "policy": pol, "custom": custom, "types": items, "layout": layout, "presets": presets, "ranking": ranking, "allow_chain": u.AllowChain,
+		"min_refresh": contracts.MinRefreshMinutes, "groups": groups, "lines": lines, "proxy_mode": mode}
+	if admin {
+		out["followers_count"] = followers
+	}
+	return out, nil
 }
 
 // chainExitView 与出口目录使用同一脱敏视图。
@@ -820,4 +837,179 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 		return
 	}
 	c.JSON(200, v)
+}
+
+// setUserProxyMode 的用户编号取路由参数 :uid（与既有 /users/:uid 路由一致）。
+func (s *Server) setUserProxyMode(c *gin.Context) {
+	if !s.actorIsAdmin(c) {
+		failure(c, 403, "forbidden")
+		return
+	}
+	uid, err := strconv.Atoi(c.Param("uid"))
+	if err != nil || uid <= 0 {
+		failure(c, 400, "invalid_user")
+		return
+	}
+	var req contracts.ProxyModeRequest
+	if !bind(c, &req) {
+		return
+	}
+	targetMode := strings.TrimSpace(req.Mode)
+	if targetMode != contracts.ProxyModeInherit && targetMode != contracts.ProxyModeCustom {
+		failure(c, 400, "invalid_mode")
+		return
+	}
+	ctx := c.Request.Context()
+	owner, err := s.globalOwner(ctx)
+	if err != nil && !ent.IsNotFound(err) {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	errNotFound := errors.New("user not found")
+	errOwnerFixed := errors.New("owner mode fixed")
+	var resultMode string
+	err = s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(uid), func(ctx context.Context) error {
+		latest, err := s.Store.Ent.User.Get(ctx, uid)
+		if ent.IsNotFound(err) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if owner != nil && latest.ID == owner.ID {
+			return errOwnerFixed
+		}
+		policy := loadPolicy(latest)
+		fromMode := contracts.ProxyModeInherit
+		if latest.Role == user.RoleAdmin {
+			fromMode = contracts.ProxyModeCustom
+			if targetMode == contracts.ProxyModeInherit {
+				return errOwnerFixed
+			}
+		} else if policy.OverrideGlobal {
+			fromMode = contracts.ProxyModeCustom
+		}
+		if fromMode == targetMode {
+			resultMode = fromMode
+			return nil
+		}
+		if targetMode == contracts.ProxyModeCustom {
+			policy.OverrideGlobal = true
+			policy.Revision++
+		} else {
+			policy.OverrideGlobal = false
+			oldGroupNames := make(map[int]string, len(policy.Groups))
+			for _, g := range policy.Groups {
+				oldGroupNames[g.ID] = g.Name
+			}
+			boundLocalIDs := make(map[int]bool, len(policy.GroupInheritance))
+			for _, b := range policy.GroupInheritance {
+				boundLocalIDs[b.LocalID] = true
+			}
+			policy.Groups = slices.DeleteFunc(policy.Groups, func(g contracts.ProxyGroup) bool {
+				return boundLocalIDs[g.ID]
+			})
+			keptGroups := make(map[int]bool, len(policy.Groups))
+			for _, g := range policy.Groups {
+				keptGroups[g.ID] = true
+			}
+			nextEntries := make([]contracts.CustomEntry, 0, len(policy.Custom.Entries))
+			entriesChanged := false
+			for _, e := range policy.Custom.Entries {
+				if e.Inherited != nil {
+					entriesChanged = true
+					continue
+				}
+				if strings.HasPrefix(e.Target, "group:") {
+					if gid, convErr := strconv.Atoi(strings.TrimPrefix(e.Target, "group:")); convErr == nil && !keptGroups[gid] {
+						name := firstNonEmpty(oldGroupNames[gid], e.Target)
+						e.Enabled = false
+						e.Target = "proxy"
+						e.Notice = fmt.Sprintf("原目标分组「%s」已不可用，规则已停用，请重新选择走向", name)
+						entriesChanged = true
+					}
+				}
+				nextEntries = append(nextEntries, e)
+			}
+			if entriesChanged {
+				policy.Custom.Entries = nextEntries
+				policy.Custom.Revision++
+			}
+			policy.GroupInheritance = nil
+			policy.RejectedRules = nil
+			policy.Revision++
+		}
+		tx, err := s.Store.Ent.Tx(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		updated, err := tx.User.UpdateOneID(latest.ID).SetProxyPolicy(policyMap(policy)).Save(ctx)
+		if err != nil {
+			return err
+		}
+		detail := traceDetail(c)
+		detail["from"] = fromMode
+		detail["to"] = targetMode
+		if detail["trace_id"] == "" {
+			detail["trace_id"] = taskTrace(ctx)
+		}
+		if err := tx.Audit.Create().
+			SetActor(c.GetInt("user_id")).
+			SetAction("proxy.mode").
+			SetTarget("user:" + itoa(latest.ID)).
+			SetResult("ok").
+			SetIP(c.ClientIP()).
+			SetDetail(detail).
+			Exec(ctx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		if targetMode == contracts.ProxyModeInherit {
+			syncCtx := WithRevisionCause(ctx, "proxy.mode", c.GetInt("user_id"))
+			if _, err := s.syncGroupInheritanceLocked(syncCtx, updated.Unwrap(), true); err != nil {
+				return err
+			}
+		}
+		resultMode = targetMode
+		return nil
+	})
+	if errors.Is(err, errNotFound) {
+		failure(c, 404, "user_not_found")
+		return
+	}
+	if errors.Is(err, errOwnerFixed) {
+		failure(c, 400, "owner_mode_fixed")
+		return
+	}
+	if err != nil {
+		failInternal(c, 500, "update_failed", err)
+		return
+	}
+	c.JSON(200, gin.H{"ok": true, "proxy_mode": resultMode})
+}
+
+// userProxyMode 返回用户的代理清单模式（contracts.ProxyMode*）与跟随全局的普通用户数（只对 global_owner 有意义）。
+func (s *Server) userProxyMode(ctx context.Context, uid int) (mode string, followers int, err error) {
+	items, err := s.Store.Ent.User.Query().
+		Select(user.FieldID, user.FieldRole, user.FieldCreatedAt, user.FieldAllNodes, user.FieldNodeIds, user.FieldProxyPolicy).
+		Order(ent.Asc(user.FieldCreatedAt, user.FieldID)).
+		All(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	_, totalFollowers, modes := computeProxyModes(items)
+	mode, ok := modes[uid]
+	if !ok {
+		if _, gerr := s.Store.Ent.User.Get(ctx, uid); gerr != nil {
+			return "", 0, gerr
+		}
+		return "", 0, &ent.NotFoundError{}
+	}
+	if mode == contracts.ProxyModeGlobalOwner {
+		return mode, totalFollowers, nil
+	}
+	return mode, 0, nil
 }

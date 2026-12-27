@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/shusfun/weir/internal/subrender"
 	"github.com/shusfun/weir/internal/subscription"
 	"gopkg.in/yaml.v3"
 )
@@ -55,7 +56,7 @@ func egernOutput(links []string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return yaml.Marshal(map[string]any{"general": map[string]any{"dns_server": domesticPlainDNS, "ipv6": false}, "proxies": proxies, "policy_groups": []any{map[string]any{"select": map[string]any{"name": "PROXY", "policies": names}}}, "rules": []any{map[string]any{"default": map[string]any{"policy": "PROXY"}}}})
+	return yaml.Marshal(map[string]any{"general": map[string]any{"dns_server": subrender.DomesticPlainDNS(), "ipv6": subrender.DefaultDNSIPv6}, "proxies": proxies, "policy_groups": []any{map[string]any{"select": map[string]any{"name": "PROXY", "policies": names}}}, "rules": []any{map[string]any{"default": map[string]any{"policy": "PROXY"}}}})
 }
 
 // egernNodes 把链接转成 Egern 的 proxies；names 与 links 一一对应。
@@ -129,7 +130,7 @@ func egernNodes(links []string, used map[string]bool) ([]any, []string, error) {
 			p["version"] = 5
 			cc := s.CongestionControl
 			if cc == "" {
-				cc = "cubic"
+				cc = subrender.DefaultTUICCongestionControl
 			}
 			p["congestion_control"] = cc
 			p["skip_tls_verify"] = s.AllowInsecure

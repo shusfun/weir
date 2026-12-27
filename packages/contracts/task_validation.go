@@ -60,6 +60,20 @@ func HostRepairAllowed(key, value string) bool {
 		return value == "16384" || value == "131072" || value == "4294967295"
 	case "net.ipv4.tcp_tw_reuse":
 		return value == "0" || value == "1" || value == "2"
+	case "net.ipv4.tcp_rmem":
+		return value == "4096 262144 16777216" || value == "4096 131072 6291456" || value == "4096 87380 6291456"
+	case "net.ipv4.tcp_wmem":
+		return value == "4096 262144 16777216" || value == "4096 16384 4194304"
+	case "net.core.somaxconn":
+		return value == "8192" || value == "4096" || value == "128"
+	case "net.core.netdev_max_backlog":
+		return value == "16384" || value == "1000"
+	// tc.qdisc 即时替换物理主网卡根 qdisc；旧值只收回滚会遇到的常见取值。
+	case "tc.qdisc":
+		return value == "fq" || value == "fq_codel" || value == "mq" || value == "pfifo_fast" || value == "cake" || value == "noqueue"
+	// net.tcpmss：clamp 幂等加一条 TCPMSS --clamp-mss-to-pmtu 规则，off 删掉 Weir 加的那条。
+	case "net.tcpmss":
+		return value == "clamp" || value == "off"
 	case "dns.resolvers":
 		return value == "public"
 	case "dns.recheck":
@@ -117,6 +131,18 @@ func validateTaskRequest(value any) error {
 		valid = req.Kernel == "xray" || req.Kernel == "sing-box"
 	case *HostRepairTask:
 		valid = req != nil && hostRepairValid(req.Key, req.Value)
+	case *HostOptimizeTask:
+		valid = len(req.Items) > 0 && len(req.Items) <= len(HostNetworkProfile)+1
+		seen := map[string]bool{}
+		for _, it := range req.Items {
+			valid = valid && !seen[it.Key] && hostRepairValid(it.Key, it.Value)
+			seen[it.Key] = true
+		}
+	case *HostBenchTask:
+		valid = req.MaxBytes > 0 && req.MaxBytes <= HostBenchMaxBytes && req.Seconds > 0 && req.Seconds <= HostBenchMaxSeconds && len(req.Targets) <= HostBenchMaxTargets
+		for _, t := range req.Targets {
+			valid = valid && t.ExitID > 0 && taskHeader(t.Label, 128) && taskHeader(t.Addr, 262) && strings.Contains(t.Addr, ":")
+		}
 	case *RealityProbeTask:
 		valid = len(req.Targets) > 0 && len(req.Targets) <= 20
 		for _, host := range req.Targets {

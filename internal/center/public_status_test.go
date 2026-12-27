@@ -259,8 +259,8 @@ func TestPublicStatusBoardMetricsAndPrivacy(t *testing.T) {
 		SetProviderName("SecretCloudC").
 		ExecX(ctx)
 
-	// Seed xray binary in kernel cache so node preset checkSettings succeeds.
-	if _, err := s.kernelCache().Put("xray", "26.3.27", "amd64", []byte("xray-binary")); err != nil {
+	// Seed sing-box binary in kernel cache so vless-reality node creation succeeds.
+	if _, err := s.kernelCache().Put("sing-box", "1.14.4", "amd64", []byte("sing-box-binary")); err != nil {
 		t.Fatal(err)
 	}
 
