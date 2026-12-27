@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Settings2 } from "lucide-react";
 import {
   Badge,
+  BreakdownBar,
   Button,
   Card,
   Collapsible,
@@ -31,6 +32,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  type BreakdownSegmentItem,
+  type BreakdownTone,
 } from "@weir/ui";
 import { api } from "../api";
 import { useQuery, useLiveRefetch } from "../lib/query";
@@ -55,16 +58,10 @@ const modeLabels: Record<string, string> = {
   max: "取较大一方",
 };
 
-const segmentBarColor: Record<BreakdownSegment["key"], string> = {
-  direct: "bg-[var(--weir-accent)]",
-  relay: "bg-[var(--weir-ok)]",
-  non_proxy: "bg-[var(--weir-warn)]",
-};
-
-const segmentDotColor: Record<BreakdownSegment["key"], string> = {
-  direct: "bg-[var(--weir-accent)]",
-  relay: "bg-[var(--weir-ok)]",
-  non_proxy: "bg-[var(--weir-warn)]",
+const breakdownTone: Record<BreakdownSegment["key"], BreakdownTone> = {
+  direct: "accent",
+  relay: "ok",
+  non_proxy: "warn",
 };
 
 function TrafficInsightSection({ data }: { data: GateTrafficInsight }) {
@@ -130,60 +127,23 @@ function TrafficInsightSection({ data }: { data: GateTrafficInsight }) {
           )}
 
           {breakdown ? (
-            <div className="stack-tight">
-              <div
-                role="img"
-                aria-label={breakdown.segments
-                  .map((s) =>
-                    s.pct == null
-                      ? `${s.label} 未知`
-                      : `${s.label} ${s.pct.toFixed(1)}%`,
-                  )
-                  .join("，")}
-                className="flex h-[11px] w-full overflow-hidden rounded-full border border-[var(--weir-line-soft)] bg-[var(--weir-panel)]"
-              >
-                {breakdown.allZero
-                  ? null
-                  : breakdown.segments.map((seg) =>
-                      seg.widthPct > 0 ? (
-                        <div
-                          key={seg.key}
-                          className={`${segmentBarColor[seg.key]} h-full transition-[width] duration-[var(--weir-mid)] ease-[var(--weir-ease)]`}
-                          style={{ width: `${seg.widthPct}%` }}
-                          title={`${seg.label}：${seg.bytes == null ? "未知" : bytes(seg.bytes)}${seg.pct == null ? "" : ` (${seg.pct.toFixed(1)}%)`}`}
-                        />
-                      ) : null,
-                    )}
-              </div>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {breakdown.segments.map((seg) => (
-                  <div
-                    key={seg.key}
-                    title={seg.label}
-                    className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[var(--weir-radius-9)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-2.5 py-2 text-meta"
-                  >
-                    <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[var(--weir-ink-2)]">
-                      <span
-                        className={`size-[9px] shrink-0 rounded-full ${segmentDotColor[seg.key]}`}
-                        aria-hidden
-                      />
-                      <span>{seg.shortLabel}</span>
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-[var(--weir-ink)]">
-                      {seg.bytes == null ? "未知" : bytes(seg.bytes)}
-                      <span className="ml-1 text-[var(--weir-ink-3)]">
-                        {seg.pct == null ? "未知" : `${seg.pct.toFixed(1)}%`}
-                      </span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-              {breakdown.partialMissing && (
-                <p className="m-0 text-meta text-[var(--weir-ink-3)]">
-                  部分分类尚未上报，缺失项显示「未知」，已上报占比仅按已知项计算。
-                </p>
-              )}
-            </div>
+            <BreakdownBar
+              segments={breakdown.segments.map((seg): BreakdownSegmentItem => ({
+                key: seg.key,
+                label: seg.label,
+                shortLabel: seg.shortLabel,
+                tone: breakdownTone[seg.key],
+                value: seg.bytes == null ? null : bytes(seg.bytes),
+                pct: seg.pct,
+                widthPct: seg.widthPct,
+              }))}
+              allZero={breakdown.allZero}
+              note={
+                breakdown.partialMissing
+                  ? "部分分类尚未上报，缺失项显示「未知」，已上报占比仅按已知项计算。"
+                  : undefined
+              }
+            />
           ) : (
             <p className="m-0 text-meta text-[var(--weir-ink-3)]">
               流量分类占比未知（中心尚未上报）
@@ -343,9 +303,6 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
       ? `${((billed / data.settings.quota) * 100).toFixed(1)}%`
       : null;
   const dailyRows = [...(data.daily ?? [])].reverse();
-  const knownDailyCount = (data.daily ?? []).filter(
-    (d) => d.known && typeof d.billed === "number" && Number.isFinite(d.billed),
-  ).length;
   const sparkTone = data.alert === "critical" ? "bad" : data.alert === "warning" ? "warn" : "neutral";
   const reasonText = data.state?.reason?.trim() || "";
   const alertNotice =
@@ -451,18 +408,14 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
               size="sm"
               title="每日流量明细（UTC）"
               description={
-                knownDailyCount >= 3 ? (
-                  <span className="inline-flex flex-wrap items-center gap-2">
-                    <span>按 UTC 自然日统计</span>
-                    <Sparkline
-                      tone={sparkTone}
-                      label={`近 ${days} 天计费流量走势`}
-                      values={(data.daily ?? []).map((d) => (d.known ? d.billed : null))}
-                    />
-                  </span>
-                ) : (
-                  "按 UTC 自然日统计"
-                )
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span>按 UTC 自然日统计</span>
+                  <Sparkline
+                    tone={sparkTone}
+                    label={`近 ${days} 天计费流量走势`}
+                    values={(data.daily ?? []).map((d) => (d.known ? d.billed : null))}
+                  />
+                </span>
               }
               actions={
                 <Segmented

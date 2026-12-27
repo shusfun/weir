@@ -146,7 +146,7 @@ function GlassFolder({
               {caption && <span className="weir-folder-caption">{caption}</span>}
             </span>
             {metricLabel && (
-              <span className="weir-folder-metric">
+              <span className="weir-folder-metric shrink-0 whitespace-nowrap">
                 <span className="weir-digits">
                   {metric == null || metric === "" ? "未知" : metric}
                   {metric != null && metric !== "" && metricUnit && <small> {metricUnit}</small>}

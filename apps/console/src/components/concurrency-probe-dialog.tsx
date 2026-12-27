@@ -513,26 +513,29 @@ export function ConcurrencyProbePanel({
       {/* 核心读数：未得出、无效或受中心带宽限制时显示「未知」，已完成分档但无 ≥90% 稳定档位时显示「无稳定档位」 */}
       <div className={`grid gap-3 ${showExitIPs ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`}>
         <Readout
-          framed
           label="最大稳定并发"
           value={stableReadout.value}
           unit={stableReadout.unit}
         />
         <Readout
-          framed
           label="峰值总吞吐"
           value={formatPeakRate(shownResult)}
         />
         <Readout
-          framed
           label="最优延迟 P50"
           value={formatLatencyMs(shownResult?.best_p50_ms)}
         />
         {showExitIPs && (
           <Readout
-            framed
             label="出口 IP 稳定性"
             value={ipValue}
+            className={
+              shownResult?.ip_drift === true
+                ? "[&_.weir-readout-value]:font-sans [&_.weir-readout-value]:text-headline [&_.weir-readout-value]:leading-[var(--weir-leading-headline)] [&_.weir-readout-value]:font-medium [&_.weir-readout-value]:tracking-normal [&_.weir-readout-value]:text-[var(--weir-warn-ink)]"
+                : shownResult?.ip_drift === false
+                  ? "[&_.weir-readout-value]:font-sans [&_.weir-readout-value]:text-headline [&_.weir-readout-value]:leading-[var(--weir-leading-headline)] [&_.weir-readout-value]:font-medium [&_.weir-readout-value]:tracking-normal [&_.weir-readout-value]:text-[var(--weir-ok-ink)]"
+                  : "[&_.weir-readout-value]:font-sans [&_.weir-readout-value]:text-headline [&_.weir-readout-value]:leading-[var(--weir-leading-headline)] [&_.weir-readout-value]:font-medium [&_.weir-readout-value]:tracking-normal"
+            }
             caption={visibleIPs.length > 0 ? visibleIPs.join("、") : undefined}
           />
         )}

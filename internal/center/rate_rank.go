@@ -368,17 +368,37 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 
 func edgeOutputPolicy(policy contracts.ProxyPolicy, entries []Entry) contracts.ProxyPolicy {
 	byRef := map[string][]string{}
+	byRefSeen := map[string]map[string]struct{}{}
 	for _, e := range entries {
 		base, _, _ := strings.Cut(e.Ref, ":edge:")
+		seen := byRefSeen[base]
+		if seen == nil {
+			seen = map[string]struct{}{}
+			byRefSeen[base] = seen
+		}
+		if _, dup := seen[e.Ref]; dup {
+			continue
+		}
+		seen[e.Ref] = struct{}{}
 		byRef[base] = append(byRef[base], e.Ref)
 	}
 	expand := func(refs []string) []string {
 		out := make([]string, 0, len(refs))
+		seen := make(map[string]struct{}, len(refs))
+		add := func(ref string) {
+			if _, dup := seen[ref]; dup {
+				return
+			}
+			seen[ref] = struct{}{}
+			out = append(out, ref)
+		}
 		for _, ref := range refs {
 			if candidates := byRef[ref]; len(candidates) > 0 {
-				out = append(out, candidates...)
+				for _, c := range candidates {
+					add(c)
+				}
 			} else {
-				out = append(out, ref)
+				add(ref)
 			}
 		}
 		return out

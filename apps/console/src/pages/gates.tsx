@@ -75,6 +75,8 @@ import {
   gateFolderStatus,
   gateIsExpiring,
   gateIsTrafficTight,
+  isGateCertExpired,
+  isGateCertWarning,
   isGateOnline,
   splitFolderTags,
   summarizeGates,
@@ -342,8 +344,8 @@ export function GatesPage() {
     .map((g) => `VPS「${g.name}」待生效`);
   const offline = activeGates.filter((g) => !isGateOnline(g)).map((g) => `VPS「${g.name}」离线`);
   const certIssues = activeGates
-    .filter((g) => typeof g.host?.health?.cert_days === "number" && Number.isFinite(g.host.health.cert_days) && g.host.health.cert_days <= 7)
-    .map((g) => `VPS「${g.name}」证书${(g.host?.health?.cert_days ?? 0) <= 0 ? "已过期" : `剩 ${g.host?.health?.cert_days} 天到期`}`);
+    .filter((g) => isGateCertWarning(g.host?.health))
+    .map((g) => `VPS「${g.name}」证书${isGateCertExpired(g.host?.health) ? ((g.host?.health?.cert_days ?? 0) < 0 ? "已过期" : "今日到期") : `剩 ${g.host?.health?.cert_days} 天到期`}`);
   const expiryIssues = activeGates
     .filter(gateIsExpiring)
     .map((g) => `VPS「${g.name}」${g.expiry_status === "expired" ? "已到期" : "即将到期"}`);
@@ -831,12 +833,14 @@ export function GatesPage() {
                     tone: "warn",
                   });
                 }
-                const certDays = g.host?.health?.cert_days;
-                if (typeof certDays === "number" && Number.isFinite(certDays) && certDays <= 7) {
+                const certHealth = g.host?.health;
+                if (isGateCertWarning(certHealth)) {
+                  const expired = isGateCertExpired(certHealth);
+                  const certDays = certHealth?.cert_days ?? 0;
                   stackTags.push({
                     id: "cert",
-                    label: certDays <= 0 ? "证书过期" : `证书 ${certDays}d`,
-                    tone: certDays <= 0 ? "bad" : "warn",
+                    label: expired ? (certDays < 0 ? "证书过期" : "证书今日到期") : `证书 ${certDays}d`,
+                    tone: expired ? "bad" : "warn",
                   });
                 }
                 if (g.traffic_state === "critical") stackTags.push({ id: "traffic", label: "流量 ≥95%", tone: "bad" });

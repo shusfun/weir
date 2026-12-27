@@ -23,7 +23,7 @@ export type GuideIdentity = { id: string; role: "admin" | "user" | "guest" };
 // 未列出的教程为首版。内容变更只提升对应页面、标签或弹窗的版本。
 const versions: Record<string, number> = {
   "page:/proxies": 12,
-  "page:/proxy": 11,
+  "page:/proxy": 12,
   "page:/my/nodes": 4,
   "page:/my/exits": 2,
   "page:/system": 13,
@@ -60,7 +60,7 @@ const versions: Record<string, number> = {
   "dialog:新建节点": 10,
   "dialog:节点详情": 5,
   "dialog:添加 VPS": 5,
-  "dialog:VPS 详情": 4,
+  "dialog:VPS 详情": 5,
   "dialog:诊断包预览": 3,
   "dialog:版本与更新": 3,
   "getting-started": 9,
@@ -261,6 +261,8 @@ const dialogs: Record<string, GuideStep[]> = {
   ],
   "VPS 详情": [
     step("state", "查配置、趋势和是不是真卡顿", "在这里看这台服务器的硬件规格、1 小时到 90 天的资源曲线、日流量以及实测速率（P50/P90 代表中位和高分位速度）。连不上或没采到的数据一律写「未知」，不会拿旧值充数。", "dialog"),
+    step("optimize", "一键网络调优", "基于真实内核参数检测主机网络状态；点击「一键网络优化」可应用推荐参数并展示改前/改后对比，应用失败会自动回滚。", "gate-optimize"),
+    step("benchmark", "基准体检", "点击「基准体检」测出网带宽、三网回程、落地 RTT 与 IP 纯净度；未测过或接口暂不可用时如实显示状态，不拿旧值充数。", "gate-benchmark"),
   ],
   "节点详情": [
     step("access", "分别测直连和优选入口", "开了 CF 优选后，上面测直连回源，下面逐行看每个优选 IP 的延迟和速度。单测某个候选不会冲掉主直连结果，方便你对比哪条更快。", "dialog"),
@@ -382,8 +384,10 @@ function resolveGuide(path: string, context: CtxLayer, identity: GuideIdentity):
       const help: Record<string, string> = {
         "概览": "查看流量额度、CPU、内存、流量历史、防火墙、已占用端口（含同机反代占用）及浏览器路径测试；缺失数据保持未知。",
         "节点与出口": "核对这台 VPS 的入站与落地出口关系，点击节点可查看分入口实测与 24h P90 速率。",
+        "服务端分流": "配置这台 VPS 的服务端出站分流规则与目标出口；改动经内核检查通过后下发，失败保留上一份有效配置。",
         "内核": "可为这台 VPS 锁定内核版本，不锁定时跟随默认版本；诊断与重启后等待配置回执。",
         "证书": "管理此 VPS 的节点证书与 Cloudflare 托管域名记录；控制台 HTTPS 证书由反代单独维护。",
+        "流量": "查看这台 VPS 的历史流量趋势、按日统计与基准体检（出网带宽、三网回程、落地 RTT 与 IP 纯净度）；缺失数据保持未知。",
         "体检": "每次心跳随主机观测上报体检项，不会自动更改系统设置或重启内核。",
         "Laya": "仅展示这台 VPS 的 Laya 部署与运行状态；部署、切换与启用请前往 AI 设置统一管理。",
         "断线时间线": "展示内核启停与断线事件记录，支持点击 trace 编号深入核对。",
@@ -474,6 +478,22 @@ function resolveGuide(path: string, context: CtxLayer, identity: GuideIdentity):
   const guide = overview(`page:${path}`, info[0], info[1], info[2]);
   if (path === "/proxies") {
     guide.steps = [step("library", "查看落地代理与引用", info[1], "proxy-library"), step("add", "添加与管理落地代理", info[2], "add-proxy")];
+  }
+  if (path === "/proxy") {
+    guide.steps.push(
+      step(
+        "scenario-advisor",
+        "智能场景编排",
+        "系统会自动区分 AI 专线固定落地与日常大流量节点，帮你识别当前场景的就绪项与待完善建议。",
+        "scenario-advisor",
+      ),
+      step(
+        "scenario-apply",
+        "按推荐配置（先预览再应用）",
+        "点击「按推荐配置」会先打开预览弹窗列出将要调整的分组与分流规则，确认无误后再应用；客户端下次更新订阅时生效。",
+        "scenario-apply-btn",
+      ),
+    );
   }
   if (path === "/overview") {
     guide.steps[1] = step("work", "筛选与处理待办", info[2], "overview-attention");

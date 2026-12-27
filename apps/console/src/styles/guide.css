@@ -21,8 +21,8 @@ body:has(.guide-in-dialog) .dsh-fab { visibility:hidden; }
 .weir-sheet > .guide-dialog-entry { top: var(--weir-dialog-padding); right: calc(var(--weir-dialog-padding) + var(--weir-tap-sm) + var(--weir-space-2)); }
 .weir-sheet:has(> .guide-dialog-entry) > [data-slot="sheet-header"] { padding-inline-end: calc(var(--weir-tap-sm) + var(--weir-space-2)); }
 @media (pointer: coarse), (max-width: 767.98px) {
-  .guide-dialog-entry { right: calc(var(--weir-space-4) + var(--weir-tap-touch) + var(--weir-space-1)); }
-  .weir-dialog:has(> .guide-dialog-entry) > [data-slot="dialog-pinned-header"] { padding-inline-end: calc(var(--weir-tap-touch) * 2 + var(--weir-space-3)); }
-  .weir-sheet > .guide-dialog-entry { right: calc(var(--weir-dialog-padding) + var(--weir-tap-touch) + var(--weir-space-2)); }
-  .weir-sheet:has(> .guide-dialog-entry) > [data-slot="sheet-header"] { padding-inline-end: calc(var(--weir-tap-touch) + var(--weir-space-2)); }
+  .guide-dialog-entry { right: calc(var(--weir-space-4) + var(--weir-tap) + var(--weir-space-1)); }
+  .weir-dialog:has(> .guide-dialog-entry) > [data-slot="dialog-pinned-header"] { padding-inline-end: calc(var(--weir-tap) * 2 + var(--weir-space-3)); }
+  .weir-sheet > .guide-dialog-entry { right: calc(var(--weir-dialog-padding) + var(--weir-tap) + var(--weir-space-2)); }
+  .weir-sheet:has(> .guide-dialog-entry) > [data-slot="sheet-header"] { padding-inline-end: calc(var(--weir-tap) + var(--weir-space-2)); }
 }

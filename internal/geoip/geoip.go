@@ -52,10 +52,12 @@ const (
 	asnFile      = "dbip-asn-lite.mmdb"
 	asnGZFile    = "dbip-asn-lite.mmdb.gz"
 	asnMetaFile  = "dbip-asn-lite.meta.json"
-	maxAge       = 35 * 24 * time.Hour
-	retry        = 6 * time.Hour
-	maxSize      = 512 << 20
+	maxAge  = 35 * 24 * time.Hour
+	maxSize = 512 << 20
 )
+
+// 连续失败时的渐进退避阶梯：首次失败 5 分钟后重试，第四次起封顶 6 小时。
+var retryBackoff = []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 6 * time.Hour}
 
 type assetFiles struct {
 	kind          string
@@ -112,6 +114,7 @@ type DB struct {
 	status   Status
 	closed   bool
 	tried    time.Time
+	failures int
 	fetchMu  sync.Mutex
 	bgWG     sync.WaitGroup
 }
@@ -407,7 +410,14 @@ func (d *DB) Lookup(ip string) (Location, bool) {
 	return loc, true
 }
 
-// Refresh 在数据缺失或超过 35 天时下载（失败 6 小时内不重试）；成功后立即生效。
+func (d *DB) retryDelay() time.Duration {
+	if d.failures <= 0 {
+		return 0
+	}
+	return retryBackoff[min(d.failures-1, len(retryBackoff)-1)]
+}
+
+// Refresh 在数据缺失或超过 35 天时下载（连续失败按 5m→30m→2h→6h 渐进退避）；成功后立即生效。
 func (d *DB) Refresh(ctx context.Context, now time.Time) error {
 	if !d.fetchMu.TryLock() {
 		return nil
@@ -420,9 +430,29 @@ func (d *DB) Refresh(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	st := d.Status()
-	if st.Ready && now.Sub(st.Fetched) < maxAge || now.Sub(d.tried) < retry {
+	if st.Ready && now.Sub(st.Fetched) < maxAge || d.failures > 0 && now.Sub(d.tried) < d.retryDelay() {
 		return nil
 	}
+	return d.refreshLocked(ctx, now)
+}
+
+// ForceRefresh 跳过 maxAge 与失败退避立即执行下载与重载；若已有刷新在跑则直接返回 inProgress=true。
+func (d *DB) ForceRefresh(ctx context.Context, now time.Time) (Status, bool, error) {
+	if !d.fetchMu.TryLock() {
+		return d.Status(), true, nil
+	}
+	defer d.fetchMu.Unlock()
+	d.mu.RLock()
+	closed := d.closed
+	d.mu.RUnlock()
+	if closed {
+		return d.Status(), false, nil
+	}
+	err := d.refreshLocked(ctx, now)
+	return d.Status(), false, err
+}
+
+func (d *DB) refreshLocked(ctx context.Context, now time.Time) error {
 	d.tried = now
 	var prefixes []netip.Prefix
 	var buildMS int64
@@ -436,10 +466,13 @@ func (d *DB) Refresh(ctx context.Context, now time.Time) error {
 	if err == nil {
 		err = d.reloadSnapshot(prefixes, buildMS)
 	}
-	d.mu.Lock()
-	if err != nil {
-		d.status.Error = "IP 定位数据下载失败：" + err.Error()
+	if err == nil {
+		d.failures = 0
+		return nil
 	}
+	d.failures++
+	d.mu.Lock()
+	d.status.Error = "IP 定位数据下载失败：" + err.Error()
 	d.mu.Unlock()
 	return err
 }

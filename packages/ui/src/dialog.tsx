@@ -82,7 +82,8 @@ function isHeader(node: ReactNode) {
     isValidElement(node) &&
     (node.type === DialogHeader ||
       node.type === DialogTitle ||
-      node.type === DialogDescription)
+      node.type === DialogDescription ||
+      node.type === DialogPinned)
   );
 }
 
@@ -270,7 +271,7 @@ function DialogLayer({
         {/* 底部抽屉的把手：只是提示可以下滑关闭的样子，关闭仍用右上角关闭键、Esc 与点遮罩 */}
         {sheet && <div aria-hidden data-slot="dialog-handle" className="weir-sheet-handle mb-0 hidden max-sm:block" />}
         {header.length > 0 && (
-          <div data-slot="dialog-pinned-header" className="flex shrink-0 flex-col gap-[var(--weir-gap-5)]">
+          <div data-slot="dialog-pinned-header" className="relative z-[1] flex shrink-0 flex-col gap-[var(--weir-gap-5)] bg-[var(--weir-raised)]">
             {header}
           </div>
         )}
@@ -309,6 +310,18 @@ function DialogHeader({ className, ...props }: ComponentProps<"div">) {
     <div
       data-slot="dialog-header"
       className={cn("flex flex-col gap-2", className)}
+      {...props}
+    />
+  );
+}
+
+// 固定头自定义区域：与 DialogHeader / DialogTitle / DialogDescription 一起收进 dialog-pinned-header，
+// 用于把紧凑标题条或 TabsList 吸顶固定在滚动正文上方。
+function DialogPinned({ className, ...props }: ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-pinned"
+      className={cn("flex min-w-0 flex-col gap-[var(--weir-space-2)]", className)}
       {...props}
     />
   );
@@ -434,6 +447,7 @@ export {
   DialogFooter,
   DialogHeader,
   DialogOverlay,
+  DialogPinned,
   DialogPortal,
   DialogTitle,
   DialogTrigger,

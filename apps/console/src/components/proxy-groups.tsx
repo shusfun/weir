@@ -26,6 +26,11 @@ const quickNames = [SCENARIO_AI_GROUP_NAME, "流媒体", "主力节点", "备用
 const gateText = { online: "在线", offline: "离线", unknown: "未知" };
 const healthText = { ok: "可用", down: "不可用", unknown: "未知" };
 
+/** 按管理员 gate_id 或普通用户匿名 entry_group 生成线路分桶键。 */
+export function proxyLineBucketKey(line: { gate_id?: number | null; entry_group?: string | null }): string {
+  return line.gate_id != null ? `gate:${line.gate_id}` : (line.entry_group?.trim() || "default");
+}
+
 export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: { base: string; view: ProxyView; onUpdated: (view: ProxyView) => void; admin: boolean; readOnly?: boolean }) {
   const edit = useDialogParam("proxy_group", view.groups.map((g) => g.group), true);
   const create = useStringDialogParam("new_group");
@@ -259,7 +264,7 @@ function GroupDialog({ base, view, value, close, saved }: { base: string; view: 
     onError: (error) => { if (error instanceof ApiError && error.code === "proxy_revision_conflict") { setConflicted(true); void client.invalidateQueries({ queryKey: ["proxy", base] }); } },
   });
   const requestClose = async () => { if (!save.busy && (!dirty || await confirm(discardChangesConfirm("分组尚未保存。")))) { markSaved(); close(); } };
-  const gates = [...new Set(view.lines.map((l) => l.gate_id))];
+  const bucketKeys = [...new Set(view.lines.map((l) => proxyLineBucketKey(l)))];
   const byRef = new Map(view.lines.map((l) => [l.ref, l]));
   // 已删除的线路（找不到对应节点或链式代理）与仍在但当前不可用的线路分开处理：前者只能移除，后者允许取消勾选。
   const stale = members.filter((m) => !byRef.has(m));
@@ -343,14 +348,14 @@ function GroupDialog({ base, view, value, close, saved }: { base: string; view: 
         </Field>
       ) : (
         <Field name="members" label={`勾选节点（已选 ${members.length}）`} required><div ref={membersControl} className="stack" tabIndex={-1}>
-        {gates.map((id, gateIdx) => {
-          const gateLines = view.lines.filter((l) => l.gate_id === id);
+        {bucketKeys.map((bucketKey, gateIdx) => {
+          const gateLines = view.lines.filter((l) => proxyLineBucketKey(l) === bucketKey);
           const availableRefs = gateLines.filter((l) => l.available).map((l) => l.ref);
           const allPicked = availableRefs.length > 0 && availableRefs.every((r) => members.includes(r));
           return (
             <InsetGroup
-              key={id}
-              title={formatGroupGateTitle(gateLines[0]?.gate_name, gateIdx, gates.length)}
+              key={bucketKey}
+              title={formatGroupGateTitle(gateLines[0]?.gate_name, gateIdx, bucketKeys.length)}
               actions={availableRefs.length > 1 ? (
                 <Button
                   type="button"
@@ -390,7 +395,7 @@ function GroupDialog({ base, view, value, close, saved }: { base: string; view: 
           <InsetRows>{stale.map((m) => <InsetRow key={m} className="py-2 text-meta text-[var(--weir-ink-3)]">{m.startsWith("chain:") ? "链式代理" : "节点"}（编号 {m.split(":")[1]}）</InsetRow>)}</InsetRows>
         </InsetGroup>}
         {full && <small className="text-[var(--weir-ink-3)]">已选满 50 条，取消一条后才能再勾选。</small>}
-        {!gates.length && <State empty="没有可选择的节点" />}
+        {!bucketKeys.length && <State empty="没有可选择的节点" />}
       </div></Field>
       )}
       {!dynamic && kind === "fallback" && members.length > 1 && <InsetGroup title="主备优先顺序" description="靠前的节点优先使用，断连时自动切到下一条。"><SortableList items={members} getId={(m) => m} label="主备顺序" itemLabel={(m) => byRef.get(m)?.name ?? "已删除的线路"} onReorder={setMembers} renderItem={(m, { reorder, index }) => <div className="flex min-w-0 items-center gap-[var(--weir-space-2)]"><span className="min-w-[var(--weir-gap-25)] shrink-0 text-right font-mono text-fine tabular-nums text-[var(--weir-ink-3)]">#{index + 1}</span><span className="min-w-0 flex-1 break-words">{byRef.get(m)?.name ?? "已删除的线路"}</span>{reorder}</div>} /></InsetGroup>}

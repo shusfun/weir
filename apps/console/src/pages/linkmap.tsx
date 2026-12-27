@@ -3,8 +3,9 @@
 // 管理员看全部（含 ASN / 运营商，绝不显示 IP）并可按用户/VPS/搜索筛选；普通用户（含 embedded）只看本人设备城市与线路状态。
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Badge, Button, Card, ChipLabel, Notice, PageHeader, PageState, SearchInput, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp } from "@weir/ui";
-import { ArrowRight } from "lucide-react";
+import { Badge, Button, Card, ChipLabel, Notice, PageHeader, PageState, SearchInput, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, useToast } from "@weir/ui";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { api } from "../api";
 import { State } from "../components/feedback";
 import { GeoMapCanvas } from "../components/geo-map-canvas";
 import { GeoMapDetailDialog } from "../components/geo-map-detail-dialog";
@@ -92,8 +93,42 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
 
   const m = demo?.map ?? live.map;
   const store = demo?.store ?? live.store;
+  const toast = useToast();
+  const [geoRefreshing, setGeoRefreshing] = useState(false);
   const error = isDemo ? null : live.error;
   const reload = live.reload;
+
+  async function refreshGeoIP() {
+    if (geoRefreshing) return;
+    setGeoRefreshing(true);
+    try {
+      const res = (await api("/admin/geoip/refresh", "POST")) as {
+        ready: boolean;
+        built?: string;
+        fetched?: string;
+        error?: string;
+        in_progress?: boolean;
+      };
+      if (res.ready) {
+        toast("定位库已就绪", { tone: "ok" });
+        await reload();
+      } else if (res.in_progress) {
+        toast("定位库正在后台下载中，请稍候刷新", { tone: "warn" });
+      } else {
+        toast("重试下载定位库失败", {
+          tone: "bad",
+          description: res.error?.trim() || "定位库仍未就绪",
+        });
+      }
+    } catch (err) {
+      toast("重试下载定位库失败", {
+        tone: "bad",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setGeoRefreshing(false);
+    }
+  }
 
   const selected = params.get("sel");
   const user = params.get("user") ? Number(params.get("user")) : undefined;
@@ -572,11 +607,32 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
         <RelationTable graph={graph} selectedKey={selected} onSelect={(key) => set({ sel: key })} />
       )}
 
+      {!m.geo.ready && (
+        <Notice tone="warn">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>IP 定位库未就绪：{m.geo.error ?? "未就绪"}</span>
+            {admin && !isDemo && (
+              <Button
+                size="sm"
+                variant="outline"
+                busy={geoRefreshing}
+                busyText="正在下载…"
+                disabled={geoRefreshing}
+                onClick={() => void refreshGeoIP()}
+              >
+                <RefreshCw aria-hidden />
+                重试下载定位库
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
+
       <p className="m-0 text-fine text-[var(--weir-ink-3)]">
         {admin
           ? "管理员可见国家/城市与 ASN（国内另附运营商与省份），不显示客户端 IP；普通用户只看到本人设备所在城市与地区。"
           : "仅显示你的设备所在城市与线路状态，不显示 IP 与运营商。"}
-        {m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ` IP 定位：${m.geo.error ?? "未就绪"}。`}
+        {m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ""}
         {view === "globe" && " 底图来自 Natural Earth（公有领域）。"}
         {!isDemo && ` · ${store.connected ? "实时连接正常" : "实时连接中断，正在重连"}`}
         {view === "map" && ` · 缩放至 ${CITY_ZOOM_THRESHOLD.toFixed(1)}× 自动展开城市聚合`}

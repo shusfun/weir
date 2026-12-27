@@ -9,6 +9,7 @@ import {
   Badge,
   BorderBeam,
   BouncyGroup,
+  BreakdownBar,
   Button,
   ButtonGroup,
   BulkBar,
@@ -497,7 +498,7 @@ function MaterialDemos() {
         </MotionProvider>
       </Demo>
 
-      <Demo index={17} title="关键指标与走势" description="缺数显示未知，走势断开处不连成 0。入场描线只在极致档。">
+      <Demo index={17} title="关键指标与走势" description="缺数显示未知，走势断开处不连成 0。有效点少于 3 个时显示样本不足。入场描线只在极致档。">
         <MetricStrip items={[
           { label: "在线", value: 2, unit: "台", delta: { text: "1", direction: "up", better: "up" } },
           { label: "24 小时重启", value: null, unit: "次", delta: null },
@@ -505,7 +506,25 @@ function MaterialDemos() {
         ]} />
         <div className="actions">
           <Sparkline label="样例延迟" tone="info" values={[12, 18, null, 9, 14, 11]} />
+          <Sparkline label="少于三点" tone="warn" values={[12, 18]} />
           <Sparkline label="没有样本" values={null} />
+        </div>
+        <div className="stack-tight">
+          <BreakdownBar
+            segments={[
+              { key: "direct", label: "直连代理", shortLabel: "直连", tone: "accent", value: "12.4 GiB", pct: 62, widthPct: 62 },
+              { key: "relay", label: "中转落地", shortLabel: "中转", tone: "ok", value: "5.2 GiB", pct: 26, widthPct: 26 },
+              { key: "non_proxy", label: "非代理流量", shortLabel: "非代理", tone: "warn", value: "2.4 GiB", pct: 12, widthPct: 12 },
+            ]}
+          />
+          <BreakdownBar
+            segments={[
+              { key: "direct", label: "直连代理", shortLabel: "直连", tone: "accent", value: "8.0 GiB", pct: 80, widthPct: 80 },
+              { key: "relay", label: "中转落地", shortLabel: "中转", tone: "ok", value: null, pct: null, widthPct: 0 },
+              { key: "non_proxy", label: "非代理流量", shortLabel: "非代理", tone: "neutral", value: "2.0 GiB", pct: 20, widthPct: 20 },
+            ]}
+            note="部分分类尚未上报，缺失项显示「未知」。"
+          />
         </div>
       </Demo>
 

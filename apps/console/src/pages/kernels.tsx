@@ -6,7 +6,7 @@ import { liveRefetch, useLiveRefetch, useQuery } from "../lib/query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ActionGroup, Badge, Button, Card, CheckboxField, CodeBlock, Collapsible, DotMatrix, Field, FormGrid, Input, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, PageState, Progress, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, SkeletonList, StatusLamp, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
 import { Download, Pause, Play, Square, Star, Trash2 } from "lucide-react";
-import { api, isConflict, isTransient } from "../api";
+import { api, isConflict } from "../api";
 import { useRowAction } from "../lib/action";
 import { ConflictNotice, State } from "../components/feedback";
 import type { Gate, RolloutKernelView, RolloutState } from "../lib/core";
@@ -50,6 +50,48 @@ interface Release {
   young: boolean;
   driver?: string;
   incompatible?: string;
+}
+interface ReleasesResponse {
+  releases?: Release[] | null;
+  arches?: string[] | null;
+  recommended?: { version?: string; reason?: string } | null;
+}
+export type ReleaseLoadState =
+  | { kind: "loading" }
+  | { kind: "error"; title: string; detail: string; canRetry: true }
+  | { kind: "empty"; title: string; detail: string }
+  | { kind: "ready"; releases: Release[]; arches: string[]; recommended: { version: string; reason: string } | null };
+
+export function describeReleaseLoadState(input: {
+  isPending?: boolean;
+  error?: unknown;
+  data?: ReleasesResponse | null;
+}): ReleaseLoadState {
+  if (input.isPending) return { kind: "loading" };
+  if (input.error) {
+    const raw = input.error instanceof Error ? input.error.message : String(input.error);
+    const reason = raw.trim() || "上游暂不可达";
+    return {
+      kind: "error",
+      title: "暂时无法获取发布版本",
+      detail: `暂时无法获取发布版本（${reason}），不影响已安装内核运行。`,
+      canRetry: true,
+    };
+  }
+  const releases = Array.isArray(input.data?.releases) ? input.data.releases : [];
+  if (releases.length === 0) {
+    return {
+      kind: "empty",
+      title: "暂无可用发布版本",
+      detail: "当前未获取到可下载的上游发布记录，不影响已安装内核运行。",
+    };
+  }
+  const arches = Array.isArray(input.data?.arches) ? input.data.arches : [];
+  const rec = input.data?.recommended;
+  const recommended = rec && (rec.version || rec.reason)
+    ? { version: rec.version ?? "", reason: rec.reason ?? "" }
+    : null;
+  return { kind: "ready", releases, arches, recommended };
 }
 
 export const kernelNames: Record<string, string> = { xray: "Xray", "sing-box": "sing-box", mihomo: "mihomo" };
@@ -108,16 +150,16 @@ function useQueries(names: readonly string[]) {
 // 可升级横幅：只取第一个有推荐更新的内核；升级要确认，点了跳到下面对应的「下载并设为默认」
 function KernelUpgrade() {
   const recs = useQueries(order);
-  const i = recs.findIndex((r) => r.data?.update);
+  const i = recs.findIndex((r) => r.data?.update && r.data.recommended?.version);
   if (i < 0) return null;
   const r = recs[i].data!;
   return (
     <InsightBanner
       icon="↑"
       laya={false}
-      title={`${kernelNames[order[i]] ?? order[i]} ${r.recommended.version} 可用`}
+      title={`${kernelNames[order[i]] ?? order[i]} ${r.recommended?.version} 可用`}
       confidence={null}
-      progress={r.recommended.reason || "升级会让用到它的节点重启一次"}
+      progress={r.recommended?.reason || "升级会让用到它的节点重启一次"}
       className="max-w-none"
       action={<Button onClick={() => document.querySelector(`[data-object="kernel:${order[i]}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>去升级</Button>}
     />
@@ -869,10 +911,15 @@ function UpdateAdvice({ kernel, onSetDefault, busy }: { kernel: string; onSetDef
   const confirm = useConfirm();
   const r = q.data?.recommended;
   const name = kernelNames[kernel] ?? kernel;
-  if (q.error && !isTransient(q.error)) {
+  if (q.error) {
+    const raw = q.error instanceof Error ? q.error.message : String(q.error);
+    const reason = raw.trim() || "上游暂不可达";
     return (
       <Notice tone="warn" className="text-meta">
-        推荐版本读取失败：{String(q.error)}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>{`暂时无法获取 ${name} 推荐版本（${reason}），不影响已安装内核运行。`}</span>
+          <Button size="xs" variant="outline" onClick={() => void q.refetch()}>重试</Button>
+        </div>
       </Notice>
     );
   }
@@ -894,13 +941,14 @@ function UpdateAdvice({ kernel, onSetDefault, busy }: { kernel: string; onSetDef
 
 function ReleasesDialog({ kernel, info, jobs, close, fetched, onSetDefault }: { kernel: string; info?: KernelInfo; jobs?: Job[]; close: () => void; fetched: () => void; onSetDefault: (kernel: string, version: string) => Promise<unknown> }) {
   const arches = info?.arches ?? [];
-  const q = useQuery({ queryKey: ["kernel-releases", kernel], queryFn: () => api(`/admin/kernels/${kernel}/releases`) as Promise<{ releases: Release[]; arches: string[]; recommended: { version: string; reason: string } }> });
+  const q = useQuery({ queryKey: ["kernel-releases", kernel], queryFn: () => api(`/admin/kernels/${kernel}/releases`) as Promise<ReleasesResponse | null> });
   const [job, setJob] = useState<string | null>(null);
   const started = useStartedJob();
   const { run, isBusy } = useRowAction<string>();
   const download = (version: string) =>
     run(version, async () => setJob(started((await api(`/admin/kernels/${kernel}/fetch`, "POST", { version })).job.id)), `开始下载 ${kernelNames[kernel]} ${version}`, { fail: "下载没有开始" });
-  const local = (version: string) => info?.versions.find((v) => v.version === version);
+  const local = (version: string) => (info?.versions ?? []).find((v) => v.version === version);
+  const releaseState = describeReleaseLoadState({ isPending: q.isPending, error: q.error, data: q.data });
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent size="lg">
@@ -910,26 +958,33 @@ function ReleasesDialog({ kernel, info, jobs, close, fetched, onSetDefault }: { 
           下载后 VPS 优先直接从 GitHub 来源获取，失败才用中心缓存。关掉窗口任务照常进行。
         </DialogDescription>
         <JobLine id={job} job={latestJob(jobs, `kernel:${kernel}:`)} idle="点版本右侧的「下载」开始；进度显示在这里" onFinish={fetched} />
-        {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} skeleton={<SkeletonList rows={5} lines={1} className="stack" rowClassName="flex items-center justify-between gap-2" />} /> : q.data.releases.length === 0 ? <State empty="没有可用版本" /> : (
+        {releaseState.kind === "loading" ? (
+          <State loading skeleton={<SkeletonList rows={5} lines={1} className="stack" rowClassName="flex items-center justify-between gap-2" />} />
+        ) : releaseState.kind === "error" ? (
+          <PageState kind="empty" title={releaseState.title} detail={releaseState.detail} action={<Button variant="outline" onClick={() => void q.refetch()}>重试</Button>} />
+        ) : releaseState.kind === "empty" ? (
+          <State empty={releaseState.title} detail={releaseState.detail} />
+        ) : (
           <ul className="group-list">
-            {q.data.releases.map((r) => {
+            {releaseState.releases.map((r) => {
               const have = local(r.version);
               const complete = !!have && arches.every((a) => have.arches[a]);
+              const downloads = r.downloads ? releaseState.arches.reduce((n, a) => n + (r.downloads?.[a] ?? 0), 0) : 0;
               return (
               <li key={r.version} className="group-row flex flex-wrap items-center justify-between gap-2 pr-1">
                 <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                   <code>{r.version}</code>
-                  {r.recommended && <Badge variant="soft" tone="ok" title={q.data.recommended?.reason}>推荐</Badge>}
+                  {r.recommended && <Badge variant="soft" tone="ok" title={releaseState.recommended?.reason}>推荐</Badge>}
                   {have?.default && <Badge variant="soft" tone="ok">当前默认</Badge>}
                   {kernel !== "mihomo" && !r.driver && <Badge variant="soft" tone="warn">暂不能用于节点</Badge>}
                   {r.incompatible && <Badge variant="soft" tone="warn" title={r.incompatible}>有不兼容</Badge>}
                   {r.young && <small className="text-[var(--weir-ink-3)]">发布不满 14 天</small>}
-                  <small className="tabular-nums text-[var(--weir-ink-3)]">{date(r.published_at)}{r.downloads ? ` · 下载 ${q.data.arches.reduce((n, a) => n + (r.downloads?.[a] ?? 0), 0)} 次` : ""}</small>
+                  <small className="tabular-nums text-[var(--weir-ink-3)]">{date(r.published_at)}{downloads ? ` · 下载 ${downloads} 次` : ""}</small>
                 </span>
                 {!complete ? <Button size="sm" variant="outline" disabled={isBusy()} busy={isBusy(r.version)} busyText="正在开始…" onClick={() => void download(r.version)}>{have ? "补下" : "下载"}</Button>
                   : have.default ? <small className="text-[var(--weir-ink-3)]">版本已就绪</small>
                   : <Button size="sm" variant="outline" disabled={isBusy() || (kernel !== "mihomo" && !have.driver)} busy={isBusy("default:" + r.version)} busyText="正在设置…" onClick={() => void run("default:" + r.version, () => onSetDefault(kernel, r.version))}>设为默认</Button>}
-                {r.recommended && q.data.recommended?.reason && <small className="basis-full text-[var(--weir-ink-3)]">推荐理由：{q.data.recommended.reason}</small>}
+                {r.recommended && releaseState.recommended?.reason && <small className="basis-full text-[var(--weir-ink-3)]">推荐理由：{releaseState.recommended.reason}</small>}
               </li>
             );})}
           </ul>

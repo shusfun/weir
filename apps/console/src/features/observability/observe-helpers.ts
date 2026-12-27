@@ -1,5 +1,6 @@
 // 运行观测、草稿确认、审计导出与 TraceSheet 的纯逻辑（C4a）。
 // 保持零 React / 外部依赖，方便 node --test 直接导入验证边界条件。
+import { isCertExpiring } from "../../lib/lines-view.ts";
 import { objectHref, type ObjectRef } from "../../lib/objects-core.ts";
 
 export interface ObserveTodoItem {
@@ -66,9 +67,9 @@ export interface ObserveCertInput {
   not_after?: string;
   degraded?: boolean;
   source?: string;
+  expiring?: boolean;
+  short_lived?: boolean;
 }
-
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 function validTimestampMs(value?: string): number {
   if (!value || value.startsWith("0001-")) return NaN;
@@ -203,7 +204,7 @@ export function buildObserveTodos(input: {
   const problemCerts = (input.certs ?? []).filter((c) => {
     const expiry = validTimestampMs(c.not_after);
     if (!Number.isFinite(expiry)) return false;
-    return expiry <= now + SEVEN_DAYS_MS || Boolean(c.degraded);
+    return isCertExpiring(c, now) || Boolean(c.degraded);
   });
   if (problemCerts.length > 0) {
     const expiredCount = problemCerts.filter((c) => validTimestampMs(c.not_after) <= now).length;

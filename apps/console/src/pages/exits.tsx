@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ActionGroup, Badge, BulkBar, Button, Checkbox, CheckboxField, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, HealthStrip, Input, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, StatusLamp, SwitchField, SwitchGroup, useConfirm, useToast } from "@weir/ui";
-import { Activity, Gauge, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { ActionGroup, Badge, BulkBar, Button, Checkbox, CheckboxField, Collapsible, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, HealthStrip, Input, InsetGroup, InsetRow, InsetRows, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, StatusLamp, SwitchField, SwitchGroup, useConfirm, useToast } from "@weir/ui";
+import { Activity, Gauge, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem, type RenewalCycle } from "../lib/core";
@@ -474,6 +474,19 @@ const CONN_SHORT_LABEL: Record<ConnSummaryLabel, string> = {
   "累计回收": "已回收",
 };
 
+/** 仅在出口可续费且配置了到期日、续费周期或正数价格时显示「我已续费」按钮。 */
+export function shouldShowExitRenewButton(
+  exit: Pick<ExitItem, "expires_at" | "renewal_cycle" | "renewal_amount_minor">,
+  renewable: boolean,
+): boolean {
+  if (!renewable) return false;
+  return Boolean(
+    exit.expires_at ||
+      exit.renewal_cycle ||
+      (exit.renewal_amount_minor != null && exit.renewal_amount_minor > 0),
+  );
+}
+
 function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, checked = false, onToggle, onEdit, onProbe, onConcurrencyProbe, onPurityProbe, onRenew }: { exit: ExitItem; gates: Gate[]; conflict?: string; healthBuckets?: HealthBucket[]; healthFrom?: string; refresh: () => Promise<boolean>; checked?: boolean; onToggle?: (checked: boolean) => void; onEdit: () => void; onProbe: () => void; onConcurrencyProbe: () => void; onPurityProbe: () => void; onRenew?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -574,14 +587,49 @@ function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, c
         {showStateReason && <div className={`text-meta ${statusTone === "bad" ? "text-[var(--weir-bad-ink)]" : statusTone === "warn" ? "text-[var(--weir-warn-ink)]" : "text-[var(--weir-ink-3)]"}`}>{statusReason}</div>}
         {probeSummary && !(showStateReason && probeSummary.text === "尚未实测" && statusReason.includes("实测")) && <div className={`break-words text-meta ${probeSummary.tone === "bad" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]"}`}>{probeSummary.text}</div>}
       </div>
-      <ActionGroup wrap={false}>
+      <ActionGroup wrap className="shrink-0 sm:flex-nowrap">
         {exit.pin_mode === "pending_rebind" && <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={onEdit}>重新绑定</Button>}
-        {renewable && onRenew && <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={onRenew}>我已续费</Button>}
+        {shouldShowExitRenewButton(exit, renewable) && onRenew && <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={onRenew}>我已续费</Button>}
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>
         {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="实测" aria-label={`实测 ${title}`} disabled={busy} onClick={onProbe}><Activity aria-hidden /></Button>}
-        {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="并发压测" aria-label={`并发压测 ${title}`} disabled={busy} onClick={onConcurrencyProbe}><Gauge aria-hidden /></Button>}
-        {exit.kind !== "blackhole" && <Button size="icon-sm" variant="ghost" title="IP 纯净度检测" aria-label={`IP 纯净度检测 ${title}`} disabled={busy} onClick={onPurityProbe}><ShieldCheck aria-hidden /></Button>}
-        <Button size="icon-sm" variant="ghost" title={preparing ? "正在读取删除影响" : busy ? "正在删除" : "删除"} aria-label={`删除 ${title}`} busy={busy || preparing} onClick={() => void remove()}><Trash2 aria-hidden /></Button>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={preparing ? "正在读取删除影响" : busy ? "正在处理" : "更多操作"}
+                aria-label={`更多操作 ${title}`}
+                disabled={busy || preparing}
+              >
+                <MoreHorizontal aria-hidden />
+              </Button>
+            }
+          />
+          <MenuContent align="end">
+            {exit.kind !== "blackhole" && (
+              <MenuItem disabled={busy} onClick={onConcurrencyProbe}>
+                <Gauge aria-hidden />
+                并发压测
+              </MenuItem>
+            )}
+            {exit.kind !== "blackhole" && (
+              <MenuItem disabled={busy} onClick={onPurityProbe}>
+                <ShieldCheck aria-hidden />
+                IP 纯净度检测
+              </MenuItem>
+            )}
+            {exit.kind !== "blackhole" && <MenuSeparator />}
+            <MenuItem
+              disabled={busy || preparing}
+              className="text-[var(--weir-bad-ink)] [&_svg]:!text-[var(--weir-bad-ink)]"
+              onClick={() => void remove()}
+            >
+              <Trash2 aria-hidden />
+              {preparing ? "正在读取删除影响…" : busy ? "正在删除…" : "删除"}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
       </ActionGroup>
     </div>
     {conflict && <div className="text-meta text-[var(--weir-warn-ink)]">{conflict}</div>}

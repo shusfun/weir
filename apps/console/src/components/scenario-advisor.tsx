@@ -315,7 +315,7 @@ export function ScenarioAdvisor({
   };
 
   return (
-    <div className="stack">
+    <div className="stack" data-tour="scenario-advisor">
       <InsightBanner
         laya={false}
         icon={<Sparkles />}
@@ -345,7 +345,7 @@ export function ScenarioAdvisor({
             >
               查看详情
             </Button>
-            <Button size="sm" className="whitespace-nowrap" onClick={() => openApply()}>
+            <Button size="sm" className="whitespace-nowrap" data-tour="scenario-apply-btn" onClick={() => openApply()}>
               按推荐配置
             </Button>
           </div>

@@ -17,8 +17,18 @@ import (
 func ObserveCertificates(dir string, ids []int64, now time.Time) *contracts.HealthCheck {
 	out := &contracts.HealthCheck{}
 	seen := map[int64]bool{}
-	var earliest time.Time
-	var earliestID int64
+	var chosenID int64
+	var chosenNotBefore, chosenNotAfter time.Time
+	chosenRank := 3
+	certUrgency := func(notBefore, notAfter time.Time) int {
+		if !notAfter.After(now) {
+			return 0
+		}
+		if contracts.CertExpiringSoon(notBefore, notAfter, now) {
+			return 1
+		}
+		return 2
+	}
 	for _, id := range ids {
 		if id <= 0 || seen[id] {
 			continue
@@ -36,17 +46,24 @@ func ObserveCertificates(dir string, ids []int64, now time.Time) *contracts.Heal
 		if err != nil {
 			return out
 		}
-		if earliest.IsZero() || cert.NotAfter.Before(earliest) {
-			earliest, earliestID = cert.NotAfter, id
+		rank := certUrgency(cert.NotBefore, cert.NotAfter)
+		if chosenID == 0 || rank < chosenRank || (rank == chosenRank && cert.NotAfter.Before(chosenNotAfter)) {
+			chosenID, chosenNotBefore, chosenNotAfter, chosenRank = id, cert.NotBefore, cert.NotAfter, rank
 		}
 	}
-	if earliest.IsZero() {
+	if chosenID == 0 {
 		return out
 	}
-	days := int(math.Floor(earliest.Sub(now).Hours() / 24))
+	days := int(math.Floor(chosenNotAfter.Sub(now).Hours() / 24))
+	expiring := contracts.CertExpiringSoon(chosenNotBefore, chosenNotAfter, now)
 	out.CertDays = &days
-	out.CertID = &earliestID
-	out.CertExpiresAt = &earliest
+	out.CertID = &chosenID
+	if !chosenNotBefore.IsZero() {
+		nb := chosenNotBefore
+		out.CertNotBefore = &nb
+	}
+	out.CertExpiresAt = &chosenNotAfter
+	out.CertExpiring = &expiring
 	out.CertObservedAt = &now
 	return out
 }

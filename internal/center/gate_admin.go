@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gatedailyrollup"
 	"github.com/shusfun/weir/internal/store/ent/node"
@@ -399,6 +401,112 @@ func (s *Server) enrichGateViews(ctx context.Context, items []*ent.Gate, views [
 	}
 }
 
+// fillGateCertExpiryBatch 为旧版 Gate 心跳补齐 host.health.cert_not_before 与 cert_expiring（浅拷贝，不改 DB 原 map）。
+func (s *Server) fillGateCertExpiryBatch(ctx context.Context, items []*ent.Gate, views []gin.H) {
+	if s == nil || s.Store == nil || len(items) == 0 || len(items) != len(views) {
+		return
+	}
+	type pending struct {
+		idx    int
+		certID int
+		health map[string]any
+	}
+	var todo []pending
+	idSet := map[int]struct{}{}
+	for i, g := range items {
+		if g == nil || g.Host == nil {
+			continue
+		}
+		health, ok := g.Host["health"].(map[string]any)
+		if !ok || health == nil || health["cert_expiring"] != nil {
+			continue
+		}
+		cid := healthInt(health["cert_id"])
+		if cid <= 0 {
+			continue
+		}
+		todo = append(todo, pending{idx: i, certID: cid, health: health})
+		idSet[cid] = struct{}{}
+	}
+	if len(todo) == 0 {
+		return
+	}
+	ids := make([]int, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	certs, err := s.Store.Ent.Certificate.Query().
+		Where(certificate.IDIn(ids...)).
+		Select(certificate.FieldID, certificate.FieldCertPem, certificate.FieldNotAfter).
+		All(ctx)
+	if err != nil {
+		return
+	}
+	byID := make(map[int]*ent.Certificate, len(certs))
+	for _, ct := range certs {
+		byID[ct.ID] = ct
+	}
+	now := time.Now().UTC()
+	for _, p := range todo {
+		ct := byID[p.certID]
+		if ct == nil {
+			continue
+		}
+		nb := certNotBefore(ct.CertPem)
+		na := parseHealthTime(p.health["cert_expires_at"])
+		if na.IsZero() && ct.NotAfter != nil {
+			na = ct.NotAfter.UTC()
+		}
+		if na.IsZero() {
+			continue
+		}
+		hostCopy := maps.Clone(items[p.idx].Host)
+		healthCopy := maps.Clone(p.health)
+		if !nb.IsZero() && healthCopy["cert_not_before"] == nil {
+			healthCopy["cert_not_before"] = nb.UTC().Format(time.RFC3339)
+		}
+		healthCopy["cert_expiring"] = contracts.CertExpiringSoon(nb, na, now)
+		hostCopy["health"] = healthCopy
+		views[p.idx]["host"] = hostCopy
+	}
+}
+
+func healthInt(v any) int {
+	switch x := v.(type) {
+	case int:
+		return x
+	case int64:
+		return int(x)
+	case float64:
+		return int(x)
+	case json.Number:
+		n, err := x.Int64()
+		if err == nil {
+			return int(n)
+		}
+	}
+	return 0
+}
+
+func parseHealthTime(v any) time.Time {
+	switch x := v.(type) {
+	case time.Time:
+		return x.UTC()
+	case *time.Time:
+		if x != nil {
+			return x.UTC()
+		}
+	case string:
+		if t, err := time.Parse(time.RFC3339Nano, x); err == nil {
+			return t.UTC()
+		}
+		if t, err := time.Parse(time.RFC3339, x); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
 func (s *Server) listGates(c *gin.Context) {
 	ctx := c.Request.Context()
 	items, err := s.Store.Ent.Gate.Query().Order(ent.Asc(gate.FieldID)).All(ctx)
@@ -433,6 +541,7 @@ func (s *Server) listGates(c *gin.Context) {
 		gateAssetAdminFields(view, g)
 		out = append(out, view)
 	}
+	s.fillGateCertExpiryBatch(ctx, items, out)
 	s.enrichGateViews(ctx, items, out, settingsByGate, usageByGate, trafficErr, now)
 	c.JSON(200, gin.H{"items": out})
 }
@@ -461,6 +570,7 @@ func (s *Server) getGate(c *gin.Context) {
 		view["reset_in_days"] = rid
 	}
 	gateAssetAdminFields(view, g)
+	s.fillGateCertExpiryBatch(ctx, []*ent.Gate{g}, []gin.H{view})
 	s.enrichGateViews(ctx, []*ent.Gate{g}, []gin.H{view}, map[int]gateTrafficSettings{g.ID: settings}, map[int]gateNetworkUsage{g.ID: usage}, tErr, now)
 	c.JSON(200, view)
 }
@@ -691,6 +801,7 @@ func (s *Server) updateGate(c *gin.Context) {
 		view["listening_ports"] = projectListeningPorts(g, owners)
 	}
 	gateAssetAdminFields(view, g)
+	s.fillGateCertExpiryBatch(c.Request.Context(), []*ent.Gate{g}, []gin.H{view})
 	c.JSON(200, view)
 }
 

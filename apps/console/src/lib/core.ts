@@ -198,7 +198,7 @@ export interface KernelEvent {
 }
 
 export interface ProcessSample { observed_at: string; state: "running" | "stopped" | "unknown"; cpu_percent?: number; memory_rss?: number; error?: string }
-export interface GateHealth { dns?: string; congestion?: string; udp_buffer?: number; cpu_steal?: number; ipv6?: boolean; mtu?: number; conntrack_free?: number; file_handles_free?: number; cert_days?: number; cert_id?: number; cert_expires_at?: string; cert_observed_at?: string }
+export interface GateHealth { dns?: string; congestion?: string; udp_buffer?: number; cpu_steal?: number; ipv6?: boolean; mtu?: number; conntrack_free?: number; file_handles_free?: number; cert_days?: number; cert_id?: number; cert_expires_at?: string; cert_observed_at?: string; cert_expiring?: boolean; cert_not_before?: string }
 export interface GateHost {
   observed_at?: string;
   observation_id?: string;
@@ -440,6 +440,8 @@ export interface Cert {
   degraded?: boolean;
   last_error?: string;
   renewed_at?: string;
+  expiring?: boolean;
+  short_lived?: boolean;
 }
 
 // 带时间戳的待生效结果仍需刷新，直到凭据状态明确或实际监听与探测均已就绪。
@@ -585,7 +587,7 @@ export interface ProxyGroup {
   selector?: { exit_id: number } | null;
 }
 export interface ProxyLine {
-  ref: string; name: string; node_id: number; chain_id?: number; gate_id: number; gate_name?: string;
+  ref: string; name: string; node_id: number; chain_id?: number; gate_id?: number; entry_group?: string; gate_name?: string;
   chained: boolean; gate_status: "online" | "offline" | "unknown"; health: Health; why?: string; available: boolean;
 }
 export interface ProxyGroupView {

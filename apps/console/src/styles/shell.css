@@ -202,6 +202,8 @@
   /* 桌面顶栏与窄屏一致使用实底与细分隔线，滚动时避免透出下层步骤条或副标题文字 */
   background: var(--weir-base);
   border-bottom: 1px solid var(--weir-line-soft);
+  box-shadow: 0 -3px 0 var(--weir-base);
+  flex-shrink: 0;
 }
 .topbar-title {
   min-width: 0;
@@ -311,6 +313,10 @@
   min-width: 0;
   position: relative;
   z-index: 1;
+  scroll-padding-top: 71px;
+}
+.shell-main > * {
+  scroll-margin-top: 73px;
 }
 /*
  * 页面切换（shell/page-switch.tsx）：视图过渡只作用于内容区，侧边导航、顶栏属于根快照、直接切换。
@@ -452,12 +458,17 @@
     z-index: 20;
     background: var(--weir-base);
     border-bottom: 1px solid var(--weir-line-soft);
+    box-shadow: 0 -3px 0 var(--weir-base);
   }
   .topbar-tools {
     gap: 0;
   }
   .shell-main {
     padding: var(--weir-space-4) var(--weir-space-4) calc(var(--weir-space-8) + var(--weir-gap-25) + var(--weir-fab-safe-bottom));
+    scroll-padding-top: 53px;
+  }
+  .shell-main > * {
+    scroll-margin-top: 53px;
   }
   /* 窄屏标题在顶栏：页头不再重复，h1 留给读屏 */
   .topbar-title > span {
@@ -537,7 +548,8 @@
     z-index: var(--weir-z-dock);
     right: var(--weir-gap-13);
     bottom: calc(var(--weir-gap-13) + env(safe-area-inset-bottom, 0px));
-    --weir-button-height: var(--weir-tap-touch);
+    --weir-button-height: var(--weir-tap);
+    min-width: var(--weir-tap);
   }
 }
 
@@ -574,7 +586,7 @@ body:has([data-slot="drawer-content"]) .weir-dsh-capsule {
   :root:has(.dsh-fab),
   :root:has(.weir-dsh-capsule) {
     --weir-fab-safe-right: 0px;
-    --weir-fab-safe-bottom: calc(var(--weir-tap-lg) + var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+    --weir-fab-safe-bottom: calc(var(--weir-tap-touch) + var(--weir-gap-33) + env(safe-area-inset-bottom, 0px));
   }
 }
 

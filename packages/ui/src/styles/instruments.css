@@ -344,8 +344,8 @@
   .weir-folder-metric { text-align: right; }
   .weir-folder-metric .weir-digits { font-size: var(--weir-text-headline); line-height: 21px; font-weight: var(--weir-weight-bold); }
   .weir-folder-metric small { font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); color: var(--weir-ink-3); font-weight: var(--weir-weight-regular); }
-  /* 详情页右上的文件夹（稿子 281 高，前板 57%） */
-  .weir-folder-compact { height: 281px; cursor: default; }
+  /* 详情页右上的文件夹（219 高，前板 57%） */
+  .weir-folder-compact { height: 219px; cursor: default; }
   .weir-folder-compact .weir-folder-front { height: 57%; }
   .weir-folder-slot {
     display: flex;
@@ -558,14 +558,14 @@
   .weir-dot-ring-value small { color: var(--weir-ink-3); font-size: var(--weir-text-title3); line-height: var(--weir-leading-title3); }
   .weir-dot-ring b { margin-top: var(--weir-gap-3); }
 
-  /* 对象详情页页头（稿子 .v-crumb / .v-hero2，右侧主视觉 461 宽） */
+  /* 对象详情页页头（稿子 .v-crumb / .v-hero2，右侧主视觉收紧至 281–341 宽） */
   .weir-object-top { display: flex; min-height: 37px; align-items: center; justify-content: space-between; gap: var(--weir-gap-13); }
   .weir-crumb { display: flex; align-items: center; gap: var(--weir-gap-7); color: var(--weir-ink-3); }
   .weir-crumb a { color: var(--weir-accent-text); text-decoration: none; }
   .weir-crumb svg { width: 15px; height: 15px; color: var(--weir-accent-text); }
   .weir-crumb b { color: var(--weir-ink); font-weight: var(--weir-weight-semibold); }
   .weir-object-hero { display: grid; align-items: center; gap: var(--weir-gap-41); margin-top: 29px; }
-  .weir-object-hero.has-aside { grid-template-columns: minmax(0, 1fr) 461px; }
+  .weir-object-hero.has-aside { grid-template-columns: minmax(0, 1fr) minmax(281px, 341px); }
   .weir-object-aside { min-width: 0; }
   @media (max-width: 1100px) { .weir-object-hero.has-aside { grid-template-columns: minmax(0, 1fr); } .weir-object-aside { display: none; } }
   /* 体检卡（稿子左侧环形总览） */
@@ -1102,7 +1102,7 @@
   .weir-sum b { color: var(--weir-ink); font-weight: var(--weir-weight-semibold); }
   .weir-legend { display: flex; flex-wrap: wrap; gap: var(--weir-gap-13); color: var(--weir-ink-3); font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); }
   .weir-legend > span { display: inline-flex; align-items: center; gap: 5px; }
-  .weir-legend i { width: 7px; height: 7px; border-radius: 50%; }
+  .weir-legend i { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; }
   .weir-legend i[data-tone="ok"] { background: var(--weir-dot-line); }
   .weir-legend i[data-tone="warn"] { background: var(--weir-warn); }
   .weir-legend i[data-tone="bad"] { background: var(--weir-bad); }

@@ -25,8 +25,26 @@ function needsCare(u: UserItem) {
   return userStatusGroup(u) === "care";
 }
 
-function careLabel(u: UserItem): string | null {
-  return needsCare(u) ? objectStatus(u.object_state)[0] : null;
+export function userStatusBadgeMeta(
+  u: Pick<UserItem, "object_state">,
+  grp: UserStatusGroupKind,
+): { variant: "status" | "soft"; badgeTone: "ok" | "warn" | "bad" | "neutral"; lampTone: "ok" | "warn" | "bad" | "unknown" | null; label: string } {
+  const [stateLabel, rawTone] = objectStatus(u.object_state);
+  if (grp === "care") {
+    const badgeTone = rawTone === "bad" ? "bad" : rawTone === "warn" ? "warn" : "neutral";
+    const lampTone = rawTone === "bad" ? "bad" : rawTone === "warn" ? "warn" : "unknown";
+    return { variant: "status", badgeTone, lampTone, label: stateLabel || "未知" };
+  }
+  if (grp === "idle") {
+    return { variant: "soft", badgeTone: "neutral", lampTone: null, label: stateLabel };
+  }
+  if (grp === "disabled") {
+    return { variant: "soft", badgeTone: "neutral", lampTone: null, label: "已停用" };
+  }
+  if (grp === "unknown") {
+    return { variant: "status", badgeTone: "neutral", lampTone: "unknown", label: "未知" };
+  }
+  return { variant: "status", badgeTone: "ok", lampTone: "ok", label: "可使用" };
 }
 
 function userLabel(u: { name?: string; email?: string; user_id?: number }) {
@@ -246,22 +264,22 @@ export function UsersPage() {
               </TextLink>
             );
           };
-          const renderStatusBadge = (u: UserItem, grp: UserStatusGroupKind) => (
-            <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)]">
-              {grp === "care" ? (
-                <Badge variant="status" tone={objectStatus(u.object_state)[1] === "bad" ? "bad" : objectStatus(u.object_state)[1] === "warn" ? "warn" : "neutral"}>{careLabel(u) || objectStatus(u.object_state)[0] || "未知"}</Badge>
-              ) : grp === "idle" ? (
-                <Badge variant="soft" tone="neutral">{objectStatus(u.object_state)[0]}</Badge>
-              ) : grp === "disabled" ? (
-                <Badge variant="soft" tone="neutral">已停用</Badge>
-              ) : grp === "unknown" ? (
-                <Badge variant="status" tone="neutral"><StatusLamp tone="unknown" />未知</Badge>
-              ) : (
-                <span className="text-meta text-[var(--weir-ink-3)]">可使用</span>
-              )}
-              {renderProxyModeBadge(u)}
-            </div>
-          );
+          const renderStatusBadge = (u: UserItem, grp: UserStatusGroupKind) => {
+            const statusMeta = userStatusBadgeMeta(u, grp);
+            return (
+              <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)]">
+                {statusMeta.variant === "status" && statusMeta.lampTone ? (
+                  <Badge variant="status" tone={statusMeta.badgeTone} className="pl-0">
+                    <StatusLamp tone={statusMeta.lampTone} />
+                    {statusMeta.label}
+                  </Badge>
+                ) : (
+                  <Badge variant="soft" tone={statusMeta.badgeTone}>{statusMeta.label}</Badge>
+                )}
+                {renderProxyModeBadge(u)}
+              </div>
+            );
+          };
           const renderTraffic = (u: UserItem) =>
             isTrafficIdle(u.traffic_state, u.unlimited, u.quota) ? (
               <span className="text-meta text-[var(--weir-ink-3)]">
@@ -281,12 +299,12 @@ export function UsersPage() {
             );
           const renderRowActions = (u: UserItem) => (
             <ActionGroup align="end" wrap={false}>
-              <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={() => detailParam.open(u.id)}>详情</Button>
               {u.role !== "admin" && (
                 <Button size="sm" variant="ghost" className="whitespace-nowrap" render={<Link to={`/proxy?user=${u.id}`} />}>
                   特调分流
                 </Button>
               )}
+              <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={() => detailParam.open(u.id)}>详情</Button>
               <Button size="icon-sm" variant="ghost" title="编辑用户" aria-label={"编辑 " + u.email} onClick={() => setForm(u)}><Pencil /></Button>
               <Button size="icon-sm" variant="ghost" title="清零本周期用量" aria-label={"清零用量 " + u.email} disabled={isBusy()} busy={isBusy("reset:" + u.id)} onClick={async () => (await confirm({ title: `清零 ${u.email} 本周期用量？`, confirmText: "清零", tone: "danger" })) && act("reset:" + u.id, () => api(`/admin/users/${u.id}/reset-usage`, "POST"), "用量已清零")}><RotateCcw /></Button>
               <Button size="icon-sm" variant="ghost" title="删除用户" aria-label={"删除 " + u.email} disabled={isBusy()} busy={isBusy("del:" + u.id)} onClick={async () => (await confirm({ title: `删除用户 ${u.email}？`, description: "其所有链接立即失效。", confirmText: "删除", tone: "danger" })) && act("del:" + u.id, () => api("/admin/users/" + u.id, "DELETE"), undefined, { toast: deleteUserToast })}><Trash2 /></Button>

@@ -1,5 +1,6 @@
 // VPS 体检：读不到的项显示未知，不把缺失写成正常。正常项右边写「正常」，说明里写读数。
 import { HealthList } from "@weir/ui";
+import { isGateCertExpired, isGateCertWarning } from "../lib/lines-view";
 import { bytes } from "../lib/models";
 import {
   evalNonProxyProcs,
@@ -44,7 +45,30 @@ export function healthItems(health?: GateHealthEx | null): Item[] {
     item("tcp_buf", "TCP 缓冲上限", tcpBuf.present, tcpBuf.status, tcpBuf.label, tcpBuf.detail),
     item("tcpmss", "TCPMSS 钳制", tcpmss.present, tcpmss.status, tcpmss.label, tcpmss.detail),
     item("steal", "宿主机 CPU 抢占", typeof h.cpu_steal === "number", h.cpu_steal != null && h.cpu_steal >= 10 ? "warn" : "ok", h.cpu_steal != null && h.cpu_steal >= 10 ? "被抢占" : "正常", h.cpu_steal == null ? "" : `steal ${h.cpu_steal.toFixed(1)}%`),
-    item("cert", "证书", typeof h.cert_days === "number", h.cert_days != null && h.cert_days <= 3 ? "bad" : h.cert_days != null && h.cert_days <= 14 ? "warn" : "ok", h.cert_days != null && h.cert_days < 0 ? "已过期" : h.cert_days != null && h.cert_days <= 3 ? "即将过期" : "正常", h.cert_days == null ? "" : h.cert_days < 0 ? `已过期 ${-h.cert_days} 天` : `${h.cert_days} 天后到期`),
+    item(
+      "cert",
+      "证书",
+      typeof h.cert_days === "number" && Number.isFinite(h.cert_days),
+      isGateCertExpired(h) || (isGateCertWarning(h) && (h.cert_days ?? Infinity) <= 3)
+        ? "bad"
+        : isGateCertWarning(h)
+          ? "warn"
+          : "ok",
+      h.cert_days != null && h.cert_days < 0
+        ? "已过期"
+        : h.cert_days === 0
+          ? "今日到期"
+          : isGateCertWarning(h)
+            ? "即将过期"
+            : "正常",
+      h.cert_days == null
+        ? ""
+        : h.cert_days < 0
+          ? `已过期 ${-h.cert_days} 天`
+          : h.cert_days === 0
+            ? "今日到期"
+            : `${h.cert_days} 天后到期`,
+    ),
     item("udp", "UDP 缓冲区", typeof h.udp_buffer === "number", "ok", "正常", h.udp_buffer == null ? "" : `接收缓冲 ${bytes(h.udp_buffer)}`),
     item("mtu", "MTU", typeof h.mtu === "number", h.mtu != null && h.mtu < 1280 ? "warn" : "ok", h.mtu != null && h.mtu < 1280 ? "偏小" : "正常", h.mtu == null ? "" : String(h.mtu)),
     item("conntrack", "连接跟踪余量", typeof h.conntrack_free === "number", h.conntrack_free != null && h.conntrack_free < 0.05 ? "warn" : "ok", h.conntrack_free != null && h.conntrack_free < 0.05 ? "快用完" : "正常", pct(h.conntrack_free)),

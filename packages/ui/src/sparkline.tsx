@@ -24,10 +24,19 @@ function Sparkline({
 }) {
   const tier = useMotionTier();
   const known = finite(values);
-  if (!values || known.length === 0) {
+  if (!values || known.length < 3) {
+    const sparse = known.length > 0;
+    const text = sparse ? "样本不足" : "未知";
     return (
-      <span data-slot="sparkline" data-unknown="true" className={cn("weir-spark-unknown", className)} role="img" aria-label={`${label}：未知`}>
-        未知
+      <span
+        data-slot="sparkline"
+        data-unknown="true"
+        data-sparse={sparse || undefined}
+        className={cn("weir-spark-unknown", className)}
+        role="img"
+        aria-label={`${label}：${text}`}
+      >
+        {text}
       </span>
     );
   }

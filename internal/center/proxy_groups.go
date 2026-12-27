@@ -128,7 +128,8 @@ type proxyLine struct {
 	Name       string `json:"name"`
 	NodeID     int    `json:"node_id"`
 	ChainID    int    `json:"chain_id,omitempty"`
-	GateID     int    `json:"gate_id"`
+	GateID     int    `json:"gate_id,omitempty"`
+	EntryGroup string `json:"entry_group,omitempty"`
 	GateName   string `json:"gate_name,omitempty"`
 	GateStatus string `json:"gate_status"`
 	Health     string `json:"health"`
@@ -247,6 +248,25 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 		}
 		if err := appendLine(n, ch, "chain:"+itoa(ch.ID), available, why); err != nil {
 			return nil, err
+		}
+	}
+	if !admin && len(lines) > 0 {
+		gateIDs := make([]int, 0, len(lines))
+		seen := make(map[int]struct{}, len(lines))
+		for _, line := range lines {
+			if _, ok := seen[line.GateID]; !ok {
+				seen[line.GateID] = struct{}{}
+				gateIDs = append(gateIDs, line.GateID)
+			}
+		}
+		slices.Sort(gateIDs)
+		buckets := make(map[int]string, len(gateIDs))
+		for i, gid := range gateIDs {
+			buckets[gid] = "entry-" + itoa(i+1)
+		}
+		for i := range lines {
+			lines[i].EntryGroup = buckets[lines[i].GateID]
+			lines[i].GateID = 0
 		}
 	}
 	return lines, nil

@@ -785,6 +785,7 @@ func (s *Server) Router() *gin.Engine {
 	admin := auth.Group("/admin")
 	admin.Use(s.auditProxyDenied, requireAdmin)
 	admin.GET("/infrastructure", s.infrastructureStatus)
+	admin.POST("/geoip/refresh", s.refreshGeoIPNow)
 	s.retentionPolicyRoutes(admin)
 	admin.PUT("/settings/logo", s.putLogo)
 	admin.DELETE("/settings/logo", s.deleteLogo)

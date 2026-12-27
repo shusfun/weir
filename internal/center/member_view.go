@@ -195,7 +195,6 @@ func (r nodeViewReader) memberNodeChoice(n *ent.Node, g *ent.Gate, ch *ent.Chain
 		"network":      n.Network,
 		"security":     n.Security,
 		"preset":       n.Preset,
-		"gate_id":      n.GateID,
 	}
 	if g != nil {
 		v["place"] = memberRedactPlace(r.locate(g.PublicHost))
@@ -364,7 +363,7 @@ func (s *Server) sanitizeMemberExitView(ctx context.Context, v gin.H, e *ent.Exi
 	for _, key := range []string{
 		"remark", "address", "port", "username", "has_password", "has_link",
 		"source", "resolved", "tag", "references", "uses", "probes", "policy_type",
-		"pinned_gate_id", "pinned_gate_name", "pin_mode",
+		"gate_id", "pinned_gate_id", "pinned_gate_name", "pin_mode",
 	} {
 		delete(v, key)
 	}

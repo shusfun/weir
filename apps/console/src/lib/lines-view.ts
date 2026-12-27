@@ -32,12 +32,22 @@ export interface KernelUpgradeImpact {
 
 export type GateFilterKey = "all" | "online" | "attention" | "offline" | "expiring" | "traffic";
 
+export interface GateCertHealthLike {
+  cert_days?: number | null;
+  cert_expiring?: boolean | null;
+}
+
+export interface CertExpiryLike {
+  not_after?: string | null;
+  expiring?: boolean | null;
+}
+
 export interface GateStatusLike {
   status?: string;
   online?: boolean;
   state?: string;
   object_state?: { status?: string; label?: string; reason?: string };
-  host?: { health?: { cert_days?: number | null } | null } | null;
+  host?: { health?: { cert_days?: number | null; cert_expiring?: boolean | null; cert_not_before?: string | null } | null } | null;
   expiry_status?: string;
   traffic_state?: string;
   name?: string;
@@ -45,6 +55,38 @@ export interface GateStatusLike {
   hostname?: string;
   provider_name?: string;
   billing_note?: string;
+}
+
+const CERT_FALLBACK_WARN_MS = 7 * 24 * 60 * 60 * 1000;
+
+function validCertTimestampMs(value?: string | null): number {
+  if (!value || value.startsWith("0001-")) return NaN;
+  return Date.parse(value);
+}
+
+// isGateCertExpired：剩 <= 0 天（含今日到期与已过期）视为到期/已过期。
+export function isGateCertExpired(h?: GateCertHealthLike | null): boolean {
+  const days = h?.cert_days;
+  return typeof days === "number" && Number.isFinite(days) && days <= 0;
+}
+
+// isGateCertWarning：统一 Gate 证书临期判断，优先采用后端 cert_expiring（兼容 6.6 天短期 IP 证书）。
+export function isGateCertWarning(h?: GateCertHealthLike | null): boolean {
+  const days = h?.cert_days;
+  if (typeof days !== "number" || !Number.isFinite(days)) return false;
+  if (days <= 0) return true;
+  if (typeof h?.cert_expiring === "boolean") return h.cert_expiring;
+  return days <= 7;
+}
+
+// isCertExpiring：统一证书对象临期判断，优先采用后端 expiring（已过期始终返回 true）。
+export function isCertExpiring(c?: CertExpiryLike | null, nowMs = Date.now()): boolean {
+  if (!c) return false;
+  const expiry = validCertTimestampMs(c.not_after);
+  if (Number.isFinite(expiry) && expiry <= nowMs) return true;
+  if (typeof c.expiring === "boolean") return c.expiring;
+  if (!Number.isFinite(expiry)) return false;
+  return expiry <= nowMs + CERT_FALLBACK_WARN_MS;
 }
 
 const OFFLINE_OBJECT_STATES = new Set(["stale", "unknown", "revoked", "unavailable"]);
@@ -134,8 +176,7 @@ export function gateNeedsAttention(g: GateStatusLike): boolean {
   if (g.status !== "active") return false;
   if (!isGateOnline(g) || g.state === "failed" || g.state === "pending") return true;
   if (gateObjectTone(g.object_state?.status) !== "ok") return true;
-  const certDays = g.host?.health?.cert_days;
-  if (typeof certDays === "number" && Number.isFinite(certDays) && certDays <= 7) return true;
+  if (isGateCertWarning(g.host?.health)) return true;
   if (gateIsExpiring(g)) return true;
   if (gateIsTrafficTight(g)) return true;
   return false;

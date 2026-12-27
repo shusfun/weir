@@ -267,13 +267,14 @@ export function GateOptimizeControl({
   const fullyOptimized = isNetworkFullyOptimized(result, health ?? result?.health);
 
   return (
-    <div className="stack-tight">
+    <div className="stack-tight" data-tour="gate-optimize">
       <SectionHeader
         flush
         title="主机网络体检与优化"
         description="基于真实内核参数检测；优化支持失败自动回滚"
         actions={
           <Button
+            data-tour="gate-optimize-btn"
             variant={fullyOptimized ? "outline" : "default"}
             disabled={!gateOnline}
             busy={busy}
@@ -424,7 +425,7 @@ export function GateBenchmarkSection({
         : "未知";
 
   return (
-    <section id={sectionId} className="stack-tight">
+    <section id={sectionId} className="stack-tight" data-tour="gate-benchmark">
       <SectionHeader
         flush
         title="基准体检"

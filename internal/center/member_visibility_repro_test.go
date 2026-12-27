@@ -157,10 +157,17 @@ func TestMemberVisibilitySentinelRedaction(t *testing.T) {
 	// 2. GET /api/v1/proxy
 	proxy := mustJSON(t, member, "GET", "/api/v1/proxy", nil, 200)
 	assertNoSecrets(t, "GET /api/v1/proxy", proxy, secrets)
+	rawProxy, _ := json.Marshal(proxy)
+	if strings.Contains(string(rawProxy), `"gate_id"`) {
+		t.Fatalf("GET /api/v1/proxy must not expose gate_id anywhere: %s", rawProxy)
+	}
 	for _, rawLine := range proxy["lines"].([]any) {
 		line := rawLine.(map[string]any)
 		if _, exists := line["gate_name"]; exists {
 			t.Fatalf("GET /api/v1/proxy lines should not expose gate_name: %v", line)
+		}
+		if eg, ok := line["entry_group"].(string); !ok || !strings.HasPrefix(eg, "entry-") {
+			t.Fatalf("GET /api/v1/proxy lines should expose anonymous entry_group: %v", line)
 		}
 	}
 

@@ -23,6 +23,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/subsource"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/subgroup"
+	"github.com/shusfun/weir/packages/contracts"
 )
 
 const (
@@ -391,7 +392,7 @@ func (s *Server) alertConditions(ctx context.Context, now time.Time, rules Alert
 
 func (s *Server) certificateAlertConditions(ctx context.Context, now time.Time) ([]alertCondition, error) {
 	certs, err := s.Store.Ent.Certificate.Query().Select(certificate.FieldID, certificate.FieldName, certificate.FieldDomain,
-		certificate.FieldSource, certificate.FieldNotAfter, certificate.FieldStatus, certificate.FieldCreatedAt, certificate.FieldRenewedAt).
+		certificate.FieldSource, certificate.FieldCertPem, certificate.FieldNotAfter, certificate.FieldStatus, certificate.FieldCreatedAt, certificate.FieldRenewedAt).
 		Order(certificate.ByID()).All(ctx)
 	if err != nil {
 		return nil, err
@@ -407,7 +408,7 @@ func (s *Server) certificateAlertConditions(ctx context.Context, now time.Time) 
 		case c.NotAfter != nil && !c.NotAfter.After(now):
 			a.Severity, a.Title, a.Detail = "critical", "证书「"+name+"」已过期", "到期时间 "+c.NotAfter.Local().Format("2006-01-02 15:04")
 			a.message = "证书已过期，" + a.Detail
-		case c.NotAfter != nil && c.NotAfter.Sub(now) <= 7*24*time.Hour:
+		case c.NotAfter != nil && contracts.CertExpiringSoon(certNotBefore(c.CertPem), *c.NotAfter, now):
 			a.Severity, a.Title, a.Detail = "warning", "证书「"+name+"」即将到期", "到期时间 "+c.NotAfter.Local().Format("2006-01-02 15:04")
 			a.message = "证书即将到期，" + a.Detail
 		default:

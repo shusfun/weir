@@ -798,7 +798,7 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 			}
 			a.mu.Unlock()
 			cert := hoststats.ObserveCertificates(a.P.CertsDir, ids, time.Now().UTC())
-			health.CertDays, health.CertID, health.CertExpiresAt, health.CertObservedAt = cert.CertDays, cert.CertID, cert.CertExpiresAt, cert.CertObservedAt
+			health.CertDays, health.CertID, health.CertNotBefore, health.CertExpiresAt, health.CertExpiring, health.CertObservedAt = cert.CertDays, cert.CertID, cert.CertNotBefore, cert.CertExpiresAt, cert.CertExpiring, cert.CertObservedAt
 			hb.Host.Health = &health
 		}
 	}

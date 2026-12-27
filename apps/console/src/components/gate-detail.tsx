@@ -39,7 +39,7 @@ function KernelTimeline({ events }: { events?: KernelEvent[] }) {
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useQuery } from "../lib/query";
-import { Badge, Button, Card, Collapsible, Dialog, DialogContent, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
+import { Badge, Button, Card, Collapsible, Dialog, DialogContent, DialogPinned, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
 import { GateLifecycle } from "./gate-delete";
 import { useCloudflareSettings } from "./cloudflare-settings";
 import { GateServerRoutes } from "./gate-server-routes";
@@ -280,23 +280,47 @@ export function GateDetail({
   };
   const fw = gate.firewall;
   const gateDraft = (drafts.data ?? []).find((d) => d.gate_id === gate.id);
+  const reachLatencies = mine
+    .filter((n) => n.reach?.status === "ok" && typeof n.reach.latency_ms === "number" && Number.isFinite(n.reach.latency_ms))
+    .map((n) => n.reach!.latency_ms as number);
+  const minReachMs = reachLatencies.length > 0 ? Math.min(...reachLatencies) : null;
+  const tabsList = (className?: string) => (
+    <TabsList aria-label="VPS 详情" className={className}>
+      <TabsTab value="overview">概览</TabsTab>
+      {!scout && <TabsTab value="nodes">节点与出口 {mine.length}</TabsTab>}
+      {!scout && <TabsTab value="routes">服务端分流</TabsTab>}
+      {!scout && <TabsTab value="kernels">内核</TabsTab>}
+      {!scout && <TabsTab value="certs">证书</TabsTab>}
+      <TabsTab value="traffic">流量</TabsTab>
+      <TabsTab value="health">体检</TabsTab>
+      {showLaya && <TabsTab value="laya">Laya</TabsTab>}
+      <TabsTab value="timeline">断线时间线</TabsTab>
+    </TabsList>
+  );
   const body = (
     <>
-        <div className={layout === "page" ? "stack" : "stack p-4"}>
+        <div className={layout === "page" ? "stack" : "stack min-w-0"}>
+          {layout === "sheet" && (
+            <div className="stack-tight">
+              <div className="flex flex-wrap items-center gap-2 text-meta text-[var(--weir-ink-3)]">
+                <span>{[scout ? "Scout 探针" : null, gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知", gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"].filter(Boolean).join(" · ")}</span>
+                {gateLags(gate) && <GateVersion gate={gate} />}
+                {isAdmin && <GateRoleBadges asset={advisor.asset} />}
+              </div>
+              {gateDraft && (
+                <InsightBanner
+                  title={gateDraft.steps?.[0]?.title || gateDraft.explain || "有待确认的草稿"}
+                  confidence={confidenceText(gateDraft)}
+                  progress={`影响这台的 ${mine.length} 个节点 · 草稿已生成`}
+                  action={<Button size="sm" onClick={reopenDrafts}>去确认</Button>}
+                />
+              )}
+            </div>
+          )}
           <GateUpdateLine gate={gate} />
 
           <Tabs value={tab} onValueChange={v => setTab(String(v))}>
-            <TabsList aria-label="VPS 详情">
-              <TabsTab value="overview">概览</TabsTab>
-              {!scout && <TabsTab value="nodes">节点与出口 {mine.length}</TabsTab>}
-              {!scout && <TabsTab value="routes">服务端分流</TabsTab>}
-              {!scout && <TabsTab value="kernels">内核</TabsTab>}
-              {!scout && <TabsTab value="certs">证书</TabsTab>}
-              <TabsTab value="traffic">流量</TabsTab>
-              <TabsTab value="health">体检</TabsTab>
-              {showLaya && <TabsTab value="laya">Laya</TabsTab>}
-              <TabsTab value="timeline">断线时间线</TabsTab>
-            </TabsList>
+            {layout === "page" && tabsList()}
             <TabsPanel value="traffic" className="stack">
               <GateTraffic gateID={gate.id} />
               {canOptimize && (
@@ -411,14 +435,16 @@ export function GateDetail({
                     </div>
                   )}
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!gateActive}
-                  onClick={() => setRenewOpen(true)}
-                >
-                  我已续费
-                </Button>
+                {(gate.expires_at || gate.renewal_cycle || (gate.renewal_amount_minor != null && gate.renewal_amount_minor > 0)) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!gateActive}
+                    onClick={() => setRenewOpen(true)}
+                  >
+                    我已续费
+                  </Button>
+                )}
               </div>
             );
           })()}
@@ -720,10 +746,17 @@ export function GateDetail({
             </span>
           }
           cpu={h.cpu_percent}
+          caption={
+            typeof h.cpu_percent === "number" && Number.isFinite(h.cpu_percent)
+              ? `CPU 负载 · ${Math.round(h.cpu_percent)}%`
+              : "CPU 负载 · 未知"
+          }
           headEnd={
-            <span className="font-[family-name:var(--weir-mono)] text-meta">
-              CPU {typeof h.cpu_percent === "number" ? `${Math.round(h.cpu_percent)}%` : "未知"} · 延迟未知
-            </span>
+            minReachMs != null ? (
+              <span className="font-[family-name:var(--weir-mono)] text-meta">
+                探测 {Math.round(minReachMs)} ms
+              </span>
+            ) : undefined
           }
           files={
             scout
@@ -754,9 +787,29 @@ export function GateDetail({
         <DialogDescription className="sr-only">
           {maskSensitiveText(gate.object_state?.reason || "当前状态未知", masked)} · {gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址"} · 最近心跳 {date(gate.last_seen_at)}
         </DialogDescription>
-        <div className="px-4 pt-3">
-          {gateHeader("sheet")}
-        </div>
+        <DialogPinned className="gap-2 border-b border-[var(--weir-line-soft)] pb-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <StatusLamp size="sm" tone={gateConn.lamp} label={gateConn.label} />
+              <span className="min-w-0 truncate text-headline font-semibold text-[var(--weir-ink)]" title={gate.name}>{gate.name}</span>
+              {scout && <Badge variant="soft" tone="info" className="shrink-0">Scout 探针</Badge>}
+              <span className="hidden shrink-0 whitespace-nowrap text-meta text-[var(--weir-ink-3)] sm:inline">
+                {gateConn.label}{gateLags(gate) ? "" : ` · ${gate.version || "版本未知"}`}
+              </span>
+            </div>
+            <ActionGroup wrap={false} className="shrink-0">
+              {!scout && (
+                <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setTab("nodes")}>
+                  节点
+                </Button>
+              )}
+              <GateLifecycle gate={gate} size="sm" onDeleted={close} />
+            </ActionGroup>
+          </div>
+          <Tabs value={tab} onValueChange={v => setTab(String(v))} className="gap-0">
+            {tabsList("shadow-none")}
+          </Tabs>
+        </DialogPinned>
         {body}
       </DialogContent>
     </Dialog>

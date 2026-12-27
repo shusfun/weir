@@ -334,11 +334,11 @@ html:has(.weir-page-scroll) body {
     min-height: var(--weir-button-height);
     padding: 0 var(--weir-button-padding);
     gap: var(--weir-gap-7);
-    font-size: var(--weir-text-control);
-    line-height: var(--weir-leading-control);
+    font-size: var(--weir-text-body);
+    line-height: var(--weir-leading-body);
   }
   .weir-button-xs { --weir-button-height: var(--weir-tap-xs); --weir-button-padding: var(--weir-space-2); --weir-button-icon: var(--weir-icon-sm); font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); }
-  .weir-button-sm { --weir-button-height: var(--weir-tap-sm); --weir-button-padding: var(--weir-space-2); }
+  .weir-button-sm { --weir-button-height: var(--weir-tap-sm); --weir-button-padding: var(--weir-space-2); font-size: var(--weir-text-footnote); line-height: var(--weir-leading-footnote); }
   .weir-button-lg { --weir-button-height: var(--weir-tap-lg); --weir-button-padding: var(--weir-space-5); gap: var(--weir-space-2); font-size: var(--weir-text-subheadline); line-height: var(--weir-leading-subheadline); }
   .weir-button-icon { width: var(--weir-button-height); height: var(--weir-button-height); padding: 0; }
   .weir-key-link { background: transparent; }
@@ -354,11 +354,13 @@ html:has(.weir-page-scroll) body {
   .weir-scroll-root[data-gutter="stable"]:not([data-orientation="vertical"]) { padding-block-end: var(--weir-scrollbar-gutter); }
   .weir-dialog, .weir-sheet { --weir-dialog-padding: var(--weir-space-6); }
   .weir-dialog > [data-slot="dialog-pinned-header"] { padding-inline-end: calc(var(--weir-tap-sm) + var(--weir-space-2)); }
-  .weir-dialog-close { top: var(--weir-space-4); right: var(--weir-space-4); color: var(--weir-ink-3); }
+  /* 层级高于 dialog-pinned-header 的 z-[1]，与 guide-dialog-entry 同层避免被固定头遮挡 */
+  .weir-dialog-close { top: var(--weir-space-4); right: var(--weir-space-4); z-index: 2; color: var(--weir-ink-3); }
   .weir-dialog-footer { margin-inline: calc(-1 * var(--weir-dialog-padding)); margin-bottom: calc(-1 * var(--weir-dialog-padding)); padding: var(--weir-space-4) var(--weir-dialog-padding); }
   .weir-module-toggle { min-height: var(--weir-tap-sm); }
   @media (pointer: coarse), (max-width: 767.98px) {
     .weir-button { --weir-button-height: var(--weir-tap-touch); min-width: var(--weir-tap-touch); }
+    .weir-button-sm { --weir-button-height: var(--weir-tap); min-width: 0; }
     .weir-module-toggle { min-height: var(--weir-tap-touch); }
   }
   @media (max-width: 639.98px) {

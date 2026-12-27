@@ -81,6 +81,7 @@ export * from "./insight-banner";
 export * from "./dsh-frame";
 export * from "./globe-background";
 export * from "./sparkline";
+export * from "./breakdown-bar";
 export * from "./metric-strip";
 export * from "./health-list";
 export * from "./motion-tier";

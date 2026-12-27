@@ -176,7 +176,9 @@ type HealthCheck struct {
 	FileHandles    *float64   `json:"file_handles_free,omitempty"`
 	CertDays       *int       `json:"cert_days,omitempty"`
 	CertID         *int64     `json:"cert_id,omitempty"`
+	CertNotBefore  *time.Time `json:"cert_not_before,omitempty"`
 	CertExpiresAt  *time.Time `json:"cert_expires_at,omitempty"`
+	CertExpiring   *bool      `json:"cert_expiring,omitempty"`
 	CertObservedAt *time.Time `json:"cert_observed_at,omitempty"`
 	// ActualQdisc 是物理主网卡根上实际挂的 qdisc（tc 读到的），与 default_qdisc 不是一回事。
 	ActualQdisc      *string     `json:"actual_qdisc,omitempty"`

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/geoip"
 )
 
@@ -25,6 +26,10 @@ type geoLocator interface {
 	Status() geoip.Status
 }
 
+type geoRefresher interface {
+	ForceRefresh(context.Context, time.Time) (geoip.Status, bool, error)
+}
+
 func (s *Server) geoDB() geoLocator {
 	if s.GeoDB != nil {
 		return s.GeoDB
@@ -33,7 +38,7 @@ func (s *Server) geoDB() geoLocator {
 	return s.geo
 }
 
-// RefreshGeoIP 在数据缺失或过期时后台下载（维护任务每分钟调用，失败 6 小时内不重试）。
+// RefreshGeoIP 在数据缺失或过期时后台下载（维护任务每分钟调用，连续失败按 5m→30m→2h→6h 渐进退避）。
 func (s *Server) RefreshGeoIP(ctx context.Context, now time.Time) {
 	if s.GeoDB != nil || ctx.Err() != nil {
 		return
@@ -42,6 +47,45 @@ func (s *Server) RefreshGeoIP(ctx context.Context, now time.Time) {
 	s.startBG(func(bg context.Context) {
 		_ = db.Refresh(bg, now)
 	})
+}
+
+type geoRefreshReply struct {
+	Ready      bool   `json:"ready"`
+	Built      string `json:"built,omitempty"`
+	Fetched    string `json:"fetched,omitempty"`
+	Error      string `json:"error"`
+	InProgress bool   `json:"in_progress"`
+}
+
+func formatGeoRefreshReply(st geoip.Status, inProgress bool) geoRefreshReply {
+	reply := geoRefreshReply{
+		Ready:      st.Ready,
+		Error:      st.Error,
+		InProgress: inProgress,
+	}
+	if !st.Built.IsZero() {
+		reply.Built = st.Built.UTC().Format(time.RFC3339)
+	}
+	if !st.Fetched.IsZero() {
+		reply.Fetched = st.Fetched.UTC().Format(time.RFC3339)
+	}
+	return reply
+}
+
+func (s *Server) refreshGeoIPNow(c *gin.Context) {
+	now := time.Now()
+	if s.GeoDB != nil {
+		if r, ok := s.GeoDB.(geoRefresher); ok {
+			st, inProgress, _ := r.ForceRefresh(c.Request.Context(), now)
+			c.JSON(200, formatGeoRefreshReply(st, inProgress))
+			return
+		}
+		c.JSON(200, formatGeoRefreshReply(s.GeoDB.Status(), false))
+		return
+	}
+	db := s.geoDB().(*geoip.DB)
+	st, inProgress, _ := db.ForceRefresh(c.Request.Context(), now)
+	c.JSON(200, formatGeoRefreshReply(st, inProgress))
 }
 
 // geoPlace 是地图上的一个位置；Known 为假时 Why 写明原因。

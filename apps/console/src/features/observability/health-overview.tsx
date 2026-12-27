@@ -6,6 +6,7 @@ import { api } from "../../api";
 import { State } from "../../components/feedback";
 import { ObjectLink } from "../../components/object-link";
 import type { Cert, Gate } from "../../lib/core";
+import { isCertExpiring } from "../../lib/lines-view";
 import { date } from "../../lib/models";
 import { useLiveRefetch, useQuery } from "../../lib/query";
 import { overviewDemo } from "./health-overview-demo";
@@ -38,12 +39,11 @@ export type { RegularHotspotOperation, HotspotOperation, Hotspot, Hotspots };
 
 const hotspotAnchor = "runtime-hotspots";
 const operationAnchor = (operation: HotspotOperation) => hotspotAnchor + "-" + operation;
-const sevenDays = 7 * 24 * 60 * 60 * 1000;
 const maxAge = 90_000;
 const refreshBase = { refetchIntervalInBackground: false, refetchOnWindowFocus: true } as const;
 
 export type OverviewGate = Pick<Gate, "id" | "name" | "status" | "online" | "state" | "last_seen_at" | "config_revision" | "applied_revision" | "last_error">;
-export type OverviewCert = Pick<Cert, "id" | "name" | "domain" | "not_after" | "health" | "degraded"> & { source?: string };
+export type OverviewCert = Pick<Cert, "id" | "name" | "domain" | "not_after" | "health" | "degraded" | "expiring" | "short_lived"> & { source?: string };
 type Reading<Data> = { data?: Data; loading?: boolean; error?: Error; retry?: () => void };
 
 const milliseconds = (value: number | null) => (value == null ? "未知" : value + " ms");
@@ -139,8 +139,13 @@ export function computeHealthOverviewState(gates: Reading<OverviewGate[]>, certs
     const issue = gateIssue(gate);
     return issue ? [{ gate, issue }] : [];
   }).sort((first, second) => first.issue.rank - second.issue.rank);
-  const certExpiry = certs.data?.map((cert) => ({ cert, expiry: timestamp(cert.not_after) }));
-  const certIssues = certExpiry?.filter(({ expiry }) => !Number.isFinite(expiry) || expiry <= now + sevenDays)
+  const certExpiry = certs.data?.map((cert) => ({
+    cert,
+    expiry: timestamp(cert.not_after),
+    isExpiring: isCertExpiring(cert, now),
+  }));
+  const certIssues = certExpiry
+    ?.filter(({ expiry, isExpiring }) => !Number.isFinite(expiry) || isExpiring)
     .sort((first, second) => (Number.isFinite(first.expiry) ? first.expiry : Infinity) - (Number.isFinite(second.expiry) ? second.expiry : Infinity));
   const unknownCerts = certExpiry?.filter(({ expiry }) => !Number.isFinite(expiry)).length;
   const expiring = certIssues?.filter(({ expiry }) => Number.isFinite(expiry)).length;
@@ -242,14 +247,14 @@ function OverviewContent({ gates, certs, hotspots, demo = false, onDemo }: { gat
           <SectionHeader title="证书到期" flush actions={!demo && <TextLink className="shrink-0 whitespace-nowrap" render={<Link to="/system?tab=domain&setting=certs-manage" />}>管理证书</TextLink>} />
           {!certExpiry || !certIssues ? <ReadingState reading={certs} /> : !certExpiry.length ? <State empty="尚无证书" detail="添加证书后，这里会提醒即将到期或已过期的证书。" />
             : certIssues.length ? <>
-              <small className="text-[var(--weir-ink-3)] tabular-nums">{certExpiry.length - certIssues.length} 张有效期超过 7 天 · {expiring} 张到期风险{unknownCerts ? ` · ${unknownCerts} 张有效期未知` : ""}</small>
+              <small className="text-[var(--weir-ink-3)] tabular-nums">{certExpiry.length - certIssues.length} 张正常 · {expiring} 张到期风险{unknownCerts ? ` · ${unknownCerts} 张有效期未知` : ""}</small>
               <InsetRows>{certIssues.map(({ cert, expiry }) => <SetRow key={cert.id}
                 title={demo ? cert.name || cert.domain : <ObjectLink to={{ type: "cert", id: cert.id }}>{cert.name || cert.domain}</ObjectLink>}
                 description={<span className="tabular-nums">{Number.isFinite(expiry) ? `到期时间 ${date(cert.not_after)}` : "到期时间未知"}</span>}
-                end={!Number.isFinite(expiry) ? <Badge variant="status" tone="neutral">未知</Badge> : expiry <= now ? <Badge variant="status" tone="bad">已过期</Badge> : <Badge variant="status" tone="warn">7 天内到期</Badge>} />)}
-                {demo && certExpiry.filter(({ expiry }) => expiry > now + sevenDays).map(({ cert }) => <SetRow key={cert.id} title={cert.name} description={`到期时间 ${date(cert.not_after)}`} end={<Badge variant="status" tone="neutral">有效</Badge>} />)}
+                end={!Number.isFinite(expiry) ? <Badge variant="status" tone="neutral">未知</Badge> : expiry <= now ? <Badge variant="status" tone="bad">已过期</Badge> : <Badge variant="status" tone="warn">即将到期</Badge>} />)}
+                {demo && certExpiry.filter(({ expiry, isExpiring }) => Number.isFinite(expiry) && !isExpiring).map(({ cert }) => <SetRow key={cert.id} title={cert.name} description={`到期时间 ${date(cert.not_after)}`} end={<Badge variant="status" tone="neutral">有效</Badge>} />)}
               </InsetRows>
-            </> : <State empty={`${certExpiry.length} 张证书暂无到期风险`} detail="所有证书有效期均超过 7 天。" />}
+            </> : <State empty={`${certExpiry.length} 张证书暂无到期风险`} detail="当前无即将到期或已过期的证书。" />}
         </CardContent>
       </Card>
     </div>
