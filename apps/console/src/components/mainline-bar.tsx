@@ -108,7 +108,7 @@ export function MainlineBar({ current }: { current: MainlineStepKey }) {
       data-compact="false"
       className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-9)] rounded-[var(--weir-radius-17)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-[var(--weir-gap-13)] py-[var(--weir-gap-9)] [corner-shape:squircle]"
     >
-      <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)]">
+      <div className="flex flex-wrap items-center gap-[var(--weir-gap-13)]">
         {steps.map((s, idx) => {
           const isCurrent = s.key === current;
           return (

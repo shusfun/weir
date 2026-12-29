@@ -226,22 +226,11 @@ func TestAISelectorGroupFilteringAndOrdering(t *testing.T) {
 		t.Fatalf("input policy was mutated:\ngot:  %+v\nwant: %+v", pol, snapshot)
 	}
 
-	// 计算期望的 Gate 轮转顺序。
-	gs := []int{f.gateB.ID, f.gateE.ID}
-	slices.Sort(gs)
-	offset := ((u.ID - 1) + f.exitX.ID) % len(gs)
-	if offset < 0 {
-		offset += len(gs)
-	}
-	rot := append(slices.Clone(gs[offset:]), gs[:offset]...)
-
-	perGate := map[int][]string{
-		f.gateB.ID: {"node:" + itoa(f.nodeBHy2.ID), "node:" + itoa(f.nodeBTuic.ID), "node:" + itoa(f.nodeBVless.ID)},
-		f.gateE.ID: {"node:" + itoa(f.nodeEHy2.ID), "node:" + itoa(f.nodeETuic.ID), "node:" + itoa(f.nodeEVless.ID), "node:" + itoa(f.nodeETrojan.ID)},
-	}
-	var want []string
-	for _, gid := range rot {
-		want = append(want, perGate[gid]...)
+	// 正常 VPS 按 AI 落地延迟升序（gateB=18ms < gateE=22ms），第 2 档 gateA（中心同机，10ms）排在最后。
+	want := []string{
+		"node:" + itoa(f.nodeBHy2.ID), "node:" + itoa(f.nodeBTuic.ID), "node:" + itoa(f.nodeBVless.ID),
+		"node:" + itoa(f.nodeEHy2.ID), "node:" + itoa(f.nodeETuic.ID), "node:" + itoa(f.nodeEVless.ID), "node:" + itoa(f.nodeETrojan.ID),
+		"node:" + itoa(f.nodeAHy2.ID),
 	}
 
 	if !slices.Equal(got.Groups[0].Members, want) {
@@ -251,11 +240,10 @@ func TestAISelectorGroupFilteringAndOrdering(t *testing.T) {
 	if !slices.Equal(got.Groups[1].Members, staticMembers) {
 		t.Fatalf("static group members = %v, want %v", got.Groups[1].Members, staticMembers)
 	}
-	// 不得包含 xray、不同出口、同机 Gate、链式或 CF 候选。
+	// 不得包含 xray、不同出口、链式或 CF 候选。
 	forbidden := []string{
 		"node:" + itoa(f.nodeBXray.ID),
 		"node:" + itoa(f.nodeBExitF.ID),
-		"node:" + itoa(f.nodeAHy2.ID),
 		"chain:99",
 		"node:" + itoa(f.nodeEHy2.ID) + ":edge:cf1",
 	}
@@ -303,15 +291,13 @@ func TestAISelectorGroupShardingAndDeterminism(t *testing.T) {
 			}
 		}
 		firstGate := f.nodeGateByID[firstMembers[0]]
+		if firstGate != f.gateB.ID {
+			t.Fatalf("uid=%d first gate = %d, want lowest-RTT normal gateB=%d", uid, firstGate, f.gateB.ID)
+		}
 		firstGateCounts[firstGate]++
 	}
-
-	diff := firstGateCounts[f.gateB.ID] - firstGateCounts[f.gateE.ID]
-	if diff < 0 {
-		diff = -diff
-	}
-	if len(firstGateCounts) != 2 || diff > 1 {
-		t.Fatalf("first gate counts imbalanced: %+v (diff=%d)", firstGateCounts, diff)
+	if firstGateCounts[f.gateB.ID] != 10 {
+		t.Fatalf("first gate counts = %+v, want all 10 on normal lowest-RTT gateB", firstGateCounts)
 	}
 }
 
@@ -338,7 +324,7 @@ func TestAISelectorGroupHealthDownAndEmpty(t *testing.T) {
 		},
 	}
 
-	// 1. gateB 全部节点 down → 只保留 gateE 的节点。
+	// 1. gateB 全部节点 down → 正常 gateE 在前，第 2 档 gateA（中心同机）在后。
 	rankedBDown := slices.Clone(f.ranked)
 	for i, e := range f.entries {
 		if f.nodeGateByID[e.Ref] == f.gateB.ID {
@@ -349,14 +335,15 @@ func TestAISelectorGroupHealthDownAndEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expandSelectorGroups (gateB down) error: %v", err)
 	}
-	wantE := []string{
+	wantEA := []string{
 		"node:" + itoa(f.nodeEHy2.ID),
 		"node:" + itoa(f.nodeETuic.ID),
 		"node:" + itoa(f.nodeEVless.ID),
 		"node:" + itoa(f.nodeETrojan.ID),
+		"node:" + itoa(f.nodeAHy2.ID),
 	}
-	if !slices.Equal(gotBDown.Groups[0].Members, wantE) {
-		t.Fatalf("gateB down members = %v, want %v", gotBDown.Groups[0].Members, wantE)
+	if !slices.Equal(gotBDown.Groups[0].Members, wantEA) {
+		t.Fatalf("gateB down members = %v, want %v", gotBDown.Groups[0].Members, wantEA)
 	}
 
 	// 2. 全部节点 down → Members 置空切片，不报错。

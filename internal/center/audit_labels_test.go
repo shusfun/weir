@@ -20,6 +20,8 @@ func TestAuditLabelsCoverRecentAndCommonActions(t *testing.T) {
 		"ai.profile.apply", "ai.profile.draft", "announcement.read", "auth.session.revoke-others",
 		"backup.preview", "browser.test.configure", "browser.test.create",
 		"center.local_gate.enable", "center.origin.set", "center.origin.change",
+		"center.gate_origin.set", "center.gate_origin.change", "center.gate_origin.clear",
+		"cf.center.config", "cf.center.check", "cf.center.proxy.on", "cf.center.proxy.off", "cf.center.waf.install", "cf.center.waf.uninstall",
 		"client_geo.rejected", "cloudflare.migrate", "config.revision",
 		"defense.auto.apply", "defense.auto.revoke", "defense.policy.apply", "defense.promote", "defense.tighten.confirm",
 		"driver.enable", "driver.disable", "dsh.cf-dns",
@@ -41,6 +43,9 @@ func TestAuditLabelsCoverRecentAndCommonActions(t *testing.T) {
 		"settings.force_disconnect", "settings.github-sources", "settings.retention",
 		"traffic_leak.dismiss", "traffic_leak.dismiss_batch",
 		"user.admin.migrate", "worker.policy.apply", "worker.projection.dead_letter",
+		"auto_optimize.settings", "auto_optimize.shadow", "auto_optimize.apply",
+		"auto_optimize.rollback", "auto_optimize.blocked", "auto_optimize.revoke",
+		"auto_optimize.circuit_open", "auto_optimize.circuit_reset", "auto_optimize.replenish_check",
 	}
 	for _, code := range codes {
 		label := auditActionLabel(code)

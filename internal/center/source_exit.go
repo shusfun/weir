@@ -7,18 +7,14 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
-
-	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernelconf/model"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	entnode "github.com/shusfun/weir/internal/store/ent/node"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -28,71 +24,9 @@ import (
 //   - 一组：名称正则筛选，全部成员都下发给 Gate，由内核按延迟自动选、出故障自动切换（中心不替内核挑节点），最多 50 个；
 //     内核版本不支持时保存报错，不悄悄退回单个节点。
 // 订阅源刷新后成员随之更新；刷新失败或一时没有匹配时保留上一次可用的；从没解析成功过时丢弃流量，不改成直连。
-// 管理员可以选任意订阅源（source_id）；用户自建只能选分配给他的订阅组（profile_id）里出现的节点。
+// 管理员可以选任意订阅源（source_id）；用户自建只能选授权给他的单个机场节点（ref：source:<id> / manual:<id>）。
+// 订阅组匿名分享删除后（D3）旧记录里的 profile_id 无法可靠映射到单个节点，一律判为不可用，需要重新选择。
 // 能作出口的协议与参数由 linkOutbound 决定；匹配到但不能作出口的节点跳过并写明原因。
-
-type sourceSpec struct {
-	SourceID           int      `json:"source_id,omitempty"`
-	ProfileID          int      `json:"profile_id,omitempty"`
-	Mode               string   `json:"mode"`
-	Match              string   `json:"match"`
-	Identity           string   `json:"identity,omitempty"`
-	InsecureIdentities []string `json:"insecure_identities,omitempty"`
-}
-
-func specOf(m map[string]any) sourceSpec {
-	b, _ := json.Marshal(m)
-	var sp sourceSpec
-	_ = json.Unmarshal(b, &sp)
-	return sp
-}
-
-func (sp sourceSpec) toMap() map[string]any {
-	b, _ := json.Marshal(sp)
-	var m map[string]any
-	_ = json.Unmarshal(b, &m)
-	return m
-}
-
-func (sp sourceSpec) check() error {
-	if (sp.SourceID > 0) == (sp.ProfileID > 0) {
-		return errors.New("请选择一个订阅源或订阅组")
-	}
-	if sp.Mode != "node" && sp.Mode != "filter" || strings.TrimSpace(sp.Match) == "" && sp.Identity == "" || len(sp.Match) > 200 || len(sp.InsecureIdentities) > contracts.MaxGroupMembers || sp.Identity != "" && (sp.Mode != "node" || !validSourceIdentity(sp.Identity)) {
-		return errors.New("请选择单个节点或按名称筛选一组，并填写名称")
-	}
-	for _, id := range sp.InsecureIdentities {
-		if !validSourceIdentity(id) {
-			return errors.New("证书确认的节点身份无效")
-		}
-	}
-	if sp.Mode == "filter" {
-		if _, err := regexp.Compile(sp.Match); err != nil {
-			return errors.New("筛选条件不是有效的正则")
-		}
-	}
-	return nil
-}
-
-// specLinks 是订阅源（缓存的节点）或订阅组（处理后的节点）里的节点链接。
-func (s *Server) specLinks(ctx context.Context, sp sourceSpec) ([]string, error) {
-	if sp.ProfileID > 0 {
-		p, err := s.Store.Ent.SubProfile.Get(ctx, sp.ProfileID)
-		if err != nil {
-			return nil, errors.New("订阅组不存在")
-		}
-		list, _, _, _, err := s.groupNodes(ctx, p, "clash-meta/2.5.0", false)
-		if err != nil {
-			return nil, err
-		}
-		return strings.Split(strings.TrimSpace(list), "\n"), nil
-	}
-	links, ok := kvCache{s}.Load(ctx, sp.SourceID)
-	if !ok || len(links) == 0 {
-		return nil, errors.New("订阅源还没有成功拉取过节点")
-	}
-	return links, nil
-}
 
 // resolveSpec 找出匹配的节点并转成出口：单个节点得到普通出口，一组得到 group 出口（全部成员）。
 // publicOnly 为真（用户自建）时只接受公网地址的节点；kernels 是会用到这个出口的内核（入口节点的，或这台 VPS 上的全部），
@@ -113,7 +47,10 @@ func (s *Server) resolveSpec(ctx context.Context, g *ent.Gate, kernels []string,
 			return resolvedExit{}, errors.New("筛选条件不是有效的正则")
 		}
 	}
-	parsed, _ := subscription.ParseLinks(links)
+	parsed, err := subscription.ParseLinks(links)
+	if err != nil {
+		return resolvedExit{}, err
+	}
 	var ex resolvedExit
 	var members []contracts.Outbound
 	seen := map[string]bool{}
@@ -126,8 +63,13 @@ func (s *Server) resolveSpec(ctx context.Context, g *ent.Gate, kernels []string,
 			continue
 		}
 		seen[identity] = true
+		// 机场节点给普通用户看时只显示「机场 · 协议」，与订阅里的命名一致，不暴露机场原始备注。
+		label := n.Remark
+		if sp.Ref != "" {
+			label = memberExternalEntryName(n.Protocol)
+		}
 		if publicOnly && (literalPrivate(n.Address) || strings.EqualFold(n.Address, "localhost")) {
-			ex.Skipped = append(ex.Skipped, n.Remark+"：不是公网地址")
+			ex.Skipped = append(ex.Skipped, label+"：不是公网地址")
 			continue
 		}
 		o, err := confirmedLinkOutbound(n, sp.InsecureIdentities)
@@ -135,7 +77,7 @@ func (s *Server) resolveSpec(ctx context.Context, g *ent.Gate, kernels []string,
 			err = allowed(o)
 		}
 		if err != nil {
-			ex.Skipped = append(ex.Skipped, n.Remark+"："+err.Error())
+			ex.Skipped = append(ex.Skipped, label+"："+err.Error())
 			continue
 		}
 		if supported, known := outboundKnownUDP(o); known {
@@ -145,16 +87,20 @@ func (s *Server) resolveSpec(ctx context.Context, g *ent.Gate, kernels []string,
 			o.Settings["udp"] = supported
 		}
 		members = append(members, o)
-		ex.Names, ex.Links = append(ex.Names, n.Remark), append(ex.Links, n.RawLink)
+		ex.Names, ex.Links = append(ex.Names, label), append(ex.Links, n.RawLink)
 		if sp.Mode != "filter" {
 			break
 		}
 	}
+	label := sp.Match
+	if sp.Ref != "" {
+		label = "授权的机场节点"
+	}
 	switch {
 	case len(members) == 0 && len(ex.Skipped) > 0:
-		return resolvedExit{}, fmt.Errorf("匹配「%s」的节点都不能作出口（%s）", sp.Match, strings.Join(firstN(ex.Skipped, 3), "；"))
+		return resolvedExit{}, fmt.Errorf("匹配「%s」的节点都不能作出口（%s）", label, strings.Join(firstN(ex.Skipped, 3), "；"))
 	case len(members) == 0:
-		return resolvedExit{}, fmt.Errorf("没有匹配「%s」的节点", sp.Match)
+		return resolvedExit{}, fmt.Errorf("没有匹配「%s」的节点", label)
 	case len(members) > contracts.MaxGroupMembers:
 		return resolvedExit{}, fmt.Errorf("匹配到 %d 个节点，一组最多 %d 个，请收紧筛选条件", len(members), contracts.MaxGroupMembers)
 	case sp.Mode == "filter":
@@ -256,6 +202,15 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 				return err
 			}
 		}
+		// 机场节点授权可能已被收回：刷新时重新核对归属用户的授权，不靠保存时的结论。
+		if sp.Ref != "" {
+			if e.OwnerUserID == nil {
+				return errors.New("invalid_chain: 机场节点只用于用户自建链式代理")
+			}
+			if err = s.checkSourceAccess(ctx, sp, chainCtx{userID: *e.OwnerUserID}); err != nil {
+				return err
+			}
+		}
 	}
 	sp, err := s.bindStoredSourceIdentity(ctx, owner, gid, sp)
 	if err != nil {
@@ -289,7 +244,10 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 	if gid > 0 {
 		cacheOwner = sourceExitGateOwner(owner, gid)
 	}
-	prev, _ := s.loadExit(ctx, cacheOwner)
+	prev, _, err := s.loadExit(ctx, cacheOwner)
+	if err != nil {
+		return err
+	}
 	var binding *ent.ExitBinding
 	if gid > 0 {
 		binding, err = s.exitBinding(ctx, atoiOr(strings.TrimPrefix(owner, "exit:")), gid)
@@ -305,8 +263,14 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 			}
 		}
 	}
-	a, _ := json.Marshal(ex.Outbound)
-	b, _ := json.Marshal(prev.Outbound)
+	a, err := json.Marshal(ex.Outbound)
+	if err != nil {
+		return fmt.Errorf("编码订阅源出口失败: %w", err)
+	}
+	b, err := json.Marshal(prev.Outbound)
+	if err != nil {
+		return fmt.Errorf("编码已保存订阅源出口失败: %w", err)
+	}
 	if string(a) == string(b) && slices.Equal(ex.Skipped, prev.Skipped) && slices.Equal(ex.Names, prev.Names) {
 		return nil
 	}
@@ -338,7 +302,11 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 				return err
 			}
 		}
-		if err = tx.ExitBinding.UpdateOneID(binding.ID).SetResolved(raw).SetSource(sp.toMap()).Exec(ctx); err != nil {
+		srcMap, err := sp.toMap()
+		if err != nil {
+			return err
+		}
+		if err = tx.ExitBinding.UpdateOneID(binding.ID).SetResolved(raw).SetSource(srcMap).Exec(ctx); err != nil {
 			return err
 		}
 		if err = tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Exec(ctx); err != nil {
@@ -350,7 +318,9 @@ func (s *Server) refreshSourceExit(ctx context.Context, owner string, gid int, s
 		s.recordRevision(ctx, gid, g.ConfigRevision, g.ConfigRevision+1)
 		s.waiters.notify(gid)
 		if err := s.Store.Notifications.Publish(ctx, "gate:"+itoa(gid)); err != nil {
-			s.tasks.note("source-notify-"+itoa(gid), err)
+			s.tasks.note("source-notify", fmt.Errorf("gate %d: %w", gid, err))
+		} else {
+			s.tasks.note("source-notify", nil)
 		}
 	}
 	if err := s.Store.KV.Set(ctx, sourceExitKey(cacheOwner), string(raw), 0); err != nil {
@@ -382,34 +352,41 @@ func outboundKnownUDP(o contracts.Outbound) (supported, known bool) {
 	return udpKind(o.Protocol, measured)
 }
 
-func (s *Server) loadExit(ctx context.Context, owner string) (storedExit, bool) {
-	raw, ok, _ := s.Store.KV.Get(ctx, sourceExitKey(owner))
-	var v storedExit
-	if !ok || json.Unmarshal([]byte(raw), &v) != nil || v.Outbound.Protocol == "" {
-		return storedExit{}, false
+func (s *Server) loadExit(ctx context.Context, owner string) (storedExit, bool, error) {
+	raw, ok, err := s.Store.KV.Get(ctx, sourceExitKey(owner))
+	if err != nil {
+		return storedExit{}, false, err
 	}
-	return v, true
+	if !ok {
+		return storedExit{}, false, nil
+	}
+	return decodeStoredExit([]byte(raw))
 }
 
-func (s *Server) loadGateExit(ctx context.Context, exitID, gateID int) (storedExit, bool) {
+func (s *Server) loadGateExit(ctx context.Context, exitID, gateID int) (storedExit, bool, error) {
 	b, err := s.exitBinding(ctx, exitID, gateID)
-	if err != nil || b == nil || b.Kind != exitbinding.KindSource {
-		return storedExit{}, false
+	if ent.IsNotFound(err) {
+		return storedExit{}, false, nil
 	}
-	var v storedExit
-	if json.Unmarshal(b.Resolved, &v) != nil || v.Outbound.Protocol == "" {
-		return storedExit{}, false
+	if err != nil {
+		return storedExit{}, false, err
 	}
-	return v, true
+	if b == nil || b.Kind != exitbinding.KindSource {
+		return storedExit{}, false, nil
+	}
+	return decodeStoredExit(b.Resolved)
 }
 
 // exitView 给页面显示当前用的是哪些节点。
-func (s *Server) exitView(ctx context.Context, owner string) map[string]any {
-	v, ok := s.loadExit(ctx, owner)
-	if !ok {
-		return map[string]any{"resolved": nil}
+func (s *Server) exitView(ctx context.Context, owner string) (map[string]any, error) {
+	v, ok, err := s.loadExit(ctx, owner)
+	if err != nil {
+		return nil, err
 	}
-	return storedExitView(v)
+	if !ok {
+		return map[string]any{"resolved": nil}, nil
+	}
+	return storedExitView(v), nil
 }
 
 func storedExitView(v storedExit) map[string]any {
@@ -458,38 +435,6 @@ func (s *Server) checkGroupSupport(ctx context.Context, g *ent.Gate, kernels ...
 	return nil
 }
 
-// grantedProfiles 是分配给用户的订阅组（用户自建链式代理只能选这些组里出现的节点）。
-func (s *Server) grantedProfiles(ctx context.Context, uid int) (map[int]bool, error) {
-	grants, err := s.Store.Ent.SubGrant.Query().Where(subgrant.UserIDEQ(uid)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[int]bool{}
-	for _, g := range grants {
-		out[g.ProfileID] = true
-	}
-	return out, nil
-}
-
-func (s *Server) checkSourceAccess(ctx context.Context, sp sourceSpec, cc chainCtx) error {
-	if err := sp.check(); err != nil {
-		return fmt.Errorf("invalid_chain: %v", err)
-	}
-	if sp.SourceID > 0 && !cc.admin {
-		return errors.New("exit_not_allowed: 只能选择分配给你的订阅组里的节点")
-	}
-	if sp.ProfileID > 0 && cc.userID > 0 {
-		granted, err := s.grantedProfiles(ctx, cc.userID)
-		if err != nil {
-			return err
-		}
-		if !granted[sp.ProfileID] {
-			return errors.New("exit_not_allowed: 这个订阅组没有分配给该用户")
-		}
-	}
-	return nil
-}
-
 // RefreshSourceExits 在订阅源刷新后更新全部订阅源节点出口（维护任务每分钟调用；失败的保持上一次）。
 func (s *Server) RefreshSourceExits(ctx context.Context) {
 	bindings, err := s.Store.Ent.ExitBinding.Query().Where(exitbinding.KindEQ(exitbinding.KindSource)).All(ctx)
@@ -497,76 +442,30 @@ func (s *Server) RefreshSourceExits(ctx context.Context) {
 		s.tasks.note("refresh-source-exits", err)
 		return
 	}
+	s.tasks.note("refresh-source-exits", nil)
+	var firstErr error
 	for _, binding := range bindings {
 		e, err := s.Store.Ent.Exit.Get(ctx, binding.ExitID)
 		if err != nil {
-			s.tasks.note("source-exit-"+itoa(binding.ExitID), err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("exit %d: %w", binding.ExitID, err)
+			}
 			continue
 		}
 		if !e.Enabled || checkExitPinPolicy(e, binding.GateID) != nil {
 			continue
 		}
 		// 刷新该 VPS 正在使用的来源；未通过的新期望配置不能借周期刷新替换旧快照。
-		s.tasks.note("source-exit-"+itoa(e.ID)+"-"+itoa(binding.GateID), s.refreshSourceExit(ctx, exitOwner(e.ID), binding.GateID, specOf(binding.Source), e.OwnerUserID != nil, true))
-	}
-}
-
-// chainSources 列出链式代理出口可以选的订阅节点：
-//   - 管理员（/admin/chain-sources，建节点的出口与分流规则）：全部订阅源及其节点名；
-//   - 用户自建（/me/chain-sources，或管理员代建 /admin/users/:uid/chain-sources）：只有分配给该用户的订阅组及组里的节点名。
-func (s *Server) chainSources(c *gin.Context, admin bool) {
-	ctx := c.Request.Context()
-	type option struct {
-		Kind  string             `json:"kind"` // source / profile
-		ID    int                `json:"id"`
-		Name  string             `json:"name"`
-		Nodes []string           `json:"nodes"`
-		Items []sourceNodeChoice `json:"node_items"`
-	}
-	choice := func(kind string, id int, name string, links []string) option {
-		v := option{Kind: kind, ID: id, Name: name, Nodes: []string{}, Items: sourceNodeChoices(links)}
-		for _, item := range v.Items {
-			v.Nodes = append(v.Nodes, item.Name)
-		}
-		return v
-	}
-	out := []option{}
-	uid := 0
-	if c.Param("uid") != "" {
-		u, ok := s.subject(c, true)
-		if !ok {
-			return
-		}
-		uid = u.ID
-	} else if !admin {
-		uid = c.GetInt("user_id")
-	}
-	if uid == 0 {
-		srcs, err := s.Store.Ent.SubSource.Query().Order(ent.Asc("position"), ent.Asc("id")).All(ctx)
+		sp, err := specOf(binding.Source)
 		if err != nil {
-			failInternal(c, 503, "query_failed", err)
-			return
-		}
-		for _, src := range srcs {
-			links, _ := kvCache{s}.Load(ctx, src.ID)
-			out = append(out, choice("source", src.ID, firstNonEmpty(src.Name, "订阅源 #"+itoa(src.ID)), links))
-		}
-		c.JSON(200, gin.H{"items": out})
-		return
-	}
-	granted, err := s.grantedProfiles(ctx, uid)
-	if err != nil {
-		failInternal(c, 503, "query_failed", err)
-		return
-	}
-	for id := range granted {
-		p, err := s.Store.Ent.SubProfile.Get(ctx, id)
-		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("exit %d gate %d: %w", e.ID, binding.GateID, err)
+			}
 			continue
 		}
-		links, _ := s.specLinks(ctx, sourceSpec{ProfileID: id})
-		out = append(out, choice("profile", id, p.Name, links))
+		if err := s.refreshSourceExit(ctx, exitOwner(e.ID), binding.GateID, sp, e.OwnerUserID != nil, true); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("exit %d gate %d: %w", e.ID, binding.GateID, err)
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	c.JSON(200, gin.H{"items": out})
+	s.tasks.note("source-exit", firstErr)
 }

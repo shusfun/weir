@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/netip"
@@ -387,27 +388,6 @@ func sanitizeGeoDisplay(raw string, maxLen int) string {
 	return out
 }
 
-func loadGateGeoMetas(dir string) map[string]contracts.GeoIPAssetMeta {
-	out := make(map[string]contracts.GeoIPAssetMeta, len(gateGeoAssetSpecs))
-	for _, sp := range gateGeoAssetSpecs {
-		raw, err := os.ReadFile(filepath.Join(dir, sp.metaName))
-		if err != nil {
-			continue
-		}
-		var meta contracts.GeoIPAssetMeta
-		if json.Unmarshal(raw, &meta) != nil {
-			continue
-		}
-		if meta.Kind != sp.kind || !isLowerHex64(meta.GZSHA256) || !isLowerHex64(meta.RawSHA256) ||
-			meta.GZSize <= 0 || meta.GZSize > contracts.MaxGeoIPCompressedBytes ||
-			meta.RawSize <= 0 || meta.RawSize > sp.maxRaw {
-			continue
-		}
-		out[sp.kind] = meta
-	}
-	return out
-}
-
 func cleanupGeoIPTempFiles(dir string) {
 	if strings.TrimSpace(dir) == "" {
 		return
@@ -491,7 +471,7 @@ func extractAndVerifyGeoIPGZ(gzPath, mmdbPath, metaPath string, meta contracts.G
 	}
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {
-		return errors.New("geoip_meta_encode_failed")
+		return fmt.Errorf("geoip_meta_encode_failed: %w", err)
 	}
 	if err := writeAtomic(metaPath, metaBytes); err != nil {
 		return errors.New("geoip_meta_write_failed")

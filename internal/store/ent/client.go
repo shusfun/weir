@@ -21,7 +21,9 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
+	"github.com/shusfun/weir/internal/store/ent/clientdevice"
 	"github.com/shusfun/weir/internal/store/ent/clientgeominute"
+	"github.com/shusfun/weir/internal/store/ent/clientlinestat"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
@@ -55,11 +57,11 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/ruletemplate"
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
 	"github.com/shusfun/weir/internal/store/ent/subprofile"
 	"github.com/shusfun/weir/internal/store/ent/subpull"
 	"github.com/shusfun/weir/internal/store/ent/subscriptioncacheentry"
+	"github.com/shusfun/weir/internal/store/ent/subsnapshot"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/store/ent/workeractivity"
@@ -88,8 +90,12 @@ type Client struct {
 	Certificate *CertificateClient
 	// Chain is the client for interacting with the Chain builders.
 	Chain *ChainClient
+	// ClientDevice is the client for interacting with the ClientDevice builders.
+	ClientDevice *ClientDeviceClient
 	// ClientGeoMinute is the client for interacting with the ClientGeoMinute builders.
 	ClientGeoMinute *ClientGeoMinuteClient
+	// ClientLineStat is the client for interacting with the ClientLineStat builders.
+	ClientLineStat *ClientLineStatClient
 	// Credential is the client for interacting with the Credential builders.
 	Credential *CredentialClient
 	// EdgeBucketUser is the client for interacting with the EdgeBucketUser builders.
@@ -156,14 +162,14 @@ type Client struct {
 	Sample *SampleClient
 	// Setting is the client for interacting with the Setting builders.
 	Setting *SettingClient
-	// SubGrant is the client for interacting with the SubGrant builders.
-	SubGrant *SubGrantClient
 	// SubNode is the client for interacting with the SubNode builders.
 	SubNode *SubNodeClient
 	// SubProfile is the client for interacting with the SubProfile builders.
 	SubProfile *SubProfileClient
 	// SubPull is the client for interacting with the SubPull builders.
 	SubPull *SubPullClient
+	// SubSnapshot is the client for interacting with the SubSnapshot builders.
+	SubSnapshot *SubSnapshotClient
 	// SubSource is the client for interacting with the SubSource builders.
 	SubSource *SubSourceClient
 	// SubscriptionCacheEntry is the client for interacting with the SubscriptionCacheEntry builders.
@@ -197,7 +203,9 @@ func (c *Client) init() {
 	c.Budget = NewBudgetClient(c.config)
 	c.Certificate = NewCertificateClient(c.config)
 	c.Chain = NewChainClient(c.config)
+	c.ClientDevice = NewClientDeviceClient(c.config)
 	c.ClientGeoMinute = NewClientGeoMinuteClient(c.config)
+	c.ClientLineStat = NewClientLineStatClient(c.config)
 	c.Credential = NewCredentialClient(c.config)
 	c.EdgeBucketUser = NewEdgeBucketUserClient(c.config)
 	c.EdgeCandidate = NewEdgeCandidateClient(c.config)
@@ -231,10 +239,10 @@ func (c *Client) init() {
 	c.RuleTemplate = NewRuleTemplateClient(c.config)
 	c.Sample = NewSampleClient(c.config)
 	c.Setting = NewSettingClient(c.config)
-	c.SubGrant = NewSubGrantClient(c.config)
 	c.SubNode = NewSubNodeClient(c.config)
 	c.SubProfile = NewSubProfileClient(c.config)
 	c.SubPull = NewSubPullClient(c.config)
+	c.SubSnapshot = NewSubSnapshotClient(c.config)
 	c.SubSource = NewSubSourceClient(c.config)
 	c.SubscriptionCacheEntry = NewSubscriptionCacheEntryClient(c.config)
 	c.User = NewUserClient(c.config)
@@ -341,7 +349,9 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Budget:                 NewBudgetClient(cfg),
 		Certificate:            NewCertificateClient(cfg),
 		Chain:                  NewChainClient(cfg),
+		ClientDevice:           NewClientDeviceClient(cfg),
 		ClientGeoMinute:        NewClientGeoMinuteClient(cfg),
+		ClientLineStat:         NewClientLineStatClient(cfg),
 		Credential:             NewCredentialClient(cfg),
 		EdgeBucketUser:         NewEdgeBucketUserClient(cfg),
 		EdgeCandidate:          NewEdgeCandidateClient(cfg),
@@ -375,10 +385,10 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		RuleTemplate:           NewRuleTemplateClient(cfg),
 		Sample:                 NewSampleClient(cfg),
 		Setting:                NewSettingClient(cfg),
-		SubGrant:               NewSubGrantClient(cfg),
 		SubNode:                NewSubNodeClient(cfg),
 		SubProfile:             NewSubProfileClient(cfg),
 		SubPull:                NewSubPullClient(cfg),
+		SubSnapshot:            NewSubSnapshotClient(cfg),
 		SubSource:              NewSubSourceClient(cfg),
 		SubscriptionCacheEntry: NewSubscriptionCacheEntryClient(cfg),
 		User:                   NewUserClient(cfg),
@@ -412,7 +422,9 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Budget:                 NewBudgetClient(cfg),
 		Certificate:            NewCertificateClient(cfg),
 		Chain:                  NewChainClient(cfg),
+		ClientDevice:           NewClientDeviceClient(cfg),
 		ClientGeoMinute:        NewClientGeoMinuteClient(cfg),
+		ClientLineStat:         NewClientLineStatClient(cfg),
 		Credential:             NewCredentialClient(cfg),
 		EdgeBucketUser:         NewEdgeBucketUserClient(cfg),
 		EdgeCandidate:          NewEdgeCandidateClient(cfg),
@@ -446,10 +458,10 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		RuleTemplate:           NewRuleTemplateClient(cfg),
 		Sample:                 NewSampleClient(cfg),
 		Setting:                NewSettingClient(cfg),
-		SubGrant:               NewSubGrantClient(cfg),
 		SubNode:                NewSubNodeClient(cfg),
 		SubProfile:             NewSubProfileClient(cfg),
 		SubPull:                NewSubPullClient(cfg),
+		SubSnapshot:            NewSubSnapshotClient(cfg),
 		SubSource:              NewSubSourceClient(cfg),
 		SubscriptionCacheEntry: NewSubscriptionCacheEntryClient(cfg),
 		User:                   NewUserClient(cfg),
@@ -488,16 +500,16 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.ClientGeoMinute, c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed,
-		c.EdgeObsRollup, c.EdgePool, c.EdgeProbeSample, c.EdgeScore, c.Exit,
-		c.ExitBinding, c.Gate, c.GateAction, c.GateArchive, c.GateDailyRollup,
-		c.GateEventRecord, c.GateHourlyRollup, c.KV, c.KernelDriver, c.Link, c.Node,
-		c.NodeProbeHistory, c.ObjectHealthHourly, c.Passkey, c.ProxyGroupVersion,
-		c.RateDailyRollup, c.RateHourlyRollup, c.RateSample, c.RecoveryCode,
-		c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting, c.SubGrant,
-		c.SubNode, c.SubProfile, c.SubPull, c.SubSource, c.SubscriptionCacheEntry,
-		c.User, c.WorkerActivity, c.WorkerAttempt, c.WorkerCapability,
-		c.WorkerCommunication, c.WorkerTask,
+		c.ClientDevice, c.ClientGeoMinute, c.ClientLineStat, c.Credential,
+		c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed, c.EdgeObsRollup, c.EdgePool,
+		c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate, c.GateAction,
+		c.GateArchive, c.GateDailyRollup, c.GateEventRecord, c.GateHourlyRollup, c.KV,
+		c.KernelDriver, c.Link, c.Node, c.NodeProbeHistory, c.ObjectHealthHourly,
+		c.Passkey, c.ProxyGroupVersion, c.RateDailyRollup, c.RateHourlyRollup,
+		c.RateSample, c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample,
+		c.Setting, c.SubNode, c.SubProfile, c.SubPull, c.SubSnapshot, c.SubSource,
+		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
+		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Use(hooks...)
 	}
@@ -508,16 +520,16 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.AccessCode, c.AccountPlan, c.Audit, c.Budget, c.Certificate, c.Chain,
-		c.ClientGeoMinute, c.Credential, c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed,
-		c.EdgeObsRollup, c.EdgePool, c.EdgeProbeSample, c.EdgeScore, c.Exit,
-		c.ExitBinding, c.Gate, c.GateAction, c.GateArchive, c.GateDailyRollup,
-		c.GateEventRecord, c.GateHourlyRollup, c.KV, c.KernelDriver, c.Link, c.Node,
-		c.NodeProbeHistory, c.ObjectHealthHourly, c.Passkey, c.ProxyGroupVersion,
-		c.RateDailyRollup, c.RateHourlyRollup, c.RateSample, c.RecoveryCode,
-		c.Resource, c.Route, c.RuleTemplate, c.Sample, c.Setting, c.SubGrant,
-		c.SubNode, c.SubProfile, c.SubPull, c.SubSource, c.SubscriptionCacheEntry,
-		c.User, c.WorkerActivity, c.WorkerAttempt, c.WorkerCapability,
-		c.WorkerCommunication, c.WorkerTask,
+		c.ClientDevice, c.ClientGeoMinute, c.ClientLineStat, c.Credential,
+		c.EdgeBucketUser, c.EdgeCandidate, c.EdgeFeed, c.EdgeObsRollup, c.EdgePool,
+		c.EdgeProbeSample, c.EdgeScore, c.Exit, c.ExitBinding, c.Gate, c.GateAction,
+		c.GateArchive, c.GateDailyRollup, c.GateEventRecord, c.GateHourlyRollup, c.KV,
+		c.KernelDriver, c.Link, c.Node, c.NodeProbeHistory, c.ObjectHealthHourly,
+		c.Passkey, c.ProxyGroupVersion, c.RateDailyRollup, c.RateHourlyRollup,
+		c.RateSample, c.RecoveryCode, c.Resource, c.Route, c.RuleTemplate, c.Sample,
+		c.Setting, c.SubNode, c.SubProfile, c.SubPull, c.SubSnapshot, c.SubSource,
+		c.SubscriptionCacheEntry, c.User, c.WorkerActivity, c.WorkerAttempt,
+		c.WorkerCapability, c.WorkerCommunication, c.WorkerTask,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -538,8 +550,12 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Certificate.mutate(ctx, m)
 	case *ChainMutation:
 		return c.Chain.mutate(ctx, m)
+	case *ClientDeviceMutation:
+		return c.ClientDevice.mutate(ctx, m)
 	case *ClientGeoMinuteMutation:
 		return c.ClientGeoMinute.mutate(ctx, m)
+	case *ClientLineStatMutation:
+		return c.ClientLineStat.mutate(ctx, m)
 	case *CredentialMutation:
 		return c.Credential.mutate(ctx, m)
 	case *EdgeBucketUserMutation:
@@ -606,14 +622,14 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Sample.mutate(ctx, m)
 	case *SettingMutation:
 		return c.Setting.mutate(ctx, m)
-	case *SubGrantMutation:
-		return c.SubGrant.mutate(ctx, m)
 	case *SubNodeMutation:
 		return c.SubNode.mutate(ctx, m)
 	case *SubProfileMutation:
 		return c.SubProfile.mutate(ctx, m)
 	case *SubPullMutation:
 		return c.SubPull.mutate(ctx, m)
+	case *SubSnapshotMutation:
+		return c.SubSnapshot.mutate(ctx, m)
 	case *SubSourceMutation:
 		return c.SubSource.mutate(ctx, m)
 	case *SubscriptionCacheEntryMutation:
@@ -1449,6 +1465,139 @@ func (c *ChainClient) mutate(ctx context.Context, m *ChainMutation) (Value, erro
 	}
 }
 
+// ClientDeviceClient is a client for the ClientDevice schema.
+type ClientDeviceClient struct {
+	config
+}
+
+// NewClientDeviceClient returns a client for the ClientDevice from the given config.
+func NewClientDeviceClient(c config) *ClientDeviceClient {
+	return &ClientDeviceClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `clientdevice.Hooks(f(g(h())))`.
+func (c *ClientDeviceClient) Use(hooks ...Hook) {
+	c.hooks.ClientDevice = append(c.hooks.ClientDevice, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `clientdevice.Intercept(f(g(h())))`.
+func (c *ClientDeviceClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ClientDevice = append(c.inters.ClientDevice, interceptors...)
+}
+
+// Create returns a builder for creating a ClientDevice entity.
+func (c *ClientDeviceClient) Create() *ClientDeviceCreate {
+	mutation := newClientDeviceMutation(c.config, OpCreate)
+	return &ClientDeviceCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ClientDevice entities.
+func (c *ClientDeviceClient) CreateBulk(builders ...*ClientDeviceCreate) *ClientDeviceCreateBulk {
+	return &ClientDeviceCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ClientDeviceClient) MapCreateBulk(slice any, setFunc func(*ClientDeviceCreate, int)) *ClientDeviceCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ClientDeviceCreateBulk{err: fmt.Errorf("calling to ClientDeviceClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ClientDeviceCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ClientDeviceCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ClientDevice.
+func (c *ClientDeviceClient) Update() *ClientDeviceUpdate {
+	mutation := newClientDeviceMutation(c.config, OpUpdate)
+	return &ClientDeviceUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ClientDeviceClient) UpdateOne(_m *ClientDevice) *ClientDeviceUpdateOne {
+	mutation := newClientDeviceMutation(c.config, OpUpdateOne, withClientDevice(_m))
+	return &ClientDeviceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ClientDeviceClient) UpdateOneID(id int) *ClientDeviceUpdateOne {
+	mutation := newClientDeviceMutation(c.config, OpUpdateOne, withClientDeviceID(id))
+	return &ClientDeviceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ClientDevice.
+func (c *ClientDeviceClient) Delete() *ClientDeviceDelete {
+	mutation := newClientDeviceMutation(c.config, OpDelete)
+	return &ClientDeviceDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ClientDeviceClient) DeleteOne(_m *ClientDevice) *ClientDeviceDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ClientDeviceClient) DeleteOneID(id int) *ClientDeviceDeleteOne {
+	builder := c.Delete().Where(clientdevice.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ClientDeviceDeleteOne{builder}
+}
+
+// Query returns a query builder for ClientDevice.
+func (c *ClientDeviceClient) Query() *ClientDeviceQuery {
+	return &ClientDeviceQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeClientDevice},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ClientDevice entity by its id.
+func (c *ClientDeviceClient) Get(ctx context.Context, id int) (*ClientDevice, error) {
+	return c.Query().Where(clientdevice.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ClientDeviceClient) GetX(ctx context.Context, id int) *ClientDevice {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ClientDeviceClient) Hooks() []Hook {
+	return c.hooks.ClientDevice
+}
+
+// Interceptors returns the client interceptors.
+func (c *ClientDeviceClient) Interceptors() []Interceptor {
+	return c.inters.ClientDevice
+}
+
+func (c *ClientDeviceClient) mutate(ctx context.Context, m *ClientDeviceMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ClientDeviceCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ClientDeviceUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ClientDeviceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ClientDeviceDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ClientDevice mutation op: %q", m.Op())
+	}
+}
+
 // ClientGeoMinuteClient is a client for the ClientGeoMinute schema.
 type ClientGeoMinuteClient struct {
 	config
@@ -1579,6 +1728,139 @@ func (c *ClientGeoMinuteClient) mutate(ctx context.Context, m *ClientGeoMinuteMu
 		return (&ClientGeoMinuteDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown ClientGeoMinute mutation op: %q", m.Op())
+	}
+}
+
+// ClientLineStatClient is a client for the ClientLineStat schema.
+type ClientLineStatClient struct {
+	config
+}
+
+// NewClientLineStatClient returns a client for the ClientLineStat from the given config.
+func NewClientLineStatClient(c config) *ClientLineStatClient {
+	return &ClientLineStatClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `clientlinestat.Hooks(f(g(h())))`.
+func (c *ClientLineStatClient) Use(hooks ...Hook) {
+	c.hooks.ClientLineStat = append(c.hooks.ClientLineStat, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `clientlinestat.Intercept(f(g(h())))`.
+func (c *ClientLineStatClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ClientLineStat = append(c.inters.ClientLineStat, interceptors...)
+}
+
+// Create returns a builder for creating a ClientLineStat entity.
+func (c *ClientLineStatClient) Create() *ClientLineStatCreate {
+	mutation := newClientLineStatMutation(c.config, OpCreate)
+	return &ClientLineStatCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ClientLineStat entities.
+func (c *ClientLineStatClient) CreateBulk(builders ...*ClientLineStatCreate) *ClientLineStatCreateBulk {
+	return &ClientLineStatCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ClientLineStatClient) MapCreateBulk(slice any, setFunc func(*ClientLineStatCreate, int)) *ClientLineStatCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ClientLineStatCreateBulk{err: fmt.Errorf("calling to ClientLineStatClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ClientLineStatCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ClientLineStatCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ClientLineStat.
+func (c *ClientLineStatClient) Update() *ClientLineStatUpdate {
+	mutation := newClientLineStatMutation(c.config, OpUpdate)
+	return &ClientLineStatUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ClientLineStatClient) UpdateOne(_m *ClientLineStat) *ClientLineStatUpdateOne {
+	mutation := newClientLineStatMutation(c.config, OpUpdateOne, withClientLineStat(_m))
+	return &ClientLineStatUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ClientLineStatClient) UpdateOneID(id int) *ClientLineStatUpdateOne {
+	mutation := newClientLineStatMutation(c.config, OpUpdateOne, withClientLineStatID(id))
+	return &ClientLineStatUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ClientLineStat.
+func (c *ClientLineStatClient) Delete() *ClientLineStatDelete {
+	mutation := newClientLineStatMutation(c.config, OpDelete)
+	return &ClientLineStatDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ClientLineStatClient) DeleteOne(_m *ClientLineStat) *ClientLineStatDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ClientLineStatClient) DeleteOneID(id int) *ClientLineStatDeleteOne {
+	builder := c.Delete().Where(clientlinestat.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ClientLineStatDeleteOne{builder}
+}
+
+// Query returns a query builder for ClientLineStat.
+func (c *ClientLineStatClient) Query() *ClientLineStatQuery {
+	return &ClientLineStatQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeClientLineStat},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ClientLineStat entity by its id.
+func (c *ClientLineStatClient) Get(ctx context.Context, id int) (*ClientLineStat, error) {
+	return c.Query().Where(clientlinestat.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ClientLineStatClient) GetX(ctx context.Context, id int) *ClientLineStat {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ClientLineStatClient) Hooks() []Hook {
+	return c.hooks.ClientLineStat
+}
+
+// Interceptors returns the client interceptors.
+func (c *ClientLineStatClient) Interceptors() []Interceptor {
+	return c.inters.ClientLineStat
+}
+
+func (c *ClientLineStatClient) mutate(ctx context.Context, m *ClientLineStatMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ClientLineStatCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ClientLineStatUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ClientLineStatUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ClientLineStatDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ClientLineStat mutation op: %q", m.Op())
 	}
 }
 
@@ -6083,139 +6365,6 @@ func (c *SettingClient) mutate(ctx context.Context, m *SettingMutation) (Value, 
 	}
 }
 
-// SubGrantClient is a client for the SubGrant schema.
-type SubGrantClient struct {
-	config
-}
-
-// NewSubGrantClient returns a client for the SubGrant from the given config.
-func NewSubGrantClient(c config) *SubGrantClient {
-	return &SubGrantClient{config: c}
-}
-
-// Use adds a list of mutation hooks to the hooks stack.
-// A call to `Use(f, g, h)` equals to `subgrant.Hooks(f(g(h())))`.
-func (c *SubGrantClient) Use(hooks ...Hook) {
-	c.hooks.SubGrant = append(c.hooks.SubGrant, hooks...)
-}
-
-// Intercept adds a list of query interceptors to the interceptors stack.
-// A call to `Intercept(f, g, h)` equals to `subgrant.Intercept(f(g(h())))`.
-func (c *SubGrantClient) Intercept(interceptors ...Interceptor) {
-	c.inters.SubGrant = append(c.inters.SubGrant, interceptors...)
-}
-
-// Create returns a builder for creating a SubGrant entity.
-func (c *SubGrantClient) Create() *SubGrantCreate {
-	mutation := newSubGrantMutation(c.config, OpCreate)
-	return &SubGrantCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// CreateBulk returns a builder for creating a bulk of SubGrant entities.
-func (c *SubGrantClient) CreateBulk(builders ...*SubGrantCreate) *SubGrantCreateBulk {
-	return &SubGrantCreateBulk{config: c.config, builders: builders}
-}
-
-// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
-// a builder and applies setFunc on it.
-func (c *SubGrantClient) MapCreateBulk(slice any, setFunc func(*SubGrantCreate, int)) *SubGrantCreateBulk {
-	rv := reflect.ValueOf(slice)
-	if rv.Kind() != reflect.Slice {
-		return &SubGrantCreateBulk{err: fmt.Errorf("calling to SubGrantClient.MapCreateBulk with wrong type %T, need slice", slice)}
-	}
-	builders := make([]*SubGrantCreate, rv.Len())
-	for i := 0; i < rv.Len(); i++ {
-		builders[i] = c.Create()
-		setFunc(builders[i], i)
-	}
-	return &SubGrantCreateBulk{config: c.config, builders: builders}
-}
-
-// Update returns an update builder for SubGrant.
-func (c *SubGrantClient) Update() *SubGrantUpdate {
-	mutation := newSubGrantMutation(c.config, OpUpdate)
-	return &SubGrantUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// UpdateOne returns an update builder for the given entity.
-func (c *SubGrantClient) UpdateOne(_m *SubGrant) *SubGrantUpdateOne {
-	mutation := newSubGrantMutation(c.config, OpUpdateOne, withSubGrant(_m))
-	return &SubGrantUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// UpdateOneID returns an update builder for the given id.
-func (c *SubGrantClient) UpdateOneID(id int) *SubGrantUpdateOne {
-	mutation := newSubGrantMutation(c.config, OpUpdateOne, withSubGrantID(id))
-	return &SubGrantUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// Delete returns a delete builder for SubGrant.
-func (c *SubGrantClient) Delete() *SubGrantDelete {
-	mutation := newSubGrantMutation(c.config, OpDelete)
-	return &SubGrantDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// DeleteOne returns a builder for deleting the given entity.
-func (c *SubGrantClient) DeleteOne(_m *SubGrant) *SubGrantDeleteOne {
-	return c.DeleteOneID(_m.ID)
-}
-
-// DeleteOneID returns a builder for deleting the given entity by its id.
-func (c *SubGrantClient) DeleteOneID(id int) *SubGrantDeleteOne {
-	builder := c.Delete().Where(subgrant.ID(id))
-	builder.mutation.id = &id
-	builder.mutation.op = OpDeleteOne
-	return &SubGrantDeleteOne{builder}
-}
-
-// Query returns a query builder for SubGrant.
-func (c *SubGrantClient) Query() *SubGrantQuery {
-	return &SubGrantQuery{
-		config: c.config,
-		ctx:    &QueryContext{Type: TypeSubGrant},
-		inters: c.Interceptors(),
-	}
-}
-
-// Get returns a SubGrant entity by its id.
-func (c *SubGrantClient) Get(ctx context.Context, id int) (*SubGrant, error) {
-	return c.Query().Where(subgrant.ID(id)).Only(ctx)
-}
-
-// GetX is like Get, but panics if an error occurs.
-func (c *SubGrantClient) GetX(ctx context.Context, id int) *SubGrant {
-	obj, err := c.Get(ctx, id)
-	if err != nil {
-		panic(err)
-	}
-	return obj
-}
-
-// Hooks returns the client hooks.
-func (c *SubGrantClient) Hooks() []Hook {
-	return c.hooks.SubGrant
-}
-
-// Interceptors returns the client interceptors.
-func (c *SubGrantClient) Interceptors() []Interceptor {
-	return c.inters.SubGrant
-}
-
-func (c *SubGrantClient) mutate(ctx context.Context, m *SubGrantMutation) (Value, error) {
-	switch m.Op() {
-	case OpCreate:
-		return (&SubGrantCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
-	case OpUpdate:
-		return (&SubGrantUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
-	case OpUpdateOne:
-		return (&SubGrantUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
-	case OpDelete, OpDeleteOne:
-		return (&SubGrantDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
-	default:
-		return nil, fmt.Errorf("ent: unknown SubGrant mutation op: %q", m.Op())
-	}
-}
-
 // SubNodeClient is a client for the SubNode schema.
 type SubNodeClient struct {
 	config
@@ -6612,6 +6761,139 @@ func (c *SubPullClient) mutate(ctx context.Context, m *SubPullMutation) (Value, 
 		return (&SubPullDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown SubPull mutation op: %q", m.Op())
+	}
+}
+
+// SubSnapshotClient is a client for the SubSnapshot schema.
+type SubSnapshotClient struct {
+	config
+}
+
+// NewSubSnapshotClient returns a client for the SubSnapshot from the given config.
+func NewSubSnapshotClient(c config) *SubSnapshotClient {
+	return &SubSnapshotClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `subsnapshot.Hooks(f(g(h())))`.
+func (c *SubSnapshotClient) Use(hooks ...Hook) {
+	c.hooks.SubSnapshot = append(c.hooks.SubSnapshot, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `subsnapshot.Intercept(f(g(h())))`.
+func (c *SubSnapshotClient) Intercept(interceptors ...Interceptor) {
+	c.inters.SubSnapshot = append(c.inters.SubSnapshot, interceptors...)
+}
+
+// Create returns a builder for creating a SubSnapshot entity.
+func (c *SubSnapshotClient) Create() *SubSnapshotCreate {
+	mutation := newSubSnapshotMutation(c.config, OpCreate)
+	return &SubSnapshotCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of SubSnapshot entities.
+func (c *SubSnapshotClient) CreateBulk(builders ...*SubSnapshotCreate) *SubSnapshotCreateBulk {
+	return &SubSnapshotCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *SubSnapshotClient) MapCreateBulk(slice any, setFunc func(*SubSnapshotCreate, int)) *SubSnapshotCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &SubSnapshotCreateBulk{err: fmt.Errorf("calling to SubSnapshotClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*SubSnapshotCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &SubSnapshotCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for SubSnapshot.
+func (c *SubSnapshotClient) Update() *SubSnapshotUpdate {
+	mutation := newSubSnapshotMutation(c.config, OpUpdate)
+	return &SubSnapshotUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *SubSnapshotClient) UpdateOne(_m *SubSnapshot) *SubSnapshotUpdateOne {
+	mutation := newSubSnapshotMutation(c.config, OpUpdateOne, withSubSnapshot(_m))
+	return &SubSnapshotUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *SubSnapshotClient) UpdateOneID(id int) *SubSnapshotUpdateOne {
+	mutation := newSubSnapshotMutation(c.config, OpUpdateOne, withSubSnapshotID(id))
+	return &SubSnapshotUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for SubSnapshot.
+func (c *SubSnapshotClient) Delete() *SubSnapshotDelete {
+	mutation := newSubSnapshotMutation(c.config, OpDelete)
+	return &SubSnapshotDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *SubSnapshotClient) DeleteOne(_m *SubSnapshot) *SubSnapshotDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *SubSnapshotClient) DeleteOneID(id int) *SubSnapshotDeleteOne {
+	builder := c.Delete().Where(subsnapshot.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &SubSnapshotDeleteOne{builder}
+}
+
+// Query returns a query builder for SubSnapshot.
+func (c *SubSnapshotClient) Query() *SubSnapshotQuery {
+	return &SubSnapshotQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeSubSnapshot},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a SubSnapshot entity by its id.
+func (c *SubSnapshotClient) Get(ctx context.Context, id int) (*SubSnapshot, error) {
+	return c.Query().Where(subsnapshot.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *SubSnapshotClient) GetX(ctx context.Context, id int) *SubSnapshot {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *SubSnapshotClient) Hooks() []Hook {
+	return c.hooks.SubSnapshot
+}
+
+// Interceptors returns the client interceptors.
+func (c *SubSnapshotClient) Interceptors() []Interceptor {
+	return c.inters.SubSnapshot
+}
+
+func (c *SubSnapshotClient) mutate(ctx context.Context, m *SubSnapshotMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&SubSnapshotCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&SubSnapshotUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&SubSnapshotUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&SubSnapshotDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown SubSnapshot mutation op: %q", m.Op())
 	}
 }
 
@@ -7682,26 +7964,28 @@ func (c *WorkerTaskClient) mutate(ctx context.Context, m *WorkerTaskMutation) (V
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, ClientGeoMinute,
-		Credential, EdgeBucketUser, EdgeCandidate, EdgeFeed, EdgeObsRollup, EdgePool,
-		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, GateArchive,
-		GateDailyRollup, GateEventRecord, GateHourlyRollup, KV, KernelDriver, Link,
-		Node, NodeProbeHistory, ObjectHealthHourly, Passkey, ProxyGroupVersion,
-		RateDailyRollup, RateHourlyRollup, RateSample, RecoveryCode, Resource, Route,
-		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
-		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
-		WorkerCapability, WorkerCommunication, WorkerTask []ent.Hook
+		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, ClientDevice,
+		ClientGeoMinute, ClientLineStat, Credential, EdgeBucketUser, EdgeCandidate,
+		EdgeFeed, EdgeObsRollup, EdgePool, EdgeProbeSample, EdgeScore, Exit,
+		ExitBinding, Gate, GateAction, GateArchive, GateDailyRollup, GateEventRecord,
+		GateHourlyRollup, KV, KernelDriver, Link, Node, NodeProbeHistory,
+		ObjectHealthHourly, Passkey, ProxyGroupVersion, RateDailyRollup,
+		RateHourlyRollup, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
+		Sample, Setting, SubNode, SubProfile, SubPull, SubSnapshot, SubSource,
+		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
+		WorkerCommunication, WorkerTask []ent.Hook
 	}
 	inters struct {
-		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, ClientGeoMinute,
-		Credential, EdgeBucketUser, EdgeCandidate, EdgeFeed, EdgeObsRollup, EdgePool,
-		EdgeProbeSample, EdgeScore, Exit, ExitBinding, Gate, GateAction, GateArchive,
-		GateDailyRollup, GateEventRecord, GateHourlyRollup, KV, KernelDriver, Link,
-		Node, NodeProbeHistory, ObjectHealthHourly, Passkey, ProxyGroupVersion,
-		RateDailyRollup, RateHourlyRollup, RateSample, RecoveryCode, Resource, Route,
-		RuleTemplate, Sample, Setting, SubGrant, SubNode, SubProfile, SubPull,
-		SubSource, SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt,
-		WorkerCapability, WorkerCommunication, WorkerTask []ent.Interceptor
+		AccessCode, AccountPlan, Audit, Budget, Certificate, Chain, ClientDevice,
+		ClientGeoMinute, ClientLineStat, Credential, EdgeBucketUser, EdgeCandidate,
+		EdgeFeed, EdgeObsRollup, EdgePool, EdgeProbeSample, EdgeScore, Exit,
+		ExitBinding, Gate, GateAction, GateArchive, GateDailyRollup, GateEventRecord,
+		GateHourlyRollup, KV, KernelDriver, Link, Node, NodeProbeHistory,
+		ObjectHealthHourly, Passkey, ProxyGroupVersion, RateDailyRollup,
+		RateHourlyRollup, RateSample, RecoveryCode, Resource, Route, RuleTemplate,
+		Sample, Setting, SubNode, SubProfile, SubPull, SubSnapshot, SubSource,
+		SubscriptionCacheEntry, User, WorkerActivity, WorkerAttempt, WorkerCapability,
+		WorkerCommunication, WorkerTask []ent.Interceptor
 	}
 )
 

@@ -3,7 +3,6 @@ package center
 import (
 	"context"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -23,7 +22,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/predicate"
-	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -36,30 +34,6 @@ import (
 // 证书已过期或状态不明的节点不写进订阅；手动上传保留为高级选项。
 
 const nodeCertSettingKey = "node-certs"
-
-// NodeCertSettings 是节点证书设置。account_key 是加密保存的 ACME 账户私钥，不返回给页面。
-type NodeCertSettings struct {
-	EdgeDomain string `json:"edge_domain"`
-	Email      string `json:"email"`
-	Staging    bool   `json:"staging"`
-	AccountKey string `json:"account_key,omitempty"`
-}
-
-func (s *Server) nodeCertSettings(ctx context.Context) NodeCertSettings {
-	var v NodeCertSettings
-	if row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(nodeCertSettingKey)).Only(ctx); err == nil {
-		b, _ := json.Marshal(row.Value)
-		_ = json.Unmarshal(b, &v)
-	}
-	return v
-}
-
-func (s *Server) saveNodeCertSettings(ctx context.Context, v NodeCertSettings) error {
-	b, _ := json.Marshal(v)
-	var m map[string]any
-	_ = json.Unmarshal(b, &m)
-	return s.Store.Ent.Setting.Create().SetKey(nodeCertSettingKey).SetValue(m).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
-}
 
 // SetACMEDirectoryForTest 把签发地址换成隔离测试 CA，并返回恢复函数。生产路径不调用。
 func (s *Server) SetACMEDirectoryForTest(fn func(NodeCertSettings) string) func() {
@@ -78,7 +52,10 @@ func (s *Server) SetACMEDirectoryForTest(fn func(NodeCertSettings) string) func(
 
 // acmeClient 取得 ACME 客户端；账户私钥第一次使用时生成并加密保存。
 func (s *Server) acmeClient(ctx context.Context) (*acme.Client, error) {
-	v := s.nodeCertSettings(ctx)
+	v, err := s.nodeCertSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var key = v.AccountKey
 	if key != "" {
 		plain, err := s.reveal(key)
@@ -171,7 +148,11 @@ func (s *Server) nodeCertRoutes(admin *gin.RouterGroup) {
 }
 
 func (s *Server) getNodeCertSettings(c *gin.Context) {
-	v := s.nodeCertSettings(c.Request.Context())
+	v, err := s.nodeCertSettings(c.Request.Context())
+	if err != nil {
+		respondNodeCertSettingsError(c, err)
+		return
+	}
 	c.JSON(200, gin.H{"edge_domain": v.EdgeDomain, "email": v.Email, "staging": v.Staging, "center_origin": s.centerOrigin(c.Request.Context())})
 }
 
@@ -222,7 +203,11 @@ func (s *Server) putNodeCertSettings(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	v := s.nodeCertSettings(ctx)
+	v, err := s.nodeCertSettings(ctx)
+	if err != nil {
+		respondNodeCertSettingsError(c, err)
+		return
+	}
 	if v.Staging != req.Staging {
 		v.AccountKey = "" // 换 ACME 服务时换账户
 	}
@@ -623,7 +608,9 @@ func (s *Server) certBlocker(ctx context.Context, g *ent.Gate) string {
 			return ""
 		}
 	}
-	if s.nodeCertSettings(ctx).EdgeDomain != "" {
+	if v, err := s.nodeCertSettings(ctx); err != nil {
+		return nodeCertSettingsReason(ctx, err)
+	} else if v.EdgeDomain != "" {
 		return ""
 	}
 	if c, _ := s.cfCertForGate(ctx, g.ID); c != nil {
@@ -698,7 +685,10 @@ func (s *Server) issueIPCert(ctx context.Context, g *ent.Gate, ip string) (strin
 
 // edgeCert 返回全项目共用的节点证书域名证书；没有时由中心经本机反代完成 HTTP 验证签发。
 func (s *Server) edgeCert(ctx context.Context) (*ent.Certificate, error) {
-	v := s.nodeCertSettings(ctx)
+	v, err := s.nodeCertSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if v.EdgeDomain == "" {
 		return nil, errors.New("没有设置节点证书域名")
 	}
@@ -755,7 +745,10 @@ func (s *Server) trustedCert(ctx context.Context, g *ent.Gate) (*ent.Certificate
 	if c != nil {
 		return c, ""
 	}
-	if s.nodeCertSettings(ctx).EdgeDomain != "" {
+	certSettings, certSetErr := s.nodeCertSettings(ctx)
+	if certSetErr != nil {
+		why = append(why, nodeCertSettingsReason(ctx, certSetErr))
+	} else if certSettings.EdgeDomain != "" {
 		e, err := s.edgeCert(ctx)
 		if err == nil {
 			return e, ""

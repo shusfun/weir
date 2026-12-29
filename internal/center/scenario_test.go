@@ -318,11 +318,11 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 	if adv.RecommendedPlan.AIExitID == nil || *adv.RecommendedPlan.AIExitID != f.exitX.ID {
 		t.Fatalf("recommended ai_exit_id = %v, want %d", adv.RecommendedPlan.AIExitID, f.exitX.ID)
 	}
-	if slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, f.gateA.ID) || slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, f.gateC.ID) {
-		t.Fatalf("ai_entry_gate_ids must exclude A and C: %+v", adv.RecommendedPlan.AIEntryGateIDs)
+	if len(adv.RecommendedPlan.AIEntryGateIDs) == 0 || adv.RecommendedPlan.AIEntryGateIDs[0] != f.gateB.ID {
+		t.Fatalf("ai_entry_gate_ids should rank normal gate B first: %+v", adv.RecommendedPlan.AIEntryGateIDs)
 	}
-	if !slices.Contains(adv.RecommendedPlan.ExcludedGateIDs, f.gateC.ID) {
-		t.Fatalf("excluded_gate_ids missing C: %+v", adv.RecommendedPlan.ExcludedGateIDs)
+	if slices.Contains(adv.RecommendedPlan.ExcludedGateIDs, f.gateC.ID) || slices.Contains(adv.RecommendedPlan.ExcludedGateIDs, f.gateA.ID) {
+		t.Fatalf("tier-2 gates A/C must not be in excluded_gate_ids: %+v", adv.RecommendedPlan.ExcludedGateIDs)
 	}
 	if !strings.Contains(strings.Join(adv.RecommendedPlan.SummaryLines, "\n"), "限速") {
 		t.Fatalf("summary_lines missing 限速 reason: %+v", adv.RecommendedPlan.SummaryLines)
@@ -336,11 +336,8 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		wantCode string
 	}{
 		{"exit_2_hops", map[string]any{"ai_exit_id": f.exitZ.ID, "ai_entry_gate_ids": []int{f.gateB.ID}}, "scenario_invalid"},
-		{"entry_rate_limited_C", map[string]any{"ai_exit_id": f.exitX.ID, "ai_entry_gate_ids": []int{f.gateC.ID}}, "scenario_invalid"},
-		{"entry_colocated_A", map[string]any{"ai_exit_id": f.exitX.ID, "ai_entry_gate_ids": []int{f.gateA.ID}}, "scenario_invalid"},
 		{"exit_purity_high_Y", map[string]any{"ai_exit_id": f.exitY.ID, "ai_entry_gate_ids": []int{f.gateB.ID}}, "scenario_invalid"},
 		{"missing_ai_node_D", map[string]any{"ai_exit_id": f.exitX.ID, "ai_entry_gate_ids": []int{f.gateD.ID}}, "scenario_missing_ai_node"},
-		{"daily_colocated_A", map[string]any{"ai_exit_id": f.exitX.ID, "ai_entry_gate_ids": []int{f.gateB.ID}, "daily_gate_ids": []int{f.gateA.ID}}, "scenario_invalid"},
 	}
 	for _, tc := range negCases {
 		res := mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", tc.req, 422)
@@ -379,7 +376,7 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 	if applyRes["ok"] != true {
 		t.Fatalf("apply ok = %v", applyRes["ok"])
 	}
-	pol := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	pol := mustLoadPolicy(t, f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
 	var aiGrp *contracts.ProxyGroup
 	for i := range pol.Groups {
 		if pol.Groups[i].Name == contracts.ScenarioAIGroupName {
@@ -421,7 +418,7 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 	}
 	groupCount := len(pol.Groups)
 	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", applyBody, 200)
-	pol2 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	pol2 := mustLoadPolicy(t, f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
 	if len(pol2.Groups) != groupCount {
 		t.Fatalf("apply not idempotent: groups before=%d after=%d", groupCount, len(pol2.Groups))
 	}
@@ -431,13 +428,13 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 
 	// IncludeCloudflareChallenge=false 应删除指向 AI 组的 challenges.cloudflare.com，同时保留降级域名清理。
 	u := f.s.Store.Ent.User.GetX(ctx, f.adminU.ID)
-	seeded := loadPolicy(u)
+	seeded := mustLoadPolicy(t, u)
 	seeded.Custom.Entries = append(seeded.Custom.Entries, contracts.CustomEntry{
 		ID: randomHex(12), Kind: "domain_suffix", Value: "www.googleapis.com", Target: aiTarget, Enabled: true,
 	}, contracts.CustomEntry{
 		ID: randomHex(12), Kind: "domain_suffix", Value: "ssl.gstatic.com", Target: aiTarget, Enabled: true,
 	})
-	u.Update().SetProxyPolicy(policyMap(seeded)).ExecX(ctx)
+	u.Update().SetProxyPolicy(mustPolicyMap(t, seeded)).ExecX(ctx)
 	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
 		"ai_exit_id":                   f.exitX.ID,
 		"ai_entry_gate_ids":            []int{f.gateB.ID},
@@ -446,7 +443,7 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		"direct_bypass":                true,
 		"include_cloudflare_challenge": false,
 	}, 200)
-	pol3 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	pol3 := mustLoadPolicy(t, f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
 	for _, g := range pol3.Groups {
 		if g.Name == "高速直连" {
 			t.Fatalf("daily static group must not be created: %+v", g)
@@ -467,7 +464,7 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 		"ai_entry_gate_ids": []int{f.gateB.ID},
 		"daily_gate_ids":    []int{f.gateB.ID},
 	}, 200)
-	pol4 := loadPolicy(f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
+	pol4 := mustLoadPolicy(t, f.s.Store.Ent.User.GetX(ctx, f.adminU.ID))
 	hasCF = false
 	for _, e := range pol4.Custom.Entries {
 		if e.Value == "challenges.cloudflare.com" && e.Target == aiTarget && e.Enabled {
@@ -555,8 +552,8 @@ func TestScenarioAIEntryXrayOnlyAndSlowRTT(t *testing.T) {
 	if !slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateFast.ID) {
 		t.Fatalf("expected gateFast (%d) in AIEntryGateIDs, got %v", gateFast.ID, adv.RecommendedPlan.AIEntryGateIDs)
 	}
-	if slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateSlow.ID) {
-		t.Fatalf("slow 585ms gate (%d) must not be in AIEntryGateIDs: %v", gateSlow.ID, adv.RecommendedPlan.AIEntryGateIDs)
+	if !slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateSlow.ID) || adv.RecommendedPlan.AIEntryGateIDs[0] != gateFast.ID {
+		t.Fatalf("slow 585ms gate (%d) should stay in AIEntryGateIDs ranked after gateFast (%d): %v", gateSlow.ID, gateFast.ID, adv.RecommendedPlan.AIEntryGateIDs)
 	}
 	if slices.Contains(adv.RecommendedPlan.AIEntryGateIDs, gateXrayOnly.ID) {
 		t.Fatalf("xray-only gate (%d) must not be in AIEntryGateIDs: %v", gateXrayOnly.ID, adv.RecommendedPlan.AIEntryGateIDs)
@@ -584,15 +581,11 @@ func TestScenarioAIEntryXrayOnlyAndSlowRTT(t *testing.T) {
 		t.Fatalf("xray-only detail missing sing-box: %q", detail)
 	}
 
-	// 3. 落库：585ms 慢入口 -> 422。
-	resSlow := mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
+	// 3. 落库：585ms 慢入口不再硬剔除，允许保留（200）。
+	mustJSON(t, f.admin, "POST", "/api/v1/admin/scenario/apply", map[string]any{
 		"ai_exit_id":        f.exitX.ID,
 		"ai_entry_gate_ids": []int{gateSlow.ID},
-	}, 422)
-	errSlow, _ := resSlow["error"].(map[string]any)
-	if detail, _ := errSlow["detail"].(string); !strings.Contains(detail, "585") {
-		t.Fatalf("slow RTT detail = %v, expected latency reason mentioning 585", resSlow)
-	}
+	}, 200)
 }
 
 func TestAIRouteFindings(t *testing.T) {
@@ -609,7 +602,7 @@ func TestAIRouteFindings(t *testing.T) {
 
 	// 改为旧版静态成员组并加入 2 跳节点 nodeBZ，把 X 设 3 天后到期，缓存 self.example.com -> gateB.PublicHost IP。
 	u := f.s.Store.Ent.User.GetX(ctx, f.adminU.ID)
-	pol := loadPolicy(u)
+	pol := mustLoadPolicy(t, u)
 	for i := range pol.Groups {
 		if pol.Groups[i].Name == contracts.ScenarioAIGroupName {
 			pol.Groups[i].Kind = "select"
@@ -617,7 +610,7 @@ func TestAIRouteFindings(t *testing.T) {
 			pol.Groups[i].Members = []string{"node:" + itoa(f.nodeBX.ID), "node:" + itoa(f.nodeBZ.ID)}
 		}
 	}
-	u.Update().SetProxyPolicy(policyMap(pol)).ExecX(ctx)
+	u.Update().SetProxyPolicy(mustPolicyMap(t, pol)).ExecX(ctx)
 	f.exitX.Update().SetExpiresAt(time.Now().UTC().Add(3 * 24 * time.Hour)).ExecX(ctx)
 	f.s.resolveCache.put("self.example.com", f.gateB.PublicHost, time.Now())
 

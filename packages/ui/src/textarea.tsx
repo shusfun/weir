@@ -8,7 +8,12 @@ function Textarea({ className, mono = false, ...props }: ComponentProps<"textare
   return (
     <textarea
       data-slot="textarea"
-      className={cn(fieldClass, "field-sizing-content min-h-22 py-2", mono && "font-mono text-meta whitespace-pre", className)}
+      className={cn(
+        fieldClass,
+        "field-sizing-content min-h-22 py-2 disabled:resize-none",
+        mono && "font-mono text-meta whitespace-pre",
+        className,
+      )}
       {...props}
     />
   );

@@ -60,19 +60,29 @@ func TestSourceStableSelectionAndLegacyBinding(t *testing.T) {
 	eid := int(v["id"].(float64))
 	e := s.Store.Ent.Exit.GetX(ctx, eid)
 	id := subscription.InventoryIdentity(raw)
-	if specOf(e.Source).Identity != id {
+	sp, err := specOf(e.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp.Identity != id {
 		t.Fatal("identity not persisted")
 	}
 	cache.Store(ctx, src.ID, []string{strings.Replace(raw, "#same", "#new-name", 1)})
-	if err := s.refreshSourceExit(ctx, exitOwner(eid), int(g.id), specOf(e.Source), false, false); err != nil {
+	if err := s.refreshSourceExit(ctx, exitOwner(eid), int(g.id), sp, false, false); err != nil {
 		t.Fatal("rename broke selection", err)
 	}
-	prev, _ := s.loadExit(ctx, sourceExitGateOwner(exitOwner(eid), int(g.id)))
+	prev, _, err := s.loadExit(ctx, sourceExitGateOwner(exitOwner(eid), int(g.id)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cache.Store(ctx, src.ID, []string{strings.Replace(raw, "original", "substitute", 1)})
-	if err := s.refreshSourceExit(ctx, exitOwner(eid), int(g.id), specOf(e.Source), false, false); err == nil {
+	if err := s.refreshSourceExit(ctx, exitOwner(eid), int(g.id), sp, false, false); err == nil {
 		t.Fatal("replaced by same-name connection")
 	}
-	after, _ := s.loadExit(ctx, sourceExitGateOwner(exitOwner(eid), int(g.id)))
+	after, _, err := s.loadExit(ctx, sourceExitGateOwner(exitOwner(eid), int(g.id)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, _ := json.Marshal(prev)
 	b, _ := json.Marshal(after)
 	if string(a) != string(b) {
@@ -85,7 +95,11 @@ func TestSourceStableSelectionAndLegacyBinding(t *testing.T) {
 	// Resolving a legacy selection must not mutate the desired configuration.
 	cache.Store(ctx, src.ID, []string{raw})
 	legacy := sourceSpec{SourceID: src.ID, Mode: "node", Match: "same"}
-	s.Store.Ent.Exit.UpdateOneID(eid).SetSource(legacy.toMap()).ExecX(ctx)
+	legacyMap, err := legacy.toMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Store.Ent.Exit.UpdateOneID(eid).SetSource(legacyMap).ExecX(ctx)
 	o, _, _ := parseExitLink(raw)
 	buf, _ := json.Marshal(storedExit{Outbound: o, Names: []string{"same"}, At: time.Now().UTC()})
 	if err := s.Store.KV.Set(ctx, sourceExitKey(sourceExitGateOwner(exitOwner(eid), int(g.id))), string(buf), 0); err != nil {
@@ -94,7 +108,11 @@ func TestSourceStableSelectionAndLegacyBinding(t *testing.T) {
 	if err := s.refreshSourceExit(ctx, exitOwner(eid), int(g.id), legacy, false, false); err != nil {
 		t.Fatal("legacy binding failed", err)
 	}
-	if got := specOf(s.Store.Ent.Exit.GetX(ctx, eid).Source).Identity; got != "" {
+	afterSpec, err := specOf(s.Store.Ent.Exit.GetX(ctx, eid).Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := afterSpec.Identity; got != "" {
 		t.Fatal("legacy resolution mutated desired configuration", got)
 	}
 }

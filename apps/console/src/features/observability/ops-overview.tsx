@@ -3,15 +3,20 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, Card, DotRing, FlowBoard, InsetRow, InsetRows, SectionHeader, Segmented, useToast } from "@weir/ui";
-import { api, translateErrorCode } from "../../api";
+import { Badge, Button, Card, CardContent, CopyButton, DotRing, FlowBoard, InsetRow, InsetRows, PageState, SectionHeader, Segmented, useToast } from "@weir/ui";
+import { ApiError, api, translateErrorCode } from "../../api";
 import { useLiveRefetch, useQuery } from "../../lib/query";
 import { State } from "../../components/feedback";
 import type { Gate } from "../../lib/core";
 import { date } from "../../lib/models";
-import { confidenceText, decideDraft, draftOriginLabel, isInteractiveDraftOrigin, reopenDrafts, resolveDraftOrigin, useDrafts, type Draft } from "../../components/draft-confirm";
+import {
+  OpsRecordsCorruptNotice,
+  fetchOpsRecords,
+  formatOpsOrigin,
+  type OpsRecord,
+} from "../ai/ops-records";
+import { DraftsUnreadableNotice, confidenceText, decideDraft, draftOriginLabel, isInteractiveDraftOrigin, reopenDrafts, resolveDraftOrigin, useDrafts, type Draft } from "../../components/draft-confirm";
 
-type OpsRecord = { id: string; gate: string; origin: string; status: string; reason?: string; confidence?: number; draft_id?: string; trace_id: string; created_at: string; detail: string };
 type Observation = { id: string; point: string; resource: string; created_at: string; verdict?: { outcome: string; confidence: number; code?: string }; external_data_not_instructions: { text: string } };
 type Column = "pending" | "blocked" | "applied";
 
@@ -25,7 +30,6 @@ export const observationPointLabels: Record<string, string> = {
   "kernel.release": "内核更新说明",
   "content.spam": "内容审核",
 };
-const opsOriginLabel: Record<string, string> = { "gate.offline": "VPS 离线", "kernel.crash": "内核异常退出", "node.test": "节点实测失败", "host.health": "主机体检异常" };
 
 export function useObserveGates(enabled = true) {
   const refetchInterval = useLiveRefetch(30_000, 120_000);
@@ -50,6 +54,13 @@ export function SetRow({ title, description, end, id }: { title: ReactNode; desc
 }
 
 const shortTime = (v?: string) => (v ? new Date(v).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : "未知");
+const isForbiddenError = (err: unknown) => err instanceof ApiError && err.status === 403;
+const shortDraftTrace = (traceId?: string | null) => {
+  const raw = (traceId ?? "").trim();
+  if (!raw) return "";
+  const body = raw.replace(/^trace[-_:]/i, "");
+  return (body || raw).slice(0, 8);
+};
 
 function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gateName?: string }) {
   const client = useQueryClient();
@@ -71,12 +82,28 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
   const step = d.steps?.[0];
   const origin = resolveDraftOrigin(d);
   const showLayaStages = !isInteractiveDraftOrigin(origin);
+  const rawTraceId = (d.trace_id || record?.trace_id || "").trim();
+  const traceShort = shortDraftTrace(rawTraceId);
   return (
     <Card className="weir-draft-card">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-[family-name:var(--weir-mono)] text-meta text-[var(--weir-ink-3)]">
-            {record?.gate ?? gateName ?? "未知 VPS"} · {shortTime(d.created_at)} · trace {(d.trace_id || record?.trace_id || "未知").slice(0, 4)}…{(d.trace_id || record?.trace_id || "").slice(-4)}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-[family-name:var(--weir-mono)] text-meta text-[var(--weir-ink-3)]">
+            <span>{record?.gate ?? gateName ?? "未知 VPS"}</span>
+            <span aria-hidden>·</span>
+            <span>{shortTime(d.created_at)}</span>
+            <span aria-hidden>·</span>
+            <span className="inline-flex items-center gap-1">
+              <span>trace {traceShort || "未知"}</span>
+              {rawTraceId && (
+                <CopyButton
+                  size="icon-xs"
+                  variant="ghost"
+                  value={rawTraceId}
+                  aria-label="复制 trace ID"
+                />
+              )}
+            </span>
           </div>
           <div className="mt-[var(--weir-gap-5)] text-title3 font-bold leading-[29px]">{step?.title ?? "草稿"}</div>
         </div>
@@ -118,21 +145,25 @@ export function OpsOverview() {
   const drafts = useDrafts();
   const recordsInterval = useLiveRefetch(15_000, 60_000);
   const obsInterval = useLiveRefetch(10_000, 60_000);
-  const records = useQuery({ queryKey: ["ops-records"], queryFn: async () => ((await api("/admin/ops/records")) as { items: OpsRecord[] }).items, refetchInterval: recordsInterval });
+  const records = useQuery({ queryKey: ["ops-records"], queryFn: ({ signal }) => fetchOpsRecords(signal), refetchInterval: recordsInterval });
   const observations = useQuery({ queryKey: ["observe-observations", ""], queryFn: async () => (await api("/admin/workers/observations")).items as Observation[], refetchInterval: obsInterval });
   const gates = useObserveGates();
   const [column, setColumn] = useState<Column>("pending");
-  const pending = drafts.data ?? [];
-  const recordList = records.data ?? [];
+  const pending = drafts.data?.drafts ?? [];
+  const unreadableDrafts = drafts.data?.unreadableCount ?? 0;
+  const recordList = records.data?.items ?? [];
   const blocked = recordList.filter((r) => r.status === "blocked" || r.status === "rolled_back");
   const applied = recordList.filter((r) => r.status === "applied");
+  const pendingLabel = drafts.data ? `待确认 ${pending.length}` : "待确认 未知";
+  const blockedLabel = records.data ? `已拦下 ${blocked.length}` : "已拦下 未知";
+  const appliedLabel = records.data ? `已生效 ${applied.length}` : "已生效 未知";
   const today = (observations.data ?? []).filter((o) => new Date(o.created_at).toDateString() === new Date().toDateString());
   const needed = today.filter((o) => o.verdict?.outcome === "needed");
   const normal = (observations.data ?? []).filter((o) => o.verdict?.outcome === "not_needed");
   const nonNormal = (observations.data ?? []).filter((o) => o.verdict?.outcome !== "not_needed");
   const shown = nonNormal.slice(0, 4);
   const hasMoreObservations = (observations.data ?? []).length > shown.length && (normal.length > 0 || nonNormal.length > shown.length);
-  const sectionTitle = drafts.isPending ? "草稿与判断" : pending.length > 0 ? `${pending.length} 份草稿等你确认` : "没有要你确认的草稿";
+  const sectionTitle = drafts.isPending || pending.length === 0 ? "草稿与判断" : `${pending.length} 份草稿等你确认`;
   const lead = observations.isPending ? "正在读取 Laya 的判断…" : observations.error ? "Laya 的判断读取失败，结果未知。" : `今天共采集 ${today.length} 条观测，其中 ${needed.length} 条需要处理。`;
   const recordOf = (d: Draft) => recordList.find((r) => r.draft_id === d.id);
   const stack = column === "pending" ? [] : (column === "blocked" ? blocked : applied).slice(0, 5);
@@ -142,22 +173,35 @@ export function OpsOverview() {
       ? null
       : pending.length > 0
         ? 3
-        : applied.length > 0
-          ? 5
-          : blocked.length > 0
-            ? 4
-            : 0;
-  const draftRingLabel = drafts.isError
-    ? "读取失败"
-    : drafts.isPending
-      ? "读取中"
-      : pending.length > 0
-        ? "等你确认"
-        : applied.length > 0
-          ? "已生效"
-          : blocked.length > 0
-            ? "已拦下"
-            : "暂无待确认";
+        : records.isError || records.isPending
+          ? null
+          : applied.length > 0
+            ? 5
+            : blocked.length > 0
+              ? 4
+              : 0;
+  const draftsForbidden = isForbiddenError(drafts.error);
+  const recordsForbidden = isForbiddenError(records.error);
+  const observationsForbidden = isForbiddenError(observations.error);
+  const draftRingLabel = draftsForbidden
+    ? "无权限"
+    : drafts.isError
+      ? "读取失败"
+      : drafts.isPending
+        ? "读取中"
+        : pending.length > 0
+          ? "等你确认"
+          : recordsForbidden
+            ? "无权限"
+            : records.isError
+              ? "读取失败"
+              : records.isPending
+                ? "读取中"
+                : applied.length > 0
+                  ? "已生效"
+                  : blocked.length > 0
+                    ? "已拦下"
+                    : "暂无待确认";
   return (
     <>
       <section className="grid items-center gap-[var(--weir-gap-29)] lg:grid-cols-[minmax(0,1fr)_auto]" aria-label="草稿处理进度">
@@ -166,39 +210,56 @@ export function OpsOverview() {
           size={203}
           done={draftRingDone}
           total={5}
-          caption="处理进度"
+          caption="流程阶段（共 5 步）"
           label={draftRingLabel}
           className="shrink-0 max-sm:mx-auto"
         />
       </section>
       <section className="weir-observe-columns items-start">
         <div id="drafts-section">
-          <SectionHeader title="草稿" actions={<Segmented aria-label="草稿状态" value={column} onValueChange={setColumn} options={[["pending", `待确认 ${pending.length}`], ["blocked", `已拦下 ${blocked.length}`], ["applied", `已生效 ${applied.length}`]]} />} />
-          {drafts.isPending || drafts.error ? <State loading={drafts.isPending} error={drafts.error} onRetry={() => void drafts.refetch()} /> : column === "pending" ? (
-            pending.length === 0 ? <State empty="没有待确认的草稿" detail="Laya 判断需要处理时会自动交给 dsh 起草。" /> : (
-              <div className="weir-draft-stack" data-count={Math.min(3, pending.length)}>
-                {pending.slice(1, 3).reverse().map((d, i) => (
-                  <div key={d.id} className="weir-draft-peek" data-depth={i}>
-                    <span>{d.steps?.[0]?.title ?? d.explain}</span><span>待确认</span>
+          <SectionHeader title="草稿" actions={<Segmented aria-label="草稿状态" value={column} onValueChange={setColumn} options={[["pending", pendingLabel], ["blocked", blockedLabel], ["applied", appliedLabel]]} />} />
+          <div className="stack min-w-0">
+            <DraftsUnreadableNotice count={unreadableDrafts} />
+            {records.data && <OpsRecordsCorruptNotice corruptCount={records.data.corrupt_count} />}
+            {column === "pending" ? (
+              <>
+                {draftsForbidden ? (
+                  <PageState kind="forbidden" title="无权查看待确认草稿" detail="需要管理员权限才能查看待确认草稿。" />
+                ) : drafts.isPending || drafts.error ? <State loading={drafts.isPending} error={drafts.error} onRetry={() => void drafts.refetch()} /> : pending.length === 0 ? <State empty="没有待确认的草稿" detail="Laya 判断需要处理时会自动交给 dsh 起草。" /> : (
+                  <div className="weir-draft-stack" data-count={Math.min(3, pending.length)}>
+                    {pending.slice(1, 3).reverse().map((d, i) => (
+                      <div key={d.id} className="weir-draft-peek" data-depth={i}>
+                        <span>{d.steps?.[0]?.title ?? d.explain}</span><span>待确认</span>
+                      </div>
+                    ))}
+                    <DraftCard d={pending[0]} record={recordOf(pending[0])} gateName={gates.data?.find((g) => g.id === pending[0].gate_id)?.name} />
                   </div>
-                ))}
-                <DraftCard d={pending[0]} record={recordOf(pending[0])} gateName={gates.data?.find((g) => g.id === pending[0].gate_id)?.name} />
-              </div>
-            )
-          ) : stack.length === 0 ? <State empty={column === "blocked" ? "没有被拦下的草稿" : "最近没有生效的草稿"} /> : (
-            <Card className="overflow-hidden p-0"><InsetRows>
+                )}
+                {recordsForbidden ? (
+                  <PageState kind="forbidden" title="无权查看草稿记录" detail="需要管理员权限才能查看草稿执行记录。" />
+                ) : records.error && <State error={records.error} onRetry={() => void records.refetch()} />}
+              </>
+            ) : recordsForbidden ? (
+              <PageState kind="forbidden" title="无权查看草稿记录" detail="需要管理员权限才能查看草稿执行记录。" />
+            ) : records.isPending || records.error ? (
+              <State loading={records.isPending} error={records.error} onRetry={() => void records.refetch()} />
+            ) : stack.length === 0 ? <State empty={column === "blocked" ? "没有被拦下的草稿" : "最近没有生效的草稿"} /> : (
+              <Card variant="inset" className="overflow-hidden"><CardContent><InsetRows>
 
-                {stack.map((r) => (
-                  <SetRow key={r.id} title={translateErrorCode(r.reason || "") || opsOriginLabel[r.origin] || r.origin || "自动运维"} description={`${shortTime(r.created_at)} · ${r.gate} · trace ${r.trace_id.slice(0, 8)}`} end={<Badge variant="soft" tone={r.status === "applied" ? "ok" : "warn"} className="shrink-0 whitespace-nowrap">{r.status === "applied" ? "已生效" : r.status === "rolled_back" ? "已回退" : "执行前被拦下"}</Badge>} />
-                ))}
+                  {stack.map((r) => (
+                    <SetRow key={r.id} title={translateErrorCode(r.reason || "") || formatOpsOrigin(r.origin) || "自动运维"} description={`${shortTime(r.created_at)} · ${r.gate} · trace ${r.trace_id.slice(0, 8)}`} end={<Badge variant="soft" tone={r.status === "applied" ? "ok" : "warn"} className="shrink-0 whitespace-nowrap">{r.status === "applied" ? "已生效" : r.status === "rolled_back" ? "已回退" : "执行前被拦下"}</Badge>} />
+                  ))}
 
-            </InsetRows></Card>
-          )}
+              </InsetRows></CardContent></Card>
+            )}
+          </div>
         </div>
         <div>
           <SectionHeader title="Laya 的判断" actions={normal.length > 0 ? <span className="text-meta text-[var(--weir-ink-3)] tabular-nums">正常的已折叠 {normal.length} 条</span> : undefined} />
-          {observations.isPending || observations.error ? <State loading={observations.isPending} error={observations.error} onRetry={() => void observations.refetch()} /> : (
-            <Card className="overflow-hidden p-0"><InsetRows>
+          {observationsForbidden ? (
+            <PageState kind="forbidden" title="无权查看 Laya 判断" detail="需要管理员权限才能查看 Laya 观测判断。" />
+          ) : observations.isPending || observations.error ? <State loading={observations.isPending} error={observations.error} onRetry={() => void observations.refetch()} /> : (
+            <Card variant="inset" className="overflow-hidden"><CardContent><InsetRows>
 
                 {shown.length === 0 && <SetRow title="最近没有需要处理的观测" description={normal.length > 0 ? `${normal.length} 条正常判断已折叠` : "尚无异常判断"} />}
                 {shown.map((o) => {
@@ -210,7 +271,7 @@ export function OpsOverview() {
                 })}
                 {hasMoreObservations && <InsetRow><a className="inline-flex items-center text-meta text-[var(--weir-accent-text)] no-underline active:opacity-60 touch:min-h-11" href="#observations">查看全部 {(observations.data ?? []).length} 条记录</a></InsetRow>}
 
-            </InsetRows></Card>
+            </InsetRows></CardContent></Card>
           )}
         </div>
       </section>

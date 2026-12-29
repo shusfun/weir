@@ -4,28 +4,8 @@ import { SortableList, Collapsible, Field, Notice, SectionHeader, Button, Input,
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useFormAction } from "../lib/action";
-import { OperatorChoices, PatternRules, SortFields, type ChoiceParams, type PatternRule, type SortKey, type SortParams } from "./operator-fields";
-
-type Rules = { enabled?: boolean; rules?: PatternRule[] | string };
-// 各类步骤的参数；未列出的兼容字段原样保留（高级参数里可见）
-export type OperatorParams = {
-  include?: Rules;
-  exclude?: Rules;
-  protocols?: ChoiceParams;
-  regions?: ChoiceParams;
-  regex?: Rules;
-  template?: { enabled?: boolean; template?: string; indexScope?: string; scope?: string; offset?: number; indexStart?: number };
-  keys?: SortKey[];
-  nameIgnoreEmoji?: boolean;
-  includeProtocol?: boolean;
-  dsl?: unknown[];
-  [extra: string]: unknown;
-};
-export interface Operator {
-  type: string;
-  enabled?: boolean;
-  params: OperatorParams;
-}
+import { OperatorChoices, PatternRules, SortFields } from "./operator-fields";
+import type { Operator, OperatorParams, SortParams } from "../lib/operator";
 
 const names: Record<string, string> = {
   filter: "筛选节点",

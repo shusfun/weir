@@ -15,8 +15,8 @@ func withDNS(body []byte, kernel, version string, directIPv4 bool) ([]byte, erro
 		return body, nil
 	}
 	var doc map[string]any
-	if json.Unmarshal(body, &doc) != nil {
-		return body, nil
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("解析 %s 内核配置失败：%w", kernel, err)
 	}
 	if _, ok := doc["dns"]; ok {
 		return body, nil
@@ -129,7 +129,7 @@ func withDNS(body []byte, kernel, version string, directIPv4 bool) ([]byte, erro
 	}
 	out, err := json.Marshal(doc)
 	if err != nil {
-		return body, nil
+		return nil, fmt.Errorf("序列化 %s 内核配置失败：%w", kernel, err)
 	}
 	if bytes.Equal(bytes.TrimSpace(body), bytes.TrimSpace(out)) {
 		return body, nil

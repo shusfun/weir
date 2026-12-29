@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 )
 
@@ -205,6 +206,9 @@ func ParseOutboundSettings(raw string) OutboundSettings {
 		return OutboundSettings{}
 	}
 	var out OutboundSettings
-	_ = json.Unmarshal([]byte(trimmed), &out)
+	// json-err-tolerated: ParseOutboundSettings preserves single-return API for render/view callers and logs WARN on invalid JSON
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		slog.Warn("kernelconf: parse outbound settings failed", "err", err)
+	}
 	return out
 }

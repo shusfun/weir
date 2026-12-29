@@ -37,10 +37,6 @@ type SubProfile struct {
 	Settings map[string]interface{} `json:"settings,omitempty"`
 	// ExpiresAt holds the value of the "expires_at" field.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	// ShareToken holds the value of the "share_token" field.
-	ShareToken string `json:"share_token,omitempty"`
-	// ShareExpiresAt holds the value of the "share_expires_at" field.
-	ShareExpiresAt *time.Time `json:"share_expires_at,omitempty"`
 	// Downloads holds the value of the "downloads" field.
 	Downloads int `json:"downloads,omitempty"`
 	// Position holds the value of the "position" field.
@@ -61,9 +57,9 @@ func (*SubProfile) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case subprofile.FieldID, subprofile.FieldDownloads, subprofile.FieldPosition:
 			values[i] = new(sql.NullInt64)
-		case subprofile.FieldName, subprofile.FieldShareToken:
+		case subprofile.FieldName:
 			values[i] = new(sql.NullString)
-		case subprofile.FieldExpiresAt, subprofile.FieldShareExpiresAt, subprofile.FieldCreatedAt:
+		case subprofile.FieldExpiresAt, subprofile.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -151,19 +147,6 @@ func (_m *SubProfile) assignValues(columns []string, values []any) error {
 				_m.ExpiresAt = new(time.Time)
 				*_m.ExpiresAt = value.Time
 			}
-		case subprofile.FieldShareToken:
-			if value, ok := values[i].(*sql.NullString); !ok {
-				return fmt.Errorf("unexpected type %T for field share_token", values[i])
-			} else if value.Valid {
-				_m.ShareToken = value.String
-			}
-		case subprofile.FieldShareExpiresAt:
-			if value, ok := values[i].(*sql.NullTime); !ok {
-				return fmt.Errorf("unexpected type %T for field share_expires_at", values[i])
-			} else if value.Valid {
-				_m.ShareExpiresAt = new(time.Time)
-				*_m.ShareExpiresAt = value.Time
-			}
 		case subprofile.FieldDownloads:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field downloads", values[i])
@@ -244,14 +227,6 @@ func (_m *SubProfile) String() string {
 	builder.WriteString(", ")
 	if v := _m.ExpiresAt; v != nil {
 		builder.WriteString("expires_at=")
-		builder.WriteString(v.Format(time.ANSIC))
-	}
-	builder.WriteString(", ")
-	builder.WriteString("share_token=")
-	builder.WriteString(_m.ShareToken)
-	builder.WriteString(", ")
-	if v := _m.ShareExpiresAt; v != nil {
-		builder.WriteString("share_expires_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteString(", ")

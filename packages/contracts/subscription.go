@@ -128,17 +128,16 @@ func (p ProxyPolicy) Normalized() ProxyPolicy {
 // WeirSubscription 是 ?target=weir 的输出：给以后的 Weir 客户端用，带版本号的结构化订阅。
 // 节点仍是标准节点链接；分组与规则和其他格式由同一份计划生成，客户端不必再解析 Clash 文本。
 type WeirSubscription struct {
-	Version   int               `json:"version"`
-	Name      string            `json:"name"`
-	Generated time.Time         `json:"generated_at"`
-	Usage     WeirUsage         `json:"usage"`
-	Window    WeirWindow        `json:"window"`
-	Refresh   int               `json:"refresh_minutes"`
-	Auto      AutoPolicy        `json:"auto"`
-	Nodes     []WeirNode        `json:"nodes"`
-	Groups    []WeirGroup       `json:"groups"`
-	Rules     []WeirRule        `json:"rules"`
-	Types     map[string]string `json:"types"` // 类型 key → 显示名称
+	Version int               `json:"version"`
+	Name    string            `json:"name"`
+	Usage   WeirUsage         `json:"usage"`
+	Window  WeirWindow        `json:"window"`
+	Refresh int               `json:"refresh_minutes"`
+	Auto    AutoPolicy        `json:"auto"`
+	Nodes   []WeirNode        `json:"nodes"`
+	Groups  []WeirGroup       `json:"groups"`
+	Rules   []WeirRule        `json:"rules"`
+	Types   map[string]string `json:"types"` // 类型 key → 显示名称
 }
 
 // WeirSubscriptionVersion 在结构有不兼容变化时加一。

@@ -1,26 +1,100 @@
 // 设置弹窗底部的操作状态：弹窗里的各张设置卡片自己发请求，这一行统一回答「做成了没有」。
 // 只看弹窗打开之后发起的请求；成功后刷新页面上的查询，弹窗外那一行的状态随之更新。
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { Button, DialogFooter } from "@weir/ui";
 import { date } from "../lib/models";
 
 type Status = { kind: "ok"; at: Date; text: string } | { kind: "bad"; message: string } | null;
 
-const FooterActionsContext = createContext<((actions: ReactNode) => void) | null>(null);
+export type FooterSlotController = {
+  register: (token: symbol, actions: ReactNode) => void;
+  clear: (token: symbol) => void;
+};
+
+const FooterActionsContext = createContext<FooterSlotController | null>(null);
+
+function tailKey(registry: Map<symbol, ReactNode>): symbol | undefined {
+  let last: symbol | undefined;
+  for (const key of registry.keys()) last = key;
+  return last;
+}
 
 export function useDialogFooterActions(actions: ReactNode) {
-  const setActions = useContext(FooterActionsContext);
+  const slot = useContext(FooterActionsContext);
+  const tokenRef = useRef<symbol | null>(null);
+  if (!tokenRef.current) tokenRef.current = Symbol("dialog-footer-actions");
+  // 清理与内容更新拆开：依赖变化时只原地更新 registry，不把已注册 token 先 delete 再插到尾部。
   useEffect(() => {
-    if (!setActions) return;
-    setActions(actions);
-    return () => setActions(null);
-  }, [setActions, actions]);
+    if (!slot) return;
+    const token = tokenRef.current!;
+    return () => slot.clear(token);
+  }, [slot]);
+  useEffect(() => {
+    if (!slot) return;
+    slot.register(tokenRef.current!, actions);
+  }, [slot, actions]);
+}
+
+export function useSettingsSaveFooter(
+  formId: string,
+  { dirty, disabled, busy, onReset, active = true }: { dirty: boolean; disabled?: boolean; busy: boolean; onReset?: () => void; active?: boolean },
+) {
+  const slot = useContext(FooterActionsContext);
+  const tokenRef = useRef<symbol | null>(null);
+  if (!tokenRef.current) tokenRef.current = Symbol("settings-save-footer");
+  const resetRef = useRef(onReset);
+  resetRef.current = onReset;
+  const hasReset = Boolean(onReset);
+  useEffect(() => {
+    if (!slot || !active) return;
+    const token = tokenRef.current!;
+    return () => slot.clear(token);
+  }, [slot, active]);
+  useEffect(() => {
+    if (!slot || !active) return;
+    const token = tokenRef.current!;
+    slot.register(
+      token,
+      <>
+        {dirty && hasReset && (
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => resetRef.current?.()}>
+            放弃修改
+          </Button>
+        )}
+        <Button type="submit" form={formId} disabled={disabled ?? (busy || !dirty)} busy={busy} busyText="正在保存…">
+          保存
+        </Button>
+      </>,
+    );
+  }, [active, busy, dirty, disabled, formId, hasReset, slot]);
 }
 
 export function useSaveFooterSlot() {
   const [actions, setActions] = useState<ReactNode>(null);
-  return { actions, setActions };
+  const registryRef = useRef<Map<symbol, ReactNode>>(new Map());
+  const controller = useMemo<FooterSlotController>(
+    () => ({
+      register(token, next) {
+        const registry = registryRef.current;
+        const existed = registry.has(token);
+        registry.set(token, next);
+        if (!existed || tailKey(registry) === token) {
+          setActions(next);
+        }
+      },
+      clear(token) {
+        const registry = registryRef.current;
+        if (!registry.has(token)) return;
+        registry.delete(token);
+        let latest: ReactNode = null;
+        for (const value of registry.values()) latest = value;
+        setActions(latest);
+      },
+    }),
+    [],
+  );
+  return { actions, controller };
 }
 
 export const DialogFooterActionsProvider = FooterActionsContext.Provider;

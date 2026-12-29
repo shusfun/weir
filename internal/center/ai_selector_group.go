@@ -70,6 +70,7 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 	type rawCand struct {
 		ref    string
 		nodeID int
+		health nodeHealth
 	}
 	rawCands := make([]rawCand, 0, len(entries))
 	nodeIDSet := make(map[int]struct{}, len(entries))
@@ -87,7 +88,7 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 			continue
 		}
 		seenRef[e.Ref] = struct{}{}
-		rawCands = append(rawCands, rawCand{ref: e.Ref, nodeID: e.NodeID})
+		rawCands = append(rawCands, rawCand{ref: e.Ref, nodeID: e.NodeID, health: ranked[i].Health})
 		if _, ok := nodeIDSet[e.NodeID]; !ok {
 			nodeIDSet[e.NodeID] = struct{}{}
 			nodeIDs = append(nodeIDs, e.NodeID)
@@ -128,10 +129,10 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 	missingGateSet := make(map[int]struct{})
 	for _, rc := range rawCands {
 		n := nodeByID[rc.nodeID]
-		if n == nil || n.Kernel != "sing-box" || n.Role == node.RoleRelay {
+		if n == nil {
 			continue
 		}
-		if _, needed := exitSet[n.ExitID]; !needed {
+		if _, needed := exitSet[n.ExitID]; !needed || !isAISelectorNode(n, n.ExitID, rc.health) {
 			continue
 		}
 		candsByExit[n.ExitID] = append(candsByExit[n.ExitID], nodeCand{
@@ -203,9 +204,15 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 			return contracts.ProxyPolicy{}, fmt.Errorf("展开选择器组评估出口 %d 的 VPS 资格失败: %w", exitID, err)
 		}
 
+		// 候选全部指向同一 AI 出口：只剔除第 1 档硬事实，绝不换成非 AI 出口。
+		candGates := make([]int, 0, len(gateList))
+		for _, g := range gateList {
+			candGates = append(candGates, g.ID)
+		}
+		allowed := selectGatePool(elig, candGates)
 		byGate := make(map[int][]nodeCand, len(elig))
 		for _, c := range cands {
-			if res, ok := elig[c.gateID]; ok && res.Eligible {
+			if allowed[c.gateID] {
 				byGate[c.gateID] = append(byGate[c.gateID], c)
 			}
 		}
@@ -220,17 +227,33 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 		}
 		sort.Ints(gs)
 
-		// 同一 (userID, exitID) 永久稳定的分片轮转顺序。
+		// 同档且同延迟时按 (userID, exitID) 稳定轮转打散。
+		rotIndex := make(map[int]int, len(gs))
 		offset := ((u.ID - 1) + exitID) % len(gs)
 		if offset < 0 {
 			offset += len(gs)
 		}
-		rot := make([]int, 0, len(gs))
-		rot = append(rot, gs[offset:]...)
-		rot = append(rot, gs[:offset]...)
+		for i := range gs {
+			rotIndex[gs[(offset+i)%len(gs)]] = i
+		}
+		sort.Slice(gs, func(i, j int) bool {
+			ei, ej := elig[gs[i]], elig[gs[j]]
+			wi, wj := ei.hasWarnings(), ej.hasWarnings()
+			if wi != wj {
+				return !wi
+			}
+			ri, rj := ei.Facts.ExitRTTMS, ej.Facts.ExitRTTMS
+			if (ri != nil) != (rj != nil) {
+				return ri != nil
+			}
+			if ri != nil && rj != nil && *ri != *rj {
+				return *ri < *rj
+			}
+			return rotIndex[gs[i]] < rotIndex[gs[j]]
+		})
 
 		members := make([]string, 0, len(cands))
-		for _, gid := range rot {
+		for _, gid := range gs {
 			list := byGate[gid]
 			sort.Slice(list, func(i, j int) bool {
 				pi, pj := selectorProtocolPriority(list[i].protocol), selectorProtocolPriority(list[j].protocol)

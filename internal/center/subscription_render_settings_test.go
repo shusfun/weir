@@ -10,7 +10,7 @@ func TestSubscriptionRenderingValidationAndInheritance(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
-	settings := toMap(defaultSubscriptionSettings())
+	settings := mustToMap(t, defaultSubscriptionSettings())
 	settings["enable_tfo"] = true
 	settings["dns_mode"] = "polluted"
 	settings["custom_dns"] = "nameserver:\n  - https://1.1.1.1/dns-query\n"
@@ -76,7 +76,7 @@ func TestSubscriptionRenderingValidationAndInheritance(t *testing.T) {
 		if w.Code != 400 || !strings.Contains(w.Body.String(), invalid.code) {
 			t.Fatal(invalid.key, w.Code, w.Body)
 		}
-		bad := toMap(defaultSubscriptionSettings())
+		bad := mustToMap(t, defaultSubscriptionSettings())
 		bad[invalid.key] = invalid.value
 		w = admin.do("PUT", "/api/v1/admin/subscriptions/settings", bad, nil)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), invalid.code) {

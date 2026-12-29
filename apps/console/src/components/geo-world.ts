@@ -4,7 +4,7 @@ import { geoEqualEarth, geoGraticule10, geoPath, type GeoProjection } from "d3-g
 import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import world from "world-atlas/countries-110m.json";
-import type { Pt } from "./geo-map-model";
+import type { Pt } from "../lib/geo-map-model";
 
 const topo = world as unknown as Topology<{ countries: GeometryCollection }>;
 const countries = feature(topo, topo.objects.countries);

@@ -20,14 +20,14 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const schemaVersion = "2026122702"
+const SchemaVersion = "2026122813"
 
-//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go raw_edge_upgrade.go raw_edge_salt.go raw_release_query_cleanup.go
+//go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go raw_edge_upgrade.go raw_edge_salt.go raw_release_query_cleanup.go raw_subgrant_migration.go
 var schemaInputs embed.FS
 
 func schemaChecksum() string {
 	h := sha256.New()
-	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go", "raw_exit_constraints.go", "raw_edge_link_tag.go", "raw_edge_upgrade.go", "raw_edge_salt.go", "raw_release_query_cleanup.go"} {
+	for _, path := range []string{"ent/migrate/schema.go", "raw_user_quota.go", "raw_subscription_cache.go", "raw_worker_schema.go", "exit_binding_migration.go", "uot_migration.go", "raw_exit_constraints.go", "raw_edge_link_tag.go", "raw_edge_upgrade.go", "raw_edge_salt.go", "raw_release_query_cleanup.go", "raw_subgrant_migration.go"} {
 		b, _ := schemaInputs.ReadFile(path)
 		h.Write([]byte(path))
 		h.Write([]byte(strings.ReplaceAll(string(b), "\r\n", "\n")))
@@ -52,14 +52,14 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 		if err != nil {
 			return err
 		}
-		if version > schemaVersion || version == schemaVersion && checksum != schemaChecksum() {
+		if version > SchemaVersion || version == SchemaVersion && checksum != schemaChecksum() {
 			return errors.New("database migration version or checksum is incompatible with this binary")
 		}
 		// 必须在写入 schema_migrations 或执行任何 DDL 前阻断重复 kind='node' exits，避免拒绝启动后污染版本记录锁死回滚。
 		if err = s.checkExitConstraints(ctx); err != nil {
 			return fmt.Errorf("check exit-constraints: %w", err)
 		}
-		if version == schemaVersion && checksum == schemaChecksum() && stage == "complete" && status == "applied" {
+		if version == SchemaVersion && checksum == schemaChecksum() && stage == "complete" && status == "applied" {
 			if s.Driver == DriverSQLite && s.KV == nil {
 				kv, err := newSQLiteKV(ctx, s.Ent, s.DB)
 				if err != nil {
@@ -82,6 +82,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 			run  func(context.Context) error
 		}{
 			{"user-allowance", func(ctx context.Context) error { return migrateUserQuota(ctx, s.DB, s.Driver) }},
+			{"subgrant-to-catalog", func(ctx context.Context) error { return migrateSubGrantsToCatalogGrants(ctx, s.DB, s.Driver) }},
 			{"rate-sample-dedup", s.migrateRateSampleDedup},
 			{"credential-edge-dedup", s.migrateLegacyEdgeCredentials},
 			{"edge-candidate-port-index", s.migrateEdgeCandidatePortIndex},

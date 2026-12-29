@@ -2,15 +2,16 @@ package center
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/shusfun/weir/packages/contracts"
 )
 
 // 旧字段只在读取升级前数据时解析，不进入新结构或订阅运行路径。
-func migratePolicyJSON(p contracts.ProxyPolicy, raw map[string]any) contracts.ProxyPolicy {
+func migratePolicyJSON(p contracts.ProxyPolicy, raw map[string]any) (contracts.ProxyPolicy, error) {
 	if p.Version >= 3 {
-		return p
+		return p, nil
 	}
 	var old struct {
 		Rules  map[string]string `json:"rules"`
@@ -22,8 +23,13 @@ func migratePolicyJSON(p contracts.ProxyPolicy, raw map[string]any) contracts.Pr
 		} `json:"custom"`
 		Groups []map[string]json.RawMessage `json:"groups"`
 	}
-	b, _ := json.Marshal(raw)
-	_ = json.Unmarshal(b, &old)
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return contracts.ProxyPolicy{}, fmt.Errorf("编码旧代理策略失败: %w", err)
+	}
+	if err := json.Unmarshal(b, &old); err != nil {
+		return contracts.ProxyPolicy{}, fmt.Errorf("解析旧代理策略失败: %w", err)
+	}
 	convert := func(lines []string, mode string) []contracts.CustomEntry {
 		out := []contracts.CustomEntry{}
 		for _, r := range parseCustomEntries(strings.Join(lines, "\n")).Rules {
@@ -55,5 +61,5 @@ func migratePolicyJSON(p contracts.ProxyPolicy, raw map[string]any) contracts.Pr
 	if len(old.Rules) > 0 && len(p.TargetMigration) == 0 {
 		p.TargetMigration = []string{"旧类别策略与速度选路已移除；旧类别网站可从快捷预设添加到清单"}
 	}
-	return p
+	return p, nil
 }

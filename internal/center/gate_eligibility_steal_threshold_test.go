@@ -27,54 +27,54 @@ func TestGateEligibilityStealThreshold(t *testing.T) {
 	cases := []struct {
 		name               string
 		steal              float64
-		wantEligible       bool
+		wantExcluded       bool
 		wantStealWarn      bool
 		wantStealSustained bool
-		wantReasonParts    []string
+		wantWarnParts      []string
 	}{
 		{
 			name:               "below_warn_4_9",
 			steal:              4.9,
-			wantEligible:       true,
+			wantExcluded:       false,
 			wantStealWarn:      false,
 			wantStealSustained: false,
 		},
 		{
 			name:               "warn_only_10_3",
 			steal:              10.3,
-			wantEligible:       true,
+			wantExcluded:       false,
 			wantStealWarn:      true,
 			wantStealSustained: false,
 		},
 		{
 			name:               "warn_only_11_2",
 			steal:              11.2,
-			wantEligible:       true,
+			wantExcluded:       false,
 			wantStealWarn:      true,
 			wantStealSustained: false,
 		},
 		{
 			name:               "warn_only_29_9",
 			steal:              29.9,
-			wantEligible:       true,
+			wantExcluded:       false,
 			wantStealWarn:      true,
 			wantStealSustained: false,
 		},
 		{
-			name:               "exclude_at_30_0",
+			name:               "warn_sustained_at_30_0",
 			steal:              30.0,
-			wantEligible:       false,
+			wantExcluded:       false,
 			wantStealWarn:      true,
 			wantStealSustained: true,
-			wantReasonParts:    []string{"CPU steal", "阈值 30%"},
+			wantWarnParts:      []string{"CPU steal", "阈值 30%"},
 		},
 		{
-			name:               "exclude_above_35_0",
+			name:               "warn_sustained_above_35_0",
 			steal:              35.0,
-			wantEligible:       false,
+			wantExcluded:       false,
 			wantStealWarn:      true,
 			wantStealSustained: true,
-			wantReasonParts:    []string{"CPU steal", "阈值 30%"},
+			wantWarnParts:      []string{"CPU steal", "阈值 30%"},
 		},
 	}
 
@@ -86,8 +86,8 @@ func TestGateEligibilityStealThreshold(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(tc.steal),
 			})
-			if res.Eligible != tc.wantEligible {
-				t.Errorf("Eligible = %v, want %v (reasons=%v)", res.Eligible, tc.wantEligible, res.Reasons)
+			if res.Excluded != tc.wantExcluded {
+				t.Errorf("Excluded = %v, want %v (reasons=%v warnings=%v)", res.Excluded, tc.wantExcluded, res.Reasons, res.Warnings)
 			}
 			if res.Facts.StealWarn != tc.wantStealWarn {
 				t.Errorf("StealWarn = %v, want %v", res.Facts.StealWarn, tc.wantStealWarn)
@@ -95,13 +95,13 @@ func TestGateEligibilityStealThreshold(t *testing.T) {
 			if res.Facts.StealSustained != tc.wantStealSustained {
 				t.Errorf("StealSustained = %v, want %v", res.Facts.StealSustained, tc.wantStealSustained)
 			}
-			if tc.wantEligible && len(res.Reasons) != 0 {
-				t.Errorf("Reasons = %v, want empty", res.Reasons)
+			if len(tc.wantWarnParts) == 0 && len(res.Warnings) != 0 {
+				t.Errorf("Warnings = %v, want empty", res.Warnings)
 			}
-			joined := strings.Join(res.Reasons, "；")
-			for _, part := range tc.wantReasonParts {
+			joined := strings.Join(res.Warnings, "；")
+			for _, part := range tc.wantWarnParts {
 				if !strings.Contains(joined, part) {
-					t.Errorf("Reasons %q missing %q", joined, part)
+					t.Errorf("Warnings %q missing %q", joined, part)
 				}
 			}
 		})
@@ -119,8 +119,8 @@ func TestGateEligibilityStealThresholdScenarioAdvisor(t *testing.T) {
 		{name: "steal-10-3", steal: 10.3, wantEligible: true, wantWarn: true},
 		{name: "steal-11-2", steal: 11.2, wantEligible: true, wantWarn: true},
 		{name: "steal-29-9", steal: 29.9, wantEligible: true, wantWarn: true},
-		{name: "steal-30-0", steal: 30.0, wantEligible: false, wantWarn: true},
-		{name: "steal-35-0", steal: 35.0, wantEligible: false, wantWarn: true},
+		{name: "steal-30-0", steal: 30.0, wantEligible: true, wantWarn: true},
+		{name: "steal-35-0", steal: 35.0, wantEligible: true, wantWarn: true},
 	}
 
 	for _, tc := range cases {

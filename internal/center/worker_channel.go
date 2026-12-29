@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/gateaction"
 	"github.com/shusfun/weir/internal/store/ent/workertask"
 	"github.com/shusfun/weir/internal/taskqueue"
 	"github.com/shusfun/weir/packages/contracts"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 func bindWorker(c *gin.Context, out any, limit int) bool {
@@ -129,7 +129,18 @@ func (s *Server) agentPoll(c *gin.Context) {
 			failInternal(c, 503, "execution_unavailable", err)
 			return
 		}
-		if cur.ConfigRevision != req.ConfigRevision {
+		deliverRev, hold, dErr := s.deliverableRevision(ctx, cur)
+		if dErr != nil {
+			var ce *restartCompileError
+			if errors.As(dErr, &ce) {
+				s.recordCompileFailure(ctx, cur, ce.err)
+				failInternal(c, 409, "config_unavailable", ce.err)
+				return
+			}
+			failInternal(c, 503, "restart_window_unavailable", dErr)
+			return
+		}
+		if hold == nil && deliverRev != req.ConfigRevision {
 			cfg, e := s.compileGateConfig(ctx, cur)
 			if e != nil {
 				s.recordCompileFailure(ctx, cur, e)
@@ -138,9 +149,13 @@ func (s *Server) agentPoll(c *gin.Context) {
 			}
 			cfg.ExecutionSeq = execution.Seq
 			cfg.TraceID = s.configRevisionTrace(ctx, cur)
+			if e = s.recordPendingDelivery(ctx, cur.ID, cfg); e != nil {
+				failInternal(c, 503, "restart_window_unavailable", e)
+				return
+			}
 			reply.Config = &cfg
 		} else if execution.Seq > req.ExecutionSeq {
-			reply.Config = &contracts.GateConfig{Revision: cur.ConfigRevision, TraceID: taskTrace(ctx), ExecutionOnly: true, ExecutionSeq: execution.Seq, Budgets: execution.Budgets, ForceDisconnect: execution.ForceDisconnect}
+			reply.Config = &contracts.GateConfig{Revision: deliverRev, TraceID: taskTrace(ctx), ExecutionOnly: true, ExecutionSeq: execution.Seq, Budgets: execution.Budgets, ForceDisconnect: execution.ForceDisconnect}
 		} else if raw, ok, e := s.Store.KV.Get(ctx, certPushKey(g.ID)); e != nil {
 			failInternal(c, 503, "cert_sync_unavailable", e)
 			return
@@ -151,6 +166,7 @@ func (s *Server) agentPoll(c *gin.Context) {
 				failInternal(c, 503, "cert_sync_unavailable", e)
 				return
 			}
+			cfg.Revision = deliverRev
 			cfg.CertOnly = true
 			reply.Config = &cfg
 		}
@@ -239,7 +255,7 @@ func (s *Server) agentTaskUpdate(c *gin.Context) {
 		}
 		if len(u.Result) > 0 {
 			var result map[string]json.RawMessage
-			if json.Unmarshal(u.Result, &result) != nil || result == nil {
+			if err := json.Unmarshal(u.Result, &result); err != nil || result == nil {
 				failure(c, 400, "invalid_task_result")
 				return
 			}
@@ -298,9 +314,13 @@ func (s *Server) agentTaskUpdate(c *gin.Context) {
 				failInternal(c, 500, "task_encryption_failed", e)
 				return
 			}
-			u.Result, _ = json.Marshal(struct {
+			u.Result, e = json.Marshal(struct {
 				Sealed string `json:"sealed"`
 			}{sealed})
+			if e != nil {
+				failInternal(c, 500, "encode_failed", e)
+				return
+			}
 		}
 		err = s.Store.Tasks.FinishMeasured(ctx, id, gid, u, time.Now(), resultBytes)
 		if err == nil {

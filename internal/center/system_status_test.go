@@ -91,7 +91,7 @@ func TestSystemStatusLayaSnapshotFollowsConfiguration(t *testing.T) {
 	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	configured := layaSettings{Enabled: true, Mode: "center", URL: "http://127.0.0.1:11435", Model: laya.DefaultModel}
-	if _, err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(toMap(configured)).Save(t.Context()); err != nil {
+	if _, err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(mustToMap(t, configured)).Save(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	_, revision, err := s.readLayaSettings(t.Context())

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shusfun/weir/internal/publicnet"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 const (

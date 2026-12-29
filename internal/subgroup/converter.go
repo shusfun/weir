@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shusfun/weir/internal/publicnet"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 // ConverterURL builds the subconverter-compatible /sub request. Inline nodes

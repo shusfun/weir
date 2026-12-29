@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,10 +53,13 @@ type Server struct {
 	Crypto           *secrets.AESEncryptor
 	Assets           fs.FS
 
-	// state 保护 Config / Store 的切换：普通请求持读锁，安装完成的切换持写锁。
+	// state 保护 Config / Store 的切换与关闭标记：普通请求持读锁，安装完成与关闭持写锁。
 	state                   sync.RWMutex
+	storeClosed             bool
 	installMu               sync.Mutex
 	cfAPIBase               string
+	cfEdgeHostsFn           func(context.Context) ([]string, error)
+	cfEdge                  cfEdgeState
 	edgePoolAfterMutateHook func(context.Context, int) error
 	storeReady              chan struct{}
 	// waiters 唤醒配置长轮询；actionWaiters 唤醒动作长轮询；actionDone 唤醒等待动作结果的管理请求。
@@ -89,6 +93,9 @@ type Server struct {
 		value  string
 		loaded bool
 	}
+	// gateOrigin 缓存 Gate 专用中心地址（见 origin.go）。
+	gateOrigin    gateOriginCache
+	restartWindow restartWindowState
 	// geo 是 IP 定位数据库（见 geo.go）；GeoDB 非空时代替（只用于测试）。
 	geoOnce      sync.Once
 	geo          *geoip.DB
@@ -104,10 +111,11 @@ type Server struct {
 	nodeProbes        nodeProbeState
 	concurrencyProbes concurrencyProbeState
 	// tasks 是周期任务正在失败的项（见 tasks.go），管理员通知据此提示。
-	tasks         taskLog
-	communication communicationBuffer
-	layaHealth    layaHealthState
-	layaHosting   layaHostingState
+	tasks            taskLog
+	autoBlockCorrupt autoBlockCorruptState
+	communication    communicationBuffer
+	layaHealth       layaHealthState
+	layaHosting      layaHostingState
 	// kernelDefaultAfter：下载任务编号 → 下载成功后设为默认（内核页「下载并设为默认」）。
 	kernelDefaultAfter sync.Map
 	// weirRel 缓存与中心同版本的 Weir 发布信息（见 gate_follow.go）。
@@ -137,6 +145,9 @@ type Server struct {
 	bgCancel              context.CancelFunc
 	bgWG                  sync.WaitGroup
 	bgClosed              bool
+	bgNextID              uint64
+	bgActive              map[uint64]string
+	bgCount               int
 	pendingProbesResuming atomic.Bool
 	pendingExitsResuming  atomic.Bool
 	aiOptCache            struct {
@@ -152,6 +163,7 @@ type Server struct {
 	publicLayers          publicLayersRuntime
 	publicLayersHTTP      *http.Client           // 仅测试注入
 	publicLayersEndpoints publiclayers.Endpoints // 仅测试注入
+	subSnapshots          subSnapshotCache
 
 	staticETagMu sync.RWMutex
 	staticETags  map[string]string
@@ -161,6 +173,7 @@ type Server struct {
 
 	// exitConns 吸收心跳里的出口连接直方图（exit_conn_obs.go）。
 	exitConns exitConnObserver
+	client    clientChannel
 }
 
 func New(c Config, path string, assets fs.FS) (*Server, error) {
@@ -312,13 +325,79 @@ func (s *Server) startBG(fn func(context.Context)) bool {
 		s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
 	}
 	ctx := s.bgCtx
+	s.bgCount++
 	s.bgWG.Add(1)
 	s.bgMu.Unlock()
 	go func() {
-		defer s.bgWG.Done()
+		defer func() {
+			s.bgMu.Lock()
+			s.bgCount--
+			s.bgMu.Unlock()
+			s.bgWG.Done()
+		}()
 		fn(ctx)
 	}()
 	return true
+}
+
+// enterBG 把进行中的操作（如 dsh 分析派发或 MCP 工具调用）纳入中心生命周期：
+// Server.Close 会先取消返回的 ctx，并等待所有已登记操作返回后再关闭存储。
+func (s *Server) enterBG(ctx context.Context, label string) (context.Context, func(), bool) {
+	if s == nil {
+		return ctx, func() {}, true
+	}
+	s.bgMu.Lock()
+	if s.bgClosed {
+		s.bgMu.Unlock()
+		return nil, func() {}, false
+	}
+	if s.bgCtx == nil {
+		s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
+	}
+	if s.bgActive == nil {
+		s.bgActive = make(map[uint64]string)
+	}
+	s.bgNextID++
+	id := s.bgNextID
+	s.bgActive[id] = label
+	s.bgCount++
+	bgCtx := s.bgCtx
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	derived, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(bgCtx, cancel)
+	var once sync.Once
+	done := func() {
+		once.Do(func() {
+			stop()
+			cancel()
+			s.bgMu.Lock()
+			delete(s.bgActive, id)
+			s.bgCount--
+			s.bgMu.Unlock()
+			s.bgWG.Done()
+		})
+	}
+	return derived, done, true
+}
+
+func (s *Server) activeBGSnapshot() (int, []string) {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	count := s.bgCount
+	if len(s.bgActive) == 0 {
+		return count, nil
+	}
+	out := make([]string, 0, len(s.bgActive))
+	for _, label := range s.bgActive {
+		out = append(out, label)
+	}
+	sort.Strings(out)
+	return count, out
 }
 
 func (s *Server) waitBG(timeout time.Duration) {
@@ -327,19 +406,48 @@ func (s *Server) waitBG(timeout time.Duration) {
 		s.bgWG.Wait()
 		close(done)
 	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-done:
-	case <-time.After(timeout):
-		slog.Warn("center background tasks did not exit before shutdown timeout", "timeout", timeout)
+	case <-timer.C:
+		count, labels := s.activeBGSnapshot()
+		slog.Warn("center background tasks did not exit before shutdown timeout", "timeout", timeout, "active_count", count, "active", labels)
 	}
 }
+
+func (s *Server) waitBGShutdown(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		s.bgWG.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return
+	case <-timer.C:
+		count, labels := s.activeBGSnapshot()
+		slog.Error("center background tasks did not exit before shutdown timeout; waiting before closing store",
+			"timeout", timeout,
+			"active_count", count,
+			"active", labels,
+		)
+	}
+	<-done
+	slog.Info("center background tasks finished after shutdown timeout", "timeout", timeout)
+}
+
+var errStoreClosed = errors.New("store is closed")
 
 func (s *Server) storeSnapshot() (*store.Store, bool) {
 	s.state.RLock()
 	st := s.Store
+	closed := s.storeClosed
 	installed := s.Config.Installed
 	s.state.RUnlock()
-	return st, installed && st != nil
+	return st, installed && st != nil && !closed
 }
 
 // cancelOnStop bridges a stop channel into parent without leaking a watcher goroutine.
@@ -451,8 +559,9 @@ func (s *Server) Close() {
 	s.jobs.Shutdown(5 * time.Second)
 	s.stopPublicLayers()
 	s.stopAssetPrepares()
-	s.waitBG(5 * time.Second)
-	mcpCtx, cancelMCP := context.WithTimeout(context.Background(), 5*time.Second)
+	waitTimeout := s.shutdownWaitTimeoutDuration()
+	s.waitBGShutdown(waitTimeout)
+	mcpCtx, cancelMCP := context.WithTimeout(context.Background(), waitTimeout)
 	s.closeMCP(mcpCtx)
 	cancelMCP()
 	s.closeNetbucketCache()
@@ -462,12 +571,12 @@ func (s *Server) Close() {
 	}
 	s.state.Lock()
 	defer s.state.Unlock()
-	if s.Store != nil {
+	if s.Store != nil && !s.storeClosed {
 		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		s.tasks.note("worker-communication-shutdown", s.flushCommunication(flushCtx, time.Now(), true))
 		cancel()
+		s.storeClosed = true
 		s.Store.Close()
-		s.Store = nil
 	}
 }
 
@@ -567,6 +676,7 @@ func (s *Server) maintenance(ctx context.Context) {
 				note("migrate-group-interval-300", s.migrateGroupInterval300(ctx))
 				note("migrate-scenario-v2-groups", s.migrateScenarioV2Groups(ctx))
 				note("exit-shaper-rebalance", s.rebalanceExitShaperQuotas(ctx, now))
+				note("prune-orphan-sub-snapshots", s.pruneOrphanSubSnapshots(ctx))
 				s.dropLegacyAIProvider(ctx)
 				return nil
 			})
@@ -590,6 +700,9 @@ func (s *Server) maintenance(ctx context.Context) {
 				s.RefreshSourceExits(ctx)
 				return err
 			})
+			runNetStep("maintenance-cf-ranges", "cf-ranges-refresh", func(ctx context.Context) error {
+				return s.refreshCFRanges(ctx, now)
+			})
 			runNetStep("maintenance-backup", "auto-backup", func(ctx context.Context) error {
 				return s.AutoBackup(ctx, now)
 			})
@@ -606,6 +719,8 @@ func (s *Server) maintenance(ctx context.Context) {
 				return s.RenewCerts(ctx, now)
 			})
 			runNetStep("maintenance-ai-route-patrol", "ai-route-patrol", s.patrolAIRoutesDue)
+			runNetStep("maintenance-pool-replenish", "pool-replenish", func(ctx context.Context) error { return s.CheckPoolReplenish(ctx, now) })
+			runNetStep("maintenance-daily-brief", "daily-brief", func(ctx context.Context) error { return s.DailyBrief(ctx, now) })
 			if ctx.Err() == nil {
 				_, _ = st.Lock.TryDo(ctx, "maintenance-reachability", 0, func(ctx context.Context) error {
 					s.CheckReachabilityAll(ctx, now)
@@ -672,11 +787,8 @@ func traceDetail(c *gin.Context) map[string]any {
 	return map[string]any{"trace_id": c.GetString("trace_id"), "span_id": c.GetString("span_id"), "request_id": c.GetString("request_id")}
 }
 
-var ginModeOnce sync.Once
-
 func (s *Server) Router() *gin.Engine {
 	s.initDistRuntime()
-	ginModeOnce.Do(func() { gin.SetMode(gin.ReleaseMode) })
 	r := gin.New()
 	r.Use(recovery)
 	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
@@ -692,6 +804,8 @@ func (s *Server) Router() *gin.Engine {
 		}
 		c.Next()
 	})
+	r.Use(s.cfRealIPMiddleware)
+	r.Use(s.cfEdgeOriginMiddleware)
 	// 排在 dsh 子域名之后：那边的响应不带 Weir 的头，也不记日志。
 	r.Use(requestLog)
 	r.Use(requireHTTPS)
@@ -797,6 +911,7 @@ func (s *Server) Router() *gin.Engine {
 	s.userRoutes(auth, admin)
 	s.accountPlanRoutes(auth, admin)
 	s.pullRoutes(auth, admin)
+	s.subSnapshotRoutes(auth, admin)
 	s.proxyRoutes(auth, admin)
 	s.concurrencyProbeRoutes(auth, admin)
 	s.sshInstallRoutes(admin)

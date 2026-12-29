@@ -82,7 +82,7 @@ func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
 					t.Fatal(r)
 				}
 			}
-			if drafts, err := s.pendingDrafts(ctx); err != nil || len(drafts) > 0 || calls.Load() > 0 {
+			if drafts, _, err := s.pendingDrafts(ctx); err != nil || len(drafts) > 0 || calls.Load() > 0 {
 				t.Fatal("muted observation dispatched", calls.Load(), drafts, err)
 			}
 		})
@@ -159,7 +159,7 @@ func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 	if err := s.processObservation(ctx); err != nil {
 		t.Fatal(err)
 	}
-	drafts, err := s.pendingDrafts(ctx)
+	drafts, _, err := s.pendingDrafts(ctx)
 	if !called || err != nil || len(drafts) != 0 {
 		t.Fatal(called, drafts, err)
 	}

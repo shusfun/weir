@@ -37,6 +37,8 @@ export interface ScenarioAsset {
   role: ScenarioAssetRole | string;
   badges?: string[];
   summary?: string;
+  reasons?: string[];
+  warnings?: string[];
   actions?: ScenarioAssetAction[];
 }
 

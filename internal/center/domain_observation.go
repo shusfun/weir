@@ -60,14 +60,18 @@ func validDomainReport(rep contracts.MeterReport, now time.Time) bool {
 }
 
 func putObservationResource(ctx context.Context, db *ent.Client, kind, key string, gid int, value any) error {
+	data, encErr := toMap(value)
+	if encErr != nil {
+		return encErr
+	}
 	row, err := db.Resource.Query().Where(resource.KindEQ(kind), resource.KeyEQ(key)).Only(ctx)
 	if ent.IsNotFound(err) {
-		return db.Resource.Create().SetKind(kind).SetKey(key).SetOwnerID(gid).SetData(toMap(value)).Exec(ctx)
+		return db.Resource.Create().SetKind(kind).SetKey(key).SetOwnerID(gid).SetData(data).Exec(ctx)
 	}
 	if err != nil {
 		return err
 	}
-	return row.Update().SetData(toMap(value)).Exec(ctx)
+	return row.Update().SetData(data).Exec(ctx)
 }
 
 func (s *Server) collectDomainObservations(ctx context.Context, g *ent.Gate, gateNodes []*ent.Node, rep contracts.MeterReport) (writes []meterResourceWrite, err error) {
@@ -141,7 +145,11 @@ func (s *Server) collectDomainObservations(ctx context.Context, g *ent.Gate, gat
 				delta -= old.Bytes
 			}
 			baseline := observedDomainData{Day: d.Day, Domain: d.Domain, Engine: d.Engine, NodeID: d.NodeID, Bytes: d.Bytes, Users: d.Users, ObservedAt: d.ObservedAt, Epoch: rep.Epoch}
-			bw := meterResourceWrite{kind: domainBaselineKind, key: key, ownerID: g.ID, data: toMap(baseline)}
+			baseData, encErr := toMap(baseline)
+			if encErr != nil {
+				return nil, encErr
+			}
+			bw := meterResourceWrite{kind: domainBaselineKind, key: key, ownerID: g.ID, data: baseData}
 			if baseRow != nil {
 				bw.existingID = baseRow.ID
 			}
@@ -166,7 +174,11 @@ func (s *Server) collectDomainObservations(ctx context.Context, g *ent.Gate, gat
 			if d.ObservedAt.After(daily.ObservedAt) {
 				daily.ObservedAt = d.ObservedAt
 			}
-			dw := meterResourceWrite{kind: domainDailyKind, key: key, ownerID: g.ID, data: toMap(daily)}
+			dailyData, encErr := toMap(daily)
+			if encErr != nil {
+				return nil, encErr
+			}
+			dw := meterResourceWrite{kind: domainDailyKind, key: key, ownerID: g.ID, data: dailyData}
 			if dailyRow != nil {
 				dw.existingID = dailyRow.ID
 			}
@@ -184,14 +196,18 @@ func (s *Server) collectDomainObservations(ctx context.Context, g *ent.Gate, gat
 		}
 		for i, coverage := range rep.DomainCoverage {
 			key := covKeys[i]
+			covData, encErr := toMap(struct {
+				contracts.DomainCoverage
+				Revision int64 `json:"revision"`
+			}{coverage, rep.Revision})
+			if encErr != nil {
+				return nil, encErr
+			}
 			cw := meterResourceWrite{
 				kind:    domainCoverageKind,
 				key:     key,
 				ownerID: g.ID,
-				data: toMap(struct {
-					contracts.DomainCoverage
-					Revision int64 `json:"revision"`
-				}{coverage, rep.Revision}),
+				data:    covData,
 			}
 			if row := existingCov[key]; row != nil {
 				cw.existingID = row.ID
@@ -503,7 +519,11 @@ func (s *Server) directDomainCandidate(c *gin.Context) {
 		failInternal(c, 500, "query_failed", err)
 		return
 	}
-	pol := loadPolicy(u)
+	pol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
 	entries := append([]contracts.CustomEntry(nil), pol.Custom.Entries...)
 	for _, e := range entries {
 		if e.Kind == "domain_suffix" && e.Value == domain {

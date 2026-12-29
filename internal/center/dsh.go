@@ -203,17 +203,26 @@ func dshEnvironment() map[string]string {
 func (s *Server) dshSettings(ctx context.Context) DSHSettings {
 	var out DSHSettings
 	if row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(dshSettingKey)).Only(ctx); err == nil {
-		b, _ := json.Marshal(row.Value)
-		_ = json.Unmarshal(b, &out)
+		b, marshalErr := json.Marshal(row.Value)
+		if marshalErr != nil { // json-err-tolerated: legacy single-return dshSettings API keeps zero value and logs WARN
+			slog.WarnContext(ctx, "encode dsh settings row failed", "err", sanitizeReasonError(marshalErr))
+		} else if unmarshalErr := json.Unmarshal(b, &out); unmarshalErr != nil { // json-err-tolerated: legacy single-return dshSettings API keeps zero value and logs WARN
+			slog.WarnContext(ctx, "decode dsh settings row failed", "err", sanitizeReasonError(unmarshalErr))
+		}
 	}
 	return out
 }
 
 func (s *Server) saveDSHSettings(ctx context.Context, v DSHSettings) error {
 	var value map[string]any
-	b, _ := json.Marshal(v)
-	_ = json.Unmarshal(b, &value)
-	err := s.Store.Ent.Setting.Create().SetKey(dshSettingKey).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, &value); err != nil {
+		return err
+	}
+	err = s.Store.Ent.Setting.Create().SetKey(dshSettingKey).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
 	if err == nil {
 		s.wakeDSH()
 		s.notifyConsole("dsh", "")
@@ -391,6 +400,9 @@ func (s *Server) reconcileDSH(ctx context.Context) {
 				"automatic-observe":       analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
 				"edge-optimize":           edgeOptimizePatch(m.addr, m.observationToken),
 				"automatic-edge-optimize": edgeOptimizePatch(m.addr, dsh.BackgroundTokenPlaceholder),
+				// auto_optimize 接线
+				"automatic-optimize": analystPatch(m.addr, dsh.BackgroundTokenPlaceholder),
+				// auto_optimize 接线
 			},
 			Timezone:     *profile.Effective.Timezone,
 			Instructions: *profile.Effective.Instructions, MCPURL: url, MCPToken: m.webToken}
@@ -522,7 +534,7 @@ func (s *Server) ensureAgent() {
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	procAttr, err := dsh.AgentProcAttr("weir-dsh")
 	if err != nil {
-		slog.Error("cannot start dsh agent without isolated identity", "err", err)
+		slog.Error("cannot start dsh agent without isolated identity", "err", sanitizeReasonError(err))
 		return
 	}
 	cmd.SysProcAttr = procAttr
@@ -631,6 +643,15 @@ const (
 )
 
 func (s *Server) runDSHProfileDispatch(ctx context.Context, task, profile string) (res dsh.Result, dispatched bool, err error) {
+	label := "dsh.dispatch"
+	if profile != "" {
+		label += ":" + profile
+	}
+	ctx, leaveBG, ok := s.enterBG(ctx, label)
+	if !ok {
+		return dsh.Result{}, false, errStoreClosed
+	}
+	defer leaveBG()
 	stage := dshStagePreDispatch
 	errCode := ""
 	finish := operationStage(ctx, "dsh.dispatch",
@@ -653,6 +674,11 @@ func (s *Server) runDSHProfileDispatch(ctx context.Context, task, profile string
 	if automatic && profile == "edge-optimize" {
 		profile = "automatic-edge-optimize"
 	}
+	// auto_optimize 接线
+	if automatic && profile == "optimize" {
+		profile = "automatic-optimize"
+	}
+	// auto_optimize 接线
 	if _, err := s.aiProfile(ctx); err != nil {
 		s.pauseDSHAnalysis("AI 外置配置无效，后台分析暂停")
 		return dsh.Result{}, false, errors.New("AI 外置配置无效，后台分析暂停")
@@ -677,8 +703,12 @@ func (s *Server) runDSHProfileDispatch(ctx context.Context, task, profile string
 	defer cancel()
 	identity := randomHex(16)
 	const capacityKey = "dsh-analysis-capacity"
-	err = s.Store.Lock.Do(ctx, capacityKey, func(ctx context.Context) error {
-		acquired, err := s.Store.KV.SetNX(ctx, capacityKey, identity, dshAnalysisClaimTTL)
+	st, ready := s.storeSnapshot()
+	if !ready || st == nil {
+		return dsh.Result{}, false, errStoreClosed
+	}
+	err = st.Lock.Do(ctx, capacityKey, func(ctx context.Context) error {
+		acquired, err := st.KV.SetNX(ctx, capacityKey, identity, dshAnalysisClaimTTL)
 		if err == nil && !acquired {
 			return errDSHAnalysisBusy
 		}
@@ -690,10 +720,25 @@ func (s *Server) runDSHProfileDispatch(ctx context.Context, task, profile string
 	defer func() {
 		cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cleanupCancel()
-		_, _ = s.Store.KV.DelIfValue(cleanup, capacityKey, identity)
+		if cur, ok := s.storeSnapshot(); ok && cur != nil && cur.KV != nil {
+			if _, err := cur.KV.DelIfValue(cleanup, capacityKey, identity); err != nil {
+				slog.WarnContext(cleanup, "dsh capacity key cleanup failed", "key", capacityKey, "err", sanitizeReasonError(err))
+			}
+		} else {
+			slog.WarnContext(cleanup, "dsh capacity key cleanup skipped: store closed", "key", capacityKey, "err", sanitizeReasonError(errStoreClosed))
+		}
 	}()
 	req := dsh.JobRequest{Kind: "analysis", Profile: profile, Task: task}
-	if profile == "" || automatic {
+	// auto_optimize 接线
+	if profile == "automatic-optimize" {
+		tok, cleanup, mintErr := s.mintOptimizeGrant(ctx, st, identity)
+		if mintErr != nil {
+			return dsh.Result{}, false, wrapDSHTimeout(dshStagePreDispatch, mintErr)
+		}
+		defer cleanup()
+		req.ToolToken = tok
+	} else if profile == "" || automatic {
+		// auto_optimize 接线
 		grant, _ := ctx.Value(securityRunKey{}).(securityRunGrant)
 		if grant.EventID > 0 || automatic {
 			grant.RunID, grant.TraceID, grant.Until = identity, taskTrace(ctx), time.Now().UTC().Add(6*time.Minute)
@@ -702,12 +747,25 @@ func (s *Server) runDSHProfileDispatch(ctx context.Context, task, profile string
 				grant.Observation = true
 			}
 			req.ToolToken = randomHex(32)
-			encoded, _ := json.Marshal(grant)
+			encoded, err := json.Marshal(grant)
+			if err != nil {
+				return dsh.Result{}, false, wrapDSHTimeout(dshStagePreDispatch, fmt.Errorf("编码分析授权失败: %w", err))
+			}
 			key := "security-run:" + digest(req.ToolToken)
-			if err = s.Store.KV.Set(ctx, key, string(encoded), 6*time.Minute); err != nil {
+			if err = st.KV.Set(ctx, key, string(encoded), 6*time.Minute); err != nil {
 				return dsh.Result{}, false, wrapDSHTimeout(dshStagePreDispatch, err)
 			}
-			defer s.Store.KV.Del(context.WithoutCancel(ctx), key)
+			defer func() {
+				cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cleanupCancel()
+				if cur, ok := s.storeSnapshot(); ok && cur != nil && cur.KV != nil {
+					if err := cur.KV.Del(cleanup, key); err != nil {
+						slog.WarnContext(cleanup, "dsh security-run key cleanup failed", "key", key, "err", sanitizeReasonError(err))
+					}
+				} else {
+					slog.WarnContext(cleanup, "dsh security-run key cleanup skipped: store closed", "key", key, "err", sanitizeReasonError(errStoreClosed))
+				}
+			}()
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -870,6 +928,7 @@ func (s *Server) dshRoutes(admin *gin.RouterGroup) {
 	s.aiProfileRoutes(admin)
 	s.aiOptimizationRoutes(admin)
 	s.aiCostRoutes(admin)
+	s.autoOptimizeRoutes(admin)
 	admin.GET("/dsh", s.dshStatus)
 	admin.PUT("/dsh/settings", s.putDSHSettings)
 	admin.POST("/dsh/cf-dns", s.syncDSHCFDNS)
@@ -1458,7 +1517,7 @@ func (s *Server) dshTicket(c *gin.Context) {
 	ticketHash := digest(t)
 	now := time.Now().UTC()
 	sessKey := c.GetString("session_key")
-	b, _ := json.Marshal(dshGrant{
+	b, err := json.Marshal(dshGrant{
 		UserID:     c.GetInt("user_id"),
 		SessionKey: sessKey,
 		Origin:     requestOrigin(c.Request),
@@ -1467,6 +1526,10 @@ func (s *Server) dshTicket(c *gin.Context) {
 		IssuedAt:   now,
 		TicketHash: ticketHash,
 	})
+	if err != nil {
+		failInternal(c, 500, "dsh_ticket_unavailable", err)
+		return
+	}
 	if err := s.Store.KV.Set(ctx, "dsh-ticket:"+ticketHash, string(b), time.Minute); err != nil {
 		failInternal(c, 503, "dsh_ticket_unavailable", err)
 		return
@@ -1507,7 +1570,12 @@ func (s *Server) dshTicketCheck(c *gin.Context) {
 		return
 	}
 	var diag dshTicketDiag
-	if json.Unmarshal([]byte(raw), &diag) != nil || diag.SessionKey != c.GetString("session_key") {
+	if err := json.Unmarshal([]byte(raw), &diag); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode dsh ticket diag failed", "err", sanitizeReasonError(err))
+		c.JSON(200, gin.H{"reached": false})
+		return
+	}
+	if diag.SessionKey != c.GetString("session_key") {
 		c.JSON(200, gin.H{"reached": false})
 		return
 	}
@@ -1531,7 +1599,10 @@ func (s *Server) writeDSHSkills(profile aiProfileView) (string, error) {
 	if err = dsh.SharedDir(root); err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(profile.Effective.Skills)
+	b, err := json.Marshal(profile.Effective.Skills)
+	if err != nil {
+		return "", fmt.Errorf("编码有效技能列表失败：%w", err)
+	}
 	sum := sha256.Sum256(b)
 	name := hex.EncodeToString(sum[:])
 	dir := filepath.Join(root, name)

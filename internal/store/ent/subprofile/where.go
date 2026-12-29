@@ -74,16 +74,6 @@ func ExpiresAt(v time.Time) predicate.SubProfile {
 	return predicate.SubProfile(sql.FieldEQ(FieldExpiresAt, v))
 }
 
-// ShareToken applies equality check predicate on the "share_token" field. It's identical to ShareTokenEQ.
-func ShareToken(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldEQ(FieldShareToken, v))
-}
-
-// ShareExpiresAt applies equality check predicate on the "share_expires_at" field. It's identical to ShareExpiresAtEQ.
-func ShareExpiresAt(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldEQ(FieldShareExpiresAt, v))
-}
-
 // Downloads applies equality check predicate on the "downloads" field. It's identical to DownloadsEQ.
 func Downloads(v int) predicate.SubProfile {
 	return predicate.SubProfile(sql.FieldEQ(FieldDownloads, v))
@@ -282,121 +272,6 @@ func ExpiresAtIsNil() predicate.SubProfile {
 // ExpiresAtNotNil applies the NotNil predicate on the "expires_at" field.
 func ExpiresAtNotNil() predicate.SubProfile {
 	return predicate.SubProfile(sql.FieldNotNull(FieldExpiresAt))
-}
-
-// ShareTokenEQ applies the EQ predicate on the "share_token" field.
-func ShareTokenEQ(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldEQ(FieldShareToken, v))
-}
-
-// ShareTokenNEQ applies the NEQ predicate on the "share_token" field.
-func ShareTokenNEQ(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldNEQ(FieldShareToken, v))
-}
-
-// ShareTokenIn applies the In predicate on the "share_token" field.
-func ShareTokenIn(vs ...string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldIn(FieldShareToken, vs...))
-}
-
-// ShareTokenNotIn applies the NotIn predicate on the "share_token" field.
-func ShareTokenNotIn(vs ...string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldNotIn(FieldShareToken, vs...))
-}
-
-// ShareTokenGT applies the GT predicate on the "share_token" field.
-func ShareTokenGT(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldGT(FieldShareToken, v))
-}
-
-// ShareTokenGTE applies the GTE predicate on the "share_token" field.
-func ShareTokenGTE(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldGTE(FieldShareToken, v))
-}
-
-// ShareTokenLT applies the LT predicate on the "share_token" field.
-func ShareTokenLT(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldLT(FieldShareToken, v))
-}
-
-// ShareTokenLTE applies the LTE predicate on the "share_token" field.
-func ShareTokenLTE(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldLTE(FieldShareToken, v))
-}
-
-// ShareTokenContains applies the Contains predicate on the "share_token" field.
-func ShareTokenContains(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldContains(FieldShareToken, v))
-}
-
-// ShareTokenHasPrefix applies the HasPrefix predicate on the "share_token" field.
-func ShareTokenHasPrefix(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldHasPrefix(FieldShareToken, v))
-}
-
-// ShareTokenHasSuffix applies the HasSuffix predicate on the "share_token" field.
-func ShareTokenHasSuffix(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldHasSuffix(FieldShareToken, v))
-}
-
-// ShareTokenEqualFold applies the EqualFold predicate on the "share_token" field.
-func ShareTokenEqualFold(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldEqualFold(FieldShareToken, v))
-}
-
-// ShareTokenContainsFold applies the ContainsFold predicate on the "share_token" field.
-func ShareTokenContainsFold(v string) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldContainsFold(FieldShareToken, v))
-}
-
-// ShareExpiresAtEQ applies the EQ predicate on the "share_expires_at" field.
-func ShareExpiresAtEQ(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldEQ(FieldShareExpiresAt, v))
-}
-
-// ShareExpiresAtNEQ applies the NEQ predicate on the "share_expires_at" field.
-func ShareExpiresAtNEQ(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldNEQ(FieldShareExpiresAt, v))
-}
-
-// ShareExpiresAtIn applies the In predicate on the "share_expires_at" field.
-func ShareExpiresAtIn(vs ...time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldIn(FieldShareExpiresAt, vs...))
-}
-
-// ShareExpiresAtNotIn applies the NotIn predicate on the "share_expires_at" field.
-func ShareExpiresAtNotIn(vs ...time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldNotIn(FieldShareExpiresAt, vs...))
-}
-
-// ShareExpiresAtGT applies the GT predicate on the "share_expires_at" field.
-func ShareExpiresAtGT(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldGT(FieldShareExpiresAt, v))
-}
-
-// ShareExpiresAtGTE applies the GTE predicate on the "share_expires_at" field.
-func ShareExpiresAtGTE(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldGTE(FieldShareExpiresAt, v))
-}
-
-// ShareExpiresAtLT applies the LT predicate on the "share_expires_at" field.
-func ShareExpiresAtLT(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldLT(FieldShareExpiresAt, v))
-}
-
-// ShareExpiresAtLTE applies the LTE predicate on the "share_expires_at" field.
-func ShareExpiresAtLTE(v time.Time) predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldLTE(FieldShareExpiresAt, v))
-}
-
-// ShareExpiresAtIsNil applies the IsNil predicate on the "share_expires_at" field.
-func ShareExpiresAtIsNil() predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldIsNull(FieldShareExpiresAt))
-}
-
-// ShareExpiresAtNotNil applies the NotNil predicate on the "share_expires_at" field.
-func ShareExpiresAtNotNil() predicate.SubProfile {
-	return predicate.SubProfile(sql.FieldNotNull(FieldShareExpiresAt))
 }
 
 // DownloadsEQ applies the EQ predicate on the "downloads" field.

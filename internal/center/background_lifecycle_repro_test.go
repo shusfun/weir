@@ -333,12 +333,9 @@ func TestDefenseAnalyzeEventTrackedByClose(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close did not finish promptly")
 	}
-	// After Close, store must be nil and background goroutine must have exited cleanly.
-	s.state.RLock()
-	st := s.Store
-	s.state.RUnlock()
-	if st != nil {
-		t.Fatal("Store not nil after Close")
+	// Close 只在登记的后台工作全部返回后才关闭存储，并以 storeClosed 标记关闭（不再置空指针，避免与并发读竞争）。
+	if _, ok := s.storeSnapshot(); ok {
+		t.Fatal("store still usable after Close")
 	}
 }
 
@@ -422,7 +419,7 @@ func TestProcessObservationQuarantinesPoisonRow(t *testing.T) {
 		Timezone:       "Invalid/NonExistent_Zone",
 		DSHStatus:      "not_requested",
 	}
-	if err := s.Store.Ent.Resource.Create().SetKind(observationPendingKind).SetKey(poison.ID).SetData(toMap(poison)).Exec(ctx); err != nil {
+	if err := s.Store.Ent.Resource.Create().SetKind(observationPendingKind).SetKey(poison.ID).SetData(mustToMap(t, poison)).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// 2. Insert valid pending observation after it.
@@ -438,7 +435,7 @@ func TestProcessObservationQuarantinesPoisonRow(t *testing.T) {
 		DSHStatus:      "not_requested",
 	}
 	good.ExternalData.Text = "normal healthy observation"
-	if err := s.Store.Ent.Resource.Create().SetKind(observationPendingKind).SetKey(good.ID).SetData(toMap(good)).Exec(ctx); err != nil {
+	if err := s.Store.Ent.Resource.Create().SetKind(observationPendingKind).SetKey(good.ID).SetData(mustToMap(t, good)).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -494,7 +491,7 @@ func TestAnalyzeObservationProfileChangeAudited(t *testing.T) {
 		Timezone:       "UTC",
 		DSHStatus:      "queued",
 	}
-	row, err := s.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(r.ID).SetData(toMap(r)).Save(ctx)
+	row, err := s.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(r.ID).SetData(mustToMap(t, r)).Save(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

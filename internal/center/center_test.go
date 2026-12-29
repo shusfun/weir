@@ -24,12 +24,20 @@ import (
 
 type testClock struct {
 	mu     sync.Mutex
+	base   time.Time
 	offset time.Duration
+}
+
+func newTestClock(at time.Time) *testClock {
+	return &testClock{base: at.UTC()}
 }
 
 func (c *testClock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.base.IsZero() {
+		return c.base.Add(c.offset)
+	}
 	return time.Now().UTC().Add(c.offset)
 }
 
@@ -243,6 +251,10 @@ func newInstalledServerWithStore(t *testing.T, dir string, storage map[string]an
 	reloaded, err := LoadConfig(path)
 	if err != nil || !reloaded.Installed || reloaded.SetupHash != "" {
 		t.Fatalf("config after install = %+v %v", reloaded, err)
+	}
+	// 测试夹具默认关闭重启等待窗口，避免无关用例被挂起；专测用 enableRestartWindow 显式开启。
+	if err := s.saveRestartWindowSettings(context.Background(), restartWindowSettings{Enabled: false, MaxWaitMinutes: 30}); err != nil {
+		t.Fatal(err)
 	}
 	return s, tc
 }

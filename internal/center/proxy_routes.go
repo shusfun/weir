@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
@@ -55,7 +57,7 @@ func (s *Server) proxySubject(c *gin.Context, internal bool) (*ent.User, bool) {
 		failure(c, 400, "invalid_user")
 		return nil, false
 	}
-	if actor.Role != "admin" && id != actor.ID {
+	if actor.Role != user.RoleAdmin && id != actor.ID {
 		s.audit(c, "proxy.denied", "user:"+itoa(id), "forbidden")
 		failure(c, 403, "forbidden")
 		return nil, false
@@ -75,16 +77,20 @@ func (s *Server) proxySubject(c *gin.Context, internal bool) (*ent.User, bool) {
 // proxyType 是代理页里的一个类型：节点、是否放进订阅、统一出口。
 type proxyType struct {
 	nodeType
-	nodes []*ent.Node
+	nodes         []*ent.Node
+	externalItems []catalogNode
 }
 
-// userTypes 把用户可用、已启用的节点按类型归类（按方案顺序）。
+// userTypes 把用户可用、已启用的节点与已授权机场节点按类型归类（按方案顺序）。
 func (s *Server) userTypes(ctx context.Context, u *ent.User) ([]*proxyType, error) {
 	nodes, err := s.userNodeIDs(ctx, u)
 	if err != nil {
 		return nil, err
 	}
-	ti := s.typeIndex(ctx)
+	ti, err := s.typeIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
 	byKey := map[string]*proxyType{}
 	var out []*proxyType
 	for _, n := range sortedNodes(nodes) {
@@ -100,7 +106,33 @@ func (s *Server) userTypes(ctx context.Context, u *ent.User) ([]*proxyType, erro
 		}
 		pt.nodes = append(pt.nodes, n)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
+	catalog, err := s.nodeCatalog(ctx, u, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range catalog {
+		if (item.Kind != "source" && item.Kind != "manual") || !item.Authorized || !item.Selected || item.State.Status == "unavailable" || item.State.Status == "disabled" {
+			continue
+		}
+		proto := strings.ToLower(strings.TrimSpace(item.Protocol))
+		if proto == "" {
+			continue
+		}
+		key := "external:" + proto
+		pt, ok := byKey[key]
+		if !ok {
+			pt = &proxyType{nodeType: nodeType{Key: key, Label: externalProtocolLabel(proto), Order: 2000}}
+			byKey[key] = pt
+			out = append(out, pt)
+		}
+		pt.externalItems = append(pt.externalItems, item)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Order != out[j].Order {
+			return out[i].Order < out[j].Order
+		}
+		return out[i].Key < out[j].Key
+	})
 	return out, nil
 }
 
@@ -119,8 +151,17 @@ func (s *Server) getProxy(c *gin.Context, admin bool) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))
+	siteOrigin, err := s.siteOriginChecked(c)
 	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	v, err := s.proxyViewWithOrigin(ctx, u, s.actorIsAdmin(c), siteOrigin)
+	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
@@ -128,11 +169,18 @@ func (s *Server) getProxy(c *gin.Context, admin bool) {
 }
 
 func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H, error) {
+	return s.proxyViewWithOrigin(ctx, u, admin, "")
+}
+
+func (s *Server) proxyViewWithOrigin(ctx context.Context, u *ent.User, admin bool, siteOrigin string) (gin.H, error) {
 	types, err := s.userTypes(ctx, u)
 	if err != nil {
 		return nil, err
 	}
-	pol := loadPolicy(u)
+	pol, err := loadPolicy(u)
+	if err != nil {
+		return nil, err
+	}
 	disabled := map[string]bool{}
 	for _, t := range pol.Disabled {
 		disabled[t] = true
@@ -144,16 +192,37 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 			nodeIDs = append(nodeIDs, n.ID)
 		}
 	}
-	own, err := s.userRates(ctx, u.ID)
+	now := time.Now()
+	own, err := s.userRatesAt(ctx, u.ID, now)
 	if err != nil {
 		return nil, err
 	}
-	all, err := s.nodeRates(ctx, nodeIDs)
+	all, err := s.nodeRatesAt(ctx, nodeIDs, now)
 	if err != nil {
 		return nil, err
 	}
 	items := []gin.H{}
 	for _, t := range types {
+		if isExternalType(t.Key) {
+			extNodes := make([]gin.H, 0, len(t.externalItems))
+			for _, item := range t.externalItems {
+				name := item.Name
+				if !admin {
+					name = memberExternalEntryName(item.Protocol)
+				}
+				extNodes = append(extNodes, gin.H{
+					"ref":          item.Ref,
+					"name":         name,
+					"display_name": name,
+					"protocol":     strings.ToLower(item.Protocol),
+					"health":       "unknown",
+					"why":          "机场直用路径未观测",
+					"rate":         rateStat{},
+				})
+			}
+			items = append(items, gin.H{"key": t.Key, "label": t.Label, "enabled": !disabled[t.Key], "nodes": extNodes, "online": 0, "missing_exit": []string(nil), "udp": nil})
+			continue
+		}
 		chains, err := s.policyChains(ctx, u.ID, t.Key)
 		if err != nil {
 			return nil, err
@@ -169,8 +238,17 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 		for _, n := range t.nodes {
 			g, ok := gates[n.GateID]
 			if !ok {
-				g, _ = s.Store.Ent.Gate.Get(ctx, n.GateID)
-				gates[n.GateID] = g
+				err = s.checkFault("proxyViewWithOrigin.gateGet")
+				if err == nil {
+					g, err = s.Store.Ent.Gate.Get(ctx, n.GateID)
+				}
+				if err == nil {
+					gates[n.GateID] = g
+				} else if ent.IsNotFound(err) {
+					gates[n.GateID] = nil
+				} else {
+					return nil, err
+				}
 			}
 			h := s.healthOf(ctx, n, g)
 			chainID := 0
@@ -183,7 +261,16 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 				if admin {
 					missing = append(missing, n.Name)
 				} else {
-					ex, _ := reader.exit(n.ExitID)
+					var ex *ent.Exit
+					if n.ExitID > 0 {
+						err = s.checkFault("proxyViewWithOrigin.readerExit")
+						if err == nil {
+							ex, err = reader.exit(n.ExitID)
+						}
+						if err != nil && !ent.IsNotFound(err) {
+							return nil, err
+						}
+					}
 					missing = append(missing, reader.memberNodeName(n, g, ex))
 				}
 			}
@@ -209,11 +296,18 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 		}
 		v := gin.H{"key": t.Key, "label": t.Label, "enabled": !disabled[t.Key], "nodes": nodes, "online": online, "missing_exit": missing, "udp": typeUDP(s, ctx, t.nodes)}
 		if len(chains) > 0 {
-			v["exit"] = s.chainExitView(ctx, chains[0], u.ID, admin)
+			if v["exit"], err = s.chainExitView(ctx, chains[0], u.ID, admin); err != nil {
+				return nil, err
+			}
 		}
 		items = append(items, v)
 	}
-	lines, err := s.proxyLines(ctx, u, admin)
+	// 先计算 planned 以复用其 dailyEligibility，避免为 lines 再调一次 gateEligibilityBatch。
+	preview, err := s.customPlanned(ctx, u, pol)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := s.proxyLinesWithEligibility(ctx, u, admin, preview.dailyEligibility)
 	if err != nil {
 		return nil, err
 	}
@@ -223,11 +317,10 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 	}
 	// 名次仅供展示，客户端成员顺序由统一布局决定。
 	ranking := []gin.H{}
-	preview, err := s.customPlanned(ctx, u, pol)
-	if err != nil {
-		return nil, err
-	}
 	for i, e := range preview.Entries {
+		if isExternalEntry(e) {
+			continue
+		}
 		r := preview.Ranked[i]
 		name := e.Name
 		if !admin {
@@ -241,7 +334,20 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 		if !admin {
 			why = redactHealthWhy(r.Health)
 		}
-		ranking = append(ranking, gin.H{"ref": e.Ref, "node_id": e.NodeID, "chain_id": e.ChainID, "name": name, "type": e.Type, "health": r.Health.Status, "why": why, "rate": r.Rate, "rank": r.Rank, "auto": r.Auto})
+		row := gin.H{"ref": e.Ref, "node_id": e.NodeID, "chain_id": e.ChainID, "name": name, "type": e.Type, "health": r.Health.Status, "why": why, "rate": r.Rate, "rank": r.Rank, "auto": r.Auto}
+		if gateID, ok := preview.entryGate[e.Ref]; ok {
+			if elig, ok := preview.dailyEligibility[gateID]; ok {
+				// planEntriesFor 已过滤 g.Status != gate.StatusActive，进入 ranking 的条目均处于 active 状态。
+				eligReasons, eligWarnings := eligibilityView(elig, admin, true)
+				if len(eligReasons) > 0 {
+					row["reasons"] = eligReasons
+				}
+				if len(eligWarnings) > 0 {
+					row["warnings"] = eligWarnings
+				}
+			}
+		}
+		ranking = append(ranking, row)
 	}
 	sort.SliceStable(ranking, func(i, j int) bool {
 		ri, rj := ranking[i]["rank"].(int), ranking[j]["rank"].(int)
@@ -265,6 +371,7 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 			autoRefs[preview.Entries[i].Ref] = true
 		}
 	}
+	airportAvailable := slices.ContainsFunc(preview.Entries, isExternalEntry)
 	// 布局预览与订阅同口径：自动池取 planEntries 的资格结论，选择器组用展开后的成员。
 	layoutGroups := slices.Clone(pol.Groups)
 	for i := range layoutGroups {
@@ -272,29 +379,46 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 			layoutGroups[i].Members = expanded[layoutGroups[i].ID]
 		}
 	}
-	groups := proxyGroupsView(pol, lines, minimums, expanded)
-	custom := customView(pol, lines, minimums, expanded, autoAvailable)
+	protectedHosts, err := s.protectedHosts(ctx, siteOrigin)
+	if err != nil {
+		return nil, protectedHostsErr(err)
+	}
+	var minIndep *int
+	if autoOptCfg, err := s.autoOptimizeSettings(ctx); err != nil {
+		slog.WarnContext(ctx, "load auto-optimize settings for proxy groups failed", "err", sanitizeReasonError(err))
+	} else {
+		v := autoOptCfg.MinIndependentGates
+		minIndep = &v
+	}
+	groups := proxyGroupsView(pol, lines, minimums, expanded, minIndep)
+	custom := customView(pol, lines, minimums, expanded, autoAvailable, airportAvailable, protectedHosts)
 	custom["revision"] = pol.Revision
 	names, planItems := []string{}, []subout.Item{}
-	usedNames := map[string]bool{}
+	usedNames := subout.ReservedGroupSet(layoutGroups)
+	seenLineRefs := map[string]bool{}
 	for _, line := range lines {
 		if !line.Available {
 			continue
 		}
-		name := line.Name
-		if name == "" {
-			name = line.Ref
+		seenLineRefs[line.Ref] = true
+		base := line.Name
+		if base == "" {
+			base = line.Ref
 		}
-		if usedNames[name] {
-			base := name + "（" + line.Ref + "）"
-			name = base
-			for i := 2; usedNames[name]; i++ {
-				name = fmt.Sprintf("%s %d", base, i)
-			}
-		}
-		usedNames[name] = true
-		names = append(names, name)
+		names = append(names, subout.UniqueName(base, usedNames))
 		planItems = append(planItems, subout.Item{Ref: line.Ref, Direct: !line.Chained, Auto: autoRefs[line.Ref]})
+	}
+	for _, e := range preview.Entries {
+		if !isExternalEntry(e) || seenLineRefs[e.Ref] {
+			continue
+		}
+		seenLineRefs[e.Ref] = true
+		base := e.Name
+		if base == "" {
+			base = e.Ref
+		}
+		names = append(names, subout.UniqueName(base, usedNames))
+		planItems = append(planItems, subout.Item{Ref: e.Ref, Type: e.Type, Direct: true, Auto: false})
 	}
 	plan := subout.Plan{Groups: layoutGroups, InheritedGroupMinimums: minimums, HiddenLines: pol.HiddenLines}
 	layout, _ := plan.Layout(names, planItems)
@@ -319,22 +443,34 @@ func (s *Server) proxyView(ctx context.Context, u *ent.User, admin bool) (gin.H,
 }
 
 // chainExitView 与出口目录使用同一脱敏视图。
-func (s *Server) chainExitView(ctx context.Context, ch *ent.Chain, viewerID int, admin bool) gin.H {
+func (s *Server) chainExitView(ctx context.Context, ch *ent.Chain, viewerID int, admin bool) (gin.H, error) {
 	e, err := s.Store.Ent.Exit.Get(ctx, ch.ExitID)
+	if ent.IsNotFound(err) {
+		return gin.H{"error": "出口未知"}, nil
+	}
 	if err != nil {
-		return gin.H{"error": "出口未知"}
+		return nil, err
 	}
 	v, err := s.exitResourceView(ctx, e)
 	if err != nil {
-		return gin.H{"error": "出口未知"}
+		return nil, err
 	}
-	if entry, err := s.Store.Ent.Node.Get(ctx, ch.EntryNodeID); err == nil {
-		s.attachMatchingProbe(ctx, v, e.ID, entry.GateID)
+	nErr := s.checkFault("chainExitView.nodeGet")
+	var entry *ent.Node
+	if nErr == nil {
+		entry, nErr = s.Store.Ent.Node.Get(ctx, ch.EntryNodeID)
+	}
+	if nErr == nil {
+		if err := s.attachMatchingProbe(ctx, v, e.ID, entry.GateID); err != nil {
+			return nil, err
+		}
+	} else if !ent.IsNotFound(nErr) {
+		return nil, nErr
 	}
 	if admin {
-		return v
+		return v, nil
 	}
-	return s.sanitizeMemberExitView(ctx, v, e, viewerID)
+	return s.sanitizeMemberExitView(ctx, v, e, viewerID), nil
 }
 
 type proxyRequest struct {
@@ -354,14 +490,20 @@ func (s *Server) putProxy(c *gin.Context, admin bool) {
 		return
 	}
 	ctx := c.Request.Context()
-	conflict, invalid := errors.New("proxy revision conflict"), errors.New("invalid settings")
+	conflict, invalid, unprocessable := errors.New("proxy revision conflict"), errors.New("invalid settings"), errors.New("unprocessable settings")
 	var code, detail string
+	var dryUser *ent.User
+	var dryPolicy contracts.ProxyPolicy
+	isDry := c.GetBool(dryRunKey)
 	err := s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(u.ID), func(ctx context.Context) error {
 		latest, err := s.Store.Ent.User.Get(ctx, u.ID)
 		if err != nil {
 			return err
 		}
-		p := loadPolicy(latest)
+		p, err := loadPolicy(latest)
+		if err != nil {
+			return err
+		}
 		if req.Revision == nil || *req.Revision != p.Revision {
 			return conflict
 		}
@@ -383,7 +525,18 @@ func (s *Server) putProxy(c *gin.Context, admin bool) {
 		if err != nil {
 			return err
 		}
+		grants, err := s.catalogGrants(ctx, latest.ID)
+		if err != nil {
+			return err
+		}
 		for _, ref := range req.HiddenLines {
+			if subout.IsAirportRef(ref) {
+				if !grants[ref] {
+					code, detail = "invalid_hidden_lines", "机场节点未授权或已撤销，不能加入隐藏线路"
+					return unprocessable
+				}
+				continue
+			}
 			if !slices.Contains(p.HiddenLines, ref) && !slices.ContainsFunc(lines, func(l proxyLine) bool { return l.Ref == ref }) {
 				code, detail = "invalid_hidden_lines", "请选择已授权的线路"
 				return invalid
@@ -391,15 +544,25 @@ func (s *Server) putProxy(c *gin.Context, admin bool) {
 		}
 		p.Disabled, p.HiddenLines, p.Auto = dedupeStr(req.Disabled), dedupeStr(req.HiddenLines), req.Auto
 		p = p.Normalized()
-		if dryRun(c, dryResult{Preview: []string{"客户端下次更新订阅时生效，订阅地址不变"}}) {
+		if isDry {
+			dryUser = cloneUserCopy(latest)
+			dryPolicy = clonePolicyForSnapshot(p)
 			return nil
 		}
 		p.Revision++
-		u, err = latest.Update().SetProxyPolicy(policyMap(p)).Save(ctx)
+		pm, err := policyMap(p)
+		if err != nil {
+			return err
+		}
+		u, err = latest.Update().SetProxyPolicy(pm).Save(ctx)
 		return err
 	})
 	if errors.Is(err, conflict) {
 		failure(c, 409, "proxy_revision_conflict")
+		return
+	}
+	if errors.Is(err, unprocessable) {
+		failDetail(c, 422, code, detail, nil)
 		return
 	}
 	if errors.Is(err, invalid) {
@@ -410,12 +573,42 @@ func (s *Server) putProxy(c *gin.Context, admin bool) {
 		failInternal(c, 500, "update_failed", err)
 		return
 	}
+	if isDry {
+		siteOrigin, oErr := s.siteOriginChecked(c)
+		if oErr != nil {
+			failInternal(c, 503, "settings_unavailable", oErr)
+			return
+		}
+		impact, pErr := s.previewSubscriptionImpact(withProtectedSiteOrigin(ctx, siteOrigin), s.actorIsAdmin(c), []subCandidate{{
+			User:   dryUser,
+			Policy: &dryPolicy,
+		}})
+		if pErr != nil {
+			failPreviewImpact(c, pErr)
+			return
+		}
+		dryRun(c, dryResult{Preview: []string{"客户端下次更新订阅时生效，订阅地址不变"}, Impact: &impact})
+		return
+	}
 	if c.Writer.Written() {
 		return
 	}
 	s.audit(c, "proxy.update", "user:"+itoa(u.ID), "ok")
-	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))
+	if err := s.clearSubOverride(ctx, u.ID, "proxy.update"); err != nil {
+		s.failClearSubOverride(c, err)
+		return
+	}
+	siteOrigin, err := s.siteOriginChecked(c)
 	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	v, err := s.proxyViewWithOrigin(ctx, u, s.actorIsAdmin(c), siteOrigin)
+	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
@@ -466,6 +659,10 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 	if !ok {
 		return
 	}
+	if isExternalType(t.Key) {
+		failDetail(c, 422, "type_exit_unsupported", "机场类型不支持设置统一出口", nil)
+		return
+	}
 	var req struct {
 		Exit     ExitSpec `json:"exit"`
 		Revision *int     `json:"revision"`
@@ -473,7 +670,12 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 	if !bind(c, &req) {
 		return
 	}
-	if req.Revision == nil || *req.Revision != loadPolicy(u).Revision {
+	curPol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
+	if req.Revision == nil || *req.Revision != curPol.Revision {
 		failure(c, 409, "proxy_revision_conflict")
 		return
 	}
@@ -485,10 +687,16 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 	}
 	var existingExits []*ent.Exit
 	for _, ch := range existingPre {
-		ex, eerr := s.Store.Ent.Exit.Get(ctx, ch.ExitID)
+		eerr := s.checkFault("putTypeExitNow.existingExitGet")
+		var ex *ent.Exit
 		if eerr == nil {
-			existingExits = append(existingExits, ex)
+			ex, eerr = s.Store.Ent.Exit.Get(ctx, ch.ExitID)
 		}
+		if eerr != nil {
+			failInternal(c, 503, "query_failed", eerr)
+			return
+		}
+		existingExits = append(existingExits, ex)
 	}
 	type planned struct {
 		node        *ent.Node
@@ -496,6 +704,7 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		displayName string
 		chainName   string
 	}
+	gates := map[int]*ent.Gate{}
 	for _, n := range t.nodes {
 		if req.Exit.Kind == "node" && req.Exit.NodeID == n.ID {
 			continue
@@ -511,13 +720,14 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 			failInternal(c, 503, "query_failed", e)
 			return
 		}
-		if _, _, _, e = s.validateExitSelection(ctx, g, n.ID, &u.ID, 0, &req.Exit, true, c.MustGet("account").(*ent.User).Role == "admin", n.Kernel); e != nil {
+		gates[n.GateID] = g
+		if _, _, _, e = s.validateExitSelection(ctx, g, n.ID, &u.ID, 0, &req.Exit, true, c.MustGet("account").(*ent.User).Role == user.RoleAdmin, n.Kernel); e != nil {
 			failWithPinError(c, 422, e)
 			return
 		}
 	}
 	isAdmin := s.actorIsAdmin(c)
-	ownerIsAdmin := u.Role == "admin"
+	ownerIsAdmin := u.Role == user.RoleAdmin
 	var reader nodeViewReader
 	if !isAdmin || !ownerIsAdmin {
 		reader = s.liveNodeViewReader(ctx)
@@ -532,9 +742,18 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		}
 		displayName, chainName := n.Name, n.Name
 		if !isAdmin || !ownerIsAdmin {
-			g, _ := reader.gate(n.GateID)
-			ex, _ := reader.exit(n.ExitID)
-			safeName := reader.memberNodeName(n, g, ex)
+			var ex *ent.Exit
+			if n.ExitID > 0 {
+				err = s.checkFault("putTypeExitNow.readerExit")
+				if err == nil {
+					ex, err = reader.exit(n.ExitID)
+				}
+				if err != nil && !ent.IsNotFound(err) {
+					failInternal(c, 503, "query_failed", err)
+					return
+				}
+			}
+			safeName := reader.memberNodeName(n, gates[n.GateID], ex)
 			if !isAdmin {
 				displayName = safeName
 			}
@@ -628,58 +847,28 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		}
 		keep[ch.ID] = true
 	}
-	droppedRevokes := map[int][]int{}
-	for _, ch := range existing {
-		if !keep[ch.ID] {
-			entryNode, nerr := tx.Node.Get(ctx, ch.EntryNodeID)
-			var creds []*ent.Credential
-			creds, err = tx.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
-			if err == nil {
-				err = revokeUserCredentials(ctx, tx.Client(), creds, credRevokeChainRemoved)
-			}
-			if err == nil {
-				err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
-			}
-			if err != nil {
-				failInternal(c, 500, "save_failed", err)
-				return
-			}
-			if nerr == nil && ch.ExitID > 0 {
-				droppedRevokes[entryNode.GateID] = append(droppedRevokes[entryNode.GateID], ch.ExitID)
-			}
-		}
+	bumpedDropped, errCode, err := s.dropPolicyChainsTx(ctx, tx, existing, keep, "save_failed")
+	if err != nil {
+		failInternal(c, 500, errCode, err)
+		return
 	}
-	var bumpedDropped []int
-	for gid := range droppedRevokes {
-		bumpedDropped = append(bumpedDropped, gid)
+	freshU, err := tx.User.Get(ctx, u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
 	}
-	bumpedDropped = dedupeSortedInts(bumpedDropped)
-	if len(bumpedDropped) > 0 {
-		if err = lockActiveGates(ctx, tx.Client(), bumpedDropped...); err != nil {
-			failInternal(c, 500, "save_failed", err)
-			return
-		}
-		for _, gid := range bumpedDropped {
-			ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
-			if gErr != nil {
-				failInternal(c, 500, "sync_failed", gErr)
-				return
-			}
-			if err = backfillTombstoneRevisionTx(ctx, tx, gid, ug.ConfigRevision); err != nil {
-				failInternal(c, 500, "save_failed", err)
-				return
-			}
-			for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {
-				if err = recordExitRevokePendingTx(ctx, tx, eid, gid, ug.ConfigRevision); err != nil {
-					failInternal(c, 500, "save_failed", err)
-					return
-				}
-			}
-		}
+	pol, err := loadPolicy(freshU)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
 	}
-	pol := loadPolicy(u)
 	pol.Revision++
-	if err = tx.User.UpdateOneID(u.ID).SetProxyPolicy(policyMap(pol)).Exec(ctx); err != nil {
+	pm, err := policyMap(pol)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
+	if err = tx.User.UpdateOneID(u.ID).SetProxyPolicy(pm).Exec(ctx); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
@@ -700,39 +889,90 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		failInternal(c, 500, "sync_failed", err)
 		return
 	}
-	if len(bumpedDropped) > 0 {
-		if _, perr := s.pruneUserGroupMembers(ctx, u.ID, nil); perr != nil {
-			s.tasks.note("proxy-group-prune", perr)
-		}
+	if _, perr := s.pruneUserGroupMembers(ctx, u.ID, nil); len(bumpedDropped) > 0 {
+		s.noteProxyGroupPrune(perr)
 	}
 	s.audit(c, "proxy.type_exit", "user:"+itoa(u.ID), "ok")
-	u, _ = s.Store.Ent.User.Get(ctx, u.ID)
-	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))
+	err = s.checkFault("putTypeExitNow.postSaveUserGet")
+	if err == nil {
+		u, err = s.Store.Ent.User.Get(ctx, u.ID)
+	}
 	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	siteOrigin, err := s.siteOriginChecked(c)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	v, err := s.proxyViewWithOrigin(ctx, u, s.actorIsAdmin(c), siteOrigin)
+	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	c.JSON(200, v)
 }
 
-// dropPolicyChains 删除不在 keep 里的类型出口链与它们的凭据。
-func (s *Server) dropPolicyChains(ctx context.Context, chains []*ent.Chain, keep map[int]bool) error {
+// dropPolicyChainsTx 在事务内删除不在 keep 里的类型出口链、撤销凭据，并按 Gate 递增修订与记录待撤出口。
+func (s *Server) dropPolicyChainsTx(ctx context.Context, tx *ent.Tx, chains []*ent.Chain, keep map[int]bool, failCode string) ([]int, string, error) {
+	droppedRevokes := map[int][]int{}
 	for _, ch := range chains {
 		if keep[ch.ID] {
 			continue
 		}
-		creds, err := s.Store.Ent.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
+		err := s.checkFault("dropPolicyChainsTx.nodeGet")
+		var entryNode *ent.Node
+		if err == nil {
+			entryNode, err = tx.Node.Get(ctx, ch.EntryNodeID)
+		}
 		if err != nil {
-			return err
+			return nil, failCode, err
 		}
-		if err := revokeUserCredentials(ctx, s.Store.Ent, creds, credRevokeChainRemoved); err != nil {
-			return err
+		creds, err := tx.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
+		if err == nil {
+			err = revokeUserCredentials(ctx, tx.Client(), creds, credRevokeChainRemoved)
 		}
-		if err := s.Store.Ent.Chain.DeleteOne(ch).Exec(ctx); err != nil && !ent.IsNotFound(err) {
-			return err
+		if err == nil {
+			err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
+		}
+		if err != nil {
+			return nil, failCode, err
+		}
+		if ch.ExitID > 0 {
+			droppedRevokes[entryNode.GateID] = append(droppedRevokes[entryNode.GateID], ch.ExitID)
 		}
 	}
-	return nil
+	var bumpedDropped []int
+	for gid := range droppedRevokes {
+		bumpedDropped = append(bumpedDropped, gid)
+	}
+	bumpedDropped = dedupeSortedInts(bumpedDropped)
+	if len(bumpedDropped) == 0 {
+		return nil, "", nil
+	}
+	if err := lockActiveGates(ctx, tx.Client(), bumpedDropped...); err != nil {
+		return nil, failCode, err
+	}
+	for _, gid := range bumpedDropped {
+		ug, err := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
+		if err != nil {
+			return nil, "sync_failed", err
+		}
+		if err := backfillTombstoneRevisionTx(ctx, tx, gid, ug.ConfigRevision); err != nil {
+			return nil, failCode, err
+		}
+		for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {
+			if err := recordExitRevokePendingTx(ctx, tx, eid, gid, ug.ConfigRevision); err != nil {
+				return nil, failCode, err
+			}
+		}
+	}
+	return bumpedDropped, "", nil
 }
 
 // deleteTypeExit 去掉类型出口：这类节点恢复直接出去。
@@ -747,7 +987,12 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 	if !bind(c, &req) {
 		return
 	}
-	if req.Revision == nil || *req.Revision != loadPolicy(u).Revision {
+	curPol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
+	if req.Revision == nil || *req.Revision != curPol.Revision {
 		failure(c, 409, "proxy_revision_conflict")
 		return
 	}
@@ -768,63 +1013,39 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 	if !jobCommit(c) {
 		return
 	}
-	gates, _ := s.userGates(ctx, u.ID)
+	gates, err := s.userGates(ctx, u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
+	}
 	tx, err := s.Store.Ent.Tx(ctx)
 	if err != nil {
 		failInternal(c, 500, "delete_failed", err)
 		return
 	}
 	defer tx.Rollback()
-	droppedRevokes := map[int][]int{}
-	for _, ch := range chains {
-		entryNode, nerr := tx.Node.Get(ctx, ch.EntryNodeID)
-		var creds []*ent.Credential
-		creds, err = tx.Credential.Query().Where(credential.ChainIDEQ(ch.ID)).All(ctx)
-		if err == nil {
-			err = revokeUserCredentials(ctx, tx.Client(), creds, credRevokeChainRemoved)
-		}
-		if err == nil {
-			err = tx.Chain.DeleteOneID(ch.ID).Exec(ctx)
-		}
-		if err != nil {
-			failInternal(c, 500, "delete_failed", err)
-			return
-		}
-		if nerr == nil && ch.ExitID > 0 {
-			droppedRevokes[entryNode.GateID] = append(droppedRevokes[entryNode.GateID], ch.ExitID)
-		}
+	bumpedDropped, errCode, err := s.dropPolicyChainsTx(ctx, tx, chains, nil, "delete_failed")
+	if err != nil {
+		failInternal(c, 500, errCode, err)
+		return
 	}
-	var bumpedDropped []int
-	for gid := range droppedRevokes {
-		bumpedDropped = append(bumpedDropped, gid)
+	freshU, err := tx.User.Get(ctx, u.ID)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
 	}
-	bumpedDropped = dedupeSortedInts(bumpedDropped)
-	if len(bumpedDropped) > 0 {
-		if err = lockActiveGates(ctx, tx.Client(), bumpedDropped...); err != nil {
-			failInternal(c, 500, "delete_failed", err)
-			return
-		}
-		for _, gid := range bumpedDropped {
-			ug, gErr := tx.Gate.UpdateOneID(gid).AddConfigRevision(1).Save(ctx)
-			if gErr != nil {
-				failInternal(c, 500, "sync_failed", gErr)
-				return
-			}
-			if err = backfillTombstoneRevisionTx(ctx, tx, gid, ug.ConfigRevision); err != nil {
-				failInternal(c, 500, "delete_failed", err)
-				return
-			}
-			for _, eid := range dedupeSortedInts(droppedRevokes[gid]) {
-				if err = recordExitRevokePendingTx(ctx, tx, eid, gid, ug.ConfigRevision); err != nil {
-					failInternal(c, 500, "delete_failed", err)
-					return
-				}
-			}
-		}
+	pol, err := loadPolicy(freshU)
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
 	}
-	pol := loadPolicy(u)
 	pol.Revision++
-	if err = tx.User.UpdateOneID(u.ID).SetProxyPolicy(policyMap(pol)).Exec(ctx); err != nil {
+	pm, err := policyMap(pol)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
+	if err = tx.User.UpdateOneID(u.ID).SetProxyPolicy(pm).Exec(ctx); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
@@ -843,17 +1064,25 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 		failInternal(c, 500, "sync_failed", err)
 		return
 	}
-	if _, perr := s.pruneUserGroupMembers(ctx, u.ID, nil); perr != nil {
-		s.tasks.note("proxy-group-prune", perr)
-	}
+	_, perr := s.pruneUserGroupMembers(ctx, u.ID, nil)
+	s.noteProxyGroupPrune(perr)
 	u, err = s.Store.Ent.User.Get(ctx, u.ID)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	s.audit(c, "proxy.type_exit_delete", "user:"+itoa(u.ID), "ok")
-	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))
+	siteOrigin, err := s.siteOriginChecked(c)
 	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	v, err := s.proxyViewWithOrigin(ctx, u, s.actorIsAdmin(c), siteOrigin)
+	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
@@ -900,7 +1129,10 @@ func (s *Server) setUserProxyMode(c *gin.Context) {
 		if owner != nil && latest.ID == owner.ID {
 			return errOwnerFixed
 		}
-		policy := loadPolicy(latest)
+		policy, err := loadPolicy(latest)
+		if err != nil {
+			return err
+		}
 		fromMode := contracts.ProxyModeInherit
 		if latest.Role == user.RoleAdmin {
 			fromMode = contracts.ProxyModeCustom
@@ -965,7 +1197,11 @@ func (s *Server) setUserProxyMode(c *gin.Context) {
 			return err
 		}
 		defer tx.Rollback()
-		updated, err := tx.User.UpdateOneID(latest.ID).SetProxyPolicy(policyMap(policy)).Save(ctx)
+		pm, err := policyMap(policy)
+		if err != nil {
+			return err
+		}
+		updated, err := tx.User.UpdateOneID(latest.ID).SetProxyPolicy(pm).Save(ctx)
 		if err != nil {
 			return err
 		}
@@ -1021,7 +1257,10 @@ func (s *Server) userProxyMode(ctx context.Context, uid int) (mode string, follo
 	if err != nil {
 		return "", 0, err
 	}
-	_, totalFollowers, modes := computeProxyModes(items)
+	_, totalFollowers, modes, err := computeProxyModes(items)
+	if err != nil {
+		return "", 0, err
+	}
 	mode, ok := modes[uid]
 	if !ok {
 		if _, gerr := s.Store.Ent.User.Get(ctx, uid); gerr != nil {

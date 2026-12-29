@@ -26,11 +26,11 @@ func ClashProxy(link string) (map[string]any, error) {
 }
 
 func clashOutput(links []string) ([]byte, error) {
-	proxies, names, err := clashProxies(links, map[string]bool{"PROXY": true, "DIRECT": true, "REJECT": true})
+	proxies, names, err := clashProxies(links, ReservedGroupSet(nil))
 	if err != nil {
 		return nil, err
 	}
-	cfg := map[string]any{"mixed-port": 7890, "mode": "rule", "proxies": proxies, "proxy-groups": []any{map[string]any{"name": "PROXY", "type": "select", "proxies": names, "empty-fallback": "REJECT"}}, "rules": []string{"MATCH,PROXY"}}
+	cfg := map[string]any{"mixed-port": 7890, "mode": "rule", "proxies": proxies, "proxy-groups": []any{map[string]any{"name": GroupProxy, "type": "select", "proxies": names, "empty-fallback": GroupReject}}, "rules": []string{"MATCH," + GroupProxy}}
 	if clashHasDomainServer(proxies) {
 		cfg["dns"] = clashProxyServerDNS()
 	}
@@ -50,7 +50,9 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 	names := []string{}
 	for i, n := range nodes.Nodes {
 		var settings subscription.Settings
-		json.Unmarshal([]byte(n.SettingsJSON), &settings)
+		if err := json.Unmarshal([]byte(n.SettingsJSON), &settings); err != nil {
+			return nil, nil, fmt.Errorf("decode node settings: %w", err)
+		}
 		if !supportedSubscriptionSettings(n.Protocol, settings) {
 			return nil, nil, fmt.Errorf("unsupported transport")
 		}
@@ -201,7 +203,7 @@ func clashProxies(links []string, usedNames map[string]bool) ([]map[string]any, 
 	return proxies, names, nil
 }
 func singboxOutput(links []string) ([]byte, error) {
-	out, endpoints, names, err := singboxNodes(links, map[string]bool{"proxy": true})
+	out, endpoints, names, err := singboxNodes(links, ReservedGroupSet(nil))
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +229,9 @@ func singboxNodes(links []string, usedNames map[string]bool) ([]map[string]any, 
 	names := []string{}
 	for i, n := range nodes.Nodes {
 		var settings subscription.Settings
-		json.Unmarshal([]byte(n.SettingsJSON), &settings)
+		if err := json.Unmarshal([]byte(n.SettingsJSON), &settings); err != nil {
+			return nil, nil, nil, fmt.Errorf("decode node settings: %w", err)
+		}
 		if !supportedSubscriptionSettings(n.Protocol, settings) {
 			return nil, nil, nil, fmt.Errorf("unsupported transport")
 		}

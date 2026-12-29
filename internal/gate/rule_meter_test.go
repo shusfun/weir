@@ -23,7 +23,11 @@ func TestRuleMeterIndependentEngineRestartAndPending(t *testing.T) {
 	if err := st.save(path); err != nil {
 		t.Fatal(err)
 	}
-	st = loadState(path)
+	var err error
+	st, err = loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.Seq++
 	st.absorbRules("xray", map[int64]Counter{1: {Down: 10}}, false, now.Add(2*time.Second))
 	if got := st.prepareMeter(true); got.Rules[1].Down != 105 || got.Seq != rep.Seq {

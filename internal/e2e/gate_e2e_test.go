@@ -169,6 +169,8 @@ func setup(t *testing.T) *env {
 	t.Cleanup(func() { cancel(); s.Close(); srv.Close() })
 	e := &env{t: t, s: s, url: srv.URL, admin: &http.Client{Jar: jar, Timeout: 30 * time.Second}, xray: bin, dir: dir, ctx: ctx}
 	e.post("/api/v1/setup/install", map[string]any{"store": map[string]any{"driver": "sqlite", "sqlite_path": filepath.Join(dir, "center.db")}, "email": "admin@e2e.test", "password": "E2eAdmin1"}, map[string]string{"Authorization": "Bearer " + token})
+	// 测试夹具默认关闭重启等待窗口，避免无关端到端用例被挂起；专测需显式开启。
+	e.putJSON("/api/v1/admin/gates/restart-window", map[string]any{"enabled": false, "max_wait_minutes": 30, "threshold": nil})
 	data, err := os.ReadFile(bin)
 	if err != nil {
 		t.Fatal(err)

@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "../lib/query";
-import { ActionGroup, Avatar, Badge, BulkBar, Button, Card, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotCrowd, Field, HealthStrip, Input, InsetRow, InsetRows, Notice, PageHeader, PageState, Radio, RadioGroup, SearchInput, Segmented, SkeletonList, SkeletonTable, StatusLamp, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextLink, TrafficUsage, CopyButton, useConfirm, useToast } from "@weir/ui";
+import { ActionGroup, Avatar, Badge, BulkBar, Button, Card, CardContent, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotCrowd, Field, HealthStrip, Input, InsetRow, InsetRows, Notice, PageHeader, PageState, Radio, RadioGroup, SearchInput, Segmented, SkeletonList, SkeletonTable, StatusLamp, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextLink, TrafficUsage, CopyButton, useConfirm, useToast } from "@weir/ui";
 import { ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, clause } from "../api";
@@ -297,8 +297,8 @@ export function UsersPage() {
             ) : (
               <TrafficUsage used={u.used} quota={u.quota} unlimited={u.unlimited} />
             );
-          const renderRowActions = (u: UserItem) => (
-            <ActionGroup align="end" wrap={false}>
+          const renderRowActions = (u: UserItem, wrap = false) => (
+            <ActionGroup align="end" wrap={wrap} className="max-w-full">
               {u.role !== "admin" && (
                 <Button size="sm" variant="ghost" className="whitespace-nowrap" render={<Link to={`/proxy?user=${u.id}`} />}>
                   特调分流
@@ -311,8 +311,8 @@ export function UsersPage() {
             </ActionGroup>
           );
           return (
-            <Card className="overflow-hidden p-0">
-              <div className="hidden md:block">
+            <>
+              <Card className="hidden overflow-hidden p-0 md:block">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -383,8 +383,10 @@ export function UsersPage() {
                     })}
                   </TableBody>
                 </Table>
-              </div>
-              <InsetRows as="ul" className="md:hidden" aria-label="用户列表（移动端）">
+              </Card>
+              <Card className="overflow-hidden md:hidden">
+                <CardContent>
+                  <InsetRows as="ul" aria-label="用户列表（移动端）">
                 {filtered.map((u, i, sorted) => {
                   const grp = userStatusGroup(u);
                   const prevGrp = i > 0 ? userStatusGroup(sorted[i - 1]) : null;
@@ -443,15 +445,17 @@ export function UsersPage() {
                                 label={`${u.name || u.email} 近 24 小时健康`}
                               />
                             )}
-                            {renderRowActions(u)}
+                            {renderRowActions(u, true)}
                           </div>
                         </InsetRow>
                       )}
                     </Fragment>
                   );
                 })}
-              </InsetRows>
-            </Card>
+                  </InsetRows>
+                </CardContent>
+              </Card>
+            </>
           );
         })()
       )}

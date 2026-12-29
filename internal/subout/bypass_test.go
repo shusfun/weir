@@ -49,7 +49,10 @@ func TestBypassZeroIntrusion(t *testing.T) {
 			}
 		}
 	}
-	domains, cidrs, script := ClashBypassOverrideScript(basePlan)
+	domains, cidrs, script, err := ClashBypassOverrideScript(basePlan)
+	if err != nil {
+		t.Fatalf("unexpected override script error: %v", err)
+	}
 	if len(domains) != 0 || len(cidrs) != 0 || script != "" {
 		t.Fatalf("expected empty override script, got domains=%v cidrs=%v script=%q", domains, cidrs, script)
 	}
@@ -283,7 +286,10 @@ func TestBypassCIDROnlyAndWarningsAndOverrideScript(t *testing.T) {
 			{ID: "c1", Kind: "ip_cidr", Values: []string{"10.88.0.0/16"}, Target: "direct", Bypass: true},
 		},
 	}
-	domains, cidrs, script := ClashBypassOverrideScript(mixedPlan)
+	domains, cidrs, script, err := ClashBypassOverrideScript(mixedPlan)
+	if err != nil {
+		t.Fatalf("unexpected override script error: %v", err)
+	}
 	if !slices.Equal(domains, []string{"vpn.corp.example", "+.intra.example"}) || !slices.Equal(cidrs, []string{"10.88.0.0/16"}) {
 		t.Fatalf("unexpected override summary: domains=%v cidrs=%v", domains, cidrs)
 	}

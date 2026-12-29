@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -205,8 +206,8 @@ func (s *Server) sshInstall(c *gin.Context) {
 		failure(c, 400, err.Error())
 		return
 	}
-	// VPS 要能用 HTTPS 连回中心：必须已记录中心地址（见「中心地址与 HTTPS」），不能是本机回环
-	origin, err := s.centerOriginChecked(c.Request.Context())
+	// VPS 要能用 HTTPS 连回中心：优先用 Gate 专用地址，未配置时用中心公共地址（见「中心地址与 HTTPS」），不能是本机回环
+	origin, err := s.gateOriginEffectiveChecked(c.Request.Context())
 	if err != nil {
 		failInternal(c, 503, "origin_unavailable", err)
 		return
@@ -222,7 +223,7 @@ func (s *Server) sshInstall(c *gin.Context) {
 	var existingKey string
 	if req.GateID > 0 {
 		g, e := s.Store.Ent.Gate.Get(c.Request.Context(), req.GateID)
-		if e != nil || g.Status != "active" || colocated(g) || !req.PrepareLaya {
+		if e != nil || g.Status != gate.StatusActive || colocated(g) || !req.PrepareLaya {
 			failure(c, 409, "invalid_laya_target")
 			return
 		}
@@ -284,7 +285,7 @@ func (s *Server) sshInstall(c *gin.Context) {
 			detail := map[string]any{"trace_id": trace, "job_id": run.e.job.ID, "prepare_laya": req.PrepareLaya}
 			if installToken != "" {
 				if err := s.Store.KV.Del(cleanup, "install:"+digest(installToken)); err != nil {
-					revErr := mask(redact(err.Error()))
+					revErr := mask(sanitizeReasonError(err))
 					slog.Warn("revoke ssh install token failed", "job_id", run.e.job.ID, "gate_id", req.GateID, "err", revErr)
 					detail["install_token_revoke_error"] = revErr
 				}
@@ -399,7 +400,7 @@ func (s *Server) waitPaired(ctx context.Context, token string) (int, error) {
 		return 0, errors.New("安装命令已结束，但 60 秒内没有收到这台 VPS 的配对：检查日志里的错误，或 VPS 能否用 HTTPS 访问中心地址")
 	}
 	for i := 0; i < 120; i++ {
-		if g, err := s.Store.Ent.Gate.Get(ctx, gid); err == nil && g.LastSeenAt != nil && time.Since(*g.LastSeenAt) < 90*time.Second {
+		if g, err := s.Store.Ent.Gate.Get(ctx, gid); err == nil && g.LastSeenAt != nil && time.Since(*g.LastSeenAt) < gateOnlineTTL {
 			return gid, nil
 		}
 		if !sleepCtx(ctx, time.Second) {
@@ -425,6 +426,9 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 // newInvite 生成一次性配对凭证（1 小时）。
 func (s *Server) newInvite(ctx context.Context, name string) (string, error) {
 	token := randomToken(32)
-	b, _ := json.Marshal(pairInvite{Name: name})
+	b, err := json.Marshal(pairInvite{Name: name})
+	if err != nil {
+		return "", err
+	}
 	return token, s.Store.KV.Set(ctx, "pair:"+digest(token), string(b), time.Hour)
 }

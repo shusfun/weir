@@ -56,7 +56,7 @@ func TestNodeDeletePreviewImpactBlockingAndTokenVerification(t *testing.T) {
 		SetPasswordHash("x").
 		SetAllNodes(false).
 		SetNodeIds([]int{n1.ID}).
-		SetProxyPolicy(policyMap(contracts.ProxyPolicy{
+		SetProxyPolicy(mustPolicyMap(t, contracts.ProxyPolicy{
 			Version: 3,
 			Groups: []contracts.ProxyGroup{
 				{ID: 1, Name: "OnlyN1", Kind: "select", Members: []string{"node:" + itoa(n1.ID)}, IntervalSeconds: 60},
@@ -194,11 +194,15 @@ func TestSubSourceDeletePreviewAndDeleteTokenVerification(t *testing.T) {
 	_ = profAll
 
 	// 创建引用 src 的 source 出口及其级联节点/链式代理/路由/策略分组。
+	srcMap, err := sourceSpec{SourceID: src.ID, Mode: "filter", Match: "HK"}.toMap()
+	if err != nil {
+		t.Fatal(err)
+	}
 	srcExit := s.Store.Ent.Exit.Create().
 		SetKind(entexit.KindSource).
 		SetRemark("SourceExit-X").
 		SetTag("src-exit-x").
-		SetSource(sourceSpec{SourceID: src.ID, Mode: "filter", Match: "HK"}.toMap()).
+		SetSource(srcMap).
 		SaveX(ctx)
 	nodeUsingSrc := s.Store.Ent.Node.Create().
 		SetGateID(gid).
@@ -212,7 +216,7 @@ func TestSubSourceDeletePreviewAndDeleteTokenVerification(t *testing.T) {
 		SetEmail("src-policy@example.test").
 		SetPasswordHash("x").
 		SetAllNodes(true).
-		SetProxyPolicy(policyMap(contracts.ProxyPolicy{
+		SetProxyPolicy(mustPolicyMap(t, contracts.ProxyPolicy{
 			Version: 3,
 			Groups: []contracts.ProxyGroup{
 				{ID: 1, Name: "ViaSourceGroup", Kind: "select", Members: []string{"node:" + itoa(nodeUsingSrc.ID)}, IntervalSeconds: 60},

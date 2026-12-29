@@ -96,12 +96,14 @@ func TestAuthNodesAuthorizeUserNodesAndRelayReject(t *testing.T) {
 	uid := int(uRes["id"].(float64))
 
 	// 指定节点列表：自动去重、设置 all_nodes=false、触发凭据同步。
-	gotIDs, err := s.AuthorizeUserNodes(ctx, uid, &[]int{n2ID, n1ID, n2ID}, true)
+	allFalse := false
+	ids := []int{n2ID, n1ID, n2ID}
+	change, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: uid, AllNodes: &allFalse, NodeIDs: &ids}, false)
 	if err != nil {
-		t.Fatalf("AuthorizeUserNodes failed: %v", err)
+		t.Fatalf("ApplyUserGrants failed: %v", err)
 	}
-	if len(gotIDs) != 2 || gotIDs[0] != n2ID || gotIDs[1] != n1ID {
-		t.Fatalf("unexpected deduped node ids: %v", gotIDs)
+	if !change.Changed() || len(change.NodesAdded) != 2 {
+		t.Fatalf("unexpected grant change: %+v", change)
 	}
 	u := s.Store.Ent.User.GetX(ctx, uid)
 	if u.AllNodes || len(u.NodeIds) != 2 {
@@ -112,10 +114,12 @@ func TestAuthNodesAuthorizeUserNodesAndRelayReject(t *testing.T) {
 	}
 
 	// relay 节点拒签，原授权保持不变。
-	if _, err := s.AuthorizeUserNodes(ctx, uid, &[]int{r1ID}, true); err == nil {
+	relayIDs := []int{r1ID}
+	if _, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: uid, AllNodes: &allFalse, NodeIDs: &relayIDs}, false); err == nil {
 		t.Fatal("expected relay node to be rejected")
 	}
-	if _, err := s.AuthorizeUserNodes(ctx, uid, &[]int{999999}, true); err == nil {
+	unknownIDs := []int{999999}
+	if _, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: uid, AllNodes: &allFalse, NodeIDs: &unknownIDs}, false); err == nil {
 		t.Fatal("expected unknown node to be rejected")
 	}
 	u = s.Store.Ent.User.GetX(ctx, uid)
@@ -123,9 +127,10 @@ func TestAuthNodesAuthorizeUserNodesAndRelayReject(t *testing.T) {
 		t.Fatalf("rejected call mutated user nodes: all=%v ids=%v", u.AllNodes, u.NodeIds)
 	}
 
-	// nil 恢复为 all_nodes=true 并清空 node_ids。
-	if _, err := s.AuthorizeUserNodes(ctx, uid, nil, true); err != nil {
-		t.Fatalf("AuthorizeUserNodes(nil) failed: %v", err)
+	// all_nodes=true 恢复为全量授权并清空 node_ids。
+	allTrue := true
+	if _, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: uid, AllNodes: &allTrue}, false); err != nil {
+		t.Fatalf("ApplyUserGrants(all_nodes=true) failed: %v", err)
 	}
 	u = s.Store.Ent.User.GetX(ctx, uid)
 	if !u.AllNodes || len(u.NodeIds) != 0 {
@@ -134,7 +139,8 @@ func TestAuthNodesAuthorizeUserNodesAndRelayReject(t *testing.T) {
 
 	// 管理员不允许缩窄为指定节点。
 	adminUser := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).FirstX(ctx)
-	if _, err := s.AuthorizeUserNodes(ctx, adminUser.ID, &[]int{n1ID}, false); err == nil {
+	n1Only := []int{n1ID}
+	if _, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: adminUser.ID, AllNodes: &allFalse, NodeIDs: &n1Only}, false); err == nil {
 		t.Fatal("expected admin all_nodes protection error")
 	}
 }
@@ -279,8 +285,8 @@ func TestAuthNodesAscendingLockOrderPreventsDeadlock(t *testing.T) {
 	spy := &recordingLocker{inner: s.Store.Lock}
 	s.Store.Lock = spy
 	reversed := []int{uids[5], uids[3], uids[1], uids[4], uids[0], uids[2]}
-	if _, err := s.UpdateNodeAuthorizedUsers(ctx, n1ID, reversed); err != nil {
-		t.Fatalf("UpdateNodeAuthorizedUsers failed: %v", err)
+	if _, _, err := s.SetNodeAuthorizedUsers(ctx, n1ID, reversed, false); err != nil {
+		t.Fatalf("SetNodeAuthorizedUsers failed: %v", err)
 	}
 	order := spy.userWriteOrder()
 	if len(order) != len(uids) {
@@ -301,7 +307,7 @@ func TestAuthNodesAscendingLockOrderPreventsDeadlock(t *testing.T) {
 			if iter%2 == 1 {
 				targets = []int{uids[5], uids[3], uids[1]}
 			}
-			_, err := s.UpdateNodeAuthorizedUsers(ctx, n1ID, targets)
+			_, _, err := s.SetNodeAuthorizedUsers(ctx, n1ID, targets, false)
 			done <- err
 		}(i)
 		go func(iter int) {
@@ -309,7 +315,7 @@ func TestAuthNodesAscendingLockOrderPreventsDeadlock(t *testing.T) {
 			if iter%2 == 1 {
 				targets = []int{uids[1], uids[2], uids[3]}
 			}
-			_, err := s.UpdateNodeAuthorizedUsers(ctx, n2ID, targets)
+			_, _, err := s.SetNodeAuthorizedUsers(ctx, n2ID, targets, false)
 			done <- err
 		}(i)
 	}

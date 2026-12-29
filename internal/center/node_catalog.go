@@ -14,7 +14,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/resource"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/subscription"
@@ -139,11 +138,19 @@ func (s *Server) syncSourceCatalog(ctx context.Context, source int, raw []string
 				return e
 			}
 			record.Selected = prior.Selected
-			if e = row.Update().SetData(toMap(record)).Exec(ctx); e != nil {
+			recData, encErr := toMap(record)
+			if encErr != nil {
+				return encErr
+			}
+			if e = row.Update().SetData(recData).Exec(ctx); e != nil {
 				return e
 			}
 		} else {
-			if _, e = tx.Resource.Create().SetKind(catalogSourceKind).SetKey(key).SetOwnerID(source).SetData(toMap(record)).Save(ctx); e != nil {
+			recData, encErr := toMap(record)
+			if encErr != nil {
+				return encErr
+			}
+			if _, e = tx.Resource.Create().SetKind(catalogSourceKind).SetKey(key).SetOwnerID(source).SetData(recData).Save(ctx); e != nil {
 				return e
 			}
 		}
@@ -157,7 +164,11 @@ func (s *Server) syncSourceCatalog(ctx context.Context, source int, raw []string
 			return e
 		}
 		record.Available, record.ObservedAt = false, now
-		if e = row.Update().SetData(toMap(record)).Exec(ctx); e != nil {
+		recData, encErr := toMap(record)
+		if encErr != nil {
+			return encErr
+		}
+		if e = row.Update().SetData(recData).Exec(ctx); e != nil {
 			return e
 		}
 	}
@@ -193,11 +204,18 @@ func (s *Server) catalogRoutes(auth, admin *gin.RouterGroup) {
 	admin.PUT("/node-catalog/source/:id/selection", s.selectCatalogSource)
 }
 
+func (s *Server) catalogGrantsFor(ctx context.Context, uid int, cand map[string]bool) (map[string]bool, error) {
+	if cand != nil {
+		return cand, nil
+	}
+	return s.catalogGrants(ctx, uid)
+}
+
 func (s *Server) catalogGrants(ctx context.Context, uid int) (map[string]bool, error) {
 	out := map[string]bool{}
 	row, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(catalogGrantKind), resource.KeyEQ(itoa(uid))).Only(ctx)
 	if ent.IsNotFound(err) {
-		return s.legacyCatalogGrants(ctx, uid)
+		return out, nil
 	}
 	if err != nil {
 		return nil, err
@@ -266,11 +284,15 @@ func (s *Server) catalogLinkSelections(ctx context.Context, uid int, requested [
 }
 
 func (s *Server) nodeCatalog(ctx context.Context, subject *ent.User, all bool) ([]catalogNode, error) {
+	return s.nodeCatalogFor(ctx, subject, all, nil)
+}
+
+func (s *Server) nodeCatalogFor(ctx context.Context, subject *ent.User, all bool, candGrants map[string]bool) ([]catalogNode, error) {
 	items := []catalogNode{}
 	grants := map[string]bool{}
 	if subject != nil {
 		var err error
-		grants, err = s.catalogGrants(ctx, subject.ID)
+		grants, err = s.catalogGrantsFor(ctx, subject.ID, candGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +327,16 @@ func (s *Server) nodeCatalog(ctx context.Context, subject *ent.User, all bool) (
 		state := s.nodeObjectState(ctx, n, g)
 		name := n.Name
 		if !viewerAdmin {
-			ex, _ := reader.exit(n.ExitID)
+			var ex *ent.Exit
+			if n.ExitID > 0 {
+				err = s.checkFault("nodeCatalogFor.readerExit")
+				if err == nil {
+					ex, err = reader.exit(n.ExitID)
+				}
+				if err != nil && !ent.IsNotFound(err) {
+					return nil, err
+				}
+			}
 			name = reader.memberNodeName(n, g, ex)
 		}
 		items = append(items, catalogNode{Ref: "node:" + itoa(n.ID), Kind: "node", ID: n.ID, GateID: n.GateID, Name: name, Protocol: n.Protocol, Selected: true, Authorized: authorized, ChainEntry: authorized && n.Enabled && usable, State: state})
@@ -427,7 +458,11 @@ func (s *Server) selectCatalogSource(c *gin.Context) {
 			return e
 		}
 		r.Selected = req.Selected
-		return current.Update().SetData(toMap(r)).Exec(ctx)
+		recData, encErr := toMap(r)
+		if encErr != nil {
+			return encErr
+		}
+		return current.Update().SetData(recData).Exec(ctx)
 	})
 	if err != nil {
 		failInternal(c, 503, "save_failed", err)
@@ -450,153 +485,111 @@ func (s *Server) putCatalogGrants(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	isDry := c.GetBool(dryRunKey)
+	var dryUser *ent.User
+	var dryChange GrantChange
+	var dryRefs map[string]bool
 	finish := operationStage(ctx, "node.authorize", "user_id", u.ID)
-	err := s.withUserWriteLock(ctx, u.ID, func(ctx context.Context) error {
-		return s.Store.Lock.Do(ctx, "cred-sync", func(ctx context.Context) error {
-			var e error
-			u, e = s.Store.Ent.User.Get(ctx, u.ID)
-			if e != nil {
-				return e
+	err := s.withUserWriteLock(ctx, u.ID, func(lockCtx context.Context) error {
+		var e error
+		u, e = s.Store.Ent.User.Get(lockCtx, u.ID)
+		if e != nil {
+			return e
+		}
+		items, e := s.nodeCatalog(lockCtx, u, true)
+		if e != nil {
+			return e
+		}
+		if req.Revision == "" || req.Revision != nodeCatalogRevision(items) {
+			return errors.New("catalog_changed")
+		}
+		allowed := map[string]catalogNode{}
+		for _, item := range items {
+			allowed[item.Ref] = item
+		}
+		native := []int{}
+		refs := []string{}
+		seen := map[string]bool{}
+		for _, ref := range req.Refs {
+			item, exists := allowed[ref]
+			if !exists || !item.Selected || item.Kind == "chain" && item.OwnerID != u.ID {
+				return errors.New("node_not_allowed")
 			}
-			items, e := s.nodeCatalog(ctx, u, true)
-			if e != nil {
-				return e
+			if seen[ref] {
+				continue
 			}
-			if req.Revision == "" || req.Revision != nodeCatalogRevision(items) {
-				return errors.New("catalog_changed")
+			seen[ref] = true
+			if item.Kind == "node" {
+				native = append(native, item.ID)
+			} else if item.Kind != "chain" {
+				refs = append(refs, ref)
 			}
-			allowed := map[string]catalogNode{}
+		}
+		if u.Role == user.RoleAdmin {
 			for _, item := range items {
-				allowed[item.Ref] = item
-			}
-			native := []int{}
-			refs := []string{}
-			seen := map[string]bool{}
-			for _, ref := range req.Refs {
-				item, exists := allowed[ref]
-				if !exists || !item.Selected || item.Kind == "chain" && item.OwnerID != u.ID {
-					return errors.New("node_not_allowed")
-				}
-				if seen[ref] {
-					continue
-				}
-				seen[ref] = true
-				if item.Kind == "node" {
-					native = append(native, item.ID)
-				} else if item.Kind != "chain" {
-					refs = append(refs, ref)
+				if item.Kind == "node" && !seen[item.Ref] {
+					return errors.New("admin_all_nodes")
 				}
 			}
-			if u.Role == "admin" {
-				for _, item := range items {
-					if item.Kind == "node" && !seen[item.Ref] {
-						return errors.New("admin_all_nodes")
-					}
-				}
-			}
-			tx, e := s.Store.Ent.Tx(ctx)
-			if e != nil {
-				return e
-			}
-			defer tx.Rollback()
-			if u.Role == user.RoleAdmin {
-				native = []int{}
-			} else {
-				native, e = s.normalizeClientNodeIDs(ctx, tx.Client(), native)
-				if e != nil {
-					return e
-				}
-			}
-			if e = tx.User.UpdateOneID(u.ID).SetAllNodes(u.Role == "admin").SetNodeIds(native).Exec(ctx); e != nil {
-				return e
-			}
-			if e = tx.Resource.Create().SetKind(catalogGrantKind).SetKey(itoa(u.ID)).SetOwnerID(u.ID).SetData(map[string]any{"refs": refs, "trace_id": taskTrace(ctx)}).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); e != nil {
-				return e
-			}
-			return tx.Commit()
-		})
+		}
+		isAdmin := u.Role == user.RoleAdmin
+		grantReq := GrantRequest{
+			UserID:      u.ID,
+			AllNodes:    &isAdmin,
+			CatalogRefs: &refs,
+		}
+		if !isAdmin {
+			grantReq.NodeIDs = &native
+		}
+		change, e := s.ApplyUserGrants(lockCtx, grantReq, isDry)
+		if e != nil {
+			return e
+		}
+		if isDry {
+			dryUser = cloneUserCopy(u)
+			dryChange = change
+			dryRefs = refSetFromSlice(refs)
+		}
+		return nil
 	})
 	finish(err)
 	if err != nil {
 		failDetail(c, 409, "catalog_grant_failed", err.Error(), nil)
 		return
 	}
-	if err = s.SyncUser(ctx, u.ID); err != nil {
-		failInternal(c, 503, "sync_failed", err)
+	if isDry {
+		candUser := cloneUserWithGrantChange(dryUser, dryChange)
+		curPol, pErr := loadPolicy(dryUser)
+		if pErr != nil {
+			failInternal(c, 503, "query_failed", pErr)
+			return
+		}
+		siteOrigin, oErr := s.siteOriginChecked(c)
+		if oErr != nil {
+			failInternal(c, 503, "settings_unavailable", oErr)
+			return
+		}
+		impact, pErr := s.previewSubscriptionImpact(withProtectedSiteOrigin(ctx, siteOrigin), true, []subCandidate{{
+			User:        candUser,
+			CatalogRefs: dryRefs,
+			Policy:      &curPol,
+		}})
+		if pErr != nil {
+			failPreviewImpact(c, pErr)
+			return
+		}
+		dryRun(c, dryResult{
+			Preview: []string{"目录授权变更将在用户下次更新订阅时生效"},
+			Impact:  &impact,
+		})
 		return
 	}
 	s.audit(c, "node.authorize", "user:"+itoa(u.ID), "ok")
+	if err := s.clearSubOverride(ctx, u.ID, "node.authorize"); err != nil {
+		s.failClearSubOverride(c, err)
+		return
+	}
 	c.Status(204)
-}
-
-// Existing group grants stay effective until the administrator replaces them
-// with an explicit catalog selection. No link token or object ID is migrated.
-func (s *Server) legacyCatalogGrants(ctx context.Context, uid int) (map[string]bool, error) {
-	out := map[string]bool{}
-	grants, err := s.Store.Ent.SubGrant.Query().Where(subgrant.UserIDEQ(uid)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sources, manuals, visited := map[int]bool{}, map[int]bool{}, map[int]bool{}
-	all := false
-	var visit func(int) error
-	visit = func(id int) error {
-		if visited[id] {
-			return nil
-		}
-		visited[id] = true
-		p, e := s.Store.Ent.SubProfile.Get(ctx, id)
-		if ent.IsNotFound(e) {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		if !p.Enabled || p.ExpiresAt != nil && !time.Now().Before(*p.ExpiresAt) {
-			return nil
-		}
-		all = all || p.AllSources
-		for _, m := range profileMembers(p) {
-			switch m.Kind {
-			case "source":
-				sources[m.ID] = true
-			case "node":
-				manuals[m.ID] = true
-			case "profile":
-				if e = visit(m.ID); e != nil {
-					return e
-				}
-			}
-		}
-		return nil
-	}
-	for _, grant := range grants {
-		if err = visit(grant.ProfileID); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(catalogSourceKind)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		if all || sources[row.OwnerID] {
-			out["source:"+itoa(row.ID)] = true
-		}
-	}
-	if all {
-		nodes, e := s.Store.Ent.SubNode.Query().All(ctx)
-		if e != nil {
-			return nil, e
-		}
-		for _, n := range nodes {
-			manuals[n.ID] = true
-		}
-	}
-	for id := range manuals {
-		out["manual:"+itoa(id)] = true
-	}
-	return out, nil
 }
 
 type catalogSubjectKey struct{}
@@ -604,13 +597,6 @@ type catalogSubjectKey struct{}
 func (s *Server) filterCatalogGroup(ctx context.Context, list string) (string, error) {
 	u, ok := ctx.Value(catalogSubjectKey{}).(*ent.User)
 	if !ok {
-		return list, nil
-	}
-	explicit, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(catalogGrantKind), resource.KeyEQ(itoa(u.ID))).Exist(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !explicit {
 		return list, nil
 	}
 	items, err := s.nodeCatalog(ctx, u, false)
@@ -636,12 +622,16 @@ func (s *Server) filterCatalogGroup(ctx context.Context, list string) (string, e
 }
 
 // Explicit link selections intersect the current grant set on every download.
-func (s *Server) catalogEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]Entry, error) {
-	items, err := s.nodeCatalog(ctx, u, false)
+func (s *Server) catalogEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]subscriptionEntry, error) {
+	return s.catalogEntriesFor(ctx, u, l, nil)
+}
+
+func (s *Server) catalogEntriesFor(ctx context.Context, u *ent.User, l *ent.Link, candGrants map[string]bool) ([]subscriptionEntry, error) {
+	items, err := s.nodeCatalogFor(ctx, u, false, candGrants)
 	if err != nil {
 		return nil, err
 	}
-	out := []Entry{}
+	out := []subscriptionEntry{}
 	selection := map[string]bool{}
 	if !l.AllNodes {
 		row, e := s.Store.Ent.Resource.Query().Where(resource.KindEQ("catalog-link"), resource.KeyEQ(strconv.Itoa(l.ID)), resource.OwnerIDEQ(u.ID)).Only(ctx)
@@ -652,7 +642,10 @@ func (s *Server) catalogEntries(ctx context.Context, u *ent.User, l *ent.Link) (
 			return nil, e
 		}
 		var refs []string
-		b, _ := json.Marshal(row.Data["refs"])
+		b, err := json.Marshal(row.Data["refs"])
+		if err != nil {
+			return nil, err
+		}
 		if e = json.Unmarshal(b, &refs); e != nil {
 			return nil, e
 		}
@@ -668,7 +661,19 @@ func (s *Server) catalogEntries(ctx context.Context, u *ent.User, l *ent.Link) (
 		if e != nil {
 			return nil, e
 		}
-		out = append(out, Entry{Ref: item.Ref, Name: firstNonEmpty(item.Name, parsed.Remark), Protocol: parsed.Protocol, Type: "external:" + strings.ToLower(parsed.Protocol), Host: parsed.Address, Port: parsed.Port, URI: item.URI})
+		out = append(out, subscriptionEntry{
+			Entry: Entry{
+				Ref:      item.Ref,
+				Name:     firstNonEmpty(item.Name, parsed.Remark),
+				Protocol: parsed.Protocol,
+				Type:     "external:" + strings.ToLower(parsed.Protocol),
+				Host:     parsed.Address,
+				Port:     parsed.Port,
+				URI:      item.URI,
+			},
+			external: true,
+		})
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
 	return out, nil
 }

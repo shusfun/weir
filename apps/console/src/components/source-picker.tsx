@@ -1,66 +1,80 @@
-// 单个节点以连接身份引用，分组按名称正则筛选，全部成员由内核自动切换。
-// 管理员可选任意订阅源；用户自建只能选分配给他的订阅组里出现的节点（由接口决定给哪些选项）。
+// 管理员可选任意订阅源（source_id，支持单个节点或正则筛选一组）；
+// 用户自建只能选授权给他的单个机场节点（ref：source:<id> / manual:<id>，不再支持正则筛选）。
 import { Link } from "react-router-dom";
 import { useQuery } from "../lib/query";
 import { Badge, CheckboxField, Field, Input, Notice, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@weir/ui";
 import { api } from "../api";
+import {
+  applySourceSelection,
+  findSelectedSource,
+  isAdminSourcePath,
+  isCatalogMode,
+  matchSourceNodes,
+  sourceOptionKey,
+  type SourceChoice,
+  type SourceOption,
+} from "../lib/chain-source";
 import { State } from "./feedback";
 
-export interface SourceChoice {
-  source_id?: number;
-  profile_id?: number;
-  mode?: "node" | "filter";
-  match?: string;
-  identity?: string;
-  insecure_identities?: string[];
-}
-interface SourceNode { identity: string; name: string; requires_confirmation: boolean }
-interface Option {
-  kind: "source" | "profile";
-  id: number;
-  name: string;
-  nodes: string[];
-  node_items: SourceNode[];
-}
+export type { SourceChoice };
 
 const maxMembers = 50;
 
-function matches(nodes: SourceNode[], mode: string, value: SourceChoice) {
-  if (mode !== "filter") return nodes.filter(n => value.identity ? n.identity === value.identity : n.name === value.match);
-  if (!value.match) return [];
-  try {
-    const re = new RegExp(value.match);
-    return nodes.filter((n) => re.test(n.name));
-  } catch {
-    return null;
-  }
-}
-
 export function SourcePicker({ path, value, onChange }: { path: string; value: SourceChoice; onChange: (v: SourceChoice) => void }) {
-  const q = useQuery({ queryKey: ["chain-sources", path], queryFn: async () => (await api(path)).items as Option[] });
+  const q = useQuery({ queryKey: ["chain-sources", path], queryFn: async () => (await api(path)).items as SourceOption[] });
   if (q.isPending || q.error) return <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} />;
   const options = q.data ?? [];
+  const catalogMode = isCatalogMode(options, path);
   if (options.length === 0) {
-    return path.startsWith("/admin/chain-sources") ? (
+    return isAdminSourcePath(path) ? (
       <div className="stack">
         <State empty="还没有订阅源" detail="先添加订阅源并拉取一次，再回来选组里的节点作出口。" />
         <Link className="self-start text-body weir-hit relative text-[var(--weir-accent-text)] underline-offset-4 transition-opacity hover:underline active:opacity-60" to="/subscriptions?tab=sources" target="_blank">在新标签页打开「订阅源」</Link>
       </div>
-    ) : <State empty="没有分配给这个用户的订阅组" detail="管理员把订阅组分配给用户后，就能选组里的节点作出口。" />;
+    ) : <State empty="没有授权给这个用户的机场节点" detail="管理员在节点目录授权机场节点后，就能选作链式代理出口。" />;
   }
-  const chosen = options.find((o) => (o.kind === "source" ? o.id === value.source_id : o.id === value.profile_id));
-  const mode = value.mode ?? "filter";
-  const hit = chosen ? matches(chosen.node_items, mode, value) : [];
-  const select = (id: string) => {
-    const o = options.find((x) => `${x.kind}:${x.id}` === id);
-    if (o) onChange({ ...value, source_id: o.kind === "source" ? o.id : 0, profile_id: o.kind === "profile" ? o.id : 0, match: "", identity: "", insecure_identities: [] });
+  const chosen = findSelectedSource(options, value);
+  const select = (key: string) => {
+    const o = options.find((x) => sourceOptionKey(x) === key);
+    if (o) onChange(applySourceSelection(value, o));
   };
+  if (catalogMode) {
+    const selectedNode = chosen?.node_items[0];
+    return (
+      <>
+        <Field label="机场节点" name="source_id" required>
+          <Select required value={chosen ? sourceOptionKey(chosen) : ""} onValueChange={(v) => select(String(v))}>
+            <SelectTrigger><SelectValue>{chosen?.name ?? "请选择"}</SelectValue></SelectTrigger>
+            <SelectContent>{options.map((o) => <SelectItem key={sourceOptionKey(o)} value={sourceOptionKey(o)}>{o.name}</SelectItem>)}</SelectContent>
+          </Select>
+        </Field>
+        {value.ref && !chosen && (
+          <Notice tone="warn">当前已选的机场节点已不可用或授权已收回，请重新选择。</Notice>
+        )}
+        {selectedNode?.requires_confirmation && (
+          <CheckboxField
+            label={`确认「${chosen!.name}」跳过证书校验`}
+            description="无法验证远端身份。只确认这条连接。"
+            checked={(value.insecure_identities ?? []).includes(selectedNode.identity)}
+            onCheckedChange={(checked) => onChange({
+              ...value,
+              insecure_identities: checked
+                ? [...new Set([...(value.insecure_identities ?? []), selectedNode.identity])]
+                : (value.insecure_identities ?? []).filter((id) => id !== selectedNode.identity),
+            })}
+          />
+        )}
+      </>
+    );
+  }
+  const mode = value.mode ?? "filter";
+  const hit = chosen ? matchSourceNodes(chosen.node_items, mode, value) : [];
   return (
     <>
-      <Field label={options[0].kind === "source" ? "订阅源" : "订阅组"} name="source_id" required>
-        <Select required value={chosen ? `${chosen.kind}:${chosen.id}` : ""} onValueChange={(v) => select(String(v))}>
+      <Field label="订阅源" name="source_id" required>
+        <Select required value={chosen ? sourceOptionKey(chosen) : ""} onValueChange={(v) => select(String(v))}>
           <SelectTrigger><SelectValue>{chosen?.name ?? "请选择"}</SelectValue></SelectTrigger>
-          <SelectContent>{options.map((o) => <SelectItem key={`${o.kind}:${o.id}`} value={`${o.kind}:${o.id}`}>{o.name}（{o.nodes.length} 个节点）</SelectItem>)}</SelectContent>
+          <SelectContent>{options.map((o) => <SelectItem key={sourceOptionKey(o)} value={sourceOptionKey(o)}>{o.name}（{o.nodes.length} 个节点）</SelectItem>)}</SelectContent>
         </Select>
       </Field>
       <Field label="选择方式">

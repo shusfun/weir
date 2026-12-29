@@ -325,7 +325,7 @@ func customPlanRules(lines []string) []subout.Rule {
 	return out
 }
 
-func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string, autoAvailable bool) gin.H {
+func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string, autoAvailable, airportAvailable bool, protectedHosts []subout.ProtectedHost) gin.H {
 	c := pol.Custom
 	entries := c.Entries
 	if entries == nil {
@@ -363,8 +363,11 @@ func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]i
 			active++
 			switch {
 			case e.Target == "auto" && !autoAvailable:
-				ev["effective_target"] = "reject"
-				ev["warning"] = "没有符合条件的高速 VPS，内置自动选择已停用，客户端将拒绝连接"
+				ev["effective_target"] = "proxy"
+				ev["warning"] = subout.AutoPoolEmptyReason
+			case e.Target == subout.AirportAutoRef && !airportAvailable:
+				ev["effective_target"] = "proxy"
+				ev["warning"] = subout.AirportPoolEmptyReason
 			case strings.HasPrefix(e.Target, "group:") && !groupValid[e.Target]:
 				ev["effective_target"] = "reject"
 				if groupSelector[e.Target] {
@@ -380,6 +383,7 @@ func customView(pol contracts.ProxyPolicy, lines []proxyLine, minimums map[int]i
 	}
 	out := gin.H{"version": c.Version, "revision": c.Revision, "entries": entryViews, "pending": c.Pending, "active_count": active, "source": c.Source, "check": c.Check, "result": parseCustomEntries(c.Source)}
 	attachCustomEntryShadowing(out, entries)
+	attachCustomEntryProtection(out, entries, protectedHosts)
 	return out
 }
 
@@ -477,7 +481,12 @@ func (s *Server) putCustomRules(c *gin.Context, admin bool) {
 		return
 	}
 	var err error
-	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	inhCtx := WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id"))
+	if c.GetBool(dryRunKey) {
+		u, err = s.syncGroupInheritanceLocked(inhCtx, u, false)
+	} else {
+		u, err = s.refreshGroupInheritance(inhCtx, u.ID)
+	}
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
@@ -527,14 +536,19 @@ func (s *Server) testCustomRules(c *gin.Context, admin bool) {
 		failure(c, 400, "invalid_test_target")
 		return
 	}
-	pol := loadPolicy(u)
+	pol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
 	if req.Revision != nil && *req.Revision != pol.Revision {
 		failure(c, 409, "custom_revision_conflict")
 		return
 	}
 	if req.Entries != nil {
+		basePol := pol
 		pol.Custom.Entries = slices.Clone(*req.Entries)
-		if !s.validateCustomEntries(c, u, loadPolicy(u), pol.Custom.Entries) {
+		if !s.validateCustomEntries(c, u, basePol, pol.Custom.Entries) {
 			return
 		}
 	}

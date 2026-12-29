@@ -107,7 +107,11 @@ func (s *Server) agentBrowserTests(c *gin.Context) {
 		}
 		seen[v.ID] = true
 	}
-	raw, _ := json.Marshal(observation)
+	raw, err := json.Marshal(observation)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err := s.Store.Transient.Set(c.Request.Context(), "browser-test:"+itoa(gateFrom(c).ID), string(raw), 90*time.Second); err != nil {
 		failInternal(c, 503, "save_failed", err)
 		return
@@ -240,7 +244,11 @@ func (s *Server) putBrowserTestConfig(c *gin.Context) {
 						return errors.New("测试地址与证书不匹配")
 					}
 				}
-				if err = tx.Resource.Create().SetKind(browserConfigKind).SetKey(itoa(g.ID)).SetOwnerID(g.ID).SetData(toMap(config)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+				cfgData, encErr := toMap(config)
+				if encErr != nil {
+					return encErr
+				}
+				if err = tx.Resource.Create().SetKind(browserConfigKind).SetKey(itoa(g.ID)).SetOwnerID(g.ID).SetData(cfgData).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 					return err
 				}
 				if _, err = tx.Resource.Delete().Where(resource.KindEQ(browserSessionKind), resource.OwnerIDEQ(g.ID)).Exec(ctx); err != nil {
@@ -412,7 +420,11 @@ func (s *Server) createBrowserTest(c *gin.Context, admin bool) {
 		if err = browserSessionAccess(ctx, tx.Client(), c.GetInt("user_id"), data); err != nil {
 			return err
 		}
-		if err = tx.Resource.Create().SetKind(browserSessionKind).SetKey(claim.ID).SetOwnerID(gid).SetData(toMap(data)).Exec(ctx); err != nil {
+		sessData, encErr := toMap(data)
+		if encErr != nil {
+			return encErr
+		}
+		if err = tx.Resource.Create().SetKind(browserSessionKind).SetKey(claim.ID).SetOwnerID(gid).SetData(sessData).Exec(ctx); err != nil {
 			return err
 		}
 		if err = advanceOperationRevision(ctx, tx, gid); err != nil {
@@ -566,7 +578,11 @@ func (s *Server) browserTestSession(c *gin.Context) {
 				return nil
 			}
 			session.Cancelled = true
-			if err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(session)).Exec(ctx); err != nil {
+			sessData, encErr := toMap(session)
+			if encErr != nil {
+				return encErr
+			}
+			if err = tx.Resource.UpdateOneID(row.ID).SetData(sessData).Exec(ctx); err != nil {
 				return err
 			}
 			if err = advanceOperationRevision(ctx, tx, session.Claim.GateID); err != nil {

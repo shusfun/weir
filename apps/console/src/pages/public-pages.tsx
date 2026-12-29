@@ -1,21 +1,18 @@
 import { useFormGuard } from "../lib/dirty";
-// 公开页面：匿名可访问的介绍页（/p/<slug>），展示已分享的订阅组卡片与留言板。
+// 公开页面：匿名可访问的介绍页（/p/<slug>），展示公告、状态看板与留言板。
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "../lib/query";
-import { Badge, Button, Card, CardContent, CheckboxField, CopyButton, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PageHeader, PageState, PhoneFrame, Readout, SectionHeader, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SortableList, StatusLamp, SwitchField, SwitchGroup, Textarea, useToast, useConfirm } from "@weir/ui";
+import { Badge, Button, Card, CardContent, CheckboxField, CopyButton, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PageHeader, PageState, PhoneFrame, Readout, SectionHeader, Segmented, SkeletonList, StatusLamp, SwitchField, SwitchGroup, Textarea, useToast, useConfirm } from "@weir/ui";
 import { ArrowUpRight, KeyRound, MessageSquare, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { State } from "../components/feedback";
 import { GuestbookManager } from "../components/guestbook";
 import type { Gate } from "../lib/core";
-import type { Profile } from "../lib/subscriptions";
 import { dataObject, useStringDialogParam } from "../components/object-link";
 import { field, useConsoleContext } from "../lib/console-context";
 import { formatHost, maskURLHost, usePrivacy } from "../lib/privacy";
-
-import { serializePageCards, type PageCard } from "../lib/public-pages";
 interface StatusBoardGate {
   gate_id: number;
   public_label: string;
@@ -43,7 +40,6 @@ interface PageData {
   show_login: boolean;
   theme: string;
   show_share: boolean;
-  cards: PageCard[] | null;
   status_board?: StatusBoardConfig;
 }
 interface PageItem {
@@ -62,9 +58,7 @@ const blankStatusBoard: StatusBoardConfig = {
   show_uptime_24h: true,
   gates: [],
 };
-const blank: PageData = { enabled: false, title: "", description: "", notice: "", notice_title: "", notice_type: "info", notice_dismissible: true, show_login: true, theme: "violet", show_share: false, cards: [], status_board: blankStatusBoard };
-import { SUBSCRIPTION_TARGETS } from "../lib/distribution-view";
-const targets = SUBSCRIPTION_TARGETS;
+const blank: PageData = { enabled: false, title: "", description: "", notice: "", notice_title: "", notice_type: "info", notice_dismissible: true, show_login: true, theme: "violet", show_share: false, status_board: blankStatusBoard };
 
 export function PublicPagesPage() {
   const [params, setParams] = useSearchParams();
@@ -87,7 +81,7 @@ export function PublicPagesPage() {
   if (rawTab === "announcements") return <Navigate to="/system?tab=site&setting=announcements" replace />;
   return (
     <div className="stack">
-      <PageHeader size="data" title="公开页面" description={q.data ? `${q.data.filter((p) => p.data.enabled).length} 个已发布 · ${q.data.filter((p) => !p.data.enabled).length} 个草稿` : "管理不用登录就能看的介绍页、分享卡片与留言板。"} actions={<Button onClick={() => setEdit("new")}><Plus />新建公开页</Button>} />
+      <PageHeader size="data" title="公开页面" description={q.data ? `${q.data.filter((p) => p.data.enabled).length} 个已发布 · ${q.data.filter((p) => !p.data.enabled).length} 个草稿` : "管理不用登录就能看的介绍页、状态看板与留言板。"} actions={<Button onClick={() => setEdit("new")}><Plus />新建公开页</Button>} />
       {q.isPending || q.error ? (
         <State
           loading={q.isPending}
@@ -96,7 +90,7 @@ export function PublicPagesPage() {
           skeleton={<Card><CardContent><SkeletonList rows={3} lines={2} className="stack" rowClassName="flex items-center justify-between gap-2" /></CardContent></Card>}
         />
       ) : q.data.length === 0 ? (
-        <State empty="还没有公开页面" detail="公开页面是不用登录就能看的介绍页，可以展示分享的订阅组和留言板。点上方「新建公开页」开始。" />
+        <State empty="还没有公开页面" detail="公开页面是不用登录就能看的介绍页，可展示公告、状态看板和留言板。点上方「新建公开页」开始。" />
       ) : (
         <PageBoard pages={q.data} selected={q.data.find((p) => p.id === preview) ?? q.data.find((p) => p.data.enabled) ?? q.data[0]} onSelect={setPreview} onEdit={setEdit} onGuestbook={setGuestbook} onRemove={(p) => void remove(p)} busy={isBusy} />
       )}
@@ -147,7 +141,6 @@ export function PublicPageDetailView({ id, tab }: { id: string; tab: string }) {
     const removed = await run(item!.id, () => api("/admin/public-pages/" + item!.id, "DELETE"), "页面已删除", { fail: "删除失败" });
     if (removed) navigate("/pages");
   }
-  const cards = item.data.cards?.length;
   return (
     <section className="stack">
       <div className="flex flex-wrap gap-1.5">
@@ -165,7 +158,6 @@ export function PublicPageDetailView({ id, tab }: { id: string; tab: string }) {
         <div className="grid gap-3 sm:grid-cols-3">
           <Readout label="状态" value={item.data.enabled ? "已发布" : "草稿"} />
           <Readout label="地址" value={item.slug ? `/p/${item.slug}` : null} />
-          <Readout label="订阅卡片" value={cards ?? null} />
           <Readout label="标题" value={item.data.title || null} />
           <Readout label="说明" value={item.data.description || null} />
           <Readout label="登录入口" value={item.data.show_login ? "显示" : "不显示"} />
@@ -215,7 +207,7 @@ function PageBoard({ pages, selected, onSelect, onEdit, onGuestbook, onRemove, b
                   {formatHost(location.host, masked)}/p/{p.slug}
                 </div>
                 <small className="block text-[var(--weir-ink-3)]">
-                  {p.data.cards?.length ?? 0} 张订阅卡片 · {p.data.show_login ? "显示登录入口" : "纯公开展示"}
+                  {p.data.show_login ? "显示登录入口" : "纯公开展示"}
                   {p.data.status_board?.enabled ? ` · 状态看板（${p.data.status_board.gates?.length ?? 0} 台）` : ""}
                 </small>
                 <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
@@ -241,10 +233,6 @@ function PageBoard({ pages, selected, onSelect, onEdit, onGuestbook, onRemove, b
 const themeNames: Record<string, string> = { violet: "紫罗兰", ocean: "海蓝", forest: "森林" };
 
 function SectionPreview({ page, device, setDevice }: { page: PageItem; device: string; setDevice: (v: string) => void }) {
-  const cards = page.data.cards ?? [];
-  // 卡片没写标题时显示所选订阅组的名称，与编辑窗共用订阅组缓存
-  const profiles = useQuery({ queryKey: ["subscription-profiles"], enabled: cards.some((c) => !c.title), queryFn: async () => (await api("/admin/subscriptions/profiles")).items as Profile[] });
-  const cardTitle = (c: { title?: string; profile_id: number }) => c.title || profiles.data?.find((x) => x.id === c.profile_id)?.name || (profiles.isPending ? "正在读取订阅组" : "已删除的订阅组");
   return (
     <>
       <SectionHeader
@@ -280,7 +268,7 @@ function SectionPreview({ page, device, setDevice }: { page: PageItem; device: s
             )}
             <div className="space-y-1.5">
               <h3 className="m-0 text-title2 font-bold">{page.data.title || "未命名公开页"}</h3>
-              <p className="m-0 text-meta text-[var(--weir-ink-2)]">{page.data.description || "点左侧「编辑」填写公开介绍与订阅卡片。"}</p>
+              <p className="m-0 text-meta text-[var(--weir-ink-2)]">{page.data.description || "点左侧「编辑」填写公开介绍。"}</p>
             </div>
             {page.data.status_board?.enabled && (
               <div className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3 text-meta">
@@ -288,20 +276,6 @@ function SectionPreview({ page, device, setDevice }: { page: PageItem; device: s
                 <span className="text-[var(--weir-ink-3)]">
                   状态看板已开启 · 白名单 {page.data.status_board.gates?.length ?? 0} 台节点{page.data.status_board.require_token ? " · 需令牌访问" : ""}
                 </span>
-              </div>
-            )}
-            {cards.length > 0 ? (
-              <div className="space-y-2">
-                {cards.slice(0, 4).map((c, i) => (
-                  <div key={c.id || `preview-${i}`} className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-panel)] px-3.5 py-3">
-                    <strong className="block text-body">{cardTitle(c)}</strong>
-                    <small className="font-mono text-fine text-[var(--weir-ink-3)]">{targets.find(([k]) => k === c.target)?.[1] ?? c.target}</small>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-[var(--weir-radius)] border border-dashed border-[var(--weir-line)] p-4 text-center text-meta text-[var(--weir-ink-3)]">
-                暂未添加订阅卡片
               </div>
             )}
             <small className="block pt-2 text-center text-fine text-[var(--weir-ink-3)]">开启「发布页面」保存后生成公开地址 /p/{page.slug}</small>
@@ -372,13 +346,11 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
   const confirm = useConfirm();
   const toast = useToast();
   const { masked } = usePrivacy();
-  const profiles = useQuery({ queryKey: ["subscription-profiles"], queryFn: async () => (await api("/admin/subscriptions/profiles")).items as Profile[] });
   const gates = useQuery({ queryKey: ["gates"], queryFn: async () => (await api("/admin/gates")).items as Gate[] });
   const [slug, setSlug] = useState(p?.slug ?? "");
   const [d, setD] = useState<PageData>({
     ...blank,
     ...p?.data,
-    cards: p?.data.cards ?? [],
     status_board: normalizeStatusBoard(p?.data.status_board),
   });
   const [hasToken, setHasToken] = useState(Boolean(p?.data.status_board?.has_token));
@@ -392,8 +364,6 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
     setBoardSubmitError("");
     setD((prev) => ({ ...prev, status_board: { ...(prev.status_board ?? blankStatusBoard), ...patch } }));
   };
-  const cards = d.cards ?? [];
-  const setCard = (i: number, patch: Partial<PageCard>) => set({ cards: cards.map((c, n) => (n === i ? { ...c, ...patch } : c)) });
   const guard = useFormGuard({ slug, d }, close);
 
   const labelCounts = new Map<string, number>();
@@ -413,7 +383,6 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
 
   const buildPayload = (): PageData => ({
     ...d,
-    cards: serializePageCards(d.cards),
     status_board: {
       enabled: sb.enabled,
       title: sb.title.trim(),
@@ -464,13 +433,12 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
     }
   };
   const activeGates = (gates.data ?? []).filter((g) => g.status === "active");
-  const shared = (profiles.data ?? []).filter((x) => x.shared);
-  useConsoleContext({ dialog: { title: p ? "编辑页面" : "新建页面" }, object: p ? { type: "page", name: p.data.title, key: p.slug } : undefined, form: [field("slug", "地址名", slug), field("title", "标题", d.title), field("enabled", "发布", d.enabled ? "是" : "否"), field("cards", "订阅卡片", String(d.cards?.length ?? 0)), field("status_board.enabled", "状态看板", sb.enabled ? "是" : "否")] });
+  useConsoleContext({ dialog: { title: p ? "编辑页面" : "新建页面" }, object: p ? { type: "page", name: p.data.title, key: p.slug } : undefined, form: [field("slug", "地址名", slug), field("title", "标题", d.title), field("enabled", "发布", d.enabled ? "是" : "否"), field("status_board.enabled", "状态看板", sb.enabled ? "是" : "否")] });
   return (
     <Dialog open onOpenChange={(o) => !o && !save.busy && void guard.close()}>
       <DialogContent size="lg">
         <DialogTitle>{p ? "编辑页面" : "新建页面"}</DialogTitle>
-        <DialogDescription>页面任何人都能访问，请不要填写私人信息。订阅卡片只显示仍在分享期内的订阅组，下载时再次核对。</DialogDescription>
+        <DialogDescription>页面任何人都能访问，请不要填写私人信息。</DialogDescription>
         <Form
           busy={save.busy}
           errors={save.errors}
@@ -512,56 +480,6 @@ function PageForm({ value, close, saved }: { value: PageItem | "new"; close: () 
               <Field label="公告样式"><Segmented aria-label="公告类型" value={d.notice_type || "info"} onValueChange={(notice_type) => set({ notice_type })} options={[["info", "通知"], ["success", "成功"], ["warning", "提醒"], ["error", "警告"]] as const} /></Field>
             </FormGrid>
             <Field label="公告正文（可选）"><Textarea rows={2} value={d.notice} onChange={(e) => set({ notice: e.target.value })} /></Field>
-          </FormSection>
-
-          <FormSection
-            title={`公开订阅卡片（${cards.length} / 24）`}
-            description="仅展示仍在匿名分享期内的机场订阅组"
-            actions={
-              <Button type="button" size="xs" variant="outline" disabled={cards.length >= 24 || !profiles.data || profiles.data.length === 0} onClick={() => set({ cards: [...cards, { profile_id: (shared[0] ?? profiles.data?.[0])?.id ?? 0, target: "clash", title: "" }] })}>
-                <Plus />添加卡片
-              </Button>
-            }
-          >
-            {profiles.error && <State error={profiles.error} onRetry={() => profiles.refetch()} />}
-            {cards.length === 0 ? (
-              <div className="rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-4 py-5 text-center text-meta text-[var(--weir-ink-3)]">
-                暂未添加订阅卡片。可只作纯说明页，或点右上角「添加卡片」挂载已分享的订阅组。
-              </div>
-            ) : (
-              <SortableList
-                label="公开订阅卡片顺序"
-                items={cards}
-                onReorder={(next) => set({ cards: next })}
-                itemLabel={(c, i) => c.title.trim() || `第 ${i + 1} 张卡片`}
-                renderItem={(c, { index: i, reorder }) => (
-                  <div className="grid items-start gap-x-2.5 gap-y-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3 sm:grid-cols-[minmax(0,1fr)_125px_minmax(0,1fr)_auto]">
-                    <Field label="订阅组">
-                      <Select required value={c.profile_id ? String(c.profile_id) : ""} onValueChange={(v) => setCard(i, { profile_id: Number(v) })}>
-                        <SelectTrigger><SelectValue>{!c.profile_id ? "请选择" : (profiles.data ?? []).find((x) => x.id === c.profile_id)?.name ?? (profiles.isPending ? "正在读取订阅组" : "已删除的订阅组")}</SelectValue></SelectTrigger>
-                        <SelectContent>{(profiles.data ?? []).map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}{x.shared ? "" : "（未分享）"}</SelectItem>)}</SelectContent>
-                      </Select>
-                    </Field>
-                    <Field label="输出格式">
-                      <Select value={c.target} onValueChange={(v) => setCard(i, { target: String(v) })}>
-                        <SelectTrigger><SelectValue>{targets.find(([k]) => k === c.target)?.[1] ?? c.target}</SelectValue></SelectTrigger>
-                        <SelectContent>{targets.map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
-                      </Select>
-                    </Field>
-                    <Field label="显示名称（可选）"><Input placeholder="留空沿用组名" value={c.title} onChange={(e) => setCard(i, { title: e.target.value })} /></Field>
-                    <div className="flex items-center gap-1 sm:mt-[25px]">
-                      {reorder}
-                      <Button type="button" size="icon-sm" variant="ghost" aria-label={`移除第 ${i + 1} 张卡片`} onClick={() => set({ cards: cards.filter((_, n) => n !== i) })}><Trash2 /></Button>
-                    </div>
-                  </div>
-                )}
-              />
-            )}
-            {(profiles.data ?? []).length > 0 && shared.length === 0 && (
-              <small className="text-[var(--weir-ink-3)]">
-                当前还没有开启匿名分享的订阅组；请先前往 <Link className="weir-hit relative text-[var(--weir-accent-text)] underline-offset-4 transition-opacity hover:underline active:opacity-60" to="/subscriptions?tab=profiles" target="_blank">机场订阅组</Link> 开启分享。
-              </small>
-            )}
           </FormSection>
 
           <FormSection

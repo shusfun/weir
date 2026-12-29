@@ -1,7 +1,7 @@
 import { useFormGuard } from "../lib/dirty";
 import { NodeSummary, nodeTitle } from "./node-summary";
 // 一个窗口建 / 改用户：账号、额度、周期、按月重置、节点范围、是否允许自建链式代理。
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button, CheckboxField, DateTimePicker, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, Notice, PasswordInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, fromLocalInput, localInput } from "@weir/ui";
 import { api, clause } from "../api";
 import { accountPasswordError, assessAccountPassword, passwordWeakMessage } from "../password";
@@ -9,6 +9,7 @@ import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { fromUnits, isOrdinaryUserAuthorizableNode, toUnits, units, type NodeItem, type Unit, type UserItem } from "../lib/core";
 import { useQuery } from "../lib/query";
+import { useDryRunConfirm } from "./sub-impact";
 
 // nodesState：节点列表还在读取或读取失败时写明原因，不能显示成「还没有节点」
 export type NodesState = { loading: boolean; error?: unknown };
@@ -40,22 +41,59 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
   const [issuerLimit, setIssuerLimit] = useState(String(u?.code_issuer_daily_limit ?? 0));
   const plans = useQuery({ queryKey: ["account-plans"], queryFn: () => api("/admin/account-plans") as Promise<{ items: { id: number; name: string; enabled: boolean }[] }> });
   const guard = useFormGuard({ email, name, password, quota, unlimited, unit, expiry, monthly, all, picked, chain, enabled, issuerPlans, issuerLimit }, close);
+  const dryRun = useDryRunConfirm();
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [previewAbortError, setPreviewAbortError] = useState("");
+  const userFieldErrors: Record<string, string> = { invalid_email: "email", email_taken: "email", weak_password: "password", invalid_password: "password", invalid_quota: "quota", invalid_expires_at: "expiry" };
+  const buildPlan = () => ({
+    name: name.trim(), quota: fromUnits(quota, unit), unlimited, expires_at: expiry, monthly_reset: monthly,
+    all_nodes: all || u?.role === "admin", node_ids: all || u?.role === "admin" ? [] : effectivePicked, allow_chain: chain, enabled,
+    code_issuer_plan_ids: issuerPlans.map(Number).filter(Number.isFinite), code_issuer_daily_limit: Math.max(0, Number(issuerLimit) || 0),
+  });
   const save = useFormAction(
     () => {
-      const plan = {
-        name: name.trim(), quota: fromUnits(quota, unit), unlimited, expires_at: expiry, monthly_reset: monthly,
-        all_nodes: all || u?.role === "admin", node_ids: all || u?.role === "admin" ? [] : effectivePicked, allow_chain: chain, enabled,
-        code_issuer_plan_ids: issuerPlans.map(Number).filter(Number.isFinite), code_issuer_daily_limit: Math.max(0, Number(issuerLimit) || 0),
-      };
+      const plan = buildPlan();
       return (isNew
         ? api("/admin/users", "POST", { ...plan, email: email.trim(), password })
         : api("/admin/users/" + u!.id, "PATCH", { ...plan, password: password || undefined })) as Promise<UserItem>;
     },
     {
-      fields: { invalid_email: "email", email_taken: "email", weak_password: "password", invalid_password: "password", invalid_quota: "quota", invalid_expires_at: "expiry" },
+      fields: userFieldErrors,
       onSuccess: (u) => { guard.commit(); saved(u); },
     },
   );
+  const formBusy = save.busy || dryRun.busy;
+  const formErrors = useMemo(() => ({ ...save.errors, ...serverErrors }), [save.errors, serverErrors]);
+  const submitUser = () => {
+    if (isNew) {
+      void save.submit();
+      return;
+    }
+    setServerErrors({});
+    setPreviewAbortError("");
+    const plan = buildPlan();
+    const patchPath = "/admin/users/" + u!.id;
+    const patchBody = { ...plan, password: password || undefined };
+    void dryRun.runPreview({
+      path: patchPath,
+      method: "PATCH",
+      body: patchBody,
+      title: `保存「${name.trim() || u!.name || u!.email}」的修改？`,
+      description: "请核对对订阅与 VPS 凭据的影响后再确认保存。",
+      confirmText: "确认保存",
+      admin: true,
+      fieldErrorCodes: Object.keys(userFieldErrors),
+      onFieldError: (error) => {
+        const fieldName = userFieldErrors[error.code];
+        if (fieldName) setServerErrors({ [fieldName]: error.message });
+      },
+      onPreviewAbort: (error) => {
+        setPreviewAbortError(error instanceof Error ? error.message : String(error));
+      },
+      commit: () => api(patchPath, "PATCH", patchBody) as Promise<UserItem>,
+      onSuccess: (updated) => { guard.commit(); saved(updated); },
+    });
+  };
   // 页面感知：填到哪里（密码只标已填 / 未填），dsh 可以接着这张表拼出草稿
   useConsoleContext({
     dialog: { title: isNew ? "创建用户" : "编辑用户" },
@@ -67,12 +105,12 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
       field("allow_chain", "允许自建链式代理", chain ? "是" : "否"), field("enabled", "启用", enabled ? "是" : "否"),
     ],
   });
-  return (
-    <Dialog open onOpenChange={(o) => !o && !save.busy && void guard.close()}>
+  return <>
+    <Dialog open onOpenChange={(o) => !o && !formBusy && void guard.close()}>
       <DialogContent size="md">
         <DialogTitle>{isNew ? "创建用户" : "编辑用户"}</DialogTitle>
         <DialogDescription>{isNew ? "保存后自动生成一条包含所选节点的订阅链接。" : "修改后相关 VPS 会在数秒内应用新的套餐。"}</DialogDescription>
-        <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
+        <Form busy={formBusy} errors={formErrors} onSubmit={submitUser}>
           <FormSection title="账号信息">
             <FormGrid>
               <Field label="邮箱" name="email">
@@ -185,12 +223,13 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
             )}
           </FormSection>
 
-          <DialogFooter error={save.error}>
-            <Button type="button" variant="ghost" disabled={save.busy} onClick={() => { if (!save.busy) void guard.close(); }}>取消</Button>
-            <Button data-tour="user-submit" type="submit" disabled={save.busy} busy={save.busy} busyText="正在保存…">{isNew ? "创建用户" : "保存"}</Button>
+          <DialogFooter error={previewAbortError || save.error}>
+            <Button type="button" variant="ghost" disabled={formBusy} onClick={() => { if (!formBusy) void guard.close(); }}>取消</Button>
+            <Button data-tour="user-submit" type="submit" disabled={formBusy} busy={formBusy} busyText={dryRun.previewing ? "正在预演…" : "正在保存…"}>{isNew ? "创建用户" : "保存"}</Button>
           </DialogFooter>
         </Form>
       </DialogContent>
     </Dialog>
-  );
+    {dryRun.dialog}
+  </>;
 }

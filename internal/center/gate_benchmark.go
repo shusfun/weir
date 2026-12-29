@@ -71,7 +71,12 @@ func (s *Server) runGateBenchmark(c *gin.Context) {
 		Seconds:  contracts.HostBenchMaxSeconds,
 		Targets:  targets,
 	}
-	res, err := s.gateProbe(ctx, g, contracts.ActionHostBench, toMap(task), 25*time.Second)
+	taskMap, encErr := toMap(task)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	res, err := s.gateProbe(ctx, g, contracts.ActionHostBench, taskMap, 25*time.Second)
 	if err != nil {
 		if errors.Is(err, errGateOffline) {
 			failure(c, 409, "gate_offline")
@@ -303,13 +308,13 @@ func (s *Server) pickPurityProbeGate(ctx context.Context, e *ent.Exit) (*ent.Gat
 
 func (s *Server) saveGateBenchmark(ctx context.Context, b contracts.GateBenchmark) error {
 	return s.updateResource(ctx, contracts.ResourceKindGateBenchmark, itoa(b.GateID), func(map[string]any) (map[string]any, error) {
-		return toMap(b), nil
+		return toMap(b)
 	})
 }
 
 func (s *Server) saveExitPurity(ctx context.Context, p contracts.ExitPurity) error {
 	return s.updateResource(ctx, contracts.ResourceKindExitPurity, itoa(p.ExitID), func(map[string]any) (map[string]any, error) {
-		return toMap(p), nil
+		return toMap(p)
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -97,6 +98,11 @@ func (s *Server) cloudflareRoutes(admin *gin.RouterGroup) {
 	admin.POST("/settings/cloudflare/test", s.testCFAccount)
 	admin.POST("/settings/cloudflare/migrate", s.migrateCFRecords)
 	admin.POST("/settings/cloudflare/origin-rules/sync", s.syncCFOriginRulesHandler)
+	admin.GET("/settings/cloudflare/center-access", s.getCFCenterAccess)
+	admin.PUT("/settings/cloudflare/center-access", s.putCFCenterAccess)
+	admin.POST("/settings/cloudflare/center-access/check", s.checkCFCenterAccess)
+	admin.POST("/settings/cloudflare/center-access/proxy", s.proxyCFCenterAccess)
+	admin.POST("/settings/cloudflare/center-access/waf", s.wafCFCenterAccess)
 	admin.POST("/gates/:id/cf-dns", s.createGateCFDNS)
 	admin.DELETE("/gates/:id/cf-dns", s.deleteGateCFDNS)
 }
@@ -249,6 +255,10 @@ func (s *Server) cfAccountView(ctx context.Context, a cfAccount) (gin.H, error) 
 	if err != nil {
 		return nil, err
 	}
+	centerAccess, err := s.readCFCenterAccess(ctx)
+	if err != nil {
+		return nil, err
+	}
 	v := gin.H{
 		"enabled":                a.Enabled,
 		"token_set":              a.Token != "",
@@ -267,6 +277,7 @@ func (s *Server) cfAccountView(ctx context.Context, a cfAccount) (gin.H, error) 
 		"stale_records_count":    len(staleRecordIDSet),
 		"stale_records":          staleRecords,
 		"last_error":             a.LastError,
+		"center_access_active":   cfCenterAccessActive(centerAccess),
 		"origin_rules": gin.H{
 			"status":    firstNonEmpty(a.OriginRulesStatus, "unknown"),
 			"count":     a.OriginRulesCount,
@@ -369,10 +380,21 @@ func (s *Server) putCFAccount(c *gin.Context) {
 		failure(c, 422, "invalid_cloudflare_settings")
 		return
 	}
+	var centerActive bool
 	err := s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
 		a, err := s.readCFAccount(ctx)
 		if err != nil {
 			return err
+		}
+		if !req.Enabled || a.ZoneID != req.ZoneID || a.ZoneName != req.ZoneName {
+			st, err := s.readCFCenterAccess(ctx)
+			if err != nil {
+				return err
+			}
+			if cfCenterAccessActive(st) {
+				centerActive = true
+				return errors.New("cf_center_access_active")
+			}
 		}
 		if req.Prefix != a.Prefix {
 			pending, err := s.cfMigrationPending(ctx, a)
@@ -435,6 +457,10 @@ func (s *Server) putCFAccount(c *gin.Context) {
 		a.Enabled, a.ZoneID, a.ZoneName, a.Prefix, a.LastError = req.Enabled, req.ZoneID, req.ZoneName, req.Prefix, ""
 		return s.saveCFAccount(ctx, a)
 	})
+	if centerActive {
+		cfCenterFail(c, 409, "cf_center_access_active", "先关闭中心接入的橙云与 WAF 规则，再停用或修改 Cloudflare Zone", nil)
+		return
+	}
 	if err != nil {
 		failCF(c, err)
 		return
@@ -473,7 +499,16 @@ func failCF(c *gin.Context, err error) {
 
 func (s *Server) deleteCFAccount(c *gin.Context) {
 	ctx := c.Request.Context()
+	var centerActive bool
 	err := s.Store.Lock.Do(ctx, cfAccountKey, func(ctx context.Context) error {
+		st, err := s.readCFCenterAccess(ctx)
+		if err != nil {
+			return err
+		}
+		if cfCenterAccessActive(st) {
+			centerActive = true
+			return errors.New("cf_center_access_active")
+		}
 		a, err := s.readCFAccount(ctx)
 		if err != nil {
 			return err
@@ -489,6 +524,10 @@ func (s *Server) deleteCFAccount(c *gin.Context) {
 		_, err = s.Store.Ent.Setting.Delete().Where(setting.KeyEQ(cfAccountKey)).Exec(ctx)
 		return err
 	})
+	if centerActive {
+		cfCenterFail(c, 409, "cf_center_access_active", "先关闭中心接入的橙云与 WAF 规则", nil)
+		return
+	}
 	if err != nil {
 		failCF(c, err)
 		return
@@ -1086,7 +1125,16 @@ func readCFOriginRequest(c *gin.Context) (originIP string, hasOriginIP, ok bool)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var fields map[string]json.RawMessage
-	if raw[0] != '{' || dec.Decode(&fields) != nil || dec.Decode(new(any)) != io.EOF {
+	if raw[0] != '{' {
+		failure(c, 400, "invalid_request")
+		return "", false, false
+	}
+	if err := dec.Decode(&fields); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode cloudflare origin ip request failed", "err", sanitizeReasonError(err))
+		failure(c, 400, "invalid_request")
+		return "", false, false
+	}
+	if dec.Decode(new(any)) != io.EOF {
 		failure(c, 400, "invalid_request")
 		return "", false, false
 	}
@@ -1094,7 +1142,11 @@ func readCFOriginRequest(c *gin.Context) (originIP string, hasOriginIP, ok bool)
 		return "", false, true
 	}
 	value := bytes.TrimSpace(fields["origin_ip"])
-	if len(fields) != 1 || len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &originIP) != nil {
+	if len(fields) != 1 || len(value) == 0 || value[0] != '"' {
+		failure(c, 400, "invalid_request")
+		return "", false, false
+	}
+	if err := json.Unmarshal(value, &originIP); err != nil {
 		failure(c, 400, "invalid_request")
 		return "", false, false
 	}

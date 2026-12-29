@@ -201,13 +201,15 @@ type ScenarioAction struct {
 }
 
 type ScenarioAsset struct {
-	Kind    string           `json:"kind"` // gate | exit
-	ID      int              `json:"id"`
-	Name    string           `json:"name"`
-	Role    string           `json:"role"`
-	Badges  []string         `json:"badges"`
-	Summary string           `json:"summary"`
-	Actions []ScenarioAction `json:"actions"`
+	Kind     string           `json:"kind"` // gate | exit
+	ID       int              `json:"id"`
+	Name     string           `json:"name"`
+	Role     string           `json:"role"`
+	Badges   []string         `json:"badges"`
+	Summary  string           `json:"summary"`
+	Actions  []ScenarioAction `json:"actions"`
+	Reasons  []string         `json:"reasons,omitempty"`
+	Warnings []string         `json:"warnings,omitempty"`
 }
 
 type ScenarioAdvice struct {

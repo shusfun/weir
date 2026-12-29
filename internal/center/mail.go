@@ -77,7 +77,10 @@ func (s *Server) smtpSettings(ctx context.Context) (SMTPSettings, bool, error) {
 	if err != nil {
 		return cfg, false, err
 	}
-	b, _ := json.Marshal(row.Value)
+	b, err := json.Marshal(row.Value)
+	if err != nil {
+		return cfg, false, err
+	}
 	if err = json.Unmarshal(b, &cfg); err != nil {
 		return cfg, false, err
 	}
@@ -142,7 +145,12 @@ func (s *Server) putSMTP(c *gin.Context) {
 			return
 		}
 	}
-	if err := s.Store.Ent.Setting.Create().SetKey(smtpKey).SetValue(toMap(cfg)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+	cfgData, encErr := toMap(cfg)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	if err := s.Store.Ent.Setting.Create().SetKey(smtpKey).SetValue(cfgData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
@@ -179,7 +187,12 @@ func (s *Server) putSecurity(c *gin.Context) {
 		failDetail(c, 400, "invalid_security_settings", "管理员必须二次验证时必须允许 TOTP", gin.H{"field": "require_admin_mfa", "reason": "totp_required"})
 		return
 	}
-	if err := s.Store.Ent.Setting.Create().SetKey("security").SetValue(toMap(req.SecuritySettings)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
+	secData, encErr := toMap(req.SecuritySettings)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	if err := s.Store.Ent.Setting.Create().SetKey("security").SetValue(secData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}

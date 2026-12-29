@@ -295,8 +295,14 @@ func Build(cfg contracts.GateConfig, opt Options) (Output, error) {
 				reject = append(reject, rejectInboundTag(kernel, in))
 			}
 		}
-		body = rejectUDP(body, kernel, reject)
-		body = selectGroupUDP(body, kernel, groups)
+		body, err = rejectUDP(body, kernel, reject)
+		if err != nil {
+			return out, err
+		}
+		body, err = selectGroupUDP(body, kernel, groups)
+		if err != nil {
+			return out, err
+		}
 		if err = enforceExitShapers(kernel, body, shapedKernelTags(kernel, kernelCfg), upstreams); err != nil {
 			return out, fmt.Errorf("%s 配置未经建连准入器：%w", kernel, err)
 		}

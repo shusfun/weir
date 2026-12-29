@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -35,6 +36,75 @@ func taskNetworkInput(secret FetchSecrets, limit int64) bool {
 	return taskURL(secret.URL) && taskHeader(secret.Authorization, 8192) && limit > 0 && limit <= 10<<20
 }
 
+// HostRepairKind 区分宿主机修复白名单项的用途，作为中心与 Gate 分派和过滤的唯一真源。
+type HostRepairKind string
+
+const (
+	HostRepairTuning HostRepairKind = "tuning"
+	HostRepairDNS    HostRepairKind = "dns"
+	HostRepairRead   HostRepairKind = "read"
+)
+
+type hostRepairEntry struct {
+	Values []string
+	Kind   HostRepairKind
+}
+
+var hostRepairTable = map[string]hostRepairEntry{
+	"net.ipv4.tcp_congestion_control": {Values: []string{"bbr", "cubic"}, Kind: HostRepairTuning},
+	"net.core.default_qdisc":          {Values: []string{"fq", "fq_codel"}, Kind: HostRepairTuning},
+	"net.core.rmem_max":               {Values: []string{"16777216", "8388608", "212992"}, Kind: HostRepairTuning},
+	"net.core.wmem_max":               {Values: []string{"16777216", "8388608", "212992"}, Kind: HostRepairTuning},
+	"net.ipv4.tcp_slow_start_after_idle": {
+		Values: []string{"0", "1"},
+		Kind:   HostRepairTuning,
+	},
+	"net.ipv4.tcp_mtu_probing":    {Values: []string{"0", "1", "2"}, Kind: HostRepairTuning},
+	"net.ipv4.tcp_fastopen":       {Values: []string{"0", "1", "3"}, Kind: HostRepairTuning},
+	"net.ipv4.tcp_notsent_lowat":  {Values: []string{"16384", "131072", "4294967295"}, Kind: HostRepairTuning},
+	"net.ipv4.tcp_tw_reuse":       {Values: []string{"0", "1", "2"}, Kind: HostRepairTuning},
+	"net.ipv4.tcp_rmem":           {Values: []string{"4096 262144 16777216", "4096 131072 6291456", "4096 87380 6291456"}, Kind: HostRepairTuning},
+	"net.ipv4.tcp_wmem":           {Values: []string{"4096 262144 16777216", "4096 16384 4194304"}, Kind: HostRepairTuning},
+	"net.core.somaxconn":          {Values: []string{"8192", "4096", "128"}, Kind: HostRepairTuning},
+	"net.core.netdev_max_backlog": {Values: []string{"16384", "1000"}, Kind: HostRepairTuning},
+	// tc.qdisc 即时替换物理主网卡根 qdisc；旧值只收回滚会遇到的常见取值。
+	"tc.qdisc": {Values: []string{"fq", "fq_codel", "mq", "pfifo_fast", "cake", "noqueue"}, Kind: HostRepairTuning},
+	// net.tcpmss：clamp 幂等加一条 TCPMSS --clamp-mss-to-pmtu 规则，off 删掉 Weir 加的那条。
+	"net.tcpmss":    {Values: []string{"clamp", "off"}, Kind: HostRepairTuning},
+	"dns.resolvers": {Values: []string{"public"}, Kind: HostRepairDNS},
+	"dns.recheck":   {Values: []string{"read"}, Kind: HostRepairRead},
+}
+
+// HostRepairKeysOf 返回属于指定分类的白名单参数名排序副本。
+func HostRepairKeysOf(kinds ...HostRepairKind) []string {
+	var out []string
+	for k, e := range hostRepairTable {
+		if slices.Contains(kinds, e.Kind) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HostRepairValues 返回指定参数允许的目标值副本；未知参数返回 nil。
+func HostRepairValues(key string) []string {
+	e, ok := hostRepairTable[key]
+	if !ok {
+		return nil
+	}
+	return slices.Clone(e.Values)
+}
+
+// HostRepairKindOf 返回指定参数的分类；未知参数返回空值和 false。
+func HostRepairKindOf(key string) (HostRepairKind, bool) {
+	e, ok := hostRepairTable[key]
+	if !ok {
+		return "", false
+	}
+	return e.Kind, true
+}
+
 // HostRepairAllowed 校验宿主机修复参数与目标值是否在白名单内，作为中心与 Gate 唯一真源。
 func HostRepairAllowed(key, value string) bool {
 	if key == "" || len(key) > 64 || value == "" || len(value) > 64 {
@@ -43,44 +113,11 @@ func HostRepairAllowed(key, value string) bool {
 	if strings.Contains(key, "..") || strings.ContainsAny(key, "/\\\r\n\x00") || strings.ContainsAny(value, "\r\n\x00") {
 		return false
 	}
-	switch key {
-	case "net.ipv4.tcp_congestion_control":
-		return value == "bbr" || value == "cubic"
-	case "net.core.default_qdisc":
-		return value == "fq" || value == "fq_codel"
-	case "net.core.rmem_max", "net.core.wmem_max":
-		return value == "16777216" || value == "8388608" || value == "212992"
-	case "net.ipv4.tcp_slow_start_after_idle":
-		return value == "0" || value == "1"
-	case "net.ipv4.tcp_mtu_probing":
-		return value == "0" || value == "1" || value == "2"
-	case "net.ipv4.tcp_fastopen":
-		return value == "0" || value == "1" || value == "3"
-	case "net.ipv4.tcp_notsent_lowat":
-		return value == "16384" || value == "131072" || value == "4294967295"
-	case "net.ipv4.tcp_tw_reuse":
-		return value == "0" || value == "1" || value == "2"
-	case "net.ipv4.tcp_rmem":
-		return value == "4096 262144 16777216" || value == "4096 131072 6291456" || value == "4096 87380 6291456"
-	case "net.ipv4.tcp_wmem":
-		return value == "4096 262144 16777216" || value == "4096 16384 4194304"
-	case "net.core.somaxconn":
-		return value == "8192" || value == "4096" || value == "128"
-	case "net.core.netdev_max_backlog":
-		return value == "16384" || value == "1000"
-	// tc.qdisc 即时替换物理主网卡根 qdisc；旧值只收回滚会遇到的常见取值。
-	case "tc.qdisc":
-		return value == "fq" || value == "fq_codel" || value == "mq" || value == "pfifo_fast" || value == "cake" || value == "noqueue"
-	// net.tcpmss：clamp 幂等加一条 TCPMSS --clamp-mss-to-pmtu 规则，off 删掉 Weir 加的那条。
-	case "net.tcpmss":
-		return value == "clamp" || value == "off"
-	case "dns.resolvers":
-		return value == "public"
-	case "dns.recheck":
-		return value == "read"
-	default:
+	e, ok := hostRepairTable[key]
+	if !ok {
 		return false
 	}
+	return slices.Contains(e.Values, value)
 }
 
 func hostRepairValid(key, value string) bool {

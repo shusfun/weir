@@ -51,7 +51,11 @@ func (s *Server) saveKernelArtifact(ctx context.Context, artifact contracts.Kern
 		if err != nil && !ent.IsNotFound(err) {
 			return err
 		}
-		return s.Store.Ent.Resource.Create().SetKind(kernelArtifactKind).SetKey(key).SetData(toMap(artifact)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx)
+		artData, encErr := toMap(artifact)
+		if encErr != nil {
+			return encErr
+		}
+		return s.Store.Ent.Resource.Create().SetKind(kernelArtifactKind).SetKey(key).SetData(artData).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx)
 	})
 }
 
@@ -79,7 +83,7 @@ func (s *Server) kernelVersions(ctx context.Context, kernel string) ([]string, e
 	}
 	for _, version := range out {
 		if _, err := kernels.ParseVersion(version); err != nil {
-			slog.WarnContext(ctx, "kernel version catalog contains invalid version", "kernel", kernel, "version", version, "err", err)
+			slog.WarnContext(ctx, "kernel version catalog contains invalid version", "kernel", kernel, "version", version, "err", sanitizeReasonError(err))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return compareKernelVersionsDesc(out[i], out[j]) })

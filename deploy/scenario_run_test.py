@@ -78,6 +78,25 @@ class ScenarioRunTests(unittest.TestCase):
             self.assertEqual(json.loads((run.path / "report.json").read_text())["status"], "incomplete")
             self.assertEqual(run.exit_code, 2)
 
+    def test_containerized_go_test_json_populates_tests_summary(self):
+        output = (
+            '{"Package":"github.com/shusfun/weir/internal/store","Test":"TestStoreOK","Action":"run"}\n'
+            '{"Package":"github.com/shusfun/weir/internal/store","Test":"TestStoreOK","Action":"pass"}\n'
+        ).encode()
+        def execute(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, output, b"")
+        cmd = [
+            "docker", "run", "--rm", "--name", "weir-race-test",
+            "golang:1.27.5-bookworm", "go", "test", "-race", "./internal/store/", "-count=1", "-json",
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            with ScenarioRun(d, pathlib.Path(d) / "runs", execute, snapshot=lambda: {}) as run:
+                run.run("backend", cmd)
+            step = run.report["steps"][0]
+            self.assertIn("tests", step)
+            self.assertEqual(step["tests"]["passed"], ["github.com/shusfun/weir/internal/store/TestStoreOK"])
+            self.assertEqual(run.exit_code, 0)
+
     def test_skip_reason_and_recovery_are_retained(self):
         output = '\n'.join(json.dumps(event) for event in [
             {'Package': 'pkg', 'Test': 'A', 'Action': 'output', 'Output': 'requires Linux and sh\n'},

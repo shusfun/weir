@@ -1,9 +1,10 @@
 // 概览页所有查询均显式设 refetchInterval: false、retry: false，需要即时呈现失败态而非进入 120 秒暂态宽限期。
 import { useQuery as useStrictQuery } from "@tanstack/react-query";
-import { Badge, BorderBeam, Button, Card, CardContent, InsetGroup, InsetRow, InsetRows, MetricStrip, Notice, PageHeader, SectionHeader, Segmented, StatusLamp, TextLink } from "@weir/ui";
+import { Badge, BorderBeam, Button, Card, CardContent, CardHeader, InsetGroup, InsetRow, InsetRows, MetricStrip, Notice, PageHeader, SectionHeader, Segmented, StatusLamp, TextLink } from "@weir/ui";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, translateErrorCode } from "../api";
+import { AutoOptimizeOverview } from "../components/auto-optimize-overview";
 import { ASSETS_SUMMARY_QUERY_KEY, ExpiryBadge, getCurrencyDecimals, isRenewableExit } from "../components/expiry-fields";
 import { State } from "../components/feedback";
 import { GettingStarted } from "../components/getting-started";
@@ -485,6 +486,7 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
           </div>
         </CardContent>
       </Card>
+      {admin && <AutoOptimizeOverview />}
       {admin && gates.isSuccess && nodes.isSuccess && (
         <GettingStarted
           gates={gateList}
@@ -518,13 +520,14 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
 
           {showLeaks && (
             <BorderBeam active tone="warn" radius="card">
-              <Card className="overflow-hidden border-[var(--weir-bad)] bg-[var(--weir-bad-soft)] p-0" role="region" aria-label="活跃流量泄漏">
-                <div className="border-b border-[var(--weir-bad)] px-[var(--weir-space-4)] py-[var(--weir-space-3)]">
+              <Card variant="inset" className="overflow-hidden border-[var(--weir-bad)] bg-[var(--weir-bad-soft)]" role="region" aria-label="活跃流量泄漏">
+                <CardHeader className="border-[var(--weir-bad)]">
                   <Notice tone="bad" className="border-0 bg-transparent p-0">
                     检测到 {leakRows.length} 条已停用/已撤销凭据的活跃流量泄漏，请核对对应 VPS 配置是否已下发或连接是否已断开。
                   </Notice>
-                </div>
-                <InsetRows as="ul">
+                </CardHeader>
+                <CardContent>
+                  <InsetRows as="ul">
                   {leakRows.map(({ group, item }) => {
                     const actionKey = `${item.gate_id}:${item.stats_key}`;
                     const snapshotName = maskSensitiveText(formatLeakSnapshot(group, item), masked);
@@ -581,7 +584,8 @@ export function OverviewPage({ admin = true }: { admin?: boolean }) {
                       </InsetRow>
                     );
                   })}
-                </InsetRows>
+                  </InsetRows>
+                </CardContent>
               </Card>
             </BorderBeam>
           )}

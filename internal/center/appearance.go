@@ -47,9 +47,15 @@ func (s *Server) loadAppearance(ctx context.Context, uid int) (*appearance, erro
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(row.Value)
+	raw, err := json.Marshal(row.Value)
+	if err != nil {
+		return nil, err
+	}
 	var a appearance
-	if json.Unmarshal(raw, &a) != nil || !validAppearance(a) {
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	if !validAppearance(a) {
 		return nil, nil
 	}
 	return &a, nil
@@ -80,7 +86,12 @@ func (s *Server) putAppearance(c *gin.Context) {
 		failDetail(c, 400, "invalid_appearance", "主题或动效档位不在可选范围内", nil)
 		return
 	}
-	if err := s.Store.Ent.Setting.Create().SetKey(appearanceKey(u.ID)).SetValue(toMap(a)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
+	aMap, encErr := toMap(a)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	if err := s.Store.Ent.Setting.Create().SetKey(appearanceKey(u.ID)).SetValue(aMap).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
 		failInternal(c, 503, "appearance_unavailable", err)
 		return
 	}

@@ -229,14 +229,13 @@ func TestOpDraftDryRunsWriteNothing(t *testing.T) {
 	rt := mustJSON(t, admin, "POST", "/api/v1/admin/gates/"+gid+"/routes", map[string]any{"exit_id": out["id"], "domain": "domain:a.com"}, 200)
 	src := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/sources", map[string]any{"name": "A", "url": "https://sub.example.com/x"}, 200)
 	prof := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "P"}, 200)
-	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "dry@example.test"}, 200)
 	yaml := "proxy-groups:\n  - name: P\n    type: select\n    proxies: [DIRECT]\nrules:\n  - MATCH,P\n"
 	snapshot := func() string {
 		count := func(n int, _ error) int { return n }
 		return mustString([]any{
 			count(s.Store.Ent.Gate.Query().Count(ctx)), s.mustGateName(t, int(g.id)),
 			count(s.Store.Ent.Exit.Query().Count(ctx)), count(s.Store.Ent.Route.Query().Count(ctx)),
-			count(s.Store.Ent.SubSource.Query().Count(ctx)), count(s.Store.Ent.SubProfile.Query().Count(ctx)), count(s.Store.Ent.SubGrant.Query().Count(ctx)),
+			count(s.Store.Ent.SubSource.Query().Count(ctx)), count(s.Store.Ent.SubProfile.Query().Count(ctx)),
 			count(s.Store.Ent.RuleTemplate.Query().Count(ctx)), count(s.Store.Ent.Link.Query().Count(ctx)), len(s.jobs.List("")),
 		})
 	}
@@ -249,7 +248,6 @@ func TestOpDraftDryRunsWriteNothing(t *testing.T) {
 		{"action": "route.update", "args": map[string]any{"route_id": rt["id"], "priority": 5}},
 		{"action": "source.update", "args": map[string]any{"source_id": src["id"], "name": "B"}},
 		{"action": "profile.create", "args": map[string]any{"name": "Q"}},
-		{"action": "profile.grant", "args": map[string]any{"profile_id": prof["id"], "user_ids": []any{u["id"]}}},
 		{"action": "template.create", "args": map[string]any{"name": "T", "format": "yaml", "content": yaml}},
 		{"action": "kernel.fetch", "args": map[string]any{"kernel": "xray", "version": "26.3.28"}},
 	}
@@ -456,7 +454,7 @@ func TestDshMultiStepRelayDraftPinExpiryAndBillingRedaction(t *testing.T) {
 	}
 	entryID := nodes[1].ID
 	uRow := s.Store.Ent.User.GetX(ctx, uid)
-	pol := loadPolicy(uRow)
+	pol := mustLoadPolicy(t, uRow)
 	if len(pol.Groups) != 1 || len(pol.Groups[0].Members) != 1 || pol.Groups[0].Members[0] != "node:"+itoa(entryID) {
 		t.Fatalf("proxy groups = %+v (want node:%d)", pol.Groups, entryID)
 	}

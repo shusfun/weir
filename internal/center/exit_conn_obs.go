@@ -159,8 +159,15 @@ func (s *Server) gateExitConnStats(ctx context.Context, gid int) []contracts.Exi
 		slog.WarnContext(ctx, "exit connection histogram unreadable", "operation", "gate.exit_connections.read", "gate_id", gid, "error", err)
 		return nil
 	}
+	if !ok {
+		return nil
+	}
 	var stats []contracts.ExitConnStat
-	if !ok || json.Unmarshal([]byte(raw), &stats) != nil || !validExitConnStats(stats) || len(stats) == 0 {
+	if err := json.Unmarshal([]byte(raw), &stats); err != nil { // json-err-tolerated: treat corrupt exit connection histogram as unavailable (nil)
+		slog.WarnContext(ctx, "exit connection histogram decode failed", "operation", "gate.exit_connections.read", "gate_id", gid, "error", sanitizeReasonError(err))
+		return nil
+	}
+	if !validExitConnStats(stats) || len(stats) == 0 {
 		return nil
 	}
 	return stats

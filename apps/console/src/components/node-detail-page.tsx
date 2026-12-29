@@ -43,6 +43,7 @@ import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { describeResult, originOf } from "../lib/audit-view";
 import { formatEdgeCandidateAddr, formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
+import { useDryRunConfirm } from "./sub-impact";
 import { ExitSummary } from "./node-summary";
 import { ExitSelector } from "./exit-selector";
 import { exitErrorFields, exitKindName, probeText } from "./chain-exit";
@@ -250,6 +251,7 @@ function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
   const [retryingUserId, setRetryingUserId] = useState<number | null>(null);
   const [saveError, setSaveError] = useState("");
   const [resultsByUser, setResultsByUser] = useState<Map<number, NodeAuthUserResult>>(() => new Map());
+  const dryRun = useDryRunConfirm();
 
   useEffect(() => {
     setDraftDirectIds(null);
@@ -349,26 +351,43 @@ function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
       ]);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
+      throw e;
     } finally {
       setSaving(false);
       setRetryingUserId(null);
     }
   };
 
-  const retrySingle = async (uid: number) => {
+  const previewAndCommitUserIds = (targetIds: number[], title: string, singleRetryUid?: number) => {
+    setSaveError("");
+    const authPath = `/admin/nodes/${node.id}/authorized-users`;
+    void dryRun.runPreview({
+      path: authPath,
+      method: "PUT",
+      body: { user_ids: targetIds },
+      title,
+      description: "请核对受影响用户的订阅与 VPS 凭据变化后再确认保存。",
+      confirmText: "确认保存",
+      admin: true,
+      onPreviewAbort: (error) => setSaveError(error instanceof Error ? error.message : String(error)),
+      commit: () => commitUserIds(targetIds, singleRetryUid),
+    });
+  };
+
+  const retrySingle = (uid: number) => {
     const desired = new Set(serverDirectIds);
     if (activeSet.has(uid)) desired.add(uid);
     else desired.delete(uid);
-    await commitUserIds(Array.from(desired), uid);
+    previewAndCommitUserIds(Array.from(desired), "确认重试该用户的节点授权？", uid);
   };
 
-  const retryAllFailed = async () => {
+  const retryAllFailed = () => {
     const desired = new Set(serverDirectIds);
     for (const r of failedResults) {
       if (activeSet.has(r.user_id)) desired.add(r.user_id);
       else desired.delete(r.user_id);
     }
-    await commitUserIds(Array.from(desired));
+    previewAndCommitUserIds(Array.from(desired), "确认重试失败的节点授权？");
   };
 
   const gi = data.group_inheritance;
@@ -404,10 +423,10 @@ function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
             <Button
               type="button"
               size="sm"
-              disabled={(!hasChanges && failedResults.length === 0) || saving}
-              busy={saving && retryingUserId === null}
-              busyText="正在保存…"
-              onClick={() => void commitUserIds(Array.from(activeSet))}
+              disabled={(!hasChanges && failedResults.length === 0) || saving || dryRun.busy}
+              busy={(saving && retryingUserId === null) || dryRun.previewing}
+              busyText={dryRun.previewing ? "正在预演…" : "正在保存…"}
+              onClick={() => previewAndCommitUserIds(Array.from(activeSet), "确认保存节点授权变更？")}
             >
               保存授权
             </Button>
@@ -557,6 +576,7 @@ function NodeAuthorizedUsersPanel({ node }: { node: NodeItem }) {
           </Table>
         </Card>
       )}
+      {dryRun.dialog}
     </div>
   );
 }

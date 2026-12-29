@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
@@ -44,8 +45,14 @@ var accountPlanCaps = []Capability{
 		if version(old) == version(doc) {
 			return errors.New("account plan is unchanged")
 		}
-		a, _ := json.MarshalIndent(old, "", "  ")
-		b, _ := json.MarshalIndent(doc, "", "  ")
+		a, err := json.MarshalIndent(old, "", "  ")
+		if err != nil {
+			return fmt.Errorf("编码旧套餐差异失败: %w", err)
+		}
+		b, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return fmt.Errorf("编码新套餐差异失败: %w", err)
+		}
 		st.Diff = fullProfileDiff(string(a), string(b))
 		st.Result = map[string]any{"revision": before.Revision}
 		st.Preview = []string{"仅修改后续签发的套餐；已签发码及已发放授权不变", "套餐修改必须由管理员确认，不进入自动安全收紧流程"}

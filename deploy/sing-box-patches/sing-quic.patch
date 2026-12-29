@@ -1,0 +1,761 @@
+diff --git a/hysteria2/service.go b/hysteria2/service.go
+index cf453d2..e4faf5d 100644
+--- a/hysteria2/service.go
++++ b/hysteria2/service.go
+@@ -9,6 +9,7 @@ import (
+ 	"os"
+ 	"runtime"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/sagernet/quic-go"
+@@ -68,7 +69,9 @@ type Service[U comparable] struct {
+ 	geckoMaxPacketSize    int
+ 	tlsConfig             aTLS.ServerConfig
+ 	quicConfig            *quic.Config
+-	userMap               map[string]U
++	userMap               atomic.Pointer[map[string]U]
++	sessionsAccess        sync.Mutex
++	sessions              map[*serverSession[U]]struct{}
+ 	udpDisabled           bool
+ 	udpTimeout            time.Duration
+ 	handler               ServerHandler
+@@ -125,7 +128,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
+ 			return nil, E.Cause(err, "create realm server")
+ 		}
+ 	}
+-	return &Service[U]{
++	service := &Service[U]{
+ 		ctx:                   options.Context,
+ 		logger:                options.Logger,
+ 		brutalDebug:           options.BrutalDebug,
+@@ -138,22 +141,53 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
+ 		geckoMaxPacketSize:    options.GeckoMaxPacketSize,
+ 		tlsConfig:             options.TLSConfig,
+ 		quicConfig:            quicConfig,
+-		userMap:               make(map[string]U),
++		sessions:              make(map[*serverSession[U]]struct{}),
+ 		udpDisabled:           options.UDPDisabled,
+ 		udpTimeout:            options.UDPTimeout,
+ 		handler:               options.Handler,
+ 		masqueradeHandler:     options.MasqueradeHandler,
+ 		bbrProfile:            bbrProfile,
+ 		realmServer:           realmServer,
+-	}, nil
++	}
++	emptyUsers := make(map[string]U)
++	service.userMap.Store(&emptyUsers)
++	return service, nil
+ }
+ 
+ func (s *Service[U]) UpdateUsers(userList []U, passwordList []string) {
+-	userMap := make(map[string]U)
++	userMap := make(map[string]U, len(userList))
+ 	for i, user := range userList {
+ 		userMap[passwordList[i]] = user
+ 	}
+-	s.userMap = userMap
++	s.userMap.Store(&userMap)
++}
++
++func (s *Service[U]) registerSession(session *serverSession[U]) {
++	s.sessionsAccess.Lock()
++	s.sessions[session] = struct{}{}
++	s.sessionsAccess.Unlock()
++}
++
++func (s *Service[U]) unregisterSession(session *serverSession[U]) {
++	s.sessionsAccess.Lock()
++	delete(s.sessions, session)
++	s.sessionsAccess.Unlock()
++}
++
++func (s *Service[U]) CloseUser(match func(U) bool) int {
++	var victims []*serverSession[U]
++	s.sessionsAccess.Lock()
++	for session := range s.sessions {
++		if match(session.authUser) {
++			delete(s.sessions, session)
++			victims = append(victims, session)
++		}
++	}
++	s.sessionsAccess.Unlock()
++	for _, session := range victims {
++		session.closeWithError(E.New("user revoked"))
++	}
++	return len(victims)
+ }
+ 
+ func (s *Service[U]) Start(conn net.PacketConn) error {
+@@ -247,6 +281,7 @@ func (s *Service[U]) handleConnection(connection *quic.Conn) {
+ 		connDone:   make(chan struct{}),
+ 		udpConnMap: make(map[uint32]*udpPacketConn),
+ 	}
++	defer s.unregisterSession(session)
+ 	httpServer := http3.Server{
+ 		Handler:          session,
+ 		StreamDispatcher: session.dispatchStream,
+@@ -262,7 +297,8 @@ type serverSession[U comparable] struct {
+ 	connAccess    sync.Mutex
+ 	connDone      chan struct{}
+ 	connErr       error
+-	authenticated bool
++	authAccess    sync.Mutex
++	authenticated atomic.Bool
+ 	authUser      U
+ 	udpAccess     sync.RWMutex
+ 	udpConnMap    map[uint32]*udpPacketConn
+@@ -270,7 +306,7 @@ type serverSession[U comparable] struct {
+ 
+ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 	if r.Method == http.MethodPost && r.Host == protocol.URLHost && r.URL.Path == protocol.URLPath {
+-		if s.authenticated {
++		if s.authenticated.Load() {
+ 			protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
+ 				UDPEnabled: !s.udpDisabled,
+ 				Rx:         s.receiveBPS,
+@@ -280,19 +316,53 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 			return
+ 		}
+ 		request := protocol.AuthRequestFromHeader(r.Header)
+-		user, loaded := s.userMap[request.Auth]
++		userMap := s.userMap.Load()
++		var user U
++		var loaded bool
++		if userMap != nil {
++			user, loaded = (*userMap)[request.Auth]
++		}
+ 		if !loaded {
+ 			s.masqueradeHandler.ServeHTTP(w, r)
+ 			return
+ 		}
+-		s.authUser = user
+-		s.authenticated = true
+-		var rxAuto bool
+ 		if s.receiveBPS > 0 && s.ignoreClientBandwidth && request.Rx == 0 {
+ 			s.logger.Debug("process connection from ", r.RemoteAddr, ": BBR disabled by server")
+ 			s.masqueradeHandler.ServeHTTP(w, r)
+ 			return
+-		} else if !(s.receiveBPS == 0 && s.ignoreClientBandwidth) && request.Rx > 0 {
++		}
++		s.authAccess.Lock()
++		if s.authenticated.Load() {
++			s.authAccess.Unlock()
++			protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
++				UDPEnabled: !s.udpDisabled,
++				Rx:         s.receiveBPS,
++				RxAuto:     s.receiveBPS == 0 && s.ignoreClientBandwidth,
++			})
++			w.WriteHeader(protocol.StatusAuthOK)
++			return
++		}
++		s.authUser = user
++		s.registerSession(s)
++		latest := s.userMap.Load()
++		if latest == nil {
++			s.unregisterSession(s)
++			s.authAccess.Unlock()
++			s.masqueradeHandler.ServeHTTP(w, r)
++			s.closeWithError(E.New("user revoked"))
++			return
++		}
++		if _, ok := (*latest)[request.Auth]; !ok {
++			s.unregisterSession(s)
++			s.authAccess.Unlock()
++			s.masqueradeHandler.ServeHTTP(w, r)
++			s.closeWithError(E.New("user revoked"))
++			return
++		}
++		s.authenticated.Store(true)
++		s.authAccess.Unlock()
++		var rxAuto bool
++		if !(s.receiveBPS == 0 && s.ignoreClientBandwidth) && request.Rx > 0 {
+ 			rx := request.Rx
+ 			if s.sendBPS > 0 && rx > s.sendBPS {
+ 				rx = s.sendBPS
+@@ -329,7 +399,7 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ func (s *serverSession[U]) dispatchStream(frameType http3.FrameType, stream *quic.Stream, err error) (bool, error) {
+-	if !s.authenticated || err != nil {
++	if !s.authenticated.Load() || err != nil {
+ 		return false, nil
+ 	}
+ 	if frameType != protocol.FrameTypeTCPRequest {
+diff --git a/hysteria2/service_weir_test.go b/hysteria2/service_weir_test.go
+new file mode 100644
+index 0000000..6d2bf99
+--- /dev/null
++++ b/hysteria2/service_weir_test.go
+@@ -0,0 +1,200 @@
++package hysteria2
++
++import (
++	"context"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"crypto/x509/pkix"
++	"math/big"
++	"net"
++	"net/http"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/sagernet/quic-go"
++	"github.com/sagernet/quic-go/http3"
++	"github.com/sagernet/sing-quic/hysteria2/internal/protocol"
++	"github.com/sagernet/sing/common/logger"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++	aTLS "github.com/sagernet/sing/common/tls"
++)
++
++type hy2UserKey struct {
++	Index int
++	Name  string
++}
++
++type hy2TestHandler struct{}
++
++func (hy2TestHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++func (hy2TestHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++
++type testTLSServerConfig struct {
++	cfg *tls.Config
++}
++
++func (c *testTLSServerConfig) ServerName() string               { return c.cfg.ServerName }
++func (c *testTLSServerConfig) SetServerName(name string)        { c.cfg.ServerName = name }
++func (c *testTLSServerConfig) NextProtos() []string             { return c.cfg.NextProtos }
++func (c *testTLSServerConfig) SetNextProtos(protos []string)    { c.cfg.NextProtos = protos }
++func (c *testTLSServerConfig) HandshakeTimeout() time.Duration  { return 0 }
++func (c *testTLSServerConfig) SetHandshakeTimeout(time.Duration) {}
++func (c *testTLSServerConfig) STDConfig() (*aTLS.STDConfig, error) {
++	return c.cfg.Clone(), nil
++}
++func (c *testTLSServerConfig) Client(conn net.Conn) (aTLS.Conn, error) { return nil, nil }
++func (c *testTLSServerConfig) Clone() aTLS.Config                      { return &testTLSServerConfig{cfg: c.cfg.Clone()} }
++func (c *testTLSServerConfig) Start() error                            { return nil }
++func (c *testTLSServerConfig) Close() error                            { return nil }
++func (c *testTLSServerConfig) Server(conn net.Conn) (aTLS.Conn, error) { return nil, nil }
++
++func selfSignedTLSConfig(t *testing.T, nextProtos []string) *tls.Config {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatalf("generate key: %v", err)
++	}
++	tmpl := &x509.Certificate{
++		SerialNumber: big.NewInt(1),
++		Subject:      pkix.Name{CommonName: "localhost"},
++		NotBefore:    time.Now().Add(-time.Hour),
++		NotAfter:     time.Now().Add(time.Hour),
++		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
++		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
++		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
++	if err != nil {
++		t.Fatalf("create cert: %v", err)
++	}
++	cert := tls.Certificate{
++		Certificate: [][]byte{der},
++		PrivateKey:  key,
++	}
++	return &tls.Config{
++		Certificates: []tls.Certificate{cert},
++		NextProtos:   nextProtos,
++	}
++}
++
++func dialAndAuthHY2(t *testing.T, ctx context.Context, addr string, password string) *quic.Conn {
++	t.Helper()
++	conn, err := quic.DialAddr(ctx, addr, &tls.Config{
++		InsecureSkipVerify: true,
++		NextProtos:         []string{http3.NextProtoH3},
++	}, &quic.Config{
++		EnableDatagrams: true,
++	})
++	if err != nil {
++		t.Fatalf("quic dial %s: %v", password, err)
++	}
++	tr := &http3.Transport{}
++	cc := tr.NewClientConn(conn)
++	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+protocol.URLHost+protocol.URLPath, nil)
++	if err != nil {
++		t.Fatalf("new request: %v", err)
++	}
++	req.Host = protocol.URLHost
++	protocol.AuthRequestToHeader(req.Header, protocol.AuthRequest{Auth: password})
++	resp, err := cc.RoundTrip(req)
++	if err != nil {
++		t.Fatalf("auth roundtrip %s: %v", password, err)
++	}
++	_ = resp.Body.Close()
++	if resp.StatusCode != protocol.StatusAuthOK {
++		t.Fatalf("auth %s status=%d", password, resp.StatusCode)
++	}
++	return conn
++}
++
++func TestUpdateUsersRaceAndCloseUser(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++
++	tlsCfg := selfSignedTLSConfig(t, []string{http3.NextProtoH3})
++	svc, err := NewService[hy2UserKey](ServiceOptions{
++		Context:     ctx,
++		Logger:      logger.NOP(),
++		TLSConfig:   &testTLSServerConfig{cfg: tlsCfg},
++		UDPDisabled: true,
++		Handler:     hy2TestHandler{},
++	})
++	if err != nil {
++		t.Fatalf("NewService: %v", err)
++	}
++	alice := hy2UserKey{Index: 0, Name: "alice"}
++	bob := hy2UserKey{Index: 1, Name: "bob"}
++	svc.UpdateUsers([]hy2UserKey{alice, bob}, []string{"pa", "pb"})
++
++	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen udp: %v", err)
++	}
++	if err := svc.Start(pc); err != nil {
++		t.Fatalf("svc.Start: %v", err)
++	}
++	defer svc.Close()
++
++	// Concurrent UpdateUsers + map reads must be race-free.
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; ; i++ {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			if i%2 == 0 {
++				svc.UpdateUsers([]hy2UserKey{alice, bob}, []string{"pa", "pb"})
++			} else {
++				svc.UpdateUsers([]hy2UserKey{{Index: 0, Name: "bob"}}, []string{"pb"})
++			}
++		}
++	}()
++	for i := 0; i < 200; i++ {
++		if m := svc.userMap.Load(); m != nil {
++			_ = (*m)["pa"]
++			_ = (*m)["pb"]
++		}
++	}
++	close(stop)
++	wg.Wait()
++
++	// Restore both users and establish two real QUIC sessions.
++	svc.UpdateUsers([]hy2UserKey{alice, bob}, []string{"pa", "pb"})
++	connA := dialAndAuthHY2(t, ctx, pc.LocalAddr().String(), "pa")
++	defer connA.CloseWithError(0, "")
++	connB := dialAndAuthHY2(t, ctx, pc.LocalAddr().String(), "pb")
++	defer connB.CloseWithError(0, "")
++
++	// Remove alice and close only alice's session.
++	svc.UpdateUsers([]hy2UserKey{{Index: 0, Name: "bob"}}, []string{"pb"})
++	closed := svc.CloseUser(func(u hy2UserKey) bool { return u.Name == "alice" })
++	if closed != 1 {
++		t.Fatalf("expected 1 closed session for alice, got %d", closed)
++	}
++
++	select {
++	case <-connA.Context().Done():
++	case <-time.After(3 * time.Second):
++		t.Fatalf("alice QUIC connection was not closed")
++	}
++
++	select {
++	case <-connB.Context().Done():
++		t.Fatalf("bob QUIC connection should remain open")
++	case <-time.After(150 * time.Millisecond):
++	}
++}
+diff --git a/tuic/service.go b/tuic/service.go
+index d4535e7..3112ec1 100644
+--- a/tuic/service.go
++++ b/tuic/service.go
+@@ -9,6 +9,7 @@ import (
+ 	"net"
+ 	"runtime"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/sagernet/quic-go"
+@@ -44,14 +45,20 @@ type ServiceHandler interface {
+ 	N.UDPConnectionHandlerEx
+ }
+ 
++type userState[U comparable] struct {
++	userMap     map[[16]byte]U
++	passwordMap map[U]string
++}
++
+ type Service[U comparable] struct {
+ 	ctx               context.Context
+ 	logger            logger.Logger
+ 	tlsConfig         aTLS.ServerConfig
+ 	heartbeat         time.Duration
+ 	quicConfig        *quic.Config
+-	userMap           map[[16]byte]U
+-	passwordMap       map[U]string
++	users             atomic.Pointer[userState[U]]
++	sessionsAccess    sync.Mutex
++	sessions          map[*serverSession[U]]struct{}
+ 	congestionControl string
+ 	authTimeout       time.Duration
+ 	udpTimeout        time.Duration
+@@ -83,29 +90,64 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
+ 	default:
+ 		return nil, E.New("unknown congestion control algorithm: ", options.CongestionControl)
+ 	}
+-	return &Service[U]{
++	service := &Service[U]{
+ 		ctx:               options.Context,
+ 		logger:            options.Logger,
+ 		tlsConfig:         options.TLSConfig,
+ 		heartbeat:         options.Heartbeat,
+ 		quicConfig:        quicConfig,
+-		userMap:           make(map[[16]byte]U),
++		sessions:          make(map[*serverSession[U]]struct{}),
+ 		congestionControl: options.CongestionControl,
+ 		authTimeout:       options.AuthTimeout,
+ 		udpTimeout:        options.UDPTimeout,
+ 		handler:           options.Handler,
+-	}, nil
++	}
++	service.users.Store(&userState[U]{
++		userMap:     make(map[[16]byte]U),
++		passwordMap: make(map[U]string),
++	})
++	return service, nil
+ }
+ 
+ func (s *Service[U]) UpdateUsers(userList []U, uuidList [][16]byte, passwordList []string) {
+-	userMap := make(map[[16]byte]U)
+-	passwordMap := make(map[U]string)
++	userMap := make(map[[16]byte]U, len(userList))
++	passwordMap := make(map[U]string, len(userList))
+ 	for index := range userList {
+ 		userMap[uuidList[index]] = userList[index]
+ 		passwordMap[userList[index]] = passwordList[index]
+ 	}
+-	s.userMap = userMap
+-	s.passwordMap = passwordMap
++	s.users.Store(&userState[U]{
++		userMap:     userMap,
++		passwordMap: passwordMap,
++	})
++}
++
++func (s *Service[U]) registerSession(session *serverSession[U]) {
++	s.sessionsAccess.Lock()
++	s.sessions[session] = struct{}{}
++	s.sessionsAccess.Unlock()
++}
++
++func (s *Service[U]) unregisterSession(session *serverSession[U]) {
++	s.sessionsAccess.Lock()
++	delete(s.sessions, session)
++	s.sessionsAccess.Unlock()
++}
++
++func (s *Service[U]) CloseUser(match func(U) bool) int {
++	var victims []*serverSession[U]
++	s.sessionsAccess.Lock()
++	for session := range s.sessions {
++		if match(session.authUser) {
++			delete(s.sessions, session)
++			victims = append(victims, session)
++		}
++	}
++	s.sessionsAccess.Unlock()
++	for _, session := range victims {
++		session.closeWithError(E.New("user revoked"))
++	}
++	return len(victims)
+ }
+ 
+ func (s *Service[U]) Start(conn net.PacketConn) error {
+@@ -241,12 +283,14 @@ func (s *serverSession[U]) handleUniStream(stream *quic.ReceiveStream) error {
+ 		}
+ 		var userUUID [16]byte
+ 		copy(userUUID[:], buffer.Range(2, 2+16))
+-		user, loaded := s.userMap[userUUID]
++		state := s.users.Load()
++		user, loaded := state.userMap[userUUID]
+ 		if !loaded {
+ 			return E.New("authentication: unknown user ", uuid.UUID(userUUID))
+ 		}
++		password := state.passwordMap[user]
+ 		handshakeState := s.quicConn.ConnectionState()
+-		tuicToken, err := handshakeState.TLS.ExportKeyingMaterial(string(userUUID[:]), []byte(s.passwordMap[user]), 32)
++		tuicToken, err := handshakeState.TLS.ExportKeyingMaterial(string(userUUID[:]), []byte(password), 32)
+ 		if err != nil {
+ 			return E.Cause(err, "authentication: export keying material")
+ 		}
+@@ -261,6 +305,12 @@ func (s *serverSession[U]) handleUniStream(stream *quic.ReceiveStream) error {
+ 		default:
+ 		}
+ 		s.authUser = user
++		s.registerSession(s)
++		latest := s.users.Load()
++		if latestUser, ok := latest.userMap[userUUID]; !ok || latest.passwordMap[latestUser] != password {
++			s.unregisterSession(s)
++			return E.New("authentication: user revoked")
++		}
+ 		close(s.authDone)
+ 		return nil
+ 	case CommandPacket:
+@@ -398,6 +448,7 @@ func (s *serverSession[U]) closeWithError(err error) {
+ 	} else {
+ 		s.logger.Error(E.Cause(err, "connection failed"))
+ 	}
++	s.unregisterSession(s)
+ 	s.udpAccess.Lock()
+ 	udpConnMap := s.udpConnMap
+ 	s.udpConnMap = make(map[uint16]*udpPacketConn)
+diff --git a/tuic/service_weir_test.go b/tuic/service_weir_test.go
+new file mode 100644
+index 0000000..608d775
+--- /dev/null
++++ b/tuic/service_weir_test.go
+@@ -0,0 +1,219 @@
++package tuic
++
++import (
++	"context"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"crypto/x509/pkix"
++	"math/big"
++	"net"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/sagernet/quic-go"
++	"github.com/sagernet/sing/common/logger"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++	aTLS "github.com/sagernet/sing/common/tls"
++
++	"github.com/gofrs/uuid/v5"
++)
++
++type tuicUserKey struct {
++	Index int
++	Name  string
++}
++
++type tuicTestHandler struct{}
++
++func (tuicTestHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++func (tuicTestHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++
++type testTLSServerConfig struct {
++	cfg *tls.Config
++}
++
++func (c *testTLSServerConfig) ServerName() string                { return c.cfg.ServerName }
++func (c *testTLSServerConfig) SetServerName(name string)         { c.cfg.ServerName = name }
++func (c *testTLSServerConfig) NextProtos() []string              { return c.cfg.NextProtos }
++func (c *testTLSServerConfig) SetNextProtos(protos []string)     { c.cfg.NextProtos = protos }
++func (c *testTLSServerConfig) HandshakeTimeout() time.Duration   { return 0 }
++func (c *testTLSServerConfig) SetHandshakeTimeout(time.Duration) {}
++func (c *testTLSServerConfig) STDConfig() (*aTLS.STDConfig, error) {
++	return c.cfg.Clone(), nil
++}
++func (c *testTLSServerConfig) Client(conn net.Conn) (aTLS.Conn, error) { return nil, nil }
++func (c *testTLSServerConfig) Clone() aTLS.Config                      { return &testTLSServerConfig{cfg: c.cfg.Clone()} }
++func (c *testTLSServerConfig) Start() error                            { return nil }
++func (c *testTLSServerConfig) Close() error                            { return nil }
++func (c *testTLSServerConfig) Server(conn net.Conn) (aTLS.Conn, error) { return nil, nil }
++
++func selfSignedTLSConfig(t *testing.T) *tls.Config {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatalf("generate key: %v", err)
++	}
++	tmpl := &x509.Certificate{
++		SerialNumber: big.NewInt(1),
++		Subject:      pkix.Name{CommonName: "localhost"},
++		NotBefore:    time.Now().Add(-time.Hour),
++		NotAfter:     time.Now().Add(time.Hour),
++		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
++		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
++		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
++	if err != nil {
++		t.Fatalf("create cert: %v", err)
++	}
++	cert := tls.Certificate{
++		Certificate: [][]byte{der},
++		PrivateKey:  key,
++	}
++	return &tls.Config{
++		Certificates: []tls.Certificate{cert},
++		NextProtos:   []string{"h3"},
++	}
++}
++
++func dialAndAuthTUIC(t *testing.T, ctx context.Context, addr string, id [16]byte, password string) *quic.Conn {
++	t.Helper()
++	conn, err := quic.DialAddr(ctx, addr, &tls.Config{
++		InsecureSkipVerify: true,
++		NextProtos:         []string{"h3"},
++	}, &quic.Config{
++		EnableDatagrams: true,
++	})
++	if err != nil {
++		t.Fatalf("quic dial: %v", err)
++	}
++	state := conn.ConnectionState()
++	token, err := state.TLS.ExportKeyingMaterial(string(id[:]), []byte(password), 32)
++	if err != nil {
++		t.Fatalf("export keying material: %v", err)
++	}
++	uni, err := conn.OpenUniStreamSync(ctx)
++	if err != nil {
++		t.Fatalf("open uni stream: %v", err)
++	}
++	payload := make([]byte, 0, AuthenticateLen)
++	payload = append(payload, Version, CommandAuthenticate)
++	payload = append(payload, id[:]...)
++	payload = append(payload, token...)
++	if _, err := uni.Write(payload); err != nil {
++		t.Fatalf("write auth: %v", err)
++	}
++	if err := uni.Close(); err != nil {
++		t.Fatalf("close uni stream: %v", err)
++	}
++	return conn
++}
++
++func waitSessions(t *testing.T, svc *Service[tuicUserKey], want int) {
++	t.Helper()
++	deadline := time.Now().Add(3 * time.Second)
++	for time.Now().Before(deadline) {
++		svc.sessionsAccess.Lock()
++		n := len(svc.sessions)
++		svc.sessionsAccess.Unlock()
++		if n >= want {
++			return
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	t.Fatalf("timed out waiting for %d sessions", want)
++}
++
++func TestUpdateUsersRaceAndCloseUser(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++
++	tlsCfg := selfSignedTLSConfig(t)
++	svc, err := NewService[tuicUserKey](ServiceOptions{
++		Context:   ctx,
++		Logger:    logger.NOP(),
++		TLSConfig: &testTLSServerConfig{cfg: tlsCfg},
++		Handler:   tuicTestHandler{},
++	})
++	if err != nil {
++		t.Fatalf("NewService: %v", err)
++	}
++	alice := tuicUserKey{Index: 0, Name: "alice"}
++	bob := tuicUserKey{Index: 1, Name: "bob"}
++	idA := uuid.Must(uuid.NewV4())
++	idB := uuid.Must(uuid.NewV4())
++	svc.UpdateUsers([]tuicUserKey{alice, bob}, [][16]byte{idA, idB}, []string{"pa", "pb"})
++
++	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen udp: %v", err)
++	}
++	if err := svc.Start(pc); err != nil {
++		t.Fatalf("svc.Start: %v", err)
++	}
++	defer svc.Close()
++
++	// Concurrent UpdateUsers + state reads must be race-free.
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; ; i++ {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			if i%2 == 0 {
++				svc.UpdateUsers([]tuicUserKey{alice, bob}, [][16]byte{idA, idB}, []string{"pa", "pb"})
++			} else {
++				svc.UpdateUsers([]tuicUserKey{{Index: 0, Name: "bob"}}, [][16]byte{idB}, []string{"pb"})
++			}
++		}
++	}()
++	for i := 0; i < 200; i++ {
++		if st := svc.users.Load(); st != nil {
++			if u, ok := st.userMap[idB]; ok {
++				_ = st.passwordMap[u]
++			}
++		}
++	}
++	close(stop)
++	wg.Wait()
++
++	svc.UpdateUsers([]tuicUserKey{alice, bob}, [][16]byte{idA, idB}, []string{"pa", "pb"})
++	connA := dialAndAuthTUIC(t, ctx, pc.LocalAddr().String(), idA, "pa")
++	defer connA.CloseWithError(0, "")
++	connB := dialAndAuthTUIC(t, ctx, pc.LocalAddr().String(), idB, "pb")
++	defer connB.CloseWithError(0, "")
++
++	waitSessions(t, svc, 2)
++
++	svc.UpdateUsers([]tuicUserKey{{Index: 0, Name: "bob"}}, [][16]byte{idB}, []string{"pb"})
++	closed := svc.CloseUser(func(u tuicUserKey) bool { return u.Name == "alice" })
++	if closed != 1 {
++		t.Fatalf("expected 1 closed session for alice, got %d", closed)
++	}
++
++	select {
++	case <-connA.Context().Done():
++	case <-time.After(3 * time.Second):
++		t.Fatalf("alice QUIC connection was not closed")
++	}
++
++	select {
++	case <-connB.Context().Done():
++		t.Fatalf("bob QUIC connection should remain open")
++	case <-time.After(150 * time.Millisecond):
++	}
++}

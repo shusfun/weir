@@ -17,7 +17,10 @@ import (
 var driverReadCaps = []Capability{
 	{Name: "list_drivers", Title: "驱动列表", Purpose: "列出全部内核驱动：名称、内核、覆盖的版本区间、继承自哪个、来源（内置 / 自定义 / 改过的内置）、是否停用，以及用到它的已下载版本与 VPS。", Kind: "read",
 		read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
-			d := s.drivers(ctx)
+			d, err := s.drivers(ctx)
+			if err != nil {
+				return nil, err
+			}
 			usage := s.driverUsage(ctx, d)
 			out := []map[string]any{}
 			for _, e := range d.List() {
@@ -31,7 +34,10 @@ var driverReadCaps = []Capability{
 		Params: []Param{{Key: "name", Label: "驱动名称", Kind: "string", Required: true}},
 		read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
 			name, _ := args["name"].(string)
-			d := s.drivers(ctx)
+			d, err := s.drivers(ctx)
+			if err != nil {
+				return nil, err
+			}
 			text, ok := d.Saved[name]
 			raw := text.Text
 			if !ok || raw == "" {
@@ -117,7 +123,14 @@ func planDriverSave(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 	if got := kernelconf.RawField(text, "name"); got != name {
 		return fmt.Errorf("驱动里写的名称是 %q，与 %s 不一致", got, name)
 	}
-	check := s.checkDriver(ctx, name, text, s.driverInUse(ctx, name))
+	inUse, err := s.driverInUse(ctx, name)
+	if err != nil {
+		return fmt.Errorf("读取驱动使用情况失败：%w", err)
+	}
+	check, err := s.checkDriver(ctx, name, text, inUse)
+	if err != nil {
+		return fmt.Errorf("读取驱动失败：%w", err)
+	}
 	if check.State == "failed" {
 		var logs []string
 		for _, sm := range check.Samples {
@@ -131,7 +144,11 @@ func planDriverSave(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		return fmt.Errorf("%s；%s", check.Error, strings.Join(logs, "；"))
 	}
 	_, isBuiltin := kernels.Builtin()[name]
-	_, saved := s.drivers(ctx).Saved[name]
+	drvSet, err := s.drivers(ctx)
+	if err != nil {
+		return fmt.Errorf("读取驱动失败：%w", err)
+	}
+	_, saved := drvSet.Saved[name]
 	switch {
 	case saved || isBuiltin:
 		st.Title = "修改驱动 " + name
@@ -144,7 +161,11 @@ func planDriverSave(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		st.Preview = append(st.Preview, "VPS 实测："+liveSummary(check.Live))
 	}
 	st.Result = map[string]any{"check": check}
-	p.versions["driver:"+name] = driverVersion(ctx, s, name)
+	rev, err := driverVersion(ctx, s, name)
+	if err != nil {
+		return fmt.Errorf("计算驱动版本摘要失败：%w", err)
+	}
+	p.versions["driver:"+name] = rev
 	return nil
 }
 
@@ -178,17 +199,35 @@ func liveSummary(l *DriverLiveCheck) string {
 }
 
 // driverVersion 是某驱动当前保存版本的摘要：确认时已有人改过就拒绝，让 dsh 重新生成。
-func driverVersion(ctx context.Context, s *Server, name string) string {
-	saved := s.drivers(ctx).Saved[name]
-	return fmt.Sprintf("%t:%d:%s", saved.Disabled, len(saved.Text), settingsHash(map[string]any{"t": saved.Text}))
+func driverVersion(ctx context.Context, s *Server, name string) (string, error) {
+	if err := s.checkFault("driverVersion"); err != nil {
+		return "", err
+	}
+	drvSet, err := s.drivers(ctx)
+	if err != nil {
+		return "", err
+	}
+	saved := drvSet.Saved[name]
+	h, err := settingsHash(map[string]any{"t": saved.Text})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%t:%d:%s", saved.Disabled, len(saved.Text), h), nil
 }
 
 func execDriverSave(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
 	name, _ := st.Args["name"].(string)
 	text, _ := st.Args["text"].(string)
 	note, _ := st.Args["note"].(string)
-	before := s.drivers(ctx).Saved[name]
-	check := s.checkDriver(ctx, name, text, false)
+	drvSet, err := s.drivers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	before := drvSet.Saved[name]
+	check, err := s.checkDriver(ctx, name, text, false)
+	if err != nil {
+		return nil, err
+	}
 	if check.State == "failed" {
 		return nil, errors.New(check.Error)
 	}

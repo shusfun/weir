@@ -37,7 +37,15 @@ func TestAnnouncementValidation(t *testing.T) {
 	if e != nil || parsed.Content != "<script>alert(1)</script>\nPlain text" {
 		t.Fatal("literal text changed", e)
 	}
-	if announcementRevision(a) == announcementRevision(parsed) {
+	revA, err := announcementRevision(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revParsed, err := announcementRevision(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revA == revParsed {
 		t.Fatal("revision did not change")
 	}
 }

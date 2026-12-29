@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shusfun/weir/internal/subrender"
 	"gopkg.in/yaml.v3"
 )
 
@@ -54,6 +55,9 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 		{Link: "trojan://pass1@203.0.113.1:443?security=tls&sni=example.com#HK", Ref: "node:1", Auto: true, Direct: true},
 	}
 	plan := &Plan{
+		ProtectedHosts: []ProtectedHost{
+			{Host: "center.example", Source: "center_origin"},
+		},
 		Rules: []Rule{
 			{Kind: "rule_set", Values: []string{CNDomainsRuleSetTag}, Target: "direct", Label: "国内网站"},
 			{Kind: "geoip", Values: []string{"cn"}, Target: "direct", Label: "国内网站"},
@@ -75,8 +79,8 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 		}
 		rp := cfg["rule-providers"].(map[string]any)
 		cn := rp[CNDomainsRuleSetTag].(map[string]any)
-		if cn["proxy"] != "DIRECT" {
-			t.Fatalf("expected mihomo rule-providers.%s.proxy=DIRECT, got %+v", CNDomainsRuleSetTag, cn)
+		if cn["proxy"] != GroupCenterDirect {
+			t.Fatalf("expected mihomo rule-providers.%s.proxy=%q, got %+v", CNDomainsRuleSetTag, GroupCenterDirect, cn)
 		}
 	})
 
@@ -96,12 +100,15 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 		var directTag string
 		for _, raw := range clients {
 			m, _ := raw.(map[string]any)
-			if m["detour"] == "direct" {
+			if m["tag"] == subrender.RuleSetHTTPClientTag {
+				if _, hasDetour := m["detour"]; hasDetour {
+					t.Fatalf("sing-box http_clients entry %q must omit detour, got %+v", subrender.RuleSetHTTPClientTag, m)
+				}
 				directTag, _ = m["tag"].(string)
 			}
 		}
 		if directTag == "" {
-			t.Fatalf("expected sing-box top-level http_clients entry with detour=direct, got %+v", cfg["http_clients"])
+			t.Fatalf("expected sing-box top-level http_clients entry with tag=%q and no detour, got %+v", subrender.RuleSetHTTPClientTag, cfg["http_clients"])
 		}
 		route, _ := cfg["route"].(map[string]any)
 		sets, _ := route["rule_set"].([]any)
@@ -136,10 +143,10 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 			if !strings.Contains(text, wantLine) {
 				t.Fatalf("%s missing %q:\n%s", target, wantLine, text)
 			}
-			hostIdx := strings.Index(text, "DOMAIN, center.example, DIRECT\n")
+			hostIdx := strings.Index(text, "DOMAIN, center.example, "+GroupCenterDirect+"\n")
 			setIdx := strings.Index(text, wantLine)
 			if hostIdx < 0 || hostIdx > setIdx {
-				t.Fatalf("%s must emit DOMAIN, center.example, DIRECT before DOMAIN-SET:\n%s", target, text)
+				t.Fatalf("%s must emit DOMAIN, center.example, %s before DOMAIN-SET:\n%s", target, GroupCenterDirect, text)
 			}
 		}
 	})
@@ -150,7 +157,7 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 			t.Fatal(err)
 		}
 		loonText := string(loonBody)
-		if !strings.Contains(loonText, "DOMAIN, center.example, DIRECT\n") ||
+		if !strings.Contains(loonText, "DOMAIN, center.example, "+GroupCenterDirect+"\n") ||
 			!strings.Contains(loonText, "https://center.example/sub/tok/ruleset/"+CNDomainsRuleSetTag+"?format=loon, policy=DIRECT, tag="+CNDomainsRuleSetTag+", enabled=true") {
 			t.Fatalf("unexpected loon output:\n%s", loonText)
 		}
@@ -160,7 +167,7 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 			t.Fatal(err)
 		}
 		qxText := string(qxBody)
-		if !strings.Contains(qxText, "host, center.example, direct\n") ||
+		if !strings.Contains(qxText, "host, center.example, "+GroupCenterDirect+"\n") ||
 			!strings.Contains(qxText, "?format=quanx, tag="+CNDomainsRuleSetTag+", force-policy=direct, update-interval=86400, enabled=true") {
 			t.Fatalf("unexpected quanx output:\n%s", qxText)
 		}
@@ -177,7 +184,7 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 		hostIdx, rsIdx := -1, -1
 		for i, raw := range rules {
 			m, _ := raw.(map[string]any)
-			if dom, ok := m["domain"].(map[string]any); ok && dom["match"] == "center.example" && dom["policy"] == "DIRECT" {
+			if dom, ok := m["domain"].(map[string]any); ok && dom["match"] == "center.example" && dom["policy"] == GroupCenterDirect {
 				hostIdx = i
 			}
 			if rs, ok := m["rule_set"].(map[string]any); ok && strings.Contains(rs["match"].(string), CNDomainsRuleSetTag) {
@@ -191,7 +198,7 @@ func TestCNRuleSetFormatAndDirectDownloadRepro(t *testing.T) {
 			}
 		}
 		if hostIdx < 0 || rsIdx < 0 || hostIdx > rsIdx {
-			t.Fatalf("egern must emit direct center.example domain rule before rule_set (hostIdx=%d rsIdx=%d):\n%s", hostIdx, rsIdx, egBody)
+			t.Fatalf("egern must emit %s center.example domain rule before rule_set (hostIdx=%d rsIdx=%d):\n%s", GroupCenterDirect, hostIdx, rsIdx, egBody)
 		}
 	})
 

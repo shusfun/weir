@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -105,7 +106,10 @@ func (s *Server) issueConcurrencyGrant(ctx context.Context, maxHits int) (string
 	h := digest(token)
 	grantKey := concurrencyGrantPrefix + h
 	hitsKey := concurrencyHitsPrefix + h
-	raw, _ := json.Marshal(concurrencyGrant{MaxHits: int64(maxHits)})
+	raw, err := json.Marshal(concurrencyGrant{MaxHits: int64(maxHits)})
+	if err != nil {
+		return "", func() {}, err
+	}
 	if err := s.Store.KV.Set(ctx, grantKey, string(raw), concurrencyGrantTTL); err != nil {
 		return "", func() {}, err
 	}
@@ -134,7 +138,12 @@ func (s *Server) concurrencyProbeEndpoint(c *gin.Context) {
 		return
 	}
 	var grant concurrencyGrant
-	if json.Unmarshal([]byte(raw), &grant) != nil || grant.MaxHits <= 0 {
+	if err := json.Unmarshal([]byte(raw), &grant); err != nil {
+		slog.ErrorContext(c.Request.Context(), "concurrency grant decode failed", "err", sanitizeReasonError(err))
+		failure(c, 404, "not_found")
+		return
+	}
+	if grant.MaxHits <= 0 {
 		failure(c, 404, "not_found")
 		return
 	}
@@ -301,7 +310,8 @@ func (s *Server) saveConcurrencySnapshot(ctx context.Context, kind string, id in
 		return
 	}
 	raw, err := json.Marshal(res)
-	if err != nil {
+	if err != nil { // json-err-tolerated: snapshot cache write is best-effort and does not affect probe result
+		slog.WarnContext(ctx, "concurrency snapshot encode failed", "kind", kind, "id", id, "err", sanitizeReasonError(err))
 		return
 	}
 	_ = s.Store.KV.Set(ctx, concurrencySnapshotKey(kind, id), string(raw), concurrencySnapshotTTL)
@@ -316,7 +326,8 @@ func (s *Server) loadConcurrencySnapshot(ctx context.Context, kind string, id in
 		return nil, false
 	}
 	var res contracts.ConcurrencyProbeResult
-	if json.Unmarshal([]byte(raw), &res) != nil {
+	if err := json.Unmarshal([]byte(raw), &res); err != nil { // json-err-tolerated: treat corrupt snapshot cache as cache miss
+		slog.ErrorContext(ctx, "concurrency snapshot decode failed", "kind", kind, "id", id, "err", sanitizeReasonError(err))
 		return nil, false
 	}
 	return &res, true
@@ -448,7 +459,7 @@ func (s *Server) pickConcurrencyProbeGate(ctx context.Context, e *ent.Exit, admi
 	}
 	candidates := make([]gateCandidate, 0, len(active))
 	for _, g := range active {
-		if !elig[g.ID].Eligible {
+		if elig[g.ID].Excluded || elig[g.ID].hasWarnings() {
 			continue
 		}
 		if checkExitPinPolicy(e, g.ID) != nil {

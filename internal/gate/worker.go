@@ -227,7 +227,10 @@ func (a *Agent) workerLoop(ctx context.Context) {
 	ctx, cancelLoop := context.WithCancel(ctx)
 	w := &workerRunner{running: map[string]context.CancelFunc{}}
 	caps := a.effectiveCapabilities()
-	capsJSON, _ := json.Marshal(caps)
+	capsJSON, err := json.Marshal(caps)
+	if err != nil { // json-err-tolerated: best-effort initial capabilities digest in background worker loop
+		log.Printf("operation=gate.worker.marshal_caps outcome=failed reason=%q", err.Error())
+	}
 	sendCaps := true
 	var applyWG sync.WaitGroup
 	var applied atomic.Int64
@@ -269,8 +272,10 @@ func (a *Agent) workerLoop(ctx context.Context) {
 			}
 		}
 		currentCaps := a.effectiveCapabilities()
-		currentCapsJSON, _ := json.Marshal(currentCaps)
-		if string(currentCapsJSON) != string(capsJSON) {
+		currentCapsJSON, err := json.Marshal(currentCaps)
+		if err != nil { // json-err-tolerated: keep previous capabilities snapshot if marshal fails in background worker loop
+			log.Printf("operation=gate.worker.marshal_current_caps outcome=failed reason=%q", err.Error())
+		} else if string(currentCapsJSON) != string(capsJSON) {
 			caps, capsJSON, sendCaps = currentCaps, currentCapsJSON, true
 		}
 		revision := applied.Load()
@@ -548,8 +553,7 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 	if cpuRan {
 		err = cpuErr
 		if err == nil {
-			result.OK = true
-			_ = json.Unmarshal(cpuRaw, &result.Result)
+			err = setJSONTaskResult(&result, cpuRaw)
 		} else {
 			result.Error = cpuTaskError(cpuErr)
 		}
@@ -560,17 +564,18 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 			var detail contracts.TraceReadResult
 			detail, err = readTaskStages(ctx, filepath.Join(a.P.Data, "tasks"), req)
 			if err == nil {
-				raw, _ := json.Marshal(detail)
-				_ = json.Unmarshal(raw, &result.Result)
-				result.OK = true
+				if raw, mErr := json.Marshal(detail); mErr != nil {
+					err, result.Error = mErr, "task_result_invalid"
+				} else {
+					err = setJSONTaskResult(&result, raw)
+				}
 			}
 		}
 	} else if err == nil && (t.Kind == contracts.TaskNodeProbe || t.Kind == contracts.TaskNodeProbeXray || t.Kind == contracts.TaskSubscriptionProbe) {
 		raw, e := a.probeTask(ctx, t)
 		err = e
 		if e == nil {
-			result.OK = true
-			_ = json.Unmarshal(raw, &result.Result)
+			err = setJSONTaskResult(&result, raw)
 		}
 	} else if err == nil && t.Kind == contracts.TaskConcurrencyProbe {
 		raw, e := a.concurrencyProbeTask(ctx, t, func(p contracts.TaskProgress) {
@@ -583,23 +588,20 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 		})
 		err = e
 		if e == nil {
-			result.OK = true
-			_ = json.Unmarshal(raw, &result.Result)
+			err = setJSONTaskResult(&result, raw)
 		}
 	} else if err == nil && (t.Kind == contracts.TaskLayaPrepare || t.Kind == contracts.TaskLayaInstall || t.Kind == contracts.TaskLayaRemove || t.Kind == contracts.TaskLayaClassify) {
 		raw, e := a.layaTask(ctx, t)
 		err = e
 		if e == nil {
-			_ = json.Unmarshal(raw, &result.Result)
-			result.OK = true
+			err = setJSONTaskResult(&result, raw)
 		} else {
 			result.Error = "laya_task_failed"
 		}
 	} else if err == nil && (t.Kind == contracts.TaskSubscriptionFetch || t.Kind == contracts.TaskReleaseQuery) {
 		raw, e := a.networkTask(ctx, t)
 		if e == nil {
-			result.OK = true
-			_ = json.Unmarshal(raw, &result.Result)
+			err = setJSONTaskResult(&result, raw)
 		} else {
 			result.Error = networkErrorCode(e)
 		}
@@ -607,8 +609,7 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 		raw, e := a.runEdgeDiscoverTask(ctx, t.Payload)
 		err = e
 		if e == nil {
-			result.OK = true
-			_ = json.Unmarshal(raw, &result.Result)
+			err = setJSONTaskResult(&result, raw)
 		}
 	} else if err == nil {
 		result = a.runAction(ctx, contracts.Action{Kind: t.Kind, Payload: payload, ExpiresAt: t.Deadline})
@@ -618,11 +619,18 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 	t.Payload = nil
 	payload = nil
 	if result.OK {
-		u.Result, _ = json.Marshal(result.Result)
-		if string(u.Result) == "null" {
-			u.Result = json.RawMessage(`{}`)
+		rawRes, mErr := json.Marshal(result.Result)
+		if mErr != nil {
+			result.OK, result.Error = false, "task_result_invalid"
+			log.Printf("operation=gate.worker.marshal_result outcome=failed kind=%s reason=%q", t.Kind, mErr.Error())
+		} else {
+			u.Result = rawRes
+			if string(u.Result) == "null" {
+				u.Result = json.RawMessage(`{}`)
+			}
 		}
-	} else {
+	}
+	if !result.OK {
 		code := "task_execution_failed"
 		origin := "gate.runAction"
 		if result.Error != "" {
@@ -702,37 +710,5 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 			return
 		}
 		sleep(ctx, time.Second)
-	}
-}
-
-func trimTaskErr(msg string) string {
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
-	return msg
-}
-
-func cpuTaskError(err error) string {
-	var detail *contracts.TaskError
-	if errors.As(err, &detail) && detail.Code != "" {
-		return detail.Code
-	}
-	text := ""
-	if err != nil {
-		text = err.Error()
-	}
-	switch {
-	case strings.Contains(text, "cpu_cgroup_permission"):
-		return "cpu_cgroup_permission"
-	case strings.Contains(text, "cpu_controller_missing"):
-		return "cpu_controller_missing"
-	case strings.Contains(text, "cpu_cgroup_not_delegated"):
-		return "cpu_cgroup_not_delegated"
-	case strings.Contains(text, "cpu_cgroup_unavailable"):
-		return "cpu_cgroup_unavailable"
-	case strings.Contains(text, "cpu_isolated_process_failed"):
-		return "cpu_isolated_process_failed"
-	default:
-		return "task_execution_failed"
 	}
 }

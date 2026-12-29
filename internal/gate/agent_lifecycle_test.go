@@ -127,7 +127,10 @@ func TestApplyExecutionTransientErrorDoesNotSetFailedRevision(t *testing.T) {
 		Credentials:  []contracts.Credential{{StatsKey: "c1", UserKey: "u1"}},
 		Budgets:      map[string]contracts.GateBudget{"u1": {Allocated: 1000, Used: 400}},
 	}
-	st := loadState(filepath.Join(dir, "state.json"))
+	st, err := loadState(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.Config, st.Applied = &cfg, cfg.Revision
 	st.Totals["c1"] = Counter{Down: 400}
 	st.resetBaseline(cfg)
@@ -188,12 +191,16 @@ func newLoopTestAgent(t *testing.T, hc *helperClient, centerHandler http.Handler
 		token:  "tok",
 		until:  time.Now().Add(time.Hour),
 	}
+	st, err := loadState(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &Agent{
 		P:      Paths{Data: dir, CertsDir: filepath.Join(dir, "certs"), CoresDir: filepath.Join(dir, "cores")},
 		cfg:    Config{Center: srv.URL, GateID: 1},
 		center: cc,
 		helper: hc,
-		st:     loadState(filepath.Join(dir, "state.json")),
+		st:     st,
 		pids:   map[string]int{},
 	}
 }

@@ -11,6 +11,7 @@ import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { useQuery } from "../lib/query";
 import { buildExitPayload, exitInput, exitPinErrorFields, exitTitle, useExitCatalog } from "../lib/exits";
+import { isLegacyDeletedGroupError } from "../lib/chain-source";
 import { buildMemberGateOptions, displayGateName } from "../lib/member-display";
 import { healthBucketsByKey, useObjectHealth } from "../lib/objects";
 import { objectStatus, type ExitItem, type ExitPinMode, type ExitSpec } from "../lib/core";
@@ -121,6 +122,7 @@ export function MyExits({ canSave }: { canSave: boolean }) {
         <InsetRows>
           {exits.data.items.map((e) => {
             const centerProbe = (e.probes ?? []).find((p) => p.location === "center");
+            const legacyReason = [e.object_state?.reason, ...(e.uses ?? []).map((u) => u.reason)].find((r) => isLegacyDeletedGroupError(r));
             return (
               <InsetRow key={e.id} className="flex flex-wrap items-center justify-between gap-3" {...dataObject({ type: "exit", id: e.id })}>
                 <div className="min-w-0 flex-1 basis-[221px] space-y-1">
@@ -137,9 +139,13 @@ export function MyExits({ canSave }: { canSave: boolean }) {
                     />
                     {exitHealth.isError && <Badge variant="soft" tone="neutral">健康未知</Badge>}
                   </div>
-                  <div className="text-meta text-[var(--weir-ink-3)] break-words">
-                    {centerProbe ? probeText(centerProbe) : objectStatus(e.object_state)[2]}
-                  </div>
+                  {legacyReason ? (
+                    <div className="text-meta text-[var(--weir-bad-ink)] break-words">{legacyReason}</div>
+                  ) : (
+                    <div className="text-meta text-[var(--weir-ink-3)] break-words">
+                      {centerProbe ? probeText(centerProbe) : objectStatus(e.object_state)[2]}
+                    </div>
+                  )}
                   {(e.uses ?? []).length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {(e.uses ?? []).map((use) => (
@@ -152,7 +158,7 @@ export function MyExits({ canSave }: { canSave: boolean }) {
                 </div>
                 <ActionGroup wrap={false} className="max-sm:flex-wrap">
                   <Button size="sm" variant="ghost" onClick={() => setDetailExit(e)}>详情</Button>
-                  {canSave && <Button size="sm" variant="outline" onClick={() => setEdit(e)}>{e.pin_mode === "pending_rebind" ? "重新绑定" : "编辑"}</Button>}
+                  {canSave && <Button size="sm" variant="outline" onClick={() => setEdit(e)}>{legacyReason ? "重新选择" : e.pin_mode === "pending_rebind" ? "重新绑定" : "编辑"}</Button>}
                   <Button size="sm" variant="ghost" onClick={() => setProbe({ exit: e, tab: "single" })}>实测</Button>
                   <Button size="sm" variant="ghost" onClick={() => setProbe({ exit: e, tab: "concurrency" })}>并发</Button>
                   <Button

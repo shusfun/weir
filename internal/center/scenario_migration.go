@@ -45,7 +45,10 @@ func (s *Server) migrateScenarioV2Groups(ctx context.Context) error {
 				}
 				return e
 			}
-			p := loadPolicy(latest)
+			p, e := loadPolicy(latest)
+			if e != nil {
+				return e
+			}
 			if len(p.Groups) == 0 {
 				return nil
 			}
@@ -162,7 +165,11 @@ func (s *Server) migrateScenarioV2Groups(ctx context.Context) error {
 					}
 				}
 			}
-			if e = tx.User.UpdateOneID(latest.ID).SetProxyPolicy(policyMap(p)).Exec(ctx); e != nil {
+			pm, e := policyMap(p)
+			if e != nil {
+				return e
+			}
+			if e = tx.User.UpdateOneID(latest.ID).SetProxyPolicy(pm).Exec(ctx); e != nil {
 				return e
 			}
 			return tx.Commit()

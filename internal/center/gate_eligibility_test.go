@@ -57,10 +57,11 @@ func TestGateEligibilityTable(t *testing.T) {
 		purpose         gateEligibilityPurpose
 		exitID          int
 		in              gateEligibilityInput
-		wantEligible    bool
+		wantExcluded    bool
 		wantUnknown     bool
 		wantMissing     []string
 		wantReasonParts []string
+		wantWarnParts   []string
 	}{
 		{
 			name:    "daily_healthy_all_known",
@@ -72,11 +73,11 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.5),
 			},
-			wantEligible: true,
+			wantExcluded: false,
 			wantUnknown:  false,
 		},
 		{
-			name:    "daily_colocated_excluded",
+			name:    "daily_colocated_warned",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "local", gate.StatusActive, localCenter, &onlineAt, nil),
@@ -84,8 +85,8 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"中心同机"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"中心同机"},
 		},
 		{
 			name:    "daily_offline_stale_excluded",
@@ -96,7 +97,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
+			wantExcluded:    true,
 			wantReasonParts: []string{"离线"},
 		},
 		{
@@ -108,7 +109,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
+			wantExcluded:    true,
 			wantReasonParts: []string{"离线"},
 		},
 		{
@@ -120,7 +121,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
+			wantExcluded:    true,
 			wantReasonParts: []string{"未启用"},
 		},
 		{
@@ -132,10 +133,10 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible: true,
+			wantExcluded: false,
 		},
 		{
-			name:    "daily_quota_warn_excluded",
+			name:    "daily_quota_warn_warned",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "q-warn", gate.StatusActive, publicCenter, &onlineAt, nil),
@@ -143,11 +144,11 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskWarn, EstimatedDaysLeft: &daysLeft},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"配额预警"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"配额预警"},
 		},
 		{
-			name:    "daily_quota_critical_excluded",
+			name:    "daily_quota_critical_warned",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "q-crit", gate.StatusActive, publicCenter, &onlineAt, nil),
@@ -155,8 +156,8 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskCritical, EstimatedDaysLeft: &daysLeft},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"配额告急"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"配额告急"},
 		},
 		{
 			name:    "daily_ratelimit_download_below_threshold",
@@ -168,8 +169,8 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"限速机", "下行带宽"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"限速机", "下行带宽"},
 		},
 		{
 			name:    "daily_ratelimit_download_at_threshold_allowed",
@@ -181,7 +182,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible: true,
+			wantExcluded: false,
 		},
 		{
 			name:    "daily_ratelimit_peak_drop_at_threshold",
@@ -193,11 +194,11 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"限速机", "晚高峰跌幅"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"限速机", "晚高峰跌幅"},
 		},
 		{
-			name:    "daily_steal_1h_high_excluded",
+			name:    "daily_steal_1h_high_warned",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "steal-hi", gate.StatusActive, publicCenter, &onlineAt, nil),
@@ -205,8 +206,8 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(30.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"CPU steal"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"CPU steal"},
 		},
 		{
 			name:    "daily_steal_single_sample_high_but_1h_low_allowed",
@@ -219,7 +220,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(2.0),
 			},
-			wantEligible: true,
+			wantExcluded: false,
 			wantUnknown:  false,
 		},
 		{
@@ -233,7 +234,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: nil,
 			},
-			wantEligible: true,
+			wantExcluded: false,
 			wantUnknown:  true,
 			wantMissing:  []string{"cpu_steal_1h"},
 		},
@@ -244,7 +245,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Gate:     makeTestGate(1, "all-missing", gate.StatusActive, publicCenter, &onlineAt, nil),
 				Forecast: gateTrafficForecast{QuotaRisk: forecastRiskUnknown},
 			},
-			wantEligible: true,
+			wantExcluded: false,
 			wantUnknown:  true,
 			wantMissing:  []string{"benchmark", "cpu_steal_1h"},
 		},
@@ -256,7 +257,7 @@ func TestGateEligibilityTable(t *testing.T) {
 				Gate:     makeTestGate(1, "all-missing-ai", gate.StatusActive, publicCenter, &onlineAt, nil),
 				Forecast: gateTrafficForecast{QuotaRisk: forecastRiskUnknown},
 			},
-			wantEligible: true,
+			wantExcluded: false,
 			wantUnknown:  true,
 			wantMissing:  []string{"benchmark", "cpu_steal_1h", "exit_rtt"},
 		},
@@ -270,11 +271,11 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantEligible: true,
+			wantExcluded: false,
 			wantUnknown:  false,
 		},
 		{
-			name:    "daily_reason_order_fixed",
+			name:    "daily_reason_and_warning_order_fixed",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "all-bad", gate.StatusRevoked, localCenter, &offlineAt, nil),
@@ -283,9 +284,32 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskCritical},
 				StealAvg1h: floatPtr(35.0),
 			},
-			wantEligible:    false,
-			wantReasonParts: []string{"中心同机", "离线", "未启用", "配额告急", "限速机", "CPU steal"},
+			wantExcluded:    true,
+			wantReasonParts: []string{"离线", "未启用"},
+			wantWarnParts:   []string{"中心同机", "配额告急", "限速机", "CPU steal"},
 		},
+	}
+
+	checkOrder := func(t *testing.T, label string, got []string, wantParts []string) {
+		t.Helper()
+		if len(wantParts) == 0 && len(got) != 0 {
+			t.Fatalf("%s = %v, want empty", label, got)
+		}
+		if len(wantParts) == 0 {
+			return
+		}
+		joined := strings.Join(got, " | ")
+		lastIdx := -1
+		for _, part := range wantParts {
+			idx := strings.Index(joined, part)
+			if idx < 0 {
+				t.Fatalf("%s %v missing substring %q", label, got, part)
+			}
+			if idx < lastIdx {
+				t.Fatalf("%s %v out of order for %q", label, got, part)
+			}
+			lastIdx = idx
+		}
 	}
 
 	for _, tc := range cases {
@@ -296,29 +320,14 @@ func TestGateEligibilityTable(t *testing.T) {
 				applyAIExitLatency(m, tc.exitID)
 				res = m[tc.in.Gate.ID]
 			}
-			if res.Eligible != tc.wantEligible {
-				t.Fatalf("Eligible = %v, want %v (reasons=%v)", res.Eligible, tc.wantEligible, res.Reasons)
+			if res.Excluded != tc.wantExcluded {
+				t.Fatalf("Excluded = %v, want %v (reasons=%v warnings=%v)", res.Excluded, tc.wantExcluded, res.Reasons, res.Warnings)
 			}
 			if res.Unknown != tc.wantUnknown {
 				t.Fatalf("Unknown = %v, want %v (missing=%v)", res.Unknown, tc.wantUnknown, res.Facts.Missing)
 			}
-			if len(tc.wantReasonParts) == 0 && len(res.Reasons) != 0 {
-				t.Fatalf("Reasons = %v, want empty", res.Reasons)
-			}
-			if len(tc.wantReasonParts) > 0 {
-				joined := strings.Join(res.Reasons, " | ")
-				lastIdx := -1
-				for _, part := range tc.wantReasonParts {
-					idx := strings.Index(joined, part)
-					if idx < 0 {
-						t.Fatalf("Reasons %v missing substring %q", res.Reasons, part)
-					}
-					if idx < lastIdx {
-						t.Fatalf("Reasons %v out of order for %q", res.Reasons, part)
-					}
-					lastIdx = idx
-				}
-			}
+			checkOrder(t, "Reasons", res.Reasons, tc.wantReasonParts)
+			checkOrder(t, "Warnings", res.Warnings, tc.wantWarnParts)
 			for _, m := range tc.wantMissing {
 				if !slices.Contains(res.Facts.Missing, m) {
 					t.Fatalf("Missing = %v, want key %q", res.Facts.Missing, m)
@@ -346,21 +355,24 @@ func TestGateEligibilityAIExitLatencyRules(t *testing.T) {
 		})
 	}
 
-	t.Run("585_vs_120_excludes_585", func(t *testing.T) {
+	t.Run("585_vs_120_warns_585", func(t *testing.T) {
 		m := map[int]gateEligibilityResult{
 			1: makeRes(1, gate.StatusActive, &onlineAt, floatPtr(120)),
 			2: makeRes(2, gate.StatusActive, &onlineAt, floatPtr(585)),
 		}
 		applyAIExitLatency(m, aiExitID)
-		if !m[1].Eligible {
-			t.Fatalf("gate 1 should stay eligible, got reasons=%v", m[1].Reasons)
+		if m[1].Excluded || m[1].hasWarnings() {
+			t.Fatalf("gate 1 should stay normal, got reasons=%v warnings=%v", m[1].Reasons, m[1].Warnings)
 		}
-		if m[2].Eligible {
-			t.Fatalf("gate 2 (585ms vs 120ms) should be excluded")
+		if m[2].Excluded {
+			t.Fatalf("gate 2 (585ms vs 120ms) must not be excluded, only warned")
+		}
+		if !m[2].Facts.ExitRTTSlow {
+			t.Fatalf("gate 2 ExitRTTSlow = false, want true")
 		}
 		want := "到 AI 落地延迟 585ms，明显慢于最优入口 120ms"
-		if !slices.Contains(m[2].Reasons, want) {
-			t.Fatalf("gate 2 reasons = %v, want %q", m[2].Reasons, want)
+		if !slices.Contains(m[2].Warnings, want) {
+			t.Fatalf("gate 2 warnings = %v, want %q", m[2].Warnings, want)
 		}
 		if m[1].Facts.ExitRTTMS == nil || *m[1].Facts.ExitRTTMS != 120 {
 			t.Fatalf("gate 1 ExitRTTMS = %v, want 120", m[1].Facts.ExitRTTMS)
@@ -376,8 +388,8 @@ func TestGateEligibilityAIExitLatencyRules(t *testing.T) {
 			2: makeRes(2, gate.StatusActive, &onlineAt, floatPtr(200)),
 		}
 		applyAIExitLatency(m, aiExitID)
-		if !m[1].Eligible || !m[2].Eligible {
-			t.Fatalf("expected both eligible: g1=%+v g2=%+v", m[1], m[2])
+		if m[1].Excluded || m[1].hasWarnings() || m[2].Excluded || m[2].hasWarnings() {
+			t.Fatalf("expected both normal: g1=%+v g2=%+v", m[1], m[2])
 		}
 	})
 
@@ -388,8 +400,8 @@ func TestGateEligibilityAIExitLatencyRules(t *testing.T) {
 			3: makeRes(3, gate.StatusActive, &onlineAt, floatPtr(401)),
 		}
 		applyAIExitLatency(m, aiExitID)
-		if !m[1].Eligible || !m[2].Eligible || m[3].Eligible {
-			t.Fatalf("unexpected eligibility: g1=%v g2=%v g3=%v", m[1].Eligible, m[2].Eligible, m[3].Eligible)
+		if m[1].Excluded || m[1].hasWarnings() || m[2].Excluded || m[2].hasWarnings() || m[3].Excluded || !m[3].Facts.ExitRTTSlow {
+			t.Fatalf("unexpected latency classification: g1=%+v g2=%+v g3=%+v", m[1], m[2], m[3])
 		}
 	})
 
@@ -399,7 +411,7 @@ func TestGateEligibilityAIExitLatencyRules(t *testing.T) {
 			2: makeRes(2, gate.StatusActive, &onlineAt, nil),
 		}
 		applyAIExitLatency(m, aiExitID)
-		if !m[2].Eligible {
+		if m[2].Excluded {
 			t.Fatalf("missing RTT must not exclude: reasons=%v", m[2].Reasons)
 		}
 		if !m[2].Unknown || !slices.Contains(m[2].Facts.Missing, "exit_rtt") {
@@ -414,23 +426,23 @@ func TestGateEligibilityAIExitLatencyRules(t *testing.T) {
 		}
 		applyAIExitLatency(m, aiExitID)
 		for id, r := range m {
-			if !r.Eligible || !r.Unknown || !slices.Contains(r.Facts.Missing, "exit_rtt") {
+			if r.Excluded || !r.Unknown || !slices.Contains(r.Facts.Missing, "exit_rtt") {
 				t.Fatalf("gate %d unexpected: %+v", id, r)
 			}
 		}
 	})
 
-	t.Run("ineligible_fast_gate_does_not_poison_best", func(t *testing.T) {
+	t.Run("excluded_fast_gate_does_not_poison_best", func(t *testing.T) {
 		m := map[int]gateEligibilityResult{
 			1: makeRes(1, gate.StatusActive, &offlineAt, floatPtr(50)),
 			2: makeRes(2, gate.StatusActive, &onlineAt, floatPtr(585)),
 		}
 		applyAIExitLatency(m, aiExitID)
-		if m[1].Eligible {
-			t.Fatalf("offline gate 1 must stay ineligible")
+		if !m[1].Excluded {
+			t.Fatalf("offline gate 1 must stay excluded")
 		}
-		if !m[2].Eligible {
-			t.Fatalf("only one daily-eligible gate (585ms), must not be excluded by offline gate 1: reasons=%v", m[2].Reasons)
+		if m[2].Excluded || m[2].Facts.ExitRTTSlow {
+			t.Fatalf("only one included gate (585ms), must not be warned by offline gate 1: reasons=%v warnings=%v", m[2].Reasons, m[2].Warnings)
 		}
 	})
 }
@@ -512,8 +524,8 @@ func TestGateEligibilityBatch(t *testing.T) {
 		f.gateC.ID: nil,
 	}
 	peaks := map[int]contracts.PeakCompare{
-		f.gateB.ID: {Nodes: []contracts.PeakNode{{DropPct: floatPtr(10)}}},
-		f.gateD.ID: {Nodes: []contracts.PeakNode{{DropPct: floatPtr(15)}}},
+		f.gateB.ID: {Nodes: []contracts.PeakNode{{DropPct: floatPtr(10), DaytimeP90BPS: floatPtr(10 * 1e6 / 8), SamplesDay: 12, SamplesPeak: 12}}},
+		f.gateD.ID: {Nodes: []contracts.PeakNode{{DropPct: floatPtr(15), DaytimeP90BPS: floatPtr(10 * 1e6 / 8), SamplesDay: 12, SamplesPeak: 12}}},
 	}
 	installScenarioHooks(t, f.s, benches, nil, peaks, nil)
 
@@ -561,11 +573,11 @@ func TestGateEligibilityBatch(t *testing.T) {
 	if !reflect.DeepEqual(gotDaily[f.gateD.ID], wantD) {
 		t.Fatalf("gateD batch mismatch:\ngot =%+v\nwant=%+v", gotDaily[f.gateD.ID], wantD)
 	}
-	if gotDaily[f.gateB.ID].Eligible {
-		t.Fatalf("gateB should be excluded due to 1h steal avg 34.0")
+	if gotDaily[f.gateB.ID].Excluded || !gotDaily[f.gateB.ID].hasWarnings() {
+		t.Fatalf("gateB should be kept with warning due to 1h steal avg 34.0: %+v", gotDaily[f.gateB.ID])
 	}
-	if !gotDaily[f.gateD.ID].Eligible {
-		t.Fatalf("gateD should stay eligible (1h steal avg 3.0 despite single sample 25.0): reasons=%v", gotDaily[f.gateD.ID].Reasons)
+	if gotDaily[f.gateD.ID].Excluded || gotDaily[f.gateD.ID].hasWarnings() {
+		t.Fatalf("gateD should stay normal (1h steal avg 3.0 despite single sample 25.0): reasons=%v warnings=%v", gotDaily[f.gateD.ID].Reasons, gotDaily[f.gateD.ID].Warnings)
 	}
 
 	// Verify aiExitID=0 matches daily exactly.
@@ -577,7 +589,7 @@ func TestGateEligibilityBatch(t *testing.T) {
 		t.Fatalf("batch ai(0) != daily:\ndaily=%+v\nai0  =%+v", gotDaily, gotAI0)
 	}
 
-	// Verify AI latency applied when aiExitID > 0 and only gateD is daily-eligible (gateB excluded by steal).
+	// Verify AI latency applied when aiExitID > 0 (gateB is tier-2 warned, not excluded, so it still contributes best RTT).
 	gotAI, err := f.s.gateEligibilityBatch(ctx, []*ent.Gate{f.gateB, f.gateD}, gatePurposeAI, aiExitID, now)
 	if err != nil {
 		t.Fatalf("gateEligibilityBatch ai error: %v", err)
@@ -597,7 +609,7 @@ func TestGateEligibilityBatch(t *testing.T) {
 		t.Fatalf("gateEligibilityBatch gateC error: %v", err)
 	}
 	resC := gotOld[f.gateC.ID]
-	if resC.Facts.StealAvg1h != nil || !resC.Unknown || !resC.Eligible {
+	if resC.Facts.StealAvg1h != nil || !resC.Unknown || resC.Excluded {
 		t.Fatalf("gateC unexpected: %+v", resC)
 	}
 	if !slices.Contains(resC.Facts.Missing, "cpu_steal_1h") || !slices.Contains(resC.Facts.Missing, "benchmark") {

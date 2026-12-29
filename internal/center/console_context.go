@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -139,11 +140,15 @@ func (s *Server) reportContext(c *gin.Context) {
 	cc := req.ConsoleContext
 	cc.redact()
 	cc.At, cc.UserID, cc.SessionKey = time.Now().UTC(), c.GetInt("user_id"), c.GetString("session_key")
-	b, _ := json.Marshal(struct {
+	b, err := json.Marshal(struct {
 		ConsoleContext
 		UserID     int    `json:"user_id"`
 		SessionKey string `json:"session_key"`
 	}{cc, cc.UserID, cc.SessionKey})
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	ctx, key := c.Request.Context(), ctxKey(cc.UserID, req.Drawer)
 	if err := s.Store.KV.Set(ctx, key, string(b), ctxTTL); err != nil {
 		failInternal(c, 503, "context_unavailable", err)
@@ -170,7 +175,8 @@ func (s *Server) activeContext(ctx context.Context) (*ConsoleContext, string, st
 		UserID     int    `json:"user_id"`
 		SessionKey string `json:"session_key"`
 	}
-	if json.Unmarshal([]byte(raw), &v) != nil {
+	if err := json.Unmarshal([]byte(raw), &v); err != nil { // json-err-tolerated: returns user-facing error message instead of stale context
+		slog.ErrorContext(ctx, "active console context decode failed", "key", key, "err", sanitizeReasonError(err))
 		return nil, "", "上下文无法读取"
 	}
 	// 管理员退出登录后上下文立即失效。
@@ -251,13 +257,19 @@ func (s *Server) queueNavigation(ctx context.Context, args map[string]any) error
 		typ = map[string]string{"gates": "gate", "users": "user"}[page]
 	}
 	if typ != "" {
-		ref, ok := s.resolveObject(ctx, typ, okey)
+		ref, ok, err := s.resolveObject(ctx, typ, okey)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			return errors.New("找不到要打开的对象 " + typ + ":" + okey)
 		}
 		nav["object"] = ref
 	}
-	b, _ := json.Marshal(nav)
+	b, err := json.Marshal(nav)
+	if err != nil {
+		return err
+	}
 	return s.Store.KV.Set(ctx, "dsh-nav:"+strings.TrimPrefix(key, ctxKeyPrefix), string(b), navTTL)
 }
 

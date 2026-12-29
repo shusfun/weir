@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -92,7 +93,8 @@ func confirmedLinkOutbound(n subscription.ParsedLink, confirmations []string) (c
 	var s subscription.Settings
 	if n.SettingsJSON != "" {
 		if err := json.Unmarshal([]byte(n.SettingsJSON), &s); err != nil {
-			return contracts.Outbound{}, errors.New("节点参数无法解析")
+			slog.Warn("parse exit link settings failed", "err", sanitizeReasonError(err))
+			return contracts.Outbound{}, wrapErrCause("节点参数无法解析", err)
 		}
 	}
 	switch {
@@ -152,7 +154,10 @@ func confirmedLinkOutbound(n subscription.ParsedLink, confirmations []string) (c
 	if set.Security == "none" {
 		set.Security = ""
 	}
-	raw, _ := json.Marshal(set)
+	raw, err := json.Marshal(set)
+	if err != nil {
+		return contracts.Outbound{}, fmt.Errorf("编码节点参数失败: %w", err)
+	}
 	managed, err := model.ManagedOutboundSettings(model.Outbound{Protocol: o.Protocol, SettingsJSON: string(raw)})
 	if err != nil {
 		return contracts.Outbound{}, fmt.Errorf("参数不能作出口：%v", err)
@@ -160,8 +165,13 @@ func confirmedLinkOutbound(n subscription.ParsedLink, confirmations []string) (c
 	if o.Protocol == "hysteria2" || o.Protocol == "tuic" || o.Protocol == "anytls" {
 		managed.Network = "" // 这些协议没有传输层选项，网络由协议决定
 	}
-	b, _ := json.Marshal(managed)
-	_ = json.Unmarshal(b, &o.Settings)
+	b, err := json.Marshal(managed)
+	if err != nil {
+		return contracts.Outbound{}, fmt.Errorf("编码出口设置失败: %w", err)
+	}
+	if err := json.Unmarshal(b, &o.Settings); err != nil {
+		return contracts.Outbound{}, fmt.Errorf("解码出口设置失败: %w", err)
+	}
 	return o, nil
 }
 
@@ -287,16 +297,26 @@ func (s *Server) saveExitProbe(ctx context.Context, owner string, p *exitProbe) 
 			state = "ok"
 		}
 		if hErr := s.recordExitHealth(ctx, s.Store.Ent, exitID, state, p.At, true); hErr != nil {
-			s.tasks.note("object-health-probe-"+itoa(exitID), hErr)
+			s.tasks.note("object-health-probe", fmt.Errorf("exit %d: %w", exitID, hErr))
+		} else {
+			s.tasks.note("object-health-probe", nil)
 		}
 	}
 	return nil
 }
 
 func (s *Server) loadExitProbe(ctx context.Context, owner string) (exitProbe, bool) {
-	raw, ok, _ := s.Store.KV.Get(ctx, exitProbeKey(owner))
+	raw, ok, err := s.Store.KV.Get(ctx, exitProbeKey(owner))
+	if err != nil {
+		slog.ErrorContext(ctx, "loadExitProbe kv read failed", "owner", owner, "err", sanitizeReasonError(err))
+		return exitProbe{}, false
+	}
+	if !ok {
+		return exitProbe{}, false
+	}
 	var p exitProbe
-	if !ok || json.Unmarshal([]byte(raw), &p) != nil {
+	if err := json.Unmarshal([]byte(raw), &p); err != nil { // json-err-tolerated: treat corrupt cached exit probe as cache miss
+		slog.ErrorContext(ctx, "loadExitProbe decode failed", "owner", owner, "err", sanitizeReasonError(err))
 		return exitProbe{}, false
 	}
 	return p, true
@@ -335,9 +355,14 @@ func (s *Server) probeExit(ctx context.Context, entry *ent.Gate, ex resolvedExit
 		if download := s.probeDownload(ctx); download != "" {
 			payload["download"] = download
 		}
-		raw, _ := json.Marshal(map[string]any{"kernels": kernels, "drivers": profiles, "client": client})
+		raw, err := json.Marshal(map[string]any{"kernels": kernels, "drivers": profiles, "client": client})
+		if err != nil {
+			return nil, fmt.Errorf("编码出口实测参数失败: %w", err)
+		}
 		var config map[string]any
-		_ = json.Unmarshal(raw, &config)
+		if err := json.Unmarshal(raw, &config); err != nil {
+			return nil, fmt.Errorf("解码出口实测参数失败: %w", err)
+		}
 		for k, v := range config {
 			payload[k] = v
 		}

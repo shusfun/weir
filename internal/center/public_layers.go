@@ -19,6 +19,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -855,7 +856,7 @@ func (s *Server) listPublicLayers(c *gin.Context) {
 		failInternal(c, 503, "public_layer_unavailable", err)
 		return
 	}
-	isAdmin := c.GetString("role") == "admin"
+	isAdmin := c.GetString("role") == string(user.RoleAdmin)
 	catalog := publiclayers.Catalog()
 	layers := make([]publicLayerView, 0, len(catalog))
 	for _, spec := range catalog {

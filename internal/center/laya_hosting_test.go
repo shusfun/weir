@@ -156,7 +156,7 @@ func TestLayaHostingInterruptedResultsRemainUnknownWithoutReplaying(t *testing.T
 	s, _ := newInstalledServer(t)
 	now := time.Now().UTC()
 	op := layaHostOperation{ID: strings.Repeat("a", 48), Status: "running", Stage: "container.ensure", TraceID: strings.Repeat("b", 32), CreatedAt: now.Add(-time.Hour), Deadline: now.Add(-30 * time.Minute)}
-	if _, err := s.Store.Ent.Resource.Create().SetKind(layaOperationKind).SetKey(s.layaHostKey(op.ID)).SetCreatedAt(op.CreatedAt).SetData(toMap(op)).Save(t.Context()); err != nil {
+	if _, err := s.Store.Ent.Resource.Create().SetKind(layaOperationKind).SetKey(s.layaHostKey(op.ID)).SetCreatedAt(op.CreatedAt).SetData(mustToMap(t, op)).Save(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	s.layaHosting.operate = func(context.Context, layahost.Request) (layahost.Response, error) {

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -95,6 +95,7 @@ type DraftStep struct {
 	Diff []diffLine `json:"diff,omitempty"`
 	// Checked 是试运行的预演（声明式能力）：确认时参数没变就沿用，不再试运行。
 	Checked    []string           `json:"checked,omitempty"`
+	Verified   string             `json:"verified,omitempty"`
 	EdgeBefore *edgeDraftSnapshot `json:"edge_before,omitempty"`
 	edgeAfter  *edgeDraftGuard
 }
@@ -134,8 +135,13 @@ type execCtx struct {
 }
 
 // version 是对象与草稿相关字段的摘要；确认时相关数据已被改动就拒绝，不在旧数据上强行套用。
+// 失败即视为已变更：Marshal 出错时返回每次调用都不同的值，使相等比较不成立、!= 检查永远判为已变更。
 func version(v any) string {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil { // json-err-tolerated: version digest helper returns unique unknown:<rand> so equality checks fail closed as changed
+		slog.Warn("encode object version failed", "err", sanitizeReasonError(err))
+		return "unknown:" + randomHex(16)
+	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
@@ -408,65 +414,6 @@ func (s *Server) refName(ctx context.Context, p *planCtx, kind string, v any) (s
 	return "", fmt.Errorf("不支持的引用类型 %s", kind)
 }
 
-// exitDisplayName 生成脱敏、可读的出口展示名：优先备注，其次直接出站/拦截与地区摘要，再次非敏感类型+地址；
-// 绝不返回原始内部 Tag（如 exit-12）或密码、令牌、节点链接原文。
-func (s *Server) exitDisplayName(ctx context.Context, o *ent.Exit) string {
-	if o == nil {
-		return "未知出口"
-	}
-	if remark := strings.TrimSpace(o.Remark); remark != "" {
-		return remark
-	}
-	switch string(o.Kind) {
-	case "freedom":
-		return "直接出站"
-	case "blackhole":
-		return "拦截"
-	}
-	summary := s.exitSummary(ctx, o, "")
-	if name := strings.TrimSpace(summary.Name); name != "" && name != "地区未知" {
-		return name
-	}
-	switch string(o.Kind) {
-	case "socks5", "http", "https":
-		kindLabel := strings.ToUpper(string(o.Kind))
-		if addr := strings.TrimSpace(o.Address); addr != "" {
-			if o.Port > 0 {
-				return kindLabel + " " + net.JoinHostPort(addr, itoa(o.Port))
-			}
-			return kindLabel + " " + addr
-		}
-		return kindLabel + " 代理"
-	case "node":
-		if o.ExitNodeID != nil {
-			if tn, err := s.Store.Ent.Node.Get(ctx, *o.ExitNodeID); err == nil && strings.TrimSpace(tn.Name) != "" {
-				return "节点出口 · " + strings.TrimSpace(tn.Name)
-			}
-		}
-		return "节点出口"
-	case "source":
-		return "订阅源出口"
-	case "link":
-		return "代理节点"
-	}
-	return firstNonEmpty(string(o.Kind), "未命名出口")
-}
-
-var objectNames = map[string]string{"account_plan": "套餐", "user": "用户", "node": "节点", "gate": "VPS", "gate_or_archive": "VPS", "link": "链接", "event": "安全事件", "edge_pool": "优选入口池",
-	"exit": "出口", "route": "分流规则", "source": "订阅源", "profile": "订阅组", "template": "规则模板", "manual": "手动节点", "cert": "证书"}
-
-// listTools 是查各类对象编号的只读工具，写进参数说明与报错里。
-var listTools = map[string]string{"account_plan": "list_account_plans", "user": "list_users", "node": "list_nodes", "gate": "list_gates", "gate_or_archive": "list_gates", "link": "get_user", "event": "list_security_events", "edge_pool": "edge_pools",
-	"exit": "list_exits", "route": "list_routes", "source": "list_sources", "profile": "list_profiles", "template": "list_templates",
-	"manual": "list_manual_nodes", "cert": "list_certs"}
-
-func listHint(kind string) string {
-	if t := listTools[kind]; t != "" {
-		return "，见 " + t
-	}
-	return ""
-}
-
 var digits = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
 
 // normalizeRefs 把引用参数里写成字符串的编号（"1"）换成数字：不同客户端对没写类型的参数编码不一样，
@@ -492,119 +439,6 @@ func normalizeRefs(params []Param, args map[string]any) {
 			}
 		}
 	}
-}
-
-// display 把参数值写成给人看的文本：单位、枚举显示名、引用名称；密码类只标已填 / 未填。
-func (s *Server) display(ctx context.Context, p *planCtx, pa Param, v any) string {
-	if v == nil {
-		return "（不填）"
-	}
-	if pa.Secret {
-		if str, _ := v.(string); str != "" {
-			return "已填"
-		}
-		return "未填"
-	}
-	if str, _ := v.(string); pa.TagRef && strings.HasPrefix(str, "$") {
-		return firstNonEmpty(p.names[str[1:]], str)
-	}
-	if str, _ := v.(string); pa.MemberRefs {
-		parts := strings.Split(str, ",")
-		for i, part := range parts {
-			tok := strings.TrimSpace(part)
-			if alias, isRef := strings.CutPrefix(tok, "node:$"); isRef {
-				parts[i] = firstNonEmpty(p.names[alias], tok)
-			} else if alias, isRef := strings.CutPrefix(tok, "chain:$"); isRef {
-				parts[i] = firstNonEmpty(p.names[alias], tok)
-			}
-		}
-		return strings.Join(parts, "、")
-	}
-	switch pa.Kind {
-	case "text":
-		str, _ := v.(string)
-		return fmt.Sprintf("%d 行（内容见下方差异）", strings.Count(strings.TrimRight(str, "\n"), "\n")+1)
-	case "bool":
-		if v == true {
-			return "是"
-		}
-		return "否"
-	case "gb":
-		if n, _ := v.(float64); n > 0 {
-			return fmt.Sprintf("%g GB", n)
-		}
-		return "不限"
-	case "days":
-		if n, _ := v.(float64); n > 0 {
-			return fmt.Sprintf("%g 天后到期", n)
-		}
-		return "不到期"
-	case "enum":
-		for _, o := range pa.Options {
-			if o[0] == v {
-				return o[1]
-			}
-		}
-	case "ref":
-		name, _ := s.refName(ctx, p, pa.Ref, v)
-		return name
-	case "refs":
-		list, _ := v.([]any)
-		names := make([]string, 0, len(list))
-		for _, item := range list {
-			name, _ := s.refName(ctx, p, pa.Ref, item)
-			names = append(names, name)
-		}
-		if len(names) == 0 {
-			return "无"
-		}
-		return strings.Join(names, "、")
-	case "members":
-		b, _ := json.Marshal(v)
-		var members []struct {
-			Kind string `json:"kind"`
-			ID   int    `json:"id"`
-		}
-		_ = json.Unmarshal(b, &members)
-		var names []string
-		for _, m := range members {
-			ref := map[string]string{"source": "source", "node": "manual", "profile": "profile"}[m.Kind]
-			name, _ := s.refName(ctx, p, ref, float64(m.ID))
-			names = append(names, name)
-		}
-		if len(names) == 0 {
-			return "无"
-		}
-		return strings.Join(names, " → ")
-	case "object":
-		b, _ := json.Marshal(v)
-		return string(b)
-	}
-	if pa.Unit != "" {
-		return fmt.Sprint(v) + " " + pa.Unit
-	}
-	return fmt.Sprint(v)
-}
-
-// fields 生成确认窗的字段：所有给了值的参数，按目录顺序。
-func (s *Server) fields(ctx context.Context, p *planCtx, params []Param, args map[string]any) []StepField {
-	out := []StepField{}
-	for _, pa := range params {
-		v, ok := args[pa.Key]
-		if !ok && !pa.Secret {
-			continue
-		}
-		// 机密参数总是列出来，由管理员在确认窗里填；值不回传给页面，只标已填 / 未填。
-		f := StepField{Param: pa, Value: v, Display: s.display(ctx, p, pa, v)}
-		if pa.Secret {
-			f.Value = nil
-			if !ok || v == nil || v == "" {
-				f.Display = "未填"
-			}
-		}
-		out = append(out, f)
-	}
-	return out
 }
 
 // —— 只读能力：返回脱敏状态（不含节点密码、UUID、订阅令牌、SOCKS5 密码、私钥；可以含用户名、邮箱） ——
@@ -737,6 +571,29 @@ var draftCaps = []Capability{
 		Params: []Param{{Key: "user_id", Label: "用户", Kind: "ref", Ref: "user", Required: true}}, plan: planUserDelete, exec: execUserDelete},
 }
 
+// observationExcludedCaps 列出不能被运维分析通配草稿起草的能力：
+// ai.profile.update（AI 模型配置）、exit.create（新建出口）、
+// edge.pool.unadopt_candidate（只作为自优化撤销步骤和管理员撤销，不能让运维分析起草）。
+var observationExcludedCaps = []string{"ai.profile.update", "exit.create", "edge.pool.unadopt_candidate"}
+
+func capInScope(c Capability, scope string) bool {
+	switch scope {
+	case "auto_optimize":
+		return containsStr(autoOptimizeAutoApply, c.Name) || containsStr(autoOptimizeDraftOnly, c.Name) || containsStr(autoOptimizeReads, c.Name)
+	case "laya_remediation":
+		return c.Name == "get_observation_evidence" || containsStr(c.Sources, "laya_remediation")
+	case "observation":
+		// 显式声明 Sources 含 "observation" 的能力（如 ADR 0054 的账号策略审批草稿）照常放行；
+		// 通配 draft 放行严格拦截高危/不可撤回删除及排除项，防止自动巡检越权起草。
+		observationAllowed := !containsStr(observationExcludedCaps, c.Name) && c.Risk != "danger" && !c.Last && (c.Kind == "draft" || c.Kind == "read" && containsStr([]string{"list_gates", "get_gate", "list_nodes", "list_presets", "get_kernel_diagnostics", "list_kernel_releases", "get_kernel_release_notes", "list_drivers", "get_driver", "get_observation_evidence"}, c.Name))
+		return containsStr(c.Sources, "observation") || observationAllowed
+	case "dsh":
+		return len(c.Sources) == 0 || containsStr(c.Sources, "dsh")
+	default:
+		return containsStr(c.Sources, scope)
+	}
+}
+
 // catalog 返回某个权限范围（由 draftPolicy(origin).CapScope 映射）可用的能力。
 func catalog(scope string) []Capability {
 	if scope == "" {
@@ -748,30 +605,32 @@ func catalog(scope string) []Capability {
 			if c.Role == "" {
 				c.Role = "admin"
 			}
-			switch scope {
-			case "laya_remediation":
-				if c.Name == "get_observation_evidence" || containsStr(c.Sources, "laya_remediation") {
-					out = append(out, c)
-				}
-			case "observation":
-				// 显式声明 Sources 含 "observation" 的能力（如 ADR 0054 的账号策略审批草稿）照常放行；
-				// 通配 draft 放行严格拦截高危/不可撤回删除及新建出口，防止自动巡检越权起草删除操作。
-				observationAllowed := c.Name != "ai.profile.update" && c.Name != "exit.create" && c.Risk != "danger" && !c.Last && (c.Kind == "draft" || c.Kind == "read" && containsStr([]string{"list_gates", "get_gate", "list_nodes", "list_presets", "get_kernel_diagnostics", "list_kernel_releases", "get_kernel_release_notes", "list_drivers", "get_driver", "get_observation_evidence"}, c.Name))
-				if containsStr(c.Sources, "observation") || observationAllowed {
-					out = append(out, c)
-				}
-			case "dsh":
-				if len(c.Sources) == 0 || containsStr(c.Sources, "dsh") {
-					out = append(out, c)
-				}
-			default:
-				if containsStr(c.Sources, scope) {
-					out = append(out, c)
-				}
+			if capInScope(c, scope) {
+				out = append(out, c)
 			}
 		}
 	}
 	return out
+}
+
+func (s *Server) findCap(scope, name string) (Capability, bool) {
+	if scope == "" {
+		return Capability{}, false
+	}
+	if s != nil {
+		for _, c := range s.hooks.extraCaps {
+			if c.Name != name {
+				continue
+			}
+			if c.Role == "" {
+				c.Role = "admin"
+			}
+			if capInScope(c, scope) {
+				return c, true
+			}
+		}
+	}
+	return findCap(scope, name)
 }
 
 func findCap(scope, name string) (Capability, bool) {

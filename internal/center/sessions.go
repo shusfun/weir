@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strconv"
@@ -42,8 +43,15 @@ func (s *Server) loadSessions(ctx context.Context, uid int, currentKey string) (
 		if err != nil {
 			return nil, err
 		}
+		if !ok {
+			continue
+		}
 		var sess Session
-		if !ok || json.Unmarshal([]byte(raw), &sess) != nil || sess.UserID != uid {
+		if err := json.Unmarshal([]byte(raw), &sess); err != nil { // json-err-tolerated: skip corrupt session entry while listing valid sessions
+			slog.ErrorContext(ctx, "session decode failed", "key", key, "err", sanitizeReasonError(err))
+			continue
+		}
+		if sess.UserID != uid {
 			continue
 		}
 		end := sessionEffectiveExpiry(sess)

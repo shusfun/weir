@@ -2,10 +2,13 @@
 @layer components {
   /*
    * 状态灯：纯色圆点（iOS 风格，不发光、无灯座）。
-   * 待分配/空闲（idle）为中性实心灰；熄灭/停用（off）为空心实线环；未知为虚线空心圆，绝不显示为正常色。无动画。
+   * 待分配/空闲（idle）为中性实心灰；熄灭/停用（off）为空心实线环；未知为带短横线的空心静态圆，绝不显示为正常色或加载态。无动画。
    */
   .weir-lamp {
     --lamp: var(--weir-off);
+    --lamp-border: 1.5px;
+    --lamp-dash-inset: 1px;
+    --lamp-dash-h: 1.5px;
     display: inline-block;
     flex-shrink: 0;
     width: 8px;
@@ -15,11 +18,15 @@
     background: var(--lamp);
   }
   .weir-lamp[data-size="lg"] {
+    --lamp-dash-inset: 1.5px;
     width: 10px;
     height: 10px;
   }
-  /* 标签键里的状态灯等紧凑场景 */
+  /* 标签键里的状态灯等紧凑场景：border-box 下收窄边框与横线内距，保证未知横线 3px×1.5px 且与 off 清晰区分 */
   .weir-lamp[data-size="sm"] {
+    --lamp-border: 1px;
+    --lamp-dash-inset: 0.5px;
+    --lamp-dash-h: 1.5px;
     width: 6px;
     height: 6px;
   }
@@ -33,11 +40,22 @@
   .weir-lamp[data-tone="idle"] { --lamp: var(--weir-ink-3); }
   .weir-lamp[data-tone="off"] {
     background: transparent;
-    border: 1.5px solid var(--weir-off);
+    border: var(--lamp-border) solid var(--weir-off);
   }
   .weir-lamp[data-tone="unknown"] {
+    position: relative;
     background: transparent;
-    border: 1.5px dashed var(--weir-ink-engraved);
+    border: var(--lamp-border) solid var(--weir-ink-engraved);
+  }
+  .weir-lamp[data-tone="unknown"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: var(--lamp-dash-inset);
+    top: 50%;
+    height: var(--lamp-dash-h);
+    transform: translateY(-50%);
+    border-radius: 1px;
+    background: var(--weir-ink-engraved);
   }
 
   .weir-readout {
@@ -469,16 +487,17 @@
   .weir-metrics-cell { min-width: 0; }
   .weir-metrics .weir-readout {
     display: flex;
-    flex-direction: column-reverse;
-    justify-content: flex-end;
+    flex-direction: column;
+    justify-content: flex-start;
     gap: 0;
     padding: 0;
     border: 0;
     border-radius: 0;
     background: transparent;
   }
-  .weir-metrics .weir-readout-value { font-weight: var(--weir-weight-bold); letter-spacing: 0; }
-  .weir-metrics .weir-readout > .weir-engraved { font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-3); }
+  .weir-metrics .weir-readout-value { order: 1; font-weight: var(--weir-weight-bold); letter-spacing: 0; }
+  .weir-metrics .weir-readout > .weir-engraved { order: 2; font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-3); }
+  .weir-metrics .weir-readout-caption { order: 3; margin-top: var(--weir-gap-3); }
   .weir-metric-delta {
     display: inline-flex;
     align-items: center;
@@ -946,6 +965,38 @@
   .weir-flow-label { font-size: var(--weir-text-body); line-height: var(--weir-leading-body); }
   .weir-flow-value { font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); color: var(--weir-ink-3); font-weight: var(--weir-weight-regular); }
   .weir-flow small { font-size: var(--weir-text-caption2); line-height: var(--weir-leading-caption2); color: var(--weir-ink-3); font-weight: var(--weir-weight-regular); }
+  @media (max-width: 639.98px) {
+    .weir-flow {
+      grid-template-columns: 1fr;
+      gap: var(--weir-gap-13);
+      padding-top: 0;
+    }
+    .weir-flow::before {
+      top: 13px;
+      bottom: 13px;
+      left: 13px;
+      right: auto;
+      width: 1px;
+      height: auto;
+    }
+    .weir-flow li {
+      display: grid;
+      grid-template-columns: 27px minmax(0, 1fr);
+      column-gap: var(--weir-gap-13);
+      row-gap: var(--weir-gap-3);
+      align-items: center;
+      text-align: left;
+    }
+    .weir-flow b {
+      grid-row: 1 / span 3;
+      align-self: start;
+    }
+    .weir-flow-label,
+    .weir-flow-value,
+    .weir-flow small {
+      grid-column: 2;
+    }
+  }
   .weir-pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(161px, 1fr)); gap: var(--weir-gap-9); margin: 0; padding: 0; list-style: none; }
   .weir-pipeline li { display: flex; flex-direction: column; padding: var(--weir-gap-13) 15px; border: 1px solid var(--weir-line-soft); border-radius: var(--weir-radius-17); background: var(--weir-well); corner-shape: squircle; }
   .weir-pipeline li[data-status="bad"] { border-color: var(--weir-bad); }

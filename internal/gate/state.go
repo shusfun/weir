@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -122,10 +125,51 @@ func newEpoch() string {
 	return time.Now().UTC().Format("20060102") + "-" + hex.EncodeToString(b)
 }
 
-func loadState(path string) State {
+// ErrStateCorrupt 表示本地 state.json 解码失败并已被隔离。
+var ErrStateCorrupt = errors.New("gate state corrupt")
+
+func quarantineStateFile(path string) (string, error) {
+	suffixBytes := make([]byte, 4)
+	if _, err := rand.Read(suffixBytes); err != nil {
+		return "", fmt.Errorf("generate quarantine suffix: %w", err)
+	}
+	dest := path + ".corrupt-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + hex.EncodeToString(suffixBytes)
+	if err := os.Rename(path, dest); err != nil {
+		return "", fmt.Errorf("rename corrupt state file to %s: %w", filepath.Base(dest), err)
+	}
+	return dest, nil
+}
+
+func newCenterAndState(cfg Config, path string) (*centerClient, State, error) {
+	cc, err := newCenterClient(cfg)
+	if err != nil {
+		return nil, State{}, err
+	}
+	st, err := loadState(path)
+	if err != nil {
+		return nil, State{}, err
+	}
+	return cc, st, nil
+}
+
+func loadState(path string) (State, error) {
 	var st State
-	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &st)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			st = State{Epoch: newEpoch()}
+		} else {
+			log.Printf("operation=gate.state.load outcome=read_failed reason=%q", err.Error())
+			return State{}, fmt.Errorf("gate state load: read failed: %w", err)
+		}
+	} else if err = json.Unmarshal(b, &st); err != nil {
+		qPath, qErr := quarantineStateFile(path)
+		if qErr != nil {
+			log.Printf("operation=gate.state.load outcome=corrupt quarantine_error=%q reason=%q", qErr.Error(), err.Error())
+			return State{}, fmt.Errorf("gate state load: decode failed (quarantine failed: %v): %w: %w", qErr, ErrStateCorrupt, err)
+		}
+		log.Printf("operation=gate.state.load outcome=corrupt quarantined=%q reason=%q", filepath.Base(qPath), err.Error())
+		return State{}, fmt.Errorf("gate state load: decode failed, quarantined at %s: %w: %w", filepath.Base(qPath), ErrStateCorrupt, err)
 	}
 	if st.Epoch == "" {
 		st = State{Epoch: newEpoch(), Revoked: st.Revoked}
@@ -160,7 +204,7 @@ func loadState(path string) State {
 	if st.Baseline == nil {
 		st.Baseline = map[string]int64{}
 	}
-	return st
+	return st, nil
 }
 
 func (st *State) save(path string) error {

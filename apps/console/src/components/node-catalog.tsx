@@ -3,11 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, CheckboxField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, Notice, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField } from "@weir/ui";
 import { api } from "../api";
 import { useQuery } from "../lib/query";
-import { useFormAction, useRowAction } from "../lib/action";
+import { useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { State } from "./feedback";
 import type { UserItem } from "../lib/core";
 import { useDialogParam } from "./object-link";
+import { useDryRunConfirm } from "./sub-impact";
 
 export interface CatalogNode {
   ref: string; kind: "node" | "source" | "manual" | "chain"; id: number; name: string; protocol: string;
@@ -30,15 +31,38 @@ export function CatalogGrants({ user, close }: { user: Pick<UserItem, "id" | "na
 function CatalogGrantForm({ data, uid, close }: { data: Catalog; uid: number; close: () => void }) {
   const client = useQueryClient();
   const [refs, setRefs] = useState(data.items.filter((item) => item.authorized).map((item) => item.ref));
-  const save = useFormAction(() => api(`/admin/users/${uid}/node-catalog/grants`, "PUT", { refs, revision: data.revision }), {
-    ok: "节点授权已更新", onSuccess: async () => { await client.invalidateQueries({ queryKey: ["node-catalog"] }); await client.invalidateQueries({ queryKey: ["users"] }); close(); },
-  });
-  return <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
-    {data.items.length === 0 && <State empty="还没有可分配的节点" />}
-    {data.items.map((item) => <CheckboxField key={item.ref} label={`${item.name || item.ref} · ${origin[item.kind]}`} checked={refs.includes(item.ref)} disabled={!item.selected || item.kind === "chain" || save.busy}
-      onCheckedChange={(checked) => setRefs((old) => checked ? [...old, item.ref] : old.filter((ref) => ref !== item.ref))} description={!item.selected ? "请先在节点目录选用" : item.state.reason} />)}
-    <DialogFooter error={save.error}><Button type="button" variant="outline" disabled={save.busy} onClick={close}>取消</Button><Button type="submit" busy={save.busy} busyText="正在保存…">保存授权</Button></DialogFooter>
-  </Form>;
+  const [formError, setFormError] = useState("");
+  const dryRun = useDryRunConfirm();
+  const grantPath = `/admin/users/${uid}/node-catalog/grants`;
+  const body = { refs, revision: data.revision };
+  const submitWithPreview = () => {
+    setFormError("");
+    void dryRun.runPreview({
+      path: grantPath,
+      method: "PUT",
+      body,
+      title: "确认更新节点目录授权？",
+      description: "请核对对该用户订阅与 VPS 凭据的影响后再确认保存。",
+      confirmText: "确认保存",
+      admin: true,
+      onPreviewAbort: (error) => setFormError(error instanceof Error ? error.message : String(error)),
+      commit: () => api(grantPath, "PUT", body),
+      onSuccess: async () => {
+        await client.invalidateQueries({ queryKey: ["node-catalog"] });
+        await client.invalidateQueries({ queryKey: ["users"] });
+        close();
+      },
+    });
+  };
+  return <>
+    <Form busy={dryRun.busy} onSubmit={submitWithPreview}>
+      {data.items.length === 0 && <State empty="还没有可分配的节点" />}
+      {data.items.map((item) => <CheckboxField key={item.ref} label={`${item.name || item.ref} · ${origin[item.kind]}`} checked={refs.includes(item.ref)} disabled={!item.selected || item.kind === "chain" || dryRun.busy}
+        onCheckedChange={(checked) => setRefs((old) => checked ? [...old, item.ref] : old.filter((ref) => ref !== item.ref))} description={!item.selected ? "请先在节点目录选用" : item.state.reason} />)}
+      <DialogFooter error={formError}><Button type="button" variant="outline" disabled={dryRun.busy} onClick={close}>取消</Button><Button type="submit" busy={dryRun.busy} busyText={dryRun.previewing ? "正在预演…" : "正在保存…"}>保存授权</Button></DialogFooter>
+    </Form>
+    {dryRun.dialog}
+  </>;
 }
 
 export function ExternalNodeCatalog() {

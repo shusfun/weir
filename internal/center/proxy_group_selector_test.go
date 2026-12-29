@@ -32,7 +32,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	n1ID := int(n1["id"].(float64))
 
 	adminU := s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).FirstX(ctx)
-	initRev := loadPolicy(adminU).Revision
+	initRev := mustLoadPolicy(t, adminU).Revision
 
 	// 1. selector + members → 422
 	mustJSON(t, admin, "POST", "/api/v1/proxy/groups", map[string]any{
@@ -59,7 +59,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		"selector": map[string]any{"exit_id": ex.ID},
 	}, 200)
 	selGroupID := int(created["id"].(float64))
-	adminPol := loadPolicy(s.Store.Ent.User.GetX(ctx, adminU.ID))
+	adminPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, adminU.ID))
 	var foundSel *contracts.ProxyGroup
 	for i := range adminPol.Groups {
 		if adminPol.Groups[i].ID == selGroupID {
@@ -87,7 +87,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1 (only static group member)", removed)
 	}
-	afterPrune := loadPolicy(s.Store.Ent.User.GetX(ctx, adminU.ID))
+	afterPrune := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, adminU.ID))
 	if len(afterPrune.Groups) != 1 || afterPrune.Groups[0].ID != selGroupID || afterPrune.Groups[0].Selector == nil || afterPrune.Groups[0].Selector.ExitID != ex.ID {
 		t.Fatalf("selector group lost after prune: %+v", afterPrune.Groups)
 	}
@@ -128,7 +128,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	}
 
 	fUser := s.Store.Ent.User.GetX(ctx, follower.ID)
-	fPol := loadPolicy(fUser)
+	fPol := mustLoadPolicy(t, fUser)
 	var fSelID, fStaticID int
 	for _, g := range fPol.Groups {
 		if g.Selector != nil && g.Selector.ExitID == ex.ID {
@@ -150,7 +150,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		t.Fatalf("static group minimum for non-AllNodes follower = %d, want 2", got)
 	}
 	allUser := s.Store.Ent.User.GetX(ctx, allNodesFollower.ID)
-	allPol := loadPolicy(allUser)
+	allPol := mustLoadPolicy(t, allUser)
 	var aSelID, aStaticID int
 	for _, g := range allPol.Groups {
 		if g.Selector != nil && g.Selector.ExitID == ex.ID {
@@ -178,7 +178,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	if _, err := s.refreshGroupInheritance(ctx, selOnlyFollower.ID); err != nil {
 		t.Fatalf("refresh selOnlyFollower failed: %v", err)
 	}
-	soPol := loadPolicy(s.Store.Ent.User.GetX(ctx, selOnlyFollower.ID))
+	soPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, selOnlyFollower.ID))
 	if len(soPol.Groups) != 1 || soPol.Groups[0].Selector == nil || soPol.Groups[0].Selector.ExitID != ex.ID {
 		t.Fatalf("selOnlyFollower groups = %+v, want only selector group", soPol.Groups)
 	}
@@ -230,7 +230,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	if w := followerWrites.Load(); w != 0 {
 		t.Fatalf("selOnlyFollower ProxyPolicy updated %d times after admin add/delete node, want 0", w)
 	}
-	soAfter := loadPolicy(s.Store.Ent.User.GetX(ctx, selOnlyFollower.ID))
+	soAfter := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, selOnlyFollower.ID))
 	if len(soAfter.Groups) != 1 || soAfter.Groups[0].Selector == nil || soAfter.Groups[0].Selector.ExitID != ex.ID {
 		t.Fatalf("selOnlyFollower lost selector group: %+v", soAfter.Groups)
 	}

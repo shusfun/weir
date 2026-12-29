@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"time"
@@ -68,7 +69,8 @@ func parseExitShaperInput(req map[string]json.RawMessage, cur exitShaperFields, 
 			continue
 		}
 		if err := json.Unmarshal(raw, dst); err != nil {
-			return cur, fmt.Errorf("invalid_shaper_config: %s 必须是整数", key)
+			slog.Warn("parse exit shaper field failed", "field", key, "err", sanitizeReasonError(err))
+			return cur, wrapErrCause(fmt.Sprintf("invalid_shaper_config: %s 必须是整数", key), err)
 		}
 	}
 	return next, validateExitShaperFields(next, kind)
@@ -316,7 +318,10 @@ func (s *Server) ensureExitShaperQuota(ctx context.Context, e *ent.Exit, now tim
 				}
 			}
 		}
-		data := toMap(next)
+		data, encErr := toMap(next)
+		if encErr != nil {
+			return encErr
+		}
 		if row != nil {
 			err = s.Store.Ent.Resource.UpdateOneID(row.ID).SetData(data).Exec(ctx)
 		} else {
@@ -405,9 +410,12 @@ func saveExitShaperPorts(ctx context.Context, db *ent.Client, gid int, row *ent.
 		}
 		return db.Resource.DeleteOneID(row.ID).Exec(ctx)
 	}
-	data := toMap(struct {
+	data, encErr := toMap(struct {
 		Items map[string]int `json:"items"`
 	}{items})
+	if encErr != nil {
+		return encErr
+	}
 	if row != nil {
 		return db.Resource.UpdateOneID(row.ID).SetData(data).Exec(ctx)
 	}

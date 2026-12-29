@@ -8,12 +8,16 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-// AutoPoolEmptyReason 是自动池为空时写入兼容报告的原因；被排除的节点仍可在 PROXY 手选。
-const AutoPoolEmptyReason = "没有符合条件的高速 VPS，内置自动选择已停用，相关规则改为拒绝"
+// AutoPoolEmptyReason 是自动池为空时写入兼容报告的原因；指向自动选择的规则改走 PROXY，用户仍可手选。
+const AutoPoolEmptyReason = "没有可用的 VPS，自动选择已停用，相关规则改走 PROXY 手选"
+
+// AirportPoolEmptyReason 是机场池为空时写入兼容报告的原因；指向机场自动选择的规则改走 PROXY，用户仍可手选。
+const AirportPoolEmptyReason = "没有可用的机场节点，「机场 · 自动」已停用，相关规则改走 PROXY 手选"
 
 // Plan 让全部格式、匹配预览与结构化订阅使用同一份分组和规则。
 type Plan struct {
 	ExcludedNodes          []NodeExclusion
+	Warnings               []RuleImpact // 中心层判定的池子告警说明，原样并入兼容报告
 	Groups                 []contracts.ProxyGroup
 	InheritedGroupMinimums map[int]int // Minimum visible members for a group following the administrator.
 	HiddenLines            []string
@@ -26,15 +30,33 @@ type Plan struct {
 	UpdateSec              int
 	ClientUA               string // Raw client User-Agent for version compatibility warnings.
 	Custom                 []Rule
+	ProtectedHosts         []ProtectedHost // 中心主机与管理员登记的保护主机，渲染时置于全部用户规则之前。
+	CenterProbeURL         string          // 中心自身的健康检查地址（含端口），由中心层按 centerOrigin 填入
 }
 
 const CustomRuleSetSec = 300
 const CustomRuleSetName = "weir-custom"
 const CustomLabel = "自定义清单"
-const GroupAuto = "自动选择"
-const GroupProxy = "PROXY"
 const SingleProvider = "single"
 const AutoProvider = "auto"
+const AirportAutoProvider = "airport-auto"
+
+// AirportAutoRef 是「机场 · 自动」隐藏策略组的引用 ID 与规则目标标识（与 AirportAutoProvider 同值但语义不同）。
+const AirportAutoRef = "airport-auto"
+
+// IsAirportRef 判断引用是否为外部机场节点（订阅源或手动节点）。
+func IsAirportRef(ref string) bool {
+	return strings.HasPrefix(ref, "source:") || strings.HasPrefix(ref, "manual:")
+}
+
+// IsSelectableMemberRef 判断引用是否可作为自建分组成员（自有节点、链式代理或机场节点）。
+func IsSelectableMemberRef(ref string) bool {
+	return strings.HasPrefix(ref, "node:") || strings.HasPrefix(ref, "chain:") || IsAirportRef(ref)
+}
+
+func isAirportItem(it Item) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(it.Type)), "external:") || IsAirportRef(it.Ref)
+}
 
 // SubscriptionProbeURL requires an authenticated HTTPS response from the probe target.
 const SubscriptionProbeURL = "https://www.gstatic.com/generate_204"
@@ -111,13 +133,15 @@ type layoutRule struct {
 }
 
 type layout struct {
-	Groups []group
-	Rules  []layoutRule
-	Final  string
+	Groups         []group
+	Rules          []layoutRule
+	Final          string
+	ProtectedHosts []ProtectedHost
+	Warnings       []RuleImpact
 }
 
 func (p *Plan) reserved(used map[string]bool) {
-	for _, name := range []string{GroupProxy, GroupAuto, "DIRECT", "REJECT", "direct", "block", "proxy", "reject"} {
+	for _, name := range reservedGroupNames {
 		used[name] = true
 	}
 	for _, g := range p.Groups {
@@ -129,7 +153,10 @@ func (p *Plan) reserved(used map[string]bool) {
 }
 
 func (p *Plan) automaticGroupNames(nodes []string) map[int]string {
-	used := map[string]bool{GroupProxy: true, GroupAuto: true, "DIRECT": true, "REJECT": true}
+	used := make(map[string]bool, len(reservedPolicyNames)+len(nodes)+len(p.Groups))
+	for _, name := range reservedPolicyNames {
+		used[name] = true
+	}
 	for _, name := range nodes {
 		used[name] = true
 	}
@@ -159,6 +186,7 @@ func (p *Plan) layout(names []string, items []Item) layout {
 	refs := map[string]string{}
 	edgeByRef := map[string]bool{}
 	var auto, autoRefs []string
+	var airport, airportRefs []string
 	var autoHasEdge bool
 	for i, item := range items {
 		isEdge := item.isEdge()
@@ -167,6 +195,11 @@ func (p *Plan) layout(names []string, items []Item) layout {
 			if isEdge {
 				edgeByRef[item.Ref] = true
 			}
+		}
+		if isAirportItem(item) {
+			airport = append(airport, names[i])
+			airportRefs = append(airportRefs, item.Ref)
+			continue
 		}
 		if item.Direct && item.Auto {
 			auto = append(auto, names[i])
@@ -180,7 +213,7 @@ func (p *Plan) layout(names []string, items []Item) layout {
 	automaticNames := p.automaticGroupNames(names)
 	grouped := map[string]bool{}
 	groupNames := map[string]string{}
-	usedGroupNames := map[string]bool{GroupProxy: true, GroupAuto: true, "DIRECT": true, "REJECT": true, "direct": true, "block": true, "proxy": true, "reject": true}
+	usedGroupNames := ReservedGroupSet(nil)
 	for _, name := range automaticNames {
 		usedGroupNames[name] = true
 	}
@@ -188,7 +221,7 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		members, memberRefs := []string{}, []string{}
 		seen := map[string]bool{}
 		for _, ref := range g.Members {
-			if name, ok := refs[ref]; ok && (strings.HasPrefix(ref, "node:") || strings.HasPrefix(ref, "chain:")) && !seen[ref] {
+			if name, ok := refs[ref]; ok && IsSelectableMemberRef(ref) && !seen[ref] {
 				members, memberRefs = append(members, name), append(memberRefs, ref)
 				seen[ref] = true
 			}
@@ -223,17 +256,24 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		}
 		custom = append(custom, selection)
 	}
-	policy := func(target string) string {
+	out := layout{Final: GroupProxy, ProtectedHosts: p.ProtectedHosts}
+	policy := func(r Rule) string {
+		target := r.Target
 		switch target {
 		case "direct":
-			return "DIRECT"
+			return GroupDirect
 		case "reject":
-			return "REJECT"
+			return GroupReject
 		case "auto":
 			if len(auto) > 0 {
 				return GroupAuto
 			}
-			return "REJECT"
+			return GroupProxy
+		case AirportAutoRef:
+			if len(airport) > 0 {
+				return GroupAirportAuto
+			}
+			return GroupProxy
 		case "", "proxy":
 			return GroupProxy
 		default:
@@ -241,12 +281,22 @@ func (p *Plan) layout(names []string, items []Item) layout {
 				if name, ok := groupNames[target]; ok {
 					return name
 				}
-				return "REJECT"
+				return GroupReject
 			}
+			if IsAirportRef(target) {
+				if name, ok := refs[target]; ok {
+					return name
+				}
+				return GroupReject
+			}
+			out.Warnings = append(out.Warnings, RuleImpact{
+				ID:     r.ID,
+				Name:   ruleRuleName(r),
+				Reason: fmt.Sprintf("规则目标 %q 未识别，已回退到 %s", target, GroupProxy),
+			})
 			return GroupProxy
 		}
 	}
-	out := layout{Final: GroupProxy}
 	root := group{Ref: "proxy", Name: GroupProxy, Kind: "select", Provider: SingleProvider, Root: true, Members: []string{}, MemberRefs: []string{}}
 	if len(auto) > 0 {
 		out.Groups = append(out.Groups, group{Ref: "auto", Name: GroupAuto, Kind: "url-test", Hidden: true, HasEdge: autoHasEdge, Members: auto, MemberRefs: autoRefs, Provider: AutoProvider, TestURL: p.testURL(), IntervalSec: contracts.DefaultGroupIntervalSeconds, ToleranceMS: 50})
@@ -254,6 +304,10 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		if autoHasEdge {
 			root.HasEdge = true
 		}
+	}
+	if len(airport) > 0 {
+		out.Groups = append(out.Groups, group{Ref: AirportAutoRef, Name: GroupAirportAuto, Kind: "url-test", Hidden: true, Members: airport, MemberRefs: airportRefs, Provider: AirportAutoProvider, TestURL: p.testURL(), IntervalSec: contracts.DefaultGroupIntervalSeconds, ToleranceMS: 50})
+		root.Members, root.MemberRefs = append(root.Members, GroupAirportAuto), append(root.MemberRefs, AirportAutoRef)
 	}
 	out.Groups = append(out.Groups, custom...)
 	out.Groups = append(out.Groups, automatic...)
@@ -272,15 +326,20 @@ func (p *Plan) layout(names []string, items []Item) layout {
 		}
 	}
 	out.Groups = append([]group{root}, out.Groups...)
+	// 仅在存在保护主机时附加系统保护组；不加入 root.Members，避免 PROXY -> 中心直达 -> PROXY 成环。
+	if pg, ok := centerDirectGroup(p.ProtectedHosts, p.interval(), p.CenterProbeURL); ok {
+		out.Groups = append(out.Groups, pg)
+	}
+	out.Rules = append(out.Rules, protectedLayoutRules(p.ProtectedHosts)...)
 	for _, r := range p.Custom {
 		if len(r.Values) > 0 {
-			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r.Target), Label: CustomLabel, Bypass: r.Bypass})
+			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r), Label: CustomLabel, Bypass: r.Bypass})
 		}
 	}
-	out.Rules = append(out.Rules, layoutRule{Kind: "ip_cidr", Values: privateCIDRs, Policy: "DIRECT", Label: "局域网与本机"})
+	out.Rules = append(out.Rules, layoutRule{Kind: "ip_cidr", Values: privateCIDRs, Policy: GroupDirect, Label: "局域网与本机"})
 	for _, r := range p.Rules {
 		if len(r.Values) > 0 {
-			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r.Target), Label: r.Label, Bypass: r.Bypass})
+			out.Rules = append(out.Rules, layoutRule{ID: r.ID, Kind: r.Kind, Values: r.Values, Policy: policy(r), Label: r.Label, Bypass: r.Bypass})
 		}
 	}
 	return out

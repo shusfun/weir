@@ -55,7 +55,7 @@ import { exitErrorFields } from "./chain-exit";
 import type { PendingExit } from "./pending-exits";
 import { useCerts } from "./cert-manager";
 import { useCloudflareSettings } from "./cloudflare-settings";
-import { useEdgePools } from "../pages/edge-pools";
+import { useEdgePools } from "../hooks/edge-pools";
 
 type NodeWithEdgeFields = NodeItem & {
   edge_mode?: EdgeMode;

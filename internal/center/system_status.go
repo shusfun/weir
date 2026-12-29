@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -116,13 +117,15 @@ func (s *Server) systemStatus(c *gin.Context) {
 			item.State = "revoked"
 		} else if g.LastSeenAt != nil {
 			item.State = "offline"
-			if freshObservation(*g.LastSeenAt, now, 90*time.Second) {
+			if freshObservation(*g.LastSeenAt, now, gateOnlineTTL) {
 				item.State = "online"
 			}
 		}
 		var host contracts.HostSample
-		if data, err := json.Marshal(g.Host); err == nil {
-			_ = json.Unmarshal(data, &host)
+		if data, err := json.Marshal(g.Host); err != nil { // json-err-tolerated: leave optional host snapshot unset when host sample cannot decode
+			slog.ErrorContext(ctx, "system status host marshal failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
+		} else if err := json.Unmarshal(data, &host); err != nil { // json-err-tolerated: leave optional host snapshot unset when host sample cannot decode
+			slog.ErrorContext(ctx, "system status host decode failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
 		}
 		if item.State == "online" {
 			item.Host = snapshotHost(&host, now)

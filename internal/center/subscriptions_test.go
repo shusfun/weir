@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -94,99 +93,6 @@ func TestSubscriptionSourcesProfilesGrantsAndShare(t *testing.T) {
 		if !strings.Contains(srPreviewOut, want) {
 			t.Fatalf("shadowrocket preview missing %q: output_error=%v out=%.200s", want, preSR["output_error"], srPreviewOut)
 		}
-	}
-
-	// 分配给用户：用户在个人中心看到独立地址；撤销后立即失效。
-	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "carol@example.test", "password": "Passw0rd"}, 200)
-	uid := int(u["id"].(float64))
-	mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/grants", pid), map[string]any{"user_ids": []int{uid}}, 200)
-	carol := login(t, s, "carol@example.test", "Passw0rd")
-	groups := mustJSON(t, carol, "GET", "/api/v1/me/groups", nil, 200)["items"].([]any)
-	if len(groups) != 1 {
-		t.Fatalf("groups = %v", groups)
-	}
-	gurl := groups[0].(map[string]any)["url"].(string)
-	path := gurl[strings.Index(gurl, "/sub/g/"):]
-	for ua, want := range map[string]string{"clash.meta/1.19": "proxy-groups:", "sing-box/1.12": `"outbounds"`, "Shadowrocket/2.2.50": "", "v2rayN/7": ""} {
-		w := carol.do("GET", path, nil, map[string]string{"User-Agent": ua})
-		if w.Code != 200 || !strings.Contains(w.Body.String(), want) || w.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("%s: %d cc=%q %.200s", ua, w.Code, w.Header().Get("Cache-Control"), w.Body.String())
-		}
-		if ua == "Shadowrocket/2.2.50" {
-			body := w.Body.String()
-			if strings.Contains(body, "[Proxy Group]") {
-				t.Fatalf("shadowrocket group link without target must not return managed .conf:\n%.300s", body)
-			}
-			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(body))
-			if err != nil || !strings.Contains(string(decoded), "://") {
-				t.Fatalf("shadowrocket group link base64 invalid: err=%v body=%q", err, string(decoded))
-			}
-
-			confResp := carol.do("GET", path+"?target=shadowrocket", nil, map[string]string{"User-Agent": ua})
-			if confResp.Code != 200 || !strings.Contains(confResp.Body.String(), "[Proxy Group]") || confResp.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("shadowrocket explicit conf: %d cc=%q %.200s", confResp.Code, confResp.Header().Get("Cache-Control"), confResp.Body.String())
-			}
-			confBody := confResp.Body.String()
-			idx := strings.Index(confBody, "policy-path=")
-			if idx < 0 {
-				t.Fatalf("shadowrocket group conf missing policy-path:\n%s", confBody)
-			}
-			rest := confBody[idx+len("policy-path="):]
-			if cut := strings.IndexAny(rest, ",\r\n"); cut >= 0 {
-				rest = rest[:cut]
-			}
-			parsedURL, err := url.Parse(strings.TrimSpace(rest))
-			if err != nil {
-				t.Fatalf("invalid shadowrocket policy-path %q: %v", rest, err)
-			}
-			gResp := carol.do("GET", parsedURL.RequestURI(), nil, map[string]string{"User-Agent": ua})
-			if gResp.Code != 200 || gResp.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("shadowrocket policy-path fetch = %d cc=%q body=%s", gResp.Code, gResp.Header().Get("Cache-Control"), gResp.Body.String())
-			}
-			gDecoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(gResp.Body.String()))
-			if err != nil || !strings.Contains(string(gDecoded), "://") {
-				t.Fatalf("shadowrocket policy-path base64 invalid: err=%v body=%q", err, string(gDecoded))
-			}
-			miss := carol.do("GET", path+"?target=base64&group=nonexistent-group", nil, map[string]string{"User-Agent": ua})
-			if miss.Code != 404 || miss.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("missing group expected 404 no-store, got %d cc=%q", miss.Code, miss.Header().Get("Cache-Control"))
-			}
-		}
-	}
-	mustJSON(t, carol, "GET", "/api/v1/admin/subscriptions/profiles", nil, 403)
-	mustJSON(t, admin, "PATCH", fmt.Sprintf("/api/v1/admin/users/%d", uid), map[string]any{"enabled": false}, 200)
-	if w := admin.do("GET", path, nil, nil); w.Code != 403 {
-		t.Fatalf("disabled user's group link = %d", w.Code)
-	}
-	mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/grants", pid), map[string]any{"user_ids": []int{}}, 200)
-	if w := admin.do("GET", path, nil, nil); w.Code != 404 {
-		t.Fatalf("revoked grant = %d", w.Code)
-	}
-
-	// 匿名分享：令牌只显示一次、库里存摘要；撤下后拒绝。
-	sh := mustJSON(t, admin, "POST", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/share", pid), map[string]any{"days": 7}, 200)
-	spath := sh["url"].(string)[strings.Index(sh["url"].(string), "/sub/g/"):]
-	if w := admin.do("GET", spath, nil, map[string]string{"User-Agent": "clash.meta"}); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("share = %d cc=%q", w.Code, w.Header().Get("Cache-Control"))
-	}
-	if w := admin.do("GET", spath, nil, map[string]string{"User-Agent": "Shadowrocket/2.2.50"}); w.Code != 200 || strings.Contains(w.Body.String(), "[Proxy Group]") || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("shadowrocket share without target = %d cc=%q %.200s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
-	} else {
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(w.Body.String()))
-		if err != nil || !strings.Contains(string(decoded), "://") {
-			t.Fatalf("shadowrocket share base64 invalid: err=%v body=%q", err, string(decoded))
-		}
-	}
-	if w := admin.do("GET", spath+"?target=shadowrocket", nil, map[string]string{"User-Agent": "Shadowrocket/2.2.50"}); w.Code != 200 || !strings.Contains(w.Body.String(), "[Proxy Group]") || !strings.Contains(w.Body.String(), "policy-path=") || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("shadowrocket share explicit conf = %d cc=%q %.200s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
-	}
-	stored, _ := s.Store.Ent.SubProfile.Get(t.Context(), pid)
-	if strings.HasSuffix(spath, stored.ShareToken) {
-		t.Fatal("share token must be stored as a digest")
-	}
-	mustJSON(t, admin, "DELETE", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/share", pid), nil, 204)
-	if w := admin.do("GET", spath, nil, nil); w.Code != 404 {
-		t.Fatalf("unshared = %d", w.Code)
 	}
 
 	// 删除源后订阅组的引用同步移除。

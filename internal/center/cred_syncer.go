@@ -71,6 +71,9 @@ func (s *Server) RequestCredSync(ctx context.Context) (uint64, error) {
 	if !started {
 		err := s.SyncAll(ctx)
 		q.finish(seq, nil, err)
+		if err == nil {
+			s.kickClientSweep()
+		}
 		s.notifyConsole("sync", "")
 		return seq, err
 	}
@@ -163,6 +166,9 @@ func (s *Server) runCredSync(ctx context.Context) {
 		s.state.RUnlock()
 		finish(err)
 		q.finish(seq, traces, err)
+		if err == nil {
+			s.kickClientSweep()
+		}
 		s.notifyConsole("sync", "")
 		if err != nil {
 			slog.Warn("cred sync", "seq", seq, "trace", round, "err", redact(err.Error()))
@@ -190,7 +196,7 @@ func (s *Server) credSyncRoutes(auth, admin *gin.RouterGroup) {
 				failInternal(c, 503, "query_failed", seenErr)
 				return
 			}
-			online := seenAt != nil && now.Sub(*seenAt) < 90*time.Second
+			online := seenAt != nil && now.Sub(*seenAt) < gateOnlineTTL
 			if online {
 				status.GatesPending++
 			} else {

@@ -100,7 +100,10 @@ func saveConfig(path string, c Config, group string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(c, "", "  ")
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
 	tmp := path + ".new"
 	if err := os.WriteFile(tmp, b, 0600); err != nil {
 		return err
@@ -163,7 +166,10 @@ func Pair(ctx context.Context, p Paths, center, token, name, caFile string, repl
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(contracts.PairRequest{Name: name, PublicKey: base64.StdEncoding.EncodeToString(pub), Token: token})
+	body, err := json.Marshal(contracts.PairRequest{Name: name, PublicKey: base64.StdEncoding.EncodeToString(pub), Token: token})
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", center+"/api/v1/agent/pair", strings.NewReader(string(body)))
 	if err != nil {
 		return err
@@ -184,7 +190,11 @@ func Pair(ctx context.Context, p Paths, center, token, name, caFile string, repl
 		var problem struct {
 			Error struct{ Code string } `json:"error"`
 		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&problem)
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&problem)
+		if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
+			log.Printf("operation=gate.pair_error.decode outcome=failed status=%d reason=%q", resp.StatusCode, decodeErr.Error())
+			return fmt.Errorf("pair rejected: %w decode_failed=%w request=%q trace=%q", statusError{code: resp.StatusCode}, decodeErr, resp.Header.Get("X-Request-Id"), resp.Header.Get("X-Trace-Id"))
+		}
 		code := problem.Error.Code
 		// Only fixed error codes are safe to echo into the installer log, never raw response text.
 		if len(code) > 80 || strings.IndexFunc(code, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') }) >= 0 {

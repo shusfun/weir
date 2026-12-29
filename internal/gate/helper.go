@@ -48,12 +48,15 @@ type ApplyRequest struct {
 	// Args 是各内核的运行与自检参数（来自驱动；辅助程序再校验一遍）。
 	Args map[string]kernelconf.KernelArgs `json:"args,omitempty"`
 	// HotUsers 表示该内核的驱动声明了用户热更新。ForceRestart 表示撤权后还要重启一次。
-	HotUsers     map[string]bool            `json:"hot_users,omitempty"`
-	ForceRestart map[string]bool            `json:"force_restart,omitempty"`
-	TraceID      string                     `json:"trace_id,omitempty"`
-	Firewall     *contracts.FirewallPlan    `json:"firewall,omitempty"`
-	BrowserTest  *contracts.BrowserTestPlan `json:"browser_test,omitempty"`
-	EdgeFront    *contracts.EdgeFrontConfig `json:"edge_front,omitempty"`
+	HotUsers     map[string]bool                         `json:"hot_users,omitempty"`
+	ForceRestart map[string]bool                         `json:"force_restart,omitempty"`
+	Revision     int64                                   `json:"revision,omitempty"`
+	Observers    map[string]contracts.ConnectionObserver `json:"observers,omitempty"`
+	RevokedUsers map[string][]string                     `json:"revoked_users,omitempty"`
+	TraceID      string                                  `json:"trace_id,omitempty"`
+	Firewall     *contracts.FirewallPlan                 `json:"firewall,omitempty"`
+	BrowserTest  *contracts.BrowserTestPlan              `json:"browser_test,omitempty"`
+	EdgeFront    *contracts.EdgeFrontConfig              `json:"edge_front,omitempty"`
 	// ExitShapers 非空时由降权子进程在回环端口上做建连准入；与内核同批应用、同批回滚。
 	ExitShapers []contracts.ExitShaperSpec `json:"exit_shapers,omitempty"`
 }
@@ -128,12 +131,18 @@ type Helper struct {
 	// 内核启停事件。读不到 PID 或断连数时字段省略，页面显示未知。
 	eventsMu sync.Mutex
 	events   []contracts.KernelEvent
+	// sing-box 热更新能力探测缓存，按当前进程 PID 失效。
+	sbHotMu   sync.Mutex
+	sbHotPID  int
+	sbHotOK   bool
+	sbHotWhy  string
+	sbHotHTTP *http.Client
 }
 
 func NewHelper(p Paths) *Helper {
 	h := &Helper{P: p, ProcRoot: "/proc", Sup: NewSupervisor(p)}
 	h.Sup.onLife = func(name, kind string, pid *int) {
-		h.noteKernel(name, kind, "", kind, pid, nil)
+		h.noteKernel(name, kind, 0, "", kind, pid, nil)
 	}
 	return h
 }
@@ -174,7 +183,13 @@ func (h *Helper) Boot() {
 				h.stopManagedKernels()
 				return
 			}
-			if ports := h.savedAuxiliaryHealth(name); len(ports) > 0 && !h.healthyPorts(name, ports) {
+			ports, err := h.savedAuxiliaryHealth(name)
+			if err != nil {
+				log.Printf("auxiliary kernel boot health unknown: %s: %v", name, err)
+				h.stopManagedKernels()
+				return
+			}
+			if len(ports) > 0 && !h.healthyPorts(name, ports) {
 				log.Printf("auxiliary kernel boot health failed: %s", name)
 				h.stopManagedKernels()
 				return
@@ -274,12 +289,6 @@ func (w *helperResponse) Write(body []byte) (int, error) {
 	return w.ResponseWriter.Write(body)
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
 func known(name string) bool { return name == "xray" || name == "sing-box" || name == "mihomo" }
 
 func installable(name string) bool {
@@ -299,8 +308,7 @@ func (h *Helper) hostRepair(w http.ResponseWriter, r *http.Request) {
 		Key   string `json:"key"`
 		Value string `json:"value"`
 	}
-	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req) != nil {
-		writeJSON(w, 400, ApplyResult{Error: "invalid repair"})
+	if !decodeJSONLimit(w, r, 4096, "gate.helper.host_repair.decode", &req, "invalid repair") {
 		return
 	}
 	prev, err := h.repairHost(r.Context(), req.Key, req.Value)
@@ -313,8 +321,7 @@ func (h *Helper) hostRepair(w http.ResponseWriter, r *http.Request) {
 
 func (h *Helper) hostOptimize(w http.ResponseWriter, r *http.Request) {
 	var req contracts.HostOptimizeTask
-	if json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req) != nil {
-		writeJSON(w, 400, ApplyResult{Error: "invalid optimize request"})
+	if !decodeJSONLimit(w, r, 16384, "gate.helper.host_optimize.decode", &req, "invalid optimize request") {
 		return
 	}
 	writeJSON(w, 200, h.optimizeHost(r.Context(), req))
@@ -502,35 +509,9 @@ func (h *Helper) stopManagedKernels() {
 	}
 }
 
-func (h *Helper) savedAuxiliaryHealth(name string) []int {
-	body, _ := os.ReadFile(h.Sup.config(name))
-	var doc map[string]any
-	if json.Unmarshal(body, &doc) != nil {
-		return nil
-	}
-	var ports []int
-	key, portKey := "inbounds", "listen_port"
-	if name == "mihomo" {
-		key, portKey = "listeners", "port"
-	}
-	items, _ := doc[key].([]any)
-	for _, raw := range items {
-		in, _ := raw.(map[string]any)
-		tag, _ := in["tag"].(string)
-		if name != "mihomo" && !strings.HasPrefix(tag, "weir-bridge-") {
-			continue
-		}
-		if p, ok := in[portKey].(float64); ok && p > 0 {
-			ports = append(ports, int(p))
-		}
-	}
-	return ports
-}
-
 func (h *Helper) apply(w http.ResponseWriter, r *http.Request) {
 	var req ApplyRequest
-	if json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&req) != nil {
-		writeJSON(w, 400, ApplyResult{Error: "invalid apply request"})
+	if !decodeJSONLimit(w, r, 32<<20, "gate.helper.apply.decode", &req, "invalid apply request") {
 		return
 	}
 	res := h.Apply(r.Context(), req)
@@ -697,30 +678,27 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 			continue
 		}
 		touched[name] = true
-		if readErr == nil && old == want && running && req.HotUsers[name] && name == "xray" {
-			added, removed, only := userDelta(existing, body)
-			if only && (len(added) > 0 || len(removed) > 0) {
-				if err := h.applyUserDelta(ctx, name, req.StatsPorts[name], added, removed); err != nil {
-					res.Reason = name + " 热更新失败，改为重启：" + err.Error()
-				} else if err = writeAtomic(cur, body); err != nil {
-					return ApplyResult{Error: err.Error()}
-				} else {
-					pid := runningPID(h.Sup, name)
-					h.noteKernel(name, "hot_users", req.TraceID, "hot_users", pid, nil)
-					res.Mode = contracts.ApplyHotUsers
-					res.PID = h.Sup.Running()
-					res.Disconnects[name] = nil
-					if req.ForceRestart[name] {
-						oldPID := runningPID(h.Sup, name)
-						h.noteKernel(name, "stop", req.TraceID, "force_disconnect", oldPID, nil)
-						if err = h.Sup.Start(name); err != nil || !h.requestHealthy(name, req) {
-							return ApplyResult{Error: name + " 撤权后重启失败：" + errString(err), Mode: contracts.ApplyRestart, Reason: "force_disconnect", Events: h.peekKernelEvents()}
-						}
-						h.noteKernel(name, "start", req.TraceID, "force_disconnect", runningPID(h.Sup, name), nil)
-						res.Mode = contracts.ApplyRestart
-						res.Reason = "force_disconnect"
-						res.PID = h.Sup.Running()
+		if readErr == nil && old == want && running && req.HotUsers[name] {
+			switch name {
+			case "xray":
+				handled, err := h.tryXrayHotUsers(ctx, req, cur, existing, body, &res)
+				if err != nil {
+					var restartErr *xrayForceRestartError
+					if errors.As(err, &restartErr) {
+						return ApplyResult{Error: restartErr.msg, Mode: contracts.ApplyRestart, Reason: "force_disconnect", Events: h.peekKernelEvents()}
 					}
+					return ApplyResult{Error: err.Error(), Events: h.peekKernelEvents()}
+				}
+				if handled {
+					continue
+				}
+			case "sing-box":
+				handled, err := h.trySingboxHotUsers(ctx, req, cur, existing, body, &res)
+				if err != nil {
+					// 用户表已在内核里换掉、只是配置文件没写成：带上已记的 hot_users_* 事件，中心才能看到实际发生了什么。
+					return ApplyResult{Error: err.Error(), Events: h.peekKernelEvents()}
+				}
+				if handled {
 					continue
 				}
 			}
@@ -751,7 +729,7 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 		}
 		oldPID := runningPID(h.Sup, name)
 		if oldPID != nil {
-			h.noteKernel(name, "stop", req.TraceID, "restart", oldPID, nil)
+			h.noteKernel(name, "stop", req.Revision, req.TraceID, "restart", oldPID, nil)
 		}
 		res.Mode = contracts.ApplyRestart
 		if res.Reason == "" {
@@ -771,7 +749,7 @@ func (h *Helper) Apply(ctx context.Context, req ApplyRequest) (result ApplyResul
 			// 同样按端口冲突交给中心换一个，不在原端口上一直重试。
 			return ApplyResult{Error: msg, ConflictPort: boundPort(logs, req.Ports), Events: h.peekKernelEvents()}
 		}
-		h.noteKernel(name, "start", req.TraceID, "restart", runningPID(h.Sup, name), nil)
+		h.noteKernel(name, "start", req.Revision, req.TraceID, "restart", runningPID(h.Sup, name), nil)
 	}
 	edgeFrontTouched = true
 	if err := h.applyEdgeFront(req.EdgeFront); err != nil {
@@ -844,7 +822,14 @@ func (h *Helper) cert(w http.ResponseWriter, r *http.Request) {
 		Cert string `json:"cert_pem"`
 		Key  string `json:"key_pem"`
 	}
-	if err != nil || id <= 0 || json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body) != nil || !strings.Contains(body.Cert, "BEGIN CERTIFICATE") || !strings.Contains(body.Key, "PRIVATE KEY") {
+	if err != nil || id <= 0 {
+		writeJSON(w, 400, ApplyResult{Error: "invalid certificate"})
+		return
+	}
+	if !decodeJSONLimit(w, r, 1<<20, "gate.helper.cert.decode", &body, "invalid certificate") {
+		return
+	}
+	if !strings.Contains(body.Cert, "BEGIN CERTIFICATE") || !strings.Contains(body.Key, "PRIVATE KEY") {
 		writeJSON(w, 400, ApplyResult{Error: "invalid certificate"})
 		return
 	}

@@ -30,7 +30,7 @@ import (
 //   - Rows whose `key` already contains `:` (`probe:*` or `<exitID>:<nodeID>` without top-level legacy `entry_id`) are skipped on repeated runs.
 //
 // Rollback / Downgrade:
-//   - Schema/version rollback is blocked by `schemaVersion` guard; pre-upgrade snapshots remain recoverable via backup prior to applying migrations.
+//   - Schema/version rollback is blocked by `SchemaVersion` guard; pre-upgrade snapshots remain recoverable via backup prior to applying migrations.
 //
 // Impact:
 //   - Runs once inside startup migration transaction; zero downtime for existing credentials or active node listeners.
@@ -64,11 +64,16 @@ type uotMigrationRaw struct {
 	Entries          []uotMigrationEntry `json:"entries,omitempty"`
 }
 
-func uotMigrationMap(v any) map[string]any {
-	b, _ := json.Marshal(v)
+func uotMigrationMap(v any) (map[string]any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("marshal uot migration payload: %w", err)
+	}
 	out := map[string]any{}
-	_ = json.Unmarshal(b, &out)
-	return out
+	if err = json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("unmarshal uot migration payload: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Store) migrateUoTEndpoints(ctx context.Context) error {
@@ -196,7 +201,11 @@ func (s *Store) migrateUoTEndpoints(ctx context.Context) error {
 			}
 			if !found {
 				target.Entries = append(target.Entries, newEntry)
-				if err = tx.Resource.UpdateOneID(existing.ID).SetData(uotMigrationMap(target)).Exec(ctx); err != nil {
+				targetData, mapErr := uotMigrationMap(target)
+				if mapErr != nil {
+					return mapErr
+				}
+				if err = tx.Resource.UpdateOneID(existing.ID).SetData(targetData).Exec(ctx); err != nil {
 					return err
 				}
 			}
@@ -213,7 +222,11 @@ func (s *Store) migrateUoTEndpoints(ctx context.Context) error {
 			ServerKey: d.ServerKey,
 			Entries:   []uotMigrationEntry{newEntry},
 		}
-		if err = tx.Resource.UpdateOneID(row.ID).SetKey(formalKey).SetOwnerID(d.GateID).SetData(uotMigrationMap(newPayload)).Exec(ctx); err != nil {
+		newData, mapErr := uotMigrationMap(newPayload)
+		if mapErr != nil {
+			return mapErr
+		}
+		if err = tx.Resource.UpdateOneID(row.ID).SetKey(formalKey).SetOwnerID(d.GateID).SetData(newData).Exec(ctx); err != nil {
 			return err
 		}
 	}

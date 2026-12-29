@@ -228,7 +228,7 @@ func (s *Server) recordPathProbe(ctx context.Context, n *ent.Node, candidateCode
 		return err
 	}
 	seen, err := s.effectiveGateSeenAt(ctx, g)
-	if err != nil || g.Status != gate.StatusActive || seen == nil || time.Since(*seen) >= 90*time.Second {
+	if err != nil || g.Status != gate.StatusActive || seen == nil || time.Since(*seen) >= gateOnlineTTL {
 		return err
 	}
 	var streak struct {
@@ -241,8 +241,12 @@ func (s *Server) recordPathProbe(ctx context.Context, n *ent.Node, candidateCode
 		if err != nil {
 			return err
 		}
-		if ok && json.Unmarshal([]byte(raw), &streak) == nil && !r.At.After(streak.At) {
-			return nil
+		if ok {
+			if err := json.Unmarshal([]byte(raw), &streak); err != nil { // json-err-tolerated: reset corrupt external failure streak cache so fresh failures are tracked
+				slog.WarnContext(ctx, "decode external failure streak failed", "key", key, "err", sanitizeReasonError(err))
+			} else if !r.At.After(streak.At) {
+				return nil
+			}
 		}
 		if streak.Binding != binding || r.At.Sub(streak.At) > rateWindow {
 			streak.Count = 0
@@ -341,7 +345,7 @@ func (s *Server) evaluatePathRates(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		online[g.ID] = seen != nil && now.Sub(*seen) < 90*time.Second
+		online[g.ID] = seen != nil && now.Sub(*seen) < gateOnlineTTL
 	}
 	groups := map[string][]pathObservationTarget{}
 	stats := map[pathObservationTarget][2]float64{}
@@ -423,7 +427,11 @@ func (s *Server) enqueueObservationStatus(ctx context.Context, input observation
 		if count >= 1000 {
 			return errors.New("observation queue capacity reached")
 		}
-		if _, err = s.Store.Ent.Resource.Create().SetKind(observationPendingKind).SetKey(key).SetData(toMap(r)).Save(ctx); err != nil {
+		recData, encErr := toMap(r)
+		if encErr != nil {
+			return encErr
+		}
+		if _, err = s.Store.Ent.Resource.Create().SetKind(observationPendingKind).SetKey(key).SetData(recData).Save(ctx); err != nil {
 			return err
 		}
 		created = true
@@ -547,10 +555,14 @@ func (s *Server) quarantineObservation(ctx context.Context, row *ent.Resource, r
 		return err
 	}
 	defer tx.Rollback()
+	recData, encErr := toMap(r)
+	if encErr != nil {
+		return encErr
+	}
 	n, err := tx.Resource.Update().
 		Where(resource.IDEQ(row.ID), resource.KindEQ(observationPendingKind)).
 		SetKind(observationKind).
-		SetData(toMap(r)).
+		SetData(recData).
 		Save(ctx)
 	if err != nil {
 		return err
@@ -666,12 +678,16 @@ func (s *Server) finishObservation(ctx context.Context, id int, r observationRec
 			return err
 		}
 		defer tx.Rollback()
+		recData, encErr := toMap(r)
+		if encErr != nil {
+			return encErr
+		}
 		if id == 0 {
-			if _, err = tx.Resource.Create().SetKind(observationKind).SetKey(r.ID).SetData(toMap(r)).Save(ctx); err != nil {
+			if _, err = tx.Resource.Create().SetKind(observationKind).SetKey(r.ID).SetData(recData).Save(ctx); err != nil {
 				return err
 			}
 		} else {
-			n, err := tx.Resource.Update().Where(resource.IDEQ(id), resource.KindEQ(observationPendingKind)).SetKind(observationKind).SetData(toMap(r)).Save(ctx)
+			n, err := tx.Resource.Update().Where(resource.IDEQ(id), resource.KindEQ(observationPendingKind)).SetKind(observationKind).SetData(recData).Save(ctx)
 			if err != nil {
 				return err
 			}
@@ -692,10 +708,14 @@ func (s *Server) finishObservation(ctx context.Context, id int, r observationRec
 		}
 		day.Counts[r.Verdict.Outcome]++
 		day.UpdatedAt = r.FinishedAt
+		dayData, encErr := toMap(day)
+		if encErr != nil {
+			return encErr
+		}
 		if previous == nil {
-			_, err = tx.Resource.Create().SetKind(observationDailyKind).SetKey(key).SetData(toMap(day)).Save(ctx)
+			_, err = tx.Resource.Create().SetKind(observationDailyKind).SetKey(key).SetData(dayData).Save(ctx)
 		} else {
-			err = tx.Resource.UpdateOne(previous).SetData(toMap(day)).Exec(ctx)
+			err = tx.Resource.UpdateOne(previous).SetData(dayData).Exec(ctx)
 		}
 		if err != nil {
 			return err
@@ -778,7 +798,11 @@ func (s *Server) recordSecurityObservation(ctx context.Context, event *SecurityE
 		}
 		r.ExternalData.Conclusion = diagnostic.Text(event.Analysis)
 		if row != nil {
-			return row.Update().SetData(toMap(r)).Exec(ctx)
+			recData, encErr := toMap(r)
+			if encErr != nil {
+				return encErr
+			}
+			return row.Update().SetData(recData).Exec(ctx)
 		}
 		r.FinishedAt = time.Now().UTC()
 		zone, err := time.LoadLocation(r.Timezone)
@@ -886,7 +910,11 @@ func (s *Server) saveObservationAnalysis(ctx context.Context, id int, r *observa
 		return err
 	}
 	defer tx.Rollback()
-	if err = tx.Resource.UpdateOneID(id).SetData(toMap(r)).Exec(ctx); err != nil {
+	recData, encErr := toMap(r)
+	if encErr != nil {
+		return encErr
+	}
+	if err = tx.Resource.UpdateOneID(id).SetData(recData).Exec(ctx); err != nil {
 		return err
 	}
 	if _, err = tx.Audit.Create().SetAction("observation.dispatch").SetTarget(r.ID).SetResult(r.DSHStatus).SetDetail(map[string]any{"trace_id": r.TraceID, "point": r.Point, "profile_version": r.ProfileVersion, "code": r.DSHCode}).Save(ctx); err != nil {

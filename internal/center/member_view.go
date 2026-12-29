@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
 const memberEntryGateLabel = "入口节点"
@@ -387,10 +388,10 @@ func (s *Server) actorIsAdmin(c *gin.Context) bool {
 	}
 	if acc, ok := c.Get("account"); ok {
 		if u, ok := acc.(*ent.User); ok && u != nil {
-			return u.Role == "admin"
+			return u.Role == user.RoleAdmin
 		}
 	}
-	return c.GetString("role") == "admin"
+	return c.GetString("role") == string(user.RoleAdmin)
 }
 
 // memberSubscriptionNodeDisplayName 生成普通用户订阅输出里的节点显示名：

@@ -71,6 +71,7 @@ jobs:
       - run: git diff --exit-code -- apps/console/src/lib/contracts/public.gen.ts
       - run: pnpm check
       - run: pnpm test:console
+      - run: pnpm test:ui
 
   shell:
     if: github.repository == 'shusfun/weir'

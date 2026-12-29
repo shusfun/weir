@@ -226,7 +226,17 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 			failInternal(c, 503, "probe_queue_unavailable", err)
 			return
 		}
-		if !exists || json.Unmarshal([]byte(raw), &pending) != nil || pending.Binding == binding {
+		if !exists {
+			s.nodeProbes.Unlock()
+			c.JSON(202, gin.H{"job": current})
+			return
+		}
+		if err := json.Unmarshal([]byte(raw), &pending); err != nil {
+			s.nodeProbes.Unlock()
+			failInternal(c, 503, "probe_queue_unavailable", fmt.Errorf("解析待执行节点探测任务失败: %w", err))
+			return
+		}
+		if pending.Binding == binding {
 			s.nodeProbes.Unlock()
 			c.JSON(202, gin.H{"job": current})
 			return
@@ -247,7 +257,12 @@ func (s *Server) startDeployedNodeTest(c *gin.Context) {
 		ht = newHTTPTrace(request)
 	}
 	queued := pendingNodeProbe{NodeID: id, Actor: actor, Binding: binding, Trace: ht, Deployed: true, ExecutionGateID: execution.GateID}
-	queuedJSON, _ := json.Marshal(queued)
+	queuedJSON, err := json.Marshal(queued)
+	if err != nil {
+		s.nodeProbes.Unlock()
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err := s.Store.KV.Set(c.Request.Context(), pendingNodeProbePrefix+itoa(id), string(queuedJSON), 0); err != nil {
 		s.nodeProbes.Unlock()
 		failInternal(c, 503, "probe_queue_unavailable", err)
@@ -395,7 +410,7 @@ func (s *Server) prepareNodeProbeClient(ctx context.Context, n *ent.Node, g *ent
 	if n == nil || g == nil {
 		return out, errors.New("节点或 VPS 不可用")
 	}
-	if !n.Enabled || g.Status != "active" || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
+	if !n.Enabled || g.Status != gate.StatusActive || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > gateOnlineTTL {
 		return out, errors.New("节点已停用或 VPS 离线／已撤销")
 	}
 	if g.FailedRevision >= g.ConfigRevision && g.FailedRevision > 0 {
@@ -522,7 +537,7 @@ func (s *Server) runDeployedNodeTestNow(ctx context.Context, id, actor int, job 
 	if candCode == "" && executorID == 0 && colocated(g) {
 		r.Location = "colocated"
 	}
-	if !n.Enabled || g.Status != "active" || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
+	if !n.Enabled || g.Status != gate.StatusActive || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > gateOnlineTTL {
 		return r, errors.New("节点已停用或 VPS 离线／已撤销")
 	}
 	if candCode == "" && executorID == 0 && colocated(g) {
@@ -792,9 +807,17 @@ func (r nodeViewReader) loadNodeTest(n *ent.Node) *nodeTestResult {
 	if job, ok := r.server.nodeTestJob(n.ID); ok && job.Status == jobRunning {
 		return &nodeTestResult{Status: "running", Why: job.Step, At: job.Started, JobID: job.ID, TraceID: job.Trace, TCP: nodeprobe.Check{Status: "unknown"}, UDP: nodeprobe.Check{Status: "unknown"}, External: "unknown"}
 	}
-	raw, ok := r.readKV(nodeTestKey(n.ID))
+	raw, ok, err := r.readKV(nodeTestKey(n.ID))
+	if err != nil {
+		slog.ErrorContext(r.ctx, "loadNodeTest kv read failed", "node_id", n.ID, "err", sanitizeReasonError(err))
+		return nil
+	}
+	if !ok {
+		return nil
+	}
 	var stored storedNodeTest
-	if !ok || json.Unmarshal([]byte(raw), &stored) != nil {
+	if err = json.Unmarshal([]byte(raw), &stored); err != nil { // json-err-tolerated: treat corrupt cached node test result as absent
+		slog.ErrorContext(r.ctx, "loadNodeTest decode failed", "node_id", n.ID, "err", sanitizeReasonError(err))
 		return nil
 	}
 	result := stored.Result
@@ -821,7 +844,7 @@ func (r nodeViewReader) loadNodeTest(n *ent.Node) *nodeTestResult {
 }
 
 func (r nodeViewReader) nodeTestFingerprint(n *ent.Node, g *ent.Gate) (string, error) {
-	if !n.Enabled || g.Status != "active" {
+	if !n.Enabled || g.Status != gate.StatusActive {
 		return "", errors.New("节点已停用或 VPS 已撤销")
 	}
 	return r.probeFingerprint(n, g)
@@ -843,7 +866,11 @@ func (r nodeViewReader) loadCandidateNodeTest(n *ent.Node, c *ent.EdgeCandidate)
 	if c == nil {
 		return nil
 	}
-	raw, ok := r.readKV(nodeEdgeTestKey(n.ID, c.Code))
+	raw, ok, err := r.readKV(nodeEdgeTestKey(n.ID, c.Code))
+	if err != nil {
+		slog.ErrorContext(r.ctx, "loadCandidateNodeTest kv read failed", "node_id", n.ID, "candidate", c.Code, "err", sanitizeReasonError(err))
+		return nil
+	}
 	if !ok {
 		return nil
 	}
@@ -866,7 +893,14 @@ func (r nodeViewReader) candidateTestBase(n *ent.Node) string {
 // candidateNodeTestFrom 解出 KV 里存的候选实测，绑定与当前节点、候选不一致（配置已变）时丢弃。
 func candidateNodeTestFrom(n *ent.Node, c *ent.EdgeCandidate, base, raw string) *nodeTestResult {
 	var stored storedNodeTest
-	if base == "" || raw == "" || json.Unmarshal([]byte(raw), &stored) != nil || stored.Binding != edgeTestBinding(n, c, base) {
+	if base == "" || raw == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil { // json-err-tolerated: treat corrupt cached candidate test result as absent
+		slog.Error("candidateNodeTestFrom decode failed", "node_id", n.ID, "candidate", c.Code, "err", sanitizeReasonError(err))
+		return nil
+	}
+	if stored.Binding != edgeTestBinding(n, c, base) {
 		return nil
 	}
 	_, _, stored.Result.ProbeBps, _, _ = candidateProbeView(&stored.Result)

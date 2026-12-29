@@ -94,9 +94,9 @@ func TestNodesN1(t *testing.T) {
 	g1, g2 := nodesN1Gate(t, s, "entry"), nodesN1Gate(t, s, "receiver")
 	db := s.Store.Ent
 	now := time.Now().UTC().Truncate(time.Second)
-	p, ok := s.presetByID(ctx, "ss2022")
-	if !ok {
-		t.Fatal("missing fixture preset ss2022")
+	p, ok, pErr := s.findPresetByID(ctx, "ss2022")
+	if pErr != nil || !ok {
+		t.Fatalf("missing fixture preset ss2022: ok=%v err=%v", ok, pErr)
 	}
 	direct1, err := s.directExit(ctx, db, g1.ID)
 	if err != nil {
@@ -108,7 +108,11 @@ func TestNodesN1(t *testing.T) {
 	}
 	relay := db.Node.Create().SetGateID(g2.ID).SetName("relay").SetPreset("").SetKernel("sing-box").SetProtocol("shadowsocks").SetRole(node.RoleRelay).SetExitID(direct2.ID).SaveX(ctx)
 	viaNode := db.Exit.Create().SetKind(exit.KindNode).SetTag("uot").SetExitNodeID(relay.ID).SaveX(ctx)
-	viaSource := db.Exit.Create().SetKind(exit.KindSource).SetTag("upstream").SetSource(sourceSpec{SourceID: 1, Mode: "node", Match: "fixture"}.toMap()).SaveX(ctx)
+	viaSrcMap, err := sourceSpec{SourceID: 1, Mode: "node", Match: "fixture"}.toMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaSource := db.Exit.Create().SetKind(exit.KindSource).SetTag("upstream").SetSource(viaSrcMap).SaveX(ctx)
 	nodesN1SetKV(t, s, sourceCacheKey(1), []string{"fixture"})
 	nodesN1SetKV(t, s, sourceExitKey(exitOwner(viaSource.ID)), storedExit{Outbound: contracts.Outbound{Protocol: "http"}, Names: []string{"catalog"}, At: now})
 	for i, g := range []*ent.Gate{g1, g2} {
@@ -137,7 +141,7 @@ func TestNodesN1(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint := uotEndpoint{ExitID: viaNode.ID, NodeID: relay.ID, GateID: g2.ID, Port: 30000, ServerKey: key, Entries: []uotEntry{{EntryID: g1.ID, UserKey: key, StatsKey: "relay", Ready: true}}}
-	db.Resource.Create().SetKind(uotResourceKind).SetKey(uotFormalKey(viaNode.ID, relay.ID)).SetOwnerID(g2.ID).SetData(toMap(endpoint)).ExecX(ctx)
+	db.Resource.Create().SetKind(uotResourceKind).SetKey(uotFormalKey(viaNode.ID, relay.ID)).SetOwnerID(g2.ID).SetData(mustToMap(t, endpoint)).ExecX(ctx)
 	db.Route.Create().SetGateID(g2.ID).SetExitID(viaSource.ID).SetDomain("route.example.test").ExecX(ctx)
 	pool := db.EdgePool.Create().SetName("pool").SaveX(ctx)
 	c1 := db.EdgeCandidate.Create().SetPoolID(pool.ID).SetCode("000000e1").SetAddr("edge.example.test").SetLabel("entry").SetState(edgecandidate.StateActive).SaveX(ctx)
@@ -231,7 +235,9 @@ func TestNodesN1(t *testing.T) {
 	}
 }
 
-func TestNodesN1DistinctProfileExits(t *testing.T) {
+// 订阅组作出口已删除（D3）：出口来源只剩订阅源（source_id）与单个机场节点（ref）。偶数节点用手动节点 ref、奇数节点用订阅源，
+// 两种来源各自变化只让对应节点的观测失效，且列表查询数不随出口数增长。
+func TestNodesN1DistinctSourceExits(t *testing.T) {
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	db := s.Store.Ent
@@ -256,11 +262,15 @@ func TestNodesN1DistinctProfileExits(t *testing.T) {
 			source := db.SubSource.Create().SetName(name).SetURL("https://" + name + ".example.test/sub").SaveX(ctx)
 			src := toSource(source)
 			nodesN1SetKV(t, s, scopedSourceCacheKey(src, subgroup.SourceUserAgent(src, "clash-meta/2.5.0")), []string{"trojan://fixture@203.0.113.2:443#cached-" + name})
-			child := db.SubProfile.Create().SetName(name + "-child").SetNodeIds([]int{manual.ID}).SaveX(ctx)
-			profile := db.SubProfile.Create().SetName(name).SetMembers([]contracts.SubscriptionMember{
-				{Kind: "source", ID: source.ID}, {Kind: "profile", ID: child.ID},
-			}).SaveX(ctx)
-			e := db.Exit.Create().SetKind(exit.KindSource).SetTag(name).SetSource(sourceSpec{ProfileID: profile.ID, Mode: "filter", Match: ".*"}.toMap()).SaveX(ctx)
+			spec := sourceSpec{SourceID: source.ID, Mode: "filter", Match: ".*"}
+			if i%2 == 0 {
+				spec = sourceSpec{Ref: "manual:" + itoa(manual.ID), Mode: "node"}
+			}
+			specMap, err := spec.toMap()
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := db.Exit.Create().SetKind(exit.KindSource).SetTag(name).SetSource(specMap).SaveX(ctx)
 			n := db.Node.Create().SetGateID(g.ID).SetName(name).SetExitID(e.ID).SetKernel("sing-box").SetProtocol("shadowsocks").SetPort(21000 + i).SaveX(ctx)
 			fp, err := s.probeFingerprint(ctx, n, g)
 			if err != nil || fp == "" {
@@ -326,9 +336,12 @@ func TestReachSourceExitAfterCacheEviction(t *testing.T) {
 	db.Gate.UpdateOneID(n.GateID).SetPublicHost("203.0.113.10").ExecX(ctx)
 	g := db.Gate.GetX(ctx, n.GateID)
 	src := db.SubSource.Create().SetName("upstream").SetURL("https://upstream.example.test/sub").SaveX(ctx)
-	profile := db.SubProfile.Create().SetName("group").SetMembers([]contracts.SubscriptionMember{{Kind: "source", ID: src.ID}}).SaveX(ctx)
-	spec := ExitSpec{Kind: "source", ProfileID: profile.ID, Mode: "filter", Match: ".*"}
-	e := db.Exit.Create().SetKind(exit.KindSource).SetTag("upstream").SetSource(spec.source().toMap()).SaveX(ctx)
+	spec := ExitSpec{Kind: "source", SourceID: src.ID, Mode: "filter", Match: ".*"}
+	specMap, err := spec.source().toMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := db.Exit.Create().SetKind(exit.KindSource).SetTag("upstream").SetSource(specMap).SaveX(ctx)
 	n = db.Node.UpdateOne(n).SetExitID(e.ID).SaveX(ctx)
 	writeBinding := func(address string) {
 		t.Helper()

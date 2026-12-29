@@ -22,6 +22,8 @@ import {
   Segmented,
   SkeletonCards,
   StackedTags,
+  StatusLamp,
+  useConfirm,
   useToast,
   type FolderTraffic,
   type StackedTagItem,
@@ -44,7 +46,9 @@ import { GateDetail } from "../components/gate-detail";
 import { GateServerRoutes } from "../components/gate-server-routes";
 import { formatPlace } from "../components/gate-archives";
 import { freshHost } from "../components/resource-usage";
-import { api } from "../api";
+import { ApiError, api } from "../api";
+import { applyGateRestartWindowNow, formatRestartWindowMeta, formatRestartWindowStatus, type GateRestartWindow } from "../lib/restart-window";
+import { useRowAction } from "../lib/action";
 import { State } from "../components/feedback";
 import { InviteGate } from "../components/invite-gate";
 import { NodeWizard } from "../components/node-wizard";
@@ -66,8 +70,15 @@ import {
   type Gate,
   type NodeItem,
 } from "../lib/core";
+import {
+  formatCenterHost,
+  gateOriginStateMeta,
+  useGateOrigin,
+  type GateOriginGate,
+} from "../components/gate-origin";
 import { GateNodeTable } from "../components/gate-node-table";
-import { confidenceText, reopenDrafts, useDrafts, type Draft } from "../components/draft-confirm";
+import { confidenceText, reopenDrafts, useDrafts } from "../components/draft-confirm";
+import { unreadableDraftsText } from "../lib/drafts";
 import { healthBucketsByKey, useObjectHealth } from "../lib/objects";
 import {
   draftBannerProgress,
@@ -80,13 +91,10 @@ import {
   isGateOnline,
   splitFolderTags,
   summarizeGates,
-  type DraftImpactLike,
   type GateFilterKey,
 } from "../lib/lines-view";
 
-type DraftWithImpact = Draft & { impact?: DraftImpactLike | null };
-
-type GateWithRole = Gate & { role?: GateRole };
+type GateWithRole = Gate & { role?: GateRole; restart_window?: GateRestartWindow | null };
 
 const emptyNodes: NodeItem[] = [];
 
@@ -155,9 +163,19 @@ function formatPctValue(v: number | null | undefined): string {
 
 export function GatesPage() {
   const toast = useToast();
+  const confirm = useConfirm();
   const { masked } = usePrivacy();
   const isAdmin = useIsAdmin();
+  const restartWindowAction = useRowAction<number>({ invalidate: [["gates"]] });
   const advisorQuery = useScenarioAdvisor(isAdmin);
+  const gateOrigin = useGateOrigin(isAdmin);
+  const gateOriginMap = useMemo(() => {
+    const map = new Map<number, GateOriginGate>();
+    for (const item of gateOrigin.data?.gates ?? []) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [gateOrigin.data?.gates]);
   const gatesInterval = useLiveRefetch<GateWithRole[]>(
     (q) =>
       (q.state.data ?? []).some(
@@ -339,9 +357,12 @@ export function GatesPage() {
   const failed = activeGates
     .filter((g) => g.state === "failed")
     .map((g) => `VPS「${g.name}」应用失败：${maskSensitiveText(g.last_error, masked)}`);
-  const onlinePending = activeGates
-    .filter((g) => isGateOnline(g) && g.state === "pending")
-    .map((g) => `VPS「${g.name}」待生效`);
+  const onlinePendingGates = activeGates.filter((g) => isGateOnline(g) && g.state === "pending");
+  const onlinePending = onlinePendingGates.map((g) =>
+    g.restart_window ? `VPS「${g.name}」待低峰生效` : `VPS「${g.name}」待生效`,
+  );
+  const allPendingRestartWindow =
+    onlinePendingGates.length > 0 && onlinePendingGates.every((g) => Boolean(g.restart_window));
   const offline = activeGates.filter((g) => !isGateOnline(g)).map((g) => `VPS「${g.name}」离线`);
   const certIssues = activeGates
     .filter((g) => isGateCertWarning(g.host?.health))
@@ -357,7 +378,9 @@ export function GatesPage() {
     failed.length > 0
       ? (failed.length === 1 ? failed[0] : `${failed.length} 台 VPS 应用失败`)
       : onlinePending.length > 0
-        ? (onlinePending.length === 1 ? onlinePending[0] : `${onlinePending.length} 台在线 VPS 待生效`)
+        ? (onlinePending.length === 1
+            ? onlinePending[0]
+            : `${onlinePending.length} 台在线 VPS ${allPendingRestartWindow ? "待低峰生效" : "待生效"}`)
         : offline.length > 0
           ? (offline.length === 1 ? offline[0] : `${offline.length} 台 VPS 离线`)
           : certIssues.length > 0
@@ -459,11 +482,11 @@ export function GatesPage() {
       }
       actions={
         <>
-          {drafts.data && drafts.data.length > 0 && (
+          {drafts.data && drafts.data.drafts.length > 0 && (
             <Button variant="outline" onClick={reopenDrafts}>
               <Sparkles aria-hidden />
               <span>AI 草稿</span>
-              <Badge variant="soft" tone="info">{drafts.data.length}</Badge>
+              <Badge variant="soft" tone="info">{drafts.data.drafts.length}</Badge>
             </Button>
           )}
           {hasNormalGate && (
@@ -482,6 +505,34 @@ export function GatesPage() {
   const gateOf = (n: NodeItem) => listedGates.find((g) => g.id === n.gate_id);
   const normalizeGateForNode = (g: Gate | undefined) => (g ? { ...g, online: isGateOnline(g) } : g);
   const renewGate = renewGateId != null ? listedGates.find((g) => g.id === renewGateId) ?? null : null;
+  const applyRestartWindowNow = async (g: GateWithRole) => {
+    if (!isAdmin || !g.restart_window) return;
+    if (
+      !(await confirm({
+        title: `立即生效「${g.name}」？`,
+        description: "立即重启内核，这台 VPS 上所有连接会断开一次",
+        confirmText: "立即生效",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    await restartWindowAction.run(
+      g.id,
+      async () => {
+        try {
+          await applyGateRestartWindowNow(g.id);
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "restart_window_not_pending") {
+            void gates.refetch();
+          }
+          throw err;
+        }
+      },
+      "已请求立即生效",
+      { fail: "立即生效请求失败" },
+    );
+  };
 
   const dialogs = (
     <>
@@ -555,6 +606,8 @@ export function GatesPage() {
   }
 
   const usableNodes = nodes.data.filter((n) => isNodeUsable(n, normalizeGateForNode(gateOf(n)))).length;
+  const unreadableDrafts = drafts.data?.unreadableCount ?? 0;
+  const unreadableDraftsCaption = unreadableDrafts > 0 ? unreadableDraftsText(unreadableDrafts) : undefined;
   const metricActionClass =
     "weir-hit relative h-auto p-0 align-baseline font-[family-name:inherit] text-[length:inherit] font-[weight:inherit] leading-[inherit] tracking-[inherit] text-inherit tabular-nums hover:underline";
 
@@ -562,8 +615,8 @@ export function GatesPage() {
     <div className="stack" data-tour-online={onlineCount > 0} data-tour-has-nodes={nodes.data.length > 0}>
       {header}
       <MainlineBar current="gates" />
-      {drafts.data && drafts.data.length > 0 && (() => {
-        const topDraft = drafts.data[0] as DraftWithImpact;
+      {drafts.data && drafts.data.drafts.length > 0 && (() => {
+        const topDraft = drafts.data.drafts[0];
         const showLaya =
           (topDraft.origin !== "admin_chat" && topDraft.origin !== "console") ||
           topDraft.confidence != null;
@@ -573,7 +626,7 @@ export function GatesPage() {
             laya={showLaya}
             confidence={confidenceText(topDraft)}
             progress={draftBannerProgress(topDraft)}
-            more={drafts.data.length > 1 ? drafts.data.length - 1 : null}
+            more={drafts.data.drafts.length > 1 ? drafts.data.drafts.length - 1 : null}
             className="max-w-none"
             action={<Button onClick={() => reopenDrafts(topDraft.id)}>去确认</Button>}
           />
@@ -627,8 +680,9 @@ export function GatesPage() {
             { label: "24 小时内核启停", value: restarts24h },
             {
               label: "待确认草稿",
+              caption: unreadableDraftsCaption,
               value: drafts.data ? (
-                drafts.data.length > 0 ? (
+                drafts.data.drafts.length > 0 || unreadableDrafts > 0 ? (
                   <Button
                     type="button"
                     variant="link"
@@ -636,7 +690,7 @@ export function GatesPage() {
                     className={metricActionClass}
                     onClick={reopenDrafts}
                   >
-                    {drafts.data.length}
+                    {drafts.data.drafts.length}
                   </Button>
                 ) : (
                   0
@@ -709,7 +763,7 @@ export function GatesPage() {
                     { label: "需要注意", value: attention },
                     { label: "可用节点", value: `${usableNodes} / ${nodes.data.length}` },
                     { label: "24h 启停", value: restarts24h },
-                    { label: "待确认草稿", value: drafts.data ? drafts.data.length : null },
+                    { label: "待确认草稿", value: drafts.data ? drafts.data.drafts.length : null, caption: unreadableDraftsCaption },
                   ]}
                 />
                 <Segmented
@@ -776,7 +830,10 @@ export function GatesPage() {
                 const memPct = fresh?.mem_total && fresh.mem_used != null ? Math.round((fresh.mem_used / fresh.mem_total) * 100) : null;
                 const memDetail = fresh?.mem_total && fresh.mem_used != null ? `内存 ${compactGiB(fresh.mem_used)}/${compactGiB(fresh.mem_total)}` : "内存";
                 const diskPct = fresh?.disk_total && fresh.disk_used != null ? Math.round((fresh.disk_used / fresh.disk_total) * 100) : null;
-                const folderStatus = gateFolderStatus(g);
+                const rw = g.status === "active" && g.state === "pending" ? (g.restart_window ?? null) : null;
+                const folderStatus = rw
+                  ? { tone: "warn" as const, text: formatRestartWindowStatus(rw) }
+                  : gateFolderStatus(g);
                 const folderTraffic = buildFolderTraffic(g);
                 const layaBadge = scout ? null : gateLayaBadge(g, Boolean(laya.data?.enabled));
 
@@ -854,6 +911,19 @@ export function GatesPage() {
 
                 const hasProvider = Boolean(g.provider_name?.trim() || safeHttpUrl(g.provider_url));
                 const advisorAsset = isAdmin ? findAdvisorForGate(advisorQuery.data, g.id).asset : null;
+                const originInfo = isAdmin ? gateOriginMap.get(g.id) ?? null : null;
+                const originErrorText =
+                  isAdmin && gateOrigin.error
+                    ? maskSensitiveText(
+                        gateOrigin.error instanceof Error ? gateOrigin.error.message : String(gateOrigin.error),
+                        masked,
+                      )
+                    : "";
+                const originShowBadge =
+                  isAdmin && Boolean(originInfo && originInfo.state !== "connected" && originInfo.state !== "loopback");
+                const originBadge = originShowBadge
+                  ? gateOriginStateMeta(originInfo, { masked })
+                  : null;
                 const { urgent: urgentTags, meta: metaTags } = splitFolderTags(stackTags);
                 const priceText = formatMinorMoney(g.renewal_amount_minor, g.renewal_currency);
                 const cycleText = renewalCycleLabel(g.renewal_cycle);
@@ -912,6 +982,44 @@ export function GatesPage() {
                               label={`${g.name} 近 24 小时健康`}
                             />
                           </span>
+                          {rw && (
+                            <span className="text-[var(--weir-ink-3)]">{formatRestartWindowMeta(rw)}</span>
+                          )}
+                          {isAdmin && (
+                            <span className="flex min-w-0 flex-col gap-0.5">
+                              <span className="inline-flex min-w-0 flex-wrap items-center gap-[var(--weir-gap-5)]">
+                                <span className="shrink-0">连接地址</span>
+                                {originInfo ? (
+                                  <>
+                                    <span
+                                      className="min-w-0 truncate font-mono text-[var(--weir-ink-2)]"
+                                      title={masked || !originInfo.center_url ? undefined : originInfo.center_url}
+                                    >
+                                      {formatCenterHost(originInfo.center_url, masked)}
+                                    </span>
+                                    {originBadge && (
+                                      <Badge variant="status" tone={originBadge.tone} title={originBadge.title}>
+                                        <StatusLamp size="sm" tone={originBadge.lamp} />
+                                        {originBadge.label}
+                                      </Badge>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span
+                                    className="min-w-0 text-[var(--weir-ink-2)]"
+                                    title={originErrorText || undefined}
+                                  >
+                                    未知
+                                  </span>
+                                )}
+                              </span>
+                              {!originInfo && originErrorText && (
+                                <small className="block whitespace-normal break-words text-[var(--weir-bad-ink)] [overflow-wrap:anywhere]">
+                                  读取失败：{originErrorText}
+                                </small>
+                              )}
+                            </span>
+                          )}
                         </span>
                       }
                       metric={memPct}
@@ -936,6 +1044,27 @@ export function GatesPage() {
                   ),
                   content: (
                     <div className="stack">
+                      {rw && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] px-3 py-2 text-meta">
+                          <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <Badge variant="status" tone="warn">{formatRestartWindowStatus(rw)}</Badge>
+                            <span className="text-[var(--weir-ink-3)]">{formatRestartWindowMeta(rw)}</span>
+                          </div>
+                          {isAdmin && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={restartWindowAction.isBusy(g.id)}
+                              busy={restartWindowAction.isBusy(g.id)}
+                              busyText="正在应用…"
+                              onClick={() => void applyRestartWindowNow(g)}
+                            >
+                              立即生效
+                            </Button>
+                          )}
+                        </div>
+                      )}
                       {/* L2：展开摘要条 */}
                       <div className="grid gap-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3 text-meta sm:grid-cols-2 lg:grid-cols-4">
                         <div>

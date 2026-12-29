@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -42,15 +44,32 @@ type announcementDocument struct {
 func defaultAnnouncement() globalAnnouncement {
 	return globalAnnouncement{Type: "info", Dismissible: true}
 }
-func announcementRevision(a globalAnnouncement) string {
-	b, _ := json.Marshal(a)
-	return digest(string(b))
+
+var errEncodeFailed = errors.New("encode_failed")
+
+func announcementRevision(a globalAnnouncement) (string, error) {
+	return announcementRevisionWith(a, json.Marshal)
+}
+
+func announcementRevisionWith(a globalAnnouncement, marshal func(any) ([]byte, error)) (string, error) {
+	b, err := marshal(a)
+	if err != nil {
+		return "", fmt.Errorf("%w: 编码公告版本失败: %w", errEncodeFailed, err)
+	}
+	return digest(string(b)), nil
 }
 func decodeAnnouncement(raw []byte) (globalAnnouncement, error) {
 	var a globalAnnouncement
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if len(raw) > 24<<10 || d.Decode(&a) != nil || d.Decode(new(any)) != io.EOF || !utf8.ValidString(a.Title+a.Content) || !catalogText(a.Title, 200, false) || len(a.Content) > 8192 || !catalogChoice(a.Type, "info", "success", "warning", "error") || a.Enabled && (strings.TrimSpace(a.Content) == "" || !a.Authenticated && !a.Public) {
+	if len(raw) > 24<<10 {
+		return a, errors.New("invalid_announcement")
+	}
+	if err := d.Decode(&a); err != nil {
+		slog.Warn("decode announcement failed", "err", sanitizeReasonError(err))
+		return a, wrapErrCause("invalid_announcement", err)
+	}
+	if d.Decode(new(any)) != io.EOF || !utf8.ValidString(a.Title+a.Content) || !catalogText(a.Title, 200, false) || len(a.Content) > 8192 || !catalogChoice(a.Type, "info", "success", "warning", "error") || a.Enabled && (strings.TrimSpace(a.Content) == "" || !a.Authenticated && !a.Public) {
 		return a, errors.New("invalid_announcement")
 	}
 	for _, r := range a.Content {
@@ -83,8 +102,17 @@ func (s *Server) getAnnouncement(c *gin.Context) {
 		failInternal(c, 503, "announcement_unavailable", e)
 		return
 	}
+	if err := s.checkFault("announcementRevision"); err != nil {
+		failInternal(c, 500, "encode_failed", fmt.Errorf("%w: %w", errEncodeFailed, err))
+		return
+	}
+	rev, revErr := announcementRevision(a)
+	if revErr != nil {
+		failInternal(c, 500, "encode_failed", revErr)
+		return
+	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, announcementDocument{a, announcementRevision(a)})
+	c.JSON(200, announcementDocument{a, rev})
 }
 func (s *Server) announcementReadRoutes(auth *gin.RouterGroup) {
 	auth.POST("/announcements/read", s.markAnnouncementRead)
@@ -233,7 +261,12 @@ func (s *Server) putAnnouncement(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 	d := json.NewDecoder(c.Request.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF || len(req.Announcement) == 0 {
+	if err := d.Decode(&req); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode put announcement request failed", "err", sanitizeReasonError(err))
+		failure(c, 400, "invalid_announcement")
+		return
+	}
+	if d.Decode(new(any)) != io.EOF || len(req.Announcement) == 0 {
 		failure(c, 400, "invalid_announcement")
 		return
 	}
@@ -246,16 +279,28 @@ func (s *Server) putAnnouncement(c *gin.Context) {
 	e = s.updateResource(ctx, "settings", "global-announcement", func(cur map[string]any) (map[string]any, error) {
 		old := defaultAnnouncement()
 		if cur != nil {
-			raw, _ := json.Marshal(cur)
-			var err error
+			raw, err := json.Marshal(cur)
+			if err != nil {
+				return nil, err
+			}
 			if old, err = decodeAnnouncement(raw); err != nil {
 				return nil, err
 			}
 		}
-		if req.Revision != announcementRevision(old) {
+		if err := s.checkFault("announcementRevision"); err != nil {
+			return nil, fmt.Errorf("%w: %w", errEncodeFailed, err)
+		}
+		oldRev, revErr := announcementRevision(old)
+		if revErr != nil {
+			return nil, revErr
+		}
+		if req.Revision != oldRev {
 			return nil, errResourceConflict
 		}
-		raw, _ := json.Marshal(a)
+		raw, err := json.Marshal(a)
+		if err != nil {
+			return nil, err
+		}
 		var next map[string]any
 		return next, json.Unmarshal(raw, &next)
 	})
@@ -263,12 +308,21 @@ func (s *Server) putAnnouncement(c *gin.Context) {
 		failure(c, 409, "announcement_changed")
 		return
 	}
+	if errors.Is(e, errEncodeFailed) {
+		failInternal(c, 500, "encode_failed", e)
+		return
+	}
 	if e != nil {
 		failInternal(c, 503, "announcement_save_failed", e)
 		return
 	}
+	rev, revErr := announcementRevision(a)
+	if revErr != nil {
+		failInternal(c, 500, "encode_failed", revErr)
+		return
+	}
 	s.audit(c, "settings.announcement", "global-announcement", "ok")
-	c.JSON(200, announcementDocument{a, announcementRevision(a)})
+	c.JSON(200, announcementDocument{a, rev})
 }
 
 func (s *Server) previewNotice(c *gin.Context) {
@@ -279,7 +333,12 @@ func (s *Server) previewNotice(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	d := json.NewDecoder(c.Request.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF || len(req.Content) > 8192 {
+	if err := d.Decode(&req); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode preview notice request failed", "err", sanitizeReasonError(err))
+		failure(c, 400, "invalid_notice_markup")
+		return
+	}
+	if d.Decode(new(any)) != io.EOF || len(req.Content) > 8192 {
 		failure(c, 400, "invalid_notice_markup")
 		return
 	}

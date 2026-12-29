@@ -32,6 +32,8 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.POST("/center/local-gate/preview", s.previewLocalGate)
 	admin.POST("/center/local-gate/:id/confirm", s.confirmLocalGate)
 	admin.GET("/gates", s.listGates)
+	admin.GET("/gates/restart-window", s.getRestartWindowSettings)
+	admin.PUT("/gates/restart-window", s.putRestartWindowSettings)
 	admin.POST("/gates/invite", s.inviteGate)
 	admin.GET("/gates/pairing/:digest", s.pairingStatus)
 	admin.GET("/gates/:id", s.getGate)
@@ -44,6 +46,7 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.GET("/gates/:id/traffic", s.getGateTraffic)
 	admin.PUT("/gates/:id/traffic", s.putGateTraffic)
 	admin.POST("/gates/:id/update", s.updateGateRelease)
+	admin.POST("/gates/:id/restart-window/apply-now", s.applyNowRestartWindow)
 	admin.GET("/gates/:id/config", s.previewGateConfig)
 	admin.GET("/gates/:id/check-port", s.checkGatePort)
 	admin.GET("/gate-archives", s.listGateArchivesHandler)
@@ -520,10 +523,12 @@ func (s *Server) listGates(c *gin.Context) {
 		cf.Records = nil
 	}
 	settingsByGate, usageByGate, trafficErr := s.readGateTrafficBatch(ctx, items)
+	rwViews := s.restartWindowViews(ctx, items)
 	now := time.Now()
 	out := make([]gin.H, 0, len(items))
 	for _, g := range items {
 		view := s.gateView(g)
+		view["restart_window"] = rwViews[g.ID]
 		if owners, oErr := s.gatePortOwnersDB(ctx, s.Store.Ent, g); oErr == nil {
 			view["listening_ports"] = projectListeningPorts(g, owners)
 		}
@@ -553,6 +558,7 @@ func (s *Server) getGate(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	view := s.gateView(g)
+	view["restart_window"] = s.restartWindowViews(ctx, []*ent.Gate{g})[g.ID]
 	if owners, oErr := s.gatePortOwnersDB(ctx, s.Store.Ent, g); oErr == nil {
 		view["listening_ports"] = projectListeningPorts(g, owners)
 	}
@@ -675,7 +681,7 @@ func (s *Server) updateGate(c *gin.Context) {
 	configChanged := false
 	if rawRole, hasRole := req["role"]; hasRole && strings.TrimSpace(string(rawRole)) != "null" {
 		var nextRole string
-		if json.Unmarshal(rawRole, &nextRole) != nil || !contracts.ValidGateRole(strings.TrimSpace(nextRole)) ||
+		if err := json.Unmarshal(rawRole, &nextRole); err != nil || !contracts.ValidGateRole(strings.TrimSpace(nextRole)) ||
 			contracts.EffectiveGateRole(strings.TrimSpace(nextRole)) != contracts.EffectiveGateRole(string(g.Role)) {
 			failure(c, 409, "gate_role_immutable")
 			return
@@ -683,7 +689,7 @@ func (s *Server) updateGate(c *gin.Context) {
 	}
 	if rawName, hasName := req["name"]; hasName {
 		var name string
-		if json.Unmarshal(rawName, &name) != nil {
+		if err := json.Unmarshal(rawName, &name); err != nil {
 			failure(c, 400, "invalid_name")
 			return
 		}
@@ -693,7 +699,7 @@ func (s *Server) updateGate(c *gin.Context) {
 	}
 	if rawHost, hasHost := req["public_host"]; hasHost {
 		var host string
-		if json.Unmarshal(rawHost, &host) != nil {
+		if err := json.Unmarshal(rawHost, &host); err != nil {
 			failure(c, 400, "invalid_public_host")
 			return
 		}
@@ -711,7 +717,7 @@ func (s *Server) updateGate(c *gin.Context) {
 	}
 	if rawPins, hasPins := req["kernel_pins"]; hasPins && strings.TrimSpace(string(rawPins)) != "null" {
 		var reqPins map[string]string
-		if json.Unmarshal(rawPins, &reqPins) != nil {
+		if err := json.Unmarshal(rawPins, &reqPins); err != nil {
 			failure(c, 400, "invalid_kernel_pins")
 			return
 		}
@@ -749,7 +755,7 @@ func (s *Server) updateGate(c *gin.Context) {
 			upd.SetBillingNote("")
 		} else {
 			var noteInput string
-			if json.Unmarshal(rawNote, &noteInput) != nil {
+			if err := json.Unmarshal(rawNote, &noteInput); err != nil {
 				failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
 				return
 			}
@@ -783,6 +789,7 @@ func (s *Server) updateGate(c *gin.Context) {
 		return
 	}
 	if configChanged {
+		s.invalidateGateIPDirectory()
 		s.waiters.notify(g.ID)
 		_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))
 		s.notifyConsole("sync", "")
@@ -797,6 +804,7 @@ func (s *Server) updateGate(c *gin.Context) {
 		return
 	}
 	view := s.gateView(g)
+	view["restart_window"] = s.restartWindowViews(c.Request.Context(), []*ent.Gate{g})[g.ID]
 	if owners, oErr := s.gatePortOwnersDB(c.Request.Context(), s.Store.Ent, g); oErr == nil {
 		view["listening_ports"] = projectListeningPorts(g, owners)
 	}
@@ -820,15 +828,17 @@ func (s *Server) revokeGate(c *gin.Context) {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
-	if _, credErr := s.RequestCredSync(c.Request.Context()); credErr != nil {
-		s.tasks.note("revoke-cred-sync-"+itoa(g.ID), credErr)
-	}
+	s.invalidateGateIPDirectory()
+	_, credErr := s.RequestCredSync(c.Request.Context())
+	s.noteRevokeCredSync(g.ID, credErr)
 	s.waiters.notify(g.ID)
 	_ = s.Store.Notifications.Publish(c.Request.Context(), "gate:"+itoa(g.ID))
 	s.notifyConsole("gate", itoa(g.ID))
 	s.notifyConsole("sync", "")
 	s.audit(c, "gate.revoke", strconv.Itoa(g.ID), "ok")
-	c.JSON(200, s.gateView(g))
+	view := s.gateView(g)
+	view["restart_window"] = s.restartWindowViews(c.Request.Context(), []*ent.Gate{g})[g.ID]
+	c.JSON(200, view)
 }
 
 // previewGateConfig 返回将下发给该 Gate 的配置（排查用）；编译失败时给出原因。

@@ -871,7 +871,11 @@ func (s *Server) updateEdgeCandidate(c *gin.Context) {
 		Priority *int    `json:"priority"`
 		Source   *string `json:"source"`
 	}
-	rawBytes, _ := json.Marshal(raw)
+	rawBytes, err := json.Marshal(raw)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	var req patchReq
 	if err := json.Unmarshal(rawBytes, &req); err != nil {
 		failure(c, 400, "invalid_request")

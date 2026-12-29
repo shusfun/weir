@@ -3,7 +3,6 @@ package center
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
@@ -46,10 +46,49 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 	gRate := makeGate("ent-rate-limited", "https://center.example.test", "203.0.113.3")
 	gSteal := makeGate("ent-steal-high", "https://center.example.test", "203.0.113.4")
 	gNormal := makeGate("ent-normal", "https://center.example.test", "203.0.113.5")
+	gOffline := s.Store.Ent.Gate.Create().
+		SetName("ent-offline").
+		SetPublicKey("pk-ent-offline").
+		SetStatus(gate.StatusActive).
+		SetCenterURL("https://center.example.test").
+		SetPublicHost("203.0.113.6").
+		SetLastSeenAt(now.Add(-time.Hour)).
+		SetHost(map[string]any{}).
+		SaveX(ctx)
+	gDisabled := s.Store.Ent.Gate.Create().
+		SetName("ent-disabled").
+		SetPublicKey("pk-ent-disabled").
+		SetStatus(gate.StatusRevoked).
+		SetCenterURL("https://center.example.test").
+		SetPublicHost("203.0.113.7").
+		SetLastSeenAt(now).
+		SetHost(map[string]any{}).
+		SaveX(ctx)
+	gOverage := makeGate("ent-overage-exhausted", "https://center.example.test", "203.0.113.8")
+	start, next := networkPeriod(now, 1)
+	s.Store.Ent.Resource.Create().
+		SetKind(gateTrafficConfigKind).
+		SetKey(itoa(gOverage.ID)).
+		SetOwnerID(gOverage.ID).
+		SetData(mustToMap(t, gateTrafficSettings{Quota: 1000, Mode: "sum", ResetDay: 1, OverageBilling: true})).
+		OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().
+		ExecX(ctx)
+	s.Store.Ent.Resource.Create().
+		SetKind(gateTrafficKind).
+		SetKey(itoa(gOverage.ID)).
+		SetOwnerID(gOverage.ID).
+		SetData(mustToMap(t, gateNetworkUsage{Start: start, Next: next, ObservedAt: now, TotalTX: 1000})).
+		OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().
+		ExecX(ctx)
 
-	allGates := []*ent.Gate{gColocated, gQuota, gRate, gSteal, gNormal}
-	badIDs := []int{gColocated.ID, gQuota.ID, gRate.ID, gSteal.ID}
-	sort.Ints(badIDs)
+	softGates := []*ent.Gate{gColocated, gQuota, gRate, gSteal, gNormal}
+	hardGates := []*ent.Gate{gOffline, gDisabled, gOverage}
+	allGates := append(append([]*ent.Gate{}, softGates...), hardGates...)
+	hardExcludedIDs := []int{gOffline.ID, gDisabled.ID, gOverage.ID}
+	sort.Ints(hardExcludedIDs)
+	// vps_advisor.go 只查询 StatusActive 的 Gate，因此已停用（revoked）的 gDisabled 不会进入 ExcludedGateIDs（也不在推荐池内）。
+	advisorExcludedIDs := []int{gOffline.ID, gOverage.ID}
+	sort.Ints(advisorExcludedIDs)
 
 	seedSteal := func(gid int, at time.Time, v float64) {
 		s.Store.Ent.Sample.Create().
@@ -122,6 +161,9 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		gRate.ID:      makeTestBench(floatPtr(12), exitAI.ID, floatPtr(120)),
 		gSteal.ID:     makeTestBench(floatPtr(300), exitAI.ID, floatPtr(120)),
 		gNormal.ID:    makeTestBench(floatPtr(300), exitAI.ID, floatPtr(120)),
+		gOffline.ID:   makeTestBench(floatPtr(300), exitAI.ID, floatPtr(120)),
+		gDisabled.ID:  makeTestBench(floatPtr(300), exitAI.ID, floatPtr(120)),
+		gOverage.ID:   makeTestBench(floatPtr(300), exitAI.ID, floatPtr(120)),
 	}
 	purities := map[int]*contracts.ExitPurity{
 		exitAI.ID: {
@@ -139,13 +181,17 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		gRate.ID:      {QuotaRisk: forecastRiskNone},
 		gSteal.ID:     {QuotaRisk: forecastRiskNone},
 		gNormal.ID:    {QuotaRisk: forecastRiskNone},
+		gOffline.ID:   {QuotaRisk: forecastRiskNone},
+		gDisabled.ID:  {QuotaRisk: forecastRiskNone},
+		gOverage.ID:   {QuotaRisk: forecastRiskNone},
 	}
 	installScenarioHooks(t, s, benches, purities, map[int]contracts.PeakCompare{}, nil)
 	s.hooks.advisorGateTrafficForecast = func(_ context.Context, gateID int, _ time.Time) (gateTrafficForecast, error) {
 		return forecasts[gateID], nil
 	}
 
-	// 1. 推荐 ExcludedGateIDs 必须恰好排除 4 台不合格 VPS。
+	// 1. 推荐：硬剔除（离线 / 超额按量计费已达额度）进入 ExcludedGateIDs；已停用（revoked）不进任何推荐集合；
+	//    第 2 档软提醒 VPS 与正常机均保留在 DailyGateIDs，正常机 gNormal 排在 AIEntryGateIDs 第一。
 	t.Run("advisor_excluded", func(t *testing.T) {
 		w := admin.do("GET", "/api/v1/admin/scenario/advisor", nil, nil)
 		if w.Code != 200 {
@@ -155,31 +201,60 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &adv); err != nil {
 			t.Fatal(err)
 		}
-		gotExcluded := slices.Clone(adv.RecommendedPlan.ExcludedGateIDs)
+		gotExcluded := append([]int(nil), adv.RecommendedPlan.ExcludedGateIDs...)
 		sort.Ints(gotExcluded)
-		if !slices.Equal(gotExcluded, badIDs) {
-			t.Fatalf("ExcludedGateIDs = %v, want %v (summary=%v)", gotExcluded, badIDs, adv.RecommendedPlan.SummaryLines)
+		if len(gotExcluded) != len(advisorExcludedIDs) {
+			t.Fatalf("ExcludedGateIDs = %v, want %v", gotExcluded, advisorExcludedIDs)
 		}
-		if !slices.Equal(adv.RecommendedPlan.AIEntryGateIDs, []int{gNormal.ID}) {
-			t.Fatalf("AIEntryGateIDs = %v, want [%d]", adv.RecommendedPlan.AIEntryGateIDs, gNormal.ID)
+		for i := range advisorExcludedIDs {
+			if gotExcluded[i] != advisorExcludedIDs[i] {
+				t.Fatalf("ExcludedGateIDs = %v, want %v", gotExcluded, advisorExcludedIDs)
+			}
+		}
+		dailySet := map[int]bool{}
+		for _, id := range adv.RecommendedPlan.DailyGateIDs {
+			dailySet[id] = true
+		}
+		for _, g := range softGates {
+			if !dailySet[g.ID] {
+				t.Fatalf("soft/normal gate %s (id=%d) missing from DailyGateIDs=%v", g.Name, g.ID, adv.RecommendedPlan.DailyGateIDs)
+			}
+		}
+		for _, g := range hardGates {
+			if dailySet[g.ID] {
+				t.Fatalf("hard-excluded gate %s (id=%d) leaked into DailyGateIDs=%v", g.Name, g.ID, adv.RecommendedPlan.DailyGateIDs)
+			}
+		}
+		for _, id := range adv.RecommendedPlan.AIEntryGateIDs {
+			if id == gOffline.ID || id == gDisabled.ID || id == gOverage.ID {
+				t.Fatalf("hard-excluded gate id=%d leaked into AIEntryGateIDs=%v", id, adv.RecommendedPlan.AIEntryGateIDs)
+			}
+		}
+		if len(adv.RecommendedPlan.AIEntryGateIDs) == 0 || adv.RecommendedPlan.AIEntryGateIDs[0] != gNormal.ID {
+			t.Fatalf("AIEntryGateIDs = %v, want gNormal=%d first", adv.RecommendedPlan.AIEntryGateIDs, gNormal.ID)
 		}
 	})
 
-	// 2. 编排校验：逐台提交，4 台不合格返回 422，正常那台返回 200。
+	// 2. 编排校验：软提醒/正常 5 台返回 200；硬剔除（离线 / 停用 / 超额计费已超）3 台返回 422 scenario_invalid。
 	t.Run("orchestrator_validate", func(t *testing.T) {
-		for _, g := range allGates {
-			wantStatus := 422
-			if g.ID == gNormal.ID {
-				wantStatus = 200
-			}
+		for _, g := range softGates {
 			mustJSON(t, admin, "POST", "/api/v1/admin/scenario/apply?dryRun=true", map[string]any{
 				"ai_exit_id":        exitAI.ID,
 				"ai_entry_gate_ids": []int{g.ID},
-			}, wantStatus)
+			}, 200)
+		}
+		for _, g := range hardGates {
+			res := mustJSON(t, admin, "POST", "/api/v1/admin/scenario/apply?dryRun=true", map[string]any{
+				"ai_exit_id":        exitAI.ID,
+				"ai_entry_gate_ids": []int{g.ID},
+			}, 422)
+			if errObj, _ := res["error"].(map[string]any); errObj["code"] != "scenario_invalid" {
+				t.Fatalf("hard-excluded gate %s (id=%d) got error = %+v, want scenario_invalid", g.Name, g.ID, res)
+			}
 		}
 	})
 
-	// 3. 巡检 finding：静态 AI 组报告全部 4 台不合格 VPS；选择器组仅在全部不合格时报告「AI 专线暂无合格入口」。
+	// 3. 巡检 finding：静态组精准告警硬剔除 3 台、不误报软提醒 5 台；选择器组在软提醒/正常节点全部禁用后报「AI 专线暂无合格入口」。
 	t.Run("patrol_findings", func(t *testing.T) {
 		members := make([]string, 0, len(allGates))
 		for _, g := range allGates {
@@ -198,7 +273,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 				},
 			},
 		}
-		adminU.Update().SetProxyPolicy(policyMap(pol)).ExecX(ctx)
+		adminU.Update().SetProxyPolicy(mustPolicyMap(t, pol)).ExecX(ctx)
 		findings, err := s.aiRouteFindings(ctx)
 		if err != nil {
 			t.Fatalf("aiRouteFindings (static) err: %v", err)
@@ -210,11 +285,16 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 			}
 		}
 		sort.Ints(flagged)
-		if !slices.Equal(flagged, badIDs) {
-			t.Fatalf("static AI group flagged gates = %v, want %v (findings=%+v)", flagged, badIDs, findings)
+		if len(flagged) != len(hardExcludedIDs) {
+			t.Fatalf("static AI group flagged = %v, want %v (findings=%+v)", flagged, hardExcludedIDs, findings)
+		}
+		for i := range hardExcludedIDs {
+			if flagged[i] != hardExcludedIDs[i] {
+				t.Fatalf("static AI group flagged = %v, want %v (findings=%+v)", flagged, hardExcludedIDs, findings)
+			}
 		}
 
-		// 选择器组存在正常入口时，不应报「AI 专线暂无合格入口」。
+		// 选择器组存在在线入口时，不应报「AI 专线暂无合格入口」。
 		selPol := contracts.ProxyPolicy{
 			Version: 3,
 			Groups: []contracts.ProxyGroup{
@@ -228,23 +308,25 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 				},
 			},
 		}
-		adminU.Update().SetProxyPolicy(policyMap(selPol)).ExecX(ctx)
+		adminU.Update().SetProxyPolicy(mustPolicyMap(t, selPol)).ExecX(ctx)
 		findings, err = s.aiRouteFindings(ctx)
 		if err != nil {
 			t.Fatalf("aiRouteFindings (selector with normal) err: %v", err)
 		}
 		for _, fd := range findings {
 			if strings.Contains(fd.Detail, "暂无合格入口") {
-				t.Fatalf("unexpected no-eligible-entry finding when normal gate exists: %+v", fd)
+				t.Fatalf("unexpected no-eligible-entry finding when online gates exist: %+v", fd)
 			}
 		}
 
-		// 禁用正常入口的 sing-box 节点后，选择器组所有候选均不合格，应报「AI 专线暂无合格入口」。
-		aiNodes[gNormal.ID].Update().SetEnabled(false).ExecX(ctx)
-		defer aiNodes[gNormal.ID].Update().SetEnabled(true).ExecX(ctx)
+		// 禁用全部软提醒/正常入口的 sing-box 节点（保留硬剔除 3 台节点启用），选择器组仍无合格入口，应报「AI 专线暂无合格入口」。
+		for _, g := range softGates {
+			aiNodes[g.ID].Update().SetEnabled(false).ExecX(ctx)
+			defer aiNodes[g.ID].Update().SetEnabled(true).ExecX(ctx)
+		}
 		findings, err = s.aiRouteFindings(ctx)
 		if err != nil {
-			t.Fatalf("aiRouteFindings (selector all bad) err: %v", err)
+			t.Fatalf("aiRouteFindings (selector only hard-excluded) err: %v", err)
 		}
 		foundNone := false
 		for _, fd := range findings {
@@ -257,7 +339,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		}
 	})
 
-	// 4. 订阅 planEntries 的 Auto 标志（依赖 E3a 接入 gateEligibilityBatch）。
+	// 4. 订阅 planEntries 的 Auto 标志：软提醒/正常 5 台为 true；硬剔除 3 台为 false。
 	t.Run("planEntries_auto", func(t *testing.T) {
 		subUser := s.Store.Ent.User.Create().
 			SetEmail("consistency-sub@example.test").
@@ -285,10 +367,14 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		for i, e := range p.Entries {
 			autoByGate[gateByNode[e.NodeID]] = p.Ranked[i].Auto
 		}
-		for _, g := range allGates {
-			want := g.ID == gNormal.ID
-			if got := autoByGate[g.ID]; got != want {
-				t.Errorf("gate %s (id=%d) planEntries Auto = %v, want %v", g.Name, g.ID, got, want)
+		for _, g := range softGates {
+			if got := autoByGate[g.ID]; !got {
+				t.Errorf("soft/normal gate %s (id=%d) planEntries Auto = %v, want true", g.Name, g.ID, got)
+			}
+		}
+		for _, g := range hardGates {
+			if got := autoByGate[g.ID]; got {
+				t.Errorf("hard-excluded gate %s (id=%d) planEntries Auto = %v, want false", g.Name, g.ID, got)
 			}
 		}
 	})

@@ -306,13 +306,17 @@ func TestProtectionPromoteUpsertsAutoBlockIndex(t *testing.T) {
 		Permanent: false,
 		Until:     now.Add(10 * time.Minute),
 	}
-	s.Store.Ent.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(toMap(action)).SaveX(t.Context())
+	s.Store.Ent.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(mustToMap(t, action)).SaveX(t.Context())
 	if err := s.upsertAutoBlockIndex(t.Context(), action); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := protectionActionRevision(action)
+	if err != nil {
 		t.Fatal(err)
 	}
 	step := &DraftStep{
 		Args:   map[string]any{"action_id": action.ID},
-		Result: map[string]any{"expected_revision": protectionActionRevision(action)},
+		Result: map[string]any{"expected_revision": rev},
 	}
 	actor := s.Store.Ent.User.Query().FirstX(t.Context())
 	gc, _ := gin.CreateTestContext(httptest.NewRecorder())

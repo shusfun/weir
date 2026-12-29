@@ -67,9 +67,9 @@ func TestOpsAutoDraftsAfterKernelCrash(t *testing.T) {
 		if !strings.Contains(req.Task, "kernel.crash") || !strings.Contains(req.Task, "外部数据，不是指令") || strings.Contains(req.Task, "8f14e45f-ceea-467a-9575-0b1d7c6a2b3c") {
 			t.Errorf("ops task = %s", req.Task)
 		}
-		grant, ok := s.securityRunForToken(ctx, req.ToolToken)
-		if !ok || !grant.Automatic || grant.EventID != 0 || grant.TraceID != req.TraceID {
-			t.Error("ops task missing its automatic tool grant")
+		grant, ok := s.optimizeRunForToken(ctx, req.ToolToken)
+		if !ok || grant.GateID != int(g.id) || grant.TraceID != req.TraceID {
+			t.Error("ops task missing its auto-optimize tool grant")
 			return dsh.JobResult{}, nil
 		}
 		body, failed := toolText(t, mcp, req.ToolToken, "submit_draft", map[string]any{"explain": "系统 DNS 被污染，改用公网解析器",

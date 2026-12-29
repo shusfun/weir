@@ -56,7 +56,7 @@ func TestRelayChunksSurviveCenterReplacementAndFencePreviousConsumer(t *testing.
 		t.Fatal("duplicate bytes appended", err)
 	}
 	loaded.ConsumerUntil = time.Now().Add(-time.Minute)
-	if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(session.ID)).SetData(toMap(loaded)).Exec(t.Context()); err != nil {
+	if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(session.ID)).SetData(mustToMap(t, loaded)).Exec(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := s.openRelay(t.Context(), int(g.id), req)
@@ -186,7 +186,7 @@ func TestRelayChecksLeaseAfterRateWaitAndCleansExpiredSession(t *testing.T) {
 	}
 	current.CreatedAt = time.Now().Add(-3 * time.Hour)
 	current.ExpiresAt = current.CreatedAt.Add(relayTransferTimeout)
-	if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(session.ID)).SetData(toMap(current)).Exec(t.Context()); err != nil {
+	if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(session.ID)).SetData(mustToMap(t, current)).Exec(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.closeRelay(t.Context(), current.ID, int(g.id), current.ConsumerToken); err != nil {

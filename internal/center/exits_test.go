@@ -114,8 +114,11 @@ func TestNodeNeedsPublicHostAndShowsPorts(t *testing.T) {
 	_, admin, g := setupGate(t)
 	gid := itoa(int(g.id))
 	mustJSON(t, admin, "PATCH", "/api/v1/admin/gates/"+gid, map[string]any{"public_host": ""}, 200)
-	if w := admin.do("POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, nil); w.Code != 422 || !strings.Contains(w.Body.String(), "gate_no_public_host") {
-		t.Fatalf("no public host = %d %s", w.Code, w.Body.String())
+	// POST /api/v1/admin/nodes 超过 actionInline（默认 2s）会返回 202 后台任务；
+	// 复用 mustJSON 等待任务完成后再断言最终 422 与错误码，避免依赖 2s 同步窗口。
+	errBody := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 422)
+	if errObj, _ := errBody["error"].(map[string]any); errObj["code"] != "gate_no_public_host" {
+		t.Fatalf("no public host error = %+v", errBody)
 	}
 	mustJSON(t, admin, "PATCH", "/api/v1/admin/gates/"+gid, map[string]any{"public_host": "203.0.113.40"}, 200)
 	n := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "ss2022", "skip_probe": true}, 200)

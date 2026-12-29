@@ -13,6 +13,7 @@ export type ObjectType =
   | "node"
   | "user"
   | "link"
+  | "client_device"
   | "chain"
   | "driver"
   | "kernel"
@@ -44,6 +45,7 @@ export const objectLabels: Record<ObjectType, string> = {
   node: "节点",
   user: "用户",
   link: "订阅链接",
+  client_device: "客户端设备",
   chain: "链式线路",
   driver: "内核驱动",
   kernel: "内核版本",
@@ -80,6 +82,8 @@ export function objectHref(ref: ObjectRef, options?: { admin?: boolean }): strin
     switch (ref.type) {
       case "link":
         return `/links?${focus}`;
+      case "client_device":
+        return `/my/devices?device=${k}`;
       case "node":
         return `/my/nodes?${focus}`;
       case "exit":
@@ -136,6 +140,8 @@ export function objectHref(ref: ObjectRef, options?: { admin?: boolean }): strin
     case "link":
       // 订阅链接在「订阅链接」里：管理员按所属用户筛选后滚到这条
       return ref.owner ? `/links?user=${ref.owner}&${focus}` : `/links?${focus}`;
+    case "client_device":
+      return `/my/devices?device=${k}`;
     case "chain":
       return ref.owner ? `/users?user=${ref.owner}&detail_tab=chains&${focus}` : `/users?${ref.type}=${k}`;
     case "driver":
@@ -173,6 +179,7 @@ export function parseTarget(target: string): ObjectRef | null {
       "node",
       "user",
       "link",
+      "client_device",
       "chain",
       "source",
       "profile",

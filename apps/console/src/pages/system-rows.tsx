@@ -17,6 +17,8 @@ import { client as clientApi } from "../lib/client";
 import { date } from "../lib/models";
 import { systemSettingItems } from "../shell/navigation";
 import { usePublicLayersAdminSettings } from "../components/geo-globe/use-public-layers";
+import { useRestartWindowRowState } from "../components/restart-window-settings";
+import { useAutoOptimizeRowState } from "../components/auto-optimize-settings";
 
 type Open = (key: string) => void;
 // 行尾状态：plain 为灰字，warn / bad / ok 为状态标签；没有值时行尾不显示
@@ -282,6 +284,7 @@ export function AIRows({ open }: { open: Open }) {
   const notices = useQuery({ queryKey: ["notices"], queryFn: () => api("/admin/notices") as Promise<{ notices: { id: string }[] }> });
   const policy = useQuery({ queryKey: ["protection-policy"], queryFn: () => api("/admin/defense/policy") as Promise<{ policy?: { effective?: { enabled?: boolean } }; hourly_used?: number; hourly_limit?: number }> });
   const optimization = useAIOptimization(true);
+  const autoOptimizeState = useAutoOptimizeRowState();
   const usage = useAIUsage(30, true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -386,12 +389,14 @@ export function AIRows({ open }: { open: Open }) {
     <ValueRow setting="ai-optimization" detail="巡检间隔、单日上限、模型单价与预算（明细见运行观测 → AI 判断与费用）" state={optCostState} onOpen={() => open("ai-optimization")} />
     <ValueRow setting="ai-profile" state={null} onOpen={() => open("ai-profile")} />
     <ValueRow setting="protection" detail="临时收紧上限、保护网段与域名" state={guardrail} onOpen={() => open("protection")} />
+    <ValueRow setting="auto-optimize" state={autoOptimizeState} onOpen={() => open("auto-optimize")} />
   </>;
 }
 
 // 8. data：数据与运维
 export function DataRows({ open }: { open: Open }) {
   const publicLayers = usePublicLayersAdminSettings(true);
+  const restartWindowState = useRestartWindowRowState();
   const retention = useQuery({ queryKey: ["retention-policy"], queryFn: () => api("/admin/settings/retention") as Promise<{ policy?: { observation_days?: number } }> });
   const webdav = useQuery({
     queryKey: ["webdav"],
@@ -430,5 +435,6 @@ export function DataRows({ open }: { open: Open }) {
     <ValueRow setting="backup" state={backup} onOpen={() => open("backup")} />
     <ValueRow setting="api" state={read(tokens, (items) => items.length ? plain(`${items.length} 个`) : null)} onOpen={() => open("api")} />
     <ValueRow setting="worker-policy" detail="VPS 后台任务并发上限与正文带宽预算" state={budgetState} onOpen={() => open("worker-policy")} />
+    <ValueRow setting="restart-window" state={restartWindowState} onOpen={() => open("restart-window")} />
   </>;
 }

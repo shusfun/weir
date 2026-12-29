@@ -97,6 +97,7 @@ test("负向断言：场景与分组源码不含已退役旧分组名", () => {
     "src/components/scenario-apply-dialog.tsx",
     "src/components/scenario-advisor.tsx",
     "src/components/proxy-groups.tsx",
+    "src/components/proxy-group-dialog.tsx",
     "src/lib/scenario.ts",
   ];
   const forbidden = ["高速直连", "AI 极速"];

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -207,7 +208,11 @@ func centerError(resp *http.Response) error {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&e)
+	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&e)
+	if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
+		log.Printf("operation=gate.center_error.decode outcome=failed status=%d reason=%q", resp.StatusCode, decodeErr.Error())
+		return fmt.Errorf("center error response decode failed (%w): %w", statusError{code: resp.StatusCode}, decodeErr)
+	}
 	if resp.StatusCode == http.StatusForbidden && e.Error.Code == "gate_revoked" {
 		return errGateRevoked
 	}

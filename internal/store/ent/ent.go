@@ -19,7 +19,9 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
+	"github.com/shusfun/weir/internal/store/ent/clientdevice"
 	"github.com/shusfun/weir/internal/store/ent/clientgeominute"
+	"github.com/shusfun/weir/internal/store/ent/clientlinestat"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
@@ -53,11 +55,11 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/ruletemplate"
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
 	"github.com/shusfun/weir/internal/store/ent/subprofile"
 	"github.com/shusfun/weir/internal/store/ent/subpull"
 	"github.com/shusfun/weir/internal/store/ent/subscriptioncacheentry"
+	"github.com/shusfun/weir/internal/store/ent/subsnapshot"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/store/ent/workeractivity"
@@ -131,7 +133,9 @@ func checkColumn(t, c string) error {
 			budget.Table:                 budget.ValidColumn,
 			certificate.Table:            certificate.ValidColumn,
 			chain.Table:                  chain.ValidColumn,
+			clientdevice.Table:           clientdevice.ValidColumn,
 			clientgeominute.Table:        clientgeominute.ValidColumn,
+			clientlinestat.Table:         clientlinestat.ValidColumn,
 			credential.Table:             credential.ValidColumn,
 			edgebucketuser.Table:         edgebucketuser.ValidColumn,
 			edgecandidate.Table:          edgecandidate.ValidColumn,
@@ -165,10 +169,10 @@ func checkColumn(t, c string) error {
 			ruletemplate.Table:           ruletemplate.ValidColumn,
 			sample.Table:                 sample.ValidColumn,
 			setting.Table:                setting.ValidColumn,
-			subgrant.Table:               subgrant.ValidColumn,
 			subnode.Table:                subnode.ValidColumn,
 			subprofile.Table:             subprofile.ValidColumn,
 			subpull.Table:                subpull.ValidColumn,
+			subsnapshot.Table:            subsnapshot.ValidColumn,
 			subsource.Table:              subsource.ValidColumn,
 			subscriptioncacheentry.Table: subscriptioncacheentry.ValidColumn,
 			user.Table:                   user.ValidColumn,

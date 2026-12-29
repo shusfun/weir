@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -122,7 +123,8 @@ func (s *Server) importSubscriptionsLocked(ctx context.Context, raw []byte, cont
 	var st ImportStats
 	var b backupFile
 	if err := json.Unmarshal(raw, &b); err != nil {
-		return st, errors.New("not_a_backup")
+		slog.WarnContext(ctx, "decode backup file failed", "err", sanitizeReasonError(err))
+		return st, wrapErrCause("not_a_backup", err)
 	}
 	subs, profiles := b.Data.Subscriptions, b.Data.Profiles
 	if len(subs) == 0 && len(profiles) == 0 {
@@ -497,12 +499,19 @@ func (s *Server) webdavConfig(ctx context.Context) (WebdavConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	b, _ := json.Marshal(row.Value)
+	b, err := json.Marshal(row.Value)
+	if err != nil {
+		return cfg, err
+	}
 	return cfg, json.Unmarshal(b, &cfg)
 }
 
 func (s *Server) saveWebdav(ctx context.Context, cfg WebdavConfig) error {
-	return s.Store.Ent.Setting.Create().SetKey(webdavKey).SetValue(toMap(cfg)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
+	cfgMap, encErr := toMap(cfg)
+	if encErr != nil {
+		return encErr
+	}
+	return s.Store.Ent.Setting.Create().SetKey(webdavKey).SetValue(cfgMap).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
 }
 
 func webdavRevision(cfg WebdavConfig) string {

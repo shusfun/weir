@@ -39,6 +39,20 @@ type Heartbeat struct {
 	// ExitConnections 是 sing-box 链式出口的连接直方图（每个链式出口一条，零连接也列出），
 	// 随每次心跳上报、不计入摘要；为空表示这台 Gate 没有可观测的链式出口或本轮读不到，中心显示「未知」。
 	ExitConnections []ExitConnStat `json:"exit_connections,omitempty"`
+	// ActiveConnections 是各内核当前的活跃连接数（内核名 → 当前连接数）；
+	// 读不到时对应值为 nil，中心显示「未知」，不能写成 0；不计入心跳摘要。
+	ActiveConnections map[string]*int `json:"active_connections,omitempty"`
+	// CenterSwitch 是最近一次切换中心地址失败或回滚的状态，不计入心跳摘要；
+	// 切换失败或回滚后每次心跳都带，直到成功切换或目标变化。
+	CenterSwitch *CenterSwitchStatus `json:"center_switch,omitempty"`
+}
+
+// CenterSwitchStatus 是 Gate 切换中心地址失败或回滚时随心跳上报的状态。
+type CenterSwitchStatus struct {
+	Target     string    `json:"target"`
+	Error      string    `json:"error,omitempty"`
+	RolledBack bool      `json:"rolled_back,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // MaxExitConnStats 是一次心跳里出口连接直方图的条数上限。
@@ -107,14 +121,15 @@ type FirewallStatus struct {
 	Error          string   `json:"error,omitempty"`
 }
 
-// HeartbeatReply 是中心对心跳的回复。Center 为中心记录的公共地址；与 Gate 当前连接的不同时，
-// Gate 先用新地址完成设备认证，成功后改用新地址（单机角色经回环连接，不切换）。
+// HeartbeatReply 是中心对心跳的回复。Center 为中心记录的公共地址；GateOrigin 为 Gate 专用中心地址，
+// 为空时沿用 Center。目标地址与 Gate 当前连接的不同时，Gate 先用新地址完成设备认证，成功后改用新地址（单机角色经回环连接，不切换）。
 type HeartbeatReply struct {
 	HeartbeatProtocol int            `json:"heartbeat_protocol,omitempty"`
 	Digest            string         `json:"digest,omitempty"`
 	NeedFull          bool           `json:"need_full,omitempty"`
 	ConfigRevision    int64          `json:"config_revision"`
 	Center            string         `json:"center,omitempty"`
+	GateOrigin        string         `json:"gate_origin,omitempty"` // Gate 专用中心地址；空 = 沿用 Center
 	Release           *ReleaseTarget `json:"release,omitempty"`
 }
 

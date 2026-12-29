@@ -17,7 +17,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -26,72 +25,11 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/netbucket"
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/packages/contracts"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 const scoutDiscoverUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
-
-// storedConfig 扩展持久化配置文件读写以保留不可变 Role，避免直接改 config.go。
-type storedConfig struct {
-	Center     string `json:"center"`
-	GateID     int64  `json:"gate_id"`
-	PrivateKey string `json:"private_key"`
-	CAFile     string `json:"ca_file,omitempty"`
-	Role       string `json:"role,omitempty"`
-}
-
-func loadStoredConfig(path string) (storedConfig, error) {
-	if _, err := os.Stat(path + ".pairing"); err == nil {
-		return storedConfig{}, errors.New("device pairing is incomplete; retry pairing before starting the agent")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return storedConfig{}, err
-	}
-	var c storedConfig
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return c, err
-	}
-	if err = json.Unmarshal(b, &c); err != nil {
-		return c, err
-	}
-	if err = validCenter(c.Center); err != nil {
-		return c, err
-	}
-	if c.GateID <= 0 || c.PrivateKey == "" {
-		return c, errors.New("device configuration incomplete; pair again")
-	}
-	if !contracts.ValidGateRole(c.Role) {
-		return c, fmt.Errorf("invalid gate role %q", c.Role)
-	}
-	return c, nil
-}
-
-func saveStoredConfig(path string, c storedConfig, group string) error {
-	if !contracts.ValidGateRole(c.Role) {
-		return fmt.Errorf("invalid gate role %q", c.Role)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(c, "", "  ")
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
-		return err
-	}
-	if os.Geteuid() == 0 && group != "" {
-		if g, err := user.LookupGroup(group); err == nil {
-			gid, _ := strconv.Atoi(g.Gid)
-			if err = os.Chown(tmp, 0, gid); err != nil {
-				return err
-			}
-			if err = os.Chmod(tmp, 0640); err != nil {
-				return err
-			}
-		}
-	}
-	return os.Rename(tmp, path)
-}
 
 // LoadRole 读取设备持久化角色（缺省兼容为空并规范化为 "gate"）。
 func LoadRole(path string) (string, error) {
@@ -179,12 +117,15 @@ func PairWithRole(ctx context.Context, p Paths, center, token, name, caFile, rol
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(contracts.PairRequest{
+	body, err := json.Marshal(contracts.PairRequest{
 		Name:      name,
 		PublicKey: base64.StdEncoding.EncodeToString(pub),
 		Token:     token,
 		Role:      effectiveRole,
 	})
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", center+"/api/v1/agent/pair", strings.NewReader(string(body)))
 	if err != nil {
 		return err
@@ -205,7 +146,9 @@ func PairWithRole(ctx context.Context, p Paths, center, token, name, caFile, rol
 		var problem struct {
 			Error struct{ Code string } `json:"error"`
 		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&problem)
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&problem); err != nil && !errors.Is(err, io.EOF) {
+			log.Printf("operation=gate.scout_pair_error.decode outcome=failed status=%d reason=%q", resp.StatusCode, err.Error())
+		}
 		code := problem.Error.Code
 		if len(code) > 80 || strings.IndexFunc(code, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') }) >= 0 {
 			code = ""

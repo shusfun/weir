@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"runtime"
 	"slices"
 	"sort"
@@ -252,7 +253,9 @@ func (s *Server) buildGateLayaTarget(ctx context.Context, g *ent.Gate, configure
 
 	if raw, ok, _ := s.Store.KV.Get(ctx, "laya-gate-job:"+itoa(g.ID)); ok {
 		var op layaGateOperation
-		if json.Unmarshal([]byte(raw), &op) == nil && op.TaskID != "" {
+		if err := json.Unmarshal([]byte(raw), &op); err != nil { // json-err-tolerated: skip unreadable optional laya gate job cache when computing target status
+			slog.WarnContext(ctx, "decode laya gate job failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
+		} else if op.TaskID != "" {
 			if rec, err := s.Store.Tasks.Get(ctx, op.TaskID); err == nil && slices.Contains([]string{"pending", "leased", "cancelling"}, rec.Status) {
 				t.Status = "deploying"
 				t.StatusLabel = "部署中"

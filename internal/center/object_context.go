@@ -129,7 +129,7 @@ func gateControlReach(g *ent.Gate, now time.Time) (string, *string) {
 		return "unknown", nil
 	}
 	at := timePtrRFC3339(g.LastSeenAt)
-	if g.Status == "revoked" || now.Sub(*g.LastSeenAt) >= 90*time.Second {
+	if g.Status == gate.StatusRevoked || now.Sub(*g.LastSeenAt) >= gateOnlineTTL {
 		return "offline", at
 	}
 	return "online", at
@@ -180,9 +180,9 @@ func (s *Server) getObjectContext(c *gin.Context) {
 	if !isAdmin {
 		viewer = c.MustGet("account").(*ent.User)
 	}
-	ref, ok := s.resolveObject(ctx, objType, key)
+	ref, ok, resErr := s.resolveObjectOrRespond(c, objType, key)
 	if !ok {
-		failure(c, 404, "object_not_found")
+		opErr = resErr
 		return
 	}
 	resp, status, code, err := s.buildObjectContext(ctx, ref, viewer, isAdmin)
@@ -344,8 +344,10 @@ func (s *Server) buildObjectContext(ctx context.Context, ref objectRef, viewer *
 			}
 			resp.Object.Name = n.Name
 		} else {
-			reader := s.liveNodeViewReader(ctx)
-			reader.presets = s.presetMap(ctx, nil)
+			reader, pErr := s.livePresetReader(ctx)
+			if pErr != nil {
+				return nil, 0, "", pErr
+			}
 			// 避免将节点原名（可能含 VPS 名）或管理员出口备注泄露给普通用户。
 			resp.Object.Name = reader.memberNodeName(n, g, ex)
 		}
@@ -412,9 +414,9 @@ func (s *Server) buildObjectContext(ctx context.Context, ref objectRef, viewer *
 				linkNodeSet[id] = true
 			}
 		}
-		reader := s.liveNodeViewReader(ctx)
-		if !isAdmin {
-			reader.presets = s.presetMap(ctx, nil)
+		reader, err := s.liveReaderForRole(ctx, isAdmin)
+		if err != nil {
+			return nil, 0, "", err
 		}
 		for _, n := range sortedNodes(nodes) {
 			if !n.Enabled || (!l.AllNodes && !linkNodeSet[n.ID]) {
@@ -640,12 +642,9 @@ func (s *Server) buildObjectContext(ctx context.Context, ref objectRef, viewer *
 					})
 				}
 			}
-			nodeName := n.Name
-			if !isAdmin {
-				reader := s.liveNodeViewReader(ctx)
-				reader.presets = s.presetMap(ctx, nil)
-				entryExit, _ := db.Exit.Get(ctx, n.ExitID)
-				nodeName = reader.memberNodeName(n, g, entryExit)
+			nodeName, nameErr := s.memberDisplayNodeName(ctx, db, n, g, isAdmin)
+			if nameErr != nil {
+				return nil, 0, "", nameErr
 			}
 			resp.Upstream = append(resp.Upstream, contextLink{
 				Ref:      objectRef{Type: "node", ID: n.ID, Key: itoa(n.ID), Name: nodeName},
@@ -969,10 +968,9 @@ func (s *Server) buildUserLiveAndRouteChain(
 	if viewer != nil {
 		viewerID = viewer.ID
 	}
-	var reader nodeViewReader
-	if !isAdmin {
-		reader = s.liveNodeViewReader(ctx)
-		reader.presets = s.presetMap(ctx, nil)
+	reader, err := s.liveReaderForRole(ctx, isAdmin)
+	if err != nil {
+		return contextLiveJSON{}, nil, err
 	}
 	routeChains := make([]contextRouteChain, 0, len(aggList))
 	for _, p := range aggList {

@@ -7,6 +7,7 @@ import { api, ApiError } from "../api";
 import { useQuery } from "../lib/query";
 import { expiryDateInput, objectStatus, relativeTime, type ExitItem, type ExitPinMode, type ExitProbe as ExitProbeSample, type ExitSpec, type Gate, type NodeItem, type RenewalCycle } from "../lib/core";
 import { buildExitPayload, exitInput, exitPinErrorFields, exitSpecConnectionChanged, exitTitle, useExitCatalog } from "../lib/exits";
+import { isLegacyDeletedGroupError } from "../lib/chain-source";
 import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import {
@@ -588,6 +589,7 @@ function ProxyRow({ exit, gates, conflict, healthBuckets, healthFrom, refresh, c
         {probeSummary && !(showStateReason && probeSummary.text === "尚未实测" && statusReason.includes("实测")) && <div className={`break-words text-meta ${probeSummary.tone === "bad" ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]"}`}>{probeSummary.text}</div>}
       </div>
       <ActionGroup wrap className="shrink-0 sm:flex-nowrap">
+        {isLegacyDeletedGroupError(statusReason) && <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={onEdit}>重新选择</Button>}
         {exit.pin_mode === "pending_rebind" && <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={onEdit}>重新绑定</Button>}
         {shouldShowExitRenewButton(exit, renewable) && onRenew && <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={busy} onClick={onRenew}>我已续费</Button>}
         <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑 ${title}`} disabled={busy} onClick={onEdit}><Pencil aria-hidden /></Button>

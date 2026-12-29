@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"slices"
 	"strconv"
@@ -119,9 +120,17 @@ type reachResult struct {
 func reachKey(id int) string { return "reach:node:" + itoa(id) }
 
 func (s *Server) loadReach(ctx context.Context, id int) (reachResult, bool) {
-	raw, ok, _ := s.Store.KV.Get(ctx, reachKey(id))
+	raw, ok, err := s.Store.KV.Get(ctx, reachKey(id))
+	if err != nil {
+		slog.ErrorContext(ctx, "loadReach kv read failed", "node_id", id, "err", sanitizeReasonError(err))
+		return reachResult{}, false
+	}
+	if !ok {
+		return reachResult{}, false
+	}
 	var r reachResult
-	if !ok || json.Unmarshal([]byte(raw), &r) != nil {
+	if err = json.Unmarshal([]byte(raw), &r); err != nil { // json-err-tolerated: treat corrupt cached reach probe as cache miss
+		slog.ErrorContext(ctx, "loadReach decode failed", "node_id", id, "err", sanitizeReasonError(err))
 		return reachResult{}, false
 	}
 	n, err := s.Store.Ent.Node.Get(ctx, id)

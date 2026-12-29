@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -405,7 +406,9 @@ func parseEvents(r io.Reader) Result {
 				Kind string `json:"kind"`
 			} `json:"reason"`
 		}
-		if json.Unmarshal(sc.Bytes(), &e) != nil {
+		// json-err-tolerated: skip malformed JSONL event line from subprocess stdout stream
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			slog.Warn("dsh: skip invalid event json line", "err", err)
 			continue
 		}
 		if e.SessionID != "" && res.SessionID == "" {

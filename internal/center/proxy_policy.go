@@ -3,11 +3,13 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -96,21 +98,35 @@ func mergedAIDomains(includeCF bool) []string {
 	return out
 }
 
-// loadPolicy 读用户的代理设置（缺省为默认值）。
-func loadPolicy(u *ent.User) contracts.ProxyPolicy {
+// loadPolicy 读用户的代理设置（缺省为默认值），遇到损坏的 JSON 或编码错误时显式返回错误。
+func loadPolicy(u *ent.User) (contracts.ProxyPolicy, error) {
+	if u == nil {
+		return contracts.ProxyPolicy{}, fmt.Errorf("用户为空，无法读取代理策略")
+	}
 	var p contracts.ProxyPolicy
 	if len(u.ProxyPolicy) > 0 {
-		b, _ := json.Marshal(u.ProxyPolicy)
-		_ = json.Unmarshal(b, &p)
+		b, err := json.Marshal(u.ProxyPolicy)
+		if err != nil {
+			return contracts.ProxyPolicy{}, fmt.Errorf("编码代理策略失败: %w", err)
+		}
+		if err := json.Unmarshal(b, &p); err != nil {
+			return contracts.ProxyPolicy{}, fmt.Errorf("解析代理策略失败: %w", err)
+		}
 	}
 	return migratePolicyJSON(p.Normalized(), u.ProxyPolicy)
 }
 
-func policyMap(p contracts.ProxyPolicy) map[string]any {
+// policyMap 把 ProxyPolicy 编码成 JSON map，遇到编解码错误时显式返回错误。
+func policyMap(p contracts.ProxyPolicy) (map[string]any, error) {
 	var m map[string]any
-	b, _ := json.Marshal(p)
-	_ = json.Unmarshal(b, &m)
-	return m
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("编码代理策略失败: %w", err)
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("解析代理策略映射失败: %w", err)
+	}
+	return m, nil
 }
 
 // ---- 类型 ----
@@ -127,12 +143,61 @@ var protocolLabels = map[string]string{"vless": "VLESS", "vmess": "VMess", "troj
 // typeIndex 在一次请求里缓存方案表。
 type typeIndex map[string]Preset
 
-func (s *Server) typeIndex(ctx context.Context) typeIndex {
+func (s *Server) typeIndex(ctx context.Context) (typeIndex, error) {
+	list, err := s.presets(ctx)
+	if err != nil {
+		s.tasks.note("driver-read", err)
+		return nil, err
+	}
+	s.tasks.note("driver-read", nil)
 	out := typeIndex{}
-	for _, p := range s.presets(ctx) {
+	for _, p := range list {
 		out[p.ID] = p
 	}
-	return out
+	return out, nil
+}
+
+func (s *Server) checkExitPolicyType(ctx context.Context, nodeID int, policyType string) error {
+	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
+	if err != nil {
+		return errors.New("exit_not_allowed")
+	}
+	ti, err := s.typeIndex(ctx)
+	if err != nil {
+		return err
+	}
+	if ti.of(n).Key != policyType {
+		return errors.New("exit_not_allowed")
+	}
+	return nil
+}
+
+func (s *Server) loadPolicyAndTypes(ctx context.Context, u *ent.User) (contracts.ProxyPolicy, typeIndex, error) {
+	pol, err := loadPolicy(u)
+	if err != nil {
+		return contracts.ProxyPolicy{}, nil, err
+	}
+	ti, err := s.typeIndex(ctx)
+	if err != nil {
+		return contracts.ProxyPolicy{}, nil, err
+	}
+	return pol, ti, nil
+}
+
+func (s *Server) disabledTypesForCandidate(ctx context.Context, u *ent.User, cand subCandidate) (map[string]bool, typeIndex, error) {
+	pol, _, err := s.effectivePolicy(ctx, u, cand.Policy, cand.ignoreOverride)
+	if err != nil {
+		return nil, nil, err
+	}
+	disabled := map[string]bool{}
+	for _, t := range pol.Disabled {
+		disabled[t] = true
+	}
+	ti, err := s.typeIndex(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return disabled, ti, nil
 }
 
 func (ti typeIndex) of(n *ent.Node) nodeType {
@@ -174,9 +239,9 @@ func hostCPU(g *ent.Gate) *float64 {
 
 func (s *Server) healthOf(ctx context.Context, n *ent.Node, g *ent.Gate) nodeHealth {
 	switch {
-	case g == nil || g.Status != "active":
+	case g == nil || g.Status != gate.StatusActive:
 		return nodeHealth{Status: "down", Why: "VPS 已撤销"}
-	case g.LastSeenAt == nil || time.Since(*g.LastSeenAt) >= 90*time.Second:
+	case g.LastSeenAt == nil || time.Since(*g.LastSeenAt) >= gateOnlineTTL:
 		return nodeHealth{Status: "down", Why: "VPS 离线"}
 	case g.FailedRevision >= g.ConfigRevision && g.ConfigRevision > 0:
 		return nodeHealth{Status: "down", Why: "VPS 配置应用失败"}

@@ -30,6 +30,6 @@ func (s *Store) recordSchemaStage(ctx context.Context, stage, status string) err
 		return err
 	}
 	query := `INSERT INTO schema_migrations(version,checksum,stage,status,updated_at) VALUES(` + sqlPlaceholders(s.Driver, 1, 5) + `) ON CONFLICT(version) DO UPDATE SET stage=excluded.stage,status=excluded.status,updated_at=excluded.updated_at`
-	_, err := s.DB.ExecContext(ctx, query, schemaVersion, schemaChecksum(), stage, status, time.Now().UnixMilli())
+	_, err := s.DB.ExecContext(ctx, query, SchemaVersion, schemaChecksum(), stage, status, time.Now().UnixMilli())
 	return err
 }

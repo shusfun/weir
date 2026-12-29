@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import io
 import json
@@ -103,6 +104,46 @@ class E2ERunnerTests(unittest.TestCase):
                 self.assertTrue(all((run.path / "bin/e2e.test").is_file() for run in runs))
                 self.assertTrue(all((run.path / "bin/weir").is_file() for run in runs))
 
+    def test_isolated_run_passes_single_test_run_flag(self):
+        cases = [
+            (["-run", "TestNative"], "^TestNative$"),
+            (["-run", "TestNative/sub"], "^TestNative$/sub"),
+            (["-test.run=TestNative/sub"], "^TestNative$/sub"),
+        ]
+        for argv, want_selected in cases:
+            with self.subTest(argv=argv):
+                commands = []
+
+                def execute(command, **kwargs):
+                    commands.append(command)
+                    output = b"fixture version 1\n"
+                    if command[0] == "go":
+                        pathlib.Path(command[command.index("-o") + 1]).write_bytes(b"binary")
+                    elif "-test.list" in command:
+                        output = b"TestNative\n"
+                    elif any(a == "-test.run" or str(a).startswith("-test.run=") for a in command):
+                        output = b"=== RUN   TestNative\n=== RUN   TestNative/sub\n--- PASS: TestNative/sub (0.01s)\n--- PASS: TestNative (0.01s)\nPASS\n"
+                    if kwargs.get("text"):
+                        return subprocess.CompletedProcess(command, 0, output.decode(), "")
+                    return subprocess.CompletedProcess(command, 0, output, b"")
+
+                with tempfile.TemporaryDirectory() as directory:
+                    root = pathlib.Path(directory)
+                    core = root / "kernel"
+                    core.write_bytes(b"fixed-kernel")
+                    with patch.multiple(e2e, ROOT=root, OUT=root / "e2e", XRAY=core, SINGBOX=core, MIHOMO=core), patch.dict(e2e.os.environ, {}, clear=True):
+                        with ScenarioRun(root, root / "runs", execute, snapshot=lambda: {"commit": "a", "worktree_sha256": "b"}) as run:
+                            self.assertEqual(e2e.main(argv, run), 0)
+                        self.assertEqual(run.exit_code, 0)
+                test_cmds = [cmd for cmd in commands if "/t/e2e.test" in cmd and "-test.list" not in cmd]
+                self.assertEqual(len(test_cmds), 1)
+                cmd = test_cmds[0]
+                run_flags = [i for i, a in enumerate(cmd) if a == "-test.run" or str(a).startswith("-test.run=")]
+                self.assertEqual(len(run_flags), 1, f"expected exactly one -test.run in {cmd}")
+                idx = run_flags[0]
+                got_selected = cmd[idx].split("=", 1)[1] if "=" in cmd[idx] else cmd[idx + 1]
+                self.assertEqual(got_selected, want_selected)
+
     def make_singbox_tar(self, member_name, content=b"sing-box-bin", kind=tarfile.REGTYPE):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as archive:
@@ -189,6 +230,86 @@ class E2ERunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unsafe|missing|regular"):
                 e2e.prepare_singbox("1.14.4", pathlib.Path(directory), arch="amd64",
                                     download=lambda u: json.dumps(sym_release).encode() if "api.github.com" in u else symlink)
+
+    def test_prepare_mihomo_verifies_digest_and_extracts(self):
+        binary = b"\x7fELF-mihomo-11933"
+        archive = gzip.compress(binary)
+        digest = hashlib.sha256(archive).hexdigest()
+        release = {
+            "tag_name": "v1.19.33",
+            "assets": [
+                {
+                    "name": "mihomo-linux-amd64-v1.19.33.gz",
+                    "digest": "sha256:" + digest,
+                    "browser_download_url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-v1.19.33.gz",
+                },
+            ],
+        }
+
+        def fetch(url):
+            if "api.github.com" in url:
+                return json.dumps(release).encode("utf-8")
+            return archive
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory)
+            e2e.prepare_mihomo("1.19.33", out, arch="amd64", download=fetch)
+            self.assertEqual((out / "mihomo").read_bytes(), binary)
+            meta = json.loads((out / "sources.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["name"], "mihomo")
+            self.assertEqual(meta["version"], "1.19.33")
+            self.assertEqual(meta["repo"], "MetaCubeX/mihomo")
+            self.assertEqual(meta["tag"], "v1.19.33")
+            self.assertEqual(meta["asset"], "mihomo-linux-amd64-v1.19.33.gz")
+            self.assertEqual(meta["archive_sha256"], digest)
+            self.assertEqual(meta["binary_sha256"], hashlib.sha256(binary).hexdigest())
+
+        bad = gzip.compress(b"tampered")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                e2e.prepare_mihomo("1.19.33", pathlib.Path(directory), arch="amd64",
+                                   download=lambda u: json.dumps(release).encode("utf-8") if "api.github.com" in u else bad)
+            self.assertFalse((pathlib.Path(directory) / "mihomo").exists())
+
+        no_digest = {
+            "tag_name": "v1.19.33",
+            "assets": [
+                {
+                    "name": "mihomo-linux-amd64-v1.19.33.gz",
+                    "browser_download_url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-v1.19.33.gz",
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "checksum|digest"):
+                e2e.prepare_mihomo("1.19.33", pathlib.Path(directory), arch="amd64",
+                                   download=lambda u: json.dumps(no_digest).encode("utf-8"))
+
+        empty = gzip.compress(b"")
+        empty_release = {
+            "tag_name": "v1.19.33",
+            "assets": [
+                {
+                    "name": "mihomo-linux-amd64-v1.19.33.gz",
+                    "digest": "sha256:" + hashlib.sha256(empty).hexdigest(),
+                    "browser_download_url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-v1.19.33.gz",
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "empty"):
+                e2e.prepare_mihomo("1.19.33", pathlib.Path(directory), arch="amd64",
+                                   download=lambda u: json.dumps(empty_release).encode("utf-8") if "api.github.com" in u else empty)
+
+    def test_prepare_mihomo_cli_rejects_unknown_flag(self):
+        with self.assertRaises(SystemExit) as ctx:
+            e2e.cli_main(["prepare-mihomo", "--unknown-flag"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_prepare_mihomo_rejects_oversized_binary(self):
+        payload = gzip.compress(b"x" * 17)
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            e2e.extract_mihomo_binary(payload, max_bytes=16)
 
 
 if __name__ == "__main__":

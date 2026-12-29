@@ -452,7 +452,7 @@ html:has(.weir-page-scroll) body {
   order: 1; width: var(--weir-icon); height: var(--weir-icon); color: var(--weir-ink-3);
   transition: rotate var(--weir-mid) var(--weir-ease), scale var(--weir-fast) var(--weir-ease);
 }
-.weir-collapsible-section-body { display: grid; gap: var(--weir-space-2); padding: 0 var(--weir-space-3) var(--weir-space-3); min-width: 0; }
+.weir-collapsible-section-body { display: grid; gap: var(--weir-space-2); padding: var(--weir-space-3); min-width: 0; }
 [data-motion="lite"] [data-slot="collapsible"][data-variant="section"] :is([data-slot="collapsible-panel"], [data-slot="collapsible-chevron"]) { transition-property: none; }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="collapsible"][data-variant="section"] :is([data-slot="collapsible-panel"], [data-slot="collapsible-chevron"]) { transition-property: none; }

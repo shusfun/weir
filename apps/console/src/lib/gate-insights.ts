@@ -128,6 +128,8 @@ export interface AdvisorAsset {
   role: AdvisorRole | string;
   badges?: string[] | null;
   summary?: string | null;
+  reasons?: string[] | null;
+  warnings?: string[] | null;
   actions?: AdvisorAction[] | null;
 }
 
@@ -322,6 +324,104 @@ export function advisorRoleMeta(role?: string | null): AdvisorRoleMeta | null {
   if (!role || !Object.prototype.hasOwnProperty.call(ROLE_META_MAP, role)) return null;
   const typed = role as AdvisorRole;
   return { role: typed, ...ROLE_META_MAP[typed] };
+}
+
+export interface GateTrafficPayloadInput {
+  quotaGiB: string;
+  mode: "sum" | "outbound" | "max";
+  resetDay: string;
+  overageBilling: boolean;
+  revision: string;
+  meterRevision: string;
+  calibrationGiB?: string;
+}
+
+export interface GateTrafficPayload {
+  quota: number;
+  mode: "sum" | "outbound" | "max";
+  reset_day: number;
+  overage_billing: boolean;
+  revision: string;
+  meter_revision: string;
+  calibration?: number;
+}
+
+const GIB_BYTES = 1073741824;
+
+export function buildGateTrafficPayload(input: GateTrafficPayloadInput): GateTrafficPayload {
+  const payload: GateTrafficPayload = {
+    quota: Math.round(Number(input.quotaGiB) * GIB_BYTES),
+    mode: input.mode,
+    reset_day: Number(input.resetDay),
+    overage_billing: Boolean(input.overageBilling),
+    revision: input.revision,
+    meter_revision: input.meterRevision,
+  };
+  const cal = input.calibrationGiB?.trim();
+  if (cal) {
+    payload.calibration = Math.round(Number(cal) * GIB_BYTES);
+  }
+  return payload;
+}
+
+export interface GateEligibilityView {
+  reasons?: readonly string[] | null;
+  warnings?: readonly string[] | null;
+}
+
+export interface GateEligibilitySummary {
+  reasons: string[];
+  warnings: string[];
+  removed: boolean;
+  label: string;
+  tone: "bad" | "warn" | "none";
+}
+
+function normalizeEligibilityItems(items?: readonly string[] | null): string[] {
+  if (!Array.isArray(items)) return [];
+  const out: string[] = [];
+  for (const raw of items) {
+    if (typeof raw !== "string") continue;
+    const text = raw.trim();
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+/**
+ * 统一格式化 VPS 资格结果：
+ * - reasons 非空才视为「已移出」（硬剔除）；
+ * - warnings 非空只显示为排序提醒（如「排在后面：晚高峰偏慢」），不说「已移出」或「已排除」。
+ * 普通用户场景可传入 redactGateName 做纵深脱敏，避免提醒文本携带 VPS 名称。
+ */
+export function formatGateEligibility(
+  input?: GateEligibilityView | null,
+  options?: { redactGateName?: string | null },
+): GateEligibilitySummary {
+  const redact = typeof options?.redactGateName === "string" ? options.redactGateName.trim() : "";
+  const clean = (list: string[]) =>
+    redact ? list.map((item) => item.split(redact).join("该线路")) : list;
+  const reasons = clean(normalizeEligibilityItems(input?.reasons));
+  const warnings = clean(normalizeEligibilityItems(input?.warnings));
+  if (reasons.length > 0) {
+    return {
+      reasons,
+      warnings,
+      removed: true,
+      label: `已移出：${reasons.join("、")}`,
+      tone: "bad",
+    };
+  }
+  if (warnings.length > 0) {
+    return {
+      reasons: [],
+      warnings,
+      removed: false,
+      label: `排在后面：${warnings.join("、")}`,
+      tone: "warn",
+    };
+  }
+  return { reasons: [], warnings: [], removed: false, label: "", tone: "none" };
 }
 
 export interface BreakdownSegment {
@@ -566,4 +666,14 @@ export function formatPurityRisk(risk?: string | null): {
   if (s === "medium" || s === "warn" || s === "moderate") return { label: "中风险", tone: "warn" };
   if (s === "high" || s === "critical" || s === "bad") return { label: "高风险", tone: "bad" };
   return { label: risk!.trim(), tone: "neutral" };
+}
+
+/** 内核事件断连数文案：null/undefined 显示未知，hot_users_succeeded 仅在明确上报 0 时显示「未中断连接」。 */
+export function formatKernelEventDrops(event: { kind?: string; disconnects?: number | null }): string {
+  if (event.kind === "hot_users_succeeded") {
+    if (event.disconnects == null) return "断连数未知";
+    if (event.disconnects === 0) return "未中断连接";
+    return `仅断开被撤权用户 ${event.disconnects} 条`;
+  }
+  return event.disconnects == null ? "断连数未知" : `断开 ${event.disconnects}`;
 }

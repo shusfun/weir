@@ -3,6 +3,7 @@ package subout
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/shusfun/weir/internal/subrender"
@@ -22,7 +23,17 @@ func EgernLinkWarning(link, ref, name string) (RuleImpact, bool) {
 		return RuleImpact{}, false
 	}
 	var s subscription.Settings
-	if json.Unmarshal([]byte(parsed.Nodes[0].SettingsJSON), &s) != nil || s.Fingerprint == "" {
+	if err := json.Unmarshal([]byte(parsed.Nodes[0].SettingsJSON), &s); err != nil {
+		slog.Error("EgernLinkWarning decode settings failed", "ref", ref, "err", err)
+		if name == "" {
+			name = strings.TrimSpace(parsed.Nodes[0].Remark)
+		}
+		if name == "" {
+			name = "TLS 指纹"
+		}
+		return RuleImpact{ID: ref, Name: name, Reason: "节点参数无法解析，TLS 指纹兼容性未知。"}, true
+	}
+	if s.Fingerprint == "" {
 		return RuleImpact{}, false
 	}
 	if name == "" {
@@ -52,11 +63,11 @@ func EgernNodeListWarnings(nodeList string) []RuleImpact {
 // Field mapping follows JS 参考实现 4952c16 render-egern.js (MIT). No unknown
 // protocol fallback: emitting an unauthenticated proxy would lose credentials.
 func egernOutput(links []string) ([]byte, error) {
-	proxies, names, err := egernNodes(links, map[string]bool{"PROXY": true, "DIRECT": true, "REJECT": true})
+	proxies, names, err := egernNodes(links, ReservedGroupSet(nil))
 	if err != nil {
 		return nil, err
 	}
-	return yaml.Marshal(map[string]any{"general": map[string]any{"dns_server": subrender.DomesticPlainDNS(), "ipv6": subrender.DefaultDNSIPv6}, "proxies": proxies, "policy_groups": []any{map[string]any{"select": map[string]any{"name": "PROXY", "policies": names}}}, "rules": []any{map[string]any{"default": map[string]any{"policy": "PROXY"}}}})
+	return yaml.Marshal(map[string]any{"general": map[string]any{"dns_server": subrender.DomesticPlainDNS(), "ipv6": subrender.DefaultDNSIPv6}, "proxies": proxies, "policy_groups": []any{map[string]any{"select": map[string]any{"name": GroupProxy, "policies": names}}}, "rules": []any{map[string]any{"default": map[string]any{"policy": GroupProxy}}}})
 }
 
 // egernNodes 把链接转成 Egern 的 proxies；names 与 links 一一对应。

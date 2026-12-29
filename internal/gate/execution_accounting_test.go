@@ -16,7 +16,10 @@ func TestExecutionAccountingKeepsUnreportedUsage(t *testing.T) {
 		Credentials: []contracts.Credential{{StatsKey: "c1", UserKey: "u1"}},
 		Budgets:     map[string]contracts.GateBudget{"u1": {Allocated: 1000, Used: 400}},
 	}
-	st := loadState(filepath.Join(dir, "state.json"))
+	st, err := loadState(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.Config, st.Applied = &cfg, cfg.Revision
 	st.Totals["c1"] = Counter{Down: 400}
 	st.resetBaseline(cfg)
@@ -34,7 +37,10 @@ func TestExecutionAccountingKeepsUnreportedUsage(t *testing.T) {
 	}
 	// 重复通知和重启都不能再次推进基线。
 	_, _ = a.applyExecution(context.Background(), notice)
-	a.st = loadState(a.statePath())
+	a.st, err = loadState(a.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if a.st.Baseline["u1"] != 700 {
 		t.Fatalf("baseline after replay/restart = %d", a.st.Baseline["u1"])
 	}

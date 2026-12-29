@@ -4,15 +4,21 @@ import { GateTraffic } from "./gate-traffic";
 import { PendingExitStatusLine } from "./pending-exits";
 import { GateLayaStatus } from "../features/ai/laya-gate-hosting";
 
+const hotUserEventLabels: Record<string, string> = {
+  hot_users_attempted: "尝试热更新用户",
+  hot_users_succeeded: "热更新用户",
+  hot_users_failed: "热更新失败",
+  hot_users_fallback: "改为重启",
+};
 const kernelEventKind: Record<string, string> = {
   start: "启动",
   stop: "停止",
   crash: "异常退出",
   recover: "自动恢复",
-  hot_users: "热更新用户",
+  ...hotUserEventLabels,
 };
 const kernelEventReason: Record<string, string> = {
-  hot_users: "热更新用户",
+  ...hotUserEventLabels,
   force_disconnect: "撤权强制断开",
   restart: "配置变更重启",
   crash: "进程异常退出",
@@ -25,19 +31,36 @@ function KernelTimeline({ events }: { events?: KernelEvent[] }) {
   if (!events) return <small>断线记录未知</small>;
   if (!events.length) return <small>还没有内核启停记录</small>;
   return <Timeline label="断线时间线">{events.map((e, i) => {
-    const tone = e.kind === "crash" || e.kind === "stop" ? "fail" : e.kind === "hot_users" ? "hot" : e.kind === "start" || e.kind === "recover" ? "restart" : "unknown";
+    const tone =
+      e.kind === "crash" || e.kind === "stop" || e.kind === "hot_users_failed"
+        ? "fail"
+        : e.kind === "hot_users_succeeded"
+          ? "hot"
+          : e.kind === "start" || e.kind === "recover" || e.kind === "hot_users_fallback"
+            ? "restart"
+            : "unknown";
     const pid = e.pid == null ? "进程号未知" : `PID ${e.pid}`;
-    // internal/gate/helper.go 热更新分支（xray api adu/rmu）不重启进程，Disconnects 固定置 nil 表示未中断连接
-    const drops = e.kind === "hot_users" && e.disconnects == null ? "未中断连接" : e.disconnects == null ? "断连数未知" : `断开 ${e.disconnects}`;
+    const drops = formatKernelEventDrops(e);
     const kindText = (e.kind ? kernelEventKind[e.kind] : undefined) ?? (e.kind || "未知");
     const reasonText = e.reason && e.reason !== e.kind ? (kernelEventReason[e.reason] ?? e.reason) : "";
+    const revText = typeof e.revision === "number" && Number.isFinite(e.revision) && e.revision > 0 ? `版本 ${e.revision}` : "";
     const at = !e.at || e.at.startsWith("0001") ? null : date(e.at);
-    return <TimelineItem key={`${e.at}-${i}`} time={at} tone={tone} title={`${e.kernel || "内核"} · ${kindText}`} description={`${pid} · ${drops}${reasonText ? ` · ${reasonText}` : ""}`} trace={e.trace_id} />;
+    return (
+      <TimelineItem
+        key={`${e.at}-${i}`}
+        time={at}
+        tone={tone}
+        title={`${e.kernel || "内核"} · ${kindText}`}
+        description={[revText, pid, drops, reasonText].filter(Boolean).join(" · ")}
+        trace={e.trace_id}
+      />
+    );
   })}</Timeline>;
 }
 // VPS 详情：主机观测（缺失显示「未知」）、本机其他程序占用的端口、内核版本锁定、内核诊断 / 重启、节点出口关系。
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
 import { Badge, Button, Card, Collapsible, Dialog, DialogContent, DialogPinned, DialogTitle, DialogDescription, Field, GlassFolder, HealthRing, Input, InsightBanner, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, useConfirm, ActionGroup } from "@weir/ui";
 import { GateLifecycle } from "./gate-delete";
@@ -48,7 +71,8 @@ import { confidenceText, reopenDrafts, useDrafts } from "./draft-confirm";
 import { isRelayNode, protocolNames, relativeTime } from "../lib/core";
 import { AssetRenewDialog, ExpiryBadge, ProviderExternalLink, formatMinorMoney, renewalCycleLabel, safeHttpUrl } from "./expiry-fields";
 import { formatDisplayIP, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
-import { api, clause } from "../api";
+import { ApiError, api, clause } from "../api";
+import { applyGateRestartWindowNow, formatRestartWindowMeta, formatRestartWindowStatus, type GateRestartWindow } from "../lib/restart-window";
 import { useRowAction } from "../lib/action";
 import { GateUpdateLine, GateVersion, gateLags } from "./gate-version";
 import { gateConnectionBadgeMeta, isGateOnline } from "../lib/lines-view";
@@ -56,7 +80,7 @@ import { ActionsWait } from "./wait";
 import { State } from "./feedback";
 import { bytes, date, isScoutGate, type GateRole } from "../lib/models";
 import type { Gate, KernelEvent, NodeItem } from "../lib/core";
-import { KernelDiagnostics, type KernelInfo } from "../pages/kernels";
+import { KernelDiagnostics, type KernelInfo } from "./kernel-diagnostics";
 import { GateCerts } from "./node-certs";
 import { ProcessUsage, freshHost } from "./resource-usage";
 import { NodeSummary } from "./node-summary";
@@ -65,7 +89,7 @@ import { GateRateHistory } from "./gate-rate-history";
 import { GateTopology } from "./gate-topology";
 import { formatByteRate } from "../lib/format-rate";
 import { useIsAdmin } from "../lib/role";
-import { resolveGateDetailTab, type GateHealthEx } from "../lib/gate-insights";
+import { formatKernelEventDrops, resolveGateDetailTab, type GateHealthEx } from "../lib/gate-insights";
 import {
   GateAdvisorBanner,
   GateBenchmarkSection,
@@ -111,7 +135,7 @@ export function GateDetail({
   layout = "sheet",
   onOpenNode,
 }: {
-  gate: Gate & { role?: GateRole; listening_ports?: Port[]; kernel_pins?: Record<string, string>; xray_stats_port?: number; singbox_stats_port?: number };
+  gate: Gate & { role?: GateRole; restart_window?: GateRestartWindow | null; listening_ports?: Port[]; kernel_pins?: Record<string, string>; xray_stats_port?: number; singbox_stats_port?: number };
   nodes: NodeItem[];
   close: () => void;
   layout?: "sheet" | "page";
@@ -154,6 +178,41 @@ export function GateDetail({
   const [diag, setDiag] = useState<{ kernel: string; result: Record<string, unknown> } | null>(null);
   const gateOnline = isGateOnline(gate);
   const gateConn = gateConnectionBadgeMeta(gate);
+  const queryClient = useQueryClient();
+  const restartWindow = gate.status === "active" && gate.state === "pending" ? (gate.restart_window ?? null) : null;
+  const gateConnLabel = restartWindow ? formatRestartWindowStatus(restartWindow) : gateConn.label;
+  const restartWindowAction = useRowAction<string>({ invalidate: [["gates"], ["gate", gate.id]] });
+  const applyRestartWindowNow = async () => {
+    if (!isAdmin || !restartWindow) return;
+    if (
+      !(await confirm({
+        title: `立即生效「${gate.name}」？`,
+        description: "立即重启内核，这台 VPS 上所有连接会断开一次",
+        confirmText: "立即生效",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    await restartWindowAction.run(
+      "apply-now",
+      async () => {
+        try {
+          await applyGateRestartWindowNow(gate.id);
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "restart_window_not_pending") {
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["gates"] }),
+              queryClient.invalidateQueries({ queryKey: ["gate", gate.id] }),
+            ]);
+          }
+          throw err;
+        }
+      },
+      "已请求立即生效",
+      { fail: "立即生效请求失败" },
+    );
+  };
   const h = freshHost(gate.host, gateOnline) ?? {};
   const mergedHealth: GateHealthEx | null =
     h.health || healthOverride ? { ...(h.health ?? {}), ...(healthOverride ?? {}) } : null;
@@ -279,7 +338,7 @@ export function GateDetail({
     return <>经 <ObjectLink to={{ type: "node", id: n.exit.node_id ?? undefined, name: x?.name ?? "节点" }} />{x?.gate_name ? `（${x.gate_name}）` : ""}</>;
   };
   const fw = gate.firewall;
-  const gateDraft = (drafts.data ?? []).find((d) => d.gate_id === gate.id);
+  const gateDraft = (drafts.data?.drafts ?? []).find((d) => d.gate_id === gate.id);
   const reachLatencies = mine
     .filter((n) => n.reach?.status === "ok" && typeof n.reach.latency_ms === "number" && Number.isFinite(n.reach.latency_ms))
     .map((n) => n.reach!.latency_ms as number);
@@ -318,6 +377,29 @@ export function GateDetail({
             </div>
           )}
           <GateUpdateLine gate={gate} />
+          {restartWindow && (
+            <Notice tone="warn">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-medium text-[var(--weir-ink)]">{formatRestartWindowStatus(restartWindow)}</span>
+                  <span className="text-meta text-[var(--weir-ink-3)]">{formatRestartWindowMeta(restartWindow)}</span>
+                </div>
+                {isAdmin && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={restartWindowAction.isBusy("apply-now")}
+                    busy={restartWindowAction.isBusy("apply-now")}
+                    busyText="正在应用…"
+                    onClick={() => void applyRestartWindowNow()}
+                  >
+                    立即生效
+                  </Button>
+                )}
+              </div>
+            </Notice>
+          )}
 
           <Tabs value={tab} onValueChange={v => setTab(String(v))}>
             {layout === "page" && tabsList()}
@@ -719,7 +801,7 @@ export function GateDetail({
         </ActionGroup>
       }
       tone={gateConn.lamp}
-      status={`${scout ? "Scout 探针 · " : ""}${gateConn.label} · ${gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"}${gateLags(gate) ? "" : ` · Gate ${gate.version || "版本未知"}`}`}
+      status={`${scout ? "Scout 探针 · " : ""}${gateConnLabel} · ${gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"}${gateLags(gate) ? "" : ` · Gate ${gate.version || "版本未知"}`}`}
       title={gate.name}
       meta={
         <div className="flex flex-wrap items-center gap-2">
@@ -790,11 +872,11 @@ export function GateDetail({
         <DialogPinned className="gap-2 border-b border-[var(--weir-line-soft)] pb-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <StatusLamp size="sm" tone={gateConn.lamp} label={gateConn.label} />
+              <StatusLamp size="sm" tone={gateConn.lamp} label={gateConnLabel} />
               <span className="min-w-0 truncate text-headline font-semibold text-[var(--weir-ink)]" title={gate.name}>{gate.name}</span>
               {scout && <Badge variant="soft" tone="info" className="shrink-0">Scout 探针</Badge>}
               <span className="hidden shrink-0 whitespace-nowrap text-meta text-[var(--weir-ink-3)] sm:inline">
-                {gateConn.label}{gateLags(gate) ? "" : ` · ${gate.version || "版本未知"}`}
+                {gateConnLabel}{gateLags(gate) ? "" : ` · ${gate.version || "版本未知"}`}
               </span>
             </div>
             <ActionGroup wrap={false} className="shrink-0">

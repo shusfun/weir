@@ -54,7 +54,11 @@ func TestColocatedAddressInitializationTrace(t *testing.T) {
 	if row.Detail["trace_id"] != trace || row.Detail["request_id"] != w.Header().Get("X-Request-Id") {
 		t.Fatal("initialization lost request correlation")
 	}
-	for _, p := range s.presetsForGate(t.Context(), s.Store.Ent.Gate.GetX(t.Context(), int(g.id))) {
+	gatePresets, err := s.presetsForGate(t.Context(), s.Store.Ent.Gate.GetX(t.Context(), int(g.id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range gatePresets {
 		if p.ID == "ss2022" && !p.Available {
 			t.Fatal("initialized gate cannot create a node", p.Why)
 		}

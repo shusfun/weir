@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -121,31 +120,29 @@ func TestRetainedExitBindingPreventsSourceDeletion(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("DELETE", "/internal", nil)
-	if s.checkExitSourceDeletion(c, source.ID, 0) || w.Code != 409 {
+	if s.checkExitSourceDeletion(c, source.ID) || w.Code != 409 {
 		t.Fatalf("retained source allowed deletion: %d %s", w.Code, w.Body.String())
 	}
 }
 
-func TestRoutePreviewWithFetchedProfileDoesNotWrite(t *testing.T) {
+// 订阅组作出口已删除（D3）：原用例里「预览时拉取订阅组」那一半随功能删除，这里保留订阅源出口预览不写入的断言。
+func TestRoutePreviewWithSourceExitDoesNotWrite(t *testing.T) {
 	parallelTest(t)
 	s, _, agent := setupGate(t)
 	ctx := t.Context()
-	s.AllowPrivateSources = true
-	var fetches atomic.Int64
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fetches.Add(1)
-		w.Write([]byte("socks5://203.0.113.9:1080#Preview"))
-	}))
-	defer upstream.Close()
-	src := s.Store.Ent.SubSource.Create().SetName("preview source").SetURL(upstream.URL).SaveX(ctx)
-	profile := s.Store.Ent.SubProfile.Create().SetName("preview profile").SetSourceIds([]int{src.ID}).SaveX(ctx)
+	src := s.Store.Ent.SubSource.Create().SetName("preview source").SetURL("https://preview.example.test/sub").SaveX(ctx)
+	kvCache{s}.Store(ctx, src.ID, []string{"socks5://203.0.113.9:1080#Preview"})
 	specs := []ExitSpec{
 		{Kind: "socks5", Address: "203.0.113.9", Port: 1080},
-		{Kind: "source", ProfileID: profile.ID, Mode: "filter", Match: "."},
+		{Kind: "source", SourceID: src.ID, Mode: "filter", Match: "."},
 	}
 	var exits []*ent.Exit
 	for i, spec := range specs {
-		exits = append(exits, s.Store.Ent.Exit.Create().SetKind(entexit.Kind(spec.Kind)).SetTag("preview-"+itoa(i)).SetAddress(spec.Address).SetPort(spec.Port).SetSource(spec.source().toMap()).SaveX(ctx))
+		srcMap, err := spec.source().toMap()
+		if err != nil {
+			t.Fatal(err)
+		}
+		exits = append(exits, s.Store.Ent.Exit.Create().SetKind(entexit.Kind(spec.Kind)).SetTag("preview-"+itoa(i)).SetAddress(spec.Address).SetPort(spec.Port).SetSource(srcMap).SaveX(ctx))
 	}
 	kv := &previewWriteCounter{KV: s.Store.KV}
 	s.Store.KV = kv
@@ -162,9 +159,6 @@ func TestRoutePreviewWithFetchedProfileDoesNotWrite(t *testing.T) {
 		if code != 200 {
 			t.Fatalf("preview %s: %d %v", ex.Kind, code, result)
 		}
-	}
-	if fetches.Load() == 0 {
-		t.Fatal("profile validation did not resolve the source")
 	}
 	if dbWrites.Load() != 0 || kv.writes.Load() != 0 {
 		t.Fatalf("preview writes: database=%d KV=%d", dbWrites.Load(), kv.writes.Load())
@@ -296,7 +290,11 @@ func TestSourceRefreshPublishFailureKeepsGateSnapshot(t *testing.T) {
 	gid := int(agent.id)
 	source := s.Store.Ent.SubSource.Create().SetName("refresh").SetURL("https://example.test/sub").SaveX(ctx)
 	spec := ExitSpec{Kind: "source", SourceID: source.ID, Mode: "filter", Match: "."}
-	ex := s.Store.Ent.Exit.Create().SetKind(entexit.KindSource).SetTag("refresh-retained").SetSource(spec.source().toMap()).SaveX(ctx)
+	srcMap, err := spec.source().toMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex := s.Store.Ent.Exit.Create().SetKind(entexit.KindSource).SetTag("refresh-retained").SetSource(srcMap).SaveX(ctx)
 	snapshot, _ := json.Marshal(storedExit{Outbound: contracts.Outbound{Protocol: "group", Members: []contracts.Outbound{{Protocol: "trojan", Address: "203.0.113.1", Port: 443, Password: "original"}}}})
 	if err := s.bindApplied(ctx, s.Store.Ent, ex.ID, gid, spec, &exitProbe{resolved: snapshot}); err != nil {
 		t.Fatal(err)
@@ -318,8 +316,8 @@ func TestSourceRefreshPublishFailureKeepsGateSnapshot(t *testing.T) {
 	if s.Store.Ent.Gate.GetX(ctx, gid).ConfigRevision != before.ConfigRevision {
 		t.Fatal("failed refresh advanced revision")
 	}
-	if _, ok := s.loadExit(ctx, sourceExitGateOwner(exitOwner(ex.ID), gid)); ok {
-		t.Fatal("failed refresh published cache")
+	if _, ok, err := s.loadExit(ctx, sourceExitGateOwner(exitOwner(ex.ID), gid)); err != nil || ok {
+		t.Fatalf("failed refresh published cache: ok=%v err=%v", ok, err)
 	}
 }
 

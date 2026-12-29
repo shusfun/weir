@@ -52,9 +52,12 @@ func (s *Server) saveDomainObservers(ctx context.Context, db *ent.Client, gid in
 		}
 		sealed[engine] = item
 	}
-	data := toMap(struct {
+	data, encErr := toMap(struct {
 		Items map[string]contracts.ConnectionObserver `json:"items"`
 	}{sealed})
+	if encErr != nil {
+		return encErr
+	}
 	if row != nil {
 		return db.Resource.UpdateOneID(row.ID).SetData(data).Exec(ctx)
 	}

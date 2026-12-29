@@ -157,10 +157,11 @@ func TestDomainDirectRuleCASAndAtomicCallback(t *testing.T) {
 		t.Fatal("failed check committed decision")
 	}
 	fail = false
-	mustJSON(t, admin, "POST", path, map[string]any{"user_id": uid, "revision": 0, "confirmed": true}, 409)
-	mustJSON(t, admin, "POST", path, map[string]any{"user_id": uid, "revision": 1, "confirmed": true}, 200)
+	// 校验失败不推进 Revision（plan W3），所以当前仍是 0：拿 1 提交是版本不符，拿 0 提交才生效。
+	mustJSON(t, admin, "POST", path, map[string]any{"user_id": uid, "revision": 1, "confirmed": true}, 409)
+	mustJSON(t, admin, "POST", path, map[string]any{"user_id": uid, "revision": 0, "confirmed": true}, 200)
 	u := s.Store.Ent.User.GetX(ctx, uid)
-	base := loadPolicy(u)
+	base := mustLoadPolicy(t, u)
 	if len(base.Custom.Entries) != 1 || base.Custom.Entries[0].Target != "direct" {
 		t.Fatal("rule not committed")
 	}
@@ -171,7 +172,15 @@ func TestDomainDirectRuleCASAndAtomicCallback(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "/internal", nil).WithContext(ctx)
 	s.writeCustomEntries(c, u, &base.Revision, entries, "", nil, func(context.Context, *ent.Client) error { return errors.New("decision write failed") })
 	code := c.Writer.Status()
-	if code != 500 || policyFingerprint(loadPolicy(s.Store.Ent.User.GetX(ctx, uid))) != policyFingerprint(base) {
+	afterFP, fpErr := policyFingerprint(mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)))
+	if fpErr != nil {
+		t.Fatal(fpErr)
+	}
+	baseFP, fpErr := policyFingerprint(base)
+	if fpErr != nil {
+		t.Fatal(fpErr)
+	}
+	if code != 500 || afterFP != baseFP {
 		t.Fatal("callback did not roll back policy", code)
 	}
 }

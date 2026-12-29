@@ -49,10 +49,10 @@ func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T)
 	}, 200)
 	cfg := mustJSON(t, admin, "GET", "/api/v1/admin/settings/alert-rules", nil, 200)
 	keys := cfg["rules"].(map[string]any)
-	if len(keys) != len(alertRegistry) || len(keys) != 15 || cfg["revision"] != nil {
+	if len(keys) != len(alertRegistry) || len(keys) != 23 || cfg["revision"] != nil {
 		t.Fatal("unexpected rules contract", cfg)
 	}
-	for _, kind := range []string{"gate_offline", "gate_traffic", "user_quota", "user_expiry", "source_expiry", "source_failed", "gate_expiry", "exit_expiry", "cert_expiry", "cert_failed", "task_failed", "ai_down", "update_failed", "security_tighten", "traffic_leak"} {
+	for _, kind := range []string{"gate_offline", "gate_traffic", "user_quota", "user_expiry", "source_expiry", "source_failed", "gate_expiry", "exit_expiry", "cert_expiry", "cert_failed", "task_failed", "ai_down", "update_failed", "security_tighten", "traffic_leak", "sub.pull_gap", "sub.protected_direct", "cf.ranges_stale", "cf.edge.gate_resolve", "pool.single_point", "auto_optimize.circuit_open", "auto_optimize.rollback_failed", "auto_optimize.rolled_back"} {
 		if _, ok := keys[kind].(map[string]any); !ok {
 			t.Fatalf("missing alert rule %s", kind)
 		}
@@ -78,10 +78,10 @@ func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T)
 	s.tasks.failing["worker-leases"] = taskFailure{msg: secret, since: now.Add(-2 * time.Minute)}
 	s.tasks.mu.Unlock()
 	s.Store.Ent.Resource.Create().SetKind(gateTrafficConfigKind).SetKey(itoa(gid)).
-		SetData(toMap(gateTrafficSettings{Quota: 1000, Mode: "sum", ResetDay: 1})).ExecX(ctx)
+		SetData(mustToMap(t, gateTrafficSettings{Quota: 1000, Mode: "sum", ResetDay: 1})).ExecX(ctx)
 	start, next := networkPeriod(now, 1)
 	usage := gateNetworkUsage{Start: start, Next: next, ObservedAt: now, TotalRX: 800}
-	meter := s.Store.Ent.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(gid)).SetData(toMap(usage)).SaveX(ctx)
+	meter := s.Store.Ent.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(gid)).SetData(mustToMap(t, usage)).SaveX(ctx)
 
 	check := func(at time.Time, count int) {
 		t.Helper()
@@ -106,12 +106,12 @@ func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T)
 		t.Fatalf("registry or certificate degradation: %v", items)
 	}
 	usage.TotalRX = 950
-	s.Store.Ent.Resource.UpdateOneID(meter.ID).SetData(toMap(usage)).ExecX(ctx)
+	s.Store.Ent.Resource.UpdateOneID(meter.ID).SetData(mustToMap(t, usage)).ExecX(ctx)
 	check(now.Add(2*time.Minute), 6)
 	reminderAt := now.Add(24*time.Hour + 2*time.Minute)
 	usage.Start, usage.Next = networkPeriod(reminderAt, 1)
 	usage.ObservedAt = reminderAt
-	s.Store.Ent.Resource.UpdateOneID(meter.ID).SetData(toMap(usage)).ExecX(ctx)
+	s.Store.Ent.Resource.UpdateOneID(meter.ID).SetData(mustToMap(t, usage)).ExecX(ctx)
 	check(reminderAt, 11)
 	s.Store.Ent.Certificate.UpdateOneID(c.ID).SetNotAfter(now.AddDate(1, 0, 0)).ExecX(ctx)
 	s.Store.Ent.SubSource.UpdateOneID(source.ID).SetLastError("").SetFetchedAt(now.Add(24 * time.Hour)).ExecX(ctx)
@@ -121,7 +121,7 @@ func TestAlertDeliveryThresholdCooldownRecoveryAndSanitizedPayload(t *testing.T)
 	s.tasks.healthy["worker-leases"] = now.Add(25 * time.Hour)
 	s.tasks.mu.Unlock()
 	usage.TotalRX = 0
-	s.Store.Ent.Resource.UpdateOneID(meter.ID).SetData(toMap(usage)).ExecX(ctx)
+	s.Store.Ent.Resource.UpdateOneID(meter.ID).SetData(mustToMap(t, usage)).ExecX(ctx)
 	check(now.Add(25*time.Hour), 15)
 	check(now.Add(25*time.Hour+time.Minute), 15)
 	mu.Lock()

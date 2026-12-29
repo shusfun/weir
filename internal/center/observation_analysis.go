@@ -50,11 +50,15 @@ func (s *Server) analyzeDiagnostic(c *gin.Context) {
 		return
 	}
 	sort.Strings(keep)
-	identity, _ := json.Marshal(struct {
+	identity, err := json.Marshal(struct {
 		Snapshot string
 		Actor    int
 		Items    []string
 	}{b.ID, c.GetInt("user_id"), keep})
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	hash := sha256.Sum256(identity)
 	a := observationAnalysis{ID: hex.EncodeToString(hash[:]), TraceID: c.GetString("trace_id"), SnapshotID: b.ID, SnapshotTraceID: b.TraceID, Actor: c.GetInt("user_id"), Items: keep, Status: "running", CreatedAt: time.Now().UTC(), Deadline: time.Now().Add(6 * time.Minute).UTC()}
 	created := false

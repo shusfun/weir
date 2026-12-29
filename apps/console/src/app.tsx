@@ -62,6 +62,7 @@ const ProxiesPage = page(() => import("./pages/exits"), "ProxiesPage");
 const EdgePoolsPage = page(() => import("./pages/edge-pools"), "EdgePoolsPage");
 const OverviewPage = page(() => import("./pages/overview"), "OverviewPage");
 const MyNodesPage = page(() => import("./pages/my-nodes"), "MyNodesPage");
+const ClientDevicesPage = page(() => import("./pages/client-devices"), "ClientDevicesPage");
 const MyExitsPage = page(() => import("./pages/my-exits-page"), "MyExitsPage");
 const GatesPage = page(() => import("./pages/gates"), "GatesPage");
 const SubscriptionsPage = page(() => import("./pages/subscriptions"), "SubscriptionsPage");
@@ -97,6 +98,7 @@ const userConsolePages: Record<string, Loader> = {
   "/links": LinksPage.loader,
   "/my/nodes": MyNodesPage.loader,
   "/my/exits": MyExitsPage.loader,
+  "/my/devices": ClientDevicesPage.loader,
   "/my/codes": MyCodesPage.loader,
   "/proxy": ProxyPage.loader,
   "/security": SecurityPage.loader,
@@ -256,6 +258,7 @@ function Console() {
               <Route path="/overview" element={guard(<OverviewPage />)} />
               <Route path="/my/nodes" element={<MyNodesPage linkMap={<LinkMapPage admin={false} embedded />} />} />
               <Route path="/my/exits" element={<MyExitsPage />} />
+              <Route path="/my/devices" element={<ClientDevicesPage admin={admin} />} />
               <Route path="/proxies" element={guard(<ProxiesPage />)} />
               <Route path="/edge-pools" element={guard(<EdgePoolsPage />)} />
               <Route path="/gates" element={guard(<GatesPage />)} />

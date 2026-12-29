@@ -1,6 +1,6 @@
 // 系统设置卡片：安全策略、邮件服务、通知、WebDAV 备份、订阅备份导入导出、API 令牌。
 // 设置保存直接生效；导入或恢复备份、创建 API 令牌要重新输入密码。
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { liveRefetch, useQuery } from "../lib/query";
 import { Badge, Button, Collapsible, CopyField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, FilePicker, Form, FormGrid, Input, Notice, PageState, PasswordInput, SplitButton, StatusLamp, SwitchField, Textarea, TextLink, useConfirm, InsetGroup } from "@weir/ui";
@@ -13,7 +13,15 @@ import { date } from "../lib/models";
 import { State } from "./feedback";
 import { useDraft } from "../lib/dirty";
 import type { NotifySettings } from "../lib/core";
+import {
+  buildNotifyDraft,
+  buildNotifyPayload,
+  isDailyBriefMissing,
+  validateDailyBriefTime,
+  type DailyBriefConfig,
+} from "../lib/notify-settings";
 import { usePrivacy } from "../lib/privacy";
+import { useSettingsSaveFooter } from "./save-status";
 
 export type ReauthValue = { password: string; code: string };
 export const emptyReauth: ReauthValue = { password: "", code: "" };
@@ -79,6 +87,7 @@ const securityFlags = [
 ] as const;
 
 export function SecurityCard() {
+  const formId = useId();
   const q = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<Record<string, boolean>> });
   const smtp = useQuery({ queryKey: ["smtp-settings"], queryFn: () => api("/admin/settings/smtp") as Promise<{ configured: boolean }> });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean }> });
@@ -92,12 +101,14 @@ export function SecurityCard() {
       void q.refetch();
     },
   });
+  const ready = !q.isPending && !q.error && Boolean(v);
+  useSettingsSaveFooter(formId, { dirty, busy: save.busy, onReset: draft.reset, active: ready });
   return (
     <Section title="安全策略" description="登录与注册方式。">
-      {q.isPending || q.error || !v ? (
+      {!ready ? (
         <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} />
       ) : (
-        <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
+        <Form id={formId} busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
           <div className="settings-group">
             {securityFlags.map(([k, label, description]) => {
               const disabled = (k === "email_verification" && (!smtp.data?.configured || !v.registration_enabled)) || (k === "require_admin_mfa" && !v.totp_enabled);
@@ -107,10 +118,6 @@ export function SecurityCard() {
                 draft.set({ ...v, [k]: on });
               }} />;
             })}
-          </div>
-          <div className="actions">
-            <Button type="submit" disabled={save.busy || !dirty} busy={save.busy} busyText="正在保存…">保存</Button>
-            {dirty && <Button type="button" variant="ghost" disabled={save.busy} onClick={draft.reset}>放弃修改</Button>}
           </div>
           {save.error && <Notice tone="bad">{save.error}</Notice>}
         </Form>
@@ -133,14 +140,17 @@ export function SMTPCard() {
 }
 
 function SMTPForm({ value, saved }: { value: SMTPView; saved: () => void }) {
-  const draft = useDraft({ host: value.host, port: String(value.port || 465), username: value.username, password: "", from: value.from, from_name: value.from_name, use_tls: value.use_tls || !value.host });
+  const formId = useId();
+  const initial = { host: value.host, port: String(value.port || 465), username: value.username, password: "", from: value.from, from_name: value.from_name, use_tls: value.use_tls || !value.host };
+  const draft = useDraft(initial);
   const f = draft.value, setF = draft.set, dirty = draft.changed;
   const set = (p: Partial<typeof f>) => setF(previous => ({ ...previous, ...p }));
   const save = useFormAction(() => api("/admin/settings/smtp", "PUT", { ...f, port: Number(f.port) || 0 }), { ok: "已保存", onSuccess: () => { draft.commit(); saved(); } });
   const { run, isBusy, waitFor } = useRowAction();
+  useSettingsSaveFooter(formId, { dirty, busy: save.busy, onReset: () => setF(initial) });
   return (
     <Section title="邮件服务" description={value.configured ? "已配置，可发送找回密码与注册验证邮件。" : "未配置：登录页不提供找回密码。"}>
-      <Form busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
+      <Form id={formId} busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
         <FormGrid>
           <Field label="SMTP 服务器"><Input value={f.host} onChange={(e) => set({ host: e.target.value })} /></Field>
           <Field label="端口" customError={portError(f.port)}><Input inputMode="numeric" value={f.port} onChange={(e) => set({ port: e.target.value.replace(/\D/g, "") })} /></Field>
@@ -152,16 +162,12 @@ function SMTPForm({ value, saved }: { value: SMTPView; saved: () => void }) {
         <div className="settings-group">
           <SwitchField placement="end" label="使用 TLS" description="465 端口直接 TLS，其他端口 STARTTLS。" checked={f.use_tls} onCheckedChange={(use_tls) => set({ use_tls })} />
         </div>
-        <div className="actions">
-            <Button type="submit" disabled={save.busy || !dirty} busy={save.busy} busyText="正在保存…">保存</Button>
-            {dirty && <Button type="button" variant="ghost" disabled={save.busy} onClick={() => setF({ host: value.host, port: String(value.port || 465), username: value.username, password: "", from: value.from, from_name: value.from_name, use_tls: value.use_tls || !value.host })}>放弃修改</Button>}
-          {value.configured && (
-            <Button type="button" variant="outline" disabled={isBusy() || dirty} busy={isBusy("test")} busyText="正在发送…" onClick={() => void run("test", () => api("/admin/settings/smtp/test", "POST", {}), "测试邮件已发出", { wait: { label: `正在经 ${value.host || "SMTP 服务器"} 发送测试邮件`, max: 25 } })}>
-              发送测试邮件
-            </Button>
-          )}
-          <ActionsWait wait={waitFor("test")} />
-        </div>
+        {value.configured && (
+          <div className="actions">
+            <Button type="button" variant="outline" disabled={isBusy() || dirty} busy={isBusy("test")} busyText="正在发送…" onClick={() => void run("test", () => api("/admin/settings/smtp/test", "POST", {}), "测试邮件已发出", { wait: { label: `正在经 ${value.host || "SMTP 服务器"} 发送测试邮件`, max: 25 } })}>发送测试邮件</Button>
+            <ActionsWait wait={waitFor("test")} />
+          </div>
+        )}
         {dirty && <small className="text-[var(--weir-ink-3)]">未保存；先保存，再测试。</small>}
         {save.error && <Notice tone="bad">{save.error}</Notice>}
       </Form>
@@ -169,7 +175,10 @@ function SMTPForm({ value, saved }: { value: SMTPView; saved: () => void }) {
   );
 }
 
-type NotifyView = NotifySettings & { token_set: boolean };
+type NotifyView = NotifySettings & {
+  token_set: boolean;
+  daily_brief?: DailyBriefConfig | null;
+};
 
 function parseAdminTgUserIDs(raw: string): { ids: number[]; error: string } {
   const tokens = raw
@@ -213,47 +222,43 @@ export function NotifyCard() {
 }
 
 function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) {
-  const toDraft = (v: NotifyView) => ({
-    enabled: v.enabled,
-    bot_token: "",
-    chat_id: v.chat_id,
-    api_base: v.api_base,
-    interactive_enabled: Boolean(v.interactive_enabled),
-    admin_tg_user_ids_text: (v.admin_tg_user_ids ?? []).join(", "),
-  });
+  const formId = useId();
+  const dailyBriefMissing = isDailyBriefMissing(value.daily_brief);
+  const toDraft = (v: NotifyView) => buildNotifyDraft(v);
   const draft = useDraft(toDraft(value));
   const f = draft.value, setF = draft.set, dirty = draft.changed;
   const set = (p: Partial<typeof f>) => setF(previous => ({ ...previous, ...p }));
   const parsedTgIDs = parseAdminTgUserIDs(f.admin_tg_user_ids_text);
   const tgIDsError = parsedTgIDs.error || (f.interactive_enabled && parsedTgIDs.ids.length === 0 ? "启用快捷操作按钮时至少填写 1 个管理员 Telegram 用户 ID" : "");
+  const dailyBriefTimeError = validateDailyBriefTime(f.daily_brief_time, {
+    missing: dailyBriefMissing,
+    touched: f.daily_brief_touched,
+  });
   const interactiveMissingCreds = f.interactive_enabled && (!f.enabled || !f.chat_id.trim() || (!value.token_set && !f.bot_token.trim()));
   const save = useFormAction(
-    () => {
-      const { admin_tg_user_ids_text: _raw, ...rest } = f;
-      // 保留已在「提醒规则矩阵」里维护的阈值与离线开关，避免保存连接信息时重置
-      return api("/admin/settings/notify", "PUT", {
-        ...rest,
-        gate_offline: value.gate_offline,
-        user_quota_percent: value.user_quota_percent,
-        user_expiry_days: value.user_expiry_days,
-        source_expiry_days: value.source_expiry_days,
-        gate_expiry_days: value.gate_expiry_days,
-        exit_expiry_days: value.exit_expiry_days,
-        admin_tg_user_ids: parsedTgIDs.ids,
-      });
-    },
+    () =>
+      // 保留已在「提醒规则矩阵」里维护的阈值与离线开关；每日简报缺失且未改动时不提交该字段，避免覆盖服务端值。
+      api("/admin/settings/notify", "PUT", buildNotifyPayload(f, value, parsedTgIDs.ids)),
     {
       ok: "已保存",
       invalidate: [["notify-settings"]],
-      fields: { invalid_admin_tg_user_ids: "admin_tg_user_ids" },
+      fields: {
+        invalid_admin_tg_user_ids: "admin_tg_user_ids",
+        invalid_daily_brief_time: "daily_brief_time",
+      },
       onSuccess: () => { draft.commit(); saved(); },
     },
   );
   const { run, isBusy, waitFor } = useRowAction();
   const poller = value.poller_status;
+  const saveDisabled = save.busy || !dirty || !!tgIDsError || !!dailyBriefTimeError || interactiveMissingCreds;
+  const briefUnknown = dailyBriefMissing && !f.daily_brief_touched;
+  const briefDesc = !f.enabled ? (briefUnknown ? "先开启上面的 Telegram 通知。（当前配置未知）" : "先开启上面的 Telegram 通知。") : briefUnknown ? "未知：后端尚未返回每日简报配置，未修改时保存其他设置不会提交此项。" : "每天按指定时间向管理员发送线路、自优化与待办摘要。";
+  const briefHint = !f.enabled ? "先开启上面的 Telegram 通知。" : briefUnknown ? "当前状态未知 · 24 小时制 HH:MM（00:00–23:59）" : "24 小时制 HH:MM（00:00–23:59）";
+  useSettingsSaveFooter(formId, { dirty, disabled: saveDisabled, busy: save.busy, onReset: () => setF(toDraft(value)) });
   return (
     <Section title="Telegram 通知" description="提醒只包含名称与数值，不含订阅地址或凭据；同一事件 24 小时内只提醒一次。">
-      <Form busy={save.busy} errors={save.errors} onSubmit={() => { if (tgIDsError || interactiveMissingCreds) return; void save.submit(); }}>
+      <Form id={formId} busy={save.busy} errors={save.errors} onSubmit={() => { if (tgIDsError || dailyBriefTimeError || interactiveMissingCreds) return; void save.submit(); }}>
         <Notice tone="info">
           各事件通道开关、VPS 离线与到期/用量通知阈值已统一并入 <TextLink render={<Link to="/system?tab=notify&setting=alert-rules" />}>提醒规则矩阵</TextLink>。
         </Notice>
@@ -292,6 +297,26 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
           />
         </Field>
         {interactiveMissingCreds && <Notice tone="warn">启用快捷操作按钮须先开启 Telegram 通知并填写 Bot Token 与 Chat ID。</Notice>}
+        <div className="settings-group">
+          <SwitchField
+            placement="end"
+            label="每日简报"
+            description={briefDesc}
+            checked={f.daily_brief_enabled}
+            disabled={!f.enabled}
+            onCheckedChange={(daily_brief_enabled) => set({ daily_brief_enabled, daily_brief_touched: true })}
+          />
+        </div>
+        <Field label="每日简报时间" name="daily_brief_time" hint={briefHint} customError={dailyBriefTimeError}>
+          <Input
+            type="text"
+            inputMode="numeric"
+            disabled={!f.enabled}
+            placeholder={dailyBriefMissing && !f.daily_brief_touched ? "未知（HH:MM）" : "09:00"}
+            value={f.daily_brief_time}
+            onChange={(e) => set({ daily_brief_time: e.target.value, daily_brief_touched: true })}
+          />
+        </Field>
         {poller && (
           <div className="stack gap-2 rounded-[var(--weir-radius)] border border-[var(--weir-line-soft)] bg-[var(--weir-well)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -317,16 +342,12 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
             ) : null}
           </div>
         )}
-        <div className="actions">
-          <Button type="submit" disabled={save.busy || !dirty || !!tgIDsError || interactiveMissingCreds} busy={save.busy} busyText="正在保存…">保存</Button>
-          {dirty && <Button type="button" variant="ghost" disabled={save.busy} onClick={() => setF(toDraft(value))}>放弃修改</Button>}
-          {value.enabled && value.token_set && (
-            <Button type="button" variant="outline" disabled={isBusy() || dirty} busy={isBusy("test")} busyText="正在发送…" onClick={() => void run("test", () => api("/admin/settings/notify/test", "POST", {}), "测试通知已发出", { wait: { label: "正在发送测试通知", max: 15 } })}>
-              发送测试通知
-            </Button>
-          )}
-          <ActionsWait wait={waitFor("test")} />
-        </div>
+        {value.enabled && value.token_set && (
+          <div className="actions">
+            <Button type="button" variant="outline" disabled={isBusy() || dirty} busy={isBusy("test")} busyText="正在发送…" onClick={() => void run("test", () => api("/admin/settings/notify/test", "POST", {}), "测试通知已发出", { wait: { label: "正在发送测试通知", max: 15 } })}>发送测试通知</Button>
+            <ActionsWait wait={waitFor("test")} />
+          </div>
+        )}
         {dirty && <small className="text-[var(--weir-ink-3)]">未保存；先保存，再测试。</small>}
         {save.error && <Notice tone="bad">{save.error}</Notice>}
       </Form>
@@ -355,6 +376,7 @@ function BackupPreviewNotice({ value }: { value: BackupPreview }) {
 export function BackupCard() {
   const q = useQuery({ queryKey: ["webdav"], queryFn: () => api("/admin/backup/webdav") as Promise<WebdavView> });
   const { run, isBusy, waitFor } = useRowAction();
+  const [webdavOpen, setWebdavOpen] = useState(false);
   const remote = !!q.data?.url;
   const download = () => void run("export", exportBackup, "备份文件已下载", { fail: "导出失败" });
   const upload = () => void run("run", (track) => api("/admin/backup/webdav/run", "POST", {}, track), "备份已上传", { wait: { label: "正在上传备份到 WebDAV", max: 30 } }).then((ok) => { if (ok) void q.refetch(); });
@@ -368,8 +390,8 @@ export function BackupCard() {
         <ActionsWait wait={waitFor("run") || waitFor("export")} />
       </div>
       {q.error ? <Notice tone="bad">读取 WebDAV 设置失败：{q.error instanceof Error ? q.error.message : String(q.error)}</Notice> : last && <small className={q.data?.last_error ? "text-[var(--weir-bad-ink)]" : "text-[var(--weir-ink-3)]"}>{last}</small>}
-      <Collapsible variant="section" title="WebDAV 自动备份" summary={q.data ? (q.data.url ? (q.data.auto ? `每 ${q.data.hours} 小时` : "未开启自动") : "未配置") : undefined}>
-        {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : <WebdavForm value={q.data} saved={() => q.refetch()} />}
+      <Collapsible variant="section" title="WebDAV 自动备份" open={webdavOpen} onOpenChange={setWebdavOpen} summary={q.data ? (q.data.url ? (q.data.auto ? `每 ${q.data.hours} 小时` : "未开启自动") : "未配置") : undefined}>
+        {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /> : <WebdavForm value={q.data} active={webdavOpen} saved={() => q.refetch()} />}
       </Collapsible>
       <Collapsible variant="section" title="从文件恢复">
         <ImportForm />
@@ -438,7 +460,8 @@ function ImportForm() {
   );
 }
 
-function WebdavForm({ value, saved }: { value: WebdavView; saved: () => void }) {
+function WebdavForm({ value, active, saved }: { value: WebdavView; active: boolean; saved: () => void }) {
+  const formId = useId();
   const confirm = useConfirm();
   // 从 WebDAV 导入备份单独一个表单，要求当前密码；保存设置不需要
   const restoreForm = useRef<HTMLFormElement>(null);
@@ -465,9 +488,10 @@ function WebdavForm({ value, saved }: { value: WebdavView; saved: () => void }) 
   });
   const { run, isBusy, waitFor } = useRowAction();
   const busy = save.busy || restore.busy || parse.busy || isBusy();
+  useSettingsSaveFooter(formId, { dirty, disabled: busy || !dirty, busy: save.busy, active });
   return (
     <>
-      <Form busy={busy} errors={save.errors} onSubmit={() => void save.submit()}>
+      <Form id={formId} busy={busy} errors={save.errors} onSubmit={() => void save.submit()}>
         <FormGrid>
           <Field label="目录地址" name="url" hint="例如 https://dav.example.com/backup"><Input type="url" value={f.url} onChange={(e) => set({ url: e.target.value })} /></Field>
           <Field label="用户名"><Input autoComplete="off" value={f.username} onChange={(e) => set({ username: e.target.value })} /></Field>
@@ -479,15 +503,12 @@ function WebdavForm({ value, saved }: { value: WebdavView; saved: () => void }) 
           <SwitchField placement="end" label="自动备份" checked={f.auto} onCheckedChange={(auto) => set({ auto })} />
         </div>
         {save.error && <Notice tone="bad">{save.error}</Notice>}
-        <div className="actions">
-          <Button type="submit" disabled={busy || !dirty} busy={save.busy} busyText="正在保存…">保存</Button>
-          {value.url && (
-            <Button type="button" variant="outline" disabled={busy || dirty} busy={isBusy("files")} busyText="正在读取…" onClick={() => void run("files", async () => { const result = await api("/admin/backup/webdav/files"); setFiles(result.files); setRevision(result.revision); }, undefined, { wait: { label: "正在读取 WebDAV 目录", max: 30 } })}>
-              从 WebDAV 恢复
-            </Button>
-          )}
-          <ActionsWait wait={waitFor("files")} />
-        </div>
+        {value.url && (
+          <div className="actions">
+            <Button type="button" variant="outline" disabled={busy || dirty} busy={isBusy("files")} busyText="正在读取…" onClick={() => void run("files", async () => { const result = await api("/admin/backup/webdav/files"); setFiles(result.files); setRevision(result.revision); }, undefined, { wait: { label: "正在读取 WebDAV 目录", max: 30 } })}>从 WebDAV 恢复</Button>
+            <ActionsWait wait={waitFor("files")} />
+          </div>
+        )}
       </Form>
       {dirty && value.url && <small className="text-[var(--weir-ink-3)]">恢复读取的是已保存的目录；改了地址先保存。</small>}
       {files &&

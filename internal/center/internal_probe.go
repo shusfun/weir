@@ -9,6 +9,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 )
 
 // 每个节点一条长期内部实测凭据：加密保存，不过期，不计入用户、订阅和额度。
@@ -214,7 +215,7 @@ func (s *Server) waitProbeApplied(ctx context.Context, n *ent.Node) (*ent.Gate, 
 		if err != nil {
 			return nil, err
 		}
-		if g.Status != "active" {
+		if g.Status != gate.StatusActive {
 			return nil, errors.New("VPS 已撤销")
 		}
 		if g.FailedRevision >= g.ConfigRevision && g.FailedRevision > 0 {

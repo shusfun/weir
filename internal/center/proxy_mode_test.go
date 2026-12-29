@@ -18,6 +18,8 @@ import (
 func setupProxyModeFixture(t *testing.T) (*Server, *testClient, int, int, int, *testClient, int, *testClient) {
 	t.Helper()
 	s, admin, gate := setupGate(t)
+	// 本文件用 example.com 作普通直连示例；中心地址另设，避免与保护主机冲突。
+	setTestCenterOrigin(t, s, testCenterOrigin)
 	s.hooks.subCheckBinary = func(*Server, context.Context, string) (string, string, error) {
 		return "checker", "proxy-mode-test", nil
 	}
@@ -88,7 +90,7 @@ func TestSharedDirectEntriesSyncAndBypassAndDelete(t *testing.T) {
 		{"tony", tonyID, tony},
 		{"amy", amyID, amy},
 	} {
-		pol := loadPolicy(s.Store.Ent.User.GetX(ctx, tc.uid))
+		pol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tc.uid))
 		direct, ok := findEntryByValue(pol.Custom.Entries, "example.com")
 		if !ok {
 			t.Fatalf("%s 缺少共享直连条目 example.com：%#v", tc.name, pol.Custom.Entries)
@@ -111,10 +113,10 @@ func TestSharedDirectEntriesSyncAndBypassAndDelete(t *testing.T) {
 	}
 
 	// Tony 删除继承的直连条目后，应记入 RejectedRules（GroupID=0）且再次同步不复活。
-	tonyPol := loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID))
+	tonyPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID))
 	mustJSON(t, tony, "DELETE", "/api/v1/proxy/custom/entries/"+wantID, map[string]any{"revision": tonyPol.Revision}, 200)
 	mustJSON(t, tony, "GET", "/api/v1/proxy", nil, 200)
-	tonyPol = loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID))
+	tonyPol = mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID))
 	if _, found := findEntryByValue(tonyPol.Custom.Entries, "example.com"); found {
 		t.Fatalf("Tony 删除的共享直连条目在重新同步后不应复活：%+v", tonyPol.Custom.Entries)
 	}
@@ -124,10 +126,10 @@ func TestSharedDirectEntriesSyncAndBypassAndDelete(t *testing.T) {
 	}
 
 	// Amy 修改共享直连条目的 bypass 后，转为本地覆盖且不重复继承。
-	amyPol := loadPolicy(s.Store.Ent.User.GetX(ctx, amyID))
+	amyPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, amyID))
 	mustJSON(t, amy, "PATCH", "/api/v1/proxy/custom/entries/"+wantID, map[string]any{"revision": amyPol.Revision, "bypass": false}, 200)
 	mustJSON(t, amy, "GET", "/api/v1/proxy", nil, 200)
-	amyPol = loadPolicy(s.Store.Ent.User.GetX(ctx, amyID))
+	amyPol = mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, amyID))
 	var amyMatches []contracts.CustomEntry
 	for _, e := range amyPol.Custom.Entries {
 		if e.Value == "example.com" {
@@ -140,7 +142,7 @@ func TestSharedDirectEntriesSyncAndBypassAndDelete(t *testing.T) {
 
 	// 验证管理员删除 example.com 后，新跟随者不再继承。
 	var adminDirectID string
-	for _, e := range loadPolicy(s.Store.Ent.User.GetX(ctx, owner.ID)).Custom.Entries {
+	for _, e := range mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, owner.ID)).Custom.Entries {
 		if e.Value == "example.com" {
 			adminDirectID = e.ID
 			break
@@ -155,7 +157,7 @@ func TestSharedDirectEntriesSyncAndBypassAndDelete(t *testing.T) {
 	bobID := int(bobRes["id"].(float64))
 	bob := login(t, s, "bob@example.test", "BobUser2026!")
 	mustJSON(t, bob, "GET", "/api/v1/proxy", nil, 200)
-	if _, found := findEntryByValue(loadPolicy(s.Store.Ent.User.GetX(ctx, bobID)).Custom.Entries, "example.com"); found {
+	if _, found := findEntryByValue(mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, bobID)).Custom.Entries, "example.com"); found {
 		t.Fatalf("全局所有者删除直连条目后新跟随者不应再看到 example.com")
 	}
 
@@ -165,13 +167,13 @@ func TestSharedDirectEntriesSyncAndBypassAndDelete(t *testing.T) {
 	mustJSON(t, admin, "POST", "/api/v1/proxy/custom/append", map[string]any{
 		"revision": ownerRev, "source": "dup.example.com", "target": "group:" + itoa(g1ID),
 	}, 200)
-	ownerPol := loadPolicy(s.Store.Ent.User.GetX(ctx, owner.ID))
+	ownerPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, owner.ID))
 	ownerPol.Custom.Entries = append(ownerPol.Custom.Entries, contracts.CustomEntry{
 		ID: randomHex(12), Kind: "domain_suffix", Value: "dup.example.com", Target: "direct", Enabled: true, Bypass: true,
 	})
-	s.Store.Ent.User.UpdateOneID(owner.ID).SetProxyPolicy(policyMap(ownerPol)).ExecX(ctx)
+	s.Store.Ent.User.UpdateOneID(owner.ID).SetProxyPolicy(mustPolicyMap(t, ownerPol)).ExecX(ctx)
 	s.refreshGlobalFollowers(ctx, owner.ID)
-	bobPol := loadPolicy(s.Store.Ent.User.GetX(ctx, bobID))
+	bobPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, bobID))
 	var dupMatches []contracts.CustomEntry
 	for _, e := range bobPol.Custom.Entries {
 		if e.Value == "dup.example.com" {
@@ -224,7 +226,7 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 	// Tony、Amy 初次同步。
 	mustJSON(t, tony, "GET", "/api/v1/proxy", nil, 200)
 	mustJSON(t, amy, "GET", "/api/v1/proxy", nil, 200)
-	tonyBefore := loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID))
+	tonyBefore := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID))
 	if _, ok := findEntryByValue(tonyBefore.Custom.Entries, "example.com"); !ok {
 		t.Fatalf("Tony 切换前缺少 example.com")
 	}
@@ -246,7 +248,7 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 	if idemInherit["ok"] != true || idemInherit["proxy_mode"] != contracts.ProxyModeInherit {
 		t.Fatalf("幂等切换 inherit 响应异常：%v", idemInherit)
 	}
-	if loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID)).Revision != tonyBefore.Revision {
+	if mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID)).Revision != tonyBefore.Revision {
 		t.Fatalf("幂等切换 inherit 不应修改 revision")
 	}
 
@@ -255,13 +257,13 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 	if swCustom["ok"] != true || swCustom["proxy_mode"] != contracts.ProxyModeCustom {
 		t.Fatalf("切换 custom 响应异常：%v", swCustom)
 	}
-	tonyCustomPol := loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID))
+	tonyCustomPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID))
 	if !tonyCustomPol.OverrideGlobal || tonyCustomPol.Revision != tonyBefore.Revision+1 {
 		t.Fatalf("切换 custom 状态异常：override=%v rev=%d before=%d", tonyCustomPol.OverrideGlobal, tonyCustomPol.Revision, tonyBefore.Revision)
 	}
 	// 重复切 custom 幂等、revision 不变。
 	mustJSON(t, admin, "PUT", "/api/v1/admin/users/"+itoa(tonyID)+"/proxy-mode", map[string]any{"mode": "custom"}, 200)
-	if loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID)).Revision != tonyCustomPol.Revision {
+	if mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID)).Revision != tonyCustomPol.Revision {
 		t.Fatalf("重复切换 custom 不应修改 revision")
 	}
 	// 审计校验：proxy.mode 包含 from/to/trace_id。
@@ -283,7 +285,7 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 	}, 200)
 	rev = int(appended["policy"].(map[string]any)["revision"].(float64))
 	var exID string
-	for _, e := range loadPolicy(s.Store.Ent.User.GetX(ctx, owner.ID)).Custom.Entries {
+	for _, e := range mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, owner.ID)).Custom.Entries {
 		if e.Value == "example.com" {
 			exID = e.ID
 			break
@@ -293,7 +295,7 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 
 	// Tony 处于 custom：Groups 与 Custom.Entries 逐字段与切换前完全一致。
 	mustJSON(t, tony, "GET", "/api/v1/proxy", nil, 200)
-	tonyAfterGlobal := loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID))
+	tonyAfterGlobal := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID))
 	if !reflect.DeepEqual(tonyAfterGlobal.Groups, tonyBefore.Groups) {
 		t.Fatalf("custom 模式下 Tony Groups 受全局变更影响：\nbefore=%#v\nafter=%#v", tonyBefore.Groups, tonyAfterGlobal.Groups)
 	}
@@ -303,7 +305,7 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 
 	// Amy 处于 inherit：随全局变化。
 	mustJSON(t, amy, "GET", "/api/v1/proxy", nil, 200)
-	amyAfterGlobal := loadPolicy(s.Store.Ent.User.GetX(ctx, amyID))
+	amyAfterGlobal := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, amyID))
 	if len(amyAfterGlobal.Groups) != 2 {
 		t.Fatalf("Amy 应同步到两个分组（G1, G2）：%#v", amyAfterGlobal.Groups)
 	}
@@ -378,7 +380,7 @@ func TestProxyModeCustomFreezeRestoreAndValidation(t *testing.T) {
 	if swBack["ok"] != true || swBack["proxy_mode"] != contracts.ProxyModeInherit {
 		t.Fatalf("切回 inherit 响应异常：%v", swBack)
 	}
-	tonyRestored := loadPolicy(s.Store.Ent.User.GetX(ctx, tonyID))
+	tonyRestored := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, tonyID))
 	if tonyRestored.OverrideGlobal {
 		t.Fatalf("切回 inherit 后 OverrideGlobal 应为 false")
 	}

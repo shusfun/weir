@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -50,12 +51,19 @@ func kernelEnv(name string) []string {
 }
 
 // args 读取某内核已应用的参数（与配置文件放在一起）；没有时用默认参数。
-func (s *Supervisor) args(name string) kernelconf.KernelArgs {
+func (s *Supervisor) args(name string) (kernelconf.KernelArgs, error) {
 	var a kernelconf.KernelArgs
-	if b, err := os.ReadFile(filepath.Join(s.p.CoresDir, name+".args.json")); err == nil {
-		_ = json.Unmarshal(b, &a)
+	b, err := os.ReadFile(filepath.Join(s.p.CoresDir, name+".args.json"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return a, nil
+		}
+		return a, fmt.Errorf("read %s args: %w", name, err)
 	}
-	return a
+	if err = json.Unmarshal(b, &a); err != nil {
+		return a, fmt.Errorf("decode %s args: %w", name, err)
+	}
+	return a, nil
 }
 
 // SetArgs 保存某内核的运行参数（切换配置时写入，Start 时读取）。
@@ -63,7 +71,10 @@ func (s *Supervisor) SetArgs(name string, a kernelconf.KernelArgs) error {
 	if err := kernelconf.CheckArgs(a); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(a)
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
 	return os.WriteFile(filepath.Join(s.p.CoresDir, name+".args.json"), b, 0640)
 }
 
@@ -152,7 +163,11 @@ func (s *Supervisor) keep(pr *proc, bin string, started chan<- error) {
 			}
 			return
 		}
-		run, _, err := kernelArgs(pr.name, s.args(pr.name), s.config(pr.name))
+		loadedArgs, err := s.args(pr.name)
+		var run []string
+		if err == nil {
+			run, _, err = kernelArgs(pr.name, loadedArgs, s.config(pr.name))
+		}
 		if err != nil {
 			if first {
 				started <- err

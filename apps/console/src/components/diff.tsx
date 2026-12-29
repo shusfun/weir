@@ -1,8 +1,7 @@
 // DiffView：逐行差异（新增绿、删除红，未变的长段落折叠成一行）。驱动草稿、驱动历史与保存前检查共用。
-export interface DiffLine {
-  op: " " | "+" | "-" | "…";
-  text: string;
-}
+import type { DiffLine } from "../lib/drafts";
+
+export type { DiffLine };
 
 const lineClass: Record<string, string> = {
   "+": "bg-[var(--weir-ok-soft)] text-[var(--weir-ok-ink)]",

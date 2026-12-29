@@ -73,7 +73,12 @@ func (h *Helper) restoreKernels(before []kernelSnapshot, touched map[string]bool
 				errs = append(errs, fmt.Errorf("%s 回滚启动失败：%w", s.name, err))
 				break
 			}
-			if ports := h.savedAuxiliaryHealth(s.name); len(ports) > 0 && !h.healthyPorts(s.name, ports) {
+			ports, err := h.savedAuxiliaryHealth(s.name)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s 回滚健康检查未知：%w", s.name, err))
+				break
+			}
+			if len(ports) > 0 && !h.healthyPorts(s.name, ports) {
 				errs = append(errs, fmt.Errorf("%s 回滚健康检查失败", s.name))
 				break
 			}

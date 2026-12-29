@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/url"
 	"slices"
@@ -23,7 +24,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/route"
 	"github.com/shusfun/weir/internal/store/ent/ruletemplate"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
 	"github.com/shusfun/weir/internal/store/ent/subprofile"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
@@ -159,8 +159,10 @@ func nodeCreateTitle(ctx context.Context, s *Server, p *planCtx, args map[string
 		return fmt.Sprintf("在 %s 上新建隐藏中转节点", gate)
 	}
 	preset, _ := args["preset"].(string)
-	if pr, ok := s.presetByID(ctx, preset); ok {
+	if pr, ok, err := s.findPresetByID(ctx, preset); err == nil && ok {
 		preset = pr.Name
+	} else if err != nil {
+		slog.WarnContext(ctx, "read preset for node create title failed", "preset", preset, "err", sanitizeReasonError(err))
 	}
 	if name, _ := args["name"].(string); name != "" {
 		return fmt.Sprintf("在 %s 上新建节点 %s（%s）", gate, name, preset)
@@ -252,9 +254,14 @@ func loadExit(ctx context.Context, s *Server, args map[string]any) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(spec)
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return nil, fmt.Errorf("编码出口配置失败：%w", err)
+	}
 	v := map[string]any{}
-	_ = json.Unmarshal(raw, &v)
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("解码出口配置失败：%w", err)
+	}
 	v["enabled"] = o.Enabled
 	v["pin_mode"] = string(o.PinMode)
 	v["max_concurrency"], v["queue_ms"], v["idle_evict_sec"] = o.MaxConcurrency, o.QueueMs, o.IdleEvictSec
@@ -507,26 +514,14 @@ var opDraftCaps = []Capability{
 	{Name: "source.refresh", Title: "刷新订阅源", Purpose: "立即重新拉取订阅源，更新节点缓存与用量。",
 		Kind: "draft", Risk: "normal", Object: "source", Params: []Param{{Key: "source_id", Label: "订阅源", Kind: "ref", Ref: "source", Required: true}},
 		op: &opSpec{kind: "action", method: "POST", handler: h(func(s *Server) gin.HandlerFunc { return s.refreshSource }), path: keys("source_id", "id"), pathKeys: []string{"source_id"}, self: "source_id"}},
-	{Name: "profile.create", Title: "新建订阅组", Purpose: "新建订阅组：选哪些订阅源与手动节点、按什么规则模板输出。分配给用户用 profile.grant。",
+	{Name: "profile.create", Title: "新建订阅组", Purpose: "新建订阅组：选哪些订阅源与手动节点、按什么规则模板输出。",
 		Kind: "draft", Risk: "normal", Object: "profile", Creates: true, Params: profileParams(false),
 		op: &opSpec{kind: "create", method: "POST", handler: h(func(s *Server) gin.HandlerFunc { return s.saveProfile }), path: noPath, body: profileBody, undo: "profile.delete", idKey: "profile_id"}},
 	{Name: "profile.update", Title: "修改订阅组", Purpose: "修改订阅组；没给的字段保持原样。",
 		Kind: "draft", Risk: "normal", Object: "profile", Params: profileParams(true),
 		op: &opSpec{kind: "update", method: "PATCH", handler: h(func(s *Server) gin.HandlerFunc { return s.saveProfile }), path: keys("profile_id", "id"), pathKeys: []string{"profile_id"},
 			self: "profile_id", load: loadProfile, body: profileBody}},
-	{Name: "profile.grant", Title: "分配订阅组", Purpose: "设置订阅组分配给哪些用户（完整名单：不在名单里的用户取消分配，他们的这个订阅地址随即失效；新分配的用户各得到一个订阅地址）。重新分配会换新的订阅地址，所以这一步不能撤回。",
-		Kind: "draft", Risk: "normal", Object: "profile",
-		Params: []Param{{Key: "profile_id", Label: "订阅组", Kind: "ref", Ref: "profile", Required: true}, {Key: "user_ids", Label: "分配给", Kind: "refs", Ref: "user", Required: true, Hint: "完整的用户名单"}},
-		op: &opSpec{kind: "update", method: "PUT", handler: h(func(s *Server) gin.HandlerFunc { return s.setGrants }), path: keys("profile_id", "id"), pathKeys: []string{"profile_id"},
-			self: "profile_id", noUndo: true, load: func(ctx context.Context, s *Server, args map[string]any) (map[string]any, error) {
-				gs, err := s.Store.Ent.SubGrant.Query().Where(subgrant.ProfileIDEQ(numberOf(args["profile_id"]))).Order(ent.Asc(subgrant.FieldUserID)).All(ctx)
-				ids := make([]any, 0, len(gs))
-				for _, g := range gs {
-					ids = append(ids, float64(g.UserID))
-				}
-				return map[string]any{"user_ids": ids}, err
-			}}},
-	{Name: "profile.delete", Title: "删除订阅组", Purpose: "删除订阅组：分配给用户的这个订阅地址随即失效。不能撤回，只能是最后一步。",
+	{Name: "profile.delete", Title: "删除订阅组", Purpose: "删除订阅组。不能撤回，只能是最后一步。",
 		Kind: "draft", Risk: "danger", Object: "profile", Last: true, Params: []Param{{Key: "profile_id", Label: "订阅组", Kind: "ref", Ref: "profile", Required: true}},
 		op: &opSpec{kind: "delete", method: "DELETE", handler: h(func(s *Server) gin.HandlerFunc { return s.deleteProfile }), path: keys("profile_id", "id"), pathKeys: []string{"profile_id"}, self: "profile_id"}},
 	{Name: "template.create", Title: "新建规则模板", Purpose: "新建自定义规则模板（保存前检查格式）；订阅组的 settings.template 写 custom:编号 使用它。",
@@ -691,7 +686,61 @@ func edgeCapabilities() []Capability {
 				edgeNodeParam,
 				{Key: "reason", Label: "变更依据", Kind: "string"},
 			}, plan: planEdgeChange, exec: execEdgeChange},
+		{Name: "edge.pool.unadopt_candidate", Title: "撤回自优化采纳的候选", Purpose: "只撤回同一次自优化运行采纳的候选，将其恢复到采纳前状态；删除本次新建的候选不能撤回。",
+			Kind: "draft", Risk: "normal", Object: "edge_pool", Sources: []string{"dsh"}, Last: false,
+			Params: []Param{
+				{Key: "run_id", Label: "自优化运行编号", Kind: "string", Required: true},
+				edgePoolParam,
+				edgeCandCodeParam,
+				{Key: "addr", Label: "候选公网地址", Kind: "string"},
+				edgePortParam,
+			}, plan: planEdgeUnadoptCandidate, exec: execEdgeUnadoptCandidate},
 	}
+}
+
+var hostRepairKeyLabels = map[string]string{
+	"net.ipv4.tcp_congestion_control":    "拥塞控制",
+	"net.core.default_qdisc":             "排队规则",
+	"net.core.rmem_max":                  "接收缓冲",
+	"net.core.wmem_max":                  "发送缓冲",
+	"net.ipv4.tcp_slow_start_after_idle": "空闲慢启动",
+	"net.ipv4.tcp_mtu_probing":           "MTU 探测",
+	"net.ipv4.tcp_fastopen":              "TCP Fast Open",
+	"net.ipv4.tcp_notsent_lowat":         "未发缓冲低水位",
+	"net.ipv4.tcp_tw_reuse":              "TIME_WAIT 复用",
+	"net.ipv4.tcp_rmem":                  "TCP 接收缓冲",
+	"net.ipv4.tcp_wmem":                  "TCP 发送缓冲",
+	"net.core.somaxconn":                 "监听队列上限",
+	"net.core.netdev_max_backlog":        "网卡收包队列",
+	"tc.qdisc":                           "网卡排队规则",
+	"net.tcpmss":                         "MSS 钳制",
+	"dns.resolvers":                      "系统 DNS",
+}
+
+func hostRepairKeyOptions() [][2]string {
+	keys := contracts.HostRepairKeysOf(contracts.HostRepairTuning, contracts.HostRepairDNS)
+	out := make([][2]string, 0, len(keys))
+	for _, k := range keys {
+		label := hostRepairKeyLabels[k]
+		if label == "" {
+			label = k
+		}
+		out = append(out, [2]string{k, label})
+	}
+	return out
+}
+
+func hostRepairValueHint() string {
+	keys := contracts.HostRepairKeysOf(contracts.HostRepairTuning, contracts.HostRepairDNS)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		label := hostRepairKeyLabels[k]
+		if label == "" {
+			label = k
+		}
+		parts = append(parts, label+" "+strings.Join(contracts.HostRepairValues(k), "/"))
+	}
+	return strings.Join(parts, "；")
 }
 
 var opReadCaps = []Capability{
@@ -753,14 +802,7 @@ var opReadCaps = []Capability{
 	{Name: "list_presets", Title: "协议方案", Purpose: "列出建节点可选的协议方案（就是「新建节点」第 1 步的选项）：编号、名称、说明、内核、协议、传输、安全（reality / tls / none）、是否需要证书、能否作出口，以及「高级」里可以改的字段。给 gate_id 时还返回这台 VPS 现在能不能用（available）及原因（why），先看这个再选方案，不要逐个提交草稿试错。推荐协议前先读，不要凭印象。", Kind: "read",
 		Params: []Param{{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate"}},
 		read: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
-			if id := numberOf(args["gate_id"]); id > 0 {
-				g, err := s.Store.Ent.Gate.Get(ctx, id)
-				if err != nil {
-					return nil, errors.New("VPS 不存在")
-				}
-				return toModel(s.presetsForGate(ctx, g)), nil
-			}
-			return toModel(s.presets(ctx)), nil
+			return s.readPresetsTool(ctx, args)
 		}},
 	{Name: "get_gate", Title: "VPS 详情", Purpose: "读取一台 VPS 的详情：在线、配置是否生效、程序版本、系统与架构、公网地址、运行中的内核、内核版本锁定、正在监听的端口（VPS 上报的）、防火墙、1Panel，以及这台 VPS 上的节点、出口、分流规则数量。", Kind: "read",
 		Params: []Param{{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate", Required: true}},
@@ -835,8 +877,8 @@ var opReadCaps = []Capability{
 	{Name: "host.repair", Title: "宿主修复", Purpose: "按白名单修改一台 VPS 的系统参数或把被污染的系统 DNS 改到公网解析器。执行前备份，执行后按体检同样的方法复测，没有改善就回退，不重启代理内核。只能在管理员确认并且 Laya 复判通过后执行。", Kind: "draft", Risk: "normal", Object: "gate", Sources: []string{"dsh", "analysis"},
 		Params: []Param{
 			{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate", Required: true},
-			{Key: "key", Label: "项目", Kind: "enum", Required: true, Options: [][2]string{{"net.ipv4.tcp_congestion_control", "拥塞控制"}, {"net.core.default_qdisc", "排队规则"}, {"net.core.rmem_max", "接收缓冲"}, {"net.core.wmem_max", "发送缓冲"}, {"net.ipv4.tcp_slow_start_after_idle", "空闲慢启动"}, {"net.ipv4.tcp_mtu_probing", "MTU 探测"}, {"net.ipv4.tcp_fastopen", "TCP Fast Open"}, {"net.ipv4.tcp_notsent_lowat", "未发缓冲低水位"}, {"net.ipv4.tcp_tw_reuse", "TIME_WAIT 复用"}, {"dns.resolvers", "系统 DNS"}}},
-			{Key: "value", Label: "目标值", Kind: "string", Required: true, Hint: "拥塞控制 bbr/cubic；排队规则 fq/fq_codel；缓冲 16777216/8388608/212992；空闲慢启动 0/1；MTU 探测 0/1/2；Fast Open 0/1/3；低水位 16384/131072/4294967295；TIME_WAIT 复用 0/1/2；系统 DNS 用 public"},
+			{Key: "key", Label: "项目", Kind: "enum", Required: true, Options: hostRepairKeyOptions()},
+			{Key: "value", Label: "目标值", Kind: "string", Required: true, Hint: hostRepairValueHint()},
 		},
 		plan: func(ctx context.Context, s *Server, _ *planCtx, st *DraftStep) error {
 			key, _ := st.Args["key"].(string)

@@ -10,13 +10,17 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-func protectionActionRevision(action protectionAction) string {
+func protectionActionRevision(action protectionAction) (string, error) {
 	action.Notification = ""
 	action.NotificationAttempts = 0
 	action.NotificationNext = nil
 	action.EffectiveState = ""
 	action.SuspendedReason = ""
-	return settingsHash(toMap(action))
+	m, err := toMap(action)
+	if err != nil {
+		return "", err
+	}
+	return settingsHash(m)
 }
 
 var protectionPromotionCaps = []Capability{{
@@ -30,15 +34,22 @@ var protectionPromotionCaps = []Capability{{
 			return err
 		}
 		var action protectionAction
-		b, _ := json.Marshal(row.Data)
+		b, err := json.Marshal(row.Data)
+		if err != nil {
+			return err
+		}
 		if err = contracts.DecodeStrict(b, &action, 64<<10); err != nil {
 			return err
 		}
 		if action.RevokedAt != nil || !action.Until.After(time.Now()) {
 			return errors.New("protection action expired or revoked")
 		}
-		p.versions["protection-action:"+id] = protectionActionRevision(action)
-		st.Result = map[string]any{"expected_revision": protectionActionRevision(action)}
+		rev, err := protectionActionRevision(action)
+		if err != nil {
+			return err
+		}
+		p.versions["protection-action:"+id] = rev
+		st.Result = map[string]any{"expected_revision": rev}
 		st.Preview = []string{"取消这条处置的自动到期，必须手动撤销", "仍受保护名单约束；自动处置总开关不撤销管理员确认的永久策略"}
 		st.Diff = fullProfileDiff(action.Until.Format(time.RFC3339), "永久，直至管理员撤销")
 		return nil
@@ -52,14 +63,21 @@ var protectionPromotionCaps = []Capability{{
 				return err
 			}
 			var action protectionAction
-			b, _ := json.Marshal(row.Data)
+			b, err := json.Marshal(row.Data)
+			if err != nil {
+				return err
+			}
 			if err = contracts.DecodeStrict(b, &action, 64<<10); err != nil {
 				return err
 			}
 			if action.RevokedAt != nil || !action.Until.After(time.Now()) {
 				return errors.New("protection action expired or revoked")
 			}
-			if expected == "" || protectionActionRevision(action) != expected {
+			rev, err := protectionActionRevision(action)
+			if err != nil {
+				return err
+			}
+			if expected == "" || rev != expected {
 				return errors.New("protection action changed; preview again")
 			}
 			action.Automatic, action.Permanent, action.Until = false, true, time.Time{}
@@ -68,7 +86,11 @@ var protectionPromotionCaps = []Capability{{
 				return err
 			}
 			defer tx.Rollback()
-			if err = tx.Resource.UpdateOneID(row.ID).SetKind("protection-permanent").SetData(toMap(action)).Exec(ctx); err != nil {
+			actionData, encErr := toMap(action)
+			if encErr != nil {
+				return encErr
+			}
+			if err = tx.Resource.UpdateOneID(row.ID).SetKind("protection-permanent").SetData(actionData).Exec(ctx); err != nil {
 				return err
 			}
 			if _, err = tx.Audit.Create().SetActor(x.actor.GetInt("user_id")).SetAction("defense.promote").SetTarget(id).SetResult("ok").SetDetail(map[string]any{"trace_id": taskTrace(ctx)}).Save(ctx); err != nil {

@@ -18,7 +18,10 @@ func TestMeterPendingReportSurvivesLossRestartAndOnlyAdvancesOnExactAck(t *testi
 	if err := st.save(path); err != nil {
 		t.Fatal(err)
 	}
-	restored := loadState(path)
+	restored, err := loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	restored.Totals["a"] = Counter{Up: 150}
 	restored.Seq++
 	got := restored.prepareMeter(true)
@@ -80,7 +83,11 @@ func TestMeterEmptyAcknowledgementSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 空的确认表经 JSON omitempty 省略；随后第一笔增量仍须正常确认。
-	st = loadState(path)
+	var err error
+	st, err = loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.Seq++
 	st.Totals["first-user"] = Counter{Down: 42}
 	report := st.prepareMeter(true)

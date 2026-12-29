@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -83,7 +84,12 @@ func (s *Server) inspectSourceDraft(c *gin.Context) {
 		return
 	}
 	id := randomHex(12)
-	blob, _ := json.Marshal(storedInspection{URL: req.URL, UserAgent: req.UserAgent, PlusAsSpace: req.PlusAsSpace, GateID: req.GateID, Started: r.Started, Raw: r.RawNodes, Result: r, Health: in.Health, Summary: in.Summary})
+	blob, err := json.Marshal(storedInspection{URL: req.URL, UserAgent: req.UserAgent, PlusAsSpace: req.PlusAsSpace, GateID: req.GateID, Started: r.Started, Raw: r.RawNodes, Result: r, Health: in.Health, Summary: in.Summary})
+	if err != nil {
+		finish(err)
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err = s.writeBoundedAuxCache(ctx, sourceInspectionKey(id), string(blob), sourceInspectionTTL); err != nil {
 		finish(err)
 		failInternal(c, 503, "inspect_store_failed", err)
@@ -112,7 +118,8 @@ func (s *Server) applyInspectionLocked(ctx context.Context, id string, saved *en
 		return false, err
 	}
 	var in storedInspection
-	if err = json.Unmarshal([]byte(raw), &in); err != nil {
+	if err = json.Unmarshal([]byte(raw), &in); err != nil { // json-err-tolerated: treat corrupt source inspection cache as cache miss (applied=false)
+		slog.WarnContext(ctx, "decode source inspection cache failed", "source_id", id, "err", sanitizeReasonError(err))
 		return false, nil
 	}
 	if in.URL != saved.URL || in.UserAgent != saved.UserAgent || in.PlusAsSpace != saved.PlusAsSpace {

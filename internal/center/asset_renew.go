@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -135,8 +136,9 @@ func parseAssetFields(req map[string]json.RawMessage, cur assetFields) (assetFie
 			return true, "", nil
 		}
 		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return true, "", errors.New("invalid_" + key + ": 字段格式须为字符串")
+		if err := json.Unmarshal(raw, &s); err != nil {
+			slog.Warn("parse asset renew string field failed", "field", key, "err", sanitizeReasonError(err))
+			return true, "", wrapErrCause("invalid_"+key+": 字段格式须为字符串", err)
 		}
 		return true, strings.TrimSpace(s), nil
 	}
@@ -185,8 +187,9 @@ func parseAssetFields(req map[string]json.RawMessage, cur assetFields) (assetFie
 			out.RenewalAmountMinor = nil
 		} else {
 			var amt int64
-			if json.Unmarshal(raw, &amt) != nil {
-				return out, present, errors.New("invalid_renewal_amount: 续费金额须为最小货币单位整数")
+			if err := json.Unmarshal(raw, &amt); err != nil {
+				slog.Warn("parse asset renew amount failed", "err", sanitizeReasonError(err))
+				return out, present, wrapErrCause("invalid_renewal_amount: 续费金额须为最小货币单位整数", err)
 			}
 			if amt < 0 || amt > maxRenewalAmountMinor {
 				return out, present, errors.New("invalid_renewal_amount: 续费金额须在 0 至 1000000000000 之间")

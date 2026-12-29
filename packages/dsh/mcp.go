@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -46,7 +47,12 @@ func MCPHandler(config MCPConfig) http.Handler {
 			} `json:"params"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+		if err := decoder.Decode(&req); err != nil {
+			slog.WarnContext(r.Context(), "dsh mcp: decode request failed", "err", err)
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		if decoder.Decode(new(any)) != io.EOF {
 			http.Error(w, "invalid request", 400)
 			return
 		}
@@ -101,6 +107,9 @@ func MCPHandler(config MCPConfig) http.Handler {
 			resp["result"] = result
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		// json-err-tolerated: HTTP response headers already sent; cannot emit secondary error payload
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			slog.WarnContext(ctx, "dsh mcp: encode response failed", "err", err)
+		}
 	})
 }

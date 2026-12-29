@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -108,23 +106,6 @@ func NormalizeRuleSetFormat(format string) string {
 	default:
 		return ""
 	}
-}
-
-// ruleSetHostTarget extracts the host or IP literal from a remote rule-set URL so clients
-// without a per-rule-set download proxy option can match the host as DIRECT before the rule set.
-func ruleSetHostTarget(rawURL string) (host string, isIP bool, ok bool) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return "", false, false
-	}
-	h := strings.TrimSpace(strings.Trim(u.Hostname(), "[]"))
-	if h == "" {
-		return "", false, false
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		return ip.String(), true, true
-	}
-	return strings.ToLower(h), false, true
 }
 
 // RenderCNDomainsRuleSet renders the embedded domestic domain list in the requested client format.

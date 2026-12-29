@@ -88,11 +88,12 @@ func TestMeterRecordsRate(t *testing.T) {
 		t.Fatalf("long gap must not add rate bytes: %d", b)
 	}
 	s.Store.Ent.RateSample.Update().SetAt(minuteOf(time.Now()).Add(-time.Minute)).ExecX(ctx)
-	ownMap, err := s.userRates(ctx, uid)
+	now := time.Now()
+	ownMap, err := s.userRatesAt(ctx, uid, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	allMap, err := s.nodeRates(ctx, []int{nid})
+	allMap, err := s.nodeRatesAt(ctx, []int{nid}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

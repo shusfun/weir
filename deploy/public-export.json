@@ -1,15 +1,16 @@
 {
   "directories": ["apps", "internal", "packages", "deploy", "docs", "third_party", "examples", "ent", "services"],
-  "files": ["README.md", "VERSION", "go.mod", "go.sum", "go.work", "go.work.sum", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "ui-static.config.json", ".gitignore", ".gitattributes", "LICENSE*", "NOTICE*"],
+  "files": ["README.md", "VERSION", "go.mod", "go.sum", "go.work", "go.work.sum", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "ui-static.config.json", ".gitignore", ".gitattributes", ".prettierrc", "LICENSE*", "NOTICE*"],
   "github": [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/sing-box.yml", ".github/release-notes/*"],
   "private_paths": ["docs/decisions.html", "docs/design.html", "docs/implementation.html", "docs/evidence", "apps/console/scan", ".github/workflows/export-public.yml", ".github/release-notes/v0.1.48.md"],
-  "private_directories": [".agents", ".claude", ".codex", ".freebuff", "private", "node_modules", "__pycache__", ".cache", "dist", "coverage"],
+  "private_directories": [".agents", ".claude", ".codex", ".freebuff", "private", "node_modules", "__pycache__", ".cache", "dist", "coverage", ".t3pt"],
   "private_names": ["AGENTS.md", "CLAUDE.md"],
   "content_exempt_paths": ["deploy/public-export.json", "internal/subout/data/", "internal/accountsecurity/data/", "third_party/subscription-reference/"],
   "content_ipv4_allow": {
     "internal/netbucket/netbucket_test.go": ["0.0.0.0/0"],
     "internal/center/bg_lifecycle_continuation_repro_test.go": ["113.108.0.0/16"],
     "internal/center/bucket_resolve_test.go": ["113.108.0.0/16"],
+    "internal/center/gate_origin_test.go": ["113.108.0.0/16"],
     "internal/center/edge_score_test.go": ["113.108.0.0/16", "198.51.101.0/24"],
     "internal/center/edge_v0148_test.go": ["113.108.0.0/16"],
     "internal/center/proxy_policy.go": ["91.108.0.0/16", "149.154.160.0/20"],

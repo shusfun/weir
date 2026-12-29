@@ -252,7 +252,9 @@ func TestDeployedNodeTestReplacesStaleRunningTask(t *testing.T) {
 	if r := finishNodeTest(t, s, next); r.Status != "passed" {
 		t.Fatalf("replacement probe: %+v", r)
 	}
-	if j, ok := s.jobs.Get(old.ID); !ok || j.Status != jobCancelled {
+	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if j, ok := s.jobs.Wait(waitCtx, old.ID); !ok || j.Status != jobCancelled {
 		t.Fatalf("obsolete task not cancelled: %+v", j)
 	}
 }
@@ -552,7 +554,11 @@ func TestDeployedNodeTestCancelDiscardsLateSuccess(t *testing.T) {
 func TestCheckStaleReachabilitiesSkipsFreshNodesUnderLock(t *testing.T) {
 	var calls atomic.Int32
 	s, _, n := readyDeployedNode(t, "ss2022", withDeployedProbe(nil), withBatchNodeProbe(func(_ context.Context, opts nodeprobe.BatchOptions) (map[string]nodeprobe.Check, error) {
-		calls.Add(1)
+		// batchNodeProbeFn 全仓仅两个调用方：reach_probe.go (PublicOnly=false) 与 subscription_probe.go (PublicOnly=true)。
+		// 按调用来源字段 opts.PublicOnly 区分，不依赖 ctx.Value 传递，避免 ctx 丢失导致假阴性。
+		if !opts.PublicOnly {
+			calls.Add(1)
+		}
 		out := map[string]nodeprobe.Check{}
 		for _, p := range opts.Proxies {
 			out[fmt.Sprint(p["name"])] = nodeprobe.Check{Status: "passed", LatencyMS: 12}

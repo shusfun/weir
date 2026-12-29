@@ -45,7 +45,11 @@ func (s *Server) previewLayaPreparation(c *gin.Context) {
 	}
 	p := localGatePreview{Actor: c.GetInt("user_id"), Role: selfupdate.LocalRole(), Expires: time.Now().Add(10 * time.Minute), Action: "prepare-laya"}
 	id := randomHex(16)
-	b, _ := json.Marshal(p)
+	b, err := json.Marshal(p)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err := s.Store.KV.Set(c.Request.Context(), "host-preview:"+id, string(b), 10*time.Minute); err != nil {
 		failInternal(c, 503, "save_failed", err)
 		return
@@ -61,7 +65,11 @@ func (s *Server) confirmLayaPreparation(c *gin.Context) {
 			return err
 		}
 		var p localGatePreview
-		if !ok || json.Unmarshal([]byte(raw), &p) != nil || p.Actor != c.GetInt("user_id") || p.Action != "prepare-laya" || p.Role != selfupdate.LocalRole() || time.Now().After(p.Expires) {
+		if !ok {
+			failure(c, 409, "host_preview_expired")
+			return nil
+		}
+		if err := json.Unmarshal([]byte(raw), &p); err != nil || p.Actor != c.GetInt("user_id") || p.Action != "prepare-laya" || p.Role != selfupdate.LocalRole() || time.Now().After(p.Expires) {
 			failure(c, 409, "host_preview_expired")
 			return nil
 		}

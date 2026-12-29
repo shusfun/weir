@@ -133,7 +133,11 @@ func (s *Server) openRelay(ctx context.Context, gateID int, req contracts.AssetF
 					}
 					current.ConsumerToken, current.ConsumerUntil = randomHex(24), time.Now().UTC().Add(time.Minute)
 					session = current
-					return s.Store.Ent.Resource.UpdateOne(row).SetData(toMap(current)).Exec(ctx)
+					curData, encErr := toMap(current)
+					if encErr != nil {
+						return encErr
+					}
+					return s.Store.Ent.Resource.UpdateOne(row).SetData(curData).Exec(ctx)
 				})
 			}
 			return errors.New("relay_transfer_busy")
@@ -157,7 +161,11 @@ func (s *Server) openRelay(ctx context.Context, gateID int, req contracts.AssetF
 			return err
 		}
 		session.ActionID = action.ID
-		if _, err = tx.Resource.Create().SetKind(relaySessionKind).SetKey(session.ID).SetData(toMap(session)).Save(ctx); err != nil {
+		sessData, encErr := toMap(session)
+		if encErr != nil {
+			return encErr
+		}
+		if _, err = tx.Resource.Create().SetKind(relaySessionKind).SetKey(session.ID).SetData(sessData).Save(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetAction("asset.relay.open").SetTarget(session.ID).SetResult("accepted").SetDetail(map[string]any{"trace_id": session.TraceID, "gate_id": gateID, "origin": "center.openRelay", "maximum_bytes": session.MaxSize}).Save(ctx); err != nil {
@@ -206,7 +214,11 @@ func (s *Server) closeRelay(ctx context.Context, id string, gateID int, consumer
 			return err
 		}
 		defer tx.Rollback()
-		if err = tx.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(id)).SetData(toMap(session)).Exec(ctx); err != nil {
+		sessData, encErr := toMap(session)
+		if encErr != nil {
+			return encErr
+		}
+		if err = tx.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(id)).SetData(sessData).Exec(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Resource.Delete().Where(resource.KindEQ(relayChunkKind), resource.KeyHasPrefix(id+":")).Exec(ctx); err != nil {
@@ -234,7 +246,11 @@ func (s *Server) renewRelayConsumer(ctx context.Context, previous relaySession) 
 			return errors.New("relay_consumer_lost")
 		}
 		current.ConsumerUntil = time.Now().UTC().Add(time.Minute)
-		return s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(current.ID)).SetData(toMap(current)).Exec(ctx)
+		curData, encErr := toMap(current)
+		if encErr != nil {
+			return encErr
+		}
+		return s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(current.ID)).SetData(curData).Exec(ctx)
 	})
 	return current, err
 }
@@ -283,10 +299,18 @@ func (s *Server) writeRelayChunk(ctx context.Context, id string, gateID int, off
 			return err
 		}
 		defer tx.Rollback()
-		if _, err = tx.Resource.Create().SetKind(relayChunkKind).SetKey(fmt.Sprintf("%s:%012d", id, offset)).SetData(toMap(chunk)).Save(ctx); err != nil {
+		chunkData, encErr := toMap(chunk)
+		if encErr != nil {
+			return encErr
+		}
+		sessData, encErr := toMap(session)
+		if encErr != nil {
+			return encErr
+		}
+		if _, err = tx.Resource.Create().SetKind(relayChunkKind).SetKey(fmt.Sprintf("%s:%012d", id, offset)).SetData(chunkData).Save(ctx); err != nil {
 			return err
 		}
-		if err = tx.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(id)).SetData(toMap(session)).Exec(ctx); err != nil {
+		if err = tx.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(id)).SetData(sessData).Exec(ctx); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -357,7 +381,11 @@ func (s *Server) materializeRelayLocked(ctx context.Context, session relaySessio
 		return err
 	}
 	session.ConsumerUntil = time.Now().UTC().Add(time.Minute)
-	if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(session.ID)).SetData(toMap(session)).Exec(ctx); err != nil {
+	sessData, encErr := toMap(session)
+	if encErr != nil {
+		return encErr
+	}
+	if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(session.ID)).SetData(sessData).Exec(ctx); err != nil {
 		return err
 	}
 	if err = os.Rename(temporary, destination); err != nil {

@@ -1,0 +1,4 @@
+sing_box_version=1.14.11
+patch_revision=1
+github.com/sagernet/sing-quic=v0.7.2-0.20261222105445-4e091c605615
+github.com/sagernet/sing-vmess=v0.2.9-0.20261222105445-389585b06e6f

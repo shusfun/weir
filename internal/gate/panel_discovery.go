@@ -123,7 +123,11 @@ func decryptPanelAPIKey(value, id, key string) (string, error) {
 }
 
 func (h *Helper) discoverPanel(ctx context.Context) error {
-	if _, ok := h.loadPanel(); ok {
+	_, ok, err := h.loadPanel()
+	if err != nil {
+		return err
+	}
+	if ok {
 		return nil
 	}
 	if _, err := os.Stat("/www/server/panel"); err == nil {
@@ -140,7 +144,10 @@ func (h *Helper) discoverPanel(ctx context.Context) error {
 	if _, err = newPanelClient(cfg).version(ctx); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(cfg)
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("编码 Weir 面板授权失败：%w", err)
+	}
 	if err = os.MkdirAll(filepath.Dir(h.panelPath()), 0700); err != nil {
 		return err
 	}

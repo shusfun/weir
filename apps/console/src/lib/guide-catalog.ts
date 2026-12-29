@@ -38,11 +38,11 @@ const versions: Record<string, number> = {
   "page:/subscriptions:处理链": 4,
   "page:/subscriptions:默认设置": 2,
   "page:/subscriptions:输出模板": 3,
-  "page:/subscriptions:订阅组": 8,
+  "page:/subscriptions:订阅组": 9,
   "page:/subscriptions:订阅检查": 2,
-  "page:/pages": 8,
-  "page:/users": 9,
-  "dialog:创建用户": 4,
+  "page:/pages": 9,
+  "page:/users": 10,
+  "dialog:创建用户": 5,
   "page:/links": 6,
   "page:/my/codes": 3,
   "page:/codes": 4,
@@ -127,7 +127,7 @@ const pages: Record<string, [string, string, string]> = {
   ],
   "/users": [
     "给别人开账号和发订阅",
-    "在这里一次性设好对方的流量额度、到期日、能用的节点和机场订阅组，省得建完账号还要到处补权限。",
+    "在这里一次性设好对方的流量额度、到期日和能用的节点，省得建完账号还要到处补权限。",
     "点右上角「新建用户」，保存后会直接弹出来他的订阅链接和二维码，发给他就能连。要临时续期或停用，勾选多个人用批量操作，或点行尾「详情」单独改。",
   ],
   "/codes": [
@@ -139,6 +139,11 @@ const pages: Record<string, [string, string, string]> = {
     "帮别人发兑换码",
     "管理员授权后，你可以在这里按指定套餐生成一次性兑换码，并随时看哪些码已经被领走。",
     "点生成后立刻复制明文发给对应的人；关闭弹窗后不再展示原文。",
+  ],
+  "/my/devices": [
+    "管理已配对的客户端设备",
+    "在这里给设备生成一次性配对码、查看在线与推送同步状态、下发诊断命令，并按运营商查看线路质量汇总。",
+    "点击「配对新设备」选择订阅链接生成配对码；需要排查连接时打开设备详情或下发诊断。切到「线路质量」可按时间范围查看各运营商下的线路成功率与延迟分位。",
   ],
   "/kernels": [
     "管理代理内核版本",
@@ -167,7 +172,7 @@ const pages: Record<string, [string, string, string]> = {
   ],
   "/pages": [
     "搭建免登录的公开介绍页",
-    "想给访客一个说明页、公开订阅卡片或服务器在线看板（不泄露后台管理权限和真实 IP），就在这里排版发布。",
+    "想给访客一个说明页、公告、留言板或服务器在线看板（不泄露后台管理权限和真实 IP），就在这里排版发布。",
     "先编辑内容并预览，确认里面没写私密地址或真实节点后再启用；开启「状态看板」时可只勾选想公开的 VPS 并改用脱敏名字。",
   ],
   "/ops/audit": [
@@ -198,6 +203,10 @@ const tabs: Record<string, Record<string, [string, string]>> = {
     "节点": ["挑一个节点测一下通不通", "看到连不上的节点可以先点实测或并发压测确认原因，不用反复在客户端里盲试。"],
     "关系视图": ["看清出口和实时速率", "点任意线路查看它从哪台 VPS 进、从哪里出以及当前速度；暂时没采集到的会标「未知」。"],
   },
+  "/my/devices": {
+    "设备": ["配对、排查与撤销设备", "查看每台客户端设备的在线状态、推送摘要和最近诊断结果；已撤销设备需要重新配对。"],
+    "线路质量": ["按运营商查看线路表现", "切换 1 小时到 7 天查看成功率、p50/p90 与断流次数；样本不足时不会显示 0% 或假数字。"],
+  },
   "/codes": {
     "兑换码": ["发码和查领用记录", "挑好套餐后点生成，就能得到一次性兑换码或邀请码；明文只显示这一次，记得当场复制保存。"],
     "套餐预设": ["提前配好可复用的套餐", "在这里设定流量、天数和可用节点，后面发码直接选它就行；改套餐不会影响已经发出去的旧码。"],
@@ -212,7 +221,7 @@ const tabs: Record<string, Record<string, [string, string]>> = {
     "处理链": ["批量改名和过滤节点", "用筛选、重命名规则把杂乱的节点名理顺，改完直接看右侧预览确认效果。"],
     "默认设置": ["定好全站默认处理规则", "给所有订阅组设一套通用的命名和转换习惯，新建组时就不用重复调。"],
     "输出模板": ["定制客户端分组模板", "想让生成的订阅自带某套策略组和分流规则，就在这里改内置模板；保存前会自动检查格式是否合法。"],
-    "订阅组": ["把来源打包成一份订阅", "左侧勾选订阅源或子组、设好过滤条件和模板，右侧马上预览剩多少节点。做好后就能分配给用户或公开页。"],
+    "订阅组": ["把来源打包成一份订阅", "左侧勾选订阅源或子组、设好过滤条件和模板，右侧马上预览剩多少节点。做好后即可预览或用真实内核实测。"],
     "订阅检查": ["发出去前先验一遍格式", "用真实内核加载检查你生成的订阅，提前发现语法错误。注意检查通过只说明格式没错，实际能不能上网还是要客户端连一次。"],
   },
   "/system": {
@@ -269,18 +278,12 @@ const dialogs: Record<string, GuideStep[]> = {
     step("exit", "改完配置记得重测", "在这里核对出口位置、需要放行的端口和连接凭据。只要改了端口、出口或优选池，旧的实测结果就会作废，记得点一次重测。", "dialog"),
   ],
   "新建节点": [
-    step(
-      "preset",
-      "选服务器和协议方案",
+    step("preset", "选服务器和协议方案",
       "先选节点跑在哪台 VPS 上，再挑类型（普通节点给客户端连；隐藏中转只做内部转发，不开公网端口）。不确定怎么选时，直连优先 VLESS + REALITY；想走 Cloudflare 优选，选带 WS / HTTPUpgrade / XHTTP / gRPC + TLS 且非自签证书的方案。",
-      "node-preset",
-    ),
-    step(
-      "advanced",
-      "避开同机端口冲突",
+      "node-preset"),
+    step("advanced", "避开同机端口冲突",
       "开启 CF 优选后选优选池和回源域名。因为 Cloudflare 固定只回源到 2053 / 2083 / 2087 / 2096 / 8443 这几个 HTTPS 端口，系统会自动帮你避开 443 反代并提示冲突，照着用就行。",
-      "node-options",
-    ),
+      "node-options"),
     {
       ...step("save", "创建后记得放行端口", "点「创建节点」下发配置；完成后按提示去云厂商安全组或防火墙放行对应端口，然后回节点详情做一次实测。隐藏中转节点不用开公网端口，同步完即可用。", "node-submit"),
       wait: { method: "POST", path: "/admin/nodes", exact: true },
@@ -288,7 +291,7 @@ const dialogs: Record<string, GuideStep[]> = {
   ],
   "创建用户": [
     step("account", "填好登录邮箱和备注", "邮箱就是对方登录用的账号，备注写昵称方便认人。密码留空会自动生成，只展示这一次，保存后记得复制。", "form"),
-    step("quota", "设清流量和能用的节点", "要不限量必须打开「不限额度」开关，关着时填 0 代表完全没流量。顺手把可用节点和订阅组勾上，一步到位。", "user-plan"),
+    step("quota", "设清流量和能用的节点", "要不限量必须打开「不限额度」开关，关着时填 0 代表完全没流量。顺手把可用节点勾上，一步到位。", "user-plan"),
     {
       ...step("save", "保存后直接拿订阅发给对方", "点保存会自动跳进用户详情，把里面的订阅地址或二维码发给他导入客户端就能用。", "user-submit"),
       wait: { method: "POST", path: "/admin/users", exact: true },
@@ -302,6 +305,12 @@ const dialogs: Record<string, GuideStep[]> = {
   "版本与更新": [
     step("center", "先更中心再看 VPS 同步", "上方管理中心面板自身的更新和回退；下方看各台 VPS（Gate 执行端）是否已自动跟上最新版本号，同机部署的会跟着一起更新。", "dialog"),
     step("rollout", "稳妥起见用手动灰度", "服务器多的话切到「手动灰度」，先升一台试水，没问题再推下一批。遇到失败或超时会自动暂停，保住其余节点。", "dialog"),
+  ],
+  "自优化护栏": [
+    step("guardrails", "配置运行模式与护栏", "先用影子模式观察；自动模式仅执行加资源类动作，受上限、冷却与熔断约束。", "auto-optimize-settings"),
+  ],
+  "重启等待窗口": [
+    step("window", "设置低峰等待窗口", "需要重启内核的变更会按所选窗口等待连接回落再下发。", "restart-window-settings"),
   ],
 };
 
@@ -459,13 +468,13 @@ function resolveGuide(path: string, context: CtxLayer, identity: GuideIdentity):
   if (path.startsWith("/p/")) {
     return {
       id: "public-page",
-      version: 3,
+      version: 4,
       title: "公开页面",
       steps: [
         step(
           "browse",
-          "浏览公开内容与订阅卡片",
-          "公开页仅展示管理员明确分享的内容与可用客户端，控制台管理权限不会因此外泄。",
+          "浏览公开内容",
+          "公开页仅展示管理员公开发布的说明、状态看板与留言板，控制台管理权限不会因此外泄。",
           "public-content",
         ),
       ],
@@ -473,7 +482,7 @@ function resolveGuide(path: string, context: CtxLayer, identity: GuideIdentity):
   }
   const info = pages[path];
   if (!info) return null;
-  const allowed = ["/my/nodes", "/my/exits", "/links", "/proxy", "/security", "/my/codes"];
+  const allowed = ["/my/nodes", "/my/exits", "/my/devices", "/links", "/proxy", "/security", "/my/codes"];
   if (identity.role !== "admin" && !allowed.includes(path)) return null;
   const guide = overview(`page:${path}`, info[0], info[1], info[2]);
   if (path === "/proxies") {

@@ -334,7 +334,7 @@ func (s *Server) ensureLive(ctx context.Context, gids []int) map[int]LiveGateSta
 			out[g.ID] = LiveGateState{State: "error", Reason: "无法读取 VPS 心跳：" + redact(err.Error())}
 			continue
 		}
-		if g.Status != gate.StatusActive || seen == nil || time.Since(*seen) >= 90*time.Second {
+		if g.Status != gate.StatusActive || seen == nil || time.Since(*seen) >= gateOnlineTTL {
 			out[g.ID] = LiveGateState{State: "offline", Reason: "VPS 未在线"}
 			continue
 		}

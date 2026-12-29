@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/shusfun/weir/internal/acme"
@@ -58,6 +59,7 @@ type serverHooks struct {
 	lookupPublicHost           func(context.Context, string) ([]net.IP, error)
 	cfLookupTXT                func(context.Context, string) ([]string, error)
 	localInterfaceAddrs        func() ([]net.Addr, error)
+	probeGateOrigin            func(context.Context, string) error
 	sshDial                    func(context.Context, string, int) (net.Conn, error)
 	advisorGateBenchmark       func(context.Context, int) (*contracts.GateBenchmark, error)
 	advisorExitPurity          func(context.Context, int) (*contracts.ExitPurity, error)
@@ -66,19 +68,28 @@ type serverHooks struct {
 	advisorGateTrafficForecast func(context.Context, int, time.Time) (gateTrafficForecast, error)
 	crossGateNodeTest          func(context.Context, int, int, JobRun) (nodeTestResult, error)
 	aiRouteFindings            func(context.Context) ([]aiRouteFinding, error)
+	faultHook                  func(site string) error
+	clientEventsWaiting        func()
+	subOverrideBeforeBackfill  func(uid int)
+	autoOptimizeRevoke         func(context.Context, *gin.Context, *autoOptimizeRun) error
+	autoOptimizePoolCounts     func(context.Context, time.Time, int) ([]poolGroupCount, error)
+	briefPendingDrafts         func(context.Context) ([]*Draft, int, error)
+	extraCaps                  []Capability // 只给测试注册额外的草稿能力；生产为空。
 
 	passwordHashCost       int
 	nonexistentAccountHash []byte
 
-	actionInline                time.Duration
-	cfMigratePace               time.Duration
-	cfAPIRetryBaseDelay         time.Duration
-	distributionRetryAfterRange *[2]int
-	edgeRouteApplyWaitTimeout   time.Duration
-	edgeRouteApplyPollInterval  time.Duration
-	edgeCandidateProbeCooldown  *time.Duration
-	exitCenterProbeTTL          time.Duration
-	tgPollerBackoff             time.Duration
+	actionInline                  time.Duration
+	cfMigratePace                 time.Duration
+	cfAPIRetryBaseDelay           time.Duration
+	distributionRetryAfterRange   *[2]int
+	edgeRouteApplyWaitTimeout     time.Duration
+	edgeRouteApplyPollInterval    time.Duration
+	edgeCandidateProbeCooldown    *time.Duration
+	exitCenterProbeTTL            time.Duration
+	tgPollerBackoff               time.Duration
+	shutdownWaitTimeout           time.Duration
+	autoOptimizeRevokeExecTimeout time.Duration
 }
 
 func defaultExternalProbeSupported() bool {
@@ -90,7 +101,11 @@ func defaultDeployedProbeBinary(s *Server, ctx context.Context, kernel string) (
 	if err != nil {
 		return "", "", kernelconf.Driver{}, err
 	}
-	d, _, err := s.drivers(ctx).Select(kernel, version)
+	drvSet, err := s.drivers(ctx)
+	if err != nil {
+		return "", "", kernelconf.Driver{}, err
+	}
+	d, _, err := drvSet.Select(kernel, version)
 	return bin, version, d, err
 }
 
@@ -213,6 +228,13 @@ func (s *Server) localInterfaceAddrsFn() func() ([]net.Addr, error) {
 	return net.InterfaceAddrs
 }
 
+func (s *Server) probeGateOriginFn() func(context.Context, string) error {
+	if s != nil && s.hooks.probeGateOrigin != nil {
+		return s.hooks.probeGateOrigin
+	}
+	return defaultProbeGateOrigin
+}
+
 func (s *Server) sshDialFn() func(context.Context, string, int) (net.Conn, error) {
 	if s != nil && s.hooks.sshDial != nil {
 		return s.hooks.sshDial
@@ -241,6 +263,13 @@ func (s *Server) nonexistentAccountHashBytes() []byte {
 		return s.hooks.nonexistentAccountHash
 	}
 	return defaultNonexistentAccountHash
+}
+
+func (s *Server) checkFault(site string) error {
+	if s != nil && s.hooks.faultHook != nil {
+		return s.hooks.faultHook(site)
+	}
+	return nil
 }
 
 func (s *Server) actionInlineDuration() time.Duration {
@@ -304,4 +333,39 @@ func (s *Server) tgPollerBackoffDuration() time.Duration {
 		return s.hooks.tgPollerBackoff
 	}
 	return defaultTGPollerBackoff
+}
+
+func (s *Server) shutdownWaitTimeoutDuration() time.Duration {
+	if s != nil && s.hooks.shutdownWaitTimeout > 0 {
+		return s.hooks.shutdownWaitTimeout
+	}
+	return 5 * time.Second
+}
+
+func (s *Server) autoOptimizeRevokeExecTimeoutDuration() time.Duration {
+	if s != nil && s.hooks.autoOptimizeRevokeExecTimeout > 0 {
+		return s.hooks.autoOptimizeRevokeExecTimeout
+	}
+	return autoOptimizeRevokeExecTimeout
+}
+
+func (s *Server) autoOptimizeRevokeFn() func(context.Context, *gin.Context, *autoOptimizeRun) error {
+	if s != nil && s.hooks.autoOptimizeRevoke != nil {
+		return s.hooks.autoOptimizeRevoke
+	}
+	return s.revokeAutoOptimizeRun
+}
+
+func (s *Server) autoOptimizePoolCountsFn() func(context.Context, time.Time, int) ([]poolGroupCount, error) {
+	if s != nil && s.hooks.autoOptimizePoolCounts != nil {
+		return s.hooks.autoOptimizePoolCounts
+	}
+	return s.poolGroupCounts
+}
+
+func (s *Server) briefPendingDraftsFn() func(context.Context) ([]*Draft, int, error) {
+	if s != nil && s.hooks.briefPendingDrafts != nil {
+		return s.hooks.briefPendingDrafts
+	}
+	return s.pendingDrafts
 }

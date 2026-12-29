@@ -64,9 +64,14 @@ func (r *Registry) Tools(source string) []Tool {
 		if len(t.Sources) != 0 && !slices.Contains(t.Sources, source) {
 			continue
 		}
-		b, _ := json.Marshal(t.InputSchema)
+		b, err := json.Marshal(t.InputSchema)
+		if err != nil {
+			panic(fmt.Errorf("dsh tool %s frozen schema marshal failed: %w", t.Name, err))
+		}
 		var schema map[string]any
-		_ = json.Unmarshal(b, &schema)
+		if err = json.Unmarshal(b, &schema); err != nil {
+			panic(fmt.Errorf("dsh tool %s frozen schema unmarshal failed: %w", t.Name, err))
+		}
 		if props, ok := schema["properties"].(map[string]any); ok {
 			for _, key := range t.Secret {
 				delete(props, key)
@@ -109,7 +114,7 @@ func (r *Registry) Call(ctx context.Context, source, name string, args json.RawM
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
 		}
-		if json.Unmarshal(args, &obj) != nil || obj == nil {
+		if err = json.Unmarshal(args, &obj); err != nil || obj == nil {
 			return result, errors.New("tool arguments must be an object")
 		}
 		for _, key := range t.Secret {

@@ -52,9 +52,11 @@ func (s *Server) passUser(c *gin.Context, u *ent.User) (passkeyUser, error) {
 	}
 	for _, item := range items {
 		var credential webauthn.Credential
-		if json.Unmarshal(item.Credential, &credential) == nil {
-			p.credentials = append(p.credentials, credential)
+		if err := json.Unmarshal(item.Credential, &credential); err != nil {
+			slog.ErrorContext(c.Request.Context(), "passkey credential decode failed", "user_id", u.ID, "passkey_id", item.ID, "err", sanitizeReasonError(err))
+			return p, fmt.Errorf("passkey %d 凭据损坏，需重新登记: %w", item.ID, err)
 		}
+		p.credentials = append(p.credentials, credential)
 	}
 	return p, nil
 }
@@ -88,7 +90,11 @@ func (s *Server) passEnabled(c *gin.Context) bool {
 
 func (s *Server) savePassSession(c *gin.Context, id int, kind string, data *webauthn.SessionData, options any) {
 	token := randomToken(32)
-	b, _ := json.Marshal(passSession{UserID: id, Kind: kind, Data: *data})
+	b, err := json.Marshal(passSession{UserID: id, Kind: kind, Data: *data})
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err := s.Store.KV.Set(c.Request.Context(), "passkey:"+digest(token), string(b), 5*time.Minute); err != nil {
 		failInternal(c, 503, "session_unavailable", err)
 		return
@@ -103,7 +109,11 @@ func (s *Server) consumePassSession(c *gin.Context, kind string) (passSession, b
 		failInternal(c, 503, "session_unavailable", err)
 		return ses, false
 	}
-	if !ok || json.Unmarshal([]byte(raw), &ses) != nil || ses.Kind != kind {
+	if !ok {
+		failure(c, 401, "passkey_challenge_invalid")
+		return ses, false
+	}
+	if err = json.Unmarshal([]byte(raw), &ses); err != nil || ses.Kind != kind {
 		failure(c, 401, "passkey_challenge_invalid")
 		return ses, false
 	}
@@ -180,7 +190,11 @@ func (s *Server) passLoginFinish(c *gin.Context) {
 		failure(c, 401, "passkey_verification_failed")
 		return
 	}
-	b, _ := json.Marshal(credential)
+	b, err := json.Marshal(credential)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	// 写回签名计数等变化；凭据必须属于该用户。
 	n, err := s.Store.Ent.Passkey.Update().Where(passkey.CredentialIDEQ(digest(string(credential.ID))), passkey.UserIDEQ(u.ID)).SetCredential(b).SetLastUsedAt(time.Now()).Save(ctx)
 	if err != nil {
@@ -253,7 +267,11 @@ func (s *Server) passRegisterFinish(c *gin.Context) {
 		failure(c, 400, "passkey_verification_failed")
 		return
 	}
-	b, _ := json.Marshal(credential)
+	b, err := json.Marshal(credential)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if _, err = s.Store.Ent.Passkey.Create().SetUserID(u.ID).SetCredentialID(digest(string(credential.ID))).SetCredential(b).Save(c.Request.Context()); err != nil {
 		if ent.IsConstraintError(err) {
 			failure(c, 409, "passkey_already_exists")
@@ -318,7 +336,7 @@ func (s *Server) deletePasskey(c *gin.Context) {
 		return
 	}
 	if err = s.revokeAll(ctx, uid); err != nil {
-		slog.Warn("revoke sessions after passkey delete failed", "user_id", uid, "err", err)
+		slog.Warn("revoke sessions after passkey delete failed", "user_id", uid, "err", sanitizeReasonError(err))
 	}
 	s.audit(c, "auth.passkey.delete", "self", "ok")
 	c.JSON(200, gin.H{"ok": true})

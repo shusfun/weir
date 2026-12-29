@@ -24,6 +24,8 @@
   --weir-swatch-day-ok: #1a7f4b;
   --weir-swatch-day-warn: #8f5300;
   --weir-swatch-day-bad: #bd292e;
+  /* 禁用主按钮描边（亮/暗两套在 raised/panel/base/well 四种底上均 ≥ 3.10:1） */
+  --weir-swatch-day-disabled-line: #82858b;
   --weir-swatch-night-bg: #08090b;
   --weir-swatch-night-side: #0d0e11;
   --weir-swatch-night-card: #111216;
@@ -35,11 +37,13 @@
   --weir-swatch-night-ink-3: #868b95;
   --weir-swatch-night-line: rgb(255 255 255 / 0.07);
   --weir-swatch-night-line-2: rgb(255 255 255 / 0.13);
+  --weir-swatch-night-line-control: rgb(255 255 255 / 0.37);
   --weir-swatch-night-acc: #6c78e8;
   --weir-swatch-night-acc-ink: #a7b1ff;
   --weir-swatch-night-ok: #5fd39b;
   --weir-swatch-night-warn: #f1bd69;
   --weir-swatch-night-bad: #ff8f8f;
+  --weir-swatch-night-disabled-line: #666a73;
   /* 材质原料（weir-v6.css 的 --glass / --dot / --paper / --pill） */
   --weir-swatch-day-glass: rgb(243 243 239 / 0.61);
   --weir-swatch-day-glass-line: rgb(255 255 255 / 0.55);
@@ -107,6 +111,10 @@
   --weir-ink-3: var(--weir-swatch-day-ink-3);
   --weir-ink-engraved: var(--weir-swatch-day-ink-3);
   --weir-ink-4: rgb(27 28 31 / 0.33);
+  /* 禁用主按钮：凹面底 + ≥3:1 边框 + 次弱文字，权重低于可用的描边次按钮 */
+  --weir-disabled-bg: var(--weir-well);
+  --weir-disabled-line: var(--weir-swatch-day-disabled-line);
+  --weir-disabled-ink: var(--weir-ink-3);
 
   /* ---- 主色：靛蓝。主按钮用墨色胶囊（--weir-pill），强调色给链接、选中、进度与焦点 ---- */
   --weir-blue: var(--weir-swatch-day-acc);
@@ -447,6 +455,9 @@
   --weir-ink-3: var(--weir-swatch-night-ink-3);
   --weir-ink-engraved: var(--weir-swatch-night-ink-3);
   --weir-ink-4: rgb(233 234 237 / 0.29);
+  --weir-disabled-bg: var(--weir-well);
+  --weir-disabled-line: var(--weir-swatch-night-disabled-line);
+  --weir-disabled-ink: var(--weir-ink-3);
 
   --weir-blue: var(--weir-swatch-night-acc);
   --weir-indicator: var(--weir-swatch-night-acc);
@@ -477,7 +488,8 @@
   --weir-off: var(--weir-swatch-night-ink-3);
   --weir-switch-on: var(--weir-swatch-night-ok);
   --weir-knob: #f1f1ef;
-  --weir-control-border: var(--weir-swatch-night-line-2);
+  /* 暗色未选中控件描边：原 --weir-swatch-night-line-2 (0.13) 在 card #111216 / raise #1b1c22 上仅 1.44–1.50:1；提至 0.37（3.44–3.46:1），过 WCAG 1.4.11 非文本 3:1 且对齐奇数档 */
+  --weir-control-border: var(--weir-swatch-night-line-control);
   /* 白字角标：#6c78e8 上白字只有 3.8，用深一档的靛蓝 */
   --weir-badge: #5d69d9;
   --weir-badge-ink: #ffffff;

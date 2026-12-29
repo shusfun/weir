@@ -69,42 +69,11 @@ func TestSub01SaveSourceWithInspectionNoDeadlock(t *testing.T) {
 	}
 }
 
-func TestSub02AnonRefreshIgnoredAndRateLimitedAndRetentionIsolated(t *testing.T) {
+// 订阅组匿名分享已删除（D3），匿名 ?refresh=1 的前半段随功能删除；这里只保留保留策略分开截断的断言。
+func TestSub02RetentionIsolated(t *testing.T) {
 	parallelTest(t)
-	s, admin := newInstalledServer(t)
-	s.AllowPrivateSources = true
+	s, _ := newInstalledServer(t)
 	ctx := t.Context()
-	var calls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		fmt.Fprint(w, trojanLine(1, "HK-01"))
-	}))
-	defer upstream.Close()
-	src := s.Store.Ent.SubSource.Create().SetName("s").SetURL(upstream.URL).SetNodeCache(true).SaveX(ctx)
-	p := s.Store.Ent.SubProfile.Create().SetName("pub").SetSourceIds([]int{src.ID}).SetEnabled(true).SaveX(ctx)
-	shared := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles/"+itoa(p.ID)+"/share", map[string]any{"days": 7}, 200)
-	shareURL := shared["url"].(string)
-	parsed, err := url.Parse(shareURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	anon := &testClient{t: t, router: admin.router}
-	// Warm up group cache (first populates raw cache, second populates rendered cache).
-	for i := 0; i < 2; i++ {
-		if w := anon.do("GET", parsed.RequestURI()+"?target=base64", nil, nil); w.Code != 200 {
-			t.Fatalf("warmup %d got %d: %s", i, w.Code, w.Body.String())
-		}
-	}
-	afterWarm := calls.Load()
-	// Anonymous ?refresh=1 must NOT bypass cache to re-fetch upstream.
-	for i := 0; i < 2; i++ {
-		if w := anon.do("GET", parsed.RequestURI()+"?target=base64&refresh=1", nil, nil); w.Code != 200 {
-			t.Fatalf("anon refresh %d got %d", i, w.Code)
-		}
-	}
-	if calls.Load() > afterWarm {
-		t.Fatalf("anonymous ?refresh=1 bypassed cache: calls %d -> %d", afterWarm, calls.Load())
-	}
 
 	// Verify retention truncation separates observationKind from subscriptionRunKind.
 	old := time.Now().UTC().Add(-30 * time.Minute)
@@ -114,7 +83,7 @@ func TestSub02AnonRefreshIgnoredAndRateLimitedAndRetentionIsolated(t *testing.T)
 	}
 	pol := defaultRetentionPolicy()
 	pol.MaxRecords = 100
-	if err := s.Store.Ent.Setting.Create().SetKey(retentionPolicyKey).SetValue(toMap(pol)).OnConflictColumns("key").UpdateNewValues().Exec(ctx); err != nil {
+	if err := s.Store.Ent.Setting.Create().SetKey(retentionPolicyKey).SetValue(mustToMap(t, pol)).OnConflictColumns("key").UpdateNewValues().Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.pruneTextObservations(ctx, time.Now().UTC()); err != nil {
@@ -242,7 +211,7 @@ func TestSub08LinkStatsUsesConfiguredPullDays(t *testing.T) {
 	ctx := t.Context()
 	pol := defaultRetentionPolicy()
 	pol.PullDays = 45
-	s.Store.Ent.Setting.Create().SetKey(retentionPolicyKey).SetValue(toMap(pol)).OnConflictColumns("key").UpdateNewValues().ExecX(ctx)
+	s.Store.Ent.Setting.Create().SetKey(retentionPolicyKey).SetValue(mustToMap(t, pol)).OnConflictColumns("key").UpdateNewValues().ExecX(ctx)
 	u := s.Store.Ent.User.Create().SetEmail("pull45@example.test").SetPasswordHash("x").SaveX(ctx)
 	created := time.Now().UTC().AddDate(0, 0, -25)
 	s.Store.Ent.Link.Create().SetUserID(u.ID).SetToken(randomToken(16)).SetCreatedAt(created).SaveX(ctx)
@@ -251,7 +220,7 @@ func TestSub08LinkStatsUsesConfiguredPullDays(t *testing.T) {
 		t.Fatalf("keep_days = %v, want 45", body["keep_days"])
 	}
 	pol.PullDays = 30
-	s.Store.Ent.Setting.Create().SetKey(retentionPolicyKey).SetValue(toMap(pol)).OnConflictColumns("key").UpdateNewValues().ExecX(ctx)
+	s.Store.Ent.Setting.Create().SetKey(retentionPolicyKey).SetValue(mustToMap(t, pol)).OnConflictColumns("key").UpdateNewValues().ExecX(ctx)
 	items, err := s.collectLinkStats(ctx, u.ID, true)
 	if err != nil {
 		t.Fatal(err)
@@ -390,13 +359,13 @@ func TestSub16PruneRemovesPreexistingEmptyGroups(t *testing.T) {
 	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	ctx := t.Context()
-	u := s.Store.Ent.User.Create().SetEmail("emptygrp@example.test").SetPasswordHash("x").SetProxyPolicy(policyMap(contracts.ProxyPolicy{
+	u := s.Store.Ent.User.Create().SetEmail("emptygrp@example.test").SetPasswordHash("x").SetProxyPolicy(mustPolicyMap(t, contracts.ProxyPolicy{
 		Groups: []contracts.ProxyGroup{{ID: 1, Name: "空组", Kind: "select", Members: []string{}}},
 	})).SaveX(ctx)
 	if _, err := s.pruneGroupMembers(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got := loadPolicy(s.Store.Ent.User.GetX(ctx, u.ID))
+	got := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, u.ID))
 	if len(got.Groups) != 0 {
 		t.Fatalf("preexisting empty group was not pruned: %+v", got.Groups)
 	}
@@ -517,46 +486,4 @@ func TestSSShareLinkSIP002AndSIP022(t *testing.T) {
 	if !strings.HasPrefix(linkST, "ss://2022-blake3-aes-128-gcm:") || !strings.Contains(linkST, "%3D") {
 		t.Fatalf("expected SIP022 percent-encoded plaintext for shadowtls, got %s", linkST)
 	}
-}
-
-func TestPublicPageCardStableID(t *testing.T) {
-	parallelTest(t)
-	s, admin := newInstalledServer(t)
-	anon := &testClient{t: t, router: admin.router}
-	mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/nodes", map[string]any{"url": trojanLine(1, "HK")}, 200)
-	p := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "稳定卡片组", "all_sources": true}, 200)
-	pid := int(p["id"].(float64))
-	mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles/"+itoa(pid)+"/share", map[string]any{"days": 3}, 200)
-
-	created := mustJSON(t, admin, "POST", "/api/v1/admin/public-pages", map[string]any{"slug": "stable", "data": map[string]any{
-		"enabled": true, "title": "稳定", "cards": []any{
-			map[string]any{"profile_id": pid, "target": "clash", "title": "Clash"},
-			map[string]any{"profile_id": pid, "target": "shadowrocket", "title": "SR"},
-		}}}, 200)
-	pageID := int(created["id"].(float64))
-	view := mustJSON(t, anon, "GET", "/api/v1/pages/stable", nil, 200)
-	subs := view["subscriptions"].([]any)
-	c0 := subs[0].(map[string]any)
-	c1 := subs[1].(map[string]any)
-	id0, _ := c0["id"].(string)
-	id1, _ := c1["id"].(string)
-	path1, _ := c1["path"].(string)
-	if id0 == "" || id1 == "" || id0 == id1 || !strings.HasSuffix(path1, "/cards/"+id1) {
-		t.Fatalf("expected unique stable card IDs and ID-based paths, got %+v", subs)
-	}
-	// Array index path must not work anymore.
-	if w := anon.do("GET", "/api/v1/pages/stable/cards/0", nil, nil); w.Code != 404 {
-		t.Fatalf("legacy index path must return 404, got %d", w.Code)
-	}
-	// Reorder cards: path1 must still download shadowrocket config.
-	mustJSON(t, admin, "PATCH", "/api/v1/admin/public-pages/"+itoa(pageID), map[string]any{"data": map[string]any{
-		"enabled": true, "title": "稳定", "cards": []any{
-			map[string]any{"id": id1, "profile_id": pid, "target": "shadowrocket", "title": "SR"},
-			map[string]any{"id": id0, "profile_id": pid, "target": "clash", "title": "Clash"},
-		}}}, 200)
-	w := anon.do("GET", path1, nil, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "[Proxy Group]") {
-		t.Fatalf("reordered card ID %q did not download shadowrocket: code=%d body=%.120s", id1, w.Code, w.Body.String())
-	}
-	_ = s
 }

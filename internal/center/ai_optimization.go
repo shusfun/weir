@@ -197,10 +197,14 @@ func (s *Server) saveAIOptimizationSettings(ctx context.Context, opt aiOptimizat
 	if err := validateAIOptimizationSettings(opt); err != nil {
 		return err
 	}
+	optMap, encErr := toMap(opt)
+	if encErr != nil {
+		return encErr
+	}
 	err := s.Store.Lock.Do(ctx, aiCostGateLockKey, func(ctx context.Context) error {
 		return s.Store.Ent.Setting.Create().
 			SetKey(aiOptimizationKey).
-			SetValue(toMap(opt)).
+			SetValue(optMap).
 			OnConflictColumns(setting.FieldKey).
 			UpdateNewValues().
 			Exec(ctx)
@@ -332,7 +336,11 @@ func (s *Server) putAIOptimization(c *gin.Context) {
 			return err
 		}
 		defer tx.Rollback()
-		if err := tx.Setting.Create().SetKey(aiOptimizationKey).SetValue(toMap(req)).
+		reqMap, encErr := toMap(req)
+		if encErr != nil {
+			return encErr
+		}
+		if err := tx.Setting.Create().SetKey(aiOptimizationKey).SetValue(reqMap).
 			OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}

@@ -1,0 +1,2734 @@
+diff --git a/adapter/weir_hot_users.go b/adapter/weir_hot_users.go
+new file mode 100644
+index 000000000..a245c0e08
+--- /dev/null
++++ b/adapter/weir_hot_users.go
+@@ -0,0 +1,115 @@
++package adapter
++
++import (
++	"bytes"
++	"encoding/json"
++	"io"
++	"strconv"
++	"sync/atomic"
++
++	E "github.com/sagernet/sing/common/exceptions"
++)
++
++type UserKey struct {
++	Index int
++	Name  string
++}
++
++func (k UserKey) String() string {
++	if k.Name != "" {
++		return k.Name
++	}
++	return strconv.Itoa(k.Index)
++}
++
++type HotUserInbound interface {
++	// PrepareUsers parses and constructs new user state; the returned commit only performs atomic replacement and cannot fail.
++	PrepareUsers(raw json.RawMessage) (commit func(), err error)
++	// CloseUser closes underlying multiplexed sessions for the user (QUIC / AnyTLS); protocols without sessions return 0, nil.
++	CloseUser(name string) (closed int, err error)
++}
++
++type V2RayStatsUserUpdater interface {
++	PrepareStatsUsers(users []string) (commit func())
++}
++
++// HotUserConflictError marks PrepareUsers errors that map to HTTP 409 instead of 422.
++type HotUserConflictError struct {
++	Message string
++}
++
++func (e *HotUserConflictError) Error() string {
++	return e.Message
++}
++
++func NewHotUserConflictError(msg string) error {
++	return &HotUserConflictError{Message: msg}
++}
++
++type HotUserSnapshot struct {
++	names        map[string]struct{}
++	allowUnnamed bool
++}
++
++// HotUserSet tracks the latest active user names for post-auth race rechecks.
++type HotUserSet struct {
++	snapshot atomic.Pointer[HotUserSnapshot]
++}
++
++func BuildHotUserSnapshot(names []string) *HotUserSnapshot {
++	set := make(map[string]struct{}, len(names))
++	allowUnnamed := false
++	for _, name := range names {
++		if name == "" {
++			allowUnnamed = true
++		} else {
++			set[name] = struct{}{}
++		}
++	}
++	return &HotUserSnapshot{
++		names:        set,
++		allowUnnamed: allowUnnamed,
++	}
++}
++
++func (s *HotUserSet) StoreNames(names []string) {
++	s.snapshot.Store(BuildHotUserSnapshot(names))
++}
++
++func (s *HotUserSet) StoreSnapshot(snap *HotUserSnapshot) {
++	s.snapshot.Store(snap)
++}
++
++func (s *HotUserSet) Contains(key UserKey) bool {
++	return s.ContainsName(key.Name)
++}
++
++func (s *HotUserSet) ContainsName(name string) bool {
++	snap := s.snapshot.Load()
++	if snap == nil {
++		return false
++	}
++	if name == "" {
++		return snap.allowUnnamed
++	}
++	_, ok := snap.names[name]
++	return ok
++}
++
++// DecodeHotUsers strictly decodes a non-null JSON array of user entries.
++func DecodeHotUsers[T any](raw json.RawMessage) ([]T, error) {
++	trimmed := bytes.TrimSpace(raw)
++	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '[' {
++		return nil, E.New("users must be a JSON array")
++	}
++	var users []T
++	dec := json.NewDecoder(bytes.NewReader(trimmed))
++	dec.DisallowUnknownFields()
++	if err := dec.Decode(&users); err != nil {
++		return nil, E.Cause(err, "decode users")
++	}
++	if err := dec.Decode(&struct{}{}); err != io.EOF {
++		return nil, E.New("users contains trailing data")
++	}
++	return users, nil
++}
+diff --git a/experimental/clashapi/connections.go b/experimental/clashapi/connections.go
+index 2cf0a714b..1058f6e74 100644
+--- a/experimental/clashapi/connections.go
++++ b/experimental/clashapi/connections.go
+@@ -94,6 +94,8 @@ func (c connectionObject) MarshalJSON() ([]byte, error) {
+ 			"host":            domain,
+ 			"dnsMode":         "normal",
+ 			"processPath":     processPath,
++			"inboundName":     c.Metadata.Inbound,
++			"inboundUser":     c.Metadata.User,
+ 		},
+ 		"upload":      c.Upload.Load(),
+ 		"download":    c.Download.Load(),
+diff --git a/experimental/clashapi/server.go b/experimental/clashapi/server.go
+index a8c99af36..0f4930198 100644
+--- a/experimental/clashapi/server.go
++++ b/experimental/clashapi/server.go
+@@ -127,6 +127,7 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
+ 		r.Mount("/profile", profileRouter())
+ 		r.Mount("/cache", cacheRouter(ctx))
+ 		r.Mount("/dns", dnsRouter(s.dnsRouter))
++		r.Mount("/weir", weirRouter(s.ctx, options.Secret, trafficManager))
+ 
+ 		s.setupMetaAPI(r)
+ 	})
+@@ -361,5 +362,5 @@ func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.
+ }
+ 
+ func version(w http.ResponseWriter, r *http.Request) {
+-	render.JSON(w, r, render.M{"version": "sing-box " + C.Version, "premium": true, "meta": true})
++	render.JSON(w, r, render.M{"version": "sing-box " + C.Version, "premium": true, "meta": true, "weir_hot_users": 1})
+ }
+diff --git a/experimental/clashapi/weir_users.go b/experimental/clashapi/weir_users.go
+new file mode 100644
+index 000000000..75281661f
+--- /dev/null
++++ b/experimental/clashapi/weir_users.go
+@@ -0,0 +1,268 @@
++package clashapi
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"strings"
++	"sync"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/common/trafficcontrol"
++	E "github.com/sagernet/sing/common/exceptions"
++	"github.com/sagernet/sing/service"
++
++	"github.com/go-chi/chi/v5"
++	"github.com/go-chi/render"
++	"github.com/gofrs/uuid/v5"
++)
++
++const weirMaxBodyBytes = 2 << 20
++
++type weirUpdateUsersRequest struct {
++	Users      json.RawMessage        `json:"users"`
++	Paired     *weirPairedUsersUpdate `json:"paired,omitempty"`
++	StatsUsers []string               `json:"stats_users,omitempty"`
++	Revoke     []string               `json:"revoke,omitempty"`
++}
++
++type weirPairedUsersUpdate struct {
++	Tag   string          `json:"tag"`
++	Users json.RawMessage `json:"users"`
++}
++
++type weirRevokeResult struct {
++	Name              string `json:"name"`
++	ClosedConnections int    `json:"closed_connections"`
++	ClosedSessions    int    `json:"closed_sessions"`
++}
++
++type weirUpdateUsersResponse struct {
++	OK      bool               `json:"ok"`
++	Stage   string             `json:"stage,omitempty"`
++	Error   string             `json:"error,omitempty"`
++	Results []weirRevokeResult `json:"results"`
++}
++
++func weirRouter(ctx context.Context, secret string, trafficManager *trafficcontrol.Manager) http.Handler {
++	var commitMu sync.Mutex
++	r := chi.NewRouter()
++	r.Put("/inbounds/{tag}/users", handleWeirUpdateUsers(ctx, secret, trafficManager, &commitMu))
++	return r
++}
++
++func writeWeirError(w http.ResponseWriter, r *http.Request, status int, stage string, errMsg string, results []weirRevokeResult) {
++	render.Status(r, status)
++	render.JSON(w, r, weirUpdateUsersResponse{
++		OK:      false,
++		Stage:   stage,
++		Error:   errMsg,
++		Results: results,
++	})
++}
++
++func prepareHotInbound(inboundManager adapter.InboundManager, tag string, raw json.RawMessage) (adapter.HotUserInbound, func(), int, error) {
++	target, ok := inboundManager.Get(tag)
++	if !ok {
++		return nil, nil, http.StatusNotFound, fmt.Errorf("inbound not found: %s", tag)
++	}
++	hotTarget, ok := target.(adapter.HotUserInbound)
++	if !ok {
++		return nil, nil, http.StatusConflict, fmt.Errorf("inbound does not support hot user updates: %s", tag)
++	}
++	commit, err := hotTarget.PrepareUsers(raw)
++	if err != nil {
++		var conflictErr *adapter.HotUserConflictError
++		if errors.As(err, &conflictErr) {
++			return nil, nil, http.StatusConflict, err
++		}
++		return nil, nil, http.StatusUnprocessableEntity, err
++	}
++	return hotTarget, commit, 0, nil
++}
++
++func handleWeirUpdateUsers(ctx context.Context, secret string, trafficManager *trafficcontrol.Manager, commitMu *sync.Mutex) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		if secret == "" {
++			writeWeirError(w, r, http.StatusForbidden, "auth", "weir hot users require clash_api secret", nil)
++			return
++		}
++
++		tag := chi.URLParam(r, "tag")
++		if tag == "" {
++			writeWeirError(w, r, http.StatusNotFound, "prepare", "inbound tag is empty", nil)
++			return
++		}
++
++		r.Body = http.MaxBytesReader(w, r.Body, weirMaxBodyBytes)
++		body, err := io.ReadAll(r.Body)
++		if err != nil {
++			var maxBytesErr *http.MaxBytesError
++			if errors.As(err, &maxBytesErr) {
++				writeWeirError(w, r, http.StatusRequestEntityTooLarge, "parse", "request body exceeds 2 MiB limit", nil)
++				return
++			}
++			writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", err.Error(), nil)
++			return
++		}
++
++		var req weirUpdateUsersRequest
++		dec := json.NewDecoder(bytes.NewReader(body))
++		dec.DisallowUnknownFields()
++		if err = dec.Decode(&req); err != nil {
++			writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", err.Error(), nil)
++			return
++		}
++		if err = dec.Decode(&struct{}{}); err != io.EOF {
++			writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", "request body contains trailing data", nil)
++			return
++		}
++		trimmedUsers := bytes.TrimSpace(req.Users)
++		if len(trimmedUsers) == 0 || bytes.Equal(trimmedUsers, []byte("null")) {
++			writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", "users is required", nil)
++			return
++		}
++		if req.Paired != nil {
++			if req.Paired.Tag == "" {
++				writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", "paired.tag is required", nil)
++				return
++			}
++			if req.Paired.Tag == tag {
++				writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", "paired.tag must differ from inbound tag", nil)
++				return
++			}
++			trimmedPaired := bytes.TrimSpace(req.Paired.Users)
++			if len(trimmedPaired) == 0 || bytes.Equal(trimmedPaired, []byte("null")) {
++				writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", "paired.users is required", nil)
++				return
++			}
++		}
++		for _, name := range req.Revoke {
++			if name == "" {
++				writeWeirError(w, r, http.StatusUnprocessableEntity, "parse", "revoke name must not be empty", nil)
++				return
++			}
++		}
++
++		inboundManager := service.FromContext[adapter.InboundManager](ctx)
++		if inboundManager == nil {
++			writeWeirError(w, r, http.StatusInternalServerError, "prepare", "inbound manager unavailable", nil)
++			return
++		}
++
++		commitMu.Lock()
++		hotTarget, commitTarget, status, prepErr := prepareHotInbound(inboundManager, tag, req.Users)
++		if prepErr != nil {
++			commitMu.Unlock()
++			writeWeirError(w, r, status, "prepare", prepErr.Error(), nil)
++			return
++		}
++
++		var hotPaired adapter.HotUserInbound
++		var commitPaired func()
++		if req.Paired != nil {
++			hotPaired, commitPaired, status, prepErr = prepareHotInbound(inboundManager, req.Paired.Tag, req.Paired.Users)
++			if prepErr != nil {
++				commitMu.Unlock()
++				writeWeirError(w, r, status, "prepare", prepErr.Error(), nil)
++				return
++			}
++		}
++
++		var commitStats func()
++		if req.StatsUsers != nil {
++			v2rayServer := service.FromContext[adapter.V2RayServer](ctx)
++			if v2rayServer == nil {
++				commitMu.Unlock()
++				writeWeirError(w, r, http.StatusConflict, "prepare", "v2ray api stats service is not enabled", nil)
++				return
++			}
++			statsUpdater, ok := v2rayServer.StatsService().(adapter.V2RayStatsUserUpdater)
++			if !ok || statsUpdater == nil {
++				commitMu.Unlock()
++				writeWeirError(w, r, http.StatusConflict, "prepare", "v2ray api stats service is not enabled", nil)
++				return
++			}
++			commitStats = statsUpdater.PrepareStatsUsers(req.StatsUsers)
++		}
++
++		commitTarget()
++		if commitPaired != nil {
++			commitPaired()
++		}
++		if commitStats != nil {
++			commitStats()
++		}
++		commitMu.Unlock()
++
++		inboundTags := map[string]struct{}{tag: {}}
++		if req.Paired != nil {
++			inboundTags[req.Paired.Tag] = struct{}{}
++		}
++		seenRevoke := make(map[string]struct{}, len(req.Revoke))
++		results := make([]weirRevokeResult, 0, len(req.Revoke))
++		var closeErrs []string
++
++		for _, name := range req.Revoke {
++			if _, dup := seenRevoke[name]; dup {
++				continue
++			}
++			seenRevoke[name] = struct{}{}
++
++			closedSessions, closeErr := hotTarget.CloseUser(name)
++			if closeErr != nil {
++				closeErrs = append(closeErrs, fmt.Sprintf("close %s sessions for %s: %v", tag, name, closeErr))
++			}
++			if hotPaired != nil {
++				pairedSessions, pErr := hotPaired.CloseUser(name)
++				closedSessions += pairedSessions
++				if pErr != nil {
++					closeErrs = append(closeErrs, fmt.Sprintf("close %s sessions for %s: %v", req.Paired.Tag, name, pErr))
++				}
++			}
++
++			var closedConns int
++			if trafficManager != nil {
++				var targetIDs []uuid.UUID
++				for _, meta := range trafficManager.Connections() {
++					if meta.Metadata.User != name {
++						continue
++					}
++					if _, matched := inboundTags[meta.Metadata.Inbound]; !matched {
++						continue
++					}
++					targetIDs = append(targetIDs, meta.ID)
++				}
++				for _, id := range targetIDs {
++					tracker := trafficManager.Connection(id)
++					if tracker == nil {
++						continue
++					}
++					if cErr := tracker.Close(); cErr != nil && !E.IsClosedOrCanceled(cErr) {
++						closeErrs = append(closeErrs, fmt.Sprintf("close connection %s for %s: %v", id, name, cErr))
++					}
++					closedConns++
++				}
++			}
++
++			results = append(results, weirRevokeResult{
++				Name:              name,
++				ClosedConnections: closedConns,
++				ClosedSessions:    closedSessions,
++			})
++		}
++
++		if len(closeErrs) > 0 {
++			writeWeirError(w, r, http.StatusInternalServerError, "close", strings.Join(closeErrs, "; "), results)
++			return
++		}
++		render.JSON(w, r, weirUpdateUsersResponse{
++			OK:      true,
++			Results: results,
++		})
++	}
++}
+diff --git a/experimental/clashapi/weir_users_weir_test.go b/experimental/clashapi/weir_users_weir_test.go
+new file mode 100644
+index 000000000..f4c2e4484
+--- /dev/null
++++ b/experimental/clashapi/weir_users_weir_test.go
+@@ -0,0 +1,264 @@
++package clashapi
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"testing"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/common/trafficcontrol"
++	"github.com/sagernet/sing-box/common/urltest"
++	"github.com/sagernet/sing-box/experimental/clashmode"
++	"github.com/sagernet/sing-box/log"
++	"github.com/sagernet/sing-box/option"
++	"github.com/sagernet/sing/service"
++)
++
++type fakeInbound struct {
++	tag string
++}
++
++func (f *fakeInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error { return nil }
++func (f *fakeInbound) Type() string                                               { return "mixed" }
++func (f *fakeInbound) Tag() string                                                { return f.tag }
++
++type fakeHotInbound struct {
++	fakeInbound
++	mu             sync.Mutex
++	usersRaw       json.RawMessage
++	commits        int
++	prepareErr     error
++	closedUsers    []string
++	closeSessions  int
++	closeErr       error
++}
++
++func (f *fakeHotInbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.prepareErr != nil {
++		return nil, f.prepareErr
++	}
++	var arr []map[string]any
++	if err := json.Unmarshal(raw, &arr); err != nil {
++		return nil, err
++	}
++	copied := append(json.RawMessage(nil), raw...)
++	return func() {
++		f.mu.Lock()
++		f.usersRaw = copied
++		f.commits++
++		f.mu.Unlock()
++	}, nil
++}
++
++func (f *fakeHotInbound) CloseUser(name string) (int, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.closedUsers = append(f.closedUsers, name)
++	if f.closeErr != nil {
++		return 0, f.closeErr
++	}
++	return f.closeSessions, nil
++}
++
++type fakeInboundManager struct {
++	adapter.InboundManager
++	inbounds map[string]adapter.Inbound
++}
++
++func (m *fakeInboundManager) Get(tag string) (adapter.Inbound, bool) {
++	inb, ok := m.inbounds[tag]
++	return inb, ok
++}
++
++type fakeOutbound struct {
++	adapter.Outbound
++	tag string
++	typ string
++}
++
++func (o fakeOutbound) Tag() string  { return o.tag }
++func (o fakeOutbound) Type() string { return o.typ }
++
++func newTestClashServer(t *testing.T, secret string, inbounds map[string]adapter.Inbound) (*Server, *trafficcontrol.Manager) {
++	t.Helper()
++	ctx := service.ContextWithDefaultRegistry(context.Background())
++	tm := trafficcontrol.NewManager()
++	service.MustRegisterPtr[trafficcontrol.Manager](ctx, tm)
++	service.MustRegisterPtr[urltest.HistoryStorage](ctx, urltest.NewHistoryStorage())
++	service.MustRegisterPtr[clashmode.Manager](ctx, clashmode.NewManager(ctx, log.NewNOPFactory().NewLogger("clashmode"), "", nil))
++	service.MustRegister[adapter.InboundManager](ctx, &fakeInboundManager{inbounds: inbounds})
++	svc, err := NewServer(ctx, log.NewNOPFactory(), option.ClashAPIOptions{
++		Secret: secret,
++	})
++	if err != nil {
++		t.Fatalf("NewServer: %v", err)
++	}
++	return svc.(*Server), tm
++}
++
++func TestWeirVersionAndConnectionsMetadata(t *testing.T) {
++	srv, tm := newTestClashServer(t, "test-secret-012345678901234567890123", map[string]adapter.Inbound{})
++
++	req := httptest.NewRequest(http.MethodGet, "/version", nil)
++	req.Header.Set("Authorization", "Bearer test-secret-012345678901234567890123")
++	rec := httptest.NewRecorder()
++	srv.httpServer.Handler.ServeHTTP(rec, req)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("/version status=%d body=%s", rec.Code, rec.Body.String())
++	}
++	var ver map[string]any
++	if err := json.Unmarshal(rec.Body.Bytes(), &ver); err != nil {
++		t.Fatalf("decode /version: %v", err)
++	}
++	if got, ok := ver["weir_hot_users"].(float64); !ok || int(got) != 1 {
++		t.Fatalf("expected weir_hot_users=1, got %#v", ver["weir_hot_users"])
++	}
++
++	c1, c2 := net.Pipe()
++	defer c2.Close()
++	out := fakeOutbound{tag: "direct", typ: "direct"}
++	tracked := tm.RoutedConnection(context.Background(), c1, adapter.InboundContext{
++		Inbound:     "vless-in",
++		InboundType: "vless",
++		User:        "alice",
++		OutboundChain: []adapter.Outbound{
++			out,
++		},
++	}, nil, out)
++	defer tracked.Close()
++
++	connReq := httptest.NewRequest(http.MethodGet, "/connections", nil)
++	connReq.Header.Set("Authorization", "Bearer test-secret-012345678901234567890123")
++	connRec := httptest.NewRecorder()
++	srv.httpServer.Handler.ServeHTTP(connRec, connReq)
++	if connRec.Code != http.StatusOK {
++		t.Fatalf("/connections status=%d body=%s", connRec.Code, connRec.Body.String())
++	}
++	var snap struct {
++		Connections []struct {
++			Metadata map[string]any `json:"metadata"`
++		} `json:"connections"`
++	}
++	if err := json.Unmarshal(connRec.Body.Bytes(), &snap); err != nil {
++		t.Fatalf("decode /connections: %v", err)
++	}
++	if len(snap.Connections) != 1 {
++		t.Fatalf("expected 1 connection, got %d", len(snap.Connections))
++	}
++	meta := snap.Connections[0].Metadata
++	if meta["inboundName"] != "vless-in" || meta["inboundUser"] != "alice" {
++		t.Fatalf("unexpected metadata: %#v", meta)
++	}
++}
++
++func TestWeirUpdateUsersAuthAndValidation(t *testing.T) {
++	hot := &fakeHotInbound{fakeInbound: fakeInbound{tag: "in-a"}}
++	pairedBad := &fakeHotInbound{
++		fakeInbound: fakeInbound{tag: "in-a-ss"},
++		prepareErr:  adapter.NewHotUserConflictError("paired conflict"),
++	}
++	plain := &fakeInbound{tag: "plain-in"}
++
++	// Empty secret -> 403 without reading body.
++	noSecretSrv, _ := newTestClashServer(t, "", map[string]adapter.Inbound{"in-a": hot})
++	req := httptest.NewRequest(http.MethodPut, "/weir/inbounds/in-a/users", bytes.NewReader([]byte("not-json")))
++	rec := httptest.NewRecorder()
++	noSecretSrv.httpServer.Handler.ServeHTTP(rec, req)
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("no secret: expected 403, got %d body=%s", rec.Code, rec.Body.String())
++	}
++	var resp weirUpdateUsersResponse
++	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
++	if resp.OK || resp.Stage != "auth" {
++		t.Fatalf("no secret: unexpected response %+v", resp)
++	}
++
++	const secret = "test-secret-012345678901234567890123"
++	srv, tm := newTestClashServer(t, secret, map[string]adapter.Inbound{
++		"in-a":     hot,
++		"in-a-ss":  pairedBad,
++		"plain-in": plain,
++	})
++
++	doPut := func(path string, token string, body []byte) *httptest.ResponseRecorder {
++		r := httptest.NewRequest(http.MethodPut, path, bytes.NewReader(body))
++		if token != "" {
++			r.Header.Set("Authorization", "Bearer "+token)
++		}
++		w := httptest.NewRecorder()
++		srv.httpServer.Handler.ServeHTTP(w, r)
++		return w
++	}
++
++	// Wrong secret -> 401.
++	if w := doPut("/weir/inbounds/in-a/users", "wrong", []byte(`{"users":[]}`)); w.Code != http.StatusUnauthorized {
++		t.Fatalf("wrong secret: expected 401, got %d", w.Code)
++	}
++
++	// > 2 MiB body -> 413.
++	bigBody := bytes.Repeat([]byte("a"), (2<<20)+16)
++	if w := doPut("/weir/inbounds/in-a/users", secret, bigBody); w.Code != http.StatusRequestEntityTooLarge {
++		t.Fatalf("oversized body: expected 413, got %d body=%s", w.Code, w.Body.String())
++	}
++
++	// Unknown tag -> 404.
++	if w := doPut("/weir/inbounds/missing/users", secret, []byte(`{"users":[]}`)); w.Code != http.StatusNotFound {
++		t.Fatalf("unknown tag: expected 404, got %d", w.Code)
++	}
++
++	// Unsupported inbound -> 409.
++	if w := doPut("/weir/inbounds/plain-in/users", secret, []byte(`{"users":[]}`)); w.Code != http.StatusConflict {
++		t.Fatalf("plain inbound: expected 409, got %d", w.Code)
++	}
++
++	// Paired prepare failure -> 409 and primary NOT committed.
++	w := doPut("/weir/inbounds/in-a/users", secret, []byte(`{"users":[{"name":"u1"}],"paired":{"tag":"in-a-ss","users":[]}}`))
++	if w.Code != http.StatusConflict {
++		t.Fatalf("paired conflict: expected 409, got %d body=%s", w.Code, w.Body.String())
++	}
++	if hot.commits != 0 {
++		t.Fatalf("primary inbound must not commit when paired prepare fails, got commits=%d", hot.commits)
++	}
++
++	// Success + revoke closes matching connections and calls CloseUser.
++	hot.closeSessions = 2
++	out := fakeOutbound{tag: "direct", typ: "direct"}
++	a1, a2 := net.Pipe()
++	defer a2.Close()
++	b1, b2 := net.Pipe()
++	defer b2.Close()
++	trackedA := tm.RoutedConnection(context.Background(), a1, adapter.InboundContext{
++		Inbound:       "in-a",
++		User:          "alice",
++		OutboundChain: []adapter.Outbound{out},
++	}, nil, out)
++	defer trackedA.Close()
++	trackedB := tm.RoutedConnection(context.Background(), b1, adapter.InboundContext{
++		Inbound:       "in-a",
++		User:          "bob",
++		OutboundChain: []adapter.Outbound{out},
++	}, nil, out)
++	defer trackedB.Close()
++
++	okRec := doPut("/weir/inbounds/in-a/users", secret, []byte(`{"users":[{"name":"bob"}],"revoke":["alice"]}`))
++	if okRec.Code != http.StatusOK {
++		t.Fatalf("valid update: expected 200, got %d body=%s", okRec.Code, okRec.Body.String())
++	}
++	var okResp weirUpdateUsersResponse
++	if err := json.Unmarshal(okRec.Body.Bytes(), &okResp); err != nil {
++		t.Fatalf("decode ok response: %v", err)
++	}
++	if !okResp.OK || len(okResp.Results) != 1 || okResp.Results[0].ClosedConnections != 1 || okResp.Results[0].ClosedSessions != 2 {
++		t.Fatalf("unexpected ok response: %+v", okResp)
++	}
++	if tm.ConnectionsLen() != 1 {
++		t.Fatalf("expected only bob connection left, got %d", tm.ConnectionsLen())
++	}
++}
+diff --git a/experimental/v2rayapi/server.go b/experimental/v2rayapi/server.go
+index d3cdb4b86..962ab02d6 100644
+--- a/experimental/v2rayapi/server.go
++++ b/experimental/v2rayapi/server.go
+@@ -73,5 +73,8 @@ func (s *Server) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ }
+ 
+ func (s *Server) StatsService() adapter.ConnectionTracker {
++	if s.statsService == nil {
++		return nil
++	}
+ 	return s.statsService
+ }
+diff --git a/experimental/v2rayapi/stats.go b/experimental/v2rayapi/stats.go
+index 6f38fdd2d..59d6e9f46 100644
+--- a/experimental/v2rayapi/stats.go
++++ b/experimental/v2rayapi/stats.go
+@@ -23,15 +23,16 @@ func init() {
+ }
+ 
+ var (
+-	_ adapter.ConnectionTracker = (*StatsService)(nil)
+-	_ StatsServiceServer        = (*StatsService)(nil)
++	_ adapter.ConnectionTracker     = (*StatsService)(nil)
++	_ adapter.V2RayStatsUserUpdater = (*StatsService)(nil)
++	_ StatsServiceServer            = (*StatsService)(nil)
+ )
+ 
+ type StatsService struct {
+ 	createdAt time.Time
+ 	inbounds  map[string]bool
+ 	outbounds map[string]bool
+-	users     map[string]bool
++	users     atomic.Pointer[map[string]bool]
+ 	access    sync.Mutex
+ 	counters  map[string]*atomic.Int64
+ }
+@@ -52,13 +53,34 @@ func NewStatsService(options option.V2RayStatsServiceOptions) *StatsService {
+ 	for _, user := range options.Users {
+ 		users[user] = true
+ 	}
+-	return &StatsService{
++	service := &StatsService{
+ 		createdAt: time.Now(),
+ 		inbounds:  inbounds,
+ 		outbounds: outbounds,
+-		users:     users,
+ 		counters:  make(map[string]*atomic.Int64),
+ 	}
++	service.users.Store(&users)
++	return service
++}
++
++func (s *StatsService) PrepareStatsUsers(users []string) func() {
++	next := make(map[string]bool, len(users))
++	for _, user := range users {
++		if user != "" {
++			next[user] = true
++		}
++	}
++	return func() {
++		s.users.Store(&next)
++	}
++}
++
++func (s *StatsService) isUserTracked(user string) bool {
++	if user == "" {
++		return false
++	}
++	users := s.users.Load()
++	return users != nil && (*users)[user]
+ }
+ 
+ func (s *StatsService) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
+@@ -69,7 +91,7 @@ func (s *StatsService) RoutedConnection(ctx context.Context, conn net.Conn, meta
+ 	var writeCounter []*atomic.Int64
+ 	countInbound := inbound != "" && s.inbounds[inbound]
+ 	countOutbound := outbound != "" && s.outbounds[outbound]
+-	countUser := user != "" && s.users[user]
++	countUser := s.isUserTracked(user)
+ 	if !countInbound && !countOutbound && !countUser {
+ 		return conn
+ 	}
+@@ -98,7 +120,7 @@ func (s *StatsService) RoutedPacketConnection(ctx context.Context, conn N.Packet
+ 	var writeCounter []*atomic.Int64
+ 	countInbound := inbound != "" && s.inbounds[inbound]
+ 	countOutbound := outbound != "" && s.outbounds[outbound]
+-	countUser := user != "" && s.users[user]
++	countUser := s.isUserTracked(user)
+ 	if !countInbound && !countOutbound && !countUser {
+ 		return conn
+ 	}
+@@ -127,7 +149,7 @@ func (s *StatsService) RoutedFlow(ctx context.Context, metadata adapter.InboundC
+ 	var downlinkCounter []*atomic.Int64
+ 	countInbound := inbound != "" && s.inbounds[inbound]
+ 	countOutbound := outbound != "" && s.outbounds[outbound]
+-	countUser := user != "" && s.users[user]
++	countUser := s.isUserTracked(user)
+ 	if !countInbound && !countOutbound && !countUser {
+ 		return nil
+ 	}
+diff --git a/experimental/v2rayapi/stats_weir_test.go b/experimental/v2rayapi/stats_weir_test.go
+new file mode 100644
+index 000000000..0f937a14f
+--- /dev/null
++++ b/experimental/v2rayapi/stats_weir_test.go
+@@ -0,0 +1,136 @@
++package v2rayapi
++
++import (
++	"context"
++	"net"
++	"sync"
++	"testing"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/option"
++)
++
++type stubOutbound struct {
++	adapter.Outbound
++	tag string
++}
++
++func (o stubOutbound) Tag() string {
++	return o.tag
++}
++
++func TestPrepareStatsUsersConcurrentAndPreserveCounters(t *testing.T) {
++	svc := NewStatsService(option.V2RayStatsServiceOptions{
++		Enabled: true,
++		Users:   []string{"alice"},
++	})
++	if svc == nil {
++		t.Fatalf("expected non-nil StatsService")
++	}
++	out := stubOutbound{tag: "direct"}
++
++	// Record traffic for alice.
++	c1, c2 := net.Pipe()
++	tracked := svc.RoutedConnection(context.Background(), c1, adapter.InboundContext{User: "alice"}, nil, out)
++	go func() {
++		buf := make([]byte, 16)
++		_, _ = c2.Read(buf)
++		_ = c2.Close()
++	}()
++	if _, err := tracked.Write([]byte("hello-alice")); err != nil {
++		t.Fatalf("write alice: %v", err)
++	}
++	_ = tracked.Close()
++
++	aliceBefore, err := svc.GetStats(context.Background(), &GetStatsRequest{
++		Name: "user>>>alice>>>traffic>>>downlink",
++	})
++	if err != nil {
++		t.Fatalf("GetStats alice before: %v", err)
++	}
++	if aliceBefore.Stat.Value != int64(len("hello-alice")) {
++		t.Fatalf("unexpected alice downlink: %d", aliceBefore.Stat.Value)
++	}
++
++	// Prepare replacing alice with bob, but do NOT commit yet.
++	commit := svc.PrepareStatsUsers([]string{"bob"})
++	if svc.isUserTracked("bob") {
++		t.Fatalf("bob should not be tracked before commit")
++	}
++	if !svc.isUserTracked("alice") {
++		t.Fatalf("alice should still be tracked before commit")
++	}
++	commit()
++
++	if svc.isUserTracked("alice") {
++		t.Fatalf("alice should no longer be tracked after commit")
++	}
++	if !svc.isUserTracked("bob") {
++		t.Fatalf("bob should be tracked after commit")
++	}
++
++	// Record traffic for bob after hot-add.
++	b1, b2 := net.Pipe()
++	trackedBob := svc.RoutedConnection(context.Background(), b1, adapter.InboundContext{User: "bob"}, nil, out)
++	go func() {
++		buf := make([]byte, 16)
++		_, _ = b2.Read(buf)
++		_ = b2.Close()
++	}()
++	if _, err := trackedBob.Write([]byte("hi-bob")); err != nil {
++		t.Fatalf("write bob: %v", err)
++	}
++	_ = trackedBob.Close()
++
++	bobStat, err := svc.GetStats(context.Background(), &GetStatsRequest{
++		Name: "user>>>bob>>>traffic>>>downlink",
++	})
++	if err != nil {
++		t.Fatalf("GetStats bob: %v", err)
++	}
++	if bobStat.Stat.Value != int64(len("hi-bob")) {
++		t.Fatalf("unexpected bob downlink: %d", bobStat.Stat.Value)
++	}
++
++	// Alice counter must be preserved (not cleared/deleted).
++	aliceAfter, err := svc.GetStats(context.Background(), &GetStatsRequest{
++		Name: "user>>>alice>>>traffic>>>downlink",
++	})
++	if err != nil {
++		t.Fatalf("alice counter disappeared after PrepareStatsUsers: %v", err)
++	}
++	if aliceAfter.Stat.Value != aliceBefore.Stat.Value {
++		t.Fatalf("alice counter changed: before=%d after=%d", aliceBefore.Stat.Value, aliceAfter.Stat.Value)
++	}
++
++	// Concurrent updates and RoutedConnection calls must have no race.
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; ; i++ {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			var commitFn func()
++			if i%2 == 0 {
++				commitFn = svc.PrepareStatsUsers([]string{"alice", "bob"})
++			} else {
++				commitFn = svc.PrepareStatsUsers([]string{"carol"})
++			}
++			commitFn()
++		}
++	}()
++
++	for i := 0; i < 200; i++ {
++		p1, p2 := net.Pipe()
++		conn := svc.RoutedConnection(context.Background(), p1, adapter.InboundContext{User: "bob"}, nil, out)
++		_ = conn.Close()
++		_ = p2.Close()
++	}
++	close(stop)
++	wg.Wait()
++}
+diff --git a/protocol/anytls/inbound.go b/protocol/anytls/inbound.go
+index 5862bd20e..185798a74 100644
+--- a/protocol/anytls/inbound.go
++++ b/protocol/anytls/inbound.go
+@@ -2,8 +2,12 @@ package anytls
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
++	"os"
+ 	"strings"
++	"sync"
++	"sync/atomic"
+ 
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
+@@ -28,20 +32,75 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.AnyTLSInboundOptions](registry, C.TypeAnyTLS, NewInbound)
+ }
+ 
++var _ adapter.HotUserInbound = (*Inbound)(nil)
++
++type anyTLSSessionContextKey struct{}
++
++type anyTLSSession struct {
++	inbound      *Inbound
++	conn         net.Conn
++	user         string
++	registered   bool
++	unregistered bool
++}
++
++func (s *anyTLSSession) register(user string) {
++	if user == "" || s.inbound == nil {
++		return
++	}
++	s.inbound.sessionsAccess.Lock()
++	defer s.inbound.sessionsAccess.Unlock()
++	if s.unregistered || s.registered {
++		return
++	}
++	s.user = user
++	s.registered = true
++	set := s.inbound.sessions[user]
++	if set == nil {
++		set = make(map[*anyTLSSession]struct{})
++		s.inbound.sessions[user] = set
++	}
++	set[s] = struct{}{}
++}
++
++func (s *anyTLSSession) unregister() {
++	if s.inbound == nil {
++		return
++	}
++	s.inbound.sessionsAccess.Lock()
++	defer s.inbound.sessionsAccess.Unlock()
++	s.unregistered = true
++	if !s.registered {
++		return
++	}
++	s.registered = false
++	if set := s.inbound.sessions[s.user]; set != nil {
++		delete(set, s)
++		if len(set) == 0 {
++			delete(s.inbound.sessions, s.user)
++		}
++	}
++}
++
+ type Inbound struct {
+ 	inbound.Adapter
+-	tlsConfig tls.ServerConfig
+-	router    adapter.ConnectionRouterEx
+-	logger    logger.ContextLogger
+-	listener  *listener.Listener
+-	service   *anytls.Service
++	tlsConfig      tls.ServerConfig
++	router         adapter.ConnectionRouterEx
++	logger         logger.ContextLogger
++	listener       *listener.Listener
++	paddingScheme  []byte
++	service        atomic.Pointer[anytls.Service]
++	activeUsers    adapter.HotUserSet
++	sessionsAccess sync.Mutex
++	sessions       map[string]map[*anyTLSSession]struct{}
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSInboundOptions) (adapter.Inbound, error) {
+ 	inbound := &Inbound{
+-		Adapter: inbound.NewAdapter(C.TypeAnyTLS, tag),
+-		router:  uot.NewRouter(router, logger),
+-		logger:  logger,
++		Adapter:  inbound.NewAdapter(C.TypeAnyTLS, tag),
++		router:   uot.NewRouter(router, logger),
++		logger:   logger,
++		sessions: make(map[string]map[*anyTLSSession]struct{}),
+ 	}
+ 
+ 	if options.TLS != nil && options.TLS.Enabled {
+@@ -56,6 +115,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	if len(options.PaddingScheme) > 0 {
+ 		paddingScheme = []byte(strings.Join(options.PaddingScheme, "\n"))
+ 	}
++	inbound.paddingScheme = paddingScheme
+ 
+ 	service, err := anytls.NewService(anytls.ServiceConfig{
+ 		Users: common.Map(options.Users, func(it option.AnyTLSUser) anytls.User {
+@@ -68,7 +128,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	inbound.service = service
++	inbound.service.Store(service)
++	inbound.activeUsers.StoreNames(common.Map(options.Users, func(it option.AnyTLSUser) string {
++		return it.Name
++	}))
+ 	inbound.listener = listener.New(listener.Options{
+ 		Context:           ctx,
+ 		Logger:            logger,
+@@ -98,6 +161,74 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 	return nil
+ }
+ 
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	users, err := adapter.DecodeHotUsers[option.AnyTLSUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	seenNames := make(map[string]struct{}, len(users))
++	seenPasswords := make(map[string]struct{}, len(users))
++	serviceUsers := make([]anytls.User, len(users))
++	names := make([]string, len(users))
++	for i, user := range users {
++		if user.Password == "" {
++			return nil, E.New("missing password for user ", i)
++		}
++		if _, dup := seenPasswords[user.Password]; dup {
++			return nil, E.New("duplicate password for user ", i)
++		}
++		seenPasswords[user.Password] = struct{}{}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++		serviceUsers[i] = anytls.User(user)
++		names[i] = user.Name
++	}
++	nextService, err := anytls.NewService(anytls.ServiceConfig{
++		Users:         serviceUsers,
++		PaddingScheme: h.paddingScheme,
++		Handler:       (*inboundHandler)(h),
++		Logger:        h.logger,
++	})
++	if err != nil {
++		return nil, err
++	}
++	nextActive := adapter.BuildHotUserSnapshot(names)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		h.service.Store(nextService)
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	if name == "" {
++		return 0, nil
++	}
++	h.sessionsAccess.Lock()
++	set := h.sessions[name]
++	var victims []*anyTLSSession
++	if len(set) > 0 {
++		victims = make([]*anyTLSSession, 0, len(set))
++		for sess := range set {
++			sess.registered = false
++			sess.unregistered = true
++			victims = append(victims, sess)
++		}
++		delete(h.sessions, name)
++	}
++	h.sessionsAccess.Unlock()
++	var firstErr error
++	for _, sess := range victims {
++		if err := sess.conn.Close(); err != nil && !E.IsClosedOrCanceled(err) && firstErr == nil {
++			firstErr = err
++		}
++	}
++	return len(victims), firstErr
++}
++
+ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	if h.tlsConfig != nil {
+ 		tlsConn, err := tls.ServerHandshake(ctx, conn, h.tlsConfig)
+@@ -108,7 +239,10 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
+ 		}
+ 		conn = tlsConn
+ 	}
+-	err := h.service.NewConnection(adapter.WithContext(ctx, &metadata), conn, metadata.Source, onClose)
++	sess := &anyTLSSession{inbound: h, conn: conn}
++	defer sess.unregister()
++	ctx = context.WithValue(ctx, anyTLSSessionContextKey{}, sess)
++	err := h.service.Load().NewConnection(adapter.WithContext(ctx, &metadata), conn, metadata.Source, onClose)
+ 	if err != nil {
+ 		N.CloseOnHandshakeFailure(conn, onClose, err)
+ 		h.logger.ErrorContext(ctx, E.Cause(err, "process connection from ", metadata.Source))
+@@ -126,7 +260,20 @@ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, sou
+ 	//nolint:staticcheck
+ 	metadata.Source = source
+ 	metadata.Destination = destination.Unwrap()
+-	if userName, _ := auth.UserFromContext[string](ctx); userName != "" {
++	userName, _ := auth.UserFromContext[string](ctx)
++	sess, _ := ctx.Value(anyTLSSessionContextKey{}).(*anyTLSSession)
++	if sess != nil {
++		sess.register(userName)
++	}
++	if !(*Inbound)(h).activeUsers.ContainsName(userName) {
++		if sess != nil {
++			sess.unregister()
++			_ = sess.conn.Close()
++		}
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	if userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+ 	} else {
+diff --git a/protocol/hysteria2/inbound.go b/protocol/hysteria2/inbound.go
+index 8fd73329b..36991eea4 100644
+--- a/protocol/hysteria2/inbound.go
++++ b/protocol/hysteria2/inbound.go
+@@ -2,6 +2,7 @@ package hysteria2
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
+ 	"net/http"
+ 	"net/http/httputil"
+@@ -35,14 +36,16 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.Hysteria2InboundOptions](registry, C.TypeHysteria2, NewInbound)
+ }
+ 
++var _ adapter.HotUserInbound = (*Inbound)(nil)
++
+ type Inbound struct {
+ 	inbound.Adapter
+-	router       adapter.Router
+-	logger       log.ContextLogger
+-	listener     *listener.Listener
+-	tlsConfig    tls.ServerConfig
+-	service      *hysteria2.Service[int]
+-	userNameList []string
++	router      adapter.Router
++	logger      log.ContextLogger
++	listener    *listener.Listener
++	tlsConfig   tls.ServerConfig
++	service     *hysteria2.Service[adapter.UserKey]
++	activeUsers adapter.HotUserSet
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.Hysteria2InboundOptions) (adapter.Inbound, error) {
+@@ -180,7 +183,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 			}
+ 		}
+ 	}
+-	hysteriaService, err := hysteria2.NewService[int](hysteria2.ServiceOptions{
++	hysteriaService, err := hysteria2.NewService[adapter.UserKey](hysteria2.ServiceOptions{
+ 		Context:            ctx,
+ 		Logger:             logger,
+ 		BrutalDebug:        options.BrutalDebug,
+@@ -210,20 +213,65 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	userList := make([]int, 0, len(options.Users))
+-	userNameList := make([]string, 0, len(options.Users))
+-	userPasswordList := make([]string, 0, len(options.Users))
+-	for index, user := range options.Users {
+-		userList = append(userList, index)
+-		userNameList = append(userNameList, user.Name)
+-		userPasswordList = append(userPasswordList, user.Password)
+-	}
++	userList, userNameList, userPasswordList := buildHysteria2Users(options.Users)
+ 	hysteriaService.UpdateUsers(userList, userPasswordList)
+ 	inbound.service = hysteriaService
+-	inbound.userNameList = userNameList
++	inbound.activeUsers.StoreNames(userNameList)
+ 	return inbound, nil
+ }
+ 
++func buildHysteria2Users(users []option.Hysteria2User) ([]adapter.UserKey, []string, []string) {
++	userList := make([]adapter.UserKey, len(users))
++	userNameList := make([]string, len(users))
++	userPasswordList := make([]string, len(users))
++	for index, user := range users {
++		userList[index] = adapter.UserKey{Index: index, Name: user.Name}
++		userNameList[index] = user.Name
++		userPasswordList[index] = user.Password
++	}
++	return userList, userNameList, userPasswordList
++}
++
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	users, err := adapter.DecodeHotUsers[option.Hysteria2User](raw)
++	if err != nil {
++		return nil, err
++	}
++	seenNames := make(map[string]struct{}, len(users))
++	seenPasswords := make(map[string]struct{}, len(users))
++	for i, user := range users {
++		if user.Password == "" {
++			return nil, E.New("missing password for user ", i)
++		}
++		if _, dup := seenPasswords[user.Password]; dup {
++			return nil, E.New("duplicate password for user ", i)
++		}
++		seenPasswords[user.Password] = struct{}{}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++	}
++	userList, userNameList, userPasswordList := buildHysteria2Users(users)
++	nextActive := adapter.BuildHotUserSnapshot(userNameList)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		h.service.UpdateUsers(userList, userPasswordList)
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	if name == "" {
++		return 0, nil
++	}
++	closed := h.service.CloseUser(func(user adapter.UserKey) bool {
++		return user.Name == name
++	})
++	return closed, nil
++}
++
+ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+ 	ctx = log.ContextWithNewID(ctx)
+ 	var metadata adapter.InboundContext
+@@ -236,8 +284,12 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
++	if !loaded || !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	if userName := userKey.Name; userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+ 	} else {
+@@ -258,8 +310,12 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
++	if !loaded || !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	if userName := userKey.Name; userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound packet connection to ", metadata.Destination)
+ 	} else {
+diff --git a/protocol/shadowsocks/inbound_multi.go b/protocol/shadowsocks/inbound_multi.go
+index 858c503b6..61f775e0a 100644
+--- a/protocol/shadowsocks/inbound_multi.go
++++ b/protocol/shadowsocks/inbound_multi.go
+@@ -2,6 +2,8 @@ package shadowsocks
+ 
+ import (
+ 	"context"
++	"encoding/base64"
++	"encoding/json"
+ 	"net"
+ 	"os"
+ 	"time"
+@@ -31,16 +33,19 @@ import (
+ var (
+ 	_ adapter.TCPInjectableInbound = (*MultiInbound)(nil)
+ 	_ adapter.ManagedSSMServer     = (*MultiInbound)(nil)
++	_ adapter.HotUserInbound       = (*MultiInbound)(nil)
+ )
+ 
+ type MultiInbound struct {
+ 	inbound.Adapter
+-	ctx      context.Context
+-	router   adapter.ConnectionRouterEx
+-	logger   logger.ContextLogger
+-	listener *listener.Listener
+-	service  shadowsocks.MultiService[multiUser]
+-	tracker  adapter.SSMTracker
++	ctx         context.Context
++	router      adapter.ConnectionRouterEx
++	logger      logger.ContextLogger
++	listener    *listener.Listener
++	method      string
++	service     shadowsocks.MultiService[multiUser]
++	activeUsers adapter.HotUserSet
++	tracker     adapter.SSMTracker
+ }
+ 
+ type multiUser struct {
+@@ -54,6 +59,7 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+ 		ctx:     ctx,
+ 		router:  uot.NewRouter(router, logger),
+ 		logger:  logger,
++		method:  options.Method,
+ 	}
+ 	var err error
+ 	inbound.router, err = mux.NewRouterWithOptions(inbound.router, logger, common.PtrValueOrDefault(options.Multiplex))
+@@ -88,6 +94,9 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+ 		return nil, err
+ 	}
+ 	if len(options.Users) > 0 {
++		names := common.Map(options.Users, func(user option.ShadowsocksUser) string {
++			return user.Name
++		})
+ 		err = service.UpdateUsersWithPasswords(common.MapIndexed(options.Users, func(index int, user option.ShadowsocksUser) multiUser {
+ 			return multiUser{index: index, name: user.Name}
+ 		}), common.Map(options.Users, func(user option.ShadowsocksUser) string {
+@@ -96,6 +105,9 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+ 		if err != nil {
+ 			return nil, err
+ 		}
++		inbound.activeUsers.StoreNames(names)
++	} else {
++		inbound.activeUsers.StoreNames(nil)
+ 	}
+ 	inbound.service = service
+ 	inbound.listener = listener.New(listener.Options{
+@@ -127,9 +139,76 @@ func (h *MultiInbound) SetTracker(tracker adapter.SSMTracker) {
+ }
+ 
+ func (h *MultiInbound) UpdateUsers(users []string, uPSKs []string) error {
+-	return h.service.UpdateUsersWithPasswords(common.MapIndexed(users, func(index int, user string) multiUser {
++	err := h.service.UpdateUsersWithPasswords(common.MapIndexed(users, func(index int, user string) multiUser {
+ 		return multiUser{index: index, name: user}
+ 	}), uPSKs)
++	if err != nil {
++		return err
++	}
++	h.activeUsers.StoreNames(users)
++	return nil
++}
++
++func (h *MultiInbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	parsed, err := adapter.DecodeHotUsers[option.ShadowsocksUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	users := make([]string, len(parsed))
++	passwords := make([]string, len(parsed))
++	seenNames := make(map[string]struct{}, len(parsed))
++	seenPasswords := make(map[string]struct{}, len(parsed))
++	is2022 := common.Contains(shadowaead_2022.List, h.method)
++	required2022KeyLen := 0
++	if h.method == "2022-blake3-aes-128-gcm" {
++		required2022KeyLen = 16
++	} else if h.method == "2022-blake3-aes-256-gcm" {
++		required2022KeyLen = 32
++	}
++	for i, user := range parsed {
++		if user.Password == "" {
++			return nil, E.New("missing password for user ", i)
++		}
++		if _, dup := seenPasswords[user.Password]; dup {
++			return nil, E.New("duplicate password for user ", i)
++		}
++		seenPasswords[user.Password] = struct{}{}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++		if is2022 {
++			uPSK, decErr := base64.StdEncoding.DecodeString(user.Password)
++			if decErr != nil {
++				return nil, E.Cause(decErr, "decode psk for user ", i)
++			}
++			if required2022KeyLen > 0 && len(uPSK) < required2022KeyLen {
++				return nil, E.Cause(shadowsocks.ErrBadKey, "user ", i)
++			}
++		} else {
++			if _, mErr := shadowaead.New(h.method, nil, user.Password); mErr != nil {
++				return nil, E.Cause(mErr, "invalid password for user ", i)
++			}
++		}
++		users[i] = user.Name
++		passwords[i] = user.Password
++	}
++	multiUsers := common.MapIndexed(users, func(index int, user string) multiUser {
++		return multiUser{index: index, name: user}
++	})
++	nextActive := adapter.BuildHotUserSnapshot(users)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		if uErr := h.service.UpdateUsersWithPasswords(multiUsers, passwords); uErr != nil {
++			h.logger.Error(E.Cause(uErr, "commit shadowsocks users"))
++		}
++	}, nil
++}
++
++func (h *MultiInbound) CloseUser(name string) (int, error) {
++	return 0, nil
+ }
+ 
+ //nolint:staticcheck
+@@ -159,6 +238,9 @@ func (h *MultiInbound) newConnection(ctx context.Context, conn net.Conn, metadat
+ 	if !loaded {
+ 		return os.ErrInvalid
+ 	}
++	if !h.activeUsers.Contains(adapter.UserKey{Index: user.index, Name: user.name}) {
++		return os.ErrPermission
++	}
+ 	userName := user.name
+ 	if userName == "" {
+ 		userName = F.ToString(user.index)
+@@ -182,6 +264,9 @@ func (h *MultiInbound) newPacketConnection(ctx context.Context, conn N.PacketCon
+ 	if !loaded {
+ 		return os.ErrInvalid
+ 	}
++	if !h.activeUsers.Contains(adapter.UserKey{Index: user.index, Name: user.name}) {
++		return os.ErrPermission
++	}
+ 	userName := user.name
+ 	if userName == "" {
+ 		userName = F.ToString(user.index)
+diff --git a/protocol/shadowtls/inbound.go b/protocol/shadowtls/inbound.go
+index 22459d6b9..635385895 100644
+--- a/protocol/shadowtls/inbound.go
++++ b/protocol/shadowtls/inbound.go
+@@ -2,7 +2,10 @@ package shadowtls
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
++	"os"
++	"sync/atomic"
+ 
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
+@@ -24,13 +27,17 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.ShadowTLSInboundOptions](registry, C.TypeShadowTLS, NewInbound)
+ }
+ 
++var _ adapter.HotUserInbound = (*Inbound)(nil)
++
+ type Inbound struct {
+ 	inbound.Adapter
+-	router     adapter.Router
+-	logger     logger.ContextLogger
+-	listener   *listener.Listener
+-	service    *shadowtls.Service
+-	references []string
++	router        adapter.Router
++	logger        logger.ContextLogger
++	listener      *listener.Listener
++	serviceConfig shadowtls.ServiceConfig
++	service       atomic.Pointer[shadowtls.Service]
++	activeUsers   adapter.HotUserSet
++	references    []string
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.ShadowTLSInboundOptions) (adapter.Inbound, error) {
+@@ -74,7 +81,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	if options.Handshake.Detour != "" {
+ 		inbound.references = append(inbound.references, options.Handshake.Detour)
+ 	}
+-	service, err := shadowtls.NewService(shadowtls.ServiceConfig{
++	serviceConfig := shadowtls.ServiceConfig{
+ 		Version:  options.Version,
+ 		Password: options.Password,
+ 		Users: common.Map(options.Users, func(it option.ShadowTLSUser) shadowtls.User {
+@@ -89,11 +96,17 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 		WildcardSNI:            shadowtls.WildcardSNI(options.WildcardSNI),
+ 		Handler:                (*inboundHandler)(inbound),
+ 		Logger:                 logger,
+-	})
++	}
++	service, err := shadowtls.NewService(serviceConfig)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	inbound.service = service
++	inbound.serviceConfig = serviceConfig
++	inbound.serviceConfig.Users = nil
++	inbound.service.Store(service)
++	inbound.activeUsers.StoreNames(common.Map(options.Users, func(it option.ShadowTLSUser) string {
++		return it.Name
++	}))
+ 	inbound.listener = listener.New(listener.Options{
+ 		Context:           ctx,
+ 		Logger:            logger,
+@@ -116,8 +129,57 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 	return nil
+ }
+ 
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	if h.serviceConfig.Version != 3 {
++		return nil, adapter.NewHotUserConflictError("shadowtls hot users require version 3")
++	}
++	users, err := adapter.DecodeHotUsers[option.ShadowTLSUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	if len(users) == 0 {
++		return nil, adapter.NewHotUserConflictError("shadowtls v3 requires at least one user")
++	}
++	seenNames := make(map[string]struct{}, len(users))
++	seenPasswords := make(map[string]struct{}, len(users))
++	serviceUsers := make([]shadowtls.User, len(users))
++	names := make([]string, len(users))
++	for i, user := range users {
++		if user.Password == "" {
++			return nil, E.New("missing password for user ", i)
++		}
++		if _, dup := seenPasswords[user.Password]; dup {
++			return nil, E.New("duplicate password for user ", i)
++		}
++		seenPasswords[user.Password] = struct{}{}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++		serviceUsers[i] = shadowtls.User(user)
++		names[i] = user.Name
++	}
++	cfg := h.serviceConfig
++	cfg.Users = serviceUsers
++	nextService, err := shadowtls.NewService(cfg)
++	if err != nil {
++		return nil, err
++	}
++	nextActive := adapter.BuildHotUserSnapshot(names)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		h.service.Store(nextService)
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	return 0, nil
++}
++
+ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+-	err := h.service.NewConnection(adapter.WithContext(log.ContextWithNewID(ctx), &metadata), conn, metadata.Source, metadata.Destination, onClose)
++	err := h.service.Load().NewConnection(adapter.WithContext(log.ContextWithNewID(ctx), &metadata), conn, metadata.Source, metadata.Destination, onClose)
+ 	N.CloseOnHandshakeFailure(conn, onClose, err)
+ 	if err != nil {
+ 		if E.IsClosedOrCanceled(err) {
+@@ -139,7 +201,12 @@ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, sou
+ 	//nolint:staticcheck
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+-	if userName, _ := auth.UserFromContext[string](ctx); userName != "" {
++	userName, _ := auth.UserFromContext[string](ctx)
++	if (*Inbound)(h).serviceConfig.Version == 3 && !(*Inbound)(h).activeUsers.ContainsName(userName) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	if userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+ 	} else {
+diff --git a/protocol/shadowtls/inbound_weir_test.go b/protocol/shadowtls/inbound_weir_test.go
+new file mode 100644
+index 000000000..3fd8dddf6
+--- /dev/null
++++ b/protocol/shadowtls/inbound_weir_test.go
+@@ -0,0 +1,60 @@
++package shadowtls
++
++import (
++	"context"
++	"errors"
++	"net"
++	"testing"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/log"
++	"github.com/sagernet/sing-shadowtls"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++)
++
++type noopTCPHandler struct{}
++
++func (noopTCPHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++
++func TestPrepareUsersEmptyRejectedWithConflict(t *testing.T) {
++	cfg := shadowtls.ServiceConfig{
++		Version: 3,
++		Users: []shadowtls.User{
++			{Name: "alice", Password: "secret"},
++		},
++		Handshake: shadowtls.HandshakeConfig{
++			Server: M.ParseSocksaddr("127.0.0.1:443"),
++		},
++		Handler: noopTCPHandler{},
++		Logger:  log.NewNOPFactory().NewLogger("shadowtls-test"),
++	}
++	origService, err := shadowtls.NewService(cfg)
++	if err != nil {
++		t.Fatalf("shadowtls.NewService: %v", err)
++	}
++	cfg.Users = nil
++	inb := &Inbound{
++		logger:        cfg.Logger,
++		serviceConfig: cfg,
++	}
++	inb.service.Store(origService)
++	inb.activeUsers.StoreNames([]string{"alice"})
++
++	_, err = inb.PrepareUsers([]byte(`[]`))
++	if err == nil {
++		t.Fatalf("expected error for empty shadowtls v3 users")
++	}
++	var conflictErr *adapter.HotUserConflictError
++	if !errors.As(err, &conflictErr) {
++		t.Fatalf("expected HotUserConflictError, got %T: %v", err, err)
++	}
++	if inb.service.Load() != origService {
++		t.Fatalf("service pointer must remain unchanged on failed PrepareUsers")
++	}
++	if !inb.activeUsers.ContainsName("alice") {
++		t.Fatalf("alice must remain active on failed PrepareUsers")
++	}
++}
+diff --git a/protocol/trojan/inbound.go b/protocol/trojan/inbound.go
+index b33c93da1..9d2aa3743 100644
+--- a/protocol/trojan/inbound.go
++++ b/protocol/trojan/inbound.go
+@@ -2,6 +2,7 @@ package trojan
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
+ 	"os"
+ 
+@@ -27,15 +28,18 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.TrojanInboundOptions](registry, C.TypeTrojan, NewInbound)
+ }
+ 
+-var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
++var (
++	_ adapter.TCPInjectableInbound = (*Inbound)(nil)
++	_ adapter.HotUserInbound       = (*Inbound)(nil)
++)
+ 
+ type Inbound struct {
+ 	inbound.Adapter
+ 	router                   adapter.ConnectionRouterEx
+ 	logger                   log.ContextLogger
+ 	listener                 *listener.Listener
+-	service                  *trojan.Service[int]
+-	users                    []option.TrojanUser
++	service                  *trojan.Service[adapter.UserKey]
++	activeUsers              adapter.HotUserSet
+ 	tlsConfig                tls.ServerConfig
+ 	fallbackAddr             M.Socksaddr
+ 	fallbackAddrTLSNextProto map[string]M.Socksaddr
+@@ -48,7 +52,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 		Adapter: inbound.NewAdapter(C.TypeTrojan, tag),
+ 		router:  router,
+ 		logger:  logger,
+-		users:   options.Users,
+ 	}
+ 	if options.TLS != nil {
+ 		tlsConfig, err := tls.NewServerWithOptions(tls.ServerOptions{
+@@ -90,15 +93,13 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 		}
+ 		fallbackHandler = adapter.NewUpstreamContextHandler(inbound.fallbackConnection, nil)
+ 	}
+-	service := trojan.NewService[int](adapter.NewUpstreamContextHandler(inbound.newConnection, inbound.newPacketConnection), fallbackHandler, logger)
+-	err := service.UpdateUsers(common.MapIndexed(options.Users, func(index int, it option.TrojanUser) int {
+-		return index
+-	}), common.Map(options.Users, func(it option.TrojanUser) string {
+-		return it.Password
+-	}))
++	service := trojan.NewService[adapter.UserKey](adapter.NewUpstreamContextHandler(inbound.newConnection, inbound.newPacketConnection), fallbackHandler, logger)
++	userKeys, userPasswords, userNames := buildTrojanUsers(options.Users)
++	err := service.UpdateUsers(userKeys, userPasswords)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	inbound.activeUsers.StoreNames(userNames)
+ 	if options.Transport != nil {
+ 		inbound.transport, err = v2ray.NewServerTransport(ctx, logger, common.PtrValueOrDefault(options.Transport), inbound.tlsConfig, (*inboundTransportHandler)(inbound))
+ 		if err != nil {
+@@ -185,17 +186,66 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
+ 	}
+ }
+ 
++func buildTrojanUsers(users []option.TrojanUser) ([]adapter.UserKey, []string, []string) {
++	keys := make([]adapter.UserKey, len(users))
++	passwords := make([]string, len(users))
++	names := make([]string, len(users))
++	for i, user := range users {
++		keys[i] = adapter.UserKey{Index: i, Name: user.Name}
++		passwords[i] = user.Password
++		names[i] = user.Name
++	}
++	return keys, passwords, names
++}
++
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	users, err := adapter.DecodeHotUsers[option.TrojanUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	seenNames := make(map[string]struct{}, len(users))
++	for i, user := range users {
++		if user.Password == "" {
++			return nil, E.New("missing password for user ", i)
++		}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++	}
++	keys, passwords, names := buildTrojanUsers(users)
++	commitService, err := h.service.PrepareUsers(keys, passwords)
++	if err != nil {
++		return nil, err
++	}
++	nextActive := adapter.BuildHotUserSnapshot(names)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		commitService()
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	return 0, nil
++}
++
+ func (h *Inbound) newConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()
+-	userIndex, loaded := auth.UserFromContext[int](ctx)
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
+ 	if !loaded {
+ 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
+ 		return
+ 	}
+-	user := h.users[userIndex].Name
++	if !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	user := userKey.Name
+ 	if user == "" {
+-		user = F.ToString(userIndex)
++		user = F.ToString(userKey.Index)
+ 	} else {
+ 		metadata.User = user
+ 	}
+@@ -206,14 +256,18 @@ func (h *Inbound) newConnection(ctx context.Context, conn net.Conn, metadata ada
+ func (h *Inbound) newPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()
+-	userIndex, loaded := auth.UserFromContext[int](ctx)
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
+ 	if !loaded {
+ 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
+ 		return
+ 	}
+-	user := h.users[userIndex].Name
++	if !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	user := userKey.Name
+ 	if user == "" {
+-		user = F.ToString(userIndex)
++		user = F.ToString(userKey.Index)
+ 	} else {
+ 		metadata.User = user
+ 	}
+diff --git a/protocol/trojan/inbound_weir_test.go b/protocol/trojan/inbound_weir_test.go
+new file mode 100644
+index 000000000..a0739b3a1
+--- /dev/null
++++ b/protocol/trojan/inbound_weir_test.go
+@@ -0,0 +1,58 @@
++package trojan
++
++import (
++	"context"
++	"net"
++	"testing"
++
++	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/log"
++	"github.com/sagernet/sing-box/option"
++	"github.com/sagernet/sing/common/auth"
++	N "github.com/sagernet/sing/common/network"
++)
++
++type captureRouter struct {
++	adapter.Router
++	users []string
++}
++
++func (r *captureRouter) RouteConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
++	r.users = append(r.users, metadata.User)
++	_ = conn.Close()
++}
++
++func TestInboundDeleteFirstUserNoMisattribution(t *testing.T) {
++	router := &captureRouter{}
++	inbRaw, err := NewInbound(context.Background(), router, log.NewNOPFactory().NewLogger("trojan-test"), "trojan-in", option.TrojanInboundOptions{
++		Users: []option.TrojanUser{
++			{Name: "alice", Password: "pa"},
++			{Name: "bob", Password: "pb"},
++		},
++	})
++	if err != nil {
++		t.Fatalf("NewInbound: %v", err)
++	}
++	inb := inbRaw.(*Inbound)
++
++	// Delete alice; bob shifts from index 1 to index 0.
++	commit, err := inb.PrepareUsers([]byte(`[{"name":"bob","password":"pb"}]`))
++	if err != nil {
++		t.Fatalf("PrepareUsers: %v", err)
++	}
++	commit()
++
++	// In-flight handshake carrying old alice key (index 0, name alice) must be rejected.
++	a1, a2 := net.Pipe()
++	inb.newConnection(auth.ContextWithUser(context.Background(), adapter.UserKey{Index: 0, Name: "alice"}), a1, adapter.InboundContext{}, nil)
++	_ = a2.Close()
++
++	// In-flight handshake carrying old bob key (index 1, name bob) must still route as bob (no index panic/shift).
++	b1, b2 := net.Pipe()
++	inb.newConnection(auth.ContextWithUser(context.Background(), adapter.UserKey{Index: 1, Name: "bob"}), b1, adapter.InboundContext{}, nil)
++	_ = b2.Close()
++
++	if len(router.users) != 1 || router.users[0] != "bob" {
++		t.Fatalf("expected [bob], got %v", router.users)
++	}
++}
+diff --git a/protocol/tuic/inbound.go b/protocol/tuic/inbound.go
+index eec5bcb95..1d7477f53 100644
+--- a/protocol/tuic/inbound.go
++++ b/protocol/tuic/inbound.go
+@@ -2,7 +2,9 @@ package tuic
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
++	"os"
+ 	"time"
+ 
+ 	"github.com/sagernet/sing-box/adapter"
+@@ -28,14 +30,16 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.TUICInboundOptions](registry, C.TypeTUIC, NewInbound)
+ }
+ 
++var _ adapter.HotUserInbound = (*Inbound)(nil)
++
+ type Inbound struct {
+ 	inbound.Adapter
+-	router       adapter.ConnectionRouterEx
+-	logger       log.ContextLogger
+-	listener     *listener.Listener
+-	tlsConfig    tls.ServerConfig
+-	server       *tuic.Service[int]
+-	userNameList []string
++	router      adapter.ConnectionRouterEx
++	logger      log.ContextLogger
++	listener    *listener.Listener
++	tlsConfig   tls.ServerConfig
++	server      *tuic.Service[adapter.UserKey]
++	activeUsers adapter.HotUserSet
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TUICInboundOptions) (adapter.Inbound, error) {
+@@ -63,7 +67,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	} else {
+ 		udpTimeout = C.UDPTimeout
+ 	}
+-	service, err := tuic.NewService[int](tuic.ServiceOptions{
++	service, err := tuic.NewService[adapter.UserKey](tuic.ServiceOptions{
+ 		Context:   ctx,
+ 		Logger:    logger,
+ 		TLSConfig: tlsConfig,
+@@ -86,27 +90,75 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	var userList []int
+-	var userNameList []string
+-	var userUUIDList [][16]byte
+-	var userPasswordList []string
+-	for index, user := range options.Users {
++	userList, userNameList, userUUIDList, userPasswordList, err := parseTUICUsers(options.Users, false)
++	if err != nil {
++		return nil, err
++	}
++	service.UpdateUsers(userList, userUUIDList, userPasswordList)
++	inbound.server = service
++	inbound.activeUsers.StoreNames(userNameList)
++	return inbound, nil
++}
++
++func parseTUICUsers(users []option.TUICUser, checkDup bool) ([]adapter.UserKey, []string, [][16]byte, []string, error) {
++	userList := make([]adapter.UserKey, len(users))
++	userNameList := make([]string, len(users))
++	userUUIDList := make([][16]byte, len(users))
++	userPasswordList := make([]string, len(users))
++	seenNames := make(map[string]struct{}, len(users))
++	seenUUIDs := make(map[[16]byte]struct{}, len(users))
++	for index, user := range users {
+ 		if user.UUID == "" {
+-			return nil, E.New("missing uuid for user ", index)
++			return nil, nil, nil, nil, E.New("missing uuid for user ", index)
+ 		}
+ 		userUUID, err := uuid.FromString(user.UUID)
+ 		if err != nil {
+-			return nil, E.Cause(err, "invalid uuid for user ", index)
++			return nil, nil, nil, nil, E.Cause(err, "invalid uuid for user ", index)
+ 		}
+-		userList = append(userList, index)
+-		userNameList = append(userNameList, user.Name)
+-		userUUIDList = append(userUUIDList, userUUID)
+-		userPasswordList = append(userPasswordList, user.Password)
++		if checkDup {
++			if _, dup := seenUUIDs[userUUID]; dup {
++				return nil, nil, nil, nil, E.New("duplicate uuid for user ", index)
++			}
++			seenUUIDs[userUUID] = struct{}{}
++			if user.Name != "" {
++				if _, dup := seenNames[user.Name]; dup {
++					return nil, nil, nil, nil, E.New("duplicate user name: ", user.Name)
++				}
++				seenNames[user.Name] = struct{}{}
++			}
++		}
++		userList[index] = adapter.UserKey{Index: index, Name: user.Name}
++		userNameList[index] = user.Name
++		userUUIDList[index] = userUUID
++		userPasswordList[index] = user.Password
+ 	}
+-	service.UpdateUsers(userList, userUUIDList, userPasswordList)
+-	inbound.server = service
+-	inbound.userNameList = userNameList
+-	return inbound, nil
++	return userList, userNameList, userUUIDList, userPasswordList, nil
++}
++
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	users, err := adapter.DecodeHotUsers[option.TUICUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	userList, userNameList, userUUIDList, userPasswordList, err := parseTUICUsers(users, true)
++	if err != nil {
++		return nil, err
++	}
++	nextActive := adapter.BuildHotUserSnapshot(userNameList)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		h.server.UpdateUsers(userList, userUUIDList, userPasswordList)
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	if name == "" {
++		return 0, nil
++	}
++	closed := h.server.CloseUser(func(user adapter.UserKey) bool {
++		return user.Name == name
++	})
++	return closed, nil
+ }
+ 
+ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+@@ -121,8 +173,12 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
++	if !loaded || !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	if userName := userKey.Name; userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+ 	} else {
+@@ -143,8 +199,12 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
+ 	metadata.Source = source
+ 	metadata.Destination = destination
+ 	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
+-	userID, _ := auth.UserFromContext[int](ctx)
+-	if userName := h.userNameList[userID]; userName != "" {
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
++	if !loaded || !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	if userName := userKey.Name; userName != "" {
+ 		metadata.User = userName
+ 		h.logger.InfoContext(ctx, "[", userName, "] inbound packet connection to ", metadata.Destination)
+ 	} else {
+diff --git a/protocol/vless/inbound.go b/protocol/vless/inbound.go
+index 99c069c16..6a07825cd 100644
+--- a/protocol/vless/inbound.go
++++ b/protocol/vless/inbound.go
+@@ -2,6 +2,7 @@ package vless
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
+ 	"os"
+ 
+@@ -31,19 +32,24 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.VLESSInboundOptions](registry, C.TypeVLESS, NewInbound)
+ }
+ 
+-var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
++var (
++	_ adapter.TCPInjectableInbound = (*Inbound)(nil)
++	_ adapter.HotUserInbound       = (*Inbound)(nil)
++)
+ 
+ type Inbound struct {
+ 	inbound.Adapter
+-	ctx        context.Context
+-	router     adapter.ConnectionRouterEx
+-	logger     logger.ContextLogger
+-	listener   *listener.Listener
+-	users      []option.VLESSUser
+-	service    *vless.Service[int]
+-	tlsConfig  tls.ServerConfig
+-	transport  adapter.V2RayServerTransport
+-	references []string
++	ctx            context.Context
++	router         adapter.ConnectionRouterEx
++	logger         logger.ContextLogger
++	listener       *listener.Listener
++	service        *vless.Service[adapter.UserKey]
++	activeUsers    adapter.HotUserSet
++	tlsConfig      tls.ServerConfig
++	transport      adapter.V2RayServerTransport
++	ktlsApplicable bool
++	ktlsCompatible bool
++	references     []string
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VLESSInboundOptions) (adapter.Inbound, error) {
+@@ -52,32 +58,30 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 		ctx:     ctx,
+ 		router:  uot.NewRouter(router, logger),
+ 		logger:  logger,
+-		users:   options.Users,
+ 	}
+ 	var err error
+ 	inbound.router, err = mux.NewRouterWithOptions(inbound.router, logger, common.PtrValueOrDefault(options.Multiplex))
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	service := vless.NewService[int](logger, adapter.NewUpstreamContextHandler(inbound.newConnectionEx, inbound.newPacketConnectionEx))
+-	service.UpdateUsers(common.MapIndexed(inbound.users, func(index int, _ option.VLESSUser) int {
+-		return index
+-	}), common.Map(inbound.users, func(it option.VLESSUser) string {
+-		return it.UUID
+-	}), common.Map(inbound.users, func(it option.VLESSUser) string {
+-		return it.Flow
+-	}))
++	service := vless.NewService[adapter.UserKey](logger, adapter.NewUpstreamContextHandler(inbound.newConnectionEx, inbound.newPacketConnectionEx))
++	userKeys, userUUIDs, userFlows, userNames := buildVLESSUsers(options.Users)
++	service.UpdateUsers(userKeys, userUUIDs, userFlows)
+ 	inbound.service = service
++	inbound.activeUsers.StoreNames(userNames)
++	inbound.ktlsApplicable = options.TLS != nil &&
++		common.PtrValueOrDefault(options.Transport).Type == "" &&
++		!common.PtrValueOrDefault(options.Multiplex).Enabled
++	inbound.ktlsCompatible = inbound.ktlsApplicable &&
++		common.All(options.Users, func(it option.VLESSUser) bool {
++			return it.Flow == ""
++		})
+ 	if options.TLS != nil {
+ 		inbound.tlsConfig, err = tls.NewServerWithOptions(tls.ServerOptions{
+-			Context: ctx,
+-			Logger:  logger,
+-			Options: common.PtrValueOrDefault(options.TLS),
+-			KTLSCompatible: common.PtrValueOrDefault(options.Transport).Type == "" &&
+-				!common.PtrValueOrDefault(options.Multiplex).Enabled &&
+-				common.All(options.Users, func(it option.VLESSUser) bool {
+-					return it.Flow == ""
+-				}),
++			Context:        ctx,
++			Logger:         logger,
++			Options:        common.PtrValueOrDefault(options.TLS),
++			KTLSCompatible: inbound.ktlsCompatible,
+ 		})
+ 		if err != nil {
+ 			return nil, err
+@@ -167,17 +171,77 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
+ 	}
+ }
+ 
++func buildVLESSUsers(users []option.VLESSUser) ([]adapter.UserKey, []string, []string, []string) {
++	keys := make([]adapter.UserKey, len(users))
++	uuids := make([]string, len(users))
++	flows := make([]string, len(users))
++	names := make([]string, len(users))
++	for i, user := range users {
++		keys[i] = adapter.UserKey{Index: i, Name: user.Name}
++		uuids[i] = user.UUID
++		flows[i] = user.Flow
++		names[i] = user.Name
++	}
++	return keys, uuids, flows, names
++}
++
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	users, err := adapter.DecodeHotUsers[option.VLESSUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	seenNames := make(map[string]struct{}, len(users))
++	seenUUIDs := make(map[string]struct{}, len(users))
++	for i, user := range users {
++		if user.UUID == "" {
++			return nil, E.New("missing uuid for user ", i)
++		}
++		if _, dup := seenUUIDs[user.UUID]; dup {
++			return nil, E.New("duplicate uuid for user ", i)
++		}
++		seenUUIDs[user.UUID] = struct{}{}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++	}
++	if h.ktlsApplicable {
++		newKTLS := common.All(users, func(it option.VLESSUser) bool {
++			return it.Flow == ""
++		})
++		if newKTLS != h.ktlsCompatible {
++			return nil, adapter.NewHotUserConflictError("vless kTLS compatibility would change; restart required")
++		}
++	}
++	keys, uuids, flows, names := buildVLESSUsers(users)
++	nextActive := adapter.BuildHotUserSnapshot(names)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		h.service.UpdateUsers(keys, uuids, flows)
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	return 0, nil
++}
++
+ func (h *Inbound) newConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()
+-	userIndex, loaded := auth.UserFromContext[int](ctx)
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
+ 	if !loaded {
+ 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
+ 		return
+ 	}
+-	user := h.users[userIndex].Name
++	if !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	user := userKey.Name
+ 	if user == "" {
+-		user = F.ToString(userIndex)
++		user = F.ToString(userKey.Index)
+ 	} else {
+ 		metadata.User = user
+ 	}
+@@ -188,14 +252,18 @@ func (h *Inbound) newConnectionEx(ctx context.Context, conn net.Conn, metadata a
+ func (h *Inbound) newPacketConnectionEx(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()
+-	userIndex, loaded := auth.UserFromContext[int](ctx)
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
+ 	if !loaded {
+ 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
+ 		return
+ 	}
+-	user := h.users[userIndex].Name
++	if !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	user := userKey.Name
+ 	if user == "" {
+-		user = F.ToString(userIndex)
++		user = F.ToString(userKey.Index)
+ 	} else {
+ 		metadata.User = user
+ 	}
+diff --git a/protocol/vless/inbound_weir_test.go b/protocol/vless/inbound_weir_test.go
+new file mode 100644
+index 000000000..f53b1f784
+--- /dev/null
++++ b/protocol/vless/inbound_weir_test.go
+@@ -0,0 +1,23 @@
++package vless
++
++import (
++	"errors"
++	"testing"
++
++	"github.com/sagernet/sing-box/adapter"
++)
++
++func TestPrepareUsersKTLSFlipRejectedWithConflict(t *testing.T) {
++	inb := &Inbound{
++		ktlsApplicable: true,
++		ktlsCompatible: true,
++	}
++	_, err := inb.PrepareUsers([]byte(`[{"name":"alice","uuid":"11111111-1111-1111-1111-111111111111","flow":"xtls-rprx-vision"}]`))
++	if err == nil {
++		t.Fatalf("expected conflict error when kTLS compatibility flips")
++	}
++	var conflictErr *adapter.HotUserConflictError
++	if !errors.As(err, &conflictErr) {
++		t.Fatalf("expected HotUserConflictError, got %T: %v", err, err)
++	}
++}
+diff --git a/protocol/vmess/inbound.go b/protocol/vmess/inbound.go
+index 0b4f51cc4..1f24cbf51 100644
+--- a/protocol/vmess/inbound.go
++++ b/protocol/vmess/inbound.go
+@@ -2,6 +2,7 @@ package vmess
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"net"
+ 	"os"
+ 
+@@ -32,18 +33,21 @@ func RegisterInbound(registry *inbound.Registry) {
+ 	inbound.Register[option.VMessInboundOptions](registry, C.TypeVMess, NewInbound)
+ }
+ 
+-var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
++var (
++	_ adapter.TCPInjectableInbound = (*Inbound)(nil)
++	_ adapter.HotUserInbound       = (*Inbound)(nil)
++)
+ 
+ type Inbound struct {
+ 	inbound.Adapter
+-	ctx       context.Context
+-	router    adapter.ConnectionRouterEx
+-	logger    logger.ContextLogger
+-	listener  *listener.Listener
+-	service   *vmess.Service[int]
+-	users     []option.VMessUser
+-	tlsConfig tls.ServerConfig
+-	transport adapter.V2RayServerTransport
++	ctx         context.Context
++	router      adapter.ConnectionRouterEx
++	logger      logger.ContextLogger
++	listener    *listener.Listener
++	service     *vmess.Service[adapter.UserKey]
++	activeUsers adapter.HotUserSet
++	tlsConfig   tls.ServerConfig
++	transport   adapter.V2RayServerTransport
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VMessInboundOptions) (adapter.Inbound, error) {
+@@ -52,7 +56,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 		ctx:     ctx,
+ 		router:  uot.NewRouter(router, logger),
+ 		logger:  logger,
+-		users:   options.Users,
+ 	}
+ 	var err error
+ 	inbound.router, err = mux.NewRouterWithOptions(inbound.router, logger, common.PtrValueOrDefault(options.Multiplex))
+@@ -66,18 +69,14 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 	if options.Transport != nil && options.Transport.Type != "" {
+ 		serviceOptions = append(serviceOptions, vmess.ServiceWithDisableHeaderProtection())
+ 	}
+-	service := vmess.NewService[int](adapter.NewUpstreamContextHandler(inbound.newConnectionEx, inbound.newPacketConnectionEx), serviceOptions...)
++	service := vmess.NewService[adapter.UserKey](adapter.NewUpstreamContextHandler(inbound.newConnectionEx, inbound.newPacketConnectionEx), serviceOptions...)
+ 	inbound.service = service
+-	err = service.UpdateUsers(common.MapIndexed(options.Users, func(index int, it option.VMessUser) int {
+-		return index
+-	}), common.Map(options.Users, func(it option.VMessUser) string {
+-		return it.UUID
+-	}), common.Map(options.Users, func(it option.VMessUser) int {
+-		return it.AlterId
+-	}))
++	userKeys, userUUIDs, userAlterIDs, userNames := buildVMessUsers(options.Users)
++	err = service.UpdateUsers(userKeys, userUUIDs, userAlterIDs)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	inbound.activeUsers.StoreNames(userNames)
+ 	if options.TLS != nil {
+ 		inbound.tlsConfig, err = tls.NewServer(ctx, logger, common.PtrValueOrDefault(options.TLS))
+ 		if err != nil {
+@@ -170,17 +169,69 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
+ 	}
+ }
+ 
++func buildVMessUsers(users []option.VMessUser) ([]adapter.UserKey, []string, []int, []string) {
++	keys := make([]adapter.UserKey, len(users))
++	uuids := make([]string, len(users))
++	alterIDs := make([]int, len(users))
++	names := make([]string, len(users))
++	for i, user := range users {
++		keys[i] = adapter.UserKey{Index: i, Name: user.Name}
++		uuids[i] = user.UUID
++		alterIDs[i] = user.AlterId
++		names[i] = user.Name
++	}
++	return keys, uuids, alterIDs, names
++}
++
++func (h *Inbound) PrepareUsers(raw json.RawMessage) (func(), error) {
++	users, err := adapter.DecodeHotUsers[option.VMessUser](raw)
++	if err != nil {
++		return nil, err
++	}
++	seenNames := make(map[string]struct{}, len(users))
++	for i, user := range users {
++		if user.UUID == "" {
++			return nil, E.New("missing uuid for user ", i)
++		}
++		if user.AlterId < 0 {
++			return nil, E.New("invalid alterId for user ", i)
++		}
++		if user.Name != "" {
++			if _, dup := seenNames[user.Name]; dup {
++				return nil, E.New("duplicate user name: ", user.Name)
++			}
++			seenNames[user.Name] = struct{}{}
++		}
++	}
++	keys, uuids, alterIDs, names := buildVMessUsers(users)
++	nextActive := adapter.BuildHotUserSnapshot(names)
++	return func() {
++		h.activeUsers.StoreSnapshot(nextActive)
++		if uErr := h.service.UpdateUsers(keys, uuids, alterIDs); uErr != nil {
++			h.logger.Error(E.Cause(uErr, "commit vmess users"))
++		}
++	}, nil
++}
++
++func (h *Inbound) CloseUser(name string) (int, error) {
++	return 0, nil
++}
++
+ func (h *Inbound) newConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()
+-	userIndex, loaded := auth.UserFromContext[int](ctx)
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
+ 	if !loaded {
+ 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
+ 		return
+ 	}
+-	user := h.users[userIndex].Name
++	if !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	user := userKey.Name
+ 	if user == "" {
+-		user = F.ToString(userIndex)
++		user = F.ToString(userKey.Index)
+ 	} else {
+ 		metadata.User = user
+ 	}
+@@ -191,14 +242,18 @@ func (h *Inbound) newConnectionEx(ctx context.Context, conn net.Conn, metadata a
+ func (h *Inbound) newPacketConnectionEx(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()
+-	userIndex, loaded := auth.UserFromContext[int](ctx)
++	userKey, loaded := auth.UserFromContext[adapter.UserKey](ctx)
+ 	if !loaded {
+ 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
+ 		return
+ 	}
+-	user := h.users[userIndex].Name
++	if !h.activeUsers.Contains(userKey) {
++		N.CloseOnHandshakeFailure(conn, onClose, os.ErrPermission)
++		return
++	}
++	user := userKey.Name
+ 	if user == "" {
+-		user = F.ToString(userIndex)
++		user = F.ToString(userKey.Index)
+ 	} else {
+ 		metadata.User = user
+ 	}
+diff --git a/transport/trojan/service.go b/transport/trojan/service.go
+index 7f1803bb3..2a5672bf9 100644
+--- a/transport/trojan/service.go
++++ b/transport/trojan/service.go
+@@ -3,7 +3,9 @@ package trojan
+ import (
+ 	"context"
+ 	"encoding/binary"
++	"fmt"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/sagernet/sing/common/auth"
+ 	"github.com/sagernet/sing/common/buf"
+@@ -20,42 +22,65 @@ type Handler interface {
+ 	N.UDPConnectionHandlerEx
+ }
+ 
++type trojanState[K comparable] struct {
++	users map[K][56]byte
++	keys  map[[56]byte]K
++}
++
+ type Service[K comparable] struct {
+-	users           map[K][56]byte
+-	keys            map[[56]byte]K
++	state           atomic.Pointer[trojanState[K]]
+ 	handler         Handler
+ 	fallbackHandler N.TCPConnectionHandlerEx
+ 	logger          logger.ContextLogger
+ }
+ 
+ func NewService[K comparable](handler Handler, fallbackHandler N.TCPConnectionHandlerEx, logger logger.ContextLogger) *Service[K] {
+-	return &Service[K]{
+-		users:           make(map[K][56]byte),
+-		keys:            make(map[[56]byte]K),
++	s := &Service[K]{
+ 		handler:         handler,
+ 		fallbackHandler: fallbackHandler,
+ 		logger:          logger,
+ 	}
++	s.state.Store(&trojanState[K]{
++		users: make(map[K][56]byte),
++		keys:  make(map[[56]byte]K),
++	})
++	return s
+ }
+ 
+ var ErrUserExists = E.New("user already exists")
+ 
+-func (s *Service[K]) UpdateUsers(userList []K, passwordList []string) error {
+-	users := make(map[K][56]byte)
+-	keys := make(map[[56]byte]K)
++func (s *Service[K]) PrepareUsers(userList []K, passwordList []string) (func(), error) {
++	if len(userList) != len(passwordList) {
++		return nil, E.New("user and password count mismatch")
++	}
++	users := make(map[K][56]byte, len(userList))
++	keys := make(map[[56]byte]K, len(userList))
+ 	for i, user := range userList {
+ 		if _, loaded := users[user]; loaded {
+-			return ErrUserExists
++			return nil, ErrUserExists
+ 		}
+ 		key := Key(passwordList[i])
+ 		if oldUser, loaded := keys[key]; loaded {
+-			return E.Extend(ErrUserExists, "password used by ", oldUser)
++			return nil, E.Extend(ErrUserExists, "password used by ", fmt.Sprint(oldUser))
+ 		}
+ 		users[user] = key
+ 		keys[key] = user
+ 	}
+-	s.users = users
+-	s.keys = keys
++	next := &trojanState[K]{
++		users: users,
++		keys:  keys,
++	}
++	return func() {
++		s.state.Store(next)
++	}, nil
++}
++
++func (s *Service[K]) UpdateUsers(userList []K, passwordList []string) error {
++	commit, err := s.PrepareUsers(userList, passwordList)
++	if err != nil {
++		return err
++	}
++	commit()
+ 	return nil
+ }
+ 
+@@ -68,7 +93,8 @@ func (s *Service[K]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 		return s.fallback(ctx, conn, source, key[:n], E.New("bad request size"), onClose)
+ 	}
+ 
+-	if user, loaded := s.keys[key]; loaded {
++	state := s.state.Load()
++	if user, loaded := state.keys[key]; loaded {
+ 		ctx = auth.ContextWithUser(ctx, user)
+ 	} else {
+ 		return s.fallback(ctx, conn, source, key[:], E.New("bad request"), onClose)
+diff --git a/transport/trojan/service_weir_test.go b/transport/trojan/service_weir_test.go
+new file mode 100644
+index 000000000..b554e46f9
+--- /dev/null
++++ b/transport/trojan/service_weir_test.go
+@@ -0,0 +1,155 @@
++package trojan
++
++import (
++	"context"
++	"net"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/sagernet/sing/common/auth"
++	"github.com/sagernet/sing/common/logger"
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++)
++
++type testUserKey struct {
++	Index int
++	Name  string
++}
++
++type noopHandler struct {
++	onConn func(ctx context.Context, conn net.Conn)
++}
++
++func (h *noopHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	if h.onConn != nil {
++		h.onConn(ctx, conn)
++	}
++	_ = conn.Close()
++}
++
++func (h *noopHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++
++func buildTrojanRequest(password string) []byte {
++	key := Key(password)
++	req := make([]byte, 0, len(key)+16)
++	req = append(req, key[:]...)
++	req = append(req, '\r', '\n', CommandTCP, 0x01, 127, 0, 0, 1, 0x00, 0x50, '\r', '\n')
++	return req
++}
++
++func TestUpdateUsersConcurrentNoRace(t *testing.T) {
++	handler := &noopHandler{}
++	svc := NewService[testUserKey](handler, nil, logger.NOP())
++	if err := svc.UpdateUsers(
++		[]testUserKey{{Index: 0, Name: "u1"}},
++		[]string{"pass-1"},
++	); err != nil {
++		t.Fatalf("initial UpdateUsers: %v", err)
++	}
++
++	// Duplicate password must fail without overwriting state.
++	if err := svc.UpdateUsers(
++		[]testUserKey{{Index: 0, Name: "u1"}, {Index: 1, Name: "u2"}},
++		[]string{"dup", "dup"},
++	); err == nil {
++		t.Fatalf("expected error on duplicate password")
++	}
++
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; ; i++ {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			if i%2 == 0 {
++				_ = svc.UpdateUsers(
++					[]testUserKey{{Index: 0, Name: "u1"}, {Index: 1, Name: "u2"}},
++					[]string{"pass-1", "pass-2"},
++				)
++			} else {
++				_ = svc.UpdateUsers(
++					[]testUserKey{{Index: 0, Name: "u2"}},
++					[]string{"pass-2"},
++				)
++			}
++		}
++	}()
++
++	req := buildTrojanRequest("pass-2")
++	for i := 0; i < 64; i++ {
++		c1, c2 := net.Pipe()
++		go func() {
++			_, _ = c1.Write(req)
++			_ = c1.Close()
++		}()
++		_ = svc.NewConnection(context.Background(), c2, M.Socksaddr{}, nil)
++		_ = c2.Close()
++	}
++
++	close(stop)
++	wg.Wait()
++}
++
++func TestUpdateUsersDeleteFirstNoMisattribution(t *testing.T) {
++	got := make(chan testUserKey, 1)
++	handler := &noopHandler{
++		onConn: func(ctx context.Context, conn net.Conn) {
++			u, _ := auth.UserFromContext[testUserKey](ctx)
++			got <- u
++		},
++	}
++	svc := NewService[testUserKey](handler, nil, logger.NOP())
++	if err := svc.UpdateUsers(
++		[]testUserKey{{Index: 0, Name: "alice"}, {Index: 1, Name: "bob"}},
++		[]string{"pass-a", "pass-b"},
++	); err != nil {
++		t.Fatalf("initial UpdateUsers: %v", err)
++	}
++	commit, err := svc.PrepareUsers(
++		[]testUserKey{{Index: 0, Name: "bob"}},
++		[]string{"pass-b"},
++	)
++	if err != nil {
++		t.Fatalf("PrepareUsers: %v", err)
++	}
++	commit()
++
++	c1, c2 := net.Pipe()
++	go func() {
++		_, _ = c1.Write(buildTrojanRequest("pass-b"))
++		_ = c1.Close()
++	}()
++	if err := svc.NewConnection(context.Background(), c2, M.Socksaddr{}, nil); err != nil {
++		t.Fatalf("bob connection failed: %v", err)
++	}
++	_ = c2.Close()
++
++	select {
++	case u := <-got:
++		if u.Name != "bob" || u.Index != 0 {
++			t.Fatalf("unexpected user key: %+v", u)
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatalf("timed out waiting for bob connection")
++	}
++
++	// alice must now be rejected.
++	a1, a2 := net.Pipe()
++	go func() {
++		_, _ = a1.Write(buildTrojanRequest("pass-a"))
++		_ = a1.Close()
++	}()
++	if err := svc.NewConnection(context.Background(), a2, M.Socksaddr{}, nil); err == nil {
++		t.Fatalf("expected alice to be rejected after deletion")
++	}
++	_ = a2.Close()
++}

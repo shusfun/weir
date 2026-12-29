@@ -1,8 +1,8 @@
 // 控制台外壳：左侧控制条（导航 + 左下角个人中心）、顶栏（标题 / 快速跳转 / 任务托盘 / 主题）、移动端侧边面板。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import { IconTile, Button, Drawer, DrawerContent, GlobeBackground, ScrollArea, Kbd, Menu, MenuTrigger, MenuContent, MenuItem, MenuSeparator, MenuToggle, Tooltip, TooltipProvider } from "@weir/ui";
-import { PanelLeftClose, PanelLeftOpen, LogOut, ShieldCheck, Link2, Search, ChevronsUpDown, MoreHorizontal, BookOpen, ArrowUpCircle, Eye, EyeOff, SunMoon } from "lucide-react";
+import { IconTile, Button, Drawer, DrawerContent, GlobeBackground, ScrollArea, Kbd, Menu, MenuTrigger, MenuContent, MenuItem, MenuSeparator, MenuToggle, ThemeIcon, Tooltip, TooltipProvider } from "@weir/ui";
+import { PanelLeftClose, PanelLeftOpen, LogOut, ShieldCheck, Link2, Search, ChevronsUpDown, MoreHorizontal, BookOpen, ArrowUpCircle, Eye, EyeOff } from "lucide-react";
 import { BrandMark } from "./brand-mark";
 import { useBrand, useDocumentTitle } from "../lib/brand";
 import { PrivacyToggleButton, maskSensitiveText, usePrivacy } from "../lib/privacy";
@@ -112,7 +112,7 @@ function TopbarMoreMenu({ admin, onOpenPalette }: { admin: boolean; onOpenPalett
         )}
         <MenuSeparator />
         <MenuItem onClick={togglePrivacy}>{masked ? <Eye /> : <EyeOff />}{masked ? "显示敏感信息" : "隐藏敏感信息"}</MenuItem>
-        <MenuItem onClick={cycleTheme}><SunMoon />切换主题（{themeText}）</MenuItem>
+        <MenuItem onClick={cycleTheme}><ThemeIcon mode={theme} />切换主题（{themeText}）</MenuItem>
       </MenuContent>
     </Menu>
   );

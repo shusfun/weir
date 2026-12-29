@@ -44,11 +44,14 @@ type exitApplyResult struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-func (s *Server) connectionDigest(spec ExitSpec) string {
+func (s *Server) connectionDigest(spec ExitSpec) (string, error) {
 	next := spec
 	next.Remark = ""
-	raw, _ := json.Marshal(next)
-	return digest(string(raw))
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return "", fmt.Errorf("编码出口摘要失败: %w", err)
+	}
+	return digest(string(raw)), nil
 }
 
 func (s *Server) bindingSpec(b *ent.ExitBinding) (ExitSpec, error) {
@@ -66,9 +69,12 @@ func (s *Server) bindingSpec(b *ent.ExitBinding) (ExitSpec, error) {
 	if b.ExitNodeID != nil {
 		spec.NodeID = *b.ExitNodeID
 	}
-	sp := specOf(b.Source)
-	spec.SourceID, spec.ProfileID, spec.Mode, spec.Match = sp.SourceID, sp.ProfileID, sp.Mode, sp.Match
-	spec.Identity, spec.InsecureIdentities = sp.Identity, sp.InsecureIdentities
+	sp, err := specOf(b.Source)
+	if err != nil {
+		return spec, err
+	}
+	spec.SourceID, spec.Ref, spec.Mode, spec.Match = sp.SourceID, sp.Ref, sp.Mode, sp.Match
+	spec.Identity, spec.InsecureIdentities, spec.legacyProfile = sp.Identity, sp.InsecureIdentities, sp.legacyProfile
 	return spec, nil
 }
 
@@ -86,9 +92,13 @@ func (s *Server) writeExitBinding(ctx context.Context, db *ent.Client, exitID, g
 	if err != nil {
 		return err
 	}
+	desiredDigest, err := s.connectionDigest(spec)
+	if err != nil {
+		return err
+	}
 	create := db.ExitBinding.Create().
 		SetExitID(exitID).SetGateID(gateID).SetStatus(status).SetReason(reason).
-		SetDesiredDigest(s.connectionDigest(spec)).SetKind(exitbinding.Kind(spec.Kind)).
+		SetDesiredDigest(desiredDigest).SetKind(exitbinding.Kind(spec.Kind)).
 		SetRemark(strings.TrimSpace(spec.Remark)).SetAddress(strings.Trim(strings.TrimSpace(spec.Address), "[]")).
 		SetPort(spec.Port).SetUsername(spec.Username).SetPassword(pw).SetLink(link)
 	if status == exitbinding.StatusApplied {
@@ -101,7 +111,11 @@ func (s *Server) writeExitBinding(ctx context.Context, db *ent.Client, exitID, g
 		if len(resolved) == 0 {
 			return errors.New("订阅源出口缺少已验证的解析快照")
 		}
-		create.SetSource(spec.source().toMap()).SetResolved(resolved)
+		srcMap, err := spec.source().toMap()
+		if err != nil {
+			return err
+		}
+		create.SetSource(srcMap).SetResolved(resolved)
 	} else if spec.Kind == "link" {
 		create.SetSource(map[string]any{"insecure_identities": validConfirmations(spec.Link, spec.InsecureIdentities)})
 	}
@@ -230,44 +244,71 @@ func (s *Server) loadLocatedProbe(ctx context.Context, owner, location string, g
 }
 
 // attachMatchingProbe 只挂上指定 VPS 的实测，避免目录里的另一处结果冒充这条路径。
-func (s *Server) attachMatchingProbe(ctx context.Context, v gin.H, exitID, gateID int) {
-	s.liveNodeViewReader(ctx).attachMatchingProbe(v, exitID, gateID)
+func (s *Server) attachMatchingProbe(ctx context.Context, v gin.H, exitID, gateID int) error {
+	return s.liveNodeViewReader(ctx).attachMatchingProbe(v, exitID, gateID)
 }
 
-func (r nodeViewReader) exitProbeView(p exitProbe) gin.H {
-	b, _ := json.Marshal(p)
+func (r nodeViewReader) exitProbeView(p exitProbe) (gin.H, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("编码出口实测结果失败: %w", err)
+	}
 	m := gin.H{}
-	_ = json.Unmarshal(b, &m)
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("解析出口实测视图失败: %w", err)
+	}
 	if p.Location == "gate" && p.GateID > 0 {
-		if g, err := r.gate(p.GateID); err == nil && g != nil {
+		g, err := r.gate(p.GateID)
+		if err != nil {
+			if !ent.IsNotFound(err) {
+				return nil, err
+			}
+		} else if g != nil {
 			m["probe_source_gate_name"] = g.Name
 		}
 	}
-	return m
+	return m, nil
 }
 
-func (r nodeViewReader) exitProbeViews(probes []exitProbe) []gin.H {
+func (r nodeViewReader) exitProbeViews(probes []exitProbe) ([]gin.H, error) {
 	out := make([]gin.H, 0, len(probes))
 	for _, p := range probes {
-		out = append(out, r.exitProbeView(p))
+		v, err := r.exitProbeView(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
-	return out
+	return out, nil
 }
 
-func (r nodeViewReader) attachMatchingProbe(v gin.H, exitID, gateID int) {
+func (r nodeViewReader) attachMatchingProbe(v gin.H, exitID, gateID int) error {
 	if v == nil {
-		return
+		return nil
 	}
 	delete(v, "probe")
-	if snapshot, ok := r.loadGateExit(exitID, gateID); ok {
+	snapshot, ok, err := r.loadGateExit(exitID, gateID)
+	if err != nil {
+		return err
+	}
+	if ok {
 		v["resolved"] = storedExitView(snapshot)
 	}
 	if gateID <= 0 {
-		return
+		return nil
 	}
-	if p, ok := r.locatedProbe(exitID, "gate", gateID); ok {
-		v["probe"] = r.exitProbeView(p)
+	p, ok, err := r.locatedProbe(exitID, "gate", gateID)
+	if err != nil {
+		return err
 	}
+	if ok {
+		pv, err := r.exitProbeView(p)
+		if err != nil {
+			return err
+		}
+		v["probe"] = pv
+	}
+	return nil
 }
 
 func (s *Server) catalogSpec(ctx context.Context, spec ExitSpec, owner *int, admin bool) error {
@@ -350,9 +391,7 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 				result.Reason += "；记录失败状态失败：" + redact(updateErr.Error())
 			} else if current.Status != status {
 				if h, ok := bindingStatusToHealth(status); ok {
-					if hErr := s.recordExitHealth(ctx, s.Store.Ent, e.ID, h, time.Now().UTC(), true); hErr != nil {
-						s.tasks.note("object-health-exit-"+itoa(e.ID), hErr)
-					}
+					s.noteObjectHealthExit(e.ID, s.recordExitHealth(ctx, s.Store.Ent, e.ID, h, time.Now().UTC(), true))
 				}
 			}
 		}
@@ -438,12 +477,8 @@ func (s *Server) applyExitOnGate(ctx context.Context, e *ent.Exit, g *ent.Gate, 
 	uotCommitted = true
 	s.recordRevision(ctx, g.ID, freshGate.ConfigRevision, switchRevision)
 	s.waiters.notify(g.ID)
-	if err = s.Store.Notifications.Publish(ctx, "gate:"+itoa(g.ID)); err != nil {
-		s.tasks.note("exit-notify-"+itoa(g.ID), err)
-	}
-	if err = s.saveLocatedProbe(ctx, exitOwner(e.ID), "gate", g.ID, p); err != nil {
-		s.tasks.note("exit-probe-save-"+itoa(e.ID), err)
-	}
+	s.noteExitNotify(g.ID, s.Store.Notifications.Publish(ctx, "gate:"+itoa(g.ID)))
+	s.noteExitProbeSave(e.ID, s.saveLocatedProbe(ctx, exitOwner(e.ID), "gate", g.ID, p))
 	s.notifyConsole("exits", itoa(e.ID))
 	result.Status = "applied"
 	return
@@ -626,15 +661,23 @@ func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, object
 				item["verified_at"] = b.VerifiedAt
 			}
 		}
-		if p, ok := r.locatedProbe(e.ID, "gate", gid); ok {
-			item["probe"] = r.exitProbeView(p)
+		if p, ok, err := r.locatedProbe(e.ID, "gate", gid); err != nil {
+			return nil, nil, objectState{}, err
+		} else if ok {
+			pv, err := r.exitProbeView(p)
+			if err != nil {
+				return nil, nil, objectState{}, err
+			}
+			item["probe"] = pv
 			probes = append(probes, p)
 		}
 		uses = append(uses, item)
 	}
 	centerOK := false
 	var centerAt *time.Time
-	if p, ok := r.locatedProbe(e.ID, "center", 0); ok {
+	if p, ok, err := r.locatedProbe(e.ID, "center", 0); err != nil {
+		return nil, nil, objectState{}, err
+	} else if ok {
 		probes = append(probes, p)
 		centerOK = p.OK
 		centerAt = &p.At

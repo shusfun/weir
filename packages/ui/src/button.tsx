@@ -13,8 +13,13 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // 主按钮：墨色胶囊加投影（稿子 .v-btn.p），一个区域最多一个
-        default: "weir-key-solid bg-[var(--weir-pill)] text-[var(--weir-pill-ink)] font-semibold shadow-[var(--weir-shadow-pill)] hover:opacity-90",
+        // 主按钮：墨色胶囊加投影（稿子 .v-btn.p），一个区域最多一个；禁用态退为凹面细描边，权重低于可用次按钮
+        default: [
+          "weir-key-solid border border-transparent bg-[var(--weir-pill)] text-[var(--weir-pill-ink)]",
+          "font-semibold shadow-[var(--weir-shadow-pill)] hover:opacity-90",
+          "disabled:opacity-100 disabled:border-[var(--weir-disabled-line)]",
+          "disabled:bg-[var(--weir-disabled-bg)] disabled:text-[var(--weir-disabled-ink)] disabled:shadow-none",
+        ].join(" "),
         // 次要按钮：卡片底、细描边、顶部高光（稿子 .v-btn）
         outline: "border border-[var(--weir-line)] bg-[var(--weir-panel)] text-[var(--weir-ink)] font-semibold shadow-[var(--weir-highlight)] hover:bg-[var(--weir-raised)]",
         // 选中态：分段控件同款白色滑块
@@ -27,12 +32,12 @@ const buttonVariants = cva(
       },
       size: {
         default: "weir-button-default",
-        xs: "weir-button-xs",
-        sm: "weir-button-sm",
+        xs: "weir-button-xs weir-hit",
+        sm: "weir-button-sm weir-hit",
         lg: "weir-button-lg rounded-[var(--weir-radius-17)] font-semibold",
         icon: "weir-button-default weir-button-icon",
-        "icon-xs": "weir-button-xs weir-button-icon",
-        "icon-sm": "weir-button-sm weir-button-icon",
+        "icon-xs": "weir-button-xs weir-button-icon weir-hit",
+        "icon-sm": "weir-button-sm weir-button-icon weir-hit",
         "icon-lg": "weir-button-lg weir-button-icon",
       },
     },

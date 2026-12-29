@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import io
 import pathlib
@@ -75,6 +76,25 @@ class ProtocolFixtureTests(unittest.TestCase):
             fixtures.convert_cn_domains("invalid-line\n")
         with self.assertRaises(ValueError):
             fixtures.convert_cn_domains("server=/bad..domain/114.114.114.114\n")
+
+    def test_convert_cn_domains_drops_non_cctld_single_labels(self):
+        raw = "\n".join([
+            "server=/top/114.114.114.114",
+            "server=/example.top/114.114.114.114",
+            "server=/wang/114.114.114.114",
+            "server=/xn--55qx5d/114.114.114.114",
+            "server=/xn--io0a7i/114.114.114.114",
+            "server=/cn/114.114.114.114",
+            "server=/xn--fiqs8s/114.114.114.114",
+            "server=/xn--fiqz9s/114.114.114.114",
+        ])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = fixtures.convert_cn_domains(raw)
+        self.assertEqual(result, ['cn', 'example.top', 'xn--fiqs8s', 'xn--fiqz9s'])
+        err_text = stderr.getvalue()
+        for dropped in ('top', 'wang', 'xn--55qx5d', 'xn--io0a7i'):
+            self.assertIn(dropped, err_text)
 
     def _apnic_sample(self):
         return "\n".join([

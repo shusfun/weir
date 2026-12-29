@@ -29,7 +29,7 @@ func seedGateDailyBilled(t *testing.T, s *Server, gid int, day time.Time, rx, tx
 		SetKind(gateTrafficDailyKind).
 		SetKey(dayStr + ":" + itoa(gid)).
 		SetOwnerID(gid).
-		SetData(toMap(d)).
+		SetData(mustToMap(t, d)).
 		ExecX(t.Context())
 }
 
@@ -50,7 +50,7 @@ func seedUserDailyUsage(t *testing.T, s *Server, day time.Time, gid, uid, nid, c
 		SetKind(dailyUsageKind).
 		SetKey(key).
 		SetOwnerID(uid).
-		SetData(toMap(v)).
+		SetData(mustToMap(t, v)).
 		ExecX(t.Context())
 }
 

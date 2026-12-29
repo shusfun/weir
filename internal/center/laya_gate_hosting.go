@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/audit"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/taskqueue"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -58,7 +61,9 @@ func (s *Server) getGateLaya(c *gin.Context) {
 	out := gin.H{"can_prepare": canPrepare, "gate_id": g.ID, "gate_name": g.Name, "online": gateOnline(g), "colocated": colocated(g), "component": observed, "prepared": observed.ImageDigest != "" && observed.DeploymentVersion != ""}
 	if raw, ok, _ := s.Store.KV.Get(c.Request.Context(), "laya-gate-job:"+itoa(g.ID)); ok {
 		var operation layaGateOperation
-		if json.Unmarshal([]byte(raw), &operation) == nil {
+		if err := json.Unmarshal([]byte(raw), &operation); err != nil { // json-err-tolerated: omit unreadable optional laya gate job snapshot from status view
+			slog.WarnContext(c.Request.Context(), "decode laya gate job failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
+		} else {
 			if operation.TaskID != "" {
 				record, err := s.Store.Tasks.Get(c.Request.Context(), operation.TaskID)
 				if err == nil {
@@ -97,7 +102,7 @@ func (s *Server) getGateLaya(c *gin.Context) {
 func gateLayaState(g *ent.Gate, observed contracts.ComponentObservation, canPrepare bool, operation any) objectState {
 	v := gateObjectState(g)
 	v.Next = []string{}
-	if !gateOnline(g) || g.Status == "revoked" {
+	if !gateOnline(g) || g.Status == gate.StatusRevoked {
 		return v
 	}
 	if colocated(g) {
@@ -151,7 +156,7 @@ func (s *Server) previewGateLaya(c *gin.Context) {
 		failure(c, 400, "invalid_operation")
 		return
 	}
-	if g.Status != "active" || !gateOnline(g) {
+	if g.Status != gate.StatusActive || !gateOnline(g) {
 		failure(c, 409, "gate_offline")
 		return
 	}
@@ -186,7 +191,11 @@ func (s *Server) previewGateLaya(c *gin.Context) {
 	}
 	p := gateLayaPreview{c.GetInt("user_id"), g.ID, req.Operation, observed.ImageDigest, observed.DeploymentVersion, time.Now().Add(10 * time.Minute)}
 	id := randomHex(16)
-	b, _ := json.Marshal(p)
+	b, err := json.Marshal(p)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err = s.Store.KV.Set(c.Request.Context(), "laya-gate-preview:"+id, string(b), 10*time.Minute); err != nil {
 		failInternal(c, 503, "save_failed", err)
 		return
@@ -206,7 +215,11 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 		return
 	}
 	var p gateLayaPreview
-	if !ok || json.Unmarshal([]byte(raw), &p) != nil || p.Actor != c.GetInt("user_id") || p.GateID != g.ID || time.Now().After(p.Expires) {
+	if !ok {
+		failure(c, 409, "host_preview_expired")
+		return
+	}
+	if err = json.Unmarshal([]byte(raw), &p); err != nil || p.Actor != c.GetInt("user_id") || p.GateID != g.ID || time.Now().After(p.Expires) {
 		failure(c, 409, "host_preview_expired")
 		return
 	}
@@ -217,7 +230,9 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 			return e
 		} else if ok {
 			var previous layaGateOperation
-			if json.Unmarshal([]byte(raw), &previous) == nil && previous.Actor == p.Actor && previous.GateID == g.ID {
+			if err := json.Unmarshal([]byte(raw), &previous); err != nil {
+				return fmt.Errorf("decode previous laya gate operation: %w", err)
+			} else if previous.Actor == p.Actor && previous.GateID == g.ID {
 				c.JSON(200, gin.H{"operation": previous, "duplicate": true})
 				return nil
 			}
@@ -226,7 +241,9 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 			return e
 		} else if ok {
 			var current layaGateOperation
-			if json.Unmarshal([]byte(raw), &current) == nil {
+			if err := json.Unmarshal([]byte(raw), &current); err != nil {
+				return fmt.Errorf("decode current laya gate job: %w", err)
+			} else {
 				if current.ID == operationID && current.Actor == p.Actor {
 					c.JSON(200, gin.H{"operation": current, "duplicate": true})
 					return nil
@@ -252,7 +269,11 @@ func (s *Server) confirmGateLaya(c *gin.Context) {
 			return nil
 		}
 		kind := contracts.TaskLayaInstall
-		warmup := layaWarmupSeconds(s.loadLaya(ctx))
+		lcfg, _, layaErr := s.readLayaSettings(ctx)
+		if layaErr != nil {
+			return layaErr
+		}
+		warmup := layaWarmupSeconds(lcfg)
 		var payload any = contracts.LayaInstallTask{WarmupSeconds: warmup, DeploymentVersion: p.Version, Manifest: json.RawMessage(jsonText(map[string]string{"image_digest": p.Digest}))}
 		if p.Operation == "prepare" {
 			kind, payload = contracts.TaskLayaPrepare, struct{}{}

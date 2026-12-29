@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -52,7 +53,12 @@ func sourceNodeChoices(links []string) []sourceNodeChoice {
 			continue
 		}
 		var settings subscription.Settings
-		_ = json.Unmarshal([]byte(n.SettingsJSON), &settings)
+		if n.SettingsJSON != "" {
+			if err := json.Unmarshal([]byte(n.SettingsJSON), &settings); err != nil { // json-err-tolerated: skip malformed node choice entry instead of failing full listing
+				slog.Error("sourceNodeChoices decode settings failed", "identity", id, "err", sanitizeReasonError(err))
+				continue
+			}
+		}
 		out = append(out, sourceNodeChoice{Identity: id, Name: n.Remark, RequiresConfirmation: settings.AllowInsecure})
 		seen[id] = true
 	}
@@ -79,7 +85,12 @@ func (s *Server) previewExitLink(c *gin.Context) {
 	}
 	n, _ := subscription.ParseLink(strings.TrimSpace(body.Link))
 	var settings subscription.Settings
-	_ = json.Unmarshal([]byte(n.SettingsJSON), &settings)
+	if n.SettingsJSON != "" {
+		if err := json.Unmarshal([]byte(n.SettingsJSON), &settings); err != nil {
+			failInternal(c, 500, "decode_failed", err)
+			return
+		}
+	}
 	c.JSON(200, gin.H{"identity": id, "protocol": o.Protocol, "requires_confirmation": settings.AllowInsecure})
 }
 
@@ -88,6 +99,15 @@ func (s *Server) previewExitLink(c *gin.Context) {
 func (s *Server) bindSourceIdentity(ctx context.Context, sp sourceSpec) (sourceSpec, error) {
 	if err := sp.check(); err != nil {
 		return sp, err
+	}
+	if sp.Ref != "" && sp.Identity == "" {
+		// 机场节点引用只指向一个节点：首次保存时钉住它的连接身份，之后参数变了不悄悄换成别的服务器。
+		links, err := s.specLinks(ctx, sp)
+		if err != nil {
+			return sp, err
+		}
+		sp.Identity = subscription.InventoryIdentity(links[0])
+		return sp, nil
 	}
 	if sp.Mode != "node" || sp.Identity != "" {
 		return sp, nil
@@ -124,7 +144,11 @@ func (s *Server) bindStoredSourceIdentity(ctx context.Context, owner string, gid
 	if gid > 0 {
 		cacheOwner = sourceExitGateOwner(owner, gid)
 	}
-	if prev, ok := s.loadExit(ctx, cacheOwner); ok {
+	prev, ok, err := s.loadExit(ctx, cacheOwner)
+	if err != nil {
+		return bound, err
+	}
+	if ok {
 		links, e := s.specLinks(ctx, bound)
 		if e != nil {
 			return bound, e
@@ -147,8 +171,14 @@ func (s *Server) bindStoredSourceIdentity(ctx context.Context, owner string, gid
 			// Probe annotations are observations, not connection identity.
 			delete(old.Settings, "udp")
 			delete(o.Settings, "udp")
-			a, _ := json.Marshal(old)
-			b, _ := json.Marshal(o)
+			a, err := json.Marshal(old)
+			if err != nil {
+				return bound, err
+			}
+			b, err := json.Marshal(o)
+			if err != nil {
+				return bound, err
+			}
 			matched = string(a) == string(b)
 			if matched {
 				break

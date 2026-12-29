@@ -90,7 +90,11 @@ func (s *Server) loadDSHDiag(ctx context.Context, ticketHash string) (dshTicketD
 		return diag, false
 	}
 	raw, ok, err := store.KV.Get(ctx, dshDiagKey(ticketHash))
-	if err != nil || !ok || json.Unmarshal([]byte(raw), &diag) != nil {
+	if err != nil || !ok {
+		return dshTicketDiag{}, false
+	}
+	if err := json.Unmarshal([]byte(raw), &diag); err != nil { // json-err-tolerated: corrupt diagnostic snapshot treated as absent
+		slog.WarnContext(ctx, "decode dsh diag failed", "err", sanitizeReasonError(err))
 		return dshTicketDiag{}, false
 	}
 	return diag, true
@@ -107,7 +111,8 @@ func (s *Server) saveDSHDiag(ctx context.Context, ticketHash string, diag dshTic
 		return
 	}
 	b, err := json.Marshal(diag)
-	if err != nil {
+	if err != nil { // json-err-tolerated: best-effort diagnostic snapshot write; does not affect auth flow
+		slog.WarnContext(ctx, "encode dsh diag failed", "err", sanitizeReasonError(err))
 		return
 	}
 	_ = store.KV.Set(ctx, dshDiagKey(ticketHash), string(b), dshDiagTTL)
@@ -307,12 +312,7 @@ func dshTransport(r *http.Request) bool {
 	if requestSecure(r) {
 		return true
 	}
-	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Forwarded"} {
-		if r.Header.Get(h) != "" {
-			return false
-		}
-	}
-	return fromLocalProxy(r)
+	return isDirectLoopback(r)
 }
 
 // browserContext 检查浏览器自带、页面脚本无法伪造的请求头：普通请求看 Fetch Metadata（必须来自同站，
@@ -345,7 +345,14 @@ func (s *Server) checkGrant(r *http.Request, g dshGrant) (bool, error) {
 		return false, err
 	}
 	var sess Session
-	if !ok || json.Unmarshal([]byte(raw), &sess) != nil || sess.UserID != g.UserID {
+	if !ok {
+		return false, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &sess); err != nil { // json-err-tolerated: corrupt session record treated as unauthenticated
+		slog.WarnContext(r.Context(), "decode dsh gateway session failed", "err", sanitizeReasonError(err))
+		return false, nil
+	}
+	if sess.UserID != g.UserID {
 		return false, nil
 	}
 	u, err := s.Store.Ent.User.Get(r.Context(), g.UserID)
@@ -411,7 +418,12 @@ func (s *Server) serveDSH(w http.ResponseWriter, r *http.Request) {
 		dshDeny(w)
 		return
 	}
-	if !ok || json.Unmarshal([]byte(raw), &g) != nil {
+	if !ok {
+		dshDeny(w)
+		return
+	}
+	if err := json.Unmarshal([]byte(raw), &g); err != nil {
+		slog.WarnContext(r.Context(), "decode dsh gateway grant failed", "err", sanitizeReasonError(err))
 		dshDeny(w)
 		return
 	}
@@ -464,7 +476,8 @@ func (s *Server) openDSH(w http.ResponseWriter, r *http.Request) {
 		dshDeny(w)
 		return
 	}
-	if json.Unmarshal([]byte(raw), &g) != nil {
+	if err := json.Unmarshal([]byte(raw), &g); err != nil {
+		slog.WarnContext(r.Context(), "decode dsh open ticket grant failed", "err", sanitizeReasonError(err))
 		s.recordDSHOpenFailure(r, "ticket", "ticket_corrupt", 0, -1)
 		dshDeny(w)
 		return
@@ -589,7 +602,12 @@ func (s *Server) openDSH(w http.ResponseWriter, r *http.Request) {
 	}
 	session := randomToken(32)
 	gateHash := digest(session)
-	b, _ := json.Marshal(g)
+	b, err := json.Marshal(g)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "encode dsh gateway grant failed", "trace_id", g.TraceID, "err", sanitizeReasonError(err))
+		dshDeny(w)
+		return
+	}
 	s.state.RLock()
 	store := s.Store
 	s.state.RUnlock()
@@ -770,7 +788,7 @@ func (s *Server) proxyDSH(w http.ResponseWriter, r *http.Request, addr string, g
 			if len(keep) > 0 {
 				pr.Out.Header.Set("Cookie", strings.Join(keep, "; "))
 			}
-			for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Forwarded"} {
+			for _, h := range forwardedHeaders {
 				pr.Out.Header.Del(h)
 			}
 		},

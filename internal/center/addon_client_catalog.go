@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/resource"
+	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -61,8 +63,8 @@ var defaultCatalogJSON []byte
 
 func defaultClientCatalog() []catalogClient {
 	var items []catalogClient
-	if json.Unmarshal(defaultCatalogJSON, &items) != nil {
-		panic("invalid embedded client catalog")
+	if err := json.Unmarshal(defaultCatalogJSON, &items); err != nil {
+		panic(fmt.Sprintf("invalid embedded client catalog: %v", err))
 	}
 	return items
 }
@@ -125,15 +127,29 @@ func validateClientCatalog(items []catalogClient) error {
 	}
 	return nil
 }
-func catalogRevision(items []catalogClient) string {
-	raw, _ := json.Marshal(items)
-	return digest(string(raw))
+func catalogRevision(items []catalogClient) (string, error) {
+	return catalogRevisionWith(items, json.Marshal)
+}
+
+func catalogRevisionWith(items []catalogClient, marshal func(any) ([]byte, error)) (string, error) {
+	raw, err := marshal(items)
+	if err != nil {
+		return "", fmt.Errorf("%w: 编码客户端目录版本失败: %w", errEncodeFailed, err)
+	}
+	return digest(string(raw)), nil
 }
 func (s *Server) readClientCatalog(ctx context.Context) (catalogDocument, error) {
+	if err := s.checkFault("catalogRevision"); err != nil {
+		return catalogDocument{}, fmt.Errorf("%w: %w", errEncodeFailed, err)
+	}
 	r, e := s.Store.Ent.Resource.Query().Where(resource.KindEQ("settings"), resource.KeyEQ("client-catalog")).Only(ctx)
 	if ent.IsNotFound(e) {
 		items := defaultClientCatalog()
-		return catalogDocument{items, catalogRevision(items)}, nil
+		rev, revErr := catalogRevision(items)
+		if revErr != nil {
+			return catalogDocument{}, revErr
+		}
+		return catalogDocument{items, rev}, nil
 	}
 	if e != nil {
 		return catalogDocument{}, e
@@ -152,15 +168,23 @@ func (s *Server) readClientCatalog(ctx context.Context) (catalogDocument, error)
 	if items == nil {
 		items = []catalogClient{}
 	}
-	return catalogDocument{items, catalogRevision(items)}, nil
+	rev, revErr := catalogRevision(items)
+	if revErr != nil {
+		return catalogDocument{}, revErr
+	}
+	return catalogDocument{items, rev}, nil
 }
 func (s *Server) getClientCatalog(c *gin.Context) {
 	d, e := s.readClientCatalog(c.Request.Context())
+	if errors.Is(e, errEncodeFailed) {
+		failInternal(c, 500, "encode_failed", e)
+		return
+	}
 	if e != nil {
 		failInternal(c, 503, "client_catalog_unavailable", e)
 		return
 	}
-	if c.GetString("role") != "admin" {
+	if c.GetString("role") != string(user.RoleAdmin) {
 		items := []catalogClient{}
 		for _, v := range d.Clients {
 			if v.Enabled {
@@ -181,7 +205,12 @@ func (s *Server) putClientCatalog(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024*1024)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || (!req.Reset && req.Clients == nil) {
+	if err := decoder.Decode(&req); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode client catalog request failed", "err", sanitizeReasonError(err))
+		failure(c, 400, "invalid_request")
+		return
+	}
+	if decoder.Decode(new(any)) != io.EOF || (!req.Reset && req.Clients == nil) {
 		failure(c, 400, "invalid_request")
 		return
 	}
@@ -207,15 +236,28 @@ func (s *Server) putClientCatalog(c *gin.Context) {
 	e := s.updateResource(ctx, "settings", "client-catalog", func(cur map[string]any) (map[string]any, error) {
 		old := defaultClientCatalog()
 		if cur != nil {
-			raw, _ := json.Marshal(cur["clients"])
+			raw, err := json.Marshal(cur["clients"])
+			if err != nil {
+				return nil, err
+			}
 			if err := json.Unmarshal(raw, &old); err != nil {
 				return nil, err
 			}
 		}
-		if catalogRevision(old) != req.Revision {
+		if err := s.checkFault("catalogRevision"); err != nil {
+			return nil, fmt.Errorf("%w: %w", errEncodeFailed, err)
+		}
+		oldRev, revErr := catalogRevision(old)
+		if revErr != nil {
+			return nil, revErr
+		}
+		if oldRev != req.Revision {
 			return nil, errResourceConflict
 		}
-		raw, _ := json.Marshal(map[string]any{"clients": req.Clients})
+		raw, err := json.Marshal(map[string]any{"clients": req.Clients})
+		if err != nil {
+			return nil, err
+		}
 		var next map[string]any
 		return next, json.Unmarshal(raw, &next)
 	})
@@ -223,10 +265,19 @@ func (s *Server) putClientCatalog(c *gin.Context) {
 		failure(c, 409, "catalog_changed")
 		return
 	}
+	if errors.Is(e, errEncodeFailed) {
+		failInternal(c, 500, "encode_failed", e)
+		return
+	}
 	if e != nil {
 		failInternal(c, 503, "catalog_save_failed", e)
 		return
 	}
+	rev, revErr := catalogRevision(req.Clients)
+	if revErr != nil {
+		failInternal(c, 500, "encode_failed", revErr)
+		return
+	}
 	s.audit(c, "settings.client-catalog", fmt.Sprintf("%d clients", len(req.Clients)), "ok")
-	c.JSON(200, catalogDocument{req.Clients, catalogRevision(req.Clients)})
+	c.JSON(200, catalogDocument{req.Clients, rev})
 }

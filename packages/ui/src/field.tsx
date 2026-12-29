@@ -94,6 +94,7 @@ function Field({
   const [message, setMessage] = useState("");
   const [dismissed, setDismissed] = useState(false);
   const [needed, setNeeded] = useState(false);
+  const [domDisabled, setDomDisabled] = useState(false);
   const [hasControl, setHasControl] = useState(true);
   const [, rerender] = useState(0);
   const external = error || (name ? form?.errors[name] : null) || null;
@@ -131,10 +132,12 @@ function Field({
     if (v) {
       if (customError !== undefined) v.setCustomValidity(customError);
       setNeeded(v.required);
+      setDomDisabled(Boolean(v.disabled));
       if (active) setMessage(check(v));
     }
     const f = focusTarget();
     if (!f) return;
+    if (!v) setDomDisabled(f.getAttribute("aria-disabled") === "true" || f.hasAttribute("disabled"));
     if (!f.id) f.id = controlId;
     setLabelFor(f.id);
     const ours = new Set([hintId, errorId]);
@@ -169,10 +172,11 @@ function Field({
 
   const content = only && !childId && !htmlFor ? cloneElement(only, { id: controlId }) : children;
   const star = required ?? (!!only?.props.required || needed);
+  const isDisabled = Boolean(only?.props.disabled) || domDisabled;
 
   const hintNode = hint ? (
     // block：与错误行同高（行内元素会被父级行高撑高，说明换成错误时布局会跳）
-    <small id={hintId} className="block text-meta text-[var(--weir-ink-3)]">
+    <small id={hintId} className={cn("block text-meta text-[var(--weir-ink-3)]", isDisabled && "opacity-55")}>
       {hint}
     </small>
   ) : null;
@@ -189,6 +193,7 @@ function Field({
       ref={box}
       data-slot="field"
       data-invalid={invalid || undefined}
+      data-disabled={isDisabled || undefined}
       className={cn("grid min-w-0 content-start gap-[var(--weir-gap-5)]", form && !reserveSlot && "pb-[var(--weir-gap-5)]", className)}
       onBlur={(e) => {
         onBlur?.(e);
@@ -207,7 +212,7 @@ function Field({
       {...props}
     >
       {label && (
-        <Label id={labelId} htmlFor={labelFor}>
+        <Label id={labelId} htmlFor={labelFor} className={cn(isDisabled && "opacity-55")}>
           {/* 必填标记只给视觉；读屏通过控件的 required 得知必填，不把 * 读进名称 */}
           {star && (
             <span aria-hidden="true" className="-mr-1 text-[var(--weir-bad-ink)]">

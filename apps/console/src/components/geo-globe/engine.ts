@@ -11,11 +11,8 @@ import { geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
 import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import worldAtlas from "world-atlas/countries-110m.json";
-import {
-  CITY_ZOOM_THRESHOLD,
-  SpatialGrid,
-  type MapHealth,
-} from "../geo-map-model";
+import { CITY_ZOOM_THRESHOLD, type MapHealth } from "../../lib/geo-map-model";
+import { SpatialGrid } from "../../lib/geo-map-layout";
 import {
   isFocusedMember,
   resolveArcLiveState,

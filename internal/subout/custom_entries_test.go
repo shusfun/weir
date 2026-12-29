@@ -80,7 +80,7 @@ func TestCustomEntriesGroupAutoAndStrictReject(t *testing.T) {
 		t.Fatalf("empty group match = %+v", m)
 	}
 
-	// 仅剩链式节点、没有直连节点时，auto 走向严格输出 REJECT 而非退回 PROXY。
+	// 仅剩链式节点、没有直连节点时，auto 走向改走 PROXY 手选，并在报告里标出受影响规则。
 	chainedOnly := []Item{{Link: items[1].Link, Ref: "chain:2", Direct: false}}
 	body, _, report, err := RenderPlanDetailed(chainedOnly, "clash", &Plan{
 		Custom: []Rule{{ID: "auto-only", Kind: "domain_suffix", Values: []string{"github.com"}, Target: "auto"}},
@@ -88,7 +88,7 @@ func TestCustomEntriesGroupAutoAndStrictReject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.AffectedRules) != 1 || report.AffectedRules[0].ID != "auto-only" || !strings.Contains(string(body), "DOMAIN-SUFFIX,github.com,REJECT") {
-		t.Fatalf("auto without direct nodes must reject: report=%+v body=%s", report, body)
+	if len(report.AffectedRules) != 1 || report.AffectedRules[0].ID != "auto-only" || !strings.Contains(string(body), "DOMAIN-SUFFIX,github.com,PROXY") {
+		t.Fatalf("auto without direct nodes must fall back to PROXY: report=%+v body=%s", report, body)
 	}
 }

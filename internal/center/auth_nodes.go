@@ -3,15 +3,14 @@ package center
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/credential"
-	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
@@ -67,161 +66,12 @@ func (s *Server) authNodeRoutes(admin *gin.RouterGroup) {
 	admin.PUT("/nodes/:id/authorized-users", s.putNodeAuthorizedUsers)
 }
 
-// normalizeClientNodeIDs 对传入节点列表去重，并校验每个节点都存在且非 relay 节点。
+// normalizeClientNodeIDs 对传入节点列表去重，并校验每个节点都存在且非 relay / admin_only 节点。
 func (s *Server) normalizeClientNodeIDs(ctx context.Context, db *ent.Client, raw []int) ([]int, error) {
 	if db == nil {
 		db = s.Store.Ent
 	}
-	seen := make(map[int]bool, len(raw))
-	ids := make([]int, 0, len(raw))
-	for _, id := range raw {
-		if id <= 0 {
-			return nil, errUnknownNode
-		}
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return ids, nil
-	}
-	rows, err := db.Node.Query().Where(node.IDIn(ids...)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) != len(ids) {
-		return nil, errUnknownNode
-	}
-	for _, n := range rows {
-		if !clientAuthorizableNode(n) {
-			return nil, errRelayNodeForbidden
-		}
-		if n.AdminOnly {
-			return nil, errAdminOnlyNodeForbidden
-		}
-	}
-	return ids, nil
-}
-
-func sameIntSet(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	ac := slices.Clone(a)
-	bc := slices.Clone(b)
-	slices.Sort(ac)
-	slices.Sort(bc)
-	return slices.Equal(ac, bc)
-}
-
-// applyNodeAuthMutation 在事务内将用户节点授权写入 mutation，返回更新后的 node_ids 及是否发生变更。
-// u 为 nil 表示新建用户。
-func (s *Server) applyNodeAuthMutation(ctx context.Context, db *ent.Client, u *ent.User, m *ent.UserMutation, nodeIDs *[]int) ([]int, bool, error) {
-	if nodeIDs == nil {
-		changed := u == nil || !u.AllNodes || len(u.NodeIds) > 0
-		m.SetAllNodes(true)
-		m.SetNodeIds([]int{})
-		return []int{}, changed, nil
-	}
-	if u != nil && u.Role == user.RoleAdmin {
-		return nil, false, errAdminAllNodes
-	}
-	ids, err := s.normalizeClientNodeIDs(ctx, db, *nodeIDs)
-	if err != nil {
-		return nil, false, err
-	}
-	changed := u == nil || u.AllNodes || !sameIntSet(u.NodeIds, ids)
-	m.SetAllNodes(false)
-	m.SetNodeIds(ids)
-	return ids, changed, nil
-}
-
-// applyPlanNodeAuthMutation 在 createUser / updateUserPlan 事务内统一处理 planRequest 的节点授权字段。
-func (s *Server) applyPlanNodeAuthMutation(ctx context.Context, db *ent.Client, u *ent.User, m *ent.UserMutation, plan planRequest) error {
-	if u == nil {
-		if plan.AllNodes == nil && plan.NodeIDs == nil {
-			m.SetAllNodes(true)
-			m.SetNodeIds([]int{})
-			return nil
-		}
-		var target *[]int
-		switch {
-		case plan.AllNodes != nil && *plan.AllNodes:
-			target = nil
-		case plan.NodeIDs != nil:
-			target = plan.NodeIDs
-		default:
-			empty := []int{}
-			target = &empty
-		}
-		_, _, err := s.applyNodeAuthMutation(ctx, db, nil, m, target)
-		return err
-	}
-	if plan.AllNodes == nil && plan.NodeIDs == nil {
-		return nil
-	}
-	var target *[]int
-	switch {
-	case plan.AllNodes != nil && *plan.AllNodes:
-		target = nil
-	case plan.NodeIDs != nil:
-		target = plan.NodeIDs
-	default:
-		kept := slices.Clone(u.NodeIds)
-		if kept == nil {
-			kept = []int{}
-		}
-		target = &kept
-	}
-	_, _, err := s.applyNodeAuthMutation(ctx, db, u, m, target)
-	return err
-}
-
-// AuthorizeUserNodes 统一维护用户级节点授权：nodeIDs == nil 时设为 all_nodes 并清空 node_ids；
-// 否则校验全部为存在且非 relay 的客户端节点后写入。发生变更且 triggerSync 为真时登记凭据同步。
-func (s *Server) AuthorizeUserNodes(ctx context.Context, uid int, nodeIDs *[]int, triggerSync bool) (result []int, err error) {
-	finish := operationStage(ctx, "node.authorize", "user_id", uid, "all_nodes", nodeIDs == nil)
-	defer func() { finish(err) }()
-
-	var changed bool
-	err = s.withUserWriteLock(ctx, uid, func(lockCtx context.Context) error {
-		tx, txErr := s.Store.Ent.Tx(lockCtx)
-		if txErr != nil {
-			return txErr
-		}
-		defer tx.Rollback()
-
-		u, txErr := tx.User.Get(lockCtx, uid)
-		if txErr != nil {
-			return txErr
-		}
-		upd := tx.User.UpdateOneID(u.ID)
-		ids, didChange, txErr := s.applyNodeAuthMutation(lockCtx, tx.Client(), u, upd.Mutation(), nodeIDs)
-		if txErr != nil {
-			return txErr
-		}
-		if didChange {
-			if _, txErr = upd.Save(lockCtx); txErr != nil {
-				return txErr
-			}
-		}
-		if txErr = tx.Commit(); txErr != nil {
-			return txErr
-		}
-		result = ids
-		changed = didChange
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if changed && triggerSync {
-		if _, syncErr := s.RequestCredSync(ctx); syncErr != nil {
-			return result, syncErr
-		}
-	}
-	return result, nil
+	return validateClientNodeIDsTx(ctx, db, raw)
 }
 
 type nodeAuthUserResult struct {
@@ -231,178 +81,6 @@ type nodeAuthUserResult struct {
 	Inherited    bool   `json:"inherited"`
 	ErrorCode    string `json:"error_code,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"`
-}
-
-// UpdateNodeAuthorizedUsers 按节点批量更新指定授权用户：严格按 user_id 升序逐用户加锁并独立提交，
-// 跳过 all_nodes 继承用户并标注只读，有变更时合并调用一次 RequestCredSync。
-func (s *Server) UpdateNodeAuthorizedUsers(ctx context.Context, nodeID int, targetUserIDs []int) (results []nodeAuthUserResult, err error) {
-	finish := operationStage(ctx, "node.authorize.users", "node_id", nodeID, "target_count", len(targetUserIDs))
-	defer func() { finish(err) }()
-
-	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	if !clientAuthorizableNode(n) {
-		return nil, errRelayNodeForbidden
-	}
-	if n.AdminOnly {
-		return nil, errAdminOnlyNodeForbidden
-	}
-
-	targetSet := make(map[int]bool, len(targetUserIDs))
-	invalidIDs := make([]int, 0)
-	candidateSet := make(map[int]bool, len(targetUserIDs))
-	for _, uid := range targetUserIDs {
-		if uid <= 0 {
-			if !slices.Contains(invalidIDs, uid) {
-				invalidIDs = append(invalidIDs, uid)
-			}
-			continue
-		}
-		targetSet[uid] = true
-		candidateSet[uid] = true
-	}
-
-	users, err := s.Store.Ent.User.Query().Order(ent.Asc(user.FieldID)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, u := range users {
-		if slices.Contains(u.NodeIds, nodeID) {
-			candidateSet[u.ID] = true
-		}
-	}
-
-	sort.Ints(invalidIDs)
-	results = make([]nodeAuthUserResult, 0, len(invalidIDs)+len(candidateSet))
-	for _, uid := range invalidIDs {
-		results = append(results, nodeAuthUserResult{
-			UserID:       uid,
-			OK:           false,
-			ErrorCode:    "user_not_found",
-			ErrorMessage: "用户不存在",
-		})
-	}
-
-	candidateUIDs := make([]int, 0, len(candidateSet))
-	for uid := range candidateSet {
-		candidateUIDs = append(candidateUIDs, uid)
-	}
-	// 严格按 user_id 升序加锁，防止并发按不同节点操作时交叉持锁死锁。
-	sort.Ints(candidateUIDs)
-
-	anyChanged := false
-	for _, uid := range candidateUIDs {
-		var item nodeAuthUserResult
-		lockErr := s.withUserWriteLock(ctx, uid, func(lockCtx context.Context) error {
-			tx, txErr := s.Store.Ent.Tx(lockCtx)
-			if txErr != nil {
-				return txErr
-			}
-			defer tx.Rollback()
-
-			u, txErr := tx.User.Get(lockCtx, uid)
-			if ent.IsNotFound(txErr) {
-				item = nodeAuthUserResult{
-					UserID:       uid,
-					OK:           false,
-					ErrorCode:    "user_not_found",
-					ErrorMessage: "用户不存在",
-				}
-				return nil
-			}
-			if txErr != nil {
-				return txErr
-			}
-			if u.AllNodes || u.Role == user.RoleAdmin {
-				item = nodeAuthUserResult{
-					UserID:    uid,
-					OK:        true,
-					Changed:   false,
-					Inherited: true,
-				}
-				return nil
-			}
-
-			want := targetSet[uid]
-			if want {
-				freshNode, nodeErr := tx.Node.Get(lockCtx, nodeID)
-				if nodeErr != nil {
-					return nodeErr
-				}
-				if !clientAuthorizableNode(freshNode) {
-					return errRelayNodeForbidden
-				}
-				if freshNode.AdminOnly {
-					return errAdminOnlyNodeForbidden
-				}
-			}
-			has := slices.Contains(u.NodeIds, nodeID)
-			if want == has {
-				item = nodeAuthUserResult{
-					UserID:    uid,
-					OK:        true,
-					Changed:   false,
-					Inherited: false,
-				}
-				return nil
-			}
-
-			next := make([]int, 0, len(u.NodeIds)+1)
-			for _, id := range u.NodeIds {
-				if id != nodeID {
-					next = append(next, id)
-				}
-			}
-			if want {
-				next = append(next, nodeID)
-			}
-			if txErr = tx.User.UpdateOneID(uid).SetAllNodes(false).SetNodeIds(next).Exec(lockCtx); txErr != nil {
-				return txErr
-			}
-			if txErr = tx.Commit(); txErr != nil {
-				return txErr
-			}
-			item = nodeAuthUserResult{
-				UserID:    uid,
-				OK:        true,
-				Changed:   true,
-				Inherited: false,
-			}
-			anyChanged = true
-			return nil
-		})
-		if lockErr != nil {
-			errCode := "authorize_failed"
-			errMsg := lockErr.Error()
-			switch {
-			case errors.Is(lockErr, errAdminOnlyNodeForbidden):
-				errCode = errAdminOnlyNodeForbidden.Error()
-				errMsg = "仅管理员实验节点不可授权给普通用户"
-			case errors.Is(lockErr, errRelayNodeForbidden):
-				errCode = errRelayNodeForbidden.Error()
-				errMsg = "中继节点不可授权给普通用户"
-			case ent.IsNotFound(lockErr):
-				errCode = errUnknownNode.Error()
-				errMsg = "节点不存在"
-			}
-			item = nodeAuthUserResult{
-				UserID:       uid,
-				OK:           false,
-				ErrorCode:    errCode,
-				ErrorMessage: errMsg,
-			}
-		}
-		results = append(results, item)
-	}
-
-	if anyChanged {
-		if _, syncErr := s.RequestCredSync(ctx); syncErr != nil {
-			return results, syncErr
-		}
-	}
-	return results, nil
 }
 
 type nodeAuthUserGroupSummary struct {
@@ -545,7 +223,11 @@ func (s *Server) getNodeAuthorizedUsers(c *gin.Context) {
 			}
 		}
 
-		pol := loadPolicy(u)
+		pol, pErr := loadPolicy(u)
+		if pErr != nil {
+			failInternal(c, 503, "query_failed", pErr)
+			return
+		}
 		minMembers := inheritedGroupMinMembers(u)
 		userGroups := make([]nodeAuthUserGroupSummary, 0, len(activeGroups))
 		for _, gv := range activeGroups {
@@ -652,7 +334,9 @@ func (s *Server) putNodeAuthorizedUsers(c *gin.Context) {
 		}
 		return
 	}
-	results, err := s.UpdateNodeAuthorizedUsers(c.Request.Context(), nodeID, *req.UserIDs)
+	ctx := c.Request.Context()
+	isDry := c.GetBool(dryRunKey)
+	results, changes, err := s.SetNodeAuthorizedUsers(ctx, nodeID, *req.UserIDs, isDry)
 	if ent.IsNotFound(err) {
 		failure(c, 404, "node_not_found")
 		return
@@ -665,7 +349,60 @@ func (s *Server) putNodeAuthorizedUsers(c *gin.Context) {
 		failInternal(c, 500, "authorize_failed", err)
 		return
 	}
+	if isDry {
+		cands := make([]subCandidate, 0, len(changes))
+		for _, ch := range changes {
+			if !ch.Changed() {
+				continue
+			}
+			u, uErr := s.Store.Ent.User.Get(ctx, ch.UserID)
+			if uErr != nil {
+				if ent.IsNotFound(uErr) {
+					continue
+				}
+				failInternal(c, 500, "preview_failed", uErr)
+				return
+			}
+			curPol, pErr := loadPolicy(u)
+			if pErr != nil {
+				failInternal(c, 503, "query_failed", pErr)
+				return
+			}
+			cands = append(cands, subCandidate{
+				User:   cloneUserWithGrantChange(u, ch),
+				Policy: &curPol,
+			})
+		}
+		siteOrigin, oErr := s.siteOriginChecked(c)
+		if oErr != nil {
+			failInternal(c, 503, "settings_unavailable", oErr)
+			return
+		}
+		impact, pErr := s.previewSubscriptionImpact(withProtectedSiteOrigin(ctx, siteOrigin), true, cands)
+		if pErr != nil {
+			failPreviewImpact(c, pErr)
+			return
+		}
+		dryRun(c, dryResult{
+			Preview: []string{fmt.Sprintf("节点 #%d 授权变更：将影响 %d 位用户", nodeID, len(cands))},
+			Result:  map[string]any{"node_id": nodeID, "results": results},
+			Impact:  &impact,
+		})
+		return
+	}
 	s.audit(c, "node.authorize_users", "node:"+itoa(nodeID), "ok")
+	var clearErrs []error
+	for _, ch := range changes {
+		if ch.Changed() {
+			if err := s.clearSubOverride(ctx, ch.UserID, "node.authorize_users"); err != nil {
+				clearErrs = append(clearErrs, fmt.Errorf("user %d: %w", ch.UserID, err))
+			}
+		}
+	}
+	if err := errors.Join(clearErrs...); err != nil {
+		s.failClearSubOverride(c, err)
+		return
+	}
 	c.JSON(200, gin.H{
 		"node_id": nodeID,
 		"results": results,

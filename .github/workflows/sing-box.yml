@@ -1,5 +1,6 @@
-# 跟随上游 sing-box 正式版，按官方参数加上 with_v2ray_api（按用户统计流量需要）编译，
-# 发布为 sing-box-v<版本>。不标记为 latest，避免影响 Weir 程序自身的更新检查。
+# 基于 deploy/sing-box-patches/BASE 固定的 sing-box 版本，按官方参数加上 with_v2ray_api 与 Weir 用户热增删补丁编译，
+# 发布为 sing-box-v<版本>-weir<修订号>（不标记为 latest，避免影响 Weir 程序自身的更新检查）。
+# 每日 cron 仅检查上游最新稳定版是否与 BASE 一致，不一致时报红提醒 rebase，不构建、不发布。
 name: sing-box
 
 on:
@@ -8,71 +9,352 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "sing-box 版本（不带 v；留空为上游最新正式版）"
+        description: "sing-box 版本（不带 v；留空为 BASE 版本，与 BASE 不一致时直接失败）"
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    if: github.repository == 'shusfun/weir'
+  check-upstream:
+    if: github.repository == 'shusfun/weir' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@v4
+      - name: Check upstream latest against BASE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base_file="deploy/sing-box-patches/BASE"
+          if [ ! -f "$base_file" ]; then
+            echo "missing $base_file" >&2
+            exit 1
+          fi
+          base_version=""
+          while IFS= read -r raw || [ -n "$raw" ]; do
+            line="${raw%%#*}"
+            line="${line%$'\r'}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            [ -z "$line" ] && continue
+            case "$line" in
+              sing_box_version=*)
+                if [ -n "$base_version" ]; then
+                  echo "duplicate sing_box_version in $base_file" >&2
+                  exit 1
+                fi
+                base_version="${line#sing_box_version=}"
+                ;;
+            esac
+          done < "$base_file"
+          if ! printf '%s\n' "$base_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "invalid sing_box_version in $base_file: $base_version" >&2
+            exit 1
+          fi
+          latest=$(gh api repos/SagerNet/sing-box/releases/latest --jq .tag_name)
+          latest=${latest#v}
+          if ! printf '%s\n' "$latest" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "invalid upstream version: $latest" >&2
+            exit 1
+          fi
+          if [ "$latest" != "$base_version" ]; then
+            echo "::error::Upstream sing-box latest is v${latest}, but deploy/sing-box-patches/BASE is v${base_version}. Rebase deploy/sing-box-patches/ and update BASE before rebuilding." >&2
+            exit 1
+          fi
+          echo "Upstream sing-box v${latest} matches deploy/sing-box-patches/BASE."
+
+  build:
+    if: github.repository == 'shusfun/weir' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
       - id: v
-        name: Resolve upstream version
+        name: Resolve BASE version and release tag
         env:
           GH_TOKEN: ${{ github.token }}
           WANT: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          v="${WANT:-}"
-          if [ -z "$v" ]; then
-            v=$(gh api repos/SagerNet/sing-box/releases/latest --jq .tag_name)
-            v=${v#v}
+          base_file="deploy/sing-box-patches/BASE"
+          if [ ! -f "$base_file" ]; then
+            echo "missing $base_file" >&2
+            exit 1
           fi
-          case "$v" in ''|*[!0-9.]*) echo "invalid version: $v" >&2; exit 1;; esac
-          if gh release view "sing-box-v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          base_version=""
+          patch_revision=""
+          while IFS= read -r raw || [ -n "$raw" ]; do
+            line="${raw%%#*}"
+            line="${line%$'\r'}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            [ -z "$line" ] && continue
+            case "$line" in
+              sing_box_version=*)
+                if [ -n "$base_version" ]; then
+                  echo "duplicate sing_box_version in $base_file" >&2
+                  exit 1
+                fi
+                base_version="${line#sing_box_version=}"
+                ;;
+              patch_revision=*)
+                if [ -n "$patch_revision" ]; then
+                  echo "duplicate patch_revision in $base_file" >&2
+                  exit 1
+                fi
+                patch_revision="${line#patch_revision=}"
+                ;;
+            esac
+          done < "$base_file"
+          if ! printf '%s\n' "$base_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "invalid sing_box_version in $base_file: $base_version" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$patch_revision" | grep -Eq '^(0|[1-9][0-9]*)$'; then
+            echo "invalid patch_revision in $base_file: $patch_revision" >&2
+            exit 1
+          fi
+          if [ -n "${WANT:-}" ]; then
+            if ! printf '%s\n' "$WANT" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "invalid inputs.version: $WANT" >&2
+              exit 1
+            fi
+            if [ "$WANT" != "$base_version" ]; then
+              echo "inputs.version ($WANT) does not match deploy/sing-box-patches/BASE ($base_version); rebase deploy/sing-box-patches/ and update BASE first." >&2
+              exit 1
+            fi
+          fi
+          tag="sing-box-v${base_version}-weir${patch_revision}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - if: steps.v.outputs.exists == 'false'
-        uses: actions/checkout@v4
-        with:
-          repository: SagerNet/sing-box
-          ref: v${{ steps.v.outputs.version }}
-          path: sing-box
+          echo "version=${base_version}" >> "$GITHUB_OUTPUT"
+          echo "patch_revision=${patch_revision}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+      - id: check
+        name: Check patches and clone upstream
+        if: steps.v.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          WORK_DIR: ${{ runner.temp }}/sing-box-work
+          OUT_DIR: out
+        run: |
+          set -euo pipefail
+          rm -rf "$WORK_DIR"
+          mkdir -p "$WORK_DIR" "$OUT_DIR"
+          python3 deploy/sing-box-patches/build.py \
+            --version "$VERSION" \
+            --work "$WORK_DIR" \
+            --out "$OUT_DIR" \
+            --check-only
+          gomod=""
+          while IFS= read -r f; do
+            if grep -qE '^module github\.com/sagernet/sing-box$' "$f"; then
+              gomod="$f"
+              break
+            fi
+          done < <(find "$WORK_DIR" -maxdepth 3 -name go.mod -type f | sort)
+          if [ -z "$gomod" ]; then
+            echo "cannot find github.com/sagernet/sing-box go.mod under $WORK_DIR" >&2
+            exit 1
+          fi
+          echo "go_mod=${gomod}" >> "$GITHUB_OUTPUT"
+          echo "src_dir=$(dirname "$gomod")" >> "$GITHUB_OUTPUT"
       - if: steps.v.outputs.exists == 'false'
         uses: actions/setup-go@v5
         with:
-          go-version-file: sing-box/go.mod
-      - name: Build linux amd64 / arm64
+          go-version-file: ${{ steps.check.outputs.go_mod }}
+      - name: Run patch tests with race detector
         if: steps.v.outputs.exists == 'false'
-        working-directory: sing-box
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          WORK_DIR: ${{ runner.temp }}/sing-box-work
+          OUT_DIR: out
+        run: |
+          set -euo pipefail
+          python3 deploy/sing-box-patches/build.py \
+            --version "$VERSION" \
+            --work "$WORK_DIR" \
+            --out "$OUT_DIR" \
+            --test-race
+      - name: Build linux amd64 / arm64 and package
+        if: steps.v.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          WORK_DIR: ${{ runner.temp }}/sing-box-work
+          SRC_DIR: ${{ steps.check.outputs.src_dir }}
+          OUT_DIR: out
+        run: |
+          set -euo pipefail
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          python3 deploy/sing-box-patches/build.py \
+            --version "$VERSION" \
+            --work "$WORK_DIR" \
+            --out "$OUT_DIR" \
+            --arch amd64 \
+            --arch arm64
+          for arch in amd64 arm64; do
+            dir="sing-box-${VERSION}-linux-${arch}"
+            if [ ! -x "$OUT_DIR/$dir/sing-box" ]; then
+              echo "missing built binary: $OUT_DIR/$dir/sing-box" >&2
+              exit 1
+            fi
+            if [ ! -f "$OUT_DIR/$dir/LICENSE" ]; then
+              cp "$SRC_DIR/LICENSE" "$OUT_DIR/$dir/"
+            fi
+            tar -C "$OUT_DIR" -czf "$OUT_DIR/$dir.tar.gz" "$dir"
+          done
+          (cd "$OUT_DIR" && sha256sum ./*.tar.gz > checksums.txt)
+      - name: Smoke test amd64 binary
+        if: steps.v.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
-          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_v2ray_api"
-          ldflags="-X 'github.com/sagernet/sing-box/constant.Version=${VERSION}' $(cat release/LDFLAGS) -s -w -buildid="
-          mkdir -p ../out
-          for arch in amd64 arm64; do
-            dir="sing-box-${VERSION}-linux-${arch}"
-            mkdir -p "../out/$dir"
-            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -tags "$tags" -ldflags "$ldflags" -o "../out/$dir/sing-box" ./cmd/sing-box
-            cp LICENSE "../out/$dir/"
-            tar -C ../out -czf "../out/$dir.tar.gz" "$dir"
-          done
-          (cd ../out && sha256sum ./*.tar.gz > checksums.txt)
+          bin="out/sing-box-${VERSION}-linux-amd64/sing-box"
+          if [ ! -x "$bin" ]; then
+            echo "missing amd64 binary for smoke test: $bin" >&2
+            exit 1
+          fi
+          smoke_dir="$(mktemp -d)"
+          pid=""
+          log_file=""
+          stop_proc() {
+            local fail_on_unexpected="${1:-1}"
+            if [ -n "$pid" ]; then
+              if kill -0 "$pid" 2>/dev/null; then
+                kill "$pid"
+                local wrc=0
+                wait "$pid" || wrc=$?
+                if [ "$wrc" -ne 0 ] && [ "$wrc" -ne 143 ]; then
+                  echo "sing-box exited with unexpected status $wrc" >&2
+                  if [ "$fail_on_unexpected" -eq 1 ]; then
+                    pid=""
+                    return 1
+                  fi
+                fi
+              fi
+              pid=""
+            fi
+          }
+          cleanup() {
+            local rc=$?
+            stop_proc 0
+            if [ "$rc" -ne 0 ] && [ -n "$log_file" ] && [ -f "$log_file" ]; then
+              echo "sing-box log:" >&2
+              cat "$log_file" >&2
+            fi
+            rm -rf "$smoke_dir"
+            return "$rc"
+          }
+          trap cleanup EXIT
+          wait_ready() {
+            local url="$1"
+            shift
+            local i
+            for i in $(seq 1 50); do
+              if ! kill -0 "$pid" 2>/dev/null; then
+                echo "sing-box exited before becoming ready" >&2
+                exit 1
+              fi
+              if curl -fsS "$@" "$url" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 0.2
+            done
+            echo "timed out waiting for $url" >&2
+            exit 1
+          }
+
+          # 1) 带 32 字节 secret 启动，校验 /version 暴露 weir_hot_users >= 1
+          secret="$(openssl rand -hex 32)"
+          cfg_secret="$smoke_dir/with-secret.json"
+          log_file="$smoke_dir/with-secret.log"
+          jq -n --arg secret "$secret" '{
+            log: { level: "error" },
+            experimental: {
+              clash_api: {
+                external_controller: "127.0.0.1:19090",
+                secret: $secret
+              }
+            },
+            inbounds: [{
+              type: "mixed",
+              tag: "mixed-in",
+              listen: "127.0.0.1",
+              listen_port: 19091
+            }]
+          }' > "$cfg_secret"
+          "$bin" run -c "$cfg_secret" >"$log_file" 2>&1 &
+          pid=$!
+          wait_ready http://127.0.0.1:19090/version -H "Authorization: Bearer $secret"
+          curl -fsS -H "Authorization: Bearer $secret" http://127.0.0.1:19090/version | jq -e '.weir_hot_users >= 1'
+          stop_proc
+
+          # 2) 无 secret 配置启动，校验 PUT /weir/inbounds/x/users 返回 403
+          cfg_no_secret="$smoke_dir/no-secret.json"
+          log_file="$smoke_dir/no-secret.log"
+          resp_file="$smoke_dir/resp.txt"
+          jq -n '{
+            log: { level: "error" },
+            experimental: {
+              clash_api: {
+                external_controller: "127.0.0.1:19090"
+              }
+            },
+            inbounds: [{
+              type: "mixed",
+              tag: "mixed-in",
+              listen: "127.0.0.1",
+              listen_port: 19091
+            }]
+          }' > "$cfg_no_secret"
+          "$bin" run -c "$cfg_no_secret" >"$log_file" 2>&1 &
+          pid=$!
+          wait_ready http://127.0.0.1:19090/version
+          status=$(curl -sS -o "$resp_file" -w '%{http_code}' -X PUT \
+            -H 'Content-Type: application/json' \
+            -d '{"users":[]}' \
+            http://127.0.0.1:19090/weir/inbounds/x/users)
+          if [ "$status" != "403" ]; then
+            echo "expected HTTP 403 on PUT /weir/inbounds/x/users without secret, got $status; body:" >&2
+            cat "$resp_file" >&2
+            exit 1
+          fi
+          stop_proc
       - name: Publish (not latest)
         if: steps.v.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.v.outputs.version }}
+          PATCH_REVISION: ${{ steps.v.outputs.patch_revision }}
+          TAG: ${{ steps.v.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          gh release create "sing-box-v${VERSION}" out/*.tar.gz out/checksums.txt \
+          set -euo pipefail
+          patches=$(find deploy/sing-box-patches -maxdepth 2 -name '*.patch' -type f | sort | sed 's/^/- /')
+          if [ -z "$patches" ]; then
+            echo "no patch files found under deploy/sing-box-patches" >&2
+            exit 1
+          fi
+          notes_file="$(mktemp)"
+          trap 'rm -f "$notes_file"' EXIT
+          cat >"$notes_file" <<EOF
+          基于 SagerNet/sing-box v${VERSION}，加 with_v2ray_api 与 Weir 用户热增删补丁（deploy/sing-box-patches@${COMMIT_SHA}）。
+
+          Based on SagerNet/sing-box v${VERSION}, built with official tags plus with_v2ray_api and Weir hot user add/remove patches (deploy/sing-box-patches@${COMMIT_SHA}).
+
+          补丁文件 / Patches:
+          ${patches}
+          EOF
+          gh release create "$TAG" out/*.tar.gz out/checksums.txt \
             --repo "$GITHUB_REPOSITORY" --latest=false \
-            --title "sing-box ${VERSION} (with_v2ray_api)" \
-            --notes "Unmodified upstream SagerNet/sing-box v${VERSION}, built with the official tags plus with_v2ray_api for per-user traffic statistics."
+            --title "sing-box ${VERSION} (weir patched r${PATCH_REVISION})" \
+            --notes-file "$notes_file"

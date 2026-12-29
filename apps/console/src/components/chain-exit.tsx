@@ -120,7 +120,7 @@ export function ExitFields({ value, onChange, admin, sourcePath, nodes, nodesLoa
     && a.findIndex(x => x.group === v.group) === i,
   );
 
-  const pick = (t: Top) => onChange(t === "proxy" ? { kind: "socks5", remark: value.remark } : t === "source" ? { kind: "source", mode: "filter", remark: value.remark } : { kind: t, remark: value.remark });
+  const pick = (t: Top) => onChange(t === "proxy" ? { kind: "socks5", remark: value.remark } : t === "source" ? { kind: "source", mode: admin ? "filter" : "node", remark: value.remark } : { kind: t, remark: value.remark });
   if (!catalog.data) return <State loading={catalog.isPending} error={catalog.error} onRetry={() => catalog.refetch()} skeleton={<SkeletonCards count={3} lines={1} />} />;
   return (
     <>

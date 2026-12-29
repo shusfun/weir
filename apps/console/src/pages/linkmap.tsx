@@ -12,17 +12,15 @@ import { GeoMapDetailDialog } from "../components/geo-map-detail-dialog";
 import { probeWebGL } from "../components/geo-globe/webgl";
 import {
   CITY_ZOOM_THRESHOLD,
-  aggregateClientPlaces,
-  formatSplitRate,
   geoCoverageSourceLabel,
   geoCoverageStatusLabel,
   hasCoords,
-  healthOf,
   isNodeScopedPlace,
   mergeGeoCoverage,
   mergePlaceLiveDeltas,
   unsupportedGeoCoverage,
-} from "../components/geo-map-model";
+} from "../lib/geo-map-model";
+import { aggregateClientPlaces, formatSplitRate, healthOf } from "../lib/geo-map-cluster";
 import { RelationDetailDialog } from "../components/relation-detail-dialog";
 import { RelationGraph, RelationLegend, RelationUnusedExits } from "../components/relation-graph";
 import { buildRealtimeRelation, getLinkMapSearchPlaceholder, type RelationRange } from "../components/relation-model";

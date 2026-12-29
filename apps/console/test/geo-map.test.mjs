@@ -1,31 +1,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SpatialGrid,
-  aggregateClientPlaces,
-  aggregationLevelOf,
-  bundleArcs,
-  clientLocationKey,
-  computeArcControl,
   computeHeroUsage,
   countUnknownInfraPlaces,
-  cullOverlappingLabels,
-  distanceToQuad,
-  formatSplitRate,
   formatUnknownInfraLabel,
   geoCoverageSourceLabel,
   geoCoverageStatusLabel,
   hasCoords,
-  healthOf,
   isNodeScopedPlace,
   mergeGeoCoverage,
   mergePlaceLiveDeltas,
   optimalCenterLon,
-  pointOnQuad,
   shouldTriggerUnknownReload,
-  spreadCoincidentPoints,
   unsupportedGeoCoverage,
-} from "../src/components/geo-map-model.ts";
+} from "../src/lib/geo-map-model.ts";
+import {
+  aggregateClientPlaces,
+  aggregationLevelOf,
+  clientLocationKey,
+  formatSplitRate,
+  healthOf,
+} from "../src/lib/geo-map-cluster.ts";
+import {
+  SpatialGrid,
+  bundleArcs,
+  computeArcControl,
+  cullOverlappingLabels,
+  distanceToQuad,
+  pointOnQuad,
+  spreadCoincidentPoints,
+} from "../src/lib/geo-map-layout.ts";
 
 const linearProject = (lon, lat) => ({ x: lon + 180, y: 90 - lat });
 

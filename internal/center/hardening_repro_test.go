@@ -40,13 +40,13 @@ func seedGateQuotaUsage(t *testing.T, s *Server, gid int, now time.Time, quota, 
 		SetKind(gateTrafficConfigKind).
 		SetKey(itoa(gid)).
 		SetOwnerID(gid).
-		SetData(toMap(settings)).
+		SetData(mustToMap(t, settings)).
 		ExecX(ctx)
 	s.Store.Ent.Resource.Create().
 		SetKind(gateTrafficKind).
 		SetKey(itoa(gid)).
 		SetOwnerID(gid).
-		SetData(toMap(usage)).
+		SetData(mustToMap(t, usage)).
 		ExecX(ctx)
 	for i := 0; i < knownDays; i++ {
 		day := nowUTC.AddDate(0, 0, -(i + 1))
@@ -159,13 +159,13 @@ func TestVPSAdvisorQuotaForecast(t *testing.T) {
 		t.Fatalf("unknown-risk gate C must not be inferred as quota_protected")
 	}
 
-	// Critical & warn gates must be excluded from daily_gate_ids and present in excluded_gate_ids.
+	// Quota-predicted and colocated gates stay in daily_gate_ids (tier-2) rather than excluded_gate_ids.
 	for _, gid := range []int{f.gateA.ID, f.gateB.ID, f.gateD.ID, gateIdleCrit.ID} {
-		if slices.Contains(adv.RecommendedPlan.DailyGateIDs, gid) {
-			t.Fatalf("quota-protected/colocated gate %d leaked into daily_gate_ids: %+v", gid, adv.RecommendedPlan.DailyGateIDs)
+		if !slices.Contains(adv.RecommendedPlan.DailyGateIDs, gid) {
+			t.Fatalf("tier-2 gate %d missing from daily_gate_ids: %+v", gid, adv.RecommendedPlan.DailyGateIDs)
 		}
-		if !slices.Contains(adv.RecommendedPlan.ExcludedGateIDs, gid) {
-			t.Fatalf("gate %d missing from excluded_gate_ids: %+v", gid, adv.RecommendedPlan.ExcludedGateIDs)
+		if slices.Contains(adv.RecommendedPlan.ExcludedGateIDs, gid) {
+			t.Fatalf("tier-2 gate %d must not be in excluded_gate_ids: %+v", gid, adv.RecommendedPlan.ExcludedGateIDs)
 		}
 	}
 	if !slices.Contains(adv.RecommendedPlan.DailyGateIDs, gateNone.ID) {

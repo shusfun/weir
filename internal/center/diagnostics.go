@@ -275,10 +275,17 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 			return e, err
 		}
 		e.Title, e.Expected, e.Actual = "订阅处理时间线", "按成员顺序解析并组合；失败明确记录", run.Outcome
-		e.Evidence = toMap(run)
+		runMap, encErr := toMap(run)
+		if encErr != nil {
+			return e, encErr
+		}
+		e.Evidence = runMap
 		stages := []map[string]any{}
 		for _, stage := range run.Stages {
-			v := toMap(stage)
+			v, encErr := toMap(stage)
+			if encErr != nil {
+				return e, encErr
+			}
 			v["source"] = diagnosticSources[stage.Origin]
 			if stage.ErrorCode == "source_content_invalid" || stage.ErrorCode == "source_no_supported_nodes" {
 				v["source"] = diagnosticSources["subgroup.parseSourceContent"]
@@ -427,10 +434,9 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 			e.ExternalData[name+".question"] = diagnostic.Text(cfg.Question)
 			e.ExternalData[name+".skill"] = diagnostic.Text(cfg.Skill)
 		}
-		l, d := s.loadLaya(ctx), s.dshSettings(ctx)
-		e.Evidence = map[string]any{"revision": v.Revision, "observations": observations, "laya": map[string]any{"enabled": l.Enabled, "mode": l.Mode, "gate_id": l.GateID, "observed_model_version": "unknown"}, "dsh": map[string]any{"enabled": d.Enabled, "auto_analyze": d.AutoAnalyze, "observed_version": "unknown"}}
-		e.ExternalData["configured_model"] = diagnostic.Text(l.Model)
-		e.ExternalData["configured_dsh_version"] = diagnostic.Text(d.Version)
+		if e.Evidence, err = s.fillAIProfileRuntimeEvidence(ctx, v.Revision, observations, e.ExternalData); err != nil {
+			return e, err
+		}
 		e.Limitations = append(e.Limitations, "仅导出判断设置；指令、skills 原文、插件文件和 Key 不导出。期望版本不代表实际运行版本。")
 		e.Reproduction = regression("go test ./internal/center -run '^TestAIProfile' -count=1", "配置解析、预演和审批回归")
 	case "account-policy":

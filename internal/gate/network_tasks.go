@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,8 +17,8 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/ghrelease"
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/packages/contracts"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 var errReleaseRedirectRejected = errors.New("release_redirect_rejected")
@@ -130,17 +131,20 @@ func executeReleaseQuery(ctx context.Context, q contracts.ReleaseQueryTask, clie
 	}
 	raw, err := json.Marshal(releases)
 	if err != nil {
-		return nil, errors.New("release_result_invalid")
+		return nil, fmt.Errorf("release_result_invalid: %w", err)
 	}
 	result := contracts.ReleaseQueryResult{Repository: q.Repository}
 	if err = json.Unmarshal(raw, &result.Releases); err != nil {
-		return nil, errors.New("release_result_invalid")
+		return nil, fmt.Errorf("release_result_invalid: %w", err)
 	}
 	if err = result.Validate(q); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(result)
-	if err != nil || int64(len(body)) > q.MaxBytes {
+	if err != nil {
+		return nil, fmt.Errorf("release_result_too_large: %w", err)
+	}
+	if int64(len(body)) > q.MaxBytes {
 		return nil, errors.New("release_result_too_large")
 	}
 	sum := sha256.Sum256(body)

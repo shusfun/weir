@@ -77,7 +77,8 @@ import { bytes, date } from "../lib/models";
 import { useBrand } from "../lib/brand";
 import { detectPlatform, recommendedClientsFor, withTarget } from "../lib/import-clients";
 import { formatDisplayIP, formatHost, MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
-import { isRelayNode, type ChainItem, type Entry, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type SourceResolved } from "../lib/core";
+import { isRelayNode, type ChainItem, type Entry, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type PullGap, type SourceResolved } from "../lib/core";
+import { formatSourceSummaryText, isLegacyDeletedGroupError } from "../lib/chain-source";
 import { ExitFields, exitErrorFields, exitKindName, probeText } from "./chain-exit";
 import { ExitSelector } from "./exit-selector";
 import { State } from "./feedback";
@@ -443,6 +444,30 @@ function LinkCredentialsSection({
   );
 }
 
+export function formatPullGapHours(expectedIntervalSec?: number | null): string | null {
+  if (typeof expectedIntervalSec !== "number" || !Number.isFinite(expectedIntervalSec) || expectedIntervalSec <= 0) {
+    return null;
+  }
+  const hours = (expectedIntervalSec * 2) / 3600;
+  return Number.isInteger(hours) ? String(hours) : hours.toFixed(1).replace(/\.0$/, "");
+}
+
+export function pullGapText(gap?: PullGap | null): string | null {
+  if (gap?.state !== "suspected_gap") return null;
+  const hours = formatPullGapHours(gap.expected_interval_sec);
+  return hours ? `已超过 2 倍刷新间隔（${hours} 小时）未成功拉取` : "已超过 2 倍刷新间隔未成功拉取";
+}
+
+function PullGapBadge({ gap }: { gap?: PullGap | null }) {
+  const detail = pullGapText(gap);
+  if (!detail) return null;
+  return (
+    <Badge variant="soft" tone="warn" title={detail}>
+      推测断档
+    </Badge>
+  );
+}
+
 // LinkRow：一条链接。复制在地址框末尾（最常用），其余常用操作平铺在地址下面。
 function LinkRow({ base, nodes, link: l, stats, showCredentials, inlineQr, ticket, onEdit, refetch }: {
   base: string;
@@ -492,16 +517,28 @@ function LinkRow({ base, nodes, link: l, stats, showCredentials, inlineQr, ticke
   const credentials = showCredentials ? (
     <LinkCredentialsSection entries={l.entries} nodes={nodes} masked={masked} />
   ) : undefined;
+  const gapNotice = pullGapText(stats?.pull_gap);
   if (ticket) {
     const ownerPrefix = stats?.user ? `${stats.user} · ` : base === "/me" ? "" : "使用者未知 · ";
     const days = toTicketDays(stats);
-    const note = stats
+    const noteText = stats
       ? `最近 21 天的拉取 · 近 24 小时 ${stats.pulls_24h} 次 · 30 天 ${stats.pulls_30d} 次`
       : "最近 21 天的拉取：未知";
+    const note = gapNotice ? (
+      <>
+        <span>{noteText}</span>
+        <span className="block text-[var(--weir-warn-ink)]">{gapNotice}</span>
+      </>
+    ) : noteText;
     return (
       <div {...dataObject({ type: "link", id: l.id })}>
         <Ticket
-          name={l.name || "未命名"}
+          name={gapNotice ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="truncate">{l.name || "未命名"}</span>
+              <PullGapBadge gap={stats?.pull_gap} />
+            </span>
+          ) : (l.name || "未命名")}
           meta={`${ownerPrefix}${windowText(l)} · ${l.nodes} 个节点`}
           url={maskURLHost(l.url, masked)}
           urlAction={
@@ -536,7 +573,9 @@ function LinkRow({ base, nodes, link: l, stats, showCredentials, inlineQr, ticke
           <strong className="flex flex-wrap items-center gap-1.5">
             {l.name || "未命名"}
             {!l.enabled ? <Badge variant="soft" tone="warn">已停用</Badge> : <Badge variant="soft" tone={stateTone}>{stateLabel}</Badge>}
+            <PullGapBadge gap={stats?.pull_gap} />
           </strong>
+          {gapNotice && <small className="block text-[var(--weir-warn-ink)]">{gapNotice}</small>}
           <small className="block text-[var(--weir-ink-3)]">
             {windowText(l)} · {l.all_nodes ? "全部节点" : "部分节点"} · {l.nodes} 个节点 · 已用 {bytes(l.used)}
           </small>
@@ -583,6 +622,52 @@ const pullStatus: Record<Pull["status"], [string, "ok" | "warn" | "bad"]> = {
   failed: ["生成失败", "bad"],
 };
 
+export function resolvePullStatus(status: Pull["status"]): [string, "ok" | "warn" | "bad"] {
+  return pullStatus[status] ?? [status, "warn"];
+}
+
+export function describePullSource(
+  p: Pick<Pull, "path" | "via_gate_name" | "ip" | "place" | "org">,
+): { kind: "proxy"; gateName?: string } | { kind: "direct"; ip?: string; detail: string } | { kind: "unknown" } {
+  if (p.path === "proxy") {
+    return { kind: "proxy", gateName: p.via_gate_name || undefined };
+  }
+  if (p.path === "direct") {
+    return {
+      kind: "direct",
+      ip: p.ip || undefined,
+      detail: p.place ? `${p.place}${p.org ? " · " + p.org : ""}` : "位置未知",
+    };
+  }
+  return { kind: "unknown" };
+}
+
+function PullSource({ pull: p, masked }: { pull: Pull; masked: boolean }) {
+  const source = describePullSource(p);
+  if (source.kind === "proxy") {
+    return (
+      <>
+        <span>经代理</span>
+        {source.gateName && <small className="block break-words text-[var(--weir-ink-3)]">{source.gateName}</small>}
+      </>
+    );
+  }
+  if (source.kind === "direct") {
+    return (
+      <>
+        <span className="break-all font-mono text-meta">{source.ip ? formatDisplayIP(source.ip, masked) : "未知"}</span>
+        <small className="block break-words text-[var(--weir-ink-3)]">{source.detail}</small>
+      </>
+    );
+  }
+  return <span className="text-[var(--weir-ink-3)]">未知</span>;
+}
+
+function PullStatusBadge({ status }: { status: Pull["status"] }) {
+  const [text, tone] = resolvePullStatus(status);
+  return <Badge variant="soft" tone={tone}>{text}</Badge>;
+}
+
 // PullsDialog：最近的拉取记录（最多 200 条、保留 30 天）。
 function PullsDialog({ base, link: l, close }: { base: string; link: LinkItem; close: () => void }) {
   const { masked } = usePrivacy();
@@ -592,42 +677,56 @@ function PullsDialog({ base, link: l, close }: { base: string; link: LinkItem; c
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent size="xl">
         <DialogTitle>拉取记录：{l.name || "未命名"}</DialogTitle>
-        <DialogDescription>每次客户端更新订阅记一条，保留 30 天。来源地址只有你和管理员能看到。</DialogDescription>
+        <DialogDescription>每次客户端更新订阅记一条，保留 30 天。来源地址只有你和管理员能看到。经代理 = 订阅经你的某台 VPS 拉取。</DialogDescription>
         {q.isPending || q.error ? (
           <State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} />
         ) : q.data.length === 0 ? (
           <State empty="还没有拉取记录" detail="把订阅地址导入客户端并更新一次后，这里会出现记录。" />
         ) : (
-          <div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>时间</TableHead>
-                  <TableHead>客户端</TableHead>
-                  <TableHead>格式</TableHead>
-                  <TableHead>来源</TableHead>
-                  <TableHead>结果</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {q.data.map((p, i) => {
-                  const [text, tone] = pullStatus[p.status] ?? [p.status, "warn"];
-                  return (
+          <>
+            <div className="hidden sm:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>时间</TableHead>
+                    <TableHead>客户端</TableHead>
+                    <TableHead>格式</TableHead>
+                    <TableHead>来源</TableHead>
+                    <TableHead>结果</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {q.data.map((p, i) => (
                     <TableRow key={i}>
                       <TableCell className="whitespace-nowrap tabular-nums">{date(p.at)}</TableCell>
                       <TableCell title={p.user_agent}>{p.client || <span className="text-[var(--weir-ink-3)]">未识别</span>}</TableCell>
                       <TableCell>{p.target}</TableCell>
-                      <TableCell>
-                        <span className="font-mono text-meta">{formatDisplayIP(p.ip, masked)}</span>
-                        <small className="block text-[var(--weir-ink-3)]">{p.place ? `${p.place}${p.org ? " · " + p.org : ""}` : "位置未知"}</small>
-                      </TableCell>
-                      <TableCell><Badge variant="soft" tone={tone}>{text}</Badge></TableCell>
+                      <TableCell><PullSource pull={p} masked={masked} /></TableCell>
+                      <TableCell><PullStatusBadge status={p.status} /></TableCell>
                     </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <InsetRows as="ul" className="sm:hidden">
+              {q.data.map((p, i) => (
+                <InsetRow as="li" key={i} className="flex min-w-0 flex-col gap-[var(--weir-gap-5)]">
+                  <div className="flex flex-wrap items-center justify-between gap-x-[var(--weir-gap-9)] gap-y-[var(--weir-gap-3)]">
+                    <span className="whitespace-nowrap tabular-nums text-body font-medium text-[var(--weir-ink)]">{date(p.at)}</span>
+                    <PullStatusBadge status={p.status} />
+                  </div>
+                  <div className="min-w-0 break-words text-meta text-[var(--weir-ink-2)]">
+                    <span title={p.user_agent}>{p.client || <span className="text-[var(--weir-ink-3)]">未识别</span>}</span>
+                    <span className="mx-[var(--weir-gap-5)] text-[var(--weir-ink-3)]" aria-hidden>·</span>
+                    <span>{p.target}</span>
+                  </div>
+                  <div className="min-w-0 text-meta text-[var(--weir-ink)]">
+                    <PullSource pull={p} masked={masked} />
+                  </div>
+                </InsetRow>
+              ))}
+            </InsetRows>
+          </>
         )}
       </DialogContent>
     </Dialog>
@@ -805,17 +904,11 @@ function LinkForm({
   );
 }
 
-// ChainPanel：用户自建链式代理 = 一个新节点（入口节点 → 订阅组里的节点、SOCKS5 / HTTP(S) 代理、另一节点或一条节点链接）。
+// ChainPanel：用户自建链式代理 = 一个新节点（入口节点 → 授权的机场节点、SOCKS5 / HTTP(S) 代理、另一节点或一条节点链接）。
 // 出口只允许公网地址，不接受订阅地址；在入口 VPS 上使用时由该 VPS 实测。
-// SourceSummary：订阅源出口一行说明（单个节点 / 一组，及当前用的节点）。
-export function SourceSummary({ choice, resolved }: { choice?: { mode?: string; match?: string } | null; resolved?: SourceResolved }) {
-  const names = resolved?.resolved ?? null;
-  return (
-    <>
-      订阅节点 {choice?.mode === "filter" ? `一组「${choice?.match ?? ""}」` : `「${choice?.match ?? ""}」`}
-      {names === null ? "（还没有解析到可用节点，暂时丢弃）" : choice?.mode === "filter" ? `（${names.length} 个，内核自动选择与切换）` : ""}
-    </>
-  );
+// SourceSummary：订阅源或机场节点出口一行说明。
+export function SourceSummary({ choice, resolved }: { choice?: { ref?: string; mode?: string; match?: string } | null; resolved?: SourceResolved }) {
+  return <>{formatSourceSummaryText(choice, resolved)}</>;
 }
 
 export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
@@ -863,6 +956,7 @@ export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
         <InsetRows>
           {chains.data.items.map((c) => {
             const ref = chainRef(c);
+            const legacyReason = [c.exit.object_state?.reason, ...(c.exit.uses ?? []).map((u) => u.reason)].find((r) => isLegacyDeletedGroupError(r));
             return (
             <InsetRow key={c.id} {...dataObject({ type: "chain", id: c.id })} className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0">
@@ -895,6 +989,7 @@ export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
                     name(c.exit.node_id)
                   )}
                 </small>
+                {legacyReason && <small className="block text-[var(--weir-bad-ink)]">{legacyReason}</small>}
                 <small className="block text-[var(--weir-ink-3)]">{probeText(c.exit.probe)}</small>
               </span>
               <span className="actions flex flex-wrap items-center gap-2">
@@ -906,6 +1001,11 @@ export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
                     bucketsFrom={chainHealthQ.data?.buckets_from}
                     label={`${c.name} 近 24 小时健康`}
                   />
+                )}
+                {legacyReason && (
+                  <Button size="sm" variant="outline" onClick={() => setEditing(c)}>
+                    重新选择
+                  </Button>
                 )}
                 <Button size="sm" variant="ghost" onClick={() => setDetailChain(c)}>
                   详情
@@ -1000,15 +1100,15 @@ function ChainForm({
   const [entry, setEntry] = useState(editing?.entry_node_id ?? nodes[0]?.id ?? 0);
   const [changeExit, setChangeExit] = useState(!editing);
   const [exitId, setExitId] = useState<number | undefined>();
-  // 订阅组里的节点排第一个；分给用户的订阅组为空时默认填代理。
+  // 授权的机场节点排第一个；为空时默认填代理。
   const groups = useQuery({
     queryKey: ["chain-sources", base],
     enabled: changeExit,
     queryFn: async () => (await api(base === "/me" ? "/me/chain-sources" : `${base}/chain-sources`)).items as unknown[],
   });
   const [exit, setExit] = useState<ExitSpec | null>(null);
-  // 订阅组没读到时不按「有订阅组」默认：等读到再定，读失败时说明原因并可重新读取
-  const current: ExitSpec = exit ?? (groups.data && groups.data.length === 0 ? { kind: "socks5" } : { kind: "source", mode: "filter" });
+  // 来源列表没读到时不按「有机场节点」默认：等读到再定，读失败时说明原因并可重新读取
+  const current: ExitSpec = exit ?? (groups.data && groups.data.length === 0 ? { kind: "socks5" } : { kind: "source", mode: "node" });
   const confirm = useConfirm();
   const entryChanged = editing ? entry !== editing.entry_node_id : false;
   const exitChanged = editing ? changeExit && Boolean(exitId || exit) : true;

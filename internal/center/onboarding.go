@@ -86,7 +86,11 @@ func (s *Server) putOnboarding(c *gin.Context) {
 		}
 		value.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		progress = value
-		return s.Store.Ent.Setting.Create().SetKey(onboardingKey).SetValue(toMap(value)).
+		valData, encErr := toMap(value)
+		if encErr != nil {
+			return encErr
+		}
+		return s.Store.Ent.Setting.Create().SetKey(onboardingKey).SetValue(valData).
 			OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
 	})
 	if err != nil {

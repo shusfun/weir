@@ -71,8 +71,12 @@ func (s *Server) startSubscriptionRun(ctx context.Context, profile int) (context
 			} else if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 				r.run.Outcome = "cancelled"
 			}
-			data := toMap(r.run)
+			data, encErr := toMap(r.run)
 			r.mu.Unlock()
+			if encErr != nil {
+				s.tasks.note("subscription-timeline", encErr)
+				return
+			}
 			if isPreview(ctx) {
 				return
 			}
@@ -161,7 +165,11 @@ func (s *Server) listSubscriptionRuns(c *gin.Context) {
 	items := []subscriptionRun{}
 	for _, row := range rows {
 		var run subscriptionRun
-		raw, _ := json.Marshal(row.Data)
+		raw, err := json.Marshal(row.Data)
+		if err != nil {
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
 		if err := json.Unmarshal(raw, &run); err != nil {
 			failInternal(c, 503, "query_failed", err)
 			return
@@ -178,7 +186,10 @@ func (s *Server) loadSubscriptionRun(ctx context.Context, id string) (subscripti
 	if err != nil {
 		return run, err
 	}
-	raw, _ := json.Marshal(row.Data)
+	raw, err := json.Marshal(row.Data)
+	if err != nil {
+		return run, err
+	}
 	err = json.Unmarshal(raw, &run)
 	return run, err
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/kernels"
+	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/contracts"
 	"gopkg.in/yaml.v3"
 )
@@ -118,13 +119,11 @@ func TestChainStepThreeSourceAndUserRestriction(t *testing.T) {
 		t.Fatalf("node chain outbound = %+v", group)
 	}
 
-	// 用户自建：只能选分配给他的订阅组里出现的节点，不能直接选订阅源。
+	// 用户自建：只能选授权给他的单个机场节点（ref），不能直接选订阅源，也不再接受订阅组（D3 + A2-G 删除 SubGrant）。
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "chain@example.test", "allow_chain": true}, 200)
 	password := u["password"].(string)
 	uid := int(u["id"].(float64))
-	mine := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "给小明", "source_ids": []int{src.ID}}, 200)
-	other := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "别人的", "source_ids": []int{src.ID}}, 200)
-	mustJSON(t, admin, "PUT", "/api/v1/admin/subscriptions/profiles/"+itoa(int(mine["id"].(float64)))+"/grants", map[string]any{"user_ids": []int{uid}}, 200)
+	granted, ungranted := chainCatalogRefs(t, s, admin, src.ID, uid, "HK-02")
 	alice := login(t, s, "chain@example.test", password)
 	entry := int(n["id"].(float64))
 	body := func(exit map[string]any) map[string]any {
@@ -133,38 +132,84 @@ func TestChainStepThreeSourceAndUserRestriction(t *testing.T) {
 	if w := alice.do("POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "source_id": src.ID, "mode": "node", "match": "HK-01"}), nil); w.Code != 422 {
 		t.Fatalf("user must not pick a raw source: %d %s", w.Code, w.Body.String())
 	}
-	if w := alice.do("POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "profile_id": int(other["id"].(float64)), "mode": "node", "match": "HK-01"}), nil); w.Code != 422 {
-		t.Fatalf("user must not pick an ungranted group: %d %s", w.Code, w.Body.String())
+	if w := alice.do("POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "ref": ungranted}), nil); w.Code != 422 || !strings.Contains(w.Body.String(), "exit_not_allowed") {
+		t.Fatalf("user must not pick an ungranted airport node: %d %s", w.Code, w.Body.String())
 	}
-	// 用户按接口展示的处理后名称选择，包含站点默认的源名称前缀和地区旗帜。
-	choices := mustJSON(t, alice, "GET", "/api/v1/me/chain-sources", nil, 200)["items"].([]any)
-	selected := ""
-	for _, choice := range choices {
-		if int(choice.(map[string]any)["id"].(float64)) != int(mine["id"].(float64)) {
-			continue
-		}
-		for _, name := range choice.(map[string]any)["nodes"].([]any) {
-			if strings.HasSuffix(name.(string), "HK-02") {
-				selected = name.(string)
-			}
-		}
+	if w := alice.do("POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "profile_id": 1, "mode": "node", "match": "HK-01"}), nil); w.Code != 400 && w.Code != 422 {
+		t.Fatalf("legacy profile_id must be rejected: %d %s", w.Code, w.Body.String())
 	}
-	if selected == "" || !strings.Contains(selected, "🇭🇰") {
-		t.Fatalf("processed node missing: %v", choices)
+	if w := alice.do("POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "ref": granted, "mode": "filter", "match": "."}), nil); w.Code != 422 || !strings.Contains(w.Body.String(), "不需要筛选") {
+		t.Fatalf("filter on a single airport node must be rejected: %d %s", w.Code, w.Body.String())
 	}
 	_ = s.Store.Ent.Gate.UpdateOneID(int(g.id)).SetLastSeenAt(nowUTC()).Exec(ctx)
-	ch := mustJSON(t, alice, "POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "profile_id": int(mine["id"].(float64)), "mode": "node", "match": selected}), 200)
+	ch := mustJSON(t, alice, "POST", "/api/v1/me/chains", body(map[string]any{"kind": "source", "ref": granted}), 200)
 	if ch["exit"].(map[string]any)["kind"] != "source" {
 		t.Fatalf("user chain = %v", ch)
 	}
-	// 可选范围：用户只看到分给他的订阅组；管理员看到全部订阅源。
+	// 可选范围：用户只看到授权给他的机场节点；管理员看到全部订阅源。
 	mineList := mustJSON(t, alice, "GET", "/api/v1/me/chain-sources", nil, 200)["items"].([]any)
-	if len(mineList) != 1 || mineList[0].(map[string]any)["kind"] != "profile" || len(mineList[0].(map[string]any)["nodes"].([]any)) != 2 {
+	if len(mineList) != 1 || mineList[0].(map[string]any)["kind"] != "catalog" || mineList[0].(map[string]any)["ref"] != granted || len(mineList[0].(map[string]any)["nodes"].([]any)) != 1 {
 		t.Fatalf("user chain sources = %v", mineList)
 	}
 	if all := mustJSON(t, admin, "GET", "/api/v1/admin/chain-sources", nil, 200)["items"].([]any); len(all) != 1 || all[0].(map[string]any)["kind"] != "source" {
 		t.Fatalf("admin chain sources = %v", all)
 	}
+}
+
+// chainCatalogRefs 把订阅源的缓存节点同步进节点目录并选入，只把名为 grantName 的节点授权给 uid；返回已授权与未授权的 ref。
+func chainCatalogRefs(t *testing.T, s *Server, admin *testClient, sourceID, uid int, grantName string) (granted, ungranted string) {
+	t.Helper()
+	refs := grantCatalogByName(t, s, admin, sourceID, uid, grantName)
+	granted = refs[grantName]
+	for name, ref := range refs {
+		if name != grantName && ungranted == "" {
+			ungranted = ref
+		}
+	}
+	if granted == "" || ungranted == "" {
+		t.Fatalf("catalog refs = %v, granted=%q ungranted=%q", refs, granted, ungranted)
+	}
+	return granted, ungranted
+}
+
+// grantCatalogByName 把订阅源的缓存节点同步进节点目录并全部选入，再把名字在 grantNames 里的节点授权给 uid；
+// 返回「节点原始备注 → ref」的全部映射（含未授权的）。
+func grantCatalogByName(t *testing.T, s *Server, admin *testClient, sourceID, uid int, grantNames ...string) map[string]string {
+	t.Helper()
+	ctx := t.Context()
+	links, _ := kvCache{s}.Load(ctx, sourceID)
+	if err := s.syncSourceCatalog(ctx, sourceID, links); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]string{}
+	rows := s.Store.Ent.Resource.Query().Where(resource.KindEQ(catalogSourceKind), resource.OwnerIDEQ(sourceID)).AllX(ctx)
+	for _, row := range rows {
+		record, err := catalogRecord(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustJSON(t, admin, "PUT", "/api/v1/admin/node-catalog/source/"+itoa(row.ID)+"/selection", map[string]any{"selected": true}, 204)
+		byName[record.Name] = "source:" + itoa(row.ID)
+	}
+	// 授权写入是整组替换：保留用户当前已授权的自有节点（链式代理入口），只追加这些机场节点。
+	base := "/api/v1/admin/users/" + itoa(uid) + "/node-catalog"
+	view := mustJSON(t, admin, "GET", base, nil, 200)
+	refs := []string{}
+	for _, name := range grantNames {
+		ref := byName[name]
+		if ref == "" {
+			t.Fatalf("catalog has no node named %q: %v", name, byName)
+		}
+		refs = append(refs, ref)
+	}
+	for _, item := range view["items"].([]any) {
+		row := item.(map[string]any)
+		if row["kind"] == "node" && row["authorized"] == true {
+			refs = append(refs, row["ref"].(string))
+		}
+	}
+	mustJSON(t, admin, "PUT", base+"/grants", map[string]any{"refs": refs, "revision": view["revision"]}, 204)
+	return byName
 }
 
 // writeProfile 在中心数据目录写一份覆盖用的版本档案（与内置档案同名时替换它）。

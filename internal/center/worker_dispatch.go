@@ -118,7 +118,7 @@ func (s *Server) dispatchNetwork(ctx context.Context, kind string, payload any, 
 	}
 	body, gid, err := s.dispatchWorkerTask(ctx, kind, payload, contracts.TaskRequirements{PreferredGateID: preferred}, candidates)
 	if err == nil {
-		if json.Unmarshal(body, &out) != nil {
+		if uErr := json.Unmarshal(body, &out); uErr != nil {
 			err = errors.New("task_result_invalid")
 		}
 	}
@@ -467,7 +467,10 @@ func (s *Server) queryReleases(ctx context.Context, repo, tag string, perPage, p
 	if err = response.Validate(query); err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(response.Releases)
+	raw, err := json.Marshal(response.Releases)
+	if err != nil {
+		return nil, err
+	}
 	var releases []ghrelease.Release
 	if err = json.Unmarshal(raw, &releases); err != nil {
 		return nil, err

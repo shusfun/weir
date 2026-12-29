@@ -78,7 +78,7 @@ func (s *Server) buildLinkMapWithRange(ctx context.Context, viewer int, rng stri
 	}
 	for _, g := range gs {
 		entGates[g.ID] = g
-		mg := &mapGate{ID: g.ID, Name: g.Name, Online: g.LastSeenAt != nil && time.Since(*g.LastSeenAt) < 90*time.Second, Place: locateCached(g.PublicHost), Nodes: []mapNode{}}
+		mg := &mapGate{ID: g.ID, Name: g.Name, Online: g.LastSeenAt != nil && time.Since(*g.LastSeenAt) < gateOnlineTTL, Place: locateCached(g.PublicHost), Nodes: []mapNode{}}
 		if admin {
 			v := s.gateView(g)
 			mg.Host, mg.State, mg.LastError, mg.Kernels, mg.Version, mg.LastSeen = g.Host, v["state"].(string), g.LastError, g.KernelsRunning, g.Version, g.LastSeenAt
@@ -200,8 +200,9 @@ func (s *Server) buildLinkMapWithRange(ctx context.Context, viewer int, rng stri
 		geoCache:   geoCache,
 	}
 	if !admin {
-		// 普通用户视图需要预设名判定默认节点名与生成脱敏名称，避免 snapshot 模式下 preset 查找恒为空。
-		snap.presets = s.presetMap(ctx, nil)
+		if err = s.populateSnapPresets(ctx, snap); err != nil {
+			return nil, err
+		}
 	}
 	b := &linkMapBuilder{
 		server:         s,

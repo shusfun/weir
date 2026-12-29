@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,7 +32,10 @@ func (s *Server) newInviteWithRole(ctx context.Context, name, role string) (stri
 		return "", errors.New("invalid_gate_role")
 	}
 	token := randomToken(32)
-	b, _ := json.Marshal(pairInvite{Name: name, Role: contracts.EffectiveGateRole(role)})
+	b, err := json.Marshal(pairInvite{Name: name, Role: contracts.EffectiveGateRole(role)})
+	if err != nil {
+		return "", err
+	}
 	return token, s.Store.KV.Set(ctx, "pair:"+digest(token), string(b), time.Hour)
 }
 
@@ -51,7 +55,10 @@ func (s *Server) consumePairTokenWithRole(c *gin.Context, token string) (string,
 	}
 	if raw, ok, err := s.Store.KV.GetDel(c.Request.Context(), "pair:"+digest(token)); err == nil && ok {
 		var inv pairInvite
-		_ = json.Unmarshal([]byte(raw), &inv)
+		if uErr := json.Unmarshal([]byte(raw), &inv); uErr != nil { // json-err-tolerated: corrupt invite token fails closed as invalid pair token
+			slog.ErrorContext(c.Request.Context(), "pair invite decode failed", "err", sanitizeReasonError(uErr))
+			return "", "", false
+		}
 		return inv.Name, inv.Role, true
 	}
 	if !directLoopback(c) {
@@ -127,6 +134,7 @@ func (s *Server) agentPair(c *gin.Context) {
 		failure(c, 409, "device_already_registered")
 		return
 	}
+	s.invalidateGateIPDirectory()
 	s.audit(c, "gate.pair", strconv.Itoa(g.ID), "ok")
 	// 记下凭证配出了哪台 Gate：SSH 安装任务据此等这台上线（凭证本身已销毁，这里只存摘要）
 	_ = s.Store.KV.Set(c.Request.Context(), "paired:"+digest(req.Token), strconv.Itoa(g.ID), time.Hour)

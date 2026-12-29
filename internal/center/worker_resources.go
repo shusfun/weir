@@ -26,7 +26,10 @@ func (s *Server) recordWorkerResources(ctx context.Context, id int, res contract
 			return errors.New("invalid worker component timestamp")
 		}
 	}
-	b, _ := json.Marshal(workerResourceObservation{res, time.Now().UTC()})
+	b, err := json.Marshal(workerResourceObservation{res, time.Now().UTC()})
+	if err != nil {
+		return err
+	}
 	return s.Store.Transient.Set(ctx, "worker-resources:"+itoa(id), string(b), 90*time.Second)
 }
 func (s *Server) workerResources(ctx context.Context, id int) (*workerResourceObservation, error) {

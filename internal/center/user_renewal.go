@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -72,15 +73,21 @@ func (s *Server) updateUserPlanWithSnapshot(ctx context.Context, uid int, plan p
 			if e = server.applyPlan(ctx, upd.Mutation(), plan); e != nil {
 				return e
 			}
-			if e = server.applyPlanNodeAuthMutation(ctx, tx.Client(), old, upd.Mutation(), plan); e != nil {
-				return e
-			}
 			if pw.hash != "" {
 				upd.SetPasswordHash(pw.hash).SetPasswordWeak(pw.weak).SetPasswordWeakReason(pw.reason)
 			}
 			u, e = upd.Save(ctx)
 			if e != nil {
 				return e
+			}
+			if grantReq, hasGrant := planGrantRequest(uid, old, plan, false); hasGrant {
+				if _, e = applyUserGrantTx(ctx, tx, old, grantReq); e != nil {
+					return e
+				}
+				u, e = tx.User.Get(ctx, uid)
+				if e != nil {
+					return e
+				}
 			}
 			if len(plan.ExpiresAt) > 0 {
 				links, e := tx.Link.Query().Where(link.UserIDEQ(uid)).Order(ent.Asc(link.FieldID)).All(ctx)
@@ -424,7 +431,19 @@ func (s *Server) bulkRenewUsers(c *gin.Context) {
 			}
 
 			nextExp, usedBase := computeBulkRenewExpiry(cur.ExpiresAt, req.Days, base, now)
-			rawExp, _ := json.Marshal(nextExp)
+			rawExp, err := json.Marshal(nextExp)
+			if err != nil { // json-err-tolerated: returns explicit OK=false ErrorCode=encode_failed item result
+				slog.WarnContext(lockCtx, "encode bulk renew expiry failed", "user_id", uid, "err", sanitizeReasonError(err))
+				return bulkActionResult{
+					UserID:       uid,
+					Email:        cur.Email,
+					Name:         cur.Name,
+					OK:           false,
+					ErrorCode:    "encode_failed",
+					ErrorMessage: "编码续期时间失败",
+					Snapshot:     snap,
+				}
+			}
 			updated, renewal, err := s.updateUserPlanWithSnapshot(lockCtx, uid, planRequest{ExpiresAt: rawExp}, passwordUpdate{}, checkSnap, expectedSnap)
 			if err != nil {
 				var conflict *snapshotConflictError

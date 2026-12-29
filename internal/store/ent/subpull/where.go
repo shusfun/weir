@@ -99,6 +99,21 @@ func Status(v string) predicate.SubPull {
 	return predicate.SubPull(sql.FieldEQ(FieldStatus, v))
 }
 
+// ExpectedIntervalSec applies equality check predicate on the "expected_interval_sec" field. It's identical to ExpectedIntervalSecEQ.
+func ExpectedIntervalSec(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEQ(FieldExpectedIntervalSec, v))
+}
+
+// Path applies equality check predicate on the "path" field. It's identical to PathEQ.
+func Path(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEQ(FieldPath, v))
+}
+
+// ViaGateID applies equality check predicate on the "via_gate_id" field. It's identical to ViaGateIDEQ.
+func ViaGateID(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEQ(FieldViaGateID, v))
+}
+
 // LinkIDEQ applies the EQ predicate on the "link_id" field.
 func LinkIDEQ(v int) predicate.SubPull {
 	return predicate.SubPull(sql.FieldEQ(FieldLinkID, v))
@@ -607,6 +622,161 @@ func StatusEqualFold(v string) predicate.SubPull {
 // StatusContainsFold applies the ContainsFold predicate on the "status" field.
 func StatusContainsFold(v string) predicate.SubPull {
 	return predicate.SubPull(sql.FieldContainsFold(FieldStatus, v))
+}
+
+// ExpectedIntervalSecEQ applies the EQ predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecEQ(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEQ(FieldExpectedIntervalSec, v))
+}
+
+// ExpectedIntervalSecNEQ applies the NEQ predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecNEQ(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldNEQ(FieldExpectedIntervalSec, v))
+}
+
+// ExpectedIntervalSecIn applies the In predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecIn(vs ...int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldIn(FieldExpectedIntervalSec, vs...))
+}
+
+// ExpectedIntervalSecNotIn applies the NotIn predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecNotIn(vs ...int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldNotIn(FieldExpectedIntervalSec, vs...))
+}
+
+// ExpectedIntervalSecGT applies the GT predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecGT(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldGT(FieldExpectedIntervalSec, v))
+}
+
+// ExpectedIntervalSecGTE applies the GTE predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecGTE(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldGTE(FieldExpectedIntervalSec, v))
+}
+
+// ExpectedIntervalSecLT applies the LT predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecLT(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldLT(FieldExpectedIntervalSec, v))
+}
+
+// ExpectedIntervalSecLTE applies the LTE predicate on the "expected_interval_sec" field.
+func ExpectedIntervalSecLTE(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldLTE(FieldExpectedIntervalSec, v))
+}
+
+// PathEQ applies the EQ predicate on the "path" field.
+func PathEQ(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEQ(FieldPath, v))
+}
+
+// PathNEQ applies the NEQ predicate on the "path" field.
+func PathNEQ(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldNEQ(FieldPath, v))
+}
+
+// PathIn applies the In predicate on the "path" field.
+func PathIn(vs ...string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldIn(FieldPath, vs...))
+}
+
+// PathNotIn applies the NotIn predicate on the "path" field.
+func PathNotIn(vs ...string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldNotIn(FieldPath, vs...))
+}
+
+// PathGT applies the GT predicate on the "path" field.
+func PathGT(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldGT(FieldPath, v))
+}
+
+// PathGTE applies the GTE predicate on the "path" field.
+func PathGTE(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldGTE(FieldPath, v))
+}
+
+// PathLT applies the LT predicate on the "path" field.
+func PathLT(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldLT(FieldPath, v))
+}
+
+// PathLTE applies the LTE predicate on the "path" field.
+func PathLTE(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldLTE(FieldPath, v))
+}
+
+// PathContains applies the Contains predicate on the "path" field.
+func PathContains(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldContains(FieldPath, v))
+}
+
+// PathHasPrefix applies the HasPrefix predicate on the "path" field.
+func PathHasPrefix(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldHasPrefix(FieldPath, v))
+}
+
+// PathHasSuffix applies the HasSuffix predicate on the "path" field.
+func PathHasSuffix(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldHasSuffix(FieldPath, v))
+}
+
+// PathEqualFold applies the EqualFold predicate on the "path" field.
+func PathEqualFold(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEqualFold(FieldPath, v))
+}
+
+// PathContainsFold applies the ContainsFold predicate on the "path" field.
+func PathContainsFold(v string) predicate.SubPull {
+	return predicate.SubPull(sql.FieldContainsFold(FieldPath, v))
+}
+
+// ViaGateIDEQ applies the EQ predicate on the "via_gate_id" field.
+func ViaGateIDEQ(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldEQ(FieldViaGateID, v))
+}
+
+// ViaGateIDNEQ applies the NEQ predicate on the "via_gate_id" field.
+func ViaGateIDNEQ(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldNEQ(FieldViaGateID, v))
+}
+
+// ViaGateIDIn applies the In predicate on the "via_gate_id" field.
+func ViaGateIDIn(vs ...int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldIn(FieldViaGateID, vs...))
+}
+
+// ViaGateIDNotIn applies the NotIn predicate on the "via_gate_id" field.
+func ViaGateIDNotIn(vs ...int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldNotIn(FieldViaGateID, vs...))
+}
+
+// ViaGateIDGT applies the GT predicate on the "via_gate_id" field.
+func ViaGateIDGT(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldGT(FieldViaGateID, v))
+}
+
+// ViaGateIDGTE applies the GTE predicate on the "via_gate_id" field.
+func ViaGateIDGTE(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldGTE(FieldViaGateID, v))
+}
+
+// ViaGateIDLT applies the LT predicate on the "via_gate_id" field.
+func ViaGateIDLT(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldLT(FieldViaGateID, v))
+}
+
+// ViaGateIDLTE applies the LTE predicate on the "via_gate_id" field.
+func ViaGateIDLTE(v int) predicate.SubPull {
+	return predicate.SubPull(sql.FieldLTE(FieldViaGateID, v))
+}
+
+// ViaGateIDIsNil applies the IsNil predicate on the "via_gate_id" field.
+func ViaGateIDIsNil() predicate.SubPull {
+	return predicate.SubPull(sql.FieldIsNull(FieldViaGateID))
+}
+
+// ViaGateIDNotNil applies the NotNil predicate on the "via_gate_id" field.
+func ViaGateIDNotNil() predicate.SubPull {
+	return predicate.SubPull(sql.FieldNotNull(FieldViaGateID))
 }
 
 // And groups predicates with the AND operator between them.

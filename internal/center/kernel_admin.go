@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -14,9 +13,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/kernels"
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/setting"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 // githubHTTP 访问 GitHub 与镜像：不设整体时限（大文件下载由 fetch 的无数据超时控制），只限制等响应头的时间。
@@ -120,6 +119,11 @@ func refNames(refs []gateRef) []string {
 
 func (s *Server) listKernels(c *gin.Context) {
 	ctx := c.Request.Context()
+	drvSet, err := s.drivers(ctx)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
 	defaults := s.kernelDefaults(ctx)
 	out := gin.H{}
 	for _, name := range kernels.Names {
@@ -147,7 +151,7 @@ func (s *Server) listKernels(c *gin.Context) {
 			item := gin.H{"version": v, "arches": have, "default": defaults[name] == v, "pinned_by": refNames(pinned), "running_on": refNames(running), "pinned_refs": nonNilRefs(pinned), "running_refs": nonNilRefs(running)}
 			item["center_binaries"] = binaries
 			if validKernel(name) {
-				if d, _, err := s.drivers(ctx).Select(name, v); err == nil {
+				if d, _, err := drvSet.Select(name, v); err == nil {
 					item["driver"] = d.Name
 				} else {
 					item["driver_error"] = err.Error()
@@ -191,7 +195,11 @@ func (s *Server) kernelReleases(c *gin.Context) {
 		list = list[:20]
 	}
 	ctx := c.Request.Context()
-	d := s.drivers(ctx)
+	d, err := s.drivers(ctx)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
 	rec, _ := s.recommended(ctx, name)
 	out := make([]gin.H, 0, len(list))
 	for _, r := range list {
@@ -200,7 +208,12 @@ func (s *Server) kernelReleases(c *gin.Context) {
 		if validKernel(name) {
 			if drv, _, err := d.Select(name, r.Version); err == nil {
 				item["driver"] = drv.Name
-				if why := s.incompatible(ctx, drv, name, r.Version); why != "" {
+				why, incErr := s.incompatible(ctx, drv, name, r.Version)
+				if incErr != nil {
+					failInternal(c, 503, "drivers_unavailable", incErr)
+					return
+				}
+				if why != "" {
 					item["incompatible"] = why
 				}
 			}
@@ -226,7 +239,7 @@ func (s *Server) startKernelFetch(ctx context.Context, kernel, version string, a
 		if err != nil {
 			return nil, err
 		}
-		if _, _, err = s.drivers(bg).Select(kernel, version); err != nil {
+		if _, _, err = s.selectDriver(bg, kernel, version); err != nil {
 			return nil, err
 		}
 		f.Progress, f.Step, f.Log = run.Progress, run.Stage, run.Log
@@ -276,7 +289,7 @@ func (s *Server) startKernelFetch(ctx context.Context, kernel, version string, a
 				var bin string
 				bin, _, err = f.Cache.Verify(kernel, version, arch)
 				if err == nil {
-					driver, _, e := s.drivers(bg).Select(kernel, version)
+					driver, _, e := s.selectDriver(bg, kernel, version)
 					err = e
 					if err == nil {
 						var dir string
@@ -352,7 +365,7 @@ func (s *Server) autoKernelFetch(ctx context.Context, kernel, version string) {
 				return nil, fmt.Errorf("%s 没有可下载的稳定版", kernel)
 			}
 			latest := releases[0].Version
-			if _, _, err := s.drivers(bg).Select(kernel, latest); err != nil {
+			if _, _, err := s.selectDriver(bg, kernel, latest); err != nil {
 				return nil, err
 			}
 			j := s.startKernelFetch(bg, kernel, latest, 0, "")
@@ -409,11 +422,8 @@ func (s *Server) fetchKernel(c *gin.Context) {
 		return
 	}
 	if req.SetDefault {
-		if validKernel(name) {
-			if _, _, err := s.drivers(c.Request.Context()).Select(name, version); err != nil {
-				c.AbortWithStatusJSON(409, gin.H{"error": gin.H{"code": "driver_missing", "message": err.Error()}})
-				return
-			}
+		if !s.ensureKernelDriverOrRespond(c, name, version) {
+			return
 		}
 		s.kernelDefaultAfter.Store(kernelJobID(name, version), true)
 	}
@@ -453,7 +463,7 @@ func (s *Server) removeKernelVersion(c *gin.Context) {
 // saveKernelDefault 把一个已下载的版本设为默认并让 Gate 重新生成配置（未锁定版本的 VPS 随之切换）。
 func (s *Server) saveKernelDefault(ctx context.Context, kernel, version string, actor int, ip, why string) error {
 	if validKernel(kernel) {
-		if _, _, err := s.drivers(ctx).Select(kernel, version); err != nil {
+		if _, _, err := s.selectDriver(ctx, kernel, version); err != nil {
 			return err
 		}
 	}
@@ -519,11 +529,8 @@ func (s *Server) setKernelDefaults(c *gin.Context) {
 			c.AbortWithStatusJSON(409, gin.H{"error": gin.H{"code": "kernel_not_cached", "message": fmt.Sprintf("%s %s 还缺 %s，已开始下载，完成后再设为默认", name, v, strings.Join(missing, "、"))}, "job": job})
 			return
 		}
-		if validKernel(name) {
-			if _, _, err := s.drivers(ctx).Select(name, v); err != nil {
-				c.AbortWithStatusJSON(409, gin.H{"error": gin.H{"code": "driver_missing", "message": err.Error()}})
-				return
-			}
+		if !s.ensureKernelDriverOrRespond(c, name, v) {
+			return
 		}
 		value[name] = v
 	}
@@ -542,17 +549,4 @@ func (s *Server) setKernelDefaults(c *gin.Context) {
 	}
 	s.audit(c, "kernel.defaults", "", "ok")
 	c.JSON(200, gin.H{"defaults": value})
-}
-
-// ImportKernel 把本机文件导入内核缓存（无法访问 GitHub 的机器离线导入用）。
-func ImportKernel(path string, cfg Config, kernel, version, arch, file string) (string, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return "", err
-	}
-	dir := cfg.DataDir
-	if dir == "" {
-		dir = filepath.Join(filepath.Dir(path), "data")
-	}
-	return kernels.Cache{Dir: filepath.Join(dir, "kernels")}.Put(kernel, strings.TrimPrefix(version, "v"), arch, data)
 }

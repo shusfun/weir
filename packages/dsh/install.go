@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -241,7 +242,7 @@ func (in Installer) EnsureNode(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("无法获取 Node.js 版本列表：%w", err)
 	}
 	if err = json.Unmarshal(b, &index); err != nil {
-		return "", errors.New("Node.js 版本列表格式无效")
+		return "", fmt.Errorf("Node.js 版本列表格式无效：%w", err)
 	}
 	version, best := "", [3]int{}
 	for _, r := range index {
@@ -397,7 +398,14 @@ func (in Installer) List() []Installed {
 	for _, e := range entries {
 		var meta Installed
 		b, err := os.ReadFile(filepath.Join(in.Dir, "versions", e.Name(), "."+namespace(in.Namespace)+".json"))
-		if err != nil || json.Unmarshal(b, &meta) != nil || meta.Version != e.Name() {
+		if err != nil {
+			continue
+		}
+		if err = json.Unmarshal(b, &meta); err != nil { // json-err-tolerated: skip corrupt installed version metadata while listing valid versions
+			slog.Warn("dsh: invalid installed metadata", "version", e.Name(), "err", err)
+			continue
+		}
+		if meta.Version != e.Name() {
 			continue
 		}
 		out = append(out, meta)
@@ -428,7 +436,10 @@ func (in Installer) officialIntegrity(ctx context.Context, v string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("无法从官方源获取摘要：%w", err)
 	}
-	if json.Unmarshal(b, &meta) != nil || meta.Name != Package || !strings.HasPrefix(meta.Dist.Integrity, "sha512-") {
+	if err = json.Unmarshal(b, &meta); err != nil {
+		return "", fmt.Errorf("官方源返回的版本信息无效：%w", err)
+	}
+	if meta.Name != Package || !strings.HasPrefix(meta.Dist.Integrity, "sha512-") {
 		return "", errors.New("官方源返回的版本信息无效")
 	}
 	return meta.Dist.Integrity, nil
@@ -481,7 +492,10 @@ func (in Installer) Install(ctx context.Context, v string) (Installed, error) {
 			continue
 		}
 		meta := Installed{Version: v, Integrity: want, Registry: hostOf(reg), InstalledAt: time.Now().UTC()}
-		b, _ := json.Marshal(meta)
+		b, err := json.Marshal(meta)
+		if err != nil {
+			return Installed{}, fmt.Errorf("序列化 dsh 安装元数据失败：%w", err)
+		}
 		if err = os.WriteFile(filepath.Join(tmp, "."+namespace(in.Namespace)+".json"), b, 0o644); err != nil {
 			return Installed{}, err
 		}

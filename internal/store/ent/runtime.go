@@ -11,7 +11,9 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/chain"
+	"github.com/shusfun/weir/internal/store/ent/clientdevice"
 	"github.com/shusfun/weir/internal/store/ent/clientgeominute"
+	"github.com/shusfun/weir/internal/store/ent/clientlinestat"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgebucketuser"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
@@ -46,10 +48,10 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/internal/store/ent/schema"
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
 	"github.com/shusfun/weir/internal/store/ent/subprofile"
 	"github.com/shusfun/weir/internal/store/ent/subpull"
+	"github.com/shusfun/weir/internal/store/ent/subsnapshot"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/store/ent/workerattempt"
@@ -206,6 +208,62 @@ func init() {
 	chainDescCreatedAt := chainFields[5].Descriptor()
 	// chain.DefaultCreatedAt holds the default value on creation for the created_at field.
 	chain.DefaultCreatedAt = chainDescCreatedAt.Default.(func() time.Time)
+	clientdeviceFields := schema.ClientDevice{}.Fields()
+	_ = clientdeviceFields
+	// clientdeviceDescPublicKey is the schema descriptor for public_key field.
+	clientdeviceDescPublicKey := clientdeviceFields[2].Descriptor()
+	// clientdevice.PublicKeyValidator is a validator for the "public_key" field. It is called by the builders before save.
+	clientdevice.PublicKeyValidator = func() func(string) error {
+		validators := clientdeviceDescPublicKey.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(public_key string) error {
+			for _, fn := range fns {
+				if err := fn(public_key); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// clientdeviceDescName is the schema descriptor for name field.
+	clientdeviceDescName := clientdeviceFields[3].Descriptor()
+	// clientdevice.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	clientdevice.NameValidator = clientdeviceDescName.Validators[0].(func(string) error)
+	// clientdeviceDescPlatform is the schema descriptor for platform field.
+	clientdeviceDescPlatform := clientdeviceFields[4].Descriptor()
+	// clientdevice.PlatformValidator is a validator for the "platform" field. It is called by the builders before save.
+	clientdevice.PlatformValidator = clientdeviceDescPlatform.Validators[0].(func(string) error)
+	// clientdeviceDescCreatedAt is the schema descriptor for created_at field.
+	clientdeviceDescCreatedAt := clientdeviceFields[5].Descriptor()
+	// clientdevice.DefaultCreatedAt holds the default value on creation for the created_at field.
+	clientdevice.DefaultCreatedAt = clientdeviceDescCreatedAt.Default.(func() time.Time)
+	// clientdeviceDescLastOrg is the schema descriptor for last_org field.
+	clientdeviceDescLastOrg := clientdeviceFields[9].Descriptor()
+	// clientdevice.DefaultLastOrg holds the default value on creation for the last_org field.
+	clientdevice.DefaultLastOrg = clientdeviceDescLastOrg.Default.(string)
+	// clientdevice.LastOrgValidator is a validator for the "last_org" field. It is called by the builders before save.
+	clientdevice.LastOrgValidator = clientdeviceDescLastOrg.Validators[0].(func(string) error)
+	// clientdeviceDescFormat is the schema descriptor for format field.
+	clientdeviceDescFormat := clientdeviceFields[10].Descriptor()
+	// clientdevice.DefaultFormat holds the default value on creation for the format field.
+	clientdevice.DefaultFormat = clientdeviceDescFormat.Default.(string)
+	// clientdevice.FormatValidator is a validator for the "format" field. It is called by the builders before save.
+	clientdevice.FormatValidator = clientdeviceDescFormat.Validators[0].(func(string) error)
+	// clientdeviceDescDeliveredDigest is the schema descriptor for delivered_digest field.
+	clientdeviceDescDeliveredDigest := clientdeviceFields[11].Descriptor()
+	// clientdevice.DefaultDeliveredDigest holds the default value on creation for the delivered_digest field.
+	clientdevice.DefaultDeliveredDigest = clientdeviceDescDeliveredDigest.Default.(string)
+	// clientdeviceDescPushedDigest is the schema descriptor for pushed_digest field.
+	clientdeviceDescPushedDigest := clientdeviceFields[13].Descriptor()
+	// clientdevice.DefaultPushedDigest holds the default value on creation for the pushed_digest field.
+	clientdevice.DefaultPushedDigest = clientdeviceDescPushedDigest.Default.(string)
+	// clientdeviceDescCenterDigest is the schema descriptor for center_digest field.
+	clientdeviceDescCenterDigest := clientdeviceFields[15].Descriptor()
+	// clientdevice.DefaultCenterDigest holds the default value on creation for the center_digest field.
+	clientdevice.DefaultCenterDigest = clientdeviceDescCenterDigest.Default.(string)
 	clientgeominuteFields := schema.ClientGeoMinute{}.Fields()
 	_ = clientgeominuteFields
 	// clientgeominuteDescSource is the schema descriptor for source field.
@@ -350,6 +408,48 @@ func init() {
 	clientgeominuteDescLowGoodput := clientgeominuteFields[24].Descriptor()
 	// clientgeominute.DefaultLowGoodput holds the default value on creation for the low_goodput field.
 	clientgeominute.DefaultLowGoodput = clientgeominuteDescLowGoodput.Default.(int64)
+	clientlinestatFields := schema.ClientLineStat{}.Fields()
+	_ = clientlinestatFields
+	// clientlinestatDescLine is the schema descriptor for line field.
+	clientlinestatDescLine := clientlinestatFields[3].Descriptor()
+	// clientlinestat.LineValidator is a validator for the "line" field. It is called by the builders before save.
+	clientlinestat.LineValidator = func() func(string) error {
+		validators := clientlinestatDescLine.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(line string) error {
+			for _, fn := range fns {
+				if err := fn(line); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// clientlinestatDescAsn is the schema descriptor for asn field.
+	clientlinestatDescAsn := clientlinestatFields[4].Descriptor()
+	// clientlinestat.DefaultAsn holds the default value on creation for the asn field.
+	clientlinestat.DefaultAsn = clientlinestatDescAsn.Default.(int64)
+	// clientlinestatDescOrg is the schema descriptor for org field.
+	clientlinestatDescOrg := clientlinestatFields[5].Descriptor()
+	// clientlinestat.DefaultOrg holds the default value on creation for the org field.
+	clientlinestat.DefaultOrg = clientlinestatDescOrg.Default.(string)
+	// clientlinestat.OrgValidator is a validator for the "org" field. It is called by the builders before save.
+	clientlinestat.OrgValidator = clientlinestatDescOrg.Validators[0].(func(string) error)
+	// clientlinestatDescAttempts is the schema descriptor for attempts field.
+	clientlinestatDescAttempts := clientlinestatFields[6].Descriptor()
+	// clientlinestat.DefaultAttempts holds the default value on creation for the attempts field.
+	clientlinestat.DefaultAttempts = clientlinestatDescAttempts.Default.(int64)
+	// clientlinestatDescSuccesses is the schema descriptor for successes field.
+	clientlinestatDescSuccesses := clientlinestatFields[7].Descriptor()
+	// clientlinestat.DefaultSuccesses holds the default value on creation for the successes field.
+	clientlinestat.DefaultSuccesses = clientlinestatDescSuccesses.Default.(int64)
+	// clientlinestatDescDrops is the schema descriptor for drops field.
+	clientlinestatDescDrops := clientlinestatFields[8].Descriptor()
+	// clientlinestat.DefaultDrops holds the default value on creation for the drops field.
+	clientlinestat.DefaultDrops = clientlinestatDescDrops.Default.(int64)
 	credentialFields := schema.Credential{}.Fields()
 	_ = credentialFields
 	// credentialDescUUID is the schema descriptor for uuid field.
@@ -1600,12 +1700,6 @@ func init() {
 	setting.DefaultUpdatedAt = settingDescUpdatedAt.Default.(func() time.Time)
 	// setting.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	setting.UpdateDefaultUpdatedAt = settingDescUpdatedAt.UpdateDefault.(func() time.Time)
-	subgrantFields := schema.SubGrant{}.Fields()
-	_ = subgrantFields
-	// subgrantDescCreatedAt is the schema descriptor for created_at field.
-	subgrantDescCreatedAt := subgrantFields[4].Descriptor()
-	// subgrant.DefaultCreatedAt holds the default value on creation for the created_at field.
-	subgrant.DefaultCreatedAt = subgrantDescCreatedAt.Default.(func() time.Time)
 	subnodeFields := schema.SubNode{}.Fields()
 	_ = subnodeFields
 	// subnodeDescName is the schema descriptor for name field.
@@ -1658,20 +1752,16 @@ func init() {
 	subprofileDescAllSources := subprofileFields[2].Descriptor()
 	// subprofile.DefaultAllSources holds the default value on creation for the all_sources field.
 	subprofile.DefaultAllSources = subprofileDescAllSources.Default.(bool)
-	// subprofileDescShareToken is the schema descriptor for share_token field.
-	subprofileDescShareToken := subprofileFields[9].Descriptor()
-	// subprofile.DefaultShareToken holds the default value on creation for the share_token field.
-	subprofile.DefaultShareToken = subprofileDescShareToken.Default.(string)
 	// subprofileDescDownloads is the schema descriptor for downloads field.
-	subprofileDescDownloads := subprofileFields[11].Descriptor()
+	subprofileDescDownloads := subprofileFields[9].Descriptor()
 	// subprofile.DefaultDownloads holds the default value on creation for the downloads field.
 	subprofile.DefaultDownloads = subprofileDescDownloads.Default.(int)
 	// subprofileDescPosition is the schema descriptor for position field.
-	subprofileDescPosition := subprofileFields[12].Descriptor()
+	subprofileDescPosition := subprofileFields[10].Descriptor()
 	// subprofile.DefaultPosition holds the default value on creation for the position field.
 	subprofile.DefaultPosition = subprofileDescPosition.Default.(int)
 	// subprofileDescCreatedAt is the schema descriptor for created_at field.
-	subprofileDescCreatedAt := subprofileFields[13].Descriptor()
+	subprofileDescCreatedAt := subprofileFields[11].Descriptor()
 	// subprofile.DefaultCreatedAt holds the default value on creation for the created_at field.
 	subprofile.DefaultCreatedAt = subprofileDescCreatedAt.Default.(func() time.Time)
 	subpullFields := schema.SubPull{}.Fields()
@@ -1716,6 +1806,32 @@ func init() {
 	subpull.DefaultStatus = subpullDescStatus.Default.(string)
 	// subpull.StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	subpull.StatusValidator = subpullDescStatus.Validators[0].(func(string) error)
+	// subpullDescExpectedIntervalSec is the schema descriptor for expected_interval_sec field.
+	subpullDescExpectedIntervalSec := subpullFields[9].Descriptor()
+	// subpull.DefaultExpectedIntervalSec holds the default value on creation for the expected_interval_sec field.
+	subpull.DefaultExpectedIntervalSec = subpullDescExpectedIntervalSec.Default.(int)
+	// subpullDescPath is the schema descriptor for path field.
+	subpullDescPath := subpullFields[10].Descriptor()
+	// subpull.DefaultPath holds the default value on creation for the path field.
+	subpull.DefaultPath = subpullDescPath.Default.(string)
+	// subpull.PathValidator is a validator for the "path" field. It is called by the builders before save.
+	subpull.PathValidator = subpullDescPath.Validators[0].(func(string) error)
+	subsnapshotFields := schema.SubSnapshot{}.Fields()
+	_ = subsnapshotFields
+	// subsnapshotDescDigest is the schema descriptor for digest field.
+	subsnapshotDescDigest := subsnapshotFields[1].Descriptor()
+	// subsnapshot.DigestValidator is a validator for the "digest" field. It is called by the builders before save.
+	subsnapshot.DigestValidator = subsnapshotDescDigest.Validators[0].(func(string) error)
+	// subsnapshotDescCreatedAt is the schema descriptor for created_at field.
+	subsnapshotDescCreatedAt := subsnapshotFields[3].Descriptor()
+	// subsnapshot.DefaultCreatedAt holds the default value on creation for the created_at field.
+	subsnapshot.DefaultCreatedAt = subsnapshotDescCreatedAt.Default.(func() time.Time)
+	// subsnapshotDescTraceID is the schema descriptor for trace_id field.
+	subsnapshotDescTraceID := subsnapshotFields[6].Descriptor()
+	// subsnapshot.DefaultTraceID holds the default value on creation for the trace_id field.
+	subsnapshot.DefaultTraceID = subsnapshotDescTraceID.Default.(string)
+	// subsnapshot.TraceIDValidator is a validator for the "trace_id" field. It is called by the builders before save.
+	subsnapshot.TraceIDValidator = subsnapshotDescTraceID.Validators[0].(func(string) error)
 	subsourceFields := schema.SubSource{}.Fields()
 	_ = subsourceFields
 	// subsourceDescName is the schema descriptor for name field.

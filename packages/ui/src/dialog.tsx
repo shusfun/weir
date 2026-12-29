@@ -9,6 +9,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -238,8 +239,12 @@ function DialogLayer({
   const tier = useMotionTier();
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [popup, setPopup] = useState<HTMLElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const slots = useMemo(() => ({ host, formId, size }), [host, formId, size]);
   const sheet = placement === "top";
+  useLayoutEffect(() => {
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [popup]);
   // 从点击的地方展开：挂载时（首帧绘制前）把按压点设为缩放中心，0.96→1 的缩放朝按压点收拢；关闭时沿用同一中心收回去。
   // 窄屏是底部抽屉（不缩放），省电档只淡入不缩放。
   useLayoutEffect(() => {
@@ -277,6 +282,7 @@ function DialogLayer({
         )}
         <OverlayBody
           data-slot="dialog-body"
+          viewportRef={viewportRef}
           className="min-h-0 min-w-0 flex-auto"
           viewportClassName="weir-focus-gutter"
           contentClassName="flex min-h-full min-w-0 flex-col gap-[var(--weir-space-4)] [&>*]:min-w-0 [&>*]:shrink-0 [&>form]:flex [&>form]:min-w-0 [&>form]:flex-[1_0_auto] [&>form]:flex-col"
@@ -374,8 +380,10 @@ function DialogFooter({
     >
       <div
         className={cn(
-          "flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] sm:flex-row sm:items-center sm:justify-end",
-          !compact && "sm:whitespace-nowrap",
+          "flex shrink-0 gap-[var(--weir-space-2)]",
+          compact
+            ? "flex-col-reverse sm:flex-row sm:items-center sm:justify-end"
+            : "flex-row flex-wrap items-center justify-end sm:flex-nowrap sm:whitespace-nowrap",
         )}
       >
         {actions}

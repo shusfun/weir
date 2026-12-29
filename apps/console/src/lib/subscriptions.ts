@@ -1,5 +1,5 @@
 // 订阅源页的接口类型：订阅源、手动节点、订阅组、规则模板与全局设置。
-import type { Operator } from "../components/operator-editor";
+import type { Operator } from "./operator";
 import type { ObjectState } from "./core";
 
 export interface UserInfo {
@@ -134,9 +134,7 @@ export interface Profile {
   settings: ProfileSettings | null;
   expires_at?: string | null;
   downloads: number;
-  user_ids: number[];
-  shared: boolean;
-  share_expires_at?: string | null;
+  user_ids?: number[];
 }
 
 export interface BuiltinTemplate {

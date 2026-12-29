@@ -104,7 +104,10 @@ func (q *Queue) finish(ctx context.Context, id string, gate int, u contracts.Tas
 		result := string(u.Result)
 		if u.Error != nil {
 			status = "failed"
-			b, _ := json.Marshal(u.Error)
+			b, err := json.Marshal(u.Error)
+			if err != nil {
+				return fmt.Errorf("marshal task error: %w", err)
+			}
 			failure = string(b)
 		}
 		remaining := r.Candidates
@@ -114,7 +117,10 @@ func (q *Queue) finish(ctx context.Context, id string, gate int, u contracts.Tas
 			remaining = remaining[1:]
 			result = ""
 		}
-		candidates, _ := json.Marshal(remaining)
+		candidates, err := json.Marshal(remaining)
+		if err != nil {
+			return fmt.Errorf("marshal remaining candidates: %w", err)
+		}
 		n, err := tx.WorkerTask.Update().
 			Where(workertask.ID(id), workertask.Status("leased"), workertask.Attempt(int32(u.Attempt)), workertask.LeaseToken(u.LeaseToken), workertask.LeaseUntilGT(now.UnixMilli())).
 			SetStatus(status).SetResult(result).SetError(failure).SetCandidates(string(candidates)).SetCandidateAt(now.UnixMilli()).
@@ -284,7 +290,10 @@ func (q *Queue) sweepOne(ctx context.Context, r Record, candidateAt int64, now t
 		status = "pending"
 		candidates = candidates[1:]
 	}
-	b, _ := json.Marshal(candidates)
+	b, err := json.Marshal(candidates)
+	if err != nil {
+		return false, fmt.Errorf("marshal sweep candidates: %w", err)
+	}
 	err = q.withTx(ctx, func(tx *ent.Tx) error {
 		n, e := tx.WorkerTask.Update().
 			Where(workertask.ID(r.Task.ID), workertask.Status(r.Status), workertask.LeaseUntil(r.Task.LeaseUntil.UnixMilli()), workertask.CandidateAt(candidateAt)).

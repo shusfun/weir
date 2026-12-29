@@ -184,12 +184,15 @@ func readNativeConnections(ctx context.Context, plan contracts.ConnectionObserve
 	var doc struct {
 		Connections json.RawMessage `json:"connections"`
 	}
-	if json.Unmarshal(data, &doc) != nil || len(doc.Connections) == 0 {
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("native_snapshot_invalid: %w", err)
+	}
+	if len(doc.Connections) == 0 {
 		return nil, errors.New("native_snapshot_invalid")
 	}
 	var connections []nativeConnection
-	if json.Unmarshal(doc.Connections, &connections) != nil {
-		return nil, errors.New("native_snapshot_invalid")
+	if err := json.Unmarshal(doc.Connections, &connections); err != nil {
+		return nil, fmt.Errorf("native_snapshot_invalid: %w", err)
 	}
 	if len(connections) > 10000 {
 		return nil, errors.New("snapshot_limit")

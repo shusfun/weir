@@ -11,6 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -78,7 +79,12 @@ func (s *Server) putLogo(c *gin.Context) {
 	}
 	d := json.NewDecoder(c.Request.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF {
+	if err := d.Decode(&req); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode logo request failed", "err", sanitizeReasonError(err))
+		failure(c, 400, "invalid_logo")
+		return
+	}
+	if d.Decode(new(any)) != io.EOF {
 		failure(c, 400, "invalid_logo")
 		return
 	}

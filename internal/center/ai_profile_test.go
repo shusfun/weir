@@ -126,8 +126,12 @@ func TestAIProfileDraftApprovalHistoryAndRollback(t *testing.T) {
 		}
 		b, _ := json.Marshal(data["document"])
 		var historic aiProfileDocument
-		if json.Unmarshal(b, &historic) != nil || aiProfileRevision(historic) != row["key"] {
+		if json.Unmarshal(b, &historic) != nil {
 			t.Fatal("AI history cannot restore document")
+		}
+		rev, revErr := aiProfileRevision(historic)
+		if revErr != nil || rev != row["key"] {
+			t.Fatalf("AI history cannot restore document: rev=%q err=%v key=%v", rev, revErr, row["key"])
 		}
 	}
 	if err = s.saveAIProfile(ctx, before.Document, before.Revision, 1); err == nil {

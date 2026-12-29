@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -38,6 +40,64 @@ func writeAtomic(path string, body []byte) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+func (h *Helper) tryXrayHotUsers(ctx context.Context, req ApplyRequest, cur string, existing, body []byte, res *ApplyResult) (bool, error) {
+	const name = "xray"
+	added, removed, only, deltaErr := userDelta(existing, body)
+	if deltaErr != nil {
+		pid := runningPID(h.Sup, name)
+		h.noteKernel(name, contracts.KernelEventHotUsersFallback, req.Revision, req.TraceID, deltaErr.Error(), pid, nil)
+		res.Reason = name + " 热更新回退重启：" + deltaErr.Error()
+		return false, nil
+	}
+	if !only || (len(added) == 0 && len(removed) == 0) {
+		return false, nil
+	}
+	pid := runningPID(h.Sup, name)
+	if req.StatsPorts[name] <= 0 {
+		h.noteKernel(name, contracts.KernelEventHotUsersFallback, req.Revision, req.TraceID, "stats_port_missing", pid, nil)
+		res.Reason = name + " 热更新回退重启：stats_port_missing"
+		return false, nil
+	}
+	h.noteKernel(name, contracts.KernelEventHotUsersAttempted, req.Revision, req.TraceID, contracts.KernelEventHotUsersAttempted, pid, nil)
+	if err := h.applyUserDelta(ctx, name, req.StatsPorts[name], added, removed); err != nil {
+		h.noteKernel(name, contracts.KernelEventHotUsersFailed, req.Revision, req.TraceID, err.Error(), pid, nil)
+		h.noteKernel(name, contracts.KernelEventHotUsersFallback, req.Revision, req.TraceID, err.Error(), pid, nil)
+		res.Reason = name + " 热更新失败，改为重启：" + err.Error()
+		return false, nil
+	}
+	if err := writeAtomic(cur, body); err != nil {
+		return false, err
+	}
+	pid = runningPID(h.Sup, name)
+	var disconnects *int
+	if len(removed) == 0 {
+		d := 0
+		disconnects = &d
+	}
+	h.noteKernel(name, contracts.KernelEventHotUsersSucceeded, req.Revision, req.TraceID, contracts.KernelEventHotUsersSucceeded, pid, disconnects)
+	res.Mode = firstMode(res.Mode, contracts.ApplyHotUsers)
+	res.PID = h.Sup.Running()
+	res.Disconnects[name] = disconnects
+	if req.ForceRestart[name] {
+		oldPID := runningPID(h.Sup, name)
+		h.noteKernel(name, "stop", req.Revision, req.TraceID, "force_disconnect", oldPID, nil)
+		if err := h.Sup.Start(name); err != nil || !h.requestHealthy(name, req) {
+			return false, &xrayForceRestartError{msg: name + " 撤权后重启失败：" + errString(err)}
+		}
+		h.noteKernel(name, "start", req.Revision, req.TraceID, "force_disconnect", runningPID(h.Sup, name), nil)
+		res.Mode = contracts.ApplyRestart
+		res.Reason = "force_disconnect"
+		res.PID = h.Sup.Running()
+	}
+	return true, nil
+}
+
+type xrayForceRestartError struct {
+	msg string
+}
+
+func (e *xrayForceRestartError) Error() string { return e.msg }
 
 func (h *Helper) applyUserDelta(ctx context.Context, kernel string, port int, added, removed []userChange) error {
 	if port <= 0 {
@@ -145,8 +205,30 @@ func (h *Helper) xrayRemoveUser(ctx context.Context, bin, server, tag, email str
 	return nil
 }
 
-func (h *Helper) noteKernel(kernel, kind, traceID, reason string, pid *int, disconnects *int) {
-	event := contracts.KernelEvent{At: time.Now().UTC(), Kernel: kernel, Kind: kind, Reason: reason, TraceID: traceID, PID: pid, Disconnects: disconnects}
+const maxKernelEventReasonBytes = 200
+
+func truncateKernelEventReason(reason string) string {
+	if len(reason) <= maxKernelEventReasonBytes {
+		return reason
+	}
+	cut := maxKernelEventReasonBytes
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
+}
+
+func (h *Helper) noteKernel(kernel, kind string, revision int64, traceID, reason string, pid *int, disconnects *int) {
+	event := contracts.KernelEvent{
+		At:          time.Now().UTC(),
+		Kernel:      kernel,
+		Kind:        kind,
+		Revision:    revision,
+		Reason:      truncateKernelEventReason(reason),
+		TraceID:     traceID,
+		PID:         pid,
+		Disconnects: disconnects,
+	}
 	h.recordKernel(event)
 }
 
@@ -164,7 +246,9 @@ func (h *Helper) recordKernel(event contracts.KernelEvent) {
 	}
 	defer f.Close()
 	raw, err := json.Marshal(event)
+	// json-err-tolerated: kernel event log append is best-effort local telemetry
 	if err != nil {
+		log.Printf("operation=gate.kernel_event.marshal outcome=failed reason=%q", err.Error())
 		return
 	}
 	_, _ = f.Write(append(raw, '\n'))

@@ -3,6 +3,7 @@ package center
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -120,7 +121,11 @@ func (s *Server) linkMapLive(c *gin.Context, admin bool) {
 	rc := http.NewResponseController(w)
 	send := func(event string, id int64, v any) bool {
 		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		b, _ := json.Marshal(v)
+		b, err := json.Marshal(v)
+		if err != nil { // json-err-tolerated: skip unencodable SSE event rather than corrupting live stream framing
+			slog.ErrorContext(ctx, "linkmap live sse marshal failed", "event", event, "err", sanitizeReasonError(err))
+			return false
+		}
 		if id > 0 {
 			fmt.Fprintf(w, "id: %d\n", id)
 		}

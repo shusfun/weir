@@ -246,8 +246,11 @@ func (s *Server) previewLayaHosting(c *gin.Context) {
 		}
 	}
 	p := layaHostPreview{ID: randomHex(24), Actor: c.GetInt("user_id"), HostID: s.layaHostID(), ExpiresAt: time.Now().Add(10 * time.Minute).UTC(), Operation: req.Operation, Revision: version(doc), Before: before, Approved: doc}
-	raw, _ := json.Marshal(p)
-	sealed, err := s.Crypto.Encrypt(string(raw))
+	raw, err := json.Marshal(p)
+	var sealed string
+	if err == nil {
+		sealed, err = s.Crypto.Encrypt(string(raw))
+	}
 	if err == nil {
 		err = s.Store.KV.Set(ctx, "laya-host-preview:"+p.ID, sealed, 10*time.Minute)
 	}
@@ -343,7 +346,11 @@ func (s *Server) confirmLayaHosting(c *gin.Context) {
 			return err
 		}
 		defer tx.Rollback()
-		if _, err = tx.Resource.Create().SetKind(layaOperationKind).SetKey(s.layaHostKey(id)).SetData(toMap(op)).Save(ctx); err != nil {
+		opData, encErr := toMap(op)
+		if encErr != nil {
+			return encErr
+		}
+		if _, err = tx.Resource.Create().SetKind(layaOperationKind).SetKey(s.layaHostKey(id)).SetData(opData).Save(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetActor(op.Actor).SetAction("laya.host.confirm").SetTarget(id).SetResult("accepted").SetDetail(map[string]any{"trace_id": op.TraceID, "operation": op.Operation, "revision": op.Revision}).Save(ctx); err != nil {
@@ -374,7 +381,11 @@ func (s *Server) confirmLayaHosting(c *gin.Context) {
 }
 
 func (s *Server) saveLayaHostOperation(ctx context.Context, op layaHostOperation) error {
-	err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(layaOperationKind), resource.KeyEQ(s.layaHostKey(op.ID))).SetData(toMap(op)).Exec(ctx)
+	opData, encErr := toMap(op)
+	if encErr != nil {
+		return encErr
+	}
+	err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(layaOperationKind), resource.KeyEQ(s.layaHostKey(op.ID))).SetData(opData).Exec(ctx)
 	if err == nil {
 		s.notifyConsole("laya", op.ID)
 	}
@@ -495,8 +506,7 @@ func (s *Server) runLayaHosting(ctx context.Context, doc layahost.Deployment, op
 		}
 		run.Step("检查官方模型推理")
 		err = stage("model.health", "laya.Client.Classify", func() error {
-			_, err := client.Warmup(laya.WithTrace(ctx, op.TraceID), laya.Request{Model: doc.Model + "@sha256:" + laya.ModelManifestSHA256, State: "The service is answering a synthetic health check.", Questions: map[string]laya.Question{"health": {Type: laya.AnswerChoice, Criteria: map[string]string{"ready": "The service answered the health check.", "unknown": "The service state is unclear."}}}}, time.Duration(layaWarmupSeconds(s.loadLaya(ctx)))*time.Second)
-			return err
+			return s.warmupLayaClient(ctx, client, op.TraceID, doc.Model)
 		})
 		completed = err == nil
 		if err == nil {

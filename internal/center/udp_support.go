@@ -2,10 +2,12 @@ package center
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/route"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -153,14 +155,22 @@ func (r nodeViewReader) exitUDPOnGate(id, gateID int, seen map[int]bool) (bool, 
 	case entexit.KindFreedom, entexit.KindHTTP, entexit.KindHTTPS, entexit.KindBlackhole:
 		return udpKind(string(e.Kind), nil)
 	case entexit.KindSocks5:
-		p, ok := r.locatedProbe(e.ID, "gate", gateID)
+		p, ok, err := r.locatedProbe(e.ID, "gate", gateID)
+		if err != nil {
+			slog.WarnContext(r.ctx, "locatedProbe failed for udp check", "exit_id", e.ID, "gate_id", gateID, "err", sanitizeReasonError(err))
+			return false, false
+		}
 		var measured *bool
 		if ok {
 			measured = p.UDP
 		}
 		return udpKind(string(e.Kind), measured)
 	case entexit.KindSource:
-		stored, ok := r.loadGateExit(id, gateID)
+		stored, ok, err := r.loadGateExit(id, gateID)
+		if err != nil {
+			slog.WarnContext(r.ctx, "loadGateExit failed for udp check", "exit_id", id, "gate_id", gateID, "err", sanitizeReasonError(err))
+			return false, false
+		}
 		if !ok {
 			return false, false
 		}
@@ -179,7 +189,11 @@ func (r nodeViewReader) exitUDPOnGate(id, gateID int, seen map[int]bool) (bool, 
 		internalUser := 0
 		return r.nodeRouteUDP(next, &internalUser, false, seen)
 	default:
-		p, ok := r.locatedProbe(e.ID, "gate", gateID)
+		p, ok, err := r.locatedProbe(e.ID, "gate", gateID)
+		if err != nil {
+			slog.WarnContext(r.ctx, "locatedProbe failed for udp check", "exit_id", e.ID, "gate_id", gateID, "err", sanitizeReasonError(err))
+			return false, false
+		}
 		var measured *bool
 		if ok {
 			measured = p.UDP
@@ -233,7 +247,7 @@ func (r nodeViewReader) hasUoTOutbound(e *ent.Exit, gateID int) bool {
 		return false
 	}
 	n, g := r.snapshot.nodes[p.NodeID], r.snapshot.gates[p.GateID]
-	if n == nil || !n.Enabled || g == nil || g.PublicHost == "" || g.Status != "active" {
+	if n == nil || !n.Enabled || g == nil || g.PublicHost == "" || g.Status != gate.StatusActive {
 		return false
 	}
 	_, _, err := r.server.uotEntryKeys(p, gateID)

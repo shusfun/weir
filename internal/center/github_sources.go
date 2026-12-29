@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -32,9 +33,16 @@ type sourceSet struct {
 	Default bool
 }
 
-func sourceRevision(list []ghrelease.Source) string {
-	raw, _ := json.Marshal(list)
-	return digest(string(raw))
+func sourceRevision(list []ghrelease.Source) (string, error) {
+	return sourceRevisionWith(list, json.Marshal)
+}
+
+func sourceRevisionWith(list []ghrelease.Source, marshal func(any) ([]byte, error)) (string, error) {
+	raw, err := marshal(list)
+	if err != nil {
+		return "", fmt.Errorf("%w: 编码 GitHub 来源版本失败: %w", errEncodeFailed, err)
+	}
+	return digest(string(raw)), nil
 }
 
 // githubSources 返回当前的来源顺序。没有保存过时：旧设置「安装包加速镜像」（settings/client-mirrors）有内容就用
@@ -44,8 +52,11 @@ func (s *Server) githubSources(ctx context.Context) (sourceSet, error) {
 	row, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ("settings"), resource.KeyEQ("github-sources")).Only(ctx)
 	if err == nil {
 		var list []ghrelease.Source
-		raw, _ := json.Marshal(row.Data["sources"])
-		if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
+		raw, err := json.Marshal(row.Data["sources"])
+		if err != nil {
+			return sourceSet{}, fmt.Errorf("编码已保存的 GitHub 加速来源失败: %w", err)
+		}
+		if err := json.Unmarshal(raw, &list); err != nil || len(list) == 0 {
 			return sourceSet{}, errors.New("保存的 GitHub 加速来源格式无效")
 		}
 		return sourceSet{Sources: list}, nil
@@ -77,8 +88,13 @@ func (s *Server) legacyClientMirrors(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	var items []string
-	raw, _ := json.Marshal(row.Data["mirrors"])
-	_ = json.Unmarshal(raw, &items)
+	raw, err := json.Marshal(row.Data["mirrors"])
+	if err != nil {
+		return nil, fmt.Errorf("编码旧版加速镜像失败: %w", err)
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, fmt.Errorf("解析旧版加速镜像失败: %w", err)
+	}
 	out, seen := []string{}, map[string]bool{}
 	for _, m := range items {
 		if ghrelease.ValidPrefix(m) && !seen[m] && len(out) < maxGitHubSources-1 {
@@ -165,10 +181,17 @@ func (s *Server) githubSourceRoutes(auth, admin *gin.RouterGroup) {
 	admin.POST("/github-sources/test", s.asJob("GitHub 加速测速", "已取消测速", s.testGitHubSources))
 }
 
-func (s *Server) sourceDocument(ctx context.Context, set sourceSet) gin.H {
+func (s *Server) sourceDocument(ctx context.Context, set sourceSet) (gin.H, error) {
+	if err := s.checkFault("sourceRevision"); err != nil {
+		return nil, fmt.Errorf("%w: %w", errEncodeFailed, err)
+	}
+	rev, err := sourceRevision(set.Sources)
+	if err != nil {
+		return nil, err
+	}
 	// defaults 是内置默认来源（WEIR_GITHUB_MIRRORS 可改），页面「恢复默认」用它
-	return gin.H{"sources": s.sourceView(ctx, set.Sources), "revision": sourceRevision(set.Sources), "default": set.Default,
-		"defaults": s.sourceView(ctx, ghrelease.DefaultSources())}
+	return gin.H{"sources": s.sourceView(ctx, set.Sources), "revision": rev, "default": set.Default,
+		"defaults": s.sourceView(ctx, ghrelease.DefaultSources())}, nil
 }
 
 func (s *Server) getGitHubSources(c *gin.Context) {
@@ -177,7 +200,12 @@ func (s *Server) getGitHubSources(c *gin.Context) {
 		failInternal(c, 503, "github_sources_unavailable", err)
 		return
 	}
-	c.JSON(200, s.sourceDocument(c.Request.Context(), set))
+	doc, err := s.sourceDocument(c.Request.Context(), set)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
+	c.JSON(200, doc)
 }
 
 // getPublicSources 给浏览器下载客户端用：只有直连与镜像（浏览器不能经 VPS 中转），顺序不变。
@@ -207,7 +235,12 @@ func (s *Server) putGitHubSources(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || req.Sources == nil {
+	if err := decoder.Decode(&req); err != nil {
+		slog.WarnContext(c.Request.Context(), "decode github sources request failed", "err", sanitizeReasonError(err))
+		failure(c, 400, "invalid_request")
+		return
+	}
+	if decoder.Decode(new(any)) != io.EOF || req.Sources == nil {
 		failure(c, 400, "invalid_request")
 		return
 	}
@@ -225,10 +258,20 @@ func (s *Server) putGitHubSources(c *gin.Context) {
 		if err != nil {
 			return nil, err
 		}
-		if sourceRevision(set.Sources) != req.Revision {
+		if err := s.checkFault("sourceRevision"); err != nil {
+			return nil, fmt.Errorf("%w: %w", errEncodeFailed, err)
+		}
+		curRev, revErr := sourceRevision(set.Sources)
+		if revErr != nil {
+			return nil, revErr
+		}
+		if curRev != req.Revision {
 			return nil, errResourceConflict
 		}
-		raw, _ := json.Marshal(map[string]any{"sources": req.Sources})
+		raw, err := json.Marshal(map[string]any{"sources": req.Sources})
+		if err != nil {
+			return nil, err
+		}
 		var next map[string]any
 		return next, json.Unmarshal(raw, &next)
 	})
@@ -236,8 +279,17 @@ func (s *Server) putGitHubSources(c *gin.Context) {
 		failure(c, 409, "sources_changed")
 		return
 	}
+	if errors.Is(err, errEncodeFailed) {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err != nil {
 		failInternal(c, 503, "github_sources_save_failed", err)
+		return
+	}
+	doc, docErr := s.sourceDocument(ctx, sourceSet{Sources: req.Sources})
+	if docErr != nil {
+		failInternal(c, 500, "encode_failed", docErr)
 		return
 	}
 	names := make([]string, 0, len(req.Sources))
@@ -245,7 +297,7 @@ func (s *Server) putGitHubSources(c *gin.Context) {
 		names = append(names, src.Kind+":"+src.Name())
 	}
 	s.audit(c, "settings.github-sources", strings.Join(names, ","), "ok")
-	c.JSON(200, s.sourceDocument(ctx, sourceSet{Sources: req.Sources}))
+	c.JSON(200, doc)
 }
 
 // sourceProbeAsset 是测速用的文件：与中心同版本的 Weir 发布包（开发构建用最新正式版），按中心的架构，取不到时用 amd64。
@@ -455,8 +507,13 @@ func (s *Server) probeViaGate(ctx context.Context, g *ent.Gate, raw string) cont
 	}
 	var res contracts.SourceProbeResult
 	if a.Result != nil {
-		b, _ := json.Marshal(a.Result)
-		_ = json.Unmarshal(b, &res)
+		b, err := json.Marshal(a.Result)
+		if err != nil {
+			return contracts.SourceProbeResult{Error: "测速结果编码失败：" + err.Error()}
+		}
+		if err := json.Unmarshal(b, &res); err != nil {
+			return contracts.SourceProbeResult{Error: "测速结果解析失败：" + err.Error()}
+		}
 	}
 	switch a.Status {
 	case gateaction.StatusDone:

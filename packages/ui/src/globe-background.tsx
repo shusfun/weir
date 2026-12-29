@@ -250,20 +250,41 @@ const DATACENTERS: readonly GlobeNode[] = [
   [39.04, -77.49], [34.05, -118.24], [37.37, -121.92], [-23.55, -46.63], [-33.87, 151.21], [19.08, 72.88],
 ].map(([lat, lon], i) => ({ id: `dc${i}`, lat, lon, tone: "off" as const }));
 
-// 随机挑 9 对机场；每 13 秒换一对（换的是数据，不额外重绘地球）
+// 随机挑 9 对不重复的机场；每 13 秒换一对（换的是数据，不额外重绘地球）
 function useDemoLinks(on: boolean) {
-  const pick = () => {
-    const a = Math.floor(Math.random() * DATACENTERS.length);
-    let b = a;
-    while (b === a) b = Math.floor(Math.random() * DATACENTERS.length);
-    return { from: DATACENTERS[a].id, to: DATACENTERS[b].id };
+  const pick = (used: Set<string>): GlobeLink => {
+    for (let attempt = 0; attempt < 64; attempt += 1) {
+      const a = Math.floor(Math.random() * DATACENTERS.length);
+      let b = a;
+      while (b === a) b = Math.floor(Math.random() * DATACENTERS.length);
+      const from = DATACENTERS[a].id;
+      const to = DATACENTERS[b].id;
+      const key = `${from}-${to}`;
+      if (!used.has(key)) return { from, to };
+    }
+    return { from: DATACENTERS[0].id, to: DATACENTERS[1].id };
   };
-  const [list, setList] = useState<GlobeLink[]>(() => (on ? Array.from({ length: 9 }, pick) : []));
+  const [list, setList] = useState<GlobeLink[]>(() => {
+    if (!on) return [];
+    const used = new Set<string>();
+    const out: GlobeLink[] = [];
+    for (let i = 0; i < 9; i += 1) {
+      const link = pick(used);
+      used.add(`${link.from}-${link.to}`);
+      out.push(link);
+    }
+    return out;
+  });
   useEffect(() => {
     if (!on) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
-      setList((cur) => cur.map((l, i) => (i === Math.floor(Math.random() * cur.length) ? pick() : l)));
+      setList((cur) => {
+        const idx = Math.floor(Math.random() * cur.length);
+        const used = new Set(cur.filter((_, i) => i !== idx).map((l) => `${l.from}-${l.to}`));
+        const next = pick(used);
+        return cur.map((l, i) => (i === idx ? next : l));
+      });
     }, 13000);
     return () => window.clearInterval(timer);
   }, [on]);
@@ -379,10 +400,15 @@ function GlobeBackground({
 
   const routes = useMemo(() => {
     const byId = new Map(nodes.filter(finiteNode).map((node) => [node.id, node]));
+    const seen = new Set<string>();
     return links.flatMap((link) => {
       const a = byId.get(link.from);
       const b = byId.get(link.to);
-      return a && b && a.id !== b.id ? [{ id: `${link.from}-${link.to}`, from: a, to: b, tone: link.tone === "warn" || link.tone === "bad" ? "warn" as const : undefined }] : [];
+      if (!a || !b || a.id === b.id) return [];
+      const id = `${link.from}-${link.to}`;
+      if (seen.has(id)) return [];
+      seen.add(id);
+      return [{ id, from: a, to: b, tone: link.tone === "warn" || link.tone === "bad" ? "warn" as const : undefined }];
     });
   }, [nodes, links]);
   if (phone) return null;

@@ -199,7 +199,14 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		for _, ch := range chains {
 			entry, ok := nodes[ch.EntryNodeID]
 			// 类型出口生成的链跟着它的入口节点走：链接包含这个入口，就包含经出口的那条
-			picked := contains(l.ChainIds, ch.ID) || s.exitPolicy(ctx, ch.ExitID) != "" && contains(l.NodeIds, ch.EntryNodeID)
+			picked := contains(l.ChainIds, ch.ID)
+			if !picked && contains(l.NodeIds, ch.EntryNodeID) {
+				pol, err := s.exitPolicy(ctx, ch.ExitID)
+				if err != nil {
+					return nil, err
+				}
+				picked = pol != ""
+			}
 			if !ok || wgBlocked(entry.Protocol) || !(l.AllNodes || picked) {
 				continue
 			}
@@ -317,7 +324,10 @@ func (s *Server) syncUserLockedWithLegacyJournal(ctx context.Context, uid int, a
 		revokedByReason := map[string][]*ent.Credential{}
 		var revokeReasons []string
 		for _, c := range toRevoke {
-			reason := s.inferSyncRevokeReason(ctx, u, c, linksByID, chainsByID, nodes, extraNodes, now)
+			reason, err := s.inferSyncRevokeReason(ctx, u, c, linksByID, chainsByID, nodes, extraNodes, now)
+			if err != nil {
+				return nil, err
+			}
 			if _, seen := revokedByReason[reason]; !seen {
 				revokeReasons = append(revokeReasons, reason)
 			}
@@ -362,56 +372,63 @@ func (s *Server) inferSyncRevokeReason(
 	authNodes map[int]*ent.Node,
 	extraNodes map[int]*ent.Node,
 	now time.Time,
-) string {
+) (string, error) {
 	var lk *ent.Link
 	if c.LinkID != nil {
 		var ok bool
 		lk, ok = linksByID[*c.LinkID]
 		if !ok {
-			return credRevokeLinkDeleted
+			return credRevokeLinkDeleted, nil
 		}
 		if !lk.Enabled {
-			return credRevokeLinkDisabled
+			return credRevokeLinkDisabled, nil
 		}
 		if lk.EndsAt != nil && !lk.EndsAt.After(now) {
-			return credRevokeLinkExpired
+			return credRevokeLinkExpired, nil
 		}
 	}
 	if !u.Enabled {
-		return credRevokeUserDisabled
+		return credRevokeUserDisabled, nil
 	}
 	if u.ExpiresAt != nil && !u.ExpiresAt.After(now) {
-		return credRevokeUserExpired
+		return credRevokeUserExpired, nil
 	}
 	if !u.Unlimited && (u.Quota <= 0 || u.Used >= u.Quota) {
-		return credRevokeUserQuota
+		return credRevokeUserQuota, nil
 	}
 	if c.ChainID != nil {
 		ch, ok := chainsByID[*c.ChainID]
 		if !ok || !ch.Enabled {
-			return credRevokeChainRemoved
+			return credRevokeChainRemoved, nil
 		}
 		if !u.AllowChain {
-			return credRevokePlanChanged
+			return credRevokePlanChanged, nil
 		}
 		if lk != nil && !lk.AllNodes {
-			picked := contains(lk.ChainIds, ch.ID) || s.exitPolicy(ctx, ch.ExitID) != "" && contains(lk.NodeIds, ch.EntryNodeID)
+			picked := contains(lk.ChainIds, ch.ID)
+			if !picked && contains(lk.NodeIds, ch.EntryNodeID) {
+				pol, err := s.exitPolicy(ctx, ch.ExitID)
+				if err != nil {
+					return "", err
+				}
+				picked = pol != ""
+			}
 			if !picked {
-				return credRevokeChainRemoved
+				return credRevokeChainRemoved, nil
 			}
 		}
 	}
 	n := authNodes[c.NodeID]
 	if n == nil {
 		if extraNodes[c.NodeID] == nil {
-			return credRevokeNodeDeleted
+			return credRevokeNodeDeleted, nil
 		}
-		return credRevokeNodeUnauthorized
+		return credRevokeNodeUnauthorized, nil
 	}
 	if lk != nil && !lk.AllNodes && c.ChainID == nil && !contains(lk.NodeIds, c.NodeID) {
-		return credRevokeNodeUnauthorized
+		return credRevokeNodeUnauthorized, nil
 	}
-	return credRevokePlanChanged
+	return credRevokePlanChanged, nil
 }
 
 func userCredentialKey(c *ent.Credential) string {

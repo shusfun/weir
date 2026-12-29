@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/user"
+	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -66,32 +68,6 @@ func (s *Server) advisorUserProxyModeFn(ctx context.Context, uid int) (string, i
 	return s.userProxyMode(ctx, uid)
 }
 
-func (s *Server) advisorGateTrafficForecastFn(ctx context.Context, gateID int, now time.Time) (gateTrafficForecast, error) {
-	if s != nil && s.hooks.advisorGateTrafficForecast != nil {
-		return s.hooks.advisorGateTrafficForecast(ctx, gateID, now)
-	}
-	settings, usage, err := readGateTraffic(ctx, s.Store.Ent, gateID)
-	if err != nil {
-		return gateTrafficForecast{}, err
-	}
-	daily, err := readGateTrafficDaily(ctx, s.Store.Ent, gateID, now, 30)
-	if err != nil {
-		return gateTrafficForecast{}, err
-	}
-	return computeGateTrafficForecast(settings, usage, daily, now), nil
-}
-
-func quotaExcludedReason(f gateTrafficForecast) string {
-	label := "配额预警"
-	if f.QuotaRisk == forecastRiskCritical {
-		label = "配额告急"
-	}
-	if f.EstimatedDaysLeft != nil {
-		return fmt.Sprintf("%s（预计 %.1f 天用完）", label, *f.EstimatedDaysLeft)
-	}
-	return label
-}
-
 func hostHealth(g *ent.Gate) *contracts.HealthCheck {
 	if g == nil || g.Host == nil {
 		return nil
@@ -101,25 +77,48 @@ func hostHealth(g *ent.Gate) *contracts.HealthCheck {
 		return nil
 	}
 	b, err := json.Marshal(raw)
+	// json-err-tolerated: 返回 nil 即「体检数据未知」，与未上报同等处理，不当作健康
 	if err != nil {
+		slog.Warn("encode gate host health failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
 		return nil
 	}
 	var hc contracts.HealthCheck
+	// json-err-tolerated: 返回 nil 即「体检数据未知」，与未上报同等处理，不当作健康
 	if err := json.Unmarshal(b, &hc); err != nil {
+		slog.Warn("decode gate host health failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
 		return nil
 	}
 	return &hc
 }
 
-func peakMaxDropPct(pc contracts.PeakCompare) *float64 {
-	var best *float64
+type peakDropInfo struct {
+	nodeID      int
+	dropPct     float64
+	samplesDay  int
+	samplesPeak int
+}
+
+// peakMaxDropCandidate 仅从样本充足且白天吞吐达标的节点中挑选晚高峰跌幅最大者。
+// 无节点满足条件时返回 nil（未知），不把低流量噪声当成 0% 或限速。
+func peakMaxDropCandidate(pc contracts.PeakCompare) *peakDropInfo {
+	var best *peakDropInfo
 	for _, n := range pc.Nodes {
-		if n.DropPct == nil {
+		if n.DropPct == nil || n.DaytimeP90BPS == nil {
 			continue
 		}
-		if best == nil || *n.DropPct > *best {
-			v := *n.DropPct
-			best = &v
+		if n.SamplesDay < advisorPeakDropMinSamples || n.SamplesPeak < advisorPeakDropMinSamples {
+			continue
+		}
+		if *n.DaytimeP90BPS < advisorPeakDropMinDaytimeBPS {
+			continue
+		}
+		if best == nil || *n.DropPct > best.dropPct {
+			best = &peakDropInfo{
+				nodeID:      n.NodeID,
+				dropPct:     *n.DropPct,
+				samplesDay:  n.SamplesDay,
+				samplesPeak: n.SamplesPeak,
+			}
 		}
 	}
 	return best
@@ -145,6 +144,7 @@ func purityRiskRank(risk string) int {
 	case "medium":
 		return 1
 	default:
+		// 未知风险有意排在所有已知等级之后，避免被误排到低风险候选前面。
 		return 9
 	}
 }
@@ -158,7 +158,26 @@ func purityTypeRank(typ string) int {
 	case "hosting":
 		return 3
 	default:
-		return 2
+		// 未知类型有意排在所有已知类型（含 hosting=3）之后，避免被误排到前面。
+		return 9
+	}
+}
+
+func purityRiskLabel(risk string) string {
+	switch v := strings.ToLower(strings.TrimSpace(risk)); v {
+	case "low", "medium", "high":
+		return v
+	default:
+		return "未知"
+	}
+}
+
+func purityTypeLabel(typ string) string {
+	switch v := strings.ToLower(strings.TrimSpace(typ)); v {
+	case "residential", "isp", "hosting":
+		return v
+	default:
+		return "未知"
 	}
 }
 
@@ -214,8 +233,10 @@ type advisorGateInfo struct {
 	qdiscNeedsTune  bool
 	benchStale      bool
 	enabledNodes    int
-	eligible        bool
+	excluded        bool
 	reasons         []string
+	warnings        []string
+	eligibility     gateEligibilityResult
 }
 
 type advisorExitInfo struct {
@@ -235,8 +256,17 @@ func (s *Server) getScenarioAdvisor(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	advisor, err := s.buildScenarioAdvisor(ctx, target, scope)
+	siteOrigin, err := s.siteOriginChecked(c)
 	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	advisor, err := s.buildScenarioAdvisorWithOrigin(ctx, target, scope, siteOrigin)
+	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
@@ -244,6 +274,10 @@ func (s *Server) getScenarioAdvisor(c *gin.Context) {
 }
 
 func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, scope string) (contracts.ScenarioAdvisor, error) {
+	return s.buildScenarioAdvisorWithOrigin(ctx, target, scope, "")
+}
+
+func (s *Server) buildScenarioAdvisorWithOrigin(ctx context.Context, target *ent.User, scope, siteOrigin string) (contracts.ScenarioAdvisor, error) {
 	now := time.Now().UTC()
 	mode, followers, err := s.advisorUserProxyModeFn(ctx, target.ID)
 	if err != nil {
@@ -302,8 +336,10 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 			qdiscNeedsTune:  qdiscNeedsTune,
 			benchStale:      benchStale,
 			enabledNodes:    enabledCnt,
-			eligible:        res.Eligible,
+			excluded:        res.Excluded,
 			reasons:         res.Reasons,
+			warnings:        res.Warnings,
+			eligibility:     res,
 		})
 	}
 
@@ -414,30 +450,19 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 			role = contracts.AssetRoleHighBandwidth
 		}
 		if gi.quotaProtected {
-			badge := "配额预警"
-			sev := "warn"
-			title := gi.gate.Name + " 流量配额预警"
-			if gi.forecast.QuotaRisk == forecastRiskCritical {
-				badge = "配额告急"
-				sev = "critical"
-				title = gi.gate.Name + " 流量配额告急"
+			if quotaBadges, sev, title, reason := gateQuotaAdvice(gi.gate.Name, gi.eligibility.Facts); sev != "" {
+				badges = append(badges, quotaBadges...)
+				advice = append(advice, contracts.ScenarioAdvice{
+					ID:          fmt.Sprintf("gate-%d-quota", gi.gate.ID),
+					Severity:    sev,
+					TargetKind:  "gate",
+					TargetID:    gi.gate.ID,
+					Title:       title,
+					Reason:      reason,
+					ActionLabel: "查看详情",
+					ActionKind:  "open_detail",
+				})
 			}
-			badges = append(badges, badge)
-			reason := "预计本周期流量将接近或超出配额，请勿用配额受限 VPS 承接日常代理流量"
-			if gi.forecast.EstimatedDaysLeft != nil {
-				badges = append(badges, fmt.Sprintf("预计 %.1f 天用完", *gi.forecast.EstimatedDaysLeft))
-				reason = fmt.Sprintf("预计 %.1f 天用完本周期配额，请勿用配额受限 VPS 承接日常代理流量", *gi.forecast.EstimatedDaysLeft)
-			}
-			advice = append(advice, contracts.ScenarioAdvice{
-				ID:          fmt.Sprintf("gate-%d-quota", gi.gate.ID),
-				Severity:    sev,
-				TargetKind:  "gate",
-				TargetID:    gi.gate.ID,
-				Title:       title,
-				Reason:      reason,
-				ActionLabel: "查看详情",
-				ActionKind:  "open_detail",
-			})
 		}
 		if gi.bench == nil || gi.bench.DownloadMbps == nil {
 			badges = append(badges, "带宽未测")
@@ -451,7 +476,7 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 		if gi.stealWarn {
 			badges = append(badges, "CPU 争抢")
 		}
-		if len(aiCandidates) > 0 && aiEligibility[gi.gate.ID].Eligible && !hasSingBoxAI[gi.gate.ID] && hasXrayAI[gi.gate.ID] {
+		if len(aiCandidates) > 0 && !aiEligibility[gi.gate.ID].Excluded && !hasSingBoxAI[gi.gate.ID] && hasXrayAI[gi.gate.ID] {
 			badges = append(badges, "仅有 Xray 节点")
 			advice = append(advice, contracts.ScenarioAdvice{
 				ID:          fmt.Sprintf("gate-%d-ai-xray-only", gi.gate.ID),
@@ -530,7 +555,7 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 				Severity:    "warn",
 				TargetKind:  "gate",
 				TargetID:    gi.gate.ID,
-				Title:       gi.gate.Name + " 已排除出推荐路线",
+				Title:       gi.gate.Name + " 存在限速提醒（自动池保留，主备排后）",
 				Reason:      gi.rateLimitReason,
 				ActionLabel: "查看详情",
 				ActionKind:  "open_detail",
@@ -553,14 +578,17 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 			})
 		}
 
+		reasons, warnings := eligibilityView(gi.eligibility, true, gi.gate.Status == gate.StatusActive)
 		assets = append(assets, contracts.ScenarioAsset{
-			Kind:    "gate",
-			ID:      gi.gate.ID,
-			Name:    gi.gate.Name,
-			Role:    role,
-			Badges:  badges,
-			Summary: formatGateSummary(gi),
-			Actions: actions,
+			Kind:     "gate",
+			ID:       gi.gate.ID,
+			Name:     gi.gate.Name,
+			Role:     role,
+			Badges:   badges,
+			Summary:  formatGateSummary(gi),
+			Actions:  actions,
+			Reasons:  reasons,
+			Warnings: warnings,
 		})
 	}
 
@@ -581,12 +609,8 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 		if ei.purity == nil {
 			badges = append(badges, "纯净度未测")
 		} else {
-			if ei.purity.Risk != "" {
-				badges = append(badges, "风险 "+ei.purity.Risk)
-			}
-			if ei.purity.Type != "" {
-				badges = append(badges, "类型 "+ei.purity.Type)
-			}
+			badges = append(badges, "风险 "+purityRiskLabel(ei.purity.Risk))
+			badges = append(badges, "类型 "+purityTypeLabel(ei.purity.Type))
 			if ei.purity.GoogleOK != nil && !*ei.purity.GoogleOK {
 				badges = append(badges, "Google 不可达")
 			}
@@ -634,8 +658,15 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 		}}, advice...)
 	}
 
-	pol := loadPolicy(target)
-	directDomains := existingDirectDomains(pol)
+	protected, err := s.protectedHosts(ctx, siteOrigin)
+	if err != nil {
+		return contracts.ScenarioAdvisor{}, protectedHostsErr(err)
+	}
+	pol, err := loadPolicy(target)
+	if err != nil {
+		return contracts.ScenarioAdvisor{}, err
+	}
+	directDomains := existingDirectDomains(pol, protected)
 	hasDirectBypass := false
 	for _, e := range pol.Custom.Entries {
 		if e.Enabled && e.Target == "direct" && e.Bypass && (e.Kind == "domain" || e.Kind == "domain_suffix") {
@@ -777,7 +808,7 @@ func formatExitSummary(ei advisorExitInfo) string {
 	if ei.purity == nil {
 		parts = append(parts, "纯净度未测")
 	} else {
-		parts = append(parts, fmt.Sprintf("纯净度风险 %s / %s", firstNonEmpty(ei.purity.Risk, "unknown"), firstNonEmpty(ei.purity.Type, "unknown")))
+		parts = append(parts, fmt.Sprintf("纯净度风险 %s / %s", purityRiskLabel(ei.purity.Risk), purityTypeLabel(ei.purity.Type)))
 		if ei.purity.GoogleOK == nil {
 			parts = append(parts, "Google 未测")
 		} else if *ei.purity.GoogleOK {
@@ -789,7 +820,7 @@ func formatExitSummary(ei advisorExitInfo) string {
 	return strings.Join(parts, " · ")
 }
 
-func existingDirectDomains(pol contracts.ProxyPolicy) []string {
+func existingDirectDomains(pol contracts.ProxyPolicy, protected []subout.ProtectedHost) []string {
 	seen := make(map[string]bool)
 	out := make([]string, 0)
 	for _, e := range pol.Custom.Entries {
@@ -798,6 +829,9 @@ func existingDirectDomains(pol contracts.ProxyPolicy) []string {
 		}
 		v := strings.TrimSpace(e.Value)
 		if v == "" || seen[v] {
+			continue
+		}
+		if _, hit := subout.MatchesProtectedHost(protected, e.Kind, v); hit {
 			continue
 		}
 		seen[v] = true
@@ -830,13 +864,16 @@ func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInf
 	}
 	eligible := make([]advisorGateInfo, 0)
 	for _, gi := range gates {
-		if gi.eligible {
-			eligible = append(eligible, gi)
-			plan.DailyGateIDs = append(plan.DailyGateIDs, gi.gate.ID)
+		if gi.excluded {
+			plan.ExcludedGateIDs = append(plan.ExcludedGateIDs, gi.gate.ID)
+			plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("已排除 VPS「%s」：%s", gi.gate.Name, strings.Join(gi.reasons, "；")))
 			continue
 		}
-		plan.ExcludedGateIDs = append(plan.ExcludedGateIDs, gi.gate.ID)
-		plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("已排除 VPS「%s」：%s", gi.gate.Name, strings.Join(gi.reasons, "；")))
+		eligible = append(eligible, gi)
+		plan.DailyGateIDs = append(plan.DailyGateIDs, gi.gate.ID)
+		if len(gi.warnings) > 0 {
+			plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("VPS「%s」已保留但排序靠后：%s", gi.gate.Name, strings.Join(gi.warnings, "；")))
+		}
 	}
 	sort.Ints(plan.DailyGateIDs)
 	sort.Ints(plan.ExcludedGateIDs)
@@ -849,7 +886,7 @@ func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInf
 		aiEligible := make([]advisorGateInfo, 0, len(eligible))
 		for _, gi := range eligible {
 			aiRes, ok := aiEligibility[gi.gate.ID]
-			if ok && !aiRes.Eligible {
+			if ok && aiRes.Excluded {
 				plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("已从 AI 入口排除 VPS「%s」：%s", gi.gate.Name, strings.Join(aiRes.Reasons, "；")))
 				continue
 			}
@@ -859,9 +896,17 @@ func buildRecommendedPlan(gates []advisorGateInfo, aiCandidates []advisorExitInf
 				}
 				continue
 			}
+			if ok && aiRes.hasWarnings() {
+				plan.SummaryLines = append(plan.SummaryLines, fmt.Sprintf("AI 入口 VPS「%s」已保留但排序靠后：%s", gi.gate.Name, strings.Join(aiRes.Warnings, "；")))
+			}
 			aiEligible = append(aiEligible, gi)
 		}
 		sort.Slice(aiEligible, func(i, j int) bool {
+			wi := aiEligibility[aiEligible[i].gate.ID].hasWarnings()
+			wj := aiEligibility[aiEligible[j].gate.ID].hasWarnings()
+			if wi != wj {
+				return !wi
+			}
 			ri, oki := exitRTTFromEligibility(aiEligibility[aiEligible[i].gate.ID], aiEligible[i].bench, id)
 			rj, okj := exitRTTFromEligibility(aiEligibility[aiEligible[j].gate.ID], aiEligible[j].bench, id)
 			if oki != okj {

@@ -121,6 +121,7 @@ func TestCustomEntriesShadowingRules(t *testing.T) {
 
 func TestCustomEntriesShadowingInWriteResponse(t *testing.T) {
 	s, admin, g := setupGate(t)
+	setTestCenterOrigin(t, s, testCenterOrigin)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "vless-reality", "skip_probe": true}, 200)
 	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "shadow@example.test", "password": "Shadow2026", "all_nodes": true}, 200)
 	owner := login(t, s, "shadow@example.test", "Shadow2026")

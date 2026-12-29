@@ -149,10 +149,13 @@ func digestOf(b []byte) string { s := sha256.Sum256(b); return "sha256:" + hex.E
 // fakeGitHub 同时扮演 API 与下载主机；tamper 为真时下载内容与 API 摘要不一致。
 func fakeGitHub(t *testing.T, tamper bool) (*httptest.Server, *Fetcher) {
 	t.Helper()
+	xrayBin := append(artifactELF(62), []byte("xray-bin")...)
+	sbBin := append(artifactELF(62), []byte("sb-bin")...)
+	mihomoBin := append(artifactELF(62), []byte("mihomo-bin")...)
 	assets := map[string][]byte{
-		"/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-64.zip":                        zipWith("xray", []byte("xray-bin")),
-		"/shusfun/weir/releases/download/sing-box-v1.14.3/sing-box-1.14.3-linux-amd64.tar.gz": tarGzWith("sing-box-1.14.3-linux-amd64/sing-box", []byte("sb-bin")),
-		"/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-v1.19.33.gz":         gzWith([]byte("mihomo-bin")),
+		"/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-64.zip":                        zipWith("xray", xrayBin),
+		"/shusfun/weir/releases/download/sing-box-v1.14.3/sing-box-1.14.3-linux-amd64.tar.gz": tarGzWith("sing-box-1.14.3-linux-amd64/sing-box", sbBin),
+		"/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-v1.19.33.gz":         gzWith(mihomoBin),
 	}
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

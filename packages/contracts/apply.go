@@ -20,11 +20,21 @@ type ApplyReport struct {
 	TraceID     string          `json:"trace_id,omitempty"`
 }
 
-// KernelEvent 是 helper 记下的一次内核启停。PID 或断连数读不到时字段省略。
+// KernelEvent 种类。hot_users_attempted / hot_users_succeeded 为高频事件，中心不落库；
+// hot_users_failed / hot_users_fallback 落库以供 VPS 详情展示。
+const (
+	KernelEventHotUsersAttempted = "hot_users_attempted"
+	KernelEventHotUsersSucceeded = "hot_users_succeeded"
+	KernelEventHotUsersFailed    = "hot_users_failed"
+	KernelEventHotUsersFallback  = "hot_users_fallback"
+)
+
+// KernelEvent 是 helper 记下的一次内核启停或用户热更新事件。PID 或断连数读不到时字段省略。
 type KernelEvent struct {
 	At          time.Time `json:"at"`
 	Kernel      string    `json:"kernel"`
-	Kind        string    `json:"kind"` // start / stop / crash / recover
+	Kind        string    `json:"kind"` // start / stop / crash / recover / hot_users_attempted / hot_users_succeeded / hot_users_failed / hot_users_fallback
+	Revision    int64     `json:"revision,omitempty"`
 	PID         *int      `json:"pid,omitempty"`
 	Disconnects *int      `json:"disconnects,omitempty"`
 	Reason      string    `json:"reason,omitempty"`

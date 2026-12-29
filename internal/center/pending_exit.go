@@ -7,9 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
-	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +19,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
 // 候选与已生效资源分开保存；密文中包含请求，公开状态不包含出口凭据。
@@ -132,7 +133,11 @@ func (s *Server) exitChangeBinding(ctx context.Context, p pendingExit) (string, 
 		ExitID int       `json:"exit_id"`
 		Exit   *ExitSpec `json:"exit"`
 	}
-	_ = json.Unmarshal(p.Body, &req)
+	if len(p.Body) > 0 {
+		if err := json.Unmarshal(p.Body, &req); err != nil {
+			return "", fmt.Errorf("解析待生效出口请求体失败: %w", err)
+		}
+	}
 	if p.Kind == "exit.save" {
 		var flat ExitSpec
 		if err := json.Unmarshal(p.Body, &flat); err != nil {
@@ -155,7 +160,8 @@ func (s *Server) exitChangeBinding(ctx context.Context, p pendingExit) (string, 
 			// 字段错误由业务处理器返回；缺少缓存的状态也参与指纹，恢复后旧候选不能生效。
 			v = append(v, "source-unavailable", e.Error())
 		}
-		grants, e := s.grantedProfiles(ctx, p.Subject)
+		// 机场节点授权变化后，待确认的旧候选不能生效。
+		grants, e := s.catalogGrants(ctx, p.Subject)
 		if e != nil {
 			return "", e
 		}
@@ -193,7 +199,11 @@ func (s *Server) exitChangeBinding(ctx context.Context, p pendingExit) (string, 
 			}
 			v = append(v, e, e.Password, e.Link)
 		case "type":
-			v = append(v, loadPolicy(u).Revision)
+			pol, pErr := loadPolicy(u)
+			if pErr != nil {
+				return "", pErr
+			}
+			v = append(v, pol.Revision)
 			cs, e := s.policyChains(ctx, u.ID, param.Value)
 			if e != nil {
 				return "", e
@@ -303,7 +313,7 @@ func (s *Server) exitChange(c *gin.Context, kind string, admin bool, h gin.Handl
 		}
 	}
 	// 业务处理器负责资源归属与字段校验；此处不能提前读取其他用户的配置。
-	if subject != actor.ID && actor.Role != "admin" {
+	if subject != actor.ID && actor.Role != user.RoleAdmin {
 		s.audit(c, "proxy.denied", "user:"+itoa(subject), "forbidden")
 		failure(c, 403, "forbidden")
 		return
@@ -318,7 +328,12 @@ func (s *Server) exitChange(c *gin.Context, kind string, admin bool, h gin.Handl
 		GateID      int `json:"gate_id"`
 		EntryNodeID int `json:"entry_node_id"`
 	}
-	_ = json.Unmarshal(body, &references)
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &references); err != nil {
+			failure(c, 400, "invalid_request")
+			return
+		}
+	}
 	p.GateID, p.NodeID = references.GateID, references.EntryNodeID
 	if kind == "node.update" {
 		p.NodeID = pendingID(c.Param("id"))
@@ -408,7 +423,7 @@ func (s *Server) pendingExitRoutes(auth *gin.RouterGroup) {
 
 func (s *Server) listPendingExits(c *gin.Context) {
 	all := c.Query("all") == "true"
-	if all && c.MustGet("account").(*ent.User).Role != "admin" {
+	if all && c.MustGet("account").(*ent.User).Role != user.RoleAdmin {
 		s.audit(c, "proxy.denied", "candidates", "forbidden")
 		failure(c, 403, "forbidden")
 		return
@@ -448,7 +463,7 @@ func (s *Server) ownedPendingExit(c *gin.Context) (pendingExit, bool) {
 		return p, false
 	}
 	u := c.MustGet("account").(*ent.User)
-	if u.ID != p.Subject && u.Role != "admin" {
+	if u.ID != p.Subject && u.Role != user.RoleAdmin {
 		s.audit(c, "proxy.denied", "candidate:"+p.ID, "forbidden")
 		failure(c, 403, "forbidden")
 		return p, false
@@ -602,11 +617,11 @@ func (s *Server) resumePendingExits(ctx context.Context) {
 				if e != nil {
 					return e
 				}
-				w := httptest.NewRecorder()
-				c, _ := gin.CreateTestContext(w)
 				trace := newHTTPTrace("00-" + p.Trace + "-" + randomHex(8) + "-01")
-				c.Request = httptest.NewRequest(p.Method, "/internal/exit-candidate?"+p.Query, bytes.NewReader(p.Body)).WithContext(context.WithValue(ctx, httpTraceKey{}, trace))
-				c.Request.Header.Set("Content-Type", "application/json")
+				c, w, err := newDetachedJSONContext(context.WithValue(ctx, httpTraceKey{}, trace), p.Method, "/internal/exit-candidate?"+p.Query, bytes.NewReader(p.Body))
+				if err != nil {
+					return err
+				}
 				c.Params = p.Params
 				c.Set("account", u)
 				c.Set("user_id", u.ID)
@@ -615,7 +630,7 @@ func (s *Server) resumePendingExits(ctx context.Context) {
 				c.Set("span_id", trace.Span)
 				c.Set("pending_exit_replay", true)
 				c.Set("exit_commit_guard", func() bool { now, e := s.exitChangeBinding(ctx, p); return e == nil && now == p.Binding })
-				if !u.Enabled || p.Admin && u.Role != "admin" {
+				if !u.Enabled || p.Admin && u.Role != user.RoleAdmin {
 					failure(c, 403, "forbidden")
 				} else {
 					switch p.Kind {
@@ -642,7 +657,11 @@ func (s *Server) resumePendingExits(ctx context.Context) {
 					}
 				} else {
 					var result map[string]any
-					_ = json.Unmarshal(w.Body.Bytes(), &result)
+					if rawBody := w.Body.Bytes(); len(rawBody) > 0 {
+						if err := json.Unmarshal(rawBody, &result); err != nil { // json-err-tolerated: fallback uses HTTP status code error when body is not JSON
+							slog.ErrorContext(ctx, "pending exit response decode failed", "candidate", p.ID, "status", w.Code, "err", sanitizeReasonError(err))
+						}
+					}
 					p.Status = "failed"
 					p.Reason = redact(handlerError(w.Code, result).Error())
 					if strings.Contains(w.Body.String(), "mihomo") && strings.Contains(w.Body.String(), "下载") {
@@ -669,21 +688,32 @@ func (s *Server) withExitPolicyLock(ctx context.Context, p pendingExit, f func(c
 	return f(ctx)
 }
 
-func pendingExitScope(p pendingExit) string {
+func pendingExitScope(p pendingExit) (string, error) {
 	v := []any{p.Subject, p.Kind, p.Params}
 	if strings.HasSuffix(p.Kind, ".create") || p.Kind == "exit.save" && p.Params.ByName("eid") == "" {
 		var body map[string]any
-		_ = json.Unmarshal(p.Body, &body)
+		if len(p.Body) > 0 {
+			if err := json.Unmarshal(p.Body, &body); err != nil {
+				return "", fmt.Errorf("解析待生效出口作用域请求体失败: %w", err)
+			}
+		}
 		for _, key := range []string{"gate_id", "entry_node_id", "name", "preset", "port"} {
 			v = append(v, body[key])
 		}
 	}
-	b, _ := json.Marshal(v)
-	return digest(string(b))
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return digest(string(b)), nil
 }
 
 func (s *Server) supersedePendingExits(ctx context.Context, current pendingExit) error {
 	keys, err := s.Store.KV.Keys(ctx, "pending-exit:", 10000)
+	if err != nil {
+		return err
+	}
+	currentScope, err := pendingExitScope(current)
 	if err != nil {
 		return err
 	}
@@ -692,7 +722,14 @@ func (s *Server) supersedePendingExits(ctx context.Context, current pendingExit)
 		if err != nil {
 			return err
 		}
-		if p.ID == current.ID || p.Status != "waiting" && p.Status != "failed" || pendingExitScope(p) != pendingExitScope(current) {
+		if p.ID == current.ID || p.Status != "waiting" && p.Status != "failed" {
+			continue
+		}
+		pScope, err := pendingExitScope(p)
+		if err != nil {
+			return err
+		}
+		if pScope != currentScope {
 			continue
 		}
 		p.Status, p.Reason, p.Body = "stale", "已有新的修改，旧候选已失效", nil

@@ -8,7 +8,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const consoleRoot = path.resolve(here, "..");
 
 const targets = [
-  { file: "src/pages/proxy.tsx", marker: "compatWarnings.length > 0" },
+  { file: "src/components/proxy-preview.tsx", marker: "compatWarnings.length > 0" },
   { file: "src/components/subscription-profiles.tsx", marker: "compatWarnings.length > 0" },
   { file: "src/pages/sub-page.tsx", marker: "affected.length > 0" },
 ];

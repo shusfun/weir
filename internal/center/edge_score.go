@@ -704,12 +704,13 @@ func (s *Server) markEdgeNoSpareAlert(ctx context.Context, pool *ent.EdgePool, c
 		CandidateCode: candCode,
 		UpdatedAt:     time.Now().UTC(),
 	})
-	if err != nil {
+	if err != nil { // json-err-tolerated: best-effort alert persistence; caller proceeds without blocking pool scoring
+		slog.WarnContext(ctx, "encode edge-no-spare alert failed", "pool_id", pool.ID, "err", sanitizeReasonError(err))
 		return
 	}
 	ok, kvErr := s.Store.KV.SetNX(ctx, edgeNoSpareAlertKey(pool.ID), string(raw), 7*24*time.Hour)
 	if kvErr != nil {
-		slog.Warn("mark edge-no-spare alert failed", "pool_id", pool.ID, "err", kvErr)
+		slog.Warn("mark edge-no-spare alert failed", "pool_id", pool.ID, "err", sanitizeReasonError(kvErr))
 		return
 	}
 	if ok {
@@ -732,7 +733,7 @@ func (s *Server) clearEdgeNoSpareAlert(ctx context.Context, poolID int) {
 	// 先只读检查存在性，避免 SQLite 在无告警时每 5 分钟空开写事务。
 	_, present, getErr := s.Store.KV.Get(ctx, key)
 	if getErr != nil {
-		slog.Warn("check edge-no-spare alert failed", "pool_id", poolID, "err", getErr)
+		slog.Warn("check edge-no-spare alert failed", "pool_id", poolID, "err", sanitizeReasonError(getErr))
 		return
 	}
 	if !present {
@@ -740,7 +741,7 @@ func (s *Server) clearEdgeNoSpareAlert(ctx context.Context, poolID int) {
 	}
 	_, existed, err := s.Store.KV.GetDel(ctx, key)
 	if err != nil {
-		slog.Warn("clear edge-no-spare alert failed", "pool_id", poolID, "err", err)
+		slog.Warn("clear edge-no-spare alert failed", "pool_id", poolID, "err", sanitizeReasonError(err))
 		return
 	}
 	if existed {
@@ -769,9 +770,9 @@ func (s *Server) activeEdgeNoSpareAlerts(ctx context.Context) []edgeNoSpareAlert
 			continue
 		}
 		item := edgeNoSpareAlertPayload{PoolID: p.ID, PoolName: p.Name}
-		if json.Unmarshal([]byte(raw), &item) != nil {
-			item.PoolID = p.ID
-			item.PoolName = p.Name
+		if err := json.Unmarshal([]byte(raw), &item); err != nil { // json-err-tolerated: skip corrupt alert payload rather than emitting incomplete item
+			slog.WarnContext(ctx, "decode edge-no-spare alert failed", "pool_id", p.ID, "err", sanitizeReasonError(err))
+			continue
 		}
 		if item.PoolName == "" {
 			item.PoolName = p.Name

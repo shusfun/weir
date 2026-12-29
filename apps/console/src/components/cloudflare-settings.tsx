@@ -32,7 +32,9 @@ import { useDraft } from "../lib/dirty";
 import { date } from "../lib/models";
 import { formatHost, usePrivacy } from "../lib/privacy";
 import { useQuery } from "../lib/query";
+import { CloudflareCenterAccess } from "./cloudflare-center-access";
 import { State } from "./feedback";
+import { GateOriginSection } from "./gate-origin";
 import { JobLine, latestJob, useJobs, useStartedJob } from "./job";
 import { ObjectLink } from "./object-link";
 import { Section } from "./system-settings";
@@ -188,19 +190,30 @@ function summarizeExactCerts(records: CloudflareManagedRecord[]): {
   };
 }
 
+export function isCloudflareCenterConfigured(
+  data: Pick<CloudflareSettings, "enabled" | "token_set" | "zone_id" | "zone_name"> | null | undefined,
+): boolean {
+  return Boolean(data?.enabled && data?.token_set && data?.zone_id && data?.zone_name);
+}
+
 export function CloudflareSettingsCard() {
   const q = useCloudflareSettings(true);
+  const configured = isCloudflareCenterConfigured(q.data);
   return (
-    <Section
-      title="Cloudflare 托管与精确证书"
-      description="为每台 VPS 分配一级子域名记录并自动经 DNS-01 签发按 VPS 精确证书，适配 Cloudflare 免费版通用边缘证书并隔离回源凭据。"
-    >
-      {q.isPending || q.error || !q.data ? (
-        <State loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} />
-      ) : (
-        <CloudflareSettingsForm value={q.data} refetch={() => void q.refetch()} />
-      )}
-    </Section>
+    <>
+      <Section
+        title="Cloudflare 托管与精确证书"
+        description="为每台 VPS 分配一级子域名记录并自动经 DNS-01 签发按 VPS 精确证书，适配 Cloudflare 免费版通用边缘证书并隔离回源凭据。"
+      >
+        {q.isPending || q.error || !q.data ? (
+          <State loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} />
+        ) : (
+          <CloudflareSettingsForm value={q.data} refetch={() => void q.refetch()} />
+        )}
+      </Section>
+      {configured && <CloudflareCenterAccess />}
+      <GateOriginSection />
+    </>
   );
 }
 

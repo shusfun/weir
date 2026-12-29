@@ -31,11 +31,13 @@ var auditLabels = map[string]string{
 	"backup.import": "导入备份", "backup.webdav": "修改 WebDAV 备份设置", "backup.webdav.restore": "从 WebDAV 恢复", "backup.webdav.run": "执行 WebDAV 备份",
 	"cert.create": "添加证书", "cert.delete": "删除证书", "cert.renew": "续签证书", "certs.settings": "修改节点证书设置",
 	"chain.create": "新建链式代理", "chain.delete": "删除链式代理", "chain.update": "修改链式代理",
+	"client.device.diagnose": "下发客户端诊断", "client.device.pair": "配对客户端设备", "client.device.revoke": "撤销客户端设备",
 	"defense.analyze": "分析安全事件", "defense.block": "封禁来源", "defense.dismiss": "忽略安全事件", "defense.laya": "修改 Laya 设置", "defense.laya.delete": "删除 Laya 设置", "defense.laya.test": "测试 Laya", "defense.unblock": "解除封禁",
 	"driver.restore": "恢复驱动", "driver.rollback": "回退驱动", "driver.save": "保存驱动",
 	"dsh.fetch": "下载 dsh", "dsh.open": "打开 dsh", "dsh.probe": "dsh 实测", "dsh.remove": "删除 dsh 版本", "dsh.restart": "重启 dsh", "dsh.settings": "修改 dsh 设置", "dsh.version": "切换 dsh 版本",
 	"gate.invite": "生成 VPS 安装命令", "gate.kernel.restart": "重启内核", "gate.pair": "VPS 接入", "gate.panel.discover": "检测面板", "gate.panel.remove": "移除面板授权", "gate.panel.set": "设置面板授权",
 	"gate.revoke": "撤销 VPS", "gate.delete": "删除 VPS", "gate.ssh_install": "SSH 安装 VPS", "gate.update": "修改 VPS", "guestbook.config": "修改留言板设置",
+	"gate.restart_window.apply_now": "立即生效待重启变更", "gate.restart_window.settings": "修改重启等待窗口设置",
 	"job.cancel": "取消任务", "kernel.defaults": "修改默认内核版本", "kernel.fetch": "下载内核", "kernel.remove": "删除内核版本",
 	"link.create": "新建订阅链接", "link.delete": "删除订阅链接", "link.rotate": "更换订阅地址", "link.update": "修改订阅链接",
 	"node.create": "新建节点", "node.delete": "删除节点", "node.update": "修改节点", "node.test": "实测节点",
@@ -47,7 +49,7 @@ var auditLabels = map[string]string{
 	"route.delete": "删除分流规则", "route.reorder": "重排分流规则", "route.save": "保存分流规则",
 	"settings.announcement": "修改全局公告", "settings.logo": "修改 Logo", "settings.notify": "修改通知设置", "settings.security": "修改安全设置", "settings.smtp": "修改邮件设置", "settings.turnstile": "修改人机验证密钥",
 	"subscription.nodes.import": "导入手动节点", "subscription.profile.delete": "删除订阅组", "subscription.profile.grants": "分配订阅组", "subscription.user.groups": "调整用户的订阅组", "subscription.profile.save": "保存订阅组",
-	"subscription.profile.share": "分享订阅组", "subscription.profile.unshare": "取消分享订阅组", "subscription.settings": "修改订阅默认设置", "subscription.source.delete": "删除订阅源", "subscription.source.save": "保存订阅源",
+	"subscription.profile.share": "分享订阅组", "subscription.profile.unshare": "取消分享订阅组", "subscription.settings": "修改订阅默认设置", "subscription.snapshot.cancel": "取消订阅快照覆盖", "subscription.snapshot.restore": "回退订阅快照", "subscription.source.delete": "删除订阅源", "subscription.source.save": "保存订阅源",
 	"system.install": "安装系统", "system.rollback": "回退版本", "system.update": "更新版本",
 	"user.create": "新建用户", "user.delete": "删除用户", "user.reset_usage": "清零用量", "user.update": "修改用户", "user.admin.migrate": "迁移管理员账户",
 	"config.revision":                  "变更 VPS 配置版本",
@@ -61,6 +63,15 @@ var auditLabels = map[string]string{
 	"center.local_gate.enable":         "启用本机 VPS",
 	"center.origin.set":                "设置中心公共地址",
 	"center.origin.change":             "修改中心公共地址",
+	"center.gate_origin.set":           "设置 VPS 专用中心地址",
+	"center.gate_origin.change":        "修改 VPS 专用中心地址",
+	"center.gate_origin.clear":         "清除 VPS 专用中心地址",
+	"cf.center.config":                 "修改 Cloudflare 中心接入设置",
+	"cf.center.check":                  "检查 Cloudflare 中心接入权限",
+	"cf.center.proxy.on":               "中心主机名开启 Cloudflare 代理",
+	"cf.center.proxy.off":              "中心主机名关闭 Cloudflare 代理",
+	"cf.center.waf.install":            "安装订阅路由 WAF 跳过规则",
+	"cf.center.waf.uninstall":          "卸载订阅路由 WAF 跳过规则",
 	"client_geo.rejected":              "拒绝客户端归属上报",
 	"cloudflare.migrate":               "迁移 Cloudflare 记录",
 	"defense.auto.apply":               "自动临时收紧",
@@ -145,6 +156,16 @@ var auditLabels = map[string]string{
 	"traffic_leak.dismiss_batch":       "批量忽略流量异常",
 	"worker.policy.apply":              "启用 VPS 任务策略",
 	"worker.projection.dead_letter":    "VPS 任务投影死信",
+	"auto_optimize.settings":           "修改自优化设置",
+	"auto_optimize.shadow":             "自优化影子记录",
+	"auto_optimize.apply":              "自优化自动执行",
+	"auto_optimize.rollback":           "自优化复测回退",
+	"auto_optimize.blocked":            "自优化被护栏拦下",
+	"auto_optimize.revoke":             "撤销自优化执行",
+	"auto_optimize.unadopt":            "撤回自优化采纳的候选",
+	"auto_optimize.circuit_open":       "自优化熔断",
+	"auto_optimize.circuit_reset":      "复位自优化熔断",
+	"auto_optimize.replenish_check":    "池补位检查",
 }
 
 func auditActionLabel(code string) string {
@@ -182,7 +203,7 @@ func (s *Server) auditActorName(ctx context.Context, id int, actors map[int]stri
 }
 
 var auditObjectNames = map[string]string{"gate": "VPS", "node": "节点", "user": "用户", "link": "链接", "chain": "链式代理", "driver": "驱动", "kernel": "内核版本",
-	"source": "订阅源", "profile": "订阅组", "page": "公开页面", "cert": "证书", "audit": "审计记录", "exit": "出口", "route": "分流规则", "proxy_group": "我的分组", "account_plan": "套餐", "access_code": "账户码"}
+	"source": "订阅源", "profile": "订阅组", "page": "公开页面", "cert": "证书", "audit": "审计记录", "exit": "出口", "route": "分流规则", "proxy_group": "我的分组", "account_plan": "套餐", "access_code": "账户码", "client_device": "客户端设备"}
 
 // auditTargetName 把「类型:编号」换成对象名称；对象已删除或不是这种格式时说明 / 原样返回。
 func (s *Server) auditTargetName(ctx context.Context, target string) string {
@@ -191,7 +212,9 @@ func (s *Server) auditTargetName(ctx context.Context, target string) string {
 	if !ok || !known {
 		return target
 	}
-	if ref, found := s.resolveObject(ctx, typ, key); found && ref.Name != "" {
+	if ref, found, err := s.resolveObject(ctx, typ, key); err != nil {
+		return label + " #" + key + "（暂时无法查询）"
+	} else if found && ref.Name != "" {
 		return label + " " + ref.Name
 	}
 	return label + " #" + key + "（已删除或不可查）"

@@ -10,6 +10,7 @@ import { MotionProvider } from "../src/motion-tier.tsx";
 import { CopyButton } from "../src/copy-button.tsx";
 import { ReorderButtons } from "../src/reorder-buttons.tsx";
 import { ThemeToggle } from "../src/theme-icon.tsx";
+import { FormGrid } from "../src/form.tsx";
 import * as emptyCssModule from "../src/styles/tokens.css";
 
 const h = React.createElement;
@@ -238,4 +239,25 @@ test("纯图标按钮原语（CopyButton / ReorderButtons / ThemeToggle）具可
   assert.match(theme, /aria-label="界面主题：浅色，点击切换为深色"/);
   assert.match(theme, /title="主题：浅色（点击切换为深色）"/);
   assert.match(theme, /<svg[^>]*aria-hidden="true"/);
+});
+
+test("FormGrid mobileCols 默认窄屏单列，mobileCols={2} 输出 grid-cols-2", () => {
+  const classesOf = (html) => {
+    const m = /class="([^"]*)"/.exec(html);
+    return m ? m[1].split(/\s+/).filter(Boolean) : [];
+  };
+
+  const defaultHtml = render(h(FormGrid, null));
+  assert.match(defaultHtml, /data-slot="form-grid"/);
+  const defaultClasses = classesOf(defaultHtml);
+  assert.equal(defaultClasses.includes("grid-cols-2"), false);
+  assert.equal(defaultClasses.includes("sm:grid-cols-2"), true);
+
+  const twoColsClasses = classesOf(render(h(FormGrid, { mobileCols: 2 })));
+  assert.equal(twoColsClasses.includes("grid-cols-2"), true);
+  assert.equal(twoColsClasses.includes("sm:grid-cols-2"), true);
+
+  const threeColsClasses = classesOf(render(h(FormGrid, { cols: 3, mobileCols: 2 })));
+  assert.equal(threeColsClasses.includes("grid-cols-2"), true);
+  assert.equal(threeColsClasses.includes("lg:grid-cols-3"), true);
 });

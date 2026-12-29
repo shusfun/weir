@@ -10,18 +10,10 @@ import { useIsDark } from "../theme";
 import {
   MAP_MAX_ZOOM,
   MAP_MIN_ZOOM,
-  SpatialGrid,
-  aggregationLevelOf,
-  clientDotRadius,
-  computeArcControl,
   countUnknownInfraPlaces,
-  cullOverlappingLabels,
-  distanceToQuad,
   formatUnknownInfraLabel,
   hasCoords,
   optimalCenterLon,
-  pointOnQuad,
-  spreadCoincidentPoints,
   type ClientCluster,
   type LabelBox,
   type MapHealth,
@@ -29,7 +21,16 @@ import {
   type Pt,
   type SpreadMarker,
   type ViewTransform,
-} from "./geo-map-model";
+} from "../lib/geo-map-model";
+import { aggregationLevelOf, clientDotRadius } from "../lib/geo-map-cluster";
+import {
+  SpatialGrid,
+  computeArcControl,
+  cullOverlappingLabels,
+  distanceToQuad,
+  pointOnQuad,
+  spreadCoincidentPoints,
+} from "../lib/geo-map-layout";
 import {
   buildGeoMapScene,
   buildGeoTooltipText,

@@ -108,6 +108,7 @@ import {
   SplitButton,
   Squircle,
   StackedTags,
+  StatusLamp,
   SwitchField,
   SwitchGroup,
   Table,
@@ -139,6 +140,7 @@ import {
   useToast,
   type ActionState,
   type BouncyGroupItem,
+  type LampTone,
 } from "@weir/ui";
 import { Sparkles } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -542,6 +544,26 @@ function MaterialDemos() {
           onSelect={setPicked}
         />
         <p className="m-0 text-body">当前定位：{picked}</p>
+        <div className="stack-tight" aria-label="状态灯尺寸与状态对照">
+          <span className="text-meta text-[var(--weir-ink-3)]">状态灯（各尺寸 × 各状态，含 off 与 unknown 对比）</span>
+          {(
+            [
+              { label: "sm", size: "sm" },
+              { label: "默认", size: undefined },
+              { label: "lg", size: "lg" },
+            ] as const
+          ).map(({ label, size }) => (
+            <div key={label} className="flex flex-wrap items-center gap-[var(--weir-gap-13)]">
+              <span className="w-8 text-fine text-[var(--weir-ink-3)]">{label}</span>
+              {(["ok", "warn", "bad", "info", "active", "idle", "off", "unknown"] as LampTone[]).map((tone) => (
+                <span key={tone} className="inline-flex items-center gap-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-2)]">
+                  <StatusLamp tone={tone} size={size} label={`${label} ${tone}`} />
+                  {tone}
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
       </Demo>
 
       <Demo index={19} title="玻璃文件夹与超椭圆" description="新增卡片与文件夹同宽同高。打开与收起回到同一锚点，可连续反向点击或按 Escape。省电档在前盖上静态高亮，键盘保留焦点环。">
@@ -730,6 +752,16 @@ function FormDemo() {
             <PasswordInput required autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
           </Field>
         </FormGrid>
+        <FormSection title="窄屏双列（mobileCols={2}）" description="在 390px 窄屏下也保持两列，适合短数字输入。">
+          <FormGrid mobileCols={2}>
+            <Field label="每小时上限" hint="1–10 次">
+              <Input type="number" inputMode="numeric" defaultValue="3" />
+            </Field>
+            <Field label="冷却时间" hint="5–1440 分钟">
+              <Input type="number" inputMode="numeric" defaultValue="30" />
+            </Field>
+          </FormGrid>
+        </FormSection>
         <FormSection title="偏好与协议">
           <RadioGroup aria-label="套餐" className="flex flex-wrap gap-4" value={plan} onValueChange={(v) => setPlan(String(v))}>
             {[["basic", "基础"], ["pro", "专业"], ["team", "团队"]].map(([v, n]) => (

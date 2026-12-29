@@ -81,7 +81,7 @@ export function BreakdownBar({
                   data-tone={seg.tone}
                   className={cn(
                     toneBgClass[seg.tone],
-                    "h-full transition-[width] duration-[var(--weir-mid)] ease-[var(--weir-ease)]",
+                    "h-full transition-colors duration-[var(--weir-mid)] ease-[var(--weir-ease)]",
                   )}
                   style={{ width: `${width}%` }}
                   title={`${seg.label}：${valueText}${pctText === "未知" ? "" : ` (${pctText})`}`}

@@ -29,15 +29,7 @@ func TestStorageScaleMeasurements(t *testing.T) {
 				for i := first; i < first+100; i++ {
 					creates = append(creates, s.Store.Ent.SubProfile.Create().SetName(fmt.Sprintf("scale-%d", i)))
 				}
-				rows, err := s.Store.Ent.SubProfile.CreateBulk(creates...).Save(t.Context())
-				if err != nil {
-					t.Fatal(err)
-				}
-				grants := make([]*ent.SubGrantCreate, 0, len(rows))
-				for _, p := range rows {
-					grants = append(grants, s.Store.Ent.SubGrant.Create().SetProfileID(p.ID).SetUserID(1).SetToken(fmt.Sprint(p.ID)))
-				}
-				if _, err = s.Store.Ent.SubGrant.CreateBulk(grants...).Save(t.Context()); err != nil {
+				if _, err := s.Store.Ent.SubProfile.CreateBulk(creates...).Save(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -106,9 +98,9 @@ func TestStorageScaleMeasurements(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
-							want := int64(2)
+							want := int64(1)
 							if mode == "legacy" {
-								want = int64(size + 1)
+								want = int64(1)
 							}
 							if queryCount != want*int64(concurrency) {
 								t.Fatalf("query count %d", queryCount)

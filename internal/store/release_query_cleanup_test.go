@@ -89,8 +89,8 @@ func TestReleaseQueryMigrationCleanup(t *testing.T) {
 	if err := s2.DB.QueryRowContext(ctx, `SELECT version, stage, status FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&ver, &stage, &status); err != nil {
 		t.Fatal(err)
 	}
-	if ver != schemaVersion || stage != "complete" || status != "applied" {
-		t.Fatalf("schema_migrations=(%s,%s,%s), want (%s,complete,applied)", ver, stage, status, schemaVersion)
+	if ver != SchemaVersion || stage != "complete" || status != "applied" {
+		t.Fatalf("schema_migrations=(%s,%s,%s), want (%s,complete,applied)", ver, stage, status, SchemaVersion)
 	}
 
 	if got := countTableRows(t, s2, "worker_tasks"); got != 10 {

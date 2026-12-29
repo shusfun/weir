@@ -177,40 +177,6 @@ func (_u *SubProfileUpdate) ClearExpiresAt() *SubProfileUpdate {
 	return _u
 }
 
-// SetShareToken sets the "share_token" field.
-func (_u *SubProfileUpdate) SetShareToken(v string) *SubProfileUpdate {
-	_u.mutation.SetShareToken(v)
-	return _u
-}
-
-// SetNillableShareToken sets the "share_token" field if the given value is not nil.
-func (_u *SubProfileUpdate) SetNillableShareToken(v *string) *SubProfileUpdate {
-	if v != nil {
-		_u.SetShareToken(*v)
-	}
-	return _u
-}
-
-// SetShareExpiresAt sets the "share_expires_at" field.
-func (_u *SubProfileUpdate) SetShareExpiresAt(v time.Time) *SubProfileUpdate {
-	_u.mutation.SetShareExpiresAt(v)
-	return _u
-}
-
-// SetNillableShareExpiresAt sets the "share_expires_at" field if the given value is not nil.
-func (_u *SubProfileUpdate) SetNillableShareExpiresAt(v *time.Time) *SubProfileUpdate {
-	if v != nil {
-		_u.SetShareExpiresAt(*v)
-	}
-	return _u
-}
-
-// ClearShareExpiresAt clears the value of the "share_expires_at" field.
-func (_u *SubProfileUpdate) ClearShareExpiresAt() *SubProfileUpdate {
-	_u.mutation.ClearShareExpiresAt()
-	return _u
-}
-
 // SetDownloads sets the "downloads" field.
 func (_u *SubProfileUpdate) SetDownloads(v int) *SubProfileUpdate {
 	_u.mutation.ResetDownloads()
@@ -377,15 +343,6 @@ func (_u *SubProfileUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if _u.mutation.ExpiresAtCleared() {
 		_spec.ClearField(subprofile.FieldExpiresAt, field.TypeTime)
-	}
-	if value, ok := _u.mutation.ShareToken(); ok {
-		_spec.SetField(subprofile.FieldShareToken, field.TypeString, value)
-	}
-	if value, ok := _u.mutation.ShareExpiresAt(); ok {
-		_spec.SetField(subprofile.FieldShareExpiresAt, field.TypeTime, value)
-	}
-	if _u.mutation.ShareExpiresAtCleared() {
-		_spec.ClearField(subprofile.FieldShareExpiresAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.Downloads(); ok {
 		_spec.SetField(subprofile.FieldDownloads, field.TypeInt, value)
@@ -564,40 +521,6 @@ func (_u *SubProfileUpdateOne) SetNillableExpiresAt(v *time.Time) *SubProfileUpd
 // ClearExpiresAt clears the value of the "expires_at" field.
 func (_u *SubProfileUpdateOne) ClearExpiresAt() *SubProfileUpdateOne {
 	_u.mutation.ClearExpiresAt()
-	return _u
-}
-
-// SetShareToken sets the "share_token" field.
-func (_u *SubProfileUpdateOne) SetShareToken(v string) *SubProfileUpdateOne {
-	_u.mutation.SetShareToken(v)
-	return _u
-}
-
-// SetNillableShareToken sets the "share_token" field if the given value is not nil.
-func (_u *SubProfileUpdateOne) SetNillableShareToken(v *string) *SubProfileUpdateOne {
-	if v != nil {
-		_u.SetShareToken(*v)
-	}
-	return _u
-}
-
-// SetShareExpiresAt sets the "share_expires_at" field.
-func (_u *SubProfileUpdateOne) SetShareExpiresAt(v time.Time) *SubProfileUpdateOne {
-	_u.mutation.SetShareExpiresAt(v)
-	return _u
-}
-
-// SetNillableShareExpiresAt sets the "share_expires_at" field if the given value is not nil.
-func (_u *SubProfileUpdateOne) SetNillableShareExpiresAt(v *time.Time) *SubProfileUpdateOne {
-	if v != nil {
-		_u.SetShareExpiresAt(*v)
-	}
-	return _u
-}
-
-// ClearShareExpiresAt clears the value of the "share_expires_at" field.
-func (_u *SubProfileUpdateOne) ClearShareExpiresAt() *SubProfileUpdateOne {
-	_u.mutation.ClearShareExpiresAt()
 	return _u
 }
 
@@ -797,15 +720,6 @@ func (_u *SubProfileUpdateOne) sqlSave(ctx context.Context) (_node *SubProfile, 
 	}
 	if _u.mutation.ExpiresAtCleared() {
 		_spec.ClearField(subprofile.FieldExpiresAt, field.TypeTime)
-	}
-	if value, ok := _u.mutation.ShareToken(); ok {
-		_spec.SetField(subprofile.FieldShareToken, field.TypeString, value)
-	}
-	if value, ok := _u.mutation.ShareExpiresAt(); ok {
-		_spec.SetField(subprofile.FieldShareExpiresAt, field.TypeTime, value)
-	}
-	if _u.mutation.ShareExpiresAtCleared() {
-		_spec.ClearField(subprofile.FieldShareExpiresAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.Downloads(); ok {
 		_spec.SetField(subprofile.FieldDownloads, field.TypeInt, value)

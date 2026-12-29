@@ -140,13 +140,13 @@ func TestAutoPoolEligibilityUsesDailyGateEligibility(t *testing.T) {
 		gotAuto[e.Ref] = p.Ranked[i].Auto
 	}
 	wants := map[string]bool{
-		"node:" + itoa(f.nodeA.ID):  false, // 同机
+		"node:" + itoa(f.nodeA.ID):  true,  // 同机（第 2 档保留）
 		"node:" + itoa(f.nodeBF.ID): true,  // 健康合格
 		"node:" + itoa(f.nodeBX.ID): false, // 链式出口
-		"node:" + itoa(nodeCF.ID):   false, // 限速
+		"node:" + itoa(nodeCF.ID):   true,  // 限速（第 2 档保留）
 		"node:" + itoa(f.nodeDF.ID): true,  // 数据缺失（无 bench）保持合格
-		"node:" + itoa(nodeWF.ID):   false, // 配额 warn
-		extRef:                      true,  // 外部机场无 Gate，不受 VPS 资格限制
+		"node:" + itoa(nodeWF.ID):   true,  // 配额 warn（第 2 档保留）
+		extRef:                      false, // D2：机场节点不混进自建「自动选择」池，单独成「机场 · 自动」组
 	}
 	for ref, want := range wants {
 		if gotAuto[ref] != want {
@@ -154,7 +154,7 @@ func TestAutoPoolEligibilityUsesDailyGateEligibility(t *testing.T) {
 		}
 	}
 
-	// Pure external user must keep airport entry in auto pool even with zero Gates.
+	// D2: external-only user must keep airport entry out of self-hosted auto pool.
 	extOnlyUser := f.s.Store.Ent.User.Create().
 		SetEmail("airport-only@example.test").
 		SetPasswordHash("x").
@@ -168,8 +168,8 @@ func TestAutoPoolEligibilityUsesDailyGateEligibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("external-only planEntries failed: %v", err)
 	}
-	if len(extPlan.Ranked) != 1 || !extPlan.Ranked[0].Auto {
-		t.Fatalf("external-only user lost auto pool entry: %+v", extPlan.Ranked)
+	if len(extPlan.Ranked) != 1 || extPlan.Ranked[0].Auto || extPlan.Ranked[0].Rank != 0 {
+		t.Fatalf("external-only user must keep airport entry out of auto pool and ranking: %+v", extPlan.Ranked)
 	}
 
 	// Eligibility batch error must propagate, not silently mark nodes eligible.

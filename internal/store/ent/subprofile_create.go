@@ -101,34 +101,6 @@ func (_c *SubProfileCreate) SetNillableExpiresAt(v *time.Time) *SubProfileCreate
 	return _c
 }
 
-// SetShareToken sets the "share_token" field.
-func (_c *SubProfileCreate) SetShareToken(v string) *SubProfileCreate {
-	_c.mutation.SetShareToken(v)
-	return _c
-}
-
-// SetNillableShareToken sets the "share_token" field if the given value is not nil.
-func (_c *SubProfileCreate) SetNillableShareToken(v *string) *SubProfileCreate {
-	if v != nil {
-		_c.SetShareToken(*v)
-	}
-	return _c
-}
-
-// SetShareExpiresAt sets the "share_expires_at" field.
-func (_c *SubProfileCreate) SetShareExpiresAt(v time.Time) *SubProfileCreate {
-	_c.mutation.SetShareExpiresAt(v)
-	return _c
-}
-
-// SetNillableShareExpiresAt sets the "share_expires_at" field if the given value is not nil.
-func (_c *SubProfileCreate) SetNillableShareExpiresAt(v *time.Time) *SubProfileCreate {
-	if v != nil {
-		_c.SetShareExpiresAt(*v)
-	}
-	return _c
-}
-
 // SetDownloads sets the "downloads" field.
 func (_c *SubProfileCreate) SetDownloads(v int) *SubProfileCreate {
 	_c.mutation.SetDownloads(v)
@@ -214,10 +186,6 @@ func (_c *SubProfileCreate) defaults() {
 		v := subprofile.DefaultAllSources
 		_c.mutation.SetAllSources(v)
 	}
-	if _, ok := _c.mutation.ShareToken(); !ok {
-		v := subprofile.DefaultShareToken
-		_c.mutation.SetShareToken(v)
-	}
 	if _, ok := _c.mutation.Downloads(); !ok {
 		v := subprofile.DefaultDownloads
 		_c.mutation.SetDownloads(v)
@@ -247,9 +215,6 @@ func (_c *SubProfileCreate) check() error {
 	}
 	if _, ok := _c.mutation.AllSources(); !ok {
 		return &ValidationError{Name: "all_sources", err: errors.New(`ent: missing required field "SubProfile.all_sources"`)}
-	}
-	if _, ok := _c.mutation.ShareToken(); !ok {
-		return &ValidationError{Name: "share_token", err: errors.New(`ent: missing required field "SubProfile.share_token"`)}
 	}
 	if _, ok := _c.mutation.Downloads(); !ok {
 		return &ValidationError{Name: "downloads", err: errors.New(`ent: missing required field "SubProfile.downloads"`)}
@@ -322,14 +287,6 @@ func (_c *SubProfileCreate) createSpec() (*SubProfile, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ExpiresAt(); ok {
 		_spec.SetField(subprofile.FieldExpiresAt, field.TypeTime, value)
 		_node.ExpiresAt = &value
-	}
-	if value, ok := _c.mutation.ShareToken(); ok {
-		_spec.SetField(subprofile.FieldShareToken, field.TypeString, value)
-		_node.ShareToken = value
-	}
-	if value, ok := _c.mutation.ShareExpiresAt(); ok {
-		_spec.SetField(subprofile.FieldShareExpiresAt, field.TypeTime, value)
-		_node.ShareExpiresAt = &value
 	}
 	if value, ok := _c.mutation.Downloads(); ok {
 		_spec.SetField(subprofile.FieldDownloads, field.TypeInt, value)
@@ -536,36 +493,6 @@ func (u *SubProfileUpsert) UpdateExpiresAt() *SubProfileUpsert {
 // ClearExpiresAt clears the value of the "expires_at" field.
 func (u *SubProfileUpsert) ClearExpiresAt() *SubProfileUpsert {
 	u.SetNull(subprofile.FieldExpiresAt)
-	return u
-}
-
-// SetShareToken sets the "share_token" field.
-func (u *SubProfileUpsert) SetShareToken(v string) *SubProfileUpsert {
-	u.Set(subprofile.FieldShareToken, v)
-	return u
-}
-
-// UpdateShareToken sets the "share_token" field to the value that was provided on create.
-func (u *SubProfileUpsert) UpdateShareToken() *SubProfileUpsert {
-	u.SetExcluded(subprofile.FieldShareToken)
-	return u
-}
-
-// SetShareExpiresAt sets the "share_expires_at" field.
-func (u *SubProfileUpsert) SetShareExpiresAt(v time.Time) *SubProfileUpsert {
-	u.Set(subprofile.FieldShareExpiresAt, v)
-	return u
-}
-
-// UpdateShareExpiresAt sets the "share_expires_at" field to the value that was provided on create.
-func (u *SubProfileUpsert) UpdateShareExpiresAt() *SubProfileUpsert {
-	u.SetExcluded(subprofile.FieldShareExpiresAt)
-	return u
-}
-
-// ClearShareExpiresAt clears the value of the "share_expires_at" field.
-func (u *SubProfileUpsert) ClearShareExpiresAt() *SubProfileUpsert {
-	u.SetNull(subprofile.FieldShareExpiresAt)
 	return u
 }
 
@@ -815,41 +742,6 @@ func (u *SubProfileUpsertOne) UpdateExpiresAt() *SubProfileUpsertOne {
 func (u *SubProfileUpsertOne) ClearExpiresAt() *SubProfileUpsertOne {
 	return u.Update(func(s *SubProfileUpsert) {
 		s.ClearExpiresAt()
-	})
-}
-
-// SetShareToken sets the "share_token" field.
-func (u *SubProfileUpsertOne) SetShareToken(v string) *SubProfileUpsertOne {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.SetShareToken(v)
-	})
-}
-
-// UpdateShareToken sets the "share_token" field to the value that was provided on create.
-func (u *SubProfileUpsertOne) UpdateShareToken() *SubProfileUpsertOne {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.UpdateShareToken()
-	})
-}
-
-// SetShareExpiresAt sets the "share_expires_at" field.
-func (u *SubProfileUpsertOne) SetShareExpiresAt(v time.Time) *SubProfileUpsertOne {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.SetShareExpiresAt(v)
-	})
-}
-
-// UpdateShareExpiresAt sets the "share_expires_at" field to the value that was provided on create.
-func (u *SubProfileUpsertOne) UpdateShareExpiresAt() *SubProfileUpsertOne {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.UpdateShareExpiresAt()
-	})
-}
-
-// ClearShareExpiresAt clears the value of the "share_expires_at" field.
-func (u *SubProfileUpsertOne) ClearShareExpiresAt() *SubProfileUpsertOne {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.ClearShareExpiresAt()
 	})
 }
 
@@ -1271,41 +1163,6 @@ func (u *SubProfileUpsertBulk) UpdateExpiresAt() *SubProfileUpsertBulk {
 func (u *SubProfileUpsertBulk) ClearExpiresAt() *SubProfileUpsertBulk {
 	return u.Update(func(s *SubProfileUpsert) {
 		s.ClearExpiresAt()
-	})
-}
-
-// SetShareToken sets the "share_token" field.
-func (u *SubProfileUpsertBulk) SetShareToken(v string) *SubProfileUpsertBulk {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.SetShareToken(v)
-	})
-}
-
-// UpdateShareToken sets the "share_token" field to the value that was provided on create.
-func (u *SubProfileUpsertBulk) UpdateShareToken() *SubProfileUpsertBulk {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.UpdateShareToken()
-	})
-}
-
-// SetShareExpiresAt sets the "share_expires_at" field.
-func (u *SubProfileUpsertBulk) SetShareExpiresAt(v time.Time) *SubProfileUpsertBulk {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.SetShareExpiresAt(v)
-	})
-}
-
-// UpdateShareExpiresAt sets the "share_expires_at" field to the value that was provided on create.
-func (u *SubProfileUpsertBulk) UpdateShareExpiresAt() *SubProfileUpsertBulk {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.UpdateShareExpiresAt()
-	})
-}
-
-// ClearShareExpiresAt clears the value of the "share_expires_at" field.
-func (u *SubProfileUpsertBulk) ClearShareExpiresAt() *SubProfileUpsertBulk {
-	return u.Update(func(s *SubProfileUpsert) {
-		s.ClearShareExpiresAt()
 	})
 }
 

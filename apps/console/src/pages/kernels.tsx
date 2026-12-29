@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { liveRefetch, useLiveRefetch, useQuery } from "../lib/query";
 import { Link, useSearchParams } from "react-router-dom";
-import { ActionGroup, Badge, Button, Card, CheckboxField, CodeBlock, Collapsible, DotMatrix, Field, FormGrid, Input, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, PageState, Progress, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, SkeletonList, StatusLamp, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
+import { ActionGroup, Badge, Button, Card, CheckboxField, Collapsible, DotMatrix, Field, FormGrid, Input, InsightBanner, Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, InsetRow, InsetRows, Notice, PageHeader, PageState, Progress, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, SkeletonList, StatusLamp, Table, VersionCell, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, useConfirm } from "@weir/ui";
 import { Download, Pause, Play, Square, Star, Trash2 } from "lucide-react";
 import { api, isConflict } from "../api";
 import { useRowAction } from "../lib/action";
@@ -12,30 +12,13 @@ import { ConflictNotice, State } from "../components/feedback";
 import type { Gate, RolloutKernelView, RolloutState } from "../lib/core";
 import { JobLine, latestJob, useJobs, useStartedJob, type Job } from "../components/job";
 import { DriversPanel } from "../components/drivers";
+import type { KernelInfo } from "../components/kernel-diagnostics";
 import { date } from "../lib/models";
 import { ObjectLink, dataObject } from "../components/object-link";
 import { useConsoleContext } from "../lib/console-context";
 import { formatHost, usePrivacy } from "../lib/privacy";
 import { gateConnectionBadgeMeta, isGateOnline, kernelDownloadProgress, kernelUpgradeImpact } from "../lib/lines-view";
 
-interface KernelVersion {
-  version: string;
-  arches: Record<string, boolean>;
-  center_binaries?: Record<string, boolean>;
-  default: boolean;
-  pinned_by: string[] | null;
-  running_on: string[] | null;
-  pinned_refs?: { id: number; name: string }[];
-  running_refs?: { id: number; name: string }[];
-  driver?: string;
-  driver_error?: string;
-}
-export interface KernelInfo {
-  default: string;
-  arches: string[];
-  versions: KernelVersion[];
-  center_running?: string | null;
-}
 interface Recommended {
   recommended: { version: string; reason: string; latest: string };
   current: string;
@@ -991,16 +974,5 @@ function ReleasesDialog({ kernel, info, jobs, close, fetched, onSetDefault }: { 
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-// KernelDiagnostics 显示 VPS 上某个内核的运行状态、日志分类计数与最近日志（IP 已遮盖）。
-export function KernelDiagnostics({ result }: { result: { running?: boolean; version?: string; counts?: Record<string, number>; tail?: string[]; truncated?: boolean } }) {
-  return (
-    <div className="stack">
-      <small>{result.running ? "运行中" : "未运行"}{result.version ? ` · ${result.version}` : ""}{result.counts ? " · " + Object.entries(result.counts).map(([k, v]) => `${k} ${v}`).join("，") : ""}</small>
-      <CodeBlock className="block max-h-64 overflow-auto whitespace-pre text-meta">{(result.tail ?? []).join("\n") || "（没有日志）"}</CodeBlock>
-      {result.truncated && <small className="text-[var(--weir-ink-3)]">只显示最近 50 行。</small>}
-    </div>
   );
 }

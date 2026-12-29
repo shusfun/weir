@@ -7,9 +7,10 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqljson"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,8 +25,8 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-// 公开页面：匿名可访问的介绍页（/p/<slug>），可展示已分享的订阅组卡片与留言板。
-// 匿名接口只投影白名单字段；卡片只指向「已分享且未过期」的订阅组，不暴露任何令牌。
+// 公开页面：匿名可访问的介绍页（/p/<slug>），可展示公告、状态看板与留言板。
+// 匿名接口只投影白名单字段。订阅组匿名分享已删除（D3），页面不再承载订阅卡片。
 
 const (
 	kindPage      = "public-page"
@@ -33,14 +34,6 @@ const (
 )
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
-var cardIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
-
-type pageCard struct {
-	ID        string `json:"id"`
-	ProfileID int    `json:"profile_id"`
-	Target    string `json:"target"`
-	Title     string `json:"title"`
-}
 
 type guestbookConfig struct {
 	Enabled        bool `json:"enabled"`
@@ -77,23 +70,31 @@ type publicPageData struct {
 	ShowLogin   bool              `json:"show_login"`
 	Theme       string            `json:"theme"`
 	ShowShare   bool              `json:"show_share"`
-	Cards       []pageCard        `json:"cards"`
 	Guestbook   guestbookConfig   `json:"guestbook"`
 	StatusBoard statusBoardConfig `json:"status_board"`
 }
 
 func decodeStrict(m map[string]any, out any) error {
-	raw, _ := json.Marshal(m)
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	return dec.Decode(out)
 }
 
-func toMap(v any) map[string]any {
-	raw, _ := json.Marshal(v)
+// toMap 将结构体编码为 map[string]any，遇到编解码错误时显式返回。
+func toMap(v any) (map[string]any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
 	var out map[string]any
-	_ = json.Unmarshal(raw, &out)
-	return out
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func validText(v string, max int) bool {
@@ -102,7 +103,6 @@ func validText(v string, max int) bool {
 
 func (s *Server) pageRoutes(ready, admin *gin.RouterGroup) {
 	ready.GET("/pages/:slug", s.publicPage)
-	ready.GET("/pages/:slug/cards/:id", s.pageCard)
 	ready.GET("/pages/:slug/status", s.publicStatus)
 	ready.GET("/pages/:slug/guestbook", s.publicGuestbook)
 	ready.POST("/pages/:slug/guestbook", s.submitGuestbook)
@@ -181,7 +181,6 @@ func (s *Server) savePage(c *gin.Context) {
 			ShowLogin   bool               `json:"show_login"`
 			Theme       string             `json:"theme"`
 			ShowShare   bool               `json:"show_share"`
-			Cards       []pageCard         `json:"cards"`
 			Guestbook   guestbookConfig    `json:"guestbook"`
 			StatusBoard *statusBoardConfig `json:"status_board"`
 		} `json:"data"`
@@ -200,37 +199,12 @@ func (s *Server) savePage(c *gin.Context) {
 		ShowLogin:   req.Data.ShowLogin,
 		Theme:       req.Data.Theme,
 		ShowShare:   req.Data.ShowShare,
-		Cards:       req.Data.Cards,
 	}
-	if !validText(d.Title, 200) || strings.TrimSpace(d.Title) == "" || !validText(d.Description, 4000) || !validText(d.Notice, 2000) || len(d.Cards) > 24 || !catalogChoice(d.Theme, "", "violet", "ocean", "forest") || !validText(d.NoticeTitle, 200) || !catalogChoice(d.NoticeType, "", "info", "success", "warning", "error") {
+	if !validText(d.Title, 200) || strings.TrimSpace(d.Title) == "" || !validText(d.Description, 4000) || !validText(d.Notice, 2000) || !catalogChoice(d.Theme, "", "violet", "ocean", "forest") || !validText(d.NoticeTitle, 200) || !catalogChoice(d.NoticeType, "", "info", "success", "warning", "error") {
 		failure(c, 400, "invalid_page")
 		return
 	}
 	ctx := c.Request.Context()
-	seenCardIDs := map[string]bool{}
-	for i := range d.Cards {
-		card := &d.Cards[i]
-		if _, err := s.Store.Ent.SubProfile.Get(ctx, card.ProfileID); err != nil || !slices.Contains(contracts.SubscriptionFormats, card.Target) || !validText(card.Title, 100) {
-			failure(c, 400, "invalid_page_card")
-			return
-		}
-		card.ID = strings.TrimSpace(card.ID)
-		if card.ID != "" {
-			if !cardIDPattern.MatchString(card.ID) || seenCardIDs[card.ID] {
-				failure(c, 400, "invalid_page_card")
-				return
-			}
-		} else {
-			for {
-				id := randomHex(6)
-				if !seenCardIDs[id] {
-					card.ID = id
-					break
-				}
-			}
-		}
-		seenCardIDs[card.ID] = true
-	}
 	var old *ent.Resource
 	var prev publicPageData
 	isCreate := c.Param("id") == ""
@@ -275,16 +249,21 @@ func (s *Server) savePage(c *gin.Context) {
 		d.StatusBoard.TokenSealed = sealed
 		mintedToken = plain
 	}
+	data, encErr := toMap(d)
+	if encErr != nil {
+		failInternal(c, 500, "save_failed", encErr)
+		return
+	}
 	var saved *ent.Resource
 	var err error
 	if isCreate {
-		saved, err = s.Store.Ent.Resource.Create().SetKind(kindPage).SetKey(req.Slug).SetData(toMap(d)).Save(ctx)
+		saved, err = s.Store.Ent.Resource.Create().SetKind(kindPage).SetKey(req.Slug).SetData(data).Save(ctx)
 		if err != nil {
 			failure(c, 409, "slug_taken")
 			return
 		}
 	} else {
-		if saved, err = old.Update().SetData(toMap(d)).Save(ctx); err != nil {
+		if saved, err = old.Update().SetData(data).Save(ctx); err != nil {
 			failInternal(c, 500, "save_failed", err)
 			return
 		}
@@ -365,7 +344,7 @@ func (s *Server) rotateStatusToken(c *gin.Context) {
 			return nil, errors.New("page_unreadable")
 		}
 		d.StatusBoard.TokenSealed = sealed
-		return toMap(d), nil
+		return toMap(d)
 	})
 	if err != nil {
 		failInternal(c, 503, "save_failed", err)
@@ -410,15 +389,6 @@ func (s *Server) publishedPage(c *gin.Context) (*ent.Resource, publicPageData, b
 	return r, d, true
 }
 
-// sharedProfile 返回仍在分享期内的订阅组（卡片只对这种订阅组生效）。
-func (s *Server) sharedProfile(c *gin.Context, id int) (*ent.SubProfile, bool) {
-	p, err := s.Store.Ent.SubProfile.Get(c.Request.Context(), id)
-	if err != nil || !p.Enabled || p.ShareToken == "" || p.ShareExpiresAt == nil || time.Now().After(*p.ShareExpiresAt) {
-		return nil, false
-	}
-	return p, true
-}
-
 func (s *Server) publicPage(c *gin.Context) {
 	if !s.rate(c, "page", 240) {
 		return
@@ -427,25 +397,10 @@ func (s *Server) publicPage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	cards := []gin.H{}
-	for _, card := range d.Cards {
-		if card.ID == "" {
-			continue
-		}
-		p, ok := s.sharedProfile(c, card.ProfileID)
-		if !ok {
-			continue
-		}
-		title := card.Title
-		if title == "" {
-			title = p.Name
-		}
-		cards = append(cards, gin.H{"id": card.ID, "title": title, "target": card.Target, "expires_at": p.ShareExpiresAt.Unix(), "path": "/api/v1/pages/" + c.Param("slug") + "/cards/" + card.ID})
-	}
 	// 公告版本只随可见内容变化：关闭偏好在内容更新后失效。
 	rev := digest(d.Notice + "\x00" + d.NoticeTitle + "\x00" + d.NoticeType)
 	out := gin.H{"title": d.Title, "description": d.Description, "notice": d.Notice, "notice_title": d.NoticeTitle, "notice_type": d.NoticeType,
-		"notice_dismissible": d.NoticeClose, "notice_revision": rev, "show_login": d.ShowLogin, "theme": d.Theme, "show_share": d.ShowShare, "subscriptions": cards, "cards": []gin.H{}}
+		"notice_dismissible": d.NoticeClose, "notice_revision": rev, "show_login": d.ShowLogin, "theme": d.Theme, "show_share": d.ShowShare}
 	if d.Guestbook.Enabled {
 		out["guestbook"] = gin.H{"enabled": true, "allow_anonymous": d.Guestbook.AllowAnonymous}
 	}
@@ -548,8 +503,10 @@ func (s *Server) publicStatus(c *gin.Context) {
 		}
 		if online && (d.StatusBoard.ShowCPU || d.StatusBoard.ShowMem) {
 			var host contracts.HostSample
-			if data, err := json.Marshal(g.Host); err == nil {
-				_ = json.Unmarshal(data, &host)
+			if data, err := json.Marshal(g.Host); err != nil { // json-err-tolerated: leave optional CPU/mem telemetry unset when host sample cannot decode
+				slog.ErrorContext(ctx, "public status host marshal failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
+			} else if err := json.Unmarshal(data, &host); err != nil { // json-err-tolerated: leave optional CPU/mem telemetry unset when host sample cannot decode
+				slog.ErrorContext(ctx, "public status host decode failed", "gate_id", g.ID, "err", sanitizeReasonError(err))
 			}
 			if snap := snapshotHost(&host, now); snap != nil {
 				if d.StatusBoard.ShowCPU && snap.CPUPercent != nil {
@@ -644,39 +601,6 @@ func (s *Server) publicGateUptime24h(ctx context.Context, gateIDs []int, now tim
 	return out, nil
 }
 
-// pageCard 下载页面上的订阅卡片：每次都重新核对页面启用、卡片存在与订阅组仍在分享期内。
-func (s *Server) pageCard(c *gin.Context) {
-	if !s.rate(c, "page-card", 120) {
-		return
-	}
-	_, d, ok := s.publishedPage(c)
-	if !ok {
-		return
-	}
-	cardID := strings.TrimSpace(c.Param("id"))
-	if !cardIDPattern.MatchString(cardID) {
-		failure(c, 404, "subscription_not_found")
-		return
-	}
-	var matched *pageCard
-	for i := range d.Cards {
-		if d.Cards[i].ID == cardID {
-			matched = &d.Cards[i]
-			break
-		}
-	}
-	if matched == nil {
-		failure(c, 404, "subscription_not_found")
-		return
-	}
-	p, ok := s.sharedProfile(c, matched.ProfileID)
-	if !ok {
-		failure(c, 404, "subscription_not_found")
-		return
-	}
-	s.writeGroup(c, p, matched.Target, false)
-}
-
 // ---- 留言板 ----
 
 type guestbookMessage struct {
@@ -695,9 +619,21 @@ func (m guestbookMessage) visible() bool {
 	return !m.Hidden && (m.Status == "approved" || m.Status == "replied")
 }
 
-func messageRevision(r *ent.Resource) string { return digest(string(mustJSONBytes(r.Data))) }
+func messageRevision(r *ent.Resource) (string, error) {
+	b, err := encodeJSONBytes(r.Data)
+	if err != nil {
+		return "", err
+	}
+	return digest(string(b)), nil
+}
 
-func mustJSONBytes(v any) []byte { b, _ := json.Marshal(v); return b }
+func encodeJSONBytes(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("%w: 编码 JSON 字节失败: %w", errEncodeFailed, err)
+	}
+	return b, nil
+}
 
 // listMessages 分页列出留言；visibleOnly 时只含已审核 / 已回复的。
 func (s *Server) listMessages(c *gin.Context, pageID int, visibleOnly bool, status, search string, config *contracts.PublicGuestbookConfig) {
@@ -752,7 +688,12 @@ func (s *Server) listMessages(c *gin.Context, pageID int, visibleOnly bool, stat
 		if visibleOnly {
 			publicItems = append(publicItems, contracts.GuestbookMessage{Id: r.ID, Nickname: m.Nickname, Content: m.Content, Type: m.Type, Status: m.Status, Reply: m.Reply, ReplyAt: replyAt, CreatedAt: createdAt})
 		} else {
-			adminItems = append(adminItems, contracts.AdminGuestbookMessage{Id: r.ID, Nickname: m.Nickname, Content: m.Content, Type: m.Type, Status: m.Status, Reply: m.Reply, ReplyAt: replyAt, CreatedAt: createdAt, Revision: messageRevision(r), Visible: m.visible()})
+			rev, revErr := messageRevision(r)
+			if revErr != nil {
+				failInternal(c, 500, "encode_failed", revErr)
+				return
+			}
+			adminItems = append(adminItems, contracts.AdminGuestbookMessage{Id: r.ID, Nickname: m.Nickname, Content: m.Content, Type: m.Type, Status: m.Status, Reply: m.Reply, ReplyAt: replyAt, CreatedAt: createdAt, Revision: rev, Visible: m.visible()})
 		}
 	}
 	if visibleOnly {
@@ -832,7 +773,12 @@ func (s *Server) submitGuestbook(c *gin.Context) {
 	if u != nil {
 		m.UserID = u.ID
 	}
-	saved, err := s.Store.Ent.Resource.Create().SetKind(kindGuestbook).SetKey(randomToken(12)).SetOwnerID(r.ID).SetData(toMap(m)).Save(ctx)
+	data, encErr := toMap(m)
+	if encErr != nil {
+		failInternal(c, 500, "guestbook_save_failed", encErr)
+		return
+	}
+	saved, err := s.Store.Ent.Resource.Create().SetKind(kindGuestbook).SetKey(randomToken(12)).SetOwnerID(r.ID).SetData(data).Save(ctx)
 	if err != nil {
 		failInternal(c, 503, "guestbook_save_failed", err)
 		return
@@ -852,7 +798,16 @@ func (s *Server) getGuestbookConfig(c *gin.Context) {
 		failInternal(c, 503, "guestbook_unavailable", err)
 		return
 	}
-	c.JSON(200, gin.H{"config": d.Guestbook, "revision": digest(string(mustJSONBytes(d.Guestbook)))})
+	if err := s.checkFault("guestbookConfigRevision"); err != nil {
+		failInternal(c, 500, "encode_failed", fmt.Errorf("%w: %w", errEncodeFailed, err))
+		return
+	}
+	raw, err := encodeJSONBytes(d.Guestbook)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
+	c.JSON(200, gin.H{"config": d.Guestbook, "revision": digest(string(raw))})
 }
 
 // putGuestbookConfig 修改留言板设置需携带版本号。
@@ -874,22 +829,38 @@ func (s *Server) putGuestbookConfig(c *gin.Context) {
 		if cur == nil || decodeStrict(cur, &d) != nil {
 			return nil, errors.New("page_unreadable")
 		}
-		if digest(string(mustJSONBytes(d.Guestbook))) != req.Revision {
+		if err := s.checkFault("guestbookConfigRevision"); err != nil {
+			return nil, fmt.Errorf("%w: %w", errEncodeFailed, err)
+		}
+		raw, err := encodeJSONBytes(d.Guestbook)
+		if err != nil {
+			return nil, err
+		}
+		if digest(string(raw)) != req.Revision {
 			return nil, errResourceConflict
 		}
 		d.Guestbook = req.Config
-		return toMap(d), nil
+		return toMap(d)
 	})
 	if errors.Is(err, errResourceConflict) {
 		failure(c, 409, "guestbook_changed")
+		return
+	}
+	if errors.Is(err, errEncodeFailed) {
+		failInternal(c, 500, "encode_failed", err)
 		return
 	}
 	if err != nil {
 		failInternal(c, 503, "guestbook_save_failed", err)
 		return
 	}
+	raw, encErr := encodeJSONBytes(req.Config)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
 	s.audit(c, "guestbook.config", "page:"+r.Key, "ok")
-	c.JSON(200, gin.H{"config": req.Config, "revision": digest(string(mustJSONBytes(req.Config)))})
+	c.JSON(200, gin.H{"config": req.Config, "revision": digest(string(raw))})
 }
 
 func (s *Server) adminGuestbook(c *gin.Context) {
@@ -924,7 +895,11 @@ func (s *Server) moderateGuestbook(c *gin.Context) {
 		if err != nil {
 			return errNotFound
 		}
-		if messageRevision(r) != req.Revision {
+		rev, revErr := messageRevision(r)
+		if revErr != nil {
+			return revErr
+		}
+		if rev != req.Revision {
 			return errResourceConflict
 		}
 		var m guestbookMessage
@@ -958,7 +933,11 @@ func (s *Server) moderateGuestbook(c *gin.Context) {
 		default:
 			return errBadRequest
 		}
-		return r.Update().SetData(toMap(m)).Exec(ctx)
+		data, encErr := toMap(m)
+		if encErr != nil {
+			return encErr
+		}
+		return r.Update().SetData(data).Exec(ctx)
 	})
 	switch {
 	case errors.Is(err, errResourceConflict):
@@ -967,6 +946,8 @@ func (s *Server) moderateGuestbook(c *gin.Context) {
 		failure(c, 404, "guestbook_not_found")
 	case errors.Is(err, errBadRequest):
 		failure(c, 400, "invalid_guestbook")
+	case errors.Is(err, errEncodeFailed):
+		failInternal(c, 500, "encode_failed", err)
 	case err != nil:
 		failInternal(c, 503, "guestbook_save_failed", err)
 	default:

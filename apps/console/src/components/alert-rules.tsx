@@ -1,4 +1,4 @@
-// 统一提醒规则矩阵（GET/PUT /admin/settings/alert-rules）：管理 15 类事件的站内铃铛/Telegram 渠道、VPS 流量预警与泄漏阈值、到期与用量阈值及恢复通知。
+// 统一提醒规则矩阵（GET/PUT /admin/settings/alert-rules）：管理各类事件的站内铃铛/Telegram 渠道、VPS 流量预警与泄漏阈值、到期与用量阈值及恢复通知。
 import { Button, Checkbox, Field, Form, FormGrid, Input, Notice, SwitchField, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@weir/ui";
 import { api } from "../api";
 import { useFormAction } from "../lib/action";
@@ -24,6 +24,14 @@ export const alertKinds = [
   "update_failed",
   "security_tighten",
   "traffic_leak",
+  "sub.pull_gap",
+  "sub.protected_direct",
+  "cf.ranges_stale",
+  "cf.edge.gate_resolve",
+  "pool.single_point",
+  "auto_optimize.circuit_open",
+  "auto_optimize.rollback_failed",
+  "auto_optimize.rolled_back",
 ] as const;
 
 export type AlertKind = (typeof alertKinds)[number];
@@ -58,6 +66,14 @@ const alertMeta: Record<AlertKind, { title: string; detail: string }> = {
   update_failed: { title: "更新检查或升级失败", detail: "中心或 VPS 自更新异常" },
   security_tighten: { title: "自动安全收紧", detail: "触发防线收紧或高危事件处置" },
   traffic_leak: { title: "停用/超额后流量泄漏", detail: "凭据撤销生效并过宽限期后仍持续产生流量" },
+  "sub.pull_gap": { title: "订阅推测断档", detail: "订阅链接超过 2 倍刷新间隔未成功拉取" },
+  "sub.protected_direct": { title: "中心域名直连条目", detail: "用户清单里有直连规则指向中心域名，已被系统忽略" },
+  "cf.ranges_stale": { title: "Cloudflare IP 段更新异常", detail: "拉取 Cloudflare IP 段失败，正在沿用上次成功的数据" },
+  "cf.edge.gate_resolve": { title: "VPS 公网域名解析失败", detail: "中心解析不到 VPS 的公网域名，开启 Cloudflare 接入后这些 VPS 的心跳可能被拦" },
+  "pool.single_point": { title: "自动池只剩一台 VPS", detail: "自动选择或 AI 专线的可用 VPS 只剩 1 台，存在单点故障风险" },
+  "auto_optimize.circuit_open": { title: "自优化熔断", detail: "自动执行连续失败或回退失败，熔断器已打开等待人工复位" },
+  "auto_optimize.rollback_failed": { title: "自优化回退失败", detail: "自动优化复测未改善且回退失败，需要人工介入核对" },
+  "auto_optimize.rolled_back": { title: "自优化复测回退", detail: "自动优化复测未改善，已自动回退到原状态" },
 };
 
 const defaultRule: AlertChannelRule = { bell: true, telegram: false, email: false };

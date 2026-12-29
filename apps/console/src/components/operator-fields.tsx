@@ -3,13 +3,7 @@ import { useState } from "react";
 import { SortableList, SearchInput, Button, CheckboxField, Field, Input, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SwitchField, Textarea, ScrollArea } from "@weir/ui";
 import { Plus, Trash2 } from "lucide-react";
 import { regionOptions } from "../lib/region-options";
-
-// 勾选类筛选：启用后只保留 values 中的协议 / 地区
-export type ChoiceParams = { enabled?: boolean; values?: string[] };
-// 正则规则：旧数据可能是纯字符串（只有 pattern）
-export type PatternRule = string | { pattern?: string; flags?: string; replacement?: string };
-export type SortKey = { key: string; order?: "asc" | "desc"; customOrder?: string[] };
-export type SortParams = { nameIgnoreEmoji?: boolean; keys?: SortKey[]; [extra: string]: unknown };
+import type { ChoiceParams, PatternRule, SortKey, SortParams } from "../lib/operator";
 
 export const protocols = [
   ["vless", "VLESS"],

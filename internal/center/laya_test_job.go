@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -40,7 +41,11 @@ func (s *Server) testLayaAsync(c *gin.Context) {
 		s.testLaya(inner)
 		inner.Writer.WriteHeaderNow()
 		var body map[string]any
-		_ = json.Unmarshal(recorder.Body.Bytes(), &body)
+		if rawBody := recorder.Body.Bytes(); len(rawBody) > 0 {
+			if err := json.Unmarshal(rawBody, &body); err != nil { // json-err-tolerated: handler already wrote raw HTTP response; status code is preserved for caller
+				slog.ErrorContext(ctx, "laya test response decode failed", "status", recorder.Code, "err", sanitizeReasonError(err))
+			}
+		}
 		result := map[string]any{"status": recorder.Code, "body": body}
 		if recorder.Code >= 400 {
 			return result, handlerError(recorder.Code, body)

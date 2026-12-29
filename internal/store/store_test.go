@@ -349,3 +349,169 @@ func TestRedisKVTTL(t *testing.T) {
 		})
 	}
 }
+
+func TestRedisKVSetNXUsesSetCommand(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var lastArgs []string
+	var reply string
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if !strings.HasPrefix(line, "*") {
+						_, _ = c.Write([]byte("-ERR expected array\r\n"))
+						return
+					}
+					n, err := strconv.Atoi(strings.TrimSpace(line[1:]))
+					if err != nil || n < 1 {
+						_, _ = c.Write([]byte("-ERR invalid array len\r\n"))
+						return
+					}
+					args := make([]string, n)
+					for i := 0; i < n; i++ {
+						hdr, err := r.ReadString('\n')
+						if err != nil || !strings.HasPrefix(hdr, "$") {
+							return
+						}
+						sz, err := strconv.Atoi(strings.TrimSpace(hdr[1:]))
+						if err != nil || sz < 0 {
+							return
+						}
+						buf := make([]byte, sz+2)
+						if _, err := io.ReadFull(r, buf); err != nil {
+							return
+						}
+						args[i] = string(buf[:sz])
+					}
+					cmd := strings.ToUpper(args[0])
+					switch cmd {
+					case "SETNX":
+						mu.Lock()
+						lastArgs = append([]string(nil), args...)
+						mu.Unlock()
+						_, _ = c.Write([]byte("-NOPERM User weir has no permissions to run the 'setnx' command\r\n"))
+					case "SET":
+						mu.Lock()
+						lastArgs = append([]string(nil), args...)
+						out := reply
+						mu.Unlock()
+						_, _ = c.Write([]byte(out))
+					case "HELLO":
+						_, _ = c.Write([]byte("*0\r\n"))
+					case "QUIT":
+						_, _ = c.Write([]byte("+OK\r\n"))
+						return
+					default:
+						_, _ = c.Write([]byte("+OK\r\n"))
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	client := redis.NewClient(&redis.Options{
+		Addr:            ln.Addr().String(),
+		Protocol:        2,
+		DisableIdentity: true,
+		MaxRetries:      -1,
+	})
+	t.Cleanup(func() { _ = client.Close() })
+
+	kv := newRedisKV(client, redisRootPrefix)
+	ctx := context.Background()
+
+	cases := []struct {
+		name     string
+		ttl      time.Duration
+		resp     string
+		wantOK   bool
+		wantErr  bool
+		wantArgs []string
+	}{
+		{
+			name:     "ttl_zero_created",
+			ttl:      0,
+			resp:     "+OK\r\n",
+			wantOK:   true,
+			wantArgs: []string{"set", redisRootPrefix + "k0", "v0", "nx"},
+		},
+		{
+			name:     "ttl_zero_exists",
+			ttl:      0,
+			resp:     "$-1\r\n",
+			wantOK:   false,
+			wantArgs: []string{"set", redisRootPrefix + "k0", "v0", "nx"},
+		},
+		{
+			name:     "ttl_positive_created",
+			ttl:      30 * time.Second,
+			resp:     "+OK\r\n",
+			wantOK:   true,
+			wantArgs: []string{"set", redisRootPrefix + "k0", "v0", "ex", "30", "nx"},
+		},
+		{
+			name:     "ttl_positive_exists",
+			ttl:      30 * time.Second,
+			resp:     "$-1\r\n",
+			wantOK:   false,
+			wantArgs: []string{"set", redisRootPrefix + "k0", "v0", "ex", "30", "nx"},
+		},
+		{
+			name:    "redis_error",
+			ttl:     0,
+			resp:    "-ERR boom\r\n",
+			wantOK:  false,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			reply = tc.resp
+			lastArgs = nil
+			mu.Unlock()
+
+			ok, err := kv.SetNX(ctx, "k0", "v0", tc.ttl)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("SetNX err = %v, wantErr=%v", err, tc.wantErr)
+			}
+			if ok != tc.wantOK {
+				t.Fatalf("SetNX ok = %v, want %v (err=%v)", ok, tc.wantOK, err)
+			}
+			mu.Lock()
+			got := append([]string(nil), lastArgs...)
+			mu.Unlock()
+			if len(got) == 0 || !strings.EqualFold(got[0], "SET") {
+				t.Fatalf("expected SET command, got args=%v", got)
+			}
+			if len(tc.wantArgs) > 0 {
+				if len(got) != len(tc.wantArgs) {
+					t.Fatalf("args = %v, want %v", got, tc.wantArgs)
+				}
+				for i := range tc.wantArgs {
+					if !strings.EqualFold(got[i], tc.wantArgs[i]) {
+						t.Fatalf("args[%d] = %q, want %q (all=%v)", i, got[i], tc.wantArgs[i], got)
+					}
+				}
+			}
+		})
+	}
+}

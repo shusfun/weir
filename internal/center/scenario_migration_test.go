@@ -98,7 +98,7 @@ func TestScenarioV2Migration(t *testing.T) {
 			},
 		},
 	}
-	adminU.Update().SetProxyPolicy(policyMap(adminPolicy)).ExecX(ctx)
+	adminU.Update().SetProxyPolicy(mustPolicyMap(t, adminPolicy)).ExecX(ctx)
 	tx, err := s.Store.Ent.Tx(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestScenarioV2Migration(t *testing.T) {
 			},
 		},
 	}
-	follower.Update().SetProxyPolicy(policyMap(followerPolicy)).ExecX(ctx)
+	follower.Update().SetProxyPolicy(mustPolicyMap(t, followerPolicy)).ExecX(ctx)
 
 	// ③ 成员跨出口的「AI 极速」→ 不动
 	mixedPolicy := contracts.ProxyPolicy{
@@ -147,7 +147,7 @@ func TestScenarioV2Migration(t *testing.T) {
 			{ID: 30, Name: contracts.LegacyScenarioAIGroupName, Kind: "select", Members: []string{"node:" + itoa(n1.ID), "node:" + itoa(n3.ID)}, IntervalSeconds: 300, ToleranceMS: 50},
 		},
 	}
-	mixedUser.Update().SetProxyPolicy(policyMap(mixedPolicy)).ExecX(ctx)
+	mixedUser.Update().SetProxyPolicy(mustPolicyMap(t, mixedPolicy)).ExecX(ctx)
 
 	// 首次迁移。
 	if err := s.migrateScenarioV2Groups(ctx); err != nil {
@@ -155,7 +155,7 @@ func TestScenarioV2Migration(t *testing.T) {
 	}
 
 	// 验证管理员：高速直连已删且版本关闭，规则改 auto；AI 极速原地升级为 AI 专线 + fallback + Selector，ID 保持 11。
-	gotAdmin := loadPolicy(s.Store.Ent.User.GetX(ctx, adminU.ID))
+	gotAdmin := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, adminU.ID))
 	if len(gotAdmin.Groups) != 1 {
 		t.Fatalf("admin groups = %+v, want 1", gotAdmin.Groups)
 	}
@@ -207,7 +207,7 @@ func TestScenarioV2Migration(t *testing.T) {
 	}
 
 	// 验证跟随者：高速直连及对应 GroupInheritance 已删、规则改 auto；AI 极速升级保留 LocalID=21。
-	gotFollower := loadPolicy(s.Store.Ent.User.GetX(ctx, follower.ID))
+	gotFollower := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, follower.ID))
 	if len(gotFollower.Groups) != 1 {
 		t.Fatalf("follower groups = %+v, want 1", gotFollower.Groups)
 	}
@@ -232,7 +232,7 @@ func TestScenarioV2Migration(t *testing.T) {
 	}
 
 	// 验证跨出口用户：保持原样未修改。
-	gotMixed := loadPolicy(s.Store.Ent.User.GetX(ctx, mixedUser.ID))
+	gotMixed := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, mixedUser.ID))
 	if gotMixed.Revision != 3 || len(gotMixed.Groups) != 1 {
 		t.Fatalf("mixed user unexpectedly changed: %+v", gotMixed)
 	}

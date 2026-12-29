@@ -76,10 +76,15 @@ const healthText: Record<string, string> = { ok: "可用", down: "不可用", un
 const gateText: Record<string, string> = { online: "在线", offline: "离线", unknown: "未知" };
 
 export function formatProxyLineMeta(line: {
+  ref?: string | null;
   gate_name?: string | null;
   health?: string | null;
   gate_status?: string | null;
 }): string {
+  if (line.ref && (line.ref.startsWith("source:") || line.ref.startsWith("manual:"))) {
+    const health = line.health ? healthText[line.health] ?? "未知" : "未知";
+    return `机场节点 · 健康${health} · 速率未知`;
+  }
   const gateName = typeof line.gate_name === "string" ? line.gate_name.trim() : "";
   const health = line.health ? healthText[line.health] ?? "未知" : "未知";
   const status = line.gate_status ? gateText[line.gate_status] : "";
@@ -145,4 +150,9 @@ export function formatPlaceSummary(place?: {
     typeof place.asn === "number" && place.asn > 0 ? `AS${place.asn}` : "",
   ].filter(Boolean);
   return parts.join(" · ");
+}
+
+/** 按管理员 gate_id 或普通用户匿名 entry_group 生成线路分桶键。 */
+export function proxyLineBucketKey(line: { gate_id?: number | null; entry_group?: string | null }): string {
+  return line.gate_id != null ? `gate:${line.gate_id}` : (line.entry_group?.trim() || "default");
 }

@@ -602,7 +602,7 @@ func TestAIUsageTimezoneSplitWebStatusUnknownAndRetentionPrune(t *testing.T) {
 	}
 
 	// 写入超保留期历史日记录并校验 pruneAIUsageDays 清理
-	if err := s.Store.Ent.Resource.Create().SetKind(aiUsageDayKind).SetKey("2020-01-01").SetData(toMap(emptyAIUsageDay("2020-01-01", shTZ))).Exec(ctx); err != nil {
+	if err := s.Store.Ent.Resource.Create().SetKind(aiUsageDayKind).SetKey("2020-01-01").SetData(mustToMap(t, emptyAIUsageDay("2020-01-01", shTZ))).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.pruneAIUsageDays(ctx, time.Now()); err != nil {
@@ -761,7 +761,7 @@ func TestAIUsageStrictUnknownWhenHeadlessUsageMissingRunsPositive(t *testing.T) 
 			Headless: headless,
 			Laya:     aiLayaDayUsage{LocalNoAPICost: true},
 		}
-		if err := s.Store.Ent.Resource.Create().SetKind(aiUsageDayKind).SetKey(day).SetOwnerID(0).SetData(toMap(rec)).Exec(ctx); err != nil {
+		if err := s.Store.Ent.Resource.Create().SetKind(aiUsageDayKind).SetKey(day).SetOwnerID(0).SetData(mustToMap(t, rec)).Exec(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1202,7 +1202,7 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 			DSHStatus:      "queued",
 		}
 		rec.ExternalData.Text = "edge latency improved"
-		row, err := srv.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(rec.ID).SetData(toMap(rec)).Save(ctx)
+		row, err := srv.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(rec.ID).SetData(mustToMap(t, rec)).Save(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2414,7 +2414,7 @@ func TestAIDSHDispatchStatusPreCancelKVFailureVsPostCancel(t *testing.T) {
 			DSHStatus:      "queued",
 		}
 		rec.ExternalData.Text = text
-		row, err := srv.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(rec.ID).SetData(toMap(rec)).Save(ctx)
+		row, err := srv.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(rec.ID).SetData(mustToMap(t, rec)).Save(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,7 +3,7 @@
 // 速率放在不触发全局渲染的 LiveStore 里，面板每秒刷新一次。没有收到的数据显示「未知」，超过 stale_ms 没有新帧时标「数据中断」，不往后推算。
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { shouldTriggerUnknownReload } from "../components/geo-map-model";
+import { shouldTriggerUnknownReload } from "./geo-map-model";
 import type { ExitProbe, PortNeed, Reach } from "./core";
 import { queryClient, useQuery } from "./query";
 import { parseEventJson } from "./sse";

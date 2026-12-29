@@ -179,7 +179,10 @@ func (s Codes) Verify(ctx context.Context, purpose, email, code string) (bool, e
 		return false, err
 	}
 	var r codeRecord
-	if json.Unmarshal([]byte(raw), &r) != nil || len(r.ID) != 32 || len(r.Digest) != 64 || r.MaxAttempts < 1 || r.MaxAttempts > 10 {
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return false, fmt.Errorf("invalid stored email code: %w", err)
+	}
+	if len(r.ID) != 32 || len(r.Digest) != 64 || r.MaxAttempts < 1 || r.MaxAttempts > 10 {
 		return false, nil
 	}
 	remaining := r.ExpiresAt.Sub(s.now())

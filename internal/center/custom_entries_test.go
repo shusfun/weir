@@ -14,7 +14,7 @@ import (
 func TestCustomEntryMigration(t *testing.T) {
 	for _, mode := range []string{"", "bypass", "only"} {
 		raw := map[string]any{"custom": map[string]any{"mode": mode, "source": "a.example\nb.example", "lines": []string{"DOMAIN-SUFFIX,a.example", "DOMAIN-SUFFIX,b.example"}}, "rules": map[string]string{"ai": "auto"}}
-		p := loadPolicy(&ent.User{ProxyPolicy: raw})
+		p := mustLoadPolicy(t, &ent.User{ProxyPolicy: raw})
 		if p.Version != 3 || len(p.Custom.Entries) != 2 {
 			t.Fatal(p)
 		}
@@ -23,7 +23,15 @@ func TestCustomEntryMigration(t *testing.T) {
 				t.Fatal(mode, e)
 			}
 		}
-		if policyFingerprint(loadPolicy(&ent.User{ProxyPolicy: policyMap(p)})) != policyFingerprint(p) {
+		fpRoundtrip, fpErr := policyFingerprint(mustLoadPolicy(t, &ent.User{ProxyPolicy: mustPolicyMap(t, p)}))
+		if fpErr != nil {
+			t.Fatal(fpErr)
+		}
+		fpOrig, fpErr := policyFingerprint(p)
+		if fpErr != nil {
+			t.Fatal(fpErr)
+		}
+		if fpRoundtrip != fpOrig {
 			t.Fatal("迁移不幂等")
 		}
 	}
@@ -31,7 +39,7 @@ func TestCustomEntryMigration(t *testing.T) {
 	if len(r.Rules) != 4 || r.Reduced != 1 || len(r.Unused) != 1 || r.Rules[1].Kind != "domain" {
 		t.Fatalf("ordered parse: %+v", r)
 	}
-	failed := loadPolicy(&ent.User{ProxyPolicy: map[string]any{"custom": map[string]any{"source": "failed.example", "lines": []string{"DOMAIN-SUFFIX,valid.example"}, "check": map[string]any{"status": "failed"}}}})
+	failed := mustLoadPolicy(t, &ent.User{ProxyPolicy: map[string]any{"custom": map[string]any{"source": "failed.example", "lines": []string{"DOMAIN-SUFFIX,valid.example"}, "check": map[string]any{"status": "failed"}}}})
 	if failed.Custom.Pending == nil || failed.Custom.Entries[0].Value != "valid.example" || failed.Custom.Entries[0].Enabled {
 		t.Fatal(failed)
 	}
@@ -39,6 +47,7 @@ func TestCustomEntryMigration(t *testing.T) {
 
 func TestCustomEntriesFlow(t *testing.T) {
 	s, admin, g := setupGate(t)
+	setTestCenterOrigin(t, s, testCenterOrigin)
 	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(g.id), "preset": "vless-reality", "skip_probe": true}, 200)
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "entries@example.test", "password": "Entries2026", "all_nodes": true}, 200)
 	uid := int(u["id"].(float64))
@@ -109,10 +118,10 @@ func TestCustomEntriesFlow(t *testing.T) {
 	}
 	mustJSON(t, owner, "PATCH", rowURL(first), map[string]any{"revision": revision - 1, "enabled": false}, 409)
 	mustJSON(t, owner, "PATCH", rowURL(first), map[string]any{"enabled": false}, 409)
-	mustJSON(t, owner, "PATCH", rowURL(first), map[string]any{"revision": revision, "target": "not-authorized"}, 400)
+	mustJSON(t, owner, "PATCH", rowURL(first), map[string]any{"revision": revision, "target": "not-authorized"}, 422)
 	mustJSON(t, owner, "PATCH", rowURL(first), map[string]any{"revision": revision, "kind": "domain_suffix", "value": "8.8.8.8\nMATCH,DIRECT"}, 400)
 	mustJSON(t, owner, "POST", rowURL(first)+"/test", map[string]any{"revision": revision, "target": "??"}, 400)
-	mustJSON(t, owner, "POST", rowURL(first)+"/test", map[string]any{"revision": revision, "target": "example.com", "entry": map[string]any{"kind": "domain", "value": "example.com", "target": "not-authorized", "enabled": true}}, 400)
+	mustJSON(t, owner, "POST", rowURL(first)+"/test", map[string]any{"revision": revision, "target": "example.com", "entry": map[string]any{"kind": "domain", "value": "example.com", "target": "not-authorized", "enabled": true}}, 422)
 	mustJSON(t, owner, "POST", root+"/test", map[string]any{"revision": revision, "target": "example.com", "entries": make([]contracts.CustomEntry, customMaxRules+1)}, 400)
 	r := mustJSON(t, owner, "POST", rowURL(first)+"/test", map[string]any{"revision": revision, "target": "draft.example", "entry": map[string]any{"kind": "domain", "value": "draft.example", "target": "direct", "enabled": true}}, 200)
 	if r["entry_matches"] != true || r["match"].(map[string]any)["policy"] != "DIRECT" {
@@ -149,15 +158,15 @@ func TestCustomEntriesRejectConcurrentPolicyChange(t *testing.T) {
 		if !changed {
 			changed = true
 			u := s.Store.Ent.User.GetX(ctx, 1)
-			p := loadPolicy(u)
+			p := mustLoadPolicy(t, u)
 			p.HiddenLines = []string{"node:1"}
-			u.Update().SetProxyPolicy(policyMap(p)).ExecX(ctx)
+			u.Update().SetProxyPolicy(mustPolicyMap(t, p)).ExecX(ctx)
 		}
 		return nil, nil
 	}
 	mustJSON(t, admin, "POST", "/api/v1/proxy/custom/append", map[string]any{"revision": 0, "source": "concurrent.example", "target": "direct"}, 409)
 	u := s.Store.Ent.User.GetX(t.Context(), 1)
-	if p := loadPolicy(u); len(p.Custom.Entries) != 0 || len(p.HiddenLines) != 1 {
+	if p := mustLoadPolicy(t, u); len(p.Custom.Entries) != 0 || len(p.HiddenLines) != 1 {
 		t.Fatalf("lost settings: %+v", p)
 	}
 }

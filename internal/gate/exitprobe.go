@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -58,9 +59,12 @@ func (a *Agent) clientProbe(ctx context.Context, p map[string]any) (result map[s
 	}
 	stage = "kernels"
 	var cfg contracts.GateConfig
-	raw, _ := json.Marshal(map[string]any{"kernels": p["kernels"], "drivers": p["drivers"]})
+	raw, err := json.Marshal(map[string]any{"kernels": p["kernels"], "drivers": p["drivers"]})
+	if err != nil {
+		return nil, fmt.Errorf("invalid probe kernels: %w", err)
+	}
 	if err = json.Unmarshal(raw, &cfg); err != nil {
-		return nil, errors.New("invalid probe kernels")
+		return nil, fmt.Errorf("invalid probe kernels: %w", err)
 	}
 	engine := "mihomo"
 	var native *contracts.Outbound
@@ -132,7 +136,10 @@ func (a *Agent) clientProbe(ctx context.Context, p map[string]any) (result map[s
 		if err != nil {
 			return nil, err
 		}
-		cc, _ = json.Marshal(cfgDoc)
+		cc, err = json.Marshal(cfgDoc)
+		if err != nil {
+			return nil, err
+		}
 	}
 	path := filepath.Join(dir, "client.json")
 	if err = os.WriteFile(path, cc, 0600); err != nil {
@@ -195,7 +202,9 @@ func (a *Agent) clientProbe(ctx context.Context, p map[string]any) (result map[s
 		var echo struct {
 			IP string `json:"ip"`
 		}
-		if json.Unmarshal(body, &echo) == nil && net.ParseIP(echo.IP) != nil {
+		if err := json.Unmarshal(body, &echo); err != nil { // json-err-tolerated: optional exit IP echo; probe succeeds with exit_ip unset when body is non-JSON
+			log.Printf("operation=gate.exit_probe.decode_echo outcome=failed reason=%q", err.Error())
+		} else if net.ParseIP(echo.IP) != nil {
 			out["exit_ip"] = echo.IP
 		}
 		if download := str(p, "download"); download != "" {

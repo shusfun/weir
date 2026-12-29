@@ -207,7 +207,10 @@ func shareLink(n *ent.Node, dial subscriptionDial, cred *ent.Credential, name st
 		if n.Security == "tls" {
 			doc["tls"], doc["sni"], doc["alpn"], doc["fp"] = "tls", sni, nodeSetting(st, "tls_alpn"), firstNonEmpty(nodeSetting(st, "tls_fingerprint"), "chrome")
 		}
-		b, _ := json.Marshal(doc)
+		b, err := json.Marshal(doc)
+		if err != nil {
+			return "", fmt.Errorf("编码 VMess 链接失败: %w", err)
+		}
 		return "vmess://" + base64.StdEncoding.EncodeToString(b), nil
 	case "shadowsocks":
 		secret := nodeSetting(st, "ss_password") + ":" + cred.Password
@@ -311,17 +314,21 @@ func (s *Server) linkEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]E
 }
 
 func (s *Server) linkEntriesWithBucket(ctx context.Context, u *ent.User, l *ent.Link) ([]Entry, string, error) {
-	es, bucketID, err := s.selectSubscriptionEntriesWithBucket(ctx, u, l)
+	return s.linkEntriesFor(ctx, subCandidate{User: u}, l)
+}
+
+func (s *Server) linkEntriesFor(ctx context.Context, cand subCandidate, l *ent.Link) ([]Entry, string, error) {
+	es, bucketID, err := s.selectSubscriptionEntriesFor(ctx, cand, l)
 	if err != nil {
 		return nil, "", err
 	}
-	s.nameSubscriptionEntries(ctx, u, es)
-	entries := s.renderSubscriptionEntries(ctx, es)
-	external, err := s.catalogEntries(ctx, u, l)
+	external, err := s.catalogEntriesFor(ctx, cand.User, l, cand.CatalogRefs)
 	if err != nil {
 		return nil, "", err
 	}
-	return append(entries, external...), bucketID, nil
+	es = append(es, external...)
+	s.nameSubscriptionEntries(ctx, cand.User, es)
+	return s.renderSubscriptionEntries(ctx, es), bucketID, nil
 }
 
 func (s *Server) linkByToken(ctx context.Context, token string) (*ent.Link, *ent.User, bool) {
@@ -339,19 +346,22 @@ func (s *Server) linkByToken(ctx context.Context, token string) (*ent.Link, *ent
 	return l, u, true
 }
 
-// disguised：订阅地址打开了伪装页开关。
-func (s *Server) disguised(ctx context.Context) bool {
-	g, err := s.subscriptionSettings(ctx)
-	return err == nil && g.Disguise
-}
-
-// disguisePage 是浏览器访问订阅地址时看到的伪装页：普通的空站点，不出现 Weir、订阅或任何用量信息。
-func disguisePage(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	c.Data(200, "text/html; charset=utf-8", []byte(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Welcome</title>`+
-		`<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.6 system-ui,sans-serif;color:#555;background:#fafafa}</style></head>`+
-		`<body><main><h1 style="font-weight:500;color:#333">It works.</h1><p>This site is under construction.</p></main></body></html>`))
+func (s *Server) rejectIfDisguised(c *gin.Context, html bool) bool {
+	ok, err := s.disguised(c.Request.Context())
+	if err != nil {
+		failInternal(c, 503, "subscription_unavailable", err)
+		return true
+	}
+	if !ok {
+		return false
+	}
+	if !html {
+		failure(c, 404, "subscription_not_found")
+		return true
+	}
+	writeDisguisePage(c.Writer)
 	c.Abort()
+	return true
 }
 
 func wantsBrowserPage(c *gin.Context) bool {
@@ -375,21 +385,24 @@ func (s *Server) serveSub(c *gin.Context) {
 		return
 	}
 	if wantsBrowserPage(c) {
-		if s.disguised(ctx) {
-			disguisePage(c)
-			return
+		if !s.rejectIfDisguised(c, true) {
+			s.spa(c)
 		}
-		s.spa(c)
 		return
 	}
-	delivery := beginSubscriptionDelivery(c, l.ID, loadPolicy(u).Revision, "main")
+	initPol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
+	delivery := beginSubscriptionDelivery(c, l.ID, initPol.Revision, "main")
 	defer delivery.finish()
 	target := c.Query("target")
 	if target == "" {
 		target = subout.TargetForUA(c.GetHeader("User-Agent"))
 	}
 	if state := windowState(u, l, time.Now()); state != "active" {
-		s.recordPull(c, l, target, state)
+		s.recordPull(c, l, target, state, 0)
 		failure(c, 403, "subscription_"+state)
 		return
 	}
@@ -397,20 +410,20 @@ func (s *Server) serveSub(c *gin.Context) {
 	planCtx := withSubscriptionClientIP(ctx, c.ClientIP())
 	entries, bucketID, err := s.linkEntriesWithBucket(planCtx, u, l)
 	if err != nil {
-		s.recordPull(c, l, target, "failed")
+		s.recordPull(c, l, target, "failed", 0)
 		failInternal(c, 503, "subscription_unavailable", err)
 		return
 	}
 	p, err := s.planEntries(planCtx, u, entries, true)
 	if err != nil {
-		s.recordPull(c, l, target, "failed")
+		s.recordPull(c, l, target, "failed", 0)
 		failInternal(c, 503, "subscription_unavailable", err)
 		return
 	}
 	p.BucketID = bucketID
 	delivery.setRevision(p.Policy.Revision)
 	if len(p.Entries) == 0 {
-		s.recordPull(c, l, target, "failed")
+		s.recordPull(c, l, target, "failed", 0)
 		failDetail(c, 422, "subscription_no_nodes", "没有可输出的代理节点", nil)
 		return
 	}
@@ -418,7 +431,11 @@ func (s *Server) serveSub(c *gin.Context) {
 	body, contentType, report, err := s.renderSubscriptionDetailed(c, u, l, p, target)
 	if err != nil {
 		recordSubscriptionCompatibility(withTrace(ctx, c.GetString("trace_id")), report)
-		s.recordPull(c, l, target, "failed")
+		s.recordPull(c, l, target, "failed", 0)
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failDetail(c, 422, "format_conversion_failed", err.Error(), nil)
 		return
 	}
@@ -442,8 +459,22 @@ func (s *Server) serveSub(c *gin.Context) {
 		return
 	}
 	brand.forSubscription(l.Name).headers(c, s.siteOrigin(c)+"/sub/"+l.Token)
+	etag := `"` + subContentDigest(target, body) + `"`
+	c.Header("ETag", etag)
+	if target == "weir" {
+		c.Header("X-Weir-Generated-At", time.Now().UTC().Format(time.RFC3339))
+	}
 	_ = l.Update().SetLastUsedAt(time.Now()).Exec(ctx)
-	s.recordPull(c, l, target, "ok")
+	// 304 也是一次成功拉取：客户端已拿到 Profile-Update-Interval，断档判定沿用同一间隔。
+	s.recordPull(c, l, target, "ok", max(1, (p.Policy.Auto.RefreshMinutes+59)/60)*3600)
+	if snapErr := s.captureSubSnapshot(withTrace(ctx, c.GetString("trace_id")), u, p); snapErr != nil {
+		slog.WarnContext(ctx, "capture subscription snapshot failed", "trace", c.GetString("trace_id"), "user_id", u.ID, "err", redact(snapErr.Error()))
+	}
+	if matchETagHeader(c.GetHeader("If-None-Match"), etag) {
+		delivery.members, delivery.stage = report.IncludedNodes, "delivered"
+		c.Status(304)
+		return
+	}
 	s.recordSubCheck(withTrace(ctx, c.GetString("trace_id")), "link-"+itoa(l.ID), firstNonEmpty(l.Name, "订阅")+" · "+u.Email, target, body)
 	var offers []edgeOfferKey
 	for _, e := range p.Entries {
@@ -471,7 +502,12 @@ func (s *Server) serveGroupNodes(c *gin.Context) {
 		failure(c, 404, "subscription_not_found")
 		return
 	}
-	delivery := beginSubscriptionDelivery(c, l.ID, loadPolicy(u).Revision, "unknown")
+	initPol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
+	delivery := beginSubscriptionDelivery(c, l.ID, initPol.Revision, "unknown")
 	defer delivery.finish()
 	if state := windowState(u, l, time.Now()); state != "active" {
 		failure(c, 403, "subscription_"+state)
@@ -493,7 +529,7 @@ func (s *Server) serveGroupNodes(c *gin.Context) {
 	p.BucketID = bucketID
 	delivery.setRevision(p.Policy.Revision)
 	plan, items := s.subPlan(ctx, p)
-	found := key == subout.AutoProvider || key == subout.SingleProvider
+	found := key == subout.AutoProvider || key == subout.SingleProvider || key == subout.AirportAutoProvider
 	for _, g := range plan.Groups {
 		found = found || key == "group-"+itoa(g.ID)
 	}
@@ -565,27 +601,39 @@ func matchETagHeader(header, etag string) bool {
 	return false
 }
 
+// centerProbeURL 返回中心自身的健康检查地址（保留非默认端口）：优先用 centerOrigin，未设置时退回 siteOrigin。
+func (s *Server) centerProbeURL(ctx context.Context, siteOrigin string) (string, error) {
+	orig, err := s.centerOriginChecked(ctx)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(orig) == "" {
+		orig = siteOrigin
+	}
+	orig = strings.TrimRight(strings.TrimSpace(orig), "/")
+	if orig == "" {
+		return "", nil
+	}
+	return orig + "/healthz", nil
+}
+
 // weirSubscription 是 target=weir 的内容：节点仍是节点链接，带名次、状况与分组、规则。
-func (s *Server) weirSubscription(ctx context.Context, u *ent.User, l *ent.Link, p planned) contracts.WeirSubscription {
+func (s *Server) weirSubscription(ctx context.Context, u *ent.User, l *ent.Link, p planned, protected []subout.ProtectedHost, centerProbeURL string) contracts.WeirSubscription {
 	plan, items := s.subPlan(ctx, p)
+	plan.ProtectedHosts = protected
+	plan.CenterProbeURL = centerProbeURL
 	start, end := linkWindow(u, l)
-	out := contracts.WeirSubscription{Version: contracts.WeirSubscriptionVersion, Name: firstNonEmpty(l.Name, "订阅"), Generated: time.Now().UTC(),
+	out := contracts.WeirSubscription{Version: contracts.WeirSubscriptionVersion, Name: firstNonEmpty(l.Name, "订阅"),
 		Usage: contracts.WeirUsage{Used: u.Used, Quota: u.Quota, Unlimited: u.Unlimited}, Window: contracts.WeirWindow{StartsAt: start, EndsAt: end},
 		Refresh: p.Policy.Auto.RefreshMinutes, Auto: p.Policy.Auto, Types: map[string]string{}}
-	used := map[string]bool{subout.GroupProxy: true, subout.GroupAuto: true, "DIRECT": true, "REJECT": true}
-	for _, g := range plan.Groups {
-		used[subout.CleanLabel(g.Name)] = true
-	}
+	used := subout.ReservedGroupSet(plan.Groups)
 	for _, e := range p.Entries {
 		out.Types[e.Type] = e.Type
 	}
 	names := make([]string, len(items))
 	for i, e := range p.Entries {
-		name := e.Name
-		for n := 2; used[name]; n++ {
-			name = fmt.Sprintf("%s (%d)", e.Name, n)
-		}
-		used[name], names[i] = true, name
+		name := subout.UniqueName(e.Name, used)
+		names[i] = name
 		r := p.Ranked[i]
 		health := map[string]string{"ok": "ok", "down": "degraded"}[r.Health.Status]
 		node := contracts.WeirNode{Ref: e.Ref, Name: name, Type: e.Type, URI: e.URI, Rank: r.Rank, Health: firstNonEmpty(health, "unknown"), Auto: r.Auto, UDP: e.UDP}
@@ -606,8 +654,7 @@ func (s *Server) subInfo(c *gin.Context) {
 		failure(c, 503, "setup_required")
 		return
 	}
-	if s.disguised(ctx) {
-		failure(c, 404, "subscription_not_found")
+	if s.rejectIfDisguised(c, false) {
 		return
 	}
 	l, u, ok := s.linkByToken(ctx, c.Param("token"))
@@ -635,14 +682,31 @@ func (s *Server) subInfo(c *gin.Context) {
 	}
 	compatibility := s.subscriptionCompatibility(c, u, l, p)
 	plan, _ := s.subPlan(ctx, p)
-	bypassDomains, bypassCIDRs, clashOverrideScript := subout.ClashBypassOverrideScript(plan)
+	siteOrig := s.siteOrigin(c)
+	protected, err := s.protectedHosts(ctx, siteOrig)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	probeURL, err := s.centerProbeURL(ctx, siteOrig)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	plan.ProtectedHosts = protected
+	plan.CenterProbeURL = probeURL
+	bypassDomains, bypassCIDRs, clashOverrideScript, err := subout.ClashBypassOverrideScript(plan)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	start, end := linkWindow(u, l)
 	brand, err := s.readBrand(ctx)
 	if err != nil {
 		failInternal(c, 503, "settings_unavailable", err)
 		return
 	}
-	page := s.siteOrigin(c) + "/sub/" + l.Token
+	page := siteOrig + "/sub/" + l.Token
 	meta := brand.forSubscription(l.Name)
 	meta.headers(c, page)
 	now := time.Now()
@@ -662,7 +726,10 @@ func (s *Server) subInfo(c *gin.Context) {
 }
 
 func (s *Server) renderSubscriptionDetailed(c *gin.Context, u *ent.User, l *ent.Link, p planned, target string) ([]byte, string, subout.CompatibilityReport, error) {
-	ctx := c.Request.Context()
+	return s.renderSubscriptionWithParams(c.Request.Context(), s.siteOrigin(c), c.GetHeader("User-Agent"), u, l, p, target)
+}
+
+func (s *Server) renderSubscriptionWithParams(ctx context.Context, origin, clientUA string, u *ent.User, l *ent.Link, p planned, target string) ([]byte, string, subout.CompatibilityReport, error) {
 	var err error
 	var body []byte
 	contentType := "application/json"
@@ -673,7 +740,15 @@ func (s *Server) renderSubscriptionDetailed(c *gin.Context, u *ent.User, l *ent.
 			return nil, contentType, report, brandErr
 		}
 		meta := brand.forSubscription(l.Name)
-		doc := s.weirSubscription(ctx, u, l, p)
+		hosts, hostErr := s.protectedHosts(ctx, origin)
+		if hostErr != nil {
+			return nil, contentType, report, protectedHostsErr(hostErr)
+		}
+		probeURL, probeErr := s.centerProbeURL(ctx, origin)
+		if probeErr != nil {
+			return nil, contentType, report, protectedHostsErr(probeErr)
+		}
+		doc := s.weirSubscription(ctx, u, l, p, hosts, probeURL)
 		doc.Name = meta.ImportName
 		body, err = json.Marshal(struct {
 			contracts.WeirSubscription
@@ -682,8 +757,17 @@ func (s *Server) renderSubscriptionDetailed(c *gin.Context, u *ent.User, l *ent.
 		report.IncludedNodes = len(p.Entries)
 	} else {
 		plan, items := s.subPlan(ctx, p)
-		plan.ClientUA = c.GetHeader("User-Agent")
-		origin := s.siteOrigin(c)
+		plan.ClientUA = clientUA
+		hosts, hostErr := s.protectedHosts(ctx, origin)
+		if hostErr != nil {
+			return nil, contentType, report, protectedHostsErr(hostErr)
+		}
+		probeURL, probeErr := s.centerProbeURL(ctx, origin)
+		if probeErr != nil {
+			return nil, contentType, report, protectedHostsErr(probeErr)
+		}
+		plan.ProtectedHosts = hosts
+		plan.CenterProbeURL = probeURL
 		plan.RuleSetURL = func(key, format string) string {
 			return origin + "/sub/" + l.Token + "/ruleset/" + url.PathEscape(key) + "?format=" + url.QueryEscape(format)
 		}
@@ -703,6 +787,9 @@ func (s *Server) renderSubscriptionDetailed(c *gin.Context, u *ent.User, l *ent.
 			links := append(subscriptionInfoLinks(u, l), string(decoded))
 			body = []byte(base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n"))))
 		}
+	}
+	if len(p.snapshotWarnings) > 0 {
+		report.Warnings = append(report.Warnings, p.snapshotWarnings...)
 	}
 	return body, contentType, report, err
 }
@@ -767,6 +854,10 @@ func (s *Server) previewSubscription(c *gin.Context) {
 	}
 	body, contentType, report, err := s.renderSubscriptionDetailed(c, u, l, p, target)
 	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failure(c, 422, "format_conversion_failed")
 		return
 	}

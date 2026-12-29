@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"math/big"
 	"path/filepath"
@@ -199,10 +200,14 @@ func (s *Server) saveAICostPolicy(ctx context.Context, p aiCostPolicy) error {
 	if err != nil {
 		return err
 	}
+	normMap, encErr := toMap(norm)
+	if encErr != nil {
+		return encErr
+	}
 	return s.Store.Lock.Do(ctx, aiCostGateLockKey, func(ctx context.Context) error {
 		return s.Store.Ent.Setting.Create().
 			SetKey(aiCostPolicyKey).
-			SetValue(toMap(norm)).
+			SetValue(normMap).
 			OnConflictColumns(setting.FieldKey).
 			UpdateNewValues().
 			Exec(ctx)
@@ -245,7 +250,11 @@ func (s *Server) putAICostPolicy(c *gin.Context) {
 			return err
 		}
 		defer tx.Rollback()
-		if err := tx.Setting.Create().SetKey(aiCostPolicyKey).SetValue(toMap(norm)).
+		normMap, encErr := toMap(norm)
+		if encErr != nil {
+			return encErr
+		}
+		if err := tx.Setting.Create().SetKey(aiCostPolicyKey).SetValue(normMap).
 			OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
@@ -455,7 +464,10 @@ func saveAIUsageDayTx(ctx context.Context, tx *ent.Tx, dayKey string, rec aiUsag
 	if rec.Headless.ByModel == nil {
 		rec.Headless.ByModel = map[string]dsh.ModelTokenCounters{}
 	}
-	data := toMap(rec)
+	data, encErr := toMap(rec)
+	if encErr != nil {
+		return encErr
+	}
 	if exists {
 		_, err := tx.Resource.Update().Where(resource.KindEQ(aiUsageDayKind), resource.KeyEQ(dayKey)).SetData(data).Save(ctx)
 		return err
@@ -631,11 +643,16 @@ func (s *Server) checkAndReserveAIRun(ctx context.Context, automatic bool, profi
 	var releaseOnce sync.Once
 	return func() {
 		releaseOnce.Do(func() {
+			st, ready := s.storeSnapshot()
+			if !ready || st == nil || st.Lock == nil || st.Ent == nil {
+				slog.WarnContext(ctx, "ai budget release skipped: store closed", "day", targetDay, "err", sanitizeReasonError(errStoreClosed))
+				return
+			}
 			relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			_ = s.Store.Lock.Do(relCtx, aiCostGateLockKey, func(ctx context.Context) error {
+			if err := st.Lock.Do(relCtx, aiCostGateLockKey, func(ctx context.Context) error {
 				if err := func() error {
-					tx, err := s.Store.Ent.Tx(ctx)
+					tx, err := st.Ent.Tx(ctx)
 					if err != nil {
 						return err
 					}
@@ -663,13 +680,15 @@ func (s *Server) checkAndReserveAIRun(ctx context.Context, automatic bool, profi
 				}(); err != nil {
 					return err
 				}
-				if cooldownToken != "" {
-					if cur, ok, err := s.Store.KV.Get(ctx, aiAutoCooldownKey); err == nil && ok && cur == cooldownToken {
-						_ = s.Store.KV.Del(ctx, aiAutoCooldownKey)
+				if cooldownToken != "" && st.KV != nil {
+					if cur, ok, err := st.KV.Get(ctx, aiAutoCooldownKey); err == nil && ok && cur == cooldownToken {
+						_ = st.KV.Del(ctx, aiAutoCooldownKey)
 					}
 				}
 				return nil
-			})
+			}); err != nil {
+				slog.WarnContext(relCtx, "ai budget release failed", "day", targetDay, "err", sanitizeReasonError(err))
+			}
 		})
 	}, targetDay, nil
 }
@@ -684,10 +703,14 @@ func (s *Server) recordDSHRunUsage(ctx context.Context, dayKey string, res dsh.R
 	if dayKey == "" {
 		dayKey = time.Now().In(loc).Format(time.DateOnly)
 	}
+	st, ready := s.storeSnapshot()
+	if !ready || st.Lock == nil || st.Ent == nil {
+		return
+	}
 	recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_ = s.Store.Lock.Do(recCtx, aiCostGateLockKey, func(ctx context.Context) error {
-		tx, err := s.Store.Ent.Tx(ctx)
+	_ = st.Lock.Do(recCtx, aiCostGateLockKey, func(ctx context.Context) error {
+		tx, err := st.Ent.Tx(ctx)
 		if err != nil {
 			return err
 		}
@@ -717,7 +740,9 @@ func (s *Server) recordDSHRunUsage(ctx context.Context, dayKey string, res dsh.R
 			if err := tx.Commit(); err != nil {
 				return err
 			}
-			_ = s.Store.KV.Del(ctx, aiUsageMissingStreakKey)
+			if st.KV != nil {
+				_ = st.KV.Del(ctx, aiUsageMissingStreakKey)
+			}
 			return nil
 		}
 		rec.Headless.UsageMissingRuns++
@@ -727,7 +752,9 @@ func (s *Server) recordDSHRunUsage(ctx context.Context, dayKey string, res dsh.R
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		_, _ = s.Store.KV.Incr(ctx, aiUsageMissingStreakKey, 7*24*time.Hour)
+		if st.KV != nil {
+			_, _ = st.KV.Incr(ctx, aiUsageMissingStreakKey, 7*24*time.Hour)
+		}
 		return nil
 	})
 }

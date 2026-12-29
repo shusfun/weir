@@ -1,17 +1,15 @@
 package gate
 
 import (
-	"bytes"
 	"context"
-	"crypto/md5"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -28,21 +26,6 @@ import (
 // 所以只由 root 辅助程序保存与使用（panel.json，0600），Agent 读不到，也从不上报中心。
 // Gate 只调用证书接口，只新增和续签自己申请的证书，不改 1Panel 的网站配置。
 
-// PanelConfig 是保存在 Gate 本机的 1Panel 连接信息。
-type PanelConfig struct {
-	Port   int    `json:"port"`
-	HTTPS  bool   `json:"https"`
-	APIKey string `json:"api_key"`
-}
-
-func (c PanelConfig) base() string {
-	scheme := "http"
-	if c.HTTPS {
-		scheme = "https"
-	}
-	return scheme + "://127.0.0.1:" + strconv.Itoa(c.Port)
-}
-
 // panelDetected 判断这台机器上有没有 1Panel（看程序与服务单元，不看端口）。
 var panelDetected = func() bool {
 	for _, p := range []string{"/usr/local/bin/1panel", "/usr/bin/1panel", "/etc/systemd/system/1panel.service", "/etc/systemd/system/1panel-core.service"} {
@@ -51,71 +34,6 @@ var panelDetected = func() bool {
 		}
 	}
 	return false
-}
-
-type panelClient struct {
-	cfg  PanelConfig
-	http *http.Client
-}
-
-func newPanelClient(cfg PanelConfig) *panelClient {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	// 只连本机回环；1Panel 默认用自签证书提供 HTTPS，回环上不校验证书。
-	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
-	tr.Proxy = nil
-	return &panelClient{cfg: cfg, http: &http.Client{Transport: tr, Timeout: 30 * time.Second}}
-}
-
-// do 按 1Panel API 的签名方式调用：1Panel-Token = md5("1panel" + 密钥 + 时间戳)。
-func (p *panelClient) do(ctx context.Context, method, path string, body, out any) error {
-	var rd io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, p.cfg.base()+path, rd)
-	if err != nil {
-		return err
-	}
-	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	sum := md5.Sum([]byte("1panel" + p.cfg.APIKey + ts))
-	req.Header.Set("1Panel-Token", hex.EncodeToString(sum[:]))
-	req.Header.Set("1Panel-Timestamp", ts)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := p.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("无法连接本机 1Panel：%w", err)
-	}
-	defer resp.Body.Close()
-	var env struct {
-		Code    int             `json:"code"`
-		Message string          `json:"message"`
-		Data    json.RawMessage `json:"data"`
-	}
-	if err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&env); err != nil {
-		return fmt.Errorf("1Panel 返回了无法识别的内容（HTTP %d）", resp.StatusCode)
-	}
-	if resp.StatusCode == 401 || resp.StatusCode == 403 || env.Code == 401 || env.Code == 403 {
-		return errors.New("1Panel 拒绝了 API 密钥：请确认密钥正确，且 API 接口白名单包含 127.0.0.1")
-	}
-	if resp.StatusCode != 200 || env.Code != 200 && env.Code != 0 {
-		return fmt.Errorf("1Panel 返回错误：%s", strings.TrimSpace(env.Message))
-	}
-	if out != nil && len(env.Data) > 0 {
-		return json.Unmarshal(env.Data, out)
-	}
-	return nil
-}
-
-// version 用于测试连接；返回 1Panel 版本号。
-func (p *panelClient) version(ctx context.Context) (string, error) {
-	var v struct {
-		SystemVersion string `json:"systemVersion"`
-	}
-	if err := p.do(ctx, "POST", "/api/v2/settings/search", map[string]any{}, &v); err != nil {
-		return "", err
-	}
-	return v.SystemVersion, nil
 }
 
 type panelSSL struct {
@@ -210,13 +128,23 @@ func (p *panelClient) ensureIPCert(ctx context.Context, ip string) (string, stri
 
 func (h *Helper) panelPath() string { return filepath.Join(filepath.Dir(h.P.Config), "panel.json") }
 
-func (h *Helper) loadPanel() (PanelConfig, bool) {
+func (h *Helper) loadPanel() (PanelConfig, bool, error) {
 	b, err := os.ReadFile(h.panelPath())
-	var c PanelConfig
-	if err != nil || json.Unmarshal(b, &c) != nil || c.APIKey == "" || c.Port <= 0 {
-		return PanelConfig{}, false
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return PanelConfig{}, false, nil
+		}
+		return PanelConfig{}, false, fmt.Errorf("read panel.json: %w", err)
 	}
-	return c, true
+	var c PanelConfig
+	if err = json.Unmarshal(b, &c); err != nil {
+		log.Printf("operation=gate.panel.load_config outcome=failed reason=%q", err.Error())
+		return PanelConfig{}, false, fmt.Errorf("decode panel.json: %w", err)
+	}
+	if c.APIKey == "" || c.Port <= 0 {
+		return PanelConfig{}, false, nil
+	}
+	return c, true, nil
 }
 
 // panelStatus 返回 1Panel 状态；已配置时顺便测一次连接（结果缓存 10 分钟）。
@@ -231,7 +159,11 @@ func (h *Helper) panelStatus(ctx context.Context) contracts.PanelStatus {
 		}
 		return status
 	}
-	cfg, ok := h.loadPanel()
+	cfg, ok, err := h.loadPanel()
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
 	if !ok && st.Detected {
 		if _, err := os.Stat(h.panelPath() + ".disabled"); err == nil {
 			return st
@@ -248,7 +180,11 @@ func (h *Helper) panelStatus(ctx context.Context) contracts.PanelStatus {
 		}
 		st.Error = h.panelError
 		h.panelMu.Unlock()
-		cfg, ok = h.loadPanel()
+		cfg, ok, err = h.loadPanel()
+		if err != nil {
+			st.Error = err.Error()
+			return st
+		}
 	}
 	st.Configured = ok
 	if !ok {
@@ -291,7 +227,11 @@ func (h *Helper) setPanel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 422, ApplyResult{Error: err.Error()})
 		return
 	}
-	b, _ := json.Marshal(cfg)
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		writeJSON(w, 500, ApplyResult{Error: err.Error()})
+		return
+	}
 	path := h.panelPath()
 	if err = os.WriteFile(path+".new", b, 0600); err == nil {
 		err = os.Rename(path+".new", path)
@@ -330,7 +270,11 @@ func (h *Helper) panelCert(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, ApplyResult{Error: "invalid request"})
 		return
 	}
-	cfg, ok := h.loadPanel()
+	cfg, ok, err := h.loadPanel()
+	if err != nil {
+		writeJSON(w, 500, ApplyResult{Error: err.Error()})
+		return
+	}
 	if !ok {
 		writeJSON(w, 409, ApplyResult{Error: "这台 VPS 还没有填写 1Panel API 密钥"})
 		return
@@ -361,7 +305,13 @@ func panelCertOf(certPEM, keyPEM string) contracts.PanelCert {
 // refreshPanelCerts 每 6 小时经 1Panel 重新读取已安装的本机 IP 证书：1Panel 续签后换上新文件。
 // 内核会按文件重新加载证书（Xray 定时重读、sing-box 监视文件），不需要重启。
 func (h *Helper) refreshPanelCerts(ctx context.Context, certs map[int]string) {
-	cfg, ok := h.loadPanel()
+	cfg, ok, err := h.loadPanel()
+	if err != nil {
+		h.panelMu.Lock()
+		h.panelRenewError = err.Error()
+		h.panelMu.Unlock()
+		return
+	}
 	if !ok {
 		return
 	}
@@ -397,7 +347,11 @@ func (h *Helper) panelCertsReport(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Certs map[int]string `json:"certs"` // 证书 ID → IP
 	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		log.Printf("operation=gate.panel.certs_report.decode outcome=failed reason=%q", err.Error())
+		writeJSON(w, 400, ApplyResult{Error: "invalid panel certs report"})
+		return
+	}
 	h.panelMu.Lock()
 	due := time.Since(h.panelRefreshed) > 6*time.Hour
 	if due {

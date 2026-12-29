@@ -132,6 +132,48 @@ func (_c *SubPullCreate) SetNillableStatus(v *string) *SubPullCreate {
 	return _c
 }
 
+// SetExpectedIntervalSec sets the "expected_interval_sec" field.
+func (_c *SubPullCreate) SetExpectedIntervalSec(v int) *SubPullCreate {
+	_c.mutation.SetExpectedIntervalSec(v)
+	return _c
+}
+
+// SetNillableExpectedIntervalSec sets the "expected_interval_sec" field if the given value is not nil.
+func (_c *SubPullCreate) SetNillableExpectedIntervalSec(v *int) *SubPullCreate {
+	if v != nil {
+		_c.SetExpectedIntervalSec(*v)
+	}
+	return _c
+}
+
+// SetPath sets the "path" field.
+func (_c *SubPullCreate) SetPath(v string) *SubPullCreate {
+	_c.mutation.SetPath(v)
+	return _c
+}
+
+// SetNillablePath sets the "path" field if the given value is not nil.
+func (_c *SubPullCreate) SetNillablePath(v *string) *SubPullCreate {
+	if v != nil {
+		_c.SetPath(*v)
+	}
+	return _c
+}
+
+// SetViaGateID sets the "via_gate_id" field.
+func (_c *SubPullCreate) SetViaGateID(v int) *SubPullCreate {
+	_c.mutation.SetViaGateID(v)
+	return _c
+}
+
+// SetNillableViaGateID sets the "via_gate_id" field if the given value is not nil.
+func (_c *SubPullCreate) SetNillableViaGateID(v *int) *SubPullCreate {
+	if v != nil {
+		_c.SetViaGateID(*v)
+	}
+	return _c
+}
+
 // Mutation returns the SubPullMutation object of the builder.
 func (_c *SubPullCreate) Mutation() *SubPullMutation {
 	return _c.mutation
@@ -195,6 +237,14 @@ func (_c *SubPullCreate) defaults() {
 		v := subpull.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.ExpectedIntervalSec(); !ok {
+		v := subpull.DefaultExpectedIntervalSec
+		_c.mutation.SetExpectedIntervalSec(v)
+	}
+	if _, ok := _c.mutation.Path(); !ok {
+		v := subpull.DefaultPath
+		_c.mutation.SetPath(v)
+	}
 }
 
 // check runs all checks and user-defined validators on the builder.
@@ -254,6 +304,17 @@ func (_c *SubPullCreate) check() error {
 	if v, ok := _c.mutation.Status(); ok {
 		if err := subpull.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "SubPull.status": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.ExpectedIntervalSec(); !ok {
+		return &ValidationError{Name: "expected_interval_sec", err: errors.New(`ent: missing required field "SubPull.expected_interval_sec"`)}
+	}
+	if _, ok := _c.mutation.Path(); !ok {
+		return &ValidationError{Name: "path", err: errors.New(`ent: missing required field "SubPull.path"`)}
+	}
+	if v, ok := _c.mutation.Path(); ok {
+		if err := subpull.PathValidator(v); err != nil {
+			return &ValidationError{Name: "path", err: fmt.Errorf(`ent: validator failed for field "SubPull.path": %w`, err)}
 		}
 	}
 	return nil
@@ -318,6 +379,18 @@ func (_c *SubPullCreate) createSpec() (*SubPull, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(subpull.FieldStatus, field.TypeString, value)
 		_node.Status = value
+	}
+	if value, ok := _c.mutation.ExpectedIntervalSec(); ok {
+		_spec.SetField(subpull.FieldExpectedIntervalSec, field.TypeInt, value)
+		_node.ExpectedIntervalSec = value
+	}
+	if value, ok := _c.mutation.Path(); ok {
+		_spec.SetField(subpull.FieldPath, field.TypeString, value)
+		_node.Path = value
+	}
+	if value, ok := _c.mutation.ViaGateID(); ok {
+		_spec.SetField(subpull.FieldViaGateID, field.TypeInt, value)
+		_node.ViaGateID = &value
 	}
 	return _node, _spec
 }
@@ -488,6 +561,60 @@ func (u *SubPullUpsert) SetStatus(v string) *SubPullUpsert {
 // UpdateStatus sets the "status" field to the value that was provided on create.
 func (u *SubPullUpsert) UpdateStatus() *SubPullUpsert {
 	u.SetExcluded(subpull.FieldStatus)
+	return u
+}
+
+// SetExpectedIntervalSec sets the "expected_interval_sec" field.
+func (u *SubPullUpsert) SetExpectedIntervalSec(v int) *SubPullUpsert {
+	u.Set(subpull.FieldExpectedIntervalSec, v)
+	return u
+}
+
+// UpdateExpectedIntervalSec sets the "expected_interval_sec" field to the value that was provided on create.
+func (u *SubPullUpsert) UpdateExpectedIntervalSec() *SubPullUpsert {
+	u.SetExcluded(subpull.FieldExpectedIntervalSec)
+	return u
+}
+
+// AddExpectedIntervalSec adds v to the "expected_interval_sec" field.
+func (u *SubPullUpsert) AddExpectedIntervalSec(v int) *SubPullUpsert {
+	u.Add(subpull.FieldExpectedIntervalSec, v)
+	return u
+}
+
+// SetPath sets the "path" field.
+func (u *SubPullUpsert) SetPath(v string) *SubPullUpsert {
+	u.Set(subpull.FieldPath, v)
+	return u
+}
+
+// UpdatePath sets the "path" field to the value that was provided on create.
+func (u *SubPullUpsert) UpdatePath() *SubPullUpsert {
+	u.SetExcluded(subpull.FieldPath)
+	return u
+}
+
+// SetViaGateID sets the "via_gate_id" field.
+func (u *SubPullUpsert) SetViaGateID(v int) *SubPullUpsert {
+	u.Set(subpull.FieldViaGateID, v)
+	return u
+}
+
+// UpdateViaGateID sets the "via_gate_id" field to the value that was provided on create.
+func (u *SubPullUpsert) UpdateViaGateID() *SubPullUpsert {
+	u.SetExcluded(subpull.FieldViaGateID)
+	return u
+}
+
+// AddViaGateID adds v to the "via_gate_id" field.
+func (u *SubPullUpsert) AddViaGateID(v int) *SubPullUpsert {
+	u.Add(subpull.FieldViaGateID, v)
+	return u
+}
+
+// ClearViaGateID clears the value of the "via_gate_id" field.
+func (u *SubPullUpsert) ClearViaGateID() *SubPullUpsert {
+	u.SetNull(subpull.FieldViaGateID)
 	return u
 }
 
@@ -668,6 +795,69 @@ func (u *SubPullUpsertOne) SetStatus(v string) *SubPullUpsertOne {
 func (u *SubPullUpsertOne) UpdateStatus() *SubPullUpsertOne {
 	return u.Update(func(s *SubPullUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetExpectedIntervalSec sets the "expected_interval_sec" field.
+func (u *SubPullUpsertOne) SetExpectedIntervalSec(v int) *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.SetExpectedIntervalSec(v)
+	})
+}
+
+// AddExpectedIntervalSec adds v to the "expected_interval_sec" field.
+func (u *SubPullUpsertOne) AddExpectedIntervalSec(v int) *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.AddExpectedIntervalSec(v)
+	})
+}
+
+// UpdateExpectedIntervalSec sets the "expected_interval_sec" field to the value that was provided on create.
+func (u *SubPullUpsertOne) UpdateExpectedIntervalSec() *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.UpdateExpectedIntervalSec()
+	})
+}
+
+// SetPath sets the "path" field.
+func (u *SubPullUpsertOne) SetPath(v string) *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.SetPath(v)
+	})
+}
+
+// UpdatePath sets the "path" field to the value that was provided on create.
+func (u *SubPullUpsertOne) UpdatePath() *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.UpdatePath()
+	})
+}
+
+// SetViaGateID sets the "via_gate_id" field.
+func (u *SubPullUpsertOne) SetViaGateID(v int) *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.SetViaGateID(v)
+	})
+}
+
+// AddViaGateID adds v to the "via_gate_id" field.
+func (u *SubPullUpsertOne) AddViaGateID(v int) *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.AddViaGateID(v)
+	})
+}
+
+// UpdateViaGateID sets the "via_gate_id" field to the value that was provided on create.
+func (u *SubPullUpsertOne) UpdateViaGateID() *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.UpdateViaGateID()
+	})
+}
+
+// ClearViaGateID clears the value of the "via_gate_id" field.
+func (u *SubPullUpsertOne) ClearViaGateID() *SubPullUpsertOne {
+	return u.Update(func(s *SubPullUpsert) {
+		s.ClearViaGateID()
 	})
 }
 
@@ -1012,6 +1202,69 @@ func (u *SubPullUpsertBulk) SetStatus(v string) *SubPullUpsertBulk {
 func (u *SubPullUpsertBulk) UpdateStatus() *SubPullUpsertBulk {
 	return u.Update(func(s *SubPullUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetExpectedIntervalSec sets the "expected_interval_sec" field.
+func (u *SubPullUpsertBulk) SetExpectedIntervalSec(v int) *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.SetExpectedIntervalSec(v)
+	})
+}
+
+// AddExpectedIntervalSec adds v to the "expected_interval_sec" field.
+func (u *SubPullUpsertBulk) AddExpectedIntervalSec(v int) *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.AddExpectedIntervalSec(v)
+	})
+}
+
+// UpdateExpectedIntervalSec sets the "expected_interval_sec" field to the value that was provided on create.
+func (u *SubPullUpsertBulk) UpdateExpectedIntervalSec() *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.UpdateExpectedIntervalSec()
+	})
+}
+
+// SetPath sets the "path" field.
+func (u *SubPullUpsertBulk) SetPath(v string) *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.SetPath(v)
+	})
+}
+
+// UpdatePath sets the "path" field to the value that was provided on create.
+func (u *SubPullUpsertBulk) UpdatePath() *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.UpdatePath()
+	})
+}
+
+// SetViaGateID sets the "via_gate_id" field.
+func (u *SubPullUpsertBulk) SetViaGateID(v int) *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.SetViaGateID(v)
+	})
+}
+
+// AddViaGateID adds v to the "via_gate_id" field.
+func (u *SubPullUpsertBulk) AddViaGateID(v int) *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.AddViaGateID(v)
+	})
+}
+
+// UpdateViaGateID sets the "via_gate_id" field to the value that was provided on create.
+func (u *SubPullUpsertBulk) UpdateViaGateID() *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.UpdateViaGateID()
+	})
+}
+
+// ClearViaGateID clears the value of the "via_gate_id" field.
+func (u *SubPullUpsertBulk) ClearViaGateID() *SubPullUpsertBulk {
+	return u.Update(func(s *SubPullUpsert) {
+		s.ClearViaGateID()
 	})
 }
 

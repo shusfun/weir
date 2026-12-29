@@ -2,6 +2,7 @@
 // 经 summarizeConsoleAttention 产出唯一「待处理」计数与标题口径，不额外发起重复请求。
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { AdminNoticesResponse } from "./core";
+import { AI_DRAFTS_QUERY_KEY, type DraftsQueryResult } from "./drafts";
 import { summarizeConsoleAttention, type ConsoleAttentionInput, type ConsoleAttentionSummary } from "./overview-todo";
 import { queryClient } from "./query";
 
@@ -55,8 +56,9 @@ function readQueryCaches() {
     ? noticesData.notices.some((n) => n.level === "warn")
     : false;
 
-  const draftsData = queryClient.getQueryData<readonly unknown[]>(["ai-drafts"]);
-  const nextDrafts = Array.isArray(draftsData) ? draftsData.length : null;
+  // 铃铛与全局提醒只计入需要确认的草稿，不计入不可读条数（不可读草稿由对应页面警告提示）。
+  const draftsData = queryClient.getQueryData<DraftsQueryResult>(AI_DRAFTS_QUERY_KEY);
+  const nextDrafts = Array.isArray(draftsData?.drafts) ? draftsData.drafts.length : null;
 
   let changed = false;
   if (nextNoticesCount !== noticesCache.count || nextNoticesWarn !== noticesCache.warn) {

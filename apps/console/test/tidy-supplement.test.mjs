@@ -31,7 +31,7 @@ test("补充3：/proxy 订阅预览复用 SUBSCRIPTION_TARGETS 且与后端 Subs
   const frontendFormats = SUBSCRIPTION_TARGETS.map(([key]) => key).sort();
   assert.deepEqual(frontendFormats, backendFormats, "SUBSCRIPTION_TARGETS 必须与后端 SubscriptionFormats 完全一致");
 
-  const proxySrc = fs.readFileSync(path.join(consoleRoot, "src/pages/proxy.tsx"), "utf8");
+  const proxySrc = fs.readFileSync(path.join(consoleRoot, "src/components/proxy-preview.tsx"), "utf8");
   assert.equal(
     proxySrc.includes("options={SUBSCRIPTION_TARGETS}"),
     true,

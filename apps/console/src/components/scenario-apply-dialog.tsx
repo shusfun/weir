@@ -26,7 +26,6 @@ import {
   useToast,
 } from "@weir/ui";
 import { api } from "../api";
-import { useFormAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
 import { discardChangesConfirm, useUnsavedChanges } from "../lib/dirty";
 import {
@@ -39,6 +38,7 @@ import {
   type ScenarioDraft,
   type ScenarioRecommendedPlan,
 } from "../lib/scenario";
+import { useDryRunConfirm } from "./sub-impact";
 
 function toggleId(ids: number[], id: number): number[] {
   return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
@@ -80,6 +80,9 @@ export function ScenarioApplyDialog({
   const initialKey = useMemo(() => JSON.stringify(initialDraft), [initialDraft]);
   const [draft, setDraft] = useState<ScenarioDraft>(initialDraft);
   const [submittedInvalid, setSubmittedInvalid] = useState(false);
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [saveError, setSaveError] = useState("");
+  const dryRun = useDryRunConfirm();
 
   const dirty = JSON.stringify(draft) !== initialKey;
   const markSaved = useUnsavedChanges(dirty);
@@ -101,9 +104,28 @@ export function ScenarioApplyDialog({
       ? "不指定（直接出站）"
       : selectedExitAsset?.name || plan?.ai_exit_name || `落地代理 #${draft.aiExitId}（不在当前推荐列表）`;
 
-  const save = useFormAction<ScenarioApplyResponse>(
-    () => api(scenarioApplyUrl(uid), "POST", built.payload) as Promise<ScenarioApplyResponse>,
-    {
+  const applyUrl = scenarioApplyUrl(uid);
+  const submitWithPreview = () => {
+    setServerErrors({});
+    setSaveError("");
+    void dryRun.runPreview({
+      path: applyUrl,
+      method: "POST",
+      body: built.payload,
+      title: "确认应用推荐场景？",
+      description: `目标对象：${scopeLabel}。请核对对订阅与内核的影响后再确认应用。`,
+      confirmText: "确认配置",
+      busyText: "正在配置…",
+      admin: true,
+      fieldErrorCodes: ["protected_host_direct", "invalid_domain"],
+      onFieldError: (error) => {
+        setServerErrors({ direct_domains: error.message });
+        domainFieldRef.current?.querySelector<HTMLElement>("textarea")?.focus();
+      },
+      onPreviewAbort: (error) => {
+        setSaveError(error instanceof Error ? error.message : String(error));
+      },
+      commit: async () => (await api(applyUrl, "POST", built.payload)) as ScenarioApplyResponse,
       onSuccess: async (res) => {
         markSaved();
         const changes = Array.isArray(res?.applied_changes) ? res.applied_changes : [];
@@ -117,11 +139,12 @@ export function ScenarioApplyDialog({
         ]);
         applied(changes);
       },
-    },
-  );
+    });
+  };
+  const saveBusy = dryRun.busy;
 
   const requestClose = async () => {
-    if (save.busy) return;
+    if (saveBusy) return;
     if (!dirty || (await confirm(discardChangesConfirm("场景编排修改尚未提交，关闭后会丢失微调内容。")))) {
       markSaved();
       close();
@@ -148,7 +171,7 @@ export function ScenarioApplyDialog({
   const summaryLines = plan?.summary_lines ?? [];
   const changesPreview = plan?.changes_preview ?? [];
 
-  return (
+  return <>
     <Dialog
       open
       onOpenChange={(open, details) => {
@@ -164,15 +187,15 @@ export function ScenarioApplyDialog({
           目标对象：{scopeLabel}。提交前可按需微调出口、入口节点与直连绕过域名。
         </DialogDescription>
         <Form
-          busy={save.busy}
-          errors={domainError ? { direct_domains: domainError } : undefined}
+          busy={saveBusy}
+          errors={{ ...serverErrors, ...(domainError ? { direct_domains: domainError } : {}) }}
           onSubmit={() => {
             if (built.invalid.length > 0) {
               setSubmittedInvalid(true);
               domainFieldRef.current?.querySelector<HTMLElement>("textarea")?.focus();
               return;
             }
-            void save.submit();
+            submitWithPreview();
           }}
         >
           <InsetGroup
@@ -189,7 +212,7 @@ export function ScenarioApplyDialog({
                       aiExitId: value === "none" ? null : Number(value),
                     }));
                   }}
-                  disabled={save.busy}
+                  disabled={saveBusy}
                 >
                   <SelectTrigger aria-label="AI 固定落地" className="w-full">
                     <SelectValue>{selectedExitLabel}</SelectValue>
@@ -224,7 +247,7 @@ export function ScenarioApplyDialog({
                             key={`ai-gate-${gate.id}`}
                             selected={selected}
                             aria-pressed={selected}
-                            disabled={save.busy}
+                            disabled={saveBusy}
                             onClick={() =>
                               setDraft((prev) => ({
                                 ...prev,
@@ -242,7 +265,7 @@ export function ScenarioApplyDialog({
                           key={`ai-gate-extra-${id}`}
                           selected
                           aria-pressed
-                          disabled={save.busy}
+                          disabled={saveBusy}
                           onClick={() =>
                             setDraft((prev) => ({
                               ...prev,
@@ -278,7 +301,7 @@ export function ScenarioApplyDialog({
                         key={`daily-gate-${gate.id}`}
                         selected={selected}
                         aria-pressed={selected}
-                        disabled={save.busy}
+                        disabled={saveBusy}
                         onClick={() =>
                           setDraft((prev) => ({
                             ...prev,
@@ -296,7 +319,7 @@ export function ScenarioApplyDialog({
                       key={`daily-gate-extra-${id}`}
                       selected
                       aria-pressed
-                      disabled={save.busy}
+                      disabled={saveBusy}
                       onClick={() =>
                         setDraft((prev) => ({
                           ...prev,
@@ -329,7 +352,7 @@ export function ScenarioApplyDialog({
                 rows={4}
                 className="resize-none"
                 placeholder="app.example.com"
-                disabled={save.busy}
+                disabled={saveBusy}
                 aria-invalid={domainError ? true : undefined}
                 value={draft.directDomainsText}
                 onChange={(e) => {
@@ -345,7 +368,7 @@ export function ScenarioApplyDialog({
             label="直连域名彻底绕过代理"
             description="开启后，上述域名在支持的客户端直接绕过内核隧道与 DNS 劫持"
             checked={draft.directBypass}
-            disabled={save.busy}
+            disabled={saveBusy}
             onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, directBypass: checked }))}
           />
 
@@ -354,7 +377,7 @@ export function ScenarioApplyDialog({
             label="AI 规则包含 Cloudflare 人机验证域名"
             description="关闭后全网 Turnstile 验证不再走 AI 出口"
             checked={draft.includeCloudflareChallenge}
-            disabled={save.busy}
+            disabled={saveBusy}
             onCheckedChange={(checked) =>
               setDraft((prev) => ({ ...prev, includeCloudflareChallenge: checked }))
             }
@@ -384,16 +407,17 @@ export function ScenarioApplyDialog({
             </Collapsible>
           )}
 
-          <DialogFooter error={save.error}>
-            <Button type="button" variant="ghost" disabled={save.busy} onClick={() => void requestClose()}>
+          <DialogFooter error={saveError}>
+            <Button type="button" variant="ghost" disabled={saveBusy} onClick={() => void requestClose()}>
               取消
             </Button>
-            <Button type="submit" busy={save.busy} busyText="正在配置…">
+            <Button type="submit" busy={saveBusy} busyText={dryRun.previewing ? "正在预演…" : "正在配置…"}>
               确认配置
             </Button>
           </DialogFooter>
         </Form>
       </DialogContent>
     </Dialog>
-  );
+    {dryRun.dialog}
+  </>;
 }

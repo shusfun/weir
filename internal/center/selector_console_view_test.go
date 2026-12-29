@@ -13,6 +13,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/user"
+	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -165,8 +166,8 @@ func TestSelectorConsoleProxyViewAndEmptySelector(t *testing.T) {
 	gMap := card["group"].(map[string]any)
 	gid := int(gMap["id"].(float64))
 	wantTarget := "group:" + itoa(gid)
-	if valid := int(card["valid_members"].(float64)); valid != 1 {
-		t.Fatalf("ai selector valid_members = %d, want 1 (card=%+v)", valid, card)
+	if valid := int(card["valid_members"].(float64)); valid != 2 {
+		t.Fatalf("ai selector valid_members = %d, want 2 (card=%+v)", valid, card)
 	}
 	if eff := card["effective_target"]; eff != wantTarget {
 		t.Fatalf("ai selector effective_target = %v, want %q", eff, wantTarget)
@@ -175,8 +176,8 @@ func TestSelectorConsoleProxyViewAndEmptySelector(t *testing.T) {
 		t.Fatalf("ai selector field missing: %+v", card)
 	}
 	members := card["members"].([]any)
-	if len(members) != 1 || members[0].(map[string]any)["ref"] != "node:"+itoa(f.nodeBX.ID) || members[0].(map[string]any)["available"] != true {
-		t.Fatalf("ai selector members = %+v, want [node:%d available=true]", members, f.nodeBX.ID)
+	if len(members) != 2 || members[0].(map[string]any)["ref"] != "node:"+itoa(f.nodeBX.ID) || members[0].(map[string]any)["available"] != true || members[1].(map[string]any)["ref"] != "node:"+itoa(f.nodeCX.ID) {
+		t.Fatalf("ai selector members = %+v, want [node:%d, node:%d] with fast gate first", members, f.nodeBX.ID, f.nodeCX.ID)
 	}
 	aiEntry := findCustomEntryByTarget(t, view, wantTarget)
 	if aiEntry["effective_target"] == "reject" {
@@ -247,7 +248,7 @@ func TestSelectorConsoleAutoPoolEmpty(t *testing.T) {
 
 	// 写入一条 target=auto 的启用清单规则。
 	u := f.s.Store.Ent.User.GetX(ctx, f.adminU.ID)
-	pol := loadPolicy(u)
+	pol := mustLoadPolicy(t, u)
 	pol.Custom.Entries = append(pol.Custom.Entries, contracts.CustomEntry{
 		ID:      "auto-rule-1",
 		Kind:    "domain_suffix",
@@ -255,9 +256,9 @@ func TestSelectorConsoleAutoPoolEmpty(t *testing.T) {
 		Target:  "auto",
 		Enabled: true,
 	})
-	u.Update().SetProxyPolicy(policyMap(pol)).ExecX(ctx)
+	u.Update().SetProxyPolicy(mustPolicyMap(t, pol)).ExecX(ctx)
 
-	// 所有直连 Gate 均保持在线但设为限速（10Mbps），确保 hasDirect==true 而 qualified auto pool 为空。
+	// 所有直连 Gate 均保持在线但设为限速（10Mbps）：限速只进提醒与排序不剔除，自动池仍包含它们，规则仍指向自动选择。
 	slowBW := 10.0
 	now := time.Now().UTC()
 	benches[f.gateB.ID].DownloadMbps = &slowBW
@@ -267,12 +268,25 @@ func TestSelectorConsoleAutoPoolEmpty(t *testing.T) {
 
 	view := mustJSON(t, f.admin, "GET", "/api/v1/proxy", nil, 200)
 	autoEntry := findCustomEntryByTarget(t, view, "auto")
-	if eff := autoEntry["effective_target"]; eff != "reject" {
-		t.Fatalf("auto entry effective_target = %v, want reject when pool empty (entry=%+v)", eff, autoEntry)
+	if eff := autoEntry["effective_target"]; eff != "auto" {
+		t.Fatalf("auto entry effective_target = %v, want auto when only soft-excluded VPS remain (entry=%+v)", eff, autoEntry)
 	}
-	wantWarn := "没有符合条件的高速 VPS，内置自动选择已停用，客户端将拒绝连接"
-	if warn, _ := autoEntry["warning"].(string); warn != wantWarn {
-		t.Fatalf("auto entry warning = %q, want %q", warn, wantWarn)
+	if warn, ok := autoEntry["warning"]; ok {
+		t.Fatalf("degraded auto pool must not warn as empty, got %v", warn)
+	}
+
+	// 直连 Gate 全部离线（硬排除）：自动池为空，规则改走 PROXY 手选，不再拒绝。
+	stale := now.Add(-time.Hour)
+	for _, g := range []*ent.Gate{f.gateA, f.gateB, f.gateD} {
+		f.s.Store.Ent.Gate.UpdateOneID(g.ID).SetLastSeenAt(stale).ExecX(ctx)
+	}
+	view = mustJSON(t, f.admin, "GET", "/api/v1/proxy", nil, 200)
+	autoEntry = findCustomEntryByTarget(t, view, "auto")
+	if eff := autoEntry["effective_target"]; eff != "proxy" {
+		t.Fatalf("auto entry effective_target = %v, want proxy when pool empty (entry=%+v)", eff, autoEntry)
+	}
+	if warn, _ := autoEntry["warning"].(string); warn != subout.AutoPoolEmptyReason {
+		t.Fatalf("auto entry warning = %q, want %q", warn, subout.AutoPoolEmptyReason)
 	}
 }
 

@@ -206,7 +206,10 @@ func (s *Server) publicSettings(c *gin.Context) {
 func (s *Server) storeSession(c *gin.Context, u *ent.User, mfa bool) error {
 	token := randomToken(32)
 	now := time.Now().UTC()
-	b, _ := json.Marshal(Session{UserID: u.ID, MFA: mfa, CreatedAt: now, ExpiresAt: now.Add(sessionTTL), LastRenewed: now, IP: c.ClientIP()})
+	b, err := json.Marshal(Session{UserID: u.ID, MFA: mfa, CreatedAt: now, ExpiresAt: now.Add(sessionTTL), LastRenewed: now, IP: c.ClientIP()})
+	if err != nil {
+		return err
+	}
 	if err := s.Store.KV.Set(c.Request.Context(), sessionKey(u.ID, token), string(b), sessionTTL); err != nil {
 		return err
 	}
@@ -392,8 +395,15 @@ func (s *Server) sessionAccount(c *gin.Context) (*ent.User, Session, bool, error
 	if err != nil {
 		return nil, Session{}, false, err
 	}
+	if !found {
+		return nil, Session{}, false, nil
+	}
 	var session Session
-	if !found || json.Unmarshal([]byte(b), &session) != nil || session.UserID != uid {
+	if err := json.Unmarshal([]byte(b), &session); err != nil {
+		slog.ErrorContext(c.Request.Context(), "session decode failed", "user_id", uid, "err", sanitizeReasonError(err))
+		return nil, Session{}, false, err
+	}
+	if session.UserID != uid {
 		return nil, Session{}, false, nil
 	}
 	u, err := s.Store.Ent.User.Get(c.Request.Context(), uid)
@@ -452,8 +462,17 @@ func (s *Server) authenticate(c *gin.Context) {
 		failInternal(c, 503, "session_unavailable", err)
 		return
 	}
+	if !found {
+		failure(c, 401, "session_expired")
+		return
+	}
 	var session Session
-	if !found || json.Unmarshal([]byte(b), &session) != nil || session.UserID != uid {
+	if err := json.Unmarshal([]byte(b), &session); err != nil {
+		slog.ErrorContext(c.Request.Context(), "session decode failed", "user_id", uid, "err", sanitizeReasonError(err))
+		failInternal(c, 503, "session_unavailable", err)
+		return
+	}
+	if session.UserID != uid {
 		failure(c, 401, "session_expired")
 		return
 	}
@@ -553,7 +572,11 @@ func (s *Server) maybeRenewSession(c *gin.Context, key string, uid int, token st
 	next := *session
 	next.ExpiresAt = desiredEnd
 	next.LastRenewed = now
-	b, _ := json.Marshal(next)
+	b, err := json.Marshal(next)
+	if err != nil { // json-err-tolerated: sliding session renewal is best-effort; current valid session remains intact
+		slog.ErrorContext(c.Request.Context(), "session sliding renewal encode failed", "user_id", uid, "err", sanitizeReasonError(err))
+		return
+	}
 	if err := s.Store.KV.Set(c.Request.Context(), key, string(b), ttl); err != nil {
 		slog.Warn("session sliding renewal failed", "user_id", uid, "error", err)
 		return
@@ -673,7 +696,7 @@ func (s *Server) confirmTOTP(c *gin.Context) {
 	_ = s.Store.KV.Del(ctx, key, failKey)
 	s.audit(c, "auth.totp.enroll", "self", "ok")
 	if err := s.revokeAll(ctx, u.ID); err != nil {
-		slog.Warn("revoke sessions after totp enroll failed", "user_id", u.ID, "err", err)
+		slog.Warn("revoke sessions after totp enroll failed", "user_id", u.ID, "err", sanitizeReasonError(err))
 	}
 	c.JSON(200, gin.H{"recovery_codes": codes, "login_required": true})
 }
@@ -725,7 +748,7 @@ func (s *Server) disableTOTP(c *gin.Context) {
 	}
 	_, _ = s.Store.Ent.RecoveryCode.Delete().Where(recoverycode.UserIDEQ(id)).Exec(ctx)
 	if err := s.revokeAll(ctx, id); err != nil {
-		slog.Warn("revoke sessions after totp disable failed", "user_id", id, "err", err)
+		slog.Warn("revoke sessions after totp disable failed", "user_id", id, "err", sanitizeReasonError(err))
 	}
 	s.audit(c, "auth.totp.disable", "self", "ok")
 	c.JSON(200, gin.H{"ok": true})
@@ -756,7 +779,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		return
 	}
 	if err := s.revokeAll(c.Request.Context(), u.ID); err != nil {
-		slog.Warn("revoke sessions after password change failed", "user_id", u.ID, "err", err)
+		slog.Warn("revoke sessions after password change failed", "user_id", u.ID, "err", sanitizeReasonError(err))
 	}
 	s.audit(c, "auth.password.change", "self", "ok")
 	c.JSON(200, gin.H{"ok": true})

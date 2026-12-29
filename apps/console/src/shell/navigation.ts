@@ -1,6 +1,7 @@
 // 按功能组织的导航表：侧边栏、顶栏标题、命令面板与旧地址重定向共用这一份配置。
 import {
   Gauge,
+  MonitorSmartphone,
   Network,
   Radar,
   Server,
@@ -50,6 +51,7 @@ export const navigation: NavItem[] = [
   { key: "users", path: "/users", label: "用户", icon: Users, group: "账号与分发", roles: "admin" },
   { key: "codes", path: "/codes", label: "兑换码", icon: Ticket, group: "账号与分发", roles: "admin" },
   { key: "links", path: "/links", label: "订阅链接", icon: Link2, group: "账号与分发", roles: "admin" },
+  { key: "client-devices", path: "/my/devices", label: "客户端设备", icon: MonitorSmartphone, group: "账号与分发", roles: "admin" },
   { key: "proxy-policy", path: "/proxy", label: "分组与分流", icon: Route, group: "账号与分发", roles: "admin" },
   { key: "subscriptions", path: "/subscriptions", label: "机场订阅", icon: Rss, group: "账号与分发", roles: "admin" },
   { key: "pages", path: "/pages", label: "公开页面", icon: Megaphone, group: "运维", roles: "admin" },
@@ -59,6 +61,7 @@ export const navigation: NavItem[] = [
   { key: "my-links", path: "/links", label: "我的订阅", icon: Link2, group: "个人", roles: "user" },
   { key: "my-nodes", path: "/my/nodes", label: "我的节点", icon: Smartphone, group: "个人", roles: "user" },
   { key: "my-exits", path: "/my/exits", label: "我的落地代理", icon: Waypoints, group: "个人", roles: "user" },
+  { key: "my-devices", path: "/my/devices", label: "客户端设备", icon: MonitorSmartphone, group: "个人", roles: "user" },
   { key: "my-proxy", path: "/proxy", label: "分组与分流", icon: Route, group: "个人", roles: "user" },
   { key: "my-codes", path: "/my/codes", label: "发放兑换码", icon: Ticket, group: "个人", roles: "user", capability: "issue_codes" },
   { key: "security", path: "/security", label: "账户安全", icon: ShieldCheck, group: "个人", roles: "user" },
@@ -146,10 +149,12 @@ export const systemSettingItems: readonly SystemSettingItem[] = [
   { key: "ai-profile", section: "ai", title: "AI 偏好与观察点", description: "汇总时区、Laya 兼容范围与各观察点置信度阈值", keywords: "ai profile 观察点 置信度 时区 skill 偏好" },
   { key: "ai-optimization", section: "ai", title: "模型单价与预算", description: "CF 优选持续自动优化、模型单价与预算上限（用量费用明细见运行观测）", keywords: "ai optimization cost budget token 持续优化 优选 费用 预算 用量 单价" },
   { key: "protection", section: "ai", title: "自动安全处置护栏", description: "临时收紧上限、保护网段与域名", keywords: "防御 封禁 护栏 限流 安全" },
+  { key: "auto-optimize", section: "ai", title: "自优化护栏", description: "自动优化的模式、每小时上限、冷却与熔断", keywords: "auto optimize 自优化 影子 自动 熔断 冷却 上限 补位" },
   // 8. data：数据与运维
   { key: "public-layers", section: "data", title: "公开数据图层", description: "3D 地球公开监测图层（RIPE Atlas、Tor、OONI、Radar）的开关、拉取方式与 Token", keywords: "public layers globe 3d ripe atlas tor ooni radar 地球 图层" },
   { key: "retention", section: "data", title: "数据保留", description: "观测与审计历史记录的保留周期", keywords: "清理 天数 日志 保留" },
   { key: "backup", section: "data", title: "备份与恢复", description: "本地导出、导入预览与 WebDAV 自动备份", keywords: "backup webdav 备份 恢复 导出 导入" },
   { key: "api", section: "data", title: "API 令牌", description: "创建与撤销外部接口访问凭据", keywords: "api token 令牌 密钥 接口" },
   { key: "worker-policy", section: "data", title: "后台任务预算", description: "控制中心与 VPS 后台任务并发与重试预算", keywords: "worker policy 后台 任务 预算 并发" },
+  { key: "restart-window", section: "data", title: "重启等待窗口", description: "需要重启内核的变更等低峰再下发", keywords: "restart 重启 低峰 等待 窗口 立即生效 连接数" },
 ];

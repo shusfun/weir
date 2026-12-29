@@ -1,6 +1,6 @@
 // 订阅源：机场订阅地址。拉取走「指定 VPS → 默认 VPS → 其他在线 VPS → 中心直连」，拉到后在同一台 VPS 上检测节点。
 // 每一行先回答「这个源现在能用多少、下次什么时候刷新、上次是谁拉的」，内部处理参数收进「高级」。
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useFormGuard } from "../lib/dirty";
@@ -12,7 +12,8 @@ import { useFormAction, useRowAction } from "../lib/action";
 import { WaitText } from "./wait";
 import { date, bytes, unixSeconds } from "../lib/models";
 import type { InspectedNode, Source, SourceHealth, SourceInspection } from "../lib/subscriptions";
-import { OperatorEditor, type Operator } from "./operator-editor";
+import type { Operator } from "../lib/operator";
+import { OperatorEditor } from "./operator-editor";
 import { State } from "./feedback";
 import { dataObject, ObjectLink, useDialogParam } from "./object-link";
 import { field, useConsoleContext } from "../lib/console-context";
@@ -20,7 +21,6 @@ import { objectStatus, type SubSourceDeletePreviewResponse } from "../lib/core";
 import { formatHost, maskSensitiveText, maskURLHost, usePrivacy } from "../lib/privacy";
 import { refreshChoices, refreshText, SourceGateSelect } from "./source-gate";
 import { resolveSourceTraffic, sourceTrafficUsed } from "../lib/traffic-state";
-
 function decodeBase64Title(raw?: string | null): string {
   const value = (raw ?? "").trim();
   if (!value) return "";
@@ -652,12 +652,13 @@ function SourceForm({ value, close, saved }: { value: Source | "new"; close: () 
   );
   useConsoleContext({ dialog: { title: s ? "编辑订阅源" : "添加订阅源" }, object: s ? { type: "source", name: s.name, id: s.id } : undefined, form: Object.entries(form).map(([k, v]) => field(k, k, typeof v === "object" ? JSON.stringify(v) : v, k === "url")) });
   const busy = save.busy || inspect.busy;
+  const formErrors = useMemo(() => ({ ...inspect.errors, ...save.errors }), [inspect.errors, save.errors]);
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && void guard.close()}>
       <DialogContent size="lg">
         <DialogTitle>{s ? "编辑订阅源" : "添加订阅源"}</DialogTitle>
         <DialogDescription>先试拉看看能用多少节点，再保存。</DialogDescription>
-        <Form busy={busy} errors={{ ...inspect.errors, ...save.errors }} onSubmit={() => void save.submit()}>
+        <Form busy={busy} errors={formErrors} onSubmit={() => void save.submit()}>
           {text("url", "订阅地址")}
           <FormGrid>
             {text("name", "名称", "节点会加上这个前缀（可在默认设置中关闭）。")}

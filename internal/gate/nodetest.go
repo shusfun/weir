@@ -97,13 +97,25 @@ func (a *Agent) nodeTest(ctx context.Context, p map[string]any) (result map[stri
 		finish(failure)
 	}()
 	var cfg contracts.GateConfig
-	raw, _ := json.Marshal(p["config"])
-	if err := json.Unmarshal(raw, &cfg); err != nil || len(cfg.Inbounds) != 1 {
+	raw, err := json.Marshal(p["config"])
+	if err != nil {
+		return nil, fmt.Errorf("invalid test config: %w", err)
+	}
+	if err = json.Unmarshal(raw, &cfg); err != nil {
+		return nil, fmt.Errorf("invalid test config: %w", err)
+	}
+	if len(cfg.Inbounds) != 1 {
 		return nil, errors.New("invalid test config")
 	}
 	var client contracts.NodeTestClient
-	raw, _ = json.Marshal(p["client"])
-	if err := json.Unmarshal(raw, &client); err != nil || client.Target == "" {
+	raw, err = json.Marshal(p["client"])
+	if err != nil {
+		return nil, fmt.Errorf("invalid test client: %w", err)
+	}
+	if err = json.Unmarshal(raw, &client); err != nil {
+		return nil, fmt.Errorf("invalid test client: %w", err)
+	}
+	if client.Target == "" {
 		return nil, errors.New("invalid test client")
 	}
 	if _, ok := cfg.Kernels["mihomo"]; !ok {
@@ -188,7 +200,10 @@ func (a *Agent) nodeTest(ctx context.Context, p map[string]any) (result map[stri
 	if err != nil {
 		return map[string]any{"stage": "client_build"}, err
 	}
-	cc, _ := json.Marshal(cfgDoc)
+	cc, err := json.Marshal(cfgDoc)
+	if err != nil {
+		return map[string]any{"stage": "client_build"}, err
+	}
 	clientPath := filepath.Join(dir, "client.json")
 	if err = os.WriteFile(clientPath, cc, 0600); err != nil {
 		return nil, err

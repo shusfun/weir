@@ -30,7 +30,36 @@ const (
 	DriverSQLite          = "sqlite"
 	DefaultPostgresSchema = "weir"
 	maxPostgresSchemaLen  = 63
+	redisRootPrefix       = "weir:"
+	maxRedisNamespaceLen  = 63
 )
+
+func (c RedisConfig) keyPrefix() (string, error) {
+	return redisKeyPrefix(c.Namespace)
+}
+
+func redisKeyPrefix(ns string) (string, error) {
+	if ns == "" {
+		return redisRootPrefix, nil
+	}
+	if len(ns) > maxRedisNamespaceLen {
+		return "", errors.New("invalid redis namespace: exceeds 63 characters")
+	}
+	for i := 0; i < len(ns); i++ {
+		ch := ns[i]
+		isLowerOrDigit := (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+		if i == 0 {
+			if !isLowerOrDigit {
+				return "", errors.New("invalid redis namespace: must start with lowercase letter or digit")
+			}
+			continue
+		}
+		if !isLowerOrDigit && ch != '-' && ch != '_' {
+			return "", errors.New("invalid redis namespace: only lowercase letters, digits, '-' and '_' are allowed")
+		}
+	}
+	return redisRootPrefix + ns + ":", nil
+}
 
 // Config 由初始化向导写入中心配置文件。
 type Config struct {

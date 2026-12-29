@@ -109,7 +109,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 			s.autoKernelFetch(ctx, "mihomo", s.newestAnyArch(ctx, "mihomo"))
 		case g.PublicHost == "":
 			c.result.Why = "VPS 没有公网地址"
-		case g.Status != "active" || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second:
+		case g.Status != gate.StatusActive || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > gateOnlineTTL:
 			c.result.Why = "VPS 离线或已撤销"
 		default:
 			credential, err := s.probeCredential(ctx, n)
@@ -221,7 +221,11 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 			continue
 		}
 		previous, hadPrevious := s.loadReach(ctx, c.n.ID)
-		b, _ := json.Marshal(r)
+		b, err := json.Marshal(r)
+		if err != nil { // json-err-tolerated: skip caching failed reach probe entry and continue remaining probes
+			slog.Error("node reach encode", "trace", trace.ID, "node", c.n.ID, "err", redact(err.Error()))
+			continue
+		}
 		if saveErr := s.Store.KV.Set(ctx, reachKey(c.n.ID), string(b), 24*time.Hour); saveErr != nil {
 			slog.Error("node reach save", "trace", trace.ID, "node", c.n.ID, "err", redact(saveErr.Error()))
 			continue
@@ -354,7 +358,11 @@ func (s *Server) saveCrossGateReach(ctx context.Context, task crossGateTask, res
 		}
 	}
 	previous, hadPrevious := s.loadReach(ctx, task.target.nodeID)
-	b, _ := json.Marshal(r)
+	b, err := json.Marshal(r)
+	if err != nil { // json-err-tolerated: best-effort reach cache save failure logged and skipped
+		slog.Error("node reach cross-gate encode", "trace", task.target.traceID, "node", task.target.nodeID, "err", redact(err.Error()))
+		return
+	}
 	if saveErr := s.Store.KV.Set(ctx, reachKey(task.target.nodeID), string(b), 24*time.Hour); saveErr != nil {
 		slog.Error("node reach cross-gate save", "trace", task.target.traceID, "node", task.target.nodeID, "err", redact(saveErr.Error()))
 		return

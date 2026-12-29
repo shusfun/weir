@@ -151,6 +151,9 @@ func (s *Server) PruneSamples(ctx context.Context, now time.Time) error {
 	if rerr := s.pruneHistoryRollups(ctx, now, doc.Policy); err == nil {
 		err = rerr
 	}
+	if cerr := s.pruneClientLineStats(ctx, now, doc.Policy); err == nil {
+		err = cerr
+	}
 	// 链路页每 30 秒续一次实时上报：这类动作只在当时有用，一小时后删掉，不留在动作记录里。
 	actionCutoff := now.Add(-time.Hour)
 	_, aerr := pruneInBatches(ctx, batch, func(ctx context.Context, limit int) (int, error) {

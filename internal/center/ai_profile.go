@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math"
 	"path"
@@ -296,10 +297,13 @@ func resolveAIProfile(doc aiProfileDocument) (aiProfileLayer, map[string]string,
 	return out, sources, validateAIProfileLayer(out)
 }
 
-func aiProfileRevision(doc aiProfileDocument) string {
-	b, _ := json.Marshal(doc)
+func aiProfileRevision(doc aiProfileDocument) (string, error) {
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return "", fmt.Errorf("%w: 编码 AI 配置版本失败: %w", errEncodeFailed, err)
+	}
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (s *Server) aiProfile(ctx context.Context) (aiProfileView, error) {
@@ -318,7 +322,17 @@ func (s *Server) aiProfile(ctx context.Context) (aiProfileView, error) {
 		}
 	}
 	effective, sources, err := resolveAIProfile(doc)
-	return aiProfileView{Revision: aiProfileRevision(doc), Document: doc, Effective: effective, Sources: sources}, err
+	if err != nil {
+		return aiProfileView{Document: doc, Effective: effective, Sources: sources}, err
+	}
+	if faultErr := s.checkFault("aiProfileRevision"); faultErr != nil {
+		return aiProfileView{}, fmt.Errorf("%w: %w", errEncodeFailed, faultErr)
+	}
+	rev, revErr := aiProfileRevision(doc)
+	if revErr != nil {
+		return aiProfileView{}, revErr
+	}
+	return aiProfileView{Revision: rev, Document: doc, Effective: effective, Sources: sources}, nil
 }
 
 func (s *Server) saveAIProfile(ctx context.Context, doc aiProfileDocument, expected string, actor int) error {
@@ -350,7 +364,10 @@ func (s *Server) saveAIProfile(ctx context.Context, doc aiProfileDocument, expec
 			return err
 		}
 		defer tx.Rollback()
-		revision := aiProfileRevision(doc)
+		revision, revErr := aiProfileRevision(doc)
+		if revErr != nil {
+			return revErr
+		}
 		for _, v := range []struct {
 			revision string
 			document aiProfileDocument
@@ -383,6 +400,10 @@ func (s *Server) saveAIProfile(ctx context.Context, doc aiProfileDocument, expec
 func (s *Server) aiProfileRoutes(admin *gin.RouterGroup) {
 	admin.GET("/ai/profile", func(c *gin.Context) {
 		v, err := s.aiProfile(c.Request.Context())
+		if errors.Is(err, errEncodeFailed) {
+			failInternal(c, 500, "encode_failed", err)
+			return
+		}
 		if err != nil {
 			failInternal(c, 503, "ai_profile_unavailable", err)
 			return
@@ -457,13 +478,23 @@ var aiProfileCaps = []Capability{
 			if _, _, err = resolveAIProfile(doc); err != nil {
 				return err
 			}
-			if before.Revision == aiProfileRevision(doc) {
+			afterRev, revErr := aiProfileRevision(doc)
+			if revErr != nil {
+				return revErr
+			}
+			if before.Revision == afterRev {
 				return errors.New("AI profile is unchanged")
 			}
 			p.versions["ai-profile"] = before.Revision
 			st.Result = map[string]any{"expected_revision": before.Revision}
-			b, _ := json.MarshalIndent(before.Document, "", "  ")
-			after, _ := json.MarshalIndent(doc, "", "  ")
+			b, err := json.MarshalIndent(before.Document, "", "  ")
+			if err != nil {
+				return err
+			}
+			after, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				return err
+			}
 			st.Diff = fullProfileDiff(string(b), string(after))
 			st.Preview = []string{"指令、skills、插件与判断配置需要管理员确认；不会进入临时安全收紧流程"}
 			return nil

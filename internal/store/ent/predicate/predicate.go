@@ -24,8 +24,14 @@ type Certificate func(*sql.Selector)
 // Chain is the predicate function for chain builders.
 type Chain func(*sql.Selector)
 
+// ClientDevice is the predicate function for clientdevice builders.
+type ClientDevice func(*sql.Selector)
+
 // ClientGeoMinute is the predicate function for clientgeominute builders.
 type ClientGeoMinute func(*sql.Selector)
+
+// ClientLineStat is the predicate function for clientlinestat builders.
+type ClientLineStat func(*sql.Selector)
 
 // Credential is the predicate function for credential builders.
 type Credential func(*sql.Selector)
@@ -126,9 +132,6 @@ type Sample func(*sql.Selector)
 // Setting is the predicate function for setting builders.
 type Setting func(*sql.Selector)
 
-// SubGrant is the predicate function for subgrant builders.
-type SubGrant func(*sql.Selector)
-
 // SubNode is the predicate function for subnode builders.
 type SubNode func(*sql.Selector)
 
@@ -137,6 +140,9 @@ type SubProfile func(*sql.Selector)
 
 // SubPull is the predicate function for subpull builders.
 type SubPull func(*sql.Selector)
+
+// SubSnapshot is the predicate function for subsnapshot builders.
+type SubSnapshot func(*sql.Selector)
 
 // SubSource is the predicate function for subsource builders.
 type SubSource func(*sql.Selector)

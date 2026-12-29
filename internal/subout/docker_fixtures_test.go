@@ -49,6 +49,9 @@ func TestWriteClientAcceptanceFixtures(t *testing.T) {
 	}
 
 	plan := &Plan{
+		ProtectedHosts: []ProtectedHost{
+			{Host: "center.example.com", Source: "center_origin"},
+		},
 		Groups: []contracts.ProxyGroup{
 			{ID: 1, Name: "AI-Main", Kind: "url-test", Members: []string{"node:1", "node:2"}, IntervalSeconds: contracts.DefaultGroupIntervalSeconds, ToleranceMS: 50},
 			{ID: 2, Name: "CF-Fallback", Kind: "url-test", Members: []string{"node:3", "node:3:edge:cand1"}, IntervalSeconds: contracts.DefaultGroupIntervalSeconds, ToleranceMS: 50},
@@ -103,7 +106,7 @@ func TestWriteClientAcceptanceFixtures(t *testing.T) {
 	for _, want := range []string{
 		"[General]", "[Proxy Group]", "[Rule]",
 		"policy-path=https://center.example.com/sub/test-token/group/group-1",
-		"DOMAIN, center.example.com, DIRECT",
+		"DOMAIN, center.example.com, " + GroupCenterDirect,
 		"DOMAIN-SET, https://center.example.com/sub/test-token/ruleset/" + CNDomainsRuleSetTag + "?format=shadowrocket, DIRECT, update-interval=86400",
 		"GEOIP, CN, DIRECT", "FINAL, PROXY",
 	} {

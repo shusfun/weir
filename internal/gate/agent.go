@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,13 @@ type Agent struct {
 	ClientGeoEvery     time.Duration
 	ReportEvery        int64
 	// switchTried 是上一次尝试切换中心地址的时间（由 mu 保护）。
-	switchTried time.Time
+	switchTried    time.Time
+	switchTarget   string
+	switchStatus   *contracts.CenterSwitchStatus
+	switchFrom     string
+	switchAt       time.Time
+	switchFailures int
+	switchNow      func() time.Time
 	// 实时上报（live.go）：期限与是否在跑，由 liveMu 保护；runCtx 是 Run 的上下文；liveWG 追踪 liveLoop 生命周期。
 	liveMu      sync.Mutex
 	liveUntil   time.Time
@@ -78,6 +85,7 @@ type Agent struct {
 	downloads         downloadCoordinator
 	domains           domainCollector
 	reaper            connReaper
+	activeConns       activeConnCounter
 	netbucketMu       sync.Mutex
 	netbucket         *netbucket.VIndexCache
 	netbucketAssets   map[string]contracts.NetbucketAsset
@@ -105,11 +113,11 @@ func NewAgent(p Paths) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	cc, err := newCenterClient(cfg)
+	cc, st, err := newCenterAndState(cfg, filepath.Join(p.Data, "state.json"))
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{P: p, cfg: cfg, role: role, center: cc, helper: newHelperClient(p.Socket), st: loadState(filepath.Join(p.Data, "state.json")), pids: map[string]int{},
+	return &Agent{P: p, cfg: cfg, role: role, center: cc, helper: newHelperClient(p.Socket), st: st, pids: map[string]int{},
 		MeterEvery: 10 * time.Second, HeartbeatEvery: 30 * time.Second, HeartbeatFullEvery: contracts.HeartbeatFullEvery, HostSampleEvery: contracts.HostSampleEvery, EdgeObsEvery: 30 * time.Second, ClientGeoEvery: 30 * time.Second, ReportEvery: 3}, nil
 }
 
@@ -364,7 +372,7 @@ func (a *Agent) applyConfig(ctx context.Context, cfg contracts.GateConfig, custo
 		draft.resetBaseline(cfg)
 	}
 	exhausted := draft.exhausted(cfg)
-	forced := a.forceRestart(cfg, exhausted)
+	forced, revokedUsers := a.forceRestart(cfg, exhausted)
 	appliedRev = a.st.Applied
 	a.mu.Unlock()
 	now := time.Now()
@@ -372,7 +380,7 @@ func (a *Agent) applyConfig(ctx context.Context, cfg contracts.GateConfig, custo
 	if err != nil {
 		return contracts.GateState{AppliedRevision: appliedRev, FailedRevision: cfg.Revision, Error: driverLabel(cfg) + err.Error()}, nil
 	}
-	req := ApplyRequest{Kernels: map[string]string{}, Configs: map[string][]byte{"xray": out.Xray, "sing-box": out.Singbox, "mihomo": out.Mihomo}, StatsPorts: map[string]int{"xray": cfg.Ports.XrayStats, "sing-box": cfg.Ports.SingboxStats}, HealthPorts: map[string][]int{"xray": {cfg.Ports.XrayStats}, "sing-box": {cfg.Ports.SingboxStats}}, Args: out.Args, HotUsers: hotUsers(cfg), ForceRestart: forced, TraceID: cfg.TraceID}
+	req := ApplyRequest{Kernels: map[string]string{}, Configs: map[string][]byte{"xray": out.Xray, "sing-box": out.Singbox, "mihomo": out.Mihomo}, StatsPorts: map[string]int{"xray": cfg.Ports.XrayStats, "sing-box": cfg.Ports.SingboxStats}, HealthPorts: map[string][]int{"xray": {cfg.Ports.XrayStats}, "sing-box": {cfg.Ports.SingboxStats}}, Args: out.Args, HotUsers: hotUsers(cfg), ForceRestart: forced, Revision: cfg.Revision, Observers: cfg.Observers, RevokedUsers: revokedUsers, TraceID: cfg.TraceID}
 	req.Firewall = cfg.Firewall
 	req.BrowserTest = cfg.BrowserTest
 	req.EdgeFront = cfg.EdgeFront
@@ -523,33 +531,74 @@ func hotUsers(cfg contracts.GateConfig) map[string]bool {
 	return out
 }
 
-func (a *Agent) forceRestart(cfg contracts.GateConfig, exhausted map[string]bool) map[string]bool {
+func credentialPasswordValue(c contracts.Credential) string {
+	if strings.TrimSpace(c.Password) != "" {
+		return c.Password
+	}
+	return c.UUID
+}
+
+func credentialKeyChanged(prev, next contracts.Credential) bool {
+	return strings.TrimSpace(prev.UUID) != strings.TrimSpace(next.UUID) || credentialPasswordValue(prev) != credentialPasswordValue(next)
+}
+
+func (a *Agent) forceRestart(cfg contracts.GateConfig, exhausted map[string]bool) (map[string]bool, map[string][]string) {
 	if cfg.ForceDisconnect != nil && !*cfg.ForceDisconnect {
-		return nil
+		return nil, nil
 	}
 	if a.forced == nil {
 		a.forced = map[string]bool{}
 	}
-	prev := map[string]bool{}
+	now := time.Now()
+	hot := hotUsers(cfg)
+	prevCreds := map[string]contracts.Credential{}
+	prevInboundKernel := map[int64]string{}
 	if a.st.Config != nil {
+		for _, in := range a.st.Config.Inbounds {
+			prevInboundKernel[in.ID] = in.Kernel
+		}
 		for _, c := range a.st.Config.Credentials {
-			if c.Internal || c.Revoke != "" || !c.InWindow(time.Now()) {
+			if c.Internal || c.Revoke != "" || !c.InWindow(now) {
 				continue
 			}
-			prev[c.StatsKey] = true
+			prevCreds[c.StatsKey] = c
 		}
 	}
-	out := map[string]bool{}
+	nextInboundKernel := map[int64]string{}
+	for _, in := range cfg.Inbounds {
+		nextInboundKernel[in.ID] = in.Kernel
+	}
+	restart := map[string]bool{}
+	revokedSet := map[string]map[string]bool{}
+	markRevoked := func(kernel, statsName string) {
+		if statsName == "" {
+			return
+		}
+		if revokedSet[kernel] == nil {
+			revokedSet[kernel] = map[string]bool{}
+		}
+		revokedSet[kernel][statsName] = true
+	}
+	seenNext := map[string]bool{}
 	for _, c := range cfg.Credentials {
-		if c.Internal || !prev[c.StatsKey] {
+		seenNext[c.StatsKey] = true
+		prevC, existed := prevCreds[c.StatsKey]
+		if c.Internal || !existed {
 			continue
 		}
 		reason := c.Revoke
-		if reason == "" && !c.InWindow(time.Now()) {
+		if reason == "" && !c.InWindow(now) {
 			reason = "expired"
 		}
 		if reason == "" && exhausted[c.UserKey] {
 			reason = "exhausted"
+		}
+		kernel := nextInboundKernel[c.InboundID]
+		if kernel == "" {
+			kernel = prevInboundKernel[prevC.InboundID]
+		}
+		if reason == "" && kernel == "sing-box" && hot["sing-box"] && credentialKeyChanged(prevC, c) {
+			reason = "rotated"
 		}
 		if reason == "" {
 			continue
@@ -560,12 +609,45 @@ func (a *Agent) forceRestart(cfg contracts.GateConfig, exhausted map[string]bool
 		}
 		a.forced[key] = true
 		for _, in := range cfg.Inbounds {
-			if in.ID == c.InboundID {
-				out[in.Kernel] = true
+			if in.ID != c.InboundID {
+				continue
+			}
+			if in.Kernel == "sing-box" && hot["sing-box"] {
+				markRevoked(in.Kernel, strings.TrimSpace(c.StatsKey))
+			} else {
+				restart[in.Kernel] = true
 			}
 		}
 	}
-	return out
+	if hot["sing-box"] {
+		for statsKey, prevC := range prevCreds {
+			if seenNext[statsKey] {
+				continue
+			}
+			if prevInboundKernel[prevC.InboundID] != "sing-box" {
+				continue
+			}
+			key := statsKey + ":removed"
+			if a.forced[key] {
+				continue
+			}
+			a.forced[key] = true
+			markRevoked("sing-box", strings.TrimSpace(statsKey))
+		}
+	}
+	var revoked map[string][]string
+	if len(revokedSet) > 0 {
+		revoked = make(map[string][]string, len(revokedSet))
+		for kernel, names := range revokedSet {
+			list := make([]string, 0, len(names))
+			for name := range names {
+				list = append(list, name)
+			}
+			slices.Sort(list)
+			revoked[kernel] = list
+		}
+	}
+	return restart, revoked
 }
 
 type statsClientFactory func(ctx context.Context, addr, engine, service string) (*xray.GRPCStatsClient, error)
@@ -711,6 +793,10 @@ func (a *Agent) meter(ctx context.Context) error {
 	round := &nativeRound{}
 	if !a.isScout() {
 		a.reapConnections(ctx, cfg, round, time.Now().UTC())
+		for engine, plan := range cfg.Observers {
+			conns, cErr := round.connections(ctx, engine, plan)
+			a.activeConns.observe(engine, conns, cErr)
+		}
 	}
 	a.mu.Lock()
 	a.collectDomains(ctx, cfg, round)
@@ -748,9 +834,11 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	hb.SelfUpdate = a.updateStatus()
 	hb.Hostname, _ = os.Hostname()
 	hb.Center = a.center.origin()
+	hb.CenterSwitch = a.centerSwitchStatus()
 	if !a.isScout() {
 		hb.NodeTestVersion = 3
 		hb.ExitConnections = a.reaper.snapshot()
+		hb.ActiveConnections = a.activeConns.snapshot()
 		hb.Kernels = map[string]string{}
 		panelCerts := map[int64]string{}
 		a.mu.Lock()
@@ -809,60 +897,207 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 		return err
 	}
 	if _, err = a.center.call(ctx, "POST", "/agent/heartbeat/v2", wire, &reply); err != nil {
+		a.onHeartbeatFailure(ctx, err)
 		return err
 	}
 	if reply.HeartbeatProtocol != contracts.HeartbeatProtocol {
-		return errors.New("unsupported heartbeat protocol")
+		err = errors.New("unsupported heartbeat protocol")
+		a.onHeartbeatFailure(ctx, err)
+		return err
 	}
+	a.onHeartbeatSuccess()
 	a.noteReportedEvents(wire.KernelEvents)
 	a.heartbeats.acknowledge(wire, reply, now)
 	a.followCenter(ctx, reply.Release)
-	if want := strings.TrimRight(reply.Center, "/"); want != "" && want != hb.Center && !loopbackCenter(hb.Center) {
+	want := strings.TrimRight(reply.GateOrigin, "/")
+	if want == "" {
+		want = strings.TrimRight(reply.Center, "/")
+	}
+	if want != "" && want != hb.Center && !loopbackCenter(hb.Center) {
 		return a.switchCenter(ctx, want)
 	}
+	a.clearSwitchStatusForCurrent(hb.Center, want)
 	return nil
 }
 
 // centerClientFor 创建用来验证新地址的客户端（测试中替换以信任测试证书）。
 var centerClientFor = newCenterClient
 
-// switchRetry 是新地址认证失败后的重试间隔。
-const switchRetry = 10 * time.Minute
+const (
+	// switchRetry 是新地址认证失败或切换后回滚的重试间隔。
+	switchRetry             = 10 * time.Minute
+	switchRollbackWindow    = 10 * time.Minute
+	switchRollbackThreshold = 3
+)
+
+func (a *Agent) nowTime() time.Time {
+	if a.switchNow != nil {
+		return a.switchNow()
+	}
+	return time.Now()
+}
+
+func (a *Agent) centerSwitchStatus() *contracts.CenterSwitchStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.switchStatus == nil {
+		return nil
+	}
+	cp := *a.switchStatus
+	return &cp
+}
+
+func (a *Agent) clearSwitchStatusForCurrent(current, want string) {
+	if want != "" && want != current {
+		return
+	}
+	a.mu.Lock()
+	if a.switchStatus != nil && (want == "" || a.switchTarget == current || a.switchStatus.Target != want) {
+		a.switchStatus = nil
+		a.switchTarget = ""
+		a.switchTried = time.Time{}
+	}
+	a.mu.Unlock()
+}
+
+func (a *Agent) recordSwitchFailure(target string, err error) {
+	a.mu.Lock()
+	a.switchTarget = target
+	a.switchStatus = &contracts.CenterSwitchStatus{
+		Target: target,
+		Error:  truncateSwitchError(err.Error()),
+		At:     a.nowTime().UTC(),
+	}
+	a.mu.Unlock()
+}
+
+func truncateSwitchError(s string) string {
+	if len(s) <= 1900 {
+		return s
+	}
+	return s[:1900]
+}
+
+func (a *Agent) persistCenter(ctx context.Context, center string) error {
+	trimmed := strings.TrimRight(center, "/")
+	if a.isScout() {
+		stored, loadErr := loadStoredConfig(a.P.Config)
+		if loadErr != nil {
+			return loadErr
+		}
+		stored.Center = trimmed
+		return saveStoredConfig(a.P.Config, stored, a.P.RunAs)
+	}
+	return a.helper.SetCenter(ctx, trimmed)
+}
+
+func (a *Agent) onHeartbeatSuccess() {
+	a.mu.Lock()
+	a.switchFailures = 0
+	if a.switchFrom != "" && a.nowTime().Sub(a.switchAt) >= switchRollbackWindow {
+		a.switchFrom = ""
+		a.switchAt = time.Time{}
+	}
+	a.mu.Unlock()
+}
+
+func (a *Agent) onHeartbeatFailure(ctx context.Context, hbErr error) {
+	failedTarget := a.center.origin()
+	a.mu.Lock()
+	if a.switchFrom == "" {
+		a.mu.Unlock()
+		return
+	}
+	now := a.nowTime()
+	if now.Sub(a.switchAt) >= switchRollbackWindow {
+		// 超过回滚窗口的失败按普通网络故障处理，不回滚。
+		a.switchFrom = ""
+		a.switchAt = time.Time{}
+		a.switchFailures = 0
+		a.mu.Unlock()
+		return
+	}
+	a.switchFailures++
+	if a.switchFailures < switchRollbackThreshold {
+		a.mu.Unlock()
+		return
+	}
+	rollbackTo := a.switchFrom
+	a.switchFrom = ""
+	a.switchAt = time.Time{}
+	a.switchFailures = 0
+	a.switchTarget = failedTarget
+	a.switchTried = now
+	a.mu.Unlock()
+
+	msg := "切换后心跳连续失败：" + truncateSwitchError(hbErr.Error())
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := a.persistCenter(rbCtx, rollbackTo); err != nil {
+		log.Printf("center rollback persist to %s failed: %v", rollbackTo, err)
+		msg += "（回滚配置写入失败：" + truncateSwitchError(err.Error()) + "）"
+	}
+	a.center.setOrigin(rollbackTo)
+	a.mu.Lock()
+	a.switchStatus = &contracts.CenterSwitchStatus{
+		Target:     failedTarget,
+		Error:      msg,
+		RolledBack: true,
+		At:         now.UTC(),
+	}
+	a.mu.Unlock()
+	log.Printf("center rolled back from %s to %s after %d heartbeat failures: %v", failedTarget, rollbackTo, switchRollbackThreshold, hbErr)
+}
 
 // switchCenter 先用新地址完成一次设备认证（签名挑战），成功后由辅助程序改写设备配置，再改用新地址。
 // 失败保持旧地址，10 分钟后再试；设备 ID 与私钥不变。
 func (a *Agent) switchCenter(ctx context.Context, center string) error {
 	a.mu.Lock()
-	if time.Since(a.switchTried) < switchRetry {
+	now := a.nowTime()
+	if a.switchTarget != center {
+		a.switchTarget = center
+		a.switchTried = time.Time{}
+		a.switchStatus = nil
+	}
+	if !a.switchTried.IsZero() && now.Sub(a.switchTried) < switchRetry {
 		a.mu.Unlock()
 		return nil
 	}
-	a.switchTried = time.Now()
+	a.switchTried = now
 	a.mu.Unlock()
 	if validCenter(center) != nil || !strings.HasPrefix(center, "https://") {
-		return fmt.Errorf("center switch to %q rejected: not https", center)
+		err := fmt.Errorf("center switch to %q rejected: not https", center)
+		a.recordSwitchFailure(center, err)
+		return err
 	}
 	probe, err := centerClientFor(a.cfg)
 	if err != nil {
+		a.recordSwitchFailure(center, err)
 		return err
 	}
 	probe.setOrigin(center)
 	if _, err = probe.bearer(ctx); err != nil {
-		return fmt.Errorf("center switch to %s: authentication failed: %w", center, err)
+		err = fmt.Errorf("center switch to %s: authentication failed: %w", center, err)
+		a.recordSwitchFailure(center, err)
+		return err
 	}
-	if a.isScout() {
-		stored, loadErr := loadStoredConfig(a.P.Config)
-		if loadErr != nil {
-			return fmt.Errorf("center switch to %s: %w", center, loadErr)
-		}
-		stored.Center = strings.TrimRight(center, "/")
-		if err = saveStoredConfig(a.P.Config, stored, a.P.RunAs); err != nil {
-			return fmt.Errorf("center switch to %s: %w", center, err)
-		}
-	} else if err = a.helper.SetCenter(ctx, center); err != nil {
-		return fmt.Errorf("center switch to %s: %w", center, err)
+	if err = a.persistCenter(ctx, center); err != nil {
+		err = fmt.Errorf("center switch to %s: %w", center, err)
+		a.recordSwitchFailure(center, err)
+		return err
 	}
+	from := a.center.origin()
 	a.center.setOrigin(center)
+	a.mu.Lock()
+	a.switchTarget = center
+	a.switchStatus = nil
+	a.switchTried = time.Time{}
+	if from != "" && from != center {
+		a.switchFrom = from
+		a.switchAt = a.nowTime()
+		a.switchFailures = 0
+	}
+	a.mu.Unlock()
 	log.Printf("center switched to %s", center)
 	return nil
 }

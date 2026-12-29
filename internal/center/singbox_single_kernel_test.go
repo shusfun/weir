@@ -15,9 +15,9 @@ func TestSingboxSingleKernelConvergence(t *testing.T) {
 
 	// 常规协议节点默认落在 sing-box，单 Gate 全部启用节点均在 sing-box 上时只起 sing-box 且无 Bridge。
 	for _, preset := range []string{"vless-reality", "hysteria2", "ss2022"} {
-		p, ok := s.presetByID(ctx, preset)
-		if !ok {
-			t.Fatalf("preset %s not found", preset)
+		p, ok, pErr := s.findPresetByID(ctx, preset)
+		if pErr != nil || !ok {
+			t.Fatalf("preset %s not found: ok=%v err=%v", preset, ok, pErr)
 		}
 		if p.Kernel != "sing-box" {
 			t.Fatalf("preset %s kernel = %q, want sing-box", preset, p.Kernel)
@@ -48,9 +48,9 @@ func TestSingboxSingleKernelConvergence(t *testing.T) {
 	}
 
 	// Xray 独占能力（xhttp）仍落在 xray。
-	xp, ok := s.presetByID(ctx, "vless-xhttp-tls")
-	if !ok {
-		t.Fatal("preset vless-xhttp-tls not found")
+	xp, ok, xErr := s.findPresetByID(ctx, "vless-xhttp-tls")
+	if xErr != nil || !ok {
+		t.Fatalf("preset vless-xhttp-tls not found: ok=%v err=%v", ok, xErr)
 	}
 	if xp.Kernel != "xray" {
 		t.Fatalf("preset vless-xhttp-tls kernel = %q, want xray", xp.Kernel)

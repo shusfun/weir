@@ -1,4 +1,5 @@
 // 机场订阅：订阅源 → 节点 → 处理链 → 默认设置 → 输出模板 → 订阅组 → 订阅检查，与 navigation.ts 的 subscriptionSteps 保持单一真源对齐。
+import { Fragment } from "react";
 import { Card, CardContent, PageHeader, PipelineBoard, Tabs, TabsList, TabsPanel, TabsTab, type PipelineStatus } from "@weir/ui";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
@@ -9,6 +10,7 @@ import { useSources } from "../lib/subscription-sources";
 import { NodesPanel, useManualNodes } from "../components/subscription-nodes";
 import { ProfilesPanel, useTemplates } from "../components/subscription-profiles";
 import { OperatorsPanel, SettingsPanel, TemplatesPanel } from "../components/subscription-settings";
+import { ProtectedHostsPanel } from "../components/protected-hosts";
 import { SubChecks, type SubCheck } from "../components/sub-check";
 import { useConsoleContext } from "../lib/console-context";
 import { buildSubscriptionPipelineCounts } from "../lib/distribution-view";
@@ -18,7 +20,7 @@ export function SubscriptionsPage() {
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab") ?? "";
   const fallback = params.has("profile") || params.has("profile_detail") || params.get("create") === "profile" ? "profiles" : "sources";
-  const tab = subscriptionSteps.some((s) => s.kind === rawTab) ? rawTab : fallback;
+  const tab = rawTab === "protected" ? "protected" : subscriptionSteps.some((s) => s.kind === rawTab) ? rawTab : fallback;
   const sources = useSources();
   const manualNodes = useManualNodes();
   const settings = useQuery({
@@ -87,7 +89,7 @@ export function SubscriptionsPage() {
       onSelect: () => setParams({ tab: step.kind }, { replace: true }),
     };
   });
-  useConsoleContext({ page: "机场订阅", tab: subscriptionSteps.find((s) => s.kind === tab)?.label });
+  useConsoleContext({ page: "机场订阅", tab: tab === "protected" ? "保护域名" : subscriptionSteps.find((s) => s.kind === tab)?.label });
   const description = failedCount > 0 ? (
     <span className="weir-sum">
       <span className="text-[var(--weir-bad-ink)]"><b className="text-current tabular-nums">{failedCount}</b> 个订阅源最近一次拉取失败</span>
@@ -125,15 +127,21 @@ export function SubscriptionsPage() {
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: String(v) }, { replace: true })}>
         <TabsList aria-label="机场订阅分区">
           {subscriptionSteps.map((step) => (
-            <TabsTab key={step.kind} value={step.kind}>
-              {step.label}
-            </TabsTab>
+            <Fragment key={step.kind}>
+              <TabsTab value={step.kind}>
+                {step.label}
+              </TabsTab>
+              {step.kind === "defaults" && (
+                <TabsTab value="protected">保护域名</TabsTab>
+              )}
+            </Fragment>
           ))}
         </TabsList>
         <TabsPanel value="sources"><SourcesPanel /></TabsPanel>
         <TabsPanel value="nodes"><NodesPanel /></TabsPanel>
         <TabsPanel value="operators"><Card><CardContent><OperatorsPanel /></CardContent></Card></TabsPanel>
         <TabsPanel value="defaults"><Card><CardContent><SettingsPanel /></CardContent></Card></TabsPanel>
+        <TabsPanel value="protected"><Card><CardContent><ProtectedHostsPanel /></CardContent></Card></TabsPanel>
         <TabsPanel value="templates"><TemplatesPanel /></TabsPanel>
         <TabsPanel value="profiles"><ProfilesPanel /></TabsPanel>
         <TabsPanel value="checks"><SubChecks /></TabsPanel>

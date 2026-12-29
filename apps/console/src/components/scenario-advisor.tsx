@@ -18,6 +18,7 @@ import {
 import { api, clause } from "../api";
 import { useQuery } from "../lib/query";
 import { objectHref } from "../lib/objects";
+import { formatGateEligibility } from "../lib/gate-insights";
 import {
   checklistReadiness,
   dedupeAssetBadges,
@@ -452,6 +453,7 @@ export function ScenarioAdvisor({
                   {assets.map((asset) => {
                     const roleText = scenarioRoleLabel(asset.role);
                     const assetBadges = dedupeAssetBadges(roleText, asset.badges);
+                    const elig = formatGateEligibility(asset);
                     const actionOutcomes = (asset.actions ?? [])
                       .map((act) => ({ id: act.id, outcome: outcomes[`asset:${asset.kind}:${asset.id}:${act.id}`] }))
                       .filter((x): x is { id: string; outcome: ActionOutcome } => Boolean(x.outcome));
@@ -467,11 +469,29 @@ export function ScenarioAdvisor({
                             <Badge variant="soft" tone={scenarioRoleTone(asset.role)}>
                               {roleText}
                             </Badge>
+                            {elig.removed && (
+                              <Badge variant="soft" tone="bad" title={elig.label}>
+                                已移出
+                              </Badge>
+                            )}
+                            {!elig.removed && elig.warnings.length > 0 && (
+                              <Badge variant="soft" tone="warn" title={elig.label}>
+                                排在后面
+                              </Badge>
+                            )}
                             {assetBadges.map((b) => (
                               <Badge key={b} variant="outline" tone="neutral">{b}</Badge>
                             ))}
                           </div>
                         </div>
+                        {elig.removed && (
+                          <p className="m-0 text-meta text-[var(--weir-bad-ink)]">{elig.label}</p>
+                        )}
+                        {elig.warnings.length > 0 && (
+                          <p className="m-0 text-meta text-[var(--weir-warn-ink)]">
+                            排在后面：{elig.warnings.join("、")}
+                          </p>
+                        )}
                         {asset.summary && (
                           <p className="m-0 text-meta text-[var(--weir-ink-2)]">{asset.summary}</p>
                         )}

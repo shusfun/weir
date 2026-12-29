@@ -46,10 +46,9 @@ func TestSubscriptionNestedMembersValidationAndPermissions(t *testing.T) {
 	mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "mixed", "all_sources": true, "members": member("node", node.ID)}, 400)
 	mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "mixed", "source_ids": []int{}, "members": member("node", node.ID)}, 400)
 	mustJSON(t, admin, "DELETE", "/api/v1/admin/subscriptions/profiles/"+itoa(leaf), nil, 409)
-	// A grant on root deliberately exposes its composition, not management of children.
+	// 普通用户（订阅组分配已随 D3 删除）不能管理订阅组成员。
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "nested@example.com", "password": "Passw0rd", "all_nodes": false}, 200)
-	uid := int(u["id"].(float64))
-	mustJSON(t, admin, "PUT", "/api/v1/admin/subscriptions/profiles/"+itoa(root)+"/grants", map[string]any{"user_ids": []int{uid}}, 200)
+	_ = int(u["id"].(float64))
 	viewer := &testClient{t: t, router: admin.router}
 	mustJSON(t, viewer, "POST", "/api/v1/auth/login", map[string]any{"email": "nested@example.com", "password": "Passw0rd"}, 200)
 	w := viewer.do("PATCH", "/api/v1/admin/subscriptions/profiles/"+itoa(leaf), map[string]any{"members": member("profile", other)}, nil)

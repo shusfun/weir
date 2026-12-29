@@ -17,11 +17,19 @@ const workerPolicyKey = "worker-policy"
 
 func resolveWorkerPolicy(doc policydata.Document) (policydata.View, contracts.WorkerBudget, error) {
 	var defaults policydata.Values
-	raw, _ := json.Marshal(contracts.DefaultWorkerBudget())
-	_ = json.Unmarshal(raw, &defaults)
+	raw, err := json.Marshal(contracts.DefaultWorkerBudget())
+	if err != nil {
+		return policydata.View{}, contracts.WorkerBudget{}, err
+	}
+	if err := json.Unmarshal(raw, &defaults); err != nil {
+		return policydata.View{}, contracts.WorkerBudget{}, err
+	}
 	var budget contracts.WorkerBudget
 	view, err := policydata.Resolve(defaults, doc, func(v policydata.Values) error {
-		raw, _ := json.Marshal(v)
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
 		if err := contracts.DecodeStrict(raw, &budget, 4096); err != nil {
 			return err
 		}
@@ -37,7 +45,10 @@ func (s *Server) workerPolicy(ctx context.Context) (policydata.View, contracts.W
 		return policydata.View{}, contracts.WorkerBudget{}, err
 	}
 	if err == nil {
-		raw, _ := json.Marshal(row.Value)
+		raw, err := json.Marshal(row.Value)
+		if err != nil {
+			return policydata.View{}, contracts.WorkerBudget{}, err
+		}
 		if err = contracts.DecodeStrict(raw, &doc, 16<<10); err != nil {
 			return policydata.View{}, contracts.WorkerBudget{}, err
 		}
@@ -55,7 +66,11 @@ func (s *Server) workerPolicyRoutes(admin *gin.RouterGroup) {
 		items := make([]gin.H, 0, len(rows))
 		for _, row := range rows {
 			var doc policydata.Document
-			raw, _ := json.Marshal(row.Data["document"])
+			raw, err := json.Marshal(row.Data["document"])
+			if err != nil {
+				failInternal(c, 503, "worker_policy_unavailable", err)
+				return
+			}
 			if err = contracts.DecodeStrict(raw, &doc, 16<<10); err == nil {
 				_, _, err = resolveWorkerPolicy(doc)
 			}
@@ -114,8 +129,14 @@ var workerPolicyCaps = []Capability{{
 		}
 		p.versions[workerPolicyKey] = before.Revision
 		step.Result = map[string]any{"expected_revision": before.Revision}
-		old, _ := json.MarshalIndent(before.Document, "", "  ")
-		next, _ := json.MarshalIndent(doc, "", "  ")
+		old, err := json.MarshalIndent(before.Document, "", "  ")
+		if err != nil {
+			return err
+		}
+		next, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
 		step.Diff = fullProfileDiff(string(old), string(next))
 		step.Preview = []string{"并发 1–32，默认 1；大型下载单并发", "带宽按每台 VPS 的后台 HTTP 收发正文合计限制，范围 64 KiB/s–128 MiB/s", "不影响代理连接；配置同步、心跳、计量不计入此预算", "降低并发不会中止已有任务，后续领取使用新预算"}
 		return nil
@@ -149,7 +170,11 @@ var workerPolicyCaps = []Capability{{
 					return err
 				}
 			}
-			if err = tx.Setting.Create().SetKey(workerPolicyKey).SetValue(toMap(doc)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+			docData, encErr := toMap(doc)
+			if encErr != nil {
+				return encErr
+			}
+			if err = tx.Setting.Create().SetKey(workerPolicyKey).SetValue(docData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 				return err
 			}
 			if _, err = tx.Audit.Create().SetActor(x.actor.GetInt("user_id")).SetAction("worker.policy.apply").SetTarget(after.Revision).SetResult("ok").SetDetail(map[string]any{"trace_id": taskTrace(ctx), "previous": before.Revision}).Save(ctx); err != nil {

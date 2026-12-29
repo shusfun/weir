@@ -2,20 +2,16 @@ package center
 
 import (
 	"context"
-	"sort"
-	"strconv"
+	"log/slog"
+	"math"
 	"strings"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
 	"github.com/gin-gonic/gin"
 
-	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
-	"github.com/shusfun/weir/internal/store/ent/link"
-	"github.com/shusfun/weir/internal/store/ent/predicate"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/subpull"
-	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
 // 订阅管理：统计每条链接被拉取的情况（次数、最后一次、用的什么客户端、从哪里来）与用量。
@@ -25,6 +21,67 @@ const (
 	pullKeep       = 30 * 24 * time.Hour
 	pullWindowDays = 21
 )
+
+// classifyPullPath 根据来源 IP 与唯一 Gate IP 目录判定拉取路径：proxy / direct / ""（未知）。
+func (s *Server) classifyPullPath(ctx context.Context, rawIP string) (string, *int) {
+	addr := parseValidAddr(strings.Trim(strings.TrimSpace(rawIP), "[]"))
+	if !addr.IsValid() {
+		return "", nil
+	}
+	dir, ok := s.gateIPDirectorySnapshot(ctx)
+	if !ok || dir == nil {
+		return "", nil
+	}
+	if entry, hit := dir.Lookup(addr); hit {
+		gid := entry.GateID
+		return "proxy", &gid
+	}
+	if dir.UnresolvedActive > 0 || (dir.ActiveGateCount > 0 && len(dir.byAddr) == 0) {
+		return "", nil
+	}
+	return "direct", nil
+}
+
+func pullPathLabel(p string) string {
+	switch p {
+	case "proxy", "direct":
+		return p
+	default:
+		return "unknown"
+	}
+}
+
+func pullIntervalValue(sec int) any {
+	if sec > 0 {
+		return sec
+	}
+	return nil
+}
+
+func pullGapState(now time.Time, enabled, active bool, lastOK *time.Time, expectedSec int) (state string, overdueSec int) {
+	if !enabled || !active {
+		return "inactive", 0
+	}
+	if lastOK == nil || expectedSec <= 0 {
+		return "unknown", 0
+	}
+	if int64(expectedSec) > math.MaxInt64/(2*int64(time.Second)) {
+		return "ok", 0
+	}
+	threshold := time.Duration(expectedSec) * 2 * time.Second
+	elapsed := now.Sub(*lastOK)
+	if elapsed > threshold {
+		return "suspected_gap", int((elapsed - threshold) / time.Second)
+	}
+	return "ok", 0
+}
+
+func pullNewer(a, b *ent.SubPull) bool {
+	if !a.At.Equal(b.At) {
+		return a.At.After(b.At)
+	}
+	return a.ID > b.ID
+}
 
 // 很多客户端为了兼容机场会在 UA 中带上 clash-verge，具体应用必须先于兼容标记匹配。
 var clientNames = [][2]string{
@@ -59,10 +116,23 @@ func truncate(s string, n int) string {
 }
 
 // recordPull 记一次拉取；写入失败不影响订阅本身。
-func (s *Server) recordPull(c *gin.Context, l *ent.Link, target, status string) {
+func (s *Server) recordPull(c *gin.Context, l *ent.Link, target, status string, expectedIntervalSec int) {
 	ua := c.GetHeader("User-Agent")
-	_ = s.Store.Ent.SubPull.Create().SetLinkID(l.ID).SetUserID(l.UserID).SetAt(time.Now().UTC()).SetTarget(truncate(target, 16)).
-		SetClient(clientName(ua)).SetUserAgent(truncate(ua, 256)).SetIP(truncate(c.ClientIP(), 64)).SetTraceID(c.GetString("trace_id")).SetStatus(status).Exec(context.WithoutCancel(c.Request.Context()))
+	rawIP := c.ClientIP()
+	reqCtx := context.WithoutCancel(c.Request.Context())
+	if expectedIntervalSec < 0 {
+		expectedIntervalSec = 0
+	}
+	path, viaGateID := s.classifyPullPath(reqCtx, rawIP)
+	q := s.Store.Ent.SubPull.Create().SetLinkID(l.ID).SetUserID(l.UserID).SetAt(time.Now().UTC()).SetTarget(truncate(target, 16)).
+		SetClient(clientName(ua)).SetUserAgent(truncate(ua, 256)).SetIP(truncate(rawIP, 64)).SetTraceID(c.GetString("trace_id")).SetStatus(status).
+		SetExpectedIntervalSec(expectedIntervalSec).SetPath(path)
+	if viaGateID != nil {
+		q.SetViaGateID(*viaGateID)
+	}
+	if err := q.Exec(reqCtx); err != nil {
+		slog.WarnContext(reqCtx, "sub pull record failed", "err", sanitizeReasonError(err))
+	}
 }
 
 func (s *Server) prunePulls(ctx context.Context, now time.Time) error {
@@ -88,252 +158,42 @@ func (s *Server) pullRoutes(auth, admin *gin.RouterGroup) {
 	admin.GET("/users/:uid/links/:lid/pulls", func(c *gin.Context) { s.linkPulls(c, true) })
 }
 
-type clientCount struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-}
-
-// linkStats：普通用户是自己的全部链接；管理员是全部用户的链接，可用 ?user= 只看一个用户。
-func (s *Server) linkStats(c *gin.Context, admin bool) {
-	uid := 0
-	if !admin {
-		uid = c.MustGet("account").(*ent.User).ID
-	} else if id, err := strconv.Atoi(c.Query("user")); err == nil && id > 0 {
-		uid = id
+// gateNamesByID 批量查询 Gate 名称（覆盖全部状态，含已撤销）；物理删除的 ID 不在返回值中。
+func (s *Server) gateNamesByID(ctx context.Context, ids []int) (map[int]string, error) {
+	unique := uniqueInts(ids)
+	if len(unique) == 0 {
+		return nil, nil
 	}
-	ctx := c.Request.Context()
-	out, err := s.collectLinkStats(ctx, uid, true)
-	if err != nil {
-		failInternal(c, 503, "query_failed", err)
-		return
-	}
-	keepDays := int(pullKeep.Hours() / 24)
-	if policyDoc, perr := s.retentionPolicy(ctx); perr == nil && policyDoc.Policy.PullDays > 0 {
-		keepDays = policyDoc.Policy.PullDays
-	}
-	now := time.Now().UTC()
-	pullDaysFrom := now.Truncate(24*time.Hour).AddDate(0, 0, -(pullWindowDays - 1))
-	c.JSON(200, gin.H{"items": out, "keep_days": keepDays, "pull_days_from": pullDaysFrom.Format(time.RFC3339), "timezone": "UTC"})
-}
-
-// collectLinkStats 汇总链接最近 30 天的拉取与最近 21 天每日分布；uid 为 0 是全部用户。withSource 为假时（给 dsh）最近一次拉取不带来源 IP、
-// 位置、运营商与 User-Agent，只留时间、客户端、格式与结果。
-func (s *Server) collectLinkStats(ctx context.Context, uid int, withSource bool) ([]gin.H, error) {
-	q := s.Store.Ent.User.Query().Order(ent.Asc(user.FieldID))
-	if uid > 0 {
-		q = q.Where(user.IDEQ(uid))
-	}
-	users, err := q.All(ctx)
+	rows, err := s.Store.Ent.Gate.Query().Where(gate.IDIn(unique...)).Select(gate.FieldID, gate.FieldName).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	policyDoc, err := s.retentionPolicy(ctx)
-	if err != nil {
-		return nil, err
-	}
-	keepDays := policyDoc.Policy.PullDays
-	if keepDays <= 0 {
-		keepDays = int(pullKeep.Hours() / 24)
-	}
-	now := time.Now().UTC()
-	today := now.Truncate(24 * time.Hour)
-	pullDaysFrom := today.AddDate(0, 0, -(pullWindowDays - 1))
-	retentionFloor := today.AddDate(0, 0, -keepDays)
-	day, month := now.Add(-24*time.Hour), now.Add(-pullKeep)
-	lq := s.Store.Ent.Link.Query().Order(ent.Asc(link.FieldUserID), ent.Asc(link.FieldID))
-	if uid > 0 {
-		lq.Where(link.UserIDEQ(uid))
-	}
-	links, err := lq.All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byUser := make(map[int][]*ent.Link)
-	for _, l := range links {
-		byUser[l.UserID] = append(byUser[l.UserID], l)
-	}
-	stats, err := s.aggregateLinkPulls(ctx, uid, month, day, pullDaysFrom)
-	if err != nil {
-		return nil, err
-	}
-	out := []gin.H{}
-	for _, u := range users {
-		for _, l := range byUser[u.ID] {
-			stat := stats[l.ID]
-			clients := stat.clients
-			sort.Slice(clients, func(i, j int) bool {
-				if clients[i].Count != clients[j].Count {
-					return clients[i].Count > clients[j].Count
-				}
-				return clients[i].Name < clients[j].Name
-			})
-			start, end := linkWindow(u, l)
-			createdDay := l.CreatedAt.UTC().Truncate(24 * time.Hour)
-			pullDays := make([]*int, pullWindowDays)
-			pullDayStates := make([]string, pullWindowDays)
-			for i := 0; i < pullWindowDays; i++ {
-				d := pullDaysFrom.AddDate(0, 0, i)
-				if d.Before(createdDay) || d.Before(retentionFloor) {
-					pullDays[i] = nil
-					pullDayStates[i] = "unknown"
-					continue
-				}
-				key := d.Format("2006-01-02")
-				c := stat.dailyCounts[key]
-				pullDays[i] = &c
-				if c == 0 {
-					pullDayStates[i] = "none"
-				} else if stat.dailyWarn[key] {
-					pullDayStates[i] = "warn"
-				} else {
-					pullDayStates[i] = "ok"
-				}
-			}
-			v := gin.H{"id": l.ID, "name": l.Name, "user_id": u.ID, "user": firstNonEmpty(u.Name, u.Email), "enabled": l.Enabled,
-				"state": windowState(u, l, now), "starts_at": start, "ends_at": end, "used": l.Used,
-				"pulls_24h": stat.day, "pulls_30d": stat.total, "refused_30d": stat.refused, "sources_30d": stat.sources, "clients": clients, "last_used_at": l.LastUsedAt,
-				"pull_days": pullDays, "pull_day_states": pullDayStates, "pull_days_from": pullDaysFrom.Format(time.RFC3339), "timezone": "UTC"}
-			if clients == nil {
-				v["clients"] = []clientCount{}
-			}
-			if stat.last != nil {
-				if withSource {
-					v["last_pull"] = s.pullView(ctx, stat.last)
-				} else {
-					p := stat.last
-					v["last_pull"] = gin.H{"at": p.At, "target": p.Target, "client": clientName(p.UserAgent), "status": p.Status}
-				}
-			}
-			out = append(out, v)
-		}
+	out := make(map[int]string, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row.Name
 	}
 	return out, nil
 }
 
-type linkPullAggregate struct {
-	total, day, refused, sources int
-	clients                      []clientCount
-	last                         *ent.SubPull
-	dailyCounts                  map[string]int
-	dailyWarn                    map[string]bool
-}
-
-// Aggregate on the database so the result never materializes a month's raw
-// pull history. The number of queries is independent of users and links.
-func (s *Server) aggregateLinkPulls(ctx context.Context, uid int, month, day, pullDaysFrom time.Time) (map[int]linkPullAggregate, error) {
-	where := []predicate.SubPull{subpull.AtGTE(month)}
-	if uid > 0 {
-		where = append(where, subpull.UserIDEQ(uid))
+func (s *Server) pullView(ctx context.Context, p *ent.SubPull, admin bool, gateNames map[int]string) gin.H {
+	v := gin.H{
+		"at":                    p.At,
+		"target":                p.Target,
+		"client":                clientName(p.UserAgent),
+		"user_agent":            p.UserAgent,
+		"status":                p.Status,
+		"trace_id":              p.TraceID,
+		"path":                  pullPathLabel(p.Path),
+		"expected_interval_sec": pullIntervalValue(p.ExpectedIntervalSec),
 	}
-	var totals []struct {
-		LinkID  int `json:"link_id"`
-		Total   int `json:"total"`
-		Refused int `json:"refused"`
-		Sources int `json:"sources"`
+	// 普通用户视角下，非直连（经 Gate 代理或路径未知）的记录不得暴露 IP、归属地、运营商、Gate 名称或 ID。
+	if !admin && p.Path != "direct" {
+		return v
 	}
-	err := s.Store.Ent.SubPull.Query().Where(where...).GroupBy(subpull.FieldLinkID).Aggregate(
-		func(sel *sql.Selector) string {
-			sel.Select(sel.C(subpull.FieldLinkID), sql.As(sql.Count("*"), "total")).
-				AppendSelectExprAs(store.CountStatusNotExpr(sel.C(subpull.FieldStatus), "ok"), "refused").
-				AppendSelectExprAs(store.CountDistinctExpr(sel.C(subpull.FieldIP)), "sources")
-			return ""
-		},
-	).Scan(ctx, &totals)
-	if err != nil {
-		return nil, err
+	v["ip"] = p.IP
+	if admin && p.Path == "proxy" && p.ViaGateID != nil {
+		v["via_gate_name"] = firstNonEmpty(strings.TrimSpace(gateNames[*p.ViaGateID]), "未知")
 	}
-	out := make(map[int]linkPullAggregate, len(totals))
-	for _, row := range totals {
-		out[row.LinkID] = linkPullAggregate{total: row.Total, refused: row.Refused, sources: row.Sources}
-	}
-	var days []struct {
-		LinkID int `json:"link_id"`
-		Count  int `json:"count"`
-	}
-	if err = s.Store.Ent.SubPull.Query().Where(where...).Where(subpull.AtGT(day)).GroupBy(subpull.FieldLinkID).Aggregate(ent.Count()).Scan(ctx, &days); err != nil {
-		return nil, err
-	}
-	for _, row := range days {
-		v := out[row.LinkID]
-		v.day = row.Count
-		out[row.LinkID] = v
-	}
-	// Keep the same ordered UA recognition as the public detail projection,
-	// including historical rows whose stored client label is absent or stale.
-	var clients []struct {
-		LinkID int    `json:"link_id"`
-		Name   string `json:"name"`
-		Count  int    `json:"count"`
-	}
-	if err = s.Store.Ent.SubPull.Query().Where(where...).GroupBy(subpull.FieldLinkID).Aggregate(
-		func(sel *sql.Selector) string {
-			sel.Select(sel.C(subpull.FieldLinkID), sql.As(sql.Count("*"), "count")).
-				AppendSelectExprAs(store.CaseContainsExpr(sel.C(subpull.FieldUserAgent), clientNames, "未识别"), "name")
-			sel.GroupBy("name")
-			return ""
-		},
-	).Scan(ctx, &clients); err != nil {
-		return nil, err
-	}
-	for _, row := range clients {
-		v := out[row.LinkID]
-		v.clients = append(v.clients, clientCount{row.Name, row.Count})
-		out[row.LinkID] = v
-	}
-	latest, err := s.Store.Ent.SubPull.Query().Where(where...).Where(func(sel *sql.Selector) {
-		newer := sql.Table(subpull.Table).As("newer")
-		sel.Where(sql.NotExists(sql.Select(newer.C(subpull.FieldID)).From(newer).Where(sql.And(
-			sql.ColumnsEQ(newer.C(subpull.FieldLinkID), sel.C(subpull.FieldLinkID)),
-			sql.Or(sql.ColumnsGT(newer.C(subpull.FieldAt), sel.C(subpull.FieldAt)), sql.And(
-				sql.ColumnsEQ(newer.C(subpull.FieldAt), sel.C(subpull.FieldAt)), sql.ColumnsGT(newer.C(subpull.FieldID), sel.C(subpull.FieldID)))),
-		))))
-	}).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range latest {
-		v := out[row.LinkID]
-		v.last = row
-		out[row.LinkID] = v
-	}
-	var daily []struct {
-		LinkID  int    `json:"link_id"`
-		Day     string `json:"day"`
-		Total   int    `json:"total"`
-		Refused int    `json:"refused"`
-	}
-	dailyWhere := []predicate.SubPull{subpull.AtGTE(pullDaysFrom)}
-	if uid > 0 {
-		dailyWhere = append(dailyWhere, subpull.UserIDEQ(uid))
-	}
-	if err = s.Store.Ent.SubPull.Query().Where(dailyWhere...).GroupBy(subpull.FieldLinkID).Aggregate(
-		func(sel *sql.Selector) string {
-			dayExpr := store.UTCDayBucketExpr(s.Store.Driver, sel, subpull.FieldAt)
-			sel.Select(sel.C(subpull.FieldLinkID), sql.As(dayExpr, "day"), sql.As(sql.Count("*"), "total")).
-				AppendSelectExprAs(store.CountStatusNotExpr(sel.C(subpull.FieldStatus), "ok"), "refused")
-			sel.GroupBy(dayExpr)
-			return ""
-		},
-	).Scan(ctx, &daily); err != nil {
-		return nil, err
-	}
-	for _, row := range daily {
-		v := out[row.LinkID]
-		if v.dailyCounts == nil {
-			v.dailyCounts = map[string]int{}
-			v.dailyWarn = map[string]bool{}
-		}
-		v.dailyCounts[row.Day] = row.Total
-		if row.Refused > 0 {
-			v.dailyWarn[row.Day] = true
-		}
-		out[row.LinkID] = v
-	}
-	return out, nil
-}
-
-func (s *Server) pullView(ctx context.Context, p *ent.SubPull) gin.H {
-	v := gin.H{"at": p.At, "target": p.Target, "client": clientName(p.UserAgent), "user_agent": p.UserAgent, "ip": p.IP, "status": p.Status, "trace_id": p.TraceID}
 	if p.IP != "" {
 		if place := s.locate(ctx, p.IP); place.Known {
 			v["place"] = strings.Join(nonEmpty(place.Country, place.Region, place.City), " · ")
@@ -369,9 +229,23 @@ func (s *Server) linkPulls(c *gin.Context, admin bool) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	var gateNames map[int]string
+	if admin {
+		var gateIDs []int
+		for _, p := range pulls {
+			if p.Path == "proxy" && p.ViaGateID != nil {
+				gateIDs = append(gateIDs, *p.ViaGateID)
+			}
+		}
+		gateNames, err = s.gateNamesByID(ctx, gateIDs)
+		if err != nil {
+			failInternal(c, 503, "query_failed", err)
+			return
+		}
+	}
 	out := make([]gin.H, 0, len(pulls))
 	for _, p := range pulls {
-		out = append(out, s.pullView(ctx, p))
+		out = append(out, s.pullView(ctx, p, admin, gateNames))
 	}
 	c.JSON(200, gin.H{"items": out})
 }

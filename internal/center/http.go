@@ -1,6 +1,7 @@
 package center
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -32,6 +33,38 @@ func failErr(c *gin.Context, status int, err error) {
 	failDetail(c, status, code, detail, nil)
 }
 
+type causeError struct {
+	msg   string
+	cause error
+}
+
+func (e causeError) Error() string { return e.msg }
+func (e causeError) Unwrap() error { return e.cause }
+
+// wrapErrCause preserves the exact public/API error message while keeping cause reachable via errors.Is/As.
+func wrapErrCause(msg string, cause error) error {
+	if cause == nil {
+		return errors.New(msg)
+	}
+	return causeError{msg: msg, cause: cause}
+}
+
+type sentinelCauseError struct {
+	sentinel error
+	cause    error
+}
+
+func (e sentinelCauseError) Error() string   { return e.sentinel.Error() }
+func (e sentinelCauseError) Unwrap() []error { return []error{e.sentinel, e.cause} }
+
+// wrapSentinelCause keeps sentinel equality (errors.Is and Error()) while retaining cause.
+func wrapSentinelCause(sentinel, cause error) error {
+	if cause == nil {
+		return sentinel
+	}
+	return sentinelCauseError{sentinel: sentinel, cause: cause}
+}
+
 func bind(c *gin.Context, v any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	if err := c.ShouldBindJSON(v); err != nil {
@@ -41,14 +74,32 @@ func bind(c *gin.Context, v any) bool {
 	return true
 }
 
+// forwardedHeaders 是本机反代可能注入的转发头清单；回环直连检查与 dsh 网关剥头共用同一份定义。
+var forwardedHeaders = []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Forwarded"}
+
+func hasForwardedHeaders(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, header := range forwardedHeaders {
+		if len(r.Header.Values(header)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // 只有来自本机回环的连接（同机反代）才信任 X-Forwarded-Proto / X-Forwarded-Host。
 func fromLocalProxy(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Unmap().IsLoopback()
 }
 
 func validHost(h string) bool {
@@ -109,10 +160,16 @@ func dryRunHTTPAllowed(method, fullPath string) bool {
 		"POST /api/v1/proxy/migration/ack",
 		"PUT /api/v1/proxy",
 		"PUT /api/v1/proxy/custom",
+		"POST /api/v1/proxy/custom/append",
+		"PATCH /api/v1/proxy/custom/entries/:entry",
+		"DELETE /api/v1/proxy/custom/entries/:entry",
 		"PUT /api/v1/proxy/types/:type/exit",
 		"DELETE /api/v1/proxy/types/:type/exit",
 		"POST /api/v1/admin/gates/:id/optimize-network",
-		"POST /api/v1/admin/scenario/apply":
+		"POST /api/v1/admin/scenario/apply",
+		"PATCH /api/v1/admin/users/:uid",
+		"PUT /api/v1/admin/nodes/:id/authorized-users",
+		"PUT /api/v1/admin/users/:uid/node-catalog/grants":
 		return true
 	default:
 		return false
@@ -141,19 +198,20 @@ func requestHost(r *http.Request) string {
 	return "localhost"
 }
 
-// directLoopback 只认直接来自本机回环、且不带任何转发头的请求（同机反代转发的请求不算）。
-func directLoopback(c *gin.Context) bool {
-	for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Forwarded"} {
-		if c.GetHeader(header) != "" {
-			return false
-		}
-	}
-	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
-	if err != nil {
+// isDirectLoopback 只认直接来自本机回环、且不带任何转发头键的请求（同机反代转发的请求不算）。
+func isDirectLoopback(r *http.Request) bool {
+	if r == nil || hasForwardedHeaders(r) {
 		return false
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return fromLocalProxy(r)
+}
+
+// directLoopback 只认直接来自本机回环、且不带任何转发头键的请求（同机反代转发的请求不算）。
+func directLoopback(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	return isDirectLoopback(c.Request)
 }
 
 func requestSecure(r *http.Request) bool   { return requestScheme(r) == "https" }

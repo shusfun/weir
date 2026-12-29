@@ -681,7 +681,10 @@ func TestScoutWorkerLoopReportsAppliedRevisionAndPacesPoll(t *testing.T) {
 		} else if pollRevs[1] != 0 {
 			t.Fatalf("ignored config unexpectedly advanced ConfigRevision to %d", pollRevs[1])
 		}
-		persisted := loadState(filepath.Join(p.Data, "state.json"))
+		persisted, err := loadState(filepath.Join(p.Data, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		if persisted.Applied != wantApplied {
 			t.Fatalf("persisted state.Applied = %d, want %d", persisted.Applied, wantApplied)
 		}

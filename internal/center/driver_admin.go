@@ -4,11 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,8 +12,6 @@ import (
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/kerneldriver"
-	"github.com/shusfun/weir/internal/store/ent/node"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 // 驱动管理：列表、详情与历史、保存（新增或覆盖内置）、停用、恢复内置、退回。每次保存新增一个版本。
@@ -51,9 +44,11 @@ func (s *Server) driverUsage(ctx context.Context, d kernels.Drivers) map[string]
 		}
 		return ""
 	}
+	catalogFailed := false
 	for _, kernel := range kernelconf.Kernels {
 		versions, err := s.kernelVersions(ctx, kernel)
 		if err != nil {
+			catalogFailed = true
 			s.tasks.note("kernel-catalog", err)
 			continue
 		}
@@ -64,6 +59,9 @@ func (s *Server) driverUsage(ctx context.Context, d kernels.Drivers) map[string]
 				out[n] = u
 			}
 		}
+	}
+	if !catalogFailed {
+		s.tasks.note("kernel-catalog", nil)
 	}
 	gates, _ := s.Store.Ent.Gate.Query().All(ctx)
 	for _, g := range gates {
@@ -81,7 +79,11 @@ func (s *Server) driverUsage(ctx context.Context, d kernels.Drivers) map[string]
 
 func (s *Server) listDrivers(c *gin.Context) {
 	ctx := c.Request.Context()
-	d := s.drivers(ctx)
+	d, err := s.drivers(ctx)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
 	usage := s.driverUsage(ctx, d)
 	list := d.List()
 	items := make([]gin.H, 0, len(list))
@@ -115,7 +117,11 @@ func (s *Server) driverHistory(ctx context.Context, name string) ([]*ent.KernelD
 func (s *Server) getDriver(c *gin.Context) {
 	ctx := c.Request.Context()
 	name := c.Param("name")
-	d := s.drivers(ctx)
+	d, err := s.drivers(ctx)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
 	var entry *kernels.Entry
 	for _, e := range d.List() {
 		if e.Name == name {
@@ -179,203 +185,6 @@ type DriverLiveCheck struct {
 	Error string `json:"error,omitempty"`
 }
 
-// checkDriver 检查一份驱动原文（name 为它的名称）：展开、样例配置、内核检查、VPS 实测。
-func (s *Server) checkDriver(ctx context.Context, name, text string, live bool) DriverCheck {
-	res := DriverCheck{Name: name, State: "failed", Samples: []DriverSample{}}
-	cur := s.drivers(ctx)
-	before, _ := cur.Saved[name]
-	old := before.Text
-	if old == "" {
-		old = kernels.Builtin()[name]
-	}
-	res.Diff = diffLines(old, text)
-	draft := kernels.Drivers{Saved: map[string]kernels.Saved{}}
-	for k, v := range cur.Saved {
-		draft.Saved[k] = v
-	}
-	draft.Saved[name] = kernels.Saved{Name: name, Text: text}
-	drv, full, err := draft.Resolve(name)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	res.Kernel = drv.Kernel
-	// 继承了它的驱动也要能展开。
-	for _, e := range draft.List() {
-		if e.Error != "" {
-			res.Error = "保存后 " + e.Name + " 无法展开：" + e.Error
-			return res
-		}
-	}
-	dir, err := os.MkdirTemp(s.dataDir(), "driver-check-")
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	defer os.RemoveAll(dir)
-	certPEM, keyPEM, err := selfSigned("check.weir.local")
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "1.crt"), []byte(certPEM), 0o600)
-	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "1.key"), []byte(keyPEM), 0o600)
-	}
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	bin, version := s.checkBinary(drv)
-	res.Version = version
-	failed, unknown := false, bin == ""
-	for _, p := range drv.SortedPresets() {
-		sample := DriverSample{Preset: p.ID, State: "passed"}
-		body, err := samplePreset(drv, full, Preset{Preset: p, Kernel: drv.Kernel}, dir)
-		switch {
-		case err != nil:
-			sample.State, sample.Log = "failed", err.Error()
-		case bin == "":
-			sample.State = "unknown"
-		default:
-			if out, err := runCheck(ctx, bin, drv, body, dir, p.ID); err != nil {
-				sample.State, sample.Log = "failed", out
-			}
-		}
-		failed = failed || sample.State == "failed"
-		res.Samples = append(res.Samples, sample)
-	}
-	if len(drv.Presets) == 0 {
-		if drv.Kernel != "mihomo" {
-			res.Error = "驱动没有任何方案，无法生成样例配置检查"
-			return res
-		}
-		sample := DriverSample{Preset: "client", State: "unknown"}
-		if bin != "" {
-			sample.State = "passed"
-			if output, e := runCheck(ctx, bin, drv, mihomoCheckConfig, dir, "client"); e != nil {
-				sample.State, sample.Log, failed = "failed", safeCheckOutput(output), true
-			}
-		}
-		res.Samples = append(res.Samples, sample)
-	}
-	switch {
-	case failed:
-		res.Error = "样例配置检查未通过"
-		return res
-	case unknown:
-		res.State = "unknown"
-		if runtime.GOOS != "linux" {
-			res.Error = "中心不是 Linux，只做了生成检查"
-		} else {
-			res.Error = "中心没有 " + drv.Kernel + " 在这个驱动版本区间里的程序，只做了生成检查；先在内核页下载一个版本"
-		}
-	default:
-		res.State = "passed"
-	}
-	if live {
-		res.Live = s.liveCheck(ctx, drv, full)
-		if res.Live.State == "failed" {
-			res.State, res.Error = "failed", "VPS 实测未通过"
-		}
-	}
-	return res
-}
-
-// checkBinary 选中心本机架构、在驱动区间里的最新已下载版本（没有或不是 Linux 时为空）。
-func (s *Server) checkBinary(d kernelconf.Driver) (string, string) {
-	if runtime.GOOS != "linux" {
-		return "", ""
-	}
-	for _, v := range s.kernelCache().Versions(d.Kernel, runtime.GOARCH) {
-		if d.Covers(v) {
-			if path, _, err := s.kernelCache().Verify(d.Kernel, v, runtime.GOARCH); err == nil {
-				return path, v
-			}
-		}
-	}
-	return "", ""
-}
-
-// samplePreset 按方案生成一个样例节点与两个凭据，用驱动生成配置。
-func samplePreset(drv kernelconf.Driver, full string, p Preset, certDir string) ([]byte, error) {
-	settings, err := presetSettings(p)
-	if err != nil {
-		return nil, err
-	}
-	in := contracts.Inbound{ID: 1, Tag: "sample", Kernel: drv.Kernel, Protocol: p.Protocol, Port: 20001, Network: p.Network, Security: p.Security, Settings: settings}
-	if p.Cert != "none" {
-		in.CertID = 1
-	}
-	var creds []contracts.Credential
-	for i := int64(1); i <= 2; i++ {
-		id, pw := newSecret(p.Protocol)
-		creds = append(creds, contracts.Credential{ID: i, InboundID: 1, StatsKey: fmt.Sprintf("s%d", i), UserKey: fmt.Sprintf("u%d", i), UUID: id, Password: pw})
-	}
-	cfg := contracts.GateConfig{Ports: contracts.PortPlan{XrayStats: 20002, SingboxStats: 20003}, Inbounds: []contracts.Inbound{in}, Credentials: creds,
-		Drivers: map[string]string{drv.Kernel: full}}
-	out, err := kernelconf.Build(cfg, kernelconf.Options{CertDir: certDir})
-	if err != nil {
-		return nil, err
-	}
-	if drv.Kernel == "xray" {
-		return out.Xray, nil
-	}
-	return out.Singbox, nil
-}
-
-func runCheck(ctx context.Context, bin string, drv kernelconf.Driver, body []byte, dir, id string) (string, error) {
-	path := filepath.Join(dir, id+".json")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		return err.Error(), err
-	}
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	args := kernelconf.Args(drv.Check, path)
-	if drv.Kernel == "mihomo" {
-		args = append(args, "-d", dir)
-	}
-	out, err := exec.CommandContext(cctx, bin, args...).CombinedOutput()
-	text := strings.TrimSpace(string(out))
-	if len(text) > 1200 {
-		text = text[len(text)-1200:]
-	}
-	if err != nil && text == "" {
-		text = err.Error() // 内核根本没能运行（如程序损坏、架构不对）时没有输出，交回启动错误本身
-	}
-	return text, err
-}
-
-// liveCheck 在一台运行着这个驱动区间里内核版本、有启用节点的 VPS 上，用草稿驱动实测一个节点。
-func (s *Server) liveCheck(ctx context.Context, drv kernelconf.Driver, full string) *DriverLiveCheck {
-	gates, err := s.Store.Ent.Gate.Query().All(ctx)
-	if err != nil {
-		return &DriverLiveCheck{State: "skipped", Error: err.Error()}
-	}
-	for _, g := range gates {
-		if !gateOnline(g) || !drv.Covers(g.KernelsRunning[drv.Kernel]) {
-			continue
-		}
-		nodes, err := s.Store.Ent.Node.Query().Where(node.GateIDEQ(g.ID)).All(ctx)
-		if err != nil {
-			continue
-		}
-		for _, n := range nodes {
-			if !n.Enabled || n.Kernel != drv.Kernel {
-				continue
-			}
-			res, err := s.testNodeWith(ctx, n, n.Settings, map[string]string{drv.Kernel: full})
-			if err != nil {
-				msg := err.Error()
-				if log, ok := res["log"]; ok {
-					msg += "：" + fmt.Sprint(log)
-				}
-				return &DriverLiveCheck{State: "failed", Gate: g.Name, Node: n.Name, Error: msg}
-			}
-			return &DriverLiveCheck{State: "passed", Gate: g.Name, Node: n.Name}
-		}
-	}
-	return &DriverLiveCheck{State: "skipped", Error: "没有在线的 VPS 运行着这个驱动覆盖的内核版本并有启用的节点，未做 VPS 实测"}
-}
-
 func (s *Server) checkDriverHandler(c *gin.Context) {
 	var req struct {
 		Name string `json:"name"`
@@ -385,7 +194,12 @@ func (s *Server) checkDriverHandler(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	c.JSON(200, gin.H{"check": s.checkDriver(c.Request.Context(), req.Name, req.Text, req.Live)})
+	check, err := s.checkDriver(c.Request.Context(), req.Name, req.Text, req.Live)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
+	c.JSON(200, gin.H{"check": check})
 }
 
 // saveDriverVersion 新增一个保存版本并让 Gate 重新编译配置。
@@ -423,7 +237,16 @@ func (s *Server) saveDriverHandler(c *gin.Context) {
 		failDetail(c, 400, "driver_invalid", fmt.Sprintf("驱动里写的名称是 %q，与 %s 不一致", got, name), nil)
 		return
 	}
-	check := s.checkDriver(ctx, name, req.Text, s.driverInUse(ctx, name))
+	inUse, err := s.driverInUse(ctx, name)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
+	check, err := s.checkDriver(ctx, name, req.Text, inUse)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
 	if check.State == "failed" {
 		c.AbortWithStatusJSON(422, gin.H{"error": gin.H{"code": "driver_check_failed", "message": check.Error}, "check": check})
 		return
@@ -438,16 +261,24 @@ func (s *Server) saveDriverHandler(c *gin.Context) {
 }
 
 // driverInUse：有已下载的内核版本或运行中的 VPS 用到它。
-func (s *Server) driverInUse(ctx context.Context, name string) bool {
-	u := s.driverUsage(ctx, s.drivers(ctx))[name]
-	return len(u.Versions)+len(u.Gates) > 0
+func (s *Server) driverInUse(ctx context.Context, name string) (bool, error) {
+	drvSet, err := s.drivers(ctx)
+	if err != nil {
+		return false, err
+	}
+	u := s.driverUsage(ctx, drvSet)[name]
+	return len(u.Versions)+len(u.Gates) > 0, nil
 }
 
 func (s *Server) toggleDriver(disable bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		name := c.Param("name")
-		d := s.drivers(ctx)
+		d, err := s.drivers(ctx)
+		if err != nil {
+			failInternal(c, 503, "drivers_unavailable", err)
+			return
+		}
 		text, ok := d.Saved[name]
 		if _, builtin := kernels.Builtin()[name]; !ok && !builtin {
 			failure(c, 404, "driver_not_found")
@@ -516,7 +347,16 @@ func (s *Server) rollbackDriver(c *gin.Context) {
 	if text == "" {
 		text = kernels.Builtin()[name]
 	}
-	check := s.checkDriver(ctx, name, text, s.driverInUse(ctx, name))
+	inUse, err := s.driverInUse(ctx, name)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
+	check, err := s.checkDriver(ctx, name, text, inUse)
+	if err != nil {
+		failInternal(c, 503, "drivers_unavailable", err)
+		return
+	}
 	if check.State == "failed" {
 		c.AbortWithStatusJSON(422, gin.H{"error": gin.H{"code": "driver_check_failed", "message": check.Error}, "check": check})
 		return
@@ -532,5 +372,5 @@ func (s *Server) rollbackDriver(c *gin.Context) {
 
 // gateOnline：90 秒内有心跳（与 VPS 列表一致）。
 func gateOnline(g *ent.Gate) bool {
-	return g.LastSeenAt != nil && time.Since(*g.LastSeenAt) < 90*time.Second
+	return g.LastSeenAt != nil && time.Since(*g.LastSeenAt) < gateOnlineTTL
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/accesscode"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/link"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
@@ -69,9 +68,9 @@ func TestAccessCodeSnapshotAndRegisterTransaction(t *testing.T) {
 	anon := &testClient{t: t, router: s.Router()}
 	mustJSON(t, anon, "POST", "/api/v1/auth/register", map[string]any{"email": "missing@invite.test", "password": "Passw0rd"}, 400)
 	broken := true
-	s.Store.Ent.SubGrant.Use(func(next ent.Mutator) ent.Mutator {
+	s.Store.Ent.User.Use(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-			if broken {
+			if broken && m.Op().Is(ent.OpUpdateOne) {
 				return nil, errors.New("injected grant failure")
 			}
 			return next.Mutate(ctx, m)
@@ -94,7 +93,7 @@ func TestAccessCodeSnapshotAndRegisterTransaction(t *testing.T) {
 	if u.Quota != 4096 || u.Unlimited || u.AllNodes || len(u.NodeIds) != 1 || u.ExpiresAt == nil || time.Until(*u.ExpiresAt) < 29*24*time.Hour {
 		t.Fatalf("initial grant: %+v", u)
 	}
-	if s.Store.Ent.SubGrant.Query().Where(subgrant.UserIDEQ(u.ID)).CountX(ctx) != 1 || s.Store.Ent.Link.Query().Where(link.UserIDEQ(u.ID)).CountX(ctx) != 1 {
+	if s.Store.Ent.Link.Query().Where(link.UserIDEQ(u.ID)).CountX(ctx) != 1 {
 		t.Fatal("initial authorizations missing")
 	}
 	if s.Store.Ent.AccessCode.GetX(ctx, stored.ID).UsedBy == nil || *s.Store.Ent.AccessCode.GetX(ctx, stored.ID).UsedBy != u.ID {

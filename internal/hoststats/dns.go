@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shusfun/weir/internal/publicnet"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 // CompareDNS compares resolver answers; CDN geolocation can legitimately differ.

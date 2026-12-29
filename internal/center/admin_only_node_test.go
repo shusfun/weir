@@ -359,10 +359,10 @@ func TestAdminOnlyNodeToggleConcurrentAuthRace(t *testing.T) {
 		},
 	}
 
-	authResults, authErr := s.UpdateNodeAuthorizedUsers(ctx, nInterleaveID, []int{u1ID, u2ID})
+	authResults, _, authErr := s.SetNodeAuthorizedUsers(ctx, nInterleaveID, []int{u1ID, u2ID}, false)
 	s.Store.Lock = origLock
 	if authErr != nil {
-		t.Fatalf("UpdateNodeAuthorizedUsers unexpected top-level error: %v", authErr)
+		t.Fatalf("SetNodeAuthorizedUsers unexpected top-level error: %v", authErr)
 	}
 	if toggleErr != nil {
 		t.Fatal(toggleErr)
@@ -421,9 +421,9 @@ func TestAdminOnlyNodeToggleConcurrentAuthRace(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			go func() {
 				<-start
-				_, err := s.UpdateNodeAuthorizedUsers(ctx, nRaceID, []int{u1ID, u2ID})
+				_, _, err := s.SetNodeAuthorizedUsers(ctx, nRaceID, []int{u1ID, u2ID}, false)
 				if err != nil && !errors.Is(err, errAdminOnlyNodeForbidden) {
-					done <- fmt.Errorf("UpdateNodeAuthorizedUsers err: %w", err)
+					done <- fmt.Errorf("SetNodeAuthorizedUsers err: %w", err)
 					return
 				}
 				done <- nil
@@ -432,9 +432,11 @@ func TestAdminOnlyNodeToggleConcurrentAuthRace(t *testing.T) {
 		for _, uid := range []int{u1ID, u2ID} {
 			go func(targetUID int) {
 				<-start
-				_, err := s.AuthorizeUserNodes(ctx, targetUID, &[]int{nRaceID}, false)
+				allFalse := false
+				raceIDs := []int{nRaceID}
+				_, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: targetUID, AllNodes: &allFalse, NodeIDs: &raceIDs}, false)
 				if err != nil && !errors.Is(err, errAdminOnlyNodeForbidden) {
-					done <- fmt.Errorf("AuthorizeUserNodes(%d) err: %w", targetUID, err)
+					done <- fmt.Errorf("ApplyUserGrants(%d) err: %w", targetUID, err)
 					return
 				}
 				done <- nil
@@ -549,7 +551,9 @@ func TestAdminOnlyNodeToggleConcurrentSaveLinkRace(t *testing.T) {
 		"gate_id": gid, "preset": "ss2022", "name": "LockOrder-Node", "skip_probe": true,
 	}, 200)
 	nInitID := int(nInitRes["id"].(float64))
-	if _, err := s.AuthorizeUserNodes(ctx, u1ID, &[]int{nInitID}, false); err != nil {
+	allFalseInit := false
+	initIDs := []int{nInitID}
+	if _, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: u1ID, AllNodes: &allFalseInit, NodeIDs: &initIDs}, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -581,7 +585,9 @@ func TestAdminOnlyNodeToggleConcurrentSaveLinkRace(t *testing.T) {
 		}, 200)
 		nRaceID := int(nRaceRes["id"].(float64))
 
-		if _, err := s.AuthorizeUserNodes(ctx, u1ID, &[]int{nRaceID}, false); err != nil {
+		allFalseRace := false
+		raceIDs := []int{nRaceID}
+		if _, err := s.ApplyUserGrants(ctx, GrantRequest{UserID: u1ID, AllNodes: &allFalseRace, NodeIDs: &raceIDs}, false); err != nil {
 			t.Fatal(err)
 		}
 		u1Link := s.Store.Ent.Link.Query().Where(link.UserIDEQ(u1ID)).FirstX(ctx)

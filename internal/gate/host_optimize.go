@@ -34,7 +34,8 @@ func (h *Helper) optimizeHost(ctx context.Context, task contracts.HostOptimizeTa
 	}
 	seen := make(map[string]bool, len(task.Items))
 	for _, it := range task.Items {
-		if !contracts.HostRepairAllowed(it.Key, it.Value) || it.Key == "dns.resolvers" || it.Key == "dns.recheck" {
+		kind, ok := contracts.HostRepairKindOf(it.Key)
+		if !ok || kind != contracts.HostRepairTuning || !contracts.HostRepairAllowed(it.Key, it.Value) {
 			res.Errors = append(res.Errors, contracts.HostOptimizeError{
 				Key:   it.Key,
 				Stage: "apply",

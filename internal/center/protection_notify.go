@@ -49,7 +49,10 @@ func (s *Server) deliverProtectionNotification(ctx context.Context, id string) e
 			if err != nil {
 				return err
 			}
-			raw, _ := json.Marshal(row.Data)
+			raw, err := json.Marshal(row.Data)
+			if err != nil {
+				return err
+			}
 			if err = contracts.DecodeStrict(raw, &action, 64<<10); err != nil {
 				return err
 			}
@@ -59,7 +62,11 @@ func (s *Server) deliverProtectionNotification(ctx context.Context, id string) e
 			action.Notification, action.NotificationAttempts = "pending", action.NotificationAttempts+1
 			next := time.Now().UTC().Add(time.Minute << (action.NotificationAttempts - 1))
 			action.NotificationNext = &next
-			if err = row.Update().SetData(toMap(action)).Exec(ctx); err != nil {
+			actionData, encErr := toMap(action)
+			if encErr != nil {
+				return encErr
+			}
+			if err = row.Update().SetData(actionData).Exec(ctx); err != nil {
 				return err
 			}
 			claimed = true

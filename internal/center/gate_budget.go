@@ -30,6 +30,9 @@ const (
 
 // userGates 返回该用户当前有有效（非内部）凭据的 Gate。
 func (s *Server) userGates(ctx context.Context, uid int) ([]int, error) {
+	if err := s.checkFault("userGates.credentialQuery"); err != nil {
+		return nil, err
+	}
 	creds, err := s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid), credential.InternalEQ(false)).All(ctx)
 	if err != nil || len(creds) == 0 {
 		return nil, err
@@ -290,7 +293,9 @@ func (s *Server) publishExecutionLocked(ctx context.Context, gid int) error {
 	}
 	if raw != "" {
 		var prev contracts.GateExecution
-		_ = json.Unmarshal([]byte(raw), &prev)
+		if err = json.Unmarshal([]byte(raw), &prev); err != nil {
+			return fmt.Errorf("解析 VPS 执行快照失败: %w", err)
+		}
 		seq = prev.Seq + 1
 	}
 	rows, err := s.Store.Ent.Budget.Query().Where(budget.GateIDEQ(gid)).All(ctx)

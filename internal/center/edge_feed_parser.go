@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"slices"
 	"strconv"
@@ -690,7 +691,8 @@ func walkEdgeFeedJSON(v any, depth int, add func(string, *int, string, string), 
 func parseEdgeFeedJSON(raw []byte, add func(string, *int, string, string), stats *parsedEdgeFeed) error {
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return errEdgeFeedBadJSON
+		slog.Warn("parse edge feed json failed", "err", sanitizeReasonError(err))
+		return wrapSentinelCause(errEdgeFeedBadJSON, err)
 	}
 	walkEdgeFeedJSON(doc, 0, add, stats)
 	return nil

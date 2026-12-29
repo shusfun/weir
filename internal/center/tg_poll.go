@@ -486,7 +486,7 @@ func (s *Server) loadTelegramOffset(ctx context.Context) (int64, error) {
 			"key", tgUpdatesOffsetKey,
 			"raw", redact(raw),
 			"negative", parseErr == nil && v < 0,
-			"err", parseErr,
+			"err", sanitizeReasonError(parseErr),
 		)
 		_ = s.Store.KV.Set(ctx, tgUpdatesOffsetKey+":corrupted", raw, 7*24*time.Hour)
 		if delErr := s.Store.KV.Del(ctx, tgUpdatesOffsetKey); delErr != nil {
@@ -513,7 +513,10 @@ func (s *Server) fetchTelegramUpdates(ctx context.Context, client *http.Client, 
 	if offset > 0 {
 		payload["offset"] = offset
 	}
-	body, _ := json.Marshal(payload)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, false, errors.New(redactTelegramError(err.Error(), token))
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/bot"+token+"/getUpdates", bytes.NewReader(body))
 	if err != nil {
 		return nil, false, errors.New(redactTelegramError(err.Error(), token))
@@ -535,7 +538,14 @@ func (s *Server) fetchTelegramUpdates(ctx context.Context, client *http.Client, 
 		Description string     `json:"description"`
 		Result      []tgUpdate `json:"result"`
 	}
-	_ = json.Unmarshal(rawBody, &decoded)
+	if len(rawBody) > 0 {
+		if err := json.Unmarshal(rawBody, &decoded); err != nil {
+			if resp.StatusCode == http.StatusConflict {
+				return nil, true, nil
+			}
+			return nil, false, fmt.Errorf("telegram_invalid_response: status=%d", resp.StatusCode)
+		}
+	}
 	if resp.StatusCode == http.StatusConflict || (!decoded.OK && decoded.ErrorCode == http.StatusConflict) {
 		return nil, true, nil
 	}
@@ -569,11 +579,14 @@ func (s *Server) answerCallbackQuery(ctx context.Context, cfg NotifySettings, ca
 	if base == "" {
 		base = defaultNotify().APIBase
 	}
-	body, _ := json.Marshal(map[string]any{
+	body, err := json.Marshal(map[string]any{
 		"callback_query_id": callbackID,
 		"text":              text,
 		"show_alert":        showAlert,
 	})
+	if err != nil {
+		return errors.New(redactTelegramError(err.Error(), token))
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/bot"+token+"/answerCallbackQuery", bytes.NewReader(body))
 	if err != nil {
 		return errors.New(redactTelegramError(err.Error(), token))
@@ -646,7 +659,8 @@ func (s *Server) handleTelegramCallback(ctx context.Context, cfg NotifySettings,
 	}
 
 	var payload tgCallbackPayload
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil { // json-err-tolerated: notifies Telegram user of invalid context and aborts callback
+		slog.WarnContext(ctx, "decode tg callback payload failed", "err", sanitizeReasonError(err))
 		return s.answerCallbackQuery(ctx, cfg, cb.ID, "操作上下文无效", true)
 	}
 

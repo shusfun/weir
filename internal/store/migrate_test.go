@@ -43,10 +43,10 @@ func TestMigrationRecoveryAndVersionGuard(t *testing.T) {
 				t.Fatal("migration changed account data")
 			}
 			var status string
-			if err := s.DB.QueryRowContext(ctx, `SELECT status FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&status); err != nil || status != "applied" {
+			if err := s.DB.QueryRowContext(ctx, `SELECT status FROM schema_migrations WHERE version=$1`, SchemaVersion).Scan(&status); err != nil || status != "applied" {
 				t.Fatalf("status %s %v", status, err)
 			}
-			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET version='9999999999' WHERE version=$1`, schemaVersion); err != nil {
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET version='9999999999' WHERE version=$1`, SchemaVersion); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.migrate(context.Background(), ""); err == nil {
@@ -799,7 +799,7 @@ func TestUpgradeFromV0145EdgeSchema(t *testing.T) {
 				if err := s.DB.QueryRowContext(ctx, `SELECT version, stage, status FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&ver, &stage, &status); err != nil {
 					t.Fatal(err)
 				}
-				if ver != schemaVersion || stage != "complete" || status != "applied" {
+				if ver != SchemaVersion || stage != "complete" || status != "applied" {
 					t.Fatalf("unexpected schema_migrations row: version=%s stage=%s status=%s", ver, stage, status)
 				}
 			})
@@ -880,7 +880,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 		var firstUpdatedAt int64
-		if err := s1.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&firstUpdatedAt); err != nil {
+		if err := s1.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, SchemaVersion).Scan(&firstUpdatedAt); err != nil {
 			t.Fatal(err)
 		}
 		if err := s1.Close(); err != nil {
@@ -895,7 +895,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 		defer s2.Close()
 
 		var secondUpdatedAt int64
-		if err := s2.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&secondUpdatedAt); err != nil {
+		if err := s2.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, SchemaVersion).Scan(&secondUpdatedAt); err != nil {
 			t.Fatal(err)
 		}
 		if secondUpdatedAt != firstUpdatedAt {
@@ -916,7 +916,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 			}
 
 			var firstUpdatedAt int64
-			if err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&firstUpdatedAt); err != nil {
+			if err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, SchemaVersion).Scan(&firstUpdatedAt); err != nil {
 				t.Fatal(err)
 			}
 			// 同版本 complete/applied 二次迁移直接走快路径，不改写 schema_migrations。
@@ -924,7 +924,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 				t.Fatal(err)
 			}
 			var secondUpdatedAt int64
-			if err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&secondUpdatedAt); err != nil {
+			if err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM schema_migrations WHERE version=$1`, SchemaVersion).Scan(&secondUpdatedAt); err != nil {
 				t.Fatal(err)
 			}
 			if secondUpdatedAt != firstUpdatedAt {
@@ -932,7 +932,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 			}
 
 			// 同版本 status='running' 不得命中快路径，必须完整跑通并恢复为 applied。
-			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET stage='workers',status='running',updated_at=0 WHERE version=$1`, schemaVersion); err != nil {
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET stage='workers',status='running',updated_at=0 WHERE version=$1`, SchemaVersion); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.migrate(ctx, ""); err != nil {
@@ -940,7 +940,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 			}
 			var stage, status string
 			var recoveredAt int64
-			if err := s.DB.QueryRowContext(ctx, `SELECT stage, status, updated_at FROM schema_migrations WHERE version=$1`, schemaVersion).Scan(&stage, &status, &recoveredAt); err != nil {
+			if err := s.DB.QueryRowContext(ctx, `SELECT stage, status, updated_at FROM schema_migrations WHERE version=$1`, SchemaVersion).Scan(&stage, &status, &recoveredAt); err != nil {
 				t.Fatal(err)
 			}
 			if stage != "complete" || status != "applied" || recoveredAt <= 0 {
@@ -965,7 +965,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 			}
 
 			// 同版本校验和不匹配必须拒绝。
-			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET checksum='stale-checksum' WHERE version=$1`, schemaVersion); err != nil {
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET checksum='stale-checksum' WHERE version=$1`, SchemaVersion); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.migrate(ctx, ""); err == nil || !strings.Contains(err.Error(), "incompatible with this binary") {

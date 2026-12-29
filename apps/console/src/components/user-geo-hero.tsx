@@ -13,22 +13,20 @@ import { formatByteRate } from "../lib/format-rate";
 import { bytes } from "../lib/models";
 import { useIsDark } from "../theme";
 import {
-  bundleArcs,
-  computeArcControl,
   computeHeroUsage,
   countUnknownInfraPlaces,
   geoCoverageSourceLabel,
   geoCoverageStatusLabel,
   hasCoords,
-  healthOf,
   isNodeScopedPlace,
   mergeGeoCoverage,
   mergePlaceLiveDeltas,
   optimalCenterLon,
-  pointOnQuad,
   unsupportedGeoCoverage,
   type MapHealth,
-} from "./geo-map-model";
+} from "../lib/geo-map-model";
+import { healthOf } from "../lib/geo-map-cluster";
+import { bundleArcs, computeArcControl, pointOnQuad } from "../lib/geo-map-layout";
 import { buildGeoWorld, rateIntensity, readGeoThemeColors } from "./geo-world";
 
 interface HeroArc {

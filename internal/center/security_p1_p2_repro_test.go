@@ -87,7 +87,7 @@ func TestProtectionBlockIPv6NormalizationAndNoFullTableScan(t *testing.T) {
 
 	doc := policydata.Empty()
 	doc.Site["enabled"] = json.RawMessage(`true`)
-	s.Store.Ent.Setting.Create().SetKey(protectionPolicyKey).SetValue(toMap(doc)).SaveX(ctx)
+	s.Store.Ent.Setting.Create().SetKey(protectionPolicyKey).SetValue(mustToMap(t, doc)).SaveX(ctx)
 
 	event := &SecurityEvent{ID: 8801, SourceIP: "2001:db8::1", Status: "analyzing", CreatedAt: time.Now().UTC(), TraceID: randomHex(16)}
 	if err := s.saveEvent(ctx, event); err != nil {
@@ -289,7 +289,6 @@ func TestSameOriginAndWSBrowserContextCheckScheme(t *testing.T) {
 }
 
 func TestRecommendedHandlerLogsRedactedErrAndMasksResponse(t *testing.T) {
-	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 
@@ -300,7 +299,7 @@ func TestRecommendedHandlerLogsRedactedErrAndMasksResponse(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	origLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil))) // 改全局 logger，不能并行
 	defer slog.SetDefault(origLogger)
 
 	w := admin.do("GET", "/api/v1/admin/kernels/xray/recommended", nil, nil)

@@ -103,9 +103,9 @@ func TestSubscriptionTransportTagsForDefaultDirectNodeNames(t *testing.T) {
 	s.GeoDB = fakeGeo{"203.0.113.1": {Country: "HK"}, "203.0.113.2": {Country: "JP"}}
 	hk := &ent.Gate{ID: 1, Name: "港线", PublicHost: "203.0.113.1"}
 	jp := &ent.Gate{ID: 2, Name: "日线", PublicHost: "203.0.113.2"}
-	preset, ok := s.presetByID(ctx, "vless-reality")
-	if !ok {
-		t.Fatal("missing REALITY preset")
+	preset, ok, pErr := s.findPresetByID(ctx, "vless-reality")
+	if pErr != nil || !ok {
+		t.Fatalf("missing REALITY preset: ok=%v err=%v", ok, pErr)
 	}
 	base := &ent.Node{ID: 1, Name: hk.Name + " " + preset.Name, Preset: preset.ID, Protocol: "vless", Security: "reality"}
 	hkWS := &ent.Node{ID: 2, Name: " 港线 ", Protocol: "vmess", Network: "ws"}
@@ -133,13 +133,13 @@ func TestSubscriptionTransportTagsForDefaultDirectNodeNames(t *testing.T) {
 		}
 	}
 	assertNames(es, []string{
-		"🇭🇰 香港 · 港线 · REALITY", "🇭🇰 香港 · 港线 · VMess-WS · 入口甲", "🇭🇰 香港 · 手动命名", "🇭🇰 香港 · 港线",
+		"🇭🇰 香港 · 港线 01", "🇭🇰 香港 · 港线 · VMess-WS · 入口甲", "🇭🇰 香港 · 手动命名", "🇭🇰 香港 · 港线 02",
 		"🇯🇵 日本 · 日线", "🇯🇵 日本 · 日线 · 入口乙", "🇯🇵 日本 · 日线 · 入口丙",
 	})
 	a := &ent.Node{Protocol: "vless", Network: "grpc"}
 	b := &ent.Node{Protocol: "vless", Network: "grpc"}
 	assertNames([]subscriptionEntry{{gate: hk, node: a}, {gate: hk, node: a, candidate: &ent.EdgeCandidate{Label: "备用"}}, {gate: hk, node: b}},
-		[]string{"🇭🇰 香港 · 港线 · gRPC 01", "🇭🇰 香港 · 港线 · gRPC · 备用", "🇭🇰 香港 · 港线 · gRPC 02"})
+		[]string{"🇭🇰 香港 · 港线", "🇭🇰 香港 · 港线 · 备用", "🇭🇰 香港 · 港线 · gRPC"})
 	assertNames([]subscriptionEntry{{gate: hk, node: a}, {gate: hk, node: hkCustom}, {gate: hk, node: b, chain: &ent.Chain{}}},
 		[]string{"🇭🇰 香港 · 港线 01", "🇭🇰 香港 · 手动命名", "🇭🇰 香港 · 港线 02"})
 }

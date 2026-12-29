@@ -70,10 +70,11 @@ func (b bypassSpec) count() int       { return len(b.Domains) + len(b.DomainSuff
 func collectBypass(lay layout) bypassSpec {
 	var spec bypassSpec
 	for _, r := range lay.Rules {
-		if r.Bypass && r.Policy == "DIRECT" {
+		if r.Bypass && r.Policy == GroupDirect {
 			spec.add(r.Kind, r.Values)
 		}
 	}
+	stripProtectedFromBypass(&spec, lay.ProtectedHosts)
 	return spec
 }
 
@@ -92,6 +93,7 @@ func collectBypassFromPlan(plan *Plan) bypassSpec {
 			spec.add(r.Kind, r.Values)
 		}
 	}
+	stripProtectedFromBypass(&spec, plan.ProtectedHosts)
 	return spec
 }
 
@@ -176,10 +178,15 @@ func clashBypassTUN(spec bypassSpec) map[string]any {
 }
 
 // ClashBypassOverrideScript 生成适用于 FlClash / Clash Verge / Mihomo Party 的增量覆写脚本。
-func ClashBypassOverrideScript(plan *Plan) (domains []string, cidrs []string, script string) {
-	spec := collectBypassFromPlan(plan)
+func ClashBypassOverrideScript(plan *Plan) (domains []string, cidrs []string, script string, err error) {
+	return clashBypassOverrideScriptWith(plan, json.Marshal)
+}
+
+func clashBypassOverrideScriptWith(plan *Plan, marshal func(any) ([]byte, error)) (domains []string, cidrs []string, script string, err error) {
+	var report CompatibilityReport
+	spec := collectBypassFromPlan(protectPlan(plan, &report))
 	if spec.empty() {
-		return nil, nil, ""
+		return nil, nil, "", nil
 	}
 	domains = clashBypassDomainPatterns(spec)
 	if domains == nil {
@@ -189,8 +196,14 @@ func ClashBypassOverrideScript(plan *Plan) (domains []string, cidrs []string, sc
 	if cidrs == nil {
 		cidrs = []string{}
 	}
-	domainsJSON, _ := json.Marshal(domains)
-	cidrsJSON, _ := json.Marshal(cidrs)
+	domainsJSON, err := marshal(domains)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("编码绕过域名失败: %w", err)
+	}
+	cidrsJSON, err := marshal(cidrs)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("编码绕过网段失败: %w", err)
+	}
 	script = fmt.Sprintf(`// Weir 增量覆写脚本：安全追加彻底绕过域名与网段，不覆盖原有 DNS 与 TUN 开关
 function main(config) {
   const bypassDomains = %s;
@@ -224,7 +237,7 @@ function main(config) {
   return config;
 }
 `, string(domainsJSON), string(cidrsJSON))
-	return domains, cidrs, script
+	return domains, cidrs, script, nil
 }
 
 func writeINIDNSGeneral(b *strings.Builder, target string) {

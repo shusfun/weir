@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/chain"
@@ -34,9 +33,9 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/recoverycode"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/sample"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subpull"
 	"github.com/shusfun/weir/internal/store/ent/user"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 const (
@@ -165,7 +164,11 @@ func (s *Server) listUsers(c *gin.Context) {
 		x.chains = row.Count
 		summaries[row.UserID] = x
 	}
-	ownerID, followers, modes := computeProxyModes(items)
+	ownerID, followers, modes, pErr := computeProxyModes(items)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
 	out := make([]gin.H, 0, len(items))
 	for _, u := range items {
 		row := s.adminUserView(ctx, u, summaries[u.ID])
@@ -218,8 +221,8 @@ func (s *Server) applyPlan(ctx context.Context, m *ent.UserMutation, p planReque
 			m.ClearExpiresAt()
 		} else {
 			var t time.Time
-			if json.Unmarshal(p.ExpiresAt, &t) != nil {
-				return errors.New("invalid_expires_at")
+			if err := json.Unmarshal(p.ExpiresAt, &t); err != nil {
+				return wrapErrCause("invalid_expires_at", err)
 			}
 			m.SetExpiresAt(t)
 		}
@@ -265,11 +268,9 @@ func (s *Server) EnsureAdminsAllNodes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	allTrue := true
 	for _, u := range items {
-		if err = u.Update().SetAllNodes(true).Exec(ctx); err != nil {
-			return err
-		}
-		if err = s.SyncUser(ctx, u.ID); err != nil {
+		if _, err = s.ApplyUserGrants(ctx, GrantRequest{UserID: u.ID, AllNodes: &allTrue}, false); err != nil {
 			return err
 		}
 	}
@@ -323,12 +324,17 @@ func (s *Server) createUser(c *gin.Context) {
 	}
 	weak, weakReason := assessAccountPassword(req.Password, email)
 	ctx := c.Request.Context()
-	create := s.Store.Ent.User.Create().SetEmail(email).SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).SetRole(user.RoleUser)
-	if err = s.applyPlan(ctx, create.Mutation(), req.planRequest); err != nil {
-		failure(c, 400, err.Error())
+	tx, err := s.Store.Ent.Tx(ctx)
+	if err != nil {
+		failInternal(c, 500, "create_failed", err)
 		return
 	}
-	if err = s.applyPlanNodeAuthMutation(ctx, s.Store.Ent, nil, create.Mutation(), req.planRequest); err != nil {
+	defer tx.Rollback()
+	storeCopy := *s.Store
+	storeCopy.Ent = tx.Client()
+	txServer := &Server{Store: &storeCopy}
+	create := tx.User.Create().SetEmail(email).SetPasswordHash(string(hash)).SetPasswordWeak(weak).SetPasswordWeakReason(weakReason).SetRole(user.RoleUser)
+	if err = txServer.applyPlan(ctx, create.Mutation(), req.planRequest); err != nil {
 		failure(c, 400, err.Error())
 		return
 	}
@@ -337,10 +343,25 @@ func (s *Server) createUser(c *gin.Context) {
 		failure(c, 409, "email_taken")
 		return
 	}
-	if _, err = s.Store.Ent.Link.Create().SetUserID(u.ID).SetName("默认").SetToken(linkToken()).Save(ctx); err != nil {
+	if grantReq, hasGrant := planGrantRequest(u.ID, u, req.planRequest, true); hasGrant {
+		if _, err = applyUserGrantTx(ctx, tx, u, grantReq); err != nil {
+			failure(c, 400, err.Error())
+			return
+		}
+		if u, err = tx.User.Get(ctx, u.ID); err != nil {
+			failInternal(c, 500, "create_failed", err)
+			return
+		}
+	}
+	if _, err = tx.Link.Create().SetUserID(u.ID).SetName("默认").SetToken(linkToken()).Save(ctx); err != nil {
 		failInternal(c, 500, "link_failed", err)
 		return
 	}
+	if err = tx.Commit(); err != nil {
+		failInternal(c, 500, "create_failed", err)
+		return
+	}
+	u.Unwrap()
 	if err = s.SyncUser(ctx, u.ID); err != nil {
 		failInternal(c, 500, "sync_failed", err)
 		return
@@ -450,11 +471,81 @@ func (s *Server) updateUser(c *gin.Context) {
 		weak, weakReason := assessAccountPassword(req.Password, u.Email)
 		pw = passwordUpdate{hash: string(hash), weak: weak, reason: weakReason}
 	}
+	if c.GetBool(dryRunKey) {
+		var impactPtr *subImpact
+		preview := []string{}
+		grantReq, hasGrant := planGrantRequest(u.ID, u, req.planRequest, false)
+		if hasGrant {
+			change, gErr := s.ApplyUserGrants(ctx, grantReq, true)
+			if gErr != nil {
+				failInternal(c, 500, "preview_failed", gErr)
+				return
+			}
+			candUser := cloneUserWithGrantChange(u, change)
+			curPol, pErr := loadPolicy(u)
+			if pErr != nil {
+				failInternal(c, 503, "query_failed", pErr)
+				return
+			}
+			siteOrigin, oErr := s.siteOriginChecked(c)
+			if oErr != nil {
+				failInternal(c, 503, "settings_unavailable", oErr)
+				return
+			}
+			impact, pErr := s.previewSubscriptionImpact(withProtectedSiteOrigin(ctx, siteOrigin), true, []subCandidate{{
+				User:   candUser,
+				Policy: &curPol,
+			}})
+			if pErr != nil {
+				failPreviewImpact(c, pErr)
+				return
+			}
+			impactPtr = &impact
+			preview = append(preview, "节点授权变更将在用户下次更新订阅时生效")
+		}
+		var otherFields []string
+		if req.Name != nil {
+			otherFields = append(otherFields, "名称")
+		}
+		if req.Quota != nil {
+			otherFields = append(otherFields, "流量额度")
+		}
+		if req.Unlimited != nil {
+			otherFields = append(otherFields, "不限额度")
+		}
+		if len(req.ExpiresAt) > 0 {
+			otherFields = append(otherFields, "到期时间")
+		}
+		if req.MonthlyReset != nil {
+			otherFields = append(otherFields, "每月重置")
+		}
+		if req.AllowChain != nil {
+			otherFields = append(otherFields, "允许链式代理")
+		}
+		if req.Enabled != nil {
+			otherFields = append(otherFields, "启用状态")
+		}
+		if req.Password != "" {
+			otherFields = append(otherFields, "密码")
+		}
+		if req.CodeIssuerPlanIDs != nil || req.CodeIssuerDailyLimit != nil {
+			otherFields = append(otherFields, "兑换码发码权限")
+		}
+		if len(otherFields) > 0 {
+			preview = append(preview, "同时更新字段："+strings.Join(otherFields, "、")+"（非授权字段不纳入订阅渲染预演）")
+		}
+		if len(preview) == 0 {
+			preview = append(preview, "无变更")
+		}
+		dryRun(c, dryResult{Preview: preview, Impact: impactPtr})
+		return
+	}
 	u, renewal, err := s.updateUserPlan(ctx, u.ID, req.planRequest, pw)
 	if err != nil {
 		failInternal(c, 500, "update_failed", err)
 		return
 	}
+	clearErr := s.clearSubOverride(ctx, u.ID, "user.update")
 	if (req.Enabled != nil && !*req.Enabled) || req.Password != "" {
 		s.dropSessions(ctx, u.ID)
 	}
@@ -469,6 +560,10 @@ func (s *Server) updateUser(c *gin.Context) {
 	}
 	s.audit(c, "user.update", "user:"+itoa(u.ID), "ok")
 	s.notifyConsoleUser(u.ID, "me", "")
+	if clearErr != nil {
+		s.failClearSubOverride(c, clearErr)
+		return
+	}
 	out := s.adminUserView(ctx, u)
 	out["renewal"] = renewal
 	c.JSON(200, out)
@@ -650,7 +745,6 @@ func (s *Server) deleteUser(c *gin.Context) {
 			func() error { _, e := tx.RateSample.Delete().Where(ratesample.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error { _, e := tx.SubPull.Delete().Where(subpull.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error { _, e := tx.Budget.Delete().Where(budget.UserIDEQ(u.ID)).Exec(ctx); return e },
-			func() error { _, e := tx.SubGrant.Delete().Where(subgrant.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error { _, e := tx.Passkey.Delete().Where(passkey.UserIDEQ(u.ID)).Exec(ctx); return e },
 			func() error {
 				_, e := tx.RecoveryCode.Delete().Where(recoverycode.UserIDEQ(u.ID)).Exec(ctx)
@@ -1003,12 +1097,12 @@ func (s *Server) listAllAdminLinks(c *gin.Context) {
 			continue
 		}
 		refs := []string{}
-		b, mErr := json.Marshal(row.Data["refs"])
-		if mErr == nil {
-			if uErr := json.Unmarshal(b, &refs); uErr != nil {
-				failInternal(c, 503, "query_failed", uErr)
-				return
-			}
+		if b, mErr := json.Marshal(row.Data["refs"]); mErr != nil {
+			failInternal(c, 503, "query_failed", mErr)
+			return
+		} else if uErr := json.Unmarshal(b, &refs); uErr != nil {
+			failInternal(c, 503, "query_failed", uErr)
+			return
 		}
 		refsByLink[linkRefKey{row.OwnerID, lid}] = refs
 	}
@@ -1360,7 +1454,9 @@ func (s *Server) chainViews(ctx context.Context, u *ent.User, admin bool) ([]gin
 		if err != nil {
 			return nil, err
 		}
-		s.attachMatchingProbe(ctx, ev, e.ID, entry.GateID)
+		if err := s.attachMatchingProbe(ctx, ev, e.ID, entry.GateID); err != nil {
+			return nil, err
+		}
 		var summary DisplaySummary
 		if admin {
 			summary = s.exitSummaryOnGate(ctx, e, ch.Name, entry.GateID)

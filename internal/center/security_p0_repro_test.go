@@ -94,7 +94,7 @@ func TestDSHGatewayValidGrantEnforcesRequireAdminMFA(t *testing.T) {
 	// 启用 RequireAdminMFA=true 后，非 MFA 管理员会话必须被拒绝。
 	s.Store.Ent.Setting.Create().
 		SetKey("security").
-		SetValue(toMap(SecuritySettings{TOTP: true, Passkey: true, RequireAdminMFA: true})).
+		SetValue(mustToMap(t, SecuritySettings{TOTP: true, Passkey: true, RequireAdminMFA: true})).
 		OnConflictColumns(setting.FieldKey).
 		UpdateNewValues().
 		ExecX(ctx)

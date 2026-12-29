@@ -37,7 +37,7 @@ func (s *Server) exitDirectory(ctx context.Context, exits []*ent.Exit, views []g
 		endpoint := owner + "/" + host + "/" + itoa(spec.Port)
 		// Sources and node references do not identify a remote endpoint by address.
 		if host == "" {
-			endpoint += "/" + spec.Kind + "/" + itoa(spec.NodeID) + "/" + itoa(spec.SourceID) + "/" + itoa(spec.ProfileID)
+			endpoint += "/" + spec.Kind + "/" + itoa(spec.NodeID) + "/" + itoa(spec.SourceID) + "/" + spec.Ref
 		}
 		spec.Remark, spec.Address = "", host
 		var comparable any = spec

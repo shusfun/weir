@@ -27,7 +27,11 @@ func TestNodeAddressSetupTrace(t *testing.T) {
 	if s.Store.Ent.Gate.GetX(ctx, int(gate.id)).PublicHost != "" || s.Store.Ent.Node.Query().CountX(ctx) != before {
 		t.Fatal("rejected address changed resources")
 	}
-	for _, p := range s.presetsForGate(ctx, s.Store.Ent.Gate.GetX(ctx, int(gate.id))) {
+	gatePresets, err := s.presetsForGate(ctx, s.Store.Ent.Gate.GetX(ctx, int(gate.id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range gatePresets {
 		if p.Available {
 			t.Fatal("missing address marked ready", p.ID)
 		}
@@ -42,7 +46,11 @@ func TestNodeAddressSetupTrace(t *testing.T) {
 		t.Fatal("address audit lost trace", last.Detail)
 	}
 	ready := false
-	for _, p := range s.presetsForGate(ctx, s.Store.Ent.Gate.GetX(ctx, int(gate.id))) {
+	gatePresets2, err := s.presetsForGate(ctx, s.Store.Ent.Gate.GetX(ctx, int(gate.id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range gatePresets2 {
 		if p.ID == "ss2022" {
 			ready = p.Available
 		}

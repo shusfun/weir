@@ -36,7 +36,11 @@ func TestDriverAdminSaveHistoryRollbackRestore(t *testing.T) {
 	if saved["revision"].(float64) != 1 || check["state"] == "failed" || len(check["samples"].([]any)) != 1 {
 		t.Fatalf("save = %v", saved)
 	}
-	d, _, err := s.drivers(t.Context()).Resolve("xray-26.3")
+	drvSet, err := s.drivers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := drvSet.Resolve("xray-26.3")
 	if err != nil || d.Notes != "改过。" {
 		t.Fatalf("saved driver not active: %v %q", err, d.Notes)
 	}
@@ -46,13 +50,21 @@ func TestDriverAdminSaveHistoryRollbackRestore(t *testing.T) {
 	}
 	// 停用 → 启用 → 退回到 #1 → 恢复内置：每次都是新版本。
 	mustJSON(t, admin, "POST", "/api/v1/admin/drivers/xray-26.3/disable", nil, 200)
-	if _, _, err = s.drivers(t.Context()).Select("xray", "26.3.27"); err == nil {
+	drvSet, err = s.drivers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = drvSet.Select("xray", "26.3.27"); err == nil {
 		t.Fatal("disabled driver must not be selected")
 	}
 	mustJSON(t, admin, "POST", "/api/v1/admin/drivers/xray-26.3/enable", nil, 200)
 	mustJSON(t, admin, "POST", "/api/v1/admin/drivers/xray-26.3/rollback", map[string]any{"revision": 1}, 200)
 	mustJSON(t, admin, "POST", "/api/v1/admin/drivers/xray-26.3/restore", nil, 200)
-	d, _, _ = s.drivers(t.Context()).Resolve("xray-26.3")
+	drvSet, err = s.drivers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, _ = drvSet.Resolve("xray-26.3")
 	if d.Notes != "26.3.27 起移除 allowInsecure。" {
 		t.Fatalf("restore: %q", d.Notes)
 	}
@@ -62,7 +74,11 @@ func TestDriverAdminSaveHistoryRollbackRestore(t *testing.T) {
 	// 新增自定义驱动：继承内置的，换一个名称与版本区间。
 	custom := "kernel: xray\nname: xray-27\nextends: xray-26.10\nmin_version: 27.0.0\nnotes: 自定义\n"
 	mustJSON(t, admin, "PUT", "/api/v1/admin/drivers/xray-27", map[string]any{"text": custom}, 200)
-	if drv, _, err := s.drivers(t.Context()).Select("xray", "27.1.0"); err != nil || drv.Name != "xray-27" {
+	drvSet, err = s.drivers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drv, _, err := drvSet.Select("xray", "27.1.0"); err != nil || drv.Name != "xray-27" {
 		t.Fatalf("custom driver: %v %v", drv.Name, err)
 	}
 	if w = admin.do("POST", "/api/v1/admin/drivers/xray-27/restore", nil, nil); w.Code != 404 {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -79,7 +80,8 @@ func (a *agent) recordHeadlessSession(sessionID string, now time.Time) {
 	}
 	idx.Sessions[sessionID] = now.UTC()
 	b, err := json.Marshal(idx)
-	if err != nil {
+	if err != nil { // json-err-tolerated: best-effort local headless session index write; does not affect agent result
+		slog.Warn("dsh: marshal headless sessions index failed", "err", err)
 		return
 	}
 	tmp := path + ".tmp"

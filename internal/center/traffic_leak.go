@@ -255,11 +255,15 @@ func revokeUserCredentials(ctx context.Context, db *ent.Client, creds []*ent.Cre
 					tomb.LinkName = l.Name
 				}
 			}
+			tombData, encErr := toMap(tomb)
+			if encErr != nil {
+				return encErr
+			}
 			if err := db.Resource.Create().
 				SetKind(credTombstoneKind).
 				SetKey(trafficLeakResourceKey(n.GateID, c.StatsKey)).
 				SetOwnerID(n.GateID).
-				SetData(toMap(tomb)).
+				SetData(tombData).
 				OnConflictColumns(resource.FieldKind, resource.FieldKey).
 				UpdateNewValues().
 				Exec(ctx); err != nil {
@@ -296,7 +300,11 @@ func backfillTombstoneRevisionTx(ctx context.Context, tx *ent.Tx, gateID int, re
 			continue
 		}
 		tomb.RevokedRevision = rev
-		if err := row.Update().SetOwnerID(gateID).SetData(toMap(tomb)).Exec(ctx); err != nil {
+		tombData, encErr := toMap(tomb)
+		if encErr != nil {
+			return encErr
+		}
+		if err := row.Update().SetOwnerID(gateID).SetData(tombData).Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -315,7 +323,11 @@ func backfillTombstoneRevisionTx(ctx context.Context, tx *ent.Tx, gateID int, re
 			continue
 		}
 		leak.RecoverRevision = rev
-		if err := row.Update().SetOwnerID(gateID).SetData(toMap(leak)).Exec(ctx); err != nil {
+		leakData, encErr := toMap(leak)
+		if encErr != nil {
+			return encErr
+		}
+		if err := row.Update().SetOwnerID(gateID).SetData(leakData).Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -348,7 +360,11 @@ func (s *Server) markTombstonesApplied(ctx context.Context, gateID int, appliedR
 			if tomb.RevokedRevision > 0 && tomb.RevokedRevision <= appliedRevision && tomb.AppliedAt == nil {
 				appliedAt := now
 				tomb.AppliedAt = &appliedAt
-				if err := row.Update().SetOwnerID(gateID).SetData(toMap(tomb)).Exec(ctx); err != nil {
+				tombData, encErr := toMap(tomb)
+				if encErr != nil {
+					return encErr
+				}
+				if err := row.Update().SetOwnerID(gateID).SetData(tombData).Exec(ctx); err != nil {
 					return err
 				}
 			}
@@ -409,7 +425,11 @@ func (s *Server) clearRecoveredLeaksLocked(ctx context.Context, gateID int, appl
 		leak.PendingRecover = false
 		leak.RecoverRevision = 0
 		leak.RecoveredAt = &recoveredAt
-		if err := row.Update().SetOwnerID(gateID).SetData(toMap(leak)).Exec(ctx); err != nil {
+		leakData, encErr := toMap(leak)
+		if encErr != nil {
+			return encErr
+		}
+		if err := row.Update().SetOwnerID(gateID).SetData(leakData).Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -455,7 +475,11 @@ func (s *Server) markTrafficLeakPendingRecover(ctx context.Context, created []*e
 			}
 			leak.PendingRecover = true
 			leak.RecoverRevision = 0
-			if err := row.Update().SetOwnerID(gid).SetData(toMap(leak)).Exec(ctx); err != nil {
+			leakData, encErr := toMap(leak)
+			if encErr != nil {
+				return encErr
+			}
+			if err := row.Update().SetOwnerID(gid).SetData(leakData).Exec(ctx); err != nil {
 				return err
 			}
 		}
@@ -523,11 +547,15 @@ func (s *Server) collectRevokedMeterSamples(ctx context.Context, g *ent.Gate, ep
 		if tomb.AppliedAt == nil {
 			appliedAt := nowUTC
 			tomb.AppliedAt = &appliedAt
+			tombData, encErr := toMap(tomb)
+			if encErr != nil {
+				return nil, encErr
+			}
 			writes = append(writes, meterResourceWrite{
 				kind:       credTombstoneKind,
 				key:        key,
 				ownerID:    g.ID,
-				data:       toMap(tomb),
+				data:       tombData,
 				existingID: tombRow.ID,
 			})
 		}
@@ -576,7 +604,11 @@ func (s *Server) collectRevokedMeterSamples(ctx context.Context, g *ent.Gate, ep
 			leak.MeterUp = sample.Up
 			leak.MeterDown = sample.Down
 			leak.LastSeenAt = nowUTC
-			writes = append(writes, meterResourceWrite{kind: trafficLeakKind, key: key, ownerID: g.ID, data: toMap(leak), upsert: true})
+			leakData, encErr := toMap(leak)
+			if encErr != nil {
+				return nil, encErr
+			}
+			writes = append(writes, meterResourceWrite{kind: trafficLeakKind, key: key, ownerID: g.ID, data: leakData, upsert: true})
 			continue
 		}
 
@@ -589,7 +621,11 @@ func (s *Server) collectRevokedMeterSamples(ctx context.Context, g *ent.Gate, ep
 				leak.MeterEpoch = epoch
 				leak.MeterUp = sample.Up
 				leak.MeterDown = sample.Down
-				writes = append(writes, meterResourceWrite{kind: trafficLeakKind, key: key, ownerID: g.ID, data: toMap(leak), upsert: true})
+				leakData, encErr := toMap(leak)
+				if encErr != nil {
+					return nil, encErr
+				}
+				writes = append(writes, meterResourceWrite{kind: trafficLeakKind, key: key, ownerID: g.ID, data: leakData, upsert: true})
 			}
 			continue
 		}
@@ -603,7 +639,11 @@ func (s *Server) collectRevokedMeterSamples(ctx context.Context, g *ent.Gate, ep
 			leak.DismissedAt = nil
 			leak.RecoveredAt = nil
 		}
-		writes = append(writes, meterResourceWrite{kind: trafficLeakKind, key: key, ownerID: g.ID, data: toMap(leak), upsert: true})
+		leakData, encErr := toMap(leak)
+		if encErr != nil {
+			return nil, encErr
+		}
+		writes = append(writes, meterResourceWrite{kind: trafficLeakKind, key: key, ownerID: g.ID, data: leakData, upsert: true})
 	}
 	return writes, nil
 }
@@ -879,7 +919,11 @@ func (s *Server) dismissGateTrafficLeaks(ctx context.Context, gateID int, statsK
 			leak.DismissedAt = &dismissedAt
 			leak.PendingRecover = false
 			leak.RecoverRevision = 0
-			if err := row.Update().SetOwnerID(gateID).SetData(toMap(leak)).Exec(ctx); err != nil {
+			leakData, encErr := toMap(leak)
+			if encErr != nil {
+				return encErr
+			}
+			if err := row.Update().SetOwnerID(gateID).SetData(leakData).Exec(ctx); err != nil {
 				return err
 			}
 			dismissed++

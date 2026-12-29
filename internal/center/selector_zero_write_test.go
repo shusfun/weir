@@ -87,7 +87,7 @@ func setupSelectorRenderFixture(t *testing.T) (scenarioFixture, *ent.Gate, *ent.
 	}
 	installScenarioHooks(t, f.s, benches, nil, map[int]contracts.PeakCompare{}, nil)
 
-	adminInitRev := loadPolicy(f.adminU).Revision
+	adminInitRev := mustLoadPolicy(t, f.adminU).Revision
 	mustJSON(t, f.admin, "POST", "/api/v1/proxy/groups", map[string]any{
 		"revision": adminInitRev,
 		"name":     contracts.ScenarioAIGroupName,

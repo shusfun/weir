@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -178,7 +179,8 @@ func (s *Server) verifyDeletePreviewToken(ctx context.Context, kind string, id i
 	}
 	var claim deletePreviewClaim
 	if err := json.Unmarshal([]byte(raw), &claim); err != nil {
-		return errDeletePreviewStale
+		slog.WarnContext(ctx, "decode delete preview claim failed", "kind", kind, "id", id, "err", sanitizeReasonError(err))
+		return wrapSentinelCause(errDeletePreviewStale, err)
 	}
 	if claim.Kind != kind || claim.ID != id || !time.Now().Before(claim.ExpiresAt) {
 		return errDeletePreviewStale
@@ -204,13 +206,16 @@ func previewExitView(e *ent.Exit) deletePreviewExit {
 	}
 }
 
-func collectPolicyGroupsImpact(users []*ent.User, droppedRefs map[string]bool) []deletePreviewPolicyGroup {
+func collectPolicyGroupsImpact(users []*ent.User, droppedRefs map[string]bool) ([]deletePreviewPolicyGroup, error) {
 	out := []deletePreviewPolicyGroup{}
 	if len(droppedRefs) == 0 {
-		return out
+		return out, nil
 	}
 	for _, u := range users {
-		p := loadPolicy(u)
+		p, err := loadPolicy(u)
+		if err != nil {
+			return nil, err
+		}
 		for _, g := range p.Groups {
 			matched := false
 			remaining := 0
@@ -232,7 +237,7 @@ func collectPolicyGroupsImpact(users []*ent.User, droppedRefs map[string]bool) [
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (s *Server) nodeDeletePlan(ctx context.Context, db *ent.Client, id int) (*nodeDeletePlanResult, error) {
@@ -311,7 +316,10 @@ func (s *Server) nodeDeletePlan(ctx context.Context, db *ent.Client, id int) (*n
 			})
 		}
 	}
-	policyGroups := collectPolicyGroupsImpact(allUsers, droppedRefs)
+	policyGroups, err := collectPolicyGroupsImpact(allUsers, droppedRefs)
+	if err != nil {
+		return nil, err
+	}
 	allNodesNote := ""
 	if len(allNodesUsers) > 0 {
 		allNodesNote = fmt.Sprintf("另有 %d 位开启「全部节点」的用户将自动移除此节点", len(allNodesUsers))
@@ -411,7 +419,11 @@ func (s *Server) subSourceDeletePlan(ctx context.Context, db *ent.Client, id int
 	exitIDs := []int{}
 	exitSeen := map[int]bool{}
 	for _, e := range exitRows {
-		if specOf(e.Source).SourceID == id {
+		sp, err := specOf(e.Source)
+		if err != nil {
+			return nil, fmt.Errorf("出口 #%d 来源规格: %w", e.ID, err)
+		}
+		if sp.SourceID == id {
 			exits = append(exits, previewExitView(e))
 			exitIDs = append(exitIDs, e.ID)
 			exitSeen[e.ID] = true
@@ -423,7 +435,11 @@ func (s *Server) subSourceDeletePlan(ctx context.Context, db *ent.Client, id int
 	}
 	exitBindings := []deletePreviewExit{}
 	for _, b := range bindingRows {
-		if specOf(b.Source).SourceID == id {
+		sp, err := specOf(b.Source)
+		if err != nil {
+			return nil, fmt.Errorf("出口 #%d 绑定来源规格: %w", b.ExitID, err)
+		}
+		if sp.SourceID == id {
 			exitBindings = append(exitBindings, deletePreviewExit{
 				ID:     b.ExitID,
 				Name:   "出口 #" + itoa(b.ExitID),
@@ -525,7 +541,10 @@ func (s *Server) subSourceDeletePlan(ctx context.Context, db *ent.Client, id int
 	if err != nil {
 		return nil, err
 	}
-	policyGroups := collectPolicyGroupsImpact(allUsers, droppedRefs)
+	policyGroups, err := collectPolicyGroupsImpact(allUsers, droppedRefs)
+	if err != nil {
+		return nil, err
+	}
 
 	blocked := len(exits) > 0 || len(exitBindings) > 0 || len(blockingExits) > 0
 	blockReason := ""

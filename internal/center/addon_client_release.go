@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/ghrelease"
+	"github.com/shusfun/weir/internal/store/ent/user"
 )
 
 var releaseAPIPath = regexp.MustCompile(`^/(?:repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|repositories/[0-9]{1,20})/releases/latest$`)
@@ -138,7 +140,7 @@ func (s *Server) getClientRelease(c *gin.Context) {
 	var item *catalogClient
 	for i := range d.Clients {
 		v := &d.Clients[i]
-		if v.ID == c.Param("id") && (v.Enabled || c.GetString("role") == "admin") {
+		if v.ID == c.Param("id") && (v.Enabled || c.GetString("role") == string(user.RoleAdmin)) {
 			item = v
 			break
 		}
@@ -158,7 +160,9 @@ func (s *Server) getClientRelease(c *gin.Context) {
 	cached, found, e := s.Store.KV.Get(ctx, key)
 	if e == nil && found {
 		var result clientRelease
-		if json.Unmarshal([]byte(cached), &result) == nil && validCachedRelease(result, now) {
+		if err := json.Unmarshal([]byte(cached), &result); err != nil { // json-err-tolerated: treat corrupt client release cache entry as cache miss and refetch
+			slog.WarnContext(ctx, "decode cached client release failed", "repo", item.Repo, "err", sanitizeReasonError(err))
+		} else if validCachedRelease(result, now) {
 			c.JSON(200, result)
 			return
 		}
@@ -185,7 +189,11 @@ func (s *Server) getClientRelease(c *gin.Context) {
 	if result.Status != "current" {
 		ttl = 5 * time.Minute
 	}
-	raw, _ := json.Marshal(result)
+	raw, err := json.Marshal(result)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err := s.Store.KV.Set(ctx, key, string(raw), ttl); err != nil {
 		failInternal(c, 503, "client_release_unavailable", err)
 		return

@@ -60,17 +60,22 @@ func toAny(list []map[string]any) []any {
 }
 
 // inboundMap 把入站字段按 JSON 键名展开，再加上派生字段。
-func inboundMap(in model.Inbound) map[string]any {
-	b, _ := json.Marshal(in)
+func inboundMap(in model.Inbound) (map[string]any, error) {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return nil, fmt.Errorf("marshal inbound %d: %w", in.ID, err)
+	}
 	m := map[string]any{}
-	_ = json.Unmarshal(b, &m)
+	if err = json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("unmarshal inbound %d: %w", in.ID, err)
+	}
 	delete(m, "clients")
 	m["protocol"] = strings.ToLower(strings.TrimSpace(in.Protocol))
 	m["network"] = strings.ToLower(strings.TrimSpace(in.Network))
 	m["security"] = strings.ToLower(strings.TrimSpace(in.Security))
 	m["port"] = in.Port
 	m["id"] = in.ID
-	return m
+	return m, nil
 }
 
 func enabled(clients []model.Client) []model.Client {
@@ -235,7 +240,10 @@ func buildView(kernel string, inbounds []model.Inbound, outbounds []model.Outbou
 		if !in.Enabled || model.InboundCore(in) != kernel {
 			continue
 		}
-		m := inboundMap(in)
+		m, err := inboundMap(in)
+		if err != nil {
+			return v, err
+		}
 		m["tag"] = model.GeneratedInboundTag(in)
 		m["stats_tag"] = statsTag(in)
 		if kernel == model.CoreXray {

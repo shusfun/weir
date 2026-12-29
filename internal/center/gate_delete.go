@@ -110,7 +110,7 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int, observed *ti
 	p := &gateDeletePlan{Gate: gateDeleteObject{g.ID, g.Name}, Nodes: []gateDeleteObject{}, Chains: []gateDeleteObject{}, Exits: []gateDeleteObject{}, BlockedExits: []gateDeleteObject{}, PinnedExits: []gateDeleteObject{}, Routes: []int{}, Users: []int{}, Links: []int{}, Credentials: []int{}, Certificates: []gateDeleteObject{}}
 	p.gate = g
 	seen := newestGateSeenAt(g.LastSeenAt, observed)
-	p.Online, p.Colocated = g.Status == gate.StatusActive && seen != nil && time.Since(*seen) < 90*time.Second, colocated(g)
+	p.Online, p.Colocated = g.Status == gate.StatusActive && seen != nil && time.Since(*seen) < gateOnlineTTL, colocated(g)
 	p.EverSeen = seen != nil
 	p.RequireConfirmName, p.WillRevoke = p.EverSeen, p.EverSeen
 	p.Notes, p.SubSources, p.EdgeFeeds = []string{}, []gateDeleteObject{}, []gateDeleteObject{}
@@ -359,8 +359,12 @@ func pendingGateTaskIDs(ctx context.Context, db *ent.Client, gid int) ([]string,
 	for _, row := range rows {
 		var candidates []int
 		target := row.GateID == gid
-		if (row.Status == "pending" || row.Status == "queued") && json.Unmarshal([]byte(row.Candidates), &candidates) == nil && len(candidates) > 0 {
-			target = candidates[0] == gid
+		if row.Status == "pending" || row.Status == "queued" {
+			if err := json.Unmarshal([]byte(row.Candidates), &candidates); err != nil { // json-err-tolerated: fall back to row.GateID when pending task candidates JSON is unreadable
+				slog.WarnContext(ctx, "decode pending task candidates failed", "task_id", row.ID, "err", sanitizeReasonError(err))
+			} else if len(candidates) > 0 {
+				target = candidates[0] == gid
+			}
 		}
 		if target || actions[row.LegacyID] {
 			ids = append(ids, row.ID)
@@ -467,7 +471,12 @@ func (s *Server) deleteGate(c *gin.Context) {
 	var claim gateDeleteClaim
 	if req.PreviewToken != "" {
 		raw, err := s.Crypto.Decrypt(req.PreviewToken)
-		if err != nil || json.Unmarshal([]byte(raw), &claim) != nil || claim.GateID != gid || claim.Actor != c.GetInt("user_id") || !time.Now().Before(claim.Expires) {
+		if err != nil {
+			outcome = errGateDeleteStale
+			gateDeleteFailure(c, outcome)
+			return
+		}
+		if err = json.Unmarshal([]byte(raw), &claim); err != nil || claim.GateID != gid || claim.Actor != c.GetInt("user_id") || !time.Now().Before(claim.Expires) {
 			outcome = errGateDeleteStale
 			gateDeleteFailure(c, outcome)
 			return
@@ -531,6 +540,7 @@ func (s *Server) deleteGate(c *gin.Context) {
 	}
 	// Invalidate gate and pending probe state only after commit. KV cleanup cannot
 	// roll back SQL; missing rows already prevent late results from restoring references.
+	s.invalidateGateIPDirectory()
 	warnings := []string{}
 	if err := s.forgetGateState(ctx, gid); err != nil {
 		slog.WarnContext(ctx, "failed to clear Gate KV state", "gate_id", gid, "error", err)
@@ -581,14 +591,21 @@ func (s *Server) deleteGate(c *gin.Context) {
 
 func (s *Server) forgetGateState(ctx context.Context, gid int) error {
 	sid := itoa(gid)
+	s.restartWindows().forget(gid)
 	exact := []string{
 		"laya-gate-job:" + sid,
 		gateApplyFailAuditKey(gid),
 		"gate-kernel-events:" + sid,
+		"gate-kernel-events:" + sid + ".corrupt",
 		certPushKey(gid),
 		executionKey(gid),
 		"cf-migrate-fail:" + sid,
 		"cf-migrate-wait:" + sid,
+		deliveredConfigKey(gid),
+		deliveredPendingKey(gid),
+		deliveredPendingKey(gid) + ".corrupt",
+		restartHoldKey(gid),
+		restartAllowKey(gid),
 	}
 	err := s.Store.KV.Del(ctx, exact...)
 	prefixes := []string{
@@ -608,7 +625,7 @@ func (s *Server) forgetGateState(ctx context.Context, gid int) error {
 		err = errors.Join(err, s.deleteKVBySuffix(ctx, prefix, gateSuffix))
 	}
 	if s.Store.Transient != nil {
-		err = errors.Join(err, s.Store.Transient.Del(ctx, "browser-test:"+sid, "worker-resources:"+sid))
+		err = errors.Join(err, s.Store.Transient.Del(ctx, "browser-test:"+sid, "worker-resources:"+sid, gateCenterSwitchKeyPrefix+sid))
 	}
 	return err
 }
@@ -690,8 +707,10 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 		asset["exit_ids"] = append([]int(nil), p.exitIDs...)
 	}
 	placeJSON := map[string]any{}
-	if raw, marshalErr := json.Marshal(p.place); marshalErr == nil {
-		_ = json.Unmarshal(raw, &placeJSON)
+	if raw, marshalErr := json.Marshal(p.place); marshalErr != nil {
+		return marshalErr
+	} else if err := json.Unmarshal(raw, &placeJSON); err != nil {
+		return err
 	}
 	archive := tx.GateArchive.Create().SetGateID(gid).SetName(g.Name).SetRole(string(g.Role)).SetHostname(g.Hostname).SetPublicHost(g.PublicHost).SetArch(g.Arch).SetVersion(g.Version).SetNodeNamesJSON(nodeNames).SetAssetJSON(asset).SetCreatedAt(g.CreatedAt).SetDeletedAt(at)
 	if len(placeJSON) > 0 {
@@ -792,10 +811,8 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 			return err
 		}
 	}
-	for _, u := range p.users {
-		if err := tx.User.UpdateOneID(u.ID).SetNodeIds(withoutIDs(u.NodeIds, p.nodeIDs)).Exec(ctx); err != nil {
-			return err
-		}
+	if err := pruneNodeGrantsTx(ctx, tx, p.nodeIDs); err != nil {
+		return err
 	}
 	for _, l := range p.links {
 		if err := tx.Link.UpdateOneID(l.ID).SetNodeIds(withoutIDs(l.NodeIds, p.nodeIDs)).SetChainIds(withoutIDs(l.ChainIds, p.chainIDs)).Exec(ctx); err != nil {

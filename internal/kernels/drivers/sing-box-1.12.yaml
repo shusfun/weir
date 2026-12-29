@@ -8,7 +8,7 @@ protocols: [vless, vmess, trojan, shadowsocks, socks, http, hysteria2, tuic, sha
 networks: [tcp, udp, ws, grpc, httpupgrade]
 securities: [tls, reality]
 outbound_networks: [tcp, ws, grpc, httpupgrade]
-features: [urltest, hosted-outbounds, native-connections, udp-over-tcp]
+features: [urltest, hosted-outbounds, native-connections, udp-over-tcp, handler_users]
 run: [run, -c, "{config}"]
 check: [check, -c, "{config}"]
 

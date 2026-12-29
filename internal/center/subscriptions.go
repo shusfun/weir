@@ -87,62 +87,35 @@ func (s *Server) subscriptionSettings(ctx context.Context) (SubscriptionSettings
 	out := defaultSubscriptionSettings()
 	row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(subscriptionSettingKey)).Only(ctx)
 	if ent.IsNotFound(err) {
-		if old, e := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(notifyKey)).Only(ctx); e == nil {
-			if raw, ok := old.Value["source_refresh_hours"]; ok {
-				if n, ok := sourceRefreshValue(raw); ok {
-					out.SourceRefresh = int(n)
-				}
-				if isPreview(ctx) {
-					return out, nil
-				}
-				value := map[string]any{}
-				bb, _ := json.Marshal(out)
-				_ = json.Unmarshal(bb, &value)
-				_ = s.Store.Ent.Setting.Create().SetKey(subscriptionSettingKey).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx)
-				delete(old.Value, "source_refresh_hours")
-				_, _ = s.Store.Ent.Setting.Update().Where(setting.KeyEQ(notifyKey)).SetValue(old.Value).Save(ctx)
-			}
-		}
-		return out, nil
+		return out, s.migrateSourceRefreshHours(ctx, nil, &out)
 	}
 	if err != nil {
 		return out, err
 	}
-	b, _ := json.Marshal(row.Value)
+	b, err := json.Marshal(row.Value)
+	if err != nil {
+		return out, err
+	}
 	err = json.Unmarshal(b, &out)
 	if err != nil {
 		return out, err
 	}
 	if _, ok := row.Value["source_refresh_hours"]; !ok {
-		if old, e := s.Store.Ent.Setting.Query().Where(setting.KeyEQ(notifyKey)).Only(ctx); e == nil {
-			if raw, ok := old.Value["source_refresh_hours"]; ok {
-				if n, ok := sourceRefreshValue(raw); ok {
-					out.SourceRefresh = int(n)
-				}
-				if isPreview(ctx) {
-					return out, nil
-				}
-				value := map[string]any{}
-				bb, _ := json.Marshal(out)
-				_ = json.Unmarshal(bb, &value)
-				if werr := s.Store.Ent.Setting.Create().SetKey(subscriptionSettingKey).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); werr != nil {
-					return out, werr
-				}
-				delete(old.Value, "source_refresh_hours")
-				if _, werr := s.Store.Ent.Setting.Update().Where(setting.KeyEQ(notifyKey)).SetValue(old.Value).Save(ctx); werr != nil {
-					return out, werr
-				}
-			}
+		if err := s.migrateSourceRefreshHours(ctx, row, &out); err != nil {
+			return out, err
 		}
 	}
 	return out, nil
 }
 
 func (s *Server) subscriptionRoutes(r *gin.Engine, auth, admin *gin.RouterGroup) {
+	s.clientRoutes(r, auth)
 	admin.GET("/subscriptions/runs", s.listSubscriptionRuns)
 	admin.GET("/subscriptions/runs/:id", s.getSubscriptionRun)
 	admin.GET("/subscriptions/settings", s.getSubscriptionSettings)
 	admin.PUT("/subscriptions/settings", s.putSubscriptionSettings)
+	admin.GET("/subscriptions/protected-hosts", s.getSubProtectedHosts)
+	admin.PUT("/subscriptions/protected-hosts", s.putSubProtectedHosts)
 	admin.GET("/subscriptions/sources", s.listSources)
 	admin.POST("/subscriptions/sources", s.saveSource)
 	admin.PATCH("/subscriptions/sources/:id", s.saveSource)
@@ -164,16 +137,11 @@ func (s *Server) subscriptionRoutes(r *gin.Engine, auth, admin *gin.RouterGroup)
 	admin.POST("/subscriptions/profiles/:id/preview", s.previewProfile)
 	admin.POST("/subscriptions/profiles/:id/test", s.asJob("实测订阅组节点", "已取消，保留已完成条目", s.testSubscriptionProfile))
 	admin.GET("/subscriptions/profiles/:id/test", s.getSubscriptionProfileTest)
-	admin.POST("/subscriptions/profiles/:id/share", s.shareProfile)
-	admin.DELETE("/subscriptions/profiles/:id/share", s.unshareProfile)
-	admin.PUT("/subscriptions/profiles/:id/grants", s.setGrants)
 	admin.POST("/subscriptions/operators/preview", s.previewOperators)
 	admin.GET("/subscriptions/templates", s.listTemplates)
 	admin.POST("/subscriptions/templates", s.saveTemplate)
 	admin.PATCH("/subscriptions/templates/:id", s.saveTemplate)
 	admin.DELETE("/subscriptions/templates/:id", s.deleteTemplate)
-	auth.GET("/me/groups", s.myGroups)
-	r.GET("/sub/g/:token", s.serveGroup)
 }
 
 func (s *Server) getSubscriptionSettings(c *gin.Context) {
@@ -223,8 +191,15 @@ func (s *Server) putSubscriptionSettings(c *gin.Context) {
 		}
 	}
 	var value map[string]any
-	b, _ := json.Marshal(st)
-	_ = json.Unmarshal(b, &value)
+	b, err := json.Marshal(st)
+	if err != nil {
+		failInternal(c, 500, "save_failed", err)
+		return
+	}
+	if err := json.Unmarshal(b, &value); err != nil {
+		failInternal(c, 500, "save_failed", err)
+		return
+	}
 	if err := s.Store.Ent.Setting.Create().SetKey(subscriptionSettingKey).SetValue(value).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
@@ -258,7 +233,10 @@ func checkOperators(ops []any) error {
 			return fmt.Errorf("第 %d 步类型 %v 不受支持", i+1, m["type"])
 		}
 	}
-	b, _ := json.Marshal(ops)
+	b, err := json.Marshal(ops)
+	if err != nil {
+		return fmt.Errorf("编码处理链失败：%w", err)
+	}
 	if len(b) > 256<<10 {
 		return fmt.Errorf("处理链过大")
 	}
@@ -609,7 +587,7 @@ func (s *Server) deleteSourceLocked(c *gin.Context) {
 			return
 		}
 	}
-	if !s.checkExitSourceDeletion(c, id, 0) {
+	if !s.checkExitSourceDeletion(c, id) {
 		return
 	}
 	if c.GetBool(dryRunKey) {
@@ -762,11 +740,15 @@ func (s *Server) loadSourceEmptyNotice(ctx context.Context, id int) (*sourceEmpt
 func (s *Server) saveSourceEmptyNotice(ctx context.Context, id int, notice string, at time.Time) error {
 	key := "source:" + itoa(id)
 	rec := sourceEmptyRecord{SourceID: id, Notice: redact(strings.TrimSpace(notice)), At: at}
-	n, err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(sourceEmptyKind), resource.KeyEQ(key)).SetData(toMap(rec)).Save(ctx)
+	recData, encErr := toMap(rec)
+	if encErr != nil {
+		return encErr
+	}
+	n, err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(sourceEmptyKind), resource.KeyEQ(key)).SetData(recData).Save(ctx)
 	if err != nil || n > 0 {
 		return err
 	}
-	return s.Store.Ent.Resource.Create().SetKind(sourceEmptyKind).SetKey(key).SetOwnerID(id).SetData(toMap(rec)).Exec(ctx)
+	return s.Store.Ent.Resource.Create().SetKind(sourceEmptyKind).SetKey(key).SetOwnerID(id).SetData(recData).Exec(ctx)
 }
 
 func (s *Server) clearSourceEmptyNotice(ctx context.Context, id int) error {
@@ -819,7 +801,8 @@ func decodeCachedSourceNodes(raw string, limit int) ([]string, bool) {
 		return nil, false
 	}
 	var nodes []string
-	if json.Unmarshal([]byte(raw), &nodes) != nil {
+	if err := json.Unmarshal([]byte(raw), &nodes); err != nil { // json-err-tolerated: treat corrupt cached source nodes as cache miss
+		slog.Warn("decode cached source nodes failed", "err", sanitizeReasonError(err))
 		return nil, false
 	}
 	return nodes, true
@@ -829,12 +812,16 @@ func (k sourceIdentityCache) Store(ctx context.Context, _ int, nodes []string) {
 	if isPreview(ctx) {
 		return
 	}
-	b, _ := json.Marshal(nodes)
+	b, err := json.Marshal(nodes)
+	if err != nil { // json-err-tolerated: best-effort subscription cache write; does not affect fetched nodes
+		slog.WarnContext(ctx, "encode source identity cache failed", "key", k.key, "err", sanitizeReasonError(err))
+		return
+	}
 	limits := k.s.Config.Subscriptions.effective()
 	if len(b) > limits.CacheItemBytes {
 		return
 	}
-	err := k.s.Store.WriteSubscriptionCacheBounded(ctx, k.key, string(b), time.Duration(limits.RawCacheHours)*time.Hour, store.SubscriptionCacheBudget{Bytes: limits.CacheTotalBytes, Entries: limits.CacheEntries})
+	err = k.s.Store.WriteSubscriptionCacheBounded(ctx, k.key, string(b), time.Duration(limits.RawCacheHours)*time.Hour, store.SubscriptionCacheBudget{Bytes: limits.CacheTotalBytes, Entries: limits.CacheEntries})
 	if !errors.Is(err, store.ErrSubscriptionCacheCapacity) {
 		k.s.tasks.note("subscription-raw-cache", err)
 	}

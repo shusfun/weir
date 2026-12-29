@@ -144,7 +144,9 @@ func (s *Server) checkUpdates(parent context.Context, source string, done chan s
 		if s.updateCheckSnapshot().SucceededAt.IsZero() {
 			if raw, ok, readErr := db.KV.Get(ctx, updateCheckKey); readErr == nil && ok {
 				var saved updateSnapshot
-				if json.Unmarshal([]byte(raw), &saved) == nil {
+				if err := json.Unmarshal([]byte(raw), &saved); err != nil { // json-err-tolerated: ignore corrupt cached update snapshot and refresh from upstream
+					slog.WarnContext(ctx, "decode cached update check snapshot failed", "err", sanitizeReasonError(err))
+				} else {
 					s.updates.Lock()
 					s.updates.snapshot.Releases = saved.Releases
 					s.updates.snapshot.SucceededAt = saved.SucceededAt
@@ -166,8 +168,11 @@ func (s *Server) checkUpdates(parent context.Context, source string, done chan s
 	}
 	result.Stale = err != nil
 	if db != nil && ctx.Err() == nil {
-		raw, _ := json.Marshal(result)
-		if saveErr := db.KV.Set(ctx, updateCheckKey, string(raw), 0); saveErr != nil {
+		raw, marshalErr := json.Marshal(result)
+		if marshalErr != nil {
+			result.Error = "编码版本检查结果失败：" + redact(marshalErr.Error())
+			result.Stale = true
+		} else if saveErr := db.KV.Set(ctx, updateCheckKey, string(raw), 0); saveErr != nil {
 			result.Error = "保存版本检查结果失败：" + redact(saveErr.Error())
 			result.Stale = true
 		}

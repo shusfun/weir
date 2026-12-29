@@ -170,7 +170,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			if failed || !strings.Contains(preview, `"dry_run": true`) || strings.Contains(preview, "draft_id") {
 				t.Fatal(preview)
 			}
-			if d, _ := s.pendingDrafts(ctx); len(d) != 0 || s.Store.Ent.EdgePool.GetX(ctx, pool.ID).Revision != pool.Revision {
+			if d, _, _ := s.pendingDrafts(ctx); len(d) != 0 || s.Store.Ent.EdgePool.GetX(ctx, pool.ID).Revision != pool.Revision {
 				t.Fatal("dry run mutated state")
 			}
 			args["dry_run"] = false

@@ -25,20 +25,56 @@ import (
 
 const notifyKey = "notify"
 
+// DailyBriefSettings 是每日 Telegram 简报设置。
+type DailyBriefSettings struct {
+	Enabled bool   `json:"enabled"`
+	Time    string `json:"time"` // 本地时区 HH:MM（00:00–23:59）
+}
+
 // NotifySettings 是通知设置；Bot Token 加密保存、只写不读。
 type NotifySettings struct {
-	Enabled            bool    `json:"enabled"`
-	BotToken           string  `json:"bot_token,omitempty"`
-	ChatID             string  `json:"chat_id"`
-	APIBase            string  `json:"api_base"` // 默认 https://api.telegram.org，可填自建反代
-	GateOffline        bool    `json:"gate_offline"`
-	UserQuota          int     `json:"user_quota_percent"` // 用户用量达到该百分比时提醒，0 关闭
-	UserExpiry         int     `json:"user_expiry_days"`   // 用户到期前若干天提醒，0 关闭
-	SourceExpiry       int     `json:"source_expiry_days"` // 订阅源（机场）到期前若干天提醒，0 关闭
-	GateExpiry         *int    `json:"gate_expiry_days"`   // VPS 到期前若干天提醒，nil 默认 3，0 关闭
-	ExitExpiry         *int    `json:"exit_expiry_days"`   // 外部出口到期前若干天提醒，nil 默认 3，0 关闭
-	InteractiveEnabled bool    `json:"interactive_enabled"`
-	AdminTGUserIDs     []int64 `json:"admin_tg_user_ids"`
+	Enabled            bool                `json:"enabled"`
+	BotToken           string              `json:"bot_token,omitempty"`
+	ChatID             string              `json:"chat_id"`
+	APIBase            string              `json:"api_base"` // 默认 https://api.telegram.org，可填自建反代
+	GateOffline        bool                `json:"gate_offline"`
+	UserQuota          int                 `json:"user_quota_percent"` // 用户用量达到该百分比时提醒，0 关闭
+	UserExpiry         int                 `json:"user_expiry_days"`   // 用户到期前若干天提醒，0 关闭
+	SourceExpiry       int                 `json:"source_expiry_days"` // 订阅源（机场）到期前若干天提醒，0 关闭
+	GateExpiry         *int                `json:"gate_expiry_days"`   // VPS 到期前若干天提醒，nil 默认 3，0 关闭
+	ExitExpiry         *int                `json:"exit_expiry_days"`   // 外部出口到期前若干天提醒，nil 默认 3，0 关闭
+	InteractiveEnabled bool                `json:"interactive_enabled"`
+	AdminTGUserIDs     []int64             `json:"admin_tg_user_ids"`
+	DailyBrief         *DailyBriefSettings `json:"daily_brief,omitempty"`
+}
+
+func defaultDailyBrief() *DailyBriefSettings {
+	return &DailyBriefSettings{Enabled: false, Time: "09:00"}
+}
+
+func cloneDailyBrief(b *DailyBriefSettings) *DailyBriefSettings {
+	if b == nil {
+		return defaultDailyBrief()
+	}
+	cp := *b
+	return &cp
+}
+
+func parseDailyBriefTime(v string) (hour, minute int, ok bool) {
+	if len(v) != 5 || v[2] != ':' {
+		return 0, 0, false
+	}
+	for _, i := range []int{0, 1, 3, 4} {
+		if v[i] < '0' || v[i] > '9' {
+			return 0, 0, false
+		}
+	}
+	hour = int(v[0]-'0')*10 + int(v[1]-'0')
+	minute = int(v[3]-'0')*10 + int(v[4]-'0')
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return 0, 0, false
+	}
+	return hour, minute, true
 }
 
 func defaultNotify() NotifySettings {
@@ -47,6 +83,7 @@ func defaultNotify() NotifySettings {
 		UserQuota: 90, UserExpiry: 3, SourceExpiry: 3,
 		GateExpiry: intPtr(3), ExitExpiry: intPtr(3),
 		AdminTGUserIDs: []int64{},
+		DailyBrief:     defaultDailyBrief(),
 	}
 }
 
@@ -73,12 +110,18 @@ func (s *Server) notifySettings(ctx context.Context) (NotifySettings, error) {
 	if err != nil {
 		return cfg, err
 	}
-	b, _ := json.Marshal(row.Value)
+	b, err := json.Marshal(row.Value)
+	if err != nil {
+		return cfg, err
+	}
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return cfg, err
 	}
 	if cfg.AdminTGUserIDs == nil {
 		cfg.AdminTGUserIDs = []int64{}
+	}
+	if cfg.DailyBrief == nil {
+		cfg.DailyBrief = defaultDailyBrief()
 	}
 	return cfg, nil
 }
@@ -102,8 +145,11 @@ func normalizeAdminTGUserIDs(ids []int64) ([]int64, error) {
 	return out, nil
 }
 
-func (s *Server) notifyView(ctx context.Context, cfg NotifySettings) gin.H {
-	v := toMap(cfg)
+func (s *Server) notifyView(ctx context.Context, cfg NotifySettings) (gin.H, error) {
+	v, encErr := toMap(cfg)
+	if encErr != nil {
+		return nil, encErr
+	}
 	delete(v, "bot_token")
 	v["token_set"] = cfg.BotToken != ""
 	v["gate_expiry_days"] = effectiveNotifyDays(cfg.GateExpiry, 3)
@@ -113,8 +159,9 @@ func (s *Server) notifyView(ctx context.Context, cfg NotifySettings) gin.H {
 	} else {
 		v["admin_tg_user_ids"] = cfg.AdminTGUserIDs
 	}
+	v["daily_brief"] = cloneDailyBrief(cfg.DailyBrief)
 	v["poller_status"] = s.telegramPollerStatus(ctx, cfg)
-	return v
+	return v, nil
 }
 
 func (s *Server) getNotify(c *gin.Context) {
@@ -123,7 +170,12 @@ func (s *Server) getNotify(c *gin.Context) {
 		failInternal(c, 503, "settings_unavailable", err)
 		return
 	}
-	c.JSON(200, s.notifyView(c.Request.Context(), cfg))
+	view, encErr := s.notifyView(c.Request.Context(), cfg)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	c.JSON(200, view)
 }
 
 func (s *Server) putNotify(c *gin.Context) {
@@ -156,8 +208,21 @@ func (s *Server) putNotify(c *gin.Context) {
 		failure(c, 400, "invalid_notify_settings")
 		return
 	}
+	if cfg.DailyBrief != nil {
+		if _, _, ok := parseDailyBriefTime(cfg.DailyBrief.Time); !ok {
+			failDetail(c, 422, "invalid_daily_brief_time", "简报时间要写成 HH:MM", nil)
+			return
+		}
+	}
 	ctx := c.Request.Context()
-	old, _ := s.notifySettings(ctx)
+	old, err := s.notifySettings(ctx)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	if cfg.DailyBrief == nil {
+		cfg.DailyBrief = cloneDailyBrief(old.DailyBrief)
+	}
 	if cfg.BotToken == "" {
 		cfg.BotToken = old.BotToken
 	} else {
@@ -177,13 +242,23 @@ func (s *Server) putNotify(c *gin.Context) {
 			return
 		}
 	}
-	if err := s.Store.Ent.Setting.Create().SetKey(notifyKey).SetValue(toMap(cfg)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+	cfgData, encErr := toMap(cfg)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	if err := s.Store.Ent.Setting.Create().SetKey(notifyKey).SetValue(cfgData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 		failInternal(c, 500, "save_failed", err)
 		return
 	}
 	s.reloadTelegramPoller()
 	s.audit(c, "settings.notify", "", "ok")
-	c.JSON(200, s.notifyView(ctx, cfg))
+	view, encErr := s.notifyView(ctx, cfg)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	c.JSON(200, view)
 }
 
 // Notify 发送一条 Telegram 消息。
@@ -225,7 +300,10 @@ func (s *Server) sendTelegramWithButtons(ctx context.Context, text string, butto
 			}
 		}
 	}
-	body, _ := json.Marshal(payload)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", apiBase+"/bot"+token+"/sendMessage", bytes.NewReader(body))
 	if err != nil {
 		return errors.New(redactTelegramError(err.Error(), token))

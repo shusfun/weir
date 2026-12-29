@@ -14,11 +14,14 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/nodeprobehistory"
 	"github.com/shusfun/weir/internal/store/ent/ratedailyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratehourlyrollup"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
+	"github.com/shusfun/weir/internal/subout"
+	"github.com/shusfun/weir/internal/subscription"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -76,9 +79,9 @@ func rowRate(r *ent.RateSample) float64 {
 
 func pathKey(nodeID, chainID int) string { return itoa(nodeID) + "/" + itoa(chainID) }
 
-// userRates 是一个用户在各条路径上的速率（自己的数据）。
-func (s *Server) userRates(ctx context.Context, uid int) (map[string]rateStat, error) {
-	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.UserIDEQ(uid), ratesample.AtGTE(time.Now().Add(-rateWindow)), ratesample.AtLT(minuteOf(time.Now()))).All(ctx)
+// userRatesAt 在指定时间窗口 now 下读取单个用户在各条路径上的速率。
+func (s *Server) userRatesAt(ctx context.Context, uid int, now time.Time) (map[string]rateStat, error) {
+	rows, err := s.Store.Ent.RateSample.Query().Where(ratesample.UserIDEQ(uid), ratesample.AtGTE(now.Add(-rateWindow)), ratesample.AtLT(minuteOf(now))).All(ctx)
 	out := map[string]rateStat{}
 	if err != nil {
 		return nil, err
@@ -97,14 +100,12 @@ func (s *Server) userRates(ctx context.Context, uid int) (map[string]rateStat, e
 	return out, nil
 }
 
-// nodeRates 是各节点上全部用户直连的速率：每人每分钟各算一个速率再取第 90 百分位，
-// 不把同一分钟里几个人的流量加在一起（否则人多的节点显得快）。链式代理的出口因人而异，不混进来。
-func (s *Server) nodeRates(ctx context.Context, nodeIDs []int) (map[int]rateStat, error) {
+// nodeRatesAt 在指定时间窗口 now 下读取各节点全部用户直连速率。
+func (s *Server) nodeRatesAt(ctx context.Context, nodeIDs []int, now time.Time) (map[int]rateStat, error) {
 	out := map[int]rateStat{}
 	if len(nodeIDs) == 0 {
 		return out, nil
 	}
-	now := time.Now()
 	rows, err := nodeViewRows(nodeIDs, func(ids []int) ([]*ent.RateSample, error) {
 		return s.Store.Ent.RateSample.Query().Where(ratesample.NodeIDIn(ids...), ratesample.ChainIDEQ(0), ratesample.AtGTE(now.Add(-rateWindow)), ratesample.AtLT(minuteOf(now))).All(ctx)
 	})
@@ -153,9 +154,10 @@ type rankedEntry struct {
 
 // rankInput 是展示名次所需的线路、状况与速率。
 type rankInput struct {
-	keys   []string
-	health []nodeHealth
-	rates  []rateStat
+	keys     []string
+	health   []nodeHealth
+	rates    []rateStat
+	external []bool
 }
 
 // 名次只供展示；订阅成员顺序和选路不依赖速度。
@@ -164,6 +166,9 @@ func rankEntries(in rankInput) []rankedEntry {
 	var order []int
 	for i := range in.keys {
 		out[i] = rankedEntry{Index: i, Health: in.health[i], Rate: in.rates[i]}
+		if i < len(in.external) && in.external[i] {
+			continue
+		}
 		if in.health[i].Status != "down" {
 			order = append(order, i)
 			out[i].Auto = true
@@ -190,17 +195,39 @@ type planned struct {
 	Entries                []Entry
 	Ranked                 []rankedEntry
 	Policy                 contracts.ProxyPolicy
+	rawPolicy              *contracts.ProxyPolicy
+	overrideActive         bool
+	snapshotWarnings       []subout.RuleImpact
+	dailyEligibility       map[int]gateEligibilityResult
+	entryGate              map[string]int
 }
 
 // planEntries 在输出前复核当前授权，速度只决定展示名次。
 func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, _ bool) (planned, error) {
-	u, err := s.refreshGroupInheritance(ctx, u.ID)
+	return s.planEntriesFor(ctx, subCandidate{User: u}, entries)
+}
+
+func (s *Server) planEntriesFor(ctx context.Context, cand subCandidate, entries []Entry) (planned, error) {
+	u := cand.User
+	var err error
+	if !cand.preview {
+		u, err = s.refreshGroupInheritance(ctx, u.ID)
+		if err != nil {
+			return planned{}, err
+		}
+	} else if cand.Policy == nil {
+		u, err = s.syncGroupInheritanceLocked(ctx, u, false)
+		if err != nil {
+			return planned{}, err
+		}
+	}
+	pol, overrideActive, err := s.effectivePolicy(ctx, u, cand.Policy, cand.ignoreOverride)
 	if err != nil {
 		return planned{}, err
 	}
-	pol := loadPolicy(u)
+	rawPol := clonePolicyForSnapshot(pol)
 	if !u.Enabled {
-		return planned{Policy: pol, Source: entries}, nil
+		return planned{Policy: pol, Source: entries, rawPolicy: &rawPol, overrideActive: overrideActive}, nil
 	}
 	authorized, err := s.userNodeIDs(ctx, u)
 	if err != nil {
@@ -217,15 +244,16 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			nodeIDs = append(nodeIDs, e.NodeID)
 		}
 	}
-	own, err := s.userRates(ctx, u.ID)
+	now := time.Now()
+	own, err := s.userRatesAt(ctx, u.ID, now)
 	if err != nil {
 		return planned{}, err
 	}
-	all, err := s.nodeRates(ctx, nodeIDs)
+	all, err := s.nodeRatesAt(ctx, nodeIDs, now)
 	if err != nil {
 		return planned{}, err
 	}
-	catalog, err := s.nodeCatalog(ctx, u, false)
+	catalog, err := s.nodeCatalogFor(ctx, u, false, cand.CatalogRefs)
 	if err != nil {
 		return planned{}, err
 	}
@@ -240,13 +268,14 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			continue
 		}
 		if item, ok := external[e.Ref]; ok {
-			if !item.Authorized || !item.Selected || item.State.Status == "unavailable" || item.State.Status == "disabled" || item.URI != e.URI || slices.Contains(pol.Disabled, e.Type) {
+			if !item.Authorized || !item.Selected || item.State.Status == "unavailable" || item.State.Status == "disabled" || subscription.InventoryIdentity(item.URI) != subscription.InventoryIdentity(e.URI) || slices.Contains(pol.Disabled, e.Type) {
 				continue
 			}
 			kept = append(kept, e)
 			in.keys = append(in.keys, e.Ref)
 			in.health = append(in.health, nodeHealth{Status: "unknown", Why: "机场直用路径未观测"})
 			in.rates = append(in.rates, rateStat{})
+			in.external = append(in.external, true)
 			continue
 		}
 		n, err := s.Store.Ent.Node.Get(ctx, e.NodeID)
@@ -270,7 +299,7 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			}
 			gates[n.GateID] = g
 		}
-		if g.Status != "active" {
+		if g.Status != gate.StatusActive {
 			continue
 		}
 		h := s.healthOf(ctx, n, g)
@@ -326,37 +355,56 @@ func (s *Server) planEntries(ctx context.Context, u *ent.User, entries []Entry, 
 			continue
 		}
 		e.Chained = ex.Kind != "freedom"
-		if h.Status != "down" {
-			if pr, ok := s.loadExitProbe(ctx, exitOwner(exitID)); ok && !pr.OK {
-				h = nodeHealth{Status: "down", Why: "出口实测失败：" + firstNonEmpty(pr.Error, pr.Note)}
-			}
-		}
+		h = s.applyExitProbeHealth(ctx, exitID, h)
 		kept = append(kept, e)
 		in.keys = append(in.keys, rankKey(e))
 		entryGates[e.Ref] = n.GateID
 		in.health = append(in.health, h)
 		in.rates = append(in.rates, pathRate(own, all, e.NodeID, e.ChainID))
+		in.external = append(in.external, false)
 	}
 	ranked := rankEntries(in)
 	gateList := make([]*ent.Gate, 0, len(gates))
 	for _, g := range gates {
 		gateList = append(gateList, g)
 	}
-	daily, err := s.gateEligibilityBatch(ctx, gateList, gatePurposeDaily, 0, time.Now())
+	daily, err := s.gateEligibilityBatch(ctx, gateList, gatePurposeDaily, 0, now)
 	if err != nil {
 		return planned{}, err
 	}
-	p := planned{Policy: pol, Source: entries, InheritedGroupMinimums: groupInheritanceMinimums(u, pol)}
+	p := planned{
+		Policy:                 pol,
+		Source:                 entries,
+		InheritedGroupMinimums: groupInheritanceMinimums(u, pol),
+		rawPolicy:              &rawPol,
+		overrideActive:         overrideActive,
+		dailyEligibility:       daily,
+		entryGate:              entryGates,
+	}
+	// 机场节点没有 Gate 观测，不进自建「自动选择」池（D2），单独成「机场 · 自动」组。
+	autoCandidate := func(i int) bool {
+		return !isExternalEntry(kept[i]) && !(i < len(in.external) && in.external[i]) && isDailyPoolCandidate(kept[i].Chained, ranked[i].Health)
+	}
+	var poolGates []int
 	for i, entry := range kept {
-		auto := !entry.Chained && ranked[i].Health.Status != "down"
-		if auto {
+		if gateID, ok := entryGates[entry.Ref]; ok && isDailyPoolCandidate(entry.Chained, ranked[i].Health) {
+			poolGates = append(poolGates, gateID)
+		}
+	}
+	allowed := selectGatePool(daily, poolGates)
+	for i, entry := range kept {
+		auto := false
+		if autoCandidate(i) {
 			if gateID, ok := entryGates[entry.Ref]; ok {
-				auto = daily[gateID].Eligible
+				auto = allowed[gateID]
 			}
 		}
 		ranked[i].Auto = auto
 		p.Entries = append(p.Entries, entry)
 		p.Ranked = append(p.Ranked, ranked[i])
+	}
+	if overrideActive {
+		p.Policy, p.snapshotWarnings = dropUnavailableSnapshotRefs(p.Policy, p.Entries)
 	}
 	p.Policy, err = s.expandSelectorGroups(ctx, u, p.Policy, p.Entries, p.Ranked, gates)
 	if err != nil {

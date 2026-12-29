@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -15,9 +16,9 @@ import (
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/fetch"
 	"github.com/shusfun/weir/internal/ghrelease"
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/internal/releasefiles"
 	"github.com/shusfun/weir/packages/contracts"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 // updateRetry 是自动更新失败后的冷却时间：期间心跳不再触发，手动更新（release.replace）不受限。
@@ -269,12 +270,16 @@ func (a *Agent) waitHostUpdate(ctx context.Context, version string, started time
 			Started time.Time `json:"started_at"`
 		}
 		body, _ := os.ReadFile(statusPath)
-		if json.Unmarshal(body, &st) == nil && st.Version == version && !st.Started.Before(started.Add(-time.Second)) {
-			if st.State == "failed" {
-				return errors.New("宿主升级失败：" + st.Error)
-			}
-			if st.State == "done" {
-				return nil
+		if len(body) > 0 {
+			if err := json.Unmarshal(body, &st); err != nil {
+				return fmt.Errorf("宿主升级状态文件解码失败: %w", err)
+			} else if st.Version == version && !st.Started.Before(started.Add(-time.Second)) {
+				if st.State == "failed" {
+					return errors.New("宿主升级失败：" + st.Error)
+				}
+				if st.State == "done" {
+					return nil
+				}
 			}
 		}
 		select {

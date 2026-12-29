@@ -596,7 +596,7 @@ func (s *Server) fillGateHealth(ctx context.Context, ids []int, from time.Time, 
 		if !isCurrentWindow || g == nil || g.Status != gate.StatusActive {
 			continue
 		}
-		if g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) >= 90*time.Second {
+		if g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) >= gateOnlineTTL {
 			buckets[cur] = mergeHealthState(buckets[cur], "down")
 		}
 		if g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision {

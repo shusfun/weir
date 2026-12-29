@@ -18,9 +18,10 @@ var gateEligibilityEntrypointFiles = []string{
 }
 
 var gateEligibilityForbiddenCalls = map[string]bool{
-	"colocated":        true,
-	"gateRateLimited":  true,
-	"isQuotaProtected": true,
+	"colocated":                 true,
+	"gateRateLimited":           true,
+	"isQuotaProtected":          true,
+	"gateQuotaExceededUnbilled": true,
 }
 
 var gateEligibilityForbiddenIdents = map[string]bool{
@@ -30,11 +31,15 @@ var gateEligibilityForbiddenIdents = map[string]bool{
 
 // gateEligibilitySymbolHomes 规定资格判定相关函数/常量的唯一定义位置。
 var gateEligibilitySymbolHomes = map[string]string{
-	"gateRateLimited":           "gate_eligibility.go",
-	"isQuotaProtected":          "gate_eligibility.go",
-	"advisorCPUStealWarnPct":    "gate_eligibility.go",
-	"advisorCPUStealExcludePct": "gate_eligibility.go",
-	"colocated":                 "node_access.go",
+	"gateRateLimited":              "gate_eligibility.go",
+	"isQuotaProtected":             "gate_eligibility.go",
+	"gateQuotaExceededUnbilled":    "gate_eligibility.go",
+	"gateQuotaExceededUnbilledMsg": "gate_eligibility.go",
+	"quotaWarningReason":           "gate_eligibility.go",
+	"gateQuotaAdvice":              "gate_eligibility.go",
+	"advisorCPUStealWarnPct":       "gate_eligibility.go",
+	"advisorCPUStealExcludePct":    "gate_eligibility.go",
+	"colocated":                    "node_access.go",
 }
 
 // inspectGateEligibilityUsage 检查单个源码文件是否绕过 gateEligibilityBatch 直接调用底层判定函数或引用阈值常量。

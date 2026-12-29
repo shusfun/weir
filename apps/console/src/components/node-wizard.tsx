@@ -55,7 +55,7 @@ import { objectHref } from "../lib/objects";
 import { PendingExitStatusLine, type PendingExit } from "./pending-exits";
 import { NodeAccess } from "./node-access";
 import { useCloudflareSettings, type CloudflareSettings } from "./cloudflare-settings";
-import { useEdgePools, type EdgePool } from "../pages/edge-pools";
+import { useEdgePools, type EdgePool } from "../hooks/edge-pools";
 import { MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
 import { isScoutGate, type GateRole } from "../lib/models";
 import { filterRelayCandidateNodes } from "../lib/node-choices";

@@ -40,7 +40,10 @@ func (s *Server) retentionPolicy(ctx context.Context) (contracts.RetentionDocume
 	if err = validateRetentionPolicy(p); err != nil {
 		return contracts.RetentionDocument{}, err
 	}
-	raw, _ := json.Marshal(p)
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return contracts.RetentionDocument{}, err
+	}
 	return contracts.RetentionDocument{Policy: p, Revision: digest(string(raw))}, nil
 }
 
@@ -85,7 +88,11 @@ func (s *Server) retentionPolicyRoutes(admin *gin.RouterGroup) {
 				return err
 			}
 			defer tx.Rollback()
-			if err = tx.Setting.Create().SetKey(retentionPolicyKey).SetValue(toMap(req.Policy)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+			polData, encErr := toMap(req.Policy)
+			if encErr != nil {
+				return encErr
+			}
+			if err = tx.Setting.Create().SetKey(retentionPolicyKey).SetValue(polData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 				return err
 			}
 			if err = tx.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("settings.retention").SetTarget(retentionPolicyKey).SetResult("ok").SetDetail(map[string]any{"trace_id": c.GetString("trace_id"), "before": old.Policy, "after": req.Policy}).Exec(ctx); err != nil {
@@ -101,7 +108,11 @@ func (s *Server) retentionPolicyRoutes(admin *gin.RouterGroup) {
 			failInternal(c, 503, "save_failed", err)
 			return
 		}
-		raw, _ := json.Marshal(req.Policy)
+		raw, err := json.Marshal(req.Policy)
+		if err != nil {
+			failInternal(c, 500, "encode_failed", err)
+			return
+		}
 		req.Revision = digest(string(raw))
 		s.notifyConsole("retention", "")
 		c.JSON(200, req)

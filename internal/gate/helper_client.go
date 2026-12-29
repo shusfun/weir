@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -65,8 +66,12 @@ func (h *helperClient) doWithSize(ctx context.Context, method, path string, body
 			return errors.New(r.Error)
 		}
 		var er ApplyResult
-		if len(raw) > 0 && json.Unmarshal(raw, &er) == nil && er.Error != "" {
-			return errors.New(er.Error)
+		if len(raw) > 0 {
+			if decErr := json.Unmarshal(raw, &er); decErr != nil { // json-err-tolerated: fall back to HTTP status error when helper error body is not JSON
+				log.Printf("operation=gate.helper_client.decode_err outcome=failed status=%d reason=%q", resp.StatusCode, decErr.Error())
+			} else if er.Error != "" {
+				return errors.New(er.Error)
+			}
 		}
 		return statusError{code: resp.StatusCode}
 	}
@@ -80,13 +85,19 @@ func (h *helperClient) Status(ctx context.Context) (HelperStatus, error) {
 
 // SetCenter 让辅助程序（root）把设备配置里的中心地址改为 center。
 func (h *helperClient) SetCenter(ctx context.Context, center string) error {
-	body, _ := json.Marshal(map[string]string{"center": center})
+	body, err := json.Marshal(map[string]string{"center": center})
+	if err != nil {
+		return err
+	}
 	var res ApplyResult
 	return h.do(ctx, "POST", "/center", bytes.NewReader(body), nil, &res)
 }
 
 func (h *helperClient) InstallCert(ctx context.Context, id int64, certPEM, keyPEM string) error {
-	body, _ := json.Marshal(map[string]string{"cert_pem": certPEM, "key_pem": keyPEM})
+	body, err := json.Marshal(map[string]string{"cert_pem": certPEM, "key_pem": keyPEM})
+	if err != nil {
+		return err
+	}
 	var res ApplyResult
 	return h.do(ctx, "POST", fmt.Sprintf("/cert?id=%d", id), bytes.NewReader(body), nil, &res)
 }
@@ -128,13 +139,16 @@ func (h *helperClient) Apply(ctx context.Context, req ApplyRequest) (ApplyResult
 }
 
 func (h *helperClient) RepairHost(ctx context.Context, key, value string) (string, error) {
-	body, _ := json.Marshal(map[string]string{"key": key, "value": value})
+	body, err := json.Marshal(map[string]string{"key": key, "value": value})
+	if err != nil {
+		return "", err
+	}
 	var out struct {
 		OK       bool   `json:"ok"`
 		Previous string `json:"previous"`
 		Error    string `json:"error"`
 	}
-	err := h.do(ctx, "POST", "/host/repair", bytes.NewReader(body), map[string]string{"Content-Type": "application/json"}, &out)
+	err = h.do(ctx, "POST", "/host/repair", bytes.NewReader(body), map[string]string{"Content-Type": "application/json"}, &out)
 	if err != nil {
 		return "", err
 	}
@@ -206,14 +220,19 @@ func (h *helperClient) Uninstall(ctx context.Context) error {
 func (h *helperClient) call(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
 		rd = bytes.NewReader(b)
 	}
 	var raw json.RawMessage
 	err := h.do(ctx, method, path, rd, map[string]string{"Content-Type": "application/json"}, &raw)
 	if err != nil {
 		var e ApplyResult
-		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+		if decErr := json.Unmarshal(raw, &e); decErr != nil && len(raw) > 0 {
+			log.Printf("operation=gate.helper_client.call_decode_err outcome=failed method=%s path=%s reason=%q", method, path, decErr.Error())
+		} else if decErr == nil && e.Error != "" {
 			return errors.New(e.Error)
 		}
 		return err

@@ -49,12 +49,16 @@ var periodicAlertLabels = map[string]string{
 	"refresh-sources": "刷新订阅源",
 	"auto-backup":     "自动备份",
 	"renew-certs":     "续签证书",
+	"daily-brief":     "每日简报",
+	"pool-replenish":  "池补位检查",
 }
 
 var alertRegistry = []string{
 	alertGateOffline, alertVPSTraffic, alertUserQuota, alertUserExpiry, alertSourceExpiry, alertSubscriptionSource,
 	alertGateExpiry, alertExitExpiry, alertCertificate, alertCertificateFailed, alertTask, alertAI,
-	alertUpdateFailed, alertSecurityTighten, alertTrafficLeak,
+	alertUpdateFailed, alertSecurityTighten, alertTrafficLeak, alertSubPullGap, alertSubProtectedDirect, alertCFRangesStale, alertCFEdgeGateResolve,
+	alertPoolSinglePoint,
+	alertAutoOptimizeCircuitOpen, alertAutoOptimizeRollbackFailed, alertAutoOptimizeRolledBack,
 }
 
 type ChannelRule struct {
@@ -94,7 +98,10 @@ func (s *Server) alertRules(ctx context.Context) (AlertRules, error) {
 	if err != nil {
 		return cfg, err
 	}
-	raw, _ := json.Marshal(row.Value)
+	raw, err := json.Marshal(row.Value)
+	if err != nil {
+		return cfg, err
+	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, err
 	}
@@ -153,7 +160,12 @@ func (s *Server) putAlertRules(c *gin.Context) {
 			return
 		}
 	}
-	if err := s.Store.Ent.Setting.Create().SetKey(alertRulesKey).SetValue(toMap(cfg)).
+	cfgMap, encErr := toMap(cfg)
+	if encErr != nil {
+		failInternal(c, 500, "encode_failed", encErr)
+		return
+	}
+	if err := s.Store.Ent.Setting.Create().SetKey(alertRulesKey).SetValue(cfgMap).
 		OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
 		failInternal(c, 503, "alert_rules_unavailable", err)
 		return
@@ -301,6 +313,12 @@ func (s *Server) alertConditions(ctx context.Context, now time.Time, rules Alert
 			}
 			a.UpdatedAt = usage.ObservedAt.UTC()
 			a.Detail = fmt.Sprintf("当前用量 %.1f%%（%s / %s）", percent, subgroup.FormatBytes(int64(min(used, 1<<63-1))), subgroup.FormatBytes(int64(min(trafficCfg.Quota, 1<<63-1))))
+			if a.Severity != "" {
+				if now.Sub(usage.ObservedAt) > gateOnlineTTL {
+					a.Detail += "；观测已过期，显示最后累计值"
+				}
+				a.Detail += "。网卡观测可能不完整，可按供应商账单校准"
+			}
 			a.message = a.Detail
 		}
 		a.silent = trafficCfg.Quota == 0
@@ -356,7 +374,7 @@ func (s *Server) alertConditions(ctx context.Context, now time.Time, rules Alert
 	}
 	out = append(out, accounts...)
 
-	s.tasks.mu.Lock()
+	s.tasks.lockAndPrune(now)
 	for name, f := range s.tasks.failing {
 		label := firstNonEmpty(taskLabels[name], periodicAlertLabels[name])
 		if label == "" || name == "check-alerts" || now.Sub(f.since) < time.Minute {
@@ -386,6 +404,26 @@ func (s *Server) alertConditions(ctx context.Context, now time.Time, rules Alert
 		return nil, err
 	}
 	out = append(out, leaks...)
+	subConds, err := s.subAlertConditions(ctx, now, cfg)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, subConds...)
+	cfConds, err := s.cfAlertConditions(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, cfConds...)
+	poolConds, err := s.poolAlertConditions(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, poolConds...)
+	autoOptConds, err := s.autoOptimizeAlertConditions(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, autoOptConds...)
 	slices.SortFunc(out, func(a, b alertCondition) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
 }
@@ -755,7 +793,10 @@ func (s *Server) sendActiveAlertWithNotify(ctx context.Context, now time.Time, n
 		}
 		state = alertState{Kind: a.Kind, LastSeverity: a.Severity, LastSentAt: now.UTC(), Active: true, Message: alertMessage(a, true), Recipient: recipient}
 	}
-	body, _ := json.Marshal(state)
+	body, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
 	return s.Store.KV.Set(ctx, key, string(body), 0)
 }
 

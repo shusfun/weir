@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -111,104 +113,6 @@ func (s *Server) existingProtectionReceipt(ctx context.Context, d *Draft) (bool,
 	return false, nil
 }
 
-const (
-	autoBlockPrefix     = "auto-block:"
-	maxAutoBlockEntries = 32
-)
-
-type autoBlockIndexEntry struct {
-	ID        string    `json:"id"`
-	Automatic bool      `json:"automatic"`
-	Permanent bool      `json:"permanent"`
-	Until     time.Time `json:"until"`
-}
-
-func (s *Server) saveAutoBlockIndex(ctx context.Context, normIP string, entries []autoBlockIndexEntry, now time.Time) error {
-	key := autoBlockPrefix + digest(normIP)
-	active := make([]autoBlockIndexEntry, 0, len(entries))
-	hasPermanent := false
-	var maxUntil time.Time
-	for _, e := range entries {
-		if !e.Permanent && !e.Until.After(now) {
-			continue
-		}
-		if e.Permanent {
-			hasPermanent = true
-		} else if e.Until.After(maxUntil) {
-			maxUntil = e.Until
-		}
-		active = append(active, e)
-	}
-	if len(active) == 0 {
-		return s.Store.KV.Del(ctx, key)
-	}
-	if len(active) > maxAutoBlockEntries {
-		active = active[len(active)-maxAutoBlockEntries:]
-	}
-	ttl := time.Duration(0)
-	if !hasPermanent {
-		ttl = maxUntil.Sub(now)
-		if ttl <= 0 {
-			return s.Store.KV.Del(ctx, key)
-		}
-	}
-	b, _ := json.Marshal(active)
-	return s.Store.KV.Set(ctx, key, string(b), ttl)
-}
-
-func (s *Server) upsertAutoBlockIndex(ctx context.Context, action protectionAction) error {
-	if action.Kind != "block" {
-		return nil
-	}
-	normIP := normalizeIP(action.IP)
-	if normIP == "" {
-		return nil
-	}
-	now := time.Now().UTC()
-	var entries []autoBlockIndexEntry
-	if raw, ok, err := s.Store.KV.Get(ctx, autoBlockPrefix+digest(normIP)); err != nil {
-		return err
-	} else if ok {
-		if err = json.Unmarshal([]byte(raw), &entries); err != nil {
-			entries = nil
-		}
-	}
-	replaced := false
-	for i := range entries {
-		if entries[i].ID == action.ID {
-			entries[i] = autoBlockIndexEntry{ID: action.ID, Automatic: action.Automatic, Permanent: action.Permanent, Until: action.Until}
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		entries = append(entries, autoBlockIndexEntry{ID: action.ID, Automatic: action.Automatic, Permanent: action.Permanent, Until: action.Until})
-	}
-	return s.saveAutoBlockIndex(ctx, normIP, entries, now)
-}
-
-func (s *Server) removeAutoBlockIndex(ctx context.Context, rawIP, actionID string) error {
-	normIP := normalizeIP(rawIP)
-	if normIP == "" {
-		return nil
-	}
-	raw, ok, err := s.Store.KV.Get(ctx, autoBlockPrefix+digest(normIP))
-	if err != nil || !ok {
-		return err
-	}
-	var entries []autoBlockIndexEntry
-	if err = json.Unmarshal([]byte(raw), &entries); err != nil {
-		return s.Store.KV.Del(ctx, autoBlockPrefix+digest(normIP))
-	}
-	kept := entries[:0]
-	for _, e := range entries {
-		if e.ID != actionID {
-			kept = append(kept, e)
-		}
-	}
-	return s.saveAutoBlockIndex(ctx, normIP, kept, time.Now().UTC())
-}
-
 func (s *Server) protectionActions(ctx context.Context) ([]protectionAction, error) {
 	rows, err := s.Store.Ent.Resource.Query().Where(resource.Or(
 		resource.And(resource.KindEQ(protectionActionKind), resource.CreatedAtGTE(time.Now().Add(-24*time.Hour))),
@@ -223,7 +127,10 @@ func (s *Server) protectionActions(ctx context.Context) ([]protectionAction, err
 	out := []protectionAction{}
 	for _, row := range rows {
 		var value protectionAction
-		b, _ := json.Marshal(row.Data)
+		b, err := json.Marshal(row.Data)
+		if err != nil {
+			return nil, fmt.Errorf("encode automatic protection record: %w", err)
+		}
 		if contracts.DecodeStrict(b, &value, 64<<10) != nil {
 			return nil, errors.New("invalid automatic protection record")
 		}
@@ -256,7 +163,11 @@ func (s *Server) effectiveAccountPolicy(ctx context.Context) (policydata.View, e
 		view.Effective = values
 		view.Sources[action.Field] = "temporary:" + action.ID
 	}
-	view.Revision = settingsHash(map[string]any{"base": view.Revision, "effective": view.Effective})
+	rev, err := settingsHash(map[string]any{"base": view.Revision, "effective": view.Effective})
+	if err != nil {
+		return view, err
+	}
+	view.Revision = rev
 	return view, nil
 }
 
@@ -324,19 +235,27 @@ func (s *Server) tryAutomaticProtection(ctx context.Context, d *Draft) (bool, er
 				return nil
 			}
 		}
+		actionData, encErr := toMap(action)
+		if encErr != nil {
+			return encErr
+		}
+		event.Status, event.Analysis = "auto_applied", "安全临时收紧已由宿主护栏批准，可撤销"
+		eventData, encErr := toMap(event)
+		if encErr != nil {
+			return encErr
+		}
 		tx, err := s.Store.Ent.Tx(ctx)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if _, err = tx.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(toMap(action)).Save(ctx); err != nil {
+		if _, err = tx.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(actionData).Save(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetAction("defense.auto.apply").SetTarget(action.ID).SetResult("ok").SetDetail(map[string]any{"trace_id": grant.TraceID, "event_id": grant.EventID, "until": action.Until, "kind": action.Kind, "field": action.Field}).Save(ctx); err != nil {
 			return err
 		}
-		event.Status, event.Analysis = "auto_applied", "安全临时收紧已由宿主护栏批准，可撤销"
-		n, err := tx.Resource.Update().Where(resource.KindEQ(eventKind), resource.KeyEQ(itoa(event.ID))).SetData(toMap(event)).Save(ctx)
+		n, err := tx.Resource.Update().Where(resource.KindEQ(eventKind), resource.KeyEQ(itoa(event.ID))).SetData(eventData).Save(ctx)
 		if err != nil {
 			return err
 		}
@@ -379,7 +298,8 @@ func (s *Server) automaticBlocked(r *http.Request) (bool, error) {
 	}
 	var entries []autoBlockIndexEntry
 	if err = json.Unmarshal([]byte(raw), &entries); err != nil {
-		return false, errors.New("invalid automatic block index")
+		slog.WarnContext(r.Context(), "decode auto block index failed", "err", sanitizeReasonError(err))
+		return false, fmt.Errorf("invalid automatic block index: %w", err)
 	}
 	now := time.Now().UTC()
 	var active []autoBlockIndexEntry
@@ -466,12 +386,16 @@ func (s *Server) applyConfirmedTightening(ctx context.Context, eventID int, fiel
 		}
 		now := time.Now().UTC()
 		action := protectionAction{ID: randomToken(12), Kind: "tighten", EventID: eventID, TraceID: taskTrace(ctx), Field: field, Value: value, CreatedAt: now, Until: now.Add(time.Duration(minutes) * time.Minute), Notification: "confirmed"}
+		actionData, encErr := toMap(action)
+		if encErr != nil {
+			return encErr
+		}
 		tx, err := s.Store.Ent.Tx(ctx)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if _, err = tx.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(toMap(action)).Save(ctx); err != nil {
+		if _, err = tx.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(actionData).Save(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetActor(actor).SetAction("defense.tighten.confirm").SetTarget(action.ID).SetResult("ok").SetDetail(map[string]any{"trace_id": action.TraceID}).Save(ctx); err != nil {
@@ -493,7 +417,10 @@ func (s *Server) revokeProtectionAction(c *gin.Context) {
 			return err
 		}
 		var action protectionAction
-		b, _ := json.Marshal(row.Data)
+		b, err := json.Marshal(row.Data)
+		if err != nil {
+			return err
+		}
 		if err = contracts.DecodeStrict(b, &action, 64<<10); err != nil {
 			return err
 		}
@@ -502,12 +429,16 @@ func (s *Server) revokeProtectionAction(c *gin.Context) {
 		}
 		now := time.Now().UTC()
 		action.RevokedAt = &now
+		actionData, encErr := toMap(action)
+		if encErr != nil {
+			return encErr
+		}
 		tx, err := s.Store.Ent.Tx(ctx)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(action)).Exec(ctx); err != nil {
+		if err = tx.Resource.UpdateOneID(row.ID).SetData(actionData).Exec(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("defense.auto.revoke").SetTarget(id).SetResult("ok").SetDetail(map[string]any{"trace_id": taskTrace(ctx)}).Save(ctx); err != nil {

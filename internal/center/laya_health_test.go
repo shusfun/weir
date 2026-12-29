@@ -51,7 +51,7 @@ func (l *afterLayaSettingsLock) TryDo(ctx context.Context, name string, wait tim
 
 func saveCenterLayaSettings(t *testing.T, s *Server, value layaSettings) {
 	t.Helper()
-	if err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(toMap(value)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(t.Context()); err != nil {
+	if err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(mustToMap(t, value)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }

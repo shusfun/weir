@@ -197,9 +197,12 @@ func (p *exitDeletion) objects() []gin.H {
 	return items
 }
 
-func (p *exitDeletion) revision() string {
-	data, _ := json.Marshal([]any{p.exit.OwnerUserID, p.exit.Remark, p.objects(), p.blocked, p.credentialIDs, p.gateIDs})
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+func (p *exitDeletion) revision() (string, error) {
+	data, err := json.Marshal([]any{p.exit.OwnerUserID, p.exit.Remark, p.objects(), p.blocked, p.credentialIDs, p.gateIDs})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 func (s *Server) exitDeletePreview(c *gin.Context, admin bool) {
@@ -219,7 +222,12 @@ func (s *Server) exitDeletePreview(c *gin.Context, admin bool) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	claim := exitDeleteClaim{ExitID: e.ID, Actor: c.GetInt("user_id"), Revision: p.revision(), Expires: time.Now().Add(10 * time.Minute)}
+	rev, err := p.revision()
+	if err != nil {
+		failInternal(c, 500, "preview_failed", err)
+		return
+	}
+	claim := exitDeleteClaim{ExitID: e.ID, Actor: c.GetInt("user_id"), Revision: rev, Expires: time.Now().Add(10 * time.Minute)}
 	data, err := json.Marshal(claim)
 	if err != nil {
 		failInternal(c, 500, "preview_failed", err)

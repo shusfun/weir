@@ -3,12 +3,13 @@ package protection
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 
 	"github.com/shusfun/weir/internal/accountsecurity"
 	"github.com/shusfun/weir/internal/policydata"
-	"github.com/shusfun/weir/internal/publicnet"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 type Policy struct {
@@ -80,19 +81,37 @@ func Tighten(values policydata.Values, field string, raw json.RawMessage, policy
 	switch field {
 	case "mail_ip_hour", "mail_network_hour", "mail_email_hour", "mail_domain_hour", "mail_site_hour", "human_login_failures":
 		var old, value int64
-		if json.Unmarshal(values[field], &old) != nil || json.Unmarshal(raw, &value) != nil || value < 1 || value > old {
+		if err := json.Unmarshal(values[field], &old); err != nil {
+			return nil, fmt.Errorf("policy change is not a tightening: %w", err)
+		}
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, fmt.Errorf("policy change is not a tightening: %w", err)
+		}
+		if value < 1 || value > old {
 			return nil, errors.New("policy change is not a tightening")
 		}
 		out[field] = raw
 	case "human_pow_cost", "human_pow_counter", "human_min_seconds":
 		var old, value int64
-		if json.Unmarshal(values[field], &old) != nil || json.Unmarshal(raw, &value) != nil || value < old {
+		if err := json.Unmarshal(values[field], &old); err != nil {
+			return nil, fmt.Errorf("policy change is not a tightening: %w", err)
+		}
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, fmt.Errorf("policy change is not a tightening: %w", err)
+		}
+		if value < old {
 			return nil, errors.New("policy change is not a tightening")
 		}
 		out[field] = raw
 	case "email_deny_suffixes", "email_disposable_additions":
 		var previous, additions []string
-		if json.Unmarshal(values[field], &previous) != nil || json.Unmarshal(raw, &additions) != nil || len(additions) == 0 || len(additions) > 64 {
+		if err := json.Unmarshal(values[field], &previous); err != nil {
+			return nil, fmt.Errorf("invalid deny-list additions: %w", err)
+		}
+		if err := json.Unmarshal(raw, &additions); err != nil {
+			return nil, fmt.Errorf("invalid deny-list additions: %w", err)
+		}
+		if len(additions) == 0 || len(additions) > 64 {
 			return nil, errors.New("invalid deny-list additions")
 		}
 		for _, addition := range additions {
@@ -113,7 +132,11 @@ func Tighten(values policydata.Values, field string, raw json.RawMessage, policy
 				previous = append(previous, addition)
 			}
 		}
-		out[field], _ = json.Marshal(previous)
+		encoded, err := json.Marshal(previous)
+		if err != nil {
+			return nil, fmt.Errorf("encode deny-list additions: %w", err)
+		}
+		out[field] = encoded
 	default:
 		return nil, errors.New("policy field is not eligible for automatic tightening")
 	}

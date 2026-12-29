@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -819,20 +818,24 @@ func invoke(x *execCtx, handler gin.HandlerFunc, method string, params gin.Param
 // call 在进程内调用处理函数。dry 为真时只校验并预演；需要持久任务的实测留到确认时，第一次写入之前
 // 用 dryRun 返回预演并停下（没接入试运行的处理函数不能登记成草稿能力，见 capability_ops.go）。
 func call(actor *gin.Context, handler gin.HandlerFunc, method string, params gin.Params, query url.Values, body any, dry bool) (int, map[string]any) {
-	b, _ := json.Marshal(body)
-	w := httptest.NewRecorder()
-	c, eng := gin.CreateTestContext(w)
-	_ = eng.SetTrustedProxies([]string{"127.0.0.1", "::1"})
+	b, err := json.Marshal(body)
+	if err != nil { // json-err-tolerated: returns explicit HTTP 500 encode_failed response instead of invoking handler
+		slog.Error("draft step request encode failed", "method", method, "err", sanitizeReasonError(err))
+		return 500, map[string]any{"error": "encode_failed"}
+	}
 	// 在后台任务里（确认草稿）时，处理函数的步骤照常报给这个任务，标题与提交由外层决定
-	req := httptest.NewRequest(method, "/internal?"+query.Encode(), strings.NewReader(string(b))).WithContext(context.WithValue(actor.Request.Context(), nestedKey{}, true))
-	req.Header.Set("Content-Type", "application/json")
-	req.RemoteAddr = actor.Request.RemoteAddr
+	c, w, err := newDetachedJSONContext(context.WithValue(actor.Request.Context(), nestedKey{}, true), method, "/internal?"+query.Encode(), strings.NewReader(string(b)))
+	if err != nil {
+		slog.Error("draft step request build failed", "method", method, "err", sanitizeReasonError(err))
+		return 500, map[string]any{"error": "request_failed"}
+	}
+	c.Request.RemoteAddr = actor.Request.RemoteAddr
 	for _, h := range []string{"X-Forwarded-For", "X-Real-IP"} {
 		if v := actor.GetHeader(h); v != "" {
-			req.Header.Set(h, v)
+			c.Request.Header.Set(h, v)
 		}
 	}
-	c.Request, c.Params = req, params
+	c.Params = params
 	for _, k := range []string{"user_id", "account", "role", "session_key", "session", "trace_id", "request_id", "span_id"} {
 		if v, ok := actor.Get(k); ok {
 			c.Set(k, v)
@@ -844,7 +847,11 @@ func call(actor *gin.Context, handler gin.HandlerFunc, method string, params gin
 	handler(c)
 	c.Writer.WriteHeaderNow()
 	var out map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if rawBody := w.Body.Bytes(); len(rawBody) > 0 {
+		if err := json.Unmarshal(rawBody, &out); err != nil { // json-err-tolerated: handler already wrote raw HTTP response; status code is preserved for caller
+			slog.Error("draft step response decode failed", "method", method, "status", w.Code, "err", sanitizeReasonError(err))
+		}
+	}
 	// 进程内调用不经过请求日志中间件：处理函数的 5xx 在这里记下真实原因，编号用外层请求或 MCP 调用的排查编号。
 	if w.Code >= 500 {
 		attrs := []any{"trace", firstNonEmpty(actor.GetString("request_id"), traceOf(actor.Request.Context())), "method", method, "status", w.Code, "dry_run", dry, "code", c.GetString("error_code")}
@@ -858,12 +865,7 @@ func call(actor *gin.Context, handler gin.HandlerFunc, method string, params gin
 
 // systemActor 是试运行与只读调用用的身份：没有登录会话，来源是本机回环。
 // 只读和试运行不写数据，审计里的操作者以确认时点确认的管理员为准。
-func systemActor(ctx context.Context) *gin.Context {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest("GET", "/internal", nil).WithContext(ctx)
-	c.Request.RemoteAddr = "127.0.0.1:0"
-	return c
-}
+func systemActor(ctx context.Context) *gin.Context { return newDetachedSystemContext(ctx) }
 
 // MCP 的只读与预演只向管理员开放；使用仍有效的管理员身份复用手动接口的归属检查。
 func (s *Server) systemActor(ctx context.Context) (*gin.Context, error) {
@@ -902,6 +904,7 @@ type dryResult struct {
 	Pin     map[string]any `json:"pin,omitempty"`
 	Preview []string       `json:"preview,omitempty"`
 	Result  map[string]any `json:"result,omitempty"`
+	Impact  *subImpact     `json:"impact,omitempty"`
 }
 
 // dryRun 在处理函数第一次写入之前调用：试运行时返回预演并结束请求（返回 true），手动操作时什么也不做。
@@ -1142,11 +1145,19 @@ func planLinkCreate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 	st.Title = "为 " + name + " 新建订阅链接"
 	st.Preview = []string{"生成一个新的订阅令牌；订阅地址确认后在「订阅链接」里查看"}
 	// 生效时间在提交草稿时就校验（与手动新建的规则相同），不等到确认时才报错
-	start, _, err := optionalTime(rawArg(st.Args["starts_at"]))
+	startRaw, err := rawArg(st.Args["starts_at"])
+	if err != nil {
+		return fmt.Errorf("开始时间编码失败: %w", err)
+	}
+	start, _, err := optionalTime(startRaw)
 	if err != nil {
 		return errors.New("开始时间格式无效，要 RFC 3339 时间")
 	}
-	end, _, err := optionalTime(rawArg(st.Args["ends_at"]))
+	endRaw, err := rawArg(st.Args["ends_at"])
+	if err != nil {
+		return fmt.Errorf("结束时间编码失败: %w", err)
+	}
+	end, _, err := optionalTime(endRaw)
 	if err != nil {
 		return errors.New("结束时间格式无效，要 RFC 3339 时间")
 	}
@@ -1168,12 +1179,11 @@ func planLinkCreate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 }
 
 // rawArg 把草稿参数换成 optionalTime 认的 JSON；没给时为空（不改）。
-func rawArg(v any) json.RawMessage {
+func rawArg(v any) (json.RawMessage, error) {
 	if v == nil {
-		return nil
+		return nil, nil
 	}
-	b, _ := json.Marshal(v)
-	return b
+	return json.Marshal(v)
 }
 
 func windowPreview(start, end *time.Time) string {
@@ -1224,22 +1234,6 @@ func execLinkCreate(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (
 }
 
 // —— 节点：只能改 editable_fields；在节点所在 VPS 上用真实内核实测，通过才可确认 ——
-
-// fieldLabel 是节点字段的中文名（来自内置方案的高级字段），没有登记的用字段名。
-func (s *Server) fieldLabel(ctx context.Context, key string) (string, string) {
-	for _, p := range s.presets(ctx) {
-		for _, f := range p.Fields {
-			if f.Key == key {
-				return f.Label, f.Unit
-			}
-		}
-	}
-	extra := map[string]string{"reality_dest": "REALITY 目标", "reality_server_names": "REALITY SNI", "tls_sni": "TLS SNI", "ss_method": "加密方法"}
-	if l, ok := extra[key]; ok {
-		return l, ""
-	}
-	return key, ""
-}
 
 func valueKind(v any) string {
 	switch v.(type) {
@@ -1294,7 +1288,10 @@ func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		}
 	}
 	for _, c := range ai.Diff(n.Settings, after) {
-		label, unit := s.fieldLabel(ctx, c.Key)
+		label, unit, err := s.fieldLabel(ctx, c.Key)
+		if err != nil {
+			return err
+		}
 		pa := Param{Key: "set." + c.Key, Label: label, Kind: valueKind(c.After), Unit: unit}
 		fields = append(fields, StepField{Param: pa, Value: c.After, Display: s.display(ctx, p, pa, c.After), Before: s.display(ctx, p, pa, c.Before), Changed: true})
 	}
@@ -1328,7 +1325,9 @@ func planNodeUpdate(ctx context.Context, s *Server, p *planCtx, st *DraftStep) e
 		}
 	}
 	if len(set) > 0 {
-		if h := settingsHash(after); st.Tested != h {
+		if h, err := settingsHash(after); err != nil {
+			return fmt.Errorf("无法计算参数摘要，拒绝执行：%v", err)
+		} else if st.Tested != h {
 			g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
 			if err != nil {
 				return errors.New("节点所在 VPS 不存在")

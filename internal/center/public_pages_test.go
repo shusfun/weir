@@ -1,74 +1,38 @@
 package center
 
 import (
-	"encoding/base64"
 	"fmt"
-	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/shusfun/weir/internal/store/ent/resource"
 )
 
-func TestPublicPageCardsAndGuestbook(t *testing.T) {
+// 订阅组匿名分享已删除（D3），公开页不再承载订阅卡片；这里覆盖页面本身与留言板。
+func TestPublicPageAndGuestbook(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	anon := &testClient{t: t, router: admin.router}
-	mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/nodes", map[string]any{"url": "trojan://p@198.51.100.1:443?sni=example.com#HK"}, 200)
-	p := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/profiles", map[string]any{"name": "公开组", "all_sources": true}, 200)
-	pid := int(p["id"].(float64))
 
 	mustJSON(t, admin, "POST", "/api/v1/admin/public-pages", map[string]any{"slug": "Bad Slug", "data": map[string]any{"title": "x"}}, 400)
 	page := mustJSON(t, admin, "POST", "/api/v1/admin/public-pages", map[string]any{"slug": "home", "data": map[string]any{
-		"enabled": true, "title": "欢迎", "description": "介绍", "cards": []any{
-			map[string]any{"profile_id": pid, "target": "clash"},
-			map[string]any{"profile_id": pid, "target": "shadowrocket"},
-		}}}, 200)
+		"enabled": true, "title": "欢迎", "description": "介绍"}}, 200)
 	id := int(page["id"].(float64))
 
-	// 订阅组未分享时卡片不出现；分享后出现且可下载，投影里没有令牌。
+	// 页面响应不再带订阅卡片字段；旧卡片下载路由已删除。
 	view := mustJSON(t, anon, "GET", "/api/v1/pages/home", nil, 200)
-	if len(view["subscriptions"].([]any)) != 0 || view["guestbook"] != nil {
-		t.Fatalf("unshared page = %v", view)
+	if _, ok := view["subscriptions"]; ok || view["guestbook"] != nil || view["title"] != "欢迎" {
+		t.Fatalf("page view = %v", view)
 	}
-	mustJSON(t, admin, "POST", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/share", pid), map[string]any{"days": 3}, 200)
-	sharedView := mustJSON(t, anon, "GET", "/api/v1/pages/home", nil, 200)
-	stored, _ := s.Store.Ent.SubProfile.Get(t.Context(), pid)
-	subCards := sharedView["subscriptions"].([]any)
-	card0 := subCards[0].(map[string]any)
-	card1 := subCards[1].(map[string]any)
-	path0 := card0["path"].(string)
-	path1 := card1["path"].(string)
-	if !strings.Contains(path0, "/cards/") || card0["id"] == "" || strings.Contains(fmt.Sprint(sharedView), stored.ShareToken) {
-		t.Fatalf("shared page = %v", sharedView)
+	if _, ok := view["cards"]; ok {
+		t.Fatalf("page view still has cards: %v", view)
 	}
-	if w := anon.do("GET", path0, nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "proxies:") {
-		t.Fatalf("card download = %d %.120s", w.Code, w.Body.String())
+	if w := anon.do("GET", "/api/v1/pages/home/cards/abc", nil, nil); w.Code != 404 {
+		t.Fatalf("card route = %d, want 404", w.Code)
 	}
-	if w := anon.do("GET", path1, nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "[Proxy Group]") || !strings.Contains(w.Body.String(), "policy-path=") {
-		t.Fatalf("shadowrocket card download = %d %.120s", w.Code, w.Body.String())
-	} else {
-		body := w.Body.String()
-		rest := body[strings.Index(body, "policy-path=")+len("policy-path="):]
-		if cut := strings.IndexAny(rest, ",\r\n"); cut >= 0 {
-			rest = rest[:cut]
-		}
-		u, err := url.Parse(strings.TrimSpace(rest))
-		if err != nil {
-			t.Fatalf("shadowrocket card policy-path invalid %q: %v", rest, err)
-		}
-		gw := anon.do("GET", u.RequestURI(), nil, map[string]string{"User-Agent": "Shadowrocket/2.2.50"})
-		if gw.Code != 200 || gw.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("shadowrocket card policy-path fetch = %d cc=%q %s", gw.Code, gw.Header().Get("Cache-Control"), gw.Body.String())
-		}
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(gw.Body.String()))
-		if err != nil || !strings.Contains(string(raw), "trojan://") {
-			t.Fatalf("shadowrocket card policy-path base64 invalid: err=%v raw=%q", err, string(raw))
-		}
-	}
-	mustJSON(t, admin, "DELETE", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/share", pid), nil, 204)
-	if w := anon.do("GET", path0, nil, nil); w.Code != 404 {
-		t.Fatalf("unshared card = %d", w.Code)
+	if stored := s.Store.Ent.Resource.GetX(t.Context(), id); stored.Data["cards"] != nil || len(stored.Data) == 0 {
+		t.Fatalf("stored page = %v", stored.Data)
+	} else if _, ok := stored.Data["cards"]; ok {
+		t.Fatalf("stored page still has cards key: %v", stored.Data)
 	}
 	mustJSON(t, anon, "GET", "/api/v1/pages/nope", nil, 404)
 

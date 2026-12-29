@@ -5,6 +5,7 @@ package center
 import (
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -20,7 +21,8 @@ import (
 
 const kernelImportServiceUID = 65534
 const kernelImportServiceGID = 65533
-const kernelImportFixture = "offline kernel fixture"
+
+var kernelImportFixture = append(testELF(elf.EM_X86_64), []byte("offline kernel fixture")...)
 
 func TestKernelImportServiceOwnership(t *testing.T) {
 	parallelTest(t)
@@ -58,7 +60,7 @@ func TestKernelImportServiceOwnership(t *testing.T) {
 			if dir == "" {
 				dir = filepath.Join(serviceRoot, "data")
 			}
-			want := sha256.Sum256([]byte(kernelImportFixture))
+			want := sha256.Sum256(kernelImportFixture)
 			if sum, err := ImportKernel(configPath, cfg, "mihomo", "v1.2.3", "amd64", source); err != nil || sum != hex.EncodeToString(want[:]) {
 				t.Fatalf("ImportKernel = %q, %v", sum, err)
 			}
@@ -99,7 +101,7 @@ func checkImportedKernelAsService(t *testing.T, dir string) {
 		t.Fatal("test did not switch account")
 	}
 	cache := kernels.Cache{Dir: dir}
-	want := sha256.Sum256([]byte(kernelImportFixture))
+	want := sha256.Sum256(kernelImportFixture)
 	digest := hex.EncodeToString(want[:])
 	if _, sum, err := cache.Get("mihomo", "1.2.3", "amd64"); err != nil || sum != digest {
 		t.Fatalf("Get = %q, %v", sum, err)
@@ -112,7 +114,7 @@ func checkImportedKernelAsService(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(file)
-	if err = errors.Join(err, file.Close()); err != nil || sum != digest || string(body) != kernelImportFixture {
+	if err = errors.Join(err, file.Close()); err != nil || sum != digest || string(body) != string(kernelImportFixture) {
 		t.Fatalf("OpenVerified = %q, %q, %v", body, sum, err)
 	}
 	replacement, err := cache.Put("mihomo", "1.2.3", "amd64", []byte("service replacement"))

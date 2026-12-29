@@ -43,14 +43,14 @@ func (p *Plan) Match(target string, names []string, items []Item) Match {
 				for _, v := range r.Values {
 					if v == CNDomainsRuleSetTag {
 						if suffix, ok := MatchCNDomain(target); ok {
-							return Match{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Value: suffix, Policy: r.Policy, Bypass: r.Bypass && r.Policy == "DIRECT", Maybe: maybe}
+							return Match{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Value: suffix, Policy: r.Policy, Bypass: r.Bypass && r.Policy == GroupDirect, Maybe: maybe}
 						}
 					}
 				}
 			}
 		default:
 			if v, ok := matchRule(r, target, addr, isIP); ok {
-				return Match{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Value: v, Policy: r.Policy, Bypass: r.Bypass && r.Policy == "DIRECT", Maybe: maybe}
+				return Match{EntryID: r.ID, Label: r.Label, Kind: r.Kind, Value: v, Policy: r.Policy, Bypass: r.Bypass && r.Policy == GroupDirect, Maybe: maybe}
 			}
 		}
 	}

@@ -220,7 +220,15 @@ func (s *Server) saveInspection(ctx context.Context, sourceID int, in sourceInsp
 	if err := s.saveSourceHealth(ctx, in.Health); err != nil {
 		return err
 	}
-	err := s.Store.Ent.SubSource.UpdateOneID(sourceID).SetHealth(toMap(in.Summary)).SetChange(toMap(in.Change)).Exec(ctx)
+	summaryData, encErr := toMap(in.Summary)
+	if encErr != nil {
+		return encErr
+	}
+	changeData, encErr := toMap(in.Change)
+	if encErr != nil {
+		return encErr
+	}
+	err := s.Store.Ent.SubSource.UpdateOneID(sourceID).SetHealth(summaryData).SetChange(changeData).Exec(ctx)
 	if ent.IsNotFound(err) {
 		return nil
 	}
@@ -271,6 +279,10 @@ func (s *Server) reprobeSource(ctx context.Context, src *ent.SubSource) error {
 		if err = s.saveSourceHealth(ctx, in.Health); err != nil {
 			return err
 		}
-		return current.Update().SetHealth(toMap(in.Summary)).Exec(ctx)
+		summaryData, encErr := toMap(in.Summary)
+		if encErr != nil {
+			return encErr
+		}
+		return current.Update().SetHealth(summaryData).Exec(ctx)
 	})
 }

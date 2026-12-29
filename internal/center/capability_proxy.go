@@ -44,7 +44,10 @@ func loadProxy(ctx context.Context, s *Server, args map[string]any) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	p := loadPolicy(u)
+	p, err := loadPolicy(u)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{"revision": p.Revision, "disabled": strings.Join(p.Disabled, ","), "hidden_lines": strings.Join(p.HiddenLines, ","), "refresh_minutes": p.Auto.RefreshMinutes}, nil
 }
 func proxyBody(args map[string]any) map[string]any {
@@ -66,7 +69,10 @@ func loadCustomRules(ctx context.Context, s *Server, args map[string]any) (map[s
 	if err != nil {
 		return nil, errors.New("用户不存在")
 	}
-	p := loadPolicy(u)
+	p, err := loadPolicy(u)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{"list": map[string]any{"revision": p.Revision, "entries": p.Custom.Entries}}, nil
 }
 
@@ -85,7 +91,11 @@ func (s *Server) refreshProxyUndoRevision(ctx context.Context, name string, args
 	if err != nil {
 		return err
 	}
-	revision := loadPolicy(u).Revision
+	pol, err := loadPolicy(u)
+	if err != nil {
+		return err
+	}
+	revision := pol.Revision
 	args["revision"] = revision
 	if list, ok := args["list"].(map[string]any); ok {
 		list["revision"] = revision
@@ -99,22 +109,20 @@ func typeExitParams() []Param {
 		{Key: "revision", Label: "并发版本", Kind: "int", Required: true},
 		{Key: "type_key", Label: "类型", Kind: "string", Required: true, Hint: "类型的 key（见 get_proxy 的 types）"},
 		{Key: "kind", Label: "出口类型", Kind: "enum", Required: true, Options: [][2]string{{"socks5", "SOCKS5 代理"}, {"http", "HTTP 代理"}, {"https", "HTTPS 代理"},
-			{"link", "节点链接"}, {"node", "另一节点"}, {"source", "订阅组里的节点"}}},
+			{"link", "节点链接"}, {"node", "另一节点"}, {"source", "授权的机场节点"}}},
 		{Key: "address", Label: "地址", Kind: "string", Hint: "代理类填写；只能是公网地址"},
 		{Key: "port", Label: "端口", Kind: "int", Min: num(1), Max: num(65535)},
 		{Key: "username", Label: "用户名", Kind: "string"},
 		{Key: "password", Label: "代理密码", Kind: "string", Secret: true, Hint: "由管理员在确认窗里填，草稿里留空"},
 		{Key: "link", Label: "节点链接", Kind: "string", Secret: true, Hint: "一个节点的链接，由管理员在确认窗里粘贴，草稿里留空"},
 		{Key: "node_id", Label: "出口节点", Kind: "ref", Ref: "node", Hint: "kind 为 node 时填；这个用户可用的另一个节点"},
-		{Key: "profile_id", Label: "订阅组", Kind: "ref", Ref: "profile", Hint: "kind 为 source 时填；分给这个用户的订阅组"},
-		{Key: "mode", Label: "选择方式", Kind: "enum", Options: [][2]string{{"node", "指定一个节点"}, {"filter", "按名称筛选一组，由内核自动选择"}}},
-		{Key: "match", Label: "节点名称或筛选", Kind: "string", Hint: "指定节点时填完整名称；筛选时填正则"},
+		{Key: "ref", Label: "机场节点", Kind: "string", Hint: "kind 为 source 时填；授权给这个用户的机场节点引用 source:编号 或 manual:编号（见该用户的链式代理可选节点）"},
 	}
 }
 
 func typeExitBody(args map[string]any) map[string]any {
 	exit := map[string]any{}
-	for _, k := range []string{"kind", "address", "port", "username", "password", "link", "node_id", "profile_id", "mode", "match"} {
+	for _, k := range []string{"kind", "address", "port", "username", "password", "link", "node_id", "ref"} {
 		if v, ok := args[k]; ok {
 			exit[k] = v
 		}

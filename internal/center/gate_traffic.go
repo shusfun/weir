@@ -49,7 +49,7 @@ type gateTrafficSettings struct {
 	Quota             uint64    `json:"quota"`
 	Mode              string    `json:"mode"`
 	ResetDay          int       `json:"reset_day"`
-	AutoDeprioritize  bool      `json:"auto_deprioritize"`
+	OverageBilling    bool      `json:"overage_billing"`
 	Calibration       *uint64   `json:"calibration,omitempty"`
 	CalibrationBase   uint64    `json:"calibration_base,string"`
 	CalibrationPeriod time.Time `json:"calibration_period"`
@@ -233,7 +233,11 @@ func (s *Server) recordGateNetwork(ctx context.Context, gid int, h *contracts.Ho
 		if err != nil {
 			return err
 		}
-		if err = db.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(gid)).SetOwnerID(gid).SetData(toMap(usage)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+		usageData, encErr := toMap(usage)
+		if encErr != nil {
+			return encErr
+		}
+		if err = db.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(gid)).SetOwnerID(gid).SetData(usageData).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
 		dayUTC := h.ObservedAt.UTC().Format("2006-01-02")
@@ -260,10 +264,14 @@ func (s *Server) recordGateNetwork(ctx context.Context, gid int, h *contracts.Ho
 		daily.Mode = settings.Mode
 		daily.Billed = dailyBilledBytes(daily.RX, daily.TX, settings.Mode)
 		daily.ObservedAt = h.ObservedAt.UTC()
-		if row != nil {
-			return row.Update().SetData(toMap(daily)).Exec(ctx)
+		dailyData, encErr := toMap(daily)
+		if encErr != nil {
+			return encErr
 		}
-		return db.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(dailyKey).SetOwnerID(gid).SetData(toMap(daily)).Exec(ctx)
+		if row != nil {
+			return row.Update().SetData(dailyData).Exec(ctx)
+		}
+		return db.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(dailyKey).SetOwnerID(gid).SetData(dailyData).Exec(ctx)
 	})
 	// An already authenticated heartbeat may have been waiting during revoke or
 	// delete. Discard its late sample; the next authentication returns revocation.
@@ -313,7 +321,6 @@ func gateTrafficView(settings gateTrafficSettings, usage gateNetworkUsage, now t
 		"timezone":                "UTC",
 		"state":                   state,
 		"alert":                   level,
-		"auto_deprioritized":      settings.AutoDeprioritize && level == "critical",
 		"physical_iface":          physicalIface,
 		"excluded_virtual_ifaces": excludedIfaces,
 		"breakdown":               emptyGateTrafficBreakdown(),
@@ -381,6 +388,22 @@ func readGateTrafficDaily(ctx context.Context, db *ent.Client, gid int, now time
 func (s *Server) pruneGateTrafficDaily(ctx context.Context, now time.Time, keepDays int) error {
 	cutoff := now.UTC().AddDate(0, 0, -keepDays).Format("2006-01-02") + ":"
 	return s.pruneResources(ctx, resource.KindEQ(gateTrafficDailyKind), resource.KeyLT(cutoff))
+}
+
+// gateQuotaStatus 返回本计费周期实际计费用量（无当前周期观测为 nil）、额度、是否开启超额按量计费，
+// 以及实际已用量是否已达额度（额度为 0 表示不限，exhausted 恒为 false）。
+func gateQuotaStatus(settings gateTrafficSettings, usage gateNetworkUsage, now time.Time) (used *uint64, quota uint64, overageBilling bool, exhausted bool) {
+	overageBilling = settings.OverageBilling
+	quota = settings.Quota
+	if quota == 0 {
+		return nil, 0, overageBilling, false
+	}
+	start, _ := networkPeriod(now, settings.ResetDay)
+	if usage.ObservedAt.IsZero() || !usage.Start.Equal(start) {
+		return nil, quota, overageBilling, false
+	}
+	n := billedNetworkBytes(settings, usage)
+	return &n, quota, overageBilling, n >= quota
 }
 
 func networkAlert(settings gateTrafficSettings, usage gateNetworkUsage, now time.Time) string {
@@ -457,13 +480,13 @@ func (s *Server) putGateTraffic(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Quota            uint64  `json:"quota"`
-		Mode             string  `json:"mode"`
-		ResetDay         int     `json:"reset_day"`
-		AutoDeprioritize bool    `json:"auto_deprioritize"`
-		Calibration      *uint64 `json:"calibration"`
-		Revision         string  `json:"revision"`
-		MeterRevision    string  `json:"meter_revision"`
+		Quota          uint64  `json:"quota"`
+		Mode           string  `json:"mode"`
+		ResetDay       int     `json:"reset_day"`
+		OverageBilling bool    `json:"overage_billing"`
+		Calibration    *uint64 `json:"calibration"`
+		Revision       string  `json:"revision"`
+		MeterRevision  string  `json:"meter_revision"`
 	}
 	if !bind(c, &req) {
 		return
@@ -490,11 +513,15 @@ func (s *Server) putGateTraffic(c *gin.Context) {
 			settings.Calibration = nil
 		}
 		settings.Mode, settings.Quota, settings.ResetDay = req.Mode, req.Quota, req.ResetDay
-		settings.AutoDeprioritize = req.AutoDeprioritize
+		settings.OverageBilling = req.OverageBilling
 		if req.Calibration != nil {
 			settings.Calibration, settings.CalibrationBase, settings.CalibrationPeriod = req.Calibration, networkBytes(usage, settings.Mode), usage.Start
 		}
-		if err = db.Resource.Create().SetKind(gateTrafficConfigKind).SetKey(itoa(g.ID)).SetOwnerID(g.ID).SetData(toMap(settings)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+		settingsData, encErr := toMap(settings)
+		if encErr != nil {
+			return encErr
+		}
+		if err = db.Resource.Create().SetKind(gateTrafficConfigKind).SetKey(itoa(g.ID)).SetOwnerID(g.ID).SetData(settingsData).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
 		now := time.Now()

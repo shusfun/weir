@@ -92,7 +92,7 @@ func (s *Sampler) Sample(disk string, pids map[string]int) *contracts.HostSample
 				for _, n := range v {
 					total += n
 				}
-				busy = total - v[3] - v[4]
+				busy = total - v[3] - v[4] - v[7]
 				steal = v[7]
 			}
 		}

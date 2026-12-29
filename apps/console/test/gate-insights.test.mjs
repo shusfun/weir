@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   TCP_BUFFER_WARN_BYTES,
   advisorRoleMeta,
+  buildGateTrafficPayload,
   computeTrafficBreakdown,
   evalNonProxyProcs,
   evalQdisc,
@@ -11,6 +12,7 @@ import {
   findAdvisorForGate,
   formatEstimatedDaysLeft,
   formatEstimatedDaysShort,
+  formatGateEligibility,
   formatPeakCompareRow,
   formatPurityRisk,
   formatRouteLabel,
@@ -272,6 +274,72 @@ test("resolveGateDetailTab 将旧 peak 参数映射到 traffic 并展开晚高�
     tab: "overview",
     expandPeak: false,
   });
+});
+
+test("buildGateTrafficPayload 提交体始终包含 overage_billing 布尔值并按需携带 calibration", () => {
+  const withoutCal = buildGateTrafficPayload({
+    quotaGiB: "100",
+    mode: "outbound",
+    resetDay: "15",
+    overageBilling: true,
+    revision: "rev-1",
+    meterRevision: "meter-1",
+    calibrationGiB: "   ",
+  });
+  assert.deepEqual(withoutCal, {
+    quota: 100 * 1073741824,
+    mode: "outbound",
+    reset_day: 15,
+    overage_billing: true,
+    revision: "rev-1",
+    meter_revision: "meter-1",
+  });
+  assert.equal("calibration" in withoutCal, false);
+
+  const withCal = buildGateTrafficPayload({
+    quotaGiB: "50",
+    mode: "sum",
+    resetDay: "1",
+    overageBilling: false,
+    revision: "rev-2",
+    meterRevision: "meter-2",
+    calibrationGiB: "12.5",
+  });
+  assert.equal(withCal.overage_billing, false);
+  assert.equal(withCal.calibration, Math.round(12.5 * 1073741824));
+});
+
+test("formatGateEligibility 仅在 reasons 非空时显示已移出，warnings 仅作为提醒且不泄露 VPS 名", () => {
+  const empty = formatGateEligibility({ reasons: [], warnings: ["  ", ""] });
+  assert.equal(empty.removed, false);
+  assert.equal(empty.tone, "none");
+  assert.equal(empty.label, "");
+
+  const warnOnly = formatGateEligibility({
+    reasons: [],
+    warnings: ["晚高峰偏慢", "晚高峰偏慢", "到 AI 落地延迟偏高"],
+  });
+  assert.equal(warnOnly.removed, false);
+  assert.equal(warnOnly.tone, "warn");
+  assert.equal(warnOnly.label, "排在后面：晚高峰偏慢、到 AI 落地延迟偏高");
+  assert.doesNotMatch(warnOnly.label, /已移出|已排除/);
+
+  const hard = formatGateEligibility({
+    reasons: ["已停用", "超额按量计费已达额度"],
+    warnings: ["晚高峰偏慢"],
+  });
+  assert.equal(hard.removed, true);
+  assert.equal(hard.tone, "bad");
+  assert.equal(hard.label, "已移出：已停用、超额按量计费已达额度");
+  assert.deepEqual(hard.warnings, ["晚高峰偏慢"]);
+
+  const redacted = formatGateEligibility(
+    { warnings: ["VPS-HK-Secret 晚高峰偏慢"] },
+    { redactGateName: "VPS-HK-Secret" },
+  );
+  assert.equal(redacted.removed, false);
+  assert.doesNotMatch(redacted.label, /VPS-HK-Secret/);
+  assert.match(redacted.label, /排在后面：该线路 晚高峰偏慢/);
 });
 
 test("formatEstimatedDaysShort 与 computeTrafficBreakdown 短标签边界", () => {

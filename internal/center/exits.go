@@ -52,12 +52,15 @@ func exitKindLabel(kind string) string {
 func exitOwner(id int) string         { return "exit:" + itoa(id) }
 func exitCredentialKey(id int) string { return "exitx-" + itoa(id) }
 
-func (s *Server) exitPolicy(ctx context.Context, id int) string {
+func (s *Server) exitPolicy(ctx context.Context, id int) (string, error) {
 	e, err := s.Store.Ent.Exit.Get(ctx, id)
-	if err != nil {
-		return ""
+	if ent.IsNotFound(err) {
+		return "", nil
 	}
-	return e.PolicyType
+	if err != nil {
+		return "", err
+	}
+	return e.PolicyType, nil
 }
 
 func (s *Server) exitSpec(e *ent.Exit) (ExitSpec, error) {
@@ -72,9 +75,12 @@ func (s *Server) exitSpec(e *ent.Exit) (ExitSpec, error) {
 	if e.ExitNodeID != nil {
 		spec.NodeID = *e.ExitNodeID
 	}
-	sp := specOf(e.Source)
-	spec.SourceID, spec.ProfileID, spec.Mode, spec.Match = sp.SourceID, sp.ProfileID, sp.Mode, sp.Match
-	spec.Identity, spec.InsecureIdentities = sp.Identity, sp.InsecureIdentities
+	sp, err := specOf(e.Source)
+	if err != nil {
+		return spec, err
+	}
+	spec.SourceID, spec.Ref, spec.Mode, spec.Match = sp.SourceID, sp.Ref, sp.Mode, sp.Match
+	spec.Identity, spec.InsecureIdentities, spec.legacyProfile = sp.Identity, sp.InsecureIdentities, sp.legacyProfile
 	return spec, nil
 }
 
@@ -177,7 +183,11 @@ func (s *Server) persistExit(ctx context.Context, db *ent.Client, gid int, owner
 		if spec.Mode == "node" && !validSourceIdentity(spec.Identity) {
 			return nil, errors.New("请先确认订阅节点身份")
 		}
-		m.SetSource(spec.source().toMap())
+		srcMap, err := spec.source().toMap()
+		if err != nil {
+			return nil, err
+		}
+		m.SetSource(srcMap)
 	} else if spec.Kind == "link" {
 		m.SetSource(map[string]any{"insecure_identities": validConfirmations(spec.Link, spec.InsecureIdentities)})
 	} else {
@@ -208,9 +218,8 @@ func (s *Server) validateExitSelection(ctx context.Context, g *ent.Gate, self in
 			return nil, v, nil, errors.New("exit_not_allowed")
 		}
 		if e.PolicyType != "" && self != 0 {
-			n, err := s.Store.Ent.Node.Get(ctx, self)
-			if err != nil || s.typeIndex(ctx).of(n).Key != e.PolicyType {
-				return nil, v, nil, errors.New("exit_not_allowed")
+			if err := s.checkExitPolicyType(ctx, self, e.PolicyType); err != nil {
+				return nil, v, nil, err
 			}
 		}
 		if policyErr := checkExitPinPolicy(e, g.ID); policyErr != nil {
@@ -310,7 +319,8 @@ func (r nodeViewReader) exitReferences(id int) ([]gin.H, error) {
 }
 
 // 订阅管理与 extapi 共用删除入口，出口引用不会扩大 extapi 的读写权限。
-func (s *Server) checkExitSourceDeletion(c *gin.Context, sourceID, profileID int) bool {
+// 用户的机场节点出口（ref）不阻止删除订阅源：节点随之标为不可用，出口如实报不可用。
+func (s *Server) checkExitSourceDeletion(c *gin.Context, sourceID int) bool {
 	es, err := s.Store.Ent.Exit.Query().Where(entexit.KindEQ(entexit.KindSource)).All(c.Request.Context())
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
@@ -318,8 +328,12 @@ func (s *Server) checkExitSourceDeletion(c *gin.Context, sourceID, profileID int
 	}
 	refs := []gin.H{}
 	for _, e := range es {
-		sp := specOf(e.Source)
-		if sourceID > 0 && sp.SourceID == sourceID || profileID > 0 && sp.ProfileID == profileID {
+		sp, err := specOf(e.Source)
+		if err != nil {
+			failInternal(c, 500, "query_failed", err)
+			return false
+		}
+		if sourceID > 0 && sp.SourceID == sourceID {
 			refs = append(refs, gin.H{"type": "exit", "id": e.ID, "name": firstNonEmpty(e.Remark, e.Tag)})
 		}
 	}
@@ -329,8 +343,12 @@ func (s *Server) checkExitSourceDeletion(c *gin.Context, sourceID, profileID int
 		return false
 	}
 	for _, b := range bindings {
-		sp := specOf(b.Source)
-		if sourceID > 0 && sp.SourceID == sourceID || profileID > 0 && sp.ProfileID == profileID {
+		sp, err := specOf(b.Source)
+		if err != nil {
+			failInternal(c, 500, "query_failed", err)
+			return false
+		}
+		if sourceID > 0 && sp.SourceID == sourceID {
 			refs = append(refs, gin.H{"type": "exit", "id": b.ExitID, "gate_id": b.GateID})
 		}
 	}
@@ -350,9 +368,14 @@ func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := json.Marshal(spec)
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
 	v := gin.H{}
-	_ = json.Unmarshal(raw, &v)
+	if err = json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
 	v["has_password"], v["has_link"] = spec.Password != "", spec.Link != ""
 	delete(v, "password")
 	delete(v, "link")
@@ -367,14 +390,22 @@ func (r nodeViewReader) exitResourceView(e *ent.Exit) (gin.H, error) {
 	}
 	if e.Kind == "source" {
 		v["source"] = e.Source
-		v["resolved"] = r.sourceExitView(e.ID)
+		resolved, rErr := r.sourceExitView(e.ID)
+		if rErr != nil {
+			return nil, rErr
+		}
+		v["resolved"] = resolved
 	}
 	uses, probes, state, err := r.exitUsageView(e)
 	if err != nil {
 		return nil, err
 	}
 	v["uses"] = uses
-	v["probes"] = r.exitProbeViews(probes)
+	probeViews, err := r.exitProbeViews(probes)
+	if err != nil {
+		return nil, err
+	}
+	v["probes"] = probeViews
 	v["place"] = r.exitPlace(e)
 	v["object_state"] = state
 	v["summary"] = r.exitSummary(e, "")
@@ -562,14 +593,19 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		}
 		owner, enabled = old.OwnerUserID, old.Enabled
 	}
-	raw, _ := json.Marshal(req)
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		outcome = err
+	raw, mErr := json.Marshal(req)
+	if mErr != nil {
+		outcome = mErr
+		failInternal(c, 500, "encode_failed", mErr)
+		return
+	}
+	if uErr := json.Unmarshal(raw, &spec); uErr != nil {
+		outcome = uErr
 		failure(c, 400, "invalid_chain")
 		return
 	}
 	if b, ok := req["enabled"]; ok {
-		if json.Unmarshal(b, &enabled) != nil {
+		if err := json.Unmarshal(b, &enabled); err != nil {
 			outcome = errors.New("invalid_chain")
 			failure(c, 400, "invalid_chain")
 			return
@@ -616,7 +652,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		var remarkVal string
 		_, hasRemark := req["remark"]
 		if hasRemark {
-			if json.Unmarshal(req["remark"], &remarkVal) != nil {
+			if err := json.Unmarshal(req["remark"], &remarkVal); err != nil {
 				outcome = errors.New("invalid_chain")
 				failure(c, 400, "invalid_chain")
 				return
@@ -639,7 +675,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		if hasNote {
 			if strings.TrimSpace(string(rawNote)) != "null" {
 				var noteInput string
-				if json.Unmarshal(rawNote, &noteInput) != nil {
+				if err := json.Unmarshal(rawNote, &noteInput); err != nil {
 					outcome = errors.New("invalid_billing_note")
 					failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
 					return
@@ -763,7 +799,12 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 	if spec.Kind == "freedom" || spec.Kind == "blackhole" {
 		if b, ok := req["pin_mode"]; ok {
 			var pm string
-			if json.Unmarshal(b, &pm) == nil && strings.TrimSpace(pm) != "" && strings.TrimSpace(pm) != string(entexit.PinModeUnrestricted) {
+			if err := json.Unmarshal(b, &pm); err != nil {
+				outcome = errors.New("invalid_pin_policy")
+				failDetail(c, 400, "invalid_pin_policy", "pin_mode 必须是字符串", nil)
+				return
+			}
+			if strings.TrimSpace(pm) != "" && strings.TrimSpace(pm) != string(entexit.PinModeUnrestricted) {
 				outcome = errors.New("invalid_pin_policy")
 				failDetail(c, 400, "invalid_pin_policy", "系统直连或拦截出口不支持单源入口绑定", nil)
 				return
@@ -796,7 +837,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 	var rawPinMode *string
 	if b, ok := req["pin_mode"]; ok {
 		var pm string
-		if json.Unmarshal(b, &pm) != nil {
+		if err := json.Unmarshal(b, &pm); err != nil {
 			outcome = errors.New("invalid_pin_mode")
 			failure(c, 400, "invalid_pin_mode")
 			return
@@ -810,7 +851,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		hasPinnedGateField = true
 		if strings.TrimSpace(string(b)) != "null" {
 			var gid int
-			if json.Unmarshal(b, &gid) != nil || gid <= 0 {
+			if err := json.Unmarshal(b, &gid); err != nil || gid <= 0 {
 				outcome = errors.New("invalid_pinned_gate")
 				failure(c, 400, "invalid_pinned_gate")
 				return
@@ -820,7 +861,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 	}
 	confirmOfflineSwitch := false
 	if b, ok := req["confirm_offline_switch"]; ok {
-		if json.Unmarshal(b, &confirmOfflineSwitch) != nil {
+		if err := json.Unmarshal(b, &confirmOfflineSwitch); err != nil {
 			outcome = errors.New("invalid_request")
 			failure(c, 400, "invalid_request")
 			return
@@ -924,7 +965,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 				billingNote = ""
 			} else {
 				var noteInput string
-				if json.Unmarshal(rawNote, &noteInput) != nil {
+				if err := json.Unmarshal(rawNote, &noteInput); err != nil {
 					outcome = errors.New("invalid_billing_note")
 					failErr(c, 400, errors.New("invalid_billing_note: 财务备注格式无效"))
 					return
@@ -967,14 +1008,22 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			}
 		}
 	}
-	if old != nil && spec.Kind == "source" && spec.Mode == "node" && spec.Identity == "" && reflect.DeepEqual(spec.source(), specOf(old.Source)) {
-		bound, e := s.bindStoredSourceIdentity(ctx, exitOwner(old.ID), 0, spec.source())
+	if old != nil && spec.Kind == "source" && spec.Mode == "node" && spec.Identity == "" {
+		oldSpec, e := specOf(old.Source)
 		if e != nil {
 			outcome = e
-			failDetail(c, 422, "invalid_chain", e.Error(), nil)
+			failInternal(c, 500, "query_failed", e)
 			return
 		}
-		spec.Identity = bound.Identity
+		if reflect.DeepEqual(spec.source(), oldSpec) {
+			bound, e := s.bindStoredSourceIdentity(ctx, exitOwner(old.ID), 0, spec.source())
+			if e != nil {
+				outcome = e
+				failDetail(c, 422, "invalid_chain", e.Error(), nil)
+				return
+			}
+			spec.Identity = bound.Identity
+		}
 	}
 	changed := true
 	if old != nil {
@@ -1323,7 +1372,11 @@ func (s *Server) deleteExitConfirmed(c *gin.Context, admin, draft bool) {
 			return
 		}
 		raw, err := s.Crypto.Decrypt(request.PreviewToken)
-		if err != nil || json.Unmarshal([]byte(raw), &claim) != nil || claim.ExitID != e.ID || claim.Actor != c.GetInt("user_id") || !time.Now().Before(claim.Expires) {
+		if err != nil {
+			staleExitDelete(c)
+			return
+		}
+		if err = json.Unmarshal([]byte(raw), &claim); err != nil || claim.ExitID != e.ID || claim.Actor != c.GetInt("user_id") || !time.Now().Before(claim.Expires) {
 			staleExitDelete(c)
 			return
 		}
@@ -1379,8 +1432,14 @@ func (s *Server) deleteExitTransaction(ctx context.Context, c *gin.Context, admi
 	if err != nil {
 		return nil, false, err
 	}
-	if !draft && (claim.Revision != plan.revision() || !time.Now().Before(claim.Expires)) {
-		return nil, false, errExitDeleteStale
+	if !draft {
+		rev, rErr := plan.revision()
+		if rErr != nil {
+			return nil, false, rErr
+		}
+		if claim.Revision != rev || !time.Now().Before(claim.Expires) {
+			return nil, false, errExitDeleteStale
+		}
 	}
 	if len(plan.blocked) > 0 || draft && len(plan.objects()) > 0 {
 		failDetail(c, 409, "exit_in_use", "请先解除引用，或在代理列表查看和确认级联删除", nil)
@@ -1499,7 +1558,13 @@ func (s *Server) probeSavedExit(c *gin.Context, admin bool) {
 	s.noteProbeResult(ctx, p)
 	s.audit(c, "exit.probe", exitOwner(e.ID), "ok")
 	s.notifyConsole("exits", itoa(e.ID))
-	c.JSON(200, s.liveNodeViewReader(ctx).exitProbeView(*p))
+	pv, err := s.liveNodeViewReader(ctx).exitProbeView(*p)
+	if err != nil {
+		outcome = err
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
+	c.JSON(200, pv)
 }
 
 func (s *Server) noteProbeResult(ctx context.Context, p *exitProbe) {
@@ -1567,8 +1632,11 @@ func (s *Server) compileExitForGate(ctx context.Context, e *ent.Exit, gateID int
 		return s.uotOutboundForEntry(ctx, applied, gateID)
 	}
 	if applied.Kind == entexit.KindSource {
-		var v storedExit
-		if err := json.Unmarshal(b.Resolved, &v); err != nil || v.Outbound.Protocol == "" {
+		v, ok, err := decodeStoredExit(b.Resolved)
+		if err != nil {
+			return contracts.Outbound{}, fmt.Errorf("出口 %d 在这台 VPS 上的已验证订阅快照损坏: %w", e.ID, err)
+		}
+		if !ok {
 			return contracts.Outbound{}, fmt.Errorf("出口 %d 在这台 VPS 上缺少有效的已验证订阅快照", e.ID)
 		}
 		v.Outbound.ID, v.Outbound.Tag = int64(e.ID), e.Tag

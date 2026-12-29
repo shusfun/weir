@@ -1,12 +1,10 @@
 import {PublicGuestbook} from "../components/guestbook";
-import {PublicSubscriptions,type PublicSubscriptionCard} from "../components/public-subscriptions";
 import {GlobalAnnouncement} from "../components/global-announcement";
 import { GuideButton } from "../components/guide";
 import { useEffect, useState } from "react";
 import { useQuery } from "../lib/query";
 import {
   Activity,
-  ArrowUpRight,
   Globe2,
   KeyRound,
   LogIn,
@@ -25,7 +23,6 @@ import {
   DialogTitle,
   Field,
   Form,
-  IconTile,
   Input,
   Meter,
   Notice,
@@ -52,8 +49,6 @@ type PublishedPage = PublishedNotice & {
   show_share?: boolean;
   guestbook?: {enabled:boolean;allow_anonymous:boolean};
   status_board?: PublicStatusBoardConfig;
-  subscriptions?: PublicSubscriptionCard[];
-  cards?: { title: string; description: string; slug: string }[];
 };
 
 const statusTokenStorageKey = (slug: string) => `weir:public-status-token:${slug}`;
@@ -211,44 +206,9 @@ export function PublicPage() {
               {copied && <p role="status">页面地址已复制。</p>}
               {error && <Notice tone="bad">{error}</Notice>}
             </section>
-            {!!page.subscriptions?.length&&<PublicSubscriptions items={page.subscriptions}/>}
             <GlobalAnnouncement audience="public"/>
             <PublishedAnnouncement notice={page} scope={slug}/>
             {page.status_board?.enabled && <PublicStatusBoard key={slug} slug={slug} config={page.status_board} />}
-            {!!page.cards?.length && (
-              <section
-                className="published-directory"
-                aria-labelledby="directory-title"
-              >
-                <div className="published-directory-heading">
-                  <h2 id="directory-title">探索目录</h2>
-                  <span>{page.cards.length} 个公开页面</span>
-                </div>
-                <div className="published-grid">
-                  {page.cards.map((card) => (
-                    <a
-                      className="published-card-link"
-                      key={card.slug}
-                      href={"/p/" + encodeURIComponent(card.slug)}
-                    >
-                      <Card size="lg" className="published-card">
-                        <CardContent className="published-card-body">
-                          <IconTile size="lg" tone="soft">
-                            <Globe2 />
-                          </IconTile>
-                          <h3>{card.title}</h3>
-                          {card.description && <p>{card.description}</p>}
-                          <span className="published-card-action">
-                            查看页面
-                            <ArrowUpRight size={16} />
-                          </span>
-                        </CardContent>
-                      </Card>
-                    </a>
-                  ))}
-                </div>
-              </section>
-            )}
             {page.guestbook?.enabled&&<PublicGuestbook slug={slug}/>}
 <footer className="published-footer">{brand.name} · 公开内容</footer>
           </>

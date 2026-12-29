@@ -3,6 +3,7 @@ package center
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
@@ -44,8 +45,9 @@ func optionalTime(raw json.RawMessage) (t *time.Time, set bool, err error) {
 		return nil, true, nil
 	}
 	var v time.Time
-	if json.Unmarshal(raw, &v) != nil {
-		return nil, true, errors.New("invalid_link_window")
+	if err := json.Unmarshal(raw, &v); err != nil {
+		slog.Warn("parse link window time failed", "err", sanitizeReasonError(err))
+		return nil, true, wrapErrCause("invalid_link_window", err)
 	}
 	return &v, true, nil
 }

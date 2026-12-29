@@ -1,17 +1,17 @@
 import { useFormGuard } from "../lib/dirty";
-// 订阅组：选来源、挑选条件与规则模板，编辑时实时预览节点；分配给用户、匿名分享。
+// 订阅组：选来源、挑选条件与规则模板，编辑时实时预览节点。
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "../lib/query";
-import { ActionGroup, Badge, Button, CheckboxField, Chip, CodeBlock, Collapsible, CopyButton, CopyField, DateTimePicker, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageState, Readout, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SortableList, StatusLamp, SwitchField, Textarea, fromLocalInput, localInput, useToast, useConfirm, ScrollArea } from "@weir/ui";
+import { ActionGroup, Badge, Button, CheckboxField, Chip, CodeBlock, Collapsible, CopyButton, DateTimePicker, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, FormGrid, FormSection, Input, InsetGroup, InsetRow, InsetRows, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageState, Readout, Segmented, SkeletonList, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SortableList, StatusLamp, SwitchField, Textarea, fromLocalInput, localInput, useToast, useConfirm, ScrollArea } from "@weir/ui";
 import { SUBSCRIPTION_TARGETS } from "../lib/distribution-view";
-import { Activity, Download, Ellipsis, FileCode, Pencil, Plus, Share2, Trash2, Users } from "lucide-react";
+import { Activity, Download, Ellipsis, FileCode, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, translateErrorCode } from "../api";
 import { useFormAction, useRowAction } from "../lib/action";
 import { date } from "../lib/models";
-import { type UserItem } from "../lib/core";
 import { ruleLevels, type BuiltinTemplate, type CustomTemplate, type Profile, type ProfileNodePreview, type ProfilePick, type ProfileSettings } from "../lib/subscriptions";
-import { OperatorEditor, type Operator } from "./operator-editor";
+import type { Operator } from "../lib/operator";
+import { OperatorEditor } from "./operator-editor";
 import { useSources } from "../lib/subscription-sources";
 import { useManualNodes, nodeName } from "./subscription-nodes";
 import { State } from "./feedback";
@@ -20,7 +20,6 @@ import { dataObject, ObjectLink, useDialogParam } from "./object-link";
 import { field, useConsoleContext } from "../lib/console-context";
 import { RenderingSettingsFields, renderingErrorFields } from "../features/subscriptions/settings/rendering-settings";
 import { ProfileProbe } from "../features/subscriptions/probes/profile-probe";
-import { maskURLHost, usePrivacy } from "../lib/privacy";
 import { compatibilityWarningReports, groupCompatibilityWarnings, type CompatibilityReport } from "../lib/public-pages";
 
 type Member = NonNullable<Profile["members"]>[number];
@@ -68,11 +67,9 @@ export function ProfilesPanel() {
   }, { replace: value === null });
   const [preview, setPreview] = useState<Profile | null>(null);
   const [probe, setProbe] = useState<Profile | null>(null);
-  const [share, setShare] = useState<Profile | null>(null);
-  const [grants, setGrants] = useState<Profile | null>(null);
   const { run, isBusy } = useRowAction<number>({ refetch: q.refetch });
   async function remove(p: Profile) {
-    if (!(await confirm({ title: `删除订阅组「${p.name}」？`, description: "分配给用户的地址与分享地址都会失效。", confirmText: "删除", tone: "danger" }))) return;
+    if (!(await confirm({ title: `删除订阅组「${p.name}」？`, description: "删除后引用它的配置将无法继续使用。", confirmText: "删除", tone: "danger" }))) return;
     await run(p.id, () => api("/admin/subscriptions/profiles/" + p.id, "DELETE"), "订阅组已删除");
   }
   const done = (msg: string) => { toast(msg, { tone: "ok" }); void q.refetch(); };
@@ -91,7 +88,7 @@ export function ProfilesPanel() {
           skeleton={<SkeletonList rows={3} lines={2} className="stack" />}
         />
       ) : q.data.length === 0 ? (
-        <State empty="还没有订阅组" detail="点右上角「新建订阅组」，选好来源和挑选条件后分给用户。" />
+        <State empty="还没有订阅组" detail="点右上角「新建订阅组」，选好来源和挑选条件后即可预览或实测。" />
       ) : (
         <InsetGroup>
           <InsetRows>
@@ -100,17 +97,15 @@ export function ProfilesPanel() {
                 <span className="min-w-0 flex-1">
                   <strong className="flex flex-wrap items-center gap-[var(--weir-gap-5)]"><ObjectLink className="min-w-0 truncate" to={{ type: "profile", id: p.id, name: p.name }} /> {!p.enabled && <Badge variant="soft" tone="warn">停用</Badge>}</strong>
                   <small className="mt-[var(--weir-gap-5)] block tabular-nums text-[var(--weir-ink-3)]">
-                    <ProfileNodeCount profile={p} /> · {p.user_ids.length} 个用户 · {shareState(p)}{p.expires_at ? ` · 到期 ${date(p.expires_at)}` : ""}
+                    <ProfileNodeCount profile={p} />{p.expires_at ? ` · 到期 ${date(p.expires_at)}` : ""}
                   </small>
                 </span>
                 <ActionGroup wrap={false} className="shrink-0">
-                  <Button size="sm" variant="outline" onClick={() => setGrants(p)}><Users aria-hidden />用户</Button>
-                  <Button size="sm" variant="outline" onClick={() => setShare(p)}><Share2 aria-hidden />分享</Button>
+                  <Button size="sm" variant="outline" onClick={() => setEdit(p)}><Pencil aria-hidden />编辑</Button>
+                  <Button size="sm" variant="outline" onClick={() => setPreview(p)}><FileCode aria-hidden />预览</Button>
                   <Menu>
                     <MenuTrigger render={<Button size="icon-sm" variant="ghost" title={isBusy(p.id) ? "正在删除" : "更多操作"} aria-label={"更多操作：" + p.name} disabled={isBusy()} busy={isBusy(p.id)}><Ellipsis aria-hidden /></Button>} />
                     <MenuContent align="end">
-                      <MenuItem onClick={() => setEdit(p)}><Pencil aria-hidden />编辑</MenuItem>
-                      <MenuItem onClick={() => setPreview(p)}><FileCode aria-hidden />查看生成的配置</MenuItem>
                       <MenuItem onClick={() => setProbe(p)}><Activity aria-hidden />实测</MenuItem>
                       <MenuSeparator />
                       <MenuItem onClick={() => void remove(p)}><Trash2 aria-hidden />删除</MenuItem>
@@ -122,19 +117,12 @@ export function ProfilesPanel() {
           </InsetRows>
         </InsetGroup>
       )}
-      {detail.current && <Dialog open onOpenChange={o => !o && detail.close()}><DialogContent size="xl"><DialogTitle>{detail.current.name}</DialogTitle><DialogDescription>管理订阅组的用户、分享、配置与实测。</DialogDescription><ProfileDetail key={detail.current.id} id={String(detail.current.id)} tab={params.get("detail_tab") || "overview"} /></DialogContent></Dialog>}
+      {detail.current && <Dialog open onOpenChange={o => !o && detail.close()}><DialogContent size="xl"><DialogTitle>{detail.current.name}</DialogTitle><DialogDescription>管理订阅组的配置、预览与实测。</DialogDescription><ProfileDetail key={detail.current.id} id={String(detail.current.id)} tab={params.get("detail_tab") || "overview"} /></DialogContent></Dialog>}
       {edit && <ProfileForm value={edit} close={() => setEdit(null)} saved={() => { setEdit(null); done("已保存"); }} />}
       {preview && <ProfilePreview profile={preview} close={() => setPreview(null)} />}
       {probe && <ProfileProbe profile={probe} close={() => setProbe(null)} />}
-      {share && <ShareDialog profile={share} close={() => setShare(null)} changed={() => void q.refetch()} />}
-      {grants && <GrantDialog profile={grants} close={() => setGrants(null)} saved={() => { setGrants(null); done("用户分配已保存"); }} />}
     </section>
   );
-}
-
-function shareState(p: Profile) {
-  if (!p.shared) return "未分享";
-  return p.share_expires_at ? `分享到 ${date(p.share_expires_at)}` : "已分享";
 }
 
 // 节点数按各源最新缓存现算：订阅组不保存固定节点清单。
@@ -157,8 +145,6 @@ export function ProfileDetail({ id, tab }: { id: string; tab: string }) {
   const q = useQuery({ queryKey: ["subscription-profiles"], queryFn: async () => (await api("/admin/subscriptions/profiles")).items as Profile[] });
   const [edit, setEdit] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [share, setShare] = useState(false);
-  const [grants, setGrants] = useState(false);
   const { run, isBusy } = useRowAction<number>({ refetch: q.refetch });
   const item = q.data?.find((p) => String(p.id) === id);
   useConsoleContext({ object: item ? { type: "profile", id: item.id, name: item.name } : undefined, dialog: { title: "订阅组详情" } });
@@ -166,7 +152,7 @@ export function ProfileDetail({ id, tab }: { id: string; tab: string }) {
   if (q.error) return <State error={q.error} onRetry={() => void q.refetch()} />;
   if (!item) return <PageState kind="empty" title="没有这个订阅组" detail="它可能已被删除，或你没有权限查看。" action={<Link to="/subscriptions?tab=profiles">返回订阅组</Link>} />;
   async function remove() {
-    if (!(await confirm({ title: `删除订阅组「${item!.name}」？`, description: "分配给用户的地址与分享地址都会失效。", confirmText: "删除", tone: "danger" }))) return;
+    if (!(await confirm({ title: `删除订阅组「${item!.name}」？`, description: "删除后引用它的配置将无法继续使用。", confirmText: "删除", tone: "danger" }))) return;
     const removed = await run(item!.id, () => api("/admin/subscriptions/profiles/" + item!.id, "DELETE"), "订阅组已删除");
     if (removed) navigate("/subscriptions?tab=profiles");
   }
@@ -174,27 +160,21 @@ export function ProfileDetail({ id, tab }: { id: string; tab: string }) {
   return (
     <section className="stack">
       <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" variant="outline" onClick={() => setGrants(true)}><Users />用户</Button>
-        <Button size="sm" variant="outline" onClick={() => setShare(true)}><Share2 />分享</Button>
         <Button size="sm" variant="outline" onClick={() => setEdit(true)}><Pencil />编辑</Button>
         <Button size="sm" variant="ghost" onClick={() => setPreview(true)}><FileCode />查看生成的配置</Button>
         <Button size="sm" variant="ghost" onClick={() => setParams(p => { p.set("detail_tab", "probe"); return p; }, { replace: true })}><Activity />实测</Button>
         <Button size="sm" variant="destructive" disabled={isBusy()} busy={isBusy(item.id)} busyText="正在删除" onClick={() => void remove()}><Trash2 />删除</Button>
       </div>
       {tab === "probe" ? <ProfileProbe profile={item} close={() => setParams((p) => { p.set("detail_tab", "overview"); return p; }, { replace: true })} /> : (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Readout label="状态" value={item.enabled ? "启用" : "已停用"} />
           <Readout label="成员" value={item.all_sources ? "全部订阅源与手动节点" : members} />
-          <Readout label="用户" value={item.user_ids?.length ?? null} />
           <Readout label="下载" value={item.downloads ?? null} />
           <Readout label="到期" value={item.expires_at ? date(item.expires_at) : null} />
-          <Readout label="分享" value={shareState(item)} />
         </div>
       )}
       {edit && <ProfileForm value={item} close={() => setEdit(false)} saved={() => { setEdit(false); toast("已保存", { tone: "ok" }); void q.refetch(); }} />}
       {preview && <ProfilePreview profile={item} close={() => setPreview(false)} />}
-      {share && <ShareDialog profile={item} close={() => setShare(false)} changed={() => void q.refetch()} />}
-      {grants && <GrantDialog profile={item} close={() => setGrants(false)} saved={() => { setGrants(false); toast("用户分配已保存", { tone: "ok" }); void q.refetch(); }} />}
     </section>
   );
 }
@@ -566,109 +546,6 @@ function ProfilePreview({ profile, close }: { profile: Profile; close: () => voi
             {q.data.output_error ? <Notice tone="bad">{q.data.output_error}</Notice> : <CodeBlock className="block max-h-[55vh] overflow-auto whitespace-pre text-meta">{q.data.output}</CodeBlock>}
           </div>
         )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ShareDialog({ profile, close, changed }: { profile: Profile; close: () => void; changed: () => void }) {
-  const confirm = useConfirm();
-  const { masked } = usePrivacy();
-  const [days, setDays] = useState("7");
-  const [url, setUrl] = useState("");
-  const share = useFormAction(() => api(`/admin/subscriptions/profiles/${profile.id}/share`, "POST", { days: Number(days) }) as Promise<{ url: string }>, {
-    fields: { invalid_share_days: "days" },
-    onSuccess: (r) => {
-      setUrl(r.url);
-      changed();
-    },
-  });
-  const revoke = useFormAction(() => api(`/admin/subscriptions/profiles/${profile.id}/share`, "DELETE"), {
-    ok: "分享已撤下",
-    onSuccess: () => {
-      changed();
-      close();
-    },
-  });
-  const busy = share.busy || revoke.busy;
-  useConsoleContext({ object: { type: "profile", name: profile.name, id: profile.id }, dialog: { title: "匿名分享" }, form: [field("days", "有效天数", days)] });
-  return (
-    <Dialog open onOpenChange={(o) => !o && !busy && close()}>
-      <DialogContent size="md">
-        <DialogTitle>匿名分享 · {profile.name}</DialogTitle>
-        <DialogDescription>任何拿到地址的人都能下载这份订阅。重新生成会让旧地址失效；已下载到客户端的节点无法随撤下收回。</DialogDescription>
-        {url ? (
-          <div className="stack">
-            <CopyField label="分享地址" value={url} displayValue={maskURLHost(url, masked)} />
-            <Notice role="status">地址只显示这一次，请现在复制。</Notice>
-            <DialogFooter><Button onClick={close}>完成</Button></DialogFooter>
-          </div>
-        ) : (
-          <Form busy={busy} errors={share.errors} onSubmit={() => void share.submit()}>
-            {profile.shared && <Notice tone="warn">当前已分享，{profile.share_expires_at ? `到期 ${date(profile.share_expires_at)}` : ""}。重新生成会替换旧地址。</Notice>}
-            <Field label="有效天数" name="days" customError={days && (Number(days) < 1 || Number(days) > 365) ? "有效期须为 1–365 天" : ""}>
-              <Input inputMode="numeric" required value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
-            </Field>
-            {(share.error || revoke.error) && <Notice tone="bad">{share.error || revoke.error}</Notice>}
-            <DialogFooter>
-              {profile.shared && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={busy}
-                  busy={revoke.busy}
-                  busyText="正在撤下…"
-                  onClick={async () => (await confirm({ title: "撤下分享？", description: "分享地址立即失效；已下载到客户端的节点无法收回。", confirmText: "撤下", tone: "danger" })) && void revoke.submit()}
-                >
-                  撤下分享
-                </Button>
-              )}
-              <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
-              <Button type="submit" disabled={busy} busy={share.busy} busyText="正在生成…">{profile.shared ? "重新生成地址" : "生成分享地址"}</Button>
-            </DialogFooter>
-          </Form>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function GrantDialog({ profile, close, saved }: { profile: Profile; close: () => void; saved: () => void }) {
-  const users = useQuery({ queryKey: ["users"], queryFn: async () => (await api("/admin/users")).items as UserItem[] });
-  const [picked, setPicked] = useState<number[]>(profile.user_ids);
-  const save = useFormAction(() => api(`/admin/subscriptions/profiles/${profile.id}/grants`, "PUT", { user_ids: picked }), { onSuccess: saved });
-  useConsoleContext({ object: { type: "profile", name: profile.name, id: profile.id }, dialog: { title: "分配用户" }, form: [field("user_ids", "勾选的用户", (users.data ?? []).filter((u) => picked.includes(u.id)).map((u) => u.name || u.email).join("、"))] });
-  return (
-    <Dialog open onOpenChange={(o) => !o && !save.busy && close()}>
-      <DialogContent size="md">
-        <DialogTitle>分配用户 · {profile.name}</DialogTitle>
-        <DialogDescription>每个用户在「我的订阅」里看到自己独立的地址；已分配用户的地址保持不变，取消勾选后该用户的地址立即失效。</DialogDescription>
-        <Form busy={save.busy} onSubmit={() => void save.submit()}>
-          {users.isPending || users.error ? (
-            <State loading={users.isPending} error={users.error} onRetry={() => users.refetch()} />
-          ) : users.data.length === 0 ? (
-            <State empty="还没有用户" />
-          ) : (
-            <fieldset className="grid min-w-0 content-start gap-2">
-              <legend className="sr-only">用户</legend>
-              <ScrollArea className="max-h-80" viewportClassName="weir-focus-gutter" contentClassName="grid content-start gap-2">
-                {users.data.map((u) => (
-                  <CheckboxField
-                    key={u.id}
-                    label={u.name || u.email}
-                    description={u.name ? u.email : undefined}
-                    checked={picked.includes(u.id)}
-                    onCheckedChange={(v) => setPicked(v ? [...picked, u.id] : picked.filter((x) => x !== u.id))}
-                  />
-                ))}
-              </ScrollArea>
-            </fieldset>
-          )}
-          <DialogFooter error={save.error}>
-            <Button type="button" variant="outline" disabled={save.busy} onClick={close}>取消</Button>
-            <Button type="submit" disabled={save.busy || users.isPending || !!users.error} busy={save.busy} busyText="正在保存…">保存</Button>
-          </DialogFooter>
-        </Form>
       </DialogContent>
     </Dialog>
   );

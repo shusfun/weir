@@ -12,6 +12,7 @@ import (
 	"github.com/shusfun/weir/internal/gate"
 	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/internal/store/ent"
+	entgate "github.com/shusfun/weir/internal/store/ent/gate"
 )
 
 type localGatePreview struct {
@@ -54,7 +55,7 @@ func (s *Server) localGateState(c *gin.Context) (gin.H, *selfupdate.LocalGateIde
 				state, reason = "unknown", "本机设备身份暂时无法核验"
 			default:
 				candidate := selfupdate.LocalGateIdentity{GateID: int64(g.ID), Center: listen, PublicKey: g.PublicKey}
-				if !candidate.Matches(cfg, listen) || g.Status != "active" {
+				if !candidate.Matches(cfg, listen) || g.Status != entgate.StatusActive {
 					state, reason = "conflict", "本机设备未绑定当前中心，保留原身份并停止启用"
 					break
 				}
@@ -63,7 +64,7 @@ func (s *Server) localGateState(c *gin.Context) (gin.H, *selfupdate.LocalGateIde
 				seen, err := s.effectiveGateSeenAt(ctx, g)
 				if err != nil {
 					state, reason = "unknown", "本机设备心跳暂时无法核验"
-				} else if role == "standalone" && seen != nil && time.Since(*seen) < 90*time.Second {
+				} else if role == "standalone" && seen != nil && time.Since(*seen) < gateOnlineTTL {
 					state = "enabled"
 				} else {
 					state, reason = "pending", "本机执行端等待启动或恢复在线"
@@ -111,7 +112,11 @@ func (s *Server) previewLocalGate(c *gin.Context) {
 	}
 	id := randomHex(16)
 	p := localGatePreview{Actor: c.GetInt("user_id"), Role: selfupdate.LocalRole(), Expires: time.Now().Add(10 * time.Minute), Action: "enable-local-gate", Identity: identity}
-	b, _ := json.Marshal(p)
+	b, err := json.Marshal(p)
+	if err != nil {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err := s.Store.KV.Set(c.Request.Context(), "local-gate-preview:"+id, string(b), 10*time.Minute); err != nil {
 		failInternal(c, 503, "local_gate_unavailable", err)
 		return
@@ -135,7 +140,11 @@ func (s *Server) confirmLocalGate(c *gin.Context) {
 			return err
 		}
 		var p localGatePreview
-		if !ok || json.Unmarshal([]byte(raw), &p) != nil || p.Actor != c.GetInt("user_id") || time.Now().After(p.Expires) || p.Role != selfupdate.LocalRole() || p.Action != "enable-local-gate" {
+		if !ok {
+			failure(c, 409, "local_gate_preview_expired")
+			return nil
+		}
+		if err = json.Unmarshal([]byte(raw), &p); err != nil || p.Actor != c.GetInt("user_id") || time.Now().After(p.Expires) || p.Role != selfupdate.LocalRole() || p.Action != "enable-local-gate" {
 			failure(c, 409, "local_gate_preview_expired")
 			return nil
 		}

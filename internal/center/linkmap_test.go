@@ -18,6 +18,21 @@ func (f fakeGeo) Status() geoip.Status                    { return geoip.Status{
 
 func u64p(v uint64) *uint64 { return &v }
 
+// frameCancelRecorder 在首帧 event: hello 与首帧 event: frame 完整 flush 后立即取消请求上下文，
+// 避免用 300ms 短超时在 ensureLive 查库期间提前截断而误报 error。
+type frameCancelRecorder struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (r *frameCancelRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	body := r.ResponseRecorder.Body.String()
+	if strings.Contains(body, "event: hello\n") && strings.Contains(body, "event: frame\n") && strings.HasSuffix(body, "\n\n") {
+		r.cancel()
+	}
+}
+
 // 链路页：管理员看全部、用户只看自己的；管理员配的出口对用户只留类型与地区；
 // 实时速率按相邻两次计数算，用户的出口速率只算自己的路径（出口计数里有别人的流量）。
 func TestLinkMapScopesAndLiveRates(t *testing.T) {
@@ -100,11 +115,12 @@ func TestLinkMapScopesAndLiveRates(t *testing.T) {
 	}
 
 	// SSE：先推 hello，再推历史帧；有人看时让 Gate 开始实时上报。
-	rctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// 等 hello 与 frame 完整 flush 后立即取消，不再依赖 300ms 截断窗口（10s 仅作防挂死上限）。
+	rctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	req := httptest.NewRequest("GET", "https://example.com/api/v1/me/linkmap/live", nil).WithContext(rctx)
 	req.AddCookie(alice.cookie)
-	w := httptest.NewRecorder()
+	w := &frameCancelRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
 	alice.router.ServeHTTP(w, req)
 	body := w.Body.String()
 	if !strings.Contains(body, "event: hello") || !strings.Contains(body, "event: frame") ||

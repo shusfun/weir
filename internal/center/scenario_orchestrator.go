@@ -49,20 +49,63 @@ func (s *Server) applyScenario(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	ctx := WithRevisionCause(c.Request.Context(), "scenario.apply", c.GetInt("user_id"))
+	siteOrigin, err := s.siteOriginChecked(c)
+	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	ctx := withProtectedSiteOrigin(WithRevisionCause(c.Request.Context(), "scenario.apply", c.GetInt("user_id")), siteOrigin)
 
 	plan, err := s.validateScenarioPlan(ctx, req)
 	if err != nil {
+		var pe *protectedDirectError
+		if errors.As(err, &pe) {
+			failDetail(c, pe.status, pe.code, pe.detail, nil)
+			return
+		}
 		var se *scenarioApplyError
 		if errors.As(err, &se) {
 			failDetail(c, se.status, se.code, se.detail, nil)
+			return
+		}
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
 			return
 		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
 
-	if dryRun(c, dryResult{Preview: plan.preview}) {
+	if c.GetBool(dryRunKey) {
+		userNodes, nErr := s.userNodeIDs(ctx, target)
+		if nErr != nil {
+			failInternal(c, 503, "query_failed", nErr)
+			return
+		}
+		targets := make(map[string]bool, len(userNodes))
+		for id := range userNodes {
+			targets["node:"+itoa(id)] = true
+		}
+		candPol, _, _, bErr := buildScenarioPolicy(target, plan, targets)
+		if bErr != nil {
+			var se *scenarioApplyError
+			if errors.As(bErr, &se) {
+				failDetail(c, se.status, se.code, se.detail, nil)
+				return
+			}
+			failInternal(c, 500, "preview_failed", bErr)
+			return
+		}
+		candPol = candPol.Normalized()
+		impact, pErr := s.previewSubscriptionImpact(ctx, s.actorIsAdmin(c), []subCandidate{{
+			User:   cloneUserCopy(target),
+			Policy: &candPol,
+		}})
+		if pErr != nil {
+			failPreviewImpact(c, pErr)
+			return
+		}
+		dryRun(c, dryResult{Preview: plan.preview, Impact: &impact})
 		return
 	}
 
@@ -76,8 +119,13 @@ func (s *Server) applyScenario(c *gin.Context) {
 		failInternal(c, 500, "update_failed", err)
 		return
 	}
+	clearErr := s.clearSubOverride(ctx, target.ID, "scenario.apply")
 	if _, err := s.refreshGroupInheritance(ctx, target.ID); err != nil {
 		failInternal(c, 503, "query_failed", err)
+		return
+	}
+	if clearErr != nil {
+		s.failClearSubOverride(c, clearErr)
 		return
 	}
 	c.JSON(200, contracts.ScenarioApplyResult{
@@ -192,7 +240,7 @@ func (s *Server) validateScenarioPlan(ctx context.Context, req contracts.Scenari
 	xrayOnlyGates := make([]string, 0)
 	for _, g := range aiGates {
 		res := aiEligibility[g.ID]
-		if !res.Eligible {
+		if res.Excluded {
 			return nil, &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("AI 入口 VPS「%s」不符合资格：%s", g.Name, strings.Join(res.Reasons, "；"))}
 		}
 		nodes, err := s.Store.Ent.Node.Query().
@@ -253,7 +301,7 @@ func (s *Server) validateScenarioPlan(ctx context.Context, req contracts.Scenari
 		}
 		for _, g := range dailyGates {
 			res := dailyEligibility[g.ID]
-			if !res.Eligible {
+			if res.Excluded {
 				return nil, &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("日常入口 VPS「%s」不符合资格：%s", g.Name, strings.Join(res.Reasons, "；"))}
 			}
 		}
@@ -288,6 +336,21 @@ func (s *Server) validateScenarioPlan(ctx context.Context, req contracts.Scenari
 		seenDomains[rule.Value] = true
 		directDomains = append(directDomains, rule.Value)
 	}
+	if len(directDomains) > 0 {
+		refs := make([]ruleRef, 0, len(directDomains))
+		for _, d := range directDomains {
+			refs = append(refs, ruleRef{
+				Kind:   "domain_suffix",
+				Value:  d,
+				Target: "direct",
+				Bypass: directBypass,
+				Source: "scenario",
+			})
+		}
+		if err := s.validateProtectedDirect(ctx, refs); err != nil {
+			return nil, err
+		}
+	}
 
 	aiDomainList := mergedAIDomains(includeCF)
 	preview := []string{
@@ -315,6 +378,117 @@ func (s *Server) validateScenarioPlan(ctx context.Context, req contracts.Scenari
 	}, nil
 }
 
+func buildScenarioPolicy(latest *ent.User, plan *validatedScenarioPlan, targets map[string]bool) (contracts.ProxyPolicy, contracts.ProxyGroup, bool, error) {
+	loaded, err := loadPolicy(latest)
+	if err != nil {
+		return contracts.ProxyPolicy{}, contracts.ProxyGroup{}, false, err
+	}
+	pol := clonePolicyForSnapshot(loaded)
+	idx := slices.IndexFunc(pol.Groups, func(g contracts.ProxyGroup) bool {
+		return strings.EqualFold(g.Name, contracts.ScenarioAIGroupName)
+	})
+	aiCreated := idx < 0
+	var aiGroup contracts.ProxyGroup
+	if aiCreated {
+		if len(pol.Groups) >= contracts.MaxProxyGroups {
+			return contracts.ProxyPolicy{}, contracts.ProxyGroup{}, false, &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("分组数量已达上限（%d）", contracts.MaxProxyGroups)}
+		}
+		aiGroup = contracts.ProxyGroup{
+			ID:              allocateProxyGroupID(&pol),
+			Name:            contracts.ScenarioAIGroupName,
+			Kind:            "fallback",
+			Selector:        &contracts.ProxyGroupSelector{ExitID: plan.aiExit.ID},
+			Members:         nil,
+			IntervalSeconds: contracts.DefaultGroupIntervalSeconds,
+			ToleranceMS:     50,
+		}
+	} else {
+		aiGroup = pol.Groups[idx]
+		aiGroup.Name = contracts.ScenarioAIGroupName
+		aiGroup.Kind = "fallback"
+		aiGroup.Selector = &contracts.ProxyGroupSelector{ExitID: plan.aiExit.ID}
+		aiGroup.Members = nil
+		if aiGroup.IntervalSeconds < 30 {
+			aiGroup.IntervalSeconds = contracts.DefaultGroupIntervalSeconds
+		}
+		if aiGroup.ToleranceMS < 0 || aiGroup.ToleranceMS > 10000 {
+			aiGroup.ToleranceMS = 50
+		}
+	}
+	if field, msg := validateProxyGroup(aiGroup, pol, targets); field != "" {
+		return contracts.ProxyPolicy{}, contracts.ProxyGroup{}, false, &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("分组「%s」校验失败（%s）：%s", contracts.ScenarioAIGroupName, field, msg)}
+	}
+	if aiCreated {
+		pol.Groups = append(pol.Groups, aiGroup)
+	} else {
+		pol.Groups[idx] = aiGroup
+	}
+
+	aiTarget := "group:" + itoa(aiGroup.ID)
+	pruneDomains := make(map[string]bool)
+	for _, d := range aiDemotedLoginDomains() {
+		pruneDomains[strings.ToLower(strings.TrimSpace(d))] = true
+	}
+	if !plan.includeCF {
+		for _, d := range aiExtendedLoginDomains() {
+			pruneDomains[strings.ToLower(strings.TrimSpace(d))] = true
+		}
+	}
+	if len(pruneDomains) > 0 && len(pol.Custom.Entries) > 0 {
+		pol.Custom.Entries = slices.DeleteFunc(pol.Custom.Entries, func(e contracts.CustomEntry) bool {
+			return (e.Kind == "domain" || e.Kind == "domain_suffix") &&
+				e.Target == aiTarget &&
+				pruneDomains[strings.ToLower(strings.TrimSpace(e.Value))]
+		})
+	}
+
+	entryIdx := make(map[customRule]int, len(pol.Custom.Entries))
+	for i, e := range pol.Custom.Entries {
+		entryIdx[customRule{e.Kind, e.Value}] = i
+	}
+	upsertEntry := func(kind, value, target string, bypass bool) error {
+		if bypass && !customEntrySupportsBypass(kind, target) {
+			return &scenarioApplyError{status: 422, code: "scenario_invalid", detail: customBypassRejectionReason(kind, target)}
+		}
+		key := customRule{kind, value}
+		if idx, exists := entryIdx[key]; exists {
+			cur := &pol.Custom.Entries[idx]
+			cur.Target = target
+			cur.Enabled = true
+			cur.Bypass = bypass
+			cur.Notice = ""
+			cur.Inherited = nil
+			return nil
+		}
+		if len(pol.Custom.Entries) >= customMaxRules {
+			return &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("清单规则超过上限（%d）", customMaxRules)}
+		}
+		entryIdx[key] = len(pol.Custom.Entries)
+		pol.Custom.Entries = append(pol.Custom.Entries, contracts.CustomEntry{
+			ID:      randomHex(12),
+			Kind:    kind,
+			Value:   value,
+			Target:  target,
+			Enabled: true,
+			Bypass:  bypass,
+		})
+		return nil
+	}
+
+	aiDomainList := mergedAIDomains(plan.includeCF)
+	for _, d := range aiDomainList {
+		if err := upsertEntry("domain_suffix", d, aiTarget, false); err != nil {
+			return contracts.ProxyPolicy{}, contracts.ProxyGroup{}, false, err
+		}
+	}
+	for _, d := range plan.directDomains {
+		if err := upsertEntry("domain_suffix", d, "direct", plan.directBypass); err != nil {
+			return contracts.ProxyPolicy{}, contracts.ProxyGroup{}, false, err
+		}
+	}
+	return pol, aiGroup, aiCreated, nil
+}
+
 func (s *Server) commitScenarioPlan(ctx context.Context, uid, actorID int, clientIP string, detail map[string]any, plan *validatedScenarioPlan) ([]string, error) {
 	var applied []string
 	err := s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(uid), func(lockCtx context.Context) error {
@@ -332,109 +506,11 @@ func (s *Server) commitScenarioPlan(ctx context.Context, uid, actorID int, clien
 			targets["node:"+itoa(id)] = true
 		}
 
-		pol := loadPolicy(latest)
-		idx := slices.IndexFunc(pol.Groups, func(g contracts.ProxyGroup) bool {
-			return strings.EqualFold(g.Name, contracts.ScenarioAIGroupName)
-		})
-		aiCreated := idx < 0
-		var aiGroup contracts.ProxyGroup
-		if aiCreated {
-			if len(pol.Groups) >= contracts.MaxProxyGroups {
-				return &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("分组数量已达上限（%d）", contracts.MaxProxyGroups)}
-			}
-			aiGroup = contracts.ProxyGroup{
-				ID:              allocateProxyGroupID(&pol),
-				Name:            contracts.ScenarioAIGroupName,
-				Kind:            "fallback",
-				Selector:        &contracts.ProxyGroupSelector{ExitID: plan.aiExit.ID},
-				Members:         nil,
-				IntervalSeconds: contracts.DefaultGroupIntervalSeconds,
-				ToleranceMS:     50,
-			}
-		} else {
-			aiGroup = pol.Groups[idx]
-			aiGroup.Name = contracts.ScenarioAIGroupName
-			aiGroup.Kind = "fallback"
-			aiGroup.Selector = &contracts.ProxyGroupSelector{ExitID: plan.aiExit.ID}
-			aiGroup.Members = nil
-			if aiGroup.IntervalSeconds < 30 {
-				aiGroup.IntervalSeconds = contracts.DefaultGroupIntervalSeconds
-			}
-			if aiGroup.ToleranceMS < 0 || aiGroup.ToleranceMS > 10000 {
-				aiGroup.ToleranceMS = 50
-			}
+		pol, aiGroup, aiCreated, err := buildScenarioPolicy(latest, plan, targets)
+		if err != nil {
+			return err
 		}
-		if field, msg := validateProxyGroup(aiGroup, pol, targets); field != "" {
-			return &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("分组「%s」校验失败（%s）：%s", contracts.ScenarioAIGroupName, field, msg)}
-		}
-		if aiCreated {
-			pol.Groups = append(pol.Groups, aiGroup)
-		} else {
-			pol.Groups[idx] = aiGroup
-		}
-
-		aiTarget := "group:" + itoa(aiGroup.ID)
-		pruneDomains := make(map[string]bool)
-		for _, d := range aiDemotedLoginDomains() {
-			pruneDomains[strings.ToLower(strings.TrimSpace(d))] = true
-		}
-		if !plan.includeCF {
-			for _, d := range aiExtendedLoginDomains() {
-				pruneDomains[strings.ToLower(strings.TrimSpace(d))] = true
-			}
-		}
-		if len(pruneDomains) > 0 && len(pol.Custom.Entries) > 0 {
-			pol.Custom.Entries = slices.DeleteFunc(pol.Custom.Entries, func(e contracts.CustomEntry) bool {
-				return (e.Kind == "domain" || e.Kind == "domain_suffix") &&
-					e.Target == aiTarget &&
-					pruneDomains[strings.ToLower(strings.TrimSpace(e.Value))]
-			})
-		}
-
-		entryIdx := make(map[customRule]int, len(pol.Custom.Entries))
-		for i, e := range pol.Custom.Entries {
-			entryIdx[customRule{e.Kind, e.Value}] = i
-		}
-		upsertEntry := func(kind, value, target string, bypass bool) error {
-			if bypass && !customEntrySupportsBypass(kind, target) {
-				return &scenarioApplyError{status: 422, code: "scenario_invalid", detail: customBypassRejectionReason(kind, target)}
-			}
-			key := customRule{kind, value}
-			if idx, exists := entryIdx[key]; exists {
-				cur := &pol.Custom.Entries[idx]
-				cur.Target = target
-				cur.Enabled = true
-				cur.Bypass = bypass
-				cur.Notice = ""
-				cur.Inherited = nil
-				return nil
-			}
-			if len(pol.Custom.Entries) >= customMaxRules {
-				return &scenarioApplyError{status: 422, code: "scenario_invalid", detail: fmt.Sprintf("清单规则超过上限（%d）", customMaxRules)}
-			}
-			entryIdx[key] = len(pol.Custom.Entries)
-			pol.Custom.Entries = append(pol.Custom.Entries, contracts.CustomEntry{
-				ID:      randomHex(12),
-				Kind:    kind,
-				Value:   value,
-				Target:  target,
-				Enabled: true,
-				Bypass:  bypass,
-			})
-			return nil
-		}
-
 		aiDomainList := mergedAIDomains(plan.includeCF)
-		for _, d := range aiDomainList {
-			if err := upsertEntry("domain_suffix", d, aiTarget, false); err != nil {
-				return err
-			}
-		}
-		for _, d := range plan.directDomains {
-			if err := upsertEntry("domain_suffix", d, "direct", plan.directBypass); err != nil {
-				return err
-			}
-		}
 
 		pol.Revision++
 		pol.Custom.Revision++
@@ -449,7 +525,11 @@ func (s *Server) commitScenarioPlan(ctx context.Context, uid, actorID int, clien
 				return err
 			}
 		}
-		if err := tx.User.UpdateOneID(latest.ID).SetProxyPolicy(policyMap(pol)).Exec(lockCtx); err != nil {
+		pm, err := policyMap(pol)
+		if err != nil {
+			return err
+		}
+		if err := tx.User.UpdateOneID(latest.ID).SetProxyPolicy(pm).Exec(lockCtx); err != nil {
 			return err
 		}
 		if err := tx.Audit.Create().
@@ -618,7 +698,10 @@ func (s *Server) aiRouteFindings(ctx context.Context) ([]aiRouteFinding, error) 
 	}
 
 	for _, u := range users {
-		pol := loadPolicy(u)
+		pol, pErr := loadPolicy(u)
+		if pErr != nil {
+			return nil, pErr
+		}
 		firstAIGateID := 0
 		for _, grp := range pol.Groups {
 			if !strings.EqualFold(grp.Name, contracts.ScenarioAIGroupName) {
@@ -674,7 +757,7 @@ func (s *Server) aiRouteFindings(ctx context.Context) ([]aiRouteFinding, error) 
 				}
 				eligibleCount := 0
 				for _, g := range selectorGates {
-					if eligMap[g.ID].Eligible {
+					if !eligMap[g.ID].Excluded {
 						eligibleCount++
 					}
 				}
@@ -771,7 +854,7 @@ func (s *Server) aiRouteFindings(ctx context.Context) ([]aiRouteFinding, error) 
 			}
 			for _, g := range memberGates {
 				res := eligMap[g.ID]
-				if !res.Eligible {
+				if res.Excluded {
 					findings = append(findings, aiRouteFinding{
 						Kind:    aiFindingRateLimited,
 						UserID:  u.ID,

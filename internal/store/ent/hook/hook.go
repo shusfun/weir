@@ -81,6 +81,18 @@ func (f ChainFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ChainMutation", m)
 }
 
+// The ClientDeviceFunc type is an adapter to allow the use of ordinary
+// function as ClientDevice mutator.
+type ClientDeviceFunc func(context.Context, *ent.ClientDeviceMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ClientDeviceFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ClientDeviceMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ClientDeviceMutation", m)
+}
+
 // The ClientGeoMinuteFunc type is an adapter to allow the use of ordinary
 // function as ClientGeoMinute mutator.
 type ClientGeoMinuteFunc func(context.Context, *ent.ClientGeoMinuteMutation) (ent.Value, error)
@@ -91,6 +103,18 @@ func (f ClientGeoMinuteFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Va
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ClientGeoMinuteMutation", m)
+}
+
+// The ClientLineStatFunc type is an adapter to allow the use of ordinary
+// function as ClientLineStat mutator.
+type ClientLineStatFunc func(context.Context, *ent.ClientLineStatMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ClientLineStatFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ClientLineStatMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ClientLineStatMutation", m)
 }
 
 // The CredentialFunc type is an adapter to allow the use of ordinary
@@ -489,18 +513,6 @@ func (f SettingFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, err
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.SettingMutation", m)
 }
 
-// The SubGrantFunc type is an adapter to allow the use of ordinary
-// function as SubGrant mutator.
-type SubGrantFunc func(context.Context, *ent.SubGrantMutation) (ent.Value, error)
-
-// Mutate calls f(ctx, m).
-func (f SubGrantFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-	if mv, ok := m.(*ent.SubGrantMutation); ok {
-		return f(ctx, mv)
-	}
-	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.SubGrantMutation", m)
-}
-
 // The SubNodeFunc type is an adapter to allow the use of ordinary
 // function as SubNode mutator.
 type SubNodeFunc func(context.Context, *ent.SubNodeMutation) (ent.Value, error)
@@ -535,6 +547,18 @@ func (f SubPullFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, err
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.SubPullMutation", m)
+}
+
+// The SubSnapshotFunc type is an adapter to allow the use of ordinary
+// function as SubSnapshot mutator.
+type SubSnapshotFunc func(context.Context, *ent.SubSnapshotMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f SubSnapshotFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.SubSnapshotMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.SubSnapshotMutation", m)
 }
 
 // The SubSourceFunc type is an adapter to allow the use of ordinary

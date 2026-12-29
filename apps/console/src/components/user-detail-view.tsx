@@ -4,12 +4,13 @@ import { State } from "./feedback";
 // 账户结论由中心统一提供，只在标题说一次；用量环在不限额度时画成未知。
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ActionGroup, Avatar, Badge, Button, Card, CheckboxField, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, Input, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonList, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, TextLink, TrafficRing, useConfirm } from "@weir/ui";
+import { ActionGroup, Avatar, Badge, Button, Card, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Field, Form, Input, Notice, ObjectHeader, SectionHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonList, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsPanel, TabsTab, TextLink, TrafficRing, useConfirm } from "@weir/ui";
 import { useQuery } from "../lib/query";
 import { api, clause } from "../api";
 import { bytes, date, shortDate, type Items } from "../lib/models";
 import { describeResult, originOf } from "../lib/audit-view";
 import { ChainPanel, LinkPanel } from "./link-panel";
+import { SubscriptionOverrideBanner, SubscriptionSnapshotsCard } from "./subscription-snapshots";
 import { HistoryCharts } from "./history-charts";
 import { UsageRanking } from "./usage-ranking";
 import { UserForm } from "./user-form";
@@ -161,6 +162,7 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
         banner={<p className="m-0 max-w-[521px] text-meta text-[var(--weir-ink-2)]">{lead}</p>}
         aside={<div className="weir-user-traffic-aside"><TrafficRing used={user.used} quota={user.quota} unlimited={user.unlimited} /></div>}
       />
+      <SubscriptionOverrideBanner admin userId={user.id} />
       <Tabs value={tab} onValueChange={(v) => setParams((p) => { p.set("detail_tab", String(v)); return p; }, { replace: true })}>
         <TabsList aria-label="用户详情">
           <TabsTab value="overview">概览</TabsTab>
@@ -284,7 +286,9 @@ export function UserDetailView({ user, users, inlineQr = false }: { user: UserIt
             </div>
           </div>
           <ObjectContext type="user" objectKey={user.id} />
-          <UserGroups user={user} />
+          <div className="mt-[var(--weir-gap-29)]">
+            <SubscriptionSnapshotsCard admin userId={user.id} />
+          </div>
         </TabsPanel>
         <TabsPanel value="links"><LinkPanel base={`/admin/users/${user.id}`} planEnds={user.expires_at} showCredentials inlineQr={inlineQr} /></TabsPanel>
         <TabsPanel value="chains"><ChainPanel base={`/admin/users/${user.id}`} admin /></TabsPanel>
@@ -369,40 +373,6 @@ function AddQuotaDialog({
         </Form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-type UserGroupItem = { id: number; name: string; enabled: boolean; expires_at?: string | null; granted: boolean; last_used_at?: string | null };
-
-// 订阅组分区：勾选即分配、取消即撤销；其余分配和它们的订阅地址保持不变。
-function UserGroups({ user }: { user: UserItem }) {
-  const confirm = useConfirm();
-  const q = useQuery({ queryKey: ["user-subscription-groups", user.id], queryFn: async () => (await api(`/admin/users/${user.id}/subscription-groups`)) as { items: UserGroupItem[] } });
-  const { run, isBusy } = useRowAction<number>({ refetch: q.refetch, invalidate: [["subscription-profiles"]] });
-  const items = q.data?.items ?? [];
-  async function toggle(g: UserGroupItem, on: boolean) {
-    if (!on && !(await confirm({ title: `取消分配「${g.name}」？`, description: "这个用户的这个订阅地址随即失效；其他订阅组不受影响。", confirmText: "取消分配", tone: "danger" }))) return;
-    const ids = items.filter((x) => x.granted).map((x) => x.id);
-    const next = on ? [...ids, g.id] : ids.filter((id) => id !== g.id);
-    await run(g.id, () => api(`/admin/users/${user.id}/subscription-groups`, "PUT", { profile_ids: next }), on ? `已分配「${g.name}」` : `已取消「${g.name}」`);
-  }
-  const note = (g: UserGroupItem) => [!g.enabled ? "已停用" : "", g.expires_at ? `到期 ${date(g.expires_at)}` : "", g.granted ? (g.last_used_at ? `最近更新 ${date(g.last_used_at)}` : "还没更新过") : ""].filter(Boolean).join(" · ") || undefined;
-  return (
-    <div className="stack mt-[var(--weir-gap-29)]">
-      <SectionHeader title="机场订阅组" actions={<TextLink render={<Link to="/subscriptions?tab=profiles" />}>管理订阅组</TextLink>} />
-      {q.isPending || q.error ? <State loading={q.isPending} error={q.error} onRetry={() => void q.refetch()} /> : items.length === 0 ? (
-        <p className="m-0 text-meta text-[var(--weir-ink-3)]">还没有订阅组，先到 <TextLink render={<Link to="/subscriptions?tab=profiles&create=profile" />}>机场订阅</TextLink> 新建。</p>
-      ) : (
-        <Card className="overflow-hidden p-0">
-          {items.map((g) => (
-            <div className="weir-set-row" key={g.id}>
-              <CheckboxField label={g.name} description={note(g)} disabled={isBusy()} checked={g.granted} onCheckedChange={(v) => void toggle(g, v)} />
-              {isBusy(g.id) && <small className="text-meta text-[var(--weir-ink-3)]">正在保存</small>}
-            </div>
-          ))}
-        </Card>
-      )}
-    </div>
   );
 }
 

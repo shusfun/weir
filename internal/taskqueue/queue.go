@@ -123,7 +123,10 @@ func (q *Queue) Enqueue(ctx context.Context, req Request, encrypted string, now 
 	err = q.Lock.Do(ctx, "worker-enqueue", func(ctx context.Context) error {
 		sum := sha256.Sum256(req.Payload)
 		wantHash := hex.EncodeToString(sum[:])
-		reqJSON, _ := json.Marshal(req.Requirements)
+		reqJSON, marshalErr := json.Marshal(req.Requirements)
+		if marshalErr != nil {
+			return fmt.Errorf("marshal task requirements: %w", marshalErr)
+		}
 		existing, e := q.Ent.WorkerTask.Query().Where(workertask.Idem(req.Key)).
 			Select(workertask.FieldID, workertask.FieldKind, workertask.FieldRequirements, workertask.FieldPayloadHash).Only(ctx)
 		if e == nil {
@@ -138,7 +141,10 @@ func (q *Queue) Enqueue(ctx context.Context, req Request, encrypted string, now 
 			return e
 		}
 		id := token()
-		candidates, _ := json.Marshal(req.Candidates)
+		candidates, marshalErr := json.Marshal(req.Candidates)
+		if marshalErr != nil {
+			return fmt.Errorf("marshal task candidates: %w", marshalErr)
+		}
 		reason := "capability_candidate_order"
 		if req.Requirements.TargetGateID != 0 {
 			reason = "resource_bound"

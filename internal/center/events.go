@@ -204,7 +204,11 @@ func (s *Server) ensureConsoleEventRelay() {
 					return
 				case payload := <-ch:
 					var event consoleEventBroadcast
-					if json.Unmarshal(payload, &event) != nil || event.OriginBoot == s.events.bootID() {
+					if err := json.Unmarshal(payload, &event); err != nil { // json-err-tolerated: skip malformed broadcast event payload on pubsub relay stream
+						slog.WarnContext(bg, "console event broadcast decode failed", "err", sanitizeReasonError(err))
+						continue
+					}
+					if event.OriginBoot == s.events.bootID() {
 						continue
 					}
 					switch event.Kind {
@@ -242,7 +246,8 @@ func (s *Server) broadcastConsoleEvent(event consoleEventBroadcast) {
 	s.ensureConsoleEventRelay()
 	event.OriginBoot = s.events.bootID()
 	payload, err := json.Marshal(event)
-	if err != nil {
+	if err != nil { // json-err-tolerated: best-effort console event broadcast; local listeners already notified
+		slog.Warn("encode console event failed", "err", sanitizeReasonError(err))
 		return
 	}
 	pubCtx, cancel := s.consoleEventPublishContext()
@@ -309,7 +314,11 @@ func (s *Server) consoleEvents(c *gin.Context) {
 	rc := http.NewResponseController(w)
 	var buf bytes.Buffer
 	frame := func(event string, v any) {
-		b, _ := json.Marshal(v)
+		b, err := json.Marshal(v)
+		if err != nil { // json-err-tolerated: skip unencodable SSE frame rather than corrupting stream framing
+			slog.ErrorContext(c.Request.Context(), "sse frame marshal failed", "event", event, "err", sanitizeReasonError(err))
+			return
+		}
 		fmt.Fprintf(&buf, "event: %s\ndata: %s\n\n", event, b)
 	}
 	// 一批事件一起写出，最后一条带编号：中途断开时浏览器从上一批之后重来，不会漏掉这一批里的任务

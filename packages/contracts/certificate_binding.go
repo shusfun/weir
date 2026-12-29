@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -24,7 +25,13 @@ func DecodeCertificateBinding(payload map[string]any) (CertificateBinding, error
 	}
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
-	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF || out.CertificateID <= 0 || len(out.Inbounds) == 0 || len(out.Inbounds) > 100 {
+	if err = d.Decode(&out); err != nil {
+		return out, fmt.Errorf("invalid_certificate_binding: %w", err)
+	}
+	if err = d.Decode(&struct{}{}); err != io.EOF {
+		return out, errors.New("invalid_certificate_binding")
+	}
+	if out.CertificateID <= 0 || len(out.Inbounds) == 0 || len(out.Inbounds) > 100 {
 		return out, errors.New("invalid_certificate_binding")
 	}
 	seen := map[int64]bool{}

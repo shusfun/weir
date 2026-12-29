@@ -19,6 +19,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/proxygroupversion"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/sample"
+	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 	"gopkg.in/yaml.v3"
 )
@@ -94,7 +95,7 @@ func TestProxyGroupsHTTPFlow(t *testing.T) {
 	if selection["kind"] != "select" || selection["hidden"] != false || !reflect.DeepEqual(selection["member_refs"], []any{"group:" + itoa(id) + ":auto", "node:" + itoa(nid)}) || automatic["kind"] != "url-test" || automatic["hidden"] != true {
 		t.Fatalf("默认延迟组必须同时提供自动和手动选择：%v", layout)
 	}
-	p := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	p := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	if p.Revision != 1 || p.Groups[0].Kind != "url-test" || p.Groups[0].ToleranceMS != 50 {
 		t.Fatal(p)
 	}
@@ -132,9 +133,9 @@ func TestProxyGroupsHTTPFlow(t *testing.T) {
 	if success != 1 || conflict != 1 {
 		t.Fatal("并发未受保护", success, conflict)
 	}
-	p = loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	p = mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	mustJSON(t, owner, "DELETE", "/api/v1/proxy/groups/"+itoa(id), map[string]any{"revision": p.Revision}, 200)
-	p = loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	p = mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	body["revision"] = p.Revision
 	body["name"] = "第二组"
 	v := mustJSON(t, owner, "POST", "/api/v1/proxy/groups", body, 200)
@@ -201,7 +202,7 @@ func TestPartialNodeGrantsFollowAdminGroupVersions(t *testing.T) {
 		t.Fatalf("代理页交付失败：HTTP %d", viewResponse.Code)
 	}
 	view := decode(t, viewResponse)
-	policy := func() contracts.ProxyPolicy { return loadPolicy(s.Store.Ent.User.GetX(ctx, uid)) }
+	policy := func() contracts.ProxyPolicy { return mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)) }
 	p := policy()
 	if len(p.Groups) != 1 || !reflect.DeepEqual(p.Groups[0].Members, []string{refs[1], refs[0]}) {
 		t.Fatalf("管理员组应按授权裁剪并保留成员顺序：%+v", p.Groups)
@@ -307,7 +308,7 @@ func TestProxySameNameMembersInViewAndPlan(t *testing.T) {
 	}
 	path := "/api/v1/proxy/groups/1?user=" + itoa(uid)
 	invalid := mustJSON(t, admin, "PUT", path, map[string]any{"revision": 1, "name": "双线路", "kind": "select", "members": []string{}}, 400)
-	if invalid["error"].(map[string]any)["code"] != "invalid_group_members" || loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
+	if invalid["error"].(map[string]any)["code"] != "invalid_group_members" || mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
 		t.Fatal("移除最后成员必须拒绝且不写入", invalid)
 	}
 	actor, err := s.systemActor(ctx)
@@ -316,7 +317,7 @@ func TestProxySameNameMembersInViewAndPlan(t *testing.T) {
 	}
 	for _, method := range []string{"PUT", "DELETE"} {
 		code, result := call(actor, func(c *gin.Context) { s.writeProxyGroup(c, false) }, method, gin.Params{{Key: "group", Value: "1"}}, url.Values{"user": {itoa(uid)}}, map[string]any{"revision": 1, "name": "试运行", "kind": "select", "members": refs[:1]}, true)
-		if code != 200 || result["dry_run"] == nil || loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
+		if code != 200 || result["dry_run"] == nil || mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
 			t.Fatalf("分组 %s 试运行写入：%d %v", method, code, result)
 		}
 	}
@@ -373,22 +374,22 @@ func TestProxyGroupCapabilities(t *testing.T) {
 	if bad {
 		t.Fatal(text)
 	}
-	if len(loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Groups) != 0 {
+	if len(mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Groups) != 0 {
 		t.Fatal("预演写入了分组")
 	}
 	d := mustJSON(t, admin, "GET", "/api/v1/admin/ai/drafts", nil, 200)["drafts"].([]any)[0].(map[string]any)
 	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d["id"].(string)+"/apply", nil, 200)
-	p := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	p := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	if len(p.Groups) != 1 || p.Groups[0].Name != "草稿主备" {
 		t.Fatalf("确认后=%+v", p.Groups)
 	}
 	id := p.Groups[0].ID
-	ref, ok := s.resolveObject(ctx, "proxy_group", itoa(uid)+":"+itoa(id))
-	if !ok || ref.Owner != uid || ref.Name != "草稿主备" {
-		t.Fatalf("复合对象引用=%+v %v", ref, ok)
+	ref, ok, err := s.resolveObject(ctx, "proxy_group", itoa(uid)+":"+itoa(id))
+	if err != nil || !ok || ref.Owner != uid || ref.Name != "草稿主备" {
+		t.Fatalf("复合对象引用=%+v %v %v", ref, ok, err)
 	}
-	if _, ok := s.resolveObject(ctx, "proxy_group", "999999:"+itoa(id)); ok {
-		t.Fatal("用户局部编号串到了其他用户")
+	if _, ok, err := s.resolveObject(ctx, "proxy_group", "999999:"+itoa(id)); err != nil || ok {
+		t.Fatalf("用户局部编号串到了其他用户: ok=%v err=%v", ok, err)
 	}
 	actor := systemActor(ctx)
 	actor.Set("account", s.Store.Ent.User.GetX(ctx, 1))
@@ -401,13 +402,13 @@ func TestProxyGroupCapabilities(t *testing.T) {
 	if err := undo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	g := loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Groups[0]
+	g := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Groups[0]
 	if g.Name != "草稿主备" || g.IntervalSeconds != contracts.DefaultGroupIntervalSeconds || !reflect.DeepEqual(g.Members, p.Groups[0].Members) {
 		t.Fatalf("更新撤回=%+v", g)
 	}
 	create, _ := findOpCap("proxy.group_create")
 	args["name"] = "可撤回的新组"
-	args["revision"] = loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Revision
+	args["revision"] = mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Revision
 	undo, err = create.exec(ctx, s, x, &DraftStep{Args: args})
 	if err != nil || undo == nil {
 		t.Fatalf("新建=%v", err)
@@ -415,7 +416,7 @@ func TestProxyGroupCapabilities(t *testing.T) {
 	if err := undo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if groups := loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Groups; len(groups) != 1 || groups[0].ID != id {
+	if groups := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Groups; len(groups) != 1 || groups[0].ID != id {
 		t.Fatalf("新建撤回=%+v", groups)
 	}
 }
@@ -428,7 +429,7 @@ func TestEffectiveMinuteBoundary(t *testing.T) {
 		s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(i + 1).SetAt(at).SetBytes(bytes).SetSeconds(20).ExecX(ctx)
 	}
 	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(4).SetAt(minuteOf(time.Now())).SetBytes(10 << 20).SetSeconds(20).ExecX(ctx)
-	r, err := s.userRates(ctx, 1)
+	r, err := s.userRatesAt(ctx, 1, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +439,7 @@ func TestEffectiveMinuteBoundary(t *testing.T) {
 	// 同一分钟的两次小增量累计达到阈值后才参与，不按单次上报过滤。
 	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(5).SetAt(at).SetBytes(512<<10).SetSeconds(10).OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldAt).AddBytes(512 << 10).AddSeconds(10).ExecX(ctx)
 	s.Store.Ent.RateSample.Create().SetUserID(1).SetNodeID(5).SetAt(at).SetBytes(512<<10).SetSeconds(10).OnConflictColumns(ratesample.FieldUserID, ratesample.FieldNodeID, ratesample.FieldChainID, ratesample.FieldAt).AddBytes(512 << 10).AddSeconds(10).ExecX(ctx)
-	r, err = s.userRates(ctx, 1)
+	r, err = s.userRatesAt(ctx, 1, time.Now())
 	if err != nil || r[pathKey(5, 0)].Minutes != 1 || r[pathKey(5, 0)].P90 != float64(1<<20)/20 {
 		t.Fatalf("累计=%+v %v", r, err)
 	}
@@ -739,7 +740,7 @@ func TestProxyGroupEdgeInterval600sLazyAndNonEdge30s(t *testing.T) {
 	seenGroups := map[string]bool{}
 	for _, g := range mihomoDoc.Groups {
 		name, _ := g["name"].(string)
-		if g["type"] == "select" {
+		if g["type"] == "select" || name == subout.GroupCenterDirect {
 			continue
 		}
 		seenGroups[name] = true
@@ -803,20 +804,20 @@ func TestMigrateGroupInterval300Idempotent(t *testing.T) {
 			{ID: 2, Name: "自定义60", Kind: "fallback", Members: []string{"node:" + itoa(nid)}, IntervalSeconds: 60, ToleranceMS: 50},
 		},
 	}
-	userRow.Update().SetProxyPolicy(policyMap(pol)).ExecX(ctx)
+	userRow.Update().SetProxyPolicy(mustPolicyMap(t, pol)).ExecX(ctx)
 	if err := s.migrateGroupInterval300(ctx); err != nil {
 		t.Fatal(err)
 	}
-	after := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	after := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	if after.Groups[0].IntervalSeconds != 300 || after.Groups[1].IntervalSeconds != 60 || after.Revision != 2 {
 		t.Fatalf("unexpected migrated policy: %+v", after)
 	}
 	after.Groups[0].IntervalSeconds = 30
-	s.Store.Ent.User.UpdateOneID(uid).SetProxyPolicy(policyMap(after)).ExecX(ctx)
+	s.Store.Ent.User.UpdateOneID(uid).SetProxyPolicy(mustPolicyMap(t, after)).ExecX(ctx)
 	if err := s.migrateGroupInterval300(ctx); err != nil {
 		t.Fatal(err)
 	}
-	reloaded := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	reloaded := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	if reloaded.Groups[0].IntervalSeconds != 30 {
 		t.Fatalf("migration was not idempotent: %+v", reloaded)
 	}

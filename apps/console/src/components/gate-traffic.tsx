@@ -42,6 +42,7 @@ import { bytes } from "../lib/models";
 import { field, useConsoleContext } from "../lib/console-context";
 import type { GateTrafficView } from "../lib/core";
 import {
+  buildGateTrafficPayload,
   computeTrafficBreakdown,
   formatEstimatedDaysShort,
   hasTrafficInsight,
@@ -317,6 +318,12 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
         : reasonText
           ? `${reasonText}。`
           : "";
+  const policyNotes = [
+    data.settings.overage_billing
+      ? "达到额度后将暂时移出自动选择和 AI 专线（仅预计超额不会移出）"
+      : "",
+  ].filter(Boolean);
+  const policyNotice = policyNotes.length > 0 ? `${policyNotes.join("；")}。` : "仅提醒。";
 
   return (
     <section className="stack" data-tour="gate-traffic">
@@ -392,11 +399,7 @@ export function GateTraffic({ gateID, archived = false }: { gateID: number; arch
               <Meter value={billed} max={data.settings.quota} label="当前周期计费用量" />
               <Notice tone={data.alert === "critical" ? "bad" : data.alert === "warning" ? "warn" : "info"}>
                 {alertNotice}
-                {data.auto_deprioritized
-                  ? "内置自动候选已后移，客户端仍按实际探测选路。"
-                  : data.settings.auto_deprioritize
-                    ? "达到 95% 后降低内置自动候选优先级。"
-                    : "仅提醒。"}
+                {policyNotice}
                 不影响用户额度。
               </Notice>
             </>
@@ -510,19 +513,23 @@ function TrafficForm({ gateID, data, close, saved }: { gateID: number; data: Gat
   const [quota, setQuota] = useState(String(data.settings.quota / 1073741824));
   const [mode, setMode] = useState(data.settings.mode);
   const [day, setDay] = useState(String(data.settings.reset_day));
-  const [deprioritize, setDeprioritize] = useState(data.settings.auto_deprioritize);
+  const [overageBilling, setOverageBilling] = useState(Boolean(data.settings.overage_billing));
   const [calibration, setCalibration] = useState("");
   const save = useFormAction(
     () =>
-      api(`/admin/gates/${gateID}/traffic`, "PUT", {
-        quota: Math.round(Number(quota) * 1073741824),
-        mode,
-        reset_day: Number(day),
-        auto_deprioritize: deprioritize,
-        revision: data.revision,
-        meter_revision: data.meter_revision,
-        ...(calibration.trim() ? { calibration: Math.round(Number(calibration) * 1073741824) } : {}),
-      }),
+      api(
+        `/admin/gates/${gateID}/traffic`,
+        "PUT",
+        buildGateTrafficPayload({
+          quotaGiB: quota,
+          mode,
+          resetDay: day,
+          overageBilling,
+          revision: data.revision,
+          meterRevision: data.meter_revision,
+          calibrationGiB: calibration,
+        }),
+      ),
     {
       invalidate: [["gates"], ["gate-traffic", gateID]],
       onSuccess: saved,
@@ -531,7 +538,12 @@ function TrafficForm({ gateID, data, close, saved }: { gateID: number; data: Gat
   useConsoleContext({
     object: { type: "gate", id: gateID, name: `VPS ${gateID}` },
     dialog: { title: "供应商额度与校准" },
-    form: [field("quota", "月额度 GiB", quota), field("reset_day", "重置日", day), field("calibration", "本周期已用 GiB", calibration)],
+    form: [
+      field("quota", "月额度 GiB", quota),
+      field("reset_day", "重置日", day),
+      field("overage_billing", "超额按量计费", String(overageBilling)),
+      field("calibration", "本周期已用 GiB", calibration),
+    ],
   });
   return (
     <Dialog open onOpenChange={(open) => !open && !save.busy && close()}>
@@ -558,10 +570,10 @@ function TrafficForm({ gateID, data, close, saved }: { gateID: number; data: Gat
             <Input type="number" min="1" max="31" step="1" required value={day} onChange={(e) => setDay(e.target.value)} />
           </Field>
           <SwitchField
-            checked={deprioritize}
-            onCheckedChange={setDeprioritize}
-            label="临近额度时降低自动候选优先级"
-            description="达到 95% 后，在下一次订阅更新时将该 VPS 的节点后移。手选顺序和自定义分组不变；不会停用节点，客户端仍按探测结果选择。"
+            checked={overageBilling}
+            onCheckedChange={setOverageBilling}
+            label="超额按量计费"
+            description="打开后，这台 VPS 本周期实际用量达到额度时会暂时移出自动选择和 AI 专线，避免继续产生超额费用。只是预计会超不会移出。"
           />
           <Field
             name="calibration"

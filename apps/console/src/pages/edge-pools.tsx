@@ -56,7 +56,8 @@ import { JobLine, useJobs, useStartedJob } from "../components/job";
 import { ObjectContext } from "../components/object-context";
 import { ObjectLink } from "../components/object-link";
 import { useNodeEdgeCandidates, type NodeTestWithEdge, type NodeWithEdge } from "../components/node-test";
-import { objectStatus, type ObjectState } from "../lib/core";
+import { objectStatus } from "../lib/core";
+import { useEdgePools, type EdgePool } from "../hooks/edge-pools";
 import { healthBucketsByKey, useObjectHealth } from "../lib/objects";
 import { useFormAction, useRowAction } from "../lib/action";
 import { field, useConsoleContext } from "../lib/console-context";
@@ -90,31 +91,6 @@ import {
 } from "../lib/privacy";
 import { useQuery } from "../lib/query";
 
-export interface EdgePool {
-  id: number;
-  name: string;
-  revision: number;
-  position: number;
-  top_k: number;
-  explore_ratio_pct: number;
-  min_users: number;
-  min_goodput_bps: number;
-  auto_promote: boolean;
-  auto_quarantine: boolean;
-  auto_adopt_probed?: boolean;
-  policy: EdgePoolPolicy;
-  candidate_count: number;
-  active_count: number;
-  counts?: Partial<Record<EdgeCandidateState, number>>;
-  recommend_retire_count?: number;
-  node_count: number;
-  edge_only_node_count?: number;
-  affected_node_count?: number;
-  object_state?: ObjectState;
-  created_at?: string;
-  updated_at?: string;
-}
-
 export interface EdgePoolDeletePreview {
   id: number;
   name: string;
@@ -146,17 +122,6 @@ const edgeModeText: Record<string, string> = {
   edge: "仅 CF 优选",
   "edge+direct": "优选 + 直连",
 };
-
-export function useEdgePools(enabled = true) {
-  return useQuery({
-    queryKey: ["edge-pools"],
-    queryFn: async () => {
-      const res = (await api("/admin/edge-pools")) as { edge_pools?: EdgePool[] | null } | null;
-      return (res?.edge_pools ?? []) as EdgePool[];
-    },
-    enabled,
-  });
-}
 
 function useEdgePoolCandidates(
   poolId: number,

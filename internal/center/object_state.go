@@ -8,6 +8,7 @@ import (
 
 	"github.com/shusfun/weir/internal/store/ent"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 )
 
 func gateObjectState(g *ent.Gate) objectState {
@@ -22,12 +23,12 @@ func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
 	}
 	v.ObservedAt = g.LastSeenAt
 	switch {
-	case g.Status == "revoked":
+	case g.Status == gate.StatusRevoked:
 		v.Status, v.Label, v.Reason, v.Next = "revoked", "已撤销", "设备身份已撤销，不能再获取配置", []string{"delete"}
 	case g.LastSeenAt == nil:
 		v.Next = []string{"connect", "delete"}
 		return v
-	case now.Sub(*g.LastSeenAt) >= 90*time.Second:
+	case now.Sub(*g.LastSeenAt) >= gateOnlineTTL:
 		v.Status, v.Label, v.Reason = "stale", "离线", "超过 90 秒没有收到心跳，当前运行状态未知"
 	case g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision:
 		v.Status, v.Label, v.Reason, v.Next = "failed", "应用失败", "最新配置应用失败，请查看回执原因", []string{"details", "retry"}

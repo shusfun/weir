@@ -6,7 +6,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronDown, X } from "lucide-react";
 import { useLiveRefetch, useQuery } from "../lib/query";
-import { Badge, Button, Card, CardContent, CopyButton, CopyField, InsetGroup, InsetRow, InsetRows, Meter, Notice, PageHeader, Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger, Readout, SearchInput, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, useToast } from "@weir/ui";
+import { Badge, Button, Card, CardContent, CopyButton, InsetGroup, InsetRow, InsetRows, Meter, Notice, PageHeader, Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger, Readout, SearchInput, SectionHeader, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonCards, useToast } from "@weir/ui";
 import { pullStatusMeta, subscriptionTargetLabel } from "../lib/distribution-view";
 import { api } from "../api";
 import { client } from "../lib/client";
@@ -14,6 +14,7 @@ import { ClientDownload } from "../components/client-download";
 import { ClientIcon } from "../components/client-icon";
 import { State } from "../components/feedback";
 import { LinkPanel, linkVisible, stateText, useLinks, type NodeOption } from "../components/link-panel";
+import { SubscriptionOverrideBanner, SubscriptionSnapshotsCard } from "../components/subscription-snapshots";
 import { bytes, date } from "../lib/models";
 import { formatDisplayIP, maskURLHost, usePrivacy } from "../lib/privacy";
 import type { AdminUserLinksGroup, AdminUserSummary, LinkStats, SubscriptionExpiryStatus, TrafficState, Withheld } from "../lib/core";
@@ -466,6 +467,7 @@ function MyLinks({
   const expiryTone = s.expiry_status === "expired" ? "bad" : s.expiry_status === "expiring" ? "warn" : undefined;
   return (
     <>
+      <SubscriptionOverrideBanner admin={false} />
       {!admin && import.meta.env.DEV && DevRelationDemoBar && (
         <Suspense fallback={null}>
           <DevRelationDemoBar scenario={demoScenario} onChange={onDemoChange} compact />
@@ -512,7 +514,7 @@ function MyLinks({
       )}
       {nodes.data.length === 0 && <State empty="暂无可用节点" detail={admin ? "到「VPS 与节点」建好节点后，会自动进入你的订阅。" : "请联系管理员分配节点。"} />}
       <LinkPanel base="/me" planEnds={s.expires_at} stats={stats} variant="tickets" query={query} attention={attention} nodeFilter={nodeFilter} title="可用链接" description="每条链接凭据独立、共用同一份额度（最多 10 条）" />
-      <GroupsCard />
+      <SubscriptionSnapshotsCard admin={false} />
       {!admin && <RedeemCard />}
       <ClientsCard />
     </>
@@ -577,40 +579,6 @@ function AdminLinks({
         );
       })}
     </div>
-  );
-}
-
-interface Group {
-  id: number;
-  name: string;
-  url: string;
-  expires_at?: string | null;
-  last_used_at?: string | null;
-}
-
-// GroupsCard：管理员分配给本人的订阅组（外部机场节点，不占用本人额度）；没有分配时不显示。
-function GroupsCard() {
-  const { masked } = usePrivacy();
-  const q = useQuery({ queryKey: ["me-groups"], queryFn: async () => (await api("/me/groups")).items as Group[] });
-  if (q.isPending || (q.data && q.data.length === 0)) return null;
-  return (
-    <InsetGroup title="订阅组" description="管理员分配给你的订阅组，地址各自独立，可直接导入客户端。">
-      {q.error ? (
-        <State error={q.error} onRetry={() => q.refetch()} />
-      ) : (
-        <InsetRows>
-          {q.data!.map((g) => (
-            <InsetRow key={g.id} className="stack">
-              <strong className="flex flex-wrap items-baseline gap-x-[var(--weir-space-2)] gap-y-[var(--weir-gap-5)]">
-                <span>{g.name}</span>
-                {g.expires_at ? <small className="font-normal tabular-nums text-[var(--weir-ink-3)]">到期 {date(g.expires_at)}</small> : null}
-              </strong>
-              <CopyField label={g.name + " 订阅地址"} value={g.url} displayValue={maskURLHost(g.url, masked)} />
-            </InsetRow>
-          ))}
-        </InsetRows>
-      )}
-    </InsetGroup>
   );
 }
 

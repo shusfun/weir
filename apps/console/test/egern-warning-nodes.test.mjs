@@ -119,10 +119,14 @@ test("groupCompatibilityWarnings 缺失节点名映射时不泄露原始 node:id
 });
 
 test("proxy.tsx / subscription-profiles.tsx / sub-page.tsx 均接入 groupCompatibilityWarnings", () => {
-  const proxySrc = fs.readFileSync(path.join(consoleRoot, "src/pages/proxy.tsx"), "utf8");
+  const proxySrc = fs.readFileSync(path.join(consoleRoot, "src/components/proxy-preview.tsx"), "utf8");
   assert.match(proxySrc, /buildNodeRefNameMap\(view\.lines,\s*view\.ranking\)/);
   assert.match(proxySrc, /groupCompatibilityWarnings\(/);
-  assert.equal(proxySrc.includes("gate_name"), false, "proxy.tsx 预览告警不得读取 gate_name");
+  const previewStart = proxySrc.indexOf("function SubscriptionPreview(");
+  const previewEnd = proxySrc.indexOf("function UserPick(", previewStart);
+  assert.ok(previewStart >= 0 && previewEnd > previewStart, "未定位到 SubscriptionPreview 函数体");
+  const previewBody = proxySrc.slice(previewStart, previewEnd);
+  assert.equal(previewBody.includes("gate_name"), false, "proxy.tsx SubscriptionPreview 预览告警不得读取 gate_name");
 
   const profileSrc = fs.readFileSync(path.join(consoleRoot, "src/components/subscription-profiles.tsx"), "utf8");
   assert.match(profileSrc, /groupCompatibilityWarnings\(/);

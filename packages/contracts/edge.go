@@ -12,7 +12,7 @@ import (
 	"golang.org/x/net/idna"
 	"golang.org/x/text/width"
 
-	"github.com/shusfun/weir/internal/publicnet"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 // EdgeCandidateState 表示 CF 优选候选地址在候选池中的生命周期状态。

@@ -111,8 +111,13 @@ func (s *Server) defenseRoutes(admin *gin.RouterGroup) {
 
 func (s *Server) saveEvent(ctx context.Context, e *SecurityEvent) error {
 	var data map[string]any
-	b, _ := json.Marshal(e)
-	_ = json.Unmarshal(b, &data)
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, &data); err != nil {
+		return err
+	}
 	key := strconv.Itoa(e.ID)
 	n, err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(eventKind), resource.KeyEQ(key)).SetData(data).Save(ctx)
 	if err == nil && n == 0 {
@@ -123,7 +128,10 @@ func (s *Server) saveEvent(ctx context.Context, e *SecurityEvent) error {
 
 func eventFrom(r *ent.Resource) (*SecurityEvent, error) {
 	var e SecurityEvent
-	b, _ := json.Marshal(r.Data)
+	b, err := json.Marshal(r.Data)
+	if err != nil {
+		return nil, err
+	}
 	return &e, json.Unmarshal(b, &e)
 }
 
@@ -398,7 +406,11 @@ func (s *Server) blockSource(c *gin.Context, e *SecurityEvent, minutes int, reas
 		return "", errors.New("这是你当前的来源地址，不能封禁")
 	}
 	until := time.Now().UTC().Add(time.Duration(minutes) * time.Minute)
-	b, _ := json.Marshal(blockEntry{IP: normSource, Until: until, EventID: e.ID, Reason: reason, By: c.GetInt("user_id")})
+	b, err := json.Marshal(blockEntry{IP: normSource, Until: until, EventID: e.ID, Reason: reason, By: c.GetInt("user_id")})
+	if err != nil {
+		slog.WarnContext(ctx, "encode defense block entry failed", "err", sanitizeReasonError(err))
+		return "", wrapErrCause("封禁编码失败", err)
+	}
 	key := blockPrefix + digest(normSource)
 	if err := s.Store.KV.Set(ctx, key, string(b), time.Duration(minutes)*time.Minute); err != nil {
 		return "", errors.New("封禁暂时不可用")
@@ -429,21 +441,13 @@ func (s *Server) sourceBlocked(r *http.Request) (bool, error) {
 	return s.automaticBlocked(r)
 }
 
-// clientIP 与 gin 的 ClientIP 一致：只信任本机回环反代转发的地址，X-Forwarded-For 从右向左跳过回环代理。
+// clientIP 与 gin 的 ClientIP 一致：只信任本机回环反代转发的地址，X-Forwarded-For 从右向左跳过回环代理；非法头回退直连地址。
 func clientIP(r *http.Request) string {
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if fromLocalProxy(r) {
-		if v := lastUntrustedForwarded(r.Header.Get("X-Forwarded-For")); v != "" {
-			return v
-		}
-		if v := normalizeIP(r.Header.Get("X-Real-IP")); v != "" {
-			return v
-		}
+	addr := forwardedPeerAddr(r, true)
+	if addr.IsValid() {
+		return addr.String()
 	}
-	if norm := normalizeIP(host); norm != "" {
-		return norm
-	}
-	return host
+	return ""
 }
 
 func (s *Server) listBlocks(c *gin.Context) {
@@ -457,9 +461,14 @@ func (s *Server) listBlocks(c *gin.Context) {
 	for _, k := range keys {
 		raw, ok, _ := s.Store.KV.Get(ctx, k)
 		var b blockEntry
-		if ok && json.Unmarshal([]byte(raw), &b) == nil {
-			out = append(out, gin.H{"key": strings.TrimPrefix(k, blockPrefix), "ip": b.IP, "until": b.Until, "event_id": b.EventID, "reason": b.Reason})
+		if !ok {
+			continue
 		}
+		if err := json.Unmarshal([]byte(raw), &b); err != nil { // json-err-tolerated: skip corrupt defense block entry while listing valid ones
+			slog.WarnContext(ctx, "decode defense block entry failed", "err", sanitizeReasonError(err))
+			continue
+		}
+		out = append(out, gin.H{"key": strings.TrimPrefix(k, blockPrefix), "ip": b.IP, "until": b.Until, "event_id": b.EventID, "reason": b.Reason})
 	}
 	c.JSON(200, gin.H{"blocks": out})
 }
@@ -485,15 +494,6 @@ type layaSettings struct {
 	Model         string `json:"model"`
 	Key           string `json:"key"`
 	WarmupSeconds int    `json:"warmup_seconds,omitempty"`
-}
-
-func (s *Server) loadLaya(ctx context.Context) layaSettings {
-	out := layaSettings{Mode: "center", URL: "http://127.0.0.1:11435", Model: laya.DefaultModel}
-	if row, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ("laya")).Only(ctx); err == nil {
-		b, _ := json.Marshal(row.Value)
-		_ = json.Unmarshal(b, &out)
-	}
-	return out
 }
 
 // layaConfig 返回解密后的可用配置。
@@ -595,8 +595,15 @@ func (s *Server) putLaya(c *gin.Context) {
 		return
 	}
 	var value map[string]any
-	b, _ := json.Marshal(l)
-	_ = json.Unmarshal(b, &value)
+	b, err := json.Marshal(l)
+	if err != nil {
+		failInternal(c, 500, "invalid_laya_settings", err)
+		return
+	}
+	if err := json.Unmarshal(b, &value); err != nil {
+		failInternal(c, 500, "invalid_laya_settings", err)
+		return
+	}
 	if err := s.Store.Lock.Do(ctx, "laya-settings", func(ctx context.Context) error {
 		_, current, err := s.readLayaSettings(ctx)
 		if err != nil {

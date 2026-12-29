@@ -495,7 +495,14 @@ func (s *Server) notices(ctx context.Context) []Notice {
 	if alertErr != nil {
 		out = append(out, Notice{ID: "alerts-unavailable", Level: "warn", Title: "运维提醒状态未知", Detail: "暂时无法读取提醒状态。"})
 	}
-	d := s.drivers(ctx)
+	d, driverErr := s.drivers(ctx)
+	if driverErr != nil {
+		s.tasks.note("driver-read", driverErr)
+		slog.WarnContext(ctx, "read drivers for notices failed", "err", sanitizeReasonError(driverErr))
+		out = append(out, Notice{ID: "drivers-unavailable", Level: "warn", Title: "内核驱动状态未知", Detail: "无法读取已保存的内核驱动。"})
+	} else {
+		s.tasks.note("driver-read", nil)
+	}
 	arches := s.kernelArches(ctx, "")
 	defaults := s.kernelDefaults(ctx)
 	for _, kernel := range kernels.Names {
@@ -543,14 +550,14 @@ func (s *Server) notices(ctx context.Context) []Notice {
 			rec, err := s.readRecommendation(kernel)
 			if err == nil && rec.Version != "" {
 				if cmp, cmpErr := kernels.CompareVersionsStrict(rec.Version, cur); cmpErr != nil {
-					slog.WarnContext(ctx, "skipping kernel update notice with invalid version", "kernel", kernel, "recommended", rec.Version, "current", cur, "err", cmpErr)
+					slog.WarnContext(ctx, "skipping kernel update notice with invalid version", "kernel", kernel, "recommended", rec.Version, "current", cur, "err", sanitizeReasonError(cmpErr))
 				} else if cmp > 0 {
 					out = append(out, Notice{ID: "kernel-update:" + kernel + ":" + rec.Version, Level: "info", Title: fmt.Sprintf("%s 建议更新到 %s", kernelTitle(kernel), rec.Version),
 						Detail: "当前默认 " + cur + "。" + rec.Reason + "。", Action: &NoticeAction{Kind: "open", Label: "去内核页", To: "/kernels"}})
 				}
 			}
 		}
-		if kernel == "mihomo" {
+		if kernel == "mihomo" || driverErr != nil {
 			continue
 		}
 		for _, v := range versions {
@@ -793,24 +800,35 @@ func (s *Server) recommended(ctx context.Context, kernel string) (Recommendation
 	key := "kernel-recommend:" + kernel
 	if raw, ok, _ := s.Store.KV.Get(ctx, key); ok {
 		var r Recommendation
-		if json.Unmarshal([]byte(raw), &r) == nil {
+		if err := json.Unmarshal([]byte(raw), &r); err != nil { // json-err-tolerated: treat corrupt kernel recommendation cache as cache miss
+			slog.WarnContext(ctx, "decode cached kernel recommendation failed", "kernel", kernel, "err", sanitizeReasonError(err))
+		} else {
 			return r, nil
 		}
 	}
 	if raw, ok, _ := s.Store.KV.Get(ctx, key+":error"); ok {
 		var cached recommendedErrorCache
-		if json.Unmarshal([]byte(raw), &cached) == nil && cached.Message != "" {
+		if err := json.Unmarshal([]byte(raw), &cached); err != nil { // json-err-tolerated: treat corrupt kernel recommendation error cache as cache miss
+			slog.WarnContext(ctx, "decode cached kernel recommendation error failed", "kernel", kernel, "err", sanitizeReasonError(err))
+		} else if cached.Message != "" {
 			return Recommendation{}, cachedReleaseError{message: cached.Message, code: cached.Code, retryable: cached.Retryable}
 		}
 	}
 	list, err := s.fetcher().Releases(ctx, kernel)
 	if err != nil {
 		code, retryable := classifyReleaseErr(err)
-		entry, _ := json.Marshal(recommendedErrorCache{Message: redact(err.Error()), Code: code, Retryable: retryable})
-		_ = s.Store.KV.Set(ctx, key+":error", string(entry), recommendErrTTL(code, retryable))
+		entry, marshalErr := json.Marshal(recommendedErrorCache{Message: redact(err.Error()), Code: code, Retryable: retryable})
+		if marshalErr != nil { // json-err-tolerated: best-effort recommendation error cache write; original error is still returned
+			slog.WarnContext(ctx, "encode kernel recommendation error cache failed", "kernel", kernel, "err", sanitizeReasonError(marshalErr))
+		} else {
+			_ = s.Store.KV.Set(ctx, key+":error", string(entry), recommendErrTTL(code, retryable))
+		}
 		return Recommendation{}, err
 	}
-	d := s.drivers(ctx)
+	d, err := s.drivers(ctx)
+	if err != nil {
+		return Recommendation{}, err
+	}
 	arches := s.kernelArches(ctx, kernel)
 	var rec Recommendation
 	if len(list) > 0 {
@@ -830,7 +848,14 @@ func (s *Server) recommended(ctx context.Context, kernel string) (Recommendation
 		}
 		if kernel != "mihomo" {
 			drv, full, err := d.Select(kernel, r.Version)
-			if err != nil || !sampleRenders(drv, full) || s.incompatible(ctx, drv, kernel, r.Version) != "" {
+			if err != nil || !sampleRenders(drv, full) {
+				continue
+			}
+			why, incErr := s.incompatible(ctx, drv, kernel, r.Version)
+			if incErr != nil {
+				return Recommendation{}, incErr
+			}
+			if why != "" {
 				continue
 			}
 		}
@@ -855,35 +880,6 @@ func (s *Server) recommended(ctx context.Context, kernel string) (Recommendation
 		_ = s.Store.KV.Set(ctx, key, string(b), recommendationInterval)
 	}
 	return rec, nil
-}
-
-// incompatible 检查与另一个内核正在用的版本是否有驱动声明的不兼容。
-func (s *Server) incompatible(ctx context.Context, drv kernelconf.Driver, kernel, version string) string {
-	d := s.drivers(ctx)
-	other := "sing-box"
-	if kernel == "sing-box" {
-		other = "xray"
-	}
-	ov := s.explicitDefault(ctx, other)
-	if ov == "" {
-		ov = s.newestAnyArch(ctx, other)
-	}
-	if ov == "" {
-		return ""
-	}
-	for _, p := range []string{"vless", "vmess", "trojan"} {
-		if why := drv.Incompatible(other, ov, p, "reality"); why != "" {
-			return why
-		}
-	}
-	if od, _, err := d.Select(other, ov); err == nil {
-		for _, p := range []string{"vless", "vmess", "trojan"} {
-			if why := od.Incompatible(kernel, version, p, "reality"); why != "" {
-				return why
-			}
-		}
-	}
-	return ""
 }
 
 // sampleRenders：驱动的每个方案都能生成样例配置（不调用内核程序）。
@@ -926,7 +922,7 @@ func (s *Server) recommendedHandler(c *gin.Context) {
 	update := false
 	if base != "" && rec.Version != "" {
 		if cmp, cmpErr := kernels.CompareVersionsStrict(rec.Version, base); cmpErr != nil {
-			slog.WarnContext(ctx, "invalid version comparing kernel recommendation", "kernel", kernel, "recommended", rec.Version, "current", base, "err", cmpErr)
+			slog.WarnContext(ctx, "invalid version comparing kernel recommendation", "kernel", kernel, "recommended", rec.Version, "current", base, "err", sanitizeReasonError(cmpErr))
 		} else {
 			update = cmp > 0
 		}

@@ -6,21 +6,8 @@ import { useQuery } from "../lib/query";
 import { useLiveRefetch } from "../lib/live";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Badge,
-  BouncyGroup,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-  Form,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  ScrollArea,
-  Segmented,
-  TextLink,
+  Badge, BouncyGroup, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle,
+  Form, Popover, PopoverContent, PopoverTrigger, ScrollArea, Segmented, TextLink,
 } from "@weir/ui";
 import { Bell } from "lucide-react";
 import { api, isConflict, translateErrorCode } from "../api";
@@ -30,6 +17,7 @@ import { dateInput, type AdminNotice, type AdminNoticesResponse } from "../lib/c
 import { date } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { DraftsPending, useDrafts } from "./draft-confirm";
+import { unreadableDraftsText } from "../lib/drafts";
 import { ASSETS_SUMMARY_QUERY_KEY } from "./expiry-fields";
 import { ConflictNotice } from "./feedback";
 
@@ -149,7 +137,10 @@ export function NoticesButton() {
   const openList = openQuery.data?.notices ?? [];
   const list = activeQuery.data?.notices ?? [];
   const draftsQuery = useDrafts();
-  const drafts = draftsQuery.data?.length ?? 0;
+  // 铃铛数字只计入需要确认的草稿，不计入不可读条数（不可读草稿在弹层 DraftsUnreadableNotice 与读屏文案提示）。
+  const drafts = draftsQuery.data?.drafts.length ?? 0;
+  const unreadableDrafts = draftsQuery.data?.unreadableCount ?? 0;
+  const unreadableHint = unreadableDraftsText(unreadableDrafts);
   const attention = useConsoleAttention({
     noticeCount: openQuery.isSuccess ? openList.length : null,
     draftCount: draftsQuery.isSuccess ? drafts : null,
@@ -194,7 +185,10 @@ export function NoticesButton() {
               variant="ghost"
               size="icon-sm"
               className="relative"
-              aria-label={count ? `通知：${count} 条待处理` : "通知：没有待处理"}
+              aria-label={
+                (count ? `通知：${count} 条待处理` : "通知：没有待处理") +
+                (unreadableHint ? `（${unreadableHint}）` : "")
+              }
             />
           }
         >
@@ -228,7 +222,7 @@ export function NoticesButton() {
           {activeQuery.error ? (
             <p className="m-0 p-3 text-body text-[var(--weir-bad-ink)]">通知读取失败，稍后重试。</p>
           ) : list.length === 0 ? (
-            drafts > 0 && scope === "open" ? null : (
+            (drafts > 0 || unreadableDrafts > 0) && scope === "open" ? null : (
               <p className="m-0 p-3 text-body text-[var(--weir-ink-3)]">
                 {activeQuery.isPending ? "正在读取…" : scope === "all" ? "没有通知记录。" : "没有待处理的问题。"}
               </p>
@@ -266,11 +260,11 @@ export function NoticesButton() {
                       ),
                       action: n.action ? (
                         !isRenew ? (
-                          <Button size="xs" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
+                          <Button size="xs" variant="outline" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
                             {n.action.label}
                           </Button>
                         ) : canQuickRenew ? (
-                          <Button size="xs" disabled={isBusy()} onClick={() => void act(n)}>
+                          <Button size="xs" variant="outline" disabled={isBusy()} onClick={() => void act(n)}>
                             我已续费
                           </Button>
                         ) : (
@@ -310,12 +304,12 @@ export function NoticesButton() {
                         )}
                         <div className="flex flex-wrap gap-2">
                           {n.action && !isRenew && (
-                            <Button size="xs" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
+                            <Button size="xs" variant="outline" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
                               {n.action.label}
                             </Button>
                           )}
                           {isRenew && canQuickRenew && (
-                            <Button size="xs" disabled={isBusy()} onClick={() => void act(n)}>
+                            <Button size="xs" variant="outline" disabled={isBusy()} onClick={() => void act(n)}>
                               我已续费
                             </Button>
                           )}

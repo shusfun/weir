@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -23,7 +22,7 @@ type observationPointKey struct{}
 
 // Weir 给 dsh 的 MCP 工具（Streamable HTTP，JSON 响应）：只监听本机回环的随机端口，不经过反代；
 // 令牌每次中心启动重新生成，只能读取脱敏后的状态、提交草稿，不能确认或执行任何改动。
-// dsh_mcp 作为 MCP 与后台观察唯一 Origin 判定点：webToken / analystToken / observationToken 及 grant 统一映射五态 DraftOrigin。
+// dsh_mcp 作为 MCP 与后台观察唯一 Origin 判定点：webToken / analystToken / observationToken 及 grant 统一映射六态 DraftOrigin。
 
 type mcpServer struct {
 	addr             string
@@ -62,7 +61,9 @@ func (s *Server) closeMCP(ctx context.Context) {
 		return
 	}
 	if m.server != nil {
-		_ = m.server.Shutdown(ctx)
+		if err := m.server.Shutdown(ctx); err != nil {
+			slog.WarnContext(ctx, "mcp server shutdown incomplete", "err", sanitizeReasonError(err))
+		}
 	}
 	if m.listener != nil {
 		_ = m.listener.Close()
@@ -168,7 +169,7 @@ func mcpToolsFor(origin DraftOrigin) []mcpTool {
 	}
 	tools = append(tools,
 		mcpTool{"list_actions", "列出可以提交草稿的能力：名称、用途、风险、参数说明（中文名、单位、可选值、引用类型）。拼草稿前先读。", obj(map[string]any{})},
-		mcpTool{"submit_draft", "提交草稿。Weir 用手动操作的同一套校验试运行：不通过会返回原因（可以修改后重新提交）；通过后弹出 Weir 的确认窗，你无法确认。唯一例外是绑定安全事件的后台任务：宿主可能在开启的护栏范围内执行单项临时收紧，并明确返回 auto_applied。其他操作及自身规则修改始终需管理员确认。" +
+		mcpTool{"submit_draft", "提交草稿。Weir 用手动操作的同一套校验试运行：不通过会返回原因（可以修改后重新提交）；通过后弹出 Weir 的确认窗，你无法确认。例外只有两种受护栏限制的后台任务：绑定安全事件的临时收紧（返回 auto_applied），以及自优化任务（auto_optimize）在开启自动模式且通过 Laya 复判、白名单与撤销检查后可能自动执行，复测未改善自动回退。其他操作及自身规则修改始终需管理员确认。" +
 			fmt.Sprintf("一份草稿可以有 1 到 %d 步，把多项能力拼成一件事（如建节点 → 建用户分配这个节点 → 建链接）：新建对象的步骤用 as 起名，后面的步骤用 \"$名字\" 引用；任一步失败，能撤回的全部撤回。一件事只提交一份草稿，不要拆成几份让管理员按顺序点。", maxDraftSteps) +
 			"标了机密（secret）的参数不要填，留空提交，由管理员在确认窗里直接填。可提交的能力：" + strings.Join(actions, "、"),
 			obj(map[string]any{
@@ -205,18 +206,29 @@ func (s *Server) observationPointByTrace(ctx context.Context, traceID string) st
 
 func (s *Server) resolveMCPOrigin(r *http.Request, m *mcpServer) (DraftOrigin, bool) {
 	ctx := r.Context()
-	if grant, ok := ctx.Value(securityRunKey{}).(securityRunGrant); ok && grant.Until.After(time.Now()) {
-		if !grant.Observation {
+	now := time.Now()
+	secGrant, secOK := ctx.Value(securityRunKey{}).(securityRunGrant)
+	secValid := secOK && secGrant.Until.After(now)
+	optGrant, optOK := ctx.Value(optimizeRunKey{}).(autoOptimizeGrant)
+	optValid := optOK && optGrant.Until.After(now)
+	if optValid {
+		if secValid {
+			return "", false
+		}
+		return DraftOriginAutoOptimize, true
+	}
+	if secValid {
+		if !secGrant.Observation {
 			return DraftOriginSecurityEvent, true
 		}
-		point := strings.TrimSpace(grant.Point)
+		point := strings.TrimSpace(secGrant.Point)
 		if point == "" {
 			if p, ok := ctx.Value(observationPointKey{}).(string); ok {
 				point = strings.TrimSpace(p)
 			}
 		}
 		if point == "" {
-			point = s.observationPointByTrace(ctx, grant.TraceID)
+			point = s.observationPointByTrace(ctx, secGrant.TraceID)
 		}
 		if point == "edge.bucket" {
 			return DraftOriginLayaRemediation, true
@@ -249,6 +261,21 @@ func (s *Server) resolveMCPOrigin(r *http.Request, m *mcpServer) (DraftOrigin, b
 
 const mcpInstructions = "这些工具连接 Weir 中心。节点参数里的机密值已替换为 <redacted>，不要尝试修改它们。所有草稿都要经过系统实测与管理员确认，你无法直接改动任何配置。"
 
+func autoOptimizeSubmitDraftReply(ctx context.Context, draftID string, titles []string, mode string) string {
+	joined := strings.Join(titles, "；")
+	switch mode {
+	case autoOptimizeModeShadow:
+		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前为影子模式，仅记录不执行；草稿保留供管理员参考或确认。", draftID, joined)
+	case autoOptimizeModeAuto:
+		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前为自动执行模式，任务结束后将按护栏判定：通过 Laya 复判、白名单与撤销检查后由自优化执行、可撤销；未通过或复测未改善会自动回退或转人工。", draftID, joined)
+	case autoOptimizeModeOff:
+		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前自优化模式已关闭，已弹窗请管理员确认；在管理员确认前不会生效。", draftID, joined)
+	default:
+		slog.WarnContext(ctx, "unknown auto-optimize mode in mcp submit_draft reply", "draft_id", draftID, "mode", mode)
+		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。自优化模式未知（%s），已弹窗请管理员确认；在管理员确认前不会生效。", draftID, joined, sanitizeReasonText(mode))
+	}
+}
+
 func (s *Server) mcpHandler(m *mcpServer) http.Handler {
 	handler := dsh.MCPHandler(dsh.MCPConfig{
 		Name: "weir", Version: "1", Instructions: mcpInstructions,
@@ -280,70 +307,29 @@ func (s *Server) mcpHandler(m *mcpServer) http.Handler {
 		},
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		trace := newHTTPTrace(r.Header.Get("traceparent"))
-		grant, grantOK := s.securityRunForToken(r.Context(), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if grantOK {
-			trace.ID = grant.TraceID
+		reqCtx, leaveBG, ok := s.enterBG(r.Context(), "mcp.request")
+		if !ok {
+			http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
+			return
 		}
+		defer leaveBG()
+		trace := newHTTPTrace(r.Header.Get("traceparent"))
+		// auto_optimize 接线
+		grantCtx, grantTrace, grantOK, conflict := s.resolveRunGrant(reqCtx, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if conflict {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if grantOK {
+			trace.ID = grantTrace
+		}
+		// auto_optimize 接线
 		w.Header().Set("X-Request-Id", requestID())
 		w.Header().Set("X-Trace-Id", trace.ID)
 		w.Header().Set("traceparent", trace.parent())
-		ctx := context.WithValue(withTrace(r.Context(), trace.ID), httpTraceKey{}, trace)
-		if grantOK {
-			ctx = context.WithValue(ctx, securityRunKey{}, grant)
-			if grant.Automatic {
-				ctx = context.WithValue(ctx, automaticDraftKey{}, true)
-			}
-		}
+		ctx := context.WithValue(withTrace(grantCtx, trace.ID), httpTraceKey{}, trace)
 		handler.ServeHTTP(w, r.WithContext(ctx))
 	})
-}
-
-func jsonText(v any) string {
-	b, _ := json.MarshalIndent(v, "", "  ")
-	return string(b)
-}
-
-// argShape 是写进日志的参数概况：只记每个参数的类型（编号传成字符串这类问题一眼能看出来），
-// 草稿只记各步的能力名；不记参数值，避免把邮箱、名称或模型误填的机密写进日志。
-func argShape(raw json.RawMessage) string {
-	var args map[string]any
-	if json.Unmarshal(raw, &args) != nil {
-		return "(不是 JSON 对象)"
-	}
-	keys := make([]string, 0, len(args))
-	for k := range args {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		switch v := args[k].(type) {
-		case []any:
-			if k == "steps" {
-				var actions []string
-				for _, st := range v {
-					m, _ := st.(map[string]any)
-					a, _ := m["action"].(string)
-					actions = append(actions, a)
-				}
-				parts = append(parts, "steps:["+strings.Join(actions, ",")+"]")
-				continue
-			}
-			parts = append(parts, k+":array")
-		case float64:
-			parts = append(parts, k+":number")
-		case string:
-			parts = append(parts, k+":string")
-		case bool:
-			parts = append(parts, k+":bool")
-		case nil:
-			parts = append(parts, k+":null")
-		default:
-			parts = append(parts, k+":object")
-		}
-	}
-	return strings.Join(parts, " ")
 }
 
 type traceKey struct{}
@@ -377,7 +363,17 @@ func taskTrace(ctx context.Context) string {
 
 // callTool 执行一个工具，返回给模型的文本与是否出错。
 func (s *Server) callTool(ctx context.Context, origin DraftOrigin, name string, raw json.RawMessage) (string, bool) {
+	toolCtx, leaveBG, ok := s.enterBG(ctx, "mcp.tool:"+name)
+	if !ok {
+		return "中心正在关闭", true
+	}
+	defer leaveBG()
+	ctx = toolCtx
 	s.state.RLock()
+	if s.storeClosed {
+		s.state.RUnlock()
+		return errStoreClosed.Error(), true
+	}
 	if s.Store == nil {
 		brand := s.brandName(ctx)
 		s.state.RUnlock()
@@ -389,10 +385,13 @@ func (s *Server) callTool(ctx context.Context, origin DraftOrigin, name string, 
 		return errInvalidDraftOrigin.Error(), true
 	}
 	args := map[string]any{}
-	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
-		return "参数不是有效的 JSON 对象", true
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil { // json-err-tolerated: returns user-facing MCP tool error response instead of proceeding
+			slog.WarnContext(ctx, "decode mcp tool args failed", "tool", name, "err", sanitizeReasonError(err))
+			return "参数不是有效的 JSON 对象", true
+		}
 	}
-	if c, ok := findCap(policy.CapScope, name); ok && c.Kind == "read" {
+	if c, ok := s.findCap(policy.CapScope, name); ok && c.Kind == "read" {
 		if keys := pendingRefs(c.Params, args); len(keys) > 0 {
 			return fmt.Sprintf("参数 %s 要填编号（数字，如 1）；\"$名字\" 只能在 submit_draft 里引用前面步骤新建的对象", strings.Join(keys, "、")), true
 		}
@@ -438,7 +437,8 @@ func (s *Server) callTool(ctx context.Context, origin DraftOrigin, name string, 
 				Args   map[string]any `json:"args"`
 			} `json:"steps"`
 		}
-		if json.Unmarshal(raw, &req) != nil {
+		if err := json.Unmarshal(raw, &req); err != nil { // json-err-tolerated: returns user-facing MCP tool error response instead of proceeding
+			slog.WarnContext(ctx, "decode mcp submit_draft args failed", "err", sanitizeReasonError(err))
 			return "参数格式不对：需要 explain 与 steps", true
 		}
 		// 只取模型能给的三个字段；标题、字段、预演、实测结果一律由 Weir 重新生成。
@@ -460,9 +460,16 @@ func (s *Server) callTool(ctx context.Context, origin DraftOrigin, name string, 
 		if d.Status == "auto_receipt" {
 			return fmt.Sprintf("该任务已有安全处置记录 %s，本次没有新增或重新生效任何修改。当前是否生效以观测面板为准；撤销、到期或总开关变化不会被重复提交恢复。", d.ID), false
 		}
+		if d.Origin == DraftOriginAutoOptimize {
+			cfg, cfgErr := s.autoOptimizeSettings(ctx)
+			if cfgErr != nil {
+				return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前读取自优化模式失败，是否自动执行将在后台判定，如需人工处理会等待管理员确认。", d.ID, strings.Join(titles, "；")), false
+			}
+			return autoOptimizeSubmitDraftReply(ctx, d.ID, titles, cfg.Mode), false
+		}
 		return fmt.Sprintf("试运行通过，已弹窗请管理员确认（草稿编号 %s，只用于 withdraw_draft；对管理员用标题称呼它，不要报编号）：%s。在管理员确认前不会生效；结果下一轮从 get_console_context 的 drafts 读取。", d.ID, strings.Join(titles, "；")), false
 	}
-	c, ok := findCap(policy.CapScope, name)
+	c, ok := s.findCap(policy.CapScope, name)
 	if !ok || c.Kind != "read" && c.Kind != "proposal" {
 		return "未知工具 " + name, true
 	}
@@ -491,8 +498,13 @@ func (s *Server) callTool(ctx context.Context, origin DraftOrigin, name string, 
 		if err != nil {
 			result = "failed"
 		}
-		target, _ := json.Marshal(args)
-		_, _ = s.Store.Ent.Audit.Create().SetAction("dsh.probe").SetTarget(name + " " + string(target)).SetResult(result).Save(ctx)
+		targetBytes, marshalErr := json.Marshal(args)
+		target := string(targetBytes)
+		if marshalErr != nil {
+			slog.WarnContext(ctx, "encode dsh probe audit target failed", "tool", name, "err", sanitizeReasonError(marshalErr))
+			target = "<args_encode_failed>"
+		}
+		_, _ = s.Store.Ent.Audit.Create().SetAction("dsh.probe").SetTarget(name + " " + target).SetResult(result).Save(ctx)
 	}
 	if err != nil {
 		return err.Error(), true

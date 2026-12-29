@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shusfun/weir/internal/publicnet"
 	"github.com/shusfun/weir/packages/contracts"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 var probeHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}))+$`)
@@ -294,8 +295,8 @@ func dohResolve(ctx context.Context, host string) ([]string, error) {
 				Type int    `json:"type"`
 			} `json:"Answer"`
 		}
-		if json.Unmarshal(body, &doc) != nil {
-			last = errors.New("doh_unavailable")
+		if err := json.Unmarshal(body, &doc); err != nil {
+			last = fmt.Errorf("doh_unavailable: %w", err)
 			continue
 		}
 		var ips []string

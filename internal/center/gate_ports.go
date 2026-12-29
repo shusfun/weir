@@ -307,7 +307,11 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 			return err
 		}
 		if p.Probe {
-			if err = db.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+			pData, encErr := toMap(p)
+			if encErr != nil {
+				return encErr
+			}
+			if err = db.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx); err != nil {
 				return err
 			}
 			return db.Gate.UpdateOneID(g.ID).AddConfigRevision(1).Exec(ctx)
@@ -318,7 +322,11 @@ func (s *Server) resolvePortConflictDB(ctx context.Context, db *ent.Client, g *e
 			p.Entries[i].ReceiverRevision = g.ConfigRevision + 1
 			entryGates[p.Entries[i].EntryID] = true
 		}
-		if err = db.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+		pData, encErr := toMap(p)
+		if encErr != nil {
+			return encErr
+		}
+		if err = db.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx); err != nil {
 			return err
 		}
 		for entryID := range entryGates {

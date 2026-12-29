@@ -3,6 +3,8 @@ package center
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"net/url"
@@ -14,7 +16,9 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/edgescore"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/user"
+	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -56,6 +60,116 @@ type subscriptionEntry struct {
 	candidate  *ent.EdgeCandidate
 	linkTag    string
 	edgeOrder  int
+	external   bool
+}
+
+func isExternalType(typ string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(typ)), "external:")
+}
+
+func isExternalEntry(e Entry) bool {
+	return isExternalType(e.Type) || subout.IsAirportRef(e.Ref)
+}
+
+func isExternalSubscriptionEntry(e subscriptionEntry) bool {
+	return e.external || isExternalEntry(e.Entry)
+}
+
+func externalProtocolLabel(proto string) string {
+	p := strings.ToLower(strings.TrimSpace(proto))
+	if label := protocolLabels[p]; label != "" {
+		return label
+	}
+	var b strings.Builder
+	for _, r := range p {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "节点"
+	}
+	return strings.ToUpper(b.String())
+}
+
+func memberExternalEntryName(proto string) string {
+	return "机场 · " + externalProtocolLabel(proto)
+}
+
+func decodeBase64Flexible(s string) ([]byte, error) {
+	cleaned := strings.TrimSpace(s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(cleaned); err == nil {
+			return b, nil
+		}
+		if b, err := enc.DecodeString(strings.TrimRight(cleaned, "=")); err == nil {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("invalid base64 payload")
+}
+
+// rewriteExternalLinkName 仅替换显示名并剔除查询参数里的备注字段，保持连接身份不变。
+func rewriteExternalLinkName(raw, name string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	low := strings.ToLower(trimmed)
+	switch {
+	case strings.HasPrefix(low, "vmess://"):
+		payload, err := decodeBase64Flexible(trimmed[len("vmess://"):])
+		if err != nil {
+			return "", fmt.Errorf("解码 vmess 节点失败: %w", err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(payload, &obj); err != nil {
+			return "", fmt.Errorf("解析 vmess 节点失败: %w", err)
+		}
+		delete(obj, "remark")
+		delete(obj, "remarks")
+		delete(obj, "name")
+		obj["ps"] = name
+		encoded, err := json.Marshal(obj)
+		if err != nil {
+			return "", err
+		}
+		return "vmess://" + base64.StdEncoding.EncodeToString(encoded), nil
+	case strings.HasPrefix(low, "ssr://"):
+		payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(trimmed[len("ssr://"):], "="))
+		if err != nil {
+			return "", fmt.Errorf("解码 ssr 节点失败: %w", err)
+		}
+		endpoint, query, hasQuery := strings.Cut(string(payload), "/?")
+		var q url.Values
+		if hasQuery {
+			q, err = url.ParseQuery(query)
+			if err != nil {
+				return "", fmt.Errorf("解析 ssr 参数失败: %w", err)
+			}
+		} else {
+			q = url.Values{}
+		}
+		q.Del("group")
+		q.Set("remarks", base64.RawURLEncoding.EncodeToString([]byte(name)))
+		rebuilt := endpoint + "/?" + q.Encode()
+		return "ssr://" + base64.RawURLEncoding.EncodeToString([]byte(rebuilt)), nil
+	default:
+		base, _, _ := strings.Cut(trimmed, "#")
+		if u, err := url.Parse(base); err == nil && u.RawQuery != "" {
+			if q, qErr := url.ParseQuery(u.RawQuery); qErr == nil {
+				changed := false
+				for _, key := range []string{"remarks", "remark", "name", "ps", "desc"} {
+					if q.Has(key) {
+						q.Del(key)
+						changed = true
+					}
+				}
+				if changed {
+					u.RawQuery = q.Encode()
+					base = u.String()
+				}
+			}
+		}
+		return base + "#" + url.PathEscape(name), nil
+	}
 }
 
 func (s *Server) selectSubscriptionEntries(ctx context.Context, u *ent.User, l *ent.Link) ([]subscriptionEntry, error) {
@@ -171,6 +285,11 @@ func selectEdgeCandidatesForSubscription(
 }
 
 func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent.User, l *ent.Link) ([]subscriptionEntry, string, error) {
+	return s.selectSubscriptionEntriesFor(ctx, subCandidate{User: u}, l)
+}
+
+func (s *Server) selectSubscriptionEntriesFor(ctx context.Context, cand subCandidate, l *ent.Link) ([]subscriptionEntry, string, error) {
+	u := cand.User
 	bucketID := s.resolveSubscriptionBucket(l, subscriptionClientIPFromContext(ctx))
 	linkTag := ""
 	if l != nil && l.EdgeLinkTag != nil {
@@ -180,22 +299,57 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 	if err != nil {
 		return nil, "", err
 	}
-	disabled := map[string]bool{}
-	for _, t := range loadPolicy(u).Disabled {
-		disabled[t] = true
+	disabled, ti, err := s.disabledTypesForCandidate(ctx, u, cand)
+	if err != nil {
+		return nil, "", err
 	}
-	ti := s.typeIndex(ctx)
 	authorized, err := s.userNodeIDs(ctx, u)
 	if err != nil {
 		return nil, "", err
+	}
+	if cand.preview && len(cand.newNodeIDs) > 0 {
+		haveDirect := map[int]bool{}
+		for _, c := range creds {
+			if c.ChainID == nil {
+				haveDirect[c.NodeID] = true
+			}
+		}
+		for nid, n := range authorized {
+			if !cand.newNodeIDs[nid] || haveDirect[nid] || !n.Enabled {
+				continue
+			}
+			if n.Protocol == "wireguard" && !u.Unlimited {
+				continue
+			}
+			if !(l.AllNodes || contains(l.NodeIds, nid)) {
+				continue
+			}
+			placeholder, err := previewPlaceholderCredential(l, n)
+			if err != nil {
+				return nil, "", err
+			}
+			creds = append(creds, placeholder)
+		}
 	}
 	viaExit := map[int]bool{}
 	if u.AllowChain {
 		for _, c := range creds {
 			if c.ChainID != nil {
 				ch, err := s.Store.Ent.Chain.Get(ctx, *c.ChainID)
-				if err == nil && ch.Enabled && s.exitPolicy(ctx, ch.ExitID) != "" {
-					viaExit[c.NodeID] = true
+				if err != nil {
+					if !ent.IsNotFound(err) {
+						return nil, "", err
+					}
+					continue
+				}
+				if ch.Enabled {
+					pol, err := s.exitPolicy(ctx, ch.ExitID)
+					if err != nil {
+						return nil, "", err
+					}
+					if pol != "" {
+						viaExit[c.NodeID] = true
+					}
 				}
 			}
 		}
@@ -252,7 +406,13 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			continue
 		}
 		n, err := s.Store.Ent.Node.Get(ctx, c.NodeID)
-		if err != nil || !n.Enabled {
+		if err != nil {
+			if !ent.IsNotFound(err) {
+				return nil, "", err
+			}
+			continue
+		}
+		if !n.Enabled {
 			continue
 		}
 		typ := ti.of(n).Key
@@ -260,7 +420,13 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			continue
 		}
 		g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
-		if err != nil || g.Status != "active" {
+		if err != nil {
+			if !ent.IsNotFound(err) {
+				return nil, "", err
+			}
+			continue
+		}
+		if g.Status != gate.StatusActive {
 			continue
 		}
 		eid := n.ExitID
@@ -269,8 +435,17 @@ func (s *Server) selectSubscriptionEntriesWithBucket(ctx context.Context, u *ent
 			if !u.AllowChain {
 				continue
 			}
-			ch, err = s.Store.Ent.Chain.Get(ctx, *c.ChainID)
-			if err != nil || !ch.Enabled || ch.UserID != u.ID || ch.EntryNodeID != n.ID {
+			err = s.checkFault("selectSubscriptionEntriesFor.chainGet")
+			if err == nil {
+				ch, err = s.Store.Ent.Chain.Get(ctx, *c.ChainID)
+			}
+			if err != nil {
+				if !ent.IsNotFound(err) {
+					return nil, "", err
+				}
+				continue
+			}
+			if !ch.Enabled || ch.UserID != u.ID || ch.EntryNodeID != n.ID {
 				continue
 			}
 			eid = ch.ExitID
@@ -395,15 +570,19 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, u *ent.User, es []
 	if u != nil {
 		viewerID = u.ID
 	}
-	reader := s.liveNodeViewReader(ctx)
-	reader.presets = s.presetMap(ctx, nil)
+	reader := s.livePresetReaderBestEffort(ctx, "subscription_naming")
 	type nodeKey struct {
 		gateID, nodeID int
 		node           *ent.Node
 	}
+	type nodeIdentity struct {
+		key nodeKey
+		ref string
+	}
 	defaultByNode := map[nodeKey]bool{}
-	defaultCount := map[int]int{}
+	minDefaultByGate := map[int]nodeIdentity{}
 	defaultNames := make([]bool, len(es))
+	nodeKeys := make([]nodeKey, len(es))
 	for i, e := range es {
 		if e.gate == nil || e.node == nil || e.chain != nil || e.Chained || e.exit != nil && e.exit.Kind != "freedom" {
 			continue
@@ -412,6 +591,7 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, u *ent.User, es []
 		if key.nodeID == 0 {
 			key.node = e.node
 		}
+		nodeKeys[i] = key
 		defaultName, seen := defaultByNode[key]
 		if !seen {
 			defaultName = reader.isDefaultDirectNodeName(e.node, e.gate, e.exit)
@@ -421,7 +601,13 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, u *ent.User, es []
 			}
 			defaultByNode[key] = defaultName
 			if defaultName {
-				defaultCount[e.gate.ID]++
+				// 同一 VPS 上默认名节点里 ID 最小的保留裸名，其余追加传输标签，避免节点增删改动已有节点名称。
+				cur, exists := minDefaultByGate[e.gate.ID]
+				if !exists ||
+					(key.nodeID > 0 && (cur.key.nodeID == 0 || key.nodeID < cur.key.nodeID)) ||
+					(key.nodeID == 0 && cur.key.nodeID == 0 && e.Ref != "" && (cur.ref == "" || e.Ref < cur.ref)) {
+					minDefaultByGate[e.gate.ID] = nodeIdentity{key: key, ref: e.Ref}
+				}
 			}
 		}
 		defaultNames[i] = defaultName
@@ -429,6 +615,15 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, u *ent.User, es []
 	counts := map[string]int{}
 	for i := range es {
 		e := &es[i]
+		if isExternalSubscriptionEntry(*e) {
+			if isAdmin {
+				e.Name = firstNonEmpty(subout.CleanLabel(e.Name), memberExternalEntryName(e.Protocol))
+			} else {
+				e.Name = memberExternalEntryName(e.Protocol)
+			}
+			counts[e.Name]++
+			continue
+		}
 		defaultName := defaultNames[i]
 		if e.chain != nil || e.Chained {
 			defaultName = reader.isDefaultDirectNodeName(e.node, e.gate, e.exit)
@@ -438,7 +633,7 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, u *ent.User, es []
 		} else {
 			e.Name = reader.memberSubscriptionNodeDisplayName(e.node, e.gate, e.exit, e.chain, viewerID, defaultName)
 		}
-		if defaultNames[i] && defaultCount[e.gate.ID] > 1 {
+		if defaultNames[i] && nodeKeys[i] != minDefaultByGate[e.gate.ID].key {
 			if tag := nodeShortTransportTag(e.node); tag != "" {
 				e.Name += " · " + tag
 			}
@@ -452,8 +647,16 @@ func (s *Server) nameSubscriptionEntries(ctx context.Context, u *ent.User, es []
 	for i := range es {
 		used[es[i].Name] = true
 	}
+	// 重名避让按 Ref 稳定排序决定序号分配，不依赖切片位置。
+	order := make([]int, len(es))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Compare(es[a].Ref, es[b].Ref)
+	})
 	seq := map[string]int{}
-	for i := range es {
+	for _, i := range order {
 		base := es[i].Name
 		if counts[base] > 1 {
 			for {
@@ -490,6 +693,16 @@ func (s *Server) renderSubscriptionEntries(ctx context.Context, es []subscriptio
 	for _, e := range es {
 		var cert *ent.Certificate
 		var err error
+		if isExternalSubscriptionEntry(e) {
+			if e.Error == "" {
+				e.URI, err = rewriteExternalLinkName(e.URI, e.Name)
+				if err != nil {
+					e.Error = err.Error()
+				}
+			}
+			out = append(out, e.Entry)
+			continue
+		}
 		if e.node.CertID != nil {
 			cert, err = s.Store.Ent.Certificate.Get(ctx, *e.node.CertID)
 			if err != nil {

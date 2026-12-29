@@ -139,8 +139,11 @@ func (s *Server) discoverLaya(c *gin.Context) {
 		item.Compatibility = &status
 		if probeErr == nil {
 			p := layaAttachmentPreview{ID: randomHex(24), Actor: c.GetInt("user_id"), ExpiresAt: time.Now().UTC().Add(10 * time.Minute), SettingsRevision: revision, Configured: configured, RuntimeVersion: item.RuntimeVersion, ModelDigest: item.ModelDigest}
-			raw, _ := json.Marshal(p)
-			sealed, err := s.Crypto.Encrypt(string(raw))
+			raw, err := json.Marshal(p)
+			var sealed string
+			if err == nil {
+				sealed, err = s.Crypto.Encrypt(string(raw))
+			}
 			if err == nil {
 				err = s.Store.KV.Set(ctx, "laya-attach-preview:"+p.ID, sealed, 10*time.Minute)
 			}
@@ -203,7 +206,11 @@ func (s *Server) attachLaya(c *gin.Context) {
 			return err
 		}
 		defer tx.Rollback()
-		if err = tx.Setting.Create().SetKey("laya").SetValue(toMap(configured)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+		cfgData, encErr := toMap(configured)
+		if encErr != nil {
+			return encErr
+		}
+		if err = tx.Setting.Create().SetKey("laya").SetValue(cfgData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetActor(p.Actor).SetAction("defense.laya.attach").SetTarget(id).SetResult("ok").SetDetail(map[string]any{"trace_id": taskTrace(ctx), "runtime_version": p.RuntimeVersion, "model_digest": p.ModelDigest}).Save(ctx); err != nil {

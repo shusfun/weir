@@ -87,7 +87,10 @@ func (s *Server) pruneUserGroupMembersLocked(ctx context.Context, uid int, dropp
 	if err != nil {
 		return 0, err
 	}
-	p := loadPolicy(u)
+	p, err := loadPolicy(u)
+	if err != nil {
+		return 0, err
+	}
 	if len(p.Groups) == 0 {
 		return 0, nil
 	}
@@ -149,7 +152,11 @@ func (s *Server) pruneUserGroupMembersLocked(ctx context.Context, uid int, dropp
 			}
 		}
 	}
-	if err = tx.User.UpdateOneID(uid).SetProxyPolicy(policyMap(p)).Exec(ctx); err != nil {
+	pm, err := policyMap(p)
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.User.UpdateOneID(uid).SetProxyPolicy(pm).Exec(ctx); err != nil {
 		return 0, err
 	}
 	if err = tx.Audit.Create().SetActor(causeFrom(ctx).Actor).SetAction("proxy.group.prune").SetTarget("user:" + itoa(uid)).

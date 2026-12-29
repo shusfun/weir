@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -88,7 +89,14 @@ func (s *Server) confirmBackup(ctx context.Context, actor int, raw []byte, token
 	}
 	encoded, e := s.Crypto.Decrypt(token)
 	var claim backupPreviewClaim
-	if e != nil || json.Unmarshal([]byte(encoded), &claim) != nil || claim.Actor != actor || claim.Origin != origin || claim.Digest != backupDigest(raw) || !time.Now().Before(claim.Expires) || claim.Revision == "" || claim.Nonce == "" {
+	if e != nil {
+		return stats, errBackupPreviewStale
+	}
+	if err := json.Unmarshal([]byte(encoded), &claim); err != nil {
+		slog.WarnContext(ctx, "decode backup preview claim failed", "err", sanitizeReasonError(err))
+		return stats, wrapSentinelCause(errBackupPreviewStale, err)
+	}
+	if claim.Actor != actor || claim.Origin != origin || claim.Digest != backupDigest(raw) || !time.Now().Before(claim.Expires) || claim.Revision == "" || claim.Nonce == "" {
 		return stats, errBackupPreviewStale
 	}
 	err = s.Store.Lock.Do(ctx, "subscription-profiles", func(ctx context.Context) error {

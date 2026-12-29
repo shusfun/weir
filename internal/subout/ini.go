@@ -45,7 +45,7 @@ func iniValue(s string) (string, error) {
 	return s, nil
 }
 func iniOutput(links []string, target string) ([]byte, error) {
-	lines, names, sections, err := iniNodes(links, target, map[string]bool{"PROXY": true, "DIRECT": true, "REJECT": true, "direct": true, "reject": true})
+	lines, names, sections, err := iniNodes(links, target, ReservedGroupSet(nil))
 	if err != nil {
 		return nil, err
 	}

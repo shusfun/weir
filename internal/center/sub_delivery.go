@@ -29,7 +29,7 @@ func (d *subscriptionDelivery) setRevision(revision int) {
 
 func (d *subscriptionDelivery) finish() {
 	result := "failed"
-	if d.c.Writer.Status() == 200 && d.stage == "delivered" {
+	if st := d.c.Writer.Status(); (st == 200 || st == 304) && d.stage == "delivered" {
 		result = "ok"
 	}
 	slog.InfoContext(d.c.Request.Context(), "subscription delivery",

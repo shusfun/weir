@@ -169,6 +169,68 @@ func (_u *SubPullUpdate) SetNillableStatus(v *string) *SubPullUpdate {
 	return _u
 }
 
+// SetExpectedIntervalSec sets the "expected_interval_sec" field.
+func (_u *SubPullUpdate) SetExpectedIntervalSec(v int) *SubPullUpdate {
+	_u.mutation.ResetExpectedIntervalSec()
+	_u.mutation.SetExpectedIntervalSec(v)
+	return _u
+}
+
+// SetNillableExpectedIntervalSec sets the "expected_interval_sec" field if the given value is not nil.
+func (_u *SubPullUpdate) SetNillableExpectedIntervalSec(v *int) *SubPullUpdate {
+	if v != nil {
+		_u.SetExpectedIntervalSec(*v)
+	}
+	return _u
+}
+
+// AddExpectedIntervalSec adds value to the "expected_interval_sec" field.
+func (_u *SubPullUpdate) AddExpectedIntervalSec(v int) *SubPullUpdate {
+	_u.mutation.AddExpectedIntervalSec(v)
+	return _u
+}
+
+// SetPath sets the "path" field.
+func (_u *SubPullUpdate) SetPath(v string) *SubPullUpdate {
+	_u.mutation.SetPath(v)
+	return _u
+}
+
+// SetNillablePath sets the "path" field if the given value is not nil.
+func (_u *SubPullUpdate) SetNillablePath(v *string) *SubPullUpdate {
+	if v != nil {
+		_u.SetPath(*v)
+	}
+	return _u
+}
+
+// SetViaGateID sets the "via_gate_id" field.
+func (_u *SubPullUpdate) SetViaGateID(v int) *SubPullUpdate {
+	_u.mutation.ResetViaGateID()
+	_u.mutation.SetViaGateID(v)
+	return _u
+}
+
+// SetNillableViaGateID sets the "via_gate_id" field if the given value is not nil.
+func (_u *SubPullUpdate) SetNillableViaGateID(v *int) *SubPullUpdate {
+	if v != nil {
+		_u.SetViaGateID(*v)
+	}
+	return _u
+}
+
+// AddViaGateID adds value to the "via_gate_id" field.
+func (_u *SubPullUpdate) AddViaGateID(v int) *SubPullUpdate {
+	_u.mutation.AddViaGateID(v)
+	return _u
+}
+
+// ClearViaGateID clears the value of the "via_gate_id" field.
+func (_u *SubPullUpdate) ClearViaGateID() *SubPullUpdate {
+	_u.mutation.ClearViaGateID()
+	return _u
+}
+
 // Mutation returns the SubPullMutation object of the builder.
 func (_u *SubPullUpdate) Mutation() *SubPullMutation {
 	return _u.mutation
@@ -233,6 +295,11 @@ func (_u *SubPullUpdate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "SubPull.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Path(); ok {
+		if err := subpull.PathValidator(v); err != nil {
+			return &ValidationError{Name: "path", err: fmt.Errorf(`ent: validator failed for field "SubPull.path": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -286,6 +353,24 @@ func (_u *SubPullUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(subpull.FieldStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ExpectedIntervalSec(); ok {
+		_spec.SetField(subpull.FieldExpectedIntervalSec, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedExpectedIntervalSec(); ok {
+		_spec.AddField(subpull.FieldExpectedIntervalSec, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Path(); ok {
+		_spec.SetField(subpull.FieldPath, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ViaGateID(); ok {
+		_spec.SetField(subpull.FieldViaGateID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedViaGateID(); ok {
+		_spec.AddField(subpull.FieldViaGateID, field.TypeInt, value)
+	}
+	if _u.mutation.ViaGateIDCleared() {
+		_spec.ClearField(subpull.FieldViaGateID, field.TypeInt)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
@@ -449,6 +534,68 @@ func (_u *SubPullUpdateOne) SetNillableStatus(v *string) *SubPullUpdateOne {
 	return _u
 }
 
+// SetExpectedIntervalSec sets the "expected_interval_sec" field.
+func (_u *SubPullUpdateOne) SetExpectedIntervalSec(v int) *SubPullUpdateOne {
+	_u.mutation.ResetExpectedIntervalSec()
+	_u.mutation.SetExpectedIntervalSec(v)
+	return _u
+}
+
+// SetNillableExpectedIntervalSec sets the "expected_interval_sec" field if the given value is not nil.
+func (_u *SubPullUpdateOne) SetNillableExpectedIntervalSec(v *int) *SubPullUpdateOne {
+	if v != nil {
+		_u.SetExpectedIntervalSec(*v)
+	}
+	return _u
+}
+
+// AddExpectedIntervalSec adds value to the "expected_interval_sec" field.
+func (_u *SubPullUpdateOne) AddExpectedIntervalSec(v int) *SubPullUpdateOne {
+	_u.mutation.AddExpectedIntervalSec(v)
+	return _u
+}
+
+// SetPath sets the "path" field.
+func (_u *SubPullUpdateOne) SetPath(v string) *SubPullUpdateOne {
+	_u.mutation.SetPath(v)
+	return _u
+}
+
+// SetNillablePath sets the "path" field if the given value is not nil.
+func (_u *SubPullUpdateOne) SetNillablePath(v *string) *SubPullUpdateOne {
+	if v != nil {
+		_u.SetPath(*v)
+	}
+	return _u
+}
+
+// SetViaGateID sets the "via_gate_id" field.
+func (_u *SubPullUpdateOne) SetViaGateID(v int) *SubPullUpdateOne {
+	_u.mutation.ResetViaGateID()
+	_u.mutation.SetViaGateID(v)
+	return _u
+}
+
+// SetNillableViaGateID sets the "via_gate_id" field if the given value is not nil.
+func (_u *SubPullUpdateOne) SetNillableViaGateID(v *int) *SubPullUpdateOne {
+	if v != nil {
+		_u.SetViaGateID(*v)
+	}
+	return _u
+}
+
+// AddViaGateID adds value to the "via_gate_id" field.
+func (_u *SubPullUpdateOne) AddViaGateID(v int) *SubPullUpdateOne {
+	_u.mutation.AddViaGateID(v)
+	return _u
+}
+
+// ClearViaGateID clears the value of the "via_gate_id" field.
+func (_u *SubPullUpdateOne) ClearViaGateID() *SubPullUpdateOne {
+	_u.mutation.ClearViaGateID()
+	return _u
+}
+
 // Mutation returns the SubPullMutation object of the builder.
 func (_u *SubPullUpdateOne) Mutation() *SubPullMutation {
 	return _u.mutation
@@ -526,6 +673,11 @@ func (_u *SubPullUpdateOne) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "SubPull.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Path(); ok {
+		if err := subpull.PathValidator(v); err != nil {
+			return &ValidationError{Name: "path", err: fmt.Errorf(`ent: validator failed for field "SubPull.path": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -596,6 +748,24 @@ func (_u *SubPullUpdateOne) sqlSave(ctx context.Context) (_node *SubPull, err er
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(subpull.FieldStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ExpectedIntervalSec(); ok {
+		_spec.SetField(subpull.FieldExpectedIntervalSec, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedExpectedIntervalSec(); ok {
+		_spec.AddField(subpull.FieldExpectedIntervalSec, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Path(); ok {
+		_spec.SetField(subpull.FieldPath, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ViaGateID(); ok {
+		_spec.SetField(subpull.FieldViaGateID, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedViaGateID(); ok {
+		_spec.AddField(subpull.FieldViaGateID, field.TypeInt, value)
+	}
+	if _u.mutation.ViaGateIDCleared() {
+		_spec.ClearField(subpull.FieldViaGateID, field.TypeInt)
 	}
 	_spec.AddModifiers(_u.modifiers...)
 	_node = &SubPull{config: _u.config}

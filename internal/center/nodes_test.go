@@ -134,42 +134,63 @@ func mustJSON(t *testing.T, tc *testClient, method, path string, body any, want 
 	return out
 }
 
+// settleActionJob 在响应为 202 且属于可跟踪的 action 任务（action: 前缀，或 followNonPrefix 为 true）时，
+// 轮询 /api/v1/me/jobs/:id 直到任务结束，返回最终状态码、JSON 响应体字节、解码后的 map 以及是否跟踪了任务。
+func settleActionJob(t *testing.T, tc *testClient, method, path string, w *httptest.ResponseRecorder, followNonPrefix bool) (int, []byte, map[string]any, bool) {
+	t.Helper()
+	if w.Code != 202 {
+		return w.Code, w.Body.Bytes(), nil, false
+	}
+	initial := decode(t, w)
+	job, ok := initial["job"].(map[string]any)
+	// 「同步接口超时被包装」的任务（action_jobs.go 的 action: 前缀）总是等结束再比对最终状态；
+	// 接口本身返回的业务任务，只有调用方期望同步结果（followNonPrefix == true）时才等，期望 202 的原样交给调用方。
+	jobID, _ := job["id"].(string)
+	if !ok || job["kind"] != "action" || (!strings.HasPrefix(jobID, "action:") && !followNonPrefix) {
+		return w.Code, w.Body.Bytes(), initial, false
+	}
+	if jobID == "" {
+		t.Fatalf("%s %s missing action job id", method, path)
+	}
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		j := tc.do("GET", "/api/v1/me/jobs/"+jobID, nil, nil)
+		if j.Code != 200 {
+			t.Fatalf("%s %s job lookup=%d", method, path, j.Code)
+		}
+		job = decode(t, j)["job"].(map[string]any)
+		if job["status"] != "running" {
+			result, ok := job["result"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s %s action job missing result: status=%v error=%v", method, path, job["status"], job["error"])
+			}
+			gotStatus, _ := result["status"].(float64)
+			out, _ := result["body"].(map[string]any)
+			raw, err := json.Marshal(out)
+			if err != nil {
+				t.Fatalf("%s %s marshal action job body: %v", method, path, err)
+			}
+			return int(gotStatus), raw, out, true
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("%s %s action job did not finish", method, path)
+		case <-ticker.C:
+		}
+	}
+}
+
 func mustJSONWithHeaders(t *testing.T, tc *testClient, method, path string, body any, headers map[string]string, want int) (map[string]any, *httptest.ResponseRecorder) {
 	t.Helper()
 	w := tc.do(method, path, body, headers)
-	if w.Code == 202 {
-		initial := decode(t, w)
-		job, ok := initial["job"].(map[string]any)
-		// 「同步接口超时被包装」的任务（action_jobs.go 的 action: 前缀）总是等结束再比对最终状态；
-		// 接口本身返回的业务任务，只有调用方期望同步结果（want != 202）时才等，期望 202 的原样交给调用方。
-		if jobID, _ := job["id"].(string); ok && job["kind"] == "action" && (strings.HasPrefix(jobID, "action:") || want != 202) {
-			id, _ := job["id"].(string)
-			if id == "" {
-				t.Fatalf("%s %s missing action job id", method, path)
-			}
-			deadline := time.Now().Add(30 * time.Second)
-			for time.Now().Before(deadline) {
-				j := tc.do("GET", "/api/v1/me/jobs/"+id, nil, nil)
-				if j.Code != 200 {
-					t.Fatalf("%s %s job lookup=%d", method, path, j.Code)
-				}
-				job = decode(t, j)["job"].(map[string]any)
-				if job["status"] != "running" {
-					result, ok := job["result"].(map[string]any)
-					if !ok {
-						t.Fatalf("%s %s action job missing result: status=%v error=%v", method, path, job["status"], job["error"])
-					}
-					gotStatus, _ := result["status"].(float64)
-					if int(gotStatus) != want {
-						t.Fatalf("%s %s action job = %v want %d (error=%v body=%v)", method, path, result["status"], want, job["error"], result["body"])
-					}
-					out, _ := result["body"].(map[string]any)
-					return out, w
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-			t.Fatalf("%s %s action job did not finish", method, path)
+	if code, _, out, settled := settleActionJob(t, tc, method, path, w, want != 202); settled {
+		if code != want {
+			t.Fatalf("%s %s action job = %d want %d (body=%v)", method, path, code, want, out)
 		}
+		return out, w
 	}
 	if w.Code != want {
 		t.Fatalf("%s %s = %d %s", method, path, w.Code, w.Body.String())

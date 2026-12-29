@@ -106,7 +106,7 @@ func customTraceRoute(route string) bool {
 	if strings.HasPrefix(route, "/api/v1/admin/system/update") {
 		return true
 	}
-	if strings.Contains(route, "/backup/") || strings.Contains(route, "/subscriptions/") || strings.HasPrefix(route, "/sub/g/") {
+	if strings.Contains(route, "/backup/") || strings.Contains(route, "/subscriptions/") {
 		return true
 	}
 	if strings.Contains(route, "/account-plans") || strings.Contains(route, "/access-codes") || route == "/api/v1/me/redeem" {
@@ -136,7 +136,7 @@ func customTraceRoute(route string) bool {
 	if route == "/api/v1/node-test/download" {
 		return true
 	}
-	return strings.Contains(route, "/center/resources") || route == "/api/v1/admin/settings/logo" || route == "/api/v1/agent/heartbeat/v2" || strings.Contains(route, "/proxy/") || strings.Contains(route, "/exits") || strings.Contains(route, "/nodes") || strings.Contains(route, "/chains") || strings.Contains(route, "/routes") || strings.Contains(route, "/users") || route == "/api/v1/setup/install" || route == "/api/v1/auth/reset" || route == "/api/v1/auth/register" || route == "/api/v1/auth/verify" || route == "/api/v1/security/password" || route == "/sub/:token/ruleset/:key" || route == "/sub/:token" || route == "/api/v1/agent/pair"
+	return strings.Contains(route, "/center/resources") || route == "/api/v1/admin/settings/logo" || route == "/api/v1/agent/heartbeat/v2" || strings.Contains(route, "/proxy/") || strings.Contains(route, "/exits") || strings.Contains(route, "/nodes") || strings.Contains(route, "/chains") || strings.Contains(route, "/routes") || strings.Contains(route, "/users") || route == "/api/v1/setup/install" || route == "/api/v1/auth/reset" || route == "/api/v1/auth/register" || route == "/api/v1/auth/verify" || route == "/api/v1/security/password" || route == "/sub/:token/ruleset/:key" || route == "/sub/:token/info" || route == "/sub/:token" || route == "/api/v1/agent/pair"
 }
 
 // logged 排除正常流程里大量出现的状态：未登录（401）、找不到（404）、被封禁来源的重复访问、未初始化。

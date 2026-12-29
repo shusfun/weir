@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -50,38 +51,6 @@ type KV interface {
 }
 
 var ErrTooMany = errors.New("kv: too many keys")
-
-const (
-	redisRootPrefix      = "weir:"
-	maxRedisNamespaceLen = 63
-)
-
-func (c RedisConfig) keyPrefix() (string, error) {
-	return redisKeyPrefix(c.Namespace)
-}
-
-func redisKeyPrefix(ns string) (string, error) {
-	if ns == "" {
-		return redisRootPrefix, nil
-	}
-	if len(ns) > maxRedisNamespaceLen {
-		return "", errors.New("invalid redis namespace: exceeds 63 characters")
-	}
-	for i := 0; i < len(ns); i++ {
-		ch := ns[i]
-		isLowerOrDigit := (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
-		if i == 0 {
-			if !isLowerOrDigit {
-				return "", errors.New("invalid redis namespace: must start with lowercase letter or digit")
-			}
-			continue
-		}
-		if !isLowerOrDigit && ch != '-' && ch != '_' {
-			return "", errors.New("invalid redis namespace: only lowercase letters, digits, '-' and '_' are allowed")
-		}
-	}
-	return redisRootPrefix + ns + ":", nil
-}
 
 func redisTLS() *tls.Config { return &tls.Config{MinVersion: tls.VersionTLS12} }
 
@@ -168,7 +137,11 @@ func (r redisKV) Set(ctx context.Context, key, value string, ttl time.Duration) 
 }
 
 func (r redisKV) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
-	return r.c.SetNX(ctx, r.prefix+key, value, ttl).Result()
+	_, err := r.c.SetArgs(ctx, r.prefix+key, value, redis.SetArgs{Mode: "NX", TTL: ttl}).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (r redisKV) GetDel(ctx context.Context, key string) (string, bool, error) {
@@ -292,8 +265,11 @@ func (r redisKV) KeysPage(ctx context.Context, prefix, cursor string, limit int)
 			return nil, "", errors.New("invalid kv page cursor")
 		}
 		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
-		if err != nil || json.Unmarshal(decoded, &state) != nil {
-			return nil, "", errors.New("invalid kv page cursor")
+		if err != nil {
+			return nil, "", fmt.Errorf("invalid kv page cursor: %w", err)
+		}
+		if err = json.Unmarshal(decoded, &state); err != nil {
+			return nil, "", fmt.Errorf("invalid kv page cursor: %w", err)
 		}
 		if state.Prefix != prefix {
 			return nil, "", errors.New("invalid kv page cursor")

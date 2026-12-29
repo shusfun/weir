@@ -49,6 +49,10 @@ func TestStabilityRealKernels(t *testing.T) {
 		e.gateID = g.ID
 		return g.CenterURL != "" && !strings.Contains(g.CenterURL, "127.0.0.1") && !strings.Contains(g.CenterURL, "localhost")
 	})
+	eventually(t, 15*time.Second, "gate kernel install capability", func() bool {
+		caps, err := e.s.Store.Tasks.Capabilities(e.ctx, e.gateID)
+		return err == nil && caps.Protocol == contracts.AgentProtocol && caps.Tasks[contracts.TaskCoreInstall] == contracts.TaskVersion
+	})
 	e.s.Store.Ent.Gate.UpdateOneID(e.gateID).SetPublicHost("127.0.0.1").ExecX(e.ctx)
 	_, stopX := e.pairHTTPS("xray-proof", origin, caFile)
 	t.Cleanup(stopX)
@@ -60,6 +64,10 @@ func TestStabilityRealKernels(t *testing.T) {
 		}
 		xGateID = g.ID
 		return true
+	})
+	eventually(t, 15*time.Second, "xray gate kernel install capability", func() bool {
+		caps, err := e.s.Store.Tasks.Capabilities(e.ctx, xGateID)
+		return err == nil && caps.Protocol == contracts.AgentProtocol && caps.Tasks[contracts.TaskCoreInstall] == contracts.TaskVersion
 	})
 	e.s.Store.Ent.Gate.UpdateOneID(xGateID).SetPublicHost("127.0.0.1").ExecX(e.ctx)
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
@@ -167,15 +175,16 @@ func TestStabilityRealKernels(t *testing.T) {
 		note(t, "accounting", map[string]any{"result": "passed", "revision": rev, "applied": e.appliedRevision(), "config_hash": hash, "pid": pid})
 	})
 
-	t.Run("xray-hot-users", func(t *testing.T) {
+	t.Run("singbox-hot-users", func(t *testing.T) {
+		beforeRev := e.appliedRevision()
 		pid := kernelPID(t, e.paths.Socket)
 		other := e.post("/api/v1/admin/users", map[string]any{"email": "other@e2e.test", "password": "E2eUser1", "unlimited": true}, nil)
 		e.applied("hot add")
-		if kernelPID(t, e.paths.Socket) == pid || live.errString() == "" {
-			t.Fatalf("sing-box user add should restart and drop the old connection pid %d→%d err %s", pid, kernelPID(t, e.paths.Socket), live.errString())
+		if kernelPID(t, e.paths.Socket) != pid || live.errString() != "" {
+			t.Fatalf("patched sing-box user add should hot update without restart or dropping the old connection pid %d→%d err %s", pid, kernelPID(t, e.paths.Socket), live.errString())
 		}
-		if waitEvent(t, e, "hot_users") {
-			t.Fatal("sing-box user change was recorded as hot_users")
+		if !waitEvent(t, e, "hot_users_succeeded", beforeRev) {
+			t.Fatal("patched sing-box user add did not record hot_users_succeeded")
 		}
 		oid := int(other["id"].(float64))
 		oldPort := e.runSingboxClient(sb, e.subOutbound(oid, nid))
@@ -189,8 +198,8 @@ func TestStabilityRealKernels(t *testing.T) {
 		})
 		e.post(fmt.Sprintf("/api/v1/admin/users/%d/links/%s/rotate", oid, linkID(t, e, oid)), map[string]any{"credentials": true}, nil)
 		e.applied("same-email credential change")
-		if kernelPID(t, e.paths.Socket) == pid {
-			t.Fatal("credential change restarted xray")
+		if kernelPID(t, e.paths.Socket) != pid {
+			t.Fatalf("patched sing-box credential rotation should hot update without restart pid %d→%d", pid, kernelPID(t, e.paths.Socket))
 		}
 		eventually(t, 15*time.Second, "old credential rejected", func() bool { return fetchVia(oldPort, userURL, userLen) != nil })
 		fresh := e.runSingboxClient(sb, e.subOutbound(oid, nid))
@@ -416,7 +425,7 @@ func nodeReach(t *testing.T, e *env, id int) map[string]any {
 	return reach
 }
 
-func waitEvent(t *testing.T, e *env, kind string) bool {
+func waitEvent(t *testing.T, e *env, kind string, afterRev int64) bool {
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
@@ -428,9 +437,14 @@ func waitEvent(t *testing.T, e *env, kind string) bool {
 			_ = json.NewDecoder(resp.Body).Decode(&view)
 			resp.Body.Close()
 			for _, ev := range view.Events {
+				rev, ok := ev["revision"].(float64)
+				if !ok || int64(rev) <= afterRev {
+					continue
+				}
 				if ev["kind"] == kind {
-					if kind == "hot_users" && ev["disconnects"] != nil {
-						t.Fatalf("hot_users stored a disconnect count: %v", ev)
+					// 没有撤权时 Gate 明确上报 0（未断开）；nil 表示统计缺失，只在撤权且拿不到计数时出现。
+					if kind == "hot_users_succeeded" && ev["disconnects"] != float64(0) {
+						t.Fatalf("hot_users_succeeded without revocation must report 0 disconnects: %v", ev)
 					}
 					return true
 				}

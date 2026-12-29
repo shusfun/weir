@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -33,12 +34,15 @@ type Preset struct {
 type PresetField = kernelconf.PresetField
 
 // presets 列出全部方案，按驱动里的 order 排序。
-func (s *Server) presets(ctx context.Context) []Preset {
+func (s *Server) presets(ctx context.Context) ([]Preset, error) {
 	return s.readPresets(ctx, nil)
 }
 
-func (s *Server) collectPresets(ctx context.Context, versionFor func(string) string) []Preset {
-	drivers := s.drivers(ctx)
+func (s *Server) collectPresets(ctx context.Context, versionFor func(string) string) ([]Preset, error) {
+	drivers, err := s.drivers(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Preset
 	for _, kernel := range kernelconf.Kernels {
 		var d kernelconf.Driver
@@ -61,11 +65,14 @@ func (s *Server) collectPresets(ctx context.Context, versionFor func(string) str
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
-	return out
+	return out, nil
 }
 
-func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resource) ([]*ent.Resource, error)) []Preset {
-	defaults, _ := s.Store.Ent.Setting.Query().Where(setting.KeyEQ("kernel-defaults")).Only(ctx)
+func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resource) ([]*ent.Resource, error)) ([]Preset, error) {
+	defaults, err := s.Store.Ent.Setting.Query().Where(setting.KeyEQ("kernel-defaults")).Only(ctx)
+	if err != nil && !ent.IsNotFound(err) {
+		return nil, err
+	}
 	var predicates []predicate.Resource
 	for _, kernel := range kernelconf.Kernels {
 		if defaults == nil {
@@ -97,7 +104,7 @@ func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resourc
 		pick := func(v string) {
 			if best == "" {
 				if _, err := kernels.ParseVersion(v); err != nil {
-					slog.WarnContext(ctx, "skipping kernel version with invalid format in presets", "kernel", kernel, "version", v, "err", err)
+					slog.WarnContext(ctx, "skipping kernel version with invalid format in presets", "kernel", kernel, "version", v, "err", sanitizeReasonError(err))
 					return
 				}
 				best = v
@@ -105,7 +112,7 @@ func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resourc
 			}
 			cmp, err := kernels.CompareVersionsStrict(v, best)
 			if err != nil {
-				slog.WarnContext(ctx, "skipping kernel version with invalid format in presets", "kernel", kernel, "version", v, "err", err)
+				slog.WarnContext(ctx, "skipping kernel version with invalid format in presets", "kernel", kernel, "version", v, "err", sanitizeReasonError(err))
 				return
 			}
 			if cmp > 0 {
@@ -132,23 +139,57 @@ func (s *Server) readPresets(ctx context.Context, paths func([]predicate.Resourc
 	return s.collectPresets(ctx, versions)
 }
 
-func (s *Server) presetMap(ctx context.Context, paths func([]predicate.Resource) ([]*ent.Resource, error)) map[string]Preset {
+func (s *Server) presetMap(ctx context.Context, paths func([]predicate.Resource) ([]*ent.Resource, error)) (map[string]Preset, error) {
+	list, err := s.readPresets(ctx, paths)
+	if err != nil {
+		s.tasks.note("driver-read", err)
+		return nil, err
+	}
+	s.tasks.note("driver-read", nil)
 	out := map[string]Preset{}
-	for _, p := range s.readPresets(ctx, paths) {
+	for _, p := range list {
 		if _, exists := out[p.ID]; !exists {
 			out[p.ID] = p
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (s *Server) presetByID(ctx context.Context, id string) (Preset, bool) {
-	for _, p := range s.presets(ctx) {
+func (s *Server) findPresetByID(ctx context.Context, id string) (Preset, bool, error) {
+	list, err := s.presets(ctx)
+	if err != nil {
+		s.tasks.note("driver-read", err)
+		return Preset{}, false, err
+	}
+	s.tasks.note("driver-read", nil)
+	for _, p := range list {
 		if p.ID == id {
-			return p, true
+			return p, true, nil
 		}
 	}
-	return Preset{}, false
+	return Preset{}, false, nil
+}
+
+// fieldLabel 是节点字段的中文名（来自内置方案的高级字段），没有登记的用字段名。
+func (s *Server) fieldLabel(ctx context.Context, key string) (string, string, error) {
+	list, err := s.presets(ctx)
+	if err != nil {
+		s.tasks.note("driver-read", err)
+		return "", "", err
+	}
+	s.tasks.note("driver-read", nil)
+	for _, p := range list {
+		for _, f := range p.Fields {
+			if f.Key == key {
+				return f.Label, f.Unit, nil
+			}
+		}
+	}
+	extra := map[string]string{"reality_dest": "REALITY 目标", "reality_server_names": "REALITY SNI", "tls_sni": "TLS SNI", "ss_method": "加密方法"}
+	if l, ok := extra[key]; ok {
+		return l, "", nil
+	}
+	return key, "", nil
 }
 
 func (p Preset) advancedAllowed(key string) bool { return p.Advanced(key) }
@@ -162,7 +203,10 @@ var realityTargets = []string{
 
 func randomHex(n int) string {
 	b := make([]byte, n)
-	_, _ = rand.Read(b)
+	// crypto/rand 失败属于不可恢复的环境熵源故障，直接 panic 避免生成可预测的空/弱随机值。
+	if _, err := rand.Read(b); err != nil {
+		panic(fmt.Sprintf("crypto/rand failed: %v", err))
+	}
 	return hex.EncodeToString(b)
 }
 
@@ -288,8 +332,11 @@ type GatePreset struct {
 }
 
 // presetsForGate 不做任何写入与申请，只按已有状态判断；REALITY 能否握手要实测，这里不算不可用。
-func (s *Server) presetsForGate(ctx context.Context, g *ent.Gate) []GatePreset {
-	base := s.presets(ctx)
+func (s *Server) presetsForGate(ctx context.Context, g *ent.Gate) ([]GatePreset, error) {
+	base, err := s.presets(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]GatePreset, 0, len(base))
 	certWhy, certKnown := "", false
 	for _, p := range base {
@@ -307,5 +354,24 @@ func (s *Server) presetsForGate(ctx context.Context, g *ent.Gate) []GatePreset {
 		}
 		out = append(out, item)
 	}
-	return out
+	return out, nil
+}
+
+func (s *Server) readPresetsTool(ctx context.Context, args map[string]any) (any, error) {
+	if id := numberOf(args["gate_id"]); id > 0 {
+		g, err := s.Store.Ent.Gate.Get(ctx, id)
+		if err != nil {
+			return nil, errors.New("VPS 不存在")
+		}
+		items, err := s.presetsForGate(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		return toModel(items), nil
+	}
+	items, err := s.presets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return toModel(items), nil
 }

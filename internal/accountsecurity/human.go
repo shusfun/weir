@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 
 	"errors"
+	"fmt"
 	"math/big"
 	"time"
 
@@ -159,7 +160,10 @@ func (h Human) verify(ctx context.Context, purpose, binding, payload, honeypot s
 		return ErrHumanInvalid
 	}
 	var proof altcha.Payload
-	if json.Unmarshal(b, &proof) != nil || len(proof.Challenge.Signature) != 64 || proof.Solution.Counter < 0 || proof.Solution.Counter > 1024 {
+	if err := json.Unmarshal(b, &proof); err != nil {
+		return fmt.Errorf("%w: %w", ErrHumanInvalid, err)
+	}
+	if len(proof.Challenge.Signature) != 64 || proof.Solution.Counter < 0 || proof.Solution.Counter > 1024 {
 		return ErrHumanInvalid
 	}
 	key := "human:" + proof.Challenge.Signature
@@ -171,8 +175,8 @@ func (h Human) verify(ctx context.Context, purpose, binding, payload, honeypot s
 		return ErrHumanInvalid
 	}
 	var record humanRecord
-	if json.Unmarshal([]byte(raw), &record) != nil {
-		return errors.New("invalid stored human challenge")
+	if err := json.Unmarshal([]byte(raw), &record); err != nil {
+		return fmt.Errorf("invalid stored human challenge: %w", err)
 	}
 	now := h.now()
 	if record.Purpose != purpose || !hmac.Equal([]byte(record.Binding), []byte(h.secret("binding/"+binding))) || now.Before(record.NotBefore) || !now.Before(record.Expires) {

@@ -58,6 +58,7 @@
     grid-template-areas: "readings health" "inventory hotspots";
   }
   .weir-observe-columns { grid-template-columns: minmax(0, 1.61fr) minmax(0, 1fr); grid-template-rows: auto auto; }
-  .weir-observe-columns > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; gap: 0; }
+  .weir-observe-columns > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; gap: 0; align-items: start; }
+  .weir-observe-columns > div > :last-child { align-self: start; }
   .weir-observe-columns [data-slot="section-header"] { min-height: var(--weir-tap); }
 }

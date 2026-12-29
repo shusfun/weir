@@ -230,9 +230,7 @@ func (s *Server) reorderRoutes(c *gin.Context) {
 		return
 	}
 	s.recordRevision(ctx, g.ID, updatedGate.ConfigRevision-1, updatedGate.ConfigRevision)
-	if _, credErr := s.RequestCredSync(ctx); credErr != nil {
-		s.tasks.note("route-cred-sync-"+itoa(g.ID), credErr)
-	}
+	s.noteRouteCredSync(ctx, g.ID)
 	s.publishOperationRevision(ctx, g.ID)
 	s.audit(c, "route.reorder", "gate:"+itoa(g.ID), "ok")
 	c.JSON(200, gin.H{"revision": updatedGate.ConfigRevision, "ids": req.IDs})
@@ -434,9 +432,7 @@ func (s *Server) saveRoute(c *gin.Context) {
 		return
 	}
 	s.recordRevision(ctx, g.ID, updatedGate.ConfigRevision-1, updatedGate.ConfigRevision)
-	if _, credErr := s.RequestCredSync(ctx); credErr != nil {
-		s.tasks.note("route-cred-sync-"+itoa(g.ID), credErr)
-	}
+	s.noteRouteCredSync(ctx, g.ID)
 	s.publishOperationRevision(ctx, g.ID)
 	s.audit(c, "route.save", "route:"+itoa(saved.ID), "ok")
 	c.JSON(200, routeView(saved))
@@ -490,9 +486,7 @@ func (s *Server) deleteRoute(c *gin.Context) {
 	}
 	s.recordRevision(ctx, g.ID, updatedGate.ConfigRevision-1, updatedGate.ConfigRevision)
 	s.publishOperationRevision(ctx, g.ID)
-	if _, credErr := s.RequestCredSync(ctx); credErr != nil {
-		s.tasks.note("route-cred-sync-"+itoa(g.ID), credErr)
-	}
+	s.noteRouteCredSync(ctx, g.ID)
 	s.audit(c, "route.delete", "route:"+itoa(rid), "ok")
 	c.Status(204)
 }

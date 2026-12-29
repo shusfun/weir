@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -31,7 +32,7 @@ func ManagedOutboundSettings(out Outbound) (OutboundSettings, error) {
 		decoder := json.NewDecoder(strings.NewReader(out.SettingsJSON))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&s); err != nil {
-			return s, errors.New("invalid outbound transport fields")
+			return s, fmt.Errorf("invalid outbound transport fields: %w", err)
 		}
 		var extra any
 		if decoder.Decode(&extra) != io.EOF {

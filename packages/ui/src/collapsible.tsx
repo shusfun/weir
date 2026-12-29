@@ -1,6 +1,6 @@
 // 折叠区：基于 @base-ui/react collapsible，使用纯 CSS grid-template-rows: 0fr -> 1fr + 内部 overflow: hidden
 // 实现无跳变高度展开/收起；lite 档瞬切。section 用于功能分区，收起时保留状态摘要。
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
 import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
@@ -15,12 +15,14 @@ function Collapsible({
   variant = "inline",
   className,
   panelClassName,
-}: {
+  ...props
+}: Omit<
+  ComponentProps<typeof CollapsiblePrimitive.Root>,
+  "title" | "children" | "className" | "onOpenChange"
+> & {
   title: ReactNode;
   summary?: string;
   children: ReactNode;
-  defaultOpen?: boolean;
-  open?: boolean;
   onOpenChange?: (open: boolean) => void;
   variant?: "inline" | "card" | "section";
   className?: string;
@@ -34,6 +36,7 @@ function Collapsible({
       open={open}
       onOpenChange={onOpenChange ? (v) => onOpenChange(v) : undefined}
       className={cn("min-w-0", variant === "card" && "rounded-[var(--weir-radius)] border border-[var(--weir-line)]", className)}
+      {...props}
     >
       <CollapsiblePrimitive.Trigger
         data-slot="collapsible-trigger"

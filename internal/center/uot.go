@@ -240,7 +240,11 @@ func (s *Server) upsertUoTEntryTx(ctx context.Context, tx *ent.Tx, exitID int, n
 			ServerKey: server,
 			Entries:   []uotEntry{entry},
 		}
-		if err = tx.Resource.Create().SetKind(uotResourceKind).SetKey(key).SetOwnerID(target.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+		pData, encErr := toMap(p)
+		if encErr != nil {
+			return nil, uotEntry{}, false, encErr
+		}
+		if err = tx.Resource.Create().SetKind(uotResourceKind).SetKey(key).SetOwnerID(target.ID).SetData(pData).Exec(ctx); err != nil {
 			return nil, uotEntry{}, false, err
 		}
 		if err = advanceOperationRevision(ctx, tx, target.ID); err != nil {
@@ -288,7 +292,11 @@ func (s *Server) upsertUoTEntryTx(ctx context.Context, tx *ent.Tx, exitID int, n
 		}
 		if changed {
 			p.Entries[idx] = *existing
-			if err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+			pData, encErr := toMap(p)
+			if encErr != nil {
+				return nil, uotEntry{}, false, encErr
+			}
+			if err = tx.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx); err != nil {
 				return nil, uotEntry{}, false, err
 			}
 			if bumped {
@@ -324,7 +332,11 @@ func (s *Server) upsertUoTEntryTx(ctx context.Context, tx *ent.Tx, exitID int, n
 		ProvisioningAt:   provAt,
 	}
 	p.Entries = append(p.Entries, entry)
-	if err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+	pData, encErr := toMap(p)
+	if encErr != nil {
+		return nil, uotEntry{}, false, encErr
+	}
+	if err = tx.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx); err != nil {
 		return nil, uotEntry{}, false, err
 	}
 	if err = advanceOperationRevision(ctx, tx, target.ID); err != nil {
@@ -351,7 +363,11 @@ func (s *Server) clearUoTEntryProvisioningTx(ctx context.Context, tx *ent.Tx, ex
 	}
 	entry.ProvisioningAt = nil
 	p.Entries[idx] = *entry
-	return tx.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx)
+	pData, encErr := toMap(p)
+	if encErr != nil {
+		return encErr
+	}
+	return tx.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx)
 }
 
 func (s *Server) deleteUnusedUoTCredential(ctx context.Context, c *ent.Credential) (bool, error) {
@@ -712,7 +728,11 @@ func (s *Server) syncUoT(ctx context.Context, exits []*ent.Exit) ([]int, map[str
 					}
 				} else {
 					freshP.Entries = kept
-					if err := tx.Resource.UpdateOneID(freshRow.ID).SetData(toMap(freshP)).Exec(ctx); err != nil {
+					freshData, encErr := toMap(freshP)
+					if encErr != nil {
+						return encErr
+					}
+					if err := tx.Resource.UpdateOneID(freshRow.ID).SetData(freshData).Exec(ctx); err != nil {
 						return err
 					}
 				}
@@ -965,7 +985,11 @@ func (s *Server) ensureUoTEntryReady(ctx context.Context, e *ent.Exit, entryGate
 					}
 					item.ProvisioningAt = nil
 					cur.Entries[idx] = *item
-					if txErr = cTx.Resource.UpdateOneID(row.ID).SetData(toMap(cur)).Exec(cleanupCtx); txErr != nil {
+					curData, encErr := toMap(cur)
+					if encErr != nil {
+						return encErr
+					}
+					if txErr = cTx.Resource.UpdateOneID(row.ID).SetData(curData).Exec(cleanupCtx); txErr != nil {
 						return txErr
 					}
 					return cTx.Commit()
@@ -988,7 +1012,11 @@ func (s *Server) ensureUoTEntryReady(ctx context.Context, e *ent.Exit, entryGate
 					}
 				} else {
 					cur.Entries = kept
-					if txErr = cTx.Resource.UpdateOneID(row.ID).SetData(toMap(cur)).Exec(cleanupCtx); txErr != nil {
+					curData, encErr := toMap(cur)
+					if encErr != nil {
+						return encErr
+					}
+					if txErr = cTx.Resource.UpdateOneID(row.ID).SetData(curData).Exec(cleanupCtx); txErr != nil {
 						return txErr
 					}
 				}
@@ -1008,7 +1036,7 @@ func (s *Server) ensureUoTEntryReady(ctx context.Context, e *ent.Exit, entryGate
 	if bumped {
 		s.publishOperationRevision(ctx, n.GateID)
 	}
-	if targetGate.LastSeenAt == nil || time.Since(*targetGate.LastSeenAt) > 90*time.Second {
+	if targetGate.LastSeenAt == nil || time.Since(*targetGate.LastSeenAt) > gateOnlineTTL {
 		cleanup()
 		return nil, errGateOffline
 	}
@@ -1040,7 +1068,7 @@ func (s *Server) ensureUoTEntryReady(ctx context.Context, e *ent.Exit, entryGate
 			cleanup()
 			return nil, errors.New("出口 VPS 配置应用失败：" + tg.LastError)
 		}
-		if tg.LastSeenAt == nil || time.Since(*tg.LastSeenAt) > 90*time.Second {
+		if tg.LastSeenAt == nil || time.Since(*tg.LastSeenAt) > gateOnlineTTL {
 			cleanup()
 			return nil, errGateOffline
 		}
@@ -1074,7 +1102,11 @@ func (s *Server) markUoTEntryDrainTx(ctx context.Context, tx *ent.Tx, exitID, ol
 	if drainUntilRevision > entry.DrainUntilRevision {
 		entry.DrainUntilRevision = drainUntilRevision
 		p.Entries[idx] = *entry
-		return tx.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx)
+		pData, encErr := toMap(p)
+		if encErr != nil {
+			return encErr
+		}
+		return tx.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx)
 	}
 	return nil
 }
@@ -1138,7 +1170,7 @@ func (s *Server) uotOutboundForEntry(ctx context.Context, e *ent.Exit, entryID i
 	if err != nil {
 		return contracts.Outbound{}, err
 	}
-	if g.PublicHost == "" || string(g.Status) != "active" {
+	if g.PublicHost == "" || g.Status != gate.StatusActive {
 		return contracts.Outbound{}, errors.New("出口 VPS 不可用")
 	}
 	server, user, err := s.uotEntryKeys(p, entryID)
@@ -1262,7 +1294,9 @@ func (s *Server) acknowledgeUoT(ctx context.Context, gid int, applied int64) (re
 			if err = tx.Resource.DeleteOneID(row.ID).Exec(ctx); err != nil {
 				return err
 			}
-		} else if err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+		} else if pData, encErr := toMap(p); encErr != nil {
+			return encErr
+		} else if err = tx.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -1298,9 +1332,8 @@ func (s *Server) acknowledgeUoT(ctx context.Context, gid int, applied int64) (re
 		s.publishOperationRevision(ctx, id)
 	}
 	if len(drainedReceivers) > 0 {
-		if _, err = s.RequestCredSync(ctx); err != nil {
-			s.tasks.note("uot-drain-cred-sync", err)
-		}
+		_, err = s.RequestCredSync(ctx)
+		s.noteUoTDrainCredSync(err)
 	}
 	return nil
 }
@@ -1606,7 +1639,11 @@ func (s *Server) probeUoT(ctx context.Context, entry *ent.Gate, nid int, exitID 
 		ProbeUserKey:  uk,
 		ProbeStatsKey: fmt.Sprintf("uot-probe-%d-%d", entry.ID, n.ID),
 	}
-	row, err := tx.Resource.Create().SetKind(uotResourceKind).SetKey(probeKey).SetOwnerID(n.GateID).SetData(toMap(p)).Save(ctx)
+	pData, encErr := toMap(p)
+	if encErr != nil {
+		return nil, encErr
+	}
+	row, err := tx.Resource.Create().SetKind(uotResourceKind).SetKey(probeKey).SetOwnerID(n.GateID).SetData(pData).Save(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1657,7 +1694,11 @@ func (s *Server) runUoTChainProbe(ctx context.Context, entry, target *ent.Gate, 
 		return nil, err
 	}
 	ob := contracts.Outbound{ID: 1, Tag: "probe-exit", Protocol: "shadowsocks", Address: target.PublicHost, Port: port, Username: uotMethod, Password: server + ":" + user, Settings: map[string]any{"udp_over_tcp": true}}
-	payload := map[string]any{"address": ob.Address, "port": ob.Port, "public_only": publicOnly, "target": s.probeTarget(ctx), "native": toMap(ob), "kernels": kernels, "drivers": drivers}
+	nativeData, encErr := toMap(ob)
+	if encErr != nil {
+		return nil, encErr
+	}
+	payload := map[string]any{"address": ob.Address, "port": ob.Port, "public_only": publicOnly, "target": s.probeTarget(ctx), "native": nativeData, "kernels": kernels, "drivers": drivers}
 	if download := s.probeDownload(ctx); download != "" {
 		payload["download"] = download
 	}
@@ -1715,7 +1756,9 @@ func (s *Server) pruneUoTOnGateDeleteTx(ctx context.Context, tx *ent.Tx, gid int
 			if err = tx.Resource.DeleteOne(row).Exec(ctx); err != nil {
 				return nil, err
 			}
-		} else if err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(p)).Exec(ctx); err != nil {
+		} else if pData, encErr := toMap(p); encErr != nil {
+			return nil, encErr
+		} else if err = tx.Resource.UpdateOneID(row.ID).SetData(pData).Exec(ctx); err != nil {
 			return nil, err
 		}
 		if p.GateID != gid {

@@ -102,7 +102,7 @@ export function CenterOriginBanner() {
       )}
       {pending > 0 && (
         <Notice tone="info" role="status">
-          还有 {pending} 台 Gate 仍连接旧地址（{v.pending_gates.slice(0, 5).map((g) => g.name).join("、")}{pending > 5 ? " 等" : ""}），它们会在下次心跳时用新地址认证后自动切换。列表清空前请不要停用旧域名。
+          还有 {pending} 台 Gate 仍连接旧地址（{v.pending_gates.slice(0, 5).map((g) => g.name).join("、")}{pending > 5 ? " 等" : ""}），它们会在下次心跳时用新地址认证后自动切换（若已设置 Gate 专用地址，将优先切换到该地址）。列表清空前请不要停用旧域名。
         </Notice>
       )}
       {confirm && <ChangeOrigin value={v} close={() => setConfirm(false)} />}

@@ -27,7 +27,7 @@ func TestBrowserSessionsBootCancellationAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := browserConfig{Plan: contracts.BrowserTestPlan{GateID: gid, Port: 23001, RTCPort: 23002, CertID: 1, Host: "gate.example.test", Origin: "https://center.example.test", PublicKey: base64.RawURLEncoding.EncodeToString(pub)}, Key: sealed}
-	s.Store.Ent.Resource.Create().SetKind(browserConfigKind).SetKey(itoa(gid)).SetOwnerID(gid).SetData(toMap(config)).ExecX(ctx)
+	s.Store.Ent.Resource.Create().SetKind(browserConfigKind).SetKey(itoa(gid)).SetOwnerID(gid).SetData(mustToMap(t, config)).ExecX(ctx)
 	observation := contracts.BrowserTestObservation{Healthy: true, Boot: strings.Repeat("a", 32), ObservedAt: time.Now()}
 	if err = s.Store.Transient.Set(ctx, "browser-test:"+itoa(gid), jsonText(observation), time.Minute); err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestBrowserSessionsBootCancellationAndOwnership(t *testing.T) {
 	}
 	uploaded := mustJSON(t, admin, "POST", "/api/v1/admin/certs", map[string]any{"name": "short test certificate", "domain": "gate.example.test", "cert_pem": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), "key_pem": keyPEM}, 200)
 	config.Plan.CertID = int64(uploaded["id"].(float64))
-	s.Store.Ent.Resource.Update().Where(resource.KindEQ(browserConfigKind), resource.KeyEQ(itoa(gid))).SetData(toMap(config)).ExecX(ctx)
+	s.Store.Ent.Resource.Update().Where(resource.KindEQ(browserConfigKind), resource.KeyEQ(itoa(gid))).SetData(mustToMap(t, config)).ExecX(ctx)
 	quic := mustJSON(t, admin, "POST", "/api/v1/admin/gates/"+itoa(gid)+"/browser-tests", map[string]any{"purpose": "webtransport"}, 201)
 	if quic["certificate_hash"] != certFingerprint(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))) {
 		t.Fatal("session hash does not match configured leaf")

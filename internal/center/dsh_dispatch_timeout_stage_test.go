@@ -77,7 +77,7 @@ func TestDSHDispatchTimeoutDistinguishesPreAndPostStage(t *testing.T) {
 			DSHStatus:      "queued",
 		}
 		rec.ExternalData.Text = text
-		row, err := srv.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(rec.ID).SetData(toMap(rec)).Save(ctx)
+		row, err := srv.Store.Ent.Resource.Create().SetKind(observationKind).SetKey(rec.ID).SetData(mustToMap(t, rec)).Save(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

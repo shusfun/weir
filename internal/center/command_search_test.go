@@ -52,9 +52,9 @@ func TestCommandSearchAdminAndStatusKeywords(t *testing.T) {
 	now := time.Now().UTC()
 	start, next := networkPeriod(now, 1)
 	s.Store.Ent.Resource.Create().SetKind(gateTrafficConfigKind).SetKey(itoa(int(fg1.id))).
-		SetData(toMap(gateTrafficSettings{Quota: 1000, Mode: "sum", ResetDay: 1})).ExecX(ctx)
+		SetData(mustToMap(t, gateTrafficSettings{Quota: 1000, Mode: "sum", ResetDay: 1})).ExecX(ctx)
 	s.Store.Ent.Resource.Create().SetKind(gateTrafficKind).SetKey(itoa(int(fg1.id))).
-		SetData(toMap(gateNetworkUsage{Start: start, Next: next, ObservedAt: now, TotalTX: 850})).ExecX(ctx)
+		SetData(mustToMap(t, gateNetworkUsage{Start: start, Next: next, ObservedAt: now, TotalTX: 850})).ExecX(ctx)
 
 	// Gate 2: 离线且应用失败（异常）。
 	fg2 := pairFakeGate(t, admin)

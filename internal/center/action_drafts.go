@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shusfun/weir/internal/store/ent/resource"
 )
 
 // 草稿：dsh 提交 → 后端用手动操作的同一套校验试运行（不改数据）→ 不通过把原因原样交回 dsh，不打扰管理员；
@@ -30,7 +27,7 @@ func (s *Server) automaticDraftAllowed(ctx context.Context, origin DraftOrigin) 
 }
 
 // submitActionDraft 校验并试运行一份草稿；不通过返回原因，通过后保存等管理员确认。
-// origin 必须属于五态 DraftOrigin，空值或未知值一律硬拒绝 invalid_draft_origin，绝不默认回落。
+// origin 必须属于六态 DraftOrigin，空值或未知值一律硬拒绝 invalid_draft_origin，绝不默认回落。
 func (s *Server) submitActionDraft(ctx context.Context, origin DraftOrigin, explain string, steps []DraftStep) (*Draft, error) {
 	policy, err := draftPolicy(origin)
 	if err != nil {
@@ -47,6 +44,14 @@ func (s *Server) submitActionDraft(ctx context.Context, origin DraftOrigin, expl
 		return nil, fmt.Errorf("一份草稿要有 1 到 %d 步", maxDraftSteps)
 	}
 	d := &Draft{ID: randomToken(12), Kind: "actions", Origin: origin, Explain: explain, CreatedAt: time.Now().UTC(), Steps: steps, TraceID: taskTrace(ctx)}
+	var optGrant autoOptimizeGrant
+	if origin == DraftOriginAutoOptimize {
+		g, ok := ctx.Value(optimizeRunKey{}).(autoOptimizeGrant)
+		if !ok || g.RunID == "" || !g.Until.After(time.Now()) {
+			return nil, errors.New("自优化草稿只能由自动运维提交")
+		}
+		optGrant = g
+	}
 	if origin == DraftOriginAdminChat {
 		_, d.Drawer, _ = s.activeContext(ctx)
 	}
@@ -58,7 +63,17 @@ func (s *Server) submitActionDraft(ctx context.Context, origin DraftOrigin, expl
 	if err := s.planDraft(ctx, d, false); err != nil {
 		return nil, err
 	}
-	if policy.AllowAutoApply {
+	if origin == DraftOriginAutoOptimize {
+		usedKey := "optimize-run-used:" + optGrant.RunID
+		acquired, err := s.Store.KV.SetNX(ctx, usedKey, d.ID, 6*time.Minute)
+		if err != nil {
+			return nil, err
+		}
+		if !acquired {
+			return nil, errors.New("本次自优化授权已用过，一次运行只能提交一份草稿")
+		}
+		d.AutoRunID = optGrant.RunID
+	} else if policy.AllowAutoApply {
 		if applied, err := s.tryAutomaticProtection(ctx, d); err != nil {
 			return nil, err
 		} else if applied {
@@ -87,13 +102,13 @@ const maxDraftSteps = 20
 
 // resolveDraftTopoOrder 校验全部能力存在性、as 别名定义、$alias 依赖引用与有向无环图约束，
 // 显式拒绝未定义别名与循环依赖，并按确定性（原索引优先）拓扑序返回步骤下标。
-func resolveDraftTopoOrder(capScope string, steps []DraftStep) ([]int, error) {
+func (s *Server) resolveDraftTopoOrder(capScope string, steps []DraftStep) ([]int, error) {
 	caps := make([]Capability, len(steps))
 	aliasDef := make(map[string]int, len(steps))
 	aliasKind := make(map[string]string, len(steps))
 	for i := range steps {
 		st := &steps[i]
-		c, ok := findCap(capScope, st.Action)
+		c, ok := s.findCap(capScope, st.Action)
 		if !ok || c.Kind != "draft" {
 			return nil, fmt.Errorf("第 %d 步：没有能力 %q（用 list_actions 查看可以提交的能力）", i+1, st.Action)
 		}
@@ -177,7 +192,7 @@ func (s *Server) planDraft(ctx context.Context, d *Draft, confirm bool) error {
 	if err != nil {
 		return err
 	}
-	order, err := resolveDraftTopoOrder(policy.CapScope, d.Steps)
+	order, err := s.resolveDraftTopoOrder(policy.CapScope, d.Steps)
 	if err != nil {
 		return err
 	}
@@ -186,7 +201,7 @@ func (s *Server) planDraft(ctx context.Context, d *Draft, confirm bool) error {
 	d.Danger = false
 	for _, i := range order {
 		st := &d.Steps[i]
-		c, _ := findCap(policy.CapScope, st.Action)
+		c, _ := s.findCap(policy.CapScope, st.Action)
 		if st.Args == nil {
 			st.Args = map[string]any{}
 		}
@@ -238,234 +253,41 @@ func (s *Server) planDraft(ctx context.Context, d *Draft, confirm bool) error {
 // applyActionDraft 以点确认的管理员身份执行。管理员可以在确认窗里改字段（edits: 步骤序号 → 字段 → 新值），
 // 改过的字段做标记并重新试运行；相关数据自起草后被改动则拒绝。
 func (s *Server) applyActionDraft(c *gin.Context, d *Draft) {
-	policy, err := draftPolicy(d.Origin)
-	if err != nil {
-		failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
-		return
-	}
 	var req struct {
 		Edits map[string]map[string]any `json:"edits"`
 	}
 	_ = c.ShouldBindJSON(&req)
 	// 确认时的重新试运行与执行都带上这次请求的编号：处理函数的 5xx 与下面的失败记录用同一个编号。
 	ctx := withTrace(c.Request.Context(), c.GetString("request_id"))
-	jobTitle(ctx, fmt.Sprintf("确认 dsh 草稿（%d 步）", len(d.Steps)))
-	before := d.Versions
-	// 先只读一遍引用对象的版本：数据已被改动就直接拒绝，不在旧数据上再跑一次实测。
-	quick := newPlanCtx(policy.CapScope)
-	quickOrder, orderErr := resolveDraftTopoOrder(policy.CapScope, d.Steps)
-	if orderErr != nil {
-		for i := range d.Steps {
-			quickOrder = append(quickOrder, i)
-		}
-	}
-	for _, i := range quickOrder {
-		st := d.Steps[i]
-		if capb, ok := findCap(policy.CapScope, st.Action); ok {
-			_ = s.checkArgs(ctx, quick, capb.Params, st.Args)
-			if st.As != "" {
-				quick.refs[st.As] = capb.Object
-			}
-		}
-	}
-	for k := range before {
-		if k == workerPolicyKey {
-			profile, _, err := s.workerPolicy(ctx)
-			if err == nil {
-				quick.versions[k] = profile.Revision
-			}
-		}
-		if id, ok := strings.CutPrefix(k, "protection-action:"); ok {
-			row, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(protectionActionKind), resource.KeyEQ(id)).Only(ctx)
-			if err == nil {
-				var action protectionAction
-				if decodeStrict(row.Data, &action) == nil {
-					quick.versions[k] = protectionActionRevision(action)
-				}
-			}
-		}
-		if k == protectionPolicyKey {
-			profile, _, err := s.protectionPolicy(ctx)
-			if err == nil {
-				quick.versions[k] = profile.Revision
-			}
-		}
-		if k == accountPolicyKey {
-			profile, err := s.accountPolicy(ctx)
-			if err == nil {
-				quick.versions[k] = profile.Revision
-			}
-		}
-		if k == "ai-profile" {
-			profile, err := s.aiProfile(ctx)
-			if err == nil {
-				quick.versions[k] = profile.Revision
-			}
-		}
-		if name, ok := strings.CutPrefix(k, "driver:"); ok {
-			quick.versions[k] = driverVersion(ctx, s, name)
-		}
-	}
-	for k, v := range before {
-		if quick.versions[k] != v {
-			s.recordDraft(ctx, d, draftFailed, "草稿依据的数据已被改动，要重新生成", nil, nil)
-			failDetail(c, 409, "draft_stale", "草稿依据的数据已被改动，请让 dsh 重新生成", nil)
-			return
-		}
-	}
-	for idx, fields := range req.Edits {
-		i, err := strconv.Atoi(idx)
-		if err != nil || i < 0 || i >= len(d.Steps) {
-			failure(c, 400, "invalid_edit")
-			return
-		}
-		st := &d.Steps[i]
-		for k, v := range fields {
-			if key, ok := strings.CutPrefix(k, "set."); ok {
-				set, _ := st.Args["set"].(map[string]any)
-				if set == nil {
-					set = map[string]any{}
-				}
-				set[key] = v
-				st.Args["set"] = set
-			} else {
-				st.Args[k] = v
-			}
-			st.Edited = append(st.Edited, k)
-		}
-	}
-	jobStep(ctx, "正在按确认时的数据重新试运行", 0)
-	if err := s.planDraft(ctx, d, true); err != nil {
-		slog.Warn("draft rejected at confirm", "trace", c.GetString("request_id"), "draft", d.ID, "err", redact(err.Error()))
-		s.recordDraft(ctx, d, draftFailed, err.Error(), nil, nil)
-		failDetail(c, 422, draftFailureCode(err, "draft_invalid"), err.Error(), nil)
-		return
-	}
-	for k, v := range before {
-		if d.Versions[k] != v {
-			s.recordDraft(ctx, d, draftFailed, "草稿依据的数据已被改动，要重新生成", nil, nil)
-			failDetail(c, 409, "draft_stale", "草稿依据的数据已被改动，请让 dsh 重新生成", nil)
-			return
-		}
-	}
-	judged := policy.NeedsLayaRejudge
-	rejudgeNote := ""
-	if judged {
-		var blocked bool
-		rejudgeNote, blocked = s.rejudgeOpsDraft(ctx, d)
-		if blocked {
-			d.OpsStatus = "blocked"
-			_ = s.saveDraft(ctx, d)
-			s.markOpsRecord(ctx, d, "blocked", rejudgeNote)
-			failDetail(c, 409, "draft_blocked", rejudgeNote, gin.H{"ops_status": "blocked"})
-			return
-		}
-	}
-	execOrder, err := resolveDraftTopoOrder(policy.CapScope, d.Steps)
-	if err != nil {
-		s.recordDraft(ctx, d, draftFailed, err.Error(), nil, nil)
-		failDetail(c, 422, draftFailureCode(err, "draft_invalid"), err.Error(), nil)
-		return
-	}
-	// 开始执行后不再接受取消：做了一半的步骤要么做完，要么按失败撤回
-	if !jobCommit(c) {
-		return
-	}
 	x := &execCtx{actor: c, created: map[string]int{}, tags: map[string]string{}}
-	var undo []func(context.Context) error
-	var kept []string // 已执行、没有撤回办法的步骤（如开始下载内核、重启内核）
-	for pos, idx := range execOrder {
-		st := &d.Steps[idx]
-		capb, _ := findCap(policy.CapScope, st.Action)
-		prefix := fmt.Sprintf("第 %d/%d 步（%s）· ", pos+1, len(d.Steps), st.Title)
-		jobStep(ctx, prefix+"正在执行", 0)
-		// 步骤经确认者的请求调用处理函数（invoke）：它报告的步骤也带上是第几步
-		orig := c.Request
-		c.Request = orig.WithContext(jobPrefix(orig.Context(), prefix))
-		u, err := capb.exec(jobPrefix(ctx, prefix), s, x, st)
-		c.Request = orig
-		if err != nil {
-			var failed []string
-			// 撤回不跟着取消与时限：前面的步骤必须撤干净
-			bg := context.WithoutCancel(ctx)
-			for j := len(undo) - 1; j >= 0; j-- {
-				if undo[j] != nil {
-					if e := undo[j](bg); e != nil {
-						failed = append(failed, e.Error())
-					}
-				}
-			}
-			msg := fmt.Sprintf("第 %d 步（%s）失败：%v。前面的步骤已撤回，草稿没有生效。", idx+1, st.Title, err)
-			if len(kept) > 0 {
-				msg = fmt.Sprintf("第 %d 步（%s）失败：%v。前面能撤回的步骤已撤回；以下步骤已经执行、无法撤回：%s。", idx+1, st.Title, err, strings.Join(kept, "、"))
-			}
-			if len(failed) > 0 {
-				msg += "撤回时出错：" + strings.Join(failed, "；")
-			}
-			slog.Warn("draft failed", "trace", c.GetString("request_id"), "draft", d.ID, "step", idx+1, "action", st.Action, "err", redact(msg))
-			s.recordDraft(context.WithoutCancel(ctx), d, draftFailed, msg, nil, nil)
-			failDetail(c, 422, draftFailureCode(err, "draft_failed"), msg, nil)
+	res, err := s.executeDraft(ctx, d, x, draftExecOptions{
+		Edits:     req.Edits,
+		Commit:    func() bool { return jobCommit(c) },
+		ActorID:   c.GetInt("user_id"),
+		ClientIP:  c.ClientIP(),
+		RequestID: c.GetString("request_id"),
+	})
+	if err != nil {
+		if c.Writer.Written() {
 			return
 		}
-		if u == nil && !capb.Last {
-			kept = append(kept, st.Title)
-		}
-		undo = append(undo, u)
-	}
-	_ = s.Store.KV.Del(ctx, draftPrefix+d.ID)
-	s.notifyConsole("drafts", "")
-	steps := make([]map[string]any, 0, len(d.Steps))
-	for _, st := range d.Steps {
-		capb, _ := findCap(policy.CapScope, st.Action)
-		steps = append(steps, map[string]any{"action": st.Action, "title": st.Title, "args": withoutSecrets(capb.Params, st.Args), "edited": st.Edited})
-	}
-	if judged {
-		reason, blocked := s.retestOpsDraft(ctx, d)
-		if blocked {
-			bg := context.WithoutCancel(ctx)
-			var failed []string
-			for j := len(undo) - 1; j >= 0; j-- {
-				if undo[j] != nil {
-					if e := undo[j](bg); e != nil {
-						failed = append(failed, e.Error())
-					}
-				}
+		var e *draftExecError
+		if errors.As(err, &e) {
+			if e.Code == "invalid_edit" {
+				failure(c, 400, "invalid_edit")
+				return
 			}
-			d.OpsStatus = "rolled_back"
-			msg := "执行后复测没有改善，已回退：" + reason
-			if rejudgeNote != "" {
-				msg = rejudgeNote + "；" + msg
-			}
-			if len(kept) > 0 {
-				msg += "。无法撤回：" + strings.Join(kept, "、")
-			}
-			if len(failed) > 0 {
-				d.OpsStatus = "rollback_failed"
-				msg = "执行后复测未通过，回退未完成：" + reason + "。" + strings.Join(failed, "；")
-				if rejudgeNote != "" {
-					msg = rejudgeNote + "；" + msg
-				}
-			}
-			s.recordDraft(bg, d, draftFailed, msg, nil, nil)
-			s.markOpsRecord(bg, d, d.OpsStatus, msg)
-			failDetail(c, 422, "draft_retest_failed", msg, gin.H{"ops_status": d.OpsStatus})
+			failDetail(c, e.Status, e.Code, e.Message, gin.H(e.Extra))
 			return
 		}
-		d.OpsStatus = "applied"
-		appliedNote := "已执行，复测有改善"
-		if rejudgeNote != "" {
-			appliedNote = rejudgeNote + "；" + appliedNote
-		}
-		s.markOpsRecord(ctx, d, "applied", appliedNote)
+		failDetail(c, 422, "draft_failed", err.Error(), nil)
+		return
 	}
-	auditDetail := map[string]any{"origin": string(d.Origin), "explain": d.Explain, "steps": steps, "trace_id": taskTrace(ctx), "request_id": c.GetString("request_id")}
-	if rejudgeNote != "" {
-		auditDetail["rejudge_note"] = rejudgeNote
+	resp := gin.H{"applied": res.Applied, "outputs": res.Outputs, "node_ids": res.Nodes, "gate_ids": res.Gates, "ops_status": res.OpsStatus}
+	if res.AuditError != "" {
+		resp["audit_error"] = res.AuditError
 	}
-	_, _ = s.Store.Ent.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("ai.apply").SetTarget("dsh 草稿 · 管理员确认 " + d.ID).SetResult("ok").SetIP(c.ClientIP()).
-		SetDetail(auditDetail).Save(ctx)
-	s.recordDraft(ctx, d, draftApplied, "", x.nodes, x.gates)
-	c.JSON(200, gin.H{"applied": len(d.Steps), "outputs": x.outputs, "node_ids": x.nodes, "gate_ids": x.gates, "ops_status": d.OpsStatus})
+	c.JSON(200, resp)
 }
 
 func draftFailureCode(err error, fallback string) string {

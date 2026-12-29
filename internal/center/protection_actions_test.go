@@ -16,7 +16,7 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 	ctx := t.Context()
 	doc := policydata.Empty()
 	doc.Site["enabled"] = json.RawMessage(`true`)
-	s.Store.Ent.Setting.Create().SetKey(protectionPolicyKey).SetValue(toMap(doc)).SaveX(ctx)
+	s.Store.Ent.Setting.Create().SetKey(protectionPolicyKey).SetValue(mustToMap(t, doc)).SaveX(ctx)
 	event := &SecurityEvent{ID: 77, SourceIP: "203.0.113.7", Status: "analyzing", CreatedAt: time.Now().UTC(), TraceID: randomHex(16)}
 	if err := s.saveEvent(ctx, event); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 	// A repeat after revocation and disabling automation returns a receipt;
 	// it must neither reactivate the rule nor produce a new approval draft.
 	doc.Site["enabled"] = json.RawMessage(`false`)
-	if err = s.Store.Ent.Setting.Update().Where(setting.KeyEQ(protectionPolicyKey)).SetValue(toMap(doc)).Exec(ctx); err != nil {
+	if err = s.Store.Ent.Setting.Update().Where(setting.KeyEQ(protectionPolicyKey)).SetValue(mustToMap(t, doc)).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	replayed, err := s.submitActionDraft(bound, DraftOriginSecurityEvent, "重复提交不能恢复已撤销处置", steps)
@@ -76,16 +76,19 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 func TestProtectionActionRevisionIgnoresDeliveryButDetectsRevocation(t *testing.T) {
 	parallelTest(t)
 	a := protectionAction{ID: "action", Kind: "block", IP: "203.0.113.7", Until: time.Now().Add(time.Hour), Notification: "pending"}
-	revision := protectionActionRevision(a)
+	revision, err := protectionActionRevision(a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.Notification = "failed"
 	a.NotificationAttempts = 3
 	next := time.Now().Add(time.Minute)
 	a.NotificationNext = &next
-	if got := protectionActionRevision(a); got != revision {
-		t.Fatal("delivery changed approval version")
+	if got, err := protectionActionRevision(a); err != nil || got != revision {
+		t.Fatalf("delivery changed approval version: got=%q err=%v", got, err)
 	}
 	a.RevokedAt = &next
-	if got := protectionActionRevision(a); got == revision {
-		t.Fatal("revocation did not change approval version")
+	if got, err := protectionActionRevision(a); err != nil || got == revision {
+		t.Fatalf("revocation did not change approval version: got=%q err=%v", got, err)
 	}
 }

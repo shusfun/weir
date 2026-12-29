@@ -31,10 +31,6 @@ const (
 	FieldSettings = "settings"
 	// FieldExpiresAt holds the string denoting the expires_at field in the database.
 	FieldExpiresAt = "expires_at"
-	// FieldShareToken holds the string denoting the share_token field in the database.
-	FieldShareToken = "share_token"
-	// FieldShareExpiresAt holds the string denoting the share_expires_at field in the database.
-	FieldShareExpiresAt = "share_expires_at"
 	// FieldDownloads holds the string denoting the downloads field in the database.
 	FieldDownloads = "downloads"
 	// FieldPosition holds the string denoting the position field in the database.
@@ -57,8 +53,6 @@ var Columns = []string{
 	FieldOperators,
 	FieldSettings,
 	FieldExpiresAt,
-	FieldShareToken,
-	FieldShareExpiresAt,
 	FieldDownloads,
 	FieldPosition,
 	FieldCreatedAt,
@@ -81,8 +75,6 @@ var (
 	DefaultEnabled bool
 	// DefaultAllSources holds the default value on creation for the "all_sources" field.
 	DefaultAllSources bool
-	// DefaultShareToken holds the default value on creation for the "share_token" field.
-	DefaultShareToken string
 	// DefaultDownloads holds the default value on creation for the "downloads" field.
 	DefaultDownloads int
 	// DefaultPosition holds the default value on creation for the "position" field.
@@ -117,16 +109,6 @@ func ByAllSources(opts ...sql.OrderTermOption) OrderOption {
 // ByExpiresAt orders the results by the expires_at field.
 func ByExpiresAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldExpiresAt, opts...).ToFunc()
-}
-
-// ByShareToken orders the results by the share_token field.
-func ByShareToken(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldShareToken, opts...).ToFunc()
-}
-
-// ByShareExpiresAt orders the results by the share_expires_at field.
-func ByShareExpiresAt(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldShareExpiresAt, opts...).ToFunc()
 }
 
 // ByDownloads orders the results by the downloads field.

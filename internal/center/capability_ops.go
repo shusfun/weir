@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -400,17 +401,16 @@ func planOp(c Capability) func(ctx context.Context, s *Server, p *planCtx, st *D
 			}
 			return nil
 		}
-		request := func(args map[string]any) (gin.Params, url.Values, map[string]any, string, error) {
-			params, err := o.path(ctx, s, args)
-			if err != nil {
-				return nil, nil, nil, "", err
+		request := func(args map[string]any) (params gin.Params, q url.Values, body map[string]any, h string, err error) {
+			if params, err = o.path(ctx, s, args); err != nil {
+				return
 			}
-			var q url.Values
 			if o.query != nil {
 				q = o.query(args)
 			}
-			body := o.reqBody(args)
-			return params, q, body, settingsHash(map[string]any{"path": params, "query": q, "body": body}), nil
+			body = o.reqBody(args)
+			h, err = settingsHash(map[string]any{"path": params, "query": q, "body": body})
+			return
 		}
 		params, q, body, h, err := request(eff)
 		if err != nil {
@@ -430,8 +430,13 @@ func planOp(c Capability) func(ctx context.Context, s *Server, p *planCtx, st *D
 				return fmt.Errorf("%s 还没有接入试运行，不能作为草稿提交", c.Name)
 			}
 			var r dryResult
-			b, _ := json.Marshal(raw)
-			_ = json.Unmarshal(b, &r)
+			b, err := json.Marshal(raw)
+			if err != nil {
+				return fmt.Errorf("编码试运行结果失败：%w", err)
+			}
+			if err := json.Unmarshal(b, &r); err != nil {
+				return fmt.Errorf("解码试运行结果失败：%w", err)
+			}
 			pinned := false
 			for k, v := range r.Pin {
 				if _, given := st.Args[k]; !given {
@@ -634,7 +639,11 @@ func (s *Server) readVia(ctx context.Context, handler gin.HandlerFunc, method st
 	if code >= 300 {
 		err := handlerError(code, out)
 		if e, ok := out["error"].(map[string]any); ok && e["result"] != nil {
-			b, _ := json.Marshal(modelSafe(e["result"]))
+			b, marshalErr := json.Marshal(modelSafe(e["result"]))
+			if marshalErr != nil { // json-err-tolerated: fall back to returning primary handler error without detail suffix
+				slog.WarnContext(ctx, "encode capability error result failed", "err", sanitizeReasonError(marshalErr))
+				return nil, err
+			}
 			return nil, fmt.Errorf("%v；结果：%s", err, b)
 		}
 		return nil, err
@@ -734,8 +743,15 @@ func withoutSecrets(params []Param, args map[string]any) map[string]any {
 
 // toModel 把结构体（视图）转成 map 再去掉机密。
 func toModel(v any) any {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil { // json-err-tolerated: preserves nil-on-error contract asserted by TestCenterJSONErrors/capability_ops_toModel and logs WARN
+		slog.Warn("encode value for model view failed", "err", sanitizeReasonError(err))
+		return nil
+	}
 	var out any
-	_ = json.Unmarshal(b, &out)
+	if err := json.Unmarshal(b, &out); err != nil { // json-err-tolerated: preserves nil-on-error contract for model view conversion and logs WARN
+		slog.Warn("decode value for model view failed", "err", sanitizeReasonError(err))
+		return nil
+	}
 	return modelSafe(out)
 }

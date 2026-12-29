@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -92,7 +93,8 @@ func validatePlugin(files map[string]string) (pluginMeta, error) {
 		}
 	}
 	if err := json.Unmarshal([]byte(files["package.json"]), &meta); err != nil {
-		return meta, errors.New("package.json 不是有效的 JSON")
+		slog.Warn("decode dsh plugin package.json failed", "err", sanitizeReasonError(err))
+		return meta, wrapErrCause("package.json 不是有效的 JSON", err)
 	}
 	if meta.Name != dshPluginName || !dsh.ValidVersion(meta.Version) || !dsh.ValidRange(meta.Weir.DSH) {
 		return meta, errors.New("package.json 的 name、version 或 weir.dsh 兼容范围无效")

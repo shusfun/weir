@@ -18,11 +18,19 @@ func TestSingboxRejectTagMatchesInbound(t *testing.T) {
 }
 
 func TestRejectUDPStopsShadowsocksListen(t *testing.T) {
-	sb := string(rejectUDP([]byte(`{"inbounds":[{"type":"shadowsocks","tag":"inbound-7-shadowsocks"}],"route":{"rules":[]}}`), "sing-box", []string{"inbound-7-shadowsocks"}))
+	sbBytes, err := rejectUDP([]byte(`{"inbounds":[{"type":"shadowsocks","tag":"inbound-7-shadowsocks"}],"route":{"rules":[]}}`), "sing-box", []string{"inbound-7-shadowsocks"})
+	if err != nil {
+		t.Fatalf("sing-box rejectUDP failed: %v", err)
+	}
+	sb := string(sbBytes)
 	if !strings.Contains(sb, `"network":"tcp"`) || !strings.Contains(sb, `"action":"reject"`) {
 		t.Fatalf("sing-box shadowsocks still listens for UDP: %s", sb)
 	}
-	x := string(rejectUDP([]byte(`{"inbounds":[{"protocol":"shadowsocks","tag":"inbound-7-shadowsocks","settings":{}}],"routing":{"rules":[]},"outbounds":[]}`), "xray", []string{"inbound-7-shadowsocks"}))
+	xBytes, err := rejectUDP([]byte(`{"inbounds":[{"protocol":"shadowsocks","tag":"inbound-7-shadowsocks","settings":{}}],"routing":{"rules":[]},"outbounds":[]}`), "xray", []string{"inbound-7-shadowsocks"})
+	if err != nil {
+		t.Fatalf("xray rejectUDP failed: %v", err)
+	}
+	x := string(xBytes)
 	if !strings.Contains(x, `"network":"tcp"`) || !strings.Contains(x, `"protocol":"blackhole"`) {
 		t.Fatalf("xray shadowsocks still listens for UDP: %s", x)
 	}
@@ -30,11 +38,19 @@ func TestRejectUDPStopsShadowsocksListen(t *testing.T) {
 
 func TestRejectUDPFailsFastInsteadOfDropping(t *testing.T) {
 	in := []byte(`{"inbounds":[{"tag":"in"}],"routing":{"rules":[]},"outbounds":[{"tag":"direct","protocol":"freedom"}]}`)
-	out := string(rejectUDP(in, "xray", []string{"in"}))
+	outBytes, err := rejectUDP(in, "xray", []string{"in"})
+	if err != nil {
+		t.Fatalf("xray rejectUDP failed: %v", err)
+	}
+	out := string(outBytes)
 	if !strings.Contains(out, `"outboundTag":"udp-reject"`) || !strings.Contains(out, `"protocol":"blackhole"`) || strings.Contains(out, `"port":1`) {
 		t.Fatalf("xray udp reject = %s", out)
 	}
-	sb := string(rejectUDP(in, "sing-box", []string{"in"}))
+	sbBytes, err := rejectUDP(in, "sing-box", []string{"in"})
+	if err != nil {
+		t.Fatalf("sing-box rejectUDP failed: %v", err)
+	}
+	sb := string(sbBytes)
 	if !strings.Contains(sb, `"action":"reject"`) || !strings.Contains(sb, `"network":"udp"`) {
 		t.Fatalf("sing-box udp reject = %s", sb)
 	}

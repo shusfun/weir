@@ -350,7 +350,10 @@ func (s *Server) loadKernelRolloutState(ctx context.Context) (KernelRolloutState
 }
 
 func (s *Server) saveRolloutSetting(ctx context.Context, key string, doc any, nextRev, expectedDBRev int64, exists bool, now time.Time) error {
-	val := toMap(doc)
+	val, encErr := toMap(doc)
+	if encErr != nil {
+		return encErr
+	}
 	if !exists {
 		err := s.Store.Ent.Setting.Create().
 			SetKey(key).

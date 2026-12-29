@@ -27,6 +27,7 @@ import { relativeTime, type Gate } from "../lib/core";
 import {
   advisorRoleMeta,
   findAdvisorForGate,
+  formatGateEligibility,
   formatPeakCompareRow,
   formatPurityRisk,
   formatRouteLabel,
@@ -68,15 +69,26 @@ export function GateRoleBadges({
 }) {
   if (!asset) return null;
   const roleMeta = advisorRoleMeta(asset.role);
+  const elig = formatGateEligibility(asset);
   const extraBadges = compact
     ? []
     : (asset.badges ?? []).filter((b) => typeof b === "string" && b.trim() !== "").slice(0, 4);
-  if (!roleMeta && extraBadges.length === 0) return null;
+  if (!roleMeta && !elig.label && extraBadges.length === 0) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {roleMeta && (
         <Badge variant="soft" tone={roleMeta.tone}>
           {roleMeta.label}
+        </Badge>
+      )}
+      {elig.removed && (
+        <Badge variant="soft" tone="bad" title={elig.label}>
+          {compact ? "已移出" : elig.label}
+        </Badge>
+      )}
+      {elig.warnings.length > 0 && (!elig.removed || !compact) && (
+        <Badge variant="soft" tone="warn" title={`排在后面：${elig.warnings.join("、")}`}>
+          {compact ? "排在后面" : `排在后面：${elig.warnings.join("、")}`}
         </Badge>
       )}
       {extraBadges.map((b) => (

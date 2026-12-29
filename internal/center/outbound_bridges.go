@@ -92,9 +92,12 @@ func (s *Server) saveOutboundBridges(ctx context.Context, db *ent.Client, gid in
 			return err
 		}
 	}
-	data := toMap(struct {
+	data, encErr := toMap(struct {
 		Items []contracts.OutboundBridge `json:"items"`
 	}{sealed})
+	if encErr != nil {
+		return encErr
+	}
 	if row != nil {
 		return db.Resource.UpdateOneID(row.ID).SetData(data).Exec(ctx)
 	}

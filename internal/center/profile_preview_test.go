@@ -1,14 +1,12 @@
 package center
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/subgroup"
 	"github.com/shusfun/weir/internal/subscription"
 )
@@ -91,66 +89,4 @@ func TestPreviewNodesUsesCache(t *testing.T) {
 	if hits.Load() != 0 {
 		t.Fatalf("preview fetched upstream %d times", hits.Load())
 	}
-}
-
-func TestGrantsBothSidesKeepTokens(t *testing.T) {
-	parallelTest(t)
-	s, admin := newInstalledServer(t)
-	ctx := t.Context()
-	a := s.Store.Ent.User.Create().SetEmail("both-a@example.test").SetName("甲").SetPasswordHash("fixture").SaveX(ctx)
-	b := s.Store.Ent.User.Create().SetEmail("both-b@example.test").SetName("乙").SetPasswordHash("fixture").SaveX(ctx)
-	p1 := s.Store.Ent.SubProfile.Create().SetName("日常").SaveX(ctx)
-	p2 := s.Store.Ent.SubProfile.Create().SetName("游戏").SaveX(ctx)
-	token := func(pid, uid int) string {
-		t.Helper()
-		g, err := s.Store.Ent.SubGrant.Query().Where(subgrant.ProfileIDEQ(pid), subgrant.UserIDEQ(uid)).Only(ctx)
-		if err != nil {
-			return ""
-		}
-		return g.Token
-	}
-
-	mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/grants", p1.ID), map[string]any{"user_ids": []int{a.ID, b.ID}}, 200)
-	keepA, keepB := token(p1.ID, a.ID), token(p1.ID, b.ID)
-	if keepA == "" || keepB == "" || keepA == keepB {
-		t.Fatal("profile side did not create independent grants")
-	}
-
-	// 从用户一侧加上 p2：p1 的令牌不变。
-	view := mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/users/%d/subscription-groups", a.ID), map[string]any{"profile_ids": []int{p1.ID, p2.ID}}, 200)
-	granted := 0
-	for _, item := range view["items"].([]any) {
-		if item.(map[string]any)["granted"] == true {
-			granted++
-		}
-	}
-	if granted != 2 || token(p1.ID, a.ID) != keepA || token(p2.ID, a.ID) == "" {
-		t.Fatal("user side rotated or missed grants")
-	}
-	keepA2 := token(p2.ID, a.ID)
-
-	// 从订阅组一侧去掉乙：甲在两个组里的令牌都不变。
-	mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/subscriptions/profiles/%d/grants", p1.ID), map[string]any{"user_ids": []int{a.ID}}, 200)
-	if token(p1.ID, b.ID) != "" || token(p1.ID, a.ID) != keepA || token(p2.ID, a.ID) != keepA2 {
-		t.Fatal("profile side touched unrelated grants")
-	}
-
-	// 从用户一侧去掉 p1：只删这一条。
-	mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/users/%d/subscription-groups", a.ID), map[string]any{"profile_ids": []int{p2.ID}}, 200)
-	if token(p1.ID, a.ID) != "" || token(p2.ID, a.ID) != keepA2 {
-		t.Fatal("user side removal touched kept grant")
-	}
-	got := mustJSON(t, admin, "GET", fmt.Sprintf("/api/v1/admin/users/%d/subscription-groups", a.ID), nil, 200)
-	if items := got["items"].([]any); len(items) != 2 {
-		t.Fatalf("items = %v", items)
-	}
-
-	mustJSON(t, admin, "PUT", fmt.Sprintf("/api/v1/admin/users/%d/subscription-groups", a.ID), map[string]any{"profile_ids": []int{99999}}, 400)
-	mustJSON(t, admin, "PUT", "/api/v1/admin/users/99999/subscription-groups", map[string]any{"profile_ids": []int{}}, 404)
-	if token(p2.ID, a.ID) != keepA2 {
-		t.Fatal("rejected request changed grants")
-	}
-	mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "both-c@example.test", "password": "Passw0rd"}, 200)
-	viewer := login(t, s, "both-c@example.test", "Passw0rd")
-	mustJSON(t, viewer, "PUT", fmt.Sprintf("/api/v1/admin/users/%d/subscription-groups", a.ID), map[string]any{"profile_ids": []int{}}, 403)
 }

@@ -90,7 +90,10 @@ var observationEvidenceCaps = []Capability{{Name: "get_observation_evidence", Ti
 		return nil, errors.New("invalid observation evidence")
 	}
 	var envelope observationEvidence
-	if json.Unmarshal([]byte(raw), &envelope) != nil || !validTraceHex(envelope.TraceID, 32) {
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return nil, fmt.Errorf("invalid observation evidence envelope: %w", err)
+	}
+	if !validTraceHex(envelope.TraceID, 32) {
 		return nil, errors.New("invalid observation evidence envelope")
 	}
 	runes := []rune(string(envelope.Body))

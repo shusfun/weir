@@ -185,7 +185,7 @@ func TestTrafficLeakInspectionGracePeriodThresholdAndSanitizedAlert(t *testing.T
 		"enabled": true, "bot_token": "fixture", "chat_id": "7", "api_base": sink.URL,
 	}, 200)
 
-	// 验证老配置缺少 traffic_leak 时能自动合并默认规则，且阈值范围校验生效。
+	// 验证老配置缺少 traffic_leak 与 pool.single_point 时能自动合并默认规则，且阈值范围校验生效。
 	legacyRules := map[string]any{
 		"rules": map[string]any{
 			"gate_offline": map[string]any{"bell": false, "telegram": false},
@@ -204,12 +204,22 @@ func TestTrafficLeakInspectionGracePeriodThresholdAndSanitizedAlert(t *testing.T
 	if _, ok := rulesMap[alertTrafficLeak]; !ok {
 		t.Fatalf("missing merged default traffic_leak rule: %+v", rulesMap)
 	}
+	spRule, ok := rulesMap[alertPoolSinglePoint].(map[string]any)
+	if !ok || spRule["bell"] != true || spRule["telegram"] != true {
+		t.Fatalf("missing merged default pool.single_point rule: %+v", rulesMap[alertPoolSinglePoint])
+	}
 	if gotRules["traffic_leak_threshold_mib"] != float64(20) {
 		t.Fatalf("expected default threshold 20 MiB, got %v", gotRules["traffic_leak_threshold_mib"])
 	}
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/alert-rules", map[string]any{"traffic_leak_threshold_mib": 0}, 422)
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/alert-rules", map[string]any{"traffic_leak_threshold_mib": 10241}, 422)
 
+	// 再配一台在线 VPS 和直连节点，让自动池自然包含 2 台 VPS，不触发 pool.single_point（不靠手工静默）。
+	fg2 := pairFakeGate(t, admin)
+	if code, _ := fg2.sendHeartbeat(contracts.Heartbeat{NodeTestVersion: 3, Version: "test", Hostname: "sg-peer", Arch: "amd64"}); code != 200 {
+		t.Fatalf("fg2 heartbeat = %d", code)
+	}
+	mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": int(fg2.id), "name": "PeerNode", "preset": "ss2022", "skip_probe": true}, 200)
 	nRes := mustJSON(t, admin, "POST", "/api/v1/admin/nodes", map[string]any{"gate_id": gid, "name": "SecretNodeName", "preset": "vless-reality", "skip_probe": true}, 200)
 	nid := int(nRes["id"].(float64))
 	uRes := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"name": "SecretUserName", "email": "secret-user@example.test", "all_nodes": true, "unlimited": true}, 200)
@@ -275,7 +285,7 @@ func TestTrafficLeakInspectionGracePeriodThresholdAndSanitizedAlert(t *testing.T
 	_ = decodeResourceData(tombRow.Data, &tomb)
 	pastGrace := time.Now().UTC().Add(-11 * time.Minute)
 	tomb.AppliedAt = &pastGrace
-	tombRow.Update().SetData(toMap(tomb)).ExecX(ctx)
+	tombRow.Update().SetData(mustToMap(t, tomb)).ExecX(ctx)
 
 	if code, _ := fg.call("POST", "/api/v1/agent/meter", contracts.MeterReport{
 		Protocol: 2, Epoch: "e1", Seq: 3, Status: "fresh",
@@ -558,39 +568,39 @@ func TestSyncRevokeReasonInferenceAllPaths(t *testing.T) {
 
 	uDisabled := *u
 	uDisabled.Enabled = false
-	if got := s.inferSyncRevokeReason(ctx, &uDisabled, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeUserDisabled {
-		t.Fatalf("got %s, want %s", got, credRevokeUserDisabled)
+	if got, err := s.inferSyncRevokeReason(ctx, &uDisabled, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeUserDisabled {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeUserDisabled)
 	}
 	uExpired := *u
 	uExpired.ExpiresAt = &past
-	if got := s.inferSyncRevokeReason(ctx, &uExpired, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeUserExpired {
-		t.Fatalf("got %s, want %s", got, credRevokeUserExpired)
+	if got, err := s.inferSyncRevokeReason(ctx, &uExpired, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeUserExpired {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeUserExpired)
 	}
 	uQuota := *u
 	uQuota.Unlimited, uQuota.Quota, uQuota.Used = false, 100, 100
-	if got := s.inferSyncRevokeReason(ctx, &uQuota, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeUserQuota {
-		t.Fatalf("got %s, want %s", got, credRevokeUserQuota)
+	if got, err := s.inferSyncRevokeReason(ctx, &uQuota, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeUserQuota {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeUserQuota)
 	}
 	lkDisabled := *lk
 	lkDisabled.Enabled = false
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkDisabled}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeLinkDisabled {
-		t.Fatalf("got %s, want %s", got, credRevokeLinkDisabled)
+	if got, err := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkDisabled}, nil, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeLinkDisabled {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeLinkDisabled)
 	}
 	lkExpired := *lk
 	lkExpired.EndsAt = &past
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkExpired}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeLinkExpired {
-		t.Fatalf("got %s, want %s", got, credRevokeLinkExpired)
+	if got, err := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: &lkExpired}, nil, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeLinkExpired {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeLinkExpired)
 	}
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{}, nil, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeLinkDeleted {
-		t.Fatalf("got %s, want %s", got, credRevokeLinkDeleted)
+	if got, err := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{}, nil, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeLinkDeleted {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeLinkDeleted)
 	}
 	cid := 99
 	chainCred := &ent.Credential{NodeID: nid, UserID: &uid, LinkID: &lid, ChainID: &cid, StatsKey: "chain-reason"}
-	if got := s.inferSyncRevokeReason(ctx, u, chainCred, map[int]*ent.Link{lid: lk}, map[int]*ent.Chain{}, map[int]*ent.Node{nid: n}, nil, now); got != credRevokeChainRemoved {
-		t.Fatalf("got %s, want %s", got, credRevokeChainRemoved)
+	if got, err := s.inferSyncRevokeReason(ctx, u, chainCred, map[int]*ent.Link{lid: lk}, map[int]*ent.Chain{}, map[int]*ent.Node{nid: n}, nil, now); err != nil || got != credRevokeChainRemoved {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeChainRemoved)
 	}
-	if got := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{}, map[int]*ent.Node{}, now); got != credRevokeNodeDeleted {
-		t.Fatalf("got %s, want %s", got, credRevokeNodeDeleted)
+	if got, err := s.inferSyncRevokeReason(ctx, u, sampleCred, map[int]*ent.Link{lid: lk}, nil, map[int]*ent.Node{}, map[int]*ent.Node{}, now); err != nil || got != credRevokeNodeDeleted {
+		t.Fatalf("got (%s, %v), want %s", got, err, credRevokeNodeDeleted)
 	}
 }
 
@@ -656,7 +666,7 @@ func TestTombstoneAndLeakRetentionPruneSamples(t *testing.T) {
 	}
 
 	for _, f := range fixtures {
-		s.Store.Ent.Resource.Create().SetKind(f.kind).SetKey(f.key).SetOwnerID(gid).SetData(toMap(f.data)).ExecX(ctx)
+		s.Store.Ent.Resource.Create().SetKind(f.kind).SetKey(f.key).SetOwnerID(gid).SetData(mustToMap(t, f.data)).ExecX(ctx)
 	}
 
 	if err := s.PruneSamples(ctx, now); err != nil {

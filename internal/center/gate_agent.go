@@ -144,6 +144,12 @@ func (s *Server) agentState(c *gin.Context) {
 		}
 	}
 	var err error
+	if !stale && st.AppliedRevision > 0 && st.FailedRevision == 0 && st.ConflictPort == 0 && st.Error == "" {
+		if err = s.confirmDeliveredConfig(ctx, g.ID, st.AppliedRevision); err != nil {
+			failInternal(c, 500, "save_failed", err)
+			return
+		}
+	}
 	if advanced || (!isFailure && g.AppliedRevision > 0) {
 		if err = clearExitRevokeOnAck(ctx, s.Store.Ent, g.ID, g.AppliedRevision); err != nil {
 			failInternal(c, 500, "save_failed", err)
@@ -196,7 +202,11 @@ func (s *Server) agentState(c *gin.Context) {
 			}
 		}
 		if err = s.appendKernelEvents(ctx, g.ID, st.Apply.Revision, trace, st.Apply.Events); err != nil {
-			failInternal(c, 500, "save_failed", err)
+			if errors.Is(err, errEncodeFailed) {
+				failInternal(c, 500, "encode_failed", err)
+			} else {
+				failInternal(c, 500, "save_failed", err)
+			}
 			return
 		}
 		for _, ev := range st.Apply.Events {

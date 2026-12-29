@@ -27,6 +27,8 @@ import { ClientCatalogEditor } from "../components/client-catalog";
 import { AnnouncementEditor } from "../components/global-announcement";
 import { CloudflareSettingsCard } from "../components/cloudflare-settings";
 import { WorkerPolicy } from "../features/observability/system/worker-policy";
+import { RestartWindowSettingsCard } from "../components/restart-window-settings";
+import { AutoOptimizeSettingsCard } from "../components/auto-optimize-settings";
 import { PublicLayersSettingsCard } from "../components/public-layers-settings";
 import { useStringDialogParam } from "../components/object-link";
 import { AccountRows, AIRows, DataRows, DomainRows, LoginRows, NotifyRows, SiteRows, UpdateRows } from "./system-rows";
@@ -52,11 +54,13 @@ const settingCards: Record<string, () => ReactNode> = {
   "ai-profile": () => <AIProfileCard />,
   "ai-optimization": () => <AIOptimizationCard />,
   protection: () => <ProtectionPolicyCard />,
+  "auto-optimize": () => <AutoOptimizeSettingsCard />,
   "public-layers": () => <PublicLayersSettingsCard />,
   retention: () => <RetentionSettings />,
   backup: () => <BackupCard />,
   api: () => <APITokensCard />,
   "worker-policy": () => <WorkerPolicy defaultOpen />,
+  "restart-window": () => <RestartWindowSettingsCard />,
 };
 
 export function SystemPage() {
@@ -148,7 +152,7 @@ function SettingDialog({ title, description, close, children }: { title: string;
   }}>
     <DialogContent size="xl"><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription>
       <SettingsDialogProvider value={true}>
-        <DialogFooterActionsProvider value={footerSlot.setActions}>
+        <DialogFooterActionsProvider value={footerSlot.controller}>
           <div className="stack">{children}</div>
         </DialogFooterActionsProvider>
       </SettingsDialogProvider>

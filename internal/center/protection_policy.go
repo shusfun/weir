@@ -21,10 +21,18 @@ const protectionActionKind = "protection-action"
 func resolveProtectionPolicy(doc policydata.Document) (policydata.View, protection.Policy, error) {
 	var result protection.Policy
 	var defaults policydata.Values
-	b, _ := json.Marshal(protection.Default())
-	_ = json.Unmarshal(b, &defaults)
+	b, err := json.Marshal(protection.Default())
+	if err != nil {
+		return policydata.View{}, protection.Policy{}, err
+	}
+	if err := json.Unmarshal(b, &defaults); err != nil {
+		return policydata.View{}, protection.Policy{}, err
+	}
 	view, err := policydata.Resolve(defaults, doc, func(values policydata.Values) error {
-		b, _ := json.Marshal(values)
+		b, err := json.Marshal(values)
+		if err != nil {
+			return err
+		}
 		if err := contracts.DecodeStrict(b, &result, 64<<10); err != nil {
 			return err
 		}
@@ -40,7 +48,10 @@ func (s *Server) protectionPolicy(ctx context.Context) (policydata.View, protect
 		return policydata.View{}, protection.Policy{}, err
 	}
 	if err == nil {
-		b, _ := json.Marshal(row.Value)
+		b, err := json.Marshal(row.Value)
+		if err != nil {
+			return policydata.View{}, protection.Policy{}, err
+		}
 		if err = contracts.DecodeStrict(b, &doc, 64<<10); err != nil {
 			return policydata.View{}, protection.Policy{}, err
 		}
@@ -58,7 +69,11 @@ func (s *Server) protectionRoutes(admin *gin.RouterGroup) {
 		items := make([]gin.H, 0, len(rows))
 		for _, row := range rows {
 			var doc policydata.Document
-			raw, _ := json.Marshal(row.Data["document"])
+			raw, err := json.Marshal(row.Data["document"])
+			if err != nil {
+				failInternal(c, 503, "protection_policy_unavailable", err)
+				return
+			}
 			if err = contracts.DecodeStrict(raw, &doc, 64<<10); err == nil {
 				_, _, err = resolveProtectionPolicy(doc)
 			}
@@ -138,8 +153,14 @@ var protectionCaps = []Capability{
 			}
 			p.versions[protectionPolicyKey] = before.Revision
 			st.Result = map[string]any{"expected_revision": before.Revision}
-			b, _ := json.MarshalIndent(before.Document, "", "  ")
-			a, _ := json.MarshalIndent(doc, "", "  ")
+			b, err := json.MarshalIndent(before.Document, "", "  ")
+			if err != nil {
+				return err
+			}
+			a, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				return err
+			}
 			st.Diff = fullProfileDiff(string(b), string(a))
 			st.Preview = []string{"仅安全收紧可自动生效；优化、放宽及 AI 自修改始终需确认", "关闭总开关后已有自动处置也暂停执行；所有记录保留", "增加上限、移除保护项或启用自动操作会扩大自动处置权限，请核对完整差异"}
 			return nil
@@ -178,7 +199,11 @@ func (s *Server) saveProtectionPolicy(ctx context.Context, doc policydata.Docume
 				return err
 			}
 		}
-		if err = tx.Setting.Create().SetKey(protectionPolicyKey).SetValue(toMap(doc)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+		docData, encErr := toMap(doc)
+		if encErr != nil {
+			return encErr
+		}
+		if err = tx.Setting.Create().SetKey(protectionPolicyKey).SetValue(docData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetActor(actor).SetAction("defense.policy.apply").SetTarget(after.Revision).SetResult("ok").SetDetail(map[string]any{"trace_id": taskTrace(ctx), "previous": before.Revision}).Save(ctx); err != nil {

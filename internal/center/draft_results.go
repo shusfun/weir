@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ const (
 	draftDiscarded = "管理员放弃"
 	draftWithdrawn = "已撤回"
 	draftExpired   = "已过期"
+	draftUnknown   = "未知"
 )
 
 type draftResult struct {
@@ -44,7 +47,8 @@ func (s *Server) recordDraft(ctx context.Context, d *Draft, status, reason strin
 		r.Titles = append(r.Titles, st.Title)
 	}
 	b, err := json.Marshal(r)
-	if err != nil {
+	if err != nil { // json-err-tolerated: best-effort draft result cache write; primary draft state lives in DB
+		slog.WarnContext(ctx, "draft result encode failed", "draft_id", d.ID, "err", sanitizeReasonError(err))
 		return
 	}
 	_ = s.Store.KV.Set(ctx, draftResultPrefix+d.ID, string(b), draftResultTTL)
@@ -63,12 +67,21 @@ func (s *Server) draftsForModel(ctx context.Context, drawer string) []map[string
 			continue
 		}
 		var r draftResult
-		if json.Unmarshal([]byte(raw), &r) != nil || r.Drawer != drawer {
+		if err := json.Unmarshal([]byte(raw), &r); err != nil { // json-err-tolerated: skip corrupt draft result summary entry while listing valid ones
+			slog.ErrorContext(ctx, "draft result decode failed", "key", k, "err", sanitizeReasonError(err))
+			continue
+		}
+		if r.Drawer != drawer {
 			continue
 		}
 		if r.Status == draftPending {
 			if _, err := s.loadDraft(ctx, r.ID); err != nil {
-				r.Status = draftExpired
+				if errors.Is(err, errDraftNotFound) {
+					r.Status = draftExpired
+				} else {
+					r.Status = draftUnknown
+					r.Reason = sanitizeReasonError(err)
+				}
 			}
 		}
 		list = append(list, r)
@@ -127,13 +140,20 @@ func (s *Server) draftRuntime(ctx context.Context, r draftResult) ([]map[string]
 func (s *Server) withdrawDraft(ctx context.Context, id string) error {
 	d, err := s.loadDraft(ctx, id)
 	if err != nil {
-		return errors.New("没有这份草稿，或它已经确认、放弃或过期")
+		if errors.Is(err, errDraftNotFound) {
+			return errors.New("没有这份草稿，或它已经确认、放弃或过期")
+		}
+		return fmt.Errorf("读取草稿失败：%s", sanitizeReasonError(err))
 	}
 	_, drawer, _ := s.activeContext(ctx)
 	if d.Origin != DraftOriginAdminChat || d.Drawer != drawer {
 		return errors.New("这份草稿不是这个会话提交的")
 	}
-	if _, applying, _ := s.Store.KV.Get(ctx, draftApplying+d.ID); applying {
+	_, applying, err := s.Store.KV.Get(ctx, draftApplying+d.ID)
+	if err != nil {
+		return fmt.Errorf("检查草稿执行状态失败：%s", sanitizeReasonError(err))
+	}
+	if applying {
 		return errors.New("管理员已经确认，正在执行")
 	}
 	if err := s.Store.KV.Del(ctx, draftPrefix+d.ID); err != nil {
@@ -141,6 +161,11 @@ func (s *Server) withdrawDraft(ctx context.Context, id string) error {
 	}
 	s.notifyConsole("drafts", "")
 	s.recordDraft(ctx, d, draftWithdrawn, "", nil, nil)
-	_, _ = s.Store.Ent.Audit.Create().SetAction("ai.withdraw").SetTarget(string(d.Origin) + " " + d.ID).SetResult("ok").Save(ctx)
+	if _, err := s.Store.Ent.Audit.Create().SetAction("ai.withdraw").SetTarget(string(d.Origin) + " " + d.ID).SetResult("ok").Save(ctx); err != nil {
+		slog.WarnContext(ctx, "save draft withdraw audit failed", "draft_id", d.ID, "err", sanitizeReasonError(err))
+		s.tasks.note("draft-audit", err)
+	} else {
+		s.tasks.note("draft-audit", nil)
+	}
 	return nil
 }

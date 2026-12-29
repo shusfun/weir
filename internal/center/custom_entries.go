@@ -97,7 +97,12 @@ func (s *Server) appendCustomEntries(c *gin.Context, admin bool) {
 		return
 	}
 	var err error
-	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	inhCtx := WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id"))
+	if c.GetBool(dryRunKey) {
+		u, err = s.syncGroupInheritanceLocked(inhCtx, u, false)
+	} else {
+		u, err = s.refreshGroupInheritance(inhCtx, u.ID)
+	}
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
@@ -111,7 +116,12 @@ func (s *Server) appendCustomEntries(c *gin.Context, admin bool) {
 		return
 	}
 	r := parseCustomEntries(req.Source)
-	entries := slices.Clone(loadPolicy(u).Custom.Entries)
+	pol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
+	entries := slices.Clone(pol.Custom.Entries)
 	seen := map[customRule]bool{}
 	for _, e := range entries {
 		seen[customRule{e.Kind, e.Value}] = true
@@ -150,7 +160,12 @@ func (s *Server) changeCustomEntry(c *gin.Context, admin bool) {
 		return
 	}
 	var err error
-	u, err = s.refreshGroupInheritance(WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id")), u.ID)
+	inhCtx := WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id"))
+	if c.GetBool(dryRunKey) {
+		u, err = s.syncGroupInheritanceLocked(inhCtx, u, false)
+	} else {
+		u, err = s.refreshGroupInheritance(inhCtx, u.ID)
+	}
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
@@ -159,7 +174,12 @@ func (s *Server) changeCustomEntry(c *gin.Context, admin bool) {
 	if !bind(c, &req) {
 		return
 	}
-	entries := slices.Clone(loadPolicy(u).Custom.Entries)
+	pol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
+	entries := slices.Clone(pol.Custom.Entries)
 	i := slices.IndexFunc(entries, func(e contracts.CustomEntry) bool { return e.ID == c.Param("entry") })
 	if i < 0 {
 		failure(c, 404, "custom_entry_not_found")
@@ -199,9 +219,16 @@ func (s *Server) changeCustomEntry(c *gin.Context, admin bool) {
 	s.writeCustomEntries(c, u, req.Revision, entries, "", nil)
 }
 
-func policyFingerprint(p contracts.ProxyPolicy) string {
-	b, _ := json.Marshal(p)
-	return digest(string(b))
+func policyFingerprint(p contracts.ProxyPolicy) (string, error) {
+	return policyFingerprintWith(p, json.Marshal)
+}
+
+func policyFingerprintWith(p contracts.ProxyPolicy, marshal func(any) ([]byte, error)) (string, error) {
+	b, err := marshal(p)
+	if err != nil {
+		return "", fmt.Errorf("%w: 编码代理策略指纹失败: %w", errEncodeFailed, err)
+	}
+	return digest(string(b)), nil
 }
 
 func reconcileInheritedRuleEdits(base contracts.ProxyPolicy, entries []contracts.CustomEntry) ([]contracts.CustomEntry, []contracts.RejectedInheritedRule) {
@@ -309,11 +336,11 @@ func (s *Server) validateCustomEntries(c *gin.Context, _ *ent.User, base contrac
 		}
 		rules[rule] = true
 		if !targets[e.Target] && !(e.Target == "reject" && !e.Enabled && old[e.ID].Target == "reject") {
-			failure(c, 400, "invalid_rule_target")
-			return false
-		}
-		if e.Target == "" {
-			failure(c, 400, "invalid_rule_target")
+			if e.Target == "" {
+				failDetail(c, 422, "invalid_rule_target", "规则目标不能为空，请选择直连、代理、自动选择或已有的分组", nil)
+			} else {
+				failDetail(c, 422, "invalid_rule_target", fmt.Sprintf("不支持的规则目标「%s」，请选择直连、代理、自动选择或已有的分组", e.Target), nil)
+			}
 			return false
 		}
 		if e.Bypass && !customEntrySupportsBypass(e.Kind, e.Target) {
@@ -325,13 +352,49 @@ func (s *Server) validateCustomEntries(c *gin.Context, _ *ent.User, base contrac
 		}
 
 	}
+	var protectedRefs []ruleRef
+	isPut := c.Request != nil && c.Request.Method == "PUT"
+	for i := range entries {
+		e := &entries[i]
+		if e.Target != "direct" && !e.Bypass {
+			continue
+		}
+		if oldE, existed := old[e.ID]; existed && oldE.Kind == e.Kind && oldE.Value == e.Value && oldE.Target == e.Target && oldE.Bypass == e.Bypass {
+			// 允许停用历史保护主机直连条目，以及单条增删改其它条目时不被历史遗留条目阻塞。
+			if !e.Enabled || (!isPut && oldE.Enabled) {
+				continue
+			}
+		}
+		protectedRefs = append(protectedRefs, ruleRef{
+			Kind:   e.Kind,
+			Value:  e.Value,
+			Target: e.Target,
+			Bypass: e.Bypass,
+			Source: "custom",
+		})
+	}
+	if len(protectedRefs) > 0 {
+		siteOrigin, err := s.siteOriginChecked(c)
+		if err != nil {
+			failInternal(c, 503, "settings_unavailable", err)
+			return false
+		}
+		if err := s.validateProtectedDirect(withProtectedSiteOrigin(c.Request.Context(), siteOrigin), protectedRefs); err != nil {
+			respondProtectedDirectError(c, err)
+			return false
+		}
+	}
 	return true
 }
 
 // 内核检查在锁外执行；提交时验证同一份基础设置，锁内重读避免与分类设置相互覆盖。
 func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, entries []contracts.CustomEntry, source string, parsed *customResult, onCommit ...func(context.Context, *ent.Client) error) {
 	ctx := c.Request.Context()
-	base := loadPolicy(u)
+	base, baseErr := loadPolicy(u)
+	if baseErr != nil {
+		failInternal(c, 503, "query_failed", baseErr)
+		return
+	}
 	if revision == nil || *revision != base.Revision {
 		failure(c, 409, "custom_revision_conflict")
 		return
@@ -343,7 +406,28 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 	if !s.validateCustomEntries(c, u, base, entries) {
 		return
 	}
-	if dryRun(c, dryResult{Preview: []string{fmt.Sprintf("清单共 %d 条；按顺序优先匹配，保存后客户端下次更新订阅时生效", len(entries))}}) {
+	if c.GetBool(dryRunKey) {
+		candidate := clonePolicyForSnapshot(base)
+		candidate.Custom.Entries = slices.Clone(entries)
+		candidate.Custom.Pending = nil
+		candidate = candidate.Normalized()
+		siteOrigin, oErr := s.siteOriginChecked(c)
+		if oErr != nil {
+			failInternal(c, 503, "settings_unavailable", oErr)
+			return
+		}
+		impact, pErr := s.previewSubscriptionImpact(withProtectedSiteOrigin(ctx, siteOrigin), s.actorIsAdmin(c), []subCandidate{{
+			User:   cloneUserCopy(u),
+			Policy: &candidate,
+		}})
+		if pErr != nil {
+			failPreviewImpact(c, pErr)
+			return
+		}
+		dryRun(c, dryResult{
+			Preview: []string{fmt.Sprintf("清单共 %d 条；按顺序优先匹配，保存后客户端下次更新订阅时生效", len(entries))},
+			Impact:  &impact,
+		})
 		return
 	}
 	candidate := base
@@ -366,26 +450,44 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		if err != nil {
 			return err
 		}
-		pol := loadPolicy(latest)
-		if policyFingerprint(pol) != policyFingerprint(base) {
+		pol, pErr := loadPolicy(latest)
+		if pErr != nil {
+			return pErr
+		}
+		if faultErr := s.checkFault("policyFingerprint"); faultErr != nil {
+			return fmt.Errorf("%w: %w", errEncodeFailed, faultErr)
+		}
+		polFP, fpErr := policyFingerprint(pol)
+		if fpErr != nil {
+			return fpErr
+		}
+		baseFP, fpErr := policyFingerprint(base)
+		if fpErr != nil {
+			return fpErr
+		}
+		if polFP != baseFP {
 			return conflict
 		}
 		reconciled, rejected := reconcileInheritedRuleEdits(pol, entries)
 		pol.Custom.Check = &check
-		if source != "" {
-			pol.Custom.Source = source
-		}
-		pol.Revision++
 		if check.Status == "failed" {
 			pol.Custom.Pending = &contracts.CustomCandidate{Entries: entries, Source: source}
 		} else {
+			if source != "" {
+				pol.Custom.Source = source
+			}
+			pol.Revision++
 			pol.RejectedRules = rejected
 			pol.Custom.Revision++
 			pol.Custom.Entries = reconciled
 			pol.Custom.Pending = nil
 		}
+		pm, encErr := policyMap(pol)
+		if encErr != nil {
+			return encErr
+		}
 		if (len(onCommit) == 0 && latest.Role != user.RoleAdmin) || check.Status == "failed" {
-			u, err = latest.Update().SetProxyPolicy(policyMap(pol)).Save(ctx)
+			u, err = latest.Update().SetProxyPolicy(pm).Save(ctx)
 			return err
 		}
 		tx, err := s.Store.Ent.Tx(ctx)
@@ -393,7 +495,7 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 			return err
 		}
 		defer tx.Rollback()
-		updated, err := tx.User.UpdateOneID(u.ID).SetProxyPolicy(policyMap(pol)).Save(ctx)
+		updated, err := tx.User.UpdateOneID(u.ID).SetProxyPolicy(pm).Save(ctx)
 		if err != nil {
 			return err
 		}
@@ -420,6 +522,10 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		failure(c, 409, "custom_revision_conflict")
 		return
 	}
+	if errors.Is(err, errEncodeFailed) {
+		failInternal(c, 500, "encode_failed", err)
+		return
+	}
 	if err != nil {
 		failInternal(c, 500, "update_failed", err)
 		return
@@ -433,13 +539,31 @@ func (s *Server) writeCustomEntries(c *gin.Context, u *ent.User, revision *int, 
 		s.refreshGlobalFollowers(ctx, u.ID)
 	}
 	s.audit(c, "proxy.custom_rules", "user:"+itoa(u.ID), "ok")
-	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))
+	if err := s.clearSubOverride(ctx, u.ID, "proxy.custom_rules"); err != nil {
+		s.failClearSubOverride(c, err)
+		return
+	}
+	siteOrigin, err := s.siteOriginChecked(c)
 	if err != nil {
+		failInternal(c, 503, "settings_unavailable", err)
+		return
+	}
+	v, err := s.proxyViewWithOrigin(ctx, u, s.actorIsAdmin(c), siteOrigin)
+	if err != nil {
+		if errors.Is(err, errProtectedHostsUnavailable) {
+			failInternal(c, 503, "settings_unavailable", err)
+			return
+		}
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
 	if custom, ok := v["custom"].(gin.H); ok {
-		attachCustomEntryShadowing(custom, loadPolicy(u).Custom.Entries)
+		pol, pErr := loadPolicy(u)
+		if pErr != nil {
+			failInternal(c, 503, "query_failed", pErr)
+			return
+		}
+		attachCustomEntryShadowing(custom, pol.Custom.Entries)
 	}
 	if parsed != nil {
 		v["parsed"] = parsed
@@ -618,7 +742,11 @@ func (s *Server) testCustomEntry(c *gin.Context, admin bool) {
 	if !bind(c, &req) {
 		return
 	}
-	pol := loadPolicy(u)
+	pol, pErr := loadPolicy(u)
+	if pErr != nil {
+		failInternal(c, 503, "query_failed", pErr)
+		return
+	}
 	if req.Revision == nil || *req.Revision != pol.Revision {
 		failure(c, 409, "custom_revision_conflict")
 		return
@@ -628,12 +756,13 @@ func (s *Server) testCustomEntry(c *gin.Context, admin bool) {
 		failure(c, 404, "custom_entry_not_found")
 		return
 	}
+	basePol := pol
 	pol.Custom.Entries = slices.Clone(pol.Custom.Entries)
 	if req.Entry != nil {
 		e := *req.Entry
 		e.ID = pol.Custom.Entries[i].ID
 		pol.Custom.Entries[i] = e
-		if !s.validateCustomEntries(c, u, loadPolicy(u), pol.Custom.Entries) {
+		if !s.validateCustomEntries(c, u, basePol, pol.Custom.Entries) {
 			return
 		}
 	}

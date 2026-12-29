@@ -6,9 +6,9 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/shusfun/weir/internal/publicnet"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 var gateHostPublicIPKeys = []string{

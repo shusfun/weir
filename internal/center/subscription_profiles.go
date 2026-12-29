@@ -14,7 +14,6 @@ import (
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/predicate"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subnode"
 	"github.com/shusfun/weir/internal/store/ent/subprofile"
 	"github.com/shusfun/weir/internal/store/ent/subsource"
@@ -54,7 +53,10 @@ func decodeProfileSettings(m map[string]any) (profileSettings, error) {
 	if len(m) == 0 {
 		return ps, nil
 	}
-	b, _ := json.Marshal(m)
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ps, err
+	}
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ps); err != nil {
@@ -85,45 +87,21 @@ func decodeProfileSettings(m map[string]any) (profileSettings, error) {
 	return ps, checkSubscriptionRendering(deref(ps.DNSMode), deref(ps.CustomDNS), regions)
 }
 
-func (s *Server) profileView(ctx context.Context, p *ent.SubProfile) (gin.H, error) {
-	grants, err := s.Store.Ent.SubGrant.Query().Where(subgrant.ProfileIDEQ(p.ID)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	users := make([]int, 0, len(grants))
-	for _, g := range grants {
-		users = append(users, g.UserID)
-	}
-	return profileViewWithUsers(p, users), nil
+func (s *Server) profileView(_ context.Context, p *ent.SubProfile) (gin.H, error) {
+	return profileViewWithUsers(p, []int{}), nil
 }
 
 func profileViewWithUsers(p *ent.SubProfile, users []int) gin.H {
 	v := gin.H{"id": p.ID, "name": p.Name, "enabled": p.Enabled, "all_sources": p.AllSources, "source_ids": p.SourceIds, "node_ids": p.NodeIds,
 		"operators": p.Operators, "settings": p.Settings, "expires_at": p.ExpiresAt, "downloads": p.Downloads, "position": p.Position,
-		"members": p.Members, "user_ids": users, "shared": p.ShareToken != "", "share_expires_at": p.ShareExpiresAt}
+		"members": p.Members, "user_ids": users}
 	return v
 }
 
-func (s *Server) profileViews(ctx context.Context, items []*ent.SubProfile) ([]gin.H, error) {
-	ids := make([]int, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, item.ID)
-	}
-	grants, err := s.Store.Ent.SubGrant.Query().Where(subgrant.ProfileIDIn(ids...)).Order(ent.Asc(subgrant.FieldUserID)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byProfile := map[int][]int{}
-	for _, grant := range grants {
-		byProfile[grant.ProfileID] = append(byProfile[grant.ProfileID], grant.UserID)
-	}
+func (s *Server) profileViews(_ context.Context, items []*ent.SubProfile) ([]gin.H, error) {
 	out := make([]gin.H, 0, len(items))
 	for _, item := range items {
-		users := byProfile[item.ID]
-		if users == nil {
-			users = []int{}
-		}
-		out = append(out, profileViewWithUsers(item, users))
+		out = append(out, profileViewWithUsers(item, []int{}))
 	}
 	return out, nil
 }
@@ -270,21 +248,13 @@ func (s *Server) deleteProfileLocked(c *gin.Context) {
 		failDetail(c, 409, "profile_in_use", strings.Join(parents, "、"), nil)
 		return
 	}
-	if !s.checkExitSourceDeletion(c, 0, id) {
-		return
-	}
 	if c.GetBool(dryRunKey) {
 		p, err := s.Store.Ent.SubProfile.Get(ctx, id)
 		if err != nil {
 			failure(c, 404, "profile_not_found")
 			return
 		}
-		users, _ := s.Store.Ent.SubGrant.Query().Where(subgrant.ProfileIDEQ(id)).Count(ctx)
-		dryRun(c, dryResult{Preview: []string{fmt.Sprintf("删除订阅组「%s」：分配给 %d 个用户的订阅地址随即失效", p.Name, users)}})
-		return
-	}
-	if _, err := s.Store.Ent.SubGrant.Delete().Where(subgrant.ProfileIDEQ(id)).Exec(ctx); err != nil {
-		failInternal(c, 500, "delete_failed", err)
+		dryRun(c, dryResult{Preview: []string{fmt.Sprintf("删除订阅组「%s」", p.Name)}})
 		return
 	}
 	if err := s.Store.Ent.SubProfile.DeleteOneID(id).Exec(ctx); err != nil {
@@ -694,220 +664,6 @@ func (s *Server) renderOptions(p *ent.SubProfile, g SubscriptionSettings, ua, qu
 	level := g.RuleLevel
 	return subgroup.RenderOptions{Engine: g.Engine, ExternalTemplate: g.Template, FileName: p.Name, RuleLevel: level, Interval: g.UpdateInterval * 3600, SkipCertVerify: g.SkipCertVerify,
 		EnableUDP: g.EnableUDP, EnableTFO: g.EnableTFO, DNSMode: g.DNSMode, CustomDNS: g.CustomDNS, RegionOverrides: g.RegionOverrides, UserAgent: ua, Query: query, ManagedURL: managed}
-}
-
-// shareProfile 生成（或轮换）匿名分享令牌；令牌只在本次响应中返回，有效期 1–365 天。
-func (s *Server) shareProfile(c *gin.Context) {
-	id, ok := idParam(c)
-	if !ok {
-		return
-	}
-	var req struct {
-		Days int `json:"days"`
-	}
-	if !bind(c, &req) {
-		return
-	}
-	if req.Days < 1 || req.Days > 365 {
-		failure(c, 400, "invalid_share_days")
-		return
-	}
-	ctx := c.Request.Context()
-	token := randomToken(24)
-	exp := time.Now().AddDate(0, 0, req.Days)
-	if err := s.Store.Ent.SubProfile.UpdateOneID(id).SetShareToken(digest(token)).SetShareExpiresAt(exp).Exec(ctx); err != nil {
-		failure(c, 404, "profile_not_found")
-		return
-	}
-	s.audit(c, "subscription.profile.share", "profile:"+itoa(id), "ok")
-	c.JSON(200, gin.H{"url": s.siteOrigin(c) + "/sub/g/" + token, "expires_at": exp})
-}
-
-func (s *Server) unshareProfile(c *gin.Context) {
-	id, ok := idParam(c)
-	if !ok {
-		return
-	}
-	if err := s.Store.Ent.SubProfile.UpdateOneID(id).SetShareToken("").ClearShareExpiresAt().Exec(c.Request.Context()); err != nil {
-		failure(c, 404, "profile_not_found")
-		return
-	}
-	s.audit(c, "subscription.profile.unshare", "profile:"+itoa(id), "ok")
-	c.Status(204)
-}
-
-// myGroups 列出分配给当前用户的订阅组与各自的订阅地址。
-func (s *Server) myGroups(c *gin.Context) {
-	u := c.MustGet("account").(*ent.User)
-	ctx := c.Request.Context()
-	grants, err := s.Store.Ent.SubGrant.Query().Where(subgrant.UserIDEQ(u.ID)).All(ctx)
-	if err != nil {
-		failInternal(c, 503, "query_failed", err)
-		return
-	}
-	out := []gin.H{}
-	ids := make([]int, 0, len(grants))
-	for _, grant := range grants {
-		ids = append(ids, grant.ProfileID)
-	}
-	profiles := map[int]*ent.SubProfile{}
-	if len(ids) > 0 {
-		rows, err := s.Store.Ent.SubProfile.Query().Where(subprofile.IDIn(ids...), subprofile.EnabledEQ(true)).All(ctx)
-		if err != nil {
-			failInternal(c, 503, "query_failed", err)
-			return
-		}
-		for _, row := range rows {
-			profiles[row.ID] = row
-		}
-	}
-	for _, g := range grants {
-		p := profiles[g.ProfileID]
-		if p == nil {
-			continue
-		}
-		out = append(out, gin.H{"id": p.ID, "name": p.Name, "url": s.siteOrigin(c) + "/sub/g/" + g.Token, "expires_at": p.ExpiresAt, "last_used_at": g.LastUsedAt})
-	}
-	c.JSON(200, gin.H{"items": out})
-}
-
-// serveGroup 输出订阅组：令牌是用户的分配令牌或匿名分享令牌。用户停用 / 到期、分享撤下 / 过期都拒绝；
-// 订阅组到期同样返回 403，不生成看似可用的占位节点。
-func (s *Server) serveGroup(c *gin.Context) {
-	if !s.Config.Installed || s.Store == nil {
-		failure(c, 503, "setup_required")
-		return
-	}
-	ctx := c.Request.Context()
-	if !s.rate(c, "sub-group", 120) {
-		return
-	}
-	token := c.Param("token")
-	if len(token) < 16 || len(token) > 128 {
-		failure(c, 404, "subscription_not_found")
-		return
-	}
-	if n, err := s.Store.KV.Incr(ctx, "limit:sub-group-token:"+digest(token), 10*time.Minute); err != nil {
-		failInternal(c, 503, "rate_limit_unavailable", err)
-		return
-	} else if n > 120 {
-		failure(c, 429, "rate_limited")
-		return
-	}
-	if wantsBrowserPage(c) && s.disguised(ctx) {
-		disguisePage(c)
-		return
-	}
-	var p *ent.SubProfile
-	if g, err := s.Store.Ent.SubGrant.Query().Where(subgrant.TokenEQ(token)).Only(ctx); err == nil {
-		u, err := s.Store.Ent.User.Get(ctx, g.UserID)
-		if err != nil || !u.Enabled || u.ExpiresAt != nil && time.Now().After(*u.ExpiresAt) {
-			failure(c, 403, "subscription_inactive")
-			return
-		}
-		if p, err = s.Store.Ent.SubProfile.Get(ctx, g.ProfileID); err != nil {
-			failure(c, 404, "subscription_not_found")
-			return
-		}
-		c.Request = c.Request.WithContext(context.WithValue(ctx, catalogSubjectKey{}, u))
-		_ = g.Update().SetLastUsedAt(time.Now()).Exec(ctx)
-	} else if sp, err := s.Store.Ent.SubProfile.Query().Where(subprofile.ShareTokenEQ(digest(token))).Only(ctx); err == nil {
-		if sp.ShareExpiresAt == nil || time.Now().After(*sp.ShareExpiresAt) {
-			failure(c, 403, "subscription_inactive")
-			return
-		}
-		p = sp
-	} else {
-		failure(c, 404, "subscription_not_found")
-		return
-	}
-	s.writeGroup(c, p, "", false)
-}
-
-// writeGroup 输出订阅组内容；target 为空时按 UA 与查询参数判断格式。
-func (s *Server) writeGroup(c *gin.Context, p *ent.SubProfile, forced string, allowRefresh bool) {
-	ctx := c.Request.Context()
-	if !p.Enabled {
-		failure(c, 404, "subscription_not_found")
-		return
-	}
-	if p.ExpiresAt != nil && !time.Now().Before(*p.ExpiresAt) {
-		failure(c, 403, "subscription_inactive")
-		return
-	}
-	ctx, finish := s.startSubscriptionRun(ctx, p.ID)
-	var runErr error
-	defer func() { finish(runErr) }()
-	ua := c.GetHeader("User-Agent")
-	target := forced
-	if target == "" {
-		target = subgroup.Target(ua, c.Request.URL.RawQuery)
-	}
-	var list string
-	var g SubscriptionSettings
-	var tpl subgroup.Template
-	{
-		var err error
-		if list, _, tpl, g, err = s.groupNodes(ctx, p, ua, allowRefresh && c.Query("refresh") != ""); err != nil {
-			runErr = err
-			failInternal(c, 503, "subscription_unavailable", err)
-			return
-		}
-	}
-	managed := s.siteOrigin(c) + c.Request.URL.Path
-	var filterErr error
-	list, filterErr = s.filterCatalogGroup(ctx, list)
-	if filterErr != nil {
-		runErr = filterErr
-		failure(c, 403, "subscription_no_authorized_nodes")
-		return
-	}
-	brand, err := s.readBrand(ctx)
-	if err != nil {
-		runErr = err
-		failInternal(c, 503, "settings_unavailable", err)
-		return
-	}
-	meta := brand.forSubscription(p.Name)
-	options := s.renderOptions(p, g, ua, c.Request.URL.RawQuery, managed)
-	options.FileName = meta.ImportName
-	if groupName := strings.TrimSpace(c.Query("group")); groupName != "" &&
-		strings.EqualFold(strings.TrimSpace(c.Query("target")), "base64") &&
-		(forced == "" || strings.EqualFold(forced, "shadowrocket")) {
-		c.Header("Cache-Control", "no-store")
-		if options.Engine == "external" {
-			runErr = errors.New("external_conversion_removed")
-			failure(c, 422, "format_conversion_failed")
-			return
-		}
-		body, ct, err := subgroup.RenderGroupNodes(list, groupName, options, tpl)
-		if err == nil && len(body) > maxSubscriptionOutputBytes {
-			body, err = nil, errors.New("profile_output_too_large")
-		}
-		if err != nil {
-			runErr = err
-			if errors.Is(err, subgroup.ErrGroupNotFound) {
-				failure(c, 404, "group_not_found")
-				return
-			}
-			failure(c, 422, "format_conversion_failed")
-			return
-		}
-		runErr = writeSubscriptionBody(c, ctx, p.ID, ct, body)
-		return
-	}
-	body, ct, _, err := s.renderGroup(ctx, p, list, target, options, tpl)
-	if err != nil {
-		runErr = err
-		failure(c, 422, "format_conversion_failed")
-		return
-	}
-	_ = p.Update().AddDownloads(1).Exec(ctx)
-	s.recordSubCheck(withTrace(ctx, c.GetString("trace_id")), "profile-"+itoa(p.ID), "订阅组 · "+p.Name, target, body)
-	c.Header("Cache-Control", "no-store")
-	c.Header("Profile-Update-Interval", itoa(g.UpdateInterval))
-	meta.headers(c, managed)
-	runErr = writeSubscriptionBody(c, ctx, p.ID, ct, body)
 }
 
 func userIDIn(ids []int) predicate.User { return user.IDIn(ids...) }

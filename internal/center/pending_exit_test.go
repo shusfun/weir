@@ -123,7 +123,7 @@ func TestPendingExitEncryptionAtomicApplyAndRevocation(t *testing.T) {
 				t.Fatal(p.Status, p.Reason)
 			}
 			cs := s.Store.Ent.Chain.Query().Where(chain.UserIDEQ(uid)).AllX(ctx)
-			if len(cs) != 1 || loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
+			if len(cs) != 1 || mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
 				t.Fatal("类型出口未整体生效")
 			}
 			b, _ := json.Marshal(p.view())
@@ -173,7 +173,7 @@ func TestPendingTypeExitAllNodesAndPermissions(t *testing.T) {
 			t.Fatal("候选未全通过却替换了部分出口")
 		}
 	}
-	if loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
+	if mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Revision != 1 {
 		t.Fatal("失败候选推进了生效版本")
 	}
 	mustJSON(t, owner, "GET", "/api/v1/proxy/pending-exits?all=true", nil, 403)
@@ -190,7 +190,7 @@ func TestPendingTypeExitAllNodesAndPermissions(t *testing.T) {
 	}
 	s.resumePendingExits(ctx)
 	p, _ = s.readPendingExit(ctx, id)
-	if p.Status != "applied" || loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Revision != 2 {
+	if p.Status != "applied" || mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Revision != 2 {
 		t.Fatal("补测未整体应用", p.Status, p.Reason)
 	}
 	for _, ch := range s.Store.Ent.Chain.Query().Where(chain.UserIDEQ(uid)).AllX(ctx) {

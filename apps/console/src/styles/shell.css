@@ -314,6 +314,7 @@
   position: relative;
   z-index: 1;
   scroll-padding-top: 71px;
+  scroll-padding-bottom: calc(var(--weir-gap-25) + var(--weir-fab-safe-bottom));
 }
 .shell-main > * {
   scroll-margin-top: 73px;
@@ -463,9 +464,14 @@
   .topbar-tools {
     gap: 0;
   }
+  .topbar-tools > .weir-button-icon {
+    min-width: var(--weir-tap-touch);
+    min-height: var(--weir-tap-touch);
+  }
   .shell-main {
     padding: var(--weir-space-4) var(--weir-space-4) calc(var(--weir-space-8) + var(--weir-gap-25) + var(--weir-fab-safe-bottom));
     scroll-padding-top: 53px;
+    scroll-padding-bottom: calc(var(--weir-gap-25) + var(--weir-fab-safe-bottom));
   }
   .shell-main > * {
     scroll-margin-top: 53px;

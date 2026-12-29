@@ -2,6 +2,7 @@ package center
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"sort"
 	"strconv"
@@ -39,7 +40,10 @@ func (b *linkMapBuilder) fillExit(e *mapExit, address, probeOwner, sourceOwner s
 	}
 	if sourceOwner != "" {
 		srcID := atoiOr(strings.TrimPrefix(sourceOwner, "exit:"))
-		if v, ok := b.reader.loadGateExit(srcID, e.FromGate); ok {
+		if v, ok, err := b.reader.loadGateExit(srcID, e.FromGate); err != nil {
+			slog.WarnContext(b.reader.ctx, "loadGateExit failed for linkmap", "exit_id", srcID, "gate_id", e.FromGate, "err", sanitizeReasonError(err))
+			e.Sub = "出口绑定读取失败"
+		} else if ok {
 			e.Members, e.Skipped, e.Group = v.Names, len(v.Skipped), v.Outbound.Protocol == "group"
 			if ms := v.Outbound.Members; len(ms) > 0 {
 				address = ms[0].Address
@@ -61,7 +65,12 @@ func (b *linkMapBuilder) fillExit(e *mapExit, address, probeOwner, sourceOwner s
 		return
 	}
 	probeID := atoiOr(strings.TrimPrefix(probeOwner, "exit:"))
-	p, ok := b.reader.locatedProbe(probeID, "gate", e.FromGate)
+	p, ok, err := b.reader.locatedProbe(probeID, "gate", e.FromGate)
+	if err != nil {
+		slog.WarnContext(b.reader.ctx, "locatedProbe failed for linkmap", "exit_id", probeID, "gate_id", e.FromGate, "err", sanitizeReasonError(err))
+		e.Place = geoPlace{Why: "出口探测读取失败"}
+		return
+	}
 	if !ok {
 		return
 	}

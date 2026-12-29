@@ -10,7 +10,29 @@ import time
 import uuid
 
 
-def go_test_results(output):
+def is_go_test_json_command(command):
+    if command[:2] == ["go", "test"] and "-json" in command and "-list" not in command:
+        return True
+    for idx in range(len(command) - 1):
+        if command[idx] == "go" and command[idx + 1] == "test":
+            rest = command[idx + 2:]
+            if "-json" in rest and "-list" not in rest and "-test.list" not in rest:
+                return True
+    return False
+
+
+def match_expected_skip(test_name, expected_skips, exact_test_name=None):
+    if not expected_skips:
+        return None
+    if exact_test_name is not None:
+        return expected_skips.get(exact_test_name)
+    for name, reason in expected_skips.items():
+        if test_name == name:
+            return reason
+    return None
+
+
+def go_test_result_entries(output):
     states = {}
     for line in output.splitlines():
         native = re.match(r"\s*(?:=== (RUN)\s+|--- (PASS|FAIL|SKIP): )([^\s]+)", line)
@@ -26,6 +48,11 @@ def go_test_results(output):
         action = event.get("Action")
         if action in ("run", "pass", "fail", "skip"):
             states[(event.get("Package", ""), event["Test"])] = action
+    return states
+
+
+def go_test_results(output):
+    states = go_test_result_entries(output)
     return {status: [f"{package}/{test}" for (package, test), action in states.items() if action == value]
             for status, value in (("passed", "pass"), ("failed", "fail"), ("skipped", "skip"), ("unfinished", "run"))}
 
@@ -94,7 +121,8 @@ class ScenarioRun:
             raise ValueError("Cannot resume results from a different source fingerprint")
         # Only select work to rerun. A previous success is never copied into this run.
         return [s["name"] for s in previous["steps"] if s["exit_code"] or s.get("missing_tests") or
-                any(s.get("tests", {}).get(k) for k in ("failed", "skipped", "unfinished"))]
+                any(s.get("tests", {}).get(k) for k in ("failed", "unfinished")) or
+                any(t not in s.get("expected_skips", {}) for t in s.get("tests", {}).get("skipped", []))]
 
     def artifact(self, name, path, version_step=None):
         path = pathlib.Path(path)
@@ -116,9 +144,13 @@ class ScenarioRun:
                 digest.update((self.root / raw.decode("utf-8")).read_bytes())
         return {"commit": head.decode().strip(), "worktree_sha256": digest.hexdigest()}
 
-    def run(self, name, command, *, required_tests=(), recovery=None, **kwargs):
+    def run(self, name, command, *, required_tests=(), expected_skips=None, recovery=None, **kwargs):
         if isinstance(required_tests, str) or any(not isinstance(test, str) or not test for test in required_tests):
             raise ValueError("required_tests must contain explicit test names")
+        expected_skips = dict(expected_skips or {})
+        overlap = sorted(set(required_tests) & set(expected_skips))
+        if overlap:
+            raise ValueError(f"required_tests and expected_skips must be disjoint: {', '.join(overlap)}")
         started = time.monotonic()
         kwargs.pop("capture_output", None)
         check = kwargs.pop("check", False)
@@ -142,17 +174,32 @@ class ScenarioRun:
                            "trace_ids": sorted(set(re.findall(r'(?:trace|trace_id|traceId)[=\": ]+([a-f0-9]{32})', output)))})
         if result.returncode:
             self.steps[-1]["recovery"] = recovery or "Inspect this step's retained log, resolve the reported error and rerun the same scenario"
-        if required_tests or (command[:2] == ["go", "test"] and "-json" in command) or ("/t/e2e.test" in command and "-test.list" not in command):
-            self.steps[-1]["tests"] = go_test_results(output)
+        if required_tests or expected_skips or is_go_test_json_command(command) or ("/t/e2e.test" in command and "-test.list" not in command):
+            entries = go_test_result_entries(output)
+            self.steps[-1]["tests"] = {status: [f"{package}/{test}" for (package, test), action in entries.items() if action == value]
+                                       for status, value in (("passed", "pass"), ("failed", "fail"), ("skipped", "skip"), ("unfinished", "run"))}
+            exact_names = {f"{package}/{test}": test for (package, test) in entries}
             observed = self.steps[-1]["tests"]
-            self.steps[-1]["skip_reasons"] = skipped_test_details(output, observed["skipped"])
+            skip_details = skipped_test_details(output, observed["skipped"])
+            matched_expected_skips = {}
+            unexpected_skips = []
+            for test in observed["skipped"]:
+                reason = match_expected_skip(test, expected_skips, exact_test_name=exact_names.get(test))
+                if reason is not None:
+                    matched_expected_skips[test] = reason
+                    skip_details[test] = f"skipped ({reason})"
+                else:
+                    unexpected_skips.append(test)
+            self.steps[-1]["skip_reasons"] = skip_details
+            if matched_expected_skips:
+                self.steps[-1]["expected_skips"] = matched_expected_skips
             self.steps[-1]["required_tests"] = list(required_tests)
             self.steps[-1]["missing_tests"] = [test for test in required_tests
                 if not any(name == test or name.endswith("/" + test) for name in observed["passed"])]
             if self.steps[-1]["missing_tests"]:
                 self.require(name + " mandatory tests", False,
                              recovery or "Rerun this step with the declared tests after resolving missing or skipped cases", kind="test")
-            for test in observed["skipped"]:
+            for test in unexpected_skips:
                 self.require(name + ": " + test, False,
                              recovery or "Resolve the prerequisite in skip_reasons and rerun this step; a skipped test is not a pass", kind="test")
             if observed["unfinished"] or not any(observed.values()):
@@ -177,7 +224,12 @@ class ScenarioRun:
             self.error = str(snapshot_error)
         command_failed = any(step["exit_code"] != 0 for step in self.steps)
         source_changed = after != self.before
-        test_incomplete = any(s["tests"]["skipped"] or s["tests"]["unfinished"] or not s["tests"]["passed"] for s in self.steps if "tests" in s)
+        test_incomplete = any(
+            any(t not in s.get("expected_skips", {}) for t in s["tests"]["skipped"])
+            or s["tests"]["unfinished"]
+            or not s["tests"]["passed"]
+            for s in self.steps if "tests" in s
+        )
         test_failed = any(s["tests"]["failed"] for s in self.steps if "tests" in s)
         requirements_missing = any(not r["satisfied"] for r in self.requirements)
         interrupted = error is not None

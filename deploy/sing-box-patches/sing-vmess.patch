@@ -1,0 +1,352 @@
+diff --git a/service.go b/service.go
+index 1ebaed9..7c3c832 100644
+--- a/service.go
++++ b/service.go
+@@ -13,6 +13,7 @@ import (
+ 	"io"
+ 	"math"
+ 	"net"
++	"sync"
+ 	"time"
+ 	"unsafe"
+ 
+@@ -43,6 +44,7 @@ var (
+ )
+ 
+ type Service[U comparable] struct {
++	access               sync.RWMutex
+ 	userKey              map[U][16]byte
+ 	userIdCipher         map[U]cipher.Block
+ 	replayFilter         replay.Filter
+@@ -54,6 +56,8 @@ type Service[U comparable] struct {
+ 	alterIdMap           map[[16]byte]legacyUserEntry[U]
+ 	alterIdUpdateTask    *time.Ticker
+ 	alterIdUpdateDone    chan struct{}
++	started              bool
++	closed               bool
+ }
+ 
+ type legacyUserEntry[U comparable] struct {
+@@ -103,44 +107,74 @@ func (s *Service[U]) UpdateUsers(userList []U, userIdList []string, alterIdList
+ 			userAlterIds[user] = alterIds
+ 		}
+ 	}
++	s.access.Lock()
+ 	s.userKey = userKeyMap
+ 	s.userIdCipher = userIdCipherMap
+ 	s.alterIds = userAlterIds
+ 	s.alterIdUpdateTime = make(map[U]int64)
+-	s.generateLegacyKeys()
++	s.generateLegacyKeysLocked()
++	s.startAlterIdTaskLocked()
++	s.access.Unlock()
+ 	return nil
+ }
+ 
+-func (s *Service[U]) Start() error {
++func (s *Service[U]) startAlterIdTaskLocked() {
+ 	const updateInterval = 10 * time.Second
+-	if len(s.alterIds) > 0 {
++	if s.started && !s.closed && len(s.alterIds) > 0 && s.alterIdUpdateTask == nil {
+ 		s.alterIdUpdateTask = time.NewTicker(updateInterval)
+ 		s.alterIdUpdateDone = make(chan struct{})
+ 		go s.loopGenerateLegacyKeys()
+ 	}
++}
++
++func (s *Service[U]) Start() error {
++	s.access.Lock()
++	s.started = true
++	s.startAlterIdTaskLocked()
++	s.access.Unlock()
+ 	return nil
+ }
+ 
+ func (s *Service[U]) Close() error {
+-	if s.alterIdUpdateTask != nil {
+-		s.alterIdUpdateTask.Stop()
+-		close(s.alterIdUpdateDone)
++	s.access.Lock()
++	s.closed = true
++	task := s.alterIdUpdateTask
++	done := s.alterIdUpdateDone
++	s.alterIdUpdateTask = nil
++	s.alterIdUpdateDone = nil
++	s.access.Unlock()
++	if task != nil {
++		task.Stop()
++		close(done)
+ 	}
+ 	return nil
+ }
+ 
+ func (s *Service[U]) loopGenerateLegacyKeys() {
++	s.access.RLock()
++	task := s.alterIdUpdateTask
++	done := s.alterIdUpdateDone
++	s.access.RUnlock()
++	if task == nil || done == nil {
++		return
++	}
+ 	for {
+ 		select {
+-		case <-s.alterIdUpdateDone:
++		case <-done:
+ 			return
+-		case <-s.alterIdUpdateTask.C:
++		case <-task.C:
+ 		}
+ 		s.generateLegacyKeys()
+ 	}
+ }
+ 
+ func (s *Service[U]) generateLegacyKeys() {
++	s.access.Lock()
++	s.generateLegacyKeysLocked()
++	s.access.Unlock()
++}
++
++func (s *Service[U]) generateLegacyKeysLocked() {
+ 	nowSec := s.time().Unix()
+ 	endSec := nowSec + CacheDurationSeconds
+ 	var hashValue [16]byte
+@@ -172,7 +206,10 @@ func (s *Service[U]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 	const headerLenBufferLen = 2 + CipherOverhead
+ 	const aeadMinHeaderLen = 16 + headerLenBufferLen + 8 + CipherOverhead + 42
+ 	minHeaderLen := aeadMinHeaderLen
+-	if len(s.alterIds) > 0 {
++	s.access.RLock()
++	hasAlterIds := len(s.alterIds) > 0
++	s.access.RUnlock()
++	if hasAlterIds {
+ 		minHeaderLen = 16 + 38
+ 	}
+ 
+@@ -198,6 +235,11 @@ func (s *Service[U]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 	var decodedId [16]byte
+ 	var user U
+ 	var found bool
++	var legacyProtocol bool
++	var legacyTimestamp uint64
++	var cmdKey [16]byte
++	var authErr error
++	s.access.RLock()
+ 	for currUser, userIdBlock := range s.userIdCipher {
+ 		userIdBlock.Decrypt(decodedId[:], authId)
+ 		timestamp := int64(binary.BigEndian.Uint64(decodedId[:]))
+@@ -206,19 +248,18 @@ func (s *Service[U]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 			continue
+ 		}
+ 		if math.Abs(math.Abs(float64(timestamp))-float64(time.Now().Unix())) > 120 {
+-			return ErrBadTimestamp
++			authErr = ErrBadTimestamp
++			break
+ 		}
+ 		if !s.replayFilter.Check(decodedId[:]) {
+-			return ErrReplay
++			authErr = ErrReplay
++			break
+ 		}
+ 		user = currUser
+ 		found = true
+ 		break
+ 	}
+-
+-	var legacyProtocol bool
+-	var legacyTimestamp uint64
+-	if !found {
++	if authErr == nil && !found {
+ 		copy(decodedId[:], authId)
+ 		if currUser, loaded := s.alterIdMap[decodedId]; loaded {
+ 			found = true
+@@ -227,12 +268,18 @@ func (s *Service[U]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 			legacyTimestamp = uint64(currUser.Time)
+ 		}
+ 	}
++	if found {
++		cmdKey = s.userKey[user]
++	}
++	s.access.RUnlock()
++	if authErr != nil {
++		return authErr
++	}
+ 	if !found {
+ 		return ErrBadRequest
+ 	}
+ 
+ 	ctx = auth.ContextWithUser(ctx, user)
+-	cmdKey := s.userKey[user]
+ 	var headerReader io.Reader
+ 	var headerBuffer []byte
+ 
+@@ -247,7 +294,7 @@ func (s *Service[U]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 		common.Must(binary.Write(timeHash, binary.BigEndian, legacyTimestamp))
+ 		common.Must(binary.Write(timeHash, binary.BigEndian, legacyTimestamp))
+ 		common.Must(binary.Write(timeHash, binary.BigEndian, legacyTimestamp))
+-		userKey := s.userKey[user]
++		userKey := cmdKey
+ 		headerReader = NewStreamReader(reader, userKey[:], timeHash.Sum(nil))
+ 		headerBuffer = make([]byte, 38)
+ 		_, err = io.ReadFull(headerReader, headerBuffer)
+diff --git a/service_weir_test.go b/service_weir_test.go
+new file mode 100644
+index 0000000..40e2d0e
+--- /dev/null
++++ b/service_weir_test.go
+@@ -0,0 +1,72 @@
++package vmess
++
++import (
++	"context"
++	"net"
++	"sync"
++	"testing"
++
++	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
++)
++
++type vmessNoopHandler struct{}
++
++func (vmessNoopHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++func (vmessNoopHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	_ = conn.Close()
++}
++
++func TestUpdateUsersConcurrentNoRace(t *testing.T) {
++	svc := NewService[string](vmessNoopHandler{})
++	if err := svc.Start(); err != nil {
++		t.Fatalf("Start: %v", err)
++	}
++	defer svc.Close()
++
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(2)
++	go func() {
++		defer wg.Done()
++		for i := 0; ; i++ {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			if i%2 == 0 {
++				_ = svc.UpdateUsers([]string{"alice", "bob"}, []string{"11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"}, []int{0, 2})
++			} else {
++				_ = svc.UpdateUsers([]string{"bob"}, []string{"22222222-2222-2222-2222-222222222222"}, []int{0})
++			}
++		}
++	}()
++	go func() {
++		defer wg.Done()
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++			}
++			svc.generateLegacyKeys()
++		}
++	}()
++
++	dummy := make([]byte, 80)
++	for i := 0; i < 64; i++ {
++		c1, c2 := net.Pipe()
++		go func() {
++			_, _ = c1.Write(dummy)
++			_ = c1.Close()
++		}()
++		_ = svc.NewConnection(context.Background(), c2, M.Socksaddr{}, nil)
++		_ = c2.Close()
++	}
++
++	close(stop)
++	wg.Wait()
++}
+diff --git a/vless/service.go b/vless/service.go
+index 9d37f4a..e3c47e2 100644
+--- a/vless/service.go
++++ b/vless/service.go
+@@ -5,6 +5,7 @@ import (
+ 	"encoding/binary"
+ 	"io"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/sagernet/sing-vmess"
+ 	"github.com/sagernet/sing/common/auth"
+@@ -18,11 +19,15 @@ import (
+ 	"github.com/gofrs/uuid/v5"
+ )
+ 
+-type Service[T comparable] struct {
++type userState[T comparable] struct {
+ 	userMap  map[[16]byte]T
+ 	userFlow map[T]string
+-	logger   logger.Logger
+-	handler  Handler
++}
++
++type Service[T comparable] struct {
++	state   atomic.Pointer[userState[T]]
++	logger  logger.Logger
++	handler Handler
+ }
+ 
+ type Handler interface {
+@@ -31,15 +36,20 @@ type Handler interface {
+ }
+ 
+ func NewService[T comparable](logger logger.Logger, handler Handler) *Service[T] {
+-	return &Service[T]{
++	s := &Service[T]{
+ 		logger:  logger,
+ 		handler: handler,
+ 	}
++	s.state.Store(&userState[T]{
++		userMap:  make(map[[16]byte]T),
++		userFlow: make(map[T]string),
++	})
++	return s
+ }
+ 
+ func (s *Service[T]) UpdateUsers(userList []T, userUUIDList []string, userFlowList []string) {
+-	userMap := make(map[[16]byte]T)
+-	userFlowMap := make(map[T]string)
++	userMap := make(map[[16]byte]T, len(userList))
++	userFlowMap := make(map[T]string, len(userList))
+ 	for i, userName := range userList {
+ 		userID, err := uuid.FromString(userUUIDList[i])
+ 		if err != nil {
+@@ -48,8 +58,10 @@ func (s *Service[T]) UpdateUsers(userList []T, userUUIDList []string, userFlowLi
+ 		userMap[userID] = userName
+ 		userFlowMap[userName] = userFlowList[i]
+ 	}
+-	s.userMap = userMap
+-	s.userFlow = userFlowMap
++	s.state.Store(&userState[T]{
++		userMap:  userMap,
++		userFlow: userFlowMap,
++	})
+ }
+ 
+ func (s *Service[T]) NewConnection(ctx context.Context, conn net.Conn, source M.Socksaddr, onClose N.CloseHandlerFunc) error {
+@@ -57,12 +69,13 @@ func (s *Service[T]) NewConnection(ctx context.Context, conn net.Conn, source M.
+ 	if err != nil {
+ 		return err
+ 	}
+-	user, loaded := s.userMap[request.UUID]
++	state := s.state.Load()
++	user, loaded := state.userMap[request.UUID]
+ 	if !loaded {
+ 		return E.New("unknown UUID: ", uuid.FromBytesOrNil(request.UUID[:]))
+ 	}
+ 	ctx = auth.ContextWithUser(ctx, user)
+-	userFlow := s.userFlow[user]
++	userFlow := state.userFlow[user]
+ 	if request.Flow == FlowVision && request.Command == vmess.NetworkUDP {
+ 		return E.New(FlowVision, " flow does not support UDP")
+ 	} else if request.Flow != userFlow {

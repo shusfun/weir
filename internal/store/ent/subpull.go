@@ -34,7 +34,13 @@ type SubPull struct {
 	// TraceID holds the value of the "trace_id" field.
 	TraceID string `json:"trace_id,omitempty"`
 	// Status holds the value of the "status" field.
-	Status       string `json:"status,omitempty"`
+	Status string `json:"status,omitempty"`
+	// ExpectedIntervalSec holds the value of the "expected_interval_sec" field.
+	ExpectedIntervalSec int `json:"expected_interval_sec,omitempty"`
+	// Path holds the value of the "path" field.
+	Path string `json:"path,omitempty"`
+	// ViaGateID holds the value of the "via_gate_id" field.
+	ViaGateID    *int `json:"via_gate_id,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -43,9 +49,9 @@ func (*SubPull) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case subpull.FieldID, subpull.FieldLinkID, subpull.FieldUserID:
+		case subpull.FieldID, subpull.FieldLinkID, subpull.FieldUserID, subpull.FieldExpectedIntervalSec, subpull.FieldViaGateID:
 			values[i] = new(sql.NullInt64)
-		case subpull.FieldTarget, subpull.FieldClient, subpull.FieldUserAgent, subpull.FieldIP, subpull.FieldTraceID, subpull.FieldStatus:
+		case subpull.FieldTarget, subpull.FieldClient, subpull.FieldUserAgent, subpull.FieldIP, subpull.FieldTraceID, subpull.FieldStatus, subpull.FieldPath:
 			values[i] = new(sql.NullString)
 		case subpull.FieldAt:
 			values[i] = new(sql.NullTime)
@@ -124,6 +130,25 @@ func (_m *SubPull) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Status = value.String
 			}
+		case subpull.FieldExpectedIntervalSec:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field expected_interval_sec", values[i])
+			} else if value.Valid {
+				_m.ExpectedIntervalSec = int(value.Int64)
+			}
+		case subpull.FieldPath:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field path", values[i])
+			} else if value.Valid {
+				_m.Path = value.String
+			}
+		case subpull.FieldViaGateID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field via_gate_id", values[i])
+			} else if value.Valid {
+				_m.ViaGateID = new(int)
+				*_m.ViaGateID = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -186,6 +211,17 @@ func (_m *SubPull) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("status=")
 	builder.WriteString(_m.Status)
+	builder.WriteString(", ")
+	builder.WriteString("expected_interval_sec=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ExpectedIntervalSec))
+	builder.WriteString(", ")
+	builder.WriteString("path=")
+	builder.WriteString(_m.Path)
+	builder.WriteString(", ")
+	if v := _m.ViaGateID; v != nil {
+		builder.WriteString("via_gate_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

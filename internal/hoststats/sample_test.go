@@ -147,3 +147,31 @@ func TestSamplerExtendedSpecsTelemetryAndDeltaCPUSteal(t *testing.T) {
 		t.Fatalf("rollback/unknown virt must be nil: rx=%v tx=%v virt=%v", third.NetRxBps, third.NetTxBps, third.Virtualization)
 	}
 }
+
+func TestSamplerCPUPercentExcludesSteal(t *testing.T) {
+	root := t.TempDir()
+	s := Sampler{ProcRoot: root}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("stat", "cpu 100 0 0 800 0 0 0 100 0 0\n")
+	if first := s.Sample("", nil); first.CPUPercent != nil {
+		t.Fatalf("first sample CPUPercent must be nil, got %v", *first.CPUPercent)
+	}
+	// +20 user, +30 idle, +50 steal -> delta total = 100, busy = 20%, steal = 50%.
+	s.prevAt = time.Now().UTC().Add(-10 * time.Second)
+	write("stat", "cpu 120 0 0 830 0 0 0 150 0 0\n")
+	second := s.Sample("", nil)
+	if second.CPUPercent == nil {
+		t.Fatalf("CPUPercent must exclude steal: got nil, want 20")
+	}
+	if math.Abs(*second.CPUPercent-20) > 0.01 {
+		t.Fatalf("CPUPercent must exclude steal: got %v, want 20", *second.CPUPercent)
+	}
+	if second.Health == nil || second.Health.CPUSteal == nil || math.Abs(*second.Health.CPUSteal-50) > 0.01 {
+		t.Fatalf("CPUSteal mismatch: got %+v, want 50", second.Health)
+	}
+}

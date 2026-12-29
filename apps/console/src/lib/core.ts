@@ -343,9 +343,9 @@ export interface ExitSpec {
   // link：一条节点链接（不接受订阅地址）
   link?: string;
   node_id?: number;
-  // source：管理员用 source_id（订阅源），用户自建用 profile_id（分给他的订阅组）；mode node / filter
+  // source：管理员用 source_id（订阅源，mode node / filter），用户自建用 ref（授权的机场节点，mode node）
   source_id?: number;
-  profile_id?: number;
+  ref?: string;
   mode?: "node" | "filter";
   match?: string;
   identity?: string;
@@ -507,6 +507,7 @@ export interface LinkStats {
   pull_day_states?: ("ok" | "warn" | "none" | "unknown")[];
   pull_days_from?: string;
   timezone?: string;
+  pull_gap?: PullGap;
 }
 
 export type ProxyMode = "global_owner" | "inherit" | "custom";
@@ -532,15 +533,29 @@ export interface AdminUserLinksGroup {
   nodes: (NodeChoice & { gate_id: number })[];
 }
 
+export type PullPath = "proxy" | "direct" | "unknown";
+
+export type PullGapState = "ok" | "suspected_gap" | "unknown" | "inactive";
+
+export interface PullGap {
+  state: PullGapState;
+  last_ok_at: string | null;
+  expected_interval_sec: number | null;
+  overdue_sec: number;
+}
+
 export interface Pull {
   at: string;
   target: string;
   client: string;
   user_agent: string;
-  ip: string;
+  ip?: string;
   status: "ok" | "not_started" | "expired" | "failed";
   place?: string;
   org?: string;
+  path?: PullPath;
+  expected_interval_sec?: number | null;
+  via_gate_name?: string;
 }
 
 // ---- 代理页 ----
@@ -589,6 +604,7 @@ export interface ProxyGroup {
 export interface ProxyLine {
   ref: string; name: string; node_id: number; chain_id?: number; gate_id?: number; entry_group?: string; gate_name?: string;
   chained: boolean; gate_status: "online" | "offline" | "unknown"; health: Health; why?: string; available: boolean;
+  reasons?: string[]; warnings?: string[];
 }
 export interface ProxyGroupView {
   group: ProxyGroup; members: { ref: string; line: ProxyLine; available: boolean; reason?: string }[];
@@ -627,6 +643,12 @@ export interface CustomView {
 
 export type CustomEntryShadowStatus = "none" | "shadowed" | "redundant" | "unknown";
 
+export interface CustomEntryProtection {
+  state: "ignored" | "covered";
+  host: string;
+  reason: string;
+}
+
 export interface CustomEntry {
   id: string;
   kind: CustomRuleKind;
@@ -642,6 +664,7 @@ export interface CustomEntry {
   shadowed_by_id?: string;
   shadowed_by_line?: number;
   shadowed_by_value?: string;
+  protection?: CustomEntryProtection;
 }
 
 export interface CustomMatch {
@@ -664,7 +687,7 @@ export interface ProxyView {
   types: ProxyType[];
   layout: { ref: string; name: string; kind: string; members: string[]; member_refs: string[]; hidden: boolean }[];
   presets: { key: string; label: string; domains: string[] }[];
-  ranking: { ref: string; node_id: number; chain_id?: number; name: string; type: string; health: Health; why?: string; rate: RateStat; rank: number; auto: boolean; exploring: boolean }[];
+  ranking: { ref: string; node_id: number; chain_id?: number; name: string; type: string; health: Health; why?: string; rate: RateStat; rank: number; auto: boolean; exploring: boolean; reasons?: string[]; warnings?: string[] }[];
   allow_chain: boolean;
   min_refresh: number;
 }
@@ -858,7 +881,7 @@ export interface ExitItem extends ExitSpec {
  expires_at?: string | null; expires_date?: string; billing_note?: string; expiry_status?: ExpiryStatus; expiry_days_left?: number | null; days_left?: number | null;
  provider_name?: string; provider_url?: string; renewal_cycle?: RenewalCycle | ""; renewal_amount_minor?: number | null; renewal_currency?: string;
  references: ExitReference[]; probe?: ExitProbe; probes?: ExitProbe[]; uses?: ExitUse[]; udp?: "supported" | "unsupported" | "unknown";
- source?: {source_id?:number;profile_id?:number;mode?:"node"|"filter";match?:string;identity?:string;insecure_identities?:string[]};
+ source?: {source_id?:number;ref?:string;mode?:"node"|"filter";match?:string;identity?:string;insecure_identities?:string[]};
  resolved?: SourceResolved; place?: {known:boolean;country?:string;city?:string;ip?:string;why?:string};
  applications?: { gate_id: number; name?: string; status: string; reason?: string }[];
  connections?: ExitConnections | null;
@@ -924,7 +947,7 @@ export interface GateTrafficSettings {
   quota: number;
   mode: "sum" | "outbound" | "max";
   reset_day: number;
-  auto_deprioritize: boolean;
+  overage_billing: boolean;
   calibration?: number | null;
   calibration_base?: string | number;
   calibration_period?: string;
@@ -945,7 +968,6 @@ export interface GateTrafficView {
   timezone: string;
   state: ObjectState;
   alert: "none" | "warning" | "critical" | "unknown" | string;
-  auto_deprioritized: boolean;
   archived?: boolean;
 }
 

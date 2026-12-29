@@ -282,6 +282,9 @@ func (f Fetcher) Fetch(ctx context.Context, kernel, version, arch string) (strin
 		if err != nil {
 			return "", err
 		}
+		if err := ValidateLinuxBinary(binary, arch); err != nil {
+			return "", err
+		}
 		sum, err := f.Cache.Put(kernel, version, arch, binary)
 		if err == nil {
 			_ = os.Remove(dest)

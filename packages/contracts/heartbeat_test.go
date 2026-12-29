@@ -19,10 +19,12 @@ func TestHeartbeatDigestIgnoresSamplingAndOrdering(t *testing.T) {
 	copy.Host = &HostSample{ObservedAt: time.Now().Add(time.Hour), ObservationID: "another"}
 	copy.SelfUpdate = &SelfUpdateStatus{Version: "v2", State: "downloading", Done: 10, At: time.Now().Add(time.Hour)}
 	copy.ListeningPorts = []ListeningPort{h.ListeningPorts[1], h.ListeningPorts[0]}
+	copy.CenterSwitch = &CenterSwitchStatus{Target: "https://gate.example.com", Error: "auth failed", RolledBack: true, At: time.Now()}
 	other, err := HeartbeatDigest(copy)
 	if err != nil || other != digest {
 		t.Fatal("volatile fields changed snapshot digest", err)
 	}
+	copy.CenterSwitch = nil
 	copy.SelfUpdate.Done++
 	other, _ = HeartbeatDigest(copy)
 	if other == digest {

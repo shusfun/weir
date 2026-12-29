@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/kerneldriver"
@@ -26,25 +27,40 @@ func (s *Server) kernelCache() kernels.Cache {
 	return kernels.Cache{Dir: filepath.Join(s.dataDir(), "kernels")}
 }
 
-// drivers 合并内置驱动与保存的驱动（每个名称最新的一次保存）。保存驱动时清缓存。
-func (s *Server) drivers(ctx context.Context) kernels.Drivers {
+// drivers 合并内置驱动与保存的驱动（每个名称最新的一次保存）。保存驱动时清缓存；读库失败时不写缓存。
+func (s *Server) drivers(ctx context.Context) (kernels.Drivers, error) {
 	s.driverCache.Lock()
 	defer s.driverCache.Unlock()
 	if s.driverCache.value != nil && time.Since(s.driverCache.at) < time.Minute {
-		return *s.driverCache.value
+		return *s.driverCache.value, nil
 	}
 	saved := map[string]kernels.Saved{}
 	if s.Store != nil {
 		rows, err := s.Store.Ent.KernelDriver.Query().Order(ent.Asc(kerneldriver.FieldRevision)).All(ctx)
-		if err == nil {
-			for _, r := range rows {
-				saved[r.Name] = kernels.Saved{Name: r.Name, Text: r.Text, Disabled: r.Disabled}
-			}
+		if err != nil {
+			return kernels.Drivers{}, err
+		}
+		for _, r := range rows {
+			saved[r.Name] = kernels.Saved{Name: r.Name, Text: r.Text, Disabled: r.Disabled}
 		}
 	}
 	d := kernels.NewDrivers(saved)
 	s.driverCache.value, s.driverCache.at = &d, time.Now()
-	return d
+	return d, nil
+}
+
+// driverReadError 包装驱动表读库失败，便于调用方与“没有适用驱动”区分并返回 503。
+type driverReadError struct{ err error }
+
+func (e driverReadError) Error() string { return e.err.Error() }
+func (e driverReadError) Unwrap() error { return e.err }
+
+func (s *Server) selectDriver(ctx context.Context, kernel, version string) (kernelconf.Driver, string, error) {
+	d, err := s.drivers(ctx)
+	if err != nil {
+		return kernelconf.Driver{}, "", driverReadError{err}
+	}
+	return d.Select(kernel, version)
 }
 
 func (s *Server) dropDriverCache() {
@@ -114,7 +130,11 @@ func (s *Server) gateKernels(ctx context.Context, g *ent.Gate, need map[string]b
 			s.autoKernelFetch(ctx, kernel, version)
 			return nil, nil, kernelNotReady{Kernel: kernel, Detail: fmt.Sprintf("%s %s（%s）正在下载，完成后自动生效", kernel, version, g.Arch)}
 		}
-		_, text, err := s.drivers(ctx).Select(kernel, version)
+		drvSet, err := s.drivers(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, text, err := drvSet.Select(kernel, version)
 		if err != nil {
 			return nil, nil, err
 		}

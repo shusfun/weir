@@ -38,11 +38,15 @@ func (s *Server) maintainLayaHosting(ctx context.Context, now time.Time) error {
 				continue
 			}
 			op.Status, op.Code = "unknown", "laya_operation_interrupted"
+			opData, encErr := toMap(op)
+			if encErr != nil {
+				return encErr
+			}
 			tx, err := s.Store.Ent.Tx(ctx)
 			if err != nil {
 				return err
 			}
-			if _, err = tx.Resource.UpdateOneID(row.ID).SetData(toMap(op)).Save(ctx); err == nil {
+			if _, err = tx.Resource.UpdateOneID(row.ID).SetData(opData).Save(ctx); err == nil {
 				_, err = tx.Audit.Create().SetActor(op.Actor).SetAction("laya.host.interrupted").SetTarget(op.ID).SetResult("unknown").SetDetail(map[string]any{"trace_id": op.TraceID, "code": op.Code, "last_stage": op.Stage}).Save(ctx)
 			}
 			if err != nil {

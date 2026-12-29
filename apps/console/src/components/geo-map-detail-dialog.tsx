@@ -24,13 +24,13 @@ function compactTime(iso: string | undefined): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
 }
 import {
-  formatSplitRate,
   geoCoverageSourceLabel,
   geoCoverageStatusLabel,
   isNodeScopedPlace,
   unsupportedGeoCoverage,
   type ClientCluster,
-} from "./geo-map-model";
+} from "../lib/geo-map-model";
+import { formatSplitRate } from "../lib/geo-map-cluster";
 import { ObjectLink } from "./object-link";
 
 function StatBars({ title, items }: { title: string; items: { key: string; label: string; count: number; meta?: string }[] }) {

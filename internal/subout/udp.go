@@ -2,6 +2,7 @@ package subout
 
 import (
 	"encoding/json"
+	"fmt"
 	"gopkg.in/yaml.v3"
 	"strings"
 )
@@ -76,10 +77,14 @@ func applyUDPBody(body []byte, items []Item, target string) ([]byte, error) {
 		if proxies, ok := doc["proxies"].([]any); ok {
 			for i, p := range proxies {
 				if i < len(items) {
+					m, ok := p.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("clash proxy at index %d is not a map", i)
+					}
 					if items[i].UDP != nil {
-						p.(map[string]any)["udp"] = *items[i].UDP
+						m["udp"] = *items[i].UDP
 					} else {
-						delete(p.(map[string]any), "udp")
+						delete(m, "udp")
 					}
 				}
 			}
@@ -90,14 +95,21 @@ func applyUDPBody(body []byte, items []Item, target string) ([]byte, error) {
 		if err := json.Unmarshal(body, &doc); err != nil {
 			return nil, err
 		}
-		out, _, names, err := singboxNodes(linksOf(items), map[string]bool{"proxy": true})
+		out, _, names, err := singboxNodes(linksOf(items), ReservedGroupSet(nil))
 		if err != nil {
 			return nil, err
 		}
 		applySingboxUDP(out, names, items)
 		// Match by endpoint identity instead of relying on raw selector positions.
-		for _, o := range doc["outbounds"].([]any) {
-			p := o.(map[string]any)
+		outbounds, ok := doc["outbounds"].([]any)
+		if !ok {
+			return nil, fmt.Errorf("sing-box outbounds is not a list")
+		}
+		for i, o := range outbounds {
+			p, ok := o.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("sing-box outbound at index %d is not a map", i)
+			}
 			for _, patched := range out {
 				if p["tag"] == patched["tag"] && patched["network"] == "tcp" {
 					p["network"] = "tcp"
@@ -106,7 +118,7 @@ func applyUDPBody(body []byte, items []Item, target string) ([]byte, error) {
 		}
 		return json.MarshalIndent(doc, "", "  ")
 	case "surge", "loon", "quanx":
-		lines, _, _, err := iniNodes(linksOf(items), target, map[string]bool{"PROXY": true, "DIRECT": true, "REJECT": true, "direct": true, "reject": true})
+		lines, _, _, err := iniNodes(linksOf(items), target, ReservedGroupSet(nil))
 		if err != nil {
 			return nil, err
 		}

@@ -85,6 +85,11 @@ const AGENT_ONLY_CODES = new Set([
 // 后端动态拼接错误码前缀的完整展开表。
 // 如新增前缀，请同步在这里展开或改用字面量错误码。
 const EXPANDED_PREFIXES = {
+  "client_auth.go:\"subscription_\"+state": [
+    "subscription_not_started",
+    "subscription_expired",
+    "subscription_disabled",
+  ],
   "proxy_groups.go:\"invalid_group_\"+field": [
     "invalid_group_name",
     "invalid_group_kind",
@@ -124,8 +129,15 @@ function parseApiMessages(source) {
 
 function collectCenterErrorCodes() {
   const literalCall = /\b(?:failure|failDetail|failInternal|failFields|failExtra)\s*\([^,\n]+,\s*[^,\n]+,\s*"([^"]+)"(?:\s*\+\s*([A-Za-z0-9_.()]+))?/g;
+  const edgeGuardCall = /\bnewEdgeGuardErr\s*\(\s*"([^"]+)"/g;
+  const draftExecLiteral = /\bdraftExecError\s*\{[^}]*\bCode\s*:\s*"([^"]+)"/g;
+  const draftFailureFallback = /\bdraftFailureCode\s*\([^,\n]+,\s*"([^"]+)"/g;
   const codes = new Map();
   const seenPrefixes = new Set();
+  const addCode = (code, fileName) => {
+    if (!codes.has(code)) codes.set(code, new Set());
+    codes.get(code).add(fileName);
+  };
 
   for (const name of fs.readdirSync(centerDir)) {
     if (!name.endsWith(".go") || name.endsWith("_test.go")) continue;
@@ -143,13 +155,20 @@ function collectCenterErrorCodes() {
         const expanded = EXPANDED_PREFIXES[key];
         assert.ok(expanded, `发现未登记的拼接错误码前缀：${key}，请先在 EXPANDED_PREFIXES 中展开其完整集合`);
         for (const c of expanded) {
-          if (!codes.has(c)) codes.set(c, new Set());
-          codes.get(c).add(name);
+          addCode(c, name);
         }
       } else {
-        if (!codes.has(lit)) codes.set(lit, new Set());
-        codes.get(lit).add(name);
+        addCode(lit, name);
       }
+    }
+    for (const m of text.matchAll(edgeGuardCall)) {
+      addCode(m[1], name);
+    }
+    for (const m of text.matchAll(draftExecLiteral)) {
+      addCode(m[1], name);
+    }
+    for (const m of text.matchAll(draftFailureFallback)) {
+      addCode(m[1], name);
     }
   }
   for (const key of Object.keys(EXPANDED_PREFIXES)) {

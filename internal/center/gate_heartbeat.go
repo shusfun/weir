@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -24,12 +25,12 @@ func validHeartbeatV2(h contracts.Heartbeat) bool {
 	if h.Host != nil && !validHeartbeatHost(h.Host, time.Now()) {
 		return false
 	}
-	if !validKernelEvents(h.KernelEvents) || !validExitConnStats(h.ExitConnections) {
+	if !validKernelEvents(h.KernelEvents) || !validExitConnStats(h.ExitConnections) || !validActiveConnections(h.ActiveConnections) || !validCenterSwitch(h.CenterSwitch) {
 		return false
 	}
 	if !h.Full {
 		copy := h
-		copy.Protocol, copy.Digest, copy.Host, copy.KernelEvents, copy.ExitConnections = 0, "", nil, nil, nil
+		copy.Protocol, copy.Digest, copy.Host, copy.KernelEvents, copy.ExitConnections, copy.ActiveConnections, copy.CenterSwitch = 0, "", nil, nil, nil, nil, nil
 		return jsonText(copy) == jsonText(contracts.Heartbeat{})
 	}
 	if len(h.Version) == 0 || len(h.Version) > 100 || len(h.Hostname) > 255 || (h.Arch != "amd64" && h.Arch != "arm64") || len(h.Center) > 255 || len(h.ListeningPorts) > 4096 || len(h.Kernels) > 4 || len(h.PanelCerts) > 200 {
@@ -56,6 +57,10 @@ func validHeartbeatV2(h contracts.Heartbeat) bool {
 	}
 	actual, err := contracts.HeartbeatDigest(h)
 	return err == nil && actual == h.Digest
+}
+
+func validCenterSwitch(cs *contracts.CenterSwitchStatus) bool {
+	return cs == nil || (len(cs.Target) > 0 && len(cs.Target) <= 255 && len(cs.Error) <= 2000 && !cs.At.IsZero())
 }
 
 func validHeartbeatHost(h *contracts.HostSample, now time.Time) bool {
@@ -213,9 +218,18 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		return
 	}
 	g, ctx := gateFrom(c), c.Request.Context()
+	if err := s.saveGateCenterSwitch(ctx, g.ID, h.CenterSwitch); err != nil {
+		failInternal(c, 503, "heartbeat_unavailable", err)
+		return
+	}
 	s.absorbExitConnections(ctx, g.ID, h.ExitConnections, time.Now())
+	s.recordActiveConnections(g.ID, h.ActiveConnections, time.Now().UTC())
 	if err := s.appendKernelEvents(ctx, g.ID, g.ConfigRevision, "", h.KernelEvents); err != nil {
-		failInternal(c, 503, "save_failed", err)
+		if errors.Is(err, errEncodeFailed) {
+			failInternal(c, 500, "encode_failed", err)
+		} else {
+			failInternal(c, 503, "save_failed", err)
+		}
 		return
 	}
 	for _, ev := range h.KernelEvents {
@@ -226,8 +240,10 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		}
 	}
 	now := time.Now().UTC()
-	reply := contracts.HeartbeatReply{HeartbeatProtocol: contracts.HeartbeatProtocol, ConfigRevision: g.ConfigRevision}
+	configRev := s.heartbeatConfigRevision(ctx, g)
+	reply := contracts.HeartbeatReply{HeartbeatProtocol: contracts.HeartbeatProtocol, ConfigRevision: configRev}
 	var telemetryToPublish *gateTelemetry
+	revChanged := false
 	err := s.Store.Lock.Do(ctx, "gate-heartbeat:"+itoa(g.ID), func(ctx context.Context) error {
 		observed, err := s.Store.GateObservation(ctx, g.ID)
 		if err != nil {
@@ -236,8 +252,8 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 		if observed == nil {
 			observed = &store.GateObservation{}
 		}
-		wasOffline := (!observed.SeenAt.IsZero() && now.Sub(observed.SeenAt) >= 90*time.Second) ||
-			(observed.SeenAt.IsZero() && g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) >= 90*time.Second)
+		wasOffline := (!observed.SeenAt.IsZero() && now.Sub(observed.SeenAt) >= gateOnlineTTL) ||
+			(observed.SeenAt.IsZero() && g.LastSeenAt != nil && now.Sub(*g.LastSeenAt) >= gateOnlineTTL)
 		if !h.Full && observed.Digest != h.Digest {
 			reply.NeedFull = true
 			// Receipt proves liveness, but does not acknowledge a missing snapshot.
@@ -280,6 +296,7 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 						return err
 					}
 					if count > 0 {
+						s.invalidateGateIPDirectory()
 						s.audit(c, "gate.address.initialize", itoa(g.ID), "ok")
 					}
 					g, err = s.Store.Ent.Gate.Get(ctx, g.ID)
@@ -300,6 +317,7 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 				}
 				if g.ConfigRevision != before {
 					snapshotChanged = true
+					revChanged = true
 					s.waiters.notify(g.ID)
 					_ = s.Store.Notifications.Publish(ctx, "gate:"+itoa(g.ID))
 				}
@@ -341,12 +359,15 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 			s.notifyConsole("gate", itoa(g.ID))
 		}
 		reply.Digest = h.Digest
-		reply.ConfigRevision = g.ConfigRevision
+		reply.ConfigRevision = configRev
 		return nil
 	})
 	if err != nil {
 		failInternal(c, 503, "heartbeat_unavailable", err)
 		return
+	}
+	if revChanged {
+		reply.ConfigRevision = s.heartbeatConfigRevision(ctx, g)
 	}
 	if telemetryToPublish != nil {
 		s.publishGateTelemetry(*telemetryToPublish)
@@ -357,7 +378,18 @@ func (s *Server) agentHeartbeatV2(c *gin.Context, h contracts.Heartbeat) {
 	if !reply.NeedFull {
 		s.tasks.note("rollout-advance", s.advanceRolloutsOnHeartbeat(ctx, g, g.Version, g.KernelsRunning, h.SelfUpdate, g.FailedRevision, now))
 	}
-	reply.Center = s.centerOrigin(ctx)
+	centerOrigin, err := s.centerOriginChecked(ctx)
+	if err != nil {
+		failInternal(c, 503, "heartbeat_unavailable", err)
+		return
+	}
+	gateOrigin, err := s.gateOriginChecked(ctx)
+	if err != nil {
+		failInternal(c, 503, "heartbeat_unavailable", err)
+		return
+	}
+	reply.Center = centerOrigin
+	reply.GateOrigin = gateOrigin
 	reply.Release = s.heartbeatRelease(ctx, g, g.Version)
 	c.JSON(200, reply)
 }
@@ -374,7 +406,7 @@ func (s *Server) CheckpointOfflineGates(ctx context.Context, now time.Time) erro
 		if err != nil {
 			return err
 		}
-		if observed == nil || now.Sub(observed.SeenAt) < 90*time.Second {
+		if observed == nil || now.Sub(observed.SeenAt) < gateOnlineTTL {
 			continue
 		}
 		updated, err := s.Store.Ent.Gate.Update().Where(gate.IDEQ(g.ID), gate.Or(gate.LastSeenAtIsNil(), gate.LastSeenAtLT(observed.SeenAt))).SetLastSeenAt(observed.SeenAt).Save(ctx)

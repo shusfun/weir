@@ -38,7 +38,10 @@ func TestParseProcNet(t *testing.T) {
 }
 
 func TestAbsorbHandlesKernelRestart(t *testing.T) {
-	st := loadState(t.TempDir() + "/state.json")
+	st, err := loadState(t.TempDir() + "/state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.absorb(map[string]Counter{"a": {Up: 100, Down: 200}}, false)
 	st.absorb(map[string]Counter{"a": {Up: 150, Down: 260}}, false)
 	if got := st.Totals["a"]; got.Up != 150 || got.Down != 260 {
@@ -56,7 +59,10 @@ func TestAbsorbHandlesKernelRestart(t *testing.T) {
 }
 
 func TestOfflineQuotaEnforcement(t *testing.T) {
-	st := loadState(t.TempDir() + "/state.json")
+	st, err := loadState(t.TempDir() + "/state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := contracts.GateConfig{
 		Credentials: []contracts.Credential{{StatsKey: "a1", UserKey: "u1"}, {StatsKey: "a2", UserKey: "u1"}, {StatsKey: "b1", UserKey: "u2"}, {StatsKey: "x", UserKey: "internal", Internal: true}},
 		Budgets:     map[string]contracts.GateBudget{"u1": {Allocated: 1000, Used: 400}, "u2": {Unlimited: true}},

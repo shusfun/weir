@@ -10,7 +10,7 @@ import type { LinkMap, LiveStore, MapClientPlace } from "../../lib/linkmap";
 import { usePauseGlobeBackground } from "../../lib/globe-bg";
 import { maskSensitiveText, usePrivacy } from "../../lib/privacy";
 import { useIsDark } from "../../theme";
-import { countUnknownInfraPlaces, formatUnknownInfraLabel, optimalCenterLon } from "../geo-map-model";
+import { countUnknownInfraPlaces, formatUnknownInfraLabel, optimalCenterLon } from "../../lib/geo-map-model";
 import {
   buildGeoMapScene,
   buildGeoTooltipText,

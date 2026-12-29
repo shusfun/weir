@@ -3,6 +3,7 @@ package center
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -52,8 +53,9 @@ func parseExpiryInput(req map[string]json.RawMessage, key string) (present bool,
 		return true, nil, nil
 	}
 	var s string
-	if json.Unmarshal(raw, &s) != nil {
-		return true, nil, errors.New("invalid_expires_at: 到期时间格式无效")
+	if err := json.Unmarshal(raw, &s); err != nil {
+		slog.Warn("parse expiry input failed", "field", key, "err", sanitizeReasonError(err))
+		return true, nil, wrapErrCause("invalid_expires_at: 到期时间格式无效", err)
 	}
 	s = strings.TrimSpace(s)
 	if s == "" {

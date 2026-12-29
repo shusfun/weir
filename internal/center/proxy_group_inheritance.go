@@ -94,18 +94,12 @@ func (s *Server) globalOwner(ctx context.Context) (*ent.User, error) {
 	return s.Store.Ent.User.Query().Where(user.RoleEQ(user.RoleAdmin)).Order(ent.Asc(user.FieldCreatedAt, user.FieldID)).First(ctx)
 }
 
-func isGlobalFollower(u *ent.User) bool {
-	if u.Role != user.RoleUser {
-		return false
-	}
-	if !u.AllNodes && len(u.NodeIds) == 0 {
-		return false
-	}
-	return !loadPolicy(u).OverrideGlobal
+func isGlobalFollower(pol contracts.ProxyPolicy) bool {
+	return !pol.OverrideGlobal
 }
 
 // computeProxyModes 基于单次用户列表查询同时算出全局所有者、跟随者数量与每个用户的模式。
-func computeProxyModes(items []*ent.User) (ownerID int, followers int, modes map[int]string) {
+func computeProxyModes(items []*ent.User) (ownerID int, followers int, modes map[int]string, err error) {
 	var owner *ent.User
 	for _, u := range items {
 		if u.Role != user.RoleAdmin {
@@ -125,16 +119,22 @@ func computeProxyModes(items []*ent.User) (ownerID int, followers int, modes map
 			modes[u.ID] = contracts.ProxyModeGlobalOwner
 		case u.Role == user.RoleAdmin:
 			modes[u.ID] = contracts.ProxyModeCustom
-		case loadPolicy(u).OverrideGlobal:
-			modes[u.ID] = contracts.ProxyModeCustom
 		default:
-			modes[u.ID] = contracts.ProxyModeInherit
-			if isGlobalFollower(u) {
-				followers++
+			pol, pErr := loadPolicy(u)
+			if pErr != nil {
+				return 0, 0, nil, pErr
+			}
+			if pol.OverrideGlobal {
+				modes[u.ID] = contracts.ProxyModeCustom
+			} else {
+				modes[u.ID] = contracts.ProxyModeInherit
+				if u.Role == user.RoleUser && (u.AllNodes || len(u.NodeIds) > 0) && isGlobalFollower(pol) {
+					followers++
+				}
 			}
 		}
 	}
-	return ownerID, followers, modes
+	return ownerID, followers, modes, nil
 }
 
 // refreshGlobalFollowers 在全局所有者修改共享直连清单后同步所有跟随用户；单用户失败只记录告警，不影响已提交的所有者变更。
@@ -165,7 +165,11 @@ func (s *Server) refreshGlobalFollowers(ctx context.Context, ownerID int) {
 			slog.WarnContext(syncCtx, "refresh global followers stopped: context canceled", "trace", taskTrace(syncCtx), "owner_id", ownerID, "error", syncCtx.Err())
 			return
 		}
-		pol := loadPolicy(u)
+		pol, pErr := loadPolicy(u)
+		if pErr != nil {
+			slog.WarnContext(syncCtx, "refresh global follower skipped: invalid proxy policy", "trace", taskTrace(syncCtx), "owner_id", ownerID, "user_id", u.ID, "error", pErr)
+			continue
+		}
 		if pol.OverrideGlobal {
 			continue
 		}
@@ -180,7 +184,10 @@ func (s *Server) refreshGlobalFollowers(ctx context.Context, ownerID int) {
 }
 
 func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.User, persist bool) (out *ent.User, err error) {
-	policy := loadPolicy(account)
+	policy, err := loadPolicy(account)
+	if err != nil {
+		return nil, err
+	}
 	hasInheritedEntries := slices.ContainsFunc(policy.Custom.Entries, func(e contracts.CustomEntry) bool { return e.Inherited != nil })
 	if account.Role != user.RoleUser || policy.OverrideGlobal || (!account.AllNodes && len(account.NodeIds) == 0 && len(policy.GroupInheritance) == 0 && !hasInheritedEntries) {
 		return account, nil
@@ -197,7 +204,11 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 		if err != nil {
 			return nil, err
 		}
-		for _, e := range loadPolicy(owner).Custom.Entries {
+		ownerPolicy, pErr := loadPolicy(owner)
+		if pErr != nil {
+			return nil, pErr
+		}
+		for _, e := range ownerPolicy.Custom.Entries {
 			if e.Enabled && e.Target == "direct" {
 				sharedDirect = append(sharedDirect, e)
 			}
@@ -349,9 +360,13 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 		policy.Custom.Revision++
 	}
 	policy.Revision++
+	pm, err := policyMap(policy)
+	if err != nil {
+		return nil, err
+	}
 	if !persist {
 		copy := *account
-		copy.ProxyPolicy = policyMap(policy)
+		copy.ProxyPolicy = pm
 		return &copy, nil
 	}
 	finish := operationStage(ctx, "proxy.group.inherit", "user_id", account.ID, "policy_revision", policy.Revision, "group_count", len(policy.Groups))
@@ -361,7 +376,7 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 		return nil, err
 	}
 	defer tx.Rollback()
-	updated, err := tx.User.UpdateOneID(account.ID).SetProxyPolicy(policyMap(policy)).Save(ctx)
+	updated, err := tx.User.UpdateOneID(account.ID).SetProxyPolicy(pm).Save(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -6,7 +6,7 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/shusfun/weir/internal/publicnet"
+	"github.com/shusfun/weir/packages/publicnet"
 )
 
 func PublicHosts(ctx context.Context, proxies []map[string]any, target string) (map[string]any, error) {

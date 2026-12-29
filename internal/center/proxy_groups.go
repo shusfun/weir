@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/chain"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
@@ -94,7 +95,10 @@ func (s *Server) migrateGroupInterval300(ctx context.Context) error {
 				}
 				return e
 			}
-			p := loadPolicy(latest)
+			p, e := loadPolicy(latest)
+			if e != nil {
+				return e
+			}
 			changed := false
 			for i := range p.Groups {
 				if p.Groups[i].IntervalSeconds == 30 {
@@ -106,7 +110,11 @@ func (s *Server) migrateGroupInterval300(ctx context.Context) error {
 				return nil
 			}
 			p.Revision++
-			return latest.Update().SetProxyPolicy(policyMap(p)).Exec(ctx)
+			pm, e := policyMap(p)
+			if e != nil {
+				return e
+			}
+			return latest.Update().SetProxyPolicy(pm).Exec(ctx)
 		})
 		if err != nil {
 			return err
@@ -124,21 +132,27 @@ func cloneStringMap(src map[string]string) map[string]string {
 }
 
 type proxyLine struct {
-	Ref        string `json:"ref"`
-	Name       string `json:"name"`
-	NodeID     int    `json:"node_id"`
-	ChainID    int    `json:"chain_id,omitempty"`
-	GateID     int    `json:"gate_id,omitempty"`
-	EntryGroup string `json:"entry_group,omitempty"`
-	GateName   string `json:"gate_name,omitempty"`
-	GateStatus string `json:"gate_status"`
-	Health     string `json:"health"`
-	Why        string `json:"why,omitempty"`
-	Available  bool   `json:"available"`
-	Chained    bool   `json:"chained"`
+	Ref        string   `json:"ref"`
+	Name       string   `json:"name"`
+	NodeID     int      `json:"node_id"`
+	ChainID    int      `json:"chain_id,omitempty"`
+	GateID     int      `json:"gate_id,omitempty"`
+	EntryGroup string   `json:"entry_group,omitempty"`
+	GateName   string   `json:"gate_name,omitempty"`
+	GateStatus string   `json:"gate_status"`
+	Health     string   `json:"health"`
+	Why        string   `json:"why,omitempty"`
+	Available  bool     `json:"available"`
+	Chained    bool     `json:"chained"`
+	Reasons    []string `json:"reasons,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]proxyLine, error) {
+	return s.proxyLinesWithEligibility(ctx, u, admin, nil)
+}
+
+func (s *Server) proxyLinesWithEligibility(ctx context.Context, u *ent.User, admin bool, eligibility map[int]gateEligibilityResult) ([]proxyLine, error) {
 	nodes, err := s.userNodeIDs(ctx, u)
 	if err != nil {
 		return nil, err
@@ -147,7 +161,10 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 	if err != nil {
 		return nil, err
 	}
-	pol, ti := loadPolicy(u), s.typeIndex(ctx)
+	pol, ti, err := s.loadPolicyAndTypes(ctx, u)
+	if err != nil {
+		return nil, err
+	}
 	defaults := map[int]*ent.Chain{}
 	var extra []*ent.Chain
 	for _, ch := range chains {
@@ -169,7 +186,7 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 		if err != nil {
 			return err
 		}
-		if g.Status != "active" {
+		if g.Status != gate.StatusActive {
 			available = false
 			if admin {
 				why = "VPS 已撤销"
@@ -184,10 +201,10 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 			}
 		}
 		status := "unknown"
-		if g.Status != "active" {
+		if g.Status != gate.StatusActive {
 			status = "offline"
 		} else if g.LastSeenAt != nil {
-			if time.Since(*g.LastSeenAt) < 90*time.Second {
+			if time.Since(*g.LastSeenAt) < gateOnlineTTL {
 				status = "online"
 			} else {
 				status = "offline"
@@ -223,6 +240,12 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 		if why != "" {
 			line.Why = why
 		}
+		// 资格字段须在下方普通用户脱敏清零 GateID 之前填入。
+		if res, ok := eligibility[g.ID]; ok {
+			line.Reasons, line.Warnings = eligibilityView(res, admin, g.Status == gate.StatusActive)
+		} else if g.Status != gate.StatusActive {
+			line.Reasons, line.Warnings = eligibilityView(evaluateGateEligibility(gateEligibilityInput{Gate: g}), admin, false)
+		}
 		lines = append(lines, line)
 		return nil
 	}
@@ -254,6 +277,9 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 		gateIDs := make([]int, 0, len(lines))
 		seen := make(map[int]struct{}, len(lines))
 		for _, line := range lines {
+			if line.GateID == 0 {
+				continue
+			}
 			if _, ok := seen[line.GateID]; !ok {
 				seen[line.GateID] = struct{}{}
 				gateIDs = append(gateIDs, line.GateID)
@@ -265,9 +291,32 @@ func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]pro
 			buckets[gid] = "entry-" + itoa(i+1)
 		}
 		for i := range lines {
+			if lines[i].GateID == 0 {
+				continue
+			}
 			lines[i].EntryGroup = buckets[lines[i].GateID]
 			lines[i].GateID = 0
 		}
+	}
+	items, err := s.nodeCatalog(ctx, u, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if (item.Kind != "source" && item.Kind != "manual") || !item.Authorized || !item.Selected || item.State.Status == "unavailable" || item.State.Status == "disabled" {
+			continue
+		}
+		name := memberExternalEntryName(item.Protocol)
+		if admin {
+			name = firstNonEmpty(subout.CleanLabel(item.Name), name)
+		}
+		lines = append(lines, proxyLine{
+			Ref:        item.Ref,
+			Name:       name,
+			GateStatus: "unknown",
+			Health:     "unknown",
+			Available:  true,
+		})
 	}
 	return lines, nil
 }
@@ -313,7 +362,7 @@ func detachDeletedGroupRules(entries []contracts.CustomEntry, groupID int, group
 	return out, changed
 }
 
-func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string) []gin.H {
+func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string, minIndependent *int) []gin.H {
 	byRef := map[string]proxyLine{}
 	for _, l := range lines {
 		byRef[l.Ref] = l
@@ -331,9 +380,19 @@ func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[in
 	for _, g := range p.Groups {
 		members := []gin.H{}
 		valid := 0
+		candGates := map[string]struct{}{}
+		eligGates := map[string]struct{}{}
+		addGate := func(m map[string]struct{}, l proxyLine) {
+			if l.GateID > 0 {
+				m["g:"+itoa(l.GateID)] = struct{}{}
+			} else if l.EntryGroup != "" {
+				m["e:"+l.EntryGroup] = struct{}{}
+			}
+		}
 		if g.Selector != nil {
 			for _, ref := range expanded[g.ID] {
 				l := byRef[ref]
+				addGate(eligGates, l)
 				members = append(members, gin.H{"ref": ref, "line": l, "available": true, "reason": ""})
 				valid++
 			}
@@ -343,8 +402,11 @@ func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[in
 				why := l.Why
 				if !ok {
 					why = "线路已删除或取消授权"
+				} else {
+					addGate(candGates, l)
 				}
 				if ok && l.Available {
+					addGate(eligGates, l)
 					valid++
 				}
 				members = append(members, gin.H{"ref": ref, "line": l, "available": ok && l.Available, "reason": why})
@@ -366,7 +428,32 @@ func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[in
 		} else if valid >= minimum {
 			effective = "group:" + itoa(g.ID)
 		}
-		item := gin.H{"group": g, "members": members, "valid_members": valid, "used_by": used, "effective_target": effective}
+		item := gin.H{
+			"group":            g,
+			"members":          members,
+			"valid_members":    valid,
+			"eligible_lines":   valid,
+			"eligible_gates":   len(eligGates),
+			"used_by":          used,
+			"effective_target": effective,
+		}
+		var lowRedundancy any
+		if minIndependent != nil {
+			low := poolLowRedundancy(len(eligGates), *minIndependent)
+			if g.Selector != nil {
+				lowRedundancy = low
+			} else {
+				lowRedundancy = len(g.Members) > 0 && low
+			}
+		}
+		if g.Selector != nil {
+			item["candidate_lines"], item["candidate_gates"], item["excluded_count"] = nil, nil, nil
+			item["low_redundancy"] = lowRedundancy
+		} else {
+			candLines := len(g.Members)
+			item["candidate_lines"], item["candidate_gates"], item["excluded_count"] = candLines, len(candGates), candLines-valid
+			item["low_redundancy"] = lowRedundancy
+		}
 		if reason != "" {
 			item["reason"] = reason
 		}
@@ -392,11 +479,8 @@ func validateProxyGroup(g contracts.ProxyGroup, p contracts.ProxyPolicy, targets
 	if g.Name == "" || utf8.RuneCountInString(g.Name) > 80 || subout.CleanLabel(g.Name) != g.Name {
 		return "name", "名称不能为空，最多 80 个字，不能包含逗号、引号、换行等分隔符"
 	}
-	reserved := []string{"PROXY", "自动选择", "DIRECT", "REJECT"}
-	for _, name := range reserved {
-		if strings.EqualFold(name, g.Name) {
-			return "name", "名称与内置分组重名"
-		}
+	if subout.IsReservedGroupName(g.Name) {
+		return "name", "名称与内置分组重名"
 	}
 	for _, other := range p.Groups {
 		if other.ID != g.ID && strings.EqualFold(other.Name, g.Name) {
@@ -422,7 +506,7 @@ func validateProxyGroup(g contracts.ProxyGroup, p contracts.ProxyPolicy, targets
 		}
 		seen := map[string]bool{}
 		for _, ref := range g.Members {
-			if seen[ref] || !(strings.HasPrefix(ref, "node:") || strings.HasPrefix(ref, "chain:")) || !targets[ref] {
+			if seen[ref] || !subout.IsSelectableMemberRef(ref) || !targets[ref] {
 				return "members", "成员只能是已授权且启用的具体线路，不能重复或引用分组"
 			}
 			seen[ref] = true
@@ -460,16 +544,23 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 	var field, detail string
 	conflict := errors.New("proxy revision conflict")
 	notFound, invalid, unprocessable := errors.New("group not found"), errors.New("invalid group"), errors.New("unprocessable group")
+	isDry := c.GetBool(dryRunKey)
+	var dryUser *ent.User
+	var dryPolicy contracts.ProxyPolicy
+	var dryPreview []string
 	err = s.Store.Lock.Do(ctx, "proxy-policy:"+itoa(u.ID), func(ctx context.Context) error {
 		latest, e := s.Store.Ent.User.Get(ctx, u.ID)
 		if e != nil {
 			return e
 		}
-		latest, e = s.syncGroupInheritanceLocked(ctx, latest, !c.GetBool(dryRunKey))
+		latest, e = s.syncGroupInheritanceLocked(ctx, latest, !isDry)
 		if e != nil {
 			return e
 		}
-		p := loadPolicy(latest)
+		p, e := loadPolicy(latest)
+		if e != nil {
+			return e
+		}
 		if req.Revision == nil || *req.Revision != p.Revision {
 			return conflict
 		}
@@ -528,6 +619,16 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 					}
 				}
 			} else {
+				grants, e := s.catalogGrants(ctx, latest.ID)
+				if e != nil {
+					return e
+				}
+				for _, ref := range result.Members {
+					if subout.IsAirportRef(ref) && !grants[ref] {
+						field, detail = "members", "只能选择授权给你的机场节点"
+						return unprocessable
+					}
+				}
 				lines, e := s.proxyLines(ctx, latest, s.actorIsAdmin(c))
 				if e != nil {
 					return e
@@ -543,9 +644,6 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 			if field != "" {
 				return invalid
 			}
-		}
-		if dryRun(c, dryResult{Preview: []string{"分组「" + result.Name + "」；客户端下次更新订阅时生效"}}) {
-			return nil
 		}
 		if c.Request.Method == "DELETE" {
 			p.Groups = slices.Delete(p.Groups, i, i+1)
@@ -567,6 +665,12 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 			result.ID = allocateProxyGroupID(&p)
 			p.Groups = append(p.Groups, result)
 		}
+		if isDry {
+			dryUser = cloneUserCopy(latest)
+			dryPolicy = clonePolicyForSnapshot(p.Normalized())
+			dryPreview = []string{"分组「" + result.Name + "」；客户端下次更新订阅时生效"}
+			return nil
+		}
 		p.Revision++
 		tx, e := s.Store.Ent.Tx(ctx)
 		if e != nil {
@@ -578,7 +682,11 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 				return e
 			}
 		}
-		if e = tx.User.UpdateOneID(latest.ID).SetProxyPolicy(policyMap(p)).Exec(ctx); e != nil {
+		pm, e := policyMap(p)
+		if e != nil {
+			return e
+		}
+		if e = tx.User.UpdateOneID(latest.ID).SetProxyPolicy(pm).Exec(ctx); e != nil {
 			return e
 		}
 		if e = tx.Audit.Create().SetActor(c.GetInt("user_id")).SetAction("proxy.group." + strings.ToLower(c.Request.Method)).
@@ -610,14 +718,36 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 	if c.Writer.Written() {
 		return
 	}
+	if isDry {
+		siteOrigin, oErr := s.siteOriginChecked(c)
+		if oErr != nil {
+			failInternal(c, 503, "settings_unavailable", oErr)
+			return
+		}
+		impact, pErr := s.previewSubscriptionImpact(withProtectedSiteOrigin(ctx, siteOrigin), s.actorIsAdmin(c), []subCandidate{{
+			User:   dryUser,
+			Policy: &dryPolicy,
+		}})
+		if pErr != nil {
+			failPreviewImpact(c, pErr)
+			return
+		}
+		dryRun(c, dryResult{Preview: dryPreview, Impact: &impact})
+		return
+	}
 	u, err = s.refreshGroupInheritance(ctx, u.ID)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	if err := s.clearSubOverride(ctx, u.ID, "proxy.group."+strings.ToLower(c.Request.Method)); err != nil {
+		s.failClearSubOverride(c, err)
+		return
+	}
+	savedPol, _ := loadPolicy(u)
 	slog.InfoContext(ctx, "proxy group saved",
 		"trace", taskTrace(ctx), "operation", "proxy.group."+strings.ToLower(c.Request.Method),
-		"user_id", u.ID, "group_id", result.ID, "policy_revision", loadPolicy(u).Revision,
+		"user_id", u.ID, "group_id", result.ID, "policy_revision", savedPol.Revision,
 		"member_count", len(result.Members), "result", "ok",
 		"code.function.name", "writeProxyGroup", "code.file.path", "internal/center/proxy_groups.go")
 	v, err := s.proxyView(ctx, u, s.actorIsAdmin(c))
@@ -647,7 +777,10 @@ func (s *Server) ackProxyMigration(c *gin.Context, admin bool) {
 		if err != nil {
 			return err
 		}
-		p := loadPolicy(latest)
+		p, err := loadPolicy(latest)
+		if err != nil {
+			return err
+		}
 		if req.Revision == nil || *req.Revision != p.Revision {
 			return conflict
 		}
@@ -657,7 +790,11 @@ func (s *Server) ackProxyMigration(c *gin.Context, admin bool) {
 			return nil
 		}
 		p.Revision++
-		u, err = latest.Update().SetProxyPolicy(policyMap(p)).Save(ctx)
+		pm, err := policyMap(p)
+		if err != nil {
+			return err
+		}
+		u, err = latest.Update().SetProxyPolicy(pm).Save(ctx)
 		return err
 	})
 	if errors.Is(err, conflict) {
@@ -679,7 +816,7 @@ func (s *Server) ackProxyMigration(c *gin.Context, admin bool) {
 func (s *Server) auditProxyDenied(c *gin.Context) {
 	if strings.Contains(c.FullPath(), "/proxy") {
 		if u, ok := c.Get("account"); ok {
-			if account, ok := u.(*ent.User); ok && string(account.Role) != "admin" {
+			if account, ok := u.(*ent.User); ok && account.Role != user.RoleAdmin {
 				s.audit(c, "proxy.denied", "user:"+c.Param("uid"), "forbidden")
 			}
 		}

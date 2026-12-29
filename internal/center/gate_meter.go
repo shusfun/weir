@@ -16,6 +16,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/credential"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -472,7 +473,7 @@ type meterRowPlan struct {
 
 func (s *Server) collectMeterRows(ctx context.Context, g *ent.Gate, gateNodes []*ent.Node, rep contracts.MeterReport, now time.Time, daily map[int]int64) (meterRowPlan, error) {
 	// 历史：计数可用（fresh）时才记，这一分钟即使没有流量也记为 0；不可用时不记，图表显示为未知。
-	fresh := rep.Status == "fresh" && g.Status == "active"
+	fresh := rep.Status == "fresh" && g.Status == gate.StatusActive
 	plan := meterRowPlan{
 		fresh:       fresh,
 		affected:    map[int]bool{},
@@ -616,7 +617,11 @@ func (s *Server) collectMeterRows(ctx context.Context, g *ent.Gate, gateNodes []
 			}
 			v.Bytes += delta
 			v.ObservedAt = nowUTC
-			w := meterResourceWrite{kind: dailyUsageKind, key: key, ownerID: v.UserID, data: toMap(v)}
+			wData, encErr := toMap(v)
+			if encErr != nil {
+				return plan, encErr
+			}
+			w := meterResourceWrite{kind: dailyUsageKind, key: key, ownerID: v.UserID, data: wData}
 			if row != nil {
 				w.existingID = row.ID
 			}

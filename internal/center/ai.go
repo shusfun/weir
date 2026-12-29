@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -119,8 +118,13 @@ func (s *Server) testNodeWith(ctx context.Context, n *ent.Node, settings map[str
 	}
 	doc := contracts.NodeTestClient{Proxies: []map[string]any{proxy}, Target: proxy["name"].(string)}
 	var payload map[string]any
-	raw, _ := json.Marshal(map[string]any{"config": cfg, "client": doc})
-	_ = json.Unmarshal(raw, &payload)
+	raw, err := json.Marshal(map[string]any{"config": cfg, "client": doc})
+	if err != nil {
+		return nil, fmt.Errorf("节点测试载荷编码失败：%w", err)
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("节点测试载荷解码失败：%w", err)
+	}
 	return s.gateProbe(ctx, g, contracts.ActionNodeTest, payload, nodeTestTimeout)
 }
 
@@ -152,6 +156,8 @@ type Draft struct {
 	OpsBefore string `json:"ops_before,omitempty"`
 	// OpsRecord 是系统自动起草时的触发记录（见 ops_auto.go）；确认、放弃、拦下、回退都回写到这条记录。
 	OpsRecord string `json:"ops_record,omitempty"`
+	// AutoRunID 是自优化自动运行（optimize-run grant）的唯一授权编号。
+	AutoRunID string `json:"auto_run_id,omitempty"`
 	// Impact 是由 Steps 映射能力目录元信息确定性派生的只读影响摘要（不落库）。
 	Impact *DraftImpact `json:"impact,omitempty"`
 }
@@ -164,7 +170,7 @@ type DraftImpact struct {
 	Rollback       string `json:"rollback"`
 }
 
-func computeDraftImpact(d *Draft) *DraftImpact {
+func (s *Server) computeDraftImpact(d *Draft) *DraftImpact {
 	if d == nil {
 		return nil
 	}
@@ -228,7 +234,7 @@ func computeDraftImpact(d *Draft) *DraftImpact {
 			hasHostRepair = true
 		}
 		if policyErr == nil {
-			if capb, ok := findCap(policy.CapScope, action); ok {
+			if capb, ok := s.findCap(policy.CapScope, action); ok {
 				if capb.Last {
 					hasIrreversible = true
 				}
@@ -307,7 +313,7 @@ func computeDraftImpact(d *Draft) *DraftImpact {
 	return &DraftImpact{RestartsKernel: restarts, Scope: scopeText, Rollback: rollback}
 }
 
-// DraftOrigin 定义草稿的五态来源枚举，彻底取代旧的双源 source 字符串。
+// DraftOrigin 定义草稿的六态来源枚举，彻底取代旧的双源 source 字符串。
 type DraftOrigin string
 
 const (
@@ -316,6 +322,7 @@ const (
 	DraftOriginSecurityEvent   DraftOrigin = "security_event"
 	DraftOriginOpsAnalysis     DraftOrigin = "ops_analysis"
 	DraftOriginLayaRemediation DraftOrigin = "laya_remediation"
+	DraftOriginAutoOptimize    DraftOrigin = "auto_optimize"
 )
 
 var errInvalidDraftOrigin = errors.New("invalid_draft_origin")
@@ -340,6 +347,8 @@ func draftPolicy(origin DraftOrigin) (draftOriginPolicy, error) {
 		return draftOriginPolicy{CapScope: "observation", NeedsLayaRejudge: true, AllowAutoApply: false}, nil
 	case DraftOriginLayaRemediation:
 		return draftOriginPolicy{CapScope: "laya_remediation", NeedsLayaRejudge: true, AllowAutoApply: false}, nil
+	case DraftOriginAutoOptimize:
+		return draftOriginPolicy{CapScope: "auto_optimize", NeedsLayaRejudge: true, AllowAutoApply: true}, nil
 	default:
 		return draftOriginPolicy{}, fmt.Errorf("%w: %q", errInvalidDraftOrigin, string(origin))
 	}
@@ -358,185 +367,13 @@ func canApplyDraft(d *Draft) error {
 	return nil
 }
 
-func settingsHash(m map[string]any) string {
-	b, _ := json.Marshal(m)
+func settingsHash(m map[string]any) (string, error) {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
 	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
-func (s *Server) saveDraft(ctx context.Context, d *Draft) error {
-	if d == nil {
-		return errInvalidDraftOrigin
-	}
-	if _, err := draftPolicy(d.Origin); err != nil {
-		return err
-	}
-	b, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	if err := s.Store.KV.Set(ctx, draftPrefix+d.ID, string(b), draftTTL); err != nil {
-		return err
-	}
-	s.notifyConsole("drafts", "")
-	return nil
-}
-
-func (s *Server) loadDraft(ctx context.Context, id string) (*Draft, error) {
-	if id == "" || len(id) > 64 {
-		return nil, errors.New("draft_not_found")
-	}
-	raw, ok, err := s.Store.KV.Get(ctx, draftPrefix+id)
-	if err != nil || !ok {
-		return nil, errors.New("draft_not_found")
-	}
-	var d Draft
-	if err = json.Unmarshal([]byte(raw), &d); err != nil {
-		return nil, err
-	}
-	if _, err := draftPolicy(d.Origin); err != nil {
-		return nil, err
-	}
-	return &d, nil
-}
-
-// pendingDrafts 返回等待确认的草稿（旧到新），控制台据此依次弹出确认窗。
-func (s *Server) pendingDrafts(ctx context.Context) ([]*Draft, error) {
-	keys, err := s.Store.KV.Keys(ctx, draftPrefix, 500)
-	if err != nil {
-		return nil, err
-	}
-	var out []*Draft
-	for _, k := range keys {
-		d, err := s.loadDraft(ctx, strings.TrimPrefix(k, draftPrefix))
-		if err != nil || d.Status != "passed" {
-			continue
-		}
-		// 正在执行的草稿不再弹确认窗
-		if _, applying, _ := s.Store.KV.Get(ctx, draftApplying+d.ID); !applying {
-			out = append(out, d)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	if len(out) > maxDraftsLimit {
-		out = out[:maxDraftsLimit]
-	}
-	return out, nil
-}
-
-func (s *Server) listDrafts(c *gin.Context) {
-	list, err := s.pendingDrafts(c.Request.Context())
-	if err != nil {
-		failInternal(c, 503, "draft_unavailable", err)
-		return
-	}
-	if list == nil {
-		list = []*Draft{}
-	}
-	status, gateID := c.Query("ops_status"), 0
-	if raw := c.Query("gate_id"); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v <= 0 {
-			failure(c, 400, "invalid_query")
-			return
-		}
-		gateID = v
-	}
-	if status != "" || gateID > 0 {
-		filtered := make([]*Draft, 0, len(list))
-		for _, d := range list {
-			if status != "" && d.OpsStatus != status {
-				continue
-			}
-			if gateID > 0 && d.GateID != gateID {
-				continue
-			}
-			filtered = append(filtered, d)
-		}
-		list = filtered
-	}
-	for _, d := range list {
-		d.Impact = computeDraftImpact(d)
-	}
-	c.JSON(200, gin.H{"drafts": list})
-}
-
-func (s *Server) getDraft(c *gin.Context) {
-	d, err := s.loadDraft(c.Request.Context(), c.Param("id"))
-	if err != nil {
-		if errors.Is(err, errInvalidDraftOrigin) {
-			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
-			return
-		}
-		failure(c, 404, "draft_not_found")
-		return
-	}
-	d.Impact = computeDraftImpact(d)
-	c.JSON(200, d)
-}
-
-func (s *Server) discardDraft(c *gin.Context) {
-	ctx := c.Request.Context()
-	d, err := s.loadDraft(ctx, c.Param("id"))
-	if err != nil {
-		if errors.Is(err, errInvalidDraftOrigin) {
-			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
-			return
-		}
-		failure(c, 404, "draft_not_found")
-		return
-	}
-	if _, applying, err := s.Store.KV.Get(ctx, draftApplying+d.ID); err != nil {
-		failInternal(c, 503, "draft_unavailable", err)
-		return
-	} else if applying {
-		failDetail(c, 409, "draft_applying", "这份草稿正在执行，结束后会提示结果", nil)
-		return
-	}
-	if err := s.Store.KV.Del(ctx, draftPrefix+d.ID); err != nil {
-		failInternal(c, 503, "draft_unavailable", err)
-		return
-	}
-	s.notifyConsole("drafts", "")
-	s.markOpsRecord(ctx, d, "discarded", "管理员放弃了草稿")
-	for _, st := range d.Steps {
-		if st.Action == "defense.block" {
-			s.markEvent(ctx, intArg(st.Args, "event_id"), "dismissed", "")
-		}
-	}
-	s.audit(c, "ai.discard", d.Kind+":"+d.ID, "ok")
-	s.recordDraft(ctx, d, draftDiscarded, "", nil, nil)
-	c.Status(204)
-}
-
-// applyDraft 只接受已通过试运行且 origin 合法的草稿，按拓扑顺序执行。
-func (s *Server) applyDraft(c *gin.Context) {
-	d, err := s.loadDraft(c.Request.Context(), c.Param("id"))
-	if err != nil {
-		if errors.Is(err, errInvalidDraftOrigin) {
-			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
-			return
-		}
-		failure(c, 404, "draft_not_found")
-		return
-	}
-	if err := canApplyDraft(d); err != nil {
-		if errors.Is(err, errInvalidDraftOrigin) {
-			failDetail(c, 422, "invalid_draft_origin", "草稿来源无效或已失效，请重新生成", nil)
-			return
-		}
-		failure(c, 409, "draft_not_passed")
-		return
-	}
-	// 确认在后台任务里执行，可能要几分钟：期间同一份草稿不能再确认一次（如刷新页面后确认窗又弹出来）
-	key := draftApplying + d.ID
-	if ok, err := s.Store.KV.SetNX(c.Request.Context(), key, "1", 30*time.Minute); err != nil || !ok {
-		failDetail(c, 409, "draft_applying", "这份草稿正在执行，结束后会提示结果", nil)
-		return
-	}
-	defer s.Store.KV.Del(context.WithoutCancel(c.Request.Context()), key)
-	s.notifyConsole("drafts", "")
-	s.applyActionDraft(c, d)
+	return hex.EncodeToString(h[:]), nil
 }
 
 // TestNodeSettings 以给定参数实测某节点（不保存）；供端到端测试与内部调用。

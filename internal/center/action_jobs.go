@@ -1,14 +1,15 @@
 package center
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"time"
 
@@ -116,7 +117,12 @@ func (s *Server) asJob(title, cancelMsg string, h gin.HandlerFunc) gin.HandlerFu
 				h(inner)
 				inner.Writer.WriteHeaderNow()
 				var out map[string]any
-				_ = json.Unmarshal(w.Body.Bytes(), &out)
+				if rawBody := w.Body.Bytes(); len(rawBody) > 0 {
+					// json-err-tolerated: 结果仍带真实 status，body 为 nil 表示响应体不可解析，原因已脱敏记入日志
+					if err := json.Unmarshal(rawBody, &out); err != nil {
+						slog.Error("action job response decode failed", "job", id, "route", route, "status", w.Code, "err", sanitizeReasonError(err))
+					}
+				}
 				res := map[string]any{"status": w.Code, "body": out}
 				if w.Code >= 500 || customTraceRoute(route) {
 					attrs := []any{"id", request, "trace", trace, "span", inner.GetString("span_id"), "user", inner.GetInt("user_id"), "job", id, "route", route, "status", w.Code, "code", inner.GetString("error_code")}
@@ -160,18 +166,84 @@ func (s *Server) asJob(title, cancelMsg string, h gin.HandlerFunc) gin.HandlerFu
 	}
 }
 
+// detachedResponseWriter 实现 gin.ResponseWriter，把后台任务写出的响应隔离到独立的 detachedRecorder。
+type detachedResponseWriter struct {
+	rec    *detachedRecorder
+	status int
+	size   int
+}
+
+var _ gin.ResponseWriter = (*detachedResponseWriter)(nil)
+
+func newDetachedResponseWriter(rec *detachedRecorder) *detachedResponseWriter {
+	return &detachedResponseWriter{rec: rec, status: http.StatusOK, size: -1}
+}
+
+func (w *detachedResponseWriter) Header() http.Header { return w.rec.Header() }
+
+func (w *detachedResponseWriter) WriteHeader(code int) {
+	if w.Written() {
+		return
+	}
+	if code > 0 && w.status != code {
+		w.status = code
+	}
+}
+
+func (w *detachedResponseWriter) WriteHeaderNow() {
+	if !w.Written() {
+		w.size = 0
+		w.rec.WriteHeader(w.status)
+	}
+}
+
+func (w *detachedResponseWriter) Write(data []byte) (int, error) {
+	w.WriteHeaderNow()
+	n, err := w.rec.Write(data)
+	w.size += n
+	return n, err
+}
+
+func (w *detachedResponseWriter) WriteString(s string) (int, error) {
+	w.WriteHeaderNow()
+	n, err := w.rec.WriteString(s)
+	w.size += n
+	return n, err
+}
+
+func (w *detachedResponseWriter) Status() int { return w.status }
+
+func (w *detachedResponseWriter) Size() int { return w.size }
+
+func (w *detachedResponseWriter) Written() bool { return w.size != -1 }
+
+func (w *detachedResponseWriter) Flush() {
+	w.WriteHeaderNow()
+	w.rec.Flush()
+}
+
+func (w *detachedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return nil, nil, errors.New("hijack unsupported on detached response writer")
+}
+
+func (w *detachedResponseWriter) CloseNotify() <-chan bool { return nil }
+
+func (w *detachedResponseWriter) Pusher() http.Pusher { return nil }
+
+func (w *detachedResponseWriter) Unwrap() http.ResponseWriter { return w.rec }
+
 // detached 复制一份不跟着请求连接的 gin 上下文：身份、路由参数、请求头与来源地址不变，请求体已经读出。
-// 在请求处理函数返回前调用（gin 会回收原上下文）。
-func detached(c *gin.Context, body []byte) (*gin.Context, *httptest.ResponseRecorder) {
-	w := httptest.NewRecorder()
-	inner, eng := gin.CreateTestContext(w)
-	_ = eng.SetTrustedProxies([]string{"127.0.0.1", "::1"})
+// 复用 c.Copy()（保留原 engine 的 TrustedProxies、FullPath、Keys 与 Params），不构造测试上下文或新引擎，
+// 避免并发读取包级 gin 模式变量导致 race。在请求处理函数返回前调用（gin 会回收原上下文）。
+// 注意：c.Copy() 会把内部 index 置为 abortIndex，故 IsAborted() 返回 true；当前所有经 asJob/testLayaAsync
+// 包装的处理函数均不依赖 IsAborted()，响应写出由独立的 detachedResponseWriter 承载。
+func detached(c *gin.Context, body []byte) (*gin.Context, *detachedRecorder) {
+	w := newDetachedRecorder()
+	inner := c.Copy()
+	inner.Writer = newDetachedResponseWriter(w)
 	req := c.Request.Clone(context.Background())
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
-	inner.Request, inner.Params = req, append(gin.Params(nil), c.Params...)
-	for k, v := range c.Keys {
-		inner.Set(k, v)
-	}
+	inner.Request = req
 	return inner, w
 }

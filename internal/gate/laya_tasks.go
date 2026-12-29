@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,8 +106,10 @@ func (a *Agent) layaTask(ctx context.Context, task contracts.Task) (output json.
 		var before struct {
 			Status laya.DockerStatus `json:"status"`
 		}
-		if beforeErr == nil && json.Unmarshal(beforeRaw, &before) != nil {
-			return nil, layaTaskFailure("laya_status_invalid", "gate.layaTask")
+		if beforeErr == nil {
+			if err := json.Unmarshal(beforeRaw, &before); err != nil {
+				return nil, fmt.Errorf("%w: %v", layaTaskFailure("laya_status_invalid", "gate.layaTask"), err)
+			}
 		}
 		resources := sampleWorkerResources()
 		if (created || before.Status.State != laya.StateRunning) && resources.AvailableMemory == nil {
@@ -137,7 +140,10 @@ func (a *Agent) layaTask(ctx context.Context, task contracts.Task) (output json.
 			return nil, err
 		}
 		var storage layahost.Response
-		if json.Unmarshal(storageRaw, &storage) != nil || storage.Storage == nil {
+		if err := json.Unmarshal(storageRaw, &storage); err != nil {
+			return nil, fmt.Errorf("%w: %v", layaTaskFailure("laya_resources_unknown", "gate.layaTask"), err)
+		}
+		if storage.Storage == nil {
 			return nil, layaTaskFailure("laya_resources_unknown", "gate.layaTask")
 		}
 		if storage.Storage.AvailableBytes < storage.Storage.RequiredBytes {
@@ -246,7 +252,10 @@ func layaEndpoint(raw json.RawMessage) (string, error) {
 	var status struct {
 		Status laya.DockerStatus `json:"status"`
 	}
-	if json.Unmarshal(raw, &status) != nil || status.Status.State != laya.StateRunning {
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return "", fmt.Errorf("%w: %v", layaTaskFailure("laya_not_running", "gate.layaTask"), err)
+	}
+	if status.Status.State != laya.StateRunning {
 		return "", layaTaskFailure("laya_not_running", "gate.layaTask")
 	}
 	return status.Status.Endpoint, nil

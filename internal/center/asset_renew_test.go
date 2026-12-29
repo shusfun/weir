@@ -935,7 +935,7 @@ func TestAgentStateMarksTombstonesApplied(t *testing.T) {
 		SetKind(credTombstoneKind).
 		SetKey(tombKey).
 		SetOwnerID(gid).
-		SetData(toMap(tomb)).
+		SetData(mustToMap(t, tomb)).
 		Save(ctx); err != nil {
 		t.Fatal(err)
 	}

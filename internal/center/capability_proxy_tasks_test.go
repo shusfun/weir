@@ -17,7 +17,7 @@ func TestProxyTaskCapabilitiesConfirmAndDryRun(t *testing.T) {
 	ctx := t.Context()
 	u := s.Store.Ent.User.GetX(ctx, 1)
 	pol := contracts.ProxyPolicy{Version: 3, Revision: 7, TargetMigration: []string{"旧目标已转为 PROXY"}}
-	s.Store.Ent.User.UpdateOne(u).SetProxyPolicy(policyMap(pol)).ExecX(ctx)
+	s.Store.Ent.User.UpdateOne(u).SetProxyPolicy(mustPolicyMap(t, pol)).ExecX(ctx)
 	p := pendingExit{ID: "pending-capability", Actor: u.ID, Subject: u.ID, Kind: "node.update", Status: "failed", Revision: 2, At: time.Now().UTC(), Body: json.RawMessage(`{"password":"isolated-secret"}`)}
 	if err := s.savePendingExit(ctx, p); err != nil {
 		t.Fatal(err)
@@ -52,12 +52,12 @@ func TestProxyTaskCapabilitiesConfirmAndDryRun(t *testing.T) {
 	if failed {
 		t.Fatal(text)
 	}
-	if len(loadPolicy(s.Store.Ent.User.GetX(ctx, u.ID)).TargetMigration) == 0 {
+	if len(mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, u.ID)).TargetMigration) == 0 {
 		t.Fatal("预演提前确认迁移")
 	}
 	draft := latestDraft(t, admin)
 	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+draft["id"].(string)+"/apply", nil, 200)
-	if len(loadPolicy(s.Store.Ent.User.GetX(ctx, u.ID)).TargetMigration) != 0 {
+	if len(mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, u.ID)).TargetMigration) != 0 {
 		t.Fatal("确认后仍有迁移提示")
 	}
 }

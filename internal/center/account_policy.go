@@ -72,7 +72,11 @@ func (s *Server) saveAccountPolicy(ctx context.Context, doc policydata.Document,
 				}
 			}
 		}
-		if err = tx.Setting.Create().SetKey(accountPolicyKey).SetValue(toMap(doc)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
+		docMap, encErr := toMap(doc)
+		if encErr != nil {
+			return encErr
+		}
+		if err = tx.Setting.Create().SetKey(accountPolicyKey).SetValue(docMap).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(ctx); err != nil {
 			return err
 		}
 		if _, err = tx.Audit.Create().SetActor(actor).SetAction("account.policy.apply").SetTarget(after.Revision).SetResult("ok").SetDetail(map[string]any{"trace_id": taskTrace(ctx), "previous": before.Revision}).Save(ctx); err != nil {
@@ -132,6 +136,38 @@ func (s *Server) accountPolicyRoutes(admin *gin.RouterGroup) {
 	})
 }
 
+// accountPolicyLowerLoosensKeys 列出数值调小即视为放宽的账户策略键（含自动收紧白名单中的 higher-is-stricter 键及仅人工设置的键）。
+var accountPolicyLowerLoosensKeys = map[string]bool{
+	"access_code_window_seconds": true,
+	"human_min_seconds":          true,
+	"human_pow_cost":             true,
+	"human_pow_counter":          true,
+}
+
+func accountPolicyNumericWarnings(before, after policydata.Values) []string {
+	numericKeys := accountsecurity.NumericPolicyKeys()
+	var warnings []string
+	for name, raw := range after {
+		if !numericKeys[name] {
+			continue
+		}
+		var old, n int64
+		if err := json.Unmarshal(raw, &n); err != nil {
+			warnings = append(warnings, "无法判断 "+name+" 是否放宽：新策略数值解码失败")
+			continue
+		}
+		if err := json.Unmarshal(before[name], &old); err != nil {
+			warnings = append(warnings, "无法判断 "+name+" 是否放宽：旧策略数值解码失败")
+			continue
+		}
+		lowerLoosens := accountPolicyLowerLoosensKeys[name]
+		if (!lowerLoosens && n > old) || (lowerLoosens && n < old) {
+			warnings = append(warnings, "放宽警告："+name+" 的验证强度降低，或允许的请求量、有效期、尝试次数增加")
+		}
+	}
+	return warnings
+}
+
 var accountPolicyCaps = []Capability{
 	{Name: "get_account_policy", Title: "账户验证码与发信策略", Kind: "read", Purpose: "读取内置、外部、站点三层策略、来源和版本。不返回邮箱、IP 或验证码。", read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) { return s.accountPolicy(ctx) }},
 	{Name: "account.policy.update", Title: "修改账户验证码与发信策略", Kind: "draft", Risk: "danger", Last: true, Sources: []string{"dsh", "observation"}, Purpose: "校验有界配置并提交完整差异。放宽和回滚均需管理员确认，不可自动生效。", Params: []Param{{Key: "text", Label: "策略文件（JSON）", Kind: "text", Required: true}},
@@ -154,26 +190,27 @@ var accountPolicyCaps = []Capability{
 			}
 			p.versions[accountPolicyKey] = before.Revision
 			st.Result = map[string]any{"expected_revision": before.Revision}
-			b, _ := json.MarshalIndent(before.Document, "", "  ")
-			a, _ := json.MarshalIndent(doc, "", "  ")
+			b, err := json.MarshalIndent(before.Document, "", "  ")
+			if err != nil {
+				return err
+			}
+			a, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				return err
+			}
 			st.Diff = fullProfileDiff(string(b), string(a))
 			if err := s.validateHumanProvider(ctx, after.Effective); err != nil {
 				return err
 			}
 			st.Preview = []string{"按 UTC 小时计数发码尝试；邮箱、IP、网段、域名和全站均受限", "修改不撤销已发验证码；已有验证码保留原有效期与尝试上限", "切换人机服务后需取得新挑战；已签发挑战保留原难度与期限，登录始终使用本地 ALTCHA", "历史影响统计未检测；不会将缺失数据当作 0"}
-			for name, raw := range after.Effective {
-				var old, n float64
-				if json.Unmarshal(raw, &n) != nil || json.Unmarshal(before.Effective[name], &old) != nil {
-					continue
-				}
-				lowerLoosens := name == "human_pow_cost" || name == "human_pow_counter" || name == "human_min_seconds"
-				if (!lowerLoosens && n > old) || (lowerLoosens && n < old) {
-					st.Preview = append(st.Preview, "放宽警告："+name+" 的验证强度降低，或允许的请求量、有效期、尝试次数增加")
-				}
-			}
+			st.Preview = append(st.Preview, accountPolicyNumericWarnings(before.Effective, after.Effective)...)
 			var oldCooldown, newCooldown [3]int
-			_ = json.Unmarshal(before.Effective["code_cooldown_seconds"], &oldCooldown)
-			_ = json.Unmarshal(after.Effective["code_cooldown_seconds"], &newCooldown)
+			if err := json.Unmarshal(before.Effective["code_cooldown_seconds"], &oldCooldown); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(after.Effective["code_cooldown_seconds"], &newCooldown); err != nil {
+				return err
+			}
 			for i, n := range newCooldown {
 				if n < oldCooldown[i] {
 					st.Preview = append(st.Preview, "放宽警告：验证码重发冷却缩短")

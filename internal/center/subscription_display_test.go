@@ -232,13 +232,13 @@ func TestSubscriptionCompatibilityUsesEffectivePolicy(t *testing.T) {
 	l := s.Store.Ent.Link.GetX(t.Context(), linkID)
 	u := s.Store.Ent.User.GetX(t.Context(), l.UserID)
 	for _, disabled := range []bool{false, true, false} {
-		policy := loadPolicy(u)
+		policy := mustLoadPolicy(t, u)
 		policy.Groups = []contracts.ProxyGroup{{ID: 1, Name: "fixture", Kind: "select", Members: []string{"node:" + itoa(int(n["id"].(float64)))}}}
 		policy.Disabled = nil
 		if disabled {
 			policy.Disabled = []string{"hysteria2"}
 		}
-		u = u.Update().SetProxyPolicy(policyMap(policy)).SaveX(t.Context())
+		u = u.Update().SetProxyPolicy(mustPolicyMap(t, policy)).SaveX(t.Context())
 		info := mustJSON(t, admin, "GET", "/api/v1/sub-info/"+l.Token, nil, 200)
 		for _, raw := range info["compatibility"].([]any) {
 			report := raw.(map[string]any)

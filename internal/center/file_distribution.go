@@ -405,14 +405,13 @@ func (s *Server) ensurePreparedAsset(ctx context.Context, sha256Hex, destPath st
 			}
 			return verifyPreparedPartAndRename(sha256Hex, partPath, destPath)
 		}
+		ran := true
 		if s.Store != nil {
-			_, runErr = s.Store.Lock.TryDo(bgRoot, "center-file-prepare:"+lockKey, 0, runPrepare)
+			ran, runErr = s.Store.Lock.TryDo(bgRoot, "center-file-prepare:"+lockKey, 0, runPrepare)
 		} else {
 			runErr = runPrepare(bgRoot)
 		}
-		if runErr != nil {
-			s.tasks.note("asset-prepare:"+lockKey, runErr)
-		}
+		s.noteAssetPrepare(lockKey, ran, runErr)
 	}()
 
 	return errAssetPreparing

@@ -55,8 +55,12 @@ func defaultSubCheckBinary(s *Server, ctx context.Context, kernel string) (strin
 	if err != nil {
 		return "", "", err
 	}
+	// 格式与架构只在进缓存时（下载、导入）校验一次；这里只比对摘要，篡改照样被 Verify 拒绝。
 	bin, _, err := s.kernelCache().Verify(kernel, version, runtime.GOARCH)
-	return bin, version, err
+	if err != nil {
+		return "", "", err
+	}
+	return bin, version, nil
 }
 
 func (s *Server) subCheckVersion(ctx context.Context, kernel string) (string, error) {
@@ -119,7 +123,9 @@ func (s *Server) checkSubscription(ctx context.Context, target string, body []by
 			return SubCheck{}, false
 		}
 		var cached SubCheck
-		if json.Unmarshal([]byte(raw), &cached) == nil && (cached.Status == "passed" || ctx.Value(freshSubCheckKey{}) != true) {
+		if err := json.Unmarshal([]byte(raw), &cached); err != nil { // json-err-tolerated: treat corrupt subcheck cache entry as cache miss
+			slog.WarnContext(ctx, "decode cached subcheck failed", "key", key, "err", sanitizeReasonError(err))
+		} else if cached.Status == "passed" || ctx.Value(freshSubCheckKey{}) != true {
 			return cached, true
 		}
 		return SubCheck{}, false
@@ -298,9 +304,14 @@ func (s *Server) subChecks(c *gin.Context) {
 	for _, k := range keys {
 		raw, ok, err := s.Store.KV.Get(ctx, k)
 		var v SubCheck
-		if err == nil && ok && json.Unmarshal([]byte(raw), &v) == nil {
-			items = append(items, v)
+		if err != nil || !ok {
+			continue
 		}
+		if unmarshalErr := json.Unmarshal([]byte(raw), &v); unmarshalErr != nil { // json-err-tolerated: skip corrupt subcheck list item while listing valid items
+			slog.WarnContext(ctx, "decode subcheck list item failed", "key", k, "err", sanitizeReasonError(unmarshalErr))
+			continue
+		}
+		items = append(items, v)
 	}
 	rank := map[string]int{"failed": 0, "unknown": 1, "passed": 2}
 	sort.SliceStable(items, func(i, j int) bool {

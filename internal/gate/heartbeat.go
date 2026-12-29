@@ -46,8 +46,10 @@ func (h *heartbeatState) prepare(snapshot contracts.Heartbeat, now time.Time, fu
 		wire.Host = snapshot.Host
 	}
 	wire.KernelEvents = snapshot.KernelEvents
-	// Outside the digest: light heartbeats still carry the latest histogram.
+	// Outside the digest: light heartbeats still carry the latest histogram and center switch status.
 	wire.ExitConnections = snapshot.ExitConnections
+	wire.ActiveConnections = snapshot.ActiveConnections
+	wire.CenterSwitch = snapshot.CenterSwitch
 	return wire, nil
 }
 

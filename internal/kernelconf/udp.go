@@ -2,6 +2,7 @@ package kernelconf
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/shusfun/weir/internal/kernelconf/model"
 	"github.com/shusfun/weir/packages/contracts"
@@ -20,13 +21,13 @@ func rejectInboundTag(kernel string, in contracts.Inbound) string {
 
 // rejectUDP 让不支持 UDP 的入站在服务端直接拒绝 UDP，客户端才能退回 TCP。
 // 订阅里不写 udp=false。标签必须与模板里的入站标签一致，否则规则匹配不到，流量被静默丢掉。
-func rejectUDP(body []byte, kernel string, tags []string) []byte {
+func rejectUDP(body []byte, kernel string, tags []string) ([]byte, error) {
 	if len(body) == 0 || len(tags) == 0 {
-		return body
+		return body, nil
 	}
 	var doc map[string]any
-	if json.Unmarshal(body, &doc) != nil {
-		return body
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("解析 %s 内核配置失败：%w", kernel, err)
 	}
 	switch kernel {
 	case "xray":
@@ -61,7 +62,7 @@ func rejectUDP(body []byte, kernel string, tags []string) []byte {
 		rules, _ := route["rules"].([]any)
 		route["rules"] = append([]any{map[string]any{"network": "udp", "inbound": tags, "action": "reject"}}, rules...)
 	default:
-		return body
+		return body, nil
 	}
 	// Shadowsocks 的 UDP 是独立套接字，路由拒绝不会回错误帧，客户端只能等到读超时。
 	// 不监听 UDP 时，内核回 ICMP 端口不可达，本地客户端会马上关掉这次关联。
@@ -69,9 +70,9 @@ func rejectUDP(body []byte, kernel string, tags []string) []byte {
 	restrictShadowsocksUDP(doc, kernel, tags)
 	out, err := json.Marshal(doc)
 	if err != nil {
-		return body
+		return nil, fmt.Errorf("序列化 %s 内核配置失败：%w", kernel, err)
 	}
-	return out
+	return out, nil
 }
 
 func restrictShadowsocksUDP(doc map[string]any, kernel string, tags []string) {
@@ -123,7 +124,7 @@ func outboundUDP(m contracts.Outbound) (supported, known bool) {
 }
 
 // selectGroupUDP 让分组的 UDP 只走已知支持的成员。成员都支持或都未知时不改配置。
-func selectGroupUDP(body []byte, kernel string, groups []group) []byte {
+func selectGroupUDP(body []byte, kernel string, groups []group) ([]byte, error) {
 	type picked struct {
 		tag string
 		ids []int64
@@ -136,11 +137,11 @@ func selectGroupUDP(body []byte, kernel string, groups []group) []byte {
 		want = append(want, picked{tag: model.GeneratedOutboundTag(kernel, g.id, ""), ids: g.udp})
 	}
 	if len(body) == 0 || len(want) == 0 {
-		return body
+		return body, nil
 	}
 	var doc map[string]any
-	if json.Unmarshal(body, &doc) != nil {
-		return body
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("解析 %s 内核配置失败：%w", kernel, err)
 	}
 	changed := false
 	for _, g := range want {
@@ -206,13 +207,13 @@ func selectGroupUDP(body []byte, kernel string, groups []group) []byte {
 		}
 	}
 	if !changed {
-		return body
+		return body, nil
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return body
+		return nil, fmt.Errorf("序列化 %s 内核配置失败：%w", kernel, err)
 	}
-	return out
+	return out, nil
 }
 
 func prependUDPRules(rules []any, key, from, to string) []any {

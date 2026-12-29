@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/shusfun/weir/internal/policydata"
@@ -77,9 +80,14 @@ func (p Policy) Validate() error {
 }
 
 func (p Policy) Values() policydata.Values {
-	b, _ := json.Marshal(p)
+	b, err := json.Marshal(p)
+	if err != nil {
+		panic(fmt.Errorf("marshal account policy: %w", err))
+	}
 	var values policydata.Values
-	_ = json.Unmarshal(b, &values)
+	if err = json.Unmarshal(b, &values); err != nil {
+		panic(fmt.Errorf("unmarshal account policy values: %w", err))
+	}
 	return values
 }
 
@@ -92,16 +100,22 @@ func ParsePolicy(values policydata.Values) (Policy, error) {
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(&p); err != nil {
-		return p, errors.New("invalid account policy field type")
+		return p, fmt.Errorf("invalid account policy field type: %w", err)
 	}
 	// Arrays must have exactly three stages, rather than json's silent padding
 	// and truncation when unmarshalling into a fixed array.
 	var cooldown []int
 	var accessCooldown []int
-	if json.Unmarshal(values["access_code_cooldown_seconds"], &accessCooldown) != nil || len(accessCooldown) != 3 {
+	if err = json.Unmarshal(values["access_code_cooldown_seconds"], &accessCooldown); err != nil {
+		return p, fmt.Errorf("access code cooldown requires three stages: %w", err)
+	}
+	if len(accessCooldown) != 3 {
 		return p, errors.New("access code cooldown requires three stages")
 	}
-	if json.Unmarshal(values["code_cooldown_seconds"], &cooldown) != nil || len(cooldown) != 3 {
+	if err = json.Unmarshal(values["code_cooldown_seconds"], &cooldown); err != nil {
+		return p, fmt.Errorf("email cooldown requires three stages: %w", err)
+	}
+	if len(cooldown) != 3 {
 		return p, errors.New("email cooldown requires three stages")
 	}
 	return p, p.Validate()
@@ -109,4 +123,41 @@ func ParsePolicy(values policydata.Values) (Policy, error) {
 
 func ResolvePolicy(doc policydata.Document) (policydata.View, error) {
 	return policydata.Resolve(DefaultPolicy().Values(), doc, func(v policydata.Values) error { _, err := ParsePolicy(v); return err })
+}
+
+var numericPolicyKeys = buildNumericPolicyKeys()
+
+func buildNumericPolicyKeys() map[string]bool {
+	keys := make(map[string]bool)
+	collectNumericPolicyKeys(reflect.TypeFor[Policy](), keys)
+	return keys
+}
+
+func collectNumericPolicyKeys(t reflect.Type, out map[string]bool) {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		if f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct {
+			collectNumericPolicyKeys(f.Type, out)
+			continue
+		}
+		if !f.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if f.Type.Kind() == reflect.Int || f.Type.Kind() == reflect.Int64 {
+			out[name] = true
+		}
+	}
+}
+
+// NumericPolicyKeys returns a copy of all scalar integer JSON keys defined on
+// Policy (including embedded structs such as MailLimits).
+func NumericPolicyKeys() map[string]bool {
+	return maps.Clone(numericPolicyKeys)
 }

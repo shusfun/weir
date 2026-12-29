@@ -59,23 +59,48 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 	if plan != nil {
 		report.ExcludedNodes = append(report.ExcludedNodes, plan.ExcludedNodes...)
 	}
-	filtered := FilterPlanForCompatibility(plan, &report)
-	if filtered != nil && target != "" && target != "base64" && !slices.ContainsFunc(items, func(item Item) bool { return item.Direct && item.Auto }) {
+	protected := protectPlan(plan, &report)
+	filtered := FilterPlanForCompatibility(protected, &report)
+	if filtered != nil && target != "" && target != "base64" {
+		report.Warnings = append(report.Warnings, filtered.Warnings...)
+	}
+	if filtered != nil && target != "" && target != "base64" && !slices.ContainsFunc(items, func(item Item) bool { return item.Direct && item.Auto && !isAirportItem(item) }) {
 		report.Warnings = append(report.Warnings, RuleImpact{ID: "auto", Name: GroupAuto, Reason: AutoPoolEmptyReason})
-		rejectAuto := func(rules []Rule) []Rule {
+		proxyAuto := func(rules []Rule) []Rule {
 			out := make([]Rule, 0, len(rules))
 			for _, rule := range rules {
 				if rule.Target == "auto" {
 					name := ruleRuleName(rule)
 					report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: AutoPoolEmptyReason})
-					rule.Target = "reject"
+					rule.Target = "proxy"
 				}
 				out = append(out, rule)
 			}
 			return out
 		}
-		filtered.Custom = rejectAuto(filtered.Custom)
-		filtered.Rules = rejectAuto(filtered.Rules)
+		filtered.Custom = proxyAuto(filtered.Custom)
+		filtered.Rules = proxyAuto(filtered.Rules)
+	}
+	if filtered != nil && target != "" && target != "base64" && !slices.ContainsFunc(items, isAirportItem) {
+		airportAffected := false
+		proxyAirport := func(rules []Rule) []Rule {
+			out := make([]Rule, 0, len(rules))
+			for _, rule := range rules {
+				if rule.Target == AirportAutoRef {
+					name := ruleRuleName(rule)
+					report.AffectedRules = append(report.AffectedRules, RuleImpact{ID: rule.ID, Name: name, Reason: AirportPoolEmptyReason})
+					rule.Target = "proxy"
+					airportAffected = true
+				}
+				out = append(out, rule)
+			}
+			return out
+		}
+		filtered.Custom = proxyAirport(filtered.Custom)
+		filtered.Rules = proxyAirport(filtered.Rules)
+		if airportAffected {
+			report.Warnings = append(report.Warnings, RuleImpact{ID: AirportAutoRef, Name: GroupAirportAuto, Reason: AirportPoolEmptyReason})
+		}
 	}
 	if filtered != nil && (target == "singbox" || target == "sing-box") {
 		if w, ok := SingboxVersionWarning(filtered.ClientUA); ok {
@@ -85,6 +110,9 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 			if g.Kind == "fallback" {
 				report.Warnings = append(report.Warnings, RuleImpact{ID: fmt.Sprintf("group:%d", g.ID), Name: g.Name, Reason: subrender.FallbackWarningReason})
 			}
+		}
+		if _, ok := centerDirectGroup(filtered.ProtectedHosts, filtered.interval(), filtered.CenterProbeURL); ok {
+			report.Warnings = append(report.Warnings, RuleImpact{ID: centerDirectGroupRef, Name: GroupCenterDirect, Reason: singboxCenterDirectWarningReason})
 		}
 	}
 	if len(items) == 0 {
@@ -110,9 +138,11 @@ func RenderPlanDetailed(items []Item, target string, plan *Plan) ([]byte, string
 	for i := range names {
 		names[i] = fmt.Sprintf("node-%d", i)
 	}
-	if len(filtered.layout(names, items).Groups[0].Members) == 0 {
+	lay := filtered.layout(names, items)
+	if len(lay.Groups[0].Members) == 0 {
 		return nil, "", report, fmt.Errorf("%s：PROXY 没有可输出成员", target)
 	}
+	report.Warnings = append(report.Warnings, lay.Warnings...)
 	switch target {
 	case "clash", "mihomo":
 		b, err := clashPlan(items, filtered)
@@ -363,10 +393,13 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 	}
 	var groups []any
 	for _, g := range lay.Groups {
-		m := map[string]any{"name": g.Name, "type": g.Kind, "hidden": g.Hidden, "empty-fallback": "REJECT", "proxies": g.Members}
+		m := map[string]any{"name": g.Name, "type": g.Kind, "hidden": g.Hidden, "empty-fallback": GroupReject, "proxies": g.Members}
 		if g.Kind != "select" {
 			m["url"], m["interval"], m["lazy"] = g.testURL(), g.effectiveInterval(), true
 			m["timeout"], m["expected-status"] = SubscriptionProbeTimeoutMS, SubscriptionProbeExpectedStatus
+			if g.Ref == centerDirectGroupRef {
+				m["expected-status"] = CenterDirectExpectedStatus
+			}
 			if g.Kind == "url-test" {
 				m["tolerance"] = g.ToleranceMS
 			}
@@ -383,7 +416,12 @@ func clashPlan(items []Item, plan *Plan) ([]byte, error) {
 					continue
 				}
 				if _, exists := ruleProviders[v]; !exists {
-					ruleProviders[v] = subrender.BuildClashHTTPRuleProvider("domain", "text", plan.RuleSetURL(v, "clash"), "./ruleset/"+v+".txt", "DIRECT")
+					// 直连失败时经「中心直达」fallback 回 PROXY，避免规则集卡死。
+					proxy := GroupDirect
+					if _, ok := centerDirectGroup(plan.ProtectedHosts, plan.interval(), plan.CenterProbeURL); ok {
+						proxy = GroupCenterDirect
+					}
+					ruleProviders[v] = subrender.BuildClashHTTPRuleProvider("domain", "text", plan.RuleSetURL(v, "clash"), "./ruleset/"+v+".txt", proxy)
 				}
 			}
 			if line := clashRule(r.Kind, v, r.Policy); line != "" {
@@ -465,9 +503,22 @@ func singboxLayout(items []Item, plan *Plan, lay layout) ([]byte, error) {
 	return singboxLayoutWithOutbounds(out, endpoints, lay, ruleSetURL)
 }
 
+func singboxDomesticDNSServers(domesticPlain []string) ([]map[string]any, error) {
+	if len(domesticPlain) == 0 {
+		return nil, errors.New("domestic plain DNS list is empty")
+	}
+	servers := []map[string]any{
+		subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-cn", Type: "https", Server: domesticPlain[0]}),
+	}
+	if len(domesticPlain) >= 2 {
+		servers = append(servers, subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-cn-backup", Type: "udp", Server: domesticPlain[1]}))
+	}
+	return servers, nil
+}
+
 func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, ruleSetURL func(key, format string) string) ([]byte, error) {
 	tag := func(policy string) string {
-		if policy == "DIRECT" {
+		if policy == GroupDirect {
 			return "direct"
 		}
 		return policy
@@ -531,7 +582,7 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 		default:
 			continue
 		}
-		if r.Policy == "REJECT" {
+		if r.Policy == GroupReject {
 			rule["action"] = "reject"
 		} else {
 			rule["outbound"] = tag(r.Policy)
@@ -540,7 +591,7 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 	}
 	route := map[string]any{"rules": rules, "auto_detect_interface": true}
 	final := tag(lay.Final)
-	if final == "REJECT" {
+	if final == GroupReject {
 		// sing-box 1.11+ uses rule action "reject" instead of legacy block outbound.
 		rules = append(rules, map[string]any{"action": "reject"})
 		route["rules"] = rules
@@ -552,10 +603,9 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 	if layoutHasGeoIP(lay) || addedSet[CNDomainsRuleSetTag] || bypass.hasDomains() {
 		// sing-box 1.12+ typed DNS server format (legacy address field removed in 1.14).
 		// Default/final DNS uses domestic DoH so CN GeoIP evaluation never uses overseas answers.
-		domesticPlain := subrender.DomesticPlainDNS()
-		dnsServers := []map[string]any{
-			subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-cn", Type: "https", Server: domesticPlain[0]}),
-			subrender.SingboxDNSServerMap(subrender.SingboxDNSServerSpec{Tag: "dns-cn-backup", Type: "udp", Server: domesticPlain[1]}),
+		dnsServers, err := singboxDomesticDNSServers(subrender.DomesticPlainDNS())
+		if err != nil {
+			return nil, err
 		}
 		dnsRules := []map[string]any{}
 		if bypass.hasDomains() {
@@ -582,7 +632,8 @@ func singboxLayoutWithOutbounds(out, endpoints []map[string]any, lay layout, rul
 		// Explicit direct HTTP client avoids circular proxy dependency during cold start
 		// and avoids sing-box 1.14+ deprecation warnings for implicit default HTTP client.
 		cfg["http_clients"] = []map[string]any{
-			{"tag": subrender.RuleSetHTTPClientTag, "detour": "direct"},
+			// 1.14 拒绝 detour 指向空 direct 出站；省略 detour 可正常直连启动。
+			{"tag": subrender.RuleSetHTTPClientTag},
 		}
 		// Persist downloaded remote rule-sets across restarts so transient failures do not block boot.
 		cfg["experimental"] = map[string]any{
@@ -635,7 +686,6 @@ func iniPlan(items []Item, target string, plan *Plan) ([]byte, error) {
 		b.WriteByte('\n')
 	}
 	var remoteRules []string
-	ruleSetHosts := map[string]bool{}
 	b.WriteString("\n[Rule]\n")
 	for _, r := range lay.Rules {
 		for _, v := range r.Values {
@@ -657,18 +707,6 @@ func iniPlan(items []Item, target string, plan *Plan) ([]byte, error) {
 					continue
 				}
 				u := plan.RuleSetURL(v, target)
-				if host, isIP, ok := ruleSetHostTarget(u); ok && !ruleSetHosts[host] {
-					ruleSetHosts[host] = true
-					if isIP {
-						kw, mask := "IP-CIDR", "/32"
-						if strings.Contains(host, ":") {
-							kw, mask = "IP-CIDR6", "/128"
-						}
-						fmt.Fprintf(&b, "%s, %s%s, DIRECT, no-resolve\n", kw, host, mask)
-					} else {
-						fmt.Fprintf(&b, "DOMAIN, %s, DIRECT\n", host)
-					}
-				}
 				if target == "loon" {
 					remoteRules = append(remoteRules, fmt.Sprintf("%s, policy=%s, tag=%s, enabled=true", u, r.Policy, v))
 				} else {
@@ -731,7 +769,7 @@ func shadowrocketPlan(items []Item, plan *Plan) ([]byte, error) {
 		if plan.GroupURL != nil {
 			var fixed, nodes []string
 			for _, member := range g.Members {
-				if isGroupName(lay, member) {
+				if isGroupName(lay, member) || member == GroupDirect || member == GroupReject {
 					fixed = append(fixed, member)
 				} else {
 					nodes = append(nodes, member)
@@ -752,7 +790,6 @@ func shadowrocketPlan(items []Item, plan *Plan) ([]byte, error) {
 		}
 		fmt.Fprintf(&b, "%s = %s\n", g.Name, strings.Join(opts, ", "))
 	}
-	ruleSetHosts := map[string]bool{}
 	b.WriteString("\n[Rule]\n")
 	for _, r := range lay.Rules {
 		for _, v := range r.Values {
@@ -774,18 +811,6 @@ func shadowrocketPlan(items []Item, plan *Plan) ([]byte, error) {
 					continue
 				}
 				u := plan.RuleSetURL(v, "shadowrocket")
-				if host, isIP, ok := ruleSetHostTarget(u); ok && !ruleSetHosts[host] {
-					ruleSetHosts[host] = true
-					if isIP {
-						kw, mask := "IP-CIDR", "/32"
-						if strings.Contains(host, ":") {
-							kw, mask = "IP-CIDR6", "/128"
-						}
-						fmt.Fprintf(&b, "%s, %s%s, DIRECT, no-resolve\n", kw, host, mask)
-					} else {
-						fmt.Fprintf(&b, "DOMAIN, %s, DIRECT\n", host)
-					}
-				}
 				fmt.Fprintf(&b, "DOMAIN-SET, %s, %s, update-interval=86400\n", u, r.Policy)
 			case "geoip":
 				fmt.Fprintf(&b, "GEOIP, %s, %s\n", strings.ToUpper(v), r.Policy)
@@ -801,11 +826,14 @@ func quanxPlan(lines []string, lay layout, plan *Plan) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if probe == "" && len(lay.ProtectedHosts) > 0 {
+		probe = plan.testURL()
+	}
 	policy := func(p string) string {
 		switch p {
-		case "DIRECT":
+		case GroupDirect:
 			return "direct"
-		case "REJECT":
+		case GroupReject:
 			return "reject"
 		}
 		return p
@@ -837,7 +865,6 @@ func quanxPlan(lines []string, lay layout, plan *Plan) ([]byte, error) {
 		}
 	}
 	var filterRemote []string
-	ruleSetHosts := map[string]bool{}
 	b.WriteString("\n[filter_local]\n")
 	for _, r := range lay.Rules {
 		for _, v := range r.Values {
@@ -859,18 +886,6 @@ func quanxPlan(lines []string, lay layout, plan *Plan) ([]byte, error) {
 					continue
 				}
 				u := plan.RuleSetURL(v, "quanx")
-				if host, isIP, ok := ruleSetHostTarget(u); ok && !ruleSetHosts[host] {
-					ruleSetHosts[host] = true
-					if isIP {
-						kw, mask := "ip-cidr", "/32"
-						if strings.Contains(host, ":") {
-							kw, mask = "ip6-cidr", "/128"
-						}
-						fmt.Fprintf(&b, "%s, %s%s, direct\n", kw, host, mask)
-					} else {
-						fmt.Fprintf(&b, "host, %s, direct\n", host)
-					}
-				}
 				filterRemote = append(filterRemote, fmt.Sprintf("%s, tag=%s, force-policy=%s, update-interval=86400, enabled=true", u, v, policy(r.Policy)))
 			case "geoip":
 				fmt.Fprintf(&b, "geoip, %s, %s\n", strings.ToLower(v), policy(r.Policy))
@@ -896,6 +911,9 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if probe == "" && len(lay.ProtectedHosts) > 0 {
+		probe = plan.testURL()
+	}
 	var groups []any
 	for _, g := range lay.Groups {
 		kind := g.Kind
@@ -912,7 +930,6 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 		groups = append(groups, map[string]any{kind: body})
 	}
 	rules := []any{}
-	ruleSetHosts := map[string]bool{}
 	for _, r := range lay.Rules {
 		for _, v := range r.Values {
 			switch r.Kind {
@@ -929,18 +946,6 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 					continue
 				}
 				u := plan.RuleSetURL(v, "egern")
-				if host, isIP, ok := ruleSetHostTarget(u); ok && !ruleSetHosts[host] {
-					ruleSetHosts[host] = true
-					if isIP {
-						mask := "/32"
-						if strings.Contains(host, ":") {
-							mask = "/128"
-						}
-						rules = append(rules, map[string]any{"ip_cidr": map[string]any{"match": host + mask, "policy": "DIRECT", "no_resolve": true}})
-					} else {
-						rules = append(rules, map[string]any{"domain": map[string]any{"match": host, "policy": "DIRECT"}})
-					}
-				}
 				rules = append(rules, map[string]any{"rule_set": map[string]any{"match": u, "policy": r.Policy, "update_interval": 86400}})
 			case "geoip":
 				rules = append(rules, map[string]any{"geoip": map[string]any{"match": strings.ToUpper(v), "policy": r.Policy}})
@@ -956,8 +961,9 @@ func egernPlan(items []Item, plan *Plan) ([]byte, error) {
 }
 
 // Layout 给 Weir 自己的格式用：按节点名排出各组与规则（names 与 items 一一对应，由调用方保证唯一）。
+// 与其它格式一样先经 protectPlan 丢弃精确指向保护主机的直连条目；告警由其它格式的渲染报告给出。
 func (p *Plan) Layout(names []string, items []Item) ([]contracts.WeirGroup, []contracts.WeirRule) {
-	lay := p.layout(names, items)
+	lay := protectPlan(p, nil).layout(names, items)
 	groups := make([]contracts.WeirGroup, 0, len(lay.Groups))
 	for _, g := range lay.Groups {
 		iv := g.IntervalSec
@@ -968,7 +974,7 @@ func (p *Plan) Layout(names []string, items []Item) ([]contracts.WeirGroup, []co
 	}
 	rules := []contracts.WeirRule{}
 	for _, r := range lay.Rules {
-		rules = append(rules, contracts.WeirRule{Kind: r.Kind, Values: r.Values, Policy: r.Policy, Bypass: r.Bypass && r.Policy == "DIRECT"})
+		rules = append(rules, contracts.WeirRule{Kind: r.Kind, Values: r.Values, Policy: r.Policy, Bypass: r.Bypass && r.Policy == GroupDirect})
 	}
 	return groups, append(rules, contracts.WeirRule{Kind: "final", Policy: lay.Final})
 }
@@ -977,7 +983,7 @@ func (p *Plan) Layout(names []string, items []Item) ([]contracts.WeirGroup, []co
 func sharedProbeURL(lay layout, format string) (string, error) {
 	probe := ""
 	for _, g := range lay.Groups {
-		if g.Kind == "select" {
+		if g.Kind == "select" || g.Ref == centerDirectGroupRef {
 			continue
 		}
 		if probe != "" && probe != g.testURL() {

@@ -1,20 +1,17 @@
 // 线路页（VPS / 内核 / CF 优选池 / 落地代理）纯展示辅助函数，供页面与 node --test 共用。
+import type { DraftImpactData } from "./drafts";
 
 export interface FolderTagLike {
   id?: string;
   tone?: "neutral" | "ok" | "warn" | "bad" | "info";
 }
 
-export interface DraftImpactLike {
-  restarts_kernel?: boolean | null;
-  scope?: string;
-  rollback?: string;
-}
+export type DraftImpactLike = DraftImpactData;
 
 export interface DraftBannerInput {
   origin?: string | null;
   danger?: boolean;
-  impact?: DraftImpactLike | null;
+  impact?: DraftImpactData | null;
 }
 
 export interface KernelDownloadProgress {

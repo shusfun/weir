@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { formatTokens, resolveAICostDisplay, resolveTodayUsageSummary, UsageSummaryPanel, useAIUsage, type AIUsageResponse } from "../components/ai-optimization";
 import { formatMinorMoney } from "../components/expiry-fields";
 import { OpsOverview, observationPointLabels } from "../features/observability/ops-overview";
+import { AutoOptimizeRuns } from "../components/auto-optimize-runs";
 import { HealthOverview, computeHealthOverviewState, useHealthOverviewReadings } from "../features/observability/health-overview";
 import { sourceLabel } from "../components/subscription-sources";
 import { useSources } from "../lib/subscription-sources";
@@ -25,6 +26,7 @@ import { WorkerStatistics, type WorkerStatisticsData } from "../features/observa
 import { GateArchives } from "../components/gate-archives";
 import { LocalGateSettingsPanel } from "../components/resource-usage";
 import { reopenDrafts, useDrafts } from "../components/draft-confirm";
+import { formatDraftCountLabel } from "../lib/drafts";
 import { observeSections } from "../shell/navigation";
 import type { ExitItem, NodeItem } from "../lib/core";
 import { buildObserveTodos, computeMissingStages, summarizeObserveTodos } from "../features/observability/observe-helpers";
@@ -157,7 +159,6 @@ const taskErrorLabel: Record<string, string> = {
   task_lease_lost: "任务租约失效",
   configuration_rejected: "配置被拒绝",
   kernel_digest_missing: "缺少内核校验和",
-  kernel_binary_digest_mismatch: "内核校验和不匹配",
   kernel_artifact_invalid: "内核产物无效",
   kernel_artifact_source_invalid: "内核下载源无效",
   invalid_kernel_file: "内核文件名无效",
@@ -527,7 +528,8 @@ export function ObservePage() {
   const recentTasks = problemsFirst(tasks.data ?? [], (task) => problem(task.status) || !!task.error);
   const failedTasks = tasks.isSuccess ? recentTasks.filter((task) => problem(task.status) || !!task.error).length : null;
   const pendingEvents = defenseEvents.isSuccess ? (defenseEvents.data.events ?? []).filter((e) => e.status === "new").length : null;
-  const pendingDrafts = drafts.isSuccess ? (drafts.data ?? []).length : null;
+  const pendingDrafts = drafts.isSuccess ? (drafts.data?.drafts ?? []).length : null;
+  const unreadableDrafts = drafts.isSuccess ? (drafts.data?.unreadableCount ?? 0) : 0;
   const queueKnownCount = [failedTasks, pendingEvents, pendingDrafts].filter((v) => v != null).length;
   const healthSummary = computeHealthOverviewState(healthReadings.gates, healthReadings.certs, healthReadings.hotspots);
   const infraTodos = buildObserveTodos({
@@ -535,7 +537,7 @@ export function ObservePage() {
     nodes: nodes.data,
     exits: exits.data,
     tasks: tasks.data,
-    drafts: drafts.data,
+    drafts: drafts.data?.drafts,
     defenseEvents: defenseEvents.data?.events,
     certs: healthReadings.certs.data,
     showLaya,
@@ -567,14 +569,14 @@ export function ObservePage() {
     critical: todoSummary.tone === "bad",
   });
   const heroTitle = globalAttention.headline;
-  const heroLead = [
+  const queueDetail = [
     `失败任务 ${failedTasks == null ? "未知" : failedTasks}`,
     `待处理安全事件 ${pendingEvents == null ? "未知" : pendingEvents}`,
-    `待确认草稿 ${pendingDrafts == null ? "未知" : pendingDrafts}`,
-    healthSummary.alerts > 0 ? `${healthSummary.alerts} 类运行告警` : "",
-    globalAttention.business != null && globalAttention.business > 0 ? `另有业务待办 ${globalAttention.business} 项` : "",
-    healthSummary.unknown > 0 ? `${healthSummary.unknown} 项未确认` : "",
-  ].filter(Boolean).join(" · ");
+    `待确认草稿 ${pendingDrafts == null ? "未知" : formatDraftCountLabel(pendingDrafts, unreadableDrafts)}`,
+  ].join(" · ");
+  const heroLead = globalAttention.detail
+    ? `${globalAttention.detail}（含 ${queueDetail}）`
+    : queueDetail;
   const heroRingLabel = globalAttention.pending > 0 || healthSummary.alerts > 0
     ? "有待处理项"
     : healthSummary.unknown > 0 || globalAttention.unobserved > 0
@@ -806,11 +808,12 @@ export function ObservePage() {
                 </CardContent>
               </Card>
             )}
+            <section id="auto-optimize" className="scroll-mt-20"><AutoOptimizeRuns /></section>
             <OpsOverview />
           </>
         )}
-        <section id="observations" className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><h2>最近观察点判断</h2><label className="flex items-center gap-2 touch:min-h-11"><Checkbox aria-label="只看无需分析" checked={Boolean(observationFilter)} onCheckedChange={(value) => setParams((previous) => { if (value) previous.set("outcome", "not_needed"); else previous.delete("outcome"); return previous; }, { replace: true })} />只看无需分析</label></div>{loadError(observations) ?? ((observations.data ?? []).length === 0 ? <State empty="没有匹配的观察点记录" /> : problemsFirst(observations.data!, (item) => item.verdict?.outcome === "needed").map((item) => { const point = observationPointLabels[item.point] ?? "其他观察点"; const verdict = item.verdict; const verdictHint = verdict?.code ? translateErrorCode(verdict.code) : ""; return <div key={item.id} className="stack border-b border-[var(--weir-line)] py-2">
-          <div className="flex flex-wrap items-center gap-3">{pick("observation", item.id, `${point} · ${item.resource}`)}<strong>{point}</strong><span className="min-w-0 flex-1 break-all">{translateErrorCode(item.resource)}</span><Badge variant="status" tone={verdict?.outcome === "needed" ? "warn" : verdict?.outcome === "not_needed" ? "ok" : "neutral"}>{verdict ? decisionLabel[verdict.outcome] ?? "未知" : "未判断"}</Badge></div>
+        <section id="observations" className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><h2>最近观察点判断</h2><label className="flex items-center gap-2 touch:min-h-11"><Checkbox aria-label="只看无需分析" checked={Boolean(observationFilter)} onCheckedChange={(value) => setParams((previous) => { if (value) previous.set("outcome", "not_needed"); else previous.delete("outcome"); return previous; }, { replace: true })} />只看无需分析</label></div>{loadError(observations) ?? ((observations.data ?? []).length === 0 ? <State empty="没有匹配的观察点记录" /> : problemsFirst(observations.data!, (item) => item.verdict?.outcome === "needed").map((item) => { const point = observationPointLabels[item.point] ?? "其他观察点"; const verdict = item.verdict; const verdictHint = verdict?.code ? translateErrorCode(verdict.code) : ""; return <div key={item.id} className="grid gap-1 border-b border-[var(--weir-line)] py-2">
+          <div className="flex flex-wrap items-center gap-2"><span className="inline-flex shrink-0 items-center gap-1.5 text-fine text-[var(--weir-ink-3)]">{pick("observation", item.id, `${point} · ${item.resource}`)}<span aria-hidden>加入诊断</span></span><strong>{point}</strong><span className="min-w-0 flex-1 break-all">{translateErrorCode(item.resource)}</span><Badge variant="status" tone={verdict?.outcome === "needed" ? "warn" : verdict?.outcome === "not_needed" ? "ok" : "neutral"}>{verdict ? decisionLabel[verdict.outcome] ?? "未知" : "未判断"}</Badge></div>
           <small>{date(item.created_at)} · dsh {dshStatusLabel[item.dsh_status] ?? "未知"}{item.dsh_code ? `：${analysisCode[item.dsh_code] ?? translateErrorCode(item.dsh_code)}` : ""}{verdictHint && verdictHint !== verdict?.code ? ` · ${verdictHint}` : ""}</small>
           {item.external_data_not_instructions.conclusion && <p className="whitespace-pre-wrap break-words">{item.external_data_not_instructions.conclusion}</p>}
           <Details lines={[`关联编号 ${item.trace_id}`, `配置版本 ${item.profile_version}`, `置信度 ${verdict && verdict.attempts > 0 ? verdict.confidence : "未知"}，下限 ${verdict?.threshold ?? "未知"}`, `模型 ${known(verdict?.model)} · 模型版本 ${known(verdict?.model_version)} · 运行时 ${known(verdict?.runtime_version)}`, `执行位置 ${verdict?.execution === "gate" ? gateName(verdict.gate_id) : verdict?.execution === "center" ? "中心" : "未知"}`, formatRecordUsageLine(item.usage, item.dsh_status), verdict?.code && `判定原因码 ${verdict.code}`]}>

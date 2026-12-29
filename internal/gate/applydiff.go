@@ -17,17 +17,32 @@ type userChange struct {
 // userDelta 判断两份已生成的内核配置是否只有入站用户不同。
 // 其余字段逐字相同才返回 true。同 email 的 UUID、密码、flow 等变化记成先删再加。
 // sing-box 的用户不走这条路径。
-func userDelta(oldBody, newBody []byte) (added, removed []userChange, only bool) {
+func userDelta(oldBody, newBody []byte) (added, removed []userChange, only bool, err error) {
 	var oldDoc, newDoc map[string]any
-	if json.Unmarshal(oldBody, &oldDoc) != nil || json.Unmarshal(newBody, &newDoc) != nil {
-		return nil, nil, false
+	if err = json.Unmarshal(oldBody, &oldDoc); err != nil {
+		return nil, nil, false, fmt.Errorf("decode old config: %w", err)
 	}
-	oldUsers := takeClients(oldDoc)
-	newUsers := takeClients(newDoc)
-	oldRest, err1 := json.Marshal(oldDoc)
-	newRest, err2 := json.Marshal(newDoc)
-	if err1 != nil || err2 != nil || !bytes.Equal(oldRest, newRest) {
-		return nil, nil, false
+	if err = json.Unmarshal(newBody, &newDoc); err != nil {
+		return nil, nil, false, fmt.Errorf("decode new config: %w", err)
+	}
+	oldUsers, err := takeClients(oldDoc)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("read old clients: %w", err)
+	}
+	newUsers, err := takeClients(newDoc)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("read new clients: %w", err)
+	}
+	oldRest, err := json.Marshal(oldDoc)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("encode old config rest: %w", err)
+	}
+	newRest, err := json.Marshal(newDoc)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("encode new config rest: %w", err)
+	}
+	if !bytes.Equal(oldRest, newRest) {
+		return nil, nil, false, nil
 	}
 	for tag, users := range newUsers {
 		for email, raw := range users {
@@ -36,7 +51,11 @@ func userDelta(oldBody, newBody []byte) (added, removed []userChange, only bool)
 				added = append(added, userChange{Tag: tag, Protocol: protocolOf(newDoc, tag), Email: email, Add: raw})
 				continue
 			}
-			if !sameJSON(old, raw) {
+			same, sameErr := sameJSON(old, raw)
+			if sameErr != nil {
+				return nil, nil, false, sameErr
+			}
+			if !same {
 				removed = append(removed, userChange{Tag: tag, Email: email})
 				added = append(added, userChange{Tag: tag, Protocol: protocolOf(newDoc, tag), Email: email, Add: raw})
 			}
@@ -49,7 +68,7 @@ func userDelta(oldBody, newBody []byte) (added, removed []userChange, only bool)
 			}
 		}
 	}
-	return added, removed, true
+	return added, removed, true, nil
 }
 
 func protocolOf(doc map[string]any, tag string) string {
@@ -64,17 +83,26 @@ func protocolOf(doc map[string]any, tag string) string {
 	return ""
 }
 
-func sameJSON(a, b json.RawMessage) bool {
+func sameJSON(a, b json.RawMessage) (bool, error) {
 	var left, right any
-	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
-		return bytes.Equal(a, b)
+	if err := json.Unmarshal(a, &left); err != nil {
+		return false, fmt.Errorf("decode left json: %w", err)
 	}
-	ab, err1 := json.Marshal(left)
-	bb, err2 := json.Marshal(right)
-	return err1 == nil && err2 == nil && bytes.Equal(ab, bb)
+	if err := json.Unmarshal(b, &right); err != nil {
+		return false, fmt.Errorf("decode right json: %w", err)
+	}
+	ab, err := json.Marshal(left)
+	if err != nil {
+		return false, fmt.Errorf("encode left json: %w", err)
+	}
+	bb, err := json.Marshal(right)
+	if err != nil {
+		return false, fmt.Errorf("encode right json: %w", err)
+	}
+	return bytes.Equal(ab, bb), nil
 }
 
-func takeClients(doc map[string]any) map[string]map[string]json.RawMessage {
+func takeClients(doc map[string]any) (map[string]map[string]json.RawMessage, error) {
 	out := map[string]map[string]json.RawMessage{}
 	inbounds, _ := doc["inbounds"].([]any)
 	for _, item := range inbounds {
@@ -92,10 +120,12 @@ func takeClients(doc map[string]any) map[string]map[string]json.RawMessage {
 		for _, client := range clients {
 			raw, err := json.Marshal(client)
 			if err != nil {
-				continue
+				return nil, fmt.Errorf("encode client in %s: %w", tag, err)
 			}
 			var fields map[string]any
-			_ = json.Unmarshal(raw, &fields)
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				return nil, fmt.Errorf("decode client in %s: %w", tag, err)
+			}
 			email, _ := fields["email"].(string)
 			if email == "" {
 				continue
@@ -104,7 +134,7 @@ func takeClients(doc map[string]any) map[string]map[string]json.RawMessage {
 		}
 		delete(settings, "clients")
 	}
-	return out
+	return out, nil
 }
 
 func handlerUser(protocol string, client json.RawMessage) ([]byte, error) {

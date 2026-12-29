@@ -26,8 +26,12 @@ type Tx struct {
 	Certificate *CertificateClient
 	// Chain is the client for interacting with the Chain builders.
 	Chain *ChainClient
+	// ClientDevice is the client for interacting with the ClientDevice builders.
+	ClientDevice *ClientDeviceClient
 	// ClientGeoMinute is the client for interacting with the ClientGeoMinute builders.
 	ClientGeoMinute *ClientGeoMinuteClient
+	// ClientLineStat is the client for interacting with the ClientLineStat builders.
+	ClientLineStat *ClientLineStatClient
 	// Credential is the client for interacting with the Credential builders.
 	Credential *CredentialClient
 	// EdgeBucketUser is the client for interacting with the EdgeBucketUser builders.
@@ -94,14 +98,14 @@ type Tx struct {
 	Sample *SampleClient
 	// Setting is the client for interacting with the Setting builders.
 	Setting *SettingClient
-	// SubGrant is the client for interacting with the SubGrant builders.
-	SubGrant *SubGrantClient
 	// SubNode is the client for interacting with the SubNode builders.
 	SubNode *SubNodeClient
 	// SubProfile is the client for interacting with the SubProfile builders.
 	SubProfile *SubProfileClient
 	// SubPull is the client for interacting with the SubPull builders.
 	SubPull *SubPullClient
+	// SubSnapshot is the client for interacting with the SubSnapshot builders.
+	SubSnapshot *SubSnapshotClient
 	// SubSource is the client for interacting with the SubSource builders.
 	SubSource *SubSourceClient
 	// SubscriptionCacheEntry is the client for interacting with the SubscriptionCacheEntry builders.
@@ -255,7 +259,9 @@ func (tx *Tx) init() {
 	tx.Budget = NewBudgetClient(tx.config)
 	tx.Certificate = NewCertificateClient(tx.config)
 	tx.Chain = NewChainClient(tx.config)
+	tx.ClientDevice = NewClientDeviceClient(tx.config)
 	tx.ClientGeoMinute = NewClientGeoMinuteClient(tx.config)
+	tx.ClientLineStat = NewClientLineStatClient(tx.config)
 	tx.Credential = NewCredentialClient(tx.config)
 	tx.EdgeBucketUser = NewEdgeBucketUserClient(tx.config)
 	tx.EdgeCandidate = NewEdgeCandidateClient(tx.config)
@@ -289,10 +295,10 @@ func (tx *Tx) init() {
 	tx.RuleTemplate = NewRuleTemplateClient(tx.config)
 	tx.Sample = NewSampleClient(tx.config)
 	tx.Setting = NewSettingClient(tx.config)
-	tx.SubGrant = NewSubGrantClient(tx.config)
 	tx.SubNode = NewSubNodeClient(tx.config)
 	tx.SubProfile = NewSubProfileClient(tx.config)
 	tx.SubPull = NewSubPullClient(tx.config)
+	tx.SubSnapshot = NewSubSnapshotClient(tx.config)
 	tx.SubSource = NewSubSourceClient(tx.config)
 	tx.SubscriptionCacheEntry = NewSubscriptionCacheEntryClient(tx.config)
 	tx.User = NewUserClient(tx.config)

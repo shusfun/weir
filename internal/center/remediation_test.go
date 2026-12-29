@@ -11,7 +11,6 @@ import (
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/link"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/user"
 	"github.com/shusfun/weir/packages/contracts"
 
@@ -25,8 +24,6 @@ func TestUserDeletionRollsBackAndKeepsRevocationJournal(t *testing.T) {
 	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "delete@example.test", "password": "Deletion2026!", "all_nodes": true, "unlimited": true}, 200)
 	uid := int(u["id"].(float64))
 	ctx := t.Context()
-	p := s.Store.Ent.SubProfile.Create().SetName("deletion").SaveX(ctx)
-	s.Store.Ent.SubGrant.Create().SetProfileID(p.ID).SetUserID(uid).SetToken("local-deletion-fixture").SaveX(ctx)
 	broken := true
 	s.Store.Ent.User.Use(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
@@ -43,13 +40,13 @@ func TestUserDeletionRollsBackAndKeepsRevocationJournal(t *testing.T) {
 	if !s.Store.Ent.User.Query().Where(user.IDEQ(uid)).ExistX(ctx) {
 		t.Fatal("lost account on failed deletion")
 	}
-	if s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid)).CountX(ctx) == 0 || s.Store.Ent.Link.Query().Where(link.UserIDEQ(uid)).CountX(ctx) == 0 || s.Store.Ent.SubGrant.Query().Where(subgrant.UserIDEQ(uid)).CountX(ctx) != 1 {
+	if s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid)).CountX(ctx) == 0 || s.Store.Ent.Link.Query().Where(link.UserIDEQ(uid)).CountX(ctx) == 0 {
 		t.Fatal("partial deletion committed")
 	}
 	broken = false
 	before := s.Store.Ent.Gate.GetX(ctx, int(g.id)).ConfigRevision
 	mustJSON(t, admin, "DELETE", path, nil, 204)
-	if s.Store.Ent.Link.Query().Where(link.UserIDEQ(uid)).ExistX(ctx) || s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid)).ExistX(ctx) || s.Store.Ent.SubGrant.Query().Where(subgrant.UserIDEQ(uid)).ExistX(ctx) {
+	if s.Store.Ent.Link.Query().Where(link.UserIDEQ(uid)).ExistX(ctx) || s.Store.Ent.Credential.Query().Where(credential.UserIDEQ(uid)).ExistX(ctx) {
 		t.Fatal("deleted user resources remain")
 	}
 	if s.Store.Ent.Gate.GetX(ctx, int(g.id)).ConfigRevision <= before {
@@ -121,7 +118,7 @@ func TestPublicGuestbookContractAndDatabasePagination(t *testing.T) {
 		if i%3 == 0 {
 			status = "pending"
 		}
-		s.Store.Ent.Resource.Create().SetKind(kindGuestbook).SetKey(fmt.Sprint(i)).SetOwnerID(pid).SetData(toMap(guestbookMessage{Nickname: "Visitor", Content: fmt.Sprintf("message-%02d", i), Type: "general", Status: status})).SaveX(t.Context())
+		s.Store.Ent.Resource.Create().SetKind(kindGuestbook).SetKey(fmt.Sprint(i)).SetOwnerID(pid).SetData(mustToMap(t, guestbookMessage{Nickname: "Visitor", Content: fmt.Sprintf("message-%02d", i), Type: "general", Status: status})).SaveX(t.Context())
 	}
 	anon := &testClient{t: t, router: admin.router}
 	publicTrace := "11111111111111111111111111111111"
@@ -201,7 +198,11 @@ func TestPublicGuestbookContractAndDatabasePagination(t *testing.T) {
 		if err := decodeStrict(current.Data, &message); err != nil || message.visible() != visible {
 			t.Fatalf("%s visibility %v %v", action, message.visible(), err)
 		}
-		if selected["revision"] != messageRevision(current) {
+		curRev, revErr := messageRevision(current)
+		if revErr != nil {
+			t.Fatal(revErr)
+		}
+		if selected["revision"] != curRev {
 			mustJSON(t, admin, "POST", base, body, 409)
 		}
 	}
@@ -220,8 +221,7 @@ func TestPublicGuestbookContractAndDatabasePagination(t *testing.T) {
 func TestProfileListsUseConstantQueryCount(t *testing.T) {
 	s, _ := newInstalledServer(t)
 	for i := 0; i < 100; i++ {
-		p := s.Store.Ent.SubProfile.Create().SetName(fmt.Sprint(i)).SaveX(t.Context())
-		s.Store.Ent.SubGrant.Create().SetProfileID(p.ID).SetUserID(1).SetToken(fmt.Sprint(i)).SaveX(t.Context())
+		s.Store.Ent.SubProfile.Create().SetName(fmt.Sprint(i)).SaveX(t.Context())
 	}
 	ctx, metrics := store.ObserveQueries(t.Context())
 	profiles, err := s.Store.Ent.SubProfile.Query().All(ctx)
@@ -232,8 +232,8 @@ func TestProfileListsUseConstantQueryCount(t *testing.T) {
 	if err != nil || len(views) != 100 {
 		t.Fatalf("views=%d error=%v", len(views), err)
 	}
-	if n := metrics.Count.Load(); n != 2 {
-		t.Fatalf("list uses %d SQL calls, expected 2", n)
+	if n := metrics.Count.Load(); n != 1 {
+		t.Fatalf("list uses %d SQL calls, expected 1", n)
 	}
 }
 func TestGateLayaPreparationUsesFixedQueueAndTarget(t *testing.T) {

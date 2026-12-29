@@ -5,17 +5,15 @@ import { formatByteRate } from "../lib/format-rate";
 import { placeText } from "../lib/linkmap";
 import { bytes } from "../lib/models";
 import {
-  aggregateClientPlaces,
-  bundleArcs,
-  clientDotRadius,
-  formatSplitRate,
   hasCoords,
   type AggregationLevel,
   type ClientCluster,
   type MapHealth,
   type MapMarkerInput,
   type Pt,
-} from "./geo-map-model";
+} from "../lib/geo-map-model";
+import { aggregateClientPlaces, clientDotRadius, formatSplitRate } from "../lib/geo-map-cluster";
+import { bundleArcs } from "../lib/geo-map-layout";
 
 export interface GeoSceneArc {
   id: string;

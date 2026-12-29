@@ -350,7 +350,8 @@ func kernelDiagnosticText(result map[string]any) (string, error) {
 	}
 	raw, err := json.Marshal(result["tail"])
 	if err != nil {
-		return "", errors.New("invalid kernel diagnostic log")
+		slog.Warn("encode kernel diagnostic log failed", "err", sanitizeReasonError(err))
+		return "", wrapErrCause("invalid kernel diagnostic log", err)
 	}
 	var lines []string
 	if err = contracts.DecodeStrict(raw, &lines, 64<<10); err != nil || len(lines) > 50 {

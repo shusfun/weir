@@ -1,5 +1,5 @@
 // 快速跳转（Ctrl/⌘ + K）：聚合搜索服务端对象、页面、系统设置与可执行命令。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../lib/query";
@@ -13,6 +13,7 @@ import {
   PageState,
   ScrollArea,
   StatusLamp,
+  ThemeIcon,
   useToast,
   type LampTone,
 } from "@weir/ui";
@@ -31,7 +32,6 @@ import {
   Search,
   Server,
   Settings2,
-  SunMoon,
   User,
   Waypoints,
   type LucideIcon,
@@ -40,10 +40,11 @@ import { api } from "../api";
 import { objectHref, useObjectSearch } from "../lib/objects";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { navigation, systemSections, systemSettingItems, visibleFor } from "./navigation";
-import { draftOriginLabel, reopenDrafts, type Draft } from "../components/draft-confirm";
+import { draftOriginLabel, reopenDrafts } from "../components/draft-confirm";
+import { useDrafts } from "../lib/drafts";
 import { openDsh, type DshView } from "../components/dsh";
 import { readAppearance, saveAppearance } from "../appearance";
-import { readTheme, systemIsDark, type ThemeMode } from "../theme";
+import { systemIsDark, useThemeMode, type ThemeMode } from "../theme";
 import { updateStatusKey } from "../components/update-watcher";
 
 interface Entry {
@@ -56,7 +57,8 @@ interface Entry {
   tagTone?: "info" | "warn" | "ok" | "bad" | "neutral";
   to?: string;
   run?: () => void;
-  icon: LucideIcon;
+  icon?: LucideIcon;
+  iconNode?: ReactNode;
 }
 
 const searchGroupIcons: Record<string, LucideIcon> = {
@@ -118,6 +120,7 @@ export function CommandPalette({
   const client = useQueryClient();
   const toast = useToast();
   const { masked, toggle: togglePrivacy } = usePrivacy();
+  const theme = useThemeMode();
   const [query, setQuery] = useState("");
   const [debouncedText, setDebouncedText] = useState("");
   const [active, setActive] = useState(0);
@@ -153,9 +156,7 @@ export function CommandPalette({
   const layaEnabled = admin && Boolean(layaQuery.data?.enabled);
   const aiEnabled = dshEnabled || layaEnabled;
 
-  const drafts = useQuery({
-    queryKey: ["ai-drafts"],
-    queryFn: async () => (await api("/admin/ai/drafts")).drafts as Draft[],
+  const drafts = useDrafts({
     enabled: open && aiEnabled,
     retry: false,
   });
@@ -177,8 +178,7 @@ export function CommandPalette({
     const match = (value: string) => !textLower || value.toLowerCase().includes(textLower);
     const list: Entry[] = [];
 
-    const currentTheme = readTheme();
-    const effectiveDark = currentTheme === "dark" || (currentTheme === "system" && systemIsDark());
+    const effectiveDark = theme === "dark" || (theme === "system" && systemIsDark());
 
     const commands: (Entry & { keywords: string })[] = [
       ...(admin
@@ -281,20 +281,20 @@ export function CommandPalette({
         id: "cmd:toggle-theme",
         group: "操作",
         label: effectiveDark ? "切换到浅色主题" : "切换到深色主题",
-        hint: `当前：${themeLabels[currentTheme]}`,
+        hint: `当前：${themeLabels[theme]}`,
         keywords: "切换 深浅 主题 深色 浅色 暗色 明亮 跟随系统 theme dark light",
         run: () => {
           const next: ThemeMode = effectiveDark ? "light" : "dark";
           saveAppearance({ ...readAppearance(), theme: next });
           toast(next === "dark" ? "已切换为深色主题" : "已切换为浅色主题", { tone: "ok" });
         },
-        icon: SunMoon,
+        iconNode: <ThemeIcon mode={theme} />,
       },
     ];
 
     const matchingCommands = commands.filter((cmd) => match(`${cmd.label} ${cmd.hint ?? ""} ${cmd.keywords}`));
     const matchingDrafts: Entry[] = aiEnabled
-      ? (drafts.data ?? [])
+      ? (drafts.data?.drafts ?? [])
           .filter((draft) =>
             match(`${draft.steps?.[0]?.title ?? ""} ${draft.explain ?? ""} ${draft.id} ${draftOriginLabel(draft.origin)} 待确认 草稿 ai`),
           )
@@ -388,6 +388,7 @@ export function CommandPalette({
     searchQuery.data,
     text,
     textLower,
+    theme,
     toast,
     togglePrivacy,
   ]);
@@ -462,7 +463,7 @@ export function CommandPalette({
                       onMouseEnter={() => setActive(index)}
                       onClick={() => go(entry)}
                     >
-                      <Icon />
+                      {entry.iconNode ?? (Icon ? <Icon /> : null)}
                       {entry.tag && <Badge variant="soft" tone={entry.tagTone ?? "neutral"} className="shrink-0">{entry.tag}</Badge>}
                       <span className="min-w-0 truncate">{entry.label}</span>
                       {tone && <StatusLamp tone={tone} label={entry.status} />}

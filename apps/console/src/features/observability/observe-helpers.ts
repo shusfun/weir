@@ -311,11 +311,9 @@ export function computeMissingStages(
 }
 
 // V10：草稿影响摘要 3 张小卡与「查看对话」显示判断。
-export interface DraftImpactData {
-  restarts_kernel?: boolean | null;
-  scope?: string | null;
-  rollback?: string | null;
-}
+import type { DraftImpactData } from "../../lib/drafts";
+
+export type { DraftImpactData };
 
 export interface DraftImpactCard {
   key: "restarts" | "scope" | "rollback";

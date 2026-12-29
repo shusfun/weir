@@ -18,7 +18,6 @@ import (
 	planrow "github.com/shusfun/weir/internal/store/ent/accountplan"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/resource"
-	"github.com/shusfun/weir/internal/store/ent/subgrant"
 	"github.com/shusfun/weir/internal/store/ent/subprofile"
 	"github.com/shusfun/weir/internal/store/ent/user"
 )
@@ -370,13 +369,17 @@ func applyAccountGrant(ctx context.Context, tx *ent.Tx, u *ent.User, g accountpl
 			a.NodeIDs = withoutIDs(a.NodeIDs, blockedIDs)
 		}
 	}
-	if err = tx.User.UpdateOneID(u.ID).SetQuota(a.Quota).SetUnlimited(a.Unlimited).SetAllNodes(a.AllNodes).SetNodeIds(a.NodeIDs).SetNillableExpiresAt(a.ExpiresAt).Exec(ctx); err != nil {
+	if err = tx.User.UpdateOneID(u.ID).SetQuota(a.Quota).SetUnlimited(a.Unlimited).SetNillableExpiresAt(a.ExpiresAt).Exec(ctx); err != nil {
 		return err
 	}
-	for _, id := range g.ProfileIDs {
-		if err = tx.SubGrant.Create().SetUserID(u.ID).SetProfileID(id).SetToken(linkToken()).OnConflictColumns(subgrant.FieldProfileID, subgrant.FieldUserID).DoNothing().Exec(ctx); err != nil {
-			return err
-		}
+	allNodes := a.AllNodes
+	grantReq := GrantRequest{UserID: u.ID, AllNodes: &allNodes}
+	if !a.AllNodes {
+		ids := a.NodeIDs
+		grantReq.NodeIDs = &ids
+	}
+	if _, err = applyUserGrantTx(ctx, tx, u, grantReq); err != nil {
+		return err
 	}
 	return nil
 }

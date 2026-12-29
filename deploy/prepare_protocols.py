@@ -6,6 +6,7 @@ import ipaddress
 import json
 import pathlib
 import re
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -25,6 +26,10 @@ CN_DOMAINS_URL = (
 CN_DOMAINS_SHA256 = '480cb73504d5de7fd02d697e7b861a2de1e566f098666d1b23f40e88fa9dc300'
 CN_DOMAIN_LINE_RE = re.compile(r'^server=/([^/]+)/\S+$')
 CN_DOMAIN_SAFE_RE = re.compile(r'^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$')
+# dnsmasq-china-list lists TLDs whose registries run authoritative DNS in China
+# (e.g. .top, .wang, .公司, .网络), not sites hosted in China. Treating whole generic
+# TLDs as direct breaks overseas sites behind them; only CN ccTLDs are kept.
+CN_DOMAINS_ALLOWED_TLDS = frozenset(('cn', 'xn--fiqs8s', 'xn--fiqz9s'))
 GEOIP_CN_URL = 'https://ftp.apnic.net/stats/apnic/delegated-apnic-latest'
 GEOIP_CN_FORMAT_DOC_URL = (
     'https://www.apnic.net/about-apnic/corporate-documents/documents/'
@@ -95,6 +100,14 @@ def convert_cn_domains(raw_text):
         if not domain or '..' in domain or not CN_DOMAIN_SAFE_RE.match(domain):
             raise ValueError(f'Invalid domain on line {line_no}: {domain!r}')
         domains.add(domain)
+    # Drop disallowed single-label TLDs before ancestor pruning so explicit CN subdomains survive.
+    dropped_tlds = sorted(d for d in domains if '.' not in d and d not in CN_DOMAINS_ALLOWED_TLDS)
+    if dropped_tlds:
+        print(
+            'Dropped non-ccTLD single-label entries from cn-domains: ' + ', '.join(dropped_tlds),
+            file=sys.stderr,
+        )
+        domains.difference_update(dropped_tlds)
     # Remove subdomains already covered by an ancestor suffix for deterministic minimal output.
     kept = set()
     for domain in sorted(domains, key=lambda d: (d.count('.'), d)):

@@ -143,7 +143,7 @@ func TestGateTrafficDailyPrune(t *testing.T) {
 	seedDay := func(offsetDays int) {
 		day := now.AddDate(0, 0, offsetDays).Format("2006-01-02")
 		d := gateTrafficDaily{Day: day, GateID: gid, RX: 10, TX: 20, Billed: 30, Mode: "sum", ObservedAt: now}
-		s.Store.Ent.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(day + ":" + itoa(gid)).SetOwnerID(gid).SetData(toMap(d)).ExecX(ctx)
+		s.Store.Ent.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(day + ":" + itoa(gid)).SetOwnerID(gid).SetData(mustToMap(t, d)).ExecX(ctx)
 	}
 	seedDay(-40)
 	seedDay(-36)
@@ -191,7 +191,7 @@ func TestGateTrafficArchivedReadOnly(t *testing.T) {
 	s.Store.Ent.GateArchive.Create().SetGateID(archID).SetName("archived-traffic").SetRole("worker").SetCreatedAt(now.Add(-24 * time.Hour)).SetDeletedAt(now).ExecX(ctx)
 	day := now.Format("2006-01-02")
 	d := gateTrafficDaily{Day: day, GateID: archID, RX: 120, TX: 240, Billed: 360, Mode: "sum", ObservedAt: now}
-	s.Store.Ent.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(day + ":" + itoa(archID)).SetOwnerID(archID).SetData(toMap(d)).ExecX(ctx)
+	s.Store.Ent.Resource.Create().SetKind(gateTrafficDailyKind).SetKey(day + ":" + itoa(archID)).SetOwnerID(archID).SetData(mustToMap(t, d)).ExecX(ctx)
 
 	res := mustJSON(t, admin, "GET", "/api/v1/admin/gates/"+itoa(archID)+"/traffic?days=7", nil, 200)
 	if res["archived"] != true || len(res["daily"].([]any)) != 7 {

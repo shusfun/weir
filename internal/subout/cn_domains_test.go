@@ -44,6 +44,9 @@ func TestCNRuleSetAndDNSAcrossAllTargets(t *testing.T) {
 		{Link: "trojan://pass1@203.0.113.1:443?security=tls&sni=example.com#HK", Ref: "node:1", Auto: true, Direct: true},
 	}
 	plan := &Plan{
+		ProtectedHosts: []ProtectedHost{
+			{Host: "center.example", Source: "center_origin"},
+		},
 		Rules: []Rule{
 			{Kind: "rule_set", Values: []string{CNDomainsRuleSetTag}, Target: "direct", Label: "国内网站"},
 			{Kind: "geoip", Values: []string{"cn"}, Target: "direct", Label: "国内网站"},
@@ -111,7 +114,7 @@ func TestCNRuleSetAndDNSAcrossAllTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(surgeBody), "encrypted-dns-server = https://223.5.5.5/dns-query") ||
-		!strings.Contains(string(surgeBody), "DOMAIN, center.example, DIRECT") ||
+		!strings.Contains(string(surgeBody), "DOMAIN, center.example, "+GroupCenterDirect) ||
 		!strings.Contains(string(surgeBody), "DOMAIN-SET, https://center.example/sub/tok/ruleset/"+CNDomainsRuleSetTag+"?format=surge, DIRECT, update-interval=86400") {
 		t.Fatalf("unexpected surge config:\n%s", surgeBody)
 	}
@@ -121,7 +124,7 @@ func TestCNRuleSetAndDNSAcrossAllTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(loonBody), "doh-server = https://223.5.5.5/dns-query") ||
-		!strings.Contains(string(loonBody), "DOMAIN, center.example, DIRECT") ||
+		!strings.Contains(string(loonBody), "DOMAIN, center.example, "+GroupCenterDirect) ||
 		!strings.Contains(string(loonBody), "[Remote Rule]") {
 		t.Fatalf("unexpected loon config:\n%s", loonBody)
 	}
@@ -132,7 +135,7 @@ func TestCNRuleSetAndDNSAcrossAllTargets(t *testing.T) {
 	}
 	if !strings.Contains(string(srBody), "dns-server = 223.5.5.5, 119.29.29.29") ||
 		!strings.Contains(string(srBody), "fallback-dns-server = system") ||
-		!strings.Contains(string(srBody), "DOMAIN, center.example, DIRECT") ||
+		!strings.Contains(string(srBody), "DOMAIN, center.example, "+GroupCenterDirect) ||
 		!strings.Contains(string(srBody), "DOMAIN-SET, https://center.example/sub/tok/ruleset/"+CNDomainsRuleSetTag+"?format=shadowrocket, DIRECT, update-interval=86400") {
 		t.Fatalf("unexpected shadowrocket config:\n%s", srBody)
 	}

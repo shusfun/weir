@@ -5,7 +5,6 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/schema/field"
-	"entgo.io/ent/schema/index"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -69,8 +68,7 @@ func (SubNode) Fields() []ent.Field {
 	}
 }
 
-// SubProfile 是订阅组：选订阅源与手动节点（或全部），配处理链、规则模板与输出设置；
-// 可分配给用户（各自独立链接）或以分享令牌匿名发布。
+// SubProfile 是订阅组：选订阅源与手动节点（或全部），配处理链、规则模板与输出设置。
 type SubProfile struct{ ent.Schema }
 
 func (SubProfile) Fields() []ent.Field {
@@ -84,33 +82,10 @@ func (SubProfile) Fields() []ent.Field {
 		field.JSON("operators", []any{}).Optional(),
 		field.JSON("settings", map[string]any{}).Optional(), // 前缀、模板、规则等级、筛选、旗帜
 		field.Time("expires_at").Optional().Nillable(),
-		field.String("share_token").Default(""),
-		field.Time("share_expires_at").Optional().Nillable(),
 		field.Int("downloads").Default(0),
 		field.Int("position").Default(0),
 		field.Time("created_at").Default(time.Now).Immutable(),
 	}
-}
-
-func (SubProfile) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("share_token")}
-}
-
-// SubGrant 把订阅组分配给用户：每个用户一个独立令牌，可单独撤销。
-type SubGrant struct{ ent.Schema }
-
-func (SubGrant) Fields() []ent.Field {
-	return []ent.Field{
-		field.Int("profile_id"),
-		field.Int("user_id"),
-		field.String("token").Unique(),
-		field.Time("last_used_at").Optional().Nillable(),
-		field.Time("created_at").Default(time.Now).Immutable(),
-	}
-}
-
-func (SubGrant) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("profile_id", "user_id").Unique(), index.Fields("user_id")}
 }
 
 // RuleTemplate 是自定义规则模板（ini 或 Clash YAML 完整配置）。

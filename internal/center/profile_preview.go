@@ -133,7 +133,8 @@ func (s *Server) applyProfileDraft(ctx context.Context, candidate *ent.SubProfil
 			candidate.ExpiresAt = nil
 		} else {
 			var t time.Time
-			if json.Unmarshal(req.ExpiresAt, &t) != nil {
+			if err := json.Unmarshal(req.ExpiresAt, &t); err != nil { // json-err-tolerated: returns HTTP 400 invalid_expires_at failure to caller
+				slog.WarnContext(ctx, "decode profile preview expires_at failed", "err", sanitizeReasonError(err))
 				return fail(400, "invalid_expires_at", "")
 			}
 			candidate.ExpiresAt = &t
@@ -264,6 +265,4 @@ func (s *Server) previewProfileNodes(c *gin.Context) {
 
 func (s *Server) profileEditRoutes(admin *gin.RouterGroup) {
 	admin.POST("/subscriptions/profiles/preview-nodes", s.previewProfileNodes)
-	admin.GET("/users/:uid/subscription-groups", s.getUserGroups)
-	admin.PUT("/users/:uid/subscription-groups", s.putUserGroups)
 }

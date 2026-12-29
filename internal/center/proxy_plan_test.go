@@ -14,7 +14,7 @@ import (
 func TestProxyLegacyTextPreservesOrder(t *testing.T) {
 	parallelTest(t)
 	raw := map[string]any{"custom": map[string]any{"mode": "only", "lines": []string{"IP-CIDR,203.0.113.0/24", "DOMAIN-SUFFIX,example.test", "DOMAIN,first.example.test", "DOMAIN-KEYWORD,keyword"}}}
-	p := loadPolicy(&ent.User{ProxyPolicy: raw})
+	p := mustLoadPolicy(t, &ent.User{ProxyPolicy: raw})
 	var kinds []string
 	for _, e := range p.Custom.Entries {
 		kinds = append(kinds, e.Kind)
@@ -22,7 +22,7 @@ func TestProxyLegacyTextPreservesOrder(t *testing.T) {
 	if !reflect.DeepEqual(kinds, []string{"ip_cidr", "domain_suffix", "domain", "domain_keyword"}) {
 		t.Fatal(kinds)
 	}
-	if !reflect.DeepEqual(p, loadPolicy(&ent.User{ProxyPolicy: policyMap(p)})) {
+	if !reflect.DeepEqual(p, mustLoadPolicy(t, &ent.User{ProxyPolicy: mustPolicyMap(t, p)})) {
 		t.Fatal("重复读取改变迁移结果")
 	}
 }
@@ -83,5 +83,5 @@ func TestProxyPlanEntriesAutoAndAuthorization(t *testing.T) {
 	if err != nil || len(p.Entries) != 0 {
 		t.Fatal("停用后仍输出", p, err)
 	}
-	u.Update().SetProxyPolicy(policyMap(contracts.ProxyPolicy{Version: 3, Auto: contracts.AutoPolicy{RefreshMinutes: 60}})).ExecX(ctx)
+	u.Update().SetProxyPolicy(mustPolicyMap(t, contracts.ProxyPolicy{Version: 3, Auto: contracts.AutoPolicy{RefreshMinutes: 60}})).ExecX(ctx)
 }

@@ -346,8 +346,8 @@ func TestAutoPoolEmptyAcrossFormats(t *testing.T) {
 					t.Fatalf("%s PROXY missing node %s: %v", target, name, parsed.proxyMembers)
 				}
 			}
-			if parsed.autoRulePol != "REJECT" {
-				t.Fatalf("%s auto rule policy = %q, want REJECT when auto pool is empty", target, parsed.autoRulePol)
+			if parsed.autoRulePol != GroupProxy {
+				t.Fatalf("%s auto rule policy = %q, want %q when auto pool is empty", target, parsed.autoRulePol, GroupProxy)
 			}
 			if parsed.finalPol != GroupProxy || !slices.Contains(parsed.allGroups, parsed.finalPol) {
 				t.Fatalf("%s final policy = %q points to missing group (groups=%v)", target, parsed.finalPol, parsed.allGroups)

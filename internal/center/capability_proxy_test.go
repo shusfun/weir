@@ -72,7 +72,7 @@ func TestProxyCapabilities(t *testing.T) {
 	}
 	d := latest()
 	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+d["id"].(string)+"/apply", nil, 200)
-	pol := loadPolicy(s.Store.Ent.User.GetX(ctx, uid))
+	pol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid))
 	if len(pol.Disabled) != 1 || pol.Disabled[0] != "ss2022" || pol.Auto.RefreshMinutes != 30 {
 		t.Fatalf("policy after apply = %+v", pol)
 	}
@@ -87,11 +87,11 @@ func TestProxyCapabilities(t *testing.T) {
 	if text, isErr := submit(map[string]any{"action": "proxy.custom_rules", "args": map[string]any{"user_id": uid, "list": map[string]any{"revision": 1, "entries": []map[string]any{{"kind": "domain_suffix", "value": "netflix.com", "target": "direct", "enabled": true}}}}}); isErr {
 		t.Fatal(text)
 	}
-	if c := loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Custom; c.Source != "" || len(c.Entries) != 0 {
+	if c := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Custom; c.Source != "" || len(c.Entries) != 0 {
 		t.Fatalf("dry run wrote custom rules: %+v", c)
 	}
 	mustJSON(t, admin, "POST", "/api/v1/admin/ai/drafts/"+latest()["id"].(string)+"/apply", nil, 200)
-	if c := loadPolicy(s.Store.Ent.User.GetX(ctx, uid)).Custom; len(c.Entries) != 1 || c.Entries[0].Value != "netflix.com" || c.Entries[0].Target != "direct" {
+	if c := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, uid)).Custom; len(c.Entries) != 1 || c.Entries[0].Value != "netflix.com" || c.Entries[0].Target != "direct" {
 		t.Fatalf("custom rules after apply = %+v", c)
 	}
 	if text, isErr := toolText(t, h, m.webToken, "get_proxy", map[string]any{"user_id": uid}); isErr || !strings.Contains(text, "netflix.com") || !strings.Contains(text, `"entries"`) {

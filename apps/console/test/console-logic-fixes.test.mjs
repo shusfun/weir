@@ -223,7 +223,7 @@ test("FE-14：lib/query.ts 的 401 过滤与暂态轮询开关行为", () => {
 
 test("普通用户剥离字段：relation-model 与 geo-map-model 对空 gate.name 与 asn=0 不输出空前缀或 AS0", async () => {
   const { buildRealtimeRelation, buildRelationTableRows } = await import("../src/components/relation-model.ts");
-  const { aggregateClientPlaces } = await import("../src/components/geo-map-model.ts");
+  const { aggregateClientPlaces } = await import("../src/lib/geo-map-cluster.ts");
 
   const map = {
     admin: false,

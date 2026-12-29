@@ -123,7 +123,12 @@ func (s *Server) turnstileRoutes(admin *gin.RouterGroup) {
 				return
 			}
 		}
-		if err = s.Store.Ent.Setting.Create().SetKey("turnstile").SetValue(toMap(cfg)).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
+		cfgData, encErr := toMap(cfg)
+		if encErr != nil {
+			failInternal(c, 500, "encode_failed", encErr)
+			return
+		}
+		if err = s.Store.Ent.Setting.Create().SetKey("turnstile").SetValue(cfgData).OnConflictColumns(setting.FieldKey).UpdateNewValues().Exec(c.Request.Context()); err != nil {
 			failInternal(c, 503, "save_failed", err)
 			return
 		}
@@ -184,8 +189,9 @@ func (s *Server) verifyTurnstile(ctx context.Context, cfg turnstileSettings, tok
 		Action      string    `json:"action"`
 		ChallengeTS time.Time `json:"challenge_ts"`
 	}
-	if json.Unmarshal(b, &result) != nil {
-		return errors.New("turnstile response invalid")
+	if err := json.Unmarshal(b, &result); err != nil {
+		slog.WarnContext(ctx, "decode turnstile response failed", "err", sanitizeReasonError(err))
+		return wrapErrCause("turnstile response invalid", err)
 	}
 	matched := false
 	for _, host := range cfg.Hostnames {

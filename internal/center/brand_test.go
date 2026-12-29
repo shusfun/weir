@@ -84,7 +84,7 @@ func TestBrandNotificationMailAndTelegram(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	action := protectionAction{ID: "brand-test", Automatic: true, CreatedAt: now, Until: now.Add(time.Hour)}
-	s.Store.Ent.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(toMap(action)).ExecX(ctx)
+	s.Store.Ent.Resource.Create().SetKind(protectionActionKind).SetKey(action.ID).SetData(mustToMap(t, action)).ExecX(ctx)
 	alerts, err := s.systemAlertConditions(ctx, now)
 	if err != nil {
 		t.Fatal(err)
@@ -135,22 +135,27 @@ func TestBrandPublicAndSubscriptionMetadata(t *testing.T) {
 	}
 }
 
+// 订阅组分享链接已删除（D3），品牌响应头与 sing-box 顶层键改在主订阅 /sub/<token> 上验证。
 func TestBrandSingboxGroupUsesHeaders(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	const support = "https://help.example.test/contact"
 	mustJSON(t, admin, "PUT", "/api/v1/admin/settings/brand", map[string]string{"name": "微澜", "support_url": support}, 200)
 	node := mustJSON(t, admin, "POST", "/api/v1/admin/subscriptions/nodes", map[string]any{"url": "trojan://test@203.0.113.1:443?sni=example.test#test"}, 200)
-	const profiles = "/api/v1/admin/subscriptions/profiles"
-	profile := mustJSON(t, admin, "POST", profiles, map[string]any{"name": "日常", "node_ids": []int{int(node["id"].(float64))}}, 200)
-	share := mustJSON(t, admin, "POST", profiles+"/"+itoa(int(profile["id"].(float64)))+"/share", map[string]any{"days": 1}, 200)
-	rawURL := share["url"].(string)
-	path := rawURL[strings.Index(rawURL, "/sub/g/"):]
+	u := mustJSON(t, admin, "POST", "/api/v1/admin/users", map[string]any{"email": "brand@example.test", "all_nodes": false}, 200)
+	uid := int(u["id"].(float64))
+	base := "/api/v1/admin/users/" + itoa(uid) + "/node-catalog"
+	view := mustJSON(t, admin, "GET", base, nil, 200)
+	ref := "manual:" + itoa(int(node["id"].(float64)))
+	mustJSON(t, admin, "PUT", base+"/grants", map[string]any{"refs": []string{ref}, "revision": view["revision"]}, 204)
+	member := login(t, s, "brand@example.test", u["password"].(string))
+	link := mustJSON(t, member, "POST", "/api/v1/me/links", map[string]any{"name": "日常", "all_nodes": false, "catalog_refs": []string{ref}}, 200)
 	public := &testClient{t: t, router: s.Router()}
-	w := public.do("GET", path+"?target=singbox", nil, nil)
+	w := public.do("GET", "/sub/"+link["token"].(string)+"?target=singbox", nil, nil)
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("sing-box subscription: HTTP %d, %s", w.Code, w.Body.String())
 	}
+	// 主订阅的导入名是「品牌名 · 链接名」。
 	const title = "微澜 · 日常"
 	if got := w.Header().Get("Profile-Title"); got != "base64:"+base64.StdEncoding.EncodeToString([]byte(title)) {
 		t.Fatalf("Profile-Title = %q", got)

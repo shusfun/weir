@@ -2,6 +2,7 @@ package center
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"strings"
 
@@ -54,7 +55,11 @@ func (r nodeViewReader) observedExitPlace(e *ent.Exit, gateID int) (geoPlace, bo
 	if e == nil || gateID == 0 {
 		return geoPlace{}, false
 	}
-	p, ok := r.locatedProbe(e.ID, "gate", gateID)
+	p, ok, err := r.locatedProbe(e.ID, "gate", gateID)
+	if err != nil {
+		slog.ErrorContext(r.ctx, "locatedProbe failed for observedExitPlace", "exit_id", e.ID, "gate_id", gateID, "err", sanitizeReasonError(err))
+		return geoPlace{}, false
+	}
 	if !ok || !p.OK || p.Mode != "proxy" || net.ParseIP(p.ExitIP) == nil {
 		return geoPlace{}, false
 	}

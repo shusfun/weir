@@ -6,7 +6,7 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-// 迁移：release-query-cleanup（schemaVersion 2026122701）
+// 迁移：release-query-cleanup（SchemaVersion 2026122701）
 //
 // 变更类型：
 //   - 历史大对象行清理（数据清理）+ 6 张高频表的复合索引补齐（由 Ent Atlas 负责 DDL）。

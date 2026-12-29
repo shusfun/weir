@@ -314,17 +314,18 @@ func rollbackTCPMSS(ctx context.Context, backup tcpmssBackup) error {
 }
 
 func (h *Helper) repairHost(ctx context.Context, key, value string) (string, error) {
-	if !contracts.HostRepairAllowed(key, value) {
+	kind, ok := contracts.HostRepairKindOf(key)
+	if !ok || !contracts.HostRepairAllowed(key, value) {
 		return "", fmt.Errorf("不允许修改 %s", key)
 	}
-	if key == "dns.recheck" {
+	if kind == contracts.HostRepairRead {
 		status, ok := hoststats.CompareDNS(ctx)
 		if !ok {
 			return "", fmt.Errorf("复测结果未知")
 		}
 		return status, nil
 	}
-	if key == "dns.resolvers" {
+	if kind == contracts.HostRepairDNS {
 		return h.repairDNS(ctx, value)
 	}
 	h.sysctlMu.Lock()

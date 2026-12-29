@@ -182,6 +182,45 @@ var (
 			},
 		},
 	}
+	// ClientDevicesColumns holds the columns for the "client_devices" table.
+	ClientDevicesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "user_id", Type: field.TypeInt},
+		{Name: "link_id", Type: field.TypeInt},
+		{Name: "public_key", Type: field.TypeString, Unique: true, Size: 64},
+		{Name: "name", Type: field.TypeString, Size: 64},
+		{Name: "platform", Type: field.TypeString, Size: 16},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "revoked_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_seen_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_asn", Type: field.TypeInt64, Nullable: true},
+		{Name: "last_org", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "format", Type: field.TypeString, Size: 16, Default: ""},
+		{Name: "delivered_digest", Type: field.TypeString, Default: ""},
+		{Name: "delivered_at", Type: field.TypeTime, Nullable: true},
+		{Name: "pushed_digest", Type: field.TypeString, Default: ""},
+		{Name: "pushed_at", Type: field.TypeTime, Nullable: true},
+		{Name: "center_digest", Type: field.TypeString, Default: ""},
+		{Name: "center_digest_at", Type: field.TypeTime, Nullable: true},
+	}
+	// ClientDevicesTable holds the schema information for the "client_devices" table.
+	ClientDevicesTable = &schema.Table{
+		Name:       "client_devices",
+		Columns:    ClientDevicesColumns,
+		PrimaryKey: []*schema.Column{ClientDevicesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "clientdevice_user_id",
+				Unique:  false,
+				Columns: []*schema.Column{ClientDevicesColumns[1]},
+			},
+			{
+				Name:    "clientdevice_link_id",
+				Unique:  false,
+				Columns: []*schema.Column{ClientDevicesColumns[2]},
+			},
+		},
+	}
 	// ClientGeoMinutesColumns holds the columns for the "client_geo_minutes" table.
 	ClientGeoMinutesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -237,6 +276,43 @@ var (
 				Name:    "clientgeominute_link_tag_bucket_at",
 				Unique:  false,
 				Columns: []*schema.Column{ClientGeoMinutesColumns[6], ClientGeoMinutesColumns[19]},
+			},
+		},
+	}
+	// ClientLineStatsColumns holds the columns for the "client_line_stats" table.
+	ClientLineStatsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "device_id", Type: field.TypeInt},
+		{Name: "user_id", Type: field.TypeInt},
+		{Name: "bucket_at", Type: field.TypeTime},
+		{Name: "line", Type: field.TypeString, Size: 64},
+		{Name: "asn", Type: field.TypeInt64, Default: 0},
+		{Name: "org", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "attempts", Type: field.TypeInt64, Default: 0},
+		{Name: "successes", Type: field.TypeInt64, Default: 0},
+		{Name: "drops", Type: field.TypeInt64, Default: 0},
+		{Name: "latency_hist", Type: field.TypeJSON},
+	}
+	// ClientLineStatsTable holds the schema information for the "client_line_stats" table.
+	ClientLineStatsTable = &schema.Table{
+		Name:       "client_line_stats",
+		Columns:    ClientLineStatsColumns,
+		PrimaryKey: []*schema.Column{ClientLineStatsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "clientlinestat_device_id_bucket_at_line",
+				Unique:  true,
+				Columns: []*schema.Column{ClientLineStatsColumns[1], ClientLineStatsColumns[3], ClientLineStatsColumns[4]},
+			},
+			{
+				Name:    "clientlinestat_bucket_at",
+				Unique:  false,
+				Columns: []*schema.Column{ClientLineStatsColumns[3]},
+			},
+			{
+				Name:    "clientlinestat_user_id_bucket_at",
+				Unique:  false,
+				Columns: []*schema.Column{ClientLineStatsColumns[2], ClientLineStatsColumns[3]},
 			},
 		},
 	}
@@ -1368,33 +1444,6 @@ var (
 		Columns:    SettingsColumns,
 		PrimaryKey: []*schema.Column{SettingsColumns[0]},
 	}
-	// SubGrantsColumns holds the columns for the "sub_grants" table.
-	SubGrantsColumns = []*schema.Column{
-		{Name: "id", Type: field.TypeInt, Increment: true},
-		{Name: "profile_id", Type: field.TypeInt},
-		{Name: "user_id", Type: field.TypeInt},
-		{Name: "token", Type: field.TypeString, Unique: true},
-		{Name: "last_used_at", Type: field.TypeTime, Nullable: true},
-		{Name: "created_at", Type: field.TypeTime},
-	}
-	// SubGrantsTable holds the schema information for the "sub_grants" table.
-	SubGrantsTable = &schema.Table{
-		Name:       "sub_grants",
-		Columns:    SubGrantsColumns,
-		PrimaryKey: []*schema.Column{SubGrantsColumns[0]},
-		Indexes: []*schema.Index{
-			{
-				Name:    "subgrant_profile_id_user_id",
-				Unique:  true,
-				Columns: []*schema.Column{SubGrantsColumns[1], SubGrantsColumns[2]},
-			},
-			{
-				Name:    "subgrant_user_id",
-				Unique:  false,
-				Columns: []*schema.Column{SubGrantsColumns[2]},
-			},
-		},
-	}
 	// SubNodesColumns holds the columns for the "sub_nodes" table.
 	SubNodesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -1427,8 +1476,6 @@ var (
 		{Name: "operators", Type: field.TypeJSON, Nullable: true},
 		{Name: "settings", Type: field.TypeJSON, Nullable: true},
 		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
-		{Name: "share_token", Type: field.TypeString, Default: ""},
-		{Name: "share_expires_at", Type: field.TypeTime, Nullable: true},
 		{Name: "downloads", Type: field.TypeInt, Default: 0},
 		{Name: "position", Type: field.TypeInt, Default: 0},
 		{Name: "created_at", Type: field.TypeTime},
@@ -1438,13 +1485,6 @@ var (
 		Name:       "sub_profiles",
 		Columns:    SubProfilesColumns,
 		PrimaryKey: []*schema.Column{SubProfilesColumns[0]},
-		Indexes: []*schema.Index{
-			{
-				Name:    "subprofile_share_token",
-				Unique:  false,
-				Columns: []*schema.Column{SubProfilesColumns[10]},
-			},
-		},
 	}
 	// SubPullsColumns holds the columns for the "sub_pulls" table.
 	SubPullsColumns = []*schema.Column{
@@ -1458,6 +1498,9 @@ var (
 		{Name: "ip", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "trace_id", Type: field.TypeString, Size: 32, Default: ""},
 		{Name: "status", Type: field.TypeString, Size: 16, Default: "ok"},
+		{Name: "expected_interval_sec", Type: field.TypeInt, Default: 0},
+		{Name: "path", Type: field.TypeString, Size: 16, Default: ""},
+		{Name: "via_gate_id", Type: field.TypeInt, Nullable: true},
 	}
 	// SubPullsTable holds the schema information for the "sub_pulls" table.
 	SubPullsTable = &schema.Table{
@@ -1479,6 +1522,35 @@ var (
 				Name:    "subpull_at",
 				Unique:  false,
 				Columns: []*schema.Column{SubPullsColumns[3]},
+			},
+		},
+	}
+	// SubSnapshotsColumns holds the columns for the "sub_snapshots" table.
+	SubSnapshotsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "user_id", Type: field.TypeInt},
+		{Name: "digest", Type: field.TypeString, Size: 64},
+		{Name: "inputs", Type: field.TypeJSON},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "override_at", Type: field.TypeTime, Nullable: true},
+		{Name: "override_by", Type: field.TypeInt, Nullable: true},
+		{Name: "trace_id", Type: field.TypeString, Size: 32, Default: ""},
+	}
+	// SubSnapshotsTable holds the schema information for the "sub_snapshots" table.
+	SubSnapshotsTable = &schema.Table{
+		Name:       "sub_snapshots",
+		Columns:    SubSnapshotsColumns,
+		PrimaryKey: []*schema.Column{SubSnapshotsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "subsnapshot_user_id",
+				Unique:  false,
+				Columns: []*schema.Column{SubSnapshotsColumns[1]},
+			},
+			{
+				Name:    "subsnapshot_user_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{SubSnapshotsColumns[1], SubSnapshotsColumns[4]},
 			},
 		},
 	}
@@ -1685,7 +1757,9 @@ var (
 		BudgetsTable,
 		CertificatesTable,
 		ChainsTable,
+		ClientDevicesTable,
 		ClientGeoMinutesTable,
+		ClientLineStatsTable,
 		CredentialsTable,
 		EdgeBucketUsersTable,
 		EdgeCandidatesTable,
@@ -1718,10 +1792,10 @@ var (
 		RuleTemplatesTable,
 		SamplesTable,
 		SettingsTable,
-		SubGrantsTable,
 		SubNodesTable,
 		SubProfilesTable,
 		SubPullsTable,
+		SubSnapshotsTable,
 		SubSourcesTable,
 		SubscriptionCacheEntriesTable,
 		UsersTable,

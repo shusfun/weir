@@ -42,18 +42,25 @@ func TestRevocationPersistsAcrossHelperAndAgentRestart(t *testing.T) {
 	}
 	NewHelper(p).Boot()
 	statePath := filepath.Join(dir, "state.json")
-	st := loadState(statePath)
+	st, err := loadState(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.Revoked = true
 	if err := st.save(statePath); err != nil {
 		t.Fatal(err)
 	}
-	if !loadState(statePath).Revoked {
-		t.Fatal("agent reenabled after restart")
+	reloaded, err := loadState(statePath)
+	if err != nil || !reloaded.Revoked {
+		t.Fatalf("agent reenabled after restart: revoked=%v err=%v", reloaded.Revoked, err)
 	}
 }
 
 func TestMeterKernelInstancesDoNotResetOtherEngines(t *testing.T) {
-	st := loadState(filepath.Join(t.TempDir(), "state.json"))
+	st, err := loadState(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.absorbKernel("xray", 10, "x1", map[string]Counter{"x": {Up: 100}})
 	st.absorbKernel("sing-box", 11, "s1", map[string]Counter{"s": {Up: 200}})
 	st.absorbKernel("xray", 10, "x2", map[string]Counter{"x": {Up: 150}})
@@ -65,7 +72,10 @@ func TestMeterKernelInstancesDoNotResetOtherEngines(t *testing.T) {
 	if err := st.save(path); err != nil {
 		t.Fatal(err)
 	}
-	restored := loadState(path)
+	restored, err := loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	restored.absorbKernel("sing-box", 11, "s2", map[string]Counter{"s": {Up: 300}})
 	if restored.Totals["s"].Up != 550 {
 		t.Fatal("PID reuse lost usage", restored.Totals)
@@ -74,7 +84,10 @@ func TestMeterKernelInstancesDoNotResetOtherEngines(t *testing.T) {
 
 func TestMeterSharedCredentialHasIndependentKernelBaseline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	st := loadState(path)
+	st, err := loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.absorbKernel("xray", 1, "x1", map[string]Counter{"same": {Up: 100}})
 	st.absorbKernel("sing-box", 2, "s1", map[string]Counter{"same": {Up: 30}})
 	st.absorbKernel("xray", 1, "x1", map[string]Counter{"same": {Up: 120}})
@@ -84,7 +97,10 @@ func TestMeterSharedCredentialHasIndependentKernelBaseline(t *testing.T) {
 	if err := st.save(path); err != nil {
 		t.Fatal(err)
 	}
-	st = loadState(path)
+	st, err = loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.absorbKernel("sing-box", 2, "s2", map[string]Counter{"same": {Up: 10}})
 	st.absorbKernel("xray", 1, "x1", map[string]Counter{"same": {Up: 140}})
 	if st.Totals["same"].Up != 180 {

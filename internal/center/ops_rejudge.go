@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -14,6 +15,19 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/internal/store/ent/edgepool"
 	"github.com/shusfun/weir/packages/contracts"
+)
+
+const (
+	draftStepMeasured   = "measured"
+	draftStepUnmeasured = "unmeasured"
+)
+
+type retestOutcome string
+
+const (
+	retestOutcomeMeasured   retestOutcome = draftStepMeasured
+	retestOutcomeUnmeasured retestOutcome = draftStepUnmeasured
+	retestOutcomeFailed     retestOutcome = "failed"
 )
 
 type draftJudge struct {
@@ -135,22 +149,22 @@ func (s *Server) draftJudgeGroupsWithContext(ctx context.Context, d *Draft) ([]d
 		return nil, err
 	}
 	isAIRoute := rec != nil && strings.HasPrefix(rec.Origin, aiRouteOriginPrefix)
-	return draftJudgeGroupsFor(d, isAIRoute), nil
+	return draftJudgeGroupsFor(s, d, isAIRoute), nil
 }
 
 // draftJudgeGroups 按策略分组（defense / edge / host / ai_route）聚合异构草稿中的受监管步骤，
 // 使每组可分别调用对应的观察点复判与执行后复测。
 func draftJudgeGroups(d *Draft) []draftJudgeGroup {
-	return draftJudgeGroupsFor(d, false)
+	return draftJudgeGroupsFor(nil, d, false)
 }
 
-func draftJudgeGroupsFor(d *Draft, isAIRoute bool) []draftJudgeGroup {
+func draftJudgeGroupsFor(s *Server, d *Draft, isAIRoute bool) []draftJudgeGroup {
 	if d == nil {
 		return nil
 	}
 	order := make([]int, 0, len(d.Steps))
 	if policy, err := draftPolicy(d.Origin); err == nil {
-		if topo, oErr := resolveDraftTopoOrder(policy.CapScope, d.Steps); oErr == nil {
+		if topo, oErr := s.resolveDraftTopoOrder(policy.CapScope, d.Steps); oErr == nil {
 			order = topo
 		}
 	}
@@ -210,7 +224,19 @@ func judgeForDraft(d *Draft) draftJudge {
 // rejudgeOpsDraft 按策略分组在第一次系统写入前重新采集当前状态再判断。
 // 任一组不需要、低置信度、未知或 Laya 不可用即整份草稿拦下；不用旧草稿说明代替当前观测。
 // laya_remediation 草稿永不自动执行且强制管理员确认：Laya 未启用时不卡死，仅采集基线并记录提示，执行后仍照常复测与回滚。
-func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
+func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (note string, blocked bool) {
+	draftID, origin := "", ""
+	if d != nil {
+		draftID, origin = d.ID, string(d.Origin)
+	}
+	finish := operationStage(ctx, "draft.rejudge", "draft", draftID, "origin", origin)
+	defer func() {
+		if blocked {
+			finish(errors.New(note))
+			return
+		}
+		finish(nil)
+	}()
 	groups, err := s.draftJudgeGroupsWithContext(ctx, d)
 	if err != nil {
 		return "无法读取运维触发记录，已拦下", true
@@ -248,7 +274,11 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 			minConfidence = v.Confidence
 		}
 	}
-	encoded, _ := json.Marshal(opsBeforeEnvelope{Groups: beforeGroups})
+	encoded, err := json.Marshal(opsBeforeEnvelope{Groups: beforeGroups})
+	if err != nil { // json-err-tolerated: returns explicit blocked=true reason to stop execution
+		slog.WarnContext(ctx, "encode ops before envelope failed", "draft", d.ID, "err", sanitizeReasonError(err))
+		return "无法记录执行前基线，已拦下", true
+	}
 	d.OpsBefore = string(encoded)
 	if minConfidence >= 0 {
 		d.Confidence = minConfidence
@@ -262,7 +292,19 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 }
 
 // retestOpsDraft 按策略分组在执行后重新采集并比较。任一组未改善或结果未知立即拦下并触发整体回退。
-func (s *Server) retestOpsDraft(ctx context.Context, d *Draft) (string, bool) {
+func (s *Server) retestOpsDraft(ctx context.Context, d *Draft) (reason string, blocked bool) {
+	draftID, origin := "", ""
+	if d != nil {
+		draftID, origin = d.ID, string(d.Origin)
+	}
+	finish := operationStage(ctx, "draft.retest", "draft", draftID, "origin", origin)
+	defer func() {
+		if blocked {
+			finish(errors.New(reason))
+			return
+		}
+		finish(nil)
+	}()
 	groups, err := s.draftJudgeGroupsWithContext(ctx, d)
 	if err != nil {
 		return "无法读取运维触发记录，不能确认改善", true
@@ -271,7 +313,14 @@ func (s *Server) retestOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 		return "", false
 	}
 	var env opsBeforeEnvelope
-	hasEnvelope := json.Unmarshal([]byte(d.OpsBefore), &env) == nil && len(env.Groups) > 0
+	hasEnvelope := false
+	if d.OpsBefore != "" {
+		if err := json.Unmarshal([]byte(d.OpsBefore), &env); err != nil { // json-err-tolerated: fall back to single-group raw OpsBefore when envelope cannot decode
+			slog.WarnContext(ctx, "decode ops before envelope failed", "draft", d.ID, "err", sanitizeReasonError(err))
+		} else {
+			hasEnvelope = len(env.Groups) > 0
+		}
+	}
 	for _, g := range groups {
 		sub := subDraftForGroup(d, g)
 		if hasEnvelope {
@@ -282,26 +331,44 @@ func (s *Server) retestOpsDraft(ctx context.Context, d *Draft) (string, bool) {
 		if reason, blocked := g.judge.retest(s, ctx, sub); blocked {
 			return reason, true
 		}
+		for i, idx := range g.StepIndices {
+			d.Steps[idx].Verified = sub.Steps[i].Verified
+		}
 	}
 	return "", false
 }
 
-func (s *Server) retestHostDraft(ctx context.Context, d *Draft) (string, bool) {
+func isVerdictNotNeeded(v *Verdict) bool {
+	return v != nil && v.Category != "unknown" && v.Outcome != "unknown" && v.Confidence >= v.Threshold && v.Outcome != "needed"
+}
+
+func (s *Server) evalHostDraftRetest(ctx context.Context, d *Draft) (retestOutcome, string) {
 	text, err := s.currentGateOpsText(ctx, d)
 	if err != nil || strings.TrimSpace(text) == "" {
-		return "执行后没有采集到当前状态，不能确认改善", true
+		return retestOutcomeFailed, "执行后没有采集到当前状态，不能确认改善"
 	}
 	if fresh, err := s.freshDNSStatus(ctx, d); err == nil && fresh != "" {
 		text = text + "\nfresh_dns=" + fresh
 	}
-	_, reason, blocked := s.judgeOpsText(ctx, text)
-	if blocked {
-		if strings.Contains(reason, "不需要") || strings.Contains(reason, "正常") {
-			return "", false
+	v, reason, blocked := s.judgeOpsText(ctx, text)
+	if !blocked {
+		return retestOutcomeFailed, "执行后仍然需要处理，没有改善"
+	}
+	if isVerdictNotNeeded(v) {
+		for i := range d.Steps {
+			d.Steps[i].Verified = draftStepMeasured
 		}
+		return retestOutcomeMeasured, ""
+	}
+	return retestOutcomeFailed, reason
+}
+
+func (s *Server) retestHostDraft(ctx context.Context, d *Draft) (string, bool) {
+	outcome, reason := s.evalHostDraftRetest(ctx, d)
+	if outcome == retestOutcomeFailed {
 		return reason, true
 	}
-	return "执行后仍然需要处理，没有改善", true
+	return "", false
 }
 
 func (s *Server) judgeOpsText(ctx context.Context, text string) (*Verdict, string, bool) {
@@ -362,7 +429,10 @@ func (s *Server) currentDefenseOpsText(ctx context.Context, d *Draft) (string, e
 		if err != nil || event == nil {
 			return "", fmt.Errorf("没有采集到当前安全事件")
 		}
-		body, _ := json.Marshal(map[string]any{"event_id": event.ID, "kind": event.Kind, "status": event.Status, "failed_logins_10m": event.Failures, "trace_id": d.TraceID})
+		body, err := json.Marshal(map[string]any{"event_id": event.ID, "kind": event.Kind, "status": event.Status, "failed_logins_10m": event.Failures, "trace_id": d.TraceID})
+		if err != nil {
+			return "", err
+		}
 		return string(body), nil
 	}
 	return "", fmt.Errorf("草稿没有关联可复测的安全事件")
@@ -392,10 +462,13 @@ func (s *Server) currentGateOpsText(ctx context.Context, d *Draft) (string, erro
 			health, _ = raw.(map[string]any)
 		}
 	}
-	body, _ := json.Marshal(toModel(map[string]any{
+	body, err := json.Marshal(toModel(map[string]any{
 		"gate": g.Name, "online": g.LastSeenAt != nil, "last_error": g.LastError,
 		"health": health, "kernel_events": s.kernelEvents(ctx, gid), "trace_id": d.TraceID,
 	}))
+	if err != nil {
+		return "", err
+	}
 	if len(strings.TrimSpace(string(body))) == 0 || string(body) == "null" {
 		return "", fmt.Errorf("当前状态为空")
 	}
@@ -571,7 +644,7 @@ func (s *Server) edgeEntryStats(ctx context.Context, nodeID int, candCode string
 			return edgeNodeEvidence{}, fmt.Errorf("优选候选不在所选节点的入口池中")
 		}
 	}
-	direct, err := s.nodeRates(ctx, []int{nodeID})
+	direct, err := s.nodeRatesAt(ctx, []int{nodeID}, time.Now())
 	if err != nil {
 		return edgeNodeEvidence{}, err
 	}
@@ -712,7 +785,11 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 	var evidence []struct {
 		Nodes []edgeNodeEvidence `json:"nodes"`
 	}
-	if json.Unmarshal([]byte(d.OpsBefore), &evidence) != nil || len(evidence) != len(d.Steps) {
+	if err := json.Unmarshal([]byte(d.OpsBefore), &evidence); err != nil { // json-err-tolerated: returns explicit blocked=true reason when baseline evidence cannot be decoded
+		slog.WarnContext(ctx, "decode edge ops before evidence failed", "draft", d.ID, "err", sanitizeReasonError(err))
+		return "执行前的入口证据缺失", true
+	}
+	if len(evidence) != len(d.Steps) {
 		return "执行前的入口证据缺失", true
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -746,6 +823,7 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 			if guard.savedPool == nil || edgePoolPolicyFromEnt(pool) != edgePoolPolicyFromEnt(guard.savedPool) || edgePoolPolicyFromEnt(pool).Validate() != nil {
 				return "优选入口池策略未按预期生效", true
 			}
+			st.Verified = draftStepUnmeasured
 			continue
 		case "edge.pool.adopt_candidate":
 			targetCode := guard.newCandidateCode
@@ -772,6 +850,7 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 			// 仅进入 shadow 探索池且不切换活跃节点时，校验状态与成员版本一致即可放行；
 			// 若直接采纳/晋升至 active，继续用绑定节点真测验证改善。
 			if wantState != contracts.EdgeCandidateActive || len(evidence[i].Nodes) == 0 {
+				st.Verified = draftStepUnmeasured
 				continue
 			}
 		case "edge.pool.retire_candidate":
@@ -788,6 +867,7 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 			// 非活跃候选退役仅影响候选池结构，校验剩余活跃状态与池版本即可；
 			// 活跃候选退役则在有启用绑定节点时实测剩余活跃候选确认改善。
 			if st.EdgeBefore == nil || st.EdgeBefore.PrevState != contracts.EdgeCandidateActive || len(evidence[i].Nodes) == 0 {
+				st.Verified = draftStepUnmeasured
 				continue
 			}
 		}
@@ -799,6 +879,7 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 		if len(cands) == 0 {
 			return "没有活跃的候选可供复测", true
 		}
+		measured := false
 		for _, previous := range evidence[i].Nodes {
 			n, err := s.Store.Ent.Node.Get(ctx, previous.NodeID)
 			if err != nil || n.EdgePoolID == nil || *n.EdgePoolID != poolID {
@@ -850,6 +931,7 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 				if after.Status != "passed" {
 					return "节点 #" + itoa(n.ID) + " 仍有候选实测未通过", true
 				}
+				measured = true
 				peerMedian := previous.PeerMedianLatency
 				if peerMedian == nil {
 					peerMedian = s.edgePeerMedianLatency(ctx, n, pool, base.EntryID, cand.Code)
@@ -869,6 +951,11 @@ func (s *Server) retestEdgeDraft(ctx context.Context, d *Draft) (string, bool) {
 			if err != nil || !slices.Equal(ids, guard.nodeIDs) {
 				return "入口池关联节点在复测期间已变化", true
 			}
+		}
+		if measured {
+			st.Verified = draftStepMeasured
+		} else {
+			st.Verified = draftStepUnmeasured
 		}
 	}
 	return "", false
@@ -905,7 +992,8 @@ func aiRouteFindingKey(f aiRouteFindingSnapshot) string {
 
 func aiRouteBeforeResolved(text string) (bool, string) {
 	var snap aiRouteOpsSnapshot
-	if err := json.Unmarshal([]byte(text), &snap); err != nil {
+	if err := json.Unmarshal([]byte(text), &snap); err != nil { // json-err-tolerated: unparseable snapshot treated as unresolved (false) so action is not falsely skipped
+		slog.Warn("decode ai route before snapshot failed", "err", sanitizeReasonError(err))
 		return false, ""
 	}
 	if snap.FindingsCount == 0 {
@@ -954,7 +1042,9 @@ func (s *Server) currentAIRouteOpsText(ctx context.Context, d *Draft) (string, e
 		return "", err
 	}
 	var gateState map[string]any
-	_ = json.Unmarshal([]byte(gateText), &gateState)
+	if err := json.Unmarshal([]byte(gateText), &gateState); err != nil {
+		return "", fmt.Errorf("解码 VPS 运维基线失败：%w", err)
+	}
 	findings, err := s.fetchAIRouteFindings(ctx)
 	if err != nil {
 		return "", err
@@ -974,7 +1064,14 @@ func (s *Server) currentAIRouteOpsText(ctx context.Context, d *Draft) (string, e
 
 func (s *Server) retestAIRouteDraft(ctx context.Context, d *Draft) (string, bool) {
 	var snap aiRouteOpsSnapshot
-	hasSnap := d.OpsBefore != "" && json.Unmarshal([]byte(d.OpsBefore), &snap) == nil
+	hasSnap := false
+	if d.OpsBefore != "" {
+		if err := json.Unmarshal([]byte(d.OpsBefore), &snap); err != nil { // json-err-tolerated: fall back to ops record lookup when snapshot cannot decode
+			slog.WarnContext(ctx, "decode ai route ops snapshot failed", "draft", d.ID, "err", sanitizeReasonError(err))
+		} else {
+			hasSnap = true
+		}
+	}
 	origin := snap.Origin
 	gid := snap.GateID
 	if origin == "" || gid == 0 {
@@ -1014,6 +1111,9 @@ func (s *Server) retestAIRouteDraft(ctx context.Context, d *Draft) (string, bool
 		if (f.Kind == aiFindingMultiHop || f.Kind == aiFindingSplitExit) && (!hasSnap || !beforeSet[aiRouteFindingKey(fs)]) {
 			return fmt.Sprintf("执行后出现新的 %s（VPS #%d）", f.Kind, f.GateID), true
 		}
+	}
+	for i := range d.Steps {
+		d.Steps[i].Verified = draftStepMeasured
 	}
 	return "", false
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocation } from "react-router-dom";
 import { reopenDrafts, useDrafts } from "./draft-confirm";
+import { unreadableDraftsText } from "../lib/drafts";
 import { useQueryClient } from "@tanstack/react-query";
 import { liveRefetch, useQuery } from "../lib/query";
 import { ActionGroup, Badge, Button, CodeBlock, Collapsible, Dialog, DialogContent, DialogDescription, DialogTitle, DotPulse, DshFrame, Field, Form, Input, Notice, ScrollArea, SkeletonList, StatusLamp, SwitchField, useConfirm, useMotionTier, type DshGeometry } from "@weir/ui";
@@ -159,7 +160,7 @@ function DshHintObjectContext({ nodeId, nodeName }: { nodeId: number; nodeName?:
 }
 
 const INTERACTIVE_SELECTOR =
-  'button, a[href], input, select, textarea, [data-slot="input-group"], [data-slot="search-input"], [role="button"], [role="tab"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"]';
+  'button, a[href], input, select, textarea, label:has(input, [role="checkbox"], [role="radio"], [role="switch"]), [data-slot="input-group"], [data-slot="search-input"], [role="button"], [role="tab"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"]';
 
 // 检测到默认右下角位置下方存在可交互控件时，仅上移悬浮按钮避让，避免遮挡「全部清空」、搜索框等可点击元素。
 function useFabDodge(fabRef: RefObject<HTMLButtonElement | null>, active: boolean) {
@@ -282,8 +283,9 @@ export function DshWindow() {
   const currentGen = dsh.data?.generation;
   const desiredGen = dsh.data?.desired_generation;
   const draftsQuery = useDrafts();
-  const draftCount = draftsQuery.data?.length ?? null;
-  const pendingDrafts = draftsQuery.data?.length ?? 0;
+  const draftCount = draftsQuery.data?.drafts.length ?? null;
+  const pendingDrafts = draftsQuery.data?.drafts.length ?? 0;
+  const unreadableHint = unreadableDraftsText(draftsQuery.data?.unreadableCount ?? 0);
   const ticketing = useRef(false);
   const boundGenerationRef = useRef<number | null>(null);
   const softCloseTimerRef = useRef<number | null>(null);
@@ -489,12 +491,18 @@ export function DshWindow() {
       ? "dsh 正在切换到新配置实例，稍后将自动重连…"
       : "";
 
+  const fabLabel = (ready ? "打开 dsh" : "dsh：还没配置好，点开查看还差哪几步") + (unreadableHint ? `（${unreadableHint}）` : "");
+  const fabTitle = ready
+    ? [mounted && src ? "恢复上次 dsh 对话（30 分钟内保留）" : "", unreadableHint].filter(Boolean).join(" · ") || undefined
+    : ["dsh 还没配置好：" + maskSensitiveText(notReady(dsh.data), masked), unreadableHint].filter(Boolean).join(" · ");
+  const capsuleLabel = unreadableHint ? `dsh · 已缩小 · ${draftCount == null ? "未知" : `${draftCount} 份草稿`}（${unreadableHint}）` : undefined;
+  const draftBtnText = pendingDrafts > 0 ? `${pendingDrafts} 份待确认${unreadableHint ? `（${unreadableHint}）` : ""}` : unreadableHint;
   useFabDodge(fabRef, mode === "closed");
 
   return (
     <>
       {mode === "closed" && (
-        <Button ref={fabRef} className="dsh-fab" size="icon-lg" aria-label={ready ? "打开 dsh" : "dsh：还没配置好，点开查看还差哪几步"} title={ready ? (mounted && src ? "恢复上次 dsh 对话（30 分钟内保留）" : undefined) : "dsh 还没配置好：" + maskSensitiveText(notReady(dsh.data), masked)} onClick={() => void show()}>
+        <Button ref={fabRef} className="dsh-fab weir-hit" size="icon-lg" aria-label={fabLabel} title={fabTitle} onClick={() => void show()}>
           <Bot />
           {!ready && dsh.data && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--weir-warn)]" aria-hidden />}
           {ready && pendingDrafts > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[var(--weir-badge)] px-1 text-center text-fine font-semibold text-[var(--weir-badge-ink)]">{pendingDrafts}</span>}
@@ -503,31 +511,18 @@ export function DshWindow() {
       {drawerId() && <DshContextReporter open={mode !== "closed"} />}
       {mode === "open" && hint?.nodeId && <DshHintObjectContext nodeId={hint.nodeId} nodeName={hint.nodeName} />}
       {mounted && (
-        <DshFrame
-          className="dsh-shell-frame"
-          title="dsh"
-          ariaLabel="dsh"
-          pageLabel={pageLabel}
-          notice="密码、UUID、令牌不要贴进对话，到 Weir 的确认窗里填。"
-          draftCount={draftCount}
-          ready
-          open={mode !== "closed"}
-          collapsed={mode === "min"}
-          onCollapsedChange={(next) => setMode(next ? "min" : "open")}
-          onClose={close}
-          geometry={geometry}
-          onGeometryChange={scheduleSaveGeometry}
-          minWidth={DSH_MIN_WIDTH}
-          minHeight={DSH_MIN_HEIGHT}
+        <DshFrame className="dsh-shell-frame" title="dsh" ariaLabel="dsh" pageLabel={pageLabel}
+          notice="密码、UUID、令牌不要贴进对话，到 Weir 的确认窗里填。" draftCount={draftCount} capsuleLabel={capsuleLabel}
+          ready open={mode !== "closed"} collapsed={mode === "min"} onCollapsedChange={(next) => setMode(next ? "min" : "open")}
+          onClose={close} geometry={geometry} onGeometryChange={scheduleSaveGeometry} minWidth={DSH_MIN_WIDTH} minHeight={DSH_MIN_HEIGHT}
           headerActions={
             <>
-              {pendingDrafts > 0 && <Button size="xs" className="whitespace-nowrap" onClick={reopenDrafts}>{pendingDrafts} 份待确认</Button>}
-              {ready && (
-                <Button size="xs" variant="ghost" className="whitespace-nowrap" aria-label="开启新对话并重置根会话" title="新对话：重新连接并重置根会话" onClick={startNewConversation}>
-                  <Plus />
-                  新对话
+              {(pendingDrafts > 0 || unreadableHint) && (
+                <Button size="xs" variant={pendingDrafts > 0 ? "default" : "outline"} className="whitespace-nowrap" onClick={reopenDrafts}>
+                  {draftBtnText}
                 </Button>
               )}
+              {ready && <Button size="xs" variant="ghost" className="whitespace-nowrap" aria-label="开启新对话并重置根会话" title="新对话：重新连接并重置根会话" onClick={startNewConversation}><Plus />新对话</Button>}
               <Button size="icon-xs" variant="ghost" aria-label="怎么填 DeepSeek Key" aria-expanded={help} title="怎么填 DeepSeek Key" onClick={() => setHelp((v) => !v)}><CircleHelp /></Button>
             </>
           }

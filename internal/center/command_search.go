@@ -184,7 +184,7 @@ func (s *Server) adminCommandSearch(c *gin.Context, tokens []string, limit int) 
 		if st.Status == "stale" || g.LastSeenAt == nil {
 			kw = append(kw, "离线", "offline")
 		}
-		if st.Status == "failed" || st.Status == "revoked" || st.Status == "stale" || (g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision) {
+		if st.Status == "failed" || st.Status == string(gate.StatusRevoked) || st.Status == "stale" || (g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision) {
 			kw = append(kw, "异常")
 		}
 		switch expStatus {

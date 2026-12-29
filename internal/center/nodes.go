@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -63,27 +64,7 @@ func userCanAccessNode(u *ent.User, n *ent.Node) bool {
 }
 
 func (s *Server) nodeRoutes(admin *gin.RouterGroup) {
-	admin.GET("/presets", func(c *gin.Context) {
-		ctx := c.Request.Context()
-		if id, err := strconv.Atoi(c.Query("gate_id")); err == nil && id > 0 {
-			g, err := s.Store.Ent.Gate.Get(ctx, id)
-			if err != nil {
-				failure(c, 404, "gate_not_found")
-				return
-			}
-			evalGate := g
-			if evalGate.PublicHost == "" {
-				if candidate := strings.TrimSpace(c.Query("public_host")); candidate != "" {
-					copyGate := *g
-					copyGate.PublicHost = candidate
-					evalGate = &copyGate
-				}
-			}
-			c.JSON(200, gin.H{"items": s.presetsForGate(ctx, evalGate)})
-			return
-		}
-		c.JSON(200, gin.H{"items": s.presets(ctx)})
-	})
+	admin.GET("/presets", s.listPresetsHandler)
 	admin.GET("/nodes", s.listNodes)
 	admin.POST("/nodes", s.asJob("新建节点", "已取消，节点没有建出来", s.createNode))
 	admin.GET("/nodes/:id", s.getNode)
@@ -106,17 +87,24 @@ type ExitSpec struct {
 	Password string `json:"password"`
 	Link     string `json:"link,omitempty"` // link：一条节点链接（不接受订阅地址）
 	NodeID   int    `json:"node_id"`
-	// source：管理员用 source_id（任意订阅源），用户自建用 profile_id（分配给他的订阅组）；mode node / filter，match 名称或正则。
+	// source：管理员用 source_id（任意订阅源），mode node / filter，match 名称或正则；
+	// 用户自建用 ref（授权给他的单个机场节点 source:<id> / manual:<id>），mode 只能为空或 node。
 	SourceID           int      `json:"source_id,omitempty"`
-	ProfileID          int      `json:"profile_id,omitempty"`
+	Ref                string   `json:"ref,omitempty"`
 	Mode               string   `json:"mode,omitempty"`
 	Match              string   `json:"match,omitempty"`
 	Identity           string   `json:"identity,omitempty"`
 	InsecureIdentities []string `json:"insecure_identities,omitempty"`
+	// legacyProfile 来自已存记录里的旧 profile_id（订阅组来源已删除）；不接受也不输出。
+	legacyProfile bool
 }
 
 func (c ExitSpec) source() sourceSpec {
-	return sourceSpec{SourceID: c.SourceID, ProfileID: c.ProfileID, Mode: c.Mode, Match: strings.TrimSpace(c.Match), Identity: c.Identity, InsecureIdentities: c.InsecureIdentities}
+	mode := c.Mode
+	if c.Ref != "" && mode == "" {
+		mode = "node"
+	}
+	return sourceSpec{SourceID: c.SourceID, Ref: strings.TrimSpace(c.Ref), Mode: mode, Match: strings.TrimSpace(c.Match), Identity: c.Identity, InsecureIdentities: c.InsecureIdentities, legacyProfile: c.legacyProfile}
 }
 
 // chainCtx 是校验链式代理出口时的上下文：入口节点用的内核（判断能否自动切换）、
@@ -133,7 +121,7 @@ var errGateOffline = errors.New("gate_offline")
 
 // gateProbe 让 Gate 执行一次探测动作并等待结果；Gate 离线时立即失败。
 func (s *Server) gateProbe(ctx context.Context, g *ent.Gate, kind string, payload map[string]any, timeout time.Duration) (map[string]any, error) {
-	if g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
+	if g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > gateOnlineTTL {
 		return nil, errGateOffline
 	}
 	var a *ent.GateAction
@@ -272,6 +260,8 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 	if rateErr != nil {
 		r.server.tasks.note("node-rates", rateErr)
 		view["rate_error"] = "下载速度读取失败"
+	} else {
+		r.server.tasks.note("node-rates", nil)
 	}
 	if test != nil && hasDirect {
 		view["test"] = test
@@ -353,7 +343,12 @@ func (r nodeViewReader) preset(id string) (Preset, bool) {
 		v, ok := r.snapshot.presets[id]
 		return v, ok
 	}
-	return r.server.presetByID(r.ctx, id)
+	p, ok, err := r.server.findPresetByID(r.ctx, id)
+	if err != nil {
+		slog.WarnContext(r.ctx, "read preset failed", "preset", id, "err", sanitizeReasonError(err))
+		return Preset{}, false
+	}
+	return p, ok
 }
 
 func (r nodeViewReader) locate(host string) geoPlace {
@@ -392,38 +387,55 @@ func (r nodeViewReader) probeFingerprint(n *ent.Node, g *ent.Gate) (string, erro
 }
 
 func (r nodeViewReader) sourceProbeConfig(e *ent.Exit) (string, error) {
-	sp := specOf(e.Source)
+	sp, err := specOf(e.Source)
+	if err != nil {
+		return "", err
+	}
 	if r.snapshot == nil {
-		profileIDs, sourceIDs := probeSourceIDs(sp)
-		profiles, err := r.server.readProbeProfiles(r.ctx, profileIDs, sourceIDs)
+		sources, err := r.server.readProbeSources(r.ctx, []sourceSpec{sp})
 		if err != nil {
 			return "", err
 		}
-		return profiles.sourceConfig(r.ctx, sp)
+		return sources.sourceConfig(sp)
 	}
-	key := [2]int{sp.SourceID, sp.ProfileID}
+	key := probeSourceKey(sp)
 	if v, ok := r.snapshot.sourceConfigs[key]; ok {
 		return v.value, v.err
 	}
-	value, err := r.snapshot.profiles.sourceConfig(r.ctx, sp)
+	value, err := r.snapshot.sources.sourceConfig(sp)
 	r.snapshot.sourceConfigs[key] = nodeFingerprint{value, err}
 	return value, err
 }
 
-func probeSourceIDs(sp sourceSpec) (profileIDs, sourceIDs []int) {
-	if sp.ProfileID > 0 {
-		return []int{sp.ProfileID}, nil
+// probeSourceKey 区分订阅源出口、机场节点出口与旧订阅组记录，作快照里指纹的缓存键。
+func probeSourceKey(sp sourceSpec) string {
+	switch {
+	case sp.legacyProfile:
+		return "legacy-profile"
+	case sp.Ref != "":
+		return "ref:" + sp.Ref
+	default:
+		return "source-id:" + itoa(sp.SourceID)
 	}
-	return nil, []int{sp.SourceID}
 }
 
 func (r nodeViewReader) loadReach(id int, n *ent.Node, g *ent.Gate) (reachResult, bool) {
-	raw, ok := r.readKV(reachKey(id))
-	var result reachResult
-	if !ok || json.Unmarshal([]byte(raw), &result) != nil || result.Binding == "" {
+	raw, ok, err := r.readKV(reachKey(id))
+	if err != nil {
+		slog.ErrorContext(r.ctx, "loadReach kv read failed", "node_id", id, "err", sanitizeReasonError(err))
 		return reachResult{}, false
 	}
-	var err error
+	if !ok {
+		return reachResult{}, false
+	}
+	var result reachResult
+	if err = json.Unmarshal([]byte(raw), &result); err != nil { // json-err-tolerated: treat corrupt cached reach probe as cache miss
+		slog.ErrorContext(r.ctx, "loadReach decode failed", "node_id", id, "err", sanitizeReasonError(err))
+		return reachResult{}, false
+	}
+	if result.Binding == "" {
+		return reachResult{}, false
+	}
 	if n == nil {
 		n, err = r.node(id)
 		if err != nil {
@@ -443,26 +455,28 @@ func (r nodeViewReader) loadReach(id int, n *ent.Node, g *ent.Gate) (reachResult
 	return result, true
 }
 
-func (r nodeViewReader) readKV(key string) (string, bool) {
+func (r nodeViewReader) readKV(key string) (string, bool, error) {
 	if r.snapshot != nil {
 		v, ok := r.snapshot.kv[key]
-		return v, ok
+		return v, ok, nil
 	}
-	v, ok, _ := r.server.Store.KV.Get(r.ctx, key)
-	return v, ok
+	return r.server.Store.KV.Get(r.ctx, key)
 }
 
-func (r nodeViewReader) locatedProbe(exitID int, location string, gateID int) (exitProbe, bool) {
+func (r nodeViewReader) locatedProbe(exitID int, location string, gateID int) (exitProbe, bool, error) {
 	owner := exitProbeLocationOwner(exitOwner(exitID), location, gateID)
-	if r.snapshot == nil {
-		return r.server.loadExitProbe(r.ctx, owner)
+	raw, ok, err := r.readKV(exitProbeKey(owner))
+	if err != nil {
+		return exitProbe{}, false, err
+	}
+	if !ok {
+		return exitProbe{}, false, nil
 	}
 	var p exitProbe
-	raw, ok := r.readKV(exitProbeKey(owner))
-	if !ok || json.Unmarshal([]byte(raw), &p) != nil {
-		return exitProbe{}, false
+	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		return exitProbe{}, false, fmt.Errorf("解析出口探测结果失败: %w", err)
 	}
-	return p, true
+	return p, true, nil
 }
 
 func (r nodeViewReader) binding(exitID, gateID int) (*ent.ExitBinding, error) {
@@ -472,29 +486,43 @@ func (r nodeViewReader) binding(exitID, gateID int) (*ent.ExitBinding, error) {
 	return r.server.exitBinding(r.ctx, exitID, gateID)
 }
 
-func (r nodeViewReader) loadGateExit(exitID, gateID int) (storedExit, bool) {
+func (r nodeViewReader) loadGateExit(exitID, gateID int) (storedExit, bool, error) {
 	if r.snapshot == nil {
 		return r.server.loadGateExit(r.ctx, exitID, gateID)
 	}
-	b, _ := r.binding(exitID, gateID)
-	var v storedExit
-	if b == nil || b.Kind != exitbinding.KindSource || json.Unmarshal(b.Resolved, &v) != nil || v.Outbound.Protocol == "" {
-		return storedExit{}, false
+	b, err := r.binding(exitID, gateID)
+	if ent.IsNotFound(err) {
+		return storedExit{}, false, nil
 	}
-	return v, true
+	if err != nil {
+		return storedExit{}, false, err
+	}
+	if b == nil || b.Kind != exitbinding.KindSource {
+		return storedExit{}, false, nil
+	}
+	return decodeStoredExit(b.Resolved)
 }
 
-func (r nodeViewReader) sourceExitView(id int) map[string]any {
+func (r nodeViewReader) sourceExitView(id int) (gin.H, error) {
 	owner := exitOwner(id)
 	if r.snapshot == nil {
 		return r.server.exitView(r.ctx, owner)
 	}
-	raw, ok := r.readKV(sourceExitKey(owner))
-	var v storedExit
-	if !ok || json.Unmarshal([]byte(raw), &v) != nil || v.Outbound.Protocol == "" {
-		return map[string]any{"resolved": nil}
+	raw, ok, err := r.readKV(sourceExitKey(owner))
+	if err != nil {
+		return nil, err
 	}
-	return storedExitView(v)
+	if !ok {
+		return gin.H{"resolved": nil}, nil
+	}
+	v, decoded, err := decodeStoredExit([]byte(raw))
+	if err != nil {
+		return nil, err
+	}
+	if !decoded {
+		return gin.H{"resolved": nil}, nil
+	}
+	return gin.H(storedExitView(v)), nil
 }
 
 func (r nodeViewReader) gateIsActive(gateID int) bool {
@@ -670,7 +698,9 @@ func (r nodeViewReader) exitForNode(e *ent.Exit, gateID int) gin.H {
 		}
 		v = maps.Clone(base)
 	}
-	r.attachMatchingProbe(v, e.ID, gateID)
+	if err := r.attachMatchingProbe(v, e.ID, gateID); err != nil {
+		slog.ErrorContext(r.ctx, "exitForNode attachMatchingProbe failed", "exit_id", e.ID, "gate_id", gateID, "error", err)
+	}
 	return v
 }
 
@@ -792,12 +822,12 @@ func (r nodeViewReader) nodeRate(id int) (rateStat, error) {
 	if r.snapshot != nil {
 		return r.snapshot.rates[id], r.snapshot.rateErr
 	}
-	rows, err := r.server.nodeRates(r.ctx, []int{id})
+	rows, err := r.server.nodeRatesAt(r.ctx, []int{id}, time.Now())
 	return rows[id], err
 }
 
 type nodeViewSnapshot struct {
-	profiles         *probeProfileSnapshot
+	sources          *probeSourceSnapshot
 	nodes            map[int]*ent.Node
 	gates            map[int]*ent.Gate
 	exits            map[int]*ent.Exit
@@ -823,7 +853,7 @@ type nodeViewSnapshot struct {
 	exitBaseCache    map[int]gin.H
 	exitPlaces       map[int]geoPlace
 	geoCache         map[string]geoPlace
-	sourceConfigs    map[[2]int]nodeFingerprint
+	sourceConfigs    map[string]nodeFingerprint
 }
 
 type nodeUoTCapability struct {
@@ -900,7 +930,7 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 		refNodes: map[int][]*ent.Node{}, refChains: map[int][]*ent.Chain{}, refRoutes: map[int][]*ent.Route{},
 		relayExitsByNode: map[int][]*ent.Exit{},
 		routesByGate:     map[int][]*ent.Route{}, uot: map[string]*uotEndpoint{}, uotCaps: map[int]nodeUoTCapability{},
-		exitBaseCache: map[int]gin.H{}, exitPlaces: map[int]geoPlace{}, geoCache: map[string]geoPlace{}, sourceConfigs: map[[2]int]nodeFingerprint{},
+		exitBaseCache: map[int]gin.H{}, exitPlaces: map[int]geoPlace{}, geoCache: map[string]geoPlace{}, sourceConfigs: map[string]nodeFingerprint{},
 	}
 	var nodeIDs, rootExitIDs, relayGateIDs []int
 	for _, n := range items {
@@ -958,13 +988,20 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 		capGateIDs, err = gates, e
 		return artifacts, e
 	}
-	profileIDs, sourceIDs := d.sourceExitIDs()
-	d.profiles, err = s.readProbeProfiles(ctx, profileIDs, sourceIDs)
+	specs, err := d.sourceExitSpecs()
+	if err != nil {
+		return nil, fmt.Errorf("出口订阅源规格: %w", err)
+	}
+	d.sources, err = s.readProbeSources(ctx, specs)
 	if err != nil {
 		return nil, fmt.Errorf("出口订阅源: %w", err)
 	}
 	if d.needsPresets(items) {
-		d.presets = s.presetMap(ctx, readResources)
+		var pErr error
+		d.presets, pErr = s.presetMap(ctx, readResources)
+		if err == nil && pErr != nil {
+			return nil, fmt.Errorf("节点方案: %w", pErr)
+		}
 	} else {
 		_, err = readResources(nil)
 	}
@@ -996,7 +1033,7 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 	if err != nil {
 		return nil, fmt.Errorf("优选候选摘要: %w", err)
 	}
-	d.rates, d.rateErr = s.nodeRates(ctx, nodeIDs)
+	d.rates, d.rateErr = s.nodeRatesAt(ctx, nodeIDs, time.Now())
 	if len(items) > 0 {
 		d.coverageUsers, err = db.User.Query().Where(user.EnabledEQ(true)).All(ctx)
 		if err != nil {
@@ -1255,17 +1292,20 @@ func (d *nodeViewSnapshot) nodeNeedsPreset(n *ent.Node) bool {
 	return n.Preset != "" && (e == nil || e.Kind == entexit.KindFreedom)
 }
 
-func (d *nodeViewSnapshot) sourceExitIDs() (profileIDs, sourceIDs []int) {
+func (d *nodeViewSnapshot) sourceExitSpecs() ([]sourceSpec, error) {
+	var specs []sourceSpec
 	for _, n := range d.nodes {
 		e := d.exits[n.ExitID]
 		if e == nil || e.Kind != entexit.KindSource || hasAppliedSource(d.bindings[[2]int{e.ID, n.GateID}]) {
 			continue
 		}
-		profiles, sources := probeSourceIDs(specOf(e.Source))
-		profileIDs = append(profileIDs, profiles...)
-		sourceIDs = append(sourceIDs, sources...)
+		sp, err := specOf(e.Source)
+		if err != nil {
+			return nil, fmt.Errorf("出口 #%d: %w", e.ID, err)
+		}
+		specs = append(specs, sp)
 	}
-	return profileIDs, sourceIDs
+	return specs, nil
 }
 
 func (d *nodeViewSnapshot) observationKeys(items []*ent.Node, rootExitIDs []int) []string {
@@ -1586,7 +1626,10 @@ func (s *Server) checkSettings(ctx context.Context, g *ent.Gate, kernel, protoco
 		}
 	}
 	settings = kernelNodeSettings(settings)
-	b, _ := json.Marshal(settings)
+	b, err := json.Marshal(settings)
+	if err != nil {
+		return fmt.Errorf("invalid settings: %w", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var probe model.Inbound
@@ -1848,7 +1891,11 @@ func (s *Server) createNodeNow(c *gin.Context) {
 		c.JSON(200, view)
 		return
 	}
-	p, ok := s.presetByID(ctx, req.Preset)
+	p, ok, pErr := s.findPresetByID(ctx, req.Preset)
+	if pErr != nil {
+		failInternal(c, 503, "drivers_unavailable", pErr)
+		return
+	}
 	if !ok {
 		failure(c, 400, "unknown_preset")
 		return
@@ -2151,11 +2198,7 @@ func (s *Server) createNodeNow(c *gin.Context) {
 				if txErr != nil {
 					return txErr
 				}
-				if u.AllNodes || contains(u.NodeIds, n.ID) {
-					return nil
-				}
-				next := append(append([]int(nil), u.NodeIds...), n.ID)
-				if txErr = tx.User.UpdateOneID(u.ID).SetNodeIds(next).Exec(lockCtx); txErr != nil {
+				if _, txErr = addUserNodeGrantTx(lockCtx, tx, u, n.ID); txErr != nil {
 					return txErr
 				}
 				return tx.Commit()
@@ -2756,12 +2799,9 @@ func (s *Server) purgeNodeFromOrdinaryUsers(ctx context.Context, nodeID int) err
 			if u.Role == user.RoleAdmin {
 				return nil
 			}
-			changed := false
-			if slices.Contains(u.NodeIds, nodeID) {
-				if txErr = tx.User.UpdateOneID(u.ID).SetNodeIds(withoutIDs(u.NodeIds, remove)).Exec(lockCtx); txErr != nil {
-					return txErr
-				}
-				changed = true
+			changed, txErr := removeUserNodeGrantTx(lockCtx, tx, u, nodeID)
+			if txErr != nil {
+				return txErr
 			}
 			links, lErr := tx.Link.Query().Where(link.UserIDEQ(u.ID)).All(lockCtx)
 			if lErr != nil {

@@ -144,7 +144,7 @@ func TestDeleteUserCleansOwnedExitsStatsAndPrunesGroups(t *testing.T) {
 	ch := s.Store.Ent.Chain.Create().SetUserID(uid).SetEntryNodeID(n.ID).SetExitID(ownedExit.ID).SetName("u-chain").SaveX(ctx)
 
 	// 在另一个用户的客户端分组里引用该链式代理（验证 pruneGroupMembers 被调用）。
-	other := s.Store.Ent.User.Create().SetEmail("other-grp@example.test").SetPasswordHash("x").SetProxyPolicy(policyMap(contracts.ProxyPolicy{
+	other := s.Store.Ent.User.Create().SetEmail("other-grp@example.test").SetPasswordHash("x").SetProxyPolicy(mustPolicyMap(t, contracts.ProxyPolicy{
 		Revision: 1,
 		Groups:   []contracts.ProxyGroup{{ID: 1, Name: "G1", Members: []string{"chain:" + itoa(ch.ID)}}},
 	})).SaveX(ctx)
@@ -197,7 +197,7 @@ func TestDeleteUserCleansOwnedExitsStatsAndPrunesGroups(t *testing.T) {
 	}
 	// 确认另一用户的客户端分组中已移除被删链式代理引用。
 	otherAfter := s.Store.Ent.User.GetX(ctx, other.ID)
-	if pol := loadPolicy(otherAfter); len(pol.Groups) != 0 {
+	if pol := mustLoadPolicy(t, otherAfter); len(pol.Groups) != 0 {
 		t.Fatalf("other user proxy_policy groups not pruned: %+v", pol.Groups)
 	}
 }

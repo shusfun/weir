@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -29,7 +30,10 @@ func (s *Store) GateObservation(ctx context.Context, id int) (*GateObservation, 
 
 func decodeGateObservation(raw string) (*GateObservation, error) {
 	var out GateObservation
-	if json.Unmarshal([]byte(raw), &out) != nil || out.SeenAt.IsZero() || out.SeenAt.After(time.Now().Add(time.Minute)) {
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("invalid gate observation: %w", err)
+	}
+	if out.SeenAt.IsZero() || out.SeenAt.After(time.Now().Add(time.Minute)) {
 		return nil, errors.New("invalid gate observation")
 	}
 	return &out, nil

@@ -34,10 +34,20 @@ import { api, clause, type ApiOptions } from "../api";
 import { nodeStatus, type Gate, type NodeItem } from "../lib/core";
 import { ObjectLink } from "./object-link";
 import { useFormAction } from "../lib/action";
-import { DiffView, type DiffLine } from "./diff";
+import { DiffView } from "./diff";
 import { field, useConsoleContext } from "../lib/console-context";
 import { useLive } from "../lib/live";
 import { WaitText } from "./wait";
+import {
+  AI_DRAFTS_QUERY_KEY,
+  unreadableDraftsText,
+  useDrafts,
+  type Draft,
+  type DraftOrigin,
+  type DraftStep as Step,
+  type DraftStepField as StepField,
+  type DraftsQueryResult,
+} from "../lib/drafts";
 import {
   canViewDraftConversation,
   mergeSnoozedDraftIds,
@@ -45,58 +55,22 @@ import {
   pickAutoOpenDraft,
   pruneSnoozedDraftIds,
   resolveDraftImpactCards,
-  type DraftImpactData,
 } from "../features/observability/observe-helpers";
 
-interface StepField {
-  key: string;
-  label: string;
-  kind: string;
-  unit?: string;
-  ref?: string;
-  options?: [string, string][];
-  hint?: string;
-  secret?: boolean;
-  required?: boolean;
-  value: unknown;
-  display: string;
-  before?: string;
-  changed?: boolean;
-}
-interface Step {
-  action: string;
-  title: string;
-  risk: "normal" | "danger";
-  fields: StepField[];
-  result?: { latency_ms?: number; stage?: string };
-  preview?: string[];
-  edited?: string[];
-  diff?: DiffLine[];
-}
-export type DraftOrigin = "admin_chat" | "console" | "security_event" | "ops_analysis" | "laya_remediation";
-
-export interface Draft {
-  id: string;
-  kind: "actions";
-  origin: DraftOrigin;
-  explain: string;
-  created_at: string;
-  steps: Step[] | null;
-  danger?: boolean;
-  // Laya 置信度（0–1）；自动起草时由中心写入，没有时为空，页面写未知
-  confidence?: number;
-  gate_id?: number;
-  trace_id?: string;
-  ops_status?: string;
-  drawer?: string;
-  impact?: DraftImpactData | null;
-}
+export {
+  AI_DRAFTS_QUERY_KEY,
+  useDrafts,
+  type Draft,
+  type DraftOrigin,
+  type DraftsQueryResult,
+};
 
 export function resolveDraftOrigin(d?: DraftOrigin | Pick<Draft, "origin"> | null): DraftOrigin {
   if (typeof d === "string") return d;
   return d?.origin ?? "admin_chat";
 }
 
+// 后台起草来源（含 ops_analysis、auto_optimize）不打断表单自动弹出。
 export function isInteractiveDraftOrigin(origin: DraftOrigin): boolean {
   return origin === "admin_chat" || origin === "console";
 }
@@ -113,6 +87,8 @@ export function draftOriginLabel(d?: DraftOrigin | Pick<Draft, "origin"> | null)
       return "后台分析";
     case "laya_remediation":
       return "Laya 自愈";
+    case "auto_optimize":
+      return "自动优化";
   }
 }
 
@@ -261,15 +237,15 @@ function StepCard({
   );
 }
 
-// 待确认的草稿：事件流连着时 dsh 一提交就收到提醒，不轮询；断开时只在页面可见时每 4 秒查一次。
-export function useDrafts() {
-  const refetchInterval = useLiveRefetch(4000);
-  return useQuery({
-    queryKey: ["ai-drafts"],
-    queryFn: async () => (await api("/admin/ai/drafts")).drafts as Draft[],
-    refetchInterval,
-    refetchIntervalInBackground: false,
-  });
+// DraftsUnreadableNotice：列表中有部分草稿读取失败时提示管理员，避免把缺失当成「没有草稿」。
+export function DraftsUnreadableNotice({ count, className }: { count: number; className?: string }) {
+  const text = unreadableDraftsText(count);
+  if (!text) return null;
+  return (
+    <Notice tone="warn" className={className}>
+      {text}
+    </Notice>
+  );
 }
 
 // 点「稍后」收起的草稿或后台分析草稿由铃铛、洞察横幅与 dsh 窗口打开。
@@ -282,8 +258,9 @@ export function reopenDrafts(draftId?: string | unknown) {
 // DraftsPending：铃铛里的待确认草稿列表；后台分析/事件草稿非侵入地挂在这里等待人工查看。
 export function DraftsPending({ onOpen }: { onOpen: () => void }) {
   const q = useDrafts();
-  const list = q.data ?? [];
-  if (list.length === 0) return null;
+  const list = q.data?.drafts ?? [];
+  const unreadableCount = q.data?.unreadableCount ?? 0;
+  if (list.length === 0 && unreadableCount === 0) return null;
   const interactiveCount = list.filter((d) => isInteractiveDraftOrigin(resolveDraftOrigin(d))).length;
   const backgroundCount = list.length - interactiveCount;
   const sourceSummary = [
@@ -294,49 +271,54 @@ export function DraftsPending({ onOpen }: { onOpen: () => void }) {
     .join(" · ");
   return (
     <div className="stack border-b border-[var(--weir-line)] px-3 py-2">
-      <div className="flex items-start gap-2">
-        <Badge variant="soft" tone="warn">
-          待确认
-        </Badge>
-        <strong className="text-body">有 {list.length} 份 AI 草稿等你确认</strong>
-      </div>
-      <small className="text-[var(--weir-ink-3)]">
-        {sourceSummary} · {minutesLeft(list[0])}
-      </small>
-      <ul className="m-0 list-none space-y-1.5 p-0">
-        {list.slice(0, 3).map((d) => (
-          <li key={d.id} className="flex items-center justify-between gap-2 text-meta">
-            <span className="min-w-0 flex-1 truncate text-[var(--weir-ink-2)]">
-              <Badge variant="soft" tone="neutral" className="mr-1.5">
-                {draftOriginLabel(d)}
-              </Badge>
-              {d.steps?.[0]?.title || d.explain || "确认草稿"}
-            </span>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                reopenDrafts(d.id);
-                onOpen();
-              }}
-            >
-              查看
-            </Button>
-          </li>
-        ))}
-      </ul>
-      {list.length > 3 && (
-        <div>
-          <Button
-            size="xs"
-            onClick={() => {
-              reopenDrafts();
-              onOpen();
-            }}
-          >
-            查看全部 {list.length} 份
-          </Button>
-        </div>
+      <DraftsUnreadableNotice count={unreadableCount} />
+      {list.length > 0 && (
+        <>
+          <div className="flex items-start gap-2">
+            <Badge variant="soft" tone="warn">
+              待确认
+            </Badge>
+            <strong className="text-body">有 {list.length} 份 AI 草稿等你确认</strong>
+          </div>
+          <small className="text-[var(--weir-ink-3)]">
+            {sourceSummary} · {minutesLeft(list[0])}
+          </small>
+          <ul className="m-0 list-none space-y-1.5 p-0">
+            {list.slice(0, 3).map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2 text-meta">
+                <span className="min-w-0 flex-1 truncate text-[var(--weir-ink-2)]">
+                  <Badge variant="soft" tone="neutral" className="mr-1.5">
+                    {draftOriginLabel(d)}
+                  </Badge>
+                  {d.steps?.[0]?.title || d.explain || "确认草稿"}
+                </span>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    reopenDrafts(d.id);
+                    onOpen();
+                  }}
+                >
+                  查看
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {list.length > 3 && (
+            <div>
+              <Button
+                size="xs"
+                onClick={() => {
+                  reopenDrafts();
+                  onOpen();
+                }}
+              >
+                查看全部 {list.length} 份
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -518,8 +500,8 @@ export function DraftConfirm() {
   }, []);
 
   useEffect(() => {
-    if (!Array.isArray(q.data)) return;
-    const activeIds = q.data.map((d) => d.id);
+    if (!q.data) return;
+    const activeIds = q.data.drafts.map((d) => d.id);
     setSnoozed((prev) => {
       const next = pruneSnoozedDraftIds(prev, activeIds);
       if (next.length !== prev.length) {
@@ -533,7 +515,7 @@ export function DraftConfirm() {
   useEffect(() => {
     // 列表推送可以重排，已经打开的确认对象必须保持到管理员处理完毕。
     if (selected) return;
-    const list = q.data ?? [];
+    const list = q.data?.drafts ?? [];
     if (manualOpen.active) {
       const next =
         (manualOpen.targetId ? list.find((d) => d.id === manualOpen.targetId) : undefined) ??
@@ -550,14 +532,17 @@ export function DraftConfirm() {
   }, [q.data, snoozed, selected, manualOpen]);
 
   if (!selected) return null;
+  const list = q.data?.drafts ?? [];
+  const unreadableCount = q.data?.unreadableCount ?? 0;
   return (
     <DraftDecision
       key={selected.id}
       draft={selected}
-      pending={(q.data ?? []).length}
+      pending={list.length}
+      unreadableCount={unreadableCount}
       close={(snoozeQueue) => {
         if (snoozeQueue) {
-          const allIds = (q.data ?? []).map((d) => d.id);
+          const allIds = list.map((d) => d.id);
           const next = mergeSnoozedDraftIds(snoozed, [selected.id, ...allIds]);
           writeSnoozedDraftIds(next);
           setSnoozed(next);
@@ -593,7 +578,17 @@ export async function decideDraft(
   return result;
 }
 
-function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: number; close: (snoozeQueue: boolean) => void }) {
+function DraftDecision({
+  draft: d,
+  pending,
+  unreadableCount,
+  close,
+}: {
+  draft: Draft;
+  pending: number;
+  unreadableCount: number;
+  close: (snoozeQueue: boolean) => void;
+}) {
   const toast = useToast();
   const client = useQueryClient();
   const [edits, setEdits] = useState<Edits>({});
@@ -658,6 +653,11 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
           <Badge variant="soft" tone="neutral">
             {draftOriginLabel(d)}
           </Badge>
+          {d.auto_run_id && (
+            <Badge variant="soft" tone="info">
+              自优化起草
+            </Badge>
+          )}
           {pending > 1 && (
             <Badge variant="soft" tone="warn">
               还有 <InlineMorph value={pending - 1} /> 份待确认
@@ -672,6 +672,7 @@ function DraftDecision({ draft: d, pending, close }: { draft: Draft; pending: nu
         </DialogDescription>
         {/* 弹窗正文自己会滚动，这里不另设内层滚动区 */}
         <div className="stack">
+          <DraftsUnreadableNotice count={unreadableCount} />
           {showLayaStages ? (
             <>
               <FlowBoard

@@ -174,7 +174,7 @@ test("observe-helpers: buildObserveTodos 证书待办遵循后端 expiring 字�
 });
 
 test("proxy-groups: proxyLineBucketKey 兼容普通用户匿名 entry_group 与管理员 gate_id", () => {
-  const src = readConsole("src/components/proxy-groups.tsx");
+  const src = readConsole("src/lib/member-display.ts");
   const proxyLineBucketKey = loadExportedPureFn(src, "proxyLineBucketKey");
 
   // 普通用户无 gate_id，仅带 entry_group 时分成 2 桶

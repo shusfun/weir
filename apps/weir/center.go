@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/center"
 	"github.com/shusfun/weir/internal/gate"
@@ -100,6 +101,8 @@ func runCenter(args []string) int {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(384 << 20)
 	}
+	// 后台任务会构造 gin 上下文：模式必须在创建服务、启动后台任务之前定下。
+	gin.SetMode(gin.ReleaseMode)
 	assets, _ := fs.Sub(embedded, "static")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

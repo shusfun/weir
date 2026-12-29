@@ -247,7 +247,11 @@ func (s *Server) agentUploadProgress(c *gin.Context) {
 		}
 		if current.Received == 0 && progress.Done >= current.Progress.Done {
 			current.Progress = progress
-			if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(current.ID)).SetData(toMap(current)).Exec(ctx); err != nil {
+			curData, encErr := toMap(current)
+			if encErr != nil {
+				return encErr
+			}
+			if err = s.Store.Ent.Resource.Update().Where(resource.KindEQ(relaySessionKind), resource.KeyEQ(current.ID)).SetData(curData).Exec(ctx); err != nil {
 				return err
 			}
 			s.actionDone.notify(session.ActionID)

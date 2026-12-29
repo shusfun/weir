@@ -9,6 +9,7 @@ import (
 
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent"
+	"github.com/shusfun/weir/internal/store/ent/gate"
 )
 
 type pendingNodeProbe struct {
@@ -48,7 +49,10 @@ func (s *Server) queueNodeProbe(ctx context.Context, n *ent.Node, actor int) err
 	if trace.ID == "" {
 		trace = newHTTPTrace("")
 	}
-	b, _ := json.Marshal(pendingNodeProbe{NodeID: n.ID, Actor: actor, Binding: binding, Trace: trace})
+	b, err := json.Marshal(pendingNodeProbe{NodeID: n.ID, Actor: actor, Binding: binding, Trace: trace})
+	if err != nil {
+		return err
+	}
 	s.nodeProbes.Lock()
 	err = s.Store.KV.Set(ctx, pendingNodeProbePrefix+itoa(n.ID), string(b), 0)
 	s.nodeProbes.Unlock()
@@ -63,13 +67,8 @@ func (s *Server) queueNodeProbe(ctx context.Context, n *ent.Node, actor int) err
 }
 
 func (s *Server) clearPendingNodeProbe(ctx context.Context, key, expected string) error {
-	s.nodeProbes.Lock()
-	defer s.nodeProbes.Unlock()
-	raw, exists, err := s.Store.KV.Get(ctx, key)
-	if err != nil || !exists || raw != expected {
-		return err
-	}
-	return s.Store.KV.Del(ctx, key)
+	_, err := s.Store.KV.DelIfValue(ctx, key, expected)
+	return err
 }
 
 // 队列独立于内存任务，重启后由维护任务与配置应用事件恢复。
@@ -102,7 +101,8 @@ func (s *Server) resumePendingNodeProbes(ctx context.Context) {
 			continue
 		}
 		var pending pendingNodeProbe
-		if json.Unmarshal([]byte(raw), &pending) != nil {
+		if err := json.Unmarshal([]byte(raw), &pending); err != nil { // json-err-tolerated: skip corrupt pending probe entry while reconciling others
+			slog.ErrorContext(ctx, "pending node probe decode failed", "key", key, "err", sanitizeReasonError(err))
 			continue
 		}
 		n, err := s.Store.Ent.Node.Get(ctx, pending.NodeID)
@@ -118,7 +118,7 @@ func (s *Server) resumePendingNodeProbes(ctx context.Context) {
 			continue
 		}
 		g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
-		if err != nil || g.Status != "active" || g.AppliedRevision < g.ConfigRevision || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > 90*time.Second {
+		if err != nil || g.Status != gate.StatusActive || g.AppliedRevision < g.ConfigRevision || g.LastSeenAt == nil || time.Since(*g.LastSeenAt) > gateOnlineTTL {
 			continue
 		}
 		binding, err := s.probeFingerprint(ctx, n, g)
@@ -126,7 +126,17 @@ func (s *Server) resumePendingNodeProbes(ctx context.Context) {
 			continue
 		}
 		if binding != pending.Binding {
-			_ = s.clearPendingNodeProbe(ctx, key, raw)
+			// 若该节点仍有正在运行的实测任务，不能删掉旧绑定记录；否则 startNodeTest 会误以为
+			// 该任务仍在跑当前配置而直接复用旧任务，而不是取消并替换为新配置的实测。
+			s.nodeProbes.Lock()
+			running := false
+			if j, ok := s.jobs.Get(s.nodeProbes.jobs[n.ID]); ok && j.Status == jobRunning {
+				running = true
+			}
+			s.nodeProbes.Unlock()
+			if !running {
+				_ = s.clearPendingNodeProbe(ctx, key, raw)
+			}
 			continue
 		}
 		if !pending.Deployed {

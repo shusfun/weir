@@ -31,6 +31,12 @@ const (
 	FieldTraceID = "trace_id"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
+	// FieldExpectedIntervalSec holds the string denoting the expected_interval_sec field in the database.
+	FieldExpectedIntervalSec = "expected_interval_sec"
+	// FieldPath holds the string denoting the path field in the database.
+	FieldPath = "path"
+	// FieldViaGateID holds the string denoting the via_gate_id field in the database.
+	FieldViaGateID = "via_gate_id"
 	// Table holds the table name of the subpull in the database.
 	Table = "sub_pulls"
 )
@@ -47,6 +53,9 @@ var Columns = []string{
 	FieldIP,
 	FieldTraceID,
 	FieldStatus,
+	FieldExpectedIntervalSec,
+	FieldPath,
+	FieldViaGateID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -86,6 +95,12 @@ var (
 	DefaultStatus string
 	// StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	StatusValidator func(string) error
+	// DefaultExpectedIntervalSec holds the default value on creation for the "expected_interval_sec" field.
+	DefaultExpectedIntervalSec int
+	// DefaultPath holds the default value on creation for the "path" field.
+	DefaultPath string
+	// PathValidator is a validator for the "path" field. It is called by the builders before save.
+	PathValidator func(string) error
 )
 
 // OrderOption defines the ordering options for the SubPull queries.
@@ -139,4 +154,19 @@ func ByTraceID(opts ...sql.OrderTermOption) OrderOption {
 // ByStatus orders the results by the status field.
 func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStatus, opts...).ToFunc()
+}
+
+// ByExpectedIntervalSec orders the results by the expected_interval_sec field.
+func ByExpectedIntervalSec(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExpectedIntervalSec, opts...).ToFunc()
+}
+
+// ByPath orders the results by the path field.
+func ByPath(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPath, opts...).ToFunc()
+}
+
+// ByViaGateID orders the results by the via_gate_id field.
+func ByViaGateID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldViaGateID, opts...).ToFunc()
 }

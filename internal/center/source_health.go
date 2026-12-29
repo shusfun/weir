@@ -58,11 +58,15 @@ func (s *Server) loadSourceHealth(ctx context.Context, id int) (*sourceHealth, e
 // saveSourceHealth 覆盖写入一个订阅源的检测结果。
 func (s *Server) saveSourceHealth(ctx context.Context, h sourceHealth) error {
 	key := sourceHealthKey(h.SourceID)
-	n, err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(sourceHealthKind), resource.KeyEQ(key)).SetData(toMap(h)).Save(ctx)
+	hData, encErr := toMap(h)
+	if encErr != nil {
+		return encErr
+	}
+	n, err := s.Store.Ent.Resource.Update().Where(resource.KindEQ(sourceHealthKind), resource.KeyEQ(key)).SetData(hData).Save(ctx)
 	if err != nil || n > 0 {
 		return err
 	}
-	return s.Store.Ent.Resource.Create().SetKind(sourceHealthKind).SetKey(key).SetOwnerID(h.SourceID).SetData(toMap(h)).Exec(ctx)
+	return s.Store.Ent.Resource.Create().SetKind(sourceHealthKind).SetKey(key).SetOwnerID(h.SourceID).SetData(hData).Exec(ctx)
 }
 
 // nodeStatusFor 给出某节点在当前内容版本下的检测状态；版本不符或没有记录都算未检测。

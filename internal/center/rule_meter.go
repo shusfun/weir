@@ -142,7 +142,11 @@ func (s *Server) collectRuleMeter(ctx context.Context, g *ent.Gate, gateNodes []
 				"prev_up", old.Sample.Up, "prev_down", old.Sample.Down,
 				"new_up", item.sample.Up, "new_down", item.sample.Down)
 			next := ruleBaseline{Epoch: rep.Epoch, Revision: rep.Revision, BaselineGen: nextGen, Sample: nextSample}
-			mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: toMap(next)}
+			nextData, encErr := toMap(next)
+			if encErr != nil {
+				return nil, encErr
+			}
+			mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: nextData}
 			if row != nil {
 				mw.existingID = row.ID
 			}
@@ -172,7 +176,11 @@ func (s *Server) collectRuleMeter(ctx context.Context, g *ent.Gate, gateNodes []
 			continue
 		}
 		next := ruleBaseline{Epoch: rep.Epoch, Revision: rep.Revision, BaselineGen: nextGen, Sample: nextSample}
-		mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: toMap(next)}
+		nextData, encErr := toMap(next)
+		if encErr != nil {
+			return nil, encErr
+		}
+		mw := meterResourceWrite{kind: ruleMeterKind, key: item.key, ownerID: g.ID, data: nextData}
 		if row != nil {
 			mw.existingID = row.ID
 		}
@@ -184,7 +192,11 @@ func (s *Server) collectRuleMeter(ctx context.Context, g *ent.Gate, gateNodes []
 		}
 	}
 	for dayKey, d := range dailyState {
-		dw := meterResourceWrite{kind: ruleDailyKind, key: dayKey, ownerID: g.ID, data: toMap(*d)}
+		dayData, encErr := toMap(*d)
+		if encErr != nil {
+			return nil, encErr
+		}
+		dw := meterResourceWrite{kind: ruleDailyKind, key: dayKey, ownerID: g.ID, data: dayData}
 		if dayRow := existingDaily[dayKey]; dayRow != nil {
 			dw.existingID = dayRow.ID
 		}
