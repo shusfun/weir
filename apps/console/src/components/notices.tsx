@@ -6,7 +6,7 @@ import { useQuery } from "../lib/query";
 import { useLiveRefetch } from "../lib/live";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Badge, BouncyGroup, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle,
+  ActionGroup, Badge, BouncyGroup, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle,
   Form, Popover, PopoverContent, PopoverTrigger, ScrollArea, Segmented, TextLink,
 } from "@weir/ui";
 import { Bell } from "lucide-react";
@@ -302,7 +302,7 @@ export function NoticesButton() {
                         {isRenew && !canQuickRenew && (
                           <small className="text-[var(--weir-ink-3)]">尚未设置续费周期，请前往编辑补充周期。</small>
                         )}
-                        <div className="flex flex-wrap gap-2">
+                        <ActionGroup>
                           {n.action && !isRenew && (
                             <Button size="xs" variant="outline" disabled={isBusy()} busy={isBusy(n.id)} busyText="正在开始…" onClick={() => void act(n)}>
                               {n.action.label}
@@ -353,7 +353,7 @@ export function NoticesButton() {
                               忽略
                             </Button>
                           )}
-                        </div>
+                        </ActionGroup>
                       </li>
                     );
                   })}

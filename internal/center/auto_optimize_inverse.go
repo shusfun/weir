@@ -57,19 +57,23 @@ func parseMemberSet(raw string) map[string]bool {
 	return out
 }
 
-func selectorExitIDFromAny(v any) (int, bool, error) {
+func selectorExitIDsFromAny(v any) ([]int, bool, error) {
 	if v == nil {
-		return 0, false, nil
+		return nil, false, nil
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return 0, false, fmt.Errorf("selector 编码失败: %w", err)
+		return nil, false, fmt.Errorf("selector 编码失败: %w", err)
 	}
 	var sel contracts.ProxyGroupSelector
-	if err := json.Unmarshal(b, &sel); err != nil {
-		return 0, false, fmt.Errorf("selector 解码失败: %w", err)
+	if err := contracts.DecodeStrict(b, &sel, 512); err != nil {
+		return nil, false, fmt.Errorf("selector 解码失败: %w", err)
 	}
-	return sel.ExitID, true, nil
+	norm, msg := normalizeSelectorExitIDs(sel.ExitIDs)
+	if msg != "" {
+		return nil, false, fmt.Errorf("selector 解码失败: %s", msg)
+	}
+	return norm, true, nil
 }
 
 func checkAutoOptimizeProxyGroup(ctx context.Context, s *Server, args map[string]any) error {
@@ -91,12 +95,12 @@ func checkAutoOptimizeProxyGroup(ctx context.Context, s *Server, args map[string
 			}
 		}
 	}
-	oldExitID, hasOldSel, err := selectorExitIDFromAny(cur["selector"])
+	oldExitIDs, hasOldSel, err := selectorExitIDsFromAny(cur["selector"])
 	if err != nil {
 		return fmt.Errorf("无法解析当前分组选择器：%w", err)
 	}
 	if rawSel, hasNewSel := args["selector"]; hasNewSel {
-		if newExitID, hasObj, err := selectorExitIDFromAny(rawSel); err != nil || !hasOldSel || !hasObj || newExitID != oldExitID {
+		if newExitIDs, hasObj, err := selectorExitIDsFromAny(rawSel); err != nil || !hasOldSel || !hasObj || !slices.Equal(newExitIDs, oldExitIDs) {
 			return errors.New(deny)
 		}
 	} else if hasOldSel && strings.TrimSpace(strArg(args, "members")) != "" {

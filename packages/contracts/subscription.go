@@ -1,6 +1,9 @@
 package contracts
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // SubscriptionMember references database IDs; its position is the output order.
 type SubscriptionMember struct {
@@ -35,9 +38,23 @@ const DefaultGroupIntervalSeconds = 300
 // DefaultEdgeGroupIntervalSeconds 为 CF 优选代理分组的默认探测间隔（秒），兼顾低探测频次与切换开销。
 const DefaultEdgeGroupIntervalSeconds = 600
 
-// ProxyGroupSelector 描述按出口动态筛选入口成员的选择器组条件。
+// ProxyGroupSelector 描述按一个或多个固定出口动态筛选入口成员的选择器组条件。
 type ProxyGroupSelector struct {
-	ExitID int `json:"exit_id"`
+	ExitIDs []int `json:"exit_ids"`
+}
+
+func (s *ProxyGroupSelector) Clone() *ProxyGroupSelector {
+	if s == nil {
+		return nil
+	}
+	return &ProxyGroupSelector{ExitIDs: slices.Clone(s.ExitIDs)}
+}
+
+func (s *ProxyGroupSelector) Equal(other *ProxyGroupSelector) bool {
+	if s == nil || other == nil {
+		return s == other
+	}
+	return slices.Equal(s.ExitIDs, other.ExitIDs)
 }
 
 // ProxyGroup 的创建顺序与 Members 顺序稳定，不受观测变化影响。

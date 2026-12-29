@@ -343,6 +343,40 @@ func (_u *GateUpdate) SetNillableLastError(v *string) *GateUpdate {
 	return _u
 }
 
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (_u *GateUpdate) SetStateCorruptReason(v string) *GateUpdate {
+	_u.mutation.SetStateCorruptReason(v)
+	return _u
+}
+
+// SetNillableStateCorruptReason sets the "state_corrupt_reason" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableStateCorruptReason(v *string) *GateUpdate {
+	if v != nil {
+		_u.SetStateCorruptReason(*v)
+	}
+	return _u
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (_u *GateUpdate) SetStateCorruptAt(v time.Time) *GateUpdate {
+	_u.mutation.SetStateCorruptAt(v)
+	return _u
+}
+
+// SetNillableStateCorruptAt sets the "state_corrupt_at" field if the given value is not nil.
+func (_u *GateUpdate) SetNillableStateCorruptAt(v *time.Time) *GateUpdate {
+	if v != nil {
+		_u.SetStateCorruptAt(*v)
+	}
+	return _u
+}
+
+// ClearStateCorruptAt clears the value of the "state_corrupt_at" field.
+func (_u *GateUpdate) ClearStateCorruptAt() *GateUpdate {
+	_u.mutation.ClearStateCorruptAt()
+	return _u
+}
+
 // SetXrayStatsPort sets the "xray_stats_port" field.
 func (_u *GateUpdate) SetXrayStatsPort(v int) *GateUpdate {
 	_u.mutation.ResetXrayStatsPort()
@@ -767,6 +801,15 @@ func (_u *GateUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.LastError(); ok {
 		_spec.SetField(gate.FieldLastError, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.StateCorruptReason(); ok {
+		_spec.SetField(gate.FieldStateCorruptReason, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.StateCorruptAt(); ok {
+		_spec.SetField(gate.FieldStateCorruptAt, field.TypeTime, value)
+	}
+	if _u.mutation.StateCorruptAtCleared() {
+		_spec.ClearField(gate.FieldStateCorruptAt, field.TypeTime)
+	}
 	if value, ok := _u.mutation.XrayStatsPort(); ok {
 		_spec.SetField(gate.FieldXrayStatsPort, field.TypeInt, value)
 	}
@@ -1162,6 +1205,40 @@ func (_u *GateUpdateOne) SetNillableLastError(v *string) *GateUpdateOne {
 	if v != nil {
 		_u.SetLastError(*v)
 	}
+	return _u
+}
+
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (_u *GateUpdateOne) SetStateCorruptReason(v string) *GateUpdateOne {
+	_u.mutation.SetStateCorruptReason(v)
+	return _u
+}
+
+// SetNillableStateCorruptReason sets the "state_corrupt_reason" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableStateCorruptReason(v *string) *GateUpdateOne {
+	if v != nil {
+		_u.SetStateCorruptReason(*v)
+	}
+	return _u
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (_u *GateUpdateOne) SetStateCorruptAt(v time.Time) *GateUpdateOne {
+	_u.mutation.SetStateCorruptAt(v)
+	return _u
+}
+
+// SetNillableStateCorruptAt sets the "state_corrupt_at" field if the given value is not nil.
+func (_u *GateUpdateOne) SetNillableStateCorruptAt(v *time.Time) *GateUpdateOne {
+	if v != nil {
+		_u.SetStateCorruptAt(*v)
+	}
+	return _u
+}
+
+// ClearStateCorruptAt clears the value of the "state_corrupt_at" field.
+func (_u *GateUpdateOne) ClearStateCorruptAt() *GateUpdateOne {
+	_u.mutation.ClearStateCorruptAt()
 	return _u
 }
 
@@ -1618,6 +1695,15 @@ func (_u *GateUpdateOne) sqlSave(ctx context.Context) (_node *Gate, err error) {
 	}
 	if value, ok := _u.mutation.LastError(); ok {
 		_spec.SetField(gate.FieldLastError, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.StateCorruptReason(); ok {
+		_spec.SetField(gate.FieldStateCorruptReason, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.StateCorruptAt(); ok {
+		_spec.SetField(gate.FieldStateCorruptAt, field.TypeTime, value)
+	}
+	if _u.mutation.StateCorruptAtCleared() {
+		_spec.ClearField(gate.FieldStateCorruptAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.XrayStatsPort(); ok {
 		_spec.SetField(gate.FieldXrayStatsPort, field.TypeInt, value)

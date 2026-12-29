@@ -92,7 +92,7 @@ func setupSelectorRenderFixture(t *testing.T) (scenarioFixture, *ent.Gate, *ent.
 		"revision": adminInitRev,
 		"name":     contracts.ScenarioAIGroupName,
 		"kind":     "fallback",
-		"selector": map[string]any{"exit_id": f.exitX.ID},
+		"selector": map[string]any{"exit_ids": []int{f.exitX.ID}},
 	}, 200)
 
 	follower := f.s.Store.Ent.User.Create().

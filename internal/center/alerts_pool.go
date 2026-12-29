@@ -203,8 +203,13 @@ func (s *Server) selectorExitIDs(ctx context.Context) ([]int, error) {
 			return nil, fmt.Errorf("读取用户 #%d 代理策略失败: %w", u.ID, err)
 		}
 		for _, g := range pol.Groups {
-			if g.Selector != nil && g.Selector.ExitID > 0 && !slices.Contains(out, g.Selector.ExitID) {
-				out = append(out, g.Selector.ExitID)
+			if g.Selector == nil {
+				continue
+			}
+			for _, eid := range g.Selector.ExitIDs {
+				if eid > 0 && !slices.Contains(out, eid) {
+					out = append(out, eid)
+				}
 			}
 		}
 	}

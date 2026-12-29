@@ -104,10 +104,10 @@ func newHardFactsFixture(t *testing.T, specs ...hardFactsGateSpec) hardFactsFixt
 		"revision": mustLoadPolicy(t, adminU).Revision,
 		"name":     contracts.ScenarioAIGroupName,
 		"kind":     "fallback",
-		"selector": map[string]any{"exit_id": exitAI.ID},
+		"selector": map[string]any{"exit_ids": []int{exitAI.ID}},
 	}, 200)
 	for _, g := range mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, adminU.ID)).Groups {
-		if g.Selector != nil && g.Selector.ExitID == exitAI.ID {
+		if g.Selector != nil && slices.Contains(g.Selector.ExitIDs, exitAI.ID) {
 			f.aiGroupID = g.ID
 		}
 	}

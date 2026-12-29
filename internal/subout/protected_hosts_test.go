@@ -22,7 +22,7 @@ func TestProtectedHostDomainMatchingAndSuffixCoverage(t *testing.T) {
 		{name: "short suffix parent case dot", kind: "suffix", value: " EXAMPLE.NET. ", wantMatch: false, wantCover: true},
 		{name: "sibling domain", kind: "domain", value: "quick.example.net", wantMatch: false, wantCover: false},
 		{name: "sibling suffix", kind: "domain_suffix", value: "quick.example.net", wantMatch: false, wantCover: false},
-		{name: "non-boundary suffix", kind: "domain_suffix", value: "uapp.fun", wantMatch: false, wantCover: false},
+		{name: "non-boundary suffix", kind: "domain_suffix", value: "mple.net", wantMatch: false, wantCover: false},
 		{name: "domain_keyword never matches", kind: "domain_keyword", value: "weir", wantMatch: false, wantCover: false},
 		{name: "short keyword never matches", kind: "keyword", value: "weir.example.net", wantMatch: false, wantCover: false},
 		{name: "domain parent does not cover", kind: "domain", value: "example.net", wantMatch: false, wantCover: false},

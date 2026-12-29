@@ -2,6 +2,7 @@ package center
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -39,7 +40,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		"revision": initRev,
 		"name":     "混用组",
 		"kind":     "fallback",
-		"selector": map[string]any{"exit_id": ex.ID},
+		"selector": map[string]any{"exit_ids": []int{ex.ID}},
 		"members":  []string{"node:" + itoa(n1ID)},
 	}, 422)
 
@@ -48,7 +49,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		"revision": initRev,
 		"name":     "缺出口组",
 		"kind":     "fallback",
-		"selector": map[string]any{"exit_id": 999999},
+		"selector": map[string]any{"exit_ids": []int{999999}},
 	}, 422)
 
 	// 3. 合法选择器组创建成功且 members 为空
@@ -56,7 +57,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		"revision": initRev,
 		"name":     contracts.ScenarioAIGroupName,
 		"kind":     "fallback",
-		"selector": map[string]any{"exit_id": ex.ID},
+		"selector": map[string]any{"exit_ids": []int{ex.ID}},
 	}, 200)
 	selGroupID := int(created["id"].(float64))
 	adminPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, adminU.ID))
@@ -66,7 +67,7 @@ func TestProxyGroupSelector(t *testing.T) {
 			foundSel = &adminPol.Groups[i]
 		}
 	}
-	if foundSel == nil || foundSel.Selector == nil || foundSel.Selector.ExitID != ex.ID || len(foundSel.Members) != 0 || foundSel.Kind != "fallback" {
+	if foundSel == nil || foundSel.Selector == nil || !slices.Equal(foundSel.Selector.ExitIDs, []int{ex.ID}) || len(foundSel.Members) != 0 || foundSel.Kind != "fallback" {
 		t.Fatalf("created selector group = %+v", foundSel)
 	}
 
@@ -88,7 +89,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		t.Fatalf("removed = %d, want 1 (only static group member)", removed)
 	}
 	afterPrune := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, adminU.ID))
-	if len(afterPrune.Groups) != 1 || afterPrune.Groups[0].ID != selGroupID || afterPrune.Groups[0].Selector == nil || afterPrune.Groups[0].Selector.ExitID != ex.ID {
+	if len(afterPrune.Groups) != 1 || afterPrune.Groups[0].ID != selGroupID || afterPrune.Groups[0].Selector == nil || !slices.Equal(afterPrune.Groups[0].Selector.ExitIDs, []int{ex.ID}) {
 		t.Fatalf("selector group lost after prune: %+v", afterPrune.Groups)
 	}
 
@@ -131,7 +132,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	fPol := mustLoadPolicy(t, fUser)
 	var fSelID, fStaticID int
 	for _, g := range fPol.Groups {
-		if g.Selector != nil && g.Selector.ExitID == ex.ID {
+		if g.Selector != nil && slices.Contains(g.Selector.ExitIDs, ex.ID) {
 			fSelID = g.ID
 		} else if g.Name == "静态双线组" {
 			fStaticID = g.ID
@@ -153,7 +154,7 @@ func TestProxyGroupSelector(t *testing.T) {
 	allPol := mustLoadPolicy(t, allUser)
 	var aSelID, aStaticID int
 	for _, g := range allPol.Groups {
-		if g.Selector != nil && g.Selector.ExitID == ex.ID {
+		if g.Selector != nil && slices.Contains(g.Selector.ExitIDs, ex.ID) {
 			aSelID = g.ID
 		} else if g.Name == "静态双线组" {
 			aStaticID = g.ID
@@ -179,7 +180,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		t.Fatalf("refresh selOnlyFollower failed: %v", err)
 	}
 	soPol := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, selOnlyFollower.ID))
-	if len(soPol.Groups) != 1 || soPol.Groups[0].Selector == nil || soPol.Groups[0].Selector.ExitID != ex.ID {
+	if len(soPol.Groups) != 1 || soPol.Groups[0].Selector == nil || !slices.Equal(soPol.Groups[0].Selector.ExitIDs, []int{ex.ID}) {
 		t.Fatalf("selOnlyFollower groups = %+v, want only selector group", soPol.Groups)
 	}
 
@@ -231,7 +232,7 @@ func TestProxyGroupSelector(t *testing.T) {
 		t.Fatalf("selOnlyFollower ProxyPolicy updated %d times after admin add/delete node, want 0", w)
 	}
 	soAfter := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, selOnlyFollower.ID))
-	if len(soAfter.Groups) != 1 || soAfter.Groups[0].Selector == nil || soAfter.Groups[0].Selector.ExitID != ex.ID {
+	if len(soAfter.Groups) != 1 || soAfter.Groups[0].Selector == nil || !slices.Equal(soAfter.Groups[0].Selector.ExitIDs, []int{ex.ID}) {
 		t.Fatalf("selOnlyFollower lost selector group: %+v", soAfter.Groups)
 	}
 }

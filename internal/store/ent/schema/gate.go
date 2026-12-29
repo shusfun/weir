@@ -39,6 +39,8 @@ func (Gate) Fields() []ent.Field {
 		field.Int64("applied_revision").Default(0),
 		field.Int64("failed_revision").Default(0),
 		field.String("last_error").Default(""),
+		field.String("state_corrupt_reason").Default(""),
+		field.Time("state_corrupt_at").Optional().Nillable(),
 		field.Int("xray_stats_port").Default(0),
 		field.Int("singbox_stats_port").Default(0),
 		field.String("meter_epoch").Default(""),

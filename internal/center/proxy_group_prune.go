@@ -78,6 +78,12 @@ func (s *Server) pruneUserGroupMembers(ctx context.Context, uid int, dropped map
 	return removed, err
 }
 
+// pruneUserGroupMembersAndNote 裁剪后把结果记进 proxy-group-prune 任务状态；裁剪失败不阻断调用方的主操作。
+func (s *Server) pruneUserGroupMembersAndNote(ctx context.Context, uid int) {
+	_, err := s.pruneUserGroupMembers(ctx, uid, nil)
+	s.noteProxyGroupPrune(err)
+}
+
 func (s *Server) pruneUserGroupMembersLocked(ctx context.Context, uid int, dropped map[string]bool) (int, error) {
 	removed := 0
 	u, err := s.Store.Ent.User.Get(ctx, uid)

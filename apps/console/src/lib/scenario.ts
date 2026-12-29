@@ -165,15 +165,43 @@ export interface FollowerStats {
 
 export const SCENARIO_AI_GROUP_NAME = "AI 专线";
 
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
 /**
- * 判定分组是否为动态选择器组：仅当 selector 为非数组对象且 exit_id 为正整数时返回 true。
+ * 归一化动态选择器出口 ID：仅保留正整数，去重并升序排列。
+ */
+export function normalizeSelectorExitIds(ids: readonly unknown[]): number[] {
+  const unique = new Set<number>();
+  for (const id of ids) {
+    if (isPositiveInt(id)) unique.add(id);
+  }
+  return [...unique].sort((a, b) => a - b);
+}
+
+/**
+ * 提取动态选择器组绑定的出口 ID（去重、升序）；非选择器对象或无合法 exit_ids 时返回空数组。
+ */
+export function selectorExitIds(
+  group?: { selector?: { exit_ids?: unknown } | null } | null,
+): number[] {
+  const sel = group?.selector;
+  if (!sel || typeof sel !== "object" || Array.isArray(sel)) return [];
+  if (!Array.isArray(sel.exit_ids)) return [];
+  return normalizeSelectorExitIds(sel.exit_ids);
+}
+
+/**
+ * 判定分组是否为动态选择器组：仅当 selector 为非数组对象、exit_ids 为非空数组且全部元素为正整数时返回 true。
  */
 export function isSelectorGroup(
-  group?: { selector?: { exit_id?: unknown } | null } | null,
+  group?: { selector?: { exit_ids?: unknown } | null } | null,
 ): boolean {
   const sel = group?.selector;
   if (!sel || typeof sel !== "object" || Array.isArray(sel)) return false;
-  return typeof sel.exit_id === "number" && Number.isInteger(sel.exit_id) && sel.exit_id > 0;
+  if (!Array.isArray(sel.exit_ids) || sel.exit_ids.length === 0) return false;
+  return sel.exit_ids.every(isPositiveInt);
 }
 
 export const PROXY_MODE_LABELS: Record<ProxyMode, string> = {

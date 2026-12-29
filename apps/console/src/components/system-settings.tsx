@@ -21,6 +21,7 @@ import {
   type DailyBriefConfig,
 } from "../lib/notify-settings";
 import { usePrivacy } from "../lib/privacy";
+import { securityPolicyFields, type SecurityPolicyFlags } from "../lib/security-policy";
 import { useSettingsSaveFooter } from "./save-status";
 
 export type ReauthValue = { password: string; code: string };
@@ -78,21 +79,13 @@ export function Section({ title, description, sub = false, children }: { title?:
 const portError = (v: string) => (v && (Number(v) < 1 || Number(v) > 65535) ? "端口须在 1–65535 之间" : "");
 const rangeError = (v: string, min: number, max: number, unit: string) => (v && (Number(v) < min || Number(v) > max) ? `须在 ${min}–${max} ${unit}之间` : "");
 
-const securityFlags = [
-  ["totp_enabled", "允许二次验证（TOTP）", ""],
-  ["passkey_enabled", "允许通行密钥登录", ""],
-  ["require_admin_mfa", "管理员必须开启二次验证", ""],
-  ["registration_enabled", "允许自助注册", "邀请码可附带初始套餐；未附带时，新用户没有流量与节点。"],
-  ["email_verification", "注册时验证邮箱", "需要邮件服务。"],
-] as const;
-
 export function SecurityCard() {
   const formId = useId();
-  const q = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<Record<string, boolean>> });
+  const q = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<SecurityPolicyFlags> });
   const smtp = useQuery({ queryKey: ["smtp-settings"], queryFn: () => api("/admin/settings/smtp") as Promise<{ configured: boolean }> });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean }> });
   const confirm = useConfirm();
-  const draft = useDraft<Record<string, boolean>>(q.data ?? {});
+  const draft = useDraft<SecurityPolicyFlags>(q.data ?? {});
   const v = draft.value, dirty = draft.changed;
   const save = useFormAction(() => api("/admin/settings/security", "PUT", v), {
     ok: "已保存",
@@ -110,11 +103,11 @@ export function SecurityCard() {
       ) : (
         <Form id={formId} busy={save.busy} errors={save.errors} onSubmit={() => void save.submit()}>
           <div className="settings-group">
-            {securityFlags.map(([k, label, description]) => {
+            {securityPolicyFields.map(({ key: k, label, description, disabledReason }) => {
               const disabled = (k === "email_verification" && (!smtp.data?.configured || !v.registration_enabled)) || (k === "require_admin_mfa" && !v.totp_enabled);
-              const detail = k === "email_verification" && disabled ? (!smtp.data?.configured ? "需要先配置邮件服务。" : "需要先允许自助注册。") : k === "totp_enabled" ? "关闭后，已绑定用户仍可使用现有 TOTP，不能再绑定新设备。" : k === "passkey_enabled" ? "关闭后不能绑定或使用通行密钥登录。开启时，浏览器会在邮箱框提供本站可发现密钥。" : description;
+              const detail = k === "email_verification" && disabled ? (!smtp.data?.configured ? "需要先配置邮件服务。" : "需要先允许自助注册。") : (k === "require_admin_mfa" && disabled ? disabledReason : description);
               return <SwitchField placement="end" key={k} label={label} description={detail || undefined} disabled={disabled} checked={!!v[k]} onCheckedChange={async (on) => {
-                if (k === "require_admin_mfa" && on && !me.data?.totp_enrolled && !(await confirm({ title: "当前管理员还没有绑定 TOTP", description: "保存后管理员需要先完成二次验证设置，未完成前不能继续管理后台。", confirmText: "继续" }))) return;
+                if (k === "require_admin_mfa" && on && !me.data?.totp_enrolled && !(await confirm({ title: "当前管理员还没有绑定二次验证", description: "保存后管理员需要先完成二次验证设置，未完成前不能继续管理后台。", confirmText: "继续" }))) return;
                 draft.set({ ...v, [k]: on });
               }} />;
             })}

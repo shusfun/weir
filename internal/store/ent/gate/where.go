@@ -114,6 +114,16 @@ func LastError(v string) predicate.Gate {
 	return predicate.Gate(sql.FieldEQ(FieldLastError, v))
 }
 
+// StateCorruptReason applies equality check predicate on the "state_corrupt_reason" field. It's identical to StateCorruptReasonEQ.
+func StateCorruptReason(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldStateCorruptReason, v))
+}
+
+// StateCorruptAt applies equality check predicate on the "state_corrupt_at" field. It's identical to StateCorruptAtEQ.
+func StateCorruptAt(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldStateCorruptAt, v))
+}
+
 // XrayStatsPort applies equality check predicate on the "xray_stats_port" field. It's identical to XrayStatsPortEQ.
 func XrayStatsPort(v int) predicate.Gate {
 	return predicate.Gate(sql.FieldEQ(FieldXrayStatsPort, v))
@@ -972,6 +982,121 @@ func LastErrorEqualFold(v string) predicate.Gate {
 // LastErrorContainsFold applies the ContainsFold predicate on the "last_error" field.
 func LastErrorContainsFold(v string) predicate.Gate {
 	return predicate.Gate(sql.FieldContainsFold(FieldLastError, v))
+}
+
+// StateCorruptReasonEQ applies the EQ predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonEQ(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonNEQ applies the NEQ predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonNEQ(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldNEQ(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonIn applies the In predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonIn(vs ...string) predicate.Gate {
+	return predicate.Gate(sql.FieldIn(FieldStateCorruptReason, vs...))
+}
+
+// StateCorruptReasonNotIn applies the NotIn predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonNotIn(vs ...string) predicate.Gate {
+	return predicate.Gate(sql.FieldNotIn(FieldStateCorruptReason, vs...))
+}
+
+// StateCorruptReasonGT applies the GT predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonGT(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldGT(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonGTE applies the GTE predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonGTE(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldGTE(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonLT applies the LT predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonLT(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldLT(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonLTE applies the LTE predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonLTE(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldLTE(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonContains applies the Contains predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonContains(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldContains(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonHasPrefix applies the HasPrefix predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonHasPrefix(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldHasPrefix(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonHasSuffix applies the HasSuffix predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonHasSuffix(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldHasSuffix(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonEqualFold applies the EqualFold predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonEqualFold(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldEqualFold(FieldStateCorruptReason, v))
+}
+
+// StateCorruptReasonContainsFold applies the ContainsFold predicate on the "state_corrupt_reason" field.
+func StateCorruptReasonContainsFold(v string) predicate.Gate {
+	return predicate.Gate(sql.FieldContainsFold(FieldStateCorruptReason, v))
+}
+
+// StateCorruptAtEQ applies the EQ predicate on the "state_corrupt_at" field.
+func StateCorruptAtEQ(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldEQ(FieldStateCorruptAt, v))
+}
+
+// StateCorruptAtNEQ applies the NEQ predicate on the "state_corrupt_at" field.
+func StateCorruptAtNEQ(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldNEQ(FieldStateCorruptAt, v))
+}
+
+// StateCorruptAtIn applies the In predicate on the "state_corrupt_at" field.
+func StateCorruptAtIn(vs ...time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldIn(FieldStateCorruptAt, vs...))
+}
+
+// StateCorruptAtNotIn applies the NotIn predicate on the "state_corrupt_at" field.
+func StateCorruptAtNotIn(vs ...time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldNotIn(FieldStateCorruptAt, vs...))
+}
+
+// StateCorruptAtGT applies the GT predicate on the "state_corrupt_at" field.
+func StateCorruptAtGT(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldGT(FieldStateCorruptAt, v))
+}
+
+// StateCorruptAtGTE applies the GTE predicate on the "state_corrupt_at" field.
+func StateCorruptAtGTE(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldGTE(FieldStateCorruptAt, v))
+}
+
+// StateCorruptAtLT applies the LT predicate on the "state_corrupt_at" field.
+func StateCorruptAtLT(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldLT(FieldStateCorruptAt, v))
+}
+
+// StateCorruptAtLTE applies the LTE predicate on the "state_corrupt_at" field.
+func StateCorruptAtLTE(v time.Time) predicate.Gate {
+	return predicate.Gate(sql.FieldLTE(FieldStateCorruptAt, v))
+}
+
+// StateCorruptAtIsNil applies the IsNil predicate on the "state_corrupt_at" field.
+func StateCorruptAtIsNil() predicate.Gate {
+	return predicate.Gate(sql.FieldIsNull(FieldStateCorruptAt))
+}
+
+// StateCorruptAtNotNil applies the NotNil predicate on the "state_corrupt_at" field.
+func StateCorruptAtNotNil() predicate.Gate {
+	return predicate.Gate(sql.FieldNotNull(FieldStateCorruptAt))
 }
 
 // XrayStatsPortEQ applies the EQ predicate on the "xray_stats_port" field.

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,25 +24,28 @@ type Counter struct {
 
 // State 是 Agent 的本地状态，原子写入 <Data>/state.json。中心离线时依靠它继续执行额度与到期。
 type State struct {
-	CoreLast          map[string]map[string]Counter          `json:"core_last,omitempty"`
-	MeterTrace        string                                 `json:"meter_trace,omitempty"`
-	Domains           map[string]contracts.DomainObservation `json:"domains,omitempty"`
-	DomainCoverage    map[string]contracts.DomainCoverage    `json:"domain_coverage,omitempty"`
-	RuleCounters      map[string]RuleCounter                 `json:"rule_counters,omitempty"`
-	CoreInstances     map[string]string                      `json:"core_instances,omitempty"`
-	Revoked           bool                                   `json:"revoked,omitempty"`
-	CorePIDs          map[string]int                         `json:"core_pids,omitempty"`
-	PendingMeter      *contracts.MeterReport                 `json:"pending_meter,omitempty"`
-	AcknowledgedEpoch string                                 `json:"acknowledged_epoch,omitempty"`
-	Acknowledged      map[string]Counter                     `json:"acknowledged,omitempty"`
-	Config            *contracts.GateConfig                  `json:"config,omitempty"` // 最后一份成功应用的配置
-	Applied           int64                                  `json:"applied"`
-	Epoch             string                                 `json:"epoch"` // 本地计量纪元；状态丢失时换新，中心据此从零起算
-	Seq               int64                                  `json:"seq"`
-	Totals            map[string]Counter                     `json:"totals"`   // 本纪元内各凭据累计（单调递增）
-	Last              map[string]Counter                     `json:"last"`     // 上一次的内核原始读数
-	Baseline          map[string]int64                       `json:"baseline"` // 收到配置时各用户的本地累计
-	Signature         string                                 `json:"signature"`
+	CoreLast             map[string]map[string]Counter          `json:"core_last,omitempty"`
+	MeterTrace           string                                 `json:"meter_trace,omitempty"`
+	Domains              map[string]contracts.DomainObservation `json:"domains,omitempty"`
+	DomainCoverage       map[string]contracts.DomainCoverage    `json:"domain_coverage,omitempty"`
+	RuleCounters         map[string]RuleCounter                 `json:"rule_counters,omitempty"`
+	CoreInstances        map[string]string                      `json:"core_instances,omitempty"`
+	Revoked              bool                                   `json:"revoked,omitempty"`
+	CorePIDs             map[string]int                         `json:"core_pids,omitempty"`
+	PendingMeter         *contracts.MeterReport                 `json:"pending_meter,omitempty"`
+	AcknowledgedEpoch    string                                 `json:"acknowledged_epoch,omitempty"`
+	Acknowledged         map[string]Counter                     `json:"acknowledged,omitempty"`
+	Config               *contracts.GateConfig                  `json:"config,omitempty"` // 最后一份成功应用的配置
+	Applied              int64                                  `json:"applied"`
+	Epoch                string                                 `json:"epoch"` // 本地计量纪元；状态丢失时换新，中心据此从零起算
+	Seq                  int64                                  `json:"seq"`
+	Totals               map[string]Counter                     `json:"totals"`   // 本纪元内各凭据累计（单调递增）
+	Last                 map[string]Counter                     `json:"last"`     // 上一次的内核原始读数
+	Baseline             map[string]int64                       `json:"baseline"` // 收到配置时各用户的本地累计
+	Signature            string                                 `json:"signature"`
+	CorruptReportedEpoch string                                 `json:"corrupt_reported_epoch,omitempty"` // 损坏上报被中心确认时对应的本地纪元；确认后保留隔离文件留档但不再重复触发恢复
+	corruptRecovery      bool                                   `json:"-"`                                // 不落盘：本次启动处于状态损坏恢复流程，确认前禁止应用配置
+	corruptReason        string                                 `json:"-"`                                // 不落盘：待上报的损坏原因（脱敏摘要）
 }
 
 func (st *State) absorbKernel(name string, pid int, instance string, raw map[string]Counter) bool {
@@ -125,21 +127,6 @@ func newEpoch() string {
 	return time.Now().UTC().Format("20060102") + "-" + hex.EncodeToString(b)
 }
 
-// ErrStateCorrupt 表示本地 state.json 解码失败并已被隔离。
-var ErrStateCorrupt = errors.New("gate state corrupt")
-
-func quarantineStateFile(path string) (string, error) {
-	suffixBytes := make([]byte, 4)
-	if _, err := rand.Read(suffixBytes); err != nil {
-		return "", fmt.Errorf("generate quarantine suffix: %w", err)
-	}
-	dest := path + ".corrupt-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + hex.EncodeToString(suffixBytes)
-	if err := os.Rename(path, dest); err != nil {
-		return "", fmt.Errorf("rename corrupt state file to %s: %w", filepath.Base(dest), err)
-	}
-	return dest, nil
-}
-
 func newCenterAndState(cfg Config, path string) (*centerClient, State, error) {
 	cc, err := newCenterClient(cfg)
 	if err != nil {
@@ -157,22 +144,39 @@ func loadState(path string) (State, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if qPath, ok := existingQuarantinedState(path); ok {
+				log.Printf("operation=gate.state.load outcome=corrupt quarantined=%q reason=%q", filepath.Base(qPath), "prior_quarantine_present")
+				return newCorruptRecoveryState(contracts.GateStateCorruptPrefix + "检测到隔离文件 " + filepath.Base(qPath) + "，已以新计量纪元继续运行"), nil
+			}
 			st = State{Epoch: newEpoch()}
 		} else {
 			log.Printf("operation=gate.state.load outcome=read_failed reason=%q", err.Error())
 			return State{}, fmt.Errorf("gate state load: read failed: %w", err)
 		}
 	} else if err = json.Unmarshal(b, &st); err != nil {
+		reason := redactStateCorruptReason(err)
 		qPath, qErr := quarantineStateFile(path)
 		if qErr != nil {
-			log.Printf("operation=gate.state.load outcome=corrupt quarantine_error=%q reason=%q", qErr.Error(), err.Error())
-			return State{}, fmt.Errorf("gate state load: decode failed (quarantine failed: %v): %w: %w", qErr, ErrStateCorrupt, err)
+			log.Printf("operation=gate.state.load outcome=corrupt quarantine_error=%q reason=%q", redactStateCorruptReason(qErr), reason)
+			return newCorruptRecoveryState(contracts.GateStateCorruptPrefix + "state.json 解码失败（隔离失败：" + redactStateCorruptReason(qErr) + "），已以新计量纪元继续运行"), nil
 		}
-		log.Printf("operation=gate.state.load outcome=corrupt quarantined=%q reason=%q", filepath.Base(qPath), err.Error())
-		return State{}, fmt.Errorf("gate state load: decode failed, quarantined at %s: %w: %w", filepath.Base(qPath), ErrStateCorrupt, err)
+		log.Printf("operation=gate.state.load outcome=corrupt quarantined=%q reason=%q", filepath.Base(qPath), reason)
+		return newCorruptRecoveryState(contracts.GateStateCorruptPrefix + "已隔离为 " + filepath.Base(qPath) + "，并以新计量纪元继续运行（" + reason + "）"), nil
+	} else if st.CorruptReportedEpoch == "" {
+		if qPath, ok := existingQuarantinedState(path); ok {
+			// A bare state.json may have been saved before the center acknowledged the corrupt report.
+			log.Printf("operation=gate.state.load outcome=corrupt quarantined=%q reason=%q", filepath.Base(qPath), "prior_quarantine_unreported")
+			st.corruptRecovery = true
+			st.corruptReason = contracts.GateStateCorruptPrefix + "检测到未确认上报的隔离文件 " + filepath.Base(qPath) + "，继续运行，待中心确认"
+		}
 	}
 	if st.Epoch == "" {
-		st = State{Epoch: newEpoch(), Revoked: st.Revoked}
+		st = State{
+			Epoch:           newEpoch(),
+			Revoked:         st.Revoked,
+			corruptRecovery: st.corruptRecovery,
+			corruptReason:   st.corruptReason,
+		}
 	}
 	if st.Totals == nil {
 		st.Totals = map[string]Counter{}

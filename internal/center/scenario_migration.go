@@ -95,7 +95,7 @@ func (s *Server) migrateScenarioV2Groups(ctx context.Context) error {
 					}
 					g.Name = contracts.ScenarioAIGroupName
 					g.Kind = "fallback"
-					g.Selector = &contracts.ProxyGroupSelector{ExitID: exitID}
+					g.Selector = &contracts.ProxyGroupSelector{ExitIDs: []int{exitID}}
 					g.Members = nil
 					hasAIGroup = true
 					changed = true

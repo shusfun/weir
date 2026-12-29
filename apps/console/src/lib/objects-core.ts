@@ -290,6 +290,22 @@ export function healthBucketsByKey(resp?: ObjectHealthResponse | null): Map<stri
 }
 
 // computeRouteLevel 将真实字节速率映射为 0..1 供 .weir-route-stream 亮度使用；缺失或 0 返回 0。
+export interface ObjectWarning {
+  code: string;
+  label: string;
+  reason: string;
+}
+
+export interface ObjectState {
+  status: string;
+  label?: string;
+  reason: string;
+  observed_at?: string | null;
+  next: string[];
+  blocked_by_gate?: boolean;
+  warnings?: ObjectWarning[];
+}
+
 export function computeRouteLevel(rate: number | null | undefined, maxRate: number): number {
   if (typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) return 0;
   if (!Number.isFinite(maxRate) || maxRate <= 0) return 0;

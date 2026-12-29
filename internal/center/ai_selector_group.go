@@ -30,10 +30,7 @@ func clonePolicyForSelector(policy contracts.ProxyPolicy) contracts.ProxyPolicy 
 	if policy.Groups != nil {
 		out.Groups = slices.Clone(policy.Groups)
 		for i := range out.Groups {
-			if out.Groups[i].Selector != nil {
-				sel := *out.Groups[i].Selector
-				out.Groups[i].Selector = &sel
-			}
+			out.Groups[i].Selector = out.Groups[i].Selector.Clone()
 			if out.Groups[i].Members != nil {
 				out.Groups[i].Members = slices.Clone(out.Groups[i].Members)
 			}
@@ -53,8 +50,10 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 			continue
 		}
 		hasSelector = true
-		if g.Selector.ExitID > 0 {
-			exitSet[g.Selector.ExitID] = struct{}{}
+		for _, eid := range g.Selector.ExitIDs {
+			if eid > 0 {
+				exitSet[eid] = struct{}{}
+			}
 		}
 	}
 	if !hasSelector {
@@ -273,12 +272,28 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 		if out.Groups[i].Selector == nil {
 			continue
 		}
-		members := expandedByExit[out.Groups[i].Selector.ExitID]
-		if len(members) == 0 {
+		groupExits := uniqueSortedPositiveInts(out.Groups[i].Selector.ExitIDs)
+		if len(groupExits) == 0 {
 			out.Groups[i].Members = []string{}
 			continue
 		}
-		out.Groups[i].Members = slices.Clone(members)
+		start := (u.ID - 1) % len(groupExits)
+		if start < 0 {
+			start += len(groupExits)
+		}
+		members := make([]string, 0)
+		seen := make(map[string]struct{})
+		for k := 0; k < len(groupExits); k++ {
+			eid := groupExits[(start+k)%len(groupExits)]
+			for _, ref := range expandedByExit[eid] {
+				if _, dup := seen[ref]; dup {
+					continue
+				}
+				seen[ref] = struct{}{}
+				members = append(members, ref)
+			}
+		}
+		out.Groups[i].Members = members
 	}
 	return out, nil
 }

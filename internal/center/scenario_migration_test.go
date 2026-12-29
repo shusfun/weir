@@ -160,7 +160,7 @@ func TestScenarioV2Migration(t *testing.T) {
 		t.Fatalf("admin groups = %+v, want 1", gotAdmin.Groups)
 	}
 	aAI := gotAdmin.Groups[0]
-	if aAI.ID != 11 || aAI.Name != contracts.ScenarioAIGroupName || aAI.Kind != "fallback" || aAI.Selector == nil || aAI.Selector.ExitID != exitA.ID || len(aAI.Members) != 0 {
+	if aAI.ID != 11 || aAI.Name != contracts.ScenarioAIGroupName || aAI.Kind != "fallback" || aAI.Selector == nil || !slices.Equal(aAI.Selector.ExitIDs, []int{exitA.ID}) || len(aAI.Members) != 0 {
 		t.Fatalf("admin migrated AI group = %+v", aAI)
 	}
 	seenAdminRules := map[string]string{}
@@ -202,7 +202,7 @@ func TestScenarioV2Migration(t *testing.T) {
 	aiActive := s.Store.Ent.ProxyGroupVersion.Query().
 		Where(proxygroupversion.OwnerIDEQ(adminU.ID), proxygroupversion.GroupIDEQ(11), proxygroupversion.ValidUntilIsNil()).
 		OnlyX(ctx)
-	if aiActive.Snapshot.Name != contracts.ScenarioAIGroupName || aiActive.Snapshot.Kind != "fallback" || aiActive.Snapshot.Selector == nil || aiActive.Snapshot.Selector.ExitID != exitA.ID || len(aiActive.Snapshot.Members) != 0 {
+	if aiActive.Snapshot.Name != contracts.ScenarioAIGroupName || aiActive.Snapshot.Kind != "fallback" || aiActive.Snapshot.Selector == nil || !slices.Equal(aiActive.Snapshot.Selector.ExitIDs, []int{exitA.ID}) || len(aiActive.Snapshot.Members) != 0 {
 		t.Fatalf("admin AI active version snapshot = %+v", aiActive.Snapshot)
 	}
 
@@ -212,7 +212,7 @@ func TestScenarioV2Migration(t *testing.T) {
 		t.Fatalf("follower groups = %+v, want 1", gotFollower.Groups)
 	}
 	fAI := gotFollower.Groups[0]
-	if fAI.ID != 21 || fAI.Name != contracts.ScenarioAIGroupName || fAI.Kind != "fallback" || fAI.Selector == nil || fAI.Selector.ExitID != exitA.ID || len(fAI.Members) != 0 {
+	if fAI.ID != 21 || fAI.Name != contracts.ScenarioAIGroupName || fAI.Kind != "fallback" || fAI.Selector == nil || !slices.Equal(fAI.Selector.ExitIDs, []int{exitA.ID}) || len(fAI.Members) != 0 {
 		t.Fatalf("follower migrated AI group = %+v", fAI)
 	}
 	if len(gotFollower.GroupInheritance) != 1 || gotFollower.GroupInheritance[0].LocalID != 21 {

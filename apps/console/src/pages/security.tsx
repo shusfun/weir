@@ -99,10 +99,10 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
     [action, next, account.data?.email],
   );
   const titles: Record<Action, string> = {
-    totp: "开启两步验证",
+    totp: "开启二次验证",
     passkey: "添加通行密钥",
     password: "修改登录密码",
-    disable: "停用两步验证",
+    disable: "停用二次验证",
     "delete-key": "删除通行密钥",
   };
   function clearInputs() {
@@ -155,7 +155,7 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
         finish("密码已更新，所有旧会话已撤销。");
       } else if (action === "disable") {
         await api("/security/totp/disable", "POST", { password, code });
-        finish("两步验证已停用，原恢复码和旧会话已失效。");
+        finish("二次验证已停用，原恢复码和旧会话已失效。");
       } else if (action === "delete-key") {
         await api("/security/passkeys/" + keyId, "DELETE", { password, code });
         finish("通行密钥已删除，所有旧会话已撤销。");
@@ -175,14 +175,14 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
   );
   const showTotpBanner = !embedded && !isAdmin && Boolean(account.data && !account.data.totp_enrolled);
   const totpBannerProgress = policy.error
-    ? "暂时无法确认管理员是否开放两步验证，请稍后重试"
+    ? "暂时无法确认管理员是否开放二次验证，请稍后重试"
     : policy.data && !policy.data.totp_enabled
       ? "管理员尚未开放此方式"
       : "密码泄露了，别人也登不进来";
   const securitySummary = account.data ? (
     <span className="weir-sum">
       <span>通行密钥 {keys.error ? <span className="text-[var(--weir-ink-3)]">未知</span> : keys.isPending ? "读取中" : <b className="tabular-nums">{keys.data?.items?.length ?? 0} 个</b>}</span>
-      <span className={account.data.totp_enrolled ? undefined : "text-[var(--weir-warn-ink)]"}>{account.data.totp_enrolled ? "两步验证已开启" : "两步验证未开启"}</span>
+      <span className={account.data.totp_enrolled ? undefined : "text-[var(--weir-warn-ink)]"}>{account.data.totp_enrolled ? "二次验证已开启" : "二次验证未开启"}</span>
       {account.data.password_weak && <span className="text-[var(--weir-warn-ink)]">密码强度偏弱</span>}
     </span>
   ) : "管理登录方式与已登录设备。";
@@ -200,7 +200,7 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
           <InsightBanner
             laya={false}
             icon="!"
-            title="开启两步验证"
+            title="开启二次验证"
             progress={totpBannerProgress}
             className="max-w-[781px]"
             action={
@@ -231,7 +231,7 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
           </SecurityMethod>
           <SecurityMethod
             status={account.data?.totp_enrolled ? <Badge variant="soft" tone="ok">已开启</Badge> : <Badge variant="soft" tone="warn">未开启</Badge>}
-            title="两步验证"
+            title="二次验证"
             description={account.data?.totp_enrolled ? "验证器 App 的 6 位动态码" : "开启后密码泄露了，别人也登不进来"}
           >
             <Button
@@ -479,7 +479,7 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
                           : action === "password"
                             ? "确认修改密码"
                             : action === "disable"
-                              ? "确认停用两步验证"
+                              ? "确认停用二次验证"
                               : "确认删除通行密钥"}
                 </Button>
               </DialogFooter>

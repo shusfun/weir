@@ -233,7 +233,7 @@ export function DevUiPage() {
         </Card>
         <div className="grid gap-4 lg:grid-cols-2">
           <Demo index={1} title="按压回弹" description="按下下沉并缩小，松手冲过原位再落回。">
-            <div className="actions">
+            <ActionGroup>
               <Button>主操作</Button>
               <Button variant="outline">次要操作</Button>
               <Button variant="ghost">幽灵键</Button>
@@ -242,7 +242,7 @@ export function DevUiPage() {
               {(["icon-xs", "icon-sm", "icon", "icon-lg"] as const).map(size => <Button key={size} size={size} variant="outline" aria-label={size}><Sparkles /></Button>)}
               <Button busy={loading} busyText="正在保存" onClick={() => setLoading(true)}>保存设置</Button>
               <Button variant="link" onClick={() => setLoading(v => !v)}>切换忙碌状态</Button>
-            </div>
+            </ActionGroup>
           </Demo>
 
           <Demo index={2} title="弹性开关" description="按住拨钮横向拉长；切换时行进中保持拉长，落位压回原宽。">

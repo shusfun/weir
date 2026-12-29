@@ -10,7 +10,7 @@ import { formatGateEligibility } from "../lib/gate-insights";
 import { formatOmittedLineMeta, formatProxyLineMeta, formatProxyMemberLabel } from "../lib/member-display";
 import { proxyURL } from "../lib/proxy-targets";
 import { useQuery } from "../lib/query";
-import { isSelectorGroup } from "../lib/scenario";
+import { isSelectorGroup, selectorExitIds } from "../lib/scenario";
 import {
   AIRPORT_AUTO_GROUP_NAME,
   AIRPORT_AUTO_GROUP_NOTE,
@@ -111,8 +111,7 @@ export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: 
             const line = view.lines.find((l) => l.ref === ref);
             if (group) {
               const dynamic = isSelectorGroup(group.group);
-              const selectorExitId = dynamic ? group.group.selector!.exit_id : null;
-              const selectorExit = selectorExitId !== null ? exitById.get(selectorExitId) : undefined;
+              const boundExitIds = dynamic ? selectorExitIds(group.group) : [];
               const dynamicMembers = dynamic ? (group.members ?? []) : [];
               const dynamicTotal = dynamicMembers.length;
               const dynamicAvailable = dynamicMembers.filter((m) => m.available).length;
@@ -146,14 +145,24 @@ export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: 
                     </span>
                     {groupActions(group)}
                   </div>
-                  {dynamic && admin && selectorExitId !== null && (
-                    <p className="m-0 flex flex-wrap items-center gap-1 pl-[calc(var(--weir-gap-25)+var(--weir-space-2))] text-meta text-[var(--weir-ink-3)]">
+                  {dynamic && admin && boundExitIds.length > 0 && (
+                    <p
+                      className="m-0 flex flex-wrap items-center gap-1 pl-[calc(var(--weir-gap-25)+var(--weir-space-2))] text-meta text-[var(--weir-ink-3)]"
+                    >
                       <span>固定落地：</span>
-                      {selectorExit ? (
-                        <ObjectLink admin to={{ type: "exit", id: selectorExitId, name: exitTitle(selectorExit) }} />
-                      ) : (
-                        <span>出口 #{selectorExitId}</span>
-                      )}
+                      {boundExitIds.map((id, i) => {
+                        const ex = exitById.get(id);
+                        return (
+                          <span key={id} className="inline-flex items-center">
+                            {i > 0 && <span aria-hidden="true">、</span>}
+                            {ex ? (
+                              <ObjectLink admin to={{ type: "exit", id, name: exitTitle(ex) }} />
+                            ) : (
+                              <span>出口 #{id}</span>
+                            )}
+                          </span>
+                        );
+                      })}
                     </p>
                   )}
                   {memberNames.length > 0 && (

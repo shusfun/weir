@@ -244,6 +244,34 @@ func (_c *GateCreate) SetNillableLastError(v *string) *GateCreate {
 	return _c
 }
 
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (_c *GateCreate) SetStateCorruptReason(v string) *GateCreate {
+	_c.mutation.SetStateCorruptReason(v)
+	return _c
+}
+
+// SetNillableStateCorruptReason sets the "state_corrupt_reason" field if the given value is not nil.
+func (_c *GateCreate) SetNillableStateCorruptReason(v *string) *GateCreate {
+	if v != nil {
+		_c.SetStateCorruptReason(*v)
+	}
+	return _c
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (_c *GateCreate) SetStateCorruptAt(v time.Time) *GateCreate {
+	_c.mutation.SetStateCorruptAt(v)
+	return _c
+}
+
+// SetNillableStateCorruptAt sets the "state_corrupt_at" field if the given value is not nil.
+func (_c *GateCreate) SetNillableStateCorruptAt(v *time.Time) *GateCreate {
+	if v != nil {
+		_c.SetStateCorruptAt(*v)
+	}
+	return _c
+}
+
 // SetXrayStatsPort sets the "xray_stats_port" field.
 func (_c *GateCreate) SetXrayStatsPort(v int) *GateCreate {
 	_c.mutation.SetXrayStatsPort(v)
@@ -491,6 +519,10 @@ func (_c *GateCreate) defaults() {
 		v := gate.DefaultLastError
 		_c.mutation.SetLastError(v)
 	}
+	if _, ok := _c.mutation.StateCorruptReason(); !ok {
+		v := gate.DefaultStateCorruptReason
+		_c.mutation.SetStateCorruptReason(v)
+	}
 	if _, ok := _c.mutation.XrayStatsPort(); !ok {
 		v := gate.DefaultXrayStatsPort
 		_c.mutation.SetXrayStatsPort(v)
@@ -598,6 +630,9 @@ func (_c *GateCreate) check() error {
 	}
 	if _, ok := _c.mutation.LastError(); !ok {
 		return &ValidationError{Name: "last_error", err: errors.New(`ent: missing required field "Gate.last_error"`)}
+	}
+	if _, ok := _c.mutation.StateCorruptReason(); !ok {
+		return &ValidationError{Name: "state_corrupt_reason", err: errors.New(`ent: missing required field "Gate.state_corrupt_reason"`)}
 	}
 	if _, ok := _c.mutation.XrayStatsPort(); !ok {
 		return &ValidationError{Name: "xray_stats_port", err: errors.New(`ent: missing required field "Gate.xray_stats_port"`)}
@@ -752,6 +787,14 @@ func (_c *GateCreate) createSpec() (*Gate, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.LastError(); ok {
 		_spec.SetField(gate.FieldLastError, field.TypeString, value)
 		_node.LastError = value
+	}
+	if value, ok := _c.mutation.StateCorruptReason(); ok {
+		_spec.SetField(gate.FieldStateCorruptReason, field.TypeString, value)
+		_node.StateCorruptReason = value
+	}
+	if value, ok := _c.mutation.StateCorruptAt(); ok {
+		_spec.SetField(gate.FieldStateCorruptAt, field.TypeTime, value)
+		_node.StateCorruptAt = &value
 	}
 	if value, ok := _c.mutation.XrayStatsPort(); ok {
 		_spec.SetField(gate.FieldXrayStatsPort, field.TypeInt, value)
@@ -1168,6 +1211,36 @@ func (u *GateUpsert) SetLastError(v string) *GateUpsert {
 // UpdateLastError sets the "last_error" field to the value that was provided on create.
 func (u *GateUpsert) UpdateLastError() *GateUpsert {
 	u.SetExcluded(gate.FieldLastError)
+	return u
+}
+
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (u *GateUpsert) SetStateCorruptReason(v string) *GateUpsert {
+	u.Set(gate.FieldStateCorruptReason, v)
+	return u
+}
+
+// UpdateStateCorruptReason sets the "state_corrupt_reason" field to the value that was provided on create.
+func (u *GateUpsert) UpdateStateCorruptReason() *GateUpsert {
+	u.SetExcluded(gate.FieldStateCorruptReason)
+	return u
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (u *GateUpsert) SetStateCorruptAt(v time.Time) *GateUpsert {
+	u.Set(gate.FieldStateCorruptAt, v)
+	return u
+}
+
+// UpdateStateCorruptAt sets the "state_corrupt_at" field to the value that was provided on create.
+func (u *GateUpsert) UpdateStateCorruptAt() *GateUpsert {
+	u.SetExcluded(gate.FieldStateCorruptAt)
+	return u
+}
+
+// ClearStateCorruptAt clears the value of the "state_corrupt_at" field.
+func (u *GateUpsert) ClearStateCorruptAt() *GateUpsert {
+	u.SetNull(gate.FieldStateCorruptAt)
 	return u
 }
 
@@ -1776,6 +1849,41 @@ func (u *GateUpsertOne) SetLastError(v string) *GateUpsertOne {
 func (u *GateUpsertOne) UpdateLastError() *GateUpsertOne {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateLastError()
+	})
+}
+
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (u *GateUpsertOne) SetStateCorruptReason(v string) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetStateCorruptReason(v)
+	})
+}
+
+// UpdateStateCorruptReason sets the "state_corrupt_reason" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateStateCorruptReason() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateStateCorruptReason()
+	})
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (u *GateUpsertOne) SetStateCorruptAt(v time.Time) *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.SetStateCorruptAt(v)
+	})
+}
+
+// UpdateStateCorruptAt sets the "state_corrupt_at" field to the value that was provided on create.
+func (u *GateUpsertOne) UpdateStateCorruptAt() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateStateCorruptAt()
+	})
+}
+
+// ClearStateCorruptAt clears the value of the "state_corrupt_at" field.
+func (u *GateUpsertOne) ClearStateCorruptAt() *GateUpsertOne {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearStateCorruptAt()
 	})
 }
 
@@ -2582,6 +2690,41 @@ func (u *GateUpsertBulk) SetLastError(v string) *GateUpsertBulk {
 func (u *GateUpsertBulk) UpdateLastError() *GateUpsertBulk {
 	return u.Update(func(s *GateUpsert) {
 		s.UpdateLastError()
+	})
+}
+
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (u *GateUpsertBulk) SetStateCorruptReason(v string) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetStateCorruptReason(v)
+	})
+}
+
+// UpdateStateCorruptReason sets the "state_corrupt_reason" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateStateCorruptReason() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateStateCorruptReason()
+	})
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (u *GateUpsertBulk) SetStateCorruptAt(v time.Time) *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.SetStateCorruptAt(v)
+	})
+}
+
+// UpdateStateCorruptAt sets the "state_corrupt_at" field to the value that was provided on create.
+func (u *GateUpsertBulk) UpdateStateCorruptAt() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.UpdateStateCorruptAt()
+	})
+}
+
+// ClearStateCorruptAt clears the value of the "state_corrupt_at" field.
+func (u *GateUpsertBulk) ClearStateCorruptAt() *GateUpsertBulk {
+	return u.Update(func(s *GateUpsert) {
+		s.ClearStateCorruptAt()
 	})
 }
 

@@ -1,5 +1,6 @@
 // 线路页（VPS / 内核 / CF 优选池 / 落地代理）纯展示辅助函数，供页面与 node --test 共用。
 import type { DraftImpactData } from "./drafts";
+import type { ObjectWarning } from "./objects-core";
 
 export interface FolderTagLike {
   id?: string;
@@ -43,7 +44,7 @@ export interface GateStatusLike {
   status?: string;
   online?: boolean;
   state?: string;
-  object_state?: { status?: string; label?: string; reason?: string };
+  object_state?: { status?: string; label?: string; reason?: string; warnings?: ObjectWarning[] };
   host?: { health?: { cert_days?: number | null; cert_expiring?: boolean | null; cert_not_before?: string | null } | null } | null;
   expiry_status?: string;
   traffic_state?: string;
@@ -168,11 +169,19 @@ export function gateFolderStatus(
   return { tone: "neutral", text: "未知" };
 }
 
+// gateStateCorruptWarning：读取后端附加的状态损坏告警（不改变 VPS 主运行状态）。
+export function gateStateCorruptWarning(
+  g: Pick<GateStatusLike, "object_state">,
+): ObjectWarning | null {
+  return g.object_state?.warnings?.find((w) => w.code === "gate_state_corrupt") ?? null;
+}
+
 // gateNeedsAttention：统一页头「N 件事要处理」、指标条与「需要注意」筛选口径。
 export function gateNeedsAttention(g: GateStatusLike): boolean {
   if (g.status !== "active") return false;
   if (!isGateOnline(g) || g.state === "failed" || g.state === "pending") return true;
   if (gateObjectTone(g.object_state?.status) !== "ok") return true;
+  if (gateStateCorruptWarning(g)) return true;
   if (isGateCertWarning(g.host?.health)) return true;
   if (gateIsExpiring(g)) return true;
   if (gateIsTrafficTight(g)) return true;

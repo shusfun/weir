@@ -338,6 +338,14 @@ type CertRef struct {
 	Panel  string `json:"panel,omitempty"`
 }
 
+// GateStateCorruptPrefix marks Gate.LastError when the Gate detected a corrupt local state file,
+// quarantined it, and continued running with a fresh metering epoch.
+const GateStateCorruptPrefix = "本地状态文件损坏已隔离："
+
+// GateStateCorruptDefaultReason is the fallback message recorded when a Gate reports
+// state corruption without a more specific detail string.
+const GateStateCorruptDefaultReason = GateStateCorruptPrefix + "Gate 本地状态文件损坏并已隔离，已以新计量纪元继续运行"
+
 // GateState 是 Gate 应用配置后的上报。
 type GateState struct {
 	AppliedRevision int64        `json:"applied_revision"`
@@ -348,6 +356,9 @@ type GateState struct {
 	ExecutionSeq    int64        `json:"execution_seq,omitempty"`
 	// CertSynced 表示这次只确认证书文件已换上，不是新的配置版本。
 	CertSynced bool `json:"cert_synced,omitempty"`
+	// StateCorrupt 表示 Gate 本地 state.json 解码失败（或重启时仍存在未确认上报的隔离文件），
+	// 已隔离并以新计量纪元继续运行。
+	StateCorrupt bool `json:"state_corrupt,omitempty"`
 }
 
 // CertSum 是证书与私钥一起计算的摘要；中心下发、Gate 核对已安装文件都用它。

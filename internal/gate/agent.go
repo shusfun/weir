@@ -347,12 +347,9 @@ func (a *Agent) applyLocked(ctx context.Context, cfg contracts.GateConfig) (cont
 }
 
 func (a *Agent) applyConfig(ctx context.Context, cfg contracts.GateConfig, customBaseline map[string]int64) (contracts.GateState, error) {
-	a.mu.Lock()
-	revoked := a.st.Revoked || a.center.revoked.Load()
-	appliedRev := a.st.Applied
-	a.mu.Unlock()
-	if revoked {
-		return contracts.GateState{}, errGateRevoked
+	appliedRev, err := a.applyGuard()
+	if err != nil {
+		return contracts.GateState{}, err
 	}
 	if a.isScout() {
 		return contracts.GateState{AppliedRevision: appliedRev, FailedRevision: cfg.Revision, Error: "scout role cannot apply proxy configuration"}, nil

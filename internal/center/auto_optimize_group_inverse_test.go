@@ -3,6 +3,7 @@ package center
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -148,7 +149,7 @@ func TestAutoOptimizeProxyGroupInverseDryRunAndExec(t *testing.T) {
 			ID:              1,
 			Name:            "AI 原名",
 			Kind:            "fallback",
-			Selector:        &contracts.ProxyGroupSelector{ExitID: ex.ID},
+			Selector:        &contracts.ProxyGroupSelector{ExitIDs: []int{ex.ID}},
 			ToleranceMS:     50,
 			IntervalSeconds: 60,
 		})
@@ -160,7 +161,7 @@ func TestAutoOptimizeProxyGroupInverseDryRunAndExec(t *testing.T) {
 				"group_id": float64(1),
 				"revision": float64(pol.Revision),
 				"name":     "AI 新名",
-				"selector": map[string]any{"exit_id": float64(ex.ID)},
+				"selector": map[string]any{"exit_ids": []any{float64(ex.ID)}},
 			},
 		}
 		inverse, dryInverse, _, err := s.buildAutoOptimizeInverse(ctx, "run-group-selector", []DraftStep{fwd})
@@ -190,8 +191,8 @@ func TestAutoOptimizeProxyGroupInverseDryRunAndExec(t *testing.T) {
 		if afterRev.Groups[0].Name != "AI 原名" {
 			t.Fatalf("expected name restored to AI 原名, got %q", afterRev.Groups[0].Name)
 		}
-		if afterRev.Groups[0].Selector == nil || afterRev.Groups[0].Selector.ExitID != ex.ID {
-			t.Fatalf("expected selector exit_id=%d, got %+v", ex.ID, afterRev.Groups[0].Selector)
+		if afterRev.Groups[0].Selector == nil || !slices.Equal(afterRev.Groups[0].Selector.ExitIDs, []int{ex.ID}) {
+			t.Fatalf("expected selector exit_ids=[%d], got %+v", ex.ID, afterRev.Groups[0].Selector)
 		}
 	})
 

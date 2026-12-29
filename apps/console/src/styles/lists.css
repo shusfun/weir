@@ -34,6 +34,6 @@
  * 设置分组（iOS 设置的开关行）：一组 SwitchField / CheckboxField（placement="end"）放进 .settings-group，
  * 行高 44，行间细分隔线，文字在左、控件靠右。外层卡片已是一组，不再画灰块。
  */
-.settings-group { display: grid; }
+.settings-group { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .settings-group > [data-slot=choice-field] { position: relative; min-height: var(--weir-tap-touch); padding-block: var(--weir-space-2); }
 .settings-group > [data-slot=choice-field] + [data-slot=choice-field]::before { content: ""; position: absolute; top: 0; right: 0; left: 0; height: 1px; background: var(--weir-line-soft); pointer-events: none; }

@@ -60,6 +60,10 @@ type Gate struct {
 	FailedRevision int64 `json:"failed_revision,omitempty"`
 	// LastError holds the value of the "last_error" field.
 	LastError string `json:"last_error,omitempty"`
+	// StateCorruptReason holds the value of the "state_corrupt_reason" field.
+	StateCorruptReason string `json:"state_corrupt_reason,omitempty"`
+	// StateCorruptAt holds the value of the "state_corrupt_at" field.
+	StateCorruptAt *time.Time `json:"state_corrupt_at,omitempty"`
 	// XrayStatsPort holds the value of the "xray_stats_port" field.
 	XrayStatsPort int `json:"xray_stats_port,omitempty"`
 	// SingboxStatsPort holds the value of the "singbox_stats_port" field.
@@ -96,9 +100,9 @@ func (*Gate) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case gate.FieldID, gate.FieldConfigRevision, gate.FieldAppliedRevision, gate.FieldFailedRevision, gate.FieldXrayStatsPort, gate.FieldSingboxStatsPort, gate.FieldMeterSeq, gate.FieldRenewalAmountMinor:
 			values[i] = new(sql.NullInt64)
-		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldRole, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldMeterEpoch, gate.FieldBillingNote, gate.FieldProviderName, gate.FieldProviderURL, gate.FieldRenewalCycle, gate.FieldRenewalCurrency:
+		case gate.FieldName, gate.FieldPublicKey, gate.FieldStatus, gate.FieldRole, gate.FieldPublicHost, gate.FieldCenterURL, gate.FieldVersion, gate.FieldHostname, gate.FieldArch, gate.FieldLastError, gate.FieldStateCorruptReason, gate.FieldMeterEpoch, gate.FieldBillingNote, gate.FieldProviderName, gate.FieldProviderURL, gate.FieldRenewalCycle, gate.FieldRenewalCurrency:
 			values[i] = new(sql.NullString)
-		case gate.FieldLastSeenAt, gate.FieldExpiresAt, gate.FieldCreatedAt:
+		case gate.FieldLastSeenAt, gate.FieldStateCorruptAt, gate.FieldExpiresAt, gate.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -261,6 +265,19 @@ func (_m *Gate) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field last_error", values[i])
 			} else if value.Valid {
 				_m.LastError = value.String
+			}
+		case gate.FieldStateCorruptReason:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field state_corrupt_reason", values[i])
+			} else if value.Valid {
+				_m.StateCorruptReason = value.String
+			}
+		case gate.FieldStateCorruptAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field state_corrupt_at", values[i])
+			} else if value.Valid {
+				_m.StateCorruptAt = new(time.Time)
+				*_m.StateCorruptAt = value.Time
 			}
 		case gate.FieldXrayStatsPort:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -436,6 +453,14 @@ func (_m *Gate) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("last_error=")
 	builder.WriteString(_m.LastError)
+	builder.WriteString(", ")
+	builder.WriteString("state_corrupt_reason=")
+	builder.WriteString(_m.StateCorruptReason)
+	builder.WriteString(", ")
+	if v := _m.StateCorruptAt; v != nil {
+		builder.WriteString("state_corrupt_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("xray_stats_port=")
 	builder.WriteString(fmt.Sprintf("%v", _m.XrayStatsPort))

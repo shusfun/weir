@@ -16,9 +16,12 @@ func TestLoadStateCorruptFileIsQuarantined(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := loadState(statePath)
-	if !errors.Is(err, ErrStateCorrupt) {
-		t.Fatalf("expected ErrStateCorrupt, got %v", err)
+	st, err := loadState(statePath)
+	if err != nil {
+		t.Fatalf("expected corrupt state to continue with fresh epoch, got err=%v", err)
+	}
+	if !st.corruptRecovery || st.Epoch == "" || st.Epoch == "old-epoch" {
+		t.Fatalf("expected corrupt recovery state with fresh epoch, got epoch=%q recovery=%v", st.Epoch, st.corruptRecovery)
 	}
 
 	matches, err := filepath.Glob(statePath + ".corrupt-*")
@@ -47,9 +50,6 @@ func TestLoadStateReadFailureIsNotQuarantined(t *testing.T) {
 	_, err := loadState(statePath)
 	if err == nil {
 		t.Fatal("expected read failure error, got nil")
-	}
-	if errors.Is(err, ErrStateCorrupt) {
-		t.Fatalf("read failure must not be wrapped as ErrStateCorrupt, got %v", err)
 	}
 	if _, statErr := os.Stat(statePath); statErr != nil {
 		t.Fatalf("original state path must remain in place after read failure, stat err: %v", statErr)

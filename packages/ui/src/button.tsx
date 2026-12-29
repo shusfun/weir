@@ -122,7 +122,7 @@ function ButtonGroup({
       data-slot="button-group"
       data-orientation={orientation}
       data-attached={attached ? "true" : undefined}
-      className={cn("weir-button-group", !attached && "gap-[var(--weir-gap-5)]", className)}
+      className={cn("weir-button-group", className)}
       {...props}
     >
       {children}

@@ -284,9 +284,9 @@ test("C10-7: unreadableDraftsText / formatDraftCountLabel 与各次级入口接�
   const dshText = fs.readFileSync(path.join(consoleSrcDir, "components/dsh.tsx"), "utf8");
   const attentionText = fs.readFileSync(path.join(consoleSrcDir, "lib/console-attention.ts"), "utf8");
 
-  // pages/gates.tsx、pages/observe.tsx 与 components/dsh.tsx 直接或间接引入含 import.meta.env.DEV 的模块，
-  // 在 Node ESM（无 Vite env 注入）下无法直接 import 挂载，故此处保留源码接线断言；
-  // 可挂载入口（NoticesButton、DraftsPending、OpsOverview）的渲染断言见 c11-console.test.mjs。
+  // 借助 registerHooks 将 import.meta.env.DEV 替换为布尔值即可在 Node ESM 中真实挂载这些入口
+  // （参见 c15-login-policy.test.mjs 与 c12-console.test.mjs）；此处保留 C10 的接线契约检查，
+  // 渲染行为断言见 c11-console.test.mjs 与 c12-console.test.mjs。
   assert.match(gatesText, /unreadableDraftsText\(/, "gates.tsx 应调用 unreadableDraftsText 生成指标条说明");
   assert.match(gatesText, /caption:\s*unreadableDraftsCaption/, "gates.tsx 指标条应绑定 caption");
   assert.doesNotMatch(gatesText, /<DraftsUnreadableNotice\b/, "gates.tsx 不可读提示只走指标条 caption，不在指标条上方重复渲染");

@@ -3,28 +3,33 @@ package center
 import (
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestJSONCodecC15SelectorExitIDFromAny(t *testing.T) {
+func TestJSONCodecC15SelectorExitIDsFromAny(t *testing.T) {
 	parallelTest(t)
 
-	if id, ok, err := selectorExitIDFromAny(nil); err != nil || ok || id != 0 {
-		t.Fatalf("nil selector = (%d, %v, %v), want (0, false, nil)", id, ok, err)
+	if ids, ok, err := selectorExitIDsFromAny(nil); err != nil || ok || len(ids) != 0 {
+		t.Fatalf("nil selector = (%v, %v, %v), want (nil, false, nil)", ids, ok, err)
 	}
 
-	if _, _, err := selectorExitIDFromAny(map[string]any{"x": make(chan int)}); err == nil || !strings.Contains(err.Error(), "编码失败") {
+	if _, _, err := selectorExitIDsFromAny(map[string]any{"x": make(chan int)}); err == nil || !strings.Contains(err.Error(), "编码失败") {
 		t.Fatalf("unmarshalable selector err = %v, want error containing %q", err, "编码失败")
 	}
 
-	if _, _, err := selectorExitIDFromAny("not-an-object"); err == nil || !strings.Contains(err.Error(), "解码失败") {
+	if _, _, err := selectorExitIDsFromAny("not-an-object"); err == nil || !strings.Contains(err.Error(), "解码失败") {
 		t.Fatalf("non-object selector err = %v, want error containing %q", err, "解码失败")
 	}
 
-	id, ok, err := selectorExitIDFromAny(map[string]any{"exit_id": 5})
-	if err != nil || !ok || id != 5 {
-		t.Fatalf("valid selector = (%d, %v, %v), want (5, true, nil)", id, ok, err)
+	if _, _, err := selectorExitIDsFromAny(map[string]any{"exit_id": 5}); err == nil || !strings.Contains(err.Error(), "解码失败") {
+		t.Fatalf("legacy exit_id selector err = %v, want error containing %q", err, "解码失败")
+	}
+
+	ids, ok, err := selectorExitIDsFromAny(map[string]any{"exit_ids": []int{9, 5}})
+	if err != nil || !ok || !slices.Equal(ids, []int{5, 9}) {
+		t.Fatalf("valid selector = (%v, %v, %v), want ([5 9], true, nil)", ids, ok, err)
 	}
 }
 

@@ -235,10 +235,7 @@ func (s *Server) syncGroupInheritanceLocked(ctx context.Context, account *ent.Us
 	var activeInherited []inheritedGroupRules
 	for _, source := range sourceVersions {
 		group := source.Snapshot
-		if group.Selector != nil {
-			copied := *group.Selector
-			group.Selector = &copied
-		}
+		group.Selector = group.Selector.Clone()
 		if (group.Selector == nil && len(group.Members) < minimum) || len(policy.Groups) >= contracts.MaxProxyGroups || groupNameTaken(policy.Groups, group.Name) {
 			continue
 		}
@@ -406,10 +403,7 @@ func sameCustomEntry(left, right contracts.CustomEntry) bool {
 }
 
 func sameGroupSelector(left, right *contracts.ProxyGroupSelector) bool {
-	if left == nil || right == nil {
-		return left == right
-	}
-	return *left == *right
+	return left.Equal(right)
 }
 
 func sameProxyGroup(left, right contracts.ProxyGroup) bool {

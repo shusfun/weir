@@ -260,6 +260,14 @@ func (a *Agent) workerLoop(ctx context.Context) {
 	}
 	defer func() { cancelLoop(); w.stop(); applyWG.Wait() }()
 	for ctx.Err() == nil {
+		// 状态损坏恢复时，必须先向中心上报并获得回应（若已被吊销则落盘并退出），此前不拉取也不应用任何配置。
+		if !a.ensureCorruptReported(ctx) {
+			if a.center.revoked.Load() {
+				return
+			}
+			a.sleepWorker(ctx, 2*time.Second)
+			continue
+		}
 		// 若有尚未被中心确认的回执，先补发（不重复应用/重启配置）。
 		applyMu.Lock()
 		retryState := pendingState

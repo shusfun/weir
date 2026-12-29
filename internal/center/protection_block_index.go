@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -17,8 +18,10 @@ import (
 // 重启后内存集合清空，清除告警前仍会通过 KV 复核是否还有未修复的损坏标记，避免任意健康写入误清告警。
 type autoBlockCorruptState struct {
 	sync.Mutex
-	keys     map[string]struct{}
-	overflow bool
+	keys          map[string]struct{}
+	overflow      bool
+	persistFailed bool
+	epoch         uint64
 }
 
 const (
@@ -45,12 +48,19 @@ func autoBlockCorruptMarkerKey(indexKey string) string {
 
 // recordCorruptAutoBlockKey 把损坏索引键写入带 TTL 的 KV 标记并加入有界进程内集合，
 // 保证任一健康键写/删成功或进程重启后都不会误清其他仍损坏键的 auto-block-index 告警。
+// 若 KV 标记持久化失败，置 persistFailed=true 以保守保留告警，避免缺失标记时被空扫描误清。
 func (s *Server) recordCorruptAutoBlockKey(ctx context.Context, key string) {
 	markerKey := autoBlockCorruptMarkerKey(key)
+	persisted := true
 	if err := s.Store.KV.Set(ctx, markerKey, "1", autoBlockCorruptTTL); err != nil {
+		persisted = false
 		slog.WarnContext(ctx, "save corrupt auto block index marker failed", "marker_key", markerKey, "err", sanitizeReasonError(err))
 	}
 	s.autoBlockCorrupt.Lock()
+	s.autoBlockCorrupt.epoch++
+	if !persisted {
+		s.autoBlockCorrupt.persistFailed = true
+	}
 	if s.autoBlockCorrupt.keys == nil {
 		s.autoBlockCorrupt.keys = make(map[string]struct{})
 	}
@@ -65,7 +75,7 @@ func (s *Server) recordCorruptAutoBlockKey(ctx context.Context, key string) {
 }
 
 // hasPersistedCorruptAutoBlockMarkers 检查 KV 中是否仍存在任一未修复且未过期的损坏标记。
-// 遇到 KV 读错时返回 (true, err)，保守保留告警避免误清。
+// 遇到 KV 读错或分页游标停滞时返回 (true, err)，保守保留告警避免误清。
 func (s *Server) hasPersistedCorruptAutoBlockMarkers(ctx context.Context) (bool, error) {
 	cursor := ""
 	for {
@@ -76,15 +86,18 @@ func (s *Server) hasPersistedCorruptAutoBlockMarkers(ctx context.Context) (bool,
 		if len(page) > 0 {
 			return true, nil
 		}
-		if next == "" || next == cursor {
+		if next == "" {
 			return false, nil
+		}
+		if next == cursor {
+			return true, errors.New("auto block corrupt marker scan cursor stalled")
 		}
 		cursor = next
 	}
 }
 
-// clearCorruptAutoBlockKey 仅在内存集合与 KV 持久化损坏标记复核都确认无剩余损坏键时才清零告警。
-// 若 KV 删除或复核失败，保守保留告警并记录日志。
+// clearCorruptAutoBlockKey 仅在内存集合为空、未曾发生损坏标记持久化失败、
+// 完整 KV 扫描确认无剩余标记且扫描期间没有新损坏记录时才清零告警。
 func (s *Server) clearCorruptAutoBlockKey(ctx context.Context, key string) {
 	markerKey := autoBlockCorruptMarkerKey(key)
 	if err := s.Store.KV.Del(ctx, markerKey); err != nil {
@@ -94,9 +107,14 @@ func (s *Server) clearCorruptAutoBlockKey(ctx context.Context, key string) {
 	s.autoBlockCorrupt.Lock()
 	delete(s.autoBlockCorrupt.keys, key)
 	remaining := len(s.autoBlockCorrupt.keys)
-	overflow := s.autoBlockCorrupt.overflow
+	persistFailed := s.autoBlockCorrupt.persistFailed
+	epoch := s.autoBlockCorrupt.epoch
 	s.autoBlockCorrupt.Unlock()
 	if remaining > 0 {
+		return
+	}
+	if persistFailed {
+		slog.WarnContext(ctx, "keeping auto-block-index alert after prior marker persist failure", "marker_key", markerKey)
 		return
 	}
 	hasMore, err := s.hasPersistedCorruptAutoBlockMarkers(ctx)
@@ -107,13 +125,13 @@ func (s *Server) clearCorruptAutoBlockKey(ctx context.Context, key string) {
 	if hasMore {
 		return
 	}
-	if overflow {
-		s.autoBlockCorrupt.Lock()
-		if len(s.autoBlockCorrupt.keys) == 0 {
-			s.autoBlockCorrupt.overflow = false
-		}
+	s.autoBlockCorrupt.Lock()
+	if len(s.autoBlockCorrupt.keys) > 0 || s.autoBlockCorrupt.persistFailed || s.autoBlockCorrupt.epoch != epoch {
 		s.autoBlockCorrupt.Unlock()
+		return
 	}
+	s.autoBlockCorrupt.overflow = false
+	s.autoBlockCorrupt.Unlock()
 	s.tasks.note("auto-block-index", nil)
 }
 

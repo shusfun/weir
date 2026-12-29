@@ -75,6 +75,7 @@ import { ApiError, api, clause } from "../api";
 import { applyGateRestartWindowNow, formatRestartWindowMeta, formatRestartWindowStatus, type GateRestartWindow } from "../lib/restart-window";
 import { useRowAction } from "../lib/action";
 import { GateUpdateLine, GateVersion, gateLags } from "./gate-version";
+import { GateStateCorruptNotice } from "./gate-state-corrupt-notice";
 import { gateConnectionBadgeMeta, isGateOnline } from "../lib/lines-view";
 import { ActionsWait } from "./wait";
 import { State } from "./feedback";
@@ -100,13 +101,11 @@ import {
   useGateOptimize,
   useScenarioAdvisor,
 } from "./gate-optimize";
-
 import { ObjectContext } from "./object-context";
 import { ObjectLink } from "./object-link";
 import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
 import { useConsoleContext } from "../lib/console-context";
-
 interface Port {
   port: number;
   proto: string;
@@ -377,6 +376,7 @@ export function GateDetail({
             </div>
           )}
           <GateUpdateLine gate={gate} />
+          <GateStateCorruptNotice gate={gate} isAdmin={isAdmin} />
           {restartWindow && (
             <Notice tone="warn">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -694,7 +694,7 @@ export function GateDetail({
             {!fw ? unknown : fw.error ? `${fw.tool}：读取失败（${fw.error}）` : fw.tool === "none" ? "没有检测到防火墙" : !fw.active ? `${fw.tool} 未启用（全部放行）` : `${fw.tool} 已启用，放行 ${fw.rules?.length ? fw.rules.join("、") : "无端口"}`}
           </small>
           <SectionHeader flush title="其他程序占用的端口" />
-          {foreign.length === 0 ? <small>{gate.listening_ports ? "没有" : unknown}</small> : (
+          {gate.listening_ports_unavailable ? <small>端口占用暂时读不到</small> : foreign.length === 0 ? <small>{gate.listening_ports ? "没有" : unknown}</small> : (
             <div className="flex flex-wrap gap-1.5">{foreign.map((p) => <Badge key={p.proto + p.port} variant="soft" tone="neutral">{p.port}/{p.proto}{p.process ? ` ${p.process}` : ""}</Badge>)}</div>
           )}
           {!scout && <GateBrowserTest gateId={gate.id} />}
@@ -870,8 +870,8 @@ export function GateDetail({
           {maskSensitiveText(gate.object_state?.reason || "当前状态未知", masked)} · {gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址"} · 最近心跳 {date(gate.last_seen_at)}
         </DialogDescription>
         <DialogPinned className="gap-2 border-b border-[var(--weir-line-soft)] pb-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-2 pr-10 sm:flex-1 sm:pr-0">
               <StatusLamp size="sm" tone={gateConn.lamp} label={gateConnLabel} />
               <span className="min-w-0 truncate text-headline font-semibold text-[var(--weir-ink)]" title={gate.name}>{gate.name}</span>
               {scout && <Badge variant="soft" tone="info" className="shrink-0">Scout 探针</Badge>}
@@ -879,12 +879,8 @@ export function GateDetail({
                 {gateConnLabel}{gateLags(gate) ? "" : ` · ${gate.version || "版本未知"}`}
               </span>
             </div>
-            <ActionGroup wrap={false} className="shrink-0">
-              {!scout && (
-                <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setTab("nodes")}>
-                  节点
-                </Button>
-              )}
+            <ActionGroup wrap={false} className="shrink-0 self-start sm:self-auto">
+              {!scout && <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setTab("nodes")}>节点</Button>}
               <GateLifecycle gate={gate} size="sm" onDeleted={close} />
             </ActionGroup>
           </div>

@@ -1,8 +1,7 @@
 // 新中心接口的类型与通用换算（Gate、节点、用户、链接、链式代理、订阅）。
 import type { LampTone } from "@weir/ui";
-import type { ObjectRef } from "./objects-core.ts";
-
-export interface ObjectState { status: string; label?: string; reason: string; observed_at?: string | null; next: string[]; blocked_by_gate?: boolean }
+import type { ObjectRef, ObjectState, ObjectWarning } from "./objects-core.ts";
+export type { ObjectState, ObjectWarning };
 export function objectStatus(state?: ObjectState): [string, Exclude<LampTone, "active">, string] {
   if (!state) return ["未知", "unknown", "中心尚未提供状态结论"];
   const tone: Record<string, Exclude<LampTone, "active">> = { ok: "ok", partial: "warn", failed: "bad", warning: "warn", pending: "warn", stale: "warn", idle: "idle", disabled: "off", revoked: "off", unavailable: "off" };
@@ -39,7 +38,7 @@ export interface Gate {
   version: string;
   hostname: string;
   arch: string;
-  last_error: string;
+  last_error: string; state_corrupt_reason?: string; state_corrupt_at?: string | null; listening_ports_unavailable?: boolean;
   last_seen_at?: string;
   kernels_running?: Record<string, string>;
   // Gate 上报的 1Panel 状态；缺失表示还没有上报（未知）。
@@ -598,8 +597,8 @@ export interface ProxyPolicy {
 export interface ProxyGroup {
   id: number; name: string; kind: "fallback" | "url-test" | "select";
   members: string[]; interval_seconds: number; tolerance_ms: number;
-  // selector 非空为动态选择器组：成员由服务端按用户与实时资格现算，只读，不可手改。
-  selector?: { exit_id: number } | null;
+  // selector 非空为动态选择器组：成员由服务端按绑定出口与实时资格现算，只读，不可手改。
+  selector?: { exit_ids: number[] } | null;
 }
 export interface ProxyLine {
   ref: string; name: string; node_id: number; chain_id?: number; gate_id?: number; entry_group?: string; gate_name?: string;

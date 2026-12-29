@@ -94,6 +94,14 @@ func (s *Server) agentState(c *gin.Context) {
 		failure(c, 400, "invalid_gate_state")
 		return
 	}
+	if st.StateCorrupt {
+		if err := s.recordGateStateCorrupt(ctx, g, st); err != nil {
+			failInternal(c, 500, "save_failed", err)
+			return
+		}
+		c.JSON(200, gin.H{"ok": true})
+		return
+	}
 	isFailure := st.FailedRevision > 0 || st.ConflictPort > 0
 	failFP := ""
 	duplicateFailure := false
@@ -250,23 +258,6 @@ func (s *Server) agentState(c *gin.Context) {
 		s.notifyConsole("sync", "")
 	}
 	c.JSON(200, gin.H{"ok": true})
-}
-
-// recordCompileFailure 将 compileGateConfig 失败原因经脱敏写入 LastError，相同原因不重复写库。
-func (s *Server) recordCompileFailure(ctx context.Context, g *ent.Gate, err error) {
-	if g == nil || err == nil {
-		return
-	}
-	msg := "配置编译失败：" + redact(err.Error())
-	if len(msg) > 8192 {
-		msg = msg[:8192]
-	}
-	if g.LastError == msg {
-		return
-	}
-	if saveErr := s.Store.Ent.Gate.UpdateOneID(g.ID).SetLastError(msg).Exec(ctx); saveErr != nil {
-		slog.Error("record gate compile failure", "gate", g.ID, "err", redact(saveErr.Error()))
-	}
 }
 
 func publicAddress(ip string) string {

@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/shusfun/weir/internal/kernels"
+	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 )
 
@@ -60,13 +61,13 @@ func (s *Server) resolveObject(ctx context.Context, typ, key string) (objectRef,
 	case "account_plan":
 		p, err := db.AccountPlan.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = p.ID, p.Name
 	case "access_code":
 		code, err := db.AccessCode.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = code.ID, "账户码 #"+strconv.Itoa(code.ID)
 	case "proxy_group":
@@ -78,11 +79,11 @@ func (s *Server) resolveObject(ctx context.Context, typ, key string) (objectRef,
 		}
 		u, err := db.User.Get(ctx, uid)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		pol, pErr := loadPolicy(u)
 		if pErr != nil {
-			return ref, false, nil
+			return ref, false, pErr
 		}
 		for _, g := range pol.Groups {
 			if g.ID == gid {
@@ -99,43 +100,43 @@ func (s *Server) resolveObject(ctx context.Context, typ, key string) (objectRef,
 	case "client_device":
 		dev, err := db.ClientDevice.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name, ref.Owner = dev.ID, dev.Name, dev.UserID
 	case "gate":
 		g, err := db.Gate.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = g.ID, g.Name
 	case "exit":
 		e, err := db.Exit.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = e.ID, firstNonEmpty(e.Remark, exitKindLabel(string(e.Kind)))
 	case "route":
 		r, err := db.Route.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name, ref.Owner = r.ID, routeLabel(r), r.GateID
 	case "edge_pool":
 		p, err := db.EdgePool.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = p.ID, p.Name
 	case "node":
 		n, err := db.Node.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = n.ID, n.Name
 	case "user":
 		u, err := db.User.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = u.ID, u.Email
 		if u.Name != "" {
@@ -144,43 +145,43 @@ func (s *Server) resolveObject(ctx context.Context, typ, key string) (objectRef,
 	case "link":
 		l, err := db.Link.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name, ref.Owner = l.ID, l.Name, l.UserID
 	case "chain":
 		ch, err := db.Chain.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name, ref.Owner = ch.ID, ch.Name, ch.UserID
 	case "source":
 		v, err := db.SubSource.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = v.ID, v.Name
 	case "profile":
 		v, err := db.SubProfile.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = v.ID, v.Name
 	case "cert":
 		v, err := db.Certificate.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = v.ID, v.Domain
 	case "audit":
 		v, err := db.Audit.Get(ctx, id)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.ID, ref.Name = v.ID, v.Action
 	case "page":
 		v, err := db.Resource.Query().Where(resource.KindEQ(kindPage), resource.KeyEQ(key)).Only(ctx)
 		if err != nil {
-			return ref, false, nil
+			return objectLookupErr(ref, err)
 		}
 		ref.Key, ref.Name = v.Key, v.Key
 	case "driver":
@@ -209,6 +210,13 @@ func (s *Server) resolveObject(ctx context.Context, typ, key string) (objectRef,
 		ref.Key = strconv.Itoa(ref.ID)
 	}
 	return ref, true, nil
+}
+
+func objectLookupErr(ref objectRef, err error) (objectRef, bool, error) {
+	if ent.IsNotFound(err) {
+		return ref, false, nil
+	}
+	return ref, false, err
 }
 
 func kernelKnown(name string) bool {

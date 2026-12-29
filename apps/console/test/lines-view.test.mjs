@@ -6,6 +6,7 @@ import {
   gateConnectionBadgeMeta,
   gateFolderStatus,
   gateNeedsAttention,
+  gateStateCorruptWarning,
   isGateOnline,
   kernelDownloadProgress,
   kernelUpgradeImpact,
@@ -219,6 +220,23 @@ test("gateConnectionBadgeMeta 统一在线、离线、待生效、应用失败�
     tone: "bad",
     lamp: "bad",
   });
+  const corruptGate = {
+    status: "active",
+    online: true,
+    state: "applied",
+    object_state: {
+      status: "ok",
+      label: "在线",
+      warnings: [{ code: "gate_state_corrupt", label: "状态损坏", reason: "已隔离" }],
+    },
+  };
+  assert.deepEqual(gateConnectionBadgeMeta(corruptGate), { label: "在线", tone: "ok", lamp: "ok" });
+  assert.deepEqual(gateStateCorruptWarning(corruptGate), {
+    code: "gate_state_corrupt",
+    label: "状态损坏",
+    reason: "已隔离",
+  });
+  assert.equal(gateNeedsAttention(corruptGate), true);
   assert.deepEqual(
     gateConnectionBadgeMeta({ status: "active", online: true, state: "applied", object_state: { status: "stale" } }),
     { label: "离线", tone: "warn", lamp: "warn" },

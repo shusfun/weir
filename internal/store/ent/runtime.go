@@ -1162,54 +1162,58 @@ func init() {
 	gateDescLastError := gateFields[20].Descriptor()
 	// gate.DefaultLastError holds the default value on creation for the last_error field.
 	gate.DefaultLastError = gateDescLastError.Default.(string)
+	// gateDescStateCorruptReason is the schema descriptor for state_corrupt_reason field.
+	gateDescStateCorruptReason := gateFields[21].Descriptor()
+	// gate.DefaultStateCorruptReason holds the default value on creation for the state_corrupt_reason field.
+	gate.DefaultStateCorruptReason = gateDescStateCorruptReason.Default.(string)
 	// gateDescXrayStatsPort is the schema descriptor for xray_stats_port field.
-	gateDescXrayStatsPort := gateFields[21].Descriptor()
+	gateDescXrayStatsPort := gateFields[23].Descriptor()
 	// gate.DefaultXrayStatsPort holds the default value on creation for the xray_stats_port field.
 	gate.DefaultXrayStatsPort = gateDescXrayStatsPort.Default.(int)
 	// gateDescSingboxStatsPort is the schema descriptor for singbox_stats_port field.
-	gateDescSingboxStatsPort := gateFields[22].Descriptor()
+	gateDescSingboxStatsPort := gateFields[24].Descriptor()
 	// gate.DefaultSingboxStatsPort holds the default value on creation for the singbox_stats_port field.
 	gate.DefaultSingboxStatsPort = gateDescSingboxStatsPort.Default.(int)
 	// gateDescMeterEpoch is the schema descriptor for meter_epoch field.
-	gateDescMeterEpoch := gateFields[23].Descriptor()
+	gateDescMeterEpoch := gateFields[25].Descriptor()
 	// gate.DefaultMeterEpoch holds the default value on creation for the meter_epoch field.
 	gate.DefaultMeterEpoch = gateDescMeterEpoch.Default.(string)
 	// gateDescMeterSeq is the schema descriptor for meter_seq field.
-	gateDescMeterSeq := gateFields[24].Descriptor()
+	gateDescMeterSeq := gateFields[26].Descriptor()
 	// gate.DefaultMeterSeq holds the default value on creation for the meter_seq field.
 	gate.DefaultMeterSeq = gateDescMeterSeq.Default.(int64)
 	// gateDescBillingNote is the schema descriptor for billing_note field.
-	gateDescBillingNote := gateFields[26].Descriptor()
+	gateDescBillingNote := gateFields[28].Descriptor()
 	// gate.DefaultBillingNote holds the default value on creation for the billing_note field.
 	gate.DefaultBillingNote = gateDescBillingNote.Default.(string)
 	// gate.BillingNoteValidator is a validator for the "billing_note" field. It is called by the builders before save.
 	gate.BillingNoteValidator = gateDescBillingNote.Validators[0].(func(string) error)
 	// gateDescProviderName is the schema descriptor for provider_name field.
-	gateDescProviderName := gateFields[27].Descriptor()
+	gateDescProviderName := gateFields[29].Descriptor()
 	// gate.DefaultProviderName holds the default value on creation for the provider_name field.
 	gate.DefaultProviderName = gateDescProviderName.Default.(string)
 	// gate.ProviderNameValidator is a validator for the "provider_name" field. It is called by the builders before save.
 	gate.ProviderNameValidator = gateDescProviderName.Validators[0].(func(string) error)
 	// gateDescProviderURL is the schema descriptor for provider_url field.
-	gateDescProviderURL := gateFields[28].Descriptor()
+	gateDescProviderURL := gateFields[30].Descriptor()
 	// gate.DefaultProviderURL holds the default value on creation for the provider_url field.
 	gate.DefaultProviderURL = gateDescProviderURL.Default.(string)
 	// gate.ProviderURLValidator is a validator for the "provider_url" field. It is called by the builders before save.
 	gate.ProviderURLValidator = gateDescProviderURL.Validators[0].(func(string) error)
 	// gateDescRenewalCycle is the schema descriptor for renewal_cycle field.
-	gateDescRenewalCycle := gateFields[29].Descriptor()
+	gateDescRenewalCycle := gateFields[31].Descriptor()
 	// gate.DefaultRenewalCycle holds the default value on creation for the renewal_cycle field.
 	gate.DefaultRenewalCycle = gateDescRenewalCycle.Default.(string)
 	// gate.RenewalCycleValidator is a validator for the "renewal_cycle" field. It is called by the builders before save.
 	gate.RenewalCycleValidator = gateDescRenewalCycle.Validators[0].(func(string) error)
 	// gateDescRenewalCurrency is the schema descriptor for renewal_currency field.
-	gateDescRenewalCurrency := gateFields[31].Descriptor()
+	gateDescRenewalCurrency := gateFields[33].Descriptor()
 	// gate.DefaultRenewalCurrency holds the default value on creation for the renewal_currency field.
 	gate.DefaultRenewalCurrency = gateDescRenewalCurrency.Default.(string)
 	// gate.RenewalCurrencyValidator is a validator for the "renewal_currency" field. It is called by the builders before save.
 	gate.RenewalCurrencyValidator = gateDescRenewalCurrency.Validators[0].(func(string) error)
 	// gateDescCreatedAt is the schema descriptor for created_at field.
-	gateDescCreatedAt := gateFields[32].Descriptor()
+	gateDescCreatedAt := gateFields[34].Descriptor()
 	// gate.DefaultCreatedAt holds the default value on creation for the created_at field.
 	gate.DefaultCreatedAt = gateDescCreatedAt.Default.(func() time.Time)
 	gateactionFields := schema.GateAction{}.Fields()

@@ -397,7 +397,7 @@ func buildScenarioPolicy(latest *ent.User, plan *validatedScenarioPlan, targets 
 			ID:              allocateProxyGroupID(&pol),
 			Name:            contracts.ScenarioAIGroupName,
 			Kind:            "fallback",
-			Selector:        &contracts.ProxyGroupSelector{ExitID: plan.aiExit.ID},
+			Selector:        &contracts.ProxyGroupSelector{ExitIDs: []int{plan.aiExit.ID}},
 			Members:         nil,
 			IntervalSeconds: contracts.DefaultGroupIntervalSeconds,
 			ToleranceMS:     50,
@@ -406,7 +406,7 @@ func buildScenarioPolicy(latest *ent.User, plan *validatedScenarioPlan, targets 
 		aiGroup = pol.Groups[idx]
 		aiGroup.Name = contracts.ScenarioAIGroupName
 		aiGroup.Kind = "fallback"
-		aiGroup.Selector = &contracts.ProxyGroupSelector{ExitID: plan.aiExit.ID}
+		aiGroup.Selector = &contracts.ProxyGroupSelector{ExitIDs: []int{plan.aiExit.ID}}
 		aiGroup.Members = nil
 		if aiGroup.IntervalSeconds < 30 {
 			aiGroup.IntervalSeconds = contracts.DefaultGroupIntervalSeconds
@@ -708,75 +708,14 @@ func (s *Server) aiRouteFindings(ctx context.Context) ([]aiRouteFinding, error) 
 				continue
 			}
 			if grp.Selector != nil {
-				exitID := grp.Selector.ExitID
-				gateSet := make(map[int]bool)
-				selectorGates := make([]*ent.Gate, 0)
-				for _, n := range nodes {
-					if !n.Enabled || n.Role != node.RoleClient || n.Kernel != "sing-box" || n.ExitID != exitID {
-						continue
-					}
-					if gateSet[n.GateID] {
-						continue
-					}
-					if g := gateByID[n.GateID]; g != nil {
-						gateSet[n.GateID] = true
-						selectorGates = append(selectorGates, g)
-					}
+				fg, selFindings, selErr := s.inspectSelectorGroupAIFindings(ctx, u, grp, nodes, gateByID, exitByID, now, checkExitHealth)
+				if selErr != nil {
+					return nil, selErr
 				}
-				slices.SortFunc(selectorGates, func(a, b *ent.Gate) int { return a.ID - b.ID })
-				firstGateID := 0
-				if len(selectorGates) > 0 {
-					firstGateID = selectorGates[0].ID
+				if firstAIGateID == 0 && fg > 0 {
+					firstAIGateID = fg
 				}
-				if firstAIGateID == 0 && firstGateID > 0 {
-					firstAIGateID = firstGateID
-				}
-				if ex := exitByID[exitID]; ex != nil {
-					hops, hopErr := s.exitHops(ctx, ex)
-					if hopErr != nil || hops > advisorMaxAIHops {
-						detail := fmt.Sprintf("分组「%s」使用出口「%s」跳数为 %d（超过上限 %d 跳）", grp.Name, exitLabel(ex), hops, advisorMaxAIHops)
-						if hopErr != nil {
-							detail = fmt.Sprintf("分组「%s」使用出口「%s」跳数异常：%s", grp.Name, exitLabel(ex), hopErr.Error())
-						}
-						findings = append(findings, aiRouteFinding{
-							Kind:    aiFindingMultiHop,
-							UserID:  u.ID,
-							GroupID: grp.ID,
-							GateID:  firstGateID,
-							ExitID:  ex.ID,
-							Detail:  detail,
-						})
-					}
-				}
-				if err := checkExitHealth(u.ID, grp.ID, firstGateID, exitID, grp.Name); err != nil {
-					return nil, err
-				}
-				eligMap, err := s.gateEligibilityBatch(ctx, selectorGates, gatePurposeAI, exitID, now)
-				if err != nil {
-					return nil, err
-				}
-				eligibleCount := 0
-				for _, g := range selectorGates {
-					if !eligMap[g.ID].Excluded {
-						eligibleCount++
-					}
-				}
-				if eligibleCount == 0 {
-					detail := fmt.Sprintf("%s暂无合格入口", grp.Name)
-					if len(selectorGates) > 0 {
-						detail = fmt.Sprintf("%s暂无合格入口（共 %d 台候选入口均不符合资格）", grp.Name, len(selectorGates))
-					} else {
-						detail = fmt.Sprintf("%s暂无合格入口（无可用的 sing-box 节点）", grp.Name)
-					}
-					findings = append(findings, aiRouteFinding{
-						Kind:    aiFindingRateLimited,
-						UserID:  u.ID,
-						GroupID: grp.ID,
-						GateID:  firstGateID,
-						ExitID:  exitID,
-						Detail:  detail,
-					})
-				}
+				findings = append(findings, selFindings...)
 				continue
 			}
 

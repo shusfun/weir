@@ -2,6 +2,7 @@ package center
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -9,14 +10,40 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
+	"github.com/shusfun/weir/packages/contracts"
 )
+
+type objectWarning struct {
+	Code   string `json:"code"`
+	Label  string `json:"label"`
+	Reason string `json:"reason"`
+}
+
+type objectState struct {
+	BlockedByGate bool            `json:"blocked_by_gate,omitempty"`
+	Status        string          `json:"status"`
+	Label         string          `json:"label,omitempty"`
+	Reason        string          `json:"reason"`
+	ObservedAt    *time.Time      `json:"observed_at"`
+	Next          []string        `json:"next"`
+	Warnings      []objectWarning `json:"warnings"`
+}
+
+func (s objectState) MarshalJSON() ([]byte, error) {
+	type alias objectState
+	out := alias(s)
+	if out.Warnings == nil {
+		out.Warnings = []objectWarning{}
+	}
+	return json.Marshal(out)
+}
 
 func gateObjectState(g *ent.Gate) objectState {
 	return gateObjectStateAt(g, time.Now())
 }
 
 func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
-	v := objectState{Status: "unknown", Label: "未知", Reason: "VPS 尚未上报心跳", Next: []string{"connect"}}
+	v := objectState{Status: "unknown", Label: "未知", Reason: "VPS 尚未上报心跳", Next: []string{"connect"}, Warnings: []objectWarning{}}
 	if g == nil {
 		v.Status, v.Reason, v.Next = "unavailable", "VPS 已删除", []string{}
 		return v
@@ -27,7 +54,6 @@ func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
 		v.Status, v.Label, v.Reason, v.Next = "revoked", "已撤销", "设备身份已撤销，不能再获取配置", []string{"delete"}
 	case g.LastSeenAt == nil:
 		v.Next = []string{"connect", "delete"}
-		return v
 	case now.Sub(*g.LastSeenAt) >= gateOnlineTTL:
 		v.Status, v.Label, v.Reason = "stale", "离线", "超过 90 秒没有收到心跳，当前运行状态未知"
 	case g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision:
@@ -36,6 +62,17 @@ func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
 		v.Status, v.Label, v.Reason, v.Next = "pending", "待生效", "配置已更新，等待 VPS 应用回执", []string{"details"}
 	default:
 		v.Status, v.Label, v.Reason, v.Next = "ok", "在线", "已收到心跳且配置已生效；节点连通性以各路径实测为准", []string{"details"}
+	}
+	if g.StateCorruptReason != "" || g.StateCorruptAt != nil {
+		reason := g.StateCorruptReason
+		if reason == "" {
+			reason = contracts.GateStateCorruptDefaultReason
+		}
+		v.Warnings = append(v.Warnings, objectWarning{
+			Code:   "gate_state_corrupt",
+			Label:  "状态损坏",
+			Reason: reason,
+		})
 	}
 	return v
 }
@@ -63,6 +100,8 @@ func computeNodeObjectState(n *ent.Node, g *ent.Gate, state, why string, test *n
 		return objectState{Status: "disabled", Label: "已停用", Reason: "节点已停用，不在订阅里", Next: []string{"enable"}}
 	}
 	v := gateObjectStateAt(g, now)
+	// 告警属于 Gate 对象本身，节点状态只继承阻断结论，避免各分支有的带、有的不带。
+	v.Warnings = nil
 	if v.Status != "ok" {
 		v.BlockedByGate = true
 		return v

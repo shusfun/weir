@@ -36,10 +36,7 @@ func clonePolicyForSnapshot(pol contracts.ProxyPolicy) contracts.ProxyPolicy {
 			} else {
 				gc.Members = nil
 			}
-			if g.Selector != nil {
-				sel := *g.Selector
-				gc.Selector = &sel
-			}
+			gc.Selector = g.Selector.Clone()
 			if len(g.Rules) > 0 {
 				gc.Rules = slices.Clone(g.Rules)
 			} else {

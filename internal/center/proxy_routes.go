@@ -889,8 +889,8 @@ func (s *Server) putTypeExitNow(c *gin.Context, admin bool) {
 		failInternal(c, 500, "sync_failed", err)
 		return
 	}
-	if _, perr := s.pruneUserGroupMembers(ctx, u.ID, nil); len(bumpedDropped) > 0 {
-		s.noteProxyGroupPrune(perr)
+	if len(bumpedDropped) > 0 {
+		s.pruneUserGroupMembersAndNote(ctx, u.ID)
 	}
 	s.audit(c, "proxy.type_exit", "user:"+itoa(u.ID), "ok")
 	err = s.checkFault("putTypeExitNow.postSaveUserGet")
@@ -1064,8 +1064,7 @@ func (s *Server) deleteTypeExitNow(c *gin.Context, admin bool) {
 		failInternal(c, 500, "sync_failed", err)
 		return
 	}
-	_, perr := s.pruneUserGroupMembers(ctx, u.ID, nil)
-	s.noteProxyGroupPrune(perr)
+	s.pruneUserGroupMembersAndNote(ctx, u.ID)
 	u, err = s.Store.Ent.User.Get(ctx, u.ID)
 	if err != nil {
 		failInternal(c, 503, "query_failed", err)

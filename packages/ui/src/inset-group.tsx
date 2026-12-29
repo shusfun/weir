@@ -62,11 +62,13 @@ function SettingsRow({
       {...props}
     >
       <span className="flex min-w-0 flex-1 flex-col gap-[var(--weir-gap-5)] sm:flex-row sm:items-center sm:justify-between sm:gap-[var(--weir-space-4)]">
-        <span className="min-w-0">
-          <strong className="block text-body font-medium leading-[var(--weir-leading-body)] text-[var(--weir-ink)]">{title}</strong>
-          {description ? <small className="block text-meta leading-[var(--weir-leading-meta)] text-[var(--weir-ink-3)]">{description}</small> : null}
+        <span className="min-w-0 sm:flex-1">
+          <strong className="block break-words text-body font-medium leading-[var(--weir-leading-body)] text-[var(--weir-ink)]">{title}</strong>
+          {description ? (
+            <small className="block break-words text-meta leading-[var(--weir-leading-meta)] text-[var(--weir-ink-3)]">{description}</small>
+          ) : null}
         </span>
-        {end}
+        {end ? <span className="min-w-0 max-w-full sm:flex sm:max-w-[50%] sm:shrink-0 sm:justify-end">{end}</span> : null}
       </span>
       <ChevronRight
         aria-hidden

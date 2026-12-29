@@ -389,7 +389,7 @@ func TestScenarioAdvisorAndApply(t *testing.T) {
 	if aiGrp == nil {
 		t.Fatalf("missing group %q: %+v", contracts.ScenarioAIGroupName, pol.Groups)
 	}
-	if aiGrp.Kind != "fallback" || aiGrp.Selector == nil || aiGrp.Selector.ExitID != f.exitX.ID || len(aiGrp.Members) != 0 {
+	if aiGrp.Kind != "fallback" || aiGrp.Selector == nil || !slices.Equal(aiGrp.Selector.ExitIDs, []int{f.exitX.ID}) || len(aiGrp.Members) != 0 {
 		t.Fatalf("unexpected AI selector group: %+v", aiGrp)
 	}
 	hasAccountsGoogle, hasCloudCode, hasDirectApp, hasCF := false, false, false, false

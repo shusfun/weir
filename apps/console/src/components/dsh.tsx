@@ -182,7 +182,7 @@ function useFabDodge(fabRef: RefObject<HTMLButtonElement | null>, active: boolea
       const baseTop = baseBottom - fabH;
       const topbarBottom = document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0;
       const minTop = Math.max(9, topbarBottom + 9);
-      const maxLift = Math.max(0, baseTop - minTop);
+      const maxLift = Math.max(0, Math.min(baseTop - minTop, window.innerWidth <= 640 ? 72 : 140));
       const pad = 5;
       const gap = 9;
 
@@ -203,6 +203,7 @@ function useFabDodge(fabRef: RefObject<HTMLButtonElement | null>, active: boolea
               if (hit.getAttribute("aria-hidden") === "true") continue;
               const hr = hit.getBoundingClientRect();
               if (hr.width === 0 || hr.height === 0) continue;
+              if (hr.height > 120 || (window.innerWidth <= 640 && hr.width > window.innerWidth * 0.65 && hr.height > 72)) continue;
               if (hr.right + pad <= baseLeft || hr.left - pad >= baseRight || hr.bottom + pad <= top || hr.top - pad >= bottom) continue;
               if (!highest || hr.top < highest.top) highest = hr;
             }

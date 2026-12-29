@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -159,12 +160,17 @@ func (s *Server) typeIndex(ctx context.Context) (typeIndex, error) {
 
 func (s *Server) checkExitPolicyType(ctx context.Context, nodeID int, policyType string) error {
 	n, err := s.Store.Ent.Node.Get(ctx, nodeID)
-	if err != nil {
+	if ent.IsNotFound(err) {
 		return errors.New("exit_not_allowed")
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "check exit policy type node lookup failed", "node_id", nodeID, "err", sanitizeReasonError(err))
+		return wrapSentinelCause(newExitPinError(503, "query_failed", "查询节点类型失败，请稍后重试"), err)
 	}
 	ti, err := s.typeIndex(ctx)
 	if err != nil {
-		return err
+		slog.ErrorContext(ctx, "check exit policy type presets lookup failed", "node_id", nodeID, "err", sanitizeReasonError(err))
+		return wrapSentinelCause(newExitPinError(503, "query_failed", "查询节点类型失败，请稍后重试"), err)
 	}
 	if ti.of(n).Key != policyType {
 		return errors.New("exit_not_allowed")

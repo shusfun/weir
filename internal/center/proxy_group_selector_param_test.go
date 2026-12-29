@@ -2,6 +2,7 @@ package center
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestProxyGroupSelectorParamRoundTrip(t *testing.T) {
 		ID:              1,
 		Name:            "AI 专线",
 		Kind:            "fallback",
-		Selector:        &contracts.ProxyGroupSelector{ExitID: ex.ID},
+		Selector:        &contracts.ProxyGroupSelector{ExitIDs: []int{ex.ID}},
 		IntervalSeconds: 60,
 		ToleranceMS:     50,
 	})
@@ -106,7 +107,7 @@ func TestProxyGroupSelectorParamNegative(t *testing.T) {
 			ID:              1,
 			Name:            "AI 专线",
 			Kind:            "fallback",
-			Selector:        &contracts.ProxyGroupSelector{ExitID: ex1.ID},
+			Selector:        &contracts.ProxyGroupSelector{ExitIDs: []int{ex1.ID}},
 			IntervalSeconds: 60,
 			ToleranceMS:     50,
 		},
@@ -135,7 +136,7 @@ func TestProxyGroupSelectorParamNegative(t *testing.T) {
 				"user_id":  float64(u.ID),
 				"group_id": float64(1),
 				"revision": float64(pol.Revision),
-				"selector": map[string]any{"exit_id": float64(ex2.ID)},
+				"selector": map[string]any{"exit_ids": []any{float64(ex2.ID)}},
 			},
 		},
 		{
@@ -144,7 +145,7 @@ func TestProxyGroupSelectorParamNegative(t *testing.T) {
 				"user_id":  float64(u.ID),
 				"group_id": float64(1),
 				"revision": float64(pol.Revision),
-				"selector": map[string]any{"exit_id": float64(ex1.ID), "extra": "x"},
+				"selector": map[string]any{"exit_ids": []any{float64(ex1.ID)}, "extra": "x"},
 			},
 		},
 		{
@@ -153,7 +154,7 @@ func TestProxyGroupSelectorParamNegative(t *testing.T) {
 				"user_id":  float64(u.ID),
 				"group_id": float64(2),
 				"revision": float64(pol.Revision),
-				"selector": map[string]any{"exit_id": float64(ex1.ID)},
+				"selector": map[string]any{"exit_ids": []any{float64(ex1.ID)}},
 			},
 		},
 	}
@@ -176,7 +177,7 @@ func TestProxyGroupSelectorParamNegative(t *testing.T) {
 	}
 
 	after := mustLoadPolicy(t, s.Store.Ent.User.GetX(ctx, u.ID))
-	if after.Groups[0].Selector == nil || after.Groups[0].Selector.ExitID != ex1.ID {
+	if after.Groups[0].Selector == nil || !slices.Equal(after.Groups[0].Selector.ExitIDs, []int{ex1.ID}) {
 		t.Fatalf("selector group mutated: %+v", after.Groups[0])
 	}
 	if after.Groups[1].Selector != nil {

@@ -491,8 +491,8 @@ func validateProxyGroup(g contracts.ProxyGroup, p contracts.ProxyPolicy, targets
 		return "kind", "请选择分组方式"
 	}
 	if g.Selector != nil {
-		if g.Selector.ExitID <= 0 {
-			return "selector", "选择器出口编号须大于 0"
+		if _, msg := normalizeSelectorExitIDs(g.Selector.ExitIDs); msg != "" {
+			return "selector", msg
 		}
 		if g.Kind != "fallback" {
 			return "selector", "选择器组方式须为 fallback"
@@ -542,7 +542,7 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 	ctx := WithRevisionCause(c.Request.Context(), "proxy.group", c.GetInt("user_id"))
 	var result contracts.ProxyGroup
 	var field, detail string
-	conflict := errors.New("proxy revision conflict")
+	conflict, forbidden := errors.New("proxy revision conflict"), errors.New("forbidden")
 	notFound, invalid, unprocessable := errors.New("group not found"), errors.New("invalid group"), errors.New("unprocessable group")
 	isDry := c.GetBool(dryRunKey)
 	var dryUser *ent.User
@@ -575,13 +575,13 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 				field, detail = "name", "每个用户最多 20 个分组"
 				return invalid
 			}
-			var selector *contracts.ProxyGroupSelector
-			if req.Selector != nil {
-				copied := *req.Selector
-				selector = &copied
-			} else if id > 0 && p.Groups[i].Selector != nil && len(req.Members) == 0 {
-				copied := *p.Groups[i].Selector
-				selector = &copied
+			var existingSel *contracts.ProxyGroupSelector
+			if id > 0 {
+				existingSel = p.Groups[i].Selector
+			}
+			selector, selDenied := resolveSelectorForWrite(s.actorIsAdmin(c), id, req.Selector, existingSel, len(req.Members))
+			if selDenied {
+				return forbidden
 			}
 			if selector != nil && len(req.Members) > 0 {
 				field, detail = "members", "选择器组不能同时指定静态成员"
@@ -604,19 +604,11 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 			var targets map[string]bool
 			if result.Selector != nil {
 				result.Members = nil
-				if result.Selector.ExitID > 0 {
-					ex, exErr := s.Store.Ent.Exit.Get(ctx, result.Selector.ExitID)
-					if ent.IsNotFound(exErr) {
-						field, detail = "selector", "选择器出口不存在"
-						return unprocessable
-					}
-					if exErr != nil {
-						return exErr
-					}
-					if !ex.Enabled {
-						field, detail = "selector", "选择器出口已停用"
-						return unprocessable
-					}
+				if detail, e = s.normalizeAndValidateSelector(ctx, result.Selector); e != nil {
+					return e
+				} else if detail != "" {
+					field = "selector"
+					return unprocessable
 				}
 			} else {
 				grants, e := s.catalogGrants(ctx, latest.ID)
@@ -695,6 +687,10 @@ func (s *Server) writeProxyGroup(c *gin.Context, admin bool) {
 		}
 		return tx.Commit()
 	})
+	if errors.Is(err, forbidden) {
+		failure(c, 403, "forbidden")
+		return
+	}
 	if errors.Is(err, conflict) {
 		failure(c, 409, "proxy_revision_conflict")
 		return

@@ -26,7 +26,7 @@ func proxyGroupParams(existing bool) []Param {
 		Param{Key: "tolerance_ms", Label: "延迟容差", Kind: "int", Min: num(0), Max: num(10000), Unit: "毫秒", Hint: "默认50，仅延迟最低使用"},
 		Param{Key: "interval_seconds", Label: "探测间隔", Kind: "int", Min: num(30), Max: num(86400), Unit: "秒", Hint: "默认 60 秒"})
 	if existing {
-		ps = append(ps, Param{Key: "selector", Label: "AI 选择器", Kind: "object", Hint: "AI 专线组的选择器 {exit_id}；只用于原样回传，不能通过草稿修改；不传表示保留"})
+		ps = append(ps, Param{Key: "selector", Label: "AI 选择器", Kind: "object", Hint: "AI 专线组的选择器 {exit_ids}；只用于原样回传，不能通过草稿修改；不传表示保留"})
 	}
 	return ps
 }
@@ -68,7 +68,11 @@ func loadProxyGroup(ctx context.Context, s *Server, args map[string]any) (map[st
 			out := map[string]any{"name": g.Name, "revision": float64(pol.Revision), "kind": g.Kind, "members": strings.Join(g.Members, ","), "tolerance_ms": float64(g.ToleranceMS), "interval_seconds": float64(g.IntervalSeconds)}
 			if g.Selector != nil {
 				out["members"] = ""
-				out["selector"] = map[string]any{"exit_id": float64(g.Selector.ExitID)}
+				ids := make([]any, len(g.Selector.ExitIDs))
+				for i, eid := range g.Selector.ExitIDs {
+					ids[i] = float64(eid)
+				}
+				out["selector"] = map[string]any{"exit_ids": ids}
 			}
 			return out, nil
 		}
@@ -113,7 +117,16 @@ func (s *Server) proxyGroupUpdateDraftHandler(c *gin.Context) {
 			}
 			curSel := pol.Groups[idx].Selector
 			var reqSel contracts.ProxyGroupSelector
-			if curSel == nil || contracts.DecodeStrict(trimmed, &reqSel, 256) != nil || reqSel.ExitID <= 0 || reqSel.ExitID != curSel.ExitID {
+			var curNorm, reqNorm []int
+			curMsg, reqMsg := "", ""
+			if curSel != nil {
+				curNorm, curMsg = normalizeSelectorExitIDs(curSel.ExitIDs)
+			}
+			decErr := contracts.DecodeStrict(trimmed, &reqSel, 512)
+			if decErr == nil {
+				reqNorm, reqMsg = normalizeSelectorExitIDs(reqSel.ExitIDs)
+			}
+			if curSel == nil || curMsg != "" || decErr != nil || reqMsg != "" || !slices.Equal(reqNorm, curNorm) {
 				failDetail(c, 422, "invalid_group_selector", "分组的 AI 选择器不能通过草稿修改", gin.H{"field": "selector"})
 				return
 			}

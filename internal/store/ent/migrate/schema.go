@@ -748,6 +748,8 @@ var (
 		{Name: "applied_revision", Type: field.TypeInt64, Default: 0},
 		{Name: "failed_revision", Type: field.TypeInt64, Default: 0},
 		{Name: "last_error", Type: field.TypeString, Default: ""},
+		{Name: "state_corrupt_reason", Type: field.TypeString, Default: ""},
+		{Name: "state_corrupt_at", Type: field.TypeTime, Nullable: true},
 		{Name: "xray_stats_port", Type: field.TypeInt, Default: 0},
 		{Name: "singbox_stats_port", Type: field.TypeInt, Default: 0},
 		{Name: "meter_epoch", Type: field.TypeString, Default: ""},
@@ -770,7 +772,7 @@ var (
 			{
 				Name:    "gate_expires_at",
 				Unique:  false,
-				Columns: []*schema.Column{GatesColumns[26]},
+				Columns: []*schema.Column{GatesColumns[28]},
 			},
 		},
 	}

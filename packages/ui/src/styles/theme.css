@@ -226,6 +226,9 @@
     display: inline-flex;
     align-items: stretch;
   }
+  .weir-button-group:not([data-attached="true"]) {
+    gap: var(--weir-gap-5);
+  }
   .weir-button-group[data-orientation="vertical"] {
     flex-direction: column;
   }
@@ -360,6 +363,19 @@
   a.weir-hit.truncate:has(> .truncate),
   .truncate:has(> a.weir-hit.truncate) {
     overflow: visible;
+  }
+  /* 置于 @layer 外并提高选择器权重，以压过无层的 .weir-action-group（controls.css）与后加载的 instruments.css 中的 .weir-crowd / .weir-dsh-tools，保证触屏 45px 命中区不相交。 */
+  [data-slot="action-group"].weir-action-group,
+  .weir-button-group:not([data-attached="true"]) {
+    gap: var(--weir-gap-13);
+  }
+  .weir-dsh-tools {
+    gap: var(--weir-gap-5);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .weir-crowd {
+    gap: var(--weir-gap-41);
   }
 }
 

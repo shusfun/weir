@@ -41,6 +41,7 @@ func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
 	admin.PATCH("/gates/:id", s.updateGate)
 	admin.POST("/gates/:id/renew", s.renewGate)
 	admin.POST("/gates/:id/revoke", s.revokeGate)
+	admin.POST("/gates/:id/state-corrupt/ack", s.ackGateStateCorrupt)
 	admin.POST("/gates/:id/delete-preview", s.previewGateDeletion)
 	admin.DELETE("/gates/:id", s.deleteGate)
 	admin.GET("/gates/:id/traffic", s.getGateTraffic)
@@ -63,7 +64,7 @@ func (s *Server) gateView(g *ent.Gate) gin.H {
 	switch {
 	case g.Status == gate.StatusRevoked:
 		state = "revoked"
-	case g.FailedRevision >= g.ConfigRevision:
+	case g.FailedRevision > 0 && g.FailedRevision >= g.ConfigRevision:
 		state = "failed"
 	case g.AppliedRevision < g.ConfigRevision:
 		state = "pending"
@@ -73,13 +74,16 @@ func (s *Server) gateView(g *ent.Gate) gin.H {
 		"id":           g.ID, "name": g.Name, "role": contracts.EffectiveGateRole(string(g.Role)), "status": g.Status, "online": online, "last_seen_at": g.LastSeenAt,
 		"public_host": g.PublicHost, "version": g.Version, "hostname": g.Hostname, "arch": g.Arch,
 		"config_revision": g.ConfigRevision, "applied_revision": g.AppliedRevision, "state": state,
-		"last_error": g.LastError, "kernels_running": g.KernelsRunning, "kernel_pins": g.KernelPins,
+		"last_error": g.LastError, "state_corrupt_reason": g.StateCorruptReason, "kernels_running": g.KernelsRunning, "kernel_pins": g.KernelPins,
 		"listening_ports": g.ListeningPorts, "host": g.Host, "created_at": g.CreatedAt,
 		"xray_stats_port": g.XrayStatsPort, "singbox_stats_port": g.SingboxStatsPort, "panel": g.Panel,
 		"firewall": g.Firewall, "public_host_hint": s.publicHostHint(g), "colocated": colocated(g),
 		// center_version：页面据此标出没跟上中心版本的 VPS；self_update 是它自更新的进度或失败原因
 		// （version / state / done / total / source / error / at，见 contracts.SelfUpdateStatus）
 		"center_version": buildinfo.Version, "self_update": g.SelfUpdate,
+	}
+	if g.StateCorruptAt != nil {
+		view["state_corrupt_at"] = g.StateCorruptAt
 	}
 	applyExpiryViewFields(view, g.ExpiresAt, time.Now())
 	return view
@@ -529,9 +533,7 @@ func (s *Server) listGates(c *gin.Context) {
 	for _, g := range items {
 		view := s.gateView(g)
 		view["restart_window"] = rwViews[g.ID]
-		if owners, oErr := s.gatePortOwnersDB(ctx, s.Store.Ent, g); oErr == nil {
-			view["listening_ports"] = projectListeningPorts(g, owners)
-		}
+		s.fillGateListeningPorts(ctx, view, g)
 		view["cf_dns_hostname"] = cf.Records[g.ID].Hostname
 		view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 		view["laya"] = layaSummaries[g.ID]
@@ -557,11 +559,7 @@ func (s *Server) getGate(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	view := s.gateView(g)
-	view["restart_window"] = s.restartWindowViews(ctx, []*ent.Gate{g})[g.ID]
-	if owners, oErr := s.gatePortOwnersDB(ctx, s.Store.Ent, g); oErr == nil {
-		view["listening_ports"] = projectListeningPorts(g, owners)
-	}
+	view := s.gateAdminDetailView(ctx, g)
 	view["cf_dns_hostname"] = s.gateCFDNSHostname(ctx, g.ID)
 	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
 	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
@@ -575,8 +573,6 @@ func (s *Server) getGate(c *gin.Context) {
 		view["traffic_state"] = ts
 		view["reset_in_days"] = rid
 	}
-	gateAssetAdminFields(view, g)
-	s.fillGateCertExpiryBatch(ctx, []*ent.Gate{g}, []gin.H{view})
 	s.enrichGateViews(ctx, []*ent.Gate{g}, []gin.H{view}, map[int]gateTrafficSettings{g.ID: settings}, map[int]gateNetworkUsage{g.ID: usage}, tErr, now)
 	c.JSON(200, view)
 }
@@ -803,14 +799,7 @@ func (s *Server) updateGate(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	view := s.gateView(g)
-	view["restart_window"] = s.restartWindowViews(c.Request.Context(), []*ent.Gate{g})[g.ID]
-	if owners, oErr := s.gatePortOwnersDB(c.Request.Context(), s.Store.Ent, g); oErr == nil {
-		view["listening_ports"] = projectListeningPorts(g, owners)
-	}
-	gateAssetAdminFields(view, g)
-	s.fillGateCertExpiryBatch(c.Request.Context(), []*ent.Gate{g}, []gin.H{view})
-	c.JSON(200, view)
+	c.JSON(200, s.gateAdminDetailView(c.Request.Context(), g))
 }
 
 // revokeGate 立即吊销设备身份：已签发的访问令牌在下一次请求时失效。

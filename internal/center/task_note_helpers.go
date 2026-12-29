@@ -35,14 +35,6 @@ func (s *Server) noteExitProbeSave(exitID int, err error) {
 	s.tasks.note("exit-probe-save", nil)
 }
 
-func (s *Server) noteObjectHealthProbe(exitID int, err error) {
-	if err != nil {
-		s.tasks.note("object-health-probe", fmt.Errorf("exit %d: %w", exitID, err))
-		return
-	}
-	s.tasks.note("object-health-probe", nil)
-}
-
 func (s *Server) noteAssetPrepare(lockKey string, ran bool, err error) {
 	if err != nil {
 		s.tasks.note("asset-prepare", fmt.Errorf("%s: %w", lockKey, err))
@@ -110,7 +102,13 @@ func (s *Server) memberDisplayNodeName(ctx context.Context, db *ent.Client, n *e
 	if err != nil {
 		return "", err
 	}
-	entryExit, _ := db.Exit.Get(ctx, n.ExitID)
+	entryExit, err := db.Exit.Get(ctx, n.ExitID)
+	if err != nil && !ent.IsNotFound(err) {
+		return "", err
+	}
+	if ent.IsNotFound(err) {
+		entryExit = nil
+	}
 	return reader.memberNodeName(n, g, entryExit), nil
 }
 

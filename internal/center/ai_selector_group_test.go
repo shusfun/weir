@@ -186,7 +186,7 @@ func TestAISelectorGroupFilteringAndOrdering(t *testing.T) {
 				Name:     contracts.ScenarioAIGroupName,
 				Kind:     "fallback",
 				Members:  []string{},
-				Selector: &contracts.ProxyGroupSelector{ExitID: f.exitX.ID},
+				Selector: &contracts.ProxyGroupSelector{ExitIDs: []int{f.exitX.ID}},
 			},
 			{
 				ID:      2,
@@ -204,7 +204,7 @@ func TestAISelectorGroupFilteringAndOrdering(t *testing.T) {
 				Name:     pol.Groups[0].Name,
 				Kind:     pol.Groups[0].Kind,
 				Members:  []string{},
-				Selector: &contracts.ProxyGroupSelector{ExitID: f.exitX.ID},
+				Selector: &contracts.ProxyGroupSelector{ExitIDs: []int{f.exitX.ID}},
 			},
 			{
 				ID:      pol.Groups[1].ID,
@@ -266,7 +266,7 @@ func TestAISelectorGroupShardingAndDeterminism(t *testing.T) {
 				Name:     contracts.ScenarioAIGroupName,
 				Kind:     "fallback",
 				Members:  []string{},
-				Selector: &contracts.ProxyGroupSelector{ExitID: f.exitX.ID},
+				Selector: &contracts.ProxyGroupSelector{ExitIDs: []int{f.exitX.ID}},
 			},
 		},
 	}
@@ -313,7 +313,7 @@ func TestAISelectorGroupHealthDownAndEmpty(t *testing.T) {
 				Name:     contracts.ScenarioAIGroupName,
 				Kind:     "fallback",
 				Members:  []string{},
-				Selector: &contracts.ProxyGroupSelector{ExitID: f.exitX.ID},
+				Selector: &contracts.ProxyGroupSelector{ExitIDs: []int{f.exitX.ID}},
 			},
 		},
 		Custom: contracts.CustomRules{

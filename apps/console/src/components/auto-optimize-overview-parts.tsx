@@ -119,9 +119,9 @@ export function ExpandableReasonText({
       {canExpand && (
         <Button
           type="button"
-          variant="ghost"
+          variant="link"
           size="xs"
-          className="h-auto shrink-0 px-0 whitespace-nowrap text-[var(--weir-accent-text)]"
+          className="h-auto shrink-0 px-0 whitespace-nowrap"
           aria-expanded={expanded}
           aria-controls={textId}
           onClick={() => setExpanded((v) => !v)}

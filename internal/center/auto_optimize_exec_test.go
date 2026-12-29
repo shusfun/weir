@@ -395,10 +395,10 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 		if err := s.checkAutoOptimizeOnlyAdd(ctx, []DraftStep{delStep}); err == nil || !strings.Contains(err.Error(), "不能删成员") {
 			t.Fatalf("expected delete-member block, got %v", err)
 		}
-		// 换 selector.exit_id：被拒。
+		// 换 selector.exit_ids：被拒。
 		selStep := DraftStep{Action: "proxy.group_update", Title: "修改我的分组", Args: map[string]any{
 			"user_id": float64(u.ID), "group_id": float64(1), "revision": float64(pol.Revision),
-			"selector": map[string]any{"exit_id": float64(99)},
+			"selector": map[string]any{"exit_ids": []any{float64(99)}},
 		}}
 		if err := s.checkAutoOptimizeOnlyAdd(ctx, []DraftStep{selStep}); err == nil || !strings.Contains(err.Error(), "换 AI 固定落地") {
 			t.Fatalf("expected selector block, got %v", err)

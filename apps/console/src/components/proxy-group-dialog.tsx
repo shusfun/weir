@@ -6,13 +6,21 @@ import {
 } from "@weir/ui";
 import { api, ApiError } from "../api";
 import { field, useConsoleContext } from "../lib/console-context";
-import type { ProxyGroup, ProxyView } from "../lib/core";
+import type { ExitItem, ExitList, ProxyGroup, ProxyView } from "../lib/core";
 import { discardChangesConfirm, useUnsavedChanges } from "../lib/dirty";
+import { exitTitle } from "../lib/exits";
 import { formatGroupGateTitle, proxyLineBucketKey } from "../lib/member-display";
 import { proxyURL } from "../lib/proxy-targets";
-import { SCENARIO_AI_GROUP_NAME, isSelectorGroup } from "../lib/scenario";
+import { useQuery } from "../lib/query";
+import {
+  SCENARIO_AI_GROUP_NAME,
+  isSelectorGroup,
+  normalizeSelectorExitIds,
+  selectorExitIds,
+} from "../lib/scenario";
 import { formatAirportLineMeta, isAirportLine, partitionGroupMemberLines } from "../lib/sub-impact";
 import { State } from "./feedback";
+import { DynamicMembersField, SelectorExitsField } from "./selector-exits-field";
 import { useDryRunConfirm } from "./sub-impact";
 
 export const ways = { "url-test": "自动测速", fallback: "主备容灾", select: "手动切换" };
@@ -31,6 +39,7 @@ const GROUP_FIELD_ERRORS: Record<string, string> = {
   invalid_group_kind: "kind",
   invalid_group_interval_seconds: "interval_seconds",
   invalid_group_tolerance_ms: "tolerance_ms",
+  invalid_group_selector: "selector",
 };
 
 export function GroupDialog({ base, view, value, admin, close, saved }: { base: string; view: ProxyView; value: ProxyGroup | null; admin: boolean; close: () => void; saved: (updated: ProxyView) => void }) {
@@ -38,26 +47,44 @@ export function GroupDialog({ base, view, value, admin, close, saved }: { base: 
   const dynamic = isSelectorGroup(value);
   const selectorGroupView = dynamic && value ? view.groups.find((g) => g.group.id === value.id) : undefined;
   const dynamicMembers = selectorGroupView?.members ?? [];
+  const exitsQuery = useQuery({ queryKey: ["exits", true, undefined], enabled: admin && dynamic, queryFn: () => api("/admin/exits") as Promise<ExitList> });
   const [revision] = useState(view.policy.revision);
   const [name, setName] = useState(value?.name ?? "");
   const [kind, setKind] = useState<ProxyGroup["kind"]>(dynamic ? "fallback" : (value?.kind ?? "url-test"));
   const [members, setMembers] = useState(value?.members ?? []);
+  const [initialExitIds] = useState<number[]>(() => (dynamic ? selectorExitIds(value) : []));
+  const [selectedExitIds, setSelectedExitIds] = useState<number[]>(initialExitIds);
   const membersControl = useRef<HTMLDivElement>(null);
+  const selectorControl = useRef<HTMLDivElement>(null);
   const [interval, setInterval] = useState(String(value?.interval_seconds ?? 300));
   const [tolerance, setTolerance] = useState(String(value?.tolerance_ms ?? 50));
   const [memberError, setMemberError] = useState("");
+  const [selectorError, setSelectorError] = useState("");
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [conflicted, setConflicted] = useState(false);
   const confirm = useConfirm();
   const dryRun = useDryRunConfirm();
+  const normalizedSelectedExitIds = useMemo(() => normalizeSelectorExitIds(selectedExitIds), [selectedExitIds]);
+  const exitById = useMemo(
+    () => new Map<number, ExitItem>((exitsQuery.data?.items ?? []).map((item) => [item.id, item])),
+    [exitsQuery.data?.items],
+  );
+  const selectorDirty = dynamic && admin && normalizedSelectedExitIds.join(",") !== initialExitIds.join(",");
   const dirty = dynamic
-    ? name !== (value?.name ?? "") || interval !== String(value?.interval_seconds ?? 300)
+    ? name !== (value?.name ?? "") || interval !== String(value?.interval_seconds ?? 300) || selectorDirty
     : name !== (value?.name ?? "") || kind !== (value?.kind ?? "url-test") || JSON.stringify(members) !== JSON.stringify(value?.members ?? []) || interval !== String(value?.interval_seconds ?? 300) || tolerance !== String(value?.tolerance_ms ?? 50);
   const markSaved = useUnsavedChanges(dirty);
-  // 动态选择器组保存时不带 members，服务端自动保留原 selector 并忽略静态成员。
+  // 动态选择器组保存时不带 members；仅管理员可携带 selector.exit_ids，普通用户不带 selector。
   const requestBody = dynamic
-    ? { revision, name, kind: "fallback" as const, interval_seconds: Number(interval), tolerance_ms: value?.tolerance_ms ?? 50 }
+    ? {
+        revision,
+        name,
+        kind: "fallback" as const,
+        ...(admin ? { selector: { exit_ids: normalizedSelectedExitIds } } : {}),
+        interval_seconds: Number(interval),
+        tolerance_ms: value?.tolerance_ms ?? 50,
+      }
     : { revision, name, kind, members, interval_seconds: Number(interval), tolerance_ms: Number(tolerance) };
   const path = proxyURL(base, `/groups${value ? `/${value.id}` : ""}`);
   const method = value ? "PUT" : "POST";
@@ -113,24 +140,93 @@ export function GroupDialog({ base, view, value, admin, close, saved }: { base: 
   const full = members.length >= 50;
   const effectiveKind: ProxyGroup["kind"] = dynamic ? "fallback" : kind;
   const formErrors = useMemo(
-    () => ({ ...serverErrors, ...(memberError ? { members: memberError } : {}) }),
-    [serverErrors, memberError],
+    () => ({ ...serverErrors, ...(memberError ? { members: memberError } : {}), ...(selectorError ? { selector: selectorError } : {}) }),
+    [serverErrors, memberError, selectorError],
   );
+  const selectorSummary = normalizedSelectedExitIds
+    .map((id) => {
+      const ex = exitById.get(id);
+      return ex ? exitTitle(ex) : `出口 #${id}`;
+    })
+    .join("、");
+  const toggleSelectorExit = (id: number, checked: boolean) => {
+    setSelectedExitIds((prev) =>
+      checked ? normalizeSelectorExitIds([...prev, id]) : normalizeSelectorExitIds(prev.filter((item) => item !== id)),
+    );
+    setSelectorError("");
+    setServerErrors((prev) => {
+      if (!prev.selector) return prev;
+      const { selector: _removed, ...rest } = prev;
+      return rest;
+    });
+  };
   useConsoleContext({
     dialog: { title: value ? (dynamic ? "编辑动态分组" : "编辑分组") : "新建分组" },
     form: [
       field("name", "名称", name),
       field("kind", "选法", ways[effectiveKind]),
+      ...(dynamic && admin ? [field("selector", "绑定落地出口", selectorSummary)] : []),
       field("members", "成员", (dynamic ? dynamicMembers.map((m) => m.line?.name || byRef.get(m.ref)?.name || "已删除的线路") : members.map((m) => byRef.get(m)?.name ?? "已删除的线路")).join("、")),
       field("interval_seconds", "探测间隔", interval),
       ...(dynamic ? [] : [field("tolerance_ms", "容差", tolerance)]),
     ],
   });
+  const memberGroupAction = (lines: { ref: string; available: boolean }[], allLabel: string, cancelLabel: string, scopeWord = "") => {
+    const availableRefs = lines.filter((l) => l.available).map((l) => l.ref);
+    if (availableRefs.length <= 1) return undefined;
+    const allPicked = availableRefs.every((r) => members.includes(r));
+    return (
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        onClick={() => {
+          setMemberError("");
+          if (allPicked) setMembers(members.filter((m) => !availableRefs.includes(m)));
+          else {
+            const next = [...new Set([...members, ...availableRefs])];
+            if (next.length > 50) setMemberError(`一个分组最多 50 条线路，已选满，${scopeWord}还有 ${next.length - 50} 条没有加入`);
+            setMembers(next.slice(0, 50));
+          }
+        }}
+      >
+        {allPicked ? cancelLabel : allLabel}
+      </Button>
+    );
+  };
+  const memberRows = (lines: typeof view.lines, describe: (l: (typeof view.lines)[number]) => string) => (
+    <InsetRows>
+      {lines.map((l) => (
+        <InsetRow key={l.ref} className="py-2">
+          <CheckboxField
+            label={l.name}
+            description={describe(l)}
+            checked={members.includes(l.ref)}
+            disabled={!members.includes(l.ref) && (!l.available || full)}
+            onCheckedChange={(on) => { setMembers(on ? [...members, l.ref] : members.filter((m) => m !== l.ref)); setMemberError(""); }}
+          />
+        </InsetRow>
+      ))}
+    </InsetRows>
+  );
+  const directDesc = (kindLabel: string) => (l: (typeof view.lines)[number]) =>
+    `${kindLabel} · 节点${healthText[l.health]} · VPS ${gateText[l.gate_status]}${l.why ? ` · ${l.why}` : ""}`;
   return <>
     <Dialog open onOpenChange={(o) => { if (!o) void requestClose(); }}><DialogContent size="lg">
       <DialogTitle>{value ? `${dynamic ? "编辑分组" : "配置分组"}「${value.name}」` : "新建客户端分组"}</DialogTitle>
-      <DialogDescription>{dynamic ? "按固定出口动态纳管：成员由服务端按授权与实时资格现算，可修改名称与探测间隔。" : "把同一地区或用途的节点编成一组，出现在客户端的 PROXY 选择列表里。"}</DialogDescription>
+      <DialogDescription>
+        {dynamic
+          ? admin
+            ? "按固定出口动态纳管：可修改名称、绑定落地出口与探测间隔，成员由服务端按用户轮转与实时资格现算。"
+            : "按固定出口动态纳管：成员由服务端按授权与实时资格现算，可修改名称与探测间隔。"
+          : "把同一地区或用途的节点编成一组，出现在客户端的 PROXY 选择列表里。"}
+      </DialogDescription>
       <Form busy={saveBusy} errors={formErrors} onSubmit={() => {
+        if (dynamic && admin && normalizedSelectedExitIds.length === 0) {
+          setSelectorError("请至少选择一个落地出口");
+          selectorControl.current?.focus();
+          return;
+        }
         if (!dynamic) {
           const problem = !members.length ? "请至少勾选一条节点线路" : stale.length ? `还勾着 ${stale.length} 条已删除的线路，请先移除` : unusable.length ? `${unusable.map((l) => l.name).join("、")} 当前不可用，请取消勾选后再保存` : "";
           if (problem) { setMemberError(problem); membersControl.current?.focus(); return; }
@@ -167,162 +263,47 @@ export function GroupDialog({ base, view, value, admin, close, saved }: { base: 
           </RadioGroup>
         </Field>
       )}
+      {dynamic && admin && (
+        <SelectorExitsField
+          selectedExitIds={normalizedSelectedExitIds}
+          onToggle={toggleSelectorExit}
+          exitsData={exitsQuery.data}
+          loading={exitsQuery.isLoading}
+          error={exitsQuery.error}
+          controlRef={selectorControl}
+          onRetry={() => { void exitsQuery.refetch(); }}
+        />
+      )}
       {dynamic ? (
-        <Field name="members" label={`动态纳管成员（当前 ${dynamicMembers.length}）`}>
-          <div className="stack-tight">
-            <p className="m-0 text-meta text-[var(--weir-ink-3)]">成员由服务端按授权与实时资格现算，不能手动增删</p>
-            {dynamicMembers.length > 0 ? (
-              <InsetGroup>
-                <InsetRows>
-                  {dynamicMembers.map((m) => {
-                    const line = m.line ?? byRef.get(m.ref);
-                    return (
-                      <InsetRow key={m.ref} className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-7)] py-2">
-                        <span className="min-w-0 break-words text-body">{line?.name || "已删除的线路"}</span>
-                        <Badge variant="soft" tone={m.available ? "ok" : "warn"}>
-                          {m.available ? "可用" : (m.reason || "不可用")}
-                        </Badge>
-                      </InsetRow>
-                    );
-                  })}
-                </InsetRows>
-              </InsetGroup>
-            ) : (
-              <State empty="暂无合格入口成员" detail="节点授权并就绪后会自动纳入。" />
-            )}
-          </div>
-        </Field>
+        <DynamicMembersField members={dynamicMembers} lineByRef={byRef} />
       ) : (
         <Field name="members" label={`勾选节点（已选 ${members.length}）`} required><div ref={membersControl} className="stack" tabIndex={-1}>
         {partitioned.directBuckets.length > 0 && (
           <div className="stack-tight">
             <div className="text-fine font-medium text-[var(--weir-ink-2)]">自建节点</div>
-            {partitioned.directBuckets.map((bucket, gateIdx) => {
-              const gateLines = bucket.lines;
-              const availableRefs = gateLines.filter((l) => l.available).map((l) => l.ref);
-              const allPicked = availableRefs.length > 0 && availableRefs.every((r) => members.includes(r));
-              return (
-                <InsetGroup
-                  key={bucket.key}
-                  title={formatGroupGateTitle(gateLines[0]?.gate_name, gateIdx, partitioned.directBuckets.length)}
-                  actions={availableRefs.length > 1 ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => {
-                        setMemberError("");
-                        if (allPicked) setMembers(members.filter((m) => !availableRefs.includes(m)));
-                        else {
-                          const next = [...new Set([...members, ...availableRefs])];
-                          if (next.length > 50) setMemberError(`一个分组最多 50 条线路，已选满，本机还有 ${next.length - 50} 条没有加入`);
-                          setMembers(next.slice(0, 50));
-                        }
-                      }}
-                    >
-                      {allPicked ? "取消本机全选" : "全选本机"}
-                    </Button>
-                  ) : undefined}
-                >
-                  <InsetRows>
-                    {gateLines.map((l) => (
-                      <InsetRow key={l.ref} className="py-2">
-                        <CheckboxField
-                          label={l.name}
-                          description={`直连 · 节点${healthText[l.health]} · VPS ${gateText[l.gate_status]}${l.why ? ` · ${l.why}` : ""}`}
-                          checked={members.includes(l.ref)}
-                          disabled={!members.includes(l.ref) && (!l.available || full)}
-                          onCheckedChange={(on) => { setMembers(on ? [...members, l.ref] : members.filter((m) => m !== l.ref)); setMemberError(""); }}
-                        />
-                      </InsetRow>
-                    ))}
-                  </InsetRows>
-                </InsetGroup>
-              );
-            })}
+            {partitioned.directBuckets.map((bucket, gateIdx) => (
+              <InsetGroup
+                key={bucket.key}
+                title={formatGroupGateTitle(bucket.lines[0]?.gate_name, gateIdx, partitioned.directBuckets.length)}
+                actions={memberGroupAction(bucket.lines, "全选本机", "取消本机全选", "本机")}
+              >
+                {memberRows(bucket.lines, directDesc("直连"))}
+              </InsetGroup>
+            ))}
           </div>
         )}
         {partitioned.chained.length > 0 && (
-          <InsetGroup
-            title="链式"
-            actions={(() => {
-              const availableRefs = partitioned.chained.filter((l) => l.available).map((l) => l.ref);
-              const allPicked = availableRefs.length > 0 && availableRefs.every((r) => members.includes(r));
-              return availableRefs.length > 1 ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setMemberError("");
-                    if (allPicked) setMembers(members.filter((m) => !availableRefs.includes(m)));
-                    else {
-                      const next = [...new Set([...members, ...availableRefs])];
-                      if (next.length > 50) setMemberError(`一个分组最多 50 条线路，已选满，还有 ${next.length - 50} 条没有加入`);
-                      setMembers(next.slice(0, 50));
-                    }
-                  }}
-                >
-                  {allPicked ? "取消全选链式" : "全选链式"}
-                </Button>
-              ) : undefined;
-            })()}
-          >
-            <InsetRows>
-              {partitioned.chained.map((l) => (
-                <InsetRow key={l.ref} className="py-2">
-                  <CheckboxField
-                    label={l.name}
-                    description={`链式 · 节点${healthText[l.health]} · VPS ${gateText[l.gate_status]}${l.why ? ` · ${l.why}` : ""}`}
-                    checked={members.includes(l.ref)}
-                    disabled={!members.includes(l.ref) && (!l.available || full)}
-                    onCheckedChange={(on) => { setMembers(on ? [...members, l.ref] : members.filter((m) => m !== l.ref)); setMemberError(""); }}
-                  />
-                </InsetRow>
-              ))}
-            </InsetRows>
+          <InsetGroup title="链式" actions={memberGroupAction(partitioned.chained, "全选链式", "取消全选链式")}>
+            {memberRows(partitioned.chained, directDesc("链式"))}
           </InsetGroup>
         )}
         {partitioned.airport.length > 0 && (
           <InsetGroup
             title="机场节点"
             description="已授权且可用的订阅源 / 手动节点；健康与速率缺失时显示「未知」。"
-            actions={(() => {
-              const availableRefs = partitioned.airport.filter((l) => l.available).map((l) => l.ref);
-              const allPicked = availableRefs.length > 0 && availableRefs.every((r) => members.includes(r));
-              return availableRefs.length > 1 ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setMemberError("");
-                    if (allPicked) setMembers(members.filter((m) => !availableRefs.includes(m)));
-                    else {
-                      const next = [...new Set([...members, ...availableRefs])];
-                      if (next.length > 50) setMemberError(`一个分组最多 50 条线路，已选满，还有 ${next.length - 50} 条没有加入`);
-                      setMembers(next.slice(0, 50));
-                    }
-                  }}
-                >
-                  {allPicked ? "取消全选机场" : "全选机场"}
-                </Button>
-              ) : undefined;
-            })()}
+            actions={memberGroupAction(partitioned.airport, "全选机场", "取消全选机场")}
           >
-            <InsetRows>
-              {partitioned.airport.map((l) => (
-                <InsetRow key={l.ref} className="py-2">
-                  <CheckboxField
-                    label={l.name}
-                    description={formatAirportLineMeta(l)}
-                    checked={members.includes(l.ref)}
-                    disabled={!members.includes(l.ref) && (!l.available || full)}
-                    onCheckedChange={(on) => { setMembers(on ? [...members, l.ref] : members.filter((m) => m !== l.ref)); setMemberError(""); }}
-                  />
-                </InsetRow>
-              ))}
-            </InsetRows>
+            {memberRows(partitioned.airport, formatAirportLineMeta)}
           </InsetGroup>
         )}
         {stale.length > 0 && <InsetGroup title={`已删除的线路 · ${stale.length} 条`} description="对应的节点、链式代理或机场节点已不可用，保存前需要移除。" actions={<Button type="button" size="xs" variant="outline" onClick={() => { setMembers(members.filter((m) => byRef.has(m))); setMemberError(""); }}>全部移除</Button>}>

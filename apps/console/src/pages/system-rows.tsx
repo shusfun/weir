@@ -1,6 +1,6 @@
 // 设置页的行：按 8 个分区排布。开关立刻保存，要填的项打开同名弹窗；行尾只写需要关注的状态。
 import { useState } from "react";
-import { Badge, Notice, SettingsRow, SwitchField, useConfirm } from "@weir/ui";
+import { Badge, Notice, SettingsRow, SwitchField } from "@weir/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, clause, formError } from "../api";
 import { useQuery } from "../lib/query";
@@ -19,6 +19,7 @@ import { systemSettingItems } from "../shell/navigation";
 import { usePublicLayersAdminSettings } from "../components/geo-globe/use-public-layers";
 import { useRestartWindowRowState } from "../components/restart-window-settings";
 import { useAutoOptimizeRowState } from "../components/auto-optimize-settings";
+import { formatSecurityPolicySummary, type SecurityPolicyFlags } from "../lib/security-policy";
 
 type Open = (key: string) => void;
 // 行尾状态：plain 为灰字，warn / bad / ok 为状态标签；没有值时行尾不显示
@@ -46,7 +47,7 @@ function ValueRow({ setting, label, detail, state, onOpen }: { setting?: string;
   const description = detail ?? meta?.description;
   const end = state ? (
     state.tone === "plain"
-      ? <span className="max-w-full truncate tabular-nums text-meta text-[var(--weir-ink-3)] sm:max-w-[45%] sm:shrink-0 sm:text-right" title={state.text}>{state.text}</span>
+      ? <span className="block max-w-full whitespace-normal break-words tabular-nums text-meta text-[var(--weir-ink-3)] sm:truncate sm:text-right" title={state.text}>{state.text}</span>
       : <Badge variant="status" tone={state.tone} className="w-fit max-w-full shrink-0 tabular-nums" title={state.text}>{state.text}</Badge>
   ) : undefined;
   return <SettingsRow title={heading} description={description} end={end} onClick={onOpen} />;
@@ -60,13 +61,13 @@ export function AccountRows({ open }: { open: Open }) {
   // 一行说清账户安全：先说要处理的，再说登录设备数
   const security = read(me, (data) => {
     if (data.password_weak) return warn("密码强度偏弱");
-    if (!data.totp_enrolled && keys.data && keys.data.items.length === 0) return warn("未开启两步验证或通行密钥");
-    if (!data.totp_enrolled) return warn("未开启两步验证");
+    if (!data.totp_enrolled && keys.data && keys.data.items.length === 0) return warn("未开启二次验证或通行密钥");
+    if (!data.totp_enrolled) return warn("未开启二次验证");
     return null;
   });
   const devices = read(sessions, (data) => data.all_total == null ? null : plain(`${data.all_total} 台设备已登录`));
   return (
-    <ValueRow setting="account" detail="密码、两步验证、通行密钥与已登录设备" state={security ?? devices} onOpen={() => open("account")} />
+    <ValueRow setting="account" detail="密码、二次验证、通行密钥与已登录设备" state={security ?? devices} onOpen={() => open("account")} />
   );
 }
 
@@ -87,42 +88,23 @@ export function SiteRows({ open }: { open: Open }) {
   </>;
 }
 
-// 3. login：注册与登录
+// 3. login：注册与登录（登录方式统一在弹窗内编辑，外层仅展示摘要）
 export function LoginRows({ open }: { open: Open }) {
-  const client = useQueryClient();
-  const confirm = useConfirm();
-  const security = useQuery({ queryKey: ["security-settings"], queryFn: () => api("/admin/settings/security") as Promise<Record<string, boolean>> });
-  const smtp = useQuery({ queryKey: ["smtp-settings"], queryFn: () => api("/admin/settings/smtp") as Promise<{ configured: boolean; host?: string }> });
-  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") as Promise<{ totp_enrolled?: boolean }> });
-  const turnstile = useQuery({ queryKey: ["turnstile-settings"], queryFn: () => api("/admin/settings/turnstile") as Promise<{ configured?: boolean }> });
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const flags = security.data;
-  async function toggle(key: string, on: boolean) {
-    if (!flags) return;
-    if (key === "require_admin_mfa" && on && !me.data?.totp_enrolled && !(await confirm({ title: "当前管理员还没有绑定两步验证", description: "保存后需要先完成两步验证，未完成前不能继续管理后台。", confirmText: "继续" }))) return;
-    setBusy(true);
-    setError("");
-    try {
-      await api("/admin/settings/security", "PUT", { ...flags, [key]: on });
-      await client.invalidateQueries({ queryKey: ["security-settings"] });
-    } catch (e) {
-      setError(formError(e, {}).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const mailReason = !smtp.data?.configured ? "需要先在「通知与提醒」配置邮件服务" : !flags?.registration_enabled ? "需要先允许自助注册" : "";
+  const security = useQuery({
+    queryKey: ["security-settings"],
+    queryFn: () => api("/admin/settings/security") as Promise<SecurityPolicyFlags>,
+  });
+  const turnstile = useQuery({
+    queryKey: ["turnstile-settings"],
+    queryFn: () => api("/admin/settings/turnstile") as Promise<{ configured?: boolean }>,
+  });
+  const policyState: RowState = security.error
+    ? plain("未知")
+    : read(security, (data) => plain(formatSecurityPolicySummary(data)));
   return <>
     {security.error ? <Notice tone="bad">读取登录与注册开关失败：{clause(security.error)}</Notice> : null}
-    {error && <Notice tone="bad">{error}</Notice>}
-    <SwitchField placement="end" label="允许自助注册" description="未附带套餐的新用户没有流量与节点" checked={!!flags?.registration_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("registration_enabled", on)} />
-    <SwitchField placement="end" label="注册时验证邮箱" description={mailReason || "注册时向邮箱发送验证码"} checked={!!flags?.email_verification} disabled={busy || !flags || !!mailReason} onCheckedChange={(on) => void toggle("email_verification", on)} />
     <ValueRow setting="accounts" detail="邀请码、兑换码、邮箱后缀与发信限额" state={null} onOpen={() => open("accounts")} />
-    <SwitchField placement="end" label="允许两步验证" description="关闭后已绑定用户仍可使用现有验证器" checked={!!flags?.totp_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("totp_enabled", on)} />
-    <SwitchField placement="end" label="允许通行密钥登录" description="关闭后不能绑定或用通行密钥登录" checked={!!flags?.passkey_enabled} disabled={busy || !flags} onCheckedChange={(on) => void toggle("passkey_enabled", on)} />
-    <SwitchField placement="end" label="管理员必须开启两步验证" description={flags && !flags.totp_enabled ? "需要先允许两步验证" : undefined} checked={!!flags?.require_admin_mfa} disabled={busy || !flags || !flags.totp_enabled} onCheckedChange={(on) => void toggle("require_admin_mfa", on)} />
-    <ValueRow setting="login-policy" detail="完整登录与注册策略配置" state={null} onOpen={() => open("login-policy")} />
+    <ValueRow setting="login-policy" state={policyState} onOpen={() => open("login-policy")} />
     <ValueRow setting="turnstile" detail="注册、发码、找回密码与连续登录失败时要求验证" state={read(turnstile, (data) => data.configured ? { text: "已配置", tone: "ok" } : plain("未配置"))} onOpen={() => open("turnstile")} />
   </>;
 }

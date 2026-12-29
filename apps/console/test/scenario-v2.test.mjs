@@ -73,22 +73,26 @@ test("SCENARIO_AI_GROUP_NAME 为标准分组名 AI 专线", () => {
   assert.equal(SCENARIO_AI_GROUP_NAME, "AI 专线");
 });
 
-test("isSelectorGroup 仅在 selector 为对象且 exit_id 为正整数时返回 true", () => {
-  assert.equal(isSelectorGroup({ selector: { exit_id: 3 } }), true);
-  assert.equal(isSelectorGroup({ selector: { exit_id: 1 } }), true);
+test("isSelectorGroup 仅在 selector 为对象且 exit_ids 为全正整数非空数组时返回 true", () => {
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [3] } }), true);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [17, 18] } }), true);
   assert.equal(isSelectorGroup(null), false);
   assert.equal(isSelectorGroup(undefined), false);
   assert.equal(isSelectorGroup({}), false);
   assert.equal(isSelectorGroup({ selector: null }), false);
   assert.equal(isSelectorGroup({ selector: undefined }), false);
   assert.equal(isSelectorGroup({ selector: {} }), false);
-  assert.equal(isSelectorGroup({ selector: { exit_id: 0 } }), false);
-  assert.equal(isSelectorGroup({ selector: { exit_id: -2 } }), false);
-  assert.equal(isSelectorGroup({ selector: { exit_id: 1.5 } }), false);
-  assert.equal(isSelectorGroup({ selector: { exit_id: "3" } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_id: 3 } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [0] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [17, 0] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [-2] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [1.5] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: ["3"] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: [17, "18"] } }), false);
+  assert.equal(isSelectorGroup({ selector: { exit_ids: 3 } }), false);
   assert.equal(isSelectorGroup({ selector: [] }), false);
-  assert.equal(isSelectorGroup({ exit_id: 0 }), false);
-  assert.equal(isSelectorGroup({ exit_id: "3" }), false);
+  assert.equal(isSelectorGroup({ exit_ids: [3] }), false);
   assert.equal(isSelectorGroup({ exit_id: 3 }), false);
 });
 

@@ -84,6 +84,7 @@ import {
   draftBannerProgress,
   filterGates,
   gateFolderStatus,
+  gateStateCorruptWarning,
   gateIsExpiring,
   gateIsTrafficTight,
   isGateCertExpired,
@@ -879,8 +880,12 @@ export function GatesPage() {
                   diskPct != null && diskPct >= 75 ? `磁盘 ${diskPct}%` : null,
                 ].filter((part): part is string => Boolean(part));
 
-                // Fix 5：StackedTags 保留到期/证书/流量/厂商/地域/规格标签，即使离线也绝不掩盖已到期！
+                // Fix 5：StackedTags 保留到期/证书/流量/状态损坏/厂商/地域/规格标签，即使离线也绝不掩盖已到期！
                 const stackTags: StackedTagItem[] = [];
+                const corruptWarning = gateStateCorruptWarning(g);
+                if (corruptWarning) {
+                  stackTags.push({ id: "state-corrupt", label: corruptWarning.label || "状态损坏", tone: "warn" });
+                }
                 if (g.expiry_status === "expired") {
                   stackTags.push({ id: "expired", label: "已到期", tone: "bad" });
                 } else if (g.expiry_status === "expiring") {
@@ -952,7 +957,7 @@ export function GatesPage() {
                       traffic={folderTraffic}
                       headEnd={
                         advisorAsset || urgentTags.length > 0 || metaTags.length > 0 ? (
-                          <span className="flex max-w-full flex-wrap items-center justify-end gap-[var(--weir-gap-5)]">
+                          <span className="flex max-w-full flex-wrap items-center justify-start gap-[var(--weir-gap-5)]">
                             {advisorAsset && <GateRoleBadges asset={advisorAsset} compact />}
                             {urgentTags.length > 0 && <StackedTags interactive={false} maxVisible={2} items={urgentTags} />}
                             {metaTags.length > 0 && (

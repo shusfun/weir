@@ -18,7 +18,7 @@ func TestProxyGroupsViewCountStaticAndSelector(t *testing.T) {
 		Groups: []contracts.ProxyGroup{
 			{ID: 1, Name: "静态组", Kind: "select", Members: []string{"node:1", "node:2", "node:3"}},
 			{ID: 2, Name: "含外部成员", Kind: "select", Members: []string{"node:1", "source:9:1"}},
-			{ID: 3, Name: "AI 专线", Kind: "fallback", Selector: &contracts.ProxyGroupSelector{ExitID: 10}},
+			{ID: 3, Name: "AI 专线", Kind: "fallback", Selector: &contracts.ProxyGroupSelector{ExitIDs: []int{10}}},
 			{ID: 4, Name: "空静态组", Kind: "select", Members: []string{}},
 		},
 	}

@@ -24340,6 +24340,8 @@ type GateMutation struct {
 	failed_revision         *int64
 	addfailed_revision      *int64
 	last_error              *string
+	state_corrupt_reason    *string
+	state_corrupt_at        *time.Time
 	xray_stats_port         *int
 	addxray_stats_port      *int
 	singbox_stats_port      *int
@@ -25396,6 +25398,91 @@ func (m *GateMutation) ResetLastError() {
 	m.last_error = nil
 }
 
+// SetStateCorruptReason sets the "state_corrupt_reason" field.
+func (m *GateMutation) SetStateCorruptReason(s string) {
+	m.state_corrupt_reason = &s
+}
+
+// StateCorruptReason returns the value of the "state_corrupt_reason" field in the mutation.
+func (m *GateMutation) StateCorruptReason() (r string, exists bool) {
+	v := m.state_corrupt_reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStateCorruptReason returns the old "state_corrupt_reason" field's value of the Gate entity.
+// If the Gate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateMutation) OldStateCorruptReason(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStateCorruptReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStateCorruptReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStateCorruptReason: %w", err)
+	}
+	return oldValue.StateCorruptReason, nil
+}
+
+// ResetStateCorruptReason resets all changes to the "state_corrupt_reason" field.
+func (m *GateMutation) ResetStateCorruptReason() {
+	m.state_corrupt_reason = nil
+}
+
+// SetStateCorruptAt sets the "state_corrupt_at" field.
+func (m *GateMutation) SetStateCorruptAt(t time.Time) {
+	m.state_corrupt_at = &t
+}
+
+// StateCorruptAt returns the value of the "state_corrupt_at" field in the mutation.
+func (m *GateMutation) StateCorruptAt() (r time.Time, exists bool) {
+	v := m.state_corrupt_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStateCorruptAt returns the old "state_corrupt_at" field's value of the Gate entity.
+// If the Gate object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GateMutation) OldStateCorruptAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStateCorruptAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStateCorruptAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStateCorruptAt: %w", err)
+	}
+	return oldValue.StateCorruptAt, nil
+}
+
+// ClearStateCorruptAt clears the value of the "state_corrupt_at" field.
+func (m *GateMutation) ClearStateCorruptAt() {
+	m.state_corrupt_at = nil
+	m.clearedFields[gate.FieldStateCorruptAt] = struct{}{}
+}
+
+// StateCorruptAtCleared returns if the "state_corrupt_at" field was cleared in this mutation.
+func (m *GateMutation) StateCorruptAtCleared() bool {
+	_, ok := m.clearedFields[gate.FieldStateCorruptAt]
+	return ok
+}
+
+// ResetStateCorruptAt resets all changes to the "state_corrupt_at" field.
+func (m *GateMutation) ResetStateCorruptAt() {
+	m.state_corrupt_at = nil
+	delete(m.clearedFields, gate.FieldStateCorruptAt)
+}
+
 // SetXrayStatsPort sets the "xray_stats_port" field.
 func (m *GateMutation) SetXrayStatsPort(i int) {
 	m.xray_stats_port = &i
@@ -26021,7 +26108,7 @@ func (m *GateMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GateMutation) Fields() []string {
-	fields := make([]string, 0, 33)
+	fields := make([]string, 0, 35)
 	if m.name != nil {
 		fields = append(fields, gate.FieldName)
 	}
@@ -26084,6 +26171,12 @@ func (m *GateMutation) Fields() []string {
 	}
 	if m.last_error != nil {
 		fields = append(fields, gate.FieldLastError)
+	}
+	if m.state_corrupt_reason != nil {
+		fields = append(fields, gate.FieldStateCorruptReason)
+	}
+	if m.state_corrupt_at != nil {
+		fields = append(fields, gate.FieldStateCorruptAt)
 	}
 	if m.xray_stats_port != nil {
 		fields = append(fields, gate.FieldXrayStatsPort)
@@ -26171,6 +26264,10 @@ func (m *GateMutation) Field(name string) (ent.Value, bool) {
 		return m.FailedRevision()
 	case gate.FieldLastError:
 		return m.LastError()
+	case gate.FieldStateCorruptReason:
+		return m.StateCorruptReason()
+	case gate.FieldStateCorruptAt:
+		return m.StateCorruptAt()
 	case gate.FieldXrayStatsPort:
 		return m.XrayStatsPort()
 	case gate.FieldSingboxStatsPort:
@@ -26246,6 +26343,10 @@ func (m *GateMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldFailedRevision(ctx)
 	case gate.FieldLastError:
 		return m.OldLastError(ctx)
+	case gate.FieldStateCorruptReason:
+		return m.OldStateCorruptReason(ctx)
+	case gate.FieldStateCorruptAt:
+		return m.OldStateCorruptAt(ctx)
 	case gate.FieldXrayStatsPort:
 		return m.OldXrayStatsPort(ctx)
 	case gate.FieldSingboxStatsPort:
@@ -26425,6 +26526,20 @@ func (m *GateMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetLastError(v)
+		return nil
+	case gate.FieldStateCorruptReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStateCorruptReason(v)
+		return nil
+	case gate.FieldStateCorruptAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStateCorruptAt(v)
 		return nil
 	case gate.FieldXrayStatsPort:
 		v, ok := value.(int)
@@ -26651,6 +26766,9 @@ func (m *GateMutation) ClearedFields() []string {
 	if m.FieldCleared(gate.FieldSelfUpdate) {
 		fields = append(fields, gate.FieldSelfUpdate)
 	}
+	if m.FieldCleared(gate.FieldStateCorruptAt) {
+		fields = append(fields, gate.FieldStateCorruptAt)
+	}
 	if m.FieldCleared(gate.FieldExpiresAt) {
 		fields = append(fields, gate.FieldExpiresAt)
 	}
@@ -26706,6 +26824,9 @@ func (m *GateMutation) ClearField(name string) error {
 		return nil
 	case gate.FieldSelfUpdate:
 		m.ClearSelfUpdate()
+		return nil
+	case gate.FieldStateCorruptAt:
+		m.ClearStateCorruptAt()
 		return nil
 	case gate.FieldExpiresAt:
 		m.ClearExpiresAt()
@@ -26795,6 +26916,12 @@ func (m *GateMutation) ResetField(name string) error {
 		return nil
 	case gate.FieldLastError:
 		m.ResetLastError()
+		return nil
+	case gate.FieldStateCorruptReason:
+		m.ResetStateCorruptReason()
+		return nil
+	case gate.FieldStateCorruptAt:
+		m.ResetStateCorruptAt()
 		return nil
 	case gate.FieldXrayStatsPort:
 		m.ResetXrayStatsPort()

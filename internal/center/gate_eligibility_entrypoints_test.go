@@ -302,7 +302,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 					ID:              1,
 					Name:            contracts.ScenarioAIGroupName,
 					Kind:            "fallback",
-					Selector:        &contracts.ProxyGroupSelector{ExitID: exitAI.ID},
+					Selector:        &contracts.ProxyGroupSelector{ExitIDs: []int{exitAI.ID}},
 					IntervalSeconds: contracts.DefaultGroupIntervalSeconds,
 					ToleranceMS:     50,
 				},

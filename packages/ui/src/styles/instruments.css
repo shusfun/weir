@@ -325,7 +325,7 @@
     background: var(--weir-panel);
     box-shadow: none;
   }
-  .weir-folder-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--weir-gap-9); }
+  .weir-folder-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--weir-gap-9); }
   .weir-folder-name {
     display: block;
     font-size: var(--weir-text-name);
@@ -414,8 +414,7 @@
   .weir-dots span[data-unknown] { background: transparent; border: 1px dashed var(--weir-ink-3); }
   /* 群像（稿子 .v-cloud）：正常是带光晕的亮点，需要处理是黄点，异常是红点，待分配是中性灰点，停用/未知是虚线空圈 */
   .weir-crowd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--weir-gap-7); }
-  .weir-crowd-dot {
-    width: var(--weir-dot-size);
+  .weir-crowd-dot { position: relative; width: var(--weir-dot-size);
     height: var(--weir-dot-size);
     padding: 0;
     border: 0;
@@ -485,16 +484,8 @@
     }
   }
   .weir-metrics-cell { min-width: 0; }
-  .weir-metrics .weir-readout {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
-    gap: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-  }
+  .weir-metrics .weir-readout { display: flex; flex-direction: column; justify-content: flex-start; gap: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+  .weir-metrics .weir-readout > * { order: 4; }
   .weir-metrics .weir-readout-value { order: 1; font-weight: var(--weir-weight-bold); letter-spacing: 0; }
   .weir-metrics .weir-readout > .weir-engraved { order: 2; font-size: var(--weir-text-meta); line-height: var(--weir-leading-meta); color: var(--weir-ink-3); }
   .weir-metrics .weir-readout-caption { order: 3; margin-top: var(--weir-gap-3); }
@@ -630,7 +621,7 @@
   /* 卡片里的一行（稿子 .v-set） */
   .weir-set-row { display: flex; min-height: var(--weir-draft-peek-height); align-items: center; justify-content: space-between; gap: var(--weir-gap-17); padding: var(--weir-gap-13) var(--weir-gap-21); }
   .weir-set-row + .weir-set-row { border-top: 1px solid var(--weir-line-soft); }
-  .weir-settings-row { width: 100%; min-height: var(--weir-tap-touch); padding: var(--weir-space-2) 0; gap: var(--weir-space-3); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background-color var(--weir-fast) var(--weir-ease); }
+  .weir-settings-row { width: 100%; min-width: 0; max-width: 100%; min-height: var(--weir-tap-touch); padding: var(--weir-space-2) 0; gap: var(--weir-space-3); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background-color var(--weir-fast) var(--weir-ease); }
   @media (hover: hover) {
     .weir-settings-row:hover { background-color: var(--weir-fill-4); }
   }

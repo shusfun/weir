@@ -172,7 +172,7 @@ func (s *Server) discoverGatePanel(c *gin.Context) {
 	}
 	res, err := s.gateProbe(c.Request.Context(), g, contracts.ActionPanelDiscover, nil, 30*time.Second)
 	if err != nil {
-		failDetail(c, 422, "panel_failed", err.Error(), nil)
+		failDetail(c, 422, "panel_failed", panelActionReason(c.Request.Context(), "discover", g.ID, err), nil)
 		return
 	}
 	if err = g.Update().SetPanel(res).Exec(c.Request.Context()); err != nil {
@@ -253,7 +253,7 @@ func (s *Server) putGatePanel(c *gin.Context) {
 	res, err := s.gateProbe(c.Request.Context(), g, contracts.ActionPanelConfigure, map[string]any{"nonce": nonce, "port": req.Port, "https": req.HTTPS}, 60*time.Second)
 	takePanelSecret(g.ID, nonce)
 	if err != nil {
-		failDetail(c, 422, "panel_failed", err.Error(), nil)
+		failDetail(c, 422, "panel_failed", panelActionReason(c.Request.Context(), "configure", g.ID, err), nil)
 		return
 	}
 	s.audit(c, "gate.panel.set", "gate:"+itoa(g.ID), "ok")
@@ -266,7 +266,7 @@ func (s *Server) deleteGatePanel(c *gin.Context) {
 		return
 	}
 	if _, err := s.gateProbe(c.Request.Context(), g, contracts.ActionPanelRemove, nil, 30*time.Second); err != nil {
-		failDetail(c, 422, "panel_failed", err.Error(), nil)
+		failDetail(c, 422, "panel_failed", panelActionReason(c.Request.Context(), "remove", g.ID, err), nil)
 		return
 	}
 	s.audit(c, "gate.panel.remove", "gate:"+itoa(g.ID), "ok")
@@ -313,36 +313,6 @@ func atoiOr(s string) int {
 
 // —— 为一台 VPS 准备证书 ——
 
-// certUsable：证书能否写进订阅。自签有效期 10 年；其他证书没有到期时间（申请中）或已过期都不可用。
-func certUsable(c *ent.Certificate, now time.Time) (bool, string) {
-	switch {
-	case c.Status == certificate.StatusPending:
-		return false, "证书正在申请"
-	case c.NotAfter == nil:
-		return false, "证书状态未知"
-	case now.After(*c.NotAfter):
-		return false, "证书已过期"
-	}
-	return true, ""
-}
-
-// certHealth 是页面显示的证书状态：ready / renewing / pending / failed / expired / unknown。
-func certHealth(c *ent.Certificate, now time.Time) string {
-	switch {
-	case c.Status == certificate.StatusPending:
-		return "pending"
-	case c.NotAfter == nil:
-		return "unknown"
-	case now.After(*c.NotAfter):
-		return "expired"
-	case c.Status == certificate.StatusFailed:
-		return "failed"
-	case renewDue(c, now):
-		return "renewing"
-	}
-	return "ready"
-}
-
 // renewDue：剩余不足三分之一有效期时开始续签（IP 证书约 6 天，即剩 2 天时）。
 func renewDue(c *ent.Certificate, now time.Time) bool {
 	if c.NotAfter == nil {
@@ -381,13 +351,6 @@ func certExpiry(certPEM string) *time.Time {
 		return nil
 	}
 	return &x.NotAfter
-}
-
-// errCertUnavailable 带上每种方式不可用的原因。
-type errCertUnavailable []string
-
-func (e errCertUnavailable) Error() string {
-	return "这台 VPS 暂时拿不到证书：" + strings.Join(e, "；") + "。可以在 VPS 详情里填写 1Panel API 密钥，或在「系统设置 → 节点证书」填写节点证书域名，或在建节点时手动上传证书。"
 }
 
 // gateCert 返回这台 VPS 上来源为 src 的可用证书（同一台 VPS 的节点共用）。
@@ -547,24 +510,6 @@ func (s *Server) port80Free(ctx context.Context, g *ent.Gate) bool {
 	return err == nil && !foreignPorts(g, own)[80]
 }
 
-func panelReady(g *ent.Gate) (bool, string) {
-	if g.Panel != nil && g.Panel["kind"] == "baota" {
-		return false, fmt.Sprint(g.Panel["error"])
-	}
-	switch {
-	case g.Panel == nil:
-		return false, "没有检测到 1Panel"
-	case g.Panel["configured"] != true:
-		if g.Panel["detected"] == true {
-			return false, "检测到 1Panel，但还没有填写 API 密钥"
-		}
-		return false, "没有检测到 1Panel"
-	case g.Panel["error"] != nil && g.Panel["error"] != "":
-		return false, fmt.Sprint("1Panel 连接失败：", g.Panel["error"])
-	}
-	return true, ""
-}
-
 // ipCertFor 为 VPS 公网 IP 准备证书：1Panel → 中心 ACME（Gate 应答 80 端口）。
 func (s *Server) ipCertFor(ctx context.Context, g *ent.Gate) (*ent.Certificate, []string) {
 	for _, src := range []certificate.Source{certificate.SourcePanel, certificate.SourceAcme} {
@@ -582,7 +527,7 @@ func (s *Server) ipCertFor(ctx context.Context, g *ent.Gate) (*ent.Certificate, 
 		if err == nil {
 			return c, nil
 		}
-		why = append(why, "1Panel 申请失败："+err.Error())
+		why = append(why, panelActionReason(ctx, "cert", g.ID, err))
 	} else {
 		why = append(why, reason)
 	}
@@ -592,38 +537,13 @@ func (s *Server) ipCertFor(ctx context.Context, g *ent.Gate) (*ent.Certificate, 
 	}
 	certPEM, keyPEM, err := s.issueIPCert(ctx, g, ip.String())
 	if err != nil {
-		return nil, append(why, "IP 证书申请失败："+err.Error())
+		return nil, append(why, ipCertIssueReason(ctx, g.ID, err))
 	}
 	c, err := s.storeCert(ctx, g.Name+" IP 证书", ip.String(), certificate.SourceAcme, &g.ID, certPEM, keyPEM)
 	if err != nil {
 		return nil, append(why, "保存证书失败")
 	}
 	return c, nil
-}
-
-// certBlocker 是这台 VPS 拿不到可信证书的原因（与 ipCertFor、edgeCert 同一套条件，但不申请）；能拿到时为空。
-func (s *Server) certBlocker(ctx context.Context, g *ent.Gate) string {
-	for _, src := range []certificate.Source{certificate.SourcePanel, certificate.SourceAcme} {
-		if s.gateCert(ctx, g.ID, src) != nil {
-			return ""
-		}
-	}
-	if v, err := s.nodeCertSettings(ctx); err != nil {
-		return nodeCertSettingsReason(ctx, err)
-	} else if v.EdgeDomain != "" {
-		return ""
-	}
-	if c, _ := s.cfCertForGate(ctx, g.ID); c != nil {
-		return ""
-	}
-	if ip := net.ParseIP(g.PublicHost); ip == nil || cloudflareIP(ip) {
-		return "公网地址不是 IP，也没有设置节点证书域名"
-	}
-	ok, reason := panelReady(g)
-	if ok || s.port80Free(ctx, g) || g.Panel["kind"] == "baota" && g.Panel["http01_webroot"] == true {
-		return ""
-	}
-	return reason + "；80 端口被其他程序占用（或 VPS 还没有上报端口），也没有设置节点证书域名"
 }
 
 // panelCert 让 Gate 经本机 1Panel 申请 IP 证书；私钥留在 Gate，中心只记证书与指纹。
@@ -668,7 +588,7 @@ func (s *Server) panelCert(ctx context.Context, g *ent.Gate, ip string) (*ent.Ce
 // issueIPCert 由中心运行 ACME（shortlived profile），Gate 临时在 80 端口应答验证。
 func (s *Server) issueIPCert(ctx context.Context, g *ent.Gate, ip string) (string, string, error) {
 	if addr := net.ParseIP(ip); addr == nil || cloudflareIP(addr) {
-		return "", "", errors.New("IP 证书需要 VPS 源站 IP，不能使用 Cloudflare 代理地址")
+		return "", "", errIPCertRequiresOriginIP
 	}
 	client, err := s.acmeClient(ctx)
 	if err != nil {
@@ -690,7 +610,7 @@ func (s *Server) edgeCert(ctx context.Context) (*ent.Certificate, error) {
 		return nil, err
 	}
 	if v.EdgeDomain == "" {
-		return nil, errors.New("没有设置节点证书域名")
+		return nil, errEdgeDomainMissing
 	}
 	list, _ := s.Store.Ent.Certificate.Query().Where(certificate.SourceEQ(certificate.SourceEdge), certificate.DomainEQ(v.EdgeDomain)).Order(ent.Desc(certificate.FieldID)).All(ctx)
 	for _, c := range list {
@@ -753,7 +673,7 @@ func (s *Server) trustedCert(ctx context.Context, g *ent.Gate) (*ent.Certificate
 		if err == nil {
 			return e, ""
 		}
-		why = append(why, err.Error())
+		why = append(why, edgeCertReason(ctx, err))
 	}
 	if len(why) == 0 {
 		return nil, "没有可用的可信证书"
@@ -796,7 +716,7 @@ func (s *Server) certForNode(ctx context.Context, g *ent.Gate, mode string) (*en
 		if err == nil {
 			return e, e.Domain, nil
 		}
-		return nil, "", append(errCertUnavailable(why), err.Error())
+		return nil, "", append(errCertUnavailable(why), edgeCertReason(ctx, err))
 	}
 	return nil, "", nil
 }
@@ -954,14 +874,6 @@ func (s *Server) kvBackoff(ctx context.Context, failKey string) time.Duration {
 		d = 6 * time.Hour
 	}
 	return d
-}
-
-func trimErr(err error) string {
-	m := err.Error()
-	if len(m) > 300 {
-		m = m[:300] + "…"
-	}
-	return m
 }
 
 func certPushKey(gid int) string { return "cert-push:" + itoa(gid) }

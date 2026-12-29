@@ -56,6 +56,10 @@ const (
 	FieldFailedRevision = "failed_revision"
 	// FieldLastError holds the string denoting the last_error field in the database.
 	FieldLastError = "last_error"
+	// FieldStateCorruptReason holds the string denoting the state_corrupt_reason field in the database.
+	FieldStateCorruptReason = "state_corrupt_reason"
+	// FieldStateCorruptAt holds the string denoting the state_corrupt_at field in the database.
+	FieldStateCorruptAt = "state_corrupt_at"
 	// FieldXrayStatsPort holds the string denoting the xray_stats_port field in the database.
 	FieldXrayStatsPort = "xray_stats_port"
 	// FieldSingboxStatsPort holds the string denoting the singbox_stats_port field in the database.
@@ -108,6 +112,8 @@ var Columns = []string{
 	FieldAppliedRevision,
 	FieldFailedRevision,
 	FieldLastError,
+	FieldStateCorruptReason,
+	FieldStateCorruptAt,
 	FieldXrayStatsPort,
 	FieldSingboxStatsPort,
 	FieldMeterEpoch,
@@ -157,6 +163,8 @@ var (
 	DefaultFailedRevision int64
 	// DefaultLastError holds the default value on creation for the "last_error" field.
 	DefaultLastError string
+	// DefaultStateCorruptReason holds the default value on creation for the "state_corrupt_reason" field.
+	DefaultStateCorruptReason string
 	// DefaultXrayStatsPort holds the default value on creation for the "xray_stats_port" field.
 	DefaultXrayStatsPort int
 	// DefaultSingboxStatsPort holds the default value on creation for the "singbox_stats_port" field.
@@ -317,6 +325,16 @@ func ByFailedRevision(opts ...sql.OrderTermOption) OrderOption {
 // ByLastError orders the results by the last_error field.
 func ByLastError(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastError, opts...).ToFunc()
+}
+
+// ByStateCorruptReason orders the results by the state_corrupt_reason field.
+func ByStateCorruptReason(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldStateCorruptReason, opts...).ToFunc()
+}
+
+// ByStateCorruptAt orders the results by the state_corrupt_at field.
+func ByStateCorruptAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldStateCorruptAt, opts...).ToFunc()
 }
 
 // ByXrayStatsPort orders the results by the xray_stats_port field.

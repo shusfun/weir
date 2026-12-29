@@ -121,7 +121,7 @@ export function useDrafts(options?: { enabled?: boolean; retry?: boolean | numbe
     queryFn: ({ signal }) => fetchDrafts(signal),
     refetchInterval,
     refetchIntervalInBackground: false,
-    enabled: options?.enabled,
-    retry: options?.retry,
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+    ...(options?.retry !== undefined ? { retry: options.retry } : {}),
   });
 }

@@ -220,8 +220,12 @@ func Pair(ctx context.Context, p Paths, center, token, name, caFile string, repl
 		return err
 	}
 	if replace {
-		if err := os.Remove(filepath.Join(p.Data, "state.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		statePath := filepath.Join(p.Data, "state.json")
+		if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("new identity saved but old agent state could not be cleared: %w", err)
+		}
+		if err := removeQuarantinedStateFiles(statePath); err != nil {
+			return fmt.Errorf("new identity saved but quarantined agent state could not be cleared: %w", err)
 		}
 		if err := os.Remove(marker); err != nil {
 			return fmt.Errorf("new identity saved but replacement barrier could not be cleared: %w", err)

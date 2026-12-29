@@ -323,10 +323,9 @@ func TestHeartbeatReleaseAndManualUpdate(t *testing.T) {
 		t.Fatalf("up to date = %d %s", w.Code, w.Body.String())
 	}
 
-	old := buildinfo.Version
-	buildinfo.Version = "0.1.20"
-	t.Cleanup(func() { buildinfo.Version = old })
+	withCenterVersion(t, "0.1.20")
 	assets, gh := fakeWeirRelease(t, s, "0.1.20", true)
+	seedCachedGateProgram(t, s, "0.1.20", "amd64")
 	gh.Sources = []ghrelease.Source{{Kind: ghrelease.SourceMirror, Prefix: "https://m.example/"}, {Kind: ghrelease.SourceGate, GateID: g.id}, {Kind: ghrelease.SourceDirect}}
 	var rel *contracts.ReleaseTarget
 	for i := 0; i < 100 && (rel == nil || len(rel.URLs) == 0); i++ {
