@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # render_diff 与客户端诊断解析 Clash YAML，需要 PyYAML。
+      - run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
       - run: python3 -m unittest discover -s deploy -p '*_test.py'
   test:
     if: github.repository == 'shusfun/weir'

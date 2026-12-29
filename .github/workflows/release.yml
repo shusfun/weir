@@ -92,6 +92,8 @@ jobs:
       - name: Check deployment scripts
         run: |
           set -euo pipefail
+          # render_diff 与客户端诊断解析 Clash YAML，需要 PyYAML。
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
           sh -n deploy/install.sh
           bash -n deploy/install-online.sh
           python3 -m unittest discover -s deploy -p '*_test.py'
