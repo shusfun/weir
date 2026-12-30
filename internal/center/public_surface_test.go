@@ -197,7 +197,7 @@ func TestPublicSurfaceInstalledAndInstallAuth(t *testing.T) {
 	mfaCode, _ := totp.GenerateCodeCustom(secret, now.Add(30*time.Second), opts)
 	mustJSON(t, mfaAdmin, "POST", "/api/v1/auth/mfa", map[string]string{"challenge": mfaChallenge, "code": mfaCode}, 200)
 
-	if w := mfaAdmin.do("GET", "/install/gate.sh", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), `Authorization: Bearer $auth_token`) {
+	if w := mfaAdmin.do("GET", "/install/gate.sh", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), `Authorization: Bearer $token`) {
 		t.Fatalf("mfa admin gate.sh = %d %s", w.Code, w.Body.String())
 	}
 	assertGateBundleReached(t, mfaAdmin.do("GET", "/install/gate.tar.gz", nil, nil))
@@ -376,15 +376,7 @@ func TestCenterOriginLoadFailureNotCached(t *testing.T) {
 		t.Fatalf("unexpected pair tokens issued during outage: keys=%v err=%v", keys, err)
 	}
 
-	sshBody := map[string]any{
-		"name":         "Fail-SSH",
-		"gate_id":      g.id,
-		"prepare_laya": true,
-		"fingerprint":  probe["fingerprint"].(string),
-	}
-	for k, v := range sshTarget {
-		sshBody[k] = v
-	}
+	sshBody := map[string]any{"name": "Fail-SSH", "fingerprint": probe["fingerprint"].(string), "host": "203.0.113.31", "port": 22, "user": "root", "password": password}
 	if w := admin.do("POST", "https://backup-admin.example.test/api/v1/admin/gates/ssh/install", sshBody, nil); w.Code != 503 || !strings.Contains(w.Body.String(), "origin_unavailable") {
 		t.Fatalf("sshInstall during DB outage = %d %s, want 503 origin_unavailable", w.Code, w.Body.String())
 	}
@@ -403,15 +395,21 @@ func TestCenterOriginLoadFailureNotCached(t *testing.T) {
 
 	sshRes := mustJSON(t, admin, "POST", "https://backup-admin.example.test/api/v1/admin/gates/ssh/install", sshBody, 202)
 	id := sshRes["job"].(map[string]any)["id"].(string)
+	t.Cleanup(func() {
+		_ = s.jobs.Cancel(jobViewer{admin: true}, id)
+		wCtx, wCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer wCancel()
+		s.jobs.Wait(wCtx, id)
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	j, ok := s.jobs.Wait(ctx, id)
-	if !ok || j.Status != jobDone {
-		t.Fatalf("recovered ssh job = %+v ok=%v", j, ok)
-	}
-	sshCmd := <-f.cmds
-	if !strings.Contains(sshCmd, "'https://recorded.example.test/install/gate.sh'") {
-		t.Fatalf("recovered ssh command = %s", sshCmd)
+	select {
+	case sshCmd := <-f.cmds:
+		if !strings.Contains(sshCmd, "'https://recorded.example.test/install/gate.sh'") || strings.Contains(sshCmd, "backup-admin.example.test") {
+			t.Fatalf("recovered ssh command = %s", sshCmd)
+		}
+	case <-ctx.Done():
+		t.Fatalf("recovered ssh job %s never ran the install command", id)
 	}
 }
 

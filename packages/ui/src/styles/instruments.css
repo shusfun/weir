@@ -534,7 +534,7 @@
   .weir-tl-item:last-child::after { display: none; }
   .weir-tl-item[data-tone="restart"],
   .weir-tl-item[data-tone="fail"] { --weir-tl: var(--weir-bad); }
-  .weir-tl-item[data-tone="laya"] { --weir-tl: var(--weir-accent); }
+  .weir-tl-item[data-tone="ai"] { --weir-tl: var(--weir-accent); }
   .weir-tl-item[data-tone="hot"] { --weir-tl: var(--weir-ok); }
   .weir-tl-item[data-tone="neutral"] { --weir-tl: var(--weir-ink-3); }
   .weir-tl-item[data-tone="restart"]::before,

@@ -201,6 +201,11 @@ func (s *Server) proxyViewWithOrigin(ctx context.Context, u *ent.User, admin boo
 	if err != nil {
 		return nil, err
 	}
+	// 先计算 planned 以复用其 dailyEligibility，供 items[].nodes[] 与 lines 共用同一口径。
+	preview, err := s.customPlanned(ctx, u, pol)
+	if err != nil {
+		return nil, err
+	}
 	items := []gin.H{}
 	for _, t := range types {
 		if isExternalType(t.Key) {
@@ -251,12 +256,9 @@ func (s *Server) proxyViewWithOrigin(ctx context.Context, u *ent.User, admin boo
 				}
 			}
 			h := s.healthOf(ctx, n, g)
-			chainID := 0
+			chainID, exitID := 0, n.ExitID
 			if ch := byEntry[n.ID]; ch != nil {
-				chainID = ch.ID
-				if p, ok := s.loadExitProbe(ctx, exitOwner(ch.ExitID)); ok && !p.OK && h.Status != "down" {
-					h = nodeHealth{Status: "down", Why: "出口实测失败"}
-				}
+				chainID, exitID = ch.ID, ch.ExitID
 			} else if len(chains) > 0 {
 				if admin {
 					missing = append(missing, n.Name)
@@ -273,6 +275,10 @@ func (s *Server) proxyViewWithOrigin(ctx context.Context, u *ent.User, admin boo
 					}
 					missing = append(missing, reader.memberNodeName(n, g, ex))
 				}
+			}
+			h = s.applyExitProbeHealth(ctx, exitID, h)
+			if elig, ok := preview.dailyEligibility[n.GateID]; ok {
+				h = applyGateEligibilityHealth(elig, h)
 			}
 			if h.Status != "down" {
 				online++
@@ -301,11 +307,6 @@ func (s *Server) proxyViewWithOrigin(ctx context.Context, u *ent.User, admin boo
 			}
 		}
 		items = append(items, v)
-	}
-	// 先计算 planned 以复用其 dailyEligibility，避免为 lines 再调一次 gateEligibilityBatch。
-	preview, err := s.customPlanned(ctx, u, pol)
-	if err != nil {
-		return nil, err
 	}
 	lines, err := s.proxyLinesWithEligibility(ctx, u, admin, preview.dailyEligibility)
 	if err != nil {
@@ -406,7 +407,7 @@ func (s *Server) proxyViewWithOrigin(ctx context.Context, u *ent.User, admin boo
 			base = line.Ref
 		}
 		names = append(names, subout.UniqueName(base, usedNames))
-		planItems = append(planItems, subout.Item{Ref: line.Ref, Direct: !line.Chained, Auto: autoRefs[line.Ref]})
+		planItems = append(planItems, subout.Item{Ref: line.Ref, Direct: !line.Chained, Auto: autoRefs[line.Ref], Health: line.Health})
 	}
 	for _, e := range preview.Entries {
 		if !isExternalEntry(e) || seenLineRefs[e.Ref] {

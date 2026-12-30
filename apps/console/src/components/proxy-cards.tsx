@@ -82,7 +82,7 @@ export function PolicyCard({ base, view, admin, onUpdated }: { base: string; vie
             method: "PUT",
             body,
             title: "保存节点列表刷新间隔？",
-            description: "请核对对订阅与内核的影响后再确认保存。",
+            description: "请核对订阅与内核的影响后再确认保存。",
             confirmText: "确认保存",
             admin,
             fieldErrorCodes: ["invalid_refresh"],

@@ -19,6 +19,7 @@ export * from "./badge";
 export * from "./label";
 export * from "./dialog";
 export * from "./select";
+export * from "./combobox";
 export * from "./separator";
 export * from "./switch";
 export * from "./textarea";

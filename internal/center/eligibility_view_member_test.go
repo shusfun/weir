@@ -12,11 +12,11 @@ func TestEligibilityViewContractMember(t *testing.T) {
 	fx := setupEligibilityViewFixture(t)
 
 	allowedReasons := map[string]bool{
-		"离线":       true,
-		"未启用":      true,
-		"本周期流量已用完": true,
+		"未启用": true,
 	}
 	allowedWarnings := map[string]bool{
+		"离线":        true,
+		"本周期流量已用完":  true,
 		"与中心同机":     true,
 		"流量快用完":     true,
 		"带宽偏低":      true,
@@ -79,8 +79,8 @@ func TestEligibilityViewContractMember(t *testing.T) {
 	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberLines, fx.warnRef), "warnings"); !slices.Equal(got, wantWarnMember) {
 		t.Errorf("member line warn warnings = %v, want %v", got, wantWarnMember)
 	}
-	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberLines, fx.offlineRef), "reasons"); !slices.Equal(got, []string{"离线"}) {
-		t.Errorf("member line offline reasons = %v, want [离线]", got)
+	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberLines, fx.offlineRef), "warnings"); !slices.Equal(got, []string{"离线"}) {
+		t.Errorf("member line offline warnings = %v, want [离线]", got)
 	}
 	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberLines, fx.revokedRef), "reasons"); !slices.Equal(got, []string{"未启用"}) {
 		t.Errorf("member line revoked reasons = %v, want [未启用]", got)
@@ -88,8 +88,8 @@ func TestEligibilityViewContractMember(t *testing.T) {
 	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberRanking, fx.warnRef), "warnings"); !slices.Equal(got, wantWarnMember) {
 		t.Errorf("member ranking warn warnings = %v, want %v", got, wantWarnMember)
 	}
-	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberRanking, fx.offlineRef), "reasons"); !slices.Equal(got, []string{"离线"}) {
-		t.Errorf("member ranking offline reasons = %v, want [离线]", got)
+	if got := readEligibilityStrings(t, findEligibilityByRef(t, memberRanking, fx.offlineRef), "warnings"); !slices.Equal(got, []string{"离线"}) {
+		t.Errorf("member ranking offline warnings = %v, want [离线]", got)
 	}
 }
 

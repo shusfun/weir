@@ -66,27 +66,28 @@ func (s *Server) loadSecurityPolicy(ctx context.Context) (SecuritySettings, erro
 	if ent.IsNotFound(err) {
 		return defaultSecurity(), nil
 	}
-	policy := defaultSecurity()
-	if err == nil {
-		var b []byte
-		if b, err = json.Marshal(row.Value); err == nil {
-			err = json.Unmarshal(b, &policy)
-		}
-	}
 	if err != nil {
+		return SecuritySettings{}, err
+	}
+	policy := defaultSecurity()
+	if b, err := json.Marshal(row.Value); err != nil {
+		return SecuritySettings{}, err
+	} else if err = json.Unmarshal(b, &policy); err != nil {
 		return SecuritySettings{}, err
 	}
 	return policy, nil
 }
 
-// 读取或解析失败时拒绝（503），不能把策略缺失当作「关闭 MFA」。
+// 读取或解析失败时拒绝（503），不能把策略缺失当作「关闭 MFA」；客户端取消仅中止不记 503。
 func (s *Server) securityPolicy(c *gin.Context) (SecuritySettings, bool) {
-	policy, err := s.loadSecurityPolicy(c.Request.Context())
-	if err != nil {
+	if policy, err := s.loadSecurityPolicy(c.Request.Context()); err == nil {
+		return policy, true
+	} else if errors.Is(err, context.Canceled) && errors.Is(c.Request.Context().Err(), context.Canceled) {
+		c.Abort()
+	} else {
 		failInternal(c, 503, "security_policy_unavailable", err)
-		return SecuritySettings{}, false
 	}
-	return policy, true
+	return SecuritySettings{}, false
 }
 
 func (s *Server) rate(c *gin.Context, kind string, limit int64) bool {
@@ -122,7 +123,7 @@ func (s *Server) rateUser(c *gin.Context, kind string, uid int, limit int64) boo
 	return true
 }
 
-// securityEvent 写入审计（action 以 security. 开头）；ObserveSecurity 据此生成安全事件交给 Laya 与 dsh 研判。
+// securityEvent 写入审计（action 以 security. 开头）；ObserveSecurity 据此生成安全事件交给判断模型与 dsh 研判。
 func (s *Server) securityEvent(c *gin.Context, kind, scope, severity string) {
 	s.audit(c, "security."+kind, scope, severity)
 }
@@ -167,10 +168,8 @@ func userView(u *ent.User) gin.H {
 		"id":           u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "enabled": u.Enabled,
 		"quota": u.Quota, "unlimited": u.Unlimited, "used": u.Used, "expires_at": u.ExpiresAt, "monthly_reset": u.MonthlyReset,
 		"all_nodes": u.AllNodes, "allow_chain": u.AllowChain, "can_issue_codes": u.CodeIssuerDailyLimit > 0 && len(u.CodeIssuerPlanIds) > 0,
-		"totp_enrolled":        u.TotpSecret != "",
-		"password_weak":        weak,
-		"password_weak_reason": weakReason,
-		"email_verified":       true, "created_at": u.CreatedAt,
+		"totp_enrolled": u.TotpSecret != "", "password_weak": weak, "password_weak_reason": weakReason,
+		"email_verified": true, "created_at": u.CreatedAt,
 	}
 }
 

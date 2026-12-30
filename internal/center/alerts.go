@@ -578,36 +578,16 @@ func (s *Server) systemAlertConditions(ctx context.Context, now time.Time) ([]al
 }
 
 func (s *Server) aiAlertConditions(ctx context.Context, now time.Time) ([]alertCondition, error) {
-	l, revision, err := s.readLayaSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
+	judgeHealth := s.judgeHealthSnapshot(ctx)
 	d, err := s.dshHealth(ctx, now)
 	if err != nil {
 		return nil, err
-	}
-	layaHealth := componentHealth{State: "disabled"}
-	if l.Enabled {
-		if l.Mode == "gate" {
-			observation, err := s.gateLayaObservation(ctx, l.GateID)
-			if err != nil {
-				return nil, err
-			}
-			layaHealth = observedComponent(observation, now)
-		} else {
-			layaHealth.State = "unknown"
-			s.layaHealth.RLock()
-			if s.layaHealth.revision == revision {
-				layaHealth = observedComponent(s.layaHealth.model, now)
-			}
-			s.layaHealth.RUnlock()
-		}
 	}
 	var out []alertCondition
 	for _, service := range []struct {
 		name, settings string
 		health         componentHealth
-	}{{"Laya", "laya", layaHealth}, {"dsh", "dsh", d["health"].(componentHealth)}} {
+	}{{"判断模型", "judge", judgeHealth}, {"dsh", "dsh", d["health"].(componentHealth)}} {
 		a := newAlert(now, alertAI, "", service.settings, 0, service.name, service.name+" 服务异常", "", "/system?setting="+service.settings)
 		a.silent = service.health.State == "disabled"
 		switch service.health.State {

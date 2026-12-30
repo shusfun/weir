@@ -13,7 +13,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/node"
 	"github.com/shusfun/weir/internal/store/ent/user"
-	"github.com/shusfun/weir/internal/subout"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -217,28 +216,39 @@ func TestSelectorConsoleProxyViewAndEmptySelector(t *testing.T) {
 		t.Fatalf("member ai selector valid_members = %d, want 1 (card=%+v)", valid, memberCard)
 	}
 
-	// 2. 所有 AI 入口 Gate 设离线 -> 分组卡片 reject，条目警告含「AI 专线暂无合格入口」。
+	// 2. 所有 AI 入口 Gate 设离线 -> 成员仍保留并降权（effective_target 仍指向分组，valid_members=0，成员警告含「离线」）。
 	offline := time.Now().UTC().Add(-10 * time.Minute)
 	f.gateB.Update().SetLastSeenAt(offline).ExecX(ctx)
 	f.gateC.Update().SetLastSeenAt(offline).ExecX(ctx)
 
 	emptyView := mustJSON(t, f.admin, "GET", "/api/v1/proxy", nil, 200)
 	emptyCard := findGroupCard(t, emptyView, contracts.ScenarioAIGroupName)
-	if eff := emptyCard["effective_target"]; eff != "reject" {
-		t.Fatalf("empty ai selector effective_target = %v, want reject (card=%+v)", eff, emptyCard)
+	if eff := emptyCard["effective_target"]; eff != wantTarget {
+		t.Fatalf("offline ai selector effective_target = %v, want %q (card=%+v)", eff, wantTarget, emptyCard)
 	}
 	if valid := int(emptyCard["valid_members"].(float64)); valid != 0 {
-		t.Fatalf("empty ai selector valid_members = %d, want 0", valid)
+		t.Fatalf("offline ai selector valid_members = %d, want 0", valid)
 	}
-	if reason, _ := emptyCard["reason"].(string); !strings.Contains(reason, "AI 专线暂无合格入口") {
-		t.Fatalf("empty ai selector reason = %q, want containing AI 专线暂无合格入口", reason)
+	emptyMembers, _ := emptyCard["members"].([]any)
+	if len(emptyMembers) != 2 {
+		t.Fatalf("offline ai selector members len = %d, want 2 (card=%+v)", len(emptyMembers), emptyCard)
+	}
+	for _, raw := range emptyMembers {
+		m := raw.(map[string]any)
+		if m["available"] != false {
+			t.Fatalf("offline ai selector member available = %v, want false (member=%+v)", m["available"], m)
+		}
+		line, _ := m["line"].(map[string]any)
+		if warns := readEligibilityStrings(t, line, "warnings"); !slices.Contains(warns, "离线") {
+			t.Fatalf("offline ai selector member line warnings = %v, want contain 离线", warns)
+		}
 	}
 	emptyEntry := findCustomEntryByTarget(t, emptyView, wantTarget)
-	if eff := emptyEntry["effective_target"]; eff != "reject" {
-		t.Fatalf("empty ai entry effective_target = %v, want reject", eff)
+	if eff := emptyEntry["effective_target"]; eff != wantTarget {
+		t.Fatalf("offline ai entry effective_target = %v, want %q", eff, wantTarget)
 	}
-	if warn, _ := emptyEntry["warning"].(string); !strings.Contains(warn, "AI 专线暂无合格入口") {
-		t.Fatalf("empty ai entry warning = %q, want containing AI 专线暂无合格入口", warn)
+	if warn, ok := emptyEntry["warning"]; ok && warn != "" {
+		t.Fatalf("offline ai entry warning = %v, want empty when members are retained", warn)
 	}
 }
 
@@ -275,18 +285,18 @@ func TestSelectorConsoleAutoPoolEmpty(t *testing.T) {
 		t.Fatalf("degraded auto pool must not warn as empty, got %v", warn)
 	}
 
-	// 直连 Gate 全部离线（硬排除）：自动池为空，规则改走 PROXY 手选，不再拒绝。
+	// 直连 Gate 全部离线：仍保留进池并降权，自动池不为空，规则仍指向 auto 且不报空池警告。
 	stale := now.Add(-time.Hour)
 	for _, g := range []*ent.Gate{f.gateA, f.gateB, f.gateD} {
 		f.s.Store.Ent.Gate.UpdateOneID(g.ID).SetLastSeenAt(stale).ExecX(ctx)
 	}
 	view = mustJSON(t, f.admin, "GET", "/api/v1/proxy", nil, 200)
 	autoEntry = findCustomEntryByTarget(t, view, "auto")
-	if eff := autoEntry["effective_target"]; eff != "proxy" {
-		t.Fatalf("auto entry effective_target = %v, want proxy when pool empty (entry=%+v)", eff, autoEntry)
+	if eff := autoEntry["effective_target"]; eff != "auto" {
+		t.Fatalf("auto entry effective_target = %v, want auto when all gates offline but retained (entry=%+v)", eff, autoEntry)
 	}
-	if warn, _ := autoEntry["warning"].(string); warn != subout.AutoPoolEmptyReason {
-		t.Fatalf("auto entry warning = %q, want %q", warn, subout.AutoPoolEmptyReason)
+	if warn, ok := autoEntry["warning"]; ok {
+		t.Fatalf("offline-retained auto pool must not warn as empty, got %v", warn)
 	}
 }
 

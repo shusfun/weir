@@ -1,95 +1,13 @@
 package center
 
 import (
-	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shusfun/weir/internal/store/ent"
-	"github.com/shusfun/weir/internal/store/ent/audit"
-	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
-
-func TestGateLayaDurableOperationTrace(t *testing.T) {
-	parallelTest(t)
-	s, admin := newInstalledServer(t)
-	g := pairFakeGate(t, admin)
-	heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
-	ctx := t.Context()
-	caps := contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: "test", Arch: "amd64", Tasks: map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion, contracts.TaskLayaInstall: contracts.TaskVersion, contracts.TaskLayaRemove: contracts.TaskVersion}}
-	if err := s.Store.Tasks.SetCapabilities(ctx, int(g.id), caps); err != nil {
-		t.Fatal(err)
-	}
-	digest := "sha256:" + strings.Repeat("a", 64)
-	res := contracts.WorkerResources{Concurrency: 1, Components: map[string]contracts.ComponentObservation{"laya": {State: "unknown", ObservedAt: time.Now().UTC(), ImageDigest: digest, DeploymentVersion: laya.OllayaVersion}}}
-	if err := s.recordWorkerResources(ctx, int(g.id), res); err != nil {
-		t.Fatal(err)
-	}
-	base := "/api/v1/admin/gates/" + itoa(int(g.id)) + "/laya"
-	preview := mustJSON(t, admin, "POST", base+"/preview", map[string]any{"operation": "install"}, 200)
-	const trace = "0123456789abcdef0123456789abcdef"
-	w := admin.do("POST", base+"/"+preview["id"].(string)+"/confirm", nil, map[string]string{"traceparent": "00-" + trace + "-0123456789abcdef-01"})
-	if w.Code != 202 {
-		t.Fatalf("confirm %d %s", w.Code, w.Body)
-	}
-	operation := decode(t, w)["operation"].(map[string]any)
-	taskID := operation["task_id"].(string)
-	if operation["trace_id"] != trace {
-		t.Fatal("trace lost at enqueue", operation)
-	}
-	duplicate := mustJSON(t, admin, "POST", base+"/"+preview["id"].(string)+"/confirm", nil, 200)
-	if duplicate["operation"].(map[string]any)["task_id"] != taskID {
-		t.Fatal("duplicate task")
-	}
-	second := mustJSON(t, admin, "POST", base+"/preview", map[string]any{"operation": "remove"}, 200)
-	mustJSON(t, admin, "POST", base+"/"+second["id"].(string)+"/confirm", nil, 409)
-	// The public state is reconstructed from the queue, without a UI job.
-	state := mustJSON(t, admin, "GET", base, nil, 200)
-	if state["operation"].(map[string]any)["status"] != "pending" {
-		t.Fatal(state)
-	}
-	if count := s.Store.Ent.Node.Query().CountX(ctx); count != 0 {
-		t.Fatal("Laya created a proxy node")
-	}
-	code, body := g.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{Protocol: contracts.AgentProtocol, Capabilities: &caps, Resources: res})
-	var reply contracts.AgentPollReply
-	if code != 200 || json.Unmarshal(body, &reply) != nil {
-		t.Fatalf("poll %d %s", code, body)
-	}
-	if len(reply.Tasks) == 0 {
-		revision := int64(0)
-		if reply.Config != nil {
-			revision = reply.Config.Revision
-		}
-		code, body = g.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{Protocol: contracts.AgentProtocol, ConfigRevision: revision, Resources: res})
-		if code != 200 || json.Unmarshal(body, &reply) != nil {
-			t.Fatalf("poll %d %s", code, body)
-		}
-	}
-	if len(reply.Tasks) != 1 || reply.Tasks[0].ID != taskID || reply.Tasks[0].TraceID != trace {
-		t.Fatalf("wrong lease %+v", reply)
-	}
-	task := reply.Tasks[0]
-	result := contracts.LayaDeploymentResult{State: "installed", Version: laya.OllayaVersion, Model: laya.DefaultModel, ModelDigest: laya.ModelManifestSHA256, ImageDigest: digest}
-	u := contracts.TaskUpdate{Attempt: task.Attempt, LeaseToken: task.LeaseToken, Result: json.RawMessage(jsonText(result))}
-	for i := 0; i < 2; i++ {
-		if code, body = g.call("POST", "/api/v1/agent/tasks/"+task.ID+"/result", u); code != 204 {
-			t.Fatalf("result %d %s", code, body)
-		}
-	}
-	state = mustJSON(t, admin, "GET", base, nil, 200)
-	if state["operation"].(map[string]any)["status"] != "succeeded" {
-		t.Fatal(state)
-	}
-	rows := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("laya.install"), audit.ResultEQ("ok")).AllX(ctx)
-	if len(rows) != 1 || rows[0].Detail["trace_id"] != trace || rows[0].Detail["task_id"] != taskID {
-		t.Fatalf("audit mismatch %+v", rows)
-	}
-	t.Logf("trace=%s task=%s gate=%d stages=HTTP,queue,lease,validated-result,audit", trace, taskID, g.id)
-}
 
 func TestAuditFiltersAndSummaryIncludeAllPages(t *testing.T) {
 	parallelTest(t)
@@ -160,60 +78,4 @@ func TestDeletedNodeCancelsPendingProbeAndRejectsLateResult(t *testing.T) {
 	if err := s.storeNodeTest(t.Context(), id, nodeTestResult{Status: "passed"}); !ent.IsNotFound(err) {
 		t.Fatal("late receipt accepted", err)
 	}
-}
-
-func TestLayaCanVerifySavedConfigurationBeforeEnabling(t *testing.T) {
-	parallelTest(t)
-	s, admin := newInstalledServer(t)
-	instance := opsLaya(t, "suspicious")
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "observer", "key": "fixture-only-key"}, 409)
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": false, "url": instance.URL, "model": "observer", "key": "fixture-only-key"}, 200)
-	if _, ok := s.layaConfig(t.Context()); ok {
-		t.Fatal("disabled configuration enabled background judgment")
-	}
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "observer"}, 409)
-	mustJSON(t, admin, "POST", "/api/v1/admin/defense/laya/test", nil, 200)
-	view := mustJSON(t, admin, "GET", "/api/v1/admin/defense/laya", nil, 200)
-	if view["verified"] != true || view["enabled"] != false {
-		t.Fatal("verification enabled judgment or was not saved", view)
-	}
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "observer"}, 200)
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "changed-observer"}, 409)
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": false, "url": instance.URL, "model": "changed-observer"}, 200)
-	view = mustJSON(t, admin, "GET", "/api/v1/admin/defense/laya", nil, 200)
-	if view["verified"] != false {
-		t.Fatal("old verification applied to changed configuration")
-	}
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "changed-observer"}, 409)
-}
-
-func TestLayaUnknownCannotEnableJudgment(t *testing.T) {
-	parallelTest(t)
-	_, admin := newInstalledServer(t)
-	instance := opsLaya(t, "unknown")
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": false, "url": instance.URL, "model": "observer"}, 200)
-	mustJSON(t, admin, "POST", "/api/v1/admin/defense/laya/test", nil, 200)
-	view := mustJSON(t, admin, "GET", "/api/v1/admin/defense/laya", nil, 200)
-	if view["verified"] != false || view["enabled"] != false {
-		t.Fatal("unknown verdict verified configuration", view)
-	}
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": instance.URL, "model": "observer"}, 409)
-}
-
-// Worker and observation tests supply a verified prerequisite without invoking
-// an unrelated inference task. The HTTP verification flow is exercised above.
-func saveVerifiedLayaFixture(t *testing.T, s *Server, admin *testClient, values map[string]any) map[string]any {
-	t.Helper()
-	values["enabled"] = false
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", values, 200)
-	l, _, err := s.readLayaSettings(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.Store.KV.Set(t.Context(), layaVerificationKey(l), "fixture-verified", time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	values["enabled"] = true
-	delete(values, "key")
-	return mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", values, 200)
 }

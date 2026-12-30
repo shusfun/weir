@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ActionGroup, Button, Collapsible, Field, Form, FormGrid, Input, Notice, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SwitchField, SwitchGroup, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@weir/ui";
+import { ActionGroup, Button, Collapsible, Field, Form, FormGrid, Input, Notice, SwitchField, SwitchGroup, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@weir/ui";
 import { api } from "../api";
 import { useQuery } from "../lib/query";
 import { useFormAction, useRowAction } from "../lib/action";
@@ -10,7 +10,7 @@ import { Section } from "./system-settings";
 import { useConsoleContext } from "../lib/console-context";
 
 type Observation = { enabled: boolean; confidence: number; question: string; skill?: string; criteria?: Record<"normal" | "suspicious" | "unknown", string> };
-type Layer = { schema: number; timezone?: string; instructions?: string; plugin?: Record<string, string>; skills?: Record<string, string>; observations?: Record<string, Observation>; laya_compatibility?: { verified_range: string; out_of_range: "reject" | "base_only" } };
+type Layer = { schema: number; timezone?: string; instructions?: string; plugin?: Record<string, string>; skills?: Record<string, string>; observations?: Record<string, Observation> };
 type ProfileDocument = { schema: number; external: Layer; site: Layer };
 type ProfileView = { revision: string; document: ProfileDocument; effective: Layer; sources: Record<string, string> };
 type History = { key: string; data: { document: ProfileDocument; created_at: string } };
@@ -20,7 +20,7 @@ const sourceNames: Record<string, string> = { default: "内置默认", external:
 export function AIProfileCard() {
   const q = useQuery({ queryKey: ["ai-profile"], queryFn: () => api("/admin/ai/profile") as Promise<ProfileView> });
   useConsoleContext({ notices: ["AI 外置配置，修改必须完整预演并由管理员确认。"] });
-  if (q.isPending || q.error) return <Section title="AI 偏好与观察点" description="选择 Laya 在后台盯哪些事。修改先预演完整差异，管理员确认后生效。"><State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /></Section>;
+  if (q.isPending || q.error) return <Section title="AI 偏好与观察点" description="选择判断模型在后台盯哪些事。修改先预演完整差异，管理员确认后生效。"><State loading={q.isPending} error={q.error} onRetry={() => q.refetch()} /></Section>;
   return <AIProfileForm view={q.data} onRefresh={() => void q.refetch()} />;
 }
 
@@ -38,7 +38,6 @@ function AIProfileForm({ view, onRefresh }: { view: ProfileView; onRefresh: () =
   }
   const site = parsed?.site ?? view.document.site;
   const effectiveTimezone = site.timezone ?? parsed?.external?.timezone ?? view.effective.timezone ?? "UTC";
-  const effectiveCompat = site.laya_compatibility ?? parsed?.external?.laya_compatibility ?? view.effective.laya_compatibility ?? { verified_range: "", out_of_range: "base_only" as const };
   const effectiveObs: Record<string, Observation> = {
     ...(view.effective.observations ?? {}),
     ...(parsed?.external?.observations ?? {}),
@@ -78,7 +77,7 @@ function AIProfileForm({ view, onRefresh }: { view: ProfileView; onRefresh: () =
 
   // 主界面只回答「哪些观察点要开」；时区、兼容策略、置信度、三层来源与完整 JSON 收进高级选项
   const observationRows = Object.entries(effectiveObs);
-  return <Section title="AI 偏好与观察点" description="选择 Laya 在后台盯哪些事。修改先预演完整差异，管理员确认后生效。">
+  return <Section title="AI 偏好与观察点" description="选择判断模型在后台盯哪些事。修改先预演完整差异，管理员确认后生效。">
     <div className="stack" data-tour="ai-profile">
       <Form busy={submit.busy} errors={submit.errors} onSubmit={() => void submit.submit()}>
         <SwitchGroup>
@@ -89,15 +88,6 @@ function AIProfileForm({ view, onRefresh }: { view: ProfileView; onRefresh: () =
             <FormGrid>
               <Field label="每日汇总时区" hint="IANA 时区名，如 Asia/Shanghai、UTC">
                 <Input disabled={!parsed} placeholder="Asia/Shanghai" value={effectiveTimezone} onChange={(e) => updateSite((s) => { s.timezone = e.target.value; })} />
-              </Field>
-              <Field label="Laya 超出已验证版本时" hint={`已验证范围：${effectiveCompat.verified_range || "未知"}`}>
-                <Select value={effectiveCompat.out_of_range} disabled={!parsed} onValueChange={(v) => updateSite((s) => { s.laya_compatibility = { verified_range: effectiveCompat.verified_range, out_of_range: v as "base_only" | "reject" }; })}>
-                  <SelectTrigger aria-label="Laya 超出已验证版本时"><SelectValue>{effectiveCompat.out_of_range === "reject" ? "拒绝调用 Laya" : "仅保留基础分类，暂停后台交给 dsh"}</SelectValue></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="base_only">仅保留基础分类，暂停后台交给 dsh</SelectItem>
-                    <SelectItem value="reject">拒绝调用 Laya</SelectItem>
-                  </SelectContent>
-                </Select>
               </Field>
             </FormGrid>
             <Table>

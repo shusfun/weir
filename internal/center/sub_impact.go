@@ -29,8 +29,9 @@ type subCandidate struct {
 type subImpactFormat struct {
 	Target  string `json:"target"`
 	Changed bool   `json:"changed"`
-	Check   string `json:"check"` // passed | failed | unknown（无内核、超时、未执行）
-	Error   string `json:"error,omitempty"`
+	// Check：passed | failed | unknown（内核检查超时或未执行等真正无法判定）| skipped（未变化、无启用链接或该格式不做内核检查，不是未知）。
+	Check string `json:"check"`
+	Error string `json:"error,omitempty"`
 }
 
 type subImpactUser struct {
@@ -42,6 +43,9 @@ type subImpactUser struct {
 	NodesAdded    []string          `json:"nodes_added"`    // 该用户订阅里看到的节点名
 	NodesRemoved  []string          `json:"nodes_removed"`
 	Formats       []subImpactFormat `json:"formats"`
+	// SkippedEmptyLinks 是改动前后都没有可输出节点、因此不参与格式结论合并的链接数；Notice 是给人看的汇总。
+	SkippedEmptyLinks int    `json:"skipped_empty_links"`
+	Notice            string `json:"notice,omitempty"`
 }
 
 type subImpactGate struct {
@@ -171,15 +175,11 @@ func (s *Server) previewSubscriptionImpact(ctx context.Context, viewerAdmin bool
 		groupMemberUnionBefore := map[string][]string{}
 		groupMemberUnionAfter := map[string][]string{}
 
-		type fmtAgg struct {
-			changed bool
-			check   string
-			errMsg  string
-		}
-		fmtStats := make(map[string]*fmtAgg, len(targets))
+		fmtStats := make(map[string]*impactFormatAgg, len(targets))
 		for _, t := range targets {
-			fmtStats[t] = &fmtAgg{}
+			fmtStats[t] = &impactFormatAgg{}
 		}
+		skippedEmpty := 0
 
 		for _, l := range links {
 			bEntries, bBucket, err := s.linkEntriesFor(ctx, beforeCand, l)
@@ -234,6 +234,11 @@ func (s *Server) previewSubscriptionImpact(ctx context.Context, viewerAdmin bool
 				}
 			}
 
+			// 改动前后都没有节点的链接不参与格式结论，只计数；改完才变空的仍走下面的失败分支。
+			if len(bPlanned.Entries) == 0 && len(aPlanned.Entries) == 0 {
+				skippedEmpty++
+				continue
+			}
 			for _, target := range targets {
 				st := fmtStats[target]
 				var bBody, aBody []byte
@@ -254,19 +259,11 @@ func (s *Server) previewSubscriptionImpact(ctx context.Context, viewerAdmin bool
 					linkChanged := subContentDigest(target, bBody) != subContentDigest(target, aBody)
 					if linkChanged {
 						st.changed = true
-						chk := s.checkSubscription(ctx, target, aBody)
-						st.check = mergeCheckStatus(st.check, chk.Status)
-						if chk.Error != "" && (st.errMsg == "" || chk.Status == "failed") {
-							st.errMsg = chk.Error
-						}
+						st.record(s.impactCheck(ctx, target, aBody))
 					}
 				case bErr != nil && aErr == nil:
 					st.changed = true
-					chk := s.checkSubscription(ctx, target, aBody)
-					st.check = mergeCheckStatus(st.check, chk.Status)
-					if chk.Error != "" && (st.errMsg == "" || chk.Status == "failed") {
-						st.errMsg = chk.Error
-					}
+					st.record(s.impactCheck(ctx, target, aBody))
 				case bErr == nil && aErr != nil:
 					st.changed = true
 					st.check = mergeCheckStatus(st.check, "failed")
@@ -321,6 +318,7 @@ func (s *Server) previewSubscriptionImpact(ctx context.Context, viewerAdmin bool
 		sort.Strings(groupsChanged)
 
 		formats := make([]subImpactFormat, 0, len(targets))
+		allEmpty := len(links) > 0 && skippedEmpty == len(links)
 		for _, target := range targets {
 			st := fmtStats[target]
 			f := subImpactFormat{
@@ -330,12 +328,13 @@ func (s *Server) previewSubscriptionImpact(ctx context.Context, viewerAdmin bool
 				Error:   st.errMsg,
 			}
 			if !f.Changed {
-				if len(links) == 0 {
-					f.Check = "unknown"
-					f.Error = "无启用订阅链接，未检查"
-				} else if f.Check == "" {
-					f.Check = "unknown"
-					f.Error = "未变化，未检查"
+				switch {
+				case len(links) == 0:
+					f.Check, f.Error = "skipped", "无启用订阅链接"
+				case allEmpty:
+					f.Check, f.Error = "skipped", "链接改动前后都没有可输出的节点"
+				case f.Check == "":
+					f.Check, f.Error = "skipped", "未变化"
 				}
 			} else if f.Check == "" {
 				f.Check = "unknown"
@@ -344,13 +343,17 @@ func (s *Server) previewSubscriptionImpact(ctx context.Context, viewerAdmin bool
 		}
 
 		iu := subImpactUser{
-			UserID:        dbUser.ID,
-			GroupsAdded:   groupsAdded,
-			GroupsRemoved: groupsRemoved,
-			GroupsChanged: groupsChanged,
-			NodesAdded:    nodesAdded,
-			NodesRemoved:  nodesRemoved,
-			Formats:       formats,
+			UserID:            dbUser.ID,
+			GroupsAdded:       groupsAdded,
+			GroupsRemoved:     groupsRemoved,
+			GroupsChanged:     groupsChanged,
+			NodesAdded:        nodesAdded,
+			NodesRemoved:      nodesRemoved,
+			Formats:           formats,
+			SkippedEmptyLinks: skippedEmpty,
+		}
+		if skippedEmpty > 0 {
+			iu.Notice = fmt.Sprintf("跳过了 %d 条空链接（改动前后都没有可输出的节点）", skippedEmpty)
 		}
 		if viewerAdmin {
 			iu.Name = firstNonEmpty(dbUser.Name, dbUser.Email)

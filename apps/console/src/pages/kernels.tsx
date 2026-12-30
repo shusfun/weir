@@ -139,7 +139,7 @@ function KernelUpgrade() {
   return (
     <InsightBanner
       icon="↑"
-      laya={false}
+      ai={false}
       title={`${kernelNames[order[i]] ?? order[i]} ${r.recommended?.version} 可用`}
       confidence={null}
       progress={r.recommended?.reason || "升级会让用到它的节点重启一次"}

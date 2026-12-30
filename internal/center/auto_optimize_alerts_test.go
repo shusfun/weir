@@ -52,7 +52,7 @@ func TestAutoOptimizeAlertsConditions(t *testing.T) {
 	for _, c := range conds {
 		byKind[c.Kind] = c
 	}
-	if c, ok := byKind[alertAutoOptimizeCircuitOpen]; !ok || c.Severity != "warning" || c.Href != "/ops/observe?tab=laya#auto-optimize" {
+	if c, ok := byKind[alertAutoOptimizeCircuitOpen]; !ok || c.Severity != "warning" || c.Href != "/ops/observe?tab=judge#auto-optimize" {
 		t.Fatalf("unexpected circuit_open alert: %+v", c)
 	}
 	if c, ok := byKind[alertAutoOptimizeRollbackFailed]; !ok || c.Severity != "critical" {

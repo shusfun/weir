@@ -11,6 +11,7 @@ import { useFormAction, useRowAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { useQuery } from "../lib/query";
 import { buildExitPayload, exitInput, exitPinErrorFields, exitTitle, useExitCatalog } from "../lib/exits";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { isLegacyDeletedGroupError } from "../lib/chain-source";
 import { buildMemberGateOptions, displayGateName } from "../lib/member-display";
 import { healthBucketsByKey, useObjectHealth } from "../lib/objects";
@@ -121,7 +122,7 @@ export function MyExits({ canSave }: { canSave: boolean }) {
       {!exits.data ? <State loading={exits.isPending} error={exits.error} onRetry={() => exits.refetch()} skeleton={<SkeletonList rows={2} lines={2} className="stack" />} /> : exits.data.items.length === 0 ? <State empty="还没有自己的代理" /> : (
         <InsetRows>
           {exits.data.items.map((e) => {
-            const centerProbe = (e.probes ?? []).find((p) => p.location === "center");
+            const latestProbe = pickExitProbe(e);
             const legacyReason = [e.object_state?.reason, ...(e.uses ?? []).map((u) => u.reason)].find((r) => isLegacyDeletedGroupError(r));
             return (
               <InsetRow key={e.id} className="flex flex-wrap items-center justify-between gap-3" {...dataObject({ type: "exit", id: e.id })}>
@@ -143,16 +144,19 @@ export function MyExits({ canSave }: { canSave: boolean }) {
                     <div className="text-meta text-[var(--weir-bad-ink)] break-words">{legacyReason}</div>
                   ) : (
                     <div className="text-meta text-[var(--weir-ink-3)] break-words">
-                      {centerProbe ? probeText(centerProbe) : objectStatus(e.object_state)[2]}
+                      {latestProbe ? probeText(latestProbe) : objectStatus(e.object_state)[2]}
                     </div>
                   )}
                   {(e.uses ?? []).length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {(e.uses ?? []).map((use) => (
-                        <Badge key={use.gate_id} variant="soft" tone={use.status === "applied" ? "ok" : use.status === "kept" ? "warn" : "neutral"}>
-                          {displayGateName(use.name)} · {use.status === "applied" ? "已生效" : use.status === "kept" ? "保留原配置" : "待验证"}{use.probe ? ` · ${probeText(use.probe)}` : ""}
+                      {(e.uses ?? []).map((use, i) => {
+                        const useProbe = pickExitProbe({ probe: use.probe });
+                        return (
+                        <Badge key={use.id ?? `use-${i}`} variant="soft" tone={use.status === "applied" ? "ok" : use.status === "kept" ? "warn" : "neutral"}>
+                          {displayGateName(use.name)} · {use.status === "applied" ? "已生效" : use.status === "kept" ? "保留原配置" : "待验证"}{useProbe ? ` · ${probeText(useProbe)}` : ""}
                         </Badge>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

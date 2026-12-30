@@ -179,7 +179,7 @@ func (s *Server) poolReplenishSuggestions(ctx context.Context, c poolGroupCount,
 	}
 	for _, g := range candidates {
 		res, ok := results[g.ID]
-		if !ok || res.Excluded {
+		if !ok || res.Excluded || !isNodeHealthAvailable(applyGateEligibilityHealth(res, nodeHealth{Status: "ok"})) {
 			continue
 		}
 		suggestions = append(suggestions, poolReplenishSuggestion{ID: g.ID, Name: g.Name})

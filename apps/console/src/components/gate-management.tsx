@@ -115,7 +115,6 @@ export function GateManagement({
     {details && compact && (
       <ActionGroup>
         <Button size="sm" variant="outline" render={<Link to={`/gates?gate=${gate.id}&detail_tab=health`} />}>主机体检</Button>
-        {!scout && Boolean(gate.laya?.state && gate.laya.state !== "idle") && <Button size="sm" variant="outline" render={<Link to={`/gates?gate=${gate.id}&detail_tab=laya`} />}>Laya 推理托管</Button>}
       </ActionGroup>
     )}
     {editing && <NodeEdit node={editing} nodes={nodes} close={() => setEditing(null)} />}

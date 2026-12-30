@@ -18,7 +18,7 @@ func TestWorkerCandidateFilteringPrecedesPreference(t *testing.T) {
 	now := time.Now().UTC()
 	for _, g := range []*fakeGate{first, second} {
 		heartbeat(t, g, contracts.Heartbeat{Version: "test", Arch: "amd64"})
-		c := contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: "test", Arch: "amd64", Tasks: map[string]int{contracts.TaskLayaInstall: contracts.TaskVersion}, Region: "jp", Sources: map[string]bool{"github": true}}
+		c := contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: "test", Arch: "amd64", Tasks: map[string]int{contracts.TaskCoreInstall: contracts.TaskVersion}, Region: "jp", Sources: map[string]bool{"github": true}}
 		if err := s.Store.Tasks.SetCapabilities(t.Context(), int(g.id), c); err != nil {
 			t.Fatal(err)
 		}
@@ -27,12 +27,12 @@ func TestWorkerCandidateFilteringPrecedesPreference(t *testing.T) {
 		t.Fatal(err)
 	}
 	requirements := contracts.TaskRequirements{PreferredGateID: int(first.id), Source: "github", Region: "jp", MemoryBytes: memory, DiskBytes: disk}
-	ids, err := s.workerCandidatesFor(t.Context(), contracts.TaskLayaInstall, requirements)
+	ids, err := s.workerCandidatesFor(t.Context(), contracts.TaskCoreInstall, requirements)
 	if err != nil || len(ids) != 1 || ids[0] != int(second.id) {
 		t.Fatalf("unknown resources preferred: %v %v", ids, err)
 	}
 	requirements.TargetGateID = int(first.id)
-	if _, err = s.workerCandidatesFor(t.Context(), contracts.TaskLayaInstall, requirements); !errors.Is(err, errNoWorker) {
+	if _, err = s.workerCandidatesFor(t.Context(), contracts.TaskCoreInstall, requirements); !errors.Is(err, errNoWorker) {
 		t.Fatalf("bound task reassigned: %v", err)
 	}
 }

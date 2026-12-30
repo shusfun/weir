@@ -6,6 +6,7 @@ import json
 import pathlib
 import re
 import subprocess
+import threading
 import time
 import uuid
 
@@ -102,6 +103,9 @@ class ScenarioRun:
         self.requirements = []
         self.artifacts = []
         self.report = None
+        self._lock = threading.Lock()
+        self._step_seq = 0
+        self._step_order = {}
         self.before = self.snapshot()
 
     @property
@@ -113,7 +117,9 @@ class ScenarioRun:
     def require(self, name, satisfied, recovery, kind="environment"):
         if type(satisfied) is not bool or not name or not recovery:
             raise ValueError("A requirement needs a name, boolean result and recovery instructions")
-        self.requirements.append({"name": name, "satisfied": satisfied, "recovery": recovery, "kind": kind})
+        entry = {"name": name, "satisfied": satisfied, "recovery": recovery, "kind": kind}
+        with self._lock:
+            self.requirements.append(entry)
 
     def resume_from(self, path):
         previous = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
@@ -128,8 +134,10 @@ class ScenarioRun:
         path = pathlib.Path(path)
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        self.artifacts.append({"name": name, "sha256": digest, "bytes": path.stat().st_size,
-                               "version_step": version_step})
+        entry = {"name": name, "sha256": digest, "bytes": path.stat().st_size,
+                 "version_step": version_step}
+        with self._lock:
+            self.artifacts.append(entry)
 
     def snapshot(self):
         if self.snapshot_provider is not None:
@@ -154,6 +162,10 @@ class ScenarioRun:
         started = time.monotonic()
         kwargs.pop("capture_output", None)
         check = kwargs.pop("check", False)
+        with self._lock:
+            self._step_seq += 1
+            seq = self._step_seq
+        filename = f"{seq:02d}-{re.sub(r'[^a-zA-Z0-9_.-]', '_', name)}.log"
         interruption = None
         try:
             result = self.execute(command, cwd=kwargs.pop("cwd", self.root), capture_output=True, **kwargs)
@@ -168,18 +180,18 @@ class ScenarioRun:
         if isinstance(stderr, bytes):
             stderr = stderr.decode("utf-8", errors="replace")
         output = stdout + stderr
-        filename = f"{len(self.steps) + 1:02d}-{re.sub(r'[^a-zA-Z0-9_.-]', '_', name)}.log"
         (self.path / filename).write_text(output, encoding="utf-8")
-        self.steps.append({"name": name, "exit_code": result.returncode, "duration_seconds": round(time.monotonic() - started, 3), "run_id": self.id, "log": filename,
-                           "trace_ids": sorted(set(re.findall(r'(?:trace|trace_id|traceId)[=\": ]+([a-f0-9]{32})', output)))})
+        step = {"name": name, "exit_code": result.returncode, "duration_seconds": round(time.monotonic() - started, 3), "run_id": self.id, "log": filename,
+                "trace_ids": sorted(set(re.findall(r'(?:trace|trace_id|traceId)[=\": ]+([a-f0-9]{32})', output)))}
         if result.returncode:
-            self.steps[-1]["recovery"] = recovery or "Inspect this step's retained log, resolve the reported error and rerun the same scenario"
+            step["recovery"] = recovery or "Inspect this step's retained log, resolve the reported error and rerun the same scenario"
+        new_requirements = []
         if required_tests or expected_skips or is_go_test_json_command(command) or ("/t/e2e.test" in command and "-test.list" not in command):
             entries = go_test_result_entries(output)
-            self.steps[-1]["tests"] = {status: [f"{package}/{test}" for (package, test), action in entries.items() if action == value]
-                                       for status, value in (("passed", "pass"), ("failed", "fail"), ("skipped", "skip"), ("unfinished", "run"))}
+            step["tests"] = {status: [f"{package}/{test}" for (package, test), action in entries.items() if action == value]
+                             for status, value in (("passed", "pass"), ("failed", "fail"), ("skipped", "skip"), ("unfinished", "run"))}
             exact_names = {f"{package}/{test}": test for (package, test) in entries}
-            observed = self.steps[-1]["tests"]
+            observed = step["tests"]
             skip_details = skipped_test_details(output, observed["skipped"])
             matched_expected_skips = {}
             unexpected_skips = []
@@ -190,22 +202,38 @@ class ScenarioRun:
                     skip_details[test] = f"skipped ({reason})"
                 else:
                     unexpected_skips.append(test)
-            self.steps[-1]["skip_reasons"] = skip_details
+            step["skip_reasons"] = skip_details
             if matched_expected_skips:
-                self.steps[-1]["expected_skips"] = matched_expected_skips
-            self.steps[-1]["required_tests"] = list(required_tests)
-            self.steps[-1]["missing_tests"] = [test for test in required_tests
-                if not any(name == test or name.endswith("/" + test) for name in observed["passed"])]
-            if self.steps[-1]["missing_tests"]:
-                self.require(name + " mandatory tests", False,
-                             recovery or "Rerun this step with the declared tests after resolving missing or skipped cases", kind="test")
+                step["expected_skips"] = matched_expected_skips
+            step["required_tests"] = list(required_tests)
+            step["missing_tests"] = [test for test in required_tests
+                if not any(test_name == test or test_name.endswith("/" + test) for test_name in observed["passed"])]
+            if step["missing_tests"]:
+                new_requirements.append({
+                    "name": name + " mandatory tests",
+                    "satisfied": False,
+                    "recovery": recovery or "Rerun this step with the declared tests after resolving missing or skipped cases",
+                    "kind": "test",
+                })
             for test in unexpected_skips:
-                self.require(name + ": " + test, False,
-                             recovery or "Resolve the prerequisite in skip_reasons and rerun this step; a skipped test is not a pass", kind="test")
+                new_requirements.append({
+                    "name": name + ": " + test,
+                    "satisfied": False,
+                    "recovery": recovery or "Resolve the prerequisite in skip_reasons and rerun this step; a skipped test is not a pass",
+                    "kind": "test",
+                })
             if observed["unfinished"] or not any(observed.values()):
-                self.require(name + " completed test execution", False,
-                             recovery or "Check the test selector and timeout, then rerun until the selected tests finish", kind="test")
-        print(f"[{self.id}] {name}: exit={result.returncode}, {self.steps[-1]['duration_seconds']}s", flush=True)
+                new_requirements.append({
+                    "name": name + " completed test execution",
+                    "satisfied": False,
+                    "recovery": recovery or "Check the test selector and timeout, then rerun until the selected tests finish",
+                    "kind": "test",
+                })
+        with self._lock:
+            self.steps.append(step)
+            self._step_order[id(step)] = seq
+            self.requirements.extend(new_requirements)
+            print(f"[{self.id}] {name}: exit={result.returncode}, {step['duration_seconds']}s", flush=True)
         if interruption is not None:
             raise interruption
         if check and result.returncode:
@@ -222,37 +250,42 @@ class ScenarioRun:
         except Exception as snapshot_error:
             after = None
             self.error = str(snapshot_error)
-        command_failed = any(step["exit_code"] != 0 for step in self.steps)
+        with self._lock:
+            self.steps.sort(key=lambda step: (self._step_order.get(id(step)) is None, self._step_order.get(id(step), 0)))
+            steps = list(self.steps)
+            requirements = list(self.requirements)
+            artifacts = list(self.artifacts)
+        command_failed = any(step["exit_code"] != 0 for step in steps)
         source_changed = after != self.before
         test_incomplete = any(
             any(t not in s.get("expected_skips", {}) for t in s["tests"]["skipped"])
             or s["tests"]["unfinished"]
             or not s["tests"]["passed"]
-            for s in self.steps if "tests" in s
+            for s in steps if "tests" in s
         )
-        test_failed = any(s["tests"]["failed"] for s in self.steps if "tests" in s)
-        requirements_missing = any(not r["satisfied"] for r in self.requirements)
+        test_failed = any(s["tests"]["failed"] for s in steps if "tests" in s)
+        requirements_missing = any(not r["satisfied"] for r in requirements)
         interrupted = error is not None
         failed = interrupted or command_failed or test_failed or source_changed
-        incomplete = test_incomplete or requirements_missing or not self.steps
+        incomplete = test_incomplete or requirements_missing or not steps
         status = "failed" if failed else "incomplete" if incomplete else "passed"
-        recovery = list(dict.fromkeys([s["recovery"] for s in self.steps if s.get("recovery")] +
-                                     [r["recovery"] for r in self.requirements if not r["satisfied"]]))
-        report = {"run_id": self.id, "status": status, "before": self.before, "after": after, "steps": self.steps, "requirements": self.requirements, "error": self.error,
-                  "artifacts": self.artifacts, "recovery": recovery}
+        recovery = list(dict.fromkeys([s["recovery"] for s in steps if s.get("recovery")] +
+                                     [r["recovery"] for r in requirements if not r["satisfied"]]))
+        report = {"run_id": self.id, "status": status, "before": self.before, "after": after, "steps": steps, "requirements": requirements, "error": self.error,
+                  "artifacts": artifacts, "recovery": recovery}
         self.report = report
         (self.path / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         lines = [f"# {self.id}", "", f"Status: {report['status']}", f"Commit: {self.before.get('commit', 'not recorded')}", "", "| Step | Exit | Seconds | Evidence |", "|---|---:|---:|---|"]
-        lines += [f"| {s['name']} | {s['exit_code']} | {s['duration_seconds']} | [{s['log']}]({s['log']}) |" for s in self.steps]
+        lines += [f"| {s['name']} | {s['exit_code']} | {s['duration_seconds']} | [{s['log']}]({s['log']}) |" for s in steps]
         if self.error:
             lines += ["", self.error]
-        for step in self.steps:
+        for step in steps:
             if step.get("recovery"):
                 lines += ["", f"Failed {step['name']}. Recovery: {step['recovery']}"]
-        for requirement in self.requirements:
+        for requirement in requirements:
             if not requirement["satisfied"]:
                 lines += ["", f"Missing {requirement['kind']}: {requirement['name']}. Recovery: {requirement['recovery']}"]
-        for step in self.steps:
+        for step in steps:
             for test, reason in step.get("skip_reasons", {}).items():
                 lines += ["", f"Skipped {test} ({step['name']}):", "", "```text", reason.rstrip(), "```"]
         if after != self.before:

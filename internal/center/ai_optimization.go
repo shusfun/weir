@@ -46,7 +46,7 @@ type aiOptimizationReadiness struct {
 	AutoAnalyze            bool `json:"auto_analyze"`
 	EdgeObservationEnabled bool `json:"edge_observation_enabled"`
 	CostLimitConfigured    bool `json:"cost_limit_configured"`
-	LayaEnabled            bool `json:"laya_enabled"`
+	JudgeEnabled           bool `json:"judge_enabled"`
 	ActiveBucketsCount     int  `json:"active_buckets_count"`
 	DegradedBucketsCount   int  `json:"degraded_buckets_count"`
 }
@@ -235,8 +235,8 @@ func (s *Server) aiOptimizationReadiness(ctx context.Context) (aiOptimizationRea
 	}
 	r.CostLimitConfigured = costPolicy.DailyBudgetMinor != nil || costPolicy.MonthlyBudgetMinor != nil
 
-	layaCfg, _ := s.layaConfig(ctx)
-	r.LayaEnabled = layaCfg.Enabled
+	judgeCfg, _ := s.judgeConfig(ctx)
+	r.JudgeEnabled = judgeCfg.Enabled
 
 	activeCount, degradedCount, _, err := s.collectDegradedEdgeBuckets(ctx)
 	if err != nil {
@@ -673,7 +673,7 @@ func (s *Server) releaseAIOptNodeCooldown(ctx context.Context, key, token string
 }
 
 // RunAIOptimization 按巡检周期在多中心互斥下读取 k-匿名 EdgeScore 桶级劣化证据，
-// 在预算与冷却闸门内入队 edge.bucket 观察，供模型起草策略层 laya_remediation 草稿（强制管理员确认）。
+// 在预算与冷却闸门内入队 edge.bucket 观察，供模型起草策略层 judge_remediation 草稿（强制管理员确认）。
 func (s *Server) RunAIOptimization(ctx context.Context, now time.Time) error {
 	opt, err := s.aiOptimizationSettingsCached(ctx)
 	if err != nil || !opt.Enabled {

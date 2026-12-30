@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shusfun/weir/internal/buildinfo"
@@ -24,6 +25,17 @@ import (
 
 const maxObservedDomains = 4000
 const maxObservedIdentities = 50000
+const countryRefreshInterval = 6 * time.Hour
+
+// 国家网段拉取失败渐进退避：10s → 30s → 2m → 10m（封顶），成功后复位。
+var countryRetryBackoff = []time.Duration{10 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
+func countryRetryDelay(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	return countryRetryBackoff[min(failures-1, len(countryRetryBackoff)-1)]
+}
 
 type nativeConnection struct {
 	ID       string `json:"id"`
@@ -74,14 +86,35 @@ type connectionBaseline struct {
 
 // Native snapshots and identity sets are deliberately memory-only. A process
 // restart starts with a baseline, sacrificing coverage instead of replaying bytes.
+// mu 仅短时保护 Prefixes/Fetched/Retry/Failures/inFlight/nowFn；锁序恒为 a.mu → d.mu。
 type domainCollector struct {
+	mu        sync.Mutex
 	Prefixes  map[int]map[netip.Addr]bool
 	Fetched   time.Time
 	Retry     time.Time
+	Failures  int
+	inFlight  bool
+	fetchWG   sync.WaitGroup
+	nowFn     func() time.Time
 	Snapshots map[string]map[string]connectionBaseline
 	Secrets   map[string]string
 	Users     map[string]map[string]bool
 	UserCount int
+}
+
+func (d *domainCollector) now() time.Time {
+	d.mu.Lock()
+	fn := d.nowFn
+	d.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
+}
+func (d *domainCollector) snapshot() (map[int]map[netip.Addr]bool, time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Prefixes, d.Fetched
 }
 
 func (c nativeConnection) inboundName(engine string) string {
@@ -121,30 +154,31 @@ func (d *domainCollector) addIdentity(key, user string) bool {
 	return true
 }
 
-func (d *domainCollector) contains(addr netip.Addr) bool {
+func containsPrefixes(prefixes map[int]map[netip.Addr]bool, addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return false
 	}
-	for bits, set := range d.Prefixes {
-		if bits > addr.BitLen() {
-			continue
-		}
-		if set[netip.PrefixFrom(addr, bits).Masked().Addr()] {
+	for bits, set := range prefixes {
+		if bits <= addr.BitLen() && set[netip.PrefixFrom(addr, bits).Masked().Addr()] {
 			return true
 		}
 	}
 	return false
 }
+func (d *domainCollector) contains(addr netip.Addr) bool {
+	prefixes, _ := d.snapshot()
+	return containsPrefixes(prefixes, addr)
+}
 
-func (d *domainCollector) setNetworks(data contracts.CountryNetworks, now time.Time) error {
+func buildCountryPrefixes(data contracts.CountryNetworks, now time.Time) (map[int]map[netip.Addr]bool, error) {
 	if len(data.Prefixes) == 0 || len(data.Prefixes) > 200000 || data.Fetched.IsZero() || now.Sub(data.Fetched) > 45*24*time.Hour || data.Fetched.After(now.Add(5*time.Minute)) {
-		return errors.New("country_data_unavailable")
+		return nil, errors.New("country_data_unavailable")
 	}
 	prefixes := map[int]map[netip.Addr]bool{}
 	for _, p := range data.Prefixes {
 		if !p.IsValid() || p.Bits() < 8 {
-			return errors.New("invalid_country_data")
+			return nil, errors.New("invalid_country_data")
 		}
 		p = p.Masked()
 		if prefixes[p.Bits()] == nil {
@@ -152,7 +186,17 @@ func (d *domainCollector) setNetworks(data contracts.CountryNetworks, now time.T
 		}
 		prefixes[p.Bits()][p.Addr()] = true
 	}
+	return prefixes, nil
+}
+
+func (d *domainCollector) setNetworks(data contracts.CountryNetworks, now time.Time) error {
+	prefixes, err := buildCountryPrefixes(data, now)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
 	d.Prefixes, d.Fetched = prefixes, data.Fetched
+	d.mu.Unlock()
 	return nil
 }
 
@@ -236,6 +280,7 @@ func (d *domainCollector) absorb(st *State, cfg contracts.GateConfig, engine str
 	limited := false
 	metadata := false
 	nativeNames := kernelconf.NativeInboundNames(cfg, engine)
+	prefixes, _ := d.snapshot()
 	for _, c := range connections {
 		if c.ID == "" || len(c.ID) > 256 || c.Upload < 0 || c.Download < 0 || c.Upload > math.MaxInt64-c.Download {
 			continue
@@ -271,7 +316,7 @@ func (d *domainCollector) absorb(st *State, cfg contracts.GateConfig, engine str
 		}
 		domain := contracts.ObservedDomain(c.Metadata.Host)
 		ip, err := netip.ParseAddr(c.Metadata.DestinationIP)
-		if domain == "" || err != nil || !d.contains(ip) {
+		if domain == "" || err != nil || !containsPrefixes(prefixes, ip) {
 			continue
 		}
 		binding := domain + "|" + c.Metadata.DestinationIP + "|" + c.Start + "|" + strconv.FormatInt(node, 10)
@@ -352,52 +397,28 @@ func (a *Agent) collectDomains(ctx context.Context, cfg contracts.GateConfig, ro
 	if len(cfg.Observers) == 0 {
 		return
 	}
-	now := time.Now().UTC()
+	now := a.domains.now().UTC()
 	if a.st.DomainCoverage == nil {
 		a.st.DomainCoverage = map[string]contracts.DomainCoverage{}
 	}
-	if now.After(a.domains.Retry) {
+	a.domains.mu.Lock()
+	prefixes, fetched := a.domains.Prefixes, a.domains.Fetched
+	if a.center != nil && ctx.Err() == nil && !a.domains.inFlight && !now.Before(a.domains.Retry) {
+		a.domains.inFlight = true
+		a.domains.fetchWG.Add(1)
 		requestCtx := releasefiles.WithTrace(ctx, "")
-		started := time.Now()
-		a.domains.Retry = now.Add(10 * time.Minute)
-		var data contracts.CountryNetworks
-		status, err := a.center.call(requestCtx, "GET", "/agent/country-networks", nil, &data)
-		stage, outcome := "receive", "failed"
-		if err == nil {
-			stage = "apply"
-			err = a.domains.setNetworks(data, now)
-			if err == nil {
-				outcome = "succeeded"
-				a.domains.Retry = now.Add(6 * time.Hour)
-			}
-		}
-		reason := ""
-		if err != nil {
-			reason = "request_failed"
-			switch {
-			case stage == "apply":
-				reason = "invalid_snapshot"
-			case errors.Is(err, context.DeadlineExceeded):
-				reason = "timeout"
-			case errors.Is(err, context.Canceled):
-				reason = "cancelled"
-			case status >= 400:
-				reason = "http_error"
-			}
-		}
-		log.Printf("operation=traffic.domains.country-data.gate trace=%s stage=%s outcome=%s reason=%s http_status=%d snapshot_version=%s duration_ms=%d", releasefiles.Trace(requestCtx), stage, outcome, reason, status, data.Fetched.UTC().Format(time.RFC3339Nano), time.Since(started).Milliseconds())
+		go a.fetchCountryNetworks(requestCtx)
 	}
+	a.domains.mu.Unlock()
 	for engine, plan := range cfg.Observers {
 		started := time.Now()
 		err := error(nil)
-		if len(a.domains.Prefixes) == 0 || now.Sub(a.domains.Fetched) > 45*24*time.Hour {
+		if len(prefixes) == 0 || now.Sub(fetched) > 45*24*time.Hour {
 			err = errors.New("country_data_unavailable")
+		} else if connections, cErr := round.connections(ctx, engine, plan); cErr != nil {
+			err = cErr
 		} else {
-			var connections []nativeConnection
-			connections, err = round.connections(ctx, engine, plan)
-			if err == nil {
-				a.domains.absorb(&a.st, cfg, engine, plan, connections, now)
-			}
+			a.domains.absorb(&a.st, cfg, engine, plan, connections, now)
 		}
 		if err != nil {
 			a.st.DomainCoverage[engine] = contracts.DomainCoverage{Engine: engine, Status: "unavailable", Reason: err.Error(), ObservedAt: now}
@@ -405,11 +426,55 @@ func (a *Agent) collectDomains(ctx context.Context, cfg contracts.GateConfig, ro
 		outcome := "succeeded"
 		reason := ""
 		if err != nil {
-			outcome = "failed"
-			reason = err.Error()
+			outcome, reason = "failed", err.Error()
 		}
 		log.Printf("operation=traffic.domains.observe trace=%s engine=%s outcome=%s reason=%s duration_ms=%d code.file.path=internal/gate/domain_observation.go vcs.ref.head.revision=%s service.version=%s", releasefiles.Trace(ctx), engine, outcome, reason, time.Since(started).Milliseconds(), buildinfo.Revision, buildinfo.Version)
 	}
+}
+
+func (a *Agent) fetchCountryNetworks(requestCtx context.Context) {
+	defer a.domains.fetchWG.Done()
+	started := time.Now()
+	var data contracts.CountryNetworks
+	var prefixes map[int]map[netip.Addr]bool
+	var status int
+	var err error
+	stage, outcome := "receive", "failed"
+	defer func() {
+		doneAt := a.domains.now().UTC()
+		a.domains.mu.Lock()
+		if err == nil && prefixes != nil {
+			a.domains.Prefixes, a.domains.Fetched, a.domains.Failures = prefixes, data.Fetched, 0
+			a.domains.Retry = doneAt.Add(countryRefreshInterval)
+		} else {
+			a.domains.Failures++
+			a.domains.Retry = doneAt.Add(countryRetryDelay(a.domains.Failures))
+		}
+		a.domains.inFlight = false
+		a.domains.mu.Unlock()
+	}()
+	status, err = a.center.call(requestCtx, "GET", "/agent/country-networks", nil, &data)
+	if err == nil {
+		stage = "apply"
+		if prefixes, err = buildCountryPrefixes(data, a.domains.now().UTC()); err == nil {
+			outcome = "succeeded"
+		}
+	}
+	reason := ""
+	if err != nil {
+		reason = "request_failed"
+		switch {
+		case stage == "apply":
+			reason = "invalid_snapshot"
+		case errors.Is(err, context.DeadlineExceeded):
+			reason = "timeout"
+		case errors.Is(err, context.Canceled):
+			reason = "cancelled"
+		case status >= 400:
+			reason = "http_error"
+		}
+	}
+	log.Printf("operation=traffic.domains.country-data.gate trace=%s stage=%s outcome=%s reason=%s http_status=%d snapshot_version=%s duration_ms=%d", releasefiles.Trace(requestCtx), stage, outcome, reason, status, data.Fetched.UTC().Format(time.RFC3339Nano), time.Since(started).Milliseconds())
 }
 
 func (st *State) domainReport(rep *contracts.MeterReport) {

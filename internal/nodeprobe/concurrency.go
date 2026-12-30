@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,14 +35,6 @@ const (
 	// ConcurrencyStopP95MinDeltaMS 是 step 模式 P95 劣化早停最小绝对增量（毫秒），避免低延迟基线因抖动误触发。
 	ConcurrencyStopP95MinDeltaMS int64 = 500
 )
-
-func latencyDegraded(baselineMS, currentMS int64) bool {
-	if baselineMS <= 0 || currentMS <= 0 {
-		return false
-	}
-	return currentMS-baselineMS >= ConcurrencyStopP95MinDeltaMS &&
-		currentMS >= baselineMS*ConcurrencyStopP95Multiplier
-}
 
 // PayloadSized 生成固定长度的确定性压测响应字节切片，用于流式收端和首段校验。
 func PayloadSized(token string, size int) []byte {
@@ -268,10 +259,13 @@ func RunConcurrency(ctx context.Context, o ConcurrencyOptions) (contracts.Concur
 	checkCmd := exec.CommandContext(checkCtx, o.Binary, args(o.Check, path, withDataDir)...)
 	checkCmd.Stdout, checkCmd.Stderr, checkCmd.Dir = logs, logs, dir
 	err = checkCmd.Run()
+	if err != nil {
+		err = selfCheckErr(err, checkCtx, 12*time.Second)
+	}
 	stopCheck()
 	if err != nil {
-		msg := fmt.Sprintf("测试客户端自检失败：%s", logs.String())
-		return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: msg}, errors.New(msg)
+		failure := clientFailure("测试客户端自检失败", err, logs.String())
+		return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: failure.Error()}, failure
 	}
 
 	logs = &tail{}
@@ -300,12 +294,12 @@ wait:
 		case <-runCtx.Done():
 			return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: runCtx.Err().Error()}, runCtx.Err()
 		case <-ready.C:
-			msg := fmt.Sprintf("测试客户端没有就绪：%s", logs.String())
-			return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: msg}, errors.New(msg)
+			failure := clientFailure("测试客户端没有就绪", errors.New("6 秒内没有监听本地端口"), logs.String())
+			return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: failure.Error()}, failure
 		case err := <-done:
 			done <- err
-			msg := fmt.Sprintf("测试客户端退出：%v；%s", err, logs.String())
-			return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: msg}, errors.New(msg)
+			failure := clientFailure("测试客户端退出", err, logs.String())
+			return contracts.ConcurrencyProbeResult{Status: "unknown", Mode: o.Mode, PayloadBytes: o.PayloadBytes, Why: failure.Error()}, failure
 		case <-tick.C:
 		}
 	}
@@ -607,109 +601,4 @@ func executeSingleConcurrencyRequest(
 		bytes:     totalRead,
 		exitIP:    ip,
 	}
-}
-
-func classifyConcurrencyErr(parentCtx, reqCtx context.Context, err error, logSnapshot func() string) string {
-	if errors.Is(parentCtx.Err(), context.Canceled) {
-		return "cancelled"
-	}
-	if errors.Is(reqCtx.Err(), context.DeadlineExceeded) || errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
-		return "timeout"
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return "timeout"
-	}
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "timeout") {
-		return "timeout"
-	}
-	f := ClassifyFailure("", err, snapshotLog(logSnapshot))
-	if contracts.ValidConcurrencyErrorKey(f.Stage) {
-		return f.Stage
-	}
-	return "unknown"
-}
-
-func summarizeStage(level int, outcomes []stageRequestOutcome, durationMS int64, payloadBytes int) contracts.ConcurrencyStageResult {
-	stage := contracts.ConcurrencyStageResult{
-		Concurrency: level,
-		Requests:    len(outcomes),
-		DurationMS:  durationMS,
-	}
-	if len(outcomes) == 0 {
-		return stage
-	}
-	latencies := make([]int64, 0, len(outcomes))
-	perConnBpsList := make([]float64, 0, len(outcomes))
-	breakdown := map[string]int{}
-	ipSeen := map[string]bool{}
-	var ips []string
-	var totalBytes int64
-
-	for _, out := range outcomes {
-		if out.exitIP != "" && !ipSeen[out.exitIP] && len(ips) < contracts.MaxConcurrencyExitIPs {
-			ipSeen[out.exitIP] = true
-			ips = append(ips, out.exitIP)
-		}
-		if out.ok {
-			stage.Succeeded++
-			latencies = append(latencies, out.latencyMS)
-			totalBytes += out.bytes
-			if payloadBytes > 0 && out.bytes > 0 && out.latencyMS > 0 {
-				perConnBpsList = append(perConnBpsList, float64(out.bytes)*1000.0/float64(out.latencyMS))
-			}
-		} else {
-			stage.Failed++
-			key := out.errKey
-			if !contracts.ValidConcurrencyErrorKey(key) {
-				key = "unknown"
-			}
-			breakdown[key]++
-		}
-	}
-	stage.TotalBytes = totalBytes
-	rate := float64(stage.Succeeded) / float64(stage.Requests)
-	stage.SuccessRate = &rate
-	if len(breakdown) > 0 {
-		stage.ErrorBreakdown = breakdown
-	}
-	if len(ips) > 0 {
-		stage.ExitIPs = ips
-	}
-	if len(latencies) > 0 {
-		sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
-		p50 := percentileNearest(latencies, 0.50)
-		p95 := percentileNearest(latencies, 0.95)
-		mx := latencies[len(latencies)-1]
-		stage.LatencyP50MS = &p50
-		stage.LatencyP95MS = &p95
-		stage.LatencyMaxMS = &mx
-	}
-	if payloadBytes > 0 && totalBytes > 0 && durationMS > 0 {
-		agg := float64(totalBytes) * 1000.0 / float64(durationMS)
-		stage.AggregateBps = &agg
-	}
-	if len(perConnBpsList) > 0 {
-		sum := 0.0
-		for _, v := range perConnBpsList {
-			sum += v
-		}
-		avg := sum / float64(len(perConnBpsList))
-		stage.PerConnBps = &avg
-	}
-	return stage
-}
-
-func percentileNearest(sorted []int64, p float64) int64 {
-	if len(sorted) == 0 {
-		return 0
-	}
-	idx := int(p*float64(len(sorted))+0.999999) - 1
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(sorted) {
-		idx = len(sorted) - 1
-	}
-	return sorted[idx]
 }

@@ -3,7 +3,24 @@ import { useConfirm } from "@weir/ui";
 import { discardChangesConfirm } from "./unsaved-confirm";
 export { DISCARD_CHANGES_CONFIRM, discardChangesConfirm } from "./unsaved-confirm";
 const dirty = new Set<symbol>();
+let allowNavigationDepth = 0;
+
 export function hasUnsavedChanges() { return dirty.size > 0; }
+
+// 确认放弃后包裹同步关闭回调：react-router 7 的 navigate() 会在首个 await 前同步调用 useBlocker，
+// 因此放行仅在该回调同步栈帧内生效；若回调未触发导航或抛错，finally 会立即复位，且不清空其他表单脏标记。
+export function runDiscardingNavigation(action: () => void) {
+  allowNavigationDepth += 1;
+  try {
+    action();
+  } finally {
+    allowNavigationDepth -= 1;
+  }
+}
+
+export function isDiscardingNavigation() {
+  return allowNavigationDepth > 0;
+}
 
 export function useDraft<T>(remote: T) {
   const remoteKey = JSON.stringify(remote);

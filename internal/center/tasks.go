@@ -154,7 +154,6 @@ var taskLabels = map[string]string{
 	"observation-analysis-retention":  "清理观测分析历史",
 	"audit-retention":                 "清理审计日志历史",
 	"subscription-cache-retention":    "清理订阅缓存预留",
-	"laya-host-retention":             "清理 Laya 托管历史",
 	"asset-relay-retention":           "清理资源中继会话",
 	"kernel-archive-retention":        "清理内核归档缓存",
 	"observation-text-retention":      "清理文本观测历史",

@@ -109,7 +109,7 @@ export function ScenarioAdvisor({
   if (advisor.isPending) {
     return (
       <InsightBanner
-        laya={false}
+        ai={false}
         icon={<Sparkles />}
         title={
           <>
@@ -318,7 +318,7 @@ export function ScenarioAdvisor({
   return (
     <div className="stack" data-tour="scenario-advisor">
       <InsightBanner
-        laya={false}
+        ai={false}
         icon={<Sparkles />}
         className="flex-wrap max-sm:items-center max-sm:gap-[var(--weir-gap-9)] max-sm:px-[var(--weir-gap-13)] max-sm:py-[var(--weir-gap-9)] max-sm:[&_.weir-insight-action]:w-full max-sm:[&_.weir-insight-copy]:basis-[calc(100%-53px)]"
         title={

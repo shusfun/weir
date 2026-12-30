@@ -66,17 +66,48 @@ func mergeGateRestart(cur, next string) string {
 	return "hot"
 }
 
+// mergeCheckStatus 按 failed > unknown > passed > skipped 合并多条链接同一格式的结论；
+// skipped 表示没做检查（不做内核检查的格式），只有全部都是 skipped 时才保留。
 func mergeCheckStatus(cur, next string) string {
-	if cur == "" {
+	switch {
+	case cur == "":
 		return next
-	}
-	if cur == "failed" || next == "failed" {
+	case next == "":
+		return cur
+	case cur == "failed" || next == "failed":
 		return "failed"
-	}
-	if cur == "unknown" || next == "unknown" {
+	case cur == "unknown" || next == "unknown":
+		return "unknown"
+	case cur == "passed" || next == "passed":
+		return "passed"
+	case cur == "skipped" && next == "skipped":
+		return "skipped"
+	default:
 		return "unknown"
 	}
-	return "passed"
+}
+
+// impactFormatAgg 汇总一位用户各链接在同一订阅格式上的预演结论。
+type impactFormatAgg struct {
+	changed bool
+	check   string
+	errMsg  string
+}
+
+func (a *impactFormatAgg) record(status, errMsg string) {
+	a.check = mergeCheckStatus(a.check, status)
+	if errMsg != "" && (a.errMsg == "" || status == "failed") {
+		a.errMsg = errMsg
+	}
+}
+
+// impactCheck 对改动后的内容做内核检查；不做内核检查的格式直接给 skipped，不算未知。
+func (s *Server) impactCheck(ctx context.Context, target string, body []byte) (string, string) {
+	if checkKernel(target) == "" {
+		return "skipped", "这种格式不做内核检查"
+	}
+	chk := s.checkSubscription(ctx, target, body)
+	return chk.Status, chk.Error
 }
 
 func sortedMapKeys(m map[string]bool) []string {

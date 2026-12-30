@@ -1,6 +1,7 @@
 // Weir 提示条：页面 / 弹窗内常驻的说明、结果与错误。语义浅底加全周 1px 细描边（不用左侧色条）；info 只是说明，用中性浅灰底，不抢内容。
 // tone=bad 默认 role="alert"（读屏立即播报）；其余语气不默认加 live region，需要时由调用方传 role="status"。
 import { ComponentProps } from "react";
+import { CircleAlertIcon, CircleCheckIcon, InfoIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
 import { cn } from "cn";
 
 const tones = {
@@ -11,6 +12,20 @@ const tones = {
   // 洞察：强调色浅底，不是告警。完整横幅用 InsightBanner。
   insight: "border-[var(--weir-accent)] bg-[var(--weir-accent-soft)] text-[var(--weir-accent-soft-ink)]",
 } as const;
+
+const toneIcons = {
+  info: InfoIcon,
+  ok: CircleCheckIcon,
+  warn: TriangleAlertIcon,
+  bad: CircleAlertIcon,
+  insight: SparklesIcon,
+} as const;
+
+// 与 Notice 语义一致的装饰性小图标，供 Notice 标题行及字段级就近错误提示复用。
+function NoticeIcon({ tone = "info", className }: { tone?: keyof typeof tones; className?: string }) {
+  const Icon = toneIcons[tone];
+  return <Icon aria-hidden="true" className={cn("size-[var(--weir-icon-sm)] shrink-0", className)} />;
+}
 
 function Notice({
   tone = "info",
@@ -35,4 +50,4 @@ function Notice({
   );
 }
 
-export { Notice };
+export { Notice, NoticeIcon };

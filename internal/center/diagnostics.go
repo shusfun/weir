@@ -107,14 +107,14 @@ func validDiagnosticSelection(item diagnostic.Selection) bool {
 		return validTraceHex(item.ID, 24)
 	case "subscription-run":
 		return len(item.ID) == 32 && validTraceHex(item.ID, 32)
-	case "task", "laya-operation":
+	case "task":
 		return len(item.ID) == 48 && validTraceHex(item.ID, 48)
 	case "analysis", "observation":
 		return len(item.ID) == 64 && validTraceHex(item.ID, 64)
 	case "gate", "event", "source", "audit":
 		n, err := strconv.Atoi(item.ID)
 		return err == nil && n > 0 && strconv.Itoa(n) == item.ID
-	case "profile", "center", "account-policy", "protection-policy", "worker-policy", "laya", "dsh":
+	case "profile", "center", "account-policy", "protection-policy", "worker-policy", "judge", "dsh":
 		return item.ID == "current"
 	}
 	return false
@@ -165,57 +165,10 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 		}
 		e.Limitations = append(e.Limitations, "只含管理进程的有时效状态，不含启动令牌、运行日志、会话或任务原文。运行中不等于后台分析已执行。")
 		e.Reproduction = regression("go test ./internal/center -run '^TestSystemStatus' -count=1", "系统状态的脱敏与时效合成回归，不启动 dsh")
-	case "laya":
-		e.Title, e.Expected, e.Actual = "Laya 模型状态", "运行时模型可访问，摘要符合锁定档案", "observed"
-		e.Evidence = map[string]any{"status": s.centerLayaHealth(ctx, time.Now().UTC()), "source": diagnosticSources["center.probeCenterLaya"]}
-		status := e.Evidence["status"].(gin.H)
-		e.ExternalData["configured_model"] = diagnostic.Text(jsonText(status["configured_model"]))
-		delete(status, "configured_model")
-		if health, ok := status["health"].(componentHealth); ok {
-			status["health"] = diagnosticComponent(health, "center", e.ExternalData)
-		}
-		configured, _, err := s.readLayaSettings(ctx)
-		if err != nil {
+	case "judge":
+		if err := s.judgeDiagnosticEntry(ctx, &e); err != nil {
 			return e, err
 		}
-		if configured.Mode == "gate" && configured.GateID > 0 {
-			observed, err := s.workerResources(ctx, configured.GateID)
-			if err != nil {
-				return e, err
-			}
-			if observed != nil {
-				if model, ok := observed.Resources.Components["laya"]; ok {
-					e.Evidence["gate_model"] = diagnosticComponent(observedComponent(model, time.Now().UTC()), "gate", e.ExternalData)
-				}
-			}
-		}
-		e.Limitations = append(e.Limitations, "模型可访问只证明官方模型接口返回摘要；这次健康采样未执行推理。缺失或过期采样不证明模型正常。")
-		e.Reproduction = regression("go test ./internal/center -run '^TestSystemStatus' -count=1", "模型状态、摘要与时效合成回归，不宣称复现真实推理故障")
-	case "laya-operation":
-		row, err := s.Store.Ent.Resource.Query().Where(resource.KindEQ(layaOperationKind), resource.KeyEQ(s.layaHostKey(item.ID))).Only(ctx)
-		if err != nil {
-			return e, err
-		}
-		var op layaHostOperation
-		if err := decodeStrict(row.Data, &op); err != nil {
-			return e, err
-		}
-		if op.Status == "running" && time.Now().After(op.Deadline) {
-			op.Status, op.Code = "unknown", "laya_operation_interrupted"
-		}
-		e.ExternalData["approved_version"] = diagnostic.Text(op.Version)
-		op.Version = ""
-		e.Title, e.Expected, e.Actual = "中心 Laya 托管活动", "只执行 root 批准的官方部署，模型摘要及推理分别检查", op.Status
-		e.Evidence = map[string]any{"operation": op, "source": diagnosticSources["center.runLayaHosting"]}
-		locations := map[string]diagnosticSource{}
-		for _, stage := range op.Stages {
-			if location, ok := diagnosticSources[stage.Origin]; ok {
-				locations[stage.Origin] = location
-			}
-		}
-		e.Evidence["stage_sources"] = locations
-		e.Limitations = append(e.Limitations, "只含中心已保存环节。Docker 守护进程、镜像仓库及模型运行时内部不可观测；取消或中断后须核对容器，不能断言未产生副作用。")
-		e.Reproduction = regression("go test ./internal/center -run '^TestLayaHosting' -count=1", "批准、身份、幂等及取消的合成回归，不重新执行原部署")
 	case "protection-action":
 		row, err := s.Store.Ent.Resource.Query().Where(resource.KindIn(protectionActionKind, "protection-permanent"), resource.KeyEQ(item.ID)).Only(ctx)
 		if err != nil {
@@ -307,15 +260,15 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 			return e, err
 		}
 		r = observedObservation(r, time.Now())
-		e.Title, e.Expected, e.Actual = "Laya 观察记录", "按生效配置判断，必要时交给登记的 skill；修改走草稿", "not_checked"
+		e.Title, e.Expected, e.Actual = "判断模型观察记录", "按生效配置判断，必要时交给登记的 skill；修改走草稿", "not_checked"
 		if r.Verdict != nil {
 			e.Actual = r.Verdict.Outcome
 		}
 		e.Evidence = map[string]any{"observation_id": r.ID, "point": r.Point, "resource": r.Resource, "trace_id": r.TraceID, "created_at": r.CreatedAt, "finished_at": r.FinishedAt, "profile_version": r.ProfileVersion, "timezone": r.Timezone, "day": r.Day, "dsh_status": r.DSHStatus, "dsh_code": r.DSHCode}
 		if r.Verdict != nil {
-			e.Evidence["answer"] = map[string]any{"category": r.Verdict.Category, "confidence": r.Verdict.Confidence, "threshold": r.Verdict.Threshold, "code": r.Verdict.Code, "attempts": r.Verdict.Attempts, "execution": r.Verdict.Execution, "gate_id": r.Verdict.GateID}
+			e.Evidence["answer"] = map[string]any{"category": r.Verdict.Category, "confidence": r.Verdict.Confidence, "threshold": r.Verdict.Threshold, "code": r.Verdict.Code, "attempts": r.Verdict.Attempts}
 			e.ExternalData["question"] = diagnostic.Text(r.Verdict.Question)
-			e.ExternalData["model_metadata"] = diagnostic.Text(jsonText(map[string]string{"configured_model": r.Verdict.Model, "model_version": r.Verdict.ModelVersion, "runtime_version": r.Verdict.RuntimeVersion}))
+			e.ExternalData["model_metadata"] = diagnostic.Text(jsonText(map[string]string{"configured_model": r.Verdict.Model}))
 		}
 		if location, ok := diagnosticSources[r.Origin]; ok {
 			e.Evidence["source_location"] = location
@@ -361,8 +314,6 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 		caps, err := s.Store.Tasks.Capabilities(ctx, id)
 		if err == nil {
 			e.Evidence["protocol"] = caps.Protocol
-			// Component identifiers and model versions are reported data too.
-			e.ExternalData["reported_components"] = diagnostic.Text(jsonText(caps.Components))
 		} else if !errors.Is(err, taskqueue.ErrNotFound) {
 			return e, err
 		} else {
@@ -377,14 +328,14 @@ func (s *Server) diagnosticEntry(ctx context.Context, item diagnostic.Selection)
 		}
 		e.Title, e.Expected, e.Actual = "安全事件", "记录判断并按权限处理", diagnostic.Text(v.Status)
 		e.Evidence = map[string]any{"event_id": id, "trace_id": v.TraceID, "created_at": v.CreatedAt, "failed_logins_10m": v.Failures, "source_ip": v.SourceIP}
-		if v.Laya != nil {
-			e.Evidence["laya"] = map[string]any{"outcome": v.Laya.Outcome, "confidence": v.Laya.Confidence, "threshold": v.Laya.Threshold, "profile_version": v.Laya.ProfileVersion, "attempts": v.Laya.Attempts}
-			e.ExternalData["question"] = diagnostic.Text(v.Laya.Question)
+		if v.Judge != nil {
+			e.Evidence["judge"] = map[string]any{"outcome": v.Judge.Outcome, "confidence": v.Judge.Confidence, "threshold": v.Judge.Threshold, "profile_version": v.Judge.ProfileVersion, "attempts": v.Judge.Attempts}
+			e.ExternalData["question"] = diagnostic.Text(v.Judge.Question)
 		}
 		e.ExternalData["event_kind"], e.ExternalData["scope"] = diagnostic.Text(v.Kind), diagnostic.Text(v.Scope)
-		e.ExternalData["laya_error"], e.ExternalData["analysis"] = diagnostic.Text(v.LayaError), diagnostic.Text(v.Analysis)
+		e.ExternalData["judge_error"], e.ExternalData["analysis"] = diagnostic.Text(v.JudgeError), diagnostic.Text(v.Analysis)
 		e.Limitations = append(e.Limitations, "包含保存的判断，不生成模型解释；未获取此事件全部第三方内部记录。")
-		e.Reproduction = regression("go test ./internal/center -run '^TestDefenseLayaThenDraftThenConfirmedBlock$' -count=1", "使用模拟模型的审批流程回归，不代表重放真实攻击")
+		e.Reproduction = regression("go test ./internal/center -run '^TestDefenseJudgeThenDraftThenConfirmedBlock$' -count=1", "使用模拟模型的审批流程回归，不代表重放真实攻击")
 	case "source":
 		v, err := s.Store.Ent.SubSource.Get(ctx, id)
 		if err != nil {

@@ -1403,10 +1403,10 @@ func planDefenseBlock(ctx context.Context, s *Server, p *planCtx, st *DraftStep)
 	st.Title = fmt.Sprintf("封禁安全事件 #%d 的来源", e.ID)
 	// 来源地址只出现在管理员的确认窗里（草稿内容不返回给 dsh）。
 	st.Preview = []string{fmt.Sprintf("封禁来源 %s %s，到期自动解封；可在「系统设置 → 安全防御」提前解封", e.SourceIP, duration(intArg(st.Args, "minutes")))}
-	if e.Laya != nil {
-		st.Preview = append(st.Preview, fmt.Sprintf("Laya 判断：%s（置信度 %d%%）", e.Laya.Category, int(e.Laya.Confidence*100)))
+	if e.Judge != nil {
+		st.Preview = append(st.Preview, fmt.Sprintf("判断模型结论：%s（置信度 %d%%）", e.Judge.Category, int(e.Judge.Confidence*100)))
 	} else {
-		st.Preview = append(st.Preview, "Laya 判断：未知")
+		st.Preview = append(st.Preview, "判断模型结论：未知")
 	}
 	return nil
 }

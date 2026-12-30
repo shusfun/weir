@@ -187,8 +187,8 @@ func TestDraftExecRetestRollbackAndFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, admin, n, pool := edgeDraftFixture(t)
 			ctx := t.Context()
-			model := opsLaya(t, "suspicious")
-			saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+			model := opsJudge(t, "suspicious")
+			saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 			cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
 			if err != nil || len(cands) != 2 {
 				t.Fatal(cands, err)
@@ -200,7 +200,7 @@ func TestDraftExecRetestRollbackAndFailure(t *testing.T) {
 				}
 				return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil
 			})
-			d, err := s.submitActionDraft(ctx, DraftOriginLayaRemediation, "复测失败回退测试", []DraftStep{
+			d, err := s.submitActionDraft(ctx, DraftOriginJudgeRemediation, "复测失败回退测试", []DraftStep{
 				{Action: "edge.pool.adopt_candidate", Args: map[string]any{
 					"node_id":      float64(n.ID),
 					"edge_pool_id": float64(pool.ID),

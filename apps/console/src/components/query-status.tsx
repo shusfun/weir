@@ -65,7 +65,7 @@ const querySourceLabels: Record<string, string> = {
   "protection-actions": "安全护栏",
   "protection-policy": "护栏策略",
   dsh: "AI 助手",
-  laya: "Laya 推理",
+  judge: "判断模型",
   "ai-drafts": "AI 草稿",
   "self-update-status": "版本更新",
   "sync-status": "同步状态",

@@ -153,15 +153,7 @@ func (s *Server) dispatchEdgeDiscover(ctx context.Context, payload contracts.Edg
 
 func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload any, requirements contracts.TaskRequirements, candidates []int) (json.RawMessage, int, error) {
 	var out json.RawMessage
-	leased := false
 	timeoutError := func() error {
-		if kind == contracts.TaskLayaClassify {
-			code := "queue_timeout"
-			if leased {
-				code = "inference_timeout"
-			}
-			return &contracts.TaskError{Code: code, Origin: "center.dispatchWorkerTask"}
-		}
 		return context.DeadlineExceeded
 	}
 	if requirements.Source == "" {
@@ -198,14 +190,6 @@ func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload an
 		return out, 0, err
 	}
 	deadline := time.Now().Add(2 * time.Minute)
-	if kind == contracts.TaskLayaClassify {
-		if d, ok := ctx.Deadline(); ok {
-			deadline = d
-		}
-	}
-	if kind == contracts.TaskLayaInstall || kind == contracts.TaskLayaPrepare {
-		deadline = time.Now().Add(30 * time.Minute)
-	}
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
@@ -225,7 +209,6 @@ func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload an
 	defer check.Stop()
 	wake, unsubscribe := s.Store.Notifications.Subscribe("task:" + r.Task.ID)
 	defer unsubscribe()
-	lastStage := ""
 	for {
 		current, e := s.Store.Tasks.Get(ctx, r.Task.ID)
 		if e != nil {
@@ -238,20 +221,6 @@ func (s *Server) dispatchWorkerTask(ctx context.Context, kind string, payload an
 				}
 			}
 			return out, 0, e
-		}
-		if kind == contracts.TaskLayaClassify {
-			stage := "等待 VPS 领取 Laya 任务"
-			if current.Status == "leased" {
-				leased = true
-				stage = "VPS 执行 Laya 推理"
-				if current.Progress != nil && current.Progress.Stage != "" {
-					stage = current.Progress.Stage
-				}
-			}
-			if stage != lastStage {
-				jobStep(ctx, stage, time.Until(deadline))
-				lastStage = stage
-			}
 		}
 		switch current.Status {
 		case "succeeded":

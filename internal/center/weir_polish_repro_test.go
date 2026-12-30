@@ -297,7 +297,7 @@ func TestEdgeOutputPolicyDeduplicates(t *testing.T) {
 		},
 		HiddenLines: []string{"node:1:edge:a", "node:1", "node:1", "node:2", "node:2"},
 	}
-	got := edgeOutputPolicy(policy, entries)
+	got := edgeOutputPolicy(policy, entries, nil)
 	wantMembers := []string{"node:1:edge:a", "node:1:edge:b", "node:2", "missing:9"}
 	if !slices.Equal(got.Groups[0].Members, wantMembers) {
 		t.Fatalf("group members = %v, want %v", got.Groups[0].Members, wantMembers)

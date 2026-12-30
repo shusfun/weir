@@ -1,7 +1,7 @@
 // 订阅改动预演与分组机场节点纯函数（零运行时依赖，供 node --test 直接导入校验）。
 import { subscriptionTargetLabel } from "./distribution-view.ts";
 
-export type SubCheckStatus = "passed" | "failed" | "unknown";
+export type SubCheckStatus = "passed" | "failed" | "unknown" | "skipped";
 export type GateRestartStatus = "hot" | "restart" | "unknown";
 
 export interface SubImpactFormat {
@@ -20,6 +20,8 @@ export interface SubImpactUser {
   nodes_added: string[];
   nodes_removed: string[];
   formats: SubImpactFormat[];
+  skipped_empty_links?: number;
+  notice?: string;
 }
 
 export interface SubImpactGate {
@@ -108,6 +110,16 @@ export function formatSubCheck(fmt: SubImpactFormat): SubCheckDisplay {
       isFailed: true,
     };
   }
+  if (fmt.check === "skipped") {
+    return {
+      tone: "neutral",
+      label: "未检查",
+      detail: rawError || (fmt.changed ? "已跳过" : "未变化"),
+      targetLabel,
+      isUnknown: false,
+      isFailed: false,
+    };
+  }
   return {
     tone: "neutral",
     label: "未知",
@@ -116,6 +128,18 @@ export function formatSubCheck(fmt: SubImpactFormat): SubCheckDisplay {
     isUnknown: true,
     isFailed: false,
   };
+}
+
+export function formatSubImpactClientCount(count: number): string {
+  return `共 ${count} 个客户端`;
+}
+
+/** 将 formatSubCheck 结果拼成单行展示文案。 */
+export function formatSubCheckText(
+  info: Pick<SubCheckDisplay, "tone" | "label" | "detail">,
+): string {
+  if (info.tone !== "neutral" || !info.detail) return info.label;
+  return `${info.label} · ${info.detail}`;
 }
 
 export interface GateRestartDisplay {
@@ -160,7 +184,7 @@ export function summarizeSubImpact(impact?: SubImpact | null): SubImpactSummary 
     if (hasUserSubDiff(u)) hasAnyDiff = true;
     for (const f of u.formats ?? []) {
       if (f.check === "failed") hasFailed = true;
-      else if (f.check !== "passed") hasUnknown = true;
+      else if (f.check !== "passed" && f.check !== "skipped") hasUnknown = true;
     }
   }
   return {

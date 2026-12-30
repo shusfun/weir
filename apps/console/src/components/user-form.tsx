@@ -79,7 +79,7 @@ function UserFormDialog({ value, nodes, nodesState, close, saved }: { value: Use
       method: "PATCH",
       body: patchBody,
       title: `保存「${name.trim() || u!.name || u!.email}」的修改？`,
-      description: "请核对对订阅与 VPS 凭据的影响后再确认保存。",
+      description: "请核对订阅与 VPS 凭据的影响后再确认保存。",
       confirmText: "确认保存",
       admin: true,
       fieldErrorCodes: Object.keys(userFieldErrors),

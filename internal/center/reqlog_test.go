@@ -154,10 +154,10 @@ func TestContentObservationEntryRecordsHTTPTrace(t *testing.T) {
 	buf := captureLog(t)
 	r := gin.New()
 	r.Use(requestLog)
-	for _, route := range []string{"/api/v1/admin/public-pages", "/api/v1/pages/:slug/guestbook", "/api/v1/admin/defense/laya/test"} {
+	for _, route := range []string{"/api/v1/admin/public-pages", "/api/v1/pages/:slug/guestbook", "/api/v1/admin/defense/judge/test"} {
 		r.POST(route, func(c *gin.Context) { c.Status(201) })
 	}
-	for _, path := range []string{"/api/v1/admin/public-pages", "/api/v1/pages/untrusted-title/guestbook", "/api/v1/admin/defense/laya/test"} {
+	for _, path := range []string{"/api/v1/admin/public-pages", "/api/v1/pages/untrusted-title/guestbook", "/api/v1/admin/defense/judge/test"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		if !strings.Contains(buf.String(), "trace="+w.Header().Get("X-Trace-Id")) {

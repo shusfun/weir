@@ -31,6 +31,7 @@ import { api, clause } from "../api";
 import { useFormAction } from "../lib/action";
 import { useConsoleContext } from "../lib/console-context";
 import { relativeTime, type ExitItem } from "../lib/core";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { exitTitle } from "../lib/exits";
 import { shortDateTime } from "../lib/models";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
@@ -108,7 +109,18 @@ export function ExitProbe({ exit, base, gates, loading, error, retry, close, sav
   const locationLabel = where === "center" ? "中心" : gates.find((g) => String(g.id) === where)?.name ?? pinnedLabel;
   const targetName = exit.remark?.trim() || (exit.address ? (exit.port ? `${exit.address}:${exit.port}` : exit.address) : exitTitle(exit));
   const kindLabel = exit.kind === "node" ? "VPS 中转" : exit.kind === "socks5" ? "SOCKS5" : exit.kind === "http" ? "HTTP" : exit.kind === "https" ? "HTTPS" : (exitKindName[exit.kind] ?? exit.kind);
-  const existing = (exit.probes ?? []).find((p) => (where === "center" ? p.location === "center" : p.location === "gate" && String(p.gate_id) === where));
+  const pickedForWhere =
+    where === "center"
+      ? pickExitProbe({
+          probes: [...(exit.probes ?? []), ...(exit.probe ? [exit.probe] : [])].filter((p) => p.location === "center"),
+        })
+      : pickExitProbe(exit, Number(where));
+  const existing =
+    where === "center"
+      ? pickedForWhere
+      : pickedForWhere?.location === "gate" && pickedForWhere.gate_id === Number(where)
+        ? pickedForWhere
+        : undefined;
   const shownResult = result ?? existing ?? null;
   const locationBlocked = pendingRebind
     ? "原绑定入口已删除，请先重新绑定或改为不限制后再实测。"

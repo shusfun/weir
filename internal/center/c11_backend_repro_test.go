@@ -4,11 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -20,35 +16,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 )
-
-// TestC11LayaSingleSettingsReader 验证 Laya 设置读取已收口到 readLayaSettings，无 loadLaya 残留。
-func TestC11LayaSingleSettingsReader(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	var hits []string
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, parseErr := parser.ParseFile(fset, name, nil, 0)
-		if parseErr != nil {
-			t.Fatalf("parse %s: %v", name, parseErr)
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && id.Name == "loadLaya" {
-				pos := fset.Position(id.Pos())
-				hits = append(hits, fmt.Sprintf("%s:%d", pos.Filename, pos.Line))
-			}
-			return true
-		})
-	}
-	if len(hits) > 0 {
-		t.Fatalf("found duplicate loadLaya references (must use readLayaSettings): %v", hits)
-	}
-}
 
 type c11DupKeysPageKV struct {
 	store.KV

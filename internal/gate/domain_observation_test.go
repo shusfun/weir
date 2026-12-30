@@ -35,6 +35,7 @@ func TestCountrySnapshotAppliedByConcurrentGates(t *testing.T) {
 			client := &centerClient{http: &http.Client{Timeout: 30 * time.Second}, center: server.URL, token: "fixture", until: time.Now().Add(time.Hour)}
 			agent := &Agent{center: client}
 			agent.collectDomains(t.Context(), contracts.GateConfig{Observers: map[string]contracts.ConnectionObserver{"fixture": {}}}, nil)
+			agent.domains.fetchWG.Wait()
 			if !agent.domains.Fetched.Equal(version) || !agent.domains.Prefixes[24][prefix.Addr()] {
 				t.Error("gate did not apply the snapshot")
 			}

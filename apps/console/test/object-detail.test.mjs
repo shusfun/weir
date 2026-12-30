@@ -197,8 +197,8 @@ test("classifyCatalogReach 不由 ok 状态推断实测可达", () => {
   assert.equal(okItem.probeTone, "unknown");
   assert.notEqual(okItem.probeText, "实测可达");
 
-  const blocked = classifyCatalogReach({ kind: "node", state: { status: "offline", blocked_by_gate: true } });
-  assert.equal(blocked.controlText, "所属入口离线");
+  const blocked = classifyCatalogReach({ kind: "node", state: { status: "offline", gate_block: "offline" } });
+  assert.equal(blocked.controlText, "所属 VPS 离线");
 
   const failed = classifyCatalogReach({ kind: "node", state: { status: "failed" } });
   assert.equal(failed.probeTone, "bad");

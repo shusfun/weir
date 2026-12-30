@@ -1,6 +1,18 @@
+import { createRequire } from "node:module";
 import { Window } from "happy-dom";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+
+const require = createRequire(import.meta.url);
+let cachedCreateRoot = null;
+
+function getCreateRoot() {
+  if (!cachedCreateRoot) {
+    // react-dom/client 在模块加载期缓存 canUseDOM、isInputEventSupported 等全局检测结果，
+    // 必须在 happy-dom 全局挂载就绪后才首次加载。
+    cachedCreateRoot = require("react-dom/client").createRoot;
+  }
+  return cachedCreateRoot;
+}
 
 const GLOBAL_KEYS = [
   "window",
@@ -16,6 +28,8 @@ const GLOBAL_KEYS = [
   "HTMLDivElement",
   "Element",
   "Node",
+  "NodeFilter",
+  "CSS",
   "SVGElement",
   "DocumentFragment",
   "Event",
@@ -26,6 +40,7 @@ const GLOBAL_KEYS = [
   "InputEvent",
   "MutationObserver",
   "ResizeObserver",
+  "CSS",
   "DOMException",
   "getComputedStyle",
   "requestAnimationFrame",
@@ -60,6 +75,10 @@ function defineGlobal(key, value) {
   });
 }
 
+const NoopCss = {
+  escape: (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, "\\$&"),
+};
+
 class NoopResizeObserver {
   observe() {}
   unobserve() {}
@@ -76,39 +95,60 @@ export function installDom({ url = "http://localhost/", width = 1280, height = 8
   if (activeCount > 0) {
     throw new Error("installDom/mountDom 不支持同进程嵌套或并行挂载，请先释放上一个实例");
   }
-  activeCount += 1;
   const saved = saveDescriptors(GLOBAL_KEYS);
   const win = new Window({ url, width, height });
+  // 构造成功后才计数：构造抛错时不进入下方 catch，提前计数会让后续测试误报嵌套挂载。
+  activeCount += 1;
 
-  defineGlobal("window", win);
-  defineGlobal("document", win.document);
-  defineGlobal("navigator", win.navigator);
-  defineGlobal("HTMLElement", win.HTMLElement);
-  defineGlobal("HTMLInputElement", win.HTMLInputElement);
-  defineGlobal("HTMLTextAreaElement", win.HTMLTextAreaElement);
-  defineGlobal("HTMLSelectElement", win.HTMLSelectElement);
-  defineGlobal("HTMLButtonElement", win.HTMLButtonElement);
-  defineGlobal("HTMLAnchorElement", win.HTMLAnchorElement);
-  defineGlobal("HTMLFormElement", win.HTMLFormElement);
-  defineGlobal("HTMLDivElement", win.HTMLDivElement);
-  defineGlobal("Element", win.Element);
-  defineGlobal("Node", win.Node);
-  defineGlobal("SVGElement", win.SVGElement);
-  defineGlobal("DocumentFragment", win.DocumentFragment);
-  defineGlobal("Event", win.Event);
-  defineGlobal("CustomEvent", win.CustomEvent);
-  defineGlobal("MouseEvent", win.MouseEvent);
-  defineGlobal("KeyboardEvent", win.KeyboardEvent);
-  defineGlobal("FocusEvent", win.FocusEvent);
-  defineGlobal("InputEvent", win.InputEvent);
-  defineGlobal("MutationObserver", win.MutationObserver);
-  defineGlobal("ResizeObserver", win.ResizeObserver ?? NoopResizeObserver);
-  defineGlobal("DOMException", win.DOMException);
-  defineGlobal("getComputedStyle", win.getComputedStyle.bind(win));
-  defineGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
-  defineGlobal("cancelAnimationFrame", win.cancelAnimationFrame.bind(win));
-  defineGlobal("matchMedia", win.matchMedia.bind(win));
-  defineGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let createRoot;
+  try {
+    defineGlobal("window", win);
+    defineGlobal("document", win.document);
+    defineGlobal("navigator", win.navigator);
+    defineGlobal("HTMLElement", win.HTMLElement);
+    defineGlobal("HTMLInputElement", win.HTMLInputElement);
+    defineGlobal("HTMLTextAreaElement", win.HTMLTextAreaElement);
+    defineGlobal("HTMLSelectElement", win.HTMLSelectElement);
+    defineGlobal("HTMLButtonElement", win.HTMLButtonElement);
+    defineGlobal("HTMLAnchorElement", win.HTMLAnchorElement);
+    defineGlobal("HTMLFormElement", win.HTMLFormElement);
+    defineGlobal("HTMLDivElement", win.HTMLDivElement);
+    defineGlobal("Element", win.Element);
+    defineGlobal("Node", win.Node);
+    defineGlobal("NodeFilter", win.NodeFilter);
+    defineGlobal(
+      "CSS",
+      win.CSS ?? { escape: (value) => String(value).replace(/([^\w-])/g, "\\$1") },
+    );
+    defineGlobal("SVGElement", win.SVGElement);
+    defineGlobal("DocumentFragment", win.DocumentFragment);
+    defineGlobal("Event", win.Event);
+    defineGlobal("CustomEvent", win.CustomEvent);
+    defineGlobal("MouseEvent", win.MouseEvent);
+    defineGlobal("KeyboardEvent", win.KeyboardEvent);
+    defineGlobal("FocusEvent", win.FocusEvent);
+    defineGlobal("InputEvent", win.InputEvent);
+    defineGlobal("MutationObserver", win.MutationObserver);
+    defineGlobal("ResizeObserver", win.ResizeObserver ?? NoopResizeObserver);
+    defineGlobal("CSS", typeof win.CSS?.escape === "function" ? win.CSS : NoopCss);
+    defineGlobal("DOMException", win.DOMException);
+    defineGlobal("getComputedStyle", win.getComputedStyle.bind(win));
+    defineGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
+    defineGlobal("cancelAnimationFrame", win.cancelAnimationFrame.bind(win));
+    defineGlobal("matchMedia", win.matchMedia.bind(win));
+    defineGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+    createRoot = getCreateRoot();
+  } catch (err) {
+    try {
+      win.happyDOM?.cancelAsync?.();
+      win.happyDOM?.close?.();
+    } finally {
+      restoreDescriptors(saved);
+      activeCount -= 1;
+    }
+    throw err;
+  }
 
   let disposed = false;
   const roots = new Set();

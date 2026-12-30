@@ -1,7 +1,7 @@
 // 概览页「N 件事要处理」业务待办纯聚合逻辑（D3，严守 ADR 0030 / 0046 分界）。
-// 仅纳入业务待办：流量泄漏、即将到期资产、账户异常、节点业务状态（排除从 VPS 继承的 blocked_by_gate）、订阅源异常。
+// 仅纳入业务待办：流量泄漏、即将到期资产、账户异常、节点业务状态（排除从 VPS 继承的 gate_block）、订阅源异常。
 // 不混入任何运行基础设施故障（离线 VPS、证书异常、失败任务、更新失败等）。
-import type { ObjectRef } from "./objects-core.ts";
+import type { GateBlock, ObjectRef } from "./objects-core.ts";
 
 export type OverviewTodoCategory = "leak" | "asset" | "node" | "user" | "source";
 
@@ -224,14 +224,14 @@ export function shouldIncludeUserTodo(u: {
   return u.object_state.status !== "ok" && u.object_state.status !== "idle";
 }
 
-// shouldIncludeNodeTodo：仅启用且非 blocked_by_gate（VPS 离线归运行观测，守 ADR 0030）且非 ok 的节点进入待办。
+// shouldIncludeNodeTodo：仅启用且非 gate_block（VPS 阻断归运行观测，守 ADR 0030）且非 ok 的节点进入待办。
 export function shouldIncludeNodeTodo(n: {
   enabled?: boolean;
-  object_state?: { status: string; blocked_by_gate?: boolean };
+  object_state?: { status: string; gate_block?: GateBlock };
   test?: { external?: string; udp?: { status?: string } };
 }): boolean {
   const state = n.object_state;
-  if (!n.enabled || state?.blocked_by_gate || state?.status === "ok") return false;
+  if (!n.enabled || state?.gate_block || state?.status === "ok") return false;
   if (state?.status === "partial" && n.test?.external === "passed" && n.test.udp?.status === "not_applicable") {
     return false;
   }

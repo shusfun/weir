@@ -1,7 +1,8 @@
 // 新中心接口的类型与通用换算（Gate、节点、用户、链接、链式代理、订阅）。
 import type { LampTone } from "@weir/ui";
-import type { ObjectRef, ObjectState, ObjectWarning } from "./objects-core.ts";
-export type { ObjectState, ObjectWarning };
+import { gateBlockStatus, resolveNodeGateBlock } from "./gate-block.ts";
+import type { GateBlock, ObjectRef, ObjectState, ObjectWarning } from "./objects-core.ts";
+export type { GateBlock, ObjectState, ObjectWarning };
 export function objectStatus(state?: ObjectState): [string, Exclude<LampTone, "active">, string] {
   if (!state) return ["未知", "unknown", "中心尚未提供状态结论"];
   const tone: Record<string, Exclude<LampTone, "active">> = { ok: "ok", partial: "warn", failed: "bad", warning: "warn", pending: "warn", stale: "warn", idle: "idle", disabled: "off", revoked: "off", unavailable: "off" };
@@ -57,7 +58,6 @@ export interface Gate {
   // Gate 最近一次上报的主机观测；字段缺失表示没读到（未知）。
   host?: GateHost | null;
   kernel_events?: KernelEvent[];
-  laya?: { state: "active" | "idle" | "stopped" | "none"; deployed: boolean; active: boolean; version?: string } | null;
   expires_at?: string | null;
   expires_date?: string;
   billing_note?: string;
@@ -253,6 +253,7 @@ export interface GateSelfUpdate {
 // ExitProbe 是一次出口实测。location 为 center 或 gate；中心测通不代表某台 VPS 可用。
 export interface ExitProbe {
   ok: boolean;
+  corrupt?: boolean;
   mode: "proxy" | "tcp";
   latency_ms?: number;
   exit_ip?: string;
@@ -823,18 +824,16 @@ export const protocolNames: Record<string, string> = {
 
 export function nodeStatus(n: NodeItem, g?: Gate): [string, Exclude<LampTone, "active">, string] {
   if (!n.enabled) return ["已停用", "off", n.object_state?.reason || "节点已停用"];
-  if (g && g.status === "revoked") return ["VPS 已撤销", "off", "所属 VPS 身份已撤销"];
-  if ((g && !g.online) || n.object_state?.blocked_by_gate) {
-    return ["VPS 离线", "warn", n.object_state?.reason || "所属 VPS 当前离线，暂无法连接或实测"];
-  }
-  return objectStatus(n.object_state);
+  const block = resolveNodeGateBlock(n, g);
+  if (!block) return objectStatus(n.object_state);
+  return gateBlockStatus(block, n.object_state?.reason);
 }
 
 // isNodeUsable：判断节点当前是否可用；不把超过 5 分钟未测、本机未外测、仅 TCP 通过或近期可达误算作不可用。
 export function isNodeUsable(n: NodeItem, g?: Gate): boolean {
   if (!n.enabled) return false;
   if (g && (g.status !== "active" || !g.online)) return false;
-  if (n.object_state?.blocked_by_gate) return false;
+  if (n.object_state?.gate_block) return false;
   const st = n.object_state?.status;
   if (st === "failed" || st === "disabled" || st === "revoked" || st === "unavailable") return false;
   if (n.readiness?.state === "credentials" || n.readiness?.state === "kernel" || n.readiness?.state === "listener") {
@@ -870,7 +869,7 @@ export function relativeTime(value?: string | null) {
 }
 
 export interface ExitReference { type: "node" | "chain" | "route"; id: number; name: string; owner?: number; enabled: boolean }
-export interface ExitUse { id?: number; gate_id: number; name?: string; online?: boolean; status: string; reason?: string; verified_at?: string; probe?: ExitProbe }
+export interface ExitUse { id?: number; gate_id?: number; name?: string; online?: boolean; status: string; reason?: string; verified_at?: string; probe?: ExitProbe }
 export interface ExitItem extends ExitSpec {
  object_state?: ObjectState;
  has_password?: boolean; has_link?: boolean;
@@ -882,7 +881,7 @@ export interface ExitItem extends ExitSpec {
  references: ExitReference[]; probe?: ExitProbe; probes?: ExitProbe[]; uses?: ExitUse[]; udp?: "supported" | "unsupported" | "unknown";
  source?: {source_id?:number;ref?:string;mode?:"node"|"filter";match?:string;identity?:string;insecure_identities?:string[]};
  resolved?: SourceResolved; place?: {known:boolean;country?:string;city?:string;ip?:string;why?:string};
- applications?: { gate_id: number; name?: string; status: string; reason?: string }[];
+ applications?: { gate_id?: number; name?: string; status: string; reason?: string }[];
  connections?: ExitConnections | null;
 }
 export interface ExitKindInfo {kind:ExitKind;label:string;group:string;description:string;admin_only:boolean}

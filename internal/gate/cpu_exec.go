@@ -10,13 +10,8 @@ import (
 	"github.com/shusfun/weir/packages/contracts"
 )
 
-func (a *Agent) runCPUTask(ctx context.Context, task contracts.Task) (json.RawMessage, error) {
-	switch task.Kind {
-	case contracts.TaskLayaClassify:
-		return a.layaTask(ctx, task)
-	default:
-		return nil, errors.New("not a cpu task")
-	}
+func (a *Agent) runCPUTask(_ context.Context, _ contracts.Task) (json.RawMessage, error) {
+	return nil, errors.New("not a cpu task")
 }
 
 func RunCPUExec(taskPath, resultPath string, paths Paths) error {

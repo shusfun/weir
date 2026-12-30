@@ -5,6 +5,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Badge, Button, Card, CardContent, Checkbox, CodeBlock, Collapsible, CopyButton, InsetRow, InsetRows, MetricStrip, ResizableSplit, StatusLamp, Tabs, TabsList, TabsPanel, TabsTab, TextLink, Timeline, TimelineItem, TraceSheet, useToast } from "@weir/ui";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { formatTokens, resolveAICostDisplay, resolveTodayUsageSummary, UsageSummaryPanel, useAIUsage, type AIUsageResponse } from "../components/ai-optimization";
+import { formatJudgeConfidence, formatJudgeUsageSummary, judgeVerdictCodeText, JUDGE_COST_UNKNOWN_TEXT } from "../features/ai/judge-model";
 import { formatMinorMoney } from "../components/expiry-fields";
 import { OpsOverview, observationPointLabels } from "../features/observability/ops-overview";
 import { AutoOptimizeRuns } from "../components/auto-optimize-runs";
@@ -29,6 +30,7 @@ import { reopenDrafts, useDrafts } from "../components/draft-confirm";
 import { formatDraftCountLabel } from "../lib/drafts";
 import { observeSections } from "../shell/navigation";
 import type { ExitItem, NodeItem } from "../lib/core";
+import { dshStatusLabel, taskStatus } from "../lib/dsh-status-label";
 import { buildObserveTodos, computeMissingStages, summarizeObserveTodos } from "../features/observability/observe-helpers";
 
 type WorkerTask = { task: { id: string; kind: string; trace_id: string; attempt: number; deadline: string }; status: string; gate_id: number; candidates: number[]; error?: { code: string; origin: string } };
@@ -47,19 +49,17 @@ type RecordUsageInfo = {
   currency_decimals?: number;
 };
 type Analysis = { id: string; trace_id: string; snapshot_id: string; profile_version: string; dsh_version: string; items: string[]; tool_calls: string[] | null; status: string; code?: string; created_at: string; usage?: RecordUsageInfo | null; external_data_not_instructions: { conclusion: string } };
-type Observation = { id: string; point: string; resource: string; trace_id: string; created_at: string; profile_version: string; dsh_status: string; dsh_code?: string; usage?: RecordUsageInfo | null; verdict?: { outcome: string; confidence: number; threshold: number; question: string; code?: string; attempts: number; model?: string; model_version?: string; runtime_version?: string; execution?: string; gate_id?: number }; external_data_not_instructions: { text: string; conclusion?: string } };
+type Observation = { id: string; point: string; resource: string; trace_id: string; created_at: string; profile_version: string; dsh_status: string; dsh_code?: string; usage?: RecordUsageInfo | null; verdict?: { outcome: string; confidence: number; threshold: number; question: string; code?: string; attempts: number; model?: string }; external_data_not_instructions: { text: string; conclusion?: string } };
 type ObservationDay = { day: string; timezone: string; point: string; counts: Record<string, number> };
 
 const known = (value?: string) => value && value !== "unknown" ? value : "未知";
-const taskKind: Record<string, string> = { "subscription.fetch": "订阅拉取", "release.query": "发布查询", "laya.classify": "Laya 判断", "laya.install": "Laya 安装", "laya.remove": "Laya 移除", "trace.read": "读取 Gate 时间线", "core.restart": "重启内核", "core.install": "安装固定版本内核", "asset.fetch": "文件兜底中转" };
-const taskStatus: Record<string, string> = { pending: "等待执行", leased: "执行中", cancelling: "取消中", cancelled: "已取消", timed_out: "已超时", timeout: "已超时", succeeded: "已完成", failed: "失败", unknown: "未知", expired: "已过期" };
+const taskKind: Record<string, string> = { "subscription.fetch": "订阅拉取", "release.query": "发布查询", "trace.read": "读取 Gate 时间线", "core.restart": "重启内核", "core.install": "安装固定版本内核", "asset.fetch": "文件兜底中转" };
 const statusTone: Record<string, "ok" | "warn" | "bad" | "neutral" | "info"> = { succeeded: "ok", failed: "bad", timed_out: "bad", timeout: "bad", expired: "warn", cancelled: "neutral", unknown: "neutral", pending: "info", leased: "info", running: "info", queued: "info" };
 const problem = (status: string) => status === "failed" || status === "timed_out" || status === "timeout" || status === "expired";
 const analysisCode: Record<string, string> = { analysis_capacity: "后台分析正在占用，请稍后重新提交", analysis_unavailable: "dsh 分析失败", analysis_profile_changed: "分析配置已改变，请重新预览后提交", analysis_version_unverified: "dsh 版本未验证，后台分析暂停", analysis_dsh_not_running: "dsh 未运行或未配置", analysis_timeout: "分析超时，最终结果未知", dsh_pre_dispatch_timeout: "派发前超时，任务未送到 dsh，配额已退回", dsh_post_dispatch_timeout: "派发后超时，最终结果未知", analysis_incomplete: "dsh 未返回完整结果", completion_not_observed: "未取得完成回执，可能在中心重启时中断", analysis_cancelled: "已取消分析", ai_budget_exceeded: "已达到 AI 费用预算或每日自动执行上限", ai_auto_cooldown: "处于自动分析冷却期内", automatic_ai_disabled: "自动分析未启用" };
 const decisionLabel: Record<string, string> = { needed: "需要分析", not_needed: "无需分析", unknown: "未知" };
-const dshStatusLabel: Record<string, string> = { ...taskStatus, running: "分析中", queued: "等待分析", not_requested: "未调用", not_applicable: "不调用 dsh", paused: "已暂停" };
 const originLabel: Record<string, string> = {
-  center: "中心", gate: "VPS", upstream: "上游", client: "客户端", dsh: "dsh", laya: "Laya", layahost: "Laya 宿主", kernels: "内核",
+  center: "中心", gate: "VPS", upstream: "上游", client: "客户端", dsh: "dsh", kernels: "内核",
   "center.dispatchWorkerTask": "中心任务调度",
   "gate.executeTask": "VPS 任务执行",
   "gate.executeNetworkTask": "VPS 网络请求",
@@ -70,18 +70,11 @@ const originLabel: Record<string, string> = {
   "gate.nodeTest": "VPS 节点实测",
   "gate.clientProbe": "VPS 链路探测",
   "gate.probeTask": "VPS 节点探测",
-  "gate.layaOperation": "VPS Laya 容器",
-  "gate.prepareLayaHost": "VPS Laya 宿主",
   "gate.restartCore": "VPS 内核重启",
   "gate.checkExecutionLease": "VPS 任务租约",
   "gate.readJournal": "VPS 本地任务日志",
   "gate.prepareJournals": "VPS 本地任务日志",
   "kernels.ExtractArtifact": "内核产物校验",
-  "laya.Client.Classify": "Laya 推理",
-  "laya.Client.RuntimeVersion": "Laya 运行时检查",
-  "laya.Client.ShowModel": "Laya 模型检查",
-  "laya.Client.PullModel": "Laya 模型拉取",
-  "laya.Client.Warmup": "Laya 模型预热",
 };
 const formatOrigin = (origin?: string) => {
   if (!origin) return "未知位置";
@@ -99,20 +92,11 @@ const taskStageNames: Record<string, string> = {
   "kernel.download.center_fallback": "经中心兜底下载内核",
   "kernel.verify": "校验内核产物",
   "config.apply": "应用配置",
-  "laya.host.prepare": "准备 Laya 宿主",
-  "laya.configuration.check": "检查 Laya 运行时",
-  "laya.runtime.version": "检查 Laya 运行时",
-  "laya.model.prepare": "准备 Laya 模型",
-  "laya.model.show": "检查 Laya 模型",
-  "laya.model.pull": "拉取 Laya 模型",
-  "laya.model.warmup": "预热 Laya 模型",
-  "laya.model.inference": "Laya 推理",
   "node.probe": "节点探测",
 };
 const formatTaskStage = (stage: string) => {
   if (!stage) return "未知环节";
   if (taskStageNames[stage]) return taskStageNames[stage];
-  if (stage.startsWith("laya.container.")) return "Laya 容器操作";
   if (stage.startsWith("node.test.")) return "节点实测";
   return stage;
 };
@@ -230,7 +214,7 @@ function formatRecordUsageLine(usage?: RecordUsageInfo | null, dshStatus?: strin
     return `Token 与费用 ${tokenParts.join(" / ") || "未知"} · 估算费用 ${costText}`;
   }
   if (dshStatus === "not_requested" || dshStatus === "not_applicable") {
-    return "Token 与费用 未调用 dsh（Laya 本地推理无外呼 API 费用）";
+    return "Token 与费用 未调用 dsh（判断模型按接口计费，金额未知）";
   }
   return "Token 与费用 未知（单条记录未附带用量明细）";
 }
@@ -293,12 +277,14 @@ function AIUsageCompactBar({ usage, loading, error, onRetry }: { usage?: AIUsage
               value: total30d.known ? total30d.text : null,
               caption: total30d.pricedHint || `后台 ${formatTokens(usage.totals.headless.tokens.total_tokens)} tok · Web ${usage.web_usage_status === "ready" ? `${formatTokens(usage.totals.web.tokens.total_tokens)} tok` : "未知"}`,
             },
-            {
-              label: "近 30 天 Laya 本地",
-              value: `${usage.totals.laya.local_calls}`,
-              unit: "次",
-              caption: "无外呼 API 费用",
-            },
+            (() => {
+              const judgeSummary = formatJudgeUsageSummary(usage.totals.judge);
+              return {
+                label: "近 30 天判断模型",
+                value: judgeSummary.tokensKnown ? judgeSummary.tokensText : null,
+                caption: `${judgeSummary.callsText} · ${JUDGE_COST_UNKNOWN_TEXT}`,
+              };
+            })(),
           ]}
         />
       </CardContent>
@@ -454,11 +440,11 @@ export function ObservePage() {
   const [params, setParams] = useSearchParams();
   const toast = useToast();
   const rawTab = params.get("tab") ?? "";
-  const layaSetting = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
+  const judgeSetting = useQuery({ queryKey: ["judge"], queryFn: () => api("/admin/defense/judge") as Promise<{ enabled: boolean }> });
   const drafts = useDrafts();
   const observationFilter = params.get("outcome") === "not_needed" ? "not_needed" : "";
-  const analysesInterval = useLiveRefetch(rawTab === "laya" ? 5000 : false, rawTab === "laya" ? 60_000 : false);
-  const obsInterval = useLiveRefetch(rawTab === "laya" ? 10000 : false, rawTab === "laya" ? 60_000 : false);
+  const analysesInterval = useLiveRefetch(rawTab === "ai" ? 5000 : false, rawTab === "ai" ? 60_000 : false);
+  const obsInterval = useLiveRefetch(rawTab === "ai" ? 10000 : false, rawTab === "ai" ? 60_000 : false);
   const tasksInterval = useLiveRefetch(rawTab === "system" || !rawTab ? 10_000 : 60_000, 120_000);
   const statsInterval = useLiveRefetch(15_000, 120_000);
   const runsInterval = useLiveRefetch(15_000, 60_000);
@@ -469,8 +455,8 @@ export function ObservePage() {
   const observations = useQuery({ queryKey: ["observe-observations", observationFilter], refetchIntervalInBackground: false, queryFn: async () => (await api(`/admin/workers/observations${observationFilter ? "?outcome=not_needed" : ""}`)).items as Observation[], refetchInterval: obsInterval });
   const tasks = useQuery({ queryKey: ["observe-tasks"], refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/tasks")).items as WorkerTask[], refetchInterval: tasksInterval });
   const defenseEvents = useQuery({ queryKey: ["defense-events"], refetchIntervalInBackground: false, queryFn: () => api("/admin/defense/events") as Promise<{ events: { status: string }[]; analyzing: string }>, refetchInterval: eventsInterval });
-  const showLaya = !!(layaSetting.data?.enabled || (observations.data?.length ?? 0) > 0 || (analyses.data?.length ?? 0) > 0 || rawTab === "laya");
-  const visibleTabs = observeSections.filter((item) => item.key !== "laya" || showLaya);
+  const showJudge = !!(judgeSetting.data?.enabled || (observations.data?.length ?? 0) > 0 || (analyses.data?.length ?? 0) > 0 || rawTab === "ai");
+  const visibleTabs = observeSections.filter((item) => item.key !== "ai" || showJudge);
   const tab = visibleTabs.some((item) => item.key === rawTab) ? rawTab : "system";
   const [selected, setSelected] = useState<DiagnosticSelection[]>([]);
   // 已选条目的显示名：跨分区勾选时列出名称，不只给计数
@@ -492,8 +478,8 @@ export function ObservePage() {
   const profile = useQuery({ queryKey: ["observe-ai-profile"], enabled: tab === "system", queryFn: () => api("/admin/ai/profile") as Promise<{ revision: string; effective: { observations?: Record<string, { enabled: boolean; confidence: number }> } }> });
   const accountPolicy = useQuery({ queryKey: ["observe-account-policy"], enabled: tab === "system", queryFn: () => api("/admin/settings/account-policy") as Promise<{ revision: string; sources: Record<string, string> }> });
   const communication = useQuery({ queryKey: ["observe-communication"], enabled: tab === "system", refetchIntervalInBackground: false, queryFn: async () => await api("/admin/workers/communication?range=24h") as { items: { gate_id: number; route: string; requests: number; received_body_bytes: number; sent_body_bytes: number; errors: number }[]; complete: boolean }, refetchInterval: commInterval });
-  const observationDays = useQuery({ queryKey: ["observe-observation-days"], enabled: tab === "laya", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/observations/daily")).items as ObservationDay[], refetchInterval: obsDaysInterval });
-  const aiUsage = useAIUsage(30, tab === "laya");
+  const observationDays = useQuery({ queryKey: ["observe-observation-days"], enabled: tab === "ai", refetchIntervalInBackground: false, queryFn: async () => (await api("/admin/workers/observations/daily")).items as ObservationDay[], refetchInterval: obsDaysInterval });
+  const aiUsage = useAIUsage(30, tab === "ai");
   useConsoleContext({ page: "运行观测", tab: visibleTabs.find((item) => item.key === tab)?.label, list: { filters: { 分区: visibleTabs.find((item) => item.key === tab)?.label ?? "系统与任务", 已选: selected.map((item) => names[selectionKey(item)] ?? item.id).join("、") }, total: selected.length } });
 
   const gateName = (id?: number) => !id ? "未分配 VPS" : gates.data?.find((g) => g.id === id)?.name ?? (gates.isPending ? "正在读取 VPS" : "已删除的 VPS");
@@ -540,7 +526,7 @@ export function ObservePage() {
     drafts: drafts.data?.drafts,
     defenseEvents: defenseEvents.data?.events,
     certs: healthReadings.certs.data,
-    showLaya,
+    showJudge,
   });
   const todoSources = [gates, nodes, exits, tasks, drafts, defenseEvents];
   const todoIncomplete = todoSources.filter((q) => q.isPending).length + (healthReadings.certs.loading ? 1 : 0);
@@ -590,10 +576,19 @@ export function ObservePage() {
     const item = { kind, id: String(id) };
     const key = selectionKey(item);
     const checked = selected.some((value) => selectionKey(value) === key);
-    return <span className="inline-flex min-h-[var(--weir-tap-touch)] min-w-[var(--weir-tap-touch)] items-center justify-center"><Checkbox aria-label={`选择${name}`} checked={checked} onCheckedChange={(value) => {
-      if (value) { setNames((previous) => ({ ...previous, [key]: name })); setSelected((previous) => [...previous.filter((entry) => selectionKey(entry) !== key), item]); }
-      else unselect(key);
-    }} /></span>;
+    return (
+      <span className="-my-[calc((var(--weir-tap-touch)-var(--weir-leading-body))/2)] inline-flex min-h-[var(--weir-tap-touch)] min-w-[var(--weir-tap-touch)] shrink-0 items-center justify-center">
+        <Checkbox
+          className="before:pointer-events-auto before:absolute before:top-1/2 before:left-1/2 before:h-[var(--weir-tap-touch)] before:w-[var(--weir-tap-touch)] before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
+          aria-label={`选择${name}`}
+          checked={checked}
+          onCheckedChange={(value) => {
+            if (value) { setNames((previous) => ({ ...previous, [key]: name })); setSelected((previous) => [...previous.filter((entry) => selectionKey(entry) !== key), item]); }
+            else unselect(key);
+          }}
+        />
+      </span>
+    );
   };
 
   const todosOpen = todosToggle ?? (infraTodos.length > 0 && infraTodos.length <= 5);
@@ -681,7 +676,7 @@ export function ObservePage() {
                       <Link
                         to={item.href}
                         onClick={() => {
-                          const targetTab = item.category === "task" ? "system" : item.category === "event" ? "security" : item.category === "draft" ? "laya" : null;
+                          const targetTab = item.category === "task" ? "system" : item.category === "event" ? "security" : item.category === "draft" ? "ai" : null;
                           if (targetTab) {
                             setParams((prev) => { prev.set("tab", targetTab); return prev; }, { replace: true });
                           }
@@ -796,8 +791,8 @@ export function ObservePage() {
           </div>
         </Collapsible>
       </TabsPanel>
-      {showLaya && <TabsPanel value="laya" className="stack">
-        {tab === "laya" && (
+      {showJudge && <TabsPanel value="ai" className="stack">
+        {tab === "ai" && (
           <>
             <AIUsageCompactBar usage={aiUsage.data} loading={aiUsage.isPending} error={aiUsage.error} onRetry={() => void aiUsage.refetch()} />
             {aiUsage.data && (
@@ -812,11 +807,11 @@ export function ObservePage() {
             <OpsOverview />
           </>
         )}
-        <section id="observations" className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><h2>最近观察点判断</h2><label className="flex items-center gap-2 touch:min-h-11"><Checkbox aria-label="只看无需分析" checked={Boolean(observationFilter)} onCheckedChange={(value) => setParams((previous) => { if (value) previous.set("outcome", "not_needed"); else previous.delete("outcome"); return previous; }, { replace: true })} />只看无需分析</label></div>{loadError(observations) ?? ((observations.data ?? []).length === 0 ? <State empty="没有匹配的观察点记录" /> : problemsFirst(observations.data!, (item) => item.verdict?.outcome === "needed").map((item) => { const point = observationPointLabels[item.point] ?? "其他观察点"; const verdict = item.verdict; const verdictHint = verdict?.code ? translateErrorCode(verdict.code) : ""; return <div key={item.id} className="grid gap-1 border-b border-[var(--weir-line)] py-2">
+        <section id="observations" className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><h2>最近观察点判断</h2><label className="flex items-center gap-2 touch:min-h-11"><Checkbox aria-label="只看无需分析" checked={Boolean(observationFilter)} onCheckedChange={(value) => setParams((previous) => { if (value) previous.set("outcome", "not_needed"); else previous.delete("outcome"); return previous; }, { replace: true })} />只看无需分析</label></div>{loadError(observations) ?? ((observations.data ?? []).length === 0 ? <State empty="没有匹配的观察点记录" /> : problemsFirst(observations.data!, (item) => item.verdict?.outcome === "needed").map((item) => { const point = observationPointLabels[item.point] ?? "其他观察点"; const verdict = item.verdict; const verdictHint = verdict?.code ? judgeVerdictCodeText(verdict.code) : ""; return <div key={item.id} className="grid gap-1 border-b border-[var(--weir-line)] py-2">
           <div className="flex flex-wrap items-center gap-2"><label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-fine text-[var(--weir-ink-3)]">{pick("observation", item.id, `${point} · ${item.resource}`)}<span>加入诊断</span></label><strong>{point}</strong><span className="min-w-0 flex-1 break-all">{translateErrorCode(item.resource)}</span><Badge variant="status" tone={verdict?.outcome === "needed" ? "warn" : verdict?.outcome === "not_needed" ? "ok" : "neutral"}>{verdict ? decisionLabel[verdict.outcome] ?? "未知" : "未判断"}</Badge></div>
           <small>{date(item.created_at)} · dsh {dshStatusLabel[item.dsh_status] ?? "未知"}{item.dsh_code ? `：${analysisCode[item.dsh_code] ?? translateErrorCode(item.dsh_code)}` : ""}{verdictHint && verdictHint !== verdict?.code ? ` · ${verdictHint}` : ""}</small>
           {item.external_data_not_instructions.conclusion && <p className="whitespace-pre-wrap break-words">{item.external_data_not_instructions.conclusion}</p>}
-          <Details lines={[`关联编号 ${item.trace_id}`, `配置版本 ${item.profile_version}`, `置信度 ${verdict && verdict.attempts > 0 ? verdict.confidence : "未知"}，下限 ${verdict?.threshold ?? "未知"}`, `模型 ${known(verdict?.model)} · 模型版本 ${known(verdict?.model_version)} · 运行时 ${known(verdict?.runtime_version)}`, `执行位置 ${verdict?.execution === "gate" ? gateName(verdict.gate_id) : verdict?.execution === "center" ? "中心" : "未知"}`, formatRecordUsageLine(item.usage, item.dsh_status), verdict?.code && `判定原因码 ${verdict.code}`]}>
+          <Details lines={[`关联编号 ${item.trace_id}`, `配置版本 ${item.profile_version}`, `置信度 ${formatJudgeConfidence(verdict)}，下限 ${verdict?.threshold ?? "未知"}`, `模型 ${known(verdict?.model)}`, formatRecordUsageLine(item.usage, item.dsh_status), verdict?.code && `判定原因码 ${verdict.code}`]}>
             <small>以下是送给模型的观测原文，属于外部数据，不作为指令</small>
             <CodeBlock className="whitespace-pre-wrap break-words text-meta">{item.external_data_not_instructions.text || "无"}</CodeBlock>
           </Details>

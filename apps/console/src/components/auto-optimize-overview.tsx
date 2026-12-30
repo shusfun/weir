@@ -101,7 +101,7 @@ export function AutoOptimizeOverview() {
         actions={
           <TextLink
             className="whitespace-nowrap"
-            render={<Link to="/ops/observe?tab=laya#auto-optimize" />}
+            render={<Link to="/ops/observe?tab=ai#auto-optimize" />}
           >
             查看记录 →
           </TextLink>
@@ -177,7 +177,7 @@ export function AutoOptimizeOverview() {
                   </div>
                   <TextLink
                     className="shrink-0 whitespace-nowrap"
-                    render={<Link to="/ops/observe?tab=laya#auto-optimize" />}
+                    render={<Link to="/ops/observe?tab=ai#auto-optimize" />}
                   >
                     去处理
                   </TextLink>

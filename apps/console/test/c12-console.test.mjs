@@ -135,7 +135,7 @@ test("C12-P1-1: GatesPage 不在 MetricStrip 上方重复渲染 DraftsUnreadable
   const client = makeClient((c) => {
     c.setQueryData(["gates"], [{ id: 1, name: "g1", online: true, enabled: true }]);
     c.setQueryData(["nodes"], []);
-    c.setQueryData(["laya"], { enabled: false });
+    c.setQueryData(["judge"], { enabled: false });
     c.setQueryData(["ai-drafts"], { drafts: [], unreadableCount: 2 });
   });
   const mounted = mountDom(wrap(client, h(GatesPage), { initialEntries: ["/gates"] }));
@@ -237,7 +237,7 @@ test("C12-P1-4: OpsOverview 在 ops-records / ai-drafts / observe-observations �
     setQueryError(client, ["observe-observations", ""], new ApiError("你没有执行此操作的权限。", "forbidden", 403));
   });
   assert.match(obsHtml, /data-kind="forbidden"/);
-  assert.match(obsHtml, /无权查看 Laya 判断/);
+  assert.match(obsHtml, /无权查看模型判断/);
   assert.doesNotMatch(obsHtml, /重新加载/);
 });
 
@@ -318,9 +318,10 @@ test("C12-P1-6: DshWindow useFabDodge 避让包裹复选框的 label，不误避
     blockerEl = lbl;
     flushRaf();
     assert.equal(fab.dataset.dodged, "true", "包裹复选框的 label 应触发 FAB 上移避让");
-    assert.match(fab.style.translate, /^0 -\d+px$/);
+    assert.match(fab.style.translate, /^0px -\d+px$/);
 
-    // 负向：普通非交互 span 不触发避让
+    // 负向：普通非交互 span 不触发避让（避让按 DOM 扫描，先把 label 移出 FAB 区域，只留 span 重叠）
+    lbl.getBoundingClientRect = () => ({ left: 0, right: 60, top: 0, bottom: 45, width: 60, height: 45 });
     blockerEl = plain;
     dom.window.dispatchEvent(new dom.window.Event("resize"));
     flushRaf();
@@ -427,7 +428,7 @@ test("C12-P2-13: ObservePage 副标题与 globalAttention.detail 同源，观察
     return null;
   }
   const client = makeClient((c) => {
-    c.setQueryData(["laya"], { enabled: true });
+    c.setQueryData(["judge"], { enabled: true });
     c.setQueryData(["ai-drafts"], { drafts: [], unreadableCount: 0 });
     c.setQueryData(["observe-analyses"], []);
     c.setQueryData(["observe-observations", ""], [
@@ -452,7 +453,7 @@ test("C12-P2-13: ObservePage 副标题与 globalAttention.detail 同源，观察
     c.setQueryData(["observe-gates"], []);
   });
   const mounted = mountDom(
-    wrap(client, h("div", null, h(ObservePage), h(AttentionProbe)), { initialEntries: ["/ops/observe?tab=laya"] }),
+    wrap(client, h("div", null, h(ObservePage), h(AttentionProbe)), { initialEntries: ["/ops/observe?tab=ai"] }),
   );
   try {
     const heroSection = mounted.container.querySelector('section[aria-label="运行观测结论"]');

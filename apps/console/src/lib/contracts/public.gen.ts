@@ -27,7 +27,6 @@ export interface components {
         RetentionPolicy: {
             observation_days: number;
             task_days: number;
-            laya_days: number;
             /** @default 7 */
             detail_days: number;
             /** @default 30 */

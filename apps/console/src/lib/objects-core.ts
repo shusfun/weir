@@ -245,13 +245,22 @@ export interface ObjectContextRouteChain {
   rate: number | null;
 }
 
+export type GateBlock =
+  | "deleted"
+  | "revoked"
+  | "unreported"
+  | "offline"
+  | "failed"
+  | "pending"
+  | "restart_window";
+
 export interface ObjectContextState {
   status: string;
   label?: string;
   reason: string;
   next: string[];
   observed_at?: string | null;
-  blocked_by_gate?: boolean;
+  gate_block?: GateBlock;
 }
 
 export interface ObjectContextData {
@@ -302,7 +311,7 @@ export interface ObjectState {
   reason: string;
   observed_at?: string | null;
   next: string[];
-  blocked_by_gate?: boolean;
+  gate_block?: GateBlock;
   warnings?: ObjectWarning[];
 }
 

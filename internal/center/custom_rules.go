@@ -416,7 +416,7 @@ func (s *Server) customPlanned(ctx context.Context, u *ent.User, pol contracts.P
 			if err != nil {
 				return planned{}, err
 			}
-			p.Policy = edgeOutputPolicy(expanded, p.Entries)
+			p.Policy = edgeOutputPolicy(expanded, p.Entries, p.Ranked)
 			p.InheritedGroupMinimums = groupInheritanceMinimums(u, pol)
 			return p, nil
 		}
@@ -426,7 +426,7 @@ func (s *Server) customPlanned(ctx context.Context, u *ent.User, pol contracts.P
 		return planned{}, err
 	}
 	return planned{
-		Policy:                 edgeOutputPolicy(expanded, nil),
+		Policy:                 edgeOutputPolicy(expanded, nil, nil),
 		InheritedGroupMinimums: groupInheritanceMinimums(u, pol),
 	}, nil
 }

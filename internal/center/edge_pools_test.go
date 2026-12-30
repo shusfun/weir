@@ -563,14 +563,14 @@ func TestEdgeDraftAutoAdoptProbedPortAndRollback(t *testing.T) {
 	stubDeployedProbe(t, s, func(_ context.Context, _ nodeprobe.Options) (nodeprobe.Result, error) {
 		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil
 	})
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": opsLaya(t, "suspicious").URL, "model": "observer"})
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": opsJudge(t, "suspicious").URL, "model": "observer"})
 	nRow := s.Store.Ent.Node.GetX(ctx, nid)
 	c443Row := s.Store.Ent.EdgeCandidate.Query().Where(edgecandidate.PoolIDEQ(pid), edgecandidate.CodeEQ(c443["code"].(string))).OnlyX(ctx)
 	seedEdgeDraftProbe(t, s, nRow, c443Row, "failed", 0)
 	_ = nid
 
 	// 第1步把 pid 的 auto_adopt_probed 改回 false，第2步对 pid2 adopt 必因复测失败触发回滚 -> pid.AutoAdoptProbed 应恢复为 true
-	d2, err := s.submitActionDraft(ctx, DraftOriginLayaRemediation, "测试 update_policy 回滚", []DraftStep{
+	d2, err := s.submitActionDraft(ctx, DraftOriginJudgeRemediation, "测试 update_policy 回滚", []DraftStep{
 		{Action: "edge.pool.update_policy", Args: map[string]any{"edge_pool_id": float64(pid), "auto_adopt_probed": false}},
 		{Action: "edge.pool.adopt_candidate", Args: map[string]any{"edge_pool_id": float64(pid2), "node_id": float64(nid2), "addr": "104.16.0.101", "state": "active"}},
 	})

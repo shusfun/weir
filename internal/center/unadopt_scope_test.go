@@ -7,7 +7,7 @@ import (
 
 func TestUnadoptScopeExcludedFromObservation(t *testing.T) {
 	const name = "edge.pool.unadopt_candidate"
-	for _, scope := range []string{"observation", "laya_remediation", "analysis", "auto_optimize"} {
+	for _, scope := range []string{"observation", "judge_remediation", "analysis", "auto_optimize"} {
 		caps := catalog(scope)
 		var names []string
 		for _, c := range caps {

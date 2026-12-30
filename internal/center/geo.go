@@ -50,18 +50,22 @@ func (s *Server) RefreshGeoIP(ctx context.Context, now time.Time) {
 }
 
 type geoRefreshReply struct {
-	Ready      bool   `json:"ready"`
-	Built      string `json:"built,omitempty"`
-	Fetched    string `json:"fetched,omitempty"`
-	Error      string `json:"error"`
-	InProgress bool   `json:"in_progress"`
+	Ready         bool   `json:"ready"`
+	ManifestReady bool   `json:"manifest_ready"`
+	ManifestError string `json:"manifest_error,omitempty"`
+	Built         string `json:"built,omitempty"`
+	Fetched       string `json:"fetched,omitempty"`
+	Error         string `json:"error"`
+	InProgress    bool   `json:"in_progress"`
 }
 
 func formatGeoRefreshReply(st geoip.Status, inProgress bool) geoRefreshReply {
 	reply := geoRefreshReply{
-		Ready:      st.Ready,
-		Error:      st.Error,
-		InProgress: inProgress,
+		Ready:         st.Ready,
+		ManifestReady: st.ManifestReady,
+		ManifestError: st.ManifestError,
+		Error:         st.Error,
+		InProgress:    inProgress,
 	}
 	if !st.Built.IsZero() {
 		reply.Built = st.Built.UTC().Format(time.RFC3339)

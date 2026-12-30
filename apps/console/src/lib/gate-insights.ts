@@ -541,7 +541,7 @@ export function isNetworkFullyOptimized(
   return qdisc.status === "ok" && tcpBuf.status === "ok" && tcpmss.status === "ok";
 }
 
-const SCOUT_HIDDEN_TABS = new Set(["nodes", "routes", "kernels", "certs", "laya"]);
+const SCOUT_HIDDEN_TABS = new Set(["nodes", "routes", "kernels", "certs"]);
 
 /** 解析 VPS 详情 Tab 参数：旧的 peak 映射到 traffic 并展开「白天 vs 晚高峰」折叠区。 */
 export function resolveGateDetailTab(

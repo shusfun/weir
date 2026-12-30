@@ -57,15 +57,15 @@ type gateEligibilityFacts struct {
 }
 
 // 资格判定分三档：
-//   - Excluded=true（第 1 档，硬事实剔除）：离线、未启用/已撤销、标了超额按量计费且本计费周期实际已用量 >= 额度（额度 > 0）。
-//   - !Excluded && len(Warnings)>0（第 2 档，保留进池但排在正常 VPS 后面并提醒）：中心同机、配额预警（预测会超，或已超但未标超额按量计费）、
-//     限速（带宽低/晚高峰跌幅）、CPU steal 严重偏高、到 AI 落地延迟偏高。
+//   - Excluded=true（第 1 档，手动硬剔除）：未启用/已撤销。
+//   - !Excluded && len(Warnings)>0（第 2 档，保留进池并降权提示）：离线、超额按量计费已达额度、
+//     中心同机、配额预警（预测会超，或已超但未标超额按量计费）、限速、CPU steal 严重偏高、AI 落地延迟偏高。
 //   - !Excluded && len(Warnings)==0（第 3 档，正常）。
 type gateEligibilityResult struct {
-	Excluded bool     // 第 1 档硬剔除：不进自动选择与 AI 主备池
+	Excluded bool     // 第 1 档硬剔除：仅手动未启用/已撤销
 	Unknown  bool     // len(Facts.Missing) > 0
-	Reasons  []string // 第 1 档中文剔除原因，顺序固定：离线、未启用、超额按量计费已达额度
-	Warnings []string // 第 2 档中文提醒原因，顺序固定：中心同机、配额、限速、CPU steal、AI 入口延迟
+	Reasons  []string // 第 1 档中文剔除原因：未启用
+	Warnings []string // 第 2 档中文提醒原因：离线、超额按量已达额度、中心同机、配额、限速、CPU steal、AI 入口延迟
 	Facts    gateEligibilityFacts
 }
 
@@ -92,6 +92,15 @@ func gateQuotaExceededUnbilled(facts gateEligibilityFacts) bool {
 	return facts.QuotaBytes > 0 && facts.UsedBytes != nil && *facts.UsedBytes >= facts.QuotaBytes && !facts.OverageBilling
 }
 
+func gateQuotaExhaustedMsg(facts gateEligibilityFacts) string {
+	if facts.UsedBytes == nil || facts.QuotaBytes == 0 {
+		return "已标超额按量计费且本周期已用量达额度"
+	}
+	return fmt.Sprintf("已标超额按量计费且本周期已用量达额度（%s / %s）",
+		subgroup.FormatBytes(int64(min(*facts.UsedBytes, 1<<63-1))),
+		subgroup.FormatBytes(int64(min(facts.QuotaBytes, 1<<63-1))))
+}
+
 func gateQuotaExceededUnbilledMsg(facts gateEligibilityFacts) string {
 	return fmt.Sprintf("本周期已用量达额度（%s / %s，未标超额按量计费）",
 		subgroup.FormatBytes(int64(min(*facts.UsedBytes, 1<<63-1))),
@@ -110,7 +119,7 @@ func quotaWarningReason(f gateTrafficForecast) string {
 }
 
 // gateQuotaAdvice 是配额提醒（已超但未标超额按量计费 vs 预计会超）的单一真源，避免推荐与资格判定各写一套口径或混用文案。
-// 已标超额按量计费且已达额度（QuotaExhausted）已进入硬剔除结论，不再输出互相矛盾的预警文案。
+// 已标超额按量计费且已达额度（QuotaExhausted）已进入 Warnings 降权（不硬剔除），不再输出配额预警以免重复。
 func gateQuotaAdvice(name string, facts gateEligibilityFacts) (badges []string, sev, title, reason string) {
 	if facts.QuotaExhausted {
 		return nil, "", "", ""
@@ -206,10 +215,7 @@ func evaluateGateEligibility(in gateEligibilityInput) gateEligibilityResult {
 	}
 
 	var reasons []string
-	// 第 1 档中文剔除原因顺序固定：离线、未启用、超额按量计费已达额度。
-	if !facts.Online {
-		reasons = append(reasons, "离线")
-	}
+	// 仅手动未启用/已撤销硬剔除；离线与超额按量已达额度保留进池并降权提示。
 	if !active {
 		if in.Gate != nil && in.Gate.Status == gate.StatusRevoked {
 			reasons = append(reasons, "未启用（已撤销）")
@@ -217,14 +223,14 @@ func evaluateGateEligibility(in gateEligibilityInput) gateEligibilityResult {
 			reasons = append(reasons, "未启用")
 		}
 	}
-	if facts.QuotaExhausted {
-		reasons = append(reasons, fmt.Sprintf("已标超额按量计费且本周期已用量达额度（%s / %s）",
-			subgroup.FormatBytes(int64(min(*facts.UsedBytes, 1<<63-1))),
-			subgroup.FormatBytes(int64(min(facts.QuotaBytes, 1<<63-1)))))
-	}
 
 	var warnings []string
-	// 第 2 档中文提醒原因顺序固定：中心同机、配额、限速、CPU steal、AI 入口延迟。
+	if !facts.Online {
+		warnings = append(warnings, "离线")
+	}
+	if facts.QuotaExhausted {
+		warnings = append(warnings, gateQuotaExhaustedMsg(facts))
+	}
 	if facts.Colocated {
 		warnings = append(warnings, "中心同机")
 	}
@@ -261,13 +267,14 @@ func applyAIExitLatency(results map[int]gateEligibilityResult, exitID int) {
 	var best float64
 	hasBest := false
 	for id, r := range results {
-		if !r.Excluded {
+		available := !r.Excluded && isNodeHealthAvailable(applyGateEligibilityHealth(r, nodeHealth{Status: "ok"}))
+		if available {
 			includedCount++
 		}
 		if rtt, ok := exitRTTMS(r.Facts.Bench, exitID); ok {
 			v := rtt
 			r.Facts.ExitRTTMS = &v
-			if !r.Excluded && (!hasBest || v < best) {
+			if available && (!hasBest || v < best) {
 				best = v
 				hasBest = true
 			}
@@ -283,7 +290,8 @@ func applyAIExitLatency(results map[int]gateEligibilityResult, exitID int) {
 	}
 	threshold := max(250.0, 2*best)
 	for id, r := range results {
-		if r.Excluded || r.Facts.ExitRTTMS == nil {
+		available := !r.Excluded && isNodeHealthAvailable(applyGateEligibilityHealth(r, nodeHealth{Status: "ok"}))
+		if !available || r.Facts.ExitRTTMS == nil {
 			continue
 		}
 		if *r.Facts.ExitRTTMS > threshold {

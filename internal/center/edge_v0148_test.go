@@ -449,11 +449,11 @@ func TestEdgeV0148LegacyDraftShadowMinUsersRejected(t *testing.T) {
 	s, _, _, n, pool, _ := setupEdgeGateNodeFixture(t, "edge")
 	ctx := t.Context()
 
-	cap, ok := findCap("laya_remediation", "edge.pool.update_policy")
+	cap, ok := findCap("judge_remediation", "edge.pool.update_policy")
 	if !ok {
 		t.Fatal("missing edge.pool.update_policy capability")
 	}
-	err := s.checkArgs(ctx, newPlanCtx("laya_remediation"), cap.Params, map[string]any{
+	err := s.checkArgs(ctx, newPlanCtx("judge_remediation"), cap.Params, map[string]any{
 		"node_id":          n.ID,
 		"edge_pool_id":     pool.ID,
 		"shadow_min_users": 2,
@@ -465,12 +465,12 @@ func TestEdgeV0148LegacyDraftShadowMinUsersRejected(t *testing.T) {
 
 	m := &mcpServer{webToken: randomToken(32)}
 	h := s.mcpHandler(m)
-	layaTok := randomHex(32)
+	judgeTok := randomHex(32)
 	grant := securityRunGrant{RunID: randomHex(16), TraceID: randomHex(16), Until: time.Now().Add(time.Minute), Observation: true, Point: "edge.bucket"}
-	if err := s.Store.KV.Set(ctx, "security-run:"+digest(layaTok), mustString(grant), time.Minute); err != nil {
+	if err := s.Store.KV.Set(ctx, "security-run:"+digest(judgeTok), mustString(grant), time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	outText, failed := toolText(t, h, layaTok, "draft_edge_change", map[string]any{
+	outText, failed := toolText(t, h, judgeTok, "draft_edge_change", map[string]any{
 		"explain":          "测试旧字段拦截",
 		"action":           "edge.pool.update_policy",
 		"node_id":          n.ID,
@@ -855,8 +855,8 @@ func TestEdgeV0148NonEdgeSelfSignedPinPreservedAndStaleCDNHostIgnored(t *testing
 		}
 		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "not_applicable"}, UDP: nodeprobe.Check{Status: "passed", LatencyMS: 11}}, nil
 	})
-	if _, err := s.runDeployedNodeTestNow(ctx, hy2.ID, 1, JobRun{}); err != nil {
-		t.Fatalf("runDeployedNodeTestNow hy2: %v", err)
+	if _, err := s.runDeployedNodeTest(ctx, hy2.ID, 1, JobRun{}); err != nil {
+		t.Fatalf("runDeployedNodeTest hy2: %v", err)
 	}
 	if probedFingerprint != wantPin {
 		t.Fatalf("node_probe self-signed hy2 fingerprint = %v, want %q", probedFingerprint, wantPin)
@@ -1296,21 +1296,21 @@ func TestEdgeV0148ExpiredEdgeScorePurgedOnMaterializeAndFilteredInModelViews(t *
 		t.Fatalf("recordPathProbe observation filtering mismatch: %s", obsStr)
 	}
 
-	// 4. 升级前 v0.1.47 持久化积压观察队列记录必须在 processObservation 与诊断导出中就地清洗，防止旧 distinct_users/子桶/过期桶漏给 Laya。
+	// 4. 升级前 v0.1.47 持久化积压观察队列记录必须在 processObservation 与诊断导出中就地清洗，防止旧 distinct_users/子桶/过期桶漏给判断模型。
 	if _, err := db.Resource.Delete().Where(resource.KindIn(observationPendingKind, observationKind)).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var capturedLayaBodies []string
-	refLaya := opsLaya(t, "normal")
-	capturingLaya := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var capturedJudgeBodies []string
+	refJudge := opsJudge(t, "normal")
+	capturingJudge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, _ := io.ReadAll(r.Body)
 		if r.Method == http.MethodPost && len(bodyBytes) > 0 {
-			capturedLayaBodies = append(capturedLayaBodies, string(bodyBytes))
+			capturedJudgeBodies = append(capturedJudgeBodies, string(bodyBytes))
 		}
 		r.Body = io.NopCloser(strings.NewReader(string(bodyBytes)))
-		r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(refLaya.URL, "http://")
+		r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(refJudge.URL, "http://")
 		r.RequestURI = ""
-		resp, reqErr := refLaya.Client().Do(r)
+		resp, reqErr := refJudge.Client().Do(r)
 		if reqErr != nil {
 			http.Error(w, reqErr.Error(), 502)
 			return
@@ -1319,8 +1319,8 @@ func TestEdgeV0148ExpiredEdgeScorePurgedOnMaterializeAndFilteredInModelViews(t *
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
 	}))
-	defer capturingLaya.Close()
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": capturingLaya.URL, "model": "observer"})
+	defer capturingJudge.Close()
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": capturingJudge.URL, "model": "observer"})
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -1347,17 +1347,17 @@ func TestEdgeV0148ExpiredEdgeScorePurgedOnMaterializeAndFilteredInModelViews(t *
 	if err := s.processObservation(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(capturedLayaBodies) == 0 {
-		t.Fatalf("expected Laya to receive processed legacy observation")
+	if len(capturedJudgeBodies) == 0 {
+		t.Fatalf("expected judge to receive processed legacy observation")
 	}
-	layaText := capturedLayaBodies[len(capturedLayaBodies)-1]
+	judgeText := capturedJudgeBodies[len(capturedJudgeBodies)-1]
 	diagEntry, err := s.diagnosticEntry(ctx, diagnostic.Selection{Kind: "observation", ID: legacyObsID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	finalObs := readObservation(t, s, legacyObsID)
 	for label, checked := range map[string]string{
-		"laya_request":      layaText,
+		"judge_request":     judgeText,
 		"final_observation": finalObs.ExternalData.Text,
 		"diagnostic_entry":  diagEntry.ExternalData["diagnostic_text"],
 	} {

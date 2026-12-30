@@ -211,16 +211,6 @@ func validateTaskRequest(value any) error {
 	case *TraceReadTask:
 		trace, err := hex.DecodeString(req.TraceID)
 		valid = err == nil && len(trace) == 16 && req.TraceID != strings.Repeat("0", 32) && req.After >= 0 && req.Limit >= 1 && req.Limit <= 200
-	case *LayaInstallTask:
-		var manifest struct {
-			ImageDigest string `json:"image_digest"`
-		}
-		valid = req.DeploymentVersion != "" && len(req.DeploymentVersion) <= 100 && DecodeStrict(req.Manifest, &manifest, 4096) == nil && strings.HasPrefix(manifest.ImageDigest, "sha256:") && taskDigest(strings.TrimPrefix(manifest.ImageDigest, "sha256:"))
-	case *LayaClassifyTask:
-		valid = req.Model != "" && len(req.Model) <= 200 && len(req.ExpectedRuntimeVersion) <= 100 && len(req.State) > 0 && !bytes.Equal(bytes.TrimSpace(req.State), []byte("null")) && len(req.Questions) > 0 && len(req.Questions) <= 16
-		for name, q := range req.Questions {
-			valid = valid && taskIdentifier.MatchString(name) && (q.Type == "choice" || q.Type == "score" || q.Type == "noul") && len(q.Instructions) <= 32<<10 && len(q.Criteria) <= 32<<10
-		}
 	default:
 		valid = false
 	}

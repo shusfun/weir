@@ -230,7 +230,6 @@ class ExportTests(GitFixture):
                 self.assertNotIn("devperson", msg)
         good_paths = [
             "/home/" + "runner/work/weir",
-            "/home/" + "ollaya/.ollaya/models",
             "/home/" + "user/app",
             "C:\\" + "Users\\example\\file",
             "C:/" + "Users/runner/file",

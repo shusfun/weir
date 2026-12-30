@@ -102,8 +102,23 @@ function ConfirmProvider({ children }: { children: ReactNode }) {
                 </Field>
               )}
               <DialogFooter>
-                <Button type="button" variant="ghost" className={danger ? "max-sm:w-full" : undefined} onClick={() => finish(false)}>{o.cancelText ?? "取消"}</Button>
-                <Button type="submit" variant={danger ? "destructive" : "default"} className={danger ? "max-sm:w-full" : undefined} autoFocus={request.kind === "confirm"}>{o.confirmText ?? (danger ? "删除" : "确定")}</Button>
+                <Button
+                  type="button"
+                  variant={danger ? "outline" : "ghost"}
+                  className={danger ? "max-sm:w-full" : undefined}
+                  autoFocus={danger}
+                  onClick={() => finish(false)}
+                >
+                  {o.cancelText ?? "取消"}
+                </Button>
+                <Button
+                  type="submit"
+                  variant={danger ? "destructive" : "default"}
+                  className={danger ? "max-sm:w-full" : undefined}
+                  autoFocus={request.kind === "confirm" && !danger}
+                >
+                  {o.confirmText ?? (danger ? "删除" : "确定")}
+                </Button>
               </DialogFooter>
             </Form>
           </DialogContent>

@@ -21,10 +21,6 @@ const (
 	TaskSubscriptionFetch = "subscription.fetch"
 	TaskReleaseQuery      = "release.query"
 	TaskTraceRead         = "trace.read"
-	TaskLayaPrepare       = "laya.prepare"
-	TaskLayaInstall       = "laya.install"
-	TaskLayaRemove        = "laya.remove"
-	TaskLayaClassify      = "laya.classify"
 	TaskCoreInstall       = "core.install"
 	TaskNodeProbe         = "node.probe"
 	TaskNodeProbeXray     = "node.probe.xray"
@@ -45,7 +41,6 @@ func (e *TaskError) Error() string { return e.Code }
 
 var taskErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
 var taskErrorOrigin = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.*()/\-]{0,255}$`)
-var componentName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,99}$`)
 
 func (e *TaskError) Validate() error {
 	if e == nil || !taskErrorCode.MatchString(e.Code) || e.Message != "" || e.Origin != "" && !taskErrorOrigin.MatchString(e.Origin) {
@@ -106,59 +101,27 @@ func (p TaskProgress) Validate() error {
 }
 
 type CapabilityDocument struct {
-	Protocol                int                            `json:"protocol"`
-	Version                 string                         `json:"version"`
-	Arch                    string                         `json:"arch"`
-	OS                      string                         `json:"os,omitempty"`
-	Role                    string                         `json:"role,omitempty"`
-	Tasks                   map[string]int                 `json:"tasks"`
-	Region                  string                         `json:"region,omitempty"`
-	ISP                     string                         `json:"isp,omitempty"`
-	Province                string                         `json:"province,omitempty"`
-	ASN                     *uint32                        `json:"asn,omitempty"`
-	BandwidthBytesPerSecond *uint64                        `json:"bandwidth_bytes_per_second,omitempty"`
-	Sources                 map[string]bool                `json:"sources,omitempty"`
-	Components              map[string]ComponentCapability `json:"components,omitempty"`
-	ConfigFeatures          map[string]int                 `json:"config_features,omitempty"`
-}
-
-type ComponentCapability struct {
-	Version string            `json:"version"`
-	Models  map[string]string `json:"models,omitempty"`
+	Protocol                int             `json:"protocol"`
+	Version                 string          `json:"version"`
+	Arch                    string          `json:"arch"`
+	OS                      string          `json:"os,omitempty"`
+	Role                    string          `json:"role,omitempty"`
+	Tasks                   map[string]int  `json:"tasks"`
+	Region                  string          `json:"region,omitempty"`
+	ISP                     string          `json:"isp,omitempty"`
+	Province                string          `json:"province,omitempty"`
+	ASN                     *uint32         `json:"asn,omitempty"`
+	BandwidthBytesPerSecond *uint64         `json:"bandwidth_bytes_per_second,omitempty"`
+	Sources                 map[string]bool `json:"sources,omitempty"`
+	ConfigFeatures          map[string]int  `json:"config_features,omitempty"`
 }
 
 type WorkerResources struct {
-	SourcesObservedAt *time.Time                      `json:"sources_observed_at,omitempty"`
-	Components        map[string]ComponentObservation `json:"components,omitempty"`
-	Load              *float64                        `json:"load,omitempty"`
-	AvailableMemory   *uint64                         `json:"available_memory,omitempty"`
-	AvailableDisk     *uint64                         `json:"available_disk,omitempty"`
-	Concurrency       int                             `json:"concurrency"`
-}
-
-// ComponentObservation is a bounded runtime observation, separate from stable
-// capabilities. A running process does not imply a successful inference.
-type ComponentObservation struct {
-	ImageDigest       string    `json:"image_digest,omitempty"`
-	DeploymentVersion string    `json:"deployment_version,omitempty"`
-	State             string    `json:"state"`
-	Code              string    `json:"code,omitempty"`
-	ObservedAt        time.Time `json:"observed_at"`
-	Version           string    `json:"version,omitempty"`
-	Model             string    `json:"model,omitempty"`
-	Digest            string    `json:"digest,omitempty"`
-}
-
-func (o ComponentObservation) Validate() error {
-	switch o.State {
-	case "running", "stopped", "available", "unknown":
-	default:
-		return errors.New("invalid component state")
-	}
-	if o.ObservedAt.IsZero() || len(o.ImageDigest) > 100 || len(o.DeploymentVersion) > 100 || len(o.Version) > 100 || len(o.Model) > 100 || len(o.Digest) > 200 || o.Code != "" && !taskErrorCode.MatchString(o.Code) {
-		return errors.New("invalid component observation")
-	}
-	return nil
+	SourcesObservedAt *time.Time `json:"sources_observed_at,omitempty"`
+	Load              *float64   `json:"load,omitempty"`
+	AvailableMemory   *uint64    `json:"available_memory,omitempty"`
+	AvailableDisk     *uint64    `json:"available_disk,omitempty"`
+	Concurrency       int        `json:"concurrency"`
 }
 
 func (r WorkerResources) Validate() error {
@@ -167,14 +130,6 @@ func (r WorkerResources) Validate() error {
 	}
 	if r.SourcesObservedAt != nil && r.SourcesObservedAt.IsZero() {
 		return errors.New("invalid source observation timestamp")
-	}
-	if len(r.Components) > 4 {
-		return errors.New("too many component observations")
-	}
-	for name, observation := range r.Components {
-		if name != "laya" && name != "xray" && name != "sing-box" || observation.Validate() != nil {
-			return errors.New("invalid worker component observation")
-		}
 	}
 	return nil
 }
@@ -216,7 +171,7 @@ func DecodeStrict(raw []byte, out any, limit int) error {
 }
 
 func (c CapabilityDocument) Validate() error {
-	if c.Protocol != AgentProtocol || c.Version == "" || len(c.Version) > 100 || (c.Arch != "amd64" && c.Arch != "arm64") || len(c.Tasks) > 64 || len(c.Sources) > 32 || len(c.Components) > 32 || len(c.Region) > 100 {
+	if c.Protocol != AgentProtocol || c.Version == "" || len(c.Version) > 100 || (c.Arch != "amd64" && c.Arch != "arm64") || len(c.Tasks) > 64 || len(c.Sources) > 32 || len(c.Region) > 100 {
 		return errors.New("invalid capability document")
 	}
 	if c.OS != "" && c.OS != "linux" && c.OS != "darwin" && c.OS != "windows" {
@@ -234,16 +189,6 @@ func (c CapabilityDocument) Validate() error {
 	for source := range c.Sources {
 		if !taskErrorCode.MatchString(source) {
 			return errors.New("invalid source capability")
-		}
-	}
-	for name, component := range c.Components {
-		if !componentName.MatchString(name) || len(component.Version) > 100 || len(component.Models) > 32 {
-			return errors.New("invalid component capability")
-		}
-		for model, version := range component.Models {
-			if len(model) < 1 || len(model) > 100 || len(version) > 200 {
-				return errors.New("invalid model capability")
-			}
 		}
 	}
 	for k, v := range c.Tasks {

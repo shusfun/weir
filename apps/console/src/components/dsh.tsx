@@ -15,6 +15,7 @@ import { date } from "../lib/models";
 import { drawerId, field, snapshot, subscribeContext, useConsoleContext } from "../lib/console-context";
 import { currentNav } from "../shell/navigation";
 import { useCloudflareSettings } from "./cloudflare-settings";
+import { attachFabDodge } from "../lib/fab-dodge";
 import { DshContextReporter } from "./dsh-context";
 import { DSH_MIN_HEIGHT, DSH_MIN_WIDTH, clampDshWindowGeometry, defaultDshWindowGeometry, parseDshWindowGeometry, resolveDshPageLabel } from "./dsh-window-state";
 import { State } from "./feedback";
@@ -159,98 +160,12 @@ function DshHintObjectContext({ nodeId, nodeName }: { nodeId: number; nodeName?:
   return null;
 }
 
-const INTERACTIVE_SELECTOR =
-  'button, a[href], input, select, textarea, label:has(input, [role="checkbox"], [role="radio"], [role="switch"]), [data-slot="input-group"], [data-slot="search-input"], [role="button"], [role="tab"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"]';
-
-// 检测到默认右下角位置下方存在可交互控件时，仅上移悬浮按钮避让，避免遮挡「全部清空」、搜索框等可点击元素。
-function useFabDodge(fabRef: RefObject<HTMLButtonElement | null>, active: boolean) {
+// 悬浮按钮避让逻辑抽离至 lib/fab-dodge.ts（纯计算可单测，并覆盖告警横幅、左下停靠与 compact 兜底）。
+function useFabDodge(fabRef: RefObject<HTMLButtonElement | null>, active: boolean, reducedMotion: boolean) {
   useEffect(() => {
-    if (!active) return;
-    let rafId = 0;
-    const apply = () => {
-      rafId = 0;
-      const fab = fabRef.current;
-      if (!fab) return;
-      const cs = getComputedStyle(fab);
-      const bottomPx = parseFloat(cs.bottom) || 0;
-      const rightPx = parseFloat(cs.right) || 0;
-      const fabW = fab.offsetWidth || 45;
-      const fabH = fab.offsetHeight || 45;
-      const baseRight = window.innerWidth - rightPx;
-      const baseLeft = baseRight - fabW;
-      const baseBottom = window.innerHeight - bottomPx;
-      const baseTop = baseBottom - fabH;
-      const topbarBottom = document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0;
-      const minTop = Math.max(9, topbarBottom + 9);
-      const maxLift = Math.max(0, Math.min(baseTop - minTop, window.innerWidth <= 640 ? 72 : 140));
-      const pad = 5;
-      const gap = 9;
-
-      const findBlockingRect = (top: number, bottom: number): DOMRect | null => {
-        const xs = [baseLeft + 2, (baseLeft + baseRight) / 2, baseRight - 2];
-        const ys = [top + 2, (top + bottom) / 2, bottom - 2];
-        let highest: DOMRect | null = null;
-        for (const x of xs) {
-          if (x < 0 || x > window.innerWidth) continue;
-          for (const y of ys) {
-            if (y < 0 || y > window.innerHeight) continue;
-            const els = document.elementsFromPoint(x, y);
-            for (const el of els) {
-              if (el === fab || fab.contains(el)) continue;
-              if (el.closest(".topbar, .rail, [data-slot='dialog-content'], [data-slot='sheet-content'], [data-slot='drawer-content']")) continue;
-              const hit = el.closest(INTERACTIVE_SELECTOR) as HTMLElement | null;
-              if (!hit || hit === fab || fab.contains(hit)) continue;
-              if (hit.getAttribute("aria-hidden") === "true") continue;
-              const hr = hit.getBoundingClientRect();
-              if (hr.width === 0 || hr.height === 0) continue;
-              if (hr.height > 120 || (window.innerWidth <= 640 && hr.width > window.innerWidth * 0.65 && hr.height > 72)) continue;
-              if (hr.right + pad <= baseLeft || hr.left - pad >= baseRight || hr.bottom + pad <= top || hr.top - pad >= bottom) continue;
-              if (!highest || hr.top < highest.top) highest = hr;
-            }
-          }
-        }
-        return highest;
-      };
-
-      let lift = 0;
-      for (let i = 0; i < 8; i += 1) {
-        const blocker = findBlockingRect(baseTop - lift, baseBottom - lift);
-        if (!blocker) break;
-        const nextLift = Math.min(maxLift, baseBottom - (blocker.top - gap));
-        if (nextLift <= lift + 1 || nextLift >= maxLift) {
-          lift = nextLift;
-          break;
-        }
-        lift = nextLift;
-      }
-
-      if (lift > 0) {
-        fab.style.translate = `0 -${Math.ceil(lift)}px`;
-        fab.dataset.dodged = "true";
-      } else {
-        fab.style.translate = "";
-        delete fab.dataset.dodged;
-      }
-    };
-
-    const schedule = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(apply);
-    };
-
-    schedule();
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule, { passive: true });
-    const main = document.querySelector(".shell-main");
-    const mo = main && typeof MutationObserver !== "undefined" ? new MutationObserver(schedule) : null;
-    if (main && mo) mo.observe(main, { childList: true, subtree: true });
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-      mo?.disconnect();
-    };
-  }, [fabRef, active]);
+    if (!active || !fabRef.current) return;
+    return attachFabDodge(fabRef.current, { reducedMotion });
+  }, [fabRef, active, reducedMotion]);
 }
 
 export function DshWindow() {
@@ -498,7 +413,7 @@ export function DshWindow() {
     : ["dsh 还没配置好：" + maskSensitiveText(notReady(dsh.data), masked), unreadableHint].filter(Boolean).join(" · ");
   const capsuleLabel = unreadableHint ? `dsh · 已缩小 · ${draftCount == null ? "未知" : `${draftCount} 份草稿`}（${unreadableHint}）` : undefined;
   const draftBtnText = pendingDrafts > 0 ? `${pendingDrafts} 份待确认${unreadableHint ? `（${unreadableHint}）` : ""}` : unreadableHint;
-  useFabDodge(fabRef, mode === "closed");
+  useFabDodge(fabRef, mode === "closed", motionTier === "lite");
 
   return (
     <>
@@ -856,7 +771,7 @@ function DshAddressForm({ view, turnOn }: { view: DshView; turnOn?: boolean }) {
       <DshDomainGuide domain={v.domain} />
       <div className="settings-group">
         <SwitchField placement="end" label="启用 dsh" checked={v.enabled} onCheckedChange={(on) => setDraft({ ...v, enabled: on })} />
-        <SwitchField placement="end" label="Laya 判为可疑的事件自动交给 dsh 分析" checked={v.auto_analyze} onCheckedChange={(on) => setDraft({ ...v, auto_analyze: on })} />
+        <SwitchField placement="end" label="模型判为可疑的事件自动交给 dsh 分析" checked={v.auto_analyze} onCheckedChange={(on) => setDraft({ ...v, auto_analyze: on })} />
       </div>
       <div className="actions"><Button type="submit" busy={save.busy} busyText="正在保存…">保存</Button></div>
       {save.error && <Notice tone="bad">{save.error}</Notice>}

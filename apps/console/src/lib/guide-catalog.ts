@@ -5,7 +5,7 @@ import type { CtxLayer } from "./console-context";
 // 2. VPS 管理、建节点与同机端口避坑（/gates / 节点向导 / 节点详情 / 内核与驱动）
 // 3. 落地代理、内部中转（Relay）、单源锁定与分组分流（/proxies / /proxy / /subscriptions / /linkmap）
 // 4. Cloudflare 托管域名与优选 IP 全链路接入（/edge-pools / 系统设置域名与证书 / 节点 CDN 接入与分段实测）
-// 5. 用户分发、品牌导入与 Laya / dsh 排障说明（/users / /codes / /links / /pages / /ops/observe / /ops/audit）
+// 5. 用户分发、品牌导入与 AI / dsh 排障说明（/users / /codes / /links / /pages / /ops/observe / /ops/audit）
 
 export type GuideStep = {
   id: string;
@@ -29,7 +29,7 @@ const versions: Record<string, number> = {
   "page:/system": 13,
   "page:/system:备份与数据": 5,
   "page:/system:域名与证书": 4,
-  "page:/system:AI 与护栏": 2,
+  "page:/system:AI 与护栏": 3,
   "page:/system:数据与运维": 2,
   "page:/kernels": 9,
   "page:/kernels:版本缓存": 7,
@@ -230,7 +230,7 @@ const tabs: Record<string, Record<string, [string, string]>> = {
     "安全": ["收紧登录和自动化风控", "在这里要求开启二次验证或通行密钥、加人机验证（防机器人暴力试密码），并限制 AI 自动处置的上限。"],
     "节点与下载": ["配默认证书和下载加速", "设好节点证书、内核下载加速源（GitHub 代理）；如果接了 Cloudflare，还可以托管域名并自动给 VPS 签证书。"],
     "域名与证书": ["统一管域名和 TLS 证书", "接入 Cloudflare 托管域名、设置默认自动证书（ACME），并在「证书库」里集中上传或删掉过期证书。"],
-    "AI 与护栏": ["控制 AI 助手权限和预算", "在这里开关 dsh（对话助手）和 Laya（本地初筛模型），并设好每月预算和自动处置护栏，防止 AI 乱改配置或超支。"],
+    "AI 与护栏": ["控制 AI 助手权限和预算", "在这里开关 dsh（对话助手）和判断模型（OpenAI、Anthropic、Gemini 或兼容中转站），并设好每月预算和自动处置护栏，防止 AI 乱改配置或超支。"],
     "数据与运维": ["做好备份和保留策略", "设置日志留多久、定期自动备份、管理外部 API 令牌，并控制后台任务并发数以免压垮小机器。"],
   },
   "/ops/observe": {
@@ -239,7 +239,7 @@ const tabs: Record<string, Record<string, [string, string]>> = {
     "订阅流水": ["查订阅为什么拉不下来", "失败的拉取、组合、缓存或渲染步骤都会排在前面，直接告诉你卡在哪一步以及原因。"],
     "退役归档": ["翻看或清理下线服务器", "已经退役的 VPS 历史数据留在这里备查；确认不再需要后可以彻底清理释放空间。"],
     "本机与中心资源": ["管中心本机和看负载", "启停中心自带的本机执行端（Gate），并查看中心服务器自己的 CPU、内存和磁盘占用。"],
-    "AI 判断与费用": ["核对 AI 打分和账单", "看 Laya 自动判断了哪些事件、你复核过的记录，以及近 30 天 AI 到底花了多少钱。"],
+    "AI 判断与费用": ["核对 AI 打分和账单", "看判断模型初筛了哪些事件、你复核过的记录，以及近 30 天 AI 到底花了多少钱。"],
   },
   "/proxy": {
     "策略分组": ["把节点打包自动选快", "勾选要放进订阅的线路，编排自动测速、故障切换或手动选择分组，右侧马上预览生成结果。"],
@@ -398,7 +398,6 @@ function resolveGuide(path: string, context: CtxLayer, identity: GuideIdentity):
         "证书": "管理此 VPS 的节点证书与 Cloudflare 托管域名记录；控制台 HTTPS 证书由反代单独维护。",
         "流量": "查看这台 VPS 的历史流量趋势、按日统计与基准体检（出网带宽、三网回程、落地 RTT 与 IP 纯净度）；缺失数据保持未知。",
         "体检": "每次心跳随主机观测上报体检项，不会自动更改系统设置或重启内核。",
-        "Laya": "仅展示这台 VPS 的 Laya 部署与运行状态；部署、切换与启用请前往 AI 设置统一管理。",
         "断线时间线": "展示内核启停与断线事件记录，支持点击 trace 编号深入核对。",
       };
       return {

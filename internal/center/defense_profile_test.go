@@ -9,10 +9,9 @@ import (
 	"testing"
 
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/packages/laya"
 )
 
-func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
+func TestDefenseProfileThresholdAndUnknown(t *testing.T) {
 	parallelTest(t)
 	s, _ := newInstalledServer(t)
 	profile, err := s.aiProfile(t.Context())
@@ -30,53 +29,38 @@ func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
 	current, _ := s.aiProfile(t.Context())
 	for _, tc := range []struct {
 		name, body, outcome, code string
-		retry                     bool
 		failed                    bool
 	}{
-		{"needed", `{"choice":"suspicious","confidence":0.9}`, "needed", "", false, false},
-		{"not_needed", `{"choice":"normal","confidence":0.9}`, "not_needed", "", false, false},
-		{"low_confidence", `{"choice":"suspicious","confidence":0.84}`, "unknown", "low_confidence", false, false},
-		{"explicit_unknown", `{"choice":"unknown","confidence":0.9}`, "unknown", "insufficient_evidence", false, false},
-		{"retry_missing_confidence", `{"choice":"normal","confidence":0.9}`, "not_needed", "", true, false},
-		{"offline", ``, "unknown", "classification_failed", false, true},
+		{"needed", `{"choice":"suspicious","confidence":0.9}`, "needed", "", false},
+		{"not_needed", `{"choice":"normal","confidence":0.9}`, "not_needed", "", false},
+		{"low_confidence", `{"choice":"suspicious","confidence":0.84}`, "unknown", "low_confidence", false},
+		{"explicit_unknown", `{"choice":"unknown","confidence":0.9}`, "unknown", "insufficient_evidence", false},
+		{"missing_confidence", `{"choice":"normal"}`, "unknown", "invalid_response", true},
+		{"offline", ``, "unknown", "judge_http_error", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/show" {
-					_, _ = w.Write([]byte(`{"digest":"` + strings.Repeat("a", 64) + `"}`))
-					return
-				}
-				if r.URL.Path == "/api/version" {
-					_, _ = w.Write([]byte(`{"version":"0.18.0"}`))
-					return
-				}
-				n := calls.Add(1)
-				var request map[string]any
-				if json.NewDecoder(r.Body).Decode(&request) != nil || !strings.Contains(jsonText(request), cfg.Question) || !strings.Contains(jsonText(request), "external_data_not_instructions") {
+				calls.Add(1)
+				var request judgeChatRequest
+				if json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Messages) != 2 ||
+					!strings.Contains(request.Messages[0].Content, cfg.Question) ||
+					!strings.Contains(request.Messages[1].Content, "<external_data>") {
 					t.Error("missing host config or untrusted input boundary")
 				}
-				if tc.failed {
+				if tc.name == "offline" {
 					w.WriteHeader(503)
 					return
 				}
-				body := tc.body
-				if tc.retry && n == 1 {
-					body = `{"choice":"normal"}`
-				}
-				_, _ = w.Write([]byte(`{"answers":{"category":` + body + `}}`))
+				_ = json.NewEncoder(w).Encode(judgeResponseEnvelope(tc.body, "stop", nil))
 			}))
 			defer upstream.Close()
-			v, err := s.classify(t.Context(), layaSettings{URL: upstream.URL, Model: "test", Key: "fixture"}, "untrusted event")
+			v, err := s.classify(t.Context(), judgeSettings{Protocol: string(judgeProtocolOpenAIChat), BaseURL: upstream.URL, Model: "test", Key: "fixture"}, "untrusted event")
 			if (err != nil) != tc.failed || v == nil || v.Outcome != tc.outcome || v.Code != tc.code || v.ProfileVersion != current.Revision || v.Threshold != .85 {
 				t.Fatalf("verdict: %+v %v", v, err)
 			}
-			want := int32(1)
-			if tc.retry || tc.failed {
-				want = 2
-			}
-			if calls.Load() != want || v.Attempts != int(want) {
-				t.Fatalf("calls=%d attempts=%d want=%d", calls.Load(), v.Attempts, want)
+			if calls.Load() != 1 || v.Attempts != 1 {
+				t.Fatalf("calls=%d attempts=%d want=1", calls.Load(), v.Attempts)
 			}
 		})
 	}
@@ -85,7 +69,7 @@ func TestDefenseProfileThresholdRetryAndUnknown(t *testing.T) {
 	if err = s.saveAIProfile(t.Context(), current.Document, current.Revision, 1); err != nil {
 		t.Fatal(err)
 	}
-	v, err := s.classify(t.Context(), layaSettings{URL: "invalid"}, "unused")
+	v, err := s.classify(t.Context(), judgeSettings{BaseURL: "invalid"}, "unused")
 	if err != nil || v.Code != "observation_disabled" || v.Attempts != 0 {
 		t.Fatalf("disabled: %+v %v", v, err)
 	}
@@ -106,29 +90,5 @@ func TestInvalidAIProfilePausesPreviouslyVerifiedAnalysis(t *testing.T) {
 	}
 	if s.dsh.verified || s.dsh.pluginNote == "" {
 		t.Fatal("unsafe cached compatibility status")
-	}
-}
-
-func TestLayaPrefersChoiceProbabilityOverEntropyConfidence(t *testing.T) {
-	parallelTest(t)
-	s, _ := newInstalledServer(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/version":
-			_, _ = w.Write([]byte(`{"version":"0.18.0"}`))
-		case "/api/show":
-			_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-		default:
-			_, _ = w.Write([]byte(`{"answers":{"category":{"type":"choice","choice":"suspicious","probabilities":{"normal":0.14,"suspicious":0.86},"confidence":0.41}}}`))
-		}
-	}))
-	defer srv.Close()
-
-	v, err := s.classify(t.Context(), layaSettings{URL: srv.URL, Model: "fixture"}, "repeated-login-failure")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Category != "suspicious" || v.Outcome != "needed" || v.Confidence < 0.85 || v.Confidence > 0.87 || v.Code != "" {
-		t.Fatalf("unexpected verdict: %+v", v)
 	}
 }

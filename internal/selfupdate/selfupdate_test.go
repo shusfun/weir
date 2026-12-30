@@ -168,23 +168,24 @@ func TestRejectsBadRequests(t *testing.T) {
 }
 
 func TestFixedHostActionsAcceptNoCallerControlledArguments(t *testing.T) {
-	for _, action := range []string{"enable-local-gate", "prepare-laya"} {
-		r := Request{ID: "fixed-op-0001", Action: action, TraceID: strings.Repeat("a", 32)}
-		if err := r.Valid(); err != nil {
-			t.Fatalf("%s rejected: %v", action, err)
-		}
-		r.Version = "0.1.14"
-		if err := r.Valid(); err == nil {
-			t.Fatalf("%s accepted a version", action)
-		}
-		r.Version = ""
-		r.Sources = []ghrelease.Source{{Kind: "direct"}}
-		if err := r.Valid(); err == nil {
-			t.Fatalf("%s accepted sources", action)
-		}
+	r := Request{ID: "fixed-op-0001", Action: "enable-local-gate", TraceID: strings.Repeat("a", 32)}
+	if err := r.Valid(); err != nil {
+		t.Fatalf("enable-local-gate rejected: %v", err)
 	}
-	if err := (Request{ID: "fixed-op-0001", Action: "prepare-laya", TraceID: "not-a-trace"}).Valid(); err == nil {
+	r.Version = "0.1.14"
+	if err := r.Valid(); err == nil {
+		t.Fatal("enable-local-gate accepted a version")
+	}
+	r.Version = ""
+	r.Sources = []ghrelease.Source{{Kind: "direct"}}
+	if err := r.Valid(); err == nil {
+		t.Fatal("enable-local-gate accepted sources")
+	}
+	if err := (Request{ID: "fixed-op-0001", Action: "enable-local-gate", TraceID: "not-a-trace"}).Valid(); err == nil {
 		t.Fatal("accepted malformed trace id")
+	}
+	if err := (Request{ID: "fixed-op-0001", Action: "prepare-laya"}).Valid(); err == nil {
+		t.Fatal("removed prepare-laya action accepted")
 	}
 }
 
@@ -204,7 +205,7 @@ func TestApplyConsumesMalformedRequest(t *testing.T) {
 
 func TestPendingHostOperationSurvivesPageReload(t *testing.T) {
 	setup(t, "center", false)
-	previous := &writer{st: Status{ID: "previous-operation", Action: "prepare-laya", State: "done"}}
+	previous := &writer{st: Status{ID: "previous-operation", Action: "enable-local-gate", State: "done"}}
 	previous.finish()
 	request := Request{ID: "pending-operation", Action: "enable-local-gate", TraceID: strings.Repeat("b", 32)}
 	if err := WriteRequest(request); err != nil {
@@ -228,7 +229,7 @@ func TestOperationReceiptSurvivesNewStatus(t *testing.T) {
 	if got, ok := ReadOperation(first.st.ID); !ok || got.State != "installing" {
 		t.Fatalf("first operation receipt: %+v, %v", got, ok)
 	}
-	second := &writer{st: Status{ID: "laya-operation-0001", Action: "prepare-laya", State: "installing"}}
+	second := &writer{st: Status{ID: "second-operation-0001", Action: "rollback", State: "installing"}}
 	second.log("starting")
 	if got, ok := ReadOperation(first.st.ID); !ok || got.State != "installing" {
 		t.Fatalf("receipt overwritten by later status: %+v, %v", got, ok)
@@ -475,10 +476,8 @@ func TestRunDirectUpdateAndRollback(t *testing.T) {
 
 	t.Run("rejects_host_actions", func(t *testing.T) {
 		setup(t, "center", false)
-		for _, action := range []string{"enable-local-gate", "prepare-laya"} {
-			if err := RunDirect(t.Context(), Request{Action: action}, DirectOptions{}); err == nil {
-				t.Fatalf("RunDirect accepted %s", action)
-			}
+		if err := RunDirect(t.Context(), Request{Action: "enable-local-gate"}, DirectOptions{}); err == nil {
+			t.Fatal("RunDirect accepted enable-local-gate")
 		}
 		if _, err := os.Lstat(filepath.Join(Dir, "request.json")); !os.IsNotExist(err) {
 			t.Fatalf("request.json created: %v", err)
@@ -750,7 +749,7 @@ func TestStaleStatusRecoveryForWriteRequest(t *testing.T) {
 	t.Run("reboot_interrupted_unblocks_write_request", func(t *testing.T) {
 		setup(t, "center", false)
 		currentBootID = func() string { return "boot-aaa" }
-		w := newWriter(Request{ID: "op-reboot-001", Action: "prepare-laya"}, nil)
+		w := newWriter(Request{ID: "op-reboot-001", Action: "enable-local-gate"}, nil)
 		w.st.Started = time.Now().UTC().Add(-2 * time.Second)
 		if err := w.persist(func(s *Status) {}); err != nil {
 			t.Fatal(err)

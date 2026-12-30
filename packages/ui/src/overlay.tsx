@@ -10,7 +10,8 @@ import { OverlayBody, ActionGroup } from "./overlay-layout";
 import { Button } from "./button";
 import { originFor, pressOrigin } from "./press-origin";
 import { useMotionTier } from "./motion-tier";
-import { useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useId, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { OverlayOpenContext, dialogLayerZIndex, useDialogStackState, useOverlayOpenState } from "./overlay-stack";
 
 const floating =
   "weir-overlay-glass z-[var(--weir-z-floating)] min-w-44 rounded-[var(--weir-radius-card)] border border-[var(--weir-line-soft)] bg-popover p-1 text-popover-foreground shadow-[0_8px_28px_-6px_var(--weir-shade-strong)] outline-none [transition:opacity_var(--weir-mid)_var(--weir-ease),scale_var(--weir-spring-dur)_var(--weir-spring)] origin-(--transform-origin) data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:[transition-duration:var(--weir-fast)]";
@@ -148,21 +149,23 @@ function PopoverDescription({ className, ...props }: PopoverPrimitive.Descriptio
 }
 
 // 侧边面板：移动导航与宽编辑面板。只位移 transform，按轻快弹簧滑入，不改变尺寸。
-function Sheet(props: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="sheet" {...props} />;
+function Sheet({ open, defaultOpen, onOpenChange, ...props }: DialogPrimitive.Root.Props) {
+  const { isOpen, handleOpenChange } = useOverlayOpenState(open, defaultOpen, onOpenChange);
+  return (
+    <OverlayOpenContext.Provider value={isOpen}>
+      <DialogPrimitive.Root
+        data-slot="sheet"
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={handleOpenChange}
+        {...props}
+      />
+    </OverlayOpenContext.Provider>
+  );
 }
 const SheetClose = DialogPrimitive.Close;
 
-function SheetContent({
-  side = "left",
-  title,
-  description,
-  className,
-  close,
-  finalFocus,
-  footer,
-  children,
-}: {
+type SheetContentProps = {
   side?: "left" | "right";
   title: ReactNode;
   description?: ReactNode;
@@ -173,13 +176,35 @@ function SheetContent({
   finalFocus?: DialogPrimitive.Popup.Props["finalFocus"];
   children: ReactNode;
   footer?: ReactNode;
-}) {
+};
+
+function SheetLayer({
+  id,
+  side = "left",
+  title,
+  description,
+  className,
+  close,
+  finalFocus,
+  footer,
+  children,
+}: SheetContentProps & { id: string }) {
+  const { depth, covered } = useDialogStackState(id);
+  const zIndex = dialogLayerZIndex("page", depth);
+  const layerStyle = { "--weir-dialog-depth": depth, zIndex } as CSSProperties;
   return (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop className="fixed inset-0 z-[var(--weir-z-dialog)] bg-[var(--weir-scrim)] transition-opacity duration-[var(--weir-mid)] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+    <>
+      <DialogPrimitive.Backdrop
+        data-depth={depth}
+        style={layerStyle}
+        className="fixed inset-0 z-[var(--weir-z-dialog)] bg-[var(--weir-scrim)] transition-opacity duration-[var(--weir-mid)] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
+      />
       <DialogPrimitive.Popup
         data-slot="sheet-content"
         data-tour="dialog"
+        data-depth={depth}
+        data-covered={covered ? "true" : undefined}
+        style={layerStyle}
         finalFocus={finalFocus}
         data-side={side}
         className={cn(
@@ -206,6 +231,15 @@ function SheetContent({
         <OverlayBody className="flex-1">{children}</OverlayBody>
         {footer && <ActionGroup align="end" className="weir-overlay-footer">{footer}</ActionGroup>}
       </DialogPrimitive.Popup>
+    </>
+  );
+}
+
+function SheetContent(props: SheetContentProps) {
+  const generatedId = useId();
+  return (
+    <DialogPrimitive.Portal>
+      <SheetLayer id={generatedId} {...props} />
     </DialogPrimitive.Portal>
   );
 }

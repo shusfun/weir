@@ -598,9 +598,9 @@ func listOf[T any](items []T, view func(T) any) []any {
 }
 
 var (
-	edgeReadSources   = []string{"dsh", "observation", "laya_remediation"}
+	edgeReadSources   = []string{"dsh", "observation", "judge_remediation"}
 	edgeEnableSources = []string{"dsh", "observation"}
-	edgePoolSources   = []string{"dsh", "observation", "laya_remediation"}
+	edgePoolSources   = []string{"dsh", "observation", "judge_remediation"}
 )
 
 var edgeNodeParam = Param{Key: "node_id", Label: "节点", Kind: "ref", Ref: "node"}
@@ -874,7 +874,7 @@ var opReadCaps = []Capability{
 			}
 			return s.readVia(ctx, func(c *gin.Context) { s.probeSavedExit(c, true) }, "POST", p, nil, body)
 		}},
-	{Name: "host.repair", Title: "宿主修复", Purpose: "按白名单修改一台 VPS 的系统参数或把被污染的系统 DNS 改到公网解析器。执行前备份，执行后按体检同样的方法复测，没有改善就回退，不重启代理内核。只能在管理员确认并且 Laya 复判通过后执行。", Kind: "draft", Risk: "normal", Object: "gate", Sources: []string{"dsh", "analysis"},
+	{Name: "host.repair", Title: "宿主修复", Purpose: "按白名单修改一台 VPS 的系统参数或把被污染的系统 DNS 改到公网解析器。执行前备份，执行后按体检同样的方法复测，没有改善就回退，不重启代理内核。只能在管理员确认并且判断模型复判通过后执行。", Kind: "draft", Risk: "normal", Object: "gate", Sources: []string{"dsh", "analysis"},
 		Params: []Param{
 			{Key: "gate_id", Label: "VPS", Kind: "ref", Ref: "gate", Required: true},
 			{Key: "key", Label: "项目", Kind: "enum", Required: true, Options: hostRepairKeyOptions()},

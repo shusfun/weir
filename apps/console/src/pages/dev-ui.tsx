@@ -146,6 +146,7 @@ import { Sparkles } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { ObjectContext } from "../components/object-context";
 import { buildObjectContextDemo, type ObjectContextDemoScenario } from "../lib/object-context-demo";
+import { ComboboxDemo } from "./dev-ui-combobox";
 
 function Demo({ index, title, description, children }: { index: number; title: string; description: string; children: ReactNode }) {
   return (
@@ -225,7 +226,6 @@ export function DevUiPage() {
         <ThemeControl />
       <PageHeader title="动效样例" description="@weir/ui 的交互反馈。右下角地球用的是样例坐标，不是线上节点；登录页不要传入真实节点。手机宽度不渲染地球。" />
       <Card variant="inset"><CardHeader title="公共卡片标题" description="标题和说明共用边线，操作区独立。" actions={<Button variant="outline">操作</Button>} /><CardContent className="stack"><ActionGroup><Button>主要操作</Button><CopyButton variant="outline" value="Weir UI">复制示例</CopyButton><Button variant="ghost">次要操作</Button></ActionGroup><ActionGroup><Badge>强调标签</Badge><Badge variant="soft" tone="neutral">中性标签</Badge></ActionGroup></CardContent></Card>
-
         <Card size="lg">
           <CardHeader><CardTitle>大号卡片对齐</CardTitle></CardHeader>
           <CardContent>标题、正文与底栏共用横向内边距。</CardContent>
@@ -244,7 +244,6 @@ export function DevUiPage() {
               <Button variant="link" onClick={() => setLoading(v => !v)}>切换忙碌状态</Button>
             </ActionGroup>
           </Demo>
-
           <Demo index={2} title="弹性开关" description="按住拨钮横向拉长；切换时行进中保持拉长，落位压回原宽。">
             <div className="flex flex-wrap gap-x-6">
               <SwitchField label="默认尺寸" checked={switchA} onCheckedChange={setSwitchA} />
@@ -459,6 +458,7 @@ export function DevUiPage() {
         <FormDemo />
         <MaterialDemos />
         <Wave1BDemos />
+        <ComboboxDemo />
     </div>
     </>
   );
@@ -589,7 +589,7 @@ function MaterialDemos() {
         </Squircle>
       </Demo>
 
-      <Demo index={20} title="时间线与洞察" description="重启用故障色，Laya 用强调色。缺记录不写成正常。">
+      <Demo index={20} title="时间线与洞察" description="重启用故障色，AI 判断用强调色。缺记录不写成正常。">
         <InsightBanner
           title="样例节点的证书快要到期"
           confidence={null}
@@ -601,7 +601,7 @@ function MaterialDemos() {
         <Notice tone="insight">短洞察也可以用 Notice 的 insight。</Notice>
         <Timeline>
           <TimelineItem time="09:41:02" tone="restart" title="内核整进程重启" description="配置版本 18 · 证书轮换" tags="断开 2 条" trace={<TextLink render={<a href="#trace" />}>trace</TextLink>} />
-          <TimelineItem time={null} tone="laya" title="Laya 判断不需要改" description="置信度未知" />
+          <TimelineItem time={null} tone="ai" title="模型判断不需要改" description="置信度未知" />
           <TimelineItem time="10:02:11" tone="hot" title="热更新，未重启" />
         </Timeline>
       </Demo>
@@ -627,7 +627,7 @@ function MaterialDemos() {
       </Demo>
 
       <Demo index={22} title="画板部件" description="流水线、轨道、票据、预览框、批量条和版本格。样例只在这一页。">
-        <FlowBoard label="样例步骤条" steps={[{ label: "Laya 判断", value: "96%", status: "complete" }, { label: "你确认", value: "待确认", status: "current" }]} />
+        <FlowBoard label="样例步骤条" steps={[{ label: "模型判断", value: "96%", status: "complete" }, { label: "你确认", value: "待确认", status: "current" }]} />
         <PipelineBoard
           label="样例流水线"
           steps={[
@@ -819,7 +819,7 @@ function FormDemo() {
 }
 
 const initialBouncyItems: BouncyGroupItem[] = [
-  { id: "d1", tone: "info", title: "Laya 起草完成：Tokyo-01 证书自动续签策略", description: "影响 1 台 VPS，可展开后确认或逐条清除。", meta: "2 分钟前" },
+  { id: "d1", tone: "info", title: "dsh 起草完成：Tokyo-01 证书自动续签策略", description: "影响 1 台 VPS，可展开后确认或逐条清除。", meta: "2 分钟前" },
   { id: "d2", tone: "warn", title: "节点端口 443 检测到高频探测", description: "建议切换至 REALITY 备用端口组。", meta: "8 分钟前" },
   { id: "d3", tone: "ok", title: "订阅组「主力分流」已同步", description: "已推送至 3 个出口。", meta: "15 分钟前" },
 ];
@@ -1068,7 +1068,7 @@ function Wave1BDemos() {
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-[var(--weir-space-3)]">
-            <DotPulse label="Laya 正在核查规则" tone="accent" />
+            <DotPulse label="模型正在核查规则" tone="accent" />
             <div className="flex items-center gap-[var(--weir-gap-9)]">
               <InlineMorph value={morphLabels[morphIdx]} className="text-body font-medium text-[var(--weir-ink)]" />
               <Button type="button" size="xs" variant="outline" onClick={() => setMorphIdx((i) => (i + 1) % morphLabels.length)}>切换状态</Button>

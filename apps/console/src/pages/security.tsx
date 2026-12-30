@@ -198,7 +198,7 @@ export function SecurityPage({ loginRequired, embedded = false }: { loginRequire
         <>
         {showTotpBanner && (
           <InsightBanner
-            laya={false}
+            ai={false}
             icon="!"
             title="开启二次验证"
             progress={totpBannerProgress}

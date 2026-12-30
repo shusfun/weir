@@ -95,8 +95,10 @@ type Supervisor struct {
 	p     Paths
 	mu    sync.Mutex
 	procs map[string]*proc
-	// onLife 在进程真正起来、意外退出或自动拉起时调用。调用方不得再锁 supervisor。
+	// onLife 在进程异常退出（crash）、无错退出（stop）或自动拉起（recover）时调用。调用方不得再锁 supervisor。
 	onLife func(name, kind string, pid *int)
+	// shuttingDown 在辅助程序受控关停期间为真：内核退出不记 crash、也不再拉起。
+	shuttingDown bool
 	// stopGrace / killWait / stableResetAfter / terminate 供测试覆盖，默认先 SIGTERM 等 2 秒再 SIGKILL 兜底，稳定运行 60 秒后重置退避。
 	stopGrace        time.Duration
 	killWait         time.Duration
@@ -123,8 +125,21 @@ func (s *Supervisor) binary(name string) (string, error) {
 
 func (s *Supervisor) config(name string) string { return filepath.Join(s.p.CoresDir, name+".json") }
 
+// BeginShutdown 标记辅助程序进入受控关停：关停期间内核退出不记 crash、也不再启动或拉起。
+func (s *Supervisor) BeginShutdown() {
+	s.mu.Lock()
+	s.shuttingDown = true
+	s.mu.Unlock()
+}
+
 // Start 启动（或重启）某个内核，并持续守护直到 Stop。
 func (s *Supervisor) Start(name string) error {
+	s.mu.Lock()
+	shuttingDown := s.shuttingDown
+	s.mu.Unlock()
+	if shuttingDown {
+		return errors.New(name + " supervisor shutting down")
+	}
 	s.Stop(name)
 	bin, err := s.binary(name)
 	if err != nil {
@@ -132,6 +147,10 @@ func (s *Supervisor) Start(name string) error {
 	}
 	pr := &proc{name: name, done: make(chan struct{}), stopCh: make(chan struct{})}
 	s.mu.Lock()
+	if s.shuttingDown {
+		s.mu.Unlock()
+		return errors.New(name + " supervisor shutting down")
+	}
 	s.procs[name] = pr
 	s.mu.Unlock()
 	started := make(chan error, 1)
@@ -155,7 +174,7 @@ func (s *Supervisor) keep(pr *proc, bin string, started chan<- error) {
 	first := true
 	for {
 		s.mu.Lock()
-		stopped := pr.stopped
+		stopped := pr.stopped || s.shuttingDown
 		s.mu.Unlock()
 		if stopped {
 			if first {
@@ -218,7 +237,7 @@ func (s *Supervisor) keep(pr *proc, bin string, started chan<- error) {
 			s.mu.Unlock()
 		}
 		s.mu.Lock()
-		stopped = pr.stopped
+		stopped = pr.stopped || s.shuttingDown
 		last := ""
 		if n := len(pr.logs); n > 0 {
 			last = pr.logs[n-1]
@@ -230,7 +249,11 @@ func (s *Supervisor) keep(pr *proc, bin string, started chan<- error) {
 		if !runStart.IsZero() && time.Since(runStart) >= stableAfter {
 			backoff = time.Second
 		}
-		s.emitLife(pr.name, "crash", startedPID)
+		kind := "crash"
+		if err == nil {
+			kind = "stop"
+		}
+		s.emitLife(pr.name, kind, startedPID)
 		// 内核输出只留在内存（重启辅助程序就没了），退出原因要写进服务日志；IP 与诊断接口一样遮盖。
 		log.Printf("%s exited (%v), restarting in %s; last output: %s", pr.name, err, backoff, maskIPs(last))
 		timer := time.NewTimer(backoff)

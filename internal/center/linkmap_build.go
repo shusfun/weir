@@ -372,8 +372,8 @@ func (s *Server) finishLinkMap(ctx context.Context, m *linkMap, admin bool, read
 		mn := mapNode{ID: n.ID, Role: string(n.Role), Name: nodeName, Protocol: n.Protocol, Network: n.Network, Security: n.Security, Port: nodePort(n), Enabled: n.Enabled}
 		if admin {
 			mn.Kernel, mn.Ports, mn.Users = n.Kernel, nodePorts(n, entGates[n.GateID]), len(nodeUsers[n.ID])
-			if r, ok := s.loadReach(ctx, n.ID); ok {
-				mn.Reach = &r
+			if obs, ok := s.latestNodeObservation(ctx, n, entGates[n.GateID]); ok {
+				mn.Reach = obs.toReachResult()
 			}
 		}
 		g.Nodes = append(g.Nodes, mn)

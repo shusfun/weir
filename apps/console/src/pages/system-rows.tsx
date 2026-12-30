@@ -20,6 +20,7 @@ import { usePublicLayersAdminSettings } from "../components/geo-globe/use-public
 import { useRestartWindowRowState } from "../components/restart-window-settings";
 import { useAutoOptimizeRowState } from "../components/auto-optimize-settings";
 import { formatSecurityPolicySummary, type SecurityPolicyFlags } from "../lib/security-policy";
+import { buildJudgeTogglePayload, type JudgeSettings } from "../features/ai/judge-model";
 
 type Open = (key: string) => void;
 // 行尾状态：plain 为灰字，warn / bad / ok 为状态标签；没有值时行尾不显示
@@ -262,8 +263,7 @@ export function UpdateRows({ open }: { open: Open }) {
 export function AIRows({ open }: { open: Open }) {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["dsh"], queryFn: () => api("/admin/dsh") as Promise<DshView> });
-  const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean; verified?: boolean; mode?: string; gate_id?: number; url: string; model: string; warmup_seconds?: number }> });
-  const notices = useQuery({ queryKey: ["notices"], queryFn: () => api("/admin/notices") as Promise<{ notices: { id: string }[] }> });
+  const judge = useQuery({ queryKey: ["judge"], queryFn: () => api("/admin/defense/judge") as Promise<JudgeSettings> });
   const policy = useQuery({ queryKey: ["protection-policy"], queryFn: () => api("/admin/defense/policy") as Promise<{ policy?: { effective?: { enabled?: boolean } }; hourly_used?: number; hourly_limit?: number }> });
   const optimization = useAIOptimization(true);
   const autoOptimizeState = useAutoOptimizeRowState();
@@ -286,15 +286,16 @@ export function AIRows({ open }: { open: Open }) {
       setBusy(false);
     }
   }
-  async function toggleLaya(on: boolean) {
-    if (!laya.data) return;
+  async function toggleJudge(on: boolean) {
+    if (!judge.data) return;
     setBusy(true);
     setError("");
     try {
-      await api("/admin/defense/laya", "PUT", { mode: laya.data.mode, gate_id: laya.data.gate_id, enabled: on, url: laya.data.url, model: laya.data.model, warmup_seconds: laya.data.warmup_seconds ?? 300, key: "" });
+      await api("/admin/defense/judge", "PUT", buildJudgeTogglePayload(judge.data, on));
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["laya"] }),
+        client.invalidateQueries({ queryKey: ["judge"] }),
         client.invalidateQueries({ queryKey: ["ai-optimization"] }),
+        client.invalidateQueries({ queryKey: ["observe-system-health"] }),
       ]);
     } catch (e) {
       setError(formError(e, {}).message);
@@ -320,10 +321,9 @@ export function AIRows({ open }: { open: Open }) {
   const dshState = read(q, (data) => data.settings.enabled && !data.ready
     ? data.status.state === "failed" ? { text: "启动失败", tone: "bad" } : plain("正在启动")
     : !data.settings.version ? plain("未下载") : null);
-  const layaIdle = !!notices.data?.notices?.some((n) => n.id === "laya-deployed-disabled");
-  const layaState = read(laya, (data) => data.enabled ? null : layaIdle ? warn("已部署 · 未启用") : data.verified ? warn("已实测 · 未启用") : plain("未启用"));
+  const judgeState = read(judge, (data) => data.enabled ? null : data.verified ? warn("已测试 · 未启用") : data.base_url ? warn("未验证") : plain("未配置"));
   const dshBlocked = settings && !settings.enabled && !settings.domain ? "先在「dsh 服务与版本」里下载并填写地址" : "";
-  const layaBlocked = laya.data && !laya.data.enabled && !laya.data.verified ? (layaIdle ? "已检测到运行中的 Laya，点下方「Laya 推理与部署」一键实测启用" : "先在「Laya 推理与部署」保存并通过实测") : "";
+  const judgeBlocked = judge.data && !judge.data.enabled && !judge.data.verified ? "先在「判断模型」测试通过再启用" : "";
   const missingPrereqs = missingOptimizationPrereqs(optimization.data?.readiness);
   const optActiveBuckets =
     typeof optimization.data?.readiness.active_buckets_count === "number" &&
@@ -359,14 +359,14 @@ export function AIRows({ open }: { open: Open }) {
     : plain("只生成草稿"));
   return <>
     {q.error ? <Notice tone="bad">读取 dsh 状态失败：{clause(q.error)}</Notice> : null}
-    {laya.error ? <Notice tone="bad">读取 Laya 状态失败：{clause(laya.error)}</Notice> : null}
+    {judge.error ? <Notice tone="bad">读取判断模型状态失败：{clause(judge.error)}</Notice> : null}
     {optimization.error ? <Notice tone="bad">读取持续优化状态失败：{clause(optimization.error)}</Notice> : null}
     {error && <Notice tone="bad">{error}</Notice>}
     <SwitchField placement="end" label="启用 AI 助手 dsh" description={dshBlocked || "在控制台里对话、分析事件并生成待确认草稿"} checked={!!settings?.enabled} disabled={busy || !settings || !!dshBlocked} onCheckedChange={(on) => void toggleDsh({ enabled: on })} />
     <ValueRow setting="dsh" state={dshState} onOpen={() => open("dsh")} />
-    <SwitchField placement="end" label="启用 Laya 自动初筛" description={layaBlocked || "初筛安全事件与 VPS 运维异常"} checked={!!laya.data?.enabled} disabled={busy || !laya.data || !!layaBlocked} onCheckedChange={(on) => void toggleLaya(on)} />
-    <ValueRow setting="laya" state={layaState} onOpen={() => open("laya")} />
-    <SwitchField placement="end" label="Laya 判为可疑的事件自动交给 dsh 分析" description={settings?.auto_analyze && laya.data && !laya.data.enabled ? "当前 Laya 未启用，需先启用 Laya 自动初筛才会触发" : undefined} checked={!!settings?.auto_analyze} disabled={busy || !settings || !settings.enabled} onCheckedChange={(on) => void toggleDsh({ auto_analyze: on })} />
+    <SwitchField placement="end" label="启用判断模型" description={judgeBlocked || "通过 OpenAI、Anthropic、Gemini 或兼容中转站的模型接口初筛安全事件与运维异常"} checked={!!judge.data?.enabled} disabled={busy || !judge.data || !!judgeBlocked} onCheckedChange={(on) => void toggleJudge(on)} />
+    <ValueRow setting="judge" state={judgeState} onOpen={() => open("judge")} />
+    <SwitchField placement="end" label="模型判为可疑的事件自动交给 dsh 分析" description={settings?.auto_analyze && judge.data && !judge.data.enabled ? "当前判断模型未启用，需先启用判断模型才会触发" : undefined} checked={!!settings?.auto_analyze} disabled={busy || !settings || !settings.enabled} onCheckedChange={(on) => void toggleDsh({ auto_analyze: on })} />
     <SwitchField placement="end" label="启用 CF 优选持续自动优化" description={optDescription} checked={!!optimization.data?.settings.enabled} disabled={busy || !optimization.data} onCheckedChange={(on) => void toggleOptimization(on)} />
     <ValueRow setting="ai-optimization" detail="巡检间隔、单日上限、模型单价与预算（明细见运行观测 → AI 判断与费用）" state={optCostState} onOpen={() => open("ai-optimization")} />
     <ValueRow setting="ai-profile" state={null} onOpen={() => open("ai-profile")} />

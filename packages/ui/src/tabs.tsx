@@ -1,6 +1,15 @@
 // Weir 页内标签：底部（或垂直左侧）细分隔线 + 连续弹性滑动指示条；lite 档直接切位。
 // 交互参考 LeiBox / Base UI Tabs Indicator，实现为自写。
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
 import { useMotionTier } from "./motion-tier";
@@ -34,35 +43,53 @@ function Tabs({ className, orientation = "horizontal", value, ...props }: TabsPr
 export const tabListClass =
   "weir-tabs-list flex min-w-0 items-end overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--weir-line-soft)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
 
-function TabsList({ className, children, style, ...props }: TabsPrimitive.List.Props) {
-  const { orientation, value } = useContext(TabsContext);
-  const tier = useMotionTier();
-  const listRef = useRef<HTMLDivElement>(null);
-  const indicatorRef = useRef<HTMLSpanElement>(null);
-  const didMountRef = useRef(false);
+export function computeHorizontalOverflow(el: HTMLElement) {
+  return {
+    left: el.scrollLeft > 1,
+    right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
+  };
+}
+
+// 加宽渐隐区并在 25px 处压到 18% 不透明度，避免首项左内边距与页签间隙把 33px 线性渐隐吃空。
+const TABS_FADE_MID = "var(--weir-gap-25)";
+const TABS_FADE_END_EXPR = "var(--weir-gap-41) + var(--weir-gap-17)";
+
+export function buildTabsMaskImage(fade: { left: boolean; right: boolean }): string | undefined {
+  if (!fade.left && !fade.right) return undefined;
+  const start = fade.left
+    ? `transparent 0px, rgb(0 0 0 / 0.18) ${TABS_FADE_MID}, black calc(${TABS_FADE_END_EXPR})`
+    : "black 0px";
+  const end = fade.right
+    ? `black calc(100% - var(--weir-gap-41) - var(--weir-gap-17)), rgb(0 0 0 / 0.18) calc(100% - ${TABS_FADE_MID}), transparent 100%`
+    : "black 100%";
+  return `linear-gradient(to right, ${start}, ${end})`;
+}
+
+// 横向滚动标签/导航共用的溢出渐隐状态；监听滚动、尺寸、子项增减与字体加载完成。
+export function useHorizontalOverflowFade(
+  ref: RefObject<HTMLElement | null>,
+  orientation: "horizontal" | "vertical" = "horizontal",
+  triggerKey?: unknown,
+) {
+  const updateRef = useRef<() => void>(() => {});
   const [fade, setFade] = useState({ left: false, right: false });
-  const hasIndicator = useSlidingIndicator({
-    containerRef: listRef,
-    indicatorRef,
-    activeSelector: "[aria-selected='true'], [aria-current='page']",
-    mode: "bar",
-    orientation,
-    triggerKey: value,
-  });
 
   useLayoutEffect(() => {
-    const el = listRef.current;
+    const el = ref.current;
     if (!el || orientation !== "horizontal") {
+      updateRef.current = () => {};
       setFade((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
       return;
     }
     const updateFade = () => {
-      const left = el.scrollLeft > 1;
-      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+      const next = computeHorizontalOverflow(el);
+      setFade((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
     };
+    updateRef.current = updateFade;
     updateFade();
+    const raf = requestAnimationFrame(updateFade);
     el.addEventListener("scroll", updateFade, { passive: true });
+    el.addEventListener("scrollend", updateFade, { passive: true });
     const ro = new ResizeObserver(updateFade);
     ro.observe(el);
     for (const child of Array.from(el.children)) ro.observe(child);
@@ -71,12 +98,42 @@ function TabsList({ className, children, style, ...props }: TabsPrimitive.List.P
       updateFade();
     });
     mo.observe(el, { childList: true });
+    let cancelled = false;
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) updateFade();
+      });
+    }
     return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
       el.removeEventListener("scroll", updateFade);
+      el.removeEventListener("scrollend", updateFade);
       ro.disconnect();
       mo.disconnect();
     };
-  }, [orientation, value]);
+  }, [ref, orientation, triggerKey]);
+
+  const refreshFade = useCallback(() => updateRef.current(), []);
+  const maskImage = orientation === "horizontal" ? buildTabsMaskImage(fade) : undefined;
+  return { fade, maskImage, refreshFade };
+}
+
+function TabsList({ className, children, style, ...props }: TabsPrimitive.List.Props) {
+  const { orientation, value } = useContext(TabsContext);
+  const tier = useMotionTier();
+  const listRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const didMountRef = useRef(false);
+  const { fade, maskImage, refreshFade } = useHorizontalOverflowFade(listRef, orientation, value);
+  const hasIndicator = useSlidingIndicator({
+    containerRef: listRef,
+    indicatorRef,
+    activeSelector: "[aria-selected='true'], [aria-current='page']",
+    mode: "bar",
+    orientation,
+    triggerKey: value,
+  });
 
   useEffect(() => {
     const el = listRef.current;
@@ -96,13 +153,11 @@ function TabsList({ className, children, style, ...props }: TabsPrimitive.List.P
         active.scrollIntoView({ inline: "nearest", block: "nearest", behavior });
       }
     }
+    refreshFade();
+    const raf = requestAnimationFrame(refreshFade);
     didMountRef.current = true;
-  }, [orientation, value, tier]);
-
-  const maskImage =
-    orientation === "horizontal" && (fade.left || fade.right)
-      ? `linear-gradient(to right, ${fade.left ? "transparent, black 29px" : "black 0px"}, ${fade.right ? "black calc(100% - 29px), transparent" : "black 100%"})`
-      : undefined;
+    return () => cancelAnimationFrame(raf);
+  }, [orientation, value, tier, refreshFade]);
 
   return (
     <TabsPrimitive.List

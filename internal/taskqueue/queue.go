@@ -303,7 +303,7 @@ func (q *Queue) Claim(ctx context.Context, gate int, caps contracts.CapabilityDo
 			return nil
 		}
 		downloads, e := q.Ent.WorkerTask.Query().Where(workertask.GateID(gate), workertask.StatusIn(activeStatuses...),
-			workertask.KindIn(contracts.ActionAssetFetch, contracts.ActionReleaseReplace, contracts.TaskLayaInstall, contracts.TaskCoreInstall, contracts.TaskLayaPrepare)).Count(ctx)
+			workertask.KindIn(contracts.ActionAssetFetch, contracts.ActionReleaseReplace, contracts.TaskCoreInstall)).Count(ctx)
 		if e != nil {
 			return e
 		}

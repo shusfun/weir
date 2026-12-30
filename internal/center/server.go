@@ -114,8 +114,9 @@ type Server struct {
 	tasks            taskLog
 	autoBlockCorrupt autoBlockCorruptState
 	communication    communicationBuffer
-	layaHealth       layaHealthState
-	layaHosting      layaHostingState
+	judgeState       judgeHealthState
+	judgeClientOnce  sync.Once
+	judgeClient      *http.Client
 	// kernelDefaultAfter：下载任务编号 → 下载成功后设为默认（内核页「下载并设为默认」）。
 	kernelDefaultAfter sync.Map
 	// weirRel 缓存与中心同版本的 Weir 发布信息（见 gate_follow.go）。
@@ -619,7 +620,6 @@ func (s *Server) StartBackground(ctx context.Context) {
 	s.startBG(s.preloadNetbucketAssets)
 	s.startBG(s.runCredSync)
 	s.startBG(s.observeResources)
-	s.startBG(s.observeLayaHealth)
 	s.startBG(s.workerMaintenance)
 	s.startBG(s.observationLoop)
 	if !s.Config.Installed {

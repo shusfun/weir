@@ -1,21 +1,9 @@
 "use client";
 
 import {
-  Children,
-  cloneElement,
-  createContext,
-  isValidElement,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentProps,
-  type CSSProperties,
-  type ReactElement,
-  type ReactNode,
+  Children, cloneElement, createContext, isValidElement, useContext, useId, useLayoutEffect,
+  useMemo, useRef, useState,
+  type ComponentProps, type CSSProperties, type ReactElement, type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 
@@ -32,8 +20,15 @@ import { XIcon } from "lucide-react";
 import { originFor, pressOrigin } from "./press-origin";
 import { useMotionTier } from "./motion-tier";
 import { OverlayBody } from "./overlay-layout";
+import { useDialogOverflow } from "./dialog-scroll";
+import { OverlayOpenContext, dialogLayerZIndex, useDialogStackState, useOverlayOpenState } from "./overlay-stack";
 
-type DialogSlots = { host: HTMLElement | null; formId: string | null; size: keyof typeof dialogSizes };
+type DialogSlots = {
+  host: HTMLElement | null;
+  formId: string | null;
+  size: keyof typeof dialogSizes;
+  overflowBottom: boolean;
+};
 const DialogSlotContext = createContext<DialogSlots | null>(null);
 
 function elementChildren(node: ReactElement) {
@@ -88,66 +83,29 @@ function isHeader(node: ReactNode) {
   );
 }
 
-function isBlank(node: ReactNode) {
-  return typeof node === "string" && node.trim() === "";
+const isBlank = (node: ReactNode) => typeof node === "string" && node.trim() === "";
+function isSrOnlyHeader(nodes: ReactNode[]) {
+  return nodes.length > 0 && nodes.every((n) => isValidElement<{ className?: string }>(n)
+    && (n.type === DialogTitle || n.type === DialogDescription) && /\bsr-only\b/.test(n.props.className ?? ""));
 }
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
-}
-
-function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
-  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
-}
-
-function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
-}
-
-function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
-}
-
-// 打开中的弹窗按打开顺序排成一摞（二级弹窗、确认框都算）：后打开的比下面那层低一档，下面那层原地不动，
-// 只被一层更淡的遮罩压暗。只在弹窗挂载期间登记（含退场动画），关闭后自动移出。
-const dialogStack: string[] = [];
-const stackListeners = new Set<() => void>();
-const notifyStack = () => stackListeners.forEach((l) => l());
-
-function useDialogDepth(id: string) {
-  useLayoutEffect(() => {
-    dialogStack.push(id);
-    notifyStack();
-    return () => {
-      const i = dialogStack.indexOf(id);
-      if (i >= 0) dialogStack.splice(i, 1);
-      notifyStack();
-    };
-  }, [id]);
-  return useSyncExternalStore(
-    (l) => {
-      stackListeners.add(l);
-      return () => void stackListeners.delete(l);
-    },
-    () => Math.max(0, dialogStack.indexOf(id)),
-    () => 0,
+const Dialog = ({ open, defaultOpen, onOpenChange, ...props }: DialogPrimitive.Root.Props) => {
+  const { isOpen, handleOpenChange } = useOverlayOpenState(open, defaultOpen, onOpenChange);
+  return (
+    <OverlayOpenContext.Provider value={isOpen}>
+      <DialogPrimitive.Root
+        data-slot="dialog"
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={handleOpenChange}
+        {...props}
+      />
+    </OverlayOpenContext.Provider>
   );
-}
-
-// 按层与嵌套深度计算基于 tokens.css 的层级表达式：
-// page 弹窗从 --weir-z-dialog 起随深度递增，上限不超过 --weir-z-dialog-top；
-// top 弹窗从 --weir-z-dialog-top 起随深度递增，上限严格低于 --weir-z-floating。
-function dialogLayerZIndex(layer: "page" | "top", depth: number): string {
-  const safeDepth = Number.isFinite(depth) && depth > 0 ? Math.floor(depth) : 0;
-  if (layer === "top") {
-    return safeDepth > 0
-      ? "min(calc(var(--weir-z-floating) - 1), calc(var(--weir-z-dialog-top) + var(--weir-dialog-depth)))"
-      : "var(--weir-z-dialog-top)";
-  }
-  return safeDepth > 0
-    ? "min(var(--weir-z-dialog-top), calc(var(--weir-z-dialog) + var(--weir-dialog-depth)))"
-    : "var(--weir-z-dialog)";
-}
+};
+const DialogTrigger = ({ ...props }: DialogPrimitive.Trigger.Props) => <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
+const DialogPortal = ({ ...props }: DialogPrimitive.Portal.Props) => <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
+const DialogClose = ({ ...props }: DialogPrimitive.Close.Props) => <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 
 function DialogOverlay({
   className,
@@ -190,12 +148,34 @@ const sheetFit = "max-sm:top-auto max-sm:max-h-[calc(100dvh-var(--weir-space-6))
 const sheetFull = "max-sm:top-[calc(var(--weir-dialog-sheet-top)_+_var(--weir-dialog-depth)_*_var(--weir-space-4))] max-sm:max-h-none";
 const anchored = "top-[calc(var(--weir-dialog-top)_+_var(--weir-dialog-depth)_*_var(--weir-space-6))] max-h-[calc(100dvh_-_var(--weir-dialog-top)_-_var(--weir-space-6)_-_var(--weir-dialog-depth)_*_var(--weir-space-6))]";
 
+const BODY_INPUT_SELECTOR = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='combobox']";
+const NON_TEXT_INPUT_TYPES = new Set(["hidden", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"]);
+
+// 查找弹窗正文里第一个可编辑输入控件；跳过隐藏/禁用/只读及 Base UI 内部 aria-hidden 的辅助 input。
+function findFirstBodyInput(popup: HTMLElement | null): HTMLElement | null {
+  const body = popup?.querySelector('[data-slot="dialog-body"]');
+  if (!body) return null;
+  for (const el of body.querySelectorAll<HTMLElement>(BODY_INPUT_SELECTOR)) {
+    if (el.tabIndex < 0 || el.getAttribute("tabindex") === "-1") continue;
+    if (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") continue;
+    if (el.closest("[aria-hidden='true'], [hidden], [inert], fieldset:disabled")) continue;
+    if (el.tagName === "INPUT" && NON_TEXT_INPUT_TYPES.has((el.getAttribute("type") || "text").toLowerCase())) continue;
+    if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && (el.hasAttribute("readonly") || (el as HTMLInputElement).readOnly)) continue;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+    if (cs && (cs.display === "none" || cs.visibility === "hidden")) continue;
+    return el;
+  }
+  return null;
+}
+
 type ContentProps = DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   size?: keyof typeof dialogSizes;
   placement?: "top" | "palette";
   // layer="top"：确认框一类必须在最上面的弹窗（盖过 dsh 等常驻的浮动窗口）
   layer?: "page" | "top";
+  // 默认沿用 Base UI（首个可 tab 元素）；body-input 只给设置弹窗外壳等使用：初开优先聚焦正文首个可输入控件，否则聚焦弹窗容器本身
+  initialFocusTarget?: "default" | "body-input";
 };
 
 function DialogContent({ children, ...rest }: ContentProps) {
@@ -232,19 +212,31 @@ function DialogLayer({
   size = "sm",
   placement = "top",
   layer = "page",
+  initialFocusTarget = "default",
+  initialFocus,
   ...props
 }: Omit<ContentProps, "children"> & { id: string; formId: string | null; header: ReactNode[]; body: ReactNode[] }) {
-  const depth = useDialogDepth(id);
+  const { depth, covered } = useDialogStackState(id);
   const zIndex = dialogLayerZIndex(layer, depth);
   const tier = useMotionTier();
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [popup, setPopup] = useState<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const slots = useMemo(() => ({ host, formId, size }), [host, formId, size]);
+  const overflow = useDialogOverflow(viewportRef, popup);
+  const slots = useMemo(
+    () => ({ host, formId, size, overflowBottom: overflow.bottom }),
+    [host, formId, size, overflow.bottom],
+  );
   const sheet = placement === "top";
-  useLayoutEffect(() => {
-    if (viewportRef.current) viewportRef.current.scrollTop = 0;
-  }, [popup]);
+  const resolvedInitialFocus =
+    initialFocus !== undefined
+      ? initialFocus
+      : initialFocusTarget === "body-input"
+        ? (openType: string) => {
+            if (!popup) return false;
+            return openType === "touch" ? popup : (findFirstBodyInput(popup) ?? popup);
+          }
+        : undefined;
   // 从点击的地方展开：挂载时（首帧绘制前）把按压点设为缩放中心，0.96→1 的缩放朝按压点收拢；关闭时沿用同一中心收回去。
   // 窄屏是底部抽屉（不缩放），省电档只淡入不缩放。
   useLayoutEffect(() => {
@@ -262,6 +254,8 @@ function DialogLayer({
         data-tour="dialog"
         data-size={size}
         data-depth={depth}
+        data-covered={covered ? "true" : undefined}
+        initialFocus={resolvedInitialFocus}
         style={{ "--weir-dialog-depth": depth, zIndex, ...(style as CSSProperties) } as CSSProperties}
         className={cn(
           layer === "top" ? "z-[var(--weir-z-dialog-top)]" : "z-[var(--weir-z-dialog)]",
@@ -276,12 +270,22 @@ function DialogLayer({
         {/* 底部抽屉的把手：只是提示可以下滑关闭的样子，关闭仍用右上角关闭键、Esc 与点遮罩 */}
         {sheet && <div aria-hidden data-slot="dialog-handle" className="weir-sheet-handle mb-0 hidden max-sm:block" />}
         {header.length > 0 && (
-          <div data-slot="dialog-pinned-header" className="relative z-[1] flex shrink-0 flex-col gap-[var(--weir-gap-5)] bg-[var(--weir-raised)]">
+          <div
+            data-slot="dialog-pinned-header"
+            data-overflow-top={overflow.top ? "true" : undefined}
+            data-divider={overflow.top ? "true" : undefined}
+            className={cn(
+              "relative z-[1] flex shrink-0 flex-col gap-[var(--weir-gap-5)] bg-[var(--weir-raised)]",
+              isSrOnlyHeader(header) && "sr-only",
+            )}
+          >
             {header}
           </div>
         )}
         <OverlayBody
           data-slot="dialog-body"
+          data-overflow-top={overflow.top ? "true" : undefined}
+          data-overflow-bottom={overflow.bottom ? "true" : undefined}
           viewportRef={viewportRef}
           className="min-h-0 min-w-0 flex-auto"
           viewportClassName="weir-focus-gutter"
@@ -289,7 +293,12 @@ function DialogLayer({
         >
           {body}
         </OverlayBody>
-        <div ref={setHost} data-slot="dialog-footer-host" className="shrink-0 empty:hidden" />
+        <div
+          ref={setHost}
+          data-slot="dialog-footer-host"
+          data-overflow-bottom={overflow.bottom ? "true" : undefined}
+          className="shrink-0 empty:hidden"
+        />
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
@@ -323,10 +332,11 @@ function DialogHeader({ className, ...props }: ComponentProps<"div">) {
 
 // 固定头自定义区域：与 DialogHeader / DialogTitle / DialogDescription 一起收进 dialog-pinned-header，
 // 用于把紧凑标题条或 TabsList 吸顶固定在滚动正文上方。
-function DialogPinned({ className, ...props }: ComponentProps<"div">) {
+function DialogPinned({ className, divider = false, ...props }: ComponentProps<"div"> & { divider?: boolean }) {
   return (
     <div
       data-slot="dialog-pinned"
+      data-divider={divider ? "true" : undefined}
       className={cn("flex min-w-0 flex-col gap-[var(--weir-space-2)]", className)}
       {...props}
     />
@@ -364,12 +374,16 @@ function DialogFooter({
         return child;
       })
     : children;
+  const hasFooterDivider = !inline && Boolean(slot?.overflowBottom);
   const footer = (
     <div
       data-slot="dialog-footer"
+      data-divider={hasFooterDivider ? "true" : undefined}
       className={cn(
-        "flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] border-t border-[var(--weir-line-soft)] bg-transparent",
-        inline ? "pt-[var(--weir-space-3)]" : "weir-dialog-footer rounded-b-[var(--weir-radius-dialog)]",
+        "flex shrink-0 flex-col-reverse gap-[var(--weir-space-2)] border-t bg-transparent",
+        inline
+          ? "border-[var(--weir-line-soft)] pt-[var(--weir-space-3)]"
+          : "weir-dialog-footer rounded-b-[var(--weir-radius-dialog)] border-transparent",
         !compact &&
           (hasMessage
             ? "sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between sm:gap-[var(--weir-space-4)]"
@@ -448,16 +462,6 @@ function DialogDescription({
 }
 
 export {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogOverlay,
-  DialogPinned,
-  DialogPortal,
-  DialogTitle,
-  DialogTrigger,
-  dialogLayerZIndex,
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader,
+  DialogOverlay, DialogPinned, DialogPortal, DialogTitle, DialogTrigger, dialogLayerZIndex,
 };

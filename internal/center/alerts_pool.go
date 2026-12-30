@@ -59,17 +59,70 @@ func (s *Server) applyExitProbeHealth(ctx context.Context, exitID int, h nodeHea
 		return h
 	}
 	if pr, ok := s.loadExitProbe(ctx, exitOwner(exitID)); ok && !pr.OK {
-		return nodeHealth{Status: "down", Why: "出口实测失败：" + firstNonEmpty(pr.Error, pr.Note)}
+		why := "出口实测失败"
+		if detail := firstNonEmpty(pr.Error, pr.Note); detail != "" {
+			why += "：" + detail
+		}
+		return nodeHealth{Status: "down", Why: why}
 	}
 	return h
 }
 
-func isDailyPoolCandidate(chained bool, health nodeHealth) bool {
-	return !chained && health.Status != "down"
+// applyGateEligibilityHealth 把离线与超额按量耗尽等非手动异常降权为 down，保留成员并排到末尾。
+func applyGateEligibilityHealth(res gateEligibilityResult, h nodeHealth) nodeHealth {
+	if h.Status == "down" {
+		return h
+	}
+	if !res.Facts.Online {
+		return nodeHealth{Status: "down", Why: "VPS 离线"}
+	}
+	if res.Facts.QuotaExhausted {
+		return nodeHealth{Status: "down", Why: gateQuotaExhaustedMsg(res.Facts)}
+	}
+	return h
 }
 
-func isAISelectorNode(n *ent.Node, exitID int, health nodeHealth) bool {
-	return n != nil && n.Enabled && n.Kernel == "sing-box" && n.Role != node.RoleRelay && n.ExitID == exitID && health.Status != "down"
+// nodeHealthTier 返回三档降权顺序：ok(0) → unknown(1) → down(2)。
+// 任何非 ok / 非 down 的状态（未测、过期、受限等）统一归为 unknown(1)。
+func nodeHealthTier(status string) int {
+	switch status {
+	case "ok":
+		return 0
+	case "down":
+		return 2
+	default:
+		return 1
+	}
+}
+
+// sortRefsByHealthTier 按 ok(0) → unknown(1) → down(2) 稳定排序，未知引用归为 unknown。
+func sortRefsByHealthTier(refs []string, tierByRef map[string]int) {
+	if len(refs) < 2 || len(tierByRef) == 0 {
+		return
+	}
+	tier := func(ref string) int {
+		if t, ok := tierByRef[ref]; ok {
+			return t
+		}
+		return nodeHealthTier("")
+	}
+	slices.SortStableFunc(refs, func(a, b string) int { return tier(a) - tier(b) })
+}
+
+// isDailyPoolEligible 是日常「自动选择」池的结构资格（不看健康）：非链式。
+func isDailyPoolEligible(chained bool) bool {
+	return !chained
+}
+
+// isAISelectorCandidate 是 AI 专线候选的结构条件（不看健康）：启用、sing-box、非中转、指向该出口。
+// 展开、池计数与管理端分母共用，避免分母和成员各算一份。
+func isAISelectorCandidate(n *ent.Node, exitID int) bool {
+	return n != nil && n.Enabled && n.Kernel == "sing-box" && n.Role != node.RoleRelay && n.ExitID == exitID
+}
+
+// isNodeHealthAvailable 判定观测健康是否可用（只供计数、告警与面板提示，不参与成员剔除）。
+func isNodeHealthAvailable(health nodeHealth) bool {
+	return health.Status != "down"
 }
 
 type systemPoolCandidates struct {
@@ -145,12 +198,13 @@ func (s *Server) collectSystemPoolGates(ctx context.Context, selectorExits []int
 			continue
 		}
 		h = s.applyExitProbeHealth(ctx, n.ExitID, h)
-		if ex.Kind == entexit.KindFreedom {
-			daily.add(g, isDailyPoolCandidate(false, h))
+		healthy := isNodeHealthAvailable(h)
+		if ex.Kind == entexit.KindFreedom && isDailyPoolEligible(false) {
+			daily.add(g, healthy)
 		}
-		if slices.Contains(selectorExits, n.ExitID) && n.Enabled && n.Kernel == "sing-box" && n.Role != node.RoleRelay {
+		if slices.Contains(selectorExits, n.ExitID) && isAISelectorCandidate(n, n.ExitID) {
 			p := aiPools[n.ExitID]
-			p.add(g, isAISelectorNode(n, n.ExitID, h))
+			p.add(g, healthy)
 			aiPools[n.ExitID] = p
 		}
 	}

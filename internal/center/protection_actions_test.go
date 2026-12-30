@@ -32,8 +32,8 @@ func TestAutomaticProtectionRequiresBoundRunAndExpires(t *testing.T) {
 	}
 	grant := securityRunGrant{RunID: randomHex(16), EventID: event.ID, TraceID: event.TraceID, Until: time.Now().Add(time.Minute)}
 	bound := context.WithValue(withTrace(ctx, event.TraceID), securityRunKey{}, grant)
-	// ops_analysis / laya_remediation 即便持有有效安全运行授权也绝不允许自动执行。
-	for _, nonAuto := range []DraftOrigin{DraftOriginOpsAnalysis, DraftOriginLayaRemediation, DraftOriginAdminChat, DraftOriginConsole} {
+	// ops_analysis / judge_remediation 即便持有有效安全运行授权也绝不允许自动执行。
+	for _, nonAuto := range []DraftOrigin{DraftOriginOpsAnalysis, DraftOriginJudgeRemediation, DraftOriginAdminChat, DraftOriginConsole} {
 		if applied, err := s.tryAutomaticProtection(bound, &Draft{ID: randomToken(12), Origin: nonAuto, Steps: steps}); applied || err != nil {
 			t.Fatalf("non-auto origin %s became automatic (applied=%v err=%v)", nonAuto, applied, err)
 		}

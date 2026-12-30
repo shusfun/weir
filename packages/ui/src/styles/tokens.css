@@ -97,10 +97,12 @@
   --weir-shade-strong: rgb(27 28 31 / 0.17);
   --weir-shade-float: rgb(27 28 31 / 0.19);
   --weir-shade-pill: rgb(0 0 0 / 0.21);
+  --weir-shade-key-solid: rgb(27 28 31 / 0.12);
   --weir-highlight: inset 0 1px 0 var(--weir-highlight-color);
   --weir-shadow-card: 0 1px 3px var(--weir-shade-faint), 0 13px 33px var(--weir-shade);
   --weir-shadow-float: 0 29px 69px var(--weir-shade-float);
   --weir-shadow-pill: 0 7px 17px var(--weir-shade-pill);
+  --weir-shadow-key-solid: 0 1px 3px var(--weir-shade-key-solid);
   --weir-inset: transparent;
   --weir-neu-hi: transparent;
   --weir-neu-lo: transparent;
@@ -445,10 +447,12 @@
   --weir-shade-strong: rgb(0 0 0 / 0.61);
   --weir-shade-float: rgb(0 0 0 / 0.61);
   --weir-shade-pill: rgb(0 0 0 / 0.19);
+  --weir-shade-key-solid: rgb(0 0 0 / 0.24);
   --weir-highlight: inset 0 1px 0 var(--weir-highlight-color);
   --weir-shadow-card: 0 1px 0 var(--weir-shade-faint), 0 17px 41px var(--weir-shade);
   --weir-shadow-float: 0 29px 69px var(--weir-shade-float);
   --weir-shadow-pill: 0 7px 17px var(--weir-shade-pill);
+  --weir-shadow-key-solid: 0 1px 3px var(--weir-shade-key-solid);
 
   --weir-ink: var(--weir-swatch-night-ink);
   --weir-ink-2: var(--weir-swatch-night-ink-2);

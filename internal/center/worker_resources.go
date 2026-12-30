@@ -21,11 +21,6 @@ func (s *Server) recordWorkerResources(ctx context.Context, id int, res contract
 	if res.SourcesObservedAt != nil && res.SourcesObservedAt.After(time.Now().Add(time.Minute)) {
 		return errors.New("invalid source observation timestamp")
 	}
-	for _, observation := range res.Components {
-		if observation.ObservedAt.After(time.Now().Add(time.Minute)) {
-			return errors.New("invalid worker component timestamp")
-		}
-	}
 	b, err := json.Marshal(workerResourceObservation{res, time.Now().UTC()})
 	if err != nil {
 		return err

@@ -42,7 +42,7 @@ func TestAccountPolicyApprovalHistoryRollbackAndPermissions(t *testing.T) {
 	if current.Revision != before.Revision || len(d.Steps[0].Diff) == 0 || !strings.Contains(strings.Join(d.Steps[0].Preview, " "), "放宽警告") {
 		t.Fatal("missing preview or immediate activation", d)
 	}
-	for _, origin := range []DraftOrigin{DraftOriginSecurityEvent, DraftOriginLayaRemediation} {
+	for _, origin := range []DraftOrigin{DraftOriginSecurityEvent, DraftOriginJudgeRemediation} {
 		policy, err := draftPolicy(origin)
 		if err != nil {
 			t.Fatal(err)

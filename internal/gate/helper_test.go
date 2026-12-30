@@ -37,6 +37,18 @@ func newTestHelperPaths(t *testing.T) Paths {
 	}
 }
 
+type helperTestTransport struct {
+	url  string
+	base http.RoundTripper
+}
+
+func (h helperTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme = "http"
+	r.URL.Host = strings.TrimPrefix(h.url, "http://")
+	return h.base.RoundTrip(r)
+}
+
 func reserveDistinctPorts(t *testing.T, count int) []int {
 	t.Helper()
 	seen := map[int]bool{}

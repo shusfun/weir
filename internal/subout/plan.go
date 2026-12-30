@@ -71,8 +71,20 @@ type Item struct {
 	Type              string
 	Ref               string
 	EdgeCandidateCode string
+	Health            string // ok | unknown | down；空值按 unknown 处理
 	Auto              bool
 	Direct            bool
+}
+
+func itemHealthTier(status string) int {
+	switch status {
+	case "ok":
+		return 0
+	case "down":
+		return 2
+	default:
+		return 1
+	}
 }
 
 func (it Item) isEdge() bool { return strings.TrimSpace(it.EdgeCandidateCode) != "" }
@@ -185,7 +197,12 @@ func (p *Plan) automaticGroupNames(nodes []string) map[int]string {
 func (p *Plan) layout(names []string, items []Item) layout {
 	refs := map[string]string{}
 	edgeByRef := map[string]bool{}
-	var auto, autoRefs []string
+	type autoMember struct {
+		name string
+		ref  string
+		tier int
+	}
+	var autoMembers []autoMember
 	var airport, airportRefs []string
 	var autoHasEdge bool
 	for i, item := range items {
@@ -202,12 +219,17 @@ func (p *Plan) layout(names []string, items []Item) layout {
 			continue
 		}
 		if item.Direct && item.Auto {
-			auto = append(auto, names[i])
-			autoRefs = append(autoRefs, item.Ref)
+			autoMembers = append(autoMembers, autoMember{name: names[i], ref: item.Ref, tier: itemHealthTier(item.Health)})
 			if isEdge {
 				autoHasEdge = true
 			}
 		}
+	}
+	slices.SortStableFunc(autoMembers, func(a, b autoMember) int { return a.tier - b.tier })
+	auto := make([]string, len(autoMembers))
+	autoRefs := make([]string, len(autoMembers))
+	for i, m := range autoMembers {
+		auto[i], autoRefs[i] = m.name, m.ref
 	}
 	var custom, automatic []group
 	automaticNames := p.automaticGroupNames(names)

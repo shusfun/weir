@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func TestRejudgeRegistryKeepsExistingBranches(t *testing.T) {
@@ -44,11 +44,11 @@ func TestEdgeDraftEnableKeepsDirectAndRestoresOnUnknown(t *testing.T) {
 		origin      DraftOrigin
 		probeResult string
 		wantStatus  int
-		withLaya    bool
+		withJudge   bool
 	}{
-		{name: "ops_passed", origin: DraftOriginOpsAnalysis, probeResult: "passed", wantStatus: 200, withLaya: true},
-		{name: "ops_unknown_rollback", origin: DraftOriginOpsAnalysis, probeResult: "unknown", wantStatus: 422, withLaya: true},
-		{name: "admin_chat_skips_laya", origin: DraftOriginAdminChat, probeResult: "passed", wantStatus: 200, withLaya: false},
+		{name: "ops_passed", origin: DraftOriginOpsAnalysis, probeResult: "passed", wantStatus: 200, withJudge: true},
+		{name: "ops_unknown_rollback", origin: DraftOriginOpsAnalysis, probeResult: "unknown", wantStatus: 422, withJudge: true},
+		{name: "admin_chat_skips_judge", origin: DraftOriginAdminChat, probeResult: "passed", wantStatus: 200, withJudge: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, admin, n, pool := edgeDraftFixture(t)
@@ -62,9 +62,9 @@ func TestEdgeDraftEnableKeepsDirectAndRestoresOnUnknown(t *testing.T) {
 			if err := s.storeNodeTest(ctx, n.ID, nodeTestResult{At: time.Now(), Binding: binding, Status: "failed", External: "failed", TCP: nodeprobe.Check{Status: "failed"}}); err != nil {
 				t.Fatal(err)
 			}
-			if tc.withLaya {
-				model := opsLaya(t, "suspicious")
-				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+			if tc.withJudge {
+				model := opsJudge(t, "suspicious")
+				saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 			}
 			stubDeployedProbe(t, s, func(_ context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
 				if opt.Client.Proxies[0]["servername"] != "cdn.example.test" {
@@ -115,13 +115,13 @@ func seedEdgeDraftProbe(t *testing.T, s *Server, n *ent.Node, c *ent.EdgeCandida
 }
 
 func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
-	for _, scenario := range []string{"retire", "adopt", "update_policy", "retest_failed", "rollback_conflict", "new_member", "stale", "disabled_laya", "disabled_laya_retest_failed"} {
+	for _, scenario := range []string{"retire", "adopt", "update_policy", "retest_failed", "rollback_conflict", "new_member", "stale", "disabled_judge", "disabled_judge_retest_failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, admin, n, pool := edgeDraftFixture(t)
 			ctx := t.Context()
-			if scenario != "disabled_laya" && scenario != "disabled_laya_retest_failed" {
-				model := opsLaya(t, "suspicious")
-				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+			if scenario != "disabled_judge" && scenario != "disabled_judge_retest_failed" {
+				model := opsJudge(t, "suspicious")
+				saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 			}
 			cands, err := s.nodeEdgeCandidates(ctx, pool.ID)
 			if err != nil || len(cands) != 2 {
@@ -142,7 +142,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 						"edge_mode": "edge+direct", "edge_pool_id": pool.ID, "settings": map[string]any{"cdn_host": "cdn.example.test"}}, 200)
 					newNodeIDs <- int(created["id"].(float64))
 				}
-				if scenario == "retest_failed" || scenario == "rollback_conflict" || scenario == "new_member" || scenario == "disabled_laya_retest_failed" {
+				if scenario == "retest_failed" || scenario == "rollback_conflict" || scenario == "new_member" || scenario == "disabled_judge_retest_failed" {
 					return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil
 				}
 				return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 9}, UDP: nodeprobe.Check{Status: "passed"}}, nil
@@ -153,20 +153,20 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			if failed || !strings.Contains(stats, `"p90_bps": null`) || !strings.Contains(stats, `"status": "failed"`) || strings.Contains(stats, "cdn.example.test") {
 				t.Fatal(stats)
 			}
-			layaTok := randomHex(32)
-			layaTrace := randomHex(16)
-			layaGrant := securityRunGrant{RunID: randomHex(16), TraceID: layaTrace, Until: time.Now().Add(time.Minute), Observation: true, Point: "edge.bucket"}
-			if err := s.Store.KV.Set(ctx, "security-run:"+digest(layaTok), mustString(layaGrant), time.Minute); err != nil {
+			judgeTok := randomHex(32)
+			judgeTrace := randomHex(16)
+			judgeGrant := securityRunGrant{RunID: randomHex(16), TraceID: judgeTrace, Until: time.Now().Add(time.Minute), Observation: true, Point: "edge.bucket"}
+			if err := s.Store.KV.Set(ctx, "security-run:"+digest(judgeTok), mustString(judgeGrant), time.Minute); err != nil {
 				t.Fatal(err)
 			}
 			args := map[string]any{"explain": "入口连续失败，调整候选池策略", "action": "edge.pool.retire_candidate", "node_id": n.ID, "edge_pool_id": pool.ID, "candidate_code": cands[0].Code}
 			switch scenario {
-			case "adopt", "retest_failed", "rollback_conflict", "new_member", "disabled_laya_retest_failed":
+			case "adopt", "retest_failed", "rollback_conflict", "new_member", "disabled_judge_retest_failed":
 				args = map[string]any{"explain": "采纳健康新候选替换失效入口", "action": "edge.pool.adopt_candidate", "node_id": n.ID, "edge_pool_id": pool.ID, "addr": "104.16.1.4", "state": "active"}
 			case "update_policy":
 				args = map[string]any{"explain": "放宽入口池策略参数", "action": "edge.pool.update_policy", "node_id": n.ID, "edge_pool_id": pool.ID, "top_k": 4, "min_users": 5}
 			}
-			preview, failed := toolText(t, h, layaTok, "draft_edge_change", args)
+			preview, failed := toolText(t, h, judgeTok, "draft_edge_change", args)
 			if failed || !strings.Contains(preview, `"dry_run": true`) || strings.Contains(preview, "draft_id") {
 				t.Fatal(preview)
 			}
@@ -174,7 +174,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 				t.Fatal("dry run mutated state")
 			}
 			args["dry_run"] = false
-			text, failed := toolText(t, h, layaTok, "draft_edge_change", args)
+			text, failed := toolText(t, h, judgeTok, "draft_edge_change", args)
 			var proposed struct {
 				ID string `json:"draft_id"`
 			}
@@ -183,7 +183,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			}
 			draft, err := s.loadDraft(ctx, proposed.ID)
 			gotCands, _ := s.nodeEdgeCandidates(ctx, pool.ID)
-			if err != nil || draft.Origin != DraftOriginLayaRemediation || draft.Steps[0].EdgeBefore == nil || draft.Steps[0].EdgeBefore.PoolRevision != pool.Revision || gotCands[0].State != edgecandidate.StateActive {
+			if err != nil || draft.Origin != DraftOriginJudgeRemediation || draft.Steps[0].EdgeBefore == nil || draft.Steps[0].EdgeBefore.PoolRevision != pool.Revision || gotCands[0].State != edgecandidate.StateActive {
 				t.Fatalf("proposal invalid or did not preserve applied config: draft=%+v err=%v", draft, err)
 			}
 			path := "/api/v1/admin/ai/drafts/" + proposed.ID + "/apply"
@@ -196,7 +196,7 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 			case "stale":
 				s.Store.Ent.EdgePool.UpdateOneID(pool.ID).AddRevision(1).ExecX(ctx)
 				want = 409
-			case "retest_failed", "rollback_conflict", "new_member", "disabled_laya_retest_failed":
+			case "retest_failed", "rollback_conflict", "new_member", "disabled_judge_retest_failed":
 				want = 422
 			}
 			out := mustJSON(t, admin, "POST", path, map[string]any{}, want)
@@ -215,19 +215,19 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 				return
 			}
 			wantAddr := "104.16.1.4"
-			if scenario == "retire" || scenario == "disabled_laya" {
+			if scenario == "retire" || scenario == "disabled_judge" {
 				wantAddr = "104.16.1.3"
 			}
 			if len(probes) != 1 || <-probes != wantAddr {
 				t.Fatal("wrong entry retested")
 			}
 			switch scenario {
-			case "retest_failed", "disabled_laya_retest_failed":
+			case "retest_failed", "disabled_judge_retest_failed":
 				if actual.Revision <= pool.Revision || len(actualCands) != 2 || !strings.Contains(jsonText(out), "rolled_back") {
 					t.Fatal(actualCands, out)
 				}
-				if scenario == "disabled_laya_retest_failed" && !strings.Contains(jsonText(out), "Laya 未启用，由管理员确认并执行后复测") {
-					t.Fatalf("missing Laya-skipped note on rollback: %v", out)
+				if scenario == "disabled_judge_retest_failed" && !strings.Contains(jsonText(out), "判断模型未启用，由管理员确认并执行后复测") {
+					t.Fatalf("missing judge-skipped note on rollback: %v", out)
 				}
 			case "rollback_conflict":
 				if actual.Name != "管理员同时修改" || !strings.Contains(jsonText(out), "rollback_failed") {
@@ -241,13 +241,13 @@ func TestEdgeDraftChangeDryRunConfirmAndRollback(t *testing.T) {
 				if edgeMembershipPoolID(newNode) != pool.ID {
 					t.Fatal("new member lost its pool", newNode.ID)
 				}
-			case "retire", "disabled_laya":
+			case "retire", "disabled_judge":
 				if actual.Revision != pool.Revision+1 || actualCands[0].State != edgecandidate.StateRetired || out["ops_status"] != "applied" {
 					t.Fatal(actualCands, out)
 				}
-				if scenario == "disabled_laya" {
+				if scenario == "disabled_judge" {
 					a := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("ai.apply")).OnlyX(ctx)
-					if a.Detail["rejudge_note"] != "Laya 未启用，由管理员确认并执行后复测" {
+					if a.Detail["rejudge_note"] != "判断模型未启用，由管理员确认并执行后复测" {
 						t.Fatalf("missing rejudge_note in audit: %v", a.Detail)
 					}
 				}
@@ -361,28 +361,24 @@ func TestEdgeImprovedCriteriaAndStandbyEvidenceView(t *testing.T) {
 	}
 }
 
-func fakeLayaByPoint(t *testing.T, defenseChoice, edgeChoice string) *httptest.Server {
+func fakeJudgeByPoint(t *testing.T, defenseChoice, edgeChoice string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.Contains(r.URL.Path, "/api/version"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"version": strings.TrimPrefix(laya.OllayaVersion, "v")})
-		case strings.Contains(r.URL.Path, "/api/show"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"digest": laya.ModelManifestSHA256})
-		default:
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			raw := jsonText(body)
-			choice := defenseChoice
-			if strings.Contains(raw, "edge_pool_id") || strings.Contains(raw, "k-anonymous bucket") {
-				choice = edgeChoice
-			}
-			conf := 0.9
-			if choice == "unknown" {
-				choice, conf = "suspicious", 0.4
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"answers": map[string]any{"category": map[string]any{"choice": choice, "confidence": conf}}})
+		var body judgeChatRequest
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		raw := ""
+		if len(body.Messages) > 1 {
+			raw = body.Messages[1].Content
 		}
+		choice := defenseChoice
+		if strings.Contains(raw, "edge_pool_id") || strings.Contains(raw, "k-anonymous bucket") {
+			choice = edgeChoice
+		}
+		conf := 0.9
+		if choice == "unknown" {
+			choice, conf = "suspicious", 0.4
+		}
+		_ = json.NewEncoder(w).Encode(judgeResponseEnvelope(fmt.Sprintf(`{"choice":%q,"confidence":%v}`, choice, conf), "stop", nil))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -409,8 +405,8 @@ func TestHeterogeneousDraftGroupedRejudgeAndRollback(t *testing.T) {
 			if scenario == "group_blocked" {
 				edgeVerdict = "normal"
 			}
-			layaSrv := fakeLayaByPoint(t, "suspicious", edgeVerdict)
-			saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+			judgeSrv := fakeJudgeByPoint(t, "suspicious", edgeVerdict)
+			saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 
 			stubDeployedProbe(t, s, func(_ context.Context, _ nodeprobe.Options) (nodeprobe.Result, error) {
 				return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil

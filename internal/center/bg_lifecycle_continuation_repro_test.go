@@ -17,64 +17,8 @@ import (
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store"
 	"github.com/shusfun/weir/internal/store/ent"
-	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
-
-func TestFLifeObserveLayaHealthOutsideStateLock(t *testing.T) {
-	parallelTest(t)
-	s, _ := newInstalledServer(t)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { close(entered) })
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(srv.Close)
-
-	if err := s.Store.Ent.Setting.Create().
-		SetKey("laya").
-		SetValue(map[string]any{
-			"enabled": true,
-			"mode":    "center",
-			"url":     srv.URL,
-			"model":   laya.DefaultModel,
-		}).
-		OnConflictColumns(setting.FieldKey).
-		UpdateNewValues().
-		Exec(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
-	s.startBG(s.observeLayaHealth)
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-		s.Close()
-	})
-
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("observeLayaHealth did not reach Laya HTTP endpoint")
-	}
-
-	if !s.state.TryLock() {
-		close(release)
-		t.Fatal("s.state lock was held while observeLayaHealth executed Laya HTTP probe")
-	}
-	s.state.Unlock()
-	close(release)
-}
 
 func TestFLifeObserveResourcesOutsideStateLock(t *testing.T) {
 	parallelTest(t)

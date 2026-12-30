@@ -16,8 +16,8 @@ const buttonVariants = cva(
         // 主按钮：墨色胶囊加投影（稿子 .v-btn.p），一个区域最多一个；禁用态退为凹面细描边，权重低于可用次按钮
         default: [
           "weir-key-solid border border-transparent bg-[var(--weir-pill)] text-[var(--weir-pill-ink)]",
-          "font-semibold shadow-[var(--weir-shadow-pill)] hover:opacity-90",
-          "disabled:opacity-100 disabled:border-[var(--weir-disabled-line)]",
+          "font-semibold shadow-[var(--weir-shadow-key-solid)] hover:opacity-90",
+          "disabled:border-[var(--weir-disabled-line)] disabled:font-medium",
           "disabled:bg-[var(--weir-disabled-bg)] disabled:text-[var(--weir-disabled-ink)] disabled:shadow-none",
         ].join(" "),
         // 次要按钮：卡片底、细描边、顶部高光（稿子 .v-btn）

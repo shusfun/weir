@@ -43,25 +43,24 @@ type observationInput struct {
 }
 
 type observationRecord struct {
-	ID                string                   `json:"id"`
-	Point             string                   `json:"point"`
-	Resource          string                   `json:"resource"`
-	Origin            string                   `json:"origin"`
-	TraceID           string                   `json:"trace_id"`
-	CreatedAt         time.Time                `json:"created_at"`
-	FinishedAt        time.Time                `json:"finished_at,omitempty"`
-	ProfileVersion    string                   `json:"profile_version"`
-	Config            observationConfig        `json:"config"`
-	LayaCompatibility *layaCompatibilityConfig `json:"laya_compatibility,omitempty"`
-	Timezone          string                   `json:"timezone"`
-	Day               string                   `json:"day,omitempty"`
-	CooldownKey       string                   `json:"cooldown_key,omitempty"`
-	CooldownToken     string                   `json:"cooldown_token,omitempty"`
-	Verdict           *Verdict                 `json:"verdict,omitempty"`
-	DSHStatus         string                   `json:"dsh_status"`
-	DSHCode           string                   `json:"dsh_code,omitempty"`
-	DSHDeadline       time.Time                `json:"dsh_deadline,omitempty"`
-	ExternalData      struct {
+	ID             string            `json:"id"`
+	Point          string            `json:"point"`
+	Resource       string            `json:"resource"`
+	Origin         string            `json:"origin"`
+	TraceID        string            `json:"trace_id"`
+	CreatedAt      time.Time         `json:"created_at"`
+	FinishedAt     time.Time         `json:"finished_at,omitempty"`
+	ProfileVersion string            `json:"profile_version"`
+	Config         observationConfig `json:"config"`
+	Timezone       string            `json:"timezone"`
+	Day            string            `json:"day,omitempty"`
+	CooldownKey    string            `json:"cooldown_key,omitempty"`
+	CooldownToken  string            `json:"cooldown_token,omitempty"`
+	Verdict        *Verdict          `json:"verdict,omitempty"`
+	DSHStatus      string            `json:"dsh_status"`
+	DSHCode        string            `json:"dsh_code,omitempty"`
+	DSHDeadline    time.Time         `json:"dsh_deadline,omitempty"`
+	ExternalData   struct {
 		Text       string   `json:"text"`
 		Conclusion string   `json:"conclusion,omitempty"`
 		ToolCalls  []string `json:"tool_calls,omitempty"`
@@ -137,7 +136,7 @@ func modelSafeEdgeScoreMap(sc *ent.EdgeScore, proj edgeScoreProjection) map[stri
 	}
 }
 
-// sanitizeObservationText 在传给 Laya / DSH / 诊断导出前清洗存量与新入队观察正文，
+// sanitizeObservationText 在传给判断模型 / DSH / 诊断导出前清洗存量与新入队观察正文，
 // 仅保留新鲜且当前桶自带原生 k-匿名（SourceBucketID==BucketID）的 bucket_scores，
 // 并彻底剔除 distinct_users 及升级前遗留的整行 Ent 字段。
 func sanitizeObservationText(point, raw string, now time.Time) string {
@@ -462,7 +461,6 @@ func (s *Server) newObservation(ctx context.Context, input observationInput) (ob
 	}
 	key := digest(input.Point + "\x00" + input.Resource + "\x00" + identity + "\x00" + text)
 	r := observationRecord{ID: key, Point: input.Point, Resource: input.Resource, Origin: input.Origin, TraceID: trace, CreatedAt: time.Now().UTC(), ProfileVersion: profile.Revision, Config: profile.Effective.Observations[input.Point], Timezone: *profile.Effective.Timezone, CooldownKey: input.CooldownKey, CooldownToken: input.CooldownToken, DSHStatus: "not_requested"}
-	r.LayaCompatibility = profile.Effective.LayaCompatibility
 	r.ExternalData.Text = text
 	return r, nil
 }
@@ -615,16 +613,12 @@ func (s *Server) processObservation(ctx context.Context) error {
 	}
 	r.ExternalData.Text = sanitizeObservationText(r.Point, r.ExternalData.Text, time.Now().UTC())
 	ctx = withTrace(ctx, r.TraceID)
-	l, configured := s.automaticAI(ctx)
+	j, configured := s.automaticAI(ctx)
 	v := &Verdict{Category: "unknown", Outcome: "unknown", Code: "not_configured", ProfileVersion: r.ProfileVersion, Question: r.Config.Question, Threshold: r.Config.Confidence}
 	if !r.Config.Enabled {
 		v.Code = "observation_disabled"
 	} else if configured {
-		compatibility := defaultLayaCompatibility()
-		if r.LayaCompatibility != nil {
-			compatibility = *r.LayaCompatibility
-		}
-		v, err = s.classifyConfigured(ctx, l, r.ExternalData.Text, r.Config, r.ProfileVersion, compatibility)
+		v, err = s.classifyConfigured(ctx, j, r.ExternalData.Text, r.Config, r.ProfileVersion)
 		if v == nil {
 			return errors.New("observation classification returned no outcome")
 		}
@@ -641,13 +635,9 @@ func (s *Server) processObservation(ctx context.Context) error {
 			r.DSHStatus, r.DSHCode = "not_requested", "automatic_ai_disabled"
 		}
 	} else if v.Outcome != "needed" || v.Category == "unknown" || v.Confidence < v.Threshold {
-		r.DSHStatus, r.DSHCode = "blocked", "laya_not_actionable"
+		r.DSHStatus, r.DSHCode = "blocked", "judge_not_actionable"
 	} else if _, enabled := s.automaticAI(ctx); enabled {
-		if v.BackgroundAllowed != nil && *v.BackgroundAllowed {
-			r.DSHStatus = "queued"
-		} else {
-			r.DSHStatus, r.DSHCode = "paused", "laya_version_unverified"
-		}
+		r.DSHStatus = "queued"
 	}
 	if err = s.finishObservation(ctx, row.ID, r); err != nil {
 		if errors.Is(err, errObservationFinalized) {
@@ -763,7 +753,7 @@ func (s *Server) pruneTextObservations(ctx context.Context, now time.Time) error
 
 func (s *Server) recordSecurityObservation(ctx context.Context, event *SecurityEvent) error {
 	return s.Store.Lock.Do(ctx, "security-observation", func(ctx context.Context) error {
-		r, err := s.newObservation(withTrace(ctx, event.TraceID), observationInput{Point: "security", Resource: "event:" + itoa(event.ID), Identity: itoa(event.ID), Text: event.layaText(), Origin: "center.ObserveSecurity"})
+		r, err := s.newObservation(withTrace(ctx, event.TraceID), observationInput{Point: "security", Resource: "event:" + itoa(event.ID), Identity: itoa(event.ID), Text: event.judgeText(), Origin: "center.ObserveSecurity"})
 		if err != nil {
 			return err
 		}
@@ -776,11 +766,8 @@ func (s *Server) recordSecurityObservation(ctx context.Context, event *SecurityE
 				return err
 			}
 		}
-		if event.Laya != nil {
-			r.Verdict = event.Laya
-			if event.Laya.Compatibility != nil {
-				r.LayaCompatibility = &layaCompatibilityConfig{VerifiedRange: event.Laya.Compatibility.VerifiedRange, OutOfRange: event.Laya.Compatibility.OutOfRange}
-			}
+		if event.Judge != nil {
+			r.Verdict = event.Judge
 		}
 		if r.Verdict == nil {
 			r.Verdict = &Verdict{Category: "unknown", Outcome: "unknown", Code: "not_configured", Question: r.Config.Question, Threshold: r.Config.Confidence, ProfileVersion: r.ProfileVersion}

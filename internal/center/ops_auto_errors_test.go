@@ -194,8 +194,8 @@ func TestOpsAutoSwallowedErrorsLoggedAndNoted(t *testing.T) {
 		// marshal 失败时 runOpsAuto 必须 finishOps("unknown", "整理采集结果失败：...") 并返回。
 		s2, admin2 := newInstalledServer(t)
 		g2 := pairFakeGate(t, admin2)
-		// 开启 automaticAI 所需的 dsh + laya 设置（Laya 无需真连服务，因为会在 marshal 失败处提前返回）。
-		saveVerifiedLayaFixture(t, s2, admin2, map[string]any{"url": "http://127.0.0.1:1", "model": "observer"})
+		// 开启 automaticAI 所需的 dsh + judge 设置（判断模型无需真连服务，因为会在 marshal 失败处提前返回）。
+		saveVerifiedJudgeFixture(t, s2, admin2, map[string]any{"base_url": "http://127.0.0.1:1", "model": "observer"})
 		mustJSON(t, admin2, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "dsh.example.com", "auto_analyze": true}, 200)
 		s2.hooks.faultHook = func(site string) error {
 			if site == "ops_auto.marshal" {

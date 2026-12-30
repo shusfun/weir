@@ -1,4 +1,6 @@
+import { Badge } from "@weir/ui";
 import { isRelayNode, type DisplaySummary, type ExitItem, type Gate, type NodeChoice, type NodeItem } from "../lib/core";
+import { buildExitOptionSummary } from "../lib/exit-probe-summary";
 import { formatNodeMetaParts } from "../lib/member-display";
 import type { ObjectRef } from "../lib/objects";
 
@@ -37,19 +39,51 @@ export function nodeChainRoute(node: NodeItem, allNodes: NodeItem[] = [], gates:
   };
 }
 
-export function ExitSummary({ exit, summary, expanded = false }: { exit?: Partial<ExitItem>; summary?: DisplaySummary; expanded?: boolean }) {
+export function ExitSummary({
+  exit,
+  summary,
+  expanded = false,
+  gateId,
+}: { exit?: Partial<ExitItem>; summary?: DisplaySummary; expanded?: boolean; gateId?: number | null }) {
   const s = summary ?? exit?.summary;
   const kind = s?.kind ?? exit?.kind;
   const name = s?.name || (exit ? exitTitle(exit) : "地区未知");
+  const kindLabel = kindText[kind ?? ""] ?? "出口未知";
   if (kind === "freedom") return <span>直连</span>;
   if (kind === "blackhole") return <span>拦截</span>;
+  if (expanded) {
+    const option = buildExitOptionSummary(exit, gateId);
+    return (
+      <span className="flex min-w-0 flex-col gap-0.5 whitespace-normal">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-[var(--weir-gap-5)] gap-y-0.5">
+          <span className="max-w-full truncate font-medium" title={name}>
+            {name}
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-[var(--weir-ink-3)]">{kindLabel}</span>
+          <Badge
+            variant="soft"
+            tone={option.status.tone}
+            className="h-auto shrink-0 whitespace-nowrap px-1.5 py-0 text-fine"
+          >
+            {option.status.label}
+          </Badge>
+        </span>
+        <span
+          className="flex min-w-0 flex-wrap items-center gap-x-[var(--weir-gap-5)] gap-y-0.5 text-meta text-[var(--weir-ink-3)]"
+          title={option.detail}
+        >
+          {option.detailParts.map((part) => (
+            <span key={part} className="max-w-full whitespace-nowrap">
+              {part}
+            </span>
+          ))}
+        </span>
+      </span>
+    );
+  }
   return <span className="min-w-0 break-words">
-    <span>{name}</span><span className="text-[var(--weir-ink-3)]"> · {kindText[kind ?? ""] ?? "出口未知"}</span>
-    {!expanded && s?.region && s.region !== name && <span className="text-[var(--weir-ink-3)]"> · {s.region}</span>}
-    {expanded && <small className="block text-[var(--weir-ink-3)]">
-      {s?.region || "地区未知"}{exit?.probe?.ok && exit.probe.mode === "proxy" && exit.probe.exit_ip ? ` · ${exit.probe.exit_ip}` : ""}
-      {exit?.probe?.at ? ` · 实测 ${new Date(exit.probe.at).toLocaleString()}` : " · 尚无有效实测"}
-    </small>}
+    <span>{name}</span><span className="text-[var(--weir-ink-3)]"> · {kindLabel}</span>
+    {s?.region && s.region !== name && <span className="text-[var(--weir-ink-3)]"> · {s.region}</span>}
   </span>;
 }
 

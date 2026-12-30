@@ -29,10 +29,24 @@ function ChoiceRow({ id, label, description, disabled, className, placement = "s
       )}
     >
       <span className="flex h-[var(--weir-leading-body)] shrink-0 items-center">{control}</span>
-      <span className={cn("grid min-w-0", placement === "end" && "gap-0.5", disabled && "opacity-55")}>
-        <span id={id + "-label"} className={cn(placement === "end" && "font-[550]")}>{label}</span>
+      <span className={cn("grid min-w-0", placement === "end" && "gap-0.5")}>
+        <span
+          id={id + "-label"}
+          className={cn(
+            placement === "end" && "font-[550]",
+            disabled && "text-[var(--weir-disabled-ink)]",
+          )}
+        >
+          {label}
+        </span>
         {description && (
-          <small id={id + "-description"} className="text-meta text-[var(--weir-ink-3)]">
+          <small
+            id={id + "-description"}
+            className={cn(
+              "text-meta",
+              disabled ? "text-[var(--weir-disabled-ink)]" : "text-[var(--weir-ink-3)]",
+            )}
+          >
             {description}
           </small>
         )}

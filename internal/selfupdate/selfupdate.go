@@ -186,7 +186,7 @@ func (r Request) Valid() error {
 		return errors.New("请求编号无效")
 	}
 	switch r.Action {
-	case "enable-local-gate", "prepare-laya":
+	case "enable-local-gate":
 		if r.Version != "" || len(r.Sources) > 0 {
 			return errors.New("固定宿主动作不接受版本与来源")
 		}
@@ -444,8 +444,6 @@ func (w *writer) execute(ctx context.Context, req Request, allowSameVersion bool
 	switch req.Action {
 	case "enable-local-gate":
 		err = w.enableLocalGate(ctx, req.LocalGate)
-	case "prepare-laya":
-		err = w.prepareLaya(ctx)
 	case "update":
 		err = w.update(ctx, req.Version, req.Sources, allowSameVersion)
 	case "rollback":
@@ -582,7 +580,7 @@ func writeOperation(id string, b []byte) error {
 }
 
 func ReadOperation(id string) (Status, bool) {
-	if (Request{ID: id, Action: "prepare-laya"}).Valid() != nil {
+	if (Request{ID: id, Action: "enable-local-gate"}).Valid() != nil {
 		return Status{}, false
 	}
 	var st Status

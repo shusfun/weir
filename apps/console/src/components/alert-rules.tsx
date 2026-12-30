@@ -62,7 +62,7 @@ const alertMeta: Record<AlertKind, { title: string; detail: string }> = {
   cert_expiry: { title: "证书即将到期", detail: "节点 TLS 证书接近续签或过期窗口" },
   cert_failed: { title: "证书续签失败", detail: "ACME 签发或自动续签异常" },
   task_failed: { title: "后台任务失败", detail: "VPS 异步任务或探测任务失败" },
-  ai_down: { title: "AI 服务异常", detail: "dsh 或 Laya 运行时不可用" },
+  ai_down: { title: "AI 服务异常", detail: "dsh 或判断模型不可用" },
   update_failed: { title: "更新检查或升级失败", detail: "中心或 VPS 自更新异常" },
   security_tighten: { title: "自动安全收紧", detail: "触发防线收紧或高危事件处置" },
   traffic_leak: { title: "停用/超额后流量泄漏", detail: "凭据撤销生效并过宽限期后仍持续产生流量" },

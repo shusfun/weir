@@ -166,7 +166,7 @@ func TestScoutIsolationCapabilitiesAndProxyBlocks(t *testing.T) {
 		contracts.ActionPanelConfigure,
 		contracts.ActionCoreRestart,
 		contracts.TaskSubscriptionFetch,
-		contracts.TaskLayaInstall,
+		contracts.ActionUninstall,
 	} {
 		if isScoutAllowedTask(blockedKind) {
 			t.Fatalf("blocked task %q unexpectedly allowed for scout", blockedKind)

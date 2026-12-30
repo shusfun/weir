@@ -135,7 +135,7 @@ func TestAISelectorMultiExitExpansionAndFailover(t *testing.T) {
 		}
 	}
 
-	// uid=1 主用出口（firstExit）的全部节点 down 时，自动落到 secondExit 的节点。
+	// uid=1 主用出口（firstExit）的全部节点探测 down 时，secondExit 的 ok 节点排到最前，firstExit 的 down 节点保留并排末尾。
 	rankedPrimaryDown := slices.Clone(ranked)
 	for i, n := range allNodes {
 		if n.ExitID == firstExit {
@@ -146,8 +146,9 @@ func TestAISelectorMultiExitExpansionAndFailover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failover expandSelectorGroups: %v", err)
 	}
-	if !slices.Equal(gotFailover.Groups[0].Members, refOf(secondExit)) {
-		t.Fatalf("failover members=%v, want %v", gotFailover.Groups[0].Members, refOf(secondExit))
+	wantFailover := append(slices.Clone(refOf(secondExit)), refOf(firstExit)...)
+	if !slices.Equal(gotFailover.Groups[0].Members, wantFailover) {
+		t.Fatalf("failover members=%v, want %v", gotFailover.Groups[0].Members, wantFailover)
 	}
 }
 

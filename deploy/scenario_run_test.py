@@ -1,8 +1,11 @@
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from scenario_run import ScenarioRun, go_test_results, matched_subtest, main
 
@@ -217,6 +220,78 @@ class ScenarioRunTests(unittest.TestCase):
             report = json.loads((run.path / "report.json").read_text())
             self.assertEqual(report["status"], "failed")
             self.assertEqual(report["error"], "interrupted")
+
+    def test_concurrent_runs_keep_unique_logs_and_deterministic_order(self):
+        barrier = threading.Barrier(8, timeout=5)
+        finish_order = []
+        finish_lock = threading.Lock()
+        events = {i: threading.Event() for i in range(8)}
+        # Complete in reverse order (7 -> 0) to verify sorting by submission seq.
+        def execute(command, **kwargs):
+            idx = int(command[1])
+            barrier.wait()
+            if idx < 7:
+                self.assertTrue(events[idx + 1].wait(timeout=5))
+            payload = "".join(f"step-{idx}-line-{line}\n" for line in range(20))
+            with finish_lock:
+                finish_order.append(idx)
+            events[idx].set()
+            return subprocess.CompletedProcess(command, 0, payload.encode("utf-8"), b"")
+
+        with tempfile.TemporaryDirectory() as d:
+            with ScenarioRun(d, pathlib.Path(d) / "runs", execute, snapshot=lambda: {"commit": "a"}) as run:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    futures = [pool.submit(run.run, f"step-{i}", ["echo", str(i)]) for i in range(8)]
+                    for future in futures:
+                        future.result()
+
+            self.assertEqual(len(finish_order), 8)
+            report = json.loads((run.path / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "passed")
+            self.assertEqual(run.exit_code, 0)
+            steps = report["steps"]
+            self.assertEqual(len(steps), 8)
+            expected_keys = {"name", "exit_code", "duration_seconds", "run_id", "log", "trace_ids"}
+            seqs = []
+            for step in steps:
+                self.assertEqual(set(step.keys()), expected_keys)
+                match = re.fullmatch(r"(\d+)-step-(\d+)\.log", step["log"])
+                self.assertIsNotNone(match, step["log"])
+                seqs.append(int(match.group(1)))
+                log_text = (run.path / step["log"]).read_text(encoding="utf-8")
+                idx = step["name"].split("-")[1]
+                expected_lines = [f"step-{idx}-line-{line}" for line in range(20)]
+                self.assertEqual(log_text.splitlines(), expected_lines)
+            self.assertEqual(seqs, list(range(1, 9)))
+
+            report_md = (run.path / "report.md").read_text(encoding="utf-8")
+            md_steps = re.findall(r"^\| (step-\d+) \|", report_md, flags=re.MULTILINE)
+            self.assertEqual(md_steps, [step["name"] for step in steps])
+
+    def test_concurrent_run_with_single_failure_reports_and_resumes_only_failed_step(self):
+        barrier = threading.Barrier(4, timeout=5)
+        def execute(command, **kwargs):
+            name = command[1]
+            barrier.wait()
+            code = 1 if name == "batch-2" else 0
+            return subprocess.CompletedProcess(command, code, f"out:{name}\n".encode("utf-8"), b"")
+
+        snapshot = lambda: {"commit": "a", "worktree_sha256": "b"}
+        with tempfile.TemporaryDirectory() as d:
+            with ScenarioRun(d, pathlib.Path(d) / "runs", execute, snapshot=snapshot) as run:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    futures = [pool.submit(run.run, f"batch-{i}", ["cmd", f"batch-{i}"]) for i in range(4)]
+                    for future in futures:
+                        future.result()
+            self.assertEqual(run.exit_code, 1)
+            self.assertEqual(run.report["status"], "failed")
+            failed_steps = [s for s in run.report["steps"] if s["exit_code"] != 0]
+            self.assertEqual([s["name"] for s in failed_steps], ["batch-2"])
+            retry_execute = lambda command, **kwargs: subprocess.CompletedProcess(command, 0, b"ok\n", b"")
+            with ScenarioRun(d, pathlib.Path(d) / "runs", retry_execute, snapshot=snapshot) as retry:
+                self.assertEqual(retry.resume_from(run.path / "report.json"), ["batch-2"])
+                retry.run("batch-2", ["ok", "batch-2"])
+            self.assertEqual(retry.exit_code, 0)
 
 
 if __name__ == "__main__":

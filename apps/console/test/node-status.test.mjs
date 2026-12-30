@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { nodeStatus, objectStatus } from "../src/lib/core.ts";
 
-test("nodeStatus 所属 VPS 离线或 blocked_by_gate 时统一返回 warn（与 objectStatus stale 一致）", () => {
+test("nodeStatus 所属 VPS 离线或 gate_block=offline 时统一返回 warn（与 objectStatus stale 一致）", () => {
   const staleRes = objectStatus({ status: "stale", label: "离线", reason: "心跳超时" });
   assert.equal(staleRes[1], "warn");
 
@@ -19,7 +19,7 @@ test("nodeStatus 所属 VPS 离线或 blocked_by_gate 时统一返回 warn（与
   const blockedNode = {
     id: 2,
     enabled: true,
-    object_state: { status: "stale", label: "VPS 离线", reason: "所属 VPS 离线", blocked_by_gate: true },
+    object_state: { status: "stale", label: "VPS 离线", reason: "所属 VPS 离线", gate_block: "offline" },
   };
   const [labelBlocked, toneBlocked] = nodeStatus(blockedNode);
   assert.equal(labelBlocked, "VPS 离线");

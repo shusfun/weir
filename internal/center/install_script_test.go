@@ -42,7 +42,7 @@ esac
 				t.Fatal("installer does not suppress the old agent during re-pair")
 			}
 			script := strings.NewReplacer("/opt/weir/current/weir", `"$PAIR"`, "/etc/weir/gate/agent.json", `"$CONFIG"`, "%[1]s", "https://center.example.test").Replace(gateScript[start:])
-			path := write("run.sh", "#!/bin/sh\nset -eu\nlaya=no\n"+script)
+			path := write("run.sh", "#!/bin/sh\nset -eu\n"+script)
 			cmd := exec.Command(sh, path)
 			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"), "work="+root, "token=test-invite", "CALLS="+log, "CONFIG="+config, "PAIR="+pair, "OUTCOME="+outcome)
 			out, err := cmd.CombinedOutput()
@@ -105,7 +105,7 @@ func TestGateInstallCommandFailureAndCleanup(t *testing.T) {
 			sshWrap:       true,
 			wantExit:      0,
 			wantScriptRan: true,
-			wantScriptLog: "m.example|1|00-trace123-span1234-01|--gate-id 7 --install-token tok-123\n",
+			wantScriptLog: "m.example|1|00-trace123-span1234-01|--token tok-123\n",
 		},
 	}
 
@@ -159,7 +159,7 @@ esac
 			var command string
 			if tc.sshWrap {
 				command = "export WEIR_TRACEPARENT=" + shellQuote("00-trace123-span1234-01") + "\n" +
-					gateInstallCommand("https://center.example.test/install/gate.sh", "tok-123", "WEIR_GITHUB_MIRRORS="+shellQuote("m.example")+" WEIR_NONINTERACTIVE=1 ", "--gate-id 7 --install-token "+shellQuote("tok-123"))
+					gateInstallCommand("https://center.example.test/install/gate.sh", "tok-123", "WEIR_GITHUB_MIRRORS="+shellQuote("m.example")+" WEIR_NONINTERACTIVE=1 ", "--token "+shellQuote("tok-123"))
 			} else {
 				command = gateInstallCommand("https://center.example.test/install/gate.sh", "tok-123", "WEIR_GITHUB_MIRRORS="+shellQuote("m.example")+" ", "--token "+shellQuote("tok-123"))
 			}
@@ -210,6 +210,43 @@ esac
 			}
 			if len(leftovers) != 0 {
 				t.Fatalf("temporary script files left behind: %d", len(leftovers))
+			}
+		})
+	}
+}
+
+func TestGateInstallScriptRejectsMissingAndRemovedFlags(t *testing.T) {
+	parallelTest(t)
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("shell script execution requires sh")
+	}
+	scriptPath := filepath.Join(t.TempDir(), "gate.sh")
+	if err := os.WriteFile(scriptPath, []byte(gateScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "no_args_prints_usage", args: nil, wantErr: "usage"},
+		{name: "empty_token_prints_usage", args: []string{"--token", ""}, wantErr: "usage"},
+		{name: "removed_gate_id_rejected", args: []string{"--gate-id", "7"}, wantErr: "invalid_argument"},
+		{name: "removed_install_token_rejected", args: []string{"--install-token", "x"}, wantErr: "invalid_argument"},
+		{name: "removed_public_key_rejected", args: []string{"--public-key", "abc"}, wantErr: "invalid_argument"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{scriptPath}, tc.args...)
+			cmd := exec.Command(sh, args...)
+			out, runErr := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("args=%v err=%v exit=%v output=%s, want exit 2", tc.args, runErr, exitErr, out)
+			}
+			if !strings.Contains(string(out), tc.wantErr) {
+				t.Fatalf("args=%v output=%q, want substring %q", tc.args, out, tc.wantErr)
 			}
 		})
 	}

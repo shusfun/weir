@@ -16,14 +16,13 @@ var gateOnlineTTLExceptions = map[string]struct {
 	reason string
 }{
 	// 非 Gate 在线判定语义：
-	"browser_tests.go":     {count: 2, reason: "浏览器测试观测 freshObservation 与 Transient TTL"},
-	"worker_resources.go":  {count: 2, reason: "worker 资源观测 Transient TTL 与 freshObservation"},
-	"cloudflare.go":        {count: 1, reason: "DNS-01 TXT 传播等待超时"},
-	"gate_traffic.go":      {count: 1, reason: "网卡流量观测 usage.ObservedAt 新鲜度窗口"},
-	"gate_heartbeat.go":    {count: 1, reason: "HostSample.ObservedAt 采样时间戳有效期窗口"},
-	"laya_gate_hosting.go": {count: 2, reason: "Laya 组件观测 observed.ObservedAt 新鲜度窗口"},
-	"node_probe.go":        {count: 1, reason: "probeGrant 内部探测令牌内存有效期"},
-	"public_pages.go":      {count: 1, reason: "公共状态页流量观测 usage.ObservedAt 新鲜度窗口"},
+	"browser_tests.go":    {count: 2, reason: "浏览器测试观测 freshObservation 与 Transient TTL"},
+	"worker_resources.go": {count: 2, reason: "worker 资源观测 Transient TTL 与 freshObservation"},
+	"cloudflare.go":       {count: 1, reason: "DNS-01 TXT 传播等待超时"},
+	"gate_traffic.go":     {count: 1, reason: "网卡流量观测 usage.ObservedAt 新鲜度窗口"},
+	"gate_heartbeat.go":   {count: 1, reason: "HostSample.ObservedAt 采样时间戳有效期窗口"},
+	"node_probe.go":       {count: 1, reason: "probeGrant 内部探测令牌内存有效期"},
+	"public_pages.go":     {count: 1, reason: "公共状态页流量观测 usage.ObservedAt 新鲜度窗口"},
 
 	// 波次管家负责，本单不碰：
 	"samples.go": {count: 2, reason: "波次管家负责（样本 ObservedAt 新鲜度窗口）"},

@@ -48,7 +48,7 @@ func TestPoolReplenishSuggestsDedupRecoversAndNeverMutates(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	// 让 rp-b 缺少日常池可用节点，但保留其 AI 节点在线；这样 daily 只剩 1 台合格（rp-a），
-	// 而 rp-b（在线合格）应进入补位建议，rp-off（离线）不应进入补位建议。
+	// 而 rp-b（在线合格）应进入补位建议，离线 VPS 不作为补位建议（补位只推荐能提升健康可用数的 VPS）。
 	f.s.Store.Ent.Node.UpdateOneID(f.daily[1].ID).SetEnabled(false).ExecX(ctx)
 	f.s.Store.Ent.Node.UpdateOneID(f.daily[2].ID).SetEnabled(false).ExecX(ctx)
 

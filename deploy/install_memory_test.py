@@ -42,7 +42,6 @@ class InstallMemoryLimitsTests(unittest.TestCase):
             f'role="{role}"\n'
             f'configure_memory_limits\n'
             f'enable_dsh=$(resolve_optional_flag "${{WEIR_ENABLE_DSH:-auto}}" false "WEIR_ENABLE_DSH")\n'
-            f'enable_laya=$(resolve_optional_flag "${{WEIR_ENABLE_LAYA:-auto}}" false "WEIR_ENABLE_LAYA")\n'
             f'local_groups="weir-dsh"; local_env=""; local_paths=""; local_after=""\n'
             f'if [ "$role" = standalone ]; then\n'
             f'  local_groups="weir-dsh weir-gate"\n'
@@ -51,7 +50,6 @@ class InstallMemoryLimitsTests(unittest.TestCase):
             f'  local_after=" weir-helper.service"\n'
             f'fi\n'
             f'write_center_unit\n'
-            f'write_laya_helper_unit\n'
             f'write_dsh_unit\n'
             f'write_helper_unit\n'
             f'write_gate_unit\n'
@@ -61,7 +59,6 @@ class InstallMemoryLimitsTests(unittest.TestCase):
         env = dict(os.environ)
         env.pop("WEIR_DSH_NODE_HEAP_MB", None)
         env.pop("WEIR_ENABLE_DSH", None)
-        env.pop("WEIR_ENABLE_LAYA", None)
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
@@ -87,12 +84,10 @@ class InstallMemoryLimitsTests(unittest.TestCase):
                 res = self.render_units(mem_kib)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 center = (self.units_dir / "weir-center.service").read_text(encoding="utf-8")
-                laya = (self.units_dir / "weir-laya-helper.service").read_text(encoding="utf-8")
                 helper = (self.units_dir / "weir-helper.service").read_text(encoding="utf-8")
                 gate = (self.units_dir / "weir-gate.service").read_text(encoding="utf-8")
                 dsh = (self.units_dir / "weir-dsh.service").read_text(encoding="utf-8")
                 self.assertIn(f"Environment=GOMEMLIMIT={want_center}", center)
-                self.assertIn(f"Environment=GOMEMLIMIT={want_other}", laya)
                 self.assertIn(f"Environment=GOMEMLIMIT={want_other}", helper)
                 self.assertIn(f"Environment=GOMEMLIMIT={want_other}", gate)
                 self.assertIn("Environment=NODE_OPTIONS=--max-old-space-size=256", dsh)
@@ -128,19 +123,160 @@ class InstallMemoryLimitsTests(unittest.TestCase):
         self.assertIn("weir-center.service", active_line)
         self.assertIn("weir-update.path", active_line)
         self.assertNotIn("weir-dsh.service", active_line)
-        self.assertNotIn("weir-laya-helper.service", active_line)
+        self.assertNotIn("laya", active_line.lower())
         center = (self.units_dir / "weir-center.service").read_text(encoding="utf-8")
-        self.assertNotIn("weir-laya-helper.service", center)
+        self.assertNotIn("laya", center.lower())
 
     def test_optional_units_enabled_when_selected(self):
-        res = self.render_units(4194304, extra_env={"WEIR_ENABLE_DSH": "1", "WEIR_ENABLE_LAYA": "1"})
+        res = self.render_units(4194304, extra_env={"WEIR_ENABLE_DSH": "1"})
         self.assertEqual(res.returncode, 0, res.stderr)
         active_line = [line for line in res.stdout.splitlines() if line.startswith("ACTIVE=")][0]
         self.assertIn("weir-dsh.service", active_line)
-        self.assertIn("weir-laya-helper.service", active_line)
+        self.assertNotIn("laya", active_line.lower())
         center = (self.units_dir / "weir-center.service").read_text(encoding="utf-8")
-        self.assertIn("Wants=network-online.target weir-laya-helper.service", center)
-        self.assertIn("After=network-online.target weir-laya-helper.service", center)
+        self.assertNotIn("laya", center.lower())
+
+    def test_rendered_units_and_plan_exclude_laya(self):
+        res = self.render_units(4194304, extra_env={"WEIR_ENABLE_DSH": "1"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        for p in self.units_dir.iterdir():
+            self.assertNotIn("laya", p.name.lower())
+            self.assertNotIn("laya", p.read_text(encoding="utf-8").lower())
+        # 提取 uninstall-plan 分支的真实 set_uninstall_plan 定义并执行检查
+        src = self.install_sh.read_text(encoding="utf-8")
+        lines = src.splitlines()
+        start = next(i for i, l in enumerate(lines) if l.startswith("set_uninstall_plan()"))
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
+        plan_fn = "\n".join(lines[start:end + 1])
+        for role in ("center", "gate", "standalone"):
+            with self.subTest(role=role):
+                driver = (
+                    f'set -eu\n'
+                    f'base=/opt/weir; etc=/etc/weir; lib=/var/lib/weir\n'
+                    f'{plan_fn}\n'
+                    f'set_uninstall_plan "{role}"\n'
+                    f'printf "program=%s\\nservices=%s\\nlogs=%s\\n" "$plan_program" "$plan_services" "$plan_logs"\n'
+                )
+                plan_res = subprocess.run([sh_program(), "-c", driver], text=True, encoding="utf-8", capture_output=True)
+                self.assertEqual(plan_res.returncode, 0, plan_res.stderr)
+                self.assertNotIn("laya", plan_res.stdout.lower())
+        # 检查 install.sh 源文本中的非清理部分（plan/units/Before=/recover.sh）不含 laya
+        in_cleanup = False
+        for lineno, line in enumerate(lines, 1):
+            if line.startswith("cleanup_legacy_laya()"):
+                in_cleanup = True
+                continue
+            if in_cleanup and line == "}":
+                in_cleanup = False
+                continue
+            if in_cleanup or "cleanup_legacy_laya" in line:
+                continue
+            self.assertNotIn("laya", line.lower(), f"install.sh:{lineno} still references laya: {line}")
+
+    def test_cleanup_legacy_laya_removes_units_and_dir_without_removing_containers(self):
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        sys_log = self.root / "systemctl.log"
+        docker_log = self.root / "docker.log"
+        systemctl = fake_bin / "systemctl"
+        systemctl.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{sys_log.as_posix()}"\n',
+            encoding="utf-8",
+        )
+        systemctl.chmod(0o755)
+        docker = fake_bin / "docker"
+        docker.write_text(
+            f'#!/bin/sh\n'
+            f'printf "%s\\n" "$*" >> "{docker_log.as_posix()}"\n'
+            f'if [ "$1" = "ps" ]; then\n'
+            f'  printf "weir-center-laya\\nother-app\\n"\n'
+            f'fi\n',
+            encoding="utf-8",
+        )
+        docker.chmod(0o755)
+        base_dir = self.root / "opt-weir"
+        center_laya = base_dir / "center-laya"
+        center_laya.mkdir(parents=True)
+        (center_laya / "runtime.json").write_text("{}", encoding="utf-8")
+        helper_unit = self.units_dir / "weir-laya-helper.service"
+        helper_unit.write_text("[Unit]\n", encoding="utf-8")
+        driver = (
+            f'set -eu\n'
+            f'WEIR_INSTALL_LIB_ONLY=1\n'
+            f'. "{self.install_sh.as_posix()}"\n'
+            f'units_dir="{self.units_dir.as_posix()}"\n'
+            f'base="{base_dir.as_posix()}"\n'
+            f'cleanup_legacy_laya\n'
+        )
+        env = dict(os.environ)
+        env["PATH"] = fake_bin.as_posix() + os.pathsep + env.get("PATH", "")
+        res = subprocess.run([sh_program(), "-c", driver], env=env, text=True, encoding="utf-8", capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(helper_unit.exists())
+        self.assertFalse(center_laya.exists())
+        sys_calls = sys_log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("disable --now weir-laya-helper.service", sys_calls)
+        self.assertIn("daemon-reload", sys_calls)
+        self.assertIn("weir-laya-helper.service", res.stdout)
+        self.assertIn("center-laya", res.stdout)
+        self.assertIn("docker rm -f weir-center-laya", res.stdout)
+        self.assertIn("docker volume ls | grep laya", res.stdout)
+        docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(docker_calls, ["ps -a --format {{.Names}}"])
+        for call in docker_calls:
+            parts = call.split()
+            self.assertNotIn(parts[0], ("rm", "volume", "rmi", "stop", "kill"))
+
+    def test_uninstall_calls_cleanup_legacy_laya(self):
+        fake_bin = self.root / "bin-uninstall"
+        fake_bin.mkdir()
+        sys_log = self.root / "uninstall-systemctl.log"
+        for name, body in (
+            ("id", '#!/bin/sh\nprintf "0\\n"\n'),
+            ("flock", '#!/bin/sh\nexit 0\n'),
+            ("systemctl", f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{sys_log.as_posix()}"\n'),
+            ("docker", '#!/bin/sh\nif [ "$1" = "ps" ]; then printf "weir-laya\\n"; fi\n'),
+        ):
+            tool = fake_bin / name
+            tool.write_text(body, encoding="utf-8", newline="\n")
+            tool.chmod(0o755)
+        base_dir = self.root / "opt-weir"
+        etc_dir = self.root / "etc-weir"
+        lib_dir = self.root / "var-lib-weir"
+        for d in (base_dir / "center-laya", etc_dir, lib_dir):
+            d.mkdir(parents=True)
+        (etc_dir / "role").write_text("gate\n", encoding="utf-8", newline="\n")
+        prepare_unit = self.units_dir / "weir-laya-prepare.service"
+        prepare_unit.write_text("[Unit]\n", encoding="utf-8", newline="\n")
+        helper_unit = self.units_dir / "weir-laya-helper.service"
+        helper_unit.write_text("[Unit]\n", encoding="utf-8", newline="\n")
+        src = self.install_sh.read_text(encoding="utf-8")
+        patched = (
+            src.replace("base=/opt/weir", f'base="{base_dir.as_posix()}"', 1)
+            .replace("etc=/etc/weir", f'etc="{etc_dir.as_posix()}"', 1)
+            .replace("lib=/var/lib/weir", f'lib="{lib_dir.as_posix()}"', 1)
+            .replace("units_dir=/etc/systemd/system", f'units_dir="{self.units_dir.as_posix()}"', 1)
+        )
+        script = self.root / "install-uninstall-test.sh"
+        script.write_text(patched, encoding="utf-8", newline="\n")
+        driver = (
+            f'bin="{fake_bin.as_posix()}"\n'
+            'if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi\n'
+            f'PATH="$bin:$PATH" exec sh "{script.as_posix()}" uninstall --keep-data\n'
+        )
+        res = subprocess.run(
+            [sh_program(), "-c", driver],
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(prepare_unit.exists())
+        self.assertFalse(helper_unit.exists())
+        self.assertFalse((base_dir / "center-laya").exists())
+        sys_calls = sys_log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("disable --now weir-laya-prepare.service", sys_calls)
+        self.assertIn("disable --now weir-laya-helper.service", sys_calls)
 
     def test_invalid_optional_flag_rejected(self):
         res = self.render_units(4194304, extra_env={"WEIR_ENABLE_DSH": "maybe"})

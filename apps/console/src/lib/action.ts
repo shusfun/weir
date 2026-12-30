@@ -3,7 +3,7 @@
 // useFormAction：表单提交。失败时错误码能对应到字段的交给 <Form errors> 标在字段下方，其余作为表单错误显示在底部。
 // 等待提示：请求超过 2 秒时，wait / waitFor(key) 返回正在等的事（交给 <WaitText>），写「正在<做什么> · 已等 N 秒，最多 M 秒」；
 // 中心把操作转成后台任务时（见 api.ts），请求函数收到的 track 把任务交给等待行，改为显示任务推来的当前步骤。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useToast } from "@weir/ui";
 import { ApiError, type ApiOptions } from "../api";
@@ -131,6 +131,18 @@ export function useRowAction<K extends string | number = string>(opts: Refresh =
   };
 }
 
+// 弹窗底栏已常驻显示保存状态（SaveStatusBar）时，避免表单保存成功后重复弹 Toast。
+const InlineSaveStatusContext = createContext(false);
+export const InlineSaveStatusProvider = InlineSaveStatusContext.Provider;
+
+export function shouldShowFormOkToast(
+  ok: string | undefined,
+  gone: boolean,
+  hasInlineSaveStatus: boolean,
+): boolean {
+  return Boolean(ok) && (gone || !hasInlineSaveStatus);
+}
+
 export function useFormAction<T = unknown, F extends string = string>(
   fn: (track: Track) => Promise<T>,
   opts: Refresh & {
@@ -149,6 +161,7 @@ export function useFormAction<T = unknown, F extends string = string>(
   } = {},
 ) {
   const toast = useToast();
+  const hasInlineSaveStatus = useContext(InlineSaveStatusContext);
   const client = useQueryClient();
   const mounted = useMounted();
   const { masked } = usePrivacy();
@@ -191,7 +204,7 @@ export function useFormAction<T = unknown, F extends string = string>(
         toast("候选出口已保存，等待验证", { description: "验证通过后自动应用，可在出口验证任务中查看。", tone: "ok" });
         await client.invalidateQueries({ queryKey: ["pending-exits"] });
       }
-      else if (opts.ok) toast(maskSensitiveText(opts.ok, masked), { tone: "ok" });
+      else if (shouldShowFormOkToast(opts.ok, gone, hasInlineSaveStatus)) toast(maskSensitiveText(opts.ok!, masked), { tone: "ok" });
       else if (gone) toast(maskSensitiveText((last.current?.job?.title ?? "操作") + "：已完成", masked), { tone: "ok" });
       await refresh(client, opts);
       if (!gone) await opts.onSuccess?.(r);

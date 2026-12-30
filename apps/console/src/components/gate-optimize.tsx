@@ -152,7 +152,7 @@ export function GateAdvisorBanner({
   return (
     <div className="stack-tight">
       <InsightBanner
-        laya={false}
+        ai={false}
         className="max-w-none"
         icon={top.severity === "critical" ? "!" : top.severity === "warn" ? "▲" : "i"}
         title={top.title}

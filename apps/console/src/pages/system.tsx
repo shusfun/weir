@@ -1,14 +1,13 @@
 // 系统设置：8 个分区真分页（?tab= 切换当前区，?setting= 打开弹窗）。开关在行上生效，要填的项打开同名弹窗；行尾只写需要关注的状态。
-import { Dialog, DialogContent, DialogDescription, DialogTitle, InsetGroup, PageHeader, useConfirm, useToast } from "@weir/ui";
-import { DialogFooterActionsProvider, SaveStatusBar, useSaveFooterSlot, useSaveStatus } from "../components/save-status";
-import { discardChangesConfirm, hasUnsavedChanges } from "../lib/dirty";
+import { InsetGroup, PageHeader, useHorizontalOverflowFade } from "@weir/ui";
+import { SettingDialog } from "../components/setting-dialog";
 import { SecurityPage } from "./security";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { GitHubSourcesCard } from "../components/github-sources";
-import { LayaCard } from "../components/defense";
+import { JudgeSettingsCard } from "../features/ai/judge-settings-card";
 import { DshSettingsCard } from "../components/dsh";
-import { APITokensCard, BackupCard, NotifyCard, SecurityCard, SettingsDialogProvider, SMTPCard } from "../components/system-settings";
+import { APITokensCard, BackupCard, NotifyCard, SecurityCard, SMTPCard } from "../components/system-settings";
 import { AlertRulesCard } from "../components/alert-rules";
 import { CertManagerPanel } from "../components/cert-manager";
 import { NodeCertCard } from "../components/node-certs";
@@ -50,7 +49,7 @@ const settingCards: Record<string, () => ReactNode> = {
   update: () => <UpdateCard />,
   github: () => <GitHubSourcesCard />,
   dsh: () => <DshSettingsCard />,
-  laya: () => <LayaCard />,
+  judge: () => <JudgeSettingsCard />,
   "ai-profile": () => <AIProfileCard />,
   "ai-optimization": () => <AIOptimizationCard />,
   protection: () => <ProtectionPolicyCard />,
@@ -62,6 +61,31 @@ const settingCards: Record<string, () => ReactNode> = {
   "worker-policy": () => <WorkerPolicy defaultOpen />,
   "restart-window": () => <RestartWindowSettingsCard />,
 };
+
+// 与 apps/console/src/styles/layout.css 的桌面纵向侧栏断点对齐
+const DESKTOP_SETTINGS_MEDIA = "(min-width: 960px)";
+
+function readDesktopSettingsMatch(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia(DESKTOP_SETTINGS_MEDIA).matches;
+}
+
+function useDesktopSettingsLayout(): boolean {
+  const [isDesktop, setIsDesktop] = useState(readDesktopSettingsMatch);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(DESKTOP_SETTINGS_MEDIA);
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", sync);
+      return () => mq.removeEventListener("change", sync);
+    }
+    mq.addListener?.(sync);
+    return () => mq.removeListener?.(sync);
+  }, []);
+  return isDesktop;
+}
 
 export function SystemPage() {
   const [params] = useSearchParams();
@@ -88,19 +112,36 @@ export function SystemPage() {
     ai: <AIRows open={settingDialog.open} />,
     data: <DataRows open={settingDialog.open} />,
   };
+  const isDesktop = useDesktopSettingsLayout();
+  const navOrientation = isDesktop ? "vertical" : "horizontal";
   const navRef = useRef<HTMLElement>(null);
+  const navFade = useHorizontalOverflowFade(navRef, navOrientation, activeSection.key);
   useEffect(() => {
     const nav = navRef.current;
-    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
-    const activeEl = nav.querySelector<HTMLAnchorElement>('[aria-current="page"]');
-    if (!activeEl) return;
-    const targetLeft = activeEl.offsetLeft - (nav.clientWidth - activeEl.offsetWidth) / 2;
-    nav.scrollLeft = Math.max(0, Math.min(targetLeft, nav.scrollWidth - nav.clientWidth));
-  }, [activeSection.key]);
+    if (!nav || navOrientation !== "horizontal") return;
+    if (nav.scrollWidth > nav.clientWidth) {
+      const activeEl = nav.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+      if (activeEl) {
+        const targetLeft = activeEl.offsetLeft - (nav.clientWidth - activeEl.offsetWidth) / 2;
+        nav.scrollLeft = Math.max(0, Math.min(targetLeft, nav.scrollWidth - nav.clientWidth));
+      }
+    }
+    navFade.refreshFade();
+    const raf = requestAnimationFrame(navFade.refreshFade);
+    return () => cancelAnimationFrame(raf);
+  }, [activeSection.key, navOrientation, navFade.refreshFade]);
   return <div className="stack">
     <PageHeader size="data" title="系统设置" />
     <div className="settings-board">
-      <nav ref={navRef} className="settings-index" aria-label="设置分区">
+      <nav
+        ref={navRef}
+        className="settings-index"
+        data-orientation={navOrientation}
+        aria-label="设置分区"
+        data-overflow-left={navFade.fade.left ? "true" : undefined}
+        data-overflow-right={navFade.fade.right ? "true" : undefined}
+        style={navFade.maskImage ? { maskImage: navFade.maskImage, WebkitMaskImage: navFade.maskImage } : undefined}
+      >
         {systemSections.map((section) => {
           const active = section.key === activeSection.key;
           return (
@@ -129,34 +170,4 @@ export function SystemPage() {
     </div>
     {selected && renderSelected && <SettingDialog key={selected.key} title={selected.title} description={selected.description} close={settingDialog.close}>{renderSelected()}</SettingDialog>}
   </div>;
-}
-
-// 设置弹窗外壳：底部固定显示操作状态；操作进行中不关闭，有未保存输入时点遮罩不关、X/Esc/关闭先确认。
-function SettingDialog({ title, description, close, children }: { title: string; description?: ReactNode; close: () => void; children: ReactNode }) {
-  const save = useSaveStatus();
-  const footerSlot = useSaveFooterSlot();
-  const toast = useToast();
-  const confirm = useConfirm();
-  const attemptClose = async () => {
-    if (save.busy) { toast("操作还没完成，完成后再关闭", { tone: "warn" }); return; }
-    if (hasUnsavedChanges() && !(await confirm(discardChangesConfirm()))) {
-      return;
-    }
-    close();
-  };
-  return <Dialog open onOpenChange={(open, details) => {
-    if (open) return;
-    if (save.busy) { toast("操作还没完成，完成后再关闭", { tone: "warn" }); return; }
-    if (details?.reason === "outside-press" && hasUnsavedChanges()) return;
-    void attemptClose();
-  }}>
-    <DialogContent size="xl"><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription>
-      <SettingsDialogProvider value={true}>
-        <DialogFooterActionsProvider value={footerSlot.controller}>
-          <div className="stack">{children}</div>
-        </DialogFooterActionsProvider>
-      </SettingsDialogProvider>
-      <SaveStatusBar {...save} close={() => void attemptClose()} actions={footerSlot.actions} />
-    </DialogContent>
-  </Dialog>;
 }

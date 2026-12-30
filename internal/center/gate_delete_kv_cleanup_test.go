@@ -40,7 +40,6 @@ func TestGateDeleteCleansAllKVAndTransientState(t *testing.T) {
 	keepNode := s.Store.Ent.Node.Create().SetGateID(keepGID).SetExitID(keepExit.ID).SetName("keep-node").SetKernel("xray").SetProtocol("vless").SetPort(24102).SaveX(ctx)
 
 	delKVKeys := []string{
-		"laya-gate-job:" + itoa(delGID),
 		gateApplyFailAuditKey(delGID),
 		"gate-kernel-events:" + itoa(delGID),
 		"gate-kernel-events:" + itoa(delGID) + ".corrupt",
@@ -76,7 +75,6 @@ func TestGateDeleteCleansAllKVAndTransientState(t *testing.T) {
 		alertStatePrefix + alertExitExpiry + ":exit:" + itoa(delExit.ID) + "|0",
 	}
 	keepKVKeys := []string{
-		"laya-gate-job:" + itoa(keepGID),
 		gateApplyFailAuditKey(keepGID),
 		"gate-kernel-events:" + itoa(keepGID),
 		"gate-kernel-events:" + itoa(keepGID) + ".corrupt",

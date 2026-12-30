@@ -335,7 +335,7 @@ func (s *Server) adminCommandSearch(c *gin.Context, tokens []string, limit int) 
 				kw = append(kw, "即将到期", "到期")
 			}
 		}
-		if p, ok := s.loadExitProbe(ctx, exitOwner(e.ID)); ok && !p.OK {
+		if s.applyExitProbeHealth(ctx, e.ID, nodeHealth{Status: "ok"}).Status == "down" {
 			if status == "ok" {
 				status = "failed"
 			}

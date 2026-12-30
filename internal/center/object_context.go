@@ -282,37 +282,26 @@ func (s *Server) buildObjectContext(ctx context.Context, ref objectRef, viewer *
 		g, _ := db.Gate.Get(ctx, n.GateID)
 		resp.State = s.nodeObjectState(ctx, n, g)
 		resp.Reach.Control, resp.Reach.ControlAt = gateControlReach(g, now)
-		if test := s.loadNodeTest(ctx, n); test != nil {
-			resp.Reach.ProbeAt = timePtrRFC3339(&test.At)
-			switch test.Status {
-			case "passed":
+		if obs, ok := s.latestNodeObservation(ctx, n, g); ok {
+			resp.Reach.ProbeAt = timePtrRFC3339(&obs.At)
+			switch obs.Status {
+			case "ok":
 				resp.Reach.Probe = "ok"
 			case "failed":
 				resp.Reach.Probe = "failed"
 				if isAdmin {
-					resp.Reach.ProbeReason = firstNonEmpty(test.Why, "实测未通过")
+					resp.Reach.ProbeReason = firstNonEmpty(obs.Why, "实测未通过")
 				} else {
 					resp.Reach.ProbeReason = "实测未通过"
 				}
 			default:
 				resp.Reach.Probe = "unknown"
-				if isAdmin {
-					resp.Reach.ProbeReason = test.Why
-				}
 			}
-		} else if r, ok := s.loadReach(ctx, n.ID); ok {
-			resp.Reach.ProbeAt = timePtrRFC3339(&r.At)
-			if r.Status == "ok" {
-				resp.Reach.Probe = "ok"
-			} else if r.Status == "failed" {
-				resp.Reach.Probe = "failed"
-				if isAdmin {
-					resp.Reach.ProbeReason = r.Why
-				} else {
-					resp.Reach.ProbeReason = "实测未通过"
-				}
-			} else {
-				resp.Reach.Probe = "unknown"
+		} else if test := s.loadNodeTest(ctx, n); test != nil {
+			resp.Reach.ProbeAt = timePtrRFC3339(&test.At)
+			resp.Reach.Probe = "unknown"
+			if isAdmin {
+				resp.Reach.ProbeReason = test.Why
 			}
 		}
 		ex, _ := db.Exit.Get(ctx, n.ExitID)

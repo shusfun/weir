@@ -45,8 +45,11 @@ import { api, ApiError } from "../api";
 import { useFormAction } from "../lib/action";
 import { WaitText } from "./wait";
 import { field, useConsoleContext } from "../lib/console-context";
-import type { Cert, ExitSpec, Gate, NodeItem, NodeRole, Preset, PresetField, UserItem } from "../lib/core";
-import { isRelayNode, nodeReachSettled, protocolNames } from "../lib/core";
+import {
+  isRelayNode, nodeReachSettled, protocolNames,
+  type Cert, type ExitSpec, type Gate, type NodeItem, type NodeRole, type Preset, type PresetField, type UserItem,
+} from "../lib/core";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { useCerts } from "./cert-manager";
 import { State } from "./feedback";
 import { exitErrorFields, exitKindName, probeText } from "./chain-exit";
@@ -59,13 +62,7 @@ import { useEdgePools, type EdgePool } from "../hooks/edge-pools";
 import { MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
 import { isScoutGate, type GateRole } from "../lib/models";
 import { filterRelayCandidateNodes } from "../lib/node-choices";
-import {
-  analyzeGatePorts,
-  CF_HTTPS_PORTS,
-  formatGatePortCheckError,
-  type GateListeningPort,
-  type GatePortCheckResult,
-} from "../lib/ports";
+import { analyzeGatePorts, CF_HTTPS_PORTS, formatGatePortCheckError, type GateListeningPort, type GatePortCheckResult } from "../lib/ports";
 
 export { analyzeGatePorts, CF_HTTPS_PORTS, type GateListeningPort };
 
@@ -804,7 +801,7 @@ function NodeWizardForm({ open, close, done, gates, nodes, gateId: initialGate }
           {created && <CreatedAccess node={created} gate={gate} />}
           {created && created.exit.kind !== "freedom" && (
             <small className="text-[var(--weir-ink-3)]">
-              出口 {exitKindName[created.exit.kind]}：{probeText(created.exit.probe)}
+              出口 {exitKindName[created.exit.kind]}：{probeText(pickExitProbe(created.exit, created.gate_id))}
             </small>
           )}
           {shares.length > 0 && <ShareList shares={shares} leave={reset} />}

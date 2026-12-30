@@ -246,6 +246,17 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
   const poller = value.poller_status;
   const saveDisabled = save.busy || !dirty || !!tgIDsError || !!dailyBriefTimeError || interactiveMissingCreds;
   const briefUnknown = dailyBriefMissing && !f.daily_brief_touched;
+  const interactiveDesc = !f.enabled ? (
+    <>先开启上面的 Telegram 通知。<br />
+      <span className="whitespace-nowrap">仅出站长轮询</span>，<span className="whitespace-nowrap">不开放入站 Webhook</span>。
+    </>
+  ) : (
+    <>
+      通过<span className="whitespace-nowrap">出站长轮询</span>向 Telegram 拉取按钮点击，
+      <span className="whitespace-nowrap">不开放入站 Webhook</span>；{"支持在消息中直接点按"}
+      <span className="whitespace-nowrap">快捷处置按钮</span>。
+    </>
+  );
   const briefDesc = !f.enabled ? (briefUnknown ? "先开启上面的 Telegram 通知。（当前配置未知）" : "先开启上面的 Telegram 通知。") : briefUnknown ? "未知：后端尚未返回每日简报配置，未修改时保存其他设置不会提交此项。" : "每天按指定时间向管理员发送线路、自优化与待办摘要。";
   const briefHint = !f.enabled ? "先开启上面的 Telegram 通知。" : briefUnknown ? "当前状态未知 · 24 小时制 HH:MM（00:00–23:59）" : "24 小时制 HH:MM（00:00–23:59）";
   useSettingsSaveFooter(formId, { dirty, disabled: saveDisabled, busy: save.busy, onReset: () => setF(toDraft(value)) });
@@ -266,8 +277,8 @@ function NotifyForm({ value, saved }: { value: NotifyView; saved: () => void }) 
         <div className="settings-group">
           <SwitchField
             placement="end"
-            label="启用 Telegram 快捷操作按钮（出站长轮询）"
-            description="仅向 Telegram 出站长轮询，不开放入站 Webhook；支持在消息中直接点按快捷处置按钮。"
+            label="Telegram 快捷操作按钮"
+            description={interactiveDesc}
             checked={f.interactive_enabled}
             disabled={!f.enabled}
             onCheckedChange={(interactive_enabled) => set({ interactive_enabled })}

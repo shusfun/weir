@@ -307,7 +307,7 @@
 .shell-main {
   width: 100%;
   margin: 0;
-  /* 底部固定预留提示条与 dsh 按钮的位置：提示条出现时不改变布局，避免版面跳动。 */
+  /* 底部固定预留提示条位置；窄屏下再叠加 dsh 按钮预留（--weir-fab-safe-bottom），宽屏不额外挤占底部。 */
   padding: var(--weir-gap-25) calc(var(--weir-gap-41) + var(--weir-fab-safe-right)) calc(var(--weir-gap-41) * 2 + var(--weir-fab-safe-bottom)) var(--weir-gap-21);
   flex: 1;
   min-width: 0;
@@ -454,21 +454,22 @@
   /* 窄屏：按钮自身 44×44 已带内边距，收紧外层间距给 5 字页面标题留足宽度；不透明底色避免滚动副标题透出重叠 */
   .topbar {
     gap: var(--weir-space-1);
-    padding: 0 var(--weir-space-1);
-    min-height: 52px;
+    padding: var(--weir-space-1) var(--weir-space-1);
+    min-height: 55px;
     z-index: 20;
     background: var(--weir-base);
     border-bottom: 1px solid var(--weir-line-soft);
     box-shadow: 0 -3px 0 var(--weir-base);
   }
   .topbar-tools {
-    gap: 0;
+    gap: var(--weir-space-1);
   }
   .topbar-tools > .weir-button-icon {
     min-width: var(--weir-tap-touch);
     min-height: var(--weir-tap-touch);
   }
-  .shell-main {
+  .shell-main,
+  .shell-main[data-fab-bottom-reserve="true"] {
     padding: var(--weir-space-4) var(--weir-space-4) calc(var(--weir-space-8) + var(--weir-gap-25) + var(--weir-fab-safe-bottom));
     scroll-padding-top: 53px;
     scroll-padding-bottom: calc(var(--weir-gap-25) + var(--weir-fab-safe-bottom));
@@ -487,8 +488,15 @@
   }
   .topbar .command-trigger {
     min-width: var(--weir-tap-touch);
+    width: var(--weir-tap-touch);
+    height: var(--weir-tap-touch);
+    padding: 0;
     flex: 0 0 var(--weir-tap-touch);
     justify-content: center;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--weir-ink);
   }
   .topbar-tools .guide-trigger {
     width: var(--weir-tap-touch);
@@ -578,7 +586,7 @@ body:has([data-slot="drawer-content"]) .weir-dsh-capsule {
   overflow: hidden;
 }
 
-/* 右下角 dsh 悬浮按钮与缩小胶囊安全区变量：让主内容区底部避让占用空间 */
+/* 右下角 dsh 悬浮按钮与缩小胶囊安全区变量：宽屏走右侧让位，仅窄屏（<= 900px）在主内容区底部预留空间 */
 :root {
   --weir-fab-safe-right: 0px;
   --weir-fab-safe-bottom: 0px;
@@ -586,14 +594,52 @@ body:has([data-slot="drawer-content"]) .weir-dsh-capsule {
 :root:has(.dsh-fab),
 :root:has(.weir-dsh-capsule) {
   --weir-fab-safe-right: var(--weir-tap-lg);
-  --weir-fab-safe-bottom: calc(var(--weir-tap-lg) + var(--weir-gap-25) + env(safe-area-inset-bottom, 0px));
+  --weir-fab-safe-bottom: 0px;
 }
 @media (max-width: 900px) {
   :root:has(.dsh-fab),
   :root:has(.weir-dsh-capsule) {
     --weir-fab-safe-right: 0px;
-    --weir-fab-safe-bottom: calc(var(--weir-tap-touch) + var(--weir-gap-33) + env(safe-area-inset-bottom, 0px));
+    --weir-fab-safe-bottom: calc(var(--weir-tap-touch) + var(--weir-gap-41) + env(safe-area-inset-bottom, 0px));
   }
+}
+
+/* 搜索锚点落点高亮（lib/search-anchor.ts）：约 1.5 秒后由脚本移除；尊重减少动态效果与省电档。 */
+[data-search-anchor] {
+  scroll-margin-top: 85px;
+  scroll-margin-bottom: calc(var(--weir-gap-25) + var(--weir-fab-safe-bottom));
+}
+.search-anchor-highlight,
+[data-search-highlight="true"] {
+  border-radius: var(--weir-radius-sm);
+  outline: 1px solid var(--weir-accent);
+  outline-offset: 3px;
+  background-color: var(--weir-accent-soft);
+  animation: weir-search-anchor-pulse 1500ms var(--weir-ease) both;
+}
+@keyframes weir-search-anchor-pulse {
+  0% {
+    background-color: var(--weir-accent-soft-hi);
+    outline-color: var(--weir-accent);
+  }
+  65% {
+    background-color: var(--weir-accent-soft);
+    outline-color: var(--weir-accent);
+  }
+  100% {
+    background-color: transparent;
+    outline-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-anchor-highlight,
+  [data-search-highlight="true"] {
+    animation: none;
+  }
+}
+[data-motion="lite"] .search-anchor-highlight,
+[data-motion="lite"] [data-search-highlight="true"] {
+  animation: none;
 }
 
 /* Toast 避让右下角 dsh 入口、缩小胶囊与浮窗（层级取 --weir-z-toast）：按 :root 变量透传给 Portal 内的 ToastViewport */

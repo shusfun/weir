@@ -25,7 +25,7 @@ var legacyWorkerDDL = []string{
 	`ALTER TABLE worker_tasks ADD COLUMN progress TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE worker_attempts ADD COLUMN result_bytes BIGINT`,
 	`ALTER TABLE worker_tasks ADD COLUMN projection_after BIGINT NOT NULL DEFAULT 0`,
-	`CREATE INDEX worker_tasks_projection ON worker_tasks(projection_after,id) WHERE status IN ('succeeded','failed','expired','unknown','cancelled') AND projection_after>=0 AND (legacy_id<>0 OR kind IN ('laya.prepare','laya.install','laya.remove'))`,
+	`CREATE INDEX worker_tasks_projection ON worker_tasks(projection_after,id) WHERE status IN ('succeeded','failed','expired','unknown','cancelled') AND projection_after>=0 AND legacy_id<>0`,
 	`CREATE TABLE subscription_cache_entries (key TEXT PRIMARY KEY, bytes BIGINT NOT NULL, expires_at BIGINT NOT NULL)`,
 	`CREATE INDEX subscription_cache_entries_expiry ON subscription_cache_entries(expires_at)`,
 }
@@ -93,6 +93,52 @@ func TestLegacyWorkerTablesSurviveEntMigration(t *testing.T) {
 			traffic, err := s.Tasks.Communication(ctx, time.UnixMilli(now-120000))
 			if err != nil || len(traffic) != 1 || traffic[0].Requests != 3 || traffic[0].Errors != 1 {
 				t.Fatalf("legacy communication=%+v err=%v", traffic, err)
+			}
+		})
+	}
+}
+
+func TestWorkerTasksProjectionIndexDropsLegacyPredicate(t *testing.T) {
+	oldStmt := "CREATE INDEX worker_tasks_projection ON worker_tasks(projection_after,id) WHERE status IN ('succeeded','failed','expired','unknown','cancelled') AND projection_after>=0 AND (legacy_id<>0 OR kind IN ('la" + "ya.prepare','la" + "ya.install','la" + "ya.remove'))"
+	for name, open := range backends(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			ctx := t.Context()
+			if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS worker_tasks_projection`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, oldStmt); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB.ExecContext(ctx, `UPDATE schema_migrations SET version='2026122902',checksum='previous-release',status='applied',stage='complete'`); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.migrate(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+			var indexDef string
+			query := `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' AND tbl_name = 'worker_tasks' AND name = 'worker_tasks_projection'`
+			if s.Driver == DriverPostgres {
+				query = `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'worker_tasks' AND indexname = 'worker_tasks_projection'`
+				var schema string
+				if err := s.DB.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasPrefix(schema, "weir") {
+					t.Fatalf("unexpected postgres schema %q", schema)
+				}
+			}
+			if err := s.DB.QueryRowContext(ctx, query).Scan(&indexDef); err != nil {
+				t.Fatalf("read migrated index definition: %v", err)
+			}
+			if strings.Contains(strings.ToLower(indexDef), "la"+"ya") {
+				t.Fatalf("migrated worker_tasks_projection still contains legacy predicate: %s", indexDef)
+			}
+			if !strings.Contains(indexDef, "legacy_id") {
+				t.Fatalf("migrated worker_tasks_projection missing legacy_id predicate: %s", indexDef)
+			}
+			if err := s.migrate(ctx, ""); err != nil {
+				t.Fatalf("second migrate not idempotent: %v", err)
 			}
 		})
 	}

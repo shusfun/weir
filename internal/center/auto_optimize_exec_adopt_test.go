@@ -3,10 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,37 +11,14 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
-
-func opsLayaSequence(t *testing.T, choices ...string) *httptest.Server {
-	t.Helper()
-	var idx atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.Contains(r.URL.Path, "/api/version"):
-			_, _ = w.Write([]byte(`{"version":"` + strings.TrimPrefix(laya.OllayaVersion, "v") + `"}`))
-		case strings.Contains(r.URL.Path, "/api/show"):
-			_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-		default:
-			i := int(idx.Add(1) - 1)
-			choice := choices[len(choices)-1]
-			if i < len(choices) {
-				choice = choices[i]
-			}
-			_, _ = w.Write([]byte(`{"answers":{"category":{"choice":"` + choice + `","confidence":0.9}}}`))
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
 
 func TestAutoOptimizeExecAdoptAppliedAndRevoke(t *testing.T) {
 	t.Run("created_candidate_applied_and_revoked", func(t *testing.T) {
 		s, admin, n, pool := edgeDraftFixture(t)
 		ctx := t.Context()
-		layaSrv := opsLayaSequence(t, "suspicious", "normal")
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudgeSequence(t, "suspicious", "normal")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		setAutoOptimizeMode(t, s, "auto", func(c *autoOptimizeSettings) { c.HourlyLimit = 10; c.TargetCooldownMinutes = 5 })
 
 		steps := []DraftStep{{Action: "edge.pool.adopt_candidate", Title: "采纳优选候选", Args: map[string]any{
@@ -92,8 +66,8 @@ func TestAutoOptimizeExecAdoptAppliedAndRevoke(t *testing.T) {
 	t.Run("existing_candidate_applied_and_revoked", func(t *testing.T) {
 		s, admin, n, pool := edgeDraftFixture(t)
 		ctx := t.Context()
-		layaSrv := opsLayaSequence(t, "suspicious", "normal")
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudgeSequence(t, "suspicious", "normal")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		stubDeployedProbe(t, s, func(ctx context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
 			return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 9}, UDP: nodeprobe.Check{Status: "passed"}}, nil
 		})
@@ -168,8 +142,8 @@ func TestAutoOptimizeExecAdoptRetestFailureRollsBack(t *testing.T) {
 	t.Run("existing_candidate_rolled_back", func(t *testing.T) {
 		s, admin, n, pool := edgeDraftFixture(t)
 		ctx := t.Context()
-		layaSrv := opsLayaSequence(t, "suspicious", "suspicious")
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudgeSequence(t, "suspicious", "suspicious")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		stubDeployedProbe(t, s, func(ctx context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
 			return nodeprobe.Result{TCP: nodeprobe.Check{Status: "failed"}, UDP: nodeprobe.Check{Status: "not_applicable"}}, nil
 		})
@@ -206,8 +180,8 @@ func TestAutoOptimizeExecAdoptRetestFailureRollsBack(t *testing.T) {
 func TestAutoOptimizeExecAdoptBlocksNonPublic(t *testing.T) {
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
-	layaSrv := opsLayaSequence(t, "suspicious", "normal")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudgeSequence(t, "suspicious", "normal")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	setAutoOptimizeMode(t, s, "auto", nil)
 
 	steps := []DraftStep{{Action: "edge.pool.adopt_candidate", Title: "采纳内网候选", Args: map[string]any{

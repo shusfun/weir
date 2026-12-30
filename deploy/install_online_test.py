@@ -305,17 +305,17 @@ class OnlineInstallTests(unittest.TestCase):
         default_plans = {
             "center": (
                 "role=center\n"
-                "program=/usr/local/bin/weir /usr/local/lib/weir /opt/weir/releases /opt/weir/current /opt/weir/previous /opt/weir/center-laya\n"
-                "services=weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path weir-update.service weir-install-recover.service\n"
+                "program=/usr/local/bin/weir /usr/local/lib/weir /opt/weir/releases /opt/weir/current /opt/weir/previous\n"
+                "services=weir-center.service weir-dsh.service weir-update.path weir-update.service weir-install-recover.service\n"
                 "config=/etc/weir/role /etc/weir/center\n"
                 "data=/var/lib/weir/update /var/lib/weir-update-work /var/lib/weir/center /var/lib/weir/dsh\n"
                 "kernels=/var/lib/weir/center/kernels\n"
-                "logs=weir-center weir-dsh weir-laya-helper weir-update\n"
+                "logs=weir-center weir-dsh weir-update\n"
             ),
             "gate": (
                 "role=gate\n"
                 "program=/usr/local/bin/weir /usr/local/lib/weir /opt/weir/releases /opt/weir/current /opt/weir/previous\n"
-                "services=weir-gate.service weir-helper.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service\n"
+                "services=weir-gate.service weir-helper.service weir-gate-update@.service weir-install-recover.service\n"
                 "config=/etc/weir/role /etc/weir/gate\n"
                 "data=/var/lib/weir/update /var/lib/weir-update-work /var/lib/weir/gate\n"
                 "kernels=/opt/weir/cores /var/lib/weir/gate/kernels\n"
@@ -323,12 +323,12 @@ class OnlineInstallTests(unittest.TestCase):
             ),
             "standalone": (
                 "role=standalone\n"
-                "program=/usr/local/bin/weir /usr/local/lib/weir /opt/weir/releases /opt/weir/current /opt/weir/previous /opt/weir/center-laya\n"
-                "services=weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path weir-update.service weir-helper.service weir-local-pair.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service\n"
+                "program=/usr/local/bin/weir /usr/local/lib/weir /opt/weir/releases /opt/weir/current /opt/weir/previous\n"
+                "services=weir-center.service weir-dsh.service weir-update.path weir-update.service weir-helper.service weir-local-pair.service weir-gate-update@.service weir-install-recover.service\n"
                 "config=/etc/weir/role /etc/weir/center /etc/weir/gate\n"
                 "data=/var/lib/weir/update /var/lib/weir-update-work /var/lib/weir/center /var/lib/weir/gate /var/lib/weir/dsh\n"
                 "kernels=/var/lib/weir/center/kernels /opt/weir/cores /var/lib/weir/gate/kernels\n"
-                "logs=weir-center weir-helper weir-dsh weir-laya-helper weir-update\n"
+                "logs=weir-center weir-helper weir-dsh weir-update\n"
             ),
         }
         plan_file = self.root / "uninstall-plan.txt"

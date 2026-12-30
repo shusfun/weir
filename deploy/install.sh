@@ -52,18 +52,15 @@ resolve_optional_flag() {
 center_active_units() {
  out='weir-center.service'
  if [ "${enable_dsh:-false}" = true ]; then out="$out weir-dsh.service"; fi
- if [ "${enable_laya:-false}" = true ]; then out="$out weir-laya-helper.service"; fi
  printf '%s weir-update.path\n' "$out"
 }
 
 write_center_unit() {
- laya_dep=''
- if [ "${enable_laya:-false}" = true ]; then laya_dep=' weir-laya-helper.service'; fi
  cat > "$units_dir/weir-center.service" <<UNIT
 [Unit]
 Description=Weir center
-After=network-online.target$laya_dep$local_after
-Wants=network-online.target$laya_dep$local_after
+After=network-online.target$local_after
+Wants=network-online.target$local_after
 # 开机时存储容器可能比中心晚起来：不限次数，每 5 秒重试一次，不会因为「启动太频繁」停在 failed
 StartLimitIntervalSec=0
 [Service]
@@ -85,36 +82,6 @@ ProtectHome=yes
 PrivateTmp=yes
 Delegate=cpu
 ReadWritePaths=/etc/weir/center /var/lib/weir/center /var/lib/weir/dsh/runtime /var/lib/weir/dsh/control /var/lib/weir/update$local_paths
-[Install]
-WantedBy=multi-user.target
-UNIT
-}
-
-write_laya_helper_unit() {
- # 专用 Laya 辅助程序不暴露 Gate 接口；中心只能请求 root 批准档案中的固定操作。
- cat > "$units_dir/weir-laya-helper.service" <<UNIT
-[Unit]
-Description=Weir bounded Laya helper
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=0
-[Service]
-Type=simple
-User=root
-Group=weir-center
-Environment=GOMEMLIMIT=$other_gomemlimit
-ExecStart=/opt/weir/current/weir laya helper
-Restart=always
-RestartSec=5
-RuntimeDirectory=weir-laya
-RuntimeDirectoryMode=0750
-UMask=0077
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/run/weir-laya
 [Install]
 WantedBy=multi-user.target
 UNIT
@@ -207,6 +174,35 @@ WantedBy=multi-user.target
 UNIT
 }
 
+cleanup_legacy_laya() {
+ _units_dir=${units_dir:-/etc/systemd/system}
+ _base=${base:-/opt/weir}
+ _removed_unit=false
+ for _u in weir-laya-helper.service weir-laya-prepare.service; do
+  if [ -e "$_units_dir/$_u" ] || [ -L "$_units_dir/$_u" ]; then
+   systemctl disable --now "$_u" >/dev/null 2>&1 || true
+   rm -f "$_units_dir/$_u"
+   _removed_unit=true
+   echo "已停用并删除旧版 Laya 服务单元：$_u"
+  fi
+ done
+ if [ "$_removed_unit" = true ]; then
+  systemctl daemon-reload
+ fi
+ if [ -e "$_base/center-laya" ] || [ -L "$_base/center-laya" ]; then
+  rm -rf "$_base/center-laya"
+  echo "已删除旧版 Laya 目录：$_base/center-laya"
+ fi
+ if command -v docker >/dev/null 2>&1; then
+  _containers=$(docker ps -a --format '{{.Names}}' 2>/dev/null || true)
+  for _c in weir-center-laya weir-laya; do
+   if printf '%s\n' "$_containers" | grep -qx "$_c"; then
+    echo "检测到旧版 Laya 容器 $_c（未自动删除）；如需清理请手动执行：docker rm -f $_c && docker volume ls | grep laya"
+   fi
+  done
+ fi
+}
+
 if [ "${WEIR_INSTALL_LIB_ONLY:-0}" = 1 ]; then
  return 0
 fi
@@ -225,7 +221,7 @@ units_dir=/etc/systemd/system
 update_id=${WEIR_UPDATE_ID:-install-$$}
 case "$update_id" in ''|*[!a-zA-Z0-9._-]*) update_id=install-$$;; esac
 # weir-update.service 不在这里：自更新时 install.sh 由它运行，停掉它会连带结束安装本身。
-all_units="weir-center.service weir-dsh.service weir-laya-helper.service weir-gate.service weir-helper.service weir-local-pair.service weir-update.path"
+all_units="weir-center.service weir-dsh.service weir-gate.service weir-helper.service weir-local-pair.service weir-update.path"
 
 read_installed_role() {
  [ -f "$etc/role" ] || return 1
@@ -243,27 +239,25 @@ set_uninstall_plan() {
  plan_logs=""
  case "$plan_role" in
   center)
-   plan_program="$plan_program $base/center-laya"
-   plan_services="weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path weir-update.service weir-install-recover.service"
+   plan_services="weir-center.service weir-dsh.service weir-update.path weir-update.service weir-install-recover.service"
    plan_config="$plan_config $etc/center"
    plan_data="$plan_data $lib/center $lib/dsh"
    plan_kernels="$lib/center/kernels"
-   plan_logs="weir-center weir-dsh weir-laya-helper weir-update"
+   plan_logs="weir-center weir-dsh weir-update"
    ;;
   gate)
-   plan_services="weir-gate.service weir-helper.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service"
+   plan_services="weir-gate.service weir-helper.service weir-gate-update@.service weir-install-recover.service"
    plan_config="$plan_config $etc/gate"
    plan_data="$plan_data $lib/gate"
    plan_kernels="$base/cores $lib/gate/kernels"
    plan_logs="weir-gate weir-helper"
    ;;
   standalone)
-   plan_program="$plan_program $base/center-laya"
-   plan_services="weir-center.service weir-dsh.service weir-laya-helper.service weir-update.path weir-update.service weir-helper.service weir-local-pair.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service"
+   plan_services="weir-center.service weir-dsh.service weir-update.path weir-update.service weir-helper.service weir-local-pair.service weir-gate-update@.service weir-install-recover.service"
    plan_config="$plan_config $etc/center $etc/gate"
    plan_data="$plan_data $lib/center $lib/gate $lib/dsh"
    plan_kernels="$lib/center/kernels $base/cores $lib/gate/kernels"
-   plan_logs="weir-center weir-helper weir-dsh weir-laya-helper weir-update"
+   plan_logs="weir-center weir-helper weir-dsh weir-update"
    ;;
   *)
    return 1
@@ -305,8 +299,8 @@ if [ "$action" = uninstall ]; then
  fi
  plan_role=$(read_installed_role || true)
  if ! set_uninstall_plan "$plan_role"; then
-  plan_program="/usr/local/bin/weir /usr/local/lib/weir $base/releases $base/current $base/previous $base/center-laya"
-  plan_services="$all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service"
+  plan_program="/usr/local/bin/weir /usr/local/lib/weir $base/releases $base/current $base/previous"
+  plan_services="$all_units weir-update.service weir-gate-update@.service weir-install-recover.service"
   plan_config="$etc"
   plan_data="$lib ${lib}-update-work"
   plan_kernels="$base/cores $lib/center/kernels $lib/gate/kernels"
@@ -319,7 +313,7 @@ if [ "$action" = uninstall ]; then
   esac
  done
  # 同步清理可能残留的其他角色旧单元。
- for unit in $all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service; do
+ for unit in $all_units weir-update.service weir-gate-update@.service weir-install-recover.service; do
   case " $plan_services " in *" $unit "*) ;; *)
    case "$unit" in
     *@*) ;;
@@ -330,9 +324,10 @@ if [ "$action" = uninstall ]; then
   esac
  done
  for unit in $plan_services; do rm -f "$units_dir/$unit"; done
- for unit in $all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-install-recover.service; do
+ for unit in $all_units weir-update.service weir-gate-update@.service weir-install-recover.service; do
   rm -f "$units_dir/$unit"
  done
+ cleanup_legacy_laya
  systemctl daemon-reload
  for p in $plan_program; do rm -rf "$p"; done
  rm -rf "$base/.install-pending"
@@ -455,7 +450,7 @@ chmod 0755 "$base/releases/$version/weir" "$base/releases/$version/install.sh"
 # Keep the host service contract as well as the binary pointer. An older
 # binary may not understand a newly installed unit's command or sandbox.
 rollback_dir=$(mktemp -d "$base/.rollback.XXXXXX")
-rollback_units="$all_units weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-xray.service weir-sing-box.service"
+rollback_units="$all_units weir-update.service weir-gate-update@.service weir-xray.service weir-sing-box.service"
 mkdir "$rollback_dir/units"
 for unit in $rollback_units; do
  if [ -e "$units_dir/$unit" ] || [ -L "$units_dir/$unit" ]; then cp -Pp "$units_dir/$unit" "$rollback_dir/units/$unit"; fi
@@ -485,7 +480,7 @@ for name in "$current" "$previous"; do
  case "$name" in *[!a-zA-Z0-9._+-]*|.|..) echo 'Invalid recovery release' >&2; exit 1;; esac
  if [ -n "$name" ]; then [ -d "$base/releases/$name" ] && [ ! -L "$base/releases/$name" ] || exit 1; fi
 done
-units="weir-center.service weir-dsh.service weir-laya-helper.service weir-gate.service weir-helper.service weir-local-pair.service weir-update.path weir-update.service weir-gate-update@.service weir-laya-prepare.service weir-xray.service weir-sing-box.service"
+units="weir-center.service weir-dsh.service weir-gate.service weir-helper.service weir-local-pair.service weir-update.path weir-update.service weir-gate-update@.service weir-xray.service weir-sing-box.service"
 for unit in $units; do
  case "$unit" in weir-update.service|weir-gate-update@.service) ;; *)
   if [ "${1:-}" = --boot ]; then systemctl disable "$unit" >/dev/null 2>&1 || true
@@ -520,7 +515,7 @@ cat > "$units_dir/weir-install-recover.service" <<'UNIT'
 [Unit]
 Description=Recover an interrupted Weir installation
 After=local-fs.target
-Before=weir-center.service weir-gate.service weir-helper.service weir-laya-helper.service weir-dsh.service
+Before=weir-center.service weir-gate.service weir-helper.service weir-dsh.service
 ConditionPathExists=/opt/weir/.install-pending/recover.sh
 
 [Service]
@@ -548,11 +543,9 @@ trap 'exit 1' HUP INT TERM
 configure_memory_limits
 dsh_default=false
 if [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-dsh.service' "$rollback_dir/enabled"; then dsh_default=true; fi
-laya_default=false
-if { [ -f "$rollback_dir/enabled" ] && grep -qx 'weir-laya-helper.service' "$rollback_dir/enabled"; } || [ -f "$base/center-laya/runtime.json" ]; then laya_default=true; fi
 enable_dsh=$(resolve_optional_flag "${WEIR_ENABLE_DSH:-auto}" "$dsh_default" "WEIR_ENABLE_DSH")
-enable_laya=$(resolve_optional_flag "${WEIR_ENABLE_LAYA:-auto}" "$laya_default" "WEIR_ENABLE_LAYA")
 stop_units
+cleanup_legacy_laya
 if [ -n "$previous" ]; then ln -sfn "releases/$previous" "$base/previous"; fi
 ln -sfn "releases/$version" "$base/current"
 ln -sfn "$base/current/weir" /usr/local/bin/weir
@@ -572,7 +565,6 @@ if [ "$has_center" = true ]; then
  install -d -m 0755 "$lib"
  install -d -m 0700 -o weir-center -g weir-center "$etc/center" "$lib/center"
  install -d -m 0755 "$lib/dsh"
- install -d -m 0755 -o root -g root "$base/center-laya"
  # 自更新：中心写请求、读进度（组 weir-center 可写）；root 的 weir-update 执行，解包目录只有 root 能进。
  install -d -m 2770 -o root -g weir-center "$lib/update"
  install -d -m 0700 "${lib}-update-work"
@@ -595,7 +587,6 @@ if [ "$has_center" = true ]; then
   local_after=' weir-helper.service'
  fi
  write_center_unit
- write_laya_helper_unit
  write_dsh_unit
  # 自更新执行端：中心写入 request.json 后由 path 单元触发，以 root 运行一次。
  cat > "$units_dir/weir-update.path" <<'UNIT'
@@ -662,15 +653,6 @@ Description=Weir Gate verified release upgrade %i
 Type=oneshot
 ExecStart=/opt/weir/current/weir self-update --version %i
 TimeoutStartSec=30min
-UMask=0027
-UNIT
- cat > "$units_dir/weir-laya-prepare.service" <<'UNIT'
-[Unit]
-Description=Weir Gate fixed official Laya preparation
-[Service]
-Type=oneshot
-ExecStart=/opt/weir/current/weir laya prepare gate
-TimeoutStartSec=25min
 UMask=0027
 UNIT
 fi

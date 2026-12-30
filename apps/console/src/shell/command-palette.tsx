@@ -40,6 +40,7 @@ import { api } from "../api";
 import { objectHref, useObjectSearch } from "../lib/objects";
 import { maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { navigation, systemSections, systemSettingItems, visibleFor } from "./navigation";
+import { mapSystemSettingToEntry } from "../lib/command-settings";
 import { draftOriginLabel, reopenDrafts } from "../components/draft-confirm";
 import { useDrafts } from "../lib/drafts";
 import { openDsh, type DshView } from "../components/dsh";
@@ -139,22 +140,22 @@ export function CommandPalette({
     return () => window.clearTimeout(timer);
   }, [open, actionsOnly, text]);
 
-  // ADR 0038：仅在后台读取 dsh / Laya 启用状态，未启用时静音隐藏 AI 相关动作，不展示报错或不可用按钮。
+  // ADR 0038：仅在后台读取 dsh / 判断模型 启用状态，未启用时静音隐藏 AI 相关动作，不展示报错或不可用按钮。
   const dshQuery = useQuery({
     queryKey: ["dsh"],
     queryFn: () => api("/admin/dsh") as Promise<DshView>,
     enabled: open && admin,
     retry: false,
   });
-  const layaQuery = useQuery({
-    queryKey: ["laya"],
-    queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }>,
+  const judgeQuery = useQuery({
+    queryKey: ["judge"],
+    queryFn: () => api("/admin/defense/judge") as Promise<{ enabled: boolean }>,
     enabled: open && admin,
     retry: false,
   });
   const dshEnabled = admin && Boolean(dshQuery.data?.settings?.enabled);
-  const layaEnabled = admin && Boolean(layaQuery.data?.enabled);
-  const aiEnabled = dshEnabled || layaEnabled;
+  const judgeEnabled = admin && Boolean(judgeQuery.data?.enabled);
+  const aiEnabled = dshEnabled || judgeEnabled;
 
   const drafts = useDrafts({
     enabled: open && aiEnabled,
@@ -355,18 +356,18 @@ export function CommandPalette({
         "backup",
         "update",
         ...(dshEnabled ? ["dsh"] : []),
-        ...(layaEnabled ? ["laya"] : []),
+        ...(judgeEnabled ? ["judge"] : []),
       ]);
       for (const s of systemSettingItems) {
-        const sectionName = systemSections.find((sec) => sec.key === s.section)?.label ?? "设置";
-        if (textLower ? match(`${s.title} ${s.description} ${s.keywords} ${sectionName}`) : defaultSettings.has(s.key)) {
+        const mapped = mapSystemSettingToEntry(s, navigation, systemSections, Settings2);
+        if (textLower ? match(mapped.matchText) : defaultSettings.has(s.key)) {
           list.push({
-            id: "setting:" + s.key,
-            group: "系统设置",
-            label: s.title,
-            hint: sectionName,
-            to: s.inline ? `/system?tab=${s.section}` : `/system?tab=${s.section}&setting=${s.key}`,
-            icon: Settings2,
+            id: mapped.id,
+            group: mapped.group,
+            label: mapped.label,
+            hint: mapped.hint,
+            to: mapped.to,
+            icon: mapped.icon,
           });
         }
       }
@@ -382,7 +383,7 @@ export function CommandPalette({
     debouncedText,
     drafts.data,
     dshEnabled,
-    layaEnabled,
+    judgeEnabled,
     masked,
     navigate,
     searchQuery.data,

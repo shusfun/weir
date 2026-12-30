@@ -9,6 +9,7 @@ import type { ExitSpec, ExitKind, ExitProbe } from "../lib/core";
 import { formatByteRate } from "../lib/format-rate";
 import { placeText } from "../lib/linkmap";
 import { parseExitText, type ProxyKind } from "../lib/exit-parse";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { useExitCatalog } from "../lib/exits";
 import { State } from "./feedback";
 import { ProxyPaste } from "./proxy-paste";
@@ -37,15 +38,17 @@ export function exitErrorFields(kind: ExitKind): Record<string, string> {
 
 // probeText 说明一次实测：位置、连通、落地、地区和速率都只属于这次结果。
 export function probeText(p?: ExitProbe | null) {
-  if (!p) return "还没有实测";
-  const where = p.location === "center" ? "中心" : p.location === "gate" ? "在 VPS 上" : "";
-  if (!p.ok) return [where, p.error ? `实测失败：${p.error}` : "实测失败：原因未知"].filter(Boolean).join(" · ");
-  const parts = [where, p.mode === "proxy" ? "已连通" : "只测了端口"].filter(Boolean);
-  parts.push(p.exit_ip ? `落地 ${p.exit_ip}` : "落地未知");
-  parts.push(placeText(p.place));
-  if (p.latency_ms !== undefined) parts.push(`${p.latency_ms} ms`);
-  parts.push(`速率 ${formatByteRate(p.rate_bps)}`);
-  if (p.note && p.mode !== "proxy") parts.push(p.note);
+  const valid = p ? pickExitProbe({ probe: p }) : undefined;
+  if (!valid) return "还没有实测";
+  const source = valid.probe_source_gate_name?.trim();
+  const where = source || (valid.location === "center" ? "中心" : valid.location === "gate" ? "在 VPS 上" : "");
+  if (!valid.ok) return [where, valid.error ? `实测失败：${valid.error}` : "实测失败：原因未知"].filter(Boolean).join(" · ");
+  const parts = [where, valid.mode === "proxy" ? "已连通" : "只测了端口"].filter(Boolean);
+  parts.push(valid.exit_ip ? `落地 ${valid.exit_ip}` : "落地未知");
+  parts.push(placeText(valid.place));
+  if (valid.latency_ms !== undefined) parts.push(`${valid.latency_ms} ms`);
+  parts.push(`速率 ${formatByteRate(valid.rate_bps)}`);
+  if (valid.note && valid.mode !== "proxy") parts.push(valid.note);
   return parts.join(" · ");
 }
 

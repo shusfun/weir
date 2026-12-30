@@ -72,9 +72,9 @@ test("shouldIncludeUserTodo 排除停用、正常与待分配额度（idle）用
   assert.equal(shouldIncludeUserTodo({ enabled: true, object_state: { status: "failed" } }), true);
 });
 
-test("shouldIncludeNodeTodo 遵守 ADR 0030 排除 blocked_by_gate 与仅 TCP 通过的 UDP 不适用节点", () => {
+test("shouldIncludeNodeTodo 遵守 ADR 0030 排除 gate_block 与仅 TCP 通过的 UDP 不适用节点", () => {
   assert.equal(shouldIncludeNodeTodo({ enabled: false, object_state: { status: "failed" } }), false);
-  assert.equal(shouldIncludeNodeTodo({ enabled: true, object_state: { status: "failed", blocked_by_gate: true } }), false);
+  assert.equal(shouldIncludeNodeTodo({ enabled: true, object_state: { status: "failed", gate_block: "offline" } }), false);
   assert.equal(shouldIncludeNodeTodo({ enabled: true, object_state: { status: "ok" } }), false);
   assert.equal(
     shouldIncludeNodeTodo({

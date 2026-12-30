@@ -1,3 +1,4 @@
+import { gateBlockStatus } from "../lib/gate-block";
 import { recordFolderMotion } from "../lib/folder-motion";
 import { SyncLine } from "../components/sync-line";
 import { GateManagement } from "../components/gate-management";
@@ -142,15 +143,6 @@ function buildFolderTraffic(g: Gate): FolderTraffic | undefined {
   };
 }
 
-function gateLayaBadge(g: Gate, layaEnabled: boolean): { tone: "ok" | "warn" | "neutral"; text: string } | null {
-  switch (g.laya?.state) {
-    case "active": return { tone: "ok", text: "Laya 推理中" };
-    case "idle": return layaEnabled ? { tone: "warn", text: "Laya 未启用" } : null;
-    case "stopped": return { tone: "neutral", text: "Laya 已停止" };
-    default: return null;
-  }
-}
-
 function compactGiB(bytes?: number | null) {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
   const gib = bytes / (1024 ** 3);
@@ -198,7 +190,6 @@ export function GatesPage() {
     queryFn: async () => (await api("/admin/nodes")).items as NodeItem[],
     refetchInterval: nodesInterval,
   });
-  const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
   const [invite, setInvite] = useState(false);
   // wizard：建节点向导；数字是从某台 VPS 的「＋ 协议」打开的（这台 VPS 已选好）
   const [wizard, setWizard] = useState<number | "any" | null>(null);
@@ -476,7 +467,7 @@ export function GatesPage() {
             : topNotice
               ? topNotice
               : activeGates.length === 0
-                ? "用 SSH 一键接入 VPS 后，建节点、配证书与托管 Laya 都在这里完成。"
+                ? "用 SSH 一键接入 VPS 后，建节点与配证书都在这里完成。"
                 : null}{" "}
           {showSyncLineHere && <SyncLine />}
         </>
@@ -618,13 +609,13 @@ export function GatesPage() {
       <MainlineBar current="gates" />
       {drafts.data && drafts.data.drafts.length > 0 && (() => {
         const topDraft = drafts.data.drafts[0];
-        const showLaya =
+        const showAi =
           (topDraft.origin !== "admin_chat" && topDraft.origin !== "console") ||
           topDraft.confidence != null;
         return (
           <InsightBanner
             title={topDraft.explain?.trim() || topDraft.steps?.[0]?.title || "有待确认的操作草稿"}
-            laya={showLaya}
+            ai={showAi}
             confidence={confidenceText(topDraft)}
             progress={draftBannerProgress(topDraft)}
             more={drafts.data.drafts.length > 1 ? drafts.data.drafts.length - 1 : null}
@@ -836,18 +827,18 @@ export function GatesPage() {
                   ? { tone: "warn" as const, text: formatRestartWindowStatus(rw) }
                   : gateFolderStatus(g);
                 const folderTraffic = buildFolderTraffic(g);
-                const layaBadge = scout ? null : gateLayaBadge(g, Boolean(laya.data?.enabled));
 
                 // Fix 2：离线明确标 VPS 离线；在线使用 isNodeUsable。
                 const okNodes = folderNodes.filter((n) => isNodeUsable(n, gateForNode)).length;
                 const badNodes = folderNodes.filter((n) => n.enabled && n.object_state?.status === "failed").length;
                 const pendingNodes = folderNodes.filter((n) => n.enabled && !isNodeUsable(n, gateForNode) && n.object_state?.status !== "failed").length;
+                const offlineBlock = g.object_state?.gate_block;
                 const nodeSummary = scout
                   ? "Scout 探针 · 仅测速"
                   : folderNodes.length === 0
                     ? "无节点"
                     : !online
-                      ? `${folderNodes.length} 个节点 · VPS 离线`
+                      ? `${folderNodes.length} 个节点 · ${offlineBlock ? gateBlockStatus(offlineBlock)[0] : "VPS 状态未知"}`
                       : [
                           `${okNodes}/${folderNodes.length} 可用`,
                           badNodes > 0 ? `${badNodes} 异常` : "",
@@ -912,7 +903,6 @@ export function GatesPage() {
                 const placeShort = typeof g.place === "object" && g.place?.known ? [g.place.country, g.place.isp].filter(Boolean).join(" ") : "";
                 if (placeShort) stackTags.push({ id: "place", label: maskSensitiveText(placeShort, masked), tone: "neutral" });
                 if (g.provider_name?.trim()) stackTags.push({ id: "provider", label: g.provider_name.trim(), tone: "neutral" });
-                if (layaBadge) stackTags.push({ id: "laya", label: layaBadge.text, tone: layaBadge.tone === "ok" ? "ok" : layaBadge.tone === "warn" ? "warn" : "neutral" });
 
                 const hasProvider = Boolean(g.provider_name?.trim() || safeHttpUrl(g.provider_url));
                 const advisorAsset = isAdmin ? findAdvisorForGate(advisorQuery.data, g.id).asset : null;

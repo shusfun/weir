@@ -205,15 +205,15 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 	choice := r.nodeChoice(n, g, nil)
 	state, why := r.nodeReadiness(n, g)
 	hasDirect := nodeHasEffectiveDirectRoute(n)
+	var obs nodeObservation
+	var hasObs bool
 	var test *nodeTestResult
-	var reach reachResult
-	var hasReach bool
 	if hasDirect {
+		obs, hasObs = r.latestNodeObservation(n, g)
 		test = r.loadNodeTest(n)
-		reach, hasReach = r.loadReach(n.ID, n, g)
 	}
 	view := gin.H{
-		"object_state": computeNodeObjectState(n, g, state, why, test, reach, hasReach, r.now),
+		"object_state": computeNodeObjectState(n, g, state, why, obs, hasObs, test, r.now, g != nil && r.server.restartWindows().hasHold(g.ID)),
 		"id":           n.ID, "gate_id": n.GateID, "role": string(n.Role), "name": n.Name, "preset": n.Preset, "kernel": n.Kernel, "protocol": n.Protocol,
 		"port": n.Port, "network": n.Network, "security": n.Security, "settings": n.Settings, "cert_id": n.CertID,
 		"enabled": n.Enabled, "admin_only": n.AdminOnly, "tags": func() []string {
@@ -249,8 +249,8 @@ func (r nodeViewReader) nodeView(n *ent.Node) gin.H {
 			whyText = "此节点直连根路径已被跳过，仅通过优选入口提供服务，请查看各入口实测"
 		}
 		view["reach"] = reachResult{Status: "unknown", Why: whyText}
-	} else if hasReach {
-		view["reach"] = reach
+	} else if hasObs {
+		view["reach"] = *obs.toReachResult()
 	} else {
 		view["reach"] = reachResult{Status: "unknown", Why: "还没有检查过"}
 	}
@@ -417,42 +417,6 @@ func probeSourceKey(sp sourceSpec) string {
 	default:
 		return "source-id:" + itoa(sp.SourceID)
 	}
-}
-
-func (r nodeViewReader) loadReach(id int, n *ent.Node, g *ent.Gate) (reachResult, bool) {
-	raw, ok, err := r.readKV(reachKey(id))
-	if err != nil {
-		slog.ErrorContext(r.ctx, "loadReach kv read failed", "node_id", id, "err", sanitizeReasonError(err))
-		return reachResult{}, false
-	}
-	if !ok {
-		return reachResult{}, false
-	}
-	var result reachResult
-	if err = json.Unmarshal([]byte(raw), &result); err != nil { // json-err-tolerated: treat corrupt cached reach probe as cache miss
-		slog.ErrorContext(r.ctx, "loadReach decode failed", "node_id", id, "err", sanitizeReasonError(err))
-		return reachResult{}, false
-	}
-	if result.Binding == "" {
-		return reachResult{}, false
-	}
-	if n == nil {
-		n, err = r.node(id)
-		if err != nil {
-			return reachResult{}, false
-		}
-	}
-	if g == nil {
-		g, err = r.gate(n.GateID)
-		if err != nil {
-			return reachResult{}, false
-		}
-	}
-	binding, err := r.probeFingerprint(n, g)
-	if err != nil || result.Binding != binding {
-		return reachResult{}, false
-	}
-	return result, true
 }
 
 func (r nodeViewReader) readKV(key string) (string, bool, error) {
@@ -851,6 +815,7 @@ type nodeViewSnapshot struct {
 	rates            map[int]rateStat
 	rateErr          error
 	exitBaseCache    map[int]gin.H
+	exitGateProbes   *exitGateProbeCache
 	exitPlaces       map[int]geoPlace
 	geoCache         map[string]geoPlace
 	sourceConfigs    map[string]nodeFingerprint
@@ -1009,7 +974,10 @@ func (s *Server) readNodeViewSnapshot(ctx context.Context, items []*ent.Node) (*
 		return nil, fmt.Errorf("节点路径资源: %w", err)
 	}
 	certIDs, gateIDs := d.relatedNodesAndGates()
-	gateIDs = append(gateIDs, capGateIDs...)
+	gateIDs, err = d.loadExitGateProbes(ctx, s, append(gateIDs, capGateIDs...))
+	if err != nil {
+		return nil, fmt.Errorf("出口 VPS 实测: %w", err)
+	}
 	d.gates, err = nodeViewMap(gateIDs, func(ids []int) ([]*ent.Gate, error) {
 		return db.Gate.Query().Where(gate.IDIn(ids...)).All(ctx)
 	}, func(g *ent.Gate) int { return g.ID })

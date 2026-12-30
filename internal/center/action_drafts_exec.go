@@ -232,7 +232,7 @@ func (s *Server) executeDraft(ctx context.Context, d *Draft, x *execCtx, opt dra
 			return res, retErr
 		}
 	}
-	judged := policy.NeedsLayaRejudge
+	judged := policy.NeedsRejudge
 	rejudgeNote := ""
 	if judged {
 		stage = "rejudge"

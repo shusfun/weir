@@ -124,7 +124,7 @@ func customTraceRoute(route string) bool {
 	if strings.Contains(route, "/settings/account-policy") || strings.HasPrefix(route, "/api/v1/admin/ai/drafts/") || route == "/api/v1/auth/email" {
 		return true
 	}
-	if strings.Contains(route, "/public-pages") || route == "/api/v1/pages/:slug/guestbook" || strings.HasPrefix(route, "/api/v1/admin/defense/laya") {
+	if strings.Contains(route, "/public-pages") || route == "/api/v1/pages/:slug/guestbook" || strings.HasPrefix(route, "/api/v1/admin/defense/judge") {
 		return true
 	}
 	if strings.HasPrefix(route, "/api/v1/admin/workers/") || strings.HasPrefix(route, "/api/v1/objects/") {

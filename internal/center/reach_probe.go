@@ -19,7 +19,20 @@ const (
 	crossGateProbeCooldown    = 10 * time.Minute
 	crossGateProbeTimeout     = 30 * time.Second
 	crossGateProbeConcurrency = 2
+	crossGateRetrySuffix      = "将尝试由其他 VPS 代测"
+	crossGateNoExecutorSuffix = "当前没有可代测的其他 VPS"
 )
+
+func (s *Server) storeReach(ctx context.Context, nodeID int, r reachResult) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("encode reach result: %w", err)
+	}
+	if err := s.Store.KV.Set(ctx, reachKey(nodeID), string(b), 24*time.Hour); err != nil {
+		return fmt.Errorf("save reach result: %w", err)
+	}
+	return nil
+}
 
 type crossGateTarget struct {
 	nodeID  int
@@ -202,10 +215,19 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 					case "failed":
 						r.Status = "failed"
 						group := reachProbeGroup(c.n)
-						if allTimedOut[group] {
+						switch allTimedOut[group] {
+						case probeTimeoutGate:
 							r.Status = "unknown"
 							r.Why += fmt.Sprintf("（本轮此 VPS 的远程 %s 节点均超时，可能是中心本机 %s 出站网络或安全组受限，可在节点详情切换其他 VPS 实测）", group.transport, group.transport)
 							c.needCrossGate = true
+						case probeTimeoutSite:
+							r.Status = "unknown"
+							if _, hasExec := s.pickCrossGateExecutor(ctx, c.n); hasExec {
+								r.Why += fmt.Sprintf("（本轮全站远程 %s 节点均超时，判定为中心本机 %s 出站网络或安全组受限，%s）", group.transport, group.transport, crossGateRetrySuffix)
+								c.needCrossGate = true
+							} else {
+								r.Why += fmt.Sprintf("（本轮全站远程 %s 节点均超时，判定为中心本机 %s 出站网络或安全组受限，%s）", group.transport, group.transport, crossGateNoExecutorSuffix)
+							}
 						}
 					}
 				}
@@ -221,12 +243,7 @@ func (s *Server) checkReachabilitiesNow(ctx context.Context, ids []int, maxAge t
 			continue
 		}
 		previous, hadPrevious := s.loadReach(ctx, c.n.ID)
-		b, err := json.Marshal(r)
-		if err != nil { // json-err-tolerated: skip caching failed reach probe entry and continue remaining probes
-			slog.Error("node reach encode", "trace", trace.ID, "node", c.n.ID, "err", redact(err.Error()))
-			continue
-		}
-		if saveErr := s.Store.KV.Set(ctx, reachKey(c.n.ID), string(b), 24*time.Hour); saveErr != nil {
+		if saveErr := s.storeReach(ctx, c.n.ID, r); saveErr != nil {
 			slog.Error("node reach save", "trace", trace.ID, "node", c.n.ID, "err", redact(saveErr.Error()))
 			continue
 		}
@@ -263,6 +280,7 @@ func (s *Server) scheduleCrossGateProbes(ctx context.Context, targets []crossGat
 		// 先确认存在可用第三方 Gate 再占用 10 分钟冷却键，避免无可用执行方时白耗冷却窗口。
 		execGate, ok := s.pickCrossGateExecutor(ctx, n)
 		if !ok {
+			s.markReachNoCrossGateExecutor(ctx, target)
 			continue
 		}
 		acquired, cdErr := s.Store.KV.SetNX(ctx, "reach-cross:"+itoa(target.nodeID), "1", crossGateProbeCooldown)
@@ -313,6 +331,21 @@ func (s *Server) scheduleCrossGateProbes(ctx context.Context, targets []crossGat
 	})
 }
 
+func (s *Server) markReachNoCrossGateExecutor(ctx context.Context, target crossGateTarget) {
+	prev, ok := s.loadReach(ctx, target.nodeID)
+	if !ok || prev.Binding != target.binding || prev.Status != "unknown" {
+		return
+	}
+	updated := strings.Replace(prev.Why, crossGateRetrySuffix, crossGateNoExecutorSuffix, 1)
+	if updated == prev.Why {
+		return
+	}
+	prev.Why = updated
+	if err := s.storeReach(ctx, target.nodeID, prev); err != nil {
+		slog.Error("node reach no-executor save", "trace", target.traceID, "node", target.nodeID, "err", redact(err.Error()))
+	}
+}
+
 func (s *Server) saveCrossGateReach(ctx context.Context, task crossGateTask, res nodeTestResult, probeErr error) {
 	if probeErr != nil || (res.Status != "passed" && res.Status != "failed") {
 		if probeErr != nil {
@@ -358,12 +391,7 @@ func (s *Server) saveCrossGateReach(ctx context.Context, task crossGateTask, res
 		}
 	}
 	previous, hadPrevious := s.loadReach(ctx, task.target.nodeID)
-	b, err := json.Marshal(r)
-	if err != nil { // json-err-tolerated: best-effort reach cache save failure logged and skipped
-		slog.Error("node reach cross-gate encode", "trace", task.target.traceID, "node", task.target.nodeID, "err", redact(err.Error()))
-		return
-	}
-	if saveErr := s.Store.KV.Set(ctx, reachKey(task.target.nodeID), string(b), 24*time.Hour); saveErr != nil {
+	if saveErr := s.storeReach(ctx, task.target.nodeID, r); saveErr != nil {
 		slog.Error("node reach cross-gate save", "trace", task.target.traceID, "node", task.target.nodeID, "err", redact(saveErr.Error()))
 		return
 	}
@@ -409,21 +437,37 @@ type probeGroupCheck struct {
 	check nodeprobe.Check
 }
 
-func timedOutProbeGroups(checks []probeGroupCheck) map[probeGroup]bool {
+const (
+	probeTimeoutGate = "gate"
+	probeTimeoutSite = "site"
+)
+
+func timedOutProbeGroups(checks []probeGroupCheck) map[probeGroup]string {
 	type counts struct{ total, timeouts int }
 	groups := map[probeGroup]counts{}
+	transports := map[string]counts{}
 	for _, item := range checks {
 		count := groups[item.group]
+		tc := transports[item.group.transport]
 		count.total++
+		tc.total++
 		why := strings.ToLower(item.check.Why)
 		if item.check.Status == "failed" && (strings.Contains(why, "超时") || strings.Contains(why, "timeout")) {
 			count.timeouts++
+			tc.timeouts++
 		}
 		groups[item.group] = count
+		transports[item.group.transport] = tc
 	}
-	timedOut := map[probeGroup]bool{}
+	timedOut := map[probeGroup]string{}
 	for group, count := range groups {
-		timedOut[group] = count.total >= 2 && count.total == count.timeouts
+		tc := transports[group.transport]
+		switch {
+		case tc.total >= 2 && tc.total == tc.timeouts:
+			timedOut[group] = probeTimeoutSite
+		case count.total >= 2 && count.total == count.timeouts:
+			timedOut[group] = probeTimeoutGate
+		}
 	}
 	return timedOut
 }

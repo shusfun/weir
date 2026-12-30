@@ -222,8 +222,8 @@ func judgeForDraft(d *Draft) draftJudge {
 }
 
 // rejudgeOpsDraft 按策略分组在第一次系统写入前重新采集当前状态再判断。
-// 任一组不需要、低置信度、未知或 Laya 不可用即整份草稿拦下；不用旧草稿说明代替当前观测。
-// laya_remediation 草稿永不自动执行且强制管理员确认：Laya 未启用时不卡死，仅采集基线并记录提示，执行后仍照常复测与回滚。
+// 任一组不需要、低置信度、未知或判断模型不可用即整份草稿拦下；不用旧草稿说明代替当前观测。
+// judge_remediation 草稿永不自动执行且强制管理员确认：判断模型未启用时不卡死，仅采集基线并记录提示，执行后仍照常复测与回滚。
 func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (note string, blocked bool) {
 	draftID, origin := "", ""
 	if d != nil {
@@ -247,8 +247,8 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (note string, bl
 		}
 		return "草稿没有匹配可复判的运维策略分组，已拦下", true
 	}
-	_, layaConfigured := s.layaConfig(ctx)
-	skipLaya := d.Origin == DraftOriginLayaRemediation && !layaConfigured
+	_, judgeConfigured := s.judgeConfig(ctx)
+	skipJudge := d.Origin == DraftOriginJudgeRemediation && !judgeConfigured
 	beforeGroups := make(map[string]string, len(groups))
 	minConfidence := -1.0
 	for _, g := range groups {
@@ -263,7 +263,7 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (note string, bl
 			}
 		}
 		beforeGroups[g.Key] = text
-		if skipLaya {
+		if skipJudge {
 			continue
 		}
 		v, reason, blocked := s.judgeObservationText(ctx, g.Observation, text)
@@ -283,8 +283,8 @@ func (s *Server) rejudgeOpsDraft(ctx context.Context, d *Draft) (note string, bl
 	if minConfidence >= 0 {
 		d.Confidence = minConfidence
 	}
-	if skipLaya {
-		note := "Laya 未启用，由管理员确认并执行后复测"
+	if skipJudge {
+		note := "判断模型未启用，由管理员确认并执行后复测"
 		slog.InfoContext(ctx, "draft rejudge skipped", "trace", taskTrace(ctx), "draft", d.ID, "origin", string(d.Origin), "reason", note)
 		return note, false
 	}
@@ -376,9 +376,9 @@ func (s *Server) judgeOpsText(ctx context.Context, text string) (*Verdict, strin
 }
 
 func (s *Server) judgeObservationText(ctx context.Context, observation, text string) (*Verdict, string, bool) {
-	l, configured := s.layaConfig(ctx)
+	j, configured := s.judgeConfig(ctx)
 	if !configured {
-		return nil, "Laya 不可用，已拦下，没有强制执行", true
+		return nil, "判断模型不可用，已拦下，没有强制执行", true
 	}
 	profile, err := s.aiProfile(ctx)
 	if err != nil {
@@ -388,11 +388,7 @@ func (s *Server) judgeObservationText(ctx context.Context, observation, text str
 	if !ok || !cfg.Enabled {
 		return nil, "没有运维判断配置，已拦下", true
 	}
-	compatibility := defaultLayaCompatibility()
-	if profile.Effective.LayaCompatibility != nil {
-		compatibility = *profile.Effective.LayaCompatibility
-	}
-	v, err := s.classifyConfigured(ctx, l, redactText(text), cfg, profile.Revision, compatibility)
+	v, err := s.classifyConfigured(ctx, j, redactText(text), cfg, profile.Revision)
 	if err != nil || v == nil || v.Category == "unknown" || v.Outcome == "unknown" || v.Confidence < v.Threshold {
 		code := "unknown"
 		if v != nil && v.Code != "" {

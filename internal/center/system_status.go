@@ -46,7 +46,6 @@ type systemGateSnapshot struct {
 	Active            *int                          `json:"active"`
 	Limit             *int                          `json:"concurrency_limit"`
 	Kernels           map[string]componentHealth    `json:"kernels"`
-	Laya              componentHealth               `json:"laya"`
 }
 
 func freshObservation(at time.Time, now time.Time, ttl time.Duration) bool {
@@ -70,15 +69,6 @@ func processHealth(sample contracts.ProcessSample, present bool, version string,
 	}
 	if sample.State == "running" || sample.State == "stopped" {
 		out.State, out.Code = sample.State, ""
-	}
-	return out
-}
-
-func observedComponent(observation contracts.ComponentObservation, now time.Time) componentHealth {
-	at := observation.ObservedAt
-	out := componentHealth{State: "unknown", Code: "component_observation_stale", ObservedAt: &at, Version: observation.Version, Model: observation.Model, Digest: observation.Digest}
-	if observation.Validate() == nil && freshObservation(at, now, 2*time.Minute) {
-		out.State, out.Code = observation.State, observation.Code
 	}
 	return out
 }
@@ -112,7 +102,7 @@ func (s *Server) systemStatus(c *gin.Context) {
 	}
 	items := make([]systemGateSnapshot, 0, len(rows))
 	for _, g := range rows {
-		item := systemGateSnapshot{ID: g.ID, Name: g.Name, State: "unknown", LastSeen: g.LastSeenAt, Kernels: map[string]componentHealth{}, Laya: componentHealth{State: "unknown", Code: "component_observation_missing"}}
+		item := systemGateSnapshot{ID: g.ID, Name: g.Name, State: "unknown", LastSeen: g.LastSeenAt, Kernels: map[string]componentHealth{}}
 		if g.Status == gate.StatusRevoked {
 			item.State = "revoked"
 		} else if g.LastSeenAt != nil {
@@ -148,9 +138,6 @@ func (s *Server) systemStatus(c *gin.Context) {
 			item.SourcesObservedAt = res.Resources.SourcesObservedAt
 			limit := min(res.Resources.Concurrency, budget.Concurrency)
 			item.Limit = &limit
-			if observation, ok := res.Resources.Components["laya"]; ok {
-				item.Laya = observedComponent(observation, now)
-			}
 		}
 		items = append(items, item)
 	}
@@ -162,7 +149,7 @@ func (s *Server) systemStatus(c *gin.Context) {
 		failInternal(c, 503, "system_status_unavailable", err)
 		return
 	}
-	c.JSON(200, gin.H{"observed_at": now, "center": gin.H{"environment": diagnosticEnvironment(), "host": host}, "gates": items, "dsh": dsh, "laya": s.centerLayaHealth(ctx, now), "netbucket": s.netbucketStatus(), "worker_policy_revision": policy.Revision})
+	c.JSON(200, gin.H{"observed_at": now, "center": gin.H{"environment": diagnosticEnvironment(), "host": host}, "gates": items, "dsh": dsh, "judge": s.judgeHealthSnapshot(ctx), "netbucket": s.netbucketStatus(), "worker_policy_revision": policy.Revision})
 }
 
 func (s *Server) dshHealth(ctx context.Context, now time.Time) (gin.H, error) {

@@ -955,7 +955,7 @@ func TestGateEdgeFrontScoutPortsWorkerAndExitsTopicB(t *testing.T) {
 		"edge_pool_id": pool.ID,
 		"settings":     map[string]any{"cdn_host": "cdn.example.test", "ws_path": "/ws2"},
 	}, 200)
-	// 让 fg 拉取包含新节点的配置并上报 AppliedRevision，解除 runDeployedNodeTestNow 对配置生效的等待。
+	// 让 fg 拉取包含新节点的配置并上报 AppliedRevision，解除 runDeployedNodeTest 对配置生效的等待。
 	pCode, pBody := fg.call("POST", "/api/v1/agent/poll", contracts.AgentPoll{
 		Protocol: contracts.AgentProtocol, ConfigRevision: 0, Resources: contracts.WorkerResources{Concurrency: 2},
 	})

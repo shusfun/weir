@@ -278,7 +278,7 @@ func (s *Server) buildScenarioAdvisor(ctx context.Context, target *ent.User, sco
 }
 
 func (s *Server) buildScenarioAdvisorWithOrigin(ctx context.Context, target *ent.User, scope, siteOrigin string) (contracts.ScenarioAdvisor, error) {
-	now := time.Now().UTC()
+	now := s.advisorNowUTC()
 	mode, followers, err := s.advisorUserProxyModeFn(ctx, target.ID)
 	if err != nil {
 		return contracts.ScenarioAdvisor{}, fmt.Errorf("读取用户代理模式失败: %w", err)

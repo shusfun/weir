@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/internal/gate"
-	"github.com/shusfun/weir/internal/layahost"
 )
 
 var UnitsDir = "/etc/systemd/system"
@@ -63,14 +62,14 @@ func currentPackage() (string, error) {
 		return "", errors.New("installed_package_invalid")
 	}
 	dir := filepath.Join(Base, link)
-	if err = layahost.TrustedDirectory(dir); err != nil {
+	if err = TrustedDirectory(dir); err != nil {
 		return "", err
 	}
 	manifest, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
 	if err != nil {
 		return "", err
 	}
-	if err = layahost.TrustedFile(filepath.Join(dir, "SHA256SUMS")); err != nil {
+	if err = TrustedFile(filepath.Join(dir, "SHA256SUMS")); err != nil {
 		return "", err
 	}
 	found := map[string]bool{}
@@ -87,7 +86,7 @@ func currentPackage() (string, error) {
 			return "", errors.New("installed_manifest_invalid")
 		}
 		path := filepath.Join(dir, name)
-		if err = layahost.TrustedFile(path); err != nil {
+		if err = TrustedFile(path); err != nil {
 			return "", err
 		}
 		st, err := os.Lstat(path)
@@ -133,7 +132,7 @@ func (w *writer) enableLocalGate(ctx context.Context, identity *LocalGateIdentit
 	}
 	w.set(func(s *Status) { s.State = "installing" })
 	w.log("启用中心本机执行端；保留中心数据及远程设备身份，服务将短暂重启")
-	names := []string{"weir-center.service", "weir-helper.service", "weir-gate.service", "weir-local-pair.service", "weir-dsh.service", "weir-laya-helper.service", "weir-update.path"}
+	names := []string{"weir-center.service", "weir-helper.service", "weir-gate.service", "weir-local-pair.service", "weir-dsh.service", "weir-update.path"}
 	enabled, active := map[string]bool{}, map[string]bool{}
 	for _, name := range names {
 		enabled[name] = exec.Command("systemctl", "is-enabled", "--quiet", name).Run() == nil
@@ -240,7 +239,7 @@ func checkedLocalGate(paths gate.Paths, listen string, identity *LocalGateIdenti
 			return gate.Config{}, nil
 		}
 	}
-	if err != nil || identity == nil || layahost.TrustedFile(paths.Config) != nil {
+	if err != nil || identity == nil || TrustedFile(paths.Config) != nil {
 		return gate.Config{}, errLocalGateConflict
 	}
 	cfg, err := gate.LoadConfig(paths.Config)
@@ -305,23 +304,6 @@ func loopbackListen(listen string) string {
 		return listen
 	}
 	return "127.0.0.1" + listen[i:]
-}
-
-func (w *writer) prepareLaya(ctx context.Context) error {
-	if _, err := role(); err != nil {
-		return err
-	}
-	w.set(func(s *Status) { s.State = "installing" })
-	w.log("准备官方 Laya 固定部署档案")
-	target := "center"
-	if LocalRole() == "gate" {
-		target = "gate"
-	}
-	_, err := layahost.Prepare(ctx, target, func(stage string) {
-		w.set(func(s *Status) { s.Stage = stage })
-		w.log("laya.prepare." + stage)
-	})
-	return err
 }
 
 // Public state contains no device credential.

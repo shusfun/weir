@@ -223,7 +223,7 @@ export function ProxyPage({ admin }: { admin: boolean }) {
                   method: "PUT",
                   body,
                   title: "恢复全部协议？",
-                  description: "请核对对订阅与内核的影响后再确认保存。",
+                  description: "请核对订阅与内核的影响后再确认保存。",
                   confirmText: "确认恢复",
                   admin,
                   commit: async () => (await api(path, "PUT", body)) as ProxyView,
@@ -301,7 +301,7 @@ export function ProxyPage({ admin }: { admin: boolean }) {
             )}
           </Tabs>
         </div>
-        <div className="min-w-0 xl:sticky xl:top-[var(--weir-gap-25)]">
+        <div className="min-w-0 xl:sticky xl:top-[calc(var(--weir-gap-41)*2)]">
           <SubscriptionPreview view={v} fmt={previewFmt} onFmtChange={setPreviewFmt} showFormatBar={!isWide} />
         </div>
       </div>

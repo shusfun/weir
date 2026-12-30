@@ -24,10 +24,10 @@ func TestReleasePaginationRequiresCurrentTaskVersion(t *testing.T) {
 func TestTaskRequirementsRejectUnknownAndInsufficientResources(t *testing.T) {
 	mem, disk := uint64(4096), uint64(8192)
 	now := time.Now().UTC()
-	c := CapabilityDocument{Tasks: map[string]int{TaskLayaInstall: TaskVersion}, Region: "jp", Sources: map[string]bool{"github": true}}
+	c := CapabilityDocument{Tasks: map[string]int{TaskCoreInstall: TaskVersion}, Region: "jp", Sources: map[string]bool{"github": true}}
 	p := TaskRequirements{TargetGateID: 7, PreferredGateID: 8, Region: "jp", Source: "github", MemoryBytes: mem, DiskBytes: disk}
 	r := WorkerResources{AvailableMemory: &mem, AvailableDisk: &disk, Concurrency: 1, SourcesObservedAt: &now}
-	if !p.Matches(7, TaskLayaInstall, TaskVersion, c, r) {
+	if !p.Matches(7, TaskCoreInstall, TaskVersion, c, r) {
 		t.Fatal("matching bound task rejected")
 	}
 	for _, change := range []struct {
@@ -49,15 +49,15 @@ func TestTaskRequirementsRejectUnknownAndInsufficientResources(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			cc, rr := c, r
 			change.apply(&cc, &rr)
-			if p.Matches(7, TaskLayaInstall, TaskVersion, cc, rr) {
+			if p.Matches(7, TaskCoreInstall, TaskVersion, cc, rr) {
 				t.Fatal("unsatisfied requirement accepted")
 			}
 		})
 	}
-	if p.Matches(8, TaskLayaInstall, TaskVersion, c, r) {
+	if p.Matches(8, TaskCoreInstall, TaskVersion, c, r) {
 		t.Fatal("resource-bound task moved to preferred gate")
 	}
-	if p.Matches(7, TaskLayaInstall, TaskVersion+1, c, r) {
+	if p.Matches(7, TaskCoreInstall, TaskVersion+1, c, r) {
 		t.Fatal("unsupported version accepted")
 	}
 }

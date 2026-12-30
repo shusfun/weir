@@ -13,7 +13,6 @@ import (
 
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func runStepVerified(t *testing.T, run any, idx int) string {
@@ -76,8 +75,8 @@ func assertHTTPVerified(t *testing.T, admin *testClient, runID, want string) {
 func TestAutoOptimizeVerifiedShadowAdoptUnmeasured(t *testing.T) {
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
-	layaSrv := opsLayaSequence(t, "suspicious", "normal")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudgeSequence(t, "suspicious", "normal")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	setAutoOptimizeMode(t, s, "auto", func(c *autoOptimizeSettings) {
 		c.HourlyLimit = 10
 		c.TargetCooldownMinutes = 5
@@ -105,8 +104,8 @@ func TestAutoOptimizeVerifiedShadowAdoptUnmeasured(t *testing.T) {
 func TestAutoOptimizeVerifiedPromoteActiveMeasured(t *testing.T) {
 	s, admin, n, pool := edgeDraftFixture(t)
 	ctx := t.Context()
-	layaSrv := opsLayaSequence(t, "suspicious", "normal")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudgeSequence(t, "suspicious", "normal")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	stubDeployedProbe(t, s, func(ctx context.Context, opt nodeprobe.Options) (nodeprobe.Result, error) {
 		return nodeprobe.Result{TCP: nodeprobe.Check{Status: "passed", LatencyMS: 9}, UDP: nodeprobe.Check{Status: "passed"}}, nil
 	})
@@ -143,8 +142,8 @@ func TestAutoOptimizeVerifiedHostRepairMeasured(t *testing.T) {
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
 	var retestOK atomic.Bool
-	layaSrv := opsLayaByFlag(t, &retestOK)
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudgeByFlag(t, &retestOK)
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	g := pairFakeGate(t, admin)
 	seedGateCongestion(t, s, int(g.id), "cubic+fq")
 	setAutoOptimizeMode(t, s, "auto", func(c *autoOptimizeSettings) {
@@ -280,17 +279,10 @@ func TestRetestHostDraftStructuredOutcome(t *testing.T) {
 	newDraft := func(gid int) *Draft {
 		return &Draft{GateID: gid, Steps: []DraftStep{{Action: "host.repair", Args: map[string]any{"gate_id": float64(gid), "key": "net.ipv4.tcp_congestion_control", "value": "bbr"}}}}
 	}
-	newLaya := func(t *testing.T, choice string, conf float64) *httptest.Server {
+	newJudge := func(t *testing.T, choice string, conf float64) *httptest.Server {
 		t.Helper()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch {
-			case strings.Contains(r.URL.Path, "/api/version"):
-				_, _ = w.Write([]byte(`{"version":"` + strings.TrimPrefix(laya.OllayaVersion, "v") + `"}`))
-			case strings.Contains(r.URL.Path, "/api/show"):
-				_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-			default:
-				_, _ = fmt.Fprintf(w, `{"answers":{"category":{"choice":%q,"confidence":%.2f}}}`, choice, conf)
-			}
+			_ = json.NewEncoder(w).Encode(judgeResponseEnvelope(fmt.Sprintf(`{"choice":%q,"confidence":%.2f}`, choice, conf), "stop", nil))
 		}))
 		t.Cleanup(srv.Close)
 		return srv
@@ -307,15 +299,15 @@ func TestRetestHostDraftStructuredOutcome(t *testing.T) {
 		{name: "normal_measured", choice: "normal", conf: 0.9, wantOutcome: retestOutcomeMeasured, wantVerif: draftStepMeasured},
 		{name: "suspicious_needed_failed", choice: "suspicious", conf: 0.9, wantOutcome: retestOutcomeFailed, wantReason: "执行后仍然需要处理，没有改善"},
 		{name: "low_confidence_normal_failed", choice: "normal", conf: 0.4, wantOutcome: retestOutcomeFailed},
-		{name: "laya_unavailable_failed", choice: "normal", conf: 0.9, unavailable: true, wantOutcome: retestOutcomeFailed},
+		{name: "judge_unavailable_failed", choice: "normal", conf: 0.9, unavailable: true, wantOutcome: retestOutcomeFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
 			g := pairFakeGate(t, admin)
 			seedGateCongestion(t, s, int(g.id), "cubic+fq")
-			srv := newLaya(t, tc.choice, tc.conf)
-			saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": srv.URL, "model": "observer"})
+			srv := newJudge(t, tc.choice, tc.conf)
+			saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": srv.URL, "model": "observer"})
 			if tc.unavailable {
 				srv.Close()
 			}

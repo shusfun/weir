@@ -5,23 +5,38 @@ import { Eye, EyeOff } from "lucide-react";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "./input-group";
 
-function PasswordInput({ className, disabled, ...props }: Omit<ComponentProps<"input">, "type">) {
+function PasswordInput({ className, disabled, value, ...props }: Omit<ComponentProps<"input">, "type">) {
   const [shown, setShown] = useState(false);
+  const isControlled = value !== undefined;
+  const isEmpty = isControlled && String(value).length === 0;
+  const showToggle = !isEmpty;
+  if (isEmpty && shown) {
+    setShown(false);
+  }
+  const visible = showToggle && !isEmpty && shown;
   return (
     <InputGroup className={className} data-disabled={disabled || undefined}>
-      <InputGroupInput {...props} disabled={disabled} type={shown ? "text" : "password"} spellCheck={false} />
-      <InputGroupAddon align="inline-end">
-        <InputGroupButton
-          size="icon-sm"
-          disabled={disabled}
-          aria-pressed={shown}
-          aria-label={shown ? "隐藏密码" : "显示密码"}
-          title={shown ? "隐藏密码" : "显示密码"}
-          onClick={() => setShown((v) => !v)}
-        >
-          {shown ? <EyeOff /> : <Eye />}
-        </InputGroupButton>
-      </InputGroupAddon>
+      <InputGroupInput
+        {...props}
+        {...(isControlled ? { value } : {})}
+        disabled={disabled}
+        type={visible ? "text" : "password"}
+        spellCheck={false}
+      />
+      {showToggle && (
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-sm"
+            disabled={disabled}
+            aria-pressed={visible}
+            aria-label={visible ? "隐藏密码" : "显示密码"}
+            title={visible ? "隐藏密码" : "显示密码"}
+            onClick={() => setShown((v) => !v)}
+          >
+            {visible ? <EyeOff /> : <Eye />}
+          </InputGroupButton>
+        </InputGroupAddon>
+      )}
     </InputGroup>
   );
 }

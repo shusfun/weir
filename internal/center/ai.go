@@ -317,38 +317,38 @@ func (s *Server) computeDraftImpact(d *Draft) *DraftImpact {
 type DraftOrigin string
 
 const (
-	DraftOriginAdminChat       DraftOrigin = "admin_chat"
-	DraftOriginConsole         DraftOrigin = "console"
-	DraftOriginSecurityEvent   DraftOrigin = "security_event"
-	DraftOriginOpsAnalysis     DraftOrigin = "ops_analysis"
-	DraftOriginLayaRemediation DraftOrigin = "laya_remediation"
-	DraftOriginAutoOptimize    DraftOrigin = "auto_optimize"
+	DraftOriginAdminChat        DraftOrigin = "admin_chat"
+	DraftOriginConsole          DraftOrigin = "console"
+	DraftOriginSecurityEvent    DraftOrigin = "security_event"
+	DraftOriginOpsAnalysis      DraftOrigin = "ops_analysis"
+	DraftOriginJudgeRemediation DraftOrigin = "judge_remediation"
+	DraftOriginAutoOptimize     DraftOrigin = "auto_optimize"
 )
 
 var errInvalidDraftOrigin = errors.New("invalid_draft_origin")
 
 type draftOriginPolicy struct {
-	CapScope         string
-	NeedsLayaRejudge bool
-	AllowAutoApply   bool
+	CapScope       string
+	NeedsRejudge   bool
+	AllowAutoApply bool
 }
 
-// draftPolicy 是 Draft.Origin 权限范围、执行前 Laya 复判与自动执行资格的唯一真源。
+// draftPolicy 是 Draft.Origin 权限范围、执行前判断模型复判与自动执行资格的唯一真源。
 // 空值或未知 origin 一律硬拒绝 invalid_draft_origin，绝不默认回落。
 func draftPolicy(origin DraftOrigin) (draftOriginPolicy, error) {
 	switch origin {
 	case DraftOriginAdminChat:
-		return draftOriginPolicy{CapScope: "dsh", NeedsLayaRejudge: false, AllowAutoApply: false}, nil
+		return draftOriginPolicy{CapScope: "dsh", NeedsRejudge: false, AllowAutoApply: false}, nil
 	case DraftOriginConsole:
-		return draftOriginPolicy{CapScope: "dsh", NeedsLayaRejudge: false, AllowAutoApply: false}, nil
+		return draftOriginPolicy{CapScope: "dsh", NeedsRejudge: false, AllowAutoApply: false}, nil
 	case DraftOriginSecurityEvent:
-		return draftOriginPolicy{CapScope: "analysis", NeedsLayaRejudge: true, AllowAutoApply: true}, nil
+		return draftOriginPolicy{CapScope: "analysis", NeedsRejudge: true, AllowAutoApply: true}, nil
 	case DraftOriginOpsAnalysis:
-		return draftOriginPolicy{CapScope: "observation", NeedsLayaRejudge: true, AllowAutoApply: false}, nil
-	case DraftOriginLayaRemediation:
-		return draftOriginPolicy{CapScope: "laya_remediation", NeedsLayaRejudge: true, AllowAutoApply: false}, nil
+		return draftOriginPolicy{CapScope: "observation", NeedsRejudge: true, AllowAutoApply: false}, nil
+	case DraftOriginJudgeRemediation:
+		return draftOriginPolicy{CapScope: "judge_remediation", NeedsRejudge: true, AllowAutoApply: false}, nil
 	case DraftOriginAutoOptimize:
-		return draftOriginPolicy{CapScope: "auto_optimize", NeedsLayaRejudge: true, AllowAutoApply: true}, nil
+		return draftOriginPolicy{CapScope: "auto_optimize", NeedsRejudge: true, AllowAutoApply: true}, nil
 	default:
 		return draftOriginPolicy{}, fmt.Errorf("%w: %q", errInvalidDraftOrigin, string(origin))
 	}

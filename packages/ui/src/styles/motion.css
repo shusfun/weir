@@ -90,14 +90,24 @@
   .weir-rule-row[data-disabled] { background: var(--weir-fill-4); }
   .weir-rule-test { animation: weir-rule-enter var(--weir-mid) var(--weir-ease); }
   @keyframes weir-rule-enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
-  /* 成功勾选：pathLength=1，dasharray/offset 从 1 走到 0 即一笔画完；有外圈时先画圈再画勾 */
-  .weir-check-mark[data-animate] :is(path, circle) {
+  /* 成功勾选：外圈保持闭合（避免绘制中途呈现未闭合弧线像加载圈），对勾沿路径一笔画出 */
+  .weir-check-mark[data-animate] .weir-check-mark-tick {
     stroke-dasharray: 1;
     stroke-dashoffset: 1;
-    animation: weir-draw var(--weir-slow) var(--weir-decel) forwards;
+    animation: weir-draw var(--weir-mid) var(--weir-decel) forwards;
   }
-  .weir-check-mark[data-animate][data-circle] .weir-check-mark-ring { animation-duration: var(--weir-spring-dur); }
-  .weir-check-mark[data-animate][data-circle] .weir-check-mark-tick { animation-delay: var(--weir-slow); }
+  [data-motion="lite"] .weir-check-mark[data-animate] .weir-check-mark-tick {
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .weir-check-mark[data-animate] .weir-check-mark-tick {
+      stroke-dasharray: none;
+      stroke-dashoffset: 0;
+      animation: none;
+    }
+  }
 
   /* 复制图标：复制与对勾叠在同一格，复制成功时复制图标缩小淡出、对勾回弹放大并描绘；切回时反向 */
   .weir-copy-icon {

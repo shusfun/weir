@@ -96,7 +96,6 @@ type Helper struct {
 	shaper              shaperRunner
 	shaperSpecs         []contracts.ExitShaperSpec
 	shaperFactory       func() shaperRunner
-	laya                layaHelperState
 	resourceMu          sync.RWMutex
 	resourceHost        *contracts.HostSample
 	P                   Paths
@@ -232,9 +231,6 @@ func (h *Helper) Handler() http.Handler {
 	mux.HandleFunc("GET /diagnostics", h.diagnostics)
 	mux.HandleFunc("POST /release", h.release)
 	mux.HandleFunc("POST /uninstall", h.uninstall)
-	mux.HandleFunc("POST /laya", h.layaOperation)
-	mux.HandleFunc("POST /laya/prepare", h.prepareLayaHost)
-	mux.HandleFunc("GET /laya/prepare", h.layaPreparationStatus)
 	mux.HandleFunc("POST /panel", h.setPanel)
 	mux.HandleFunc("POST /panel/discover", func(w http.ResponseWriter, r *http.Request) {
 		if err := os.Remove(h.panelPath() + ".disabled"); err != nil && !os.IsNotExist(err) {
@@ -1165,6 +1161,7 @@ func ServeHelper(ctx context.Context, h *Helper) error {
 	srv := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	resources.Go(func() {
 		<-resourceCtx.Done()
+		h.Sup.BeginShutdown()
 		h.mu.Lock()
 		h.closeEdgeFront()
 		h.closeShaper()

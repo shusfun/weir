@@ -12,7 +12,7 @@ import (
 )
 
 // maxJSONErrTolerated 棘轮上限：只许降不许升。
-const maxJSONErrTolerated = 93
+const maxJSONErrTolerated = 86
 
 // jsonCodecErrorDropAllowlist 已清零：所有被扫描包不允许存在未处理或仅打日志放行的 encoding/json 错误。
 var jsonCodecErrorDropAllowlist = map[string]int{}

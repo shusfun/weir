@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func TestJournalRejectsCorruptionAndPrunesOnlyExpiredTerminalMetadata(t *testing.T) {
@@ -48,16 +47,16 @@ func TestJournalRejectsCorruptionAndPrunesOnlyExpiredTerminalMetadata(t *testing
 	}
 }
 
-func TestLayaTaskStagesPreserveRootAndContainOnlyMetadata(t *testing.T) {
-	log := &taskStageLog{task: contracts.Task{ID: "task", TraceID: "root", Kind: contracts.TaskLayaClassify, Attempt: 2}}
+func TestTaskStagesPreserveRootAndContainOnlyMetadata(t *testing.T) {
+	log := &taskStageLog{task: contracts.Task{ID: "task", TraceID: "root", Kind: contracts.TaskCoreInstall, Attempt: 2}}
 	ctx := context.WithValue(t.Context(), taskStageKey{}, log)
-	finish := beginTaskStage(ctx, "laya.container.status", "gate.layaOperation")
-	finish(layaTaskFailure("laya_container_missing", "gate.layaOperation"))
-	observer := layaTaskObserver(ctx)
+	finish := beginTaskStage(ctx, "kernel.download", "gate.installKernelTask")
+	finish(&contracts.TaskError{Code: "download_failed", Origin: "gate.installKernelTask"})
 	for range 100 {
-		observer(ctx, laya.Event{Operation: "laya.model.show", TraceID: "must-not-replace-root", Started: time.Now(), Finished: time.Now(), Status: "failed", Code: "model_not_found"})
+		step := beginTaskStage(ctx, "kernel.verify", "gate.installKernelTask")
+		step(&contracts.TaskError{Code: "checksum_mismatch", Origin: "gate.installKernelTask"})
 	}
-	if len(log.records) != 63 || log.records[0].ErrorCode != "laya_container_missing" {
+	if len(log.records) != 63 || log.records[0].ErrorCode != "download_failed" {
 		t.Fatalf("%+v", log)
 	}
 	for _, stage := range log.records {

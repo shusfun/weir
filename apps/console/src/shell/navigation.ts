@@ -21,6 +21,7 @@ import {
   Waypoints,
   type LucideIcon,
 } from "lucide-react";
+import { withSearchAnchor } from "../lib/search-anchor";
 
 // roles：admin 只给管理员；user 只给普通用户；all 两者共用同一个页面，内容按权限显示（管理员可按用户筛选）。
 export interface NavItem {
@@ -87,14 +88,14 @@ export const subscriptionSteps = [
 ] as const;
 export const subscriptionKinds: readonly string[] = subscriptionSteps.map((s) => s.kind);
 
-// 运行观测分区（?tab=）：与 observe.tsx 保持单一真源对齐（无 Laya 时由页面隐藏 laya）。
+// 运行观测分区（?tab=）：与 observe.tsx 保持单一真源对齐（无判断记录时由页面隐藏 ai）。
 export const observeSections = [
   { key: "system", label: "系统与任务" },
   { key: "security", label: "安全事件" },
   { key: "subscriptions", label: "订阅流水" },
   { key: "archives", label: "退役归档" },
   { key: "resources", label: "本机与中心资源" },
-  { key: "laya", label: "AI 判断与费用" },
+  { key: "ai", label: "AI 判断与费用" },
 ] as const;
 
 // 系统设置分区（?tab=）与设置弹窗目录（供设置页与快速跳转共用，不引入具体表单代码分块）
@@ -118,6 +119,10 @@ export interface SystemSettingItem {
   keywords: string;
   // 内联在分区里、没有弹窗的设置项：跳到分区本身，不带 setting 参数。
   inline?: boolean;
+  // 指向独立页面（如链路页）的检索入口。
+  to?: string;
+  // 落页后滚动并短暂高亮的通用搜索锚点（配合 lib/search-anchor.ts）。
+  anchor?: string;
 }
 
 export const systemSettingItems: readonly SystemSettingItem[] = [
@@ -145,8 +150,14 @@ export const systemSettingItems: readonly SystemSettingItem[] = [
   { key: "github", section: "update", title: "下载来源", description: "内核与更新包的 GitHub 来源与下载策略", keywords: "github 镜像 加速 proxy" },
   // 7. ai：AI 与护栏
   { key: "dsh", section: "ai", title: "dsh 服务与版本", description: "AI 助手地址、反代连通检查与版本管理", keywords: "dsh ai deepseek 助手 反代 版本" },
-  { key: "laya", section: "ai", title: "Laya 推理与部署", description: "中心或 VPS 部署 Laya、一键实测启用与运维草稿记录", keywords: "laya ollaya 模型 推理 判断 运维" },
-  { key: "ai-profile", section: "ai", title: "AI 偏好与观察点", description: "汇总时区、Laya 兼容范围与各观察点置信度阈值", keywords: "ai profile 观察点 置信度 时区 skill 偏好" },
+  {
+    key: "judge",
+    section: "ai",
+    title: "判断模型",
+    description: "OpenAI、Anthropic、Gemini 或兼容中转站：协议、接口地址、API Key、模型与试判",
+    keywords: "judge openai 中转 模型 判断 api key anthropic claude gemini responses 协议 拉取模型",
+  },
+  { key: "ai-profile", section: "ai", title: "AI 偏好与观察点", description: "汇总时区与各观察点判断准则、置信度阈值", keywords: "ai profile 观察点 置信度 时区 skill 偏好" },
   { key: "ai-optimization", section: "ai", title: "模型单价与预算", description: "CF 优选持续自动优化、模型单价与预算上限（用量费用明细见运行观测）", keywords: "ai optimization cost budget token 持续优化 优选 费用 预算 用量 单价" },
   { key: "protection", section: "ai", title: "自动安全处置护栏", description: "临时收紧上限、保护网段与域名", keywords: "防御 封禁 护栏 限流 安全" },
   { key: "auto-optimize", section: "ai", title: "自优化护栏", description: "自动优化的模式、每小时上限、冷却与熔断", keywords: "auto optimize 自优化 影子 自动 熔断 冷却 上限 补位" },
@@ -157,4 +168,13 @@ export const systemSettingItems: readonly SystemSettingItem[] = [
   { key: "api", section: "data", title: "API 令牌", description: "创建与撤销外部接口访问凭据", keywords: "api token 令牌 密钥 接口" },
   { key: "worker-policy", section: "data", title: "后台任务预算", description: "控制中心与 VPS 后台任务并发与重试预算", keywords: "worker policy 后台 任务 预算 并发" },
   { key: "restart-window", section: "data", title: "重启等待窗口", description: "需要重启内核的变更等低峰再下发", keywords: "restart 重启 低峰 等待 窗口 立即生效 连接数" },
+  {
+    key: "geoip",
+    section: "data",
+    title: "IP 定位 / 国家数据",
+    description: "国家数据状态与刷新",
+    keywords: "geoip 国家 IP 定位 定位库 分发 刷新 mmdb",
+    anchor: "geoip",
+    to: withSearchAnchor("/linkmap", "geoip"),
+  },
 ];

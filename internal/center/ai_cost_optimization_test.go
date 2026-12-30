@@ -29,7 +29,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func seedDegradedEdgeBucketScore(t *testing.T, s *Server, nodeID int, candCode, bucketID string, distinctUsers int, reachability, errRate float64) {
@@ -142,8 +141,8 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
-	model := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	model := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{"currency": "CNY", "daily_budget_minor": 500}, 200)
 
 	savedView := mustJSON(t, admin, "PUT", "/api/v1/admin/ai/optimization", map[string]any{
@@ -152,7 +151,7 @@ func TestAIOptimizationSettingsReadinessAndMultiCenterSchedule(t *testing.T) {
 	r := savedView["readiness"].(map[string]any)
 	if len(r) != 8 || r["ready"] != true || r["dsh_enabled"] != true || r["auto_analyze"] != true ||
 		r["edge_observation_enabled"] != true || r["cost_limit_configured"] != true ||
-		r["laya_enabled"] != true || r["active_buckets_count"] != float64(1) || r["degraded_buckets_count"] != float64(1) {
+		r["judge_enabled"] != true || r["active_buckets_count"] != float64(1) || r["degraded_buckets_count"] != float64(1) {
 		t.Fatalf("unexpected 8-field readiness view: %v", r)
 	}
 
@@ -322,7 +321,7 @@ func TestAICostPolicyPricingRoundingDirtyInputAndUnpricedUnknown(t *testing.T) {
 	}
 }
 
-func TestAIRunGateConcurrencyBudgetCooldownAlertAndLaya(t *testing.T) {
+func TestAIRunGateConcurrencyBudgetCooldownAlertAndJudge(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
@@ -489,16 +488,16 @@ func TestAIRunGateConcurrencyBudgetCooldownAlertAndLaya(t *testing.T) {
 		t.Fatalf("expected dsh-usage alert cleared from /admin/alerts after recovery, got %v", itemAfter)
 	}
 
-	// 4. Laya 本地调用记录（local_no_api_cost: true）
-	model := opsLaya(t, "normal")
-	saveVerifiedLayaFixture(t, s3, admin3, map[string]any{"url": model.URL, "model": "observer"})
-	if _, err := s3.classify(ctx3, layaSettings{URL: model.URL, Model: "observer"}, "benign login"); err != nil {
+	// 4. 判断模型调用与 token 用量记录
+	model := opsJudge(t, "normal")
+	saveVerifiedJudgeFixture(t, s3, admin3, map[string]any{"base_url": model.URL, "model": "observer"})
+	if _, err := s3.classify(ctx3, judgeSettings{Protocol: string(judgeProtocolOpenAIChat), BaseURL: model.URL, Model: "observer"}, "benign login"); err != nil {
 		t.Fatal(err)
 	}
 	usageView := mustJSON(t, admin3, "GET", "/api/v1/admin/ai/usage?days=30", nil, 200)
-	layaView := usageView["totals"].(map[string]any)["laya"].(map[string]any)
-	if layaView["local_no_api_cost"] != true || layaView["local_calls"].(float64) < 1 {
-		t.Fatalf("laya local calls not tracked with local_no_api_cost: %v", layaView)
+	judgeView := usageView["totals"].(map[string]any)["judge"].(map[string]any)
+	if judgeView["calls"].(float64) < 1 || judgeView["usage_reported_calls"].(float64) < 1 || judgeView["prompt_tokens"].(float64) < 12 {
+		t.Fatalf("judge calls/tokens not tracked: %v", judgeView)
 	}
 	_ = admin
 	_ = admin2
@@ -759,7 +758,7 @@ func TestAIUsageStrictUnknownWhenHeadlessUsageMissingRunsPositive(t *testing.T) 
 			Day:      day,
 			Timezone: tz,
 			Headless: headless,
-			Laya:     aiLayaDayUsage{LocalNoAPICost: true},
+			Judge:    aiJudgeDayUsage{},
 		}
 		if err := s.Store.Ent.Resource.Create().SetKind(aiUsageDayKind).SetKey(day).SetOwnerID(0).SetData(mustToMap(t, rec)).Exec(ctx); err != nil {
 			t.Fatal(err)
@@ -1097,8 +1096,8 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 			t.Fatal(err)
 		}
-		model := opsLaya(t, "suspicious")
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+		model := opsJudge(t, "suspicious")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 		mustJSON(t, admin, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{
 			"currency": "CNY", "daily_budget_minor": 500, "daily_auto_runs_limit": dailyAutoLimit, "usage_retention_days": 90,
 		}, 200)
@@ -1209,10 +1208,10 @@ func TestAIOptimizationNodeCooldownThrottleAndRelease(t *testing.T) {
 		return row.ID, rec, cKey
 	}
 
-	layaSrv := opsLaya(t, "suspicious")
+	judgeSrv := opsJudge(t, "suspicious")
 	setupAutoEnv := func(srv *Server, srvAdmin *testClient) {
 		t.Helper()
-		saveVerifiedLayaFixture(t, srv, srvAdmin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		saveVerifiedJudgeFixture(t, srv, srvAdmin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		if err := srv.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -1515,10 +1514,10 @@ func waitForDispatchedJob(t *testing.T, foundCh <-chan bool, step string) bool {
 
 func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 	parallelTest(t)
-	setupAutoEnv := func(t *testing.T, layaURL string) *Server {
+	setupAutoEnv := func(t *testing.T, judgeURL string) *Server {
 		t.Helper()
 		srv, srvAdmin := newInstalledServer(t)
-		saveVerifiedLayaFixture(t, srv, srvAdmin, map[string]any{"url": layaURL, "model": "observer"})
+		saveVerifiedJudgeFixture(t, srv, srvAdmin, map[string]any{"base_url": judgeURL, "model": "observer"})
 		if err := srv.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -1564,11 +1563,11 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 		return rec
 	}
 
-	layaSuspicious := opsLaya(t, "suspicious")
+	judgeSuspicious := opsJudge(t, "suspicious")
 
 	// 1. finishObservation 将行迁出 pending 并过 automaticAI 后，aiProfile(L568) 因上下文取消失败：返回原错、未调派发器且释放冷却
 	t.Run("finish_then_ai_profile_canceled", func(t *testing.T) {
-		srv := setupAutoEnv(t, layaSuspicious.URL)
+		srv := setupAutoEnv(t, judgeSuspicious.URL)
 		var runnerCalls atomic.Int32
 		srv.dsh.jobRunner = func(_ context.Context, _ dsh.JobRequest) (dsh.JobResult, error) {
 			runnerCalls.Add(1)
@@ -1581,7 +1580,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 		defer cancel()
 		var finishDone atomic.Bool
 		var sawDSHAfterFinish atomic.Bool
-		var sawLayaAfterFinish atomic.Bool
+		var sawJudgeAfterFinish atomic.Bool
 		var aiProfileEntered atomic.Int32
 
 		origLock := srv.Store.Lock
@@ -1599,7 +1598,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 
 		srv.Store.Ent.Setting.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
 			return ent.QuerierFunc(func(qCtx context.Context, query ent.Query) (ent.Value, error) {
-				if finishDone.Load() && sawDSHAfterFinish.Load() && sawLayaAfterFinish.Load() {
+				if finishDone.Load() && sawDSHAfterFinish.Load() && sawJudgeAfterFinish.Load() {
 					if aiProfileEntered.Add(1) == 1 {
 						cancel()
 					}
@@ -1611,8 +1610,8 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 							if row.Key == dshSettingKey {
 								sawDSHAfterFinish.Store(true)
 							}
-							if row.Key == "laya" {
-								sawLayaAfterFinish.Store(true)
+							if row.Key == judgeSettingKey {
+								sawJudgeAfterFinish.Store(true)
 							}
 						}
 					}
@@ -1639,7 +1638,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 
 	// 2. finishObservation 将行迁出 pending 后，aiProfile(L568) 配置损坏报错：返回原错、未调派发器且释放冷却
 	t.Run("finish_then_ai_profile_config_error", func(t *testing.T) {
-		srv := setupAutoEnv(t, layaSuspicious.URL)
+		srv := setupAutoEnv(t, judgeSuspicious.URL)
 		var runnerCalls atomic.Int32
 		srv.dsh.jobRunner = func(_ context.Context, _ dsh.JobRequest) (dsh.JobResult, error) {
 			runnerCalls.Add(1)
@@ -1683,7 +1682,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 
 	// 3. finishObservation 迁出 pending 后，saveObservationAnalysis(L579) 写 running 失败：返回原错、未调派发器且释放冷却
 	t.Run("finish_then_save_running_failed", func(t *testing.T) {
-		srv := setupAutoEnv(t, layaSuspicious.URL)
+		srv := setupAutoEnv(t, judgeSuspicious.URL)
 		var runnerCalls atomic.Int32
 		srv.dsh.jobRunner = func(_ context.Context, _ dsh.JobRequest) (dsh.JobResult, error) {
 			runnerCalls.Add(1)
@@ -1726,7 +1725,7 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 
 	// 4. 对照：processObservation 发布任务文件后等待期间取消，保留节点冷却
 	t.Run("post_dispatch_wait_canceled_retains_cooldown", func(t *testing.T) {
-		srv := setupAutoEnv(t, layaSuspicious.URL)
+		srv := setupAutoEnv(t, judgeSuspicious.URL)
 		srv.dsh.mu.Lock()
 		srv.dsh.verified = true
 		srv.dsh.mu.Unlock()
@@ -1756,59 +1755,17 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 
 	// 5. processObservation 非 queued 终态：paused 与 not_requested 释放冷却，blocked 保留冷却
 	t.Run("process_observation_non_queued_cooldown", func(t *testing.T) {
-		t.Run("paused_laya_version_unverified", func(t *testing.T) {
-			unverifiedLaya := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case strings.Contains(r.URL.Path, "/api/version"):
-					_ = json.NewEncoder(w).Encode(map[string]string{"version": "99.0.0"})
-				case strings.Contains(r.URL.Path, "/api/show"):
-					_ = json.NewEncoder(w).Encode(map[string]string{"digest": laya.ModelManifestSHA256})
-				default:
-					_ = json.NewEncoder(w).Encode(map[string]any{"answers": map[string]any{"category": map[string]any{"choice": "suspicious", "confidence": 0.95}}})
-				}
-			}))
-			defer unverifiedLaya.Close()
-
-			srv := setupAutoEnv(t, unverifiedLaya.URL)
-			var runnerCalls atomic.Int32
-			srv.dsh.jobRunner = func(_ context.Context, _ dsh.JobRequest) (dsh.JobResult, error) {
-				runnerCalls.Add(1)
-				return dsh.JobResult{}, nil
-			}
-			obsID, cKey := enqueuePendingWithCooldown(t, srv, 405, "tok-paused", "f1-paused-unverified")
-			if err := srv.processObservation(t.Context()); err != nil {
-				t.Fatalf("processObservation paused err: %v", err)
-			}
-			if runnerCalls.Load() != 0 {
-				t.Fatalf("expected 0 jobRunner calls, got %d", runnerCalls.Load())
-			}
-			rec := loadFinalizedObs(t, srv, obsID)
-			if rec.DSHStatus != "paused" || rec.DSHCode != "laya_version_unverified" {
-				t.Fatalf("expected paused/laya_version_unverified, got %s/%s", rec.DSHStatus, rec.DSHCode)
-			}
-			if _, ok, _ := srv.Store.KV.Get(t.Context(), cKey); ok {
-				t.Fatalf("expected cooldown key %s released when DSHStatus=paused", cKey)
-			}
-		})
-
 		t.Run("not_requested_auto_ai_disabled_after_classify", func(t *testing.T) {
 			var srvRef *Server
-			toggleLaya := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case strings.Contains(r.URL.Path, "/api/version"):
-					_ = json.NewEncoder(w).Encode(map[string]string{"version": strings.TrimPrefix(laya.OllayaVersion, "v")})
-				case strings.Contains(r.URL.Path, "/api/show"):
-					_ = json.NewEncoder(w).Encode(map[string]string{"digest": laya.ModelManifestSHA256})
-				default:
-					if srvRef != nil {
-						_ = srvRef.saveDSHSettings(r.Context(), DSHSettings{Enabled: true, AutoAnalyze: false})
-					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"answers": map[string]any{"category": map[string]any{"choice": "suspicious", "confidence": 0.95}}})
+			toggleJudge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if srvRef != nil {
+					_ = srvRef.saveDSHSettings(r.Context(), DSHSettings{Enabled: true, AutoAnalyze: false})
 				}
+				_ = json.NewEncoder(w).Encode(judgeResponseEnvelope(`{"choice":"suspicious","confidence":0.95}`, "stop", nil))
 			}))
-			defer toggleLaya.Close()
+			defer toggleJudge.Close()
 
-			srv := setupAutoEnv(t, toggleLaya.URL)
+			srv := setupAutoEnv(t, toggleJudge.URL)
 			srvRef = srv
 			var runnerCalls atomic.Int32
 			srv.dsh.jobRunner = func(_ context.Context, _ dsh.JobRequest) (dsh.JobResult, error) {
@@ -1831,9 +1788,9 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 			}
 		})
 
-		t.Run("blocked_laya_not_actionable_retains_cooldown", func(t *testing.T) {
-			layaNormal := opsLaya(t, "normal")
-			srv := setupAutoEnv(t, layaNormal.URL)
+		t.Run("blocked_judge_not_actionable_retains_cooldown", func(t *testing.T) {
+			judgeNormal := opsJudge(t, "normal")
+			srv := setupAutoEnv(t, judgeNormal.URL)
 			var runnerCalls atomic.Int32
 			srv.dsh.jobRunner = func(_ context.Context, _ dsh.JobRequest) (dsh.JobResult, error) {
 				runnerCalls.Add(1)
@@ -1848,8 +1805,8 @@ func TestAIObservationAnalyzePreDispatchExitAndProcessCooldown(t *testing.T) {
 				t.Fatalf("expected 0 jobRunner calls, got %d", runnerCalls.Load())
 			}
 			rec := loadFinalizedObs(t, srv, obsID)
-			if rec.DSHStatus != "blocked" || rec.DSHCode != "laya_not_actionable" {
-				t.Fatalf("expected blocked/laya_not_actionable, got %s/%s", rec.DSHStatus, rec.DSHCode)
+			if rec.DSHStatus != "blocked" || rec.DSHCode != "judge_not_actionable" {
+				t.Fatalf("expected blocked/judge_not_actionable, got %s/%s", rec.DSHStatus, rec.DSHCode)
 			}
 			if gotTok, ok, _ := srv.Store.KV.Get(t.Context(), cKey); !ok || gotTok != tok {
 				t.Fatalf("expected cooldown key %s retained (%q) when DSHStatus=blocked, got ok=%v val=%q", cKey, tok, ok, gotTok)
@@ -2366,13 +2323,13 @@ func (k *testHookKV) Set(ctx context.Context, key, value string, ttl time.Durati
 
 func TestAIDSHDispatchStatusPreCancelKVFailureVsPostCancel(t *testing.T) {
 	parallelTest(t)
-	layaSrv := opsLaya(t, "suspicious")
+	judgeSrv := opsJudge(t, "suspicious")
 
 	setupEnv := func(t *testing.T) (*Server, *testClient) {
 		t.Helper()
 		srv, srvAdmin := newInstalledServer(t)
 		ctx := t.Context()
-		saveVerifiedLayaFixture(t, srv, srvAdmin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		saveVerifiedJudgeFixture(t, srv, srvAdmin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		if err := srv.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -2735,8 +2692,8 @@ func TestAIOptimizationTickFixedBaselineExternalLedgerIncrement(t *testing.T) {
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
-	model := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	model := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{
 		"currency": "CNY", "daily_budget_minor": 500, "daily_auto_runs_limit": 2, "auto_run_cooldown_seconds": 0, "usage_retention_days": 90,
 	}, 200)
@@ -2854,8 +2811,8 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
-	layaSrv := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	mustJSON(t, admin, "PUT", "/api/v1/admin/ai/cost-policy", map[string]any{
 		"currency": "CNY", "daily_budget_minor": 500, "daily_auto_runs_limit": 10, "usage_retention_days": 90,
 	}, 200)
@@ -2914,7 +2871,7 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 		}
 	}
 
-	// 4. 端到端 processObservation 派发：仅允许 3 个候选池策略动作，所提草稿强制为 laya_remediation 且仅 passed（永不自动执行）。
+	// 4. 端到端 processObservation 派发：仅允许 3 个候选池策略动作，所提草稿强制为 judge_remediation 且仅 passed（永不自动执行）。
 	mcp := s.mcpHandler(&mcpServer{})
 	var submittedID string
 	s.dsh.jobRunner = func(_ context.Context, req dsh.JobRequest) (dsh.JobResult, error) {
@@ -2931,7 +2888,7 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 			strings.Contains(actions, `"edge.enable"`) ||
 			strings.Contains(actions, "ai.profile.update") ||
 			strings.Contains(actions, "node.update") {
-			return dsh.JobResult{}, fmt.Errorf("laya_remediation action whitelist mismatch: %s", actions)
+			return dsh.JobResult{}, fmt.Errorf("judge_remediation action whitelist mismatch: %s", actions)
 		}
 		text, failed := toolText(t, mcp, req.ToolToken, "draft_edge_change", map[string]any{
 			"explain":      "桶级评分持续劣化，放宽 top_k 策略",
@@ -2960,11 +2917,11 @@ func TestAIOptimizationStrategyLayerKAnonymityPrivacyAndNoDirectTransition(t *te
 		t.Fatal("expected draft submitted during edge.bucket observation dispatch")
 	}
 	draft, err := s.loadDraft(ctx, submittedID)
-	if err != nil || draft.Origin != DraftOriginLayaRemediation || draft.Status != "passed" {
-		t.Fatalf("laya_remediation draft must require admin confirmation (status=passed): %+v err=%v", draft, err)
+	if err != nil || draft.Origin != DraftOriginJudgeRemediation || draft.Status != "passed" {
+		t.Fatalf("judge_remediation draft must require admin confirmation (status=passed): %+v err=%v", draft, err)
 	}
 	poolAfterDispatch := s.Store.Ent.EdgePool.GetX(ctx, pool.ID)
 	if poolAfterDispatch.Revision != beforeRev || poolAfterDispatch.TopK == 4 {
-		t.Fatalf("laya_remediation must NEVER auto-apply before admin confirm: %+v", poolAfterDispatch)
+		t.Fatalf("judge_remediation must NEVER auto-apply before admin confirm: %+v", poolAfterDispatch)
 	}
 }

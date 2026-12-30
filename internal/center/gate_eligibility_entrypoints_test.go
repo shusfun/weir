@@ -81,14 +81,13 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().
 		ExecX(ctx)
 
-	softGates := []*ent.Gate{gColocated, gQuota, gRate, gSteal, gNormal}
-	hardGates := []*ent.Gate{gOffline, gDisabled, gOverage}
+	softGates := []*ent.Gate{gColocated, gQuota, gRate, gSteal, gNormal, gOffline, gOverage}
+	hardGates := []*ent.Gate{gDisabled}
 	allGates := append(append([]*ent.Gate{}, softGates...), hardGates...)
-	hardExcludedIDs := []int{gOffline.ID, gDisabled.ID, gOverage.ID}
+	hardExcludedIDs := []int{gDisabled.ID}
 	sort.Ints(hardExcludedIDs)
-	// vps_advisor.go 只查询 StatusActive 的 Gate，因此已停用（revoked）的 gDisabled 不会进入 ExcludedGateIDs（也不在推荐池内）。
-	advisorExcludedIDs := []int{gOffline.ID, gOverage.ID}
-	sort.Ints(advisorExcludedIDs)
+	// vps_advisor.go 只查询 StatusActive 的 Gate，离线与超额按量达额度已改为降权保留（不硬剔除），因此 ExcludedGateIDs 为空。
+	advisorExcludedIDs := []int{}
 
 	seedSteal := func(gid int, at time.Time, v float64) {
 		s.Store.Ent.Sample.Create().
@@ -190,8 +189,8 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		return forecasts[gateID], nil
 	}
 
-	// 1. 推荐：硬剔除（离线 / 超额按量计费已达额度）进入 ExcludedGateIDs；已停用（revoked）不进任何推荐集合；
-	//    第 2 档软提醒 VPS 与正常机均保留在 DailyGateIDs，正常机 gNormal 排在 AIEntryGateIDs 第一。
+	// 1. 推荐：离线 / 超额按量计费已达额度改为降权保留（在 softGates 中），已停用（revoked）不进任何推荐集合，因此 ExcludedGateIDs 为空；
+	//    第 2 档软提醒 VPS（含离线 / 超额）与正常机均保留在 DailyGateIDs，正常机 gNormal 排在 AIEntryGateIDs 第一。
 	t.Run("advisor_excluded", func(t *testing.T) {
 		w := admin.do("GET", "/api/v1/admin/scenario/advisor", nil, nil)
 		if w.Code != 200 {
@@ -226,7 +225,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 			}
 		}
 		for _, id := range adv.RecommendedPlan.AIEntryGateIDs {
-			if id == gOffline.ID || id == gDisabled.ID || id == gOverage.ID {
+			if id == gDisabled.ID {
 				t.Fatalf("hard-excluded gate id=%d leaked into AIEntryGateIDs=%v", id, adv.RecommendedPlan.AIEntryGateIDs)
 			}
 		}
@@ -235,7 +234,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		}
 	})
 
-	// 2. 编排校验：软提醒/正常 5 台返回 200；硬剔除（离线 / 停用 / 超额计费已超）3 台返回 422 scenario_invalid。
+	// 2. 编排校验：softGates（含软提醒 / 正常 / 离线 / 超额计费已超）7 台返回 200；硬剔除（已停用 gDisabled）1 台返回 422 scenario_invalid。
 	t.Run("orchestrator_validate", func(t *testing.T) {
 		for _, g := range softGates {
 			mustJSON(t, admin, "POST", "/api/v1/admin/scenario/apply?dryRun=true", map[string]any{
@@ -254,7 +253,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		}
 	})
 
-	// 3. 巡检 finding：静态组精准告警硬剔除 3 台、不误报软提醒 5 台；选择器组在软提醒/正常节点全部禁用后报「AI 专线暂无合格入口」。
+	// 3. 巡检 finding：静态组精准告警硬剔除（已停用 gDisabled）1 台、不误报 softGates 7 台；选择器组在 softGates 节点全部禁用后报「AI 专线暂无合格入口」。
 	t.Run("patrol_findings", func(t *testing.T) {
 		members := make([]string, 0, len(allGates))
 		for _, g := range allGates {
@@ -319,7 +318,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 			}
 		}
 
-		// 禁用全部软提醒/正常入口的 sing-box 节点（保留硬剔除 3 台节点启用），选择器组仍无合格入口，应报「AI 专线暂无合格入口」。
+		// 禁用全部软提醒/正常入口（含离线与超额）的 sing-box 节点（只保留已停用 gDisabled 的节点启用），选择器组仍无合格入口，应报「AI 专线暂无合格入口」。
 		for _, g := range softGates {
 			aiNodes[g.ID].Update().SetEnabled(false).ExecX(ctx)
 			defer aiNodes[g.ID].Update().SetEnabled(true).ExecX(ctx)
@@ -339,7 +338,7 @@ func TestGateEligibilityEntrypointsConsistency(t *testing.T) {
 		}
 	})
 
-	// 4. 订阅 planEntries 的 Auto 标志：软提醒/正常 5 台为 true；硬剔除 3 台为 false。
+	// 4. 订阅 planEntries 的 Auto 标志：softGates（含软提醒 / 正常 / 离线 / 超额）7 台为 true；硬剔除（已停用 gDisabled）1 台为 false。
 	t.Run("planEntries_auto", func(t *testing.T) {
 		subUser := s.Store.Ent.User.Create().
 			SetEmail("consistency-sub@example.test").

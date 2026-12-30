@@ -1,8 +1,8 @@
-// 竖线串起的事件。节点色：重启与失败用故障色，Laya 用强调色，热更新用正常色，缺记录用虚线并写「未知」。
+// 竖线串起的事件。节点色：重启与失败用故障色，AI 判断用强调色，热更新用正常色，缺记录用虚线并写「未知」。
 import type { ReactNode } from "react";
 import { cn } from "cn";
 
-type TimelineTone = "restart" | "laya" | "hot" | "fail" | "neutral" | "unknown";
+type TimelineTone = "restart" | "ai" | "hot" | "fail" | "neutral" | "unknown";
 
 function Timeline({ children, className, label = "时间线" }: { children: ReactNode; className?: string; label?: string }) {
   return (

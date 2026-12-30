@@ -28,6 +28,15 @@ import {
 } from "@weir/ui";
 import { Activity } from "lucide-react";
 import { isRelayNode, nodeStatus, protocolNames, type Gate, type NodeItem } from "../lib/core";
+import {
+  buildNodeMetaParts,
+  deriveNodeBlockDisplay,
+  nodeUdpState,
+  resolveStatusBadgeSpec,
+  shouldShowNodeGateMeta,
+  summarizeAttentionRefs,
+  type NodeUdpState,
+} from "../lib/gate-node-table";
 import { isGateOnline } from "../lib/lines-view";
 import { bytes, date } from "../lib/models";
 import { healthBucketsByKey, useObjectHealth } from "../lib/objects";
@@ -38,29 +47,43 @@ import { nodeChainRoute, nodeTitle } from "./node-summary";
 
 type Filter = "all" | "chained" | "attention" | "tcp";
 
-const securityNames: Record<string, string> = { reality: "REALITY", tls: "TLS" };
-
-function udpOf(n: NodeItem): { text: string; pill?: boolean } {
-  if (n.exit?.udp === "unsupported") return { text: "出口不支持", pill: true };
-  const check = n.test?.udp?.status;
-  if (check === "passed") return { text: "通过" };
-  if (check === "failed") return { text: "未通过", pill: true };
-  return { text: "" };
-}
-
-function UsageCell({ n }: { n: NodeItem }) {
-  if (n.usage_error) return <span className="text-meta text-[var(--weir-warn-ink)]">{n.usage_error}</span>;
-  if (!n.usage?.known) return <span className="text-meta text-[var(--weir-ink-3)]">尚无用量上报</span>;
+function UsageCell({ n, compact = false }: { n: NodeItem; compact?: boolean }) {
+  const wrapCls = compact ? "break-words" : "whitespace-nowrap";
+  if (n.usage_error) return <span className={`text-meta ${wrapCls} text-[var(--weir-warn-ink)]`}>{n.usage_error}</span>;
+  if (!n.usage?.known) return <span className={`text-meta ${wrapCls} text-[var(--weir-ink-3)]`}>尚无用量上报</span>;
+  const detail = `${n.usage.users} 人在用${n.usage.observed_at ? ` · ${date(n.usage.observed_at)}` : ""}`;
   return (
     <>
-      <span className="font-[family-name:var(--weir-mono)] tabular-nums">{bytes(Number(n.usage.bytes))}</span>
-      <small className="block text-fine text-[var(--weir-ink-3)] tabular-nums">
-        {n.usage.users} 人在用{n.usage.observed_at ? ` · ${date(n.usage.observed_at)}` : ""}
-      </small>
+      <span className={`font-[family-name:var(--weir-mono)] tabular-nums${compact ? "" : " whitespace-nowrap"}`}>
+        {bytes(Number(n.usage.bytes))}
+      </span>
+      {compact ? (
+        <span className="text-fine text-[var(--weir-ink-3)] tabular-nums">{detail}</span>
+      ) : (
+        <small className="block whitespace-nowrap text-fine text-[var(--weir-ink-3)] tabular-nums">{detail}</small>
+      )}
     </>
   );
 }
 
+function StatusBadges({
+  label, tone, gateBlock, reason, udp, masked,
+}: {
+  label: string; tone: string; gateBlock?: string; reason?: string; udp: NodeUdpState; masked: boolean;
+}) {
+  const badge = resolveStatusBadgeSpec(gateBlock, tone);
+  const title = badge && (tone === "info" || gateBlock) ? maskSensitiveText(reason || "", masked) || undefined : undefined;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-[var(--weir-gap-5)]">
+      {badge ? (
+        <Badge variant={badge.variant} tone={badge.tone} className={badge.className} title={title}>{label}</Badge>
+      ) : (
+        <span className="text-meta text-[var(--weir-ink-3)]">{label === "在线" ? "可用" : label}</span>
+      )}
+      {udp.pill && <Badge variant="soft" tone="neutral" className="border-dashed bg-transparent">UDP {udp.text}</Badge>}
+    </span>
+  );
+}
 export function GateNodeTable({
   gates,
   nodes,
@@ -115,24 +138,12 @@ export function GateNodeTable({
         const g = gateById.get(n.gate_id);
         const normalizedGate = g ? { ...g, online: isGateOnline(g) } : g;
         const [label, tone, reason] = nodeStatus(n, normalizedGate);
-        const blockedByGate = Boolean(
-          (normalizedGate && (!normalizedGate.online || normalizedGate.status === "revoked")) ||
-            n.object_state?.blocked_by_gate,
-        );
-        const udp = udpOf(n);
+        const block = deriveNodeBlockDisplay(n, normalizedGate, tone, reason);
+        const udp = nodeUdpState(n);
         const chain = nodeChainRoute(n, nodes, gates);
         const provider = g?.provider_name?.trim() ?? "";
         return {
-          n,
-          g: normalizedGate,
-          provider,
-          label,
-          tone,
-          reason,
-          blockedByGate,
-          udp,
-          chain,
-          attention: tone === "bad" || tone === "warn",
+          n, g: normalizedGate, provider, label, tone, reason, ...block, udp, chain,
           tcpOnly: udp.text === "出口不支持" || udp.text === "不支持",
         };
       }),
@@ -344,11 +355,11 @@ export function GateNodeTable({
                 </TableHead>
               )}
               <TableHead>节点</TableHead>
-              <TableHead>出口走向</TableHead>
-              <TableHead className="text-right">近 7 天用量</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead className="whitespace-nowrap">24h 健康</TableHead>
-              <TableHead className="text-right">链接</TableHead>
+              <TableHead className="hidden sm:table-cell">出口走向</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">近 7 天用量</TableHead>
+              <TableHead className="hidden sm:table-cell">状态</TableHead>
+              <TableHead className="hidden whitespace-nowrap sm:table-cell">24h 健康</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">链接</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -360,58 +371,55 @@ export function GateNodeTable({
               </TableRow>
             )}
             {groups.map((group) => {
-              const attentionGateMap = new Map<number, string>();
-              const attentionNodeList: { id: number; name: string }[] = [];
-              if (group.key === "attention") {
-                for (const r of group.list) {
-                  if (r.blockedByGate && r.g) {
-                    attentionGateMap.set(r.g.id, r.g.name);
-                  } else {
-                    attentionNodeList.push({ id: r.n.id, name: nodeTitle(r.n) });
-                  }
-                }
-              }
-              const gateRefs = Array.from(attentionGateMap.entries());
-              const visibleGateRefs = gateRefs.slice(0, 4);
-              const extraGateCount = Math.max(0, gateRefs.length - visibleGateRefs.length);
-              const visibleNodeRefs = attentionNodeList.slice(0, 3);
-              const extraNodeCount = Math.max(0, attentionNodeList.length - visibleNodeRefs.length);
+              const refs = group.key === "attention" ? summarizeAttentionRefs(group.list, nodeTitle) : null;
               return (
               <Fragment key={group.key}>
                 <TableRow data-group-row="">
                   <TableCell colSpan={admin ? 7 : 6}>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span>{group.title} · {group.list.length}</span>
-                      {group.key === "attention" && visibleGateRefs.length > 0 && (
+                      {refs && refs.visibleGateRefs.length > 0 && (
                         <span className="inline-flex flex-wrap items-center gap-x-1 text-fine font-normal text-[var(--weir-ink-3)]">
                           <span>所属 VPS：</span>
-                          {visibleGateRefs.map(([gid, gname], idx) => (
+                          {refs.visibleGateRefs.map(([gid, gname], idx) => (
                             <Fragment key={gid}>
                               {idx > 0 && "、"}
                               <ObjectLink to={{ type: "gate", id: gid, name: gname }} onClick={(e) => e.stopPropagation()} />
                             </Fragment>
                           ))}
-                          {extraGateCount > 0 && <span>等 {gateRefs.length} 台</span>}
+                          {refs.extraGateCount > 0 && <span>等 {refs.totalGateCount} 台</span>}
                         </span>
                       )}
-                      {group.key === "attention" && visibleNodeRefs.length > 0 && (
+                      {refs && refs.visibleNodeRefs.length > 0 && (
                         <span className="inline-flex flex-wrap items-center gap-x-1 text-fine font-normal text-[var(--weir-ink-3)]">
                           <span>节点：</span>
-                          {visibleNodeRefs.map((ref, idx) => (
+                          {refs.visibleNodeRefs.map((ref, idx) => (
                             <Fragment key={ref.id}>
                               {idx > 0 && "、"}
                               <ObjectLink to={{ type: "node", id: ref.id, name: ref.name }} onClick={(e) => e.stopPropagation()} />
                             </Fragment>
                           ))}
-                          {extraNodeCount > 0 && <span>等 {attentionNodeList.length} 个</span>}
+                          {refs.extraNodeCount > 0 && <span>等 {refs.totalNodeCount} 个</span>}
                         </span>
                       )}
                     </div>
                   </TableCell>
                 </TableRow>
-                {group.list.map(({ n, g, provider, label, tone, reason, blockedByGate, udp, chain }) => {
+                {group.list.map(({ n, g, provider, label, tone, gateBlock, reason, displayReason, showReason, blockedByGate, udp, chain }) => {
                   const canPick = admin && n.enabled && !isRelayNode(n);
                   const gateLabel = g?.name ?? n.gate_name ?? "";
+                  const showGateMeta = shouldShowNodeGateMeta(gateLabel, g, gateBlock);
+                  const metaParts = buildNodeMetaParts(n, g, gateLabel, showGateMeta, provider);
+                  const statusBadges = <StatusBadges label={label} tone={tone} gateBlock={gateBlock} reason={reason} udp={udp} masked={masked} />;
+                  const maskedReason = displayReason ? maskSensitiveText(displayReason, masked) : "";
+                  const reasonBody = maskedReason;
+                  const chainBadge = chain ? (
+                    <Badge variant="soft" tone="info">
+                      经 {chain.ref
+                        ? <ObjectLink className="text-inherit" to={chain.ref} onClick={(e) => e.stopPropagation()} />
+                        : maskSensitiveText(chain.target, masked)}
+                    </Badge>
+                  ) : null;
                   return (
                   <TableRow key={n.id} {...dataObject({ type: "node", id: n.id })} onClick={() => openNode(n)}>
                     {admin && (
@@ -424,7 +432,7 @@ export function GateNodeTable({
                         />
                       </TableCell>
                     )}
-                    <TableCell>
+                    <TableCell className="min-w-0 max-sm:w-full max-sm:[overflow-wrap:anywhere]">
                       <div className="min-w-0">
                         <ObjectLink
                           className="font-semibold text-[var(--weir-ink)]"
@@ -432,32 +440,36 @@ export function GateNodeTable({
                           onClick={(e) => e.stopPropagation()}
                         />
                         <small className="block text-fine text-[var(--weir-ink-3)]">
-                          {(isRelayNode(n)
-                            ? ["隐藏中转 · 内部 UoT"]
-                            : [
-                                protocolNames[n.protocol] ?? n.protocol,
-                                securityNames[n.security],
-                                n.port ? `${n.port}${n.network === "udp" ? "/udp" : ""}` : null,
-                              ]
-                          )
-                            .filter(Boolean)
-                            .join(" · ")}
-                          {gateLabel && (
-                            <>
-                              {" · "}
-                              {g ? (
-                                <ObjectLink
-                                  className="text-[var(--weir-ink-3)] hover:text-[var(--weir-accent-text)]"
-                                  to={{ type: "gate", id: g.id, name: gateLabel }}
-                                  onClick={(e) => e.stopPropagation()}
-                                />
-                              ) : (
-                                gateLabel
-                              )}
-                            </>
-                          )}
-                          {provider ? ` · ${provider}` : ""}
+                          {metaParts.map((part, idx) => (
+                            <Fragment key={part.key}>
+                              {idx > 0 ? " " : null}
+                              <span data-meta-part={part.key} className="inline-block whitespace-nowrap">
+                                {part.kind === "gate" ? (
+                                  <ObjectLink
+                                    className="text-[var(--weir-ink-3)] hover:text-[var(--weir-accent-text)]"
+                                    to={{ type: "gate", id: part.gate.id, name: part.text }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  />
+                                ) : (
+                                  part.text
+                                )}
+                                {idx < metaParts.length - 1 ? "\u00a0·" : null}
+                              </span>
+                            </Fragment>
+                          ))}
                         </small>
+                        <div className="mt-[var(--weir-gap-5)] flex flex-col items-start gap-[var(--weir-gap-3)] sm:hidden">
+                          <div className="flex flex-wrap items-center gap-[var(--weir-gap-5)]">{statusBadges}{chainBadge}</div>
+                          {showReason && (
+                            <small className="block text-pretty break-words text-fine text-[var(--weir-ink-3)]" onClick={(e) => e.stopPropagation()}>
+                              {reasonBody}
+                            </small>
+                          )}
+                          <div className="flex flex-wrap items-baseline gap-x-[var(--weir-gap-5)] text-fine text-[var(--weir-ink-3)]">
+                            <span>近 7 天</span>
+                            <UsageCell n={n} compact />
+                          </div>
+                        </div>
                         {admin && (n.admin_only || (n.tags?.length ?? 0) > 0 || (n.relay_refs?.length ?? 0) > 0) && (
                           <div className="mt-[var(--weir-gap-5)] flex flex-wrap items-center gap-[var(--weir-gap-5)]">
                             {n.admin_only && !isRelayNode(n) && (
@@ -481,67 +493,34 @@ export function GateNodeTable({
                         )}
                       </div>
                     </TableCell>
-                    <TableCell>
-                      {chain ? (
-                        <Badge variant="soft" tone="info">
-                          经{" "}
-                          {chain.ref ? (
-                            <ObjectLink className="text-inherit" to={chain.ref} onClick={(e) => e.stopPropagation()} />
-                          ) : (
-                            maskSensitiveText(chain.target, masked)
-                          )}
-                        </Badge>
-                      ) : (
-                        <span className="text-meta text-[var(--weir-ink-3)]">直连</span>
-                      )}
+                    <TableCell className="hidden sm:table-cell">
+                      {chainBadge ?? <span className="text-meta text-[var(--weir-ink-3)]">直连</span>}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell className="hidden pr-[15px] text-right tabular-nums sm:table-cell">
                       <UsageCell n={n} />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden sm:table-cell">
                       <div className="flex flex-col items-start gap-[var(--weir-gap-3)]">
-                        <span className="inline-flex flex-wrap items-center gap-[var(--weir-gap-5)]">
-                          {tone === "bad" || tone === "warn" ? (
-                            <Badge variant="soft" tone={tone}>
-                              {label}
-                            </Badge>
-                          ) : (
-                            <span className="text-meta text-[var(--weir-ink-3)]">{label === "在线" ? "可用" : label}</span>
-                          )}
-                          {udp.pill && (
-                            <Badge variant="soft" tone="neutral" className="border-dashed bg-transparent">
-                              UDP {udp.text}
-                            </Badge>
-                          )}
-                        </span>
-                        {(tone === "bad" || tone === "warn") && (
+                        {statusBadges}
+                        {showReason && (
                           <small
-                            className="block max-w-[241px] truncate text-fine text-[var(--weir-ink-3)]"
-                            title={maskSensitiveText(reason || "", masked) || undefined}
+                            className="block max-w-[361px] text-pretty break-words leading-[var(--weir-leading-meta)] text-fine text-[var(--weir-ink-3)]"
+                            title={maskedReason || undefined}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {blockedByGate && g ? (
-                              <>
-                                VPS <ObjectLink to={{ type: "gate", id: g.id, name: g.name }} />
-                              </>
-                            ) : (
-                              <>
-                                <ObjectLink to={{ type: "node", id: n.id, name: nodeTitle(n) }} />
-                                {reason ? ` · ${maskSensitiveText(reason, masked)}` : ""}
-                              </>
-                            )}
+                            {reasonBody}
                           </small>
                         )}
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden sm:table-cell">
                       <HealthStrip
                         buckets={nodeHealthMap.get(String(n.id))}
                         bucketsFrom={nodeHealthQuery.data?.buckets_from}
                         label={`${nodeTitle(n)} 近 24 小时健康`}
                       />
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="hidden text-right sm:table-cell">
                       {isRelayNode(n) ? (
                         <span className="text-meta text-[var(--weir-ink-3)]">—</span>
                       ) : (

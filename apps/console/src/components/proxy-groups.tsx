@@ -8,15 +8,14 @@ import { objectHref } from "../lib/objects";
 import { exitTitle } from "../lib/exits";
 import { formatGateEligibility } from "../lib/gate-insights";
 import { formatOmittedLineMeta, formatProxyLineMeta, formatProxyMemberLabel } from "../lib/member-display";
+import {
+  buildGroupSummaryLines, formatAutoMemberBadgeLabel, formatGroupAvailability,
+  resolveAutoMemberBadgeTone, summarizeProxyGroupMembers,
+} from "../lib/proxy-group-summary";
 import { proxyURL } from "../lib/proxy-targets";
 import { useQuery } from "../lib/query";
 import { isSelectorGroup, selectorExitIds } from "../lib/scenario";
-import {
-  AIRPORT_AUTO_GROUP_NAME,
-  AIRPORT_AUTO_GROUP_NOTE,
-  AIRPORT_AUTO_GROUP_REF,
-  isAirportLine,
-} from "../lib/sub-impact";
+import { AIRPORT_AUTO_GROUP_NAME, AIRPORT_AUTO_GROUP_NOTE, AIRPORT_AUTO_GROUP_REF, isAirportLine } from "../lib/sub-impact";
 import type { ExitItem, ExitList, ProxyGroupView, ProxyView } from "../lib/core";
 import { dataObject, ObjectLink, useDialogParam, useStringDialogParam } from "./object-link";
 import { State } from "./feedback";
@@ -72,7 +71,7 @@ export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: 
       method: "PUT",
       body,
       title: `${on ? "开启" : "关闭"}「${lineName}」单独显示？`,
-      description: "请核对对订阅与内核的影响后再确认保存。",
+      description: "请核对订阅与内核的影响后再确认保存。",
       confirmText: "确认保存",
       admin,
       commit: () => apply(api(path, "PUT", body) as Promise<ProxyView>),
@@ -113,37 +112,40 @@ export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: 
               const dynamic = isSelectorGroup(group.group);
               const boundExitIds = dynamic ? selectorExitIds(group.group) : [];
               const dynamicMembers = dynamic ? (group.members ?? []) : [];
-              const dynamicTotal = dynamicMembers.length;
-              const dynamicAvailable = dynamicMembers.filter((m) => m.available).length;
-              const dynamicHasUnavailable = dynamicAvailable < dynamicTotal;
-              const memberNames = dynamic
-                ? dynamicMembers.map((m) => {
-                    const name = m.line?.name || byRef.get(m.ref)?.name || "已删除的线路";
-                    return m.available ? name : `${name}（不可用）`;
-                  })
-                : (group.group.members ?? []).map((m) => byRef.get(m)?.name ?? "已删除的线路");
-              const unavailableCount = dynamic
-                ? dynamicTotal - dynamicAvailable
-                : Math.max(0, (group.group.members ?? []).length - group.valid_members);
+              const dynamicSummary = summarizeProxyGroupMembers(
+                dynamicMembers.map((m) => ({
+                  ref: m.ref, name: m.line?.name || byRef.get(m.ref)?.name || "已删除的线路",
+                  available: m.available, health: m.line?.health ?? byRef.get(m.ref)?.health,
+                })),
+              );
+              const dynamicHasIssue = dynamicSummary.down > 0 || dynamicSummary.unknown > 0;
+              const staticNames = dynamic ? [] : (group.group.members ?? []).map((m) => byRef.get(m)?.name ?? "已删除的线路");
+              const unavailableCount = dynamic ? dynamicSummary.down : Math.max(0, staticNames.length - group.valid_members);
+              const summaryLines = dynamic ? buildGroupSummaryLines(dynamicSummary) : [];
               return (
                 <InsetRow key={ref} className="space-y-1.5" {...dataObject({ type: "proxy_group", key: view.user_id + ":" + group.group.id, owner: view.user_id })}>
-                  <div className="flex flex-wrap items-center justify-between gap-[var(--weir-space-2)]">
-                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-[var(--weir-space-2)]">
+                  <div className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
+                    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-[var(--weir-space-2)]">
                       <span className="min-w-[var(--weir-gap-25)] shrink-0 text-right font-mono text-fine tabular-nums text-[var(--weir-ink-3)]">#{index + 1}</span>
-                      <ObjectLink className="min-w-0 truncate font-semibold" to={{ type: "proxy_group", key: view.user_id + ":" + group.group.id, owner: view.user_id, name: group.group.name }} />
-                      {dynamic ? (
-                        <>
-                          <Badge variant="soft" tone="info">按固定出口动态纳管</Badge>
-                          <Badge variant="soft" tone={dynamicHasUnavailable ? "warn" : "neutral"}>{ways[group.group.kind]} · {dynamicAvailable}/{dynamicTotal} 可用</Badge>
-                        </>
-                      ) : (
-                        <>
-                          <Badge variant="soft" tone="info">{ways[group.group.kind]} · {group.valid_members} 节点</Badge>
-                          {unavailableCount > 0 && <Badge variant="soft" tone="warn">{unavailableCount} 条不可用</Badge>}
-                        </>
+                      <ObjectLink className="font-semibold break-words" to={{ type: "proxy_group", key: view.user_id + ":" + group.group.id, owner: view.user_id, name: group.group.name }} />
+                      {dynamic && (
+                        <Badge variant="soft" tone={dynamicHasIssue ? "warn" : "neutral"}>
+                          {formatGroupAvailability(dynamicSummary.available, dynamicSummary.total, dynamicSummary.unknown)}
+                        </Badge>
                       )}
                     </span>
-                    {groupActions(group)}
+                    {dynamic ? (
+                      <>
+                        <Badge className="order-4 sm:order-2" variant="soft" tone="info">按固定出口动态纳管</Badge>
+                        <Badge className="order-3 sm:order-3" variant="soft" tone="neutral">{ways[group.group.kind]}</Badge>
+                      </>
+                    ) : (
+                      <>
+                        <Badge className="order-3 sm:order-2" variant="soft" tone="info">{ways[group.group.kind]} · {group.valid_members} 节点</Badge>
+                        {unavailableCount > 0 && <Badge className="order-4 sm:order-3" variant="soft" tone="warn">{unavailableCount} 条不可用</Badge>}
+                      </>
+                    )}
+                    <span className="order-5 ml-auto">{groupActions(group)}</span>
                   </div>
                   {dynamic && admin && boundExitIds.length > 0 && (
                     <p
@@ -165,8 +167,10 @@ export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: 
                       })}
                     </p>
                   )}
-                  {memberNames.length > 0 && (
-                    <p className="m-0 truncate pl-[calc(var(--weir-gap-25)+var(--weir-space-2))] text-meta text-[var(--weir-ink-3)]" title={memberNames.join("、")}>成员：{memberNames.join("、")}</p>
+                  {dynamic ? summaryLines.map((line) => (
+                    <p key={line.key} className={`m-0 break-words pl-[calc(var(--weir-gap-25)+var(--weir-space-2))] text-meta ${line.className}`}>{line.text}</p>
+                  )) : staticNames.length > 0 && (
+                    <p className="m-0 break-words pl-[calc(var(--weir-gap-25)+var(--weir-space-2))] text-meta text-[var(--weir-ink-3)]">成员：{staticNames.join("、")}</p>
                   )}
                 </InsetRow>
               );
@@ -252,30 +256,41 @@ export function ProxyGroups({ base, view, onUpdated, admin, readOnly = false }: 
                 </InsetRow>
               );
             }
+            const autoSummary = summarizeProxyGroupMembers(
+              (autoGroup?.member_refs ?? []).map((member) => {
+                const m = byRef.get(member);
+                return { ref: member, name: formatProxyMemberLabel(m, member), available: m?.available, health: m?.health, line: m };
+              }),
+            );
+            const autoHasIssue = autoSummary.down > 0 || autoSummary.unknown > 0;
             return (
               <InsetRow key={ref} className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-[var(--weir-space-2)]">
-                  <span className="flex flex-wrap items-center gap-[var(--weir-space-2)]">
-                    <span className="min-w-[var(--weir-gap-25)] shrink-0 text-right font-mono text-fine tabular-nums text-[var(--weir-ink-3)]">#{index + 1}</span>
-                    <strong>自动选择</strong>
-                    <Badge variant="soft" tone="neutral">自动测速 · {autoGroup?.members.length ?? 0} 条直连</Badge>
+                  <span className="flex min-w-0 flex-wrap items-center gap-[var(--weir-space-2)]">
+                    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-[var(--weir-space-2)]">
+                      <span className="min-w-[var(--weir-gap-25)] shrink-0 text-right font-mono text-fine tabular-nums text-[var(--weir-ink-3)]">#{index + 1}</span>
+                      <strong className="min-w-0 break-words">自动选择</strong>
+                      <Badge variant="soft" tone={autoHasIssue ? "warn" : "neutral"}>
+                        {formatGroupAvailability(autoSummary.available, autoSummary.total, autoSummary.unknown)}
+                      </Badge>
+                    </span>
+                    <Badge variant="soft" tone="neutral">自动测速 · {autoSummary.total} 条直连</Badge>
                   </span>
                 </div>
-                {(autoGroup?.member_refs?.length ?? 0) > 0 && (
-                  <Collapsible title={`查看自动测速池（${autoGroup?.member_refs.length}）`}>
+                {autoSummary.total > 0 && (
+                  <Collapsible title={`查看自动测速池（${autoSummary.total}）`}>
                     <div className="flex flex-wrap gap-[var(--weir-gap-5)] pt-1">
-                      {(autoGroup?.member_refs ?? []).map((member) => {
-                        const m = byRef.get(member);
+                      {autoSummary.ordered.map(({ item, status, suffix }) => {
+                        const m = item.line;
                         const elig = formatGateEligibility(m, { redactGateName: admin ? null : m?.gate_name });
+                        const tone = resolveAutoMemberBadgeTone(status, elig.tone);
+                        const cls = "h-auto min-h-[25px] max-w-full shrink whitespace-normal break-words text-pretty py-1 text-left";
                         return (
                           <Badge
-                            key={member}
-                            variant={elig.tone === "none" ? "outline" : "soft"}
-                            tone={elig.tone === "bad" ? "bad" : elig.tone === "warn" ? "warn" : "neutral"}
-                            title={elig.label || undefined}
+                            key={item.ref} variant={tone === "neutral" ? "outline" : "soft"}
+                            tone={tone} className={cls} title={elig.label || undefined}
                           >
-                            {formatProxyMemberLabel(m, member)}
-                            {elig.removed ? " · 已移出" : elig.warnings.length > 0 ? " · 排在后面" : ""}
+                            {formatAutoMemberBadgeLabel(item.name, suffix, elig)}
                           </Badge>
                         );
                       })}

@@ -3,6 +3,8 @@ import io
 import pathlib
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
@@ -210,6 +212,283 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertEqual(run.report['status'], 'incomplete')
             self.assertNotIn('github.com/shusfun/weir/internal/center/TestParent/TestSkipOnly',
                              run.report['steps'][0].get('expected_skips', {}))
+
+    def test_jobs_validation_rejects_non_positive(self):
+        for bad in ('0', '-1'):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                with self.assertRaises(SystemExit) as ctx:
+                    check.parse_args(['--jobs', bad])
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertIn('--jobs must be positive', err.getvalue())
+
+    def test_parallel_budget_helpers_boundary_values(self):
+        sqlite_args = argparse.Namespace(postgres=False)
+        pg_args = argparse.Namespace(postgres=True)
+
+        self.assertEqual(check.default_jobs(sqlite_args, cpu_count=0), 1)
+        self.assertEqual(check.default_jobs(sqlite_args, cpu_count=1), 1)
+        self.assertEqual(check.default_jobs(sqlite_args, cpu_count=4), 1)
+        self.assertEqual(check.default_jobs(sqlite_args, cpu_count=8), 2)
+        self.assertEqual(check.default_jobs(sqlite_args, cpu_count=24), 6)
+        self.assertEqual(check.default_jobs(sqlite_args, cpu_count=64), 6)
+        self.assertEqual(check.default_jobs(pg_args, cpu_count=24), 4)
+        self.assertEqual(check.default_jobs(pg_args, cpu_count=64), 4)
+
+        self.assertIsNone(check.batch_parallel(sqlite_args, 1, cpu_count=24))
+        self.assertIsNone(check.batch_parallel(pg_args, 1, cpu_count=24))
+        self.assertIsNone(check.batch_parallel(sqlite_args, 0, cpu_count=24))
+        self.assertEqual(check.batch_parallel(pg_args, 6, cpu_count=24), 2)
+        self.assertEqual(check.batch_parallel(pg_args, 4, cpu_count=24), 4)
+        self.assertEqual(check.batch_parallel(pg_args, 3, cpu_count=4), 1)
+        self.assertEqual(check.batch_parallel(pg_args, 40, cpu_count=24), 1)
+        self.assertEqual(check.batch_parallel(sqlite_args, 6, cpu_count=24), 4)
+        self.assertEqual(check.batch_parallel(sqlite_args, 3, cpu_count=4), 2)
+
+        self.assertEqual(check.pg_admin_pool_max_open(1), 12)
+        self.assertEqual(check.pg_admin_pool_max_open(2), 12)
+        self.assertEqual(check.pg_admin_pool_max_open(4), 12)
+        self.assertEqual(check.pg_admin_pool_max_open(6), 8)
+        self.assertEqual(check.pg_admin_pool_max_open(8), 6)
+        self.assertEqual(check.pg_admin_pool_max_open(12), 4)
+        self.assertEqual(check.pg_admin_pool_max_open(24), 4)
+        for bad in (0, -1):
+            with self.assertRaises(ValueError):
+                check.pg_admin_pool_max_open(bad)
+
+    def _batch_names(self, count):
+        return [f'TestBatch{i}' for i in range(1, count + 1)]
+
+    def _make_batch_json(self, pattern, fail_tests=()):
+        tests = pattern.strip('^()$').split('|')
+        lines = []
+        for test in tests:
+            action = 'fail' if test in fail_tests else 'pass'
+            lines.append(f'{{"Package":"pkg","Test":"{test}","Action":"{action}"}}')
+        return ('\n'.join(lines) + '\n').encode('utf-8')
+
+    def test_parallel_batches_overlap_preserve_names_and_pass_parallel_flag(self):
+        test_names = self._batch_names(4)
+        lock = threading.Lock()
+        barrier = threading.Barrier(2, timeout=5)
+        active = 0
+        max_active = 0
+        commands = []
+
+        def execute(command, **kwargs):
+            nonlocal active, max_active
+            with lock:
+                commands.append((command, kwargs))
+            if '-list' in command:
+                return subprocess.CompletedProcess(command, 0, ('\n'.join(test_names) + '\n').encode('utf-8'), b'')
+            if '-json' in command and './internal/center' in command:
+                pattern = command[command.index('-run') + 1]
+                if 'TestADRTraceSmoke' in pattern:
+                    return subprocess.CompletedProcess(command, 0, self._make_batch_json(pattern), b'')
+                with lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                try:
+                    if pattern in ('^(TestBatch1)$', '^(TestBatch2)$'):
+                        barrier.wait()
+                    return subprocess.CompletedProcess(command, 0, self._make_batch_json(pattern), b'')
+                finally:
+                    with lock:
+                        active -= 1
+            if '-json' in command:
+                return subprocess.CompletedProcess(command, 0, b'{"Package":"pkg","Test":"TestOK","Action":"pass"}\n', b'')
+            return subprocess.CompletedProcess(command, 0, b'', b'')
+
+        args = argparse.Namespace(postgres=False, run='.', smoke_only=False, center_only=False,
+                                  batch_size=1, jobs=3, linux=False, race=False, image='debian:bookworm-slim',
+                                  upstream=False, storage_scale=False, resume=None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'go.mod').write_text('module github.com/shusfun/weir\n\ngo 1.27.5\n', encoding='utf-8')
+            with ScenarioRun(root, root / 'runs', execute, snapshot=lambda: {'commit': 'a', 'worktree_sha256': 'b'}) as run:
+                check.execute_checks(run, args, root)
+            self.assertEqual(run.exit_code, 0)
+            step_names = [s['name'] for s in run.report['steps']]
+            for i in range(1, 5):
+                self.assertIn(f'center-0{i}', step_names)
+            self.assertGreaterEqual(max_active, 2)
+            batch_cmds = [cmd for cmd, _ in commands if '-run' in cmd and 'TestBatch' in cmd[cmd.index('-run') + 1]]
+            self.assertEqual(len(batch_cmds), 4)
+            expected_parallel = check.batch_parallel(args, 3)
+            for cmd in batch_cmds:
+                self.assertIn(f'-parallel={expected_parallel}', cmd)
+
+    def test_race_and_linux_and_postgres_parallel_containers_and_admin_pool(self):
+        test_names = self._batch_names(4)
+
+        def run_mode(**options):
+            commands = []
+            lock = threading.Lock()
+            def execute(command, **kwargs):
+                with lock:
+                    commands.append((command, kwargs))
+                if '-c' in command:
+                    pathlib.Path(command[command.index('-o') + 1]).write_bytes(b'binary')
+                    return subprocess.CompletedProcess(command, 0, b'', b'')
+                if '-list' in command or '-test.list' in command:
+                    return subprocess.CompletedProcess(command, 0, ('\n'.join(test_names) + '\n').encode('utf-8'), b'')
+                if '-run' in command or '-test.run' in command:
+                    pattern = command[command.index('-run') + 1] if '-run' in command else command[command.index('-test.run') + 1]
+                    if './internal/store' in command or './internal/store/' in command:
+                        return subprocess.CompletedProcess(command, 0, b'{"Package":"pkg","Test":"TestStore","Action":"pass"}\n', b'')
+                    return subprocess.CompletedProcess(command, 0, self._make_batch_json(pattern), b'')
+                return subprocess.CompletedProcess(command, 0, b'', b'')
+
+            args = argparse.Namespace(postgres=False, run='.', smoke_only=False, center_only=False,
+                                      batch_size=1, jobs=3, linux=False, race=False, image='debian:bookworm-slim',
+                                      upstream=False, storage_scale=False, resume=None)
+            vars(args).update(options)
+            with tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / 'go.mod').write_text('module github.com/shusfun/weir\n\ngo 1.27.5\n', encoding='utf-8')
+                with ScenarioRun(root, root / 'runs', execute, snapshot=lambda: {'commit': 'a', 'worktree_sha256': 'b'}) as run:
+                    check.execute_checks(run, args, root)
+                self.assertEqual(run.exit_code, 0)
+            return commands, args
+
+        race_cmds, _ = run_mode(race=True, jobs=3)
+        race_names = [cmd[cmd.index('--name') + 1] for cmd, _ in race_cmds if '--name' in cmd]
+        self.assertEqual(len(race_names), len(set(race_names)))
+        self.assertTrue(all(name.startswith('weir-race-') for name in race_names))
+        self.assertGreaterEqual(len(race_names), 6)
+
+        pg_cmds, pg_args = run_mode(postgres=True, jobs=4)
+        pg_batch = [
+            (cmd, kwargs) for cmd, kwargs in pg_cmds
+            if '-run' in cmd and 'TestBatch' in cmd[cmd.index('-run') + 1]
+        ]
+        self.assertEqual(len(pg_batch), 4)
+        for cmd, kwargs in pg_batch:
+            self.assertEqual(kwargs['env']['WEIR_TEST_PG_ADMIN_MAX_OPEN'], '12')
+            self.assertIn(f'-parallel={check.batch_parallel(pg_args, 4)}', cmd)
+
+        race_pg_cmds, _ = run_mode(race=True, postgres=True, jobs=6)
+        race_pg_batch = [cmd for cmd, _ in race_pg_cmds if '-run' in cmd and 'TestBatch' in cmd[cmd.index('-run') + 1]]
+        self.assertEqual(len(race_pg_batch), 4)
+        for cmd in race_pg_batch:
+            self.assertIn('WEIR_TEST_PG_ADMIN_MAX_OPEN=8', cmd)
+
+        linux_pg_cmds, linux_pg_args = run_mode(linux=True, postgres=True, jobs=6)
+        linux_names = [cmd[cmd.index('--name') + 1] for cmd, _ in linux_pg_cmds if '--name' in cmd]
+        self.assertEqual(len(linux_names), len(set(linux_names)))
+        self.assertTrue(all(name.startswith('weir-check-') for name in linux_names))
+        linux_batch = [cmd for cmd, _ in linux_pg_cmds if '-test.run' in cmd and 'TestBatch' in cmd[cmd.index('-test.run') + 1]]
+        self.assertEqual(len(linux_batch), 4)
+        for cmd in linux_batch:
+            self.assertIn('WEIR_TEST_PG_ADMIN_MAX_OPEN=8', cmd)
+            self.assertIn(f'-test.parallel={check.batch_parallel(linux_pg_args, 6)}', cmd)
+
+    def test_serial_allowlist_runs_after_parallel_and_before_backend(self):
+        test_names = ['TestAlpha', 'TestBeta', 'TestStorageScaleMeasurements', 'TestGamma']
+        lock = threading.Lock()
+        active = set()
+        events = []
+
+        def execute(command, **kwargs):
+            if '-list' in command:
+                return subprocess.CompletedProcess(command, 0, ('\n'.join(test_names) + '\n').encode('utf-8'), b'')
+            if '-json' in command:
+                pattern = command[command.index('-run') + 1] if '-run' in command else ''
+                label = 'backend' if './internal/store' in command else pattern
+                is_batch = 'TestAlpha' in label or 'TestBeta' in label or 'TestStorageScaleMeasurements' in label or 'TestGamma' in label
+                is_tracked = is_batch or label == 'backend'
+                if is_tracked:
+                    with lock:
+                        events.append(('start', label, frozenset(active)))
+                        active.add(label)
+                try:
+                    if label in ('^(TestAlpha)$', '^(TestBeta)$', '^(TestGamma)$'):
+                        time.sleep(0.03)
+                    if label == 'backend':
+                        return subprocess.CompletedProcess(command, 0, b'{"Package":"pkg","Test":"TestStore","Action":"pass"}\n', b'')
+                    return subprocess.CompletedProcess(command, 0, self._make_batch_json(pattern), b'')
+                finally:
+                    if is_tracked:
+                        with lock:
+                            active.discard(label)
+                            events.append(('end', label, frozenset(active)))
+            return subprocess.CompletedProcess(command, 0, b'', b'')
+
+        args = argparse.Namespace(postgres=False, run='.', smoke_only=False, center_only=False,
+                                  batch_size=1, jobs=3, linux=False, race=False, image='debian:bookworm-slim',
+                                  upstream=False, storage_scale=True, resume=None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'go.mod').write_text('module github.com/shusfun/weir\n\ngo 1.27.5\n', encoding='utf-8')
+            with ScenarioRun(root, root / 'runs', execute, snapshot=lambda: {'commit': 'a', 'worktree_sha256': 'b'}) as run:
+                check.execute_checks(run, args, root)
+            self.assertEqual(run.exit_code, 0)
+
+        scale_label = '^(TestStorageScaleMeasurements)$'
+        scale_start = next(e for e in events if e[0] == 'start' and e[1] == scale_label)
+        scale_end = next(e for e in events if e[0] == 'end' and e[1] == scale_label)
+        self.assertEqual(scale_start[2], frozenset())
+        self.assertEqual(scale_end[2], frozenset())
+        for kind, label, running in events:
+            if label != scale_label:
+                self.assertNotIn(scale_label, running)
+
+        backend_start_idx = next(i for i, e in enumerate(events) if e[0] == 'start' and e[1] == 'backend')
+        center_end_indices = [i for i, e in enumerate(events) if e[0] == 'end' and e[1] != 'backend']
+        self.assertTrue(center_end_indices)
+        self.assertGreater(backend_start_idx, max(center_end_indices))
+
+    def test_parallel_batch_failure_and_resume_only_reruns_failed_batch(self):
+        test_names = self._batch_names(4)
+        fail_set = {'TestBatch2'}
+        ran_batches = []
+        lock = threading.Lock()
+
+        def execute(command, **kwargs):
+            if '-list' in command:
+                return subprocess.CompletedProcess(command, 0, ('\n'.join(test_names) + '\n').encode('utf-8'), b'')
+            if '-json' in command and './internal/center' in command:
+                pattern = command[command.index('-run') + 1]
+                if 'TestADRTraceSmoke' in pattern:
+                    return subprocess.CompletedProcess(command, 0, self._make_batch_json(pattern), b'')
+                with lock:
+                    ran_batches.append(pattern)
+                tests = pattern.strip('^()$').split('|')
+                exit_code = 1 if any(t in fail_set for t in tests) else 0
+                return subprocess.CompletedProcess(command, exit_code, self._make_batch_json(pattern, fail_tests=fail_set), b'')
+            if '-json' in command:
+                return subprocess.CompletedProcess(command, 0, b'{"Package":"pkg","Test":"TestStore","Action":"pass"}\n', b'')
+            return subprocess.CompletedProcess(command, 0, b'', b'')
+
+        snapshot = lambda: {'commit': 'a', 'worktree_sha256': 'b'}
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'go.mod').write_text('module github.com/shusfun/weir\n\ngo 1.27.5\n', encoding='utf-8')
+
+            args = argparse.Namespace(postgres=False, run='.', smoke_only=False, center_only=False,
+                                      batch_size=1, jobs=3, linux=False, race=False, image='debian:bookworm-slim',
+                                      upstream=False, storage_scale=False, resume=None)
+            with self.assertRaisesRegex(RuntimeError, 'One or more checks failed'):
+                with ScenarioRun(root, root / 'runs', execute, snapshot=snapshot) as first_run:
+                    check.execute_checks(first_run, args, root)
+            self.assertEqual(first_run.exit_code, 1)
+            self.assertEqual(len(ran_batches), 4)
+            failed = [s for s in first_run.report['steps'] if s['exit_code'] != 0]
+            self.assertEqual([(s['name'], s['exit_code']) for s in failed], [('center-02', 1)])
+
+            ran_batches.clear()
+            fail_set.clear()
+            resume_args = argparse.Namespace(postgres=False, run='.', smoke_only=False, center_only=False,
+                                             batch_size=1, jobs=3, linux=False, race=False, image='debian:bookworm-slim',
+                                             upstream=False, storage_scale=False, resume=first_run.path / 'report.json')
+            with ScenarioRun(root, root / 'runs', execute, snapshot=snapshot) as retry_run:
+                check.execute_checks(retry_run, resume_args, root)
+            self.assertEqual(retry_run.exit_code, 0)
+            self.assertEqual(ran_batches, ['^(TestBatch2)$'])
+            self.assertEqual(
+                [s['name'] for s in retry_run.report['steps']],
+                ['trace-smoke', 'browser-protocol-smoke', 'center-list', 'center-02', 'build', 'vet'],
+            )
 
 
 if __name__ == '__main__':

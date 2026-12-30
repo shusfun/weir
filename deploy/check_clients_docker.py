@@ -244,7 +244,11 @@ def check_singbox_offline(fixture_dir: pathlib.Path, workdir: pathlib.Path) -> N
         SINGBOX_IMAGE, "run", "-c", "/work/run.json",
     ), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
-        time.sleep(2.5)
+        # 离线启动存活观察窗：进程在窗内退出即判失败，不空等满时长。
+        try:
+            proc_off.wait(timeout=2.5)
+        except subprocess.TimeoutExpired:
+            pass
         if proc_off.poll() is not None:
             out_o, err_o = proc_off.communicate(timeout=3)
             raise AssertionError(f"sing-box exited prematurely under --network none (rc={proc_off.returncode}):\n{out_o}\n{err_o}")

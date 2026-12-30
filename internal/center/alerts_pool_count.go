@@ -21,12 +21,12 @@ type poolGroupCount struct {
 	Name            string    `json:"name"`    // 「自动选择」或「AI 专线（出口「…」）」；名字给管理员看
 	Purpose         string    `json:"purpose"` // daily | ai
 	ExitID          int       `json:"exit_id"`
-	EligibleGates   int       `json:"eligible_gates"`  // 资格通过的独立 VPS 数
-	CandidateGates  int       `json:"candidate_gates"` // 有对应线路的独立 VPS 数
-	EligibleLines   int       `json:"eligible_lines"`  // 资格通过 VPS 上的线路（节点）数
-	CandidateLines  int       `json:"candidate_lines"`
-	SinglePoint     bool      `json:"single_point"`   // EligibleGates == 1
-	LowRedundancy   bool      `json:"low_redundancy"` // EligibleGates < MinIndependent
+	EligibleGates   int       `json:"eligible_gates"`  // 健康可用（非 down）且通过 VPS 硬事实资格检查的独立 VPS 数（供告警与冗余判断）
+	CandidateGates  int       `json:"candidate_gates"` // 资格成员数：有结构合格线路的独立 VPS 数（含探测 down，不因探测失败剔除）
+	EligibleLines   int       `json:"eligible_lines"`  // 健康可用（非 down）且通过 VPS 硬事实资格检查的线路（节点）数
+	CandidateLines  int       `json:"candidate_lines"` // 资格成员数：结构合格的线路（节点）数（含探测 down）
+	SinglePoint     bool      `json:"single_point"`    // EligibleGates == 1
+	LowRedundancy   bool      `json:"low_redundancy"`  // EligibleGates < MinIndependent
 	MinIndependent  int       `json:"min_independent_gates"`
 	EligibleGateIDs []int     `json:"-"` // 仅中心内部（补位、告警文案）使用，不出接口
 	ObservedAt      time.Time `json:"observed_at"`
@@ -125,7 +125,7 @@ func (s *Server) buildPoolGroupCount(ctx context.Context, now time.Time, minInde
 				continue
 			}
 			seen[id] = struct{}{}
-			if allowed[id] {
+			if allowed[id] && isNodeHealthAvailable(applyGateEligibilityHealth(results[id], nodeHealth{Status: "ok"})) {
 				c.EligibleGateIDs = append(c.EligibleGateIDs, id)
 				c.EligibleLines += pool.routableLinesByGate[id]
 			}

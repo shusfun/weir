@@ -2,6 +2,7 @@ package center
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -256,23 +257,21 @@ func (r nodeViewReader) memberExitReferences(id int, viewerID int) ([]gin.H, err
 }
 
 func sanitizeProbeSourceGate(probe any, redactExitFields bool) {
-	switch p := probe.(type) {
-	case gin.H:
-		if _, ok := p["probe_source_gate_name"]; ok {
-			p["probe_source_gate_name"] = memberEntryGateLabel
-		}
-		if redactExitFields {
-			delete(p, "exit_ip")
-			delete(p, "error")
-		}
-	case map[string]any:
-		if _, ok := p["probe_source_gate_name"]; ok {
-			p["probe_source_gate_name"] = memberEntryGateLabel
-		}
-		if redactExitFields {
-			delete(p, "exit_ip")
-			delete(p, "error")
-		}
+	p, ok := probe.(gin.H)
+	if m, isMap := probe.(map[string]any); isMap {
+		p, ok = gin.H(m), true
+	}
+	if !ok {
+		return
+	}
+	if _, has := p["probe_source_gate_name"]; has {
+		p["probe_source_gate_name"] = memberEntryGateLabel
+	}
+	// 非本人出口的实测落地定位也属管理员侧信息：与出口 IP、错误一起剥离 IP / 运营商 / ASN。
+	if redactExitFields {
+		delete(p, "exit_ip")
+		delete(p, "error")
+		sanitizeMemberPlace(p)
 	}
 }
 
@@ -305,50 +304,55 @@ func (s *Server) sanitizeMemberExitView(ctx context.Context, v gin.H, e *ent.Exi
 		delete(v, "pinned_gate_name")
 	}
 
-	if uses, ok := v["uses"].([]gin.H); ok {
-		for _, item := range uses {
-			item["name"] = memberEntryGateLabel
-			item["gate_name"] = memberEntryGateLabel
-			if p, has := item["probe"]; has {
-				sanitizeProbeSourceGate(p, !isOwn)
+	uses, _ := v["uses"].([]gin.H)
+	probes, _ := v["probes"].([]gin.H)
+	singleProbe, hasSingleProbe := v["probe"]
+	allowedGates := map[int]bool{}
+	// 无论出口归谁，普通用户只看中心实测与其授权 VPS 的实测，其余 VPS 的结果整条剔除，避免借 gate_id 枚举管理员 VPS。
+	if len(probes) > 0 || len(uses) > 0 || hasSingleProbe {
+		if u, uErr := s.Store.Ent.User.Get(ctx, viewerID); uErr != nil {
+			slog.WarnContext(ctx, "sanitizeMemberExitView user lookup failed", "user_id", viewerID, "err", sanitizeReasonError(uErr))
+		} else if nodes, nErr := s.userNodeIDs(ctx, u); nErr != nil {
+			slog.WarnContext(ctx, "sanitizeMemberExitView user nodes lookup failed", "user_id", viewerID, "err", sanitizeReasonError(nErr))
+		} else {
+			for _, n := range nodes {
+				if n != nil && n.Enabled {
+					allowedGates[n.GateID] = true
+				}
 			}
 		}
 	}
-	if probes, ok := v["probes"].([]gin.H); ok {
-		for _, p := range probes {
-			sanitizeProbeSourceGate(p, !isOwn)
-		}
-	}
-	if p, has := v["probe"]; has {
-		sanitizeProbeSourceGate(p, !isOwn)
-	}
-
+	probes = sanitizeMemberExitProbes(v, uses, probes, singleProbe, hasSingleProbe, allowedGates, isOwn)
+	sanitizeMemberExitApplications(v)
+	delete(v, "gate_id")
 	if isOwn {
 		if e.Kind == "node" {
 			// 目标节点属于管理员 VPS，即使链式出口记录归当前用户所有，也不得透出目标 VPS 地址、定位错误、绑定原因或实测出口 IP/错误。
 			delete(v, "address")
 			sanitizeMemberPlace(v)
-			if p, has := v["probe"]; has {
+			redactNodeProbe := func(p any) {
 				sanitizeProbeSourceGate(p, true)
-			}
-			if probes, ok := v["probes"].([]gin.H); ok {
-				for _, p := range probes {
-					sanitizeProbeSourceGate(p, true)
+				if m := asGinMap(p); m != nil {
+					sanitizeMemberPlace(m)
 				}
 			}
-			if uses, ok := v["uses"].([]gin.H); ok {
-				for _, item := range uses {
-					switch item["status"] {
-					case "applied":
-						item["reason"] = "已生效"
-					case "kept", "failed", "waiting":
-						item["reason"] = "暂未生效"
-					default:
-						item["reason"] = "未知"
-					}
-					if p, has := item["probe"]; has {
-						sanitizeProbeSourceGate(p, true)
-					}
+			if p, has := v["probe"]; has {
+				redactNodeProbe(p)
+			}
+			for _, p := range probes {
+				redactNodeProbe(p)
+			}
+			for _, item := range uses {
+				switch item["status"] {
+				case "applied":
+					item["reason"] = "已生效"
+				case "kept", "failed", "waiting":
+					item["reason"] = "暂未生效"
+				default:
+					item["reason"] = "未知"
+				}
+				if p, has := item["probe"]; has {
+					redactNodeProbe(p)
 				}
 			}
 		}
@@ -364,7 +368,7 @@ func (s *Server) sanitizeMemberExitView(ctx context.Context, v gin.H, e *ent.Exi
 	for _, key := range []string{
 		"remark", "address", "port", "username", "has_password", "has_link",
 		"source", "resolved", "tag", "references", "uses", "probes", "policy_type",
-		"gate_id", "pinned_gate_id", "pinned_gate_name", "pin_mode",
+		"pinned_gate_id", "pinned_gate_name", "pin_mode",
 	} {
 		delete(v, key)
 	}

@@ -52,15 +52,15 @@ func TestGateStateCorruptDoesNotBlockGateOrNode(t *testing.T) {
 	}
 	assertObjectStateWarning(t, stOnline, "gate_state_corrupt", "状态损坏")
 
-	nodeState := computeNodeObjectState(&ent.Node{Enabled: true, Protocol: "vless", Name: "n1"}, got, "ready", "", nil, reachResult{}, false, now)
-	if nodeState.BlockedByGate {
-		t.Fatalf("node on online corrupt gate must not be blocked_by_gate, got %+v", nodeState)
+	nodeState := computeNodeObjectState(&ent.Node{Enabled: true, Protocol: "vless", Name: "n1"}, got, "ready", "", nodeObservation{}, false, nil, now, false)
+	if nodeState.GateBlock != "" {
+		t.Fatalf("node on online corrupt gate must not have gate_block, got %+v", nodeState)
 	}
 	if len(nodeState.Warnings) != 0 {
 		t.Fatalf("node state must not inherit gate warnings, got %+v", nodeState.Warnings)
 	}
 
-	relayState := computeNodeObjectState(&ent.Node{Enabled: true, Role: "relay", Protocol: "vless", Name: "r1"}, got, "ready", "", nil, reachResult{}, false, now)
+	relayState := computeNodeObjectState(&ent.Node{Enabled: true, Role: "relay", Protocol: "vless", Name: "r1"}, got, "ready", "", nodeObservation{}, false, nil, now, false)
 	if relayState.Status != "ok" || relayState.Label != "就绪" {
 		t.Fatalf("relay node on online corrupt gate must be ok/就绪, got %+v", relayState)
 	}

@@ -19,7 +19,7 @@ func TestTaskPayloadRejectsSemanticBoundsBeforeDispatch(t *testing.T) {
 		{ActionHostRepair, `{"key":"net.ipv4.ip_forward","value":"1"}`},
 		{TaskSubscriptionFetch, `{"credentials":{"url":"https://user:secret@example.org"},"max_bytes":100}`},
 		{TaskTraceRead, `{"trace_id":"` + strings.Repeat("0", 32) + `","limit":10}`},
-		{TaskLayaClassify, `{"model":"laya:multilingual","state":"text","questions":{"decision":{"type":"shell"}}}`},
+		{TaskCoreInstall, `{"kernel":"../../bin/sh","version":"1.0.0","arch":"amd64","artifact":{"version":"1.0.0","arch":"amd64","urls":["https://github.com/a/b"],"sha256":"` + strings.Repeat("a", 64) + `"}}`},
 	} {
 		if err := ValidateTaskPayload(item.kind, 1, json.RawMessage(item.body)); err == nil {
 			t.Fatalf("accepted invalid %s", item.kind)
@@ -31,7 +31,7 @@ func TestTaskPayloadRejectsSemanticBoundsBeforeDispatch(t *testing.T) {
 		{ActionACMEHTTP01, `{"token":"token","key_auth":"token.thumbprint","seconds":150,"host":"1.1.1.1"}`},
 		{ActionHostRepair, `{"key":"dns.recheck","value":"read"}`},
 		{TaskSubscriptionFetch, `{"credentials":{"url":"https://example.org/sub?token=secret"},"max_bytes":1024}`},
-		{TaskLayaClassify, `{"model":"laya:multilingual","state":"text","questions":{"decision":{"type":"choice","criteria":{"yes":"analysis needed","no":"no analysis"}}}}`},
+		{TaskTraceRead, `{"trace_id":"0123456789abcdef0123456789abcdef","limit":10}`},
 	} {
 		if err := ValidateTaskPayload(item.kind, 1, json.RawMessage(item.body)); err != nil {
 			t.Fatalf("rejected valid %s: %v", item.kind, err)

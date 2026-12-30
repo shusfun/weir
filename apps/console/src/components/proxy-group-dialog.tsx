@@ -97,7 +97,7 @@ export function GroupDialog({ base, view, value, admin, close, saved }: { base: 
       method,
       body: requestBody,
       title: value ? `保存分组「${name || value.name}」的修改？` : `创建分组「${name}」？`,
-      description: "请核对对订阅与内核的影响后再确认保存。",
+      description: "请核对订阅与内核的影响后再确认保存。",
       confirmText: value ? "确认保存" : "确认创建",
       busyText: "正在保存…",
       admin,

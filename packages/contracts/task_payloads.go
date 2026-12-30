@@ -140,30 +140,6 @@ type TraceReadResult struct {
 	Complete      bool              `json:"complete"`
 	MissingReason string            `json:"missing_reason,omitempty"`
 }
-type LayaInstallTask struct {
-	WarmupSeconds     int             `json:"warmup_seconds,omitempty"`
-	DeploymentVersion string          `json:"deployment_version"`
-	Manifest          json.RawMessage `json:"manifest"`
-}
-type LayaDeploymentResult struct {
-	State       string `json:"state"`
-	Version     string `json:"version"`
-	Model       string `json:"model"`
-	ModelDigest string `json:"model_digest"`
-	ImageDigest string `json:"image_digest"`
-}
-type LayaClassifyTask struct {
-	ExpectedRuntimeVersion string                      `json:"expected_runtime_version,omitempty"`
-	Model                  string                      `json:"model"`
-	State                  json.RawMessage             `json:"state"`
-	Questions              map[string]DecisionQuestion `json:"questions"`
-}
-type DecisionQuestion struct {
-	Type         string          `json:"type"`
-	Instructions json.RawMessage `json:"instructions,omitempty"`
-	Criteria     json.RawMessage `json:"criteria,omitempty"`
-	Ordinal      *bool           `json:"ordinal,omitempty"`
-}
 
 func NewTaskRequest(kind string, version int) (any, error) {
 	if version != TaskSchemaVersion(kind) {
@@ -192,7 +168,7 @@ func NewTaskRequest(kind string, version int) (any, error) {
 		return new(PanelConfigureTask), nil
 	case ActionPanelCert:
 		return new(PanelCertificateTask), nil
-	case ActionPanelDiscover, ActionPanelRemove, ActionUninstall, TaskLayaRemove, TaskLayaPrepare:
+	case ActionPanelDiscover, ActionPanelRemove, ActionUninstall:
 		return new(EmptyTask), nil
 	case ActionACMEHTTP01:
 		return new(ACMETask), nil
@@ -216,10 +192,6 @@ func NewTaskRequest(kind string, version int) (any, error) {
 		return new(ReleaseQueryTask), nil
 	case TaskTraceRead:
 		return new(TraceReadTask), nil
-	case TaskLayaInstall:
-		return new(LayaInstallTask), nil
-	case TaskLayaClassify:
-		return new(LayaClassifyTask), nil
 	case TaskEdgeDiscover:
 		return new(EdgeDiscoverTask), nil
 	default:

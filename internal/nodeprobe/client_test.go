@@ -140,7 +140,7 @@ func TestDownloadChecksBytesAndStatus(t *testing.T) {
 	for _, m := range []string{"valid", "bad", "status"} {
 		mode = m
 		requests.Store(0)
-		r := download(context.Background(), proxy.Addr().String(), o)
+		r := download(context.Background(), proxy.Addr().String(), o, nil)
 		if (r.Status == "passed") != (m == "valid") {
 			t.Fatalf("%s: %+v", m, r)
 		}
@@ -151,7 +151,7 @@ func TestDownloadChecksBytesAndStatus(t *testing.T) {
 	mode = "valid"
 	requests.Store(0)
 	earlyClose.Store(true)
-	if r := download(t.Context(), proxy.Addr().String(), o); r.Status != "passed" || requests.Load() != 2 {
+	if r := download(t.Context(), proxy.Addr().String(), o, nil); r.Status != "passed" || requests.Load() != 2 {
 		t.Fatalf("startup disconnect: %+v, requests=%d", r, requests.Load())
 	}
 }

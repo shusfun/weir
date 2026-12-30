@@ -24,7 +24,6 @@ const failedStepNames: Record<string, string> = {
   "observation-analysis-retention": "清理历史观察与分析",
   "audit-retention": "清理历史审计记录",
   "subscription-cache-retention": "清理订阅缓存占位",
-  "laya-host-retention": "维护 Laya 托管状态",
   "asset-relay-retention": "清理中转会话",
   "kernel-archive-retention": "清理内核归档缓存",
   "observation-text-retention": "清理文本观测记录",

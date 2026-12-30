@@ -1,4 +1,4 @@
-// 来源 codedthemes/uiable badge；按设计稿 .v-pill：25 高、圆角 9 的小标签，状态色文字加 11% 浅底，中性标签是凹面底加细描边。
+// 来源 codedthemes/uiable badge；按设计稿 .v-pill：25 高、圆角 9 的小标签，状态色文字加 11% 浅底，中性标签用 --weir-fill/--weir-line 维持与卡片/弹窗底衬层次。
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -31,7 +31,7 @@ const badgeVariants = cva(
       },
     },
     compoundVariants: [
-      { variant: "soft", tone: "neutral", className: "border-[var(--weir-line-soft)] bg-[var(--weir-well)] text-[var(--weir-ink-2)]" },
+      { variant: "soft", tone: "neutral", className: "border-[var(--weir-line)] bg-[var(--weir-fill)] text-[var(--weir-ink-2)]" },
       { variant: "soft", tone: "ok", className: "bg-[var(--weir-ok-soft)] text-[var(--weir-ok-ink)]" },
       { variant: "soft", tone: "warn", className: "bg-[var(--weir-warn-soft)] text-[var(--weir-warn-ink)]" },
       { variant: "soft", tone: "bad", className: "bg-[var(--weir-bad-soft)] text-[var(--weir-bad-ink)]" },

@@ -80,9 +80,6 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 		if e.ChainID != 0 || e.EdgeCandidateCode != "" || e.NodeID <= 0 {
 			continue
 		}
-		if ranked[i].Health.Status == "down" {
-			continue
-		}
 		if _, dup := seenRef[e.Ref]; dup {
 			continue
 		}
@@ -123,22 +120,28 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 		nodeID   int
 		gateID   int
 		protocol string
+		// healthTier 按 ok(0) → unknown(1) → down(2) 三档降权，探测失败不剔除。
+		healthTier int
 	}
 	candsByExit := make(map[int][]nodeCand, len(exitSet))
+	tierByRef := make(map[string]int, len(rawCands))
 	missingGateSet := make(map[int]struct{})
 	for _, rc := range rawCands {
 		n := nodeByID[rc.nodeID]
 		if n == nil {
 			continue
 		}
-		if _, needed := exitSet[n.ExitID]; !needed || !isAISelectorNode(n, n.ExitID, rc.health) {
+		if _, needed := exitSet[n.ExitID]; !needed || !isAISelectorCandidate(n, n.ExitID) {
 			continue
 		}
+		tier := nodeHealthTier(rc.health.Status)
+		tierByRef[rc.ref] = tier
 		candsByExit[n.ExitID] = append(candsByExit[n.ExitID], nodeCand{
-			ref:      rc.ref,
-			nodeID:   n.ID,
-			gateID:   n.GateID,
-			protocol: n.Protocol,
+			ref:        rc.ref,
+			nodeID:     n.ID,
+			gateID:     n.GateID,
+			protocol:   n.Protocol,
+			healthTier: tier,
 		})
 		if gates[n.GateID] == nil {
 			missingGateSet[n.GateID] = struct{}{}
@@ -221,8 +224,16 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 		}
 
 		gs := make([]int, 0, len(byGate))
-		for gid := range byGate {
+		gateTier := make(map[int]int, len(byGate))
+		for gid, list := range byGate {
 			gs = append(gs, gid)
+			best := nodeHealthTier("down")
+			for _, c := range list {
+				if c.healthTier < best {
+					best = c.healthTier
+				}
+			}
+			gateTier[gid] = best
 		}
 		sort.Ints(gs)
 
@@ -236,6 +247,9 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 			rotIndex[gs[(offset+i)%len(gs)]] = i
 		}
 		sort.Slice(gs, func(i, j int) bool {
+			if gateTier[gs[i]] != gateTier[gs[j]] {
+				return gateTier[gs[i]] < gateTier[gs[j]]
+			}
 			ei, ej := elig[gs[i]], elig[gs[j]]
 			wi, wj := ei.hasWarnings(), ej.hasWarnings()
 			if wi != wj {
@@ -255,6 +269,9 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 		for _, gid := range gs {
 			list := byGate[gid]
 			sort.Slice(list, func(i, j int) bool {
+				if list[i].healthTier != list[j].healthTier {
+					return list[i].healthTier < list[j].healthTier
+				}
 				pi, pj := selectorProtocolPriority(list[i].protocol), selectorProtocolPriority(list[j].protocol)
 				if pi != pj {
 					return pi < pj
@@ -265,6 +282,7 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 				members = append(members, item.ref)
 			}
 		}
+		sortRefsByHealthTier(members, tierByRef)
 		expandedByExit[exitID] = members
 	}
 
@@ -293,7 +311,65 @@ func (s *Server) expandSelectorGroups(ctx context.Context, u *ent.User, policy c
 				members = append(members, ref)
 			}
 		}
+		sortRefsByHealthTier(members, tierByRef)
 		out.Groups[i].Members = members
 	}
 	return out, nil
+}
+
+// edgeOutputPolicy 把节点基础引用展开为其 CF 优选候选，并按 ok → unknown → down 稳定降权（不剔除）。
+func edgeOutputPolicy(policy contracts.ProxyPolicy, entries []Entry, ranked []rankedEntry) contracts.ProxyPolicy {
+	byRef, byRefSeen, tierByRef := map[string][]string{}, map[string]map[string]struct{}{}, map[string]int{}
+	hasHealth := len(ranked) == len(entries) && len(entries) > 0
+	for i, e := range entries {
+		base, _, _ := strings.Cut(e.Ref, ":edge:")
+		seen := byRefSeen[base]
+		if seen == nil {
+			seen = map[string]struct{}{}
+			byRefSeen[base] = seen
+		}
+		if _, dup := seen[e.Ref]; dup {
+			continue
+		}
+		seen[e.Ref] = struct{}{}
+		byRef[base] = append(byRef[base], e.Ref)
+		if hasHealth {
+			tierByRef[e.Ref] = nodeHealthTier(ranked[i].Health.Status)
+		}
+	}
+	if hasHealth {
+		for base := range byRef {
+			sortRefsByHealthTier(byRef[base], tierByRef)
+		}
+	}
+	expand := func(refs []string) []string {
+		out := make([]string, 0, len(refs))
+		seen := make(map[string]struct{}, len(refs))
+		add := func(ref string) {
+			if _, dup := seen[ref]; dup {
+				return
+			}
+			seen[ref] = struct{}{}
+			out = append(out, ref)
+		}
+		for _, ref := range refs {
+			if candidates := byRef[ref]; len(candidates) > 0 {
+				for _, c := range candidates {
+					add(c)
+				}
+			} else {
+				add(ref)
+			}
+		}
+		return out
+	}
+	policy.Groups = slices.Clone(policy.Groups)
+	for i := range policy.Groups {
+		policy.Groups[i].Members = expand(policy.Groups[i].Members)
+		if hasHealth && policy.Groups[i].Selector != nil {
+			sortRefsByHealthTier(policy.Groups[i].Members, tierByRef)
+		}
+	}
+	policy.HiddenLines = expand(policy.HiddenLines)
+	return policy
 }

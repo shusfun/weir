@@ -19,7 +19,6 @@ import (
 	"github.com/shusfun/weir/internal/buildinfo"
 	"github.com/shusfun/weir/internal/fetch"
 	"github.com/shusfun/weir/internal/ghrelease"
-	"github.com/shusfun/weir/internal/layahost"
 	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/packages/contracts"
 )
@@ -131,7 +130,7 @@ func TestUpdateStatusExcludesHostOperations(t *testing.T) {
 	server, admin, _ := setupGate(t)
 	updateDir(t)
 	now := time.Now().UTC()
-	for _, action := range []string{"prepare-laya", "enable-local-gate"} {
+	for _, action := range []string{"enable-local-gate"} {
 		for _, state := range []string{"installing", "done", "failed"} {
 			t.Run(action+"/"+state, func(t *testing.T) {
 				status := selfupdate.Status{ID: "host-operation", Action: action, State: state, From: "0.1.22", Started: now}
@@ -160,7 +159,7 @@ func TestUpdateRunKeepsReceiptAfterHostOperation(t *testing.T) {
 	if err := selfupdate.WriteHandoff(h); err != nil {
 		t.Fatal(err)
 	}
-	writeRootStatus(t, selfupdate.Status{ID: "host-operation", Action: "prepare-laya", State: "done", Started: now})
+	writeRootStatus(t, selfupdate.Status{ID: "host-operation", Action: "enable-local-gate", State: "done", Started: now})
 	s := &Server{}
 	if run := s.currentUpdateRun(now); run != nil {
 		t.Fatalf("unverified handoff was treated as active: %+v", run)
@@ -532,9 +531,6 @@ func setupStaleRecoveryServer(t *testing.T) (*Server, *testClient) {
 	buildinfo.Version = "0.1.39"
 
 	s, admin := newInstalledServer(t)
-	s.layaHosting.load = func() (layahost.Deployment, error) {
-		return layahost.Deployment{}, errors.New("not_prepared")
-	}
 	return s, admin
 }
 
@@ -561,39 +557,7 @@ func assertStaleConsumers(t *testing.T, s *Server, admin *testClient, now time.T
 	mustJSON(t, admin, "POST", "/api/v1/admin/system/update", map[string]any{"action": "rollback"}, 202)
 	_ = selfupdate.ClearRequest("")
 
-	// 2. 过期的 prepare-laya：hosting/targets/operation 全部归一为 failed/非 deploying，且不阻塞 postSelfUpdate。
-	layaOp := selfupdate.Status{
-		ID:       "laya-stale-0001",
-		Action:   "prepare-laya",
-		State:    "installing",
-		BootID:   bootID,
-		Started:  started,
-		Progress: &fetch.Progress{Done: 1, Total: 2},
-		Logs:     []string{},
-	}
-	writeRootStatus(t, layaOp)
-	writeHostOperationReceipt(t, layaOp)
-
-	opBody := mustJSON(t, admin, "GET", "/api/v1/admin/center/operations/"+layaOp.ID, nil, 200)
-	if opBody["state"] != "failed" || opBody["finished_at"] == nil || opBody["progress"] != nil || !strings.Contains(opBody["error"].(string), wantErrSubstr) {
-		t.Fatalf("getHostOperation = %+v", opBody)
-	}
-	hosting := mustJSON(t, admin, "GET", "/api/v1/admin/defense/laya/hosting", nil, 200)
-	prep, _ := hosting["preparation"].(map[string]any)
-	if prep == nil || prep["state"] != "failed" || prep["finished_at"] == nil || !strings.Contains(prep["error"].(string), wantErrSubstr) {
-		t.Fatalf("getLayaHosting preparation = %+v", hosting)
-	}
-	targetsResp := mustJSON(t, admin, "GET", "/api/v1/admin/defense/laya/targets", nil, 200)
-	for _, raw := range targetsResp["targets"].([]any) {
-		item := raw.(map[string]any)
-		if item["id"] == "center" && item["status"] == "deploying" {
-			t.Fatalf("stale prepare-laya still shows center target as deploying: %+v", item)
-		}
-	}
-	mustJSON(t, admin, "POST", "/api/v1/admin/system/update", map[string]any{"action": "rollback"}, 202)
-	_ = selfupdate.ClearRequest("")
-
-	// 3. 过期的 enable-local-gate：local-gate 与 operation 端点归一为 failed，且不阻塞 postSelfUpdate。
+	// 2. 过期的 enable-local-gate：local-gate 与 operation 端点归一为 failed，且不阻塞 postSelfUpdate。
 	gateOp := selfupdate.Status{
 		ID:      "local-stale-0001",
 		Action:  "enable-local-gate",

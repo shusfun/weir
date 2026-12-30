@@ -39,24 +39,57 @@ func TestProbePostgresMarksLegacyData(t *testing.T) {
 		t.Skip("set WEIR_INTEGRATION=1 with deploy/test.compose.yml running")
 	}
 	ctx := context.Background()
-	admin, err := sql.Open("pgx", "postgres://weir:local-test-only@127.0.0.1:25432/weir?sslmode=disable")
+	host, port, redisAddr, adminDSN, err := testPGEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	admin, err := sql.Open("pgx", adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cleanup 按后进先出执行：admin 最后关闭，先校验库已删除，再执行 DROP，最先关闭业务连接。
+	t.Cleanup(func() {
+		if err := admin.Close(); err != nil {
+			t.Errorf("close admin db: %v", err)
+		}
+	})
 	suffix := time.Now().UnixNano()
 	legacy, empty := fmt.Sprintf("weir_probe_legacy_%d", suffix), fmt.Sprintf("weir_probe_empty_%d", suffix)
+	created := make([]string, 0, 2)
+	t.Cleanup(func() {
+		for _, name := range created {
+			var count int
+			if err := admin.QueryRow("SELECT count(*) FROM pg_database WHERE datname = $1", name).Scan(&count); err != nil {
+				t.Errorf("verify database %s dropped: %v", name, err)
+				continue
+			}
+			if count != 0 {
+				t.Errorf("database %s still exists after cleanup", name)
+			}
+		}
+	})
 	for _, name := range []string{legacy, empty} {
-		if _, err = admin.Exec("CREATE DATABASE " + name); err != nil {
+		qname := quotePGIdent(name)
+		if _, err = admin.Exec("CREATE DATABASE " + qname); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)") })
+		created = append(created, name)
+		t.Cleanup(func() {
+			if _, err := admin.Exec("DROP DATABASE IF EXISTS " + qname + " WITH (FORCE)"); err != nil {
+				t.Errorf("drop database %s: %v", name, err)
+			}
+		})
 	}
-	p := PostgresConfig{Host: "127.0.0.1", Port: 25432, User: "weir", Password: "local-test-only", Database: legacy}
+	p := PostgresConfig{Host: host, Port: port, User: "weir", Password: "local-test-only", Database: legacy}
 	db, err := sql.Open("pgx", postgresDSN(p))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close legacy fixture db: %v", err)
+		}
+	})
 	for _, q := range []string{
 		"CREATE SCHEMA weir",
 		"CREATE TABLE weir.users (id bigserial PRIMARY KEY, email text, role text, created_at timestamptz)",
@@ -66,9 +99,11 @@ func TestProbePostgresMarksLegacyData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db.Close()
+	if err := db.Close(); err != nil {
+		t.Fatalf("close legacy fixture db: %v", err)
+	}
 
-	cfg := Config{Driver: DriverPostgres, Postgres: p, Redis: RedisConfig{Address: "127.0.0.1:26379", Username: "weir", Password: "local-test-only"}}
+	cfg := Config{Driver: DriverPostgres, Postgres: p, Redis: RedisConfig{Address: redisAddr, Username: "weir", Password: "local-test-only"}}
 	if has, err := HasData(ctx, cfg); err != nil || !has {
 		t.Fatalf("legacy: has=%v err=%v", has, err)
 	}
@@ -76,7 +111,7 @@ func TestProbePostgresMarksLegacyData(t *testing.T) {
 	if has, err := HasData(ctx, cfg); err != nil || has {
 		t.Fatalf("empty: has=%v err=%v", has, err)
 	}
-	version, dbs, err := ProbePostgres(ctx, PostgresConfig{Host: "127.0.0.1", Port: 25432, User: "weir", Password: "local-test-only", Database: "postgres"})
+	version, dbs, err := ProbePostgres(ctx, PostgresConfig{Host: host, Port: port, User: "weir", Password: "local-test-only", Database: "postgres"})
 	if err != nil || version == "" {
 		t.Fatalf("probe: %q %v", version, err)
 	}

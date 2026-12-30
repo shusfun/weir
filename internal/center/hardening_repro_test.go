@@ -3,6 +3,7 @@ package center
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -58,25 +59,17 @@ func TestVPSAdvisorQuotaForecast(t *testing.T) {
 	f := newScenarioFixture(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
-
-	// Ensure deterministic test dates mid-month or relative to billing period end.
+	f.s.hooks.advisorNow = func() time.Time { return now }
 	_, next := networkPeriod(now, 1)
 	remDays := next.Sub(now).Hours() / 24.0
-	if remDays < 1 {
-		remDays = 1
-	}
-
+	critDaily := func(gap uint64) uint64 { return uint64(math.Ceil(float64(gap) / max(remDays, 1e-6))) }
+	warnDaily := func(gap uint64) uint64 { return uint64(math.Round(float64(gap) / max(remDays, 1e-6))) }
 	// gateA (colocated center_only): also critical quota -> center_only must win over quota_protected.
-	seedGateQuotaUsage(t, f.s, f.gateA.ID, now, 1000, 950, 100, 5)
+	seedGateQuotaUsage(t, f.s, f.gateA.ID, now, 10000, 9500, critDaily(1000), 5)
 	// gateB (high_bandwidth 400Mbps): critical quota -> quota_protected must win over high_bandwidth.
-	seedGateQuotaUsage(t, f.s, f.gateB.ID, now, 1000, 900, 50, 5)
-	// gateD (enabled nodes, unmeasured): warn quota (projected >= 80%, < 100%).
-	// Pick daily such that used + daily*remDays ≈ 0.90 * quota.
-	dailyWarn := uint64(float64(300) / remDays)
-	if dailyWarn == 0 {
-		dailyWarn = 1
-	}
-	seedGateQuotaUsage(t, f.s, f.gateD.ID, now, 1000, 600, dailyWarn, 5)
+	seedGateQuotaUsage(t, f.s, f.gateB.ID, now, 10000, 9000, critDaily(1500), 5)
+	// gateD: used=60% (<80% warn threshold); warnDaily projects ~90% (inside [85%, 95%]).
+	seedGateQuotaUsage(t, f.s, f.gateD.ID, now, 10000, 6000, warnDaily(3000), 5)
 
 	// Extra idle gate with critical quota: quota_protected must win over idle_cleanup.
 	gateIdleCrit := f.s.Store.Ent.Gate.Create().
@@ -88,7 +81,7 @@ func TestVPSAdvisorQuotaForecast(t *testing.T) {
 		SetLastSeenAt(now).
 		SetHost(map[string]any{}).
 		SaveX(ctx)
-	seedGateQuotaUsage(t, f.s, gateIdleCrit.ID, now, 1000, 960, 20, 5)
+	seedGateQuotaUsage(t, f.s, gateIdleCrit.ID, now, 10000, 9600, critDaily(1000), 5)
 
 	// Extra gate with quota risk = none (huge quota, tiny daily).
 	gateNone := f.s.Store.Ent.Gate.Create().

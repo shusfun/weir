@@ -10,7 +10,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/exitbinding"
 	"github.com/shusfun/weir/internal/store/ent/gate"
-	"github.com/shusfun/weir/packages/contracts"
 )
 
 func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
@@ -25,7 +24,7 @@ func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
 	if err := s.storeNodeTest(ctx, node.ID, nodeTestResult{Status: "failed", At: time.Now(), Binding: binding, TCP: nodeprobe.Check{Status: "failed"}}); err != nil {
 		t.Fatal(err)
 	}
-	read := func(want string, blocked bool) {
+	read := func(want, wantBlock string) {
 		t.Helper()
 		response := admin.do("GET", "/api/v1/admin/nodes", nil, map[string]string{"traceparent": "00-123456789012345678901234567890ab-1234567890123456-01"})
 		if response.Code != 200 || response.Header().Get("X-Trace-Id") != "123456789012345678901234567890ab" {
@@ -35,8 +34,8 @@ func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
 			Items []struct {
 				ID    int `json:"id"`
 				State struct {
-					Status  string `json:"status"`
-					Blocked *bool  `json:"blocked_by_gate"`
+					Status    string `json:"status"`
+					GateBlock string `json:"gate_block"`
 				} `json:"object_state"`
 			} `json:"items"`
 		}
@@ -47,8 +46,8 @@ func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
 			if item.ID != node.ID {
 				continue
 			}
-			if item.State.Status != want || blocked && (item.State.Blocked == nil || !*item.State.Blocked) || !blocked && item.State.Blocked != nil {
-				t.Fatalf("want %s, blocked=%t; got %+v", want, blocked, item.State)
+			if item.State.Status != want || item.State.GateBlock != wantBlock {
+				t.Fatalf("want %s, gate_block=%q; got %+v", want, wantBlock, item.State)
 			}
 			return
 		}
@@ -59,11 +58,11 @@ func TestAdminNodeStateDistinguishesGateBlockFromProbeFailure(t *testing.T) {
 	if err := s.Store.SetGateObservation(ctx, device.ID, store.GateObservation{SeenAt: offline}); err != nil {
 		t.Fatal(err)
 	}
-	read("stale", true)
+	read("stale", "offline")
 	if err := s.Store.SetGateObservation(ctx, device.ID, store.GateObservation{SeenAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	read("failed", false)
+	read("failed", "")
 }
 
 func TestObjectStateMissingStaleRevokedAndFailed(t *testing.T) {
@@ -268,14 +267,10 @@ func TestExitUsageViewRecognizesAppliedBindingStatus(t *testing.T) {
 	}
 }
 
-func TestDisabledLayaCompatibilityAndCertExpiryNotices(t *testing.T) {
+func TestCertExpiryNoticesAndSecurityCriteria(t *testing.T) {
 	parallelTest(t)
-	s, _, n := readyDeployedNode(t, "ss2022")
+	s, _, _ := readyDeployedNode(t, "ss2022")
 	ctx := t.Context()
-	compat := s.currentLayaCompatibility(ctx, layaSettings{Enabled: false, Mode: "center"})
-	if compat.Code != "laya_disabled" || compat.EnableBackground {
-		t.Fatalf("disabled laya compatibility = %+v", compat)
-	}
 	soon := time.Now().Add(3 * 24 * time.Hour)
 	s.Store.Ent.Certificate.Create().
 		SetName("测试即将到期证书").
@@ -293,19 +288,5 @@ func TestDisabledLayaCompatibilityAndCertExpiryNotices(t *testing.T) {
 	crit := defaultObservationCriteria("security")
 	if _, hasUnknown := crit["unknown"]; hasUnknown || crit["normal"] == "" || crit["suspicious"] == "" {
 		t.Fatalf("security criteria should be crisp binary normal/suspicious, got %+v", crit)
-	}
-	now := time.Now()
-	remote := s.Store.Ent.Gate.GetX(ctx, n.GateID)
-	if err := s.recordWorkerResources(ctx, remote.ID, contracts.WorkerResources{
-		Concurrency: 1,
-		Components: map[string]contracts.ComponentObservation{
-			"laya": {State: "available", Version: "0.18.0", ObservedAt: now},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	summaries := s.gateLayaSummaries(ctx, []*ent.Gate{remote})
-	if summaries[remote.ID]["state"] != "idle" || summaries[remote.ID]["deployed"] != true || summaries[remote.ID]["version"] != "0.18.0" {
-		t.Fatalf("expected idle/deployed gate laya summary, got %+v", summaries[remote.ID])
 	}
 }

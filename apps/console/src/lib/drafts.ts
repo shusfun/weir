@@ -45,7 +45,7 @@ export type DraftOrigin =
   | "console"
   | "security_event"
   | "ops_analysis"
-  | "laya_remediation"
+  | "judge_remediation"
   | "auto_optimize";
 
 export interface Draft {
@@ -56,7 +56,7 @@ export interface Draft {
   created_at: string;
   steps: DraftStep[] | null;
   danger?: boolean;
-  // Laya 置信度（0–1）；自动起草时由中心写入，没有时为空，页面写未知
+  // 模型判断置信度（0–1）；自动起草时由中心写入，没有时为空，页面写未知
   confidence?: number;
   gate_id?: number;
   trace_id?: string;

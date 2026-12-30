@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/internal/store/ent/audit"
 	"github.com/shusfun/weir/internal/store/ent/setting"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func TestAutoOptimizeRevokeStaleRevokingAndAudits(t *testing.T) {
@@ -325,8 +322,8 @@ func TestAutoOptimizeMCPSubmitDraftReplies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
 			ctx := t.Context()
-			layaSrv := opsLaya(t, "suspicious")
-			saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+			judgeSrv := opsJudge(t, "suspicious")
+			saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 			if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 				t.Fatal(err)
 			}
@@ -599,18 +596,8 @@ func TestAutoOptimizeRunExitMatrix(t *testing.T) {
 		{
 			name: "rollback_failed",
 			run: func(t *testing.T, s *Server, admin *testClient, gid int) autoOptimizeOutcome {
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					switch {
-					case strings.Contains(r.URL.Path, "/api/version"):
-						_, _ = w.Write([]byte(`{"version":"` + strings.TrimPrefix(laya.OllayaVersion, "v") + `"}`))
-					case strings.Contains(r.URL.Path, "/api/show"):
-						_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-					default:
-						_, _ = w.Write([]byte(`{"answers":{"category":{"choice":"suspicious","confidence":0.9}}}`))
-					}
-				}))
-				t.Cleanup(srv.Close)
-				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": srv.URL, "model": "observer"})
+				srv := opsJudge(t, "suspicious")
+				saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": srv.URL, "model": "observer"})
 				setAutoOptimizeMode(t, s, autoOptimizeModeAuto, func(c *autoOptimizeSettings) { c.HourlyLimit = 5; c.TargetCooldownMinutes = 5 })
 				stubHostRepairCap(t, func(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
 					return func(context.Context) error { return errors.New("undo exploded") }, nil

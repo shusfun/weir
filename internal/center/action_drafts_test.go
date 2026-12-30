@@ -134,7 +134,7 @@ func TestDraftOriginFiveStatesDirtyValuesAndPolicyEquivalence(t *testing.T) {
 		{DraftOriginConsole, "dsh", false, false},
 		{DraftOriginSecurityEvent, "analysis", true, true},
 		{DraftOriginOpsAnalysis, "observation", true, false},
-		{DraftOriginLayaRemediation, "laya_remediation", true, false},
+		{DraftOriginJudgeRemediation, "judge_remediation", true, false},
 	}
 
 	ev := &SecurityEvent{ID: 301, SourceIP: "198.51.100.31", Status: "analyzing", CreatedAt: time.Now().UTC(), TraceID: randomHex(16)}
@@ -149,7 +149,7 @@ func TestDraftOriginFiveStatesDirtyValuesAndPolicyEquivalence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("draftPolicy(%q) err: %v", tc.origin, err)
 		}
-		if pol.CapScope != tc.wantScope || pol.NeedsLayaRejudge != tc.wantJudge || pol.AllowAutoApply != tc.wantAuto {
+		if pol.CapScope != tc.wantScope || pol.NeedsRejudge != tc.wantJudge || pol.AllowAutoApply != tc.wantAuto {
 			t.Fatalf("draftPolicy(%q) = %+v, want scope=%s judge=%v auto=%v", tc.origin, pol, tc.wantScope, tc.wantJudge, tc.wantAuto)
 		}
 		blockDraft := &Draft{
@@ -225,8 +225,8 @@ func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
 	if err != nil || len(cands) == 0 {
 		t.Fatal(cands, err)
 	}
-	model := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	model := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -270,16 +270,16 @@ func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
 		t.Fatalf("observationToken(gate.kernel) -> (%q, %v), want %q", got, ok, DraftOriginOpsAnalysis)
 	}
 	obsBucketReq := reqWith(m.observationToken, bucketTrace)
-	if got, ok := s.resolveMCPOrigin(obsBucketReq, m); !ok || got != DraftOriginLayaRemediation {
-		t.Fatalf("observationToken(edge.bucket) -> (%q, %v), want %q", got, ok, DraftOriginLayaRemediation)
+	if got, ok := s.resolveMCPOrigin(obsBucketReq, m); !ok || got != DraftOriginJudgeRemediation {
+		t.Fatalf("observationToken(edge.bucket) -> (%q, %v), want %q", got, ok, DraftOriginJudgeRemediation)
 	}
-	// 验证 securityRunGrant(Observation=true, Point="" 但 trace 指向 edge.bucket) 同样准确解析为 laya_remediation
+	// 验证 securityRunGrant(Observation=true, Point="" 但 trace 指向 edge.bucket) 同样准确解析为 judge_remediation
 	grantReq := httptest.NewRequest("POST", "http://127.0.0.1/mcp", nil)
 	grantReq = grantReq.WithContext(context.WithValue(grantReq.Context(), securityRunKey{}, securityRunGrant{
 		RunID: "r1", TraceID: bucketTrace, Until: time.Now().Add(time.Minute), Observation: true,
 	}))
-	if got, ok := s.resolveMCPOrigin(grantReq, m); !ok || got != DraftOriginLayaRemediation {
-		t.Fatalf("grant(Observation=true, trace=bucket) -> (%q, %v), want %q", got, ok, DraftOriginLayaRemediation)
+	if got, ok := s.resolveMCPOrigin(grantReq, m); !ok || got != DraftOriginJudgeRemediation {
+		t.Fatalf("grant(Observation=true, trace=bucket) -> (%q, %v), want %q", got, ok, DraftOriginJudgeRemediation)
 	}
 
 	// 验证 ops_analysis 排除 ai.profile.update 但允许 edge.enable
@@ -289,7 +289,7 @@ func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
 		t.Fatal("ops_analysis must exclude ai.profile.update")
 	}
 
-	// 验证 laya_remediation（带 bucketTrace）：仅放行 edge.pool.*，严禁 edge.enable / ai.profile.update / node.update / defense.block
+	// 验证 judge_remediation（带 bucketTrace）：仅放行 edge.pool.*，严禁 edge.enable / ai.profile.update / node.update / defense.block
 	callBucket := func(name string, args any) (string, bool) {
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
 		r := httptest.NewRequest("POST", "http://127.0.0.1/mcp", strings.NewReader(string(b)))
@@ -311,7 +311,7 @@ func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
 		{"action": "defense.block", "args": map[string]any{"event_id": 1, "minutes": 10}},
 	} {
 		if text, failed := callBucket("submit_draft", map[string]any{"explain": "越权动作", "steps": []any{denied}}); !failed {
-			t.Fatalf("laya_remediation unexpectedly allowed %v: %s", denied["action"], text)
+			t.Fatalf("judge_remediation unexpectedly allowed %v: %s", denied["action"], text)
 		}
 	}
 	revBefore := s.Store.Ent.EdgePool.GetX(ctx, pool.ID).Revision
@@ -320,14 +320,14 @@ func TestMCPOriginResolutionAndScopeEnforcement(t *testing.T) {
 		"edge_pool_id": pool.ID, "addr": "104.16.9.9", "dry_run": false,
 	})
 	if failed || !strings.Contains(text, `"pending_confirmation"`) {
-		t.Fatalf("laya_remediation adopt_candidate draft failed: failed=%v text=%s", failed, text)
+		t.Fatalf("judge_remediation adopt_candidate draft failed: failed=%v text=%s", failed, text)
 	}
-	// 草稿未确认前候选与池版本零变动，草稿 origin 为 laya_remediation
+	// 草稿未确认前候选与池版本零变动，草稿 origin 为 judge_remediation
 	if s.Store.Ent.EdgePool.GetX(ctx, pool.ID).Revision != revBefore {
-		t.Fatal("laya_remediation mutated pool without admin confirmation")
+		t.Fatal("judge_remediation mutated pool without admin confirmation")
 	}
 	d := latestDraft(t, admin)
-	if d["origin"] != string(DraftOriginLayaRemediation) || d["status"] != "passed" {
+	if d["origin"] != string(DraftOriginJudgeRemediation) || d["status"] != "passed" {
 		t.Fatalf("unexpected draft metadata: %v", d)
 	}
 }

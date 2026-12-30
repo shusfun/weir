@@ -66,6 +66,7 @@ type serverHooks struct {
 	advisorPeakCompare         func(context.Context, int, int) (contracts.PeakCompare, error)
 	advisorUserProxyMode       func(context.Context, int) (string, int, error)
 	advisorGateTrafficForecast func(context.Context, int, time.Time) (gateTrafficForecast, error)
+	advisorNow                 func() time.Time
 	crossGateNodeTest          func(context.Context, int, int, JobRun) (nodeTestResult, error)
 	aiRouteFindings            func(context.Context) ([]aiRouteFinding, error)
 	faultHook                  func(site string) error
@@ -368,4 +369,11 @@ func (s *Server) briefPendingDraftsFn() func(context.Context) ([]*Draft, int, er
 		return s.hooks.briefPendingDrafts
 	}
 	return s.pendingDrafts
+}
+
+func (s *Server) advisorNowUTC() time.Time {
+	if s != nil && s.hooks.advisorNow != nil {
+		return s.hooks.advisorNow().UTC()
+	}
+	return time.Now().UTC()
 }

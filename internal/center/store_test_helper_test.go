@@ -2,16 +2,13 @@ package center
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/redis/go-redis/v9"
@@ -23,7 +20,6 @@ var (
 	sqliteTplOnce  sync.Once
 	sqliteTplBytes []byte
 	sqliteTplErr   error
-	testStoreSeq   atomic.Uint64
 	pgAdminMu      sync.Mutex
 	pgAdminPools   = map[string]*sql.DB{}
 )
@@ -34,12 +30,16 @@ func sharedPGAdminPool(dsn string) (*sql.DB, error) {
 	if db, ok := pgAdminPools[dsn]; ok {
 		return db, nil
 	}
+	maxOpen, err := pgAdminPoolMaxOpen()
+	if err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4) // 与打开上限一致：并行建库、删库时不反复新建连接
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(maxOpen) // 与打开上限一致：并行建库、删库时不反复新建连接
 	pgAdminPools[dsn] = db
 	return db, nil
 }
@@ -97,34 +97,31 @@ func testStore(t *testing.T, dir string) map[string]any {
 		}
 		return map[string]any{"driver": "sqlite", "sqlite_path": dbPath}
 	}
-	host := os.Getenv("WEIR_TEST_HOST")
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	port := 25432
-	if raw := os.Getenv("WEIR_TEST_PG_PORT"); raw != "" {
-		var err error
-		if port, err = strconv.Atoi(raw); err != nil {
-			t.Fatal(err)
-		}
-	}
-	redisAddr := os.Getenv("WEIR_TEST_REDIS_ADDR")
-	if redisAddr == "" {
-		redisAddr = host + ":26379"
-	}
-	admin, err := sharedPGAdminPool(fmt.Sprintf("postgres://weir:local-test-only@%s:%d/weir?sslmode=disable", host, port))
+	host, port, redisAddr, adminDSN, err := testPGEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rnd [4]byte
-	if _, err = rand.Read(rnd[:]); err != nil {
+	admin, err := sharedPGAdminPool(adminDSN)
+	if err != nil {
 		t.Fatal(err)
 	}
-	suffix := fmt.Sprintf("%s_%d", hex.EncodeToString(rnd[:]), testStoreSeq.Add(1))
+	tplName, err := cachedPGTemplateName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if err := ensurePGTemplate(buildCtx, admin, adminDSN, host, port, redisAddr, tplName); err != nil {
+		t.Fatal(err)
+	}
+	suffix, err := randomPGTestSuffix()
+	if err != nil {
+		t.Fatal(err)
+	}
 	name := "weir_center_test_" + suffix
 	ns := "t" + suffix
-	if _, err = admin.Exec("CREATE DATABASE " + name); err != nil {
-		t.Fatal(err)
+	if err = clonePGDatabaseFromTemplate(buildCtx, admin, name, tplName); err != nil {
+		t.Fatalf("clone pg db %q from template %q: %v", name, tplName, err)
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: redisAddr, Username: "weir", Password: "local-test-only", PoolSize: 2})
 	nsPattern := "weir:" + ns + ":*"
@@ -140,7 +137,7 @@ func testStore(t *testing.T, dir string) map[string]any {
 	t.Cleanup(func() {
 		flush()
 		rdb.Close()
-		_, _ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
+		_, _ = admin.Exec("DROP DATABASE IF EXISTS " + quotePGIdent(name) + " WITH (FORCE)")
 	})
 	// 限制每个测试实例的业务池与锁池上限（各 4），避免并行测试乘以默认 8+8 耗尽 PG max_connections。
 	// 不显式设置 max_idle 与 idle_seconds，沿用生产默认（max_idle 等于 max_open、idle_seconds=300），

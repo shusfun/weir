@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 type taskStageKey struct{}
@@ -62,25 +61,6 @@ func beginTaskStage(ctx context.Context, stage, origin string) func(error) {
 			outcome, code = "timeout", "deadline_exceeded"
 		}
 		log.add(stage, origin, outcome, code, started, time.Now().UTC())
-	}
-}
-
-func layaTaskObserver(ctx context.Context) laya.Observer {
-	return func(_ context.Context, e laya.Event) {
-		log, _ := ctx.Value(taskStageKey{}).(*taskStageLog)
-		if log == nil {
-			return
-		}
-		origin := "laya.Client.Classify"
-		switch e.Operation {
-		case "laya.runtime.version":
-			origin = "laya.Client.RuntimeVersion"
-		case "laya.model.show":
-			origin = "laya.Client.ShowModel"
-		case "laya.model.pull":
-			origin = "laya.Client.PullModel"
-		}
-		log.add(e.Operation, origin, e.Status, e.Code, e.Started, e.Finished)
 	}
 }
 

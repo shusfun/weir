@@ -59,8 +59,6 @@ func dispatch(args []string) int {
 		return runKernel(args[1:])
 	case "dsh":
 		return runDSH(args[1:])
-	case "laya":
-		return runLaya(args[1:])
 	case "self-update":
 		return runSelfUpdate(args[1:])
 	case "version", "--version":
@@ -90,7 +88,6 @@ func usageForRole(role string) string {
   weir center [参数]       中心：--serve / --setup / --init / --health-check / --version
   weir kernel import <内核> <版本> <架构> <文件>   离线导入内核到中心缓存
   weir dsh agent --dir <目录>   dsh 管理进程（由 systemd 单元 weir-dsh 启动）
-  weir laya helper          Laya 专用受限辅助程序（由 systemd 启动）
   weir self-update [--version X | --rollback | --reinstall | --apply]   以 root 从 GitHub Release 自更新
   weir version             显示版本
 `
@@ -102,7 +99,6 @@ func usageForRole(role string) string {
   weir scout <命令> [参数] Scout：pair / run / agent / version
   weir kernel import <内核> <版本> <架构> <文件>   离线导入内核到中心缓存
   weir dsh agent --dir <目录>   dsh 管理进程（由 systemd 单元 weir-dsh 启动）
-  weir laya helper          Laya 专用受限辅助程序（由 systemd 启动）
   weir self-update [--version X | --rollback | --reinstall | --apply]   以 root 从 GitHub Release 自更新
   weir version             显示版本
 `

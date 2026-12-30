@@ -24,7 +24,6 @@ type Policy = Document["policy"];
 const fields: { key: keyof Policy; label: string; min: number; max: number; hint?: string }[] = [
   { key: "observation_days", label: "观测记录（天）", min: 1, max: 90 },
   { key: "task_days", label: "已结束任务（天）", min: 1, max: 90 },
-  { key: "laya_days", label: "Laya 部署历史（天）", min: 1, max: 90 },
   { key: "detail_days", label: "精细采样保留（天）", min: 1, max: 30, hint: "1–30 天，默认 7 天（含客户端位置分钟数据）" },
   { key: "hourly_days", label: "小时聚合保留（天）", min: 7, max: 90, hint: "7–90 天，默认 30 天（须 ≥ 精细采样）" },
   { key: "daily_days", label: "日聚合保留（天）", min: 30, max: 90, hint: "30–90 天，默认 90 天（须 ≥ 小时聚合）" },

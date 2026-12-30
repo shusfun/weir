@@ -18,8 +18,8 @@ import (
 func TestAutoOptimizeGrantOpsAutoReproMisjudgment(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
-	layaSrv := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +66,8 @@ func TestAutoOptimizeGrantOriginsAndSingleUse(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx := t.Context()
-	layaSrv := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+	judgeSrv := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}

@@ -9,14 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shusfun/weir/internal/store/ent/gate"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -180,8 +178,6 @@ func (s *Server) sshInstall(c *gin.Context) {
 	var req struct {
 		sshTarget
 		Name        string `json:"name"`
-		GateID      int    `json:"gate_id"`
-		PrepareLaya bool   `json:"prepare_laya"`
 		Fingerprint string `json:"fingerprint"`
 	}
 	if !bind(c, &req) {
@@ -218,47 +214,18 @@ func (s *Server) sshInstall(c *gin.Context) {
 	}
 
 	jobID := "gate-ssh:" + randomHex(6)
-	token := ""
-	installToken := ""
-	var existingKey string
-	if req.GateID > 0 {
-		g, e := s.Store.Ent.Gate.Get(c.Request.Context(), req.GateID)
-		if e != nil || g.Status != gate.StatusActive || colocated(g) || !req.PrepareLaya {
-			failure(c, 409, "invalid_laya_target")
-			return
-		}
-		existingKey = g.PublicKey
-		installToken = randomToken(32)
-		if err := s.Store.KV.Set(c.Request.Context(), "install:"+digest(installToken), jobID, 30*time.Minute); err != nil {
-			failInternal(c, 503, "invite_unavailable", err)
-			return
-		}
-	} else {
-		token, err = s.newInvite(c.Request.Context(), name)
-		if err != nil {
-			failInternal(c, 503, "invite_unavailable", err)
-			return
-		}
+	token, err := s.newInvite(c.Request.Context(), name)
+	if err != nil {
+		failInternal(c, 503, "invite_unavailable", err)
+		return
 	}
 	s.audit(c, "gate.ssh_install", name+" @ "+t.Host, "started")
 	env := ""
 	if m := s.installMirrors(c.Request.Context()); m != "" {
 		env = "WEIR_GITHUB_MIRRORS=" + shellQuote(m) + " "
 	}
-	dlToken := token
-	if installToken != "" {
-		dlToken = installToken
-	}
-	var scriptArgs string
-	if req.GateID > 0 {
-		scriptArgs = "--gate-id " + shellQuote(strconv.Itoa(req.GateID)) + " --public-key " + shellQuote(existingKey) + " --install-token " + shellQuote(installToken)
-	} else {
-		scriptArgs = "--token " + shellQuote(token)
-		if req.PrepareLaya {
-			scriptArgs += " --laya"
-		}
-	}
-	script := gateInstallCommand(origin+"/install/gate.sh", dlToken, env+"WEIR_NONINTERACTIVE=1 ", scriptArgs)
+	scriptArgs := "--token " + shellQuote(token)
+	script := gateInstallCommand(origin+"/install/gate.sh", token, env+"WEIR_NONINTERACTIVE=1 ", scriptArgs)
 	host, port, user, password, keyed := t.Host, t.Port, t.User, t.Password, strings.TrimSpace(t.PrivateKey) != ""
 	expected := req.Fingerprint
 	trace := taskTrace(c.Request.Context())
@@ -271,9 +238,6 @@ func (s *Server) sshInstall(c *gin.Context) {
 			if token != "" {
 				line = strings.ReplaceAll(line, token, "••••")
 			}
-			if installToken != "" {
-				line = strings.ReplaceAll(line, installToken, "••••")
-			}
 			if password != "" {
 				line = strings.ReplaceAll(line, password, "••••")
 			}
@@ -282,19 +246,12 @@ func (s *Server) sshInstall(c *gin.Context) {
 		defer func() {
 			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer stop()
-			detail := map[string]any{"trace_id": trace, "job_id": run.e.job.ID, "prepare_laya": req.PrepareLaya}
-			if installToken != "" {
-				if err := s.Store.KV.Del(cleanup, "install:"+digest(installToken)); err != nil {
-					revErr := mask(sanitizeReasonError(err))
-					slog.Warn("revoke ssh install token failed", "job_id", run.e.job.ID, "gate_id", req.GateID, "err", revErr)
-					detail["install_token_revoke_error"] = revErr
-				}
-			}
+			detail := map[string]any{"trace_id": trace, "job_id": run.e.job.ID}
 			status := "ok"
 			if operationErr != nil {
 				status = "failed"
 			}
-			_, _ = s.Store.Ent.Audit.Create().SetActor(actor).SetAction("gate.ssh_install").SetTarget("gate:" + itoa(req.GateID)).SetResult(status).SetDetail(detail).Save(cleanup)
+			_, _ = s.Store.Ent.Audit.Create().SetActor(actor).SetAction("gate.ssh_install").SetTarget(name + " @ " + host).SetResult(status).SetDetail(detail).Save(cleanup)
 		}()
 		run.Step("连接 " + net.JoinHostPort(host, strconv.Itoa(port)))
 		conn, err := s.sshDialFn()(ctx, host, port)
@@ -372,9 +329,6 @@ func (s *Server) sshInstall(c *gin.Context) {
 			return nil, errors.New(mask(err.Error()))
 		}
 		run.Step("安装完成，等待 VPS 连上中心")
-		if req.GateID > 0 {
-			return map[string]any{"gate_id": req.GateID, "laya_prepared": true}, nil
-		}
 		gid, err := s.waitPaired(ctx, token)
 		if err != nil {
 			return nil, err

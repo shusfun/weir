@@ -18,7 +18,7 @@ import (
 var refNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
 
 func (s *Server) automaticDraftAllowed(ctx context.Context, origin DraftOrigin) bool {
-	if origin == DraftOriginLayaRemediation {
+	if origin == DraftOriginJudgeRemediation {
 		d := s.dshSettings(ctx)
 		return d.Enabled && d.AutoAnalyze
 	}

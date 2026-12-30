@@ -42,7 +42,7 @@ function CatalogGrantForm({ data, uid, close }: { data: Catalog; uid: number; cl
       method: "PUT",
       body,
       title: "确认更新节点目录授权？",
-      description: "请核对对该用户订阅与 VPS 凭据的影响后再确认保存。",
+      description: "请核对该用户订阅与 VPS 凭据的影响后再确认保存。",
       confirmText: "确认保存",
       admin: true,
       onPreviewAbort: (error) => setFormError(error instanceof Error ? error.message : String(error)),

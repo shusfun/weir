@@ -85,12 +85,19 @@ func assertImpactHasAll7Targets(t *testing.T, formats []any) map[string]map[stri
 			t.Fatalf("expected check != passed when no kernel binary ran, got %+v", f)
 		}
 		if f["changed"] == false {
-			if f["check"] != "unknown" || f["error"] == "" {
-				t.Fatalf("unchanged target %s should be unknown with reason, got %+v", tgt, f)
-			}
-			errStr := f["error"].(string)
-			if errStr != "未变化，未检查" && !strings.Contains(errStr, "no compatible nodes") {
-				t.Fatalf("unchanged target %s unexpected error %q", tgt, errStr)
+			// 未变化是 skipped；两边都渲染失败（无兼容节点）才是真正的 unknown。
+			errStr, _ := f["error"].(string)
+			switch {
+			case errStr == "未变化":
+				if f["check"] != "skipped" {
+					t.Fatalf("unchanged target %s should be skipped, got %+v", tgt, f)
+				}
+			case strings.Contains(errStr, "no compatible nodes"):
+				if f["check"] != "unknown" {
+					t.Fatalf("unchanged unrenderable target %s should be unknown, got %+v", tgt, f)
+				}
+			default:
+				t.Fatalf("unchanged target %s unexpected result %+v", tgt, f)
 			}
 		}
 	}

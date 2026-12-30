@@ -2,9 +2,7 @@ package center
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
 	"slices"
 	"strconv"
@@ -118,35 +116,6 @@ type reachResult struct {
 }
 
 func reachKey(id int) string { return "reach:node:" + itoa(id) }
-
-func (s *Server) loadReach(ctx context.Context, id int) (reachResult, bool) {
-	raw, ok, err := s.Store.KV.Get(ctx, reachKey(id))
-	if err != nil {
-		slog.ErrorContext(ctx, "loadReach kv read failed", "node_id", id, "err", sanitizeReasonError(err))
-		return reachResult{}, false
-	}
-	if !ok {
-		return reachResult{}, false
-	}
-	var r reachResult
-	if err = json.Unmarshal([]byte(raw), &r); err != nil { // json-err-tolerated: treat corrupt cached reach probe as cache miss
-		slog.ErrorContext(ctx, "loadReach decode failed", "node_id", id, "err", sanitizeReasonError(err))
-		return reachResult{}, false
-	}
-	n, err := s.Store.Ent.Node.Get(ctx, id)
-	if err != nil {
-		return reachResult{}, false
-	}
-	g, err := s.Store.Ent.Gate.Get(ctx, n.GateID)
-	if err != nil {
-		return reachResult{}, false
-	}
-	binding, err := s.probeFingerprint(ctx, n, g)
-	if err != nil || r.Binding == "" || r.Binding != binding {
-		return reachResult{}, false
-	}
-	return r, true
-}
 
 // nodeReadiness 使用与下发相同的凭据与额度规则，避免把未启用入站误判为网络故障。
 func (s *Server) nodeReadiness(ctx context.Context, n *ent.Node, g *ent.Gate) (string, string) {

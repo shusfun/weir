@@ -46,7 +46,7 @@ type DSHSettings struct {
 	Domain      string `json:"domain"`  // dsh 子域名（可带端口），反代把它转发到中心
 	Version     string `json:"version"` // 当前使用的版本
 	Previous    string `json:"previous,omitempty"`
-	AutoAnalyze bool   `json:"auto_analyze"` // Laya 判定可疑的事件自动交给 dsh 后台分析
+	AutoAnalyze bool   `json:"auto_analyze"` // 判断模型判定可疑的事件自动交给 dsh 后台分析
 }
 
 // dshHost 是中心这一侧的 dsh 状态：期望状态、管理进程（开发环境由中心启动）与状态缓存。

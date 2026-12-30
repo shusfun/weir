@@ -242,6 +242,7 @@ type exitProbe struct {
 	resolved json.RawMessage
 
 	OK        bool      `json:"ok"`
+	Corrupt   bool      `json:"corrupt,omitempty"`
 	Mode      string    `json:"mode"` // proxy：按协议完成真实请求
 	LatencyMS int64     `json:"latency_ms,omitempty"`
 	ExitIP    string    `json:"exit_ip,omitempty"`

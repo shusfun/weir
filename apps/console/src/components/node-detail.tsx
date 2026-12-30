@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@weir/ui";
+import { Button, Dialog, DialogContent, DialogDescription, DialogPinned, DialogTitle, StatusLamp } from "@weir/ui";
 import { Sparkles } from "lucide-react";
 import { api } from "../api";
 import { useRowAction } from "../lib/action";
@@ -14,7 +14,7 @@ import { NodeEdit } from "./node-edit";
 // NodeDetail：一个节点的全部细节与操作：能不能用、要放行的端口、出口、启用、实测、AI 调整、删除。
 export function NodeDetail({ node: n, gate: g, nodes, close, changed, layout = "dialog" }: { node: NodeItem; gate?: Gate; nodes: NodeItem[]; close: () => void; changed: () => void; layout?: "dialog" | "page" }) {
   const { run, isBusy } = useRowAction<string>();
-  const [, , why] = nodeStatus(n, g);
+  const [statusLabel, statusTone, why] = nodeStatus(n, g);
   const title = nodeTitle(n);
   useConsoleContext({ object: { type: "node", name: title, id: n.id }, dialog: { title: "节点详情" } });
   const client = useQueryClient();
@@ -55,6 +55,17 @@ export function NodeDetail({ node: n, gate: g, nodes, close, changed, layout = "
     {layout === "page" ? content : <Dialog open onOpenChange={o => !o && close()}><DialogContent size="xl">
       <DialogTitle className="sr-only">{title}</DialogTitle>
       <DialogDescription className="sr-only">{why}</DialogDescription>
+      <DialogPinned divider>
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusLamp size="sm" tone={statusTone} label={statusLabel} />
+          <span className="min-w-0 truncate text-headline font-semibold text-[var(--weir-ink)]" title={title}>
+            {title}
+          </span>
+          <span className="hidden shrink-0 whitespace-nowrap text-meta text-[var(--weir-ink-3)] sm:inline">
+            {statusLabel}
+          </span>
+        </div>
+      </DialogPinned>
       <div className="px-4 pt-3 pb-4">{content}</div>
     </DialogContent></Dialog>}
   </>;

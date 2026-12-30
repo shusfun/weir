@@ -3,8 +3,6 @@ package center
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,24 +16,13 @@ import (
 func TestDSHDispatchTimeoutDistinguishesPreAndPostStage(t *testing.T) {
 	parallelTest(t)
 
-	layaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"observer"}]}`))
-		case "/v1/chat/completions":
-			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"outcome\":\"needed\",\"confidence\":0.9,\"reason\":\"ok\"}"}}]}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(layaSrv.Close)
+	judgeSrv := opsJudge(t, "suspicious")
 
 	setupEnv := func(t *testing.T) (*Server, *testClient) {
 		t.Helper()
 		srv, srvAdmin := newInstalledServer(t)
 		ctx := t.Context()
-		saveVerifiedLayaFixture(t, srv, srvAdmin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		saveVerifiedJudgeFixture(t, srv, srvAdmin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		if err := srv.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 			t.Fatal(err)
 		}

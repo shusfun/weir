@@ -3,12 +3,10 @@ package store
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,37 +30,15 @@ func openSQLiteForTest(t *testing.T) *Store {
 	return s
 }
 
-// openPostgresForTest 只在 WEIR_INTEGRATION=1 时连接 deploy/test.compose.yml 的一次性容器。
-// 每次新建独立数据库并在结束时删除，不触碰容器里本地开发环境使用的 gate 库。
-func openPostgresForTest(t *testing.T) *Store {
-	t.Helper()
-	if os.Getenv("WEIR_INTEGRATION") != "1" {
-		t.Skip("set WEIR_INTEGRATION=1 with deploy/test.compose.yml running")
-	}
-	admin, err := sql.Open("pgx", "postgres://weir:local-test-only@127.0.0.1:25432/weir?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close() })
-	name := fmt.Sprintf("weir_store_test_%d", time.Now().UnixNano())
-	if _, err = admin.Exec("CREATE DATABASE " + name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)") })
-	s, err := Open(context.Background(), Config{
-		Driver:   DriverPostgres,
-		Postgres: PostgresConfig{Host: "127.0.0.1", Port: 25432, User: "weir", Password: "local-test-only", Database: name},
-		Redis:    RedisConfig{Address: "127.0.0.1:26379", Username: "weir", Password: "local-test-only"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
-}
+func openPostgresForTest(t *testing.T) *Store      { t.Helper(); return openPostgresWithMode(t, true) }
+func openPostgresEmptyForTest(t *testing.T) *Store { t.Helper(); return openPostgresWithMode(t, false) }
 
 func backends(t *testing.T) map[string]func(*testing.T) *Store {
 	return map[string]func(*testing.T) *Store{"sqlite": openSQLiteForTest, "postgres": openPostgresForTest}
+}
+
+func backendsEmpty(t *testing.T) map[string]func(*testing.T) *Store {
+	return map[string]func(*testing.T) *Store{"sqlite": openSQLiteForTest, "postgres": openPostgresEmptyForTest}
 }
 
 func TestValidateRejectsIncompleteConfig(t *testing.T) {

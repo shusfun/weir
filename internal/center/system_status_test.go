@@ -8,7 +8,6 @@ import (
 
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func TestSystemStatusMissingAndStaleRemainUnknown(t *testing.T) {
@@ -23,7 +22,7 @@ func TestSystemStatusMissingAndStaleRemainUnknown(t *testing.T) {
 	if err := s.Store.Tasks.SetCapabilities(t.Context(), int(gate.id), caps); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.recordWorkerResources(t.Context(), int(gate.id), contracts.WorkerResources{Concurrency: 1, Components: map[string]contracts.ComponentObservation{"laya": {State: "available", ObservedAt: now.Add(-3 * time.Minute), Model: laya.DefaultModel, Digest: laya.ModelManifestSHA256}}}); err != nil {
+	if err := s.recordWorkerResources(t.Context(), int(gate.id), contracts.WorkerResources{Concurrency: 1}); err != nil {
 		t.Fatal(err)
 	}
 	w := admin.do("GET", "/api/v1/admin/workers/system", nil, nil)
@@ -33,11 +32,12 @@ func TestSystemStatusMissingAndStaleRemainUnknown(t *testing.T) {
 	var snapshot struct {
 		Center struct{ Host *contracts.HostSample }
 		Gates  []systemGateSnapshot
+		Judge  componentHealth
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Center.Host != nil || len(snapshot.Gates) != 1 || snapshot.Gates[0].Laya.State != "unknown" || snapshot.Gates[0].Laya.Code != "component_observation_stale" || snapshot.Gates[0].Kernels["xray"].State != "unknown" {
+	if snapshot.Center.Host != nil || len(snapshot.Gates) != 1 || snapshot.Gates[0].Kernels["xray"].State != "unknown" || snapshot.Judge.State != "disabled" {
 		t.Fatalf("unknown or stale observations became healthy: %s", w.Body.String())
 	}
 	if snapshot.Gates[0].Active == nil || *snapshot.Gates[0].Active != 0 || snapshot.Gates[0].Limit == nil || *snapshot.Gates[0].Limit != 1 {
@@ -48,9 +48,6 @@ func TestSystemStatusMissingAndStaleRemainUnknown(t *testing.T) {
 	}
 	if got := processHealth(contracts.ProcessSample{State: "stopped", ObservedAt: now}, true, "v1", now); got.State != "stopped" {
 		t.Fatal("confirmed stop reported as unknown")
-	}
-	if err := s.recordWorkerResources(t.Context(), int(gate.id), contracts.WorkerResources{Concurrency: 1, Components: map[string]contracts.ComponentObservation{"laya": {State: "available", ObservedAt: now.Add(time.Hour)}}}); err == nil {
-		t.Fatal("future component observation accepted")
 	}
 }
 
@@ -79,7 +76,7 @@ func TestSystemStatusDSHProjectionExcludesTokensAndOldHeartbeat(t *testing.T) {
 	if err != nil || value["health"].(componentHealth).State != "unknown" || value["background_enabled"] != false {
 		t.Fatalf("stale dsh stayed healthy: %+v %v", value, err)
 	}
-	for _, kind := range []string{"laya", "dsh"} {
+	for _, kind := range []string{"judge", "dsh"} {
 		w = admin.do("POST", "/api/v1/admin/workers/diagnostics/preview", map[string]any{"items": []map[string]string{{"kind": kind, "id": "current"}}}, nil)
 		if w.Code != 200 || strings.Contains(w.Body.String(), "PRIVATE_") {
 			t.Fatalf("component diagnostic leaked secrets: %s %d %s", kind, w.Code, w.Body.String())
@@ -87,27 +84,26 @@ func TestSystemStatusDSHProjectionExcludesTokensAndOldHeartbeat(t *testing.T) {
 	}
 }
 
-func TestSystemStatusLayaSnapshotFollowsConfiguration(t *testing.T) {
+func TestSystemStatusJudgeSnapshotFollowsRealCalls(t *testing.T) {
 	parallelTest(t)
 	s, _ := newInstalledServer(t)
-	configured := layaSettings{Enabled: true, Mode: "center", URL: "http://127.0.0.1:11435", Model: laya.DefaultModel}
-	if _, err := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(mustToMap(t, configured)).Save(t.Context()); err != nil {
+	if h := s.judgeHealthSnapshot(t.Context()); h.State != "disabled" {
+		t.Fatalf("unconfigured judge health = %+v, want disabled", h)
+	}
+	configured := judgeSettings{Enabled: true, Protocol: string(judgeProtocolOpenAIChat), BaseURL: "http://127.0.0.1:11435/v1", Model: "cheap-model"}
+	if _, err := s.Store.Ent.Setting.Create().SetKey(judgeSettingKey).SetValue(mustToMap(t, configured)).Save(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, revision, err := s.readLayaSettings(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	if h := s.judgeHealthSnapshot(t.Context()); h.State != "unknown" {
+		t.Fatalf("never-called judge health = %+v, want unknown", h)
 	}
-	now := time.Now().UTC()
-	s.layaHealth.revision = revision
-	s.layaHealth.model = contracts.ComponentObservation{State: "available", ObservedAt: now, Model: laya.DefaultModel, Digest: laya.ModelManifestSHA256}
-	value := s.centerLayaHealth(t.Context(), now)
-	if value["health"].(componentHealth).State != "available" || value["inference"] != "not_checked" {
-		t.Fatalf("model and inference readiness conflated: %+v", value)
+	s.recordJudgeHealth(s.judgeHealthEpoch(), true, "", "cheap-model", 18)
+	if h := s.judgeHealthSnapshot(t.Context()); h.State != "ok" || h.Model != "cheap-model" {
+		t.Fatalf("after ok call = %+v, want ok", h)
 	}
-	s.layaHealth.revision = "another-configuration"
-	if value := s.centerLayaHealth(t.Context(), now); value["health"].(componentHealth).State != "unknown" {
-		t.Fatal("old configuration's health applied to new configuration")
+	s.recordJudgeHealth(s.judgeHealthEpoch(), false, "judge_http_error", "cheap-model", 25)
+	if h := s.judgeHealthSnapshot(t.Context()); h.State != "failed" || h.Code != "judge_http_error" {
+		t.Fatalf("after failed call = %+v, want failed/judge_http_error", h)
 	}
 }
 

@@ -196,7 +196,8 @@ export function NoticesButton() {
           {count > 0 && (
             <span
               className={
-                "absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-fine font-semibold text-[var(--weir-badge-ink)] " +
+                "absolute -top-0.5 -right-0.5 max-[900px]:top-1 max-[900px]:right-1 " +
+                "min-w-4 rounded-full px-1 text-center text-fine font-semibold text-[var(--weir-badge-ink)] " +
                 (warn ? "bg-[var(--weir-badge-bad)]" : "bg-[var(--weir-badge)]")
               }
             >

@@ -12,7 +12,7 @@ const (
 	alertAutoOptimizeCircuitOpen    = "auto_optimize.circuit_open"
 	alertAutoOptimizeRollbackFailed = "auto_optimize.rollback_failed"
 	alertAutoOptimizeRolledBack     = "auto_optimize.rolled_back"
-	autoOptimizeAlertHref           = "/ops/observe?tab=laya#auto-optimize"
+	autoOptimizeAlertHref           = "/ops/observe?tab=judge#auto-optimize"
 )
 
 func autoOptimizeCircuitAlert(now time.Time, circuit autoOptimizeCircuitState) alertCondition {

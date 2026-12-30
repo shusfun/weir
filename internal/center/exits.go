@@ -518,23 +518,10 @@ func (s *Server) listExits(c *gin.Context, admin bool) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	items := []gin.H{}
-	for _, e := range es {
-		v, err := s.exitResourceView(ctx, e)
-		if err != nil {
-			failInternal(c, 503, "query_failed", err)
-			return
-		}
-		if admin {
-			exitAssetAdminFields(v, e)
-			if err = s.exitShaperAdminFields(ctx, v, e); err != nil {
-				failInternal(c, 503, "query_failed", err)
-				return
-			}
-		} else {
-			s.sanitizeMemberExitView(ctx, v, e, c.GetInt("user_id"))
-		}
-		items = append(items, v)
+	items, err := s.buildExitListItems(ctx, es, admin, c.GetInt("user_id"))
+	if err != nil {
+		failInternal(c, 503, "query_failed", err)
+		return
 	}
 	kinds := []exitKindInfo{}
 	for _, k := range exitKinds {
@@ -782,6 +769,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			failInternal(c, 503, "query_failed", qErr)
 			return
 		}
+		v["applications"] = []exitApplyResult{}
 		if admin {
 			exitAssetAdminFields(v, saved)
 			if qErr = s.exitShaperAdminFields(ctx, v, saved); qErr != nil {
@@ -792,7 +780,6 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		} else {
 			s.sanitizeMemberExitView(ctx, v, saved, c.GetInt("user_id"))
 		}
-		v["applications"] = []exitApplyResult{}
 		c.JSON(200, v)
 		return
 	}
@@ -1325,6 +1312,7 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
+	v["applications"] = applications
 	if admin {
 		exitAssetAdminFields(v, e)
 		if err = s.exitShaperAdminFields(ctx, v, e); err != nil {
@@ -1333,9 +1321,8 @@ func (s *Server) saveExitNow(c *gin.Context, admin bool) {
 			return
 		}
 	} else {
-		stripNonAdminExitFields(v)
+		s.sanitizeMemberExitView(ctx, v, e, c.GetInt("user_id"))
 	}
-	v["applications"] = applications
 	c.JSON(200, v)
 }
 

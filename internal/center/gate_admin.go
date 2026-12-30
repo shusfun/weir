@@ -23,7 +23,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/sample"
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func (s *Server) gateAdminRoutes(admin *gin.RouterGroup) {
@@ -101,62 +100,6 @@ func (s *Server) gateParam(c *gin.Context) (*ent.Gate, bool) {
 		return nil, false
 	}
 	return g, true
-}
-
-func (s *Server) gateLayaSummaries(ctx context.Context, gates []*ent.Gate) map[int]gin.H {
-	out := make(map[int]gin.H, len(gates))
-	configured, _, cfgErr := s.readLayaSettings(ctx)
-	now := time.Now()
-	hasColocated := false
-	for _, g := range gates {
-		if colocated(g) {
-			hasColocated = true
-			break
-		}
-	}
-	centerDeployed, centerStopped, centerVersion := false, false, ""
-	if hasColocated {
-		if doc, err := s.layaHostDeployment(); err == nil {
-			centerVersion = doc.Version
-			probeCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
-			st, callErr := s.layaHostCall(probeCtx, doc, "status")
-			cancel()
-			if callErr == nil && st.Status.State == laya.StateRunning {
-				centerDeployed = true
-			} else if callErr == nil {
-				centerStopped = true
-			}
-		}
-	}
-	for _, g := range gates {
-		deployed, active, stopped, version := false, false, false, ""
-		if colocated(g) {
-			deployed, stopped, version = centerDeployed, centerStopped, centerVersion
-			active = cfgErr == nil && configured.Enabled && configured.Mode != "gate"
-		} else if gateOnline(g) {
-			obs, obsErr := s.gateLayaObservation(ctx, g.ID)
-			if obsErr == nil && freshObservation(obs.ObservedAt, now, 2*time.Minute) {
-				version = firstNonEmpty(obs.Version, obs.DeploymentVersion)
-				if obs.State == "available" {
-					deployed = true
-				} else if obs.DeploymentVersion != "" || obs.ImageDigest != "" {
-					stopped = true
-				}
-			}
-			active = cfgErr == nil && configured.Enabled && configured.Mode == "gate" && configured.GateID == g.ID
-		}
-		state := "none"
-		switch {
-		case deployed && active:
-			state = "active"
-		case deployed:
-			state = "idle"
-		case stopped:
-			state = "stopped"
-		}
-		out[g.ID] = gin.H{"state": state, "deployed": deployed, "active": active, "version": version}
-	}
-	return out
 }
 
 func (s *Server) readGateTrafficBatch(ctx context.Context, gates []*ent.Gate) (map[int]gateTrafficSettings, map[int]gateNetworkUsage, error) {
@@ -521,7 +464,6 @@ func (s *Server) listGates(c *gin.Context) {
 		failInternal(c, 503, "query_failed", err)
 		return
 	}
-	layaSummaries := s.gateLayaSummaries(ctx, items)
 	cf, cfErr := s.readCFAccount(ctx)
 	if cfErr != nil {
 		cf.Records = nil
@@ -536,7 +478,6 @@ func (s *Server) listGates(c *gin.Context) {
 		s.fillGateListeningPorts(ctx, view, g)
 		view["cf_dns_hostname"] = cf.Records[g.ID].Hostname
 		view["kernel_events"] = s.kernelEvents(ctx, g.ID)
-		view["laya"] = layaSummaries[g.ID]
 		if trafficErr != nil {
 			view["traffic_state"] = "unknown"
 			view["reset_in_days"] = (*int)(nil)
@@ -562,7 +503,6 @@ func (s *Server) getGate(c *gin.Context) {
 	view := s.gateAdminDetailView(ctx, g)
 	view["cf_dns_hostname"] = s.gateCFDNSHostname(ctx, g.ID)
 	view["kernel_events"] = s.kernelEvents(ctx, g.ID)
-	view["laya"] = s.gateLayaSummaries(ctx, []*ent.Gate{g})[g.ID]
 	now := time.Now()
 	settings, usage, tErr := readGateTraffic(ctx, s.Store.Ent, g.ID)
 	if tErr != nil {

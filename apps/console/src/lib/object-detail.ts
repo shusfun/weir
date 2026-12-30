@@ -1,5 +1,6 @@
 // 对象详情与旧链接重定向纯函数：供组件复用并可直接用 node --test 校验边界与脏值。
-import type { ObjectContextData, ObjectContextRouteChain } from "./objects-core";
+import type { GateBlock, ObjectContextData, ObjectContextRouteChain } from "./objects-core";
+import { GATE_BLOCK_META } from "./gate-block.ts";
 import { byteRateOrNull } from "./format-rate.ts";
 
 export interface UserLiveUsageRow {
@@ -120,11 +121,14 @@ export interface CatalogReachSummary {
 // 诚实区分「控制通道状态」与「实测可达」，绝不根据在线/已启用推断实测可达。
 export function classifyCatalogReach(item: {
   kind: string;
-  state: { status: string; blocked_by_gate?: boolean };
+  state: { status: string; gate_block?: GateBlock };
 }): CatalogReachSummary {
   const st = item.state?.status ?? "unknown";
-  const controlText = item.state?.blocked_by_gate
-    ? "所属入口离线"
+  const gateBlock = item.state?.gate_block;
+  const controlText = gateBlock
+    ? (Object.prototype.hasOwnProperty.call(GATE_BLOCK_META, gateBlock)
+        ? GATE_BLOCK_META[gateBlock].controlLabel
+        : "所属 VPS 状态未知")
     : st === "disabled"
       ? "已停用"
       : st === "offline"

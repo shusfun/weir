@@ -1,4 +1,4 @@
-// Laya 运维闭环的草稿记录：体检、断线、实测、内核异常后系统自动判断与起草的每一次经过。
+// 判断模型运维闭环的草稿记录：体检、断线、实测、内核异常后系统自动判断与起草的每一次经过。
 // 草稿本身仍在铃铛和确认窗里处理；这里只看来龙去脉，不提供绕过确认的执行入口。
 import {
   Badge,
@@ -114,7 +114,7 @@ export function formatOpsOrigin(origin: string): string {
 
 type Tone = "neutral" | "ok" | "warn" | "bad" | "info";
 const states: Record<string, [string, Tone]> = {
-  judging: ["Laya 判断中", "info"],
+  judging: ["模型判断中", "info"],
   drafting: ["dsh 起草中", "info"],
   not_needed: ["不需要处理", "neutral"],
   no_draft: ["没有起草", "neutral"],
@@ -135,8 +135,8 @@ export function OpsRecords({ defaultOpen = false }: { defaultOpen?: boolean } = 
   return (
     <Collapsible title="运维草稿记录" defaultOpen={defaultOpen} data-tour="ops-records">
       <p className="text-meta text-[var(--weir-ink-3)]">
-        断线、内核异常、实测失败或体检发现 DNS 污染时，系统先让 Laya
-        判断，需要处理才让 dsh 起草宿主修复。草稿要你确认；执行前 Laya
+        断线、内核异常、实测失败或体检发现 DNS 污染时，系统先让判断模型
+        初筛，需要处理才让 dsh 起草宿主修复。草稿要你确认；执行前再次
         复判，执行后复测，变差自动回退。同一台 VPS 同一原因 30
         分钟内只处理一次，记录保留 7 天。
       </p>
@@ -201,7 +201,7 @@ export function OpsRecords({ defaultOpen = false }: { defaultOpen?: boolean } = 
                         {typeof r.confidence === "number" &&
                         Number.isFinite(r.confidence) ? (
                           <small className="block text-meta">
-                            Laya 置信度 {Math.round(r.confidence * 100)}%
+                            模型置信度 {Math.round(r.confidence * 100)}%
                           </small>
                         ) : null}
                         {r.status === "pending" && (

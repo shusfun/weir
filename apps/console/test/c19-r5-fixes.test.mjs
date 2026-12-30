@@ -59,7 +59,7 @@ function makeClient() {
     },
   });
   client.setQueryData(["me"], { id: 1, email: "admin@example.com", role: "admin" });
-  client.setQueryData(["laya"], { enabled: false });
+  client.setQueryData(["judge"], { enabled: false });
   client.setQueryData(["ai-drafts"], { drafts: [], unreadableCount: 0 });
   client.setQueryData(["kernels"], {});
   client.setQueryData(["cloudflare-settings"], { enabled: false, token_set: false, managed_records: {} });
@@ -189,11 +189,11 @@ test("C19-6: GateDetail 在 listening_ports_unavailable 为真时显示「端口
   }
 });
 
-test("C19-7: laya_not_actionable 翻译为中文原因文案", () => {
-  const translated = translateErrorCode("laya_not_actionable");
-  assert.notEqual(translated, "laya_not_actionable");
+test("C19-7: judge_not_actionable 翻译为中文原因文案", () => {
+  const translated = translateErrorCode("judge_not_actionable");
+  assert.notEqual(translated, "judge_not_actionable");
   assert.match(translated, /[\u4e00-\u9fa5]/);
-  assert.doesNotMatch(translated, /laya_not_actionable/);
+  assert.doesNotMatch(translated, /judge_not_actionable/);
 });
 
 test("C19-8: useDrafts 不以显式 undefined 覆盖 QueryClient 默认 retry / enabled", () => {

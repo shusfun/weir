@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	gatehost "github.com/shusfun/weir/internal/gate"
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/budget"
 	"github.com/shusfun/weir/internal/store/ent/certificate"
@@ -67,7 +66,6 @@ type gateDeletePlan struct {
 	Links        []int              `json:"links"`
 	Credentials  []int              `json:"credentials"`
 	Certificates []gateDeleteObject `json:"certificates"`
-	Laya         bool               `json:"laya"`
 
 	// EverSeen and confirmation are based on durable or fresh heartbeat evidence.
 	EverSeen                                                                 bool               `json:"ever_seen"`
@@ -75,7 +73,6 @@ type gateDeletePlan struct {
 	Online                                                                   bool               `json:"online"`
 	Colocated                                                                bool               `json:"colocated"`
 	WillRevoke                                                               bool               `json:"will_revoke"`
-	WillStopLaya                                                             bool               `json:"will_stop_laya"`
 	SubSources                                                               []gateDeleteObject `json:"sub_sources"`
 	EdgeFeeds                                                                []gateDeleteObject `json:"edge_feeds"`
 	DefaultFetchGate                                                         bool               `json:"default_fetch_gate"`
@@ -92,7 +89,6 @@ type gateDeletePlan struct {
 	subscriptionSettings                                                     *ent.Setting
 	publicLayersSettings                                                     *ent.Setting
 	certificates                                                             []*ent.Certificate
-	laya                                                                     *ent.Setting
 	Revision                                                                 string `json:"-"`
 	nodeIDs, chainIDs, exitIDs, blockedExitIDs, pinnedExitIDs, affectedGates []int
 	edgePoolIDs, edgeFeedIDs                                                 []int
@@ -296,32 +292,6 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int, observed *ti
 		p.Certificates = append(p.Certificates, gateDeleteObject{cert.ID, cert.Name})
 		p.certificates = append(p.certificates, cert)
 	}
-	laya, err := db.Setting.Query().Where(setting.KeyEQ("laya")).Only(ctx)
-	if err != nil && !ent.IsNotFound(err) {
-		return nil, err
-	}
-	if laya != nil {
-		var config layaSettings
-		b, err := json.Marshal(laya.Value)
-		if err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &config); err != nil {
-			return nil, err
-		}
-		if config.Mode == "gate" && config.GateID == gid {
-			p.Laya = true
-			p.laya = laya
-			p.WillStopLaya = p.Colocated && config.Enabled
-		} else if p.Colocated && config.Mode == "center" && config.Enabled {
-			p.Laya = true
-			p.laya = laya
-			p.WillStopLaya = true
-		}
-	}
-	if p.WillStopLaya {
-		p.Notes = append(p.Notes, "Laya 将停止并解除绑定。")
-	}
 	slices.Sort(p.Users)
 	slices.Sort(p.Links)
 	slices.Sort(p.affectedGates)
@@ -337,7 +307,7 @@ func gateDeletionPlan(ctx context.Context, db *ent.Client, gid int, observed *ti
 	// Heartbeats and lease activity can change while the confirmation dialog is open.
 	stable := *p
 	stable.Online, stable.PendingTasks, stable.Notes = false, 0, nil
-	p.Revision = version([]any{stable, g.Status, g.PublicKey, g.ConfigRevision, nodes, exits, pinnedExits, chains, selections, certs, p.laya, p.subscriptionSettings, p.publicLayersSettings})
+	p.Revision = version([]any{stable, g.Status, g.PublicKey, g.ConfigRevision, nodes, exits, pinnedExits, chains, selections, certs, p.subscriptionSettings, p.publicLayersSettings})
 	return p, nil
 }
 
@@ -498,37 +468,35 @@ func (s *Server) deleteGate(c *gin.Context) {
 	var plan *gateDeletePlan
 	err = s.Store.Lock.Do(ctx, "cred-sync", func(ctx context.Context) error {
 		return s.Store.Lock.Do(ctx, "gate-network:"+itoa(gid), func(ctx context.Context) error {
-			return s.Store.Lock.Do(ctx, "laya-settings", func(ctx context.Context) error {
-				return s.Store.Lock.Do(ctx, "gate-capabilities:"+itoa(gid), func(ctx context.Context) error {
-					return s.Store.Lock.Do(ctx, "worker-dispatch", func(ctx context.Context) error {
-						observed, err := s.cachedGateSeenAt(ctx, gid)
-						if err != nil {
-							return err
-						}
-						tx, err := s.Store.Ent.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
-						if err != nil {
-							return err
-						}
-						defer tx.Rollback()
-						plan, err = gateDeletionPlan(ctx, tx.Client(), gid, observed)
-						if err != nil {
-							return err
-						}
-						plan.place = place
-						if plan.RequireConfirmName && (req.ConfirmName == nil || *req.ConfirmName != plan.Gate.Name) {
-							return errGateDeleteName
-						}
-						if (plan.RequireConfirmName || req.PreviewToken != "") && plan.Revision != claim.Revision {
-							return errGateDeleteStale
-						}
-						stage := operationStage(ctx, "gate.delete.references", "gate_id", gid)
-						err = s.applyGateDeletion(ctx, tx, plan, c)
-						stage(err)
-						if err != nil {
-							return err
-						}
-						return tx.Commit()
-					})
+			return s.Store.Lock.Do(ctx, "gate-capabilities:"+itoa(gid), func(ctx context.Context) error {
+				return s.Store.Lock.Do(ctx, "worker-dispatch", func(ctx context.Context) error {
+					observed, err := s.cachedGateSeenAt(ctx, gid)
+					if err != nil {
+						return err
+					}
+					tx, err := s.Store.Ent.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+					if err != nil {
+						return err
+					}
+					defer tx.Rollback()
+					plan, err = gateDeletionPlan(ctx, tx.Client(), gid, observed)
+					if err != nil {
+						return err
+					}
+					plan.place = place
+					if plan.RequireConfirmName && (req.ConfirmName == nil || *req.ConfirmName != plan.Gate.Name) {
+						return errGateDeleteName
+					}
+					if (plan.RequireConfirmName || req.PreviewToken != "") && plan.Revision != claim.Revision {
+						return errGateDeleteStale
+					}
+					stage := operationStage(ctx, "gate.delete.references", "gate_id", gid)
+					err = s.applyGateDeletion(ctx, tx, plan, c)
+					stage(err)
+					if err != nil {
+						return err
+					}
+					return tx.Commit()
 				})
 			})
 		})
@@ -577,14 +545,6 @@ func (s *Server) deleteGate(c *gin.Context) {
 	s.notifyConsole("exits", "")
 	s.notifyConsole("notices", "")
 	s.notifyConsole("sync", "")
-	if plan.WillStopLaya {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		mode, _ := plan.laya.Value["mode"].(string)
-		if err := s.stopDeletedGateLaya(stopCtx, mode); err != nil {
-			warnings = append(warnings, "Laya 已解绑，停止未确认")
-		}
-		cancel()
-	}
 	c.JSON(200, gin.H{"deleted": true, "impact": plan, "tombstone_id": plan.Gate.ID, "waiting_confirm": plan.EverSeen,
 		"warnings": warnings, "verify_stop_command": plan.VerifyStopCommand, "verify_log_command": plan.VerifyLogCommand, "uninstall_command": plan.UninstallCommand})
 }
@@ -593,7 +553,6 @@ func (s *Server) forgetGateState(ctx context.Context, gid int) error {
 	sid := itoa(gid)
 	s.restartWindows().forget(gid)
 	exact := []string{
-		"laya-gate-job:" + sid,
 		gateApplyFailAuditKey(gid),
 		"gate-kernel-events:" + sid,
 		"gate-kernel-events:" + sid + ".corrupt",
@@ -669,20 +628,6 @@ func (s *Server) deleteKVBySuffix(ctx context.Context, prefix, suffix string) er
 		}
 		cursor = next
 	}
-}
-
-func (s *Server) stopDeletedGateLaya(ctx context.Context, mode string) (err error) {
-	finish := operationStage(ctx, "gate.delete.laya.stop", "mode", mode)
-	defer func() { finish(err) }()
-	if mode == "gate" {
-		return gatehost.StopInstalledLaya(ctx)
-	}
-	doc, err := s.layaHostDeployment()
-	if err != nil {
-		return err
-	}
-	_, err = s.layaHostCall(ctx, doc, "stop")
-	return err
 }
 
 func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDeletePlan, c *gin.Context) error {
@@ -784,13 +729,6 @@ func (s *Server) applyGateDeletion(ctx context.Context, tx *ent.Tx, p *gateDelet
 			update.SetStatus(certificate.StatusFailed).SetLastError("VPS 已删除，原设备证书管理不可用；现有证书材料保留")
 		}
 		if err := update.Exec(ctx); err != nil {
-			return err
-		}
-	}
-	if p.laya != nil {
-		value := p.laya.Value
-		value["enabled"], value["gate_id"] = false, 0
-		if err := tx.Setting.UpdateOneID(p.laya.ID).SetValue(value).AddRevision(1).Exec(ctx); err != nil {
 			return err
 		}
 	}

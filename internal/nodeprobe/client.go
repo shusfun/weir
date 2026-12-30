@@ -72,6 +72,29 @@ func (t *tail) String() string {
 	return terminalEscape.ReplaceAllString(string(t.b), "")
 }
 
+// clientFailure 组合测试客户端失败原因：始终保留真实错误，有内核输出时附在后面，绝不输出空冒号。
+func clientFailure(what string, err error, output string) error {
+	output = strings.TrimSpace(output)
+	switch {
+	case err != nil && output != "":
+		return fmt.Errorf("%s：%w；%s", what, err, output)
+	case err != nil:
+		return fmt.Errorf("%s：%w", what, err)
+	case output != "":
+		return fmt.Errorf("%s：%s", what, output)
+	default:
+		return fmt.Errorf("%s：内核没有输出任何信息", what)
+	}
+}
+
+// selfCheckErr 把自检超时与真实退出错误区分开：超时时 exec 只会报 killed，原因要写成超时。
+func selfCheckErr(err error, checkCtx context.Context, limit time.Duration) error {
+	if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("自检超过 %s 未完成（%w）", limit, err)
+	}
+	return err
+}
+
 func args(template []string, path string, dataDir ...bool) []string {
 	out := append([]string(nil), template...)
 	for i := range out {
@@ -218,9 +241,12 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	check := exec.CommandContext(checkCtx, o.Binary, args(o.Check, path, !xray)...)
 	check.Stdout, check.Stderr, check.Dir = log, log, dir
 	err = check.Run()
+	if err != nil {
+		err = selfCheckErr(err, checkCtx, 10*time.Second)
+	}
 	stopCheck()
 	if err != nil {
-		return r, fmt.Errorf("测试客户端自检失败：%s", log.String())
+		return r, clientFailure("测试客户端自检失败", err, log.String())
 	}
 	log = &tail{}
 	cmd := exec.CommandContext(ctx, o.Binary, args(o.Run, path, !xray)...)
@@ -247,16 +273,16 @@ wait:
 		case <-ctx.Done():
 			return r, ctx.Err()
 		case <-ready.C:
-			return r, fmt.Errorf("测试客户端没有就绪：%s", log.String())
+			return r, clientFailure("测试客户端没有就绪", errors.New("5 秒内没有监听本地端口"), log.String())
 		case err := <-done:
 			done <- err
-			return r, fmt.Errorf("测试客户端退出：%v；%s", err, log.String())
+			return r, clientFailure("测试客户端退出", err, log.String())
 		case <-tick.C:
 			continue wait
 		}
 	}
 	step("正在经节点完成 TCP 认证并校验下载")
-	r.TCP = download(ctx, addr, o)
+	r.TCP = download(ctx, addr, o, log.String)
 	if r.TCP.Status == "failed" {
 		detail := strings.ToLower(log.String())
 		switch {
@@ -291,7 +317,8 @@ wait:
 	return r, nil
 }
 
-func download(ctx context.Context, addr string, o Options) Check {
+// download 带上测试内核日志，使经本机代理的远端拨号失败能按拨号阶段归因。
+func download(ctx context.Context, addr string, o Options, kernelLog func() string) Check {
 	proxy, _ := url.Parse("socks5://" + addr)
 	timeouts := normalizeTimeouts(0, 0, 0)
 	transport := newStagedTransport(proxy, timeouts)
@@ -307,7 +334,7 @@ func download(ctx context.Context, addr string, o Options) Check {
 		if o.Step != nil {
 			o.Step("测试客户端连接提前断开，正在重试")
 		}
-	}, nil)
+	}, kernelLog)
 	if err != nil {
 		return Check{Status: "failed", Why: "经节点访问测试端点失败：" + err.Error()}
 	}

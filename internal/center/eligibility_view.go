@@ -14,19 +14,19 @@ func eligibilityView(r gateEligibilityResult, admin, active bool) (reasons, warn
 		}
 		return reasons, warnings
 	}
-	// 第 1 档硬剔除原因，顺序与 evaluateGateEligibility 一致：离线、未启用、超额按量计费已达额度。
-	if !r.Facts.Online {
-		reasons = append(reasons, "离线")
-	}
+	// 第 1 档硬剔除原因，顺序与 evaluateGateEligibility 一致：仅手动未启用。
 	if !active {
 		reasons = append(reasons, "未启用")
 	}
-	if r.Facts.QuotaExhausted {
-		reasons = append(reasons, "本周期流量已用完")
-	}
 
 	// 第 2 档提醒原因，顺序与 evaluateGateEligibility / applyAIExitLatency 一致：
-	// 中心同机、配额、限速、CPU steal、AI 入口延迟。
+	// 离线、超额按量已达额度、中心同机、配额、限速、CPU steal、AI 入口延迟。
+	if !r.Facts.Online {
+		warnings = append(warnings, "离线")
+	}
+	if r.Facts.QuotaExhausted {
+		warnings = append(warnings, "本周期流量已用完")
+	}
 	if r.Facts.Colocated {
 		warnings = append(warnings, "与中心同机")
 	}

@@ -1,7 +1,7 @@
 // 通用确认窗：dsh（窗口里的对话或后台分析）提交、系统试运行通过的草稿，在任何页面都由 Weir 自己弹出。
 // 内容从 Weir 接口读取，不接收 dsh 页面发来的任何消息；按参数说明生成字段：中文名与单位、引用显示名称、改前 / 改后。
-// R1-26：交互起草（origin 为 admin_chat / console）立即弹出确认且不展示 Laya 判断/复判区块；
-// 后台事件/分析起草（security_event / ops_analysis / laya_remediation）先挂到通知/横幅不打断表单输入。
+// R1-26：交互起草（origin 为 admin_chat / console）立即弹出确认且不展示模型判断/复判区块；
+// 后台事件/分析起草（security_event / ops_analysis / judge_remediation）先挂到通知/横幅不打断表单输入。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLiveRefetch, useQuery } from "../lib/query";
@@ -85,8 +85,8 @@ export function draftOriginLabel(d?: DraftOrigin | Pick<Draft, "origin"> | null)
       return "安全事件";
     case "ops_analysis":
       return "后台分析";
-    case "laya_remediation":
-      return "Laya 自愈";
+    case "judge_remediation":
+      return "判断模型自愈";
     case "auto_optimize":
       return "自动优化";
   }
@@ -639,7 +639,7 @@ function DraftDecision({
   }
   const steps = d.steps ?? [];
   const origin = resolveDraftOrigin(d);
-  const showLayaStages = !isInteractiveDraftOrigin(origin);
+  const showJudgeStages = !isInteractiveDraftOrigin(origin);
   const isDanger = Boolean(d.danger) || steps.some((st) => st.risk === "danger");
   const impactCards = resolveDraftImpactCards(d.impact);
   const canOpenChat = canViewDraftConversation(d);
@@ -673,15 +673,15 @@ function DraftDecision({
         {/* 弹窗正文自己会滚动，这里不另设内层滚动区 */}
         <div className="stack">
           <DraftsUnreadableNotice count={unreadableCount} />
-          {showLayaStages ? (
+          {showJudgeStages ? (
             <>
               <FlowBoard
                 label="草稿确认步骤"
                 steps={[
-                  { label: "Laya 判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
+                  { label: "模型判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
                   { label: "dsh 起草", value: "已起草", status: "complete" },
                   { label: "你确认", value: "待确认", status: "current" },
-                  { label: "Laya 复判", value: "尚未复判", caption: "确认后才会复判", status: "upcoming" },
+                  { label: "执行前复判", value: "尚未复判", caption: "确认后才会复判", status: "upcoming" },
                   { label: "执行与复测", value: "尚未执行", status: "upcoming" },
                 ]}
               />

@@ -155,9 +155,16 @@ func (s *Server) runCredSync(ctx context.Context) {
 		q.lastTrace = round
 		q.mu.Unlock()
 		rctx := withTrace(ctx, round)
-		finish := operationStage(rctx, "cred.sync", "seq", seq, "merged", len(traces), "links", traces)
-		s.state.RLock()
 		var err error
+		finish := operationStage(rctx, "cred.sync", "seq", seq, "merged", len(traces), "links", traces,
+			"reason", stageValue(func() slog.Value {
+				if err == nil {
+					return slog.GroupValue()
+				}
+				return slog.StringValue(sanitizeReasonError(err))
+			}),
+		)
+		s.state.RLock()
 		if s.Store != nil {
 			err = s.SyncAll(rctx)
 		} else {
@@ -171,7 +178,6 @@ func (s *Server) runCredSync(ctx context.Context) {
 		}
 		s.notifyConsole("sync", "")
 		if err != nil {
-			slog.Warn("cred sync", "seq", seq, "trace", round, "err", redact(err.Error()))
 			retry = time.After(credSyncRetry)
 		}
 	}

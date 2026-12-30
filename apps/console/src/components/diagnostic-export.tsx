@@ -7,7 +7,7 @@ import { JobLine } from "./job";
 import type { Job } from "../lib/jobs";
 import { queryClient } from "../lib/query";
 
-export type DiagnosticSelection = { kind: "dsh" | "laya" | "laya-operation" | "task" | "gate" | "event" | "source" | "subscription-run" | "audit" | "profile" | "account-policy" | "protection-policy" | "protection-action" | "worker-policy" | "center" | "analysis" | "observation"; id: string };
+export type DiagnosticSelection = { kind: "dsh" | "judge" | "task" | "gate" | "event" | "source" | "subscription-run" | "audit" | "profile" | "account-policy" | "protection-policy" | "protection-action" | "worker-policy" | "center" | "analysis" | "observation"; id: string };
 type Entry = { selection: DiagnosticSelection; title: string; expected: string; actual: string; limitations: string[] };
 type Preview = { id: string; expires_at: string; bundle: { entries: Entry[]; [key: string]: unknown } };
 export const selectionKey = (item: DiagnosticSelection) => `${item.kind}:${item.id}`;

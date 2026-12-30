@@ -104,7 +104,6 @@ require (
 	github.com/fxamacker/cbor/v2 v2.9.0
 	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261109085535-d003e9ea1cbc
 	github.com/shusfun/weir/packages/dsh v0.0.0
-	github.com/shusfun/weir/packages/laya v0.0.0
 )
 
 require (
@@ -118,5 +117,3 @@ require (
 )
 
 replace github.com/shusfun/weir/packages/dsh => ./packages/dsh
-
-replace github.com/shusfun/weir/packages/laya => ./packages/laya

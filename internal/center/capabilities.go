@@ -516,7 +516,7 @@ var readCaps = []Capability{
 			return map[string]any{"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "enabled": u.Enabled, "quota_bytes": u.Quota, "unlimited": u.Unlimited, "used_bytes": u.Used, "expires_at": u.ExpiresAt,
 				"monthly_reset": u.MonthlyReset, "all_nodes": u.AllNodes, "node_ids": u.NodeIds, "allow_chain": u.AllowChain, "links": ls}, nil
 		}},
-	{Name: "list_security_events", Title: "安全事件", Purpose: "列出最近的安全事件（来源地址已替换为代号）与 Laya 的判断。", Kind: "read", Sources: []string{"dsh", "analysis"},
+	{Name: "list_security_events", Title: "安全事件", Purpose: "列出最近的安全事件（来源地址已替换为代号）与判断模型的结论。", Kind: "read", Sources: []string{"dsh", "analysis"},
 		read: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
 			events, err := s.recentEvents(ctx, 20)
 			out := []map[string]any{}
@@ -580,8 +580,8 @@ func capInScope(c Capability, scope string) bool {
 	switch scope {
 	case "auto_optimize":
 		return containsStr(autoOptimizeAutoApply, c.Name) || containsStr(autoOptimizeDraftOnly, c.Name) || containsStr(autoOptimizeReads, c.Name)
-	case "laya_remediation":
-		return c.Name == "get_observation_evidence" || containsStr(c.Sources, "laya_remediation")
+	case "judge_remediation":
+		return c.Name == "get_observation_evidence" || containsStr(c.Sources, "judge_remediation")
 	case "observation":
 		// 显式声明 Sources 含 "observation" 的能力（如 ADR 0054 的账号策略审批草稿）照常放行；
 		// 通配 draft 放行严格拦截高危/不可撤回删除及排除项，防止自动巡检越权起草。

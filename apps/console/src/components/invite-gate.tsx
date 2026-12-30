@@ -6,8 +6,8 @@ import { discardChangesConfirm, hasUnsavedChanges, useUnsavedChanges } from "../
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "../lib/query";
 import {
-  Button, CodeBlock, Collapsible, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotPulse, Field, FilePicker, Form, InlineMorph, Input, Notice, PasswordInput, Segmented, Step, Steps,
-  SwitchField, SwitchGroup, Textarea, useConfirm,
+  Button, CodeBlock, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DotPulse, Field, FilePicker, Form, InlineMorph, Input, Notice, PasswordInput, Segmented, Step, Steps,
+  Textarea, useConfirm,
 } from "@weir/ui";
 import { ShieldCheck } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -61,7 +61,7 @@ export function InviteGate({ open, close, done }: { open: boolean; close: () => 
             hint={
               role === "scout"
                 ? "Scout 探针仅执行无入站只读探测（边缘候选发现与主动测速），不承载代理节点或内核，上线后无需选配置或建节点。"
-                : "普通 VPS 可承载代理节点、隐藏中转、落地转发与 Laya 托管，上线后可继续配置节点。"
+                : "普通 VPS 可承载代理节点、隐藏中转与落地转发，上线后可继续配置节点。"
             }
           >
             <Segmented
@@ -108,7 +108,7 @@ export function InviteGate({ open, close, done }: { open: boolean; close: () => 
             </Field>
           ) : (
             <Notice tone="info">
-              Scout 探针使用一次性安装命令配对（自动附带 <code>--role scout</code>），不支持 SSH 自动部署与 Laya 托管；上线后仅作无入站只读探测，无需选配置或新建节点。
+              Scout 探针使用一次性安装命令配对（自动附带 <code>--role scout</code>），不支持 SSH 自动部署；上线后仅作无入站只读探测，无需选配置或新建节点。
             </Notice>
           )}
         </div>
@@ -139,7 +139,6 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
   const { masked } = usePrivacy();
   const [host, setHost] = useState(initialHost);
   const [initialName] = useState(name);
-  const [prepareLaya, setPrepareLaya] = useState(gateId > 0);
   const [port, setPort] = useState("22");
   const [user, setUser] = useState("root");
   const [auth, setAuth] = useState<"password" | "key">("password");
@@ -158,7 +157,7 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
     onSuccess: setProbe,
     wait: () => ({ label: `正在从中心连接 ${host.trim()}:${Number(port) || 22} 并读取主机指纹`, max: 15 }),
   });
-  const install = useFormAction(() => api("/admin/gates/ssh/install", "POST", { ...target(), name: name.trim(), fingerprint: probe?.fingerprint, gate_id: gateId, prepare_laya: prepareLaya }) as Promise<{ job: Job }>, {
+  const install = useFormAction(() => api("/admin/gates/ssh/install", "POST", { ...target(), name: name.trim(), fingerprint: probe?.fingerprint, gate_id: gateId }) as Promise<{ job: Job }>, {
     fields: { invalid_ssh_key: "key", ssh_key_passphrase_required: "passphrase", ssh_auth_required: auth === "password" ? "password" : "key", invalid_name: "name" },
     onSuccess: (r) => setJob(r.job),
   });
@@ -170,7 +169,7 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
       field("password", "登录密码", password, true), field("private_key", "私钥", key, true),
     ],
   });
-  useUnsavedChanges(!job && Boolean(name !== initialName || host !== initialHost || port !== "22" || user !== "root" || prepareLaya !== (gateId > 0) || password || key || passphrase));
+  useUnsavedChanges(!job && Boolean(name !== initialName || host !== initialHost || port !== "22" || user !== "root" || password || key || passphrase));
   const restart = () => { setJob(null); setResult(null); setProbe(null); install.reset(); check.reset(); };
   const step = result?.status === "done" ? 4 : job ? 3 : probe ? 2 : 1;
   const steps = (
@@ -223,16 +222,9 @@ export function SSHInstall({ name, setName, close, done, gateId = 0, initialHost
     <Form id={formId} busy={check.busy} errors={check.errors} onSubmit={() => void check.submit()}>
       {steps}
       {gateId ? (
-        <Notice>只准备「{name}」的 Laya 部署权限；先核对设备身份，不重新配对。</Notice>
+        <Notice>将重新核对「{name}」的主机指纹，不重新配对。</Notice>
       ) : (
-        <>
-          <NameField name={name} setName={setName} />
-          <Collapsible title="高级选项">
-            <SwitchGroup>
-              <SwitchField placement="end" label="同时准备 Laya 部署环境" description="上线后可直接作推理节点，不要求先建代理节点" checked={prepareLaya} onCheckedChange={setPrepareLaya} />
-            </SwitchGroup>
-          </Collapsible>
-        </>
+        <NameField name={name} setName={setName} />
       )}
       <div className="grid min-w-0 gap-x-[var(--weir-space-3)] gap-y-[var(--weir-gap-9)] sm:grid-cols-[minmax(0,1fr)_101px_141px]">
         <Field label="VPS 地址" name="host" required hint="公网 IP 或域名">

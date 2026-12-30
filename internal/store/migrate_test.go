@@ -19,7 +19,7 @@ import (
 )
 
 func TestMigrationRecoveryAndVersionGuard(t *testing.T) {
-	for name, open := range backends(t) {
+	for name, open := range backendsEmpty(t) {
 		t.Run(name, func(t *testing.T) {
 			s := open(t)
 			if s.Driver == DriverPostgres {
@@ -907,7 +907,7 @@ func TestMigrationFastPathAndGuards(t *testing.T) {
 		}
 	})
 
-	for name, open := range backends(t) {
+	for name, open := range backendsEmpty(t) {
 		t.Run(name, func(t *testing.T) {
 			s := open(t)
 			if s.Driver == DriverPostgres {

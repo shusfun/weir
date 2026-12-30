@@ -3,6 +3,7 @@
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, OverlayBody, Sparkline } from "@weir/ui";
 import { useNavigate } from "react-router-dom";
 import { formatByteRate } from "../lib/format-rate";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { liveReasonText, placeText, type LiveStore, type Series } from "../lib/linkmap";
 import { bytes, date } from "../lib/models";
 import { objectHref } from "../lib/objects";
@@ -11,13 +12,8 @@ import { exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
 import { ObjectLink } from "./object-link";
 import {
-  formatBindingStatus,
-  formatPriorityTag,
-  type RelationClient,
-  type RelationExit,
-  type RelationGate,
-  type RelationGraphData,
-  type RelationNode,
+  formatBindingStatus, formatPriorityTag,
+  type RelationClient, type RelationExit, type RelationGate, type RelationGraphData, type RelationNode,
 } from "./relation-model";
 
 function KvRow({ k, children }: { k: string; children: React.ReactNode }) {
@@ -288,6 +284,7 @@ export function RelationDetailDialog({
     );
   } else if (exit) {
     const raw = exit.raw;
+    const pickedProbe = raw ? pickExitProbe(raw, exit.fromGate) : undefined;
     const fromGate = exit.fromGate !== undefined ? graph.gates.find((g) => g.id === exit!.fromGate) : undefined;
     const toGate = exit.toGate !== undefined ? graph.gates.find((g) => g.id === exit!.toGate) : undefined;
     title = exit.label;
@@ -316,8 +313,8 @@ export function RelationDetailDialog({
           {isAdmin && raw?.place.org && <KvRow k="运营商">{raw.place.org}{raw.place.asn ? ` · AS${raw.place.asn}` : ""}</KvRow>}
           {raw && exit.kind !== "direct" && exit.kind !== "block" && (
             <KvRow k="实测">
-              {maskSensitiveText(probeText(raw.probe), masked)}
-              {raw.probe?.at ? ` · ${date(raw.probe.at)}` : ""}
+              {maskSensitiveText(probeText(pickedProbe), masked)}
+              {pickedProbe?.at ? ` · ${date(pickedProbe.at)}` : ""}
             </KvRow>
           )}
           {isRealtime && (

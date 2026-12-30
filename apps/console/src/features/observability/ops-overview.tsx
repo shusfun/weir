@@ -1,4 +1,4 @@
-// 运行观测「AI 判断与费用」分区：草稿分栏（待确认 / 已拦下 / 已生效），当前草稿展开成卡片与五步流程；右边是 Laya 最近的判断，正常的折叠。
+// 运行观测「AI 判断与费用」分区：草稿分栏（待确认 / 已拦下 / 已生效），当前草稿展开成卡片与五步流程；右边是模型最近的判断，正常的折叠。
 // 决策统一复用 draft-confirm 的 decideDraft 并刷新全局缓存；大字结论 hero 已升至运行观测页顶层。
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -81,7 +81,7 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
   }
   const step = d.steps?.[0];
   const origin = resolveDraftOrigin(d);
-  const showLayaStages = !isInteractiveDraftOrigin(origin);
+  const showJudgeStages = !isInteractiveDraftOrigin(origin);
   const rawTraceId = (d.trace_id || record?.trace_id || "").trim();
   const traceShort = shortDraftTrace(rawTraceId);
   return (
@@ -114,12 +114,12 @@ function DraftCard({ d, record, gateName }: { d: Draft; record?: OpsRecord; gate
         className="mt-[var(--weir-gap-25)]"
         label="草稿步骤"
         steps={
-          showLayaStages
+          showJudgeStages
             ? [
-                { label: "Laya 判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
+                { label: "模型判断", value: confidenceText(d) ?? "未知", status: d.confidence ? "complete" : "unknown" },
                 { label: "dsh 起草", value: draftOriginLabel(d), status: "complete" },
                 { label: "你确认", value: "现在", status: "current" },
-                { label: "Laya 复判", value: "执行前", status: "upcoming" },
+                { label: "执行前复判", value: "执行前", status: "upcoming" },
                 { label: "执行与复测", value: "变差就回退", status: "upcoming" },
               ]
             : [
@@ -164,7 +164,7 @@ export function OpsOverview() {
   const shown = nonNormal.slice(0, 4);
   const hasMoreObservations = (observations.data ?? []).length > shown.length && (normal.length > 0 || nonNormal.length > shown.length);
   const sectionTitle = drafts.isPending || pending.length === 0 ? "草稿与判断" : `${pending.length} 份草稿等你确认`;
-  const lead = observations.isPending ? "正在读取 Laya 的判断…" : observations.error ? "Laya 的判断读取失败，结果未知。" : `今天共采集 ${today.length} 条观测，其中 ${needed.length} 条需要处理。`;
+  const lead = observations.isPending ? "正在读取模型的判断…" : observations.error ? "模型的判断读取失败，结果未知。" : `今天共采集 ${today.length} 条观测，其中 ${needed.length} 条需要处理。`;
   const recordOf = (d: Draft) => recordList.find((r) => r.draft_id === d.id);
   const stack = column === "pending" ? [] : (column === "blocked" ? blocked : applied).slice(0, 5);
   const draftRingDone: number | null = drafts.isError
@@ -225,7 +225,7 @@ export function OpsOverview() {
               <>
                 {draftsForbidden ? (
                   <PageState kind="forbidden" title="无权查看待确认草稿" detail="需要管理员权限才能查看待确认草稿。" />
-                ) : drafts.isPending || drafts.error ? <State loading={drafts.isPending} error={drafts.error} onRetry={() => void drafts.refetch()} /> : pending.length === 0 ? <State empty="没有待确认的草稿" detail="Laya 判断需要处理时会自动交给 dsh 起草。" /> : (
+                ) : drafts.isPending || drafts.error ? <State loading={drafts.isPending} error={drafts.error} onRetry={() => void drafts.refetch()} /> : pending.length === 0 ? <State empty="没有待确认的草稿" detail="模型判断需要处理时会自动交给 dsh 起草。" /> : (
                   <div className="weir-draft-stack" data-count={Math.min(3, pending.length)}>
                     {pending.slice(1, 3).reverse().map((d, i) => (
                       <div key={d.id} className="weir-draft-peek" data-depth={i}>
@@ -255,9 +255,9 @@ export function OpsOverview() {
           </div>
         </div>
         <div>
-          <SectionHeader title="Laya 的判断" actions={normal.length > 0 ? <span className="text-meta text-[var(--weir-ink-3)] tabular-nums">正常的已折叠 {normal.length} 条</span> : undefined} />
+          <SectionHeader title="模型的判断" actions={normal.length > 0 ? <span className="text-meta text-[var(--weir-ink-3)] tabular-nums">正常的已折叠 {normal.length} 条</span> : undefined} />
           {observationsForbidden ? (
-            <PageState kind="forbidden" title="无权查看 Laya 判断" detail="需要管理员权限才能查看 Laya 观测判断。" />
+            <PageState kind="forbidden" title="无权查看模型判断" detail="需要管理员权限才能查看模型观测判断。" />
           ) : observations.isPending || observations.error ? <State loading={observations.isPending} error={observations.error} onRetry={() => void observations.refetch()} /> : (
             <Card variant="inset" className="overflow-hidden"><CardContent><InsetRows>
 

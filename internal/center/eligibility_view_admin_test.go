@@ -25,14 +25,14 @@ func TestEligibilityViewContractAdmin(t *testing.T) {
 	}
 	assertAdminWarnDetails("admin line warn", readEligibilityStrings(t, findEligibilityByRef(t, adminLines, fx.warnRef), "warnings"))
 	assertAdminWarnDetails("admin ranking warn", readEligibilityStrings(t, findEligibilityByRef(t, adminRanking, fx.warnRef), "warnings"))
-	if got := readEligibilityStrings(t, findEligibilityByRef(t, adminLines, fx.offlineRef), "reasons"); !slices.Contains(got, "离线") {
-		t.Errorf("admin line offline reasons = %v, want contain 离线", got)
+	if got := readEligibilityStrings(t, findEligibilityByRef(t, adminLines, fx.offlineRef), "warnings"); !slices.Contains(got, "离线") {
+		t.Errorf("admin line offline warnings = %v, want contain 离线", got)
 	}
 	if got := readEligibilityStrings(t, findEligibilityByRef(t, adminLines, fx.revokedRef), "reasons"); !slices.Contains(got, "未启用（已撤销）") {
 		t.Errorf("admin line revoked reasons = %v, want contain 未启用（已撤销）", got)
 	}
-	if got := readEligibilityStrings(t, findEligibilityByRef(t, adminRanking, fx.offlineRef), "reasons"); !slices.Contains(got, "离线") {
-		t.Errorf("admin ranking offline reasons = %v, want contain 离线", got)
+	if got := readEligibilityStrings(t, findEligibilityByRef(t, adminRanking, fx.offlineRef), "warnings"); !slices.Contains(got, "离线") {
+		t.Errorf("admin ranking offline warnings = %v, want contain 离线", got)
 	}
 
 	// 3. 管理员 GET /api/v1/admin/scenario/advisor
@@ -54,8 +54,8 @@ func TestEligibilityViewContractAdmin(t *testing.T) {
 		}
 	}
 	assertAdminWarnDetails("advisor asset warn", readEligibilityStrings(t, byGate[fx.gWarn.ID], "warnings"))
-	if got := readEligibilityStrings(t, byGate[fx.gOffline.ID], "reasons"); !slices.Contains(got, "离线") {
-		t.Errorf("advisor asset offline reasons = %v, want contain 离线", got)
+	if got := readEligibilityStrings(t, byGate[fx.gOffline.ID], "warnings"); !slices.Contains(got, "离线") {
+		t.Errorf("advisor asset offline warnings = %v, want contain 离线", got)
 	}
 }
 

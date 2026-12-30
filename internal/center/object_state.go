@@ -20,13 +20,13 @@ type objectWarning struct {
 }
 
 type objectState struct {
-	BlockedByGate bool            `json:"blocked_by_gate,omitempty"`
-	Status        string          `json:"status"`
-	Label         string          `json:"label,omitempty"`
-	Reason        string          `json:"reason"`
-	ObservedAt    *time.Time      `json:"observed_at"`
-	Next          []string        `json:"next"`
-	Warnings      []objectWarning `json:"warnings"`
+	GateBlock  string          `json:"gate_block,omitempty"`
+	Status     string          `json:"status"`
+	Label      string          `json:"label,omitempty"`
+	Reason     string          `json:"reason"`
+	ObservedAt *time.Time      `json:"observed_at"`
+	Next       []string        `json:"next"`
+	Warnings   []objectWarning `json:"warnings"`
 }
 
 func (s objectState) MarshalJSON() ([]byte, error) {
@@ -38,27 +38,52 @@ func (s objectState) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+func gateBlockOf(g *ent.Gate, now time.Time, restartHeld bool) string {
+	switch {
+	case g == nil:
+		return "deleted"
+	case g.Status == gate.StatusRevoked:
+		return "revoked"
+	case g.LastSeenAt == nil:
+		return "unreported"
+	case gateOfflineAt(g, now):
+		return "offline"
+	case g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision:
+		return "failed"
+	case g.AppliedRevision < g.ConfigRevision:
+		if restartHeld {
+			return "restart_window"
+		}
+		return "pending"
+	default:
+		return ""
+	}
+}
+
 func gateObjectState(g *ent.Gate) objectState {
 	return gateObjectStateAt(g, time.Now())
 }
 
 func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
-	v := objectState{Status: "unknown", Label: "未知", Reason: "VPS 尚未上报心跳", Next: []string{"connect"}, Warnings: []objectWarning{}}
-	if g == nil {
-		v.Status, v.Reason, v.Next = "unavailable", "VPS 已删除", []string{}
-		return v
+	v := objectState{Next: []string{"connect"}, Warnings: []objectWarning{}}
+	if g != nil {
+		v.ObservedAt = g.LastSeenAt
 	}
-	v.ObservedAt = g.LastSeenAt
-	switch {
-	case g.Status == gate.StatusRevoked:
+	// VPS 自身对象也带阻断档，控制台 VPS 卡片与节点共用 gateBlockOf 这一个口径，不在页面里按 status 反推。
+	v.GateBlock = gateBlockOf(g, now, false)
+	switch v.GateBlock {
+	case "deleted":
+		v.Status, v.Label, v.Reason, v.Next = "unavailable", "未知", "VPS 已删除", []string{}
+		return v
+	case "revoked":
 		v.Status, v.Label, v.Reason, v.Next = "revoked", "已撤销", "设备身份已撤销，不能再获取配置", []string{"delete"}
-	case g.LastSeenAt == nil:
-		v.Next = []string{"connect", "delete"}
-	case now.Sub(*g.LastSeenAt) >= gateOnlineTTL:
+	case "unreported":
+		v.Status, v.Label, v.Reason, v.Next = "unknown", "未知", "VPS 尚未上报心跳", []string{"connect", "delete"}
+	case "offline":
 		v.Status, v.Label, v.Reason = "stale", "离线", "超过 90 秒没有收到心跳，当前运行状态未知"
-	case g.ConfigRevision > 0 && g.FailedRevision >= g.ConfigRevision:
+	case "failed":
 		v.Status, v.Label, v.Reason, v.Next = "failed", "应用失败", "最新配置应用失败，请查看回执原因", []string{"details", "retry"}
-	case g.AppliedRevision < g.ConfigRevision:
+	case "pending":
 		v.Status, v.Label, v.Reason, v.Next = "pending", "待生效", "配置已更新，等待 VPS 应用回执", []string{"details"}
 	default:
 		v.Status, v.Label, v.Reason, v.Next = "ok", "在线", "已收到心跳且配置已生效；节点连通性以各路径实测为准", []string{"details"}
@@ -79,31 +104,33 @@ func gateObjectStateAt(g *ent.Gate, now time.Time) objectState {
 
 func (s *Server) nodeObjectState(ctx context.Context, n *ent.Node, g *ent.Gate) objectState {
 	now := time.Now()
+	restartHeld := g != nil && s.restartWindows().hasHold(g.ID)
 	var state, why string
+	var obs nodeObservation
+	var hasObs bool
 	var test *nodeTestResult
-	var reach reachResult
-	var hasReach bool
-	if n.Enabled && gateObjectStateAt(g, now).Status == "ok" {
+	if n.Enabled && gateBlockOf(g, now, restartHeld) == "" {
 		state, why = s.nodeReadiness(ctx, n, g)
 		if state == "ready" && !isRelayNode(n) && nodeHasEffectiveDirectRoute(n) {
+			obs, hasObs = s.latestNodeObservation(ctx, n, g)
 			test = s.loadNodeTest(ctx, n)
-			if test == nil {
-				reach, hasReach = s.loadReach(ctx, n.ID)
-			}
 		}
 	}
-	return computeNodeObjectState(n, g, state, why, test, reach, hasReach, now)
+	return computeNodeObjectState(n, g, state, why, obs, hasObs, test, now, restartHeld)
 }
 
-func computeNodeObjectState(n *ent.Node, g *ent.Gate, state, why string, test *nodeTestResult, r reachResult, ok bool, now time.Time) objectState {
+func computeNodeObjectState(n *ent.Node, g *ent.Gate, state, why string, obs nodeObservation, hasObs bool, test *nodeTestResult, now time.Time, restartHeld bool) objectState {
 	if !n.Enabled {
 		return objectState{Status: "disabled", Label: "已停用", Reason: "节点已停用，不在订阅里", Next: []string{"enable"}}
 	}
 	v := gateObjectStateAt(g, now)
 	// 告警属于 Gate 对象本身，节点状态只继承阻断结论，避免各分支有的带、有的不带。
 	v.Warnings = nil
-	if v.Status != "ok" {
-		v.BlockedByGate = true
+	if block := gateBlockOf(g, now, restartHeld); block != "" {
+		v.GateBlock = block
+		if block == "restart_window" {
+			v.Status, v.Label, v.Reason, v.Next = "pending", "待低峰生效", "VPS 在线，配置等待低峰重启后生效", []string{"details"}
+		}
 		return v
 	}
 	if state != "ready" {
@@ -127,10 +154,26 @@ func computeNodeObjectState(n *ent.Node, g *ent.Gate, state, why string, test *n
 			return objectState{Status: "failed", Label: "未放行", Reason: p.Why, ObservedAt: g.LastSeenAt, Next: []string{"details"}}
 		}
 	}
-	if test != nil {
+	// 进行中的手动实测优先展示「实测中」；已有明确结论或后台观测时统一服从 latestNodeObservation。
+	if test != nil && (test.Status == "running" || test.Status == "pending") {
 		return nodeTestObjectStateAt(test, now)
 	}
-	v.Status, v.Label, v.Reason, v.Next = "unknown", "未知", "还没有当前配置的外部连接结果", []string{"test"}
+	if hasObs {
+		if obs.Source == "test" && obs.Test != nil {
+			return nodeTestObjectStateAt(obs.Test, now)
+		}
+		if obs.Source == "reach" && obs.Reach != nil {
+			return reachObjectStateAt(g, *obs.Reach, true, now)
+		}
+	}
+	if test != nil && (test.Binding != "" || test.Status == "unknown") {
+		return nodeTestObjectStateAt(test, now)
+	}
+	return reachObjectStateAt(g, reachResult{}, false, now)
+}
+
+func reachObjectStateAt(g *ent.Gate, r reachResult, ok bool, now time.Time) objectState {
+	v := objectState{Status: "unknown", Label: "未知", Reason: "还没有当前配置的外部连接结果", Next: []string{"test"}}
 	if colocated(g) {
 		if ok && !r.At.IsZero() {
 			v.ObservedAt = &r.At
@@ -218,6 +261,9 @@ func exitUsageState(e *ent.Exit, applied, kept, unknown int, centerOK bool, cent
 	if applied+kept+unknown == 0 {
 		if centerOK {
 			return objectState{Status: "partial", Label: "仅中心测通", Reason: "中心实测通过，尚未在 VPS 上验证", ObservedAt: centerAt, Next: []string{"probe", "details"}}
+		}
+		if centerAt != nil {
+			return objectState{Status: "unknown", Label: "未知", Reason: "尚未在 VPS 上使用；中心实测未通过", ObservedAt: centerAt, Next: []string{"probe", "details"}}
 		}
 		return objectState{Status: "unknown", Label: "未知", Reason: "尚未在 VPS 上使用，也没有实测", Next: []string{"probe", "details"}}
 	}

@@ -169,7 +169,7 @@ func mcpToolsFor(origin DraftOrigin) []mcpTool {
 	}
 	tools = append(tools,
 		mcpTool{"list_actions", "列出可以提交草稿的能力：名称、用途、风险、参数说明（中文名、单位、可选值、引用类型）。拼草稿前先读。", obj(map[string]any{})},
-		mcpTool{"submit_draft", "提交草稿。Weir 用手动操作的同一套校验试运行：不通过会返回原因（可以修改后重新提交）；通过后弹出 Weir 的确认窗，你无法确认。例外只有两种受护栏限制的后台任务：绑定安全事件的临时收紧（返回 auto_applied），以及自优化任务（auto_optimize）在开启自动模式且通过 Laya 复判、白名单与撤销检查后可能自动执行，复测未改善自动回退。其他操作及自身规则修改始终需管理员确认。" +
+		mcpTool{"submit_draft", "提交草稿。Weir 用手动操作的同一套校验试运行：不通过会返回原因（可以修改后重新提交）；通过后弹出 Weir 的确认窗，你无法确认。例外只有两种受护栏限制的后台任务：绑定安全事件的临时收紧（返回 auto_applied），以及自优化任务（auto_optimize）在开启自动模式且通过判断模型复判、白名单与撤销检查后可能自动执行，复测未改善自动回退。其他操作及自身规则修改始终需管理员确认。" +
 			fmt.Sprintf("一份草稿可以有 1 到 %d 步，把多项能力拼成一件事（如建节点 → 建用户分配这个节点 → 建链接）：新建对象的步骤用 as 起名，后面的步骤用 \"$名字\" 引用；任一步失败，能撤回的全部撤回。一件事只提交一份草稿，不要拆成几份让管理员按顺序点。", maxDraftSteps) +
 			"标了机密（secret）的参数不要填，留空提交，由管理员在确认窗里直接填。可提交的能力：" + strings.Join(actions, "、"),
 			obj(map[string]any{
@@ -231,7 +231,7 @@ func (s *Server) resolveMCPOrigin(r *http.Request, m *mcpServer) (DraftOrigin, b
 			point = s.observationPointByTrace(ctx, secGrant.TraceID)
 		}
 		if point == "edge.bucket" {
-			return DraftOriginLayaRemediation, true
+			return DraftOriginJudgeRemediation, true
 		}
 		return DraftOriginOpsAnalysis, true
 	}
@@ -252,7 +252,7 @@ func (s *Server) resolveMCPOrigin(r *http.Request, m *mcpServer) (DraftOrigin, b
 			point = s.observationPointByTrace(ctx, traceOf(ctx))
 		}
 		if point == "edge.bucket" {
-			return DraftOriginLayaRemediation, true
+			return DraftOriginJudgeRemediation, true
 		}
 		return DraftOriginOpsAnalysis, true
 	}
@@ -267,7 +267,7 @@ func autoOptimizeSubmitDraftReply(ctx context.Context, draftID string, titles []
 	case autoOptimizeModeShadow:
 		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前为影子模式，仅记录不执行；草稿保留供管理员参考或确认。", draftID, joined)
 	case autoOptimizeModeAuto:
-		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前为自动执行模式，任务结束后将按护栏判定：通过 Laya 复判、白名单与撤销检查后由自优化执行、可撤销；未通过或复测未改善会自动回退或转人工。", draftID, joined)
+		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前为自动执行模式，任务结束后将按护栏判定：通过判断模型复判、白名单与撤销检查后由自优化执行、可撤销；未通过或复测未改善会自动回退或转人工。", draftID, joined)
 	case autoOptimizeModeOff:
 		return fmt.Sprintf("试运行通过（自优化草稿编号 %s，只用于 withdraw_draft）：%s。当前自优化模式已关闭，已弹窗请管理员确认；在管理员确认前不会生效。", draftID, joined)
 	default:

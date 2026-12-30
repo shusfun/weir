@@ -183,21 +183,27 @@ func latestLogDetail(before, after string) string {
 		}
 		lower := strings.ToLower(line)
 		if strings.Contains(lower, "error:") || strings.Contains(lower, "level=warning") || strings.Contains(lower, "level=error") || strings.Contains(lower, "err=") || strings.Contains(lower, "timeout") || strings.Contains(lower, "x509") || strings.Contains(lower, "handshake") {
-			if idx := strings.Index(line, "msg="); idx >= 0 {
-				line = strings.Trim(strings.TrimSpace(line[idx+4:]), `"`)
-			}
-			if idx := strings.Index(strings.ToLower(line), "error:"); idx >= 0 {
-				if trimmed := strings.TrimSpace(line[idx+6:]); trimmed != "" {
-					line = trimmed
-				}
-			}
-			if len(line) > 200 {
-				line = line[:200]
-			}
-			return line
+			return logLineDetail(line)
 		}
 	}
 	return ""
+}
+
+// logLineDetail 从一行内核日志里取出原因：去掉 msg= 前缀与「error:」之前的路由描述，最长 200 字节。
+func logLineDetail(line string) string {
+	line = strings.TrimSpace(line)
+	if idx := strings.Index(line, "msg="); idx >= 0 {
+		line = strings.Trim(strings.TrimSpace(line[idx+4:]), `"`)
+	}
+	if idx := strings.Index(strings.ToLower(line), "error:"); idx >= 0 {
+		if trimmed := strings.TrimSpace(line[idx+6:]); trimmed != "" {
+			line = trimmed
+		}
+	}
+	if len(line) > 200 {
+		line = line[:200]
+	}
+	return line
 }
 
 func runBoundedBatch(ctx context.Context, names []string, concurrency int, probe func(ctx context.Context, slot int, name string) (Check, error)) (map[string]Check, error) {

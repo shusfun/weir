@@ -113,7 +113,7 @@ export function ScenarioApplyDialog({
       method: "POST",
       body: built.payload,
       title: "确认应用推荐场景？",
-      description: `目标对象：${scopeLabel}。请核对对订阅与内核的影响后再确认应用。`,
+      description: `目标对象：${scopeLabel}。请核对订阅与内核的影响后再确认应用。`,
       confirmText: "确认配置",
       busyText: "正在配置…",
       admin: true,

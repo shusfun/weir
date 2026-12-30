@@ -3,8 +3,6 @@ package center
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shusfun/weir/packages/dsh"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func loadOpsRecordForTest(t *testing.T, s *Server, id string) opsRecord {
@@ -180,8 +177,8 @@ func TestAutoOptimizeOpsRecordExits(t *testing.T) {
 			mode: autoOptimizeModeAuto,
 			setup: func(t *testing.T, s *Server, admin *testClient, gid int) {
 				var ok atomic.Bool
-				srv := opsLayaByFlag(t, &ok)
-				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": srv.URL, "model": "observer"})
+				srv := opsJudgeByFlag(t, &ok)
+				saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": srv.URL, "model": "observer"})
 				stubHostRepairCap(t, func(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
 					ok.Store(true)
 					return func(context.Context) error { ok.Store(false); return nil }, nil
@@ -197,18 +194,8 @@ func TestAutoOptimizeOpsRecordExits(t *testing.T) {
 			name: "auto_rolled_back",
 			mode: autoOptimizeModeAuto,
 			setup: func(t *testing.T, s *Server, admin *testClient, gid int) {
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					switch {
-					case strings.Contains(r.URL.Path, "/api/version"):
-						_, _ = w.Write([]byte(`{"version":"` + strings.TrimPrefix(laya.OllayaVersion, "v") + `"}`))
-					case strings.Contains(r.URL.Path, "/api/show"):
-						_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-					default:
-						_, _ = w.Write([]byte(`{"answers":{"category":{"choice":"suspicious","confidence":0.9}}}`))
-					}
-				}))
-				t.Cleanup(srv.Close)
-				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": srv.URL, "model": "observer"})
+				srv := opsJudge(t, "suspicious")
+				saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": srv.URL, "model": "observer"})
 				stubHostRepairCap(t, func(ctx context.Context, s *Server, x *execCtx, st *DraftStep) (func(context.Context) error, error) {
 					return func(context.Context) error { return nil }, nil
 				})
@@ -225,8 +212,8 @@ func TestAutoOptimizeOpsRecordExits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, admin := newInstalledServer(t)
 			ctx := t.Context()
-			layaSrv := opsLaya(t, "suspicious")
-			saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+			judgeSrv := opsJudge(t, "suspicious")
+			saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 			if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 				t.Fatal(err)
 			}

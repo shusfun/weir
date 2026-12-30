@@ -219,39 +219,31 @@ func assertDSHDenied(t *testing.T, w *httptest.ResponseRecorder, what string) {
 	}
 }
 
-func TestDefenseLayaThenDraftThenConfirmedBlock(t *testing.T) {
+func TestDefenseJudgeThenDraftThenConfirmedBlock(t *testing.T) {
 	s, admin := newInstalledServer(t)
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	var layaBodies []string
-	laya := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var judgeBodies []string
+	judge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		layaBodies = append(layaBodies, r.URL.Path+" "+r.Header.Get("Authorization")+" "+string(b))
+		judgeBodies = append(judgeBodies, r.URL.Path+" "+r.Header.Get("Authorization")+" "+string(b))
 		mu.Unlock()
-		if strings.Contains(r.URL.Path, "/api/version") {
-			_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.19.0"})
-			return
-		}
-		if strings.Contains(r.URL.Path, "/api/show") {
-			_ = json.NewEncoder(w).Encode(map[string]string{"digest": "2840506e1f978aeb696a6f84af43ecc7fca95754cb63a67bafe6132532d384eb"})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"answers": map[string]any{"category": map[string]any{"choice": "suspicious", "confidence": 0.9}}})
+		_ = json.NewEncoder(w).Encode(judgeResponseEnvelope(`{"choice":"suspicious","confidence":0.9}`, "stop", nil))
 	}))
-	defer laya.Close()
+	defer judge.Close()
 
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": "http://example.com", "model": "observer", "key": "laya-key"}, 400)
-	view := mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": false, "url": laya.URL, "model": "observer", "key": "laya-key"}, 200)
-	if strings.Contains(mustString(view), "laya-key") || view["key_set"] != true {
-		t.Fatalf("laya view = %v", view)
+	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/judge", map[string]any{"enabled": true, "protocol": string(judgeProtocolOpenAIChat), "base_url": "http://example.com", "model": "observer", "key": "judge-key"}, 400)
+	view := mustJSON(t, admin, "PUT", "/api/v1/admin/defense/judge", map[string]any{"enabled": false, "protocol": string(judgeProtocolOpenAIChat), "base_url": judge.URL, "model": "observer", "key": "judge-key"}, 200)
+	if strings.Contains(mustString(view), "judge-key") || view["key_set"] != true {
+		t.Fatalf("judge view = %v", view)
 	}
-	if v := mustJSON(t, admin, "POST", "/api/v1/admin/defense/laya/test", nil, 200); v["verdict"].(map[string]any)["category"] != "suspicious" {
+	if v := mustJSON(t, admin, "POST", "/api/v1/admin/defense/judge/test", nil, 200); v["ok"] != true || v["verdict"].(map[string]any)["category"] != "suspicious" {
 		t.Fatalf("test = %v", v)
 	}
-	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/laya", map[string]any{"enabled": true, "url": laya.URL, "model": "observer"}, 200)
+	mustJSON(t, admin, "PUT", "/api/v1/admin/defense/judge", map[string]any{"enabled": true, "protocol": string(judgeProtocolOpenAIChat), "base_url": judge.URL, "model": "observer"}, 200)
 
 	// 同一来源连续登录失败：规则产生安全事件。
 	attacker := &testClient{t: t, router: s.Router()}
@@ -270,14 +262,14 @@ func TestDefenseLayaThenDraftThenConfirmedBlock(t *testing.T) {
 		t.Fatalf("events = %v", events)
 	}
 	ev := events[0].(map[string]any)
-	if ev["kind"] != "repeated-login-failure" || ev["laya"].(map[string]any)["category"] != "suspicious" || ev["failed_logins_10m"].(float64) < 5 {
+	if ev["kind"] != "repeated-login-failure" || ev["judge"].(map[string]any)["category"] != "suspicious" || ev["failed_logins_10m"].(float64) < 5 {
 		t.Fatalf("event = %v", ev)
 	}
 	mu.Lock()
-	all := strings.Join(layaBodies, "\n")
+	all := strings.Join(judgeBodies, "\n")
 	mu.Unlock()
-	if strings.Contains(all, "203.0.113.9") || !strings.Contains(all, "/v1/systemone") || !strings.Contains(all, "Bearer laya-key") {
-		t.Fatalf("laya requests = %s", all)
+	if strings.Contains(all, "203.0.113.9") || !strings.Contains(all, "/chat/completions") || !strings.Contains(all, "Bearer judge-key") {
+		t.Fatalf("judge requests = %s", all)
 	}
 
 	// dsh 只看得到来源代号，提交防御草稿；确认前不会封禁。

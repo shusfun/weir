@@ -12,10 +12,10 @@ test("dialogLayerZIndex 按层级与深度返回基于 tokens.css 的 CSS 变量
   assert.equal(typeof dialogMod.dialogLayerZIndex, "function", "dialog.tsx 应导出 dialogLayerZIndex");
   const z = dialogMod.dialogLayerZIndex;
 
-  // page 基准与嵌套递增（上限不超过 --weir-z-dialog-top）
+  // page 基准与嵌套递增（上限严格低于 --weir-z-dialog-top）
   assert.equal(z("page", 0), "var(--weir-z-dialog)");
-  assert.equal(z("page", 1), "min(var(--weir-z-dialog-top), calc(var(--weir-z-dialog) + var(--weir-dialog-depth)))");
-  assert.equal(z("page", 2), "min(var(--weir-z-dialog-top), calc(var(--weir-z-dialog) + var(--weir-dialog-depth)))");
+  assert.equal(z("page", 1), "min(calc(var(--weir-z-dialog-top) - 1), calc(var(--weir-z-dialog) + var(--weir-dialog-depth)))");
+  assert.equal(z("page", 2), "min(calc(var(--weir-z-dialog-top) - 1), calc(var(--weir-z-dialog) + var(--weir-dialog-depth)))");
 
   // top 基准与嵌套递增（上限严格低于 --weir-z-floating）
   assert.equal(z("top", 0), "var(--weir-z-dialog-top)");

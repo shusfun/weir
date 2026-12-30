@@ -89,7 +89,7 @@ func TestGateEligibilityTable(t *testing.T) {
 			wantWarnParts: []string{"中心同机"},
 		},
 		{
-			name:    "daily_offline_stale_excluded",
+			name:    "daily_offline_stale_warned_not_excluded",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "off", gate.StatusActive, publicCenter, &offlineAt, nil),
@@ -97,11 +97,11 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantExcluded:    true,
-			wantReasonParts: []string{"离线"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"离线"},
 		},
 		{
-			name:    "daily_offline_nil_lastseen_excluded",
+			name:    "daily_offline_nil_lastseen_warned_not_excluded",
 			purpose: gatePurposeDaily,
 			in: gateEligibilityInput{
 				Gate:       makeTestGate(1, "never", gate.StatusActive, publicCenter, nil, nil),
@@ -109,8 +109,8 @@ func TestGateEligibilityTable(t *testing.T) {
 				Forecast:   gateTrafficForecast{QuotaRisk: forecastRiskNone},
 				StealAvg1h: floatPtr(1.0),
 			},
-			wantExcluded:    true,
-			wantReasonParts: []string{"离线"},
+			wantExcluded:  false,
+			wantWarnParts: []string{"离线"},
 		},
 		{
 			name:    "daily_status_revoked_excluded",
@@ -285,8 +285,8 @@ func TestGateEligibilityTable(t *testing.T) {
 				StealAvg1h: floatPtr(35.0),
 			},
 			wantExcluded:    true,
-			wantReasonParts: []string{"离线", "未启用"},
-			wantWarnParts:   []string{"中心同机", "配额告急", "限速机", "CPU steal"},
+			wantReasonParts: []string{"未启用"},
+			wantWarnParts:   []string{"离线", "中心同机", "配额告急", "限速机", "CPU steal"},
 		},
 	}
 
@@ -432,17 +432,17 @@ func TestGateEligibilityAIExitLatencyRules(t *testing.T) {
 		}
 	})
 
-	t.Run("excluded_fast_gate_does_not_poison_best", func(t *testing.T) {
+	t.Run("offline_fast_gate_does_not_poison_best", func(t *testing.T) {
 		m := map[int]gateEligibilityResult{
 			1: makeRes(1, gate.StatusActive, &offlineAt, floatPtr(50)),
 			2: makeRes(2, gate.StatusActive, &onlineAt, floatPtr(585)),
 		}
 		applyAIExitLatency(m, aiExitID)
-		if !m[1].Excluded {
-			t.Fatalf("offline gate 1 must stay excluded")
+		if m[1].Excluded || !slices.Contains(m[1].Warnings, "离线") {
+			t.Fatalf("offline gate 1 must stay warned (not excluded), got reasons=%v warnings=%v", m[1].Reasons, m[1].Warnings)
 		}
 		if m[2].Excluded || m[2].Facts.ExitRTTSlow {
-			t.Fatalf("only one included gate (585ms), must not be warned by offline gate 1: reasons=%v warnings=%v", m[2].Reasons, m[2].Warnings)
+			t.Fatalf("only one healthy gate (585ms), must not be warned by offline gate 1: reasons=%v warnings=%v", m[2].Reasons, m[2].Warnings)
 		}
 	})
 }

@@ -2,9 +2,6 @@ package center
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,28 +9,7 @@ import (
 
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
-	"github.com/shusfun/weir/packages/laya"
 )
-
-func opsLaya(t *testing.T, choice string) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.Contains(r.URL.Path, "/api/version"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"version": strings.TrimPrefix(laya.OllayaVersion, "v")})
-		case strings.Contains(r.URL.Path, "/api/show"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"digest": laya.ModelManifestSHA256})
-		default:
-			c, conf := choice, 0.9
-			if choice == "unknown" {
-				c, conf = "suspicious", 0.4
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"answers": map[string]any{"category": map[string]any{"choice": c, "confidence": conf}}})
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
 
 func waitOpsRecord(t *testing.T, admin *testClient, done func(map[string]any) bool) map[string]any {
 	t.Helper()
@@ -50,12 +26,12 @@ func waitOpsRecord(t *testing.T, admin *testClient, done func(map[string]any) bo
 	return nil
 }
 
-// Laya 运维闭环：内核崩溃 → Laya 判断需要处理 → dsh 起草 → 草稿带上记录与关联编号；放弃后记录如实回写。
+// 运维闭环：内核崩溃 → 判断模型判断需要处理 → dsh 起草 → 草稿带上记录与关联编号；放弃后记录如实回写。
 func TestOpsAutoDraftsAfterKernelCrash(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
-	laya := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": laya.URL, "model": "observer"})
+	judge := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judge.URL, "model": "observer"})
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,18 +79,18 @@ func TestOpsAutoDraftsAfterKernelCrash(t *testing.T) {
 	waitOpsRecord(t, admin, func(x map[string]any) bool { return x["id"] == r["id"] && x["status"] == "discarded" })
 }
 
-// Laya 判断不需要处理时不调用 dsh；记录写明原因。
-func TestOpsAutoSkipsWhenLayaSaysNotNeeded(t *testing.T) {
+// 判断模型判断不需要处理时不调用 dsh；记录写明原因。
+func TestOpsAutoSkipsWhenJudgeSaysNotNeeded(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
-	laya := opsLaya(t, "normal")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": laya.URL, "model": "observer"})
+	judge := opsJudge(t, "normal")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judge.URL, "model": "observer"})
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
 	g := pairFakeGate(t, admin)
 	s.dsh.jobRunner = func(context.Context, dsh.JobRequest) (dsh.JobResult, error) {
-		t.Error("dsh must not run when Laya says not needed")
+		t.Error("dsh must not run when judge says not needed")
 		return dsh.JobResult{}, nil
 	}
 	s.triggerOps(t.Context(), int(g.id), "gate.offline", "VPS 超过 90 秒没有心跳")
@@ -124,14 +100,14 @@ func TestOpsAutoSkipsWhenLayaSaysNotNeeded(t *testing.T) {
 	}
 }
 
-// Laya 没配置时不触发、不记录，基础功能不受影响。
-func TestOpsAutoQuietWithoutLaya(t *testing.T) {
+// 判断模型没配置时不触发、不记录，基础功能不受影响。
+func TestOpsAutoQuietWithoutJudge(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	g := pairFakeGate(t, admin)
 	s.triggerOps(t.Context(), int(g.id), "gate.offline", "x")
 	if items := mustJSON(t, admin, "GET", "/api/v1/admin/ops/records", nil, 200)["items"].([]any); len(items) != 0 {
-		t.Fatalf("records without Laya = %v", items)
+		t.Fatalf("records without judge = %v", items)
 	}
 }
 

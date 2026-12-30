@@ -20,7 +20,7 @@ import (
 // Atlas remains responsible for schema planning and application. This metadata
 // joins its startup entry with the existing data backfill and raw schemas;
 // it is not a downgrade authorization or a replacement SQL migration engine.
-const SchemaVersion = "2026122902"
+const SchemaVersion = "2026123001"
 
 //go:embed ent/migrate/schema.go raw_user_quota.go raw_subscription_cache.go raw_worker_schema.go exit_binding_migration.go uot_migration.go raw_exit_constraints.go raw_edge_link_tag.go raw_edge_upgrade.go raw_edge_salt.go raw_release_query_cleanup.go raw_subgrant_migration.go raw_selector_exit_ids_migration.go
 var schemaInputs embed.FS
@@ -102,7 +102,7 @@ func (s *Store) migrate(ctx context.Context, sqlitePath string) error {
 				}
 				return err
 			}},
-			{"workers", func(ctx context.Context) error { return migrateWorkerTables(ctx, s.DB) }},
+			{"workers", func(ctx context.Context) error { return migrateWorkerTables(ctx, s.DB, s.Driver) }},
 			{"release-query-cleanup", s.migrateCleanupReleaseQueryTasks},
 			{"subscription-cache", s.migrateSubscriptionCache},
 			{"exit-bindings", s.migrateExitBindings},

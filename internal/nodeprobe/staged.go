@@ -126,6 +126,9 @@ func isRetryableReset(err error) bool {
 }
 
 // ClassifyFailure 根据当前探测阶段、错误与内核日志构造结构化失败信息。
+// 经本机测试代理访问时，本地建连成功（ConnectDone）只说明测试内核接受了连接，不代表远端节点已连上：
+// 内核远端拨号超时或被拒后会直接断流，客户端此时多半正处在 TLS 阶段并只看到 EOF / 重置。
+// 因此只要内核日志里有远端拨号失败、且客户端错误不是证书或 TLS 告警这类真握手错误，就按拨号阶段报告。
 func ClassifyFailure(stage string, err error, rawLog string) Failure {
 	rawLog = strings.TrimSpace(rawLog)
 	if len(rawLog) > 2048 {
@@ -134,6 +137,13 @@ func ClassifyFailure(stage string, err error, rawLog string) Failure {
 	errMsg := ""
 	if err != nil {
 		errMsg = err.Error()
+	}
+	if detail, timeout := remoteDialFailure(rawLog); detail != "" && !genuineTLSError(errMsg) {
+		prefix := "连接节点失败"
+		if timeout {
+			prefix = "连接节点超时"
+		}
+		return Failure{Stage: "dial", Summary: prefix + "：" + detail, RawLog: rawLog}
 	}
 	lower := strings.ToLower(errMsg + "\n" + rawLog)
 
@@ -180,6 +190,36 @@ type stagedResult struct {
 	statusCode int
 	body       []byte
 	latencyMS  int64
+}
+
+var (
+	remoteDialMarkers    = []string{"dial ", "dial:", "connect error", "failed to dial", "failed to open connection", "dialing"}
+	remoteTimeoutMarkers = []string{"context deadline exceeded", "i/o timeout", "timed out", "timeout"}
+	remoteRefusedMarkers = []string{"connection refused", "no route to host", "network is unreachable", "host is unreachable"}
+)
+
+// remoteDialFailure 从内核日志末尾往前找最近一条远端拨号失败，返回其原因与是否为超时。
+func remoteDialFailure(rawLog string) (string, bool) {
+	lines := strings.Split(rawLog, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		lower := strings.ToLower(lines[i])
+		if !containsAny(lower, remoteDialMarkers...) {
+			continue
+		}
+		timeout := containsAny(lower, remoteTimeoutMarkers...)
+		if !timeout && !containsAny(lower, remoteRefusedMarkers...) {
+			continue
+		}
+		if detail := logLineDetail(lines[i]); detail != "" {
+			return detail, timeout
+		}
+	}
+	return "", false
+}
+
+// genuineTLSError 判断客户端错误本身是否携带证书或 TLS 告警，这类错误说明握手确实到达了对端。
+func genuineTLSError(errMsg string) bool {
+	return containsAny(strings.ToLower(errMsg), "x509", "certificate", "tls: ", "remote error")
 }
 
 func doStagedRequest(ctx context.Context, client *http.Client, req *http.Request, transferTimeout time.Duration, maxBody int64, onRetry func(), logSnapshot func() string) (stagedResult, *Failure, error) {

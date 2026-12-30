@@ -1,7 +1,7 @@
 // 运行观测、草稿确认、审计导出与 TraceSheet 的纯逻辑（C4a）。
 // 保持零 React / 外部依赖，方便 node --test 直接导入验证边界条件。
 import { isCertExpiring } from "../../lib/lines-view.ts";
-import { objectHref, type ObjectRef } from "../../lib/objects-core.ts";
+import { objectHref, type GateBlock, type ObjectRef } from "../../lib/objects-core.ts";
 
 export interface ObserveTodoItem {
   key: string;
@@ -29,7 +29,7 @@ export interface ObserveNodeInput {
   name?: string;
   gate_id?: number;
   enabled?: boolean;
-  object_state?: { status?: string; blocked_by_gate?: boolean; reason?: string };
+  object_state?: { status?: string; gate_block?: GateBlock; reason?: string };
   test?: { status?: string; why?: string };
   reach?: { status?: string; why?: string };
 }
@@ -39,8 +39,8 @@ export interface ObserveExitInput {
   label?: string;
   tag?: string;
   enabled?: boolean;
-  applications?: { gate_id: number; name?: string; status: string; reason?: string }[];
-  uses?: { gate_id: number; name?: string; status: string; reason?: string }[];
+  applications?: { gate_id?: number; name?: string; status: string; reason?: string }[];
+  uses?: { gate_id?: number; name?: string; status: string; reason?: string }[];
 }
 
 export interface ObserveTaskInput {
@@ -90,7 +90,7 @@ export function buildObserveTodos(input: {
   drafts?: readonly ObserveDraftInput[] | null;
   defenseEvents?: readonly ObserveDefenseEventInput[] | null;
   certs?: readonly ObserveCertInput[] | null;
-  showLaya?: boolean;
+  showJudge?: boolean;
   nowMs?: number;
 }): ObserveTodoItem[] {
   const now = input.nowMs ?? Date.now();
@@ -126,7 +126,7 @@ export function buildObserveTodos(input: {
   }
 
   for (const n of input.nodes ?? []) {
-    if (!n.enabled || n.object_state?.blocked_by_gate) continue;
+    if (!n.enabled || n.object_state?.gate_block) continue;
     const testFailed = n.test?.status === "failed";
     const reachFailed = n.reach?.status === "failed";
     if (!testFailed && !reachFailed) continue;
@@ -183,7 +183,7 @@ export function buildObserveTodos(input: {
       kindLabel: "待确认草稿",
       title: `${draftList.length} 份 AI 草稿待确认`,
       reason: draftList[0].steps?.[0]?.title?.trim() || draftList[0].explain?.trim() || "需管理员核对后执行",
-      href: input.showLaya ? "/ops/observe?tab=laya#drafts-section" : null,
+      href: input.showJudge ? "/ops/observe?tab=ai#drafts-section" : null,
       rank: 1,
     });
   }
@@ -263,9 +263,6 @@ export function summarizeObserveTodos(input: {
 export const knownTaskStagesByKind: Record<string, readonly string[]> = {
   "core.install": ["kernel.install", "kernel.download", "kernel.verify", "execute"],
   "core.restart": ["kernel.apply", "config.apply", "execute"],
-  "laya.classify": ["laya.configuration.check", "laya.model.prepare", "laya.model.inference", "execute"],
-  "laya.install": ["laya.host.prepare", "laya.container.install", "execute"],
-  "laya.remove": ["laya.container.remove", "execute"],
 };
 
 export function computeMissingStages(
@@ -294,13 +291,7 @@ export function computeMissingStages(
     };
   }
   const expected = [...preset];
-  const missing = expected.filter((stage) => {
-    if (recorded.includes(stage)) return false;
-    if (stage.startsWith("laya.container.")) {
-      return !recorded.some((r) => r.startsWith("laya.container."));
-    }
-    return true;
-  });
+  const missing = expected.filter((stage) => !recorded.includes(stage));
   return {
     expected,
     present: recorded,

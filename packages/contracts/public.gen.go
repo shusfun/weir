@@ -156,7 +156,6 @@ type RetentionPolicy struct {
 	DailyDays       int `json:"daily_days"`
 	DetailDays      int `json:"detail_days"`
 	HourlyDays      int `json:"hourly_days"`
-	LayaDays        int `json:"laya_days"`
 	MaxRecords      int `json:"max_records"`
 	ObservationDays int `json:"observation_days"`
 	PullDays        int `json:"pull_days"`

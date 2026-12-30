@@ -630,8 +630,11 @@ func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, object
 	if err != nil {
 		return nil, nil, objectState{}, err
 	}
+	probes, gateProbes, err := r.allExitGateProbes(e.ID)
+	if err != nil {
+		return nil, nil, objectState{}, err
+	}
 	uses := []gin.H{}
-	probes := []exitProbe{}
 	for _, gid := range gates {
 		g, err := r.gate(gid)
 		name := "VPS " + itoa(gid)
@@ -661,15 +664,12 @@ func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, object
 				item["verified_at"] = b.VerifiedAt
 			}
 		}
-		if p, ok, err := r.locatedProbe(e.ID, "gate", gid); err != nil {
-			return nil, nil, objectState{}, err
-		} else if ok {
+		if p, ok := gateProbes[gid]; ok {
 			pv, err := r.exitProbeView(p)
 			if err != nil {
 				return nil, nil, objectState{}, err
 			}
 			item["probe"] = pv
-			probes = append(probes, p)
 		}
 		uses = append(uses, item)
 	}
@@ -678,6 +678,9 @@ func (r nodeViewReader) exitUsageView(e *ent.Exit) ([]gin.H, []exitProbe, object
 	if p, ok, err := r.locatedProbe(e.ID, "center", 0); err != nil {
 		return nil, nil, objectState{}, err
 	} else if ok {
+		if p.Location == "" {
+			p.Location = "center"
+		}
 		probes = append(probes, p)
 		centerOK = p.OK
 		centerAt = &p.At

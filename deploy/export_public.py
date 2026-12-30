@@ -24,8 +24,7 @@ END = "<!-- private-only:end -->"
 MAX_SCAN_BYTES = 20 * 1024 * 1024
 DENY_LIST_RELATIVE = pathlib.PurePosixPath("private/public-export-deny.json")
 ALLOWED_DENY_KEYS = frozenset({"literals", "patterns", "ipv4_allow", "exempt_paths"})
-# Container service user for Laya (/home/ollaya/ is inside the container image, not a local developer path).
-ALLOWED_LOCAL_USERS = frozenset({"example", "ollaya", "user", "runner", "username"})
+ALLOWED_LOCAL_USERS = frozenset({"example", "user", "runner", "username"})
 
 # Default non-sensitive IPv4 allowlist for public source scanning:
 # private/reserved/documentation/loopback/link-local/CGNAT/benchmarking/multicast/IETF special-purpose,

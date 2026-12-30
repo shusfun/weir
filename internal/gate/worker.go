@@ -288,7 +288,6 @@ func (a *Agent) workerLoop(ctx context.Context) {
 		}
 		revision := applied.Load()
 		resources := sampleWorkerResources()
-		resources.Components = a.workerComponentSnapshot()
 		a.workerObserved.RLock()
 		if !a.workerObserved.sourcesAt.IsZero() {
 			at := a.workerObserved.sourcesAt
@@ -597,14 +596,6 @@ func (a *Agent) executeTask(ctx context.Context, t contracts.Task) {
 		err = e
 		if e == nil {
 			err = setJSONTaskResult(&result, raw)
-		}
-	} else if err == nil && (t.Kind == contracts.TaskLayaPrepare || t.Kind == contracts.TaskLayaInstall || t.Kind == contracts.TaskLayaRemove || t.Kind == contracts.TaskLayaClassify) {
-		raw, e := a.layaTask(ctx, t)
-		err = e
-		if e == nil {
-			err = setJSONTaskResult(&result, raw)
-		} else {
-			result.Error = "laya_task_failed"
 		}
 	} else if err == nil && (t.Kind == contracts.TaskSubscriptionFetch || t.Kind == contracts.TaskReleaseQuery) {
 		raw, e := a.networkTask(ctx, t)

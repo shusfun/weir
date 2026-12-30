@@ -138,6 +138,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer func() {
 		cancel()
 		loops.Wait()
+		a.domains.fetchWG.Wait() // loops.Wait() 之后不再调用 collectDomains，避免 Add 与 Wait 并发
 		a.liveMu.Lock()
 		a.liveClosed = true
 		a.liveMu.Unlock()
@@ -220,7 +221,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		loops.Go(func() { a.loop(ctx, obsEvery, a.reportEdgeObs) })
 		loops.Go(func() { a.loop(ctx, geoEvery, a.reportClientGeo) })
 		loops.Go(func() { a.geoipSyncLoop(ctx) })
-		loops.Go(func() { a.observeWorkerComponents(ctx) })
+		loops.Go(func() { a.observeWorkerSources(ctx) })
 	}
 	a.workerLoop(ctx)
 	if a.center.revoked.Load() {

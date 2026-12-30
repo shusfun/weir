@@ -20,6 +20,8 @@ import {
   extractDryRun,
   formatGateRestart,
   formatSubCheck,
+  formatSubCheckText,
+  formatSubImpactClientCount,
   hasUserSubDiff,
   impactConfirmVariant,
   summarizeSubImpact,
@@ -78,42 +80,37 @@ function ImpactUserSection({
         ) : (
           <p className="m-0 text-meta text-[var(--weir-ink-3)]">订阅节点与分组无增减变化</p>
         )}
+        {(user.skipped_empty_links ?? 0) > 0 && user.notice?.trim() && (
+          <p className="m-0 text-meta text-[var(--weir-ink-3)]">{user.notice}</p>
+        )}
         {user.formats.length > 0 && (
-          <InsetRows>
+          <div className="stack-tight">
+            <p data-slot="sub-impact-format-count" className="m-0 text-meta tabular-nums text-[var(--weir-ink-3)]">
+              {formatSubImpactClientCount(user.formats.length)}
+            </p>
+            <InsetRows>
             {user.formats.map((fmt) => {
               const info = formatSubCheck(fmt);
-              const lampTone = info.isFailed ? "bad" : info.tone === "ok" ? "ok" : "unknown";
+              const lampTone = info.isFailed ? "bad" : info.tone === "ok" ? "ok" : info.isUnknown ? "unknown" : "idle";
+              const textCls = info.isFailed ? "text-[var(--weir-bad-ink)]" : info.tone === "ok" ? "text-[var(--weir-ok-ink)]" : "text-[var(--weir-ink-3)]";
               return (
                 <InsetRow
                   key={fmt.target}
-                  className="flex flex-wrap items-center justify-between gap-x-[var(--weir-space-3)] gap-y-[var(--weir-space-1)] py-[var(--weir-gap-7)]"
+                  className="flex flex-wrap items-center justify-between gap-x-[var(--weir-space-3)] gap-y-[var(--weir-space-1)]"
                 >
                   <span className="inline-flex min-w-0 items-center gap-[var(--weir-gap-7)]">
                     <StatusLamp size="sm" tone={lampTone} label={info.label} />
                     <span className="font-mono text-meta font-medium">{info.targetLabel}</span>
-                    {!fmt.changed && (
-                      <Badge variant="outline" tone="neutral">
-                        未变化
-                      </Badge>
-                    )}
+                    {!fmt.changed && <Badge variant="outline" tone="neutral">未变化</Badge>}
                   </span>
-                  <span
-                    className={
-                      info.isFailed
-                        ? "min-w-0 break-words text-meta text-[var(--weir-bad-ink)]"
-                        : info.tone === "ok"
-                          ? "min-w-0 break-words text-meta text-[var(--weir-ok-ink)]"
-                          : "min-w-0 break-words text-meta text-[var(--weir-ink-3)]"
-                    }
-                  >
-                    {info.isUnknown
-                      ? `${info.label} · ${info.detail}`
-                      : info.label}
+                  <span className={`min-w-0 break-words text-meta ${textCls}`}>
+                    {formatSubCheckText(info)}
                   </span>
                 </InsetRow>
               );
             })}
           </InsetRows>
+          </div>
         )}
       </div>
     </InsetGroup>
@@ -190,7 +187,7 @@ export function SubImpactPanel({
               return (
                 <InsetRow
                   key={gate.gate_id}
-                  className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-7)] py-[var(--weir-gap-7)]"
+                  className="flex flex-wrap items-center justify-between gap-[var(--weir-gap-7)]"
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="font-medium text-body">{gate.name || `VPS #${gate.gate_id}`}</div>

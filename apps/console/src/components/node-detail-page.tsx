@@ -45,6 +45,7 @@ import { describeResult, originOf } from "../lib/audit-view";
 import { formatEdgeCandidateAddr, formatEdgeCandidateLabel, formatHost, maskSensitiveText, usePrivacy } from "../lib/privacy";
 import { useDryRunConfirm } from "./sub-impact";
 import { ExitSummary } from "./node-summary";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { ExitSelector } from "./exit-selector";
 import { exitErrorFields, exitKindName, probeText } from "./chain-exit";
 import { NodeAccess } from "./node-access";
@@ -75,6 +76,7 @@ import {
 import { formatByteRate } from "../lib/format-rate";
 import { formatEdgeDirectWarning, getCandidateStateMeta, summarizeProbeWhy } from "../lib/edge-meta";
 import { isGateOnline } from "../lib/lines-view";
+import { resolveNodeTestOutcome } from "../lib/node-test-outcome";
 import { bytes, date, type EdgeCandidateState, type Items, type NodeEdgeCandidate } from "../lib/models";
 
 const securityNames: Record<string, string> = { reality: "REALITY", tls: "TLS" };
@@ -126,8 +128,10 @@ function formatOriginCheck(v: boolean | null | undefined): string {
 }
 
 // 右侧的实测卡：点阵光环 + 三个读数（全部数字等宽 tabular-nums 对齐）
-function TestCard({ node }: { node: NodeItem }) {
-  const t = node.test;
+type TestCardState = Pick<ReturnType<typeof useNodeTest>, "busy" | "directBusy" | "directError" | "error" | "result" | "job">;
+function TestCard({ node, test }: { node: NodeItem; test?: TestCardState }) {
+  const { masked } = usePrivacy();
+  const t = test?.result ?? node.test;
   const edgeNode = node as NodeWithEdge;
   const tcp = checkValue(t?.tcp);
   const udp = t?.udp?.status === "passed" ? "通过" : t?.udp?.status === "not_applicable" ? "不支持" : t?.udp?.status === "failed" ? "失败" : "未知";
@@ -135,46 +139,30 @@ function TestCard({ node }: { node: NodeItem }) {
   const hasProbeBps = typeof edgeNode.probe_bps === "number" && Number.isFinite(edgeNode.probe_bps) && edgeNode.probe_bps > 0;
   const speedText = has24hRate ? formatByteRate(node.rate!.p90_bps) : hasProbeBps ? formatByteRate(edgeNode.probe_bps) : "未知";
   const speedLabel = has24hRate ? "24h 下载 P90" : hasProbeBps ? "单次实测速率" : "下载速率";
-  const dots = Array.from({ length: 5 }, (_, k) =>
-    Array.from({ length: 23 + k * 7 }, (_, i) => {
-      const a = (i / (23 + k * 7)) * Math.PI * 2;
-      return { x: 190 + Math.cos(a) * (19 + k * 23), y: 55 + Math.sin(a) * (9 + k * 9), o: 0.9 - k * 0.15 };
-    }),
-  ).flat();
+  const outcome = resolveNodeTestOutcome({ ...test, result: t, masked, maskText: maskSensitiveText });
+  const dots = Array.from({ length: 5 }, (_, k) => Array.from({ length: 23 + k * 7 }, (_, i) => {
+    const a = (i / (23 + k * 7)) * Math.PI * 2;
+    return { x: 190 + Math.cos(a) * (19 + k * 23), y: 55 + Math.sin(a) * (9 + k * 9), o: 0.9 - k * 0.15 };
+  })).flat();
   return (
     <Card className="px-[var(--weir-gap-21)] py-[var(--weir-gap-21)]">
       <div className="flex items-center justify-between gap-3">
         <b>最近实测</b>
-        <span className="font-[family-name:var(--weir-mono)] text-fine text-[var(--weir-ink-3)] tabular-nums">
-          {t ? `${new Date(t.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })} · ${t.location === "gate" ? "在 VPS 上" : "在中心"}` : "还没有实测"}
+        <span className={`font-[family-name:var(--weir-mono)] text-fine tabular-nums ${outcome.headClass}`}>
+          {outcome.headText}
         </span>
       </div>
+      {outcome.reasonText && <p className={`mt-1 mb-0 break-words text-fine ${outcome.reasonTone}`}>{outcome.reasonText}</p>}
       <svg viewBox="0 0 381 111" className="my-[var(--weir-gap-13)] block h-[111px] w-full" aria-hidden>
-        {dots.map((d, i) => (
-          <circle
-            key={i}
-            cx={d.x}
-            cy={d.y}
-            r={1.5}
-            opacity={t?.status === "passed" ? d.o : d.o * 0.37}
-            fill={t?.status === "failed" ? "var(--weir-bad)" : "var(--weir-dot-line)"}
-          />
-        ))}
+        {dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r={1.5} opacity={outcome.isPassed ? d.o : d.o * 0.37} fill={outcome.dotFill} />)}
       </svg>
       <div className="grid grid-cols-3 gap-3">
-        <div>
-          <span className="font-[family-name:var(--weir-mono)] text-title2 font-bold tabular-nums">{tcp.value}</span>
+        <div><span className="font-[family-name:var(--weir-mono)] text-title2 font-bold tabular-nums">{tcp.value}</span>
           {tcp.unit && <small className="ml-1 text-fine text-[var(--weir-ink-3)]">{tcp.unit}</small>}
-          <div className="text-fine text-[var(--weir-ink-3)]">TCP 建连</div>
-        </div>
-        <div>
-          <span className="font-[family-name:var(--weir-mono)] text-title2 font-bold tabular-nums">{speedText}</span>
-          <div className="text-fine text-[var(--weir-ink-3)]">{speedLabel}</div>
-        </div>
-        <div>
-          <span className="text-headline font-bold">{udp}</span>
-          <div className="text-fine text-[var(--weir-ink-3)]">UDP</div>
-        </div>
+          <div className="text-fine text-[var(--weir-ink-3)]">TCP 建连</div></div>
+        <div><span className="font-[family-name:var(--weir-mono)] text-title2 font-bold tabular-nums">{speedText}</span>
+          <div className="text-fine text-[var(--weir-ink-3)]">{speedLabel}</div></div>
+        <div><span className="text-headline font-bold">{udp}</span><div className="text-fine text-[var(--weir-ink-3)]">UDP</div></div>
       </div>
     </Card>
   );
@@ -1070,7 +1058,7 @@ export function NodeDetailPage({
               <p className="mt-2 mb-0 text-meta text-[var(--weir-ink-3)]">隐藏落地节点不开放公网客户端入站，仅经原生 SS-2022 UoT 承载入口 VPS 转发流量。</p>
             </Card>
           ) : (
-            <TestCard node={n} />
+            <TestCard node={n} test={test} />
           )
         }
       />
@@ -1367,7 +1355,7 @@ export function NodeDetailPage({
                                     <Badge
                                       variant="soft"
                                       tone="info"
-                                      title="未达到 k-匿名门限（少于 3 位独立用户），仅用于私有自愈，不输入 AI / Laya"
+                                      title="未达到 k-匿名门限（少于 3 位独立用户），仅用于私有自愈，不输入 AI / 判断模型"
                                     >
                                       私有
                                     </Badge>
@@ -1487,7 +1475,11 @@ export function NodeDetailPage({
           <div className="text-body">
             <ExitSummary exit={nodeData.exit} expanded />
           </div>
-          {nodeData.exit.kind !== "freedom" && <p className="m-0 text-meta text-[var(--weir-ink-3)]">{maskSensitiveText(probeText(nodeData.exit.probe), masked)}</p>}
+          {nodeData.exit.kind !== "freedom" && (
+            <p className="m-0 text-meta text-[var(--weir-ink-3)]">
+              {maskSensitiveText(probeText(pickExitProbe(nodeData.exit, n.gate_id)), masked)}
+            </p>
+          )}
           <PendingExitStatusLine nodeId={n.id} gateId={n.gate_id} />
           <NodeExitEditor node={nodeData} nodes={cachedNodes} />
           <div className="flex flex-wrap gap-2">
@@ -1579,11 +1571,12 @@ function NodeExitEditor({ node, nodes }: { node: NodeItem; nodes: NodeItem[] }) 
           toast("新出口等待验证", { tone: "warn", description: "验证通过前保留原出口。" });
         } else {
           client.setQueryData<NodeItem[]>(["nodes"], (old) => old?.map((x) => (x.id === updated.id ? updated : x)));
+          const updatedProbe = updated.exit ? pickExitProbe(updated.exit, updated.gate_id) : undefined;
           const probeSummary =
             updated.exit?.kind === "freedom"
               ? "直连无需出口代理实测"
-              : updated.exit?.probe
-                ? maskSensitiveText(probeText(updated.exit.probe), masked)
+              : updatedProbe
+                ? maskSensitiveText(probeText(updatedProbe), masked)
                 : "已排队后台复测";
           const applyState = updated.application?.state;
           const applySummary =

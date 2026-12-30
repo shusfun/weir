@@ -97,7 +97,7 @@ test("C10-2: DiffLine 仅在 lib/drafts.ts 定义，gates.tsx 删除 DraftWithIm
 });
 
 // ---------- C10-3: OpsOverview 两张卡对齐 Card variant="inset" + CardContent + InsetRows ----------
-test("C10-3: OpsOverview 已拦下与 Laya 判断卡片使用 Card variant=inset + CardContent，不含 p-0", () => {
+test("C10-3: OpsOverview 已拦下与模型判断卡片使用 Card variant=inset + CardContent，不含 p-0", () => {
   const sampleRecord = {
     id: "rec-1",
     draft_id: "d-1",

@@ -28,13 +28,11 @@ interface DeleteImpact {
   links: number[];
   credentials: number[];
   certificates: DeleteObject[];
-  laya: boolean;
   online?: boolean;
   colocated?: boolean;
   ever_seen?: boolean;
   require_confirm_name?: boolean;
   will_revoke?: boolean;
-  will_stop_laya?: boolean;
   sub_sources?: DeleteObject[];
   edge_feeds?: DeleteObject[];
   default_fetch_gate?: boolean;
@@ -194,7 +192,7 @@ export function GateLifecycle({
 
 const refreshKeys = [
   "gates", "nodes", "exits", "routes", "users", "links",
-  "node-catalog", "certs", "laya", "local-gate", "subscription-sources", "cloudflare-settings",
+  "node-catalog", "certs", "local-gate", "subscription-sources", "cloudflare-settings",
 ] as const;
 
 function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void; onDeleted?: () => void }) {
@@ -408,10 +406,6 @@ function GateDelete({ gate, close, onDeleted }: { gate: Gate; close: () => void;
                   这是中心同机执行端，删除后将隐藏整机卸载命令以免误删控制中心与本地数据；如需重新启用，请前往{" "}
                   <TextLink render={<Link to="/ops/observe?tab=resources" onClick={finishClose} />}>运行观测 → 本机与中心资源</TextLink>。
                 </Notice>
-              )}
-
-              {(p.will_stop_laya || p.laya) && (
-                <Notice tone="warn">Laya 当前部署或绑定在此 VPS，删除时将停用 Laya 并解除设备绑定；重新选择设备并验证后才能启用。</Notice>
               )}
 
               {p.default_fetch_gate && (

@@ -109,7 +109,7 @@ export function LocalGateControl() {
             <Button size="sm" disabled={d.state !== "enabled"} render={<Link to={`/gates?new=${d.gate_id}`} />}>创建本机节点</Button>
           </>
         )}
-        <Button size="sm" variant="ghost" render={<Link to="/system?tab=ai&setting=laya&host=center" />}>管理 Laya</Button>
+        <Button size="sm" variant="ghost" render={<Link to="/system?tab=ai&setting=judge" />}>判断模型设置</Button>
       </div>
       {d.operation && <HostOperation operation={d.operation} />}
       {error && <Notice tone="bad">{error}</Notice>}

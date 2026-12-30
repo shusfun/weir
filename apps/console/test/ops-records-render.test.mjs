@@ -201,7 +201,7 @@ test("OpsRecords 在 confidence === 0 时渲染 0%", () => {
       ],
     },
   });
-  assert.match(html, /Laya 置信度 0%/);
+  assert.match(html, /模型置信度 0%/);
 });
 
 test("OpsRecords 在 corrupt_count === null 时渲染 warn 提示「损坏数量未知」", () => {

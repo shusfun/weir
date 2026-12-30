@@ -85,21 +85,24 @@ func TestUsageForRole(t *testing.T) {
 	}
 
 	centerUsage := usageForRole("center")
-	for _, want := range []string{"weir center", "weir kernel", "weir dsh", "weir laya"} {
+	for _, want := range []string{"weir center", "weir kernel", "weir dsh"} {
 		if !strings.Contains(centerUsage, want) {
 			t.Fatalf("center usage missing %q:\n%s", want, centerUsage)
 		}
 	}
-	for _, forbid := range []string{"weir gate", "weir scout"} {
+	for _, forbid := range []string{"weir gate", "weir scout", "weir laya"} {
 		if strings.Contains(centerUsage, forbid) {
 			t.Fatalf("center usage must not contain %q:\n%s", forbid, centerUsage)
 		}
 	}
 
 	standaloneUsage := usageForRole("standalone")
-	for _, want := range []string{"weir center", "weir gate", "weir scout", "weir kernel", "weir dsh", "weir laya"} {
+	for _, want := range []string{"weir center", "weir gate", "weir scout", "weir kernel", "weir dsh"} {
 		if !strings.Contains(standaloneUsage, want) {
 			t.Fatalf("standalone usage missing %q:\n%s", want, standaloneUsage)
 		}
+	}
+	if strings.Contains(standaloneUsage, "weir laya") {
+		t.Fatalf("standalone usage must not contain weir laya:\n%s", standaloneUsage)
 	}
 }

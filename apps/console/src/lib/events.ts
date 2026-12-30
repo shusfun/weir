@@ -53,7 +53,7 @@ const NUDGE_TARGETS: Record<string, readonly (readonly unknown[])[]> = {
   retention: [["retention-policy"]],
   notices: [["notices"], ["global-announcement"], ["traffic-leaks"], ["assets", "summary"]],
   defense: [["defense-events"], ["defense-blocks"], ["protection-actions"], ["protection-policy"], ["observe-observations"], ["observe-analyses"]],
-  laya: [["laya"], ["laya-hosting"], ["laya-targets"], ["gate-laya"], ["observe-observations"], ["observe-analyses"], ["observe-observation-days"]],
+  judge: [["judge"], ["observe-observations"], ["observe-analyses"], ["observe-observation-days"], ["observe-system-health"], ["ai-optimization"]],
   rollout: [["rollout-gate"], ["rollout-kernel"], ["gates"]],
   update: [["self-update-status"]],
   dsh: [["dsh"], ["ai-drafts"]],

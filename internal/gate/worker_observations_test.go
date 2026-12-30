@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -43,13 +44,35 @@ func TestWorkerSourceProbesDoNotRetainResponsesOrCredentials(t *testing.T) {
 	}
 }
 
-func TestWorkerObservationSnapshotsAreIndependent(t *testing.T) {
-	a := &Agent{}
-	observed := contracts.ComponentObservation{State: "available", ObservedAt: time.Now(), Version: "v0.18.0"}
-	a.workerObserved.components = map[string]contracts.ComponentObservation{"laya": observed}
-	copy := a.workerComponentSnapshot()
-	delete(copy, "laya")
-	if got := a.workerComponentSnapshot(); got["laya"].State != "available" {
-		t.Fatal("caller mutated stored observation")
+func TestGateRejectsRemovedLayaTasksAndRoutes(t *testing.T) {
+	a := &Agent{P: Paths{Root: t.TempDir()}}
+	if r := a.runAction(t.Context(), contracts.Action{Kind: "laya.classify", ExpiresAt: time.Now().Add(time.Minute)}); r.OK || r.Error != errUnknownAction.Error() {
+		t.Fatalf("runAction(laya.classify) = %+v, want error %q", r, errUnknownAction.Error())
+	}
+	if _, err := a.runCPUTask(t.Context(), contracts.Task{Kind: "laya.classify"}); err == nil {
+		t.Fatal("runCPUTask(laya.classify) unexpectedly succeeded")
+	}
+	caps := a.workerCapabilities()
+	for _, kind := range []string{"laya.prepare", "laya.install", "laya.remove", "laya.classify"} {
+		if _, ok := caps.Tasks[kind]; ok {
+			t.Fatalf("worker capabilities still advertise removed task %q", kind)
+		}
+	}
+	h := &Helper{P: Paths{KernelsDir: t.TempDir()}}
+	handler := h.Handler()
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/laya"},
+		{http.MethodPost, "/laya/prepare"},
+		{http.MethodGet, "/laya/prepare"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s status = %d, want 404 or 405", tc.method, tc.path, rec.Code)
+		}
 	}
 }

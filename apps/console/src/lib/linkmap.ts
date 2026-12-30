@@ -7,6 +7,11 @@ import { shouldTriggerUnknownReload } from "./geo-map-model";
 import type { ExitProbe, PortNeed, Reach } from "./core";
 import { queryClient, useQuery } from "./query";
 import { parseEventJson } from "./sse";
+import { linkMapStreamStatusText, resolveLinkMapStreamState, type LinkMapStreamState } from "./linkmap-stream";
+export {
+  LINKMAP_STREAM_DISCONNECTED, LINKMAP_STREAM_LABELS,
+  linkMapStreamStatusText, resolveLinkMapStreamState, type LinkMapStreamState,
+} from "./linkmap-stream";
 
 export interface GeoPlace {
   known: boolean;
@@ -168,7 +173,7 @@ export interface MapClientPlace {
 export interface LinkMap {
   admin: boolean;
   version: string;
-  geo: { ready: boolean; error?: string };
+  geo: { ready: boolean; manifest_ready: boolean; manifest_error?: string; error?: string; built?: string; fetched?: string };
   gates: MapGate[];
   exits: MapExit[];
   paths: MapPath[];
@@ -237,30 +242,19 @@ export class LiveStore {
   geoCoverage = new Map<string, ClientGeoCoverage>();
   pulses: { gate: number; at: number }[] = [];
   // connected：收到过 hello 且 35 秒内收到过任何消息（中心每 15 秒推一次 ping；反代可能不把断开传给浏览器）。
-  private open = false;
-  heardAt = 0;
-  get connected() {
-    return this.open && Date.now() - this.heardAt < 35_000;
-  }
+  private open = false; streamState: LinkMapStreamState = "connecting"; heardAt = 0;
+  setStreamState(next: LinkMapStreamState) { this.streamState = next; this.open = next === "live"; if (next === "live") this.heardAt = Date.now(); }
+  get connected() { return this.open && Date.now() - this.heardAt < 35_000; }
   set connected(v: boolean) {
-    this.open = v;
-    if (v) this.heardAt = Date.now();
+    if (v) this.setStreamState("live"); else { this.open = false; if (this.streamState === "live") this.streamState = "disconnected"; }
   }
   staleMs = 10_000;
   everyMs = 2_000;
 
   reset() {
-    this.paths.clear();
-    this.exits.clear();
-    this.nets.clear();
-    this.active.clear();
-    this.gateAt.clear();
-    this.liveStates.clear();
-    this.placeLive.clear();
-    this.geoCoverage.clear();
-    this.pulses.length = 0;
-    this.open = false;
-    this.heardAt = 0;
+    this.paths.clear(); this.exits.clear(); this.nets.clear(); this.active.clear();
+    this.gateAt.clear(); this.liveStates.clear(); this.placeLive.clear(); this.geoCoverage.clear();
+    this.pulses.length = 0; this.open = false; this.heardAt = 0; this.streamState = "connecting";
   }
 
   private push<K>(map: Map<K, Series>, key: K, at: number, r: Rate | undefined, limit: number) {
@@ -373,9 +367,10 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
       store.current.reset();
     }
     if (!enabled || range !== "live") {
-      store.current.connected = false;
+      store.current.setStreamState("disconnected");
       return;
     }
+    store.current.setStreamState(store.current.heardAt > 0 ? "reconnecting" : "connecting");
     // 浏览器只在网络断开时自动重连；服务端（或反代）回了非 200 时 EventSource 会永久关闭，这里按退避自己重建。
     // 页面隐藏或切到历史窗口（1h/24h）时暂停实时流与每秒刷新，恢复可见时重建并刷新快照。
     let es: EventSource | null = null;
@@ -390,7 +385,7 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
       retry = undefined;
       clearInterval(timer);
       timer = undefined;
-      store.current.connected = false;
+      store.current.setStreamState("disconnected");
     };
     const connect = () => {
       if (stopped || document.visibilityState === "hidden") return;
@@ -408,10 +403,8 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
         store.current.connected = true;
         store.current.staleMs = h.stale_ms ?? 10_000;
         store.current.everyMs = h.every_ms ?? 2_000;
-        if (h.live_states) {
-          store.current.setLiveStates(h.live_states);
-          setTick((n) => n + 1);
-        }
+        if (h.live_states) store.current.setLiveStates(h.live_states);
+        setTick((n) => n + 1);
         wait = 2000;
         if (mapRef.current && h.version && h.version !== mapRef.current.version) void reloadRef.current();
       });
@@ -443,7 +436,14 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
       es.addEventListener("topology", () => void reloadRef.current());
       es.addEventListener("ping", () => (store.current.heardAt = Date.now()));
       es.onerror = () => {
-        store.current.connected = false;
+        if (es?.readyState === EventSource.CONNECTING) {
+          // 服务端 2 分钟正常轮换或浏览器自动重连：保留已有数据不清空，切到重连中。
+          store.current.setStreamState("reconnecting");
+          setTick((n) => n + 1);
+          return;
+        }
+        store.current.setStreamState("disconnected");
+        setTick((n) => n + 1);
         if (es?.readyState === EventSource.CLOSED) reconnect();
       };
     };
@@ -464,7 +464,7 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
       timer = setInterval(() => {
         setTick((n) => n + 1);
         if (Date.now() - store.current.heardAt > 35_000) {
-          store.current.connected = false;
+          store.current.setStreamState("disconnected");
           reconnect();
         }
       }, 1000);
@@ -474,6 +474,7 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
         stopStream();
       } else if (!stopped) {
         wait = 2000;
+        store.current.setStreamState(store.current.heardAt > 0 ? "reconnecting" : "connecting");
         connect();
         startTimer();
         void reloadRef.current();
@@ -494,16 +495,12 @@ export function useLinkMap(admin: boolean, options: { enabled?: boolean; range?:
 }
 
 const liveStateLabels: Record<GateLiveStateKind, string> = {
-  receiving: "正在接收上报",
-  requested: "正在请求上报…",
-  unsupported: "Gate 不支持实时上报（能力版本不足）",
-  offline: "VPS 离线",
-  error: "实时上报异常",
+  receiving: "正在接收上报", requested: "正在请求上报…", unsupported: "Gate 不支持实时上报（能力版本不足）", offline: "VPS 离线", error: "实时上报异常",
 };
-
-// liveReasonText：把 SSE 下发的 live_states 与连接/超时原因翻译成明确中文提示，不再笼统只显示「未知」。
+// liveReasonText：把 SSE 下发的 live_states 与连接/超时原因翻译成明确中文提示，与页脚共用同一流状态判定。
 export function liveReasonText(store: LiveStore, gate: number, online?: boolean): string {
-  if (!store.connected) return "实时连接中断，正在重连";
+  const streamState = resolveLinkMapStreamState(store);
+  if (streamState !== "live") return linkMapStreamStatusText("live", streamState);
   const st = store.liveStateOf(gate);
   if (st) {
     if (st.reason?.trim()) return st.reason.trim();

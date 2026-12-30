@@ -683,7 +683,7 @@ function buildNormal(now: number): {
   const map: LinkMap = {
     admin: true,
     version: "demo-normal",
-    geo: { ready: true },
+    geo: { ready: true, manifest_ready: true },
     gates,
     exits,
     paths,
@@ -883,7 +883,7 @@ function buildScale600(now: number): {
     map: {
       admin: true,
       version: "demo-scale-600",
-      geo: { ready: true },
+      geo: { ready: true, manifest_ready: true },
       gates,
       exits,
       paths,

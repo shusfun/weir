@@ -115,7 +115,7 @@ export function ProtoVps() {
       })}>
         <FolderSlot title="添加 VPS" caption="用 SSH 一次装好" onClick={() => toast("打开添加 VPS（原型）")} />
       </FolderGrid>
-      <InsightBanner laya={false} title="刚配对的 VPS · 203.0.113.24：要建哪些协议？" progress="Xray 与 sing-box 已就绪，ufw 已启用，建节点时 Gate 自动放行端口"
+      <InsightBanner ai={false} title="刚配对的 VPS · 203.0.113.24：要建哪些协议？" progress="Xray 与 sing-box 已就绪，ufw 已启用，建节点时 Gate 自动放行端口"
         action={<Button onClick={() => toast("建 VLESS + REALITY 与 Hysteria2（原型）", { tone: "ok" })}>建推荐的 2 个</Button>} />
       <QuotaDialog gate={quota} close={() => setQuota(null)} />
     </div>

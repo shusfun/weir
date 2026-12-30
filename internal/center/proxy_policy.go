@@ -225,7 +225,7 @@ func (ti typeIndex) of(n *ent.Node) nodeType {
 
 // ---- 节点状况与排序 ----
 
-// nodeHealth：ok 可用；down 已知不可用（VPS 离线、配置应用失败、外部连不上、出口实测失败）；unknown 没有足够的观测。
+// nodeHealth：ok 可用；down 已知不可用（VPS 离线、配置应用失败、外部连不上、节点或出口实测失败）；unknown 没有足够的观测。
 // 只决定能不能用；排先后看速率（见 rate_rank.go）。
 type nodeHealth struct {
 	Status string `json:"status"`
@@ -259,16 +259,16 @@ func (s *Server) healthOf(ctx context.Context, n *ent.Node, g *ent.Gate) nodeHea
 		h.Why = why
 		return h
 	}
-	r, ok := s.loadReach(ctx, n.ID)
+	o, ok := s.latestNodeObservation(ctx, n, g)
 	switch {
 	case !ok:
 		h.Why = "还没有外部连接结果"
-	case r.Status == "failed":
-		return nodeHealth{Status: "down", Why: r.Why}
-	case r.Status == "ok":
+	case o.Status == "failed":
+		return nodeHealth{Status: "down", Why: o.Why}
+	case o.Status == "ok":
 		h.Status = "ok"
 	default:
-		h.Why = r.Why
+		h.Why = o.Why
 	}
 	return h
 }
@@ -291,7 +291,7 @@ func (s *Server) subPlan(ctx context.Context, p planned) (*subout.Plan, []subout
 	p.Policy = migrateProxyTargets(p.Policy)
 	items := make([]subout.Item, len(p.Entries))
 	for i, e := range p.Entries {
-		items[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, EdgeCandidateCode: e.EdgeCandidateCode, Auto: p.Ranked[i].Auto, Direct: !e.Chained, UDP: e.UDP}
+		items[i] = subout.Item{Link: e.URI, Type: e.Type, Ref: e.Ref, EdgeCandidateCode: e.EdgeCandidateCode, Health: p.Ranked[i].Health.Status, Auto: p.Ranked[i].Auto, Direct: !e.Chained, UDP: e.UDP}
 	}
 	plan := &subout.Plan{Groups: p.Policy.Groups, HiddenLines: p.Policy.HiddenLines, IntervalSec: p.Policy.Auto.RefreshMinutes * 60, UpdateSec: p.Policy.Auto.RefreshMinutes * 60, TestURL: subout.SubscriptionProbeURL}
 	plan.InheritedGroupMinimums = p.InheritedGroupMinimums

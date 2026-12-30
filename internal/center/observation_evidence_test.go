@@ -85,24 +85,24 @@ func TestObservationEvidenceLargeContextUsesBoundedToolAndExpires(t *testing.T) 
 				t.Fatal("other source accessed observation evidence")
 			}
 		}
-		// laya_remediation 可以读取所选观测证据，但仅允许候选池策略能力，严禁 edge.enable / ai.profile.update / node.update。
-		layaTok := randomHex(32)
-		layaCtx := withTrace(ctx, "0123456789abcdef0123456789abcdef")
-		layaGrant := securityRunGrant{RunID: randomHex(16), TraceID: "0123456789abcdef0123456789abcdef", Until: time.Now().Add(time.Minute), Observation: true, Point: "edge.bucket"}
-		if err := s.Store.KV.Set(layaCtx, "security-run:"+digest(layaTok), mustString(layaGrant), time.Minute); err != nil {
+		// judge_remediation 可以读取所选观测证据，但仅允许候选池策略能力，严禁 edge.enable / ai.profile.update / node.update。
+		judgeTok := randomHex(32)
+		judgeCtx := withTrace(ctx, "0123456789abcdef0123456789abcdef")
+		judgeGrant := securityRunGrant{RunID: randomHex(16), TraceID: "0123456789abcdef0123456789abcdef", Until: time.Now().Add(time.Minute), Observation: true, Point: "edge.bucket"}
+		if err := s.Store.KV.Set(judgeCtx, "security-run:"+digest(judgeTok), mustString(judgeGrant), time.Minute); err != nil {
 			t.Fatal(err)
 		}
-		if _, failed := toolText(t, h, layaTok, "get_observation_evidence", map[string]any{"context": id, "offset": 0}); failed {
-			t.Fatal("laya_remediation should access observation evidence")
+		if _, failed := toolText(t, h, judgeTok, "get_observation_evidence", map[string]any{"context": id, "offset": 0}); failed {
+			t.Fatal("judge_remediation should access observation evidence")
 		}
-		if layaActions, failed := toolText(t, h, layaTok, "list_actions", map[string]any{}); failed ||
-			!strings.Contains(layaActions, "edge.pool.adopt_candidate") ||
-			!strings.Contains(layaActions, "edge.pool.update_policy") ||
-			!strings.Contains(layaActions, "edge.pool.retire_candidate") ||
-			strings.Contains(layaActions, `"edge.enable"`) ||
-			strings.Contains(layaActions, "ai.profile.update") ||
-			strings.Contains(layaActions, "node.update") {
-			t.Fatalf("laya_remediation action whitelist mismatch: %s", layaActions)
+		if judgeActions, failed := toolText(t, h, judgeTok, "list_actions", map[string]any{}); failed ||
+			!strings.Contains(judgeActions, "edge.pool.adopt_candidate") ||
+			!strings.Contains(judgeActions, "edge.pool.update_policy") ||
+			!strings.Contains(judgeActions, "edge.pool.retire_candidate") ||
+			strings.Contains(judgeActions, `"edge.enable"`) ||
+			strings.Contains(judgeActions, "ai.profile.update") ||
+			strings.Contains(judgeActions, "node.update") {
+			t.Fatalf("judge_remediation action whitelist mismatch: %s", judgeActions)
 		}
 		if code, _ := mcpCall(t, h, "invalid", "tools/list", nil); code != 401 {
 			t.Fatal("invalid MCP token accepted")

@@ -42,8 +42,12 @@ export function ProtoOverview() {
             </CardContent>
           </Card>
           <Card size="sm">
-            <CardHeader title="Laya" description="东京-1 还没装 Laya，安全事件不会自动收紧。" actions={<Badge variant="soft">未部署</Badge>} />
-            <CardContent><Button size="sm" variant="outline" onClick={() => toast("开始部署 Laya 到东京-1（原型）")}>部署到东京-1</Button></CardContent>
+            <CardHeader
+              title="判断模型"
+              description="尚未配置 OpenAI、Anthropic、Gemini 或兼容中转站，安全事件不会自动初筛。"
+              actions={<Badge variant="soft">未配置</Badge>}
+            />
+            <CardContent><Button size="sm" variant="outline" onClick={() => toast("前往系统设置配置判断模型（原型）")}>去配置</Button></CardContent>
           </Card>
           <Card size="sm">
             <CardHeader title="dsh" description="有新版本 0.9.4，更新时 AI 助手停用约 20 秒。" actions={<Badge variant="soft" tone="ok">运行中</Badge>} />

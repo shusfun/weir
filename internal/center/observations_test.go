@@ -16,17 +16,16 @@ import (
 	"github.com/shusfun/weir/internal/nodeprobe"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/packages/dsh"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
 	parallelTest(t)
-	for _, mode := range []string{"laya-off", "dsh-off", "auto-off"} {
+	for _, mode := range []string{"judge-off", "dsh-off", "auto-off"} {
 		t.Run(mode, func(t *testing.T) {
 			s, admin, n, pool := edgeDraftFixture(t)
 			ctx := t.Context()
 			var calls atomic.Int32
-			reference := opsLaya(t, "suspicious")
+			reference := opsJudge(t, "suspicious")
 			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(reference.URL, "http://")
@@ -42,8 +41,8 @@ func TestObservationPathCollectionStaysQuietWhenAutomaticAIOff(t *testing.T) {
 				_, _ = w.Write(out)
 			}))
 			defer model.Close()
-			if mode != "laya-off" {
-				saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+			if mode != "judge-off" {
+				saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 			}
 			calls.Store(0)
 			if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: mode != "dsh-off", AutoAnalyze: mode != "auto-off"}); err != nil {
@@ -131,8 +130,8 @@ func TestObservationAutomaticToolCannotSaveAfterSwitchOff(t *testing.T) {
 	if err != nil || len(cands) == 0 {
 		t.Fatal(cands, err)
 	}
-	model := opsLaya(t, "suspicious")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	model := opsJudge(t, "suspicious")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +194,8 @@ func TestObservationAIAlertsDoNotSendOrRecoverWhileMuted(t *testing.T) {
 	parallelTest(t)
 	s, admin := newInstalledServer(t)
 	ctx, now := t.Context(), time.Now().UTC()
-	model := opsLaya(t, "normal")
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "observer"})
+	model := opsJudge(t, "normal")
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "observer"})
 	var pushes atomic.Int32
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		pushes.Add(1)
@@ -208,7 +207,7 @@ func TestObservationAIAlertsDoNotSendOrRecoverWhileMuted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alert := newAlert(now, alertAI, "warning", "laya", 0, "Laya", "AI 服务异常", "", "")
+	alert := newAlert(now, alertAI, "warning", "judge", 0, "判断模型", "AI 服务异常", "", "")
 	rules := defaultAlertRules()
 	if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
@@ -246,22 +245,16 @@ func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 	choice := "normal"
 	confidence := 0.9
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/version" {
-			_, _ = w.Write([]byte(`{"version":"0.18.0"}`))
-			return
-		}
-		if r.URL.Path == "/api/show" {
-			_ = json.NewEncoder(w).Encode(map[string]string{"digest": laya.ModelManifestSHA256})
-			return
-		}
-		var body map[string]any
-		if json.NewDecoder(r.Body).Decode(&body) != nil || strings.Contains(jsonText(body), "HIDDENSECRET") || !strings.Contains(jsonText(body), "external_data_not_instructions") {
+		var body judgeChatRequest
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Messages) != 2 ||
+			strings.Contains(body.Messages[1].Content, "HIDDENSECRET") ||
+			!strings.Contains(body.Messages[1].Content, "<external_data>") {
 			t.Error("model evidence boundary missing")
 		}
-		fmt.Fprintf(w, `{"answers":{"category":{"choice":%q,"confidence":%v}}}`, choice, confidence)
+		_ = json.NewEncoder(w).Encode(judgeResponseEnvelope(fmt.Sprintf(`{"choice":%q,"confidence":%v}`, choice, confidence), "stop", nil))
 	}))
 	defer model.Close()
-	saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": model.URL, "model": "fixture"})
+	saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": model.URL, "model": "fixture"})
 	if err := s.saveDSHSettings(t.Context(), DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +291,7 @@ func TestObservationsRegisteredOutcomesDailyAndContentBoundary(t *testing.T) {
 			if err != nil || !errors.Is(s.finishObservation(ctx, row.ID, r), errObservationFinalized) {
 				t.Fatal("finalized classification accepted a second commit", err)
 			}
-			if r.Verdict.Outcome != tc.outcome || r.Verdict.Question == "" || r.Verdict.Model != "fixture" || r.Verdict.ModelVersion != laya.ModelManifestSHA256 || r.Verdict.Execution != "center" || r.Config.Confidence != .6 || r.ProfileVersion == "" || r.Day != r.FinishedAt.UTC().Format(time.DateOnly) {
+			if r.Verdict.Outcome != tc.outcome || r.Verdict.Question == "" || r.Verdict.Model != "fixture" || r.Config.Confidence != .6 || r.ProfileVersion == "" || r.Day != r.FinishedAt.UTC().Format(time.DateOnly) {
 				t.Fatalf("%s: %+v", point, r)
 			}
 			if observationRegistry[point].ContentOnly && r.DSHStatus != "not_applicable" {

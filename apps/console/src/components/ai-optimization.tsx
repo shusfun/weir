@@ -48,6 +48,7 @@ import {
 } from "./expiry-fields";
 import { State } from "./feedback";
 import { Section } from "./system-settings";
+import { formatJudgeUsageSummary, JUDGE_COST_UNKNOWN_TEXT, type JudgeUsageView } from "../features/ai/judge-model";
 
 const MAX_MODEL_PRICE_PER_MILLION = 1_000_000_000_000_000n;
 
@@ -65,7 +66,7 @@ export interface AIOptimizationReadiness {
   auto_analyze: boolean;
   edge_observation_enabled: boolean;
   cost_limit_configured: boolean;
-  laya_enabled: boolean;
+  judge_enabled: boolean;
   active_buckets_count: number;
   degraded_buckets_count: number;
 }
@@ -131,17 +132,12 @@ export interface AIWebUsageView extends AICostSummary {
   tokens: ModelTokenCounters;
 }
 
-export interface AILayaUsageView {
-  local_calls: number;
-  local_no_api_cost: boolean;
-}
-
 export interface AIUsageDayView extends AICostSummary {
   day: string;
   timezone?: string;
   headless: AIHeadlessUsageView;
   web: AIWebUsageView;
-  laya: AILayaUsageView;
+  judge?: JudgeUsageView | null;
 }
 
 export interface AIUsageResponse {
@@ -164,7 +160,7 @@ export interface AIUsageResponse {
   totals: {
     headless: AIHeadlessUsageView;
     web: AIWebUsageView;
-    laya: AILayaUsageView;
+    judge?: JudgeUsageView | null;
     currency: string;
     currency_decimals: number;
     cost_status: "known" | "unknown";
@@ -252,7 +248,7 @@ export function resolveAICostDisplay(opts: {
   };
 }
 
-/** 查今日条目（可能尚无记录，此时后台调用与 Laya 均为 0，仍需校验 web_usage_status）。 */
+/** 查今日条目（可能尚无记录，此时后台调用为 0，仍需校验 web_usage_status）。 */
 export function resolveTodayUsageSummary(usage: AIUsageResponse): {
   autoRuns: number;
   autoLimit: number;
@@ -402,7 +398,7 @@ export function AIOptimizationCard() {
       <Section
         sub
         title="A. CF 优选持续自动优化"
-        description="按巡检间隔监测活跃网络桶（edge.bucket）劣化信号并生成待确认优化草稿；所有变更仍走 Laya 复判、实测验证与管理员确认闭环。"
+        description="按巡检间隔监测活跃网络桶（edge.bucket）劣化信号并生成待确认优化草稿；所有变更仍走执行前复判、实测验证与管理员确认闭环。"
       >
         {opt.isPending || opt.error || !opt.data ? (
           <State loading={opt.isPending} error={opt.error} onRetry={() => void opt.refetch()} />
@@ -429,7 +425,7 @@ export function AIOptimizationCard() {
 
       <Notice tone="info">
         近 30 天用量与费用明细已收敛至{" "}
-        <TextLink render={<Link to="/ops/observe?tab=laya" />}>运行观测 → AI 判断与费用</TextLink>，这里只维护优化策略、模型单价与预算上限。
+        <TextLink render={<Link to="/ops/observe?tab=ai" />}>运行观测 → AI 判断与费用</TextLink>，这里只维护优化策略、模型单价与预算上限。
       </Notice>
     </div>
   );
@@ -499,7 +495,7 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
   const degradedBuckets = typeof r.degraded_buckets_count === "number" && Number.isFinite(r.degraded_buckets_count) ? r.degraded_buckets_count : null;
   const readinessItems: { label: string; ok: boolean; detail: string }[] = [
     { label: "dsh 服务已启用", ok: r.dsh_enabled, detail: r.dsh_enabled ? "已开启" : "需在 AI 设置中启用 dsh" },
-    { label: "Laya 自动初筛（可选）", ok: r.laya_enabled, detail: r.laya_enabled ? "已开启" : "可选（开启时用于初筛与执行前复判；未开启时仍可在预算护栏内运行并由管理员确认）" },
+    { label: "判断模型初筛（可选）", ok: r.judge_enabled, detail: r.judge_enabled ? "已开启" : "可选（开启时用于初筛与执行前复判；未开启时仍可在预算护栏内运行并由管理员确认）" },
     { label: "可疑事件自动交给 dsh 分析", ok: r.auto_analyze, detail: r.auto_analyze ? "已开启" : "需在 AI 设置中开启自动分析开关" },
     { label: "CF 优选网络桶观察点（edge.bucket）", ok: r.edge_observation_enabled, detail: r.edge_observation_enabled ? "已开启" : "需在「AI 偏好与观察点」开启" },
     { label: "模型费用日/月预算上限", ok: r.cost_limit_configured, detail: r.cost_limit_configured ? "已配置" : "请在下方设置至少一项日或月预算上限" },
@@ -550,7 +546,7 @@ function OptimizationSettingsForm({ view }: { view: AIOptimizationView }) {
           <SwitchField
             placement="end"
             label="发现网络桶劣化时自动提交观察与起草"
-            description="关闭后仅记录分桶观测与自动规则升降级，不自动进入 Laya/dsh 起草流程。"
+            description="关闭后仅记录分桶观测与自动规则升降级，不自动进入判断模型 / dsh 起草流程。"
             checked={form.auto_draft}
             onCheckedChange={(auto_draft) => setForm((prev) => ({ ...prev, auto_draft }))}
           />
@@ -1060,6 +1056,7 @@ export function UsageSummaryPanel({ usage, onRefresh }: { usage: AIUsageResponse
     webStatus: usage.web_usage_status,
   });
   const todaySummary = resolveTodayUsageSummary(usage);
+  const totalJudge = formatJudgeUsageSummary(usage.totals.judge);
 
   return (
     <div className="stack">
@@ -1110,10 +1107,9 @@ export function UsageSummaryPanel({ usage, onRefresh }: { usage: AIUsageResponse
                 : "Web 用量状态未知",
           },
           {
-            label: "Laya 本地推理",
-            value: `${usage.totals.laya.local_calls}`,
-            unit: "次",
-            caption: "本地推理，无外呼 API 费用",
+            label: "判断模型用量",
+            value: totalJudge.tokensKnown ? totalJudge.tokensText : null,
+            caption: `${totalJudge.callsText} · ${JUDGE_COST_UNKNOWN_TEXT}`,
           },
         ]}
       />
@@ -1133,7 +1129,7 @@ export function UsageSummaryPanel({ usage, onRefresh }: { usage: AIUsageResponse
       </div>
 
       {usage.items.length === 0 ? (
-        <State empty="近 30 天暂无 AI 用量记录" detail="触发 Laya 观察、后台分析或 Web 对话后会在此按天汇总。" />
+        <State empty="近 30 天暂无 AI 用量记录" detail="触发判断模型观察、后台分析或 Web 对话后会在此按天汇总。" />
       ) : (
         <div className="w-full min-w-0 overflow-x-auto">
           <Table>
@@ -1142,7 +1138,7 @@ export function UsageSummaryPanel({ usage, onRefresh }: { usage: AIUsageResponse
                 <TableHead>日期</TableHead>
                 <TableHead className="text-right">后台（headless）</TableHead>
                 <TableHead className="text-right">Web 对话</TableHead>
-                <TableHead className="text-right">Laya 本地</TableHead>
+                <TableHead className="text-right">判断模型</TableHead>
                 <TableHead className="text-right">当日总费用</TableHead>
               </TableRow>
             </TableHeader>
@@ -1161,6 +1157,7 @@ export function UsageSummaryPanel({ usage, onRefresh }: { usage: AIUsageResponse
                   webStatus: row.web.status,
                   usageMissingRuns: row.headless.usage_missing_runs,
                 });
+                const rowJudge = formatJudgeUsageSummary(row.judge);
                 return (
                   <TableRow key={row.day}>
                     <TableCell className="font-[family-name:var(--weir-mono)] whitespace-nowrap tabular-nums">
@@ -1197,8 +1194,8 @@ export function UsageSummaryPanel({ usage, onRefresh }: { usage: AIUsageResponse
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      <div className="font-[family-name:var(--weir-mono)]">{row.laya.local_calls} 次</div>
-                      <small className="text-[var(--weir-ink-3)]">无外呼 API 费用</small>
+                      <div className="font-[family-name:var(--weir-mono)]">{rowJudge.tokensText} · {rowJudge.callsText}</div>
+                      <small className="text-[var(--weir-ink-3)]">{rowJudge.costText}</small>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {dayTotal.known ? (

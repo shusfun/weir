@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -693,39 +692,7 @@ func modelSafe(v any) any {
 	return v
 }
 
-// 字段名识别不到的机密：日志、错误、外部文本里夹带的凭据。凭据 UUID 只用作节点密码，对象编号都是整数或十六进制，不会误伤。
-var (
-	secretPEM   = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)`)
-	secretUUID  = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	secretLink  = regexp.MustCompile(`(?i)\b(vless|vmess|trojan|ss|ssr|hysteria2|hy2|tuic|socks5?|https?|anytls|wireguard|wg)://[^\s"'<>]+`)
-	secretPair  = regexp.MustCompile(`(?i)\b(password|passwd|pass|token|secret|private[_-]?key|psk|uuid|auth)\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;&"']+)`)
-	secretSubID = regexp.MustCompile(`/sub/[A-Za-z0-9_-]{16,}`)
-)
-
-func redactText(s string) string {
-	if len(s) < 8 {
-		return s
-	}
-	s = secretPEM.ReplaceAllString(s, "<redacted>")
-	s = secretLink.ReplaceAllStringFunc(s, maskURL)
-	s = secretSubID.ReplaceAllString(s, "/sub/<redacted>")
-	s = secretPair.ReplaceAllString(s, "$1=<redacted>")
-	return secretUUID.ReplaceAllString(s, "<redacted>")
-}
-
 func isBool(v any) bool { _, ok := v.(bool); return ok }
-
-// maskURL 只留协议与主机（订阅地址的路径和查询里常带令牌，节点链接的用户名就是密码）。
-func maskURL(raw string) string {
-	if strings.TrimSpace(raw) == "" {
-		return raw
-	}
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme == "" || u.Hostname() == "" || !strings.Contains(u.Hostname(), ".") && !strings.Contains(u.Hostname(), ":") {
-		return "<redacted>"
-	}
-	return u.Scheme + "://" + u.Hostname() + "/<redacted>"
-}
 
 // withoutSecrets 是写进审计的参数：机密参数只记已填 / 未填。
 func withoutSecrets(params []Param, args map[string]any) map[string]any {

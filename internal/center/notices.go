@@ -19,14 +19,12 @@ import (
 	"github.com/shusfun/weir/internal/ghrelease"
 	"github.com/shusfun/weir/internal/kernelconf"
 	"github.com/shusfun/weir/internal/kernels"
-	"github.com/shusfun/weir/internal/layahost"
 	"github.com/shusfun/weir/internal/selfupdate"
 	"github.com/shusfun/weir/internal/store/ent"
 	entexit "github.com/shusfun/weir/internal/store/ent/exit"
 	"github.com/shusfun/weir/internal/store/ent/gate"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 // 管理员通知：中心按当前状态算出要处理的问题，只给管理员看。问题解决后自然消失；
@@ -335,15 +333,10 @@ func classifyReleaseErr(err error) (code string, retryable bool) {
 }
 
 type recommendationRuntime struct {
-	mu             sync.Mutex
-	snapshots      map[string]recommendationSnapshot
-	running        map[string]bool
-	lifetime       context.Context
-	layaKey        string
-	layaAt         time.Time
-	layaRun        bool
-	layaWait       chan struct{}
-	layaGeneration uint64
+	mu        sync.Mutex
+	snapshots map[string]recommendationSnapshot
+	running   map[string]bool
+	lifetime  context.Context
 }
 
 var recommendationRuntimes sync.Map // weak.Pointer[Server] -> *recommendationRuntime
@@ -581,7 +574,6 @@ func (s *Server) notices(ctx context.Context) []Notice {
 		}
 		break
 	}
-	out = append(out, s.layaIdleNotices(ctx)...)
 	out = append(out, s.edgeNoSpareNotices(ctx)...)
 	if free, ok := diskFree(s.dataDir()); ok && free < 1<<30 {
 		out = append(out, Notice{ID: fmt.Sprintf("disk-low:%d", free>>28), Level: "warn", Title: "数据目录剩余空间不足 1 GB", Detail: fmt.Sprintf("%s 还剩 %.1f GB；内核缓存与备份需要空间。", s.dataDir(), float64(free)/(1<<30))})
@@ -688,99 +680,6 @@ func (s *Server) enrichExpiryNoticeActions(ctx context.Context, items []Notice) 
 				items[i].Action = buildRenewAction("exit", e.ID, e.ExpiresAt, e.RenewalCycle, to)
 			}
 		}
-	}
-}
-
-func (s *Server) layaIdleNotices(ctx context.Context) []Notice {
-	configured, _, err := s.readLayaSettings(ctx)
-	if err != nil || configured.Enabled {
-		return nil
-	}
-	now := time.Now()
-	var readyNames []string
-	var firstGateID int
-	centerRunning := false
-	if doc, err := s.layaHostDeployment(); err == nil {
-		centerRunning = s.centerLayaRunning(ctx, doc)
-		if centerRunning {
-			readyNames = append(readyNames, "中心本机")
-		}
-	}
-	if gates, err := s.Store.Ent.Gate.Query().Where(gate.StatusEQ(gate.StatusActive)).All(ctx); err == nil {
-		for _, g := range gates {
-			if !gateOnline(g) || colocated(g) {
-				continue
-			}
-			obs, obsErr := s.gateLayaObservation(ctx, g.ID)
-			if obsErr == nil && freshObservation(obs.ObservedAt, now, 2*time.Minute) && obs.State == "available" {
-				readyNames = append(readyNames, "VPS「"+g.Name+"」")
-				if firstGateID == 0 {
-					firstGateID = g.ID
-				}
-			}
-		}
-	}
-	if len(readyNames) == 0 {
-		return nil
-	}
-	level := "info"
-	detail := fmt.Sprintf("检测到 %s 已有运行中的 Laya，但尚未在接入设置中实测启用。", strings.Join(readyNames, "、"))
-	if s.dshSettings(ctx).AutoAnalyze {
-		level = "warn"
-		detail = fmt.Sprintf("检测到 %s 已有运行中的 Laya，但尚未实测启用；dsh 自动分析正在等待 Laya 初筛结果。", strings.Join(readyNames, "、"))
-	}
-	to := "/system?setting=laya"
-	label := "去实测启用"
-	if !centerRunning && firstGateID > 0 {
-		to = fmt.Sprintf("/gates?gate=%d&detail_tab=laya", firstGateID)
-		label = "去 VPS 实测启用"
-	}
-	return []Notice{{
-		ID:     "laya-deployed-disabled",
-		Level:  level,
-		Title:  "Laya 已部署运行，但尚未启用",
-		Detail: detail,
-		Action: &NoticeAction{Kind: "open", Label: label, To: to},
-	}}
-}
-
-func (s *Server) centerLayaRunning(ctx context.Context, doc layahost.Deployment) bool {
-	state := s.recommendationRuntime()
-	key := strings.Join([]string{s.Config.LayaHost.Directory, s.Config.LayaHost.Socket, doc.Version, doc.Spec.Digest}, "\x00")
-	for {
-		state.mu.Lock()
-		if state.layaKey == key && state.layaAt.After(time.Time{}) && time.Since(state.layaAt) < 30*time.Second {
-			running := state.layaRun
-			state.mu.Unlock()
-			return running
-		}
-		if wait := state.layaWait; wait != nil {
-			state.mu.Unlock()
-			select {
-			case <-wait:
-				continue
-			case <-ctx.Done():
-				return false
-			}
-		}
-		wait := make(chan struct{})
-		state.layaWait = wait
-		generation := state.layaGeneration
-		state.mu.Unlock()
-		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
-		status, err := s.layaHostCall(probeCtx, doc, "status")
-		cancel()
-		running := err == nil && status.Status.State == laya.StateRunning
-		state.mu.Lock()
-		if err == nil && ctx.Err() == nil && state.layaGeneration == generation {
-			state.layaKey, state.layaAt, state.layaRun = key, time.Now(), running
-		}
-		if state.layaWait == wait {
-			state.layaWait = nil
-		}
-		close(wait)
-		state.mu.Unlock()
-		return running
 	}
 }
 

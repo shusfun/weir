@@ -324,7 +324,7 @@ func TestAISelectorGroupHealthDownAndEmpty(t *testing.T) {
 		},
 	}
 
-	// 1. gateB 全部节点 down → 正常 gateE 在前，第 2 档 gateA（中心同机）在后。
+	// 1. gateB 全部节点 down → 正常 gateE 在前，第 2 档 gateA（中心同机）其次，down 的 gateB 保留并排末尾（不剔除）。
 	rankedBDown := slices.Clone(f.ranked)
 	for i, e := range f.entries {
 		if f.nodeGateByID[e.Ref] == f.gateB.ID {
@@ -335,31 +335,53 @@ func TestAISelectorGroupHealthDownAndEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expandSelectorGroups (gateB down) error: %v", err)
 	}
-	wantEA := []string{
+	wantEAB := []string{
+		"node:" + itoa(f.nodeEHy2.ID),
+		"node:" + itoa(f.nodeETuic.ID),
+		"node:" + itoa(f.nodeEVless.ID),
+		"node:" + itoa(f.nodeETrojan.ID),
+		"node:" + itoa(f.nodeAHy2.ID),
+		"node:" + itoa(f.nodeBHy2.ID),
+		"node:" + itoa(f.nodeBTuic.ID),
+		"node:" + itoa(f.nodeBVless.ID),
+	}
+	if !slices.Equal(gotBDown.Groups[0].Members, wantEAB) {
+		t.Fatalf("gateB down members = %v, want %v", gotBDown.Groups[0].Members, wantEAB)
+	}
+
+	// 2. 全部节点探测 down → 仍保留全部结构合格成员（不因探测失败清空）。
+	rankedAllDown := slices.Clone(f.ranked)
+	for i := range rankedAllDown {
+		rankedAllDown[i].Health.Status = "down"
+	}
+	gotAllDown, err := f.s.expandSelectorGroups(ctx, &ent.User{ID: 1}, pol, f.entries, rankedAllDown, f.gates)
+	if err != nil {
+		t.Fatalf("expandSelectorGroups (all down) error: %v", err)
+	}
+	wantAll := []string{
+		"node:" + itoa(f.nodeBHy2.ID),
+		"node:" + itoa(f.nodeBTuic.ID),
+		"node:" + itoa(f.nodeBVless.ID),
 		"node:" + itoa(f.nodeEHy2.ID),
 		"node:" + itoa(f.nodeETuic.ID),
 		"node:" + itoa(f.nodeEVless.ID),
 		"node:" + itoa(f.nodeETrojan.ID),
 		"node:" + itoa(f.nodeAHy2.ID),
 	}
-	if !slices.Equal(gotBDown.Groups[0].Members, wantEA) {
-		t.Fatalf("gateB down members = %v, want %v", gotBDown.Groups[0].Members, wantEA)
+	if !slices.Equal(gotAllDown.Groups[0].Members, wantAll) {
+		t.Fatalf("all down members = %v, want %v", gotAllDown.Groups[0].Members, wantAll)
 	}
 
-	// 2. 全部节点 down → Members 置空切片，不报错。
-	rankedAllDown := slices.Clone(f.ranked)
-	for i := range rankedAllDown {
-		rankedAllDown[i].Health.Status = "down"
-	}
-	gotEmpty, err := f.s.expandSelectorGroups(ctx, &ent.User{ID: 1}, pol, f.entries, rankedAllDown, f.gates)
+	// 3. 结构上无任何候选节点时 Members 置空切片，subPlan 标出空选择器告警；RenderPlan 省略该组并把规则改 REJECT。
+	gotEmpty, err := f.s.expandSelectorGroups(ctx, &ent.User{ID: 1}, pol, nil, nil, f.gates)
 	if err != nil {
-		t.Fatalf("expandSelectorGroups (all down) error: %v", err)
+		t.Fatalf("expandSelectorGroups (no candidates) error: %v", err)
 	}
 	if gotEmpty.Groups[0].Members == nil || len(gotEmpty.Groups[0].Members) != 0 {
-		t.Fatalf("all down members = %#v, want empty non-nil slice", gotEmpty.Groups[0].Members)
+		t.Fatalf("no candidates members = %#v, want empty non-nil slice", gotEmpty.Groups[0].Members)
 	}
 
-	// 3. subPlan 不查库且在 ExcludedNodes 标出空选择器告警；RenderPlan 省略该组并把规则改 REJECT。
+	// 4. subPlan 不查库且在 ExcludedNodes 标出空选择器告警；RenderPlan 省略该组并把规则改 REJECT。
 	plan, items := f.s.subPlan(ctx, planned{
 		Policy:  gotEmpty,
 		Source:  f.entries,

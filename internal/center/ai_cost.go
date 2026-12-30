@@ -74,16 +74,19 @@ type aiHeadlessDayUsage struct {
 	UsageMissingRuns int64                             `json:"usage_missing_runs"`
 }
 
-type aiLayaDayUsage struct {
-	LocalCalls     int64 `json:"local_calls"`
-	LocalNoAPICost bool  `json:"local_no_api_cost"`
+type aiJudgeDayUsage struct {
+	Calls              int64 `json:"calls"`
+	Failures           int64 `json:"failures"`
+	PromptTokens       int64 `json:"prompt_tokens"`
+	CompletionTokens   int64 `json:"completion_tokens"`
+	UsageReportedCalls int64 `json:"usage_reported_calls"`
 }
 
 type aiUsageDayRecord struct {
 	Day      string             `json:"day"`
 	Timezone string             `json:"timezone"`
 	Headless aiHeadlessDayUsage `json:"headless"`
-	Laya     aiLayaDayUsage     `json:"laya"`
+	Judge    aiJudgeDayUsage    `json:"judge"`
 }
 
 type aiCostSummary struct {
@@ -113,7 +116,7 @@ type aiUsageDayView struct {
 	Timezone string              `json:"timezone,omitempty"`
 	Headless aiHeadlessUsageView `json:"headless"`
 	Web      aiWebUsageView      `json:"web"`
-	Laya     aiLayaDayUsage      `json:"laya"`
+	Judge    aiJudgeDayUsage     `json:"judge"`
 	aiCostSummary
 }
 
@@ -424,7 +427,6 @@ func emptyAIUsageDay(day, tz string) aiUsageDayRecord {
 		Day:      day,
 		Timezone: tz,
 		Headless: aiHeadlessDayUsage{ByModel: map[string]dsh.ModelTokenCounters{}},
-		Laya:     aiLayaDayUsage{LocalNoAPICost: true},
 	}
 }
 
@@ -442,7 +444,6 @@ func decodeAIUsageDay(row *ent.Resource, fallbackTZ string) (aiUsageDayRecord, e
 	if rec.Headless.ByModel == nil {
 		rec.Headless.ByModel = map[string]dsh.ModelTokenCounters{}
 	}
-	rec.Laya.LocalNoAPICost = true
 	return rec, nil
 }
 
@@ -460,7 +461,6 @@ func loadAIUsageDayTx(ctx context.Context, tx *ent.Tx, dayKey, tz string) (aiUsa
 
 func saveAIUsageDayTx(ctx context.Context, tx *ent.Tx, dayKey string, rec aiUsageDayRecord, exists bool) error {
 	rec.Day = dayKey
-	rec.Laya.LocalNoAPICost = true
 	if rec.Headless.ByModel == nil {
 		rec.Headless.ByModel = map[string]dsh.ModelTokenCounters{}
 	}
@@ -759,34 +759,6 @@ func (s *Server) recordDSHRunUsage(ctx context.Context, dayKey string, res dsh.R
 	})
 }
 
-// recordLayaLocalCall 记录 Laya 本地小模型的推理次数，固定标记为不计入云端 API 费用。
-func (s *Server) recordLayaLocalCall(ctx context.Context, attempts int) {
-	if attempts <= 0 {
-		return
-	}
-	loc, tz := s.aiBusinessLocation(ctx)
-	dayKey := time.Now().In(loc).Format(time.DateOnly)
-	recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_ = s.Store.Lock.Do(recCtx, aiCostGateLockKey, func(ctx context.Context) error {
-		tx, err := s.Store.Ent.Tx(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		rec, exists, err := loadAIUsageDayTx(ctx, tx, dayKey, tz)
-		if err != nil {
-			return err
-		}
-		rec.Laya.LocalCalls += int64(attempts)
-		rec.Laya.LocalNoAPICost = true
-		if err := saveAIUsageDayTx(ctx, tx, dayKey, rec, exists); err != nil {
-			return err
-		}
-		return tx.Commit()
-	})
-}
-
 func (s *Server) aiUsageMissingStreak(ctx context.Context) int64 {
 	raw, ok, err := s.Store.KV.Get(ctx, aiUsageMissingStreakKey)
 	if err != nil || !ok {
@@ -873,7 +845,7 @@ func (s *Server) getAIUsage(c *gin.Context) {
 	items := make([]aiUsageDayView, 0, len(keys))
 	totalHeadless := aiHeadlessDayUsage{ByModel: map[string]dsh.ModelTokenCounters{}}
 	totalWebModels := map[string]dsh.ModelTokenCounters{}
-	totalLaya := aiLayaDayUsage{LocalNoAPICost: true}
+	totalJudge := aiJudgeDayUsage{}
 
 	for _, k := range keys {
 		rec, ok := dayMap[k]
@@ -885,7 +857,11 @@ func (s *Server) getAIUsage(c *gin.Context) {
 		totalHeadless.EdgeOptAutoRuns += rec.Headless.EdgeOptAutoRuns
 		totalHeadless.UsageMissingRuns += rec.Headless.UsageMissingRuns
 		totalHeadless.ByModel = mergeModelCounters(totalHeadless.ByModel, rec.Headless.ByModel)
-		totalLaya.LocalCalls += rec.Laya.LocalCalls
+		totalJudge.Calls += rec.Judge.Calls
+		totalJudge.Failures += rec.Judge.Failures
+		totalJudge.PromptTokens += rec.Judge.PromptTokens
+		totalJudge.CompletionTokens += rec.Judge.CompletionTokens
+		totalJudge.UsageReportedCalls += rec.Judge.UsageReportedCalls
 
 		hCost := summarizeUsageSetCost(rec.Headless.ByModel, policy)
 		if rec.Headless.UsageMissingRuns > 0 {
@@ -923,7 +899,7 @@ func (s *Server) getAIUsage(c *gin.Context) {
 			Timezone:      rec.Timezone,
 			Headless:      hView,
 			Web:           wView,
-			Laya:          rec.Laya,
+			Judge:         rec.Judge,
 			aiCostSummary: itemCost,
 		})
 	}
@@ -977,7 +953,7 @@ func (s *Server) getAIUsage(c *gin.Context) {
 				Tokens:        sumAllModelCounters(totalWebModels),
 				aiCostSummary: totalWebCost,
 			},
-			"laya":              totalLaya,
+			"judge":             totalJudge,
 			"currency":          combinedSummary.Currency,
 			"currency_decimals": combinedSummary.CurrencyDecimals,
 			"cost_status":       combinedSummary.CostStatus,

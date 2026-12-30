@@ -25,16 +25,12 @@ func (p WorkerBudget) Validate() error {
 }
 
 func CPUHeavy(kind string) bool {
-	switch kind {
-	case TaskLayaClassify:
-		return true
-	}
 	return false
 }
 
 func LargeDownload(kind string) bool {
 	switch kind {
-	case ActionAssetFetch, ActionReleaseReplace, TaskLayaPrepare, TaskLayaInstall, TaskCoreInstall:
+	case ActionAssetFetch, ActionReleaseReplace, TaskCoreInstall:
 		return true
 	}
 	return false

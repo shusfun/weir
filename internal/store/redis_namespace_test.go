@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,18 +82,9 @@ func TestRedisNamespaceIsolation(t *testing.T) {
 		t.Skip("set WEIR_INTEGRATION=1 with deploy/test.compose.yml running")
 	}
 	ctx := context.Background()
-	admin, err := sql.Open("pgx", "postgres://weir:local-test-only@127.0.0.1:25432/weir?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Close() })
-	dbName := fmt.Sprintf("weir_ns_test_%d", time.Now().UnixNano())
-	if _, err = admin.Exec("CREATE DATABASE " + dbName); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS " + dbName + " WITH (FORCE)") })
+	host, port, redisAddr, dbName, _ := createPGDatabase(t, "weir_ns_test", true)
 
-	raw := redis.NewClient(&redis.Options{Addr: "127.0.0.1:26379", Username: "weir", Password: "local-test-only"})
+	raw := redis.NewClient(&redis.Options{Addr: redisAddr, Username: "weir", Password: "local-test-only"})
 	t.Cleanup(func() { _ = raw.Close() })
 
 	ns1 := fmt.Sprintf("ns1_%d", time.Now().UnixNano())
@@ -119,8 +109,8 @@ func TestRedisNamespaceIsolation(t *testing.T) {
 		t.Helper()
 		st, err := Open(ctx, Config{
 			Driver:   DriverPostgres,
-			Postgres: PostgresConfig{Host: "127.0.0.1", Port: 25432, User: "weir", Password: "local-test-only", Database: dbName},
-			Redis:    RedisConfig{Address: "127.0.0.1:26379", Username: "weir", Password: "local-test-only", Namespace: ns},
+			Postgres: PostgresConfig{Host: host, Port: port, User: "weir", Password: "local-test-only", Database: dbName},
+			Redis:    RedisConfig{Address: redisAddr, Username: "weir", Password: "local-test-only", Namespace: ns},
 		})
 		if err != nil {
 			t.Fatalf("open namespace %q: %v", ns, err)

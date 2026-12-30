@@ -271,22 +271,28 @@ func TestHardFactsOverageBillingExclusionBoundary(t *testing.T) {
 			SetData(mustToMap(t, usage)).OnConflictColumns(resource.FieldKind, resource.FieldKey).UpdateNewValues().ExecX(ctx)
 	}
 
-	// 1. 实际已用量 == 额度（1000 / 1000）且 overage_billing=true → 剔除。
+	// 1. 实际已用量 == 额度（1000 / 1000）且 overage_billing=true → 保留进池并降权排在正常 VPS 后面。
 	saveUsage(1000)
 	doc, _, body := f.render(t)
 	autoMembers, ok := doc.group(subout.GroupAuto)
 	if !ok {
 		t.Fatalf("自动选择 group missing\n%s", body)
 	}
-	if containsMemberNamed(autoMembers, "hf-overage-daily") {
-		t.Fatalf("overage exhausted gate must be excluded from 自动选择: %v", autoMembers)
+	if !containsMemberNamed(autoMembers, "hf-overage-daily") {
+		t.Fatalf("overage exhausted gate must stay in 自动选择: %v", autoMembers)
+	}
+	if memberIndexNamed(autoMembers, "hf-normal-daily") > memberIndexNamed(autoMembers, "hf-overage-daily") {
+		t.Fatalf("自动选择 should rank normal before overage exhausted: %v", autoMembers)
 	}
 	aiMembers, ok := doc.group(contracts.ScenarioAIGroupName + " · 主备切换")
 	if !ok {
 		t.Fatalf("AI 主备切换 group missing\n%s", body)
 	}
-	if containsMemberNamed(aiMembers, "hf-overage-ai") {
-		t.Fatalf("overage exhausted gate must be excluded from AI 主备切换: %v", aiMembers)
+	if !containsMemberNamed(aiMembers, "hf-overage-ai") {
+		t.Fatalf("overage exhausted gate must stay in AI 主备切换: %v", aiMembers)
+	}
+	if memberIndexNamed(aiMembers, "hf-normal-ai") > memberIndexNamed(aiMembers, "hf-overage-ai") {
+		t.Fatalf("AI 主备切换 should rank normal before overage exhausted even with lower RTT: %v", aiMembers)
 	}
 
 	// 2. 实际已用量改为额度的 90%（900 / 1000，预测会超）→ 不剔除，且因配额预警排在正常 VPS 后面。
@@ -344,7 +350,7 @@ func TestHardFactsOverageBillingExclusionBoundary(t *testing.T) {
 	}
 }
 
-// C：全部离线 → 日常规则走 PROXY，AI 规则 REJECT。
+// C：全部离线 → 节点仍保留进池并降权，自动选择组与 AI 组不为空，无空池告警。
 func TestHardFactsAllOfflineEmptyPools(t *testing.T) {
 	parallelTest(t)
 	f := newHardFactsFixture(t,
@@ -352,17 +358,21 @@ func TestHardFactsAllOfflineEmptyPools(t *testing.T) {
 		hardFactsGateSpec{name: "hf-down-2", bwMbps: 400, steal: 1, rttMS: 110, offline: true},
 	)
 	doc, rep, body := f.render(t)
-	if _, ok := doc.group(subout.GroupAuto); ok {
-		t.Fatalf("自动选择 must be omitted when every VPS is offline\n%s", body)
+	autoMembers, ok := doc.group(subout.GroupAuto)
+	if !ok {
+		t.Fatalf("自动选择 must remain when every VPS is offline\n%s", body)
 	}
-	if pol := doc.rulePolicy("daily.example"); pol != subout.GroupProxy {
-		t.Fatalf("auto rule policy = %q, want %q\n%s", pol, subout.GroupProxy, body)
+	if !containsMemberNamed(autoMembers, "hf-down-1-daily") || !containsMemberNamed(autoMembers, "hf-down-2-daily") {
+		t.Fatalf("自动选择 members = %v, want both offline gates retained", autoMembers)
 	}
-	if pol := doc.rulePolicy("ai.example"); pol != "REJECT" {
-		t.Fatalf("AI rule policy = %q, want REJECT\n%s", pol, body)
+	if pol := doc.rulePolicy("daily.example"); pol != subout.GroupAuto {
+		t.Fatalf("auto rule policy = %q, want %q\n%s", pol, subout.GroupAuto, body)
 	}
-	if !slices.ContainsFunc(rep.Warnings, func(w subout.RuleImpact) bool { return w.Reason == subout.AutoPoolEmptyReason }) {
-		t.Fatalf("missing empty auto pool warning: %+v", rep.Warnings)
+	if pol := doc.rulePolicy("ai.example"); pol != contracts.ScenarioAIGroupName {
+		t.Fatalf("AI rule policy = %q, want %q\n%s", pol, contracts.ScenarioAIGroupName, body)
+	}
+	if slices.ContainsFunc(rep.Warnings, func(w subout.RuleImpact) bool { return w.Reason == subout.AutoPoolEmptyReason }) {
+		t.Fatalf("unexpected empty auto pool warning when offline gates are retained: %+v", rep.Warnings)
 	}
 }
 

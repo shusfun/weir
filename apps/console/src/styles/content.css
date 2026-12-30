@@ -41,6 +41,9 @@
 .command-item[aria-selected="true"] svg { color: var(--weir-accent-text); }
 .command-foot { display: flex; align-items: center; gap: var(--weir-space-4); padding: var(--weir-space-2) var(--weir-space-4); font-size: var(--weir-text-fine); line-height: var(--weir-leading-fine); color: var(--weir-ink-3); border-top: 1px solid var(--weir-line); }
 .command-foot span { display: inline-flex; align-items: center; gap: var(--weir-space-1); }
+@media (max-width: 639.98px) {
+  .command-foot { display: none; }
+}
 
 .tray-head { display: flex; align-items: center; justify-content: space-between; gap: var(--weir-space-3); padding: var(--weir-space-3) var(--weir-space-4); border-bottom: 1px solid var(--weir-line-soft); }
 .tray-head strong { font-size: var(--weir-text-body); line-height: var(--weir-leading-body); }

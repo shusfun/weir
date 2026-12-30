@@ -20,7 +20,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
-	"github.com/shusfun/weir/packages/laya"
 )
 
 const aiProfileKey = "ai-profile"
@@ -84,56 +83,12 @@ func defaultObservationCriteria(name string) map[string]string {
 }
 
 type aiProfileLayer struct {
-	Schema            int                          `json:"schema"`
-	Timezone          *string                      `json:"timezone,omitempty"`
-	Instructions      *string                      `json:"instructions,omitempty"`
-	Plugin            map[string]string            `json:"plugin,omitempty"`
-	Skills            map[string]string            `json:"skills,omitempty"`
-	Observations      map[string]observationConfig `json:"observations,omitempty"`
-	LayaCompatibility *layaCompatibilityConfig     `json:"laya_compatibility,omitempty"`
-}
-
-type layaCompatibilityConfig struct {
-	VerifiedRange string                 `json:"verified_range"`
-	OutOfRange    laya.DegradationPolicy `json:"out_of_range"`
-}
-
-type layaCompatibilityStatus struct {
-	InstalledVersion string                 `json:"installed_version,omitempty"`
-	VerifiedRange    string                 `json:"verified_range"`
-	OutOfRange       laya.DegradationPolicy `json:"out_of_range"`
-	Verified         bool                   `json:"verified"`
-	EnableBase       bool                   `json:"enable_base"`
-	EnableBackground bool                   `json:"enable_background"`
-	Code             string                 `json:"code,omitempty"`
-	Reason           string                 `json:"reason,omitempty"`
-}
-
-func defaultLayaCompatibility() layaCompatibilityConfig {
-	return layaCompatibilityConfig{VerifiedRange: "=" + strings.TrimPrefix(laya.OllayaVersion, "v"), OutOfRange: laya.DegradeBaseOnly}
-}
-
-func (c layaCompatibilityConfig) validate() error {
-	if len(c.VerifiedRange) > 200 {
-		return errors.New("invalid Laya compatibility range")
-	}
-	_, err := laya.CheckCompatibility(laya.Compatibility{InstalledVersion: laya.OllayaVersion, VerifiedRange: c.VerifiedRange, OutOfRange: c.OutOfRange})
-	return err
-}
-
-func resolveLayaCompatibility(config layaCompatibilityConfig, installed string) layaCompatibilityStatus {
-	status := layaCompatibilityStatus{InstalledVersion: installed, VerifiedRange: config.VerifiedRange, OutOfRange: config.OutOfRange}
-	decision, err := laya.CheckCompatibility(laya.Compatibility{InstalledVersion: installed, VerifiedRange: config.VerifiedRange, OutOfRange: config.OutOfRange})
-	if err == nil {
-		status.Verified, status.EnableBase, status.EnableBackground, status.Reason = decision.Verified, decision.EnableBase, decision.EnableBackground, decision.Reason
-		if !decision.Verified {
-			status.Code = "laya_version_out_of_range"
-		}
-		return status
-	}
-	status.Code = "laya_runtime_version_unknown"
-	status.Reason = "实际运行版本未知；后台分析已暂停"
-	return status
+	Schema       int                          `json:"schema"`
+	Timezone     *string                      `json:"timezone,omitempty"`
+	Instructions *string                      `json:"instructions,omitempty"`
+	Plugin       map[string]string            `json:"plugin,omitempty"`
+	Skills       map[string]string            `json:"skills,omitempty"`
+	Observations map[string]observationConfig `json:"observations,omitempty"`
 }
 
 type aiProfileDocument struct {
@@ -152,8 +107,6 @@ func builtinAIProfile() (aiProfileLayer, error) {
 	instructions := dshInstructions
 	zone := "UTC"
 	p := aiProfileLayer{Schema: 1, Timezone: &zone, Instructions: &instructions, Plugin: builtinPluginFiles(), Skills: map[string]string{}, Observations: map[string]observationConfig{}}
-	compatibility := defaultLayaCompatibility()
-	p.LayaCompatibility = &compatibility
 	err := fs.WalkDir(dshSkillsFS, "dshskills", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -186,11 +139,6 @@ var skillFileName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}/SKILL\.md$`)
 func validateAIProfileLayer(p aiProfileLayer) error {
 	if p.Schema != 1 {
 		return errors.New("unsupported AI profile schema")
-	}
-	if p.LayaCompatibility != nil {
-		if err := p.LayaCompatibility.validate(); err != nil {
-			return err
-		}
 	}
 	if p.Timezone != nil {
 		if *p.Timezone == "" || *p.Timezone == "Local" || len(*p.Timezone) > 100 {
@@ -246,7 +194,7 @@ func resolveAIProfile(doc aiProfileDocument) (aiProfileLayer, map[string]string,
 	if err != nil {
 		return out, nil, err
 	}
-	sources := map[string]string{"timezone": "default", "instructions": "default", "plugin": "default", "laya_compatibility": "default"}
+	sources := map[string]string{"timezone": "default", "instructions": "default", "plugin": "default"}
 	for name := range out.Skills {
 		sources["skills/"+name] = "default"
 	}
@@ -258,11 +206,6 @@ func resolveAIProfile(doc aiProfileDocument) (aiProfileLayer, map[string]string,
 			return out, nil, err
 		}
 		source := []string{"external", "site"}[i]
-		if layer.LayaCompatibility != nil {
-			copy := *layer.LayaCompatibility
-			out.LayaCompatibility = &copy
-			sources["laya_compatibility"] = source
-		}
 		if layer.Timezone != nil {
 			out.Timezone = layer.Timezone
 			sources["timezone"] = source

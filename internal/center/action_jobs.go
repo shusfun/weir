@@ -235,7 +235,7 @@ func (w *detachedResponseWriter) Unwrap() http.ResponseWriter { return w.rec }
 // detached 复制一份不跟着请求连接的 gin 上下文：身份、路由参数、请求头与来源地址不变，请求体已经读出。
 // 复用 c.Copy()（保留原 engine 的 TrustedProxies、FullPath、Keys 与 Params），不构造测试上下文或新引擎，
 // 避免并发读取包级 gin 模式变量导致 race。在请求处理函数返回前调用（gin 会回收原上下文）。
-// 注意：c.Copy() 会把内部 index 置为 abortIndex，故 IsAborted() 返回 true；当前所有经 asJob/testLayaAsync
+// 注意：c.Copy() 会把内部 index 置为 abortIndex，故 IsAborted() 返回 true；当前所有经 asJob
 // 包装的处理函数均不依赖 IsAborted()，响应写出由独立的 detachedResponseWriter 承载。
 func detached(c *gin.Context, body []byte) (*gin.Context, *detachedRecorder) {
 	w := newDetachedRecorder()

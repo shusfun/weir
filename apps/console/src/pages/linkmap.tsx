@@ -4,9 +4,10 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Badge, Button, Card, ChipLabel, Notice, PageHeader, PageState, SearchInput, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusLamp, useToast } from "@weir/ui";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { api } from "../api";
 import { State } from "../components/feedback";
+import { GeoDataAlert, GeoDataStatus, classifyGeoRefreshOutcome, evaluateGeoDataStatus, type GeoRefreshReply } from "../components/geo-data-status";
 import { GeoMapCanvas } from "../components/geo-map-canvas";
 import { GeoMapDetailDialog } from "../components/geo-map-detail-dialog";
 import { probeWebGL } from "../components/geo-globe/webgl";
@@ -28,7 +29,15 @@ import { RelationTable } from "../components/relation-table";
 import { field, useConsoleContext } from "../lib/console-context";
 import type { LinkMapDemoScenario } from "../lib/linkmap-demo";
 import { formatByteRate } from "../lib/format-rate";
-import { liveReasonText, useLinkMap, type LinkMap, type LiveStore, type MapClientPlace } from "../lib/linkmap";
+import {
+  linkMapStreamStatusText,
+  liveReasonText,
+  resolveLinkMapStreamState,
+  useLinkMap,
+  type LinkMap,
+  type LiveStore,
+  type MapClientPlace,
+} from "../lib/linkmap";
 import { bytes } from "../lib/models";
 
 type LinkMapViewMode = "globe" | "map" | "graph" | "table";
@@ -100,26 +109,15 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
     if (geoRefreshing) return;
     setGeoRefreshing(true);
     try {
-      const res = (await api("/admin/geoip/refresh", "POST")) as {
-        ready: boolean;
-        built?: string;
-        fetched?: string;
-        error?: string;
-        in_progress?: boolean;
-      };
-      if (res.ready) {
-        toast("定位库已就绪", { tone: "ok" });
-        await reload();
-      } else if (res.in_progress) {
-        toast("定位库正在后台下载中，请稍候刷新", { tone: "warn" });
-      } else {
-        toast("重试下载定位库失败", {
-          tone: "bad",
-          description: res.error?.trim() || "定位库仍未就绪",
-        });
-      }
+      const res = (await api("/admin/geoip/refresh", "POST")) as GeoRefreshReply;
+      const outcome = classifyGeoRefreshOutcome(res);
+      toast(outcome.title, {
+        tone: outcome.tone,
+        ...(outcome.description ? { description: outcome.description } : {}),
+      });
+      if (outcome.shouldReload) await reload();
     } catch (err) {
-      toast("重试下载定位库失败", {
+      toast("刷新国家数据失败", {
         tone: "bad",
         description: err instanceof Error ? err.message : String(err),
       });
@@ -240,10 +238,13 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
     return clusters.find((c) => c.selKey === selected) ?? null;
   }, [selected, filteredPlaces]);
 
+  const geoEval = m ? evaluateGeoDataStatus(m.geo) : null;
   useConsoleContext({
     page: embedded ? "我的节点" : "关系视图",
     tab: embedded ? "关系视图" : undefined,
-    notices: m ? [`${m.gates.length} 台 VPS，${m.paths.length} 条路径`, m.geo.ready ? "IP 定位数据已就绪" : `IP 定位：${m.geo.error ?? "未就绪"}`] : [],
+    notices: m && geoEval
+      ? [`${m.gates.length} 台 VPS，${m.paths.length} 条路径`, `国家数据：${geoEval.label}`]
+      : [],
     form: [
       field("view", "视角", view),
       field("user", "筛选用户", m?.users?.find((u) => u.id === user)?.name),
@@ -431,6 +432,13 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
             重置筛选
           </Button>
         )}
+        <GeoDataStatus
+          geo={m.geo}
+          admin={admin}
+          isDemo={isDemo}
+          refreshing={geoRefreshing}
+          onRefresh={() => void refreshGeoIP()}
+        />
       </div>
 
       {view === "graph" && <RelationLegend />}
@@ -536,17 +544,27 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
                     : "";
                   const active = Boolean(placeSel && (focusKey === placeSel || selected === placeSel));
                   const gRate = store.stale(cp.gate_id) ? null : store.smooth(store.nets.get(cp.gate_id));
+                  const openDeviceCard = () => {
+                    if (placeSel) {
+                      setFocusKey(active ? null : placeSel);
+                      set({ sel: placeSel });
+                    } else {
+                      setUnknownOpen(true);
+                    }
+                  };
                   return (
                     <Card
                       key={cp.id}
                       className="user-device-card"
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={active || undefined}
                       data-active={active || undefined}
-                      onClick={() => {
-                        if (placeSel) {
-                          setFocusKey(active ? null : placeSel);
-                          set({ sel: placeSel });
-                        } else {
-                          setUnknownOpen(true);
+                      onClick={openDeviceCard}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openDeviceCard();
                         }
                       }}
                     >
@@ -605,26 +623,13 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
         <RelationTable graph={graph} selectedKey={selected} onSelect={(key) => set({ sel: key })} />
       )}
 
-      {!m.geo.ready && (
-        <Notice tone="warn">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>IP 定位库未就绪：{m.geo.error ?? "未就绪"}</span>
-            {admin && !isDemo && (
-              <Button
-                size="sm"
-                variant="outline"
-                busy={geoRefreshing}
-                busyText="正在下载…"
-                disabled={geoRefreshing}
-                onClick={() => void refreshGeoIP()}
-              >
-                <RefreshCw aria-hidden />
-                重试下载定位库
-              </Button>
-            )}
-          </div>
-        </Notice>
-      )}
+      <GeoDataAlert
+        geo={m.geo}
+        admin={admin}
+        isDemo={isDemo}
+        refreshing={geoRefreshing}
+        onRefresh={() => void refreshGeoIP()}
+      />
 
       <p className="m-0 text-fine text-[var(--weir-ink-3)]">
         {admin
@@ -632,7 +637,7 @@ export function LinkMapPage({ admin, embedded = false }: { admin: boolean; embed
           : "仅显示你的设备所在城市与线路状态，不显示 IP 与运营商。"}
         {m.geo.ready ? " IP 定位数据来自 DB-IP（CC BY 4.0）。" : ""}
         {view === "globe" && " 底图来自 Natural Earth（公有领域）。"}
-        {!isDemo && ` · ${store.connected ? "实时连接正常" : "实时连接中断，正在重连"}`}
+        {!isDemo && ` · ${linkMapStreamStatusText(range, resolveLinkMapStreamState(store))}`}
         {view === "map" && ` · 缩放至 ${CITY_ZOOM_THRESHOLD.toFixed(1)}× 自动展开城市聚合`}
       </p>
 

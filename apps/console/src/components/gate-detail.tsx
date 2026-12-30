@@ -2,7 +2,6 @@ import { GateBrowserTest } from "./browser-test";
 import { GateManagement } from "./gate-management";
 import { GateTraffic } from "./gate-traffic";
 import { PendingExitStatusLine } from "./pending-exits";
-import { GateLayaStatus } from "../features/ai/laya-gate-hosting";
 
 const hotUserEventLabels: Record<string, string> = {
   hot_users_attempted: "尝试热更新用户",
@@ -27,18 +26,14 @@ const kernelEventReason: Record<string, string> = {
   stop: "停止内核",
 };
 
+import { sortKernelEventsDesc } from "../lib/kernel-timeline";
+
 function KernelTimeline({ events }: { events?: KernelEvent[] }) {
   if (!events) return <small>断线记录未知</small>;
   if (!events.length) return <small>还没有内核启停记录</small>;
-  return <Timeline label="断线时间线">{events.map((e, i) => {
-    const tone =
-      e.kind === "crash" || e.kind === "stop" || e.kind === "hot_users_failed"
-        ? "fail"
-        : e.kind === "hot_users_succeeded"
-          ? "hot"
-          : e.kind === "start" || e.kind === "recover" || e.kind === "hot_users_fallback"
-            ? "restart"
-            : "unknown";
+  const ordered = sortKernelEventsDesc(events);
+  return <Timeline label="断线时间线">{ordered.map((e, i) => {
+    const tone = kernelEventTone(e.kind);
     const pid = e.pid == null ? "进程号未知" : `PID ${e.pid}`;
     const drops = formatKernelEventDrops(e);
     const kindText = (e.kind ? kernelEventKind[e.kind] : undefined) ?? (e.kind || "未知");
@@ -91,6 +86,7 @@ import { GateTopology } from "./gate-topology";
 import { formatByteRate } from "../lib/format-rate";
 import { useIsAdmin } from "../lib/role";
 import { formatKernelEventDrops, resolveGateDetailTab, type GateHealthEx } from "../lib/gate-insights";
+import { kernelEventTone } from "../lib/kernel-event-tone";
 import {
   GateAdvisorBanner,
   GateBenchmarkSection,
@@ -159,7 +155,7 @@ export function GateDetail({
   useEffect(() => {
     setHealthOverride(null);
   }, [gate.id]);
-  useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", routes: "服务端分流", kernels: "内核", certs: "证书", traffic: "流量", health: "体检", laya: "Laya", timeline: "断线时间线" } as Record<string, string>)[tab] } });
+  useConsoleContext({ dialog: { title: "VPS 详情", step: ({ overview: "概览", nodes: "节点与出口", routes: "服务端分流", kernels: "内核", certs: "证书", traffic: "流量", health: "体检", timeline: "断线时间线" } as Record<string, string>)[tab] } });
   const advisorQuery = useScenarioAdvisor(isAdmin);
   const advisor = findAdvisorForGate(advisorQuery.data, gate.id);
   const optimize = useGateOptimize({
@@ -168,8 +164,6 @@ export function GateDetail({
     onHealthUpdated: (next) => setHealthOverride((prev) => ({ ...(prev ?? {}), ...next })),
   });
   const drafts = useDrafts();
-  const laya = useQuery({ queryKey: ["laya"], queryFn: () => api("/admin/defense/laya") as Promise<{ enabled: boolean }> });
-  const showLaya = !scout && Boolean(gate.laya?.state === "active" || gate.laya?.state === "stopped" || laya.data?.enabled || tab === "laya");
   const confirm = useConfirm();
   const kernels = useQuery({ queryKey: ["kernels"], queryFn: async () => (await api("/admin/kernels")).kernels as Record<string, KernelInfo> });
   const [pins, setPins] = useState<Record<string, string>>(gate.kernel_pins ?? {});
@@ -351,58 +345,55 @@ export function GateDetail({
       {!scout && <TabsTab value="certs">证书</TabsTab>}
       <TabsTab value="traffic">流量</TabsTab>
       <TabsTab value="health">体检</TabsTab>
-      {showLaya && <TabsTab value="laya">Laya</TabsTab>}
       <TabsTab value="timeline">断线时间线</TabsTab>
     </TabsList>
   );
   const body = (
     <>
         <div className={layout === "page" ? "stack" : "stack min-w-0"}>
-          {layout === "sheet" && (
-            <div className="stack-tight">
-              <div className="flex flex-wrap items-center gap-2 text-meta text-[var(--weir-ink-3)]">
-                <span>{[scout ? "Scout 探针" : null, gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知", gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"].filter(Boolean).join(" · ")}</span>
-                {gateLags(gate) && <GateVersion gate={gate} />}
-                {isAdmin && <GateRoleBadges asset={advisor.asset} />}
-              </div>
-              {gateDraft && (
-                <InsightBanner
-                  title={gateDraft.steps?.[0]?.title || gateDraft.explain || "有待确认的草稿"}
-                  confidence={confidenceText(gateDraft)}
-                  progress={`影响这台的 ${mine.length} 个节点 · 草稿已生成`}
-                  action={<Button size="sm" onClick={reopenDrafts}>去确认</Button>}
-                />
-              )}
-            </div>
-          )}
-          <GateUpdateLine gate={gate} />
-          <GateStateCorruptNotice gate={gate} isAdmin={isAdmin} />
-          {restartWindow && (
-            <Notice tone="warn">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-medium text-[var(--weir-ink)]">{formatRestartWindowStatus(restartWindow)}</span>
-                  <span className="text-meta text-[var(--weir-ink-3)]">{formatRestartWindowMeta(restartWindow)}</span>
+          <Tabs value={tab} onValueChange={v => setTab(String(v))}>
+            {layout === "page" ? tabsList() : (
+              <div className={[
+                "sticky -top-[var(--weir-focus-gutter)] z-[1] -mx-[var(--weir-focus-gutter)]",
+                "bg-[var(--weir-raised)]",
+                "px-[var(--weir-focus-gutter)] pt-[var(--weir-focus-gutter)]",
+              ].join(" ")}>{tabsList()}</div>
+            )}
+            {layout === "sheet" && (
+              <div className="stack-tight">
+                <div className="flex flex-wrap items-center gap-2 text-meta text-[var(--weir-ink-3)]">
+                  <span>{[scout ? "Scout 探针" : null, gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址", gate.arch || "架构未知", gate.last_seen_at ? relativeTime(gate.last_seen_at) + "心跳" : "心跳未知"].filter(Boolean).join(" · ")}</span>
+                  {gateLags(gate) && <GateVersion gate={gate} />}
+                  {isAdmin && <GateRoleBadges asset={advisor.asset} />}
                 </div>
-                {isAdmin && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={restartWindowAction.isBusy("apply-now")}
-                    busy={restartWindowAction.isBusy("apply-now")}
-                    busyText="正在应用…"
-                    onClick={() => void applyRestartWindowNow()}
-                  >
-                    立即生效
-                  </Button>
+                {gateDraft && (
+                  <InsightBanner
+                    title={gateDraft.steps?.[0]?.title || gateDraft.explain || "有待确认的草稿"}
+                    confidence={confidenceText(gateDraft)}
+                    progress={`影响这台的 ${mine.length} 个节点 · 草稿已生成`}
+                    action={<Button size="sm" onClick={reopenDrafts}>去确认</Button>}
+                  />
                 )}
               </div>
-            </Notice>
-          )}
-
-          <Tabs value={tab} onValueChange={v => setTab(String(v))}>
-            {layout === "page" && tabsList()}
+            )}
+            <GateUpdateLine gate={gate} />
+            <GateStateCorruptNotice gate={gate} isAdmin={isAdmin} />
+            {restartWindow && (
+              <Notice tone="warn">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="font-medium text-[var(--weir-ink)]">{formatRestartWindowStatus(restartWindow)}</span>
+                    <span className="text-meta text-[var(--weir-ink-3)]">{formatRestartWindowMeta(restartWindow)}</span>
+                  </div>
+                  {isAdmin && (
+                    <Button type="button" size="xs" variant="outline" disabled={restartWindowAction.isBusy("apply-now")}
+                      busy={restartWindowAction.isBusy("apply-now")} busyText="正在应用…" onClick={() => void applyRestartWindowNow()}>
+                      立即生效
+                    </Button>
+                  )}
+                </div>
+              </Notice>
+            )}
             <TabsPanel value="traffic" className="stack">
               <GateTraffic gateID={gate.id} />
               {canOptimize && (
@@ -435,9 +426,6 @@ export function GateDetail({
                 <Card className="overflow-hidden p-0"><GateHealthList health={mergedHealth} /></Card>
               </div>
             </TabsPanel>
-            {showLaya && <TabsPanel value="laya" className="stack">
-              <GateLayaStatus gateId={gate.id} colocated={Boolean(gate.colocated)} />
-            </TabsPanel>}
             <TabsPanel value="timeline" className="stack">
               <KernelTimeline events={gate.kernel_events} />
             </TabsPanel>
@@ -869,7 +857,7 @@ export function GateDetail({
         <DialogDescription className="sr-only">
           {maskSensitiveText(gate.object_state?.reason || "当前状态未知", masked)} · {gate.public_host ? formatHost(gate.public_host, masked) : "等待上报地址"} · 最近心跳 {date(gate.last_seen_at)}
         </DialogDescription>
-        <DialogPinned className="gap-2 border-b border-[var(--weir-line-soft)] pb-0">
+        <DialogPinned className="gap-2 pb-0">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-2 pr-10 sm:flex-1 sm:pr-0">
               <StatusLamp size="sm" tone={gateConn.lamp} label={gateConnLabel} />
@@ -884,9 +872,6 @@ export function GateDetail({
               <GateLifecycle gate={gate} size="sm" onDeleted={close} />
             </ActionGroup>
           </div>
-          <Tabs value={tab} onValueChange={v => setTab(String(v))} className="gap-0">
-            {tabsList("shadow-none")}
-          </Tabs>
         </DialogPinned>
         {body}
       </DialogContent>

@@ -51,8 +51,8 @@ func TestOpsAutoNoSilentDowngrade(t *testing.T) {
 	t.Run("claim_draft_save_error_finishes_unknown_not_no_draft", func(t *testing.T) {
 		s, admin := newInstalledServer(t)
 		g := pairFakeGate(t, admin)
-		layaSrv := opsLayaSequence(t, "suspicious")
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudgeSequence(t, "suspicious")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		mustJSON(t, admin, "PUT", "/api/v1/admin/dsh/settings", map[string]any{"enabled": true, "domain": "dsh.example.com", "auto_analyze": true}, 200)
 
 		var buf bytes.Buffer

@@ -56,16 +56,3 @@ func (h *Helper) disable(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, ApplyResult{OK: true})
 }
-
-// StopInstalledLaya asks the colocated Gate helper to stop its approved installation.
-func StopInstalledLaya(ctx context.Context) error {
-	paths := DefaultPaths()
-	deployment, err := readLayaDeployment(filepath.Join(paths.Root, "laya"))
-	if err != nil {
-		return err
-	}
-	helper := newHelperClient(paths.Socket)
-	defer helper.http.CloseIdleConnections()
-	_, err = helper.Laya(ctx, "stop", deployment.Spec.Digest, deployment.Version)
-	return err
-}

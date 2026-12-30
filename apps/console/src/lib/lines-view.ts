@@ -258,7 +258,7 @@ const bannerOriginText: Record<string, string> = {
   console: "控制台草稿",
   security_event: "安全事件起草",
   ops_analysis: "后台分析起草",
-  laya_remediation: "Laya 自愈起草",
+  judge_remediation: "判断模型自愈起草",
 };
 
 // draftBannerProgress 根据草稿来源与后端派生 impact 生成横幅进度行，缺失 restarting 状态时不臆测。

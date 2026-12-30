@@ -28,7 +28,7 @@ test("D3 buildObserveTodos collects only infrastructure issues and links to targ
     ],
     nodes: [
       { id: 10, name: "vless-1", enabled: true, test: { status: "failed", why: "timeout" } },
-      { id: 11, name: "blocked", enabled: true, object_state: { blocked_by_gate: true }, test: { status: "failed" } },
+      { id: 11, name: "blocked", enabled: true, object_state: { gate_block: "offline" }, test: { status: "failed" } },
       { id: 12, name: "disabled", enabled: false, test: { status: "failed" } },
     ],
     exits: [
@@ -45,7 +45,7 @@ test("D3 buildObserveTodos collects only infrastructure issues and links to targ
       { id: 30, name: "expired.example", not_after: "2026-12-20T00:00:00Z" },
       { id: 31, name: "ok.example", not_after: "2027-06-01T00:00:00Z" },
     ],
-    showLaya: true,
+    showJudge: true,
   });
 
   const keys = items.map((i) => i.key);
@@ -64,7 +64,7 @@ test("D3 buildObserveTodos collects only infrastructure issues and links to targ
   assert.equal(items.find((i) => i.key === "exit:20")?.href, "/proxies?exit=20");
   assert.equal(items.find((i) => i.key === "tasks:failed")?.href, "/ops/observe?tab=system#observe-tasks");
   assert.equal(items.find((i) => i.key === "events:new")?.href, "/ops/observe?tab=security");
-  assert.equal(items.find((i) => i.key === "drafts:pending")?.href, "/ops/observe?tab=laya#drafts-section");
+  assert.equal(items.find((i) => i.key === "drafts:pending")?.href, "/ops/observe?tab=ai#drafts-section");
 });
 
 test("D3 summarizeObserveTodos distinguishes all-clear, pending, failed, and actionable", () => {
@@ -90,9 +90,9 @@ test("V19 computeMissingStages detects missing and complete stages", () => {
   assert.equal(incomplete.complete, false);
   assert.deepEqual(incomplete.missing, ["kernel.download", "kernel.verify"]);
 
-  const complete = computeMissingStages("laya.install", [
-    { stage: "laya.host.prepare" },
-    { stage: "laya.container.status" },
+  const complete = computeMissingStages("core.restart", [
+    { stage: "kernel.apply" },
+    { stage: "config.apply" },
     { stage: "execute" },
   ]);
   assert.equal(complete.complete, true);

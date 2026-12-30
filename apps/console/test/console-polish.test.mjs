@@ -204,7 +204,7 @@ test("guide-catalog.ts: 补齐智能场景编排、一键网络调优与基准�
     "page:/system": 13,
     "page:/system:备份与数据": 5,
     "page:/system:域名与证书": 4,
-    "page:/system:AI 与护栏": 2,
+    "page:/system:AI 与护栏": 3,
     "page:/system:数据与运维": 2,
     "page:/kernels": 9,
     "page:/kernels:版本缓存": 7,

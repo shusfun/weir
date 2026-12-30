@@ -3,8 +3,6 @@ package center
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,28 +12,7 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/edgecandidate"
 	"github.com/shusfun/weir/packages/contracts"
 	"github.com/shusfun/weir/packages/dsh"
-	"github.com/shusfun/weir/packages/laya"
 )
-
-func opsLayaByFlag(t *testing.T, retestNormal *atomic.Bool) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.Contains(r.URL.Path, "/api/version"):
-			_, _ = w.Write([]byte(`{"version":"` + strings.TrimPrefix(laya.OllayaVersion, "v") + `"}`))
-		case strings.Contains(r.URL.Path, "/api/show"):
-			_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-		default:
-			choice := "suspicious"
-			if retestNormal.Load() {
-				choice = "normal"
-			}
-			_, _ = w.Write([]byte(`{"answers":{"category":{"choice":"` + choice + `","confidence":0.9}}}`))
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
 
 func setAutoOptimizeMode(t *testing.T, s *Server, mode string, mutate func(*autoOptimizeSettings)) autoOptimizeSettings {
 	t.Helper()
@@ -190,7 +167,7 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("laya_unavailable_blocks", func(t *testing.T) {
+	t.Run("judge_unavailable_blocks", func(t *testing.T) {
 		s, admin := newInstalledServer(t)
 		ctx := t.Context()
 		g := pairFakeGate(t, admin)
@@ -201,13 +178,13 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 			execCalls.Add(1)
 			return func(context.Context) error { return nil }, nil
 		})
-		// 4. Laya 未配置 / 不可用：auto_optimize 必定 blocked。
+		// 4. 判断模型未配置 / 不可用：auto_optimize 必定 blocked。
 		steps := []DraftStep{{Action: "host.repair", Title: "宿主修复", Args: map[string]any{"gate_id": float64(g.id), "key": "net.ipv4.tcp_congestion_control", "value": "bbr"}}}
-		r, d := makeAutoDraft(t, s, int(g.id), steps, "run-nolaya")
+		r, d := makeAutoDraft(t, s, int(g.id), steps, "run-nojudge")
 		s.runAutoOptimize(ctx, r, d)
 		runs, _ := s.listAutoOptimizeRuns(ctx, 10)
 		if len(runs) != 1 || runs[0].Status != "blocked" || execCalls.Load() != 0 {
-			t.Fatalf("laya unavailable runs=%+v exec=%d", runs, execCalls.Load())
+			t.Fatalf("judge unavailable runs=%+v exec=%d", runs, execCalls.Load())
 		}
 	})
 
@@ -215,8 +192,8 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 		s, admin := newInstalledServer(t)
 		ctx := t.Context()
 		var retestOK atomic.Bool
-		layaSrv := opsLayaByFlag(t, &retestOK)
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudgeByFlag(t, &retestOK)
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		g := pairFakeGate(t, admin)
 		seedGateCongestion(t, s, int(g.id), "cubic+fq")
 		setAutoOptimizeMode(t, s, "auto", func(c *autoOptimizeSettings) {
@@ -277,8 +254,8 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 		s, admin := newInstalledServer(t)
 		ctx := t.Context()
 		var retestOK atomic.Bool
-		layaSrv := opsLayaByFlag(t, &retestOK)
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudgeByFlag(t, &retestOK)
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		g1 := pairFakeGate(t, admin)
 		g2 := pairFakeGate(t, admin)
 		seedGateCongestion(t, s, int(g1.id), "cubic+fq")
@@ -316,24 +293,8 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 	t.Run("retest_failure_rolls_back_and_opens_circuit", func(t *testing.T) {
 		s, admin := newInstalledServer(t)
 		ctx := t.Context()
-		var decisions atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch {
-			case strings.Contains(r.URL.Path, "/api/version"):
-				_, _ = w.Write([]byte(`{"version":"` + strings.TrimPrefix(laya.OllayaVersion, "v") + `"}`))
-			case strings.Contains(r.URL.Path, "/api/show"):
-				_, _ = w.Write([]byte(`{"digest":"` + laya.ModelManifestSHA256 + `"}`))
-			default:
-				if decisions.Add(1) == 1 {
-					_, _ = w.Write([]byte(`{"answers":{"category":{"choice":"suspicious","confidence":0.9}}}`))
-					return
-				}
-				// 复测时仍判定 suspicious 且高置信度 → 复测未改善 → 自动倒序 undo。
-				_, _ = w.Write([]byte(`{"answers":{"category":{"choice":"suspicious","confidence":0.9}}}`))
-			}
-		}))
-		t.Cleanup(srv.Close)
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": srv.URL, "model": "observer"})
+		srv := opsJudge(t, "suspicious")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": srv.URL, "model": "observer"})
 		g := pairFakeGate(t, admin)
 		seedGateCongestion(t, s, int(g.id), "cubic+fq")
 		setAutoOptimizeMode(t, s, "auto", func(c *autoOptimizeSettings) {
@@ -446,8 +407,8 @@ func TestAutoOptimizeExecModesAndGuards(t *testing.T) {
 		}
 
 		// 12. 模型故障：dsh 返回错误 → 运维记录 unknown、无 auto 记录；poolGroupCounts / alertConditions 正常。
-		layaSrv := opsLaya(t, "suspicious")
-		saveVerifiedLayaFixture(t, s, admin, map[string]any{"url": layaSrv.URL, "model": "observer"})
+		judgeSrv := opsJudge(t, "suspicious")
+		saveVerifiedJudgeFixture(t, s, admin, map[string]any{"base_url": judgeSrv.URL, "model": "observer"})
 		if err := s.saveDSHSettings(ctx, DSHSettings{Enabled: true, AutoAnalyze: true}); err != nil {
 			t.Fatal(err)
 		}

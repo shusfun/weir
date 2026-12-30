@@ -3,7 +3,7 @@ package contracts
 import "testing"
 
 func TestTaskErrorsRejectRawExternalMessages(t *testing.T) {
-	valid := TaskError{Code: "laya_model_not_found", Origin: "laya.Client.ShowModel"}
+	valid := TaskError{Code: "kernel_install_failed", Origin: "gate.installKernel"}
 	if err := valid.Validate(); err != nil {
 		t.Fatal(err)
 	}

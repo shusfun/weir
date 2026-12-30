@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import {
   Badge, Collapsible, CopyButton, Notice, PageState, ScrollArea, Segmented,
   Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue,
+  useHorizontalOverflowFade,
 } from "@weir/ui";
 import { api, ApiError } from "../api";
 import type { ProxyView, UserItem } from "../lib/core";
@@ -12,35 +13,13 @@ import { proxyModeBadgeTone, proxyModeLabel } from "../lib/scenario";
 import { State } from "./feedback";
 
 export function PreviewFormatBar({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const fmtHostRef = useRef<HTMLDivElement>(null);
-  const [fmtFade, setFmtFade] = useState({ left: false, right: false });
-  useEffect(() => {
-    const el = fmtHostRef.current?.querySelector<HTMLElement>(".weir-segmented");
-    if (!el) return;
-    const sync = () => {
-      const left = el.scrollLeft > 2;
-      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-      setFmtFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-    };
-    sync();
-    el.addEventListener("scroll", sync, { passive: true });
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("scroll", sync);
-      ro.disconnect();
-    };
+  const fmtScrollRef = useRef<HTMLElement | null>(null);
+  const bindHost = useCallback((el: HTMLDivElement | null) => {
+    fmtScrollRef.current = el?.querySelector<HTMLElement>(".weir-segmented") ?? null;
   }, []);
-  const fmtMask =
-    fmtFade.left && fmtFade.right
-      ? "linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent)"
-      : fmtFade.right
-        ? "linear-gradient(to right, #000 calc(100% - 24px), transparent)"
-        : fmtFade.left
-          ? "linear-gradient(to right, transparent, #000 24px)"
-          : undefined;
+  const { maskImage: fmtMask } = useHorizontalOverflowFade(fmtScrollRef, "horizontal", value);
   return (
-    <div ref={fmtHostRef} className="min-w-0 max-w-full" style={fmtMask ? { maskImage: fmtMask, WebkitMaskImage: fmtMask } : undefined}>
+    <div ref={bindHost} className="min-w-0 max-w-full" style={fmtMask ? { maskImage: fmtMask, WebkitMaskImage: fmtMask } : undefined}>
       <Segmented
         size="sm"
         overflow="scroll"
@@ -68,6 +47,13 @@ export function SubscriptionPreview({
     queryKey: ["proxy-preview", view, fmt],
     queryFn: () => api(`/proxy/preview?user=${view.user_id}&target=${fmt}`) as Promise<{ body: string; link_name: string; compatibility?: CompatibilityReport[] }>,
   });
+  const previewViewportRef = useRef<HTMLDivElement>(null);
+  const { fade: hFade, maskImage: previewMask } = useHorizontalOverflowFade(
+    previewViewportRef,
+    "horizontal",
+    preview.data?.body,
+  );
+  const hasHorizontalOverflow = hFade.left || hFade.right;
   const noNodes = preview.error instanceof ApiError && preview.error.code === "subscription_no_nodes";
   const compatWarnings = compatibilityWarningReports(preview.data?.compatibility, fmt);
   const targetReport = preview.data?.compatibility?.find((r) => r.target === fmt);
@@ -75,7 +61,7 @@ export function SubscriptionPreview({
   const excludedGroups = groupExcludedNodes(targetReport?.excluded_nodes, { nodeNames });
   return (
     <div>
-      <div className="mb-[var(--weir-gap-9)] flex flex-col gap-[var(--weir-space-2)]">
+      <div className="mb-[var(--weir-gap-9)] flex scroll-mt-[calc(var(--weir-gap-41)*2)] flex-col gap-[var(--weir-space-2)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--weir-space-2)]">
           <div className="flex flex-wrap items-baseline gap-[var(--weir-space-2)]">
             <b className="whitespace-nowrap">订阅预览</b>
@@ -151,17 +137,32 @@ export function SubscriptionPreview({
               })}
             </div>
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1">
             <ScrollArea
               orientation="both"
-              className="weir-paper max-h-[421px]"
-              viewportProps={{ tabIndex: 0, role: "region", "aria-label": "代理配置预览" }}
+              className="weir-paper bg-none max-h-[421px]"
+              viewportRef={previewViewportRef}
+              viewportClassName="overflow-x-auto"
+              viewportProps={{
+                tabIndex: 0,
+                role: "region",
+                "aria-label": "代理配置预览",
+                style: previewMask ? { maskImage: previewMask, WebkitMaskImage: previewMask } : undefined,
+              }}
               contentClassName="min-w-max px-[var(--weir-gap-21)] py-[var(--weir-gap-17)]"
             >
               <pre className="m-0 whitespace-pre font-[inherit] text-[inherit] leading-[inherit] text-[inherit]">
                 {preview.data.body}
               </pre>
             </ScrollArea>
+            {hasHorizontalOverflow && (
+              <p
+                data-slot="preview-scroll-hint"
+                className="m-0 text-right text-fine text-[var(--weir-ink-3)]"
+              >
+                长行可横向滚动查看
+              </p>
+            )}
           </div>
         </div>
       )}

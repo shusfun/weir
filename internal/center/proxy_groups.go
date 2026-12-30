@@ -146,6 +146,8 @@ type proxyLine struct {
 	Chained    bool     `json:"chained"`
 	Reasons    []string `json:"reasons,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
+	// aiExitID 是这条节点默认线路作为 AI 专线候选时指向的出口（结构条件见 isAISelectorCandidate），不是候选为 0；只供分组分母使用，不下发。
+	aiExitID int
 }
 
 func (s *Server) proxyLines(ctx context.Context, u *ent.User, admin bool) ([]proxyLine, error) {
@@ -194,11 +196,13 @@ func (s *Server) proxyLinesWithEligibility(ctx context.Context, u *ent.User, adm
 				why = "节点当前不可用"
 			}
 		}
-		h := s.healthOf(ctx, n, g)
+		exitID := n.ExitID
 		if ch != nil {
-			if p, ok := s.loadExitProbe(ctx, exitOwner(ch.ExitID)); ok && !p.OK {
-				h = nodeHealth{Status: "down", Why: "出口实测失败"}
-			}
+			exitID = ch.ExitID
+		}
+		h := s.applyExitProbeHealth(ctx, exitID, s.healthOf(ctx, n, g))
+		if elig, ok := eligibility[g.ID]; ok {
+			h = applyGateEligibilityHealth(elig, h)
 		}
 		status := "unknown"
 		if g.Status != gate.StatusActive {
@@ -209,10 +213,6 @@ func (s *Server) proxyLinesWithEligibility(ctx context.Context, u *ent.User, adm
 			} else {
 				status = "offline"
 			}
-		}
-		exitID := n.ExitID
-		if ch != nil {
-			exitID = ch.ExitID
 		}
 		ex, err := s.Store.Ent.Exit.Get(ctx, exitID)
 		if err != nil {
@@ -236,6 +236,8 @@ func (s *Server) proxyLinesWithEligibility(ctx context.Context, u *ent.User, adm
 		line := proxyLine{Ref: ref, Name: fmt.Sprint(v["display_name"]), NodeID: n.ID, GateID: g.ID, GateName: gateName, GateStatus: status, Health: h.Status, Why: lineWhy, Available: available, Chained: ex.Kind != "freedom"}
 		if ch != nil {
 			line.ChainID = ch.ID
+		} else if isAISelectorCandidate(n, n.ExitID) {
+			line.aiExitID = n.ExitID
 		}
 		if why != "" {
 			line.Why = why
@@ -360,109 +362,6 @@ func detachDeletedGroupRules(entries []contracts.CustomEntry, groupID int, group
 		out = append(out, e)
 	}
 	return out, changed
-}
-
-func proxyGroupsView(p contracts.ProxyPolicy, lines []proxyLine, minimums map[int]int, expanded map[int][]string, minIndependent *int) []gin.H {
-	byRef := map[string]proxyLine{}
-	for _, l := range lines {
-		byRef[l.Ref] = l
-	}
-	usedBy := map[int][]string{}
-	for _, e := range p.Custom.Entries {
-		if !strings.HasPrefix(e.Target, "group:") {
-			continue
-		}
-		if gid, err := strconv.Atoi(strings.TrimPrefix(e.Target, "group:")); err == nil && gid > 0 {
-			usedBy[gid] = append(usedBy[gid], e.Value)
-		}
-	}
-	out := []gin.H{}
-	for _, g := range p.Groups {
-		members := []gin.H{}
-		valid := 0
-		candGates := map[string]struct{}{}
-		eligGates := map[string]struct{}{}
-		addGate := func(m map[string]struct{}, l proxyLine) {
-			if l.GateID > 0 {
-				m["g:"+itoa(l.GateID)] = struct{}{}
-			} else if l.EntryGroup != "" {
-				m["e:"+l.EntryGroup] = struct{}{}
-			}
-		}
-		if g.Selector != nil {
-			for _, ref := range expanded[g.ID] {
-				l := byRef[ref]
-				addGate(eligGates, l)
-				members = append(members, gin.H{"ref": ref, "line": l, "available": true, "reason": ""})
-				valid++
-			}
-		} else {
-			for _, ref := range g.Members {
-				l, ok := byRef[ref]
-				why := l.Why
-				if !ok {
-					why = "线路已删除或取消授权"
-				} else {
-					addGate(candGates, l)
-				}
-				if ok && l.Available {
-					addGate(eligGates, l)
-					valid++
-				}
-				members = append(members, gin.H{"ref": ref, "line": l, "available": ok && l.Available, "reason": why})
-			}
-		}
-		used := usedBy[g.ID]
-		if used == nil {
-			used = []string{}
-		}
-		minimum := max(1, minimums[g.ID])
-		effective := "reject"
-		reason := ""
-		if g.Selector != nil {
-			if valid > 0 {
-				effective = "group:" + itoa(g.ID)
-			} else {
-				reason = "AI 专线暂无合格入口"
-			}
-		} else if valid >= minimum {
-			effective = "group:" + itoa(g.ID)
-		}
-		item := gin.H{
-			"group":            g,
-			"members":          members,
-			"valid_members":    valid,
-			"eligible_lines":   valid,
-			"eligible_gates":   len(eligGates),
-			"used_by":          used,
-			"effective_target": effective,
-		}
-		var lowRedundancy any
-		if minIndependent != nil {
-			low := poolLowRedundancy(len(eligGates), *minIndependent)
-			if g.Selector != nil {
-				lowRedundancy = low
-			} else {
-				lowRedundancy = len(g.Members) > 0 && low
-			}
-		}
-		if g.Selector != nil {
-			item["candidate_lines"], item["candidate_gates"], item["excluded_count"] = nil, nil, nil
-			item["low_redundancy"] = lowRedundancy
-		} else {
-			candLines := len(g.Members)
-			item["candidate_lines"], item["candidate_gates"], item["excluded_count"] = candLines, len(candGates), candLines-valid
-			item["low_redundancy"] = lowRedundancy
-		}
-		if reason != "" {
-			item["reason"] = reason
-		}
-		if g.Selector != nil {
-			item["selector"] = g.Selector
-		}
-		out = append(out, item)
-	}
-	return out
 }
 
 type proxyGroupRequest struct {

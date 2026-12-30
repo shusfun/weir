@@ -1,4 +1,4 @@
-// 成功勾选：对勾不是直接出现，而是沿路径一笔画出（stroke-dashoffset），可选外圈先画、对勾后画。
+// 成功勾选：外圈挂载即完整闭合，避免绘制过程中像加载圈；对勾沿路径一笔画出（stroke-dashoffset）。
 // pathLength 统一为 1，任何尺寸下动画节奏一致。挂载即播放；需要重播时换 key。
 import type { ComponentProps } from "react";
 import { cn } from "cn";

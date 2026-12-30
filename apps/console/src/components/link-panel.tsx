@@ -1,7 +1,7 @@
-import { linkNeedsAttention } from "../lib/core";
+import { linkNeedsAttention, type NodeChoice } from "../lib/core";
 import { ClientDistribution } from "./client-distribution";
 import { NodeSummary, ExitSummary, nodeTitle } from "./node-summary";
-import type { NodeChoice } from "../lib/core";
+import { pickExitProbe } from "../lib/exit-probe-pick";
 import { useNodeChoices } from "../lib/node-choices";
 // 订阅链接与自建链式代理：管理员（按用户）与用户本人共用。base 为 "/admin/users/<id>" 或 "/me"。
 // 每条链接一行：地址框末尾是复制图标，常用操作平铺在下面；换地址、换凭据、删除在编辑弹窗底部。
@@ -55,18 +55,8 @@ import {
   SplitButton,
   Switch,
   SwitchField,
-  SwitchGroup,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  fromLocalInput,
-  localInput,
-  useToast,
-  useConfirm,
-  SecretText,
+  SwitchGroup, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  fromLocalInput, localInput, useToast, useConfirm, SecretText,
 } from "@weir/ui";
 import { ArrowUpRight, CirclePause, CirclePlay, ExternalLink, History, KeyRound, MoreHorizontal, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -77,7 +67,10 @@ import { bytes, date } from "../lib/models";
 import { useBrand } from "../lib/brand";
 import { detectPlatform, recommendedClientsFor, withTarget } from "../lib/import-clients";
 import { formatDisplayIP, formatHost, MaskedQR, maskURLHost, usePrivacy } from "../lib/privacy";
-import { isRelayNode, type ChainItem, type Entry, type ExitSpec, type LinkItem, type LinkState, type LinkStats, type Pull, type PullGap, type SourceResolved } from "../lib/core";
+import {
+  isRelayNode, type ChainItem, type Entry, type ExitSpec, type LinkItem,
+  type LinkState, type LinkStats, type Pull, type PullGap, type SourceResolved,
+} from "../lib/core";
 import { formatSourceSummaryText, isLegacyDeletedGroupError } from "../lib/chain-source";
 import { ExitFields, exitErrorFields, exitKindName, probeText } from "./chain-exit";
 import { ExitSelector } from "./exit-selector";
@@ -956,6 +949,7 @@ export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
         <InsetRows>
           {chains.data.items.map((c) => {
             const ref = chainRef(c);
+            const entryGateId = nodes.find((n) => n.id === c.entry_node_id)?.gate_id;
             const legacyReason = [c.exit.object_state?.reason, ...(c.exit.uses ?? []).map((u) => u.reason)].find((r) => isLegacyDeletedGroupError(r));
             return (
             <InsetRow key={c.id} {...dataObject({ type: "chain", id: c.id })} className="flex flex-wrap items-center justify-between gap-2">
@@ -990,7 +984,7 @@ export function ChainPanel({ base, admin }: { base: string; admin?: boolean }) {
                   )}
                 </small>
                 {legacyReason && <small className="block text-[var(--weir-bad-ink)]">{legacyReason}</small>}
-                <small className="block text-[var(--weir-ink-3)]">{probeText(c.exit.probe)}</small>
+                <small className="block text-[var(--weir-ink-3)]">{probeText(pickExitProbe(c.exit, entryGateId))}</small>
               </span>
               <span className="actions flex flex-wrap items-center gap-2">
                 {chainHealthQ.error ? (

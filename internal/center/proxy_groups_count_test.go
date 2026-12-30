@@ -23,9 +23,9 @@ func TestProxyGroupsViewCountStaticAndSelector(t *testing.T) {
 		},
 	}
 	lines := []proxyLine{
-		{Ref: "node:1", NodeID: 1, GateID: 101, Available: true},
+		{Ref: "node:1", NodeID: 1, GateID: 101, Available: true, aiExitID: 10},
 		{Ref: "node:2", NodeID: 2, GateID: 101, Available: false, Why: "停用"},
-		{Ref: "node:3", NodeID: 3, GateID: 102, Available: true},
+		{Ref: "node:3", NodeID: 3, GateID: 102, Available: true, Health: "down", Why: "节点当前不可用", aiExitID: 10},
 		{Ref: "source:9:1", GateID: 0, Available: true},
 	}
 	expanded := map[int][]string{
@@ -66,16 +66,45 @@ func TestProxyGroupsViewCountStaticAndSelector(t *testing.T) {
 		t.Fatalf("static group with external member = %+v", ext)
 	}
 
-	// selector 组：candidate_lines / candidate_gates / excluded_count 为 JSON null。
+	// selector 组：node:3 因探测 down 未被剔除（仍在 expanded），但健康可用数不计它、总候选计它；
+	// 仅未出现在 expanded 中的结构候选才计入 excluded_count 且不再返回 down 剔除原因。
 	sel := items[2]
-	for _, k := range []string{"candidate_lines", "candidate_gates", "excluded_count"} {
-		val, exists := sel[k]
-		if !exists || val != nil {
-			t.Fatalf("selector %s = (%v, exists=%v), want JSON null", k, val, exists)
-		}
+	if sel["candidate_lines"] != float64(2) || sel["candidate_gates"] != float64(2) || sel["excluded_count"] != float64(1) {
+		t.Fatalf("selector candidate counts = %+v", sel)
 	}
 	if sel["eligible_lines"] != float64(1) || sel["eligible_gates"] != float64(1) || sel["low_redundancy"] != true {
 		t.Fatalf("selector counts = %+v", sel)
+	}
+	selMembers := sel["members"].([]any)
+	if len(selMembers) != 2 || selMembers[1].(map[string]any)["ref"] != "node:3" || selMembers[1].(map[string]any)["available"] != false ||
+		selMembers[1].(map[string]any)["reason"] != "VPS 未通过 AI 专线资格检查" {
+		t.Fatalf("selector members = %+v, want unexpanded candidate node:3 with eligibility reason", selMembers)
+	}
+
+	// expanded 包含探测 down 的 node:3 时：excluded_count=0，仍保留在成员里并带异常提示，但健康可用数不计它。
+	expandedWithDown := map[int][]string{
+		3: {"node:1", "node:3"},
+	}
+	viewDown := proxyGroupsView(pol, lines, map[int]int{}, expandedWithDown, &minIndep)
+	rawDown, err := json.Marshal(viewDown)
+	if err != nil {
+		t.Fatalf("marshal viewDown: %v", err)
+	}
+	var itemsDown []map[string]any
+	if err := json.Unmarshal(rawDown, &itemsDown); err != nil {
+		t.Fatalf("unmarshal viewDown: %v", err)
+	}
+	selDown := itemsDown[2]
+	if selDown["candidate_lines"] != float64(2) || selDown["candidate_gates"] != float64(2) || selDown["excluded_count"] != float64(0) ||
+		selDown["eligible_lines"] != float64(1) || selDown["eligible_gates"] != float64(1) || selDown["valid_members"] != float64(1) ||
+		selDown["effective_target"] != "group:3" {
+		t.Fatalf("selector with down member counts = %+v", selDown)
+	}
+	downMembers := selDown["members"].([]any)
+	dm1 := downMembers[1].(map[string]any)
+	if len(downMembers) != 2 || dm1["ref"] != "node:3" || dm1["available"] != false ||
+		dm1["reason"] != "节点当前不可用" {
+		t.Fatalf("selector with down members = %+v, want node:3 kept with available=false and reason", downMembers)
 	}
 
 	// 空静态组：low_redundancy=false。

@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +38,8 @@ type Location struct {
 // Status 是数据库的状态：Ready 为假时 Error 写明原因。
 type Status struct {
 	Ready         bool      `json:"ready"`
+	ManifestReady bool      `json:"manifest_ready"`
+	ManifestError string    `json:"manifest_error,omitempty"`
 	Built         time.Time `json:"built,omitempty"`
 	Error         string    `json:"error,omitempty"`
 	Fetched       time.Time `json:"fetched,omitempty"`
@@ -61,6 +62,7 @@ var retryBackoff = []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.H
 
 type assetFiles struct {
 	kind          string
+	label         string
 	dbType        string
 	rawName       string
 	gzName        string
@@ -72,6 +74,7 @@ type assetFiles struct {
 var geoAssetSpecs = []assetFiles{
 	{
 		kind:          "city",
+		label:         "城市库",
 		dbType:        "City",
 		rawName:       cityFile,
 		gzName:        cityGZFile,
@@ -81,6 +84,7 @@ var geoAssetSpecs = []assetFiles{
 	},
 	{
 		kind:          "asn",
+		label:         "ASN 库",
 		dbType:        "ASN",
 		rawName:       asnFile,
 		gzName:        asnGZFile,
@@ -121,24 +125,31 @@ type DB struct {
 
 // Open 打开已下载的数据库（没有也返回可用的 DB，Lookup 返回未就绪）。
 func Open(dir string) *DB {
-	return open(dir, false)
+	return openWithHook(dir, false, nil)
 }
 
 func OpenBackground(dir string) *DB {
-	return open(dir, true)
+	return openWithHook(dir, true, nil)
 }
 
-func open(dir string, background bool) *DB {
+func openWithHook(dir string, background bool, beforeReload func()) *DB {
 	d := &DB{Dir: dir, BaseURL: "https://download.db-ip.com/free", HTTP: &http.Client{Timeout: 10 * time.Minute}}
 	if background {
+		d.status = Status{ManifestReady: false, ManifestError: ManifestReasonLoading}
 		d.fetchMu.Lock()
 		d.bgWG.Add(1)
 		go func() {
 			defer d.bgWG.Done()
 			defer d.fetchMu.Unlock()
+			if beforeReload != nil {
+				beforeReload()
+			}
 			_ = d.reload()
 		}()
 	} else {
+		if beforeReload != nil {
+			beforeReload()
+		}
 		_ = d.reload()
 	}
 	return d
@@ -165,7 +176,10 @@ func (d *DB) Close() error {
 		d.asn = nil
 	}
 	d.prefixes = nil
+	d.assets = nil
 	d.status.Ready = false
+	d.status.ManifestReady = false
+	d.status.ManifestError = ""
 	return err
 }
 
@@ -176,8 +190,14 @@ func (d *DB) reload() error {
 func (d *DB) reloadSnapshot(prefixes []netip.Prefix, buildMS int64) error {
 	city, err := maxminddb.Open(filepath.Join(d.Dir, cityFile))
 	if err != nil {
+		_, manifestReady, manifestError := d.loadAssetMetas()
 		d.mu.Lock()
-		d.status.Error = "IP 定位数据还没有下载"
+		if !d.closed {
+			d.status.Ready = false
+			d.status.Error = "IP 定位数据还没有下载"
+			d.status.ManifestReady = manifestReady
+			d.status.ManifestError = manifestError
+		}
 		d.mu.Unlock()
 		return err
 	}
@@ -186,15 +206,21 @@ func (d *DB) reloadSnapshot(prefixes []netip.Prefix, buildMS int64) error {
 		prefixes, err = countryPrefixes(city)
 		if err != nil {
 			_ = city.Close()
+			_, manifestReady, manifestError := d.loadAssetMetas()
 			d.mu.Lock()
-			d.status.Error = err.Error()
+			if !d.closed {
+				d.status.Ready = false
+				d.status.Error = err.Error()
+				d.status.ManifestReady = manifestReady
+				d.status.ManifestError = manifestError
+			}
 			d.mu.Unlock()
 			return err
 		}
 		buildMS = time.Since(started).Milliseconds()
 	}
 	asn, _ := maxminddb.Open(filepath.Join(d.Dir, asnFile))
-	assets := d.loadAssetMetas()
+	assets, manifestReady, manifestError := d.loadAssetMetas()
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -218,47 +244,16 @@ func (d *DB) reloadSnapshot(prefixes []netip.Prefix, buildMS int64) error {
 	if fi, err := os.Stat(filepath.Join(d.Dir, cityFile)); err == nil {
 		fetched = fi.ModTime()
 	}
-	d.status = Status{Ready: true, Built: city.Metadata.BuildTime(), Fetched: fetched, PrefixBuildMS: buildMS}
+	d.status = Status{
+		Ready:         true,
+		ManifestReady: manifestReady,
+		ManifestError: manifestError,
+		Built:         city.Metadata.BuildTime(),
+		Fetched:       fetched,
+		PrefixBuildMS: buildMS,
+	}
 	d.mu.Unlock()
 	return nil
-}
-
-func validHexSHA256(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for i := 0; i < 64; i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
-func (d *DB) loadAssetMetas() map[string]contracts.GeoIPAssetMeta {
-	out := make(map[string]contracts.GeoIPAssetMeta, len(geoAssetSpecs))
-	for _, spec := range geoAssetSpecs {
-		raw, err := os.ReadFile(filepath.Join(d.Dir, spec.metaName))
-		if err != nil {
-			continue
-		}
-		var meta contracts.GeoIPAssetMeta
-		if err := json.Unmarshal(raw, &meta); err != nil {
-			continue
-		}
-		if meta.Kind != spec.kind || !validHexSHA256(meta.GZSHA256) || !validHexSHA256(meta.RawSHA256) ||
-			meta.GZSize <= 0 || meta.GZSize > contracts.MaxGeoIPCompressedBytes ||
-			meta.RawSize <= 0 || meta.RawSize > spec.maxRawSize {
-			continue
-		}
-		fi, err := os.Stat(filepath.Join(d.Dir, spec.gzName))
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() != meta.GZSize {
-			continue
-		}
-		out[spec.kind] = meta
-	}
-	return out
 }
 
 // Manifest 返回中心已校验就绪的静态 .mmdb.gz 分发资产清单。
@@ -417,7 +412,7 @@ func (d *DB) retryDelay() time.Duration {
 	return retryBackoff[min(d.failures-1, len(retryBackoff)-1)]
 }
 
-// Refresh 在数据缺失或超过 35 天时下载（连续失败按 5m→30m→2h→6h 渐进退避）；成功后立即生效。
+// Refresh 在数据缺失、分发清单未就绪或超过 35 天时自愈或下载（连续失败按 5m→30m→2h→6h 渐进退避）；成功后立即生效。
 func (d *DB) Refresh(ctx context.Context, now time.Time) error {
 	if !d.fetchMu.TryLock() {
 		return nil
@@ -430,13 +425,13 @@ func (d *DB) Refresh(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	st := d.Status()
-	if st.Ready && now.Sub(st.Fetched) < maxAge || d.failures > 0 && now.Sub(d.tried) < d.retryDelay() {
+	if st.Ready && st.ManifestReady && now.Sub(st.Fetched) < maxAge || d.failures > 0 && now.Sub(d.tried) < d.retryDelay() {
 		return nil
 	}
 	return d.refreshLocked(ctx, now)
 }
 
-// ForceRefresh 跳过 maxAge 与失败退避立即执行下载与重载；若已有刷新在跑则直接返回 inProgress=true。
+// ForceRefresh 跳过 maxAge 与失败退避立即执行补建/下载与重载；若已有刷新在跑则直接返回 inProgress=true。
 func (d *DB) ForceRefresh(ctx context.Context, now time.Time) (Status, bool, error) {
 	if !d.fetchMu.TryLock() {
 		return d.Status(), true, nil
@@ -456,13 +451,44 @@ func (d *DB) refreshLocked(ctx context.Context, now time.Time) error {
 	d.tried = now
 	var prefixes []netip.Prefix
 	var buildMS int64
-	err := d.download(ctx, now, func(city *maxminddb.Reader) error {
+	validateCity := func(city *maxminddb.Reader) error {
 		started := time.Now()
 		var err error
 		prefixes, err = countryPrefixes(city)
 		buildMS = time.Since(started).Milliseconds()
 		return err
-	})
+	}
+	var rebuildReason string
+	if st := d.Status(); !st.ManifestReady {
+		if rebuilt, err := d.rebuildManifestLocked(now, validateCity); err != nil {
+			rebuildReason = err.Error()
+		} else if rebuilt {
+			// city 未参与补建时 prefixes 仍为空，此时可复用未变更快照的国家前缀避免重复扫描。
+			if prefixes == nil {
+				d.mu.RLock()
+				if d.city != nil && len(d.prefixes) > 0 {
+					if fi, serr := os.Stat(filepath.Join(d.Dir, cityFile)); serr == nil && fi.ModTime().Equal(d.status.Fetched) {
+						prefixes, buildMS = d.prefixes, d.status.PrefixBuildMS
+					}
+				}
+				d.mu.RUnlock()
+			}
+			if err := d.reloadSnapshot(prefixes, buildMS); err != nil {
+				rebuildReason = "重载快照失败：" + err.Error()
+			} else if after := d.Status(); !after.ManifestReady {
+				rebuildReason = after.ManifestError
+				if rebuildReason == "" {
+					rebuildReason = "分发清单仍未就绪"
+				}
+			} else {
+				d.failures = 0
+				return nil
+			}
+		}
+	}
+	prefixes = nil
+	buildMS = 0
+	err := d.download(ctx, now, validateCity)
 	if err == nil {
 		err = d.reloadSnapshot(prefixes, buildMS)
 	}
@@ -471,8 +497,17 @@ func (d *DB) refreshLocked(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	d.failures++
+	_, manifestReady, manifestError := d.loadAssetMetas()
+	msg := "IP 定位数据下载失败：" + err.Error()
+	if rebuildReason != "" {
+		msg = "本地补建失败：" + rebuildReason + "；" + msg
+	}
 	d.mu.Lock()
-	d.status.Error = "IP 定位数据下载失败：" + err.Error()
+	if !d.closed {
+		d.status.Error = msg
+		d.status.ManifestReady = manifestReady
+		d.status.ManifestError = manifestError
+	}
 	d.mu.Unlock()
 	return err
 }
@@ -508,16 +543,7 @@ func (d *DB) download(ctx context.Context, now time.Time, validateCity func(*max
 	}
 	// 先替换 asn 再替换 city，最后替换 sidecar 元数据，保证 reload 始终看到一致资产。
 	for _, spec := range []assetFiles{geoAssetSpecs[1], geoAssetSpecs[0]} {
-		rawPath := filepath.Join(d.Dir, spec.rawName)
-		gzPath := filepath.Join(d.Dir, spec.gzName)
-		metaPath := filepath.Join(d.Dir, spec.metaName)
-		if err := os.Rename(rawPath+".next", rawPath); err != nil {
-			return err
-		}
-		if err := os.Rename(gzPath+".next", gzPath); err != nil {
-			return err
-		}
-		if err := os.Rename(metaPath+".next", metaPath); err != nil {
+		if err := renameSpecNext(d.Dir, spec, true); err != nil {
 			return err
 		}
 	}
@@ -599,60 +625,11 @@ func (d *DB) fetch(ctx context.Context, u string, spec assetFiles, now time.Time
 		return errors.New("mmdb 解压后超过上限")
 	}
 
-	r, err := maxminddb.Open(rawTmp)
-	if err != nil {
-		_ = os.Remove(rawTmp)
-		_ = os.Remove(gzTmp)
-		return errors.New("下载的文件不是有效的 mmdb")
-	}
-	ok := strings.Contains(r.Metadata.DatabaseType, spec.dbType)
-	builtAt := r.Metadata.BuildTime().UTC()
-	if ok && validate != nil {
-		err = validate(r)
-	}
-	_ = r.Close()
+	builtAt, err := validateMMDBFile(rawTmp, spec, validate)
 	if err != nil {
 		_ = os.Remove(rawTmp)
 		_ = os.Remove(gzTmp)
 		return err
 	}
-	if !ok {
-		_ = os.Remove(rawTmp)
-		_ = os.Remove(gzTmp)
-		return fmt.Errorf("库类型不对：需要 %s", spec.dbType)
-	}
-
-	meta := contracts.GeoIPAssetMeta{
-		Kind:      spec.kind,
-		GZSHA256:  hex.EncodeToString(gzHash.Sum(nil)),
-		GZSize:    gzSize,
-		RawSHA256: hex.EncodeToString(rawHash.Sum(nil)),
-		RawSize:   rawSize,
-		BuiltAt:   builtAt,
-		UpdatedAt: now.UTC(),
-	}
-	metaBytes, err := json.Marshal(meta)
-	if err != nil {
-		_ = os.Remove(rawTmp)
-		_ = os.Remove(gzTmp)
-		return err
-	}
-	if err := os.WriteFile(metaNext, metaBytes, 0o644); err != nil {
-		_ = os.Remove(rawTmp)
-		_ = os.Remove(gzTmp)
-		return err
-	}
-	if err := os.Rename(rawTmp, rawNext); err != nil {
-		_ = os.Remove(rawTmp)
-		_ = os.Remove(gzTmp)
-		_ = os.Remove(metaNext)
-		return err
-	}
-	if err := os.Rename(gzTmp, gzNext); err != nil {
-		_ = os.Remove(rawNext)
-		_ = os.Remove(gzTmp)
-		_ = os.Remove(metaNext)
-		return err
-	}
-	return nil
+	return writeAssetNext(spec, rawTmp, rawNext, gzTmp, gzNext, metaNext, hex.EncodeToString(gzHash.Sum(nil)), gzSize, hex.EncodeToString(rawHash.Sum(nil)), rawSize, builtAt, now)
 }

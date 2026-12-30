@@ -1,4 +1,4 @@
-// 运维页（运行观测 · Laya）自优化记录与熔断条。
+// 运维页（运行观测 · AI 判断与费用）自优化记录与熔断条。
 import { useMemo, useState } from "react";
 import {
   useQuery as useStrictQuery,

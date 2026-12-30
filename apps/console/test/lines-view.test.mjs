@@ -20,7 +20,7 @@ test("splitFolderTags 默认只保留异常与到期标签，其余归入悬停�
     { id: "cert", label: "证书 3d", tone: "warn" },
     { id: "scout", label: "Scout", tone: "info" },
     { id: "spec", label: "2C·2G", tone: "neutral" },
-    { id: "laya", label: "Laya 推理中", tone: "ok" },
+    { id: "judge", label: "判断模型在线", tone: "ok" },
     { id: "plain", label: "无色调" },
   ];
   const { urgent, meta } = splitFolderTags(input);
@@ -30,7 +30,7 @@ test("splitFolderTags 默认只保留异常与到期标签，其余归入悬停�
   );
   assert.deepEqual(
     meta.map((t) => t.id),
-    ["scout", "spec", "laya", "plain"],
+    ["scout", "spec", "judge", "plain"],
   );
 });
 
@@ -42,8 +42,8 @@ test("draftBannerProgress 使用后端 impact 且不臆测重启状态", () => {
   assert.equal(draftBannerProgress(null), "");
   assert.equal(draftBannerProgress({ origin: "admin_chat" }), "dsh 已起草");
   assert.equal(
-    draftBannerProgress({ origin: "laya_remediation", impact: { restarts_kernel: false } }),
-    "Laya 自愈起草 · 不会重启内核",
+    draftBannerProgress({ origin: "judge_remediation", impact: { restarts_kernel: false } }),
+    "判断模型自愈起草 · 不会重启内核",
   );
   assert.equal(
     draftBannerProgress({ origin: "ops_analysis", danger: true, impact: { restarts_kernel: true } }),

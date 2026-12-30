@@ -26,7 +26,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent/ratesample"
 	"github.com/shusfun/weir/internal/store/ent/resource"
 	"github.com/shusfun/weir/internal/store/ent/sample"
-	"github.com/shusfun/weir/internal/store/ent/setting"
 	"github.com/shusfun/weir/packages/contracts"
 )
 
@@ -44,7 +43,6 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	peer := s.Store.Ent.Node.Create().SetGateID(int(other.id)).SetExitID(peerExit.ID).SetName("retained-node").SetKernel("xray").SetProtocol("vless").SetPort(23457).SaveX(ctx)
 	cert := s.Store.Ent.Certificate.Create().SetName("retained-acme").SetDomain("example.test").SetSource(certificate.SourceAcme).SetGateID(gid).SetCertPem("retained-cert").SetKeyPem("retained-sealed-key").SaveX(ctx)
 	s.Store.Ent.Node.UpdateOneID(peer.ID).SetCertID(cert.ID).ExecX(ctx)
-	laya := s.Store.Ent.Setting.Create().SetKey("laya").SetValue(map[string]any{"mode": "gate", "gate_id": gid, "enabled": true, "model": "retained-model"}).SaveX(ctx)
 	u := s.Store.Ent.User.Create().SetEmail("delete-owner@example.test").SetPasswordHash("x").SetNodeIds([]int{n.ID, peer.ID}).SaveX(ctx)
 	ch := s.Store.Ent.Chain.Create().SetUserID(u.ID).SetEntryNodeID(n.ID).SetExitID(direct.ID).SetName("deleted-chain").SaveX(ctx)
 	l := s.Store.Ent.Link.Create().SetUserID(u.ID).SetToken("preserved-subscription-token").SetAllNodes(false).SetNodeIds([]int{n.ID, peer.ID}).SetChainIds([]int{ch.ID}).SaveX(ctx)
@@ -63,7 +61,7 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	if len(p["nodes"].([]any)) != 1 || len(p["blocked_exits"].([]any)) != 1 || len(p["links"].([]any)) != 1 {
 		t.Fatal(p)
 	}
-	if len(p["certificates"].([]any)) != 1 || p["laya"] != true {
+	if len(p["certificates"].([]any)) != 1 {
 		t.Fatal("missing device dependencies", p)
 	}
 	if strings.Contains(jsonText(p), "retained-sealed-key") {
@@ -79,7 +77,7 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	mustJSON(t, admin, "DELETE", base, confirm, 409)
 	preview = mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 200)
 	confirm["preview_token"] = preview["preview_token"]
-	s.Store.Ent.Setting.UpdateOneID(laya.ID).SetValue(map[string]any{"mode": "gate", "gate_id": gid, "enabled": true, "model": "updated-model"}).ExecX(ctx)
+	s.Store.Ent.Certificate.UpdateOneID(cert.ID).SetName("updated-acme").ExecX(ctx)
 	mustJSON(t, admin, "DELETE", base, confirm, 409)
 	preview = mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 200)
 	confirm["preview_token"] = preview["preview_token"]
@@ -116,10 +114,6 @@ func TestGateDeletionPreviewAndAtomicCleanup(t *testing.T) {
 	}
 	if id := s.Store.Ent.Node.GetX(ctx, peer.ID).CertID; id == nil || *id != cert.ID {
 		t.Fatal("shared certificate reference lost")
-	}
-	laya = s.Store.Ent.Setting.GetX(ctx, laya.ID)
-	if laya.Value["enabled"] != false || laya.Value["gate_id"] != float64(0) || laya.Value["model"] != "updated-model" {
-		t.Fatal("Laya did not detach or lost unrelated settings")
 	}
 	a := s.Store.Ent.Audit.Query().Where(audit.ActionEQ("gate.delete")).OnlyX(ctx)
 	if a.Detail["trace_id"] != w.Header().Get("X-Trace-Id") {
@@ -257,7 +251,6 @@ func TestGateDeletionRollsBackOnAuditFailure(t *testing.T) {
 	gid := int(fg.id)
 	base := "/api/v1/admin/gates/" + itoa(gid)
 	cert := s.Store.Ent.Certificate.Create().SetName("rollback-cert").SetDomain("example.test").SetSource(certificate.SourceAcme).SetGateID(gid).SetCertPem("cert").SetKeyPem("key").SaveX(ctx)
-	s.Store.Ent.Setting.Create().SetKey("laya").SetValue(map[string]any{"mode": "gate", "gate_id": gid, "enabled": true}).SaveX(ctx)
 	p := mustJSON(t, admin, "POST", base+"/delete-preview", map[string]any{}, 200)
 	for _, key := range []string{"nodes", "chains", "exits", "blocked_exits", "routes", "users", "links", "credentials", "certificates"} {
 		if _, ok := p["impact"].(map[string]any)[key].([]any); !ok {
@@ -278,9 +271,6 @@ func TestGateDeletionRollsBackOnAuditFailure(t *testing.T) {
 	}
 	if c := s.Store.Ent.Certificate.GetX(ctx, cert.ID); c.GateID == nil || *c.GateID != gid || c.Status != certificate.StatusReady {
 		t.Fatal("certificate change escaped transaction")
-	}
-	if l := s.Store.Ent.Setting.Query().Where(setting.KeyEQ("laya")).OnlyX(ctx); l.Value["enabled"] != true {
-		t.Fatal("Laya change escaped transaction")
 	}
 }
 

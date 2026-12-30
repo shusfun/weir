@@ -142,7 +142,7 @@ export function useCustomRuleSave({
       method: "PATCH",
       body,
       title: `调整规则「${moved.value}」的顺序？`,
-      description: "请核对对订阅与内核的影响后再确认保存。",
+      description: "请核对订阅与内核的影响后再确认保存。",
       confirmText: "确认保存",
       onPreviewAbort: (error) => {
         setOrdered(null);
@@ -171,7 +171,7 @@ export function useCustomRuleSave({
       method: "DELETE",
       body: deleteBody,
       title: `删除规则「${entry.value}」？`,
-      description: "请核对对订阅与内核的影响后再确认删除。",
+      description: "请核对订阅与内核的影响后再确认删除。",
       confirmText: "确认删除",
       busyText: "正在删除…",
       onPreviewAbort: (error) => {
@@ -192,7 +192,7 @@ export function useCustomRuleSave({
       method: "PUT",
       body: retryBody,
       title: "重试上次失败的清单修改？",
-      description: "请核对对订阅与内核的影响后再确认保存。",
+      description: "请核对订阅与内核的影响后再确认保存。",
       confirmText: "确认保存",
       fieldErrorCodes: CUSTOM_FIELD_ERROR_CODES,
       onFieldError: (error) => void handlePreviewError(error, "other"),
@@ -241,7 +241,7 @@ export function useCustomRuleSave({
       method,
       body: payload,
       title: isAdd ? "确认批量添加分流规则？" : `确认修改规则「${editing!.value}」？`,
-      description: "请核对对订阅与内核的影响后再确认保存。",
+      description: "请核对订阅与内核的影响后再确认保存。",
       confirmText: isAdd ? "确认添加" : "确认保存",
       busyText: "正在检查并保存…",
       fieldErrorCodes: CUSTOM_FIELD_ERROR_CODES,

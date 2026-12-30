@@ -486,13 +486,13 @@ func TestSSEBusinessEmissions(t *testing.T) {
 		t.Fatalf("expected rollout nudge on putGateRolloutMode, got %+v", n)
 	}
 
-	// 6) Defense laya delete & markEvent -> defense + notices
+	// 6) Defense judge delete & markEvent -> judge + defense + notices
 	_, seq, _ = s.events.since(^uint64(0))
-	if w := admin.do("DELETE", "/api/v1/admin/defense/laya", nil, nil); w.Code != 204 {
-		t.Fatalf("DELETE laya = %d %s", w.Code, w.Body.String())
+	if w := admin.do("DELETE", "/api/v1/admin/defense/judge", nil, nil); w.Code != 204 {
+		t.Fatalf("DELETE judge = %d %s", w.Code, w.Body.String())
 	}
-	if n := collectSince(seq); !hasNudge(n, "defense", "", 0) {
-		t.Fatalf("expected defense nudge on deleteLaya, got %+v", n)
+	if n := collectSince(seq); !hasNudge(n, "judge", "", 0) || !hasNudge(n, "defense", "", 0) {
+		t.Fatalf("expected judge + defense nudges on deleteJudge, got %+v", n)
 	}
 	if err := s.saveEvent(ctx, &SecurityEvent{
 		ID:        77,

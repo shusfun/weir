@@ -12,7 +12,6 @@ import (
 	"github.com/shusfun/weir/internal/store/ent"
 	"github.com/shusfun/weir/internal/store/ent/link"
 	"github.com/shusfun/weir/internal/store/ent/user"
-	"github.com/shusfun/weir/packages/contracts"
 
 	"github.com/shusfun/weir/internal/store/ent/credential"
 	"github.com/shusfun/weir/internal/store/ent/resource"
@@ -234,29 +233,5 @@ func TestProfileListsUseConstantQueryCount(t *testing.T) {
 	}
 	if n := metrics.Count.Load(); n != 1 {
 		t.Fatalf("list uses %d SQL calls, expected 1", n)
-	}
-}
-func TestGateLayaPreparationUsesFixedQueueAndTarget(t *testing.T) {
-	s, admin := newInstalledServer(t)
-	g := pairFakeGate(t, admin)
-	heartbeat(t, g, contracts.Heartbeat{Version: "0.1.11", Arch: "amd64"})
-	caps := contracts.CapabilityDocument{Protocol: contracts.AgentProtocol, Version: "0.1.11", Arch: "amd64", Tasks: map[string]int{contracts.TaskLayaPrepare: contracts.TaskVersion}}
-	if err := s.Store.Tasks.SetCapabilities(t.Context(), int(g.id), caps); err != nil {
-		t.Fatal(err)
-	}
-	base := fmt.Sprintf("/api/v1/admin/gates/%d/laya", g.id)
-	p := mustJSON(t, admin, "POST", base+"/preview", map[string]any{"operation": "prepare"}, 200)
-	result := mustJSON(t, admin, "POST", base+"/"+p["id"].(string)+"/confirm", nil, 202)
-	taskID := result["operation"].(map[string]any)["task_id"].(string)
-	record, err := s.Store.Tasks.Get(t.Context(), taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if record.Task.Kind != contracts.TaskLayaPrepare || record.Task.Requirements.TargetGateID != int(g.id) {
-		t.Fatal("wrong preparation target")
-	}
-	duplicate := mustJSON(t, admin, "POST", base+"/"+p["id"].(string)+"/confirm", nil, 200)
-	if duplicate["operation"].(map[string]any)["task_id"] != taskID {
-		t.Fatal("duplicate host preparation")
 	}
 }

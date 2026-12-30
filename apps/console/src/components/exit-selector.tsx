@@ -203,13 +203,15 @@ export function ExitSelector(props: Parameters<typeof ExitFields>[0] & { gateId:
                 <SelectTrigger>
                   <SelectValue>
                     {externalSaved.find((e) => e.id === exitId)
-                      ? <ExitSummary exit={externalSaved.find((e) => e.id === exitId)!} />
+                      ? <ExitSummary exit={externalSaved.find((e) => e.id === exitId)!} gateId={gateId} />
                       : "请选择出口"}
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent align="start" sideOffset={4} alignItemWithTrigger={false}>
                   {externalSaved.map((e) => (
-                    <SelectItem key={e.id} value={String(e.id)}><ExitSummary exit={e} expanded /></SelectItem>
+                    <SelectItem key={e.id} value={String(e.id)} className="items-start py-2">
+                      <ExitSummary exit={e} gateId={gateId} expanded />
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>

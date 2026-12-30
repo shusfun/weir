@@ -169,9 +169,9 @@ func rankEntries(in rankInput) []rankedEntry {
 		if i < len(in.external) && in.external[i] {
 			continue
 		}
-		if in.health[i].Status != "down" {
+		out[i].Auto = true
+		if isNodeHealthAvailable(in.health[i]) {
 			order = append(order, i)
-			out[i].Auto = true
 		}
 	}
 	sort.SliceStable(order, func(a, b int) bool {
@@ -363,7 +363,6 @@ func (s *Server) planEntriesFor(ctx context.Context, cand subCandidate, entries 
 		in.rates = append(in.rates, pathRate(own, all, e.NodeID, e.ChainID))
 		in.external = append(in.external, false)
 	}
-	ranked := rankEntries(in)
 	gateList := make([]*ent.Gate, 0, len(gates))
 	for _, g := range gates {
 		gateList = append(gateList, g)
@@ -372,6 +371,14 @@ func (s *Server) planEntriesFor(ctx context.Context, cand subCandidate, entries 
 	if err != nil {
 		return planned{}, err
 	}
+	for i, entry := range kept {
+		if gid, ok := entryGates[entry.Ref]; ok {
+			if elig, ok := daily[gid]; ok {
+				in.health[i] = applyGateEligibilityHealth(elig, in.health[i])
+			}
+		}
+	}
+	ranked := rankEntries(in)
 	p := planned{
 		Policy:                 pol,
 		Source:                 entries,
@@ -383,11 +390,11 @@ func (s *Server) planEntriesFor(ctx context.Context, cand subCandidate, entries 
 	}
 	// 机场节点没有 Gate 观测，不进自建「自动选择」池（D2），单独成「机场 · 自动」组。
 	autoCandidate := func(i int) bool {
-		return !isExternalEntry(kept[i]) && !(i < len(in.external) && in.external[i]) && isDailyPoolCandidate(kept[i].Chained, ranked[i].Health)
+		return !isExternalEntry(kept[i]) && !(i < len(in.external) && in.external[i]) && isDailyPoolEligible(kept[i].Chained)
 	}
 	var poolGates []int
-	for i, entry := range kept {
-		if gateID, ok := entryGates[entry.Ref]; ok && isDailyPoolCandidate(entry.Chained, ranked[i].Health) {
+	for _, entry := range kept {
+		if gateID, ok := entryGates[entry.Ref]; ok && isDailyPoolEligible(entry.Chained) {
 			poolGates = append(poolGates, gateID)
 		}
 	}
@@ -410,53 +417,8 @@ func (s *Server) planEntriesFor(ctx context.Context, cand subCandidate, entries 
 	if err != nil {
 		return planned{}, err
 	}
-	p.Policy = edgeOutputPolicy(p.Policy, p.Entries)
+	p.Policy = edgeOutputPolicy(p.Policy, p.Entries, p.Ranked)
 	return p, nil
-}
-
-func edgeOutputPolicy(policy contracts.ProxyPolicy, entries []Entry) contracts.ProxyPolicy {
-	byRef := map[string][]string{}
-	byRefSeen := map[string]map[string]struct{}{}
-	for _, e := range entries {
-		base, _, _ := strings.Cut(e.Ref, ":edge:")
-		seen := byRefSeen[base]
-		if seen == nil {
-			seen = map[string]struct{}{}
-			byRefSeen[base] = seen
-		}
-		if _, dup := seen[e.Ref]; dup {
-			continue
-		}
-		seen[e.Ref] = struct{}{}
-		byRef[base] = append(byRef[base], e.Ref)
-	}
-	expand := func(refs []string) []string {
-		out := make([]string, 0, len(refs))
-		seen := make(map[string]struct{}, len(refs))
-		add := func(ref string) {
-			if _, dup := seen[ref]; dup {
-				return
-			}
-			seen[ref] = struct{}{}
-			out = append(out, ref)
-		}
-		for _, ref := range refs {
-			if candidates := byRef[ref]; len(candidates) > 0 {
-				for _, c := range candidates {
-					add(c)
-				}
-			} else {
-				add(ref)
-			}
-		}
-		return out
-	}
-	policy.Groups = slices.Clone(policy.Groups)
-	for i := range policy.Groups {
-		policy.Groups[i].Members = expand(policy.Groups[i].Members)
-	}
-	policy.HiddenLines = expand(policy.HiddenLines)
-	return policy
 }
 
 func (s *Server) edgeHealthOf(ctx context.Context, n *ent.Node, g *ent.Gate, cand *ent.EdgeCandidate) nodeHealth {

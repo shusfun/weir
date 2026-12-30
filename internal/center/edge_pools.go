@@ -2030,7 +2030,7 @@ func (s *Server) listNodeEdgeCandidates(c *gin.Context) {
 		}
 		probedRows := make([]*ent.EdgeCandidate, 0)
 		for _, cand := range allRows {
-			res := candidateNodeTestFrom(n, cand, probeBase, kvMap[nodeEdgeTestKey(n.ID, cand.Code)])
+			res := candidateNodeTestFrom(ctx, n, cand, probeBase, kvMap[nodeEdgeTestKey(n.ID, cand.Code)])
 			if res == nil || res.Status == "" || res.Status == "unknown" {
 				continue
 			}
@@ -2064,7 +2064,7 @@ func (s *Server) listNodeEdgeCandidates(c *gin.Context) {
 		}
 		if kvMap, mErr := s.Store.KV.MGet(ctx, keys...); mErr == nil {
 			for _, cand := range rows {
-				if res := candidateNodeTestFrom(n, cand, probeBase, kvMap[nodeEdgeTestKey(n.ID, cand.Code)]); res != nil {
+				if res := candidateNodeTestFrom(ctx, n, cand, probeBase, kvMap[nodeEdgeTestKey(n.ID, cand.Code)]); res != nil {
 					probeByCode[cand.Code] = res
 				}
 			}

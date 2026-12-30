@@ -56,9 +56,15 @@ const sections: { id: string; title: string; desc: string; rows: Row[] }[] = [
   { id: "ai", title: "AI 与 dsh", desc: "模型故障不影响基础功能", rows: [
     { kind: "switch", label: "启用 dsh", on: true },
     { kind: "value", label: "dsh", desc: "地址、DeepSeek Key", value: "运行中 0.9.3 · 有新版本 0.9.4", tone: "warn", action: "更新" },
-    { kind: "switch", label: "Laya 判为可疑的事件自动交给 dsh 分析", on: true },
-    { kind: "switch", label: "启用 Laya 判断", on: false },
-    { kind: "value", label: "Laya", desc: "地址、模型、推理位置、执行 VPS、测试时限", value: "未部署", action: "部署" },
+    { kind: "switch", label: "模型判为可疑的事件自动交给 dsh 分析", on: true },
+    { kind: "switch", label: "启用判断模型", on: false },
+    {
+      kind: "value",
+      label: "判断模型",
+      desc: "OpenAI、Anthropic、Gemini 或兼容中转站：协议、接口地址、API Key、模型与试判",
+      value: "未配置",
+      action: "配置",
+    },
     { kind: "value", label: "AI 外置配置", value: "版本 v2 · 已确认", action: "查看" },
   ] },
   { id: "certs", title: "证书", desc: "节点证书与本机面板证书", rows: [
